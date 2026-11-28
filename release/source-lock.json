@@ -47,15 +47,15 @@
     },
     {
       "module": "github.com/metacubex/utls",
-      "pinned": "87a09712c441",
+      "pinned": "39d9a35c3b5b",
       "target": "github.com/Piggy-Cat-bit-shadow/utls",
-      "version": "v1.8.8-0.20261116171412-87a09712c441"
+      "version": "v1.8.8-0.20261128220229-39d9a35c3b5b"
     },
     {
       "module": "github.com/sagernet/wireguard-go",
-      "pinned": "7f8be415c871",
+      "pinned": "7072faf05f83",
       "target": "github.com/Piggy-Cat-bit-shadow/wireguard-go",
-      "version": "v0.8.0-awg.4.0.20261116143700-7f8be415c871"
+      "version": "v0.8.0-awg.4.0.20261128220312-7072faf05f83"
     },
     {
       "module": "github.com/sagernet/sing-anytls",
