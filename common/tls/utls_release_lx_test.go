@@ -1,0 +1,229 @@
+//go:build with_utls
+
+package tls
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/hex"
+	"io"
+	"net"
+	"testing"
+	"time"
+
+	"github.com/sagernet/sing-box/log"
+	"github.com/sagernet/sing-box/option"
+	C "github.com/sagernet/sing-box/constant"
+
+	utls "github.com/metacubex/utls"
+	"github.com/stretchr/testify/require"
+)
+
+// lx01 server: a plain crypto/tls listener that echoes, so the test can prove
+// the released connection still carries data.
+func startLX01EchoServer(t *testing.T, maxVersion uint16, nextProtos []string) string {
+	t.Helper()
+	certificate, err := GenerateKeyPair(nil, nil, time.Now, "example.com")
+	require.NoError(t, err)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	serverConfig := &tls.Config{
+		Certificates: []tls.Certificate{*certificate},
+		MinVersion:   tls.VersionTLS12,
+		MaxVersion:   maxVersion,
+		NextProtos:   nextProtos,
+	}
+	go func() {
+		for {
+			conn, acceptErr := listener.Accept()
+			if acceptErr != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				tlsConn := tls.Server(conn, serverConfig)
+				if tlsConn.HandshakeContext(context.Background()) != nil {
+					return
+				}
+				_, _ = io.Copy(tlsConn, tlsConn)
+			}()
+		}
+	}()
+	return listener.Addr().String()
+}
+
+func lx01Client(t *testing.T, address string, maxVersion string) Conn {
+	t.Helper()
+	clientConfig, err := newUTLSClient(context.Background(), log.NewNOPFactory().Logger(), address, option.OutboundTLSOptions{
+		Enabled:    true,
+		ServerName: "example.com",
+		Insecure:   true,
+		ALPN:       []string{"h2"},
+		MaxVersion: maxVersion,
+		UTLS: &option.OutboundUTLSOptions{
+			Enabled:     true,
+			Fingerprint: "chrome",
+		},
+	}, false)
+	require.NoError(t, err)
+	raw, err := net.Dial("tcp", address)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = raw.Close() })
+	handshakeContext, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	conn, err := ClientHandshake(handshakeContext, raw, clientConfig)
+	require.NoError(t, err)
+	return conn
+}
+
+func lx01UConn(t *testing.T, conn Conn) *utls.UConn {
+	t.Helper()
+	// ClientHandshake wraps the TLS conn (badtls read-wait), and the wrappers
+	// expose their upstream. Walk it instead of assuming one layer.
+	var current any = conn
+	for depth := 0; depth < 5; depth++ {
+		if uConn, isUConn := current.(*utls.UConn); isUConn {
+			return uConn
+		}
+		upstream, hasUpstream := current.(interface{ Upstream() any })
+		if !hasUpstream {
+			break
+		}
+		current = upstream.Upstream()
+	}
+	t.Fatalf("no *utls.UConn in the wrapper chain, ended at %T", current)
+	return nil
+}
+
+// TestLX01ALPNReleaseAfterHandshake is the core-side contract: after a
+// successful TLS 1.3 handshake through the ALPN wrapper the greeting and the
+// key-share private keys are gone, the negotiated protocol is still the one the
+// caller asked for, a second HandshakeContext does not rebuild, and the
+// connection still echoes.
+func TestLX01ALPNReleaseAfterHandshake(t *testing.T) {
+	address := startLX01EchoServer(t, tls.VersionTLS13, []string{"h2"})
+	clientConfig, err := newUTLSClient(context.Background(), log.NewNOPFactory().Logger(), address, option.OutboundTLSOptions{
+		Enabled:    true,
+		ServerName: "example.com",
+		Insecure:   true,
+		ALPN:       []string{"h2"},
+		UTLS: &option.OutboundUTLSOptions{
+			Enabled:     true,
+			Fingerprint: "chrome",
+		},
+	}, false)
+	require.NoError(t, err)
+	raw, err := net.Dial("tcp", address)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = raw.Close() })
+	conn, err := clientConfig.Client(raw)
+	require.NoError(t, err)
+
+	uConn := lx01UConn(t, conn)
+	// Precondition, on the very connection the wrapper is about to handshake:
+	// the greeting and the key shares exist. A release that does nothing cannot
+	// pass the post-conditions below.
+	require.NoError(t, uConn.BuildHandshakeState())
+	require.NotNil(t, uConn.HandshakeState.Hello, "greeting must exist before the handshake")
+	require.NotNil(t, uConn.HandshakeState.State13.KeyShareKeys, "key shares must exist before the handshake")
+
+	handshakeContext, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	require.NoError(t, conn.HandshakeContext(handshakeContext))
+	require.EqualValues(t, utls.VersionTLS13, conn.ConnectionState().Version)
+
+	// The released shape.
+	require.Nil(t, uConn.HandshakeState.Hello, "greeting survived the release")
+	require.Nil(t, uConn.HandshakeState.ServerHello, "ServerHello survived the release")
+	require.Nil(t, uConn.HandshakeState.State13.KeyShareKeys, "key-share private keys survived the release")
+	require.Nil(t, uConn.Extensions, "extension objects survived the release")
+
+	// The ALPN override still reached the wire and the connection still works.
+	require.Equal(t, "h2", conn.ConnectionState().NegotiatedProtocol,
+		"the one-shot ALPN override must produce the same protocol as the upstream wrapper")
+
+	message := []byte("lx01-echo")
+	_, err = conn.Write(message)
+	require.NoError(t, err)
+	echo := make([]byte, len(message))
+	_, err = io.ReadFull(conn, echo)
+	require.NoError(t, err)
+	require.Equal(t, message, echo)
+
+	require.NoError(t, conn.HandshakeContext(context.Background()),
+		"a second HandshakeContext after the release must be the fast path, not a rebuild")
+}
+
+// TestLX01ReleaseUsesTheForkMethod pins the wiring: the release has to go
+// through the fork's method, because only the fork can drop clientHelloSpec and
+// the ECH context. If this build used metacubex/utls the fallback would clear
+// the exported fields only, and the test below would fail on the private ones.
+func TestLX01ReleaseUsesTheForkMethod(t *testing.T) {
+	address := startLX01EchoServer(t, tls.VersionTLS13, []string{"h2"})
+	conn := lx01Client(t, address, "")
+	uConn := lx01UConn(t, conn)
+	_, isReleaser := any(uConn).(interface{ ReleaseHandshakeState() })
+	require.True(t, isReleaser, "the pinned uTLS fork must provide ReleaseHandshakeState")
+	// BuildHandshakeState after the release is the failure the old wrapper
+	// would have hit as a nil dereference; the fork turns it into this error.
+	err := uConn.BuildHandshakeState()
+	require.ErrorIs(t, err, utls.ErrHandshakeStateReleased)
+}
+
+// TestLX01TLS12KeepsHandshakeState is the other half of the guard: a TLS 1.2
+// connection can renegotiate, and uTLS rebuilds the hello for that, so the
+// release must be a no-op. A plain TLS 1.2 handshake is the reachable path here;
+// the renegotiation itself is not exercised (no product server sends
+// HelloRequest), which is why the state is asserted instead.
+func TestLX01TLS12KeepsHandshakeState(t *testing.T) {
+	address := startLX01EchoServer(t, tls.VersionTLS12, []string{"h2"})
+	conn := lx01Client(t, address, "1.2")
+	uConn := lx01UConn(t, conn)
+	require.EqualValues(t, utls.VersionTLS12, conn.ConnectionState().Version)
+	require.NotNil(t, uConn.HandshakeState.Hello, "TLS 1.2 greeting must be kept for renegotiation")
+}
+
+// TestLX01RealityReleaseAfterHandshake runs the REALITY wire path and asserts the
+// release happens only after the server was verified.
+func TestLX01RealityReleaseAfterHandshake(t *testing.T) {
+	client, serverPrivateKey := newRealityClientWithServerKey(t, C.RealityKeyShareClassical)
+	var shortID [8]byte
+	_, err := hex.Decode(shortID[:], []byte(realityTestShortID))
+	require.NoError(t, err)
+
+	camouflageAddress := startCamouflageTLSServer(t, realityTestServerName)
+	clientConn, serverConn := net.Pipe()
+	t.Cleanup(func() {
+		_ = clientConn.Close()
+		_ = serverConn.Close()
+	})
+	serverConfig := &utls.RealityConfig{
+		Type: "tcp",
+		Dest: camouflageAddress,
+		DialContext: func(ctx context.Context, network string, address string) (net.Conn, error) {
+			var dialer net.Dialer
+			return dialer.DialContext(ctx, network, address)
+		},
+		ServerNames: map[string]bool{realityTestServerName: true},
+		PrivateKey:  serverPrivateKey,
+		ShortIds:    map[[8]byte]bool{shortID: true},
+		Config: utls.Config{
+			Time: time.Now,
+		},
+	}
+	go func() {
+		_, _ = utls.RealityServer(context.Background(), serverConn, serverConfig)
+	}()
+
+	handshakeContext, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	conn, err := client.ClientHandshake(handshakeContext, clientConn)
+	require.NoError(t, err)
+	wrapper, isWrapper := conn.(*realityClientConnWrapper)
+	require.True(t, isWrapper, "REALITY must return its own wrapper, got %T", conn)
+	require.EqualValues(t, utls.VersionTLS13, wrapper.ConnectionState().Version)
+	require.Nil(t, wrapper.UConn.HandshakeState.Hello, "REALITY greeting survived the release")
+	require.Nil(t, wrapper.UConn.HandshakeState.State13.KeyShareKeys,
+		"REALITY key-share private keys survived the release")
+}
