@@ -41,6 +41,12 @@ var ackWaitBudgetLx = 10 * time.Second
 // a real zero-window peer needs a packet filter.
 var ackWaitFn = writeAndWaitAck
 
+// errAckWaitBudget marks the ONE outcome that may be reported as success: the fragment was written and
+// only the ACK wait was abandoned because the budget (or Close) ended it. It is produced after the
+// write returns, so a write error can never be mistaken for "we gave up waiting" - which is exactly the
+// confusion the round-08 review found in the wrapper below.
+var errAckWaitBudget = errors.New("tlsfragment: fragment written, ACK wait abandoned")
+
 type ackWaitLx struct {
 	initOnce  sync.Once
 	closeOnce sync.Once
@@ -65,6 +71,11 @@ func (c *Conn) writeAndWaitAckLx(payload []byte) error {
 	stop := context.AfterFunc(c.lx.closed, cancel)
 	defer stop()
 	err := ackWaitFn(ctx, c.tcpConn, payload, c.fallbackDelay)
+	if errors.Is(err, errAckWaitBudget) {
+		// Only the wait was abandoned, after the fragment was written. That is a statement about the
+		// write, so it is decided before anything about the context.
+		return nil
+	}
 	if err == nil || ctx.Err() == nil {
 		return err
 	}
@@ -73,10 +84,9 @@ func (c *Conn) writeAndWaitAckLx(payload []byte) error {
 		return net.ErrClosed
 	case c.ctx.Err() != nil:
 		return c.ctx.Err()
-	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		// The fragment is written; only the wait is given up.
-		return nil
 	default:
+		// The deadline fired while the writer was still reporting a real failure. It is a failure:
+		// a bare deadline says nothing about whether the fragment left this process.
 		return err
 	}
 }

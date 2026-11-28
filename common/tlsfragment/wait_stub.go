@@ -13,6 +13,6 @@ func writeAndWaitAck(ctx context.Context, conn *net.TCPConn, payload []byte, fal
 	if err != nil {
 		return err
 	}
-	time.Sleep(fallbackDelay)
+	sleepAckFallback(ctx, fallbackDelay)
 	return nil
 }

@@ -138,12 +138,15 @@ func TestLX15AckWaitBudget(t *testing.T) {
 
 	conn := lx15Conn(t, func(ctx context.Context, _ *net.TCPConn, _ []byte, _ time.Duration) error {
 		<-ctx.Done()
-		return ctx.Err()
+		// The production writer returns this AFTER a successful write; the wrapper may only treat
+		// this sentinel as success. A bare ctx.Err() here would now be an error, which is the point
+		// of the round-08 review's R1-03.
+		return errAckWaitBudget
 	})
 	start := time.Now()
 	err := conn.writeAndWaitAckLx(syntheticClientHello(4 * 1024))
 	elapsed := time.Since(start)
-	require.NoError(t, err, "an expired ACK budget is not a failed write")
+	require.NoError(t, err, "a completed write whose wait was abandoned is not a failed write")
 	require.GreaterOrEqual(t, elapsed, ackWaitBudgetLx)
 	require.Less(t, elapsed, 4*ackWaitBudgetLx)
 

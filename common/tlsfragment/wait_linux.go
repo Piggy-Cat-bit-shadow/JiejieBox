@@ -20,7 +20,8 @@ func writeAndWaitAck(ctx context.Context, conn *net.TCPConn, payload []byte, fal
 		for {
 			select {
 			case <-ctx.Done():
-				return ctx.Err()
+				// The write already succeeded; only this wait is over.
+				return errAckWaitBudget
 			default:
 			}
 			tcpInfo, err := unix.GetsockoptTCPInfo(int(fd), unix.IPPROTO_TCP, unix.TCP_INFO)
@@ -30,11 +31,11 @@ func writeAndWaitAck(ctx context.Context, conn *net.TCPConn, payload []byte, fal
 			if tcpInfo.Unacked == 0 {
 				if time.Since(start) <= 20*time.Millisecond {
 					// under transparent proxy
-					time.Sleep(fallbackDelay)
+					sleepAckFallback(ctx, fallbackDelay)
 				}
 				return nil
 			}
-			time.Sleep(10 * time.Millisecond)
+			sleepAckPoll(ctx)
 		}
 	})
 }
