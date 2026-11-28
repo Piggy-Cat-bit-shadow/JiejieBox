@@ -256,7 +256,10 @@ func (t *http3FallbackTransport) roundTripHTTP3(request *http.Request) (*http.Re
 		// request's context cancellation. Measured in the round-07 audit, finding A-05.
 		if IsH3IdentityFailure(probe.err) {
 			// Terminal: no fallback, because the peer would refuse the fallback leg too, and no
-			// ladder, because this is not a transport verdict.
+			// ladder, because this is not a transport verdict. The request body is ours to release:
+			// it never reached a transport, so nothing else will close it. A one-shot body left
+			// behind here is a leaked file handle and a producer blocked in Read forever.
+			closeRequestBody(request)
 			return nil, probe.err
 		}
 		t.recordH3AttemptFailure(request, authority, attempt, probe.err)
@@ -292,6 +295,8 @@ func (t *http3FallbackTransport) roundTripHTTP3Cold(request *http.Request, autho
 		return cold.response, nil
 	}
 	if IsH3IdentityFailure(cold.err) {
+		// Same ownership rule as the probe path: nothing read this body, so closing it is ours.
+		closeRequestBody(request)
 		return nil, cold.err
 	}
 	t.recordH3AttemptFailure(request, authority, attempt, cold.err)
@@ -693,6 +698,9 @@ func (t *http3FallbackTransport) roundTripHTTP3Race(request *http.Request, autho
 			}
 			if raceResult.h3 {
 				if IsH3IdentityFailure(raceResult.err) && len(cancels) == 1 {
+					// finish(-1) releases both legs' body owners; the caller's original body is
+					// released here, since this return bypasses the HTTP/2 leg that would have
+					// taken it.
 					// The H3 leg was refused on identity grounds and HTTP/2 has not been
 					// dispatched yet: do not dispatch it. The same peer would refuse that leg for
 					// the same reason, so the only thing a second attempt would produce is a

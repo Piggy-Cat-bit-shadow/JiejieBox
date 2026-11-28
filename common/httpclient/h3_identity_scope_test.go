@@ -45,6 +45,64 @@ func (f *vvCountingFallback) Close() error          { return nil }
 // grounds BEFORE the fallback delay has elapsed, dispatching HTTP/2 afterwards can only produce a
 // second, more confusing error: the same peer would refuse that leg for the same reason. The identity
 // verdict has to end the attempt.
+// countingBody is a one-shot body that records how many times it is closed.
+type countingBody struct {
+	reads  int
+	closes atomic.Int64
+}
+
+func (b *countingBody) Read(p []byte) (int, error) {
+	b.reads++
+	return 0, io.EOF
+}
+
+func (b *countingBody) Close() error {
+	b.closes.Add(1)
+	return nil
+}
+
+// TestIdentityFailureReleasesTheRequestBody is R2-01.
+//
+// A one-shot body (no GetBody) that never reached a transport has nobody else to close it. Before
+// the fix the identity short-circuit returned without closing it, so every such failure leaked a
+// file handle and could leave a producer blocked in Read forever.
+func TestIdentityFailureReleasesTheRequestBody(t *testing.T) {
+	server := startRetrySafetyH3Server(t, okHandler)
+	h2 := &vvCountingFallback{err: errors.New("h2 fallback reached")}
+
+	transport := &http3FallbackTransport{
+		h3Transport: &http3.Transport{
+			TLSClientConfig: &stdTLS.Config{ServerName: "example.test"},
+			QUICConfig:      &quic.Config{HandshakeIdleTimeout: 2 * time.Second},
+			Dial: func(ctx context.Context, _ string, tlsConfig *stdTLS.Config, quicConfig *quic.Config) (*quic.Conn, error) {
+				return dialRetrySafetyH3(server.address)(ctx, tlsConfig, quicConfig)
+			},
+		},
+		h2Fallback:    h2,
+		fallbackDelay: 5 * time.Second,
+		broken:        make(map[string]http3BrokenEntry),
+	}
+	t.Cleanup(func() { _ = transport.Close() })
+
+	body := &countingBody{}
+	request, err := http.NewRequest(http.MethodPut, "https://"+server.address+"/body-ownership", body)
+	require.NoError(t, err)
+	// A one-shot upload: nothing can rebuild it, which is exactly the shape that used to be dropped.
+	request.GetBody = nil
+
+	_, roundTripErr := transport.RoundTrip(request)
+	t.Logf("identity body ownership: err=%v closes=%d reads=%d h2FallbackCalls=%d",
+		roundTripErr, body.closes.Load(), body.reads, h2.calls.Load())
+
+	require.Error(t, roundTripErr)
+	require.True(t, IsH3IdentityFailure(roundTripErr),
+		"the caller must see the identity verdict")
+	require.Zero(t, h2.calls.Load(),
+		"an identity verdict must not dispatch HTTP/2")
+	require.EqualValues(t, 1, body.closes.Load(),
+		"the body that never reached a transport must be closed exactly once")
+}
+
 func TestColdIdentityFailureDoesNotDispatchHTTP2(t *testing.T) {
 	server := startRetrySafetyH3Server(t, okHandler)
 	h2 := &vvCountingFallback{err: errors.New("h2 fallback reached")}
