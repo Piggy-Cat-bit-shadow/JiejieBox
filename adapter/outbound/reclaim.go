@@ -99,11 +99,52 @@ type DeferredExpansion interface {
 }
 
 // DeferredReclaimPolicy is the budget and the cadence of the sweep.
+// ResidencyUnit classifies what an expansion costs, so a budget can hold heavy and light objects to
+// different caps. The zero value is the ordinary case (an outbound whose expansion is kilobytes), which
+// is why every existing implementer keeps working untouched.
+type ResidencyUnit uint8
+
+const (
+	// ResidencyUnitDefault is an expansion on the scale this tree has always measured: one lazy
+	// outbound runtime, kilobytes.
+	ResidencyUnitDefault ResidencyUnit = iota
+	// ResidencyUnitHeavy is an expansion on the scale of a device or a tunnel stack: megabytes, and
+	// the reason a count cap matters more than a byte cap.
+	ResidencyUnitHeavy
+)
+
+// unitCap returns the configured count cap for a unit, and whether per-unit accounting is on at all.
+// A unit with no entry is capped by MaxExpanded, so a policy that lists only the heavy unit still holds
+// everything else to the global number.
+// isZero reports whether the policy was never configured. It replaces a struct comparison, which a map
+// field makes impossible.
+func (p DeferredReclaimPolicy) isZero() bool {
+	return p.MaxExpanded == 0 && p.MaxBytes == 0 && p.AssumedExpansionBytes == 0 &&
+		p.MaxEvictionsPerSweep == 0 && p.MinInterval == 0 && p.MaxExpandedPerUnit == nil
+}
+
+func (p DeferredReclaimPolicy) unitCap(unit ResidencyUnit) (int, bool) {
+	if p.MaxExpandedPerUnit == nil {
+		return 0, false
+	}
+	if cap, found := p.MaxExpandedPerUnit[unit]; found {
+		return cap, true
+	}
+	if p.MaxExpanded > 0 {
+		return p.MaxExpanded, true
+	}
+	return 0, false
+}
+
 type DeferredReclaimPolicy struct {
 	// MaxExpanded is the hard cap on simultaneously expanded deferred nodes. Zero disables the cap
 	// (not the sweep); a negative value disables reclamation entirely (see
 	// Manager.DisableDeferredReclaim).
 	MaxExpanded int
+	// MaxExpandedPerUnit, when set, holds each residency unit to its own count cap instead of the
+	// single MaxExpanded. A unit with no entry falls back to MaxExpanded. It is nil by default, and
+	// nil means exactly the previous behaviour.
+	MaxExpandedPerUnit map[ResidencyUnit]int
 	// MaxBytes is the estimated total the expansions may hold. The estimate per node comes from its
 	// own observation, or from AssumedExpansionBytes when the protocol does not estimate.
 	MaxBytes int64
@@ -213,6 +254,9 @@ type ReclaimResult struct {
 	// DeferredByBudget is how many candidates were left for a later sweep because this one hit
 	// MaxEvictionsPerSweep.
 	DeferredByBudget int
+	// EvictedByUnit breaks the evictions down per residency unit, so a policy with per-unit caps
+	// can be checked against what actually happened. Nil unless per-unit accounting is configured.
+	EvictedByUnit map[ResidencyUnit]int
 }
 
 // deferredReclaimState is the manager's own half of the policy: the settings, the single-flight flag
@@ -454,8 +498,13 @@ func (m *Manager) ReclaimDeferredExpansions(ctx context.Context, cause ReclaimCa
 		estimated int64
 		idleFor   time.Duration
 		sequence  int
+		unit      ResidencyUnit
 	}
 	var candidates []candidate
+	// expandedPerUnit is what the per-unit caps are compared against. It is filled even when no
+	// per-unit cap is configured, because the cost is one map increment per expanded node and the
+	// alternative is a second pass over the same observation.
+	expandedPerUnit := make(map[ResidencyUnit]int, 2)
 	estimatedTotal := int64(0)
 	for sequence, object := range m.deferredExpansionCandidates(ctx) {
 		deferred, isDeferred := object.(DeferredExpansion)
@@ -476,11 +525,13 @@ func (m *Manager) ReclaimDeferredExpansions(ctx context.Context, cause ReclaimCa
 			result.InUse++
 			continue
 		}
+		expandedPerUnit[observation.Unit]++
 		candidates = append(candidates, candidate{
 			object:    deferred,
 			estimated: estimated,
 			idleFor:   observation.IdleFor,
 			sequence:  sequence,
+			unit:      observation.Unit,
 		})
 	}
 	result.EstimatedBytes = estimatedTotal
@@ -497,8 +548,20 @@ func (m *Manager) ReclaimDeferredExpansions(ctx context.Context, cause ReclaimCa
 	evictions := 0
 	for _, candidate := range candidates {
 		overCount := policy.MaxExpanded > 0 && remaining > policy.MaxExpanded
+		// A configured per-unit cap can require an eviction even when the global count is inside its
+		// budget: the global cap may be generous precisely because the heavy unit has its own.
+		overUnit := false
+		if cap, hasCap := policy.unitCap(candidate.unit); hasCap && cap >= 0 && expandedPerUnit[candidate.unit] > cap {
+			overUnit = true
+		}
 		overBytes := policy.MaxBytes > 0 && remainingBytes > policy.MaxBytes
-		if !overCount && !overBytes {
+		if !overUnit && !overCount && !overBytes {
+			if policy.MaxExpandedPerUnit != nil {
+				// This candidate is inside its own cap, but another unit may still be over. With a single
+				// counter the loop could stop here; with several, stopping would leave the over-cap unit
+				// untouched whenever it sorts behind an ordinary one.
+				continue
+			}
 			break
 		}
 		if evictions >= policy.MaxEvictionsPerSweep && policy.MaxEvictionsPerSweep > 0 {
@@ -516,6 +579,15 @@ func (m *Manager) ReclaimDeferredExpansions(ctx context.Context, cause ReclaimCa
 		result.ReleasedBytes += candidate.estimated
 		remaining--
 		remainingBytes -= candidate.estimated
+		if expandedPerUnit[candidate.unit] > 0 {
+			expandedPerUnit[candidate.unit]--
+		}
+		if policy.MaxExpandedPerUnit != nil {
+			if result.EvictedByUnit == nil {
+				result.EvictedByUnit = make(map[ResidencyUnit]int, 2)
+			}
+			result.EvictedByUnit[candidate.unit]++
+		}
 	}
 	// The expansion count is NOT corrected here. An earlier version stored "expanded after this
 	// sweep" back into it, which silently discarded every publish that happened DURING the sweep -

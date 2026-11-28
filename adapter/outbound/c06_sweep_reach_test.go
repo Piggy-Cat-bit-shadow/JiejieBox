@@ -28,6 +28,7 @@ type countingEndpoint struct {
 	tag      string
 	evicted  int
 	observed int
+	unit     ResidencyUnit
 }
 
 func (e *countingEndpoint) Type() string                                   { return "test-endpoint" }
@@ -49,6 +50,7 @@ func (e *countingEndpoint) ExpansionObservation() ExpansionObservation {
 	observation := ExpansionObservation{Expanded: true, EstimatedBytes: 1 << 20}
 	// Idle is a method on the observation (it keys on the last dial), so the endpoint reports itself
 	// idle by never having been dialled rather than by a field.
+	observation.Unit = e.unit
 	return observation
 }
 
