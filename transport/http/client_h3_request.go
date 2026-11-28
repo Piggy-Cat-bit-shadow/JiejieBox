@@ -331,6 +331,11 @@ func isExtendedConnectRequest(request *http.Request) bool {
 func (c *http3ClientImpl) openConnectStream(ctx context.Context, request *http.Request) (*http3.RequestStream, *http3.ClientConn, error) {
 	clientConn, err := c.acquire(ctx)
 	if err != nil {
+		if c.closed.Load() {
+			// We closed the client while this request was acquiring. A shutdown must not be
+			// reported as an HTTP/3 transport failure, and must not cascade into a TCP dial.
+			return nil, nil, errHTTP3ClientClosed
+		}
 		return nil, nil, err
 	}
 	stream, err := clientConn.OpenRequestStream(ctx)
@@ -361,6 +366,12 @@ func (c *http3ClientImpl) openConnectStream(ctx context.Context, request *http.R
 		stopSetupCancel()
 		stream.CancelRead(quic.StreamErrorCode(h3StreamErrorCodeRequestCanceled))
 		_ = stream.Close()
+		// Our own Close is not a statement about the peer, and it is not a statement about HTTP/3
+		// either. Reporting it as a transport failure made a shutdown dial TCP and write a health
+		// verdict; reporting it as "not sent" invited a fallback for a request nobody cancelled.
+		if c.closed.Load() {
+			return nil, nil, errHTTP3ClientClosed
+		}
 		if errors.Is(cause, errHTTP3ExtendedConnectUnsupported) {
 			// A definitive capability answer: it outranks our own window expiring.
 			return nil, nil, cause
@@ -378,6 +389,12 @@ func (c *http3ClientImpl) openConnectStream(ctx context.Context, request *http.R
 			// The peer ANSWERED. The setup context expiring afterwards cannot change an answer that
 			// was already decoded, and rewriting it to "response pending" is what made the caller
 			// fall back and open a SECOND tunnel for a request the peer had already decided.
+			return nil, nil, cause
+		}
+		// An identity verdict outranks our window expiring. The peer already decided; rewriting it
+		// into "nothing was sent, try another version" both hides the cause and starts a downgrade
+		// that the same peer would refuse identically.
+		if httpclient.IsH3IdentityFailure(cause) {
 			return nil, nil, cause
 		}
 		if ctx.Err() != nil {

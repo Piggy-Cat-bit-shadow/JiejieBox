@@ -39,6 +39,50 @@ func (f *vvCountingFallback) RoundTrip(*http.Request) (*http.Response, error) {
 func (f *vvCountingFallback) CloseIdleConnections() {}
 func (f *vvCountingFallback) Close() error          { return nil }
 
+// TestColdIdentityFailureDoesNotDispatchHTTP2 is R1-03a.
+//
+// A GET is idempotent, so the cold path races both legs. When the HTTP/3 leg is refused on identity
+// grounds BEFORE the fallback delay has elapsed, dispatching HTTP/2 afterwards can only produce a
+// second, more confusing error: the same peer would refuse that leg for the same reason. The identity
+// verdict has to end the attempt.
+func TestColdIdentityFailureDoesNotDispatchHTTP2(t *testing.T) {
+	server := startRetrySafetyH3Server(t, okHandler)
+	h2 := &vvCountingFallback{err: errors.New("h2 fallback reached")}
+
+	transport := &http3FallbackTransport{
+		h3Transport: &http3.Transport{
+			TLSClientConfig: &stdTLS.Config{ServerName: "example.test"},
+			QUICConfig:      &quic.Config{HandshakeIdleTimeout: 2 * time.Second},
+			Dial: func(ctx context.Context, _ string, tlsConfig *stdTLS.Config, quicConfig *quic.Config) (*quic.Conn, error) {
+				return dialRetrySafetyH3(server.address)(ctx, tlsConfig, quicConfig)
+			},
+		},
+		h2Fallback: h2,
+		// Long enough that the identity answer always arrives first.
+		fallbackDelay: 5 * time.Second,
+		broken:        make(map[string]http3BrokenEntry),
+	}
+	t.Cleanup(func() { _ = transport.Close() })
+
+	request, err := http.NewRequest(http.MethodGet, "https://"+server.address+"/identity-race", nil)
+	require.NoError(t, err)
+	response, roundTripErr := transport.RoundTrip(request)
+	if response != nil {
+		_, _ = io.ReadAll(response.Body)
+		_ = response.Body.Close()
+	}
+	t.Logf("cold identity race: err=%v h3Broken=%v h2FallbackCalls=%d",
+		roundTripErr, transport.h3Broken(server.address), h2.calls.Load())
+
+	require.Error(t, roundTripErr)
+	require.True(t, IsH3IdentityFailure(roundTripErr),
+		"the caller must see the identity verdict, not a fallback leg's error")
+	require.False(t, transport.h3Broken(server.address),
+		"an identity verdict must not arm the ladder")
+	require.Zero(t, h2.calls.Load(),
+		"HTTP/2 must not be dispatched: the peer would refuse it for the same reason")
+}
+
 func TestIdentityFailureDoesNotChargeTheControlPlaneLadder(t *testing.T) {
 	server := startRetrySafetyH3Server(t, okHandler)
 	h2 := &vvCountingFallback{err: errors.New("h2 fallback reached")}

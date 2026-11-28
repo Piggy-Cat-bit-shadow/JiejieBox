@@ -692,6 +692,14 @@ func (t *http3FallbackTransport) roundTripHTTP3Race(request *http.Request, autho
 				return raceResult.response, nil
 			}
 			if raceResult.h3 {
+				if IsH3IdentityFailure(raceResult.err) && len(cancels) == 1 {
+					// The H3 leg was refused on identity grounds and HTTP/2 has not been
+					// dispatched yet: do not dispatch it. The same peer would refuse that leg for
+					// the same reason, so the only thing a second attempt would produce is a
+					// confusing error on top of the real one.
+					finish(-1)
+					return nil, raceResult.err
+				}
 				// recordH3AttemptFailure itself refuses an identity verdict, so the ladder is
 				// protected here without a special case: nothing to arm, and the race keeps its
 				// normal convergence (the other leg may still answer, which serves the business).

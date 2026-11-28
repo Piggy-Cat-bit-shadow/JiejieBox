@@ -356,6 +356,7 @@ func startClosingH3Peer(t *testing.T) (address string) {
 // itself makes for errHTTP3PreSend. This is the one transport-failure stage that escapes the
 // fallback, and it is a "the handshake worked, the server is not serving HTTP/3" shape, which is
 // exactly what a healthy HTTP/2 listener elsewhere on the same endpoint is for.
+
 func TestConnectionDeathBeforeSettingsFallsBackAndRemembers(t *testing.T) {
 	for _, kind := range []string{"stream", "tunnel"} {
 		t.Run(kind, func(t *testing.T) {

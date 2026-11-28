@@ -201,9 +201,19 @@ func (c *Client) connectQUICOnce(ctx context.Context, congestionControl func(*qu
 		udpConn.Close()
 		err = E.New("server negotiated ALPN ", strconv.Quote(negotiated), ", expected h3")
 		if c.logger != nil {
+			// Whether anything follows depends on the configuration. Saying "falling back" while
+			// nothing falls back is the false signal this round exists to remove: under strict
+			// HTTP/3 this attempt simply failed and will fail again.
+			consequence := "; check tls.alpn on both sides"
+			if c.quicFallback {
+				consequence += "; the HTTP/2 fallback is enabled, so this network generation " +
+					"retries over HTTP/2"
+			} else {
+				consequence += "; HTTP/2 fallback is DISABLED for this outbound, so this failure " +
+					"is final - no HTTP/2 attempt will be made"
+			}
 			c.logger.Warn("trusttunnel: HTTP/3 server negotiated ALPN ", strconv.Quote(negotiated),
-				", expected ", strconv.Quote(http3.NextProtoH3),
-				"; check tls.alpn on both sides. Falling back to HTTP/2 for this network generation")
+				", expected ", strconv.Quote(http3.NextProtoH3), consequence)
 		}
 		return nil, attempt.Done(err), err
 	}

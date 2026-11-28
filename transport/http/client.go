@@ -700,6 +700,11 @@ func (c *Client) dialContext(ctx context.Context, network string, destination M.
 			// not change the answer, and a second CONNECT over HTTP/2 would duplicate a request
 			// the peer already handled.
 			return nil, err
+		} else if c.closed.Load() {
+			// The generation bump that made this look superseded came from OUR OWN Close, not
+			// from a network change. Continuing on the TCP path would dial for a request nobody
+			// is waiting for and report a peer fault that never happened.
+			return nil, errHTTP3ClientClosed
 		} else if errors.Is(err, errHTTP3DialSuperseded) {
 			// The dial belongs to the network being left. This call continues on the new
 			// network's TCP path; nothing is remembered about the peer.
@@ -711,6 +716,10 @@ func (c *Client) dialContext(ctx context.Context, network string, destination M.
 		} else if errors.Is(err, errHTTP3ResponsePending) {
 			// The request header went out and the response did not arrive. The proxy may already
 			// have opened the tunnel; repeating the CONNECT on another version would duplicate it.
+			return nil, err
+		} else if errors.Is(err, errHTTP3ClientClosed) {
+			// WE closed the client. A shutdown is not a verdict about the peer, and a
+			// fallback cannot serve a request nobody is waiting for: return it.
 			return nil, err
 		} else if !probeExpired && !errors.Is(err, ErrHTTP3Unavailable) {
 			return nil, err
@@ -923,8 +932,13 @@ const (
 var http3EstablishTimeout = 3 * time.Second
 
 var (
-	ErrHTTP2Unsupported           = E.New("server does not support HTTP/2")
-	ErrHTTP3Unavailable           = E.New("HTTP/3 unavailable")
+	ErrHTTP2Unsupported = E.New("server does not support HTTP/2")
+	ErrHTTP3Unavailable = E.New("HTTP/3 unavailable")
+	// errHTTP3ClientClosed means THIS process closed the client while the request
+	// was in flight. It is deliberately private and distinct from net.ErrClosed:
+	// every quic-go error unwraps to net.ErrClosed whatever its code, so that
+	// sentinel cannot tell a shutdown from a peer fault.
+	errHTTP3ClientClosed          = E.New("HTTP/3 client closed")
 	errExtendedConnectUnsupported = E.New("server does not support HTTP/2 extended CONNECT")
 	errExtendedConnectUnavailable = E.New("HTTP/2 extended CONNECT is unavailable in this build: Go 1.27+ requires the badlinkname build tag")
 	// errHTTP3ExtendedConnectUnsupported is a capability answer, not a transport failure: the
