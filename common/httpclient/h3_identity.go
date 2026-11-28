@@ -1,4 +1,4 @@
-package http
+package httpclient
 
 // Identity failures are not transport verdicts.
 //
@@ -10,9 +10,10 @@ package http
 // HTTP/3 client, and it is what "do not let a downgrade paper over an authentication failure" means
 // in practice.
 //
-// It is written out rather than shared because the two packages classify different transports: the
-// tunnel path sees a QUIC handshake it owns, this one sees the error chain from quic-go plus the
-// standard library's x509 types. The predicates are the same on purpose.
+// It lives here because two transports need it: the HTTP/3 client in transport/http and the
+// control-plane H3 transport in this package. Both see an error chain from quic-go plus the
+// standard library's x509 types, so one predicate serves both - and a second copy would be the kind
+// of duplicate that drifts.
 
 import (
 	"crypto/tls"
@@ -25,9 +26,9 @@ import (
 // quicCryptoErrorBase is the QUIC transport error code base for CRYPTO_ERROR (RFC 9001 §4.8).
 const quicCryptoErrorBase = 0x0100
 
-// isH3IdentityFailure reports whether err is a peer-identity failure rather than a statement about
+// IsH3IdentityFailure reports whether err is a peer-identity failure rather than a statement about
 // the availability of HTTP/3.
-func isH3IdentityFailure(err error) bool {
+func IsH3IdentityFailure(err error) bool {
 	if err == nil {
 		return false
 	}

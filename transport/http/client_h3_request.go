@@ -12,6 +12,7 @@ import (
 
 	"github.com/sagernet/quic-go"
 	"github.com/sagernet/quic-go/http3"
+	"github.com/sagernet/sing-box/common/httpclient"
 	E "github.com/sagernet/sing/common/exceptions"
 	M "github.com/sagernet/sing/common/metadata"
 )
@@ -340,6 +341,11 @@ func (c *http3ClientImpl) openConnectStream(ctx context.Context, request *http.R
 			// request header was NEVER written, so a second attempt on another version is safe.
 			return nil, nil, E.Cause(errHTTP3PreSend, ctx.Err())
 		}
+		if httpclient.IsH3IdentityFailure(err) {
+			// certificate_required and friends: the peer rejected this client's identity,
+			// which says nothing about whether HTTP/3 works on this path.
+			return nil, nil, err
+		}
 		return nil, nil, E.Cause1(ErrHTTP3Unavailable, err)
 	}
 	stopSetupCancel := context.AfterFunc(ctx, func() {
@@ -398,7 +404,13 @@ func (c *http3ClientImpl) openConnectStream(ctx context.Context, request *http.R
 		// handshake) produced an error that neither fell back to HTTP/2 nor recorded the attempt.
 		// Every reconnect then repeated the same dead end while the same endpoint's HTTP/2 was
 		// healthy. See the round-07 audit, finding B-05.
-		return fail(E.Cause1(ErrHTTP3Unavailable, context.Cause(clientConn.Context())), false)
+		cause := context.Cause(clientConn.Context())
+		if httpclient.IsH3IdentityFailure(cause) {
+			// certificate_required and friends arrive as a connection-level alert. It is still an
+			// identity verdict, not a transport one.
+			return fail(cause, false)
+		}
+		return fail(E.Cause1(ErrHTTP3Unavailable, cause), false)
 	case <-ctx.Done():
 		return fail(ctx.Err(), false)
 	}

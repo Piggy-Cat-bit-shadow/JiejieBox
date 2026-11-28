@@ -254,6 +254,11 @@ func (t *http3FallbackTransport) roundTripHTTP3(request *http.Request) (*http.Re
 		// Without this split a non-idempotent POST was simply failed (retryOverH2AfterSentAttempt
 		// refuses to replay it), with zero executions on both ends, and the error was the previous
 		// request's context cancellation. Measured in the round-07 audit, finding A-05.
+		if IsH3IdentityFailure(probe.err) {
+			// Terminal: no fallback, because the peer would refuse the fallback leg too, and no
+			// ladder, because this is not a transport verdict.
+			return nil, probe.err
+		}
 		t.recordH3AttemptFailure(request, authority, attempt, probe.err)
 		if !probe.sent {
 			return t.h2FallbackRoundTrip(request)
@@ -285,6 +290,9 @@ func (t *http3FallbackTransport) roundTripHTTP3Cold(request *http.Request, autho
 	if cold.err == nil {
 		t.clearH3Broken(authority, attempt)
 		return cold.response, nil
+	}
+	if IsH3IdentityFailure(cold.err) {
+		return nil, cold.err
 	}
 	t.recordH3AttemptFailure(request, authority, attempt, cold.err)
 	if !cold.sent {
@@ -684,6 +692,9 @@ func (t *http3FallbackTransport) roundTripHTTP3Race(request *http.Request, autho
 				return raceResult.response, nil
 			}
 			if raceResult.h3 {
+				// recordH3AttemptFailure itself refuses an identity verdict, so the ladder is
+				// protected here without a special case: nothing to arm, and the race keeps its
+				// normal convergence (the other leg may still answer, which serves the business).
 				t.recordH3AttemptFailure(request, authority, attempt, raceResult.err)
 				h3Err = raceResult.err
 				if len(cancels) == 1 {
@@ -868,6 +879,12 @@ func (t *http3FallbackTransport) recordH3AttemptFailure(request *http.Request, a
 	if isH3RequestRejected(err) {
 		// The peer explicitly did not process the request: a retry may be safe, but the
 		// transport itself is not known to be broken.
+		return
+	}
+	if IsH3IdentityFailure(err) {
+		// A certificate/hostname/trust verdict says nothing about whether HTTP/3 works on this
+		// path: the same peer over TCP would reject us identically. Charging it to the ladder both
+		// hides the cause and postpones the next legitimate attempt.
 		return
 	}
 	if resourceguard.IsLocalRejection(err) {
