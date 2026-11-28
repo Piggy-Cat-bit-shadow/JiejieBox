@@ -11,6 +11,7 @@ import (
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/badhttp"
 	"github.com/sagernet/sing-box/common/tls"
+	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common/buf"
 	"github.com/sagernet/sing/common/bufio"
@@ -90,6 +91,16 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 	}
 	request.Header.Set("Connection", "Upgrade")
 	request.Header.Set("Upgrade", "websocket")
+	// The TCP connect has a budget; the Upgrade exchange after it did not. A peer that accepts the
+	// connection and then never answers blocked ReadResponse until the caller's own context expired -
+	// the SPEC 161 shape measured for HTTP CONNECT and SOCKS5. Registered before the closer below so the
+	// success path disarms that closer first.
+	handshakeCtx, cancelHandshake := context.WithTimeout(ctx, C.TCPTimeout)
+	defer cancelHandshake()
+	stopCloser := context.AfterFunc(handshakeCtx, func() {
+		conn.Close()
+	})
+	defer stopCloser()
 	err = request.Write(conn)
 	if err != nil {
 		conn.Close()
@@ -107,6 +118,10 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 		conn.Close()
 		response.Body.Close()
 		return nil, E.New("v2ray-http-upgrade: unexpected status: ", response.Status)
+	}
+	if !stopCloser() {
+		conn.Close()
+		return nil, handshakeCtx.Err()
 	}
 	if bufReader.Buffered() > 0 {
 		buffer := buf.NewSize(bufReader.Buffered())
