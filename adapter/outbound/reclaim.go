@@ -54,6 +54,7 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/resourceguard"
+	"github.com/sagernet/sing/service"
 )
 
 // ReclaimCause names why one sweep ran. It is reported, never interpreted: a policy change must not
@@ -392,6 +393,37 @@ func (m *Manager) RequestDeferredReclaim(ctx context.Context, cause ReclaimCause
 // It is safe to call from any goroutine, including while traffic flows: every eviction decision is
 // made by the object under its own lock, and a node in use is refused there. It never builds, never
 // dials and never publishes.
+// deferredExpansionCandidates names every published owner the budget may reclaim.
+//
+// It is not just m.Outbounds(): a WireGuard, MASWG or MASQUE endpoint is published by the ENDPOINT
+// manager, and the round-08 audit measured that a heavy endpoint implementing DeferredExpansion was
+// never visited by any sweep while a deferred outbound was evicted in the same pass. The namespace, not
+// the type of the object, is what the budget has to cover.
+//
+// The endpoint manager is read from the context the caller already passes, so nothing about the
+// Manager's construction changes and a Manager built without a context simply yields outbounds only -
+// the previous behaviour exactly.
+func (m *Manager) deferredExpansionCandidates(ctx context.Context) []any {
+	outbounds := m.Outbounds()
+	endpointManager := service.FromContext[adapter.EndpointManager](ctx)
+	if endpointManager == nil {
+		combined := make([]any, len(outbounds))
+		for i, outbound := range outbounds {
+			combined[i] = outbound
+		}
+		return combined
+	}
+	endpoints := endpointManager.Endpoints()
+	combined := make([]any, 0, len(outbounds)+len(endpoints))
+	for _, outbound := range outbounds {
+		combined = append(combined, outbound)
+	}
+	for _, endpoint := range endpoints {
+		combined = append(combined, endpoint)
+	}
+	return combined
+}
+
 func (m *Manager) ReclaimDeferredExpansions(ctx context.Context, cause ReclaimCause) ReclaimResult {
 	result := ReclaimResult{Cause: cause}
 	if m == nil {
@@ -425,7 +457,7 @@ func (m *Manager) ReclaimDeferredExpansions(ctx context.Context, cause ReclaimCa
 	}
 	var candidates []candidate
 	estimatedTotal := int64(0)
-	for sequence, object := range m.Outbounds() {
+	for sequence, object := range m.deferredExpansionCandidates(ctx) {
 		deferred, isDeferred := object.(DeferredExpansion)
 		if !isDeferred {
 			continue
