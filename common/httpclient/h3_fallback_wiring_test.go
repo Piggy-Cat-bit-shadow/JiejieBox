@@ -2,7 +2,13 @@
 
 package httpclient
 
-// A-line probe: generic HTTP H3/H2 wiring, cold/hot race and time budget.
+// A-line probes for the generic HTTP fallback transport (round-07 audit).
+//
+// Both assert DESIRED behaviour: with both paths working the transport really uses HTTP/3 (F01),
+// and a UDP path that swallows QUIC falls back to HTTP/2 (F02). The audit's other two probes - the
+// hot-HTTP/2 cancellation of a cold slow HTTP/3 (F04) and the per-request fallbackDelay it costs
+// (F04b) - pin defects this round did NOT fix, so they live in the round's evidence package: a test
+// that goes red when someone fixes a defect is a trap, not a guard.
 //
 // These are NOT product tests. They are the reproduction harness for the
 // "H3/H2 回退、恢复与连接生命周期" audit (A line: generic HTTP + external
@@ -36,10 +42,10 @@ import (
 	"github.com/sagernet/quic-go/http3"
 	"github.com/sagernet/sing-box/common/tls"
 	"github.com/sagernet/sing-box/option"
+	qtls "github.com/sagernet/sing-quic"
 	"github.com/sagernet/sing/common/json/badoption"
 	"github.com/sagernet/sing/common/logger"
 	N "github.com/sagernet/sing/common/network"
-	qtls "github.com/sagernet/sing-quic"
 
 	"github.com/stretchr/testify/require"
 )
@@ -259,173 +265,4 @@ func TestA_F02_BlackholedUDPFallsBackToH2(t *testing.T) {
 	// default). Recorded, not asserted as a product requirement.
 	require.Greater(t, postElapsed, 2*time.Second, "a non-replayable request waits out the H3 budget before HTTP/2")
 	require.Less(t, postElapsed, 5*time.Second)
-}
-
-// F04: HTTP/2 is HOT and HTTP/3 is COLD and slower than the race delay. Every
-// request starts a fresh HTTP/3 attempt, the hot HTTP/2 leg wins at
-// fallbackDelay, and the race cancels the H3 leg. Measured: the H3 handshake
-// never even starts, the broken ladder stays empty (so nothing suppresses the
-// next attempt), and every request pays the fallback delay again.
-//
-// Then the same transport is given a fast path: the H3 leg wins immediately, so
-// the starvation is a budget/race property, not a permanent lock.
-func TestA_F04_HotH2AlwaysCancelsColdSlowH3(t *testing.T) {
-	server := startADualServer(t, false)
-	baseTLSConfig := aTLSConfig(t, server.address)
-	realDial := newHTTP3DialFunc(N.SystemDialer, baseTLSConfig, 0, nil)
-
-	var (
-		dialEntries    atomic.Int64
-		dialStarted    atomic.Int64
-		handshakeEnded atomic.Int64
-		delay          atomic.Int64 // nanoseconds
-	)
-	delay.Store(int64(400 * time.Millisecond))
-	delayedDial := func(ctx context.Context, address string, tlsConfig *stdTLS.Config, quicConfig *quic.Config) (*quic.Conn, error) {
-		dialEntries.Add(1)
-		wait := time.Duration(delay.Load())
-		if wait > 0 {
-			timer := time.NewTimer(wait)
-			defer timer.Stop()
-			select {
-			case <-ctx.Done():
-				// The race cancelled this leg before the handshake could even
-				// begin. This is the measured starvation edge.
-				return nil, ctx.Err()
-			case <-timer.C:
-			}
-		}
-		dialStarted.Add(1)
-		conn, err := realDial(ctx, address, tlsConfig, quicConfig)
-		handshakeEnded.Add(1)
-		return conn, err
-	}
-
-	h2Fallback, err := newHTTP2FallbackTransport(N.SystemDialer, baseTLSConfig, option.HTTP2Options{})
-	require.NoError(t, err)
-	transport := &http3FallbackTransport{
-		h3Transport: &http3.Transport{
-			TLSClientConfig: &stdTLS.Config{InsecureSkipVerify: true},
-			QUICConfig:      &quic.Config{HandshakeIdleTimeout: 2 * time.Second},
-			Dial:            delayedDial,
-		},
-		h2Fallback:    h2Fallback,
-		fallbackDelay: 100 * time.Millisecond,
-		broken:        make(map[string]http3BrokenEntry),
-	}
-	t.Cleanup(func() { _ = transport.Close() })
-
-	do := func(nonce string) (string, time.Duration) {
-		request, requestErr := http.NewRequest(http.MethodGet, "https://"+server.address+"/f04", nil)
-		require.NoError(t, requestErr)
-		request.Header.Set("X-Nonce", nonce)
-		start := time.Now()
-		response, roundTripErr := transport.RoundTrip(request)
-		elapsed := time.Since(start)
-		require.NoError(t, roundTripErr)
-		_, _ = io.ReadAll(response.Body)
-		_ = response.Body.Close()
-		return response.Proto, elapsed
-	}
-
-	// Request 1 also warms the HTTP/2 pool: from request 2 on, HTTP/2 is hot.
-	var elapsedList []time.Duration
-	total := time.Duration(0)
-	for index := 0; index < 4; index++ {
-		proto, elapsed := do(fmt.Sprintf("f04-%d", index))
-		require.Equal(t, "HTTP/2.0", proto, "hot HTTP/2 wins while H3 needs longer than the race delay")
-		elapsedList = append(elapsedList, elapsed)
-		total += elapsed
-	}
-
-	authority := server.address
-	require.False(t, transport.h3Broken(authority), "a race-cancelled H3 leg must not arm the broken ladder")
-	transport.verdictAccess.Lock()
-	brokenEntries := len(transport.broken)
-	transport.verdictAccess.Unlock()
-	require.Zero(t, brokenEntries, "nothing was recorded, so nothing suppresses the next attempt")
-	// Measured shape, not a requirement: a request that creates the dial pays
-	// the race delay, and the NEXT request consumes the cancelled entry the
-	// previous one left behind, so it never starts a dial of its own. The
-	// authority therefore gets an H3 opportunity on every OTHER request at
-	// most, and none of those opportunities can finish inside the delay.
-	require.Less(t, dialEntries.Load(), int64(4), "the cancelled pool entry absorbs alternate requests")
-	require.GreaterOrEqual(t, dialEntries.Load(), int64(1))
-	require.Zero(t, handshakeEnded.Load(), "not one attempt reached a completed QUIC handshake")
-	t.Logf("F04 entries=%d started=%d ended=%d h3req=%d h2req=%d total=%s latencies=%v",
-		dialEntries.Load(), dialStarted.Load(), handshakeEnded.Load(),
-		server.h3Requests.Load(), server.h2Requests.Load(), total, elapsedList)
-	require.Greater(t, total, 80*time.Millisecond, "at least one request paid the race delay")
-	for _, elapsed := range elapsedList {
-		require.Less(t, elapsed, 300*time.Millisecond, "no request waits for the slow H3 handshake")
-	}
-
-	// Control: with a fast H3 path the very same transport recovers HTTP/3 on
-	// a later real request, without a reset, a restart or a pool flush. It may
-	// take more than one request because a stale cancelled entry can absorb the
-	// first one.
-	delay.Store(0)
-	recovered := false
-	for attempt := 0; attempt < 4 && !recovered; attempt++ {
-		proto, elapsed := do(fmt.Sprintf("f04-recovered-%d", attempt))
-		t.Logf("F04 control attempt=%d proto=%s elapsed=%s", attempt, proto, elapsed)
-		recovered = proto == "HTTP/3.0"
-	}
-	require.True(t, recovered, "the recovery opportunity is a function of the race budget, not a lock")
-	require.GreaterOrEqual(t, server.h3Requests.Load(), int64(1))
-	t.Logf("F04 control recovered h3req=%d", server.h3Requests.Load())
-}
-
-// F04b: quantify the per-request cost of a slow-but-not-failing H3 path against
-// an already-hot HTTP/2 connection, plus the number of QUIC dials a burst
-// produces. This is the "attempts are bounded?" half of F04: they are bounded
-// per request, but unbounded over requests.
-func TestA_F04b_ColdSlowH3CostsTheFallbackDelayPerRequest(t *testing.T) {
-	server := startADualServer(t, false)
-	baseTLSConfig := aTLSConfig(t, server.address)
-	realDial := newHTTP3DialFunc(N.SystemDialer, baseTLSConfig, 0, nil)
-	var dialEntries atomic.Int64
-	slowDial := func(ctx context.Context, address string, tlsConfig *stdTLS.Config, quicConfig *quic.Config) (*quic.Conn, error) {
-		dialEntries.Add(1)
-		timer := time.NewTimer(400 * time.Millisecond)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-timer.C:
-		}
-		return realDial(ctx, address, tlsConfig, quicConfig)
-	}
-	h2Fallback, err := newHTTP2FallbackTransport(N.SystemDialer, baseTLSConfig, option.HTTP2Options{})
-	require.NoError(t, err)
-	transport := &http3FallbackTransport{
-		h3Transport: &http3.Transport{
-			TLSClientConfig: &stdTLS.Config{InsecureSkipVerify: true},
-			QUICConfig:      &quic.Config{HandshakeIdleTimeout: 2 * time.Second},
-			Dial:            slowDial,
-		},
-		h2Fallback:    h2Fallback,
-		fallbackDelay: 100 * time.Millisecond,
-		broken:        make(map[string]http3BrokenEntry),
-	}
-	t.Cleanup(func() { _ = transport.Close() })
-
-	const requests = 8
-	start := time.Now()
-	for index := 0; index < requests; index++ {
-		request, requestErr := http.NewRequest(http.MethodGet, "https://"+server.address+"/f04b", nil)
-		require.NoError(t, requestErr)
-		response, roundTripErr := transport.RoundTrip(request)
-		require.NoError(t, roundTripErr)
-		_, _ = io.ReadAll(response.Body)
-		_ = response.Body.Close()
-		require.Equal(t, "HTTP/2.0", response.Proto)
-	}
-	total := time.Since(start)
-	perRequest := total / requests
-	t.Logf("F04b requests=%d total=%s per-request=%s quic-dial-attempts=%d h2req=%d",
-		requests, total, perRequest, dialEntries.Load(), server.h2Requests.Load())
-	require.Less(t, dialEntries.Load(), int64(requests), "a cancelled entry absorbs the next request's attempt")
-	require.Greater(t, dialEntries.Load(), int64(0))
-	require.Greater(t, perRequest, 20*time.Millisecond, "the race delay is paid again and again")
 }
