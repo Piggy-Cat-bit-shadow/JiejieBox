@@ -253,6 +253,15 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, generation uint64) (net.
 		if ctx.Err() != nil {
 			return nil, nil, ctx.Err()
 		}
+		if isH3IdentityFailure(err) {
+			// A certificate/hostname/trust failure is a verdict about the PEER, not about the
+			// availability of HTTP/3: the same endpoint over TCP would reject us identically.
+			// Returning it unwrapped keeps it out of the broken ladder (so the next legitimate
+			// H3 attempt is not postponed) and out of the fallback decision (so a downgrade
+			// cannot paper over an authentication failure).
+			// The connector already names the destination, so the error is returned as it is.
+			return nil, nil, err
+		}
 		return nil, nil, E.Cause1(ErrHTTP3Unavailable, err)
 	}
 	return rawConn, quicConn, nil
