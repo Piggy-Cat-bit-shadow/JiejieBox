@@ -243,8 +243,21 @@ func (t *http3FallbackTransport) roundTripHTTP3(request *http.Request) (*http.Re
 		}
 		return t.roundTripHTTP3Cold(request, authority, attempt)
 	default:
-		// A cached connection existed and failed this request.
+		// The pool had an entry and the attempt failed on it - but "on it" is not the same as
+		// "after sending". The dependency keeps a cancelled dial's error in its per-host entry
+		// (quic-go http3/transport.go getClient caches cl.dialErr), so a cold dial that THIS or an
+		// EARLIER request cancelled is handed to the next request as a failure of its own. In that
+		// case probe.sent is false - nothing was written - and the same proof the cold path uses
+		// applies: no connection means the peer saw nothing, so re-issuing over HTTP/2 cannot
+		// duplicate business whatever the method or body.
+		//
+		// Without this split a non-idempotent POST was simply failed (retryOverH2AfterSentAttempt
+		// refuses to replay it), with zero executions on both ends, and the error was the previous
+		// request's context cancellation. Measured in the round-07 audit, finding A-05.
 		t.recordH3AttemptFailure(request, authority, attempt, probe.err)
+		if !probe.sent {
+			return t.h2FallbackRoundTrip(request)
+		}
 		return t.retryOverH2AfterSentAttempt(request, probe.err)
 	}
 }
