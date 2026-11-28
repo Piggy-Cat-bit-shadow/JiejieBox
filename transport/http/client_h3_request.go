@@ -388,7 +388,17 @@ func (c *http3ClientImpl) openConnectStream(ctx context.Context, request *http.R
 	select {
 	case <-clientConn.ReceivedSettings():
 	case <-clientConn.Context().Done():
-		return fail(context.Cause(clientConn.Context()), false)
+		// The connection died between "QUIC handshake accepted" and "SETTINGS arrived". Nothing has
+		// been written (the fail() below carries headerSent=false), so this is a transport failure
+		// of the attempt, not an answer from the peer - and it has to be CLASSIFIED as one.
+		//
+		// Returning the bare cause here was a real defect: the callers' fallback decision keys on
+		// ErrHTTP3Unavailable, so a peer that accepts QUIC and then closes before SETTINGS (an
+		// overloaded or half-configured HTTP/3 listener, a load balancer that refuses after the
+		// handshake) produced an error that neither fell back to HTTP/2 nor recorded the attempt.
+		// Every reconnect then repeated the same dead end while the same endpoint's HTTP/2 was
+		// healthy. See the round-07 audit, finding B-05.
+		return fail(E.Cause1(ErrHTTP3Unavailable, context.Cause(clientConn.Context())), false)
 	case <-ctx.Done():
 		return fail(ctx.Err(), false)
 	}
