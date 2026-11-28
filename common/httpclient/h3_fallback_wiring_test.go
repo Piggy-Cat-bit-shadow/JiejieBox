@@ -26,7 +26,6 @@ package httpclient
 import (
 	"context"
 	stdTLS "crypto/tls"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -45,7 +44,6 @@ import (
 	qtls "github.com/sagernet/sing-quic"
 	"github.com/sagernet/sing/common/json/badoption"
 	"github.com/sagernet/sing/common/logger"
-	N "github.com/sagernet/sing/common/network"
 
 	"github.com/stretchr/testify/require"
 )
