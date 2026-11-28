@@ -676,6 +676,15 @@
       "event": "workflow_dispatch",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46177412290"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "linux-kernel-verify",
+      "run_id": 46199548140,
+      "head_sha": "41c4954f9609b4b2a2af1bd637310e1faf9b9dae",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46199548140"
     }
   ],
   "child_runs": [],
@@ -694,8 +703,8 @@
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
       "tip": "f23ebd654a75acb1fb3484ececdbe1d9b5fd1552",
-      "pin": "f23ebd654a75",
-      "relation": "identical",
+      "pin": "13fc1d5f19f1",
+      "relation": "ahead",
       "policy": "update",
       "observed_at": "2026-11-28"
     },
@@ -722,20 +731,22 @@
     {
       "repo": "Piggy-Cat-bit-shadow/utls",
       "branch": "main",
-      "tip": "87a09712c441288bcda7f74def37bae0e63cb4ae",
-      "pin": "87a09712c441",
+      "tip": "39d9a35c3b5b907e2f4059e8eb3008eb0252c323",
+      "pin": "39d9a35c3b5b",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-11-28"
+      "observed_at": "2026-11-29",
+      "note": "0.1.57: ReleaseHandshakeState is serialized by a mutex (round-08 R1-01)"
     },
     {
       "repo": "Piggy-Cat-bit-shadow/wireguard-go",
       "branch": "awg3-inject",
-      "tip": "7f8be415c87154b741c27e80914d73d9eda17f62",
-      "pin": "7f8be415c871",
+      "tip": "7072faf05f83b640cd36fd1827fbf7b373a8c997",
+      "pin": "7072faf05f83",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-11-28"
+      "observed_at": "2026-11-29",
+      "note": "0.1.57: the plain retry truncates the coalesced segment list (round-08 R1-02)"
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-anytls",
