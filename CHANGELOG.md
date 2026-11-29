@@ -96,13 +96,49 @@ v0.1.57 是一条**内存、回退恢复与目标身份**的补丁版。它把�
 - 定向回归：`common/httpclient`、`transport/http`、`transport/trusttunnel`、`protocol/naive`、`route`、
   `protocol/tun` 在候选 SHA 上全绿。
 - 每条发布阻断（A-03、A-06、D06/G-DNS-2、F-2）都配了会让断言变红的负向对照，并保留原始日志与退出码。
+- 候选 SHA 上的 CI：`Verify`、`Release contract verification`、`linux-kernel-verify`、`Android Core ARM64`、
+  `Mobile contract verification`、`iOS resource guard`、`Apple client`（iOS / 自签 / macOS 六作业）全部成功；
+  `Release preparation` 报告无需前移 pin。
+- 核对全部 9 个依赖 fork 的 pin 均在其远端分支头上可达；`clients/apple` gitlink 与 Apple 源仓库 `main` 头一致。
+- 内核正式发布 `Kernel release` 运行 46285888690 全绿，公开 8 个附件并回读通过（非 draft、非 prerelease）。
 - Linux/Darwin 真实 socket 的 ACK 行为见发布记录；Darwin `SO_NWRITE` 若无环境，记为 `BLOCKED_BY_ENVIRONMENT`。
 
 ### 八、没有包含的内容
 
 - LX02 紧凑分配、共享 underlay、探测/休眠扩展：08 的 V1 冻结项，缺陷与重开条件记录在对应审核包内。
 - 09 远端出口双栈恢复整线：其候选已回退到 H0，本版只保留其中的 D06 / F-2 两条发布阻断修复。
+- 按资源类型分账的驻留预算（`ResidencyUnit` / `MaxExpandedPerUnit`）**未接生产入口**：`LazyOutbound` 不发布
+  单位，唯一的生产扩张实现也不设 `Unit`，因此本版生产路径仍只用既有的全局预算；能力已修好，等重型 endpoint 接入。
 - 反向缓存本身的 CNAME / owner / TTL / 多名改造留给 09 后续；本版只切断了它对路由身份的影响。
+
+### 九、发布前增量交叉 Debug 与发布阻塞清理
+
+正式发布前对 `v0.1.56..` 的全部语义增量（253 提交 / 97 文件）做了一次两两与三项交叉 Debug，四路并行
+（生命周期与治理、数据面与依赖、网络与协议、独立反例），随后清理了发布阻塞。以下改动**都带"改回旧行为必然变红"
+的负向对照**：
+
+- **驻留预算的压力与需求触发**：新增的按资源类型分账（`MaxExpandedPerUnit`）此前既不随内存压力收紧，
+  也不参与需求触发的回收判定，导致危机下驻留零收缩、重单元超限只能等 30 秒的 idle walk。两处都已接上；
+  该分账目前**没有生产入口**（见下方"没有包含的内容"）。
+- **内存危机先回收最廉价的一层**：`ReleaseMemory` 原先直接关流并重建全部 transport，却跳过了回收阶梯的
+  L1（过期缓存）。现在 L1 先跑，代价最高的动作在其后，且渐进 trim 路径仍把 L1 留给调用方。
+- **TLS 分片的节流等待响应关闭**：`fragment` 在不带 `TCP_INFO` 的连接上，每片之后是裸 `time.Sleep`，
+  被取消的握手仍会逐片写完再睡满（实测 1.501s）；改为可被 `Close` 打断后为 301ms，健康路径的节流仍在。
+- **拨号候选裁决与 `matchRule` 对齐**：候选裁决走查没有应用每条命中规则的 `route_options`，
+  与真实走查分叉且方向是**放行**（策略本会把候选改写到被拒网段）。现已逐条应用。
+- **同端口测试夹具可逃逸 Windows 每协议端口排除段**：原夹具只从 TCP 临时端口取号，落在 UDP 排除段内
+  （本机实测 800 个连续端口）时 200 次重试全失败，导致 HTTP/3 判定在本机无法验证。改为临时端口与注册端口
+  交替取号，两种都必须同端口双绑成功。
+
+发布阻塞清理（均在 CI 上暴露、本地先复现再修）：
+
+- `linux-kernel-verify` 的 `awg` 作业：上一轮新增的 WireGuard 批次用例直接驱动 `StdNetBind.Send`，
+  该夹具只适用于 Windows 路径（Linux 走 sendmmsg 收不到包）。已按平台收窄，并在跳过原因里写明 Linux 侧的
+  真实覆盖是双真实设备 + 真握手的线缆测量用例。
+- `Verify` 的整栈 e2e：`e2e/dns_chain_test.go` 仍断言 D06 反转前的契约（反查名成为流的身份），
+  单元测试改了而 e2e 漏了。已改为"缓存名只是提示、流不带身份、客户端选的字面目的地不变"。
+- `Verify` 的 race 作业：并发统计用例对"栈增量"做了断言，而 `-race` 下该增量合法为负。栈增量改为只记录，
+  真正的不变量是 goroutine 计数。
 
 ## [v0.1.56](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.56) — 2026-11-28
 
