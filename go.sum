@@ -86,8 +86,8 @@ github.com/Piggy-Cat-bit-shadow/sing-tun v0.9.7-0.20261128144125-13fc1d5f19f1 h1
 github.com/Piggy-Cat-bit-shadow/sing-tun v0.9.7-0.20261128144125-13fc1d5f19f1/go.mod h1:JxmxIS7tDJmjfsPe+RynTBiNn0pPiEEKuXuH2r7aESw=
 github.com/Piggy-Cat-bit-shadow/utls v1.8.8-0.20261128220229-39d9a35c3b5b h1:/nC43LSXpXpBHpDoZDqIVU46OyH2pAhPxuNMLHPrMLw=
 github.com/Piggy-Cat-bit-shadow/utls v1.8.8-0.20261128220229-39d9a35c3b5b/go.mod h1:kncGGVhFaoGn5M3pFe3SXhZCzsbCJayNOH4UEqTKTko=
-github.com/Piggy-Cat-bit-shadow/wireguard-go v0.8.0-awg.4.0.20261128220312-7072faf05f83 h1:IsII7npd7DW4HUiq2HyBwDFchr1rcZedY7UZ0pT2WVo=
-github.com/Piggy-Cat-bit-shadow/wireguard-go v0.8.0-awg.4.0.20261128220312-7072faf05f83/go.mod h1:d/y4XzwqO9knKdlE7BSg3DFp9GFOam8ihGV2bCBuwW8=
+github.com/Piggy-Cat-bit-shadow/wireguard-go v0.8.0-awg.4.0.20261129001118-a0b746c94b29 h1:3+g2meoQVwAIiDFBaB077GcH0XjjqZdQZIfjNKIVVuo=
+github.com/Piggy-Cat-bit-shadow/wireguard-go v0.8.0-awg.4.0.20261129001118-a0b746c94b29/go.mod h1:4jZsVy7WN1PTEna0XHHB9f2zrmO55iYlch3wk2biXJE=
 github.com/RyuaNerin/go-krypto v1.3.0 h1:smavTzSMAx8iuVlGb4pEwl9MD2qicqMzuXR2QWp2/Pg=
 github.com/RyuaNerin/go-krypto v1.3.0/go.mod h1:9R9TU936laAIqAmjcHo/LsaXYOZlymudOAxjaBf62UM=
 github.com/RyuaNerin/testingutil v0.1.0 h1:IYT6JL57RV3U2ml3dLHZsVtPOP6yNK7WUVdzzlpNrss=

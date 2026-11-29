@@ -893,6 +893,10 @@ type ExpansionObservation struct {
 	EstimatedBytes int64
 	// State is the lifecycle state, so a refused eviction can say why.
 	State LazyState
+	// Unit is what this expansion costs, so a budget can hold heavy and light objects to different
+	// caps. Zero is ResidencyUnitDefault; an implementation that does not classify itself gets the
+	// single-cap behaviour it always had.
+	Unit ResidencyUnit
 }
 
 // Idle reports whether nothing is using this expansion. The idle DURATION a policy wants is its own
@@ -1009,7 +1013,7 @@ func (m *Manager) SetDeferredOutboundConstructor(constructor DeferredOutboundCon
 	if constructor != nil {
 		state := &m.deferredReclaim
 		state.access.Lock()
-		if !state.enabled && state.policy == (DeferredReclaimPolicy{}) {
+		if !state.enabled && state.policy.isZero() {
 			state.policy = DefaultDeferredReclaimPolicy()
 			state.enabled = true
 		}
