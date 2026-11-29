@@ -19,7 +19,8 @@ v0.1.57 是一条**内存、回退恢复与目标身份**的补丁版。它把�
 - **H3/H2 回退恢复（07 线）**：身份失败不再被当成传输判决、被取消的拨号不再污染下一个请求、
   SETTINGS 之前的断连归为传输失败、短预算请求优先拿到可用协议、判决生效期间仍保留有界的 HTTP/3 验证机会。
 - **LX 架构融合（08 线）**：uTLS 握手后状态释放、TUN reader 按批次读取、WireGuard 批次清理、
-  代理握手预算、fragment ACK 等待的三种结束、驻留预算按 `ResidencyUnit` 分账、keeper 调用离开同步 `Start`。
+  代理握手预算、fragment ACK 等待的三种结束、keeper 调用离开同步 `Start`。
+  （另有 `ResidencyUnit` 驻留分账的代码框架，本版**未接生产入口**，见「五」节说明。）
 
 两条**发布阻断**的路由缺陷一并修掉：反向缓存名降级为提示（D06 / G-DNS-2），`resolve` 产生的候选地址
 在拨号前按"候选地址 + 本流已选定的出站"逐个裁决（F-2）。
@@ -74,7 +75,10 @@ v0.1.57 是一条**内存、回退恢复与目标身份**的补丁版。它把�
 - **LX03 / LX04**：TUN reader 按 TUN batch 读取；WireGuard 批次清理。
 - **LX14 代理握手预算**：HTTP CONNECT、SOCKS5、v2ray-http-upgrade 的 Upgrade 交换与 TCP 连接同预算。
 - **LX15 fragment ACK 关停**：ACK 等待区分三种结束（预算到期 / 调用方取消 / Close），只有"被放弃的等待"算成功。
-- **C-06 / C-08**：驻留预算按 `ResidencyUnit` 分账（计数 + 字节双上界）；keeper 调用离开同步 `Start` 路径。
+- **C-08**：keep-idle 的应用调用离开同步 `Start` 路径（入队 + 单 goroutine 逐批投递，latest-wins 合并，关闭有界等待 2s）。
+- **C-06（代码框架，未接生产）**：驻留预算新增 `ResidencyUnit` 分账（计数 + 字节双上界）与压力/需求触发；
+  但 `MaxExpandedPerUnit` / `ResidencyUnitHeavy` 目前**只有测试生产者**，唯一生产扩张实现
+  （`LazyOutbound`）不报 `Unit`，因此**本版生产路径仍只使用既有的全局预算**。接入重型 endpoint 后才会生效。
 - **未采用**：LX02 紧凑分配（Linux 实测四个变体全部失败，已回退），共享 underlay 与探测/休眠扩展仍在冻结。
 
 ### 六、依赖
