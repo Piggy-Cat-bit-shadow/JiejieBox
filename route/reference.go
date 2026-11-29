@@ -582,10 +582,16 @@ func (m *ReferenceManager) drainApply() {
 	decisions := m.applyPending.targets
 	m.applyPending.targets = nil
 	m.applyPending.access.Unlock()
-	for _, decision := range decisions {
+	for index, decision := range decisions {
 		select {
 		case <-m.applyStop:
-			// Closing: a late keeper call would touch an owner that is being torn down.
+			// Closing: a late keeper call would touch an owner that is being torn down. The decisions left in
+			// THIS batch are abandoned too, and the barrier has to account for them - otherwise applied stays
+			// permanently short of enqueued and waitApplied never completes.
+			_ = decision
+			for range decisions[index:] {
+				m.applyApplied.Add(1)
+			}
 			return
 		default:
 		}

@@ -175,7 +175,8 @@ func TestTheSequenceTableReleasesReplacedOwners(t *testing.T) {
 	}
 }
 
-// TestStopDropsTheAbandonedBatchAndPendingDecisions is the shutdown scenario the review described.
+// TestStopDropsTheAbandonedBatchAndPendingDecisions is the shutdown scenario the review described, with the
+// accounting it asked for: three decisions, A blocked, B in the same batch, C still pending.
 func TestStopDropsTheAbandonedBatchAndPendingDecisions(t *testing.T) {
 	manager := newApplyManager()
 
@@ -183,8 +184,8 @@ func TestStopDropsTheAbandonedBatchAndPendingDecisions(t *testing.T) {
 	inBatch := newGatedKeeper(false)
 	pending := newGatedKeeper(false)
 
-	// A and B go in first, so the first batch is exactly {A, B}; C is enqueued after the loop starts and stays
-	// pending behind the blocked A.
+	// A and B are enqueued before the loop starts, so the first batch is exactly {A, B}; C arrives while A
+	// holds the worker and stays in the pending list.
 	manager.enqueueApply(idleTarget{value: blocker, keeper: blocker, keep: true})
 	manager.enqueueApply(idleTarget{value: inBatch, keeper: inBatch, keep: true})
 	go manager.applyLoop()
@@ -201,8 +202,15 @@ func TestStopDropsTheAbandonedBatchAndPendingDecisions(t *testing.T) {
 		manager.stopApply()
 		close(stopped)
 	}()
-	// Let teardown begin before the blocker is released, so the worker sees the stopped flag.
-	time.Sleep(50 * time.Millisecond)
+
+	// Deterministic ordering: wait until the stop signal is actually closed, which is what makes the worker's
+	// next check see it. No sleep, no scheduling guess.
+	select {
+	case <-manager.applyStop:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the stop signal was never closed")
+	}
+
 	close(blocker.release)
 	<-stopped
 
@@ -226,10 +234,22 @@ func TestStopDropsTheAbandonedBatchAndPendingDecisions(t *testing.T) {
 		t.Fatal("the manager did not record that it stopped")
 	}
 
+	// The accounting the review asked for: every enqueued decision is resolved, so the barrier completes.
+	if applied, enqueued := manager.applyApplied.Load(), manager.applyEnqueued.Load(); applied != enqueued {
+		t.Fatalf("accounting is short: applied=%d enqueued=%d (a decision in the abandoned batch was not settled)",
+			applied, enqueued)
+	}
+	if !manager.waitApplied(2 * time.Second) {
+		t.Fatal("the barrier did not complete after teardown")
+	}
+
 	// A decision enqueued after teardown must be resolved without touching a keeper.
 	late := newGatedKeeper(false)
 	manager.enqueueApply(idleTarget{value: late, keeper: late, keep: true})
 	if got := late.received(); len(got) != 0 {
 		t.Fatalf("a decision enqueued after teardown reached its keeper: %v", got)
+	}
+	if applied, enqueued := manager.applyApplied.Load(), manager.applyEnqueued.Load(); applied != enqueued {
+		t.Fatalf("a post-teardown decision broke the accounting: applied=%d enqueued=%d", applied, enqueued)
 	}
 }
