@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/power"
@@ -65,6 +66,14 @@ func TestReferenceWalkSeesHTTPKeeper(t *testing.T) {
 		governor.Close()
 	}()
 	manager.TrimIdleResources()
+	// TrimIdleResources itself calls CloseIdleConnections synchronously, but SetKeepIdleConnections is
+	// delivered by the apply loop (see enqueueApply: the keeper call moved off the Start path so an
+	// owner's lock-in-a-dial cannot block startup). Reading the counter without this barrier made the
+	// test race the loop and fail intermittently - the previous Start pass had already enqueued the
+	// decision, so the barrier below has something to wait for.
+	if !manager.waitApplied(2 * time.Second) {
+		t.Fatal("the eligibility pass never delivered SetKeepIdleConnections to the HTTP keeper")
+	}
 	fmt.Printf("HTTPWALK set_calls=%d close_calls=%d\n", keeper.setCalls.Load(), keeper.closeCalls.Load())
 	if keeper.setCalls.Load() == 0 {
 		t.Fatal("the eligibility pass never called SetKeepIdleConnections on the HTTP keeper")
