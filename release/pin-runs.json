@@ -710,21 +710,21 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing",
       "branch": "dev",
-      "tip": "987a8527862bd3770939dbd43a8329a5f5d5d520",
+      "tip": "b94641703f75c98f39ca8d5b63112a84a8c2ca7a",
       "pin": "b94641703f75",
-      "relation": "ahead",
+      "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-11-29",
-      "note": "06 round: the pin is ahead of dev by 4 commits. It carries the canceler unconnected-batch forwarding, the cached-first-packet drain, its nested regression and the zero-length first-packet handshake fix, all on r6/sing (pin == that branch tip). dev is unchanged and is the branch a merged release would take."
+      "observed_at": "2026-11-30",
+      "note": "The merge a previous note said a released pin would need has been done: dev was fast-forwarded from 987a8527 to the pin, so the tracked branch IS the release code now, and the scratch branch r6/sing (whose tip was the pin) was deleted. The pin SHA did not change, so no consumer is affected."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
-      "tip": "f23ebd654a75acb1fb3484ececdbe1d9b5fd1552",
+      "tip": "13fc1d5f19f1aefcb58cb6c98c9abf89eddd20b2",
       "pin": "13fc1d5f19f1",
-      "relation": "ahead",
+      "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-11-28"
+      "observed_at": "2026-11-30"
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
