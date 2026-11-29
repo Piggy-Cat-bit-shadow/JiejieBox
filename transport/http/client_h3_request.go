@@ -12,6 +12,7 @@ import (
 
 	"github.com/sagernet/quic-go"
 	"github.com/sagernet/quic-go/http3"
+	"github.com/sagernet/sing-box/common/httpclient"
 	E "github.com/sagernet/sing/common/exceptions"
 	M "github.com/sagernet/sing/common/metadata"
 )
@@ -330,6 +331,11 @@ func isExtendedConnectRequest(request *http.Request) bool {
 func (c *http3ClientImpl) openConnectStream(ctx context.Context, request *http.Request) (*http3.RequestStream, *http3.ClientConn, error) {
 	clientConn, err := c.acquire(ctx)
 	if err != nil {
+		if c.closed.Load() {
+			// We closed the client while this request was acquiring. A shutdown must not be
+			// reported as an HTTP/3 transport failure, and must not cascade into a TCP dial.
+			return nil, nil, errHTTP3ClientClosed
+		}
 		return nil, nil, err
 	}
 	stream, err := clientConn.OpenRequestStream(ctx)
@@ -339,6 +345,11 @@ func (c *http3ClientImpl) openConnectStream(ctx context.Context, request *http.R
 			// setup window expired is a delay, not evidence that the version is unavailable. The
 			// request header was NEVER written, so a second attempt on another version is safe.
 			return nil, nil, E.Cause(errHTTP3PreSend, ctx.Err())
+		}
+		if httpclient.IsH3IdentityFailure(err) {
+			// certificate_required and friends: the peer rejected this client's identity,
+			// which says nothing about whether HTTP/3 works on this path.
+			return nil, nil, err
 		}
 		return nil, nil, E.Cause1(ErrHTTP3Unavailable, err)
 	}
@@ -355,6 +366,12 @@ func (c *http3ClientImpl) openConnectStream(ctx context.Context, request *http.R
 		stopSetupCancel()
 		stream.CancelRead(quic.StreamErrorCode(h3StreamErrorCodeRequestCanceled))
 		_ = stream.Close()
+		// Our own Close is not a statement about the peer, and it is not a statement about HTTP/3
+		// either. Reporting it as a transport failure made a shutdown dial TCP and write a health
+		// verdict; reporting it as "not sent" invited a fallback for a request nobody cancelled.
+		if c.closed.Load() {
+			return nil, nil, errHTTP3ClientClosed
+		}
 		if errors.Is(cause, errHTTP3ExtendedConnectUnsupported) {
 			// A definitive capability answer: it outranks our own window expiring.
 			return nil, nil, cause
@@ -374,6 +391,12 @@ func (c *http3ClientImpl) openConnectStream(ctx context.Context, request *http.R
 			// fall back and open a SECOND tunnel for a request the peer had already decided.
 			return nil, nil, cause
 		}
+		// An identity verdict outranks our window expiring. The peer already decided; rewriting it
+		// into "nothing was sent, try another version" both hides the cause and starts a downgrade
+		// that the same peer would refuse identically.
+		if httpclient.IsH3IdentityFailure(cause) {
+			return nil, nil, cause
+		}
 		if ctx.Err() != nil {
 			if headerSent {
 				return nil, nil, newHTTP3ResponsePendingError(ctx.Err())
@@ -388,7 +411,23 @@ func (c *http3ClientImpl) openConnectStream(ctx context.Context, request *http.R
 	select {
 	case <-clientConn.ReceivedSettings():
 	case <-clientConn.Context().Done():
-		return fail(context.Cause(clientConn.Context()), false)
+		// The connection died between "QUIC handshake accepted" and "SETTINGS arrived". Nothing has
+		// been written (the fail() below carries headerSent=false), so this is a transport failure
+		// of the attempt, not an answer from the peer - and it has to be CLASSIFIED as one.
+		//
+		// Returning the bare cause here was a real defect: the callers' fallback decision keys on
+		// ErrHTTP3Unavailable, so a peer that accepts QUIC and then closes before SETTINGS (an
+		// overloaded or half-configured HTTP/3 listener, a load balancer that refuses after the
+		// handshake) produced an error that neither fell back to HTTP/2 nor recorded the attempt.
+		// Every reconnect then repeated the same dead end while the same endpoint's HTTP/2 was
+		// healthy. See the round-07 audit, finding B-05.
+		cause := context.Cause(clientConn.Context())
+		if httpclient.IsH3IdentityFailure(cause) {
+			// certificate_required and friends arrive as a connection-level alert. It is still an
+			// identity verdict, not a transport one.
+			return fail(cause, false)
+		}
+		return fail(E.Cause1(ErrHTTP3Unavailable, cause), false)
 	case <-ctx.Done():
 		return fail(ctx.Err(), false)
 	}

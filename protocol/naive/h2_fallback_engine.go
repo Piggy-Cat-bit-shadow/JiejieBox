@@ -176,7 +176,15 @@ func dialNaiveH2(ctx context.Context, primary naiveDialerClient, h2 *h2FallbackC
 		case ctx.Err() != nil:
 			return nil, ctx.Err()
 		default:
-			l.DebugContext(ctx, "naive H2 fallback engine unavailable, best-effort per-request HTTP/2 choice: ", err)
+			// The hard guarantee is gone at this point: the engine that is pinned QUIC-off could
+			// not be created, and the surviving path is the PRIMARY engine with -force-quic merely
+			// removed. The pinned Cronet documents that a QUIC-enabled engine can still negotiate
+			// QUIC through a cached Alt-Svc, so this attempt is best-effort HTTP/2 at most - and
+			// calling it "HTTP/2" in the logs is how a fallback that did not happen looks like one
+			// that did (round-07 audit, finding D2).
+			l.WarnContext(ctx, "naive H2 fallback engine unavailable (", err,
+				"); continuing on the primary engine, which is NOT guaranteed to use HTTP/2: ",
+				"it may still negotiate QUIC via a cached Alt-Svc")
 		}
 	}
 	return dialNaiveTunnelWithQUIC(ctx, primary, destination, false)

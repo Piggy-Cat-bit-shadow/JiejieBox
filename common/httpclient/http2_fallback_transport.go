@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/sagernet/sing-box/common/tls"
 	"github.com/sagernet/sing-box/option"
@@ -19,11 +20,22 @@ import (
 
 var errHTTP2Fallback = E.New("fallback to HTTP/1.1")
 
+// h2FallbackRetryInterval bounds how long an authority is remembered as HTTP/1.1-only.
+//
+// The marking exists because an ALPN that did not become h2 will not become h2 on the next request
+// either, and re-paying the probe on every request would be waste. But the ALPN a server offers can
+// change - a fleet rollout, a load balancer moving this client to an HTTP/2-capable node, a config
+// fix - and without a bound the fallback would be permanent for the life of the process, which is
+// the "HTTP/1.1 forever after one bad node" failure this constant prevents. The interval is a
+// retry cadence, not a claim about how quickly a fleet converges.
+const h2FallbackRetryInterval = 10 * time.Minute
+
 type http2FallbackTransport struct {
-	h2Transport       *http2.Transport
-	h1Transport       *http1Transport
-	fallbackAccess    sync.RWMutex
-	fallbackAuthority map[string]struct{}
+	h2Transport    *http2.Transport
+	h1Transport    *http1Transport
+	fallbackAccess sync.RWMutex
+	// fallbackAuthority records WHICH authorities fell back and WHEN, so the marking can expire.
+	fallbackAuthority map[string]time.Time
 }
 
 func newHTTP2FallbackTransport(rawDialer N.Dialer, baseTLSConfig tls.Config, options option.HTTP2Options) (*http2FallbackTransport, error) {
@@ -38,7 +50,7 @@ func newHTTP2FallbackTransport(rawDialer N.Dialer, baseTLSConfig tls.Config, opt
 	return &http2FallbackTransport{
 		h2Transport:       h2Transport,
 		h1Transport:       h1,
-		fallbackAuthority: make(map[string]struct{}),
+		fallbackAuthority: make(map[string]time.Time),
 	}, nil
 }
 
@@ -47,9 +59,23 @@ func (t *http2FallbackTransport) isH2Fallback(authority string) bool {
 		return false
 	}
 	t.fallbackAccess.RLock()
-	_, found := t.fallbackAuthority[authority]
+	markedAt, found := t.fallbackAuthority[authority]
 	t.fallbackAccess.RUnlock()
-	return found
+	if !found {
+		return false
+	}
+	if time.Since(markedAt) < h2FallbackRetryInterval {
+		return true
+	}
+	// Expired: forget it and let the next request probe HTTP/2 again. The delete is what keeps the
+	// map bounded; an entry that is never read again is a bounded leak of one timestamp, not a
+	// permanent verdict.
+	t.fallbackAccess.Lock()
+	if current, stillFound := t.fallbackAuthority[authority]; stillFound && current.Equal(markedAt) {
+		delete(t.fallbackAuthority, authority)
+	}
+	t.fallbackAccess.Unlock()
+	return false
 }
 
 func (t *http2FallbackTransport) markH2Fallback(authority string) {
@@ -57,7 +83,7 @@ func (t *http2FallbackTransport) markH2Fallback(authority string) {
 		return
 	}
 	t.fallbackAccess.Lock()
-	t.fallbackAuthority[authority] = struct{}{}
+	t.fallbackAuthority[authority] = time.Now()
 	t.fallbackAccess.Unlock()
 }
 
