@@ -234,6 +234,31 @@ func (p DeferredReclaimPolicy) pressurized(level resourceguard.Level) DeferredRe
 		}
 		p.MaxBytes = max(p.MaxBytes/int64(divisor), floor)
 	}
+	if p.MaxExpandedPerUnit != nil {
+		// The per-unit caps are count budgets too, so pressure has to tighten them as well. Without
+		// this a policy whose ONLY count bound is a per-unit cap (MaxExpanded disabled) is completely
+		// pressure-insensitive: the crisis the sweep exists for releases nothing, and the device-scale
+		// unit keeps its full configured residency.
+		//
+		// The same divisor and the same floor rule as MaxExpanded apply, with the floor clamped to
+		// what was configured exactly as above. A negative entry means "this unit is not count-capped"
+		// for the sweep (unitCap ignores it), so it stays negative. The map is COPIED: the policy is a
+		// value but its map is shared with the stored policy, and scaling in place would mutate the
+		// operator's configuration on the first pressure event.
+		scaled := make(map[ResidencyUnit]int, len(p.MaxExpandedPerUnit))
+		for unit, unitMax := range p.MaxExpandedPerUnit {
+			if unitMax < 0 {
+				scaled[unit] = unitMax
+				continue
+			}
+			floor := 2
+			if unitMax < floor {
+				floor = unitMax
+			}
+			scaled[unit] = max(unitMax/divisor, floor)
+		}
+		p.MaxExpandedPerUnit = scaled
+	}
 	return p
 }
 
@@ -387,10 +412,47 @@ func (m *Manager) NoteExpansionPublished(ctx context.Context) {
 	if !enabled {
 		return
 	}
-	if policy.MaxExpanded <= 0 || int(pending) <= policy.MaxExpanded {
+	threshold, hasCountCap := policy.demandCountThreshold()
+	if !hasCountCap || int(pending) <= threshold {
 		return
 	}
 	m.RequestDeferredReclaim(ctx, ReclaimCauseBudget)
+}
+
+// demandCountThreshold is the smallest configured count cap a newly published expansion could put a
+// unit over.
+//
+// The pending counter is a TOTAL while the caps are per unit, so the trigger has to use the minimum:
+// firing at the total is the conservative direction (a sweep that finds nothing over its cap evicts
+// nothing), while a threshold of MaxExpanded alone never fires for a unit whose own cap is smaller -
+// or at all when the global cap is disabled - and the over-cap unit then waits for the idle walk and
+// its MinInterval debounce.
+//
+// A cap of zero is a real cap ("this unit must stay unexpanded"), so it is part of the minimum; a
+// negative entry and a negative MaxExpanded mean "not capped" and are skipped. hasCountCap=false
+// means no count bound exists, which is the only configuration where publishing must not ask for a
+// sweep at all.
+func (p DeferredReclaimPolicy) demandCountThreshold() (int, bool) {
+	threshold, found := 0, false
+	consider := func(countCap int) {
+		if countCap < 0 {
+			return
+		}
+		if !found || countCap < threshold {
+			threshold = countCap
+			found = true
+		}
+	}
+	// MaxExpanded == 0 disables the global count cap (it does not mean "cap at zero"), so only a
+	// positive value is a count bound. A per-unit entry is different by contract: 0 is a real cap
+	// there (the sweep's unitCap applies it), so every non-negative entry participates.
+	if p.MaxExpanded > 0 {
+		consider(p.MaxExpanded)
+	}
+	for _, unitCap := range p.MaxExpandedPerUnit {
+		consider(unitCap)
+	}
+	return threshold, found
 }
 
 // NoteExpansionReleased is called by a deferred object after it released an expansion, so the demand
