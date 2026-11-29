@@ -685,6 +685,15 @@
       "event": "workflow_dispatch",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46199548140"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "linux-kernel-verify",
+      "run_id": 46217764236,
+      "head_sha": "4ff6bad91da183565083f80d38c0a46b5accc2b9",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46217764236"
     }
   ],
   "child_runs": [],
@@ -741,12 +750,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/wireguard-go",
       "branch": "awg3-inject",
-      "tip": "7072faf05f83b640cd36fd1827fbf7b373a8c997",
-      "pin": "7072faf05f83",
+      "tip": "a0b746c94b29b91f5e5996136fe12e62f688d8c5",
+      "pin": "a0b746c94b29",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-11-29",
-      "note": "0.1.57: the plain retry truncates the coalesced segment list (round-08 R1-02)"
+      "note": "0.1.57: LX02 compact copy reverted after the Linux end-to-end run failed; the representation change from step 1 stays."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-anytls",
