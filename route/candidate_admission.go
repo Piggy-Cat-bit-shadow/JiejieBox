@@ -100,6 +100,22 @@ func (r *Router) dialCandidatePermitted(metadata *adapter.InboundContext, candid
 	}
 	candidateMetadata := *metadata
 	candidateMetadata.Destination = M.SocksaddrFrom(candidate, metadata.Destination.Port)
+	// The caller's own target name need not also be in Domain: an explicit FQDN lives in the
+	// DESTINATION, and FakeIP recovery deliberately puts it there and leaves Domain empty. Without
+	// this, the candidate would be judged without the name that decided the flow, a domain rule
+	// would stop applying to its own candidates, and a legitimate candidate of a name routed to A
+	// would be refused because it falls through to the default B.
+	if candidateMetadata.Domain == "" && metadata.Destination.IsDomain() {
+		candidateMetadata.Domain = metadata.Destination.Fqdn
+	}
+	// The address family is a property of the CANDIDATE, not of the flow. A dual-stack name whose
+	// flow started on IPv4 can legitimately produce IPv6 candidates, and carrying the flow's
+	// ip_version over would let an `ip_version: 4` rule decide an IPv6 address.
+	if candidate.Is4() || candidate.Is4In6() {
+		candidateMetadata.IPVersion = 4
+	} else {
+		candidateMetadata.IPVersion = 6
+	}
 	// The candidate list is what is being judged, so it must not be an input to the judgement.
 	candidateMetadata.DestinationAddresses = nil
 	candidateMetadata.MatchAddresses = nil
@@ -142,6 +158,24 @@ func (r *Router) dialCandidatePermitted(metadata *adapter.InboundContext, candid
 	default:
 		return false, "unknown route action " + action.Type()
 	}
+}
+
+// permittingFakeIPCandidates is the FakeIP pre-match forward's share of the same decision.
+//
+// The TUN pre-match path hands ONE candidate to a FlowOutbound, and that candidate becomes the
+// destination of a real flow. It therefore has to pass the same judgement as the two connection
+// paths; before it did, an address the policy refuses could still reach a flow through this path.
+//
+// It returns the candidates that may be used, in order. An empty result means the caller must
+// refuse the flow rather than fall back to an unjudged address.
+func (r *Router) permittingFakeIPCandidates(metadata *adapter.InboundContext, flowOutbound string) []netip.Addr {
+	permitted := make([]netip.Addr, 0, len(metadata.DestinationAddresses))
+	for _, candidate := range metadata.DestinationAddresses {
+		if allowed, _ := r.dialCandidatePermitted(metadata, candidate, flowOutbound); allowed {
+			permitted = append(permitted, candidate)
+		}
+	}
+	return permitted
 }
 
 // decidingAction is the matching half of matchRule: the rule that decides a flow, or nil when no rule

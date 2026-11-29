@@ -68,6 +68,10 @@ func (r *f2Resolver) Lookup(context.Context, string, adapter.DNSQueryOptions) ([
 	return r.addresses, nil
 }
 
+// LookupReverseMapping answers nothing: these fixtures route on the target name and on the candidate
+// addresses, never on a reverse-cached name.
+func (r *f2Resolver) LookupReverseMapping(netip.Addr) (string, bool) { return "", false }
+
 // f2Outbound takes ownership of a flow and records the metadata it was handed. It never dials, which
 // is what makes "was this address offered to the network at all?" a direct observation.
 type f2Outbound struct {

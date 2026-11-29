@@ -1281,6 +1281,17 @@ func (r *Router) preMatchFlowWithTruth(ctx context.Context, metadata *adapter.In
 		if !metadata.FakeIP {
 			return continueResult
 		}
+		// A FakeIP candidate is about to become the destination of a real flow, so this path is one
+		// of the dial decisions and must be judged like the other two (F-2). Without this, the
+		// FakeIP pre-match forward was the one place a refused address still reached a flow: the
+		// address chosen here never passed through route/candidate_admission.go.
+		kept := r.permittingFakeIPCandidates(metadata, outbound.Tag())
+		if len(kept) != len(metadata.DestinationAddresses) {
+			r.logger.DebugContext(ctx, "pre-match: refused ", len(metadata.DestinationAddresses)-len(kept),
+				" of ", len(metadata.DestinationAddresses), " candidate(s) for fake destination ",
+				metadata.Destination.Fqdn, " on outbound/", outbound.Type(), "[", outbound.Tag(), "]")
+			metadata.DestinationAddresses = kept
+		}
 		var newDestination netip.Addr
 		for _, address := range metadata.DestinationAddresses {
 			if (address.Is4() || address.Is4In6()) == (packetDestination.Addr.Is4() || packetDestination.Addr.Is4In6()) {
