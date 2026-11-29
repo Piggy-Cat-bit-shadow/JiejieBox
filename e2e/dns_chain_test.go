@@ -195,32 +195,44 @@ func TestDNSSplitRouting(t *testing.T) {
 			"the documented policy is that a network reset does not clear the answer cache")
 	})
 
-	t.Run("reverse_mapping_names_a_literal_destination", func(t *testing.T) {
-		// revmap.test resolves to 127.0.0.1, which is also the echo server's address, so a
-		// connection to the LITERAL address must be matched as the domain the answer named.
+	// D06 / G-DNS-2: the reverse cache is a HINT, not target identity.
+	//
+	// These two subtests used to assert the opposite - that a connection to the LITERAL address
+	// carries the name a previous DNS answer had for that address. That is the cross-service
+	// attribution the round-09 audit named and Codex ruled on: the cache stores a CNAME's canonical
+	// name, accepts a name from an unrelated owner, keeps only the last name written for an address,
+	// and an entry with lifetime zero never expires, so it is not evidence that THIS connection was
+	// made for that name. The flow is now judged by the address it actually contacted; the cached
+	// name is recorded on the diagnostic field and read by nothing.
+	//
+	// The assertion below is still the discriminating one: before the change the flow carried
+	// "revmap.test", so this fails on that behaviour rather than passing vacuously.
+	t.Run("reverse_mapping_does_not_name_a_literal_destination", func(t *testing.T) {
 		require.Equal(t, netip.MustParseAddr("127.0.0.1"), readDNSAddress(t, queryThroughHijack(t, running, "revmap.test", 1)))
 		conn := dialSocks5(t, proxyAddress, 0x01, "127.0.0.1", echoPort)
 		defer conn.Close()
 		requireEcho(t, conn, "reverse-mapping")
 		flows := running.tracker.waitForFlows(t, 1, 10*time.Second)
 		flow := flows[len(flows)-1]
-		require.Equal(t, "revmap.test", flow.Domain,
-			"a destination address that a previous answer named must carry that name on the flow")
+		require.Empty(t, flow.Domain,
+			"a name the DNS cache merely remembers is a hint, not the flow's target identity: "+
+				"granting it identity lets one service's traffic take another service's route")
 		require.Equal(t, "127.0.0.1:"+fmt.Sprint(echoPort), flow.Destination,
-			"the reverse mapping names the flow; it must not rewrite the destination")
+			"the literal destination the client chose must be the destination that is used")
 	})
 
-	t.Run("network_reset_purges_the_reverse_mapping", func(t *testing.T) {
-		// No DNS query between the reset and the connection: a name that only the purge could
-		// have removed must be gone. Asking again would re-learn the mapping from the (still
-		// cached) answer and measure nothing.
+	t.Run("network_reset_still_serves_the_literal_destination", func(t *testing.T) {
+		// The purge itself is measured in the dns package (ResetNetwork purges the reverse cache).
+		// What this level can still state is the user-visible half after the contract reversal: the
+		// flow keeps working and keeps NOT being named by the cache - across the reset it holds no
+		// identity to lose.
 		running.router().ResetNetwork()
 		conn := dialSocks5(t, proxyAddress, 0x01, "127.0.0.1", echoPort)
 		defer conn.Close()
 		requireEcho(t, conn, "reverse-mapping-purged")
 		flows := running.tracker.waitForFlows(t, 2, 10*time.Second)
 		require.Empty(t, flows[len(flows)-1].Domain,
-			"a reverse mapping learned before a network reset must not outlive it")
+			"and after a network reset it still has no identity borrowed from the cache")
 	})
 
 	t.Run("fakeip_maps_and_unmaps", func(t *testing.T) {
