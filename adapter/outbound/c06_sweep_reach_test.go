@@ -29,6 +29,8 @@ type countingEndpoint struct {
 	evicted  int
 	observed int
 	unit     ResidencyUnit
+	// keepBusy makes the observation report itself in use, which is how an expansion under load looks.
+	keepBusy bool
 }
 
 func (e *countingEndpoint) Type() string                                   { return "test-endpoint" }
@@ -50,6 +52,9 @@ func (e *countingEndpoint) ExpansionObservation() ExpansionObservation {
 	observation := ExpansionObservation{Expanded: true, EstimatedBytes: 1 << 20}
 	// Idle is a method on the observation (it keys on the last dial), so the endpoint reports itself
 	// idle by never having been dialled rather than by a field.
+	if e.keepBusy {
+		observation.Leased = 1
+	}
 	observation.Unit = e.unit
 	return observation
 }

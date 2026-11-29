@@ -516,6 +516,10 @@ func (m *Manager) ReclaimDeferredExpansions(ctx context.Context, cause ReclaimCa
 			continue
 		}
 		result.Expanded++
+		// The per-unit count describes the PUBLISHED namespace, so it is taken before the in-use check.
+		// Counting only idle expansions made the cap one higher than configured for any unit with a live
+		// member: the sweep could leave an evictable idle heavy next to an in-use one.
+		expandedPerUnit[observation.Unit]++
 		estimated := observation.EstimatedBytes
 		if estimated <= 0 {
 			estimated = policy.AssumedExpansionBytes
@@ -525,7 +529,6 @@ func (m *Manager) ReclaimDeferredExpansions(ctx context.Context, cause ReclaimCa
 			result.InUse++
 			continue
 		}
-		expandedPerUnit[observation.Unit]++
 		candidates = append(candidates, candidate{
 			object:    deferred,
 			estimated: estimated,
