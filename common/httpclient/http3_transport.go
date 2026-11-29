@@ -43,6 +43,12 @@ type http3BrokenEntry struct {
 	// disappeared.
 	outcome   uint64
 	updatedAt time.Time
+	// probedAt is when the last RECOVERY PROBE for this authority was claimed, and probing marks
+	// the one probe in flight. They are what makes the verification opportunity BOUNDED: a live
+	// verdict no longer means "HTTP/3 until the window expires", but it also must not mean "every
+	// request after the first failure pays a failed HTTP/3 attempt".
+	probedAt time.Time
+	probing  bool
 }
 
 // h3EstablishBudget bounds how long ONE cold HTTP/3 attempt may spend becoming usable. It is the
@@ -93,6 +99,56 @@ func h3AttemptEstablishBudget(ctx context.Context) time.Duration {
 		budget = 0
 	}
 	return budget
+}
+
+// h3ProbeInterval is how often ONE request may be spent verifying an authority that is currently
+// marked broken.
+//
+// # Why a live verdict must not be a closed door
+//
+// The verdict is a long window (five minutes, doubling to 48 hours). While it is live every request
+// goes straight to HTTP/2, which is right for the first failure and wrong for the recovery: the
+// network comes back, and HTTP/3 stays demoted - for up to two days - because the only thing that
+// could have disproved the verdict was a request for HTTP/3, and no request was allowed to make
+// one. The old code relied on the window expiring, so "the network is back" and "the authority is
+// allowed to notice" were two different moments separated by the whole window.
+//
+// A cadence, not a coincidence: one probe per interval per authority, and only one in flight. The
+// cost of being wrong is bounded to one failed HTTP/3 attempt per interval instead of one per
+// request, and the request that pays it is still served - the probe falls back to HTTP/2 when
+// nothing was sent.
+var h3ProbeInterval = 30 * time.Second
+
+// h3ProbeBudget bounds one recovery probe. It is much shorter than h3EstablishBudget because a
+// probe asks one question - does this path work again? - and a path that works answers in well
+// under a round trip; a path that does not is better abandoned fast while the request it borrowed
+// is still inside its own budget.
+var h3ProbeBudget = time.Second
+
+// h3ProbeMinRemaining is the smallest caller budget a probe may be charged to. A caller with less
+// than this keeps all of it: the probe is not urgent enough to spend a request that cannot afford
+// it, and the next request with room will take the slot (the window expiry remains the floor).
+var h3ProbeMinRemaining = 200 * time.Millisecond
+
+// h3ProbeEstablishBudget is how long a recovery probe may spend establishing for this request.
+func h3ProbeEstablishBudget(ctx context.Context) (time.Duration, bool) {
+	budget := h3ProbeBudget
+	deadline, hasDeadline := ctx.Deadline()
+	if !hasDeadline {
+		return budget, true
+	}
+	remaining := time.Until(deadline)
+	if remaining < h3ProbeMinRemaining {
+		return 0, false
+	}
+	room := remaining - h3FallbackReserve(remaining)
+	if room < budget {
+		budget = room
+	}
+	if budget <= 0 {
+		return 0, false
+	}
+	return budget, true
 }
 
 type http3FallbackTransport struct {
@@ -261,10 +317,32 @@ func (t *http3FallbackTransport) RoundTrip(request *http.Request) (*http.Respons
 // exactly once instead of failing on an unavailable version.
 func (t *http3FallbackTransport) roundTripHTTP3(request *http.Request) (*http.Response, error) {
 	authority := requestAuthority(request)
+	establishBudget := h3AttemptEstablishBudget(request.Context())
+	recovering := false
 	if t.h3Broken(authority) {
-		return t.h2FallbackRoundTrip(request)
+		// The verdict is live, so this request is not allowed to spend itself on HTTP/3 - unless
+		// it is the one probe of the current interval. Either way it is served: the probe falls
+		// back to HTTP/2 when the HTTP/3 attempt got no connection.
+		probeBudget, claimed := t.claimH3Probe(authority, request.Context())
+		if !claimed {
+			return t.h2FallbackRoundTrip(request)
+		}
+		// The slot is released on EVERY return path, including a caller cancellation: an
+		// abandoned probe must leave the authority's broken window exactly as it found it and must
+		// not keep the authority from being probed again.
+		defer t.finishH3Probe(authority)
+		establishBudget = probeBudget
+		recovering = true
 	}
 	attempt := t.beginH3Attempt()
+	if recovering {
+		// A probe asks whether the path works NOW, so it is allowed to establish. Its cache probe
+		// would be answered by somebody else's in-flight dial, and when that dial is the CANCELLED
+		// one the previous probe left behind, the answer is "timed out" - which consumes this
+		// interval's one opportunity without learning anything about the path. The cold path joins
+		// an in-flight dial too, so nothing is dialled twice.
+		return t.roundTripHTTP3Cold(request, authority, attempt, establishBudget)
+	}
 	// Ask the pool first and DO NOT dial. A miss returns ErrNoCachedConn before any connection,
 	// stream or body read exists, so nothing was sent and the request can continue unchanged.
 	probe := t.issueH3(request, true)
@@ -285,7 +363,7 @@ func (t *http3FallbackTransport) roundTripHTTP3(request *http.Request) (*http.Re
 			// consumed, so this is not an initial miss: do not retry cold with that body.
 			return nil, E.Cause(probe.err, "the HTTP/3 cache entry disappeared after the request was dispatched")
 		}
-		return t.roundTripHTTP3Cold(request, authority, attempt, h3AttemptEstablishBudget(request.Context()))
+		return t.roundTripHTTP3Cold(request, authority, attempt, establishBudget)
 	default:
 		// The pool had an entry and the attempt failed on it - but "on it" is not the same as
 		// "after sending". The dependency keeps a cancelled dial's error in its per-host entry
@@ -855,6 +933,55 @@ func (t *http3FallbackTransport) Close() error {
 	return t.h3Transport.Close()
 }
 
+// claimH3Probe decides whether THIS request is the authority's one recovery probe for the current
+// interval, and returns the establishment budget the probe may spend.
+//
+// It is one decision under the verdict lock, because both halves have to hold together: the
+// interval has elapsed AND no other probe is in flight. A check followed by a separate claim would
+// let a burst of requests pass the check and then each start an HTTP/3 attempt against a path that
+// is still broken.
+func (t *http3FallbackTransport) claimH3Probe(authority string, ctx context.Context) (time.Duration, bool) {
+	if authority == "" {
+		return 0, false
+	}
+	budget, allowed := h3ProbeEstablishBudget(ctx)
+	if !allowed {
+		return 0, false
+	}
+	t.verdictAccess.Lock()
+	defer t.verdictAccess.Unlock()
+	entry, found := t.broken[authority]
+	if !found || entry.probing {
+		return 0, false
+	}
+	now := time.Now()
+	if !entry.probedAt.IsZero() && now.Sub(entry.probedAt) < h3ProbeInterval {
+		return 0, false
+	}
+	entry.probedAt = now
+	entry.probing = true
+	t.broken[authority] = entry
+	return budget, true
+}
+
+// finishH3Probe releases the in-flight flag. It deliberately does NOT touch probedAt: the interval
+// is measured from the moment the probe STARTED, so a probe that hung until its own budget expired
+// cannot immediately trigger the next one.
+func (t *http3FallbackTransport) finishH3Probe(authority string) {
+	if authority == "" {
+		return
+	}
+	t.verdictAccess.Lock()
+	defer t.verdictAccess.Unlock()
+	entry, found := t.broken[authority]
+	if !found || !entry.probing {
+		return
+	}
+	entry.probing = false
+	t.broken[authority] = entry
+}
+
+// h3Broken reports whether the authority's HTTP/3 verdict is currently live.
 func (t *http3FallbackTransport) h3Broken(authority string) bool {
 	if authority == "" {
 		return false
@@ -903,6 +1030,10 @@ func (t *http3FallbackTransport) clearH3Broken(authority string, attempt uint64)
 	entry.until = time.Time{}
 	entry.backoff = 0
 	entry.updatedAt = now
+	// The success is the latest HTTP/3 evidence for this authority, so the next probe interval
+	// starts here. The recovery is confirmed either way; this only keeps a probe from firing in the
+	// same instant the path was proved healthy.
+	entry.probedAt = now
 	t.broken[authority] = entry
 }
 
@@ -1000,6 +1131,7 @@ func (t *http3FallbackTransport) markH3Broken(authority string, attempt uint64) 
 	}
 	entry.outcome = attempt
 	entry.updatedAt = now
+	entry.probedAt = now
 	if !entry.until.IsZero() && now.Before(entry.until) {
 		t.broken[authority] = entry
 		return
