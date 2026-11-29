@@ -26,6 +26,7 @@ package httpclient
 import (
 	"context"
 	stdTLS "crypto/tls"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -80,12 +81,19 @@ func startADualServer(t *testing.T, blackholeUDP bool) *aDualServer {
 		listener net.Listener
 		port     int
 	)
-	for attempt := 0; attempt < 20; attempt++ {
+	// The UDP bind on a freshly chosen TCP port competes with every UDP socket another test left
+	// behind (a QUIC listener closes asynchronously), so a single miss is not evidence of anything.
+	// The retry window is generous and every miss is KEPT, because the previous version discarded
+	// the bind error and reported only "could not bind", which made a transient miss and a real
+	// exhaustion indistinguishable (round-07 review R2-02).
+	var bindFailures []string
+	for attempt := 0; attempt < 200; attempt++ {
 		candidate, err := net.Listen("tcp", "127.0.0.1:0")
 		require.NoError(t, err)
 		candidatePort := candidate.Addr().(*net.TCPAddr).Port
 		packetConn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: candidatePort})
 		if err != nil {
+			bindFailures = append(bindFailures, fmt.Sprintf("attempt %d: udp 127.0.0.1:%d: %v", attempt, candidatePort, err))
 			_ = candidate.Close()
 			continue
 		}
@@ -140,7 +148,8 @@ func startADualServer(t *testing.T, blackholeUDP bool) *aDualServer {
 		})
 		return server
 	}
-	t.Fatal("could not bind TCP and UDP to the same loopback port")
+	t.Fatalf("could not bind TCP and UDP to the same loopback port after %d attempts; the last %d bind errors were:\n%s",
+		len(bindFailures), min(5, len(bindFailures)), strings.Join(bindFailures[max(0, len(bindFailures)-5):], "\n"))
 	return nil
 }
 
