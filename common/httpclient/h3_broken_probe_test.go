@@ -32,6 +32,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -499,4 +500,58 @@ func TestA03ABlackholeProbeStaysInsideItsBudget(t *testing.T) {
 	require.Less(t, elapsed, h3ProbeBudget+300*time.Millisecond,
 		"a probe must be bounded by its OWN budget, not by the fallback delay")
 	require.True(t, inner.h3Broken(server.address), "a failed probe leaves the verdict live")
+}
+
+// TestA03ANonReplayableRequestNeverClaimsTheProbe is the round-3 review's second regression.
+//
+// A probe is BOUNDED, so it can end after the request already reached the peer. For a request whose
+// operation may not be repeated and whose body cannot be rebuilt, that end is a failure the caller
+// cannot recover from - and the peer may already have executed it. The broken branch used to claim
+// the probe slot before asking whether the request could survive that, so a one-shot POST could be
+// cancelled at the probe budget while the same POST on HTTP/2 would have completed.
+//
+// The contract: such a request goes straight to the fallback (it never dials HTTP/3 at all), and the
+// verification opportunity stays available for a request that can be repeated.
+func TestA03ANonReplayableRequestNeverClaimsTheProbe(t *testing.T) {
+	withProbeTimings(t, 300*time.Millisecond, 400*time.Millisecond, 200*time.Millisecond)
+
+	server := startARelayServer(t)
+	transport := aProductionTransport(t, server.address, 200*time.Millisecond)
+	inner := innerH3Fallback(t, transport)
+
+	prime, _ := aRelayGet(t, transport, server.address, "/a03-nonreplayable-prime")
+	require.Equal(t, "HTTP/2.0", prime.Proto)
+	require.True(t, inner.h3Broken(server.address))
+
+	// A probe slot is available now.
+	time.Sleep(h3ProbeInterval + 150*time.Millisecond)
+	before := server.distinctClientPorts()
+
+	body := &countingUploadBody{reader: strings.NewReader("a03-nonreplayable")}
+	postRequest, err := http.NewRequest(http.MethodPost,
+		"https://"+server.address+"/a03-nonreplayable-post", body)
+	require.NoError(t, err)
+	postRequest.ContentLength = int64(len("a03-nonreplayable"))
+	require.Nil(t, postRequest.GetBody, "the fixture must be a genuinely one-shot body")
+	require.False(t, requestIdempotent(postRequest), "and must not be repeatable")
+
+	start := time.Now()
+	response, postErr := transport.RoundTrip(postRequest)
+	elapsed := time.Since(start)
+	require.NoError(t, postErr, "the POST must be served, not cancelled by a probe budget")
+	_, _ = io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	t.Logf("A-03 non-replayable POST: proto=%s elapsed=%s h3-dials-before=%d after=%d",
+		response.Proto, elapsed, before, server.distinctClientPorts())
+
+	require.Equal(t, "HTTP/2.0", response.Proto)
+	require.Equal(t, before, server.distinctClientPorts(),
+		"the POST must not have opened a QUIC dial: it cannot survive a bounded attempt ending")
+	require.EqualValues(t, 1, body.closes.Load(), "and its body must be closed exactly once")
+
+	// The opportunity is still there for a request that CAN be repeated.
+	probe, _ := aRelayGet(t, transport, server.address, "/a03-nonreplayable-probe")
+	t.Logf("A-03 next replayable request: proto=%s h3-dials=%d", probe.Proto, server.distinctClientPorts())
+	require.Equal(t, before+1, server.distinctClientPorts(),
+		"the next replayable request must claim the probe the POST did not take")
 }

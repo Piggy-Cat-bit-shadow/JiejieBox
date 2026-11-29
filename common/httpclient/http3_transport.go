@@ -323,6 +323,15 @@ func (t *http3FallbackTransport) roundTripHTTP3(request *http.Request) (*http.Re
 		// The verdict is live, so this request is not allowed to spend itself on HTTP/3 - unless
 		// it is the one probe of the current interval. Either way it is served: the probe falls
 		// back to HTTP/2 when the HTTP/3 attempt got no connection.
+		//
+		// Only a request that MAY BE REPEATED can be a probe. A probe is bounded, so it can end
+		// after the request reached the peer; for a request the operation may not repeat and whose
+		// body cannot be rebuilt, that end is a failure the caller cannot recover from, and the peer
+		// may already have executed it. Such a request goes straight to the fallback, which was
+		// always the safe answer, and a later replayable request claims the probe instead.
+		if !requestIdempotent(request) || !requestReplayable(request) {
+			return t.h2FallbackRoundTrip(request)
+		}
 		probeBudget, claimed := t.claimH3Probe(authority, request.Context())
 		if !claimed {
 			return t.h2FallbackRoundTrip(request)
