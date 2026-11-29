@@ -13,20 +13,24 @@ import (
 	"time"
 )
 
-// sleepAckFallback waits for the fallback delay or until the context ends, whichever comes first.
-func sleepAckFallback(ctx context.Context, delay time.Duration) {
+// sleepAckFallback waits for the fallback delay or until the context ends, and reports whether the delay
+// actually elapsed. A cancelled sleep is NOT the same as a completed one: the caller must be able to tell,
+// or a cancelled wait looks like a successful one.
+func sleepAckFallback(ctx context.Context, delay time.Duration) bool {
 	if delay <= 0 {
-		return
+		return true
 	}
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	select {
 	case <-timer.C:
+		return true
 	case <-ctx.Done():
+		return false
 	}
 }
 
 // sleepAckPoll waits one poll interval, or until the context ends.
-func sleepAckPoll(ctx context.Context) {
-	sleepAckFallback(ctx, 10*time.Millisecond)
+func sleepAckPoll(ctx context.Context) bool {
+	return sleepAckFallback(ctx, 10*time.Millisecond)
 }

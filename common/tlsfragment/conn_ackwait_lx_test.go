@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-func ackWaitTestConn(t *testing.T, wait func(ctx context.Context, conn *net.TCPConn, payload []byte, fallbackDelay time.Duration) error) *Conn {
+func ackWaitTestConn(t *testing.T, wait func(ctx context.Context, conn *net.TCPConn, payload []byte, fallbackDelay time.Duration) (bool, error)) *Conn {
 	t.Helper()
 	client, server := net.Pipe()
 	t.Cleanup(func() {
@@ -45,11 +45,11 @@ func TestAWriteErrorIsNotSwallowedWhenTheBudgetExpires(t *testing.T) {
 	t.Cleanup(func() { ackWaitBudgetLx = previousBudget })
 
 	writeErr := errors.New("write: broken pipe")
-	conn := ackWaitTestConn(t, func(ctx context.Context, _ *net.TCPConn, _ []byte, _ time.Duration) error {
-		// The write fails and the WRAPPER's budget expires in the same window. The old code read
-		// "deadline exceeded" and returned nil, reporting a failed fragment as a completed one.
+	conn := ackWaitTestConn(t, func(ctx context.Context, _ *net.TCPConn, _ []byte, _ time.Duration) (bool, error) {
+		// The write fails and the WRAPPER's budget expires in the same window. wrote=false is what makes
+		// this unambiguous: a budget that expires around a failed write must never be read as success.
 		<-ctx.Done()
-		return writeErr
+		return false, writeErr
 	})
 
 	err := conn.writeAndWaitAckLx([]byte("fragment"))
@@ -63,8 +63,8 @@ func TestAWriteErrorIsNotSwallowedWhenTheBudgetExpires(t *testing.T) {
 
 // TestTheAbandonedWaitAloneIsSuccess is the other half: the sentinel still means success.
 func TestTheAbandonedWaitAloneIsSuccess(t *testing.T) {
-	conn := ackWaitTestConn(t, func(ctx context.Context, _ *net.TCPConn, _ []byte, _ time.Duration) error {
-		return errAckWaitBudget
+	conn := ackWaitTestConn(t, func(ctx context.Context, _ *net.TCPConn, _ []byte, _ time.Duration) (bool, error) {
+		return true, errAckWaitBudget
 	})
 
 	if err := conn.writeAndWaitAckLx([]byte("fragment")); err != nil {
@@ -76,8 +76,8 @@ func TestTheAbandonedWaitAloneIsSuccess(t *testing.T) {
 // as an abandoned wait either.
 func TestAFailedControlPassIsReported(t *testing.T) {
 	controlErr := errors.New("control: bad file descriptor")
-	conn := ackWaitTestConn(t, func(ctx context.Context, _ *net.TCPConn, _ []byte, _ time.Duration) error {
-		return controlErr
+	conn := ackWaitTestConn(t, func(ctx context.Context, _ *net.TCPConn, _ []byte, _ time.Duration) (bool, error) {
+		return true, controlErr
 	})
 
 	err := conn.writeAndWaitAckLx([]byte("fragment"))
@@ -91,7 +91,9 @@ func TestTheFallbackDelayStopsOnClose(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	start := time.Now()
 	cancel()
-	sleepAckFallback(ctx, 5*time.Second)
+	if completed := sleepAckFallback(ctx, 5*time.Second); completed {
+		t.Fatal("a cancelled fallback delay must report that it did NOT complete")
+	}
 
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Fatalf("the fallback delay must end when the context does, waited %s", elapsed)

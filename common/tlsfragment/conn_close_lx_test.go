@@ -59,7 +59,7 @@ func syntheticClientHello(paddingLen int) []byte {
 // lx15Conn builds a real TCP pair and one fragmenting Conn on top of the client
 // side. The ACK wait itself is replaced through ackWaitFn, so the test does not
 // depend on a packet filter to make the peer stop acknowledging.
-func lx15Conn(t *testing.T, wait func(ctx context.Context, conn *net.TCPConn, payload []byte, fallbackDelay time.Duration) error) *Conn {
+func lx15Conn(t *testing.T, wait func(ctx context.Context, conn *net.TCPConn, payload []byte, fallbackDelay time.Duration) (bool, error)) *Conn {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -95,10 +95,11 @@ func lx15Conn(t *testing.T, wait func(ctx context.Context, conn *net.TCPConn, pa
 // reference the polling loop held and a handshake deadline could not return.
 func TestLX15CloseEndsPendingAckWait(t *testing.T) {
 	entered := make(chan struct{}, 1)
-	conn := lx15Conn(t, func(ctx context.Context, _ *net.TCPConn, _ []byte, _ time.Duration) error {
+	conn := lx15Conn(t, func(ctx context.Context, _ *net.TCPConn, _ []byte, _ time.Duration) (bool, error) {
 		entered <- struct{}{}
 		<-ctx.Done() // the peer never acknowledges
-		return ctx.Err()
+		// Production: the write went out and the wait was ended by a context.
+		return true, errAckWaitBudget
 	})
 
 	writeDone := make(chan error, 1)
@@ -136,12 +137,11 @@ func TestLX15AckWaitBudget(t *testing.T) {
 	ackWaitBudgetLx = 200 * time.Millisecond
 	t.Cleanup(func() { ackWaitBudgetLx = previousBudget })
 
-	conn := lx15Conn(t, func(ctx context.Context, _ *net.TCPConn, _ []byte, _ time.Duration) error {
+	conn := lx15Conn(t, func(ctx context.Context, _ *net.TCPConn, _ []byte, _ time.Duration) (bool, error) {
 		<-ctx.Done()
-		// The production writer returns this AFTER a successful write; the wrapper may only treat
-		// this sentinel as success. A bare ctx.Err() here would now be an error, which is the point
-		// of the round-08 review's R1-03.
-		return errAckWaitBudget
+		// Production: the write succeeded and the wait was ended by a context. The wrapper must then decide
+		// WHICH context - that is the round-08 review's R1-03.
+		return true, errAckWaitBudget
 	})
 	start := time.Now()
 	err := conn.writeAndWaitAckLx(syntheticClientHello(4 * 1024))
@@ -183,9 +183,10 @@ func TestLX15CallerCancellationIsReported(t *testing.T) {
 	boxContext, cancelBox := context.WithCancel(context.Background())
 	conn := NewConn(clientSide, boxContext, true, false, time.Millisecond)
 	previous := ackWaitFn
-	ackWaitFn = func(ctx context.Context, _ *net.TCPConn, _ []byte, _ time.Duration) error {
+	ackWaitFn = func(ctx context.Context, _ *net.TCPConn, _ []byte, _ time.Duration) (bool, error) {
 		<-ctx.Done()
-		return ctx.Err()
+		// Production what a platform writer returns when a context ends the wait: the write succeeded.
+		return true, errAckWaitBudget
 	}
 	t.Cleanup(func() { ackWaitFn = previous })
 
