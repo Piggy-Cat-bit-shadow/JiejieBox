@@ -73,8 +73,9 @@ func TestEnqueueApplyDoesNotBlockTheCaller(t *testing.T) {
 	<-keeper.engaged
 }
 
-// TestTheApplyLoopDeliversTheLatestState pins that a queued batch is delivered, and delivered in order.
-func TestTheApplyLoopDeliversTheLatestState(t *testing.T) {
+// TestTheApplyLoopDropsStaleDecisionsPerOwner pins the coalescing contract: one decision per owner, the
+// newest one. Replaying the intermediate state is what the review objected to.
+func TestTheApplyLoopDropsStaleDecisionsPerOwner(t *testing.T) {
 	manager := &ReferenceManager{
 		applySignal: make(chan struct{}, 1),
 		applyStop:   make(chan struct{}),
@@ -89,13 +90,51 @@ func TestTheApplyLoopDeliversTheLatestState(t *testing.T) {
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if calls, last := keeper.snapshot(); calls >= 2 && last == false {
+		if calls, last := keeper.snapshot(); calls >= 1 && !last {
+			time.Sleep(50 * time.Millisecond) // give a buggy replay a chance to show up
+			calls, last = keeper.snapshot()
+			if calls != 1 {
+				t.Fatalf("the loop delivered %d calls for one owner; only the newest decision may run", calls)
+			}
+			if last {
+				t.Fatal("the newest decision was keep=false, but the last delivered value is keep=true")
+			}
 			return
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
 	calls, last := keeper.snapshot()
-	t.Fatalf("the loop delivered %d calls (last keep=%v), want 2 with keep=false", calls, last)
+	t.Fatalf("the loop delivered %d calls (last keep=%v), want exactly 1 with keep=false", calls, last)
+}
+
+// TestTheApplyLoopDeliversEveryOwner: coalescing is per owner, not global.
+func TestTheApplyLoopDeliversEveryOwner(t *testing.T) {
+	manager := &ReferenceManager{
+		applySignal: make(chan struct{}, 1),
+		applyStop:   make(chan struct{}),
+		applyDone:   make(chan struct{}),
+	}
+	go manager.applyLoop()
+	defer manager.stopApply()
+
+	first := &countingKeeper{}
+	second := &countingKeeper{}
+	manager.enqueueApply(idleTarget{value: first, keeper: first, keep: true})
+	manager.enqueueApply(idleTarget{value: second, keeper: second, keep: false})
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		firstCalls, firstKeep := first.snapshot()
+		secondCalls, secondKeep := second.snapshot()
+		if firstCalls == 1 && firstKeep && secondCalls == 1 && !secondKeep {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	firstCalls, firstKeep := first.snapshot()
+	secondCalls, secondKeep := second.snapshot()
+	t.Fatalf("owners were not both delivered: first=(%d,%v) second=(%d,%v)",
+		firstCalls, firstKeep, secondCalls, secondKeep)
 }
 
 // TestStopApplyIsIdempotentAndWaits pins the close barrier: stop twice is fine, and a keeper call in flight

@@ -489,6 +489,12 @@ func (m *ReferenceManager) update() {
 	m.armRecheck(recheckDeadline)
 }
 
+// applyShutdownTimeout bounds how long teardown waits for a keeper call that is already inside an owner.
+//
+// The owners' keepers may block on their own locks - that is the whole reason they are off the Start path -
+// so an unbounded wait here would let one stuck owner hang the manager's Close.
+const applyShutdownTimeout = 2 * time.Second
+
 // enqueueApply records the keeper call for the apply loop instead of making it here.
 //
 // Called from the eligibility pass, which runs inside Start: making the call here is what let an owner's
@@ -501,7 +507,20 @@ func (m *ReferenceManager) enqueueApply(target idleTarget) {
 		return
 	}
 	m.applyPending.access.Lock()
-	m.applyPending.targets = append(m.applyPending.targets, target)
+	// Newest decision per owner wins. Older decisions for the same owner are dropped rather than replayed:
+	// replaying them can only produce an intermediate state nobody asked for, and a decision for an owner
+	// that is being removed would otherwise run against a torn-down object.
+	replaced := false
+	for i := range m.applyPending.targets {
+		if m.applyPending.targets[i].value == target.value {
+			m.applyPending.targets[i] = target
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		m.applyPending.targets = append(m.applyPending.targets, target)
+	}
 	m.applyEnqueued.Add(1)
 	m.applyPending.access.Unlock()
 	select {
@@ -568,7 +587,13 @@ func (m *ReferenceManager) stopApply() {
 	}
 	m.applyOnce.Do(func() {
 		close(m.applyStop)
-		<-m.applyDone
+		// Bounded: a keeper that never returns must not hold shutdown hostage. The loop stops at the next
+		// target boundary anyway, so the only thing at stake here is how long teardown waits for a call
+		// already inside an owner.
+		select {
+		case <-m.applyDone:
+		case <-time.After(applyShutdownTimeout):
+		}
 	})
 }
 
