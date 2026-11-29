@@ -1285,7 +1285,11 @@ func (r *Router) preMatchFlowWithTruth(ctx context.Context, metadata *adapter.In
 		// of the dial decisions and must be judged like the other two (F-2). Without this, the
 		// FakeIP pre-match forward was the one place a refused address still reached a flow: the
 		// address chosen here never passed through route/candidate_admission.go.
-		kept := r.permittingFakeIPCandidates(metadata, outbound.Tag())
+		// The tag the RULES named, not the leaf they resolve to. A flow routed to an outbound group
+		// is decided by the group's tag, and the candidate judge compares against that decision: the
+		// leaf (a WireGuard or selector member) has a different tag, so judging with it would refuse
+		// every legitimate candidate of the group and turn the flow into PreMatchReject.
+		kept := r.permittingFakeIPCandidates(metadata, outboundTag)
 		if len(kept) != len(metadata.DestinationAddresses) {
 			r.logger.DebugContext(ctx, "pre-match: refused ", len(metadata.DestinationAddresses)-len(kept),
 				" of ", len(metadata.DestinationAddresses), " candidate(s) for fake destination ",

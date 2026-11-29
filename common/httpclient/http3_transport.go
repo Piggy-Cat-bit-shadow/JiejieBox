@@ -347,7 +347,7 @@ func (t *http3FallbackTransport) roundTripHTTP3(request *http.Request) (*http.Re
 		// HTTP/3 establishment, the healthy leg would be cancelled by hot HTTP/2 on every interval
 		// and the authority would never recover, and with a longer one a dead path would spend more
 		// than the probe budget. A probe is a single bounded attempt; see round-07 review P1-1.
-		return t.roundTripHTTP3Cold(request, authority, attempt, establishBudget, false)
+		return t.roundTripHTTP3Cold(request, authority, attempt, establishBudget, true)
 	}
 	// Ask the pool first and DO NOT dial. A miss returns ErrNoCachedConn before any connection,
 	// stream or body read exists, so nothing was sent and the request can continue unchanged.
@@ -369,7 +369,7 @@ func (t *http3FallbackTransport) roundTripHTTP3(request *http.Request) (*http.Re
 			// consumed, so this is not an initial miss: do not retry cold with that body.
 			return nil, E.Cause(probe.err, "the HTTP/3 cache entry disappeared after the request was dispatched")
 		}
-		return t.roundTripHTTP3Cold(request, authority, attempt, establishBudget, true)
+		return t.roundTripHTTP3Cold(request, authority, attempt, establishBudget, false)
 	default:
 		// The pool had an entry and the attempt failed on it - but "on it" is not the same as
 		// "after sending". The dependency keeps a cancelled dial's error in its per-host entry
@@ -399,12 +399,12 @@ func (t *http3FallbackTransport) roundTripHTTP3(request *http.Request) (*http.Re
 }
 
 // roundTripHTTP3Cold continues an attempt that found an empty pool.
-func (t *http3FallbackTransport) roundTripHTTP3Cold(request *http.Request, authority string, attempt uint64, establishBudget time.Duration, mayRace bool) (*http.Response, error) {
+func (t *http3FallbackTransport) roundTripHTTP3Cold(request *http.Request, authority string, attempt uint64, establishBudget time.Duration, probe bool) (*http.Response, error) {
 	// A request that may be repeated and whose body may be rebuilt keeps the historical
 	// behaviour: both versions are tried, so a dead UDP path does not cost the caller a full
 	// handshake timeout. The clones are built BEFORE either goroutine starts, so a GetBody
 	// failure is an ordinary error rather than a panic inside a race leg.
-	if mayRace && requestIdempotent(request) && requestReplayable(request) {
+	if !probe && requestIdempotent(request) && requestReplayable(request) {
 		h3Request, h2Request, cloneErr := cloneRequestForRace(request)
 		if cloneErr == nil {
 			if request.Body != nil && request.Body != http.NoBody {
@@ -417,7 +417,7 @@ func (t *http3FallbackTransport) roundTripHTTP3Cold(request *http.Request, autho
 		// The body cannot be rebuilt. Fall through to a single attempt, which needs only the
 		// original body - still untouched, because nothing has read it.
 	}
-	cold := t.issueH3WithBudget(request, false, establishBudget)
+	cold := t.issueH3WithBudget(request, false, establishBudget, probe)
 	if cold.err == nil {
 		t.clearH3Broken(authority, attempt)
 		return cold.response, nil
@@ -526,13 +526,13 @@ func (b *cancelAttemptOnCloseBody) Close() error {
 }
 
 func (t *http3FallbackTransport) issueH3(request *http.Request, onlyCached bool) h3Issue {
-	return t.issueH3WithBudget(request, onlyCached, h3AttemptEstablishBudget(request.Context()))
+	return t.issueH3WithBudget(request, onlyCached, h3AttemptEstablishBudget(request.Context()), false)
 }
 
 // issueH3WithBudget performs one HTTP/3 attempt whose establishment may spend at most
 // establishBudget. The budget is a parameter because a RECOVERY probe is bounded by its own, much
 // shorter window than a first attempt: see claimH3Probe.
-func (t *http3FallbackTransport) issueH3WithBudget(request *http.Request, onlyCached bool, establishBudget time.Duration) h3Issue {
+func (t *http3FallbackTransport) issueH3WithBudget(request *http.Request, onlyCached bool, establishBudget time.Duration, hardBudget bool) h3Issue {
 	hasBody := request.Body != nil && request.Body != http.NoBody
 	attemptRequest := request
 	var owner *requestBodyOwner
@@ -600,13 +600,20 @@ func (t *http3FallbackTransport) issueH3WithBudget(request *http.Request, onlyCa
 		// (httptrace.GotConn) the timer does nothing, because from that point the request is
 		// running under the caller's own context and its own deadline.
 		//
+		// hardBudget makes the bound cover the WHOLE attempt, not only its establishment. That is
+		// what a recovery probe needs: a probe exists to answer "does HTTP/3 work now", its budget is
+		// the only thing that may be spent on that answer, and a probe whose handshake succeeded but
+		// whose response headers never arrive would otherwise run until the CALLER's deadline - the
+		// hot HTTP/2 path would be reached with nothing left to spend. A normal request keeps the
+		// establishment-only bound: after GotConn it runs under its own deadline.
+		//
 		// The bound is also the CALLER's, not only the package's: establishBudget arrives from
 		// h3AttemptEstablishBudget (or, for a recovery probe, from claimH3Probe) and leaves the
 		// fallback h3FallbackReserve of whatever the caller had left. A fixed window meant the
 		// fallback started after the caller's deadline had already passed, so a one-shot POST with
 		// a one-second budget failed on a healthy HTTP/2 path. Measured in round 07, finding A-06.
 		timer := time.AfterFunc(establishBudget, func() {
-			if !established.Load() {
+			if hardBudget || !established.Load() {
 				gaveUp.Store(true)
 				cancelAttempt()
 			}

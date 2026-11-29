@@ -133,3 +133,39 @@ func TestF2TheFakeIPPreMatchForwardIsJudgedToo(t *testing.T) {
 	require.Len(t, openRouter.permittingFakeIPCandidates(&metadata, "proxy"), 2,
 		"with no rule describing either address, both candidates stay")
 }
+
+// TestF2ThePreMatchForwardUsesTheRuleTagNotTheLeafTag is the second pass's F-2 regression.
+//
+// A flow routed to an outbound GROUP is decided by the group's tag. The pre-match forward judged the
+// candidate with the LEAF's tag instead (the member the chain resolved to, e.g. a WireGuard
+// endpoint), so the candidate's rule answer - the group's tag - never matched, every legitimate
+// candidate was refused, and a working FakeIP flow became PreMatchReject.
+//
+// The judge's only input for "this flow's outbound" is the tag, so the differential is stated on it:
+// the same candidates with the group's tag must survive, and with the leaf's tag they must not.
+func TestF2ThePreMatchForwardUsesTheRuleTagNotTheLeafTag(t *testing.T) {
+	const (
+		groupTag = "vpn"
+		leafTag  = "wg"
+	)
+	router := f2Router(t, &f2Resolver{}, &f2Outbound{tag: groupTag},
+		f2RejectAddresses(t),
+		f2RouteRule(t, groupTag),
+	)
+	metadata := f2Metadata(N.NetworkUDP)
+	metadata.FakeIP = true
+	metadata.Destination = M.Socksaddr{Fqdn: f2TargetName, Port: 443}
+	metadata.DestinationAddresses = []netip.Addr{
+		netip.MustParseAddr(f2Rejected),
+		netip.MustParseAddr(f2Permitted),
+	}
+
+	withRuleTag := router.permittingFakeIPCandidates(&metadata, groupTag)
+	require.Equal(t, []netip.Addr{netip.MustParseAddr(f2Permitted)}, withRuleTag,
+		"judged with the tag the rules named, the legitimate candidate of the group survives")
+
+	withLeafTag := router.permittingFakeIPCandidates(&metadata, leafTag)
+	require.Empty(t, withLeafTag,
+		"which is exactly why the leaf tag must not be used: it does not match the rule's answer, so "+
+			"every candidate is refused and a working flow becomes PreMatchReject")
+}
