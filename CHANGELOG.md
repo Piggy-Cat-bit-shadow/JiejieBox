@@ -10,16 +10,22 @@
 
 ### 本次更新
 
-v0.1.57 是一条**内存与重连时序**的补丁版。它把两条已经审核通过的整改线合入 `testing`：
+v0.1.57 是一条**内存、回退恢复与目标身份**的补丁版。它把四条已经审核通过的整改线合入 `testing`：
 
 - **分配效率与常驻内存（05 线）**：DNS 内存缓存改成按字节预算、配置文档不再被已应用的 profile 反向钉住、
   短连接 goroutine 有普查基线、`sing-tun` 携带分配保留修复。
 - **全链路协同强化（06 线）**：内存紧张时的逐流保留真正释放、重连窗口在流量发出之前打开、关闭代的判定
   不再漏判、`sing` 携带批能力与嵌套缓存修复。
+- **H3/H2 回退恢复（07 线）**：身份失败不再被当成传输判决、被取消的拨号不再污染下一个请求、
+  SETTINGS 之前的断连归为传输失败、短预算请求优先拿到可用协议、判决生效期间仍保留有界的 HTTP/3 验证机会。
+- **LX 架构融合（08 线）**：uTLS 握手后状态释放、TUN reader 按批次读取、WireGuard 批次清理、
+  代理握手预算、fragment ACK 等待的三种结束、驻留预算按 `ResidencyUnit` 分账、keeper 调用离开同步 `Start`。
 
-依赖侧只做两处**已审核的 fork 增量**，不做盲目升级：uTLS 序列化握手状态释放，wireguard-go 让重试的
-逐段列表在截断前清空尾部引用。wireguard-go 走独立发布分支 `release-0.1.57`（自 `7072faf` 切出），
-因此本版**不含** LX 线的排队/TUN 接收改动——那条线仍在复审。
+两条**发布阻断**的路由缺陷一并修掉：反向缓存名降级为提示（D06 / G-DNS-2），`resolve` 产生的候选地址
+在拨号前按"候选地址 + 本流已选定的出站"逐个裁决（F-2）。
+
+依赖侧只做**已审核的 fork 增量**，不做盲目升级：uTLS 序列化握手状态释放，wireguard-go 让重试的
+逐段列表在截断前清空尾部引用。wireguard-go 走独立发布分支 `awg3-inject`（`f29ef572d821`）。
 
 ### 一、DNS 与配置
 
@@ -37,25 +43,62 @@ v0.1.57 是一条**内存与重连时序**的补丁版。它把两条已经审�
 - **短连接普查**：`route` 增加短流 goroutine 普查基线，并钉住"首个载荷计数"的反例，防止计数再次退化成
   "看起来通过"。
 
-### 三、依赖
+### 三、HTTP/3 与回退恢复
+
+- **身份失败不是传输判决**：证书、主机名与 pin 失败不再计入 HTTP/3 的 broken 阶梯，也不会被改派到
+  HTTP/2——同一对端用 TCP 也会同样拒绝。扩展 CONNECT（`openTunnel`）与普通 CONNECT 共用同一判定。
+- **被取消的拨号不污染下一个请求**：竞速或调用方取消在连接池里留下的"已取消拨号"条目，不再让下一个请求
+  （含无幂等键的 POST）直接失败；没有拿到连接就证明对端没收到，因此可以安全地改由 HTTP/2 执行一次。
+- **SETTINGS 之前断连**：在收到 SETTINGS 之前结束的连接归为 HTTP/3 传输失败，而不是"对端已经作答"。
+- **短预算优先拿到可用协议**：HTTP/3 的建立窗口改为从调用方的剩余预算推导（为回退保留一半、上限 1 秒）。
+  1 秒 deadline 的一次性 POST 现在由 HTTP/2 在预算内执行一次（`H2=1 / H3=0`），不再先把预算耗在建立上。
+- **判决期间仍有有界的验证机会**：HTTP/3 被判 broken 时，每个探测间隔只放行一个请求去验证，成功即恢复
+  并重新由 HTTP/3 承载业务；调用方取消的探测不改写窗口、不推进阶梯，也不占用下一次机会。
+- **HTTP/1.1 回退标记到期**：`fallback_engine=go` 缺失时明确告知 HTTP/2 不再保证；HTTP/1.1 回退不再永久生效。
+- **请求 body 所有权**：身份失败在派发之前结束时释放原 body（恰好一次），不再泄漏一次性上传的句柄。
+
+### 四、路由与目标身份（发布阻断）
+
+- **反向缓存名只作提示（D06 / G-DNS-2）**：普通 DNS 反查缓存里的名字不再写入参与规则判定的
+  `metadata.Domain`，因此不能改变路由授权、不能替换目的地、不能扩展拨号候选，也不能授予任何权限。
+  缓存本身并不可靠（CNAME 规范名、无关 owner、一个地址只留最后写入的名字、`TTL=0` 永不过期），
+  所以它的值只记录在诊断字段 `ReverseMappingDomain` 里。**有签发记录的 FakeIP** 与调用方显式给出的
+  目标名仍然照旧恢复。
+- **`resolve` 候选拨号前逐个裁决（F-2）**：`resolve` 产生的每个候选地址，在真正发起网络操作之前按
+  "该候选地址 + 本流已选定的出站"裁决；被规则拒绝、或会被规则改走其它出站的候选**零拨号、零业务字节**。
+  全部候选被拒时链路**失败关闭**，而不是退回原目的地址。`match_only` 语义不变：只作匹配证据，永不成为候选。
+
+### 五、LX 架构融合
+
+- **LX01 uTLS 握手后状态释放**：TLS 1.3 每连接约 18 KB（测得的持有者共六处），TLS 1.2 对照为 0 B。
+- **LX03 / LX04**：TUN reader 按 TUN batch 读取；WireGuard 批次清理。
+- **LX14 代理握手预算**：HTTP CONNECT、SOCKS5、v2ray-http-upgrade 的 Upgrade 交换与 TCP 连接同预算。
+- **LX15 fragment ACK 关停**：ACK 等待区分三种结束（预算到期 / 调用方取消 / Close），只有"被放弃的等待"算成功。
+- **C-06 / C-08**：驻留预算按 `ResidencyUnit` 分账（计数 + 字节双上界）；keeper 调用离开同步 `Start` 路径。
+- **未采用**：LX02 紧凑分配（Linux 实测四个变体全部失败，已回退），共享 underlay 与探测/休眠扩展仍在冻结。
+
+### 六、依赖
 
 - `sing`：携带 canceler 批能力修复与嵌套缓存回归。
 - `sing-tun`：携带分配保留修复；根模块与 `test` 模块的 pin 对齐。
 - `uTLS`：`ReleaseHandshakeState` 的释放序列化（并发释放不再竞态）。
-- `wireguard-go`（`release-0.1.57`）：GSO 回退时截断逐段列表，并在截断前清空尾部引用，避免池中残留
-  旧包缓冲；重试用例改为可在 Linux 上运行。
+- `wireguard-go`（`awg3-inject`，`f29ef572d821`）：GSO 回退时截断逐段列表，并在截断前清空尾部引用，
+  避免池中残留旧包缓冲；重试用例改为可在 Linux 上运行。
 
-### 四、验证
+### 七、验证
 
-- `release-freeze verify` 通过；递归子模块上的 `--strict` 在候选 SHA 复跑通过。
-- `check-pin-runs`：每个 pin 都由同一 pin 集上的真实运行承载（`linux-kernel-verify` `46219366374`）。
-- `linux-kernel-verify`（linux-process / awg / trusttunnel）与 `iOS resource guard` 在候选 SHA 上成功。
-- Linux/Darwin 真实 socket 的 ACK 行为、Android AAR 消费与 Satelite 签名 APK 分属各自门禁，见发布记录。
+- `release-freeze verify` 通过；递归子模块上的 `--strict` 在最终候选 SHA 复跑通过。
+- `check-pin-runs`：每个 pin 都由同一 pin 集上的真实运行承载。
+- 定向回归：`common/httpclient`、`transport/http`、`transport/trusttunnel`、`protocol/naive`、`route`、
+  `protocol/tun` 在候选 SHA 上全绿。
+- 每条发布阻断（A-03、A-06、D06/G-DNS-2、F-2）都配了会让断言变红的负向对照，并保留原始日志与退出码。
+- Linux/Darwin 真实 socket 的 ACK 行为见发布记录；Darwin `SO_NWRITE` 若无环境，记为 `BLOCKED_BY_ENVIRONMENT`。
 
-### 五、没有包含的内容
+### 八、没有包含的内容
 
-LX 线（08）的驻留预算分账、Reference 启动锁、代理握手预算与 TUN 接收改动**不在本版**：它在复审中
-被判退回，缺陷清单与重开条件记录在对应审核包内。
+- LX02 紧凑分配、共享 underlay、探测/休眠扩展：08 的 V1 冻结项，缺陷与重开条件记录在对应审核包内。
+- 09 远端出口双栈恢复整线：其候选已回退到 H0，本版只保留其中的 D06 / F-2 两条发布阻断修复。
+- 反向缓存本身的 CNAME / owner / TTL / 多名改造留给 09 后续；本版只切断了它对路由身份的影响。
 
 ## [v0.1.56](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.56) — 2026-11-28
 
