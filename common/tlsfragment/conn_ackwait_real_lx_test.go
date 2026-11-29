@@ -12,9 +12,11 @@ package tf
 //     being masked by the budget.
 //
 // The remaining three cases (budget expiry, caller cancellation and Close WHILE the wait is polling) need a
-// peer that stops acknowledging. Filling this peer's receive window blocks in conn.Write instead of entering
-// the wait, and holding the window shut needs packet filtering this host does not provide. That is
-// BLOCKED_BY_ENVIRONMENT, and the seam-level tests cover the same decisions deterministically.
+// peer that stops acknowledging. This file could not produce one on Windows, but Linux can: the netfilter
+// rule in conn_ackwait_hold_linux_test.go drops the peer's ACK segments inside a user+network namespace
+// (unshare -Urn grants CAP_NET_ADMIN without root), so the write still succeeds and TCP_INFO keeps
+// Unacked > 0 until each exit is driven on a real socket. The seam-level tests remain the deterministic
+// cross-check, not the substitute.
 
 import (
 	"context"
