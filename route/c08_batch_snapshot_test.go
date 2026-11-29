@@ -58,14 +58,16 @@ func newApplyManager() *ReferenceManager {
 // already in the batch, then B is re-decided to true; releasing A must not apply B=false.
 func TestASupersededDecisionInATakenBatchIsSkipped(t *testing.T) {
 	manager := newApplyManager()
-	go manager.applyLoop()
-	defer manager.stopApply()
 
 	blocker := newGatedKeeper(true)
 	owner := newGatedKeeper(false)
 
+	// Enqueue BEFORE the loop starts: that is what makes "the batch" the exact set enqueued here, instead of
+	// leaving a scheduling window where only the first decision was taken.
 	manager.enqueueApply(idleTarget{value: blocker, keeper: blocker, keep: true})
 	manager.enqueueApply(idleTarget{value: owner, keeper: owner, keep: false})
+	go manager.applyLoop()
+	defer manager.stopApply()
 
 	// The batch is being taken and the first owner is now inside its keeper.
 	select {
@@ -102,13 +104,14 @@ func TestASupersededDecisionInATakenBatchIsSkipped(t *testing.T) {
 // TestTheBarrierCompletesAfterCoalescing: enqueue+coalesce must leave applied == enqueued.
 func TestTheBarrierCompletesAfterCoalescing(t *testing.T) {
 	manager := newApplyManager()
-	go manager.applyLoop()
-	defer manager.stopApply()
 
 	owner := newGatedKeeper(false)
+	// All five decisions exist before the loop can take a batch, so no keeper call can happen between them.
 	for i := 0; i < 5; i++ {
 		manager.enqueueApply(idleTarget{value: owner, keeper: owner, keep: i%2 == 0})
 	}
+	go manager.applyLoop()
+	defer manager.stopApply()
 	if !manager.waitApplied(3 * time.Second) {
 		t.Fatalf("barrier stuck: applied=%d enqueued=%d",
 			manager.applyApplied.Load(), manager.applyEnqueued.Load())
@@ -141,5 +144,33 @@ func TestShutdownIsBoundedWhenAKeeperNeverReturns(t *testing.T) {
 	}
 	if elapsed < applyShutdownTimeout/2 {
 		t.Fatalf("stopApply returned in %s, which means it did not wait at all", elapsed)
+	}
+}
+
+// TestTheSequenceTableReleasesReplacedOwners pins the lifecycle Codex asked about: a provider that replaces an
+// owner repeatedly must not leave the manager holding every old object.
+func TestTheSequenceTableReleasesReplacedOwners(t *testing.T) {
+	manager := newApplyManager()
+	go manager.applyLoop()
+	defer manager.stopApply()
+
+	holders := make([]*gatedKeeper, 0, 10)
+	for i := 0; i < 10; i++ {
+		// A fresh owner object each round, as a provider replace produces.
+		next := newGatedKeeper(false)
+		holders = append(holders, next)
+		manager.enqueueApply(idleTarget{value: next, keeper: next, keep: i%2 == 0})
+	}
+
+	if !manager.waitApplied(3 * time.Second) {
+		t.Fatalf("barrier stuck: applied=%d enqueued=%d",
+			manager.applyApplied.Load(), manager.applyEnqueued.Load())
+	}
+
+	manager.applyPending.access.Lock()
+	remaining := len(manager.applyPending.latest)
+	manager.applyPending.access.Unlock()
+	if remaining != 0 {
+		t.Fatalf("the sequence table still holds %d owners after the queue drained", remaining)
 	}
 }

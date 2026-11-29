@@ -580,9 +580,14 @@ func (m *ReferenceManager) drainApply() {
 		default:
 		}
 		m.applyPending.access.Lock()
-		superseded := m.applyPending.latest[decision.target.value] != decision.seq
+		newerPending := m.applyPending.latest[decision.target.value] != decision.seq
+		if !newerPending {
+			// No newer decision for this owner: drop the entry so the table does not pin an owner that a
+			// provider has already replaced.
+			delete(m.applyPending.latest, decision.target.value)
+		}
 		m.applyPending.access.Unlock()
-		if superseded {
+		if newerPending {
 			// A newer decision for this owner exists (possibly already taken into the next batch). Running
 			// this one would apply an older state on top of it. It is resolved, just not delivered.
 			m.applyApplied.Add(1)
