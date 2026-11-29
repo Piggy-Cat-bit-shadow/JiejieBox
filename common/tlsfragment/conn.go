@@ -121,7 +121,11 @@ func (c *Conn) Write(b []byte) (n int, err error) {
 							return
 						}
 						if i != len(splitIndexes) {
-							time.Sleep(c.fallbackDelay)
+							// lx: SPEC 163: the pacing delay is a wait too, and Close ends it.
+							err = c.sleepFragmentDelayLx()
+							if err != nil {
+								return
+							}
 						}
 					}
 				}

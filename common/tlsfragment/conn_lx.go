@@ -99,6 +99,21 @@ func (c *Conn) writeAndWaitAckLx(payload []byte) error {
 	}
 }
 
+// sleepFragmentDelayLx is the per-fragment pacing delay on the branch that cannot ask the kernel
+// for acknowledgements (tcpConn is nil: a detoured or otherwise wrapped connection).
+//
+// It is a wait on the handshake path, so it obeys the same rule as the ACK wait: Close ends it. The
+// handshake deadline reaches this package only through Close (the TLS layer closes the connection
+// when the context ends), which is why the bare time.Sleep here was a hole - a cancelled handshake
+// still paid every remaining delay while the socket was already closed.
+func (c *Conn) sleepFragmentDelayLx() error {
+	c.lx.init()
+	if sleepAckFallback(c.lx.closed, c.fallbackDelay) {
+		return nil
+	}
+	return net.ErrClosed
+}
+
 // Close ends a pending ACK wait before closing the connection: the close of the
 // socket would otherwise wait for the polling loop to release it.
 func (c *Conn) Close() error {
