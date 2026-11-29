@@ -1919,6 +1919,21 @@ func (r *NetworkManager) ReleaseMemory(ctx context.Context) {
 	// does not go through here remains independent on purpose (see memoryReclaimAccess).
 	r.memoryReclaimAccess.Lock()
 	defer r.memoryReclaimAccess.Unlock()
+	// The L1 layer runs FIRST, and it runs here rather than being left to the caller.
+	//
+	// The ladder is L1 cache -> L2 pools -> L3 reset, cheapest first, and TrimMemory
+	// (adapter/network.go) deliberately does NOT include L1: a PROGRESSIVE pass has to measure what
+	// the cheap layer returned before it can decide whether the pool pass is justified, so its
+	// caller asks for L1 separately. The crisis has no such decision to make - it is taking the
+	// pool pass and the reset unconditionally - so the same split leaves it skipping the only layer
+	// that costs nothing to drop.
+	//
+	// What that skip retains is material in this build: the answer caches are now byte-budgeted to
+	// 1-8 MiB (dns/cache_budget.go), and a network reset does NOT clear them - Router.ResetNetwork
+	// retires the transports and the process caches, not the stored answers (route/router.go,
+	// dns/router.go). Before this line the crisis step tore down every socket and every pool while
+	// holding up to 8 MiB of the one kind of state it could have dropped for free.
+	r.TrimCaches(ctx)
 	// A memory release is the ONE entry point that may terminate a flow carrying traffic: it is the
 	// crisis step of the reclaim ladder, and the retention it has to be able to free is the per-flow
 	// one (grown copy buffers, goroutine stacks, sockets). Classified as a drain it can free none of
