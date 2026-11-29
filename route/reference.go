@@ -35,8 +35,12 @@ type ReferenceManager struct {
 	// applyPending is the desired keep-idle state of every owner whose keeper call has not been
 	// delivered yet. Writing it is cheap; draining it is what may block on an owner's own lock.
 	applyPending struct {
-		access  sync.Mutex
-		targets []idleTarget
+		access sync.Mutex
+		// seq numbers every decision; latest records the newest sequence per owner so a decision taken
+		// into a batch can be recognised as superseded before it runs.
+		seq     uint64
+		latest  map[any]uint64
+		targets []applyDecision
 	}
 	applySignal chan struct{}
 	applyStop   chan struct{}
@@ -489,6 +493,12 @@ func (m *ReferenceManager) update() {
 	m.armRecheck(recheckDeadline)
 }
 
+// applyDecision is one queued keeper call with the sequence number that can make it stale.
+type applyDecision struct {
+	target idleTarget
+	seq    uint64
+}
+
 // applyShutdownTimeout bounds how long teardown waits for a keeper call that is already inside an owner.
 //
 // The owners' keepers may block on their own locks - that is the whole reason they are off the Start path -
@@ -510,16 +520,26 @@ func (m *ReferenceManager) enqueueApply(target idleTarget) {
 	// Newest decision per owner wins. Older decisions for the same owner are dropped rather than replayed:
 	// replaying them can only produce an intermediate state nobody asked for, and a decision for an owner
 	// that is being removed would otherwise run against a torn-down object.
+	if m.applyPending.latest == nil {
+		m.applyPending.latest = make(map[any]uint64, 2)
+	}
+	m.applyPending.seq++
+	decision := applyDecision{target: target, seq: m.applyPending.seq}
+	m.applyPending.latest[target.value] = decision.seq
 	replaced := false
 	for i := range m.applyPending.targets {
-		if m.applyPending.targets[i].value == target.value {
-			m.applyPending.targets[i] = target
+		if m.applyPending.targets[i].target.value == target.value {
+			m.applyPending.targets[i] = decision
 			replaced = true
+			// The decision it replaces will never be delivered, so it counts as resolved here. The barrier
+			// compares decisions enqueued with decisions resolved; without this, coalescing would leave the
+			// count short forever.
+			m.applyApplied.Add(1)
 			break
 		}
 	}
 	if !replaced {
-		m.applyPending.targets = append(m.applyPending.targets, target)
+		m.applyPending.targets = append(m.applyPending.targets, decision)
 	}
 	m.applyEnqueued.Add(1)
 	m.applyPending.access.Unlock()
@@ -549,17 +569,26 @@ func (m *ReferenceManager) applyLoop() {
 
 func (m *ReferenceManager) drainApply() {
 	m.applyPending.access.Lock()
-	targets := m.applyPending.targets
+	decisions := m.applyPending.targets
 	m.applyPending.targets = nil
 	m.applyPending.access.Unlock()
-	for _, target := range targets {
+	for _, decision := range decisions {
 		select {
 		case <-m.applyStop:
 			// Closing: a late keeper call would touch an owner that is being torn down.
 			return
 		default:
 		}
-		target.keeper.SetKeepIdleConnections(target.keep)
+		m.applyPending.access.Lock()
+		superseded := m.applyPending.latest[decision.target.value] != decision.seq
+		m.applyPending.access.Unlock()
+		if superseded {
+			// A newer decision for this owner exists (possibly already taken into the next batch). Running
+			// this one would apply an older state on top of it. It is resolved, just not delivered.
+			m.applyApplied.Add(1)
+			continue
+		}
+		decision.target.keeper.SetKeepIdleConnections(decision.target.keep)
 		m.applyApplied.Add(1)
 	}
 }

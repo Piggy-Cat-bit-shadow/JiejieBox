@@ -1,0 +1,145 @@
+package route
+
+// C-08, second pass: a decision already taken into a batch must not run after a newer one.
+//
+// The worker takes the whole pending list at once. If the first owner's keeper blocks, any decision for a
+// second owner that came along in the same batch still runs afterwards - even if that owner has meanwhile been
+// re-decided. Enqueue-time coalescing cannot see this, because the batch is already out of the queue.
+//
+// Two things are pinned here:
+//   * a superseded decision is skipped, and the owner's newest decision is the one that lands;
+//   * the waitApplied barrier still completes, because a superseded decision counts as resolved.
+
+import (
+	"sync"
+	"testing"
+	"time"
+)
+
+// gatedKeeper blocks inside its first call until released, and records every value it receives.
+type gatedKeeper struct {
+	mu      sync.Mutex
+	values  []bool
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+	block   bool
+}
+
+func newGatedKeeper(block bool) *gatedKeeper {
+	return &gatedKeeper{entered: make(chan struct{}), release: make(chan struct{}), block: block}
+}
+
+func (k *gatedKeeper) SetKeepIdleConnections(keep bool) {
+	if k.block {
+		k.once.Do(func() { close(k.entered) })
+		<-k.release
+	}
+	k.mu.Lock()
+	k.values = append(k.values, keep)
+	k.mu.Unlock()
+}
+
+func (k *gatedKeeper) received() []bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return append([]bool(nil), k.values...)
+}
+
+func newApplyManager() *ReferenceManager {
+	return &ReferenceManager{
+		applySignal: make(chan struct{}, 1),
+		applyStop:   make(chan struct{}),
+		applyDone:   make(chan struct{}),
+	}
+}
+
+// TestASupersededDecisionInATakenBatchIsSkipped is the regression Codex asked for: A blocks, B=false is
+// already in the batch, then B is re-decided to true; releasing A must not apply B=false.
+func TestASupersededDecisionInATakenBatchIsSkipped(t *testing.T) {
+	manager := newApplyManager()
+	go manager.applyLoop()
+	defer manager.stopApply()
+
+	blocker := newGatedKeeper(true)
+	owner := newGatedKeeper(false)
+
+	manager.enqueueApply(idleTarget{value: blocker, keeper: blocker, keep: true})
+	manager.enqueueApply(idleTarget{value: owner, keeper: owner, keep: false})
+
+	// The batch is being taken and the first owner is now inside its keeper.
+	select {
+	case <-blocker.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the loop never reached the blocking owner")
+	}
+
+	// Re-decide the second owner while its old decision is already in the running batch.
+	manager.enqueueApply(idleTarget{value: owner, keeper: owner, keep: true})
+
+	close(blocker.release)
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		got := owner.received()
+		if len(got) > 0 {
+			if len(got) > 1 {
+				t.Fatalf("the owner received %v; the superseded decision must not run", got)
+			}
+			if !got[0] {
+				t.Fatalf("the owner received keep=%v; only the newest decision (true) may be applied", got[0])
+			}
+			if !manager.waitApplied(2 * time.Second) {
+				t.Fatal("the barrier did not complete after a superseded decision")
+			}
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("the owner never received a decision")
+}
+
+// TestTheBarrierCompletesAfterCoalescing: enqueue+coalesce must leave applied == enqueued.
+func TestTheBarrierCompletesAfterCoalescing(t *testing.T) {
+	manager := newApplyManager()
+	go manager.applyLoop()
+	defer manager.stopApply()
+
+	owner := newGatedKeeper(false)
+	for i := 0; i < 5; i++ {
+		manager.enqueueApply(idleTarget{value: owner, keeper: owner, keep: i%2 == 0})
+	}
+	if !manager.waitApplied(3 * time.Second) {
+		t.Fatalf("barrier stuck: applied=%d enqueued=%d",
+			manager.applyApplied.Load(), manager.applyEnqueued.Load())
+	}
+	if got := owner.received(); len(got) != 1 || !got[0] {
+		t.Fatalf("coalesced decisions delivered %v, want exactly one keep=true", got)
+	}
+}
+
+// TestShutdownIsBoundedWhenAKeeperNeverReturns: the 2s ceiling must actually be exercised.
+func TestShutdownIsBoundedWhenAKeeperNeverReturns(t *testing.T) {
+	manager := newApplyManager()
+	go manager.applyLoop()
+
+	stuck := newGatedKeeper(true)
+	manager.enqueueApply(idleTarget{value: stuck, keeper: stuck, keep: true})
+	select {
+	case <-stuck.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the keeper was never entered")
+	}
+
+	start := time.Now()
+	manager.stopApply()
+	elapsed := time.Since(start)
+	close(stuck.release)
+
+	if elapsed > applyShutdownTimeout+time.Second {
+		t.Fatalf("stopApply waited %s, past its %s ceiling", elapsed, applyShutdownTimeout)
+	}
+	if elapsed < applyShutdownTimeout/2 {
+		t.Fatalf("stopApply returned in %s, which means it did not wait at all", elapsed)
+	}
+}
