@@ -151,13 +151,12 @@ func TestHijackedDNSQueryGoroutineCensus(t *testing.T) {
 		// A parked query holds its own stack inside the DNS transport's call chain. The Windows
 		// starting stack is 8 KiB, so anything beyond 32 KiB per query means the goroutine is
 		// parked deep inside a dial rather than at the dispatcher.
-		// No per-query stack bound, for the same reason as the relay station below: a parked goroutine
-		// reuses an already-allocated stack, so the delta measured across a batch of parked queries is
-		// legitimately 0 at small loads (measured: 0 at load 8 in a full-package run). A bound here
-		// would either be vacuous or fail a healthy run; the goroutine-count assertions above are the
-		// real invariant of this census.
-		require.GreaterOrEqualf(t, stackGrowth, int64(0),
-			"load %d: a negative stack delta (%d) means the sample cannot be trusted at all", load, stackGrowth)
+		// The stack delta is LOGGED, not asserted. A parked goroutine reuses an already-allocated
+		// stack, so across a batch of parked queries the delta is legitimately 0 at small loads, and
+		// under -race with a GC in the window it is legitimately NEGATIVE (measured: -65536 on
+		// linux/amd64). An earlier revision bounded it and then required it to be non-negative; both
+		// were assertions about noise, and the non-negative one failed a healthy run. The
+		// goroutine-count assertions above are the invariant this census actually pins.
 	}
 }
 
@@ -241,13 +240,9 @@ func TestRelayedUDPSessionGoroutineCensus(t *testing.T) {
 		t.Logf("%-8d %-12d %-12d %-14d %-10d %-14d", load, relayGoroutines, relayGoroutines/load, stackGrowth, perSession, processDelta)
 		require.Equal(t, 2*load, relayGoroutines,
 			"load %d: a relayed UDP session must cost its two copy goroutines and nothing else", load)
-		// There is deliberately NO per-session stack bound here. The census above already pins the
-		// goroutine COUNT exactly, and a parked relay goroutine reuses an already-allocated stack, so
-		// the delta is legitimately 0 at small loads - a bound here would either be vacuous (passing
-		// on 0) or fail on a healthy run. Measured: delta 0 at load 8. The hijack census above keeps
-		// its bound because that measurement does move.
-		require.GreaterOrEqualf(t, stackGrowth, int64(0),
-			"load %d: a negative stack delta (%d) means the sample is not be trusted at all", load, stackGrowth)
+		// Same as the hijack station: no stack assertion. The census above pins the goroutine COUNT
+		// exactly, and a parked relay goroutine reuses an already-allocated stack, so the delta is
+		// legitimately 0 (measured at load 8) or negative under -race. It is logged, not asserted.
 
 		for _, socket := range clients {
 			_ = socket.Close()
