@@ -71,23 +71,34 @@ func (c *Conn) writeAndWaitAckLx(payload []byte) error {
 	stop := context.AfterFunc(c.lx.closed, cancel)
 	defer stop()
 	err := ackWaitFn(ctx, c.tcpConn, payload, c.fallbackDelay)
-	if errors.Is(err, errAckWaitBudget) {
-		// Only the wait was abandoned, after the fragment was written. That is a statement about the
-		// write, so it is decided before anything about the context.
+	if err == nil {
 		return nil
 	}
-	if err == nil || ctx.Err() == nil {
+	if !errors.Is(err, errAckWaitBudget) {
+		// A real failure from the writer (the write itself, or the platform query). It is never masked
+		// by the budget: a bare deadline says nothing about whether the fragment left this process.
+		if ctx.Err() != nil {
+			switch {
+			case c.lx.closed.Err() != nil:
+				return net.ErrClosed
+			case c.ctx.Err() != nil:
+				return c.ctx.Err()
+			}
+		}
 		return err
 	}
+	// The write completed and the wait was ended by a context. WHICH context decides what that means -
+	// the same sentinel covers three different outcomes, so it cannot be mapped to success on its own:
 	switch {
 	case c.lx.closed.Err() != nil:
+		// Close ended the wait after the fragment went out. The caller is tearing the connection down.
 		return net.ErrClosed
 	case c.ctx.Err() != nil:
+		// The handshake's own context ended. That is the caller's answer, not ours to swallow.
 		return c.ctx.Err()
 	default:
-		// The deadline fired while the writer was still reporting a real failure. It is a failure:
-		// a bare deadline says nothing about whether the fragment left this process.
-		return err
+		// Only our per-write budget expired: the remaining fragments go out without waiting.
+		return nil
 	}
 }
 
