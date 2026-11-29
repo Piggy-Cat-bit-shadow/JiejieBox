@@ -1158,15 +1158,28 @@ func fakeIPFlowRejectionDetail(metadata *adapter.InboundContext) string {
 // preMatchFlowWithTruth is preMatchFlow with what the rule walk proved about the process metadata.
 func (r *Router) preMatchFlowWithTruth(ctx context.Context, metadata *adapter.InboundContext, packetDestination M.Socksaddr, matchedRule adapter.Rule, outboundTag string, truth processTruth) adapter.PreMatchResult {
 	continueResult := adapter.PreMatchResult{Action: adapter.PreMatchContinue}
-	var outbound adapter.Outbound
+	var (
+		outbound adapter.Outbound
+		// decisionTag is the tag the RULES named - or, on the default path, the tag of the default
+		// outbound object. It has to be captured BEFORE the chain is expanded, because from then on
+		// `outbound` is the LEAF (a selector member, a WireGuard endpoint) and its tag is not the
+		// decision this flow made. The FakeIP candidate arbitration compares against the decision,
+		// so passing the leaf tag - or worse, the empty tag of the default path - refuses every
+		// legitimate candidate and turns a working flow into PreMatchReject.
+		decisionTag string
+	)
 	if outboundTag == "" {
 		outbound = r.outbound.Default()
+		if outbound != nil {
+			decisionTag = outbound.Tag()
+		}
 	} else {
 		var loaded bool
 		outbound, loaded = r.outbound.Outbound(outboundTag)
 		if !loaded {
 			return continueResult
 		}
+		decisionTag = outboundTag
 	}
 	// A preview, not a commitment: this chain decides whether the pre-match verdict can
 	// bypass, and for a direct flow the verdict is discarded when the connection is
@@ -1285,11 +1298,9 @@ func (r *Router) preMatchFlowWithTruth(ctx context.Context, metadata *adapter.In
 		// of the dial decisions and must be judged like the other two (F-2). Without this, the
 		// FakeIP pre-match forward was the one place a refused address still reached a flow: the
 		// address chosen here never passed through route/candidate_admission.go.
-		// The tag the RULES named, not the leaf they resolve to. A flow routed to an outbound group
-		// is decided by the group's tag, and the candidate judge compares against that decision: the
-		// leaf (a WireGuard or selector member) has a different tag, so judging with it would refuse
-		// every legitimate candidate of the group and turn the flow into PreMatchReject.
-		kept := r.permittingFakeIPCandidates(metadata, outboundTag)
+		// The tag the decision named (the matched rule, or the default outbound object), never the
+		// leaf the chain resolved to - see decisionTag above.
+		kept := r.permittingFakeIPCandidates(metadata, decisionTag)
 		if len(kept) != len(metadata.DestinationAddresses) {
 			r.logger.DebugContext(ctx, "pre-match: refused ", len(metadata.DestinationAddresses)-len(kept),
 				" of ", len(metadata.DestinationAddresses), " candidate(s) for fake destination ",
