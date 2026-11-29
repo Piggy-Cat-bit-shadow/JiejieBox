@@ -56,6 +56,9 @@ type aRelayServer struct {
 	h2Requests   atomic.Int64
 	h3Requests   atomic.Int64
 	udpDatagrams atomic.Int64
+	// h3DelayNS delays the HEALTHY backend's response, which is how "a real HTTP/3 that is slower
+	// than hot HTTP/2 but well inside the probe budget" is expressed without touching the client.
+	h3DelayNS atomic.Int64
 
 	mu          sync.Mutex
 	target      *net.UDPAddr
@@ -143,6 +146,9 @@ func startARelayServer(t *testing.T) *aRelayServer {
 	h3Server := &http3.Server{
 		Handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 			server.h3Requests.Add(1)
+			if wait := time.Duration(server.h3DelayNS.Load()); wait > 0 {
+				time.Sleep(wait)
+			}
 			writer.Header().Set("X-Proto", "h3")
 			_, _ = io.WriteString(writer, "h3:"+request.Header.Get("X-Nonce"))
 		}),
@@ -422,4 +428,75 @@ func TestA03CancelledProbeLeavesTheVerdictAndTheNextProbeIntact(t *testing.T) {
 	require.False(t, inner.h3Broken(server.address))
 	t.Logf("A-03 after cancellation: recovered in %d interval(s), h3requests=%d attempts=%d",
 		intervalsToHeal, server.h3Requests.Load(), server.distinctClientPorts())
+}
+
+// TestA03ASlowButHealthyH3StillWinsTheProbe is round-07 review P1-1 (first half).
+//
+// The probe used to be dispatched as an ordinary RACE. That answers "which version is faster now",
+// and it is the wrong question for a verification: a real HTTP/3 that needs longer to answer than
+// hot HTTP/2 would lose the race, be cancelled, and the authority would never recover - the same
+// loss repeated on every interval, although HTTP/3 was healthy the whole time and well inside the
+// probe budget.
+//
+// The fixture expresses exactly that shape with production code: the healthy backend answers 250 ms
+// after the request (the TCP side answers at once), the fallback delay is 200 ms, and the probe
+// budget is 500 ms. So HTTP/2 is faster and HTTP/3 is still comfortably within budget.
+func TestA03ASlowButHealthyH3StillWinsTheProbe(t *testing.T) {
+	withProbeTimings(t, 300*time.Millisecond, 500*time.Millisecond, 250*time.Millisecond)
+
+	server := startARelayServer(t)
+	transport := aProductionTransport(t, server.address, 200*time.Millisecond)
+	inner := innerH3Fallback(t, transport)
+
+	prime, _ := aRelayGet(t, transport, server.address, "/a03-slow-prime")
+	require.Equal(t, "HTTP/2.0", prime.Proto)
+	require.True(t, inner.h3Broken(server.address))
+
+	// The path comes back, but the HTTP/3 peer is slower than the HTTP/2 one.
+	server.h3DelayNS.Store(int64(250 * time.Millisecond))
+	server.routeToHealthy()
+	time.Sleep(h3ProbeInterval + 150*time.Millisecond)
+
+	probe, _ := aRelayGet(t, transport, server.address, "/a03-slow-probe")
+	t.Logf("A-03 slow-but-healthy probe: proto=%s h3requests=%d", probe.Proto, server.h3Requests.Load())
+	require.Equal(t, "HTTP/3.0", probe.Proto,
+		"a healthy HTTP/3 inside the probe budget must complete the verification, even when HTTP/2 "+
+			"would answer sooner: the probe asks whether the path works, not which version is faster")
+	require.False(t, inner.h3Broken(server.address), "and it must clear the verdict")
+
+	for index := 0; index < 2; index++ {
+		after, _ := aRelayGet(t, transport, server.address, fmt.Sprintf("/a03-slow-after-%d", index))
+		require.Equal(t, "HTTP/3.0", after.Proto, "business must then be carried by HTTP/3")
+	}
+}
+
+// TestA03ABlackholeProbeStaysInsideItsBudget is round-07 review P1-1 (second half): the probe's
+// bound must be the PROBE budget, not the configured fallback delay. With a fallback delay longer
+// than the probe budget, a raced probe would leave the abandoned HTTP/3 leg running until the
+// transport's own limit, so the request would pay far more than one interval is allowed to cost.
+func TestA03ABlackholeProbeStaysInsideItsBudget(t *testing.T) {
+	withProbeTimings(t, 300*time.Millisecond, 400*time.Millisecond, 200*time.Millisecond)
+
+	server := startARelayServer(t)
+	transport := aProductionTransport(t, server.address, 2*time.Second) // longer than the probe budget
+	inner := innerH3Fallback(t, transport)
+
+	prime, _ := aRelayGet(t, transport, server.address, "/a03-budget-prime")
+	require.Equal(t, "HTTP/2.0", prime.Proto)
+	require.True(t, inner.h3Broken(server.address))
+
+	// The path is still dead, and now it is SILENT rather than refusing: with no answer at all the
+	// only thing that can end the probe is its own budget - a raced probe would leave the abandoned
+	// HTTP/3 leg running past the fallback delay instead.
+	server.blackholeUDP()
+	time.Sleep(h3ProbeInterval + 150*time.Millisecond)
+	start := time.Now()
+	probe, _ := aRelayGet(t, transport, server.address, "/a03-budget-probe")
+	elapsed := time.Since(start)
+	t.Logf("A-03 black-hole probe under a 2s fallback delay: proto=%s elapsed=%s", probe.Proto, elapsed)
+
+	require.Equal(t, "HTTP/2.0", probe.Proto, "the probe must fall back when nothing was sent")
+	require.Less(t, elapsed, h3ProbeBudget+300*time.Millisecond,
+		"a probe must be bounded by its OWN budget, not by the fallback delay")
+	require.True(t, inner.h3Broken(server.address), "a failed probe leaves the verdict live")
 }

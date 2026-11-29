@@ -341,7 +341,13 @@ func (t *http3FallbackTransport) roundTripHTTP3(request *http.Request) (*http.Re
 		// one the previous probe left behind, the answer is "timed out" - which consumes this
 		// interval's one opportunity without learning anything about the path. The cold path joins
 		// an in-flight dial too, so nothing is dialled twice.
-		return t.roundTripHTTP3Cold(request, authority, attempt, establishBudget)
+		//
+		// It also does NOT race. The race answers "which version is faster", and the fallback delay
+		// that decides it is not the probe's budget: with a fallback delay shorter than a real
+		// HTTP/3 establishment, the healthy leg would be cancelled by hot HTTP/2 on every interval
+		// and the authority would never recover, and with a longer one a dead path would spend more
+		// than the probe budget. A probe is a single bounded attempt; see round-07 review P1-1.
+		return t.roundTripHTTP3Cold(request, authority, attempt, establishBudget, false)
 	}
 	// Ask the pool first and DO NOT dial. A miss returns ErrNoCachedConn before any connection,
 	// stream or body read exists, so nothing was sent and the request can continue unchanged.
@@ -363,7 +369,7 @@ func (t *http3FallbackTransport) roundTripHTTP3(request *http.Request) (*http.Re
 			// consumed, so this is not an initial miss: do not retry cold with that body.
 			return nil, E.Cause(probe.err, "the HTTP/3 cache entry disappeared after the request was dispatched")
 		}
-		return t.roundTripHTTP3Cold(request, authority, attempt, establishBudget)
+		return t.roundTripHTTP3Cold(request, authority, attempt, establishBudget, true)
 	default:
 		// The pool had an entry and the attempt failed on it - but "on it" is not the same as
 		// "after sending". The dependency keeps a cancelled dial's error in its per-host entry
@@ -393,12 +399,12 @@ func (t *http3FallbackTransport) roundTripHTTP3(request *http.Request) (*http.Re
 }
 
 // roundTripHTTP3Cold continues an attempt that found an empty pool.
-func (t *http3FallbackTransport) roundTripHTTP3Cold(request *http.Request, authority string, attempt uint64, establishBudget time.Duration) (*http.Response, error) {
+func (t *http3FallbackTransport) roundTripHTTP3Cold(request *http.Request, authority string, attempt uint64, establishBudget time.Duration, mayRace bool) (*http.Response, error) {
 	// A request that may be repeated and whose body may be rebuilt keeps the historical
 	// behaviour: both versions are tried, so a dead UDP path does not cost the caller a full
 	// handshake timeout. The clones are built BEFORE either goroutine starts, so a GetBody
 	// failure is an ordinary error rather than a panic inside a race leg.
-	if requestIdempotent(request) && requestReplayable(request) {
+	if mayRace && requestIdempotent(request) && requestReplayable(request) {
 		h3Request, h2Request, cloneErr := cloneRequestForRace(request)
 		if cloneErr == nil {
 			if request.Body != nil && request.Body != http.NoBody {
@@ -483,11 +489,21 @@ type h3Issue struct {
 // answers the same question: how long may HTTP/3 spend before the fallback starts? A ready cached
 // connection answers immediately, so this window is only ever paid when the entry belongs to
 // another request's in-flight dial.
-func (t *http3FallbackTransport) cacheProbeWindow() time.Duration {
-	if t.fallbackDelay > 0 {
-		return t.fallbackDelay
+//
+// It is ALSO bounded by what this request can afford. Joining another request's dial is not this
+// request's attempt, and the window used to be the configured fallback delay whatever the caller's
+// deadline was: with a one-second budget and a one-second fallback delay, the first one-shot POST
+// spent its whole budget waiting and the healthy fallback never ran - the same failure the cold
+// path's budget was fixed for, on the branch that waits instead of dialling. See round-07 P1-2.
+func (t *http3FallbackTransport) cacheProbeWindow(ctx context.Context) time.Duration {
+	window := t.fallbackDelay
+	if window <= 0 {
+		window = 300 * time.Millisecond
 	}
-	return 300 * time.Millisecond
+	if affordable := h3AttemptEstablishBudget(ctx); affordable < window {
+		window = affordable
+	}
+	return window
 }
 
 // errH3CacheProbeWindow marks a probe that was still waiting for another request's dial when its
@@ -536,7 +552,7 @@ func (t *http3FallbackTransport) issueH3WithBudget(request *http.Request, onlyCa
 		)
 		probeCtx, cancelProbe := context.WithCancel(attemptRequest.Context())
 		attemptCancel = cancelProbe
-		timer := time.AfterFunc(t.cacheProbeWindow(), func() {
+		timer := time.AfterFunc(t.cacheProbeWindow(attemptRequest.Context()), func() {
 			if !established.Load() {
 				timedOut.Store(true)
 				cancelProbe()

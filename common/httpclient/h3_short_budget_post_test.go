@@ -129,3 +129,65 @@ func TestA06ShortBudgetOneShotPostStaysInsideBudgetWithALiveH3Server(t *testing.
 	t.Logf("A-06 live-H3 one-shot POST: err=<nil> proto=%s elapsed=%s h2-post=%d h3-post=%d body-closes=%d",
 		response.Proto, elapsed, server.h2Requests.Load(), server.h3Requests.Load(), body.closes.Load())
 }
+
+// TestA06OneShotPostIsNotStuckBehindAnotherRequestsDial is round-07 review P1-2.
+//
+// A one-shot POST joins an existing pool entry before it decides anything, and the window it was
+// allowed to wait was the CONFIGURED FALLBACK DELAY - not its own budget. With an entry that belongs
+// to another request's in-flight QUIC dial, a one-second budget and a longer fallback delay, the
+// POST spent the whole budget waiting for somebody else's handshake and the healthy HTTP/2 path was
+// never used. The cold path had already been given a per-request budget; this is the branch that
+// waits instead of dialling.
+func TestA06OneShotPostIsNotStuckBehindAnotherRequestsDial(t *testing.T) {
+	server := startADualServer(t, true) // UDP black hole, TCP healthy
+	// Deliberately longer than the caller's budget: this is the old cache-probe window.
+	transport := aProductionTransport(t, server.address, 2*time.Second)
+
+	// A peer request opens the QUIC dial and stays alive, so the pool holds an IN-FLIGHT entry.
+	getCtx, cancelGet := context.WithCancel(context.Background())
+	defer cancelGet()
+	getRequest, err := http.NewRequestWithContext(getCtx, http.MethodGet, "https://"+server.address+"/a06-peer", nil)
+	require.NoError(t, err)
+	getDone := make(chan struct{})
+	go func() {
+		defer close(getDone)
+		response, _ := transport.RoundTrip(getRequest)
+		if response != nil {
+			_ = response.Body.Close()
+		}
+	}()
+	require.Eventually(t, func() bool { return server.udpDatagrams.Load() > 0 }, 3*time.Second, 5*time.Millisecond,
+		"the peer request's QUIC dial must be in flight before the POST is sent")
+
+	// The first one-shot POST of this transport, one second of budget.
+	body := &countingUploadBody{reader: strings.NewReader("a06-inflight")}
+	postCtx, cancelPost := context.WithTimeout(context.Background(), time.Second)
+	defer cancelPost()
+	postRequest, err := http.NewRequestWithContext(postCtx, http.MethodPost, "https://"+server.address+"/a06-inflight", body)
+	require.NoError(t, err)
+	postRequest.ContentLength = int64(len("a06-inflight"))
+	require.Nil(t, postRequest.GetBody, "the fixture must be a genuinely one-shot body")
+
+	start := time.Now()
+	response, postErr := transport.RoundTrip(postRequest)
+	elapsed := time.Since(start)
+
+	require.NoError(t, postErr,
+		"waiting for ANOTHER request's dial must not consume this request's whole budget")
+	_, _ = io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	require.Equal(t, "HTTP/2.0", response.Proto)
+	require.EqualValues(t, 1, server.h2Requests.Load(), "H2 POST must be exactly 1")
+	require.EqualValues(t, 0, server.h3Requests.Load(), "H3 POST must be exactly 0")
+	require.Less(t, elapsed, time.Second, "the POST must finish inside the caller's budget")
+	require.EqualValues(t, 1, body.closes.Load(), "the one-shot body must be closed exactly once")
+
+	cancelGet()
+	select {
+	case <-getDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the peer request never returned after its context was cancelled")
+	}
+	t.Logf("A-06 POST behind an in-flight dial: elapsed=%s h2-post=%d h3-post=%d body-closes=%d",
+		elapsed, server.h2Requests.Load(), server.h3Requests.Load(), body.closes.Load())
+}
