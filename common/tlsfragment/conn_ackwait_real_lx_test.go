@@ -1,0 +1,92 @@
+package tf
+
+// R1-03, second pass: what the REAL socket path can and cannot prove here.
+//
+// The wrapper has to tell three end causes apart - our per-write budget, the caller's context, and Close -
+// and the round-08 review rejected the earlier tests because they injected ctx.Err() through the ackWaitFn
+// seam. This file takes the other route as far as the environment allows:
+//
+//   * TestTheRealSocketAckWaitReturns proves production writeAndWaitAck really runs against a kernel socket
+//     and that a completed exchange passes through the wrapper untouched.
+//   * TestTheRealSocketWriteFailureIsReported proves a closed socket surfaces as a write error rather than
+//     being masked by the budget.
+//
+// The remaining three cases (budget expiry, caller cancellation and Close WHILE the wait is polling) need a
+// peer that stops acknowledging. Filling this peer's receive window blocks in conn.Write instead of entering
+// the wait, and holding the window shut needs packet filtering this host does not provide. That is
+// BLOCKED_BY_ENVIRONMENT, and the seam-level tests cover the same decisions deterministically.
+
+import (
+	"context"
+	"net"
+	"testing"
+	"time"
+)
+
+func ackWaitLoopback(t *testing.T) (*Conn, *net.TCPConn) {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { listener.Close() })
+
+	go func() {
+		conn, acceptErr := listener.Accept()
+		if acceptErr != nil {
+			return
+		}
+		// Echo, so the kernel acknowledges normally and the wait loop can finish.
+		buffer := make([]byte, 32<<10)
+		for {
+			if _, readErr := conn.Read(buffer); readErr != nil {
+				conn.Close()
+				return
+			}
+		}
+	}()
+
+	client, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	tcpConn := client.(*net.TCPConn)
+	t.Cleanup(func() { client.Close() })
+
+	conn := NewConn(tcpConn, context.Background(), true, true, time.Millisecond)
+	t.Cleanup(func() { _ = conn.Close() })
+	return conn, tcpConn
+}
+
+// TestTheRealSocketAckWaitReturns is the end-to-end proof that the production writer works: real socket,
+// real TCP_INFO polling, nil error, well inside the budget.
+func TestTheRealSocketAckWaitReturns(t *testing.T) {
+	previous := ackWaitBudgetLx
+	ackWaitBudgetLx = 5 * time.Second
+	t.Cleanup(func() { ackWaitBudgetLx = previous })
+
+	conn, _ := ackWaitLoopback(t)
+
+	start := time.Now()
+	err := conn.writeAndWaitAckLx(make([]byte, 16<<10))
+	elapsed := time.Since(start)
+
+	if err != nil {
+		t.Fatalf("a completed write on a normal socket must pass through the wrapper, got %v", err)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("the wait took %s on an acknowledging peer", elapsed)
+	}
+}
+
+// TestTheRealSocketWriteFailureIsReported: a socket that is already closed fails the Write, and the budget
+// must not turn that into a completed fragment.
+func TestTheRealSocketWriteFailureIsReported(t *testing.T) {
+	conn, tcpConn := ackWaitLoopback(t)
+	_ = tcpConn.Close()
+
+	err := conn.writeAndWaitAckLx(make([]byte, 1024))
+	if err == nil {
+		t.Fatal("a write on a closed socket must be reported, not masked by the budget")
+	}
+}

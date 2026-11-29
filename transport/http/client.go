@@ -810,6 +810,16 @@ func (c *Client) ResetConnections() {
 }
 
 func (c *Client) connect(ctx context.Context, conn net.Conn, destination M.Socksaddr) (net.Conn, error) {
+	// The TCP connect has a budget; the CONNECT exchange after it did not. A proxy that accepts the
+	// connection and then never answers left ReadResponse blocked until the caller's own context
+	// expired - and for a request without a deadline that is forever. SPEC 161 is exactly this shape.
+	//
+	// The cancel is registered FIRST so that the deferred stop() below (registered later, so it runs
+	// earlier) disarms the closer before this cancel runs: otherwise cancelling on the success path
+	// would close the tunnel we just established.
+	var cancel context.CancelFunc
+	ctx, cancel = context.WithTimeout(ctx, C.TCPTimeout)
+	defer cancel()
 	stop := context.AfterFunc(ctx, func() {
 		conn.Close()
 	})

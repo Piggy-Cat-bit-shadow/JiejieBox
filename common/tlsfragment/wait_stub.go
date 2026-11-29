@@ -8,11 +8,13 @@ import (
 	"time"
 )
 
-func writeAndWaitAck(ctx context.Context, conn *net.TCPConn, payload []byte, fallbackDelay time.Duration) error {
+func writeAndWaitAck(ctx context.Context, conn *net.TCPConn, payload []byte, fallbackDelay time.Duration) (bool, error) {
 	_, err := conn.Write(payload)
 	if err != nil {
-		return err
+		return false, err
 	}
-	time.Sleep(fallbackDelay)
-	return nil
+	if !sleepAckFallback(ctx, fallbackDelay) {
+		return true, errAckWaitBudget
+	}
+	return true, nil
 }

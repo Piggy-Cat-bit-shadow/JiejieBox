@@ -244,6 +244,11 @@ func (e *RealityClientConfig) ClientHandshake(ctx context.Context, conn net.Conn
 		return nil, &realityFallbackError{cause: E.New("reality verification failed")}
 	}
 
+	// Only after the server proved itself: a failed REALITY verification hands
+	// the connection to the camouflage exchange, and that path is not changing.
+	// TLS 1.2 is excluded inside, where the renegotiation semantics live.
+	releaseHandshakeState(uConn)
+
 	return &realityClientConnWrapper{uConn}, nil
 }
 

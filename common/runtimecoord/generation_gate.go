@@ -114,6 +114,14 @@ func (g *GenerationGate) BeforeDial(ctx context.Context) uint64 {
 	if g == nil || g.registration == nil {
 		return 0
 	}
+	// A CLOSED registration reports stale forever, which is the right answer to "is this pool
+	// current" and the wrong one to "does this generation still need its transition": the owner is
+	// gone, so running its destructive action here tears down something the owner no longer owns.
+	// The transport-level pools guard this explicitly (transport/v2rayhttp close_retire_test.go);
+	// this is the same rule at the protocol-level gate.
+	if g.registration.Closed() {
+		return g.registration.currentEpoch()
+	}
 	epoch, stale := g.registration.Snapshot()
 	if testHookAfterGenerationSnapshot != nil {
 		testHookAfterGenerationSnapshot()
@@ -135,6 +143,12 @@ func (g *GenerationGate) NetworkChanged(ctx context.Context) {
 	if g == nil || g.registration == nil {
 		return
 	}
+	// Same rule as BeforeDial: a listener callback that lands after the owner closed must not run
+	// the owner's destructive action and mark the epoch handled on behalf of a registration nobody
+	// is waiting for.
+	if g.registration.Closed() {
+		return
+	}
 	g.applyTransition(ctx)
 }
 
@@ -146,6 +160,17 @@ func (g *GenerationGate) applyTransition(ctx context.Context) uint64 {
 	epoch := g.registration.currentEpoch()
 	g.resetAccess.Lock()
 	defer g.resetAccess.Unlock()
+	// Re-check under the lock, not only at the entry points.
+	//
+	// The entry checks are a fast path, and a fast path is not a seal: BeforeDial observes
+	// Snapshot() (which reports a CLOSED registration as stale) and only then reaches here, so a
+	// Close() that returns in between would still be followed by the owner's destructive action -
+	// exactly the race this guard exists to prevent. Close() calls remove() synchronously, so once
+	// it has returned this check sees the removal. A transition already inside this critical
+	// section when Close begins is allowed to finish: it started while the owner was alive.
+	if g.registration.Closed() {
+		return epoch
+	}
 	if g.resetDone && g.resetEpoch >= epoch {
 		return g.resetEpoch
 	}

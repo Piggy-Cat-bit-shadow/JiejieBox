@@ -57,23 +57,24 @@ func getsockopt(s int, level int, name int, val unsafe.Pointer, vallen *uint32) 
 				if ackComplete.NotifyPending == 0 {
 					return nil
 				}
-				time.Sleep(10 * time.Millisecond)
+				sleepAckPoll(ctx)
 			}
 		})
 	}
 */
 
-func writeAndWaitAck(ctx context.Context, conn *net.TCPConn, payload []byte, fallbackDelay time.Duration) error {
+func writeAndWaitAck(ctx context.Context, conn *net.TCPConn, payload []byte, fallbackDelay time.Duration) (bool, error) {
 	_, err := conn.Write(payload)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return control.Conn(conn, func(fd uintptr) error {
+	err = control.Conn(conn, func(fd uintptr) error {
 		start := time.Now()
 		for {
 			select {
 			case <-ctx.Done():
-				return ctx.Err()
+				// The write already succeeded; only this wait is over.
+				return errAckWaitBudget
 			default:
 			}
 			unacked, err := unix.GetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_NWRITE)
@@ -83,11 +84,16 @@ func writeAndWaitAck(ctx context.Context, conn *net.TCPConn, payload []byte, fal
 			if unacked == 0 {
 				if time.Since(start) <= 20*time.Millisecond {
 					// under transparent proxy
-					time.Sleep(fallbackDelay)
+					if !sleepAckFallback(ctx, fallbackDelay) {
+						return errAckWaitBudget
+					}
 				}
 				return nil
 			}
-			time.Sleep(10 * time.Millisecond)
+			if !sleepAckPoll(ctx) {
+				return errAckWaitBudget
+			}
 		}
 	})
+	return true, err
 }

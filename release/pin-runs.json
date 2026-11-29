@@ -36,7 +36,7 @@
     "and the gitlinks, the lock snapshots them, and `pin`/`head_sha` here only say which run or",
     "observation was about which revision."
   ],
-  "recorded_at": "2026-11-28",
+  "recorded_at": "2026-11-29",
   "parent_runs": [
     {
       "repo": "Piggy-Cat-bit-shadow/JiejieBox",
@@ -667,6 +667,42 @@
       "event": "push",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/45083784629"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "linux-kernel-verify",
+      "run_id": 46177412290,
+      "head_sha": "9a33595420f688b412f0343b85fbf4849b094667",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46177412290"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "linux-kernel-verify",
+      "run_id": 46199548140,
+      "head_sha": "41c4954f9609b4b2a2af1bd637310e1faf9b9dae",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46199548140"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "linux-kernel-verify",
+      "run_id": 46219366374,
+      "head_sha": "cf838b153ca076b5ef564edd64284f1eb077acd4",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46219366374"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "linux-kernel-verify",
+      "run_id": 46231918724,
+      "head_sha": "78447f2aeaae46f194e007e4724f4374d1c2c18a",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46231918724"
     }
   ],
   "child_runs": [],
@@ -675,18 +711,18 @@
       "repo": "Piggy-Cat-bit-shadow/sing",
       "branch": "dev",
       "tip": "987a8527862bd3770939dbd43a8329a5f5d5d520",
-      "pin": "987a8527862b",
-      "relation": "identical",
+      "pin": "b94641703f75",
+      "relation": "ahead",
       "policy": "update",
-      "observed_at": "2026-11-28",
-      "note": "0.1.56 preparation: dev tip; SOCKS warm-handoff cancellation/timeout, LruCache repairs, packet-too-big tolerance."
+      "observed_at": "2026-11-29",
+      "note": "06 round: the pin is ahead of dev by 4 commits. It carries the canceler unconnected-batch forwarding, the cached-first-packet drain, its nested regression and the zero-length first-packet handshake fix, all on r6/sing (pin == that branch tip). dev is unchanged and is the branch a merged release would take."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
       "tip": "f23ebd654a75acb1fb3484ececdbe1d9b5fd1552",
-      "pin": "f23ebd654a75",
-      "relation": "identical",
+      "pin": "13fc1d5f19f1",
+      "relation": "ahead",
       "policy": "update",
       "observed_at": "2026-11-28"
     },
@@ -713,20 +749,22 @@
     {
       "repo": "Piggy-Cat-bit-shadow/utls",
       "branch": "main",
-      "tip": "87a09712c441288bcda7f74def37bae0e63cb4ae",
-      "pin": "87a09712c441",
+      "tip": "39d9a35c3b5b907e2f4059e8eb3008eb0252c323",
+      "pin": "39d9a35c3b5b",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-11-28"
+      "observed_at": "2026-11-29",
+      "note": "0.1.57: ReleaseHandshakeState is serialized by a mutex (round-08 R1-01)"
     },
     {
       "repo": "Piggy-Cat-bit-shadow/wireguard-go",
       "branch": "awg3-inject",
-      "tip": "7f8be415c87154b741c27e80914d73d9eda17f62",
-      "pin": "7f8be415c871",
+      "tip": "f29ef572d821b6228cc0828b9dba604b4e30ea5e",
+      "pin": "f29ef572d821",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-11-28"
+      "observed_at": "2026-11-29",
+      "note": "0.1.57 release line: cut from 7072faf so the release carries none of 08 unreviewed; this commit adds the truncated-tail fix and makes the retry tests run on Linux."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-anytls",

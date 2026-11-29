@@ -151,11 +151,16 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		return nil, err
 	}
 	dialClientDialer := clientDialer(outboundDialer, version, options.ServerOptions.Build())
+	socksClient := socks.NewClient(dialClientDialer, options.ServerOptions.Build(), version, options.Username, options.Password)
+	// The TCP connect has a budget; the SOCKS negotiation after it did not. A server that accepts
+	// the connection and then never answers blocked the caller indefinitely. The capability is in
+	// the pinned sing fork (SetHandshakeTimeout, SPEC 161); the wiring was missing here.
+	socksClient.SetHandshakeTimeout(C.TCPTimeout)
 	outbound := &Outbound{
 		Adapter:                 outbound.NewAdapterWithDialerOptions(C.TypeSOCKS, tag, options.Network.Build(), options.DialerOptions, options.ServerIsDomain()),
 		dnsRouter:               service.FromContext[adapter.DNSRouter](ctx),
 		logger:                  logger,
-		client:                  socks.NewClient(dialClientDialer, options.ServerOptions.Build(), version, options.Username, options.Password),
+		client:                  socksClient,
 		clientDialer:            dialClientDialer,
 		resolve:                 version == socks.Version4,
 		destinationDNSOwnership: options.DialerOptions.DestinationDNSOwnership,

@@ -4,6 +4,59 @@
 
 [正式发布与下载](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases) · [原始详细日志归档](docs/archive/2026-10-dev-cycle/CHANGELOG-DETAIL-2026-11-01.md) · [工程架构与改造评估](KNOWLEDGE/reports/core/JiejieBox_工程架构与改造最终评估报告_2026-11-01.md)
 
+## [v0.1.57](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.57) — 2026-11-29
+
+按版本号倒序记录改动。每版先概述目的，再保留协议、配置、修复与当时的验证细节。
+
+### 本次更新
+
+v0.1.57 是一条**内存与重连时序**的补丁版。它把两条已经审核通过的整改线合入 `testing`：
+
+- **分配效率与常驻内存（05 线）**：DNS 内存缓存改成按字节预算、配置文档不再被已应用的 profile 反向钉住、
+  短连接 goroutine 有普查基线、`sing-tun` 携带分配保留修复。
+- **全链路协同强化（06 线）**：内存紧张时的逐流保留真正释放、重连窗口在流量发出之前打开、关闭代的判定
+  不再漏判、`sing` 携带批能力与嵌套缓存修复。
+
+依赖侧只做两处**已审核的 fork 增量**，不做盲目升级：uTLS 序列化握手状态释放，wireguard-go 让重试的
+逐段列表在截断前清空尾部引用。wireguard-go 走独立发布分支 `release-0.1.57`（自 `7072faf` 切出），
+因此本版**不含** LX 线的排队/TUN 接收改动——那条线仍在复审。
+
+### 一、DNS 与配置
+
+- **DNS 缓存按字节记账**：`dns` 的内存缓存不再只按条目数设上限，同时按字节预算约束；预留发生在存储协议
+  的临界区**之内**，并补上了第二处"锁外预留"（M07）。缓存条目超预算时按最近使用淘汰，而不是先收再退。
+- **配置文档不被自我钉住**：已应用的 profile 不再持有自己的文档引用（M23），reload 后旧文档可被回收。
+
+### 二、内存与重连
+
+- **逐流保留真正释放**：内存危机路径此前只走到"释放计划"，现在会实际释放每流的保留缓冲。
+- **重连窗口先于流量**：限速器释放与流量放出之间的顺序被倒过来纠正（两处），否则新一轮连接会在窗口
+  打开之前就被发出，重连节流形同虚设。
+- **关闭代判定**：`runtimecoord` 在 action 临界区内重新检查 `Closed`，关闭后的 owner 不会被要求执行
+  状态迁移。
+- **短连接普查**：`route` 增加短流 goroutine 普查基线，并钉住"首个载荷计数"的反例，防止计数再次退化成
+  "看起来通过"。
+
+### 三、依赖
+
+- `sing`：携带 canceler 批能力修复与嵌套缓存回归。
+- `sing-tun`：携带分配保留修复；根模块与 `test` 模块的 pin 对齐。
+- `uTLS`：`ReleaseHandshakeState` 的释放序列化（并发释放不再竞态）。
+- `wireguard-go`（`release-0.1.57`）：GSO 回退时截断逐段列表，并在截断前清空尾部引用，避免池中残留
+  旧包缓冲；重试用例改为可在 Linux 上运行。
+
+### 四、验证
+
+- `release-freeze verify` 通过；递归子模块上的 `--strict` 在候选 SHA 复跑通过。
+- `check-pin-runs`：每个 pin 都由同一 pin 集上的真实运行承载（`linux-kernel-verify` `46219366374`）。
+- `linux-kernel-verify`（linux-process / awg / trusttunnel）与 `iOS resource guard` 在候选 SHA 上成功。
+- Linux/Darwin 真实 socket 的 ACK 行为、Android AAR 消费与 Satelite 签名 APK 分属各自门禁，见发布记录。
+
+### 五、没有包含的内容
+
+LX 线（08）的驻留预算分账、Reference 启动锁、代理握手预算与 TUN 接收改动**不在本版**：它在复审中
+被判退回，缺陷清单与重开条件记录在对应审核包内。
+
 ## [v0.1.56](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.56) — 2026-11-28
 
 ### 本次更新

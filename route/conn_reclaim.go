@@ -30,6 +30,11 @@ import (
 // call site rather than implied by which method somebody happened to call.
 type ReclaimReason uint8
 
+// testHookAfterSchedulerRelease runs after the shaper release in Reclaim and before any
+// connection is reclaimed. Tests use it to sample the reconnect governor at the exact instant the
+// first flows can be closed by a released write; production leaves it nil.
+var testHookAfterSchedulerRelease func()
+
 const (
 	// ReclaimNetworkTransition is a path change: a new interface, a new gateway, a new SSID.
 	//
@@ -53,6 +58,17 @@ const (
 	// ReclaimShutdown is teardown. Everything goes, including active streams, because there is
 	// nothing left to serve them.
 	ReclaimShutdown
+	// ReclaimMemoryPressure is the reclaim ladder's crisis step: the process is about to die of
+	// memory pressure and the per-flow retention has to go with everything else.
+	//
+	// It is destructive like ReclaimDeadPath, and it is a separate reason because the two are
+	// destructive for DIFFERENT situations and one of them is not durable. A dead path means the
+	// device has no default interface, so a reconnect cannot succeed and there is nothing to
+	// smooth. Memory pressure routinely arrives on a device that is perfectly ONLINE: every app
+	// whose socket was just closed re-dials immediately, and that herd is exactly what the dial
+	// governor exists for. Reusing ReclaimDeadPath here would have closed the flows without
+	// opening the window, turning a memory emergency into a reconnect storm.
+	ReclaimMemoryPressure
 )
 
 // How long a connection must have been silent before a transition may reclaim it.
@@ -223,6 +239,12 @@ type reclaimPolicy struct {
 	releaseFlows bool
 	// drain marks the transition boundary and starts the sweep.
 	drain bool
+	// openGovernor opens the reconnect governor's window even though this is not a drain.
+	//
+	// It exists for ReclaimMemoryPressure: a destructive pass whose connections WILL be re-dialled
+	// at once, on a device that may well be online. A drain opens the window because it invalidates
+	// connections; this one does too, for a different reason.
+	openGovernor bool
 }
 
 // drainGrace and sweepEvery resolve the production windows, with the test overrides applied.
@@ -248,6 +270,8 @@ func reclaimPolicyFor(reason ReclaimReason) reclaimPolicy {
 		return reclaimPolicy{provenIdleFor: drainIdleGrace, releaseFlows: false}
 	case ReclaimDeadPath:
 		return reclaimPolicy{closeAll: true, releaseFlows: true}
+	case ReclaimMemoryPressure:
+		return reclaimPolicy{closeAll: true, releaseFlows: true, openGovernor: true}
 	default:
 		return reclaimPolicy{closeAll: true, releaseFlows: true}
 	}
@@ -266,8 +290,20 @@ func reclaimPolicyFor(reason ReclaimReason) reclaimPolicy {
 // running to reclaim them as they fall silent.
 func (m *ConnectionManager) Reclaim(reason ReclaimReason) int {
 	policy := reclaimPolicyFor(reason)
+	// Open the window FIRST, before anything that can close a connection.
+	//
+	// There are two such things and both run before the disposer: the shaper release below (a
+	// parked flow whose write is released with ErrClosed closes both ends of its copy) and
+	// reclaimAll itself. Opening the window between them, or after either, leaves the reconnects
+	// they provoke ungoverned - which is what the closeout audit found on the scheduler path.
+	if policy.openGovernor {
+		m.dialGovernor.open(time.Now())
+	}
 	if policy.releaseFlows && m.scheduler != nil {
 		m.scheduler.ReleaseAll()
+	}
+	if testHookAfterSchedulerRelease != nil {
+		testHookAfterSchedulerRelease()
 	}
 	if policy.closeAll {
 		if reason == ReclaimShutdown {

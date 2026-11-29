@@ -231,7 +231,7 @@ require (
 // expression per pattern through a weak-reference cache, instead of BEING the compiled
 // object. Build() returns the same shallow copy the standard library's Regexp.Copy
 // returns, so a caller's Longest cannot change another holder's matching.
-replace github.com/sagernet/sing => github.com/Piggy-Cat-bit-shadow/sing v0.9.6-0.20261127181659-987a8527862b
+replace github.com/sagernet/sing => github.com/Piggy-Cat-bit-shadow/sing v0.9.6-0.20261128181600-b94641703f75
 
 // Adds async read/write buffer pinning (correctness: the native side retains the pointer
 // until its completion callback) and the EarlyCopyBufferGrowth capability the upload copy
@@ -421,9 +421,21 @@ replace github.com/sagernet/sing-quic => github.com/Piggy-Cat-bit-shadow/sing-qu
 // The 2026-11-14 pin (957715c) adds upstream's double-response guard in ConsumeMessageResponse and
 // the IPv6 payload-length widening in the receive path, plus the virtio header clear in the GRO
 // table; the AWG classification, padding and rebind paths are untouched.
-replace github.com/sagernet/wireguard-go => github.com/Piggy-Cat-bit-shadow/wireguard-go v0.8.0-awg.4.0.20261116143700-7f8be415c871
+replace github.com/sagernet/wireguard-go => github.com/Piggy-Cat-bit-shadow/wireguard-go v0.8.0-awg.4.0.20261129044400-f29ef572d821
 
-replace github.com/sagernet/sing-tun => github.com/Piggy-Cat-bit-shadow/sing-tun v0.9.7-0.20261119194153-f23ebd654a75
+// 2026-11-28 memory-allocation round (branch mem-alloc-2026-11-28/sing-tun, pinned below):
+// two allocations that never came back down. (1) ForwardStage.table is a Go map, and a Go map
+// never returns its bucket array when entries are deleted, so a burst of short flows that reached
+// flowTableCapacity (16384) left the stage holding those buckets for the life of the process; a
+// table that had drained to 1024 entries still held 2,704,448 B of live heap. sweep now rebuilds
+// the map once it is down to a quarter of the high-water it reached, re-inserting the live
+// pointers under the lock sweep already holds. flowTableCapacity itself is deliberately
+// unchanged: the peak is not the defect, the retention after the peak is. (2) NativeTun allocated
+// its batch machinery in New, but the DEFAULT Darwin stack is the Go stack, which drives the tun
+// through its own kqueue + recvmsg_x loop and never calls BatchRead/BatchWrite; those four arrays
+// are now built on first use (33,280 B at the NE MTU of 4064). The system and mixed stacks still
+// call them, so the machinery stays - only the eager allocation goes.
+replace github.com/sagernet/sing-tun => github.com/Piggy-Cat-bit-shadow/sing-tun v0.9.7-0.20261128144125-13fc1d5f19f1
 
 // gVisor is RETIRED, and this is deliberately a comment rather than a replace directive.
 //
@@ -449,7 +461,7 @@ replace github.com/sagernet/sing-tun => github.com/Piggy-Cat-bit-shadow/sing-tun
 //
 // See docs/fork/lx-stability-audit-phase1.md (048) and docs/fork/upstream-sync-2026-10.md.
 
-replace github.com/metacubex/utls => github.com/Piggy-Cat-bit-shadow/utls v1.8.8-0.20261116171412-87a09712c441
+replace github.com/metacubex/utls => github.com/Piggy-Cat-bit-shadow/utls v1.8.8-0.20261128220229-39d9a35c3b5b
 
 replace github.com/sagernet/sing-anytls => github.com/Piggy-Cat-bit-shadow/sing-anytls v0.0.0-20261127162140-460710636c7f
 
