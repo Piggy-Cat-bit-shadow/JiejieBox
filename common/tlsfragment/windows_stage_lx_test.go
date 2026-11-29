@@ -13,6 +13,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -65,7 +66,8 @@ func withWinAckWait(t *testing.T, fn func(context.Context, net.Conn, []byte) err
 func TestWindowsAccessDeniedWritesExactlyOnce(t *testing.T) {
 	conn, received := countingPeer(t)
 	withWinAckWait(t, func(context.Context, net.Conn, []byte) error {
-		return windows.ERROR_ACCESS_DENIED
+		// Exactly what the pinned sing returns when the EStats ENABLE call is refused: wrapped, pre-write.
+		return os.NewSyscallError("SetPerTcpConnectionEStatsSendBufferV0", windows.ERROR_ACCESS_DENIED)
 	})
 
 	payload := make([]byte, 256)
@@ -123,7 +125,7 @@ func TestWindowsContextEndedMeansWritten(t *testing.T) {
 func TestWindowsCancelledFallbackDelayIsAnEndedWait(t *testing.T) {
 	conn, _ := countingPeer(t)
 	withWinAckWait(t, func(context.Context, net.Conn, []byte) error {
-		return windows.ERROR_ACCESS_DENIED
+		return os.NewSyscallError("SetPerTcpConnectionEStatsSendBufferV0", windows.ERROR_ACCESS_DENIED)
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -132,5 +134,36 @@ func TestWindowsCancelledFallbackDelayIsAnEndedWait(t *testing.T) {
 	wrote, err := writeAndWaitAck(ctx, conn, make([]byte, 32), time.Second)
 	if !wrote || !errors.Is(err, errAckWaitBudget) {
 		t.Fatalf("a cancelled fallback delay is an ended wait, got wrote=%v err=%v", wrote, err)
+	}
+}
+
+// TestWindowsPostWriteDenialIsNotRewritten is the case the review named: the SAME errno arriving from the
+// post-write query must not be mistaken for "nothing was sent". The seam here writes one payload itself, then
+// returns the denial unwrapped - exactly what a failed EStats query looks like.
+func TestWindowsPostWriteDenialIsNotRewritten(t *testing.T) {
+	conn, received := countingPeer(t)
+	withWinAckWait(t, func(_ context.Context, target net.Conn, payload []byte) error {
+		if _, writeErr := target.Write(payload); writeErr != nil {
+			return writeErr
+		}
+		// Post-write query refusal: the pinned sing returns it unwrapped.
+		return windows.ERROR_ACCESS_DENIED
+	})
+
+	payload := make([]byte, 256)
+	wrote, err := writeAndWaitAck(context.Background(), conn, payload, time.Millisecond)
+	if err == nil {
+		t.Fatal("a post-write denial must be reported")
+	}
+	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		t.Fatalf("the original error must be preserved, got %v", err)
+	}
+	if wrote {
+		t.Fatal("the adapter cannot claim a completed write when the stage is unknown")
+	}
+
+	time.Sleep(200 * time.Millisecond)
+	if got := received(); got != len(payload) {
+		t.Fatalf("the peer received %d bytes, want exactly %d: the payload must not be written twice", got, len(payload))
 	}
 }

@@ -174,3 +174,62 @@ func TestTheSequenceTableReleasesReplacedOwners(t *testing.T) {
 		t.Fatalf("the sequence table still holds %d owners after the queue drained", remaining)
 	}
 }
+
+// TestStopDropsTheAbandonedBatchAndPendingDecisions is the shutdown scenario the review described.
+func TestStopDropsTheAbandonedBatchAndPendingDecisions(t *testing.T) {
+	manager := newApplyManager()
+
+	blocker := newGatedKeeper(true)
+	inBatch := newGatedKeeper(false)
+	pending := newGatedKeeper(false)
+
+	// A and B go in first, so the first batch is exactly {A, B}; C is enqueued after the loop starts and stays
+	// pending behind the blocked A.
+	manager.enqueueApply(idleTarget{value: blocker, keeper: blocker, keep: true})
+	manager.enqueueApply(idleTarget{value: inBatch, keeper: inBatch, keep: true})
+	go manager.applyLoop()
+
+	select {
+	case <-blocker.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the loop never reached the blocking owner")
+	}
+	manager.enqueueApply(idleTarget{value: pending, keeper: pending, keep: true})
+
+	stopped := make(chan struct{})
+	go func() {
+		manager.stopApply()
+		close(stopped)
+	}()
+	// Let teardown begin before the blocker is released, so the worker sees the stopped flag.
+	time.Sleep(50 * time.Millisecond)
+	close(blocker.release)
+	<-stopped
+
+	if got := inBatch.received(); len(got) != 0 {
+		t.Fatalf("a decision in the abandoned batch reached its keeper: %v", got)
+	}
+	if got := pending.received(); len(got) != 0 {
+		t.Fatalf("a pending decision reached its keeper after teardown: %v", got)
+	}
+
+	manager.applyPending.access.Lock()
+	remainingTargets := len(manager.applyPending.targets)
+	remainingOwners := len(manager.applyPending.latest)
+	stoppedFlag := manager.applyPending.stopped
+	manager.applyPending.access.Unlock()
+
+	if remainingTargets != 0 || remainingOwners != 0 {
+		t.Fatalf("teardown kept references: targets=%d owners=%d", remainingTargets, remainingOwners)
+	}
+	if !stoppedFlag {
+		t.Fatal("the manager did not record that it stopped")
+	}
+
+	// A decision enqueued after teardown must be resolved without touching a keeper.
+	late := newGatedKeeper(false)
+	manager.enqueueApply(idleTarget{value: late, keeper: late, keep: true})
+	if got := late.received(); len(got) != 0 {
+		t.Fatalf("a decision enqueued after teardown reached its keeper: %v", got)
+	}
+}

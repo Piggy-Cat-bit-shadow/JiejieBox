@@ -36,6 +36,9 @@ type ReferenceManager struct {
 	// delivered yet. Writing it is cheap; draining it is what may block on an owner's own lock.
 	applyPending struct {
 		access sync.Mutex
+		// stopped is set when teardown begins: no new decision may reach a keeper after that, and the
+		// pending references are dropped instead of being held by the manager.
+		stopped bool
 		// seq numbers every decision; latest records the newest sequence per owner so a decision taken
 		// into a batch can be recognised as superseded before it runs.
 		seq     uint64
@@ -517,6 +520,13 @@ func (m *ReferenceManager) enqueueApply(target idleTarget) {
 		return
 	}
 	m.applyPending.access.Lock()
+	if m.applyPending.stopped {
+		// Teardown has begun. The owner may already be torn down, so the decision is resolved without a call.
+		m.applyPending.access.Unlock()
+		m.applyEnqueued.Add(1)
+		m.applyApplied.Add(1)
+		return
+	}
 	// Newest decision per owner wins. Older decisions for the same owner are dropped rather than replayed:
 	// replaying them can only produce an intermediate state nobody asked for, and a decision for an owner
 	// that is being removed would otherwise run against a torn-down object.
@@ -580,6 +590,11 @@ func (m *ReferenceManager) drainApply() {
 		default:
 		}
 		m.applyPending.access.Lock()
+		if m.applyPending.stopped {
+			m.applyPending.access.Unlock()
+			m.applyApplied.Add(1)
+			continue
+		}
 		newerPending := m.applyPending.latest[decision.target.value] != decision.seq
 		if !newerPending {
 			// No newer decision for this owner: drop the entry so the table does not pin an owner that a
@@ -620,6 +635,16 @@ func (m *ReferenceManager) stopApply() {
 		return
 	}
 	m.applyOnce.Do(func() {
+		m.applyPending.access.Lock()
+		m.applyPending.stopped = true
+		abandoned := len(m.applyPending.targets)
+		m.applyPending.targets = nil
+		m.applyPending.latest = nil
+		m.applyPending.access.Unlock()
+		// The dropped decisions are resolved for the barrier's accounting; they are never delivered.
+		for i := 0; i < abandoned; i++ {
+			m.applyApplied.Add(1)
+		}
 		close(m.applyStop)
 		// Bounded: a keeper that never returns must not hold shutdown hostage. The loop stops at the next
 		// target boundary anyway, so the only thing at stake here is how long teardown waits for a call
