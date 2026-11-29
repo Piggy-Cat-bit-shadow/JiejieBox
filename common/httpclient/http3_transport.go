@@ -51,6 +51,50 @@ type http3BrokenEntry struct {
 // budget. A var rather than a const so a test can shrink it instead of sleeping for it.
 var h3EstablishBudget = 3 * time.Second
 
+// h3FallbackReserveCap caps the share of the caller's budget the fallback is guaranteed.
+//
+// Without a per-request reservation, h3EstablishBudget is a bound on the HTTP/3 attempt but NOT on
+// what the attempt costs the caller: a caller with a one-second deadline still paid the full three
+// seconds of establishment before the fallback was allowed to start, so the fallback began after
+// the budget was already gone. The non-idempotent POST with a short deadline failed instead of
+// being served by the healthy HTTP/2 path that was available the whole time.
+var h3FallbackReserveCap = time.Second
+
+// h3FallbackReserve is the share of the caller's remaining budget the fallback gets.
+//
+// Half is the split that matters: it is proportional, so a caller with a large budget still gives
+// HTTP/3 the full establishment window (the cap stops the reservation from growing without bound),
+// while a caller with a short one cannot have its whole budget spent on a version that may not
+// answer.
+func h3FallbackReserve(remaining time.Duration) time.Duration {
+	reserve := remaining / 2
+	if reserve > h3FallbackReserveCap {
+		reserve = h3FallbackReserveCap
+	}
+	return reserve
+}
+
+// h3AttemptEstablishBudget is how long ONE cold HTTP/3 attempt may spend for THIS request.
+//
+// It is h3EstablishBudget, reduced so that the fallback keeps h3FallbackReserve of whatever the
+// caller has left. The caller's own budget is the only deadline this can be derived from, and a
+// request without one keeps the full window.
+func h3AttemptEstablishBudget(ctx context.Context) time.Duration {
+	deadline, hasDeadline := ctx.Deadline()
+	if !hasDeadline {
+		return h3EstablishBudget
+	}
+	remaining := time.Until(deadline)
+	budget := remaining - h3FallbackReserve(remaining)
+	if budget > h3EstablishBudget {
+		budget = h3EstablishBudget
+	}
+	if budget < 0 {
+		budget = 0
+	}
+	return budget
+}
+
 type http3FallbackTransport struct {
 	h3Transport   *http3.Transport
 	h2Fallback    innerTransport
@@ -241,7 +285,7 @@ func (t *http3FallbackTransport) roundTripHTTP3(request *http.Request) (*http.Re
 			// consumed, so this is not an initial miss: do not retry cold with that body.
 			return nil, E.Cause(probe.err, "the HTTP/3 cache entry disappeared after the request was dispatched")
 		}
-		return t.roundTripHTTP3Cold(request, authority, attempt)
+		return t.roundTripHTTP3Cold(request, authority, attempt, h3AttemptEstablishBudget(request.Context()))
 	default:
 		// The pool had an entry and the attempt failed on it - but "on it" is not the same as
 		// "after sending". The dependency keeps a cancelled dial's error in its per-host entry
@@ -271,7 +315,7 @@ func (t *http3FallbackTransport) roundTripHTTP3(request *http.Request) (*http.Re
 }
 
 // roundTripHTTP3Cold continues an attempt that found an empty pool.
-func (t *http3FallbackTransport) roundTripHTTP3Cold(request *http.Request, authority string, attempt uint64) (*http.Response, error) {
+func (t *http3FallbackTransport) roundTripHTTP3Cold(request *http.Request, authority string, attempt uint64, establishBudget time.Duration) (*http.Response, error) {
 	// A request that may be repeated and whose body may be rebuilt keeps the historical
 	// behaviour: both versions are tried, so a dead UDP path does not cost the caller a full
 	// handshake timeout. The clones are built BEFORE either goroutine starts, so a GetBody
@@ -289,7 +333,7 @@ func (t *http3FallbackTransport) roundTripHTTP3Cold(request *http.Request, autho
 		// The body cannot be rebuilt. Fall through to a single attempt, which needs only the
 		// original body - still untouched, because nothing has read it.
 	}
-	cold := t.issueH3(request, false)
+	cold := t.issueH3WithBudget(request, false, establishBudget)
 	if cold.err == nil {
 		t.clearH3Broken(authority, attempt)
 		return cold.response, nil
@@ -388,6 +432,13 @@ func (b *cancelAttemptOnCloseBody) Close() error {
 }
 
 func (t *http3FallbackTransport) issueH3(request *http.Request, onlyCached bool) h3Issue {
+	return t.issueH3WithBudget(request, onlyCached, h3AttemptEstablishBudget(request.Context()))
+}
+
+// issueH3WithBudget performs one HTTP/3 attempt whose establishment may spend at most
+// establishBudget. The budget is a parameter because a RECOVERY probe is bounded by its own, much
+// shorter window than a first attempt: see claimH3Probe.
+func (t *http3FallbackTransport) issueH3WithBudget(request *http.Request, onlyCached bool, establishBudget time.Duration) h3Issue {
 	hasBody := request.Body != nil && request.Body != http.NoBody
 	attemptRequest := request
 	var owner *requestBodyOwner
@@ -454,7 +505,13 @@ func (t *http3FallbackTransport) issueH3(request *http.Request, onlyCached bool)
 		// The bound covers ESTABLISHMENT only. Once the transport reports a connection
 		// (httptrace.GotConn) the timer does nothing, because from that point the request is
 		// running under the caller's own context and its own deadline.
-		timer := time.AfterFunc(h3EstablishBudget, func() {
+		//
+		// The bound is also the CALLER's, not only the package's: establishBudget arrives from
+		// h3AttemptEstablishBudget (or, for a recovery probe, from claimH3Probe) and leaves the
+		// fallback h3FallbackReserve of whatever the caller had left. A fixed window meant the
+		// fallback started after the caller's deadline had already passed, so a one-shot POST with
+		// a one-second budget failed on a healthy HTTP/2 path. Measured in round 07, finding A-06.
+		timer := time.AfterFunc(establishBudget, func() {
 			if !established.Load() {
 				gaveUp.Store(true)
 				cancelAttempt()
@@ -471,7 +528,7 @@ func (t *http3FallbackTransport) issueH3(request *http.Request, onlyCached bool)
 		if gaveUp.Load() && issue.err != nil {
 			// Name the cause: the transport's own error is a context cancellation that this
 			// package produced, and the caller must not read it as its own deadline.
-			issue.err = E.Cause(issue.err, "HTTP/3 attempt exceeded ", h3EstablishBudget)
+			issue.err = E.Cause(issue.err, "HTTP/3 attempt exceeded ", establishBudget)
 		}
 	}
 	if issue.err != nil && isH3RequestRejected(issue.err) {
