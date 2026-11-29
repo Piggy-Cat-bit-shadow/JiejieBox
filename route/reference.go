@@ -22,16 +22,30 @@ import (
 var _ adapter.LifecycleService = (*ReferenceManager)(nil)
 
 type ReferenceManager struct {
-	ctx                    context.Context
-	logger                 log.ContextLogger
-	rules                  []option.Rule
-	dnsRules               []option.DNSRule
-	staticOutbounds        []string
-	staticTransports       []string
-	subscriber             *observable.Subscriber[struct{}]
-	pauseManager           pause.Manager
-	devicePaused           atomic.Bool
-	keepIdle               map[any]bool
+	ctx              context.Context
+	logger           log.ContextLogger
+	rules            []option.Rule
+	dnsRules         []option.DNSRule
+	staticOutbounds  []string
+	staticTransports []string
+	subscriber       *observable.Subscriber[struct{}]
+	pauseManager     pause.Manager
+	devicePaused     atomic.Bool
+	keepIdle         map[any]bool
+	// applyPending is the desired keep-idle state of every owner whose keeper call has not been
+	// delivered yet. Writing it is cheap; draining it is what may block on an owner's own lock.
+	applyPending struct {
+		access  sync.Mutex
+		targets []idleTarget
+	}
+	applySignal chan struct{}
+	applyStop   chan struct{}
+	applyDone   chan struct{}
+	// applyEnqueued and applyApplied are the barrier a test (and a careful caller) can wait on: the loop
+	// stores how far it has drained, so "the pass has taken effect" is observable instead of timed.
+	applyEnqueued          atomic.Uint64
+	applyApplied           atomic.Uint64
+	applyOnce              sync.Once
 	unreferencedTransports map[string]bool
 	// activity is the payload-activity ledger for the on-demand tunnels. It is what makes "this
 	// tunnel is CARRYING something" an answer this pass can ask for instead of inferring it from a
@@ -169,6 +183,10 @@ func (m *ReferenceManager) Start(stage adapter.StartStage, scope *adapter.Scope)
 			graphPublisher.AddGraphUpdateHook(m.subscriber)
 		}
 	}
+	m.applySignal = make(chan struct{}, 1)
+	m.applyStop = make(chan struct{})
+	m.applyDone = make(chan struct{})
+	go m.applyLoop()
 	m.update()
 	go m.loop()
 	if m.pauseManager != nil {
@@ -188,6 +206,12 @@ func (m *ReferenceManager) Start(stage adapter.StartStage, scope *adapter.Scope)
 			return nil
 		})
 	}
+	// Teardown of the apply loop, registered before anything that might enqueue into it. A keeper call in
+	// flight is waited for, so a closing owner is never touched by a late one.
+	scope.Add(func() error {
+		m.stopApply()
+		return nil
+	})
 	// The reuse boundary is the OTHER half of the sleep story, and it is not the pause callback above.
 	//
 	// The pause callback is about eligibility: which outbound may keep an idle connection, which
@@ -465,6 +489,89 @@ func (m *ReferenceManager) update() {
 	m.armRecheck(recheckDeadline)
 }
 
+// enqueueApply records the keeper call for the apply loop instead of making it here.
+//
+// Called from the eligibility pass, which runs inside Start: making the call here is what let an owner's
+// lock-in-a-dial block the manager's startup. The signal is coalescing, so N passes that change N owners
+// cost one wakeup, and the loop re-reads what is pending rather than replaying every pass.
+func (m *ReferenceManager) enqueueApply(target idleTarget) {
+	if m.applySignal == nil {
+		// No loop (a manager that was never started, or a test double): keep the previous behaviour.
+		target.keeper.SetKeepIdleConnections(target.keep)
+		return
+	}
+	m.applyPending.access.Lock()
+	m.applyPending.targets = append(m.applyPending.targets, target)
+	m.applyEnqueued.Add(1)
+	m.applyPending.access.Unlock()
+	select {
+	case m.applySignal <- struct{}{}:
+	default:
+		// One wakeup is already outstanding and it will drain everything appended.
+	}
+}
+
+// applyLoop delivers the queued keeper calls one batch at a time.
+//
+// Serialisation is the point: the owners' keepers are allowed to block, and two of them blocking each other
+// in reverse order would be a deadlock the eligibility pass could not fix. One goroutine, one batch at a
+// time, and the batch is drained before the next signal is honoured.
+func (m *ReferenceManager) applyLoop() {
+	defer close(m.applyDone)
+	for {
+		select {
+		case <-m.applyStop:
+			return
+		case <-m.applySignal:
+			m.drainApply()
+		}
+	}
+}
+
+func (m *ReferenceManager) drainApply() {
+	m.applyPending.access.Lock()
+	targets := m.applyPending.targets
+	m.applyPending.targets = nil
+	m.applyPending.access.Unlock()
+	for _, target := range targets {
+		select {
+		case <-m.applyStop:
+			// Closing: a late keeper call would touch an owner that is being torn down.
+			return
+		default:
+		}
+		target.keeper.SetKeepIdleConnections(target.keep)
+		m.applyApplied.Add(1)
+	}
+}
+
+// waitApplied blocks until every enqueued keeper call has been delivered, or the timeout expires. It
+// returns false on timeout, so a caller can fail with its own message.
+func (m *ReferenceManager) waitApplied(timeout time.Duration) bool {
+	if m.applySignal == nil {
+		return true
+	}
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if m.applyApplied.Load() >= m.applyEnqueued.Load() {
+			return true
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return m.applyApplied.Load() >= m.applyEnqueued.Load()
+}
+
+// stopApply ends the loop and waits for a keeper call already in flight. It is idempotent.
+func (m *ReferenceManager) stopApply() {
+	if m.applyStop == nil {
+		return
+	}
+	m.applyOnce.Do(func() {
+		close(m.applyStop)
+		<-m.applyDone
+	})
+}
+
 type idleKeeper interface {
 	SetKeepIdleConnections(keep bool)
 }
@@ -493,7 +600,7 @@ func (m *ReferenceManager) applyKeepIdle(keepIdle map[any]bool, target idleTarge
 			m.logger.Debug(target.kind, target.typeName, "[", target.tag, "] is unreferenced, ", target.action)
 		}
 	}
-	target.keeper.SetKeepIdleConnections(target.keep)
+	m.enqueueApply(target)
 }
 
 // observeOnDemandFlow is the forwarding path's one call per flow, and it returns the activity record

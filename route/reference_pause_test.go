@@ -286,8 +286,12 @@ func newPauseFixtureWithGovernor(t *testing.T, governor *power.Governor, clock *
 		}
 	})
 
-	// The first pass runs inside Start; the endpoint is already referenced there, so it has been
-	// told keep=true once. Drain that observation so each test asserts only what it causes.
+	// The first pass runs inside Start; the endpoint is already referenced there, and the keeper call that
+	// follows it is delivered by the apply loop. Wait for that delivery: at Start's return the export is
+	// established, but the owner's own state settles one loop iteration later.
+	if !reference.waitApplied(5 * time.Second) {
+		t.Fatal("the apply loop did not deliver the initial keeper call")
+	}
 	_, initialVerdicts, _, _ := endpoint.snapshot()
 	require.Equal(t, []bool{true}, initialVerdicts,
 		"a referenced on-demand endpoint must start allowed to keep its tunnel")
@@ -305,6 +309,11 @@ func newPauseFixtureWithGovernor(t *testing.T, governor *power.Governor, clock *
 			// exactly like it does after a provider round.
 			require.NoError(t, manager.Replace(context.Background(), nil, log.NewNOPFactory().NewLogger("test"),
 				"direct", "publish-test", &publishKeeperOptions{keeper: &publishKeeper{}}))
+			// The apply loop is asynchronous; a pass is not done until the keeper calls it caused have
+			// been delivered.
+			if !reference.waitApplied(5 * time.Second) {
+				t.Fatal("the apply loop did not deliver the pass's keeper calls")
+			}
 		},
 	}
 }
