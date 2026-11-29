@@ -740,13 +740,13 @@
     },
     {
       "repo": "Piggy-Cat-bit-shadow/wireguard-go",
-      "branch": "awg3-inject",
-      "tip": "7072faf05f83b640cd36fd1827fbf7b373a8c997",
-      "pin": "7072faf05f83",
+      "branch": "release-0.1.57",
+      "tip": "be22930ffb10361763aee00b2b8fd8662aeb6075",
+      "pin": "be22930ffb10",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-11-29",
-      "note": "0.1.57: the plain retry truncates the coalesced segment list (round-08 R1-02)"
+      "note": "0.1.57 release line: cut from 7072faf so the release carries none of 08 unreviewed; this commit adds the truncated-tail fix and makes the retry tests run on Linux."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-anytls",

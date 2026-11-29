@@ -75,7 +75,7 @@
     {
       "module": "github.com/sagernet/wireguard-go",
       "slug": "Piggy-Cat-bit-shadow/wireguard-go",
-      "branch": "awg3-inject",
+      "branch": "release-0.1.57",
       "policy": "update",
       "note": "The AmneziaWG injection line (awg3-inject) consumed through the fork replace; awg-base/awg-graft were archived and deleted on 2026-11-11 after supersession evidence."
     },
