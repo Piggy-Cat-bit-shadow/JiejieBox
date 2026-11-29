@@ -23,9 +23,10 @@ one produced a claim it had not measured:
 2. `upstream_status` is measured, not asserted. The first version wrote "upstream has no equivalent
    patch-id at the pinned tip" for every code row without ever asking - it never compared patch-ids
    and this clone has no `refs/remotes/upstream/*`. Each row now records one of: `absorbed` (the
-   commit is reachable from a local upstream ref), `fork-only` (an upstream ref exists and the
-   commit is not reachable from it), or `not-comparable` with the reason. "Could not compare" is a
-   state, not a synonym for "upstream lacks it".
+   commit is reachable from a local upstream ref), `fork-only` (batch 1's comparison covered the
+   commit and found no equal patch-id), or `not-comparable` (the recorded measurement does not cover
+   every commit of the row). "Could not compare" is a state, not a synonym for "upstream lacks it" -
+   and not being reachable from a local upstream ref is not a comparison either.
 3. The patch-id is recorded per commit. Retirement is decided by patch-id equality with an upstream
    candidate; without the value in the row, that decision has to be re-derived by hand every time.
 
@@ -384,7 +385,7 @@ def main():
         duplicate-of-upstream batch 1 measured an upstream commit with the SAME stable patch-id
         fork-only             batch 1 measured this commit and found no equivalent patch-id at the
                               recorded upstream tip
-        not-comparable        no upstream ref and no measurement covers this commit
+        not-comparable        the recorded measurement does not cover every commit of the row
         """
         for commit in commits:
             for ref in refs:
@@ -402,11 +403,13 @@ def main():
             return ("fork-only", "",
                     "measured at upstream tip %s over %d recorded fork commits: no equivalent "
                     "patch-id" % (tip, pairs_meta.get("pairs") or len(pairs)))
-        if refs:
-            return ("fork-only", "", "not reachable from a local upstream ref")
+        # Reachability from a local upstream ref is an ancestry fact, not a patch-id comparison. Only
+        # batch 1's population records that the comparison covered a commit; outside it the state is
+        # unmeasured, whether or not this clone happens to have an upstream ref.
+        outside = [commit for commit in commits if not covered_by_population(commit)]
         return ("not-comparable", "",
-                "no upstream measurement covers this commit (no ref, and it is outside the "
-                "batch-1 population)")
+                "the recorded patch-id measurement does not cover this row: %s outside the "
+                "batch-1 population" % ", ".join(commit[:12] for commit in outside))
 
     rows = []
     for spec in sorted(groups, key=lambda value: (len(value), value)):
