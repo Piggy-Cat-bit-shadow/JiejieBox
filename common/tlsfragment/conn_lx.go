@@ -37,8 +37,9 @@ import (
 var ackWaitBudgetLx = 10 * time.Second
 
 // ackWaitFn is a seam, not a policy: production is writeAndWaitAck. Tests
-// replace it to model "the peer never acknowledges" deterministically, because
-// a real zero-window peer needs a packet filter.
+// replace it to model "the peer never acknowledges" deterministically. The
+// real kernel wait, with the peer's ACKs actually withheld, is exercised on
+// Linux sockets in conn_ackwait_hold_linux_test.go.
 var ackWaitFn = writeAndWaitAck
 
 // errAckWaitBudget marks the ONE outcome that may be reported as success: the fragment was written and
