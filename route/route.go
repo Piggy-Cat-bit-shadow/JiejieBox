@@ -1413,10 +1413,35 @@ func (r *Router) prepareMatchMetadata(ctx context.Context, metadata *adapter.Inb
 			" in an earlier generation and has no record of this address. Forwarding it would ask the ",
 			"peer to reach a synthetic address that exists only inside this process")
 	} else if metadata.Domain == "" {
+		// A name the reverse cache remembers for this address is a HINT, not target identity.
+		//
+		// # What was wrong
+		//
+		// This branch wrote the cached name into metadata.Domain, i.e. into the field every domain
+		// rule reads, before ANY rule was evaluated. The cache is a by-product of ordinary DNS
+		// traffic this process happened to observe: it stores the canonical name from a CNAME
+		// chain, it accepts a name from an unrelated owner, one address keeps only the LAST name
+		// written, and an entry with lifetime zero never expires. None of that is evidence that the
+		// connection now arriving was made for that name - a shared CDN address, a pool address
+		// handed to two applications, or a stale entry is enough to attribute one service's traffic
+		// to another service's name. The consequence was not cosmetic: the name decided which
+		// outbound the flow took and what it was resolved to (see resolveLookupName, which reads
+		// Domain for an IP destination), so a flow could be routed - and dialled - as a service it
+		// never contacted.
+		//
+		// # What replaces it
+		//
+		// The name is recorded on ReverseMappingDomain for diagnosis only. Nothing in the router may
+		// read it to match rules, to rewrite the destination, to publish dial candidates, or to
+		// authorise anything. Identity comes from the two sources that are evidence: an explicit
+		// target name (metadata.Domain already set by the inbound, or the destination itself being a
+		// name) and an address this process ISSUED as a FakeIP placeholder - that one is handled by
+		// the branch above, from the issuance record, and still recovers its domain.
 		domain, loaded := r.dns.LookupReverseMapping(destinationAddress)
 		if loaded {
-			metadata.Domain = domain
-			r.logger.DebugContext(ctx, "found reserve mapped domain: ", metadata.Domain)
+			metadata.ReverseMappingDomain = domain
+			r.logger.DebugContext(ctx, "reverse mapping suggests ", domain, " for ", destinationAddress,
+				" (hint only, not target identity)")
 		}
 	}
 	if destinationAddress.Is4() || destinationAddress.Is4In6() {
@@ -1603,7 +1628,10 @@ const maxSniffRounds = 64
 // sniffer keeps its protocol contract), and with a domain that is already authoritative.
 //
 // The real FakeIP path rewrites Destination to Fqdn and sets FakeIP, leaving Domain empty; the
-// reverse-mapping fallback and the sniffer write Domain. Checking only Domain made the production
+// sniffer writes Domain. (The reverse cache no longer writes Domain at all: since D06 its name is a
+// hint on ReverseMappingDomain and never becomes identity, so it cannot and must not shorten the
+// sniff wait. A FakeIP-issued address is the other source and is handled above.) Checking only
+// Domain made the production
 // TUN path wait for the rest of the ClientHello even though the name was known. A Fqdn without
 // FakeIP is not treated as authoritative: it can be another transport's per-datagram destination.
 func packetSniffUsesKnownFakeIPDomain(metadata *adapter.InboundContext, action *R.RuleActionSniff, err error) bool {

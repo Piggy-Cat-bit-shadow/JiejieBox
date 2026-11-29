@@ -109,6 +109,10 @@ func (g *packetDestinationGuard) permits(destination M.Socksaddr) bool {
 	// must not be used to judge it - otherwise one datagram could authorise the next.
 	childMetadata.MatchAddresses = nil
 	childMetadata.Domain = ""
+	// The reverse-cache hint belongs to the session destination too. It never decides anything, so
+	// this is tidiness rather than a safety property - but a diagnostic that reported one
+	// datagram's destination under another datagram's hint would still be wrong.
+	childMetadata.ReverseMappingDomain = ""
 	childMetadata.Protocol = ""
 	childMetadata.RouteRule = ""
 	childMetadata.RouteOutbound = ""

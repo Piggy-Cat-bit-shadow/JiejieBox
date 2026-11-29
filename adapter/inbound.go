@@ -147,6 +147,27 @@ type InboundContext struct {
 	SnifferNames []string
 	SniffError   error
 
+	// ReverseMappingDomain is a name the DNS reverse cache remembers for this flow's destination
+	// address. It is a HINT for diagnosis and nothing else.
+	//
+	// # Why it is not Domain
+	//
+	// The reverse cache is filled from ordinary DNS answers this process observed, and those are not
+	// evidence that THIS connection was made for that name: the cache keeps a CNAME's canonical name,
+	// accepts a name from an unrelated owner, keeps only the last name written for an address, and an
+	// entry with lifetime zero never expires. Writing that name into Domain put it in front of every
+	// domain rule before any rule was evaluated, which let a stale or shared address make one
+	// service's traffic take another service's outbound.
+	//
+	// # Who may read it
+	//
+	// Logging and diagnostics only. No rule may match it, no action may rewrite a destination from
+	// it, no resolve may turn it into dial candidates, and nothing may authorise a flow because of
+	// it. Target identity has exactly two sources: a name the caller actually asked for, and an
+	// address this process issued as a FakeIP placeholder (recovered from the issuance record, which
+	// still happens).
+	ReverseMappingDomain string
+
 	// cache
 
 	// Deprecated: implement in rule action

@@ -48,10 +48,30 @@ import (
 //
 // # The contract these tests pin
 //
+//  1. L0 (JudgeFlow's own route sets) answers the flows it can answer, without consulting the router
+//     and without looking the reverse mapping up at all:
+//
 //	JudgeFlow returns ActionBypass
 //	the Router is consulted 0 times
 //	LookupReverseMapping is called 0 times
-//	the domain, process and protocol policy in the router intentionally does not participate
+//
+//  2. A flow L0 does NOT answer reaches the router, which decides it from the policy the user wrote.
+//     The reverse-mapped NAME is not part of that policy: editing the DNS layer so it knows a name
+//     for the address must not change the router's verdict at all (D06 / G-DNS-2). The name is
+//     recorded on InboundContext.ReverseMappingDomain for diagnosis only.
+//
+// Before D06 the second half was the opposite: prepareMatchMetadata wrote the cached name into
+// metadata.Domain, a domain rule matched it, and the flow was rejected as a service the client never
+// contacted. That is the "zero cross-service" failure the round-09 audit named, and these tests are
+// what keeps it from coming back.
+//
+// # Why the name is not identity any more
+//
+// The reverse cache is filled from ordinary DNS answers this process observed, which is not evidence
+// that THIS connection was made for that name: the cache stores a CNAME's canonical name, accepts a
+// name from an unrelated owner, keeps only the last of several names written for one address, and an
+// entry with lifetime zero never expires. Identity has exactly two sources left - a name the caller
+// actually asked for, and an address this process issued as a FakeIP placeholder.
 //
 // # Why that is the right contract
 //
@@ -72,23 +92,28 @@ import (
 // router double returning a canned verdict would prove only that a double was called, when the
 // question is whether the production chain
 //
-//	route.Router.PreMatch -> prepareMatchMetadata -> dns.LookupReverseMapping -> metadata.Domain
-//	-> DomainItem.Match -> PreMatchReject
+//	route.Router.PreMatch -> prepareMatchMetadata -> dns.LookupReverseMapping
+//	-> ReverseMappingDomain (hint)   vs   metadata.Domain (identity, must stay empty)
 //
-// is reached at all for this flow.
+// is reached at all for this flow, and - on the non-L0 branch - whether the name it supplies can
+// still change the answer. It must not.
 //
 // The DNS layer itself is the one stand-in: reverseLookupRecorder supplies the mapping, because a
 // reverse mapping IS DNS state that a test has to provide. What is not a stand-in is the router's
-// use of it - the metadata pass, the domain matcher and the fast-path refusal that consumes the
-// recovered domain are the production implementations.
+// use of it - the metadata pass, the domain matcher and the fast-path decision are the production
+// implementations.
 //
 // # What is proven, and what is not
 //
-// Proven: the L0 verdict, both counters, and - on the non-L0 branch - that a reverse-mapped domain
-// changes the real router's verdict (a matched domain rule rejects a flow that is bypassed when the
-// same DNS layer knows nothing about the address), that a network condition and a source-address
-// condition change it too, and that the process-rule half of the policy is present in the router the
-// flow reaches.
+// Proven: the L0 verdict, both counters, and - on the non-L0 branch - that a reverse-mapped name
+// does NOT change the real router's verdict (the same flow, with and without the name in the DNS
+// layer, reaches the same action and the same outbound), that a network condition and a
+// source-address condition still change it, and that the process-rule half of the policy is present
+// in the router the flow reaches.
+//
+// The "did it change" claim is made from the store: the run with the name present asserts the lookup
+// happened (counter 1) AND that the verdict equals the run where the DNS layer knows nothing, so a
+// fixture whose DNS layer was never consulted cannot pass it.
 //
 // Not proven, and deliberately not claimed: that a PROCESS rule would have MATCHED a flow on this
 // branch. A process condition is evaluated against adapter.InboundContext.ProcessInfo, which is
@@ -242,11 +267,11 @@ func newL0ConflictFixture(t *testing.T, rules []option.Rule, reverseMapping map[
 
 // blockedDomainRejectRule is the policy the user wrote for the reverse-mapped domain.
 //
-// A reject rather than a route to a proxy, because the verdict then names its cause unambiguously:
-// in this fixture route.PreMatch has exactly two ways to answer PreMatchReject - a matched reject
-// rule, and a failed resolve action - and there is no resolve action in it. So ActionReject is
-// evidence that the rule matched. A route to a proxy could not give that evidence: a matched proxy
-// rule and a fast path refused for a recovered domain both arrive as ActionAccept.
+// It is the rule that used to decide this flow and now must not: since D06 a name the reverse cache
+// remembers is a hint, so this rule is walked, is evaluated against metadata.Domain (which stays
+// empty), and cannot match. Keeping it in the fixture is what makes "the name did not decide" a
+// statement about a rule that WOULD decide a flow which really named the domain - see the control in
+// route/reverse_mapping_identity_test.go.
 func blockedDomainRejectRule() option.Rule {
 	return option.Rule{
 		Type: C.RuleTypeDefault,
@@ -364,68 +389,66 @@ func TestL0AuthoritativeIPPolicyWinsBeforeReverseMapping(t *testing.T) {
 	}
 
 	// The precondition that keeps every assertion above from being vacuous: with the L0 condition
-	// removed and nothing else changed, this fixture's domain rule really does reject the flow. If a
-	// future edit broke the rule parsing or the reverse-mapping wiring, this fails rather than the
-	// L0 assertions quietly passing for the wrong reason.
-	t.Run("precondition: without the L0 rule the same flow is rejected by the domain rule", func(t *testing.T) {
+	// removed and nothing else changed, this fixture's flow really does reach the router. If a
+	// future edit stopped routing reaching the router at all, this fails rather than the L0
+	// assertions quietly passing for the wrong reason.
+	t.Run("precondition: without the L0 rule the same flow reaches the router", func(t *testing.T) {
 		fixture := newL0ConflictFixture(t, []option.Rule{blockedDomainRejectRule()},
 			reverseMapping(reverseMappedDomain))
 
-		verdict := fixture.inbound.JudgeFlow(uint8(headerTCP), source, destination, nil)
+		_ = fixture.inbound.JudgeFlow(uint8(headerTCP), source, destination, nil)
 
-		require.Equal(t, tun.ActionReject, verdict.Action,
-			"the fixture must be able to reject this flow through the reverse-mapped domain, or "+
-				"the tests above prove nothing about which layer decided it")
+		require.EqualValues(t, 1, fixture.router.calls.Load(),
+			"with no L0 condition the flow must reach the router, which is what makes the zero count "+
+				"above a decision rather than a fixture that can never consult it")
 		require.EqualValues(t, 1, fixture.dns.lookupCalls.Load(),
-			"and it must be the reverse mapping that supplied the domain the rule matched")
+			"and the router's metadata pass is what asks the DNS layer")
 	})
 }
 
 // --- 2. the positive control -------------------------------------------------------------------
 
-// TestNonL0FlowReachesTheRouterAndCanUseDNSDerivedPolicy is the control that makes the test above
+// TestNonL0FlowReachesTheRouterAndCannotUseDNSDerivedPolicy is the control that makes the test above
 // meaningful: the same destination, the same inbound and the same router, with the L0 condition NOT
-// satisfied, so the flow falls through to the full policy - and there the reverse-mapped domain
-// decides the verdict.
+// satisfied, so the flow falls through to the full policy - and there the reverse-mapped name must
+// NOT decide anything.
 //
-// # What makes this more than a call count
+// # The name used to decide, and that was the defect
 //
-// The three runs below differ in ONE input: what the DNS layer knows about the destination address.
-// Everything else - rules, outbounds, route sets, request - is identical, and the verdicts differ.
-// That is the claim "the domain participates", and it is made against the real router: the chain
-//
-//	PreMatch -> prepareMatchMetadata -> LookupReverseMapping -> metadata.Domain -> DomainItem.Match
-//
-// is production code from end to end, and the discard is production code too (canFastBypass refuses
-// a fast bypass once a domain has been recovered).
+// Until D06 the three runs below differed in ONE input - what the DNS layer knew about the
+// destination address - and the verdicts differed with it: a domain rule matched the recovered name
+// and rejected a flow to the address, and even a name no rule described refused the router's own
+// fast bypass. Both are the "zero cross-service" failure: the client contacted an address, and the
+// router answered about a different service's NAME. The contract now is the opposite one, and the
+// shape of the test is the differential that states it: the runs must be INDISTINGUISHABLE.
 //
 // # What it still does not prove
 //
 // It does not prove anything about a deployment whose DNS layer has no reverse mapping for the
-// address: run (b) IS that case, and it bypasses. The L0 contract in test 1 is what keeps that from
-// mattering for the flows L0 answers.
-func TestNonL0FlowReachesTheRouterAndCanUseDNSDerivedPolicy(t *testing.T) {
+// address: run (b) IS that case. That is the point - (a), (b) and (c) are the same flow.
+func TestNonL0FlowReachesTheRouterAndCannotUseDNSDerivedPolicy(t *testing.T) {
 	destination := netip.MustParseAddrPort(reverseMappedAddress + ":443")
 	source := netip.MustParseAddrPort("192.168.1.2:40000")
 
-	// (a) The domain is known and a rule describes it: the real router rejects the flow.
-	t.Run("reverse-mapped domain matches a rule", func(t *testing.T) {
+	// (a) The name is known and a rule describes it. The router is consulted, the lookup happens, and
+	// the name still does not decide: the flow is NOT rejected as the service that name belongs to.
+	t.Run("reverse-mapped name matches a rule but does not decide", func(t *testing.T) {
 		fixture := newL0ConflictFixture(t, []option.Rule{blockedDomainRejectRule()},
 			reverseMapping(reverseMappedDomain))
 
-		verdict := fixture.inbound.JudgeFlow(uint8(headerTCP), source, destination, nil)
+		verdict := (*autoRedirectHandler)(fixture.inbound).JudgeFlow(uint8(headerTCP), source, destination, nil)
 
-		require.Equal(t, tun.ActionReject, verdict.Action,
-			"with no L0 condition holding, the flow must reach the router, and the router must be "+
-				"able to act on the domain the DNS layer knows for the destination. In this fixture "+
-				"route.PreMatch can answer PreMatchReject only from a matched reject rule (the "+
-				"other source, a failed resolve action, is not configured), so this verdict is the "+
-				"domain rule's doing and not a fall-through")
+		require.Equal(t, tun.ActionBypass, verdict.Action,
+			"the reverse-mapped name must not be able to reject a flow to an address it merely "+
+				"remembers. Nothing in the policy describes THIS address, so the flow settles on the "+
+				"plain direct outbound and the router's own fast path carries it - exactly as it does "+
+				"when the DNS layer knows nothing (run b). Before D06 this was ActionReject, and that "+
+				"is the cross-service attribution the audit named")
 		require.EqualValues(t, 1, fixture.router.calls.Load(),
 			"the router is consulted exactly once for the flow")
 		require.EqualValues(t, 1, fixture.dns.lookupCalls.Load(),
-			"and the lookup that supplies the domain is the router's own metadata pass, not a "+
-				"stand-in placed in front of it")
+			"and the lookup still happens, because the name is recorded for diagnosis. That is what "+
+				"makes the verdict above a DISCARD rather than a fixture that never asked")
 
 		asked := fixture.dns.askedAddress.Load()
 		require.NotNil(t, asked)
@@ -433,7 +456,8 @@ func TestNonL0FlowReachesTheRouterAndCanUseDNSDerivedPolicy(t *testing.T) {
 			"the router must ask about the flow's destination address")
 	})
 
-	// (b) Nothing knows a domain for that address. Same everything else.
+	// (b) Nothing knows a name for that address. Same everything else - and now the same verdict,
+	// which is the contract.
 	t.Run("no reverse mapping", func(t *testing.T) {
 		fixture := newL0ConflictFixture(t, []option.Rule{blockedDomainRejectRule()}, nil)
 
@@ -444,36 +468,32 @@ func TestNonL0FlowReachesTheRouterAndCanUseDNSDerivedPolicy(t *testing.T) {
 		verdict := (*autoRedirectHandler)(fixture.inbound).JudgeFlow(uint8(headerTCP), source, destination, nil)
 
 		require.Equal(t, tun.ActionBypass, verdict.Action,
-			"with no domain recovered, the flow settles on the plain direct outbound and the "+
-				"router's own fast path bypasses it. This is the control that attributes (a) to the "+
-				"domain: the only input that changed is what the DNS layer knew")
+			"with no name recovered the flow settles on the plain direct outbound and the router's "+
+				"own fast path bypasses it. This is the run (a) must equal: the only input that "+
+				"changed is what the DNS layer knew, and the verdict may not change with it")
 		require.EqualValues(t, 1, fixture.router.calls.Load(),
 			"the router is still consulted, so the bypass is its verdict and not L0's")
 		require.EqualValues(t, 1, fixture.dns.lookupCalls.Load(),
 			"the lookup was still made; it simply answered nothing")
 		require.NotZero(t, fixture.direct.bypassCalls.Load(),
-			"the router's fast-path decision ran and asked the outbound, which is the decision the "+
-				"recovered domain is capable of refusing")
+			"the router's fast-path decision ran and asked the outbound")
 	})
 
-	// (c) A domain is recovered but no rule describes it. It still participates: the router refuses
-	// its own fast bypass for any flow whose domain it had to recover, because the userspace path is
-	// where dual-stack recovery and unmapping live.
-	t.Run("reverse-mapped domain matches no rule", func(t *testing.T) {
+	// (c) A name is recovered but no rule describes it. Before D06 this was a different verdict from
+	// (a) - the recovered name refused the fast path even with no rule to match it. Under the contract
+	// it is the same flow as (a): a hint the policy does not name cannot be observed in the answer.
+	t.Run("reverse-mapped name matches no rule", func(t *testing.T) {
 		fixture := newL0ConflictFixture(t, []option.Rule{blockedDomainRejectRule()},
 			reverseMapping(unrelatedDomain))
 
 		verdict := (*autoRedirectHandler)(fixture.inbound).JudgeFlow(uint8(headerTCP), source, destination, nil)
 
-		require.Equal(t, tun.ActionAccept, verdict.Action,
-			"a recovered domain keeps the flow on the userspace path even when no rule matches it")
-		require.NotEqual(t, tun.ActionBypass, verdict.Action,
-			"the domain the DNS layer supplied is part of the decision, so this flow must not take "+
-				"the bypass that (b) - identical except for that domain - does take")
-		require.EqualValues(t, 1, fixture.dns.lookupCalls.Load())
-		require.Zero(t, fixture.direct.bypassCalls.Load(),
-			"the router never asked the outbound, because it refused the fast path before that "+
-				"question: the refusal is the recovered domain's doing")
+		require.Equal(t, tun.ActionBypass, verdict.Action,
+			"a name no rule describes must be indistinguishable from a name no DNS layer knows")
+		require.EqualValues(t, 1, fixture.dns.lookupCalls.Load(),
+			"and the lookup still happened, so this is a discard and not an absence")
+		require.NotZero(t, fixture.direct.bypassCalls.Load(),
+			"the router asked the outbound, so the fast path really ran: the name did not refuse it")
 	})
 }
 
