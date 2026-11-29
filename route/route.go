@@ -238,6 +238,13 @@ func (r *Router) routeConnection(ctx context.Context, conn net.Conn, metadata ad
 		metadata.RouteRule = selectedRule.String()
 	}
 	metadata.RouteOutbound = selectedOutbound.Tag()
+	// The dial candidates were published by a resolve action and are about to become network
+	// operations. Judge each of them against THIS flow's selected outbound first: a candidate the
+	// policy would send elsewhere, or refuse, must never reach the dialer (F-2). A refusal here
+	// leaves nothing to dial, so it fails closed rather than falling back to the destination.
+	if candidateErr := r.admitDialCandidates(ctx, &metadata, selectedOutbound.Tag()); candidateErr != nil {
+		return candidateErr
+	}
 	// Resolve the class BEFORE the chain is published.
 	//
 	// Ordering is the contract: trackers and the connection manager are handed this metadata
@@ -529,6 +536,12 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
 		metadata.RouteRule = selectedRule.String()
 	}
 	metadata.RouteOutbound = selectedOutbound.Tag()
+	// Same arbitration as the stream path, and it covers BOTH packet dial sites at once: the
+	// connected one (NewPacketConnection -> DialSerialNetwork) and the listening one
+	// (NewPacketConnection -> ListenSerialNetworkPacket) consume the same candidate list.
+	if candidateErr := r.admitDialCandidates(ctx, &metadata, selectedOutbound.Tag()); candidateErr != nil {
+		return candidateErr
+	}
 	// Resolve the class BEFORE the chain is published.
 	//
 	// Ordering is the contract: trackers and the connection manager are handed this metadata
