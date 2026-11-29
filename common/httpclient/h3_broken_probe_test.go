@@ -91,24 +91,12 @@ func (s *aRelayServer) distinctClientPorts() int {
 
 func startARelayServer(t *testing.T) *aRelayServer {
 	t.Helper()
-	var (
-		listener net.Listener
-		port     int
-		front    *net.UDPConn
-	)
-	for attempt := 0; attempt < 20; attempt++ {
-		candidate, err := net.Listen("tcp", "127.0.0.1:0")
-		require.NoError(t, err)
-		candidatePort := candidate.Addr().(*net.TCPAddr).Port
-		frontConn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: candidatePort})
-		if err != nil {
-			_ = candidate.Close()
-			continue
-		}
-		listener, port, front = candidate, candidatePort, frontConn
-		break
-	}
-	require.NotNil(t, listener, "could not bind TCP and UDP to the same loopback port")
+	// The retry window is shared with the other H3 fixtures: it mixes OS-assigned ports with ports
+	// from the registered range so a host's per-protocol port exclusions cannot exhaust it. See
+	// lx_shared_port_lx_test.go.
+	listener, front, bindFailures := bindSharedLoopbackUDPAndTCP(200)
+	require.NotNil(t, listener, "could not bind TCP and UDP to the same loopback port: %v", bindFailures)
+	port := listener.Addr().(*net.TCPAddr).Port
 	uplink, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	require.NoError(t, err)
 	alpnConn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})

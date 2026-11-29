@@ -11,7 +11,7 @@ package httpclient
 // that goes red when someone fixes a defect is a trap, not a guard.
 //
 // These are NOT product tests. They are the reproduction harness for the
-// "H3/H2 回退、恢复与连接生命周期" audit (A line: generic HTTP + external
+// "H3/H2 閸ョ偤鈧偓閵嗕焦浠径宥勭瑢鏉╃偞甯撮悽鐔锋嚒閸涖劍婀? audit (A line: generic HTTP + external
 // comparison). Everything here enters through production constructors
 // (newTransport / newHTTP3DialFunc / newHTTP2FallbackTransport) and talks to a
 // real dual-protocol server: TLS+HTTP/2 on TCP and HTTP/3 on UDP bound to the
@@ -26,7 +26,6 @@ package httpclient
 import (
 	"context"
 	stdTLS "crypto/tls"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -81,23 +80,17 @@ func startADualServer(t *testing.T, blackholeUDP bool) *aDualServer {
 		listener net.Listener
 		port     int
 	)
-	// The UDP bind on a freshly chosen TCP port competes with every UDP socket another test left
-	// behind (a QUIC listener closes asynchronously), so a single miss is not evidence of anything.
-	// The retry window is generous and every miss is KEPT, because the previous version discarded
-	// the bind error and reported only "could not bind", which made a transient miss and a real
-	// exhaustion indistinguishable (round-07 review R2-02).
-	var bindFailures []string
-	for attempt := 0; attempt < 200; attempt++ {
-		candidate, err := net.Listen("tcp", "127.0.0.1:0")
-		require.NoError(t, err)
-		candidatePort := candidate.Addr().(*net.TCPAddr).Port
-		packetConn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: candidatePort})
-		if err != nil {
-			bindFailures = append(bindFailures, fmt.Sprintf("attempt %d: udp 127.0.0.1:%d: %v", attempt, candidatePort, err))
-			_ = candidate.Close()
-			continue
-		}
-		listener, port = candidate, candidatePort
+	// The UDP bind competes with every UDP socket another test left behind (a QUIC listener closes
+	// asynchronously) AND with this host's per-protocol port exclusions, so the retry window is
+	// shared with every other fixture through bindSharedLoopbackUDPAndTCP - see lx_shared_port_lx_test.go
+	// for the failure that a TCP-ephemeral-only retry loop produced on Windows.
+	listener, packetConn, bindFailures := bindSharedLoopbackUDPAndTCP(200)
+	if listener == nil {
+		t.Fatalf("could not bind TCP and UDP to the same loopback port after %d attempts; the last %d bind errors were:\n%s",
+			len(bindFailures), min(5, len(bindFailures)), strings.Join(bindFailures[max(0, len(bindFailures)-5):], "\n"))
+	}
+	port = listener.Addr().(*net.TCPAddr).Port
+	{
 		server := &aDualServer{udp: packetConn}
 		server.address = net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 		qtls.SetDesiredBufferSizes(packetConn)
@@ -148,9 +141,6 @@ func startADualServer(t *testing.T, blackholeUDP bool) *aDualServer {
 		})
 		return server
 	}
-	t.Fatalf("could not bind TCP and UDP to the same loopback port after %d attempts; the last %d bind errors were:\n%s",
-		len(bindFailures), min(5, len(bindFailures)), strings.Join(bindFailures[max(0, len(bindFailures)-5):], "\n"))
-	return nil
 }
 
 func aCertificate(t *testing.T) stdTLS.Certificate {
@@ -227,7 +217,7 @@ func TestA_F01_ColdH3IsUsedWhenBothPathsWork(t *testing.T) {
 // HTTP/2 starts at fallbackDelay and wins. A POST with no GetBody is NOT
 // replayable and takes the serial path: HTTP/3 first, HTTP/2 only after the
 // HTTP/3 attempt has been abandoned. The second number is the interesting one
-// for the time budget ("总 deadline 比建立预算短时").
+// for the time budget ("閹?deadline 濮ｆ柨缂撶粩瀣暕缁犳鐓弮?).
 func TestA_F02_BlackholedUDPFallsBackToH2(t *testing.T) {
 	server := startADualServer(t, true)
 
