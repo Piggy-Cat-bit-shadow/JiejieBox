@@ -169,3 +169,40 @@ func TestF2ThePreMatchForwardUsesTheRuleTagNotTheLeafTag(t *testing.T) {
 		"which is exactly why the leaf tag must not be used: it does not match the rule's answer, so "+
 			"every candidate is refused and a working flow becomes PreMatchReject")
 }
+
+// TestF2ACandidateWhoseRulesRewriteTheDestinationIsJudgedAfterTheRewrite is D10-70.
+//
+// matchRule applies each matched rule's route options (override_address / override_port) BEFORE it
+// decides whether that rule ends the walk, so a NON-deciding action - here a bare `route_options`
+// rule - can rewrite the destination the later rules are evaluated against. decidingAction skipped
+// that step while claiming in its comment to step over rules "exactly as matchRule does", so the
+// candidate walk could diverge from the flow's own walk - and the divergence was fail-OPEN: a
+// candidate the policy would have rewritten into a refused range was kept and dialled.
+//
+// The rule matches an IP DESTINATION, which is exactly what a candidate is and what the original
+// flow (a name) is not, so the rewrite happens only on the candidate side.
+func TestF2ACandidateWhoseRulesRewriteTheDestinationIsJudgedAfterTheRewrite(t *testing.T) {
+	rewrite := differentialRule("route_options: rewrite every IP destination into the refused range",
+		func(metadata *adapter.InboundContext) bool { return metadata.Destination.IsIP() },
+		&R.RuleActionRouteOptions{OverrideAddress: M.ParseSocksaddr(f2Rejected)},
+	)
+	resolver := &f2Resolver{addresses: []netip.Addr{netip.MustParseAddr(f2Permitted)}}
+	outbound := &f2Outbound{tag: "proxy"}
+	router := f2Router(t, resolver, outbound,
+		rewrite,
+		f2RejectAddresses(t),
+		f2ResolveRule(t, false),
+		f2RouteRule(t, "proxy"),
+	)
+
+	metadata := f2Metadata(N.NetworkTCP)
+	conn := &f2CountingConn{}
+	roundTripErr := f2RouteConnection(router, conn, metadata)
+
+	require.Error(t, roundTripErr,
+		"the rule rewrites every IP destination into the refused range, so after the rewrite the "+
+			"candidate is refused and there is nothing this flow may dial")
+	require.ErrorIs(t, roundTripErr, errDialCandidateRefused)
+	require.Zero(t, outbound.receivedCount(),
+		"and the outbound must never be entered: without the rewrite the candidate looked permitted")
+}

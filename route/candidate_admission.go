@@ -191,6 +191,14 @@ func (r *Router) decidingAction(metadata *adapter.InboundContext) adapter.RuleAc
 		if !rule.Match(metadata) {
 			continue
 		}
+		// The rule's route options are applied for EVERY matched rule, exactly as matchRule does
+		// (route.go:1611), not only for the one that decides. A non-deciding action - a sniff, a
+		// bypass with no target, a resolve - can carry override_address / override_port, and the
+		// production walk then evaluates the LATER rules against the rewritten destination. Skipping
+		// it here made the candidate walk diverge from the flow's own walk, and the divergence was
+		// fail-OPEN: a candidate the policy would have rewritten and refused could be kept. Found by
+		// the round-10 adversarial pass (D10-70).
+		applyActionRouteOptions(metadata, rule.Action())
 		switch action := rule.Action().(type) {
 		case *R.RuleActionRoute, *R.RuleActionReject, *R.RuleActionHijackDNS:
 			return action
