@@ -10,7 +10,7 @@ package route
 // untouched. These probes measure what the code actually hands the connection manager, and what
 // that policy then does to an active stream.
 //
-// They FAILED on H0 012e63e95 and pass once the entry uses ResetNetworkHard.
+// They FAILED on H0 012e63e95 and pass once the entry runs the memory-pressure reclaim class.
 
 import (
 	"context"

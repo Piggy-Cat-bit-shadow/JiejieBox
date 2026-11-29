@@ -13,7 +13,9 @@ package route
 
 // V-line review harness (E-01 8b4c23a28).
 //
-// E-01 turns ReleaseMemory from ResetNetwork (drain policy) into ResetNetworkHard (dead-path policy).
+// E-01 turns ReleaseMemory from ResetNetwork (drain policy) into its OWN class, ReclaimMemoryPressure.
+// It is NOT ResetNetworkHard: that entry is the dead-path policy (ReclaimDeadPath), and the tests
+// below assert the two classes stay distinct.
 // These tests attack the two claims the commit rests on:
 //
 //   1. that the ONLY difference between the two resets is the classification flag, so the change is
@@ -37,7 +39,8 @@ import (
 
 // TestV05TheTwoResetsDifferOnlyInTheClassification pins the shape of the change: both resets run the
 // same body (one router reset, one generation advance), and the only observable difference is the
-// reclaim class handed to the connection manager. ReleaseMemory now shares ResetNetworkHard's class.
+// reclaim class handed to the connection manager. ReleaseMemory has its own class, distinct from
+// ResetNetworkHard's ReclaimDeadPath.
 // TestTheMemoryCrisisOpensTheWindowBeforeTheFlowsGo pins the ORDER, not just the end state.
 //
 // Opening the governor after reclaimAll is a real hole and reads as correct in any test that samples
@@ -175,7 +178,8 @@ func TestReleaseMemoryOpensTheReconnectGovernor(t *testing.T) {
 
 // TestV06ReleaseMemoryTrimAndResetDoNotDeadlock drives the three entry points concurrently.
 //
-// ReleaseMemory holds memoryReclaimAccess and then takes resetRunAccess inside ResetNetworkHard.
+// ReleaseMemory holds memoryReclaimAccess and then takes resetRunAccess inside the memory-pressure
+// transition (resetNetworkForMemoryPressure), not inside ResetNetworkHard.
 // TrimMemory takes memoryReclaimAccess (and the router walk); ResetNetwork takes resetRunAccess
 // only. That order is memoryReclaimAccess -> resetRunAccess everywhere, so no inversion exists to
 // find - but "no inversion by reading" is what a deadlock hides behind, so the order is exercised.
