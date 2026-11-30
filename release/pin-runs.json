@@ -784,7 +784,7 @@
       "relation": "ahead",
       "policy": "update",
       "observed_at": "2026-12-01",
-          "note": "0.1.58 candidate: the handshake-budget fix (587b5361715e) is AHEAD of main; main still points at the previous pin 543072ab559b. Observed with git ls-remote origin refs/heads/main on 2026-12-01, before any push."
+      "note": "0.1.58 candidate: the handshake-budget fix (587b5361715e) is AHEAD of main; main still points at the previous pin 543072ab559b. Observed with git ls-remote origin refs/heads/main on 2026-12-01, before any push."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/cronet-go",
