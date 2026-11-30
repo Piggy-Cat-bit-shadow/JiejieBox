@@ -60,12 +60,28 @@ type naiveH2Client interface {
 // per-request H2 choice - the previous behaviour - which can still follow a
 // cached Alt-Svc. That branch is a BEST-EFFORT fallback, not the engine-level
 // guarantee.
+//
+// # Use and idle release
+//
+// A fallback engine is only worth its threads while a flow is riding it. The idle walk that releases
+// the primary engine (Outbound.CloseIdleConnections) releases this one too, through detachIdle, and
+// the next fallback builds a new generation. The safety rule is the same as the primary slot's, but
+// enforced here because this engine is owned by this type: a release refuses while a start is in
+// flight or while any dial that acquired the engine has not released it. dialNaiveH2 holds that
+// admission for the whole life of the tunnel it opens, so the last CONNECT to finish is what makes
+// the engine releasable - not a count sampled once, which would let a new fallback slip in between
+// the sample and the close.
 type h2FallbackClient struct {
 	access   sync.Mutex
 	client   naiveH2Client
 	closed   bool
 	creating chan struct{}
 	create   func() (naiveH2Client, error)
+	// admitted counts dials that acquired the engine and have not released it. It is the admission
+	// side of detachIdle: the check and the detach happen under one lock.
+	admitted int
+	// counters is the observable history, used by tests and by the residency/diagnostic story.
+	counters engineLifecycleCounters
 }
 
 func newH2FallbackClient(create func() (naiveH2Client, error)) *h2FallbackClient {
@@ -73,24 +89,42 @@ func newH2FallbackClient(create func() (naiveH2Client, error)) *h2FallbackClient
 }
 
 // get waits without a caller context. It exists for component callers and tests;
-// the dial path uses getContext.
+// the dial path uses acquire.
 func (c *h2FallbackClient) get() (naiveH2Client, error) {
 	return c.getContext(context.Background())
 }
 
-// getContext returns the created client, creating it on first use. The wait for
-// another caller's creation honours ctx.
+// getContext returns the resident client, creating it on first use and releasing the admission
+// immediately. It is the component-level accessor: a caller that keeps a tunnel open must use
+// acquire (that is what dialNaiveH2 does), because only the held admission keeps detachIdle from
+// releasing the engine under the flow.
 func (c *h2FallbackClient) getContext(ctx context.Context) (naiveH2Client, error) {
+	client, release, err := c.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	release()
+	return client, nil
+}
+
+// acquire returns the created client and holds one admission until release is called. The wait for
+// another caller's creation honours ctx, so a cancelled CONNECT leaves instead of queueing behind a
+// native engine start it no longer needs.
+func (c *h2FallbackClient) acquire(ctx context.Context) (naiveH2Client, func(), error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	for {
 		c.access.Lock()
 		if c.closed {
 			c.access.Unlock()
-			return nil, errH2FallbackClosed
+			return nil, nil, errH2FallbackClosed
 		}
 		if c.client != nil {
 			client := c.client
+			c.admitted++
 			c.access.Unlock()
-			return client, nil
+			return client, c.releaseAdmission, nil
 		}
 		if c.creating != nil {
 			creating := c.creating
@@ -100,11 +134,16 @@ func (c *h2FallbackClient) getContext(ctx context.Context) (naiveH2Client, error
 				// Create finished, failed or was retired: re-examine the state.
 				continue
 			case <-ctx.Done():
-				return nil, ctx.Err()
+				return nil, nil, ctx.Err()
 			}
 		}
 		creating := make(chan struct{})
 		c.creating = creating
+		c.counters.starts++
+		// The creating demand holds the engine it is about to publish: a detach that ran while the
+		// native start was in flight would otherwise release an engine whose first flow is this
+		// very dial.
+		c.admitted++
 		c.access.Unlock()
 
 		// The native engine start is slow and must not hold the lock: otherwise a
@@ -113,26 +152,95 @@ func (c *h2FallbackClient) getContext(ctx context.Context) (naiveH2Client, error
 
 		c.access.Lock()
 		retired := c.closed
-		if err == nil && !retired {
-			c.client = client
+		if err == nil {
+			if retired {
+				c.counters.lateRetired++
+			} else {
+				c.client = client
+				c.counters.generations++
+				c.counters.resident = true
+			}
+		} else {
+			c.counters.failures++
 		}
 		c.creating = nil
 		close(creating)
+		if err != nil || retired {
+			if c.admitted > 0 {
+				c.admitted--
+			}
+		}
 		c.access.Unlock()
 
 		if err != nil {
 			// Soft failure, not cached: the next fallback tries again.
-			return nil, err
+			return nil, nil, err
 		}
 		if retired {
 			// Late resource: released here, exactly once, and never published.
 			if client != nil {
 				_ = client.Close()
 			}
-			return nil, errH2FallbackClosed
+			return nil, nil, errH2FallbackClosed
 		}
-		return client, nil
+		return client, c.releaseAdmission, nil
 	}
+}
+
+// releaseAdmission ends one held use of the engine.
+func (c *h2FallbackClient) releaseAdmission() {
+	c.access.Lock()
+	if c.admitted > 0 {
+		c.admitted--
+	}
+	c.access.Unlock()
+}
+
+// detachIdle removes the resident engine so the caller can close it outside every lock, and reports
+// it. It refuses while a start is in flight or while any acquired tunnel has not been released -
+// both are resources that are still being used, so closing them here would be the very race an
+// idle-release action must not have.
+func (c *h2FallbackClient) detachIdle() naiveH2Client {
+	c.access.Lock()
+	defer c.access.Unlock()
+	if c.closed || c.client == nil || c.creating != nil || c.admitted > 0 {
+		return nil
+	}
+	client := c.client
+	c.client = nil
+	c.counters.releases++
+	c.counters.resident = false
+	return client
+}
+
+// releaseIdle is detachIdle plus the close. Returns whether an engine was released.
+func (c *h2FallbackClient) releaseIdle() bool {
+	client := c.detachIdle()
+	if client == nil {
+		return false
+	}
+	_ = client.Close()
+	return true
+}
+
+// CloseAllConnections drops the fallback engine's pooled transport connections without touching its
+// lifecycle. Used on a network change; it is a no-op when no engine exists.
+func (c *h2FallbackClient) CloseAllConnections() {
+	c.access.Lock()
+	client := c.client
+	c.access.Unlock()
+	if client != nil {
+		client.CloseAllConnections()
+	}
+}
+
+// stats is one consistent snapshot of the fallback engine slot.
+func (c *h2FallbackClient) stats() engineLifecycleCounters {
+	c.access.Lock()
+	defer c.access.Unlock()
+	counters := c.counters
+	counters.resident = c.client != nil
+	return counters
 }
 
 // peek returns the created client, if any, without creating one.
@@ -142,6 +250,9 @@ func (c *h2FallbackClient) peek() naiveH2Client {
 	return c.client
 }
 
+// Close is the terminal teardown. A creation in flight will see `closed` and release its late
+// engine; a tunnel still holding an admission is closed with the client, which is what shutdown
+// means.
 func (c *h2FallbackClient) Close() error {
 	c.access.Lock()
 	defer c.access.Unlock()
@@ -149,6 +260,7 @@ func (c *h2FallbackClient) Close() error {
 		return nil
 	}
 	c.closed = true
+	c.counters.resident = false
 	client := c.client
 	c.client = nil
 	if client == nil {
@@ -160,17 +272,25 @@ func (c *h2FallbackClient) Close() error {
 
 // dialNaiveH2 performs one HTTP/2 CONNECT attempt for the opt-in fallback.
 //
-//   - engine-level client available  -> use it (the hard guarantee);
+//   - engine-level client available  -> use it (the hard guarantee), holding its admission for the
+//     life of the tunnel so an idle release cannot close the engine under the flow;
 //   - owner closed                   -> terminating error, NO primary dispatch;
 //   - caller cancelled               -> its own error, NO primary dispatch;
 //   - creation failed                -> BEST-EFFORT: the primary engine's
 //     per-request H2 choice (previous behaviour; may follow Alt-Svc).
 func dialNaiveH2(ctx context.Context, primary naiveDialerClient, h2 *h2FallbackClient, l logger.ContextLogger, destination M.Socksaddr) (net.Conn, error) {
 	if h2 != nil {
-		client, err := h2.getContext(ctx)
+		client, release, err := h2.acquire(ctx)
 		switch {
 		case err == nil:
-			return dialNaiveTunnel(ctx, client, destination)
+			conn, dialErr := dialNaiveTunnel(ctx, client, destination)
+			if dialErr != nil {
+				release()
+				return nil, dialErr
+			}
+			// The release runs when the CONNECT closes: that is the event after which nobody is
+			// using this engine, and the only safe moment for an idle release to take it.
+			return &trackedTunnelConn{Conn: conn, release: release}, nil
 		case errors.Is(err, errH2FallbackClosed):
 			return nil, err
 		case ctx.Err() != nil:

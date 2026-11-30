@@ -54,25 +54,30 @@ func TestNaiveShedHookNeverCutsALiveTunnel(t *testing.T) {
 			"terminates live CONNECT streams")
 }
 
-// TestNaiveDoesNotClaimAnIdleOnlyReclaimAction records the gap this outbound cannot close at the
-// current pin, and refuses to let it rot into a silent assumption.
+// TestNaiveClaimsTheIdleOnlyReclaimBoundary is the successor of the pin that used to assert this
+// outbound did NOT implement adapter.IdleConnectionReleaser.
 //
-// adapter.IdleConnectionReleaser is what the memory-trim walk asks for (route/reference.go
-// eachReusableOwner): a reclaim action that may only drop resources carrying no user traffic. The
-// pinned cronet API has no such action — Engine.CloseAllConnections is the whole surface — so this
-// outbound does not implement it and the trim pass cannot reach the engine pool.
+// # Why the answer changed
 //
-// The assertion is deliberately in the "must stay absent" direction. When the dependency gains an
-// idle-only close, this test fails, which is the prompt to implement the method, register it as the
-// shed hook instead of an unconditional close, and delete this test. A silent capability claim would
-// be the worse outcome: a trim that believes it reached this pool but did not.
-func TestNaiveDoesNotClaimAnIdleOnlyReclaimAction(t *testing.T) {
+// The old pin said the trim walk must not be told this outbound can be released, because the only
+// close primitive at the pin (Engine.CloseAllConnections) terminates the CONNECT streams that carry
+// traffic. That is still true, and it is still why registerNaiveShedHook stays empty: a shed hook
+// runs on a DIAL, with live flows open. The idle walk is a different event with a different contract -
+// it is an explicit pass for resources nobody is using - and this outbound now satisfies it by
+// releasing the ENGINE only when no dial is in flight and no tunnel is open (see
+// Outbound.CloseIdleConnections and engine_lifecycle.go). The two proofs that make that claim
+// honest live next to the mechanism: the shed hook still closes nothing (the test above), and a live
+// tunnel survives a trim and keeps carrying bytes (TestIdleReleaseSparesALiveTunnel in
+// engine_lifecycle_test.go, plus its real-engine counterpart in engine_lifecycle_native_test.go).
+//
+// A future pin that gives the engine an idle-only pool close should wire THAT into the shed hook and
+// make this outbound's release action narrower; this test would then cover the new shape.
+func TestNaiveClaimsTheIdleOnlyReclaimBoundary(t *testing.T) {
 	var owner any = (*Outbound)(nil)
 	_, isIdleReleaser := owner.(adapter.IdleConnectionReleaser)
-	require.False(t, isIdleReleaser,
-		"the naive outbound now satisfies adapter.IdleConnectionReleaser: if that came from a "+
-			"narrower close primitive in the cronet pin, wire it into registerNaiveShedHook, cover "+
-			"the reuse/reclaim path with a test that keeps a LIVE tunnel open across a trim, and "+
-			"retire this pin. Until then the trim walk must not be told this pool can be released "+
-			"by an action that would cut the flows it exists to protect")
+	require.True(t, isIdleReleaser,
+		"the naive outbound no longer satisfies adapter.IdleConnectionReleaser: the lazy engine "+
+			"would then have no idle release at all, and a quiet node would keep its Chromium network "+
+			"stack until shutdown. The action must stay narrower than the shed hook - it may only "+
+			"release an engine with no dial in flight and no open tunnel")
 }

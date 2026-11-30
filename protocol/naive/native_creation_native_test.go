@@ -76,8 +76,9 @@ func newNaiveCarrierOutboundWithGuard(t *testing.T, port uint16, certificate str
 	require.True(t, isOutbound)
 	scope := adapter.NewScope(context.Background(), log.NewNOPFactory().NewLogger("native-creation-naive-out-scope"))
 	require.NoError(t, outbound.Start(adapter.StartStateStart, scope))
+	// The scope owns the terminal close; there is no engine to close here because Start no longer
+	// starts one (see engine_lifecycle.go).
 	t.Cleanup(func() { _ = scope.Close() })
-	t.Cleanup(func() { _ = outbound.client.Close() })
 	return outbound
 }
 

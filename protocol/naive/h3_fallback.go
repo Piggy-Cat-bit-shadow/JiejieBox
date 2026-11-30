@@ -230,8 +230,18 @@ func h3ProbeContext(ctx context.Context) (context.Context, context.CancelFunc, b
 }
 
 // dialWithH3Fallback is the opt-in availability path used by the TCP outbound.
+//
+// The primary engine is acquired here, on the dial path, because the H3 attempt is the one that
+// needs it. A node whose H3 window is still open goes through `dialNaiveWithH3Fallback`'s H2 branch,
+// but the primary acquire happens before that decision - the engine is the same one the flow would
+// use if the window cleared, and acquiring it here keeps the retry's fallback-to-primary branch
+// (best-effort per-request H2) available without a second start path.
 func (h *Outbound) dialWithH3Fallback(ctx context.Context, destination M.Socksaddr) (net.Conn, error) {
-	return dialNaiveWithH3Fallback(ctx, h.client, &h.h3Fallback, h.h2Fallback, h.logger, destination)
+	client, err := h.acquirePrimary(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return dialNaiveWithH3Fallback(ctx, client, &h.h3Fallback, h.h2Fallback, h.logger, destination)
 }
 
 // dialNaiveWithH3Fallback is shared by the TCP outbound and the UoT dialer: both

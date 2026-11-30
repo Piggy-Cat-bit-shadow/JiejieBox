@@ -96,8 +96,8 @@ func TestARealTCPFlowAndARealUoTSessionBothCarryBytes(t *testing.T) {
 	require.True(t, isOutbound)
 	scope := adapter.NewScope(context.Background(), log.NewNOPFactory().NewLogger("naive-business-scope"))
 	require.NoError(t, outbound.Start(adapter.StartStateStart, scope))
+	// The scope owns the terminal close; Start no longer starts an engine (see engine_lifecycle.go).
 	t.Cleanup(func() { _ = scope.Close() })
-	t.Cleanup(func() { _ = outbound.client.Close() })
 
 	// TCP: the ordinary tunnel.
 	tcpConn := naiveRoundTrip(t, outbound, "tcp-business")

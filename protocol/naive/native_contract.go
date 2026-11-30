@@ -32,8 +32,19 @@ type NativeContract struct {
 	// ModuleReplaced reports whether the build resolved the module through a replace directive,
 	// i.e. whether it is the fork rather than upstream.
 	ModuleReplaced bool
-	// EngineVersion is the loaded engine's own version string, or empty before Start.
+	// EngineVersion is the resident engine's own version string, or empty while no engine is
+	// resident. "No engine" is a first-class state now: the engine starts on the first demand and
+	// is released again by the idle walk, so a reader must read EngineResident to tell "not started
+	// yet" and "released while idle" from a version that could not be read.
 	EngineVersion string
+	// EngineResident reports whether a started engine exists at this instant.
+	EngineResident bool
+	// EngineGenerations is how many times this outbound started and published an engine. It is 0
+	// before the first demand and grows monotonically: an idle release does not reset the history,
+	// so "this node was used and then released" stays distinguishable from "this node was never
+	// used". It counts client starts, not the number of Cronet engines inside one client (one
+	// start builds `insecure_concurrency` engines when that layout is selected).
+	EngineGenerations uint64
 	// CreationCallback reports whether this build reaches the engine's native creation callback.
 	// It is a compile-time fact: the binding used by native_creation.go would not compile without
 	// it, so a build that reports false here cannot exist.
@@ -97,12 +108,17 @@ func moduleContract() NativeContract {
 
 // NativeContract reports the build and runtime identity of the native artifact in use.
 //
-// EngineVersion is filled by Start, once the native engine exists: reading an engine's version
-// before it started would call into an uninitialised handle, and a record that can crash the
-// process is worse than one that is empty until the fact exists.
+// The build-derived half is always available. The engine half is filled by the lazy start (see
+// engine_lifecycle.go): before the first demand, and again after an idle release, there IS no engine
+// to ask, so EngineVersion is empty and EngineResident is false rather than a stale value. Reading a
+// version off an unstarted engine handle is the failure this shape prevents; EngineGenerations keeps
+// the history so "released" is still visible as "was started N times".
 func (h *Outbound) NativeContract() NativeContract {
 	contract := moduleContract()
-	contract.EngineVersion = h.engineVersion
+	counters := h.primary.stats()
+	contract.EngineVersion = counters.version
+	contract.EngineResident = counters.resident
+	contract.EngineGenerations = counters.generations
 	return contract
 }
 

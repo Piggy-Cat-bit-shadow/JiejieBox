@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"net"
 	"strings"
+	"sync"
 
 	"github.com/sagernet/cronet-go"
 	_ "github.com/sagernet/cronet-go/all"
@@ -33,9 +34,14 @@ func RegisterOutbound(registry *outbound.Registry) {
 
 type Outbound struct {
 	outbound.Adapter
-	ctx       context.Context
-	logger    logger.ContextLogger
-	client    *cronet.NaiveClient
+	ctx    context.Context
+	logger logger.ContextLogger
+	// primary is the main engine slot. It is EMPTY until the first dial needs an engine and is
+	// emptied again by CloseIdleConnections once no flow is using it. See engine_lifecycle.go for
+	// why the engine is not started here and what the start/retire/rebuild rules are.
+	primary *engineHolder
+	// uotClient is a thin adapter over the dialer; it owns no engine of its own (every UoT session
+	// is one CONNECT through the primary engine, tracked like any other tunnel).
 	uotClient *uot.Client
 	// fallbackToH2 is the opt-in H3->H2 retry (quic_fallback_to_h2). It is read
 	// on the dial path only; when false the outbound behaves exactly as before.
@@ -49,9 +55,15 @@ type Outbound struct {
 	// nativeCreation is the admission + accounting seam at the engine's native
 	// socket-creation callback. See native_creation.go.
 	nativeCreation *nativeCreationDialer
-	// engineVersion is the loaded engine's own version string, recorded once at
-	// Start. See native_contract.go for why it is not read before the engine exists.
-	engineVersion string
+	// useAccess guards inUse and closed. It is the ONE admission point for the question "may this
+	// outbound release its engines": every dial enters through beginUse, and every returned
+	// connection ends that use when it closes. CloseIdleConnections takes the same lock before it
+	// detaches an engine, which is what makes "nothing is using it, so close it" atomic with a new
+	// dial arriving - a check-then-close without this lock would be the race the old comment below
+	// refused to paper over.
+	useAccess sync.Mutex
+	inUse     int
+	closed    bool
 }
 
 func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.NaiveOutboundOptions) (adapter.Outbound, error) {
@@ -246,7 +258,13 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		echQueryServerName:      echQueryServerName,
 		quicCongestionControl:   quicCongestionControl,
 	})
-	client, err := cronet.NewNaiveClient(clientOptions)
+	// cronet.NewNaiveClient is called HERE, not on the first dial, on purpose: it performs the
+	// validation the operator has to see at configuration load (a reserved-header collision and,
+	// on a host without the pinned archive, the library check), and it does NOT start an engine.
+	// What it returns is the seed for the first start. After a failed start the seed is dead
+	// (cronet's Start is terminal on failure) and after an idle release it has been closed, so the
+	// slot's factory builds a fresh client for every later generation; see engine_lifecycle.go.
+	seedClient, err := cronet.NewNaiveClient(clientOptions)
 	if err != nil {
 		return nil, err
 	}
@@ -254,7 +272,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		Adapter:        outbound.NewAdapterWithDialerOptions(C.TypeNaive, tag, nil, options.DialerOptions),
 		ctx:            ctx,
 		logger:         logger,
-		client:         client,
+		primary:        newEngineHolder(newPrimaryEngineFactory(seedClient, clientOptions)),
 		fallbackToH2:   options.QUICFallbackToH2,
 		nativeCreation: creationDialer,
 	}
@@ -262,7 +280,8 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		// The H2 retry needs an ENGINE with QUIC disabled: the pinned Cronet has no
 		// per-request switch, and the H3-first engine may still follow a cached Alt-Svc.
 		// The second engine is created on the first fallback (see h2FallbackClient) and
-		// is only a guarantee for that flow when creation succeeds.
+		// is now released by the same idle walk that releases the primary engine, then
+		// rebuilt on the next fallback (see h2_fallback_engine.go).
 		fallbackOptions := clientOptions
 		fallbackOptions.QUIC = false
 		naiveOutbound.h2Fallback = newH2FallbackClient(func() (naiveH2Client, error) {
@@ -280,7 +299,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	uotOptions := common.PtrValueOrDefault(options.UDPOverTCP)
 	if uotOptions.Enabled {
 		naiveOutbound.uotClient = &uot.Client{
-			Dialer:  &naiveDialer{NaiveClient: client, owner: naiveOutbound},
+			Dialer:  &naiveDialer{owner: naiveOutbound},
 			Version: uotOptions.Version,
 		}
 	}
@@ -317,31 +336,66 @@ func resolveCronetCongestionControl(name string) (cronet.QUICCongestionControl, 
 	}
 }
 
+// newPrimaryEngineFactory returns the primary slot's create function.
+//
+// The first call starts the client NewOutbound already constructed, so the common path builds one
+// client and the configuration validation happened at load time. Every later call constructs a new
+// client: a cronet client whose Start failed is closed for good, and a released one has been closed
+// too, so there is nothing to reuse. A creation error is soft - it is not cached, and the next
+// demand retries - which is what makes a transient native start failure recoverable.
+//
+// The holder serializes calls to this function (at most one start in flight), so the `seeded` field
+// needs no lock of its own.
+func newPrimaryEngineFactory(seed *cronet.NaiveClient, options cronet.NaiveClientOptions) func() (naiveEngine, error) {
+	seeded := seed
+	return func() (naiveEngine, error) {
+		client := seeded
+		seeded = nil
+		if client == nil {
+			created, err := cronet.NewNaiveClient(options)
+			if err != nil {
+				return nil, err
+			}
+			client = created
+		}
+		if err := client.Start(); err != nil {
+			return nil, err
+		}
+		return client, nil
+	}
+}
+
+// Start prepares the outbound; it deliberately starts no native engine.
+//
+// # Why Start no longer calls client.Start
+//
+// adapter.StartStateStart runs for every configured outbound, selected or not. cronet's Start is
+// the expensive half (one Chromium engine per session, with its network-service threads and
+// session state - see engine_lifecycle.go), so starting it here made a profile's whole Naive node
+// list resident before anything was dialled. The engine now starts inside the first dial that needs
+// it. What is still done here is everything that is cheap and has to exist for the lifetime of the
+// outbound: the scope owns the terminal close, the (empty) pressure seam is wired, and the build
+// identity is recorded.
+//
+// # The engine version is not known here, and that is reported rather than faked
+//
+// Reading Engine().Version() before the engine started would call into an uninitialised handle. The
+// contract therefore reports the build-derived half now and leaves the runtime half empty until the
+// first start publishes an engine; NativeContract.EngineResident says which state a reader is in,
+// so "not started yet" and "released while idle" cannot be mistaken for "engine version is unknown
+// or broken".
 func (h *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	if stage != adapter.StartStateStart {
 		return nil
 	}
-	err := h.client.Start()
-	if err != nil {
-		return err
-	}
-	scope.Add(h.client.Close)
-	if h.h2Fallback != nil {
-		// A no-op when the lazy engine was never created.
-		scope.Add(h.h2Fallback.Close)
-	}
+	scope.Add(h.shutdown)
 	// The process admission guard owns one reclaim hook slot per outbound. See
 	// registerNaiveShedHook for why this outbound contributes none, and what it cost when it did.
-	registerNaiveShedHook(resourceguard.FromContext(h.ctx), h.client)
-	// Record WHICH native artifact and WHICH binding generation this process is running. The two
-	// are separate facts (see native_contract.go): the module version names the Go binding, the
-	// engine version comes from the loaded library, and the archive bytes those resolve to are in
-	// release/cronet-provenance*.txt.
-	h.engineVersion = h.client.Engine().Version()
+	registerNaiveShedHook(resourceguard.FromContext(h.ctx), h.primary)
 	contract := h.NativeContract()
-	h.logger.Info("NaiveProxy started, cronet-go=", contract.ModuleVersion,
-		" (fork=", contract.ModuleReplaced, "), engine=", contract.EngineVersion,
-		", native creation callback=", contract.CreationCallback)
+	h.logger.Info("NaiveProxy outbound prepared, cronet-go=", contract.ModuleVersion,
+		" (fork=", contract.ModuleReplaced, "), native creation callback=", contract.CreationCallback,
+		"; the native engine starts on the first connection")
 	return nil
 }
 
@@ -390,12 +444,12 @@ type poolCloser interface {
 //
 // # Where idle pool release stays
 //
-// On the paths that are ALLOWED to terminate flows, because they invalidate the pool for a reason
-// that is not memory: InterfaceUpdated (a network change really does strand every socket) and Close
-// (shutdown). This outbound additionally does not implement adapter.IdleConnectionReleaser, so the
-// trim walk cannot reach the engine pool either; that gap is recorded and pinned by
-// shed_contract_test.go rather than papered over with an action that cuts the flows the trim exists
-// to protect.
+// The outbound DOES implement adapter.IdleConnectionReleaser now, but that action is safe for the
+// opposite reason a shed hook is not: it refuses while any flow or dial is using the engines (see
+// CloseIdleConnections and Outbound.useAccess), so it can never cut a live tunnel. The trim walk is
+// an explicit idle pass, not a dial-time transition, so the two are not interchangeable. A shed hook
+// would run on the dial goroutine at the moment the guard turns Critical, with the very flows the
+// guard exists to protect still open - which is exactly the action this empty function refuses.
 func registerNaiveShedHook(guard *resourceguard.Guard, client poolCloser) {
 	if guard == nil || client == nil {
 		return
@@ -406,25 +460,164 @@ func (h *Outbound) DialContext(ctx context.Context, network string, destination 
 	switch N.NetworkName(network) {
 	case N.NetworkTCP:
 		h.logger.InfoContext(ctx, "outbound connection to ", destination)
-		if h.fallbackToH2 {
-			return h.observeTunnel(func() (net.Conn, error) {
-				return h.dialWithH3Fallback(ctx, destination)
-			})
-		}
 		// dialNaiveTunnel completes the CONNECT handshake, so a 407 or a failed
 		// first hop is a DialContext error with adapter.FailureFacts attached,
 		// not a connection that closes on its first read. See failure.go.
-		return h.observeTunnel(func() (net.Conn, error) {
-			return dialNaiveTunnel(ctx, h.client, destination)
+		return h.dialTunnelObserved(func() (net.Conn, error) {
+			if h.fallbackToH2 {
+				return h.dialWithH3Fallback(ctx, destination)
+			}
+			return h.dialPrimaryTunnel(ctx, destination)
 		})
 	case N.NetworkUDP:
 		if h.uotClient == nil {
 			return nil, E.New("UDP is not supported unless UDP over TCP is enabled")
 		}
 		h.logger.InfoContext(ctx, "outbound UoT packet connection to ", destination)
+		// The UoT client wraps the tunnel into a session, but every session is still one CONNECT
+		// through the primary engine: naiveDialer.DialContext goes through the same admission and
+		// tracking as the TCP path, so an active UoT session keeps the engine alive exactly like a
+		// TCP flow and a closed one releases it.
 		return h.uotClient.DialContext(ctx, network, destination)
 	default:
 		return nil, E.Extend(N.ErrUnknownNetwork, network)
+	}
+}
+
+// dialTunnelObserved is the one entry every Naive tunnel takes: TCP flows and UoT sessions alike.
+//
+// # What one "use" means
+//
+// beginUse admits the dial (or refuses it with net.ErrClosed after teardown) and the corresponding
+// endUse runs when the returned connection is closed - not when DialContext returns. A CONNECT can
+// outlive the dial for hours, so the connection's lifetime is the only window in which its engine
+// must not be released. A dial that fails ends its use immediately.
+//
+// The reuse accounting from native_creation.go runs inside the same window, unchanged.
+func (h *Outbound) dialTunnelObserved(dial func() (net.Conn, error)) (net.Conn, error) {
+	if !h.beginUse() {
+		return nil, net.ErrClosed
+	}
+	conn, err := h.observeTunnel(dial)
+	if err != nil {
+		h.endUse()
+		return nil, err
+	}
+	return &trackedTunnelConn{Conn: conn, release: h.endUse}, nil
+}
+
+// beginUse admits one tunnel, or reports that the outbound has been torn down.
+func (h *Outbound) beginUse() bool {
+	h.useAccess.Lock()
+	defer h.useAccess.Unlock()
+	if h.closed {
+		return false
+	}
+	h.inUse++
+	return true
+}
+
+// endUse ends one tunnel's use. The guard against a negative count is not defensive noise: the
+// tracked connection is closed by the caller, and a double Close must not steal another flow's use.
+func (h *Outbound) endUse() {
+	h.useAccess.Lock()
+	if h.inUse > 0 {
+		h.inUse--
+	}
+	h.useAccess.Unlock()
+}
+
+// dialPrimaryTunnel starts the engine on first demand and opens one CONNECT through it.
+func (h *Outbound) dialPrimaryTunnel(ctx context.Context, destination M.Socksaddr) (net.Conn, error) {
+	client, err := h.acquirePrimary(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return dialNaiveTunnel(ctx, client, destination)
+}
+
+// acquirePrimary returns the resident primary engine, starting it once if there is none.
+//
+// The start log is emitted here rather than in the holder so the line can name the generation: the
+// first demand logs generation 1, and a rebuild after an idle release logs the next one. A reused
+// engine logs nothing, which is what keeps a noisy dial loop from turning into a log loop.
+func (h *Outbound) acquirePrimary(ctx context.Context) (naiveDialerClient, error) {
+	client, generation, err := h.primary.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if generation > 0 {
+		h.logger.Info("NaiveProxy engine started on demand, generation=", generation,
+			", engine=", engineVersionOf(client))
+	}
+	return client, nil
+}
+
+// shutdown is the terminal close registered on the scope at Start. It marks the outbound closed
+// before touching any engine, so a dial racing teardown is refused instead of acquiring an engine
+// that is being destroyed, and then closes the primary and fallback slots. Both closes are
+// idempotent, and a start that was still in flight is released by its own holder (see
+// engineHolder.acquire).
+func (h *Outbound) shutdown() error {
+	h.useAccess.Lock()
+	h.closed = true
+	h.useAccess.Unlock()
+	err := h.primary.close()
+	if h.h2Fallback != nil {
+		if h2Err := h.h2Fallback.Close(); err == nil {
+			err = h2Err
+		}
+	}
+	return err
+}
+
+// CloseIdleConnections is this outbound's adapter.IdleConnectionReleaser action: the existing idle
+// walk (DEEP_IDLE, the memory trim, the reuse boundary and teardown all reach it) asks the outbound
+// to drop what nobody is using. For a multiplexed engine "nobody is using" means no dial is in
+// flight and no tunnel is open, and the resource to drop then is the engine itself: the network
+// context, socket pool and session cache of a node that is merely quiet.
+//
+// # What it releases, measured
+//
+// The engine OBJECT goes to zero (Client() nil, NativeContract.EngineResident false) and the next
+// demand rebuilds it. The native thread pool is process-global in the pinned Cronet and survives
+// Engine.Destroy: on this host the first real start took the process from 8 to 21 threads, and the
+// idle release returned 2 of them, not 13. So this is an engine/session-memory release, not a thread
+// release; the startup saving (a never-dialled profile never creates the pool at all) is the part
+// that removes threads. Stating that here is deliberate - a "released" claim that implied the thread
+// count returns to its cold value would be false at this pin.
+//
+// # Why this is not the forbidden shed hook
+//
+// The decision and the detach are one critical section with dial admission (useAccess), so there is
+// no interval in which a dial can acquire the engine this pass is about to close. If the check
+// happened outside that lock, a dial could pass "inUse == 0" in the instant before the detach and
+// then create a CONNECT on a client that is being destroyed - the "reclaimed the engine that was
+// being used" race. The test for this is a concurrent dial loop against a release loop, not a
+// single-threaded count.
+//
+// # What it does not do
+//
+// It never starts an engine and never dials: on a node that was never used it is a no-op. It does
+// not reset the network or the h3 fallback window - those describe the path, not a quiet process -
+// and it does not touch the UoT client, which owns no engine.
+func (h *Outbound) CloseIdleConnections() {
+	h.useAccess.Lock()
+	if h.closed || h.inUse > 0 {
+		h.useAccess.Unlock()
+		return
+	}
+	primary := h.primary.detachIdle()
+	var secondary naiveH2Client
+	if h.h2Fallback != nil {
+		secondary = h.h2Fallback.detachIdle()
+	}
+	h.useAccess.Unlock()
+	if primary != nil {
+		_ = primary.Close()
+	}
+	if secondary != nil {
+		_ = secondary.Close()
 	}
 }
 
@@ -440,19 +633,65 @@ func (h *Outbound) InterfaceUpdated(ctx context.Context) {
 	// with the connections it describes: a failure observed on the old network
 	// must not send the first CONNECT on the new one straight to HTTP/2.
 	h.h3Fallback.reset()
-	h.client.CloseAllConnections()
+	// Closing the pools is a network fact, not a memory decision: every socket on the old interface
+	// is stranded and the connections riding it are expected to fail and be redialled. This must not
+	// START an engine on a node that was cold, which is why it goes through the holders (no-op when
+	// empty) rather than through acquire.
+	h.primary.CloseAllConnections()
 	if h.h2Fallback != nil {
-		if fallbackClient := h.h2Fallback.peek(); fallbackClient != nil {
-			fallbackClient.CloseAllConnections()
-		}
+		h.h2Fallback.CloseAllConnections()
 	}
 }
 
+// Client returns the primary engine's client while one is resident, and nil otherwise.
+//
+// It never starts an engine: an accessor that started one would make a diagnostics call as
+// expensive as a dial and would defeat the point of the lazy lifecycle. "Nil" is a real answer - the
+// node has not been used, or its idle engine was released - and NativeContract.EngineResident says
+// the same thing in the reported contract. Callers that must reach the engine before any traffic
+// use EnsureClient.
 func (h *Outbound) Client() *cronet.NaiveClient {
-	return h.client
+	engine := h.primary.current()
+	if engine == nil {
+		return nil
+	}
+	client, _ := engine.(*cronet.NaiveClient)
+	return client
+}
+
+// EnsureClient starts the primary engine if none is resident and returns it.
+//
+// # Why this exists, and why it is not the data path
+//
+// One piece of tooling must reach the engine BEFORE any traffic exists: the ECH net-log capture in
+// test/naive_self_test.go installs a net-log on the engine and then drives the first flow. The
+// diagnostic hold it gets is only for the duration of this call; the engine stays resident (idle)
+// afterwards, so a concurrent idle release may legitimately close it - a tooling caller must run in
+// a context where the idle walk is not active, or hold its own tunnel open.
+func (h *Outbound) EnsureClient(ctx context.Context) (*cronet.NaiveClient, error) {
+	if !h.beginUse() {
+		return nil, net.ErrClosed
+	}
+	defer h.endUse()
+	engine, generation, err := h.primary.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if generation > 0 {
+		h.logger.Info("NaiveProxy engine started on demand, generation=", generation,
+			", engine=", engineVersionOf(engine))
+	}
+	client, isClient := engine.(*cronet.NaiveClient)
+	if !isClient {
+		return nil, E.New("naive outbound: the primary engine is not a cronet client")
+	}
+	return client, nil
 }
 
 type naiveDialer struct {
+	// NaiveClient is only for a dialer constructed without an owner (a fixture for the dial
+	// helpers). Production always sets owner, and the engine then comes from the outbound's lazy
+	// slot, not from this field.
 	*cronet.NaiveClient
 	// owner is the outbound this dialer belongs to. It is used for the opt-in
 	// H3->H2 retry; a nil owner (tests) means "no fallback".
@@ -470,13 +709,11 @@ func (d *naiveDialer) DialContext(ctx context.Context, network string, destinati
 	if d.owner == nil {
 		return dialNaiveTunnel(ctx, d.NaiveClient, destination)
 	}
-	if d.owner.fallbackToH2 {
-		return d.owner.observeTunnel(func() (net.Conn, error) {
+	return d.owner.dialTunnelObserved(func() (net.Conn, error) {
+		if d.owner.fallbackToH2 {
 			return d.owner.dialWithH3Fallback(ctx, destination)
-		})
-	}
-	return d.owner.observeTunnel(func() (net.Conn, error) {
-		return dialNaiveTunnel(ctx, d.NaiveClient, destination)
+		}
+		return d.owner.dialPrimaryTunnel(ctx, destination)
 	})
 }
 

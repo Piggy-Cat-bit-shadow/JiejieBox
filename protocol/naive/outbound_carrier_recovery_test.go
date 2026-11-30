@@ -213,8 +213,9 @@ func newNaiveCarrierOutbound(t *testing.T, port uint16, certificate string) *Out
 	// timeout and no log line.
 	scope := adapter.NewScope(context.Background(), log.NewNOPFactory().NewLogger("carrier-naive-out-scope"))
 	require.NoError(t, outbound.Start(adapter.StartStateStart, scope))
+	// The scope owns the terminal close. Start no longer starts an engine: the first real CONNECT
+	// does, which is exactly what this fixture then exercises.
 	t.Cleanup(func() { _ = scope.Close() })
-	t.Cleanup(func() { _ = outbound.client.Close() })
 	return outbound
 }
 

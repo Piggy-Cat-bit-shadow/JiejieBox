@@ -5,6 +5,7 @@ package naive
 import (
 	"context"
 	"errors"
+	"net"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -68,10 +69,54 @@ func (c *fakeH2Client) earlyDials() int {
 	return c.dialEarly
 }
 
+// engineCount reports how many times this fake was closed, under the same lock the production
+// close path would need.
+func (c *fakeH2Client) closeCount() int {
+	c.access.Lock()
+	defer c.access.Unlock()
+	return c.closed
+}
+
 func (c *fakeH2Client) quicChoices() []bool {
 	c.access.Lock()
 	defer c.access.Unlock()
 	return append([]bool(nil), c.dialWithQUIC...)
+}
+
+// h2EngineFactory is the fallback slot's create function plus the two events a lifecycle test needs
+// to control: "the native start has begun" and "the native start may finish".
+type h2EngineFactory struct {
+	access      sync.Mutex
+	engines     []*fakeH2Client
+	entered     chan struct{}
+	enteredOnce sync.Once
+	gate        chan struct{}
+}
+
+func (f *h2EngineFactory) create() (naiveH2Client, error) {
+	if f.entered != nil {
+		f.enteredOnce.Do(func() { close(f.entered) })
+	}
+	if f.gate != nil {
+		<-f.gate
+	}
+	engine := &fakeH2Client{}
+	f.access.Lock()
+	f.engines = append(f.engines, engine)
+	f.access.Unlock()
+	return engine, nil
+}
+
+func (f *h2EngineFactory) engineAt(index int) *fakeH2Client {
+	f.access.Lock()
+	defer f.access.Unlock()
+	return f.engines[index]
+}
+
+func (f *h2EngineFactory) count() int {
+	f.access.Lock()
+	defer f.access.Unlock()
+	return len(f.engines)
 }
 
 func TestH2FallbackClientCreatesOneEngineUnderConcurrency(t *testing.T) {
@@ -288,4 +333,143 @@ func TestCloseDuringCreationReleasesTheLateEngine(t *testing.T) {
 	}
 	require.ErrorIs(t, err, errH2FallbackClosed)
 	require.Empty(t, primary.recorded())
+}
+
+// The MEM-01c half: a fallback engine that has been used is destroyed once its last tunnel ends,
+// and the next fallback builds a new generation. These tests are the counterexample to the previous
+// shape, where the second engine lived until Outbound.Close: a node that fell back once kept two
+// Chromium network stacks for the rest of the process life.
+
+// TestH2FallbackIdleReleaseWaitsForTheLastTunnel: the release is refused while the CONNECT that
+// acquired the engine is open, and honours the close of that CONNECT. A release that only counted
+// "creation finished" would close the engine under the very flow that triggered the fallback.
+func TestH2FallbackIdleReleaseWaitsForTheLastTunnel(t *testing.T) {
+	primary := newScriptedClient()
+	factory := &h2EngineFactory{}
+	fallback := newH2FallbackClient(factory.create)
+
+	conn, err := dialNaiveH2(context.Background(), primary, fallback, logger.NOP(), M.ParseSocksaddr("example.com:443"))
+	require.NoError(t, err)
+	require.Equal(t, 1, factory.count())
+	engine := factory.engineAt(0)
+
+	require.False(t, fallback.releaseIdle(), "a release while a fallback tunnel is open must be refused")
+	require.Zero(t, engine.closeCount(), "the fallback engine was closed under a live tunnel")
+	require.NotNil(t, fallback.peek())
+
+	require.NoError(t, conn.Close())
+	require.True(t, fallback.releaseIdle())
+	require.Equal(t, 1, engine.closeCount(), "the idle fallback engine must be released exactly once")
+	require.Nil(t, fallback.peek())
+	require.False(t, fallback.releaseIdle(), "an empty slot must not report a second release")
+	require.Equal(t, 1, engine.closeCount())
+}
+
+// TestH2FallbackRebuildsAfterAnIdleRelease is the "and it still works" half: the next fallback
+// creates a new engine, the old generation stays closed, and the old close does not disturb the new
+// one. The failure this rules out is a released slot that cannot be re-created (the flow would stay
+// on the primary engine forever, or fail) or a generation mix-up where the new CONNECT lands on the
+// closed engine.
+func TestH2FallbackRebuildsAfterAnIdleRelease(t *testing.T) {
+	primary := newScriptedClient()
+	factory := &h2EngineFactory{}
+	fallback := newH2FallbackClient(factory.create)
+
+	firstConn, err := dialNaiveH2(context.Background(), primary, fallback, logger.NOP(), M.ParseSocksaddr("example.com:443"))
+	require.NoError(t, err)
+	require.NoError(t, firstConn.Close())
+	require.True(t, fallback.releaseIdle())
+	first := factory.engineAt(0)
+	require.Equal(t, 1, first.closeCount())
+
+	secondConn, err := dialNaiveH2(context.Background(), primary, fallback, logger.NOP(), M.ParseSocksaddr("example.com:443"))
+	require.NoError(t, err)
+	require.Equal(t, 2, factory.count(), "the next fallback must build a new engine")
+	second := factory.engineAt(1)
+	require.Same(t, second, fallback.peek())
+	require.Equal(t, 1, second.earlyDials(), "the new CONNECT must use the new generation")
+	require.Zero(t, second.closeCount(), "closing the old generation must not touch the new one")
+	require.Equal(t, 1, first.closeCount(), "the old generation is closed exactly once")
+	require.NoError(t, secondConn.Close())
+
+	stats := fallback.stats()
+	require.EqualValues(t, 2, stats.generations)
+	require.EqualValues(t, 1, stats.releases)
+	require.True(t, stats.resident)
+}
+
+// TestH2FallbackReleaseRefusesWhileCreationIsInFlight: the release runs while the native start is
+// still running. Publishing and releasing must not interleave - the start's own demand is holding
+// the engine it is about to publish, so the walk must be a no-op.
+func TestH2FallbackReleaseRefusesWhileCreationIsInFlight(t *testing.T) {
+	primary := newScriptedClient()
+	factory := &h2EngineFactory{entered: make(chan struct{}), gate: make(chan struct{})}
+	fallback := newH2FallbackClient(factory.create)
+
+	type dialResult struct {
+		conn net.Conn
+		err  error
+	}
+	result := make(chan dialResult, 1)
+	go func() {
+		conn, err := dialNaiveH2(context.Background(), primary, fallback, logger.NOP(), M.ParseSocksaddr("example.com:443"))
+		result <- dialResult{conn: conn, err: err}
+	}()
+	<-factory.entered
+
+	require.False(t, fallback.releaseIdle(), "the release ran while the engine was still starting")
+	require.Zero(t, fallback.stats().releases)
+
+	close(factory.gate)
+	completed := <-result
+	require.NoError(t, completed.err)
+	require.NoError(t, completed.conn.Close())
+	require.True(t, fallback.releaseIdle())
+	require.Equal(t, 1, factory.engineAt(0).closeCount())
+}
+
+// TestH2FallbackRepeatedIdleWalksDoNotRebuild: the walks are periodic, and a release on an empty
+// slot must not create work. A create-on-release confusion is what turns a periodic trim into a
+// handshake storm.
+func TestH2FallbackRepeatedIdleWalksDoNotRebuild(t *testing.T) {
+	primary := newScriptedClient()
+	factory := &h2EngineFactory{}
+	fallback := newH2FallbackClient(factory.create)
+
+	conn, err := dialNaiveH2(context.Background(), primary, fallback, logger.NOP(), M.ParseSocksaddr("example.com:443"))
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+	require.True(t, fallback.releaseIdle())
+
+	for range 5 {
+		require.False(t, fallback.releaseIdle())
+	}
+	require.Equal(t, 1, factory.count(), "an idle walk rebuilt the fallback engine")
+	require.Equal(t, 1, factory.engineAt(0).closeCount())
+	require.EqualValues(t, 1, fallback.stats().releases)
+}
+
+// TestH2FallbackCloseAfterAnIdleReleaseStaysFinal: a released engine must not make Close revive it,
+// and a dial after Close must terminate without creating a third generation.
+func TestH2FallbackCloseAfterAnIdleReleaseStaysFinal(t *testing.T) {
+	primary := newScriptedClient()
+	factory := &h2EngineFactory{}
+	fallback := newH2FallbackClient(factory.create)
+
+	conn, err := dialNaiveH2(context.Background(), primary, fallback, logger.NOP(), M.ParseSocksaddr("example.com:443"))
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+	require.True(t, fallback.releaseIdle())
+
+	require.NoError(t, fallback.Close())
+	require.NoError(t, fallback.Close(), "Close is idempotent")
+	require.False(t, fallback.releaseIdle())
+
+	conn, err = dialNaiveH2(context.Background(), primary, fallback, logger.NOP(), M.ParseSocksaddr("example.com:443"))
+	if conn != nil {
+		_ = conn.Close()
+	}
+	require.ErrorIs(t, err, errH2FallbackClosed)
+	require.Equal(t, 1, factory.count(), "a dial after Close built an engine")
+	require.Empty(t, primary.recorded(), "shutdown must not dispatch on the primary engine")
 }
