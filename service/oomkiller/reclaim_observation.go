@@ -48,9 +48,12 @@ type reclaimActionRecord struct {
 	Kind string `json:"kind"`
 	// Stage is the last layer that ACTUALLY ran: "cache", "pools" or "runtime" for a layered pass,
 	// "none" when no layer executed, with "(crisis pending)" when the pass stopped at a layer
-	// boundary because a crisis was queued; "cache+gc", "network-reset" or "report-only" for the
-	// pressure/crisis branches. A pass that skipped the forced GC reports the layer it really
-	// stopped at, never "runtime", so the stage is also the answer to "did the GC run".
+	// boundary because a crisis was queued and took the remaining layers, "(stopped)" when the
+	// lifecycle ended there, and "(unmeasured)" appended when either footprint read failed; the
+	// bytes of an unmeasured pass are not a measurement. "cache+gc", "network-reset" or
+	// "report-only" for the pressure/crisis branches. A pass that skipped the forced GC reports the
+	// layer it really stopped at, never "runtime", so the stage is also the answer to "did the GC
+	// run".
 	Stage string `json:"stage"`
 	// At is when the action finished, read through the timer's clock seam.
 	At time.Time `json:"at"`
