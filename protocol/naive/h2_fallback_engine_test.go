@@ -28,6 +28,11 @@ type fakeH2Client struct {
 	closed       int
 	closedConns  int
 	dialErr      error
+	// closeAllGate, when non-nil, holds CloseAllConnections until it is closed, so a test can park a
+	// native call inside the engine and then ask the lifecycle to release it.
+	closeAllGate    chan struct{}
+	closeAllEntered chan struct{}
+	closeAllOnce    sync.Once
 }
 
 func (c *fakeH2Client) DialEarly(context.Context, M.Socksaddr) (cronet.NaiveConn, error) {
@@ -61,6 +66,12 @@ func (c *fakeH2Client) CloseAllConnections() {
 	c.access.Lock()
 	c.closedConns++
 	c.access.Unlock()
+	if c.closeAllEntered != nil {
+		c.closeAllOnce.Do(func() { close(c.closeAllEntered) })
+	}
+	if c.closeAllGate != nil {
+		<-c.closeAllGate
+	}
 }
 
 func (c *fakeH2Client) earlyDials() int {

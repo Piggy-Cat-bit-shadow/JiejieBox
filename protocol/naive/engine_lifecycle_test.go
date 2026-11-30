@@ -65,6 +65,12 @@ type fakeLifecycleEngine struct {
 	// entered, when non-nil, is closed on entry to DialEarly/DialEarlyWithQUIC.
 	entered     chan struct{}
 	enteredOnce sync.Once
+	// closeAllGate, when non-nil, holds CloseAllConnections until it is closed; closeAllEntered is
+	// closed on entry. They let a test park a native call inside the engine and then ask the
+	// lifecycle to release that engine, which is the order that must not free the handle.
+	closeAllGate    chan struct{}
+	closeAllEntered chan struct{}
+	closeAllOnce    sync.Once
 }
 
 // lifecycleFakeConn is the tunnel handle: the engine's open-connection count is decremented when the
@@ -145,6 +151,12 @@ func (e *fakeLifecycleEngine) CloseAllConnections() {
 	e.access.Lock()
 	e.closeAll++
 	e.access.Unlock()
+	if e.closeAllEntered != nil {
+		e.closeAllOnce.Do(func() { close(e.closeAllEntered) })
+	}
+	if e.closeAllGate != nil {
+		<-e.closeAllGate
+	}
 }
 
 func (e *fakeLifecycleEngine) closeCount() int {

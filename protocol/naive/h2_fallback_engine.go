@@ -80,6 +80,13 @@ type h2FallbackClient struct {
 	// admitted counts dials that acquired the engine and have not released it. It is the admission
 	// side of detachIdle: the check and the detach happen under one lock.
 	admitted int
+	// inFlight counts native calls running on the resident client (see CloseAllConnections). The
+	// pinned cronet binding does not guard Engine.CloseAllConnections against Engine.Destroy, so a
+	// close that lands inside such a call frees the handle under it.
+	inFlight int
+	// retire is a client whose Close was requested while a native call was still running; the last
+	// caller to leave CloseAllConnections performs it.
+	retire naiveH2Client
 	// counters is the observable history, used by tests and by the residency/diagnostic story.
 	counters engineLifecycleCounters
 }
@@ -203,7 +210,7 @@ func (c *h2FallbackClient) releaseAdmission() {
 func (c *h2FallbackClient) detachIdle() naiveH2Client {
 	c.access.Lock()
 	defer c.access.Unlock()
-	if c.closed || c.client == nil || c.creating != nil || c.admitted > 0 {
+	if c.closed || c.client == nil || c.creating != nil || c.admitted > 0 || c.inFlight > 0 {
 		return nil
 	}
 	client := c.client
@@ -225,12 +232,35 @@ func (c *h2FallbackClient) releaseIdle() bool {
 
 // CloseAllConnections drops the fallback engine's pooled transport connections without touching its
 // lifecycle. Used on a network change; it is a no-op when no engine exists.
+//
+// The call is counted (inFlight) so a Close that arrives meanwhile retires the client instead of
+// destroying the handle this call is running on.
 func (c *h2FallbackClient) CloseAllConnections() {
 	c.access.Lock()
 	client := c.client
+	if client == nil {
+		c.access.Unlock()
+		return
+	}
+	c.inFlight++
 	c.access.Unlock()
-	if client != nil {
-		client.CloseAllConnections()
+
+	defer c.leaveEngine(client)
+	client.CloseAllConnections()
+}
+
+// leaveEngine ends one CloseAllConnections call and performs a deferred close when it was the last.
+func (c *h2FallbackClient) leaveEngine(client naiveH2Client) {
+	c.access.Lock()
+	c.inFlight--
+	var retire naiveH2Client
+	if c.inFlight == 0 && c.retire == client {
+		retire = c.retire
+		c.retire = nil
+	}
+	c.access.Unlock()
+	if retire != nil {
+		_ = retire.Close()
 	}
 }
 
@@ -253,10 +283,14 @@ func (c *h2FallbackClient) peek() naiveH2Client {
 // Close is the terminal teardown. A creation in flight will see `closed` and release its late
 // engine; a tunnel still holding an admission is closed with the client, which is what shutdown
 // means.
+//
+// The native close runs with no lock held, and when a CloseAllConnections call is running on the
+// engine the close is RETIRED: the slot is emptied here and the last caller to leave that call
+// performs it.
 func (c *h2FallbackClient) Close() error {
 	c.access.Lock()
-	defer c.access.Unlock()
 	if c.closed {
+		c.access.Unlock()
 		return nil
 	}
 	c.closed = true
@@ -265,8 +299,15 @@ func (c *h2FallbackClient) Close() error {
 	c.client = nil
 	if client == nil {
 		// A creation in flight will see `closed` and release its late engine.
+		c.access.Unlock()
 		return nil
 	}
+	if c.inFlight > 0 {
+		c.retire = client
+		c.access.Unlock()
+		return nil
+	}
+	c.access.Unlock()
 	return client.Close()
 }
 

@@ -38,6 +38,13 @@ import (
 //     and the detach live in the same critical section as dial admission (Outbound.useAccess), so
 //     "checked zero, then closed" cannot interleave with a new dial. This holder's own lock only
 //     serializes the start itself and its counters.
+//   - A native call and the close of the engine it runs on are never concurrent. The pinned cronet
+//     binding has no guard between Engine.CloseAllConnections and Engine.Destroy
+//     (cronet-go engine_purego.go:201 and :70 call straight into the library), so a network-change
+//     CloseAllConnections racing an idle release would free the handle under the syscall. Every such
+//     call goes through withEngine, which counts callers; a close requested while one is in flight is
+//     RETIRED and performed by the last caller to leave (see leaveEngine).
+
 //
 // # What is deliberately not here
 //
@@ -105,6 +112,12 @@ type engineHolder struct {
 	// which wakes every waiter to re-examine the state instead of starting a second engine.
 	creating chan struct{}
 	closed   bool
+	// inFlight counts native calls currently running on the resident client (see withEngine).
+	inFlight int
+	// retire is a client whose Close was requested while a native call was still running on it. The
+	// last caller to leave withEngine closes it; destroying the handle earlier would free it under
+	// that call, which the pinned binding does not survive.
+	retire   naiveEngine
 	counters engineLifecycleCounters
 }
 
@@ -198,7 +211,8 @@ func (h *engineHolder) current() naiveEngine {
 
 // detachIdle removes the resident engine from the slot so the caller can close it OUTSIDE every
 // lock, and reports it. It refuses while a start is in flight, because the engine it would return is
-// about to be published and closed by that start's own caller.
+// about to be published and closed by that start's own caller; it also refuses while a native call
+// is running on that engine (withEngine), because closing it there frees the handle mid-call.
 //
 // It does NOT check whether a flow is using the engine: that question belongs to Outbound, whose
 // admission counter covers both engine slots and the connection lifetime. The caller must hold that
@@ -206,7 +220,7 @@ func (h *engineHolder) current() naiveEngine {
 func (h *engineHolder) detachIdle() naiveEngine {
 	h.access.Lock()
 	defer h.access.Unlock()
-	if h.closed || h.client == nil || h.creating != nil {
+	if h.closed || h.client == nil || h.creating != nil || h.inFlight > 0 {
 		return nil
 	}
 	client := h.client
@@ -215,6 +229,42 @@ func (h *engineHolder) detachIdle() naiveEngine {
 	h.counters.resident = false
 	h.counters.version = ""
 	return client
+}
+
+// withEngine runs one native call against the resident engine and reports whether one existed.
+//
+// Every call that reaches into the loaded library goes through here, so "close the engine" can be
+// ordered after it instead of racing it. The call runs with no lock held (a native call must not
+// serialize a start or another caller's cancellation), and leaving it performs a close that was
+// requested meanwhile.
+func (h *engineHolder) withEngine(call func(naiveEngine)) bool {
+	h.access.Lock()
+	client := h.client
+	if client == nil {
+		h.access.Unlock()
+		return false
+	}
+	h.inFlight++
+	h.access.Unlock()
+
+	defer h.leaveEngine(client)
+	call(client)
+	return true
+}
+
+// leaveEngine ends one withEngine call and performs a deferred close when it was the last one.
+func (h *engineHolder) leaveEngine(client naiveEngine) {
+	h.access.Lock()
+	h.inFlight--
+	var retire naiveEngine
+	if h.inFlight == 0 && h.retire == client {
+		retire = h.retire
+		h.retire = nil
+	}
+	h.access.Unlock()
+	if retire != nil {
+		_ = retire.Close()
+	}
 }
 
 // releaseIdle is detachIdle plus the close, for callers that are themselves the admission owner
@@ -231,6 +281,11 @@ func (h *engineHolder) releaseIdle() bool {
 // close is the terminal teardown. A start in flight will see closed and release its late engine; the
 // call itself does not wait for that start (the dial that started it owns the wait, and blocking
 // teardown on a hung native start is the failure mode this shape avoids).
+//
+// When a native call is running on the resident engine, the close is RETIRED: the handle is detached
+// here so no new call can reach it, and the last caller to leave withEngine performs the actual
+// Close. Returning nil means "this outbound will not use the engine again", not "the native close has
+// already returned".
 func (h *engineHolder) close() error {
 	h.access.Lock()
 	if h.closed {
@@ -242,20 +297,30 @@ func (h *engineHolder) close() error {
 	h.client = nil
 	h.counters.resident = false
 	h.counters.version = ""
-	h.access.Unlock()
-	if client != nil {
-		return client.Close()
+	if client == nil {
+		h.access.Unlock()
+		return nil
 	}
-	return nil
+	if h.inFlight > 0 {
+		h.retire = client
+		h.access.Unlock()
+		return nil
+	}
+	h.access.Unlock()
+	return client.Close()
 }
 
 // CloseAllConnections drops the engine's pooled transport connections without touching its
 // lifecycle. It is the network-change action (a new interface really does strand every socket), not
 // an idle/reclaim action: this pin's pool close terminates the CONNECT streams on it.
+//
+// It goes through withEngine because the pinned binding has no mutex between
+// Engine.CloseAllConnections and Engine.Destroy: a close that landed between the detach and the call
+// would free the engine handle this call is about to hand to the library.
 func (h *engineHolder) CloseAllConnections() {
-	if client := h.current(); client != nil {
+	h.withEngine(func(client naiveEngine) {
 		client.CloseAllConnections()
-	}
+	})
 }
 
 // stats is one consistent snapshot.
