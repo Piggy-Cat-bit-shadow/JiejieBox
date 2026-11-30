@@ -231,7 +231,7 @@ require (
 // expression per pattern through a weak-reference cache, instead of BEING the compiled
 // object. Build() returns the same shallow copy the standard library's Regexp.Copy
 // returns, so a caller's Longest cannot change another holder's matching.
-replace github.com/sagernet/sing => github.com/Piggy-Cat-bit-shadow/sing v0.9.6-0.20261128181600-b94641703f75
+replace github.com/sagernet/sing => github.com/Piggy-Cat-bit-shadow/sing v0.9.6-0.20261130120023-c34e519f3fca
 
 // Adds async read/write buffer pinning (correctness: the native side retains the pointer
 // until its completion callback) and the EarlyCopyBufferGrowth capability the upload copy
@@ -470,4 +470,4 @@ replace github.com/sagernet/sing-anytls => github.com/Piggy-Cat-bit-shadow/sing-
 // it on every drop, duplicate, close and late-delivery path; and a byte quota that pauses the
 // EXCLUSIVE stream underlay's reader instead of allocating more. Library default stays disabled;
 // common/receivebudget is what turns it on, per Box.
-replace github.com/enfein/mieru/v3 => github.com/Piggy-Cat-bit-shadow/mieru/v3 v3.39.1-0.20261127173542-543072ab559b
+replace github.com/enfein/mieru/v3 => github.com/Piggy-Cat-bit-shadow/mieru/v3 v3.39.1-0.20261130115337-587b5361715e

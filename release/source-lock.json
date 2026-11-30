@@ -23,9 +23,9 @@
   "go_modules": [
     {
       "module": "github.com/sagernet/sing",
-      "pinned": "b94641703f75",
+      "pinned": "c34e519f3fca",
       "target": "github.com/Piggy-Cat-bit-shadow/sing",
-      "version": "v0.9.6-0.20261128181600-b94641703f75"
+      "version": "v0.9.6-0.20261130120023-c34e519f3fca"
     },
     {
       "module": "github.com/sagernet/sing-tun",
@@ -65,9 +65,9 @@
     },
     {
       "module": "github.com/enfein/mieru/v3",
-      "pinned": "543072ab559b",
+      "pinned": "587b5361715e",
       "target": "github.com/Piggy-Cat-bit-shadow/mieru/v3",
-      "version": "v3.39.1-0.20261127173542-543072ab559b"
+      "version": "v3.39.1-0.20261130115337-587b5361715e"
     },
     {
       "module": "github.com/sagernet/cronet-go",
