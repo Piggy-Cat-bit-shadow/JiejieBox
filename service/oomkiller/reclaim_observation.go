@@ -38,10 +38,19 @@ const reclaimActionRingSize = 8
 // footprint. A real per-resource termination count belongs to the residency ledger (the owner that
 // will close individual resources and can say so); this record must not guess one.
 type reclaimActionRecord struct {
-	// Kind is the executor branch that ran: "idle", "pressure" or "crisis".
+	// Kind is the executor branch that ran: "idle", "post-close", "pressure" or "crisis".
+	//
+	// "post-close" is the explicit pass the daemon requests after the user closed every connection.
+	// It is a new VALUE of an existing field rather than a new field: the report contract fixes the
+	// shape of this action and of the metadata document, so a new branch is named here instead of
+	// growing the document. A reader that knows only idle/pressure/crisis still sees the action, its
+	// stage and its bytes, and can group by a kind it does not recognise.
 	Kind string `json:"kind"`
-	// Stage is the layer inside that branch: "cache", "pools", "runtime", "network-reset" or
-	// "report-only". The parenthetical "(crisis pending)" forms keep the reason the ladder stopped.
+	// Stage is the last layer that ACTUALLY ran: "cache", "pools" or "runtime" for a layered pass,
+	// "none" when no layer executed, with "(crisis pending)" when the pass stopped at a layer
+	// boundary because a crisis was queued; "cache+gc", "network-reset" or "report-only" for the
+	// pressure/crisis branches. A pass that skipped the forced GC reports the layer it really
+	// stopped at, never "runtime", so the stage is also the answer to "did the GC run".
 	Stage string `json:"stage"`
 	// At is when the action finished, read through the timer's clock seam.
 	At time.Time `json:"at"`
@@ -78,6 +87,11 @@ type reclaimActionRecord struct {
 type reclaimObserver struct {
 	access sync.Mutex
 
+	// actions is the TOTAL number of recorded actions. idleActions, pressureActions and
+	// crisisActions name three of the four kinds; the residual is the explicit "post-close" pass,
+	// which deliberately has no bucket of its own because the metadata document's shape is fixed by
+	// the report contract (a new branch is expressed as a new Kind value, not as a new field). A
+	// reader that knows the kind derives that count as actions - (idle + pressure + crisis).
 	actions         uint64
 	idleActions     uint64
 	pressureActions uint64
@@ -121,11 +135,11 @@ func (o *reclaimObserver) record(action reclaimActionRecord) {
 	defer o.access.Unlock()
 	o.actions++
 	switch action.Kind {
-	case "idle":
+	case reclaimActionKindIdle:
 		o.idleActions++
-	case "pressure":
+	case reclaimActionKindPressure:
 		o.pressureActions++
-	case "crisis":
+	case reclaimActionKindCrisis:
 		o.crisisActions++
 	}
 	if action.LowYield {

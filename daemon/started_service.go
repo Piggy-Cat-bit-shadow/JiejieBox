@@ -1811,6 +1811,20 @@ func (s *StartedService) CloseAllConnections(ctx context.Context, empty *emptypb
 		if nowService.trafficManager != nil {
 			nowService.trafficManager.CloseAllConnections()
 		}
+		// The explicit post-close reclaim is requested AFTER both close passes and OUTSIDE the
+		// lifecycle lock. Opening the reclaim path under serviceAccess would hold every status,
+		// log and stream reader behind a cache walk and a forced GC, and the request itself is
+		// already asynchronous: it only arms the instance's existing poll.
+		//
+		// It is sent through the CAPTURED instance's own context, never s.instance/s.ctx, so a
+		// reload that published a replacement between the capture and this call cannot deliver the
+		// request to the new instance (and a request for an instance already being closed is
+		// discarded by that instance's own stopped flag).
+		if nowService.ctx != nil {
+			if reclaimService := service.FromContext[*oomkiller.Service](nowService.ctx); reclaimService != nil {
+				reclaimService.RequestPostCloseReclaim()
+			}
+		}
 	}
 	return &emptypb.Empty{}, nil
 }

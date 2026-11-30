@@ -235,7 +235,9 @@ func goMemoryPressureCallback() {
 		if s.recorder != nil {
 			s.recorder.recordPressure(sample)
 		}
-		s.adaptiveTimer.notifyPressure()
+		if timer := s.adaptiveTimer.Load(); timer != nil {
+			timer.notifyPressure()
+		}
 		if s.recorder != nil {
 			s.recorder.snapshot(SnapshotReasonPressure, sample, false, false)
 		}
