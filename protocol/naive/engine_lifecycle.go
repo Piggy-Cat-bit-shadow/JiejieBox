@@ -267,6 +267,30 @@ func (h *engineHolder) leaveEngine(client naiveEngine) {
 	}
 }
 
+// holdResident pins the resident engine for a caller that must use it OUTSIDE one call, and returns
+// the release that ends the pin. It reports nil when no engine is resident.
+//
+// This is the difference between "give me the engine" and "give me the engine and keep it alive":
+// current()/Client() hand out a pointer that a close may destroy immediately afterwards, while a pin
+// makes that close RETIRE (the engine is detached and destroyed by the release, not under the
+// caller). Idle release also refuses while a pin is held, so the walk cannot take the engine away
+// between the caller's own steps.
+func (h *engineHolder) holdResident() (naiveEngine, func()) {
+	h.access.Lock()
+	client := h.client
+	if client == nil {
+		h.access.Unlock()
+		return nil, nil
+	}
+	h.inFlight++
+	h.access.Unlock()
+
+	var once sync.Once
+	return client, func() {
+		once.Do(func() { h.leaveEngine(client) })
+	}
+}
+
 // releaseIdle is detachIdle plus the close, for callers that are themselves the admission owner
 // (tests and the secondary engine). Returns whether an engine was released.
 func (h *engineHolder) releaseIdle() bool {

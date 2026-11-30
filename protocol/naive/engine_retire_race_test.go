@@ -159,3 +159,31 @@ func TestIdleReleaseWorksAgainAfterTheNativeCallReturns(t *testing.T) {
 	require.Equal(t, 1, lifecycleCloseCount(engine))
 	require.False(t, holder.stats().resident)
 }
+
+// A held pin is the guarantee a multi-step diagnostic caller needs: while it is held neither the idle
+// walk nor a terminal close may destroy the engine, and the close lands on the release instead.
+func TestHoldResidentPinsTheEngineUntilRelease(t *testing.T) {
+	engine := &fakeLifecycleEngine{}
+	holder := newEngineHolder(func() (naiveEngine, error) { return engine, nil })
+	_, _, acquireError := holder.acquire(context.Background())
+	require.NoError(t, acquireError)
+
+	pinned, release := holder.holdResident()
+	require.NotNil(t, pinned)
+	require.NotNil(t, release)
+	require.Nil(t, holder.detachIdle(), "the idle walk detached a pinned engine")
+	require.NoError(t, holder.close())
+	require.Zero(t, lifecycleCloseCount(engine), "a pinned engine was destroyed by a terminal close")
+	require.False(t, holder.stats().resident)
+
+	release()
+	require.Equal(t, 1, lifecycleCloseCount(engine), "the retired engine was not closed by its release")
+	release() // the release is idempotent; a double call must not close a second time
+	require.Equal(t, 1, lifecycleCloseCount(engine))
+
+	// A holder with nothing resident has nothing to pin, and reports it instead of a broken release.
+	empty := newEngineHolder(func() (naiveEngine, error) { return engine, nil })
+	pinned, release = empty.holdResident()
+	require.Nil(t, pinned)
+	require.Nil(t, release)
+}

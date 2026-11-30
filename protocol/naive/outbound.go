@@ -664,10 +664,15 @@ func (h *Outbound) Client() *cronet.NaiveClient {
 // # Why this exists, and why it is not the data path
 //
 // One piece of tooling must reach the engine BEFORE any traffic exists: the ECH net-log capture in
-// test/naive_self_test.go installs a net-log on the engine and then drives the first flow. The
-// diagnostic hold it gets is only for the duration of this call; the engine stays resident (idle)
-// afterwards, so a concurrent idle release may legitimately close it - a tooling caller must run in
-// a context where the idle walk is not active, or hold its own tunnel open.
+// test/naive_self_test.go installs a net-log on the engine and then drives the first flow.
+//
+// # What it does NOT guarantee
+//
+// The returned pointer is only "the engine that was resident when you asked". Neither an idle
+// release nor a teardown is held off by it: the idle walk can detach it on its next pass (this call's
+// admission ends when it returns) and a teardown can destroy it. A caller that must keep calling into
+// the native client - installing a net-log, reading a version, driving a first flow - uses
+// EnsureClientLease instead, which pins the engine until Release.
 func (h *Outbound) EnsureClient(ctx context.Context) (*cronet.NaiveClient, error) {
 	if !h.beginUse() {
 		return nil, net.ErrClosed
@@ -686,6 +691,70 @@ func (h *Outbound) EnsureClient(ctx context.Context) (*cronet.NaiveClient, error
 		return nil, E.New("naive outbound: the primary engine is not a cronet client")
 	}
 	return client, nil
+}
+
+// EngineLease is a started primary engine that cannot be released or destroyed while the lease is
+// held. Release must be called exactly once; after it the client pointer is no longer valid.
+type EngineLease struct {
+	client  *cronet.NaiveClient
+	release func()
+}
+
+// Client returns the leased client. It stays valid until Release.
+func (l *EngineLease) Client() *cronet.NaiveClient {
+	return l.client
+}
+
+// Release ends the lease. A close that arrived meanwhile is performed here, so Release can run a
+// native destroy on the caller's goroutine - it is not just bookkeeping.
+func (l *EngineLease) Release() {
+	if l.release == nil {
+		return
+	}
+	release := l.release
+	l.release = nil
+	release()
+}
+
+// EnsureClientLease starts the primary engine if none is resident and PINS it for the caller.
+//
+// Use it when the engine must stay usable across several caller steps (the net-log capture is
+// exactly that: start the log, drive the first flow, stop the log). While the lease is held the idle
+// walk cannot detach the engine and a teardown cannot destroy it under a native call - the close is
+// retired and runs inside Release. The lease also holds one dial admission, so a release that races
+// the caller's own tunnel still cannot free the engine the tunnel is using.
+func (h *Outbound) EnsureClientLease(ctx context.Context) (*EngineLease, error) {
+	if !h.beginUse() {
+		return nil, net.ErrClosed
+	}
+	engine, generation, err := h.primary.acquire(ctx)
+	if err != nil {
+		h.endUse()
+		return nil, err
+	}
+	if generation > 0 {
+		h.logger.Info("NaiveProxy engine started on demand, generation=", generation,
+			", engine=", engineVersionOf(engine))
+	}
+	client, isClient := engine.(*cronet.NaiveClient)
+	if !isClient {
+		h.endUse()
+		return nil, E.New("naive outbound: the primary engine is not a cronet client")
+	}
+	pinned, releasePin := h.primary.holdResident()
+	if pinned == nil {
+		// The engine was released between the acquire and the pin: report it instead of handing out
+		// a pointer that is already gone.
+		h.endUse()
+		return nil, net.ErrClosed
+	}
+	return &EngineLease{
+		client: client,
+		release: func() {
+			releasePin()
+			h.endUse()
+		},
+	}, nil
 }
 
 type naiveDialer struct {

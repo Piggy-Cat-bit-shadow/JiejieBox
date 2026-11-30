@@ -214,11 +214,13 @@ func TestNaiveSelfECH(t *testing.T) {
 	// second stop. Verbose logging stays on here because the assertion is about a param value.
 	netLogPath := filepath.Join(t.TempDir(), "naive-ech-netlog.json")
 	// The engine is started on demand now: a configured-but-never-dialled node holds none. This
-	// capture needs it before the first flow, so EnsureClient asks for the engine explicitly;
-	// Client() alone would be nil here.
-	echClient, echErr := naiveOutbound.EnsureClient(t.Context())
+	// capture needs it before the first flow AND needs it to stay alive across the flow, so it takes
+	// a lease: Client() alone would be nil here, and EnsureClient's engine could be released
+	// underneath the running capture (see EngineLease).
+	echLease, echErr := naiveOutbound.EnsureClientLease(t.Context())
 	require.NoError(t, echErr)
-	engine := echClient.Engine()
+	defer echLease.Release()
+	engine := echLease.Client().Engine()
 	require.True(t, engine.StartNetLogToFile(netLogPath, true))
 	stopNetLog := sync.OnceFunc(func() { engine.StopNetLog() })
 	defer stopNetLog()
@@ -335,11 +337,12 @@ func TestNaiveSelfInsecureConcurrency(t *testing.T) {
 	// and verbose logging is off: the session events needed here are recorded either way, and the
 	// non-verbose file is a fraction of the size.
 	netLogPath := filepath.Join(t.TempDir(), "naive-concurrency-netlog.json")
-	// The engine now starts on the first demand; ask for it explicitly so the NetLog exists before
-	// the first CONNECT (see naiveOutbound.EnsureClient).
-	concurrencyClient, concurrencyErr := naiveOutbound.EnsureClient(t.Context())
+	// The engine now starts on the first demand; take a lease so the NetLog exists before the first
+	// CONNECT and the engine cannot be released while the capture is running (see EngineLease).
+	concurrencyLease, concurrencyErr := naiveOutbound.EnsureClientLease(t.Context())
 	require.NoError(t, concurrencyErr)
-	engine := concurrencyClient.Engine()
+	defer concurrencyLease.Release()
+	engine := concurrencyLease.Client().Engine()
 	require.True(t, engine.StartNetLogToFile(netLogPath, false))
 	stopNetLog := sync.OnceFunc(func() { engine.StopNetLog() })
 	defer stopNetLog()
