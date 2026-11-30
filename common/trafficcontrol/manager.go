@@ -145,7 +145,7 @@ func (m *Manager) leave(tracker Tracker) {
 	// Connections - the shape the Clash API's connection list has, and one -race reports as a
 	// read/write pair on ClosedAt. The value is only meaningful for a connection that has left,
 	// so there is nothing to publish on the live view anyway.
-	metadataCopy := *metadata
+	metadataCopy := closedMetadataSnapshot(metadata)
 	metadataCopy.ClosedAt = closedAt
 	if m.closedConnections.Len() >= closedConnectionsLimit {
 		evicted := m.closedConnections.PopFront()
@@ -160,6 +160,39 @@ func (m *Manager) leave(tracker Tracker) {
 		Metadata: &metadataCopy,
 		ClosedAt: closedAt,
 	})
+}
+
+// closedMetadataSnapshot returns the TrackerMetadata a closed connection keeps.
+//
+// The live TrackerMetadata.Metadata is the flow's full adapter.InboundContext, and most of it
+// belongs to the connection that is still running: OutboundChain pins the resolved outbound
+// objects, DestinationAddresses/MatchAddresses pin the resolve candidate lists, DNSResponse and
+// NamedDNSResponses pin the DNS message graph, and SniffContext/SnifferNames pin the sniff scratch.
+// The closed window keeps up to closedConnectionsLimit entries for as long as the process lives, so
+// copying that struct held the whole graph per closed connection, long after the flow was gone.
+//
+// The closed entry is only ever formatted, never routed: buildConnectionProto (daemon) and
+// buildOOMConnection (libbox) read the scalar fields projected below, plus ID, timestamps, the
+// traffic counters, Chain, Rule and the outbound identity. Dropping the rest changes no report,
+// no close time, no sequence and no total; Upload/Download stay the same pointers so
+// Total keeps accumulating exactly as before. The live metadata is not touched, so Connections()
+// still hands out the complete flow state.
+func closedMetadataSnapshot(metadata *TrackerMetadata) TrackerMetadata {
+	snapshot := *metadata
+	snapshot.Metadata = adapter.InboundContext{
+		Inbound:     metadata.Metadata.Inbound,
+		InboundType: metadata.Metadata.InboundType,
+		IPVersion:   metadata.Metadata.IPVersion,
+		Network:     metadata.Metadata.Network,
+		Source:      metadata.Metadata.Source,
+		Destination: metadata.Metadata.Destination,
+		User:        metadata.Metadata.User,
+		Outbound:    metadata.Metadata.Outbound,
+		Protocol:    metadata.Metadata.Protocol,
+		Domain:      metadata.Metadata.Domain,
+		ProcessInfo: metadata.Metadata.ProcessInfo,
+	}
+	return snapshot
 }
 
 // publishEvent assigns the sequence and publishes the event as one step.
