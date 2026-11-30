@@ -140,7 +140,7 @@ func TestFallbackSelectorProbeCancellationAndGeneration(t *testing.T) {
 
 	// A caller cancellation does not publish a transport result, but it must
 	// release the probe latch so a later request can try again.
-	selector.report(1, fallbackPrimary, true, dialCallerFailure)
+	selector.report(1, fallbackPrimary, true, dialCallerCancel)
 	require.False(t, selector.snapshot().Probing)
 	choice, probe, ok := selector.choose(1)
 	require.True(t, ok)
@@ -162,8 +162,10 @@ func TestFallbackSelectorProbeCancellationAndGeneration(t *testing.T) {
 }
 
 func TestClassifyDialError(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	canceledCtx, cancelCanceled := context.WithCancel(context.Background())
+	cancelCanceled()
+	expiredCtx, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	cancelExpired()
 	testCases := []struct {
 		name string
 		ctx  context.Context
@@ -171,7 +173,8 @@ func TestClassifyDialError(t *testing.T) {
 		want dialFailureClass
 	}{
 		{"success", context.Background(), nil, dialSuccess},
-		{"canceled", ctx, errors.New("anything"), dialCallerFailure},
+		{"canceled", canceledCtx, errors.New("anything"), dialCallerCancel},
+		{"deadline", expiredCtx, errors.New("anything"), dialCallerDeadline},
 		{"client stopped", context.Background(), mieruclient.ErrClientIsNotRunning, dialLocalFailure},
 		{"dns", context.Background(), &net.DNSError{Err: "no such host", Name: "example.com"}, dialEndpointFailure},
 		{"target reply", context.Background(), errors.New("server returned socks5 error code 1"), dialTargetFailure},

@@ -88,6 +88,12 @@ type Outbound struct {
 	// so InterfaceUpdated has nothing to rebuild.
 	dialed atomic.Bool
 
+	// attemptTimeout bounds ONE transport attempt when fallback is enabled. It
+	// is the reason the backup still gets a turn inside the caller's deadline;
+	// zero disables the cap, which is what a single-transport outbound (and the
+	// unit tests that exercise classify/report directly) keep.
+	attemptTimeout time.Duration
+
 	closeOnce sync.Once
 	closeErr  error
 }
@@ -180,6 +186,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	}
 	if fallbackEnabled {
 		outboundInstance.fallback = newFallbackSelector(outboundInstance.generation)
+		outboundInstance.attemptTimeout = fallbackAttemptTimeout
 	}
 	outboundInstance.setAliasesLocked()
 	return outboundInstance, nil
@@ -554,6 +561,59 @@ func (h *Outbound) dial(ctx context.Context, destination mierumodel.NetAddrSpec)
 	return h.dialWithFallback(ctx, destination, primary, secondary, fallback, generation)
 }
 
+// dialAttempt runs one SDK dial under a child of the caller's context that
+// carries this adapter's per-attempt budget, and attributes the result.
+//
+// The attribution order is the contract:
+//
+//  1. the caller's own withdrawal (cancel or deadline) wins over everything and
+//     ends the fallback for THIS dial - retrying would duplicate work nobody is
+//     waiting for;
+//  2. otherwise, if this adapter's budget expired while the caller still had
+//     time, the result is an attempt timeout - our own cap is not evidence
+//     about the far side, so it is neither a caller failure nor a Path fact;
+//  3. otherwise the SDK error is classified as before.
+//
+// A connection that completes its handshake after the caller withdrew is
+// closed here: handing it up would leak a session for a flow nobody waits for.
+func (h *Outbound) dialAttempt(caller context.Context, runtime *transportRuntime, destination mierumodel.NetAddrSpec) (net.Conn, dialFailureClass, error) {
+	if caller != nil {
+		if callerErr := caller.Err(); callerErr != nil {
+			return nil, callerFailureClass(callerErr), callerErr
+		}
+	}
+	attemptCtx := caller
+	cancel := func() {}
+	if h.attemptTimeout > 0 {
+		attemptCtx, cancel = context.WithTimeout(caller, h.attemptTimeout)
+	}
+	conn, class, err := runtime.dial(attemptCtx, destination)
+	attemptErr := attemptCtx.Err()
+	cancel()
+	if err == nil {
+		if caller != nil {
+			if callerErr := caller.Err(); callerErr != nil {
+				if conn != nil {
+					_ = conn.Close()
+				}
+				return nil, callerFailureClass(callerErr),
+					E.Cause(callerErr, "mieru: the ", runtime.label, " handshake completed after the caller withdrew")
+			}
+		}
+		return conn, dialSuccess, nil
+	}
+	if caller != nil {
+		if callerErr := caller.Err(); callerErr != nil {
+			return nil, callerFailureClass(callerErr), E.Cause(err, callerErr)
+		}
+	}
+	if attemptErr != nil && h.attemptTimeout > 0 {
+		return nil, dialAttemptTimeout,
+			E.Cause(err, "mieru: ", runtime.label, " attempt budget of ", h.attemptTimeout, " expired")
+	}
+	return nil, class, err
+}
+
 func (h *Outbound) dialWithFallback(ctx context.Context, destination mierumodel.NetAddrSpec, primary *transportRuntime, secondary *transportRuntime, selector *fallbackSelector, generation uint64) (net.Conn, error) {
 	choice, probe, ok := selector.choose(generation)
 	if !ok {
@@ -576,7 +636,7 @@ func (h *Outbound) dialWithFallback(ctx context.Context, destination mierumodel.
 	if choice == fallbackSecondary {
 		selected = secondary
 	}
-	conn, class, err := selected.dial(ctx, destination)
+	conn, class, err := h.dialAttempt(ctx, selected, destination)
 	selector.report(generation, choice, probe, class)
 	if err == nil {
 		return h.acceptGeneratedConn(conn, generation)
@@ -587,6 +647,8 @@ func (h *Outbound) dialWithFallback(ctx context.Context, destination mierumodel.
 			h.logger.Debug("mieru: target failure on ", selected.label, " transport; not switching: ", err)
 		case dialAmbiguousFailure:
 			h.logger.Debug("mieru: ambiguous handshake failure on ", selected.label, " transport; not switching: ", err)
+		case dialCallerCancel, dialCallerDeadline:
+			h.logger.Debug("mieru: caller withdrew during the ", selected.label, " attempt; not switching: ", err)
 		}
 		return nil, wrapFailureFacts(err, class)
 	}
@@ -594,12 +656,13 @@ func (h *Outbound) dialWithFallback(ctx context.Context, destination mierumodel.
 		return nil, wrapFailureFacts(err, class)
 	}
 	// The primary failed in a class that may be a transport failure. Preserve
-	// the caller's deadline and try the other transport exactly once.
+	// the caller's deadline and try the other transport exactly once; the
+	// secondary attempt gets its own bounded child of the same caller context.
 	if ctx.Err() != nil {
 		return nil, wrapFailureFacts(E.Cause(err, "mieru: primary transport failed"), class)
 	}
 	h.logger.Info("mieru: primary ", primary.transport.String(), " transport failed (", class, "), trying fallback ", secondary.transport.String())
-	secondaryConn, secondaryClass, secondaryErr := secondary.dial(ctx, destination)
+	secondaryConn, secondaryClass, secondaryErr := h.dialAttempt(ctx, secondary, destination)
 	selector.report(generation, fallbackSecondary, false, secondaryClass)
 	if secondaryErr == nil {
 		return h.acceptGeneratedConn(secondaryConn, generation)

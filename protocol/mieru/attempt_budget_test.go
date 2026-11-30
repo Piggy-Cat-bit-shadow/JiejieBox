@@ -1,0 +1,219 @@
+package mieru
+
+// Unit tests for the per-attempt budget and its attribution. The e2e file
+// (cancel_budget_e2e_test.go) proves the same decisions against the real SDK and
+// the real inbound; these tests pin the decision table without sockets.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/sagernet/sing-box/adapter"
+	M "github.com/sagernet/sing/common/metadata"
+	N "github.com/sagernet/sing/common/network"
+	"github.com/stretchr/testify/require"
+
+	mierumodel "github.com/enfein/mieru/v3/apis/model"
+)
+
+func attemptTestDestination(t *testing.T) mierumodel.NetAddrSpec {
+	t.Helper()
+	spec, err := toNetAddrSpec(M.ParseSocksaddr("192.0.2.80:443"), N.NetworkTCP)
+	require.NoError(t, err)
+	return spec
+}
+
+// recordingConn records Close so a test can assert that the adapter terminated
+// a session whose caller had already withdrawn.
+type recordingConn struct {
+	net.Conn
+	closed atomic.Bool
+}
+
+func (c *recordingConn) Close() error {
+	c.closed.Store(true)
+	return c.Conn.Close()
+}
+
+func newRecordingConn() *recordingConn {
+	clientSide, _ := net.Pipe()
+	return &recordingConn{Conn: clientSide}
+}
+
+// blockingDial is the shape of a handshake that never answers: it returns only
+// when its context is done.
+func blockingDialFunc() func(context.Context, net.Addr) (net.Conn, error) {
+	return func(ctx context.Context, _ net.Addr) (net.Conn, error) {
+		<-ctx.Done()
+		return nil, fmt.Errorf("failed to read socks5 connection response from the server: %w", ctx.Err())
+	}
+}
+
+func TestDialAttemptAttributesItsOwnBudgetAsAttemptTimeout(t *testing.T) {
+	outboundInstance := &Outbound{logger: nopLogger(), generation: 1, attemptTimeout: 60 * time.Millisecond}
+	primary := &fakeClient{dialFunc: blockingDialFunc()}
+
+	start := time.Now()
+	conn, class, err := outboundInstance.dialAttempt(context.Background(), fakeRuntimeForTest("primary", primary), attemptTestDestination(t))
+	elapsed := time.Since(start)
+
+	require.Nil(t, conn)
+	require.Error(t, err)
+	require.Equal(t, dialAttemptTimeout, class,
+		"the caller had no deadline; this is the adapter's budget, not the caller's")
+	require.Less(t, elapsed, time.Second)
+	require.Contains(t, err.Error(), "attempt budget")
+	_, known := adapter.FailureFactsOf(err)
+	require.False(t, known, "our own cap is not evidence about the far side")
+}
+
+func TestDialAttemptSeparatesCallerCancelFromCallerDeadline(t *testing.T) {
+	outboundInstance := &Outbound{logger: nopLogger(), generation: 1, attemptTimeout: 5 * time.Second}
+
+	t.Run("cancel", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, class, err := outboundInstance.dialAttempt(ctx, fakeRuntimeForTest("primary", &fakeClient{dialFunc: blockingDialFunc()}), attemptTestDestination(t))
+		require.ErrorIs(t, err, context.Canceled)
+		require.Equal(t, dialCallerCancel, class)
+	})
+
+	t.Run("deadline", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		_, class, err := outboundInstance.dialAttempt(ctx, fakeRuntimeForTest("primary", &fakeClient{dialFunc: blockingDialFunc()}), attemptTestDestination(t))
+		require.Less(t, time.Since(start), time.Second)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.Equal(t, dialCallerDeadline, class,
+			"the caller's deadline is not the adapter's budget")
+	})
+}
+
+// A handshake that completes after the caller withdrew must not be handed up:
+// the session would belong to a flow nobody waits for.
+func TestDialAttemptClosesAConnectionThatOutlivedTheCaller(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	conn := newRecordingConn()
+	primary := &fakeClient{dialFunc: func(context.Context, net.Addr) (net.Conn, error) {
+		cancel()
+		return conn, nil
+	}}
+	outboundInstance := &Outbound{logger: nopLogger(), generation: 1, attemptTimeout: time.Second}
+
+	returned, class, err := outboundInstance.dialAttempt(ctx, fakeRuntimeForTest("primary", primary), attemptTestDestination(t))
+	require.Nil(t, returned)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, dialCallerCancel, class)
+	require.True(t, conn.closed.Load(), "the abandoned session must be closed by its owner")
+}
+
+// The decision that must NOT be conflated: an attempt timeout licenses the
+// backup because the caller is still waiting; a caller deadline does not,
+// because there is nobody left to use the result.
+func TestFallbackRetriesAfterAnAttemptTimeoutButNotAfterACallerDeadline(t *testing.T) {
+	destination := attemptTestDestination(t)
+
+	t.Run("attempt timeout retries", func(t *testing.T) {
+		primary := &fakeClient{dialFunc: blockingDialFunc()}
+		secondary := &fakeClient{dialFunc: func(context.Context, net.Addr) (net.Conn, error) {
+			return nil, errors.New("failed to read socks5 connection response from the server: EOF")
+		}}
+		selector := newFallbackSelector(1)
+		outboundInstance := &Outbound{logger: nopLogger(), generation: 1, attemptTimeout: 60 * time.Millisecond}
+
+		_, err := outboundInstance.dialWithFallback(context.Background(), destination,
+			fakeRuntimeForTest("primary", primary), fakeRuntimeForTest("secondary", secondary), selector, 1)
+		require.Error(t, err)
+		require.Equal(t, 1, primary.dials)
+		require.Equal(t, 1, secondary.dials,
+			"the backup must be tried while the caller is still waiting")
+	})
+
+	t.Run("caller deadline does not retry", func(t *testing.T) {
+		primary := &fakeClient{dialFunc: blockingDialFunc()}
+		secondary := &fakeClient{dialFunc: func(context.Context, net.Addr) (net.Conn, error) {
+			t.Fatal("a withdrawn caller must not try the backup")
+			return nil, nil
+		}}
+		selector := newFallbackSelector(1)
+		outboundInstance := &Outbound{logger: nopLogger(), generation: 1, attemptTimeout: 5 * time.Second}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+		defer cancel()
+		_, err := outboundInstance.dialWithFallback(ctx, destination,
+			fakeRuntimeForTest("primary", primary), fakeRuntimeForTest("secondary", secondary), selector, 1)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.Equal(t, 1, primary.dials)
+		require.Zero(t, secondary.dials)
+		require.Equal(t, fallbackPrimary, selector.snapshot().Preferred,
+			"the caller's deadline must not demote the primary")
+	})
+}
+
+// The preference decision is separate from the retry decision: a caller
+// withdrawal answers "no" to both, an attempt timeout answers "yes" to the
+// retry and only publishes a bounded hint for the next dial.
+func TestCallerWithdrawalDoesNotMoveThePreference(t *testing.T) {
+	for _, class := range []dialFailureClass{dialCallerCancel, dialCallerDeadline} {
+		selector := newFallbackSelector(1)
+		selector.report(1, fallbackPrimary, false, class)
+		snapshot := selector.snapshot()
+		require.Equal(t, fallbackPrimary, snapshot.Preferred)
+		require.True(t, snapshot.PrimaryUntil.IsZero())
+		require.Zero(t, snapshot.PrimaryFailure)
+	}
+}
+
+func TestAttemptTimeoutPublishesAHintWithoutProof(t *testing.T) {
+	now := time.Unix(9000, 0)
+	selector := newFallbackSelector(1)
+	selector.now = func() time.Time { return now }
+	selector.report(1, fallbackPrimary, false, dialAttemptTimeout)
+
+	snapshot := selector.snapshot()
+	require.Equal(t, fallbackSecondary, snapshot.Preferred)
+	require.Equal(t, now.Add(fallbackCooldown), snapshot.PrimaryUntil)
+	require.Equal(t, uint64(1), snapshot.PrimaryFailure)
+
+	// It is not a fact: the same error shape carries no FailureFacts.
+	err := wrapFailureFacts(errors.New("attempt budget expired"), dialAttemptTimeout)
+	_, known := adapter.FailureFactsOf(err)
+	require.False(t, known)
+}
+
+// The aggregate decision table needs the new soft class in the same two places
+// as dialSocketTimeout: it must not erase the primary's handshake evidence, and
+// alone it must not create one.
+func TestAggregateFailureClassWithAttemptTimeout(t *testing.T) {
+	testCases := []struct {
+		name      string
+		primary   dialFailureClass
+		secondary dialFailureClass
+		want      dialFailureClass
+		wantKnown bool
+	}{
+		{"attempt timeout alone", dialAttemptTimeout, dialAttemptTimeout, dialSuccess, false},
+		{"attempt timeout then transport", dialAttemptTimeout, dialTransportFailure, dialTransportFailure, true},
+		{"attempt timeout then socket", dialAttemptTimeout, dialSocketFailure, dialSocketFailure, true},
+		{"attempt timeout then target", dialAttemptTimeout, dialTargetFailure, dialTargetFailure, true},
+		{"attempt timeout then ambiguous", dialAttemptTimeout, dialAmbiguousFailure, dialSuccess, false},
+		{"attempt timeout then endpoint", dialAttemptTimeout, dialEndpointFailure, dialSuccess, false},
+		{"transport then attempt timeout", dialTransportFailure, dialAttemptTimeout, dialTransportFailure, true},
+		{"socket then attempt timeout", dialSocketFailure, dialAttemptTimeout, dialSocketFailure, true},
+		{"ambiguous then attempt timeout", dialAmbiguousFailure, dialAttemptTimeout, dialSuccess, false},
+		{"endpoint then attempt timeout", dialEndpointFailure, dialAttemptTimeout, dialSuccess, false},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			class, known := aggregateFailureClass(testCase.primary, testCase.secondary)
+			require.Equal(t, testCase.wantKnown, known)
+			require.Equal(t, testCase.want, class)
+		})
+	}
+}

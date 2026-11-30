@@ -39,8 +39,10 @@ func aggregateAttempt(t *testing.T, class dialFailureClass) *fakeClient {
 		text = "failed to read socks5 connection response from the server: EOF"
 	case dialTargetFailure:
 		text = "server returned socks5 error code 2"
-	case dialCallerFailure:
+	case dialCallerCancel:
 		text = "client dial stopped: context canceled"
+	case dialCallerDeadline:
+		text = "client dial stopped: context deadline exceeded"
 	case dialLocalFailure:
 		text = "client password is not set"
 	case dialEndpointFailure:
@@ -53,9 +55,12 @@ func aggregateAttempt(t *testing.T, class dialFailureClass) *fakeClient {
 		if setupErr != nil {
 			observeSocketDial(ctx, setupErr)
 		}
-		if class == dialCallerFailure {
+		if class == dialCallerCancel {
 			// The classification checks errors.Is, not the text.
 			return nil, fmt.Errorf("client dial stopped: %w", context.Canceled)
+		}
+		if class == dialCallerDeadline {
+			return nil, fmt.Errorf("client dial stopped: %w", context.DeadlineExceeded)
 		}
 		return nil, errors.New(text)
 	}}
@@ -97,7 +102,8 @@ func TestAggregateFailureFactsPrecedence(t *testing.T) {
 		{"handshake after socket", dialSocketFailure, dialTransportFailure, adapter.PathFailureFacts(adapter.FailureStageDial), true},
 		{"timeout after socket keeps the proof", dialSocketFailure, dialSocketTimeout, adapter.PathFailureFacts(adapter.FailureStageDial), true},
 		{"ambiguous after socket keeps the proof", dialSocketFailure, dialAmbiguousFailure, adapter.PathFailureFacts(adapter.FailureStageDial), true},
-		{"caller after socket keeps the proof", dialSocketFailure, dialCallerFailure, adapter.PathFailureFacts(adapter.FailureStageDial), true},
+		{"caller cancel after socket keeps the proof", dialSocketFailure, dialCallerCancel, adapter.PathFailureFacts(adapter.FailureStageDial), true},
+		{"caller deadline after socket keeps the proof", dialSocketFailure, dialCallerDeadline, adapter.PathFailureFacts(adapter.FailureStageDial), true},
 		{"local after socket keeps the proof", dialSocketFailure, dialLocalFailure, adapter.PathFailureFacts(adapter.FailureStageDial), true},
 		{"socket after handshake", dialTransportFailure, dialSocketFailure, adapter.PathFailureFacts(adapter.FailureStageDial), true},
 		{"handshake after handshake", dialTransportFailure, dialTransportFailure, adapter.PathFailureFacts(adapter.FailureStageHandshake), true},
@@ -212,7 +218,8 @@ func TestEndpointResolutionFailureIsLocalButTriesTheOtherEndpoint(t *testing.T) 
 // proof that re-testing the primary cannot help within this cooldown.
 func TestReportBothFailedDecisionTable(t *testing.T) {
 	classes := []dialFailureClass{
-		dialTransportFailure, dialSocketFailure, dialSocketTimeout, dialAmbiguousFailure, dialCallerFailure,
+		dialTransportFailure, dialSocketFailure, dialSocketTimeout, dialAmbiguousFailure,
+		dialCallerCancel, dialCallerDeadline, dialAttemptTimeout,
 		dialLocalFailure, dialEndpointFailure,
 	}
 	for _, primaryClass := range classes {
@@ -338,11 +345,14 @@ func TestFallbackCooldownDoublesToTheCeiling(t *testing.T) {
 	}
 
 	// A caller cancellation during a probe releases the latch and leaves the
-	// backoff untouched (it is not evidence about the primary).
-	before := selector.snapshot()
-	selector.report(1, fallbackPrimary, true, dialCallerFailure)
-	after := selector.snapshot()
-	require.False(t, after.Probing, "a cancelled probe must not hold the latch")
-	require.Equal(t, before.PrimaryUntil, after.PrimaryUntil)
-	require.Equal(t, before.PrimaryFailure, after.PrimaryFailure)
+	// backoff untouched (it is not evidence about the primary). The same holds
+	// for the caller's deadline: both are withdrawals, not observations.
+	for _, class := range []dialFailureClass{dialCallerCancel, dialCallerDeadline} {
+		before := selector.snapshot()
+		selector.report(1, fallbackPrimary, true, class)
+		after := selector.snapshot()
+		require.False(t, after.Probing, "a withdrawn probe must not hold the latch")
+		require.Equal(t, before.PrimaryUntil, after.PrimaryUntil)
+		require.Equal(t, before.PrimaryFailure, after.PrimaryFailure)
+	}
 }

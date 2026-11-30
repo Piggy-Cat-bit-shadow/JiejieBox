@@ -32,6 +32,28 @@ import (
 const (
 	fallbackCooldown    = 30 * time.Second
 	fallbackCooldownMax = 5 * time.Minute
+
+	// fallbackAttemptTimeout is the budget of ONE transport attempt inside a
+	// fallback dial. It is what leaves the backup a real chance: without it the
+	// primary's SDK handshake (10 s) consumes the caller's whole deadline and
+	// the secondary is never tried.
+	//
+	// Why 5 s is the default:
+	//   - it is the value this tree already uses for one network establishment
+	//     step (constant.TCPConnectTimeout) and for draining a dial at teardown
+	//     (dialDrainTimeout), so it adds no new number to the contract;
+	//   - it is half of the SDK's own 10 s handshake contract, so a caller with
+	//     a 10 s budget still has a usable second attempt;
+	//   - the worst case of a fallback dial stays 2 x 5 s = 10 s, which is the
+	//     single-attempt bound the tree had before fallback existed;
+	//   - a healthy but slow handshake (measured at 2 s in the tests) is still
+	//     inside one attempt, so the budget does not turn "slow" into "failed".
+	//
+	// 2-3 s is deliberately NOT the default: it is used as an experimental
+	// condition in tests, where the shorter wall clock makes the mechanism
+	// visible, not as a production bound that would fail slow-but-working
+	// handshakes.
+	fallbackAttemptTimeout = 5 * time.Second
 )
 
 type dialFailureClass uint8
@@ -46,10 +68,14 @@ const (
 	// (for example connection refused). The proxy path and authentication are
 	// working; the destination failed. It must not trip the transport health.
 	dialTargetFailure
-	// dialCallerFailure is the REQUESTER withdrawing: cancellation or a
-	// deadline. Retrying the other transport would duplicate work nobody is
-	// waiting for.
-	dialCallerFailure
+	// dialCallerCancel is the REQUESTER withdrawing: context.Canceled.
+	// Retrying the other transport would duplicate work nobody is waiting for.
+	dialCallerCancel
+	// dialCallerDeadline is the REQUESTER's deadline expiring. It is kept apart
+	// from a cancel because the two are different facts for the caller (and for
+	// a log reader), even though both forbid the backup and neither is evidence
+	// about the far side.
+	dialCallerDeadline
 	// dialLocalFailure is this process/machine or its configuration: bind or
 	// permission failures, a stopped SDK client, an invalid address, or a local
 	// interface that cannot provide an address. It is deliberately not Caller
@@ -96,6 +122,19 @@ const (
 	// demotion the group's timeout rule exists to prevent. Unknown is the
 	// honest value, and it keeps the group's conservative default.
 	dialSocketTimeout
+	// dialAttemptTimeout is THIS ADAPTER's per-attempt budget expiring while
+	// the requester still had time. It is not the caller's deadline and it is
+	// not evidence about the far side: a slow-but-working handshake looks the
+	// same. Two decisions are deliberately separate for this class:
+	//
+	//   - it MAY try the other transport for this dial (that is the fallback's
+	//     whole purpose, and the backup attempt is bounded by the caller's
+	//     remaining time);
+	//   - it publishes the bounded secondary preference (a primary that stayed
+	//     silent for a whole attempt is exactly what the fallback exists for),
+	//     but it carries NO FailureFacts, so no consumer reads it as a proof
+	//     about the member's path.
+	dialAttemptTimeout
 )
 
 func (c dialFailureClass) String() string {
@@ -106,8 +145,10 @@ func (c dialFailureClass) String() string {
 		return "transport"
 	case dialTargetFailure:
 		return "target"
-	case dialCallerFailure:
-		return "caller"
+	case dialCallerCancel:
+		return "caller-cancel"
+	case dialCallerDeadline:
+		return "caller-deadline"
 	case dialLocalFailure:
 		return "local"
 	case dialEndpointFailure:
@@ -118,9 +159,26 @@ func (c dialFailureClass) String() string {
 		return "socket"
 	case dialSocketTimeout:
 		return "socket-timeout"
+	case dialAttemptTimeout:
+		return "attempt-timeout"
 	default:
 		return "unknown"
 	}
+}
+
+// callerFailureClass separates the requester's two withdrawals. Both forbid the
+// backup transport and neither is evidence about the far side, but the route
+// logs and the tests must be able to tell "the caller cancelled" from "the
+// caller's deadline expired".
+func callerFailureClass(err error) dialFailureClass {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return dialCallerDeadline
+	}
+	return dialCallerCancel
+}
+
+func isCallerClass(class dialFailureClass) bool {
+	return class == dialCallerCancel || class == dialCallerDeadline
 }
 
 // classifyDialError separates a failed SDK DialContext into the only decisions
@@ -142,10 +200,10 @@ func classifyDialError(ctx context.Context, err error, transport mieruTransport,
 		return dialSuccess
 	}
 	if ctx != nil && ctx.Err() != nil {
-		return dialCallerFailure
+		return callerFailureClass(ctx.Err())
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return dialCallerFailure
+		return callerFailureClass(err)
 	}
 	if resourceguard.IsLocalRejection(err) {
 		// This process's admission policy refused the underlay, or the requester withdrew while it
@@ -335,10 +393,17 @@ func classifySocketError(err error) (dialFailureClass, bool) {
 // transport in the same dial. The definite socket class does, because the
 // evidence names the first hop to the proxy endpoint rather than the target;
 // the endpoint-resolution class does, because the fallback endpoint may carry a
-// different server.
+// different server; the attempt-budget class does, because that is the whole
+// purpose of the per-attempt budget.
+//
+// This is DELIBERATELY a separate decision from report(): whether the backup is
+// attempted for THIS dial and whether the NEXT dial prefers it are different
+// questions. A caller withdrawal answers "no" to both; an attempt timeout
+// answers "yes" to both but carries no FailureFacts; a target failure answers
+// "no" to both.
 func isTransportClass(class dialFailureClass) bool {
 	return class == dialTransportFailure || class == dialSocketFailure || class == dialSocketTimeout ||
-		class == dialEndpointFailure
+		class == dialEndpointFailure || class == dialAttemptTimeout
 }
 
 // isDefiniteSetupClass reports whether a failed attempt carries a STABLE,
@@ -377,14 +442,18 @@ func isDefiniteSetupClass(class dialFailureClass) bool {
 //	secondary socket timeout after a
 //	handshake failure on the primary -> Handshake/Path   (it was `transport`
 //	                                      before this round; do not lose it)
+//	secondary attempt timeout after a
+//	handshake failure on the primary -> Handshake/Path   (our own cap is weaker
+//	                                      than the primary's handshake evidence,
+//	                                      but it must not erase it)
 //	anything else                    -> no fact
 //
 // Target outranks a definite failure because a SOCKS reply proves the proxy
 // path worked through the secondary; the member is healthy and the target is
-// the failure. A secondary-only soft class (timeout, ambiguous, caller) stays
-// fact-less: soft evidence from the LAST attempt cannot borrow certainty from
-// nothing, and the primary's handshake evidence is only restored for the pair
-// that published it before.
+// the failure. A secondary-only soft class (timeout, attempt timeout,
+// ambiguous, caller) stays fact-less: soft evidence from the LAST attempt
+// cannot borrow certainty from nothing, and the primary's handshake evidence is
+// only restored for the pair that published it before.
 func aggregateFailureClass(primaryClass, secondaryClass dialFailureClass) (dialFailureClass, bool) {
 	switch {
 	case secondaryClass == dialTargetFailure:
@@ -393,7 +462,8 @@ func aggregateFailureClass(primaryClass, secondaryClass dialFailureClass) (dialF
 		return dialSocketFailure, true
 	case secondaryClass == dialTransportFailure:
 		return secondaryClass, true
-	case secondaryClass == dialSocketTimeout && primaryClass == dialTransportFailure:
+	case (secondaryClass == dialSocketTimeout || secondaryClass == dialAttemptTimeout) &&
+		primaryClass == dialTransportFailure:
 		return primaryClass, true
 	}
 	return dialSuccess, false
@@ -418,7 +488,7 @@ func wrapFailureFacts(err error, class dialFailureClass) error {
 		// The proof came from the socket to the proxy endpoint, before any
 		// Mieru byte could be exchanged: the dial stage, this member's path.
 		facts = adapter.PathFailureFacts(adapter.FailureStageDial)
-	case dialCallerFailure:
+	case dialCallerCancel, dialCallerDeadline:
 		facts = adapter.FailureFacts{Stage: adapter.FailureStageDial, Origin: adapter.FailureOriginCaller}
 	case dialLocalFailure, dialEndpointFailure:
 		// DNS policy, permission, configuration, this process's lifecycle, or
@@ -427,6 +497,11 @@ func wrapFailureFacts(err error, class dialFailureClass) error {
 		// TRY the other transport (see isTransportClass), but the fact must not
 		// blame the member's path for a name that did not resolve.
 		facts = adapter.FailureFacts{Stage: adapter.FailureStageDial, Origin: adapter.FailureOriginLocal}
+	case dialAttemptTimeout:
+		// This adapter's own budget expired; the handshake may still be slow
+		// rather than dead, so there is no proof to publish. Same rule as
+		// dialSocketTimeout, one step weaker.
+		return err
 	default:
 		// dialSocketTimeout and dialAmbiguousFailure stay fact-less on purpose:
 		// see the class comments. Unknown is not a verdict.
@@ -537,7 +612,7 @@ func (s *fallbackSelector) report(generation uint64, choice fallbackPreference, 
 		s.primaryUntil = time.Time{}
 		s.cooldown = s.baseCooldown
 		s.probing = false
-	case dialTransportFailure, dialSocketFailure, dialSocketTimeout:
+	case dialTransportFailure, dialSocketFailure, dialSocketTimeout, dialAttemptTimeout:
 		if probe {
 			s.cooldown *= 2
 			if s.cooldown > fallbackCooldownMax {
@@ -550,7 +625,7 @@ func (s *fallbackSelector) report(generation uint64, choice fallbackPreference, 
 		s.primaryUntil = s.now().Add(s.cooldown)
 		s.probing = false
 		s.primaryFailure++
-	case dialCallerFailure, dialLocalFailure:
+	case dialCallerCancel, dialCallerDeadline, dialLocalFailure:
 		if probe {
 			s.probing = false
 		}
@@ -599,8 +674,9 @@ func (s *fallbackSelector) report(generation uint64, choice fallbackPreference, 
 // Two silent handshakes are NOT that fact: they are exactly what a wrong
 // password looks like through the official API (the server drops both
 // transports), and staying on the secondary would strand a misconfigured
-// account on the backup path. The conservative result there remains "try the
-// primary again on the next business request".
+// account on the backup path. The same holds for two attempt-budget timeouts:
+// our own cap says nothing about the far side. The conservative result there
+// remains "try the primary again on the next business request".
 //
 // Mixed evidence (primary proven down, secondary silent) also resets: the
 // primary is cheap to re-test, so re-testing it is how a recovered primary is
@@ -625,7 +701,7 @@ func (s *fallbackSelector) reportBothFailed(generation uint64, primaryClass, sec
 }
 
 func isSilentHandshakeClass(class dialFailureClass) bool {
-	return class == dialTransportFailure || class == dialAmbiguousFailure
+	return class == dialTransportFailure || class == dialAmbiguousFailure || class == dialAttemptTimeout
 }
 
 func (s *fallbackSelector) reset(generation uint64) {
@@ -730,17 +806,17 @@ func (t *transportRuntime) stop() error {
 	return t.stopErr
 }
 
-// dial performs one SDK dial and closes the connection the SDK returns
-// together with a handshake error. mieruclient.DialContext returns that
-// non-nil connection in this case; dropping it would leak a session.
+// dial performs one SDK dial. The SDK closes a session whose handshake failed
+// and returns no connection with the error; the defensive close below is kept
+// because a non-nil connection with a handshake error was the old contract and
+// a dropped session is a leak either way.
 func (t *transportRuntime) dial(ctx context.Context, destination mierumodel.NetAddrSpec) (net.Conn, dialFailureClass, error) {
 	// A caller that has already given up must not cost an SDK handshake: the
-	// public DialContext checks the context while building an underlay but the
-	// SOCKS5 response read inside it is bounded only by the SDK's own 10s
-	// deadline, so a cancelled request would otherwise sit here for seconds
-	// with nobody waiting for it.
+	// public DialContext checks the context while building an underlay and the
+	// fork SDK now bounds the SOCKS5 request write and response read by the
+	// same context, but an attempt budget can still be zero-length.
 	if ctx != nil && ctx.Err() != nil {
-		return nil, dialCallerFailure, ctx.Err()
+		return nil, callerFailureClass(ctx.Err()), ctx.Err()
 	}
 	// The SDK flattens the underlay error to a string before returning it; the
 	// ledger keeps the typed proof for the classifier. See dial_observation.go.
@@ -751,13 +827,11 @@ func (t *transportRuntime) dial(ctx context.Context, destination mierumodel.NetA
 			_ = conn.Close()
 		}
 		class := classifyDialError(ctx, err, t.transport, observation)
-		// The SDK's SOCKS5 response read is not context-aware, so a caller that
-		// gave up during it receives the SDK's own timeout. Both are true and
-		// both belong in the chain: the SDK error explains where the attempt
-		// stopped, the caller's reason keeps the result recognisable as a
-		// cancellation (the route logs it as such instead of as a fault).
+		// The SDK's SOCKS5 handshake is context-aware now, but the caller's
+		// reason must stay recognisable even if the I/O error won the race:
+		// both are true and both belong in the chain.
 		if ctx != nil {
-			if ctxErr := ctx.Err(); ctxErr != nil && class == dialCallerFailure {
+			if ctxErr := ctx.Err(); ctxErr != nil && isCallerClass(class) {
 				return nil, class, E.Cause1(err, ctxErr)
 			}
 		}

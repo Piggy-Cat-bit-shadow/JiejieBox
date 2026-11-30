@@ -263,10 +263,12 @@ func TestFailureFactsPerClass(t *testing.T) {
 		{"target reply", dialTargetFailure, adapter.TargetFailureFacts(), true},
 		{"handshake timeout", dialTransportFailure, adapter.PathFailureFacts(adapter.FailureStageHandshake), true},
 		{"definite socket", dialSocketFailure, adapter.PathFailureFacts(adapter.FailureStageDial), true},
-		{"caller", dialCallerFailure, adapter.FailureFacts{Stage: adapter.FailureStageDial, Origin: adapter.FailureOriginCaller}, true},
+		{"caller cancel", dialCallerCancel, adapter.FailureFacts{Stage: adapter.FailureStageDial, Origin: adapter.FailureOriginCaller}, true},
+		{"caller deadline", dialCallerDeadline, adapter.FailureFacts{Stage: adapter.FailureStageDial, Origin: adapter.FailureOriginCaller}, true},
 		{"local", dialLocalFailure, adapter.FailureFacts{Stage: adapter.FailureStageDial, Origin: adapter.FailureOriginLocal}, true},
 		{"endpoint", dialEndpointFailure, adapter.FailureFacts{Stage: adapter.FailureStageDial, Origin: adapter.FailureOriginLocal}, true},
 		{"socket timeout is fact-less", dialSocketTimeout, adapter.FailureFacts{}, false},
+		{"attempt timeout is fact-less", dialAttemptTimeout, adapter.FailureFacts{}, false},
 		{"ambiguous is fact-less", dialAmbiguousFailure, adapter.FailureFacts{}, false},
 	}
 	for _, testCase := range testCases {
@@ -418,11 +420,11 @@ func BenchmarkDialObservationOverhead(b *testing.B) {
 	}
 }
 
-// The SDK's response read cannot be cancelled, so a caller that gives up during
-// it still waits for the SDK to return. What the adapter CAN fix is the reported
-// reason: the result must be recognisable as the caller's cancellation (the
-// route then logs it as such instead of as an outbound fault), while the SDK's
-// own error stays in the chain for diagnosis.
+// The adapter must report the caller's withdrawal as such even when the SDK
+// answers with its own timeout text: the route logs a cancellation instead of an
+// outbound fault, while the SDK's own error stays in the chain for diagnosis.
+// This pins the ATTRIBUTION at the transport boundary; the SDK's own prompt
+// return on cancellation is covered by the SDK tests and the e2e ones.
 func TestCallerDeadlineIsReportedWhenTheSDKAnswersLate(t *testing.T) {
 	client := &fakeClient{dialFunc: func(ctx context.Context, _ net.Addr) (net.Conn, error) {
 		<-ctx.Done()
@@ -435,17 +437,16 @@ func TestCallerDeadlineIsReportedWhenTheSDKAnswersLate(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Millisecond)
 	defer cancel()
 	_, class, dialErr := runtime.dial(ctx, spec)
-	require.Equal(t, dialCallerFailure, class)
+	require.Equal(t, dialCallerDeadline, class)
 	require.ErrorIs(t, dialErr, context.DeadlineExceeded,
-		"the caller's cancellation must survive as the recognised reason")
+		"the caller's reason must survive as the recognised one")
 	require.Contains(t, dialErr.Error(), "TIMEOUT",
 		"the SDK's own error must stay in the message for diagnosis")
 }
 
-// A caller that has already given up must not start an SDK handshake: the SDK
-// cannot cancel its response read, so the request would sit there for 10 s with
-// nobody waiting for it. The check is at the transport boundary because that is
-// the only place this package can make the decision.
+// A caller that has already given up must not start an SDK handshake. The check
+// is at the transport boundary because that is the last place this package can
+// avoid the work.
 func TestAlreadyCancelledCallerSkipsTheSDKHandshake(t *testing.T) {
 	client := &fakeClient{dialFunc: func(context.Context, net.Addr) (net.Conn, error) {
 		t.Fatal("a cancelled caller must not reach the SDK")
@@ -459,6 +460,6 @@ func TestAlreadyCancelledCallerSkipsTheSDKHandshake(t *testing.T) {
 	cancel()
 	_, class, err := runtime.dial(ctx, spec)
 	require.ErrorIs(t, err, context.Canceled)
-	require.Equal(t, dialCallerFailure, class)
+	require.Equal(t, dialCallerCancel, class)
 	require.Zero(t, client.dials)
 }
