@@ -74,7 +74,11 @@ type engineVersionReporter interface {
 }
 
 // engineVersionOf reports the native engine version when the client can tell us, and "" otherwise.
-func engineVersionOf(client naiveEngine) string {
+//
+// It is a variable, not a function, so a test can prove WHERE it is called: this is a native call on
+// the engine pointer, and the only place it may run is inside the publish critical section of
+// acquireWithVersion. Calling it again after acquire returns is the teardown race R4-NAIVE-02 named.
+var engineVersionOf = func(client naiveEngine) string {
 	reporter, isReporter := client.(engineVersionReporter)
 	if !isReporter {
 		return ""
@@ -135,6 +139,19 @@ func newEngineHolder(create func() (naiveEngine, error)) *engineHolder {
 // admission gate has to be shared with the secondary engine and with the connection lifetime, which
 // is a property of the Outbound, not of one slot.
 func (h *engineHolder) acquire(ctx context.Context) (naiveEngine, uint64, error) {
+	client, generation, _, err := h.acquireWithVersion(ctx)
+	return client, generation, err
+}
+
+// acquireWithVersion is acquire plus the engine-version snapshot taken INSIDE the publish critical
+// section, so a caller can log the version without touching the native client afterwards.
+//
+// The snapshot is the whole point: after acquire returns, a concurrent Close may retire this client
+// and (once the pin accounting allows it) destroy the native engine. Re-querying Engine().Version()
+// at that moment dereferences a freed handle - cronet-go's Engine() returns an empty handle after
+// close (naive_client.go:541) and Version() goes through the engine pointer
+// (engine_purego.go:125). Every log line that names the engine therefore prints THIS string.
+func (h *engineHolder) acquireWithVersion(ctx context.Context) (naiveEngine, uint64, string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -142,12 +159,13 @@ func (h *engineHolder) acquire(ctx context.Context) (naiveEngine, uint64, error)
 		h.access.Lock()
 		if h.closed {
 			h.access.Unlock()
-			return nil, 0, net.ErrClosed
+			return nil, 0, "", net.ErrClosed
 		}
 		if h.client != nil {
 			client := h.client
+			version := h.counters.version
 			h.access.Unlock()
-			return client, 0, nil
+			return client, 0, version, nil
 		}
 		if h.creating != nil {
 			creating := h.creating
@@ -157,7 +175,7 @@ func (h *engineHolder) acquire(ctx context.Context) (naiveEngine, uint64, error)
 				// The start finished, failed or was retired. Re-examine: the state is authoritative.
 				continue
 			case <-ctx.Done():
-				return nil, 0, ctx.Err()
+				return nil, 0, "", ctx.Err()
 			}
 		}
 		creating := make(chan struct{})
@@ -171,6 +189,7 @@ func (h *engineHolder) acquire(ctx context.Context) (naiveEngine, uint64, error)
 		h.creating = nil
 		closed := h.closed
 		generation := uint64(0)
+		version := ""
 		switch {
 		case err != nil:
 			h.counters.failures++
@@ -179,10 +198,14 @@ func (h *engineHolder) acquire(ctx context.Context) (naiveEngine, uint64, error)
 			// once, and never published.
 			h.counters.lateRetired++
 		default:
+			// The version is read while the client is still unpublished to every other caller, so
+			// this native call cannot race a teardown: Close needs this lock to detach, and a start
+			// that finishes after Close is retired instead of published (the `closed` case above).
+			version = engineVersionOf(client)
 			h.client = client
 			h.counters.generations++
 			h.counters.resident = true
-			h.counters.version = engineVersionOf(client)
+			h.counters.version = version
 			generation = h.counters.generations
 		}
 		close(creating)
@@ -192,12 +215,12 @@ func (h *engineHolder) acquire(ctx context.Context) (naiveEngine, uint64, error)
 			if client != nil {
 				_ = client.Close()
 			}
-			return nil, 0, net.ErrClosed
+			return nil, 0, "", net.ErrClosed
 		}
 		if err != nil {
-			return nil, 0, err
+			return nil, 0, "", err
 		}
-		return client, generation, nil
+		return client, generation, version, nil
 	}
 }
 
