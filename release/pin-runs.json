@@ -711,11 +711,11 @@
       "repo": "Piggy-Cat-bit-shadow/sing",
       "branch": "dev",
       "tip": "b94641703f75c98f39ca8d5b63112a84a8c2ca7a",
-      "pin": "b94641703f75",
-      "relation": "identical",
+      "pin": "c34e519f3fca",
+      "relation": "ahead",
       "policy": "update",
-      "observed_at": "2026-11-30",
-      "note": "The merge a previous note said a released pin would need has been done: dev was fast-forwarded from 987a8527 to the pin, so the tracked branch IS the release code now, and the scratch branch r6/sing (whose tip was the pin) was deleted. The pin SHA did not change, so no consumer is affected."
+      "observed_at": "2026-12-01",
+      "note": "0.1.58 candidate: the bufio vectorised-read fix (c34e519f3fca) is AHEAD of dev; dev still points at the previous pin b94641703f75. Observed with git ls-remote origin refs/heads/dev on 2026-12-01, before any push. This becomes identical only after the commit reaches a ref the module fetch can read."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
@@ -780,10 +780,11 @@
       "repo": "Piggy-Cat-bit-shadow/mieru",
       "branch": "main",
       "tip": "543072ab559b412738ce7d5ce47709ca9ba234a1",
-      "pin": "543072ab559b",
-      "relation": "identical",
+      "pin": "587b5361715e",
+      "relation": "ahead",
       "policy": "update",
-      "observed_at": "2026-11-28"
+      "observed_at": "2026-12-01",
+          "note": "0.1.58 candidate: the handshake-budget fix (587b5361715e) is AHEAD of main; main still points at the previous pin 543072ab559b. Observed with git ls-remote origin refs/heads/main on 2026-12-01, before any push."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/cronet-go",
