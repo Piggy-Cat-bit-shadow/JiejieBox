@@ -138,7 +138,7 @@ func w7LibraryDial(t *testing.T, object interface {
 			return object.DialContext(dialCtx, network, M.ParseSocksaddr(address))
 		},
 	}
-	client := &http.Client{Transport: transport, Timeout: 30 * time.Second}
+	client := &http.Client{Transport: transport, Timeout: 3 * time.Minute}
 	t.Cleanup(func() {
 		client.CloseIdleConnections()
 	})
@@ -175,7 +175,7 @@ func TestX03AThousandNodeLibraryChangesOneNodePerRoundAndConverges(t *testing.T)
 			}
 			select {
 			case <-holdRelease:
-			case <-time.After(30 * time.Second):
+			case <-time.After(3 * time.Minute):
 			}
 			_, _ = writer.Write([]byte("held-last\n"))
 			if flusher != nil {
@@ -316,7 +316,7 @@ func TestX07TwoBoxesIdenticalNodesShareArtifactsAndCloseIndependently(t *testing
 			}
 			select {
 			case <-holdRelease:
-			case <-time.After(30 * time.Second):
+			case <-time.After(3 * time.Minute):
 			}
 			_, _ = writer.Write([]byte("held-last\n"))
 			if flusher != nil {

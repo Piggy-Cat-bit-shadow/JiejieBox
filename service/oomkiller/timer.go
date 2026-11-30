@@ -349,6 +349,12 @@ type adaptiveTimer struct {
 	// this continuation runs from inside that pass and completes exactly the layers that had not
 	// executed. It is nil unless a boundary was reached; stop() drops it with the queued work.
 	postCloseResume *postCloseContinuation
+	// holdPostCloseHook, when set, runs inside holdPostCloseContinuation after the boundary has
+	// decided to hand the remaining layers over and BEFORE the handoff takes access. It is the
+	// test seam for the stop/handoff race: a test parks the worker in exactly the window between
+	// "the boundary saw a live timer" and "the write-back takes the lock", stops the timer, and
+	// then lets the write-back run. It is nil in production, like the cleanup and executor seams.
+	holdPostCloseHook func()
 	// lastAppliedObservation is the newest observation sequence whose state has been applied.
 	// Polls read their sample before taking the lock, so two of them can finish reading out of
 	// order on a Go scheduler that delays one goroutine. Applying the older one last would move the
@@ -1142,11 +1148,13 @@ type postCloseContinuation struct {
 	// resumes, so a destructive pass that ran in between (the report-only branch) is not credited to
 	// the explicit pass.
 	before footprintReading
-	// cacheEntries is the L1 count from the first part, kept so the completion record still reports
-	// what the cache layer returned.
+	// cacheEntries is the L1 count for THIS SEGMENT, or -1 when this segment did not run L1. A
+	// handoff starts a new segment: the count of the part that already ran stays on that record and
+	// is not copied here, which is what keeps "one trim, one count" true across a preemption.
 	cacheEntries int
-	// layers names the layers that already EXECUTED, in order; it is what the record's stage derives
-	// from.
+	// layers names the layers that THIS SEGMENT executed, in order; it is what the record's stage
+	// derives from. A handoff starts empty, so the completion cannot re-report the layers the
+	// interrupted part already recorded.
 	layers []string
 	// next is the layer the resumed part starts at.
 	next postCloseLayer
@@ -1172,11 +1180,41 @@ func (t *adaptiveTimer) takePostCloseContinuation() *postCloseContinuation {
 	return continuation
 }
 
-// holdPostCloseContinuation stores the owed layers for the crisis pass that follows this boundary.
+// holdPostCloseContinuation stores the owed layers for the pass that follows this boundary.
+//
+// # The stop decision and the write-back are ONE critical section
+//
+// stop() sets reclaimStopped and clears this slot under t.access, then joins the worker. The
+// write-back therefore has to take the same lock and re-check the flag INSIDE it: either it
+// stores before stop() clears (and the clear removes it), or it stores after (and sees
+// reclaimStopped, so it drops it). An earlier version checked reclaimStopped outside the lock,
+// so a worker parked between that check and the store could write a continuation back onto a
+// timer whose stop() had already returned. That is what the C2 handoff probe reproduced: the
+// slot was empty inside stop() and non-empty after the joined worker finished. A late callback
+// from a retired timer is now dropped unconditionally, and the new owner never inherits work
+// that belongs to the old lifecycle.
+//
+// # The stored continuation is a SEGMENT, not the whole pass
+//
+// The layers and the L1 count in continuation belong to the part that just ran and
+// finishLayeredReclaim has already charged them to that action. The completion records only
+// the layers it executes and only the gains it measures, so one cache trim is reported once
+// (the C2 red case reported the same L1 count of 9 in both records).
 func (t *adaptiveTimer) holdPostCloseContinuation(continuation *postCloseContinuation) {
+	if hook := t.holdPostCloseHook; hook != nil {
+		hook()
+	}
+	segment := *continuation
+	segment.cacheEntries = -1
+	segment.layers = nil
 	t.access.Lock()
-	t.postCloseResume = continuation
-	t.access.Unlock()
+	defer t.access.Unlock()
+	if t.reclaimStopped {
+		// There is no later pass to give these layers to, and stop() already cleared whatever
+		// was in the slot. Dropping here is what makes the late write-back harmless.
+		return
+	}
+	t.postCloseResume = &segment
 }
 
 // reclaimIsStopped reports whether the lifecycle has ended. Unlike crisisQueued it does not conflate
@@ -1224,9 +1262,15 @@ func (t *adaptiveTimer) runPostCloseLayersLocked(continuation *postCloseContinua
 			after := t.readFootprint()
 			suffix := " (stopped)"
 			if !t.reclaimIsStopped() {
-				// A queued crisis owns the remaining layers now; keep them for the pass that follows.
+				// A queued crisis owns the remaining layers now; keep them for the pass that
+				// follows. The handoff itself re-checks the stop under the lock, so the suffix is
+				// re-derived after it: the worker may have been stopped inside that window.
 				t.holdPostCloseContinuation(continuation)
-				suffix = " (crisis pending)"
+				if t.reclaimIsStopped() {
+					suffix = " (stopped)"
+				} else {
+					suffix = " (crisis pending)"
+				}
 			}
 			t.finishLayeredReclaim(reclaimActionKindPostClose, continuation.before, after, layeredStage(continuation.layers, suffix), continuation.cacheEntries)
 			return
@@ -1267,7 +1311,13 @@ func (t *adaptiveTimer) runPostCloseLayersLocked(continuation *postCloseContinua
 // The caller holds releaseAccess (the crisis pass does), so the layers keep the same serialisation
 // they have on the reclaim executor.
 func (t *adaptiveTimer) resumePostCloseContinuationLocked() {
-	continuation := t.takePostCloseContinuation()
+	t.resumePostCloseContinuation(t.takePostCloseContinuation())
+}
+
+// resumePostCloseContinuation is the body, for a caller that already took the continuation. The
+// report-only branch takes it before deciding how many collections to run, so ownership of the
+// owed layers and the collection decision are one step rather than a check followed by a take.
+func (t *adaptiveTimer) resumePostCloseContinuation(continuation *postCloseContinuation) {
 	if continuation == nil {
 		return
 	}
@@ -1307,10 +1357,12 @@ func (t *adaptiveTimer) discardPostCloseContinuation() {
 // what EXECUTED, because the layers did run; its stage carries "(unmeasured)" so a reader cannot
 // mistake the zero gain for a measured one, and the fixed record shape does not grow a field.
 //
-// cacheEntries is the L1 count for this PASS, or -1 when L1 did not run. A later layer finishing the
-// pass does not erase it: "the cache pass removed 12 entries and the pools then returned the floor" is
-// one action with two measured facts, and dropping the first would make the cheap layer invisible
-// whenever it was insufficient.
+// cacheEntries is the L1 count for THIS SEGMENT, or -1 when this segment did not run L1. A hit on
+// the cheap layer is charged to the action that ran it and not copied into a later completion:
+// "the cache pass removed 12 entries" and "the pools then returned the floor" are two measured
+// segments (two records) when a crisis preempted the pass between them, and one record with the
+// cache count when the same pass reached both. Otherwise one trim would appear once per segment and
+// the report would claim work the completion never did (the C2 red case reported 9 twice).
 func (t *adaptiveTimer) finishLayeredReclaim(kind string, before footprintReading, after footprintReading, stage string, cacheEntries int) {
 	measured := before.measured && after.measured
 	gain := droppedBytes(before, after)
@@ -1442,7 +1494,10 @@ func (t *adaptiveTimer) runPressureReclaim() {
 // A queued crisis outranks the explicit pass, but it does not own the layers the pass had not run.
 // If the reset runs, its destructive pass covers them (cache flush, ReleaseMemory retires the pools,
 // forced GC) and the continuation is discarded. If the reset is revoked - or the request was
-// report-only - the continuation completes exactly the layers that had not executed.
+// report-only - the continuation completes exactly the layers that had not executed. Report-only
+// has no reset to cover the runtime layer, so it performs exactly one collection: when a
+// continuation is owed, this pass skips its own collection and the completion's runtime layer
+// collects once AFTER the pool walk (see the report-only branch below).
 func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) {
 	t.releaseAccess.Lock()
 	defer t.releaseAccess.Unlock()
@@ -1471,10 +1526,19 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) {
 			t.logger.Error("memory threshold reached, usage: ", byteformats.FormatMemoryBytes(current.usage), t.logDetails(current), ", resetting network")
 		}
 	}
-	if !request.reportOnly {
+	// Report-only runs no network reset. When an interrupted explicit pass still owes its pool
+	// layer, the one forced collection belongs AFTER that walk: a collection before it cannot
+	// collect the references the walk releases, and collecting here and again in the completion
+	// would charge one diagnostic action two full GCs. Taking the continuation before the
+	// destructive work makes the collection decision and the ownership of the owed layers one
+	// step, not a check followed by a later take that stop() could empty.
+	var owed *postCloseContinuation
+	if request.reportOnly {
+		owed = t.takePostCloseContinuation()
+	} else {
 		t.releaseNetworkMemory(context.Background())
 	}
-	t.releaseMemory()
+	t.releaseMemoryCollecting(owed == nil)
 	after := t.readSample()
 	afterReading := sampleReading(after)
 	t.reclaim.record(reclaimActionRecord{
@@ -1491,11 +1555,11 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) {
 		t.recorder.snapshot(SnapshotReasonReset, current, t.belowTrigger(after), false)
 	}
 	if request.reportOnly {
-		// Report-only does not retire the network, so the pool layer the explicit pass owed is still
-		// owed. The cache flush and GC did run, but the continuation is expressed in layers: resuming
-		// at the first layer that never executed keeps the contract simple and bounded (this mode is
-		// a diagnostic; one extra forced collection at most).
-		t.resumePostCloseContinuationLocked()
+		// Report-only does not retire the network, so the pool layer the explicit pass owed is
+		// still owed. The cache flush ran above; the completion runs the pool walk and then the
+		// single collection, both inside this executor slot. A stop that lands in between wins:
+		// the completion touches no owner and performs no collection for a lifecycle that ended.
+		t.resumePostCloseContinuation(owed)
 		return
 	}
 	// The reset flushed the cache, retired every reusable pool through ReleaseMemory and forced a
@@ -1680,6 +1744,17 @@ func (t *adaptiveTimer) belowTrigger(sample memorySample) bool {
 }
 
 func (t *adaptiveTimer) releaseMemory() {
+	t.releaseMemoryCollecting(true)
+}
+
+// releaseMemoryCollecting is releaseMemory with the forced collection optional.
+//
+// Report-only mode uses it for the ONE case where the collection must wait: when an interrupted
+// explicit pass still owes its pool layer, collecting before that walk cannot collect the
+// references the walk is about to release, and collecting again afterwards would charge one
+// diagnostic action two full GCs. The completion's runtime layer is then the single collection,
+// after L2. Every other caller still collects here, exactly once.
+func (t *adaptiveTimer) releaseMemoryCollecting(collect bool) {
 	// The hook runs BEFORE the destructive work, so a test can hold a callback inside the
 	// in-flight barrier and observe whether stop() waits for it. Placed after the work it would
 	// only prove the work had already happened.
@@ -1695,7 +1770,9 @@ func (t *adaptiveTimer) releaseMemory() {
 	}
 	t.pressure.Store(uint32(tun.MemoryPressureCritical))
 	badCleanup()
-	t.freeOSMemoryNow()
+	if collect {
+		t.freeOSMemoryNow()
+	}
 }
 
 func (s pressureState) memoryPressure() tun.MemoryPressure {

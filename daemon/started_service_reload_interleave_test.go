@@ -138,8 +138,8 @@ func publishReplacementLocked(started *StartedService, replacement *Instance) {
 }
 
 func TestCloseAllConnectionsDeliversToTheCapturedInstanceAcrossAReload(t *testing.T) {
-	ctxA, reclaimA := newReclaimTestOOMService(t)
-	ctxB, reclaimB := newReclaimTestOOMService(t)
+	ctxA, reclaimA, _ := newReclaimTestOOMService(t)
+	ctxB, reclaimB, _ := newReclaimTestOOMService(t)
 
 	steps := &reclaimStepLog{}
 	started := &StartedService{}
@@ -193,9 +193,9 @@ func TestCloseAllConnectionsDeliversToTheCapturedInstanceAcrossAReload(t *testin
 // context is cancelled), and a replacement is published. The request must still go to the captured
 // instance - whose own stopped timer refuses it - and must never be redirected to the replacement.
 func TestCloseAllConnectionsDoesNotRedirectAStoppedInstanceToTheReplacement(t *testing.T) {
-	baseCtxA, reclaimA := newReclaimTestOOMService(t)
+	baseCtxA, reclaimA, _ := newReclaimTestOOMService(t)
 	ctxA, cancelA := context.WithCancel(baseCtxA)
-	ctxB, reclaimB := newReclaimTestOOMService(t)
+	ctxB, reclaimB, _ := newReclaimTestOOMService(t)
 
 	steps := &reclaimStepLog{}
 	started := &StartedService{}
