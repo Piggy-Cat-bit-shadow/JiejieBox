@@ -16,6 +16,7 @@ package artifact
 // pass on a platform where it skipped.
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"syscall"
