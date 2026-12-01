@@ -166,6 +166,17 @@ jobs:
 
       - name: sign, export and upload
         if: inputs.mode == 'upload'
+        env:
+          # `publish-apple-beta.sh` materialises the Apple client sources by cloning a SECOND private
+          # repository. Interactively that works because the operator's git/gh session is already
+          # authenticated; in a runner job it does not, and the script's own checkout is silenced with
+          # `>/dev/null`, so the first upload attempt died with no message right after printing the
+          # source identity. These two env vars give child git processes a token URL rewrite for the
+          # length of this step only: no credential is written to a git config file, and GitHub masks
+          # the value in the log.
+          GIT_CONFIG_COUNT: 1
+          GIT_CONFIG_KEY_0: url.https://x-access-token:${{ secrets.APPLE_RUNNER_TOKEN }}@github.com/.insteadOf
+          GIT_CONFIG_VALUE_0: https://github.com/
         run: |
           set -euo pipefail
           # A fresh DerivedData per run: two platforms in one run and a stale cache from a previous
