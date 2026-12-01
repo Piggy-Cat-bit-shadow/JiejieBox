@@ -758,7 +758,11 @@ func TestAdblockIsUnaffectedByDisableCache(t *testing.T) {
 // shared one would be a data race). A regression that added an adblock LRU, a pending map or a
 // per-query goroutine is what this is here to catch.
 func TestAdblockSteadyStateAllocatesNothing(t *testing.T) {
-	t.Parallel()
+	// Deliberately NOT parallel. The measurement below reads process-wide HeapAlloc, so a test that
+	// runs beside this one contributes its own live heap to the same number and the delta stops
+	// describing this test's retention. The CI mobile contract failed exactly there once
+	// (856760 vs a budget of 805712) while the same code passed a run earlier; isolating the
+	// measurement keeps the assertion and makes it mean what it says.
 
 	const rounds = 2000
 	transport := &fakeDNSTransport{tag: "final", address: netip.MustParseAddr("192.0.2.1")}
