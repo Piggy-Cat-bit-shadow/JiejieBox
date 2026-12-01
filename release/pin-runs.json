@@ -36,7 +36,7 @@
     "and the gitlinks, the lock snapshots them, and `pin`/`head_sha` here only say which run or",
     "observation was about which revision."
   ],
-  "recorded_at": "2026-12-01",
+  "recorded_at": "2026-12-02",
   "parent_runs": [
     {
       "repo": "Piggy-Cat-bit-shadow/JiejieBox",
@@ -739,8 +739,16 @@
       "event": "workflow_dispatch",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46636575909"
-    }
-  ],
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
+      "run_id": 46688556164,
+      "head_sha": "110bad79b7856d22b71e937ec928cdfcddbbbfdd",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46688556164"
+    }  ],
   "child_runs": [],
   "observed_tips": [
     {
