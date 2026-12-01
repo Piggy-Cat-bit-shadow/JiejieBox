@@ -116,14 +116,13 @@ func TestManyAbandonedConstructorsDoNotExhaustThePool(t *testing.T) {
 	for attempt := 0; attempt < bridgeMaxInstances+10; attempt++ {
 		backend, err := constructBackend(t, "repeated")
 		if err != nil {
-			break
+			if !bridgeBackendAvailable {
+				t.Skipf("this platform has no bridge backend (%v). This is a SKIP, not a pass.", err)
+			}
+			t.Fatalf("construction %d failed on a platform that has a bridge backend: %v", constructed, err)
 		}
 		constructed++
 		_ = backend
-	}
-
-	if constructed == 0 {
-		t.Skip("backend construction unavailable on this platform")
 	}
 
 	require.Equal(t, before, usedIndexCount(),
@@ -142,13 +141,13 @@ func TestExhaustedPoolBlocksALaterValidConfiguration(t *testing.T) {
 	for attempt := 0; attempt < bridgeMaxInstances+5; attempt++ {
 		backend, err := constructBackend(t, "drain")
 		if err != nil {
-			break
+			if !bridgeBackendAvailable {
+				t.Skipf("this platform has no bridge backend (%v). This is a SKIP, not a pass.", err)
+			}
+			t.Fatalf("draining construction %d failed on a platform that has a bridge backend: %v", drained, err)
 		}
 		drained++
 		_ = backend
-	}
-	if drained == 0 {
-		t.Skip("backend construction unavailable on this platform")
 	}
 
 	// A valid configuration now asks for a bridge.

@@ -2,11 +2,13 @@ package jiejie_test
 
 import (
 	"bufio"
+	"errors"
 	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -427,7 +429,11 @@ func TestJiejieTargetACLSelfIPUoTIsRejected(t *testing.T) {
 
 	udpListener, err := net.ListenPacket("udp", net.JoinHostPort(selfAddress.String(), "0"))
 	if err != nil {
-		t.Skipf("cannot bind a UDP origin on the host's own address: %v", err)
+		if errors.Is(err, syscall.EADDRNOTAVAIL) {
+			t.Skipf("the host's own address %s is not bindable here (%v). This is a SKIP, not a pass.",
+				selfAddress, err)
+		}
+		t.Fatalf("binding a UDP origin on the host's own address failed: %v", err)
 	}
 	udpPort := uint16(udpListener.LocalAddr().(*net.UDPAddr).Port)
 	t.Cleanup(func() { _ = udpListener.Close() })

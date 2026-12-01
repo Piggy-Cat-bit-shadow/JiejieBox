@@ -48,7 +48,10 @@ func TestJiejieNaiveH3ConnectCarriesNoPseudoHeaders(t *testing.T) {
 
 	client := dialH3Any(t, address)
 	if client == nil {
-		t.Skip("HTTP/3 is unavailable in this build/environment. SKIP, not a pass.")
+		if !http3SupportIncluded {
+			t.Skip("this build does not link HTTP/3. SKIP, not a pass.")
+		}
+		t.Fatal("this build links HTTP/3 but the dial failed, so the pseudo-header path was not exercised")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -105,7 +108,10 @@ func TestJiejieNaiveH3ExtendedConnectWithProtocolIsRejected(t *testing.T) {
 
 	client := dialH3Any(t, address)
 	if client == nil {
-		t.Skip("HTTP/3 is unavailable in this build/environment. SKIP, not a pass.")
+		if !http3SupportIncluded {
+			t.Skip("this build does not link HTTP/3. SKIP, not a pass.")
+		}
+		t.Fatal("this build links HTTP/3 but the dial failed, so the pseudo-header path was not exercised")
 	}
 
 	before := origin.conns.Load()

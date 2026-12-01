@@ -38,6 +38,10 @@ func TestAnMMapReaderSurvivesUpdateAndCollection(t *testing.T) {
 	require.NoError(t, err)
 	info, err := file.Stat()
 	require.NoError(t, err)
+	// The fixture must be a real, non-empty file before a mapping error can mean anything: a
+	// truncated or replaced file also fails the mapping, and only the size tells them apart.
+	require.True(t, info.Mode().IsRegular(), "the committed version must open as a regular file")
+	require.Positive(t, info.Size(), "the committed version must not be empty")
 	mapped, err := syscall.Mmap(int(file.Fd()), 0, int(info.Size()), syscall.PROT_READ, syscall.MAP_SHARED)
 	if err != nil {
 		_ = file.Close()
@@ -83,7 +87,10 @@ func mmapUnsupported(err error) bool {
 	if err == nil {
 		return false
 	}
-	for _, target := range []error{syscall.ENODEV, syscall.EOPNOTSUPP, syscall.EINVAL, syscall.ENOTSUP} {
+	// EINVAL is deliberately absent: it is what a zero-length or truncated mapping returns, and a
+	// fixture that mapped a truncated file would otherwise report itself as an unsupported
+	// filesystem. A filesystem that really cannot map is expected to say so with one of these.
+	for _, target := range []error{syscall.ENODEV, syscall.EOPNOTSUPP, syscall.ENOTSUP} {
 		if errors.Is(err, target) {
 			return true
 		}

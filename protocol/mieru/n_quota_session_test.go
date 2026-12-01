@@ -107,6 +107,10 @@ func (r *quotaRouter) RouteConnectionEx(ctx context.Context, conn net.Conn, meta
 }
 
 func (r *quotaRouter) push(conn net.Conn, route *pushRoute) {
+	// pushDone is closed on EVERY exit, including a write error caused by the peer closing. The
+	// test uses that closure to observe that the write loop ended, so an error path that left the
+	// channel open made a correct close look like a stall.
+	defer close(route.pushDone)
 	chunk := make([]byte, r.chunkSize)
 	var offset int64
 	for offset < r.pushLength {
@@ -124,7 +128,6 @@ func (r *quotaRouter) push(conn net.Conn, route *pushRoute) {
 			return
 		}
 	}
-	close(route.pushDone)
 }
 
 func (r *quotaRouter) echo(conn net.Conn) {
@@ -368,13 +371,16 @@ func TestReceiveQuotaCloseReleasesAParkedReader(t *testing.T) {
 	require.Greater(t, pushed, int64(0))
 	require.Less(t, pushed, int64(quotaStreamingLength), "the reader must be parked for this case")
 
+	// Sample the write baseline BEFORE Close: a write that lands between Close and the sampling
+	// would otherwise be missed and the test would wait for progress that already happened.
+	before := route.accepted.Load()
 	require.NoError(t, session.Close())
 
 	// The parked admission waits on the session's closed channel; Close must release it and let the
-	// underlay reader continue, which shows up as the server's write no longer being stuck.
+	// underlay reader continue, which shows up either as the server's write progressing or as the
+	// write loop ending (pushDone closes on every exit, including the peer-closed error path).
 	progressed := make(chan int64, 1)
 	go func() {
-		before := route.accepted.Load()
 		deadline := time.Now().Add(10 * time.Second)
 		for time.Now().Before(deadline) {
 			if route.accepted.Load() != before {

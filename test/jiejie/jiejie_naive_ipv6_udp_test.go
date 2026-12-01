@@ -36,15 +36,20 @@ func ipv6TestAddress(t *testing.T) (net.IP, string) {
 
 	// Prefer loopback: it is available on every runner and needs no external
 	// route, so the test exercises the protocol rather than the network.
-	if probe, err := net.ListenPacket("udp6", "[::1]:0"); err == nil {
+	probe, probeErr := net.ListenPacket("udp6", "[::1]:0")
+	if probeErr == nil {
 		_ = probe.Close()
 		return net.IPv6loopback, "IPv6 loopback"
+	}
+	if !ipv6Unavailable(probeErr) {
+		t.Fatalf("binding a UDP6 loopback probe failed for a reason other than a missing IPv6 "+
+			"stack: %v", probeErr)
 	}
 
 	// Fall back to a non-loopback local IPv6 address if one exists.
 	interfaces, err := net.Interfaces()
 	if err != nil {
-		return nil, ""
+		t.Fatalf("enumerating interfaces failed: %v", err)
 	}
 	for _, iface := range interfaces {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
@@ -52,7 +57,7 @@ func ipv6TestAddress(t *testing.T) (net.IP, string) {
 		}
 		addrs, addrErr := iface.Addrs()
 		if addrErr != nil {
-			continue
+			t.Fatalf("reading the addresses of %s failed: %v", iface.Name, addrErr)
 		}
 		for _, addr := range addrs {
 			ipNet, ok := addr.(*net.IPNet)
@@ -63,6 +68,8 @@ func ipv6TestAddress(t *testing.T) (net.IP, string) {
 				if probe, probeErr := net.ListenPacket("udp6", "["+ipNet.IP.String()+"]:0"); probeErr == nil {
 					_ = probe.Close()
 					return ipNet.IP, "local IPv6"
+				} else if !ipv6Unavailable(probeErr) {
+					t.Fatalf("binding a UDP6 probe on the local address %s failed: %v", ipNet.IP, probeErr)
 				}
 			}
 		}
