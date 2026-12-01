@@ -371,10 +371,20 @@ func TestReceiveQuotaCloseReleasesAParkedReader(t *testing.T) {
 	require.Greater(t, pushed, int64(0))
 	require.Less(t, pushed, int64(quotaStreamingLength), "the reader must be parked for this case")
 
+	// The reader is parked in the SDK's quota admission right now. Observing that directly is the
+	// point of the assertion below: the peer's write progress is a different signal, and a write
+	// that fails for an unrelated reason would make a correct close look like a stall.
+	require.Eventually(t, func() bool { return mieruprotocol.ReceiveQuotaWaiters() >= 1 },
+		10*time.Second, 5*time.Millisecond, "the reader must be parked in the quota admission")
+	require.False(t, pushDoneClosed(route), "the write loop must still be running while the reader is parked")
+
 	// Sample the write baseline BEFORE Close: a write that lands between Close and the sampling
 	// would otherwise be missed and the test would wait for progress that already happened.
 	before := route.accepted.Load()
 	require.NoError(t, session.Close())
+
+	require.Eventually(t, func() bool { return mieruprotocol.ReceiveQuotaWaiters() == 0 },
+		10*time.Second, 5*time.Millisecond, "Close must release the parked quota admission")
 
 	// The parked admission waits on the session's closed channel; Close must release it and let the
 	// underlay reader continue, which shows up either as the server's write progressing or as the
@@ -587,4 +597,14 @@ func TestASlowSessionMustNotStallAConcurrentSession(t *testing.T) {
 	_, err = io.ReadFull(fastSession, echoed)
 	require.NoError(t, err, "the shared connection must stay readable after the overloaded session failed")
 	require.Equal(t, payload, echoed)
+}
+
+// pushDoneClosed reports whether the write loop has already ended, without waiting for it.
+func pushDoneClosed(route *pushRoute) bool {
+	select {
+	case <-route.pushDone:
+		return true
+	default:
+		return false
+	}
 }

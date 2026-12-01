@@ -189,7 +189,10 @@ func TestJiejieNaiveHalfCloseH3OriginClosesFirst(t *testing.T) {
 
 	conn := dialH3Tunnel(t, port, listener.Addr().String(), false)
 	if conn == nil {
-		t.Skip("HTTP/3 is unavailable in this build/environment. This is a SKIP, not a pass.")
+		if !http3SupportIncluded {
+			t.Skip("this build does not link HTTP/3. This is a SKIP, not a pass.")
+		}
+		t.Fatal("this build links HTTP/3 but the tunnel dial failed, so origin-first close was not exercised")
 	}
 	defer conn.Close()
 
