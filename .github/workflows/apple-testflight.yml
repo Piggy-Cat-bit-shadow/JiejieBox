@@ -214,25 +214,6 @@ jobs:
           # The cleanup step reads this list; it is a list of file NAMES, nothing secret.
           cp "$work/installed.txt" "$RUNNER_TEMP/apple-profiles-installed-$GITHUB_RUN_ID.txt"
 
-      - name: remove the profiles installed for this run
-        if: always() && inputs.mode == 'upload'
-        run: |
-          set -uo pipefail
-          dest="$HOME/Library/MobileDevice/Provisioning Profiles"
-          list="$RUNNER_TEMP/apple-profiles-installed-$GITHUB_RUN_ID.txt"
-          if [ -f "$list" ]; then
-            removed=0
-            while IFS= read -r base; do
-              [ -n "$base" ] || continue
-              if rm -f "$dest/$base"; then removed=$((removed + 1)); fi
-            done < "$list"
-            echo "removed $removed profiles installed by this run"
-            rm -f "$list"
-          else
-            echo "no installed-profile list for this run; nothing to remove"
-          fi
-          rm -rf "$RUNNER_TEMP/apple-profiles-$GITHUB_RUN_ID"
-
       - name: sign, export and upload
         if: inputs.mode == 'upload'
         env:
@@ -281,6 +262,25 @@ jobs:
           # installs the SAME bytes into both clients, and hands off to release-apple.sh for signing,
           # export and upload. Nothing about that path is duplicated here.
           ./scripts/publish-apple-beta.sh --libbox-source release --platform "$PLATFORM"
+
+      - name: remove the profiles installed for this run
+        if: always() && inputs.mode == 'upload'
+        run: |
+          set -uo pipefail
+          dest="$HOME/Library/MobileDevice/Provisioning Profiles"
+          list="$RUNNER_TEMP/apple-profiles-installed-$GITHUB_RUN_ID.txt"
+          if [ -f "$list" ]; then
+            removed=0
+            while IFS= read -r base; do
+              [ -n "$base" ] || continue
+              if rm -f "$dest/$base"; then removed=$((removed + 1)); fi
+            done < "$list"
+            echo "removed $removed profiles installed by this run"
+            rm -f "$list"
+          else
+            echo "no installed-profile list for this run; nothing to remove"
+          fi
+          rm -rf "$RUNNER_TEMP/apple-profiles-$GITHUB_RUN_ID"
 
       - name: summary
         if: always()
