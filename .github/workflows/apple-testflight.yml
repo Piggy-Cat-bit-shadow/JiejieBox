@@ -1,0 +1,195 @@
+name: Apple TestFlight
+
+# Publishes vX.Y.Z of the iOS and macOS apps to the App Store Connect internal group.
+#
+# # Why this workflow exists
+#
+# The 0.1.58 release had no automated TestFlight entry at all: `docs/TESTFLIGHT-MAC.md` documented a
+# manual run of `scripts/publish-apple-beta.sh` on the owner's Mac. That is fine for a human at the
+# keyboard and wrong for a release orchestration, because the kernel's own release could complete with
+# no way to reach the store except a person remembering to do it.
+#
+# It deliberately reimplements NOTHING. `scripts/publish-apple-beta.sh` already validates the Libbox
+# against the published release, installs the same bytes into both clients and hands off to
+# `scripts/release-apple.sh testflight`, which owns signing, archiving, export and upload. This
+# workflow only decides WHETHER that is allowed to run, and where.
+#
+# # Why it defaults to `preflight`
+#
+# Signing material never leaves the signing Mac: no certificate, password or profile is stored in this
+# repository or in its secrets. The identity lives in that Mac's login keychain, the profiles in its
+# provisioning directory, and the App Store Connect session in Xcode - which is exactly the split
+# `scripts/publish-apple-beta.sh` documents. So the only honest first run is one that reads that
+# environment and reports counts and versions WITHOUT signing or uploading. `mode: upload` is a
+# separate, explicit decision.
+#
+# `preflight` prints counts and versions only. It must never print a certificate name, a profile path
+# or anything from the keychain beyond "an Apple Distribution identity is present".
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_tag:
+        description: 'Kernel release tag to publish, e.g. v0.1.58 (must already be public)'
+        type: string
+        required: true
+      confirm_tag:
+        description: 'Type the same tag again to confirm; a mismatch fails before any work'
+        type: string
+        required: true
+      platform:
+        description: 'Which platform(s) to publish'
+        type: choice
+        options: [both, ios, macos]
+        default: both
+      mode:
+        description: 'preflight reads the signing environment only; upload signs and uploads'
+        type: choice
+        options: [preflight, upload]
+        default: preflight
+
+# One signing Mac, one slot: a second upload would race the first for the same App Store Connect
+# record and the same build number. Queued rather than cancelled, because a cancelled signing job can
+# leave a half-exported archive behind.
+concurrency:
+  group: apple-testflight
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  testflight:
+    name: TestFlight ${{ inputs.mode }} (${{ inputs.platform }})
+    runs-on: [self-hosted, macOS, jiejie-apple]
+    timeout-minutes: 180
+    env:
+      # The runner's own credential, used for `gh release view/download` and for checking out the
+      # private Apple client sources. It is NOT a signing credential and never reaches codesign.
+      GH_TOKEN: ${{ secrets.APPLE_RUNNER_TOKEN }}
+      KERNEL_TAG: ${{ inputs.kernel_tag }}
+      PLATFORM: ${{ inputs.platform }}
+      MODE: ${{ inputs.mode }}
+    steps:
+      - name: refuse a mismatched confirmation
+        run: |
+          set -euo pipefail
+          if [ "${{ inputs.confirm_tag }}" != "$KERNEL_TAG" ]; then
+            echo "FAIL: confirm_tag '${{ inputs.confirm_tag }}' does not match kernel_tag '$KERNEL_TAG'." >&2
+            echo "     The confirmation exists so a mistyped tag cannot publish a different version." >&2
+            exit 1
+          fi
+          case "$KERNEL_TAG" in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "FAIL: kernel_tag must look like vX.Y.Z (got '$KERNEL_TAG')." >&2; exit 1 ;;
+          esac
+
+      - name: the release must already be public
+        run: |
+          set -euo pipefail
+          # Never publish from a draft or a prerelease: the App Store build's provenance is the public
+          # release, and a draft can still be deleted or rewritten.
+          gh release view "$KERNEL_TAG" --repo Piggy-Cat-bit-shadow/JiejieBox \
+            --json isDraft,isPrerelease,assets,tagName > "$RUNNER_TEMP/release.json"
+          draft=$(python3 -c 'import json,sys;print(str(json.load(open(sys.argv[1]))["isDraft"]).lower())' "$RUNNER_TEMP/release.json")
+          pre=$(python3 -c 'import json,sys;print(str(json.load(open(sys.argv[1]))["isPrerelease"]).lower())' "$RUNNER_TEMP/release.json")
+          if [ "$draft" != "false" ] || [ "$pre" != "false" ]; then
+            echo "FAIL: $KERNEL_TAG is draft=$draft prerelease=$pre; TestFlight consumes a PUBLIC release." >&2
+            exit 1
+          fi
+          python3 - "$RUNNER_TEMP/release.json" <<'PY'
+          import json, sys
+          data = json.load(open(sys.argv[1]))
+          names = sorted(asset["name"] for asset in data["assets"])
+          print("release assets (%d):" % len(names))
+          for name in names:
+              print("  " + name)
+          # The Libbox the test build installs must be in this release; publish-apple-beta.sh verifies the
+          # bytes, this only refuses to start when the asset is obviously absent.
+          libbox = [n for n in names if n.startswith("jiejie-libbox-apple-")]
+          if len(libbox) != 1:
+              sys.exit("FAIL: expected exactly one jiejie-libbox-apple-* asset, found %r" % (libbox,))
+          print("libbox asset: " + libbox[0])
+          PY
+
+      - name: check out the released tag
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.kernel_tag }}
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: pin the identity that is about to be signed
+        run: |
+          set -euo pipefail
+          peeled="$(git rev-parse "HEAD^{commit}")"
+          echo "kernel tag : $KERNEL_TAG"
+          echo "peeled SHA : $peeled"
+          echo "tree       : $(git rev-parse HEAD^{tree})"
+          test -z "$(git status --porcelain)" || { echo "FAIL: working tree is dirty" >&2; exit 1; }
+          version="$(cat release/JIEJIE_VERSION)"
+          test "v$version" = "$KERNEL_TAG" || {
+            echo "FAIL: release/JIEJIE_VERSION is '$version' but the tag is '$KERNEL_TAG'" >&2
+            exit 1
+          }
+          grep -q "^## \[v$version\]" CHANGELOG.md || {
+            echo "FAIL: CHANGELOG.md has no section for v$version" >&2
+            exit 1
+          }
+          echo "version ok : $version"
+
+      - name: preflight the signing environment (no signing, no upload)
+        run: |
+          set -euo pipefail
+          echo "xcodebuild:"
+          xcodebuild -version | sed 's/^/  /'
+          echo "sdk:" 
+          xcodebuild -showsdks 2>/dev/null | grep -E 'iOS|macOS' | sed 's/^/  /' || true
+          # Counts only. A certificate NAME or a profile path in a log is exactly what must not travel.
+          identities="$(security find-identity -v -p codesigning 2>/dev/null | grep -c 'Apple Distribution' || true)"
+          echo "Apple Distribution identities: $identities"
+          profiles_dir="$HOME/Library/MobileDevice/Provisioning Profiles"
+          if [ -d "$profiles_dir" ]; then
+            profiles="$(ls -1 "$profiles_dir" | wc -l | tr -d ' ')"
+          else
+            profiles=0
+          fi
+          echo "installed provisioning profiles: $profiles"
+          if [ "$identities" -lt 1 ]; then
+            echo "FAIL: no Apple Distribution identity in this Mac's keychain; signing cannot run here." >&2
+            exit 1
+          fi
+          if [ "$profiles" -lt 11 ]; then
+            echo "WARN: fewer than the 11 App Store profiles the signing package documents ($profiles)." >&2
+            echo "      The build may still resolve profiles through Xcode's account; upload will prove it." >&2
+          fi
+          echo "preflight: PASS (counts only; no signing material was read or printed)"
+
+      - name: sign, export and upload
+        if: inputs.mode == 'upload'
+        run: |
+          set -euo pipefail
+          # A fresh DerivedData per run: two platforms in one run and a stale cache from a previous
+          # release must not be able to contribute an artifact to this one.
+          export APPLE_DERIVED_DATA="$RUNNER_TEMP/DerivedData-$KERNEL_TAG-$GITHUB_RUN_ID"
+          rm -rf "$APPLE_DERIVED_DATA"
+          echo "derived data: $APPLE_DERIVED_DATA"
+          echo
+          # The one entry point. It downloads the published Libbox, proves it belongs to this tag,
+          # installs the SAME bytes into both clients, and hands off to release-apple.sh for signing,
+          # export and upload. Nothing about that path is duplicated here.
+          ./scripts/publish-apple-beta.sh --libbox-source release --platform "$PLATFORM"
+
+      - name: summary
+        if: always()
+        run: |
+          set -euo pipefail
+          echo "### Apple TestFlight $MODE ($PLATFORM)" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "- kernel tag: \`$KERNEL_TAG\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- peeled SHA: \`$(git rev-parse HEAD 2>/dev/null || echo unknown)\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- mode: \`$MODE\`" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$MODE" = "preflight" ]; then
+            echo "- result: environment read only; nothing was signed or uploaded." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- result: see the upload step; a successful upload still needs App Store Connect processing before testers see it." >> "$GITHUB_STEP_SUMMARY"
+          fi
