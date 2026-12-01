@@ -177,6 +177,12 @@ jobs:
           GIT_CONFIG_COUNT: 1
           GIT_CONFIG_KEY_0: url.https://x-access-token:${{ secrets.APPLE_RUNNER_TOKEN }}@github.com/.insteadOf
           GIT_CONFIG_VALUE_0: https://github.com/
+          # Bundle identifiers, not credentials: the repository deliberately does not hardcode them
+          # (scripts/ci/apple-signing-config.sh refuses to sign without them and says so), because they
+          # identify one owner's Apple account. They live in repository VARIABLES so the tree stays
+          # owner-neutral and any fork can point at its own.
+          APPLE_BASE_BUNDLE_ID: ${{ vars.APPLE_BASE_BUNDLE_ID }}
+          APPLE_APP_GROUP_ID: ${{ vars.APPLE_APP_GROUP_ID }}
         run: |
           set -euo pipefail
           # `publish-apple-beta.sh` gates on `gh auth status`, and a bare GH_TOKEN does not satisfy it:
