@@ -145,8 +145,14 @@ jobs:
           echo "sdk:" 
           xcodebuild -showsdks 2>/dev/null | grep -E 'iOS|macOS' | sed 's/^/  /' || true
           # Counts only. A certificate NAME or a profile path in a log is exactly what must not travel.
+          # Count BOTH distribution and development identities. Counting only Distribution made this
+          # preflight report a machine with no development certificate, which sent the first four upload
+          # attempts after the wrong problem: the real failure was errSecInternalComponent, a LOCKED
+          # keychain, not a missing identity.
           identities="$(security find-identity -v -p codesigning 2>/dev/null | grep -c 'Apple Distribution' || true)"
+          development_identities="$(security find-identity -v -p codesigning 2>/dev/null | grep -c 'Apple Development' || true)"
           echo "Apple Distribution identities: $identities"
+          echo "Apple Development identities: $development_identities"
           profiles_dir="$HOME/Library/MobileDevice/Provisioning Profiles"
           if [ -d "$profiles_dir" ]; then
             profiles="$(ls -1 "$profiles_dir" | wc -l | tr -d ' ')"

@@ -159,6 +159,17 @@ rm -rf "$archive_path"
 # EARLIER, so the only lines that explained the failure were the ones discarded. The 0.1.58
 # TestFlight attempt logged `Command CodeSign failed with a nonzero exit code` and nothing else for
 # exactly this reason.
+# The identity override is built as an ARRAY, not as ${VAR:+NAME="$VAR"}
+#
+# That form was the first attempt and it was wrong twice over: the expansion is unquoted, so the value
+# CODE_SIGN_IDENTITY=Apple Distribution word-splits into TWO arguments (CODE_SIGN_IDENTITY=Apple and
+# Distribution), which is why the override silently did not apply and xcodebuild received a stray
+# argument - and nothing reports unknown arguments, so it read as if it had worked.
+archive_identity_setting=()
+if [ -n "${APPLE_ARCHIVE_CODE_SIGN_IDENTITY:-}" ]; then
+  archive_identity_setting+=("CODE_SIGN_IDENTITY=$APPLE_ARCHIVE_CODE_SIGN_IDENTITY")
+fi
+
 archive_log="$derived_data/archive.log"
 set +e
 xcodebuild archive \
@@ -176,7 +187,7 @@ xcodebuild archive \
   CURRENT_PROJECT_VERSION="$build_number" \
   DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
   CODE_SIGN_STYLE=Automatic \
-  ${APPLE_ARCHIVE_CODE_SIGN_IDENTITY:+CODE_SIGN_IDENTITY="$APPLE_ARCHIVE_CODE_SIGN_IDENTITY"} \
+  ${archive_identity_setting[@]+"${archive_identity_setting[@]}"} \
   -allowProvisioningUpdates \
   -skipPackagePluginValidation \
   > "$archive_log" 2>&1
