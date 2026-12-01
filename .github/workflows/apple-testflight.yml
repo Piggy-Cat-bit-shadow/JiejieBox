@@ -164,6 +164,75 @@ jobs:
           fi
           echo "preflight: PASS (counts only; no signing material was read or printed)"
 
+      - name: install the App Store profiles for this run
+        if: inputs.mode == 'upload'
+        env:
+          # The 11 App Store distribution profiles, split because a single Actions secret tops out at
+          # 48 KB and the bundle is 106 KB. They contain no private key: the identity that signs stays in
+          # this Mac's login keychain and is never transferred. They ARE distribution material, so they
+          # live in a secret rather than in the tree, are installed for the length of this job only, and
+          # are removed again in the cleanup step below.
+          P1: ${{ secrets.APPLE_PROFILES_B64_1 }}
+          P2: ${{ secrets.APPLE_PROFILES_B64_2 }}
+          P3: ${{ secrets.APPLE_PROFILES_B64_3 }}
+          P4: ${{ secrets.APPLE_PROFILES_B64_4 }}
+          P5: ${{ secrets.APPLE_PROFILES_B64_5 }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/apple-profiles-$GITHUB_RUN_ID"
+          rm -rf "$work"
+          mkdir -p "$work"
+          # Reassemble in order. printf with an explicit format so a chunk can never be interpreted as a
+          # format string.
+          printf '%s%s%s%s%s' "$P1" "$P2" "$P3" "$P4" "$P5" > "$work/bundle.b64"
+          if ! base64 --decode "$work/bundle.b64" > "$work/bundle.zip" 2>/dev/null; then
+            base64 -D -i "$work/bundle.b64" -o "$work/bundle.zip"
+          fi
+          rm -f "$work/bundle.b64"
+          unzip -q -o "$work/bundle.zip" -d "$work/extracted"
+          count=$(find "$work/extracted" -type f \( -name '*.mobileprovision' -o -name '*.provisionprofile' \) | wc -l | tr -d ' ')
+          echo "profiles in the bundle: $count"
+          test "$count" -eq 11 || { echo "FAIL: expected 11 profiles, found $count" >&2; exit 1; }
+          dest="$HOME/Library/MobileDevice/Provisioning Profiles"
+          mkdir -p "$dest"
+          : > "$work/installed.txt"
+          while IFS= read -r profile; do
+            base="$(basename "$profile")"
+            cp "$profile" "$dest/$base"
+            echo "$base" >> "$work/installed.txt"
+          done < <(find "$work/extracted" -type f \( -name '*.mobileprovision' -o -name '*.provisionprofile' \))
+          # Every installed file must still be an Apple-signed CMS envelope. A truncated or corrupted
+          # upload would otherwise surface much later as an opaque CodeSign failure.
+          while IFS= read -r base; do
+            security cms -D -i "$dest/$base" >/dev/null 2>&1 || {
+              echo "FAIL: $base is not a signed provisioning profile" >&2
+              exit 1
+            }
+          done < "$work/installed.txt"
+          echo "installed: $(wc -l < "$work/installed.txt" | tr -d ' ') Apple-signed profiles"
+          echo "installed dir count: $(ls -1 "$dest" | wc -l | tr -d ' ')"
+          # The cleanup step reads this list; it is a list of file NAMES, nothing secret.
+          cp "$work/installed.txt" "$RUNNER_TEMP/apple-profiles-installed-$GITHUB_RUN_ID.txt"
+
+      - name: remove the profiles installed for this run
+        if: always() && inputs.mode == 'upload'
+        run: |
+          set -uo pipefail
+          dest="$HOME/Library/MobileDevice/Provisioning Profiles"
+          list="$RUNNER_TEMP/apple-profiles-installed-$GITHUB_RUN_ID.txt"
+          if [ -f "$list" ]; then
+            removed=0
+            while IFS= read -r base; do
+              [ -n "$base" ] || continue
+              if rm -f "$dest/$base"; then removed=$((removed + 1)); fi
+            done < "$list"
+            echo "removed $removed profiles installed by this run"
+            rm -f "$list"
+          else
+            echo "no installed-profile list for this run; nothing to remove"
+          fi
+          rm -rf "$RUNNER_TEMP/apple-profiles-$GITHUB_RUN_ID"
+
       - name: sign, export and upload
         if: inputs.mode == 'upload'
         env:
