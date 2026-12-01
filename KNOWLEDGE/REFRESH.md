@@ -654,6 +654,12 @@ IMPLEMENTED-VERIFIED       有具体 run ID + 产物/回读
 - 状态必须落在对应模块的 `Known limitations`/`Follow-up`（标题不存在就新建），不能只写在正文叙述里。
 - `IMPLEMENTED-BLOCKED` 必须记录：阻塞点、证据（错误原文/run ID）、所需环境/凭证、下一步动作。
 - 任何发布面（内核/Satelite/TestFlight）为 `IMPLEMENTED-BLOCKED` 时，不得把整轮发布写成完成（见 §43.5）。
+- **主落点与镜像**：claim status 的**主落点**是对应模块的 `Known limitations`/`Follow-up`；`modules/ci-release.md`
+  的发布事实块与 §40 的 declared-vs-implemented 表是**镜像**，必须与主落点一致，不得只写在镜像里。
+- **判定检查（可复跑）**：用 `git ls-files '.github/workflows/*' 'scripts/*'` 与 registry/服务注册判断
+  「有无实现或接线」；用 `gh run list --commit <sha>` / artifact 判断「有无执行证据」。无实现或接线 →
+  `DECLARED-NOT-IMPLEMENTED`；有实现、无执行证据 → `IMPLEMENTED-NOT-RUN`；执行被钥匙串/签名/设备/凭证
+  阻塞 → `IMPLEMENTED-BLOCKED`；有具体 run ID + 产物回读 → `IMPLEMENTED-VERIFIED`。
 
 ---
 
@@ -1524,6 +1530,8 @@ future AI reads only the necessary delta
 
 ## 43.1 引用必须区分「稳定符号」与「瞬时行号」
 
+本节所有行号与计数均**截至 `301065841`**（除本节自身修订外与 `8da2b7b36` 同内容）。
+
 - **故障一（钉住的修订漂移）**：`ACCEPTANCE.md:339`、`modules/buffer-ownership.md:33/107/161`（行号截至 `8da2b7b36`）共四处把
   `1729220c46c4` 写成"splice 路径上确切的 pinned sing 修订版"；而 `go.mod` 与 `source-lock.json` 当前是
   `4f6e9634fb36`。pin 移动了，叙述没有，门禁也不读叙述。
@@ -1555,6 +1563,8 @@ future AI reads only the necessary delta
   `scripts/publish-apple-beta.sh` / `release-apple.sh testflight` 的人工流程。
   在 `44af7edea` 之后写「树里没有任何 TestFlight workflow」就是**错误实例**；当前 0.1.58 的 TF 状态是
   `IMPLEMENTED-BLOCKED`（workflow 已实现，上传卡在钥匙串/签名环境），不是 `DECLARED-NOT-IMPLEMENTED`。
+  44af 之前的状态**不是** `DECLARED-NOT-IMPLEMENTED`（脚本已存在，缺的是自动化入口）；这个例子说明为什么
+  需要四态矩阵，而不是四态中的第一态。
 - **规则**：§16.1 的 claim status（`DECLARED-NOT-IMPLEMENTED` / `IMPLEMENTED-NOT-RUN` /
   `IMPLEMENTED-BLOCKED` / `IMPLEMENTED-VERIFIED`）必须落在对应模块的 `Known limitations` 或 `Follow-up`
   小节里；小节不存在就新建。它是 claim status，不是 §16 的证据级别。
