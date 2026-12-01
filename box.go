@@ -1016,6 +1016,13 @@ func New(options Options) (*Box, error) {
 		service.MustRegister[adapter.CacheFile](ctx, cacheFile)
 		internalServices = append(internalServices, cacheFile)
 	}
+	// The DNS client's cache backends resolve the cache-file service from the context, which is
+	// registered just above and AFTER NewRouter. Publishing them here - before any component starts -
+	// is what keeps a lookup started by an earlier component (the provider download) from reading
+	// them while Start would be writing them. Start's own call is then a no-op.
+	if dnsRouter != nil {
+		dnsRouter.AttachCacheStores()
+	}
 	if needClashAPI {
 		clashServer, err := experimental.NewClashServer(ctx, logFactory.(log.ObservableFactory), common.PtrValueOrDefault(experimentalOptions.ClashAPI))
 		if err != nil {

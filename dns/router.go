@@ -299,6 +299,20 @@ func NewRouter(ctx context.Context, logFactory log.Factory, options option.DNSOp
 	return router, nil
 }
 
+// AttachCacheStores publishes the client's cache backends before the Box starts any component.
+//
+// box.New registers the cache-file service AFTER NewRouter, so the stores cannot be built in
+// NewClient; it calls this right after the registration. Start would otherwise be the first
+// publisher, and a component started before the dns-router (the provider download is one) can
+// already resolve through this client while Start is writing the fields. See
+// Client.initializeCaches for the race this closes.
+func (r *Router) AttachCacheStores() {
+	if r == nil || r.concreteClient == nil {
+		return
+	}
+	r.concreteClient.initializeCaches()
+}
+
 func (r *Router) Initialize(rules []option.DNSRule) error {
 	r.rawRules = append(r.rawRules[:0], rules...)
 	newRules, _, _, err := r.buildRules(false)

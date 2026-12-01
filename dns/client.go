@@ -52,6 +52,9 @@ type Client struct {
 	initRDRCFunc      func() adapter.RDRCStore
 	dnsCache          adapter.DNSCacheStore
 	initDNSCacheFunc  func() adapter.DNSCacheStore
+	// cacheInitOnce guards the fields above (and the two caches below it): they are published once,
+	// by Router.AttachCacheStores at box.New or by Start, whichever runs first.
+	cacheInitOnce sync.Once
 	// networkManager is published by Start and read by exchange paths that can already be running.
 	//
 	// # Why this is an atomic pointer and not a plain field
@@ -695,21 +698,37 @@ func (c *Client) Start() {
 	// `powerGovernor` is deliberately NOT resolved here: it is read by the background refresh
 	// goroutine, so it is assigned once in NewClient, before the client is shared. See that
 	// assignment for the full reason.
-	if c.initRDRCFunc != nil {
-		c.rdrc = c.initRDRCFunc()
-	}
-	if c.initDNSCacheFunc != nil {
-		c.dnsCache = c.initDNSCacheFunc()
-	}
-	if c.dnsCache == nil {
-		c.initializeMemoryCache()
-	}
-	// The name-wide negative cache is a bounded in-memory HOT cache and is independent of
-	// whichever exact backend is configured. Initialising it from initializeMemoryCache
-	// meant a deployment with a persistent exact cache never got one at all: every
-	// NXDOMAIN would be recorded only under its own QTYPE and the name would cost one
-	// upstream query per record type, which is the whole thing this cache exists to avoid.
-	c.initializeNXDomainCache()
+	c.initializeCaches()
+}
+
+// initializeCaches builds and publishes the cache backends the lookup path uses.
+//
+// It runs at most once and is called from two places: box.New (Router.AttachCacheStores, after the
+// cache-file service is registered and before any component starts) and Start. The cache-file
+// factory resolves its service from the context, and box.New registers that service AFTER
+// NewRouter, so the stores cannot be built at construction. Publishing them in Start alone was a
+// data race: the provider component starts BEFORE the dns-router in Box.startComponents, and its
+// download resolves its own hostname through this client - the lookup reached loadResponse while
+// Start was still assigning these fields (CI race report: read at loadResponse vs the write at
+// Start, on 8d93dc21a).
+func (c *Client) initializeCaches() {
+	c.cacheInitOnce.Do(func() {
+		if c.initRDRCFunc != nil {
+			c.rdrc = c.initRDRCFunc()
+		}
+		if c.initDNSCacheFunc != nil {
+			c.dnsCache = c.initDNSCacheFunc()
+		}
+		if c.dnsCache == nil {
+			c.initializeMemoryCache()
+		}
+		// The name-wide negative cache is a bounded in-memory HOT cache and is independent of
+		// whichever exact backend is configured. Initialising it from initializeMemoryCache
+		// meant a deployment with a persistent exact cache never got one at all: every
+		// NXDOMAIN would be recorded only under its own QTYPE and the name would cost one
+		// upstream query per record type, which is the whole thing this cache exists to avoid.
+		c.initializeNXDomainCache()
+	})
 }
 
 // backgroundRefreshSuppressed reports whether the sleep authority forbids a speculative cache
