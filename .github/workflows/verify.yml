@@ -790,7 +790,7 @@ jobs:
         # Every `-race` invocation in the repository, and what it actually covers:
         #
         #   verify.yml (here)          TRAFFICCLASS, TRAFFICSCHED, DIALER, DIRECT, TUN,
-        #                              ROUTE, ADAPTER   - push, every push
+        #                              ROUTE, ADAPTER, DNS   - push, every push
         #   server-linux-amd64.yml     masque, http, naive, ROUTE, httpclient
         #                              - workflow_dispatch WITH deep_checks=true
         #   client-macos.yml           masque(x2), http, naive, ROUTE, httpclient, TRAFFICSCHED
@@ -897,6 +897,13 @@ jobs:
           # suites with no start-up publication of this kind, so they stay at one pass.
           go test -race -count=1 -timeout 20m -tags "$tags" ./experimental/libbox/ ./provider/remote/
           go test -race -count=3 -timeout 30m -tags "$tags" .
+          # The DNS client publishes its network manager from Start while a provider download's
+          # lookup goroutine reads it during the same Scope.Start - D-14 was exactly that race. The
+          # deterministic test for it lives in this package, and until this line existed it only ran
+          # NON-race (linux-dns-verify and the macOS unit step), so the push gate kept sampling the
+          # race through the root package's -count=3 instead of running the oracle. Measured at
+          # ~16 s on the development host, against the step's 30 m timeout.
+          go test -race -count=1 -timeout 20m -tags "$tags" ./dns/...
 
       - name: race on the configuration surface
         # The configuration surface is a separate step because the `option` package's TEST
