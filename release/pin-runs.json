@@ -36,7 +36,7 @@
     "and the gitlinks, the lock snapshots them, and `pin`/`head_sha` here only say which run or",
     "observation was about which revision."
   ],
-  "recorded_at": "2026-11-29",
+  "recorded_at": "2026-12-01",
   "parent_runs": [
     {
       "repo": "Piggy-Cat-bit-shadow/JiejieBox",
@@ -710,21 +710,22 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing",
       "branch": "dev",
-      "tip": "b94641703f75c98f39ca8d5b63112a84a8c2ca7a",
-      "pin": "c34e519f3fca",
-      "relation": "ahead",
+      "tip": "4f6e9634fb3605f789d364f5ca98d0dd06b13ef5",
+      "pin": "4f6e9634fb36",
+      "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-01",
-      "note": "0.1.58 candidate: the bufio vectorised-read fix (c34e519f3fca) is AHEAD of dev; dev still points at the previous pin b94641703f75. Observed with git ls-remote origin refs/heads/dev on 2026-12-01, before any push. This becomes identical only after the commit reaches a ref the module fetch can read."
+      "note": "0.1.58 candidate: the checkptr-safe Windows sockaddr fix (4f6e9634fb36) is the dev tip after the fast-forward push b94641703f75..4f6e9634fb36. Observed with git ls-remote origin refs/heads/dev on 2026-12-01, after the push."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
-      "tip": "13fc1d5f19f1aefcb58cb6c98c9abf89eddd20b2",
-      "pin": "13fc1d5f19f1",
+      "tip": "f13bd4869eaba7d7dc6be2e93ce120dadda002bd",
+      "pin": "f13bd4869eab",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-11-30"
+      "observed_at": "2026-12-01",
+      "note": "0.1.58 candidate: the dying-reaper exit fix (f13bd4869eab) is the dev tip after the fast-forward push 13fc1d5f19f1..f13bd4869eab; 13fc1d5f19f1 was the tip before that push. Observed with git ls-remote origin refs/heads/dev on 2026-12-01."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
@@ -779,12 +780,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/mieru",
       "branch": "main",
-      "tip": "543072ab559b412738ce7d5ce47709ca9ba234a1",
-      "pin": "587b5361715e",
-      "relation": "ahead",
+      "tip": "d8344fdd440851b009221a026cba49c3cd06fb1b",
+      "pin": "d8344fdd4408",
+      "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-01",
-      "note": "0.1.58 candidate: the handshake-budget fix (587b5361715e) is AHEAD of main; main still points at the previous pin 543072ab559b. Observed with git ls-remote origin refs/heads/main on 2026-12-01, before any push."
+      "note": "0.1.58 candidate: d8344fdd4408 is a merge commit carrying both the caller-bounded SOCKS5 handshake (587b5361715e) and the credential cipher cache (085775ab..). It is the main tip after the fast-forward push 543072ab559b..d8344fdd4408. Observed with git ls-remote origin refs/heads/main on 2026-12-01."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/cronet-go",
