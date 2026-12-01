@@ -1435,6 +1435,10 @@ REFRESH = INCOMPLETE
 10. Re-run the relevant acceptance checks
 11. Recognize superseded approaches
 12. Avoid known reasonable-but-wrong changes
+13. Tell a stable symbol reference from a transient line number
+14. Separate what the docs DECLARE from what the tree IMPLEMENTS
+15. Read the release fact block for the version just shipped
+16. Know what each cited gate does NOT check
 ```
 
 如果仍有重要子系统需要全仓库考古：
@@ -1490,3 +1494,65 @@ future AI reads only the necessary delta
 本系统的目的是：
 
 > **保留那些重建成本高昂的上下文，同时把实现事实留在源码中、把变更事实留在 Git 中。**
+
+---
+
+# 43. 四条由实际故障引出的强制区分（Four distinctions forced by real failures）
+
+本节不是风格建议。每一条都对应 0.1.58 发布周期里一次**实际发生**的失效，因此写明"不这么做会怎样"——
+下一次刷新需要知道这条约束为什么存在，而不是照抄它。
+
+## 43.1 引用必须区分「稳定符号」与「瞬时行号」
+
+- **故障一（钉住的修订漂移）**：`ACCEPTANCE.md:339`、`modules/buffer-ownership.md:33/107/161` 共四处把
+  `1729220c46c4` 写成"splice 路径上确切的 pinned sing 修订版"；而 `go.mod` 当前把 sing 替换为
+  `...-4f6e9634fb36`。pin 移动了，叙述没有，门禁也不读叙述。
+- **故障二（文件名与行号来自不同文件）**：同一条「owned-datagram 成功时转移所有权、完全跳过释放」的结论，
+  `modules/buffer-ownership.md:77` 引 `transport/http/client_h3.go:507`，`modules/masque-connectip.md:113`
+  引同文件 `:511`。该结论的真实位置是 `transport/masque/session.go` 的 `(*session).writePackets`：那里
+  `:496-501` 是 `SendDatagramOwned` 成功后 `continue`（因此跳过释放），`:507` 是 `datagram.Release()`。
+  而 `transport/http/client_h3.go` 的 507 / 511 行分别只是 `Host: c.authority` 与 `return nil, err`。
+  也就是说：**行号来自正确的文件，文件名却被换成了另一个文件**，两个模块还各自换成了不同的行号。
+  读者顺着任一引用只会读到无关代码，且无法判断哪个才是真的。
+- **规则**：
+  - 需要在重构后仍然成立的定位，写成「路径 + 符号名」（函数 / 类型 / 字段）；行号只允许出现在
+    「截至某提交」的陈述里，并必须同时写明该提交。
+  - 引用某个依赖修订时，写当前 `go.mod` / 锁文件里的实际值；刷新时把知识库里所有 pin 与锁文件对一遍。
+  - 刷新时对每处行号引用做一次符号复核；复核不通过就改成符号形式，而不是留着旧行号。
+- **不这么做的后果**：读者按引用找不到东西，会判定整个知识库不可信，从而不再引用它——知识库的价值是
+  被引用，不是被留存。
+
+## 43.2 必须区分「文档声称」与「实际存在」
+
+- **故障**：`docs/TESTFLIGHT-MAC.md` 描述了 TestFlight 的人工流程，`modules/ci-release.md` 写「TF 在内核正式版
+  验收后独立进行」，措辞读起来像已有能力；但树里**没有任何 TestFlight 工作流**，0.1.58 发布周期才补上。发布时
+  才发现「文档说有、代码里没有」。
+- **规则**：证据分级（§16）新增一级 `DECLARED-NOT-IMPLEMENTED`——文档或注释声明了某项能力，但树里找不到实现或
+  接线。该级条目必须进对应模块的 `Known limitations` 或 `Follow-up`，不得只写在正文叙述里。
+- **不这么做的后果**：这是最容易被继承的一类错误。下一轮读者引用上一轮的措辞，而措辞比代码活得久。
+
+## 43.3 每次刷新必须留下可核对的发布事实块
+
+- **故障**：0.1.58 发布时要重建 tag → 剥离 SHA、附件清单、客户端契约、TF 状态，全部靠现场查询；知识库里
+  没有一处能直接对照。
+- **规则**：`modules/ci-release.md` 的每次刷新，在该版小节内记录：
+
+  | 字段 | 要求 |
+  |---|---|
+  | 内核 tag → 剥离 SHA | 两段都要，`^{}` 的提交 | 
+  | 附件 | 名称清单与数量 |
+  | `SHA256SUMS` | 是否存在 |
+  | Satelite | tag / 客户端 SHA / versionCode / 双 ABI 名称 |
+  | TestFlight | iOS 与 macOS **各自**的实际状态：已上传 / 处理中 / 阻塞及阻塞原因 |
+  | 运行 | 内核、Satelite、TF 各自的 run ID |
+
+- **不这么做的后果**：下一轮刷新的起点是「上一版到底发布了什么」，不是「上一版大概做了什么」。
+
+## 43.4 门禁必须写清它不检查什么
+
+- **故障**：`check-knowledge-facts.py` PASS 被当成「知识库一致」，而它既不检查行号、也不检查文档与工作流的
+  对应关系（见 43.1 与 43.2 的实例）。
+- **规则**：指南里每提到一个门禁，同时写明它覆盖什么、**不覆盖什么**。「门禁 PASS」只等于其声明范围内通过。
+- **不这么做的后果**：把门禁当成覆盖它没做的事，就是把「没测」读成「没问题」。本项目在 race 门（`-count=1`
+  对并发只是抽样）与 iOS 归档日志（`tail` 吞掉诊断行）上各踩过一次同形的坑。
+
