@@ -108,6 +108,12 @@ func TestPortProbeExhaustionIsAnError(t *testing.T) {
 // occupation, access denial, resource exhaustion and unknown failures must reach the fatal path,
 // otherwise `go test` exits 0 while both IPv6 business cases silently disappear.
 func TestIPv6LoopbackUnavailableClassification(t *testing.T) {
+	// Every errno the platform lists as "no IPv6 here" must be accepted, including the real Winsock
+	// numbers that Windows adds on top of Go's synthetic constants.
+	for _, errno := range ipv6UnavailableErrnos() {
+		require.True(t, ipv6LoopbackUnavailableError(errno),
+			"%v means the stack has no IPv6 loopback, so a skip is legitimate", errno)
+	}
 	maySkip := []struct {
 		name string
 		err  error

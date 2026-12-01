@@ -10,7 +10,6 @@ import (
 	"net/netip"
 	"strconv"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -368,17 +367,20 @@ func TestMieruFQDDestinationRoundTrip(t *testing.T) {
 // address occupation, access denial, resource exhaustion and unknown failures are real failures.
 // Skipping them would drop TestMieruIPv6Loopback and TestMieruFallbackIPv6Endpoint from the run while
 // `go test` still exits 0 - which is exactly what C6-P2-01 reported.
+//
+// The errno list is platform-specific on purpose: the syscall constants Go exposes on Windows are
+// synthetic, so the real Winsock numbers have to be listed too (see
+// ipv6_unavailable_windows_test.go).
 func ipv6LoopbackUnavailableError(err error) bool {
-	switch {
-	case err == nil:
-		return false
-	case errors.Is(err, syscall.EAFNOSUPPORT), // IPv6 disabled: address family not supported
-		errors.Is(err, syscall.EPROTONOSUPPORT), // IPv6 disabled: protocol not supported
-		errors.Is(err, syscall.EADDRNOTAVAIL):   // stack present but [::1] is not assigned
-		return true
-	default:
+	if err == nil {
 		return false
 	}
+	for _, target := range ipv6UnavailableErrnos() {
+		if errors.Is(err, target) {
+			return true
+		}
+	}
+	return false
 }
 
 func freeIPv6PortForBothTransports(t *testing.T) uint16 {
