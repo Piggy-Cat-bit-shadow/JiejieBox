@@ -712,6 +712,15 @@
       "event": "workflow_dispatch",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46560738687"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
+      "run_id": 46585591923,
+      "head_sha": "5e57dcd6d4c32a8ac1a62ce1eab2249b18a01d81",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46585591923"
     }
   ],
   "child_runs": [],
@@ -789,12 +798,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/mieru",
       "branch": "main",
-      "tip": "d8344fdd440851b009221a026cba49c3cd06fb1b",
-      "pin": "d8344fdd4408",
+      "tip": "f66c64ab4d806edccac7fcde99f0375db7123bdf",
+      "pin": "f66c64ab4d80",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-01",
-      "note": "0.1.58 candidate: d8344fdd4408 is a merge commit carrying both the caller-bounded SOCKS5 handshake (587b5361715e) and the credential cipher cache (085775ab..). It is the main tip after the fast-forward push 543072ab559b..d8344fdd4408. Observed with git ls-remote origin refs/heads/main on 2026-12-01."
+      "note": "0.1.58 candidate: f66c64ab4d80 wakes the stream underlay's reader again after the sessions are closed, so a torn-down stream underlay no longer keeps its TCP connection for readOneSegmentTimeout (60-120 s). It is the main tip after the fast-forward push d8344fdd4408..f66c64ab4d80. Observed with git ls-remote origin refs/heads/main on 2026-12-01."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/cronet-go",
