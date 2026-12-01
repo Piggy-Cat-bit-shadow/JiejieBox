@@ -657,9 +657,11 @@ IMPLEMENTED-VERIFIED       有具体 run ID + 产物/回读
 - **主落点与镜像**：claim status 的**主落点**是对应模块的 `Known limitations`/`Follow-up`；`modules/ci-release.md`
   的发布事实块与 §40 的 declared-vs-implemented 表是**镜像**，必须与主落点一致，不得只写在镜像里。
 - **判定检查（可复跑）**：用 `git ls-files '.github/workflows/*' 'scripts/*'` 与 registry/服务注册判断
-  「有无实现或接线」；用 `gh run list --commit <sha>` / artifact 判断「有无执行证据」。无实现或接线 →
-  `DECLARED-NOT-IMPLEMENTED`；有实现、无执行证据 → `IMPLEMENTED-NOT-RUN`；执行被钥匙串/签名/设备/凭证
-  阻塞 → `IMPLEMENTED-BLOCKED`；有具体 run ID + 产物回读 → `IMPLEMENTED-VERIFIED`。
+  「有无实现或接线」；用 `gh run list --commit <sha>` / artifact 判断「有无执行证据」。workflow 仅文件存在
+  不等于接线：还要看 `on:`/调用方（`grep -n '^on:' .github/workflows/<file>`、`gh workflow list`），
+  无触发入口或无调用方仍判 `DECLARED-NOT-IMPLEMENTED`。四态映射：无实现或接线 → `DECLARED-NOT-IMPLEMENTED`；
+  有实现/接线、无执行证据 → `IMPLEMENTED-NOT-RUN`；执行被钥匙串/签名/设备/凭证阻塞 → `IMPLEMENTED-BLOCKED`；
+  有具体 run ID + 产物回读 → `IMPLEMENTED-VERIFIED`。
 
 ---
 
@@ -1530,9 +1532,9 @@ future AI reads only the necessary delta
 
 ## 43.1 引用必须区分「稳定符号」与「瞬时行号」
 
-本节所有行号与计数均**截至 `301065841`**（除本节自身修订外与 `8da2b7b36` 同内容）。
+本节引用的文件行号**截至 `e312cf457`**（远端 `testing` 可见；实测被引文件自该提交未改）。11 行计数是**本文所在提交的工作树**上的结果，用 `git log -1 --format=%H -- KNOWLEDGE/REFRESH.md` 解析当前提交；不把某个本地提交当作永久锚点。
 
-- **故障一（钉住的修订漂移）**：`ACCEPTANCE.md:339`、`modules/buffer-ownership.md:33/107/161`（行号截至 `8da2b7b36`）共四处把
+- **故障一（钉住的修订漂移）**：`ACCEPTANCE.md:339`、`modules/buffer-ownership.md:33/107/161` 共四处把
   `1729220c46c4` 写成"splice 路径上确切的 pinned sing 修订版"；而 `go.mod` 与 `source-lock.json` 当前是
   `4f6e9634fb36`。pin 移动了，叙述没有，门禁也不读叙述。
   （`git grep -n '1729220c46c4' -- KNOWLEDGE` 为 11 行；其中 2 行是本指南自身引用，其余 9 行是既有引用——
