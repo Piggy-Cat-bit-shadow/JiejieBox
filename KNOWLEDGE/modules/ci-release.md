@@ -28,11 +28,11 @@
 
 ### 本版新增或变更的门禁（Gates）
 
-| 门禁 | 变化 |
-|---|---|
-| `verify.yml` 的 race step | 根包改 `-count=3`；新增 `./dns/...`（D-14 的确定性 oracle 从此真正在 CI 执行，此前只被编译） |
-| `apple-testflight.yml` | 新增：`preflight` 只打印身份/profile 计数；`upload` 归档+签名+上传，签名只发生在那台 Mac |
-| 依赖模块测试 | `scripts/ci/run-pinned-module-tests.sh` 接入 `verify` |
+| 门禁 | covers | does-not-cover | evidence / re-check |
+|---|---|---|---|
+| `verify.yml` 的 race step | 根包（`-count=3`）与 `./dns/...`、libbox、provider/remote 的 `-race` 执行；D-14/D-15 的确定性 oracle | 非 race 构建、真实设备、未列出的包；`-count=3` 仍是采样 | `verify.yml` 的 race job 日志；`gh run view 46717383407 --json jobs` |
+| `apple-testflight.yml` | 预检（身份/profile 计数）；归档/签名/上传，签名只在签名 Mac 上执行 | 不能解锁钥匙串、不能替代真实 TestFlight 验收；macOS 面未开始 | run `46756242325`（预检 success）、`46759984250`（CodeSign 失败）；`gh run view <id> --json jobs` |
+| `scripts/ci/run-pinned-module-tests.sh` | 执行 pinned mieru 模块的 2 个协议用例，含负例自检 | 不覆盖其他依赖模块；只证明这两个用例在该 pin 上通过 | `verify.yml` 该 step 的日志；脚本 `--self-test` |
 
 ## 0.1.46 正式发布与前置检查（Observed release and preflight）
 
@@ -678,7 +678,10 @@ DEFAULT_BUILD_TAGS_OTHERS … the same list with with_naive_outbound removed
   - **所需环境/凭证**：在 runner 会话中解锁该钥匙串（需登录口令，应进受保护 secret），或建一个专用签名
     钥匙串并把口令放进受保护 secret 后由工作流解锁。
   - **下一步**：配置后以 `mode=upload`、`platform=ios|macos|both` 重跑同一 tag。
-  - **证据**：run `46759696748` 的 `sign, export and upload` 步骤日志；`46759984250` 同因失败。
+  - **证据**：run `46759984250` 的 `sign, export and upload` 步骤：`errSecInternalComponent` /
+    `Command CodeSign failed`。更早的 run `46759696748` 在 `install the App Store profiles for this run`
+    步骤因 profile 目标目录不存在而失败（`No such file or directory`），该次未进入签名，**不是** CodeSign
+    证据；此后工作流在安装步骤加了 `mkdir -p`（`apple-testflight.yml` 的 install 步骤），该目录问题已修。
 - **Satelite 与内核的版本一致性由人工保证**：`coreCommit` 是发版前手填的内核剥离 SHA，没有门禁校验它等于
   对应 tag 的剥离 SHA；本轮靠回读 `build-info.json` 才发现一致。
 
@@ -687,5 +690,15 @@ DEFAULT_BUILD_TAGS_OTHERS … the same list with with_naive_outbound removed
 - D-15 的缓存发布目前只有根包 provider 用例作为 oracle（`-count=3` 抽样），缺一条确定性用例。
 - `Router.AttachCacheStores` 是导出 API，必须晚于 `adapter.CacheFile` 注册调用；过早调用会永久锁到 memory
   cache。godoc 尚未写这条顺序约束（见 `INVARIANTS.md` A22）。
-- `KNOWNLEDGE` 自身的行号引用尚未纳入门禁；`REFRESH.md` §43.1 要求产出一张 `path:line → symbol → commit`
-  复核表，本轮只在相关模块上人工核对了被引用的两处（见 `modules/buffer-ownership.md` 的注记）。
+- **`path:line → symbol → commit` 复核表（本轮刷新状态：`REFRESH = INCOMPLETE`）**：§40 第 13 条要求覆盖本次
+  刷新涉及模块的每一处 `path:line`。本轮只完成了**被修改行**的核对（下表）；这 5 个知识文件里其余约 150 处
+  既有 `path:line` 尚未逐条产出复核表，因此本条按 `REFRESH.md` §40 记为 `INCOMPLETE`，不能当作已完成。
+  下一条动作：把这些引用符号化/带提交化，或生成完整复核表后再改为 `COMPLETE`。
+
+  | path:line | symbol | commit |
+  |---|---|---|
+  | `transport/masque/session.go:496` | `(*session).writePackets` 的 `s.ownedDatagrams != nil` 分支 | `1a7b3ebe5d` |
+  | `transport/http/client_h3.go:690` | `(*http3RequestDatagramStream).SendDatagramOwned` | `1a7b3ebe5d` |
+  | `KNOWLEDGE/ACCEPTANCE.md:339` | 8.5 的 `splicePipe2`（原 pin 结论 + 降级注记） | `7f0e59429c` |
+  | `KNOWLEDGE/modules/buffer-ownership.md:33/107/161` | pin `1729220c46c4` 的降级注记 | 外部 pin `4f6e9634fb36` |
+  | `KNOWLEDGE/modules/masque-connectip.md:113` | M1 的 owned 分支与稳定符号 | `7f0e59429c` |

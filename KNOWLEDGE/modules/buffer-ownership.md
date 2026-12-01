@@ -104,7 +104,7 @@ B6–B10 的依据包括**地址范围测试**（`quic_ownership_test.go:314-350
 `docs/internal/fork-splice-silent-stall.md` 不可替代：它是这个缺陷及其修复的唯一记录。
 
 * 历史缺陷在 `Pipe2` 成功之前就报告交接，于是一次建立失败会阻止用户态回退，并可能在不搬运任何数据的情况下停掉拷贝。
-* 在 pinned `sing` 修订版 `1729220c46c4` 中（**注意：当前 pin 已移到 `4f6e9634fb36`，本结论未在新 pin 上重新验证**），`common/bufio/splice_linux.go` 在 `splicePipe2` 失败时返回 `handed=false`，只在管道存在之后才置 `handed=true`。`splice_actual_linux_test.go` 包含一个强制失败的回归测试。这一点已在该 pin 上通过源码验证；本次 Windows 刷新没有执行 Linux 运行。
+* 在 pinned `sing` 修订版 `1729220c46c4` 中（**注意：当前 pin 已移到 `4f6e9634fb36`，本结论未在新 pin 上重新验证，按 `REFRESH.md` §43.1 降级为 `UNVERIFIED`**），`common/bufio/splice_linux.go` 在 `splicePipe2` 失败时返回 `handed=false`，只在管道存在之后才置 `handed=true`。`splice_actual_linux_test.go` 包含一个强制失败的回归测试。这一点已在该 pin 上通过源码验证；本次 Windows 刷新没有执行 Linux 运行。
 * splice 计数器衡量的是**接受**，而不是一次内核 splice（`c02d7cc8e` 把它们重命名为 `spliceReasonHandoverAccepted` / `Accepted` / `AcceptanceRatio()`）；另有一个源码级测试禁止旧的 `Successes` / `successes=` / `"splice success"` / `"splice ratio"` 名称。
 
 决定内核 splice 能否介入的条件包括调用顺序、接口契约和失败后的回退行为：
@@ -158,7 +158,7 @@ B6–B10 的依据包括**地址范围测试**（`quic_ownership_test.go:314-350
 | 无竞态 | **`BLOCKED_BY_ENVIRONMENT`**——`-race` 需要 cgo，而没有 C 编译器 | Linux/macOS 或 Windows+gcc |
 | kTLS 读路径修复 | **`VERIFIED_SOURCE`**——与参照文本一致，且该包在此无法编译 | 需要 Linux |
 | `unix.Splice()` 真正在运行 | **此处为 `UNVERIFIED`**——sing fork 声明了 `linux-splice-proof`，但本次校准没有检查到精确 pin 的运行 | 检查一个匹配的工作流运行 |
-| splice 静默停滞 | **在 sing pin 中已修复**——该修复见于 `1729220c46c4`，其 `splice_linux.go` 在 `Pipe2` 失败时返回未交接。**当前 pin 已移到 `4f6e9634fb36`，未在新 pin 上重新验证**。`docs/internal/fork-splice-silent-stall.md` 是历史记录。 | 检查确切的 pinned `common/bufio/splice_linux.go` 并运行其 Linux 回归测试 |
+| splice 静默停滞 | **在 sing pin 中已修复**——该修复见于 `1729220c46c4`，其 `splice_linux.go` 在 `Pipe2` 失败时返回未交接。**当前 pin 已移到 `4f6e9634fb36`，未在新 pin 上重新验证，按 `REFRESH.md` §43.1 降级为 `UNVERIFIED`**。`docs/internal/fork-splice-silent-stall.md` 是历史记录。 | 检查确切的 pinned `common/bufio/splice_linux.go` 并运行其 Linux 回归测试 |
 
 ---
 
