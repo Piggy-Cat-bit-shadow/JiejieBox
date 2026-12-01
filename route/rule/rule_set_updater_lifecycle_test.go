@@ -376,6 +376,101 @@ func TestCloseDoesNotWaitForARefreshItStartedItself(t *testing.T) {
 	}
 }
 
+// TestASlowRefreshDoesNotCompressTheUpdateInterval is D-02's own judgment, separate from the
+// cancellation one.
+//
+// # The contract
+//
+// `update_interval` is a floor BETWEEN refreshes, measured from the end of one to the start of the
+// next. Scheduling it from the moment a refresh STARTED means any refresh slower than the interval is
+// already overdue when it finishes, the timer is reset to zero, and the loop immediately fetches
+// again: for a slow or failing server the configured interval becomes no rate limit at all, at one
+// `runtime.GC()` per round.
+//
+// # Why this needs its own case
+//
+// The cancellation test (TestCloseDoesNotWaitForARefreshItStartedItself) also drives the timer into
+// the overdue state, so reverting ONLY this scheduling line leaves that test green - the scheduling
+// half of the fix would then have no red control of its own. This case observes the gap directly: the
+// first response is deliberately slower than the interval, and the second request must not arrive
+// until a full interval has passed since the first one finished.
+//
+// The margin is deliberately large (an interval of 200 ms, a first response of 600 ms, and a floor of
+// 100 ms) so the assertion reads "was there any back-off at all", not "was the timer punctual". The
+// old behaviour lands near zero.
+func TestASlowRefreshDoesNotCompressTheUpdateInterval(t *testing.T) {
+	const (
+		interval            = 200 * time.Millisecond
+		firstResponseDelay  = 600 * time.Millisecond
+		requiredBackoff     = 100 * time.Millisecond
+		secondRequestBudget = 5 * time.Second
+	)
+	payload := newRemoteRuleSetPayload(t)
+
+	firstResponseDone := make(chan time.Time, 1)
+	secondRequest := make(chan time.Time, 1)
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if requests.Add(1) == 1 {
+			// Slow enough that the interval has already elapsed when this finishes: the state in
+			// which a start-relative schedule is overdue.
+			time.Sleep(firstResponseDelay)
+			_, _ = writer.Write(payload)
+			select {
+			case firstResponseDone <- time.Now():
+			default:
+			}
+			return
+		}
+		select {
+		case secondRequest <- time.Now():
+		default:
+		}
+		_, _ = writer.Write(payload)
+	}))
+	defer server.Close()
+
+	ruleSet, err := NewRemoteRuleSet(context.Background(), log.NewNOPFactory().Logger(),
+		"updater-interval-floor", option.RuleSet{
+			Type:   C.RuleSetTypeRemote,
+			Format: C.RuleSetFormatBinary,
+			RemoteOptions: option.RemoteRuleSet{
+				URL:            server.URL,
+				UpdateInterval: badoption.Duration(interval),
+			},
+		})
+	require.NoError(t, err)
+	ruleSet.httpClient = server.Client()
+
+	updater := NewRuleSetUpdater(context.Background(), []adapter.RuleSet{ruleSet})
+	require.NotNil(t, updater)
+	updater.Start()
+	defer func() { _ = updater.Close() }()
+
+	var finished time.Time
+	select {
+	case finished = <-firstResponseDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first refresh never completed")
+	}
+
+	var arrived time.Time
+	select {
+	case arrived = <-secondRequest:
+	case <-time.After(secondRequestBudget):
+		// Current code waits a full interval, so the second request does arrive inside this budget.
+		t.Fatal("no second refresh arrived: the loop stopped instead of backing off")
+	}
+
+	gap := arrived.Sub(finished)
+	// The gap is measured from the time the FIRST response finished being written, so it is a lower
+	// bound on the real backoff (the client still has to read and commit the body).
+	require.GreaterOrEqual(t, gap, requiredBackoff,
+		"the next refresh started %s after the previous one finished, with update_interval=%s: "+
+			"the interval is being measured from the start of a refresh, so a slow server turns it "+
+			"into no rate limit at all", gap, interval)
+}
+
 // TestCloseBeforeStartDoesNotBlock is the rollback path.
 //
 // Router registers updater.Close at StartStateStart and only calls Start at StartStatePostStart, so a

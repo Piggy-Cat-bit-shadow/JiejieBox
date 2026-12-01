@@ -289,36 +289,51 @@ func TestIdleReleaseReturnsTheRealEngineToZeroAndTheNextDialRebuildsIt(t *testin
 // following releases. Those steps are bounded - they do not repeat with generations - while a leak
 // repeats exactly once per generation.
 //
-// # Why these numbers
+// # Why these numbers, and what this oracle cannot see
 //
 // The engine's measured per-generation footprint is 2 threads while resident (41 -> 43, and 43 -> 41
-// back on release), so a leaking implementation would land at 2 x (generations measured) above the
-// baseline. The FIRST generation is a warm-up and not part of the span: the process-wide pool is
-// still being completed during it (measured: a 17 -> 20 span across the first eight generations of a
-// fresh process, and 0..+1 spans in every later one), and that one-time completion is exactly the
-// "resident" cost the judgement above excludes. Measuring generations 2..10 leaves a leak signal of
-// 2 x 9 = 18 against a drift budget of 4 - more than four times the largest non-engine step observed
-// (2) and more than twice what a ONE-thread-per-generation leak (9) would produce.
+// back on release), so a leaking implementation lands at 2 x (generations in the span) above where it
+// started. The first generation is a warm-up and not part of the span: the process-wide pool is still
+// being completed during it.
 //
-// The per-generation contract assertions below run on every platform. Only the thread half is
-// gated, because processThreadCount has a real implementation on Windows alone (see
-// thread_census_other_test.go); when it reports "not measured" this test logs that and does not
-// pretend the span was checked.
+// The drift budget used to be 4, and that was measured - not reasoned - to be too tight. Six fresh
+// processes on windows/amd64 (2026-12-01) produced these settled series over generations 2..12:
+//
+//	[17 19 19 19 19 20 20 20 20 20 21]   span +4
+//	[16 19 19 19 19 20 20 20 20 20 20]   span +4
+//	[17 19 19 19 19 19 20 20 20 21 21]   span +4
+//	[19 19 19 19 19 20 20 20 20 20 20]   span +1
+//	[16 18 18 18 18 18 19 19 19 19 19]   span +3
+//	[17 19 19 19 19 19 20 20 20 20 21]   span +4
+//
+// A nine-generation span in the previous configuration reached +5. So the non-engine drift over an
+// eleven-generation span reaches 5, and a budget of 4 flakes on a fresh process - which it did (2 of 6
+// fresh runs red while the same process passed with -count=20). The budget is 7 for an 11-generation
+// span: a ONE-thread-per-generation leak produces 11 and a two-thread leak 22, both far above it.
+//
+// A SHAPE assertion was tried and rejected: "the tail must be level, because the runtime's steps
+// settle and a leak never flattens". The series above falsify it - the runtime steps as late as
+// generation 12 (see the first and third lines), so a level tail is not a property of the healthy
+// case either.
+//
+// What this oracle therefore cannot see: a leak slower than about one thread per two generations is
+// indistinguishable from the Go runtime's own M retention on this probe. It is a thread-count oracle,
+// not a memory oracle; MEM-01's other half (the engine must be released and rebuilt) is asserted
+// deterministically above, per generation, on every platform.
 func TestRepeatedEngineGenerationsDoNotAccumulateThreads(t *testing.T) {
 	echo := startNaiveCarrierEcho(t)
 	port, certificate := startNaiveCarrierInbound(t, &naiveCarrierRouter{target: echo})
 	outbound, _ := newLazyNaiveOutbound(t, port, certificate, nil)
 
 	const (
-		generations       = 10
-		threadCensusDrift = 4
+		generations       = 12
+		threadCensusDrift = 7
 	)
 	if _, haveThreadCensus := processThreadCount(); !haveThreadCensus {
 		t.Log("MEASURED no process thread census on this platform: the thread span is NOT checked here")
 	}
 
-	var settledFirst, settledLast int
-	spanOpened := 0
+	settledSeries := make([]int, 0, generations)
 	for generation := 1; generation <= generations; generation++ {
 		conn := naiveRoundTrip(t, outbound, "generation")
 		require.NoError(t, conn.Close())
@@ -337,26 +352,25 @@ func TestRepeatedEngineGenerationsDoNotAccumulateThreads(t *testing.T) {
 			continue
 		}
 		t.Logf("MEASURED settled threads after generation %d: %d", generation, settled)
-		if generation == 1 {
-			// Warm-up: the pool is still being completed. See "Why these numbers".
-			continue
-		}
-		if spanOpened == 0 {
-			spanOpened = generation
-			settledFirst = settled
-		}
-		settledLast = settled
+		settledSeries = append(settledSeries, settled)
 	}
 
-	if settledFirst == 0 {
+	if len(settledSeries) < 4 {
+		// The census either does not exist on this platform or never settled. The per-generation
+		// contract assertions above still ran; the thread half is not pretended.
 		return
 	}
-	t.Logf("MEASURED thread span over generations %d..%d: %d -> %d (budget %d)",
-		spanOpened, generations, settledFirst, settledLast, threadCensusDrift)
+	// The first settled sample is the warm-up generation.
+	settledSeries = settledSeries[1:]
+	settledFirst := settledSeries[0]
+	settledLast := settledSeries[len(settledSeries)-1]
+	t.Logf("MEASURED thread series over generations 2..%d: %v (span %+d, budget %d)",
+		generations, settledSeries, settledLast-settledFirst, threadCensusDrift)
+
 	require.LessOrEqual(t, settledLast, settledFirst+threadCensusDrift,
-		"engine generations %d..%d lifted the settled thread count from %d to %d, above the %d-thread "+
-			"budget for non-engine drift: a per-generation leak would be 2 threads each (%d total)",
-		spanOpened, generations, settledFirst, settledLast, threadCensusDrift, 2*(generations-spanOpened+1))
+		"engine generations 2..%d lifted the settled thread count from %d to %d, above the %d-thread "+
+			"budget for non-engine drift: a per-generation leak would be 2 threads each",
+		generations, settledFirst, settledLast, threadCensusDrift)
 }
 
 // settledThreadCount waits for the process's thread count to stop moving, then returns it.
