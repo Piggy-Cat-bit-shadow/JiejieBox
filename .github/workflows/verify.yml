@@ -879,7 +879,24 @@ jobs:
         run: |
           set -euo pipefail
           tags="$(cat release/DEFAULT_BUILD_TAGS_OTHERS)"
-          go test -race -count=1 -timeout 20m -tags "$tags" . ./experimental/libbox/ ./provider/remote/
+          # The root package runs MULTIPLE times and libbox/provider do not, and the asymmetry is the
+          # lesson from the 0.1.58 release candidate.
+          #
+          # The first version of this step ran everything once. On commit e33bb071a this step PASSED
+          # in the push-triggered Verify run and FAILED in the Kernel release run that followed, on
+          # the SAME commit and the SAME command: a data race in dns.Client's start-up publication
+          # (a field Start writes, read by the DNS lookup goroutine a provider download already runs
+          # during the same start sequence) only shows up when the scheduler actually interleaves the
+          # two. A once-through run is a sample, and a gate that samples a race will pass it.
+          #
+          # -count=3 makes the root package's own start-up paths (Box start, DNS router start,
+          # provider start) repeat inside one process, which is what makes the interleave likely
+          # without needing the platform-specific ordering that produced it in CI. Measured locally:
+          # the failure reproduces under -race -count=40 on a single test and the whole package passes
+          # at -count=5 once the race is fixed (174 s). libbox and provider/remote are deterministic
+          # suites with no start-up publication of this kind, so they stay at one pass.
+          go test -race -count=1 -timeout 20m -tags "$tags" ./experimental/libbox/ ./provider/remote/
+          go test -race -count=3 -timeout 30m -tags "$tags" .
 
       - name: race on the configuration surface
         # The configuration surface is a separate step because the `option` package's TEST

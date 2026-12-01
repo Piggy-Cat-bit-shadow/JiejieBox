@@ -51,7 +51,7 @@ func TestResetNetworkStillServesACachedAnswerOnTheSameNetwork(t *testing.T) {
 	client := newGenerationGuardedClient(t, &generation)
 	// The transport participates in environment hashing, so environmentHash reads the network manager.
 	// Its value is deliberately constant: this test is about a reset that does NOT move the environment.
-	client.networkManager = &generationNetworkManager{}
+	client.publishNetworkManager(&generationNetworkManager{})
 	transport := &fixedFingerprintTransport{tag: "boundary", environment: []string{"wifi"}}
 
 	router := &Router{

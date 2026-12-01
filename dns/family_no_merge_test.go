@@ -101,7 +101,7 @@ func TestLookupFamiliesNeverMergesGenerations(t *testing.T) {
 
 	var generation atomic.Uint64
 	client := newGenerationGuardedClient(t, &generation)
-	client.networkManager = &generationNetworkManager{}
+	client.publishNetworkManager(&generationNetworkManager{})
 	router := &Router{
 		logger: log.NewNOPFactory().Logger(),
 		transport: &fakeDNSTransportManager{

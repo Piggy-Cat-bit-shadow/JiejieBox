@@ -94,7 +94,7 @@ func TestInFlightAnswerIsDeliveredAndNotStored(t *testing.T) {
 
 	var generation atomic.Uint64
 	client := newGenerationGuardedClient(t, &generation)
-	client.networkManager = &generationNetworkManager{}
+	client.publishNetworkManager(&generationNetworkManager{})
 
 	transport := &stepwiseTransport{
 		tag:        "stepwise",
@@ -182,7 +182,7 @@ func TestInFlightAnswerIsDeliveredAndNotStored(t *testing.T) {
 		release: released,
 		address: netip.MustParseAddr("10.0.0.2"),
 	}
-	client.networkManager = &generationNetworkManager{}
+	client.publishNetworkManager(&generationNetworkManager{})
 	router.transport = &fakeDNSTransportManager{
 		transports:       map[string]adapter.DNSTransport{refresh.Tag(): refresh},
 		defaultTransport: refresh,

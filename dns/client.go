@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -51,7 +52,23 @@ type Client struct {
 	initRDRCFunc      func() adapter.RDRCStore
 	dnsCache          adapter.DNSCacheStore
 	initDNSCacheFunc  func() adapter.DNSCacheStore
-	networkManager    adapter.NetworkManager
+	// networkManager is published by Start and read by exchange paths that can already be running.
+	//
+	// # Why this is an atomic pointer and not a plain field
+	//
+	// `box.New` builds the DNS router (box.go:647) BEFORE it creates the network manager
+	// (box.go:663), so unlike powerGovernor this value genuinely cannot be resolved at construction -
+	// it is nil there. Start resolves it, and Start runs inside the Box's scope start while other
+	// components are already live: a provider download triggered by the same start sequence resolves
+	// its own hostname through this client, which reaches networkTransitionStable() from the dialer's
+	// LookupFamilies goroutine. A plain field made that a data race under the Go memory model, and
+	// the release gate caught it (race report: read at networkTransitionStable vs the write in
+	// Start, upstream: TestProviderDownloadDNSSystemResolverIsAllowed under Kernel release).
+	//
+	// Atomic keeps the read lock-free, which matters because it is on the `beginExchange` path, and
+	// keeps the published value single-assignment: nil means "Start has not run yet", and every
+	// reader already treats a nil manager as "no authority, assume stable" rather than a fault.
+	networkManager    atomic.Pointer[adapter.NetworkManager]
 	networkGeneration func() uint64
 	// powerGovernor is the fork's sleep authority, or nil where none is installed.
 	//
@@ -498,17 +515,40 @@ var errNetworkTransitioning = E.New("network is transitioning")
 // the reason this function is not simply a snapshot read), and the snapshot's lock only for a manager
 // that cannot answer the cheap way.
 func (c *Client) networkTransitionStable() bool {
-	if c.networkManager == nil {
+	manager := c.resolvedNetworkManager()
+	if manager == nil {
 		return true
 	}
-	if state, isState := c.networkManager.(adapter.NetworkTransitionState); isState {
+	if state, isState := manager.(adapter.NetworkTransitionState); isState {
 		return state.NetworkTransitionStable()
 	}
-	if snapshotter, isSnapshotter := c.networkManager.(adapter.NetworkTransitionSnapshotter); isSnapshotter {
+	if snapshotter, isSnapshotter := manager.(adapter.NetworkTransitionSnapshotter); isSnapshotter {
 		_, stable := snapshotter.NetworkTransitionSnapshot()
 		return stable
 	}
 	return true
+}
+
+// resolvedNetworkManager is the manager Start published, or nil before it runs.
+//
+// Every reader goes through here so the field itself is never touched directly: the atomic load is
+// the whole ordering argument, and a direct read would silently reintroduce the race this exists to
+// remove.
+func (c *Client) resolvedNetworkManager() adapter.NetworkManager {
+	published := c.networkManager.Load()
+	if published == nil {
+		return nil
+	}
+	return *published
+}
+
+// publishNetworkManager assigns the single value Start resolves, and is the only writer.
+func (c *Client) publishNetworkManager(manager adapter.NetworkManager) {
+	if manager == nil {
+		c.networkManager.Store(nil)
+		return
+	}
+	c.networkManager.Store(&manager)
 }
 
 // finishCacheKey decides whether a response may be stored, and under which environment.
@@ -569,8 +609,8 @@ func (c *Client) finishCacheKey(transport adapter.DNSTransport, key dnsCacheKey)
 // transport does not serve - see the environmentPins field for the ordering this exists to close.
 func (c *Client) transportEnvironment(transport adapter.DNSTransport) uint64 {
 	var current uint64
-	if c.networkManager != nil {
-		current = c.networkManager.NetworkEnvironment()
+	if manager := c.resolvedNetworkManager(); manager != nil {
+		current = manager.NetworkEnvironment()
 	}
 	pinned, loaded := c.environmentPins.Load(transport.Tag())
 	if loaded {
@@ -589,8 +629,8 @@ func (c *Client) transportEnvironment(transport adapter.DNSTransport) uint64 {
 func (c *Client) refreshTransportEnvironments() {
 	for _, transport := range c.knownTransports() {
 		var current uint64
-		if c.networkManager != nil {
-			current = c.networkManager.NetworkEnvironment()
+		if manager := c.resolvedNetworkManager(); manager != nil {
+			current = manager.NetworkEnvironment()
 		}
 		c.environmentPins.Store(transport, current)
 	}
@@ -651,7 +691,7 @@ func (c *Client) environmentHash(transport adapter.DNSTransport) uint64 {
 }
 
 func (c *Client) Start() {
-	c.networkManager = service.FromContext[adapter.NetworkManager](c.ctx)
+	c.publishNetworkManager(service.FromContext[adapter.NetworkManager](c.ctx))
 	// `powerGovernor` is deliberately NOT resolved here: it is read by the background refresh
 	// goroutine, so it is assigned once in NewClient, before the client is shared. See that
 	// assignment for the full reason.

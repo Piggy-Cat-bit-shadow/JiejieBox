@@ -56,7 +56,7 @@ import (
 func TestQueryDuringInterfaceNotificationUsesTheEpochItWasAskedIn(t *testing.T) {
 	var generation atomic.Uint64
 	client := newGenerationGuardedClient(t, &generation)
-	client.networkManager = &generationNetworkManager{}
+	client.publishNetworkManager(&generationNetworkManager{})
 
 	transport := &stepwiseTransport{
 		tag:     "ordering",
@@ -125,7 +125,7 @@ func TestQueryDuringInterfaceNotificationUsesTheEpochItWasAskedIn(t *testing.T) 
 func TestGenerationAdvancesOnlyOncePerReset(t *testing.T) {
 	var generation atomic.Uint64
 	client := newGenerationGuardedClient(t, &generation)
-	client.networkManager = &generationNetworkManager{}
+	client.publishNetworkManager(&generationNetworkManager{})
 
 	router := &Router{
 		logger: log.NewNOPFactory().Logger(),

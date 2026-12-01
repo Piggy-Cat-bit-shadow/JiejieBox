@@ -65,7 +65,8 @@ var (
 
 func TestTheSettledStateIsReadFromTheSnapshotWhenTheGetterIsAbsent(t *testing.T) {
 	manager := &transitionSnapshotOnlyManager{}
-	client := &Client{networkManager: manager}
+	client := &Client{}
+	client.publishNetworkManager(manager)
 
 	manager.stable.Store(true)
 	require.True(t, client.networkTransitionStable(),
@@ -90,7 +91,8 @@ func TestTheSettledStateIsReadFromTheSnapshotWhenTheGetterIsAbsent(t *testing.T)
 func TestTheLockFreeGetterIsPreferredWhenBothArePresent(t *testing.T) {
 	manager := &countingTransitionManager{}
 	manager.stable.Store(false)
-	client := &Client{networkManager: manager}
+	client := &Client{}
+	client.publishNetworkManager(manager)
 
 	require.False(t, client.networkTransitionStable())
 	require.Equal(t, int32(1), manager.stateCalls.Load(), "the lock-free getter answers")

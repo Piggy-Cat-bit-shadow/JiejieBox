@@ -177,7 +177,7 @@ func newRouterWithWindowTransport(t *testing.T, manager adapter.NetworkManager, 
 	// network manager from the context. Starting first, then injecting the manager, means the
 	// injected one is not immediately overwritten.
 	concrete.Start()
-	concrete.networkManager = manager
+	concrete.publishNetworkManager(manager)
 	// The transport manager is replaced with one that yields the test transport as the default AND
 	// lists it, which is what Router.ResetNetwork iterates to reset the transports.
 	router.transport = &listingTransportManager{

@@ -127,7 +127,7 @@ func newPendingTransitionFixture(t *testing.T, manager adapter.NetworkManager, t
 	require.True(t, isConcrete)
 	router.concreteClient = concrete
 	concrete.Start()
-	concrete.networkManager = manager
+	concrete.publishNetworkManager(manager)
 	router.transport = &listingTransportManager{
 		fakeDNSTransportManager: &fakeDNSTransportManager{
 			transports:       map[string]adapter.DNSTransport{transport.Tag(): transport},

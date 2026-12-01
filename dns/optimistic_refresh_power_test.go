@@ -85,7 +85,7 @@ func newSleepGatedClient(t *testing.T, governor *power.Governor, transport adapt
 	require.True(t, isConcrete)
 	router.concreteClient = concrete
 	concrete.Start()
-	concrete.networkManager = manager
+	concrete.publishNetworkManager(manager)
 	router.transport = &listingTransportManager{
 		fakeDNSTransportManager: &fakeDNSTransportManager{
 			transports:       map[string]adapter.DNSTransport{transport.Tag(): transport},
