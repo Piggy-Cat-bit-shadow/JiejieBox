@@ -23,6 +23,11 @@ func newObservedTimer(t *testing.T) (*layeredTimer, *reclaimObserver, *time.Time
 	fixture.adaptiveTimer.reclaim = observer
 	clock := time.Unix(1700000000, 0)
 	fixture.adaptiveTimer.now = func() time.Time { return clock }
+	// The synthetic footprints used here sit below the armed line, where L3 must justify itself
+	// with a runtime figure. The host's real /memory/classes/heap/free is not the fixture's, and
+	// leaving the metric live made "the ladder ran to runtime" depend on the machine: the old code
+	// hid that by hard-coding the stage. State the evidence explicitly, as idle_release_test does.
+	fixture.adaptiveTimer.runtimeReclaimable = func() uint64 { return defaultIdleBenefitFloor }
 	return fixture, observer, &clock
 }
 

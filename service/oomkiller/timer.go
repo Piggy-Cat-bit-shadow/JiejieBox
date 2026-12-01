@@ -62,6 +62,14 @@ const (
 	// reclaimIdle is the gentle pass: expired caches, then idle pools, then - only when the previous
 	// two did not reach the benefit floor - a forced GC. It must never reset the network.
 	reclaimIdle
+	// reclaimPostClose is the EXPLICIT pass the daemon requests after the user closed every
+	// connection. It runs L1 and L2 unconditionally and then one forced GC, because the ordinary
+	// early exits are exactly what leave the closed connections' memory behind: at 27 MiB the idle
+	// path is below its resume line, and a pool walk can drop a 12 MiB reference while
+	// /memory/classes/heap/free still reads zero, so the old L3 gate would skip the collection that
+	// can actually return the pages. It outranks idle (a direct request is not an inference), and
+	// it is outranked by pressure and crisis.
+	reclaimPostClose
 	// reclaimPressure is the Darwin critical notification: flush the cache, publish Critical and
 	// force a GC. It deliberately does not reset the network; a system-wide signal is not proof that
 	// this process's paths are broken.
@@ -69,6 +77,24 @@ const (
 	// reclaimCrisis is the threshold/rate pass: ReleaseMemory (network reset) followed by the same
 	// cache flush and forced GC as a pressure event.
 	reclaimCrisis
+)
+
+// Layer names are the stages a layered pass can end at, so the executor's decision and the
+// recorded stage come from one vocabulary and a report cannot describe a layer the pass did not
+// reach.
+const (
+	reclaimLayerCache   = "cache"
+	reclaimLayerPools   = "pools"
+	reclaimLayerRuntime = "runtime"
+)
+
+// Action kinds are the diagnostic vocabulary of reclaimActionRecord. They are constants because a
+// reader groups by them; a typo in one call site would silently create a second bucket.
+const (
+	reclaimActionKindIdle      = "idle"
+	reclaimActionKindPostClose = "post-close"
+	reclaimActionKindPressure  = "pressure"
+	reclaimActionKindCrisis    = "crisis"
 )
 
 // reclaimRequest is one queued destructive action. It carries the sample the decision was taken
@@ -226,6 +252,10 @@ type adaptiveTimer struct {
 	// readUsage reads the process footprint for the layer-benefit measurements. Nil means
 	// memory.Total(). It is separate from sampleFunc because a test needs to drive both the
 	// observation that triggers a pass and the footprint each layer reports afterwards.
+	//
+	// A returned zero is the platform's failure value, not a footprint: readFootprint classifies it
+	// once, and the accounting never subtracts an unmeasured reading. A fixture that wants to prove a
+	// failed read returns 0 here.
 	readUsage func() uint64
 	// runtimeReclaimable reports bytes the Go runtime could return without another cycle. Nil
 	// means the /memory/classes/heap/free metric. It gates L3 below the armed line: a forced GC
@@ -285,6 +315,46 @@ type adaptiveTimer struct {
 	idleInFlight     bool
 	pressureInFlight bool
 	crisisInFlight   bool
+
+	// postCloseRequested is the explicit close-all intent: one flag, not a queue. Repeated clicks,
+	// a busy executor, a running pass and the ordinary idle cooldown all merge into the same
+	// pending pass; it is cleared only when that pass actually runs or the lifecycle stops.
+	//
+	// postCloseInFlight is set by the executor while the pass is running (not merely queued). It is
+	// NOT what absorbs a click: a pass that is already running may have walked L1/L2 before the
+	// click's connections finished their teardown, so the click must still arm a recheck (see
+	// requestPostCloseReclaim). It only tells submitPostCloseLocked that the executor is busy.
+	postCloseRequested bool
+	postCloseInFlight  bool
+	// postCloseEligibleAt is the SHORT GRACE before the pass may measure what the close left behind.
+	// The manager CloseAll calls return after the sockets are closed, but their Go objects become
+	// unreachable asynchronously, so a pass in the same instant would collect a heap that still
+	// looks live. One sampling floor (100 ms in the canonical NetworkExtension policy) is used
+	// rather than a new timer: the request re-arms the timer this instance already owns, and the
+	// poll refuses to consume the request before this instant, so a poll that was already in flight
+	// cannot shrink the grace to zero.
+	postCloseEligibleAt time.Time
+	// postCloseLastPassAt is the cost throttle BASE: the instant the last explicit pass STARTED. A
+	// new request is never refused because of it - that would drop the only pass able to cover a
+	// second close batch - the next pass simply may not start until defaultReleaseInterval has
+	// elapsed. The interval is the one the ordinary idle path uses between releases, so repeated
+	// taps still cannot turn the button into a GC loop. It is deliberately NOT the idle cooldown:
+	// that cooldown is what the explicit pass is allowed to bypass, and mixing the two would make
+	// a post-close pass inside a low-yield cooldown wait 30 s like an automatic one.
+	postCloseLastPassAt time.Time
+	// postCloseResume is the part of an explicit pass that is still owed after a queued crisis (or a
+	// stop) ended it at a layer boundary. A crisis outranks the pass, but it does not own the pass'
+	// remaining layers: the crisis pass either covers them with its destructive reset (a reset
+	// flushes the cache, retires the reusable pools and forces a GC) or revokes itself, in which case
+	// this continuation runs from inside that pass and completes exactly the layers that had not
+	// executed. It is nil unless a boundary was reached; stop() drops it with the queued work.
+	postCloseResume *postCloseContinuation
+	// holdPostCloseHook, when set, runs inside holdPostCloseContinuation after the boundary has
+	// decided to hand the remaining layers over and BEFORE the handoff takes access. It is the
+	// test seam for the stop/handoff race: a test parks the worker in exactly the window between
+	// "the boundary saw a live timer" and "the write-back takes the lock", stops the timer, and
+	// then lets the write-back run. It is nil in production, like the cleanup and executor seams.
+	holdPostCloseHook func()
 	// lastAppliedObservation is the newest observation sequence whose state has been applied.
 	// Polls read their sample before taking the lock, so two of them can finish reading out of
 	// order on a Go scheduler that delays one goroutine. Applying the older one last would move the
@@ -424,6 +494,12 @@ func (t *adaptiveTimer) stop() timerState {
 		t.timer = nil
 	}
 	t.reclaimStopped = true
+	// An armed explicit request has not touched anything yet. Closing is exactly the moment not to
+	// start one for a lifecycle that is ending, so it is discarded with the queued requests. The
+	// same goes for the layers a preempted pass handed to a crisis: there is no later pass to give
+	// them to, and no owner may be touched after this point.
+	t.postCloseRequested = false
+	t.postCloseResume = nil
 	// Anything still queued is discarded before the wait: the service is closing, so starting a
 	// trim or a reset now would be work for a lifecycle that has ended. In-flight work is joined
 	// below.
@@ -539,8 +615,26 @@ func (t *adaptiveTimer) poll() {
 	t.pressure.Store(uint32(state.memoryPressure()))
 	if triggered {
 		t.submitCrisisLocked(sample, connections, rateTriggered)
-	} else if t.idleOpportunityLocked(sample, connections, goroutines) {
-		t.submitIdleLocked(sample, connections)
+	} else {
+		// The idle opportunity is computed even when an explicit pass is armed: it records the
+		// baselines of this sample, so the same drop cannot be seen a second time by the next poll
+		// after the explicit pass. The pass itself is submitted first, because an explicit request
+		// outranks the inference an idle opportunity is; when it cannot run (executor busy) the idle
+		// opportunity keeps its ordinary meaning and is submitted as before.
+		opportunity := t.idleOpportunityLocked(sample, connections, goroutines)
+		if t.submitPostCloseLocked(sample, connections) {
+			opportunity = false
+		}
+		if opportunity {
+			t.submitIdleLocked(sample, connections)
+		}
+	}
+	// While an explicit request is armed but could not run (the grace has not elapsed, or a more
+	// urgent action owns the executor), keep observing at the sampling floor instead of letting the
+	// normal ramp carry the retry out to maxInterval. The retry is bounded by the next poll and the
+	// lifecycle: stop() clears the flag, so no work is scheduled for a torn-down instance.
+	if t.postCloseRequested && t.timer != nil {
+		t.timer.Reset(t.minInterval)
 	}
 	t.access.Unlock()
 	defer t.pressureCallbacks.Done()
@@ -554,6 +648,94 @@ func (t *adaptiveTimer) poll() {
 			t.recorder.recordStateChange(state, sample)
 		}
 	}
+}
+
+// requestPostCloseReclaim arms ONE explicit post-close pass on this timer.
+//
+// # What it does to the lifecycle
+//
+// It never runs a reclaim itself. It records one intent and re-arms the poll this timer already
+// owns, so the existing observation path and the single reclaim executor do the work. There is no
+// new queue: at most one request is armed at a time and every click merges into it.
+//
+// # Why a click is never dropped by "a pass is already armed/running"
+//
+// CloseAll can only close the connections that exist when it runs. A second batch may finish its
+// teardown after the previous explicit pass has already walked L1/L2, and the user can tap again
+// inside the one-second cost throttle. Merging that tap into the running pass would let it be
+// covered by a pass that measured before the batch was unreachable. So a click on an armed pass
+// extends its grace, and a click while the pass is running (or after it started, inside the
+// throttle) arms ONE deferred recheck. The throttle is applied by submitPostCloseLocked as "not
+// before postCloseLastPassAt+defaultReleaseInterval": it DELAYS the recheck instead of refusing it,
+// which is what keeps two tabs from becoming a GC loop while still covering the second batch.
+//
+// # Why the answer is false
+//
+// The request is refused, not queued, when this build is not an iOS NetworkExtension (the explicit
+// branch is scoped there; macOS and Android keep their current policy) and when the timer was never
+// started or has stopped. Refusing after stop is what keeps a late RPC from touching owners that
+// have been retired.
+func (t *adaptiveTimer) requestPostCloseReclaim() bool {
+	t.access.Lock()
+	defer t.access.Unlock()
+	if t.timer == nil || t.reclaimStopped {
+		return false
+	}
+	if t.policyMode != policyModeNetworkExtension {
+		return false
+	}
+	now := t.clockNow()
+	if t.postCloseRequested || t.postCloseInFlight {
+		// One intent, and the pass this click has to be measured after cannot start before a fresh
+		// grace has elapsed. Re-arming (instead of ignoring) the click is what keeps it deferred
+		// rather than consumed by a pass that is already running or already queued.
+		t.postCloseRequested = true
+		if eligibleAt := now.Add(t.minInterval); eligibleAt.After(t.postCloseEligibleAt) {
+			t.postCloseEligibleAt = eligibleAt
+		}
+	} else {
+		t.postCloseRequested = true
+		t.postCloseEligibleAt = now.Add(t.minInterval)
+	}
+	// The grace is the re-arm, so a timer that was at maxInterval observes the request one sampling
+	// floor from now rather than up to ten seconds later.
+	t.timer.Reset(t.minInterval)
+	return true
+}
+
+// submitPostCloseLocked moves the armed intent onto the executor. It is called under access from
+// poll, after the grace has elapsed and no more urgent action is pending.
+//
+// It may replace a pending IDLE request (explicit outranks an inference) but never a pending
+// pressure or crisis request, and it never interrupts an action that is already running: a busy
+// executor does not consume the intent, the next poll retries it.
+func (t *adaptiveTimer) submitPostCloseLocked(sample memorySample, connections int) bool {
+	if !t.postCloseRequested || t.reclaimStopped {
+		return false
+	}
+	now := t.clockNow()
+	if now.Before(t.postCloseEligibleAt) {
+		return false
+	}
+	// The cost interval is measured from the previous pass's START, not from a request timestamp:
+	// a click that arrived during or after that pass is delayed to here instead of dropped. Two
+	// batches inside one interval therefore produce at most two passes, never a chain.
+	if !t.postCloseLastPassAt.IsZero() && now.Sub(t.postCloseLastPassAt) < defaultReleaseInterval {
+		return false
+	}
+	if t.inFlightReclaim != reclaimNone {
+		return false
+	}
+	if pending := t.pendingReclaim; pending != nil && pending.kind != reclaimIdle {
+		return false
+	}
+	t.postCloseRequested = false
+	t.enqueueReclaimLocked(&reclaimRequest{
+		kind:        reclaimPostClose,
+		sample:      sample,
+		connections: connections,
+	})
+	return true
 }
 
 // releaseIdleMemory is the SYNCHRONOUS idle entry point. Production polls queue the action on the
@@ -690,6 +872,12 @@ func (t *adaptiveTimer) enqueueReclaimLocked(request *reclaimRequest) {
 		switch pending.kind {
 		case reclaimIdle:
 			t.idleInFlight = false
+		case reclaimPostClose:
+			// A higher-priority action (pressure or crisis) does NOT consume the explicit intent:
+			// re-arm the flag so the post-close pass still runs after that action, which is what
+			// makes "cooldown/busy does not consume it" true even when the executor was occupied
+			// at the moment the poll tried to submit.
+			t.postCloseRequested = true
 		case reclaimPressure:
 			t.pressureInFlight = false
 		}
@@ -732,6 +920,10 @@ func (t *adaptiveTimer) dropPendingReclaimLocked() {
 	switch request.kind {
 	case reclaimIdle:
 		t.idleInFlight = false
+	case reclaimPostClose:
+		// Dropped by stop: the service is closing, so the intent dies with it. Unlike a
+		// supersession by a more urgent action, there is no later pass to hand it to.
+		t.postCloseRequested = false
 	case reclaimPressure:
 		t.pressureInFlight = false
 	case reclaimCrisis:
@@ -761,6 +953,10 @@ func (t *adaptiveTimer) reclaimLoop(wake <-chan struct{}, stopChannel <-chan str
 		}
 		t.pendingReclaim = nil
 		t.inFlightReclaim = request.kind
+		if request.kind == reclaimPostClose {
+			t.postCloseInFlight = true
+			t.postCloseLastPassAt = t.clockNow()
+		}
 		t.access.Unlock()
 
 		t.runReclaim(request)
@@ -781,6 +977,12 @@ func (t *adaptiveTimer) finishReclaimLocked(kind reclaimKind) {
 	switch kind {
 	case reclaimIdle:
 		t.idleInFlight = false
+	case reclaimPostClose:
+		// The explicit intent is consumed only here, by the pass that actually ran. The shared
+		// lastRelease throttle is stamped too, so an automatic idle drop cannot immediately repeat
+		// the same cache/pool walk after a user-triggered one.
+		t.postCloseInFlight = false
+		t.lastRelease = t.clockNow()
 	case reclaimPressure:
 		t.pressureInFlight = false
 	case reclaimCrisis:
@@ -795,6 +997,8 @@ func (t *adaptiveTimer) runReclaim(request *reclaimRequest) {
 	switch request.kind {
 	case reclaimIdle:
 		t.runIdleReclaim(request)
+	case reclaimPostClose:
+		t.runPostCloseReclaim()
 	case reclaimPressure:
 		t.runPressureReclaim()
 	case reclaimCrisis:
@@ -823,18 +1027,27 @@ func (t *adaptiveTimer) runIdleReclaim(request *reclaimRequest) {
 // runIdleReclaimLocked is the body, for callers that already hold releaseAccess (the synchronous
 // releaseIdleMemory entry point and the executor both do).
 func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
-	before := t.currentUsage()
+	before := t.readFootprint()
 	ctx := context.Background()
 	// cacheEntries stays -1 unless L1 actually ran and reported: "this pass has no cache count" and
 	// "the cache pass removed nothing" are different facts, and the recorder preserves the difference.
 	cacheEntries := -1
+	// layers records what actually EXECUTED, not what the ladder was willing to consider. The old
+	// code recorded "runtime" even when shouldFreeOSMemory said no and no GC ran, which made the
+	// report claim the most expensive layer on a pass that never reached it. The recorded stage is
+	// derived from this list, so the stage is the last layer the pass really reached.
+	layers := make([]string, 0, 3)
 
 	// L1: expired cache entries. This is deliberately first: it has no connection ownership at all.
 	if t.trimCaches != nil {
 		cacheEntries = t.trimCaches(ctx)
-		afterCache := t.currentUsage()
+		layers = append(layers, reclaimLayerCache)
+		afterCache := t.readFootprint()
+		// droppedBytes reports zero for an unmeasured side, so a failed reading can never be
+		// mistaken for the floor being reached: the ladder continues to L2/L3 instead of ending on
+		// a gain nobody measured.
 		if gain := droppedBytes(before, afterCache); gain >= defaultIdleBenefitFloor {
-			t.finishIdleReclaim(before, afterCache, "cache", gain, cacheEntries)
+			t.finishLayeredReclaim(reclaimActionKindIdle, before, afterCache, layeredStage(layers, ""), cacheEntries)
 			return
 		}
 	}
@@ -843,8 +1056,8 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 	// need. The layer boundary is the cancellation point: the caches are already trimmed, so ending
 	// here loses nothing and lets the destructive pass take the executor immediately.
 	if t.crisisQueued() {
-		afterCache := t.currentUsage()
-		t.finishIdleReclaim(before, afterCache, "cache (crisis pending)", droppedBytes(before, afterCache), cacheEntries)
+		afterCache := t.readFootprint()
+		t.finishLayeredReclaim(reclaimActionKindIdle, before, afterCache, layeredStage(layers, " (crisis pending)"), cacheEntries)
 		return
 	}
 
@@ -852,20 +1065,22 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 	// layer did not already reach the benefit floor.
 	if t.trimMemory != nil {
 		t.trimMemory(ctx)
+		layers = append(layers, reclaimLayerPools)
 	} else if t.network != nil {
 		t.network.TrimMemory(ctx)
+		layers = append(layers, reclaimLayerPools)
 	}
-	afterPools := t.currentUsage()
+	afterPools := t.readFootprint()
 	if gain := droppedBytes(before, afterPools); gain >= defaultIdleBenefitFloor {
-		t.finishIdleReclaim(before, afterPools, "pools", gain, cacheEntries)
+		t.finishLayeredReclaim(reclaimActionKindIdle, before, afterPools, layeredStage(layers, ""), cacheEntries)
 		return
 	}
 
 	// Same cancellation point before the most expensive action. A reset already queued behind this
 	// pass will do the runtime work itself.
 	if t.crisisQueued() {
-		afterPools = t.currentUsage()
-		t.finishIdleReclaim(before, afterPools, "pools (crisis pending)", droppedBytes(before, afterPools), cacheEntries)
+		afterPools = t.readFootprint()
+		t.finishLayeredReclaim(reclaimActionKindIdle, before, afterPools, layeredStage(layers, " (crisis pending)"), cacheEntries)
 		return
 	}
 
@@ -873,17 +1088,259 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 	// action available short of a network reset. It must have a reason beyond "the first two layers
 	// were quiet": real pressure at/above armed, or idle Go pages the runtime itself reports.
 	if t.shouldFreeOSMemory(request.sample) {
-		if t.freeOSMemory != nil {
-			t.freeOSMemory()
-		} else {
-			runtimeDebug.FreeOSMemory()
-		}
+		t.freeOSMemoryNow()
+		layers = append(layers, reclaimLayerRuntime)
 	}
-	after := t.currentUsage()
-	t.finishIdleReclaim(before, after, "runtime", droppedBytes(before, after), cacheEntries)
+	after := t.readFootprint()
+	t.finishLayeredReclaim(reclaimActionKindIdle, before, after, layeredStage(layers, ""), cacheEntries)
 }
 
-// finishIdleReclaim applies the low-yield rule and records the action.
+// runPostCloseReclaim is the EXPLICIT pass the daemon requests after the user closed every
+// connection. It is the same L1/L2 walk with two deliberate differences:
+//
+//   - it does not stop at the first layer that reaches the 512 KiB floor. A cache trim that pays
+//     still leaves the idle-pool references and the free heap spans the close produced, and the
+//     point of the request is to release what the close left behind;
+//   - it runs one forced GC afterwards unconditionally. The ordinary L3 gate measures
+//     /memory/classes/heap/free, which can legitimately read zero while an L2 walk has just
+//     dropped a large reference graph (the reason the old path collected nothing), and the explicit
+//     request is the evidence that a collection is wanted. The collection is the only expensive
+//     step here and it is throttled by the request rate, not skipped by a metric that cannot see
+//     the references the walk just released.
+//
+// It never resets the network, never dials, never publishes Critical and never touches the health
+// flow ownership: it reuses exactly the two non-destructive capabilities the idle ladder already
+// uses.
+func (t *adaptiveTimer) runPostCloseReclaim() {
+	t.releaseAccess.Lock()
+	defer t.releaseAccess.Unlock()
+	t.runPostCloseReclaimLocked()
+}
+
+func (t *adaptiveTimer) runPostCloseReclaimLocked() {
+	continuation := t.takePostCloseContinuation()
+	if continuation == nil {
+		// A crisis queued before this pass starts outranks it, and a stopped lifecycle must not touch
+		// a single owner. This check lives in the layer runner so it runs before the first owner is
+		// touched; a crisis found here does not consume the pass: the whole continuation is handed
+		// to the crisis pass, which either covers it with the reset or revokes itself and completes it.
+		continuation = &postCloseContinuation{
+			before:       t.readFootprint(),
+			cacheEntries: -1,
+			layers:       make([]string, 0, 3),
+		}
+	}
+	t.runPostCloseLayersLocked(continuation)
+}
+
+// postCloseContinuation is the part of an explicit pass that is still owed after a queued crisis
+// ended the pass at a layer boundary.
+//
+// # Why the layers travel instead of being re-run
+//
+// The pass is measured from one baseline and the layers have different costs: L1 is a cache walk, L2
+// may close idle sockets, L3 is a forced GC. Re-running the whole ladder after a revoked crisis would
+// re-walk the layers that already ran and would charge them to a second action. Keeping the layer
+// position lets the completion run EXACTLY the layers that did not execute, which is what "the
+// revocation only cancels the crisis-specific action" means here.
+type postCloseContinuation struct {
+	// before is the baseline the resumed part is measured from. It is re-read when the continuation
+	// resumes, so a destructive pass that ran in between (the report-only branch) is not credited to
+	// the explicit pass.
+	before footprintReading
+	// cacheEntries is the L1 count for THIS SEGMENT, or -1 when this segment did not run L1. A
+	// handoff starts a new segment: the count of the part that already ran stays on that record and
+	// is not copied here, which is what keeps "one trim, one count" true across a preemption.
+	cacheEntries int
+	// layers names the layers that THIS SEGMENT executed, in order; it is what the record's stage
+	// derives from. A handoff starts empty, so the completion cannot re-report the layers the
+	// interrupted part already recorded.
+	layers []string
+	// next is the layer the resumed part starts at.
+	next postCloseLayer
+}
+
+// postCloseLayer positions the explicit ladder. The order matches the idle ladder; the constants are
+// positional because a continuation resumes at the first layer that did not run.
+type postCloseLayer int
+
+const (
+	postCloseLayerCache postCloseLayer = iota
+	postCloseLayerPools
+	postCloseLayerRuntime
+	postCloseLayerDone
+)
+
+// takePostCloseContinuation removes the owed layers, if any, from the timer.
+func (t *adaptiveTimer) takePostCloseContinuation() *postCloseContinuation {
+	t.access.Lock()
+	defer t.access.Unlock()
+	continuation := t.postCloseResume
+	t.postCloseResume = nil
+	return continuation
+}
+
+// holdPostCloseContinuation stores the owed layers for the pass that follows this boundary.
+//
+// # The stop decision and the write-back are ONE critical section
+//
+// stop() sets reclaimStopped and clears this slot under t.access, then joins the worker. The
+// write-back therefore has to take the same lock and re-check the flag INSIDE it: either it
+// stores before stop() clears (and the clear removes it), or it stores after (and sees
+// reclaimStopped, so it drops it). An earlier version checked reclaimStopped outside the lock,
+// so a worker parked between that check and the store could write a continuation back onto a
+// timer whose stop() had already returned. That is what the C2 handoff probe reproduced: the
+// slot was empty inside stop() and non-empty after the joined worker finished. A late callback
+// from a retired timer is now dropped unconditionally, and the new owner never inherits work
+// that belongs to the old lifecycle.
+//
+// # The stored continuation is a SEGMENT, not the whole pass
+//
+// The layers and the L1 count in continuation belong to the part that just ran and
+// finishLayeredReclaim has already charged them to that action. The completion records only
+// the layers it executes and only the gains it measures, so one cache trim is reported once
+// (the C2 red case reported the same L1 count of 9 in both records).
+func (t *adaptiveTimer) holdPostCloseContinuation(continuation *postCloseContinuation) {
+	if hook := t.holdPostCloseHook; hook != nil {
+		hook()
+	}
+	segment := *continuation
+	segment.cacheEntries = -1
+	segment.layers = nil
+	t.access.Lock()
+	defer t.access.Unlock()
+	if t.reclaimStopped {
+		// There is no later pass to give these layers to, and stop() already cleared whatever
+		// was in the slot. Dropping here is what makes the late write-back harmless.
+		return
+	}
+	t.postCloseResume = &segment
+}
+
+// reclaimIsStopped reports whether the lifecycle has ended. Unlike crisisQueued it does not conflate
+// a stop with a queued crisis, which the continuation decision has to keep apart.
+func (t *adaptiveTimer) reclaimIsStopped() bool {
+	t.access.Lock()
+	defer t.access.Unlock()
+	return t.reclaimStopped
+}
+
+// postClosePreempted reports whether a queued crisis that is NOT the one currently running owns the
+// executor. The exclusion matters: the resumed pass runs inside the crisis' own executor slot, so the
+// running crisis must not be read as a new preemption and abort the completion it just enabled.
+func (t *adaptiveTimer) postClosePreempted() bool {
+	t.access.Lock()
+	defer t.access.Unlock()
+	return t.crisisInFlight && t.inFlightReclaim != reclaimCrisis
+}
+
+// postCloseMustYield reports whether the explicit pass has to stop at its next layer boundary.
+func (t *adaptiveTimer) postCloseMustYield() bool {
+	t.access.Lock()
+	defer t.access.Unlock()
+	return t.reclaimStopped || (t.crisisInFlight && t.inFlightReclaim != reclaimCrisis)
+}
+
+// runPostCloseLayersLocked runs the explicit layers from continuation.next and records the pass.
+//
+// # Where it may stop
+//
+// At a layer boundary, never inside a layer: a queued crisis (or a stop) ends the pass at the boundary
+// so the destructive action does not wait for a pool walk it does not need. A crisis never consumes
+// the layers it interrupted: they are kept as a continuation and handed to the crisis pass. A stop
+// discards them with the rest of the lifecycle's queued work.
+func (t *adaptiveTimer) runPostCloseLayersLocked(continuation *postCloseContinuation) {
+	ctx := context.Background()
+	started := len(continuation.layers) > 0
+	// A pass that has not touched an owner yet records nothing when it is cancelled: there is no
+	// measured action, and the old contract also returned silently here.
+	if !started && t.reclaimIsStopped() {
+		return
+	}
+	for continuation.next < postCloseLayerDone {
+		if started && t.postCloseMustYield() {
+			after := t.readFootprint()
+			suffix := " (stopped)"
+			if !t.reclaimIsStopped() {
+				// A queued crisis owns the remaining layers now; keep them for the pass that
+				// follows. The handoff itself re-checks the stop under the lock, so the suffix is
+				// re-derived after it: the worker may have been stopped inside that window.
+				t.holdPostCloseContinuation(continuation)
+				if t.reclaimIsStopped() {
+					suffix = " (stopped)"
+				} else {
+					suffix = " (crisis pending)"
+				}
+			}
+			t.finishLayeredReclaim(reclaimActionKindPostClose, continuation.before, after, layeredStage(continuation.layers, suffix), continuation.cacheEntries)
+			return
+		}
+		if !started && t.postClosePreempted() {
+			// Nothing ran, so nothing can be recorded; the whole pass is owed to the crisis.
+			t.holdPostCloseContinuation(continuation)
+			return
+		}
+		started = true
+		switch continuation.next {
+		case postCloseLayerCache:
+			if t.trimCaches != nil {
+				continuation.cacheEntries = t.trimCaches(ctx)
+				continuation.layers = append(continuation.layers, reclaimLayerCache)
+			}
+			continuation.next = postCloseLayerPools
+		case postCloseLayerPools:
+			if t.trimMemory != nil {
+				t.trimMemory(ctx)
+				continuation.layers = append(continuation.layers, reclaimLayerPools)
+			} else if t.network != nil {
+				t.network.TrimMemory(ctx)
+				continuation.layers = append(continuation.layers, reclaimLayerPools)
+			}
+			continuation.next = postCloseLayerRuntime
+		case postCloseLayerRuntime:
+			t.freeOSMemoryNow()
+			continuation.layers = append(continuation.layers, reclaimLayerRuntime)
+			continuation.next = postCloseLayerDone
+		}
+	}
+	after := t.readFootprint()
+	t.finishLayeredReclaim(reclaimActionKindPostClose, continuation.before, after, layeredStage(continuation.layers, ""), continuation.cacheEntries)
+}
+
+// resumePostCloseContinuationLocked completes the layers an interrupted explicit pass still owes.
+// The caller holds releaseAccess (the crisis pass does), so the layers keep the same serialisation
+// they have on the reclaim executor.
+func (t *adaptiveTimer) resumePostCloseContinuationLocked() {
+	t.resumePostCloseContinuation(t.takePostCloseContinuation())
+}
+
+// resumePostCloseContinuation is the body, for a caller that already took the continuation. The
+// report-only branch takes it before deciding how many collections to run, so ownership of the
+// owed layers and the collection decision are one step rather than a check followed by a take.
+func (t *adaptiveTimer) resumePostCloseContinuation(continuation *postCloseContinuation) {
+	if continuation == nil {
+		return
+	}
+	// Re-baseline: the completion is measured from now, so work done by a destructive pass that ran
+	// first is not credited to the explicit pass.
+	continuation.before = t.readFootprint()
+	t.runPostCloseLayersLocked(continuation)
+}
+
+// discardPostCloseContinuation drops owed layers that a destructive pass already covered. A reset
+// flushes the cache, retires every reusable pool through ReleaseMemory and forces a GC - exactly the
+// three layers the explicit pass was going to run - so running them again would only repeat a GC and
+// a pool walk on a network that has already been rebuilt.
+func (t *adaptiveTimer) discardPostCloseContinuation() {
+	continuation := t.takePostCloseContinuation()
+	if continuation == nil {
+		return
+	}
+	t.logger.Trace("post-close reclaim: remaining layers covered by the crisis reset, after ",
+		layeredStage(continuation.layers, ""))
+}
+
+// finishLayeredReclaim applies the low-yield rule and records the action.
 //
 // # The recorded numbers are the ones the decision used
 //
@@ -892,12 +1349,30 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 // still what makes a footprint at its floor stop costing a trim per sample, and the record exists so
 // a report can explain why a pass did not run rather than only that it did not.
 //
-// cacheEntries is the L1 count for this PASS, or -1 when L1 did not run. A later layer finishing the
-// pass does not erase it: "the cache pass removed 12 entries and the pools then returned the floor" is
-// one action with two measured facts, and dropping the first would make the cheap layer invisible
-// whenever it was insufficient.
-func (t *adaptiveTimer) finishIdleReclaim(before uint64, after uint64, stage string, gain uint64, cacheEntries int) {
-	lowYield := after+defaultIdleBenefitFloor >= before
+// # An unmeasured pair does not decide anything
+//
+// A failed platform read is not a pair. It is not credited as a gain (the subtraction would turn the
+// failure value into a release), it is not classified as low yield and it does not start the cooldown:
+// the same rule the poll's state machine applies to an unmeasurable footprint. The record still says
+// what EXECUTED, because the layers did run; its stage carries "(unmeasured)" so a reader cannot
+// mistake the zero gain for a measured one, and the fixed record shape does not grow a field.
+//
+// cacheEntries is the L1 count for THIS SEGMENT, or -1 when this segment did not run L1. A hit on
+// the cheap layer is charged to the action that ran it and not copied into a later completion:
+// "the cache pass removed 12 entries" and "the pools then returned the floor" are two measured
+// segments (two records) when a crisis preempted the pass between them, and one record with the
+// cache count when the same pass reached both. Otherwise one trim would appear once per segment and
+// the report would claim work the completion never did (the C2 red case reported 9 twice).
+func (t *adaptiveTimer) finishLayeredReclaim(kind string, before footprintReading, after footprintReading, stage string, cacheEntries int) {
+	measured := before.measured && after.measured
+	gain := droppedBytes(before, after)
+	lowYield := false
+	if measured {
+		lowYield = after.bytes+defaultIdleBenefitFloor >= before.bytes
+	}
+	if !measured {
+		stage += " (unmeasured)"
+	}
 	now := t.clockNow()
 	var cooldownUntil time.Time
 	t.access.Lock()
@@ -911,11 +1386,11 @@ func (t *adaptiveTimer) finishIdleReclaim(before uint64, after uint64, stage str
 	t.access.Unlock()
 
 	t.reclaim.record(reclaimActionRecord{
-		Kind:                "idle",
+		Kind:                kind,
 		Stage:               stage,
 		At:                  now,
-		BeforeBytes:         before,
-		AfterBytes:          after,
+		BeforeBytes:         before.bytes,
+		AfterBytes:          after.bytes,
 		GainBytes:           gain,
 		CacheEntriesRemoved: cacheEntries,
 		CacheEntriesKnown:   cacheEntries >= 0,
@@ -924,18 +1399,52 @@ func (t *adaptiveTimer) finishIdleReclaim(before uint64, after uint64, stage str
 		Mode:                t.policyMode.String(),
 	})
 
+	if kind == reclaimActionKindPostClose {
+		// Logged at Info, not Trace: this is a user action and it is rate-limited, so it is both
+		// rare and something a support trail must be able to find.
+		t.logger.Info("post-close reclaim: stage=", stage, ", usage: ",
+			byteformats.FormatMemoryBytes(before.bytes), " -> ", byteformats.FormatMemoryBytes(after.bytes),
+			", delta ", byteformats.FormatMemoryBytes(gain))
+		return
+	}
+
+	if !measured {
+		t.logger.Trace("release via ", stage, ": the footprint read failed, no gain is credited and ",
+			"the state is unchanged")
+		return
+	}
+
 	switch {
 	case gain >= defaultIdleBenefitFloor:
-		t.logger.Trace("released idle memory via ", stage, ", usage: ", byteformats.FormatMemoryBytes(before),
-			" -> ", byteformats.FormatMemoryBytes(after), ", delta ", byteformats.FormatMemoryBytes(gain))
+		t.logger.Trace("released idle memory via ", stage, ", usage: ", byteformats.FormatMemoryBytes(before.bytes),
+			" -> ", byteformats.FormatMemoryBytes(after.bytes), ", delta ", byteformats.FormatMemoryBytes(gain))
 	case gain > 0:
 		t.logger.Trace("idle release via ", stage, " gained only ", byteformats.FormatMemoryBytes(gain),
 			", cooling down for ", defaultIdleCooldown, ", usage: ",
-			byteformats.FormatMemoryBytes(before), " -> ", byteformats.FormatMemoryBytes(after))
+			byteformats.FormatMemoryBytes(before.bytes), " -> ", byteformats.FormatMemoryBytes(after.bytes))
 	default:
 		t.logger.Trace("idle release via ", stage, " made no measurable gain, cooling down for ",
-			defaultIdleCooldown, ", usage: ", byteformats.FormatMemoryBytes(after))
+			defaultIdleCooldown, ", usage: ", byteformats.FormatMemoryBytes(after.bytes))
 	}
+}
+
+// layeredStage names the last layer that ACTUALLY ran, with the reason the ladder stopped when it
+// was preempted. An empty list is "none": no capability ran at all, and the record must not invent
+// one.
+func layeredStage(layers []string, suffix string) string {
+	if len(layers) == 0 {
+		return "none" + suffix
+	}
+	return layers[len(layers)-1] + suffix
+}
+
+// freeOSMemoryNow runs the one forced collection, through the test seam when present.
+func (t *adaptiveTimer) freeOSMemoryNow() {
+	if t.freeOSMemory != nil {
+		t.freeOSMemory()
+		return
+	}
+	runtimeDebug.FreeOSMemory()
 }
 
 // runPressureReclaim is the Darwin critical pass. It is deliberately not a network reset: the
@@ -943,15 +1452,15 @@ func (t *adaptiveTimer) finishIdleReclaim(before uint64, after uint64, stage str
 func (t *adaptiveTimer) runPressureReclaim() {
 	t.releaseAccess.Lock()
 	defer t.releaseAccess.Unlock()
-	before := t.currentUsage()
+	before := t.readFootprint()
 	t.releaseMemory()
-	after := t.currentUsage()
+	after := t.readFootprint()
 	t.reclaim.record(reclaimActionRecord{
-		Kind:        "pressure",
-		Stage:       "cache+gc",
+		Kind:        reclaimActionKindPressure,
+		Stage:       measuredStage("cache+gc", before, after),
 		At:          t.clockNow(),
-		BeforeBytes: before,
-		AfterBytes:  after,
+		BeforeBytes: before.bytes,
+		AfterBytes:  after.bytes,
 		GainBytes:   droppedBytes(before, after),
 		Mode:        t.policyMode.String(),
 	})
@@ -970,14 +1479,37 @@ func (t *adaptiveTimer) runPressureReclaim() {
 // The re-check is deliberately against the armed line, not the trigger: the state machine keeps
 // Triggered until armed, and a rate-predicted reset is allowed to act while the footprint is still
 // below the trigger. Report-only mode has no network reset to skip and is left on its own path.
+//
+// # Only a MEASUREMENT may revoke the reset
+//
+// The same rule the poll's state machine applies to an unmeasurable footprint applies here: a lost
+// measurement is not evidence of recovery. A failed re-sample cannot prove the footprint fell below
+// the armed line, so the trigger that WAS measured stands. Treating the failure value (0) as "below
+// every threshold" would let a broken platform read silently cancel the one action the measured
+// state asked for - and, before this pass, the interrupted explicit pass would then lose its
+// remaining layers to a revocation that never happened.
+//
+// # What an interrupted explicit pass owes
+//
+// A queued crisis outranks the explicit pass, but it does not own the layers the pass had not run.
+// If the reset runs, its destructive pass covers them (cache flush, ReleaseMemory retires the pools,
+// forced GC) and the continuation is discarded. If the reset is revoked - or the request was
+// report-only - the continuation completes exactly the layers that had not executed. Report-only
+// has no reset to cover the runtime layer, so it performs exactly one collection: when a
+// continuation is owed, this pass skips its own collection and the completion's runtime layer
+// collects once AFTER the pool walk (see the report-only branch below).
 func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) {
 	t.releaseAccess.Lock()
 	defer t.releaseAccess.Unlock()
 
 	current := t.readSample()
-	if !request.reportOnly && !t.atOrAboveArmed(current) {
+	currentReading := sampleReading(current)
+	if !request.reportOnly && currentReading.measured && !t.atOrAboveArmed(current) {
 		t.logger.Trace("crisis reset skipped, footprint fell below the armed line: ",
 			byteformats.FormatMemoryBytes(current.usage), t.logDetails(current))
+		// The revocation cancels the reset and nothing else. The layers the explicit pass handed
+		// over are still owed, and this is the executor slot they were waiting for.
+		t.resumePostCloseContinuationLocked()
 		return
 	}
 
@@ -994,24 +1526,45 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) {
 			t.logger.Error("memory threshold reached, usage: ", byteformats.FormatMemoryBytes(current.usage), t.logDetails(current), ", resetting network")
 		}
 	}
-	if !request.reportOnly {
+	// Report-only runs no network reset. When an interrupted explicit pass still owes its pool
+	// layer, the one forced collection belongs AFTER that walk: a collection before it cannot
+	// collect the references the walk releases, and collecting here and again in the completion
+	// would charge one diagnostic action two full GCs. Taking the continuation before the
+	// destructive work makes the collection decision and the ownership of the owed layers one
+	// step, not a check followed by a later take that stop() could empty.
+	var owed *postCloseContinuation
+	if request.reportOnly {
+		owed = t.takePostCloseContinuation()
+	} else {
 		t.releaseNetworkMemory(context.Background())
 	}
-	t.releaseMemory()
+	t.releaseMemoryCollecting(owed == nil)
 	after := t.readSample()
+	afterReading := sampleReading(after)
 	t.reclaim.record(reclaimActionRecord{
-		Kind:        "crisis",
-		Stage:       crisisStage(request),
+		Kind:        reclaimActionKindCrisis,
+		Stage:       measuredStage(crisisStage(request), currentReading, afterReading),
 		At:          t.clockNow(),
 		BeforeBytes: current.usage,
 		AfterBytes:  after.usage,
-		GainBytes:   droppedBytes(current.usage, after.usage),
+		GainBytes:   droppedBytes(currentReading, afterReading),
 		Mode:        t.policyMode.String(),
 	})
 	if t.recorder != nil {
 		t.recorder.recordReset(request.reason, current, after, request.connections, request.reportOnly)
 		t.recorder.snapshot(SnapshotReasonReset, current, t.belowTrigger(after), false)
 	}
+	if request.reportOnly {
+		// Report-only does not retire the network, so the pool layer the explicit pass owed is
+		// still owed. The cache flush ran above; the completion runs the pool walk and then the
+		// single collection, both inside this executor slot. A stop that lands in between wins:
+		// the completion touches no owner and performs no collection for a lifecycle that ended.
+		t.resumePostCloseContinuation(owed)
+		return
+	}
+	// The reset flushed the cache, retired every reusable pool through ReleaseMemory and forced a
+	// GC: the destructive pass covered every layer the interrupted explicit pass still owed.
+	t.discardPostCloseContinuation()
 }
 
 // crisisStage names the destructive branch that actually ran, so a report cannot mistake a
@@ -1055,23 +1608,59 @@ func (t *adaptiveTimer) clockNow() time.Time {
 	return t.now()
 }
 
-func (t *adaptiveTimer) currentUsage() uint64 {
-	if t.readUsage != nil {
-		return t.readUsage()
-	}
-	return memory.Total()
+// footprintReading is one process-footprint read for the layer-benefit accounting.
+//
+// # Why the validity travels with the number
+//
+// memory.Total() returns 0 when the platform read fails. Subtracting that zero from a real baseline
+// turns a failed read into a "gain" of the whole footprint, and a baseline that failed into a
+// measured "0 -> 0". Only the code that performed the read can say which of the two it produced, so
+// the judgement is made once, here, with the same rule sampleFromTotal uses for the poll sample: no
+// live process occupies zero bytes, so a zero read is a failed read. Every consumer then gets the
+// flag instead of re-deriving it from the number.
+type footprintReading struct {
+	bytes    uint64
+	measured bool
 }
 
-func droppedBytes(before uint64, after uint64) uint64 {
-	if after >= before {
+// readFootprint takes the reading the layer accounting measures with.
+func (t *adaptiveTimer) readFootprint() footprintReading {
+	var bytes uint64
+	if t.readUsage != nil {
+		bytes = t.readUsage()
+	} else {
+		bytes = memory.Total()
+	}
+	return footprintReading{bytes: bytes, measured: bytes != 0}
+}
+
+// sampleReading adapts a poll sample's footprint to the accounting vocabulary.
+func sampleReading(sample memorySample) footprintReading {
+	return footprintReading{bytes: sample.usage, measured: !sample.footprintUnavailable}
+}
+
+// droppedBytes is the credited drop between two readings. An unmeasured side is never credited: a
+// failed read is not evidence that anything was released.
+func droppedBytes(before footprintReading, after footprintReading) uint64 {
+	if !before.measured || !after.measured || after.bytes >= before.bytes {
 		return 0
 	}
-	return before - after
+	return before.bytes - after.bytes
 }
 
-// crisisQueued reports whether the gentle pass should stop at its next layer boundary: a destructive
-// reset is waiting behind it, or the timer is being closed and the remaining layers would be work
-// for a lifecycle that is ending. It is the abort signal the layer boundaries consult.
+// measuredStage marks a stage whose before/after pair contains a failed read, so the report cannot
+// present the zero gain of an unmeasured pass as a measured one.
+func measuredStage(stage string, before footprintReading, after footprintReading) string {
+	if before.measured && after.measured {
+		return stage
+	}
+	return stage + " (unmeasured)"
+}
+
+// crisisQueued reports whether a destructive reset is waiting behind the gentle pass, or the timer is
+// being closed and the remaining layers would be work for a lifecycle that is ending. It is the idle
+// ladder's abort signal. The explicit pass uses postCloseMustYield instead, because it has to keep the
+// layers it has not run yet for the crisis that took them.
 func (t *adaptiveTimer) crisisQueued() bool {
 	t.access.Lock()
 	defer t.access.Unlock()
@@ -1155,6 +1744,17 @@ func (t *adaptiveTimer) belowTrigger(sample memorySample) bool {
 }
 
 func (t *adaptiveTimer) releaseMemory() {
+	t.releaseMemoryCollecting(true)
+}
+
+// releaseMemoryCollecting is releaseMemory with the forced collection optional.
+//
+// Report-only mode uses it for the ONE case where the collection must wait: when an interrupted
+// explicit pass still owes its pool layer, collecting before that walk cannot collect the
+// references the walk is about to release, and collecting again afterwards would charge one
+// diagnostic action two full GCs. The completion's runtime layer is then the single collection,
+// after L2. Every other caller still collects here, exactly once.
+func (t *adaptiveTimer) releaseMemoryCollecting(collect bool) {
 	// The hook runs BEFORE the destructive work, so a test can hold a callback inside the
 	// in-flight barrier and observe whether stop() waits for it. Placed after the work it would
 	// only prove the work had already happened.
@@ -1170,10 +1770,8 @@ func (t *adaptiveTimer) releaseMemory() {
 	}
 	t.pressure.Store(uint32(tun.MemoryPressureCritical))
 	badCleanup()
-	if t.freeOSMemory != nil {
-		t.freeOSMemory()
-	} else {
-		runtimeDebug.FreeOSMemory()
+	if collect {
+		t.freeOSMemoryNow()
 	}
 }
 

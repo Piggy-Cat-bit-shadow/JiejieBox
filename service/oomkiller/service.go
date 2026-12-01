@@ -24,14 +24,24 @@ func RegisterService(registry *boxService.Registry) {
 
 type Service struct {
 	boxService.Adapter
-	ctx           context.Context
-	logger        log.ContextLogger
-	network       adapter.NetworkManager
-	connections   adapter.ConnectionManager
-	recorder      *Recorder
-	timerConfig   timerConfig
-	adaptiveTimer *adaptiveTimer
+	ctx         context.Context
+	logger      log.ContextLogger
+	network     adapter.NetworkManager
+	connections adapter.ConnectionManager
+	recorder    *Recorder
+	timerConfig timerConfig
+	// adaptiveTimer is set once when the service starts and read from the daemon's
+	// CloseAllConnections RPC goroutine. An atomic pointer, not a plain field: the daemon publishes
+	// the instance before Start() runs, so a close-all during startup can reach this read while
+	// startTimer writes it, and a plain field would be a data race with a nil/partial timer.
+	adaptiveTimer atomic.Pointer[adaptiveTimer]
 	pressure      atomic.Uint32
+	// postCloseRequests counts explicit close-all reclaim requests DELIVERED to this instance,
+	// including the ones its platform policy declines (a non-NetworkExtension build) and the ones
+	// merged into an armed pass. It is the delivery half of the daemon wiring: the pass itself is
+	// reported by the reclaim record's post-close kind, and this counter is what lets the daemon
+	// path be asserted on a platform where the policy legitimately refuses. It schedules nothing.
+	postCloseRequests atomic.Uint64
 	// guard is the admission policy for expensive creations, or nil when this build has no
 	// process budget to protect. See NewService for the only condition that installs one.
 	guard *resourceguard.Guard
@@ -441,25 +451,74 @@ func (s *Service) startTimer() error {
 	if !s.timerConfig.policyMode.hasTimerMode() {
 		return E.New("memory pressure monitoring is not available on this platform without memory_limit")
 	}
-	s.adaptiveTimer = newAdaptiveTimer(s.logger, s.network, s.connections, service.FromContext[adapter.CacheFile](s.ctx), s.recorder, &s.pressure, s.timerConfig)
+	timer := newAdaptiveTimer(s.logger, s.network, s.connections, service.FromContext[adapter.CacheFile](s.ctx), s.recorder, &s.pressure, s.timerConfig)
 	// The observer is attached before the timer is started: start() may schedule a poll immediately,
 	// and a pass that ran before the field was set would be missing from the report.
-	s.adaptiveTimer.reclaim = s.reclaim
+	timer.reclaim = s.reclaim
+	// Publish before start(): the poll may run as soon as start() arms it, and a request that
+	// arrives in between must see the timer (and its nil internal timer) rather than a nil pointer.
+	s.adaptiveTimer.Store(timer)
 	var carriedState *timerState
 	if s.recorder != nil {
-		carriedState = s.recorder.instanceStarted(s.timerConfig, s.adaptiveTimer.limitThresholds)
+		carriedState = s.recorder.instanceStarted(s.timerConfig, timer.limitThresholds)
 	}
-	s.adaptiveTimer.start(carriedState)
+	timer.start(carriedState)
 	return nil
 }
 
 func (s *Service) stopTimer() {
 	var state timerState
-	if s.adaptiveTimer != nil {
-		state = s.adaptiveTimer.stop()
+	if timer := s.adaptiveTimer.Load(); timer != nil {
+		state = timer.stop()
 	}
 	s.pressure.Store(uint32(tun.MemoryPressureNone))
 	if s.recorder != nil {
 		s.recorder.instanceStopped(state)
 	}
+}
+
+// RequestPostCloseReclaim asks this instance's reclaim policy to schedule ONE explicit post-close
+// pass. The daemon calls it after the user closed every connection, on the context of the instance
+// it captured for that close.
+//
+// # What it does NOT do
+//
+// It runs no reclaim inline and holds no daemon lifecycle lock: it only arms the existing poll, and
+// the existing single-flight executor performs the pass. It is a no-op on every platform whose
+// policy is not the iOS NetworkExtension: macOS, Android and a plain memory_limit build keep their
+// current automatic pressure/periodic behaviour unchanged.
+//
+// # Why a refusal is still logged
+//
+// The delivered count is incremented before the policy decides, so a call can be answered false
+// for three different reasons: no running timer, a non-NetworkExtension policy, and a stopped
+// lifecycle. None of them touches anything, and a silent false would hide the one case an operator
+// cares about - "the daemon asked and this build declined". They are Trace, because a click is a
+// user action and a burst merges. A repeated click is NOT a refusal: it merges into the armed pass,
+// or, when the previous pass already started, is kept as ONE delayed recheck (see
+// adaptiveTimer.requestPostCloseReclaim); the timing contract lives in the timer, not here.
+func (s *Service) RequestPostCloseReclaim() bool {
+	if s == nil {
+		return false
+	}
+	s.postCloseRequests.Add(1)
+	timer := s.adaptiveTimer.Load()
+	if timer == nil {
+		s.logger.Trace("post-close reclaim not scheduled: the timer is not running")
+		return false
+	}
+	if !timer.requestPostCloseReclaim() {
+		s.logger.Trace("post-close reclaim not scheduled: policy, lifecycle, throttle or an armed pass")
+		return false
+	}
+	return true
+}
+
+// PostCloseReclaimRequests reports how many explicit close-all requests reached this instance. It
+// is a diagnostic counter; the policy decides independently whether one ran.
+func (s *Service) PostCloseReclaimRequests() uint64 {
+	if s == nil {
+		return 0
+	}
+	return s.postCloseRequests.Load()
 }

@@ -8,6 +8,8 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -85,35 +87,72 @@ func nopLogger() log.ContextLogger {
 	return log.NewNOPFactory().Logger()
 }
 
+// The Mieru fixtures need one port number that serves both TCP and UDP, so a number that only one of
+// the two transports can bind is useless.
+//
+// Such a number must not come from the ephemeral allocator. Windows reserves port blocks per
+// transport (Hyper-V/winnat), the TCP and UDP tables differ, and this holds for IPv6 as well as IPv4:
+// on the reference host BOTH families exclude 51042-51941 for TCP and 51659-52558 for UDP. A number
+// the kernel hands out for one transport can therefore be permanently unbindable for the other, and
+// because ephemeral allocation walks its range in order, an allocator that sits inside such a band
+// hands out nothing but unusable numbers - which is the recorded Windows failure on ports 52192 and
+// 52403. Flipping the draw order does not help: both directions have a band of the same width.
+//
+// The candidates therefore come from a fixed range below both the Windows (49152+) and the Linux
+// (32768+) ephemeral ranges, and each candidate is verified on both transports before it is handed
+// out. The UDP half is held while the TCP half is bound, so a parallel test cannot take the number in
+// between. The scan is bounded and the last bind error is reported, so a real port leak still fails
+// instead of degrading quietly.
+const (
+	portProbeBase = 20000
+	portProbeSpan = 12000
+	portProbeMax  = 256
+)
+
+// portProbeCursor spreads concurrent callers, including different test binaries, over the candidate
+// range: a shared start offset would make them walk the same candidates in lockstep.
+var portProbeCursor atomic.Uint32
+
+// probeLoopbackPort walks up to limit candidates starting at first (offset by start within
+// portProbeSpan) and returns the first number that binds for both networks on host. It reports the
+// last bind error when nothing is usable, which is what lets the callers decide whether that is a
+// failure or a genuinely absent stack.
+func probeLoopbackPort(t *testing.T, host, udpNetwork, tcpNetwork string, first, limit, start int) (uint16, error) {
+	t.Helper()
+	var lastErr error
+	for attempt := 0; attempt < limit; attempt++ {
+		port := first + (start+attempt)%portProbeSpan
+		address := net.JoinHostPort(host, strconv.Itoa(port))
+		packetConn, packetErr := net.ListenPacket(udpNetwork, address)
+		if packetErr != nil {
+			lastErr = fmt.Errorf("%s %s: %w", udpNetwork, address, packetErr)
+			continue
+		}
+		listener, listenErr := net.Listen(tcpNetwork, address)
+		if listenErr == nil {
+			require.NoError(t, listener.Close())
+			require.NoError(t, packetConn.Close())
+			return uint16(port), nil
+		}
+		lastErr = fmt.Errorf("%s %s: %w", tcpNetwork, address, listenErr)
+		require.NoError(t, packetConn.Close())
+	}
+	return 0, lastErr
+}
+
+// nextPortProbeStart spreads concurrent callers across the candidate range.
+func nextPortProbeStart() int {
+	return int((uint64(time.Now().UnixNano()) + uint64(portProbeCursor.Add(1))*7919) % uint64(portProbeSpan))
+}
+
 func freePortForBothTransports(t *testing.T) uint16 {
 	t.Helper()
-	// Hold the TCP half while probing the UDP half. The pair is usable only when BOTH transports are
-	// free, and releasing one before checking the other lets a parallel test take it in between: that
-	// is how this helper used to fail on a loaded Windows box (32 attempts, each losing the UDP half
-	// to a neighbour while the whole suite ran in parallel). The retries are bounded and the last
-	// bind error is reported, so a real port leak still fails the test - with a diagnostic instead of
-	// a bare sentence.
-	var lastErr error
-	for attempt := 0; attempt < 200; attempt++ {
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
-		require.NoError(t, err)
-		port := uint16(listener.Addr().(*net.TCPAddr).Port)
-		packetConn, packetErr := net.ListenPacket("udp", fmt.Sprintf("127.0.0.1:%d", port))
-		if packetErr == nil {
-			require.NoError(t, packetConn.Close())
-			require.NoError(t, listener.Close())
-			return port
-		}
-		lastErr = packetErr
-		require.NoError(t, listener.Close())
-		if attempt%8 == 7 {
-			// Back off a little every few attempts: the ports a neighbour just released are not
-			// available in the same instant, and spinning only re-picks the same busy numbers.
-			time.Sleep(time.Duration(2+attempt/8) * time.Millisecond)
-		}
+	port, err := probeLoopbackPort(t, "127.0.0.1", "udp", "tcp", portProbeBase, portProbeMax, nextPortProbeStart())
+	if err != nil {
+		t.Fatalf("could not find a loopback port free for both TCP and UDP after %d candidates in %d-%d (last bind error: %v)",
+			portProbeMax, portProbeBase, portProbeBase+portProbeSpan-1, err)
 	}
-	t.Fatalf("could not find a port free for both TCP and UDP after 200 attempts (last bind error: %v)", lastErr)
-	return 0
+	return port
 }
 
 func startTestInbound(t *testing.T, options option.MieruInboundOptions) (*Inbound, *echoRouter, *adapter.Scope) {
@@ -323,20 +362,48 @@ func TestMieruFQDDestinationRoundTrip(t *testing.T) {
 		"the FQDN must survive the Mieru request and reach the router unchanged")
 }
 
+// ipv6LoopbackUnavailableError reports whether err means the platform cannot provide IPv6 loopback
+// sockets at all. That is the only condition under which the two IPv6 fixtures may be skipped:
+// address occupation, access denial, resource exhaustion and unknown failures are real failures.
+// Skipping them would drop TestMieruIPv6Loopback and TestMieruFallbackIPv6Endpoint from the run while
+// `go test` still exits 0 - which is exactly what C6-P2-01 reported.
+//
+// The errno list is platform-specific on purpose: the syscall constants Go exposes on Windows are
+// synthetic, so the real Winsock numbers have to be listed too (see
+// ipv6_unavailable_windows_test.go).
+func ipv6LoopbackUnavailableError(err error) bool {
+	if err == nil {
+		return false
+	}
+	for _, target := range ipv6UnavailableErrnos() {
+		if errors.Is(err, target) {
+			return true
+		}
+	}
+	return false
+}
+
 func freeIPv6PortForBothTransports(t *testing.T) uint16 {
 	t.Helper()
-	listener, err := net.Listen("tcp6", "[::1]:0")
-	if err != nil {
-		t.Skip("IPv6 loopback is unavailable: ", err)
+	port, scanErr := probeLoopbackPort(t, "::1", "udp6", "tcp6", portProbeBase, portProbeMax, nextPortProbeStart())
+	if scanErr == nil {
+		return port
 	}
-	port := uint16(listener.Addr().(*net.TCPAddr).Port)
-	require.NoError(t, listener.Close())
-	packetConn, err := net.ListenPacket("udp6", fmt.Sprintf("[::1]:%d", port))
-	if err != nil {
-		t.Skip("IPv6 UDP loopback is unavailable: ", err)
+	// The scan already proves that no loopback number works. Deciding between a skip and a failure
+	// needs one more observation: probe the stack once. A skip requires an error that names the
+	// missing IPv6 family or loopback address; everything else has to fail with both errors attached.
+	probeListener, probeErr := net.Listen("tcp6", net.JoinHostPort("::1", "0"))
+	if probeErr == nil {
+		require.NoError(t, probeListener.Close())
+		t.Fatalf("could not find an IPv6 loopback port free for both TCP and UDP after %d candidates in %d-%d, although the loopback stack accepts a plain bind (scan error: %v)",
+			portProbeMax, portProbeBase, portProbeBase+portProbeSpan-1, scanErr)
 	}
-	require.NoError(t, packetConn.Close())
-	return port
+	if ipv6LoopbackUnavailableError(probeErr) {
+		t.Skipf("IPv6 loopback is unavailable: %v (scan error: %v)", probeErr, scanErr)
+	}
+	t.Fatalf("could not find an IPv6 loopback port free for both TCP and UDP after %d candidates in %d-%d (scan error: %v; loopback probe error: %v)",
+		portProbeMax, portProbeBase, portProbeBase+portProbeSpan-1, scanErr, probeErr)
+	return 0
 }
 
 func TestMieruIPv6Loopback(t *testing.T) {

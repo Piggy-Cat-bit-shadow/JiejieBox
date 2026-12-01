@@ -1805,11 +1805,31 @@ func (s *StartedService) CloseAllConnections(ctx context.Context, empty *emptypb
 	nowService := s.instance
 	s.serviceAccess.RUnlock()
 	if nowService != nil {
+		// The reclaim context is selected TOGETHER with the instance, before either close pass runs.
+		// The close passes enter the route/connection managers and can take long enough for a reload
+		// to publish a replacement; deciding "which instance's OOM policy" after them would let the
+		// replacement be charged for a close it never ran. Selecting it here makes the ownership a
+		// fact of the capture, not a second lookup at a later instant.
+		reclaimCtx := nowService.ctx
 		if nowService.connectionManager != nil {
 			nowService.connectionManager.CloseAll()
 		}
 		if nowService.trafficManager != nil {
 			nowService.trafficManager.CloseAllConnections()
+		}
+		// The explicit post-close reclaim is requested AFTER both close passes and OUTSIDE the
+		// lifecycle lock. Opening the reclaim path under serviceAccess would hold every status,
+		// log and stream reader behind a cache walk and a forced GC, and the request itself is
+		// already asynchronous: it only arms the instance's existing poll.
+		//
+		// It is sent through the CAPTURED instance's own context, never s.instance/s.ctx, so a
+		// reload that published a replacement between the capture and this call cannot deliver the
+		// request to the new instance (and a request for an instance already being closed is
+		// discarded by that instance's own stopped flag).
+		if reclaimCtx != nil {
+			if reclaimService := service.FromContext[*oomkiller.Service](reclaimCtx); reclaimService != nil {
+				reclaimService.RequestPostCloseReclaim()
+			}
 		}
 	}
 	return &emptypb.Empty{}, nil
