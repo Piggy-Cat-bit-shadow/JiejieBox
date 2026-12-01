@@ -199,6 +199,12 @@ jobs:
           while IFS= read -r profile; do
             base="$(basename "$profile")"
             cp "$profile" "$dest/$base"
+            # Check the copy HERE, where the source name is still in hand: a later `wc -c < dest/name`
+            # reports only "No such file or directory" and loses which source produced it.
+            if [ ! -f "$dest/$base" ]; then
+              echo "FAIL: copying $base into the profile directory did not produce a file" >&2
+              exit 1
+            fi
             echo "$base" >> "$work/installed.txt"
           done < <(find "$work/extracted" -type f \( -name '*.mobileprovision' -o -name '*.provisionprofile' \))
           # Every installed file must at least be a complete CMS envelope: DER SEQUENCE magic (0x30 0x82)
@@ -207,7 +213,7 @@ jobs:
           # first attempt at this gate failed on one profile that the archive itself would have accepted,
           # which is the gate being wrong rather than the profile.
           while IFS= read -r base; do
-            size=$(wc -c < "$dest/$base" | tr -d ' ')
+            size=$(stat -f%z "$dest/$base" 2>/dev/null || echo 0)
             if [ "$size" -lt 8192 ]; then
               echo "FAIL: $base is only $size bytes; the transfer truncated it" >&2
               exit 1
