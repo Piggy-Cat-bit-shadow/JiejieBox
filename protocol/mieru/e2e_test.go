@@ -372,8 +372,10 @@ func freeIPv6PortForBothTransports(t *testing.T) uint16 {
 	// exclusion tables as IPv4 on Windows, so "no candidate was free" on a working stack is a real
 	// failure: skipping here used to drop TestMieruIPv6Loopback and TestMieruFallbackIPv6Endpoint from
 	// the run while `go test` still exited 0.
-	if _, skipErr := net.Listen("tcp6", net.JoinHostPort("::1", "0")); skipErr != nil {
+	if probeListener, skipErr := net.Listen("tcp6", net.JoinHostPort("::1", "0")); skipErr != nil {
 		t.Skip("IPv6 loopback is unavailable: ", skipErr)
+	} else {
+		require.NoError(t, probeListener.Close())
 	}
 	t.Fatalf("could not find an IPv6 loopback port free for both TCP and UDP after %d candidates in %d-%d (last bind error: %v)",
 		portProbeMax, portProbeBase, portProbeBase+portProbeSpan-1, err)
