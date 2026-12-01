@@ -40,7 +40,7 @@ Measured, not assumed: batch 1 compared stable patch-ids at upstream tip `64417b
 | 074 | code | 1 | 2026-10-08 | transport/v2rayxhttp/conn.go:479: // lx: SPEC 074 — onExpire runs OUTSIDE the lock. It closes the HTTP/2 response | none names this patch | fork-only | - | HOLD |
 | 076 | code | 7 | 2026-11-13 | transport/v2rayxhttp/client.go:326: // backoff window before opening a transport (lx: SPEC 076). | transport/v2rayxhttp/packetup_drain_flow_test.go | not-comparable | - | HOLD |
 | 077 | code | 7 | 2026-11-02 | route/dial_setup.go:23: // XHTTP SPEC 077 dial-context contract, the HTTP/3 CONNECT setup context, and runtimecoord's | transport/http/client_h3_setup_context_test.go, transport/v… | fork-only | - | HOLD |
-| 080 | code | 1 | 2026-11-09 | transport/wireguard/device_awg.go:130: // AmneziaWG 3.x (SPEC 080) | none names this patch | fork-only | - | HOLD |
+| 080 | code | 1 | 2026-11-09 | transport/wireguard/device_awg.go:126: // AmneziaWG 3.x (SPEC 080) | none names this patch | fork-only | - | HOLD |
 | 082 | code | 3 | 2026-11-02 | common/badh2/stream_error.go:2: // conns our transports build on top of HTTP/2 bodies (lx: SPEC 082). | transport/v2rayxhttp/breaker_test.go, transport/v2rayxhttp/… | fork-only | - | HOLD |
 | 094 | code | 4 | 2026-11-02 | common/httpclient/http3_transport.go:1099: // implementation (`transport/v2rayxhttp`, SPEC 094) takes the same position… | common/httpclient/http3_verdict_evidence_test.go, transport… | fork-only | - | HOLD |
 | 097 | code | 1 | 2026-09-28 | daemon/started_service.go:2871: // adapter.IdleStateReporter (WG/AWG suspend, SPEC 097/106). This fork has no | none names this patch | fork-only | - | HOLD |
