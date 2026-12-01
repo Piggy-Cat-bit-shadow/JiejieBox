@@ -352,6 +352,20 @@ func (s *Scope) Close() error {
 	done := s.closeDone
 	s.startCloseDiagnosticsLocked(len(cleanups))
 	s.access.Unlock()
+	// The drain must publish its completion even if a cleanup panics.
+	//
+	// `close(done)` used to be a plain statement at the end of this function, and a cleanup that
+	// panicked skipped it: the scope stayed in `scopeClosing` forever, so the FIRST Close unwound
+	// through the panic while every LATER Close parked on `<-done` with nothing left to close it. The
+	// documented rule that a cleanup after a panicking one is not run is unchanged - the panic still
+	// aborts the drain and still propagates - but the scope no longer becomes permanently uncloseable.
+	//
+	// Deferred here, before the drain, so it covers a panic from any cleanup and from the reporting
+	// around them. It is registered BEFORE stopCloseDiagnostics, so LIFO runs close(done) LAST: the
+	// watchdog is disarmed first and a waiter woken on done therefore cannot race a still-armed
+	// watchdog. (The C-6 commit message originally stated the reverse order; the defer order is the
+	// behaviour and is what the test exercises.)
+	defer close(done)
 	// The watchdog is a diagnostic, never a second lifecycle: it cannot skip, cancel or reorder a
 	// cleanup, and the drain below is the same code it was before. The stop is deferred so a cleanup
 	// that panics cannot leave a timer behind, which is the leak this project refuses in any timer.
@@ -399,7 +413,6 @@ func (s *Scope) Close() error {
 	s.closeErr = err
 	s.state = scopeClosed
 	s.access.Unlock()
-	close(done)
 	return err
 }
 
