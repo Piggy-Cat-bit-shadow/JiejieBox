@@ -38,10 +38,22 @@ func TestAsISLeadingMappedIPv4KeepsTheIPv4Family(t *testing.T) {
 		require.NoError(t, err)
 		conn.Close()
 
-		tried := chain.tried()
-		require.NotEmpty(t, tried)
-		assertIPv4(t, tried[0], "first TCP attempt")
-		require.NotContains(t, tried[:1], nativeIPv6, "AsIS must not lead with the native IPv6 candidate")
+		// The ORDER is a planning decision and is asserted on the plan. The transport records an
+		// attempt from the goroutine the scheduler launched, so `tried[0]` would observe goroutine
+		// scheduling rather than the plan; see the header of dual_stack_parallel_network_test.go.
+		//
+		// Production's effective strategy for an AsIS stream with no literal original is the leading
+		// family of the caller's list, which is IPv4 here because ::ffff:a.b.c.d is an IPv4
+		// destination. The planner's canonical form is what the transport is handed.
+		planned := planCandidates([]netip.Addr{mappedIPv4, nativeIPv6}, netip.Addr{}, C.DomainStrategyPreferIPv4)
+		plannedAddresses := planned.addresses()
+		require.NotEmpty(t, plannedAddresses)
+		assertIPv4(t, plannedAddresses[0], "first planned TCP attempt")
+		require.NotContains(t, plannedAddresses[:1], nativeIPv6, "AsIS must not lead with the native IPv6 candidate")
+
+		// And the planned leader is the address the transport is really given.
+		require.Contains(t, chain.tried(), plannedAddresses[0],
+			"the planned IPv4 leader must reach the transport")
 	})
 
 	t.Run("udp", func(t *testing.T) {

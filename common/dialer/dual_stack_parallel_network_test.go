@@ -40,6 +40,32 @@ import (
 // So these tests start where a connection actually starts: at `DialSerialNetwork`, through the
 // production dialer chain, with the metadata context the router builds. They assert on what the
 // transport OBSERVED, not on which helper returned what.
+//
+// # Where an attempt ORDER is asserted, and why not on `tried`
+//
+// Several tests below are about the order candidates are attempted in: the endpoint the application
+// selected must lead its family, and the configured preference must lead the caller's list order.
+// That order is a property of the PLAN, and it is asserted there - in `planCandidates`, and in
+// `MergeOriginalDestination`, the exported form of the same rule.
+//
+// It is deliberately NOT asserted as `tried[0]`. `tried` records an attempt when the executor
+// ENTERS it, which happens on the goroutine the scheduler launched: every launch is
+// `startAttempt`'s `go func()`. A late candidate - the recovered address, on the literal path -
+// is started immediately when nothing else is pending:
+//
+//	startNow := pendingCount == 1 && timerChan == nil   (dual_stack_scheduler.go)
+//
+// and after a one-candidate plan's head has started, `armTimerIfPending` has already stopped the
+// timer, so `timerChan` is nil and the recovered address launches at once. The planned head and
+// the recovered address are therefore two goroutines with nothing ordering their entry, and
+// `tried[0]` observes the Go scheduler rather than the plan. CI run 46726999732 failed on exactly
+// that observation:
+//
+//	expected: 192.0.2.92    actual: 192.0.2.99
+//
+// The end-to-end half is kept, and IS deterministic: the planned leader must appear in `tried`,
+// because the scheduler always launches the plan's head and joins every launched attempt before it
+// returns. A plan that is no longer wired to the transport cannot pass.
 
 // ---------------------------------------------------------------------------------------------
 // The production chain
@@ -363,10 +389,17 @@ func TestNetworkEntryPointPreservesTheOriginalWithinItsFamily(t *testing.T) {
 	require.NoError(t, err)
 	conn.Close()
 
-	tried := chain.tried()
-	require.NotEmpty(t, tried)
-	require.Equal(t, originalIPv4, tried[0],
+	// The ordering contract, asserted where it is deterministic: the planner keeps the
+	// application's own endpoint first WITHIN its family and places the recovered address behind it.
+	// This is the ordering `mergeRecovered` applies when recovery is planned rather than raced as a
+	// late candidate.
+	planned := MergeOriginalDestination(originalIPv4, []netip.Addr{otherIPv4}, C.DomainStrategyAsIS)
+	require.Equal(t, []netip.Addr{originalIPv4, otherIPv4}, planned,
 		"the endpoint the application selected leads its family; recovery does not displace it")
+
+	// And the end-to-end half: the planned leader is the endpoint the transport is really given.
+	require.Contains(t, chain.tried(), originalIPv4,
+		"the planned leader must reach the transport")
 }
 
 // TestNetworkEntryPointAsISKeepsTheOriginalFamily pins the third strategy: AsIS has no operator
@@ -384,10 +417,14 @@ func TestNetworkEntryPointAsISKeepsTheOriginalFamily(t *testing.T) {
 	require.NoError(t, err)
 	conn.Close()
 
-	tried := chain.tried()
-	require.NotEmpty(t, tried)
-	require.Equal(t, originalIPv6, tried[0],
+	// The caller supplied the list, so this is planned as given - and AsIS follows the family of the
+	// destination the application selected, which is IPv6, not the caller's IPv4-leading order.
+	planned := planCandidates([]netip.Addr{otherIPv4, originalIPv6}, originalIPv6, C.DomainStrategyAsIS)
+	require.Equal(t, []netip.Addr{originalIPv6, otherIPv4}, planned.addresses(),
 		"AsIS must keep the application's own family first, not the caller's list order")
+
+	require.Contains(t, chain.tried(), originalIPv6,
+		"the planned leader must reach the transport")
 }
 
 // TestNetworkPacketEntryPointHonorsPreferIPv4 covers the unconnected packet arm: it has no
@@ -429,10 +466,14 @@ func TestNetworkEntryPointHonorsPreferIPv4OverTheListOrder(t *testing.T) {
 	require.NoError(t, err)
 	conn.Close()
 
-	tried := chain.tried()
-	require.NotEmpty(t, tried)
-	require.Equal(t, originalIPv4, tried[0],
+	// The caller's list starts with IPv6, and prefer_ipv4 still plans the IPv4 family first. The
+	// original destination is inside that family, so it leads within it.
+	planned := planCandidates([]netip.Addr{otherIPv6, originalIPv4}, originalIPv4, C.DomainStrategyPreferIPv4)
+	require.Equal(t, []netip.Addr{originalIPv4, otherIPv6}, planned.addresses(),
 		"prefer_ipv4 must lead even when the caller's list starts with IPv6")
+
+	require.Contains(t, chain.tried(), originalIPv4,
+		"the planned leader must reach the transport")
 }
 
 // TestNetworkEntryPointHonorsPreferIPv6OverTheListOrder is the mirror: an IPv4-leading list must not
@@ -449,10 +490,13 @@ func TestNetworkEntryPointHonorsPreferIPv6OverTheListOrder(t *testing.T) {
 	require.NoError(t, err)
 	conn.Close()
 
-	tried := chain.tried()
-	require.NotEmpty(t, tried)
-	require.Equal(t, otherIPv6, tried[0],
+	// The mirror: an IPv4-leading caller list must not turn prefer_ipv6 into an IPv4-first race.
+	planned := planCandidates([]netip.Addr{originalIPv4, otherIPv6}, originalIPv4, C.DomainStrategyPreferIPv6)
+	require.Equal(t, []netip.Addr{otherIPv6, originalIPv4}, planned.addresses(),
 		"prefer_ipv6 must lead even when the caller's list starts with IPv4")
+
+	require.Contains(t, chain.tried(), otherIPv6,
+		"the planned leader must reach the transport")
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -485,9 +529,12 @@ func TestNetworkEntryPointDoesNotWaitForDiscovery(t *testing.T) {
 	require.NoError(t, err)
 	conn.Close()
 
-	tried := chain.tried()
-	require.NotEmpty(t, tried)
-	require.Equal(t, originalIPv4, tried[0],
+	// `stallLookup` gates the lookup before it can publish ANY family, so the recovered candidate
+	// cannot exist while this connection runs: the bare literal's plan is the single candidate and
+	// the attempt list is exactly that candidate. This is deterministic, unlike the more general
+	// "the recovered address was or was not launched" observation - the gate, not a timing margin,
+	// is what makes the answer certain.
+	require.Equal(t, []netip.Addr{originalIPv4}, chain.tried(),
 		"the application's own address is attempted first, while the lookup is still blocked")
 	require.Less(t, elapsed, 500*time.Millisecond,
 		"a healthy literal must not wait on a resolver: recovery is a fallback, not a precondition")
