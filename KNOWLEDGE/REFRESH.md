@@ -636,6 +636,25 @@ one platform -> all platforms
 SKIP -> PASS
 ```
 
+## 16.1 声明状态（claim status）与证据级别分开
+
+证据级别回答「这条结论有多可信」；**声明状态**回答「文档说的东西在树里到哪一步」。两者不得混用：
+`DECLARED-NOT-IMPLEMENTED` 是 claim status，不是 §16 的证据级别，也不得用它替代
+`UNVERIFIED`/`BLOCKED_BY_ENVIRONMENT`。
+
+```text
+DECLARED-NOT-IMPLEMENTED   文档/注释声明了能力，树里没有实现、没有接线
+IMPLEMENTED-NOT-RUN        有 workflow/脚本/注册，但没有执行证据（无 run ID/产物）
+IMPLEMENTED-BLOCKED        已接线，执行被外部环境阻塞（钥匙串、签名、设备、凭证）
+IMPLEMENTED-VERIFIED       有具体 run ID + 产物/回读
+```
+
+规则：
+
+- 状态必须落在对应模块的 `Known limitations`/`Follow-up`（标题不存在就新建），不能只写在正文叙述里。
+- `IMPLEMENTED-BLOCKED` 必须记录：阻塞点、证据（错误原文/run ID）、所需环境/凭证、下一步动作。
+- 任何发布面（内核/Satelite/TestFlight）为 `IMPLEMENTED-BLOCKED` 时，不得把整轮发布写成完成（见 §43.5）。
+
 ---
 
 # 17. 验证条目应当可执行（Verification entries should be executable）
@@ -1435,10 +1454,10 @@ REFRESH = INCOMPLETE
 10. Re-run the relevant acceptance checks
 11. Recognize superseded approaches
 12. Avoid known reasonable-but-wrong changes
-13. Tell a stable symbol reference from a transient line number
-14. Separate what the docs DECLARE from what the tree IMPLEMENTS
-15. Read the release fact block for the version just shipped
-16. Know what each cited gate does NOT check
+13. Produce a path:line -> symbol -> commit review table for every cited line
+14. Produce a declared-vs-implemented table with each surface's claim status (§16.1)
+15. Read the release fact block for the shipped version, and write it after each release
+16. Produce a gate coverage row: covers / does-not-cover / evidence / re-check
 ```
 
 如果仍有重要子系统需要全仓库考古：
@@ -1497,62 +1516,87 @@ future AI reads only the necessary delta
 
 ---
 
-# 43. 四条由实际故障引出的强制区分（Four distinctions forced by real failures）
+# 43. 五条由实际故障引出的强制区分（Five distinctions forced by real failures）
 
-本节不是风格建议。每一条都对应 0.1.58 发布周期里一次**实际发生**的失效，因此写明"不这么做会怎样"——
-下一次刷新需要知道这条约束为什么存在，而不是照抄它。
+本节不是风格建议。每一条都对应 0.1.58 发布周期里**实际发生**的失效，因此写明"不这么做会怎样"——
+下一次刷新需要知道这条约束为什么存在，而不是照抄它。§31 的「用符号搜索、不要假定历史行号」是本节
+43.1 的前身；43.1 是它的执行细则，不是另一条独立规则。
 
 ## 43.1 引用必须区分「稳定符号」与「瞬时行号」
 
-- **故障一（钉住的修订漂移）**：`ACCEPTANCE.md:339`、`modules/buffer-ownership.md:33/107/161` 共四处把
-  `1729220c46c4` 写成"splice 路径上确切的 pinned sing 修订版"；而 `go.mod` 当前把 sing 替换为
-  `...-4f6e9634fb36`。pin 移动了，叙述没有，门禁也不读叙述。
+- **故障一（钉住的修订漂移）**：`ACCEPTANCE.md:339`、`modules/buffer-ownership.md:33/107/161`（行号截至 `8da2b7b36`）共四处把
+  `1729220c46c4` 写成"splice 路径上确切的 pinned sing 修订版"；而 `go.mod` 与 `source-lock.json` 当前是
+  `4f6e9634fb36`。pin 移动了，叙述没有，门禁也不读叙述。
+  （`git grep 1729220c46c4 -- KNOWLEDGE` 全库共 10 处；这四处是**当前验收/模块正文**里的引用，其余在
+  历史报告里。写"共四处"时必须限定为"当前正文四处"。）
 - **故障二（文件名与行号来自不同文件）**：同一条「owned-datagram 成功时转移所有权、完全跳过释放」的结论，
-  `modules/buffer-ownership.md:77` 引 `transport/http/client_h3.go:507`，`modules/masque-connectip.md:113`
-  引同文件 `:511`。该结论的真实位置是 `transport/masque/session.go` 的 `(*session).writePackets`：那里
-  `:496-501` 是 `SendDatagramOwned` 成功后 `continue`（因此跳过释放），`:507` 是 `datagram.Release()`。
-  而 `transport/http/client_h3.go` 的 507 / 511 行分别只是 `Host: c.authority` 与 `return nil, err`。
-  也就是说：**行号来自正确的文件，文件名却被换成了另一个文件**，两个模块还各自换成了不同的行号。
-  读者顺着任一引用只会读到无关代码，且无法判断哪个才是真的。
+  `modules/buffer-ownership.md` 的 B12 行引 `transport/http/client_h3.go:507`，`modules/masque-connectip.md`
+  的 M1 行引同文件 `:511`。真实位置是 `transport/masque/session.go` 的 `(*session).writePackets`：
+  `:496-501` 是 `SendDatagramOwned` 成功后 `continue`（因此跳过释放）。`client_h3.go:507` 是
+  `Host: c.authority`、`:511` 是 `return nil, err`——两行都不是所有权语句。
+  注意 `session.go:507` 的 `datagram.Release()` 属于**另一条分支**（非 owned 的 `SendDatagram` 成功路径），
+  `session.go:511` 是注释；所以「行号来自正确的文件」只对 507 的一半成立，511 两处都不成立。
+  该能力的稳定锚点是 `(*http3RequestDatagramStream).SendDatagramOwned`（`client_h3.go:690`）与
+  `SendDatagramsOwned`（`:718`），不是 507/511。
 - **规则**：
-  - 需要在重构后仍然成立的定位，写成「路径 + 符号名」（函数 / 类型 / 字段）；行号只允许出现在
-    「截至某提交」的陈述里，并必须同时写明该提交。
-  - 引用某个依赖修订时，写当前 `go.mod` / 锁文件里的实际值；刷新时把知识库里所有 pin 与锁文件对一遍。
-  - 刷新时对每处行号引用做一次符号复核；复核不通过就改成符号形式，而不是留着旧行号。
+  - 重构后仍需成立的定位，写成「路径 + 符号名」（函数/类型/字段）；行号只允许出现在「截至某提交」的
+    陈述里，并同时写明该提交。
+  - 引用依赖修订时，写当前 `go.mod`/锁文件的实际值；刷新时把知识库里所有 pin 与锁文件对一遍。
+  - 刷新时产出一张 `path:line → symbol → commit` 的复核表；或加 CI 检查：未带提交的 `\.go:[0-9]+`
+    引用直接失败。复核不通过就改成符号形式，而不是留旧行号。
 - **不这么做的后果**：读者按引用找不到东西，会判定整个知识库不可信，从而不再引用它——知识库的价值是
   被引用，不是被留存。
 
 ## 43.2 必须区分「文档声称」与「实际存在」
 
-- **故障**：`docs/TESTFLIGHT-MAC.md` 描述了 TestFlight 的人工流程，`modules/ci-release.md` 写「TF 在内核正式版
-  验收后独立进行」，措辞读起来像已有能力；但树里**没有任何 TestFlight 工作流**，0.1.58 发布周期才补上。发布时
-  才发现「文档说有、代码里没有」。
-- **规则**：证据分级（§16）新增一级 `DECLARED-NOT-IMPLEMENTED`——文档或注释声明了某项能力，但树里找不到实现或
-  接线。该级条目必须进对应模块的 `Known limitations` 或 `Follow-up`，不得只写在正文叙述里。
+- **故障**：`docs/TESTFLIGHT-MAC.md` 描述了 TestFlight 流程，`modules/ci-release.md` 写「TF 在内核正式版
+  验收后独立进行」，措辞读起来像已有能力；0.1.58 发布时才发现**缺的是自动化入口**。`apple-testflight.yml`
+  是 `44af7edea`（2026-12-02 06:06，`e312cf457` 的祖先）才加入的；在此之前树里只有
+  `scripts/publish-apple-beta.sh` / `release-apple.sh testflight` 的人工流程。
+  在 `44af7edea` 之后写「树里没有任何 TestFlight workflow」就是**错误实例**；当前 0.1.58 的 TF 状态是
+  `IMPLEMENTED-BLOCKED`（workflow 已实现，上传卡在钥匙串/签名环境），不是 `DECLARED-NOT-IMPLEMENTED`。
+- **规则**：§16.1 的 claim status（`DECLARED-NOT-IMPLEMENTED` / `IMPLEMENTED-NOT-RUN` /
+  `IMPLEMENTED-BLOCKED` / `IMPLEMENTED-VERIFIED`）必须落在对应模块的 `Known limitations` 或 `Follow-up`
+  小节里；小节不存在就新建。它是 claim status，不是 §16 的证据级别。
 - **不这么做的后果**：这是最容易被继承的一类错误。下一轮读者引用上一轮的措辞，而措辞比代码活得久。
 
-## 43.3 每次刷新必须留下可核对的发布事实块
+## 43.3 每次**发布后**的刷新必须留下可核对的发布事实块
 
 - **故障**：0.1.58 发布时要重建 tag → 剥离 SHA、附件清单、客户端契约、TF 状态，全部靠现场查询；知识库里
   没有一处能直接对照。
-- **规则**：`modules/ci-release.md` 的每次刷新，在该版小节内记录：
+- **规则**：每个**已发布版本**的刷新（无新版本时本表不填），在 `modules/ci-release.md` 的该版小节内记录：
 
   | 字段 | 要求 |
   |---|---|
-  | 内核 tag → 剥离 SHA | 两段都要，`^{}` 的提交 | 
+  | 内核 tag → 剥离 SHA | 两段都要，`^{}` 的提交 |
   | 附件 | 名称清单与数量 |
   | `SHA256SUMS` | 是否存在 |
   | Satelite | tag / 客户端 SHA / versionCode / 双 ABI 名称 |
-  | TestFlight | iOS 与 macOS **各自**的实际状态：已上传 / 处理中 / 阻塞及阻塞原因 |
+  | TestFlight | iOS 与 macOS **各自**的 §16.1 状态；阻塞时写阻塞点与环境 |
   | 运行 | 内核、Satelite、TF 各自的 run ID |
 
+- **回读来源（必须可复跑）**：
+  - tag/剥离 SHA：`git ls-remote origin 'refs/tags/v<ver>' 'refs/tags/v<ver>^{}'`
+  - 附件：`gh release view v<ver> --json assets`；下载 `SHA256SUMS` 后 `sha256sum -c`
+  - 运行：`gh run list --commit <sha>` / `gh run view <id> --json jobs,headSha,conclusion`
+  - 外部阻塞：run/步骤链接 + 错误原文 + 所需环境（钥匙串/签名证书/设备）
 - **不这么做的后果**：下一轮刷新的起点是「上一版到底发布了什么」，不是「上一版大概做了什么」。
 
-## 43.4 门禁必须写清它不检查什么
+## 43.4 门禁必须写清它不检查什么，也写清它检查什么
 
 - **故障**：`check-knowledge-facts.py` PASS 被当成「知识库一致」，而它既不检查行号、也不检查文档与工作流的
   对应关系（见 43.1 与 43.2 的实例）。
-- **规则**：指南里每提到一个门禁，同时写明它覆盖什么、**不覆盖什么**。「门禁 PASS」只等于其声明范围内通过。
+- **规则**：指南里每提到一个门禁，写一行 `covers / does-not-cover / evidence / re-check`。
+  例：`check-knowledge-facts.py` —— covers：入口 SHA/版本、报告索引、55 项矩阵、verify-evidence 规则；
+  does-not-cover：行号、文档↔workflow 对应；evidence：脚本 docstring；re-check：
+  `python scripts/ci/check-knowledge-facts.py`。`门禁 PASS` 只等于其声明范围内通过。
 - **不这么做的后果**：把门禁当成覆盖它没做的事，就是把「没测」读成「没问题」。本项目在 race 门（`-count=1`
   对并发只是抽样）与 iOS 归档日志（`tail` 吞掉诊断行）上各踩过一次同形的坑。
 
+## 43.5 发布面完整性：内核、Satelite、TestFlight 分别记录
+
+- **故障**：0.1.58 的内核绿了，但 Satelite 与 TF 各有自己的状态；把内核 success 当成整轮完成，是 43.2 的
+  发布面版本。
+- **规则**：按 §16.1 分别记录内核 / Satelite / TestFlight 三面；任一面不是 `IMPLEMENTED-VERIFIED` 时，
+  整轮结论只能是「有条件」，并写明阻塞点、证据、所需环境与下一步（0.1.58 的 TF 钥匙串即实例）。
+- **不这么做的后果**：发布结论会比证据走得远——这正是本指南存在的理由。
