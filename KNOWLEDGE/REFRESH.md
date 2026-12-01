@@ -1527,8 +1527,8 @@ future AI reads only the necessary delta
 - **故障一（钉住的修订漂移）**：`ACCEPTANCE.md:339`、`modules/buffer-ownership.md:33/107/161`（行号截至 `8da2b7b36`）共四处把
   `1729220c46c4` 写成"splice 路径上确切的 pinned sing 修订版"；而 `go.mod` 与 `source-lock.json` 当前是
   `4f6e9634fb36`。pin 移动了，叙述没有，门禁也不读叙述。
-  （`git grep 1729220c46c4 -- KNOWLEDGE` 全库共 10 处；这四处是**当前验收/模块正文**里的引用，其余在
-  历史报告里。写"共四处"时必须限定为"当前正文四处"。）
+  （`git grep -n '1729220c46c4' -- KNOWLEDGE` 为 11 行；其中 2 行是本指南自身引用，其余 9 行是既有引用——
+  4 处在当前验收/模块正文，5 处在历史报告。写"共四处"时必须限定为"当前正文四处"，否则读者会以为全库只有四处。）
 - **故障二（文件名与行号来自不同文件）**：同一条「owned-datagram 成功时转移所有权、完全跳过释放」的结论，
   `modules/buffer-ownership.md` 的 B12 行引 `transport/http/client_h3.go:507`，`modules/masque-connectip.md`
   的 M1 行引同文件 `:511`。真实位置是 `transport/masque/session.go` 的 `(*session).writePackets`：
