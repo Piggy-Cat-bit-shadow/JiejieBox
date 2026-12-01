@@ -1,9 +1,12 @@
 package mieru
 
 import (
+	"errors"
 	"fmt"
 	"net"
+	"os"
 	"runtime"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -96,6 +99,54 @@ func TestPortProbeExhaustionIsAnError(t *testing.T) {
 			require.Zero(t, port)
 			require.Contains(t, err.Error(), family.udpNetwork,
 				"the reported error must name the transport that refused the candidate")
+		})
+	}
+}
+
+// TestIPv6LoopbackUnavailableClassification is the C6-P2-01 regression. The two IPv6 fixtures may be
+// skipped only when the error says the platform has no IPv6 family or no loopback address. Address
+// occupation, access denial, resource exhaustion and unknown failures must reach the fatal path,
+// otherwise `go test` exits 0 while both IPv6 business cases silently disappear.
+func TestIPv6LoopbackUnavailableClassification(t *testing.T) {
+	maySkip := []struct {
+		name string
+		err  error
+	}{
+		{"address family unsupported", syscall.EAFNOSUPPORT},
+		{"protocol unsupported", syscall.EPROTONOSUPPORT},
+		{"loopback address not assigned", syscall.EADDRNOTAVAIL},
+		{"wrapped by net.OpError and os.SyscallError", &net.OpError{
+			Op:  "listen",
+			Net: "tcp6",
+			Err: os.NewSyscallError("socket", syscall.EAFNOSUPPORT),
+		}},
+	}
+	for _, testCase := range maySkip {
+		t.Run("skip/"+testCase.name, func(t *testing.T) {
+			require.True(t, ipv6LoopbackUnavailableError(testCase.err),
+				"%v means the stack has no IPv6 loopback, so a skip is legitimate", testCase.err)
+		})
+	}
+	mustFail := []struct {
+		name string
+		err  error
+	}{
+		{"nil", nil},
+		{"address occupied by another process", syscall.EADDRINUSE},
+		{"access denied", syscall.EACCES},
+		{"out of memory", syscall.ENOMEM},
+		{"descriptor limit", syscall.EMFILE},
+		{"unknown failure", errors.New("some other failure")},
+		{"wrapped address occupation", &net.OpError{
+			Op:  "listen",
+			Net: "tcp6",
+			Err: os.NewSyscallError("bind", syscall.EADDRINUSE),
+		}},
+	}
+	for _, testCase := range mustFail {
+		t.Run("fail/"+testCase.name, func(t *testing.T) {
+			require.False(t, ipv6LoopbackUnavailableError(testCase.err),
+				"%v must fail the test instead of skipping it", testCase.err)
 		})
 	}
 }

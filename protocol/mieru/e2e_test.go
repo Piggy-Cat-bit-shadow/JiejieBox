@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"strconv"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -362,23 +363,44 @@ func TestMieruFQDDestinationRoundTrip(t *testing.T) {
 		"the FQDN must survive the Mieru request and reach the router unchanged")
 }
 
+// ipv6LoopbackUnavailableError reports whether err means the platform cannot provide IPv6 loopback
+// sockets at all. That is the only condition under which the two IPv6 fixtures may be skipped:
+// address occupation, access denial, resource exhaustion and unknown failures are real failures.
+// Skipping them would drop TestMieruIPv6Loopback and TestMieruFallbackIPv6Endpoint from the run while
+// `go test` still exits 0 - which is exactly what C6-P2-01 reported.
+func ipv6LoopbackUnavailableError(err error) bool {
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, syscall.EAFNOSUPPORT), // IPv6 disabled: address family not supported
+		errors.Is(err, syscall.EPROTONOSUPPORT), // IPv6 disabled: protocol not supported
+		errors.Is(err, syscall.EADDRNOTAVAIL):   // stack present but [::1] is not assigned
+		return true
+	default:
+		return false
+	}
+}
+
 func freeIPv6PortForBothTransports(t *testing.T) uint16 {
 	t.Helper()
-	port, err := probeLoopbackPort(t, "::1", "udp6", "tcp6", portProbeBase, portProbeMax, nextPortProbeStart())
-	if err == nil {
+	port, scanErr := probeLoopbackPort(t, "::1", "udp6", "tcp6", portProbeBase, portProbeMax, nextPortProbeStart())
+	if scanErr == nil {
 		return port
 	}
-	// A skip is legitimate only when IPv6 loopback itself is unusable. IPv6 has the same per-transport
-	// exclusion tables as IPv4 on Windows, so "no candidate was free" on a working stack is a real
-	// failure: skipping here used to drop TestMieruIPv6Loopback and TestMieruFallbackIPv6Endpoint from
-	// the run while `go test` still exited 0.
-	if probeListener, skipErr := net.Listen("tcp6", net.JoinHostPort("::1", "0")); skipErr != nil {
-		t.Skip("IPv6 loopback is unavailable: ", skipErr)
-	} else {
+	// The scan already proves that no loopback number works. Deciding between a skip and a failure
+	// needs one more observation: probe the stack once. A skip requires an error that names the
+	// missing IPv6 family or loopback address; everything else has to fail with both errors attached.
+	probeListener, probeErr := net.Listen("tcp6", net.JoinHostPort("::1", "0"))
+	if probeErr == nil {
 		require.NoError(t, probeListener.Close())
+		t.Fatalf("could not find an IPv6 loopback port free for both TCP and UDP after %d candidates in %d-%d, although the loopback stack accepts a plain bind (scan error: %v)",
+			portProbeMax, portProbeBase, portProbeBase+portProbeSpan-1, scanErr)
 	}
-	t.Fatalf("could not find an IPv6 loopback port free for both TCP and UDP after %d candidates in %d-%d (last bind error: %v)",
-		portProbeMax, portProbeBase, portProbeBase+portProbeSpan-1, err)
+	if ipv6LoopbackUnavailableError(probeErr) {
+		t.Skipf("IPv6 loopback is unavailable: %v (scan error: %v)", probeErr, scanErr)
+	}
+	t.Fatalf("could not find an IPv6 loopback port free for both TCP and UDP after %d candidates in %d-%d (scan error: %v; loopback probe error: %v)",
+		portProbeMax, portProbeBase, portProbeBase+portProbeSpan-1, scanErr, probeErr)
 	return 0
 }
 
