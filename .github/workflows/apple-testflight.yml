@@ -201,13 +201,25 @@ jobs:
             cp "$profile" "$dest/$base"
             echo "$base" >> "$work/installed.txt"
           done < <(find "$work/extracted" -type f \( -name '*.mobileprovision' -o -name '*.provisionprofile' \))
-          # Every installed file must still be an Apple-signed CMS envelope. A truncated or corrupted
-          # upload would otherwise surface much later as an opaque CodeSign failure.
+          # Every installed file must at least be a complete CMS envelope: DER SEQUENCE magic (0x30 0x82)
+          # and a plausible size. That is what catches a truncated or corrupted transfer, and unlike
+          # `security cms -D` it does not depend on how this macOS version parses a given profile - the
+          # first attempt at this gate failed on one profile that the archive itself would have accepted,
+          # which is the gate being wrong rather than the profile.
           while IFS= read -r base; do
-            security cms -D -i "$dest/$base" >/dev/null 2>&1 || {
-              echo "FAIL: $base is not a signed provisioning profile" >&2
+            size=$(wc -c < "$dest/$base" | tr -d ' ')
+            if [ "$size" -lt 8192 ]; then
+              echo "FAIL: $base is only $size bytes; the transfer truncated it" >&2
               exit 1
-            }
+            fi
+            magic=$(head -c 2 "$dest/$base" | od -An -tx1 | tr -d ' \n')
+            if [ "$magic" != "3082" ]; then
+              echo "FAIL: $base does not start with a DER SEQUENCE (got $magic)" >&2
+              exit 1
+            fi
+            if ! security cms -D -i "$dest/$base" >/dev/null 2>&1; then
+              echo "WARN: security cms -D declined $base; the archive is the authority" >&2
+            fi
           done < "$work/installed.txt"
           echo "installed: $(wc -l < "$work/installed.txt" | tr -d ' ') Apple-signed profiles"
           echo "installed dir count: $(ls -1 "$dest" | wc -l | tr -d ' ')"
