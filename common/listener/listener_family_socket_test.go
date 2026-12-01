@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sagernet/sing-box/internal/testport"
 	"github.com/stretchr/testify/require"
 )
 
@@ -38,6 +39,65 @@ func wildcardUDPPort(t *testing.T) int {
 	return port
 }
 
+// bindExplicitFamilyPair binds an explicit udp6 and udp4 wildcard on ONE number.
+//
+// The number comes from a probe that already released it, so an unrelated socket (or another test
+// running in parallel) can take it between the probe and the bind. That is a retry, not a reason to
+// skip: this fixture used to treat ANY bind error as "no usable IPv6 stack", which silently turned a
+// taken port - the shape that failed in CI as EADDRINUSE - into a green skip. A skip is reserved for a
+// host whose IPv6 stack is genuinely absent, and every other error fails with its text.
+func bindExplicitFamilyPair(t *testing.T) (net.PacketConn, net.PacketConn, int) {
+	t.Helper()
+	var listenConfig net.ListenConfig
+	ctx := context.Background()
+	var lastErr error
+	for attempt := 0; attempt < 32; attempt++ {
+		port := wildcardUDPPort(t)
+		ipv6Conn, err := listenConfig.ListenPacket(ctx, "udp6",
+			netip.AddrPortFrom(netip.IPv6Unspecified(), uint16(port)).String())
+		if err != nil {
+			if testport.IPv6Unavailable(err) {
+				t.Skipf("SKIP (not a pass): no usable IPv6 stack on this host: %v", err)
+			}
+			lastErr = err
+			continue
+		}
+		ipv4Conn, err := listenConfig.ListenPacket(ctx, "udp4",
+			netip.AddrPortFrom(netip.IPv4Unspecified(), uint16(port)).String())
+		if err != nil {
+			_ = ipv6Conn.Close()
+			lastErr = err
+			continue
+		}
+		return ipv6Conn, ipv4Conn, port
+	}
+	t.Fatalf("could not bind an explicit udp6+udp4 wildcard pair on one number after 32 attempts (last error: %v)", lastErr)
+	return nil, nil, 0
+}
+
+// bindExplicitIPv6Wildcard is the single-half variant, with the same retry and classification rules.
+func bindExplicitIPv6Wildcard(t *testing.T) (net.PacketConn, int) {
+	t.Helper()
+	var listenConfig net.ListenConfig
+	ctx := context.Background()
+	var lastErr error
+	for attempt := 0; attempt < 32; attempt++ {
+		port := wildcardUDPPort(t)
+		ipv6Conn, err := listenConfig.ListenPacket(ctx, "udp6",
+			netip.AddrPortFrom(netip.IPv6Unspecified(), uint16(port)).String())
+		if err != nil {
+			if testport.IPv6Unavailable(err) {
+				t.Skipf("SKIP (not a pass): no usable IPv6 stack on this host: %v", err)
+			}
+			lastErr = err
+			continue
+		}
+		return ipv6Conn, port
+	}
+	t.Fatalf("could not bind an explicit udp6 wildcard after 32 attempts (last error: %v)", lastErr)
+	return nil, 0
+}
+
 // TestExplicitFamilySocketsAreConfinedToTheirFamily is the invariant the fix exists to create.
 //
 // An explicit "udp6" socket must not deliver IPv4 traffic, and an explicit "udp4" socket must not
@@ -48,23 +108,11 @@ func wildcardUDPPort(t *testing.T) int {
 // The read half matters. A socket can bind successfully and still be dual-stack, so asserting the bind
 // alone would not prove the family is exclusive.
 func TestExplicitFamilySocketsAreConfinedToTheirFamily(t *testing.T) {
-	port := wildcardUDPPort(t)
-	var listenConfig net.ListenConfig
-	ctx := context.Background()
-
 	require.Equal(t, "udp6", NetworkWithAddressFamily("udp", netip.IPv6Unspecified()))
 	require.Equal(t, "udp4", NetworkWithAddressFamily("udp", netip.IPv4Unspecified()))
 
-	ipv6Conn, err := listenConfig.ListenPacket(ctx, "udp6",
-		netip.AddrPortFrom(netip.IPv6Unspecified(), uint16(port)).String())
-	if err != nil {
-		t.Skipf("SKIP (not a pass): no usable IPv6 stack on this host: %v", err)
-	}
+	ipv6Conn, ipv4Conn, port := bindExplicitFamilyPair(t)
 	defer ipv6Conn.Close()
-
-	ipv4Conn, err := listenConfig.ListenPacket(ctx, "udp4",
-		netip.AddrPortFrom(netip.IPv4Unspecified(), uint16(port)).String())
-	require.NoError(t, err, "an explicit udp4 wildcard must bind even while udp6 holds the same port")
 	defer ipv4Conn.Close()
 
 	// Address the v4 wildcard on its loopback and confirm only the v4 socket sees it.
@@ -89,15 +137,7 @@ func TestExplicitFamilySocketsAreConfinedToTheirFamily(t *testing.T) {
 // TestWildcardListenerReportsItsOwnFamily is the readability half: the family a socket took must be
 // visible from the address it reports, so an operator can see which one is bound.
 func TestWildcardListenerReportsItsOwnFamily(t *testing.T) {
-	port := wildcardUDPPort(t)
-	var listenConfig net.ListenConfig
-
-	ipv6Conn, err := listenConfig.ListenPacket(context.Background(),
-		NetworkWithAddressFamily("udp", netip.IPv6Unspecified()),
-		netip.AddrPortFrom(netip.IPv6Unspecified(), uint16(port)).String())
-	if err != nil {
-		t.Skipf("SKIP (not a pass): no usable IPv6 stack on this host: %v", err)
-	}
+	ipv6Conn, _ := bindExplicitIPv6Wildcard(t)
 	defer ipv6Conn.Close()
 	local, ok := ipv6Conn.LocalAddr().(*net.UDPAddr)
 	require.True(t, ok)

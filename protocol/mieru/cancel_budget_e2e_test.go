@@ -374,14 +374,8 @@ func TestFailedSessionOnASharedUnderlayLeavesTheHealthyFlowAlive(t *testing.T) {
 		cancel()
 		_ = healthy.Close()
 		require.NoError(t, scope.Close())
-		// The budget below is for a race-instrumented, shared CI runner, not for the steady
-		// state: this machine drains in well under a second under -race, yet the same
-		// assertion hit the old 5 s budget on two different hosted runners (Verify run
-		// 46561866414 attempt 1 and Kernel release run 46574744474 attempt 2). The
-		// assertion itself is unchanged - the relay must reach zero connections, and there
-		// is no tolerated remainder.
 		require.Eventually(t, func() bool { return proxy.liveConnections() == 0 },
-			20*time.Second, 20*time.Millisecond,
+			5*time.Second, 20*time.Millisecond,
 			"scenario %d left a relay connection open", scenario)
 	}
 	require.True(t, shared, "no attempt in %d scenarios reused the healthy session's underlay", scenarios)

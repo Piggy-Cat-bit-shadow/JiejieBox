@@ -23,6 +23,7 @@ import (
 	"time"
 
 	boxTLS "github.com/sagernet/sing-box/common/tls"
+	"github.com/sagernet/sing-box/internal/testport"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-quic/hysteria2"
@@ -50,8 +51,10 @@ func (d fixedFamilyDialer) ListenPacket(ctx context.Context, destination M.Socks
 }
 
 // startHysteriaCarrierServerIPv6 starts the same pinned service as the carrier test, but bound to
-// the IPv6 loopback only, so the blackhole can own the IPv4 port number.
-func startHysteriaCarrierServerIPv6(t *testing.T, handler hysteria2.ServerHandler) uint16 {
+// the IPv6 loopback only, so the blackhole can own the IPv4 side of the same number. The caller
+// supplies the socket: the two families must be bound together (see internal/testport), because a
+// number that is free for udp6 on ::1 says nothing about udp4 on 127.0.0.1.
+func startHysteriaCarrierServerIPv6(t *testing.T, handler hysteria2.ServerHandler, packetConn *net.UDPConn) {
 	t.Helper()
 	directory := t.TempDir()
 	keyPEM, certPEM, err := boxTLS.GenerateCertificate(nil, nil, time.Now, "localhost", time.Now().Add(24*time.Hour))
@@ -82,29 +85,36 @@ func startHysteriaCarrierServerIPv6(t *testing.T, handler hysteria2.ServerHandle
 	})
 	require.NoError(t, err)
 	service.UpdateUsers([]int{0}, []string{hysteriaCarrierPassword})
-	packetConn, err := net.ListenUDP("udp6", &net.UDPAddr{IP: net.IPv6loopback})
-	require.NoError(t, err)
 	require.NoError(t, service.Start(packetConn))
 	t.Cleanup(func() { _ = service.Close() })
-	return uint16(packetConn.LocalAddr().(*net.UDPAddr).Port)
 }
 
 // TestTheSilentFirstFamilyFailsOverToTheSecond is the Q05 acceptance: one winner, the losing
 // family's client closed, and bidirectional business on the winning family.
 func TestTheSilentFirstFamilyFailsOverToTheSecond(t *testing.T) {
 	handler := &hysteriaCarrierHandler{target: startHysteriaCarrierEcho(t)}
-	port := startHysteriaCarrierServerIPv6(t, handler)
 
 	// The IPv4 blackhole: a real socket, so the client's v4 Initial really is written; it never
 	// answers, which is the "UDP writable but QUIC silent" shape.
-	blackhole, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: int(port)})
+	//
+	// Both halves are bound before either is used. The fixture used to bind udp6 [::1]:0, take the
+	// number, and expect udp4 127.0.0.1:<number> to be free; a udp6 socket on ::1 owns nothing in
+	// the IPv4 namespace, so any unrelated IPv4 socket holding that number made the second bind fail
+	// with EADDRINUSE - which is exactly what the macOS runner reported.
+	ipv4Blackhole, ipv6Service, port, err := testport.ListenUDPPair(
+		testport.ListenUDP4(net.IPv4(127, 0, 0, 1)),
+		testport.ListenUDP6(net.IPv6loopback),
+	)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = blackhole.Close() })
+	t.Cleanup(func() { _ = ipv4Blackhole.Close() })
+	t.Cleanup(func() { _ = ipv6Service.Close() })
+	startHysteriaCarrierServerIPv6(t, handler, ipv6Service)
+
 	var blackholed atomic.Int64
 	go func() {
 		buffer := make([]byte, 2048)
 		for {
-			if _, _, readErr := blackhole.ReadFromUDP(buffer); readErr != nil {
+			if _, _, readErr := ipv4Blackhole.ReadFromUDP(buffer); readErr != nil {
 				return
 			}
 			blackholed.Add(1)

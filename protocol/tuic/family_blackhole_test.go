@@ -19,6 +19,7 @@ import (
 	"time"
 
 	boxTLS "github.com/sagernet/sing-box/common/tls"
+	"github.com/sagernet/sing-box/internal/testport"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-quic/tuic"
@@ -45,7 +46,7 @@ func (d fixedFamilyDialer) ListenPacket(ctx context.Context, destination M.Socks
 
 // startCarrierServerIPv6 is the pinned TUIC service bound to the IPv6 loopback only, so the
 // blackhole can own the IPv4 port number.
-func startCarrierServerIPv6(t *testing.T, handler tuic.ServiceHandler) uint16 {
+func startCarrierServerIPv6(t *testing.T, handler tuic.ServiceHandler, packetConn *net.UDPConn) {
 	t.Helper()
 	directory := t.TempDir()
 	keyPEM, certPEM, err := boxTLS.GenerateCertificate(nil, nil, time.Now, "localhost", time.Now().Add(24*time.Hour))
@@ -73,29 +74,34 @@ func startCarrierServerIPv6(t *testing.T, handler tuic.ServiceHandler) uint16 {
 		Handler:   handler,
 	})
 	require.NoError(t, err)
-	packetConn, err := net.ListenUDP("udp6", &net.UDPAddr{IP: net.IPv6loopback})
-	require.NoError(t, err)
 	require.NoError(t, service.Start(packetConn))
 	t.Cleanup(func() { _ = service.Close() })
 
 	userUUID, err := uuid.FromString(carrierTestUUID)
 	require.NoError(t, err)
 	service.UpdateUsers([]int{0}, [][16]byte{userUUID}, []string{carrierTestPassword})
-	return uint16(packetConn.LocalAddr().(*net.UDPAddr).Port)
 }
 
 func TestTheSilentFirstFamilyFailsOverToTheSecond(t *testing.T) {
 	handler := &carrierHandler{target: startCarrierEcho(t)}
-	port := startCarrierServerIPv6(t, handler)
 
-	blackhole, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: int(port)})
+	// Both halves are bound before either is used: a udp6 socket on ::1 owns nothing in the IPv4
+	// namespace, so taking the number from one family and binding the other later fails whenever
+	// an unrelated IPv4 socket holds that number (the macOS runner reported exactly that).
+	ipv4Blackhole, ipv6Service, port, err := testport.ListenUDPPair(
+		testport.ListenUDP4(net.IPv4(127, 0, 0, 1)),
+		testport.ListenUDP6(net.IPv6loopback),
+	)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = blackhole.Close() })
+	t.Cleanup(func() { _ = ipv4Blackhole.Close() })
+	t.Cleanup(func() { _ = ipv6Service.Close() })
+	startCarrierServerIPv6(t, handler, ipv6Service)
+
 	var blackholed atomic.Int64
 	go func() {
 		buffer := make([]byte, 2048)
 		for {
-			if _, _, readErr := blackhole.ReadFromUDP(buffer); readErr != nil {
+			if _, _, readErr := ipv4Blackhole.ReadFromUDP(buffer); readErr != nil {
 				return
 			}
 			blackholed.Add(1)

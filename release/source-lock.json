@@ -65,9 +65,9 @@
     },
     {
       "module": "github.com/enfein/mieru/v3",
-      "pinned": "d8344fdd4408",
+      "pinned": "f66c64ab4d80",
       "target": "github.com/Piggy-Cat-bit-shadow/mieru/v3",
-      "version": "v3.39.1-0.20261201012423-d8344fdd4408"
+      "version": "v3.39.1-0.20261201054302-f66c64ab4d80"
     },
     {
       "module": "github.com/sagernet/cronet-go",
