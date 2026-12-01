@@ -179,6 +179,17 @@ jobs:
           GIT_CONFIG_VALUE_0: https://github.com/
         run: |
           set -euo pipefail
+          # `publish-apple-beta.sh` gates on `gh auth status`, and a bare GH_TOKEN does not satisfy it:
+          # gh answers "not logged in" because the token is not in its hosts file. So give THIS STEP a
+          # throwaway config directory and log the token into it. Nothing is written to the Mac's real
+          # gh config, and the directory is removed on exit, including on failure.
+          export GH_CONFIG_DIR="$RUNNER_TEMP/gh-config-$GITHUB_RUN_ID"
+          rm -rf "$GH_CONFIG_DIR"
+          mkdir -p "$GH_CONFIG_DIR"
+          trap 'rm -rf "$GH_CONFIG_DIR"' EXIT
+          printf '%s' "$GH_TOKEN" | gh auth login --with-token --hostname github.com
+          gh auth status --hostname github.com >/dev/null
+          echo "gh: authenticated for this step only (throwaway config dir)"
           # A fresh DerivedData per run: two platforms in one run and a stale cache from a previous
           # release must not be able to contribute an artifact to this one.
           export APPLE_DERIVED_DATA="$RUNNER_TEMP/DerivedData-$KERNEL_TAG-$GITHUB_RUN_ID"
