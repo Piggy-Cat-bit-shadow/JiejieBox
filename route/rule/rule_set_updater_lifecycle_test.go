@@ -122,18 +122,15 @@ func TestTheUpdaterDoesNotOutliveItsClose(t *testing.T) {
 
 	require.NoError(t, fixture.updater.Close())
 
-	// At most ONE request may complete after Close returns: the loop fetches sequentially, so a
-	// request that was already in flight when Close ran still lands, and it counts. That is not the
-	// leak this test is about - a loop that outlives Close would add ~30 hits in the window below
-	// (5ms interval, 150ms wall). The earlier version compared against an exact baseline taken
-	// immediately after Close and failed on a loaded host when that one in-flight request completed
-	// between the two reads.
+	// NOTHING may land after Close returns. Close used to only cancel the context, which let the
+	// request already in flight complete - and that request is also the one that publishes an
+	// artifact, which is how a refresh kept writing into a directory its caller had already
+	// removed. Close now joins the loop, so the count after it must be stable.
 	stopped := fixture.hits.Load()
 	time.Sleep(150 * time.Millisecond)
-	require.LessOrEqual(t, fixture.hits.Load(), stopped+1,
-		"the updater kept fetching after Close: at a 5ms interval a still-running loop would have added "+
-			"~30 requests, and only the one request already in flight may complete. Every reload would "+
-			"leave one of these behind, holding the old rule-set's rules")
+	require.Equal(t, stopped, fixture.hits.Load(),
+		"a request landed after Close returned: the loop outlived the close, or Close did not wait "+
+			"for the refresh it had already started")
 }
 
 // TestAPeriodicRefreshWaitsForTheDeviceToWake is the fork's sleep gate, end to end.
@@ -191,4 +188,68 @@ func TestTheInitialPassIsNotDeferred(t *testing.T) {
 	time.Sleep(150 * time.Millisecond)
 	require.Equal(t, initial, fixture.hits.Load(),
 		"only the FIRST pass is exempt; every later one must wait for the device")
+}
+
+// TestCloseWaitsForTheRefreshAlreadyInFlight is the shutdown BARRIER, not just the stop.
+//
+// Cancelling the context only prevents the next refresh; one already running keeps running, because
+// updateOnce fetches with the rule-set's own context. That running fetch is what publishes an
+// artifact, so a caller that closes and then removes the artifact directory can race it - the macOS
+// failure ("TempDir RemoveAll cleanup: directory not empty") is that race. The server below parks the
+// refresh, and the test requires Close not to return until it is released.
+func TestCloseWaitsForTheRefreshAlreadyInFlight(t *testing.T) {
+	payload := newRemoteRuleSetPayload(t)
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-release
+		_, _ = writer.Write(payload)
+	}))
+	defer server.Close()
+
+	ruleSet, err := NewRemoteRuleSet(context.Background(), log.NewNOPFactory().Logger(), "updater-close-barrier", option.RuleSet{
+		Type:   C.RuleSetTypeRemote,
+		Format: C.RuleSetFormatBinary,
+		RemoteOptions: option.RemoteRuleSet{
+			URL:            server.URL,
+			UpdateInterval: badoption.Duration(5 * time.Millisecond),
+		},
+	})
+	require.NoError(t, err)
+	ruleSet.httpClient = server.Client()
+
+	updater := NewRuleSetUpdater(context.Background(), []adapter.RuleSet{ruleSet})
+	require.NotNil(t, updater)
+	updater.Start()
+
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first refresh never reached the server")
+	}
+
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		_ = updater.Close()
+	}()
+
+	select {
+	case <-closed:
+		t.Fatal("Close returned while a refresh was still in flight: a caller that removes the artifact " +
+			"directory right after Close can race the write")
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	close(release)
+
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close did not return after the in-flight refresh completed")
+	}
 }

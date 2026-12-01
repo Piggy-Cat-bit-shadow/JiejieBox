@@ -18,6 +18,11 @@ type RuleSetUpdater struct {
 	// carried an unused pauseManager field since before this - the intent to defer these refreshes was
 	// there and the wiring never was.
 	powerGovernor *power.Governor
+	// done is closed when loopUpdate returns. Close cancels the context and then waits for it, so a
+	// refresh that is already running finishes before Close returns. Without the wait, a refresh can
+	// still be publishing its artifact while the caller removes the directory it writes into - the
+	// shape that failed a macOS run as "TempDir RemoveAll cleanup: directory not empty".
+	done chan struct{}
 }
 
 func NewRuleSetUpdater(ctx context.Context, ruleSets []adapter.RuleSet) *RuleSetUpdater {
@@ -37,15 +42,26 @@ func NewRuleSetUpdater(ctx context.Context, ruleSets []adapter.RuleSet) *RuleSet
 		cancel:        cancel,
 		ruleSets:      remoteRuleSets,
 		powerGovernor: service.FromContext[*power.Governor](ctx),
+		done:          make(chan struct{}),
 	}
 }
 
 func (u *RuleSetUpdater) Start() {
-	go u.loopUpdate()
+	go func() {
+		defer close(u.done)
+		u.loopUpdate()
+	}()
 }
 
+// Close stops the loop and WAITS for it.
+//
+// Cancelling alone only tells the loop not to start another refresh; one already running keeps
+// running (updateOnce fetches with the rule-set's own context), and it may still be writing the
+// artifact when the caller tears down the directory it writes into. Waiting makes Close a barrier
+// the caller can rely on.
 func (u *RuleSetUpdater) Close() error {
 	u.cancel()
+	<-u.done
 	return nil
 }
 
