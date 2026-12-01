@@ -306,20 +306,24 @@ func TestIdleReleaseReturnsTheRealEngineToZeroAndTheNextDialRebuildsIt(t *testin
 //	[16 18 18 18 18 18 19 19 19 19 19]   span +3
 //	[17 19 19 19 19 19 20 20 20 20 21]   span +4
 //
-// A nine-generation span in the previous configuration reached +5. So the non-engine drift over an
-// eleven-generation span reaches 5, and a budget of 4 flakes on a fresh process - which it did (2 of 6
-// fresh runs red while the same process passed with -count=20). The budget is 7 for an 11-generation
-// span: a ONE-thread-per-generation leak produces 11 and a two-thread leak 22, both far above it.
+// A nine-generation span in the previous configuration reached +5. The independent reviewer then ran
+// this fixture in SIXTEEN fresh single-run processes and measured spans of
+// +6 +2 +3 +2 +4 +2 +3 +2 +3 +3 +2 +2 +1 +4 +3 +4 - min +1, **max +6** - so the real non-engine
+// drift is larger than these six runs suggested, and it is the reviewer's number that the budget has
+// to clear. The budget is 8 for an 11-generation span, which leaves 2 threads of headroom above the
+// worst measured non-leak span. The signal stays far above it: one surviving thread per generation
+// measured +13 and two per generation +21 in the same fresh-process configuration.
 //
 // A SHAPE assertion was tried and rejected: "the tail must be level, because the runtime's steps
-// settle and a leak never flattens". The series above falsify it - the runtime steps as late as
-// generation 12 (see the first and third lines), so a level tail is not a property of the healthy
-// case either.
+// settle and a leak never flattens". The measured series falsify it - the runtime steps as late as
+// generation 12 - so a level tail is not a property of the healthy case either, and the reviewer
+// confirmed that reverting the fix still shows +6, which a tail check would flag as a leak.
 //
-// What this oracle therefore cannot see: a leak slower than about one thread per two generations is
-// indistinguishable from the Go runtime's own M retention on this probe. It is a thread-count oracle,
-// not a memory oracle; MEM-01's other half (the engine must be released and rebuilt) is asserted
-// deterministically above, per generation, on every platform.
+// What this oracle therefore cannot see: one thread surviving every SECOND generation measured +6 and
+// passes, so a leak slower than about one thread per two generations is indistinguishable from the Go
+// runtime's own M retention on this probe. It is a thread-count oracle, not a memory oracle; MEM-01's
+// other half (the engine must be released and rebuilt) is asserted deterministically above, per
+// generation, on every platform.
 func TestRepeatedEngineGenerationsDoNotAccumulateThreads(t *testing.T) {
 	echo := startNaiveCarrierEcho(t)
 	port, certificate := startNaiveCarrierInbound(t, &naiveCarrierRouter{target: echo})
@@ -327,7 +331,7 @@ func TestRepeatedEngineGenerationsDoNotAccumulateThreads(t *testing.T) {
 
 	const (
 		generations       = 12
-		threadCensusDrift = 7
+		threadCensusDrift = 8
 	)
 	if _, haveThreadCensus := processThreadCount(); !haveThreadCensus {
 		t.Log("MEASURED no process thread census on this platform: the thread span is NOT checked here")
@@ -357,7 +361,9 @@ func TestRepeatedEngineGenerationsDoNotAccumulateThreads(t *testing.T) {
 
 	if len(settledSeries) < 4 {
 		// The census either does not exist on this platform or never settled. The per-generation
-		// contract assertions above still ran; the thread half is not pretended.
+		// contract assertions above still ran; the thread half is not pretended - say so, because a
+		// silent return here reads exactly like a checked span.
+		t.Logf("MEASURED only %d settled thread samples: the thread half of MEM-01 is NOT checked here", len(settledSeries))
 		return
 	}
 	// The first settled sample is the warm-up generation.
