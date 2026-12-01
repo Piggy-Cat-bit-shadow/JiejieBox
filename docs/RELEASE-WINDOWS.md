@@ -80,6 +80,30 @@ gh workflow run kernel-release.yml -R $repo --ref testing -f dry_run=false
 4. 确认本次 `Release APK` 运行的构建、产物校验、签名检查和发布均通过。回读 Satelite 的指定公开 Release，核对 tag、客户端提交和附件清单。清单应包含 `arm64-v8a` 和 `x86_64` 两个签名 APK、`SHA256SUMS.txt`、`build-info.json` 与 `apksigner-verify.txt`。版本和内核来源以本次运行记录及已核对的客户端提交为准，无需下载附件重复验包。
 5. 把 Satelite Release 链接、tag、客户端 SHA、内核 SHA、`versionCode`、run ID、APK 校验结果与内核记录汇总。只完成内核时，状态写「内核已发布，Satelite 待完成」，直到两个仓库的资产都验收通过才记录整轮完成。主仓 Android ARM64 AAR 和 Satelite 的两个 APK 分别在各自仓库验收。
 
+## 4A. 发布 iOS / macOS TestFlight
+
+TF 是整轮发布的第三个发布面，与内核、Satelite 并列。**它不通过下载附件来判定完成**，而是以 App Store
+Connect 的实际状态为准。
+
+1. **前置**：内核正式版已公开并完成第 3 节回读（tag 剥离 SHA、8 项附件、`SHA256SUMS`、正文非空）。
+   TF 消费的是**已公开 Release 的 Libbox 资产**，不是某次 Actions 产物；身份以 tag 剥离 SHA 为准。
+2. **入口**：`.github/workflows/apple-testflight.yml`（`workflow_dispatch`）。输入：
+   `kernel_tag`（如 `v0.1.58`）、`confirm_tag`（必须与 `kernel_tag` 相同，防误发）、
+   `platform`（`both`/`ios`/`macos`）、`mode`（`preflight`/`upload`）。
+   先跑 `mode=preflight`：它只打印 Xcode/SDK 版本与签名身份、描述文件**数量**，不签名不上传。
+   确认签名环境可用后再跑 `mode=upload`。
+3. **签名边界**：分发私钥始终留在自托管签名 Mac 的登录钥匙串里，仓库不存私钥、不存 p12 口令。
+   工作流每次运行把该版的 App Store 分发描述文件临时装入、结束后删除；`confirm_tag` 与公开性检查在
+   任何签名动作之前完成。参考 [TF 构建指引](TESTFLIGHT-MAC.md)（保留为本地/应急入口）。
+4. **验收**：`mode=upload` 成功后仍需在 App Store Connect 确认「已上传 → 处理完成 → 内部测试组可用」。
+   只上传成功、未经处理与分组，状态写「已上传，处理中」，不写完成。两个平台分别记录构建号。
+5. **阻塞与恢复**：签名环境不可用时状态写 `IMPLEMENTED-BLOCKED`，并记录**错误原文、所需环境、下一步**
+   （按 `KNOWLEDGE/INVARIANTS.md` A22 同级的证据要求）。0.1.58 的实例是归档在
+   `FileProviderExtension.appex: errSecInternalComponent`——自托管 runner 会话下登录钥匙串锁定。
+   单平台失败时只重跑该平台；若 Apple 已接收该构建号，先查状态再决定是否重传，不要盲目重建。
+6. **整轮完成条件**：内核、Satelite、iOS TF、macOS TF 四面都达到各自验收条件才记录整轮完成；
+   任一为 `IMPLEMENTED-BLOCKED` 时整轮只能写「有条件」，并附阻塞点。
+
 ## 5. 发布后文档收尾与耗时复盘
 
 两个仓库验收后，在产品分支补齐本版 `CHANGELOG.md`、GitHub Release 正文、交接记录和受影响的配置/知识库入口；沿用已有日志“目的、协议与配置、修复、验证与发布”的写法，具体程度随改动范围调整。记录固定源码目标、证据级别和未验收范围；专题刷新不推进未重新审阅模块的全局基线。文档提交不移动正式 tag，也不重建已发布附件。
