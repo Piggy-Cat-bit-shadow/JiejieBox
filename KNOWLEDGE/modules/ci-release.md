@@ -1,5 +1,39 @@
 # CI、证据与发布（CI, evidence and release）
 
+## v0.1.58 发布事实与 TestFlight 状态（Release facts and the TestFlight claim state）
+
+本节按 `REFRESH.md` §43.3 的发布事实块格式记录，claim status 按 §16.1 判定：主落点是本模块末尾的
+`Known limitations` / `Follow-up`，本节的表是它的镜像。
+
+### 发布事实（Release facts）
+
+| 字段 | 值 |
+|---|---|
+| 内核 tag → 剥离 SHA | `v0.1.58` → `2174d5bc6011c876d8b971cf2d4dfa6aa55b3e4a` |
+| 附件（8 项） | `jiejie-sing-box-linux-amd64-v0.1.58.tar.gz`、`jiejie-sing-box-windows-amd64-v0.1.58.tar.gz`、`jiejie-sing-box-macos-arm64-v0.1.58.tar.gz`、`jiejie-sing-box-android-arm64-v0.1.58.tar.gz`、`jiejie-libbox-apple-0.1.58.tar.gz`、`jiejie-ios-selfsign-unsigned-0.1.58.ipa`、`Jiejiebox-v0.1.58-windows-x64.exe`、`SHA256SUMS` |
+| `SHA256SUMS` | 存在 |
+| Satelite | tag `v0.1.58` → `e2e3fc3c86c7bcb09dac6ecd835d03e0e004b7bb`；`versionCode` `70`；双 ABI `satelite-one-0.1.58-arm64-v8a-signed-v0.1.58.apk` 与 `-x86_64-`；`build-info.json` 的 `core_commit` = 内核剥离 SHA，`signature_state` = `signed-by-user` |
+| TestFlight | iOS `IMPLEMENTED-BLOCKED`；macOS 未开始（同一阻塞） |
+| 运行 | 内核 `46745400858`（18/18 success，含 publish、attempt 1）；Satelite `46751157190`；TF 预检 `46756242325`（success） |
+| 回读方式 | `git ls-remote origin 'refs/tags/v0.1.58' 'refs/tags/v0.1.58^{}'`；`gh release view v0.1.58 --json assets`；`gh run view <id> --json jobs,conclusion` |
+
+### 本版为发布链路修的四个工具缺陷（Four release-tooling defects）
+
+| ID | 缺陷 | 证据 |
+|---|---|---|
+| T-1 | `scripts/publish-apple-beta.sh` 的私有仓 checkout 用 `>/dev/null` 吞掉报错，且 runner 没有该仓的 git 凭据 | 首次 TF 上传 4 秒静默失败 |
+| T-2 | 脚本用 `gh auth status` 把关，而只有 `GH_TOKEN` 时 gh 报告未登录 | `FAIL: gh is not authenticated` |
+| T-3 | `gh auth login --with-token` 在 `GH_TOKEN` 存在时拒绝执行 | 第三次运行的报错原文 |
+| T-4 | `scripts/ci/build-ios-testflight.sh` 用 `xcodebuild … \| tail -120` 且无 `pipefail`，**同时丢掉退出码与真正的诊断行** | 修前只见 `Command CodeSign failed` 无原因；修后一次就露出 `errSecInternalComponent` |
+
+### 本版新增或变更的门禁（Gates）
+
+| 门禁 | 变化 |
+|---|---|
+| `verify.yml` 的 race step | 根包改 `-count=3`；新增 `./dns/...`（D-14 的确定性 oracle 从此真正在 CI 执行，此前只被编译） |
+| `apple-testflight.yml` | 新增：`preflight` 只打印身份/profile 计数；`upload` 归档+签名+上传，签名只发生在那台 Mac |
+| 依赖模块测试 | `scripts/ci/run-pinned-module-tests.sh` 接入 `verify` |
+
 ## 0.1.46 正式发布与前置检查（Observed release and preflight）
 
 固定目标 `c795bb5cbbcd9b6a4d2d2f18e854b629915335f5`。`VERIFIED_CI`：[Verify 43403457223](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43403457223)、[Release contract 43403458276](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43403458276)、[preparation 43403463500](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43403463500) 与 [正式编排 43404981823](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43404981823) 均成功；正式编排 attempt 1。公开内核 8 项附件与非空正文、Satelite 双 ABI 签名 APK 及 3 项元数据已回读，身份和摘要见 [0.1.46 交接](../../docs/releases/RELEASE-0.1.46-HANDOFF.md)。这些证据不代表 TestFlight 上传或真机验收。
@@ -634,3 +668,24 @@ DEFAULT_BUILD_TAGS_OTHERS … the same list with with_naive_outbound removed
     quic-go fork 上被 BLOCKED），而它自己的头部在 `:4-13` 恰好撤回了这一说法，声明
     `Config.InitialPacketSizeCeiling` 是在 ChromeParrot 覆盖**之后**应用的，因此一个被证实的 1232
     会在实际发送时生效，并指向 `protocol/hysteria2/hard_ceiling_wire_test.go`。如果只读这一小节，容易把已关闭的问题当成未解决。阅读这份台账时，应结合头部的更新说明理解正文中的历史记录。
+
+## Known limitations
+
+- **TestFlight 上传阻塞（`IMPLEMENTED-BLOCKED`）**：`apple-testflight.yml` 已实现，并在 0.1.58 上跑通预检
+  （Xcode 27.0、iOS/macOS 27.0 SDK、2 个 Apple Distribution 身份、11 张 Store profile 由工作流每次运行临时安装）。
+  归档在 CodeSign 失败：`FileProviderExtension.appex: errSecInternalComponent`——自托管 runner 会话下，
+  签名 Mac 的**登录钥匙串处于锁定状态**，codesign 取不到私钥。
+  - **所需环境/凭证**：在 runner 会话中解锁该钥匙串（需登录口令，应进受保护 secret），或建一个专用签名
+    钥匙串并把口令放进受保护 secret 后由工作流解锁。
+  - **下一步**：配置后以 `mode=upload`、`platform=ios|macos|both` 重跑同一 tag。
+  - **证据**：run `46759696748` 的 `sign, export and upload` 步骤日志；`46759984250` 同因失败。
+- **Satelite 与内核的版本一致性由人工保证**：`coreCommit` 是发版前手填的内核剥离 SHA，没有门禁校验它等于
+  对应 tag 的剥离 SHA；本轮靠回读 `build-info.json` 才发现一致。
+
+## Follow-up
+
+- D-15 的缓存发布目前只有根包 provider 用例作为 oracle（`-count=3` 抽样），缺一条确定性用例。
+- `Router.AttachCacheStores` 是导出 API，必须晚于 `adapter.CacheFile` 注册调用；过早调用会永久锁到 memory
+  cache。godoc 尚未写这条顺序约束（见 `INVARIANTS.md` A22）。
+- `KNOWNLEDGE` 自身的行号引用尚未纳入门禁；`REFRESH.md` §43.1 要求产出一张 `path:line → symbol → commit`
+  复核表，本轮只在相关模块上人工核对了被引用的两处（见 `modules/buffer-ownership.md` 的注记）。

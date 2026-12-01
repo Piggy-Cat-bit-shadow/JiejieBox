@@ -110,7 +110,7 @@ ID（`session.go:493`，`PrependContextID`）—— 而不是独立的、每包�
 
 | # | 规则 | 锚点 | 破坏后果 |
 |---|---|---|---|
-| M1 | 单包成功会 **释放** 该数据报 —— **除非** 传输具备 owned-datagram 能力：此时 **所有权转移**，完全跳过释放 | `session.go:496-508`（owned 跳过 `:499-500`，释放 `:507`）；`transport/http/client_h3.go:511` | 重复释放 / use-after-free |
+| M1 | 单包成功会 **释放** 该数据报 —— **除非** 传输具备 owned-datagram 能力：此时 **所有权转移**，完全跳过释放 | `(*session).writePackets` 的 owned 分支（`transport/masque/session.go`：`SendDatagramOwned` 成功后 `continue`，因此跳过释放）；稳定符号 `(*http3RequestDatagramStream).SendDatagramOwned` （`transport/http/client_h3.go`） | 重复释放 / use-after-free |
 | M2 | 每条失败路径都 **恰好释放仍然属于自己的剩余部分**：`datagram.Release()`、`buf.ReleaseMulti(capsules)`、`buf.ReleaseMulti(buffers[i+1:])` | `session.go:530-532` | 池化缓冲区泄漏 |
 | M3 | 每个分块在 **所有权** 上全有或全无；`writeBatchOwned` 返回已转移的前缀长度，调用方只回退剩余部分 | `session.go`、`writeBatchOwned` | 重放已转移的前缀会重复发送或重复释放；HTTP/3 拷贝回退中的部分入队见 `buffer-ownership.md` |
 | M4 | `PrependContextID` **替换缓冲区时会释放原件**；因此发送前必须拒绝受影响的分块，并更新调用方切片 | `session.go`、`writeOwnedBatchChunk` | 陈旧指针、重复释放，或回退时的数据包丢失 |

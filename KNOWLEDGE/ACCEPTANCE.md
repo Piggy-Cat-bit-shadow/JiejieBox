@@ -336,7 +336,7 @@ Naive 的 `TestH3Fallback` 各用例在 `with_naive_outbound,with_purego` 下通
 | 8.2 | 分配上限 | 仅在 **`!race`** 构建中断言 | VERIFIED_UNIT（`!race`）；`race` 那一半需要 cgo | 同上 | Go |
 | 8.3 | 批处理能力在计数器包装后依然保留 | 3 个测试，带真实的红色对照 | VERIFIED_UNIT | `go test -count=1 -run PacketBatch ./route/` | Go |
 | 8.4 | 内核 splice 确实到达 `unix.Splice()` | sing fork 声明了 `linux-splice-proof`；本次校准没有查到匹配的运行 | 对该 pin 与环境为 **UNVERIFIED** | 检查针对精确 pin 版本的运行 | Linux |
-| 8.5 | `Pipe2` 设置失败时不会接管 splice，以便调用方回退 | pin 的 `sing` 提交 `1729220c46c4`，`common/bufio/splice_linux.go`；`splice_actual_linux_test.go` | 在该 pin 上为 VERIFIED_SOURCE；本次刷新没有跑 Linux 侧 | 运行所 pin 的 sing Linux splice 测试 | Linux |
+| 8.5 | `Pipe2` 设置失败时不会接管 splice，以便调用方回退 | `common/bufio/splice_linux.go` 的 `splicePipe2`；`splice_actual_linux_test.go`（原结论基于 pin `1729220c46c4`；当前 pin 为 `4f6e9634fb36`，未在新 pin 上重新验证） | 在该 pin 上为 VERIFIED_SOURCE；本次刷新没有跑 Linux 侧 | 运行所 pin 的 sing Linux splice 测试 | Linux |
 | 8.6 | kTLS 缓冲数据与排队读取错误 | [Verify 40605271219](https://github.com/Piggy-Cat-bit-shadow/sing-box/actions/runs/40605271219) 对带标签的 `./common/ktls` 报告 `ok` | 单元包为 VERIFIED_CI；未证明真实内核 splice 或在线 KeyUpdate | 在受支持的 Linux Go 上运行 `go test -tags badlinkname ./common/ktls` | Linux |
 | 8.7 | 零拷贝级别 3–5 | **从 sing-box 结构上不可观察** | **按构造即 UNKNOWN** | — | — |
 

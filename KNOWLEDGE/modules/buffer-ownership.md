@@ -30,7 +30,7 @@ Linux、Go 1.25 和 `badlinkname` 构建条件限制的路径。它在返回应�
 `common/ktls/ktls_read_wait_test.go`。Windows 校准没有执行 Linux kTLS 路径，不能据此
 验证内核 TLS 行为。
 
-在 splice 钩子路径上，当前的 `common/ktls/ktls.go` 会排空握手后消息；确切的 pinned sing 修订版 `1729220c46c4` 则转发钩子返回的任何字节并继续 splice，而不是把 nil 错误传给 `E.Cause`。这取代了历史上完整审计中报告为 BUG-002/010 的控制流。这是源码证据，不是一次已执行的 Linux kTLS splice 或 KeyUpdate 互操作测试。
+在 splice 钩子路径上，当前的 `common/ktls/ktls.go` 会排空握手后消息；早期审计固定的 sing 修订版 `1729220c46c4` 则转发钩子返回的任何字节并继续 splice，而不是把 nil 错误传给 `E.Cause`。（该结论是**在 pin `1729220c46c4` 上**的源码证据；当前 pin 已移到 `4f6e9634fb36`，**未在该 pin 上重新验证**，按 `REFRESH.md` §43.1 降级为 `UNVERIFIED`。）这取代了历史上完整审计中报告为 BUG-002/010 的控制流。这是源码证据，不是一次已执行的 Linux kTLS splice 或 KeyUpdate 互操作测试。
 
 **范围：** 这些规则横跨多个模块，包括 `common/sniff`、`common/bufgeom`、`transport/masque`、`route/conn*.go`、`route/splice.go`、`route/packet_destination_guard.go`、`common/trafficsched/gate.go`，以及 `route/reference.go` 中的退役路径。
 
@@ -74,7 +74,7 @@ B6–B10 的依据包括**地址范围测试**（`quic_ownership_test.go:314-350
 |---|---|---|---|
 | B11 | 每个批次**块（chunk）**都是全有或全无：被接受的前缀已经转移，只有被拒绝的剩余部分留在调用方 | `transport/masque/session.go`, `writeBatchOwned` | 重放一个已被接受的前缀会导致重复发送，或释放已转移的缓冲区 |
 
-| B12 | 在**自有数据报（owned-datagram）**路径上，所有权**在成功时转移**，因此完全跳过释放 | `transport/masque/session.go:496-500`; `transport/http/client_h3.go:507` | **重复释放 / use-after-free** |
+| B12 | 在**自有数据报（owned-datagram）**路径上，所有权**在成功时转移**，因此完全跳过释放 | `(*session).writePackets` 的 `s.ownedDatagrams != nil` 分支（`transport/masque/session.go`）；稳定符号 `(*http3RequestDatagramStream).SendDatagramOwned`（`transport/http/client_h3.go`） | **重复释放 / use-after-free** |
 | B13 | 一次 `PrependContextID` **替换会释放原件**，因此代码必须在尝试替换之前拒绝受影响的块，并原地更新调用方的 slice | `transport/masque/session.go`, `writeOwnedBatchChunk` | 悬垂指针、重复释放，或回退时丢包 |
 | B14 | `writePackets` 中每一条失败路径都**恰好释放仍然拥有的剩余部分** | `transport/masque/session.go:530-533` | 池化缓冲区泄漏 |
 | B15 | 批次中**只有一个数据包**时，不走批量发送路径 | `transport/masque/session.go:472-477` | 一次实测到的回归 |
@@ -104,7 +104,7 @@ B6–B10 的依据包括**地址范围测试**（`quic_ownership_test.go:314-350
 `docs/internal/fork-splice-silent-stall.md` 不可替代：它是这个缺陷及其修复的唯一记录。
 
 * 历史缺陷在 `Pipe2` 成功之前就报告交接，于是一次建立失败会阻止用户态回退，并可能在不搬运任何数据的情况下停掉拷贝。
-* 在 pinned `sing` 修订版 `1729220c46c4` 中，`common/bufio/splice_linux.go` 在 `splicePipe2` 失败时返回 `handed=false`，只在管道存在之后才置 `handed=true`。`splice_actual_linux_test.go` 包含一个强制失败的回归测试。这一点已在该 pin 上通过源码验证；本次 Windows 刷新没有执行 Linux 运行。
+* 在 pinned `sing` 修订版 `1729220c46c4` 中（**注意：当前 pin 已移到 `4f6e9634fb36`，本结论未在新 pin 上重新验证**），`common/bufio/splice_linux.go` 在 `splicePipe2` 失败时返回 `handed=false`，只在管道存在之后才置 `handed=true`。`splice_actual_linux_test.go` 包含一个强制失败的回归测试。这一点已在该 pin 上通过源码验证；本次 Windows 刷新没有执行 Linux 运行。
 * splice 计数器衡量的是**接受**，而不是一次内核 splice（`c02d7cc8e` 把它们重命名为 `spliceReasonHandoverAccepted` / `Accepted` / `AcceptanceRatio()`）；另有一个源码级测试禁止旧的 `Successes` / `successes=` / `"splice success"` / `"splice ratio"` 名称。
 
 决定内核 splice 能否介入的条件包括调用顺序、接口契约和失败后的回退行为：
@@ -158,7 +158,7 @@ B6–B10 的依据包括**地址范围测试**（`quic_ownership_test.go:314-350
 | 无竞态 | **`BLOCKED_BY_ENVIRONMENT`**——`-race` 需要 cgo，而没有 C 编译器 | Linux/macOS 或 Windows+gcc |
 | kTLS 读路径修复 | **`VERIFIED_SOURCE`**——与参照文本一致，且该包在此无法编译 | 需要 Linux |
 | `unix.Splice()` 真正在运行 | **此处为 `UNVERIFIED`**——sing fork 声明了 `linux-splice-proof`，但本次校准没有检查到精确 pin 的运行 | 检查一个匹配的工作流运行 |
-| splice 静默停滞 | **在 sing pin 中已修复**——当前根替换解析到 `1729220c46c4`，其 `splice_linux.go` 在 `Pipe2` 失败时返回未交接。`docs/internal/fork-splice-silent-stall.md` 是历史记录。 | 检查确切的 pinned `common/bufio/splice_linux.go` 并运行其 Linux 回归测试 |
+| splice 静默停滞 | **在 sing pin 中已修复**——该修复见于 `1729220c46c4`，其 `splice_linux.go` 在 `Pipe2` 失败时返回未交接。**当前 pin 已移到 `4f6e9634fb36`，未在新 pin 上重新验证**。`docs/internal/fork-splice-silent-stall.md` 是历史记录。 | 检查确切的 pinned `common/bufio/splice_linux.go` 并运行其 Linux 回归测试 |
 
 ---
 

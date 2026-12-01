@@ -415,6 +415,37 @@ gitlink。显式覆盖是支持的，而且就源码选择而言，gitlink 相�
 
 ---
 
+### A22 — DNS 客户端在查询路径上读取的状态，必须在任何查询存在之前就已发布，或以原子方式发布（DNS state read on the lookup path must be published before a lookup can exist, or be published atomically）
+
+`Box.startComponents(StartStateStart)` **先启动 provider、后启动 dns-router**，因此 provider 的下载会在
+DNS 客户端的 `Start` 尚未完成时，就通过同一个 client 解析自己的主机名。所以「`Start` 先于任何查询运行」
+是**时间性论证**，不接受作为同步依据。查询路径读取的每一份发布状态，必须满足其一：
+
+* 在 `box.New` 里、`startComponents` **之前**就已写好（此时还没有任何 reader goroutine 存在）；
+* 或者是原子发布，单一写者 + 所有读者走同一访问器。
+
+当前两处实现：`(*Client).networkManager` 为 `atomic.Pointer`，由 `publishNetworkManager`（唯一写者，`Start`
+调用）发布、`resolvedNetworkManager`（唯一读入口）读取；缓存后端由 `(*Client).initializeCaches`（`sync.Once`）
+构建，经 `(*Router).AttachCacheStores` 在 `box.New` 注册 `adapter.CacheFile` 之后、`startComponents` 之前发布，
+`Start` 内的调用成为 no-op。
+
+* **原因：** 组件启动顺序不是公开契约，provider 先于 dns-router 启动是本仓库的实际顺序；把并发正确性挂在
+  「谁先跑完」上，一次启动顺序调整或一次新组件提前查询就会把它变成数据竞争。零成本读路径不接受加锁，
+  所以要么提前发布（结构性的 happens-before：写发生在线程创建之前），要么原子发布。
+* **违反后果：** 启动期数据竞争（`-race` 直接中止，无 `-race` 时是未定义行为）。已实测两例：D-14
+  `networkManager` 与 `networkTransitionStable`、D-15 `dnsCache`/`rdrc`/`nxdomainCache` 与 `loadResponse`。
+  两者都只在「provider 下载与 DNS client 启动重叠」时出现，因此既有绿灯不能证明没有它。
+* **证明：** `dns/client.go` 的 `publishNetworkManager` / `resolvedNetworkManager` / `initializeCaches`；
+  `dns/router.go` 的 `AttachCacheStores`；`box.go` 中的调用点（`CacheFile` 注册之后、`startComponents` 之前）；
+  确定性判据 `dns/network_manager_publication_test.go` 的 `TestTheNetworkManagerPublicationIsSynchronisedWithReaders`
+  （同一栅栏起跑、各 2000 次；还原为普通字段时 0.13 s 内必报 DATA RACE）。
+* **复检：** `go test -race -count=1 ./dns/...` 与根包 `go test -race -count=3 .`（`DEFAULT_BUILD_TAGS_OTHERS`）。
+  两者都在 `verify.yml` 的 race step 里，push 即执行。注意 `-count=1` 对启动期交错只是**抽样**：D-14 曾在
+  同一个 SHA 上出现一绿一红，所以判据以确定性用例为准，不以单次绿灯为准。
+* **类型：** 生命周期与并发正确性。**归属：** `modules/dns-demand.md`（状态发布）与 `modules/ci-release.md`（门禁覆盖）
+
+---
+
 ## B. 当前约定（Current conventions）
 
 成熟实践，不是不可更改的架构。偏离时须说明理由。
