@@ -730,6 +730,15 @@
       "event": "workflow_dispatch",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46601186795"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
+      "run_id": 46636575909,
+      "head_sha": "7e66b4adf854bec2a0736947e6a1bcaa975428b9",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46636575909"
     }
   ],
   "child_runs": [],
@@ -807,12 +816,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/mieru",
       "branch": "main",
-      "tip": "5f42d7bf7adb1a69c513cb1f72138fb5e3fe035e",
-      "pin": "5f42d7bf7adb",
+      "tip": "d89f0af1f92c2632648995f1f534d80dc405df09",
+      "pin": "d89f0af1f92c",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-01",
-      "note": "0.1.58 candidate: 5f42d7bf7adb stops a closed stream underlay from arming a long read (armReadTimeout re-checks done after arming), on top of f66c64ab4d80's second wake-up. Main tip after the fast-forward push f66c64ab4d80..5f42d7bf7adb, observed with git ls-remote origin refs/heads/main on 2026-12-01."
+      "note": "0.1.58 candidate: d89f0af1f92c exposes ReceiveQuotaWaiters so a teardown test can observe the receive-quota wait directly instead of inferring it from the peer's write progress. Main tip after the fast-forward push 5f42d7bf7adb..d89f0af1f92c, observed with git ls-remote origin refs/heads/main on 2026-12-01."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/cronet-go",
