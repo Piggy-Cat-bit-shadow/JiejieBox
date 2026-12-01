@@ -153,6 +153,14 @@ rm -rf "$archive_path"
 # cache. The directory above is created fresh for this run and deleted if it already existed,
 # so the stale-identity cache cannot be what the archive reads, and this run's own resolve is
 # kept instead of being thrown away and redone inline.
+# The output goes to a FILE, not through `| tail`. Both halves of that pipeline were wrong: without
+# pipefail the pipeline reported `tail`'s status, so a failed archive looked like a success and the
+# script marched on into export; and `tail` keeps the LAST lines while the diagnostic is printed
+# EARLIER, so the only lines that explained the failure were the ones discarded. The 0.1.58
+# TestFlight attempt logged `Command CodeSign failed with a nonzero exit code` and nothing else for
+# exactly this reason.
+archive_log="$derived_data/archive.log"
+set +e
 xcodebuild archive \
   -project "$client/sing-box.xcodeproj" \
   -scheme SFI \
@@ -168,9 +176,23 @@ xcodebuild archive \
   CURRENT_PROJECT_VERSION="$build_number" \
   DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
   CODE_SIGN_STYLE=Automatic \
+  ${APPLE_ARCHIVE_CODE_SIGN_IDENTITY:+CODE_SIGN_IDENTITY="$APPLE_ARCHIVE_CODE_SIGN_IDENTITY"} \
   -allowProvisioningUpdates \
   -skipPackagePluginValidation \
-  2>&1 | tail -120
+  > "$archive_log" 2>&1
+archive_status=$?
+set -e
+tail -60 "$archive_log"
+if [ "$archive_status" -ne 0 ]; then
+  echo
+  echo "FAIL: xcodebuild archive exited $archive_status. Diagnostics:" >&2
+  # The provisioning/signing lines are what identify the cause; print them all, plus any ': error:'
+  # line, instead of inviting the reader to search a 40 MB log.
+  grep -E ': error:|Provisioning Profile:|does not support|No signing certificate|requires a provisioning' "$archive_log" \
+    | tail -40 >&2 || true
+  echo "  full log: $archive_log" >&2
+  exit "$archive_status"
+fi
 # `tail -60` keeps the report readable while still showing the resolved signing
 # settings and the profile types Xcode asked for. Truncating harder than this hid
 # the very lines that distinguish a development profile request from a distribution
