@@ -239,8 +239,8 @@ func rebindOrSkip(t *testing.T, port uint16, implementation *controlStubStartedS
 			return &controlServer{port: port, server: server, listener: listener}
 		}
 		if time.Now().After(deadline) {
-			t.Skipf("the host will not rebind 127.0.0.1:%d after a stop (%v); the recovery half of "+
-				"this test cannot run here", port, err)
+			t.Fatalf("the host would not rebind 127.0.0.1:%d after a stop (last error: %v); releasing "+
+				"the port on stop is the behaviour this test covers", port, err)
 		}
 		time.Sleep(25 * time.Millisecond)
 	}

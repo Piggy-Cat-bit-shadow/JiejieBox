@@ -84,7 +84,10 @@ func TestAbandonedConstructorDoesNotLeakIndex(t *testing.T) {
 	if err != nil {
 		require.Equal(t, before, usedIndexCount(),
 			"a failed construction must not leave a slot claimed")
-		t.Skipf("backend construction unavailable on this platform: %v", err)
+		if !bridgeBackendAvailable {
+			t.Skipf("this platform has no bridge backend (%v). This is a SKIP, not a pass.", err)
+		}
+		t.Fatalf("this platform has a bridge backend but constructing it failed: %v", err)
 	}
 
 	// Construction must claim NOTHING.

@@ -130,8 +130,11 @@ func openConcurrentH3Streams(t *testing.T, port uint16, count int) (accepted, re
 		NextProtos:         []string{http3.NextProtoH3},
 	}, &quic.Config{})
 	if err != nil {
-		t.Skipf("HTTP/3 is not available in this build/environment (%v), so the "+
-			"concurrency profile was not measured. This is a SKIP, not a pass.", err)
+		if !http3SupportIncluded {
+			t.Skipf("this build does not link HTTP/3 (%v), so the concurrency profile was not "+
+				"measured. This is a SKIP, not a pass.", err)
+		}
+		t.Fatalf("this build links HTTP/3 but the dial failed, so the concurrency profile was not measured: %v", err)
 	}
 	defer quicConn.CloseWithError(0, "")
 

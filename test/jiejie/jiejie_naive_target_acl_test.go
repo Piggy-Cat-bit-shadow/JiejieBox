@@ -1189,7 +1189,12 @@ func TestJiejieTargetACLLoopbackIPv6UDPIsRejected(t *testing.T) {
 	// inferred from a connect failure.
 	listener, err := net.ListenPacket("udp6", "[::1]:0")
 	if err != nil {
-		t.Skip("IPv6 loopback is unavailable, so the leak cannot be observed")
+		if ipv6Unavailable(err) {
+			t.Skipf("this host has no IPv6 loopback (%v), so the leak cannot be observed. This is a "+
+				"SKIP, not a pass.", err)
+		}
+		t.Fatalf("binding an IPv6 loopback listener failed for a reason other than a missing IPv6 "+
+			"stack: %v", err)
 	}
 	var received atomic.Int64
 	go func() {

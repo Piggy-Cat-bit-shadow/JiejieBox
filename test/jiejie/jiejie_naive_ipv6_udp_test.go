@@ -75,7 +75,10 @@ func startIPv6UDPEcho(t *testing.T, ip net.IP) string {
 	t.Helper()
 	conn, err := net.ListenUDP("udp6", &net.UDPAddr{IP: ip})
 	if err != nil {
-		t.Skipf("cannot bind a UDP6 echo on %s: %v", ip, err)
+		if ipv6Unavailable(err) {
+			t.Skipf("this host cannot bind a UDP6 echo on %s (%v). This is a SKIP, not a pass.", ip, err)
+		}
+		t.Fatalf("binding a UDP6 echo on %s failed for a reason other than a missing IPv6 stack: %v", ip, err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	go func() {

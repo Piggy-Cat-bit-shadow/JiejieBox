@@ -40,7 +40,10 @@ func TestAnMMapReaderSurvivesUpdateAndCollection(t *testing.T) {
 	mapped, err := syscall.Mmap(int(file.Fd()), 0, int(info.Size()), syscall.PROT_READ, syscall.MAP_SHARED)
 	if err != nil {
 		_ = file.Close()
-		t.Skipf("mmap is not available on this filesystem: %v", err)
+		if mmapUnsupported(err) {
+			t.Skipf("mmap is not available on this filesystem: %v. This is a SKIP, not a pass.", err)
+		}
+		t.Fatalf("mmap failed for a reason other than an unsupported filesystem: %v", err)
 	}
 	mappedCopy := string(mapped)
 	require.Equal(t, "domain:mapped.example", mappedCopy)
@@ -71,4 +74,18 @@ func TestAnMMapReaderSurvivesUpdateAndCollection(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEqual(t, firstID, loaded.ID())
 	loaded.Release()
+}
+
+// mmapUnsupported reports whether err means this filesystem cannot map a file, which is the only
+// condition the mapping test may skip on. Resource exhaustion and access denial are failures.
+func mmapUnsupported(err error) bool {
+	if err == nil {
+		return false
+	}
+	for _, target := range []error{syscall.ENODEV, syscall.EOPNOTSUPP, syscall.EINVAL, syscall.ENOTSUP} {
+		if errors.Is(err, target) {
+			return true
+		}
+	}
+	return false
 }

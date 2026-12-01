@@ -450,9 +450,10 @@ func TestJiejieTargetACLSelfIPUoTIsRejected(t *testing.T) {
 	response, err := naiveWriteConnect(t, conn, magic, map[string]string{
 		"Proxy-Authorization": naiveBasicAuth(),
 	})
-	if err != nil || response == nil || response.StatusCode != http.StatusOK {
-		t.Skipf("the UoT session was refused at CONNECT; nothing to test: %v", err)
-	}
+	require.NoError(t, err, "the UoT CONNECT must be accepted before the self-address guard can be observed")
+	require.NotNil(t, response, "a CONNECT without a response is a failure, not an empty test")
+	require.Equal(t, http.StatusOK, response.StatusCode,
+		"a refused CONNECT is exactly the defect this test looks for; skipping here would hide it")
 	defer response.Body.Close()
 
 	// Non-connect UoT: each datagram carries its own destination, which is the

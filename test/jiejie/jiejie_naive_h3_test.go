@@ -88,8 +88,11 @@ func dialNaiveH3(t *testing.T, port uint16) *h3NaiveClient {
 		NextProtos:         []string{http3.NextProtoH3},
 	}, &quic.Config{})
 	if err != nil {
-		t.Skipf("HTTP/3 is not available in this build/environment: %v. This is "+
-			"a SKIP, not a pass - H3 was not exercised.", err)
+		if !http3SupportIncluded {
+			t.Skipf("this build does not link HTTP/3: %v. This is a SKIP, not a pass - H3 was not "+
+				"exercised.", err)
+		}
+		t.Fatalf("this build links HTTP/3 but the dial failed, so H3 was not exercised: %v", err)
 	}
 	transport := &http3.Transport{}
 	clientConn := transport.NewClientConn(quicConn)
