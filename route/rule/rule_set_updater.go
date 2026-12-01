@@ -3,6 +3,7 @@ package rule
 import (
 	"context"
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -23,6 +24,13 @@ type RuleSetUpdater struct {
 	// still be publishing its artifact while the caller removes the directory it writes into - the
 	// shape that failed a macOS run as "TempDir RemoveAll cleanup: directory not empty".
 	done chan struct{}
+	// gate makes the start/close pair well defined. Router registers Close at StartStateStart but only
+	// calls Start at StartStatePostStart, so a rollback between the two closes an updater whose loop
+	// never ran: waiting for done there would block forever, because only Start's goroutine closes it.
+	// closed also makes start-after-close a no-op instead of a goroutine nobody will join.
+	gate    sync.Mutex
+	closed  bool
+	started bool
 }
 
 func NewRuleSetUpdater(ctx context.Context, ruleSets []adapter.RuleSet) *RuleSetUpdater {
@@ -47,21 +55,38 @@ func NewRuleSetUpdater(ctx context.Context, ruleSets []adapter.RuleSet) *RuleSet
 }
 
 func (u *RuleSetUpdater) Start() {
+	u.gate.Lock()
+	if u.closed || u.started {
+		u.gate.Unlock()
+		return
+	}
+	u.started = true
+	u.gate.Unlock()
 	go func() {
 		defer close(u.done)
 		u.loopUpdate()
 	}()
 }
 
-// Close stops the loop and WAITS for it.
+// Close stops the loop and WAITS for it when the loop was started.
 //
 // Cancelling alone only tells the loop not to start another refresh; one already running keeps
 // running (updateOnce fetches with the rule-set's own context), and it may still be writing the
 // artifact when the caller tears down the directory it writes into. Waiting makes Close a barrier
 // the caller can rely on.
+//
+// An updater that never started is closed without waiting: done is closed by Start's goroutine, and
+// the Router registers Close one stage before it calls Start, so a rollback in between must not
+// block. Start after Close is ignored, which is the same rule the rest of this type follows.
 func (u *RuleSetUpdater) Close() error {
+	u.gate.Lock()
+	u.closed = true
+	started := u.started
+	u.gate.Unlock()
 	u.cancel()
-	<-u.done
+	if started {
+		<-u.done
+	}
 	return nil
 }
 

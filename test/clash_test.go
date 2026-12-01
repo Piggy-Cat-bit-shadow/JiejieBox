@@ -71,7 +71,7 @@ func init() {
 	// killed at three minutes, failing a gate over a test that never touched Docker. Set
 	// JIEJIE_TEST_DOCKER=1 to opt back in; the pull also carries a bounded context now, so a
 	// stalled registry costs a timeout instead of the whole run.
-	if os.Getenv("CI") != "" && os.Getenv("JIEJIE_TEST_DOCKER") == "" {
+	if os.Getenv("CI") != "" && os.Getenv("JIEJIE_TEST_DOCKER") != "1" {
 		log.Info("skipping the Docker image pull during init: CI run without JIEJIE_TEST_DOCKER=1")
 		return
 	}
@@ -109,7 +109,10 @@ func init() {
 		log.Info("pulling image: ", i)
 		imageStream, err := dockerClient.ImagePull(ctx, i, image.PullOptions{})
 		if err != nil {
-			panic(err)
+			// A registry that refuses the pull is the same class as one that stalls: not a reason to
+			// kill the whole test binary before any test runs. The tests that need the image report it.
+			log.Warn("pulling image ", i, " failed: ", err)
+			return
 		}
 
 		if _, err = io.Copy(io.Discard, imageStream); err != nil {

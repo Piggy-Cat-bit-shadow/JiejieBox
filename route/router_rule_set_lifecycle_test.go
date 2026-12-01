@@ -365,3 +365,23 @@ func TestAFailedStartClosesEveryRuleSetItAlreadyOwned(t *testing.T) {
 		"the rollback left the rule-set open: a profile that fails to load would pin a parsed rule-set and an "+
 			"unstarted watcher once per attempt, and the Box that failed has no second owner to close it")
 }
+
+// TestClosingBetweenStartAndPostStartDoesNotBlock is the same rollback, through the real Router and
+// Scope a Box uses: StartStateStart registers the updater's Close, StartStatePostStart starts it, and a
+// failure in between rolls the scope back.
+func TestClosingBetweenStartAndPostStartDoesNotBlock(t *testing.T) {
+	router, _ := newRuleSetRouterFixture(t, nil)
+	scope := adapter.NewScope(context.Background(), log.NewNOPFactory().Logger())
+	require.NoError(t, scope.Start("router", router, adapter.StartStateInitialize))
+	require.NoError(t, scope.Start("router", router, adapter.StartStateStart))
+
+	done := make(chan error, 1)
+	go func() { done <- scope.Close() }()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("closing the scope between Start and PostStart blocked: the updater waits for a loop that " +
+			"Start never launched, which is exactly the rollback a failed later stage takes")
+	}
+}

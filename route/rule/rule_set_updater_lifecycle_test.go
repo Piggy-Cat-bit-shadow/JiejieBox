@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -232,6 +233,12 @@ func TestCloseWaitsForTheRefreshAlreadyInFlight(t *testing.T) {
 		t.Fatal("the first refresh never reached the server")
 	}
 
+	// Released exactly once and also on every failure path below: the handler is parked in the
+	// server, so a t.Fatal before the release would leave server.Close() waiting for it.
+	var releaseOnce sync.Once
+	releaseHandler := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseHandler()
+
 	closed := make(chan struct{})
 	go func() {
 		defer close(closed)
@@ -245,11 +252,37 @@ func TestCloseWaitsForTheRefreshAlreadyInFlight(t *testing.T) {
 	case <-time.After(200 * time.Millisecond):
 	}
 
-	close(release)
+	releaseHandler()
 
 	select {
 	case <-closed:
 	case <-time.After(10 * time.Second):
 		t.Fatal("Close did not return after the in-flight refresh completed")
 	}
+}
+
+// TestCloseBeforeStartDoesNotBlock is the rollback path.
+//
+// Router registers updater.Close at StartStateStart and only calls Start at StartStatePostStart, so a
+// failure in a later stage closes an updater whose loop never ran. Waiting for a done channel that only
+// Start's goroutine closes would block that close forever, and Start after Close must not resurrect it.
+func TestCloseBeforeStartDoesNotBlock(t *testing.T) {
+	fixture := newUpdaterFixture(t, context.Background(), time.Hour)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		require.NoError(t, fixture.updater.Close())
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close blocked on an updater that never started: the router registers it one stage before it starts it")
+	}
+
+	// Start after Close is a no-op, not a goroutine nobody will join.
+	fixture.updater.Start()
+	require.Eventually(t, func() bool { return fixture.hits.Load() == 0 }, time.Second, 10*time.Millisecond,
+		"an updater closed before Start must not begin fetching")
+	require.NoError(t, fixture.updater.Close())
 }
