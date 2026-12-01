@@ -9,6 +9,7 @@ import (
 	"net"
 	_ "net/http/pprof"
 	"net/netip"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -62,13 +63,28 @@ var allImages = []string{
 var localIP = netip.MustParseAddr("127.0.0.1")
 
 func init() {
+	// A CI run pulls nothing by default.
+	//
+	// This init used to pull all fourteen images with a background context, so a `go test` that
+	// needs no container at all - Verify runs one test from this module - still went to Docker
+	// Hub at package initialisation. On a hosted runner that pull stalled and the binary was
+	// killed at three minutes, failing a gate over a test that never touched Docker. Set
+	// JIEJIE_TEST_DOCKER=1 to opt back in; the pull also carries a bounded context now, so a
+	// stalled registry costs a timeout instead of the whole run.
+	if os.Getenv("CI") != "" && os.Getenv("JIEJIE_TEST_DOCKER") == "" {
+		log.Info("skipping the Docker image pull during init: CI run without JIEJIE_TEST_DOCKER=1")
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+
 	dockerClient, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
 	if err != nil {
 		panic(err)
 	}
 	defer dockerClient.Close()
 
-	list, err := dockerClient.ImageList(context.Background(), image.ListOptions{All: true})
+	list, err := dockerClient.ImageList(ctx, image.ListOptions{All: true})
 	if err != nil {
 		log.Warn(err)
 		return
@@ -91,12 +107,15 @@ func init() {
 		}
 
 		log.Info("pulling image: ", i)
-		imageStream, err := dockerClient.ImagePull(context.Background(), i, image.PullOptions{})
+		imageStream, err := dockerClient.ImagePull(ctx, i, image.PullOptions{})
 		if err != nil {
 			panic(err)
 		}
 
-		io.Copy(io.Discard, imageStream)
+		if _, err = io.Copy(io.Discard, imageStream); err != nil {
+			log.Warn("pulling image ", i, " did not finish: ", err)
+		}
+		_ = imageStream.Close()
 	}
 }
 
