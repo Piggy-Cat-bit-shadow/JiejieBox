@@ -533,7 +533,9 @@ Export-PfxCertificate -Cert 'Cert:\CurrentUser\My\` + thumbprint + `' -FilePath 
 
 // signFixturePE creates a code-signing certificate, signs a copy of a real Windows PE with it, and
 // returns the signed path. It skips - never passes - when signtool or a suitable base image is
-// unavailable, so the test cannot silently degrade into proving nothing.
+// unavailable, so the test cannot silently degrade into proving nothing. Once the tool is present,
+// however, a signing failure is a Fatal: that distinction is what keeps "no tool" (an environment
+// fact, named by findSignTool) apart from "the tool exists and the signing broke" (a defect).
 func signFixturePE(t *testing.T) string {
 	t.Helper()
 	signtool := findSignTool(t)
@@ -571,7 +573,14 @@ func signFixturePE(t *testing.T) string {
 	out, err := runSignToolOutput(signtool,
 		"sign", "/f", pfxPath, "/p", password, "/fd", "SHA256", signed)
 	if err != nil {
-		t.Skipf("SKIP (not a pass): signtool sign failed (%v): %s", err, out)
+		// signtool EXISTS at this point (findSignTool found it above), the certificate is local and
+		// no timestamp server is contacted, so a sign failure is a build/artifact or environment
+		// defect - never "this platform has no signing tool". The previous form skipped here, which
+		// turned a broken signing setup into a green run carrying one more silent skip and removed
+		// every assertion below it (the tamper negative test depends entirely on a REAL signature).
+		t.Fatalf("signtool sign failed with the tool present (%q): %v\nsigntool said: %s\n"+
+			"This is a defect to fix, not a platform limitation to skip",
+			signtool, err, strings.TrimSpace(out))
 	}
 
 	// Verify the signature really is embedded and really is ours before returning.

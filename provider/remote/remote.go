@@ -828,6 +828,14 @@ func (s *ProviderRemote) fetchReport(ctx context.Context, isStart bool) (*ApplyR
 	report.RestartRequired = groupErr != nil
 	report.Diagnostics = dedupeDiagnostics([]string{s.redact(errorText(nodeErr)), s.redact(errorText(groupErr))})
 	switch {
+	case errors.Is(nodeErr, provider.ErrEmptyPublication):
+		// The apply refused itself before touching the previous publication: nothing was installed and
+		// nothing was removed. Reporting that as "unknown" (the download/parse vocabulary) or as
+		// "partial" (the some-members-are-live vocabulary) would both be wrong; see ApplyStatusFailed.
+		// RetainedTags already names the nodes still in service, and PendingTags names every node the
+		// document asked for, so a consumer can read "this round published nothing, the old set is
+		// intact" from the fields it already knows.
+		report.Status = ApplyStatusFailed
 	case nodeErr != nil || groupErr != nil:
 		if len(report.AppliedTags) > 0 {
 			report.Status = ApplyStatusPartial

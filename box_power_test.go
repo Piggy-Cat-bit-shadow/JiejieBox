@@ -2,11 +2,14 @@ package box
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/power"
+	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing/service"
 	"github.com/sagernet/sing/service/pause"
 
@@ -162,4 +165,103 @@ func TestApplyPauseEventPublishesTheReuseEdges(t *testing.T) {
 	applyPauseEvent(governor, pause.EventDeviceWake)
 	require.Len(t, boundaries, 2, "the device boundary after the network transition was lost")
 	require.Equal(t, uint64(2), governor.ReuseEpoch())
+}
+
+// TestADeviceFactRacesTheCloseOfItsOwnBox is the field whose lifetime spans two goroutines.
+//
+// # The shape
+//
+// `Box.powerGovernor` is written once at construction, cleared by `close()`, and READ by every
+// platform device fact: `DeviceWoke`/`DeviceSlept`/`LockStateChanged`/`ScreenStateChanged` take the
+// bridge from `lifecycle()`, and so do the current-state re-reads `ReconcileScreenState` /
+// `ReconcileLockState` that a client calls on every extension resume.
+//
+// Those come from the notification's goroutine. The clear comes from whoever closes the Box - a
+// reload, a service stop, an app teardown - on another goroutine. With a plain pointer that is a
+// data race under the Go memory model, and `-race` aborts on it.
+//
+// # Why it was invisible
+//
+// Nothing could be RESURRECTED by it: every entry point of `power.Governor` checks its own closed
+// flag, so the worst case was a fact delivered to a governor that had just been closed - a no-op.
+// That is also why no behavioural test caught it, and why the root package had no `-race` gate at
+// all until this test needed one. The pointer is atomic now; the loop below is what makes a
+// regression to a plain field visible instead of latent.
+//
+// # What still holds after Close
+//
+// The fact must be inert rather than merely safe: once the governor is gone the pointer must BE nil
+// (not a closed governor), because "closed governor still installed" is how a later reader would
+// start asking a dead authority what to do.
+func TestADeviceFactRacesTheCloseOfItsOwnBox(t *testing.T) {
+	for _, entry := range []struct {
+		name string
+		fact func(*Box, int)
+	}{
+		{
+			name: "device facts",
+			fact: func(box *Box, index int) {
+				box.DeviceWoke()
+				box.DeviceSlept()
+				box.LockStateChanged(index%2 == 0)
+				box.ScreenStateChanged(index%2 == 0)
+			},
+		},
+		{
+			name: "current-state re-reads",
+			fact: func(box *Box, _ int) {
+				box.ReconcileScreenState(false)
+				box.ReconcileLockState(true)
+			},
+		},
+	} {
+		t.Run(entry.name, func(t *testing.T) {
+			box := newDeviceFactProbeBox(t)
+			var waitGroup sync.WaitGroup
+			start := make(chan struct{})
+
+			waitGroup.Add(1)
+			go func() {
+				defer waitGroup.Done()
+				<-start
+				for index := 0; index < 20000; index++ {
+					entry.fact(box, index)
+				}
+			}()
+			waitGroup.Add(1)
+			go func() {
+				defer waitGroup.Done()
+				<-start
+				require.NoError(t, box.Close())
+			}()
+			close(start)
+			waitGroup.Wait()
+
+			require.Nil(t, box.powerGovernor.Load(),
+				"Close left a governor installed: the next device fact would ask a closed authority")
+			// Inert, not merely non-panicking: these are what a late notification delivers.
+			require.NotPanics(t, func() {
+				box.DeviceWoke()
+				box.DeviceSlept()
+				box.ReconcileScreenState(false)
+				box.ReconcileLockState(true)
+			}, "a device fact delivered after Close must be a no-op, not a panic")
+		})
+	}
+}
+
+// newDeviceFactProbeBox builds the smallest Box whose device-fact entry points and close() are both
+// real. The rest of the struct is nil because neither path under test reaches it: close() tolerates a
+// nil pause manager and a nil status view by contract, and the fact path only needs the governor.
+func newDeviceFactProbeBox(t *testing.T) *Box {
+	t.Helper()
+	ctx := context.Background()
+	governor := power.NewGovernor(power.DefaultPolicy())
+	t.Cleanup(governor.Close)
+	box := &Box{
+		ctx:   ctx,
+		scope: adapter.NewScope(ctx, log.NewNOPFactory().Logger()),
+	}
+	box.powerGovernor.Store(governor)
+	return box
 }

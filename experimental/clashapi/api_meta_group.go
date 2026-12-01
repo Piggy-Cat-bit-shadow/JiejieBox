@@ -133,10 +133,36 @@ func getGroupDelay(server *Server) func(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 
-		outbounds := common.FilterNotNil(common.Map(outboundGroup.All(), func(it string) adapter.Outbound {
-			itOutbound, _ := server.outbound.Outbound(it)
-			return itOutbound
-		}))
+		// Pin every member the round is about to dial.
+		//
+		// The batch calls Measure on each object directly, so - exactly like the node-level endpoint
+		// - it never passes through a group's DialContext and nothing else takes the manager's
+		// lease. A provider update can replace and close a member between this read and the dial,
+		// and the probe would then dial a closed node. The leases are released by the deferred loop
+		// after URLTestOutboundsWithTarget returns, i.e. after the last DialContext of the round.
+		//
+		// A member whose lease is refused AND whose tag no longer resolves to a leasable object is
+		// left out of the round: dialling the retired object is what this exists to prevent.
+		memberTags := outboundGroup.All()
+		outbounds := make([]adapter.Outbound, 0, len(memberTags))
+		releaseMembers := make([]func(), 0, len(memberTags))
+		defer func() {
+			for _, release := range releaseMembers {
+				release()
+			}
+		}()
+		for _, memberTag := range memberTags {
+			member, loaded := server.outbound.Outbound(memberTag)
+			if !loaded || member == nil {
+				continue
+			}
+			leasedMember, release, leased := server.leaseProbeTarget(member)
+			if !leased {
+				continue
+			}
+			releaseMembers = append(releaseMembers, release)
+			outbounds = append(outbounds, leasedMember)
+		}
 
 		// DISPLAY ONLY.
 		//

@@ -3,6 +3,7 @@ package rule
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -258,6 +259,120 @@ func TestCloseWaitsForTheRefreshAlreadyInFlight(t *testing.T) {
 	case <-closed:
 	case <-time.After(10 * time.Second):
 		t.Fatal("Close did not return after the in-flight refresh completed")
+	}
+}
+
+// TestCloseDoesNotWaitForARefreshItStartedItself is the "one round, not N rounds" contract.
+//
+// # The defect
+//
+// The loop's only observation point for cancellation was the `select` at the top. Two things made
+// that insufficient together:
+//
+//  1. `nextUpdates[i]` was computed from the `now` taken BEFORE the refresh, so any refresh that
+//     outlasted `update_interval` was already due when it finished - `timer.Reset(0)`, the timer
+//     permanently ready.
+//  2. A cancel that lands while the timer is already due makes BOTH `select` cases ready, and Go
+//     chooses between ready cases at random. Half of those races took the timer branch and ran one
+//     more full refresh - a network fetch bounded by `remoteRuleSetHTTPTimeout` (5 min).
+//
+// Since 0.1.58 `Close()` joins the loop, so that extra round became shutdown time: measured
+// 2.422 s against a 1.2 s-per-round server, i.e. Close waited for TWO rounds. The barrier is
+// supposed to wait for the refresh that was already in flight, never for one the loop began after
+// being told to stop.
+//
+// # Why the assertion is on arrivals, not on elapsed time
+//
+// "Close was slow" is not the contract. The contract is "no new request is issued once Close has
+// begun", which is a wire fact: the server counts the requests it actually received, and any
+// arrival after the close flag is set is a violation.
+//
+// Each trial drives the timer into the permanently-ready state on purpose - the first response is
+// parked past `update_interval`, so the next update is already due the moment it returns - so the
+// random-select race is entered on every trial rather than occasionally. Before the fix roughly
+// half of the trials issued one extra request; the test runs 8 trials and requires none.
+func TestCloseDoesNotWaitForARefreshItStartedItself(t *testing.T) {
+	payload := newRemoteRuleSetPayload(t)
+
+	const trials = 8
+	for trial := 0; trial < trials; trial++ {
+		var arrivals atomic.Int32
+		var lateArrivals atomic.Int32
+		var closedFlag atomic.Bool
+		var first atomic.Bool
+
+		flight := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(flight) }) }
+
+		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			arrivals.Add(1)
+			if closedFlag.Load() {
+				lateArrivals.Add(1)
+			}
+			if first.CompareAndSwap(false, true) {
+				<-flight
+			}
+			_, _ = writer.Write(payload)
+		}))
+
+		ruleSet, err := NewRemoteRuleSet(context.Background(), log.NewNOPFactory().Logger(),
+			fmt.Sprintf("updater-not-after-close-%d", trial), option.RuleSet{
+				Type:   C.RuleSetTypeRemote,
+				Format: C.RuleSetFormatBinary,
+				RemoteOptions: option.RemoteRuleSet{
+					URL:            server.URL,
+					UpdateInterval: badoption.Duration(5 * time.Millisecond),
+				},
+			})
+		require.NoError(t, err)
+		ruleSet.httpClient = server.Client()
+
+		updater := NewRuleSetUpdater(context.Background(), []adapter.RuleSet{ruleSet})
+		require.NotNil(t, updater)
+		updater.Start()
+
+		require.Eventually(t, func() bool { return arrivals.Load() >= 1 }, 10*time.Second,
+			2*time.Millisecond, "the first refresh must reach the server before the close can be tested")
+		before := arrivals.Load()
+
+		// The flag is raised BEFORE Close is called, and only then is the parked round released:
+		// every request that arrives from here on was issued by a loop already told to stop.
+		closedFlag.Store(true)
+		closeReturned := make(chan struct{})
+		go func() {
+			defer close(closeReturned)
+			_ = updater.Close()
+		}()
+
+		select {
+		case <-closeReturned:
+			release()
+			server.Close()
+			t.Fatalf("trial %d: Close returned while its in-flight refresh was still parked: the "+
+				"barrier that stops a refresh writing into a directory the caller already removed is gone",
+				trial)
+		case <-time.After(100 * time.Millisecond):
+		}
+
+		release()
+
+		select {
+		case <-closeReturned:
+		case <-time.After(10 * time.Second):
+			server.Close()
+			t.Fatalf("trial %d: Close did not return after the in-flight refresh completed", trial)
+		}
+
+		after := arrivals.Load()
+		late := lateArrivals.Load()
+		server.Close()
+
+		require.Zero(t, late,
+			"trial %d: a request reached the server after Close had cancelled the loop", trial)
+		require.Equal(t, before, after,
+			"trial %d: the updater issued a new refresh after Close had cancelled it, so Close waited "+
+				"for a round the loop started itself instead of the one already in flight", trial)
 	}
 }
 

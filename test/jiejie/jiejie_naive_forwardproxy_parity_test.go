@@ -524,7 +524,7 @@ func TestJiejieNaiveSecurityInvariantForwardedHeaderCannotSpoofSource(t *testing
 			logPath := filepath.Join(t.TempDir(), "naive-source.log")
 			port := reserveTCPPort(t)
 			config := `{
-				"log": {"level": "info", "output": "` + logPath + `"},
+				"log": {"level": "info", "output": ` + jsonStringValue(logPath) + `},
 				"inbounds": [{
 					"type": "naive",
 					"tag": "naive-in",
@@ -535,8 +535,8 @@ func TestJiejieNaiveSecurityInvariantForwardedHeaderCannotSpoofSource(t *testing
 					"tls": {
 						"enabled": true,
 						"server_name": "naive.test",
-						"certificate_path": "` + certPem + `",
-						"key_path": "` + keyPem + `"
+						"certificate_path": ` + jsonStringValue(certPem) + `,
+						"key_path": ` + jsonStringValue(keyPem) + `
 					}
 				}],
 				"outbounds": [{"type": "direct", "tag": "direct"}],
@@ -607,8 +607,8 @@ func TestJiejieNaiveSecurityInvariantSpoofedSourceCannotBypassRouting(t *testing
 			"tls": {
 				"enabled": true,
 				"server_name": "naive.test",
-				"certificate_path": "` + certPem + `",
-				"key_path": "` + keyPem + `"
+				"certificate_path": ` + jsonStringValue(certPem) + `,
+				"key_path": ` + jsonStringValue(keyPem) + `
 			}
 		}],
 		"outbounds": [{"type": "direct", "tag": "direct"}],

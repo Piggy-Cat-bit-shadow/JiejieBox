@@ -26,7 +26,7 @@
 | `s1`–`s4` | 四类消息的附加前缀。启用 `header_protection_key` 时均需至少 12 字节。 |
 | `h1`–`h4` | 消息魔数；接受 uint32 数字或包含上下限的字符串 `"N-M"`。 |
 | `i1`–`i5` | 有顺序且区分大小写的 CPS 指令字符串。 |
-| `id`, `ip`, `ib` | 声明式伪装：域名、协议（`quic`、`dns`、`stun`、`sip`）及浏览器（`chrome`、`firefox`、`curl`）；生成 `i1`，不可同时显式填写 `i1`。 |
+| `id`, `ip`, `ib` | 声明式伪装：域名、协议（`quic`、`dns`、`stun`、`sip`）及浏览器（`chrome`、`firefox`、`curl`）。**本 fork 的 `with_awg` 档没有实现它**：这里没有任何代码把它渲染成 `i1` 控制包，因此填写任一项会在配置阶段被拒绝，而不是被静默忽略。请把你想要的伪装写进显式的 `i1` 字符串。 |
 | `header_protection_key` | base64 编码的 32 字节头保护密钥，须与服务端一致。 |
 | `content_padding_addition` | 数据包加密载荷中的额外填充字节数。 |
 | `rekey_after_time`, `rekey_timeout`, `reject_after_time`, `keepalive_timeout` | 以秒为单位的时间参数覆盖。 |

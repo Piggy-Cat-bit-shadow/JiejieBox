@@ -138,6 +138,105 @@ func TestLifecycleUnderLoad(t *testing.T) {
 		requireEcho(t, fresh, "after-trim-new-connection")
 	})
 
+	t.Run("network_reset_keeps_actively_transmitting_flow", func(t *testing.T) {
+		// The reset boundary is a DRAIN, and the distinguishing property is positive: a flow that
+		// is carrying traffic when the network changes must survive the change and keep carrying
+		// traffic. The neighbouring network_reset_during_traffic subtest ACCEPTS a failed read or
+		// write for every connection ("failed after the reset, as allowed"), so it passes just as
+		// happily when the transition kills every live flow - which is what a regression from
+		// ReclaimNetworkTransition's drain to a close-all looks like. This subtest does not accept
+		// that outcome.
+		//
+		// Why continuous traffic: the drain only reclaims connections it can PROVE idle, so a
+		// connection that is continuously echoing can never be proven idle while it runs. The
+		// measurement is a snapshot taken AFTER the reset returned, and the requirement is that the
+		// worker completes at least one more round trip after that snapshot.
+		const flowWorkers = 2
+		type drainWorker struct {
+			conn      net.Conn
+			successes atomic.Int64
+			lastErr   atomic.Value
+			stop      chan struct{}
+			done      chan struct{}
+		}
+		workers := make([]*drainWorker, flowWorkers)
+		for index := range workers {
+			conn := dialSocks5(t, proxyAddress, 0x01, "127.0.0.1", echoPort)
+			worker := &drainWorker{conn: conn, stop: make(chan struct{}), done: make(chan struct{})}
+			workers[index] = worker
+			go func(index int, worker *drainWorker) {
+				defer close(worker.done)
+				for sequence := 0; ; sequence++ {
+					select {
+					case <-worker.stop:
+						return
+					default:
+					}
+					payload := fmt.Sprintf("drain-%d-%d", index, sequence)
+					_ = worker.conn.SetDeadline(time.Now().Add(3 * time.Second))
+					if _, err := worker.conn.Write([]byte(payload)); err != nil {
+						worker.lastErr.Store(err.Error())
+						return
+					}
+					reply := make([]byte, len(payload))
+					if _, err := io.ReadFull(worker.conn, reply); err != nil {
+						worker.lastErr.Store(err.Error())
+						return
+					}
+					if string(reply) != payload {
+						worker.lastErr.Store("reply mismatch: " + string(reply))
+						return
+					}
+					worker.successes.Add(1)
+				}
+			}(index, worker)
+		}
+		t.Cleanup(func() {
+			for _, worker := range workers {
+				close(worker.stop)
+				_ = worker.conn.Close()
+				<-worker.done
+			}
+		})
+
+		// Precondition: both flows are demonstrably carrying traffic BEFORE the reset, so the
+		// post-reset assertion is about survival and not about two connections that never started.
+		for index, worker := range workers {
+			require.Eventually(t, func() bool { return worker.successes.Load() >= 2 },
+				10*time.Second, 5*time.Millisecond,
+				"flow %d never carried traffic before the reset", index)
+		}
+
+		resetDone := make(chan time.Duration, 1)
+		go func() {
+			started := time.Now()
+			running.instance.Network().ResetNetwork(context.Background())
+			resetDone <- time.Since(started)
+		}()
+		select {
+		case elapsed := <-resetDone:
+			t.Logf("network reset returned after %s", elapsed)
+			require.Less(t, elapsed, 10*time.Second, "a network reset must be bounded")
+		case <-time.After(15 * time.Second):
+			t.Fatal("network reset did not return within 15s: it is a hang, not a slow reset")
+		}
+
+		// Snapshot AFTER the reset returned; each flow must complete at least one more round trip
+		// afterwards. A destructive transition (closeAll) kills these flows and the counters stop.
+		afterReset := make([]int64, flowWorkers)
+		for index, worker := range workers {
+			afterReset[index] = worker.successes.Load()
+		}
+		for index, worker := range workers {
+			require.Eventually(t, func() bool { return worker.successes.Load() > afterReset[index] },
+				10*time.Second, 5*time.Millisecond,
+				"flow %d stopped carrying traffic at the network reset: round trips stayed at %d, "+
+					"last error: %v. A network transition must DRAIN an actively transmitting flow, "+
+					"not kill it - accepting a failed read here is what let a destructive transition pass",
+				index, afterReset[index], worker.lastErr.Load())
+		}
+	})
+
 	t.Run("close_under_load", func(t *testing.T) {
 		const workers = 32
 		var (

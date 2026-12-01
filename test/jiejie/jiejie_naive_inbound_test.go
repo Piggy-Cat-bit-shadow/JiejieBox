@@ -107,6 +107,8 @@ func startNaiveInboundTuned(t *testing.T, network string, withMasquerade bool, t
 	t.Helper()
 	requireFullNaiveRegistry(t)
 	_, certPem, keyPem := createSelfSignedCertificate(t, "naive.test")
+	// reserveTCPPort is dual-transport verified, so the same number is usable for
+	// the QUIC listener when the network list includes udp.
 	port := reserveTCPPort(t)
 
 	env := &naiveTestEnv{

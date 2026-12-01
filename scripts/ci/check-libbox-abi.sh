@@ -66,6 +66,40 @@ set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/../.." && pwd)"
 
+# ---------------------------------------------------------------------------
+# Preflight: this gate reads the client gitlinks with git, so "git is not here" must FAIL.
+# ---------------------------------------------------------------------------
+#
+# The failure this replaces: `check_gitlink` reads the gitlink with
+#
+#     actual="$(cd "$repo_root" && git ls-tree HEAD "clients/$path" 2>/dev/null | awk '{print $3}')"
+#
+# Under `set -euo pipefail` the failing pipeline (git not found -> 127, or git cannot read the
+# worktree -> 128) aborts the SCRIPT at the assignment. The function's own "no gitlink" FAIL never
+# runs, no `PASS`/`FAIL` summary is printed, and the run looks like "nothing to check" - a gate that
+# cannot be distinguished from a gate that passed. Measured on this repository's WSL host: a worktree
+# whose `.git` file points at a Windows path exits 128 after printing only the layer-5 heading.
+#
+# The environment is therefore checked BEFORE any layer runs, and an unusable environment exits
+# non-zero (2: cannot check) with a FAIL line, never as a silent success. `require-executed-coverage.sh`
+# treats a missing/failed gate as a failure by exit status; this keeps that status honest.
+if ! command -v git >/dev/null 2>&1; then
+  printf 'FAIL: git is not on PATH. This gate compares the client gitlinks with the revisions the ABI\n' >&2
+  printf '      contract was verified against, and it reads them with `git ls-tree`. Without git it\n' >&2
+  printf '      cannot answer its own question, so this is a FAILED run, not a skipped one.\n' >&2
+  printf '      Install git and re-run (or run --pin-only on a host that has it).\n' >&2
+  exit 2
+fi
+if ! git -C "$repo_root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  worktree_error="$(git -C "$repo_root" rev-parse --is-inside-work-tree 2>&1 | head -1 || true)"
+  printf 'FAIL: %s is not a readable git worktree from here, so the client gitlinks cannot be read.\n' "$repo_root" >&2
+  printf '      git said: %s\n' "${worktree_error:-no diagnostic}" >&2
+  printf '      A worktree whose .git file points at another OS path (for example a Windows worktree\n' >&2
+  printf '      mounted under WSL as /mnt/c/...) is exactly this case. Run the gate from a native\n' >&2
+  printf '      checkout; "I could not read the tree" must not read as "the pins match".\n' >&2
+  exit 2
+fi
+
 CONTRACT="$repo_root/docs/fork/libbox-abi-contract.tsv"
 GO_PKG_DIR="$repo_root/experimental/libbox"
 PROJECT_GOMOBILE_VERSION="$(cd "$repo_root" && go list -m -f '{{.Version}}' github.com/sagernet/gomobile 2>/dev/null || true)"
@@ -422,7 +456,12 @@ info() { printf '     %s\n' "$*"; }
 check_gitlink() {
   local path="$1" expected="$2" label="$3" upper actual
   upper="$(printf '%s' "$label" | tr '[:lower:]' '[:upper:]')"
-  actual="$(cd "$repo_root" && git ls-tree HEAD "clients/$path" 2>/dev/null | awk '{print $3}')"
+  # `set -e` must not turn a git failure into a silent abort: the preflight above makes the common
+  # cases explicit, and this keeps a git that breaks MID-RUN (a replaced binary, a vanished object,
+  # a safe.directory refusal that appeared after the preflight) inside the FAIL accounting below.
+  if ! actual="$(cd "$repo_root" && git ls-tree HEAD "clients/$path" 2>/dev/null | awk '{print $3}')"; then
+    actual=""
+  fi
   if [ -z "$actual" ]; then
     # A missing gitlink is NOT a "client checkout not initialised" skip. The gitlink lives in the
     # superproject tree; a missing one means the tree cannot answer which client revision it

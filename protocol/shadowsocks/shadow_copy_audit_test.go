@@ -151,15 +151,69 @@ func (w *copyDetectingWriter) reset(base *byte, length int) {
 // The phase-aware measurement
 // ---------------------------------------------------------------------------
 
+// unregisteredMethodSentinel is the exact text cipher.CreateMethod prefixes when the method name is
+// absent from the build's registry: `E.New("unknown method: ", methodName)`.
+const unregisteredMethodSentinel = "unknown method: "
+
+// unregisteredShadowsocksMethod reports whether err is that ONE answer, and nothing else.
+//
+// The exact-match comparison is deliberate. A constructor failure that merely mentions "method", or
+// an error raised by a registered method's own key handling, must never be able to excuse itself as
+// "this build does not have it" - which is precisely what the previous "any error -> skip" form did.
+func unregisteredShadowsocksMethod(methodName string, err error) bool {
+	return err != nil && err.Error() == unregisteredMethodSentinel+methodName
+}
+
 // shadowAuditMethod creates a real SS2022 method through the same constructor the production
 // outbound uses, so the measurement is of the shipped code path rather than a stand-in.
+//
+// # Why an error is no longer a skip
+//
+// This helper used to skip on ANY error under the label "method unavailable in this build". Every
+// method the audit asks for is registered by an unconditional init() of the linked
+// sing-shadowsocks2 packages (shadowaead for "aes-128-gcm", shadowaead_2022 for
+// "2022-blake3-aes-128-gcm"), so there is exactly one error that means "not in this build": the
+// registry's own unknown-method answer. Everything else CreateMethod can return - "decode key",
+// "bad key length, required 16, got 3", ErrMissingPassword, a rejected cipher constructor - is a
+// fixture or method-implementation defect, and skipping it silently removed the whole copy audit
+// from the run while `go test` still exited 0.
 func shadowAuditMethod(t *testing.T, methodName, password string) shadowss.Method {
 	t.Helper()
 	method, err := shadowss.CreateMethod(context.Background(), methodName, shadowss.MethodOptions{Password: password})
 	if err != nil {
-		t.Skipf("method %s unavailable in this build: %v", methodName, err)
+		if unregisteredShadowsocksMethod(methodName, err) {
+			t.Skipf("SKIP (not a pass): this build's Shadowsocks registry has no %q method - cipher.CreateMethod answered %q, which is the sentinel it returns only for a name no init() registered",
+				methodName, err)
+		}
+		t.Fatalf("the Shadowsocks method %q IS registered in this build but its constructor failed: %v. "+
+			"That is a product or fixture defect (key decoding, key length, AEAD construction), not a "+
+			"missing platform feature, so it must fail instead of skipping", methodName, err)
 	}
 	return method
+}
+
+// TestUnregisteredMethodSentinelIsExact pins the only message that may become a skip, and proves the
+// classifier cannot be satisfied by a registered method's constructor failure.
+//
+// If sing-shadowsocks2 ever rewords the sentinel, this fails and the skip above turns into a Fatal -
+// the safe direction. Without this pin a rewording would leave the skip matching nothing (loud) or,
+// worse, a substring-matching variant matching a real defect (silent).
+func TestUnregisteredMethodSentinelIsExact(t *testing.T) {
+	const absentMethod = "2022-blake3-not-a-registered-method"
+	_, err := shadowss.CreateMethod(context.Background(), absentMethod, shadowss.MethodOptions{Password: "AAAAAAAAAAAAAAAAAAAAAA=="})
+	require.Error(t, err)
+	require.Equal(t, unregisteredMethodSentinel+absentMethod, err.Error(),
+		"the unregistered-name sentinel changed; update unregisteredShadowsocksMethod to the new exact text")
+	require.True(t, unregisteredShadowsocksMethod(absentMethod, err))
+
+	// A REGISTERED method whose constructor rejects the key must never be classified as absent.
+	// "AAAA" is valid base64 but 3 bytes, and the 2022 AES-128 constructor requires 16.
+	_, constructorErr := shadowss.CreateMethod(context.Background(), "2022-blake3-aes-128-gcm",
+		shadowss.MethodOptions{Password: "AAAA"})
+	require.Error(t, constructorErr, "a 3-byte key must be rejected by the 2022 constructor")
+	require.False(t, unregisteredShadowsocksMethod("2022-blake3-aes-128-gcm", constructorErr),
+		"a registered method's constructor failure must fail the test, not skip it: %v", constructorErr)
+	require.False(t, unregisteredShadowsocksMethod("anything", nil), "a nil error is never 'unregistered'")
 }
 
 // TestShadowSteadyStateUploadFramesInPlace is the measurement for the path that carries bulk data.

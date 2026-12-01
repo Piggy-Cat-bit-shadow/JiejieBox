@@ -40,7 +40,9 @@ import (
 func startMixedHTTPInbound(t *testing.T) uint16 {
 	t.Helper()
 	_, certPem, keyPem := createSelfSignedCertificate(t, "example.org")
-	port := reserveTCPPort(t)
+	// Version 1/2/3 builds a TCP listener AND a QUIC listener on the one number,
+	// so the number must be bindable by both transports.
+	port := reserveDualTransportPort(t)
 	startInstance(t, option.Options{
 		Log: &option.LogOptions{Level: "warn"},
 		Inbounds: []option.Inbound{{

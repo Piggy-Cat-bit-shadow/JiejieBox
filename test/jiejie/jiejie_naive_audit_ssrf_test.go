@@ -145,8 +145,8 @@ func TestAuditRouteRuleBlocksLoopback(t *testing.T) {
 			"tls": {
 				"enabled": true,
 				"server_name": "naive.test",
-				"certificate_path": "`+certPem+`",
-				"key_path": "`+keyPem+`"
+				"certificate_path": `+jsonStringValue(certPem)+`,
+				"key_path": `+jsonStringValue(keyPem)+`
 			}
 		}],
 		"outbounds": [{"type": "direct", "tag": "direct"}],
@@ -206,8 +206,8 @@ func TestAuditRouteRuleBlocksLoopback(t *testing.T) {
 			"tls": {
 				"enabled": true,
 				"server_name": "naive.test",
-				"certificate_path": "`+certPem+`",
-				"key_path": "`+keyPem+`"
+				"certificate_path": `+jsonStringValue(certPem)+`,
+				"key_path": `+jsonStringValue(keyPem)+`
 			}
 		}],
 		"outbounds": [{"type": "direct", "tag": "direct"}],

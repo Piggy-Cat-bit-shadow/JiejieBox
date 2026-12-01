@@ -107,6 +107,15 @@ func (u *RuleSetUpdater) loopUpdate() {
 			return
 		case <-timer.C:
 		}
+		// A cancel that lands while the timer is already due makes BOTH cases ready, and select
+		// chooses between ready cases at random. Without this second check, half of those races
+		// start one more full refresh - a network fetch bounded by remoteRuleSetHTTPTimeout, which
+		// Close() then waits for because it is the barrier. Checking again makes "cancelled" win
+		// every time instead of half of them, so Close waits for the refresh that was already in
+		// flight (the thing the barrier exists for) and not for one this loop started after it.
+		if u.ctx.Err() != nil {
+			return
+		}
 		if !initial && u.powerGovernor != nil {
 			// A refresh that cannot be deferred would wake a sleeping device to fetch rules it will not
 			// use until it wakes anyway. Waiting costs nothing: the rules are stale by at most one
@@ -123,7 +132,12 @@ func (u *RuleSetUpdater) loopUpdate() {
 				continue
 			}
 			ruleSet.updateOnce()
-			nextUpdates[i] = now.Add(ruleSet.updateInterval)
+			// Measured from when this refresh FINISHED, not from the `now` taken before it.
+			// Scheduling from the start makes any refresh that outlasts update_interval due
+			// immediately, which turns the interval into 0 for a slow server: back-to-back
+			// fetches, one runtime.GC() each, and a permanently ready timer that widens the
+			// cancel race above. update_interval is a floor between refreshes.
+			nextUpdates[i] = time.Now().Add(ruleSet.updateInterval)
 			updated = true
 		}
 		if updated {

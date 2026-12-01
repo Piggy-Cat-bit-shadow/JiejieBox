@@ -164,9 +164,16 @@ func normalizeAWGRange(spec string) (AWGRange, error) {
 //     (e.g. a QUIC Initial). They map 1:1 to the amneziawg-go i1..i5 keys.
 //   - Id/Ip/Ib: WireSock-style declarative masquerade sugar over I1. Instead of
 //     hand-writing an I1 CPS string, the user names a masquerade domain (Id),
-//     protocol (Ip: quic|dns|stun|sip) and browser (Ib), and the device layer
-//     (transport/wireguard/masque_awg.go) generates the I1 CPS string for them.
-//     They are mutually exclusive with an explicit I1. See SPECS/TASKS/009-*.
+//     protocol (Ip: quic|dns|stun|sip) and browser (Ib). The generator these
+//     feed is NOT part of this port: nothing renders them into an I1 CPS string
+//     and nothing installs the per-handshake device hook
+//     device.SetDecoyPacketsFunc, so setting any of the three is refused at
+//     configuration time — with an error naming the option and the build
+//     profile — instead of being accepted and silently producing no decoy. The
+//     refusal lives in transport/wireguard/device_awg_masque_stub.go (the
+//     `with_awg` profile); without `with_awg` every AWG field is refused by
+//     transport/wireguard/device_stub_awg.go. Write the decoy as an explicit I1
+//     string instead. See SPECS/TASKS/009-*.
 //   - HeaderProtectionKey (AWG 3.0, server-side — must match the server): the
 //     base64 32-byte key (`awg genkey`) of the header cipher that masks the
 //     message type, receiver index and counter of every packet, keyed per
@@ -207,9 +214,12 @@ type AmneziaWGOptions struct {
 	I3   string      `json:"i3,omitempty"`
 	I4   string      `json:"i4,omitempty"`
 	I5   string      `json:"i5,omitempty"`
-	Id   string      `json:"id,omitempty"` // masquerade domain; required for ip=quic (SNI), optional for dns/sip (pseudo-host when empty), ignored for stun
-	Ip   string      `json:"ip,omitempty"` // masquerade protocol: quic | dns | stun | sip
-	Ib   string      `json:"ib,omitempty"` // masquerade browser: chrome | firefox | curl (ClientHello fingerprint + Initial layout); chrome-full is experimental, not for client UIs
+	// The masquerade inputs below have no implementation in this port: a non-empty
+	// value is refused at configuration time (see the Id/Ip/Ib bullet above), so
+	// they are documented as what they would mean, not as something that works.
+	Id string `json:"id,omitempty"` // masquerade domain; would be required for ip=quic (SNI), optional for dns/sip (pseudo-host when empty), ignored for stun
+	Ip string `json:"ip,omitempty"` // masquerade protocol: quic | dns | stun | sip
+	Ib string `json:"ib,omitempty"` // masquerade browser: chrome | firefox | curl (ClientHello fingerprint + Initial layout); chrome-full is experimental, not for client UIs
 
 	// AmneziaWG 3.x (SPECS/TASKS/080-*)
 	HeaderProtectionKey    string   `json:"header_protection_key,omitempty"`

@@ -278,6 +278,33 @@ jobs:
         # cannot see, which is what a local run wants.
         run: python3 scripts/ci/check-pin-runs.py --fetch-missing --json build/pin-runs.json
 
+      - name: the pinned mieru teardown fix still passes its own deterministic test
+        # Every step above judges the PIN. None of them EXECUTES it, and the root module cannot
+        # stand in: this workflow runs `./protocol/mieru/...`, which imports the dependency but
+        # never runs its tests, and the root-side observation of this defect is probabilistic -
+        # `protocol/mieru/cancel_budget_e2e_test.go` passed 20/20 and 100/100 against a source that
+        # provably still had it (measured 2026-12-01, windows/amd64), while the dependency's own
+        # case fails in 5.0 s naming the rearm. So the only deterministic guard for the v0.1.57
+        # release bug ("a closed stream underlay kept its socket for another 60-120 s") is
+        # `pkg/protocol/underlay_close_unblock_test.go` INSIDE the pin, and this step runs it.
+        #
+        # The script resolves the module with `go list -m -f '{{.Dir}}'`, so it tests the revision
+        # THIS tree resolves instead of a path someone typed, and it fails (exit 3 for an
+        # unresolvable module, 6 for a pattern that matched nothing) instead of reporting success.
+        # `--self-test` is the negative control: `go test -run` exits 0 on "[no tests to run]", so
+        # a gate that judged nothing must not look green - the self-test requires exit 6 there.
+        #
+        # `--timeout 5m` bounds `go test`; the two cases take ~0.1 s when green and 5 s when the
+        # fix is missing, so 5 m is far above the observed cost and inside this job's 40 m.
+        run: |
+          set -euo pipefail
+          bash scripts/ci/run-pinned-module-tests.sh --self-test
+          bash scripts/ci/run-pinned-module-tests.sh \
+            --module github.com/enfein/mieru/v3 \
+            --package ./pkg/protocol \
+            --run '^(TestStreamUnderlayCloseClosesTheSocketWhileTheReaderIsBlocked|TestStreamUnderlayCloseCannotBeOutrunByARearmedDeadline)$' \
+            --timeout 5m
+
       - name: the knowledge entry points describe one revision
         # Q45 was not a false sentence; it was sentences that stopped agreeing: the page a reader
         # opens first advertised one baseline while the scoped refresh below described a later
@@ -825,10 +852,34 @@ jobs:
         # difference is not cosmetic, it decides whether cronet links at all on a Linux runner.
         #
         # Measured at ~15 s on the development host, so it fits the push gate's budget.
+        #
+        # The ROOT package joins here, and it joins because it was the gap.
+        #
+        # `Box.Close` lives in the root package, and the root package was in no `-race` list
+        # anywhere: not this step, not the two artifact workflows' deep legs, not the other two race
+        # steps. A genuinely unsynchronised field survived on that path until 2026-12-01 - `close()`
+        # cleared `Box.powerGovernor` with a plain store while `Box.lifecycle()` read it with a plain
+        # load, from the goroutine a platform device fact runs on (libbox's command server resolves an
+        # instance and then calls DeviceWoke/DeviceSlept/Reconcile*) while a reload or a service stop
+        # closed the same instance on another. Nothing but the race detector could see it: the
+        # governor's entry points are closed-aware, so no behaviour changed, and the defect was a Go
+        # memory-model violation rather than a resurrected object. It is an atomic pointer now, and
+        # `TestADeviceFactRacesTheCloseOfItsOwnBox` drives the interleave under this step.
+        #
+        # It sits HERE rather than with the other two - `.` under `DEFAULT_BUILD_TAGS_OTHERS`, which is
+        # what a Linux runner ships. `go list -deps -test` under that profile resolves zero cronet
+        # packages, so this does not link the archive B2 says cannot link here; the profile reason is
+        # the same one the `option` step below records.
+        #
+        # Measured: 36.9 s under -race on windows/amd64, root package only. A byte-exact stack budget
+        # in `held_connection_cost_test.go` is not comparable under the detector (instrumented frames
+        # took a held connection from 6-16 KiB to 32-33 KiB), so the byte budgets are enforced in the
+        # non-race build via `raceDetectorEnabled`; the goroutine-count assertion that actually names
+        # the leak stays enforced in both.
         run: |
           set -euo pipefail
           tags="$(cat release/DEFAULT_BUILD_TAGS_OTHERS)"
-          go test -race -count=1 -timeout 20m -tags "$tags" ./experimental/libbox/ ./provider/remote/
+          go test -race -count=1 -timeout 20m -tags "$tags" . ./experimental/libbox/ ./provider/remote/
 
       - name: race on the configuration surface
         # The configuration surface is a separate step because the `option` package's TEST

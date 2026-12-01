@@ -269,8 +269,8 @@ func TestProductionBinaryStartupAndAnyTLSTraffic(t *testing.T) {
 		"__DNS_PORT__":       strconv.Itoa(int(dnsPort)),
 		"__H3_PORT__":        strconv.Itoa(int(h3Port)),
 		"__DECOY_PORT__":     strconv.Itoa(int(decoyPort)),
-		"__CERT__":           certPem,
-		"__KEY__":            keyPem,
+		"__CERT__":           jsonStringValue(certPem),
+		"__KEY__":            jsonStringValue(keyPem),
 	})
 
 	process := startProductionProcess(t, binary, configPath, func() error {
@@ -364,8 +364,8 @@ func TestProductionBinaryShadowTLSDetourSS2022(t *testing.T) {
 		"__DNS_PORT__":       strconv.Itoa(int(dnsPort)),
 		"__H3_PORT__":        strconv.Itoa(int(h3Port)),
 		"__DECOY_PORT__":     strconv.Itoa(int(decoyPort)),
-		"__CERT__":           certPem,
-		"__KEY__":            keyPem,
+		"__CERT__":           jsonStringValue(certPem),
+		"__KEY__":            jsonStringValue(keyPem),
 	})
 
 	startProductionProcess(t, binary, configPath, func() error {

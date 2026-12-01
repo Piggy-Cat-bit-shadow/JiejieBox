@@ -102,12 +102,21 @@ func TestAFailedIpcSetDoesNotLeakThePrivateKey(t *testing.T) {
 	privateKeyHex := s0HexOf(privateKey)
 	preSharedKeyHex := s0HexOf(preSharedKey)
 
-	// `0.0.0.0/33` is not a prefix: the IPC parser rejects it, so `IpcSet` fails on a REAL parse
-	// error while everything before it succeeded.
+	// The constructor is given a plain, VALID /32 so construction succeeds; the parse failure is
+	// injected afterwards, through the peer struct the production path reads (see below), so that
+	// `IpcSet` fails on a REAL parse error while everything before it succeeded.
+	//
+	// A construction failure is NOT a skip. Every error NewEndpoint can return for this fixture -
+	// "missing private key", "decode private key", "invalid public key for peer", "missing allowed
+	// ips", the MTU validation - is deterministic and platform-independent: the keys are
+	// structurally valid 32-byte keys, the peer public key is the package's own fixture, and the
+	// prefix is a plain /32. Skipping any of them would drop the S0 leak detector (and both
+	// TestNoWireGuardErrorCarriesAKeyLikeString cases that share this fixture) from the run while
+	// `go test` still exited 0, which is how a broken key decode would have reached a release.
 	endpoint, err := s0Endpoint(t, privateKey, preSharedKey, []netip.Prefix{netip.MustParsePrefix("0.0.0.0/32")})
-	if err != nil {
-		t.Skipf("construction rejected the fixture before IpcSet (%v); a SKIP, not a pass", err)
-	}
+	require.NoError(t, err,
+		"the S0 fixture must construct: this configuration is valid on every platform, so an error "+
+			"here is a defect in key/peer/MTU handling, not a missing platform feature")
 	t.Cleanup(func() { _ = endpoint.Close() })
 
 	// Corrupt the peer's allowed IP after construction so the IPC line is unparsable at IpcSet time.
@@ -120,11 +129,13 @@ func TestAFailedIpcSetDoesNotLeakThePrivateKey(t *testing.T) {
 	// test assert about a different failure than the one it is named for.
 	require.NoError(t, endpoint.Initialize(nil))
 
+	// A nil error here would mean IpcSet accepted an unparsable `allowed_ip` entry, i.e. the failure
+	// path this detector exists for was never reached. That is an anomaly, not a platform property:
+	// the zero netip.Prefix renders as "invalid Prefix", which the IPC parser rejects everywhere.
 	startErr := endpoint.Start(false)
-	if startErr == nil {
-		t.Skip("IpcSet accepted the fixture on this platform, so the failure path this test targets " +
-			"was not reached; a SKIP, not a pass")
-	}
+	require.Error(t, startErr,
+		"IpcSet must reject the corrupt allowed-ip prefix; a nil here would mean the S0 detector "+
+			"never exercised the failure path it asserts about")
 	message := startErr.Error()
 
 	// --- the leak assertions -----------------------------------------------------------------
@@ -161,11 +172,17 @@ func TestNoWireGuardErrorCarriesAKeyLikeString(t *testing.T) {
 	preSharedKeyHex := s0HexOf(preSharedKey)
 
 	cases := []struct {
-		name  string
+		name string
+		// cause is the text of the production check this case is supposed to reach. Without it the
+		// sweep accepts ANY error - and then a case whose fixture never got as far as the check
+		// "passes" on an unrelated message, which the mutation that rejects the fixture during
+		// construction demonstrated: the old table stayed green on a construction error.
+		cause string
 		build func() error
 	}{
 		{
-			name: "allowed ip the ipc parser rejects",
+			name:  "allowed ip the ipc parser rejects",
+			cause: "setup wireguard",
 			build: func() error {
 				endpoint, err := s0Endpoint(t, privateKey, preSharedKey,
 					[]netip.Prefix{netip.MustParsePrefix("0.0.0.0/32")})
@@ -181,7 +198,8 @@ func TestNoWireGuardErrorCarriesAKeyLikeString(t *testing.T) {
 			},
 		},
 		{
-			name: "private key that is not decodable",
+			name:  "private key that is not decodable",
+			cause: "decode private key",
 			build: func() error {
 				_, err := s0Endpoint(t, "not-a-valid-key-at-all", preSharedKey,
 					[]netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")})
@@ -189,7 +207,8 @@ func TestNoWireGuardErrorCarriesAKeyLikeString(t *testing.T) {
 			},
 		},
 		{
-			name: "preshared key that is not decodable",
+			name:  "preshared key that is not decodable",
+			cause: "decode pre shared key",
 			build: func() error {
 				_, err := s0Endpoint(t, privateKey, "also-not-a-valid-key",
 					[]netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")})
@@ -201,11 +220,20 @@ func TestNoWireGuardErrorCarriesAKeyLikeString(t *testing.T) {
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			err := testCase.build()
-			if err == nil {
-				t.Skipf("%s: accepted on this platform, so there is no error to inspect; a SKIP, "+
-					"not a pass", testCase.name)
-			}
+			// Every case in this table is a DETERMINISTIC failure of a different production check:
+			// an unparsable allowed-ip at IpcSet, an undecodable private key, an undecodable
+			// pre-shared key. None of them depends on the platform, so a nil error is not an
+			// "accepted here" observation to skip on - it means that check stopped rejecting its
+			// input, which is exactly the regression this sweep exists to catch.
+			require.Error(t, err,
+				"%s: this input must be rejected by the same production check on every platform; "+
+					"a nil error means the check became inert and there is nothing left to inspect",
+				testCase.name)
 			message := err.Error()
+			require.Contains(t, message, testCase.cause,
+				"%s: the error must come from the %q check this case names, not from an earlier or "+
+					"unrelated failure - otherwise the leak assertions below inspect the wrong message",
+				testCase.name, testCase.cause)
 			require.NotContains(t, message, privateKeyHex, "%s: no private key hex in an error", testCase.name)
 			require.NotContains(t, message, preSharedKeyHex, "%s: no preshared key hex in an error", testCase.name)
 			require.NotContains(t, message, privateKey, "%s: no private key in base64", testCase.name)

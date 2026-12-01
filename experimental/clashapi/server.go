@@ -332,6 +332,14 @@ func getLogs(ctx context.Context, logFactory log.ObservableFactory) func(w http.
 			select {
 			case <-ctx.Done():
 				return
+			// The reader's own request context, not only the Box's. A dashboard that closes a logs
+			// panel leaves this handler parked on `subscription` - and unlike `/traffic` and
+			// `/memory`, which wake on a ticker and discover the closed socket on the next write,
+			// `/logs` has no ticker. A silent kernel therefore kept one goroutine, one buffered
+			// subscription channel and one CLOSE_WAIT socket per abandoned reader, indefinitely.
+			// The daemon's own log subscription selects its server context for exactly this reason.
+			case <-r.Context().Done():
+				return
 			case <-done:
 				return
 			case logEntry = <-subscription:

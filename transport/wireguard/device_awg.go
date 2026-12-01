@@ -45,6 +45,11 @@ const (
 // endpoint produces byte-identical config to upstream even in a `with_awg`
 // build.
 //
+// The WireSock-style id/ip/ib masquerade is refused instead of rendered: this
+// profile has no generator for it, and accepting the options while writing no
+// decoy would run the user's endpoint with the obfuscation silently missing.
+// See device_awg_masque_stub.go.
+//
 // These keys correspond to the AmneziaWG handshake-obfuscation knobs parsed by
 // amneziawg-go's device.IpcSetOperation (v3 for the AWG 3.x keys). With
 // `with_awg` the wireguard-go dependency is replaced by the vendored fork,
@@ -53,6 +58,13 @@ const (
 func awgIpcLines(o option.AmneziaWGOptions) (string, error) {
 	if !o.IsSet() {
 		return "", nil
+	}
+	// The id/ip/ib masquerade has no implementation in this port, so a config
+	// that sets it is refused here rather than validated and silently ignored.
+	// The check reads only those three fields: a config that does not set them
+	// renders exactly the lines below, unchanged.
+	if err := rejectUnsupportedMasquerade(o); err != nil {
+		return "", err
 	}
 	if err := validateJunk(o); err != nil {
 		return "", err
@@ -86,26 +98,10 @@ func awgIpcLines(o option.AmneziaWGOptions) (string, error) {
 		writeStr(key, spec)
 		return nil
 	}
-	// WireSock-style id/ip/ib masquerade is sugar over I1: masqueI1I2 generates
-	// the CPS string (i2 is always "" today). It returns "" when no masquerade
-	// is set, and errors on a conflict with an explicit I1 or on invalid
-	// id/ip/ib. The QUIC profile is generated per handshake instead (see
-	// masqueQUICDynamic / awgDecoyFunc).
-	i1 := o.I1
-	i2 := o.I2
-	masque, masque2, err := masqueI1I2(o)
-	if err != nil {
-		return "", err
-	}
-	if masque != "" && !masqueQUICDynamic(o) {
-		i1 = masque
-		// Every sugar profile is single-packet today (i2 == ""); a user-supplied
-		// i2 next to the sugar stays the user's.
-		if masque2 != "" {
-			i2 = masque2
-		}
-	}
-
+	// WireSock-style id/ip/ib masquerade sugar is refused before this point (see
+	// rejectUnsupportedMasquerade): this profile has neither a static I1 renderer
+	// nor the per-handshake decoy generator, so an explicit i1/i2 is the only
+	// decoy a config can carry today.
 	writeUint("jc", o.Jc)
 	writeUint("jmin", o.Jmin)
 	writeUint("jmax", o.Jmax)
@@ -121,8 +117,8 @@ func awgIpcLines(o option.AmneziaWGOptions) (string, error) {
 			return "", err
 		}
 	}
-	writeStr("i1", i1)
-	writeStr("i2", i2)
+	writeStr("i1", o.I1)
+	writeStr("i2", o.I2)
 	writeStr("i3", o.I3)
 	writeStr("i4", o.I4)
 	writeStr("i5", o.I5)
@@ -218,15 +214,3 @@ func validateJunk(o option.AmneziaWGOptions) error {
 	}
 	return nil
 }
-
-// masqueQUICDynamic reports whether the id/ip/ib masquerade is the QUIC profile,
-// whose decoy is generated per handshake by awgDecoyFunc instead of being baked
-// into a static i1 CPS string (a QUIC Initial must change DCID, random and
-// ciphertext per session; a static blob repeats byte-for-byte on every rekey).
-
-// awgDecoyFunc returns the per-handshake decoy generator for the endpoint's
-// AmneziaWG options, or nil when the config has no dynamic decoy (no id/ip/ib
-// masquerade, or a non-QUIC profile, which stays a static CPS decoy). The
-// options were validated by awgIpcLines before the device exists, so a
-// generation failure here is logged and the handshake goes out without a decoy
-// rather than failing.

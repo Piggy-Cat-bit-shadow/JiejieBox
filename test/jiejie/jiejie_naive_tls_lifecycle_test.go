@@ -49,7 +49,9 @@ func TestJiejieNaiveSharedTLSLifecycleIsSingleOwner(t *testing.T) {
 	}
 	requireFullNaiveRegistry(t)
 	_, certPem, keyPem := createSelfSignedCertificate(t, "naive.test")
-	port := reserveTCPPort(t)
+	// tcp+udp: the one number is bound by both transports, so it must be free
+	// for both.
+	port := reserveDualTransportPort(t)
 
 	ctx, cancel := context.WithCancel(globalCtx)
 	defer cancel()

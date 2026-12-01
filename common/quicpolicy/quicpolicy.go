@@ -25,12 +25,20 @@
 // handshake parameters are not its own applies only the ceilings. Setting a grant that is
 // guaranteed to be replaced is the same mistake as a ceiling encoded inside
 // `disable_path_mtu_discovery`: the setting looks applied and is not.
+//
+// The ceilings are not the unconditionally-safe half the word suggests either: both the protocol
+// layer (sing-quic) and quic-go raise a ceiling to the window it bounds, so a ceiling below the
+// starting point is a setting that looks applied and is not - the same failure one level down. See
+// ApplyCeilings for the two call sites, and EffectiveWindows for the function that reports where a
+// policy actually landed.
 package quicpolicy
 
 import (
 	"context"
 
+	"github.com/sagernet/quic-go"
 	qtls "github.com/sagernet/sing-quic"
+	"github.com/sagernet/sing-quic/hysteria"
 	"github.com/sagernet/sing/common/byteformats"
 	"github.com/sagernet/sing/service"
 )
@@ -81,8 +89,25 @@ func DefaultNetworkExtensionReceiveWindows() ReceiveWindows {
 
 // ApplyCeilings writes only the maximum windows.
 //
-// A ceiling is local, so this is always safe: no handshake carries it and no fingerprint depends on
-// it. A zero field leaves the caller's value alone, and a legacy single-value window
+// A ceiling is local - no handshake carries it and no fingerprint depends on it - but it is NOT
+// unconditionally honoured, and until this comment said "always safe" that was the wrong
+// description of it. Two layers raise a ceiling above the window it bounds, both unconditionally
+// from the caller's point of view:
+//
+//   - `sing-quic/quic.go:113-114` (ApplyQUICOptions, which every protocol calls) ends with
+//     max(MaxStreamReceiveWindow, InitialStreamReceiveWindow) and the connection pair, so a
+//     ceiling below the initial window is raised to that window for every caller;
+//   - `quic-go/config.go:122-124` (populateConfig, ChromeParrot branch) replaces both initial
+//     windows with the prototype's and then raises each ceiling to them:
+//     max(maxStreamReceiveWindow, initialStreamReceiveWindow).
+//
+// So a ceiling below the window's starting point does not take effect; it is silently raised to
+// it. A Chrome-parroting connection starts at 6 MiB stream / 15 MiB connection
+// (`quic-go/chrome_parrot.go:14-15`), which means a policy asking for less than 6/15 gets 6/15 -
+// the setting looks applied and is not. EffectiveWindows reports where a policy actually landed,
+// and this is why a caller should log that rather than the policy.
+//
+// A zero field leaves the caller's value alone, and a legacy single-value window
 // (`StreamReceiveWindow`, `ConnectionReceiveWindow`) still wins when the protocol sets one, because
 // that is the operator's explicit configuration.
 func (w ReceiveWindows) ApplyCeilings(options *qtls.QUICOptions) {
@@ -113,6 +138,116 @@ func (w ReceiveWindows) ApplyGrants(options *qtls.QUICOptions) {
 	if w.InitialConnection != 0 {
 		options.InitialConnectionReceiveWindow = w.InitialConnection
 	}
+}
+
+// The two windows a Chrome-parroting connection advertises, and therefore the floor its auto-tuning
+// ceilings are raised to.
+//
+// quic-go pins them privately (`quic-go/chrome_parrot.go:14-15`: chromeInitialMaxStreamData =
+// 6291456, chromeInitialMaxData = 15728640) and exports no accessor, so they are repeated here for
+// the report in EffectiveWindows. They are what a peer sees for any connection using the browser
+// fingerprint - hysteria2's default - which is why a policy that lowers the initial windows there
+// reaches nothing.
+const (
+	chromeInitialMaxStreamData = 6 << 20
+	chromeInitialMaxData       = 15 << 20
+)
+
+// Effective is the four receive windows a connection will actually run with, as opposed to the four
+// a policy asked for.
+//
+// It exists because those are not the same numbers, and the default iOS Network Extension
+// deployment is the case where they differ most: with the browser fingerprint on, the policy's
+// grants never leave the process and its ceilings are the hysteria2 defaults.
+type Effective struct {
+	InitialStream     uint64
+	InitialConnection uint64
+	MaxStream         uint64
+	MaxConnection     uint64
+	// CeilingsRaised reports that at least one maximum ended up above the value the caller
+	// configured, because both normalisation layers raise a ceiling to the window it starts from.
+	// It is the observable difference between "the policy set this ceiling" and "the policy asked
+	// and was overruled".
+	CeilingsRaised bool
+}
+
+// EffectiveWindows reports what a hysteria2 dial with these options will actually run with.
+//
+// It is hysteria2-specific by construction - step 2 below is that client's base config - and that
+// is deliberate: the policy has exactly one consumer today, and a generic version would have to
+// take the base as a parameter, which is the kind of extra seam that hides the difference it exists
+// to report. A second protocol must state its own base rather than reuse this base silently.
+//
+// The input is the options struct the outbound hands to quic-go - after ApplyCeilings/ApplyGrants
+// have written into it - not the policy, so the numbers are read from the same values that reach
+// the wire rather than re-derived from the policy. Three things sit between the policy and the
+// wire, and this function reproduces them in this order:
+//
+//  1. The base config the hysteria2 client builds (`sing-quic/hysteria2/client.go:92-103`): the
+//     hysteria protocol defaults, 8 MiB stream / 20 MiB connection, for BOTH the initial and the
+//     maximum window. They are imported, not copied.
+//  2. sing-quic's ApplyQUICOptions (`sing-quic/quic.go:84-114`), which is RUN and not
+//     reimplemented: it gives a legacy single-value window precedence over the split fields and
+//     raises each ceiling to its initial window.
+//  3. quic-go's populateConfig, mirrored for the ChromeParrot branch only
+//     (`quic-go/config.go:109-125`): both initial windows are replaced with the prototype's 6/15 MiB
+//     and each ceiling is raised to them. A mirror, because the function is unexported and the
+//     constants are private; the numbers are the same ones it uses.
+//
+// Outside the ChromeParrot branch populateConfig only fills fields that are zero, and the base above
+// fills all four, so nothing there can change these values.
+func EffectiveWindows(options qtls.QUICOptions, chromeParrot bool) Effective {
+	// Step 1: the hysteria2 client's starting point, then step 2, the real sing-quic pass.
+	config := quic.Config{
+		InitialStreamReceiveWindow:     hysteria.DefaultStreamReceiveWindow,
+		MaxStreamReceiveWindow:         hysteria.DefaultStreamReceiveWindow,
+		InitialConnectionReceiveWindow: hysteria.DefaultConnReceiveWindow,
+		MaxConnectionReceiveWindow:     hysteria.DefaultConnReceiveWindow,
+		ChromeParrot:                   chromeParrot,
+	}
+	qtls.ApplyQUICOptions(&config, options)
+
+	// What the caller configured, for the "was it raised" report: the legacy single value wins
+	// here exactly as it does in ApplyQUICOptions.
+	writtenMaxStream := options.MaxStreamReceiveWindow
+	if options.StreamReceiveWindow != 0 {
+		writtenMaxStream = options.StreamReceiveWindow
+	}
+	writtenMaxConnection := options.MaxConnectionReceiveWindow
+	if options.ConnectionReceiveWindow != 0 {
+		writtenMaxConnection = options.ConnectionReceiveWindow
+	}
+
+	if chromeParrot {
+		// quic-go/config.go:117-118 and :123-124.
+		config.InitialStreamReceiveWindow = chromeInitialMaxStreamData
+		config.InitialConnectionReceiveWindow = chromeInitialMaxData
+		config.MaxStreamReceiveWindow = max(config.MaxStreamReceiveWindow, config.InitialStreamReceiveWindow)
+		config.MaxConnectionReceiveWindow = max(config.MaxConnectionReceiveWindow, config.InitialConnectionReceiveWindow)
+	}
+
+	return Effective{
+		InitialStream:     config.InitialStreamReceiveWindow,
+		InitialConnection: config.InitialConnectionReceiveWindow,
+		MaxStream:         config.MaxStreamReceiveWindow,
+		MaxConnection:     config.MaxConnectionReceiveWindow,
+		CeilingsRaised: (writtenMaxStream != 0 && config.MaxStreamReceiveWindow > writtenMaxStream) ||
+			(writtenMaxConnection != 0 && config.MaxConnectionReceiveWindow > writtenMaxConnection),
+	}
+}
+
+// String renders the effective windows the same way ReceiveWindows.String renders the policy, so
+// the two can sit next to each other in one log line and be compared, plus the one fact a reader
+// cannot see from four numbers: whether the ceilings are above what was configured.
+func (e Effective) String() string {
+	rendered := "initial stream " + byteformats.FormatMemoryBytes(e.InitialStream) +
+		", initial connection " + byteformats.FormatMemoryBytes(e.InitialConnection) +
+		", maximum stream " + byteformats.FormatMemoryBytes(e.MaxStream) +
+		", maximum connection " + byteformats.FormatMemoryBytes(e.MaxConnection)
+	if e.CeilingsRaised {
+		rendered += " (ceilings raised above the configured maximums)"
+	}
+	return rendered
 }
 
 // FromContext returns the policy the owning Box installed, if any.

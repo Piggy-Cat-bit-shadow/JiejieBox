@@ -301,8 +301,8 @@ func startACLInstance(t *testing.T, rejectCIDRs []string, withResolve bool) *acl
 			"tls": {
 				"enabled": true,
 				"server_name": "naive.test",
-				"certificate_path": "` + certPem + `",
-				"key_path": "` + keyPem + `"
+				"certificate_path": ` + jsonStringValue(certPem) + `,
+				"key_path": ` + jsonStringValue(keyPem) + `
 			}
 		}],
 		"outbounds": [{"type": "direct", "tag": "direct", "domain_resolver": "scripted"}],
@@ -415,8 +415,8 @@ func TestJiejieTargetACLDomainTargetWithoutResolveRule(t *testing.T) {
 			"tls": {
 				"enabled": true,
 				"server_name": "naive.test",
-				"certificate_path": "` + certPem + `",
-				"key_path": "` + keyPem + `"
+				"certificate_path": ` + jsonStringValue(certPem) + `,
+				"key_path": ` + jsonStringValue(keyPem) + `
 			}
 		}],
 		"outbounds": [{"type": "direct", "tag": "direct", "domain_resolver": "scripted"}],
@@ -513,8 +513,8 @@ func TestJiejieTargetACLRebindingCannotBypass(t *testing.T) {
 			"tls": {
 				"enabled": true,
 				"server_name": "naive.test",
-				"certificate_path": "` + certPem + `",
-				"key_path": "` + keyPem + `"
+				"certificate_path": ` + jsonStringValue(certPem) + `,
+				"key_path": ` + jsonStringValue(keyPem) + `
 			}
 		}],
 		"outbounds": [{"type": "direct", "tag": "direct", "domain_resolver": "scripted"}],
@@ -692,8 +692,8 @@ func TestJiejieTargetACLPublicStillWorks(t *testing.T) {
 			"tls": {
 				"enabled": true,
 				"server_name": "naive.test",
-				"certificate_path": "` + certPem + `",
-				"key_path": "` + keyPem + `"
+				"certificate_path": ` + jsonStringValue(certPem) + `,
+				"key_path": ` + jsonStringValue(keyPem) + `
 			}
 		}],
 		"outbounds": [{"type": "direct", "tag": "direct", "domain_resolver": "scripted"}],
@@ -1073,8 +1073,8 @@ func TestJiejieTargetACLDoesNotBreakMasqueradeBackend(t *testing.T) {
 			"tls": {
 				"enabled": true,
 				"server_name": "naive.test",
-				"certificate_path": "` + certPem + `",
-				"key_path": "` + keyPem + `"
+				"certificate_path": ` + jsonStringValue(certPem) + `,
+				"key_path": ` + jsonStringValue(keyPem) + `
 			}
 		}],
 		"outbounds": [{"type": "direct", "tag": "direct"}],
@@ -1278,8 +1278,8 @@ func TestJiejieTargetACLProductionRuleShapeEnforces(t *testing.T) {
 			"tls": {
 				"enabled": true,
 				"server_name": "naive.test",
-				"certificate_path": "` + certPem + `",
-				"key_path": "` + keyPem + `"
+				"certificate_path": ` + jsonStringValue(certPem) + `,
+				"key_path": ` + jsonStringValue(keyPem) + `
 			}
 		}],
 		"outbounds": [{"type": "direct", "tag": "direct", "domain_resolver": "scripted"}],
@@ -1459,8 +1459,8 @@ func TestJiejieTargetACLPerDatagramHitsRulesTheSessionDidNot(t *testing.T) {
 			"tls": {
 				"enabled": true,
 				"server_name": "naive.test",
-				"certificate_path": "` + certPem + `",
-				"key_path": "` + keyPem + `"
+				"certificate_path": ` + jsonStringValue(certPem) + `,
+				"key_path": ` + jsonStringValue(keyPem) + `
 			}
 		}],
 		"outbounds": [{"type": "direct", "tag": "direct"}],

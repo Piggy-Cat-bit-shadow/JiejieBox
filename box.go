@@ -112,16 +112,23 @@ type Box struct {
 	// the caller supplied one, so a Box never closes state it does not own.
 	ownedURLTestHistory *urltest.HistoryStorage
 	createdAt           time.Time
-	powerGovernor       *power.Governor
-	pauseManager        pause.Manager
-	pauseCallback       *list.Element[pause.Callback]
-	debugOptions        option.DebugOptions
-	logFactory          log.Factory
-	logger              log.ContextLogger
-	network             *route.NetworkManager
-	endpoint            *endpoint.Manager
-	inbound             *inbound.Manager
-	outbound            *outbound.Manager
+	// powerGovernor is the fork's sleep authority. It is an atomic pointer because it is the one
+	// field close() clears that a DEVICE FACT can read concurrently: libbox's command server
+	// answers a screen/lock notification by resolving the instance and then calling
+	// DeviceXxx()/ReconcileXxx(), which reaches lifecycle() from the notification's goroutine, while
+	// a reload or a service stop closes the same instance from another. A plain pointer made that a
+	// data race under the Go memory model (and a `-race` abort), even though the governor's own
+	// methods are closed-aware and nothing could be resurrected by it.
+	powerGovernor atomic.Pointer[power.Governor]
+	pauseManager  pause.Manager
+	pauseCallback *list.Element[pause.Callback]
+	debugOptions  option.DebugOptions
+	logFactory    log.Factory
+	logger        log.ContextLogger
+	network       *route.NetworkManager
+	endpoint      *endpoint.Manager
+	inbound       *inbound.Manager
+	outbound      *outbound.Manager
 	// catalogStore is this Box's shared rebuild-record space. The outbound manager's deferred
 	// constructor reads it; the Box owns its lifetime.
 	catalogStore        *catalog.Store
@@ -1090,7 +1097,6 @@ func New(options Options) (*Box, error) {
 		referenceManager:    referenceManager,
 		httpClientService:   httpClientService,
 		createdAt:           createdAt,
-		powerGovernor:       powerGovernor,
 		runtimeCoordinator:  runtimeCoordinator,
 		uploadBudget:        uploadBudget,
 		pauseManager:        pauseManager,
@@ -1104,6 +1110,9 @@ func New(options Options) (*Box, error) {
 		statusView:          statusView,
 		statusResolver:      statusResolver,
 	}
+	// Set after the literal because the field is an atomic pointer: it is read from a device fact's
+	// goroutine while close() clears it, so it cannot be assigned as part of the literal.
+	box.powerGovernor.Store(powerGovernor)
 
 	// Releasing reusable connections is deferred to DEEP_IDLE rather than done the moment the screen
 	// goes off, and that timing is the whole point.
@@ -1401,9 +1410,12 @@ func (s *Box) close() error {
 	}
 	pauseElapsed := time.Since(pauseStarted)
 	governorStarted := time.Now()
-	if s.powerGovernor != nil {
-		s.powerGovernor.Close()
-		s.powerGovernor = nil
+	// Loaded once, closed, then cleared: a device fact that resolves this Box concurrently sees
+	// either the governor (already closed, and every entry point of it is closed-aware) or nil. What
+	// it must never see is a torn pointer, which is what the plain field allowed.
+	if governor := s.powerGovernor.Load(); governor != nil {
+		governor.Close()
+		s.powerGovernor.Store(nil)
 	}
 	governorElapsed := time.Since(governorStarted)
 	// The scope owns teardown. Every component registered through scope.Start, and everything that

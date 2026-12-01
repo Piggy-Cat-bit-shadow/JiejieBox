@@ -267,7 +267,7 @@ func startNaiveInstanceWithStreamLimit(t *testing.T, port uint16, certPem, keyPe
 			"network": "tcp",
 			"users": [{"username": "` + naiveTestUser + `", "password": "` + naiveTestPassword + `"}],
 			"tls": {"enabled": true, "server_name": "naive.test",
-			        "certificate_path": "` + certPem + `", "key_path": "` + keyPem + `"}` +
+			        "certificate_path": ` + jsonStringValue(certPem) + `, "key_path": ` + jsonStringValue(keyPem) + `}` +
 		http2Options + `
 		}],
 		"outbounds": [{"type": "direct", "tag": "direct"}],

@@ -12,6 +12,15 @@ import (
 	E "github.com/sagernet/sing/common/exceptions"
 )
 
+// ErrEmptyPublication is returned by UpdateNodes when the apply built no node at all, so publishing it
+// would have removed every node the provider currently serves. It is the refusal, not a per-node
+// failure: the previous publication is left exactly as it was and nothing was unlinked.
+//
+// It exists so a caller can tell this outcome apart from a partial apply. An embedder that drives the
+// adapter with its own reporting matches it with errors.Is; the remote provider turns it into
+// ApplyStatusFailed instead of the generic "nothing was applied" it used to report.
+var ErrEmptyPublication = E.New("refusing to publish an empty node set")
+
 type updateNode struct {
 	tag          string
 	kind         string
@@ -382,6 +391,31 @@ func (a *Adapter) UpdateNodes(outOpts []option.Outbound) error {
 	if a.phase != providerPhaseOpen {
 		a.publishAccess.Unlock()
 		return abort(E.New("provider ", a.providerTag, ": update refused: ", errProviderClosed))
+	}
+	// An apply that built NOTHING must not remove what is still serving.
+	//
+	// This is the sibling of the empty-DOCUMENT guard at the top of this function ("refusing an empty
+	// node set: an unrecognised or empty document must not wipe the published nodes"). That guard
+	// catches the document with no nodes; this one catches the document whose nodes are all unusable -
+	// every one of them failed to construct or to start, or was refused for taking a tag that belongs
+	// outside this provider, so `outByTag` is empty and the apply has nothing of its own to publish.
+	//
+	// Without it the removal below would run with the NEW document's tags as its keep-set, which names
+	// nothing that is currently published, so every node the previous document published is unlinked
+	// and the provider goes from N serving nodes to zero. That is precisely the outcome the
+	// empty-document guard exists to prevent, and it is reached by a merely broken document rather than
+	// a malformed one: a subscription that renames its nodes (the ordinary shape when an airport puts
+	// region, load or an emoji in the tag) and then serves entries this build cannot construct hits it.
+	//
+	// The refusal is total and is taken under the same gate Close uses, so it cannot race the terminal
+	// transition. Nothing about the previous publication is touched: no removal, no table swap and no
+	// snapshot, so the old objects stay published, dialable and owned, and the next apply that does
+	// build something replaces them normally. The caller sees ErrEmptyPublication and reports it as a
+	// failed apply rather than as "nothing happened".
+	if len(outByTag) == 0 {
+		a.publishAccess.Unlock()
+		return abort(E.Cause(ErrEmptyPublication, "provider ", a.providerTag,
+			": every node in this update failed to build, so the published nodes are left untouched"))
 	}
 	// Remember what could not be unlinked. A group that still names a retired node keeps it LIVE:
 	// closing it under the selector that may still dial it is the defect this hand-off removes.

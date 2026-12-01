@@ -266,7 +266,7 @@ func (l lifecycle) reconcileSleep() {
 // manager once and cannot observe a later replacement of either.
 func (s *Box) lifecycle() lifecycle {
 	return lifecycle{
-		governor: s.powerGovernor,
+		governor: s.powerGovernor.Load(),
 		device:   s.pauseManager,
 	}
 }

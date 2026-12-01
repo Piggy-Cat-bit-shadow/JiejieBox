@@ -524,6 +524,22 @@ func getProxyDelay(server *Server) func(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 
+		// Pin the leaf for the whole measurement.
+		//
+		// Measure dials the object directly, so it does not pass through the group's own
+		// DialContext and nothing else takes the manager's lease. Without one, a provider update
+		// that replaces this tag can close the object between the resolution above and the dial
+		// below, and the probe would dial a closed node and report 503. The lease is released by
+		// the deferred call at the end of this handler, i.e. AFTER Measure (and therefore after
+		// every DialContext it made) has returned.
+		proxy, releaseLeaf, leased := server.leaseProbeTarget(proxy)
+		if !leased {
+			render.Status(r, http.StatusServiceUnavailable)
+			render.JSON(w, r, newError("The node was replaced while the delay test was starting"))
+			return
+		}
+		defer releaseLeaf()
+
 		// The measurement context is derived from the SERVER's context, not from Background.
 		//
 		// Measure reads the Box's own services out of the context - the certificate roots it must

@@ -259,7 +259,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		if grantsApplied {
 			grantState = "applied"
 		}
-		logger.Info("QUIC receive windows: policy ", windows.String(), ", initial grants ", grantState)
+		logger.Info("QUIC receive windows: policy ", windows.String(), ", initial grants ", grantState, ", effective ", quicpolicy.EffectiveWindows(quicOptions, !options.DisableChromeParrot).String())
 	}
 
 	newClient := func(clientDialer N.Dialer) (*hysteria2.Client, error) {

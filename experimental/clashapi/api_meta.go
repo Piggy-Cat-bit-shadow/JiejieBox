@@ -22,11 +22,25 @@ import (
 
 func (s *Server) setupMetaAPI(r chi.Router) {
 	if s.logDebug {
-		r := chi.NewRouter()
+		// The debug routes are registered on the ROUTER THAT WAS PASSED IN.
+		//
+		// This block used to open with `r := chi.NewRouter()`, shadowing the parameter. Both
+		// routes were then added to a throwaway router that nothing served, so with
+		// `log.level: debug` the GC trigger and the pprof endpoints answered 404 while the
+		// routes registered below - which always used the parameter - worked. The debug-only
+		// diagnostics are part of the shipped surface, so they are registered here again.
 		r.Put("/gc", func(w http.ResponseWriter, r *http.Request) {
 			debug.FreeOSMemory()
 		})
-		r.Mount("/", middleware.Profiler())
+		// Mounted under /debug, which is the prefix middleware.Profiler() is documented for
+		// (and the prefix net/http/pprof's own paths assume).
+		//
+		// Profiler() is a subrouter, not a bare handler: its routes are "/" (a redirect to
+		// /pprof/), "/pprof", "/pprof/*", the named profiles and "/vars". Mounting it at "/"
+		// would publish all of those at the API root and install a catch-all there, which is
+		// why the mount is namespaced instead. /gc, /memory, /group and /upgrade are static
+		// paths on the same router, so the /debug mount does not shadow them.
+		r.Mount("/debug", middleware.Profiler())
 	}
 	r.Get("/memory", memory(s.ctx))
 	r.Mount("/group", groupRouter(s))

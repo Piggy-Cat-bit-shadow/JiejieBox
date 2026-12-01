@@ -135,10 +135,22 @@ func TestAMountedNaiveNodeHoldsNoEngineUntilTheFirstRealDial(t *testing.T) {
 	dialedThreads, _ := processThreadCount()
 	t.Logf("MEASURED threads after the first real CONNECT: %d -> %d (census=%v)",
 		coldThreads, dialedThreads, haveThreadCensus)
-	if haveThreadCensus {
-		require.Greater(t, dialedThreads, coldThreads+2,
-			"the first real CONNECT added no native engine threads (%d -> %d)", coldThreads, dialedThreads)
-	}
+	// The thread count is deliberately NOT asserted here as "the dial started native threads", and
+	// the two measured facts behind that are why (2026-12-01, windows/amd64):
+	//
+	//   - the FIRST engine start in a process creates Cronet's process-wide network pool and adds
+	//     ~9 threads (11 -> 20); every later generation adds 2 (41 -> 43) and gives 2 back on
+	//     release (43 -> 41). So the same event is +9 or +2 depending on process history, and an
+	//     assertion tuned to +9 fails 19/20 times under -count=N;
+	//   - the pinned Cronet keeps that pool after Engine.Destroy (outbound.go's CloseIdleConnections
+	//     comment records the same measurement), so "threads went up" is neither necessary nor
+	//     sufficient for "this dial started an engine".
+	//
+	// What IS an oracle for that, and is asserted below, is the contract read from the loaded
+	// library (resident, exactly one generation, a non-empty version) plus the CONNECT above, which
+	// carried bytes through the production inbound. The invariant a thread count CAN answer - "a
+	// new generation adds no PERSISTENT thread" - is asserted where it is observable, across two
+	// completed release cycles, in TestIdleReleaseReturnsTheRealEngineToZeroAndTheNextDialRebuildsIt.
 
 	contract := nodes[0].NativeContract()
 	require.True(t, contract.EngineResident, "the first real CONNECT did not leave an engine running")
@@ -219,6 +231,8 @@ func TestIdleReleaseReturnsTheRealEngineToZeroAndTheNextDialRebuildsIt(t *testin
 		// is nil and the contract says not resident), but the pinned Cronet keeps its process-wide
 		// network thread pool after Engine.Destroy. Only a few threads are returned; the pool itself
 		// is not. A never-dialled profile never creates it, which is where the startup saving is.
+		// The accumulation question - whether REPEATED generations lift that baseline - is a
+		// separate measurement with its own test: TestRepeatedEngineGenerationsDoNotAccumulateThreads.
 		time.Sleep(100 * time.Millisecond)
 		threadsSettled, _ := processThreadCount()
 		t.Logf("MEASURED threads 100ms after release: %d (was %d before release)",
@@ -249,6 +263,136 @@ func TestIdleReleaseReturnsTheRealEngineToZeroAndTheNextDialRebuildsIt(t *testin
 
 	outbound.CloseIdleConnections()
 	require.EqualValues(t, 2, outbound.primary.stats().releases)
+}
+
+// TestRepeatedEngineGenerationsDoNotAccumulateThreads is the thread-leak oracle for the lazy
+// lifecycle. Its shape is a SPAN OVER MANY GENERATIONS, not an equality over two, and this comment
+// is the judgement that shape encodes.
+//
+// # Resident vs leak
+//
+//	RESIDENT - a thread the engine's process-wide pool owns after the last Engine.Destroy. It is
+//	           created once per process by the FIRST engine start and is not returned by later
+//	           ones; a profile that never dials never creates it. It does not grow with
+//	           generations, so its presence says nothing about leaks.
+//	LEAK     - threads that survive a completed release and ACCUMULATE: every generation adds its
+//	           own survivors, so the settled count after generation N is N times the per-generation
+//	           footprint above where it started.
+//
+// # Why not "one more generation must not raise the count"
+//
+// Because the probe is the PROCESS's thread count and therefore includes the Go runtime's. A
+// goroutine entering a blocking syscall takes a new M and that thread stays for the process's
+// lifetime, so the count moves in steps that have nothing to do with the engine. Measured on
+// windows/amd64 (20 consecutive invocations of this fixture): 19 of 20 consecutive-settled pairs
+// were exactly equal, 1 differed by 1, and occasionally a +2 step appears and persists through the
+// following releases. Those steps are bounded - they do not repeat with generations - while a leak
+// repeats exactly once per generation.
+//
+// # Why these numbers
+//
+// The engine's measured per-generation footprint is 2 threads while resident (41 -> 43, and 43 -> 41
+// back on release), so a leaking implementation would land at 2 x (generations measured) above the
+// baseline. The FIRST generation is a warm-up and not part of the span: the process-wide pool is
+// still being completed during it (measured: a 17 -> 20 span across the first eight generations of a
+// fresh process, and 0..+1 spans in every later one), and that one-time completion is exactly the
+// "resident" cost the judgement above excludes. Measuring generations 2..10 leaves a leak signal of
+// 2 x 9 = 18 against a drift budget of 4 - more than four times the largest non-engine step observed
+// (2) and more than twice what a ONE-thread-per-generation leak (9) would produce.
+//
+// The per-generation contract assertions below run on every platform. Only the thread half is
+// gated, because processThreadCount has a real implementation on Windows alone (see
+// thread_census_other_test.go); when it reports "not measured" this test logs that and does not
+// pretend the span was checked.
+func TestRepeatedEngineGenerationsDoNotAccumulateThreads(t *testing.T) {
+	echo := startNaiveCarrierEcho(t)
+	port, certificate := startNaiveCarrierInbound(t, &naiveCarrierRouter{target: echo})
+	outbound, _ := newLazyNaiveOutbound(t, port, certificate, nil)
+
+	const (
+		generations       = 10
+		threadCensusDrift = 4
+	)
+	if _, haveThreadCensus := processThreadCount(); !haveThreadCensus {
+		t.Log("MEASURED no process thread census on this platform: the thread span is NOT checked here")
+	}
+
+	var settledFirst, settledLast int
+	spanOpened := 0
+	for generation := 1; generation <= generations; generation++ {
+		conn := naiveRoundTrip(t, outbound, "generation")
+		require.NoError(t, conn.Close())
+		require.EqualValues(t, generation, outbound.NativeContract().EngineGenerations,
+			"generation %d did not publish exactly one engine", generation)
+		require.True(t, outbound.NativeContract().EngineResident,
+			"generation %d did not leave an engine resident", generation)
+
+		outbound.CloseIdleConnections()
+		require.EqualValues(t, generation, outbound.primary.stats().releases,
+			"generation %d was not released exactly once", generation)
+		require.Nil(t, outbound.Client(), "generation %d left the engine resident after the idle walk", generation)
+
+		settled, measured := settledThreadCount(t)
+		if !measured {
+			continue
+		}
+		t.Logf("MEASURED settled threads after generation %d: %d", generation, settled)
+		if generation == 1 {
+			// Warm-up: the pool is still being completed. See "Why these numbers".
+			continue
+		}
+		if spanOpened == 0 {
+			spanOpened = generation
+			settledFirst = settled
+		}
+		settledLast = settled
+	}
+
+	if settledFirst == 0 {
+		return
+	}
+	t.Logf("MEASURED thread span over generations %d..%d: %d -> %d (budget %d)",
+		spanOpened, generations, settledFirst, settledLast, threadCensusDrift)
+	require.LessOrEqual(t, settledLast, settledFirst+threadCensusDrift,
+		"engine generations %d..%d lifted the settled thread count from %d to %d, above the %d-thread "+
+			"budget for non-engine drift: a per-generation leak would be 2 threads each (%d total)",
+		spanOpened, generations, settledFirst, settledLast, threadCensusDrift, 2*(generations-spanOpened+1))
+}
+
+// settledThreadCount waits for the process's thread count to stop moving, then returns it.
+//
+// A Chromium Engine.Destroy returns before every thread that engine started has exited, so a single
+// sample taken immediately after CloseIdleConnections measures the transient. Comparing two release
+// cycles therefore needs two SETTLED samples: poll until the count has been unchanged for three
+// consecutive 50 ms samples (bounded at 3 s) and return that value. Three, not two, because a count
+// that pauses for one sample on its way down is common and would otherwise be recorded as settled.
+// The bound is a ceiling on waiting, not on the count, so a per-cycle leak still shows up as two
+// different settled values.
+func settledThreadCount(t *testing.T) (int, bool) {
+	t.Helper()
+	previous, ok := processThreadCount()
+	if !ok {
+		return 0, false
+	}
+	stable := 1
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+		current, ok := processThreadCount()
+		if !ok {
+			return 0, false
+		}
+		if current == previous {
+			stable++
+			if stable >= 3 {
+				return current, true
+			}
+			continue
+		}
+		previous = current
+		stable = 1
+	}
+	return previous, true
 }
 
 // TestIdleReleaseSparesALiveRealTunnel: the same walk, with the flow still open. The engine must

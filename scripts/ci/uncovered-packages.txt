@@ -29,3 +29,15 @@
 # assertions are bounds on scheduling-dependent counts rather than a pass/fail contract. It is
 # reproducible from the packaged evidence root (06-verification/VERIFY.md).
 ./internal/w8measure
+
+# --- nested modules. `go list ./...` and `go test ./...` run from the repository root do NOT descend
+# into a directory with its own go.mod, so a workflow cannot cover these by naming a root package
+# pattern. `scripts/ci/check-package-execution.py` reports each one explicitly; the lines below are the
+# accepted ratchet, and are read as `nested:<path>` (the plain `./path` form above is for root-module
+# packages only).
+#
+# scripts/perf is the measurement laboratory: its own module (standard library only), driven on
+# demand by scripts/perf/run-baseline.sh on Linux/WSL2. Its unit tests run with the harness when a
+# measurement campaign is prepared; no push-time workflow runs inside the module, and mounting it
+# would need the shaped-link netns harness this repository's standard runners do not provide.
+nested:scripts/perf

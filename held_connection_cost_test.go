@@ -159,7 +159,12 @@ func TestAHeldConnectionStaysWithinItsBudget(t *testing.T) {
 			"one of the two copies is being kept for the connection's life",
 			goroutines, heldConnectionGoroutineBudget)
 	}
-	if stacks > heldConnectionStackBudget {
+	// The byte budget is measured, and enforced only in a build the race detector does not inflate:
+	// under `-race` every frame is instrumented, so a parked goroutine's stack is several times the
+	// shipping size and the budget would fail for a reason that is not the relay. See
+	// race_enabled_test.go. The goroutine assertions below are counts, so they hold in both builds -
+	// and they are the ones that name a leak.
+	if !raceDetectorEnabled && stacks > heldConnectionStackBudget {
 		t.Errorf("a held connection keeps %d B of goroutine stacks, over its %d B budget: a goroutine "+
 			"that parks for the connection's life is parked deeper than the relay needs",
 			stacks, heldConnectionStackBudget)
@@ -232,14 +237,19 @@ func TestAHeldConnectionStaysWithinItsBudget(t *testing.T) {
 				"survives the close and accumulates for the life of the process",
 				heapGrowth, heldConnectionCount, heapTolerance)
 		}
-		if stackGrowth > stackTolerance {
+		if !raceDetectorEnabled && stackGrowth > stackTolerance {
 			t.Fatalf("goroutine stacks grew %d B across one open-and-close round of %d flows (tolerance %d): "+
 				"a copy's stack is being retired into a cache that never drains",
 				stackGrowth, heldConnectionCount, stackTolerance)
 		}
 		// A ceiling on the total, not just the increment: parking is bounded by the number of Ps, so a
-		// residual that keeps climbing past this is accumulation rather than a cache.
-		const stackCeiling = 4 << 20
+		// residual that keeps climbing past this is accumulation rather than a cache. Raised under
+		// `-race` by the instrumented frame size rather than dropped, because "the total keeps
+		// climbing" is exactly the accumulation shape that survives an inflated measurement.
+		stackCeiling := int64(4 << 20)
+		if raceDetectorEnabled {
+			stackCeiling *= 4
+		}
 		if total := int64(settled.stacks) - int64(before.stacks); total > stackCeiling {
 			t.Fatalf("goroutine stacks are %d B above the baseline after %d open-and-close rounds "+
 				"(ceiling %d): the count came back but the memory did not", total, round+1, stackCeiling)

@@ -26,7 +26,7 @@ Add these fields to a WireGuard endpoint and replace the values with your server
 | `s1`–`s4` | Prefixes on the four message classes; each must be at least 12 bytes with `header_protection_key`. |
 | `h1`–`h4` | Magic headers, as uint32 numbers or inclusive `"N-M"` strings. |
 | `i1`–`i5` | Ordered, case-sensitive CPS instruction strings. |
-| `id`, `ip`, `ib` | Declarative masquerade domain, protocol (`quic`, `dns`, `stun`, `sip`), and browser (`chrome`, `firefox`, `curl`); generates `i1`, so do not specify explicit `i1` as well. |
+| `id`, `ip`, `ib` | Declarative masquerade domain, protocol (`quic`, `dns`, `stun`, `sip`), and browser (`chrome`, `firefox`, `curl`). **Not implemented in this fork's `with_awg` profile:** nothing here renders them into an `i1` control packet, so setting any of them is refused at configuration time instead of being silently ignored. Write the decoy you want as an explicit `i1` string. |
 | `header_protection_key` | Base64 encoded 32-byte header protection key, matching the server. |
 | `content_padding_addition` | Additional bytes of encrypted data padding. |
 | `rekey_after_time`, `rekey_timeout`, `reject_after_time`, `keepalive_timeout` | Timing overrides in seconds. |

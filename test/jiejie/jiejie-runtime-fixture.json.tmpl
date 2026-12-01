@@ -12,7 +12,7 @@
       "type": "anytls", "tag": "anytls-in",
       "listen": "127.0.0.1", "listen_port": __ANYTLS_PORT__,
       "users": [{"name": "example", "password": "example"}],
-      "tls": {"enabled": true, "server_name": "example.test", "certificate_path": "__CERT__", "key_path": "__KEY__"},
+      "tls": {"enabled": true, "server_name": "example.test", "certificate_path": __CERT__, "key_path": __KEY__},
       "fallback": {"server": "127.0.0.1", "server_port": __DECOY_PORT__}
     },
     {
@@ -35,7 +35,7 @@
       "listen": "127.0.0.1", "listen_port": __H3_PORT__,
       "version": 3, "bbr_profile": "standard",
       "users": [{"username": "example", "password": "example"}],
-      "tls": {"enabled": true, "server_name": "example.test", "certificate_path": "__CERT__", "key_path": "__KEY__"},
+      "tls": {"enabled": true, "server_name": "example.test", "certificate_path": __CERT__, "key_path": __KEY__},
       "masquerade": {"type": "proxy", "url": "http://127.0.0.1:__DECOY_PORT__", "rewrite_host": true},
       "unauthenticated_limits": {"enabled": true, "max_concurrent_per_ip": 8, "requests_per_second": 10, "burst": 20, "idle_timeout": "10s"}
     }

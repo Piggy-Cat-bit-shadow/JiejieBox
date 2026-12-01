@@ -43,7 +43,8 @@ func startNaiveInboundH3(t *testing.T) uint16 {
 	t.Helper()
 	requireFullNaiveRegistry(t)
 	_, certPem, keyPem := createSelfSignedCertificate(t, "naive.test")
-	port := reserveTCPPort(t)
+	// The inbound serves BOTH transports, so the number must be bindable by both.
+	port := reserveDualTransportPort(t)
 
 	startInstance(t, option.Options{
 		Inbounds: []option.Inbound{{

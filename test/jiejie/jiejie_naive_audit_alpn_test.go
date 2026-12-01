@@ -24,6 +24,8 @@ func auditNaiveInbound(t *testing.T, network option.NetworkList) uint16 {
 	t.Helper()
 	requireFullNaiveRegistry(t)
 	_, certPem, keyPem := createSelfSignedCertificate(t, "naive.test")
+	// reserveTCPPort is dual-transport verified, so the same number is usable for
+	// the QUIC listener when the network list includes udp.
 	port := reserveTCPPort(t)
 	startInstance(t, option.Options{
 		Inbounds: []option.Inbound{{

@@ -37,6 +37,19 @@ const (
 	// ApplyStatusPartial means the document was applied only in part: some members are
 	// pending, or a group kept its previous membership.
 	ApplyStatusPartial ApplyStatus = "partial"
+	// ApplyStatusFailed means the document was downloaded and parsed, but the apply REFUSED it: the
+	// provider published nothing and removed nothing, so the previous document is still serving
+	// unchanged. It is the outcome of the empty-publication refusal (every node the document names
+	// failed to build, so publishing it would have emptied the provider).
+	//
+	// It is deliberately distinct from the two neighbouring values. ApplyStatusUnknown means the
+	// document never reached the publish stage - a download, a parse, or a cancellation - so it
+	// cannot describe a refusal that was a decision. ApplyStatusPartial means nodes WERE installed
+	// (its whole point is "some members are pending, the rest are live"), so reporting a refusal as
+	// partial would tell a consumer that a publish happened, advance AppliedRevision, and make the
+	// daemon classify the refresh as published. The kernel already refuses with a distinguishable
+	// error (adapter/provider.ErrEmptyPublication); this is the value that names it.
+	ApplyStatusFailed ApplyStatus = "failed"
 	// ApplyStatusUnknown means the document was not applied at all (download or parse failed
 	// before anything was published).
 	ApplyStatusUnknown ApplyStatus = "unknown"
@@ -108,7 +121,13 @@ func (s *ProviderRemote) recordApply(report *ApplyReport) {
 	if report.Status == "" {
 		report.Status = ApplyStatusUnknown
 	}
-	if report.Status != ApplyStatusUnknown && report.Status != ApplyStatusUnchanged {
+	// Only an attempt that actually installed a node may advance the applied revision, which is the
+	// counter a caller reads as "a document whose nodes were installed". The status alone cannot say
+	// it: a refused apply (ApplyStatusFailed) and a partial apply that installed nothing both carry an
+	// empty AppliedTags, and claiming their revision would describe a publish that never happened. The
+	// unchanged case is the same fact - the 304 path returns before any tag is requested. AppliedTags
+	// is filled before this runs (recordApply is deferred by fetchReport), so it is the exact answer.
+	if len(report.AppliedTags) > 0 {
 		s.appliedRevision.Store(report.RequestedRevision)
 	}
 	report.AppliedRevision = s.appliedRevision.Load()

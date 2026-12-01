@@ -1,6 +1,7 @@
 package jiejie_test
 
 import (
+	"bufio"
 	"crypto/tls"
 	"github.com/sagernet/sing-box"
 	"github.com/sagernet/sing/common/json"
@@ -270,26 +271,35 @@ func TestJiejieAnyTLSFallbackForALPNNoALPNUsesDefault(t *testing.T) {
 	}, defaultBackend)
 
 	// An empty NextProtos means the handshake negotiates no ALPN.
-	client := &http.Client{
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{
-				InsecureSkipVerify: true,
-				ServerName:         minimalTestTLSName,
-			},
-			// Force HTTP/1.1 so the transport does not require h2.
-			ForceAttemptHTTP2: false,
-		},
-		Timeout: 15 * time.Second,
-	}
-	response, err := client.Get("https://127.0.0.1:" + strconv.Itoa(port) + "/")
-	if err != nil {
-		// Go's transport may offer h2 by default, which would negotiate "h2" and
-		// hit the mapped backend instead. If that happened this test would be
-		// asserting the wrong branch, so it is reported rather than silently
-		// accepted.
-		t.Skipf("the client could not complete a no-ALPN request (%v), so the "+
-			"default-fallback branch was not exercised. This is a SKIP, not a pass.", err)
-	}
+	//
+	// The branch under test IS "no ALPN was negotiated", so that premise is measured on the very
+	// connection the request runs on instead of being inferred from the client configuration: Go's
+	// HTTP transport is free to add "h2" to the offer by itself, and if it did, the request would
+	// hit the mapped backend and this test would be asserting the wrong branch.
+	//
+	// This used to be `if err != nil { t.Skipf(...) }` around client.Get. An error there is a real
+	// failure - the inbound closed the connection, the handshake broke, the fallback backend was
+	// unreachable - and skipping it removed this branch's only coverage while `go test` exited 0.
+	address := "127.0.0.1:" + strconv.Itoa(port)
+	conn, err := tls.Dial("tcp", address, &tls.Config{
+		InsecureSkipVerify: true,
+		ServerName:         minimalTestTLSName,
+		// No NextProtos at all: the ClientHello carries no ALPN extension.
+	})
+	require.NoError(t, err, "a plain TLS client must reach the AnyTLS inbound's fallback path")
+	defer conn.Close()
+	require.NoError(t, conn.SetDeadline(time.Now().Add(15*time.Second)))
+	require.Empty(t, conn.ConnectionState().NegotiatedProtocol,
+		"precondition: this connection must negotiate NO ALPN, otherwise the mapped backend "+
+			"answers and the default-fallback branch stays unexercised")
+
+	request, err := http.NewRequest(http.MethodGet, "https://"+address+"/", nil)
+	require.NoError(t, err)
+	require.NoError(t, request.Write(conn), "the HTTP/1.1 request must reach the fallback backend")
+	response, err := http.ReadResponse(bufio.NewReader(conn), request)
+	require.NoError(t, err,
+		"a client that negotiates no ALPN must be SERVED by the default fallback, not have its "+
+			"connection closed")
 	defer response.Body.Close()
 	body, err := io.ReadAll(response.Body)
 	require.NoError(t, err)

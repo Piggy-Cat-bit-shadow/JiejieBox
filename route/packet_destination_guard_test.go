@@ -10,6 +10,7 @@ import (
 	"github.com/sagernet/sing-box/adapter"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
+	"github.com/stretchr/testify/require"
 )
 
 // TestPacketDestinationCacheKeyNormalisesEquivalentForms guards the memoisation
@@ -195,9 +196,10 @@ func TestPacketDestinationGuardExposesNoBypassReadPath(t *testing.T) {
 // here instead of silently in production.
 func TestPacketDestinationGuardOutboundSelectionPrecondition(t *testing.T) {
 	topology, err := os.ReadFile("../release/jiejie-production-topology.json")
-	if err != nil {
-		t.Skipf("production topology not readable from this package: %v", err)
-	}
+	require.NoError(t, err,
+		"the version-managed production topology must be readable from this package: it is a tracked "+
+			"file in this repository, so an unreadable one is a repository defect, not a reason to "+
+			"drop the precondition this guard's scope limit depends on")
 	var parsed struct {
 		Route struct {
 			Rules []map[string]any `json:"rules"`
