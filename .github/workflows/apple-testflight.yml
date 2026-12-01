@@ -187,10 +187,16 @@ jobs:
           rm -rf "$GH_CONFIG_DIR"
           mkdir -p "$GH_CONFIG_DIR"
           trap 'rm -rf "$GH_CONFIG_DIR"' EXIT
-          printf '%s' "$GH_TOKEN" | gh auth login --with-token --hostname github.com
+          # `gh auth login --with-token` REFUSES while GH_TOKEN is set ("first clear the value from the
+          # environment"), so the value is moved aside for that one command and put back afterwards:
+          # the script's own gh calls then still see the token, and the hosts file is only the fallback.
+          token="$GH_TOKEN"
+          unset GH_TOKEN
+          printf '%s' "$token" | gh auth login --with-token --hostname github.com
+          export GH_TOKEN="$token"
+          unset token
           gh auth status --hostname github.com >/dev/null
-          echo "gh: authenticated for this step only (throwaway config dir)"
-          # A fresh DerivedData per run: two platforms in one run and a stale cache from a previous
+          echo "gh: authenticated for this step only (throwaway config dir)"          # A fresh DerivedData per run: two platforms in one run and a stale cache from a previous
           # release must not be able to contribute an artifact to this one.
           export APPLE_DERIVED_DATA="$RUNNER_TEMP/DerivedData-$KERNEL_TAG-$GITHUB_RUN_ID"
           rm -rf "$APPLE_DERIVED_DATA"
