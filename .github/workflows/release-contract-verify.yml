@@ -51,6 +51,7 @@ on:
       - ".github/workflows/release.yml"
       - ".github/workflows/kernel-release.yml"
       - "scripts/ci/publish-kernel-candidate.sh"
+      - "scripts/ci/test-publish-kernel-candidate.sh"
       - ".github/workflows/release-contract-verify.yml"
       - ".github/workflows/release-prepare.yml"
       - ".github/workflows/client-desktop-windows.yml"
@@ -400,13 +401,28 @@ jobs:
                    scripts/ci/check-desktop-source-identity.sh \
                    scripts/ci/test-desktop-source-identity.sh \
                    scripts/ci/require-executed-coverage.sh \
-                   scripts/ci/require-executed-coverage.test.sh; do
+                   scripts/ci/require-executed-coverage.test.sh \
+                   scripts/ci/test-publish-kernel-candidate.sh; do
             if ! bash -n "$f"; then
               echo "FAIL: $f does not parse" >&2
               exit 1
             fi
             echo "syntax OK: $f"
           done
+
+      - name: the publish gate actually refuses bad candidates
+        if: always()
+        run: |
+          # The promotion script's rejection paths were previously proven only by reading the script:
+          # `test "$(git rev-parse HEAD)" = "$GITHUB_SHA"` and friends. A gate nobody exercises is a
+          # claim, not a gate - and this repository has already shipped a check that could not fail.
+          #
+          # The fixtures run the real script in a throwaway repo with a stub `gh`, so no case can reach
+          # GitHub. They assert the specific refusal, not merely a non-zero exit: the two early cases
+          # must stop BEFORE any `gh` call, and the digest case must fail on sha256sum's own "FAILED".
+          set -euo pipefail
+          mkdir -p verify-logs
+          bash scripts/ci/test-publish-kernel-candidate.sh 2>&1 | tee verify-logs/publish-gate-fixtures.log
 
       - name: the workflow files parse and keep their guards
         if: always()
