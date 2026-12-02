@@ -36,8 +36,10 @@
 `base-construct-delta` 内存预算门禁在本提交上**红**：观测 96 816，预算 25 608。
 根因是 `dd8c7e366` 把 DNS 缓存分配从 `service_start` 阶段提前到 `construct` 阶段（阶段漂移，非增长）；
 该工作流的 path filter 不含 `box.go`/`dns/**`，所以它直到发布提交改 `JIEJIE_VERSION` 才首次运行。
-修复分支 `fix/mem-construct-stage`（`f046c261b`）：把 `AttachCacheStores()` 移入 `PreStart()`，
-本地复跑门禁 exit 0。**修复不在 0.1.59 产物内。**
+修复分支 `fix/mem-construct-stage`（`f046c261b`）：把 `AttachCacheStores()` 移入 `preStart()` 顶部
+（`PreStart()` 与 `Start()` 都经它），本地复跑门禁 exit 0。**证据边界**：这是**本机**证据，不是 CI 证据——
+`windows-boxdd-tests` 的 path filter 仍不含 `box.go`/`dns/**`，要么补过滤，要么手动 dispatch 一次该 workflow。
+**修复不在 0.1.59 产物内。**
 
 ## 二、Satelite 安卓客户端
 
