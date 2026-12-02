@@ -643,6 +643,31 @@ func (r *Router) logRuleMatch(ctx context.Context, ruleIndex int, currentRule ad
 	}
 }
 
+// shouldLogExchangeFailure decides whether a failed exchange deserves an error log.
+//
+// # Why a reject action is not a failure
+//
+// A rule that rejects a query has ANSWERED it. That is a deliberate policy decision, reported to the
+// caller as an error because DNS has no other way to say "refused", but logging it as an exchange
+// failure would fill the log with the expected outcome of every blocked domain - and would make a
+// genuinely broken upstream indistinguishable from a policy hit.
+//
+// Kept as a pure function because the decision is the behaviour; the call itself is one line.
+func shouldLogExchangeFailure(result exchangeWithRulesResult) bool {
+	return result.err != nil && result.rejectAction == nil
+}
+
+// exchangeFailureMessage names the query that failed, without assuming it has a question.
+//
+// Indexing Question[0] directly would turn a log statement into a panic path if a malformed message
+// ever reached here; a diagnostic must not be able to crash the resolver.
+func exchangeFailureMessage(message *mDNS.Msg) string {
+	if message == nil || len(message.Question) == 0 {
+		return "exchange failed for a message with no question"
+	}
+	return "exchange failed for " + FormatQuestion(message.Question[0].String())
+}
+
 type exchangeWithRulesResult struct {
 	response     *mDNS.Msg
 	transport    adapter.DNSTransport
@@ -2128,6 +2153,9 @@ func (r *Router) Exchange(ctx context.Context, message *mDNS.Msg, options adapte
 	} else if !exchangeCtx.legacyDNSMode {
 		exchangeResult := r.exchangeWithRules(ctx, exchangeCtx.rules, message, options, true)
 		response, transport, err = exchangeResult.response, exchangeResult.transport, exchangeResult.err
+		if shouldLogExchangeFailure(exchangeResult) {
+			r.logger.ErrorContext(ctx, E.Cause(err, exchangeFailureMessage(message)))
+		}
 		localSource, localRule = localVerdictSource(exchangeResult), exchangeResult.rule
 	} else {
 		response, transport, err = r.exchangeLegacy(ctx, exchangeCtx, message, options)
@@ -2192,6 +2220,9 @@ func (r *Router) ExchangeAsync(ctx context.Context, message *mDNS.Msg, options a
 	} else if !exchangeCtx.legacyDNSMode {
 		r.exchangeWithRulesAsync(ctx, exchangeCtx.rules, message, options, true, func(result exchangeWithRulesResult) {
 			defer release()
+			if shouldLogExchangeFailure(result) {
+				r.logger.ErrorContext(ctx, E.Cause(result.err, exchangeFailureMessage(message)))
+			}
 			if result.transport == nil {
 				r.emitFinalQueryEvent(started, message, localVerdictSource(result), result.rule, result.response, result.err)
 			}
