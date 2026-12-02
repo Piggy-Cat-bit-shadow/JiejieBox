@@ -105,10 +105,8 @@ func (t *Transport) Start(stage adapter.StartStage, scope *adapter.Scope) error 
 	if stage != adapter.StartStateStart {
 		return nil
 	}
-	scope.Add(func() error {
-		t.Reset()
-		return nil
-	})
+	// Shutdown is not a network change: it releases the state instead of preserving it.
+	scope.Add(t.close)
 	if t.interfaceName == "" {
 		interfaceMonitor := t.networkManager.InterfaceMonitor()
 		if interfaceMonitor == nil {
@@ -135,7 +133,17 @@ func (t *Transport) Start(stage adapter.StartStage, scope *adapter.Scope) error 
 	return nil
 }
 
-func (t *Transport) Reset() {
+// close releases everything this transport owns. It is the shutdown path, registered on the scope, and
+// distinct from Reset: Reset is what a network change asks for, and a network change does not mean the
+// DNS servers are wrong.
+func (t *Transport) close() error {
+	t.updateAccess.Lock()
+	updateCancel := t.updateCancel
+	t.updateCancel = nil
+	t.updateAccess.Unlock()
+	if updateCancel != nil {
+		updateCancel()
+	}
 	t.refreshAccess.Lock()
 	defer t.refreshAccess.Unlock()
 	state := t.savedState.Swap(nil)
@@ -143,8 +151,45 @@ func (t *Transport) Reset() {
 		// One scope owns every server transport this state started, so releasing it replaces the
 		// fork's closeServerTransports helper - and, unlike a manual close, it cannot miss a
 		// transport added later.
-		state.serverScope.Close()
+		return state.serverScope.Close()
 	}
+	return nil
+}
+
+// Reset reacts to a network change.
+//
+// # Why it no longer clears the state
+//
+// The old body dropped the saved state unconditionally, so every default-interface change threw away
+// DHCP servers that were still perfectly valid and forced a re-fetch. A leaseless DHCP server is not
+// invalidated by the interface coming up in a different order; only its connections are stale. Keep
+// the state, ask each server transport to open fresh connections, and re-fetch only when the data is
+// actually old. When there is no usable state - never fetched, or the last fetch failed - force a
+// refresh, because nothing else will.
+func (t *Transport) Reset() {
+	state := t.savedState.Load()
+	if state != nil && state.lastError == nil {
+		for _, serverTransport := range state.serverTransports {
+			serverTransport.Reset()
+		}
+		if time.Since(state.updatedAt) >= C.DHCPTTL {
+			t.startRefresh()
+		}
+		return
+	}
+	t.startRefreshForce()
+}
+
+// shouldRefresh answers "is the saved state too old to trust", which is not one question but two: a
+// failed fetch is worth retrying much sooner than a successful one is worth replacing.
+func shouldRefresh(state *transportState) bool {
+	if state == nil {
+		return true
+	}
+	if state.lastError != nil {
+		return time.Since(state.updatedAt) >= C.DHCPTimeout
+	}
+	return time.Since(state.updatedAt) >= C.DHCPTTL
 }
 
 func (t *Transport) ServerAddresses() []netip.Addr {
@@ -236,11 +281,11 @@ func (t *Transport) Fetch() []M.Socksaddr {
 
 func (t *Transport) loadState() *transportState {
 	state := t.savedState.Load()
+	if shouldRefresh(state) {
+		t.startRefresh()
+	}
 	if state == nil || state.lastError != nil {
 		return nil
-	}
-	if time.Since(state.updatedAt) >= C.DHCPTTL {
-		t.startRefresh()
 	}
 	return state
 }
@@ -270,13 +315,26 @@ func (t *Transport) fetch(ctx context.Context) error {
 }
 
 func (t *Transport) startRefresh() {
+	t.startRefresh0(false)
+}
+
+// startRefreshForce refreshes even when the saved state looks fresh. It is what Reset falls back to
+// when there is no usable state at all - nothing else would ever fetch it.
+func (t *Transport) startRefreshForce() {
+	t.startRefresh0(true)
+}
+
+func (t *Transport) startRefresh0(force bool) {
 	if !t.refreshAccess.TryLock() {
 		return
 	}
 	go func() {
 		defer t.refreshAccess.Unlock()
 		state := t.savedState.Load()
-		if state != nil && time.Since(state.updatedAt) < C.DHCPTTL {
+		if !force && !shouldRefresh(state) {
+			return
+		}
+		if force && state != nil && state.lastError == nil && time.Since(state.updatedAt) < C.DHCPTTL {
 			return
 		}
 		err := t.updateServersLocked(t.ctx)
