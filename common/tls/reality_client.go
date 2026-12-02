@@ -240,7 +240,7 @@ func (e *RealityClientConfig) ClientHandshake(ctx context.Context, conn net.Conn
 	}
 
 	if !verifier.verified {
-		go realityClientFallback(e.ctx, uConn, e.uClient.ServerName(), e.uClient.id)
+		go realityClientFallback(e.ctx, e.HandshakeTimeout(), uConn, e.uClient.ServerName(), e.uClient.id)
 		return nil, &realityFallbackError{cause: E.New("reality verification failed")}
 	}
 
@@ -359,15 +359,32 @@ func (e *RealityClientConfig) prepareFirstFlight(uConn *utls.UConn, uConfig *utl
 	return authKey, nil
 }
 
-func realityClientFallback(ctx context.Context, uConn net.Conn, serverName string, fingerprint utls.ClientHelloID) {
+// realityFallbackContext bounds the fallback the way the handshake it is recovering from was bounded.
+//
+// # Why the handshake timeout and not the connect timeout
+//
+// The fallback re-plays the client's initial bytes to the camouflage site after REALITY verification
+// failed, so it is doing TLS work on the handshake's behalf and should answer to the handshake's own
+// budget. The connect budget is a different promise: a link can be perfectly healthy while a site
+// stalls, and cutting the fallback at `C.TCPTimeout` reported a timeout for a connection the caller
+// never asked to be time-limited. A zero timeout means "no bound", which must stay unbounded rather
+// than silently becoming the connect timeout again.
+func realityFallbackContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if timeout > 0 {
+		return context.WithTimeout(ctx, timeout)
+	}
+	return context.WithCancel(ctx)
+}
+
+func realityClientFallback(ctx context.Context, timeout time.Duration, uConn net.Conn, serverName string, fingerprint utls.ClientHelloID) {
 	defer uConn.Close()
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	// The fallback now owns the socket, so it also owns the bound on it: a stalled
 	// camouflage site must not keep a connection (and this goroutine) alive past the
-	// ordinary connect budget.
-	ctx, cancel := context.WithTimeout(ctx, C.TCPTimeout)
+	// handshake budget it is standing in for.
+	ctx, cancel := realityFallbackContext(ctx, timeout)
 	defer cancel()
 	client := &http.Client{
 		Transport: &http2.Transport{
