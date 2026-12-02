@@ -73,6 +73,9 @@ type Inbound struct {
 	udpNATMax        uint32
 	dnsHijackAddress []netip.Addr
 	dnsHijackByPort  bool
+	// redirectDNSAddress is the address a link-local source's DNS query is rewritten to before the
+	// router sees it. Empty when the inbound has no configured inet6 DNS address to redirect to.
+	redirectDNSAddress netip.Addr
 	// stackStarted records that StartStatePostStart activated the stack. InterfaceUpdated can be
 	// delivered between StartStateStart (where t.tunStack is published) and PostStart; calling
 	// ResetNetwork in that window reaches a Go stack whose dispatcher has not been built yet.
@@ -850,6 +853,13 @@ func (t *Inbound) configureDNSHijack() {
 	inet4DNSAddress, _ := t.tunOptions.Inet4DNSAddress()
 	inet6DNSAddress, _ := t.tunOptions.Inet6DNSAddress()
 	t.dnsHijackAddress = append(inet4DNSAddress, inet6DNSAddress...)
+	// A link-local IPv6 source cannot be answered from the addresses the stack derives for itself: the
+	// reply has to carry a routable source. When the operator configured an inet6 DNS address, rewrite
+	// such a query to it; with none configured there is nothing to rewrite to, so leave it empty.
+	t.redirectDNSAddress = netip.Addr{}
+	if mode == tun.DNSModeHijack && len(t.tunOptions.DNSAddress) > 0 && len(inet6DNSAddress) > 0 {
+		t.redirectDNSAddress = inet6DNSAddress[0]
+	}
 }
 
 func (t *Inbound) updateRouteAddressSet(it adapter.RuleSet) {
@@ -1397,6 +1407,24 @@ func (t *Inbound) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn, 
 }
 
 type autoRedirectHandler Inbound
+
+// redirectDNSDestination rewrites the destination of a DNS query arriving from a link-local IPv6 source.
+//
+// A host that only has a link-local address sends its query to a link-local or otherwise unroutable
+// destination; the answer has to come from an address that host can route back to. Without this, the
+// query is hijacked and then routed with its original destination, so the reply is lost - which looks
+// exactly like "auto-redirect does not hijack DNS" from the client's side.
+func (t *autoRedirectHandler) redirectDNSDestination(source M.Socksaddr, destination M.Socksaddr) M.Socksaddr {
+	inbound := (*Inbound)(t)
+	if inbound.redirectDNSAddress.IsValid() && destination.Port == 53 && source.Addr.Is6() && source.Addr.IsLinkLocalUnicast() {
+		return M.SocksaddrFrom(inbound.redirectDNSAddress, 53)
+	}
+	return destination
+}
+
+func (t *autoRedirectHandler) NewDNSPacket(payload []byte, source M.Socksaddr, destination M.Socksaddr, writer N.PacketWriter) {
+	(*Inbound)(t).NewDNSPacket(payload, source, t.redirectDNSDestination(source, destination), writer)
+}
 
 // JudgeFlow is the auto-redirect entry's judgement, and the only entry whose transport applies the
 // verdict it returns: sing-tun's nfqueue handler answers NfRepeat plus the output mark for
