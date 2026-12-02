@@ -85,9 +85,15 @@ def patch_id_inventory(first_parent, upstream):
         return None, None
     upstream_commits = [line for line in upstream_list.splitlines() if line]
 
-    def patch_ids(rev_range):
-        diff = subprocess.run(["git", "log", "-p", "--no-merges", "--no-color",
-                               "--format=commit %H", rev_range],
+    def patch_ids(rev_range, first_parent_only=False):
+        # `--first-parent` is not optional here. `git log <rev>` walks SECOND parents too, which is
+        # exactly how the discarded diffs of 012e63e95c were counted as absorbed: their commits are
+        # reachable from the branch through a merge, while their content is not in the tree. Restricting
+        # the walk to the first-parent chain is what makes this a statement about the product line.
+        command = ["git", "log", "-p", "--no-merges", "--no-color", "--format=commit %H"]
+        if first_parent_only:
+            command.insert(3, "--first-parent")
+        diff = subprocess.run(command + [rev_range],
                               capture_output=True, text=True, encoding="utf-8", errors="replace")
         hashed = subprocess.run(["git", "patch-id", "--stable"], input=diff.stdout,
                                 capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -98,7 +104,8 @@ def patch_id_inventory(first_parent, upstream):
                 ids.add(fields[0])
         return ids
 
-    ours = patch_ids(first_parent)
+    ours_first_parent = patch_ids(first_parent, first_parent_only=True)
+    ours_all_ancestry = patch_ids(first_parent)
     theirs_commits = {}
     for sha in upstream_commits:
         show = subprocess.run(["git", "show", "--no-color", "--format=", sha],
@@ -109,8 +116,9 @@ def patch_id_inventory(first_parent, upstream):
                                 capture_output=True, text=True, encoding="utf-8", errors="replace")
         if hashed.stdout.strip():
             theirs_commits[sha] = hashed.stdout.split()[0]
-    matched = sum(1 for pid in theirs_commits.values() if pid in ours)
-    return matched, len(theirs_commits)
+    matched_fp = sum(1 for pid in theirs_commits.values() if pid in ours_first_parent)
+    matched_all = sum(1 for pid in theirs_commits.values() if pid in ours_all_ancestry)
+    return matched_fp, matched_all, len(theirs_commits)
 
 
 def main():
@@ -175,12 +183,21 @@ def main():
     if args.skip_inventory:
         notes.append("gate 4: SKIPPED; this run cannot claim the inventory agrees with the ledger")
     else:
-        matched, total = patch_id_inventory(args.first_parent, args.upstream)
-        if matched is None:
+        result = patch_id_inventory(args.first_parent, args.upstream)
+        if result[0] is None:
             failures.append("gate 4: cannot compute the patch-id inventory")
         else:
-            notes.append("gate 4: %d of %d upstream commits have an identical patch on the first-parent chain"
-                         % (matched, total))
+            matched_fp, matched_all, total = result
+            # Two numbers on purpose. The first counts non-merge commits on the first-parent path; the
+            # second walks every ancestor. The gap is what arrived through merges, whose diffs live on
+            # the merged branch rather than on a mainline commit - and one of those merges was the `-s
+            # ours` that discarded 11 changes while their patch-ids stayed reachable. So neither number
+            # can validate the ledger: the ledger's per-commit verdicts are the authority, and this is
+            # context to explain a discrepancy rather than a pass/fail signal.
+            notes.append("gate 4: %d of %d upstream commits match on the first-parent chain, %d across "
+                         "all ancestry (the gap is absorption via merges, which ancestry alone cannot "
+                         "distinguish from absorption via a discarded branch)"
+                         % (matched_fp, total, matched_all))
 
     # 5. ancestry
     if not is_ancestor(args.upstream, args.merge):
