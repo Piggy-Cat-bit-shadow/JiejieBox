@@ -19,7 +19,6 @@
 ./common/netcap
 ./common/physicalpath
 ./common/power
-./common/schannel
 ./common/suspendwatch
 ./common/tlsspoof
 ./common/windivert
