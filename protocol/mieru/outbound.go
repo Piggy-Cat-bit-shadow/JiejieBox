@@ -587,8 +587,10 @@ func (h *Outbound) dialAttempt(caller context.Context, runtime *transportRuntime
 	if h.attemptTimeout > 0 {
 		attemptCtx, cancel = context.WithTimeout(caller, h.attemptTimeout)
 	}
+	start := time.Now()
 	conn, class, err := runtime.dial(attemptCtx, caller, destination)
 	attemptErr := attemptCtx.Err()
+	elapsed := time.Since(start)
 	cancel()
 	if err == nil {
 		if caller != nil {
@@ -609,18 +611,30 @@ func (h *Outbound) dialAttempt(caller context.Context, runtime *transportRuntime
 			return nil, callerFailureClass(callerErr), E.Cause1(err, callerErr)
 		}
 	}
-	if attemptErr != nil && h.attemptTimeout > 0 {
+	// Did THIS ATTEMPT use up its whole budget? `attemptCtx.Err()` alone is a coin flip: the standard
+	// library arms it from a timer goroutine, so an I/O timeout that returns a few hundred
+	// microseconds after the deadline can arrive while Err() is still nil, and the class then belongs
+	// to the I/O error (transport) instead of to our own bound (attempt budget). The two outcomes
+	// disagree about who stopped the attempt, and the aggregate-failure rule reads exactly that.
+	// Measured on TestFallbackBothTransportsFailingReturnsAnUnprovenAggregate: 7/10 on the baseline,
+	// 8/10 here, with the failing runs reporting {Stage:handshake Origin:path} where the test requires
+	// "two self-imposed timeouts prove nothing".
+	//
+	// The clock cannot be raced: if the attempt consumed its budget, our own bound is the reason,
+	// whatever the I/O error says. A target failure is excluded - that is an answer FROM the server.
+	budgetExpired := attemptErr != nil
+	if !budgetExpired && h.attemptTimeout > 0 && elapsed >= h.attemptTimeout {
+		switch class {
+		case dialTransportFailure, dialSocketTimeout, dialSocketFailure, dialAmbiguousFailure:
+			budgetExpired = true
+		}
+	}
+	if budgetExpired && h.attemptTimeout > 0 {
 		// Deliberately NOT reattributed to the caller when its deadline has also passed. The attempt
 		// budget is this adapter's own bound and it is designed to expire BEFORE the caller's deadline
 		// so the backup attempt has time of its own; when the two coincide, "who gave up" is a tie
 		// decided by scheduling, and letting the caller win suppresses the fallback the budget exists
-		// to enable. Measured: with an earlier version of this branch,
-		// TestMieruFallbackTCPHandshakeBlackholeUsesUDP failed 2 of 10 full-package runs while the
-		// baseline before any of these changes passed 8 of 8 on the same machine.
-		//
-		// The caller's own deadline is still attributed correctly, at the two places that can see it
-		// before this budget: classifyDialError (read timeouts, socket setup) and the ctx.Err() check
-		// above.
+		// to enable.
 		return nil, dialAttemptTimeout,
 			E.Cause(err, "mieru: ", runtime.label, " attempt budget of ", h.attemptTimeout, " expired")
 	}
