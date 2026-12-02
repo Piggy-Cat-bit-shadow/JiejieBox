@@ -6,7 +6,6 @@ import (
 	"net/netip"
 	"os"
 	"sync"
-	"time"
 
 	"github.com/sagernet/sing-tun"
 	E "github.com/sagernet/sing/common/exceptions"
@@ -118,7 +117,10 @@ func (w *stackDevice) DialContext(ctx context.Context, network string, destinati
 		if err != nil {
 			return nil, err
 		}
-		tcpConn.SetKeepAliveConfig(net.KeepAliveConfig{Enable: true, Idle: 15 * time.Second, Interval: 15 * time.Second})
+		// No SetKeepAliveConfig here. Forcing Idle/Interval to 15s on every TCP connection that
+		// crosses the tunnel overrode both the platform default and any keepalive policy configured
+		// for the outbound, and a 15-second idle probe is expensive on a metered mobile link. The
+		// keepalive interval is a property of the connection's owner, not of the stack that carries it.
 		return tcpConn, nil
 	case N.NetworkUDP:
 		var udpConn *tun.GoUDPConn
