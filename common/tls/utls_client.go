@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"math/rand"
 	"net"
+	"slices"
 	"strings"
 	"time"
 
@@ -185,18 +186,45 @@ func (c *utlsALPNWrapper) HandshakeContext(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		for _, extension := range c.Extensions {
-			if alpnExtension, isALPN := extension.(*utls.ALPNExtension); isALPN {
-				alpnExtension.AlpnProtocols = c.nextProtocols
-				err = c.BuildHandshakeState()
-				if err != nil {
-					return err
-				}
-				break
-			}
+		c.Extensions = filterALPSAwareExtensions(c.Extensions, c.nextProtocols)
+		err = c.BuildHandshakeState()
+		if err != nil {
+			return err
 		}
 	}
 	return c.UConn.HandshakeContext(ctx)
+}
+
+// filterALPSAwareExtensions rewrites the extensions that advertise a protocol list so they agree with
+// the ALPN list this retry is about to offer.
+//
+// # Why ALPN alone is not enough
+//
+// An ALPS extension (`application_settings`) carries per-protocol HTTP/2/3 settings and names the
+// protocols it applies to. Retrying with a narrower ALPN list while leaving ALPS advertising the old
+// set hands the server two inconsistent statements about the same handshake, which is rejected or
+// mis-negotiated rather than ignored. An ALPS extension whose protocol list becomes empty is dropped
+// entirely: keeping it with no protocols is itself malformed.
+//
+// Kept as a pure function so it can be tested without a handshake.
+func filterALPSAwareExtensions(extensions []utls.TLSExtension, nextProtocols []string) []utls.TLSExtension {
+	return common.Filter(extensions, func(extension utls.TLSExtension) bool {
+		switch extension := extension.(type) {
+		case *utls.ALPNExtension:
+			extension.AlpnProtocols = nextProtocols
+		case *utls.ApplicationSettingsExtension:
+			extension.SupportedProtocols = common.Filter(extension.SupportedProtocols, func(protocol string) bool {
+				return slices.Contains(nextProtocols, protocol)
+			})
+			return len(extension.SupportedProtocols) > 0
+		case *utls.ApplicationSettingsExtensionNew:
+			extension.SupportedProtocols = common.Filter(extension.SupportedProtocols, func(protocol string) bool {
+				return slices.Contains(nextProtocols, protocol)
+			})
+			return len(extension.SupportedProtocols) > 0
+		}
+		return true
+	})
 }
 
 func NewUTLSClient(ctx context.Context, logger logger.ContextLogger, serverAddress string, options option.OutboundTLSOptions) (Config, error) {
