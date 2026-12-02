@@ -16,15 +16,24 @@ name: Apple TestFlight
 #
 # # Why it defaults to `preflight`
 #
-# The certificate and its private key never leave the signing Mac: the identity lives in that Mac's
-# login keychain and the App Store Connect session in Xcode. The login-keychain password also stays
-# on the Mac, in ~/.config/jiejie/keychain-password (0600); the runner reads it only to unlock the
-# keychain for this job. The 11 App Store profiles are stored as secrets so a clean runner can
-# install the same bytes for the length of a run; they carry no private key.
+# The certificate and its private key never leave the signing Mac. The App Store distribution
+# identity lives in a DEDICATED signing keychain (jiejie-signing.keychain-db), not in
+# login.keychain-db, which holds the browser, SSH and other keys of the runner's user. Only the
+# dedicated keychain's codesign ACL is relaxed, and only it has to be locked at the end. The archive
+# still uses the Apple Development identity and Xcode's App Store Connect session, which live in
+# login.keychain-db: that keychain is unlocked for the job and locked again when the job ends, but
+# its ACL is never widened. The keychain password stays on the Mac, in
+# ~/.config/jiejie/keychain-password (0600); the runner reads the file only to unlock. The 11 App
+# Store profiles are stored as secrets so a clean runner can install the same bytes for the length
+# of a run; they carry no private key.
 #
 # `preflight` reads the environment and proves the distribution identity can actually sign a
 # throwaway binary, without archiving or uploading. It must never print a certificate name, a
 # profile path or any keychain secret. `mode: upload` is a separate, explicit decision.
+#
+# The dedicated keychain is a ONE-TIME setup on the signing Mac (create it, put it first in the
+# keychain search list, move the Apple Distribution identity into it). The unlock step below fails
+# with the exact commands instead of silently falling back to login.keychain-db.
 on:
   workflow_dispatch:
     inputs:
@@ -63,9 +72,9 @@ jobs:
     runs-on: [self-hosted, macOS, jiejie-apple]
     timeout-minutes: 180
     env:
-      # The runner's own credential, used for `gh release view/download` and for checking out the
-      # private Apple client sources. It is NOT a signing credential and never reaches codesign.
-      GH_TOKEN: ${{ secrets.APPLE_RUNNER_TOKEN }}
+      # No job-wide credential on purpose. APPLE_RUNNER_TOKEN is injected only into the two steps
+      # that use it (`gh release view` and the upload script), so the other steps and every child
+      # process they start inherit no token they do not need.
       KERNEL_TAG: ${{ inputs.kernel_tag }}
       PLATFORM: ${{ inputs.platform }}
       MODE: ${{ inputs.mode }}
@@ -84,6 +93,8 @@ jobs:
           esac
 
       - name: the release must already be public
+        env:
+          GH_TOKEN: ${{ secrets.APPLE_RUNNER_TOKEN }}
         run: |
           set -euo pipefail
           # Never publish from a draft or a prerelease: the App Store build's provenance is the public
@@ -137,14 +148,20 @@ jobs:
           }
           echo "version ok : $version"
 
-      - name: unlock the signing keychain
+      # The distribution identity is used for `-exportArchive` and for the preflight probe. It must
+      # live in its own keychain: `security set-key-partition-list -S apple-tool:,apple:,codesign: -s`
+      # widens the partition list for EVERY key in the keychain it is given, and login.keychain-db
+      # holds the runner user's browser, SSH and other keys. The login keychain is still unlocked
+      # here - the archive signs with the Apple Development identity there and Xcode's App Store
+      # Connect session lives there - but it is never passed to set-key-partition-list.
+      - name: unlock the dedicated signing keychain
         timeout-minutes: 2
         run: |
           set -euo pipefail
           password_file="$HOME/.config/jiejie/keychain-password"
           if [ ! -r "$password_file" ]; then
             echo "FAIL: $password_file is missing or unreadable." >&2
-            echo "      Create it on this Mac with the login keychain password, mode 0600." >&2
+            echo "      Create it on this Mac with the keychain password, mode 0600." >&2
             exit 1
           fi
           mode="$(stat -f %Lp "$password_file")"
@@ -158,29 +175,131 @@ jobs:
             echo "FAIL: $password_file is empty." >&2
             exit 1
           fi
-          keychain="$HOME/Library/Keychains/login.keychain-db"
-          echo "unlocking the login keychain for this runner session"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$keychain"
+          signing_keychain="$HOME/Library/Keychains/jiejie-signing.keychain-db"
+          login_keychain="$HOME/Library/Keychains/login.keychain-db"
+          if [ ! -e "$signing_keychain" ]; then
+            cat >&2 <<'EOF'
+          FAIL: the dedicated signing keychain is missing:
+                $HOME/Library/Keychains/jiejie-signing.keychain-db
+
+          The distribution identity must not be signed from login.keychain-db: relaxing the login
+          keychain's codesign ACL also relaxes every browser, SSH and other key in it, and that keychain
+          cannot safely be left unlocked on a persistent runner. Create the dedicated keychain ONCE on
+          this Mac, then re-run this workflow:
+
+            # 1. Create it. It prompts twice for a password: use the value in
+            #    ~/.config/jiejie/keychain-password so this workflow can unlock it.
+            security create-keychain "$HOME/Library/Keychains/jiejie-signing.keychain-db"
+
+            # 2. Put it first in the user's keychain search list, keeping login.keychain-db in it.
+            #    codesign and xcodebuild only search that list.
+            security list-keychains -d user -s \
+              "$HOME/Library/Keychains/jiejie-signing.keychain-db" \
+              $(security list-keychains -d user | tr -d '"')
+
+            # 3. Move the Apple Distribution identity (certificate AND private key) out of
+            #    login.keychain-db into jiejie-signing.keychain-db:
+            #      open -a "Keychain Access"
+            #      select "login" -> My Certificates -> control-click the Apple Distribution
+            #      identity -> Edit > Copy (open the triangle and select the private key too if it is
+            #      listed separately) -> select "jiejie-signing" -> Edit > Paste -> then delete the
+            #      old copy from "login".
+            #    If this Mac has two Apple Distribution certificates with the same CN, move both.
+            #    Leave the Apple Development identity in login.keychain-db: the archive uses automatic
+            #    development signing, and Xcode's App Store Connect session also lives there.
+
+            # 4. Verify that the dedicated keychain lists the identity (the name is not printed here):
+            security find-identity -v -p codesigning \
+              "$HOME/Library/Keychains/jiejie-signing.keychain-db"
+
+          This workflow runs set-key-partition-list on the dedicated keychain on every run; it never
+          touches the login keychain's ACL.
+          EOF
+            exit 1
+          fi
+          # codesign and xcodebuild search only the user's keychain search list. Failing here is
+          # better than silently signing with a copy that still sits in the login keychain.
+          search_list="$(security list-keychains -d user)"
+          case "$search_list" in
+            *jiejie-signing.keychain-db*) ;;
+            *)
+              echo "FAIL: $signing_keychain is not in the user keychain search list." >&2
+              echo "      Add it, keeping login.keychain-db, with:" >&2
+              echo "      security list-keychains -d user -s \"$signing_keychain\" \\" >&2
+              echo "        \$(security list-keychains -d user | tr -d '\"')" >&2
+              exit 1
+              ;;
+          esac
+          # If this step fails or is cancelled after an unlock has happened, do not leave either
+          # keychain open for the next job on this persistent Mac.
+          unlock_failed() {
+            rc=$?
+            trap - EXIT INT TERM HUP
+            if [ "$rc" -ne 0 ]; then
+              security lock-keychain "$signing_keychain" 2>/dev/null || true
+              security lock-keychain "$login_keychain" 2>/dev/null || true
+            fi
+            exit "$rc"
+          }
+          on_signal() {
+            echo "keychain unlock interrupted; locking what was unlocked" >&2
+            exit 143
+          }
+          trap unlock_failed EXIT
+          trap on_signal INT TERM HUP
+          echo "unlocking the signing and login keychains for this runner session"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$signing_keychain"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$login_keychain"
+          # RESIDUAL RISK (finding 2, deliberately deferred): `security` has no stdin form for either
+          # command, so the password is in argv for the lifetime of this step and a local user could
+          # read it with `ps`. The pty alternative (`script -q /dev/null security unlock-keychain`)
+          # cannot be proven without the signing Mac, and a failed unlock breaks signing, so it is not
+          # used here. What IS fixed: the flags used to go to the login keychain, which widened every
+          # key in it; they now go only to the dedicated signing keychain.
           security set-key-partition-list \
-            -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$keychain"
+            -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$signing_keychain"
           unset KEYCHAIN_PASSWORD
-          echo "keychain unlocked; codesign may use its identities without a GUI prompt"
+          echo "keychains unlocked; the dedicated keychain's identities are usable by codesign"
 
       - name: preflight the signing environment (probe only, no archive or upload)
         run: |
           set -euo pipefail
+          keychain="$HOME/Library/Keychains/jiejie-signing.keychain-db"
+          probe="$RUNNER_TEMP/sign-probe-$GITHUB_RUN_ID"
+          rm -rf "$probe"
+          cleanup_probe() {
+            rc=$?
+            trap - EXIT INT TERM HUP
+            rm -rf "$probe"
+            if [ "$rc" -ne 0 ]; then
+              # A failed or cancelled preflight must not leave either keychain unlocked.
+              security lock-keychain "$keychain" 2>/dev/null || true
+              security lock-keychain "$HOME/Library/Keychains/login.keychain-db" 2>/dev/null || true
+            fi
+            exit "$rc"
+          }
+          on_signal() {
+            echo "preflight interrupted; cleaning up" >&2
+            exit 143
+          }
+          trap cleanup_probe EXIT
+          trap on_signal INT TERM HUP
           echo "xcodebuild:"
           xcodebuild -version | sed 's/^/  /'
-          echo "sdk:" 
+          echo "sdk:"
           xcodebuild -showsdks 2>/dev/null | grep -E 'iOS|macOS' | sed 's/^/  /' || true
           # Counts only. A certificate NAME or a profile path in a log is exactly what must not travel.
-          # Count BOTH distribution and development identities. Counting only Distribution made this
-          # preflight report a machine with no development certificate, which sent the first four upload
-          # attempts after the wrong problem: the real failure was errSecInternalComponent, a locked
-          # keychain or a key ACL that did not allow codesign, not a missing identity.
-          identities="$(security find-identity -v -p codesigning 2>/dev/null | grep -c 'Apple Distribution' || true)"
+          # The count that decides whether signing can work is the one in the DEDICATED keychain: an
+          # identity that exists only in login.keychain-db is deliberately not used for distribution
+          # signing, and that keychain's ACL is never widened.
+          identities="$(security find-identity -v -p codesigning "$keychain" 2>/dev/null | grep -c 'Apple Distribution' || true)"
+          # Count BOTH development and distribution identities across the search list for the
+          # environment report. Counting only Distribution made this preflight report a machine with
+          # no development certificate, which sent the first four upload attempts after the wrong
+          # problem: the real failure was errSecInternalComponent, a locked keychain or a key ACL that
+          # did not allow codesign, not a missing identity.
           development_identities="$(security find-identity -v -p codesigning 2>/dev/null | grep -c 'Apple Development' || true)"
-          echo "Apple Distribution identities: $identities"
+          echo "Apple Distribution identities in the signing keychain: $identities"
           echo "Apple Development identities: $development_identities"
           profiles_dir="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
           if [ -d "$profiles_dir" ]; then
@@ -190,8 +309,20 @@ jobs:
           fi
           echo "installed provisioning profiles: $profiles"
           if [ "$identities" -lt 1 ]; then
-            echo "FAIL: no Apple Distribution identity in this Mac's keychain; signing cannot run here." >&2
+            echo "FAIL: no Apple Distribution identity in $keychain; distribution signing cannot run." >&2
+            echo "      Move the identity there from login.keychain-db: the login keychain's copy is not" >&2
+            echo "      used for signing and its codesign ACL is never widened. If the keychain itself is" >&2
+            echo "      missing, the unlock step above prints the exact setup commands." >&2
             exit 1
+          fi
+          # Counts only. A distribution identity left behind in login.keychain-db is not used by this
+          # workflow, but it is still usable by anything that can unlock that keychain; moving it is a
+          # one-time operator step, so report it without failing a run that would otherwise be fine.
+          login_identities="$(security find-identity -v -p codesigning "$HOME/Library/Keychains/login.keychain-db" 2>/dev/null | grep -c 'Apple Distribution' || true)"
+          if [ "$login_identities" -gt 0 ]; then
+            echo "WARN: login.keychain-db still lists $login_identities Apple Distribution identity(ies)." >&2
+            echo "      This run signs from the dedicated keychain, but the leftover copy should be moved" >&2
+            echo "      out of login.keychain-db (see the unlock step's setup message)." >&2
           fi
           if [ "$profiles" -lt 11 ]; then
             echo "WARN: fewer than the 11 App Store profiles the signing package documents ($profiles)." >&2
@@ -202,8 +333,6 @@ jobs:
           # `FileProviderExtension.appex: errSecInternalComponent` - which is exactly how 0.1.58 lost
           # an afternoon. Prove the identity can be USED here, on a throwaway binary, before any of
           # the release work starts.
-          probe="$RUNNER_TEMP/sign-probe-$GITHUB_RUN_ID"
-          rm -rf "$probe"
           mkdir -p "$probe"
           printf 'int main(void){return 0;}\n' > "$probe/probe.c"
           xcrun clang -arch arm64 -o "$probe/probe" "$probe/probe.c" 2>"$probe/cc.err" || {
@@ -213,21 +342,20 @@ jobs:
           if [ -x "$probe/probe" ]; then
             # Use the SHA-1 hash, not the display name: this Mac has two Apple Distribution
             # certificates with the same CN, and `codesign --sign "<CN>"` is ambiguous.
-            identity_hash="$(security find-identity -v -p codesigning 2>/dev/null | grep 'Apple Distribution' | head -1 | awk '{print $2}')"
+            identity_hash="$(security find-identity -v -p codesigning "$keychain" 2>/dev/null | grep 'Apple Distribution' | head -1 | awk '{print $2}')"
             if [ -n "$identity_hash" ]; then
               if codesign --force --sign "$identity_hash" --timestamp=none "$probe/probe" 2>"$probe/sign.err"; then
                 echo "signing capability: PASS (a probe binary was signed with the distribution identity)"
               else
                 echo "FAIL: the distribution identity is listed but cannot be used from this session:" >&2
                 sed 's/^/  /' "$probe/sign.err" >&2 || true
-                echo "  errSecInternalComponent here means the keychain unlock above did not take effect." >&2
+                echo "  errSecInternalComponent here means the dedicated keychain unlock above did not take effect." >&2
                 echo "  Check ~/.config/jiejie/keychain-password (0600) and that the Apple Distribution" >&2
-                echo "  private key is in login.keychain-db." >&2
+                echo "  private key is in jiejie-signing.keychain-db." >&2
                 exit 1
               fi
             fi
           fi
-          rm -rf "$probe"
           echo "preflight: PASS (the distribution identity can sign; no signing material was printed)"
 
       - name: install the App Store profiles for this run
@@ -235,7 +363,7 @@ jobs:
         env:
           # The 11 App Store distribution profiles, split because a single Actions secret tops out at
           # 48 KB and the bundle is 106 KB. They contain no private key: the identity that signs stays in
-          # this Mac's login keychain and is never transferred. They ARE distribution material, so they
+          # this Mac's signing keychain and is never transferred. They ARE distribution material, so they
           # live in a secret rather than in the tree. A profile that already exists is backed up and
           # restored by the cleanup step; only files this run creates are removed.
           P1: ${{ secrets.APPLE_PROFILES_B64_1 }}
@@ -246,8 +374,86 @@ jobs:
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/apple-profiles-$GITHUB_RUN_ID"
+          dest="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          signing_keychain="$HOME/Library/Keychains/jiejie-signing.keychain-db"
+          login_keychain="$HOME/Library/Keychains/login.keychain-db"
           rm -rf "$work"
           mkdir -p "$work"
+          chmod 700 "$work"
+          # The reversal script is written BEFORE anything under $dest is touched, and it reads the
+          # same lists the installer writes. A cancellation or a failure part-way through is therefore
+          # reversible even if the always() cleanup step never runs.
+          cat > "$work/cleanup.sh" <<'CLEANUP'
+          #!/bin/bash
+          # Reverse what one workflow run changed on this persistent Mac. The callers are the failure
+          # and cancellation paths and the final cleanup step, so locking the keychains first is safe:
+          # nothing that still needs to sign calls this.
+          #
+          # Arguments: <staging-dir> <profile-dir> <signing-keychain> <login-keychain>
+          set -u
+
+          work="${1:-}"
+          dest="${2:-}"
+          signing_keychain="${3:-}"
+          login_keychain="${4:-}"
+
+          for keychain in "$signing_keychain" "$login_keychain"; do
+            [ -n "$keychain" ] || continue
+            [ -e "$keychain" ] || continue
+            if security lock-keychain "$keychain" 2>/dev/null; then
+              echo "keychain locked: $(basename "$keychain")"
+            else
+              echo "keychain already locked or could not be locked: $(basename "$keychain")"
+            fi
+          done
+
+          if [ -z "$work" ] || [ ! -d "$work" ]; then
+            echo "no profile staging directory for this run; nothing to remove or restore"
+            exit 0
+          fi
+
+          removed=0
+          restored=0
+          # Only a COMPLETE plan is reversible. Before plan-ready exists, nothing under $dest has been
+          # written, so no name may be deleted: a half-written names.txt can still name a pre-existing
+          # profile whose backup has not happened yet.
+          if [ -f "$work/plan-ready" ] && [ -f "$work/names.txt" ]; then
+            while IFS= read -r base; do
+              [ -n "$base" ] || continue
+              if [ -f "$work/installed.txt" ] && grep -qxF "$base" "$work/installed.txt"; then
+                # Did not exist before this run: any file at that name is this run's copy, possibly
+                # truncated by cancellation.
+                rm -f "$dest/$base" && removed=$((removed + 1))
+              elif [ -f "$work/backup/$base" ]; then
+                cp -p "$work/backup/$base" "$dest/$base" && restored=$((restored + 1))
+              fi
+            done < "$work/names.txt"
+          fi
+          echo "removed $removed profile(s) this run installed; restored $restored pre-existing profile(s)"
+          rm -rf "$work"
+          CLEANUP
+          chmod 700 "$work/cleanup.sh"
+          install_failed() {
+            rc=$?
+            trap - EXIT INT TERM HUP
+            if [ ! -f "$work/complete" ]; then
+              echo "profile install did not complete; reversing the changes made so far" >&2
+              if [ -x "$work/cleanup.sh" ]; then
+                "$work/cleanup.sh" "$work" "$dest" "$signing_keychain" "$login_keychain" || true
+              else
+                # Failure before the reversal script existed: $dest was never touched, but the
+                # decoded profiles in $work are still distribution material and must not stay.
+                rm -rf "$work"
+              fi
+            fi
+            exit "$rc"
+          }
+          on_signal() {
+            echo "profile install interrupted; cleaning up" >&2
+            exit 143
+          }
+          trap install_failed EXIT
+          trap on_signal INT TERM HUP
           # Reassemble in order. printf with an explicit format so a chunk can never be interpreted as a
           # format string.
           printf '%s%s%s%s%s' "$P1" "$P2" "$P3" "$P4" "$P5" > "$work/bundle.b64"
@@ -256,27 +462,37 @@ jobs:
           fi
           rm -f "$work/bundle.b64"
           unzip -q -o "$work/bundle.zip" -d "$work/extracted"
-          count=$(find "$work/extracted" -type f \( -name '*.mobileprovision' -o -name '*.provisionprofile' \) | wc -l | tr -d ' ')
+          find "$work/extracted" -type f \( -name '*.mobileprovision' -o -name '*.provisionprofile' \) | sort > "$work/sources.txt"
+          count=$(wc -l < "$work/sources.txt" | tr -d ' ')
           echo "profiles in the bundle: $count"
           test "$count" -eq 11 || { echo "FAIL: expected 11 profiles, found $count" >&2; exit 1; }
-          dest="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
           mkdir -p "$dest"
           backup="$work/backup"
           mkdir -p "$backup"
+          : > "$work/names.txt"
           : > "$work/installed.txt"
           : > "$work/replaced.txt"
-          : > "$work/names.txt"
+          # Phase 1: enumerate and back up every file this run would touch. Nothing under $dest is
+          # written yet, so a cancellation here only restores backups (or, before plan-ready, does
+          # nothing at all).
           while IFS= read -r profile; do
             base="$(basename "$profile")"
             echo "$base" >> "$work/names.txt"
             if [ -e "$dest/$base" ]; then
-              # Keep the bytes that were already there. The cleanup step restores them, so a run
-              # never deletes or permanently changes a profile this Mac already had.
-              cp -p "$dest/$base" "$backup/$base"
+              # Atomic: a cancelled `cp` must not leave a truncated file under the final backup name,
+              # because the reversal would then restore that truncated file over the real profile.
+              cp -p "$dest/$base" "$backup/$base.tmp"
+              mv "$backup/$base.tmp" "$backup/$base"
               echo "$base" >> "$work/replaced.txt"
             else
               echo "$base" >> "$work/installed.txt"
             fi
+          done < "$work/sources.txt"
+          touch "$work/plan-ready"
+          # Phase 2: install. Every name was recorded in phase 1, so even a copy killed half way
+          # through leaves a list the reversal can act on.
+          while IFS= read -r profile; do
+            base="$(basename "$profile")"
             cp "$profile" "$dest/$base"
             # Check the copy HERE, where the source name is still in hand: a later `wc -c < dest/name`
             # reports only "No such file or directory" and loses which source produced it.
@@ -284,12 +500,12 @@ jobs:
               echo "FAIL: copying $base into the profile directory did not produce a file" >&2
               exit 1
             fi
-          done < <(find "$work/extracted" -type f \( -name '*.mobileprovision' -o -name '*.provisionprofile' \) | sort)
-          # Every installed file must at least be a complete CMS envelope: DER SEQUENCE magic (0x30 0x82)
-          # and a plausible size. That is what catches a truncated or corrupted transfer, and unlike
-          # `security cms -D` it does not depend on how this macOS version parses a given profile - the
-          # first attempt at this gate failed on one profile that the archive itself would have accepted,
-          # which is the gate being wrong rather than the profile.
+          done < "$work/sources.txt"
+          # Phase 3: every installed file must at least be a complete CMS envelope: DER SEQUENCE magic
+          # (0x30 0x82) and a plausible size. That is what catches a truncated or corrupted transfer,
+          # and unlike `security cms -D` it does not depend on how this macOS version parses a given
+          # profile - the first attempt at this gate failed on one profile that the archive itself
+          # would have accepted, which is the gate being wrong rather than the profile.
           while IFS= read -r base; do
             size=$(stat -f%z "$dest/$base" 2>/dev/null || echo 0)
             if [ "$size" -lt 8192 ]; then
@@ -305,10 +521,11 @@ jobs:
               echo "WARN: security cms -D declined $base; the archive is the authority" >&2
             fi
           done < "$work/names.txt"
+          touch "$work/complete"
           echo "newly installed: $(wc -l < "$work/installed.txt" | tr -d ' ') profile(s)"
           echo "replaced temporarily: $(wc -l < "$work/replaced.txt" | tr -d ' ') profile(s)"
           echo "installed dir count: $(ls -1 "$dest" | wc -l | tr -d ' ')"
-          # The cleanup step reads these lists and the backup directory from $work.
+          # The sign step's trap and the cleanup step read these lists and the backup directory.
 
       - name: sign, export and upload
         if: inputs.mode == 'upload'
@@ -320,6 +537,7 @@ jobs:
           # source identity. The token is handed to git through GIT_ASKPASS below, not through a
           # rewritten URL: a URL-embedded token also leaks through git's own error output and
           # GIT_TRACE, and the log masker cannot be relied on to cover the percent-encoded form.
+          GH_TOKEN: ${{ secrets.APPLE_RUNNER_TOKEN }}
           APPLE_RUNNER_TOKEN: ${{ secrets.APPLE_RUNNER_TOKEN }}
           # Bundle identifiers, not credentials: the repository deliberately does not hardcode them
           # (scripts/ci/apple-signing-config.sh refuses to sign without them and says so), because they
@@ -335,6 +553,10 @@ jobs:
           # distribution identity and the store profiles installed above.
         run: |
           set -euo pipefail
+          work="$RUNNER_TEMP/apple-profiles-$GITHUB_RUN_ID"
+          dest="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          signing_keychain="$HOME/Library/Keychains/jiejie-signing.keychain-db"
+          login_keychain="$HOME/Library/Keychains/login.keychain-db"
           # `publish-apple-beta.sh` gates on `gh auth status`, and a bare GH_TOKEN does not satisfy it:
           # gh answers "not logged in" because the token is not in its hosts file. So give THIS STEP a
           # throwaway config directory and log the token into it. Nothing is written to the Mac's real
@@ -342,7 +564,6 @@ jobs:
           export GH_CONFIG_DIR="$RUNNER_TEMP/gh-config-$GITHUB_RUN_ID"
           rm -rf "$GH_CONFIG_DIR"
           mkdir -p "$GH_CONFIG_DIR"
-          trap 'rm -rf "$GH_CONFIG_DIR"' EXIT
           # `gh auth login --with-token` REFUSES while GH_TOKEN is set ("first clear the value from the
           # environment"), so the value is moved aside for that one command and put back afterwards:
           # the script's own gh calls then still see the token, and the hosts file is only the fallback.
@@ -353,21 +574,48 @@ jobs:
           unset token
           gh auth status --hostname github.com >/dev/null
           # Git asks this helper for credentials; the token never enters a URL, a config file or argv.
-          # The helper is 0700, lives in $RUNNER_TEMP, and is removed by the trap below with the
-          # throwaway gh config directory.
+          # The helper answers the username prompt with a fixed user name and every other prompt with
+          # the token from the environment. It exits non-zero when the variable is empty, so a
+          # misconfigured run fails the authentication instead of sending an empty password.
           askpass="$RUNNER_TEMP/git-askpass-$GITHUB_RUN_ID.sh"
-          printf '%s\n' '#!/bin/sh' \
-            'case "$1" in' \
-            '  *Username*) printf "%s\n" x-access-token ;;' \
-            '  *) printf "%s\n" "$APPLE_RUNNER_TOKEN" ;;' \
-            'esac' > "$askpass"
+          {
+            echo '#!/bin/sh'
+            echo 'case "${1:-}" in'
+            echo '  *[Uu]sername*) printf "%s\n" x-access-token; exit 0 ;;'
+            echo 'esac'
+            echo '[ -n "${APPLE_RUNNER_TOKEN:-}" ] || exit 1'
+            echo 'printf "%s\n" "$APPLE_RUNNER_TOKEN"'
+          } > "$askpass"
           chmod 700 "$askpass"
           export GIT_ASKPASS="$askpass"
-          trap 'rm -rf "$GH_CONFIG_DIR" "$askpass"' EXIT
-          echo "gh: authenticated for this step only (throwaway config dir)"          # A fresh DerivedData per run: two platforms in one run and a stale cache from a previous
-          # release must not be able to contribute an artifact to this one.
+          # If the helper cannot answer, git must fail rather than wait for a tty that a runner does
+          # not have.
+          export GIT_TERMINAL_PROMPT=0
+          # A fresh DerivedData per run: two platforms in one run and a stale cache from a previous
+          # release must not be able to contribute an artifact to this one. It is deleted on the way
+          # out so the signed app/IPA do not outlive the job on a persistent Mac.
           export APPLE_DERIVED_DATA="$RUNNER_TEMP/DerivedData-$KERNEL_TAG-$GITHUB_RUN_ID"
           rm -rf "$APPLE_DERIVED_DATA"
+          cleanup_run() {
+            rc=$?
+            trap - EXIT INT TERM HUP
+            rm -rf "$GH_CONFIG_DIR" "$askpass"
+            rm -rf "$APPLE_DERIVED_DATA"
+            # The profiles are needed only by this step. Removing them here means a cancellation that
+            # skips the always() cleanup step still leaves nothing installed; the helper also locks
+            # both keychains, which is safe because signing has finished.
+            if [ -x "$work/cleanup.sh" ]; then
+              "$work/cleanup.sh" "$work" "$dest" "$signing_keychain" "$login_keychain" || true
+            fi
+            exit "$rc"
+          }
+          on_signal() {
+            echo "sign/upload interrupted; cleaning up" >&2
+            exit 143
+          }
+          trap cleanup_run EXIT
+          trap on_signal INT TERM HUP
+          echo "gh: authenticated for this step only (throwaway config dir)"
           echo "derived data: $APPLE_DERIVED_DATA"
           echo
           # The one entry point. It downloads the published Libbox, proves it belongs to this tag,
@@ -375,52 +623,55 @@ jobs:
           # export and upload. Nothing about that path is duplicated here.
           ./scripts/publish-apple-beta.sh --libbox-source release --platform "$PLATFORM"
 
-      - name: remove the profiles installed for this run
-        if: always() && inputs.mode == 'upload'
+      - name: remove the profiles installed for this run, and the signed build products
+        if: always()
         run: |
-          set -euo pipefail
+          set -uo pipefail
           work="$RUNNER_TEMP/apple-profiles-$GITHUB_RUN_ID"
           dest="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
-          if [ -d "$work" ]; then
-            removed=0
-            if [ -f "$work/installed.txt" ]; then
-              while IFS= read -r base; do
-                [ -n "$base" ] || continue
-                if rm -f "$dest/$base"; then removed=$((removed + 1)); fi
-              done < "$work/installed.txt"
-            fi
-            restored=0
-            if [ -f "$work/replaced.txt" ]; then
-              while IFS= read -r base; do
-                [ -n "$base" ] || continue
-                if [ -f "$work/backup/$base" ]; then
-                  cp -p "$work/backup/$base" "$dest/$base"
-                  restored=$((restored + 1))
-                fi
-              done < "$work/replaced.txt"
-            fi
-            echo "removed $removed profile(s) created by this run; restored $restored pre-existing profile(s)"
+          signing_keychain="$HOME/Library/Keychains/jiejie-signing.keychain-db"
+          login_keychain="$HOME/Library/Keychains/login.keychain-db"
+          if [ -x "$work/cleanup.sh" ]; then
+            "$work/cleanup.sh" "$work" "$dest" "$signing_keychain" "$login_keychain" || true
+          elif [ -d "$work" ]; then
+            # Failure before the reversal script was written: the profile directory was not touched,
+            # but the decoded profiles in $work are still distribution material.
+            echo "WARN: no reversal script in the staging directory; removing the staged bytes" >&2
             rm -rf "$work"
           else
             echo "no profile staging directory for this run; nothing to remove or restore"
           fi
+          # Explicit deletion here too: it covers a run whose sign step never started.
+          rm -rf "$RUNNER_TEMP/DerivedData-$KERNEL_TAG-$GITHUB_RUN_ID"
+          # And the per-run scratch that holds credentials or signing probes: if a hard kill skipped
+          # the sign step's EXIT trap, these would otherwise outlive the job. The gh config file
+          # contains the runner token; the askpass helper answers from the token environment; the
+          # probe is a signed throwaway binary.
+          rm -rf "$RUNNER_TEMP/gh-config-$GITHUB_RUN_ID" \
+                 "$RUNNER_TEMP/git-askpass-$GITHUB_RUN_ID.sh" \
+                 "$RUNNER_TEMP/sign-probe-$GITHUB_RUN_ID"
+          echo "removed this run's DerivedData and temporary credential files"
 
-      # The login keychain was unlocked (and its partition ACL relaxed) for signing. A self-hosted
-      # runner is persistent, so leaving it unlocked would let every later job on this Mac use the
-      # signing identity without the password. Lock it back even when the job failed.
-      # Follow-up (required, not done here): move to a dedicated signing keychain so the partition
-      # relaxation never touches the login keychain at all.
-      - name: lock the login keychain when the job ends
+      # A self-hosted runner is persistent. The job unlocked two keychains; neither may stay unlocked
+      # for a later job on this Mac, which could then sign without any password.
+      - name: lock the keychains when the job ends
         if: always()
         timeout-minutes: 1
         run: |
           set -uo pipefail
-          keychain="$HOME/Library/Keychains/login.keychain-db"
-          if security lock-keychain "$keychain" 2>/dev/null; then
-            echo "login keychain locked"
-          else
-            echo "login keychain was already locked or could not be locked"
-          fi
+          for keychain in \
+            "$HOME/Library/Keychains/jiejie-signing.keychain-db" \
+            "$HOME/Library/Keychains/login.keychain-db"; do
+            if [ ! -e "$keychain" ]; then
+              echo "not present on this Mac: $(basename "$keychain")"
+              continue
+            fi
+            if security lock-keychain "$keychain" 2>/dev/null; then
+              echo "locked: $(basename "$keychain")"
+            else
+              echo "already locked or could not be locked: $(basename "$keychain")"
+            fi
+          done
 
       - name: summary
         if: always()
