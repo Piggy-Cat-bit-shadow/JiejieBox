@@ -1,5 +1,41 @@
 # 基线（Baseline）
 
+## 0.1.59 上游融合基线（2026-12-02）
+
+本节是当前入口。它替换「最新基线」的位置，但**不撤销**下方 0.1.46 及更早章节的固定目标——那些章节仍按各自目标
+计算增量。
+
+| | |
+|---|---|
+| 已发布身份 | `v0.1.59`，tag 对象 `490ee019bdd3`，剥离到 **`42912dab39acbd944642bbabfaaa5b4225353828`** |
+| 当前消费（树 tip） | `574533d32e6a` —— `release: record the runs that built the new pin set` |
+| 版本 | `release/JIEJIE_VERSION` = `0.1.59`，`release/source-lock.json` 的 `release_version` 同值 |
+| 上游祖先 | `SagerNet/sing-box@testing` 的 `21ce047e1941` 已是产品分支祖先，behind 0（合并提交 `7347a794c`，树 `05b59218db` 与第一父逐字节相同） |
+| 内容完整性 | **`CONTENT-COMPLETE = NO`**：101 条上游提交全部有处置，行为级吸收 11 行（上游 10 + 我方 1） |
+
+### 当前依赖 pin（`release/source-lock.json` 与 `go.mod` 一致）
+
+| 模块 | pin | 说明 |
+|---|---|---|
+| `github.com/sagernet/sing` | `0b1cc6d4448f` | 内容合并 |
+| `github.com/sagernet/sing-tun` | `586d2d0bc32f` | **仅祖先记录**：零 Go 差异，107 条中 53 条 `DEFERRED` |
+| `github.com/sagernet/sing-quic` | `aff66bf5ed99` | 内容合并（`PacketInfo` 适配） |
+| `github.com/sagernet/quic-go` | `5dcec28705e3` | 内容合并（169 文件） |
+| `github.com/metacubex/utls` | `39d9a35c3b5b` | behind 0，无需合并 |
+| `github.com/sagernet/wireguard-go` | `f29ef572d821` | **保持旧 pin**：新分支改了 `tun.Device.Read`，会破钉住的 tailscale |
+| `github.com/sagernet/sing-anytls` | `5400ffb66368` | 仅祖先记录（上游那条已被 `f386524` 超集覆盖） |
+| `github.com/enfein/mieru/v3` | `efe3cf8a2343` | 内容合并（`HashPassword` 拆分 + 关闭状态机） |
+| `github.com/sagernet/cronet-go` | `b9f445ddb1f4` | 生成线未重建；源码修复已在 fork 的 `main`（`4d7e0c544a3b`） |
+| `clients/apple` / `clients/android` / `clients/desktop` | `cb56592ece39` / `9816e0068c82` / `cbd27f73d7ad` | desktop 为 `policy=report`，落后 6 个 Linux 打包文件 |
+
+### 这一节覆盖不到的范围
+
+- **`v0.1.47`–`v0.1.58` 共 12 个已发布版本没有知识库正文**（核实：`git ls-remote --tags origin` 对照 `KNOWLEDGE/`）。
+  0.1.46 之前按各章固定目标；这一段是空白，不是「已覆盖」。
+- 主仓台账里仍有 4 条上游行为未落地，其中 3 条仍缺：tailscale `v1.106.1`、tailssh、DNS 规则项
+  （quic-go `v0.66` 已由本轮补上）。
+- `sing-tun` 的 53 条延后内容、`cronet-go` 的 `go` 线重建、原生 29 模块，均未在本轮验证。
+
 ## 0.1.46 发布后专题增量（2026-11-13）
 
 固定源码目标为已发布 `v0.1.46` / `c795bb5cbbcd9b6a4d2d2f18e854b629915335f5`。本次覆盖 TrustTunnel H3→H2 回退、DNS 测试同步修复、发布前检查与正式发布证据；见 [专题刷新](CALIBRATION-0.1.46.md)、[协议模块](modules/protocols-0145.md)和 [CI 发布模块](modules/ci-release.md)。全局广泛生产基线仍保留 `0067b03e377fbfbe5ecc7ae01d0deaf9e1e10f28`，0.1.45 专题与更早模块仍按各自固定目标计算增量；本次不宣称全仓重新验收。

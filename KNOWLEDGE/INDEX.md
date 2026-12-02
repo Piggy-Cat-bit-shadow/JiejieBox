@@ -1,5 +1,22 @@
 # 知识索引：按任务查找文档（Knowledge index — route first, read narrowly）
 
+## 0.1.59 上游融合入口（发布身份 `42912dab3`，树 tip `574533d3`，2026-12-02）
+
+先读 [BASELINE.md](BASELINE.md) 的「0.1.59 上游融合基线」一节与 [README.md](README.md) 顶部，那里写了本轮
+**验证过什么**、**哪些是空白**。
+
+| 你的问题 | 去哪 |
+|---|---|
+| 这一版的发布身份、pin 清单、覆盖缺口 | [BASELINE.md](BASELINE.md) 的 0.1.59 节 |
+| 上游融合到底吸收了多少 | [README.md](README.md) 顶部：101 条有处置 / 11 行行为级吸收 / `CONTENT-COMPLETE = NO` |
+| 合并为什么可信 | `scripts/ci/upstream-merge-guard.py` 的负控：历史事故合并 `012e63e95c` 被 REFUSED 12 闸 |
+| 依赖仓状态与两种交付形态 | README 顶部；`release/source-lock.json` 的 pin 表 |
+| 怎么再做一次不撒谎的刷新 | [REFRESH.md](REFRESH.md)（2026-12-02 更新） |
+| 验收规则与不变量 | [ACCEPTANCE.md](ACCEPTANCE.md)、[INVARIANTS.md](INVARIANTS.md)（正文主体仍为 0.1.46 范围） |
+
+**注意**：`v0.1.47`–`v0.1.58` 没有正文。索引里 0.1.45 / 0.1.46 及更早的条目按各自固定目标有效，
+但它们**不是当前状态**。
+
 ## 0.1.45 专题入口（固定源码 3032ca5）
 
 先读 [项目全貌](PROJECT.md)、[架构边界](ARCHITECTURE.md)、[模块校准台账](MODULE_CALIBRATION_2026-11-13.md)，再按任务进入下表。
