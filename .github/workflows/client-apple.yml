@@ -351,16 +351,6 @@ jobs:
         # exactly the same way: the app builds, signs and uploads, and installs as sing-box. Here it
         # runs against its own fixtures; the assertions that need the real pinned macOS checkout run
         # in the macos job below, which has one.
-        #
-        # APPLE_CLIENT_SHA is REQUIRED here, for the same reason the verification step below spells
-        # out: without it the name check asks `apple-client-source.sh` for the pinned revision, which
-        # with no frozen state file falls through to `git ls-remote` against the Apple repository -
-        # a network call this job has no credentials for, whose failure the resolver reports through
-        # `2>/dev/null` and the name check can only describe as "no gitlink". A 40-hex SHA short-
-        # circuits that resolution without touching the network, so the SHA comes from the resolve
-        # job's output here too.
-        env:
-          APPLE_CLIENT_SHA: ${{ needs.resolve-apple-source.outputs.apple_client_sha }}
         run: |
           set -euo pipefail
           ./scripts/ci/test-apple-signing.sh
