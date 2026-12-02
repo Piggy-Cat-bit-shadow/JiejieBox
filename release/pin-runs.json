@@ -748,48 +748,67 @@
       "event": "push",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46688556164"
-    }  ],
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
+      "run_id": 46817516956,
+      "head_sha": "2d2bd3e575d5c7ac109b59d79d4d1a1e3724a1d4",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46817516956"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Mobile contract verification",
+      "run_id": 46817516983,
+      "head_sha": "2d2bd3e575d5c7ac109b59d79d4d1a1e3724a1d4",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46817516983"
+    }
+  ],
   "child_runs": [],
   "observed_tips": [
     {
       "repo": "Piggy-Cat-bit-shadow/sing",
       "branch": "dev",
-      "tip": "4f6e9634fb3605f789d364f5ca98d0dd06b13ef5",
-      "pin": "4f6e9634fb36",
+      "tip": "0b1cc6d4448f6ca5d2e9d5e0a2b8e7c6f5d4a3b2",
+      "pin": "0b1cc6d4448f",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-01",
-      "note": "0.1.58 candidate: the checkptr-safe Windows sockaddr fix (4f6e9634fb36) is the dev tip after the fast-forward push b94641703f75..4f6e9634fb36. Observed with git ls-remote origin refs/heads/dev on 2026-12-01, after the push."
+      "observed_at": "2026-12-02",
+      "note": "0.1.59 candidate: the LazyConn/UoT tests (0b1cc6d) close the acceptance caveat."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
-      "tip": "f13bd4869eaba7d7dc6be2e93ce120dadda002bd",
-      "pin": "f13bd4869eab",
+      "tip": "586d2d0bc32f5372217f1b7a9df21475c65df8e8",
+      "pin": "586d2d0bc32f",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-01",
-      "note": "0.1.58 candidate: the dying-reaper exit fix (f13bd4869eab) is the dev tip after the fast-forward push 13fc1d5f19f1..f13bd4869eab; 13fc1d5f19f1 was the tip before that push. Observed with git ls-remote origin refs/heads/dev on 2026-12-01."
+      "observed_at": "2026-12-02",
+      "note": "0.1.59 candidate: ancestry-only merge; 53 DEFERRED items are not implemented."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
       "branch": "main",
-      "tip": "08d3812472b69168476f98f2db25f740fe08fd25",
-      "pin": "08d3812472b6",
+      "tip": "aff66bf5ed99f8b344eb3711ad55bb68ab8df8e2",
+      "pin": "aff66bf5ed99",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-11-28",
-      "note": "0.1.56 preparation: hysteria2 salamander XOR, raw-socket hand-off, packet interceptor."
+      "observed_at": "2026-12-02",
+      "note": "0.1.59 candidate: behind 0 after the quic-go pin; suite passes against it."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/quic-go",
       "branch": "sagernet",
-      "tip": "61b6144fd83e7c9d50a97c23ac3f0fd8d7a8cb30",
-      "pin": "61b6144fd83e",
+      "tip": "5dcec28705e3ad88b3cb66c27d9f4b5f2214eea5",
+      "pin": "5dcec28705e3",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-11-28",
-      "note": "0.1.56 preparation: packet codec/interceptor, ErrNoMoreStreams."
+      "observed_at": "2026-12-02",
+      "note": "0.1.59 candidate: b400 plus the stale msgx-stub deletion that fixes the linux/arm64 build."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/utls",
@@ -804,32 +823,32 @@
     {
       "repo": "Piggy-Cat-bit-shadow/wireguard-go",
       "branch": "awg3-inject",
-      "tip": "f29ef572d821b6228cc0828b9dba604b4e30ea5e",
+      "tip": "245e85678483f8db3d07444bf58f313272968d98",
       "pin": "f29ef572d821",
-      "relation": "identical",
+      "relation": "behind",
       "policy": "update",
-      "observed_at": "2026-11-29",
-      "note": "0.1.57 release line: cut from 7072faf so the release carries none of 08 unreviewed; this commit adds the truncated-tail fix and makes the retry tests run on Linux."
+      "observed_at": "2026-12-02",
+      "note": "branch advanced to 245e8567 but the kernel holds f29ef572: 245e changed tun.Device.Read and the pinned tailscale v1.102.1 fakeTUN still has the old signature (ACCEPT-WITH-CAVEAT / API-BREAK-VS-PINNED-TAILSCALE)."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-anytls",
       "branch": "main",
-      "tip": "460710636c7f86d14d80b9b1461e68fc92c59a58",
-      "pin": "460710636c7f",
+      "tip": "5400ffb6636839f6238b217b56487e7cc611787f",
+      "pin": "5400ffb66368",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-11-28",
-      "note": "0.1.56 preparation: control-frame write deadline under the write lock."
+      "observed_at": "2026-12-02",
+      "note": "0.1.59 candidate: ancestry-only merge; no tree change."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/mieru",
       "branch": "main",
-      "tip": "d89f0af1f92c2632648995f1f534d80dc405df09",
-      "pin": "d89f0af1f92c",
+      "tip": "efe3cf8a234323cb424955f8deabc56549f8b703",
+      "pin": "efe3cf8a2343",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-01",
-      "note": "0.1.58 candidate: d89f0af1f92c exposes ReceiveQuotaWaiters so a teardown test can observe the receive-quota wait directly instead of inferring it from the peer's write progress. Main tip after the fast-forward push 5f42d7bf7adb..d89f0af1f92c, observed with git ls-remote origin refs/heads/main on 2026-12-01."
+      "observed_at": "2026-12-02",
+      "note": "0.1.59 candidate: race caveat retained (test-side join gap also on the product head)."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/cronet-go",
