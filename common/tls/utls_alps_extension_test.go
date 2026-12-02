@@ -1,3 +1,5 @@
+//go:build with_utls
+
 package tls
 
 // The ALPN-retry path must keep ALPS consistent with the ALPN list it is about to offer.
