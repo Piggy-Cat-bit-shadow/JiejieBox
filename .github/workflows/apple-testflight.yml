@@ -317,12 +317,10 @@ jobs:
           # repository. Interactively that works because the operator's git/gh session is already
           # authenticated; in a runner job it does not, and the script's own checkout is silenced with
           # `>/dev/null`, so the first upload attempt died with no message right after printing the
-          # source identity. These two env vars give child git processes a token URL rewrite for the
-          # length of this step only: no credential is written to a git config file, and GitHub masks
-          # the value in the log.
-          GIT_CONFIG_COUNT: 1
-          GIT_CONFIG_KEY_0: url.https://x-access-token:${{ secrets.APPLE_RUNNER_TOKEN }}@github.com/.insteadOf
-          GIT_CONFIG_VALUE_0: https://github.com/
+          # source identity. The token is handed to git through GIT_ASKPASS below, not through a
+          # rewritten URL: a URL-embedded token also leaks through git's own error output and
+          # GIT_TRACE, and the log masker cannot be relied on to cover the percent-encoded form.
+          APPLE_RUNNER_TOKEN: ${{ secrets.APPLE_RUNNER_TOKEN }}
           # Bundle identifiers, not credentials: the repository deliberately does not hardcode them
           # (scripts/ci/apple-signing-config.sh refuses to sign without them and says so), because they
           # identify one owner's Apple account. They live in repository VARIABLES so the tree stays
@@ -354,6 +352,18 @@ jobs:
           export GH_TOKEN="$token"
           unset token
           gh auth status --hostname github.com >/dev/null
+          # Git asks this helper for credentials; the token never enters a URL, a config file or argv.
+          # The helper is 0700, lives in $RUNNER_TEMP, and is removed by the trap below with the
+          # throwaway gh config directory.
+          askpass="$RUNNER_TEMP/git-askpass-$GITHUB_RUN_ID.sh"
+          printf '%s\n' '#!/bin/sh' \
+            'case "$1" in' \
+            '  *Username*) printf "%s\n" x-access-token ;;' \
+            '  *) printf "%s\n" "$APPLE_RUNNER_TOKEN" ;;' \
+            'esac' > "$askpass"
+          chmod 700 "$askpass"
+          export GIT_ASKPASS="$askpass"
+          trap 'rm -rf "$GH_CONFIG_DIR" "$askpass"' EXIT
           echo "gh: authenticated for this step only (throwaway config dir)"          # A fresh DerivedData per run: two platforms in one run and a stale cache from a previous
           # release must not be able to contribute an artifact to this one.
           export APPLE_DERIVED_DATA="$RUNNER_TEMP/DerivedData-$KERNEL_TAG-$GITHUB_RUN_ID"
@@ -393,6 +403,23 @@ jobs:
             rm -rf "$work"
           else
             echo "no profile staging directory for this run; nothing to remove or restore"
+          fi
+
+      # The login keychain was unlocked (and its partition ACL relaxed) for signing. A self-hosted
+      # runner is persistent, so leaving it unlocked would let every later job on this Mac use the
+      # signing identity without the password. Lock it back even when the job failed.
+      # Follow-up (required, not done here): move to a dedicated signing keychain so the partition
+      # relaxation never touches the login keychain at all.
+      - name: lock the login keychain when the job ends
+        if: always()
+        timeout-minutes: 1
+        run: |
+          set -uo pipefail
+          keychain="$HOME/Library/Keychains/login.keychain-db"
+          if security lock-keychain "$keychain" 2>/dev/null; then
+            echo "login keychain locked"
+          else
+            echo "login keychain was already locked or could not be locked"
           fi
 
       - name: summary
