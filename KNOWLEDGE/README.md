@@ -7,7 +7,7 @@
 树 tip 是**当前消费**。
 
 本轮知识库只做两件事：把入口对齐到 0.1.59，并把本轮**真正验证过**的东西写下来。**不宣称补齐
-0.1.47–0.1.58**——那 12 个版本没有正文，见下方「覆盖缺口」。
+0.1.47–0.1.58**——其中 0.1.47–0.1.57 共 11 个版本没有正文，0.1.58 只有一段发布事实块，见下方「覆盖缺口」。
 
 ### 本轮确立的、有证据的事实
 
@@ -18,7 +18,7 @@
 - **101 条上游提交全部有处置，行为级吸收只有 11 行**（上游 10 + 我方 1）。**证据等级说明**：台账 `DISPOSITION-101.md`、`relands.tsv`、`recheck-H-39.md` 都**不在本仓树内**（在审核交付目录），所以这一条依据合并提交 `7347a794c` 的正文，**未在本 checkout 内独立复跑**。
 - **合并守卫有负控**：历史事故合并 `012e63e95c` 被 `scripts/ci/upstream-merge-guard.py` **REFUSED 12 闸**，
   真实合并 PASS。守卫存在的意义就是能拒绝，而不只是能通过。
-- **8 个依赖仓已合并且 behind 0**，按交付形态分四类：**4 个内容合并**（`sing`、`quic-go`、`sing-quic`、`mieru`）、**1 个分支已合并但内核保持旧 pin**（`wireguard-go`，见下一条）、**1 个无需合并**（`utls`，已 behind 0）、**2 个仅记录祖先**（`sing-tun` 零 Go 差异且 53 条 `DEFERRED`；`sing-anytls` 已被我方 `f386524` 超集覆盖）、**1 个生成线未重建**（`cronet-go` 的源码修复在其 fork 的 `main`，`go` 线未重建）。逐条以 [BASELINE.md](BASELINE.md) 的 pin 表为准。
+- **9 个依赖仓（10 个 Go 模块，`cronet-go` 占两个）逐条有处置**，按交付形态分五类，合计 9：**4 个内容合并**（`sing`、`quic-go`、`sing-quic`、`mieru`）、**1 个保持旧 pin**（`wireguard-go`，分支头已到 `245e8567`、pin 仍 `f29ef572`，`relation=behind`，见下一条）、**1 个无需合并**（`utls`，pin 与跟踪分支头一致）、**2 个仅记录祖先**（`sing-tun` 零 Go 差异且 53 条 `DEFERRED`；`sing-anytls` 已被我方 `f386524` 超集覆盖）、**1 个生成线未重建**（`cronet-go` 的源码修复在其 fork 的 `main`，`go` 线未重建）。**其中 8 个的 pin 与跟踪分支头一致，只有 `wireguard-go` 仍 behind**，依据是 `release/pin-runs.json` 的 `observed_tips[].relation`；逐条 pin 以 [BASELINE.md](BASELINE.md) 的 pin 表为准。
 - **`wireguard-go` 分支已前进但内核不消费**：新分支改了 `tun.Device.Read` 签名，钉住的 tailscale
   `v1.102.1` 仍是旧签名；pin 保持 `f29ef572d821`。
 - **发布前门禁四项全绿**（对应**树 tip** 的锁 `0514dece96a6`，不是 `v0.1.59` tag 剥离的 `ff5af4f39bd5`），包括「pin 必须被真实运行构建过」：`release-freeze.py verify --lock release/source-lock.json --strict`、
@@ -29,14 +29,16 @@
 
 ### 覆盖缺口（必须显式记录，不许写成已覆盖）
 
-`v0.1.47` 到 `v0.1.57` 共 **11 个已发布版本没有任何正文**；`v0.1.58` 只有 [发布与 TestFlight 事实块](modules/ci-release.md) 里的一段，**没有逐版校准**。核实命令（两条都要跑：第一条证明 tag 存在，第二条才证明正文缺失）：
+`v0.1.47` 到 `v0.1.57` 共 **11 个已发布版本没有任何正文**；`v0.1.58` 只有 [发布与 TestFlight 事实块](modules/ci-release.md) 里的一段，**没有逐版校准**。核实命令（两条都要跑：第一条证明 tag 存在，第二条只证明 0.1.47–0.1.57 没有节标题）：
 
 ```bash
 # 1) the tags exist
 git ls-remote --tags origin | grep -E 'refs/tags/v0\.1\.(4[7-9]|5[0-8])\^\{\}$'
-# 2) which versions actually have body text (0.1.57 and earlier: none)
-grep -rl '0\.1\.5[7-8]' KNOWLEDGE/
+# 2) the only 0.1.50–0.1.58 section heading in the tree is the 0.1.58 fact block
+git grep -n -E '^## .*0\.1\.5[0-8]' -- KNOWLEDGE/
 ```
+
+第二条的预期输出只有一行 `KNOWLEDGE/modules/ci-release.md:3:## v0.1.58 发布事实与 TestFlight 状态`。它证明的是**没有 0.1.47–0.1.57 的专题节**，不能证明「0.1.58 只有一段」——那段的存在与边界要在 `modules/ci-release.md` 里直接读。
 
 本节之前的最后一篇逐版专题是 `0.1.46`（2026-11-13）。所以：**0.1.46 之前的模块级结论仍按各自固定目标计算增量；
 0.1.47 到 0.1.58 之间没有逐版校准**（0.1.58 只有发布事实块）。要补这一段，正确做法是按 [REFRESH.md](REFRESH.md) 的流程逐版做，
