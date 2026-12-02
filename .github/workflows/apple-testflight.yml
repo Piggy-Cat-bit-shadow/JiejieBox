@@ -17,10 +17,10 @@ name: Apple TestFlight
 # # Why it defaults to `preflight`
 #
 # The certificate and its private key never leave the signing Mac: the identity lives in that Mac's
-# login keychain and the App Store Connect session in Xcode. The workflow does store the login
-# keychain password (`KEYCHAIN_PASSWORD`) so the runner can unlock it, and the 11 App Store profiles
-# as secrets so a clean runner can install the same bytes for the length of a run; neither carries
-# the signing private key.
+# login keychain and the App Store Connect session in Xcode. The login-keychain password also stays
+# on the Mac, in ~/.config/jiejie/keychain-password (0600); the runner reads it only to unlock the
+# keychain for this job. The 11 App Store profiles are stored as secrets so a clean runner can
+# install the same bytes for the length of a run; they carry no private key.
 #
 # `preflight` reads the environment and proves the distribution identity can actually sign a
 # throwaway binary, without archiving or uploading. It must never print a certificate name, a
@@ -138,13 +138,23 @@ jobs:
           echo "version ok : $version"
 
       - name: unlock the signing keychain
-        env:
-          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
         run: |
           set -euo pipefail
-          if [ -z "${KEYCHAIN_PASSWORD:-}" ]; then
-            echo "FAIL: repository secret KEYCHAIN_PASSWORD is not set." >&2
-            echo "      Set it to this Mac's login password, the password that unlocks login.keychain-db." >&2
+          password_file="$HOME/.config/jiejie/keychain-password"
+          if [ ! -r "$password_file" ]; then
+            echo "FAIL: $password_file is missing or unreadable." >&2
+            echo "      Create it on this Mac with the login keychain password, mode 0600." >&2
+            exit 1
+          fi
+          mode="$(stat -f %Lp "$password_file")"
+          if [ "$mode" != "600" ]; then
+            echo "FAIL: $password_file has mode $mode; expected 600." >&2
+            echo "      Run: chmod 600 \"$password_file\"" >&2
+            exit 1
+          fi
+          KEYCHAIN_PASSWORD="$(cat "$password_file")"
+          if [ -z "$KEYCHAIN_PASSWORD" ]; then
+            echo "FAIL: $password_file is empty." >&2
             exit 1
           fi
           keychain="$HOME/Library/Keychains/login.keychain-db"
@@ -152,6 +162,7 @@ jobs:
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$keychain"
           security set-key-partition-list \
             -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$keychain"
+          unset KEYCHAIN_PASSWORD
           echo "keychain unlocked; codesign may use its identities without a GUI prompt"
 
       - name: preflight the signing environment (probe only, no archive or upload)
@@ -207,8 +218,8 @@ jobs:
                 echo "FAIL: the distribution identity is listed but cannot be used from this session:" >&2
                 sed 's/^/  /' "$probe/sign.err" >&2 || true
                 echo "  errSecInternalComponent here means the keychain unlock above did not take effect." >&2
-                echo "  Check that KEYCHAIN_PASSWORD is the password for login.keychain-db and that the" >&2
-                echo "  Apple Distribution private key is in that keychain." >&2
+                echo "  Check ~/.config/jiejie/keychain-password (0600) and that the Apple Distribution" >&2
+                echo "  private key is in login.keychain-db." >&2
                 exit 1
               fi
             fi
