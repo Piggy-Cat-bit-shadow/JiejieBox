@@ -681,6 +681,12 @@ func (m *ReferenceManager) applyKeepIdle(keepIdle map[any]bool, target idleTarge
 	keepIdle[target.value] = target.keep
 	previous, tracked := m.keepIdle[target.value]
 	if tracked && previous == target.keep {
+		// Upstream also re-issues SetKeepIdleConnections(false) here for on-demand endpoints, so that a
+		// tunnel which resumed on its own is told to go idle again. That is NOT taken yet: this fork's
+		// on-demand contract (route/reference_activity_test.go, and the five production kinds modelled
+		// in reference_pause_test.go) treats keep=false as "cut the flows this tunnel carries", and
+		// re-asserting it on an unchanged wish can cut a flow that opened between two passes. Whether a
+		// repeat is safe depends on each endpoint kind's idempotency, which is its own review.
 		return
 	}
 	if !target.keep {

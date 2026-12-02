@@ -115,6 +115,7 @@ type Endpoint struct {
 	onDemand          bool
 	suspendAccess     sync.Mutex
 	idleRequested     atomic.Bool
+	suspendPending    atomic.Bool
 	resumeDone        chan struct{}
 	resumePending     atomic.Bool
 	suspended         atomic.Bool
@@ -645,10 +646,17 @@ func (t *Endpoint) OnDemand() bool {
 }
 
 func (t *Endpoint) SetKeepIdleConnections(keep bool) {
-	t.idleRequested.Store(!keep)
+	wasIdleRequested := t.idleRequested.Swap(!keep)
 	if !keep {
 		t.suspendAccess.Lock()
-		t.suspendLocked()
+		if t.resumeDone == nil {
+			t.suspendLocked()
+		} else if !wasIdleRequested {
+			// A resume is in flight. Suspending now would fight it, and dropping the request would
+			// leave the endpoint resumed while idle; record it so suspendIfRequested retries once the
+			// resume settles.
+			t.suspendPending.Store(true)
+		}
 		t.suspendAccess.Unlock()
 		return
 	}
@@ -669,11 +677,13 @@ func (t *Endpoint) requestResume() {
 }
 
 func (t *Endpoint) suspendIfRequested() {
-	if !t.idleRequested.Load() {
+	// suspendPending, not idleRequested: a suspension that was requested while a resume was in flight
+	// is pending, not satisfied, and idleRequested alone cannot tell those apart.
+	if !t.suspendPending.Load() {
 		return
 	}
 	t.suspendAccess.Lock()
-	if t.idleRequested.Load() {
+	if t.suspendPending.Load() && t.idleRequested.Load() {
 		t.suspendLocked()
 	}
 	t.suspendAccess.Unlock()
@@ -685,8 +695,12 @@ func (t *Endpoint) suspendLocked() {
 	}
 	localBackend := t.localBackend.Load()
 	if localBackend == nil || localBackend.State() != ipn.Running {
+		// Not ready yet. The request must survive: clearing the flag here would leave the endpoint
+		// resumed forever, which is the bug this flag exists to prevent.
+		t.suspendPending.Store(true)
 		return
 	}
+	t.suspendPending.Store(false)
 	_, err := localBackend.EditPrefs(&ipn.MaskedPrefs{
 		Prefs:          ipn.Prefs{WantRunning: false},
 		WantRunningSet: true,
@@ -699,7 +713,9 @@ func (t *Endpoint) suspendLocked() {
 }
 
 func (t *Endpoint) resume(ctx context.Context) error {
-	t.idleRequested.Store(false)
+	// idleRequested is deliberately NOT cleared here: a resume does not cancel the caller's wish to be
+	// idle. Clearing it meant the next idle evaluation saw "keep", so an endpoint that resumed for one
+	// connection stayed resumed after it finished.
 	if !t.suspended.Load() {
 		return nil
 	}
