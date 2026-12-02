@@ -189,6 +189,7 @@ def main():
         notes.append("gate 2: first parent is the frozen candidate (%s)" % resolved_first_parent[:10])
 
     # 3. the ledger must be closed, row by row - a summary can say LOST 0 while rows say pending
+    counts = {}
     if not os.path.isfile(args.disposition):
         failures.append("gate 3: ledger %s not found" % args.disposition)
     else:
@@ -252,6 +253,14 @@ def main():
             # context to explain a discrepancy rather than a pass/fail signal.
             if total and matched_fp == 0 and matched_all == 0:
                 failures.append("gate 4: no upstream commit has a patch anywhere in the first-parent ancestry")
+            # Agreement with the ledger, at the only strength the measure allows: the inventory is a
+            # lower bound on how many upstream commits the fork has a diff for, so it must at least
+            # reach the number of rows the ledger claims are matched. An inventory that cannot reach
+            # the claim means the ledger counts commits the history has no diff for.
+            claimed = counts.get("MATCHED-H", 0) + counts.get("MATCHED-R", 0) + counts.get("SAMPLED-NOT-RECHECKED", 0)
+            if claimed and matched_all < claimed:
+                failures.append("gate 4: the ledger claims %d matched commits but the inventory finds only %d "
+                                "anywhere in the ancestry" % (claimed, matched_all))
             notes.append("gate 4: %d of %d upstream commits match on the first-parent chain, %d across "
                          "all ancestry (the gap is absorption via merges, which ancestry alone cannot "
                          "distinguish from absorption via a discarded branch)"
