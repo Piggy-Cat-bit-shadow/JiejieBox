@@ -179,6 +179,25 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > bundle.zip
           printf '%s  bundle.zip\n' "${ARTIFACT_DIGEST#sha256:}" | sha256sum -c -
           unzip -q bundle.zip -d upload
+      - name: Require an approved candidate before any release write
+        env:
+          APPROVAL_VERSION: ${{ needs.freeze.outputs.version }}
+        run: |
+          set -euo pipefail
+          # Section 5 of the release contract: nothing is published, tagged or uploaded until a
+          # machine-verifiable approval record exists for THIS commit and THIS version. The record
+          # binds the candidate SHA, the frozen release inputs and the evidence that was green at
+          # that SHA; it is written only by .github/workflows/release-approval.yml behind the
+          # release-approval environment. A self-declared file, a workflow that approves itself and a
+          # tag pushed by hand are all refused by the checker.
+          if ! bash scripts/ci/release-approval.sh check \
+            --candidate "$GITHUB_SHA" \
+            --version "$APPROVAL_VERSION" \
+            --workflow kernel-release.yml; then
+            bash scripts/ci/release-approval.sh print-required \
+              --version "$APPROVAL_VERSION" --candidate "$GITHUB_SHA" >&2
+            exit 1
+          fi
       - name: Promote the verified bundle to a stable Release
         run: bash scripts/ci/publish-kernel-candidate.sh
       - name: Record the Satelite release handoff

@@ -52,6 +52,9 @@ on:
       - ".github/workflows/kernel-release.yml"
       - "scripts/ci/publish-kernel-candidate.sh"
       - "scripts/ci/test-publish-kernel-candidate.sh"
+      - "scripts/ci/release-approval.sh"
+      - "scripts/ci/test-release-approval.sh"
+      - ".github/workflows/release-approval.yml"
       - ".github/workflows/release-contract-verify.yml"
       - ".github/workflows/release-prepare.yml"
       - ".github/workflows/client-desktop-windows.yml"
@@ -402,7 +405,9 @@ jobs:
                    scripts/ci/test-desktop-source-identity.sh \
                    scripts/ci/require-executed-coverage.sh \
                    scripts/ci/require-executed-coverage.test.sh \
-                   scripts/ci/test-publish-kernel-candidate.sh; do
+                   scripts/ci/test-publish-kernel-candidate.sh \
+                   scripts/ci/release-approval.sh \
+                   scripts/ci/test-release-approval.sh; do
             if ! bash -n "$f"; then
               echo "FAIL: $f does not parse" >&2
               exit 1
@@ -418,11 +423,29 @@ jobs:
           # claim, not a gate - and this repository has already shipped a check that could not fail.
           #
           # The fixtures run the real script in a throwaway repo with a stub `gh`, so no case can reach
-          # GitHub. They assert the specific refusal, not merely a non-zero exit: the two early cases
-          # must stop BEFORE any `gh` call, and the digest case must fail on sha256sum's own "FAILED".
+          # GitHub. Each case asserts an EXACT exit code plus the specific refusal text: the early
+          # cases must stop BEFORE any `gh` call, the digest case must fail on sha256sum's own
+          # "FAILED", and the release-side cases (tag pointing elsewhere, duplicate release, asset
+          # digest conflict, asset the bundle does not produce) must name what they refused. An exact
+          # exit code matters: the previous substring check accepted "exit:127" for "exit:1", so a
+          # command that was never found passed for a designed refusal.
           set -euo pipefail
           mkdir -p verify-logs
           bash scripts/ci/test-publish-kernel-candidate.sh 2>&1 | tee verify-logs/publish-gate-fixtures.log
+
+      - name: the release approval gate actually refuses unapproved releases
+        if: always()
+        run: |
+          # The approval record is the only thing standing between a reviewed candidate and a release
+          # write, so reading the checker proves nothing. These fixtures build throwaway repositories
+          # with a bare `origin` and run the real checker against a real annotated tag. They cover the
+          # three rejections the release process needs by name - bypass, reuse of an older record, and
+          # a candidate whose inputs changed after approval - plus conditional verdicts, failed
+          # evidence and a surface the record does not list. Every case asserts an exact exit code and
+          # the specific refusal text.
+          set -euo pipefail
+          mkdir -p verify-logs
+          bash scripts/ci/test-release-approval.sh 2>&1 | tee verify-logs/release-approval-fixtures.log
 
       - name: the workflow files parse and keep their guards
         if: always()

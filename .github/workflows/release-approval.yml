@@ -1,0 +1,222 @@
+name: Release approval
+# The ONLY writer of a release approval record.
+#
+# A release may not write anything until `scripts/ci/release-approval.sh check` finds an approved
+# candidate, and that record only exists because a person ran THIS workflow. Two things make it
+# "protected" rather than merely "available":
+#
+#   1. `environment: release-approval` - the run does not start until the reviewers configured on that
+#      GitHub Environment approve it, and only the accounts in its reviewer list can approve.
+#   2. the record is an immutable annotated tag whose body is the verdict. Nothing in the tree can
+#      grant an approval, a workflow cannot approve itself, and re-running this workflow for the same
+#      version refuses instead of replacing the existing record.
+#
+# The one-time owner setup is in docs/RELEASE-WINDOWS.md: create the `release-approval` Environment,
+# add the approvers as required reviewers, and restrict it to protected branches.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Kernel version this verdict approves (must equal release/JIEJIE_VERSION at the candidate)'
+        required: true
+        type: string
+      candidate_sha:
+        description: 'Full 40-character commit id of the candidate being approved'
+        required: true
+        type: string
+      verdict:
+        description: 'Only "pass" can authorise a release. conditional/reject record a refusal and write nothing.'
+        required: true
+        default: pass
+        type: choice
+        options:
+          - pass
+          - conditional
+          - reject
+      review_source:
+        description: 'Where the verdict can be read back: review id, thread id or URL'
+        required: true
+        type: string
+      satelite_version:
+        description: 'Satelite client version shipped with this kernel'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: release-approval
+  cancel-in-progress: false
+
+jobs:
+  record:
+    name: record the verdict
+    runs-on: ubuntu-latest
+    environment: release-approval
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: refuse anything but an unconditional pass
+        env:
+          VERDICT: ${{ inputs.verdict }}
+        run: |
+          set -euo pipefail
+          if [ "$VERDICT" != "pass" ]; then
+            # A conditional or rejected verdict is not a weaker approval: it is a refusal, and there
+            # is nothing to publish. Writing it as a tag would only create something the checker has
+            # to refuse later, so nothing is written at all.
+            echo "::error::verdict '$VERDICT' records no approval; nothing was written. A release needs 'pass'."
+            exit 1
+          fi
+
+      - name: verify the candidate and its frozen release inputs
+        env:
+          VERSION: ${{ inputs.version }}
+          CANDIDATE: ${{ inputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::candidate '$CANDIDATE' is not a full lowercase commit id"; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]] || { echo "::error::version '$VERSION' is not x.y.z"; exit 1; }
+          git cat-file -e "$CANDIDATE^{commit}" 2>/dev/null || {
+            echo "::error::$CANDIDATE is not in this repository; an approval must name a commit that exists"
+            exit 1
+          }
+          tree_version="$(git show "$CANDIDATE:release/JIEJIE_VERSION" | tr -d '\r')"
+          test "$tree_version" = "$VERSION" || {
+            echo "::error::release/JIEJIE_VERSION at $CANDIDATE is '$tree_version', not '$VERSION'"
+            exit 1
+          }
+          # The version must not be published yet: approving a version that already has a public tag
+          # would attach a fresh verdict to an immutable release.
+          existing="$(git ls-remote --tags origin "refs/tags/v$VERSION")"
+          test -z "$existing" || {
+            echo "::error::v$VERSION is already tagged on the remote; an approval is for a version that is not published"
+            exit 1
+          }
+          echo "JIEJIE_TREE_VERSION=$tree_version" >> "$GITHUB_ENV"
+
+      - name: collect the gate evidence at this candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          CANDIDATE: ${{ inputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          evidence='[]'
+          # The two gates that must already be green at the exact candidate: the source gate and the
+          # release-tooling gate. A green from another commit, or from before the candidate existed,
+          # is not evidence for this candidate.
+          for workflow in verify.yml release-contract-verify.yml; do
+            row="$(gh run list --workflow "$workflow" --commit "$CANDIDATE" --limit 50 \
+              --json databaseId,headSha,conclusion \
+              --jq '[.[] | select(.headSha == "'"$CANDIDATE"'" and .conclusion == "success")][0] | if . == null then "" else "\(.databaseId) \(.headSha)" end')"
+            if [ -z "$row" ]; then
+              echo "::error::$workflow has no completed success at $CANDIDATE. Run it at this commit first: a release cannot be approved on evidence from another tree."
+              exit 1
+            fi
+            run_id="${row%% *}"
+            head_sha="${row##* }"
+            evidence="$(jq -c --arg wf "$workflow" --argjson id "$run_id" --arg sha "$head_sha" \
+              '. + [{workflow: $wf, run_id: $id, head_sha: $sha, conclusion: "success"}]' <<<"$evidence")"
+            echo "evidence: $workflow run $run_id at $head_sha"
+          done
+          echo "APPROVAL_EVIDENCE=$evidence" >> "$GITHUB_ENV"
+
+      - name: refuse to replace an existing record
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          existing="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/release-approval/v$VERSION" --jq 'length')"
+          if [ "$existing" != "0" ]; then
+            echo "::error::an approval record for v$VERSION already exists. A second approval would replace a review that a release may already be relying on; delete it deliberately first if that is intended."
+            exit 1
+          fi
+
+      - name: write the approval record
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+          CANDIDATE: ${{ inputs.candidate_sha }}
+          REVIEW_SOURCE: ${{ inputs.review_source }}
+          SATELITE_VERSION: ${{ inputs.satelite_version }}
+        run: |
+          set -euo pipefail
+          lock_blob="$(git rev-parse "$CANDIDATE:release/source-lock.json")"
+          record="$(jq -n \
+            --arg version "$VERSION" \
+            --arg candidate "$CANDIDATE" \
+            --arg blob "$lock_blob" \
+            --arg reviewer "${GITHUB_ACTOR}" \
+            --arg source "$REVIEW_SOURCE" \
+            --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --argjson evidence "$APPROVAL_EVIDENCE" \
+            --arg satelite "$SATELITE_VERSION" \
+            '{
+              schema: 1,
+              version: $version,
+              candidate_sha: $candidate,
+              source_lock_blob: $blob,
+              verdict: "pass",
+              reviewer: $reviewer,
+              review_source: $source,
+              approved_at: $at,
+              workflows: ["kernel-release.yml", "apple-testflight.yml"],
+              evidence: $evidence,
+              client_plan: {
+                satelite: $satelite,
+                ios_testflight: $version,
+                macos_testflight: $version
+              }
+            }')"
+          tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags" \
+            -f tag="release-approval/v$VERSION" \
+            -f message="$record" \
+            -f object="$CANDIDATE" \
+            -f type=commit \
+            --jq .sha)"
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/release-approval/v$VERSION" \
+            -f sha="$tag_sha" >/dev/null
+          echo "approval record: release-approval/v$VERSION -> tag object $tag_sha"
+
+      - name: prove the reader accepts what the writer wrote
+        env:
+          VERSION: ${{ inputs.version }}
+          CANDIDATE: ${{ inputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          # The writer is worthless if the reader refuses its own output, and the publish job is the
+          # one that has to be able to release. Running the real checker here - with the record the
+          # previous step just created - is the only way to know before the release window.
+          git fetch --quiet --no-tags origin "refs/tags/release-approval/v$VERSION:refs/tags/release-approval/v$VERSION"
+          bash scripts/ci/release-approval.sh check \
+            --candidate "$CANDIDATE" \
+            --version "$VERSION" \
+            --workflow kernel-release.yml
+
+      - name: summarise
+        env:
+          VERSION: ${{ inputs.version }}
+          CANDIDATE: ${{ inputs.candidate_sha }}
+          REVIEW_SOURCE: ${{ inputs.review_source }}
+        run: |
+          {
+            echo "### Release approval recorded"
+            echo "- version: \`v$VERSION\`"
+            echo "- candidate: \`$CANDIDATE\`"
+            echo "- reviewer: \`$GITHUB_ACTOR\` (via the release-approval environment)"
+            echo "- review source: $REVIEW_SOURCE"
+            echo "- record: \`refs/tags/release-approval/v$VERSION\`"
+            echo
+            echo "The kernel publish job refuses to write without this record. Client surfaces consume the"
+            echo "kernel tag, which cannot exist unless this record did."
+          } >> "$GITHUB_STEP_SUMMARY"

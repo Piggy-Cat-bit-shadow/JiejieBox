@@ -4,6 +4,13 @@ set -euo pipefail
 tag="v${VERSION:?}"
 gate=./scripts/ci/release-artifacts.sh
 repo="${GITHUB_REPOSITORY:?}"
+
+# Every comparison below reads jq's output as shell text. Windows builds of jq end their output lines
+# with CRLF, and an untrimmed CR turns an equal digest into a "conflict" and a valid asset name into a
+# mismatch - a refusal for a reason that has nothing to do with the release. Normalise once here
+# instead of at each call site; `pipefail` keeps jq's own exit status on the pipeline.
+jq() { command jq "$@" | tr -d '\r'; }
+
 test "$(git rev-parse HEAD)" = "${GITHUB_SHA:?}"
 test "$(cat release/JIEJIE_VERSION)" = "$VERSION"
 printf '%s  upload/SHA256SUMS\n' "${BUNDLE_HASHES:?}" | sha256sum -c -
@@ -22,12 +29,21 @@ else
   git push origin "refs/tags/$tag"
 fi
 git fetch origin "refs/tags/$tag:refs/tags/$tag"
-test "$(git rev-parse "$tag^{commit}")" = "$GITHUB_SHA"
+actual="$(git rev-parse "$tag^{commit}")"
+if [ "$actual" != "$GITHUB_SHA" ]; then
+  echo "refusing to publish: remote tag $tag points at $actual, not the candidate $GITHUB_SHA" >&2
+  exit 1
+fi
 
 # Find a draft as well as a public release. Only add absent assets to a draft.
 # Conflicting assets are never overwritten.
 gh api --paginate --slurp "repos/$repo/releases?per_page=100" |
-  jq -e --arg tag "$tag" '[.[][] | select(.tag_name == $tag)] | if length <= 1 then .[0] // {} else error("duplicate release") end' > release.json
+  jq -e --arg tag "$tag" '[.[][] | select(.tag_name == $tag)]' > release-matches.json
+if [ "$(jq 'length' release-matches.json)" -gt 1 ]; then
+  echo "refusing to publish: more than one release already carries $tag; a duplicate cannot be resolved automatically" >&2
+  exit 1
+fi
+jq '.[0] // {}' release-matches.json > release.json
 if [ "$(jq -r '.id // empty' release.json)" = "" ]; then
   gh release create "$tag" --verify-tag --draft --title "$tag" --notes-file .github/RELEASE_NOTES.md
   draft=true
@@ -42,7 +58,10 @@ verify_assets() {
   gh api --paginate --slurp "repos/$repo/releases/$(cat release-id)/assets?per_page=100" |
     jq '[.[][]]' > release-assets.json
   while IFS= read -r name; do
-    grep -Fxq "upload/$name" <<<"$assets"
+    if ! grep -Fxq "upload/$name" <<<"$assets"; then
+      echo "refusing to publish: release $tag already carries $name, which this bundle does not produce" >&2
+      exit 1
+    fi
   done < <(jq -r '.[].name' release-assets.json)
   while IFS= read -r path; do
     name="${path##*/}"
@@ -50,7 +69,11 @@ verify_assets() {
     if [ -z "$digest" ] && [ "$allow_missing" = true ]; then
       missing+=("$path")
     else
-      test "$digest" = "sha256:$(sha256sum "$path" | cut -d ' ' -f 1)"
+      expected="sha256:$(sha256sum "$path" | cut -d ' ' -f 1)"
+      if [ "$digest" != "$expected" ]; then
+        echo "refusing to publish: existing asset $name has digest $digest, the staged bundle has $expected" >&2
+        exit 1
+      fi
     fi
   done <<<"$assets"
   if [ "${#missing[@]}" -gt 0 ]; then
