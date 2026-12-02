@@ -43,7 +43,7 @@
 
 前表最初记录**整合分支** `work/integration-2026-11-13`（pin 提交 `427889cf24b`）上的 pin，现已并入 `testing`；
 取自 `git ls-tree` 与 `release/source-lock.json`，并由
-`release-freeze.py verify --strict` 与 `check-libbox-abi.sh --pin-only` 双重核对。
+`release-freeze.py verify --lock release/source-lock.json --strict` 与 `check-libbox-abi.sh --pin-only` 双重核对。
 
 四个值对应本窗口五条整合分支里需要改 pin 的三条（android 的整合分支是 fast-forward，
 最终提交与源分支相同）：

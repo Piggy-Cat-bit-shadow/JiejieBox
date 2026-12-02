@@ -1,5 +1,57 @@
 # 分支知识库（Fork knowledge base）
 
+## 0.1.59 与上游融合（2026-12-02）
+
+已发布 `v0.1.59` 的 tag 剥离到 `42912dab39acbd944642bbabfaaa5b4225353828`；产品树在本节写作时更晚，为
+`574533d32e6a`（`release: record the runs that built the new pin set`）。两者都要看：tag 剥离是**发布身份**，
+树 tip 是**当前消费**。
+
+本轮知识库只做两件事：把入口对齐到 0.1.59，并把本轮**真正验证过**的东西写下来。**不宣称补齐
+0.1.47–0.1.58**——其中 0.1.47–0.1.57 共 11 个版本没有正文，0.1.58 只有一段发布事实块，见下方「覆盖缺口」。
+
+### 本轮确立的、有证据的事实
+
+- **上游祖先同步已完成**：`SagerNet/sing-box@testing` 的 `21ce047e1941` 已是产品分支祖先，behind 0
+  （合并提交 `7347a794c`；`git rev-list --count HEAD..21ce047e1941` = 0）。
+- **该合并树与第一父逐字节相同**（`git diff 1c7536a083 7347a794c` 为空，合并树 `05b59218db`），因此
+  **`CONTENT-COMPLETE = NO`**。
+- **101 条上游提交全部有处置，行为级吸收只有 11 行**（上游 10 + 我方 1）。**证据等级说明**：台账 `DISPOSITION-101.md`、`relands.tsv`、`recheck-H-39.md` 都**不在本仓树内**（在审核交付目录），所以这一条依据合并提交 `7347a794c` 的正文，**未在本 checkout 内独立复跑**。
+- **合并守卫有负控**：历史事故合并 `012e63e95c` 被 `scripts/ci/upstream-merge-guard.py` **REFUSED 12 闸**，
+  真实合并 PASS。守卫存在的意义就是能拒绝，而不只是能通过。
+- **9 个依赖仓（10 个 Go 模块，`cronet-go` 占两个）逐条有处置**，按交付形态分五类，合计 9：**4 个内容合并**（`sing`、`quic-go`、`sing-quic`、`mieru`）、**1 个保持旧 pin**（`wireguard-go`，分支头已到 `245e8567`、pin 仍 `f29ef572`，`relation=behind`，见下一条）、**1 个无需合并**（`utls`，pin 与跟踪分支头一致）、**2 个仅记录祖先**（`sing-tun` 零 Go 差异且 53 条 `DEFERRED`；`sing-anytls` 已被我方 `f386524` 超集覆盖）、**1 个生成线未重建**（`cronet-go` 的源码修复在其 fork 的 `main`，`go` 线未重建）。**其中 8 个的 pin 与跟踪分支头一致，只有 `wireguard-go` 仍 behind**，依据是 `release/pin-runs.json` 的 `observed_tips[].relation`；逐条 pin 以 [BASELINE.md](BASELINE.md) 的 pin 表为准。这里的 behind 只比较依赖仓；客户端 `clients/desktop` 是 `report` 策略且同样落后，见 [BASELINE.md](BASELINE.md) 的客户端行。
+- **`wireguard-go` 分支已前进但内核不消费**：新分支改了 `tun.Device.Read` 签名，钉住的 tailscale
+  `v1.102.1` 仍是旧签名；pin 保持 `f29ef572d821`。
+- **发布前门禁四项全绿**（对应**树 tip** 的锁 `0514dece96a6`，不是 `v0.1.59` tag 剥离的 `ff5af4f39bd5`），包括「pin 必须被真实运行构建过」：`release-freeze.py verify --lock release/source-lock.json --strict`、
+  `check-pin-runs.py`（"every pin in the lock is carried by an executed run at the same pin set"）、
+  `check-knowledge-facts.py`、`check-release-workflows.py`。
+- **TestFlight 走 self-hosted macOS + 本地 0600 口令文件**（运行 `46812286358` / `46812460471`）；
+  签名链路的凭据处理另有独立安全审核，不并入本文结论。
+
+### 覆盖缺口（必须显式记录，不许写成已覆盖）
+
+`v0.1.47` 到 `v0.1.57` 共 **11 个已发布版本没有任何正文**；`v0.1.58` 只有 [发布与 TestFlight 事实块](modules/ci-release.md) 里的一段，**没有逐版校准**。核实命令（两条都要跑：第一条证明 tag 存在，第二条只证明 0.1.47–0.1.57 没有节标题）：
+
+```bash
+# 1) the tags exist
+git ls-remote --tags origin | grep -E 'refs/tags/v0\.1\.(4[7-9]|5[0-8])\^\{\}$'
+# 2) the only 0.1.47–0.1.58 section heading in the tree is the 0.1.58 fact block
+git grep -n -E '^## .*0\.1\.(4[7-9]|5[0-8])' -- KNOWLEDGE/
+```
+
+第二条的预期输出只有一行 `KNOWLEDGE/modules/ci-release.md:3:## v0.1.58 发布事实与 TestFlight 状态（Release facts and the TestFlight claim state）`。它证明的是**没有 0.1.47–0.1.57 的专题节**，不能证明「0.1.58 只有一段」——那段的存在与边界要在 `modules/ci-release.md` 里直接读。
+
+本节之前的最后一篇逐版专题是 `0.1.46`（2026-11-13）。所以：**0.1.46 之前的模块级结论仍按各自固定目标计算增量；
+0.1.47 到 0.1.58 之间没有逐版校准**（0.1.58 只有发布事实块）。要补这一段，正确做法是按 [REFRESH.md](REFRESH.md) 的流程逐版做，
+并像本文这样给每条结论配可复跑证据，而不是把发布说明抄成知识。
+
+### 读什么（当前真相在哪）
+
+- 事实与规则：[ACCEPTANCE.md](ACCEPTANCE.md)、[INVARIANTS.md](INVARIANTS.md) —— 这两个文件在 2026-12-02 被修正过，
+  但它们的**正文主体仍是 0.1.46 范围**，引用时注意其固定目标
+- 刷新流程：[REFRESH.md](REFRESH.md) —— 2026-12-02 更新，是「怎么做一次不撒谎的刷新」的操作指引
+- 模块级结论：[modules/](modules/) 下的各模块，按各自固定目标计算增量
+- **未随 0.1.59 刷新**：[PROJECT.md](PROJECT.md)、[ARCHITECTURE.md](ARCHITECTURE.md)、[modules/README.md](modules/README.md) 仍固定在 **0.1.45 / `4286ef359` / 2026-11-13**。`modules/README.md` 是 `AGENTS.md` 规定的必读入口，读它时要记得它描述的是 0.1.45。
+
 ## 0.1.46 发布后专题增量（2026-11-13）
 
 固定源码目标为已发布 `v0.1.46` / `c795bb5cbbcd9b6a4d2d2f18e854b629915335f5`。本次覆盖 TrustTunnel H3→H2 回退、DNS 测试同步修复、发布前检查与正式发布证据；见 [专题刷新](CALIBRATION-0.1.46.md)、[协议模块](modules/protocols-0145.md)和 [CI 发布模块](modules/ci-release.md)。全局广泛生产基线仍保留 `0067b03e377fbfbe5ecc7ae01d0deaf9e1e10f28`，0.1.45 专题与更早模块仍按各自固定目标计算增量；本次不宣称全仓重新验收。
@@ -13,7 +65,7 @@
 
 ## 当前增量入口（Current delta）
 
-最近回读的公开正式版是 v0.1.46，见上方专题与发布交接；以下保留较早的专题来源。出站 Provider 的初始专题目标与此后的发布修复分开记录，见[2026-11-07 专题刷新](CALIBRATION-2026-11-07.md)、[v0.1.44 专题增量](CALIBRATION-2026-11-08.md)和[出站 Provider 模块](modules/outbound-provider.md)。各自的固定目标见 [BASELINE.md](BASELINE.md)。
+0.1.46 是最后一篇逐版专题；最近回读的公开正式版见本文开头「0.1.59 与上游融合」一节。以下保留较早的专题来源。出站 Provider 的初始专题目标与此后的发布修复分开记录，见[2026-11-07 专题刷新](CALIBRATION-2026-11-07.md)、[v0.1.44 专题增量](CALIBRATION-2026-11-08.md)和[出站 Provider 模块](modules/outbound-provider.md)。各自的固定目标见 [BASELINE.md](BASELINE.md)。
 
 ### v0.1.39 历史校准
 
@@ -32,14 +84,14 @@
 | 仓库 | `Piggy-Cat-bit-shadow/JiejieBox` |
 | 产品分支 | `testing` |
 | **广泛生产基线** | `0067b03e377fbfbe5ecc7ae01d0deaf9e1e10f28` —— 2026-10-31 完整校准的旧快照 |
-| **当前验收目标（0.1.46 专题）** | `c795bb5cbbcd9b6a4d2d2f18e854b629915335f5` —— 已发布固定源码；范围见 [专题刷新](CALIBRATION-0.1.46.md)。0.1.45 专题仍固定于 `3032ca5199dbd151be0b2cd006fba191b87cc1e8`，未覆盖模块按原目标计算增量 |
+| **当前验收目标（0.1.59 上游融合）** | `42912dab39acbd944642bbabfaaa5b4225353828` —— 已发布 `v0.1.59` 的 tag 剥离提交；范围与证据见 [0.1.59 融合基线](BASELINE.md)。当前产品树更晚（`574533d32e6a`，pin-runs 回填后），两者关系见同一节 |
 | **v0.1.44 历史专题** | `3b6ec64f7145a2add99656d47caaa4f22a1cc478`；范围与证据见 [2026-11-08 专题刷新](CALIBRATION-2026-11-08.md) |
 | 广泛基线对应发布版 | **`v0.1.34`**，仅表示旧完整校准点；较新的正式发布记录见 [BASELINE.md](BASELINE.md) |
 | **历史上游锚点** | `e4b7e692f4545890bfc9d43960328e1449fa803b` —— 供 v0.1.9 时期的对比使用，而非当前的上游合并基（merge-base） |
 | 基线之后的生产增量 | 计算 `git diff --name-only 0067b03e377fbfbe5ecc7ae01d0deaf9e1e10f28..HEAD`；见 `BASELINE.md` |
-| 广泛基线审阅时间 | 2026-10-31；0.1.45 / 0.1.46 专题审阅 2026-11-13 |
+| 广泛基线审阅时间 | 2026-10-31；0.1.45 / 0.1.46 专题审阅 2026-11-13；0.1.59 入口审阅 2026-12-02 |
 | 知识修订 | 动态解析：`git log -1 --format=%H -- KNOWLEDGE/BASELINE.md` |
-| 树内版本 | `release/JIEJIE_VERSION`（本次回读为 0.1.46）；正式发布身份另以 tag 与 Release 验收为准，见 [0.1.46 交接](../docs/releases/RELEASE-0.1.46-HANDOFF.md) |
+| 树内版本 | `release/JIEJIE_VERSION`（本次回读为 0.1.59）；正式发布身份另以 tag 与 Release 验收为准，见本文开头「0.1.59 与上游融合」一节的证据 |
 
 知识库描述的是上表中的源码基线，不一定与当前 `HEAD` 一致。使用前请先检查基线之后的 Git 增量。
 发布历史、上游来源的核对方法和标签注意事项见 `BASELINE.md`。
