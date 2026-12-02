@@ -1016,13 +1016,12 @@ func New(options Options) (*Box, error) {
 		service.MustRegister[adapter.CacheFile](ctx, cacheFile)
 		internalServices = append(internalServices, cacheFile)
 	}
-	// The DNS client's cache backends resolve the cache-file service from the context, which is
-	// registered just above and AFTER NewRouter. Publishing them here - before any component starts -
-	// is what keeps a lookup started by an earlier component (the provider download) from reading
-	// them while Start would be writing them. Start's own call is then a no-op.
-	if dnsRouter != nil {
-		dnsRouter.AttachCacheStores()
-	}
+	// The DNS client's cache backends are attached in preStart, not here. Attaching them during
+	// construction moved the allocation of the sharded DNS caches from the service_start stage into
+	// the construct stage, which is what the memory gate measures: base-construct-delta went from
+	// ~18 KiB to ~96 KiB on CI and the gate failed on the v0.1.59 release commit. preStart runs before
+	// any component starts, so a lookup started by an earlier component (the provider download) still
+	// cannot read the stores while Start would be writing them. Start's own call is a no-op.
 	if needClashAPI {
 		clashServer, err := experimental.NewClashServer(ctx, logFactory.(log.ObservableFactory), common.PtrValueOrDefault(experimentalOptions.ClashAPI))
 		if err != nil {
@@ -1199,6 +1198,14 @@ func (s *Box) startInternalServices(stage adapter.StartStage) error {
 }
 
 func (s *Box) preStart() error {
+	// Attach the DNS cache stores here rather than in New: the sharded caches must be allocated at
+	// start time, not construction time, or base-construct-delta fails its budget (the v0.1.59 release
+	// carried that regression: ~96 KiB against a 25 608-byte budget). This runs before every component
+	// below, so the provider download still cannot race a cache write, and the client's own Start call
+	// stays a no-op.
+	if s.dnsRouter != nil {
+		s.dnsRouter.AttachCacheStores()
+	}
 	monitor := taskmonitor.New(s.logger, C.StartTimeout)
 	monitor.Start("start logger")
 	err := s.logFactory.Start()

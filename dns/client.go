@@ -53,7 +53,7 @@ type Client struct {
 	dnsCache          adapter.DNSCacheStore
 	initDNSCacheFunc  func() adapter.DNSCacheStore
 	// cacheInitOnce guards the fields above (and the two caches below it): they are published once,
-	// by Router.AttachCacheStores at box.New or by Start, whichever runs first.
+	// by Router.AttachCacheStores at the top of Box.preStart, or by Start, whichever runs first.
 	cacheInitOnce sync.Once
 	// networkManager is published by Start and read by exchange paths that can already be running.
 	//
@@ -703,10 +703,12 @@ func (c *Client) Start() {
 
 // initializeCaches builds and publishes the cache backends the lookup path uses.
 //
-// It runs at most once and is called from two places: box.New (Router.AttachCacheStores, after the
-// cache-file service is registered and before any component starts) and Start. The cache-file
-// factory resolves its service from the context, and box.New registers that service AFTER
-// NewRouter, so the stores cannot be built at construction. Publishing them in Start alone was a
+// It runs at most once and is called from two places: Box.preStart (Router.AttachCacheStores, after
+// box.New has registered the cache-file service and before any component starts) and Start. The
+// cache-file factory resolves its service from the context, and box.New registers that service AFTER
+// NewRouter, so the stores cannot be built at construction. Attaching them in box.New itself would
+// also price their allocation in the construct stage, which the memory gate measures as
+// base-construct-delta. Publishing them in Start alone was a
 // data race: the provider component starts BEFORE the dns-router in Box.startComponents, and its
 // download resolves its own hostname through this client - the lookup reached loadResponse while
 // Start was still assigning these fields (CI race report: read at loadResponse vs the write at

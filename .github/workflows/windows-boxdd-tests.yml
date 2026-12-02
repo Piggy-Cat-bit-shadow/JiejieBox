@@ -75,6 +75,12 @@ on:
       - "release/DEFAULT_BUILD_TAGS_WINDOWS"
       - "release/JIEJIE_VERSION"
       - ".github/workflows/windows-boxdd-tests.yml"
+      # The gate prices stages of box construction and of the DNS cache stores, so the code being
+      # measured has to trigger it. This was a real miss: dd8c7e366 moved the cache allocation into
+      # box.New and touched nothing above, so the gate never ran and the regression shipped in
+      # v0.1.58 and v0.1.59.
+      - "box.go"
+      - "dns/**"
   pull_request:
     paths:
       - "experimental/boxdd/**"
@@ -83,6 +89,8 @@ on:
       - "cmd/internal/memorystudy/**"
       - "scripts/dev/memory-study*"
       - "release/DEFAULT_BUILD_TAGS_WINDOWS"
+      - "box.go"
+      - "dns/**"
   workflow_dispatch:
 
 permissions:
