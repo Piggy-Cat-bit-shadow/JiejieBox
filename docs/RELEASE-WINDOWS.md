@@ -72,6 +72,43 @@ gh workflow run kernel-release.yml -R $repo --ref testing -f dry_run=false
 - v0.1.44 的首轮正式构建在 `contract / release helper tests` 被误判阻断：测试用 `grep -v | grep -q` 查找 workflow 调用，`set -o pipefail` 下前一个进程偶发收到 SIGPIPE，虽然 `release.yml` 确实调用了 `evidence`。遇到类似失败，先核对失败用例、实际 workflow 文本与同 SHA 的独立契约运行；修复检查器后必须提交、重新运行门禁和 preparation，再启动新的正式构建。v0.1.44 还遇到 Verify 的并发测试丢失对端读取信号：确认是测试同步缺陷后修复，不能把测试失败直接当作可忽略的偶发错误。
 - 交接记录应包含版本、tag 剥离后的完整 SHA、Release URL、公开资产和校验和、Apple SHA、Libbox 摘要、run ID/attempt、回读时间。内核验收后可把这份记录交给独立的 [TF 构建指引](TESTFLIGHT-MAC.md) 执行者，同时继续第 4 节的 Satelite 发布。
 
+## 3A. 发布审核（受保护批准记录）
+
+任何内核正式写入之前，`Kernel release` 的 publish 作业会运行
+`bash scripts/ci/release-approval.sh check --candidate "$GITHUB_SHA" --version "$VERSION" --workflow kernel-release.yml`。
+它只认一条记录：`refs/tags/release-approval/v<version>` 的**附注标签**，标签正文就是审核结论 JSON。
+没有记录、记录指向别的候选或别的版本、`release/source-lock.json` 在审核之后变过、结论不是 `pass`、
+证据不是该候选上的 completed success，任一条都会在**任何 tag、Release 或附件写入之前**中止，并打印
+需要的下一步。树里放一个文件、工作流自己声明、手推一个轻量标签都不构成批准。
+
+**一次性设置（仓库所有者，需 GitHub 管理权限）：**
+
+1. 仓库 Settings → Environments → New environment，名字必须是 `release-approval`。
+2. 在 Required reviewers 里加入授权审核人（可多个）；建议同时勾选 Prevent self-review。
+3. 建议在 Deployment branches 里只允许受保护分支，避免从任意分支触发记录写入。
+
+**建立一条记录（审核方，每个版本一次）：**
+
+```bash
+gh workflow run release-approval.yml -R Piggy-Cat-bit-shadow/JiejieBox \
+  -f version=<x.y.z> -f candidate_sha=<40 位完整 SHA> -f verdict=pass \
+  -f review_source=<review id / thread id / URL> -f satelite_version=<x.y.z>
+```
+
+工作流在 Environment 审核通过后才开始，依次校验候选、`release/JIEJIE_VERSION`、版本尚未打 tag、
+`verify.yml` 与 `release-contract-verify.yml` 在该候选上有 completed success；拒绝覆盖已存在的记录；
+写完记录后用同一个读取方自检。记录一旦建立不可移动：需要换候选时必须先用新版本或显式删除旧记录，
+不能把新结论叠在旧记录上。
+
+**回读与排障：**
+
+```bash
+git ls-remote --tags origin "refs/tags/release-approval/v<version>"
+bash scripts/ci/release-approval.sh check --candidate <sha> --version <x.y.z>
+bash scripts/ci/release-approval.sh print-required --version <x.y.z> --candidate <sha>
+bash scripts/ci/test-release-approval.sh          # 14 个拒绝用例，含绕过/复用/改候选
+```
+
 ## 4. 发布并验收 Satelite 安卓客户端
 
 1. 内核的 `Kernel release` 运行完成后，从 `publish` 作业摘要取 Satelite 交接信息。打开 `Piggy-Cat-bit-shadow/satelite-one`，核对远端 `main`、最新客户端发布和已有 tag。以本轮**已公开并验收**的内核版本及其 tag 剥离后的完整 SHA 为输入。在 Satelite 的 `version.properties` 中令 `versionName` 等于内核版本，`coreCommit` 等于上述完整 SHA，`versionCode` 大于此前已分发的最高构建号。核对该仓依赖与内核兼容性，记录 Satelite 自己的候选提交。
