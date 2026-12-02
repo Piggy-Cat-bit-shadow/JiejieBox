@@ -329,16 +329,12 @@ jobs:
           # owner-neutral and any fork can point at its own.
           APPLE_BASE_BUNDLE_ID: ${{ vars.APPLE_BASE_BUNDLE_ID }}
           APPLE_APP_GROUP_ID: ${{ vars.APPLE_APP_GROUP_ID }}
-          # Archive with the DISTRIBUTION identity, not the development one.
-          #
-          # The App Store profiles installed above are distribution profiles, so naming the
-          # distribution identity is what lets them be selected. The machine may also hold a
-          # development identity; leaving the archive on Automatic let Xcode prefer it and ask for a
-          # Team (development) profile instead:
-          #   Provisioning Profile: "iOS Team Provisioning Profile: ...fileprovider"
-          #   Command CodeSign failed with a nonzero exit code
-          # `exportArchive` re-signs anyway; this only decides which identity the ARCHIVE is signed with.
-          APPLE_ARCHIVE_CODE_SIGN_IDENTITY: Apple Distribution
+          # Do NOT pin CODE_SIGN_IDENTITY to Apple Distribution for the archive. Xcode's automatic
+          # signing archives with the development identity (Apple Development plus a Team development
+          # profile); pinning Apple Distribution makes every target fail with
+          #   "automatically signed for development, but a conflicting code signing identity ..."
+          # and archive exits 65. `-exportArchive` is the step that re-signs with the App Store
+          # distribution identity and the store profiles installed above.
         run: |
           set -euo pipefail
           # `publish-apple-beta.sh` gates on `gh auth status`, and a bare GH_TOKEN does not satisfy it:
