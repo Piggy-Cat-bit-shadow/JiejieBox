@@ -12,6 +12,7 @@
 | [resource-admission.md](resource-admission.md) | common/resourceguard、TLS/AnyTLS 准入、压力版本发布、许可与 OOM 账本；power/mobile 仍拥有其他生命周期和回收策略 |
 | [apple-selfsign-loopback.md](apple-selfsign-loopback.md) | 签名授权、共享容器、短 command socket、覆盖→TUN→NE route；libbox-platform-contract 保留通用 ABI 责任 |
 | [listener-security.md](listener-security.md) | 普通入站及 netx API/debug 的 MPTCP 默认值、显式 opt-in 与 Linux socket 测试 |
+| [receive-budget-and-memory-gate.md](receive-budget-and-memory-gate.md) | 接收背压预算（`common/receivebudget`、`common/quicpolicy`、`dns/cache_budget`、`route/conn_growth_buffers`）与 `cmd/internal/memorystudy` 的回归门禁；resource-admission 仍拥有 `common/resourceguard` 的内部策略 |
 
 固定目标与历史模块适用范围见 [增量校准](../CALIBRATION-2026-11-05.md)。这些领域的约束、测试环境和失败演进各自独立，因此单列模块，不将所有移动端内容塞进一份平台说明。
 
@@ -29,6 +30,9 @@
 | Box 启动/关闭顺序、`Scope`、资源清理、网络 epoch、空闲资源退役、`route/reference.go` | `core-lifecycle-runtime.md` |
 | 启动期校验、`detour`、selector/urltest/loadbalance、`PhysicalPath`/`ControlPath`、故障转移、环 | `path-selection-validation.md` |
 | DNS 路由/缓存、FakeIP、`domain_resolver`、DNS Demand、DNS 泄漏、网络切换期的 DNS | `dns-demand.md` |
+| 未读 payload 预算、`receive_budget`、`quicpolicy`、iOS NE 的 QUIC 窗口 | `receive-budget-and-memory-gate.md` |
+| `cmd/internal/memorystudy` 的预算与门禁、`base-construct-delta` 红了、`-gate` 怎么跑 | `receive-budget-and-memory-gate.md` |
+| DNS 缓存的字节预算（`dns/cache_budget.go`）、增长预算的缓冲记账 | `receive-budget-and-memory-gate.md` |
 | `adblock` DNS 规则动作 —— 用本地 NXDOMAIN 拦截广告域名，它为什么不是 `reject`/`predefined`，以及为什么不写入客户端负缓存 | `dns-adblock-action.md` |
 | 任何嗅探器、peek/read、嗅探超时、分片 QUIC、嗅探→路由元数据 | `sniff.md` |
 | MASQUE/CONNECT-IP、capsule、会话、DATAGRAM 批处理、地址/路由/DNS/PREF64、PTB | `masque-connectip.md` |

@@ -213,3 +213,66 @@ FUTURE_AI_INCREMENTAL_READ = FAIL
 > 注：`COMMIT_PROVENANCE_UPDATED = YES` 只指发布面——13 个内核 tag→剥离 SHA 与 13 个 Satelite
 > tag→客户端提交已经落地并可复跑；`COMMIT-INDEX.md` 与代码提交来源**未**更新。
 > `CROSS_FILE_CONSISTENCY = PASS` 只指本轮改动后的入口文件与门禁；它不抵消 §5/§13 的未审计缺口。
+
+
+---
+
+## 2026-12-02 收尾闭环轮追加：增量分类完成，内存预算模块补上
+
+> 本轮**没有**深读生产代码，因此 `KNOWLEDGE_REFRESH` 仍是 `INCOMPLETE`、生产基线仍不移动。
+> 变的是「缺口从一句『没审计』变成一张可执行的清单」。
+
+### 分类结果（可复跑，命令见下）
+
+| 项 | 值 | 命令 |
+|---|---|---|
+| 分类区间 | `v0.1.46^{}` (`c795bb5c…`) → `v0.1.59^{}` (`42912dab…`) | `git rev-parse "v0.1.46^{}" "v0.1.59^{}"` |
+| 提交总数 | **1034** | `git rev-list --count v0.1.46^{}..v0.1.59^{}` |
+| 端点 diff 规模 | 1101 文件 / +147966 / −3712 | `git diff --shortstat v0.1.46^{}..v0.1.59^{}` |
+| 命中任一 PRODUCTION 路径的提交 | **482**（`v0.1.47..`）/ 492（含 `v0.1.46`） | 见分类表 §1 |
+| 生产基线口径（交叉核对） | 2184 | `git rev-list --count 0067b03e..v0.1.59^{}` |
+
+**口径冲突已处理**：`BASELINE.md` 的生产基线 `0067b03e`（0.1.34）到 `v0.1.59` 是 2184 个提交，而本任务
+说的「约 1034」精确对应 `v0.1.46`→`v0.1.59` —— 知识库自己在本文 `:48` 与 `:184` 就是这么写的。
+`0067b03e..v0.1.46` 的 1150 个提交已有 0.1.44 / 0.1.45 / 0.1.46 三次 scoped 校准，再分类一次会把
+已校准区间误计成缺口，所以分类区间取 1034，2184 只作交叉核对。
+
+按需深读的单位是 **7 个语义簇 / 482 个提交**（8 个 PRODUCTION 组减去 APPLE/ANDROID/DESKTOP ——
+那三组在本仓只有 gitlink，源码在客户端仓）。分类表（每组的文件数、+/−、提交数、前 5 文件、三个关键
+提交、待答问题）在 `C:\Deepseek\.audit-kernel-0.1.58\kb-refresh\R10-DELTA-CLASSIFICATION.md`。
+
+### 本轮真正补上的缺口：内存预算整块无正文
+
+分类发现两个**文件级**缺口，其中一个整块无主：
+
+1. **（已补）内存预算与门禁**：`memorystudy`、`receivebudget`、`quicwindow`、`quicpolicy`、
+   `cache_budget`、`conn_growth`、`resourceguard` 在整个 `KNOWLEDGE/` 里 grep 命中 **0**，
+   28/32 个改动文件无任何正文。**0.1.59 上为红的 `base-construct-delta` 门禁（96 816 / 25 608）
+   此前没有任何模块能解释它测什么、上限从哪来。**
+   本轮新增 [modules/receive-budget-and-memory-gate.md](modules/receive-budget-and-memory-gate.md)：
+   背压与门禁的分界、`receivebudget`/`quicpolicy` 的所有权、DNS 字节预算的三条记账规则、
+   增长预算的剥壳探测（MD-005）、`memorystudy` 的预算推导（×1.25、schema /2 vs legacy /1）、
+   `base-construct-delta` 的阶段漂移根因与 `f046c261b`、8 条硬不变量、7 条 AI 注意事项，
+   并逐条标注 `VERIFIED_SOURCE` / `VERIFIED_CI` / `VERIFIED_UNIT` / **`UNKNOWN`**。
+2. **（未补，已记录）DNS 字节预算的固定目标仍是 `3032ca5`**：`dns-demand.md` 没覆盖
+   `dns/cache_budget.go` 之后的形态；本轮把该文件的规则写进了新模块，但没有回头改 `dns-demand.md`。
+
+### 仍然是 UNKNOWN 的部分（不得当作已审计）
+
+- 482 个提交里**一个都没有深读**；分类只用了路径与提交标题。
+- 所有知识模块的固定目标最高只到 `c795bb5`（0.1.46），**没有模块覆盖这 1034 个提交**。
+- `common/resourceguard/**`（约 63 KB）、`service/oomkiller` 的 post-close reclaim 内部、`quicpolicy`
+  的逐构造点生效路径：本轮只核了对外位置与用途。
+- APPLE/ANDROID/DESKTOP 的源码不在本 worktree，内核深读覆盖不到。
+- 端点 diff 之外另有 **437 条**「区间内改过但两端都不存在」的路径（含 `memorystudy.exe` 二进制入库后
+  删除），端点等价不等于未改动；分类表只统计端点 diff 的 1101 个文件并说明了这一点。
+
+### 复跑
+
+```bash
+git -C C:\mj-release rev-list --count v0.1.46^{}..v0.1.59^{}          # 1034
+git -C C:\mj-release diff --shortstat v0.1.46^{}..v0.1.59^{}          # 1101 / +147966 / -3712
+git -C C:\mj-release log --diff-merges=first-parent --numstat --format='__C__%H%x09%s' v0.1.46^{}..v0.1.59^{}
+git -C C:\mj-release log --oneline --full-history v0.1.46^{}..v0.1.59^{} -- clients/android   # 默认简化会漏
+git -C C:\mj-release grep -l -i -E "memorystudy|receivebudget|quicwindow|quicpolicy|cache_budget|conn_growth" -- KNOWLEDGE
+```
