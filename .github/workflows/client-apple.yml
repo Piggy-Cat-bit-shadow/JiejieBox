@@ -117,6 +117,11 @@ permissions:
 env:
   # Both jobs share these so the artifact names cannot drift between them.
   APPLE_SUBMODULE: clients/apple
+  # The fork's own modules must never be asked of a module proxy: a self-hosted Mac's ambient Go
+  # proxy answers a 5xx for them (`goproxy.cn` returned `stream error ... INTERNAL_ERROR` on
+  # 2026-12-02), and Go treats a 5xx as a hard error with no `direct` fallback, so the whole job
+  # fails at `[setup failed]` before compiling anything. `client-macos.yml` carries the full note.
+  GOPRIVATE: github.com/Piggy-Cat-bit-shadow/*
 
 jobs:
   # The ONE place this workflow is allowed to resolve the default Apple source.

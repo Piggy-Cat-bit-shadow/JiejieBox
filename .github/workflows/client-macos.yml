@@ -116,6 +116,20 @@ permissions:
 env:
   BINARY: dist/sing-box-darwin-arm64
   TAGS_FILE: release/DEFAULT_BUILD_TAGS
+  # The fork's own modules must never be asked of a module proxy.
+  #
+  # This is not tidiness: on 2026-12-02 the self-hosted Mac resolved every fork module through the
+  # Go proxy configured on that machine (`goproxy.cn`), which answered with `stream error ... 
+  # INTERNAL_ERROR` instead of a 404. Go treats a 5xx as a hard error and does NOT fall back to
+  # `direct`, so the whole `unit tests (macOS tags)` step failed at `[setup failed]` before
+  # compiling anything - for a reason that had nothing to do with the commit under test.
+  # GitHub-hosted runners happen to work because the default chain ends in `direct` and the proxy
+  # returns 404 for these paths, which is a different outcome by luck, not by design.
+  #
+  # GOPRIVATE makes the matching paths bypass every proxy and go straight to git, which is where
+  # these modules actually live. It also keeps the runner's ambient Go environment from changing
+  # what source a macOS build compiles.
+  GOPRIVATE: github.com/Piggy-Cat-bit-shadow/*
   # The artifact's target, declared once so every Go check names it instead of inheriting the
   # runner's. `build-macos-client.sh arm64` builds darwin/arm64 with CGO_ENABLED=1 (the Cronet
   # profile), so a unit test, vet or capability check that omits these asks about whatever platform
