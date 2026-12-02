@@ -17,7 +17,7 @@
 | Release URL | https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.54 |
 | 公开状态 | 非 draft、非 prerelease；`created_at=2026-11-19T22:29:06Z`、`published_at=2026-11-19T22:29:19Z` |
 | `Kernel release` 运行 | run [`44625107876`](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44625107876)，attempt **1**，`publish` 作业 `success` |
-| 发布正文 | 非空，7957 字符 |
+| 发布正文 | 非空，6668 字符 |
 | 当日依赖 pin | `release/source-lock.json` 存在于该提交，2789 字节 |
 | `clients/apple` | `2e5b71fa59809b17faff1e24ab2e56caee52612e` |
 | `clients/android` | `9816e0068c82397e0ae48966cec982c0fd3dee18` |

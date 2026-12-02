@@ -269,6 +269,17 @@ func classifyDialError(ctx context.Context, err error, transport mieruTransport,
 		return dialLocalFailure
 	}
 	if strings.Contains(message, "failed to read socks5 connection response") {
+		// A read timeout can be the CALLER's deadline rather than a silent server: the SDK bounds this
+		// read by the same context, and when the budget has passed the I/O error surfaces as
+		// "…: TIMEOUT" while ctx.Err() is not observable yet. Counting that as a transport failure
+		// starts a cooldown and switches the next request to the backup transport on the strength of
+		// the caller's own budget. Measured: -count=20 on
+		// TestCallerDeadlineBoundsASilentServerResponse failed 5 times, always with the caller's 2 s
+		// budget returning at 2.0002 s and this timeout in the chain.
+		if (isTimeout(err) || strings.Contains(lower, "timeout") || strings.Contains(lower, "deadline exceeded")) &&
+			callerDeadlineExpired(ctx) {
+			return dialCallerDeadline
+		}
 		if isTimeout(err) || strings.Contains(lower, "timeout") || strings.Contains(lower, "deadline exceeded") {
 			return dialTransportFailure
 		}
@@ -865,9 +876,17 @@ func (t *transportRuntime) dial(ctx context.Context, destination mierumodel.NetA
 		// The SDK's SOCKS5 handshake is context-aware now, but the caller's
 		// reason must stay recognisable even if the I/O error won the race:
 		// both are true and both belong in the chain.
-		if ctx != nil {
-			if ctxErr := ctx.Err(); ctxErr != nil && isCallerClass(class) {
+		//
+		// E.Cause1, not E.Cause: causeError.Unwrap returns only the original
+		// error, so E.Cause would drop the DeadlineExceeded this whole branch
+		// exists to preserve. The window below is the one where ctx.Err() is
+		// still nil because the std library arms it from a timer goroutine.
+		if ctx != nil && isCallerClass(class) {
+			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, class, E.Cause1(err, ctxErr)
+			}
+			if callerDeadlineExpired(ctx) {
+				return nil, class, E.Cause1(err, context.DeadlineExceeded)
 			}
 		}
 		return nil, class, err

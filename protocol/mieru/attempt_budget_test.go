@@ -16,6 +16,7 @@ import (
 	"github.com/sagernet/sing-box/adapter"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
+	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/stretchr/testify/require"
 
 	mierumodel "github.com/enfein/mieru/v3/apis/model"
@@ -243,4 +244,51 @@ func TestATimeoutAfterTheCallersDeadlineIsTheCallersOwnFailure(t *testing.T) {
 	require.False(t, callerDeadlineExpired(live))
 	require.Equal(t, dialSocketTimeout, reclassifyTimeoutForCaller(live, dialSocketTimeout),
 		"while the caller still has budget, a timeout keeps its transport meaning")
+}
+
+// deadlinePassedContext is the window no std context can be caught in deterministically: the
+// deadline is behind us while Err() still reports nil, because the standard library arms the
+// error from a timer goroutine. Implementing the two methods the classifier reads is the only way
+// to hit that window on purpose instead of waiting for a race.
+type deadlinePassedContext struct{ context.Context }
+
+func (deadlinePassedContext) Deadline() (time.Time, bool) { return time.Now().Add(-time.Second), true }
+func (deadlinePassedContext) Err() error                  { return nil }
+
+// TestASocksReadTimeoutAfterTheCallersDeadlineIsTheCallersFailure covers the branch the first fix
+// missed: the SDK bounds the SOCKS5 response read by the caller's context, so when the budget passes
+// the I/O error surfaces as "…: TIMEOUT" and the text rule used to call it a TRANSPORT failure -
+// cooling down the primary and switching the next request to the backup, on the strength of the
+// caller's own budget. Measured before the fix: -count=20 failed 5 times.
+func TestASocksReadTimeoutAfterTheCallersDeadlineIsTheCallersFailure(t *testing.T) {
+	readTimeout := errors.New("failed to read socks5 connection response from the server: TIMEOUT")
+
+	class := classifyDialError(deadlinePassedContext{context.Background()}, readTimeout, mieruTransport{}, nil)
+	require.Equal(t, dialCallerDeadline, class,
+		"a SOCKS read timeout observed after the caller's deadline is the caller's failure")
+
+	// The same error while the caller still has budget keeps its transport meaning: a silent server
+	// is exactly what the fallback exists for.
+	live, cancelLive := context.WithTimeout(context.Background(), time.Minute)
+	defer cancelLive()
+	require.Equal(t, dialTransportFailure,
+		classifyDialError(live, readTimeout, mieruTransport{}, nil),
+		"with budget left, a SOCKS read timeout stays transport evidence")
+
+	// And an explicit transport failure is not reattributed even after the deadline.
+	refused := errors.New("failed to read socks5 connection response from the server: connection reset by peer")
+	require.Equal(t, dialTransportFailure,
+		classifyDialError(deadlinePassedContext{context.Background()}, refused, mieruTransport{}, nil),
+		"a reset is the far side's fact, not the caller's budget")
+}
+
+// TestTheCallerWrapKeepsDeadlineExceededInTheChain pins the second half of the same contract: the
+// caller of DialContext is entitled to errors.Is(err, context.DeadlineExceeded), and E.Cause does NOT
+// provide it - causeError.Unwrap returns only the original error. E.Cause1 is the one that keeps it.
+func TestTheCallerWrapKeepsDeadlineExceededInTheChain(t *testing.T) {
+	ioErr := errors.New("failed to read socks5 connection response from the server: TIMEOUT")
+	wrapped := E.Cause1(ioErr, context.DeadlineExceeded)
+	require.ErrorIs(t, wrapped, context.DeadlineExceeded,
+		"the caller's own reason must survive in the chain")
+	require.ErrorIs(t, wrapped, ioErr, "the transport detail must survive too")
 }

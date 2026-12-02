@@ -606,20 +606,22 @@ func (h *Outbound) dialAttempt(caller context.Context, runtime *transportRuntime
 		if callerErr := caller.Err(); callerErr != nil {
 			return nil, callerFailureClass(callerErr), E.Cause(err, callerErr)
 		}
-		if callerDeadlineExpired(caller) {
-			// The same window the classifier documents: the caller's budget is behind us while its
-			// ctx.Err() is not observable yet, so the attempt-budget branch below would record the
-			// caller's own deadline as a transport verdict. Measured on macOS and reproduced 2 of 3
-			// full-package runs on Windows: a 250 ms budget returning at 252 ms became a primary
-			// TRANSPORT failure and switched the next request to the backup transport.
-			//
-			// The cause is `context.DeadlineExceeded` itself, not a message about it: the caller of
-			// DialContext is entitled to `errors.Is(err, context.DeadlineExceeded)` and to
-			// FailureOriginCaller on the returned facts.
-			return nil, dialCallerDeadline, E.Cause(err, context.DeadlineExceeded)
-		}
 	}
 	if attemptErr != nil && h.attemptTimeout > 0 {
+		// The attempt budget expiring AFTER the caller's own deadline is the caller's fact, not a
+		// transport verdict: the window exists because the std library arms ctx.Err() from a timer
+		// goroutine, so the check above can still see nil. Measured on macOS and reproduced 2 of 3
+		// full-package runs on Windows: a 250 ms budget returning at 252 ms became a primary TRANSPORT
+		// failure and switched the next request to the backup transport.
+		//
+		// Only THIS branch is reattributed. Everything else keeps its class - a refusal or a reset
+		// that arrives after the deadline is still evidence about the far side.
+		//
+		// E.Cause1, not E.Cause: causeError.Unwrap returns only the original error, so E.Cause would
+		// drop context.DeadlineExceeded from the chain and the caller would lose errors.Is.
+		if caller != nil && callerDeadlineExpired(caller) {
+			return nil, dialCallerDeadline, E.Cause1(err, context.DeadlineExceeded)
+		}
 		return nil, dialAttemptTimeout,
 			E.Cause(err, "mieru: ", runtime.label, " attempt budget of ", h.attemptTimeout, " expired")
 	}
