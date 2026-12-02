@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	E "github.com/sagernet/sing/common/exceptions"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
-	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/stretchr/testify/require"
 
 	mierumodel "github.com/enfein/mieru/v3/apis/model"
