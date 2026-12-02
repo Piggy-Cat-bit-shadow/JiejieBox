@@ -79,6 +79,15 @@ func (s *Set) Ranges6() []Range6 {
 }
 
 func (s *Set) Contains(addr netip.Addr) bool {
+	// An invalid address is not an address, and it must not be answered as if it were one.
+	//
+	// Without this guard the value falls through to the IPv6 branch, where As16() returns the zero
+	// address - so a set that covers ::/0 reports the zero address as contained, and a caller that
+	// built an address from an optional or failed parse gets a confident "yes" for something it never
+	// asked about.
+	if !addr.IsValid() {
+		return false
+	}
 	if addr.Is4() {
 		value := binary.BigEndian.Uint32(addr.AsSlice())
 		index, found := slices.BinarySearchFunc(s.ranges4, value, func(ipRange Range4, target uint32) int {
