@@ -217,3 +217,30 @@ func TestAggregateFailureClassWithAttemptTimeout(t *testing.T) {
 		})
 	}
 }
+
+// TestATimeoutAfterTheCallersDeadlineIsTheCallersOwnFailure pins the window that used to make
+// protocol/mieru's caller-deadline tests flaky (and that failed the macOS producer): the standard
+// library arms a context's error from a timer goroutine, so a transport timeout observed just after
+// the caller's deadline can arrive while ctx.Err() is still nil. A TIMEOUT class in that window means
+// "the caller's budget expired", not "the far side is at fault" - and the difference decides whether
+// the next request is switched to the backup transport.
+func TestATimeoutAfterTheCallersDeadlineIsTheCallersOwnFailure(t *testing.T) {
+	expired, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelExpired()
+	require.True(t, callerDeadlineExpired(expired), "a past deadline is behind us whatever Err() says")
+
+	require.Equal(t, dialCallerDeadline, reclassifyTimeoutForCaller(expired, dialSocketTimeout),
+		"a socket timeout after the caller's deadline is the caller's failure")
+	require.Equal(t, dialCallerDeadline, reclassifyTimeoutForCaller(expired, dialAttemptTimeout),
+		"the adapter's own attempt budget expiring after the caller's deadline is the caller's failure")
+	require.Equal(t, dialTransportFailure, reclassifyTimeoutForCaller(expired, dialTransportFailure),
+		"an explicit transport failure is still evidence about the far side")
+	require.Equal(t, dialSocketFailure, reclassifyTimeoutForCaller(expired, dialSocketFailure),
+		"a socket failure is still evidence about the far side")
+
+	live, cancelLive := context.WithTimeout(context.Background(), time.Minute)
+	defer cancelLive()
+	require.False(t, callerDeadlineExpired(live))
+	require.Equal(t, dialSocketTimeout, reclassifyTimeoutForCaller(live, dialSocketTimeout),
+		"while the caller still has budget, a timeout keeps its transport meaning")
+}

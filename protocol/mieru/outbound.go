@@ -606,6 +606,18 @@ func (h *Outbound) dialAttempt(caller context.Context, runtime *transportRuntime
 		if callerErr := caller.Err(); callerErr != nil {
 			return nil, callerFailureClass(callerErr), E.Cause(err, callerErr)
 		}
+		if callerDeadlineExpired(caller) {
+			// The same window the classifier documents: the caller's budget is behind us while its
+			// ctx.Err() is not observable yet, so the attempt-budget branch below would record the
+			// caller's own deadline as a transport verdict. Measured on macOS and reproduced 2 of 3
+			// full-package runs on Windows: a 250 ms budget returning at 252 ms became a primary
+			// TRANSPORT failure and switched the next request to the backup transport.
+			//
+			// The cause is `context.DeadlineExceeded` itself, not a message about it: the caller of
+			// DialContext is entitled to `errors.Is(err, context.DeadlineExceeded)` and to
+			// FailureOriginCaller on the returned facts.
+			return nil, dialCallerDeadline, E.Cause(err, context.DeadlineExceeded)
+		}
 	}
 	if attemptErr != nil && h.attemptTimeout > 0 {
 		return nil, dialAttemptTimeout,

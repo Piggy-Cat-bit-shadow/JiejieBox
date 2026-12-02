@@ -238,7 +238,7 @@ func classifyDialError(ctx context.Context, err error, transport mieruTransport,
 				return dialLocalFailure
 			}
 			if class, classified := classifySocketError(setupErr); classified {
-				return class
+				return reclassifyTimeoutForCaller(ctx, class)
 			}
 		}
 	}
@@ -322,6 +322,41 @@ func classifyDialError(ctx context.Context, err error, transport mieruTransport,
 func isTimeout(err error) bool {
 	var netError net.Error
 	return errors.As(err, &netError) && netError.Timeout()
+}
+
+// callerDeadlineExpired reports whether the caller's own deadline has already passed, even if
+// `ctx.Err()` is still nil.
+//
+// The two facts differ: the std library arms the context's error from a timer goroutine, so between
+// the deadline instant and that goroutine running, `Err()` is nil while the deadline is behind us.
+// A transport timeout observed in that window is the caller's budget expiring, not evidence about
+// the far side - and counting it as transport evidence starts a cooldown and switches the NEXT
+// request to the backup transport.
+//
+// Measured (2026-12-02): `TestFailedSessionOnASharedUnderlayLeavesTheHealthyFlowAlive` failed on
+// macOS with a 250 ms caller budget that returned at 252 ms and was recorded as a primary TRANSPORT
+// failure; the same family reproduced 2 of 3 full-package runs on Windows, always in the
+// caller-deadline tests.
+func callerDeadlineExpired(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	deadline, hasDeadline := ctx.Deadline()
+	return hasDeadline && !time.Now().Before(deadline)
+}
+
+// reclassifyTimeoutForCaller attributes a TIMEOUT-class failure to the caller when the caller's own
+// deadline had already passed. Only the two timeout classes are reclassified: an explicit transport
+// failure (a refusal, a reset, a broken handshake) stays transport evidence even if the budget ran
+// out afterwards, because the far side was still demonstrably at fault.
+func reclassifyTimeoutForCaller(ctx context.Context, class dialFailureClass) dialFailureClass {
+	if class != dialSocketTimeout && class != dialAttemptTimeout {
+		return class
+	}
+	if !callerDeadlineExpired(ctx) {
+		return class
+	}
+	return dialCallerDeadline
 }
 
 // classifySocketError reads the bridge-captured socket error with the shared
