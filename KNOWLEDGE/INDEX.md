@@ -10,11 +10,11 @@
 | 这一版的发布身份、pin 清单、覆盖缺口 | [BASELINE.md](BASELINE.md) 的 0.1.59 节 |
 | 上游融合到底吸收了多少 | [README.md](README.md) 顶部：101 条有处置 / 11 行行为级吸收 / `CONTENT-COMPLETE = NO` |
 | 合并为什么可信 | `scripts/ci/upstream-merge-guard.py` 的负控：历史事故合并 `012e63e95c` 被 REFUSED 12 闸 |
-| 依赖仓状态与两种交付形态 | README 顶部；`release/source-lock.json` 的 pin 表 |
+| 依赖仓状态（4 个内容合并 / 1 个无需合并 / 2 个仅记录祖先 / 1 个生成线未重建） | README 顶部；`release/source-lock.json` 的 pin 表 |
 | 怎么再做一次不撒谎的刷新 | [REFRESH.md](REFRESH.md)（2026-12-02 更新） |
 | 验收规则与不变量 | [ACCEPTANCE.md](ACCEPTANCE.md)、[INVARIANTS.md](INVARIANTS.md)（正文主体仍为 0.1.46 范围） |
 
-**注意**：`v0.1.47`–`v0.1.58` 没有正文。索引里 0.1.45 / 0.1.46 及更早的条目按各自固定目标有效，
+**注意**：`v0.1.47`–`v0.1.57` 没有任何正文；`v0.1.58` 只有 `modules/ci-release.md` 的发布事实块。索引里 0.1.45 / 0.1.46 及更早的条目按各自固定目标有效，
 但它们**不是当前状态**。
 
 ## 0.1.45 专题入口（固定源码 3032ca5）

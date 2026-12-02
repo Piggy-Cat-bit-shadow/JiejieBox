@@ -13,7 +13,12 @@
 | 上游祖先 | `SagerNet/sing-box@testing` 的 `21ce047e1941` 已是产品分支祖先，behind 0（合并提交 `7347a794c`，树 `05b59218db` 与第一父逐字节相同） |
 | 内容完整性 | **`CONTENT-COMPLETE = NO`**：101 条上游提交全部有处置，行为级吸收 11 行（上游 10 + 我方 1） |
 
-### 当前依赖 pin（`release/source-lock.json` 与 `go.mod` 一致）
+### 当前依赖 pin（**属于树 tip `574533d3`，锁 `0514dece96a6`**）
+
+下表**不是** `v0.1.59` tag 的 pin。tag 剥离 `42912dab3` 对应锁 `ff5af4f39bd5`，其中 6 条与下表不同：
+`sing 4f6e9634fb36`、`sing-tun f13bd4869eab`、`sing-quic 08d3812472b6`、`quic-go 61b6144fd83e`、
+`sing-anytls 460710636c7f`、`mieru d89f0af1f92c`（`wireguard-go f29ef572d821` 与 `cronet-go b9f445ddb1f4` 两版相同）。
+**按「当前验收目标」指向 tag checkout 的读者会看到另一组 pin**，这是有意的：tag 是发布身份，树 tip 是当前消费。
 
 | 模块 | pin | 说明 |
 |---|---|---|
@@ -30,10 +35,10 @@
 
 ### 这一节覆盖不到的范围
 
-- **`v0.1.47`–`v0.1.58` 共 12 个已发布版本没有知识库正文**（核实：`git ls-remote --tags origin` 对照 `KNOWLEDGE/`）。
+- **`v0.1.47`–`v0.1.57` 共 11 个已发布版本没有知识库正文；`v0.1.58` 只有 `modules/ci-release.md` 的发布事实块**（核实：`grep -rl '0\.1\.5[7-8]' KNOWLEDGE/`）。
   0.1.46 之前按各章固定目标；这一段是空白，不是「已覆盖」。
-- 主仓台账里仍有 4 条上游行为未落地，其中 3 条仍缺：tailscale `v1.106.1`、tailssh、DNS 规则项
-  （quic-go `v0.66` 已由本轮补上）。
+- 主仓台账里仍有 4 条上游行为未落地，其中 3 条仍缺：tailscale `v1.106.1`、tailssh、DNS 规则项。
+  quic-go 的 `v0.66` 内容据其 pin 提交信息称已合入，但模块版本串仍显示 `v0.61.1-…`，**此处不单独断言已补上**。
 - `sing-tun` 的 53 条延后内容、`cronet-go` 的 `go` 线重建、原生 29 模块，均未在本轮验证。
 
 ## 0.1.46 发布后专题增量（2026-11-13）

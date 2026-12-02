@@ -15,15 +15,13 @@
   （合并提交 `7347a794c`；`git rev-list --count HEAD..21ce047e1941` = 0）。
 - **该合并树与第一父逐字节相同**（`git diff 1c7536a083 7347a794c` 为空，合并树 `05b59218db`），因此
   **`CONTENT-COMPLETE = NO`**。
-- **101 条上游提交全部有处置，行为级吸收只有 11 行**（上游 10 + 我方 1）：`DISPOSITION-101.md` 的
-  `DONE-PRESENT 3 + RE-LANDED 6 + RE-LANDED-PARTIAL 2`。
+- **101 条上游提交全部有处置，行为级吸收只有 11 行**（上游 10 + 我方 1）。**证据等级说明**：台账 `DISPOSITION-101.md`、`relands.tsv`、`recheck-H-39.md` 都**不在本仓树内**（在审核交付目录），所以这一条依据合并提交 `7347a794c` 的正文，**未在本 checkout 内独立复跑**。
 - **合并守卫有负控**：历史事故合并 `012e63e95c` 被 `scripts/ci/upstream-merge-guard.py` **REFUSED 12 闸**，
   真实合并 PASS。守卫存在的意义就是能拒绝，而不只是能通过。
-- **8 个依赖仓已合并且 behind 0**，其中 **6 个是内容合并、2 个仅记录祖先**：`sing-tun` 零 Go 差异且
-  53 条 `DEFERRED`，`sing-anytls` 的上游提交已被我方 `f386524` 超集覆盖。
+- **8 个依赖仓已合并且 behind 0**，按交付形态分四类：**4 个内容合并**（`sing`、`quic-go`、`sing-quic`、`mieru`）、**1 个分支已合并但内核保持旧 pin**（`wireguard-go`，见下一条）、**1 个无需合并**（`utls`，已 behind 0）、**2 个仅记录祖先**（`sing-tun` 零 Go 差异且 53 条 `DEFERRED`；`sing-anytls` 已被我方 `f386524` 超集覆盖）、**1 个生成线未重建**（`cronet-go` 的源码修复在其 fork 的 `main`，`go` 线未重建）。逐条以 [BASELINE.md](BASELINE.md) 的 pin 表为准。
 - **`wireguard-go` 分支已前进但内核不消费**：新分支改了 `tun.Device.Read` 签名，钉住的 tailscale
   `v1.102.1` 仍是旧签名；pin 保持 `f29ef572d821`。
-- **发布前门禁四项全绿**，包括「pin 必须被真实运行构建过」：`release-freeze.py verify --strict`、
+- **发布前门禁四项全绿**（对应**树 tip** 的锁 `0514dece96a6`，不是 `v0.1.59` tag 剥离的 `ff5af4f39bd5`），包括「pin 必须被真实运行构建过」：`release-freeze.py verify --lock release/source-lock.json --strict`、
   `check-pin-runs.py`（"every pin in the lock is carried by an executed run at the same pin set"）、
   `check-knowledge-facts.py`、`check-release-workflows.py`。
 - **TestFlight 走 self-hosted macOS + 本地 0600 口令文件**（运行 `46812286358` / `46812460471`）；
@@ -31,14 +29,17 @@
 
 ### 覆盖缺口（必须显式记录，不许写成已覆盖）
 
-`v0.1.47` 到 `v0.1.58` 共 **12 个已发布版本没有正文**。核实命令：
+`v0.1.47` 到 `v0.1.57` 共 **11 个已发布版本没有任何正文**；`v0.1.58` 只有 [发布与 TestFlight 事实块](modules/ci-release.md) 里的一段，**没有逐版校准**。核实命令（两条都要跑：第一条证明 tag 存在，第二条才证明正文缺失）：
 
 ```bash
+# 1) the tags exist
 git ls-remote --tags origin | grep -E 'refs/tags/v0\.1\.(4[7-9]|5[0-8])\^\{\}$'
+# 2) which versions actually have body text (0.1.57 and earlier: none)
+grep -rl '0\.1\.5[7-8]' KNOWLEDGE/
 ```
 
-本节之前的最后一篇专题是 `0.1.46`（2026-11-13）。所以：**0.1.46 之前的模块级结论仍按各自固定目标计算增量；
-0.1.46 到 0.1.59 之间没有逐版校准**。要补这一段，正确做法是按 [REFRESH.md](REFRESH.md) 的流程逐版做，
+本节之前的最后一篇逐版专题是 `0.1.46`（2026-11-13）。所以：**0.1.46 之前的模块级结论仍按各自固定目标计算增量；
+0.1.47 到 0.1.58 之间没有逐版校准**（0.1.58 只有发布事实块）。要补这一段，正确做法是按 [REFRESH.md](REFRESH.md) 的流程逐版做，
 并像本文这样给每条结论配可复跑证据，而不是把发布说明抄成知识。
 
 ### 读什么（当前真相在哪）
@@ -47,6 +48,7 @@ git ls-remote --tags origin | grep -E 'refs/tags/v0\.1\.(4[7-9]|5[0-8])\^\{\}$'
   但它们的**正文主体仍是 0.1.46 范围**，引用时注意其固定目标
 - 刷新流程：[REFRESH.md](REFRESH.md) —— 2026-12-02 更新，是「怎么做一次不撒谎的刷新」的操作指引
 - 模块级结论：[modules/](modules/) 下的各模块，按各自固定目标计算增量
+- **未随 0.1.59 刷新**：[PROJECT.md](PROJECT.md)、[ARCHITECTURE.md](ARCHITECTURE.md)、[modules/README.md](modules/README.md) 仍固定在 **0.1.45 / `4286ef359` / 2026-11-13**。`modules/README.md` 是 `AGENTS.md` 规定的必读入口，读它时要记得它描述的是 0.1.45。
 
 ## 0.1.46 发布后专题增量（2026-11-13）
 
@@ -61,7 +63,7 @@ git ls-remote --tags origin | grep -E 'refs/tags/v0\.1\.(4[7-9]|5[0-8])\^\{\}$'
 
 ## 当前增量入口（Current delta）
 
-最近回读的公开正式版是 v0.1.46，见上方专题与发布交接；以下保留较早的专题来源。出站 Provider 的初始专题目标与此后的发布修复分开记录，见[2026-11-07 专题刷新](CALIBRATION-2026-11-07.md)、[v0.1.44 专题增量](CALIBRATION-2026-11-08.md)和[出站 Provider 模块](modules/outbound-provider.md)。各自的固定目标见 [BASELINE.md](BASELINE.md)。
+0.1.46 是最后一篇逐版专题；最近回读的公开正式版见本文开头「0.1.59 与上游融合」一节。以下保留较早的专题来源。出站 Provider 的初始专题目标与此后的发布修复分开记录，见[2026-11-07 专题刷新](CALIBRATION-2026-11-07.md)、[v0.1.44 专题增量](CALIBRATION-2026-11-08.md)和[出站 Provider 模块](modules/outbound-provider.md)。各自的固定目标见 [BASELINE.md](BASELINE.md)。
 
 ### v0.1.39 历史校准
 
@@ -85,7 +87,7 @@ git ls-remote --tags origin | grep -E 'refs/tags/v0\.1\.(4[7-9]|5[0-8])\^\{\}$'
 | 广泛基线对应发布版 | **`v0.1.34`**，仅表示旧完整校准点；较新的正式发布记录见 [BASELINE.md](BASELINE.md) |
 | **历史上游锚点** | `e4b7e692f4545890bfc9d43960328e1449fa803b` —— 供 v0.1.9 时期的对比使用，而非当前的上游合并基（merge-base） |
 | 基线之后的生产增量 | 计算 `git diff --name-only 0067b03e377fbfbe5ecc7ae01d0deaf9e1e10f28..HEAD`；见 `BASELINE.md` |
-| 广泛基线审阅时间 | 2026-10-31；0.1.45 / 0.1.46 专题审阅 2026-11-13 |
+| 广泛基线审阅时间 | 2026-10-31；0.1.45 / 0.1.46 专题审阅 2026-11-13；0.1.59 入口审阅 2026-12-02 |
 | 知识修订 | 动态解析：`git log -1 --format=%H -- KNOWLEDGE/BASELINE.md` |
 | 树内版本 | `release/JIEJIE_VERSION`（本次回读为 0.1.59）；正式发布身份另以 tag 与 Release 验收为准，见本文开头「0.1.59 与上游融合」一节的证据 |
 
