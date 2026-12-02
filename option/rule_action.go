@@ -2,7 +2,9 @@ package option
 
 import (
 	"context"
+	"math"
 	"reflect"
+	"time"
 
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/schema"
@@ -182,8 +184,8 @@ type RawRouteOptionsActionOptions struct {
 	OverrideAddress string `json:"override_address,omitempty"`
 	OverridePort    uint16 `json:"override_port,omitempty"`
 
-	NetworkStrategy *NetworkStrategy `json:"network_strategy,omitempty"`
-	FallbackDelay   uint32           `json:"fallback_delay,omitempty"`
+	NetworkStrategy *NetworkStrategy    `json:"network_strategy,omitempty"`
+	FallbackDelay   FallbackDelayCompat `json:"fallback_delay,omitempty"`
 
 	UDPDisableDomainUnmapping bool               `json:"udp_disable_domain_unmapping,omitempty"`
 	UDPConnect                bool               `json:"udp_connect,omitempty"`
@@ -194,6 +196,43 @@ type RawRouteOptionsActionOptions struct {
 	TLSRecordFragment        bool               `json:"tls_record_fragment,omitempty"`
 	TLSSpoof                 string             `json:"tls_spoof,omitempty"`
 	TLSSpoofMethod           string             `json:"tls_spoof_method,omitempty" enum:"wrong-sequence,wrong-checksum,wrong-ack,wrong-md5,wrong-timestamp"`
+}
+
+// FallbackDelayCompat accepts `fallback_delay` in either documented form.
+//
+// # Why a compat type
+//
+// The field used to be `uint32`, so `"fallback_delay": "200ms"` — which is exactly what
+// `docs/configuration/shared/dial.md` shows in its structure block — failed to parse, while the
+// number form was silently read as NANOSECONDS by the consumer (`time.Duration(options.FallbackDelay)`).
+// A documented field that only accepts an undocumented form is the kind of silent divergence a fork
+// accumulates without noticing.
+//
+// Numbers keep their existing meaning (nanoseconds), so no configuration changes behaviour; strings
+// now parse, which is what the documentation always promised.
+type FallbackDelayCompat badoption.Duration
+
+func (c FallbackDelayCompat) MarshalJSON() ([]byte, error) {
+	return json.Marshal(time.Duration(c).String())
+}
+
+func (c *FallbackDelayCompat) UnmarshalJSON(data []byte) error {
+	var valueNumber uint64
+	err := json.Unmarshal(data, &valueNumber)
+	if err == nil {
+		if valueNumber > math.MaxInt64 {
+			return E.New("fallback_delay overflow")
+		}
+		*c = FallbackDelayCompat(valueNumber)
+		return nil
+	}
+	return json.Unmarshal(data, (*badoption.Duration)(c))
+}
+
+func (c FallbackDelayCompat) DescribeSchema(builder schema.Builder) (*schema.Node, error) {
+	return builder.Define("Duration", func() (*schema.Node, error) {
+		return schema.DurationNode(), nil
+	})
 }
 
 type RouteOptionsActionOptions RawRouteOptionsActionOptions
