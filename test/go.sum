@@ -70,8 +70,8 @@ github.com/Piggy-Cat-bit-shadow/cronet-go/lib/windows_amd64 v0.0.0-2026111614524
 github.com/Piggy-Cat-bit-shadow/cronet-go/lib/windows_amd64 v0.0.0-20261116145241-b9f445ddb1f4/go.mod h1:ts5M2haURD7Uepvo7UX5YD9JJv7+vhC927510iZvuDE=
 github.com/Piggy-Cat-bit-shadow/cronet-go/lib/windows_arm64 v0.0.0-20261116145241-b9f445ddb1f4 h1:aCUe8YasGatzATVt65BqNGOKEFCM5EW/MFkSTDLe8NA=
 github.com/Piggy-Cat-bit-shadow/cronet-go/lib/windows_arm64 v0.0.0-20261116145241-b9f445ddb1f4/go.mod h1:iajNlQswlGAK3cTLI/XRWtnSyOWkqITn6pfxlMIG2Q0=
-github.com/Piggy-Cat-bit-shadow/mieru/v3 v3.39.1-0.20261202042522-efe3cf8a2343 h1:on5K4OO9cshuxTnedDDAK0gE0VPng15C6RGleYV4aRo=
-github.com/Piggy-Cat-bit-shadow/mieru/v3 v3.39.1-0.20261202042522-efe3cf8a2343/go.mod h1:zJBUCsi5rxyvHM8fjFf+GLaEl4OEjjBXr1s5F6Qd3hM=
+github.com/Piggy-Cat-bit-shadow/mieru/v3 v3.39.1-0.20261202093423-68aa038ab582 h1:W4W8STHcRoMc6XneqtPT0JiPzTjkwtDVciG9xckCAIw=
+github.com/Piggy-Cat-bit-shadow/mieru/v3 v3.39.1-0.20261202093423-68aa038ab582/go.mod h1:zJBUCsi5rxyvHM8fjFf+GLaEl4OEjjBXr1s5F6Qd3hM=
 github.com/Piggy-Cat-bit-shadow/quic-go v0.61.1-0.20261202051618-5dcec28705e3 h1:EVHTAtwM1yvTK/olhDWnMRpjKh9be1/lFBm5GzoVXI4=
 github.com/Piggy-Cat-bit-shadow/quic-go v0.61.1-0.20261202051618-5dcec28705e3/go.mod h1:GsXBH6ah5arLHN3DvgStVdgyDwYvFm5pLFseLsc3NeU=
 github.com/Piggy-Cat-bit-shadow/sing v0.9.6-0.20261202045259-0b1cc6d4448f h1:jSRyj1yoRmOzx+M4FHCsV4SgHQxXyJ5W6YDk8P+i6F8=
