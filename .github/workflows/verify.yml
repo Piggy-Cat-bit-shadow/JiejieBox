@@ -302,7 +302,7 @@ jobs:
           bash scripts/ci/run-pinned-module-tests.sh \
             --module github.com/enfein/mieru/v3 \
             --package ./pkg/protocol \
-            --run '^(TestStreamUnderlayCloseClosesTheSocketWhileTheReaderIsBlocked|TestStreamUnderlayCloseCannotBeOutrunByARearmedDeadline)$' \
+            --run '^(TestStreamUnderlayCloseClosesTheSocketWhileTheReaderIsBlocked|TestStreamUnderlayCloseCannotBeOutrunByARearmedDeadline|TestDeliveryRefusesStreamPayloadAfterCloseInitiated|TestDeliveryKeepsDrainingPacketPayloadWhileClosing)$' \
             --timeout 5m
 
       - name: the knowledge entry points describe one revision
