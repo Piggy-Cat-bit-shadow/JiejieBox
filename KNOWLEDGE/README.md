@@ -6,8 +6,7 @@
 `574533d32e6a`（`release: record the runs that built the new pin set`）。两者都要看：tag 剥离是**发布身份**，
 树 tip 是**当前消费**。
 
-本轮知识库只做两件事：把入口对齐到 0.1.59，并把本轮**真正验证过**的东西写下来。**不宣称补齐
-0.1.47–0.1.58**——其中 0.1.47–0.1.57 共 11 个版本没有正文，0.1.58 只有一段发布事实块，见下方「覆盖缺口」。
+本轮知识库只做三件事：把入口对齐到 0.1.59，补上 `v0.1.47`–`v0.1.59` 的 §43.3 发布事实块，并把本轮**真正验证过**的东西写下来。**不宣称补齐 0.1.47–0.1.59 的模块级正文**——13 个版本现在只有发布事实块，没有逐版校准，见下方「覆盖缺口」。完整记录见 [2026-12-02 刷新报告](KNOWLEDGE_REFRESH_2026-12-02-0.1.59.md)（`KNOWLEDGE_REFRESH = INCOMPLETE`）。
 
 ### 本轮确立的、有证据的事实
 
@@ -29,19 +28,19 @@
 
 ### 覆盖缺口（必须显式记录，不许写成已覆盖）
 
-`v0.1.47` 到 `v0.1.57` 共 **11 个已发布版本没有任何正文**；`v0.1.58` 只有 [发布与 TestFlight 事实块](modules/ci-release.md) 里的一段，**没有逐版校准**。核实命令（两条都要跑：第一条证明 tag 存在，第二条只证明 0.1.47–0.1.57 没有节标题）：
+`v0.1.47` 到 `v0.1.59` 现在各有 `modules/ci-release.md` 的 §43.3 发布事实块（13 个版本，2026-12-02 补齐）；但这只是**发布身份**，不是逐版模块校准：0.1.47–0.1.59 的运行时代码、协议、平台与依赖变化**没有**逐模块重审，仍按各自 `UNKNOWN` 处理。核实命令（第一条证明 13 个 tag 都存在，第二条列出本树内的 13 个事实块标题）：
 
 ```bash
 # 1) the tags exist
-git ls-remote --tags origin | grep -E 'refs/tags/v0\.1\.(4[7-9]|5[0-8])\^\{\}$'
-# 2) the only 0.1.47–0.1.58 section heading in the tree is the 0.1.58 fact block
-git grep -n -E '^## .*0\.1\.(4[7-9]|5[0-8])' -- KNOWLEDGE/
+git ls-remote --tags origin | grep -E 'refs/tags/v0\.1\.(4[7-9]|5[0-9])\^\{\}$'
+# 2) the 13 fact-block headings are present exactly once
+git grep -n -E '^## v0\.1\.(4[7-9]|5[0-9]) 发布事实' -- KNOWLEDGE/
 ```
 
-第二条的预期输出只有一行 `KNOWLEDGE/modules/ci-release.md:3:## v0.1.58 发布事实与 TestFlight 状态（Release facts and the TestFlight claim state）`。它证明的是**没有 0.1.47–0.1.57 的专题节**，不能证明「0.1.58 只有一段」——那段的存在与边界要在 `modules/ci-release.md` 里直接读。
+第二条应输出 13 行（`v0.1.47`–`v0.1.59`，`ci-release.md`），每版恰好一次。它证明的是**存在发布事实块**；不能证明 0.1.58 之后修过的模块已被重新审计——那些结论仍要按各自固定目标读取。
 
 本节之前的最后一篇逐版专题是 `0.1.46`（2026-11-13）。所以：**0.1.46 之前的模块级结论仍按各自固定目标计算增量；
-0.1.47 到 0.1.58 之间没有逐版校准**（0.1.58 只有发布事实块）。要补这一段，正确做法是按 [REFRESH.md](REFRESH.md) 的流程逐版做，
+0.1.47 到 0.1.59 之间没有逐版模块校准**（只有发布事实块）。要补这一段，正确做法是按 [REFRESH.md](REFRESH.md) 的流程逐版做，
 并像本文这样给每条结论配可复跑证据，而不是把发布说明抄成知识。
 
 ### 读什么（当前真相在哪）
@@ -50,7 +49,7 @@ git grep -n -E '^## .*0\.1\.(4[7-9]|5[0-8])' -- KNOWLEDGE/
   但它们的**正文主体仍是 0.1.46 范围**，引用时注意其固定目标
 - 刷新流程：[REFRESH.md](REFRESH.md) —— 2026-12-02 更新，是「怎么做一次不撒谎的刷新」的操作指引
 - 模块级结论：[modules/](modules/) 下的各模块，按各自固定目标计算增量
-- **未随 0.1.59 刷新**：[PROJECT.md](PROJECT.md)、[ARCHITECTURE.md](ARCHITECTURE.md)、[modules/README.md](modules/README.md) 仍固定在 **0.1.45 / `4286ef359` / 2026-11-13**。`modules/README.md` 是 `AGENTS.md` 规定的必读入口，读它时要记得它描述的是 0.1.45。
+- **未随 0.1.59 刷新**：[PROJECT.md](PROJECT.md)、[ARCHITECTURE.md](ARCHITECTURE.md)、[modules/README.md](modules/README.md) 仍固定在 **0.1.45 / `3032ca5` / 2026-11-13**；PROJECT/ARCHITECTURE 顶部已加 2026-12-02 的范围说明（0.1.48–0.1.59 生产增量未逐模块重审）。`modules/README.md` 是 `AGENTS.md` 规定的必读入口，读它时要记得它描述的是 0.1.45。
 
 ## 0.1.46 发布后专题增量（2026-11-13）
 

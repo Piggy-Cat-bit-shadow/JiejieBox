@@ -34,6 +34,227 @@
 | `apple-testflight.yml` | 预检（身份/profile 计数）；归档/签名/上传，签名只在签名 Mac 上执行 | 不能解锁钥匙串、不能替代真实 TestFlight 验收；macOS 面未开始 | run `46756242325`（预检 success）、`46759984250`（CodeSign 失败）；`gh run view <id> --json jobs` |
 | `scripts/ci/run-pinned-module-tests.sh` | 执行 pinned mieru 模块的 2 个协议用例，含负例自检 | 不覆盖其他依赖模块；只证明这两个用例在该 pin 上通过 | `verify.yml` 该 step 的日志；脚本 `--self-test` |
 
+## v0.1.59 发布事实（Release facts）—— 上游祖先补齐与 TestFlight 入链
+
+按 `REFRESH.md` §43.3 记录；claim status 按 §16.1，主落点仍是本模块末尾的 `Known limitations`。
+
+### 发布事实（Release facts）
+
+| 字段 | 值 |
+|---|---|
+| 内核 tag → 剥离 SHA | `v0.1.59`（注释 tag `490ee019bdd3b7e8ed8fed3b78f4cede7588c2cf`）→ `42912dab39acbd944642bbabfaaa5b4225353828` |
+| 附件（8 项） | `Jiejiebox-v0.1.59-windows-x64.exe`、`jiejie-ios-selfsign-unsigned-0.1.59.ipa`、`jiejie-libbox-apple-0.1.59.tar.gz`、`jiejie-sing-box-android-arm64-v0.1.59.tar.gz`、`jiejie-sing-box-linux-amd64-v0.1.59.tar.gz`、`jiejie-sing-box-macos-arm64-v0.1.59.tar.gz`、`jiejie-sing-box-windows-amd64-v0.1.59.tar.gz`、`SHA256SUMS` |
+| `SHA256SUMS` | 存在（0.1.59 交接记录独立复核：7 行，不含自身） |
+| Satelite | tag `v0.1.59`（轻量，即客户端提交 `933365e7f6e68a5368a50fb80187e2fbbe334307`）；`build-info.json`：`app_version=0.1.59`、`app_version_code=71`、`core_commit=42912dab3…`；双 ABI `satelite-one-0.1.59-arm64-v8a-signed-v0.1.59.apk`、`satelite-one-0.1.59-x86_64-signed-v0.1.59.apk`；Release 5 项附件含 `SHA256SUMS.txt`、`build-info.json`、`apksigner-verify.txt` |
+| TestFlight | iOS `IMPLEMENTED-BLOCKED`：`apple-testflight.yml` 已在该剥离提交树内（引入提交 `44af7edea` 是祖先）；窗口内 `46812286358`、`46812460471` success、`46811648325` failure，但签名 Mac 的专用钥匙串一次性设置未完成，且没有回读 App Store Connect build——不升级为 `IMPLEMENTED-VERIFIED`；macOS 未开始（同一阻塞，窗口内无 macOS 运行） |
+| 运行 | 内核 `46804914584`（cancelled）、`46805078382`（cancelled）、`46805748301`（success）；Satelite `46810215676`（success）；TF `46811471827`、`46812286358`、`46812460471`、`46843535526`、`46843651490`、`46846389502`（success），`46811648325`（failure） |
+| 回读方式 | `git ls-remote origin 'refs/tags/v0.1.59' 'refs/tags/v0.1.59^{}'`；`gh release view v0.1.59 --json assets`；Satelite `gh release view v0.1.59 -R Piggy-Cat-bit-shadow/satelite-one --json assets` 与 `build-info.json`；`gh run view <id> --json jobs,conclusion` |
+| 本版要点 | 上游祖先同步（`7347a794c` 把 `SagerNet/sing-box@testing` 的 `21ce047e1941` 记为祖先，behind 0，树不变；`CONTENT-COMPLETE = NO`，101 条有处置、行为级吸收 11 行），并让 `apple-testflight.yml` 随本版进入发布链路。发布后发现 `base-construct-delta` 内存预算门禁在本提交上为红（阶段漂移；修复 `f046c261b` 不在产物内）。 |
+
+- 同 SHA 的 `Kernel release` `46804914584`、`46805078382` 与 `Verify` `46804891062` 结论为 `cancelled`；`Windows daemon tests` `46804891061` 为 `failure`；随后 `Kernel release` `46805748301` success 并建 tag（数据文件原文）。
+- 发布后已知缺陷：`base-construct-delta` 内存预算门禁在发布提交上为红（观测 96 816 / 预算 25 608；根因是 `dd8c7e366` 把 DNS 缓存分配从 `service_start` 提前到 `construct` 的阶段漂移），修复 `f046c261b` 的本机复跑 exit 0，但**不在 0.1.59 产物内**，CI 侧仍受 path filter 限制。
+
+## v0.1.57 发布事实（Release facts）—— 内存、连接回退与目标身份
+
+按 `REFRESH.md` §43.3 记录；claim status 按 §16.1，主落点仍是本模块末尾的 `Known limitations`。
+
+### 发布事实（Release facts）
+
+| 字段 | 值 |
+|---|---|
+| 内核 tag → 剥离 SHA | `v0.1.57`（注释 tag `aea25318f765d87b945b920dea55fd72e7be6ab4`）→ `381179eefe3ea72d26c65c95f595061fbabe0900` |
+| 附件（8 项） | `Jiejiebox-v0.1.57-windows-x64.exe`、`jiejie-ios-selfsign-unsigned-0.1.57.ipa`、`jiejie-libbox-apple-0.1.57.tar.gz`、`jiejie-sing-box-android-arm64-v0.1.57.tar.gz`、`jiejie-sing-box-linux-amd64-v0.1.57.tar.gz`、`jiejie-sing-box-macos-arm64-v0.1.57.tar.gz`、`jiejie-sing-box-windows-amd64-v0.1.57.tar.gz`、`SHA256SUMS` |
+| `SHA256SUMS` | 存在 |
+| Satelite | tag `v0.1.57`（注释 tag `6119388d3a752c7efee01b0e0a0f1d731f6a22da`）→ 客户端提交 `ca19473e0d65e04bc9e3ee77ac2e1ff92060977f`；`versionCode=69`；双 ABI `satelite-one-0.1.57-arm64-v8a-signed-v0.1.57.apk`、`satelite-one-0.1.57-x86_64-signed-v0.1.57.apk`；5 项附件含 `build-info.json`、`apksigner-verify.txt`、`SHA256SUMS.txt` |
+| TestFlight | iOS `IMPLEMENTED-NOT-RUN`（发布当时未执行，0.1.57 交接 §四.3；`apple-testflight.yml` 也不在该剥离提交树内）；macOS `IMPLEMENTED-NOT-RUN`。窗口内 19 次 TF 运行（7 success / 11 failure / 1 cancelled）属于 0.1.58 周期的 TF 搭建：首个 `46756242325` 在 0.1.58 节记为预检，不能当作 v0.1.57 的上传证据 |
+| 运行 | 内核 `46285888690`（success）；Satelite `46289215820`（success）；TF `46756242325`、`46811471827`、`46812286358`、`46812460471`、`46843535526`、`46843651490`、`46846389502`（success），其余 12 次见下 |
+| 回读方式 | `git ls-remote origin 'refs/tags/v0.1.57' 'refs/tags/v0.1.57^{}'`；`gh release view v0.1.57 --json assets`；Satelite `gh release view v0.1.57 -R Piggy-Cat-bit-shadow/satelite-one --json assets` 与 `build-info.json`；`gh run view <id> --json jobs,conclusion` |
+| 本版要点 | 内存、连接回退与目标身份三条主线；发布前收口 `linux-kernel-verify`/`awg` 平台收窄、`Verify` 的 e2e D06 契约与 `-race` 栈增量断言三处红，Satelite 发布提交因过期基线被拒后 rebase 重推。 |
+
+- 同 SHA 的 `Release preparation` `46283739765` 结论为 `failure`；随后 `46285556428` success（数据文件原文）。
+- TF 窗口内非 success：`46756483848`、`46756733515`、`46756971371`、`46757386671`、`46757812171`、`46758665203`、`46758946064`、`46759696748`、`46759984250`、`46809987205`、`46811648325` 为 `failure`，`46758606651` 为 `cancelled`（数据文件原文）。
+
+## v0.1.56 发布事实（Release facts）—— 内存与增长预算主线
+
+按 `REFRESH.md` §43.3 记录；claim status 按 §16.1，主落点仍是本模块末尾的 `Known limitations`。
+
+### 发布事实（Release facts）
+
+| 字段 | 值 |
+|---|---|
+| 内核 tag → 剥离 SHA | `v0.1.56`（注释 tag `4c73f67a5f1413e6dd75161df9310659e3a3082e`）→ `b3c3606b767d4ce39d970b0c29d5067b6db533ab` |
+| 附件（8 项） | `Jiejiebox-v0.1.56-windows-x64.exe`、`jiejie-ios-selfsign-unsigned-0.1.56.ipa`、`jiejie-libbox-apple-0.1.56.tar.gz`、`jiejie-sing-box-android-arm64-v0.1.56.tar.gz`、`jiejie-sing-box-linux-amd64-v0.1.56.tar.gz`、`jiejie-sing-box-macos-arm64-v0.1.56.tar.gz`、`jiejie-sing-box-windows-amd64-v0.1.56.tar.gz`、`SHA256SUMS` |
+| `SHA256SUMS` | 存在 |
+| Satelite | tag `v0.1.56`（注释 tag `23dee5c0d85cc13b8632fb3ffe2ba10e63d727b3`）→ 客户端提交 `e0672e46111bb1b6dedf8ba2a5c0614f33e1606a`；`versionCode=68`；双 ABI `satelite-one-0.1.56-arm64-v8a-signed-v0.1.56.apk`、`satelite-one-0.1.56-x86_64-signed-v0.1.56.apk`；5 项附件含 `build-info.json`、`apksigner-verify.txt`、`SHA256SUMS.txt` |
+| TestFlight | iOS `IMPLEMENTED-NOT-RUN`；macOS `IMPLEMENTED-NOT-RUN`。该剥离提交树内没有 `apple-testflight.yml`（引入提交 `44af7edea` 不是它的祖先），但人工入口 `scripts/publish-apple-beta.sh` / `scripts/release-apple.sh testflight` 与 `docs/TESTFLIGHT-MAC.md` 存在，故按 §43.2 不判 `DECLARED-NOT-IMPLEMENTED`；3 天窗口内无 TF 运行（`NO-TF-RUN-IN-WINDOW`） |
+| 运行 | 内核 `46107204558`（cancelled）、`46108342068`（success）；Satelite `46119900157`（success）；TF 无（窗口内 0 次运行） |
+| 回读方式 | `git ls-remote origin 'refs/tags/v0.1.56' 'refs/tags/v0.1.56^{}'`；`gh release view v0.1.56 --json assets`；Satelite `gh release view v0.1.56 -R Piggy-Cat-bit-shadow/satelite-one --json assets` 与 `build-info.json`；`gh run view <id> --json jobs,conclusion` |
+| 本版要点 | 内存与增长预算主线：拷贝增长预算改为按“每个增长缓冲 1 单位”（向量化方向 8 单位），默认 256 单位第一次等于真实的 16 MiB 上限；同版含 iOS Go 运行时覆盖门禁、Provider 有界记录存储/原子发布、Catalog/Lazy 闲置回收、规则派生工件绑定与 WireGuard/AWG 链路保留等。 |
+
+- 同 SHA 的 `Kernel release` `46107204558` 结论为 `cancelled`；`46108342068` success。交接记录另记 attempt 1 的 `publish` 因以 GitHub App 身份推送含 workflow 变更的 tag 时缺少 `workflows` 权限被拒，attempt 2 仅重跑 `publish` 并复用 attempt 1 的 bundle。
+
+## v0.1.55 发布事实（Release facts）—— 连接代际与重载一致性
+
+按 `REFRESH.md` §43.3 记录；claim status 按 §16.1，主落点仍是本模块末尾的 `Known limitations`。
+
+### 发布事实（Release facts）
+
+| 字段 | 值 |
+|---|---|
+| 内核 tag → 剥离 SHA | `v0.1.55`（注释 tag `8b8150532cee9946e7c464ab7f7248621f64dd44`）→ `70e9109e91660c8f04991d10f0ea66252aa85300` |
+| 附件（8 项） | `Jiejiebox-v0.1.55-windows-x64.exe`、`jiejie-ios-selfsign-unsigned-0.1.55.ipa`、`jiejie-libbox-apple-0.1.55.tar.gz`、`jiejie-sing-box-android-arm64-v0.1.55.tar.gz`、`jiejie-sing-box-linux-amd64-v0.1.55.tar.gz`、`jiejie-sing-box-macos-arm64-v0.1.55.tar.gz`、`jiejie-sing-box-windows-amd64-v0.1.55.tar.gz`、`SHA256SUMS` |
+| `SHA256SUMS` | 存在 |
+| Satelite | tag `v0.1.55`（注释 tag `423f6790d6e3980396818a3cbf43d58f7bb3950e`）→ 客户端提交 `79bc9696668c8de2fadd278013f86e94c7c76d74`；`versionCode=67`；双 ABI `satelite-one-0.1.55-arm64-v8a-signed-v0.1.55.apk`、`satelite-one-0.1.55-x86_64-signed-v0.1.55.apk`；5 项附件含 `build-info.json`、`apksigner-verify.txt`、`SHA256SUMS.txt` |
+| TestFlight | iOS `IMPLEMENTED-NOT-RUN`；macOS `IMPLEMENTED-NOT-RUN`。该剥离提交树内没有 `apple-testflight.yml`（引入提交 `44af7edea` 不是它的祖先），但人工入口 `scripts/publish-apple-beta.sh` / `scripts/release-apple.sh testflight` 与 `docs/TESTFLIGHT-MAC.md` 存在，故按 §43.2 不判 `DECLARED-NOT-IMPLEMENTED`；3 天窗口内无 TF 运行（`NO-TF-RUN-IN-WINDOW`） |
+| 运行 | 内核 `44760335832`（success）；Satelite `44777051726`（success）；TF 无（窗口内 0 次运行） |
+| 回读方式 | `git ls-remote origin 'refs/tags/v0.1.55' 'refs/tags/v0.1.55^{}'`；`gh release view v0.1.55 --json assets`；Satelite `gh release view v0.1.55 -R Piggy-Cat-bit-shadow/satelite-one --json assets` 与 `build-info.json`；`gh run view <id> --json jobs,conclusion` |
+| 本版要点 | 连接代际与重载一致性收口：补齐换网、证书重载、会话借用三条边界上“看起来已处理、实际还留着窗口”的路径与守卫，修复 AnyTLS 等相关缺陷；Windows 侧把 daemon 的 Go 工具链与 Go 1.27.4 升级纳入审计。 |
+
+- `Kernel release` `44760335832` 运行级结论为 success，但 0.1.55 交接 §门禁证据记 attempt 1 的 `apple / macos`、`apple / ios-selfsign` 因 macOS runner 容量（排队 15 分钟未分配）被取消，attempt 2 的 `apple / ios-selfsign` 因 runner 到 artifact 服务的 `ECONNRESET` 失败，attempt 3 才通过——后一次绿不擦除前一次红。
+
+## v0.1.54 发布事实（Release facts）—— 依赖安全与 fake-IP/传输代际
+
+按 `REFRESH.md` §43.3 记录；claim status 按 §16.1，主落点仍是本模块末尾的 `Known limitations`。
+
+### 发布事实（Release facts）
+
+| 字段 | 值 |
+|---|---|
+| 内核 tag → 剥离 SHA | `v0.1.54`（注释 tag `d4b09d900d3c4a7f2f6ab634f5de422cac4d4d1c`）→ `894de2062dfa25b96367e974116c1ad287fadfee` |
+| 附件（8 项） | `Jiejiebox-v0.1.54-windows-x64.exe`、`jiejie-ios-selfsign-unsigned-0.1.54.ipa`、`jiejie-libbox-apple-0.1.54.tar.gz`、`jiejie-sing-box-android-arm64-v0.1.54.tar.gz`、`jiejie-sing-box-linux-amd64-v0.1.54.tar.gz`、`jiejie-sing-box-macos-arm64-v0.1.54.tar.gz`、`jiejie-sing-box-windows-amd64-v0.1.54.tar.gz`、`SHA256SUMS` |
+| `SHA256SUMS` | 存在 |
+| Satelite | tag `v0.1.54`（轻量，即客户端提交 `7382cf37bc44868ed1fd44d2c105b9c3e9d64dd4`）；`versionCode=66`；双 ABI `satelite-one-0.1.54-arm64-v8a-signed-v0.1.54.apk`、`satelite-one-0.1.54-x86_64-signed-v0.1.54.apk`；5 项附件含 `build-info.json`、`apksigner-verify.txt`、`SHA256SUMS.txt` |
+| TestFlight | iOS `IMPLEMENTED-NOT-RUN`；macOS `IMPLEMENTED-NOT-RUN`。该剥离提交树内没有 `apple-testflight.yml`（引入提交 `44af7edea` 不是它的祖先），但人工入口 `scripts/publish-apple-beta.sh` / `scripts/release-apple.sh testflight` 与 `docs/TESTFLIGHT-MAC.md` 存在，故按 §43.2 不判 `DECLARED-NOT-IMPLEMENTED`；3 天窗口内无 TF 运行（`NO-TF-RUN-IN-WINDOW`） |
+| 运行 | 内核 `44625107876`（success）；Satelite `44629749200`（success）；TF 无（窗口内 0 次运行） |
+| 回读方式 | `git ls-remote origin 'refs/tags/v0.1.54' 'refs/tags/v0.1.54^{}'`；`gh release view v0.1.54 --json assets`；Satelite `gh release view v0.1.54 -R Piggy-Cat-bit-shadow/satelite-one --json assets` 与 `build-info.json`；`gh run view <id> --json jobs,conclusion` |
+| 本版要点 | 依赖安全与 fake-IP/传输代际集中修复：关闭 `govulncheck` 报告的全部 13 个可达 CVE（固定 GODEBUG 保住 0.1.53 的 ClientHello），并修 fake-IP 地址代际、传输代际发布与回收、换网重连风暴等。 |
+
+## v0.1.53 发布事实（Release facts）—— 控制通道可靠性与发布门禁
+
+按 `REFRESH.md` §43.3 记录；claim status 按 §16.1，主落点仍是本模块末尾的 `Known limitations`。
+
+### 发布事实（Release facts）
+
+| 字段 | 值 |
+|---|---|
+| 内核 tag → 剥离 SHA | `v0.1.53`（注释 tag `794edda6622137995ac7f71fb9aeb789992900ee`）→ `bc7eab50fc63131ad7b28295965b43b8ef2cba01` |
+| 附件（8 项） | `Jiejiebox-v0.1.53-windows-x64.exe`、`jiejie-ios-selfsign-unsigned-0.1.53.ipa`、`jiejie-libbox-apple-0.1.53.tar.gz`、`jiejie-sing-box-android-arm64-v0.1.53.tar.gz`、`jiejie-sing-box-linux-amd64-v0.1.53.tar.gz`、`jiejie-sing-box-macos-arm64-v0.1.53.tar.gz`、`jiejie-sing-box-windows-amd64-v0.1.53.tar.gz`、`SHA256SUMS` |
+| `SHA256SUMS` | 存在 |
+| Satelite | tag `v0.1.53`（轻量，即客户端提交 `2b52cd2d48fd5df220bdf07747f7a8096afd46ce`）；`versionCode=65`；双 ABI `satelite-one-0.1.53-arm64-v8a-signed-v0.1.53.apk`、`satelite-one-0.1.53-x86_64-signed-v0.1.53.apk`；5 项附件含 `build-info.json`、`apksigner-verify.txt`、`SHA256SUMS.txt` |
+| TestFlight | iOS `IMPLEMENTED-NOT-RUN`；macOS `IMPLEMENTED-NOT-RUN`。该剥离提交树内没有 `apple-testflight.yml`（引入提交 `44af7edea` 不是它的祖先），但人工入口 `scripts/publish-apple-beta.sh` / `scripts/release-apple.sh testflight` 与 `docs/TESTFLIGHT-MAC.md` 存在，故按 §43.2 不判 `DECLARED-NOT-IMPLEMENTED`；3 天窗口内无 TF 运行（`NO-TF-RUN-IN-WINDOW`） |
+| 运行 | 内核 `44290513674`（success）；Satelite `44298848992`（success）；TF 无（窗口内 0 次运行） |
+| 回读方式 | `git ls-remote origin 'refs/tags/v0.1.53' 'refs/tags/v0.1.53^{}'`；`gh release view v0.1.53 --json assets`；Satelite `gh release view v0.1.53 -R Piggy-Cat-bit-shadow/satelite-one --json assets` 与 `build-info.json`；`gh run view <id> --json jobs,conclusion` |
+| 本版要点 | 控制通道可靠性与发布门禁收口：修掉“旧请求的迟到失败关掉新连接”“socket 接管误删活跃实例”“错误契约把不可达说成请求未送达”三条 P1/P2，并各配可在旧实现上失败的确定性测试。 |
+
+## v0.1.52 发布事实（Release facts）—— Go 1.27.4 工具链迁移
+
+按 `REFRESH.md` §43.3 记录；claim status 按 §16.1，主落点仍是本模块末尾的 `Known limitations`。
+
+### 发布事实（Release facts）
+
+| 字段 | 值 |
+|---|---|
+| 内核 tag → 剥离 SHA | `v0.1.52`（注释 tag `72c6a95ff14c7ed203086d016c045e8fd0b99178`）→ `e3aa2bb816dc60b9f1542586fc790a22c7e1ccec` |
+| 附件（8 项） | `Jiejiebox-v0.1.52-windows-x64.exe`、`jiejie-ios-selfsign-unsigned-0.1.52.ipa`、`jiejie-libbox-apple-0.1.52.tar.gz`、`jiejie-sing-box-android-arm64-v0.1.52.tar.gz`、`jiejie-sing-box-linux-amd64-v0.1.52.tar.gz`、`jiejie-sing-box-macos-arm64-v0.1.52.tar.gz`、`jiejie-sing-box-windows-amd64-v0.1.52.tar.gz`、`SHA256SUMS` |
+| `SHA256SUMS` | 存在 |
+| Satelite | tag `v0.1.52`（注释 tag `43b98f904692424ed3e50f7a0785a768e4e1a2bb`）→ 客户端提交 `44bb3616b5c6d0452f7d967ff9d16742ed58d91c`；`versionCode=64`；双 ABI `satelite-one-0.1.52-arm64-v8a-signed-v0.1.52.apk`、`satelite-one-0.1.52-x86_64-signed-v0.1.52.apk`；5 项附件含 `build-info.json`、`apksigner-verify.txt`、`SHA256SUMS.txt` |
+| TestFlight | iOS `IMPLEMENTED-NOT-RUN`；macOS `IMPLEMENTED-NOT-RUN`。该剥离提交树内没有 `apple-testflight.yml`（引入提交 `44af7edea` 不是它的祖先），但人工入口 `scripts/publish-apple-beta.sh` / `scripts/release-apple.sh testflight` 与 `docs/TESTFLIGHT-MAC.md` 存在，故按 §43.2 不判 `DECLARED-NOT-IMPLEMENTED`；3 天窗口内无 TF 运行（`NO-TF-RUN-IN-WINDOW`） |
+| 运行 | 内核 `43993298386`、`44000063046`（均 success）；Satelite `44000251150`、`44003695014`（均 success）；TF 无（窗口内 0 次运行） |
+| 回读方式 | `git ls-remote origin 'refs/tags/v0.1.52' 'refs/tags/v0.1.52^{}'`；`gh release view v0.1.52 --json assets`；Satelite `gh release view v0.1.52 -R Piggy-Cat-bit-shadow/satelite-one --json assets` 与 `build-info.json`；`gh run view <id> --json jobs,conclusion` |
+| 本版要点 | 官方 Go 1.27.4 工具链迁移：10 个 Go 依赖模块迁到 Go 1.27.4 并合入 B/C/D 三组已审核候选，收口 Go 1.27 对 HTTP/2、linkname、cgo 归档与移动端构建链的破坏点；`sing-tun` 前移到只增加测试的 `c0855e6`，版本升到 0.1.52 以避免复用旧 tag。 |
+
+- 同 SHA 的 `Release preparation` `43998428364` 结论为 `cancelled`；随后 `43999122703` success（数据文件原文）。
+
+## v0.1.51 发布事实（Release facts）—— TrustTunnel 断流与恢复收口
+
+按 `REFRESH.md` §43.3 记录；claim status 按 §16.1，主落点仍是本模块末尾的 `Known limitations`。
+
+### 发布事实（Release facts）
+
+| 字段 | 值 |
+|---|---|
+| 内核 tag → 剥离 SHA | `v0.1.51`（注释 tag `ecd477631f0bb3a5a5db4107a6f7e3fb5617e33f`）→ `1bf3c91613daffa465da5c2fd6011efca39b222a` |
+| 附件（8 项） | `Jiejiebox-v0.1.51-windows-x64.exe`、`jiejie-ios-selfsign-unsigned-0.1.51.ipa`、`jiejie-libbox-apple-0.1.51.tar.gz`、`jiejie-sing-box-android-arm64-v0.1.51.tar.gz`、`jiejie-sing-box-linux-amd64-v0.1.51.tar.gz`、`jiejie-sing-box-macos-arm64-v0.1.51.tar.gz`、`jiejie-sing-box-windows-amd64-v0.1.51.tar.gz`、`SHA256SUMS` |
+| `SHA256SUMS` | 存在 |
+| Satelite | tag `v0.1.51`（注释 tag `70d056dc20167b0e09a2ccbf96c4b2ec48afe076`）→ 客户端提交 `17eb94cecaa45678a93210820a4ec1e2c5a8fb69`；`versionCode=63`；双 ABI `satelite-one-0.1.51-arm64-v8a-signed-v0.1.51.apk`、`satelite-one-0.1.51-x86_64-signed-v0.1.51.apk`；5 项附件含 `build-info.json`、`apksigner-verify.txt`、`SHA256SUMS.txt` |
+| TestFlight | iOS `IMPLEMENTED-NOT-RUN`；macOS `IMPLEMENTED-NOT-RUN`。该剥离提交树内没有 `apple-testflight.yml`（引入提交 `44af7edea` 不是它的祖先），但人工入口 `scripts/publish-apple-beta.sh` / `scripts/release-apple.sh testflight` 与 `docs/TESTFLIGHT-MAC.md` 存在，故按 §43.2 不判 `DECLARED-NOT-IMPLEMENTED`；3 天窗口内无 TF 运行（`NO-TF-RUN-IN-WINDOW`） |
+| 运行 | 内核 `43721350987`（success）；Satelite `43724418843`（success）；TF 无（窗口内 0 次运行） |
+| 回读方式 | `git ls-remote origin 'refs/tags/v0.1.51' 'refs/tags/v0.1.51^{}'`；`gh release view v0.1.51 --json assets`；Satelite `gh release view v0.1.51 -R Piggy-Cat-bit-shadow/satelite-one --json assets` 与 `build-info.json`；`gh run view <id> --json jobs,conclusion` |
+| 本版要点 | TrustTunnel P1 断流与恢复链路收口，并补 runtimecoord 代际确认、分组切换原子交接与 URLTest 终止态三类并发缺陷；同时把 Apple pin 对齐到 v0.1.50 build manifest 实际记录的 `2e5b71fa59809b17faff1e24ab2e56caee52612e`。 |
+
+## v0.1.50 发布事实（Release facts）—— 网络兼容性与连接生命周期
+
+按 `REFRESH.md` §43.3 记录；claim status 按 §16.1，主落点仍是本模块末尾的 `Known limitations`。
+
+### 发布事实（Release facts）
+
+| 字段 | 值 |
+|---|---|
+| 内核 tag → 剥离 SHA | `v0.1.50`（注释 tag `097d67a689be1d6b9a6199030052d4a2b7e8a43f`）→ `934a290d4477b7dd7fe630dc5021a0e2d7bc2601` |
+| 附件（8 项） | `Jiejiebox-v0.1.50-windows-x64.exe`、`jiejie-ios-selfsign-unsigned-0.1.50.ipa`、`jiejie-libbox-apple-0.1.50.tar.gz`、`jiejie-sing-box-android-arm64-v0.1.50.tar.gz`、`jiejie-sing-box-linux-amd64-v0.1.50.tar.gz`、`jiejie-sing-box-macos-arm64-v0.1.50.tar.gz`、`jiejie-sing-box-windows-amd64-v0.1.50.tar.gz`、`SHA256SUMS` |
+| `SHA256SUMS` | 存在 |
+| Satelite | tag `v0.1.50`（注释 tag `0a193a57c32eef49a5fe2b110943648fc6aba4e5`）→ 当前 Release 的客户端提交 `e795e6e445c16690b842a65232f5ec920b2ec223`；`versionCode=62`；双 ABI `satelite-one-0.1.50-arm64-v8a-signed-v0.1.50.apk`、`satelite-one-0.1.50-x86_64-signed-v0.1.50.apk`；5 项附件含 `build-info.json`、`apksigner-verify.txt`、`SHA256SUMS.txt` |
+| TestFlight | iOS `IMPLEMENTED-NOT-RUN`；macOS `IMPLEMENTED-NOT-RUN`。该剥离提交树内没有 `apple-testflight.yml`（引入提交 `44af7edea` 不是它的祖先），但人工入口 `scripts/publish-apple-beta.sh` / `scripts/release-apple.sh testflight` 与 `docs/TESTFLIGHT-MAC.md` 存在，故按 §43.2 不判 `DECLARED-NOT-IMPLEMENTED`；3 天窗口内无 TF 运行（`NO-TF-RUN-IN-WINDOW`） |
+| 运行 | 内核 `43633810003`（success）；Satelite `43687854620`（success）；TF 无（窗口内 0 次运行） |
+| 回读方式 | `git ls-remote origin 'refs/tags/v0.1.50' 'refs/tags/v0.1.50^{}'`；`gh release view v0.1.50 --json assets`；Satelite `gh release view v0.1.50 -R Piggy-Cat-bit-shadow/satelite-one --json assets` 与 `build-info.json`；`gh run view <id> --json jobs,conclusion` |
+| 本版要点 | 网络兼容性、连接生命周期、客户端稳定性与运行开销为主线，整合多项已审核上游修复；发布前准备生成冻结锁 `6735233ff` 并创建 tag。 |
+
+- 同 SHA 的 `Windows desktop installer` `43632919426` 与 `Windows desktop runtime audit` `43633011727` 结论均为 `failure`（数据文件原文）。
+- Satelite 0.1.50 有两组发布身份：0.1.50 交接记录首次发布为 `2026-11-14T20:38:46Z`、`versionCode=61`；本次回读的当前 Release 创建于 `2026-11-15T06:58:50Z`、tag 剥离到 `e795e6e445c16690b842a65232f5ec920b2ec223`、`versionCode=62`。本表只写当前回读值，首次发布保留在交接记录里。
+
+## v0.1.49 发布事实（Release facts）—— Apple 客户端修复与发布整合
+
+按 `REFRESH.md` §43.3 记录；claim status 按 §16.1，主落点仍是本模块末尾的 `Known limitations`。
+
+### 发布事实（Release facts）
+
+| 字段 | 值 |
+|---|---|
+| 内核 tag → 剥离 SHA | `v0.1.49`（注释 tag `b05164ad31a2493d62eafe5c43117f481847d14b`）→ `4e2b5d9f26db998c90290797f41439b1e41fcd89` |
+| 附件（8 项） | `Jiejiebox-v0.1.49-windows-x64.exe`、`jiejie-ios-selfsign-unsigned-0.1.49.ipa`、`jiejie-libbox-apple-0.1.49.tar.gz`、`jiejie-sing-box-android-arm64-v0.1.49.tar.gz`、`jiejie-sing-box-linux-amd64-v0.1.49.tar.gz`、`jiejie-sing-box-macos-arm64-v0.1.49.tar.gz`、`jiejie-sing-box-windows-amd64-v0.1.49.tar.gz`、`SHA256SUMS` |
+| `SHA256SUMS` | 存在 |
+| Satelite | tag `v0.1.49`（注释 tag `484d7cb6c833b0597cd3a16d37505e74d7cc6236`）→ 客户端提交 `3e27e14d871a7a019e1ca2c290b3307ba2939003`；`versionCode=60`；双 ABI `satelite-one-0.1.49-arm64-v8a-signed-v0.1.49.apk`、`satelite-one-0.1.49-x86_64-signed-v0.1.49.apk`；5 项附件含 `build-info.json`、`apksigner-verify.txt`、`SHA256SUMS.txt` |
+| TestFlight | iOS `IMPLEMENTED-NOT-RUN`；macOS `IMPLEMENTED-NOT-RUN`。该剥离提交树内没有 `apple-testflight.yml`（引入提交 `44af7edea` 不是它的祖先），但人工入口 `scripts/publish-apple-beta.sh` / `scripts/release-apple.sh testflight` 与 `docs/TESTFLIGHT-MAC.md` 存在，故按 §43.2 不判 `DECLARED-NOT-IMPLEMENTED`；3 天窗口内无 TF 运行（`NO-TF-RUN-IN-WINDOW`） |
+| 运行 | 内核 `43588752879`（success）；Satelite `43591411922`（success）；TF 无（窗口内 0 次运行） |
+| 回读方式 | `git ls-remote origin 'refs/tags/v0.1.49' 'refs/tags/v0.1.49^{}'`；`gh release view v0.1.49 --json assets`；Satelite `gh release view v0.1.49 -R Piggy-Cat-bit-shadow/satelite-one --json assets` 与 `build-info.json`；`gh run view <id> --json jobs,conclusion` |
+| 本版要点 | Apple 客户端修复与发布整合：恢复采用修复并通过双平台编译的 Apple UI（Apple `749509f214d97f43cbc66f903fd17b0b50eb6399`），承接 0.1.48 的跨层资源治理、AnyTLS 创建合并与 TUN 流观测；首次正式编排在 freeze 被版本文件 CRLF 阻断，改回 LF 后重跑。 |
+
+## v0.1.48 发布事实（Release facts）—— 跨层资源治理与依赖分支整合
+
+按 `REFRESH.md` §43.3 记录；claim status 按 §16.1，主落点仍是本模块末尾的 `Known limitations`。
+
+### 发布事实（Release facts）
+
+| 字段 | 值 |
+|---|---|
+| 内核 tag → 剥离 SHA | `v0.1.48`（注释 tag `a6844f3f1593b92318c4e97bd12be1a9e027bff9`）→ `5017b8864dca20eaa6bec203dd912d9f7cba0e14` |
+| 附件（8 项） | `Jiejiebox-v0.1.48-windows-x64.exe`、`jiejie-ios-selfsign-unsigned-0.1.48.ipa`、`jiejie-libbox-apple-0.1.48.tar.gz`、`jiejie-sing-box-android-arm64-v0.1.48.tar.gz`、`jiejie-sing-box-linux-amd64-v0.1.48.tar.gz`、`jiejie-sing-box-macos-arm64-v0.1.48.tar.gz`、`jiejie-sing-box-windows-amd64-v0.1.48.tar.gz`、`SHA256SUMS` |
+| `SHA256SUMS` | 存在 |
+| Satelite | tag `v0.1.48`（注释 tag `ea249eda05c7c724b54b92151352982a75ff1e93`）→ 客户端提交 `2b4f0ec40ba1eef28e27003dd18838697dbcff92`；`versionCode=59`；双 ABI `satelite-one-0.1.48-arm64-v8a-signed-v0.1.48.apk`、`satelite-one-0.1.48-x86_64-signed-v0.1.48.apk`；5 项附件含 `build-info.json`、`apksigner-verify.txt`、`SHA256SUMS.txt` |
+| TestFlight | iOS `IMPLEMENTED-NOT-RUN`；macOS `IMPLEMENTED-NOT-RUN`。该剥离提交树内没有 `apple-testflight.yml`（引入提交 `44af7edea` 不是它的祖先），但人工入口 `scripts/publish-apple-beta.sh` / `scripts/release-apple.sh testflight` 与 `docs/TESTFLIGHT-MAC.md` 存在，故按 §43.2 不判 `DECLARED-NOT-IMPLEMENTED`；3 天窗口内无 TF 运行（`NO-TF-RUN-IN-WINDOW`） |
+| 运行 | 内核 `43569490140`（success）；Satelite `43571517986`（success）；TF 无（窗口内 0 次运行） |
+| 回读方式 | `git ls-remote origin 'refs/tags/v0.1.48' 'refs/tags/v0.1.48^{}'`；`gh release view v0.1.48 --json assets`；Satelite `gh release view v0.1.48 -R Piggy-Cat-bit-shadow/satelite-one --json assets` 与 `build-info.json`；`gh run view <id> --json jobs,conclusion` |
+| 本版要点 | 跨层资源治理收口 + 依赖分支整合：把共享传输里最后几处“物理创建不经过预算”的入口补齐到既有 resourceguard，合入 AnyTLS 会话创建合并与 sing-tun 流观测，修 HTTP/MASQUE 入站拥塞控制不生效；三个依赖仓工作分支先合入各自主线，主仓再消费合并后的提交。 |
+
+- 同 SHA 的 `Apple client` 运行 `43583341667` 结论为 `failure`（数据文件原文）；本版 `Kernel release` 为 `43569490140`（success）。
+
+## v0.1.47 发布事实（Release facts）—— 崩溃修复与连接生命周期
+
+按 `REFRESH.md` §43.3 记录；claim status 按 §16.1，主落点仍是本模块末尾的 `Known limitations`。
+
+### 发布事实（Release facts）
+
+| 字段 | 值 |
+|---|---|
+| 内核 tag → 剥离 SHA | `v0.1.47`（注释 tag `efc9f5edd71c3f8bda41882e5355ab5e54d81fd4`）→ `c50336676eb90e03792c81284c736c1a152ff684` |
+| 附件（8 项） | `Jiejiebox-v0.1.47-windows-x64.exe`、`jiejie-ios-selfsign-unsigned-0.1.47.ipa`、`jiejie-libbox-apple-0.1.47.tar.gz`、`jiejie-sing-box-android-arm64-v0.1.47.tar.gz`、`jiejie-sing-box-linux-amd64-v0.1.47.tar.gz`、`jiejie-sing-box-macos-arm64-v0.1.47.tar.gz`、`jiejie-sing-box-windows-amd64-v0.1.47.tar.gz`、`SHA256SUMS` |
+| `SHA256SUMS` | 存在 |
+| Satelite | tag `v0.1.47`（注释 tag `794a986ff6e0396a8cf2a02f8b4b174b7e462095`）→ 客户端提交 `c33cd66846f3e09e4fe4b483232c2281591b8bb6`；`versionCode=58`；双 ABI `satelite-one-0.1.47-arm64-v8a-signed-v0.1.47.apk`、`satelite-one-0.1.47-x86_64-signed-v0.1.47.apk`；5 项附件含 `build-info.json`、`apksigner-verify.txt`、`SHA256SUMS.txt` |
+| TestFlight | iOS `IMPLEMENTED-NOT-RUN`；macOS `IMPLEMENTED-NOT-RUN`。该剥离提交树内没有 `apple-testflight.yml`（引入提交 `44af7edea` 不是它的祖先），但人工入口 `scripts/publish-apple-beta.sh` / `scripts/release-apple.sh testflight` 与 `docs/TESTFLIGHT-MAC.md` 存在，故按 §43.2 不判 `DECLARED-NOT-IMPLEMENTED`；3 天窗口内无 TF 运行（`NO-TF-RUN-IN-WINDOW`） |
+| 运行 | 内核 `43519793788`（success）；Satelite `43526300534`（success）；TF 无（窗口内 0 次运行） |
+| 回读方式 | `git ls-remote origin 'refs/tags/v0.1.47' 'refs/tags/v0.1.47^{}'`；`gh release view v0.1.47 --json assets`；Satelite `gh release view v0.1.47 -R Piggy-Cat-bit-shadow/satelite-one --json assets` 与 `build-info.json`；`gh run view <id> --json jobs,conclusion` |
+| 本版要点 | 崩溃修复、协议连接生命周期、并发安全及移动端协议兼容性为重点的稳定性更新；发布提交 `c50336676` 修 half-close fixture 的初始化竞态，此前 macOS runner 容量取消与单测失败均未产出 tag。 |
+
 ## 0.1.46 正式发布与前置检查（Observed release and preflight）
 
 固定目标 `c795bb5cbbcd9b6a4d2d2f18e854b629915335f5`。`VERIFIED_CI`：[Verify 43403457223](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43403457223)、[Release contract 43403458276](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43403458276)、[preparation 43403463500](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43403463500) 与 [正式编排 43404981823](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43404981823) 均成功；正式编排 attempt 1。公开内核 8 项附件与非空正文、Satelite 双 ABI 签名 APK 及 3 项元数据已回读，身份和摘要见 [0.1.46 交接](../../docs/releases/RELEASE-0.1.46-HANDOFF.md)。这些证据不代表 TestFlight 上传或真机验收。
@@ -59,7 +280,7 @@ release/DEFAULT_BUILD_TAGS（Darwin）、DEFAULT_BUILD_TAGS_WINDOWS、DEFAULT_BU
 
 新发版由 `kernel-release.yml` 编排，冻结后并行启动各产者，Windows 安装器可先以候选身份构建，自签 IPA 与 Apple GUI 验证消费同次 Libbox。stage 按 run 内的 artifact ID 和摘要取包，publish 复核同一批字节后才晋升。旧 `release.yml` 用于有 tag 的恢复。v0.1.42 的运行与八个资产回读见[交接记录](../../docs/releases/RELEASE-0.1.42-HANDOFF.md)。
 
-`ead08b043` 修正 preparation 暂存覆盖 gitlink 的问题，并输出 Satelite 后续交接。Satelite 从其仓库推送自身 tag 触发签名构建，须验收双 ABI 才完成整轮 Release。TF 在内核正式版验收后独立进行。执行步骤见 [Release 构建指引](../../docs/RELEASE-WINDOWS.md)。
+`ead08b043` 修正 preparation 暂存覆盖 gitlink 的问题，并输出 Satelite 后续交接。Satelite 从其仓库推送自身 tag 触发签名构建，须验收双 ABI 才完成整轮 Release。TF 在内核正式版验收后独立进行（这句记录 v0.1.42 时的流程：当时只有 `scripts/publish-apple-beta.sh` / `release-apple.sh testflight` 的人工流程；自动化入口 `apple-testflight.yml` 直到 `44af7edea` 才加入，当前 claim status 见 v0.1.59 事实块与 `Known limitations`）。执行步骤见 [Release 构建指引](../../docs/RELEASE-WINDOWS.md)。
 
 ## v0.1.39 的历史发布契约（Historical release contract）
 

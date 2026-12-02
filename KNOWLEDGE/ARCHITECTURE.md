@@ -2,6 +2,8 @@
 
 ## 当前全系统边界（0.1.45 固定源码 3032ca5）
 
+> **版本范围说明（2026-12-02）**：本文的“当前全系统边界”指 **0.1.45 固定源码 `3032ca5199dbd151be0b2cd006fba191b87cc1e8`（2026-11-13）**，不是 0.1.59 的重审结论。0.1.48–0.1.59 的生产增量**没有**在本次刷新中逐模块重审（0.1.47 也只有发布事实）；本次只覆盖 `modules/ci-release.md` 的 13 个版本（`v0.1.47`–`v0.1.59`）发布事实块，其余边界（协议、传输、平台、依赖 pin）仍是 `UNKNOWN`，不要按本文推断 0.1.59 的行为。当前发布身份与 pin 见 [BASELINE.md](BASELINE.md)（`release/JIEJIE_VERSION` = `0.1.59`，tag 剥离 `42912dab39acbd944642bbabfaaa5b4225353828`）。
+
 一次真实请求从配置和已发布 Provider/规则版本进入，经过 DNS 和控制面选组，在 PhysicalPath 对应的协议 owner 上创建或复用连接，再由路由复制、TUN/UDP 队列和底层依赖传输。网络变化、设备休眠、压力回收和配置替换可能与这些步骤并发；最终状态由 daemon/libbox 返还给客户端。各层的主要边界如下：
 
 1. **版本边界**：配置候选、规则/Provider 产物和持久化引用共同组成可恢复版本。Stage 文件不可被读者提前消费；Publish 和 commit 后旧版本由租约保护，最后读者退出才清理。参见 `common/artifact`、`common/configtx`、`daemon/config_recovery.go`。

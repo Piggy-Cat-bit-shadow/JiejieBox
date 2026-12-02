@@ -12,9 +12,10 @@
 | 合并为什么可信 | `scripts/ci/upstream-merge-guard.py` 的负控：历史事故合并 `012e63e95c` 被 REFUSED 12 闸 |
 | 依赖仓状态（9 仓：4 个内容合并 / 1 个保持旧 pin / 1 个无需合并 / 2 个仅记录祖先 / 1 个生成线未重建） | README 顶部；`release/source-lock.json` 的 pin 表与 `release/pin-runs.json` 的 `relation` |
 | 怎么再做一次不撒谎的刷新 | [REFRESH.md](REFRESH.md)（2026-12-02 更新） |
+| 本轮补了哪些发布事实、还缺什么 | [2026-12-02 刷新报告](KNOWLEDGE_REFRESH_2026-12-02-0.1.59.md)（`KNOWLEDGE_REFRESH = INCOMPLETE`） |
 | 验收规则与不变量 | [ACCEPTANCE.md](ACCEPTANCE.md)、[INVARIANTS.md](INVARIANTS.md)（正文主体仍为 0.1.46 范围） |
 
-**注意**：`v0.1.47`–`v0.1.57` 没有任何正文；`v0.1.58` 只有 `modules/ci-release.md` 的发布事实块。索引里 0.1.45 / 0.1.46 及更早的条目按各自固定目标有效，
+**注意**：`v0.1.47`–`v0.1.59` 现在各有 `modules/ci-release.md` 的一节 §43.3 发布事实块（13 个版本，2026-12-02 补齐），但都没有逐版模块正文。索引里 0.1.45 / 0.1.46 及更早的条目按各自固定目标有效，
 但它们**不是当前状态**。
 
 ## 0.1.45 专题入口（固定源码 3032ca5）

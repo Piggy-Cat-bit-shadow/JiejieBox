@@ -2,6 +2,8 @@
 
 ## 当前项目全貌（0.1.45 源码目标 3032ca5，2026-11-13）
 
+> **版本范围说明（2026-12-02）**：本文的“当前”指 **0.1.45 源码目标 `3032ca5199dbd151be0b2cd006fba191b87cc1e8`（2026-11-13）**，不是 0.1.59 的全量重述。0.1.48–0.1.59 的生产增量**没有**在本次刷新中逐模块重审（0.1.47 也只有发布事实）；本轮只新增了 `modules/ci-release.md` 的 13 个版本（`v0.1.47`–`v0.1.59`）§43.3 发布事实块，其余运行时代码、协议、平台与依赖变化仍是 `UNKNOWN`，引用前须按 [`REFRESH.md`](REFRESH.md) 做增量审计。树内当前版本为 `release/JIEJIE_VERSION` = `0.1.59`，发布身份 `v0.1.59` 剥离到 `42912dab39acbd944642bbabfaaa5b4225353828`，pin 以 `release/source-lock.json` 为准；见 [BASELINE.md](BASELINE.md)。
+
 JiejieBox 是在 sing-box 基础上持续开发的跨平台代理内核，配套 Apple、Android、Desktop/Dashboard 与 Satelite 消费链。v0.1.5–v0.1.6 建立了低功耗 governor、PhysicalPath/ControlPath、网络代次与重建租约、Go TUN、XHTTP 等基础；此后的版本继续扩展协议和平台。本轮 0.1.45 将 TrustTunnel H2/H3 双角色与 AmneziaWG 3.x/3.1 接入相同的 DNS、拨号、路由、资源和生命周期框架，并把配置更新、诊断与客户端回执协调起来。以下是固定 `3032ca5199dbd151be0b2cd006fba191b87cc1e8` 的专题视图；本文件旧普查表仍限其自述历史区间。
 
 | 运行链路 | 当前 fork 的主要增量 | 实际 owner / 入口 |
