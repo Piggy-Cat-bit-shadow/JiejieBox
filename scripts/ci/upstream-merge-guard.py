@@ -30,7 +30,8 @@ branches. It has to be answered by reading the tree, which is what the dispositi
 
 Usage:
     python scripts/ci/upstream-merge-guard.py --merge <sha> --upstream <sha>
-        --first-parent <sha> --disposition <ledger.md> [--allow-lost]
+        --first-parent <sha> --disposition <ledger.md>
+    audit (not a merge gate): add --audit-only [--allow-lost] [--skip-inventory]
 
 Exit status 0 means every gate passed; non-zero means a merge commit must not be created from this
 state, and the printed reasons say which gate refused.
@@ -72,6 +73,27 @@ def ledger_status(path):
     deferred = sum(count for category, count in counts.items()
                    if category.startswith("DEFERRED") or category == "PIN-CHAIN-PRIORITY")
     return counts, owing, deferred
+
+
+VERDICT = re.compile(r"^(STILL-PRESENT|REWRITTEN-EQUIVALENT|NO-IN-TREE-OBJECT)\b")
+NO_IN_TREE = re.compile(r"(no in-tree|dependency/docs only|NO-IN-TREE-OBJECT)", re.IGNORECASE)
+SHA_IN_TEXT = re.compile(r"\b[0-9a-f]{7,40}\b")
+
+
+def ledger_rows(path):
+    """Return (upstream_sha, disposition, decision) for every row of the per-item table.
+
+    Gate 3 must judge each row, not the summary counts: a summary can say "LOST 0" while individual
+    rows still say "pending", and the 2026-11-28 accident is exactly that class of false green.
+    """
+    rows = []
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            match = re.match(r"^\| `([0-9a-f]{7,40})` \| .*? \| `([A-Z][A-Z0-9-]*)` \| (.*) \|$",
+                             line.rstrip("\n"))
+            if match:
+                rows.append((match.group(1), match.group(2), match.group(3).strip()))
+    return rows
 
 
 def patch_id_inventory(first_parent, upstream):
@@ -128,13 +150,20 @@ def main():
     parser.add_argument("--first-parent", required=True, help="the product tip the merge keeps")
     parser.add_argument("--disposition", required=True, help="DISPOSITION-101.md")
     parser.add_argument("--allow-lost", action="store_true",
-                        help="report LOST rows but do not fail on them (audit only)")
+                        help="audit only: report LOST rows without failing")
     parser.add_argument("--skip-inventory", action="store_true",
-                        help="skip gate 4; it re-hashes the whole first-parent history and takes minutes")
+                        help="audit only: skip gate 4 (slow); requires --audit-only")
+    parser.add_argument("--audit-only", action="store_true",
+                        help="audit mode: permits --allow-lost and --skip-inventory, never a merge gate")
     args = parser.parse_args()
 
     failures = []
     notes = []
+
+    if args.audit_only:
+        notes.append("audit mode: --allow-lost/--skip-inventory are permitted; this run cannot gate a merge")
+    elif args.allow_lost:
+        failures.append("--allow-lost is audit-only; it cannot be used for a merge decision")
 
     # 1. the merge's tree must be the first parent's tree, byte for byte
     merge_tree = tree_of(args.merge)
@@ -159,16 +188,40 @@ def main():
     else:
         notes.append("gate 2: first parent is the frozen candidate (%s)" % resolved_first_parent[:10])
 
-    # 3. the ledger must be closed
+    # 3. the ledger must be closed, row by row - a summary can say LOST 0 while rows say pending
     if not os.path.isfile(args.disposition):
         failures.append("gate 3: ledger %s not found" % args.disposition)
     else:
         counts, owing, deferred = ledger_status(args.disposition)
-        pending = counts.get("MATCHED-H", 0) + counts.get("MATCHED-R", 0) + counts.get("SAMPLED-NOT-RECHECKED", 0)
+        rows = ledger_rows(args.disposition)
+        total_rows = sum(counts.values())
+        if total_rows != 101:
+            failures.append("gate 3: ledger summary counts sum to %d, expected 101" % total_rows)
+        if len(rows) != 101:
+            failures.append("gate 3: ledger has %d per-item rows, expected 101" % len(rows))
         if owing and not args.allow_lost:
             failures.append("gate 3: %d rows are LOST/FORK-FIX-LOST; re-land or reject them first" % owing)
-        else:
-            notes.append("gate 3: ledger has no LOST rows")
+        pending = 0
+        for upstream_sha, disposition, decision in rows:
+            if disposition == "MATCHED-H":
+                if not VERDICT.match(decision):
+                    pending += 1
+                    failures.append("gate 3: MATCHED-H %s has no tree verdict (decision: %s)"
+                                    % (upstream_sha, decision[:80]))
+            elif disposition == "MATCHED-R":
+                if not NO_IN_TREE.search(decision):
+                    pending += 1
+                    failures.append("gate 3: MATCHED-R %s does not say 'no in-tree object' (decision: %s)"
+                                    % (upstream_sha, decision[:80]))
+            elif disposition in ("RE-LANDED", "RE-LANDED-PARTIAL", "DONE-PRESENT"):
+                cited = SHA_IN_TEXT.findall(decision)
+                if not cited:
+                    failures.append("gate 3: %s %s cites no landing commit" % (disposition, upstream_sha))
+                for landing in cited:
+                    if not is_ancestor(landing, args.first_parent):
+                        failures.append(
+                            "gate 3: %s %s is cited as landed by %s, which is not in the first-parent "
+                            "history of %s" % (disposition, upstream_sha, landing, args.first_parent[:10]))
         if counts.get("UNVERIFIED", 0):
             notes.append("gate 3 note: %d UNVERIFIED rows - the release may not claim content completeness"
                          % counts["UNVERIFIED"])
@@ -177,11 +230,14 @@ def main():
             # A history merge may proceed; a completeness claim may not.
             notes.append("gate 3 note: %d rows deferred (pin chains / design work) - history merge may "
                          "proceed, content-complete may not be claimed" % deferred)
-        notes.append("gate 3: ledger rows still marked as unverified-by-patch-id: %d" % pending)
+        notes.append("gate 3: %d MATCHED-H/MATCHED-R rows pending a tree verdict" % pending)
 
     # 4. the patch-id inventory, computed on the first-parent chain
     if args.skip_inventory:
-        notes.append("gate 4: SKIPPED; this run cannot claim the inventory agrees with the ledger")
+        if not args.audit_only:
+            failures.append("gate 4: inventory skipped; --skip-inventory is audit-only and cannot gate a merge")
+        else:
+            notes.append("gate 4: SKIPPED (audit only); this run cannot claim the inventory agrees with the ledger")
     else:
         result = patch_id_inventory(args.first_parent, args.upstream)
         if result[0] is None:
@@ -194,6 +250,8 @@ def main():
             # ours` that discarded 11 changes while their patch-ids stayed reachable. So neither number
             # can validate the ledger: the ledger's per-commit verdicts are the authority, and this is
             # context to explain a discrepancy rather than a pass/fail signal.
+            if total and matched_fp == 0 and matched_all == 0:
+                failures.append("gate 4: no upstream commit has a patch anywhere in the first-parent ancestry")
             notes.append("gate 4: %d of %d upstream commits match on the first-parent chain, %d across "
                          "all ancestry (the gap is absorption via merges, which ancestry alone cannot "
                          "distinguish from absorption via a discarded branch)"
