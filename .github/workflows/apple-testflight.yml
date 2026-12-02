@@ -16,20 +16,20 @@ name: Apple TestFlight
 #
 # # Why it defaults to `preflight`
 #
-# Signing material never leaves the signing Mac: no certificate, password or profile is stored in this
-# repository or in its secrets. The identity lives in that Mac's login keychain, the profiles in its
-# provisioning directory, and the App Store Connect session in Xcode - which is exactly the split
-# `scripts/publish-apple-beta.sh` documents. So the only honest first run is one that reads that
-# environment and reports counts and versions WITHOUT signing or uploading. `mode: upload` is a
-# separate, explicit decision.
+# The certificate and its private key never leave the signing Mac: the identity lives in that Mac's
+# login keychain and the App Store Connect session in Xcode. The workflow does store the login
+# keychain password (`KEYCHAIN_PASSWORD`) so the runner can unlock it, and the 11 App Store profiles
+# as secrets so a clean runner can install the same bytes for the length of a run; neither carries
+# the signing private key.
 #
-# `preflight` prints counts and versions only. It must never print a certificate name, a profile path
-# or anything from the keychain beyond "an Apple Distribution identity is present".
+# `preflight` reads the environment and proves the distribution identity can actually sign a
+# throwaway binary, without archiving or uploading. It must never print a certificate name, a
+# profile path or any keychain secret. `mode: upload` is a separate, explicit decision.
 on:
   workflow_dispatch:
     inputs:
       kernel_tag:
-        description: 'Kernel release tag to publish, e.g. v0.1.58 (must already be public)'
+        description: 'Kernel release tag to publish, e.g. v0.1.59 (must already be public)'
         type: string
         required: true
       confirm_tag:
@@ -137,7 +137,24 @@ jobs:
           }
           echo "version ok : $version"
 
-      - name: preflight the signing environment (no signing, no upload)
+      - name: unlock the signing keychain
+        env:
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KEYCHAIN_PASSWORD:-}" ]; then
+            echo "FAIL: repository secret KEYCHAIN_PASSWORD is not set." >&2
+            echo "      Set it to this Mac's login password, the password that unlocks login.keychain-db." >&2
+            exit 1
+          fi
+          keychain="$HOME/Library/Keychains/login.keychain-db"
+          echo "unlocking the login keychain for this runner session"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$keychain"
+          security set-key-partition-list \
+            -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$keychain"
+          echo "keychain unlocked; codesign may use its identities without a GUI prompt"
+
+      - name: preflight the signing environment (probe only, no archive or upload)
         run: |
           set -euo pipefail
           echo "xcodebuild:"
@@ -147,13 +164,13 @@ jobs:
           # Counts only. A certificate NAME or a profile path in a log is exactly what must not travel.
           # Count BOTH distribution and development identities. Counting only Distribution made this
           # preflight report a machine with no development certificate, which sent the first four upload
-          # attempts after the wrong problem: the real failure was errSecInternalComponent, a LOCKED
-          # keychain, not a missing identity.
+          # attempts after the wrong problem: the real failure was errSecInternalComponent, a locked
+          # keychain or a key ACL that did not allow codesign, not a missing identity.
           identities="$(security find-identity -v -p codesigning 2>/dev/null | grep -c 'Apple Distribution' || true)"
           development_identities="$(security find-identity -v -p codesigning 2>/dev/null | grep -c 'Apple Development' || true)"
           echo "Apple Distribution identities: $identities"
           echo "Apple Development identities: $development_identities"
-          profiles_dir="$HOME/Library/MobileDevice/Provisioning Profiles"
+          profiles_dir="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
           if [ -d "$profiles_dir" ]; then
             profiles="$(ls -1 "$profiles_dir" | wc -l | tr -d ' ')"
           else
@@ -189,15 +206,15 @@ jobs:
               else
                 echo "FAIL: the distribution identity is listed but cannot be used from this session:" >&2
                 sed 's/^/  /' "$probe/sign.err" >&2 || true
-                echo "  errSecInternalComponent here means the login keychain holding the private key is" >&2
-                echo "  LOCKED for this runner session, or the key's ACL does not allow codesign. Neither is" >&2
-                echo "  fixed by installing profiles, and neither can be worked around from this workflow." >&2
+                echo "  errSecInternalComponent here means the keychain unlock above did not take effect." >&2
+                echo "  Check that KEYCHAIN_PASSWORD is the password for login.keychain-db and that the" >&2
+                echo "  Apple Distribution private key is in that keychain." >&2
                 exit 1
               fi
             fi
           fi
           rm -rf "$probe"
-          echo "preflight: PASS (counts only; no signing material was read or printed)"
+          echo "preflight: PASS (the distribution identity can sign; no signing material was printed)"
 
       - name: install the App Store profiles for this run
         if: inputs.mode == 'upload'
@@ -205,8 +222,8 @@ jobs:
           # The 11 App Store distribution profiles, split because a single Actions secret tops out at
           # 48 KB and the bundle is 106 KB. They contain no private key: the identity that signs stays in
           # this Mac's login keychain and is never transferred. They ARE distribution material, so they
-          # live in a secret rather than in the tree, are installed for the length of this job only, and
-          # are removed again in the cleanup step below.
+          # live in a secret rather than in the tree. A profile that already exists is backed up and
+          # restored by the cleanup step; only files this run creates are removed.
           P1: ${{ secrets.APPLE_PROFILES_B64_1 }}
           P2: ${{ secrets.APPLE_PROFILES_B64_2 }}
           P3: ${{ secrets.APPLE_PROFILES_B64_3 }}
@@ -228,11 +245,24 @@ jobs:
           count=$(find "$work/extracted" -type f \( -name '*.mobileprovision' -o -name '*.provisionprofile' \) | wc -l | tr -d ' ')
           echo "profiles in the bundle: $count"
           test "$count" -eq 11 || { echo "FAIL: expected 11 profiles, found $count" >&2; exit 1; }
-          dest="$HOME/Library/MobileDevice/Provisioning Profiles"
+          dest="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
           mkdir -p "$dest"
+          backup="$work/backup"
+          mkdir -p "$backup"
           : > "$work/installed.txt"
+          : > "$work/replaced.txt"
+          : > "$work/names.txt"
           while IFS= read -r profile; do
             base="$(basename "$profile")"
+            echo "$base" >> "$work/names.txt"
+            if [ -e "$dest/$base" ]; then
+              # Keep the bytes that were already there. The cleanup step restores them, so a run
+              # never deletes or permanently changes a profile this Mac already had.
+              cp -p "$dest/$base" "$backup/$base"
+              echo "$base" >> "$work/replaced.txt"
+            else
+              echo "$base" >> "$work/installed.txt"
+            fi
             cp "$profile" "$dest/$base"
             # Check the copy HERE, where the source name is still in hand: a later `wc -c < dest/name`
             # reports only "No such file or directory" and loses which source produced it.
@@ -240,8 +270,7 @@ jobs:
               echo "FAIL: copying $base into the profile directory did not produce a file" >&2
               exit 1
             fi
-            echo "$base" >> "$work/installed.txt"
-          done < <(find "$work/extracted" -type f \( -name '*.mobileprovision' -o -name '*.provisionprofile' \))
+          done < <(find "$work/extracted" -type f \( -name '*.mobileprovision' -o -name '*.provisionprofile' \) | sort)
           # Every installed file must at least be a complete CMS envelope: DER SEQUENCE magic (0x30 0x82)
           # and a plausible size. That is what catches a truncated or corrupted transfer, and unlike
           # `security cms -D` it does not depend on how this macOS version parses a given profile - the
@@ -261,11 +290,11 @@ jobs:
             if ! security cms -D -i "$dest/$base" >/dev/null 2>&1; then
               echo "WARN: security cms -D declined $base; the archive is the authority" >&2
             fi
-          done < "$work/installed.txt"
-          echo "installed: $(wc -l < "$work/installed.txt" | tr -d ' ') Apple-signed profiles"
+          done < "$work/names.txt"
+          echo "newly installed: $(wc -l < "$work/installed.txt" | tr -d ' ') profile(s)"
+          echo "replaced temporarily: $(wc -l < "$work/replaced.txt" | tr -d ' ') profile(s)"
           echo "installed dir count: $(ls -1 "$dest" | wc -l | tr -d ' ')"
-          # The cleanup step reads this list; it is a list of file NAMES, nothing secret.
-          cp "$work/installed.txt" "$RUNNER_TEMP/apple-profiles-installed-$GITHUB_RUN_ID.txt"
+          # The cleanup step reads these lists and the backup directory from $work.
 
       - name: sign, export and upload
         if: inputs.mode == 'upload'
@@ -288,14 +317,13 @@ jobs:
           APPLE_APP_GROUP_ID: ${{ vars.APPLE_APP_GROUP_ID }}
           # Archive with the DISTRIBUTION identity, not the development one.
           #
-          # The signing machine holds two Apple Distribution identities and no Apple Development
-          # identity, so an archive left on Automatic-with-no-identity asked Xcode for a Team
-          # (development) profile and then failed to sign with it:
+          # The App Store profiles installed above are distribution profiles, so naming the
+          # distribution identity is what lets them be selected. The machine may also hold a
+          # development identity; leaving the archive on Automatic let Xcode prefer it and ask for a
+          # Team (development) profile instead:
           #   Provisioning Profile: "iOS Team Provisioning Profile: ...fileprovider"
           #   Command CodeSign failed with a nonzero exit code
-          # The App Store profiles installed just above are distribution profiles, so naming the
-          # distribution identity is what lets them be selected. `exportArchive` re-signs anyway; this
-          # only decides which identity the ARCHIVE is signed with.
+          # `exportArchive` re-signs anyway; this only decides which identity the ARCHIVE is signed with.
           APPLE_ARCHIVE_CODE_SIGN_IDENTITY: Apple Distribution
         run: |
           set -euo pipefail
@@ -330,21 +358,32 @@ jobs:
       - name: remove the profiles installed for this run
         if: always() && inputs.mode == 'upload'
         run: |
-          set -uo pipefail
-          dest="$HOME/Library/MobileDevice/Provisioning Profiles"
-          list="$RUNNER_TEMP/apple-profiles-installed-$GITHUB_RUN_ID.txt"
-          if [ -f "$list" ]; then
+          set -euo pipefail
+          work="$RUNNER_TEMP/apple-profiles-$GITHUB_RUN_ID"
+          dest="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          if [ -d "$work" ]; then
             removed=0
-            while IFS= read -r base; do
-              [ -n "$base" ] || continue
-              if rm -f "$dest/$base"; then removed=$((removed + 1)); fi
-            done < "$list"
-            echo "removed $removed profiles installed by this run"
-            rm -f "$list"
+            if [ -f "$work/installed.txt" ]; then
+              while IFS= read -r base; do
+                [ -n "$base" ] || continue
+                if rm -f "$dest/$base"; then removed=$((removed + 1)); fi
+              done < "$work/installed.txt"
+            fi
+            restored=0
+            if [ -f "$work/replaced.txt" ]; then
+              while IFS= read -r base; do
+                [ -n "$base" ] || continue
+                if [ -f "$work/backup/$base" ]; then
+                  cp -p "$work/backup/$base" "$dest/$base"
+                  restored=$((restored + 1))
+                fi
+              done < "$work/replaced.txt"
+            fi
+            echo "removed $removed profile(s) created by this run; restored $restored pre-existing profile(s)"
+            rm -rf "$work"
           else
-            echo "no installed-profile list for this run; nothing to remove"
+            echo "no profile staging directory for this run; nothing to remove or restore"
           fi
-          rm -rf "$RUNNER_TEMP/apple-profiles-$GITHUB_RUN_ID"
 
       - name: summary
         if: always()
