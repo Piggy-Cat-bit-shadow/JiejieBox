@@ -69,7 +69,9 @@ def ledger_status(path):
     counts = dict(re.findall(r"^\| `([A-Z-]+)` \| (\d+) \|$", text, re.MULTILINE))
     counts = {key: int(value) for key, value in counts.items()}
     owing = counts.get("LOST-BY-OURS-MERGE", 0) + counts.get("FORK-FIX-LOST", 0)
-    return counts, owing
+    deferred = sum(count for category, count in counts.items()
+                   if category.startswith("DEFERRED") or category == "PIN-CHAIN-PRIORITY")
+    return counts, owing, deferred
 
 
 def patch_id_inventory(first_parent, upstream):
@@ -153,7 +155,7 @@ def main():
     if not os.path.isfile(args.disposition):
         failures.append("gate 3: ledger %s not found" % args.disposition)
     else:
-        counts, owing = ledger_status(args.disposition)
+        counts, owing, deferred = ledger_status(args.disposition)
         pending = counts.get("MATCHED-H", 0) + counts.get("MATCHED-R", 0) + counts.get("SAMPLED-NOT-RECHECKED", 0)
         if owing and not args.allow_lost:
             failures.append("gate 3: %d rows are LOST/FORK-FIX-LOST; re-land or reject them first" % owing)
@@ -162,6 +164,11 @@ def main():
         if counts.get("UNVERIFIED", 0):
             notes.append("gate 3 note: %d UNVERIFIED rows - the release may not claim content completeness"
                          % counts["UNVERIFIED"])
+        if deferred:
+            # The ruling's formula is MAIN_HISTORY_BEHIND0=0 together with DEPENDENCY_CONTENT=DEFERRED.
+            # A history merge may proceed; a completeness claim may not.
+            notes.append("gate 3 note: %d rows deferred (pin chains / design work) - history merge may "
+                         "proceed, content-complete may not be claimed" % deferred)
         notes.append("gate 3: ledger rows still marked as unverified-by-patch-id: %d" % pending)
 
     # 4. the patch-id inventory, computed on the first-parent chain
