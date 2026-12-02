@@ -4,6 +4,58 @@
 
 [正式发布与下载](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases) · [原始详细日志归档](docs/archive/2026-10-dev-cycle/CHANGELOG-DETAIL-2026-11-01.md) · [工程架构与改造评估](KNOWLEDGE/reports/core/JiejieBox_工程架构与改造最终评估报告_2026-11-01.md)
 
+## [v0.1.59](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.59) — 2026-12-02
+
+### 本次更新
+
+v0.1.59 是一个**把上游祖先关系补齐、并让 TestFlight 正式进入发布链路**的版本。它有三条主线：
+
+- **上游祖先同步**：`SagerNet/sing-box testing` 记为祖先，`behind` 从 101 变成 **0**。树未变——真实合并有 624 个冲突文件，无法评审，因此用 `-s ours` 只作历史标记，内容靠逐条裁决单独落地。同期补了一枚六门 fail-closed 的合并闸门，并用**造成 11 条上游行为丢失的那次历史合并**做负控：它必须被拒绝。
+- **TestFlight 进入发布链路**：v0.1.58 没有 TF 入口。本版新增 `apple-testflight.yml` 与配套的 profile 安装、签名身份**可用性**探针、`gh` 认证在 `GH_TOKEN` 存在时的绕行、跨私有仓的凭据重写。这些是真实失败换来的，不是设计推演。当前状态仍是 `IMPLEMENTED-BLOCKED`：签名 Mac 的登录钥匙串在 runner 会话内未解锁（或密钥 ACL 不允许），这一条工作流修不了。
+- **吸收 11 条相关行为（上游 10 条 + 我方 1 条）**：DNS 有效模式、`fallback_delay` 文档写法、ALPS 与 ALPN 一致、REALITY 握手超时、DNS 失败日志、DHCP 状态保留、link-local DNS 重定向、HTTP/1 拒绝正文、WireGuard keepalive、ipset 非法地址、tailscale 挂起请求。按台账分解为 `DONE-PRESENT 3 + RE-LANDED 6 + RE-LANDED-PARTIAL 2 = 11`。每条附对照方式；但**测试级别并不齐**——有两条是删除（不可能有单测）、一条是 lint 配置、一条是错误文案，不能算作「都有红/绿对照」。
+
+### 一、上游祖先同步
+
+- **behind 0，双向确认**：本地 `git merge-base --is-ancestor 21ce047e19 HEAD` 为真、`git rev-list --count HEAD..21ce047e19` = 0；GitHub Compare 报 `status: ahead, behind_by: 0`。
+- **树未变是刻意的**：`git diff <first-parent> <merge>` 为空。这条合并不携带内容，只记录祖先，因为真实合并的 624 个冲突无法评审。
+- **闸门而非承诺**：`scripts/ci/upstream-merge-guard.py` 六门——树与第一父逐字节相同、第一父是冻结候选、台账**逐行**判断（`RE-LANDED`/`DONE-PRESENT` 引用的落地提交必须是 first-parent 祖先）、patch-id 盘点**只用** `--first-parent`、祖先为真、behind 0。
+- **负控就是那次事故**：`012e63e95c / 26eff840f6 / 64417bc8e`（2026-11-28 用 `-s ours` 丢弃 11 条上游改动与 1 条我方修复的合并）→ **REFUSED 12 门**。一个能放过它的闸门没有意义。
+
+### 二、TestFlight 进入发布链路
+
+- **新入口**：`apple-testflight.yml`，`workflow_dispatch`，`preflight` / `upload` 两种模式，`kernel_tag` 与 `confirm_tag` 必须一致才继续。
+- **签名身份可用性探针**：此前只验证「证书在列表里」，现在真的编译并签一个一次性 arm64 二进制，签名不可用就在归档前失败——`errSecInternalComponent` 之前被 `xcodebuild … | tail -120` 连同退出码一起吞掉。
+- **一个作业只用一次**：profile 在归档**之前**安装、归档**之后**删除；此前顺序相反，会把作业自己的诊断毁掉。
+- **当前阻塞**：签名 Mac 的登录钥匙串在 runner 会话内未解锁。这不是工作流能修的，需要所有者解锁或改用专用签名钥匙串。
+
+### 三、吸收的上游行为修复
+
+- **DNS**：交换失败记日志，策略拒绝不记（`rejectAction` 不等于失败——它已经回答了查询）；link-local IPv6 源的查询在进 router 前改写到配置的 inet6 地址。
+- **配置**：`fallback_delay` 现在接受文档所写的时长字符串，**数字含义不变**（仍是纳秒），既有配置行为不受影响；`docs/schema.json` 随类型变化重生成，否则发布产物会拒绝刚支持的写法。
+- **TLS**：ALPN 重试时 ALPS 协议列表同步收窄，收窄到空的整个扩展丢弃；REALITY 回退受**握手**超时约束，零值保持无界。
+- **DHCP**：网络变化不再丢弃仍然有效的服务器，只换新连接；关闭拆成独立的 `close()`。
+- **其余**：libbox 报告**有效** DNS 模式而不是原始字段；WireGuard 不再强制 15s TCP keepalive；ipset 拒绝把非法地址判为「包含」；tailscale 不再丢失 resume 期间请求的挂起；HTTP/1 拒绝带状态文本正文；移除死代码 `Listener.DialContext`；`multi_queue` 错误文案点名真正的栈。
+
+### 四、知识库与发布文档
+
+- `KNOWLEDGE/REFRESH.md` 新增 §43（五个区分）与 §16.1 的 claim status 四态矩阵；§40 清单扩充为要求产出物本身。
+- `docs/RELEASE-WINDOWS.md` 新增 §4A TestFlight（三面模型与签名边界）；`docs/RELEASE-PLAYBOOK.md` 记录 0.1.58 的复盘与四个工具缺陷。
+
+### 五、构建与门禁
+
+- **`-race` 覆盖**：根包进入 `-race` 清单后立刻暴露两处真实数据竞争（DNS 发布状态与缓存初始化），已按原子发布与 `sync.Once` 修复。
+- **包执行闸门**：新增测试的包必须有 workflow 真正运行它；本版按此把 `common/ipset` 挂进纯逻辑批次，并按 CI 提示剪除 `common/schannel` 基线行。
+- **退役台账**：合并改变可达集合后重新生成，行内计数随之更新。
+
+### 六、没有包含的内容
+
+- **4 条上游行为仍然缺失**：`quic-go v0.66.0`、`tailscale v1.106.1`、`tailssh` 同步、DNS 服务器地址与搜索域规则项。它们需要先推进我方依赖仓再升内核 pin，本版未获该授权。
+- **2 条只落一半**：`on-demand` 端点的 `route/reference.go` 半边（与本 fork 的 `keep=false` 契约冲突，需单独评审）；iOS 规则集内存半边（需真机）。`ipset` 那一半已落地并有测试。
+- **3 条无法判定**：所需模块修订不在本地 mod-cache，且本轮禁止 fetch。
+- **因此不得把「101」或「683」写成「已吸收」**：它们是「有处置的上游提交数」。本版正确的表述是 `HISTORY-MERGE = YES`、`CONTENT-COMPLETE = NO`。
+- **Windows 桌面安装包取自 desktop pin `cbd27f73`，它落后 desktop `main` 5 个提交**。这五个提交的合并差异只涉及 **6 个 Linux 打包文件**（`build/linux-after-install*.sh`、`linux-after-remove*.sh`、`io.nekohasekai.sfl.metainfo.xml`、`electron-builder.yml`），`version.json` 在两个 ref 上逐字节相同。本版内核发布只构建 Windows 桌面安装包、不构建 Linux 包，所以这条落后**不影响本版产物**；选择保留 pin 而非移动它，是因为移动会改动一个本版并不产出的打包面。**这不是 PASS，是显式决定。**
+- **TestFlight 未通过**：iOS 与 macOS 两个平台都还是 `IMPLEMENTED-BLOCKED`，签名钥匙串属外部阻塞。
+
 ## [v0.1.58](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.58) — 2026-12-01
 
 ### 本次更新
