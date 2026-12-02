@@ -313,7 +313,7 @@ func TestTransportRuntimeClosesConnectionReturnedWithHandshakeError(t *testing.T
 	spec, err := toNetAddrSpec(M.ParseSocksaddr("192.0.2.62:80"), N.NetworkTCP)
 	require.NoError(t, err)
 
-	conn, class, err := runtime.dial(context.Background(), spec)
+	conn, class, err := runtime.dial(context.Background(), context.Background(), spec)
 	require.Nil(t, conn)
 	require.Error(t, err)
 	require.Equal(t, dialAmbiguousFailure, class)

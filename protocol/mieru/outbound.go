@@ -546,7 +546,7 @@ func (h *Outbound) dial(ctx context.Context, destination mierumodel.NetAddrSpec)
 		return nil, E.New("mieru: outbound has no transport")
 	}
 	if fallback == nil || secondary == nil {
-		conn, class, err := primary.dial(ctx, destination)
+		conn, class, err := primary.dial(ctx, ctx, destination)
 		if err != nil {
 			if errors.Is(err, mieruclient.ErrClientIsNotRunning) {
 				return nil, wrapFailureFacts(E.Cause(err, "mieru: dial"), class)
@@ -587,7 +587,7 @@ func (h *Outbound) dialAttempt(caller context.Context, runtime *transportRuntime
 	if h.attemptTimeout > 0 {
 		attemptCtx, cancel = context.WithTimeout(caller, h.attemptTimeout)
 	}
-	conn, class, err := runtime.dial(attemptCtx, destination)
+	conn, class, err := runtime.dial(attemptCtx, caller, destination)
 	attemptErr := attemptCtx.Err()
 	cancel()
 	if err == nil {
@@ -604,24 +604,23 @@ func (h *Outbound) dialAttempt(caller context.Context, runtime *transportRuntime
 	}
 	if caller != nil {
 		if callerErr := caller.Err(); callerErr != nil {
-			return nil, callerFailureClass(callerErr), E.Cause(err, callerErr)
+			// E.Cause1, not E.Cause: causeError.Unwrap returns only the original error, so E.Cause
+			// drops the caller's reason from the chain and errors.Is stops working.
+			return nil, callerFailureClass(callerErr), E.Cause1(err, callerErr)
 		}
 	}
 	if attemptErr != nil && h.attemptTimeout > 0 {
-		// The attempt budget expiring AFTER the caller's own deadline is the caller's fact, not a
-		// transport verdict: the window exists because the std library arms ctx.Err() from a timer
-		// goroutine, so the check above can still see nil. Measured on macOS and reproduced 2 of 3
-		// full-package runs on Windows: a 250 ms budget returning at 252 ms became a primary TRANSPORT
-		// failure and switched the next request to the backup transport.
+		// Deliberately NOT reattributed to the caller when its deadline has also passed. The attempt
+		// budget is this adapter's own bound and it is designed to expire BEFORE the caller's deadline
+		// so the backup attempt has time of its own; when the two coincide, "who gave up" is a tie
+		// decided by scheduling, and letting the caller win suppresses the fallback the budget exists
+		// to enable. Measured: with an earlier version of this branch,
+		// TestMieruFallbackTCPHandshakeBlackholeUsesUDP failed 2 of 10 full-package runs while the
+		// baseline before any of these changes passed 8 of 8 on the same machine.
 		//
-		// Only THIS branch is reattributed. Everything else keeps its class - a refusal or a reset
-		// that arrives after the deadline is still evidence about the far side.
-		//
-		// E.Cause1, not E.Cause: causeError.Unwrap returns only the original error, so E.Cause would
-		// drop context.DeadlineExceeded from the chain and the caller would lose errors.Is.
-		if caller != nil && callerDeadlineExpired(caller) {
-			return nil, dialCallerDeadline, E.Cause1(err, context.DeadlineExceeded)
-		}
+		// The caller's own deadline is still attributed correctly, at the two places that can see it
+		// before this budget: classifyDialError (read timeouts, socket setup) and the ctx.Err() check
+		// above.
 		return nil, dialAttemptTimeout,
 			E.Cause(err, "mieru: ", runtime.label, " attempt budget of ", h.attemptTimeout, " expired")
 	}

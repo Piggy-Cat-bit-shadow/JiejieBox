@@ -341,7 +341,7 @@ func TestRealRefusedTCPIsADefiniteDialFailure(t *testing.T) {
 	require.NoError(t, err)
 
 	start := time.Now()
-	conn, class, err := outboundInstance.primary.dial(context.Background(), spec)
+	conn, class, err := outboundInstance.primary.dial(context.Background(), context.Background(), spec)
 	elapsed := time.Since(start)
 	if conn != nil {
 		_ = conn.Close()
@@ -436,7 +436,7 @@ func TestCallerDeadlineIsReportedWhenTheSDKAnswersLate(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Millisecond)
 	defer cancel()
-	_, class, dialErr := runtime.dial(ctx, spec)
+	_, class, dialErr := runtime.dial(ctx, ctx, spec)
 	require.Equal(t, dialCallerDeadline, class)
 	require.ErrorIs(t, dialErr, context.DeadlineExceeded,
 		"the caller's reason must survive as the recognised one")
@@ -458,7 +458,7 @@ func TestAlreadyCancelledCallerSkipsTheSDKHandshake(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, class, err := runtime.dial(ctx, spec)
+	_, class, err := runtime.dial(ctx, ctx, spec)
 	require.ErrorIs(t, err, context.Canceled)
 	require.Equal(t, dialCallerCancel, class)
 	require.Zero(t, client.dials)

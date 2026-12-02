@@ -856,7 +856,7 @@ func (t *transportRuntime) stop() error {
 // and returns no connection with the error; the defensive close below is kept
 // because a non-nil connection with a handshake error was the old contract and
 // a dropped session is a leak either way.
-func (t *transportRuntime) dial(ctx context.Context, destination mierumodel.NetAddrSpec) (net.Conn, dialFailureClass, error) {
+func (t *transportRuntime) dial(ctx context.Context, caller context.Context, destination mierumodel.NetAddrSpec) (net.Conn, dialFailureClass, error) {
 	// A caller that has already given up must not cost an SDK handshake: the
 	// public DialContext checks the context while building an underlay and the
 	// fork SDK now bounds the SOCKS5 request write and response read by the
@@ -872,7 +872,15 @@ func (t *transportRuntime) dial(ctx context.Context, destination mierumodel.NetA
 		if conn != nil {
 			_ = conn.Close()
 		}
-		class := classifyDialError(ctx, err, t.transport, observation)
+		// The CALLER's context decides the class, never this attempt's budget context.
+		//
+		// `ctx` here is the attempt context, bounded by h.attemptTimeout so the backup has time of
+		// its own. Classifying against it made the adapter's own budget look like the caller giving up:
+		// once that budget passed, a read timeout was attributed to the caller, the fallback was
+		// suppressed, and TestFallbackAttemptBudgetLeavesTimeForTheBackup dropped to 6/10 (10/10 on the
+		// baseline, same machine, same batch) while its message says exactly what went wrong - "a
+		// silent TCP primary must not eat the caller's whole budget".
+		class := classifyDialError(caller, err, t.transport, observation)
 		// The SDK's SOCKS5 handshake is context-aware now, but the caller's
 		// reason must stay recognisable even if the I/O error won the race:
 		// both are true and both belong in the chain.
@@ -881,11 +889,11 @@ func (t *transportRuntime) dial(ctx context.Context, destination mierumodel.NetA
 		// error, so E.Cause would drop the DeadlineExceeded this whole branch
 		// exists to preserve. The window below is the one where ctx.Err() is
 		// still nil because the std library arms it from a timer goroutine.
-		if ctx != nil && isCallerClass(class) {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return nil, class, E.Cause1(err, ctxErr)
+		if caller != nil && isCallerClass(class) {
+			if callerErr := caller.Err(); callerErr != nil {
+				return nil, class, E.Cause1(err, callerErr)
 			}
-			if callerDeadlineExpired(ctx) {
+			if callerDeadlineExpired(caller) {
 				return nil, class, E.Cause1(err, context.DeadlineExceeded)
 			}
 		}
