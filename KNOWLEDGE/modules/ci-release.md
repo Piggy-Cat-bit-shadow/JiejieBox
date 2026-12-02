@@ -691,9 +691,10 @@ DEFAULT_BUILD_TAGS_OTHERS … the same list with with_naive_outbound removed
 - `Router.AttachCacheStores` 是导出 API，必须晚于 `adapter.CacheFile` 注册调用；过早调用会永久锁到 memory
   cache。godoc 尚未写这条顺序约束（见 `INVARIANTS.md` A22）。
 - **`path:line → symbol → commit` 复核表（本轮刷新状态：`REFRESH = INCOMPLETE`）**：§40 第 13 条要求覆盖本次
-  刷新涉及模块的每一处 `path:line`。本轮只完成了**被修改行**的核对（下表）；这 5 个知识文件里其余约 150 处
-  既有 `path:line` 尚未逐条产出复核表，因此本条按 `REFRESH.md` §40 记为 `INCOMPLETE`，不能当作已完成。
-  下一条动作：把这些引用符号化/带提交化，或生成完整复核表后再改为 `COMPLETE`。
+  刷新涉及模块的每一处 `path:line`。完整复核表已产出：`reports/LINE-REFERENCE-AUDIT-2026-12-02.md` 覆盖
+  本轮的 5 个知识文件，共 **146** 处引用，**98** 处解析到符号、**48** 处未解析（未解析 ≠ 引用错误，只等于
+  本轮没有证明它对）。因此本条按 `REFRESH.md` §40 记为 `INCOMPLETE`，不能当作 `COMPLETE`。
+  下一条动作：把 48 处未解析项逐条解决（符号化/带提交化）后再改为 `COMPLETE`；下表保留被修改行的锚点。
 
   | path:line | symbol | commit |
   |---|---|---|

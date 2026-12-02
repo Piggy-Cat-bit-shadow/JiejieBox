@@ -101,7 +101,7 @@ Connect 的实际状态为准。
    （按 `KNOWLEDGE/INVARIANTS.md` A22 同级的证据要求）。0.1.58 的实例是归档在
    `FileProviderExtension.appex: errSecInternalComponent`——自托管 runner 会话下登录钥匙串锁定。
    单平台失败时只重跑该平台；若 Apple 已接收该构建号，先查状态再决定是否重传，不要盲目重建。
-6. **整轮完成条件**：内核、Satelite、iOS TF、macOS TF 四面都达到各自验收条件才记录整轮完成；
+6. **整轮完成条件**：内核、Satelite、TF（iOS 与 macOS 两个平台）三面都达到各自验收条件才记录整轮完成；
    任一为 `IMPLEMENTED-BLOCKED` 时整轮只能写「有条件」，并附阻塞点。
 
 ## 5. 发布后文档收尾与耗时复盘
