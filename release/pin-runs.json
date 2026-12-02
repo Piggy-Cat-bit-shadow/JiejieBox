@@ -766,6 +766,15 @@
       "event": "push",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46817516983"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
+      "run_id": 46859444174,
+      "head_sha": "c717a94a2d0a711698ea969057db9fb2bf1f793f",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46859444174"
     }
   ],
   "child_runs": [],
@@ -843,12 +852,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/mieru",
       "branch": "main",
-      "tip": "efe3cf8a234323cb424955f8deabc56549f8b703",
-      "pin": "efe3cf8a2343",
+      "tip": "68aa038ab5823cc4038f6048eae90083f9673666",
+      "pin": "68aa038ab582",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-02",
-      "note": "0.1.59 candidate: race caveat retained (test-side join gap also on the product head)."
+      "note": "0.1.59 收尾闭环：pin 移到 68aa038ab582，修复「关闭中的 stream 会话仍把被拒 payload 记账并投递」（sing-box TestReceiveQuotaCloseReleasesAParkedReader 由 1/4 失败变为 12/12 通过）。"
     },
     {
       "repo": "Piggy-Cat-bit-shadow/cronet-go",
