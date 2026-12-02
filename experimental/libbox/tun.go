@@ -138,7 +138,14 @@ func mapLoopbackAddress(addresses []netip.Addr) StringIterator {
 }
 
 func (o *tunOptions) GetDNSMode() *StringBox {
-	return wrapString(o.Options.DNSMode)
+	// The EFFECTIVE mode, not the raw field.
+	//
+	// `dns_mode` is optional: when it is empty the inbound runs in whatever mode the other options
+	// imply — hijack when auto_route is on, disabled otherwise. Returning the raw field handed an empty
+	// string to every consumer that asks "what DNS mode am I actually in", which reads as "unspecified"
+	// and is not a mode at all. The dependency already exposes the resolution
+	// (`(*tun.Options).DNSModeOrDefault`), so this is the whole fix.
+	return wrapString(o.Options.DNSModeOrDefault())
 }
 
 func (o *tunOptions) GetDNSServerAddress() (StringIterator, error) {
