@@ -4,7 +4,8 @@
 
 Use [Release 构建指引](docs/RELEASE-WINDOWS.md) for the Kernel release workflow,
 candidate artifacts, publication and handoff. Use [TF 构建指引](docs/TESTFLIGHT-MAC.md)
-after the specified kernel Release is public and verified. A full Release also requires
+after the specified kernel Release is public and verified; the automated GitHub entry is
+[GitHub TF 短指引](docs/TESTFLIGHT-GITHUB.md). A full Release also requires
 starting and verifying the Satelite APK release in its own repository after kernel verification.
 Satelite and TF can proceed independently once the kernel Release has been verified.
 Use [release investigation](docs/RELEASE-PLAYBOOK.md) for dated evidence and past failures.

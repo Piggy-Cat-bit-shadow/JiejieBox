@@ -83,7 +83,8 @@ gh workflow run kernel-release.yml -R $repo --ref testing -f dry_run=false
 ## 4A. 发布 iOS / macOS TestFlight
 
 TF 是整轮发布的第三个发布面，与内核、Satelite 并列。**它不通过下载附件来判定完成**，而是以 App Store
-Connect 的实际状态为准。
+Connect 的实际状态为准。入口、状态判据与单平台恢复的短版见 [GitHub TF 短指引](TESTFLIGHT-GITHUB.md)；
+本节是规则与验收的完整版本。
 
 1. **前置**：内核正式版已公开并完成第 3 节回读（tag 剥离 SHA、8 项附件、`SHA256SUMS`、正文非空）。
    TF 消费的是**已公开 Release 的 Libbox 资产**，不是某次 Actions 产物；身份以 tag 剥离 SHA 为准。

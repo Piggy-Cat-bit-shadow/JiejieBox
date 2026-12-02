@@ -2,6 +2,8 @@
 
 在 Mac 独立执行。开始条件是指定的内核仓库正式 Release 已公开、全部契约资产已回读验收，并收到 [Windows 交接记录](RELEASE-WINDOWS.md)。Satelite 可在其自己的时间发布。
 
+自动入口（GitHub Actions）见 [GitHub TF 短指引](TESTFLIGHT-GITHUB.md)；本页是本地/应急路径，两者消费同一份已公开 Libbox。
+
 0.1.45 的知识库专题 SHA 只是文档校准点。TF 使用**已公开 Release 的 tag 剥离 SHA**、本次发布的 Libbox manifest 和其中记录的 Apple 客户端 SHA；不要从当前 `testing` 或客户端 `main` 重新选源码。[Apple 构建技术说明](APPLE-BETA-RELEASE.md)中的提前 `--follow-run` 是历史/诊断模式，本轮正式版使用下面的 Release 来源入口。
 
 ## 1. 固定版本与已公开 Libbox
