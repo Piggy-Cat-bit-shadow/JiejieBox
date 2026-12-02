@@ -1,5 +1,62 @@
 # Release 与 TestFlight 发布指南（调查稿）
 
+## 0.1.58 发布复盘（2026-12-02）
+
+### 结果
+
+| 面 | 结果 |
+|---|---|
+| 内核 | `v0.1.58` → `2174d5bc6011c876d8b971cf2d4dfa6aa55b3e4a`，8 项附件；成功编排 `46745400858`，18/18 success |
+| Satelite | `v0.1.58` → `e2e3fc3c86c7bcb09dac6ecd835d03e0e004b7bb`，5 项附件 |
+| TestFlight | **未完成**：`IMPLEMENTED-BLOCKED`，归档在 `errSecInternalComponent` |
+
+**编排耗时**：成功那次约 31 分钟（05:07 发起，05:38 结束）。**整轮墙钟时间未知**——本轮没有记录起点，
+按本文件规则不把成功 run 的时长当作整轮耗时。
+
+### 三次正式尝试，两次失败都发生在同一类位置
+
+| 尝试 | 结果 | 首个失败 |
+|---|---|---|
+| `46704342618` | 由我取消 | `verify / race checks`：`dns.Client` 的启动期数据竞争（D-14） |
+| `46726999732` | 失败 | `verify / race checks`：`common/dialer` 的「谁先被拨号」断言 |
+| `46745400858` | 成功 | — |
+
+两次都不是产品功能错，而是**门禁自己发现的东西**：
+
+1. **D-14/D-15 —— 启动期「先发布后读取」**：`Box.startComponents` 先启动 provider、后启动 dns-router，
+   于是 provider 下载会在 DNS 客户端的 `Start` 还没写完时就发起查询。根包此前**不在任何 `-race` 门里**，
+   这两处竞争因此长期存在（含所有已发布版本），直到新增根包 race 门才暴露。修法见 `INVARIANTS.md` A22。
+2. **`common/dialer` 的顺序断言**：调度器对**迟到候选**有一条「立即起跑」规则
+   （`pendingCount == 1 && timerChan == nil`），所以计划头与 recovery 地址是两个没有顺序的 goroutine，
+   `tried[0]` 反映的是调度结果。压力下 1000 次复现 4 次。修法是把「谁领先」断言到纯函数计划层。
+
+### TestFlight：四个工具缺陷一个盖一个
+
+真正的钥匙串阻塞之前，先被四个缺陷拦住，且每个都把前一个的错误信息藏起来：
+
+| # | 缺陷 | 表现 |
+|---|---|---|
+| T-1 | 私有仓 checkout 用 `>/dev/null` 吞掉报错，runner 无该仓 git 凭据 | 4 秒静默失败，无任何输出 |
+| T-2 | 脚本用 `gh auth status` 把关，只有 `GH_TOKEN` 时它报未登录 | `FAIL: gh is not authenticated` |
+| T-3 | `gh auth login --with-token` 在 `GH_TOKEN` 存在时拒绝执行 | 报错原文 |
+| T-4 | `xcodebuild … \| tail -120` 且无 `pipefail`：同时丢退出码与诊断行 | 只见 `Command CodeSign failed`，无原因 |
+
+修掉 T-4 之后一次就露出了真正的阻塞：`FileProviderExtension.appex: errSecInternalComponent`
+——签名 Mac 的登录钥匙串在 runner 会话里锁定。**前四次尝试全部浪费在错误方向上**。
+
+### 转成检查项（下次发布前必须做）
+
+1. **正式运行前，在本地用与门禁完全相同的命令跑一遍**：根包 `-race -count=3`、`./dns/... -race`、
+   `./common/dialer/... -race`。单个 `-count=1` 对启动期/并发交错只是抽样——0.1.58 在同一个 SHA 上
+   出现过一绿一红。
+2. **不要断言由并发启动顺序决定的先后**。断言计划（纯函数），端到端只断言「它确实被尝试」。
+3. **TF 先跑能力探测**：`apple-testflight.yml` 的预检现在会编译一个一次性 arm64 程序并用分发身份签名，
+   约 15 秒即可判定 `errSecInternalComponent`，而不是等 2 分钟的归档。
+4. **先修吞掉失败的工具，再看失败**。`tail`、`>/dev/null`、缺 `pipefail` 三者都会把原因变成「未知」。
+5. 计数不等于能力：身份/profile 数量对，签名仍可能不可用。
+
+---
+
 ## 0.1.45 / 0.1.46 发布复盘（2026-11-13）
 
 两轮最终成功内核编排分别为 28 分 17 秒与 28 分 38 秒，不能用它们掩盖用户经历的排障、排队和重复构建总耗时。0.1.45 的完整任务起点未在交接中记录，“接近 4 小时”是用户反馈，不伪造为 Actions 测得的单次运行时间。
