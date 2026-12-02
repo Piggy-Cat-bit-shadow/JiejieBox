@@ -168,6 +168,35 @@ jobs:
             echo "WARN: fewer than the 11 App Store profiles the signing package documents ($profiles)." >&2
             echo "      The build may still resolve profiles through Xcode's account; upload will prove it." >&2
           fi
+          # Counts are not capability. A listed identity whose private key this session cannot reach
+          # signs nothing, and the archive reports it 2 minutes later as
+          # `FileProviderExtension.appex: errSecInternalComponent` - which is exactly how 0.1.58 lost
+          # an afternoon. Prove the identity can be USED here, on a throwaway binary, before any of
+          # the release work starts.
+          probe="$RUNNER_TEMP/sign-probe-$GITHUB_RUN_ID"
+          rm -rf "$probe"
+          mkdir -p "$probe"
+          printf 'int main(void){return 0;}\n' > "$probe/probe.c"
+          xcrun clang -arch arm64 -o "$probe/probe" "$probe/probe.c" 2>"$probe/cc.err" || {
+            echo "WARN: could not build the signing probe; skipping the capability check" >&2
+            sed 's/^/  /' "$probe/cc.err" >&2 || true
+          }
+          if [ -x "$probe/probe" ]; then
+            identity="$(security find-identity -v -p codesigning 2>/dev/null | grep 'Apple Distribution' | head -1 | sed -E 's/^[[:space:]]*[0-9]+\)[[:space:]]*[0-9A-F]+[[:space:]]+"(.*)"$/\1/')"
+            if [ -n "$identity" ]; then
+              if codesign --force --sign "$identity" --timestamp=none "$probe/probe" 2>"$probe/sign.err"; then
+                echo "signing capability: PASS (a probe binary was signed with the distribution identity)"
+              else
+                echo "FAIL: the distribution identity is listed but cannot be used from this session:" >&2
+                sed 's/^/  /' "$probe/sign.err" >&2 || true
+                echo "  errSecInternalComponent here means the login keychain holding the private key is" >&2
+                echo "  LOCKED for this runner session, or the key's ACL does not allow codesign. Neither is" >&2
+                echo "  fixed by installing profiles, and neither can be worked around from this workflow." >&2
+                exit 1
+              fi
+            fi
+          fi
+          rm -rf "$probe"
           echo "preflight: PASS (counts only; no signing material was read or printed)"
 
       - name: install the App Store profiles for this run
