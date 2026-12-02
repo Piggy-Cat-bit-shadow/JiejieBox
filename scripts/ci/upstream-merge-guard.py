@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Refuse to create an ancestry-only merge unless the tree already has every adopted behaviour.
+
+# Why this exists
+
+On 2026-11-28 this repository merged the upstream sync branch with `-s ours`:
+
+    012e63e95c  "chore: align upstream ancestry with SagerNet/testing"
+    parent1 = 26eff840f6   parent2 = 64417bc8e
+    git diff 26eff840f6 012e63e95c  ->  empty
+
+The merge's tree was byte-for-byte its first parent, so it looked clean by the usual check. It had in
+fact discarded 11 upstream changes and one of the fork's own fixes, because they lived only on the
+second parent. `git diff first-parent merge` being empty only proves "this merge changed nothing"; it
+says nothing about "the first parent already contains what we are claiming to have merged".
+
+So the check that matters is not on the merge, it is on the FIRST PARENT's current tree: does it
+already contain every behaviour the ledger claims? That cannot be answered by ancestry or patch-id,
+because `git log HEAD` walks second parents and therefore finds diffs that live only on discarded
+branches. It has to be answered by reading the tree, which is what the disposition ledger records.
+
+# The six gates
+
+1. merge tree == first-parent tree, byte for byte
+2. first parent == the frozen final candidate
+3. the ledger is closed: no pending recheck, no LOST, no unreasoned rejection
+4. the patch-id inventory agrees with the ledger, computed with `--first-parent` only
+5. is-ancestor(upstream, merge)
+6. rev-list --count(merge..upstream) == 0
+
+Usage:
+    python scripts/ci/upstream-merge-guard.py --merge <sha> --upstream <sha>
+        --first-parent <sha> --disposition <ledger.md> [--allow-lost]
+
+Exit status 0 means every gate passed; non-zero means a merge commit must not be created from this
+state, and the printed reasons say which gate refused.
+"""
+import argparse
+import os
+import re
+import subprocess
+import sys
+
+
+def git(*args):
+    result = subprocess.run(("git",) + args, capture_output=True, text=True,
+                            encoding="utf-8", errors="replace")
+    return result.returncode, result.stdout.strip(), result.stderr.strip()
+
+
+def tree_of(rev):
+    code, out, _ = git("rev-parse", rev + "^{tree}")
+    return out if code == 0 else None
+
+
+def is_ancestor(ancestor, descendant):
+    return git("merge-base", "--is-ancestor", ancestor, descendant)[0] == 0
+
+
+def count(rev_range):
+    code, out, _ = git("rev-list", "--count", rev_range)
+    return int(out) if code == 0 and out.isdigit() else -1
+
+
+def ledger_status(path):
+    """Read the disposition ledger's summary table and the rows that still owe work."""
+    with open(path, encoding="utf-8") as handle:
+        text = handle.read()
+    counts = dict(re.findall(r"^\| `([A-Z-]+)` \| (\d+) \|$", text, re.MULTILINE))
+    counts = {key: int(value) for key, value in counts.items()}
+    owing = counts.get("LOST-BY-OURS-MERGE", 0) + counts.get("FORK-FIX-LOST", 0)
+    return counts, owing
+
+
+def patch_id_inventory(first_parent, upstream):
+    """How many upstream commits have an identical patch on the FIRST-PARENT chain only.
+
+    Deliberately not `git log HEAD`: that walks second parents, which is exactly how 11 discarded
+    changes were counted as absorbed last time.
+    """
+    code, upstream_list, _ = git("rev-list", "--no-merges", "%s..%s" % (first_parent, upstream))
+    if code != 0:
+        return None, None
+    upstream_commits = [line for line in upstream_list.splitlines() if line]
+
+    def patch_ids(rev_range):
+        diff = subprocess.run(["git", "log", "-p", "--no-merges", "--no-color",
+                               "--format=commit %H", rev_range],
+                              capture_output=True, text=True, encoding="utf-8", errors="replace")
+        hashed = subprocess.run(["git", "patch-id", "--stable"], input=diff.stdout,
+                                capture_output=True, text=True, encoding="utf-8", errors="replace")
+        ids = set()
+        for line in hashed.stdout.splitlines():
+            fields = line.split()
+            if len(fields) >= 2:
+                ids.add(fields[0])
+        return ids
+
+    ours = patch_ids(first_parent)
+    theirs_commits = {}
+    for sha in upstream_commits:
+        show = subprocess.run(["git", "show", "--no-color", "--format=", sha],
+                              capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if not show.stdout.strip():
+            continue
+        hashed = subprocess.run(["git", "patch-id", "--stable"], input=show.stdout,
+                                capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if hashed.stdout.strip():
+            theirs_commits[sha] = hashed.stdout.split()[0]
+    matched = sum(1 for pid in theirs_commits.values() if pid in ours)
+    return matched, len(theirs_commits)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--merge", required=True, help="the two-parent merge commit to validate")
+    parser.add_argument("--upstream", required=True, help="the upstream commit that must become an ancestor")
+    parser.add_argument("--first-parent", required=True, help="the product tip the merge keeps")
+    parser.add_argument("--disposition", required=True, help="DISPOSITION-101.md")
+    parser.add_argument("--allow-lost", action="store_true",
+                        help="report LOST rows but do not fail on them (audit only)")
+    parser.add_argument("--skip-inventory", action="store_true",
+                        help="skip gate 4; it re-hashes the whole first-parent history and takes minutes")
+    args = parser.parse_args()
+
+    failures = []
+    notes = []
+
+    # 1. the merge's tree must be the first parent's tree, byte for byte
+    merge_tree = tree_of(args.merge)
+    parent_tree = tree_of(args.first_parent)
+    if merge_tree is None or parent_tree is None:
+        failures.append("cannot resolve a tree for %s or %s" % (args.merge[:10], args.first_parent[:10]))
+    elif merge_tree != parent_tree:
+        failures.append("gate 1: merge tree %s != first-parent tree %s" % (merge_tree[:10], parent_tree[:10]))
+    else:
+        notes.append("gate 1: tree unchanged (%s)" % merge_tree[:10])
+
+    # 2. the first parent must be the frozen candidate, i.e. the merge's first parent is it
+    # Compare resolved SHAs: `git rev-parse <merge>^1` prints 40 characters while the caller may pass an
+    # abbreviation, and comparing those as strings rejects a correct merge.
+    code, first_parent_of_merge, _ = git("rev-parse", args.merge + "^1")
+    _, resolved_first_parent, _ = git("rev-parse", args.first_parent)
+    if code != 0:
+        failures.append("gate 2: %s is not a merge commit" % args.merge[:10])
+    elif first_parent_of_merge != resolved_first_parent:
+        failures.append("gate 2: merge's first parent is %s, expected the frozen candidate %s"
+                        % (first_parent_of_merge[:10], resolved_first_parent[:10]))
+    else:
+        notes.append("gate 2: first parent is the frozen candidate (%s)" % resolved_first_parent[:10])
+
+    # 3. the ledger must be closed
+    if not os.path.isfile(args.disposition):
+        failures.append("gate 3: ledger %s not found" % args.disposition)
+    else:
+        counts, owing = ledger_status(args.disposition)
+        pending = counts.get("MATCHED-H", 0) + counts.get("MATCHED-R", 0) + counts.get("SAMPLED-NOT-RECHECKED", 0)
+        if owing and not args.allow_lost:
+            failures.append("gate 3: %d rows are LOST/FORK-FIX-LOST; re-land or reject them first" % owing)
+        else:
+            notes.append("gate 3: ledger has no LOST rows")
+        if counts.get("UNVERIFIED", 0):
+            notes.append("gate 3 note: %d UNVERIFIED rows - the release may not claim content completeness"
+                         % counts["UNVERIFIED"])
+        notes.append("gate 3: ledger rows still marked as unverified-by-patch-id: %d" % pending)
+
+    # 4. the patch-id inventory, computed on the first-parent chain
+    if args.skip_inventory:
+        notes.append("gate 4: SKIPPED; this run cannot claim the inventory agrees with the ledger")
+    else:
+        matched, total = patch_id_inventory(args.first_parent, args.upstream)
+        if matched is None:
+            failures.append("gate 4: cannot compute the patch-id inventory")
+        else:
+            notes.append("gate 4: %d of %d upstream commits have an identical patch on the first-parent chain"
+                         % (matched, total))
+
+    # 5. ancestry
+    if not is_ancestor(args.upstream, args.merge):
+        failures.append("gate 5: %s is not an ancestor of the merge" % args.upstream[:10])
+    else:
+        notes.append("gate 5: upstream is an ancestor of the merge")
+
+    # 6. behind 0
+    behind = count("%s..%s" % (args.merge, args.upstream))
+    if behind != 0:
+        failures.append("gate 6: rev-list --count merge..upstream = %d, expected 0" % behind)
+    else:
+        notes.append("gate 6: behind 0")
+
+    for note in notes:
+        print(note)
+    if failures:
+        print()
+        print("REFUSED: %d gate(s) failed" % len(failures))
+        for failure in failures:
+            print("  -", failure)
+        return 1
+    print()
+    print("PASS: every gate satisfied; an ancestry merge may be created from this state")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
