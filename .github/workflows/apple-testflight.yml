@@ -138,6 +138,7 @@ jobs:
           echo "version ok : $version"
 
       - name: unlock the signing keychain
+        timeout-minutes: 2
         run: |
           set -euo pipefail
           password_file="$HOME/.config/jiejie/keychain-password"
@@ -210,9 +211,11 @@ jobs:
             sed 's/^/  /' "$probe/cc.err" >&2 || true
           }
           if [ -x "$probe/probe" ]; then
-            identity="$(security find-identity -v -p codesigning 2>/dev/null | grep 'Apple Distribution' | head -1 | sed -E 's/^[[:space:]]*[0-9]+\)[[:space:]]*[0-9A-F]+[[:space:]]+"(.*)"$/\1/')"
-            if [ -n "$identity" ]; then
-              if codesign --force --sign "$identity" --timestamp=none "$probe/probe" 2>"$probe/sign.err"; then
+            # Use the SHA-1 hash, not the display name: this Mac has two Apple Distribution
+            # certificates with the same CN, and `codesign --sign "<CN>"` is ambiguous.
+            identity_hash="$(security find-identity -v -p codesigning 2>/dev/null | grep 'Apple Distribution' | head -1 | awk '{print $2}')"
+            if [ -n "$identity_hash" ]; then
+              if codesign --force --sign "$identity_hash" --timestamp=none "$probe/probe" 2>"$probe/sign.err"; then
                 echo "signing capability: PASS (a probe binary was signed with the distribution identity)"
               else
                 echo "FAIL: the distribution identity is listed but cannot be used from this session:" >&2
