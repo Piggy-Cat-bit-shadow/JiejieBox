@@ -17,7 +17,7 @@
     "modules": 29,
     "policy": "controlled",
     "shas": [
-      "b9f445ddb1f4"
+      "956013155a1e"
     ]
   },
   "go_modules": [
@@ -71,15 +71,15 @@
     },
     {
       "module": "github.com/sagernet/cronet-go",
-      "pinned": "b9f445ddb1f4",
+      "pinned": "956013155a1e",
       "target": "github.com/Piggy-Cat-bit-shadow/cronet-go",
-      "version": "v0.0.1-143.0.7499.109-2.0.20261116145241-b9f445ddb1f4"
+      "version": "v0.0.1-143.0.7499.109-2.0.20261202054604-956013155a1e"
     },
     {
       "module": "github.com/sagernet/cronet-go/all",
-      "pinned": "b9f445ddb1f4",
+      "pinned": "956013155a1e",
       "target": "github.com/Piggy-Cat-bit-shadow/cronet-go/all",
-      "version": "v0.0.0-20261116145241-b9f445ddb1f4"
+      "version": "v0.0.0-20261202054604-956013155a1e"
     }
   ],
   "nested": [
@@ -89,6 +89,6 @@
       "pinned": "63a68d8cb2a7e18494b4022c70bbef2e5753014e"
     }
   ],
-  "release_version": "0.1.59",
+  "release_version": "0.1.60",
   "schema": 1
 }
