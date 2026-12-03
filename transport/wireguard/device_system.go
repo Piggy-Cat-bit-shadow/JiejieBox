@@ -164,9 +164,15 @@ func (w *systemDevice) Read(slab []byte, packets []wgTun.ReadPacket) (int, error
 	for i := range buffers {
 		buffers[i] = slab[i*stride : (i+1)*stride]
 	}
-	count, err := w.batchDevice.BatchRead(buffers, wgTun.ReadPacketSpacing, w.readSizes[:batchSize])
+	// BatchRead's offset is the payload write point inside each slot, and the
+	// offset reported to wireguard-go must point at that same byte. It is
+	// ReadPacketSpacing, NOT ReadPacketSpacing-tun.PacketOffset: BatchRead copies
+	// the bare IP packet (GSOSplit does no header reservation), while PacketOffset
+	// describes the virtual header that only the non-batch Tun.Read adds.
+	payloadOffset := wgTun.ReadPacketSpacing
+	count, err := w.batchDevice.BatchRead(buffers, payloadOffset, w.readSizes[:batchSize])
 	for i := range count {
-		packets[i] = wgTun.ReadPacket{Offset: i*stride + wgTun.ReadPacketSpacing, Size: w.readSizes[i]}
+		packets[i] = wgTun.ReadPacket{Offset: i*stride + payloadOffset, Size: w.readSizes[i]}
 	}
 	return count, err
 }

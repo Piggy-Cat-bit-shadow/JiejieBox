@@ -68,9 +68,16 @@ func (a *tunDeviceAdapter) Read(slab []byte, packets []wgTun.ReadPacket) (int, e
 		for i := range buffers {
 			buffers[i] = slab[i*stride : (i+1)*stride]
 		}
-		count, err := a.linuxTUN.BatchRead(buffers, wgTun.ReadPacketSpacing-singTun.PacketOffset, a.readSizes[:batchSize])
+		// BatchRead's offset is the payload write point inside each slot. The offset
+		// reported to WireGuard must be that same byte, so it is ReadPacketSpacing -
+		// NOT ReadPacketSpacing-PacketOffset. BatchRead copies the bare IP packet
+		// (GSOSplit reserves no header), while PacketOffset is the virtual header
+		// width that only the NON-batch Tun.Read prepends. Subtracting it here moved
+		// the payload four bytes before the reported Offset on Darwin.
+		payloadOffset := wgTun.ReadPacketSpacing
+		count, err := a.linuxTUN.BatchRead(buffers, payloadOffset, a.readSizes[:batchSize])
 		for i := range count {
-			offset := i*stride + wgTun.ReadPacketSpacing
+			offset := i*stride + payloadOffset
 			packets[i] = wgTun.ReadPacket{Offset: offset, Size: a.readSizes[i]}
 			a.debugPacket("read", slab[offset:offset+a.readSizes[i]])
 		}

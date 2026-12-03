@@ -168,9 +168,12 @@ func TestTheBatchReadPlacesEachPacketInItsOwnSpacingSlot(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, len(payloads), count)
 
-	require.Equal(t, wgTun.ReadPacketSpacing-singTun.PacketOffset, fake.readOffset,
-		"the device must be pointed past the spacing and past sing-tun's virtual header "+
-			"(the header sits inside the spacing, so one subtraction covers both)")
+	require.Equal(t, wgTun.ReadPacketSpacing, fake.readOffset,
+		"BatchRead's offset is the slot's payload write point, so it must equal the "+
+			"reported Offset's slot-relative position. It must NOT subtract "+
+			"tun.PacketOffset: BatchRead copies the bare IP packet, and the virtual "+
+			"header is a non-batch Tun.Read concept. Subtracting it here is what made "+
+			"the payload land 4 bytes before the reported Offset on Darwin.")
 	require.Equal(t, len(payloads), len(fake.readBufferLens),
 		"one buffer per packet must be offered in this call")
 	for index := range payloads {

@@ -135,8 +135,10 @@ func TestTheTailscaleBatchReadFollowsTheSlabSpacing(t *testing.T) {
 	count, err := adapter.Read(slab, packets)
 	require.NoError(t, err)
 	require.Equal(t, len(payloads), count)
-	require.Equal(t, wgTun.ReadPacketSpacing-singTun.PacketOffset, fake.readOffset,
-		"the device must be pointed past the spacing and past sing-tun's virtual header")
+	require.Equal(t, wgTun.ReadPacketSpacing, fake.readOffset,
+		"BatchRead's offset is the slot's payload write point and must equal the "+
+			"reported Offset's slot-relative position; tun.PacketOffset belongs only "+
+			"to the non-batch Tun.Read virtual header and must not be subtracted")
 	require.Equal(t, len(payloads), adapter.BatchSize())
 
 	for index := range payloads {
