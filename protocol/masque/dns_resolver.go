@@ -42,8 +42,10 @@ import (
 //
 // So plain DNS constructs a short-lived native transport per attempt, pointed at the MASQUE
 // DEVICE. That keeps one implementation of the protocol, and because the transport is used for
-// one exchange and closed, no per-assignment socket state exists to own, retire or leak. The
-// cost of constructing one is negligible next to a network round trip; if profiling ever shows
+// one exchange and closed, no per-assignment socket state exists to own, retire or leak. Closing
+// is not optional: the transport is never Start()ed, so its multiplexer has no Scope registration
+// and the caller that built it is its only owner (see exchangePlain).
+// The cost of constructing one is negligible next to a network round trip; if profiling ever shows
 // otherwise, reuse can be added then, deliberately.
 //
 // # Why DoH is the only special case
@@ -235,8 +237,14 @@ func (t *configurationDNSTransport) exchangePlain(ctx context.Context, resolver 
 			serverAddress,
 		)
 		response, err := native.Exchange(ctx, message)
-		// The transport is scope-owned under the new lifecycle: it is released by the scope that
-		// started it rather than by the caller, so there is no Close to call here.
+		// Close is the whole lifecycle of this transport: it is never Start()ed, so the
+		// multiplexer's Scope registration never runs and nothing else can release the tunnel
+		// flow this attempt dialled. Dropping it instead leaves the UDP socket parked in the
+		// serial keep-alive pool of an object nobody can reach - one leaked flow per query.
+		//
+		// Exchange returns only after the multiplexer has settled its connection (released to
+		// the pool or invalidated), so closing here cannot race an in-flight query.
+		_ = native.Close()
 		if err == nil {
 			return response, nil
 		}

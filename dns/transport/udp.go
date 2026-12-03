@@ -106,6 +106,16 @@ func (t *UDPTransport) Reset() {
 	t.multiplexer.Reset()
 }
 
+// Close releases the multiplexer and every socket it still holds.
+//
+// It exists for a transport that is built for one exchange and is never started, so no Scope can
+// own its cleanup: `NewUDPRaw` is a public constructor and the caller that drops the transport is
+// the only thing that can release the flow. A transport started through the DNS registry has the
+// multiplexer registered with its Scope as well; Close is idempotent, so both owners may run.
+func (t *UDPTransport) Close() error {
+	return t.multiplexer.Close()
+}
+
 func (t *UDPTransport) SetKeepIdleConnections(keep bool) {
 	t.multiplexer.SetKeepIdleConnections(keep)
 }
