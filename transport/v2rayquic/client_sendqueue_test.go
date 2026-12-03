@@ -30,7 +30,7 @@ import (
 func TestABlockedSendQueueDoesNotPoisonTheConnection(t *testing.T) {
 	server := startMigrationServer(t, nil)
 	blocked := make(chan struct{})
-	server.readsBlocked = blocked
+	server.setReadsBlocked(blocked)
 	client := newGenerationClient(t, server, &migratingDialer{base: &N.DefaultDialer{}}, nil)
 	t.Cleanup(func() { _ = client.Close() })
 

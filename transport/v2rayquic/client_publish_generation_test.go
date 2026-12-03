@@ -35,11 +35,12 @@ func TestAPublishIsNotAcknowledgedForAGenerationItWasNotBuiltFor(t *testing.T) {
 	t.Cleanup(func() { _ = client.Close() })
 
 	// The epoch moves after the dial's own re-confirmation and before the publish decision.
-	testHookBeforePublish = func() {
-		testHookBeforePublish = nil
+	hook := func() {
+		testHookBeforePublish.Store(nil)
 		coordinator.Advance(1)
 	}
-	t.Cleanup(func() { testHookBeforePublish = nil })
+	testHookBeforePublish.Store(&hook)
+	t.Cleanup(func() { testHookBeforePublish.Store(nil) })
 
 	conn, err := client.DialContext(context.Background())
 	require.Nil(t, conn, "a connection built for the previous generation must not be handed out")

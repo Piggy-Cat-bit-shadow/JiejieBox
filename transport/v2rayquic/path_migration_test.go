@@ -120,7 +120,8 @@ type migrationServer struct {
 	acknowledge func(sequence uint64) bool
 	// readsBlocked, when non-nil, holds every stream reader before its first read, which is how a
 	// test fills the CLIENT's send window. nil (the default) reads immediately, so no other test
-	// changes behaviour.
+	// changes behaviour. Written through setReadsBlocked because the server's accept goroutine is
+	// already running when a test installs it.
 	readsBlocked chan struct{}
 
 	access  sync.Mutex
@@ -175,9 +176,22 @@ func (s *migrationServer) serveConnection(conn *quic.Conn) {
 	}
 }
 
+// setReadsBlocked installs the reader gate before any stream arrives. It takes the same lock the
+// readers take, because acceptLoop is already running when a test calls this: a plain field write
+// here is a data race with readStream's read (-race reports it), even though the test never dials
+// first.
+func (s *migrationServer) setReadsBlocked(blocked chan struct{}) {
+	s.access.Lock()
+	s.readsBlocked = blocked
+	s.access.Unlock()
+}
+
 func (s *migrationServer) readStream(stream *quic.Stream, index int) {
-	if s.readsBlocked != nil {
-		<-s.readsBlocked
+	s.access.Lock()
+	blocked := s.readsBlocked
+	s.access.Unlock()
+	if blocked != nil {
+		<-blocked
 	}
 	header := make([]byte, 16)
 	for {

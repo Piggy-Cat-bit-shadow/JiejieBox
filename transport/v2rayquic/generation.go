@@ -33,6 +33,8 @@ package v2rayquic
 //     claimed epoch anyway); a false negative would lend a session that the audit proved stale.
 
 import (
+	"sync/atomic"
+
 	"github.com/sagernet/sing-box/common/runtimecoord"
 )
 
@@ -104,7 +106,13 @@ func (c *Client) acknowledgeGenerationIfCurrent(epoch uint64) bool {
 // testHookBeforePublish is nil in production. A test sets it to move the epoch between the dial's own
 // re-confirmation and the publish decision, which is the only way to exercise that window
 // deterministically (the same technique as common/runtimecoord/generation_gate.go's hook).
-var testHookBeforePublish func()
+//
+// It is an atomic pointer for the same reason dns.go's testHookDNSPacketDispatch is: a test binary
+// runs tests one after another, but an offer goroutine started by an earlier test can still be in
+// flight when the next test installs its hook, and a plain func variable read from that goroutine is
+// a real data race (-race reports it at client.go's load). Production never stores a value here, so
+// the load is the only cost.
+var testHookBeforePublish atomic.Pointer[func()]
 
 // currentGeneration is the network generation that is current NOW.
 //

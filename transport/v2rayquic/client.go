@@ -477,10 +477,10 @@ func (c *Client) completeOffer(pending *clientOffer, offerCtx context.Context) {
 		err = staleGenerationError{}
 	}
 
-	if testHookBeforePublish != nil {
+	if hook := testHookBeforePublish.Load(); hook != nil {
 		// A test moves the epoch here: between the dial's own re-confirmation above and the publish
 		// decision below. Nil in production.
-		testHookBeforePublish()
+		(*hook)()
 	}
 
 	c.connAccess.Lock()
