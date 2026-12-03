@@ -362,6 +362,26 @@ func (s *StartedService) SetOOMKillerOptions(enabled bool, killerDisabled bool, 
 	s.oomMemoryLimit = memoryLimit
 }
 
+// DestructiveReleaseAuthorized reports whether the user has authorized the reset-shaped memory pass.
+//
+// # Why both flags are required
+//
+// The authorization is the OOM killer's "Kill Connections" switch, and that switch only exists under
+// the memory-limit feature. With the feature turned off there is no switch the user could have turned
+// on, so the answer is false even when the stored kill-connections preference is still true: a
+// preference that is not displayed is not a permission. This is the query every path that can reset
+// the network asks before it does - the timer derives report-only from the same pair, and the
+// platform trim callback asks this method.
+//
+// The read takes serviceAccess because both flags are written by SetOOMKillerOptions and by the
+// constructor. A platform callback is off the main thread by contract, so the brief lock is not on a
+// UI path.
+func (s *StartedService) DestructiveReleaseAuthorized() bool {
+	s.serviceAccess.Lock()
+	defer s.serviceAccess.Unlock()
+	return s.oomKillerEnabled && !s.oomKillerDisabled
+}
+
 func (s *StartedService) GetVersion(ctx context.Context, empty *emptypb.Empty) (*Version, error) {
 	return &Version{
 		Version:    C.Version,

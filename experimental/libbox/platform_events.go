@@ -221,6 +221,13 @@ func NewPlatformEvents(server *CommandServer) *PlatformEvents {
 			service:  events.service,
 			remember: server.rememberDeviceLevel,
 		})
+		// The reset-shaped trim pass ends every live flow, so it asks the SAME service the target
+		// acts on whether the user authorized that ("Kill Connections"). Wiring it here, rather than
+		// letting the trim callback decide, is what makes the report-only setting true for the
+		// platform callback path as well as for the timer.
+		if events.service != nil {
+			events.policy.SetDestructiveReleaseAuthorizer(events.service.DestructiveReleaseAuthorized)
+		}
 	}
 	return events
 }

@@ -17,7 +17,6 @@ import (
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/service/powerreport"
-	"github.com/sagernet/sing/common"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/json"
 	"github.com/sagernet/sing/common/json/badoption"
@@ -196,9 +195,26 @@ func (s *StartedService) parseEffectiveOptions(ctx context.Context, profileConte
 		applyTUNOverrides(&options, overrideOptions)
 	}
 	if s.oomKillerEnabled {
-		if !common.Any(options.Services, func(it option.Service) bool {
-			return it.Type == C.TypeOOMKiller
-		}) {
+		configured := false
+		for index := range options.Services {
+			service := options.Services[index]
+			if service.Type != C.TypeOOMKiller {
+				continue
+			}
+			oomOptions, isOOMOptions := service.Options.(*option.OOMKillerServiceOptions)
+			if !isOOMOptions {
+				continue
+			}
+			// A profile may carry its own oom-killer service, and that service was the third way to
+			// reach the destructive reset: it kept its own killer_disabled while the platform's Kill
+			// Connections switch said report-only. The switch is the only authorization the user gave,
+			// so when the platform runs the memory policy the profile's service obeys it too. Its own
+			// budget override is left alone: this clamps the destructive action, not the tuning.
+			oomOptions.KillerDisabled = s.oomKillerDisabled
+			configured = true
+			break
+		}
+		if !configured {
 			oomOptions := &option.OOMKillerServiceOptions{
 				KillerDisabled:      s.oomKillerDisabled,
 				MemoryLimitOverride: s.oomMemoryLimit,

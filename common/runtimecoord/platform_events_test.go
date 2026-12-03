@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -224,14 +225,23 @@ func TestPlatformTrimClosesPoolsWithoutDialling(t *testing.T) {
 	require.Equal(t, 3, platform.snapshot().liveSessions, "a trim must not touch a flow that is carrying traffic")
 }
 
+// authorizedPolicy builds the policy with the reset-shaped pass authorized, which is the product's
+// state when the user has turned "Kill Connections" on.
+func authorizedPolicy(target PlatformTarget) *PlatformEvents {
+	policy := NewPlatformEvents(target)
+	policy.SetDestructiveReleaseAuthorizer(func() bool { return true })
+	return policy
+}
+
 // TestPlatformCriticalTrimIsTheOnlyRelease proves the severe row actually reaches the reset-shaped
 // action, and that it is coalesced so a repeated system-state reading cannot become a reconnect storm.
 func TestPlatformCriticalTrimIsTheOnlyRelease(t *testing.T) {
 	platform := &fakePlatform{liveSessions: 2}
-	policy := NewPlatformEvents(platform)
+	policy := authorizedPolicy(platform)
 
 	policy.MemoryTrim(TrimRunningCritical)
 	require.EqualValues(t, 1, policy.Stats().Releases)
+	require.Zero(t, policy.Stats().ReleaseDowngrades)
 	require.Equal(t, 2, platform.snapshot().reconnects, "the reset-shaped pass retires the live sessions")
 
 	// RUNNING_CRITICAL is a state the system stays in, not an instant: the platform repeats it. Each
@@ -242,6 +252,57 @@ func TestPlatformCriticalTrimIsTheOnlyRelease(t *testing.T) {
 	require.EqualValues(t, 1, policy.Stats().Releases, "one emergency is one release")
 	require.EqualValues(t, 10, policy.Stats().Coalesced)
 	require.Equal(t, 2, platform.snapshot().reconnects, "a repeated reading must not reconnect again")
+}
+
+// TestPlatformCriticalTrimWithoutAuthorizationDowngrades is the report-only default on the platform
+// callback path.
+//
+// RUNNING_CRITICAL arrives from the OS, not from the user: it may act on what is safe to lose, but it
+// may not end every live flow unless "Kill Connections" authorized that. The fact must still be
+// counted as a reset-shaped fact and the downgrade must be visible separately, or a report would read
+// the fact as a reset that never happened.
+func TestPlatformCriticalTrimWithoutAuthorizationDowngrades(t *testing.T) {
+	platform := &fakePlatform{liveSessions: 2}
+	platform.openPool(3)
+	policy := NewPlatformEvents(platform)
+
+	policy.MemoryTrim(TrimRunningCritical)
+
+	stats := policy.Stats()
+	require.EqualValues(t, 1, stats.Releases, "the fact was reset-shaped")
+	require.EqualValues(t, 1, stats.ReleaseDowngrades, "and it was not authorized")
+
+	snapshot := platform.snapshot()
+	require.Zero(t, snapshot.reconnects, "no live flow may be retired without the authorization")
+	require.Zero(t, snapshot.dials, "the downgrade must not dial")
+	require.Equal(t, 2, snapshot.liveSessions, "the flows carrying traffic keep their memory")
+	require.Zero(t, snapshot.idlePools, "the progressive pass still drops what is safe to lose")
+}
+
+// TestPlatformReleaseAuthorizationIsQueriedPerFact: the authorization is a live query, not a snapshot
+// taken at construction. A setting change can flip it without rebuilding the policy, and the next
+// trimmed fact must obey the new answer.
+func TestPlatformReleaseAuthorizationIsQueriedPerFact(t *testing.T) {
+	platform := &fakePlatform{liveSessions: 1}
+	authorization := &atomic.Bool{}
+	policy := NewPlatformEvents(platform)
+	policy.SetDestructiveReleaseAuthorizer(authorization.Load)
+
+	policy.MemoryTrim(TrimRunningCritical)
+	require.Zero(t, platform.snapshot().reconnects, "not authorized yet")
+
+	authorization.Store(true)
+	// The coalescing window is the recovery window, not a permission: clear the last release so the
+	// next fact is a new emergency rather than a repeat.
+	policy.access.Lock()
+	policy.lastReleaseAt = time.Time{}
+	policy.access.Unlock()
+
+	policy.MemoryTrim(TrimRunningCritical)
+	require.Equal(t, 1, platform.snapshot().reconnects,
+		"the same policy must honour a newly granted authorization")
+	require.EqualValues(t, 1, policy.Stats().ReleaseDowngrades)
+	require.EqualValues(t, 2, policy.Stats().Releases)
 }
 
 // TestPlatformRepeatedProgressiveTrimCoalesces: identical repeats are one logical event, and a

@@ -37,6 +37,16 @@ type PlatformEvents struct {
 	access sync.Mutex
 	closed bool
 	target PlatformTarget
+	// destructiveReleaseAuthorizer answers whether the USER has authorized the reset-shaped pass
+	// (the OOM killer's "Kill Connections"). It is deliberately a query rather than a copied bool:
+	// the authorization can change between a trim callback and the next one (a setting change
+	// restarts or reconfigures the service), and a snapshot taken at construction would be a stale
+	// permission in exactly the direction that ends live flows.
+	//
+	// A nil authorizer is NOT authorization - see destructiveReleaseAuthorized. It is written once
+	// before the policy is used and never mutated afterwards, so the read outside the lock is safe
+	// in the same way the target field's is.
+	destructiveReleaseAuthorizer func() bool
 
 	// inFlight counts target calls that have passed the closed check and not yet returned. Close
 	// waits on it. The ordering is the same one documented at length in oomkiller's notifyPressure:
@@ -109,13 +119,20 @@ type PlatformTarget interface {
 // PlatformEventStats is what the policy actually did. It exists for the harness in the tests, and so
 // a field report can answer "did the core see the trim at all" without a debugger.
 type PlatformEventStats struct {
-	Trims        uint64
-	Releases     uint64
-	Pauses       uint64
-	Wakes        uint64
-	Coalesced    uint64
-	IgnoredTrims uint64
-	AfterClose   uint64
+	// Trims counts progressive facts the policy acted on; Releases counts reset-shaped FACTS it
+	// accepted (a RUNNING_CRITICAL that was not coalesced).
+	Trims    uint64
+	Releases uint64
+	// ReleaseDowngrades counts accepted reset-shaped facts that the user had NOT authorized. Those
+	// reach the target as the progressive pass instead, so the destructive action was performed
+	// Releases-ReleaseDowngrades times. A report that reads only Releases would overstate how often
+	// the tunnel was reset.
+	ReleaseDowngrades uint64
+	Pauses            uint64
+	Wakes             uint64
+	Coalesced         uint64
+	IgnoredTrims      uint64
+	AfterClose        uint64
 }
 
 // NewPlatformEvents builds the policy for one owner (one Box).
@@ -124,6 +141,27 @@ type PlatformEventStats struct {
 // platform with no runtime simple.
 func NewPlatformEvents(target PlatformTarget) *PlatformEvents {
 	return &PlatformEvents{target: target}
+}
+
+// SetDestructiveReleaseAuthorizer installs the query the reset-shaped pass asks before it ends live
+// flows. It must be called before the policy receives platform facts; the field is not mutated after
+// that.
+//
+// # Why the default is "not authorized"
+//
+// The destructive pass retires every transport and every reusable pool, so it is the one action that
+// must never be reached by default. A policy built without an explicit answer - a test double, a
+// platform that never configured the OOM killer, a callback path wired before the setting is read -
+// releases what is safe to lose instead, which is bounded, and leaves the measured decision to the
+// component that owns a budget. See MemoryTrim for the downgrade.
+func (p *PlatformEvents) SetDestructiveReleaseAuthorizer(authorize func() bool) {
+	p.destructiveReleaseAuthorizer = authorize
+}
+
+// destructiveReleaseAuthorized reports whether the destructive pass is authorized right now.
+func (p *PlatformEvents) destructiveReleaseAuthorized() bool {
+	authorize := p.destructiveReleaseAuthorizer
+	return authorize != nil && authorize()
 }
 
 // TrimLevel is a memory-trim severity exactly as the platform reported it.
@@ -147,8 +185,9 @@ func NewPlatformEvents(target PlatformTarget) *PlatformEvents {
 //
 // The one level that is about THIS process is TRIM_MEMORY_RUNNING_CRITICAL: the documented meaning is
 // that a currently-running process will be killed if more memory is not released. That is the only
-// Android fact that justifies the reset-shaped pass, because the alternative to one round of
-// handshakes is losing the tunnel entirely.
+// Android fact that justifies the reset-shaped CLASSIFICATION, because the alternative to one round of
+// handshakes is losing the tunnel entirely - but whether the destructive pass actually runs is the
+// user's authorization, not the platform's (see MemoryTrim).
 type TrimLevel int32
 
 const (
@@ -236,6 +275,16 @@ const releaseCoalesceWindow = adapter.RecoveryWindow
 // caller must not pre-classify it. Nothing here can dial: the progressive action is
 // NetworkManager.TrimMemory, which closes pools with no active user traffic, and the release action
 // is only reached by a level the platform documents as process-ending.
+//
+// # The reset-shaped branch requires the user's authorization
+//
+// RUNNING_CRITICAL is the one Android level about THIS process, so it is the one that can earn the
+// destructive pass. It does not get it automatically: ending every live flow is the OOM killer's
+// "Kill Connections" decision, and letting a platform callback take it on its own bypassed the
+// report-only setting the user chose (the timer honoured it, this path did not). Without the
+// authorization the fact is still acted on - the progressive pass drops caches and idle pools, which
+// cannot dial and cannot terminate a flow - and the count of downgrades is reported separately so a
+// report cannot mistake a downgrade for a reset.
 func (p *PlatformEvents) MemoryTrim(level TrimLevel) {
 	now := time.Now()
 	p.access.Lock()
@@ -274,12 +323,25 @@ func (p *PlatformEvents) MemoryTrim(level TrimLevel) {
 	if p.target == nil {
 		return
 	}
+	if action == TrimRelease && !p.destructiveReleaseAuthorized() {
+		p.countDowngradedRelease()
+		p.target.TrimMemory(level)
+		return
+	}
 	switch action {
 	case TrimProgressive:
 		p.target.TrimMemory(level)
 	case TrimRelease:
 		p.target.ReleaseMemory(level)
 	}
+}
+
+// countDowngradedRelease records a reset-shaped fact the policy did not spend. It takes the lock a
+// second time because the authorization query and the target call must stay outside it.
+func (p *PlatformEvents) countDowngradedRelease() {
+	p.access.Lock()
+	p.stats.ReleaseDowngrades++
+	p.access.Unlock()
 }
 
 // SetScreenOn records whether the device's screen is interactive.

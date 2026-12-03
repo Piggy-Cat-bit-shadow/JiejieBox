@@ -222,7 +222,13 @@ func TestPlatformEventsDriveTheLiveBox(t *testing.T) {
 	require.Equal(t, generationBefore, networkResetGeneration(network),
 		"a progressive trim must not advance the network generation: it may only make the process smaller")
 
-	// The reset-shaped level does advance it, once.
+	// The reset-shaped level advances the generation - but only because the user authorized the
+	// destructive pass. The authorization is the same "Kill Connections" switch the timer derives
+	// report-only from, and the platform callback path asks it too (see the report-only case below).
+	require.False(t, startedService.DestructiveReleaseAuthorized(),
+		"the fixture starts without the memory policy, so the destructive pass must not be authorized")
+	startedService.SetOOMKillerOptions(true, false, 0)
+	require.True(t, startedService.DestructiveReleaseAuthorized())
 	events.MemoryTrim(15)
 	require.Equal(t, generationBefore+1, networkResetGeneration(network),
 		"the process-ending level is the reset-shaped pass, and one emergency is one reset")
@@ -247,6 +253,33 @@ func networkResetGeneration(network any) uint64 {
 		return 0
 	}
 	return counter.NetworkResetGeneration()
+}
+
+// TestPlatformEventsTrimResetObeysTheReportOnlySetting is the Q2 contract at the ABI edge.
+//
+// RUNNING_CRITICAL reaches the core from the OS, not from the user. The user's choice is the OOM
+// killer's "Kill Connections" switch, and the platform callback must not spend an authorization the
+// user did not give: the fact is acted on as the progressive pass (no dial, no reset) and the
+// downgrade is visible in the stats rather than silently counted as a release.
+func TestPlatformEventsTrimResetObeysTheReportOnlySetting(t *testing.T) {
+	startedService, server := newPlatformEventsTestService(t, "{}")
+	// Memory policy on, Kill Connections off: the report-only default.
+	startedService.SetOOMKillerOptions(true, true, 0)
+
+	events := NewPlatformEvents(server)
+	t.Cleanup(events.Close)
+
+	network := startedService.Instance().Box().Network()
+	require.NotNil(t, network)
+	generationBefore := networkResetGeneration(network)
+
+	events.MemoryTrim(15)
+
+	require.Equal(t, generationBefore, networkResetGeneration(network),
+		"RUNNING_CRITICAL must not reset the network while Kill Connections is off")
+	stats := events.policy.Stats()
+	require.EqualValues(t, 1, stats.Releases, "the fact was reset-shaped")
+	require.EqualValues(t, 1, stats.ReleaseDowngrades, "and the downgrade is reported, not hidden")
 }
 
 // TestPlatformEventsAfterServiceStoppedAreDropped is the resurrection case at the ABI edge: the
