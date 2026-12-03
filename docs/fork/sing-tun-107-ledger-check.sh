@@ -54,7 +54,7 @@ command -v git >/dev/null 2>&1 || fail_env "git is not on PATH"
 [ -f "$root/go.mod" ] || fail_env "go.mod not found under $root"
 [ -f "$root/release/source-lock.json" ] || fail_env "release/source-lock.json not found under $root"
 
-expected_pin="583a76efd6b7"
+expected_pin="b9fa95ba62b7"
 
 replace_line="$(grep -E '^replace github\.com/sagernet/sing-tun =>' "$root/go.mod" || true)"
 [ -n "$replace_line" ] || fail "go.mod has no sing-tun replace directive"
@@ -111,10 +111,10 @@ expect_shortstat "f1dd9d4..586d2d0 (the merge)" f1dd9d4d8bb9 586d2d0bc32f \
 	"160 files changed, 14452 insertions(+), 5518 deletions(-)"
 # The commit this tree consumes.
 expect_shortstat "f1dd9d4..$expected_pin (the pin)" f1dd9d4d8bb9 "$expected_pin" \
-	"156 files changed, 14989 insertions(+), 4167 deletions(-)"
+	"162 files changed, 16516 insertions(+), 3953 deletions(-)"
 # What the pin added on top of the merge.
 expect_shortstat "586d2d0..$expected_pin" 586d2d0bc32f "$expected_pin" \
-	"24 files changed, 2374 insertions(+), 486 deletions(-)"
+	"65 files changed, 4725 insertions(+), 1096 deletions(-)"
 
 # Ancestry is not content: f1dd9d4 must be a parent AND the tree must still differ.
 if ! git -C "$fork_repo" rev-list --parents -n 1 586d2d0bc32f | grep -q " f1dd9d4d8bb9"; then
@@ -166,9 +166,9 @@ check_disposition "Hako" 'Hako (H-' 2
 # The numbers must also be present in the prose a reader trusts, not only in this script.
 grep -qF "160 files changed, 14452 insertions(+), 5518 deletions(-)" "$ledger" ||
 	fail "the ledger no longer states the merge delta"
-grep -qF "156 files changed, 14989 insertions(+), 4167 deletions(-)" "$ledger" ||
+grep -qF "162 files changed, 16516 insertions(+), 3953 deletions(-)" "$ledger" ||
 	fail "the ledger no longer states the pin delta"
-grep -qF "24 files changed, 2374 insertions(+), 486 deletions(-)" "$ledger" ||
+grep -qF "65 files changed, 4725 insertions(+), 1096 deletions(-)" "$ledger" ||
 	fail "the ledger no longer states the merge-to-pin delta"
 echo "PASS prose: the three deltas are written down"
 

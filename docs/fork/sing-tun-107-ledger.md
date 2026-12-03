@@ -15,9 +15,9 @@ two claims were missing. The two documents now point here instead of restating t
 | Upstream base | `f1dd9d4d8bb9` (`SagerNet/sing-tun` `dev`) |
 | Merge commit | `586d2d0bc32f` — parents `f13bd4869eab` and `f1dd9d4d8bb9` |
 | Merge delta | **160 files changed, 14452 insertions(+), 5518 deletions(-)** |
-| Current pin | `583a76efd6b7` (`release/source-lock.json`; `go.mod` replace) |
-| Pin delta vs `f1dd9d4` | **156 files changed, 14989 insertions(+), 4167 deletions(-)** |
-| Merge → pin | **24 files changed, 2374 insertions(+), 486 deletions(-)** |
+| Current pin | `b9fa95ba62b7` (`release/source-lock.json`; `go.mod` replace) |
+| Pin delta vs `f1dd9d4` | **162 files changed, 16516 insertions(+), 3953 deletions(-)** |
+| Merge → pin | **65 files changed, 4725 insertions(+), 1096 deletions(-)** |
 | Logical items | 42 (53 rows; duplicate subjects collapse — see §2) |
 | Disposition | Closed 15 · kept for B2 24 · kept for B3 1 · Hako-TUN 2 |
 
@@ -31,7 +31,7 @@ replaced the fork's older redirect backend with upstream's: six files are byte-i
 `f1dd9d4` again (`nfqueue_linux.go`, `redirect_nftables.go`, `redirect_nftables_exprs.go`,
 `redirect_route_linux.go`, `redirect_route_bypass_android.go`, `redirect_server.go`), and
 `redirect_iptables.go` / `redirect_nftables_rules.go` keep only small local additions. A reader
-who computes the delta against the pin therefore gets 156, not the merge's 160; both numbers are
+who computes the delta against the pin therefore gets 162, not the merge's 160; both numbers are
 correct statements about different commits, and both are pinned by the assertion script.
 
 ---
