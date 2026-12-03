@@ -158,7 +158,17 @@ PROJECT_GOMOBILE_VERSION="$(cd "$repo_root" && go list -m -f '{{.Version}}' gith
 # The Kotlin compile the previous paragraph records as NOT_RUN was run as well, against
 # an AAR rebuilt from the same kernel branch: ./gradlew :app:compilePlayDebugKotlin ->
 # BUILD SUCCESSFUL.
-VERIFIED_ANDROID_SHA="9816e0068c82397e0ae48966cec982c0fd3dee18"
+# Moved to 337641bf on 2026-12-03 (the memory-trim wiring): the client now reports the raw
+# onTrimMemory level to the core, keeps its own report-only choice, and verifies the kernel
+# revision of both AARs before building. Layer 4 was RUN against this checkout:
+#   python scripts/ci/probe-accessors.py --contract docs/fork/libbox-abi-contract.tsv \
+#     --lang kotlin --root <checkout at 337641bf>
+#   {"scanned": 311, "violations": [], "interface_methods": 3, "error": ""}
+# The Kotlin compile is NOT_RUN on this host: there is no JDK 17 and no Android SDK here, so
+# `./gradlew :app:compilePlayDebugKotlin` could not start. Re-run it before the next client
+# release; the two AAR revisions and their digests are checked separately by
+# scripts/ci/check-android-client-libbox-lock.py and the client's own preBuild gate.
+VERIFIED_ANDROID_SHA="337641bfb237d6edcdec0b8de7d65873844c2605"
 # Moved from 90a0e9aef when the Apple gitlink advanced to d05249121, because the two must
 # be the same commit or this gate fails - which is exactly what it did.
 #
