@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -293,6 +294,152 @@ func (g *startupGate) releaseOnce() error {
 	return g.releaseErr
 }
 
+// platformAutoRedirectProber is the optional error-reporting half of the platform auto-redirect
+// capability query.
+//
+// adapter.PlatformInterface can only answer true or false, which flattens "I could not find out"
+// into "no platform path". A platform whose probe can fail implements this second interface, and
+// the failure is recorded instead of being read as an answer. Android needs no such method - its
+// probe reads a cache and cannot fail - but a platform whose probe talks to something outside the
+// process must not have a failure silently indistinguishable from a no.
+type platformAutoRedirectProber interface {
+	ProbePlatformAutoRedirect() (bool, error)
+}
+
+// platformAutoRedirectProbeTimeout bounds one background probe.
+//
+// The probe never runs on the constructor path, so this is not a latency budget: it is what keeps a
+// platform call that never returns from freezing the cached answer in "unknown" for the life of the
+// process. It is longer than the Android root client's own 10s shell timeout, so a slow su round
+// trip can still answer; a timeout costs one logged error and one retry on the next construction.
+const platformAutoRedirectProbeTimeout = 15 * time.Second
+
+// platformAutoRedirectCapability is the cached answer to "does the platform own auto-redirect".
+//
+// # Why the constructor must not ask the platform directly
+//
+// On Android the answer is derived from RootClient.rootAvailable, and while that flow was still null
+// the client blocked in runBlocking on the su round trip (PlatformInterfaceWrapper.kt). The answer
+// was requested from the TUN constructor, so a cold start paid that round trip before sing-tun had
+// built anything, and a device without root paid it only to fall back to the process-internal
+// redirect. The capability is a property of the process, not of one construction.
+//
+// # The rules the cache keeps
+//
+//   - The constructor only reads `value`. An unresolved capability reads false and starts one
+//     probe; it never waits for it. That is the documented default: the first construction after a
+//     process start uses the process-internal path unless an earlier construction resolved it.
+//   - Every construction re-probes, with at most one probe in flight per platform interface. A
+//     first false therefore cannot stick: the next TUN rebuild (a service reload, or the next Box
+//     start) reads what the probe learned in between, and an answer that changed - root granted
+//     after the app started - is picked up without a process restart.
+//   - A failed or timed-out probe leaves the cached value alone and is retried by the next
+//     construction. It is logged once per attempt, not once per constructor call.
+type platformAutoRedirectCapability struct {
+	access   sync.Mutex
+	value    bool
+	inflight bool
+}
+
+// The cache is keyed by the platform interface because a process can own more than one: a Box
+// reload builds a new platform wrapper, and the desktop daemon and an embedded libbox can live in
+// one process during handover. An entry is tiny and lives as long as its wrapper, which is the same
+// order as the Boxes themselves.
+var platformAutoRedirectCapabilities sync.Map // map[adapter.PlatformInterface]*platformAutoRedirectCapability
+
+// The two auto-redirect constructors the block below chooses between are variables so a test can
+// observe WHICH branch the constructor committed to without the host's nftables or SO_MARK support.
+// They hold the production constructors at every other time.
+var (
+	autoRedirectPlatformConstructor = newPlatformAutoRedirect
+	autoRedirectTunConstructor      = tun.NewAutoRedirect
+)
+
+// platformAutoRedirectCapabilityValue returns the cached capability answer and starts a background
+// probe when none is running. It is called from the TUN constructor and must never wait on the
+// platform.
+func platformAutoRedirectCapabilityValue(platformInterface adapter.PlatformInterface, logger log.ContextLogger) bool {
+	if platformInterface == nil {
+		return false
+	}
+	if !reflect.TypeOf(platformInterface).Comparable() {
+		// The interface cannot be a map key, so there is nothing to cache it by. Probing it in the
+		// background still keeps this call from waiting.
+		go probePlatformAutoRedirectCapability(nil, platformInterface, logger)
+		return false
+	}
+	entry, loaded := platformAutoRedirectCapabilities.Load(platformInterface)
+	if !loaded {
+		entry, _ = platformAutoRedirectCapabilities.LoadOrStore(platformInterface, &platformAutoRedirectCapability{})
+	}
+	capability := entry.(*platformAutoRedirectCapability)
+	capability.access.Lock()
+	value := capability.value
+	if !capability.inflight {
+		capability.inflight = true
+		go probePlatformAutoRedirectCapability(capability, platformInterface, logger)
+	}
+	capability.access.Unlock()
+	return value
+}
+
+// probePlatformAutoRedirectCapability runs one probe and publishes what it learned. It is the only
+// writer of `value`, and only one probe can be in flight, so a stale probe cannot overwrite a newer
+// answer.
+func probePlatformAutoRedirectCapability(capability *platformAutoRedirectCapability, platformInterface adapter.PlatformInterface, logger log.ContextLogger) {
+	value, err := probePlatformAutoRedirect(platformInterface, platformAutoRedirectProbeTimeout)
+	if capability == nil {
+		return
+	}
+	capability.access.Lock()
+	capability.inflight = false
+	if err != nil {
+		capability.access.Unlock()
+		logger.Error("probe platform auto-redirect: ", err)
+		return
+	}
+	capability.value = value
+	capability.access.Unlock()
+}
+
+// probePlatformAutoRedirect performs one bounded capability query.
+func probePlatformAutoRedirect(platformInterface adapter.PlatformInterface, timeout time.Duration) (bool, error) {
+	type probeResult struct {
+		value bool
+		err   error
+	}
+	// The channel is buffered so the worker can always publish: a timed-out probe is then
+	// abandoned without its goroutine blocking forever on a send nobody reads.
+	result := make(chan probeResult, 1)
+	go func() {
+		value, err := probePlatformAutoRedirectOnce(platformInterface)
+		result <- probeResult{value, err}
+	}()
+	select {
+	case probe := <-result:
+		return probe.value, probe.err
+	case <-time.After(timeout):
+		return false, E.New("timed out after ", timeout)
+	}
+}
+
+// probePlatformAutoRedirectOnce performs the platform call and turns a panic into an error. The
+// implementation is foreign code - on Android a gomobile proxy whose Kotlin side can throw - and an
+// exception escaping here would take the process down from a background probe the constructor never
+// asked to complete.
+func probePlatformAutoRedirectOnce(platformInterface adapter.PlatformInterface) (value bool, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			value = false
+			err = E.New("probe panicked: ", recovered)
+		}
+	}()
+	if prober, isProber := platformInterface.(platformAutoRedirectProber); isProber {
+		return prober.ProbePlatformAutoRedirect()
+	}
+	return platformInterface.UsePlatformAutoRedirect(), nil
+}
+
 func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.TunInboundOptions) (adapter.Inbound, error) {
 	//nolint:staticcheck
 	if len(options.Inet4Address) > 0 || len(options.Inet6Address) > 0 ||
@@ -497,9 +644,9 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 			return nil, E.New("`auto_route` is required by `auto_redirect`")
 		}
 		inbound.tunOptions.AutoRedirectMarkMode = true
-		usePlatformAutoRedirect := platformInterface != nil && platformInterface.UsePlatformAutoRedirect()
+		usePlatformAutoRedirect := platformInterface != nil && platformAutoRedirectCapabilityValue(platformInterface, logger)
 		if usePlatformAutoRedirect {
-			inbound.autoRedirect, err = newPlatformAutoRedirect(inbound)
+			inbound.autoRedirect, err = autoRedirectPlatformConstructor(inbound)
 		} else {
 			disableNFTables, parseErr := strconv.ParseBool(os.Getenv("DISABLE_NFTABLES"))
 			// The route and route_exclude rule sets are installed by the auto-redirect itself: it
@@ -514,7 +661,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 					return include, exclude, nil
 				}
 			}
-			inbound.autoRedirect, err = tun.NewAutoRedirect(tun.AutoRedirectOptions{
+			inbound.autoRedirect, err = autoRedirectTunConstructor(tun.AutoRedirectOptions{
 				TunOptions:      &inbound.tunOptions,
 				Context:         ctx,
 				Handler:         (*autoRedirectHandler)(inbound),
