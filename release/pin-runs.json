@@ -912,7 +912,7 @@
       "relation": "identical",
       "policy": "controlled",
       "observed_at": "2026-12-03",
-      "note": "The generated line was rebuilt after 2026-11-28; the 0.1.60 candidate adopts it (owner decision) instead of merging two generated lines. run 47031277593 built the 29 Android archives at this pin."
+      "note": "The generated line was rebuilt after 2026-11-28; the 0.1.60 candidate adopts it (owner decision) instead of merging two generated lines. run 47031277593 is the Android Core ARM64 workflow (job Android ARM64 core, head b67eb99bb, success): it built the Android arm64 core only, not the 29 native archives. This pin 956013155a1e changes module metadata only (31 go.mod/go.sum files, zero archives); the five product slices remain those rebuilt at 4c96192, with windows_amd64 rebuilt at 0a08bed."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
