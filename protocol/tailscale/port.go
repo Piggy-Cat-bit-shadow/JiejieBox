@@ -114,11 +114,46 @@ func (t *Endpoint) AttachReturn(returnPath tun.Return) error {
 func (t *Endpoint) DetachReturn(returnPath tun.Return) error {
 	t.returnAccess.Lock()
 	defer t.returnAccess.Unlock()
-	if t.returnPath == returnPath {
-		t.returnPath = nil
+	if t.returnPath == nil || t.returnPath != returnPath {
+		return nil
 	}
+	// The engine has to be told, not only this record. Upstream's SetReturnPath has no "clear"
+	// form - it dereferences the path in ReturnHeadroom, so nil panics - and the wrapper offers
+	// every decrypted batch to whatever it last stored. Leaving the engine alone therefore kept
+	// handing packets to the object the dispatcher had just released: DetachReturn cleared the
+	// record while the engine kept the reference, which is the opposite of what the tun.Return
+	// contract promises (WireGuard's own DetachReturn stops delivery immediately).
+	//
+	// So a detach installs a sink instead of the old path. It reports the whole batch as
+	// unconsumed, exactly like a dispatcher that has already closed (flow_dispatch returns the
+	// batch unchanged), so only the ownership changes - not what happens to the packets.
+	// The engine has to be told, not only this record. Upstream's SetReturnPath has no "clear"
+	// form - it dereferences the path in ReturnHeadroom, so nil panics - and the wrapper offers
+	// every decrypted batch to whatever it last stored. Leaving the engine alone therefore kept
+	// handing packets to the object the dispatcher had just released: DetachReturn cleared the
+	// record while the engine kept the reference, which is the opposite of what the tun.Return
+	// contract promises (WireGuard's own DetachReturn stops delivery immediately).
+	//
+	// So a detach installs a sink instead of the old path. It reports the whole batch as
+	// unconsumed, exactly like a dispatcher that has already closed (flow_dispatch returns the
+	// batch unchanged), so only the ownership changes - not what happens to the packets.
+	err := t.wgEngine.SetReturnPath(detachedReturnPath{})
+	if err != nil {
+		return err
+	}
+	t.returnPath = nil
 	return nil
 }
+
+// detachedReturnPath is what the engine holds after a return path is detached: it has no owner to
+// call back into, and its geometry is valid for the wrapper's headroom check.
+type detachedReturnPath struct{}
+
+func (detachedReturnPath) ReturnHeadroom() int { return 0 }
+
+// ReturnPackets reports the batch as unconsumed, which is the closed-dispatcher semantics the
+// previously still-attached object produced.
+func (detachedReturnPath) ReturnPackets(packets [][]byte) [][]byte { return packets }
 
 func (t *Endpoint) WritePackets(packets [][]byte) error {
 	if !t.started.Load() {
