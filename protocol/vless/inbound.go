@@ -92,6 +92,25 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 			return nil, E.Cause(err, "create server transport: ", options.Transport.Type)
 		}
 	}
+	// The server half of the same carrier rule as the outbound: when this inbound accepts a
+	// Vision user, the connection reaching the VLESS service must BE the TLS connection, because
+	// sing-vmess's Vision type-asserts it. A transport terminates TLS above the service and hands
+	// it the payload stream, and a disabled/absent TLS block hands it plain TCP; both fail on the
+	// first connection, so both are refused here (M2-10).
+	for index, user := range inbound.users {
+		if user.Flow != vless.FlowVision {
+			continue
+		}
+		if inbound.tlsConfig == nil {
+			return nil, E.New("`users[", index, "].flow` ", user.Flow,
+				" requires `tls`: Vision wraps the raw TLS connection, and this inbound has no enabled TLS")
+		}
+		if inbound.transport != nil {
+			return nil, E.New("`users[", index, "].flow` ", user.Flow,
+				" cannot be carried by `transport.type` ", options.Transport.Type,
+				": a V2Ray transport stream is not the TLS connection Vision needs")
+		}
+	}
 	inbound.listener = listener.New(listener.Options{
 		Context:           ctx,
 		Logger:            logger,

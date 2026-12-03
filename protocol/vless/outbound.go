@@ -95,6 +95,23 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 			return nil, E.Cause(err, "create client transport: ", options.Transport.Type)
 		}
 	}
+	// Vision is not a wire-format flag: sing-vmess's Vision wraps the connection and type-asserts
+	// its carrier to the raw TLS connection (vless.NewVisionConn). Neither plain TCP nor a V2Ray
+	// transport stream is that connection, so the pair cannot work and must be refused while the
+	// configuration is built rather than on the first dial. The check uses the BUILT config and
+	// transport, not the option blocks: `"tls": {"enabled": false}` yields a nil config and is
+	// plain TCP, and a future carrier change must automatically be reflected here.
+	if options.Flow == vless.FlowVision {
+		if outbound.tlsConfig == nil {
+			return nil, E.New("`flow` ", options.Flow,
+				" requires `tls`: Vision wraps the raw TLS connection, and this outbound has no enabled TLS")
+		}
+		if outbound.transport != nil {
+			return nil, E.New("`flow` ", options.Flow,
+				" cannot be carried by `transport.type` ", options.Transport.Type,
+				": a V2Ray transport stream is not the TLS connection Vision needs")
+		}
+	}
 	if options.PacketEncoding == nil {
 		outbound.xudp = true
 	} else {
