@@ -1,9 +1,12 @@
 package route
 
 import (
+	"errors"
 	"net"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 // drainHarness drives the reclaim policies with a clock the test controls.
@@ -88,6 +91,44 @@ func TestTransitionReclaimsAProvenIdleConnection(t *testing.T) {
 	if h.manager.Count() != 0 {
 		t.Fatal("the idle connection is still tracked after being reclaimed")
 	}
+}
+
+// TestTransitionPhysicallyClosesTheReclaimedSocket is the half the accounting cannot answer.
+//
+// "Reclaimed" in this file means the connection left the tracked set - the physical close runs on a
+// disposer, and the count is zero whether or not that disposer ever opens the socket. A mutation
+// that stages an empty batch instead of the closers leaves the test above passing while every
+// socket stays open; measured, the only thing that noticed was a separate document-level probe.
+//
+// The peer is what makes this observable: `net.Pipe` reports the far end's close as a read error,
+// so "the connection left the manager" and "the socket was closed" stop being the same claim.
+func TestTransitionPhysicallyClosesTheReclaimedSocket(t *testing.T) {
+	h := newDrainHarness(t)
+	tracked, peer := h.dial(t)
+	h.idleFor(tracked, time.Minute)
+
+	if closed := h.manager.Reclaim(ReclaimNetworkTransition); closed != 1 {
+		t.Fatalf("a transition reclaimed %d idle connection(s), want 1", closed)
+	}
+	// The disposer runs off the reclaim path, so the ledger is the completion signal.
+	require.Eventually(t, func() bool {
+		return h.manager.pendingDisposals() == 0 && h.manager.condemnedDisposals() == 0
+	}, 5*time.Second, 5*time.Millisecond, "the disposer never drained its batch")
+
+	// A read deadline is NOT the signal: a socket that was never closed also returns an error, a
+	// timeout. The test asks for a non-timeout error, so "the peer end went away" cannot be
+	// satisfied by "we stopped waiting".
+	buffer := make([]byte, 1)
+	require.Eventually(t, func() bool {
+		_ = peer.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+		_, err := peer.Read(buffer)
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			return false
+		}
+		return err != nil
+	}, 5*time.Second, 10*time.Millisecond,
+		"the reclaimed connection's socket was never closed: the count fell to zero without a physical close")
 }
 
 // TestTransitionProtectsAKernelOwnedConnection covers the conservative direction.
