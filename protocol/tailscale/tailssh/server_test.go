@@ -6,11 +6,11 @@ import (
 	"context"
 	"errors"
 	"net"
-	"net/netip"
 	"sync"
 	"testing"
 
 	gliderssh "github.com/sagernet/gliderssh"
+	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing/common/logger"
 	"github.com/sagernet/tailscale/tailcfg"
 	gossh "golang.org/x/crypto/ssh"
@@ -18,9 +18,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// testSSHContext is the minimum gliderssh.Context needed to drive applyAction.
-// gliderssh's own context is unexported, and the banner path below does not touch
-// the tailnet backend, so no tsnet.Server is involved.
+// testSSHContext is the minimum gliderssh.Context needed to construct the
+// server config. gliderssh's own context is unexported, and the banner path
+// below does not touch the tailnet backend, so no tsnet.Server is involved.
 type testSSHContext struct {
 	context.Context
 	sync.Mutex
@@ -60,27 +60,32 @@ func newTestServer() *Server {
 	return &Server{logger: logger.NOP()}
 }
 
-func testConnInfo(action *tailcfg.SSHAction) *sshConnInfo {
-	return &sshConnInfo{
-		userProfile: tailcfg.UserProfile{LoginName: "operator@example.com"},
-		localUser:   "root",
-		action:      action,
+// testConn builds the connection state applyAction reads. The state moved from a
+// value installed into the context on acceptance (sshConnInfo) to the connection
+// object created before authentication (sshConn, see newConn): the copy is what
+// the session/forward lifetime is now shared with, and it is what login-grace,
+// rule-expiry and revocation timers hang off.
+func testConn(action *tailcfg.SSHAction) *sshConn {
+	return &sshConn{
+		userProfile:     tailcfg.UserProfile{LoginName: "operator@example.com"},
+		localUser:       &adapter.PlatformUser{Username: "root", Uid: 0},
+		mappedLocalUser: "root",
+		action0:         action,
 	}
 }
 
 // The banner must be delivered on the Reject path. BannerCallback was called after
-// key exchange but before authentication, while connInfo is only installed into the
-// context once authentication succeeds, so the operator's message never reached a
-// rejected client at all — leaving it with a bare "permission denied".
+// key exchange but before authentication, so the operator's message never reached a
+// rejected client at all, leaving it with a bare "permission denied".
 func TestApplyActionSendsBannerBeforeReject(t *testing.T) {
 	server := newTestServer()
 	sender := &recordingBannerSender{}
-	connInfo := testConnInfo(&tailcfg.SSHAction{
+	conn := testConn(&tailcfg.SSHAction{
 		Reject:  true,
 		Message: "maintenance window in progress",
 	})
 
-	permissions, err := server.applyAction(newTestSSHContext(), sender, connInfo, tailcfg.NodeView{}, "root", netip.Addr{})
+	permissions, err := server.applyAction(conn, sender)
 	var partial *gossh.PartialSuccessError
 	require.ErrorAs(t, err, &partial)
 	require.Nil(t, permissions)
@@ -91,26 +96,25 @@ func TestApplyActionSendsBannerBeforeReject(t *testing.T) {
 func TestApplyActionSendsBannerOnAccept(t *testing.T) {
 	server := newTestServer()
 	sender := &recordingBannerSender{}
-	ctx := newTestSSHContext()
-	connInfo := testConnInfo(&tailcfg.SSHAction{
+	conn := testConn(&tailcfg.SSHAction{
 		Accept:  true,
 		Message: "welcome",
 	})
 
-	permissions, err := server.applyAction(ctx, sender, connInfo, tailcfg.NodeView{}, "root", netip.MustParseAddr("100.64.0.1"))
+	permissions, err := server.applyAction(conn, sender)
 	require.NoError(t, err)
 	require.NotNil(t, permissions)
 	require.Equal(t, []string{"welcome"}, sender.banners)
-	require.Same(t, connInfo, server.connInfoFromContext(ctx),
-		"an accepted connection must install its connInfo for later sessions")
-	require.NotEmpty(t, connInfo.connID)
+	require.Same(t, conn.action0, conn.action,
+		"an accepted connection must publish the enforced action for later sessions")
+	require.NotEmpty(t, conn.connID)
 }
 
 func TestApplyActionOmitsEmptyBanner(t *testing.T) {
 	server := newTestServer()
 	sender := &recordingBannerSender{}
 
-	_, err := server.applyAction(newTestSSHContext(), sender, testConnInfo(&tailcfg.SSHAction{Accept: true}), tailcfg.NodeView{}, "root", netip.Addr{})
+	_, err := server.applyAction(testConn(&tailcfg.SSHAction{Accept: true}), sender)
 	require.NoError(t, err)
 	require.Empty(t, sender.banners, "an action without a message must not send an empty banner")
 }
@@ -122,10 +126,10 @@ func TestApplyActionDeniesWhenBannerFails(t *testing.T) {
 	server := newTestServer()
 	sender := &recordingBannerSender{err: errors.New("connection closed")}
 
-	permissions, err := server.applyAction(newTestSSHContext(), sender, testConnInfo(&tailcfg.SSHAction{
+	permissions, err := server.applyAction(testConn(&tailcfg.SSHAction{
 		Accept:  true,
 		Message: "welcome",
-	}), tailcfg.NodeView{}, "root", netip.Addr{})
+	}), sender)
 	var partial *gossh.PartialSuccessError
 	require.ErrorAs(t, err, &partial)
 	require.Nil(t, permissions)
@@ -133,8 +137,8 @@ func TestApplyActionDeniesWhenBannerFails(t *testing.T) {
 }
 
 // authenticate needs the pre-auth connection to send a banner, and the dead
-// BannerCallback must not be reinstated: at banner time the callback would look up
-// connInfo in a context that does not have it yet, so it can only ever return "".
+// BannerCallback must not be reinstated: at banner time the callback would not
+// see the authenticated connection at all, so it can only ever return "".
 func TestServerConfigInstallsPreAuthConnCallback(t *testing.T) {
 	server := newTestServer()
 	config := server.serverConfig(newTestSSHContext())
