@@ -182,13 +182,15 @@ func (h *Inbound) NewConnection(ctx context.Context, conn net.Conn, metadata ada
 		// sing-anytls reads the prologue with a single ReadOnceFrom that carries
 		// no deadline, so a peer which completes the handshake and then sends
 		// nothing holds its FD, goroutine, TLS state and buffers open
-		// indefinitely. Bound exactly that first application read.
+		// indefinitely. Bound that pending-decision state.
 		//
 		// Installed AFTER the handshake so it never competes with the handshake
-		// timeout, and one-shot: the deadline is cleared as soon as any
-		// application byte arrives, so a legitimate AnyTLS session -- and a
-		// legitimate fallback backend, which only receives the connection after
-		// the first read succeeded -- is unaffected afterwards.
+		// timeout. The deadline is fixed at install time and is not renewed as
+		// fragments arrive: the wrapper collects the 32-byte prologue and
+		// returns it for an immediate authentication decision, or hands a
+		// partial prefix to fallback when the budget expires (clearing the
+		// deadline first). A legitimate AnyTLS session -- and a legitimate
+		// fallback backend -- is unaffected afterwards.
 		conn = newFirstReadTimeoutConn(conn, defaultPreAuthTimeout())
 	}
 	err := h.service.NewConnection(adapter.WithContext(ctx, &metadata), conn, metadata.Source, onClose)

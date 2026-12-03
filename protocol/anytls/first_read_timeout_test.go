@@ -23,15 +23,18 @@ import (
 // C.TCPTimeout (15s).
 
 // plainTLSConn is a minimal tls.Conn over a real net.Conn. The TLS methods are
-// inert: these tests exercise the read-deadline path, not the handshake.
+// inert: these tests exercise the read-deadline path, not the handshake. state
+// is returned verbatim by ConnectionState so fallback_for_alpn routing can be
+// asserted through the wrapper.
 type plainTLSConn struct {
 	net.Conn
+	state tls.ConnectionState
 }
 
 func (c *plainTLSConn) NetConn() net.Conn                      { return c.Conn }
 func (c *plainTLSConn) HandshakeContext(context.Context) error { return nil }
 func (c *plainTLSConn) ConnectionState() tls.ConnectionState {
-	return tls.ConnectionState{}
+	return c.state
 }
 
 var _ stdTLS.ConnectionState = tls.ConnectionState{}
