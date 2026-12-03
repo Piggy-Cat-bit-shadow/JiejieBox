@@ -528,7 +528,7 @@ type eventlessDevice struct {
 
 func (d *eventlessDevice) File() *os.File { return nil }
 
-func (d *eventlessDevice) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
+func (d *eventlessDevice) Read(slab []byte, packets []wgTun.ReadPacket) (int, error) {
 	<-d.closed
 	return 0, os.ErrClosed
 }

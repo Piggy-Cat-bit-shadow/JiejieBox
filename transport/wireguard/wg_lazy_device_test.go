@@ -420,7 +420,7 @@ func TestADetachedAttachmentCannotWriteIntoTheStack(t *testing.T) {
 
 	_, err = attachment.Write([][]byte{make([]byte, 40)}, 0)
 	require.ErrorIs(t, err, os.ErrClosed, "a detached attachment must not inject a packet into the stack")
-	_, err = attachment.Read([][]byte{make([]byte, 64)}, []int{0}, 0)
+	_, err = attachment.Read(make([]byte, 64), make([]wgTun.ReadPacket, 1))
 	require.ErrorIs(t, err, os.ErrClosed)
 	// The attachment starts with one buffered EventUp; after that the channel must be closed so the
 	// Device's event worker exits instead of spinning.

@@ -469,10 +469,11 @@ func (f *framingTun) inject(t *testing.T, packet []byte) {
 
 func (f *framingTun) File() *os.File { return nil }
 
-func (f *framingTun) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
+func (f *framingTun) Read(slab []byte, packets []wgTun.ReadPacket) (int, error) {
 	select {
 	case packet := <-f.inbound:
-		sizes[0] = copy(bufs[0][offset:], packet)
+		written := copy(slab[wgTun.ReadPacketSpacing:len(slab)-wgTun.ReadPacketSpacing], packet)
+		packets[0] = wgTun.ReadPacket{Offset: wgTun.ReadPacketSpacing, Size: written}
 		return 1, nil
 	case <-f.closed:
 		return 0, os.ErrClosed
@@ -532,20 +533,19 @@ func (b *capturingBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 	return []conn.ReceiveFunc{b.receive}, uint16(socket.LocalAddr().(*net.UDPAddr).Port), nil
 }
 
-func (b *capturingBind) receive(packets [][]byte, sizes []int, eps []conn.Endpoint) (int, error) {
+func (b *capturingBind) receive(slab []byte, packets []conn.ReceivedPacket) (int, error) {
 	b.access.Lock()
 	socket := b.socket
 	b.access.Unlock()
 	if socket == nil {
 		return 0, net.ErrClosed
 	}
-	count, addr, err := socket.ReadFromUDP(packets[0])
+	count, addr, err := socket.ReadFromUDP(slab)
 	if err != nil {
 		return 0, err
 	}
-	sizes[0] = count
-	eps[0] = remoteEndpoint(netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}),
-		uint16(addr.Port)))
+	packets[0] = conn.ReceivedPacket{Size: count, Endpoint: remoteEndpoint(netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}),
+		uint16(addr.Port)))}
 	return 1, nil
 }
 
