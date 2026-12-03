@@ -132,9 +132,17 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 	ipcConf += awgLines
 	var peers []peerConfig
 	for peerIndex, rawPeer := range options.Peers {
+		// Validate the per-peer keepalive here, where a construction error can still be reported:
+		// GenerateIpcLines has no error path once the Device exists. awgKeepaliveSpec is tag-gated,
+		// so the AWG 3.x "min-max" form is refused without with_awg instead of being sent as a
+		// fixed interval.
+		keepaliveSpec, err := awgKeepaliveSpec(rawPeer.PersistentKeepaliveInterval)
+		if err != nil {
+			return nil, E.Cause(err, "peer ", peerIndex)
+		}
 		peer := peerConfig{
-			allowedIPs: rawPeer.AllowedIPs,
-			keepalive:  rawPeer.PersistentKeepaliveInterval,
+			allowedIPs:    rawPeer.AllowedIPs,
+			keepaliveSpec: keepaliveSpec,
 		}
 		if rawPeer.Endpoint.Addr.IsValid() {
 			peer.endpoint = rawPeer.Endpoint.AddrPort()
@@ -204,7 +212,7 @@ func NewEndpoint(options EndpointOptions) (*Endpoint, error) {
 	//     at post-start so a rebuild would re-resolve it at a different time.
 	lazyEligible := options.ListenPort == 0 && !options.System && len(peers) > 0
 	for _, peer := range peers {
-		if !peer.endpoint.IsValid() || peer.keepalive != 0 {
+		if !peer.endpoint.IsValid() || peer.keepaliveSpec != "" {
 			lazyEligible = false
 		}
 	}
@@ -1263,7 +1271,7 @@ type peerConfig struct {
 	publicKey       device.NoisePublicKey
 	preSharedKeyHex string
 	allowedIPs      []netip.Prefix
-	keepalive       uint16
+	keepaliveSpec   string
 	reserved        [3]uint8
 }
 
@@ -1279,8 +1287,8 @@ func (c peerConfig) GenerateIpcLines() string {
 	for _, allowedIP := range c.allowedIPs {
 		ipcLines.WriteString("\nallowed_ip=" + allowedIP.String())
 	}
-	if c.keepalive > 0 {
-		ipcLines.WriteString("\npersistent_keepalive_interval=" + F.ToString(c.keepalive))
+	if c.keepaliveSpec != "" {
+		ipcLines.WriteString("\npersistent_keepalive_interval=" + c.keepaliveSpec)
 	}
 	return ipcLines.String()
 }

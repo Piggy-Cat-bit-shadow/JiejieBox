@@ -670,7 +670,7 @@ func TestOnlyThePrivateUserspaceShapeIsEligibleForTheRelease(t *testing.T) {
 	require.False(t, created.lazyEligible, "a listening port is passive demand and monitoring state")
 
 	withKeepalive := base()
-	withKeepalive.Peers[0].PersistentKeepaliveInterval = 25
+	withKeepalive.Peers[0].PersistentKeepaliveInterval = "25"
 	created, err = NewEndpoint(withKeepalive)
 	require.NoError(t, err)
 	require.False(t, created.lazyEligible, "keepalive is a timer whose phase a rebuild would reset")

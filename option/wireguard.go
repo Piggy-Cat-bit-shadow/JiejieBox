@@ -28,11 +28,15 @@ type WireGuardEndpointOptions struct {
 }
 
 type WireGuardPeer struct {
-	Address                     string                       `json:"address,omitempty"`
-	Port                        uint16                       `json:"port,omitempty"`
-	PublicKey                   string                       `json:"public_key,omitempty"`
-	PreSharedKey                string                       `json:"pre_shared_key,omitempty"`
-	AllowedIPs                  LegacyListable[netip.Prefix] `json:"allowed_ips,omitempty"`
-	PersistentKeepaliveInterval uint16                       `json:"persistent_keepalive_interval,omitempty"`
-	Reserved                    []uint8                      `json:"reserved,omitempty"`
+	Address      string                       `json:"address,omitempty"`
+	Port         uint16                       `json:"port,omitempty"`
+	PublicKey    string                       `json:"public_key,omitempty"`
+	PreSharedKey string                       `json:"pre_shared_key,omitempty"`
+	AllowedIPs   LegacyListable[netip.Prefix] `json:"allowed_ips,omitempty"`
+	// PersistentKeepaliveInterval is the plain WireGuard number of seconds, or
+	// the AWG 3.x inclusive "min-max" range the device re-picks from at every
+	// arming. The ranged form needs the with_awg build tag: without it the
+	// endpoint refuses a range instead of silently sending a fixed interval.
+	PersistentKeepaliveInterval AWGRange `json:"persistent_keepalive_interval,omitempty"`
+	Reserved                    []uint8  `json:"reserved,omitempty"`
 }

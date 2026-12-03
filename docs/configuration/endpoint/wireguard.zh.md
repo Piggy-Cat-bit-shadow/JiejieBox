@@ -33,7 +33,7 @@
 | `max_handshake_attempts` | 握手尝试次数覆盖。 |
 | `random_trailers`, `disable_cookies` | AWG 3.1 随机尾部与 cookie 处理开关。 |
 
-`content_padding_addition`、上述时间/次数参数和 `h1`–`h4` 可用 uint32 数字或 `"N-M"` 范围；`0` 表示不设置。`peers.persistent_keepalive_interval` 请仍按下文 WireGuard 字段的实际类型填写，不要照搬范围字符串。完整示例与构建说明见[扩展配置](../../FORK-CONFIGURATION.md#amneziawg-endpoint)和[构建档位](../../BUILD-PROFILES.md)。
+`content_padding_addition`、上述时间/次数参数、`h1`–`h4` 和每 peer 的 `persistent_keepalive_interval` 可用 uint32 数字或 `"N-M"` 范围；`0` 表示不设置。`persistent_keepalive_interval` 的范围形式需要 `with_awg` 构建标签：没有该标签时端点会拒绝该范围，而不是静默发送固定间隔。完整示例与构建说明见[扩展配置](../../FORK-CONFIGURATION.md#amneziawg-endpoint)和[构建档位](../../BUILD-PROFILES.md)。
 
 !!! quote "sing-box 1.15.0 中的更改"
 
@@ -157,6 +157,9 @@ WireGuard 对等方的列表。
 #### peers.persistent_keepalive_interval
 
 对等方的持久性保持活动间隔，以秒为单位。
+
+可填 uint32 数字；在 `with_awg` 构建下还可填闭区间 `"N-M"`（AWG 3.x），设备会在每次 arming 时
+从区间中重新取值。没有 `with_awg` 时该范围会在配置阶段被拒绝，而不是按固定间隔发送。
 
 默认禁用。
 

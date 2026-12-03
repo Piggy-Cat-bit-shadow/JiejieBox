@@ -677,14 +677,26 @@ func clashWireGuardPeer(peer ClashWireGuardPeerOption, persistentKeepalive int) 
 		}
 	}
 	return option.WireGuardPeer{
-		Address:                     peer.Server,
-		Port:                        uint16(peer.Port),
-		PublicKey:                   peer.PublicKey,
-		PreSharedKey:                peer.PreSharedKey,
-		AllowedIPs:                  allowedIPs,
-		PersistentKeepaliveInterval: uint16(persistentKeepalive),
+		Address:      peer.Server,
+		Port:         uint16(peer.Port),
+		PublicKey:    peer.PublicKey,
+		PreSharedKey: peer.PreSharedKey,
+		AllowedIPs:   allowedIPs,
+		// Clash only has the numeric form, so this is the plain WireGuard value; a negative
+		// value means "off" (it used to wrap through uint16).
+		PersistentKeepaliveInterval: clashKeepaliveRange(persistentKeepalive),
 		Reserved:                    []uint8(peer.Reserved),
 	}
+}
+
+// clashKeepaliveRange converts Clash's numeric persistent_keepalive into the
+// option model's number-or-range form. The empty AWGRange is "unset", the same
+// as the zero uint16 it replaced.
+func clashKeepaliveRange(persistentKeepalive int) option.AWGRange {
+	if persistentKeepalive <= 0 {
+		return ""
+	}
+	return option.AWGRange(strconv.Itoa(persistentKeepalive))
 }
 
 type HTTPOptions struct {

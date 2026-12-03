@@ -33,7 +33,7 @@ Add these fields to a WireGuard endpoint and replace the values with your server
 | `max_handshake_attempts` | Handshake attempt count override. |
 | `random_trailers`, `disable_cookies` | AWG 3.1 random trailers and cookie behavior. |
 
-The padding, timing/count, and `h1`–`h4` fields accept a uint32 number or an inclusive `"N-M"` range; `0` leaves them unset. Use the actual type documented below for `peers.persistent_keepalive_interval`, rather than copying a range string. See [fork examples](../../FORK-CONFIGURATION.md#amneziawg-endpoint) and [build profiles](../../BUILD-PROFILES.md).
+The padding, timing/count, `h1`–`h4`, and per-peer `persistent_keepalive_interval` fields accept a uint32 number or an inclusive `"N-M"` range; `0` leaves them unset. The range form of `persistent_keepalive_interval` needs the `with_awg` build tag: without it the endpoint refuses the range instead of silently sending a fixed interval. See [fork examples](../../FORK-CONFIGURATION.md#amneziawg-endpoint) and [build profiles](../../BUILD-PROFILES.md).
 
 !!! quote "Changes in sing-box 1.15.0"
 
@@ -155,6 +155,10 @@ WireGuard allowed IPs.
 #### peers.persistent_keepalive_interval
 
 WireGuard persistent keepalive interval, in seconds.
+
+A uint32 number, or - with `with_awg` - an inclusive `"N-M"` range (AWG 3.x): the device re-picks
+the interval from the range at every arming. Without `with_awg` a range is refused at configuration
+time rather than sent as a fixed interval.
 
 Disabled by default.
 

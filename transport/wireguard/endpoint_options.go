@@ -70,6 +70,6 @@ type PeerOptions struct {
 	PublicKey                   string
 	PreSharedKey                string
 	AllowedIPs                  []netip.Prefix
-	PersistentKeepaliveInterval uint16
+	PersistentKeepaliveInterval option.AWGRange
 	Reserved                    []uint8
 }
