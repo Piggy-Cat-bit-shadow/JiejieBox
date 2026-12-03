@@ -1513,19 +1513,10 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) {
 		return
 	}
 
-	if request.rateTriggered {
-		if request.reportOnly {
-			t.logger.Warn("memory growth rate critical (report only), usage: ", byteformats.FormatMemoryBytes(current.usage), t.logDetails(current))
-		} else {
-			t.logger.Error("memory growth rate critical, usage: ", byteformats.FormatMemoryBytes(current.usage), t.logDetails(current), ", resetting network")
-		}
-	} else {
-		if request.reportOnly {
-			t.logger.Warn("memory threshold reached (report only), usage: ", byteformats.FormatMemoryBytes(current.usage), t.logDetails(current))
-		} else {
-			t.logger.Error("memory threshold reached, usage: ", byteformats.FormatMemoryBytes(current.usage), t.logDetails(current), ", resetting network")
-		}
-	}
+	// The log says what HAPPENS, not what is being evaluated. It used to be emitted here, before
+	// the cheap phase, so a revoked reset left an Error line saying "resetting network" next to
+	// the Warning that says the reset was skipped - and an operator reading Errors drew the
+	// opposite conclusion. Each branch below logs its own outcome once the decision is made.
 	// Report-only runs no network reset. When an interrupted explicit pass still owes its pool
 	// layer, the one forced collection belongs AFTER that walk: a collection before it cannot
 	// collect the references the walk releases, and collecting here and again in the completion
@@ -1534,6 +1525,7 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) {
 	// step, not a check followed by a later take that stop() could empty.
 	var owed *postCloseContinuation
 	if request.reportOnly {
+		t.logCrisisDecision(request, current, " (report only)")
 		owed = t.takePostCloseContinuation()
 	} else if t.crisisCheapPhaseRevokes(request) {
 		// The layers that own no socket returned the process under the armed line on their
@@ -1557,6 +1549,7 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) {
 		}
 		return
 	} else {
+		t.logCrisisDecision(request, current, ", resetting network")
 		t.releaseNetworkMemory(context.Background())
 	}
 	t.releaseMemoryCollecting(owed == nil)
@@ -1586,6 +1579,22 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) {
 	// The reset flushed the cache, retired every reusable pool through ReleaseMemory and forced a
 	// GC: the destructive pass covered every layer the interrupted explicit pass still owed.
 	t.discardPostCloseContinuation()
+}
+
+// logCrisisDecision emits the crisis line for the branch that actually ran.
+//
+// suffix names the outcome, so the severity can match it: a report-only pass and a reset are
+// different events, and a pass that escaped the reset must not leave an Error claiming one.
+func (t *adaptiveTimer) logCrisisDecision(request *reclaimRequest, current memorySample, suffix string) {
+	reason := "memory threshold reached"
+	if request.rateTriggered {
+		reason = "memory growth rate critical"
+	}
+	if request.reportOnly {
+		t.logger.Warn(reason+suffix+", usage: ", byteformats.FormatMemoryBytes(current.usage), t.logDetails(current))
+		return
+	}
+	t.logger.Error(reason+suffix+", usage: ", byteformats.FormatMemoryBytes(current.usage), t.logDetails(current))
 }
 
 // crisisCheapPhaseRevokes runs the cheap half of the crisis ladder and re-measures.
