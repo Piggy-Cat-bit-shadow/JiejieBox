@@ -26,6 +26,7 @@ import (
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/outbound"
 	"github.com/sagernet/wireguard-go/conn"
+	wgTun "github.com/sagernet/wireguard-go/tun"
 
 	"github.com/stretchr/testify/require"
 )
@@ -51,24 +52,23 @@ func d10bStartCollector(t *testing.T, receiveFuncs []conn.ReceiveFunc) *d10bColl
 	collector := &d10bCollector{packets: make(chan []byte, 512)}
 	for index, receiveFunc := range receiveFuncs {
 		go func(index int, receiveFunc conn.ReceiveFunc) {
+			// One slab for every slot, as wireguard-go now lends the receive function: the
+			// spacing around each packet is the caller's, and the packet records only its offset.
 			const batch = 8
-			packets := make([][]byte, batch)
-			for slot := range packets {
-				packets[slot] = make([]byte, 2048)
-			}
-			sizes := make([]int, batch)
-			endpoints := make([]conn.Endpoint, batch)
+			slab := make([]byte, wgTun.ReadPacketSpacing+batch*(wgTun.ReadPacketSpacing+2048))
+			packets := make([]conn.ReceivedPacket, batch)
 			for {
-				count, err := receiveFunc(packets, sizes, endpoints)
+				count, err := receiveFunc(slab, packets)
 				if err != nil {
 					return
 				}
 				for slot := 0; slot < count; slot++ {
-					if sizes[slot] < 0 || sizes[slot] > len(packets[slot]) {
+					payload := packets[slot].Bytes(slab)
+					if len(payload) == 0 || len(payload) > 2048 {
 						return
 					}
-					delivered := make([]byte, sizes[slot])
-					copy(delivered, packets[slot][:sizes[slot]])
+					delivered := make([]byte, len(payload))
+					copy(delivered, payload)
 					collector.packets <- delivered
 				}
 			}

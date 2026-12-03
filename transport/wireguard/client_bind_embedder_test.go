@@ -58,11 +58,10 @@ func TestClientBindNilDialerFailsClosed(t *testing.T) {
 
 	// The receive loop must not panic, and must not report success: a nil error asks wireguard-go to
 	// call straight back in, which is the hot spin this bind was already fixed for.
-	packets := [][]byte{make([]byte, 128)}
-	sizes := make([]int, 1)
-	endpoints := make([]conn.Endpoint, 1)
+	slab := make([]byte, 128)
+	packets := make([]conn.ReceivedPacket, 1)
 	require.NotPanics(t, func() {
-		count, receiveErr := bind.receive(packets, sizes, endpoints)
+		count, receiveErr := bind.receive(slab, packets)
 		require.Zero(t, count)
 		require.NoError(t, receiveErr,
 			"the retry path reports nil to ask for another attempt; what must not happen is a panic")
@@ -71,7 +70,7 @@ func TestClientBindNilDialerFailsClosed(t *testing.T) {
 	// Once closed, the same path has to end the loop with an error.
 	require.NoError(t, bind.Close())
 	require.NotPanics(t, func() {
-		_, receiveErr := bind.receive(packets, sizes, endpoints)
+		_, receiveErr := bind.receive(slab, packets)
 		require.ErrorIs(t, receiveErr, net.ErrClosed,
 			"a closed bind must end the receive loop with an error, not a nil the caller acts on")
 	})
@@ -205,12 +204,11 @@ func TestClientBindWithoutAPauseManager(t *testing.T) {
 			"the dial failure must be reported; a missing pause manager must not change it")
 	})
 
-	packets := [][]byte{make([]byte, 128)}
-	sizes := make([]int, 1)
-	endpoints := make([]conn.Endpoint, 1)
+	slab := make([]byte, 128)
+	packets := make([]conn.ReceivedPacket, 1)
 	require.NoError(t, bind.Close())
 	require.NotPanics(t, func() {
-		_, receiveErr := bind.receive(packets, sizes, endpoints)
+		_, receiveErr := bind.receive(slab, packets)
 		require.ErrorIs(t, receiveErr, net.ErrClosed)
 	})
 }
@@ -224,11 +222,10 @@ func TestClientBindWithoutALogger(t *testing.T) {
 	_, _, err := bind.Open(0)
 	require.NoError(t, err)
 
-	packets := [][]byte{make([]byte, 128)}
-	sizes := make([]int, 1)
-	endpoints := make([]conn.Endpoint, 1)
+	slab := make([]byte, 128)
+	packets := make([]conn.ReceivedPacket, 1)
 	require.NotPanics(t, func() {
-		_, _ = bind.receive(packets, sizes, endpoints)
+		_, _ = bind.receive(slab, packets)
 	})
 	require.NoError(t, bind.Close())
 }

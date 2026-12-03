@@ -201,7 +201,7 @@ func (c *ClientBind) Open(port uint16) (fns []conn.ReceiveFunc, actualPort uint1
 	return []conn.ReceiveFunc{c.receive}, 0, nil
 }
 
-func (c *ClientBind) receive(packets [][]byte, sizes []int, eps []conn.Endpoint) (count int, err error) {
+func (c *ClientBind) receive(slab []byte, packets []conn.ReceivedPacket) (int, error) {
 	udpConn, err := c.connect()
 	if err != nil {
 		select {
@@ -226,7 +226,9 @@ func (c *ClientBind) receive(packets [][]byte, sizes []int, eps []conn.Endpoint)
 		}
 		return 0, nil
 	}
-	n, addr, err := udpConn.ReadFrom(packets[0])
+	// The datagram is read straight into the slab wireguard-go lent this call. Offset stays zero:
+	// the caller owns the slab and only needs to know where this packet lives inside it.
+	n, addr, err := udpConn.ReadFrom(slab)
 	if err != nil {
 		udpConn.Close()
 		select {
@@ -238,16 +240,16 @@ func (c *ClientBind) receive(packets [][]byte, sizes []int, eps []conn.Endpoint)
 			c.logError(E.Cause(err, "read packet"))
 			err = nil
 		}
-		return
+		return 0, nil
 	}
-	sizes[0] = n
 	if n > 3 && !c.awgTransparent {
-		b := packets[0]
-		clear(b[1:4])
+		clear(slab[1:4])
 	}
-	eps[0] = remoteEndpoint(M.SocksaddrFromNet(addr).Unwrap().AddrPort())
-	count = 1
-	return
+	packets[0] = conn.ReceivedPacket{
+		Size:     n,
+		Endpoint: remoteEndpoint(M.SocksaddrFromNet(addr).Unwrap().AddrPort()),
+	}
+	return 1, nil
 }
 
 func (c *ClientBind) Close() error {

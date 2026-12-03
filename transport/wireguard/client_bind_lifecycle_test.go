@@ -66,9 +66,8 @@ func TestClientBindReceiveStopsOnClose(t *testing.T) {
 	_, _, err := bind.Open(0)
 	require.NoError(t, err)
 
-	packets := [][]byte{make([]byte, 128)}
-	sizes := make([]int, 1)
-	endpoints := make([]conn.Endpoint, 1)
+	slab := make([]byte, 128)
+	packets := make([]conn.ReceivedPacket, 1)
 
 	// Close while the dial is in flight. The dial fails, and because the bind is closed the
 	// receive must return an error rather than a nil that asks the caller to call back in.
@@ -78,7 +77,7 @@ func TestClientBindReceiveStopsOnClose(t *testing.T) {
 	var receiveErr error
 	go func() {
 		defer close(done)
-		_, receiveErr = bind.receive(packets, sizes, endpoints)
+		_, receiveErr = bind.receive(slab, packets)
 	}()
 
 	select {

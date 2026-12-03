@@ -40,13 +40,12 @@ func TestClientBindRewritesReservedBytes(t *testing.T) {
 
 	_, err = far.WriteToUDP([]byte{0x01, 0x11, 0x22, 0x33, 0x05}, address)
 	require.NoError(t, err)
-	packets := [][]byte{make([]byte, 128)}
-	sizes := make([]int, 1)
-	endpoints := make([]conn.Endpoint, 1)
-	count, receiveErr := bind.receive(packets, sizes, endpoints)
+	slab := make([]byte, 128)
+	packets := make([]conn.ReceivedPacket, 1)
+	count, receiveErr := bind.receive(slab, packets)
 	require.NoError(t, receiveErr)
 	require.Equal(t, 1, count)
-	require.Equal(t, []byte{0x01, 0x00, 0x00, 0x00, 0x05}, packets[0][:sizes[0]],
+	require.Equal(t, []byte{0x01, 0x00, 0x00, 0x00, 0x05}, slab[:packets[0].Size],
 		"the received reserved bytes must be cleared before wireguard-go sees them")
 }
 
@@ -73,12 +72,11 @@ func TestClientBindAWGTransparentHeader(t *testing.T) {
 	reply := []byte{0x01, 0x11, 0x22, 0x33, 0x05}
 	_, err = far.WriteToUDP(reply, address)
 	require.NoError(t, err)
-	packets := [][]byte{make([]byte, 128)}
-	sizes := make([]int, 1)
-	endpoints := make([]conn.Endpoint, 1)
-	count, receiveErr := bind.receive(packets, sizes, endpoints)
+	slab := make([]byte, 128)
+	packets := make([]conn.ReceivedPacket, 1)
+	count, receiveErr := bind.receive(slab, packets)
 	require.NoError(t, receiveErr)
 	require.Equal(t, 1, count)
-	require.Equal(t, reply, packets[0][:sizes[0]],
+	require.Equal(t, reply, slab[:packets[0].Size],
 		"a received AmneziaWG packet must reach wireguard-go with its protected header intact")
 }

@@ -183,7 +183,7 @@ func (w *stackDevice) File() *os.File {
 	return nil
 }
 
-func (w *stackDevice) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
+func (w *stackDevice) Read(slab []byte, packets []wgTun.ReadPacket) (int, error) {
 	<-w.closed
 	return 0, os.ErrClosed
 }
@@ -246,7 +246,7 @@ func (a *stackAttachment) File() *os.File {
 // Read blocks exactly as the old stackDevice.Read did: this architecture injects outbound packets
 // through the peer router, so the wireguard-go TUN reader never receives one. It only has to stay
 // blocked until Close, and Close is what unblocks it.
-func (a *stackAttachment) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
+func (a *stackAttachment) Read(slab []byte, packets []wgTun.ReadPacket) (int, error) {
 	<-a.closed
 	return 0, os.ErrClosed
 }

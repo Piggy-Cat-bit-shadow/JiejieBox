@@ -50,19 +50,18 @@ func (b *replayBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 	return []conn.ReceiveFunc{b.receive}, uint16(socket.LocalAddr().(*net.UDPAddr).Port), nil
 }
 
-func (b *replayBind) receive(packets [][]byte, sizes []int, eps []conn.Endpoint) (int, error) {
+func (b *replayBind) receive(slab []byte, packets []conn.ReceivedPacket) (int, error) {
 	b.access.Lock()
 	socket := b.socket
 	b.access.Unlock()
 	if socket == nil {
 		return 0, net.ErrClosed
 	}
-	count, addr, err := socket.ReadFromUDP(packets[0])
+	count, addr, err := socket.ReadFromUDP(slab)
 	if err != nil {
 		return 0, err
 	}
-	sizes[0] = count
-	eps[0] = remoteEndpoint(netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), uint16(addr.Port)))
+	packets[0] = conn.ReceivedPacket{Size: count, Endpoint: remoteEndpoint(netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), uint16(addr.Port)))}
 	return 1, nil
 }
 
