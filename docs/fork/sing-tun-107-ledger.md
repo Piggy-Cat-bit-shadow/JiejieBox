@@ -134,7 +134,7 @@ Every row ends in exactly one of five states.
 
 **Every anchor in the evidence column was resolved at `b9fa95b`.** The kinds mean:
 
-- `run @b9fa95b` — executed against the pinned tree for this ledger. Privileged netns suites:
+- `run @b9fa95b` — executed against the batch tree (b9fa95b), which is an ancestor of this pin, not against the pin tree itself. Privileged netns suites:
   `证据-P1-1/final-pin-netns.log` (three redirect-rule cases, two monitor cases). Host suites:
   `证据-P1-1/final-pin-unit.log` (twenty-three cases, including the real-kernel keepalive timer).
   A netns case that asserts a row's rule text counts, even where that row's closure is source-level.
@@ -272,7 +272,7 @@ pointer exists; refreshing it is a separate maintenance operation.
   ledger is stale and must be re-adjudicated);
 - `git diff --shortstat f1dd9d4d8bb9 586d2d0` is not `160 files changed, 14452 insertions(+), 5518 deletions(-)`;
 - `git diff --shortstat f1dd9d4d8bb9 <pin>` is not `182 files changed, 22368 insertions(+), 4002 deletions(-)`;
-- `git diff --shortstat 586d2d0 <pin>` is not `65 files changed, 4725 insertions(+), 1096 deletions(-)`;
+- `git diff --shortstat 586d2d0 <pin>` is not `90 files changed, 10590 insertions(+), 1158 deletions(-)`;
 - `586d2d0`'s parent list no longer contains `f1dd9d4`, or the batch commits (`1299ec2`, `8f17b1f`,
   `38588a5`, `9eb6a66`, `d99a6d3`) are missing from the fork;
 - this file no longer has 53 source rows or 42 item rows;
