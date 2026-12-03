@@ -13,7 +13,10 @@ package libbox
 //   - the platform sees the reason string unchanged;
 //   - a platform without a reporter gets the historical behaviour (one warning, no callback);
 //   - NewCommandServer installs the context handler, and SetTunFailureReporter is the way a
-//     bound client (whose conformance a gomobile type assertion cannot see) attaches it.
+//     bound client (whose conformance a gomobile type assertion cannot see) attaches it;
+//   - the generation-carrying reporter receives the number claim accepted, even when its callback
+//     is delayed until after a replacement was published (T03-R3), and CurrentTunnelGeneration
+//     reports the same numbers.
 
 import (
 	"context"
@@ -21,6 +24,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	tun "github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/service"
@@ -304,5 +308,183 @@ func TestTunFailureGenerationClaim(t *testing.T) {
 func TestTunFailureHandlerContextNil(t *testing.T) {
 	if _, loaded := tun.TunFailureHandlerFromContext(context.Background()); loaded {
 		t.Fatal("a bare context reported a handler")
+	}
+}
+
+// recordingGenerationReporter records the generation and reason of every forwarded report.
+type recordingGenerationReporter struct {
+	access  sync.Mutex
+	reports []generationReport
+	// entered, when set, receives the generation as the reporter is entered; release, when set,
+	// is waited on before the reporter returns. Together they hold one callback across a
+	// publish, which is the T03-R3 window.
+	entered chan<- int64
+	release <-chan struct{}
+}
+
+type generationReport struct {
+	generation int64
+	reason     string
+}
+
+func (r *recordingGenerationReporter) ReportTunFailure(generation int64, reason string) {
+	if r.entered != nil {
+		r.entered <- generation
+	}
+	if r.release != nil {
+		<-r.release
+	}
+	r.access.Lock()
+	r.reports = append(r.reports, generationReport{generation: generation, reason: reason})
+	r.access.Unlock()
+}
+
+func (r *recordingGenerationReporter) snapshot() []generationReport {
+	r.access.Lock()
+	defer r.access.Unlock()
+	return append([]generationReport(nil), r.reports...)
+}
+
+// TestGenerationReporterReceivesTheClaimedGeneration pins the payload of the new interface: the
+// number the claim accepted, not whatever generation happens to be current when the callback runs.
+func TestGenerationReporterReceivesTheClaimedGeneration(t *testing.T) {
+	wrapper := &platformInterfaceWrapper{}
+	reporter := &recordingGenerationReporter{}
+	wrapper.setTunFailureGenerationReporter(reporter)
+	first := &tunFailureTestDevice{}
+	firstGeneration := wrapper.tunGeneration.publish(first)
+	wrapper.reportTunFailure(first, errors.New("go: engine read: input/output error"))
+	replacement := &tunFailureTestDevice{}
+	secondGeneration := wrapper.tunGeneration.publish(replacement)
+	wrapper.reportTunFailure(replacement, errors.New("go: engine wait: bad file descriptor"))
+	// The replaced device is not the current one: claim rejects it before the reporter.
+	wrapper.reportTunFailure(first, errors.New("late report"))
+	reports := reporter.snapshot()
+	if len(reports) != 2 {
+		t.Fatalf("%d reports reached the generation reporter, want 2: %+v", len(reports), reports)
+	}
+	if reports[0].generation != int64(firstGeneration) || reports[0].reason != "go: engine read: input/output error" {
+		t.Fatalf("first report = %+v, want generation %d and the reason unchanged", reports[0], firstGeneration)
+	}
+	if reports[1].generation != int64(secondGeneration) || reports[1].reason != "go: engine wait: bad file descriptor" {
+		t.Fatalf("second report = %+v, want generation %d and the reason unchanged", reports[1], secondGeneration)
+	}
+}
+
+// TestDelayedGenerationReportCarriesTheClaimedGeneration is the T03-R3 race: the callback is
+// claimed for the old TUN, is held inside the reporter, and a replacement is published before it
+// returns. The payload must still name the old generation - that is what lets the platform drop
+// it instead of letting it consume the replacement's one report. The generation lock is not held
+// across the callback, which is why publish must be able to proceed here.
+func TestDelayedGenerationReportCarriesTheClaimedGeneration(t *testing.T) {
+	wrapper := &platformInterfaceWrapper{}
+	entered := make(chan int64, 1)
+	release := make(chan struct{})
+	reporter := &recordingGenerationReporter{entered: entered, release: release}
+	wrapper.setTunFailureGenerationReporter(reporter)
+	oldDevice := &tunFailureTestDevice{}
+	oldGeneration := wrapper.tunGeneration.publish(oldDevice)
+
+	done := make(chan struct{})
+	go func() {
+		wrapper.reportTunFailure(oldDevice, errors.New("claimed before the rebuild"))
+		close(done)
+	}()
+	select {
+	case generation := <-entered:
+		if generation != int64(oldGeneration) {
+			t.Fatalf("the callback entered with generation %d, want the claimed %d", generation, oldGeneration)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the reporter was never entered")
+	}
+
+	newDevice := &tunFailureTestDevice{}
+	newGeneration := wrapper.tunGeneration.publish(newDevice)
+	if newGeneration <= oldGeneration {
+		t.Fatalf("replacement generation %d is not newer than %d", newGeneration, oldGeneration)
+	}
+	if got := wrapper.currentTunnelGeneration(); got != int64(newGeneration) {
+		t.Fatalf("CurrentTunnelGeneration = %d, want %d while the old callback is still held", got, newGeneration)
+	}
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the held callback did not return")
+	}
+	reports := reporter.snapshot()
+	if len(reports) != 1 || reports[0].generation != int64(oldGeneration) {
+		t.Fatalf("the delayed callback = %+v, want exactly one report with the old generation %d", reports, oldGeneration)
+	}
+	// The replacement's own report still works and carries its own number.
+	wrapper.reportTunFailure(newDevice, errors.New("replacement engine read"))
+	reports = reporter.snapshot()
+	if len(reports) != 2 || reports[1].generation != int64(newGeneration) {
+		t.Fatalf("the replacement report = %+v, want generation %d", reports, newGeneration)
+	}
+}
+
+// TestGenerationReporterTakesPrecedenceOverTheLegacyOne keeps one notification, one reporter.
+func TestGenerationReporterTakesPrecedenceOverTheLegacyOne(t *testing.T) {
+	wrapper, legacy := newTunFailureWrapper(t)
+	generationReporter := &recordingGenerationReporter{}
+	wrapper.setTunFailureGenerationReporter(generationReporter)
+	device := &tunFailureTestDevice{}
+	wrapper.tunGeneration.publish(device)
+	wrapper.reportTunFailure(device, errors.New("only one reporter may see this"))
+	if got := legacy.count(); got != 0 {
+		t.Fatalf("the legacy reporter saw %d reports while a generation reporter was attached", got)
+	}
+	if got := generationReporter.snapshot(); len(got) != 1 {
+		t.Fatalf("the generation reporter saw %d reports, want 1", len(got))
+	}
+}
+
+// TestCurrentTunnelGenerationTracksPublish pins the number the platform compares against: it is
+// allocated by publish, never lowered by invalidation, and zero before the first TUN.
+func TestCurrentTunnelGenerationTracksPublish(t *testing.T) {
+	wrapper := &platformInterfaceWrapper{}
+	if got := wrapper.currentTunnelGeneration(); got != 0 {
+		t.Fatalf("a wrapper with no TUN reports generation %d, want 0", got)
+	}
+	first := wrapper.tunGeneration.publish(&tunFailureTestDevice{})
+	if got := wrapper.currentTunnelGeneration(); got != int64(first) {
+		t.Fatalf("CurrentTunnelGeneration = %d after publishing %d", got, first)
+	}
+	second := wrapper.tunGeneration.publish(&tunFailureTestDevice{})
+	if got := wrapper.currentTunnelGeneration(); got != int64(second) {
+		t.Fatalf("CurrentTunnelGeneration = %d after publishing %d", got, second)
+	}
+	wrapper.tunGeneration.invalidate()
+	if got := wrapper.currentTunnelGeneration(); got != int64(second) {
+		t.Fatalf("invalidation lowered the generation number to %d, want the last published %d", got, second)
+	}
+}
+
+// TestSetTunFailureGenerationReporterIsTheBoundClientPath mirrors the T03 attach test for the
+// generation-carrying interface: the explicit setter, and CurrentTunnelGeneration as the number
+// the platform keeps.
+func TestSetTunFailureGenerationReporterIsTheBoundClientPath(t *testing.T) {
+	server, err := NewCommandServer(tunFailureTestHandler{}, tunFailureTestPlatformWithoutReporter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(server.Close)
+	handler, loaded := tun.TunFailureHandlerFromContext(server.ctx)
+	if !loaded {
+		t.Fatal("no engine-failure handler installed")
+	}
+	device := &tunFailureTestDevice{}
+	published := server.platformWrapper.tunGeneration.publish(device)
+	if got := server.CurrentTunnelGeneration(); got != int64(published) {
+		t.Fatalf("CurrentTunnelGeneration = %d, want %d", got, published)
+	}
+	reporter := &recordingGenerationReporter{}
+	server.SetTunFailureGenerationReporter(reporter)
+	handler(device, errors.New("after attach"))
+	reports := reporter.snapshot()
+	if len(reports) != 1 || reports[0].generation != int64(published) || reports[0].reason != "after attach" {
+		t.Fatalf("the bound-client reporter did not receive the claimed generation: %+v", reports)
 	}
 }

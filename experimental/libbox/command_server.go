@@ -96,7 +96,9 @@ func NewCommandServer(handler CommandServerHandler, platformInterface PlatformIn
 	// materializes one proxy type per interface the platform object is passed as, so a Swift or
 	// Kotlin conformance added later is invisible through the PlatformInterface value. Such a
 	// client attaches the reporter explicitly with SetTunFailureReporter.
-	if reporter, isReporter := platformInterface.(TunFailureReporter); isReporter {
+	if generationReporter, isReporter := platformInterface.(TunFailureGenerationReporter); isReporter {
+		platformWrapper.setTunFailureGenerationReporter(generationReporter)
+	} else if reporter, isReporter := platformInterface.(TunFailureReporter); isReporter {
 		platformWrapper.setTunFailureReporter(reporter)
 	}
 	// Every Go stack built from this service context reports its first unexpected engine exit
@@ -159,6 +161,31 @@ func NewCommandServer(handler CommandServerHandler, platformInterface PlatformIn
 // call per replaced tunnel.
 func (s *CommandServer) SetTunFailureReporter(reporter TunFailureReporter) {
 	s.platformWrapper.setTunFailureReporter(reporter)
+}
+
+// SetTunFailureGenerationReporter attaches the generation-carrying tunnel-failure reporter (T03-R3).
+//
+// It is the explicit half of the same optional contract as SetTunFailureReporter, for a bound
+// client that can compare the report's generation with CurrentTunnelGeneration. When this reporter
+// is attached it is used instead of a TunFailureReporter: the generation is what lets the platform
+// drop a callback that was claimed for a tunnel a rebuild has already replaced, instead of letting
+// it consume the replacement's one report.
+//
+// A Go embedder that implements TunFailureGenerationReporter on the platform value is wired by
+// NewCommandServer; calling this as well is harmless. Until either reporter is attached, the
+// historical behaviour is unchanged (one warning line, no callback).
+func (s *CommandServer) SetTunFailureGenerationReporter(reporter TunFailureGenerationReporter) {
+	s.platformWrapper.setTunFailureGenerationReporter(reporter)
+}
+
+// CurrentTunnelGeneration returns the number of the tunnel generation libbox last published.
+//
+// The platform calls it after an apply that reopened the TUN and keeps the result as the only
+// generation it will accept from TunFailureGenerationReporter. A report carrying a smaller number
+// belongs to a tunnel that apply replaced and must be dropped; in particular it must not consume
+// the replacement's one report. Zero means no TUN has been published in this process yet.
+func (s *CommandServer) CurrentTunnelGeneration() int64 {
+	return s.platformWrapper.currentTunnelGeneration()
 }
 
 func unaryAuthInterceptor(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {

@@ -75,6 +75,24 @@ type TunFailureReporter interface {
 	ReportTunFailure(reason string)
 }
 
+// TunFailureGenerationReporter is the generation-carrying form of TunFailureReporter (T03-R3).
+//
+// A bound client that can use it should. The reason alone cannot tell a report that was claimed
+// for the tunnel a rebuild just replaced from one claimed for the tunnel that replaced it: the
+// claim releases the generation lock before the reporter runs, so the callback can be delayed past
+// `publish`. The generation parameter is the number claim accepted - the same number
+// CommandServer.CurrentTunnelGeneration reports - so the platform can drop a callback whose
+// generation is not the one it is running now. That matters because the platform resets its
+// "already reported" entitlement when it reopens the TUN: a stale callback must not consume the
+// replacement's one report.
+//
+// The contract of the old interface still applies: one call per generation, no call for an
+// orderly close or a replaced generation, and the callback runs on the goroutine that observed the
+// engine exit and must not block. When both reporters are attached, this one is used.
+type TunFailureGenerationReporter interface {
+	ReportTunFailure(generation int64, reason string)
+}
+
 type AutoRedirectHandler interface {
 	JudgeFlow(ipProtocol int32, sourceAddress string, sourcePort int32, destinationAddress string, destinationPort int32, firstPacket []byte) (int32, error)
 	RedirectListenerFileDescriptor() (int32, error)

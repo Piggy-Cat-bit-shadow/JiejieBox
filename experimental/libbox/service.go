@@ -124,12 +124,19 @@ type platformInterfaceWrapper struct {
 	isConstrained          bool
 	// tunGeneration is the tunnel token of this platform interface; see tunnelGeneration.
 	tunGeneration tunnelGeneration
-	// tunReporterAccess guards tunReporter only. The reporter is set once at construction by
-	// NewCommandServer (for a Go embedder that implements it on the platform value) or later by
-	// the bound client through CommandServer.SetTunFailureReporter, which can run concurrently
-	// with a report from an engine goroutine.
+	// tunReporterAccess guards tunReporter and tunGenerationReporter. The reporter is set once at
+	// construction by NewCommandServer (for a Go embedder that implements it on the platform
+	// value) or later by the bound client through CommandServer.SetTunFailureReporter or
+	// SetTunFailureGenerationReporter, which can run concurrently with a report from an engine
+	// goroutine.
 	tunReporterAccess sync.Mutex
-	tunReporter       TunFailureReporter
+	// tunReporter is the generation-less T03 reporter. It is kept for clients that have not
+	// moved to the generation-carrying form.
+	tunReporter TunFailureReporter
+	// tunGenerationReporter is the T03-R3 reporter. It receives the generation claim accepted, so
+	// a callback that is delayed past a replacement still carries the old number and the platform
+	// can drop it. It takes precedence over tunReporter when both are attached.
+	tunGenerationReporter TunFailureGenerationReporter
 }
 
 // setTunFailureReporter attaches the platform's tunnel-failure reporter. It is idempotent and
@@ -140,9 +147,33 @@ func (w *platformInterfaceWrapper) setTunFailureReporter(reporter TunFailureRepo
 	w.tunReporterAccess.Unlock()
 }
 
+// setTunFailureGenerationReporter attaches the generation-carrying reporter. The last reporter
+// wins, and when one is attached it is used instead of the generation-less TunFailureReporter.
+func (w *platformInterfaceWrapper) setTunFailureGenerationReporter(reporter TunFailureGenerationReporter) {
+	w.tunReporterAccess.Lock()
+	w.tunGenerationReporter = reporter
+	w.tunReporterAccess.Unlock()
+}
+
+// currentTunnelGeneration returns the number of the tunnel generation libbox last published.
+//
+// The platform reads it after an apply that reopened the TUN, so a report carrying an older number
+// is known to belong to the tunnel that apply replaced. Invalidation does not lower the number:
+// it retires the device, and the next publish allocates the next number.
+func (w *platformInterfaceWrapper) currentTunnelGeneration() int64 {
+	w.tunGeneration.access.Lock()
+	defer w.tunGeneration.access.Unlock()
+	return int64(w.tunGeneration.number)
+}
+
 // reportTunFailure is the handler a Go stack calls once when an engine exits unexpectedly. It
 // is installed in the service context, so it also runs for stacks that are not this tunnel;
 // claim rejects those by device.
+//
+// The claim is released before the reporter is called, so a callback can be delayed past a
+// replacement. That is why the generation-carrying reporter receives the number claim accepted:
+// the platform compares it with the tunnel it is running now and drops a stale callback instead of
+// letting it consume the replacement's one report.
 func (w *platformInterfaceWrapper) reportTunFailure(device tun.Tun, reason error) {
 	if reason == nil {
 		return
@@ -157,8 +188,13 @@ func (w *platformInterfaceWrapper) reportTunFailure(device tun.Tun, reason error
 		return
 	}
 	w.tunReporterAccess.Lock()
+	generationReporter := w.tunGenerationReporter
 	reporter := w.tunReporter
 	w.tunReporterAccess.Unlock()
+	if generationReporter != nil {
+		generationReporter.ReportTunFailure(int64(generation), reason.Error())
+		return
+	}
 	if reporter == nil {
 		// The pre-existing behaviour for a client that has not opted in: the stack already
 		// logged the exit, and nothing here ends the tunnel. One line, because the Go stack
