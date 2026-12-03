@@ -855,12 +855,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
-      "tip": "9eb6a66614eec5df08f73b78130ae890086e1fc0",
-      "pin": "9eb6a66614ee",
+      "tip": "b9fa95ba62b7117a05d336532d6737c7dd0934ae",
+      "pin": "b9fa95ba62b7",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-03",
-      "note": "B2-1 consumed: the fork now carries redirect_dns.go, the dynamic route address set, and the upstream mark verdicts (input/reset written whole and matched exactly, output keeping only its own bits, the DNS hijack writing the input mark). The previous generation recorded the upstream merge as a parent without carrying the file, so the pin is the fork dev merge commit. Netns red/green in the fork: 1/12 nft and 1/7 iptables rule assertions on the old pin, 3/3 and 12/12, 7/7 on this one; Android root and an fe80:: source topology remain unmeasured."
+      "note": "B2-3 consumed: the fork keeps the system stack keepalive, refuses to answer an ICMP ping it cannot forward, copies instead of panicking when the UDP writer has no headroom, resets every batch buffer it hands on, reclaims the two-engine flow table high-water marks, and offers the return-path mask WireGuard now consumes. Red/green on a real kernel and netns: keepalive 14 s before and 1 h 59 m here; TProxy teardown leaves no NAT entries, fds or goroutines; -race passes 15 reset-path tests. macOS and Windows runtime are still unmeasured."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
