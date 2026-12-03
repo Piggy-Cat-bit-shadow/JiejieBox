@@ -26,7 +26,7 @@ import (
 //
 // Every claim the boundary and the trim make about safety rests on one sentence: a keeper can only
 // ever close a resource that has no active user traffic, and it can never dial. That sentence is a
-// property of the KEEPERS, not of `retireIdleResources`, and `retireIdleResources` says so at
+// property of the KEEPERS, not of `retireIdleOwners`, and `retireIdleOwners` says so at
 // length - "it is what every review of a new keeper has to establish". A review is a moment; this
 // file is the part that survives it.
 //
@@ -71,11 +71,11 @@ func TestTheOnDemandTunnelsAreReachableOnlyFromTheEligibilityPass(t *testing.T) 
 				"%s is no longer an adapter.OnDemandEndpoint, so the eligibility pass at "+
 					"route/reference.go's update() no longer suspends it on a device pause", tunnel.name)
 			require.False(t, tunnel.typ.Implements(idleConnectionKeeper),
-				"%s now implements adapter.IdleConnectionKeeper, so retireIdleResources and "+
+				"%s now implements adapter.IdleConnectionKeeper, so retireIdleOwners and "+
 					"retireSuspectResources can reach it. Those walks run on DEEP_IDLE, on memory "+
 					"pressure and on every reuse boundary, and its CloseIdleConnections is a "+
 					"suspend of the tunnel itself, not a release of idle sockets. Re-argue the "+
-					"contract documented at route/reference.go's retireIdleResources before "+
+					"contract documented at route/reference.go's retireIdleOwners before "+
 					"changing this assertion.", tunnel.name)
 		})
 	}
@@ -157,7 +157,7 @@ func TestTheWalkReachesTheRealHTTPClientManager(t *testing.T) {
 		return service.ContextWith[adapter.HTTPClientManager](ctx, realManager)
 	})
 
-	require.Equal(t, 1, manager.retireIdleResources(),
+	require.Equal(t, 1, manager.retireIdleOwners(),
 		"the trim walk did not reach the real *httpclient.Manager, so Box.CloseIdleConnections, the "+
 			"DEEP_IDLE release and the memory pass all left the pools behind provider refresh, "+
 			"remote rule sets, the dashboard and the API untouched")

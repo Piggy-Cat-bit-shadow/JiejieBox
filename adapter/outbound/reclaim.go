@@ -21,7 +21,7 @@ package outbound
 //
 // Three triggers, all of them EXISTING signals. No new sampler, no new timer, no ticker:
 //
-//  1. The existing idle walk. route/reference.go's retireIdleResources already walks every outbound
+//  1. The existing idle walk. route/reference.go's retireIdleOwners already walks every outbound
 //     for DEEP_IDLE, the memory pass and the resume boundary and asks for CloseIdleConnections; a
 //     deferred node reports that walk to its owner (LazyOutbound.NotifyIdleWalk), and the owner may
 //     sweep. Debounced by MinInterval because the walk visits every object.

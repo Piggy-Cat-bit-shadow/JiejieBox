@@ -394,7 +394,7 @@ func TestTheGovernorDrivesTheManagerThroughARealBoundary(t *testing.T) {
 	//	2. the walk must see the keeper, or it would retire nothing even when it runs.
 	require.Same(t, governor, manager.powerGovernor,
 		"the manager did not find the governor in its context, so no boundary could reach it")
-	require.Equal(t, 1, manager.retireIdleResources(),
+	require.Equal(t, 1, manager.retireIdleOwners(),
 		"the walk cannot see the keeper through the managers in this context")
 	// The probe retired the pooled connection, which is exactly what the boundary under test is
 	// supposed to do; put the pool back and clear the counters so the two are not confused.
@@ -416,18 +416,18 @@ func TestTheGovernorDrivesTheManagerThroughARealBoundary(t *testing.T) {
 	require.Zero(t, dials)
 }
 
-// TestRetireIdleResourcesCountsEveryReachablePool keeps the diagnostic honest: the number logged at
+// TestRetireIdleOwnersCountsEveryReachablePool keeps the diagnostic honest: the number logged at
 // a boundary is the number of pools actually asked to retire.
-func TestRetireIdleResourcesCountsEveryReachablePool(t *testing.T) {
+func TestRetireIdleOwnersCountsEveryReachablePool(t *testing.T) {
 	outboundKeeper := &reuseTestKeeper{idleConns: 1}
 	dnsKeeper := &reuseTestKeeper{idleConns: 1}
 	manager, _ := newReuseTestManager(t, outboundKeeper, dnsKeeper)
 
-	require.Equal(t, 2, manager.retireIdleResources())
-	require.Equal(t, 2, manager.retireIdleResources(), "the walk must count pools, not connections")
+	require.Equal(t, 2, manager.retireIdleOwners())
+	require.Equal(t, 2, manager.retireIdleOwners(), "the walk must count pools, not connections")
 
 	// It is also the teardown path (Box.CloseIdleConnections), so it must keep working after the
 	// manager has been marked closed: that flag gates the boundary, not the explicit pass.
 	manager.closed.Store(true)
-	require.Equal(t, 2, manager.retireIdleResources())
+	require.Equal(t, 2, manager.retireIdleOwners())
 }

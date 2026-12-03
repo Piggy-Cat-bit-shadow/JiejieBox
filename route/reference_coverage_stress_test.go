@@ -90,7 +90,7 @@ func TestOneHundredPassCyclesAreStableAndResurrectNothing(t *testing.T) {
 
 	// Close wins. The distinction the walk documents is preserved here rather than flattened: the
 	// BOUNDARY is gated by the closed flag, while the explicit trim / DEEP_IDLE passes are the
-	// teardown path and keep working (TestRetireIdleResourcesCountsEveryReachablePool pins that).
+	// teardown path and keep working (TestRetireIdleOwnersCountsEveryReachablePool pins that).
 	// What must not happen is a resurrection - a late boundary reaching an owner, a dial, a new
 	// connection, or a goroutine - and that is what is asserted.
 	manager.closed.Store(true)

@@ -820,11 +820,14 @@ func (m *ReferenceManager) recheckDeadline() (time.Time, bool) {
 // exists so that caller has a name for the weaker pass and the stronger one is not silently reused
 // for it.
 func (m *ReferenceManager) TrimIdleResources() {
-	m.retireIdleResources()
+	// The owner-reach count is deliberately dropped: it is not a resource count, and nothing on this
+	// path reports one. See retireIdleOwners.
+	m.retireIdleOwners()
 }
 
 func (m *ReferenceManager) CloseIdleConnections() {
-	m.retireIdleResources()
+	// Same as TrimIdleResources: the return value is owner reach, not resources removed.
+	m.retireIdleOwners()
 }
 
 // reusableOwnerKind names one class of owner in the retirement walks. The kind is what the residency
@@ -879,7 +882,7 @@ func (m *ReferenceManager) eachReusableOwner(visit func(kind reusableOwnerKind, 
 	}
 }
 
-// retireIdleResources is the one walk over every reusable pool this core owns, and it reports how
+// retireIdleOwners is the one walk over every reusable pool this core owns, and it reports how
 // many it reached.
 //
 // Its contract is the reason it is safe to call from a resume boundary as well as from DEEP_IDLE and
@@ -898,10 +901,13 @@ func (m *ReferenceManager) eachReusableOwner(visit func(kind reusableOwnerKind, 
 // so the walk is inert for them, and a future endpoint that does implement it is covered without
 // another review of this file.
 //
-// The returned number is a count of OWNERS THE WALK COULD ASK, not of resources it closed. It never
-// was a resource count, and ResidencySnapshot exists so a report can say that without changing this
-// return value.
-func (m *ReferenceManager) retireIdleResources() int {
+// The returned number is a count of OWNERS THE WALK COULD ASK, not of resources it closed - which is
+// why the function is named for owners rather than for resources. Both production callers below
+// discard it; a report that needs counts uses ResidencySnapshot (owner reach) or
+// ObjectResidencySnapshot (objects the owners themselves can report, with "cannot say" kept distinct
+// from zero). A caller that wants to claim "N resources were freed" must ask the owners: this walk
+// cannot know, and a name that invited the mistake was the defect.
+func (m *ReferenceManager) retireIdleOwners() int {
 	retired := 0
 	m.eachReusableOwner(func(_ reusableOwnerKind, owner any) {
 		releaser, isReleaser := owner.(adapter.IdleConnectionReleaser)
@@ -1083,7 +1089,7 @@ func residencyCountFor(snapshot *adapter.ResidencySnapshot, kind reusableOwnerKi
 	}
 }
 
-// retireSuspectResources is the reuse boundary's walk, and it differs from retireIdleResources in
+// retireSuspectResources is the reuse boundary's walk, and it differs from retireIdleOwners in
 // exactly one way: a pool that can express "no NEW work on the resources you hold now, while the work
 // already on them finishes" is asked for that AS WELL AS being asked to drop what is idle.
 //
