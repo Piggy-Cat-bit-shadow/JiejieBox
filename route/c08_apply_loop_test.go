@@ -81,12 +81,19 @@ func TestTheApplyLoopDropsStaleDecisionsPerOwner(t *testing.T) {
 		applyStop:   make(chan struct{}),
 		applyDone:   make(chan struct{}),
 	}
-	go manager.applyLoop()
-	defer manager.stopApply()
-
 	keeper := &countingKeeper{}
+	// Both decisions are enqueued BEFORE the loop starts, which is what makes this a test of
+	// coalescing rather than of scheduling.
+	//
+	// With the loop already running, the goroutine can pick the first decision up and call the
+	// keeper before the second one is enqueued. That is two decisions that were never pending at
+	// the same time - not a stale replay - so the call count becomes 2 and the assertion below
+	// fails on a loaded machine. Measured: 0/10 in isolation, and it failed once inside the full
+	// package run.
 	manager.enqueueApply(idleTarget{value: keeper, keeper: keeper, keep: true})
 	manager.enqueueApply(idleTarget{value: keeper, keeper: keeper, keep: false})
+	go manager.applyLoop()
+	defer manager.stopApply()
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
