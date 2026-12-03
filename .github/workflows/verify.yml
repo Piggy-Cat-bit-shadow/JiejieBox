@@ -793,6 +793,61 @@ jobs:
         # rewriting, so a missing replace is invisible in the source and links upstream in the
         # binary. This checks the resolved replacements and the archive bytes they provide.
         run: ./scripts/ci/verify-cronet-provenance.sh apple
+
+      - name: the naive transport under its own tag, and the pinned codec's own tests
+        # # Why this step exists (HP2-C04, HP2-C05)
+        #
+        # 22 test files are `//go:build with_naive_outbound`. The only job that ran them was
+        # client-macos.yml:431 behind `workflow_call`/`workflow_dispatch`, so a push executed NONE
+        # of them, and `test-low-memory.sh` strips the tag on purpose because the Linux linker
+        # rejects the Apple archive. That is why the pin guard could be a tautology for months
+        # without anyone noticing.
+        #
+        # `with_purego` is the missing half: the package then links no native archive, so the whole
+        # tagged test binary builds and runs on this runner. The 16 tests that need a real Cronet
+        # engine SKIP without the library - SKIP is not PASS, so the count is pinned and printed.
+        #
+        # Measured on the development host before this step was added: 636 run, 242 pass, 16 skip,
+        # 0 fail, 2.4 s (go test -tags 'with_naive_outbound with_purego' ./protocol/naive).
+        #
+        # The pinned module's codec tests run too: the frame geometry that this repository's guard
+        # reads lives in cronet-go, and the reference vectors for the 65535-chunk/65793-frame bug
+        # are there. A pin that regresses the framing must fail the push gate, not wait for a real
+        # server to corrupt a stream.
+        run: |
+          set -euo pipefail
+          tags='with_naive_outbound with_purego'
+          log="$(mktemp)"
+          if ! go test -count=1 -v -timeout 15m -tags "$tags" ./protocol/naive 2>&1 | tee "$log"; then
+            echo "::error::the tagged naive package failed"
+            exit 1
+          fi
+          pass="$(grep -cE '^--- PASS' "$log" || true)"
+          skip="$(grep -cE '^--- SKIP' "$log" || true)"
+          fail="$(grep -cE '^--- FAIL' "$log" || true)"
+          echo "tagged naive: pass=$pass skip=$skip fail=$fail"
+          if [ "$fail" -ne 0 ]; then
+            echo "::error::$fail test(s) failed in the tagged naive package"
+            exit 1
+          fi
+          # The baseline is 16 engine tests that need libcronet. Pinning the number is the point:
+          # a new SKIP would otherwise look exactly like a pass, which is the evidence gap this
+          # step closes.
+          if [ "$skip" -ne 16 ]; then
+            echo "::error::the tagged naive SKIP baseline moved: expected 16 engine tests, got $skip"
+            echo "         A SKIP is not a PASS. If an engine test was added or changed, update this"
+            echo "         number deliberately and record why in the same commit."
+            exit 1
+          fi
+          for name in TestPinnedCronetCodecHasSafeFrameGeometry TestReservedHeaderPolicyIsTheSameInBothDirections; do
+            if ! grep -qE "^--- PASS: $name" "$log"; then
+              echo "::error::$name did not run and pass; the pin guard is not being exercised"
+              exit 1
+            fi
+          done
+          go test -count=1 -timeout 5m -tags with_purego github.com/sagernet/cronet-go \
+            -run 'TestWriterGeometryFitsTheCeiling|TestThatWriterMTUSizedPayloadAlwaysFits|TestEveryDeclaredInvariantHolds|TestChunkingCasesMatchTheReferenceSegmentation'
+          echo "PASS: tagged naive package and the pinned codec's own tests"
   race:
     name: race checks
     runs-on: ubuntu-latest
@@ -818,7 +873,9 @@ jobs:
         # Every `-race` invocation in the repository, and what it actually covers:
         #
         #   verify.yml (here)          TRAFFICCLASS, TRAFFICSCHED, DIALER, DIRECT, TUN,
-        #                              ROUTE, ADAPTER, DNS   - push, every push
+        #                              ROUTE, ADAPTER, DNS, V2RAYXHTTP, MASQUE, DEVICE,
+        #                              TAILSCALE, DERP, OPENVPN, OPENCONNECT
+        #                              - push, every push
         #   server-linux-amd64.yml     masque, http, naive, ROUTE, httpclient
         #                              - workflow_dispatch WITH deep_checks=true
         #   client-macos.yml           masque(x2), http, naive, ROUTE, httpclient, TRAFFICSCHED
@@ -866,7 +923,18 @@ jobs:
           # are pure Go, pull no cronet native archive under this tag profile (checked with
           # `go list -deps -tags "$(cat release/DEFAULT_BUILD_TAGS)"`), and protocol/masque runs a real
           # local HTTP/3 CONNECT-IP dataplane test, so a race here is a fork-local defect.
-          go test -race -count=1 -timeout 30m -tags "$tags" ./common/trafficclass/... ./common/trafficsched/... ./common/dialer/... ./protocol/direct/... ./protocol/mieru/... ./protocol/tun/... ./transport/v2rayxhttp/... ./route/... ./adapter/... ./transport/device/... ./protocol/masque/...
+          #
+          # The IP-tunnel family joins here (IP2-06): ./protocol/tailscale/... (38 tests including
+          # tailssh), ./service/derp, ./protocol/openvpn, ./protocol/openconnect. Their only push
+          # execution was the manual linux-dns-verify/linux-platform-verify suites, WITHOUT -race,
+          # which is how IP2-03's netmon getter race lived in protocol/tailscale unseen. Measured on
+          # the development host with this profile: derp+openvpn+openconnect 27 s cold / ~3 s warm,
+          # tailscale 114 s cold / 12 s warm - all inside the existing 30 m timeout.
+          #
+          # ORDERING: the tailscale leg is RED at the parent SHA until the IP2-03 fix (the netmon
+          # interface-getter registration vs a live netmon poll) lands. That redness is this step
+          # doing its job, not a flake: sequence IP2-03 before this gate, or land both together.
+          go test -race -count=1 -timeout 30m -tags "$tags" ./common/trafficclass/... ./common/trafficsched/... ./common/dialer/... ./protocol/direct/... ./protocol/mieru/... ./protocol/tun/... ./transport/v2rayxhttp/... ./route/... ./adapter/... ./transport/device/... ./protocol/masque/... ./protocol/tailscale/... ./service/derp ./protocol/openvpn ./protocol/openconnect
 
       - name: race on the control channel
         # The control channel's decision logic is concurrent by construction - a connection generation

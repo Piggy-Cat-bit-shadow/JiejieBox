@@ -123,6 +123,7 @@ unreplaced=0
 not_fork=0
 module_lines=()
 archive_lines=()
+cgo_link_hits=()
 while IFS= read -r path; do
     [ -n "$path" ] || continue
     resolved="$(GOOS="$goos" go list -tags "$tags" -m -f '{{.Path}}{{if .Replace}} => {{.Replace.Path}}@{{.Replace.Version}}{{else}} => NONE{{end}}' "$path" 2>/dev/null || true)"
@@ -151,6 +152,18 @@ while IFS= read -r path; do
             relative="$(basename "$archive")"
             archive_lines+=("$path $relative $size $hash")
         done < <(find "$dir" -maxdepth 1 \( -name 'libcronet.a' -o -name 'libcronet.dll' \) 2>/dev/null | sort)
+        # 3. The cgo link directive must name the archive by PATH, not with `-l:<name>`.
+        #
+        # Go 1.27.4 rejects `-l:<filename>` outright, and go.mod pins `toolchain go1.27.4` (the
+        # "toolchain directive is the toolchain that runs" step asserts the running one). The pin
+        # fixed this on 2026-11-16; a rollback to a revision from before that date would make every
+        # Darwin/Android build fail at link time, and NO push gate compiles that cgo path today:
+        # Linux strips with_naive_outbound, Windows builds with_purego, and Darwin/Android link only
+        # in the release builds. Checking the directive here catches the rollback at the pin change
+        # itself, on every platform's provenance run.
+        while IFS= read -r directive_file; do
+            [ -n "$directive_file" ] && cgo_link_hits+=("$directive_file")
+        done < <(grep -rlE '^(// )?#cgo.*-l:' "$dir" --include='*.go' 2>/dev/null | sort | head -5)
     done
 done < <(GOOS="$goos" go list -tags "$tags" -m -f '{{.Path}}' all 2>/dev/null | grep 'cronet-go' || true)
 
@@ -173,6 +186,15 @@ if [ "$not_fork" -ne 0 ]; then
     exit 1
 fi
 echo "  every resolved cronet module replaces to the fork"
+
+if [ "${#cgo_link_hits[@]}" -ne 0 ]; then
+    echo "FAIL: a resolved cronet module still links its archive with the '-l:<name>' cgo form." >&2
+    echo "      Go 1.27.4 (the toolchain go.mod pins) rejects it, so every cgo build of this" >&2
+    echo "      platform would fail at link time - and no push gate compiles that path." >&2
+    printf '      %s\n' "${cgo_link_hits[@]}" >&2
+    exit 1
+fi
+echo "  every resolved cronet module links its archive by path (no '-l:' cgo form)"
 
 if [ "${#archive_lines[@]}" -eq 0 ]; then
     if [ "$require_archives" -eq 1 ]; then

@@ -143,6 +143,7 @@ packages=(
   ./protocol/shadowtls     # prepends its own header, the layer that overflowed
   ./protocol/naive         # its own copy buffers
   ./protocol/anytls        # frame sizing
+  ./protocol/mieru         # UoT datagram framing and the pinned cancel-budget path
   ./protocol/shadowsocks   # (kept explicit: MTU wrapper)
   ./transport/http         # ExtendedWriter over HTTP/2 and HTTP/3
   ./transport/masque       # datagram sizing
