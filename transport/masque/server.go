@@ -274,10 +274,16 @@ func (s *Server) NewTunnelRequest(ctx context.Context, request transportHTTP.Tun
 	// draft-ietf-masque-connect-ip-dns-06 §5: implementations "need to ensure that
 	// DNS_ASSIGN capsules are not sent before the corresponding ROUTE_ADVERTISEMENT
 	// capsule", because a resolver the client cannot route through the tunnel would be
-	// reached outside it -- a cleartext leak caused by capsule ordering. A client that
-	// enforces the same rule from its side (this fork does; see
-	// isReachableThroughRoutes) would refuse an assignment that arrived too early, so
-	// getting the order wrong here would silently disable the feature.
+	// reached outside it -- a cleartext leak caused by capsule ordering.
+	//
+	// This fork's client does not reject an early DNS_ASSIGN, and the comment here used to
+	// claim it did by naming a helper that does not exist. It fails CLOSED instead:
+	// compileDNSAssignment filters every resolver address through reachableForProtocol
+	// (protocol/masque/dns_assignment.go), so an assignment compiled before any routes has
+	// no usable resolver, lookupInner refuses the names it claims, and the assignment
+	// recovers when handleRouteAdvertisement triggers a recompile. Sending the capsules out
+	// of order here therefore cannot leak, but it would disable the assignment for as long
+	// as the routes are missing.
 	if err == nil && len(s.dnsConfigurations) > 0 {
 		var dnsCapsule *buf.Buffer
 		dnsCapsule, err = encodeDNSAssign(s.dnsConfigurations)
