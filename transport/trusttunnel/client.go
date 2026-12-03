@@ -480,15 +480,24 @@ func (c *Client) h3AttemptContext(ctx context.Context) (context.Context, context
 //
 // Eligible: the UDP dial, the QUIC handshake, a transport reset, the attempt's own budget expiring
 // while the creation is alive, a negotiated ALPN that is not h3 (a server that answers h2 on the
-// same endpoint is exactly the case the fallback exists for), and TLS alerts that are not identity
-// verdicts - handshake_failure, protocol_version, no_application_protocol and the extension alerts
-// can all be specific to this handshake or to HTTP/3, and HTTP/2 may well succeed.
+// same endpoint is exactly the case the fallback exists for), and - on the QUIC path - a
+// CONNECTION_CLOSE in the CRYPTO_ERROR range whose alert code is not an identity verdict.
+// handshake_failure, protocol_version, no_application_protocol and the extension alerts can all be
+// specific to this handshake or to HTTP/3, and HTTP/2 may well succeed; quicTLSLayerError in
+// errors.go is what draws that line, and client_fallback_quic_test.go pins it.
 //
-// Not eligible: a cancelled attempt, a build without HTTP/3, an authentication refusal, and the
+// Not eligible: a cancelled attempt, a build without HTTP/3, an authentication refusal, the
 // certificate/name alerts (bad_certificate, unknown_ca, expired/revoked certificate,
-// unrecognized_name and their relatives). Those are statements about the peer's identity, and the
-// HTTP/2 leg presents the same certificate to the same name, so retrying there repeats the refusal;
+// unrecognized_name and their relatives), and EVERY standard-library tls.AlertError. Those last two
+// are statements about the peer's identity or about this handshake. The HTTP/2 leg presents the same
+// certificate to the same name over the same TLS stack, so retrying there repeats the refusal;
 // remembering one as "HTTP/3 is down" would keep a node off UDP for a reason HTTP/2 does not share.
+//
+// The tls.AlertError branch is deliberately the whole type, not a code filter: a REMOTE alert never
+// arrives here as tls.AlertError - the QUIC stack reports it as a CRYPTO_ERROR code and
+// quicTLSLayerError classifies it, including the non-identity ones that stay eligible. A
+// tls.AlertError at this point was produced by this process's own TLS stack, and the h2 leg runs the
+// same one. TestFallbackEligibilityTreatsEveryAlertAsARefusal pins that reading for every code.
 func fallbackEligible(err error) bool {
 	if err == nil {
 		return false
