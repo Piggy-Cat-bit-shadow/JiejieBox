@@ -831,15 +831,26 @@ func (s *StartedService) CloseService() error {
 	s.setInstanceLocked(nil)
 	s.updateStatus(ServiceStatus_STOPPING)
 	s.serviceAccess.Unlock()
+	// The teardown's result travels back to the caller.
+	//
+	// It used to be discarded here and the function returned a literal nil on every path, so the
+	// two callers that are written to report a failure - boxdd's stop handler and libbox's
+	// CloseService RPC - could never reach their own error branch. A client was told the tunnel
+	// stopped cleanly even when a route, a TUN device or a cache file refused to close, and the
+	// tests that assert `require.NoError(t, CloseService())` could not fail either.
+	//
+	// The services still reach IDLE: the instance is gone, so that is the truthful state. The
+	// error is what distinguishes "stopped" from "stopped with a fault".
+	var closeErr error
 	if instance != nil {
-		_ = instance.Close()
+		closeErr = instance.Close()
 	}
 	s.serviceAccess.Lock()
 	s.startedAt = time.Time{}
 	s.updateStatus(ServiceStatus_IDLE)
 	s.serviceAccess.Unlock()
 	runtimeDebug.FreeOSMemory()
-	return nil
+	return closeErr
 }
 
 func (s *StartedService) SetError(err error) {
