@@ -17,8 +17,10 @@ package tun
 //   - the cached answer is last-known: a cached true survives a hanging probe, false is the
 //     first-use default, and a probe that errors leaves the previous value alone and is retried;
 //   - concurrent constructions of one platform object start exactly one probe;
-//   - the cache entry leaves the map with its last Inbound, and a probe still running when the
-//     last Inbound closes removes it when it returns.
+//   - the cache entry is keyed by the wrapper and survives the Inbounds that used it, so the serial
+//     reload of daemon/started_service.go (close, then build with the same wrapper) keeps the warm
+//     answer; reclamation is bounded (LRU) rather than reference-driven, and an entry with a call in
+//     flight is never evicted.
 //
 // The overdue timer is shortened through platformAutoRedirectProbeTimeout (a variable with the
 // production 15s default). The probe itself is the production call path, and the platform
@@ -129,13 +131,20 @@ func buildPlatformProbeInboundUnmanaged(t *testing.T, ctx context.Context, logge
 	return typed
 }
 
+// withPlatformCapabilityCapacity shrinks the cache bound for one test. Eviction runs synchronously on
+// the constructor's own goroutine, so no background goroutine reads the variable.
+func withPlatformCapabilityCapacity(t *testing.T, capacity int) {
+	t.Helper()
+	previous := platformAutoRedirectCapabilityCapacity
+	platformAutoRedirectCapabilityCapacity = capacity
+	t.Cleanup(func() {
+		platformAutoRedirectCapabilityCapacity = previous
+	})
+}
+
 // probeCacheEntry returns the capability entry the cache currently holds for platformInterface.
 func probeCacheEntry(platformInterface adapter.PlatformInterface) *platformAutoRedirectCapability {
-	entry, loaded := platformAutoRedirectCapabilities.Load(platformInterface)
-	if !loaded {
-		return nil
-	}
-	return entry.(*platformAutoRedirectCapability)
+	return platformAutoRedirectCache.cached(platformInterface)
 }
 
 // probeInFlight reports whether the entry for platformInterface still has a platform call running.
@@ -144,8 +153,8 @@ func probeInFlight(platformInterface adapter.PlatformInterface) bool {
 	if capability == nil {
 		return false
 	}
-	capability.access.Lock()
-	defer capability.access.Unlock()
+	platformAutoRedirectCache.access.Lock()
+	defer platformAutoRedirectCache.access.Unlock()
 	return capability.inflight
 }
 
@@ -311,41 +320,90 @@ func TestPlatformAutoRedirectConcurrentConstructionsStartOneProbe(t *testing.T) 
 	require.Equal(t, int32(builders), recorder.tunCalls.Load(),
 		"every construction read the unresolved default")
 	close(probe.release)
-	require.Eventually(t, func() bool { return probeCacheEntry(probe) == nil }, 2*time.Second, time.Millisecond,
-		"the closed inbounds' entry must be removed when the probe returns")
+	require.Eventually(t, func() bool { return !probeInFlight(probe) }, 2*time.Second, time.Millisecond,
+		"the probe must finish after the platform call returns")
+	require.NotNil(t, probeCacheEntry(probe),
+		"closing every Inbound must not remove the entry: a serial reload reuses the same wrapper")
 }
 
-// TestPlatformAutoRedirectCapabilityEntryIsReleasedOnClose covers the cache's lifecycle: the entry
-// leaves the map with its last Inbound, but not before a probe that is still running comes back.
-func TestPlatformAutoRedirectCapabilityEntryIsReleasedOnClose(t *testing.T) {
-	withPlatformProbeTimeout(t, 40*time.Millisecond)
-	installTestAutoRedirectConstructors(t)
-	probe := &gatedPlatformProbe{release: make(chan struct{})}
+// TestPlatformAutoRedirectCapabilitySurvivesSerialReload is the third review's regression. The daemon
+// reloads a whole Box by closing the old instance (daemon/started_service.go:684) and then building
+// the new one (:763) against the SAME platform wrapper registered by NewCommandServer. The warm true
+// answer has to survive that order; otherwise the new TUN silently drops to the process-internal
+// redirect even though the wrapper still owns the platform path.
+func TestPlatformAutoRedirectCapabilitySurvivesSerialReload(t *testing.T) {
+	recorder := installTestAutoRedirectConstructors(t)
+	probe := &answeredThenGatedProbe{release: make(chan struct{}), value: true}
 	logger := newRecordingContextLogger()
 	ctx := newPlatformProbeTestContext(t, probe)
 
-	inbound := buildPlatformProbeInboundUnmanaged(t, ctx, logger)
-	require.Eventually(t, func() bool { return probe.calls.Load() == 1 }, 2*time.Second, time.Millisecond)
-	require.NotNil(t, probeCacheEntry(probe), "the constructor must have stored a cache entry")
+	first := buildPlatformProbeInboundUnmanaged(t, ctx, logger)
+	require.Equal(t, int32(1), recorder.tunCalls.Load(), "the cold construction uses the internal path")
+	waitForPlatformProbe(t, probe, true)
 
-	require.NoError(t, inbound.Close())
-	require.NotNil(t, probeCacheEntry(probe),
-		"the entry must outlive Close while its platform call is still running; deleting it here would duplicate the call")
-	require.True(t, probeInFlight(probe))
+	// Production order: close the old instance first, without any Inbound left referencing the entry.
+	require.NoError(t, first.Close())
+	require.NotNil(t, probeCacheEntry(probe), "the entry must outlive the Inbound that resolved it")
 
-	// The platform call returns after the last reference was dropped, so the probe is what removes
-	// the entry.
-	close(probe.release)
-	require.Eventually(t, func() bool { return probeCacheEntry(probe) == nil }, 2*time.Second, time.Millisecond,
-		"the probe must remove the entry when it returns and no Inbound references it")
-
-	// The next Box start resolves from scratch, with exactly one new probe and no stale answer.
 	second := buildPlatformProbeInboundUnmanaged(t, ctx, logger)
-	require.Eventually(t, func() bool { return probe.calls.Load() == 2 }, 2*time.Second, time.Millisecond,
-		"a released entry must be recreated by the next construction")
-	require.Eventually(t, func() bool { return !probeInFlight(probe) }, 2*time.Second, time.Millisecond,
-		"the recreated probe returns immediately because its release is already closed")
-	require.NoError(t, second.Close())
-	require.Eventually(t, func() bool { return probeCacheEntry(probe) == nil }, 2*time.Second, time.Millisecond,
-		"the recreated entry must be released the same way")
+	t.Cleanup(func() { require.NoError(t, second.Close()) })
+	require.Equal(t, int32(1), recorder.platformCalls.Load(),
+		"the same wrapper on a serial reload lost its known true capability and selected the internal redirect")
+	require.Equal(t, int32(1), recorder.tunCalls.Load(), "the reload must not fall back to the internal path")
+
+	// The reload starts the next probe (the previous call has returned). That probe is bounded like
+	// any other: a further construction while it is in flight must not start a second real call.
+	require.Eventually(t, func() bool { return probe.blocked.Load() }, 2*time.Second, time.Millisecond,
+		"the reload must have started the next probe")
+	third := buildPlatformProbeInboundUnmanaged(t, ctx, logger)
+	t.Cleanup(func() { require.NoError(t, third.Close()) })
+	require.Equal(t, int32(2), recorder.platformCalls.Load(), "the wrapped wrapper stays on the platform path")
+	require.Never(t, func() bool { return probe.calls.Load() > 2 }, 200*time.Millisecond, 5*time.Millisecond,
+		"a second real platform call started while the reload's probe had not returned")
+	require.Equal(t, int32(1), recorder.tunCalls.Load())
+
+	close(probe.release)
+	require.Eventually(t, func() bool { return probe.returned.Load() == 2 }, 2*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return !probeInFlight(probe) }, 2*time.Second, time.Millisecond)
+}
+
+// TestPlatformAutoRedirectCapabilityCacheIsBounded covers the reclamation half. Entries outlive their
+// Inbounds, so the only thing that keeps a process which reloads Boxes from retaining one entry per
+// wrapper forever is the bound: once a new wrapper pushes the cache over the capacity, the least
+// recently used entry is evicted.
+func TestPlatformAutoRedirectCapabilityCacheIsBounded(t *testing.T) {
+	withPlatformCapabilityCapacity(t, 2)
+	recorder := installTestAutoRedirectConstructors(t)
+	logger := newRecordingContextLogger()
+
+	wrappers := make([]*platformProbeFake, 3)
+	for index := range wrappers {
+		wrappers[index] = &platformProbeFake{}
+		wrappers[index].value.Store(true)
+		ctx := newPlatformProbeTestContext(t, wrappers[index])
+		inbound := buildPlatformProbeInboundUnmanaged(t, ctx, logger)
+		waitForPlatformProbe(t, wrappers[index], true)
+		require.NoError(t, inbound.Close())
+	}
+
+	require.Nil(t, probeCacheEntry(wrappers[0]),
+		"the least recently used entry must be evicted when the cache exceeds its bound")
+	require.NotNil(t, probeCacheEntry(wrappers[1]), "the newest entries must be retained")
+	require.NotNil(t, probeCacheEntry(wrappers[2]))
+	require.LessOrEqual(t, platformAutoRedirectCache.entryCount(), 2,
+		"the cache must stay within its bound once no probe is in flight")
+
+	// The evicted wrapper is reclaimed, not broken: its next construction resolves from scratch, and
+	// once that probe answers the wrapper is warm again.
+	evictedContext := newPlatformProbeTestContext(t, wrappers[0])
+	rebuild := buildPlatformProbeInboundUnmanaged(t, evictedContext, logger)
+	t.Cleanup(func() { require.NoError(t, rebuild.Close()) })
+	require.Eventually(t, func() bool { return wrappers[0].calls.Load() == 2 }, 2*time.Second, time.Millisecond,
+		"an evicted wrapper must be probed again instead of reading a stale answer")
+	require.Zero(t, recorder.platformCalls.Load(), "the first construction after eviction starts cold")
+	waitForPlatformProbe(t, wrappers[0], true)
+	warm := buildPlatformProbeInboundUnmanaged(t, evictedContext, logger)
+	t.Cleanup(func() { require.NoError(t, warm.Close()) })
+	require.Equal(t, int32(1), recorder.platformCalls.Load(),
+		"the re-probed answer must warm the wrapper again")
 }

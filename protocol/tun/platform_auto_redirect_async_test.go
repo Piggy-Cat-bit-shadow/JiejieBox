@@ -204,13 +204,12 @@ func buildPlatformProbeInbound(t *testing.T, ctx context.Context, logger log.Con
 func waitForPlatformProbe(t *testing.T, platformInterface adapter.PlatformInterface, want bool) {
 	t.Helper()
 	require.Eventually(t, func() bool {
-		entry, loaded := platformAutoRedirectCapabilities.Load(platformInterface)
-		if !loaded {
+		capability := platformAutoRedirectCache.cached(platformInterface)
+		if capability == nil {
 			return false
 		}
-		capability := entry.(*platformAutoRedirectCapability)
-		capability.access.Lock()
-		defer capability.access.Unlock()
+		platformAutoRedirectCache.access.Lock()
+		defer platformAutoRedirectCache.access.Unlock()
 		return !capability.inflight && capability.value == want
 	}, 10*time.Second, 2*time.Millisecond)
 }

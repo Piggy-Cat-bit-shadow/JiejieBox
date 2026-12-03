@@ -364,36 +364,52 @@ var platformAutoRedirectProbeTimeout = 15 * time.Second
 //     zero value). A failed probe is logged once per attempt - not once per construction - and is
 //     retried by the next construction, but only after the failed call has returned.
 //
-//   - Lifecycle: an entry is referenced by every Inbound that resolved its auto-redirect choice
-//     through it, and the last release (Inbound.Close, or the constructor's own error return)
-//     removes it. A release that arrives while the probe is still in flight defers the removal to
-//     the probe, because deleting the key earlier would let the next construction create a fresh
-//     entry and duplicate the call. Without the removal every platform wrapper ever seen would
-//     keep an entry for the life of the process - NewCommandServer allocates a new wrapper per Box,
-//     so that is one leaked entry per reload.
+//   - Lifecycle is NOT reference-driven. An entry is keyed by the platform wrapper and OUTLIVES the
+//     Inbounds that resolved through it: the daemon reloads a whole Box by closing the old instance
+//     (daemon/started_service.go:684) and then building the new one (:763) with the SAME wrapper
+//     registered by NewCommandServer, so dropping the entry at Close would throw away a capability
+//     the process already resolved and downgrade the reload to the process-internal redirect - the
+//     audited regression of the third review. Reclamation is bounded instead: the least recently
+//     used entry is evicted when a new wrapper pushes the cache over
+//     platformAutoRedirectCapabilityCapacity. An entry whose platform call is still in flight is
+//     never evicted, because that would let the next construction duplicate the call.
 type platformAutoRedirectCapability struct {
-	access sync.Mutex
-	// value is the last answer a probe RECEIVED. Guarded by access.
+	// key is the platform interface this entry is stored under.
+	key adapter.PlatformInterface
+	// value is the last answer a probe RECEIVED.
 	value bool
 	// inflight is true from the moment a probe is started until the platform call returns - not
-	// until the overdue timer fires. Guarded by access.
+	// until the overdue timer fires.
 	inflight bool
-	// refs counts the Inbounds that hold this entry. Guarded by access.
+	// refs counts the Inbounds that currently hold this entry. It never decides whether the entry is
+	// removed; it only moves a LIVE wrapper out of the eviction path.
 	refs int
-	// key is the platform interface this entry is stored under, so the release and probe paths can
-	// remove it without threading the interface through every caller.
-	key adapter.PlatformInterface
-	// deleted marks an entry that has been removed from the map. A constructor that loaded it in
-	// the window before the removal retries the lookup instead of attaching to an entry that is no
-	// longer reachable. Guarded by access.
-	deleted bool
+	// lastUsed is the cache sequence at the last acquire or probe publication, which is what LRU
+	// eviction orders by.
+	lastUsed uint64
 }
 
-// The cache is keyed by the platform interface because a process can own more than one: a Box
-// reload builds a new platform wrapper, and the desktop daemon and an embedded libbox can live in
-// one process during handover. An entry is held by the Inbounds that resolved through it, so the
-// map tracks live wrappers rather than every wrapper ever seen.
-var platformAutoRedirectCapabilities sync.Map // map[adapter.PlatformInterface]*platformAutoRedirectCapability
+// platformAutoRedirectCapabilityCapacity bounds how many platform wrappers keep a cache entry.
+//
+// Entries must outlive the Inbounds that used them (see the lifecycle rule above), so the map cannot
+// be reclaimed by reference count. The bound is what keeps a process that reloads Boxes - each with a
+// fresh NewCommandServer wrapper - from retaining one entry per reload for its lifetime. A variable
+// only so a test can shrink it.
+var platformAutoRedirectCapabilityCapacity = 8
+
+// platformAutoRedirectCapabilityCache is the per-wrapper cache plus the in-flight state. Every field
+// is guarded by access: a lookup, a probe publication, a release and an eviction are serialized, so
+// one wrapper can never have two probes running and an entry with a running call can never be
+// evicted.
+type platformAutoRedirectCapabilityCache struct {
+	access   sync.Mutex
+	sequence uint64
+	entries  map[adapter.PlatformInterface]*platformAutoRedirectCapability
+}
+
+var platformAutoRedirectCache = &platformAutoRedirectCapabilityCache{
+	entries: make(map[adapter.PlatformInterface]*platformAutoRedirectCapability),
+}
 
 // The two auto-redirect constructors the block below chooses between are variables so a test can
 // observe WHICH branch the constructor committed to without the host's nftables or SO_MARK support.
@@ -408,8 +424,9 @@ var (
 // the TUN constructor and must never wait on the platform.
 //
 // The returned reference is released by Inbound.Close, or by the constructor's error path when no
-// Inbound is returned. A nil capability means there is nothing to release: no platform interface, or
-// one that cannot be a map key and is therefore probed without caching.
+// Inbound is returned; releasing only forgets the reference, it does not remove the entry. A nil
+// capability means there is nothing to release: no platform interface, or one that cannot be a map
+// key and is therefore probed without caching.
 func platformAutoRedirectCapabilityValue(platformInterface adapter.PlatformInterface, logger log.ContextLogger) (bool, *platformAutoRedirectCapability) {
 	if platformInterface == nil {
 		return false, nil
@@ -418,49 +435,118 @@ func platformAutoRedirectCapabilityValue(platformInterface adapter.PlatformInter
 		// The interface cannot be a map key, so there is nothing to cache it by and nothing to
 		// release. Probing it in the background still keeps this call from waiting.
 		timeout := platformAutoRedirectProbeTimeout
-		go probePlatformAutoRedirectCapability(nil, platformInterface, logger, timeout)
+		go probePlatformAutoRedirectCapability(nil, nil, platformInterface, logger, timeout)
 		return false, nil
 	}
-	for {
-		entry, loaded := platformAutoRedirectCapabilities.Load(platformInterface)
-		if !loaded {
-			entry, _ = platformAutoRedirectCapabilities.LoadOrStore(platformInterface, &platformAutoRedirectCapability{key: platformInterface})
-		}
-		capability := entry.(*platformAutoRedirectCapability)
-		capability.access.Lock()
-		if capability.deleted {
-			// The last Inbound released this entry between the load and the lock. Retry: the map
-			// holds a different entry now.
-			capability.access.Unlock()
-			continue
-		}
+	return platformAutoRedirectCache.acquire(platformInterface, logger)
+}
+
+// acquire returns the cached answer for this wrapper, takes a reference on its entry and starts the
+// next probe when nothing is in flight.
+func (c *platformAutoRedirectCapabilityCache) acquire(platformInterface adapter.PlatformInterface, logger log.ContextLogger) (bool, *platformAutoRedirectCapability) {
+	c.access.Lock()
+	defer c.access.Unlock()
+	if capability, loaded := c.entries[platformInterface]; loaded {
+		c.touchLocked(capability)
 		capability.refs++
 		value := capability.value
 		if !capability.inflight {
 			capability.inflight = true
 			timeout := platformAutoRedirectProbeTimeout
-			go probePlatformAutoRedirectCapability(capability, platformInterface, logger, timeout)
+			go probePlatformAutoRedirectCapability(c, capability, platformInterface, logger, timeout)
 		}
-		capability.access.Unlock()
 		return value, capability
+	}
+	capability := &platformAutoRedirectCapability{key: platformInterface, refs: 1, inflight: true}
+	c.touchLocked(capability)
+	c.entries[platformInterface] = capability
+	c.evictLocked()
+	timeout := platformAutoRedirectProbeTimeout
+	go probePlatformAutoRedirectCapability(c, capability, platformInterface, logger, timeout)
+	return false, capability
+}
+
+// touchLocked records a use of capability for LRU eviction.
+func (c *platformAutoRedirectCapabilityCache) touchLocked(capability *platformAutoRedirectCapability) {
+	c.sequence++
+	capability.lastUsed = c.sequence
+}
+
+// release forgets one Inbound's reference. The entry stays: a serial reload resolves the same
+// wrapper after the old Inbound is closed, and its warm answer is what keeps the platform path.
+func (c *platformAutoRedirectCapabilityCache) release(capability *platformAutoRedirectCapability) {
+	c.access.Lock()
+	if capability.refs > 0 {
+		capability.refs--
+	}
+	c.access.Unlock()
+}
+
+// publish records what one probe learned and frees the in-flight slot. An error leaves the cached
+// value untouched (last-known semantics).
+func (c *platformAutoRedirectCapabilityCache) publish(capability *platformAutoRedirectCapability, value bool, ok bool) {
+	c.access.Lock()
+	capability.inflight = false
+	if ok {
+		capability.value = value
+	}
+	c.touchLocked(capability)
+	c.access.Unlock()
+}
+
+// evictLocked drops least-recently-used entries until the cache is back within capacity.
+//
+// Entries with a platform call in flight are never evicted: the entry is the only thing that knows
+// the call is running, so removing it would let the next construction start a second one. Entries
+// still referenced by a live Inbound are skipped while an unreferenced entry is available, which
+// keeps a wrapper that is in use warm; if every candidate is in use the cache is allowed to exceed
+// the capacity until those Inbounds close.
+func (c *platformAutoRedirectCapabilityCache) evictLocked() {
+	capacity := platformAutoRedirectCapabilityCapacity
+	if capacity < 1 {
+		capacity = 1
+	}
+	for len(c.entries) > capacity {
+		victim := c.evictionCandidateLocked(true)
+		if victim == nil {
+			victim = c.evictionCandidateLocked(false)
+		}
+		if victim == nil {
+			return
+		}
+		delete(c.entries, victim.key)
 	}
 }
 
-// release drops one reference and removes the map entry when it was the last one and no probe is in
-// flight. The removal runs under access so a constructor that already loaded this entry cannot
-// re-attach to it after the removal - it observes `deleted` and retries the load instead.
-func (c *platformAutoRedirectCapability) release() {
+func (c *platformAutoRedirectCapabilityCache) evictionCandidateLocked(unreferencedOnly bool) *platformAutoRedirectCapability {
+	var victim *platformAutoRedirectCapability
+	for _, candidate := range c.entries {
+		if candidate.inflight {
+			continue
+		}
+		if unreferencedOnly && candidate.refs > 0 {
+			continue
+		}
+		if victim == nil || candidate.lastUsed < victim.lastUsed {
+			victim = candidate
+		}
+	}
+	return victim
+}
+
+// cached returns the entry for platformInterface without taking a reference. It exists for tests
+// that observe the cache.
+func (c *platformAutoRedirectCapabilityCache) cached(platformInterface adapter.PlatformInterface) *platformAutoRedirectCapability {
 	c.access.Lock()
 	defer c.access.Unlock()
-	c.refs--
-	if c.refs > 0 || c.inflight {
-		// Somebody still reads the entry, or the probe still owns it. In the second case the probe
-		// removes it when the platform call returns; removing it here would let the next
-		// construction create a fresh entry and start a second real call.
-		return
-	}
-	c.deleted = true
-	platformAutoRedirectCapabilities.CompareAndDelete(c.key, c)
+	return c.entries[platformInterface]
+}
+
+// entryCount returns the number of cached wrappers. It exists for tests that observe the bound.
+func (c *platformAutoRedirectCapabilityCache) entryCount() int {
+	c.access.Lock()
+	defer c.access.Unlock()
+	return len(c.entries)
 }
 
 // releasePlatformCapability drops the reference this Inbound took, if any. It is called from Close
@@ -469,14 +555,14 @@ func (c *platformAutoRedirectCapability) release() {
 func (t *Inbound) releasePlatformCapability() {
 	capability := t.platformCapability.Swap(nil)
 	if capability != nil {
-		capability.release()
+		platformAutoRedirectCache.release(capability)
 	}
 }
 
 // probePlatformAutoRedirectCapability runs one probe and publishes what it learned. It is the only
 // writer of `value` and the only clearer of `inflight`, and the clear happens after the platform
 // call returns - never on the timer below - so a second probe cannot start while this one runs.
-func probePlatformAutoRedirectCapability(capability *platformAutoRedirectCapability, platformInterface adapter.PlatformInterface, logger log.ContextLogger, timeout time.Duration) {
+func probePlatformAutoRedirectCapability(cache *platformAutoRedirectCapabilityCache, capability *platformAutoRedirectCapability, platformInterface adapter.PlatformInterface, logger log.ContextLogger, timeout time.Duration) {
 	// The timer only REPORTS. The attempt ends when the platform call returns, however long that
 	// takes; see platformAutoRedirectCapability for the audited overlap this prevents.
 	returned := make(chan struct{})
@@ -492,27 +578,11 @@ func probePlatformAutoRedirectCapability(capability *platformAutoRedirectCapabil
 	value, err := probePlatformAutoRedirectOnce(platformInterface)
 	close(returned)
 	watchdog.Stop()
-	if capability == nil {
-		if err != nil {
-			logger.Error("probe platform auto-redirect: ", err)
-		}
-		return
-	}
-	capability.access.Lock()
-	capability.inflight = false
-	if err == nil {
+	if capability != nil {
 		// Last-known-value semantics: an error leaves the previous answer in place, and so does an
 		// overdue call that is still running.
-		capability.value = value
+		cache.publish(capability, value, err == nil)
 	}
-	// The last Inbound may have closed while this call was still running. It could not remove the
-	// entry then without letting a construction duplicate this call, so the probe does it now.
-	remove := capability.refs == 0
-	if remove {
-		capability.deleted = true
-		platformAutoRedirectCapabilities.CompareAndDelete(capability.key, capability)
-	}
-	capability.access.Unlock()
 	if err != nil {
 		logger.Error("probe platform auto-redirect: ", err)
 	}
