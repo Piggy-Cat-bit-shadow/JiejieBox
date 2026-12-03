@@ -852,9 +852,11 @@ func (t *Inbound) configureDNSHijack() error {
 	if mode != tun.DNSModeHijack && (mode == tun.DNSModeDisabled || len(t.tunOptions.DNSAddress) > 0) {
 		return nil
 	}
-	// Both derivations are asked for below with their errors discarded. That is safe for every shape
-	// except one, which validateDNSAddressDerivation refuses: an IPv4-only TUN whose first prefix
-	// has no successor, where the dependency panics while formatting its own error.
+	// Both derivations are asked for below with their errors discarded. The pinned dependency used
+	// to PANIC on one shape instead of returning its error (an IPv4-only TUN whose first prefix has
+	// no successor, where it formatted the message with the absent IPv6 slice); the current pin
+	// returns that error, and validateDNSAddressDerivation still refuses the shape - the guard is now
+	// a policy choice kept for the configurations that cannot honour dns_mode, not a crash workaround.
 	if err := validateDNSAddressDerivation(t.tunOptions.Inet4Address, t.tunOptions.Inet6Address, t.tunOptions.DNSAddress); err != nil {
 		return err
 	}
@@ -881,10 +883,10 @@ func (t *Inbound) configureDNSHijack() error {
 //
 // # The one shape that must be refused
 //
-// With an IPv4 prefix that has no successor and NO IPv6 address at all, the pinned getter builds
-// its error message by indexing the empty IPv6 slice, so asking it during tunnel startup panics - a
-// configuration mistake reported as a crash. That shape is a startup error here, and the error names
-// both ways out instead of leaving the caller to decode a panic.
+// With an IPv4 prefix that has no successor and NO IPv6 address at all, the getter has nothing to
+// name. The pin this tree carried when the guard was written formatted that error with the empty
+// IPv6 slice and panicked; the current pin returns the error. The guard is kept because the shape
+// still cannot honour dns_mode, and the error names both ways out.
 //
 // # Why the other underivable shapes are still accepted
 //
