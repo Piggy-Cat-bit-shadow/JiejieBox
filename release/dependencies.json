@@ -113,7 +113,7 @@
     "slug": "Piggy-Cat-bit-shadow/cronet-go",
     "expected_modules": 29,
     "policy": "controlled",
-    "note": "The 29 platform archives. They and the root module resolve to the SAME publish commit (b9f445ddb1f4) after the Go 1.27.4 cgo-archive fix; the earlier split (362e63b14ce2 natives, 7ce9c49b464a aggregate) is gone. They stay controlled: the range is never moved by a release preparation or by a branch tip. See go.mod's comment and release/cronet-provenance.txt."
+    "note": "The 29 platform archives. They and the root module resolve to the SAME publish commit (the go-line tip) after the Go 1.27.4 cgo-archive fix; the earlier split (362e63b14ce2 natives, 7ce9c49b464a aggregate) is gone. They stay controlled: the range is never moved by a release preparation or by a branch tip. See go.mod's comment and release/cronet-provenance.txt."
   },
   "clients": [
     {
