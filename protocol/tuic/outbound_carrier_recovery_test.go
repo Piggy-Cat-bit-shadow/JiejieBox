@@ -141,12 +141,16 @@ func startCarrierServer(t *testing.T, handler tuic.ServiceHandler) uint16 {
 	require.NoError(t, err)
 	packetConn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	require.NoError(t, err)
-	require.NoError(t, service.Start(packetConn))
-	t.Cleanup(func() { _ = service.Close() })
-
+	// Users BEFORE Start, which is the order NewInbound uses: the service installs its user
+	// table while nothing can be accepted yet. The other order - Start, then UpdateUsers -
+	// provokes a data race the dependency has between UpdateUsers' map replacement and a live
+	// session's read, and it is a race the product cannot reach because it never updates the
+	// table while the listener is running. See the round report's P1-5.
 	userUUID, err := uuid.FromString(carrierTestUUID)
 	require.NoError(t, err)
 	service.UpdateUsers([]int{0}, [][16]byte{userUUID}, []string{carrierTestPassword})
+	require.NoError(t, service.Start(packetConn))
+	t.Cleanup(func() { _ = service.Close() })
 	return uint16(packetConn.LocalAddr().(*net.UDPAddr).Port)
 }
 
