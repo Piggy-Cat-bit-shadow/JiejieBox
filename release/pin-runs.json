@@ -837,12 +837,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
-      "tip": "1bfba90cf5595d0399be4e5cac22d4873f0803de",
-      "pin": "1bfba90cf559",
+      "tip": "d99a6d39ed316dfbc88800738e069d95f3d6d145",
+      "pin": "d99a6d39ed31",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-03",
-      "note": "First upstream-difference item taken: the system stack's TCP NAT no longer borrows the UDP timeout, a UDP reply refreshes its session's lifetime, and Inet4DNSAddress refuses the absent-family shape instead of panicking on an empty slice. Still open from the 53-item ledger: the auto-redirect/mark/DNS family and the forwarding writes."
+      "note": "Ledger R1 consumed: the auto-redirect default marks moved out of the low fwmark bits other programs use (bits 26-28 instead of 0x2023-0x2026), so a foreign mark can no longer be read as an auto-redirect verdict and our write no longer clears another program bits. Red/green verified on Windows and Linux; no kernel/netns proof, Android compile-only."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
