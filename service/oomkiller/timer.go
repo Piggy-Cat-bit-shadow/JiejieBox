@@ -1586,10 +1586,7 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) {
 // suffix names the outcome, so the severity can match it: a report-only pass and a reset are
 // different events, and a pass that escaped the reset must not leave an Error claiming one.
 func (t *adaptiveTimer) logCrisisDecision(request *reclaimRequest, current memorySample, suffix string) {
-	reason := "memory threshold reached"
-	if request.rateTriggered {
-		reason = "memory growth rate critical"
-	}
+	reason := crisisReasonName(request)
 	if request.reportOnly {
 		t.logger.Warn(reason+suffix+", usage: ", byteformats.FormatMemoryBytes(current.usage), t.logDetails(current))
 		return
@@ -1685,9 +1682,20 @@ func (t *adaptiveTimer) crisisCheapPhaseRevokes(request *reclaimRequest) bool {
 		GainBytes:   droppedBytes(beforeReading, afterReading),
 		Mode:        t.policyMode.String(),
 	})
-	t.logger.Warn("memory crisis resolved by the non-destructive layers, network reset skipped, usage: ",
+	t.logger.Warn("memory crisis resolved by the non-destructive layers, network reset skipped (",
+		crisisReasonName(request), "), usage: ",
 		byteformats.FormatMemoryBytes(before.usage), " -> ", byteformats.FormatMemoryBytes(after.usage))
 	return true
+}
+
+// crisisReasonName names the trigger, so a revoked reset's Warning still says WHY the crisis was
+// evaluated. The reset and report-only branches carry the same fact inside their own line; without
+// it here, a log reader could not tell a threshold crisis from a growth-rate prediction.
+func crisisReasonName(request *reclaimRequest) string {
+	if request != nil && request.rateTriggered {
+		return "memory growth rate critical"
+	}
+	return "memory threshold reached"
 }
 
 // crisisStage names the destructive branch that actually ran, so a report cannot mistake a

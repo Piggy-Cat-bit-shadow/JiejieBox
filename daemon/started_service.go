@@ -98,6 +98,10 @@ type StartedService struct {
 	// cleanups are unexported), so without a seam the `return closeErr` below could be changed
 	// back to `return nil` and every test here would still pass. Production leaves it nil, and
 	// the default is the real method.
+	//
+	// Set it BEFORE the service is used; it is read without a lock. Nothing in production writes
+	// it, so the race cannot occur there, and a test that writes it does so before starting
+	// anything.
 	closeInstance func(*Instance) error
 	ctx           context.Context
 	// fakeIPIssuanceLedger is the object every Box this service builds records its fakeip issuances
