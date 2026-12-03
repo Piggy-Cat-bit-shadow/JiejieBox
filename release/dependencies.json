@@ -56,7 +56,7 @@
       "slug": "Piggy-Cat-bit-shadow/sing-quic",
       "branch": "main",
       "policy": "update",
-      "note": "The option-to-Config pass-through for QUIC; carries the owned-datagram ceiling. The Q09 fix (per-creation admission across the three shared QUIC clients, TUIC authentication inside the creation) is now main's own tip: c1b074f is both the branch head and the pin, so `check` reports identical, not AHEAD. Re-verified 2026-11-13 by reading main's history in the fork; the older note that called the pin an unmerged fix commit was written while that was true."
+      "note": "The option-to-Config pass-through for QUIC; carries the owned-datagram ceiling. The Q09 fix (per-creation admission across the three shared QUIC clients, TUIC authentication inside the creation) is main's own tip. Moved on 2026-12-03 to 072b3a8abeab: the TUIC service now authenticates against one immutable user table behind an atomic pointer - it used to replace the user map and the password map field by field, so a handshake arriving between the two assignments read a user from the new map beside a password from the old one and failed authentication intermittently while credentials were reloaded. The same pin resolves a quic-go that has quic.PacketInfo, so the module finally builds outside a consumer replace; before that every standalone check of this repository was impossible."
     },
     {
       "module": "github.com/sagernet/quic-go",
