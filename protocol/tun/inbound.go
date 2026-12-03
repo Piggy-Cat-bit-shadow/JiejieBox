@@ -600,7 +600,9 @@ func (t *Inbound) setFlowCapability() {
 func (t *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	switch stage {
 	case adapter.StartStateInitialize:
-		t.configureDNSHijack()
+		if err := t.configureDNSHijack(); err != nil {
+			return err
+		}
 		// Transports are constructed before any component starts, so this is the earliest point at
 		// which the FakeIP range is known. It is resolved once rather than per flow: the range is
 		// fixed for the transport's lifetime, and a per-flow lookup would put a manager call on the
@@ -839,7 +841,7 @@ func (t *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	return nil
 }
 
-func (t *Inbound) configureDNSHijack() {
+func (t *Inbound) configureDNSHijack() error {
 	t.dnsHijackAddress = nil
 	mode := t.tunOptions.DNSModeOrDefault()
 	t.dnsHijackByPort = mode == tun.DNSModeHijack
@@ -848,7 +850,14 @@ func (t *Inbound) configureDNSHijack() {
 	// skipped an explicitly configured address entirely, which made dns_mode:hijack accept the
 	// configuration and then send the query out as ordinary traffic.
 	if mode != tun.DNSModeHijack && (mode == tun.DNSModeDisabled || len(t.tunOptions.DNSAddress) > 0) {
-		return
+		return nil
+	}
+	// Both derivations are asked for below with their errors discarded, and that is only safe once
+	// the shape is known to HAVE a derivable answer. See validateDNSAddressDerivation: with an
+	// IPv4-only TUN whose first prefix has no successor, the derivation has nothing to name and the
+	// dependency panics while formatting its own error.
+	if err := validateDNSAddressDerivation(t.tunOptions.Inet4Address, t.tunOptions.Inet6Address, t.tunOptions.DNSAddress); err != nil {
+		return err
 	}
 	inet4DNSAddress, _ := t.tunOptions.Inet4DNSAddress()
 	inet6DNSAddress, _ := t.tunOptions.Inet6DNSAddress()
@@ -860,6 +869,40 @@ func (t *Inbound) configureDNSHijack() {
 	if mode == tun.DNSModeHijack && len(t.tunOptions.DNSAddress) > 0 && len(inet6DNSAddress) > 0 {
 		t.redirectDNSAddress = inet6DNSAddress[0]
 	}
+	return nil
+}
+
+// validateDNSAddressDerivation rejects the TUN shape whose DNS address cannot be derived.
+//
+// # What the derivation is
+//
+// sing-tun names the DNS server as the address after the first IPv4 prefix, and falls back to the
+// first IPv6 address when that prefix has no successor. Both halves can be absent at once: a /31 or
+// /32 IPv4 prefix has no address after it, and an IPv4-only TUN has no IPv6 fallback.
+//
+// # Why this is a startup error and not a silent skip
+//
+// The pinned derivation dereferences the empty IPv6 slice while building its own error message, so
+// asking it at all takes the process down during tunnel startup - a config error, reported as a
+// crash. Reaching this validation means the DNS hijack address really is required (an explicit
+// hijack mode, or one enabled without an operator-supplied address), so there is no answer to
+// substitute: the tunnel cannot honour dns_mode with this shape. The error names both ways out
+// instead of leaving the caller to decode a panic.
+//
+// # What it deliberately does not reject
+//
+// Any shape with an explicit dns_address, any shape with an IPv6 address, and any IPv4 prefix with
+// a successor (/30 or wider) is derivable and passes. This is not a general address validator.
+func validateDNSAddressDerivation(inet4Address []netip.Prefix, inet6Address []netip.Prefix, dnsAddress []netip.Addr) error {
+	if len(dnsAddress) > 0 || len(inet6Address) > 0 || len(inet4Address) == 0 {
+		return nil
+	}
+	if tun.HasNextAddress(inet4Address[0], 1) {
+		return nil
+	}
+	return E.New("tun: ", inet4Address[0], " has no address after it and no inet6 address is configured, ",
+		"so the DNS hijack address cannot be derived; set dns_address, or add an inet6 address, ",
+		"or disable dns hijack")
 }
 
 func (t *Inbound) updateRouteAddressSet(it adapter.RuleSet) {
