@@ -107,6 +107,13 @@ type reclaimRequest struct {
 	reason        string
 	rateTriggered bool
 	reportOnly    bool
+	// runtimeOnly selects the QUIET phase: it runs the runtime layer alone.
+	//
+	// The quiet phase exists for the band below the resume line, where the cheap layers are not the
+	// retention being chased - a process at 27 MiB that holds free heap spans needs the collection,
+	// and trimming caches or closing idle pools there would be churn paid for nothing. The ordinary
+	// ladder is unchanged; this flag only chooses which layers the same executor runs.
+	runtimeOnly bool
 }
 
 type memorySample struct {
@@ -380,6 +387,17 @@ type adaptiveTimer struct {
 	lastConnections int
 	lastGCCycles    uint64
 	lastRelease     time.Time
+	// quietReleaseAt and quietBaselineConnections are the quiet phase's own latch.
+	//
+	// The quiet phase exists for the band BELOW the resume line, where the ordinary ladder never
+	// runs: a process sitting at 27-28 MiB of a 50 MiB budget can still hold free Go heap spans
+	// the runtime has not returned. Its trigger is the runtime's own figure, which is not a
+	// measurement of what a collection would buy, so the phase needs a second bound that the
+	// ordinary cooldown cannot give: ONE release per quiet period. "The period ended" is defined by
+	// the observation that traffic came back above the connection count it ran at, not by a timer -
+	// a timer would turn a process that stays quiet all night into a collector loop.
+	quietReleaseAt           time.Time
+	quietBaselineConnections int
 	timerState
 }
 
@@ -627,6 +645,8 @@ func (t *adaptiveTimer) poll() {
 		}
 		if opportunity {
 			t.submitIdleLocked(sample, connections)
+		} else if !t.postCloseRequested && t.quietOpportunityLocked(sample, connections) {
+			t.submitQuietLocked(sample, connections)
 		}
 	}
 	// While an explicit request is armed but could not run (the grace has not elapsed, or a more
@@ -820,6 +840,74 @@ func (t *adaptiveTimer) submitIdleLocked(sample memorySample, connections int) b
 	}
 	t.idleInFlight = true
 	t.enqueueReclaimLocked(&reclaimRequest{kind: reclaimIdle, sample: sample, connections: connections})
+	return true
+}
+
+// quietOpportunityLocked answers whether the quiet phase may run ONE runtime release now.
+//
+// # Why this exists at all
+//
+// The ordinary ladder is gated on being at or above the resume line, so a process that settles
+// below it - the 27-28 MiB steady state this fork has measured on a 50 MiB budget - never runs a
+// collection, even when the runtime itself reports free spans it could return. The retention in
+// that band is not the caches or the pools: it is the Go heap the runtime is holding.
+//
+// # Why each condition is here
+//
+//   - below the resume line, because above it the ordinary ladder already owns the decision;
+//   - a MEASURED footprint, because an unmeasurable one reads as zero and would satisfy "below
+//     resume" for the wrong reason;
+//   - the runtime's own reclaimable figure at or above the benefit floor, because that is the only
+//     evidence that a collection would return anything - a completed GC is not evidence, since
+//     FreeOSMemory runs one itself;
+//   - one release per quiet period, re-armed when traffic genuinely comes back. Without the latch
+//     this becomes a collection every cooldown for a process that is simply idle all night.
+func (t *adaptiveTimer) quietOpportunityLocked(sample memorySample, connections int) bool {
+	if !t.belowResume(sample) || sample.footprintUnavailable {
+		return false
+	}
+	if t.idleInFlight || t.pressureInFlight || t.crisisInFlight ||
+		t.pendingReclaim != nil || t.inFlightReclaim != reclaimNone {
+		return false
+	}
+	now := t.clockNow()
+	if now.Sub(t.lastRelease) < defaultReleaseInterval {
+		return false
+	}
+	if !t.quietReleaseAt.IsZero() {
+		if now.Sub(t.quietReleaseAt) < defaultIdleCooldown {
+			return false
+		}
+		// One release per quiet period: the next one is owed only once traffic has come back
+		// above the level it ran at. A session that opens and closes again is not "traffic came
+		// back" - it must rise meaningfully, which is the same floor the idle ladder uses.
+		if !hasMeaningfulRise(t.quietBaselineConnections, connections) {
+			return false
+		}
+	}
+	reclaimable := readRuntimeReclaimableBytes()
+	if t.runtimeReclaimable != nil {
+		reclaimable = t.runtimeReclaimable()
+	}
+	return reclaimable >= defaultIdleBenefitFloor
+}
+
+// submitQuietLocked queues the runtime-only pass, recording the quiet period it belongs to.
+func (t *adaptiveTimer) submitQuietLocked(sample memorySample, connections int) bool {
+	if t.reclaimStopped || t.idleInFlight || t.crisisInFlight || t.pressureInFlight ||
+		t.pendingReclaim != nil || t.inFlightReclaim != reclaimNone {
+		return false
+	}
+	t.idleInFlight = true
+	t.lastRelease = t.clockNow()
+	t.quietReleaseAt = t.lastRelease
+	t.quietBaselineConnections = connections
+	t.enqueueReclaimLocked(&reclaimRequest{
+		kind:        reclaimIdle,
+		sample:      sample,
+		connections: connections,
+		runtimeOnly: true,
+	})
 	return true
 }
 
@@ -1037,6 +1125,18 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 	// report claim the most expensive layer on a pass that never reached it. The recorded stage is
 	// derived from this list, so the stage is the last layer the pass really reached.
 	layers := make([]string, 0, 3)
+
+	// The quiet phase: below the resume line, the runtime layer is the only one that owns the
+	// retention being chased. See quietOpportunityLocked.
+	if request.runtimeOnly {
+		if t.shouldFreeOSMemory(request.sample) {
+			t.freeOSMemoryNow()
+			layers = append(layers, reclaimLayerRuntime)
+		}
+		after := t.readFootprint()
+		t.finishLayeredReclaim(reclaimActionKindIdle, before, after, layeredStage(layers, " (quiet)"), cacheEntries)
+		return
+	}
 
 	// L1: expired cache entries. This is deliberately first: it has no connection ownership at all.
 	if t.trimCaches != nil {
@@ -1841,6 +1941,13 @@ func hasMeaningfulDrop(previous int, current int) bool {
 		return false
 	}
 	return previous-current >= max(defaultReleaseShrinkFloor, previous/defaultReleaseShrinkDivisor)
+}
+
+// hasMeaningfulRise is hasMeaningfulDrop in the other direction: it reports that `current` is
+// meaningfully ABOVE `previous`. It exists so "traffic came back" is judged with the same floor as
+// "traffic went away", rather than with a second constant that could drift from it.
+func hasMeaningfulRise(previous int, current int) bool {
+	return hasMeaningfulDrop(current, previous)
 }
 
 func readGCCycles() uint64 {
