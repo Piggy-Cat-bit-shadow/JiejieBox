@@ -891,18 +891,28 @@ func (t *Inbound) configureDNSHijack() error {
 //
 // # What it deliberately does not reject
 //
-// Any shape with an explicit dns_address, any shape with an IPv6 address, and any IPv4 prefix with
-// a successor (/30 or wider) is derivable and passes. This is not a general address validator.
+// Any shape with an explicit dns_address passes. Otherwise a shape passes when at least one
+// configured family has a prefix with a successor, because that is what the derivation needs to
+// name an address. This is not a general address validator.
 func validateDNSAddressDerivation(inet4Address []netip.Prefix, inet6Address []netip.Prefix, dnsAddress []netip.Addr) error {
-	if len(dnsAddress) > 0 || len(inet6Address) > 0 || len(inet4Address) == 0 {
+	if len(dnsAddress) > 0 {
 		return nil
 	}
-	if tun.HasNextAddress(inet4Address[0], 1) {
+	if len(inet4Address) > 0 && tun.HasNextAddress(inet4Address[0], 1) {
 		return nil
 	}
-	return E.New("tun: ", inet4Address[0], " has no address after it and no inet6 address is configured, ",
-		"so the DNS hijack address cannot be derived; set dns_address, or add an inet6 address, ",
-		"or disable dns hijack")
+	if len(inet6Address) > 0 && tun.HasNextAddress(inet6Address[0], 1) {
+		return nil
+	}
+	// Neither family can name a DNS server. The IPv4-only form is the one that used to PANIC
+	// (the derivation formats its error with the empty IPv6 slice); the IPv6-only /127-/128 and
+	// the "both families exhausted" forms used to return an error the caller discarded, so the
+	// tunnel started with dns_mode: hijack and an empty hijack list - accepted but not acting.
+	// All of them are refused here, with the configured prefixes named so the operator can see
+	// which one to widen.
+	return E.New("tun: no DNS hijack address can be derived from inet4=", fmt.Sprint(inet4Address),
+		" inet6=", fmt.Sprint(inet6Address),
+		"; set dns_address, or widen a prefix so it has an address after it, or disable dns hijack")
 }
 
 func (t *Inbound) updateRouteAddressSet(it adapter.RuleSet) {

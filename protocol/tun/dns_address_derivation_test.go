@@ -113,3 +113,48 @@ func TestConfigureDNSHijackDoesNotValidateADisabledMode(t *testing.T) {
 	require.NoError(t, inbound.configureDNSHijack())
 	require.Empty(t, inbound.dnsHijackAddress)
 }
+
+// The same dead end exists in the IPv6-only shape, and it failed SILENTLY rather than panicking:
+// the derivation returned an error the caller discarded, so dns_mode:hijack was accepted with an
+// empty hijack list - configured but not acting. Both are refused now.
+func TestConfigureDNSHijackReportsAnUnderivableIPv6OnlyAddress(t *testing.T) {
+	for _, testCase := range []struct {
+		name    string
+		options tun.Options
+	}{
+		{"v6 only /128", tun.Options{
+			Inet6Address: []netip.Prefix{netip.MustParsePrefix("fdfe:dcba:9876::1/128")},
+			DNSMode:      tun.DNSModeHijack,
+		}},
+		{"v6 only /127", tun.Options{
+			Inet6Address: []netip.Prefix{netip.MustParsePrefix("fdfe:dcba:9876::1/127")},
+			DNSMode:      tun.DNSModeHijack,
+		}},
+		{"v4 /32 plus v6 /128, both without a successor", tun.Options{
+			Inet4Address: []netip.Prefix{netip.MustParsePrefix("172.19.0.1/32")},
+			Inet6Address: []netip.Prefix{netip.MustParsePrefix("fdfe:dcba:9876::1/128")},
+			DNSMode:      tun.DNSModeHijack,
+		}},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			inbound := &Inbound{tunOptions: testCase.options}
+			err := inbound.configureDNSHijack()
+			require.Error(t, err,
+				"a hijack mode with no derivable address must not be accepted silently")
+			require.Contains(t, err.Error(), "dns_address")
+		})
+	}
+}
+
+// An IPv6 prefix WITH a successor is a valid fallback and keeps working.
+func TestConfigureDNSHijackAcceptsAnIPv6Successor(t *testing.T) {
+	inbound := &Inbound{
+		tunOptions: tun.Options{
+			Inet6Address: []netip.Prefix{netip.MustParsePrefix("fdfe:dcba:9876::1/126")},
+			DNSMode:      tun.DNSModeHijack,
+		},
+	}
+
+	require.NoError(t, inbound.configureDNSHijack())
+	require.Equal(t, []netip.Addr{netip.MustParseAddr("fdfe:dcba:9876::2")}, inbound.dnsHijackAddress)
+}
