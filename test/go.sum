@@ -80,8 +80,8 @@ github.com/Piggy-Cat-bit-shadow/sing-anytls v0.0.0-20261202035130-5400ffb66368 h
 github.com/Piggy-Cat-bit-shadow/sing-anytls v0.0.0-20261202035130-5400ffb66368/go.mod h1:ZjH8X9awKp6xdfgbJJZXH76Q0RNbDxxV/fgkXvt083o=
 github.com/Piggy-Cat-bit-shadow/sing-quic v0.7.2-0.20261203094718-072b3a8abeab h1:rg4Xg7VeZ2Cg8m++Q9ttiRDKqn75xVDmctlCs+ICbAY=
 github.com/Piggy-Cat-bit-shadow/sing-quic v0.7.2-0.20261203094718-072b3a8abeab/go.mod h1:+qiU6WcGt0ay08T1yAedt/VRoPXJJZMMi8sNS17DUiE=
-github.com/Piggy-Cat-bit-shadow/sing-tun v0.9.7-0.20261203085715-1bfba90cf559 h1:+vzXYkPyc/CoUOca08ffEM07eJxCJ7F3/08wixepIwE=
-github.com/Piggy-Cat-bit-shadow/sing-tun v0.9.7-0.20261203085715-1bfba90cf559/go.mod h1:JxmxIS7tDJmjfsPe+RynTBiNn0pPiEEKuXuH2r7aESw=
+github.com/Piggy-Cat-bit-shadow/sing-tun v0.9.7-0.20261203101635-d99a6d39ed31 h1:ZE864sOtgml6TieSyR6mMA0py92P1joyXkhiceDoyok=
+github.com/Piggy-Cat-bit-shadow/sing-tun v0.9.7-0.20261203101635-d99a6d39ed31/go.mod h1:JxmxIS7tDJmjfsPe+RynTBiNn0pPiEEKuXuH2r7aESw=
 github.com/Piggy-Cat-bit-shadow/utls v1.8.8-0.20261128220229-39d9a35c3b5b h1:/nC43LSXpXpBHpDoZDqIVU46OyH2pAhPxuNMLHPrMLw=
 github.com/Piggy-Cat-bit-shadow/utls v1.8.8-0.20261128220229-39d9a35c3b5b/go.mod h1:kncGGVhFaoGn5M3pFe3SXhZCzsbCJayNOH4UEqTKTko=
 github.com/Piggy-Cat-bit-shadow/wireguard-go v0.8.0-awg.4.0.20261203090146-6e9469b264c1 h1:T7OMkcFCqK0jolA8yHJ9T9rGrMjWwsehP7kcXnPWfqA=
