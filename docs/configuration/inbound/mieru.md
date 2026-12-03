@@ -21,7 +21,8 @@ icon: material/new-box
   ],
   "mtu": 1400,
   "traffic_pattern": "",
-  "user_hint_is_mandatory": false
+  "user_hint_is_mandatory": false,
+  "tcp_idle_timeout": "30m"
 }
 ```
 
@@ -81,6 +82,26 @@ or `mita describe config`. When set, it must be the pattern the clients use.
 
 Require every client to present a user-name hint matching a configured user
 before a session is authenticated. Default: `false`.
+
+#### tcp_idle_timeout
+
+A Go duration string (`600s`, `15m`, `1h30m`) after which the server closes a
+TCP connection to a client when no bytes have been read or written in either
+direction for that long. Every session sharing the connection is closed with
+it; the UDP transport is unaffected.
+
+Minimum: `1m`. A shorter value, or a string that is not a Go duration, fails the
+inbound at startup with an error naming `tcp_idle_timeout`.
+
+Default: empty, which disables the timeout. The SDK then keeps an idle underlay
+open until the client closes it or the process exits, so a server carrying many
+short sessions holds their sessions and buffers for as long as the connection
+lives.
+
+This is the Mieru SDK's own session-manager setting, not a sing-box idle policy:
+the SDK owns the teardown. The value is validated when the inbound configuration
+is built (the SDK rejects anything below one minute), so a typo is reported
+against this field instead of surfacing later as a session that never expires.
 
 ### Notes
 

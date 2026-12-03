@@ -21,7 +21,8 @@ icon: material/new-box
   ],
   "mtu": 1400,
   "traffic_pattern": "",
-  "user_hint_is_mandatory": false
+  "user_hint_is_mandatory": false,
+  "tcp_idle_timeout": "30m"
 }
 ```
 
@@ -75,6 +76,21 @@ Mieru UDP 传输使用的 L2 载荷大小。有效范围：`1280` 到 `1500`。�
 #### user_hint_is_mandatory
 
 要求客户端在认证前提供匹配已配置用户的用户名提示。默认：`false`。
+
+#### tcp_idle_timeout
+
+Go 时长字符串（`600s`、`15m`、`1h30m`）。服务端与客户端之间的 TCP 连接在双向
+都没有读写字节达到该时长后关闭；共享该连接的会话一并关闭，UDP 传输不受影响。
+
+最小值：`1m`。小于该值或不是合法 Go 时长时，inbound 在启动阶段失败，错误会点名
+`tcp_idle_timeout`。
+
+默认：空，即禁用超时。此时 SDK 会让空闲底层连接一直保留到客户端关闭或进程退出，
+承载大量短会话的服务端会一直持有这些会话与缓冲。
+
+这是 Mieru SDK 自身会话管理器的设置，不是 sing-box 的空闲策略：连接拆除由 SDK
+负责。该值在构建 inbound 配置时校验（SDK 拒绝小于一分钟的值），因此拼写错误会在
+该字段上报错，而不是在之后表现为一个永不过期的会话。
 
 ### 说明
 
