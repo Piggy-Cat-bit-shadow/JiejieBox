@@ -3,6 +3,7 @@
 package naive
 
 import (
+	"context"
 	"testing"
 
 	"github.com/sagernet/cronet-go"
@@ -45,27 +46,36 @@ func TestPinnedCronetCodecHasSafeFrameGeometry(t *testing.T) {
 	require.Error(t, cronet.ValidateExtraHeaders(map[string]string{"Padding": ""}),
 		`extra_headers {"Padding": ""} must be rejected: it desynchronises the framing`)
 
-	// A NaiveConn must advertise a geometry that fits the reference ceiling:
+	// The geometry the pinned codec advertises must fit the reference ceiling:
 	//
-	//	frontHeadroom + WriterMTU + RearHeadroom <= 65536
+	//	frontHeadroom + WriterMTU + RearHeadroom == 65536
 	//
-	// The unfixed codec returned 3 + 65535 + 255 = 65793.
+	// These numbers come FROM the pinned dependency, not from constants restated here. The previous
+	// version of this block computed 65536-3-255 and asserted it was 65278, which is true in any
+	// revision and could never fail - it was pinning arithmetic in this file, not the codec. A
+	// NaiveConn cannot be built without a live Cronet stream, but the three geometry methods are
+	// exported on the type and are computed from the module's framing constants, so the value is
+	// readable from a NaiveConn constructed without one.
 	//
-	// A NaiveConn cannot be constructed without a live Cronet stream, so the
-	// geometry is checked through the type's documented contract instead: a
-	// zero-value paddingConn is unexported, but the interface arithmetic is asserted
-	// here against the constants the vectors pin, and the codec itself is covered by
-	// cronet-go's own tests (testdata/naive_padding_vectors.json).
-	const (
-		maxFrameSize      = 65536
-		frontHeadroom     = 3
-		maxPadding        = 255
-		expectedWriterMTU = maxFrameSize - frontHeadroom - maxPadding
-	)
-	require.Equal(t, 65278, expectedWriterMTU,
-		"writerMTU must be 65536 - 3 - 255; a larger value advertises a geometry no "+
-			"frame can satisfy")
-	require.LessOrEqual(t, frontHeadroom+expectedWriterMTU+maxPadding, maxFrameSize)
+	// The unfixed codec advertised 3 + 65535 + 255 = 65793; the guard must fail on it again if a
+	// future pin brings it back.
+	geometry, ok := cronet.NewNaiveConn(context.Background(), nil, nil).(interface {
+		FrontHeadroom() int
+		RearHeadroom() int
+		WriterMTU() int
+	})
+	require.True(t, ok, "the pinned cronet-go must keep the codec geometry readable on its NaiveConn")
+	const maxFrameSize = 65536
+	frontHeadroom := geometry.FrontHeadroom()
+	writerMTU := geometry.WriterMTU()
+	rearHeadroom := geometry.RearHeadroom()
+	require.Equal(t, maxFrameSize, frontHeadroom+writerMTU+rearHeadroom,
+		"the pinned codec must advertise a geometry that fits the reference frame ceiling; "+
+			"front=%d writerMTU=%d rear=%d", frontHeadroom, writerMTU, rearHeadroom)
+	require.Equal(t, 3, frontHeadroom, "the frame header is 3 bytes")
+	require.Equal(t, 255, rearHeadroom, "the padding window is 0..255 bytes")
+	require.LessOrEqual(t, writerMTU, maxFrameSize-frontHeadroom-rearHeadroom,
+		"writerMTU must leave room for its own header and the maximum padding")
 
 	// ValidateExtraHeaders must be wired into the constructor, not merely exported.
 	// NewNaiveClient needs the native library to get past checkLibrary, but the
