@@ -2,18 +2,23 @@
 #
 # Assert that docs/fork/sing-tun-107-ledger.md still describes the tree it claims to describe.
 #
-# The ledger says the sing-tun merge carried 160 files and the pin carries 156, that the 53
-# deferred admission rows collapse into 42 items, and that those items split 15 closed / 24 B2 /
-# 1 B3 / 2 Hako. Every one of those numbers is hardcoded here ON PURPOSE: when the pin moves or
-# the fork's history is rewritten, this script fails instead of letting the ledger quietly
-# describe a tree nobody ships. A failing number is not a bug in the script; it means the ledger
-# has to be re-adjudicated against the new pin.
+# The ledger says the sing-tun merge carried 160 files, the consumed pin carries 162, and the pin
+# added 65 more; that the 53 deferred admission rows collapse into 42 items; that those items split
+# 15 closed at B1 / 5 closed by B2-1 / 11 by B2-2 / 4 by B2-3 / 7 open; and that every item's
+# evidence anchor resolves at the pin. Every one of those numbers and anchors is hardcoded here ON
+# PURPOSE: when the pin moves or the fork's history is rewritten, this script fails instead of
+# letting the ledger quietly describe a tree nobody ships. A failing number is not a bug in the
+# script; it means the ledger has to be re-adjudicated against the new pin.
+#
+# The script also fails when the superseded pin string or the superseded file counts reappear in
+# the ledger: a rewrite that fixes the header but leaves §3-§6 describing the previous pin is the
+# exact defect this check exists for.
 #
 # Usage:
 #   docs/fork/sing-tun-107-ledger-check.sh [--ledger FILE]
 #
 # The fork repository is found via $SING_TUN_REPO, then ../sing-tun, then the audit machine's
-# checkout. Finding no repository is exit 2 ("I could not look"), never exit 0.
+# checkout. Finding no unreadable repository is exit 2 ("I could not look"), never exit 0.
 #
 # Exit codes: 0 all assertions hold; 1 drift; 2 environment (no git, no fork repo, no ledger).
 
@@ -55,6 +60,11 @@ command -v git >/dev/null 2>&1 || fail_env "git is not on PATH"
 [ -f "$root/release/source-lock.json" ] || fail_env "release/source-lock.json not found under $root"
 
 expected_pin="b9fa95ba62b7"
+upstream_base="f1dd9d4d8bb9"
+merge_commit="586d2d0bc32f"
+# The fork commits the ledger's per-item columns name: B1's recheck pin and pin fix, then the three
+# batch commits and their merges. Losing one of them means the evidence chain is no longer readable.
+evidence_commits="d99a6d39 1bfba90 1299ec2 8f17b1f 9eb6a66 38588a5"
 
 replace_line="$(grep -E '^replace github\.com/sagernet/sing-tun =>' "$root/go.mod" || true)"
 [ -n "$replace_line" ] || fail "go.mod has no sing-tun replace directive"
@@ -84,13 +94,33 @@ done
 [ -n "$fork_repo" ] || fail_env "sing-tun checkout not found; set SING_TUN_REPO to its path"
 echo "PASS repo: $fork_repo"
 
-for sha in f1dd9d4d8bb9 586d2d0bc32f "$expected_pin"; do
-	git -C "$fork_repo" cat-file -e "${sha}^{commit}" 2>/dev/null ||
-		fail "commit $sha is missing from $fork_repo"
+# Reading a checkout owned by another account fails with "dubious ownership" unless the path is
+# trusted. Try the trusted form first, and treat "cannot read at all" as environment (exit 2), so a
+# permission problem is never reported as a missing commit.
+fork_git_prefixed=1
+if git -c safe.directory="$fork_repo" -C "$fork_repo" rev-parse --git-dir >/dev/null 2>&1; then
+	fork_git_prefixed=1
+elif git -C "$fork_repo" rev-parse --git-dir >/dev/null 2>&1; then
+	fork_git_prefixed=0
+else
+	fail_env "git cannot read $fork_repo (unsafe ownership?); trust the path or set SING_TUN_REPO"
+fi
+
+fg() {
+	if [ "$fork_git_prefixed" = 1 ]; then
+		git -c safe.directory="$fork_repo" -C "$fork_repo" "$@"
+	else
+		git -C "$fork_repo" "$@"
+	fi
+}
+
+for sha in $upstream_base "$merge_commit" "$expected_pin" $evidence_commits; do
+	fg cat-file -e "${sha}^{commit}" 2>/dev/null || fail "commit $sha is missing from $fork_repo"
 done
+echo "PASS evidence: base, merge, pin and the six evidence commits resolve"
 
 shortstat() {
-	git -C "$fork_repo" diff --shortstat "$1" "$2" |
+	fg diff --shortstat "$1" "$2" |
 		sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]\{1,\}/ /g'
 }
 
@@ -107,20 +137,36 @@ expect_shortstat() {
 }
 
 # The merge that the two documents described as "zero difference".
-expect_shortstat "f1dd9d4..586d2d0 (the merge)" f1dd9d4d8bb9 586d2d0bc32f \
+expect_shortstat "f1dd9d4..586d2d0 (the merge)" "$upstream_base" "$merge_commit" \
 	"160 files changed, 14452 insertions(+), 5518 deletions(-)"
 # The commit this tree consumes.
-expect_shortstat "f1dd9d4..$expected_pin (the pin)" f1dd9d4d8bb9 "$expected_pin" \
+expect_shortstat "f1dd9d4..$expected_pin (the pin)" "$upstream_base" "$expected_pin" \
 	"162 files changed, 16516 insertions(+), 3953 deletions(-)"
 # What the pin added on top of the merge.
-expect_shortstat "586d2d0..$expected_pin" 586d2d0bc32f "$expected_pin" \
+expect_shortstat "586d2d0..$expected_pin" "$merge_commit" "$expected_pin" \
 	"65 files changed, 4725 insertions(+), 1096 deletions(-)"
 
 # Ancestry is not content: f1dd9d4 must be a parent AND the tree must still differ.
-if ! git -C "$fork_repo" rev-list --parents -n 1 586d2d0bc32f | grep -q " f1dd9d4d8bb9"; then
+if ! fg rev-list --parents -n 1 "$merge_commit" | grep -q " $upstream_base"; then
 	fail "586d2d0 is no longer grafted onto f1dd9d4"
 fi
 echo "PASS graft: 586d2d0 lists f1dd9d4d8bb9 as a parent"
+
+# The ledger's inheritance argument: B2-3's tree is the pin's tree, and the B2-1/B2-2 evidence
+# paths are byte-identical at the pin. If either stops holding, "inherit" in §3 becomes a lie.
+if [ "$(fg rev-parse "$expected_pin^{tree}")" != "$(fg rev-parse '38588a5^{tree}')" ]; then
+	fail "38588a5's tree is no longer the pin's tree; B2-3 evidence is not final-pin evidence"
+fi
+echo "PASS inherit: 38588a5 tree == $expected_pin tree"
+
+if ! fg diff --quiet 9eb6a66614ee "$expected_pin" -- \
+	redirect_linux.go redirect_iptables.go redirect_nftables.go redirect_nftables_exprs.go \
+	redirect_nftables_rules.go redirect_dns.go nfqueue_linux.go monitor_linux.go \
+	monitor_linux_default.go monitor_darwin.go monitor_darwin_rib.go monitor_shared.go \
+	monitor_windows.go tun_linux.go tun_windows.go tun_interface_windows.go; then
+	fail "a B2-1/B2-2 evidence path changed after 9eb6a66; the ledger's inherited rows need a rerun"
+fi
+echo "PASS inherit: the B2-1/B2-2 evidence paths are unchanged at the pin"
 
 # --- the ledger's own counts -----------------------------------------------------------------
 
@@ -136,34 +182,58 @@ if [ "$item_rows" != "42" ]; then
 fi
 echo "PASS rows: 42 items"
 
-count_disposition() {
-	awk -F'|' -v prefix="$1" '
+count_status() {
+	awk -F'|' -v want="$1" '
 		$0 ~ /^\| [RGTIPF][0-9]+ \|/ {
-			d = $4
-			gsub(/^[ \t]+|[ \t]+$/, "", d)
-			if (index(d, prefix) == 1) n++
+			s = $4
+			gsub(/^[ \t]+|[ \t]+$/, "", s)
+			if (s == want) n++
 		}
 		END { print n + 0 }
 	' "$ledger"
 }
 
-check_disposition() {
+check_status() {
 	label="$1"
-	prefix="$2"
+	want="$2"
 	expected="$3"
-	actual="$(count_disposition "$prefix")"
+	actual="$(count_status "$want")"
 	if [ "$actual" != "$expected" ]; then
-		fail "disposition $label: expected $expected items, got $actual"
+		fail "final status $label: expected $expected items, got $actual"
 	fi
-	echo "PASS disposition $label: $actual"
+	echo "PASS status $label: $actual"
 }
 
-check_disposition "Closed" 'Closed (X-' 15
-check_disposition "B2" 'Kept (B2-' 24
-check_disposition "B3" 'Kept (B3-' 1
-check_disposition "Hako" 'Hako (H-' 2
+check_status "closed-by-B1" 'closed-by-B1' 15
+check_status "closed-by-B2-1" 'closed-by-B2-1' 5
+check_status "closed-by-B2-2" 'closed-by-B2-2' 11
+check_status "closed-by-B2-3" 'closed-by-B2-3' 4
+check_status "open" 'open' 7
 
-# The numbers must also be present in the prose a reader trusts, not only in this script.
+unknown_status="$(awk -F'|' '
+	$0 ~ /^\| [RGTIPF][0-9]+ \|/ {
+		s = $4
+		gsub(/^[ \t]+|[ \t]+$/, "", s)
+		if (s != "closed-by-B1" && s != "closed-by-B2-1" && s != "closed-by-B2-2" &&
+			s != "closed-by-B2-3" && s != "open") n++
+	}
+	END { print n + 0 }
+' "$ledger")"
+if [ "$unknown_status" != "0" ]; then
+	fail "$unknown_status item rows carry a status that is not one of the five tokens"
+fi
+echo "PASS status: every item row uses one of the five tokens"
+
+# The superseded pin and the superseded counts must not come back. These literals are the previous
+# adjudication's numbers; a ledger that still carries them is describing the old pin again.
+for stale in "583a76e" "156 files changed" "14989 insertions" "2374 insertions"; do
+	if grep -qF -e "$stale" "$ledger"; then
+		fail "the ledger still contains the superseded value '$stale'"
+	fi
+done
+echo "PASS stale: the superseded pin and file counts are gone"
+
+# The final numbers must also be present in the prose a reader trusts, not only in this script.
 grep -qF "160 files changed, 14452 insertions(+), 5518 deletions(-)" "$ledger" ||
 	fail "the ledger no longer states the merge delta"
 grep -qF "162 files changed, 16516 insertions(+), 3953 deletions(-)" "$ledger" ||
@@ -172,4 +242,88 @@ grep -qF "65 files changed, 4725 insertions(+), 1096 deletions(-)" "$ledger" ||
 	fail "the ledger no longer states the merge-to-pin delta"
 echo "PASS prose: the three deltas are written down"
 
-echo "PASS: sing-tun-107 ledger matches pin $expected_pin (160/156/24 files, 53 rows, 42 items: 15 closed, 24 B2, 1 B3, 2 Hako)"
+# --- the 42 item anchors ---------------------------------------------------------------------
+#
+# One literal per row, read at the pin, plus the token the ledger's own row must name. `sym` must
+# be present in the named paths; `absent` is the evidence for an open or deliberately-not-adopted
+# row and must still return nothing. A row whose anchor moved because the code was rewritten (not
+# merely moved) fails here on purpose; so does a ledger row whose evidence column names a different
+# symbol than the one this check proves exists.
+anchor_rows=0
+while IFS='|' read -r item kind pattern paths token; do
+	case "$item" in
+	'' | '#'*) continue ;;
+	esac
+	# shellcheck disable=SC2086 # the paths column is a deliberate word list
+	if [ "$kind" = "sym" ]; then
+		if ! fg grep -q -F -e "$pattern" "$expected_pin" -- $paths; then
+			fail "$item: '$pattern' is missing from $paths at $expected_pin"
+		fi
+	elif [ "$kind" = "absent" ]; then
+		if fg grep -q -F -e "$pattern" "$expected_pin" -- $paths; then
+			fail "$item: '$pattern' still exists in $paths at $expected_pin; the ledger calls it absent"
+		fi
+	else
+		fail "$item: unknown anchor kind '$kind'"
+	fi
+	row_text="$(grep -E "^\| $item \|" "$ledger" | head -n 1 || true)"
+	[ -n "$row_text" ] || fail "$item has no row in the item table"
+	if ! printf '%s' "$row_text" | grep -qF -e "$token"; then
+		fail "$item's ledger row does not name '$token'"
+	fi
+	anchor_rows=$((anchor_rows + 1))
+done <<'ANCHORS'
+R1|sym|= 0x04000000|redirect.go|0x04000000
+R2|sym|func (h *dnsHijackHandler) JudgeFlow|redirect_dns.go|dnsHijackHandler
+R3|sym|func (r *autoRedirect) enableForwarding()|redirect_linux.go|enableForwarding
+R4|sym|InterfaceChanged(oldInterface, newInterface)|monitor_shared.go|InterfaceChanged
+R5|sym|func (r *autoRedirect) nftablesUnreachableFamily()|redirect_nftables_rules.go|nftablesUnreachableFamily
+R6|sym|func (r *autoRedirect) UpdateRouteAddressSet()|redirect_linux.go|UpdateRouteAddressSet
+R7|sym|func (r *autoRedirect) configureMarks(enableTProxy bool)|redirect_linux.go|configureMarks
+R8|sym|--ctstate|redirect_iptables.go|--ctstate NEW,RELATED
+R9|sym|r.preroutingReject = true|redirect_linux.go|preroutingReject
+R10|sym|^markMask|redirect_nftables_exprs.go|nftablesMarkSet
+R11|sym|RTN_UNICAST|monitor_linux_default.go|RTN_UNICAST
+R12|sym|/proc/sys/net/ipv4/ip_forward|redirect_linux.go|ip_forward
+R13|sym|rp_filter|redirect_linux.go|rp_filter
+R14|sym|missing nft_fib_inet kernel module|redirect_linux.go|nft_fib
+R15|sym|isNetworkUpdate|monitor_linux.go|isNetworkUpdate
+R16|sym|icmp-net-unreachable|redirect_iptables.go|icmp-net-unreachable
+R17|sym|CONNMARK|redirect_iptables.go|--set-xmark
+R18|sym|outputMarkMask|redirect_linux.go|ctMarkMask
+R19|sym|func (r *autoRedirect) loadRouteAddressSets()|redirect_linux.go|loadRouteAddressSets
+R20|sym|func InterfaceChanged(|monitor.go|InterfaceChanged
+G1|sym|func systemListenConfig(|stack_system.go|systemListenConfig
+G2|sym|clear(e.frames[:count])|stack_go_engine.go|clear(e.frames[:count])
+G3|sym|ICMPErrorNoRoute|stack_gvisor_icmp.go|ICMPErrorNoRoute
+G4|absent|TestDarwinPacket|.|TestDarwinPacket
+G5|sym|func (s *System) processIPv4(|stack_system.go|writeBack
+G6|sym|tcpNATIdleTimeout|stack_system.go|tcpNATIdleTimeout
+G7|sym|func (c *UDPNatConn) refreshLifetime()|udp_nat.go|refreshLifetime
+G8|sym|ReadWaitOptions{FrontHeadroom: w.FrontHeadroom()}|stack_system.go|ReadWaitOptions{FrontHeadroom}
+G9|absent|OpenUDPSession|.|OpenUDPSession
+G10|sym|readRetry.Wait()|stack_go_engine.go|readRetry.Wait()
+G10|absent|setDeviceReadEnabled|.|setDeviceReadEnabled
+G11|sym|writeVector|stack_go_splice.go|writeVector
+T1|sym|uidRangeChecked|tun_linux.go|uidRangeChecked
+T2|sym|dnsovertls|tun_linux.go|dnsovertls
+T3|sym|DNSServerAddress()|tun.go|DNSServerAddress
+T4|sym|setUDPOffload|tun_linux.go|setUDPOffload
+T5|absent|restoreWeakHostSend|.|restoreWeakHostSend
+I1|sym|controlFunc func(destination netip.Addr)|ping/port.go|controlFunc
+I2|absent|familyEndpoint|.|familyEndpoint
+I2|sym|ConnectDestination|ping/port.go|ConnectDestination
+I3|absent|maxSize|ping/|maxSize
+P1|absent|BufferProfile|.|BufferProfile
+P2|sym|type goMemoryIO struct|stack_go_io_memory.go|goMemoryIO
+F1|sym|func (r *portReturn) classifyFragment(|flow_fragment.go|classifyFragment
+ANCHORS
+
+# 42 rows, plus the two extra assertions for G10 and I2.
+if [ "$anchor_rows" != "44" ]; then
+	fail "the anchor table ran $anchor_rows assertions, want 44 (42 items + G10/I2 second assertions)"
+fi
+echo "PASS anchors: 42/42 item rows resolve at $expected_pin (44 assertions)"
+
+echo "PASS: sing-tun-107 ledger matches pin $expected_pin — deltas 160/162/65 files, 53 source rows," \
+	"42 items split 15 closed at B1 / 5 by B2-1 / 11 by B2-2 / 4 by B2-3 / 7 open, all 42 anchors at the pin"

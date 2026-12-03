@@ -19,7 +19,7 @@ two claims were missing. The two documents now point here instead of restating t
 | Pin delta vs `f1dd9d4` | **162 files changed, 16516 insertions(+), 3953 deletions(-)** |
 | Merge → pin | **65 files changed, 4725 insertions(+), 1096 deletions(-)** |
 | Logical items | 42 (53 rows; duplicate subjects collapse — see §2) |
-| Disposition | Closed 15 · kept for B2 24 · kept for B3 1 · Hako-TUN 2 |
+| Final status after B2-1/B2-2/B2-3 | Closed at B1 15 · closed by B2-1 5 · by B2-2 11 · by B2-3 4 · open 7 |
 
 **Ancestry is not content.** `586d2d0` has `f1dd9d4` as a second parent, and the tree still
 differs from it by 160 files. The same mistake was made in the consuming repository, where
@@ -118,128 +118,172 @@ Everything else is 1 row → 1 item. `53 − 11 = 42`.
 
 ---
 
-## 3. The 42 items: mechanism, disposition, evidence anchor
+## 3. The 42 items at the final pin
 
-Legend.
+Every row ends in exactly one of five states.
 
-- **Closed (X-nn)** — no further work in B2/B3. The behaviour is either already in the pinned tree
-  (`X-02`), reached by the fork's own mechanism (`X-03`), deliberately not adopted (`X-04`), or was
-  fixed by a pin this round consumed (`X-05`).
-- **Kept (B2-nn / B3-nn)** — owned by that batch; the B line does not implement it here. The batch
-  handoff carries the red/green evidence.
-- **Hako (H-nn)** — owned by the Hako-TUN project (T02/T03); the B line only owns the consumption
-  and acceptance interface.
+- **`closed-by-B1`** — B1 closed it while re-checking the fork at `d99a6d3` (or at `1bfba90` for the
+  pin fixes that batch consumed), under X-02 (the fork already has the behaviour), X-03 (the fork's
+  own mechanism reaches the same goal), X-04 (deliberately not adopted) or X-05 (fixed by a pin this
+  branch consumes). No B2 batch owed work.
+- **`closed-by-B2-1` / `-B2-2` / `-B2-3`** — that batch implemented or evidenced it and closed it.
+  The "Landed in" column names the fork commit carrying the code: `1299ec2` (B2-1), `8f17b1f`
+  (B2-2), `38588a5` (B2-3). Two rows arrived with an earlier commit but were closed by B2-2's
+  evidence; they say so.
+- **`open`** — not implemented. The last column names the dependency and who owns it.
 
-Anchors name a symbol rather than a line where the line moves between the recheck pin and the
-current pin. "ZERO" means `git grep` at the pin returns nothing, which is the evidence. B1's
-per-item line numbers are in `交接/B1-历史债务重核与分包-20261203.md` §5.1–5.2; the pin-level
-facts below were re-checked at `583a76e`.
+**Every anchor in the evidence column was resolved at `b9fa95b`.** The kinds mean:
 
-| Item | Mechanism | Disposition | Evidence anchor (pin `583a76e` unless stated) |
-| --- | --- | --- | --- |
-| R1 | Default auto-redirect marks collided with other programs' low bits | Closed (X-05) | `redirect.go:19-22` — input/output/reset/tproxy defaults are `0x04000000`/`0x08000000`/`0x10000000`/`0x0c000000`; fixed by `1bfba90`, pinned by `d99a6d3`; B1 host `TestAutoRedirectDefaultMarksAvoidForeignBits` PASS. B2-1 deliberately kept this value. |
-| R2 | Link-local / IPv6 DNS was not hijacked by the iptables path | Kept (B2-01) | `redirect_dns.go` — `dnsHijackHandler` (added by `1299ec2`, consumed as `583a76e`); B2-1 netns tests PASS. |
-| R3 | Close restored forwarding sysctls / never enabled them | Kept (B2-03) | `enableForwarding` ZERO at pin; `redirect_linux.go` `Close` writes no `/proc/sys`. |
-| R4 | Default-interface monitor still reacts to DNS-server changes | Kept (B2-04) | `monitor_shared.go:180` still `!slices.Equal(oldDNSServers, dnsServers)`; `dnsinfo/` package still present. |
-| R5 | strict_route rejected local traffic of the disabled family | Closed (X-02) | `redirect_nftables.go: nftablesUnreachableFamily`, `redirect_linux.go: preroutingReject`; fork already had it (B1 §5.6 X-02). |
-| R6 | Linux ignored the dynamic `RouteAddressSet` | Kept (B2-01) | `redirect_linux.go: loadRouteAddressSets` / `UpdateRouteAddressSet`, `redirect_nftables.go: nftablesUpdateRouteAddressSet` (added by `1299ec2`). |
-| R7 | Traffic marked by other programs was not captured; external marks could be read as our verdict | Kept (B2-02) | `redirect_linux.go: configureMarks`; `redirect_nftables_exprs.go: packetMarkMask`; whole-value input/reset write, exact match, DNS rules carry input mark (B2-1 §2). |
-| R8 | A bypassed TCP flow picked up mid-stream was judged new and RST | Kept (B2-03) | `redirect_iptables.go:427` now uses upstream's `conntrack ! --ctstate NEW,RELATED` rule, but the nftables/judge path keeps the fork's first-packet determination (B2-1 §3.1): the upstream end state is not reached. |
-| R9 | auto-redirect reject failed on Linux < 5.9 | Closed (X-02) | `redirect_linux.go` reject probe (`preroutingReject`; nftables rule fallback). Already present. |
-| R10 | auto-redirect overwrote other programs' marks | Closed (X-02) | `redirect_nftables_exprs.go: nftablesMarkSet` (`^mask`); `nfqueue_linux.go: setVerdict` preserves foreign bits. Already present. |
-| R11 | Multipath / blackhole default routes were taken as the default interface | Kept (B2-04) | `monitor_linux_default.go: checkUpdate` only skips `route.Dst != nil`; no `RTN_UNICAST` filter, no `MultiPath` / `RTNH_F_DEAD` handling. |
-| R12 | IP forwarding was never enabled for auto-redirect | Kept (B2-03) | `enableForwarding` ZERO at pin; no `/proc/sys/net/ipv4/ip_forward` write anywhere. |
-| R13 | Forwarded packets were dropped by strict rp_filter | Kept (B2-03) | `tun_linux.go` raises only the TUN device's own `rp_filter`; no `conf/*/rp_filter = 0` write for the forwarding path. |
-| R14 | auto-redirect failed when nft_fib / nft_queue were missing | Closed (X-03) | fib missing → address-set-only path; queue missing → `initializeBackend` falls back to iptables (`redirect_linux.go`). Residual (nftables-only host) recorded in B1 §5.6 X-03. |
-| R15 | Interface monitor refreshed on every netlink message | Kept (B2-04) | `isNetworkUpdate` ZERO at pin; `monitor_linux.go: loopRead` refreshes on every message. |
-| R16 | iptables strict_route rejected with port-unreachable | Kept (B2-03) | `redirect_iptables.go:788-816` — `rejectWith` is `icmp-net-unreachable` / `icmp6-no-route`, but that arrived only because `1299ec2` adopted upstream's file. **Source-level only; no netns rule dump yet**, so the item stays with B2-03. |
-| R17 | iptables auto-redirect dropped foreign mark bits | Closed (X-02) | `redirect_iptables.go` `--set-xmark` / `CONNMARK --restore-mark` with the union mask. Already present (B1 §5.6 X-02). |
-| R18 | One union mark mask; overlapping marks cleared each other | Kept (B2-02) | `redirect_linux.go: configureMarks`, `packetMarkMask`, `outputMarkMask`; per-mark mask on packet and conntrack writes (B2-1 §2). |
-| R19 | Route address sets were stored but unused; hijacked DNS destinations were not rewritten | Kept (B2-01) | `redirect_linux.go: routeAddresses`; `redirect_dns.go: dnsHijackHandler`; nftables named sets 1–8. |
-| R20 | Darwin monitor only saw route messages | Kept (B2-04) | `monitor_darwin.go:103` only `*route.RouteMessage`; exported `InterfaceChanged` ZERO at pin (only `defaultInterfaceChanged`). |
-| G1 | System stack accepted TCP with Go's default 15 s keepalive | Kept (B2-06) | `stack_system.go` `start()` uses a bare `net.ListenConfig`; `KeepAliveConfig` ZERO in that file. |
-| G2 | Go stack kept references into released read/arena buffers | Kept (B2-07) | `stack_go_engine.go: releaseReadBuffers` clears; per-path clear is not confirmed (B1 §5.1 B2-07 asks for re-characterisation first). |
-| G3 | ICMP forwarder answered pings it could not forward | Kept (B2-06) | `stack_gvisor_icmp.go` `case ActionReject, ActionDrop: return true`, then falls back to local echo. |
-| G4 | Darwin packet tests assumed IPv6 fragment ordering | Closed (X-04) | Test-only assertions; the fork has no such file and no runtime difference. Not adopted. |
-| G5 | System stack looped packets of unknown protocols | Closed (X-03) | `stack_system.go: processIPv4/6` named `writeBack` return stays false when the switch misses. Equivalent. |
-| G6 | System stack TCP sessions expired on the UDP timeout | Closed (X-05) | `stack_system.go: tcpNATIdleTimeout`; fixed by `1bfba90`; B1 host `TestTCPNatKeepsALiveSessionPastTheUDPTimeout` PASS. |
-| G7 | UDP NAT sessions were not refreshed on replies | Closed (X-05) | `udp_nat.go: refreshLifetime` on the reply path; fixed by `1bfba90`; B1 host `TestUDPNatRepliesKeepTheSessionAlive` PASS. |
-| G8 | System stack UDP writer ignored downstream headroom | Kept (B2-06) | `stack_system.go: preparePacket` writes via `buffer.ExtendHeader`, no `ReadWaitOptions{FrontHeadroom}.Copy`. |
-| G9 | `OpenUDPSession` missing from the Go stack | Kept (B3-08) | `OpenUDPSession` ZERO at pin; no consumer in this tree. Recorded only — B3-08 does not add the API. |
-| G10 | Engine slept on recoverable read errors | Hako (H-02) | `stack_go_engine.go: readRetry.Wait()`; `setDeviceReadEnabled` ZERO. Hako-TUN T03 owns it. |
-| G11 | Splice scratch vectors pointed into unmapped slabs | Hako (H-01) | `stack_go_splice.go` `writeVector`/`readVector` leave scratch slices uncleared per I/O; only `releaseReadBuffers` clears. Hako-TUN T02 owns it. |
-| T1 | uid rules silently ignored on Linux < 4.10 | Closed (X-02) | `tun_linux.go:1217` reads the installed uid-range rule back; `:1226` fails closed when the kernel dropped it. Already present. |
-| T2 | systemd-resolved link kept global DoT on | Kept (B2-05) | `dnsovertls` ZERO at pin; `tun_linux.go: setSearchDomainForSystemdResolved` sends only `domain`/`default-route`/`dns`. |
-| T3 | Panic on an IPv4-only /32 TUN address with DNS enabled | Closed (X-05) | `tun.go` derives the DNS address per family instead of indexing `Inet6Address[0]`; fixed by `1bfba90`; B1 host `TestInet4DNSAddressWithoutAnIPv6FallbackIsAnError` PASS. |
-| T4 | Unsupported TUN UDP offload was fatal | Closed (X-03) | `tun_linux.go: setUDPOffload` failure is a warning plus `disableUDPGRO`. Equivalent. |
-| T5 | Windows weak host send was re-enabled on TUN close | Kept (B2-05) | `tun_interface_windows.go: restoreWeakHostSend` still called from `tun_windows.go` `Close`. |
-| I1 | ping.NewPort took a destination-keyed control function | Closed (X-04) | `ping/port.go: controlFunc func(destination netip.Addr) control.Func` — API shape only, no behaviour difference. Not adopted. |
-| I2 | ICMP sockets were not shared per address family | Kept (B2-08) | `familyEndpoint` ZERO at pin; `ping/port.go` still `ConnectDestination` per flow. Exported API with no in-tree caller (B1 §5). |
-| I3 | ICMP sockets were unbounded | Kept (B2-08) | `maxSize` / `evictFlowLocked` ZERO at pin; no flow ceiling. |
-| P1 | `BufferProfile` was not applied to engine/ring/NAT capacities | Kept (B2-10) | `BufferProfile` ZERO at pin; only compile-time profile constants. |
-| P2 | Memory TUN had no native poller / Ethernet framing / virtio offload | Kept (B2-10) | `stack_go_io_memory.go: goMemoryIO` is timer/channel driven; no poller or virtio. |
-| F1 | Go stack reassembled fragments of forwarded flows | Closed (X-03) | `flow_fragment.go: classifyFragment` — first fragment builds the table, later fragments follow it, 30 s / 4096 bounds. Equivalent. |
+- `run @b9fa95b` — executed against the pinned tree for this ledger. Privileged netns suites:
+  `证据-P1-1/final-pin-netns.log` (three redirect-rule cases, two monitor cases). Host suites:
+  `证据-P1-1/final-pin-unit.log` (twenty-three cases, including the real-kernel keepalive timer).
+  A netns case that asserts a row's rule text counts, even where that row's closure is source-level.
+- `source @b9fa95b` — the closure is source-level by design (X-02/X-03/X-04); the named symbol is
+  read at the pin.
+- `inherit <tree>` — executed against an earlier batch tree whose path is byte-identical at the
+  pin. The three merges are `--no-ff` merges of linear children, so each merge's tree equals its
+  child's tree: B2-1's merge tree is `1299ec2`'s (`b55af05e`), B2-2's is `8f17b1f`'s (`dd56c1fc`),
+  and the final merge's is `38588a5`'s (`54cbb006`) — the pin's own tree. B2-3's evidence is
+  therefore final-pin evidence, and `git diff 9eb6a66 b9fa95b -- <B2-2 paths>` is empty
+  (only stack/flow files moved), as is `git diff 1299ec2 b9fa95b -- <B2-1 paths>`.
+- `absent @b9fa95b` / `gap @b9fa95b` — the pin still shows the missing API or the unfixed shape;
+  that absence is the evidence for an `open` row.
+
+Seventeen rows carry a pinned execution of their own. Seven inherit a batch run through a path the
+pin proves identical. Eleven are source-level closures whose anchor is re-read at the pin — two of
+them, R10 and R17, also have their rule text asserted by the netns run. Seven are open because the
+code is absent, not because evidence went stale: **no row currently needs a rerun**.
+
+| Item | Mechanism | Final status | Landed in | Evidence at `b9fa95b` | Residual / dependency |
+| --- | --- | --- | --- | --- | --- |
+| R1 | Default auto-redirect marks collided with other programs' low bits | closed-by-B1 | `d99a6d3` (`1bfba90`) | `redirect.go:19-22`: input/output/reset/tproxy defaults `0x04000000`/`0x08000000`/`0x10000000`/`0x0c000000`; `TestAutoRedirectDefaultMarksAvoidForeignBits` **run @b9fa95b**. B2-1 kept these values instead of upstream's `0x2023`. | none. |
+| R2 | Link-local / IPv6 DNS was not hijacked by the iptables path | closed-by-B2-1 | `1299ec2` | `redirect_dns.go:17,86-143` (`isIPTablesDNSHijackSource`, `dnsHijackHandler`); `TestNetnsNFTablesDNSHijackRules` and `TestNetnsIPTablesDNSAndMarkRules` **run @b9fa95b**. | A real 169.254/fe80 topology and the Android device path are not runnable here (B2-11 owns the device half). |
+| R3 | Close restored forwarding sysctls / never enabled them | closed-by-B2-2 | `8f17b1f` | `redirect_linux.go:682-732` (`enableForwarding` writes `ip_forward`, every `conf/*/rp_filter`, IPv6 `conf/all/forwarding`; `Close` restores nothing); netns forwarding A/B/D was red on the B2-1 tree and green on B2-2's — **inherit 9eb6a66**, `redirect_linux.go` unchanged since. | Host-wide sysctls stay on after close by decision; no further action. |
+| R4 | Default-interface monitor still reacted to DNS-server changes | closed-by-B2-2 | `8f17b1f` | `monitor_shared.go:183` compares only `InterfaceChanged`; `monitor_darwin.go` DNS watcher and `dnsinfo/` deleted; `monitor_windows.go` registry DNS comparison gone (main-repo watcher in `ce090e2c9`). **inherit 9eb6a66**. | The Windows registry watcher is main-repo code and was tested by B2-2, not here. |
+| R5 | strict_route rejected local traffic of the disabled family | closed-by-B1 | fork already had it (X-02) | `redirect_nftables_rules.go:1215` (`nftablesUnreachableFamily`), `redirect_linux.go:581-586` (`preroutingReject`); **source @b9fa95b**. | none. |
+| R6 | Linux ignored the dynamic `RouteAddressSet` | closed-by-B2-1 | `1299ec2` | `redirect_linux.go:272-292` (`UpdateRouteAddressSet`), `redirect_nftables.go:418` (`nftablesUpdateRouteAddressSet`); `TestNetnsRouteAddressSetReachesNFTables` **run @b9fa95b** (nftables elements followed `10.10.0.0/16` → `192.168.0.0/16`). | none. |
+| R7 | Traffic marked by other programs was not captured; marks were not verdicts | closed-by-B2-1 | `1299ec2` | `redirect_linux.go:635-680` (`configureMarks`, `packetMarkMask`), `redirect_iptables.go:385-458` (whole-value input/reset write, exact match, per-mark connmark masks), `nfqueue_linux.go:137` (`setVerdict`); `TestNetnsIPTablesDNSAndMarkRules` **run @b9fa95b**. | The packet-level 7/7 mark run is B2-2's (§5.9); the mark code is unchanged since `1299ec2`. |
+| R8 | A bypassed TCP flow picked up mid-stream was judged new and RST | closed-by-B2-2 | `1299ec2` (upstream `9e8bffad`/`17ed9a76`), closed by B2-2 | `redirect_iptables.go:427` (`-m conntrack ! --ctstate NEW,RELATED -j RETURN`), `redirect_nftables.go:646` (`CtStateBitNEW|CtStateBitRELATED`); B2-2 §5.2 matrix: `pin=1 new=1`, old SYN/ACK test `0`. | Rule-level only: an end-to-end half-open TCP pickup has no run at any pin. |
+| R9 | auto-redirect reject failed on Linux < 5.9 | closed-by-B1 | fork already had it (X-02) | `redirect_linux.go:581-586`: `Reject` probe in prerouting sets `preroutingReject`; when it fails, reject moves to the input/forward chains (`redirect_nftables.go:125-147`). **source @b9fa95b**. | Older-kernel fallback not exercised on a real pre-5.9 kernel. |
+| R10 | auto-redirect overwrote other programs' marks | closed-by-B1 | fork already had it (X-02) | `redirect_nftables_exprs.go:49-65` (`nftablesMarkSet` masks with `^markMask`, foreign bits preserved); `TestNetnsNFTablesDNSHijackRules` asserts the input-mark write **run @b9fa95b**. | none. |
+| R11 | Multipath / blackhole default routes were taken as the default interface | closed-by-B2-2 | `8f17b1f` | `monitor_linux_default.go` (`RTN_UNICAST`, first live multipath nexthop, stop on first hit); `TestNetnsDefaultInterfaceSkipsBlackholeAndMultipathDefaults` **run @b9fa95b**. | none on Linux; no equivalent exists for Darwin/Windows. |
+| R12 | IP forwarding was never enabled for auto-redirect | closed-by-B2-2 | `8f17b1f` | `redirect_linux.go:698-732` writes `/proc/sys/net/ipv4/ip_forward=1` and IPv6 `conf/all/forwarding=1`; netns A/B was red (`ip_forward=0`) and green (`1`) on B2-2's tree — **inherit 9eb6a66**. | none. |
+| R13 | Forwarded packets were dropped by strict rp_filter | closed-by-B2-2 | `8f17b1f` | same `enableForwarding`: every `/proc/sys/net/ipv4/conf/*/rp_filter` (including `default`) is set to `0`; netns B3 read `all=2 b2tun=2 default=2` before and `0` after — **inherit 9eb6a66**. | none. |
+| R14 | auto-redirect failed when nft_fib / nft_queue were missing | closed-by-B1 | fork's own mechanism (X-03) | `redirect_linux.go:587-599`: missing `nft_fib` degrades to address-set-only exclusion; a missing `nft_queue` errors out of `initializeNFTables` and `initializeBackend` (`:359-368`) falls back to iptables. **source @b9fa95b**. | A host with nftables but without iptables still cannot fall back; recorded, not a B2 task. |
+| R15 | Interface monitor refreshed on every netlink message | closed-by-B2-2 | `8f17b1f` | `monitor_linux.go` (`isNetworkUpdate`: only `Dst_len == 0` routes and non-route events wake); `TestNetnsNetworkUpdateMonitorWakesOnlyForDefaultRoutes` **run @b9fa95b**. | Deliberate narrowing versus upstream's device-route wake; documented in-code. |
+| R16 | iptables strict_route rejected with port-unreachable | closed-by-B2-2 | `1299ec2` (upstream `aff04d83`), closed by B2-2 | `redirect_iptables.go:788` (`rejectWith := "icmp-net-unreachable"`); B2-2 §5.3 netns rule dump: old pin `icmp-port-unreachable`, current `icmp-net-unreachable`. | none. |
+| R17 | iptables auto-redirect dropped foreign mark bits | closed-by-B1 | fork already had it (X-02) | `redirect_iptables.go:443-458` (`MARK --set-xmark <mark>/<mask>`, `CONNMARK` restore with per-mark masks); `TestNetnsIPTablesDNSAndMarkRules` asserts `--set-xmark 0x4000000/0xffffffff`, `0x8000000/0x8000000`, `0x4000000/0xc000000` **run @b9fa95b**. | none. |
+| R18 | One union mark mask; overlapping marks cleared each other | closed-by-B2-1 | `1299ec2` | `redirect_linux.go:635-680` (`configureMarks`, per-mark `packetMarkMask` / `outputMarkMask` / `ctMarkMask`), `redirect_nftables_exprs.go:49-65`; `TestNetnsIPTablesDNSAndMarkRules` **run @b9fa95b**. | none. |
+| R19 | Route address sets were stored but unused; hijacked DNS destinations were not rewritten | closed-by-B2-1 | `1299ec2` | `redirect_linux.go:150-292` (`loadRouteAddressSets`, `UpdateRouteAddressSet`), `redirect_dns.go:93-143` (`shouldRewrite`, `NewDNSPacket`, `NewConnectionEx`); `TestNetnsRouteAddressSetReachesNFTables` **run @b9fa95b**. | none. |
+| R20 | Darwin monitor only saw route messages; `InterfaceChanged` not exported | closed-by-B2-2 | `8f17b1f` | `monitor.go:54` exports `InterfaceChanged`; `monitor_darwin_rib.go` classifies by wire type (route, interface, address, interface2); `TestDarwinNetworkUpdateClassifiesInterfaceAndAddressMessages`, `TestDarwinInterfaceMessageLeadsToInterfaceChanged`, `TestInterfaceChangedDetectsEachObservableField` **run @b9fa95b**. | macOS Wi-Fi/address-change runtime is `BLOCKED_BY_ENVIRONMENT` (no macOS host). |
+| G1 | System stack accepted TCP with Go's default 15 s keepalive | closed-by-B2-3 | `38588a5` | `stack_system.go:236` (`systemListenConfig`: Enable, 2 h idle, 75 s interval, 9 probes); `TestSystemListenConfigUsesTheLongIdleKeepAlive` and the real-kernel timer `TestSystemStackTCPKeepAliveUsesTheTwoHourIdle` **run @b9fa95b**. | macOS/Windows runtime timers are `BLOCKED_BY_ENVIRONMENT`. |
+| G2 | Go stack kept references into released read/arena buffers | closed-by-B2-3 | `38588a5` | `stack_go_engine.go:488-499,732` (`clear(e.frames[:count])`, scratch clears), `stack_go_udp.go:383-419`, `stack_go_socket_linux.go:99,156` (`defer b.reset()`); `TestGoEngineClearsTheProcessedReadFrames`, `TestGoPacketBatchIOSendClearsItsVectors`, `TestGoPacketBatchIOReceiveClearsItsVectors` **run @b9fa95b**. | The Hako T02/T05 joint regression (per-I/O splice cleanup, slab reclaim) is still empty; `stack_go_splice.go` was not touched. |
+| G3 | ICMP forwarder answered pings it could not forward | closed-by-B2-3 | `38588a5` | `stack_go_engine.go:878-886` (only a local-stack verdict may answer an echo), `stack_gvisor_icmp.go:241` (`ICMPErrorNoRoute`); `TestICMPForwarderDoesNotAnswerAPingItCannotForward`, `TestICMPForwarderSendsUnreachableForARejectedFlow` **run @b9fa95b**. | The gVisor `ICMPForwarder` has no product-level harness; the unit cases are the evidence. |
+| G4 | Darwin packet tests assumed IPv6 fragment ordering | closed-by-B1 | not adopted (X-04) | `TestDarwinPacket` **absent @b9fa95b**: the fork carries no such test and no runtime difference. | Test-only; nothing to adopt. |
+| G5 | System stack looped packets of unknown protocols | closed-by-B1 | fork equivalent (X-03) | `stack_system.go:709-760` (`processIPv4/6` return `writeBack=false` unless a protocol branch handled the packet). **source @b9fa95b**. | none. |
+| G6 | System stack TCP sessions expired on the UDP timeout | closed-by-B1 | `d99a6d3` (`1bfba90`) | `stack_system.go:42` (`tcpNATIdleTimeout = 2h`), `:46` (`newSystemTCPNat`); `TestTCPNatKeepsALiveSessionPastTheUDPTimeout`, `TestTCPNatTimeoutIsNotTheUDPTimeout` **run @b9fa95b**. | none. |
+| G7 | UDP NAT sessions were not refreshed on replies | closed-by-B1 | `d99a6d3` (`1bfba90`) | `udp_nat.go:811,825` (`refreshLifetime` on the reply path); `TestUDPNatRepliesKeepTheSessionAlive` **run @b9fa95b**. | none. |
+| G8 | System stack UDP writer ignored downstream headroom | closed-by-B2-3 | `38588a5` | `stack_system.go:1055-1060` and `:1149` (`N.ReadWaitOptions{FrontHeadroom}.Copy` before `ExtendHeader`); `TestSystemUDPWriterCopiesWhenTheBufferHasNoHeadroom`, `TestSystemUDPWriterReusesABufferWithEnoughHeadroom` **run @b9fa95b**. | none. |
+| G9 | `OpenUDPSession` missing from the Go stack | open | — | `OpenUDPSession` **absent @b9fa95b**; no in-tree consumer. | Upstream sing-box sync; B3-08 recorded it only and did not add the API. |
+| G10 | Engine slept on recoverable read errors | open | — | `stack_go_engine.go:285,321` still `readRetry.Wait()`; `setDeviceReadEnabled` **absent @b9fa95b** — **gap @b9fa95b**. | Hako-TUN T03 owns it. |
+| G11 | Splice scratch vectors pointed into unmapped slabs | open | — | `stack_go_splice.go:339,412` (`writeVector`/`readVector`) keep per-I/O scratch unclear — **gap @b9fa95b**. | Hako-TUN T02 owns it. |
+| T1 | uid rules silently ignored on Linux < 4.10 | closed-by-B1 | fork already had it (X-02) | `tun_linux.go:1198-1226` (`uidRangeChecked`: read the installed uid-range rule back, fail closed when the kernel dropped it). **source @b9fa95b**. | none. |
+| T2 | systemd-resolved link kept global DoT on | closed-by-B2-2 | `8f17b1f` | `tun_linux.go:1333` issues `resolvectl dnsovertls <link> no` first; `TestSystemdResolvedDisablesDoTForTheTUNLink`, `TestSystemdResolvedDoTIsNotRequiredWhenTheCommandIsMissing` **run @b9fa95b**. | Executed with a fake `resolvectl` recording argv; the real resolved link state was not observed. |
+| T3 | Panic on an IPv4-only /32 TUN address with DNS enabled | closed-by-B1 | `d99a6d3` (`1bfba90`) | `tun.go:167-225` (`DNSServerAddress` derives per family instead of indexing `Inet4Address[0]`); `TestInet4DNSAddressWithoutAnIPv6FallbackIsAnError`, `TestInet4DNSAddressKeepsEveryDerivableShape` **run @b9fa95b**. | none. |
+| T4 | Unsupported TUN UDP offload was fatal | closed-by-B1 | fork's own mechanism (X-03) | `tun_linux.go:257-260`: `setUDPOffload` failure is a warning, and the TUN keeps working. **source @b9fa95b**. | none. |
+| T5 | Windows weak host send was re-enabled on TUN close | closed-by-B2-2 | `8f17b1f` | `restoreWeakHostSend` **absent @b9fa95b** (B2-2 matrix: `restoreWeakHostSend pin=2 new=0`, `weakHostSendDisabled pin=5 new=0`); `GOOS=windows go build ./...` was 0. | Windows runtime adapter state is `BLOCKED_BY_ENVIRONMENT`. |
+| I1 | `ping.NewPort` took a destination-keyed control function | closed-by-B1 | not adopted (X-04) | `ping/port.go:23` still `controlFunc func(destination netip.Addr) control.Func`; API shape only, no behaviour difference. **source @b9fa95b**. | An upstream-shaped API change was declined; no consumer needs it. |
+| I2 | ICMP sockets were not shared per address family | open | — | `familyEndpoint` **absent @b9fa95b**; `ping/port.go` still connects per flow (`ConnectDestination`, `:158-162`). | B2-08 recorded a deliberate non-adoption: zero in-tree callers and the only product consumer is the main repo's `protocol/direct`; the upstream fix changes `NewPort`'s signature (and `dcdf1d3` is a 758-line rewrite). Closing needs the consumer decision plus that API change. |
+| I3 | ICMP sockets were unbounded | open | — | no `maxSize` and no `evict*` in `ping/` at `b9fa95b` — **absent @b9fa95b**; the per-flow `Destination` is only swept on close. | Same dependency as I2; upstream `e7af358` adds `maxSize` to the public signature, so the cap and the signature land together with the consumer. |
+| P1 | `BufferProfile` was not applied to engine/ring/NAT capacities | open | — | `BufferProfile` **absent @b9fa95b**; only compile-time profile constants exist (`stack_go_profile_*.go`). | B2-10 decision: no fixed PPS/latency/allocation baseline exists, so no default was changed and no code was written. |
+| P2 | Memory TUN had no native poller / Ethernet framing / virtio offload | open | — | `stack_go_io_memory.go:13` `goMemoryIO` is still timer/channel driven — **gap @b9fa95b**. | Same B2-10 baseline dependency as P1. |
+| F1 | Go stack reassembled fragments of forwarded flows | closed-by-B1 | fork's own mechanism (X-03) | `flow_fragment.go:117` (`classifyFragment`) and `flow_dispatch.go:1300`: the first fragment builds the table, later fragments follow it, with 30 s / 4096 bounds. **source @b9fa95b**. | none. |
 
 ---
 
-## 4. Roll-up
+## 4. Roll-up after the three batches
 
-| Disposition | Count | Items |
+| Final status | Count | Items |
 | --- | --- | --- |
-| Closed (X-02) | 5 | R5, R9, R10, R17, T1 |
-| Closed (X-03) | 4 | R14, G5, T4, F1 |
-| Closed (X-04) | 2 | G4, I1 |
-| Closed (X-05) | 4 | R1, G6, G7, T3 |
-| Kept — B2 | 24 | R2, R3, R4, R6, R7, R8, R11, R12, R13, R15, R16, R18, R19, R20, G1, G2, G3, G8, T2, T5, I2, I3, P1, P2 |
-| Kept — B3 | 1 | G9 |
-| Hako-TUN | 2 | G10, G11 |
+| `closed-by-B1` | 15 | R1, R5, R9, R10, R14, R17, G4, G5, G6, G7, T1, T3, T4, I1, F1 |
+| `closed-by-B2-1` (`1299ec2`) | 5 | R2, R6, R7, R18, R19 |
+| `closed-by-B2-2` (`8f17b1f`) | 11 | R3, R4, R8, R11, R12, R13, R15, R16, R20, T2, T5 |
+| `closed-by-B2-3` (`38588a5`) | 4 | G1, G2, G3, G8 |
+| `open` | 7 | G9, G10, G11, I2, I3, P1, P2 |
 | **Total** | **42** | |
 
-Batch split inside the kept set: B2-01 {R2, R6, R19}, B2-02 {R7, R18}, B2-03 {R3, R8, R12, R13,
-R16}, B2-04 {R4, R11, R15, R20}, B2-05 {T2, T5}, B2-06 {G1, G3, G8}, B2-07 {G2}, B2-08 {I2, I3},
-B2-10 {P1, P2}; B3-08 {G9}; Hako {G10, G11}.
+Batch split inside the closed set: B2-01 {R2, R6, R19}, B2-02 {R7, R18}, B2-03 {R3, R8, R12, R13,
+R16}, B2-04 {R4, R11, R15, R20}, B2-05 {T2, T5}, B2-06 {G1, G3, G8}, B2-07 {G2}. Left open by
+decision: B2-08 {I2, I3}, B2-10 {P1, P2}, B3-08 {G9}, Hako {G10, G11}.
 
-What the current pin already carries beyond B1's recheck:
+What the final pin carries, batch by batch:
 
-- `1bfba90` (+ `d99a6d3`) closed X-05: R1, G6, G7, T3. B1 re-ran the six host tests that pin them.
-- `1299ec2` (merged as `583a76e`) closed B2-01 and B2-02: R2, R6, R19, R7, R18. B2-1's netns red/green
-  is the evidence; the old pin fails the dynamic-address-set test, the new one passes.
-- R16 entered the tree with the same commit (upstream's `redirect_iptables.go`) but has no netns
-  rule-dump evidence yet, so it is deliberately **not** counted closed.
-- R8 is only half-affected: the iptables path now has upstream's conntrack rule, the nftables/judge
-  path keeps the fork's first-packet determination.
+- `1bfba90` (consumed as `d99a6d3`) closed X-05: R1, G6, G7, T3. B1 re-ran the six host tests that
+  pin them; the fork cases are re-run at the pin here.
+- `1299ec2` (B2-1) closed B2-01 and B2-02: R2, R6, R19, R7, R18. Its netns red/green is the
+  evidence — the old pin fails the dynamic-address-set test and reports 1/12 nftables and 1/7
+  iptables rules where the new tree reports 12/12 and 7/7. The same commit adopted upstream's
+  `redirect_iptables.go`, which is where R8's conntrack rule and R16's reject reason entered the
+  tree; B2-2 supplied their red/green and closed them.
+- `8f17b1f` (B2-2) closed B2-03, B2-04 and B2-05: R3, R4, R12, R13, R11, R15, R20, T2, T5 (plus the
+  two rows above). Forwarding, rp_filter, the monitor filter and the Darwin/Windows details all
+  have an executed case in `证据-B2-2/`.
+- `38588a5` (B2-3) closed B2-06 and B2-07: G1, G2, G3, G8. Its tree is the pin's tree
+  (`54cbb006`), so those cases are final-pin cases by construction; the same suites were re-run
+  for this ledger.
+- The seven open rows are not leftovers of scheduling: B2-08 looked at `ping/port.go` and recorded a
+  reasoned non-adoption, B2-10 looked at the profile and poller items and found no baseline that
+  would justify changing a default, B3-08 recorded `OpenUDPSession` as an upstream-sync item, and
+  T02/T03 belong to Hako-TUN.
+
+The state this replaces: before B2, the ledger's roll-up was "Closed 15 · B2 24 · B3 1 · Hako 2" and
+its §3 defaulted every anchor to the B2-1 pin. Twenty of the 24 B2 rows are now closed with a
+commit and a case; the remaining four are I2, I3 (B2-08), P1, P2 (B2-10), and the B3/Hako rows are
+open by ownership.
 
 ---
 
 ## 5. The two documents this corrects
 
-**sing-tun `FORK.md`.** Its "Changed files vs upstream base … no other file" rows describe the
-historical `sync/*` branches and were being read as the present delta. Correction committed on
-branch `wt/b3-4-fork-notice` in the fork (`7ba0178`): a "Current state" section states the
-`586d2d0` merge delta (160 files), the pin delta (156 files), what each pin commit added, and
-points here. The historical provenance tables are left intact and marked historical.
+**sing-tun `FORK.md`.** The file in the pinned tree still describes the historical `sync/*` branches
+(the "Changed files vs upstream base … no other file" claim), because the correction lives on the
+unmerged fork branch `wt/b3-4-fork-notice` (`7ba0178`) and is not an ancestor of `b9fa95b`. That
+branch's "Current state" text was written for an earlier pin, so neither version states the delta
+this tree consumes. Merging or rewriting it is a fork-side action for the integrator; this ledger is
+the authoritative statement: `586d2d0` is a 160-file tree delta from `f1dd9d4`, and the consumed pin
+`b9fa95ba62b7` is a 162-file delta from the same base.
 
-**`KNOWLEDGE/BASELINE.md`.** The 0.1.59 section describes tree tip `574533d3` and pin
-`586d2d0bc32f`, and its sing-tun row says "零 Go 差异". That wording is superseded: `586d2d0` is a
-160-file tree delta from `f1dd9d4` even though it has `f1dd9d4` as a parent, and the pin this tree
-consumes is `583a76efd6b7` (156 files). Per this stage's scope only a pointer was corrected — the
-knowledge base was not refreshed.
+**`KNOWLEDGE/BASELINE.md`.** Its 0.1.59 section describes tree tip `574533d3` and pin `586d2d0bc32f`,
+and its sing-tun row says "零 Go 差异". The 2026-12-03 pointer correction under it was written
+against an earlier pin: it names an earlier tree tip and pin, and its disposition split (closed 15 /
+B2 24 / B3 1 / Hako 2) predates all three B2 batches. Both are superseded by §3 and §4 above. Per
+the repository's rule that a development change does not refresh the knowledge base, only that
+pointer exists; refreshing it is a separate maintenance operation.
 
 ---
 
 ## 6. Re-checking this ledger
 
-`docs/fork/sing-tun-107-ledger-check.sh` is the mechanical check. It reads the pin from `go.mod`
-and `release/source-lock.json`, resolves the fork repository (`SING_TUN_REPO`, `../sing-tun`,
+`docs/fork/sing-tun-107-ledger-check.sh` is the mechanical check. It reads the pin from `go.mod` and
+`release/source-lock.json`, resolves the fork repository (`SING_TUN_REPO`, `../sing-tun`,
 `C:\Deepseek\sing-tun`), and fails when any of these drifts:
 
-- the pin is not `583a76efd6b7` (pin moved → this ledger is stale and must be re-written);
+- the pin is not `b9fa95ba62b7` in either `go.mod` or `release/source-lock.json` (pin moved → this
+  ledger is stale and must be re-adjudicated);
 - `git diff --shortstat f1dd9d4d8bb9 586d2d0` is not `160 files changed, 14452 insertions(+), 5518 deletions(-)`;
-- `git diff --shortstat f1dd9d4d8bb9 <pin>` is not `156 files changed, 14989 insertions(+), 4167 deletions(-)`;
-- `git diff --shortstat 586d2d0 <pin>` is not `24 files changed, 2374 insertions(+), 486 deletions(-)`;
-- `586d2d0`'s parent list no longer contains `f1dd9d4`;
+- `git diff --shortstat f1dd9d4d8bb9 <pin>` is not `162 files changed, 16516 insertions(+), 3953 deletions(-)`;
+- `git diff --shortstat 586d2d0 <pin>` is not `65 files changed, 4725 insertions(+), 1096 deletions(-)`;
+- `586d2d0`'s parent list no longer contains `f1dd9d4`, or the batch commits (`1299ec2`, `8f17b1f`,
+  `38588a5`, `9eb6a66`, `d99a6d3`) are missing from the fork;
 - this file no longer has 53 source rows or 42 item rows;
-- the disposition buckets are no longer Closed 15 / B2 24 / B3 1 / Hako 2.
+- the five final-status buckets are no longer 15 / 5 / 11 / 4 / 7, or an item row carries a status
+  that is not one of the five tokens;
+- any item's evidence anchor no longer resolves at the pin: each of the 42 rows has one literal
+  symbol that must be found in its named file at `b9fa95b`, and the rows marked absent must still
+  return nothing (that is the whole point of an absence being the evidence);
+- this file contains the superseded pin or the superseded file counts again — the check fails on
+  the old pin string and on the old pin-delta shortstat, so a partial rewrite cannot pass;
+- the three deltas are no longer written in the prose a reader trusts, not only in the script.
 
 The script exits 2, not 0, when the fork repository cannot be found: "I could not look" must never
 read as "it is fine".
@@ -248,14 +292,19 @@ read as "it is fine".
 
 ## 7. Not provable here
 
-- **Kernel behaviour.** Every "Kept" anchor is a source fact at a commit. Only B2-1's netns suite
-  (dynamic address set, nftables DNS hijack rules, iptables rules + judge filter) executed
-  privileged kernel paths; the remaining items have no netns/device run in this batch.
-- **Device / platform.** Android root auto-redirect, Windows weak-host-send, macOS interface
-  monitoring and iOS Network Extension cannot be run on this host.
+- **Kernel behaviour.** The redirect-rule and monitor cases were executed at the pin in a private
+  netns (`证据-P1-1/final-pin-netns.log`), and the host cases in `证据-P1-1/final-pin-unit.log`.
+  Forwarding and rp_filter (R3, R12, R13) are inherited from B2-2's netns run because
+  `redirect_linux.go` is byte-identical at the pin, not re-executed here: that run needs a product
+  binary built from the main repository.
+- **End-to-end R8.** The conntrack rule is asserted at the rule level; a real half-open TCP pickup
+  has no run at any pin.
+- **Device / platform.** Android root auto-redirect and the device rules (B2-11), Windows weak-host
+  send, macOS interface monitoring and iOS Network Extension cannot be run on this host.
+- **Resolved service state.** T2 is proven at the command level (argv order against a fake
+  `resolvectl`); the real systemd-resolved link state was not observed.
+- **The B2-10 baseline.** P1 and P2 remain open because no fixed-load CPU/latency/allocation
+  baseline exists; without it, changing a capacity default is a regression risk, not a fix.
 - **The 53-row source itself.** The adjudication TSV is an external audit artifact
   (`.audit-kernel-0.1.58/mergereport/`); this ledger preserves its rows but cannot re-derive the
-  decision column for rows that were not re-audited. The 42-item re-adjudication is
-  `selltun-107-ledger.md`, whose method was source reading (`HOST-TEST-RUN = 0`); B1 turned 13 of
-  those into executed host tests (the X-05 set and G6/G7/T3/R1), and B2-1 added the privileged
-  netns run for the redirect family.
+  decision column for rows that were not re-audited.
