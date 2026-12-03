@@ -691,6 +691,34 @@ jobs:
           go build -tags "$tags" ./...
           echo "PASS: go build -tags \"$tags\" ./..."
 
+      - name: the QUIC consumers whose tests only exist under with_quic
+        # `transport/v2rayquic` is 28 files that are ALL `//go:build with_quic` - without the
+        # tag the package is empty and `go test` prints "[no test files]" and exits 0. Ten test
+        # files in `transport/masque` (the owned/batch DATAGRAM suites) are gated the same way,
+        # so no untagged gate above executes them either. That is how the two test-fixture data
+        # races fixed in B3-2 stayed invisible: every gate that named these packages ran them in
+        # a configuration where they did not exist. `protocol/tuic` runs here too because it is
+        # the other consumer of the same QUIC pins and costs under two seconds.
+        #
+        # The tag comes from the server profile rather than being spelled here, so this step
+        # builds what Linux ships. The explicit check below is the part that keeps it honest: if
+        # the profile ever drops `with_quic`, the `go test` line would go back to vacuously green,
+        # and a green step that ran nothing is the failure this step was added to remove.
+        #
+        # Reproduce locally with `go test -tags with_quic ./transport/v2rayquic ./transport/masque
+        # ./protocol/tuic -count=1`; measured 12.0 s / 9.7 s / 1.7 s (Windows host, no -race).
+        run: |
+          set -euo pipefail
+          tags="$(cat release/DEFAULT_BUILD_TAGS_OTHERS)"
+          case ",$tags," in
+            *,with_quic,*) ;;
+            *)
+              echo "::error::release/DEFAULT_BUILD_TAGS_OTHERS no longer carries with_quic; this step would silently skip the QUIC consumers' tests again"
+              exit 1
+              ;;
+          esac
+          go test -count=1 -tags "$tags" ./transport/v2rayquic ./transport/masque ./protocol/tuic
+
       - name: kTLS wait-path tests
         # The wait path is Linux + badlinkname only, so it is invisible to the Windows host
         # checks and to the untagged compile gate. Exercise the delayed-data/error contract on
