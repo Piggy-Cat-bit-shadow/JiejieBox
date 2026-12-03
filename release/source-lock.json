@@ -53,9 +53,9 @@
     },
     {
       "module": "github.com/sagernet/wireguard-go",
-      "pinned": "f29ef572d821",
+      "pinned": "6e9469b264c1",
       "target": "github.com/Piggy-Cat-bit-shadow/wireguard-go",
-      "version": "v0.8.0-awg.4.0.20261129044400-f29ef572d821"
+      "version": "v0.8.0-awg.4.0.20261203090146-6e9469b264c1"
     },
     {
       "module": "github.com/sagernet/sing-anytls",

@@ -850,12 +850,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/wireguard-go",
       "branch": "awg3-inject",
-      "tip": "245e85678483f8db3d07444bf58f313272968d98",
-      "pin": "f29ef572d821",
-      "relation": "behind",
+      "tip": "6e9469b264c1b6add120dcca4270f98e24f33e",
+      "pin": "6e9469b264c1",
+      "relation": "identical",
       "policy": "controlled",
       "observed_at": "2026-12-03",
-      "note": "branch advanced to 245e8567 but the kernel holds f29ef572: 245e changed tun.ReadPacket to Read([]byte) (int, error), which breaks every transport/wireguard device implementation. The target is controlled so a preparation run can no longer lift it; lifting needs the code adapted."
+      "note": "Lifted with the tailscale v1.106.1 migration: the new Read(slab) and ReceiveFunc interfaces are adapted in transport/wireguard and protocol/tailscale, and the fork declares the message-type constants untyped so tailscale can compare a raw byte."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-anytls",
