@@ -125,6 +125,23 @@ func (h *autoRedirectServiceHandler) NewConnectionEx(ctx context.Context, conn n
 	_ = conn.Close()
 }
 
+// NewDNSPacket drops the hijacked DNS packet.
+//
+// It exists because the pin's AutoRedirectHandler now carries the DNS packet entry next to the TCP
+// one. On this path the packet is not ours to route: the platform's own listener owns the redirected
+// socket and answers DNS there, which is the same reason NewConnectionEx above closes the connection
+// instead of routing it. Dropping therefore keeps the behaviour this entry had when the interface did
+// not declare the method - previously the packet never reached it at all.
+func (h *autoRedirectServiceHandler) NewDNSPacket(payload []byte, source M.Socksaddr, destination M.Socksaddr, writer N.PacketWriter) {
+	_ = payload
+}
+
+// NewPacketConnectionEx is the UDP half of the same rule: the platform owns the redirected socket, so
+// the packet connection handed to this entry is closed rather than routed.
+func (h *autoRedirectServiceHandler) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn, source M.Socksaddr, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
+	_ = conn.Close()
+}
+
 type autoRedirectServiceLogger struct {
 	handler AutoRedirectHandler
 }
