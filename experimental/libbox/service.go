@@ -201,20 +201,46 @@ func (w *platformInterfaceWrapper) OpenInterface(options *tun.Options, platformO
 	if err != nil {
 		return nil, err
 	}
-	options.Name, err = getTunnelName(tunFd)
-	if err != nil {
-		return nil, E.Cause(err, "query tun name")
+	return w.publishHandedOverInterface(options, tunFd)
+}
+
+// publishHandedOverInterface classifies the descriptor the platform returned, builds the device
+// for it, and publishes that device as the current tunnel generation. The two transports and the
+// line between them are documented in handover.go.
+func (w *platformInterfaceWrapper) publishHandedOverInterface(options *tun.Options, tunFd int32) (tun.Tun, error) {
+	tunnelName, nameErr := getTunnelName(tunFd)
+	handover := classifyHandover(nameErr, packetFlowDescriptorProbe(tunFd))
+	if handover == handoverUnsupported {
+		return nil, E.Cause(nameErr, "query tun name")
 	}
-	options.InterfaceMonitor.RegisterMyInterface(options.Name)
-	dupFd, err := dup(int(tunFd))
+	if handover == handoverDirect {
+		// The direct transport is the interface itself: the name is what the interface monitor
+		// and the platform's own bookkeeping need.
+		options.Name = tunnelName
+		options.InterfaceMonitor.RegisterMyInterface(options.Name)
+	}
+	dupFd, err := dupTunDescriptor(int(tunFd))
 	if err != nil {
 		return nil, E.Cause(err, "dup tun file descriptor")
 	}
 	options.FileDescriptor = dupFd
-	w.myTunName = options.Name
 	w.myTunAddress = myTunAddress(options)
-	w.iif.RegisterMyInterface(options.Name)
-	device, err := tun.New(*options)
+	var device tun.Tun
+	if handover == handoverPacketFlow {
+		// A packet-flow transport has no interface name of its own: the platform owns the
+		// interface and its settings. "packet-flow" is a log label, not an interface name, and
+		// myTunName stays empty because there is no interface of ours to exclude from the
+		// platform's list.
+		options.Name = "packet-flow"
+		w.myTunName = ""
+		// The bridge's own terminal failures are bound to the same generation token this
+		// method publishes, so the T03 claim treats them exactly like an engine exit.
+		device, err = packetFlowDeviceBuilder(options, w.reportTunFailure)
+	} else {
+		w.myTunName = options.Name
+		w.iif.RegisterMyInterface(options.Name)
+		device, err = tun.New(*options)
+	}
 	if err != nil {
 		return nil, err
 	}
