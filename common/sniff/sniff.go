@@ -171,6 +171,10 @@ func peekStream(ctx context.Context, metadata *adapter.InboundContext, conn net.
 	// not read again once returned.
 	roundErrors := make([]error, 0, len(sniffers))
 	var sniffError error
+	// readFailure records a first-round read error that did not end the call, because the
+	// payload an EARLIER sniff rule already read is still here to be sniffed. See the block
+	// comment where it is set.
+	var readFailure error
 	for i := 0; ; i++ {
 		// Grow BEFORE the read, never by truncating to make room.
 		//
@@ -197,9 +201,21 @@ func peekStream(ctx context.Context, metadata *adapter.InboundContext, conn net.
 				sniffError = E.Errors(roundErrors...)
 				break
 			}
-			return buffer, E.Cause(err, "read payload")
+			if len(segments) == 1 {
+				// Nothing was read by an earlier rule either, so there is no payload to sniff and
+				// the read error is the whole answer.
+				return buffer, E.Cause(err, "read payload")
+			}
+			// A previous sniff rule already read a prefix (the caller passes it as `buffers`), and
+			// the connection has nothing more for us right now - the client finished its request
+			// and is waiting for the response, or the stream is half-closed. Returning here left
+			// that prefix NEVER sniffed, so a second rule with a different sniffer set could only
+			// work if the peer happened to send more bytes. The payload is already in hand, so the
+			// sniffers run over it once before the read failure is reported.
+			readFailure = E.Cause(err, "read payload")
+		} else {
+			segments[newestSegment] = buffer.Bytes()
 		}
-		segments[newestSegment] = buffer.Bytes()
 		roundErrors = roundErrors[:0]
 		// The retry decision is read off the round's failures directly, and E.Errors is called
 		// only on the round that ends the sniff. Intermediate rounds used to build an aggregate
@@ -235,6 +251,13 @@ func peekStream(ctx context.Context, metadata *adapter.InboundContext, conn net.
 		}
 		if !needMore {
 			sniffError = E.Errors(roundErrors...)
+			break
+		}
+		if readFailure != nil {
+			// The sniffers want more bytes that this call cannot obtain: the first read already
+			// failed. Reporting "need more data" would be a promise it cannot keep, so the read
+			// failure travels with the round's verdicts.
+			sniffError = E.Errors(append(roundErrors, readFailure)...)
 			break
 		}
 	}
