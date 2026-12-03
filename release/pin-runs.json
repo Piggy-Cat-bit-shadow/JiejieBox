@@ -846,8 +846,8 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
-      "tip": "583a76efd6b7bc6377dd523f2a20061efb50915e",
-      "pin": "583a76efd6b7",
+      "tip": "9eb6a66614eec5df08f73b78130ae890086e1fc0",
+      "pin": "9eb6a66614ee",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-03",
