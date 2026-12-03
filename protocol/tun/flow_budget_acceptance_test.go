@@ -28,6 +28,22 @@ package tun
 // privilege and no external network are involved, so it runs on the Windows host. The SYN/ACK
 // numbers come from the stack's own SYN-ACK frames, because the main repository consumes sing-tun
 // as a pinned module and cannot read the unexported GoConn fields.
+//
+// # Why the burst is paced, not written in one go
+//
+// sing-tun's flow-judgement stage (ForwardStage.dispatch) parks a copy of every packet whose flow
+// verdict is still being computed and holds at most flowHoldCapacity (512) packets across all
+// in-flight judgements; beyond that it DROPS the packet on purpose - "a slow JudgeFlow must not be
+// able to grow the stage without bound" (sing-tun flow_dispatch.go). judge() runs on a fresh
+// goroutine and its verdict is applied by the engine's resume pump, so the burst may not outrun
+// that handoff. On one P it does: a single unpaced 16,385-frame write is read whole by the engine,
+// consumed whole by the stage, but thousands of SYN judgements never get a hold slot, the SYNs are
+// shed and handler.accepted stalls far below the burst with the engine parked in goMemoryIO.wait
+// and the device ring empty - which reads exactly like a lost wakeup but is bounded shedding. On a
+// multi-core runner the judge goroutines keep up and the same unpaced write lands whole, which is
+// why this only showed up under GOMAXPROCS=1. A real peer recovers from a shed SYN by retransmitting
+// it after its RTO; this acceptance instead paces the write (see submitBurst) so every SYN reaches
+// the flow table on any number of Ps, which is the property the capacity assertion actually needs.
 
 import (
 	"context"
@@ -60,6 +76,11 @@ const (
 	flowBudgetDestination = "203.0.113.7:443"
 	flowBudgetClientISN   = uint32(1000)
 	flowBudgetBasePort    = uint16(22000)
+
+	// flowBudgetChunk is both the device write chunk and the pacing unit of the burst. It must stay
+	// well below sing-tun's flowHoldCapacity (512): that is the stage's packet hold budget for
+	// verdicts in flight, and exceeding it sheds SYNs (see the header).
+	flowBudgetChunk = 128
 )
 
 // flowBudgetHandler is the product consumer's shape: complete the handshake, close immediately.
@@ -107,6 +128,7 @@ func (h *flowBudgetHandler) NewPacketConnectionEx(_ context.Context, conn N.Pack
 type flowBudgetFixture struct {
 	device  *singtun.MemoryTun
 	goStack *singtun.Go
+	handler *flowBudgetHandler
 	// synAckSequence[index] is the stack's SYN-ACK sequence + 1 for the flow whose client port is
 	// flowBudgetBasePort+index; zero until that frame has been emitted.
 	synAckSequence []atomic.Uint32
@@ -115,6 +137,7 @@ type flowBudgetFixture struct {
 func newFlowBudgetFixture(t *testing.T, handler *flowBudgetHandler) *flowBudgetFixture {
 	t.Helper()
 	fixture := &flowBudgetFixture{
+		handler:        handler,
 		synAckSequence: make([]atomic.Uint32, flowBudgetBurst),
 	}
 	destinationPort := netip.MustParseAddrPort(flowBudgetDestination).Port()
@@ -176,10 +199,34 @@ func newFlowBudgetFixture(t *testing.T, handler *flowBudgetHandler) *flowBudgetF
 func (f *flowBudgetFixture) writeAll(t *testing.T, packets [][]byte) {
 	t.Helper()
 	for len(packets) > 0 {
-		chunk := packets[:min(len(packets), 128)]
+		chunk := packets[:min(len(packets), flowBudgetChunk)]
 		err := f.device.WaitWritePackets(chunk)
 		require.NoError(t, err, "inject the burst")
 		packets = packets[len(chunk):]
+	}
+}
+
+// submitBurst writes the SYN burst so that every SYN reaches the flow table, on any number of Ps.
+//
+// The barrier is the handler's own count: the next chunk is only written after every SYN of the
+// previous one has been dispatched, so the judgement stage's hold budget is drained between chunks
+// instead of accumulating a whole burst of pending verdicts. Without the barrier the write outruns
+// the judge/resume handoff on a single P and the stage sheds the excess by design (see the header),
+// which would leave handler.accepted permanently below the burst and turn the capacity acceptance
+// into a scheduling race. The failure mode is still bounded: a chunk that is not dispatched within
+// 30 s fails with the counts instead of hanging into the test timeout.
+func (f *flowBudgetFixture) submitBurst(t *testing.T, packets [][]byte) {
+	t.Helper()
+	for start := 0; start < len(packets); start += flowBudgetChunk {
+		end := min(start+flowBudgetChunk, len(packets))
+		err := f.device.WaitWritePackets(packets[start:end])
+		require.NoError(t, err, "inject the burst")
+		require.Eventually(t, func() bool {
+			return f.handler.accepted.Load() >= int64(end)
+		}, 30*time.Second, time.Millisecond,
+			"only %d of the first %d SYN frames were dispatched; sing-tun's flow-judgement stage "+
+				"sheds a burst that outruns its verdict handoff, so a paced chunk must not stall",
+			f.handler.accepted.Load(), end)
 	}
 }
 
@@ -243,7 +290,7 @@ func TestTUNFlowBudgetBurstBeyondCapacityReturnsToZero(t *testing.T) {
 		syns = append(syns, flowBudgetTCPPacket(fixture.reservedPort(index), flowBudgetClientISN, 0, header.TCPFlagSyn))
 	}
 	start := time.Now()
-	fixture.writeAll(t, syns)
+	fixture.submitBurst(t, syns)
 
 	// Every SYN of the burst must be accepted. With the table already at capacity the only way the
 	// last one can be is evictFlow freeing a half-open flow, which is exactly the budget's job.
