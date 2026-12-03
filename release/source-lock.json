@@ -29,9 +29,9 @@
     },
     {
       "module": "github.com/sagernet/sing-tun",
-      "pinned": "586d2d0bc32f",
+      "pinned": "1bfba90cf559",
       "target": "github.com/Piggy-Cat-bit-shadow/sing-tun",
-      "version": "v0.9.7-0.20261202042029-586d2d0bc32f"
+      "version": "v0.9.7-0.20261203085715-1bfba90cf559"
     },
     {
       "module": "github.com/sagernet/sing-quic",

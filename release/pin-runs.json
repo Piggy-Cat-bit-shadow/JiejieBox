@@ -801,12 +801,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
-      "tip": "586d2d0bc32f5372217f1b7a9df21475c65df8e8",
-      "pin": "586d2d0bc32f",
+      "tip": "1bfba90cf5595d0399be4e5cac22d4873f0803de",
+      "pin": "1bfba90cf559",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-02",
-      "note": "0.1.59 candidate: ancestry-only merge; 53 DEFERRED items are not implemented."
+      "observed_at": "2026-12-03",
+      "note": "First upstream-difference item taken: the system stack's TCP NAT no longer borrows the UDP timeout, a UDP reply refreshes its session's lifetime, and Inet4DNSAddress refuses the absent-family shape instead of panicking on an empty slice. Still open from the 53-item ledger: the auto-redirect/mark/DNS family and the forwarding writes."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",

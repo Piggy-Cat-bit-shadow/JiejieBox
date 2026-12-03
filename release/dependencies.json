@@ -49,7 +49,7 @@
       "slug": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
       "policy": "update",
-      "note": "TUN/route/nfqueue stack. Tracks SagerNet/sing-tun dev. The pin now includes the flow-observation branch merged as dev ab63d63: read-only UDP NAT and TCP dispatcher stats, the Go stack first-packet snapshot release fix, and the 2000/4096-flow scale tests. The production code is 938b89d (the measured tree); ab63d63 adds only the scale test commit on top."
+      "note": "TUN/route/nfqueue stack. Tracks SagerNet/sing-tun dev. The pin carries the fork merges plus the first three upstream-difference items: TCP NAT built with a TCP idle timeout instead of the UDP one, UDP sessions refreshed by replies as well as by egress, and Inet4DNSAddress refusing the absent-family shape instead of panicking. The remaining deferred items are the auto-redirect/mark/DNS family and the forwarding writes."
     },
     {
       "module": "github.com/sagernet/sing-quic",
