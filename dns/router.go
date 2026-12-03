@@ -1768,9 +1768,12 @@ func (r *Router) observeDNSEnvironmentLocked() uint64 {
 //     cache namespace. A fingerprint that ignored the order would leave the reverse mapping and the
 //     in-flight generation guards on the old epoch while the caches had already moved to the new
 //     namespace - the epoch would be WEAKER than the namespace it is supposed to bound;
-//   - the order is resolution semantics, not bookkeeping. Config.NameList walks the search list in
-//     order and newNameExchanger walks the server list in order, so the same addresses in a
-//     different order can produce a different answer.
+//   - the order is resolution semantics, not bookkeeping. A transport that still expands a search
+//     list walks it in order (dhcp's nameList through ExchangeNames, and the pushed lists of
+//     OpenVPN/OpenConnect/Tailscale), and a transport walks its server list in order, so the same
+//     addresses in a different order can produce a different answer. The local transport's own
+//     name-list expansion was removed upstream (3f2a908d7, ancestor of this tree), so
+//     systemconfig.Config.NameList no longer exists here and this router does not expand.
 //
 // The cost of being order-sensitive is that a platform returning its resolver list in a
 // nondeterministically shuffled order would advance an epoch on every read. That risk is real and is

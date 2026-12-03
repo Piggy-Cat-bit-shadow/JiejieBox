@@ -462,9 +462,10 @@ func (t *DNSTransport) exchangeWithSearchDomains(ctx context.Context, message *m
 			})
 		})
 	}
-	transport.ExchangeSequential(ctx, domainExchangers, func(response *mDNS.Msg, err error) bool {
-		return err == nil && response.Rcode != mDNS.RcodeNameError
-	}, callback)
+	// The shared search-list predicate: NXDOMAIN moves to the next suffix, SERVFAIL does too (the
+	// server could not answer, which says nothing about the name), every other rcode is terminal.
+	// The inline copy here used to stop at SERVFAIL and answer the client with it.
+	transport.ExchangeSequential(ctx, domainExchangers, transport.DefinitiveAnswer, callback)
 }
 
 // RFC 1035 §4.1.1 requires the response Question to match the request byte-for-byte,

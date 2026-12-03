@@ -116,9 +116,9 @@ func exchangeNames(t *testing.T, names []string, question mDNS.Question, fixture
 	}
 }
 
-// The candidates are tried in the order Config.NameList produced, and the first
-// answer that is not NXDOMAIN ends the search. A search suffix that resolves
-// must answer the client, not be probed past.
+// The candidates are tried in the order the transport's name list produced (nameList in
+// dns/transport/dhcp), and the first answer that is not NXDOMAIN ends the search. A search suffix
+// that resolves must answer the client, not be probed past.
 func TestExchangeNamesStopsAtTheFirstNonNXDOMAINAnswer(t *testing.T) {
 	for _, async := range []bool{false, true} {
 		fixture := &searchFixture{async: async, answers: map[string]func() (*mDNS.Msg, error){}}
@@ -296,4 +296,82 @@ func TestExchangeNamesReportsANilMessageFromATransport(t *testing.T) {
 	})
 	require.Error(t, err, "a transport that answers nothing at all must not look like success")
 	require.Nil(t, response)
+}
+
+// The acceptance shape for the whole search contract: TWO search domains, the first answering
+// NXDOMAIN immediately, the second holding the A record. The client must end up with the second
+// suffix's answer, attributed to the name it asked - never with the first suffix's NXDOMAIN, and
+// never with the bare name's result.
+func TestExchangeNamesTwoSearchDomainsAnswerTheSuffixThatResolves(t *testing.T) {
+	fixture := &searchFixture{answers: map[string]func() (*mDNS.Msg, error){}}
+	firstName := "host.corp1.example."
+	secondName := "host.corp2.example."
+	fixture.answers[firstName] = func() (*mDNS.Msg, error) {
+		return nameErrorResponse(searchQuestion(firstName)), nil
+	}
+	fixture.answers[secondName] = func() (*mDNS.Msg, error) {
+		return addressResponse(searchQuestion(secondName), secondName), nil
+	}
+	// The bare name must never be reached: a suffix answered.
+	fixture.answers["host."] = func() (*mDNS.Msg, error) {
+		return nil, errors.New("the bare name must not be asked while a search suffix answers")
+	}
+
+	question := searchQuestion("host.")
+	names := []string{firstName, secondName, "host."}
+	response, err := exchangeNames(t, names, question, fixture)
+	require.NoError(t, err)
+	require.NotNil(t, response)
+	require.Equal(t, []string{firstName, secondName}, fixture.exchanged(),
+		"the NXDOMAIN on the first suffix must not cancel the second suffix")
+	require.Equal(t, mDNS.RcodeSuccess, response.Rcode)
+	require.Len(t, response.Answer, 1, "the second suffix's answer is the one delivered")
+	require.Equal(t, []mDNS.Question{question}, response.Question,
+		"the question must be the client's own, not either probed FQDN")
+	require.Equal(t, "host.", response.Answer[0].Header().Name,
+		"the answer's owner must be restored to the name the client asked, or the client is handed "+
+			"a record in the probed suffix's namespace")
+}
+
+// ExchangeSequential is the shared walk behind every search list, so its nil-message guard has to
+// hold for callers that do not wrap their exchangers the way ExchangeNames does. Before the guard,
+// only ExchangeNames converted (nil, nil) into an error and every other sequential user - the local
+// transport, the resolved service, the three protocol DNS transports - could hand a nil message to
+// an accept predicate that dereferences it.
+func TestExchangeSequentialReportsANilMessageFromATransport(t *testing.T) {
+	var callbackErr error
+	var callbackCalls int
+	ExchangeSequential(context.Background(), []AsyncExchanger{
+		func(ctx context.Context, callback func(response *mDNS.Msg, err error)) {
+			callback(nil, nil)
+		},
+	}, nil, func(response *mDNS.Msg, err error) {
+		callbackCalls++
+		callbackErr = err
+		require.Nil(t, response)
+	})
+	require.Equal(t, 1, callbackCalls, "the walk must settle exactly once")
+	require.Error(t, callbackErr, "a transport that answers nothing must not look like success")
+}
+
+// DefinitiveAnswer is the search-list predicate shared by every implementation; the two rcodes it
+// does NOT accept are the two that must move on to the next candidate.
+func TestDefinitiveAnswerSemantics(t *testing.T) {
+	for _, testCase := range []struct {
+		name     string
+		response *mDNS.Msg
+		err      error
+		want     bool
+	}{
+		{"no message and no error", nil, nil, false},
+		{"transport failure", nil, errors.New("timeout"), false},
+		{"servfail", &mDNS.Msg{MsgHdr: mDNS.MsgHdr{Rcode: mDNS.RcodeServerFailure}}, nil, false},
+		{"nxdomain", &mDNS.Msg{MsgHdr: mDNS.MsgHdr{Rcode: mDNS.RcodeNameError}}, nil, false},
+		{"refused is about the query", &mDNS.Msg{MsgHdr: mDNS.MsgHdr{Rcode: mDNS.RcodeRefused}}, nil, true},
+		{"success", &mDNS.Msg{MsgHdr: mDNS.MsgHdr{Rcode: mDNS.RcodeSuccess}}, nil, true},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			require.Equal(t, testCase.want, DefinitiveAnswer(testCase.response, testCase.err))
+		})
+	}
 }

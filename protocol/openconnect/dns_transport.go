@@ -356,9 +356,10 @@ func (t *DNSTransport) exchangeWithSearchDomains(ctx context.Context, message *m
 	exchangers = append(exchangers, func(exchangeCtx context.Context, exchangeCallback func(response *mDNS.Msg, err error)) {
 		t.exchangeOnce(exchangeCtx, message, exchangeCallback)
 	})
-	transport.ExchangeSequential(ctx, exchangers, func(response *mDNS.Msg, err error) bool {
-		return err == nil && response.Rcode != mDNS.RcodeNameError
-	}, callback)
+	// The shared search-list predicate: NXDOMAIN moves to the next suffix, SERVFAIL does too (the
+	// server could not answer, which says nothing about the name), every other rcode is terminal.
+	// The inline copy here used to stop at SERVFAIL and answer the client with it.
+	transport.ExchangeSequential(ctx, exchangers, transport.DefinitiveAnswer, callback)
 }
 
 func restoreOpenConnectDNSQuestion(response *mDNS.Msg, expandedName string, originalQuestion mDNS.Question) {

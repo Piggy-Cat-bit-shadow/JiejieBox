@@ -14,6 +14,30 @@ import (
 
 type AsyncExchanger = func(ctx context.Context, callback func(response *mDNS.Msg, err error))
 
+// DefinitiveAnswer is the accept predicate a SEARCH LIST uses: true when a candidate's exchange
+// produced an answer about the name it was asked for.
+//
+// # What is not definitive
+//
+// NXDOMAIN is definitive ("this name does not exist"), and that is exactly why it must NOT end the
+// search: the next suffix is still owed. SERVFAIL is not definitive either - it says the server
+// could not answer, which is a statement about the server rather than about the name - and treating
+// it as an answer denied the client the name it actually asked for. REFUSED and the other failure
+// rcodes stay definitive here because they are statements about the query itself.
+//
+// # Why this is exported and shared
+//
+// The same predicate was written inline at every call site (ExchangeNames and the OpenVPN,
+// OpenConnect and Tailscale transports). Fixing one of them - b92d342bd changed ExchangeNames only -
+// left the other three answering SERVFAIL for a name a later suffix could resolve, so the contract
+// is defined once here and every search list passes this function to ExchangeSequential.
+func DefinitiveAnswer(response *mDNS.Msg, err error) bool {
+	if err != nil || response == nil {
+		return false
+	}
+	return response.Rcode != mDNS.RcodeNameError && response.Rcode != mDNS.RcodeServerFailure
+}
+
 // ExchangeSequential tries exchangers in order until accept returns true
 // (nil accept means err == nil); the last result is delivered as-is.
 func ExchangeSequential(ctx context.Context, exchangers []AsyncExchanger, accept func(response *mDNS.Msg, err error) bool, callback func(response *mDNS.Msg, err error)) {
@@ -52,6 +76,14 @@ func (s *sequentialExchange) run(index int) {
 		currentIndex := index
 		state := &sequentialCallState{}
 		s.exchangers[currentIndex](s.ctx, func(response *mDNS.Msg, err error) {
+			// A transport that reports (nil, nil) is a transport bug, not a protocol answer, and every
+			// accept predicate below dereferences the message. The guard lives here, on the shared
+			// path, rather than in one search implementation: ExchangeNames learned this the hard way
+			// and the three protocol transports - which build their own wrappers and restore the
+			// question before handing the result on - kept panicking on it.
+			if err == nil && response == nil {
+				err = E.New("dns: exchange returned no message and no error")
+			}
 			if currentIndex == len(s.exchangers)-1 || s.accept(response, err) {
 				s.callback(response, err)
 				return
@@ -155,18 +187,9 @@ func ExchangeNames(ctx context.Context, names []string, question mDNS.Question, 
 	nameExchangers := common.Map(names, func(fqdn string) AsyncExchanger {
 		return search.wrap(fqdn, exchangerFor(fqdn))
 	})
-	// A candidate ends the search only with a DEFINITIVE answer for its own name.
-	//
-	// NXDOMAIN is definitive ("this name does not exist"), so the next candidate is asked.
-	// SERVFAIL is not: the server could not answer, which says nothing about the name - and
-	// stopping there denied the client the name it actually asked for, which a stub resolver
-	// would have tried. REFUSED and the other failure rcodes are left as terminal, because they
-	// are statements about the query itself rather than a transient server condition.
-	ExchangeSequential(ctx, nameExchangers, func(response *mDNS.Msg, err error) bool {
-		return err == nil && response != nil &&
-			response.Rcode != mDNS.RcodeNameError &&
-			response.Rcode != mDNS.RcodeServerFailure
-	}, func(response *mDNS.Msg, err error) {
+	// A candidate ends the search only with a DEFINITIVE answer for its own name; the semantics live
+	// in DefinitiveAnswer because every search list in this tree has to apply the same ones.
+	ExchangeSequential(ctx, nameExchangers, DefinitiveAnswer, func(response *mDNS.Msg, err error) {
 		// The substitution is only for a NAME ERROR, never for a failure.
 		//
 		// Every candidate that answered "no such name" was recorded above, and one

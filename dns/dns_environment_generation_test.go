@@ -338,9 +338,10 @@ func TestDuplicateDNSEnvironmentNotificationDoesNotAdvanceWithoutBound(t *testin
 // TestReorderedSearchDomainsAdvanceOnce is the (C) edge case the order names: search domains equal
 // but reordered.
 //
-// Reordering is NOT a duplicate. The search list is tried in order by Config.NameList, so a
-// reordered list is a different resolution order and can produce a different answer. It must
-// advance - once, and then de-bounce.
+// Reordering is NOT a duplicate. A search list is tried in order by every transport that still
+// expands one (dhcp's nameList/ExchangeNames, and the pushed lists of OpenVPN/OpenConnect/
+// Tailscale), so a reordered list is a different resolution order and can produce a different
+// answer. It must advance - once, and then de-bounce.
 func TestReorderedSearchDomainsAdvanceOnce(t *testing.T) {
 	transport := newMutableEnvironmentTransport("dns-only-reorder", "1.1.1.1:53", "a.example.", "b.example.")
 	router := newRouterForEnvironmentTest(t, transport)
