@@ -502,6 +502,18 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 			inbound.autoRedirect, err = newPlatformAutoRedirect(inbound)
 		} else {
 			disableNFTables, parseErr := strconv.ParseBool(os.Getenv("DISABLE_NFTABLES"))
+			// The route and route_exclude rule sets are installed by the auto-redirect itself: it
+			// owns the nftables sets (or, with iptables, the nfqueue destination filter) that have
+			// to change when the rule set updates. Passing the accessor only when a rule set is
+			// configured keeps `hasAddressFilter()` false otherwise - an empty include set means
+			// "match everything", so a redirect without rule sets must not look at one at all.
+			var routeAddressSet func() (include []netip.Prefix, exclude []netip.Prefix, err error)
+			if len(inbound.routeRuleSet) > 0 || len(inbound.routeExcludeRuleSet) > 0 {
+				routeAddressSet = func() ([]netip.Prefix, []netip.Prefix, error) {
+					include, exclude := inbound.routeAddressSetPrefixes()
+					return include, exclude, nil
+				}
+			}
 			inbound.autoRedirect, err = tun.NewAutoRedirect(tun.AutoRedirectOptions{
 				TunOptions:      &inbound.tunOptions,
 				Context:         ctx,
@@ -511,6 +523,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 				InterfaceFinder: networkManager.InterfaceFinder(),
 				TableName:       "sing-box",
 				DisableNFTables: parseErr == nil && disableNFTables,
+				RouteAddressSet: routeAddressSet,
 			})
 		}
 		if err != nil {
@@ -1503,6 +1516,14 @@ func (t *autoRedirectHandler) NewConnectionEx(ctx context.Context, conn net.Conn
 		t.logger.InfoContext(ctx, "inbound connection to ", metadata.Destination)
 	}
 	t.router.RouteConnectionEx(ctx, conn, metadata, onClose)
+}
+
+// NewPacketConnectionEx is the packet-connection entry of the same handler. sing-tun's
+// AutoRedirectHandler carries it because the redirect server's UDP socket and the nfqueue judge
+// deliver DNS as packets; the auto-redirect entry forwards it to the inbound's own implementation
+// so both entries keep one routing policy.
+func (t *autoRedirectHandler) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn, source M.Socksaddr, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
+	(*Inbound)(t).NewPacketConnectionEx(ctx, conn, source, t.redirectDNSDestination(source, destination), onClose)
 }
 
 var _ tun.AutoRedirectHandler = (*autoRedirectHandler)(nil)

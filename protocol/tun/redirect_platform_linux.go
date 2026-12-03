@@ -33,7 +33,10 @@ func (r *platformAutoRedirect) Start() error {
 	if len(r.inbound.tunOptions.Inet6Address) > 0 {
 		listenAddress = netip.IPv6Unspecified()
 	}
-	redirectServer := tun.NewRedirectServer(r.inbound.ctx, handler, r.inbound.logger, listenAddress)
+	// The platform redirect server only carries the TCP redirect port: the RootServer session owns
+	// the packet path, so it is built without the TUN options that would also start a UDP DNS
+	// listener here.
+	redirectServer := tun.NewRedirectServer(r.inbound.ctx, handler, r.inbound.logger, listenAddress, nil, nil)
 	if listenAddress.Is6() {
 		redirectServer.SetExternalTransparent()
 	}
