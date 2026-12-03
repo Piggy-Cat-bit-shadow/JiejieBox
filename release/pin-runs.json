@@ -36,7 +36,7 @@
     "and the gitlinks, the lock snapshots them, and `pin`/`head_sha` here only say which run or",
     "observation was about which revision."
   ],
-  "recorded_at": "2026-12-02",
+  "recorded_at": "2026-12-03",
   "parent_runs": [
     {
       "repo": "Piggy-Cat-bit-shadow/JiejieBox",
@@ -775,6 +775,15 @@
       "event": "push",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46859444174"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
+      "run_id": 47031277593,
+      "head_sha": "b67eb99bb154cd5fd97b8e0003c7cd7673ba12f7",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47031277593"
     }
   ],
   "child_runs": [],
@@ -835,9 +844,9 @@
       "tip": "245e85678483f8db3d07444bf58f313272968d98",
       "pin": "f29ef572d821",
       "relation": "behind",
-      "policy": "update",
-      "observed_at": "2026-12-02",
-      "note": "branch advanced to 245e8567 but the kernel holds f29ef572: 245e changed tun.Device.Read and the pinned tailscale v1.102.1 fakeTUN still has the old signature (ACCEPT-WITH-CAVEAT / API-BREAK-VS-PINNED-TAILSCALE)."
+      "policy": "controlled",
+      "observed_at": "2026-12-03",
+      "note": "branch advanced to 245e8567 but the kernel holds f29ef572: 245e changed tun.ReadPacket to Read([]byte) (int, error), which breaks every transport/wireguard device implementation. The target is controlled so a preparation run can no longer lift it; lifting needs the code adapted."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-anytls",
@@ -862,11 +871,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/cronet-go",
       "branch": "go",
-      "tip": "b9f445ddb1f427669d1967884bf01baefb13a2a2",
-      "pin": "b9f445ddb1f4",
+      "tip": "956013155a1e9febc6ac7650e34df276c55451a6",
+      "pin": "956013155a1e",
       "relation": "identical",
       "policy": "controlled",
-      "observed_at": "2026-11-28"
+      "observed_at": "2026-12-03",
+      "note": "The generated line was rebuilt after 2026-11-28; the 0.1.60 candidate adopts it (owner decision) instead of merging two generated lines. run 47031277593 built the 29 Android archives at this pin."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
