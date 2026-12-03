@@ -837,12 +837,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
-      "tip": "d99a6d39ed316dfbc88800738e069d95f3d6d145",
-      "pin": "d99a6d39ed31",
+      "tip": "583a76efd6b7bc6377dd523f2a20061efb50915e",
+      "pin": "583a76efd6b7",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-03",
-      "note": "Ledger R1 consumed: the auto-redirect default marks moved out of the low fwmark bits other programs use (bits 26-28 instead of 0x2023-0x2026), so a foreign mark can no longer be read as an auto-redirect verdict and our write no longer clears another program bits. Red/green verified on Windows and Linux; no kernel/netns proof, Android compile-only."
+      "note": "B2-1 consumed: the fork now carries redirect_dns.go, the dynamic route address set, and the upstream mark verdicts (input/reset written whole and matched exactly, output keeping only its own bits, the DNS hijack writing the input mark). The previous generation recorded the upstream merge as a parent without carrying the file, so the pin is the fork dev merge commit. Netns red/green in the fork: 1/12 nft and 1/7 iptables rule assertions on the old pin, 3/3 and 12/12, 7/7 on this one; Android root and an fe80:: source topology remain unmeasured."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
