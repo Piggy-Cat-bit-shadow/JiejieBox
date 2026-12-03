@@ -63,11 +63,37 @@ func (c *serverConn) serveConnectUDP(ctx context.Context, request *http.Request,
 	if !valid || !request.ProtoAtLeast(1, 1) {
 		return c.reject(request, c.rejectionKeepAlive(request), http.StatusBadRequest, nil, E.New("invalid connect-udp request: ", request.URL.Path))
 	}
+	// RFC 9298 §3.1: the target must be resolved and its UDP socket opened BEFORE
+	// the 101. The gate keeps target-side payload off the wire until the status
+	// that authorises the tunnel has been written, and the deferred connection
+	// turns the router's setup outcome into the handler's answer.
+	gate := newConnectUDPWriteGate()
+	setupConn := newConnectUDPSetupConn(newCapsuleConn(
+		c.reader.Reader,
+		&connectUDPGatedConn{Conn: c.conn, gate: gate},
+		destination,
+	))
+	c.handler.NewPacketConnectionEx(ctx, setupConn, source, destination, c.onClose)
+	if setupErr := setupConn.AwaitReady(ctx); setupErr != nil {
+		gate.abort()
+		if c.server != nil && c.server.logger != nil {
+			c.server.logger.ErrorContext(ctx, "process connection from ", source,
+				": connect-udp target setup failed: ", setupErr)
+		}
+		statusCode, proxyStatus := connectUDPSetupFailure(setupErr)
+		var header http.Header
+		if proxyStatus != "" {
+			header = http.Header{"Proxy-Status": []string{proxyStatus}}
+		}
+		return c.reject(request, false, statusCode, header, setupErr)
+	}
 	_, err := c.conn.Write([]byte("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: connect-udp\r\nCapsule-Protocol: ?1\r\n\r\n"))
 	if err != nil {
+		gate.abort()
+		_ = setupConn.capsuleConn.Close()
 		return requestClose, E.Cause(err, "write response")
 	}
-	c.handler.NewPacketConnectionEx(ctx, newCapsuleConn(c.reader.Reader, c.conn, destination), source, destination, c.onClose)
+	gate.activate()
 	return requestHandedOff, nil
 }
 
@@ -120,22 +146,37 @@ func (h *httpHandler) serveConnectUDP(ctx context.Context, writer http.ResponseW
 			return
 		}
 	}
-	writer.Header().Set("Capsule-Protocol", "?1")
-	writer.WriteHeader(http.StatusOK)
-	writer.(http.Flusher).Flush()
+	// HTTP/2 has no upgrade, but it has the same obligation: the target must be
+	// established before the 200. This branch used to write 200 first and route
+	// afterwards, which is the same silent-dead-tunnel failure fixed for HTTP/3.
+	//
 	// Normalize stream-level errors before they reach the routing layer, for the
 	// same reason as serveConnect: route/conn.go logs a copy failure at ERROR
 	// unless it recognises the error as a normal closure, and an http3.Error
 	// carrying ErrCodeNoError is not recognised on its own.
+	gate := newConnectUDPWriteGate()
 	rawConn := v2rayhttp.NewHTTP2Wrapper(&v2rayhttp.ServerHTTPConn{
 		HTTP2Conn: v2rayhttp.NewHTTPConn(request.Body, writer),
 		Flusher:   writer.(http.Flusher),
 	})
 	conn := &normalizingConn{inner: rawConn}
+	gatedConn := &connectUDPGatedConn{Conn: conn, gate: gate}
+	setupConn := newConnectUDPSetupConn(newCapsuleConn(std_bufio.NewReader(gatedConn), gatedConn, destination))
 	done := make(chan struct{})
-	h.handler.NewPacketConnectionEx(ctx, newCapsuleConn(std_bufio.NewReader(conn), conn, destination), source, destination, N.OnceClose(func(it error) {
+	h.handler.NewPacketConnectionEx(ctx, setupConn, source, destination, N.OnceClose(func(it error) {
 		close(done)
 	}))
+	if setupErr := setupConn.AwaitReady(request.Context()); setupErr != nil {
+		gate.abort()
+		h.server.logger.ErrorContext(ctx, "process connection from ", source,
+			": connect-udp target setup failed: ", setupErr)
+		rejectConnectUDPSetup(writer, setupErr)
+		return
+	}
+	writer.Header().Set("Capsule-Protocol", "?1")
+	writer.WriteHeader(http.StatusOK)
+	writer.(http.Flusher).Flush()
+	gate.activate()
 	<-done
 	rawConn.CloseWrapper()
 }
@@ -160,14 +201,25 @@ func (h *httpHandler) serveConnectUDP(ctx context.Context, writer http.ResponseW
 // Nothing internal is ever echoed: the client sees a status and, at most, the standard
 // error token. The detailed cause stays in the server log.
 func rejectConnectUDPSetup(writer http.ResponseWriter, err error) {
+	statusCode, proxyStatus := connectUDPSetupFailure(err)
+	if proxyStatus != "" {
+		writer.Header().Set("Proxy-Status", proxyStatus)
+	}
+	writer.WriteHeader(statusCode)
+}
+
+// connectUDPSetupFailure is the ONE mapping of a target-setup failure to an HTTP
+// status and, where RFC 9209 has an exact token, a Proxy-Status value. All three
+// carriers (HTTP/1 101, HTTP/2 and HTTP/3 200) use it, so the same DNS failure
+// cannot be a 502 on one carrier and a successful-but-dead tunnel on another.
+func connectUDPSetupFailure(err error) (statusCode int, proxyStatus string) {
 	switch {
 	case E.IsTimeout(err) || errors.Is(err, context.DeadlineExceeded):
-		writer.WriteHeader(http.StatusGatewayTimeout)
+		return http.StatusGatewayTimeout, ""
 	case isDNSError(err):
-		writer.Header().Set("Proxy-Status", "sing-box; error=dns_error")
-		writer.WriteHeader(http.StatusBadGateway)
+		return http.StatusBadGateway, "sing-box; error=dns_error"
 	default:
-		writer.WriteHeader(http.StatusBadGateway)
+		return http.StatusBadGateway, ""
 	}
 }
 
