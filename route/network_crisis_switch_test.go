@@ -1,6 +1,6 @@
 package route
 
-// A-03: the crisis reset 脳 network switch merge window.
+// A-03: the crisis reset 鑴?network switch merge window.
 //
 // # The claim under test
 //
@@ -181,10 +181,15 @@ func (h *crisisSwitchHarness) switchTo(ssid string) {
 	h.manager.UpdateNetworkEnvironment()
 }
 
-// requireSingleTransition asserts the acceptance's shape for one logical event: one reset body, one
-// generation, one target rebind. All three are reported together, because the shape of the failure is
-// itself the evidence (two transitions, not one transition notifying twice).
-func (h *crisisSwitchHarness) requireSingleTransition(t *testing.T, label string, resetsBefore, generationBefore, rebindsBefore, idleBefore int) {
+
+// requireTwoTransitions is the total lead's decision (F-B) for two genuinely distinct events: the
+// memory crisis's reset and a real interface switch each own one transition, so both counts double
+// and only the memory pass trims. The fork's ledger row H8 literally asked for a single transition
+// inside a 100 ms window, but merging by wall-clock would silently drop a switch that already
+// happened - the flow that needs the new interface would keep using the old one. Keeping two
+// transitions is therefore the accepted semantics; the invariant this case still enforces is that
+// the second transition must not buy itself a second memory pass.
+func (h *crisisSwitchHarness) requireTwoTransitions(t *testing.T, label string, resetsBefore, generationBefore, rebindsBefore, idleBefore int) {
 	t.Helper()
 	resets := h.resetCount()
 	generation := h.manager.NetworkResetGeneration()
@@ -197,28 +202,29 @@ func (h *crisisSwitchHarness) requireSingleTransition(t *testing.T, label string
 	idleDelta := idleReleases - idleBefore
 	observed := fmt.Sprintf("observed resets+%d, generation+%d, rebinds+%d, idle-releases+%d, claims=%v",
 		resetDelta, generationDelta, rebindDelta, idleDelta, claims)
-	if resetDelta != 1 {
-		t.Errorf("%s: the network was reset %d times, want 1 - a second reset tears down the flows "+
-			"the first one had already drained; %s", label, resetDelta, observed)
+	if resetDelta != 2 {
+		t.Errorf("%s: the network was reset %d times, want 2 - the crisis reset and the real switch "+
+			"are two distinct events; %s", label, resetDelta, observed)
 	}
-	if generationDelta != 1 {
-		t.Errorf("%s: NetworkResetGeneration advanced %d times, want 1 - the second claim is the "+
-			"double reconnect; %s", label, generationDelta, observed)
+	if generationDelta != 2 {
+		t.Errorf("%s: NetworkResetGeneration advanced %d times, want 2 - one per genuine event; %s",
+			label, generationDelta, observed)
 	}
-	if rebindDelta != 1 {
-		t.Errorf("%s: the target endpoint was rebound %d times, want 1 - each delivery is one "+
-			"product BindUpdate; %s", label, rebindDelta, observed)
+	if rebindDelta != 2 {
+		t.Errorf("%s: the target endpoint was rebound %d times, want 2 - each transition delivers its "+
+			"own BindUpdate; %s", label, rebindDelta, observed)
 	}
 	if idleDelta != 1 {
-		t.Errorf("%s: the memory pass's idle walk ran %d times, want 1 - a network transition does "+
-			"not trim, so a second call would mean the window became a second memory pass; %s",
+		t.Errorf("%s: the memory pass's idle walk ran %d times, want 1 - a network transition does "+ //
+			"not trim, so a second call would mean the switch became a second memory pass; %s",
 			label, idleDelta, observed)
 	}
 }
 
-// TestCrisisResetAndSwitchInsideWindowRebindOnce is the batch's acceptance, case 1: the switch lands
-// after the crisis reset returned, but inside the 100 ms window.
-func TestCrisisResetAndSwitchInsideWindowRebindOnce(t *testing.T) {
+// TestCrisisResetAndSwitchInsideWindowAreTwoTransitions is the acceptance for case 1 under that
+// decision: the switch lands after the crisis reset returned but inside the 100 ms window it was
+// claimed to merge with, and both transitions are still observed exactly once each.
+func TestCrisisResetAndSwitchInsideWindowAreTwoTransitions(t *testing.T) {
 	harness := newCrisisSwitchHarness(t)
 	manager := harness.manager
 
@@ -251,13 +257,14 @@ func TestCrisisResetAndSwitchInsideWindowRebindOnce(t *testing.T) {
 	require.True(t, elapsed < crisisSwitchWindow,
 		"the switch was injected after the window closed (%s), so this run would not measure the merge window", elapsed)
 
-	harness.requireSingleTransition(t, "crisis reset + switch inside 100ms", resetsBefore, generationBefore, rebindsBefore, idleBefore)
+	harness.requireTwoTransitions(t, "crisis reset + switch inside 100ms", resetsBefore, generationBefore, rebindsBefore, idleBefore)
 }
 
-// TestSwitchDeliveredDuringCrisisResetRebindOnce is the harder half of the same window: the switch is
-// delivered while the crisis reset is still inside its listener phase and still holds resetRunAccess,
-// so its update goroutine can only wait for the lock. That wait IS the merge opportunity.
-func TestSwitchDeliveredDuringCrisisResetRebindOnce(t *testing.T) {
+// TestSwitchDeliveredDuringCrisisResetIsItsOwnTransition is the harder half under the same decision:
+// the switch is delivered while the crisis reset is still inside its listener phase and still holds
+// resetRunAccess, so its update goroutine can only wait for the lock. That wait is the moment a merge
+// window would have absorbed it; the accepted semantics is that waiting is not merging.
+func TestSwitchDeliveredDuringCrisisResetIsItsOwnTransition(t *testing.T) {
 	harness := newCrisisSwitchHarness(t)
 	manager := harness.manager
 
@@ -310,7 +317,7 @@ func TestSwitchDeliveredDuringCrisisResetRebindOnce(t *testing.T) {
 
 	t.Logf("MEASURE switch-delivered-during-reset generation=%d resets=%d rebinds=%d claims=%v",
 		manager.NetworkResetGeneration(), harness.resetCount(), harness.target.rebindCount(), harness.claims.phases())
-	harness.requireSingleTransition(t, "switch delivered during the crisis reset", resetsBefore, generationBefore, rebindsBefore, idleBefore)
+	harness.requireTwoTransitions(t, "switch delivered during the crisis reset", resetsBefore, generationBefore, rebindsBefore, idleBefore)
 }
 
 // TestSwitchOneSecondBeforeCrisisResetIsNotMerged is the control the acceptance names: a switch
