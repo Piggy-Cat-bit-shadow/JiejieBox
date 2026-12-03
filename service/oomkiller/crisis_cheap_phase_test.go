@@ -166,15 +166,16 @@ func TestCrisisWithoutACacheLayerKeepsTheResetFirst(t *testing.T) {
 		"the skipped cheap phase must not charge an extra collection")
 }
 
-// Report-only has no destructive step to skip, so the cheap phase would be work charged for
-// no decision. It must not run, and the diagnostic pass must still deliver its one
-// collection.
-func TestReportOnlyCrisisDoesNotRunTheCheapPhase(t *testing.T) {
+// Report-only has no destructive step to skip, but it is NOT a no-op: it is the default whenever
+// the user has not turned Kill Connections on. It must run the cheap layer that owns no socket (it
+// cannot dial and cannot end a flow) and exactly one forced collection, so the default path still
+// returns memory instead of only writing a report.
+func TestReportOnlyCrisisRunsTheCheapCacheLayerAndOneCollection(t *testing.T) {
 	fixture := newCrisisCheapFixture(t, 46)
 	fixture.adaptiveTimer.trimCaches = func(context.Context) int {
 		fixture.cacheTrims.Add(1)
 		fixture.usage.Store(30 * 1024 * 1024)
-		return 0
+		return 5
 	}
 
 	fixture.adaptiveTimer.runCrisisReclaim(&reclaimRequest{
@@ -184,10 +185,19 @@ func TestReportOnlyCrisisDoesNotRunTheCheapPhase(t *testing.T) {
 	})
 
 	require.Zero(t, fixture.resets.Load(), "report-only never resets the network")
-	require.Zero(t, fixture.cacheTrims.Load(),
-		"there is no destructive step to skip, so the cheap phase is not owed")
+	require.Equal(t, int32(1), fixture.cacheTrims.Load(),
+		"the cheap cache layer is the default even in report-only")
 	require.Equal(t, int32(1), fixture.collections.Load(),
-		"the diagnostic pass still performs exactly one collection")
+		"report-only still performs exactly one forced collection")
+
+	snapshot := fixture.observer.snapshot(time.Unix(1700000000, 0))
+	require.Equal(t, uint64(1), snapshot.Actions)
+	record := snapshot.Recent[0]
+	require.Equal(t, "report-only", record.Stage,
+		"the record still says no network reset ran")
+	require.Equal(t, 5, record.CacheEntriesRemoved)
+	require.True(t, record.CacheEntriesKnown,
+		"the cache layer ran, so its count is a measurement, not an unknown")
 }
 
 // A revoked crisis cancels only the crisis-specific action. An explicit post-close pass

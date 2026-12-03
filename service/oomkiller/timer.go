@@ -30,6 +30,30 @@ const (
 	defaultSafetyMargin              = 5 * 1024 * 1024
 	defaultAvailableTriggerMarginMin = 32 * 1024 * 1024
 	defaultAvailableTriggerMarginMax = 128 * 1024 * 1024
+
+	// collectionSettleCap bounds the ONE extra look at the footprint after the cheap phase's
+	// forced collection.
+	//
+	// # Why a second look exists at all
+	//
+	// FreeOSMemory returns after the runtime has released the pages, but the process footprint is
+	// the PLATFORM's accounting (Darwin: task_info(TASK_VM_INFO).phys_footprint) and that call does
+	// not write it. The ledger can lag the release, and while it lags the immediate re-read still
+	// shows the pre-collection number - so the cheap phase cannot revoke and the destructive reset
+	// runs for memory that has already been returned. A1 left this as the one unmeasured iOS risk
+	// (R3): on such a platform "cheapest layer first" would be decorative.
+	//
+	// # Why exactly one bounded look
+	//
+	// The question is only whether the layers this pass ran returned the process below the armed
+	// line AS MEASURED. One more reading, taken after the ledger has had at most the shortest
+	// interval the policy itself polls at, answers it. A retry loop would re-create the collector
+	// loop the ladder exists to avoid, and it would let a stale number revoke a reset it cannot
+	// disprove. The cap is a CANDIDATE value, not a measured optimum: it is the canonical policy's
+	// sampling floor, and the real-device interval is A1 §8 E4 item 1. The mechanism is safe without
+	// that evidence because every failed or still-high reading keeps the original crisis decision,
+	// and the only cost of the look is a bounded delay before a reset that was already owed.
+	collectionSettleCap = 100 * time.Millisecond
 )
 
 type pressureState uint8
@@ -1604,6 +1628,7 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) {
 
 	current := t.readSample()
 	currentReading := sampleReading(current)
+	t.logCrisisRecheck("entry", current)
 	if !request.reportOnly && currentReading.measured && !t.atOrAboveArmed(current) {
 		t.logger.Trace("crisis reset skipped, footprint fell below the armed line: ",
 			byteformats.FormatMemoryBytes(current.usage), t.logDetails(current))
@@ -1624,9 +1649,25 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) {
 	// destructive work makes the collection decision and the ownership of the owed layers one
 	// step, not a check followed by a later take that stop() could empty.
 	var owed *postCloseContinuation
+	// cacheEntries stays -1 unless L1 actually ran and reported, so "this pass has no cache count"
+	// and "the cache pass removed nothing" stay different facts (the recorder preserves the
+	// difference the same way the idle pass does).
+	cacheEntries := -1
 	if request.reportOnly {
 		t.logCrisisDecision(request, current, " (report only)")
 		owed = t.takePostCloseContinuation()
+		// Report-only is not a no-op: it is the default whenever the user has not turned Kill
+		// Connections on, so it must still run the cheap layer. The one that owns no socket cannot
+		// dial or end a flow, and dropping it would make the default path free nothing at all while
+		// the diagnostic collection below still ran - the exact inversion of "cheapest first".
+		// The destructive half stays gated on the user's authorization (Q2).
+		//
+		// A continuation that is owed layers already owns the L1 charge: the completion runs the
+		// layers from its own position, so trimming the cache here would either duplicate one cache
+		// pass or hide whose record owns it. With no continuation, this pass owns the cheap layer.
+		if t.trimCaches != nil && owed == nil {
+			cacheEntries = t.trimCaches(context.Background())
+		}
 	} else if t.crisisCheapPhaseRevokes(request) {
 		// The layers that own no socket returned the process under the armed line on their
 		// own. The reset is not owed: it exists to end live paths, and there is nothing left
@@ -1655,14 +1696,17 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) {
 	t.releaseMemoryCollecting(owed == nil)
 	after := t.readSample()
 	afterReading := sampleReading(after)
+	t.logCrisisRecheck("reset", after)
 	t.reclaim.record(reclaimActionRecord{
-		Kind:        reclaimActionKindCrisis,
-		Stage:       measuredStage(crisisStage(request), currentReading, afterReading),
-		At:          t.clockNow(),
-		BeforeBytes: current.usage,
-		AfterBytes:  after.usage,
-		GainBytes:   droppedBytes(currentReading, afterReading),
-		Mode:        t.policyMode.String(),
+		Kind:                reclaimActionKindCrisis,
+		Stage:               measuredStage(crisisStage(request), currentReading, afterReading),
+		At:                  t.clockNow(),
+		BeforeBytes:         current.usage,
+		AfterBytes:          after.usage,
+		GainBytes:           droppedBytes(currentReading, afterReading),
+		CacheEntriesRemoved: cacheEntries,
+		CacheEntriesKnown:   cacheEntries >= 0,
+		Mode:                t.policyMode.String(),
 	})
 	if t.recorder != nil {
 		t.recorder.recordReset(request.reason, current, after, request.connections, request.reportOnly)
@@ -1703,10 +1747,12 @@ func (t *adaptiveTimer) logCrisisDecision(request *reclaimRequest, current memor
 // destructive action this process can take - it retires every transport and every
 // reusable pool, and every stream on the device is torn down - and at the moment it runs
 // the process has usually crossed the armed line, not the budget: with the canonical
-// policy that is 45 MiB of a 50 MiB budget. On a device whose answer caches alone are
-// budgeted to 1-8 MiB (dns/cache_budget.go) and whose idle pools hold another measure,
-// the cheap layers can be enough on their own, and the reset then killed every flow for
-// a problem it did not have to solve.
+// policy that is 40 MiB of a 50 MiB budget (this used to read 45 MiB, which is the TRIGGER -
+// budget less one margin - while the armed line this pass decides against is budget less two
+// margins; see computeLimitThresholds). On a device whose answer caches alone are budgeted to
+// 1-8 MiB (dns/cache_budget.go) and whose idle pools hold another measure, the cheap layers
+// can be enough on their own, and the reset then killed every flow for a problem it did not
+// have to solve.
 //
 // So the crisis runs the ladder the way every other reclaim does - cheapest first - and
 // keeps the reset for the case where the measurement says it is still owed. The decision
@@ -1761,7 +1807,7 @@ func (t *adaptiveTimer) crisisCheapPhaseRevokes(request *reclaimRequest) bool {
 		return false
 	}
 	layers := make([]string, 0, 2)
-	t.trimCaches(context.Background())
+	cacheEntries := t.trimCaches(context.Background())
 	layers = append(layers, reclaimLayerCache)
 	// The collection is what lets the re-measurement see the references the cache walk just
 	// dropped; without it an L1 trim is invisible to the footprint for as long as the runtime
@@ -1770,22 +1816,128 @@ func (t *adaptiveTimer) crisisCheapPhaseRevokes(request *reclaimRequest) bool {
 	layers = append(layers, reclaimLayerRuntime)
 	after := t.readSample()
 	afterReading := sampleReading(after)
+	t.logCrisisRecheck("collection", after)
+	settled := false
+	if afterReading.measured && t.atOrAboveArmed(after) && after.usage < t.memoryLimit {
+		// The immediate reading is valid, still on the wrong side of the armed line and below the
+		// budget: the collection just returned, and the platform's ledger may simply not have
+		// caught up with it yet. One bounded look decides that; every other outcome - no reading,
+		// still high, lifecycle ended - keeps the original crisis decision.
+		t.logger.Trace("crisis cheap phase: immediate re-sample still at or above the armed line (",
+			byteformats.FormatMemoryBytes(after.usage), "), taking the one bounded settle look")
+		if settledSample, settledOK := t.resampleAfterCollectionSettles(); settledOK {
+			after = settledSample
+			afterReading = sampleReading(after)
+			settled = true
+			t.logCrisisRecheck("settled", after)
+		}
+	}
 	if !afterReading.measured || t.atOrAboveArmed(after) {
+		t.logger.Trace("crisis cheap phase: not enough to revoke the reset (stage=",
+			layeredStage(layers, ""), ", settled=", settled, "), before ",
+			byteformats.FormatMemoryBytes(before.usage), " -> after ",
+			byteformats.FormatMemoryBytes(after.usage))
 		return false
 	}
+	stageSuffix := " (reset skipped)"
+	if settled {
+		// The extra look is part of the evidence, not an implementation detail: a report must be able
+		// to tell a pass that revoked on the immediate reading from one whose revocation depended on
+		// the platform ledger catching up.
+		stageSuffix = " (reset skipped, settled)"
+	}
 	t.reclaim.record(reclaimActionRecord{
-		Kind:        reclaimActionKindCrisis,
-		Stage:       measuredStage(layeredStage(layers, " (reset skipped)"), beforeReading, afterReading),
-		At:          t.clockNow(),
-		BeforeBytes: before.usage,
-		AfterBytes:  after.usage,
-		GainBytes:   droppedBytes(beforeReading, afterReading),
-		Mode:        t.policyMode.String(),
+		Kind:                reclaimActionKindCrisis,
+		Stage:               measuredStage(layeredStage(layers, stageSuffix), beforeReading, afterReading),
+		At:                  t.clockNow(),
+		BeforeBytes:         before.usage,
+		AfterBytes:          after.usage,
+		GainBytes:           droppedBytes(beforeReading, afterReading),
+		CacheEntriesRemoved: cacheEntries,
+		CacheEntriesKnown:   cacheEntries >= 0,
+		Mode:                t.policyMode.String(),
 	})
 	t.logger.Warn("memory crisis resolved by the non-destructive layers, network reset skipped (",
 		crisisReasonName(request), "), usage: ",
 		byteformats.FormatMemoryBytes(before.usage), " -> ", byteformats.FormatMemoryBytes(after.usage))
 	return true
+}
+
+// resampleAfterCollectionSettles takes the one extra footprint reading the cheap phase is allowed
+// after its forced collection.
+//
+// # What it is not
+//
+// It runs no second collection, takes no lock on any owner, and cannot revoke anything by itself: it
+// returns a reading and a boolean, and the caller applies the SAME rule as before (measured AND below
+// the armed line). A timeout, a lost reading or a still-high reading therefore all fall back to the
+// original crisis decision rather than to a guess.
+//
+// # Why the lifecycle is checked on both sides of the wait
+//
+// The wait is bounded but it is still the only place in the reclaim path that spends wall time for
+// information. A stop or reload that lands during it ends the lifecycle that owns the decision: the
+// wait is abandoned at once (stop() closes reclaimStop before it joins the worker) instead of making
+// Close wait out the window. Fixtures that drive the pass synchronously have no executor and no
+// channel, which is why the lifecycle flag is read before and after the wait as well.
+func (t *adaptiveTimer) resampleAfterCollectionSettles() (memorySample, bool) {
+	if t.reclaimIsStopped() {
+		return memorySample{}, false
+	}
+	settle := collectionSettleCap
+	if t.minInterval > 0 && t.minInterval < settle {
+		settle = t.minInterval
+	}
+	if settle <= 0 {
+		return memorySample{}, false
+	}
+	if !t.waitForCollectionSettle(settle) {
+		return memorySample{}, false
+	}
+	if t.reclaimIsStopped() {
+		return memorySample{}, false
+	}
+	return t.readSample(), true
+}
+
+// waitForCollectionSettle waits out the settle window, or returns early when the lifecycle ends.
+func (t *adaptiveTimer) waitForCollectionSettle(settle time.Duration) bool {
+	stopChannel := t.reclaimStop
+	if stopChannel == nil {
+		// A fixture that calls the pass synchronously has no executor and no exit channel. The
+		// caller's lifecycle checks bound it; nothing else can close a channel that does not exist.
+		time.Sleep(settle)
+		return true
+	}
+	timer := time.NewTimer(settle)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-stopChannel:
+		return false
+	}
+}
+
+// logCrisisRecheck emits the one line per crisis re-measurement point, tagged with the STAGE that
+// produced it.
+//
+// # Why a tag instead of the bare number
+//
+// A crisis re-measures up to four times - before it acts ("entry"), right after the cheap layer's
+// collection ("collection"), after the bounded settle look ("settled") and after the destructive
+// pass ("reset") - and the readings are only meaningful with the point that produced them. The
+// actions recorded in the OOM report carry two of them, but a log line that says only
+// "usage: 41 MiB" cannot answer "did the cheap phase help, or was that the entry reading". The tag
+// makes the sequence greppable, and "unmeasured" is spelled out because a failed platform read is
+// not a small footprint.
+func (t *adaptiveTimer) logCrisisRecheck(stage string, sample memorySample) {
+	state := "measured"
+	if sample.footprintUnavailable {
+		state = "unmeasured"
+	}
+	t.logger.Trace("crisis recheck (stage=", stage, "): ", byteformats.FormatMemoryBytes(sample.usage),
+		", ", state, t.logDetails(sample))
 }
 
 // crisisReasonName names the trigger, so a revoked reset's Warning still says WHY the crisis was
