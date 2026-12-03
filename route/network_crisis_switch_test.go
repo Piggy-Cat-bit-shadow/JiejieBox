@@ -181,7 +181,6 @@ func (h *crisisSwitchHarness) switchTo(ssid string) {
 	h.manager.UpdateNetworkEnvironment()
 }
 
-
 // requireTwoTransitions is the total lead's decision (F-B) for two genuinely distinct events: the
 // memory crisis's reset and a real interface switch each own one transition, so both counts double
 // and only the memory pass trims. The fork's ledger row H8 literally asked for a single transition
