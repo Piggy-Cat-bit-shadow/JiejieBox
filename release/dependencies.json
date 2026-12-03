@@ -135,7 +135,7 @@
       "slug": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
       "branch": "main",
       "policy": "report",
-      "note": "Windows client and installer. HELD at a658231 on 2026-11-14 together with Apple: main head 1bd68313 is one app-layer provider-status commit plus dashboard b6e3193, and the client pair is taken as a set only after the Apple head compiles again."
+      "note": "Windows client and installer. `report` policy: a pin behind the branch tip is recorded, never fatal. Audited 2026-12-03: cbd27f7 is 5 commits behind 7b682595 (4 upstream + 1 fork merge), but the net tree delta is 6 Linux packaging files (deb/rpm/pacman packageName, the linux-after-* scripts, metainfo); version.json is unchanged at the tip and the nested dashboard gitlink (63a68d8) is identical on both sides. Not consumed: the only shipped desktop artifact is the Windows installer, which this delta does not change."
     }
   ],
   "nested": [
