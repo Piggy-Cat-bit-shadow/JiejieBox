@@ -829,12 +829,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
       "branch": "main",
-      "tip": "aff66bf5ed99f8b344eb3711ad55bb68ab8df8e2",
-      "pin": "aff66bf5ed99",
+      "tip": "072b3a8abeab900815ffe6a6d2290c4fbc83e87a",
+      "pin": "072b3a8abeab",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-02",
-      "note": "0.1.59 candidate: behind 0 after the quic-go pin; suite passes against it."
+      "observed_at": "2026-12-03",
+      "note": "Lifted: the TUIC service authenticates against one immutable user table, so a credential reload can no longer be observed half-updated; and the module resolves a quic-go that actually has quic.PacketInfo, so it builds outside a consumer replace."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/quic-go",
