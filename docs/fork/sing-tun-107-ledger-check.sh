@@ -11,7 +11,7 @@
 # script; it means the ledger has to be re-adjudicated against the new pin.
 #
 # The script also fails when the superseded pin string or the superseded file counts reappear in
-# the ledger: a rewrite that fixes the header but leaves §3-§6 describing the previous pin is the
+# the ledger: a rewrite that fixes the header but leaves 搂3-搂6 describing the previous pin is the
 # exact defect this check exists for.
 #
 # Usage:
@@ -152,10 +152,10 @@ if ! fg rev-list --parents -n 1 "$merge_commit" | grep -q " $upstream_base"; the
 fi
 echo "PASS graft: 586d2d0 lists f1dd9d4d8bb9 as a parent"
 
-# The ledger's inheritance argument: the batch commits named in §3 are ancestors of the pin, so
+# The ledger's inheritance argument: the batch commits named in 搂3 are ancestors of the pin, so
 # their evidence chain is still readable at the pin. The rows measured at 38588a5 are not re-measured
 # at a later pin - the Hako T02-T07 merges sit on top of it - so the claim is ancestry, not tree
-# equality. If one of those commits stops being an ancestor, "inherit" in §3 becomes a lie.
+# equality. If one of those commits stops being an ancestor, "inherit" in 搂3 becomes a lie.
 for commit in 38588a5 9eb6a66614ee; do
 	if ! fg merge-base --is-ancestor "$commit" "$expected_pin"; then
 		fail "$commit is no longer an ancestor of $expected_pin; the ledger's inherited rows cannot be traced"
@@ -235,6 +235,15 @@ for stale in "583a76e" "156 files changed" "14989 insertions" "2374 insertions";
 		fail "the ledger still contains the superseded value '$stale'"
 	fi
 done
+# The two phrases the review named: describing the batch tree as the pin tree, and the pre-Hako
+# 65-file shortstat. Both are the exact regressions a hand edit re-introduces.
+if grep -qF "the pin's own tree" "$ledger"; then
+	fail "the ledger still calls the batch tree the pin's tree"
+fi
+if grep -qF "65 files changed, 4725 insertions(+), 1096 deletions(-)" "$ledger"; then
+	fail "the ledger still carries the pre-Hako merge-to-pin shortstat"
+fi
+echo "PASS stale identity phrases are absent"
 echo "PASS stale: the superseded pin and file counts are gone"
 
 # The final numbers must also be present in the prose a reader trusts, not only in this script.
@@ -329,5 +338,5 @@ if [ "$anchor_rows" != "44" ]; then
 fi
 echo "PASS anchors: 42/42 item rows resolve at $expected_pin (44 assertions)"
 
-echo "PASS: sing-tun-107 ledger matches pin $expected_pin — deltas 160/182/90 files, 53 source rows," \
+echo "PASS: sing-tun-107 ledger matches pin $expected_pin 鈥?deltas 160/182/90 files, 53 source rows," \
 	"42 items split 15 closed at B1 / 5 by B2-1 / 11 by B2-2 / 4 by B2-3 / 7 open, all 42 anchors at the pin"
