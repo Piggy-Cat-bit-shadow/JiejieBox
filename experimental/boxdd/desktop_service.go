@@ -190,6 +190,7 @@ func (s *desktopService) TakeOverService(ctx context.Context, empty *emptypb.Emp
 }
 
 func (s *desktopService) takeOverServiceLocked(identity peerIdentity, ownerUserID string) error {
+	var takeOverErr error
 	if ownerUserID == identity.UserID {
 		err := s.daemon.preparePlatformOwnerLocked(identity)
 		if err != nil {
@@ -198,31 +199,48 @@ func (s *desktopService) takeOverServiceLocked(identity peerIdentity, ownerUserI
 		return saveOwner(identity.UserID, identity.SessionID)
 	}
 	if ownerUserID != "" {
-		err := s.daemon.stopServiceLocked(ownerUserID)
-		if err != nil {
-			return err
+		// A stop that COMPLETED but reported a fault must not abort the takeover.
+		//
+		// stopServiceLocked's error covers two different outcomes: "the stop never
+		// started" (loadStartOptions / ResetPlatformOptions failed, the tunnel is still
+		// running) and "the stop completed, but the teardown or the bookkeeping
+		// reported something" (the instance is gone, WasRunning is already false). The
+		// second one must not skip ReleaseOwner, the working-directory switch, the
+		// platform owner preparation and saveOwner - the old user's tunnel is already
+		// down, so aborting here leaves nobody owning it and the new user's first
+		// takeover failing for a stop that did happen.
+		//
+		// The instance is the reliable discriminator: stopServiceLocked clears it before
+		// it tears anything down, and only a stop that began can clear it.
+		stopErr := s.daemon.stopServiceLocked(ownerUserID)
+		if stopErr != nil && s.daemon.startedService.Instance() != nil {
+			return stopErr
 		}
+		takeOverErr = E.Errors(takeOverErr, stopErr)
 		if s.daemon.platform != nil {
-			err = s.daemon.platform.ReleaseOwner()
+			err := s.daemon.platform.ReleaseOwner()
 			if err != nil {
-				return err
+				return E.Errors(takeOverErr, err)
 			}
 		}
 	}
 	err := s.daemon.configureWorkingDirectoryLocked(userWorkingDirectory(identity.UserID))
 	if err != nil {
-		return err
+		return E.Errors(takeOverErr, err)
 	}
 	err = s.daemon.preparePlatformOwnerLocked(identity)
 	if err != nil {
-		return err
+		return E.Errors(takeOverErr, err)
 	}
 	err = saveOwner(identity.UserID, identity.SessionID)
 	if err != nil {
-		return err
+		return E.Errors(takeOverErr, err)
 	}
 	s.daemon.disconnectPeerConnectionsExcept(identity.UserID)
-	return nil
+	// The takeover's own work succeeded; a fault reported by the stop it replaced is
+	// still reported, so the caller can surface it without the new owner being left in
+	// an unconfigured state.
+	return takeOverErr
 }
 
 func (s *desktopService) GetSecuritySettings(ctx context.Context, empty *emptypb.Empty) (*SecuritySettings, error) {
@@ -269,9 +287,14 @@ func (s *desktopService) SetInsecureModeEnabled(ctx context.Context, request *Se
 		if err != nil {
 			return nil, err
 		}
-		err = s.daemon.stopServiceLocked(ownerUserID)
-		if err != nil {
-			return nil, err
+		// The setting is already persisted above, so a stop that COMPLETED with a fault
+		// must not be reported as a failed settings change: the caller would retry, the
+		// retry would find no instance and answer success, and the user would see a
+		// failure followed by a silent no-op. Only a stop that never started (the tunnel
+		// is still running, so the setting did not take effect) is a real error here.
+		stopErr := s.daemon.stopServiceLocked(ownerUserID)
+		if stopErr != nil && s.daemon.startedService.Instance() != nil {
+			return nil, stopErr
 		}
 	}
 	return &emptypb.Empty{}, nil
