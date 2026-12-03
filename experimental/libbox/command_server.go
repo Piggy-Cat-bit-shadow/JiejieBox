@@ -16,6 +16,7 @@ import (
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/service/oomkiller"
 	"github.com/sagernet/sing-box/service/powerreport"
+	tun "github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/service"
@@ -90,6 +91,18 @@ func NewCommandServer(handler CommandServerHandler, platformInterface PlatformIn
 		iif:          platformInterface,
 		powerManager: powerManager,
 	}
+	// A Go embedder that implements the optional reporter on the value it passes as the
+	// platform interface is wired here. A bound client cannot rely on this assertion: gomobile
+	// materializes one proxy type per interface the platform object is passed as, so a Swift or
+	// Kotlin conformance added later is invisible through the PlatformInterface value. Such a
+	// client attaches the reporter explicitly with SetTunFailureReporter.
+	if reporter, isReporter := platformInterface.(TunFailureReporter); isReporter {
+		platformWrapper.setTunFailureReporter(reporter)
+	}
+	// Every Go stack built from this service context reports its first unexpected engine exit
+	// here. The wrapper's tunnel generation decides whether the report belongs to the tunnel
+	// that is current right now; see tunnelGeneration.
+	ctx = tun.WithTunFailureHandler(ctx, platformWrapper.reportTunFailure)
 	service.MustRegister[adapter.PlatformInterface](ctx, platformWrapper)
 	server := &CommandServer{
 		ctx:               ctx,
@@ -129,6 +142,23 @@ func NewCommandServer(handler CommandServerHandler, platformInterface PlatformIn
 		}
 	}
 	return server, nil
+}
+
+// SetTunFailureReporter attaches the platform's voluntary tunnel-failure reporter (T03).
+//
+// It is the explicit half of the optional contract: a bound client (Swift/Kotlin) implements
+// TunFailureReporter and hands the implementation over after NewCommandServer, because gomobile
+// cannot surface a conformance the platform added to the object it already passes as the
+// PlatformInterface. A Go embedder that implements it on that value is wired automatically by
+// NewCommandServer; calling this as well is harmless.
+//
+// Until a reporter is attached, an unexpected engine exit keeps the historical behaviour: the Go
+// stack logs it and libbox writes one warning line, and the tunnel session is left to its owner.
+// The Go stack reports at most once per tunnel generation and libbox drops reports from any
+// generation that is no longer current (see tunnelGeneration), so a reporter sees at most one
+// call per replaced tunnel.
+func (s *CommandServer) SetTunFailureReporter(reporter TunFailureReporter) {
+	s.platformWrapper.setTunFailureReporter(reporter)
 }
 
 func unaryAuthInterceptor(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
@@ -339,6 +369,10 @@ func (s *CommandServer) ApplyServiceChangeReportWithRequest(requestID string, co
 
 // applyServiceChange is the one implementation behind the exported entry points.
 func (s *CommandServer) applyServiceChange(requestID string, configContent string, options *OverrideOptions) (*daemon.ServiceChangeReport, error) {
+	// A configuration apply replaces the tunnel. Invalidate the old generation before the Box is
+	// rebuilt so a failure still in flight from the old stack cannot cancel the replacement; the
+	// new stack publishes its own generation from OpenInterface.
+	s.platformWrapper.tunGeneration.invalidate()
 	saveConfigSnapshot(configContent)
 	if s.powerManager.Recorder() != nil {
 		copyConfigSnapshot(filepath.Join(sWorkingPath, powerreport.DraftDirectoryName))
@@ -361,6 +395,10 @@ func (s *CommandServer) applyServiceChange(requestID string, configContent strin
 }
 
 func (s *CommandServer) CloseService() error {
+	// Invalidate before the Box is asked to close. The Go stack suppresses a report it detects
+	// after its own Close; this closes the earlier window in which a failure that raced the stop
+	// could still be delivered for a tunnel that is already going away. See tunnelGeneration.
+	s.platformWrapper.tunGeneration.invalidate()
 	return s.StartedService.CloseService()
 }
 
@@ -806,10 +844,14 @@ func (s *CommandServer) UpdateWIFIState() {
 type platformHandler CommandServer
 
 func (h *platformHandler) ServiceStop() error {
+	// The platform is being asked to stop the tunnel, so a failure report from the current
+	// stack must not reach it as a request to cancel a tunnel that is already ending.
+	(*CommandServer)(h).platformWrapper.tunGeneration.invalidate()
 	return (*CommandServer)(h).handler.ServiceStop()
 }
 
 func (h *platformHandler) ServiceReload(ctx context.Context) error {
+	(*CommandServer)(h).platformWrapper.tunGeneration.invalidate()
 	return (*CommandServer)(h).handler.ServiceReload()
 }
 
@@ -820,6 +862,7 @@ func (h *platformHandler) ServiceReloadWithRequest(ctx context.Context, requestI
 	server := (*CommandServer)(h)
 	previous := server.StartedService.ServiceIdentity()
 	stale := expectedInstanceID != "" && expectedInstanceID != previous.InstanceID
+	server.platformWrapper.tunGeneration.invalidate()
 	err := server.handler.ServiceReload()
 	if err != nil {
 		return nil, err

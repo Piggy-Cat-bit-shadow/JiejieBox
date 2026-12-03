@@ -26,6 +26,92 @@ import (
 
 var _ adapter.PlatformInterface = (*platformInterfaceWrapper)(nil)
 
+// tunnelGeneration is the per-tunnel token of the platform interface (T03).
+//
+// # Allocation
+//
+// OpenInterface allocates the next number every time it publishes a device. The device
+// returned by tun.New is the generation's identity: the Go stack reports the exact Tun it was
+// constructed with, so the token travels with the data path instead of through a side channel
+// the stack cannot see.
+//
+// # Validity and invalidation
+//
+// Only the published device is current. invalidate clears it when the service is about to be
+// stopped or replaced - CommandServer.CloseService, a configuration apply, and the platform's
+// stop/reload handlers - so a report that is still in flight when the shutdown starts is
+// dropped instead of cancelling a tunnel that is already going away. A replacement publishes
+// its own generation, and the old token never matches again.
+//
+// # Late and duplicate reports
+//
+// claim decides whether a report may reach the platform: the reporting device must be the
+// current one, and the current generation must not have reported yet. Everything else is a
+// late report from a replaced generation, a report from a stack that is not this tunnel
+// (WireGuard and the other MemoryTun stacks in the same process inherit the same context
+// handler and carry their own device), or a second reporter for the same failure, and is
+// dropped by the caller with a log line.
+//
+// The Go stack already suppresses a report whose Close won the race and already reports at
+// most once per stack (sync.Once). This token is the other half: it covers what the stack
+// cannot see - which device is the platform's current tunnel, and whether that tunnel has
+// already been replaced underneath a stack that is still running.
+type tunnelGeneration struct {
+	access   sync.Mutex
+	device   tun.Tun
+	number   uint64
+	reported bool
+}
+
+// publish makes device the current generation and returns its number. The device must be the
+// pointer tun.New returned: device identity is an interface comparison, and every device the
+// constructor returns is a pointer, so the comparison is the pointer's identity.
+func (g *tunnelGeneration) publish(device tun.Tun) uint64 {
+	g.access.Lock()
+	defer g.access.Unlock()
+	g.number++
+	g.device = device
+	g.reported = false
+	return g.number
+}
+
+// invalidate clears the current device. It is idempotent and safe before any publish: a stop
+// that never saw a tunnel must not make the next report match.
+func (g *tunnelGeneration) invalidate() {
+	g.access.Lock()
+	g.device = nil
+	g.access.Unlock()
+}
+
+// claim reports whether the failure observed on device is the first report of the current
+// generation, and why not when it is not. The status exists for the log line: a report from a
+// replaced tunnel and a duplicate report of the live tunnel are both dropped, but they mean
+// different things to whoever reads the log.
+func (g *tunnelGeneration) claim(device tun.Tun) (uint64, tunnelGenerationClaim) {
+	g.access.Lock()
+	defer g.access.Unlock()
+	if device == nil || g.device == nil || g.device != device {
+		return g.number, tunnelGenerationNotCurrent
+	}
+	if g.reported {
+		return g.number, tunnelGenerationAlreadyReported
+	}
+	g.reported = true
+	return g.number, tunnelGenerationClaimed
+}
+
+type tunnelGenerationClaim uint8
+
+const (
+	// tunnelGenerationClaimed is the first report of the current tunnel: it is forwarded.
+	tunnelGenerationClaimed tunnelGenerationClaim = iota
+	// tunnelGenerationNotCurrent is a report for a device that is not the published one: a
+	// replaced or stopped generation, or a Go stack that is not this tunnel.
+	tunnelGenerationNotCurrent
+	// tunnelGenerationAlreadyReported is the second report of the live generation.
+	tunnelGenerationAlreadyReported
+)
+
 type platformInterfaceWrapper struct {
 	iif                    PlatformInterface
 	networkManager         adapter.NetworkManager
@@ -36,6 +122,51 @@ type platformInterfaceWrapper struct {
 	defaultInterface       *control.Interface
 	isExpensive            bool
 	isConstrained          bool
+	// tunGeneration is the tunnel token of this platform interface; see tunnelGeneration.
+	tunGeneration tunnelGeneration
+	// tunReporterAccess guards tunReporter only. The reporter is set once at construction by
+	// NewCommandServer (for a Go embedder that implements it on the platform value) or later by
+	// the bound client through CommandServer.SetTunFailureReporter, which can run concurrently
+	// with a report from an engine goroutine.
+	tunReporterAccess sync.Mutex
+	tunReporter       TunFailureReporter
+}
+
+// setTunFailureReporter attaches the platform's tunnel-failure reporter. It is idempotent and
+// the last reporter wins: a client that rebuilds that object can re-attach it.
+func (w *platformInterfaceWrapper) setTunFailureReporter(reporter TunFailureReporter) {
+	w.tunReporterAccess.Lock()
+	w.tunReporter = reporter
+	w.tunReporterAccess.Unlock()
+}
+
+// reportTunFailure is the handler a Go stack calls once when an engine exits unexpectedly. It
+// is installed in the service context, so it also runs for stacks that are not this tunnel;
+// claim rejects those by device.
+func (w *platformInterfaceWrapper) reportTunFailure(device tun.Tun, reason error) {
+	if reason == nil {
+		return
+	}
+	generation, claim := w.tunGeneration.claim(device)
+	switch claim {
+	case tunnelGenerationNotCurrent:
+		log.StdLogger().Debug("platform: dropped tun failure (not the current tunnel): ", reason)
+		return
+	case tunnelGenerationAlreadyReported:
+		log.StdLogger().Debug("platform: dropped duplicate tun failure for generation ", generation, ": ", reason)
+		return
+	}
+	w.tunReporterAccess.Lock()
+	reporter := w.tunReporter
+	w.tunReporterAccess.Unlock()
+	if reporter == nil {
+		// The pre-existing behaviour for a client that has not opted in: the stack already
+		// logged the exit, and nothing here ends the tunnel. One line, because the Go stack
+		// reports at most once per generation.
+		log.StdLogger().Warn("platform: tun failure not reported (platform has no TunFailureReporter): ", reason)
+		return
+	}
+	reporter.ReportTunFailure(reason.Error())
 }
 
 func (w *platformInterfaceWrapper) Initialize(networkManager adapter.NetworkManager) error {
@@ -83,7 +214,14 @@ func (w *platformInterfaceWrapper) OpenInterface(options *tun.Options, platformO
 	w.myTunName = options.Name
 	w.myTunAddress = myTunAddress(options)
 	w.iif.RegisterMyInterface(options.Name)
-	return tun.New(*options)
+	device, err := tun.New(*options)
+	if err != nil {
+		return nil, err
+	}
+	// Publish last: the device is the generation's identity, and the stack that will report
+	// against it is built from this value after OpenInterface returns.
+	w.tunGeneration.publish(device)
+	return device, nil
 }
 
 func (w *platformInterfaceWrapper) ProcessPlatformOptions(options option.TunPlatformOptions) error {

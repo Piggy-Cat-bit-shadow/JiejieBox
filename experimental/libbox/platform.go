@@ -33,6 +33,48 @@ type PlatformInterface interface {
 	CreateAutoRedirect(options []byte, handler AutoRedirectHandler) (AutoRedirectSession, error)
 }
 
+// TunFailureReporter is the optional tunnel-failure half of the platform interface.
+//
+// # Why this is not a PlatformInterface method
+//
+// PlatformInterface is what every client conformance implements: adding a required method
+// there would make an old client unable to build or run against a new core, and the ABI
+// guard (scripts/ci/check-libbox-abi.sh) exists precisely because such a break ships as a
+// runtime failure, not a compile failure. So the failure callback is its own interface and a
+// platform that does not implement it keeps the historical behaviour: the engine exit is
+// logged and nothing asks the tunnel session to end.
+//
+// # How a platform attaches it
+//
+// A Go embedder that already implements this interface on the value it passes as the
+// platform interface is picked up by NewCommandServer. A bound client (Swift, Kotlin) must
+// hand it over explicitly with CommandServer.SetTunFailureReporter, because gomobile
+// materializes one proxy type per interface the platform object is passed as: a type
+// assertion from the PlatformInterface value cannot see a conformance the client added, and
+// relying on the assertion alone would leave the callback silently unwired.
+//
+// # The generation contract of the callback
+//
+// A TUN stack is one tunnel generation. libbox allocates the generation in OpenInterface (the
+// device it just built is the generation's identity), invalidates it before a stop or a
+// replacement, and calls ReportTunFailure at most once per generation:
+//
+//   - a report from a device that is not the current generation's device is a late report
+//     from a replaced or stopped tunnel and is dropped;
+//   - the second report of the current generation is dropped;
+//   - an orderly stop or replacement produces no report at all (the Go stack suppresses a
+//     report once it is closed, and libbox invalidates the generation before it asks the
+//     service to close).
+//
+// ReportTunFailure runs on the goroutine that observed the engine exit and must not block.
+// The reason is non-empty and carries the underlying cause (for example "go: engine read:
+// input/output error"); the platform decides how to end the session, normally
+// cancelTunnelWithError on Apple. The core never restarts the tunnel on its own: the next
+// start is the platform's on-demand policy.
+type TunFailureReporter interface {
+	ReportTunFailure(reason string)
+}
+
 type AutoRedirectHandler interface {
 	JudgeFlow(ipProtocol int32, sourceAddress string, sourcePort int32, destinationAddress string, destinationPort int32, firstPacket []byte) (int32, error)
 	RedirectListenerFileDescriptor() (int32, error)
