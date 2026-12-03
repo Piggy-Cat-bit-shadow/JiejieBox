@@ -239,6 +239,13 @@ func (c *Client) openTunnel(ctx context.Context, request tunnelRequest) (net.Con
 			// The peer explicitly did not process the request (RFC 9114 H3_REQUEST_REJECTED), so a retry
 			// on another version cannot duplicate an effect. It is not a transport verdict.
 			c.noteHTTP3AmbiguousOutcome(http3Attempt)
+		case errors.Is(err, errHTTP3GracefulShutdown):
+			// The endpoint is draining HTTP/3 connections: the one permitted replacement
+			// connection was refused for new streams too. Nothing was written, so falling
+			// back is safe for this setup, and a planned shutdown is not evidence that
+			// HTTP/3 is broken - charging the ladder would pin the retry window to HTTP/2
+			// after every server restart.
+			c.noteHTTP3AmbiguousOutcome(http3Attempt)
 		case errors.Is(err, errHTTP3PreSend):
 			// Nothing was written: the peer cannot have processed a CONNECT. The fallback is safe
 			// for this setup, and our own window expiring says nothing about the transport.

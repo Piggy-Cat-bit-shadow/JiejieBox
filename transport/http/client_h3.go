@@ -54,6 +54,12 @@ type http3ClientImpl struct {
 	access            sync.Mutex
 	conn              *http3.ClientConn
 	rawConn           net.Conn
+	// retiredConns holds connections that received GOAWAY and were removed from the
+	// new-request pool. They are deliberately NOT closed: streams already accepted on
+	// them must run to completion. Each entry is closed when its connection ends (see
+	// closeRetiredWhenDone), and Close/ResetConnection tear down any that are left.
+	// Guarded by access.
+	retiredConns map[*http3.ClientConn]net.Conn
 	// dialGateAccess protects dialGate, the per-generation single flight that serialises dials
 	// without holding access; see acquire.
 	dialGateAccess sync.Mutex
@@ -289,6 +295,67 @@ func (c *http3ClientImpl) publishConn(ctx context.Context, generation uint64, ra
 	return c.conn, true
 }
 
+// retireConn removes a connection that received GOAWAY from the new-request pool
+// WITHOUT closing it.
+//
+// RFC 9114 §5.2 forbids opening new request streams on a connection after
+// GOAWAY, but the streams the peer already accepted keep running. So the
+// connection must leave the pool (otherwise every later request keeps reusing a
+// connection that can only refuse) while its existing streams finish normally.
+// quic-go closes the connection itself once its streams are empty; that is also
+// when the UDP socket is released, so a watcher goroutine ties the two together.
+//
+// The comparison is on the pointer: if another request already retired this
+// connection and a replacement has been published, the replacement is left
+// alone.
+func (c *http3ClientImpl) retireConn(ctx context.Context, clientConn *http3.ClientConn) bool {
+	if clientConn == nil {
+		return false
+	}
+	c.access.Lock()
+	if c.conn != clientConn {
+		c.access.Unlock()
+		return false
+	}
+	rawConn := c.rawConn
+	c.conn = nil
+	c.rawConn = nil
+	if c.retiredConns == nil {
+		c.retiredConns = make(map[*http3.ClientConn]net.Conn)
+	}
+	c.retiredConns[clientConn] = rawConn
+	generation := c.generation.Load()
+	c.access.Unlock()
+	c.traceLifecycle(ctx, "http3 connection retired after GOAWAY", generation, 0, clientConn)
+	go c.closeRetiredWhenDone(clientConn)
+	return true
+}
+
+// closeRetiredWhenDone waits for a retired connection to end and releases the UDP
+// socket quic-go does not own.
+func (c *http3ClientImpl) closeRetiredWhenDone(clientConn *http3.ClientConn) {
+	<-clientConn.Context().Done()
+	c.access.Lock()
+	rawConn, loaded := c.retiredConns[clientConn]
+	delete(c.retiredConns, clientConn)
+	c.access.Unlock()
+	if loaded && rawConn != nil {
+		_ = rawConn.Close()
+	}
+}
+
+// closeRetiredLocked tears down retired connections and their sockets. The caller
+// holds access.
+func (c *http3ClientImpl) closeRetiredLocked() {
+	for clientConn, rawConn := range c.retiredConns {
+		clientConn.CloseWithError(0, "")
+		if rawConn != nil {
+			_ = rawConn.Close()
+		}
+		delete(c.retiredConns, clientConn)
+	}
+}
+
 // http3DialGate is the per-generation single flight that serialises HTTP/3 dials.
 type http3DialGate struct {
 	generation uint64
@@ -471,7 +538,8 @@ func (c *http3ClientImpl) openStream(ctx context.Context, request *http.Request)
 			// peer explicitly did not process it" are retryable on another version, "the header may
 			// have been written" is not, and an ANSWERED request keeps its answer. Rewriting any of
 			// these to the caller's expiry would erase what the peer told us.
-			if errors.Is(err, errHTTP3ResponsePending) || errors.Is(err, errHTTP3PreSend) || errors.Is(err, errHTTP3RequestRejected) {
+			if errors.Is(err, errHTTP3ResponsePending) || errors.Is(err, errHTTP3PreSend) ||
+				errors.Is(err, errHTTP3RequestRejected) || errors.Is(err, errHTTP3GracefulShutdown) {
 				return nil, nil, err
 			}
 			return nil, nil, ctx.Err()
@@ -526,6 +594,9 @@ func (c *http3ClientImpl) ResetConnection() {
 		c.rawConn.Close()
 		c.rawConn = nil
 	}
+	// A GOAWAY-retired connection still carrying streams belongs to the network
+	// being left as well; nothing may keep using it after the transition.
+	c.closeRetiredLocked()
 }
 
 func (c *http3ClientImpl) Close() error {
@@ -540,6 +611,7 @@ func (c *http3ClientImpl) Close() error {
 		c.rawConn.Close()
 		c.rawConn = nil
 	}
+	c.closeRetiredLocked()
 	c.access.Unlock()
 	return c.transport.Close()
 }

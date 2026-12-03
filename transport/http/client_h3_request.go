@@ -290,6 +290,12 @@ func (c *http3ClientImpl) RoundTripExistingHTTP3(ctx context.Context, request *h
 	requestCopy := request.Clone(ctx)
 	response, err := clientConn.RoundTrip(requestCopy)
 	if err != nil {
+		if errors.Is(err, http3.ErrNoMoreStreams) {
+			// This API must never dial, so it cannot retry; it can still make sure
+			// the GOAWAY connection leaves the new-request pool for the next
+			// caller instead of being handed out again.
+			c.retireConn(ctx, clientConn)
+		}
 		return nil, E.Cause(err, "HTTP/3 request on the existing connection")
 	}
 	return response, nil
@@ -328,7 +334,72 @@ func isExtendedConnectRequest(request *http.Request) bool {
 	return request.Method == http.MethodConnect && request.Proto != "" && request.Proto != "HTTP/1.1"
 }
 
+// connectStreamAttempt is the result of one CONNECT stream attempt.
+type connectStreamAttempt struct {
+	stream     *http3.RequestStream
+	clientConn *http3.ClientConn
+}
+
+// retryGoAwayOnce runs one CONNECT stream attempt and retries it ONCE when the
+// peer's GOAWAY refused a request stream before anything was written.
+//
+// # The idempotency boundary
+//
+// http3.ErrNoMoreStreams is raised by OpenRequestStream, which is the step
+// immediately before the request header is written. Nothing has reached the
+// peer, so a retry on a fresh connection cannot duplicate a side effect. That is
+// the ONLY error this helper retries: an error that arrives after the header was
+// written is not retried here, because the peer may already have processed the
+// CONNECT.
+//
+// # Why the retry is bounded and does not touch the ladder
+//
+// A second consecutive GOAWAY means the endpoint is draining, not that one
+// connection was retired: a third connection would only be refused again and
+// would pay a full QUIC handshake for it. It is reported as
+// errHTTP3GracefulShutdown, which callers treat as a safe pre-send fallback and
+// NOT as a transport failure, so a planned shutdown cannot arm the degradation
+// backoff.
+func retryGoAwayOnce(ctx context.Context, attempt func() (connectStreamAttempt, error)) (connectStreamAttempt, error) {
+	var none connectStreamAttempt
+	first, err := attempt()
+	if !errors.Is(err, http3.ErrNoMoreStreams) {
+		return first, err
+	}
+	if ctx.Err() != nil {
+		return none, E.Cause(errHTTP3PreSend, ctx.Err())
+	}
+	second, err := attempt()
+	if err == nil {
+		return second, nil
+	}
+	if errors.Is(err, http3.ErrNoMoreStreams) {
+		if ctx.Err() != nil {
+			return none, E.Cause(errHTTP3PreSend, ctx.Err())
+		}
+		return none, E.Cause1(errHTTP3GracefulShutdown, err)
+	}
+	return none, err
+}
+
+// openConnectStream opens a CONNECT stream, retrying once on a fresh HTTP/3
+// connection when the cached one was retired by GOAWAY before the request header
+// was written.
 func (c *http3ClientImpl) openConnectStream(ctx context.Context, request *http.Request) (*http3.RequestStream, *http3.ClientConn, error) {
+	attempt, err := retryGoAwayOnce(ctx, func() (connectStreamAttempt, error) {
+		stream, clientConn, attemptErr := c.openConnectStreamAttempt(ctx, request)
+		return connectStreamAttempt{stream: stream, clientConn: clientConn}, attemptErr
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return attempt.stream, attempt.clientConn, nil
+}
+
+// openConnectStreamAttempt performs ONE CONNECT stream attempt. It owns the
+// stream lifecycle from OpenRequestStream to the live tunnel, and retires a
+// GOAWAY-refused connection before reporting the sentinel.
+func (c *http3ClientImpl) openConnectStreamAttempt(ctx context.Context, request *http.Request) (*http3.RequestStream, *http3.ClientConn, error) {
 	clientConn, err := c.acquire(ctx)
 	if err != nil {
 		if c.closed.Load() {
@@ -340,6 +411,15 @@ func (c *http3ClientImpl) openConnectStream(ctx context.Context, request *http.R
 	}
 	stream, err := clientConn.OpenRequestStream(ctx)
 	if err != nil {
+		if errors.Is(err, http3.ErrNoMoreStreams) {
+			// The peer sent GOAWAY: RFC 9114 §5.2 forbids new request streams on
+			// this connection, and the sentinel is raised BEFORE any byte of the
+			// request was written. Remove the connection from the new-request
+			// pool (streams already accepted on it keep running) and report the
+			// sentinel unchanged so the one bounded retry can replace it.
+			c.retireConn(ctx, clientConn)
+			return nil, nil, err
+		}
 		if ctx.Err() != nil && clientConn.Context().Err() == nil {
 			// The connection is already established; failing to open a request stream because the
 			// setup window expired is a delay, not evidence that the version is unavailable. The
