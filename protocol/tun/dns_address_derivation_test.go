@@ -114,10 +114,15 @@ func TestConfigureDNSHijackDoesNotValidateADisabledMode(t *testing.T) {
 	require.Empty(t, inbound.dnsHijackAddress)
 }
 
-// The same dead end exists in the IPv6-only shape, and it failed SILENTLY rather than panicking:
-// the derivation returned an error the caller discarded, so dns_mode:hijack was accepted with an
-// empty hijack list - configured but not acting. Both are refused now.
-func TestConfigureDNSHijackReportsAnUnderivableIPv6OnlyAddress(t *testing.T) {
+// A shape whose derivation names nothing is still a WORKING tunnel and must not be refused.
+//
+// The derived address is only an extra destination that is hijacked on every port. Every query to
+// port 53 is hijacked by rule regardless (dnsHijackByPort), and that rule is what carries DNS on
+// darwin - the stack there never asks for the derived address, and the Network Extension treats
+// getDNSServerAddress' error as "no DNS servers to set" - and on Linux without resolvectl. These
+// shapes used to start; a round that tightened the validation into a startup error was reverted,
+// and this pins the acceptance so the tightening cannot return unnoticed.
+func TestConfigureDNSHijackAcceptsAnUnderivableAddress(t *testing.T) {
 	for _, testCase := range []struct {
 		name    string
 		options tun.Options
@@ -138,10 +143,11 @@ func TestConfigureDNSHijackReportsAnUnderivableIPv6OnlyAddress(t *testing.T) {
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			inbound := &Inbound{tunOptions: testCase.options}
-			err := inbound.configureDNSHijack()
-			require.Error(t, err,
-				"a hijack mode with no derivable address must not be accepted silently")
-			require.Contains(t, err.Error(), "dns_address")
+			require.NoError(t, inbound.configureDNSHijack(),
+				"an underivable address must not refuse a tunnel whose port rule still hijacks DNS")
+			require.Empty(t, inbound.dnsHijackAddress)
+			require.True(t, inbound.dnsHijackByPort,
+				"the by-port rule is what carries DNS when the derived address is missing")
 		})
 	}
 }

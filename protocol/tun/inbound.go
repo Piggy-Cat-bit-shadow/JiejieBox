@@ -852,10 +852,9 @@ func (t *Inbound) configureDNSHijack() error {
 	if mode != tun.DNSModeHijack && (mode == tun.DNSModeDisabled || len(t.tunOptions.DNSAddress) > 0) {
 		return nil
 	}
-	// Both derivations are asked for below with their errors discarded, and that is only safe once
-	// the shape is known to HAVE a derivable answer. See validateDNSAddressDerivation: with an
-	// IPv4-only TUN whose first prefix has no successor, the derivation has nothing to name and the
-	// dependency panics while formatting its own error.
+	// Both derivations are asked for below with their errors discarded. That is safe for every shape
+	// except one, which validateDNSAddressDerivation refuses: an IPv4-only TUN whose first prefix
+	// has no successor, where the dependency panics while formatting its own error.
 	if err := validateDNSAddressDerivation(t.tunOptions.Inet4Address, t.tunOptions.Inet6Address, t.tunOptions.DNSAddress); err != nil {
 		return err
 	}
@@ -872,7 +871,7 @@ func (t *Inbound) configureDNSHijack() error {
 	return nil
 }
 
-// validateDNSAddressDerivation rejects the TUN shape whose DNS address cannot be derived.
+// validateDNSAddressDerivation refuses the one TUN shape whose DNS address derivation PANICS.
 //
 // # What the derivation is
 //
@@ -880,39 +879,36 @@ func (t *Inbound) configureDNSHijack() error {
 // first IPv6 address when that prefix has no successor. Both halves can be absent at once: a /31 or
 // /32 IPv4 prefix has no address after it, and an IPv4-only TUN has no IPv6 fallback.
 //
-// # Why this is a startup error and not a silent skip
+// # The one shape that must be refused
 //
-// The pinned derivation dereferences the empty IPv6 slice while building its own error message, so
-// asking it at all takes the process down during tunnel startup - a config error, reported as a
-// crash. Reaching this validation means the DNS hijack address really is required (an explicit
-// hijack mode, or one enabled without an operator-supplied address), so there is no answer to
-// substitute: the tunnel cannot honour dns_mode with this shape. The error names both ways out
-// instead of leaving the caller to decode a panic.
+// With an IPv4 prefix that has no successor and NO IPv6 address at all, the pinned getter builds
+// its error message by indexing the empty IPv6 slice, so asking it during tunnel startup panics - a
+// configuration mistake reported as a crash. That shape is a startup error here, and the error names
+// both ways out instead of leaving the caller to decode a panic.
 //
-// # What it deliberately does not reject
+// # Why the other underivable shapes are still accepted
 //
-// Any shape with an explicit dns_address passes. Otherwise a shape passes when at least one
-// configured family has a prefix with a successor, because that is what the derivation needs to
-// name an address. This is not a general address validator.
+// A derivation that returns an error instead of panicking (an IPv6 prefix without a successor, both
+// families without one, no address at all) does not make the tunnel unusable. Every query to port 53
+// is hijacked by rule regardless of the derived list (dnsHijackByPort); the derived address is only
+// an ADDITIONAL destination that is hijacked on every port. That rule is what carries DNS on darwin,
+// where the stack never asks for the derived address and the Network Extension treats
+// getDNSServerAddress' error as "no DNS servers to set", and on Linux without resolvectl. Refusing
+// those shapes turns a working tunnel into a startup error on exactly the platforms that have no
+// other way to name the address. This is not a general address validator.
 func validateDNSAddressDerivation(inet4Address []netip.Prefix, inet6Address []netip.Prefix, dnsAddress []netip.Addr) error {
-	if len(dnsAddress) > 0 {
+	if len(dnsAddress) > 0 || len(inet4Address) == 0 {
 		return nil
 	}
-	if len(inet4Address) > 0 && tun.HasNextAddress(inet4Address[0], 1) {
+	if tun.HasNextAddress(inet4Address[0], 1) {
 		return nil
 	}
-	if len(inet6Address) > 0 && tun.HasNextAddress(inet6Address[0], 1) {
+	if len(inet6Address) > 0 {
 		return nil
 	}
-	// Neither family can name a DNS server. The IPv4-only form is the one that used to PANIC
-	// (the derivation formats its error with the empty IPv6 slice); the IPv6-only /127-/128 and
-	// the "both families exhausted" forms used to return an error the caller discarded, so the
-	// tunnel started with dns_mode: hijack and an empty hijack list - accepted but not acting.
-	// All of them are refused here, with the configured prefixes named so the operator can see
-	// which one to widen.
-	return E.New("tun: no DNS hijack address can be derived from inet4=", fmt.Sprint(inet4Address),
-		" inet6=", fmt.Sprint(inet6Address),
-		"; set dns_address, or widen a prefix so it has an address after it, or disable dns hijack")
+	return E.New("tun: ", inet4Address[0], " has no address after it and no inet6 address is configured, ",
+		"so the DNS hijack address cannot be derived; set dns_address, or add an inet6 address, ",
+		"or disable dns hijack")
 }
 
 func (t *Inbound) updateRouteAddressSet(it adapter.RuleSet) {
