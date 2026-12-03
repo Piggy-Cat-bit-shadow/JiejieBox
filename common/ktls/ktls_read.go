@@ -277,6 +277,18 @@ func (c *Conn) readFromUntil(r io.Reader, n int) error {
 		return nil
 	}
 	needs := n - c.rawConn.RawInput.Len()
+	if c.drainingBufferedInput {
+		// Exact mode, used only while NewConn drains the records crypto/tls read ahead during the
+		// handshake. Reading anything beyond this record would pull the peer's live stream into
+		// setup and leave a partial record that the kernel cannot resume after TLS_RX is installed.
+		// io.CopyN through io.LimitReader stops at needs, so the drain can end on a record boundary.
+		c.rawConn.RawInput.Grow(needs)
+		_, err := io.CopyN(c.rawConn.RawInput, r, int64(needs))
+		if err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
+		return err
+	}
 	// There might be extra input waiting on the wire. Make a best effort
 	// attempt to fetch it so that it can be used in (*Conn).Read to
 	// "predict" closeNotify alerts.

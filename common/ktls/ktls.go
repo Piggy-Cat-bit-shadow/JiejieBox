@@ -39,6 +39,9 @@ type Conn struct {
 	// error after data - close-notify EOF and non-EOF alerts/decrypt failures alike - so the
 	// waiter returns the data now and the same error on the next call.
 	pendingReadErr error
+	// drainingBufferedInput is set only while NewConn consumes the records crypto/tls already
+	// read into rawInput. In that phase readFromUntil must not read ahead: see NewConn.
+	drainingBufferedInput bool
 }
 
 func NewConn(ctx context.Context, logger logger.ContextLogger, conn aTLS.Conn, txOffload, rxOffload bool) (aTLS.Conn, error) {
@@ -64,8 +67,26 @@ func NewConn(ctx context.Context, logger logger.ContextLogger, conn aTLS.Conn, t
 	if *rawConn.Vers != tls.VersionTLS13 {
 		return nil, os.ErrInvalid
 	}
+	kConn := &Conn{
+		Conn:           conn,
+		ctx:            ctx,
+		logger:         logger,
+		conn:           conn.NetConn(),
+		rawConn:        rawConn,
+		syscallConn:    syscallConn,
+		rawSyscallConn: rawSyscallConn,
+	}
+	// The handshake can read ahead past the record that completed it. Whatever is in rawInput
+	// belongs to this connection but is no longer in the kernel socket, so it must be consumed
+	// here before TCP_ULP/TLS_RX are installed: once the kernel owns record framing it starts at
+	// the socket position, and any record left in this userspace buffer would be lost (and would
+	// also desynchronise the kernel's record sequence number). Records are consumed through this
+	// connection's own record layer with readFromUntil in exact mode, which leaves rawInput at a
+	// record boundary instead of pulling the peer's later stream into setup.
+	kConn.drainingBufferedInput = true
+	var earlyInput bytes.Buffer
 	for rawConn.RawInput.Len() > 0 {
-		err = rawConn.ReadRecord()
+		err = kConn.readRecord()
 		if err != nil {
 			return nil, err
 		}
@@ -75,15 +96,19 @@ func NewConn(ctx context.Context, logger logger.ContextLogger, conn aTLS.Conn, t
 				return nil, E.Cause(err, "handle post-handshake messages")
 			}
 		}
+		if rawConn.Input.Len() > 0 {
+			// readRecord points input at rawInput's backing array. Copy now: the next record read
+			// reuses that buffer. The plaintext is put back after the drain so the normal read
+			// paths deliver it ahead of anything the kernel decrypts, whether or not RX is offloaded.
+			_, err = rawConn.Input.WriteTo(&earlyInput)
+			if err != nil {
+				return nil, err
+			}
+		}
 	}
-	kConn := &Conn{
-		Conn:           conn,
-		ctx:            ctx,
-		logger:         logger,
-		conn:           conn.NetConn(),
-		rawConn:        rawConn,
-		syscallConn:    syscallConn,
-		rawSyscallConn: rawSyscallConn,
+	kConn.drainingBufferedInput = false
+	if earlyInput.Len() > 0 {
+		rawConn.Input.Reset(earlyInput.Bytes())
 	}
 	err = kConn.setupKernel(txOffload, rxOffload)
 	if err != nil {
@@ -114,6 +139,15 @@ func (c *Conn) SyscallConnForRead() syscall.RawConn {
 		c.logger.WarnContext(c.ctx, "ktls: RX splice was requested but is unavailable on the server "+
 			"side, since it causes an unknown failure; falling back to userspace copy. The RX SPLICE is "+
 			"client-only, so this server connection will not read through splice")
+		return nil
+	}
+	if c.rawConn.Input.Len() > 0 {
+		// Records the handshake read ahead are already decrypted into this userspace buffer (see
+		// NewConn). Handing the socket fd to the splice engine now would let it deliver later
+		// kernel-decrypted records before those bytes, so it must take the userspace path until the
+		// buffer is drained. This is a performance fallback on a connection that already carries
+		// pre-setup application data, not a kernel-offload refusal.
+		c.logger.DebugContext(c.ctx, "ktls: RX splice deferred while pre-setup application data is buffered")
 		return nil
 	}
 	c.logger.DebugContext(c.ctx, "ktls: RX splice requested")
