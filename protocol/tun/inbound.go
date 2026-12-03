@@ -170,6 +170,10 @@ type Inbound struct {
 	// opened, so the route-set append knows to skip the IPv6 prefixes a rule-set would otherwise
 	// contribute. The decision itself belongs to the network manager; see entry_ipv6.go.
 	entryIPv4Only bool
+	// platformCapability is the cache entry this inbound holds a reference to, or nil when the
+	// constructor resolved no platform capability. Close (and the constructor's error paths) release
+	// it; see platformAutoRedirectCapability for the entry's lifecycle.
+	platformCapability atomic.Pointer[platformAutoRedirectCapability]
 }
 
 // autoRedirectMarkReleaser is the release half of the claim protocol, implemented by
@@ -306,13 +310,18 @@ type platformAutoRedirectProber interface {
 	ProbePlatformAutoRedirect() (bool, error)
 }
 
-// platformAutoRedirectProbeTimeout bounds one background probe.
+// platformAutoRedirectProbeTimeout is how long one background probe may run before it is REPORTED
+// as overdue.
 //
-// The probe never runs on the constructor path, so this is not a latency budget: it is what keeps a
-// platform call that never returns from freezing the cached answer in "unknown" for the life of the
-// process. It is longer than the Android root client's own 10s shell timeout, so a slow su round
-// trip can still answer; a timeout costs one logged error and one retry on the next construction.
-const platformAutoRedirectProbeTimeout = 15 * time.Second
+// It is not a deadline for the platform call, and it is not a latency budget for the constructor:
+// the constructor never waits, and the platform method takes no context with which it could be
+// cancelled. A probe that passes this mark is logged once and KEEPS RUNNING, and the in-flight slot
+// it holds is released by the platform call returning, never by this timer. See
+// platformAutoRedirectCapability for why that distinction is the fix.
+//
+// The default is longer than the Android root client's own 10s shell timeout, so a slow su round
+// trip can still answer. It is a variable only so a test can shorten the report interval.
+var platformAutoRedirectProbeTimeout = 15 * time.Second
 
 // platformAutoRedirectCapability is the cached answer to "does the platform own auto-redirect".
 //
@@ -329,22 +338,61 @@ const platformAutoRedirectProbeTimeout = 15 * time.Second
 //   - The constructor only reads `value`. An unresolved capability reads false and starts one
 //     probe; it never waits for it. That is the documented default: the first construction after a
 //     process start uses the process-internal path unless an earlier construction resolved it.
-//   - Every construction re-probes, with at most one probe in flight per platform interface. A
-//     first false therefore cannot stick: the next TUN rebuild (a service reload, or the next Box
-//     start) reads what the probe learned in between, and an answer that changed - root granted
-//     after the app started - is picked up without a process restart.
-//   - A failed or timed-out probe leaves the cached value alone and is retried by the next
-//     construction. It is logged once per attempt, not once per constructor call.
+//
+//   - Every construction re-probes, with AT MOST ONE probe in flight per platform interface. The
+//     gate is `inflight`, and it is cleared in exactly one place: after the platform call actually
+//     returns. A timeout does not clear it.
+//
+//     This is the audited regression. The probe used to be wrapped in a bound
+//     (`select { case result := <-result: ... case <-time.After(timeout): ... }`), so the timeout
+//     path returned, the worker stayed blocked inside the platform method, the wrapper cleared
+//     `inflight` anyway, and the next construction - a service reload, or the next Box start -
+//     started a SECOND real platform call on the same object. Each further rebuild added one. The
+//     platform method takes no context, so it cannot be cancelled: the only honest way to keep
+//     "one probe" is to leave the slot occupied until it comes back. A probe that never returns
+//     therefore disables further probes for that object - one orphaned call and one entry, not an
+//     accumulating pile - while the cached answer keeps being read.
+//
+//   - Failure and timeout policy, spelled out because the audit found it implicit. `value` is the
+//     LAST KNOWN answer, not the result of the newest probe: it is written only when a probe
+//     returns without an error, so an error - and the overdue report for a call that has not
+//     returned is not an error at all - leaves the cached value exactly as it was. An already-true
+//     answer therefore stays true across a slow probe: one slow su round trip is not evidence that
+//     root is gone, and dropping to the process-internal redirect would downgrade a working
+//     platform path in the middle of a run. Only a probe that RETURNS false can flip it, and that
+//     is deliberate. An already-false answer stays false; false is also the first-use default (the
+//     zero value). A failed probe is logged once per attempt - not once per construction - and is
+//     retried by the next construction, but only after the failed call has returned.
+//
+//   - Lifecycle: an entry is referenced by every Inbound that resolved its auto-redirect choice
+//     through it, and the last release (Inbound.Close, or the constructor's own error return)
+//     removes it. A release that arrives while the probe is still in flight defers the removal to
+//     the probe, because deleting the key earlier would let the next construction create a fresh
+//     entry and duplicate the call. Without the removal every platform wrapper ever seen would
+//     keep an entry for the life of the process - NewCommandServer allocates a new wrapper per Box,
+//     so that is one leaked entry per reload.
 type platformAutoRedirectCapability struct {
-	access   sync.Mutex
-	value    bool
+	access sync.Mutex
+	// value is the last answer a probe RECEIVED. Guarded by access.
+	value bool
+	// inflight is true from the moment a probe is started until the platform call returns - not
+	// until the overdue timer fires. Guarded by access.
 	inflight bool
+	// refs counts the Inbounds that hold this entry. Guarded by access.
+	refs int
+	// key is the platform interface this entry is stored under, so the release and probe paths can
+	// remove it without threading the interface through every caller.
+	key adapter.PlatformInterface
+	// deleted marks an entry that has been removed from the map. A constructor that loaded it in
+	// the window before the removal retries the lookup instead of attaching to an entry that is no
+	// longer reachable. Guarded by access.
+	deleted bool
 }
 
 // The cache is keyed by the platform interface because a process can own more than one: a Box
 // reload builds a new platform wrapper, and the desktop daemon and an embedded libbox can live in
-// one process during handover. An entry is tiny and lives as long as its wrapper, which is the same
-// order as the Boxes themselves.
+// one process during handover. An entry is held by the Inbounds that resolved through it, so the
+// map tracks live wrappers rather than every wrapper ever seen.
 var platformAutoRedirectCapabilities sync.Map // map[adapter.PlatformInterface]*platformAutoRedirectCapability
 
 // The two auto-redirect constructors the block below chooses between are variables so a test can
@@ -355,71 +403,118 @@ var (
 	autoRedirectTunConstructor      = tun.NewAutoRedirect
 )
 
-// platformAutoRedirectCapabilityValue returns the cached capability answer and starts a background
-// probe when none is running. It is called from the TUN constructor and must never wait on the
-// platform.
-func platformAutoRedirectCapabilityValue(platformInterface adapter.PlatformInterface, logger log.ContextLogger) bool {
+// platformAutoRedirectCapabilityValue returns the cached capability answer, takes one reference on
+// the entry that supplied it, and starts a background probe when none is running. It is called from
+// the TUN constructor and must never wait on the platform.
+//
+// The returned reference is released by Inbound.Close, or by the constructor's error path when no
+// Inbound is returned. A nil capability means there is nothing to release: no platform interface, or
+// one that cannot be a map key and is therefore probed without caching.
+func platformAutoRedirectCapabilityValue(platformInterface adapter.PlatformInterface, logger log.ContextLogger) (bool, *platformAutoRedirectCapability) {
 	if platformInterface == nil {
-		return false
+		return false, nil
 	}
 	if !reflect.TypeOf(platformInterface).Comparable() {
-		// The interface cannot be a map key, so there is nothing to cache it by. Probing it in the
-		// background still keeps this call from waiting.
-		go probePlatformAutoRedirectCapability(nil, platformInterface, logger)
-		return false
+		// The interface cannot be a map key, so there is nothing to cache it by and nothing to
+		// release. Probing it in the background still keeps this call from waiting.
+		timeout := platformAutoRedirectProbeTimeout
+		go probePlatformAutoRedirectCapability(nil, platformInterface, logger, timeout)
+		return false, nil
 	}
-	entry, loaded := platformAutoRedirectCapabilities.Load(platformInterface)
-	if !loaded {
-		entry, _ = platformAutoRedirectCapabilities.LoadOrStore(platformInterface, &platformAutoRedirectCapability{})
+	for {
+		entry, loaded := platformAutoRedirectCapabilities.Load(platformInterface)
+		if !loaded {
+			entry, _ = platformAutoRedirectCapabilities.LoadOrStore(platformInterface, &platformAutoRedirectCapability{key: platformInterface})
+		}
+		capability := entry.(*platformAutoRedirectCapability)
+		capability.access.Lock()
+		if capability.deleted {
+			// The last Inbound released this entry between the load and the lock. Retry: the map
+			// holds a different entry now.
+			capability.access.Unlock()
+			continue
+		}
+		capability.refs++
+		value := capability.value
+		if !capability.inflight {
+			capability.inflight = true
+			timeout := platformAutoRedirectProbeTimeout
+			go probePlatformAutoRedirectCapability(capability, platformInterface, logger, timeout)
+		}
+		capability.access.Unlock()
+		return value, capability
 	}
-	capability := entry.(*platformAutoRedirectCapability)
-	capability.access.Lock()
-	value := capability.value
-	if !capability.inflight {
-		capability.inflight = true
-		go probePlatformAutoRedirectCapability(capability, platformInterface, logger)
+}
+
+// release drops one reference and removes the map entry when it was the last one and no probe is in
+// flight. The removal runs under access so a constructor that already loaded this entry cannot
+// re-attach to it after the removal - it observes `deleted` and retries the load instead.
+func (c *platformAutoRedirectCapability) release() {
+	c.access.Lock()
+	defer c.access.Unlock()
+	c.refs--
+	if c.refs > 0 || c.inflight {
+		// Somebody still reads the entry, or the probe still owns it. In the second case the probe
+		// removes it when the platform call returns; removing it here would let the next
+		// construction create a fresh entry and start a second real call.
+		return
 	}
-	capability.access.Unlock()
-	return value
+	c.deleted = true
+	platformAutoRedirectCapabilities.CompareAndDelete(c.key, c)
+}
+
+// releasePlatformCapability drops the reference this Inbound took, if any. It is called from Close
+// and from the constructor's error paths, and it is idempotent: the pointer is swapped out first, so
+// a second Close cannot release twice.
+func (t *Inbound) releasePlatformCapability() {
+	capability := t.platformCapability.Swap(nil)
+	if capability != nil {
+		capability.release()
+	}
 }
 
 // probePlatformAutoRedirectCapability runs one probe and publishes what it learned. It is the only
-// writer of `value`, and only one probe can be in flight, so a stale probe cannot overwrite a newer
-// answer.
-func probePlatformAutoRedirectCapability(capability *platformAutoRedirectCapability, platformInterface adapter.PlatformInterface, logger log.ContextLogger) {
-	value, err := probePlatformAutoRedirect(platformInterface, platformAutoRedirectProbeTimeout)
+// writer of `value` and the only clearer of `inflight`, and the clear happens after the platform
+// call returns - never on the timer below - so a second probe cannot start while this one runs.
+func probePlatformAutoRedirectCapability(capability *platformAutoRedirectCapability, platformInterface adapter.PlatformInterface, logger log.ContextLogger, timeout time.Duration) {
+	// The timer only REPORTS. The attempt ends when the platform call returns, however long that
+	// takes; see platformAutoRedirectCapability for the audited overlap this prevents.
+	returned := make(chan struct{})
+	watchdog := time.AfterFunc(timeout, func() {
+		select {
+		case <-returned:
+			return
+		default:
+			logger.Error("probe platform auto-redirect: still running after ", timeout,
+				"; the next probe waits for it to return")
+		}
+	})
+	value, err := probePlatformAutoRedirectOnce(platformInterface)
+	close(returned)
+	watchdog.Stop()
 	if capability == nil {
+		if err != nil {
+			logger.Error("probe platform auto-redirect: ", err)
+		}
 		return
 	}
 	capability.access.Lock()
 	capability.inflight = false
-	if err != nil {
-		capability.access.Unlock()
-		logger.Error("probe platform auto-redirect: ", err)
-		return
+	if err == nil {
+		// Last-known-value semantics: an error leaves the previous answer in place, and so does an
+		// overdue call that is still running.
+		capability.value = value
 	}
-	capability.value = value
+	// The last Inbound may have closed while this call was still running. It could not remove the
+	// entry then without letting a construction duplicate this call, so the probe does it now.
+	remove := capability.refs == 0
+	if remove {
+		capability.deleted = true
+		platformAutoRedirectCapabilities.CompareAndDelete(capability.key, capability)
+	}
 	capability.access.Unlock()
-}
-
-// probePlatformAutoRedirect performs one bounded capability query.
-func probePlatformAutoRedirect(platformInterface adapter.PlatformInterface, timeout time.Duration) (bool, error) {
-	type probeResult struct {
-		value bool
-		err   error
-	}
-	// The channel is buffered so the worker can always publish: a timed-out probe is then
-	// abandoned without its goroutine blocking forever on a send nobody reads.
-	result := make(chan probeResult, 1)
-	go func() {
-		value, err := probePlatformAutoRedirectOnce(platformInterface)
-		result <- probeResult{value, err}
-	}()
-	select {
-	case probe := <-result:
-		return probe.value, probe.err
-	case <-time.After(timeout):
-		return false, E.New("timed out after ", timeout)
+	if err != nil {
+		logger.Error("probe platform auto-redirect: ", err)
 	}
 }
 
@@ -644,7 +739,14 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 			return nil, E.New("`auto_route` is required by `auto_redirect`")
 		}
 		inbound.tunOptions.AutoRedirectMarkMode = true
-		usePlatformAutoRedirect := platformInterface != nil && platformAutoRedirectCapabilityValue(platformInterface, logger)
+		var (
+			usePlatformAutoRedirect bool
+			platformCapability      *platformAutoRedirectCapability
+		)
+		if platformInterface != nil {
+			usePlatformAutoRedirect, platformCapability = platformAutoRedirectCapabilityValue(platformInterface, logger)
+			inbound.platformCapability.Store(platformCapability)
+		}
 		if usePlatformAutoRedirect {
 			inbound.autoRedirect, err = autoRedirectPlatformConstructor(inbound)
 		} else {
@@ -674,6 +776,9 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 			})
 		}
 		if err != nil {
+			// The cache reference is released with the object that would have owned it: this
+			// constructor returns no Inbound, so no Close will ever run for it.
+			inbound.releasePlatformCapability()
 			return nil, E.Cause(err, "initialize auto-redirect")
 		}
 		inbound.dnsHijackByPort = inbound.tunOptions.DNSModeOrDefault() == tun.DNSModeHijack
@@ -691,6 +796,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 				// caller ever did reach it.
 				redirect := inbound.autoRedirect
 				inbound.autoRedirect = nil
+				inbound.releasePlatformCapability()
 				return nil, E.Errors(err, common.Close(redirect))
 			}
 			inbound.autoRedirectOutputMark = mark
@@ -1173,6 +1279,12 @@ func (t *Inbound) Close() error {
 	//
 	// Releasing first also means the rule-set can never fire between the teardown and the release.
 	t.releaseRouteSets()
+
+	// Drop the platform-capability cache reference this inbound took. The entry leaves the map with
+	// its last reference, so a Box reload does not leave one behind for every platform wrapper it
+	// ever built; a probe still running defers the removal to itself, because removing the key
+	// earlier would let a construction duplicate the call. See platformAutoRedirectCapability.
+	t.releasePlatformCapability()
 
 	// The two activated objects go through their startupGate: this path can also be reached while
 	// StartStatePostStart is activating them (the duplicate-tag loser in adapter/inbound/manager.go

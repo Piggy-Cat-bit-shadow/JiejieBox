@@ -30,7 +30,9 @@ import (
 //   - a probe that answers false keeps the process-internal path, including on a rebuild;
 //   - a probe that fails does not fail the construction, and the failure is recorded once;
 //   - once a probe answers true, the NEXT construction uses the platform path;
-//   - every construction re-probes, so the first answer cannot stick.
+//   - every construction re-probes, so the first answer cannot stick;
+//   - the in-flight cap and the cached-value policy across a timeout are pinned in
+//     platform_auto_redirect_probe_lifecycle_test.go.
 //
 // The platform-specific constructors are swapped for recorders (autoRedirectPlatformConstructor /
 // autoRedirectTunConstructor in inbound.go) so the branch can be observed on a host without
@@ -87,17 +89,6 @@ func (f *platformProbeErrorFake) ProbePlatformAutoRedirect() (bool, error) {
 	return false, f.err
 }
 
-// blockingPlatformProbeFake never answers until the test releases it.
-type blockingPlatformProbeFake struct {
-	adapter.PlatformInterface
-	release chan struct{}
-}
-
-func (f *blockingPlatformProbeFake) UsePlatformAutoRedirect() bool {
-	<-f.release
-	return false
-}
-
 // panickingPlatformProbeFake stands in for a platform call that throws across the binding
 // boundary.
 type panickingPlatformProbeFake struct {
@@ -140,15 +131,20 @@ func (l *recordingContextLogger) firstError() string {
 	return l.errors[0]
 }
 
-// testAutoRedirectConstructors records which constructor the production decision picked.
+// testAutoRedirectConstructors records which constructor the production decision picked. The
+// mutex guards tunOptions because a concurrency test builds several inbounds at once; the counters
+// are atomic for the same reason.
 type testAutoRedirectConstructors struct {
 	platformCalls atomic.Int32
 	tunCalls      atomic.Int32
+	access        sync.Mutex
 	tunOptions    []tun.AutoRedirectOptions
 }
 
 func (r *testAutoRedirectConstructors) internalOptions() []tun.AutoRedirectOptions {
-	return r.tunOptions
+	r.access.Lock()
+	defer r.access.Unlock()
+	return append([]tun.AutoRedirectOptions(nil), r.tunOptions...)
 }
 
 func installTestAutoRedirectConstructors(t *testing.T) *testAutoRedirectConstructors {
@@ -162,7 +158,9 @@ func installTestAutoRedirectConstructors(t *testing.T) *testAutoRedirectConstruc
 	}
 	autoRedirectTunConstructor = func(options tun.AutoRedirectOptions) (tun.AutoRedirect, error) {
 		recorder.tunCalls.Add(1)
+		recorder.access.Lock()
 		recorder.tunOptions = append(recorder.tunOptions, options)
+		recorder.access.Unlock()
 		return &recordingAutoRedirect{}, nil
 	}
 	t.Cleanup(func() {
@@ -374,22 +372,14 @@ func TestPlatformAutoRedirectCapabilityIsPerPlatformInterface(t *testing.T) {
 	waitForPlatformProbe(t, unrooted, false)
 }
 
-// TestPlatformAutoRedirectProbeTimeoutFallsBack covers the audit's timeout case without sleeping
-// for the production timeout.
-func TestPlatformAutoRedirectProbeTimeoutFallsBack(t *testing.T) {
-	platformInterface := &blockingPlatformProbeFake{release: make(chan struct{})}
-	started := time.Now()
-	value, err := probePlatformAutoRedirect(platformInterface, 20*time.Millisecond)
-	require.ErrorContains(t, err, "timed out")
-	require.False(t, value)
-	require.Less(t, time.Since(started), time.Second)
-	close(platformInterface.release)
-}
-
 // TestPlatformAutoRedirectProbePanicIsRecorded keeps a foreign implementation's panic from taking
 // the process down from a background probe.
+//
+// The in-flight rule is exercised by platform_auto_redirect_probe_lifecycle_test.go; this one pins
+// the recover() half, which is what turns a throwing binding into a recorded error instead of a
+// crash.
 func TestPlatformAutoRedirectProbePanicIsRecorded(t *testing.T) {
-	value, err := probePlatformAutoRedirect(&panickingPlatformProbeFake{}, time.Second)
+	value, err := probePlatformAutoRedirectOnce(&panickingPlatformProbeFake{})
 	require.ErrorContains(t, err, "probe panicked")
 	require.False(t, value)
 }
