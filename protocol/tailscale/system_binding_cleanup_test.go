@@ -237,3 +237,102 @@ const (
 // netInterfacesForTest is a compile-time reminder that the fallback the reset restores is the
 // standard library's own list, which is what makes the count comparison meaningful.
 var _ = net.Interfaces
+
+// TestOverlappingBindingsUseTheNewestLiveOneAndRestoreSystemEnumeration is the
+// process-sharing contract the adjudication asked for: registration is
+// process-wide (so overlapping Boxes share netmon), the newest LIVE binding
+// answers, clearing one binding never clears another, and the last one to leave
+// restores the system enumeration.
+func TestOverlappingBindingsUseTheNewestLiveOneAndRestoreSystemEnumeration(t *testing.T) {
+	const (
+		firstPrefix  = "sing-box-netmon-overlap-first"
+		secondPrefix = "sing-box-netmon-overlap-second"
+	)
+	first := registerPlatformInterfaceGetter(func() ([]netmon.Interface, error) {
+		return []netmon.Interface{{Interface: &net.Interface{Name: firstPrefix + "-only", Index: 5001}}}, nil
+	})
+	t.Cleanup(func() { _ = first.unregister() })
+	second := registerPlatformInterfaceGetter(func() ([]netmon.Interface, error) {
+		return []netmon.Interface{
+			{Interface: &net.Interface{Name: secondPrefix + "-a", Index: 5002}},
+			{Interface: &net.Interface{Name: secondPrefix + "-b", Index: 5003}},
+		}, nil
+	})
+	t.Cleanup(func() { _ = second.unregister() })
+
+	// The newest registration wins while both are live.
+	live, err := netmon.GetInterfaceList()
+	require.NoError(t, err)
+	require.Len(t, live, 2)
+	require.Equal(t, secondPrefix+"-a", live[0].Interface.Name)
+
+	// Closing the FIRST binding must not clear the second one. This is the
+	// stale-Box defect the identity check exists for: the old cleanup cleared the
+	// process global whatever it currently held.
+	require.NoError(t, first.unregister())
+	stillSecond, err := netmon.GetInterfaceList()
+	require.NoError(t, err)
+	require.Len(t, stillSecond, 2, "closing an older binding must leave the newer binding in charge")
+	require.Equal(t, secondPrefix+"-a", stillSecond[0].Interface.Name)
+
+	// The last binding to leave restores the system enumeration. The permanent
+	// getter stays installed, but it no longer points at any Box's manager.
+	require.NoError(t, second.unregister())
+	restored, err := netmon.GetInterfaceList()
+	require.NoError(t, err)
+	for _, iface := range restored {
+		if iface.Interface == nil {
+			continue
+		}
+		require.NotContains(t, iface.Interface.Name, "sing-box-netmon-overlap-",
+			"after the last binding leaves, netmon must enumerate the system, not a torn-down manager")
+	}
+}
+
+// TestUnregisterWaitsForInFlightGetterCalls covers the in-flight half: teardown
+// must not return while a netmon reader is still inside the binding's getter,
+// because the caller closes the NetworkManager immediately after the cleanup
+// returns.
+func TestUnregisterWaitsForInFlightGetterCalls(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	binding := registerPlatformInterfaceGetter(func() ([]netmon.Interface, error) {
+		close(entered)
+		<-release
+		return []netmon.Interface{{Interface: &net.Interface{Name: "sing-box-netmon-inflight", Index: 5004}}}, nil
+	})
+
+	readDone := make(chan struct{})
+	go func() {
+		_, _ = netmon.GetInterfaceList()
+		close(readDone)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(defaultEventuallyTimeout):
+		t.Fatal("the netmon reader never entered the registered getter")
+	}
+
+	unregisterDone := make(chan struct{})
+	go func() {
+		_ = binding.unregister()
+		close(unregisterDone)
+	}()
+	select {
+	case <-unregisterDone:
+		t.Fatal("unregister returned while a getter call was still in flight; the caller would tear down the manager the reader is using")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	close(release)
+	select {
+	case <-readDone:
+	case <-time.After(defaultEventuallyTimeout):
+		t.Fatal("the in-flight read did not finish after release")
+	}
+	select {
+	case <-unregisterDone:
+	case <-time.After(defaultEventuallyTimeout):
+		t.Fatal("unregister did not finish after the in-flight read finished")
+	}
+}

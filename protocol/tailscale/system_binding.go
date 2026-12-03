@@ -37,9 +37,15 @@ type systemBinding struct {
 //
 // The cleanup is returned rather than registered here because only the CALLER owns a scope, and it
 // is registered on that scope so it runs at teardown and on EVERY failure path the scope already
-// covers. Upstream performs the same reset from its close path
-// (`netmon.RegisterInterfaceGetter(nil)`); this is the same fact expressed where this tree can
-// honour it.
+// covers.
+//
+// # Identity-based cleanup, and why the global is never cleared
+//
+// The cleanup unregisters THIS binding from interface_getter_registry.go. It deliberately does NOT
+// call netmon.RegisterInterfaceGetter(nil): that write races netmon's unsynchronized read of the
+// dependency's global, and it lets a stale Box clear a newer Box's getter. The registry installs one
+// permanent getter whose answer is the newest live binding, so overlapping Boxes share netmon
+// correctly and the last one to leave restores the system interface list.
 //
 // A nil cleanup means nothing was registered, which is the case whenever the platform does not own
 // the interfaces. Callers must tolerate nil: the reset is a no-op then, but relying on that would
@@ -52,7 +58,7 @@ func newSystemBinding(ctx context.Context, logger logger.ContextLogger) (systemB
 		if err != nil {
 			return systemBinding{}, nil, err
 		}
-		netmon.RegisterInterfaceGetter(func() ([]netmon.Interface, error) {
+		registration := registerPlatformInterfaceGetter(func() ([]netmon.Interface, error) {
 			return common.Map(network.InterfaceFinder().Interfaces(), func(it control.Interface) netmon.Interface {
 				return netmon.Interface{
 					Interface: &net.Interface{
@@ -81,11 +87,10 @@ func newSystemBinding(ctx context.Context, logger logger.ContextLogger) (systemB
 				InterfaceIndex: defaultInterface.Index,
 			}, nil
 		}
-		registerCleanup := func() error {
-			netmon.RegisterInterfaceGetter(nil)
-			return nil
-		}
-		binding, cleanup, err := newSystemBindingWithCleanup(ctx, logger, registerCleanup)
+		// Identity-based cleanup: it removes only THIS registration and cannot clear a
+		// newer Box's getter. See interface_getter_registry.go for why the process
+		// global is written exactly once instead of being reset here.
+		binding, cleanup, err := newSystemBindingWithCleanup(ctx, logger, registration.unregister)
 		binding.defaultRoute = defaultRoute
 		return binding, cleanup, err
 	}
