@@ -34,6 +34,12 @@ func h3AdmissionFromContext(ctx context.Context) creationAdmission {
 }
 
 func NewTransport(ctx context.Context, logger logger.ContextLogger, tag string, options option.HTTPClientOptions) (*ManagedTransport, error) {
+	// Validate BEFORE any dialer, TLS config or transport is built, so a 65536
+	// ceiling that would otherwise wrap to 0 (removing the cap) fails at
+	// configuration load and leaves nothing half-constructed behind.
+	if err := option.ValidateQUICOptions(options.HTTP2Options, options.HTTP3Options); err != nil {
+		return nil, err
+	}
 	admission := h3AdmissionFromContext(ctx)
 	rawDialer, err := dialer.NewWithOptions(dialer.Options{
 		Context:                 ctx,

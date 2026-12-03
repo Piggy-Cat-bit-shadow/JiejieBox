@@ -139,6 +139,22 @@ func (o HTTPInboundOptions) ResolveServerResources() (ServerResourceOptions, err
 	}, nil
 }
 
+// minimumInitialPacketSizeCeiling is QUIC's minimum datagram size: a ceiling
+// below it can never be satisfied, so it is rejected rather than clamped.
+const minimumInitialPacketSizeCeiling = 1200
+
+// ValidateQUICOptions runs the numeric QUIC bounds check for public entry points
+// that receive a QUICOptions value through a constructor rather than through JSON
+// decoding: the HTTP outbound, `http_clients`, and the MASQUE endpoints.
+//
+// The HTTP inbound already reaches validateHTTPResourceBounds through
+// ResolveServerResources. Every other carrier of QUICOptions must call this
+// before it narrows the values, or a rejected configuration reaches the transport
+// as a wrapped or clamped number (65536 -> 0 removes the ceiling).
+func ValidateQUICOptions(http2Options HTTP2Options, http3Options QUICOptions) error {
+	return validateHTTPResourceBounds(http2Options, http3Options)
+}
+
 // validateHTTPResourceBounds rejects option values that cannot be represented by
 // the types they are later narrowed to.
 //
@@ -205,6 +221,32 @@ func validateHTTPResourceBounds(http2Options HTTP2Options, http3Options QUICOpti
 				"; a larger value would be clamped when narrowed to the HTTP/2 ",
 				"window. Note that a negative value parses to a huge unsigned ",
 				"number, so this bound also rejects it")
+		}
+	}
+
+	// InitialPacketSizeCeiling is the HARD CAP on the outer QUIC packet size. Only
+	// 0 (unset) and [1200, 65535] describe something representable:
+	//
+	//	< 1200   cannot be honoured: QUIC's minimum datagram size is 1200, so a
+	//	         lower cap can never be met and the value is a configuration error
+	//	         rather than a number to clamp.
+	//	> 65535  would wrap when narrowed to uint16. 65536 wraps to 0, which REMOVES
+	//	         the cap entirely - the opposite of what the operator declared.
+	//
+	// Clamping to the range is deliberately NOT done: the ceiling is the size the
+	// path was proven to carry, so silently raising a lower value or lowering a
+	// higher one would misreport that proof.
+	if http3Options.InitialPacketSizeCeiling != 0 {
+		if http3Options.InitialPacketSizeCeiling < minimumInitialPacketSizeCeiling {
+			return E.New("initial_packet_size_ceiling must be 0 (unset) or at least ",
+				minimumInitialPacketSizeCeiling, ", got ", http3Options.InitialPacketSizeCeiling,
+				"; a value below the QUIC minimum cannot be honoured and must not be clamped")
+		}
+		if http3Options.InitialPacketSizeCeiling > math.MaxUint16 {
+			return E.New("initial_packet_size_ceiling must not exceed ", uint64(math.MaxUint16),
+				", got ", http3Options.InitialPacketSizeCeiling,
+				"; a larger value would wrap when narrowed to uint16, and 65536 wraps to 0, ",
+				"which removes the cap instead of enforcing it")
 		}
 	}
 

@@ -220,6 +220,13 @@ type Client struct {
 }
 
 func NewClientWithTLS(ctx context.Context, logger logger.ContextLogger, outboundDialer N.Dialer, serverOptions option.ServerOptions, tlsOptions option.OutboundTLSOptions, options ClientOptions) (*Client, error) {
+	// The HTTP outbound and the MASQUE client both arrive here with options that
+	// may have been built in code rather than decoded from JSON. Reject an
+	// unrepresentable ceiling before the H3 transport narrows it: 65536 would
+	// become 0 and silently remove the cap.
+	if err := option.ValidateQUICOptions(options.HTTP2Options, options.HTTP3Options); err != nil {
+		return nil, err
+	}
 	if options.Version == 3 && !tlsOptions.Enabled {
 		return nil, C.ErrTLSRequired
 	}
@@ -710,6 +717,13 @@ func (c *Client) dialContext(ctx context.Context, network string, destination M.
 			// network's TCP path; nothing is remembered about the peer.
 		} else if errors.Is(err, errHTTP3RequestRejected) {
 			// The peer explicitly did not process the CONNECT: a TCP attempt cannot duplicate it.
+		} else if errors.Is(err, errHTTP3GracefulShutdown) {
+			// The endpoint is draining HTTP/3 connections and the one replacement
+			// connection was refused for new streams too. Nothing was written, so a
+			// TCP attempt cannot duplicate anything. A planned shutdown is not a
+			// transport failure: falling back is right, but the degradation ladder
+			// must not advance, or every restart would pin the next five minutes to
+			// HTTP/2.
 		} else if errors.Is(err, errHTTP3PreSend) {
 			// Nothing was written, so the CONNECT cannot have reached the peer: a TCP attempt is
 			// safe. Our own window expiring is not a transport verdict either.
@@ -965,6 +979,12 @@ var (
 	// H3_REQUEST_REJECTED). Unlike a silent handshake or a lost response, this is proof that a
 	// retry on another version cannot duplicate anything.
 	errHTTP3RequestRejected = E.New("the peer explicitly did not process the HTTP/3 CONNECT")
+	// errHTTP3GracefulShutdown marks an HTTP/3 CONNECT that the endpoint refused for new
+	// request streams (RFC 9114 GOAWAY) even on the one replacement connection it is allowed.
+	// The request was never written, so another HTTP version may be tried, but a planned
+	// shutdown says nothing about HTTP/3 being broken: it must not advance the degradation
+	// ladder.
+	errHTTP3GracefulShutdown = E.New("the peer is shutting down HTTP/3 connections")
 )
 
 // peerRespondedError marks an error that IS an answer from the proxy: the CONNECT was received

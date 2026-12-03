@@ -20,6 +20,7 @@ import (
 //	StreamReceiveWindow  -> int32    (MaxInt32)
 //	ConnectionReceiveWindow -> int32 (MaxInt32)
 //	InitialPacketSize    -> uint16   (MaxUint16)
+//	InitialPacketSizeCeiling -> uint16 (MaxUint16, and 0 means unset)
 //
 // The receive windows need extra care. MemoryBytes.UnmarshalJSON used to parse a
 // bare number into an int64 and store it as uint64, so "-1" became
@@ -246,4 +247,35 @@ func decodeInboundOptions(t *testing.T, literal string) HTTPInboundOptions {
 	require.NoError(t, options.UnmarshalJSONContext(context.Background(), []byte(literal)),
 		"test fixture %s must decode", literal)
 	return options
+}
+
+// TestInitialPacketSizeCeilingBounds is QP2-07: the ceiling is a HARD CAP, so
+// only 0 (unset) and [1200, 65535] are accepted. A value above MaxUint16 used
+// to wrap when narrowed to uint16 - 65536 became 0, which REMOVED the cap - and
+// a value below the QUIC minimum used to be clamped, which silently raised the
+// operator's declared ceiling.
+func TestInitialPacketSizeCeilingBounds(t *testing.T) {
+	t.Run("unset and the exact boundaries are accepted", func(t *testing.T) {
+		for _, value := range []int{0, 1200, 65535} {
+			require.NoError(t, resolveWith(t, HTTP2Options{}, QUICOptions{InitialPacketSizeCeiling: value}),
+				"initial_packet_size_ceiling=%d must be accepted", value)
+			require.NoError(t, ValidateQUICOptions(HTTP2Options{}, QUICOptions{InitialPacketSizeCeiling: value}),
+				"the constructor entry point must accept initial_packet_size_ceiling=%d", value)
+		}
+	})
+
+	t.Run("out-of-range values are rejected with a field-level error", func(t *testing.T) {
+		for _, value := range []int{-1, 1, 1199, 65536, 131072} {
+			err := resolveWith(t, HTTP2Options{}, QUICOptions{InitialPacketSizeCeiling: value})
+			require.Error(t, err, "initial_packet_size_ceiling=%d must be refused", value)
+			require.Contains(t, err.Error(), "initial_packet_size_ceiling",
+				"the error must name the field that is wrong")
+			require.NotContains(t, err.Error(), "initial_packet_size must",
+				"the error must point at the ceiling, not at initial_packet_size")
+
+			constructorErr := ValidateQUICOptions(HTTP2Options{}, QUICOptions{InitialPacketSizeCeiling: value})
+			require.Error(t, constructorErr)
+			require.Contains(t, constructorErr.Error(), "initial_packet_size_ceiling")
+		}
+	})
 }

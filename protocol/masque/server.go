@@ -83,6 +83,12 @@ type ServerEndpoint struct {
 }
 
 func NewServerEndpoint(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.MASQUEServerEndpointOptions) (adapter.Endpoint, error) {
+	// The endpoint receives QUICOptions through a constructor, so the numeric
+	// bounds are validated here before the listener narrows them. A 65536 ceiling
+	// narrowed to uint16 becomes 0 and removes the cap instead of enforcing it.
+	if err := option.ValidateQUICOptions(options.HTTP2Options, options.HTTP3Options); err != nil {
+		return nil, err
+	}
 	if options.MTU == 0 {
 		options.MTU = masque.DefaultMTU
 	}

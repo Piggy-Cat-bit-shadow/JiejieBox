@@ -125,6 +125,12 @@ type clientState struct {
 }
 
 func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.MASQUEClientEndpointOptions) (adapter.Endpoint, error) {
+	// Constructor-supplied QUICOptions bypass JSON decoding, so validate the
+	// numeric bounds before any defaulting or narrowing happens. A 65536 ceiling
+	// would otherwise wrap to 0 and remove the cap.
+	if err := option.ValidateQUICOptions(options.HTTP2Options, options.HTTP3Options); err != nil {
+		return nil, err
+	}
 	if options.MTU == 0 {
 		options.MTU = masque.DefaultMTU
 	}
