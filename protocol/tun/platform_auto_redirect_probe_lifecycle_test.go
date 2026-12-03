@@ -518,3 +518,130 @@ func TestPlatformAutoRedirectCapabilitySurvivesCachePressure(t *testing.T) {
 		"the cache must return to its bound once the pressure's references are returned")
 	t.Logf("pressure settled at entryCount=%d (capacity %d)", platformAutoRedirectCache.entryCount(), capacity)
 }
+
+// blockedRefreshPlatformProbe answers the first platform call immediately and holds the second one
+// until the test releases it. The second call is the one the first reload starts, and it publishes
+// while the wrapper is between Inbounds - the ordered window the fifth review pins.
+type blockedRefreshPlatformProbe struct {
+	platformProbeFake
+	refreshStarted chan struct{}
+	returnRefresh  chan struct{}
+}
+
+func (f *blockedRefreshPlatformProbe) UsePlatformAutoRedirect() bool {
+	if f.calls.Add(1) == 2 {
+		close(f.refreshStarted)
+		<-f.returnRefresh
+	}
+	return f.value.Load()
+}
+
+// TestPlatformAutoRedirectCapabilitySurvivesRefreshInReloadWindow is the fifth review's ordered
+// counterexample: close the wrapper's Inbound, let its refresh publish true from the close-to-build
+// window, then rebuild with the same wrapper. Both reloads must select the platform branch.
+//
+// The publication used to be the eviction pass that reclaimed the just-closed entry, because it was
+// the only unreferenced one while the other eight wrappers were in use. An event now never evicts the
+// entry it reports on, and a pinned wrapper is skipped entirely, so the rebuild still reads true.
+func TestPlatformAutoRedirectCapabilitySurvivesRefreshInReloadWindow(t *testing.T) {
+	recorder := installTestAutoRedirectConstructors(t)
+	logger := newRecordingContextLogger()
+	probe := &blockedRefreshPlatformProbe{
+		refreshStarted: make(chan struct{}),
+		returnRefresh:  make(chan struct{}),
+	}
+	t.Cleanup(func() {
+		select {
+		case <-probe.returnRefresh:
+		default:
+			close(probe.returnRefresh)
+		}
+	})
+	probe.value.Store(true)
+	ctx := newPlatformProbeTestContext(t, probe)
+
+	first := buildPlatformProbeInboundUnmanaged(t, ctx, logger)
+	t.Cleanup(func() { require.NoError(t, first.Close()) })
+	waitForPlatformProbe(t, probe, true)
+
+	for index := 0; index < platformAutoRedirectCapabilityCapacity; index++ {
+		other := &platformProbeFake{}
+		otherInbound := buildPlatformProbeInboundUnmanaged(t, newPlatformProbeTestContext(t, other), logger)
+		t.Cleanup(func() { require.NoError(t, otherInbound.Close()) })
+		waitForPlatformProbe(t, other, false)
+	}
+	require.Equal(t, platformAutoRedirectCapabilityCapacity+1, platformAutoRedirectCache.entryCount())
+
+	require.NoError(t, first.Close())
+	second := buildPlatformProbeInboundUnmanaged(t, ctx, logger)
+	t.Cleanup(func() { require.NoError(t, second.Close()) })
+	require.Equal(t, int32(1), recorder.platformCalls.Load(),
+		"the first reload must select the cached platform redirect")
+	select {
+	case <-probe.refreshStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the reload's refresh did not start")
+	}
+	capability := probeCacheEntry(probe)
+	require.NotNil(t, capability)
+	require.NoError(t, second.Close())
+	require.Equal(t, platformAutoRedirectCapabilityCapacity+1, platformAutoRedirectCache.entryCount(),
+		"the closed wrapper's entry must survive while its refresh is still running")
+
+	close(probe.returnRefresh)
+	require.Eventually(t, func() bool {
+		platformAutoRedirectCache.access.Lock()
+		defer platformAutoRedirectCache.access.Unlock()
+		return !capability.inflight
+	}, 2*time.Second, time.Millisecond, "the refresh must publish before the next build")
+	t.Logf("after refresh publication: entryCount=%d", platformAutoRedirectCache.entryCount())
+
+	third := buildPlatformProbeInboundUnmanaged(t, ctx, logger)
+	t.Cleanup(func() { require.NoError(t, third.Close()) })
+	require.Equal(t, int32(2), recorder.platformCalls.Load(),
+		"the second reload must select the cached platform redirect after a true refresh in the close-to-build window")
+}
+
+// TestPlatformAutoRedirectHandoffPinProtectsAndReleases covers the explicit handoff protection the
+// daemon holds across close-to-build: a pinned wrapper is never evicted even when every reference is
+// returned and it is the only reclaimable entry, its probe still updates the answer, and the unpin
+// makes the cache converge to its bound again.
+func TestPlatformAutoRedirectHandoffPinProtectsAndReleases(t *testing.T) {
+	withPlatformCapabilityCapacity(t, 1)
+	installTestAutoRedirectConstructors(t)
+	logger := newRecordingContextLogger()
+	pinned := &platformProbeFake{}
+	pinned.value.Store(true)
+	pinnedContext := newPlatformProbeTestContext(t, pinned)
+	first := buildPlatformProbeInboundUnmanaged(t, pinnedContext, logger)
+	waitForPlatformProbe(t, pinned, true)
+
+	other := &platformProbeFake{}
+	otherInbound := buildPlatformProbeInboundUnmanaged(t, newPlatformProbeTestContext(t, other), logger)
+	t.Cleanup(func() { require.NoError(t, otherInbound.Close()) })
+	waitForPlatformProbe(t, other, false)
+	require.Equal(t, 2, platformAutoRedirectCache.entryCount(), "both wrappers are live and over the bound")
+
+	PinPlatformAutoRedirect(pinned)
+	require.Equal(t, 1, PlatformAutoRedirectPinCount(pinned))
+	require.NoError(t, first.Close())
+
+	// The pinned entry keeps updating while the handoff is in progress: the next probe publishes the
+	// new answer and must not be mistaken for the end of the protection.
+	pinned.value.Store(false)
+	second := buildPlatformProbeInboundUnmanaged(t, pinnedContext, logger)
+	t.Cleanup(func() { require.NoError(t, second.Close()) })
+	waitForPlatformProbe(t, pinned, false)
+	require.Equal(t, 1, PlatformAutoRedirectPinCount(pinned), "publishing must not release the pin")
+	require.NoError(t, second.Close())
+	require.NoError(t, otherInbound.Close())
+
+	require.Equal(t, 2, platformAutoRedirectCache.entryCount(),
+		"a pinned entry keeps the cache over its bound after every reference is returned")
+	UnpinPlatformAutoRedirect(pinned)
+	require.Zero(t, PlatformAutoRedirectPinCount(pinned))
+	require.Eventually(t, func() bool {
+		return platformAutoRedirectCache.entryCount() <= 1
+	}, 2*time.Second, time.Millisecond, "unpin must let the cache converge to its bound")
+	t.Logf("after unpin: entryCount=%d", platformAutoRedirectCache.entryCount())
+}

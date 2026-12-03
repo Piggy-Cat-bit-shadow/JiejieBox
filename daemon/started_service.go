@@ -24,6 +24,7 @@ import (
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/protocol/group"
+	"github.com/sagernet/sing-box/protocol/tun"
 	"github.com/sagernet/sing-box/service/oomkiller"
 	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/memory"
@@ -681,6 +682,16 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 			oomRecorder.BeginReload()
 			defer oomRecorder.EndReload()
 		}
+		// The platform auto-redirect capability cache is keyed by the platform wrapper, and the
+		// replacement Box built below receives the SAME wrapper. A probe for that wrapper can
+		// publish while the old Box is already closed and the new one does not exist yet; without a
+		// protection that publication would reclaim the entry the rebuild is about to read, and the
+		// new TUN would silently drop to the process-internal auto-redirect. Pin the wrapper for the
+		// whole window - the deferred release runs on success, build failure, interrupted start,
+		// recovery and shutdown alike - while the probe may still update the cached answer.
+		platformInterface := service.FromContext[adapter.PlatformInterface](s.ctx)
+		tun.PinPlatformAutoRedirect(platformInterface)
+		defer tun.UnpinPlatformAutoRedirect(platformInterface)
 		_ = oldInstance.Close()
 		runtimeDebug.FreeOSMemory()
 		s.serviceAccess.Lock()

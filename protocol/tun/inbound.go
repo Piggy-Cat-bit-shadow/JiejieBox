@@ -424,6 +424,78 @@ var platformAutoRedirectCache = &platformAutoRedirectCapabilityCache{
 	entries:  make(map[adapter.PlatformInterface]*platformAutoRedirectCapability),
 }
 
+// platformAutoRedirectPins counts the handoff protections held for a platform wrapper.
+//
+// A whole-Box reload closes the old instance and then builds the replacement from the SAME wrapper
+// (daemon/started_service.go). A probe for that wrapper can publish in between, and that publication
+// would otherwise reclaim the entry the rebuild is about to read. The daemon pins the wrapper across
+// the window and releases the pin on every exit - success, build failure, interrupted start,
+// recovery, service shutdown - so the entry stays while the refresh still updates its answer.
+//
+// The counter is separate from the cache entries because a pin can be taken before a replacement Box
+// exists, and it must be releasable even when no entry was ever created. Pins nest, so a caller that
+// pins twice must unpin twice.
+var platformAutoRedirectPins = struct {
+	access sync.Mutex
+	counts map[adapter.PlatformInterface]int
+}{counts: make(map[adapter.PlatformInterface]int)}
+
+// platformAutoRedirectPinEligible reports whether the wrapper can be used as a map key at all. A
+// non-comparable interface has no cache entry either, so it has nothing to protect.
+func platformAutoRedirectPinEligible(platformInterface adapter.PlatformInterface) bool {
+	return platformInterface != nil && reflect.TypeOf(platformInterface).Comparable()
+}
+
+// PinPlatformAutoRedirect protects the capability entry for platformInterface from eviction while a
+// service handoff is in progress. The probe still publishes, so the answer keeps improving during the
+// window; only reclamation is suspended.
+//
+// The caller must pair it with UnpinPlatformAutoRedirect on every path - success, failure, interrupt
+// and shutdown. The daemon's reload path does that with a deferred release.
+func PinPlatformAutoRedirect(platformInterface adapter.PlatformInterface) {
+	if !platformAutoRedirectPinEligible(platformInterface) {
+		return
+	}
+	platformAutoRedirectPins.access.Lock()
+	platformAutoRedirectPins.counts[platformInterface]++
+	platformAutoRedirectPins.access.Unlock()
+}
+
+// UnpinPlatformAutoRedirect releases one protection taken by PinPlatformAutoRedirect and re-checks
+// the cache bound: a pinned entry may have been the only thing keeping the cache over capacity.
+//
+// The pin lock is released before the cache is swept, which keeps lock ordering (cache -> pins in
+// eviction, pins -> cache only after the pin lock is dropped) acyclic.
+func UnpinPlatformAutoRedirect(platformInterface adapter.PlatformInterface) {
+	if !platformAutoRedirectPinEligible(platformInterface) {
+		return
+	}
+	platformAutoRedirectPins.access.Lock()
+	if count := platformAutoRedirectPins.counts[platformInterface]; count > 1 {
+		platformAutoRedirectPins.counts[platformInterface] = count - 1
+	} else {
+		delete(platformAutoRedirectPins.counts, platformInterface)
+	}
+	platformAutoRedirectPins.access.Unlock()
+	platformAutoRedirectCache.evictLocked(nil)
+}
+
+// PlatformAutoRedirectPinCount reports the handoff protections currently held for platformInterface.
+// It exists for the daemon's tests and for diagnostics; zero means the wrapper is evictable again.
+func PlatformAutoRedirectPinCount(platformInterface adapter.PlatformInterface) int {
+	if !platformAutoRedirectPinEligible(platformInterface) {
+		return 0
+	}
+	platformAutoRedirectPins.access.Lock()
+	defer platformAutoRedirectPins.access.Unlock()
+	return platformAutoRedirectPins.counts[platformInterface]
+}
+
+// platformAutoRedirectPinned reports whether one wrapper is currently pinned.
+func platformAutoRedirectPinned(platformInterface adapter.PlatformInterface) bool {
+	return PlatformAutoRedirectPinCount(platformInterface) > 0
+}
+
 // The two auto-redirect constructors the block below chooses between are variables so a test can
 // observe WHICH branch the constructor committed to without the host's nftables or SO_MARK support.
 // They hold the production constructors at every other time.
@@ -506,6 +578,11 @@ func (c *platformAutoRedirectCapabilityCache) release(capability *platformAutoRe
 // The publication also re-checks the cache bound: eviction used to run only on insertion, so a burst
 // of probes that all started while the cache was already over capacity had no candidate at insert
 // time and nothing ever reclaimed them after they finished.
+//
+// The publishing entry itself is skipped for this pass. Without that, a probe that finishes after its
+// Inbound closed (exactly the window between the daemon's close and the replacement build) would be
+// the only reclaimable entry and would evict the warm answer the rebuild is about to read. It remains
+// a candidate for the next insertion, publication, release or unpin.
 func (c *platformAutoRedirectCapabilityCache) publish(capability *platformAutoRedirectCapability, value bool, ok bool) {
 	c.access.Lock()
 	capability.inflight = false
@@ -513,26 +590,31 @@ func (c *platformAutoRedirectCapabilityCache) publish(capability *platformAutoRe
 		capability.value = value
 	}
 	c.touchLocked(capability)
-	c.evictLocked(nil)
+	c.evictLocked(capability)
 	c.access.Unlock()
 }
 
 // evictLocked drops least-recently-used unreferenced entries until the cache is back within
 // capacity.
 //
-// Two protections are absolute:
+// Three protections are absolute:
 //   - an entry with a platform call in flight is never evicted: it is the only record that the call
 //     is running, so removing it would let the next construction start a second one;
 //   - an entry a live Inbound still references is never evicted. Its wrapper is alive and may be the
 //     one the daemon rebuilds, so reclaiming it would discard a capability the process already
-//     resolved.
+//     resolved;
+//   - an entry whose wrapper is pinned is never evicted. The daemon pins the wrapper for the whole
+//     close-to-build handoff, where a background publication would otherwise reclaim the entry the
+//     rebuild is about to read.
 //
 // If every remaining entry is protected the cache is allowed to exceed the capacity: probes that have
-// not returned and wrappers that are in use are both temporary. Convergence is not left to the next
-// insertion - publish and release call this function too - so the cache returns to capacity once the
-// probes finish and the references are returned.
+// not returned, wrappers that are in use and handoffs that are in progress are all temporary.
+// Convergence is not left to the next insertion - publish and release call this function too, and
+// unpin does as well - so the cache returns to capacity once the probes finish, the references are
+// returned and the handoff is over.
 //
-// protected is the entry whose release triggered this pass; see release for why it is skipped once.
+// protected is the entry that triggered this pass; see release and publish for why each event skips
+// its own entry once.
 func (c *platformAutoRedirectCapabilityCache) evictLocked(protected *platformAutoRedirectCapability) {
 	capacity := c.capacity
 	if capacity < 1 {
@@ -550,7 +632,7 @@ func (c *platformAutoRedirectCapabilityCache) evictLocked(protected *platformAut
 func (c *platformAutoRedirectCapabilityCache) evictionCandidateLocked(protected *platformAutoRedirectCapability) *platformAutoRedirectCapability {
 	var victim *platformAutoRedirectCapability
 	for _, candidate := range c.entries {
-		if candidate == protected || candidate.inflight || candidate.refs > 0 {
+		if candidate == protected || candidate.inflight || candidate.refs > 0 || platformAutoRedirectPinned(candidate.key) {
 			continue
 		}
 		if victim == nil || candidate.lastUsed < victim.lastUsed {
