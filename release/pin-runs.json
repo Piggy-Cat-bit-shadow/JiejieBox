@@ -864,12 +864,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
-      "tip": "b9fa95ba62b7117a05d336532d6737c7dd0934ae",
-      "pin": "b9fa95ba62b7",
+      "tip": "fe303735201b7ce631905ca56dfd2100dd63eeb4",
+      "pin": "fe303735201b",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-03",
-      "note": "B2-3 consumed: the fork keeps the system stack keepalive, refuses to answer an ICMP ping it cannot forward, copies instead of panicking when the UDP writer has no headroom, resets every batch buffer it hands on, reclaims the two-engine flow table high-water marks, and offers the return-path mask WireGuard now consumes. Red/green on a real kernel and netns: keepalive 14 s before and 1 h 59 m here; TProxy teardown leaves no NAT entries, fds or goroutines; -race passes 15 reset-path tests. macOS and Windows runtime are still unmeasured."
+      "note": "Hako TUN specialisation: the fork now clears the splice scratch vectors after every vector I/O (upstream ed73db7, which the fork never received because its SagerNet merge was empty), reports one unexpected engine exit per generation through an optional handler, replaces the Darwin gate sample-count thresholds with a wall-clock policy, waits for readability before allocating the read buffer, degrades a handed-over descriptor configuration once instead of re-asking for the failed option, and carries the Go side of the packet-flow bridge. Region-address reuse was evaluated and rejected on data (12.9-42.7% more ns/cycle, +2-8 MiB VA, no RSS/region win). Windows and WSL -race suites pass; Apple device metrics remain unmeasured."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
