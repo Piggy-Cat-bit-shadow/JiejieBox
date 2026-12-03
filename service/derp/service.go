@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -75,6 +76,20 @@ type Service struct {
 	meshKey              string
 	meshKeyPath          string
 	meshWith             []*option.DERPMeshOptions
+
+	// Lifecycle ownership for the pieces Start creates. They are locals in Start by nature, and
+	// nothing else in this package held them, so a close released the listener and TLS config only:
+	// the HTTP server that was actually serving (with every accepted connection), the derpserver
+	// that owns the DERP sessions, and the mesh watchers that run for the process's life all
+	// outlived the service.
+	//
+	// Start and Close can overlap (box.go allows Close while Start is in flight), so each piece is
+	// taken and cleared under access - a scope cleanup and Service.Close therefore never close the
+	// same object twice.
+	access      sync.Mutex
+	httpServer  *http.Server
+	meshCancel  context.CancelFunc
+	meshClients []*derphttp.Client
 }
 
 func NewService(ctx context.Context, logger log.ContextLogger, tag string, options option.DERPServiceOptions) (adapter.Service, error) {
@@ -215,7 +230,12 @@ func (d *Service) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 			}
 			server.SetMeshKey(string(meshKeyContent))
 		}
+		// The derpserver owns the DERP sessions (and the hijacked connections the HTTP server cannot
+		// close), so the scope has to be able to stop it even on a failed Start.
+		d.access.Lock()
 		d.server = server
+		d.access.Unlock()
+		scope.Add(d.closeDerpServer)
 
 		derpMux := http.NewServeMux()
 		derpHandler := derpserver.Handler(server)
@@ -261,6 +281,10 @@ func (d *Service) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 			//nolint:staticcheck
 			Handler: h2c.NewHandler(derpMux, &http2.Server{}),
 		}
+		d.access.Lock()
+		d.httpServer = httpServer
+		d.access.Unlock()
+		scope.Add(d.closeHTTPServer)
 		go httpServer.Serve(tcpListener)
 
 		if d.stunListener != nil {
@@ -272,6 +296,7 @@ func (d *Service) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 			go d.loopSTUNPacket(stunConn.(*net.UDPConn))
 		}
 	case adapter.StartStatePostStart:
+		derpServer := d.currentDerpServer()
 		if len(d.verifyClientEndpoint) > 0 {
 			var endpoints []*local.Client
 			endpointManager := service.FromContext[adapter.EndpointManager](d.ctx)
@@ -290,14 +315,20 @@ func (d *Service) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 				}
 				endpoints = append(endpoints, localClient)
 			}
-			d.server.SetVerifyClientLocalClient(endpoints)
+			derpServer.SetVerifyClientLocalClient(endpoints)
 		}
 		if len(d.meshWith) > 0 {
-			if !d.server.HasMeshKey() {
+			if !derpServer.HasMeshKey() {
 				return E.New("missing mesh psk")
 			}
+			// The watchers reconnect for as long as their context lives. They previously ran on
+			// context.Background(), which nothing could cancel: every reload of this service left
+			// one permanent reconnect loop per mesh_with entry. The context is cancelled by Close
+			// (and by the scope cleanup), and the clients are closed with it, which is what makes
+			// RunWatchConnectionLoop return.
+			meshContext := d.meshWatcherContext(scope)
 			for _, options := range d.meshWith {
-				err := d.startMeshWithHost(d.server, options)
+				err := d.startMeshWithHost(meshContext, derpServer, options)
 				if err != nil {
 					return err
 				}
@@ -318,7 +349,7 @@ func checkMeshKey(meshKey string) error {
 	return nil
 }
 
-func (d *Service) startMeshWithHost(derpServer *derpserver.Server, server *option.DERPMeshOptions) error {
+func (d *Service) startMeshWithHost(ctx context.Context, derpServer *derpserver.Server, server *option.DERPMeshOptions) error {
 	meshDialer, err := dialer.NewWithOptions(dialer.Options{
 		Context:        d.ctx,
 		Options:        server.DialerOptions,
@@ -368,15 +399,102 @@ func (d *Service) startMeshWithHost(derpServer *derpserver.Server, server *optio
 	add := func(m derp.PeerPresentMessage) { derpServer.AddPacketForwarder(m.Key, meshClient) }
 	remove := func(m derp.PeerGoneMessage) { derpServer.RemovePacketForwarder(m.Peer, meshClient) }
 	notifyError := func(err error) { d.logger.Error(err) }
-	go meshClient.RunWatchConnectionLoop(context.Background(), derpServer.PublicKey(), logf, add, remove, notifyError)
+	d.trackMeshClient(meshClient)
+	go meshClient.RunWatchConnectionLoop(ctx, derpServer.PublicKey(), logf, add, remove, notifyError)
 	return nil
 }
 
+// currentDerpServer reads the server created in Start under the lifecycle lock: Close may run on
+// another goroutine while PostStart is still starting the mesh watchers.
+func (d *Service) currentDerpServer() *derpserver.Server {
+	d.access.Lock()
+	defer d.access.Unlock()
+	return d.server
+}
+
+// meshWatcherContext returns the context the mesh watchers run under and registers its cancel with
+// the scope. One context covers every mesh_with entry: they are started and stopped as one set.
+func (d *Service) meshWatcherContext(scope *adapter.Scope) context.Context {
+	ctx, cancel := context.WithCancel(d.ctx)
+	d.access.Lock()
+	d.meshCancel = cancel
+	d.access.Unlock()
+	scope.Add(func() error {
+		d.stopMeshWatchers()
+		return nil
+	})
+	return ctx
+}
+
+func (d *Service) trackMeshClient(client *derphttp.Client) {
+	d.access.Lock()
+	defer d.access.Unlock()
+	d.meshClients = append(d.meshClients, client)
+}
+
+// stopMeshWatchers cancels the watchers' context and closes their clients. Both are required:
+// RunWatchConnectionLoop only returns once its context is cancelled AND its client is closed.
+func (d *Service) stopMeshWatchers() {
+	d.access.Lock()
+	cancel := d.meshCancel
+	d.meshCancel = nil
+	clients := d.meshClients
+	d.meshClients = nil
+	d.access.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	for _, client := range clients {
+		_ = client.Close()
+	}
+}
+
+// closeHTTPServer stops Serve and closes every connection it accepted. Hijacked connections - the
+// DERP sessions - are not http.Server's to close; closeDerpServer stops those.
+func (d *Service) closeHTTPServer() error {
+	d.access.Lock()
+	server := d.httpServer
+	d.httpServer = nil
+	d.access.Unlock()
+	if server == nil {
+		return nil
+	}
+	return server.Close()
+}
+
+func (d *Service) closeDerpServer() error {
+	d.access.Lock()
+	server := d.server
+	d.server = nil
+	d.access.Unlock()
+	if server == nil {
+		return nil
+	}
+	return server.Close()
+}
+
 func (d *Service) Close() error {
-	return common.Close(
+	// New work first, then the work already accepted, then the background watchers, then the
+	// listeners and TLS config that backed them. Every step is a no-op when its piece was never
+	// started, and each piece is cleared as it is closed, so a scope cleanup that already ran does
+	// not close it a second time.
+	d.stopMeshWatchers()
+	listenerError := common.Close(
 		common.PtrOrNil(d.listener),
 		common.PtrOrNil(d.stunListener),
 		d.tlsConfig,
+	)
+	if E.IsClosed(listenerError) {
+		// The http.Server's Close closes the listener it was serving on. The listener is still this
+		// service's to release, and closing an already-closed one is the expected outcome of an
+		// orderly teardown rather than a fault - the same rule the lifecycle scope applies to a
+		// cleanup's error.
+		listenerError = nil
+	}
+	return E.Errors(
+		d.closeHTTPServer(),
+		d.closeDerpServer(),
+		listenerError,
 	)
 }
 
