@@ -161,22 +161,60 @@ func (d *b31RecordingTun) Write(bufs [][]byte, offset int) (int, error) {
 	return len(bufs), nil
 }
 
-// b31ReturnPath records what a tun.Return is handed and returns the tail it does
-// not consume, by identity (the wrapper matches unconsumed entries by pointer).
+// b31ReturnPath records what a tun.Return is handed. consume < 0 or consume >= batch means every
+// packet is consumed; otherwise packets[:consume] are consumed. consumeMask, when set, takes
+// precedence so a test can consume a non-prefix subset. copyOnReturn makes ReturnPackets hand back
+// deep copies of the surviving packets, which is the shape pointer identity cannot reconstruct.
 type b31ReturnPath struct {
-	headroom int
-	consume  int
-	packets  [][]byte
+	headroom     int
+	consume      int
+	consumeMask  []bool
+	copyOnReturn bool
+	packets      [][]byte
 }
 
 func (r *b31ReturnPath) ReturnHeadroom() int { return r.headroom }
 
+func (r *b31ReturnPath) maskFor(packetCount int) []bool {
+	mask := make([]bool, packetCount)
+	if r.consumeMask != nil {
+		copy(mask, r.consumeMask)
+		return mask
+	}
+	if r.consume < 0 || r.consume >= packetCount {
+		for index := range mask {
+			mask[index] = true
+		}
+		return mask
+	}
+	for index := 0; index < r.consume; index++ {
+		mask[index] = true
+	}
+	return mask
+}
+
 func (r *b31ReturnPath) ReturnPackets(packets [][]byte) [][]byte {
 	r.packets = append(r.packets, packets...)
-	if r.consume < 0 || r.consume >= len(packets) {
-		return nil
+	mask := r.maskFor(len(packets))
+	var unconsumed [][]byte
+	for index, packet := range packets {
+		if mask[index] {
+			continue
+		}
+		if r.copyOnReturn {
+			packet = bytes.Clone(packet)
+		}
+		unconsumed = append(unconsumed, packet)
 	}
-	return packets[r.consume:]
+	return unconsumed
+}
+
+// ReturnPacketsMask is the positional extension this batch relies on. ReturnPackets still returns
+// copies above, so a consumer that reconstructs consumption by pointer identity fails the copy
+// case; one that reads the mask cannot.
+func (r *b31ReturnPath) ReturnPacketsMask(packets [][]byte) []bool {
+	r.packets = append(r.packets, packets...)
+	return r.maskFor(len(packets))
 }
 
 // b31PacketInFrontOfPayload builds the buffer shape wireguard-go hands the
@@ -235,4 +273,33 @@ func TestTheReturnPathStopsReceivingOnceDetached(t *testing.T) {
 	require.NoError(t, endpoint.DetachReturn(headroom))
 	require.Error(t, endpoint.AttachReturn(&b31ReturnPath{headroom: wgDevice.MessageTransportOffsetContent + 1}),
 		"a headroom larger than the transport prefix must be refused")
+}
+
+// TestTheReturnPathMaskSurvivesACopyingReturnPath is B2-09/TD-D6: the return path consumes a
+// non-prefix subset and hands back DEEP COPIES of the surviving packet. The old consumer searched
+// the returned slices by pointer identity, found nothing, and let the surviving packet disappear;
+// with the positional mask the surviving original buffer reaches wireguard-go exactly once.
+func TestTheReturnPathMaskSurvivesACopyingReturnPath(t *testing.T) {
+	const offset = wgDevice.MessageTransportOffsetContent
+	endpoint := &Endpoint{}
+	inner := &b31RecordingTun{}
+	wrapper := &returnDeviceWrapper{Device: inner, endpoint: endpoint}
+	first := b31PacketInFrontOfPayload(offset, []byte("first decrypted packet"))
+	second := b31PacketInFrontOfPayload(offset, []byte("second decrypted packet"))
+	third := b31PacketInFrontOfPayload(offset, []byte("third decrypted packet"))
+	buffers := [][]byte{first, second, third}
+
+	returnPath := &b31ReturnPath{
+		consumeMask:  []bool{true, false, true},
+		copyOnReturn: true,
+	}
+	require.NoError(t, endpoint.AttachReturn(returnPath))
+
+	count, err := wrapper.Write(buffers, offset)
+	require.NoError(t, err)
+	require.Equal(t, 1, count, "exactly the one unconsumed packet must reach the stack")
+	require.Len(t, inner.writes, 1, "the surviving packet must be written exactly once")
+	require.Equal(t, second[offset:], inner.writes[0], "the surviving packet must be the original buffer's payload")
+	require.Equal(t, [][]byte{first[offset:], second[offset:], third[offset:]}, returnPath.packets,
+		"the return path must be handed the whole batch with the port headroom")
 }

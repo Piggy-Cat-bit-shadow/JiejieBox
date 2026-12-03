@@ -143,6 +143,14 @@ type returnDeviceWrapper struct {
 	endpoint *Endpoint
 }
 
+// returnPacketMasker is the positional consumption capability a tun.Return may provide. It is
+// declared here rather than imported so this file builds against both the old and the new
+// sing-tun: the capability is optional, the pointer-identity fallback below stays for ports that
+// do not implement it.
+type returnPacketMasker interface {
+	ReturnPacketsMask(packets [][]byte) []bool
+}
+
 func (d *returnDeviceWrapper) Write(bufs [][]byte, offset int) (int, error) {
 	state := d.endpoint.returnPath.Load()
 	if state == nil || len(bufs) == 0 {
@@ -152,6 +160,21 @@ func (d *returnDeviceWrapper) Write(bufs [][]byte, offset int) (int, error) {
 	for i, packet := range bufs {
 		// wireguard-go leaves device.MessageTransportOffsetContent writable bytes in front of the decrypted packet.
 		packets[i] = packet[offset-state.headroom:]
+	}
+	if masker, hasMask := state.returnPath.(returnPacketMasker); hasMask {
+		consumed := masker.ReturnPacketsMask(packets)
+		if len(consumed) == len(bufs) {
+			remaining := make([][]byte, 0, len(bufs))
+			for index, wasConsumed := range consumed {
+				if !wasConsumed {
+					remaining = append(remaining, bufs[index])
+				}
+			}
+			if len(remaining) == 0 {
+				return 0, nil
+			}
+			return d.Device.Write(remaining, offset)
+		}
 	}
 	unconsumed := state.returnPath.ReturnPackets(packets)
 	if len(unconsumed) == 0 {
