@@ -1535,6 +1535,15 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) {
 	var owed *postCloseContinuation
 	if request.reportOnly {
 		owed = t.takePostCloseContinuation()
+	} else if t.crisisCheapPhaseRevokes(request) {
+		// The layers that own no socket returned the process under the armed line on their
+		// own. The reset is not owed: it exists to end live paths, and there is nothing left
+		// to earn that cost. See crisisCheapPhaseRevokes.
+		if continuation := t.takePostCloseContinuation(); continuation != nil {
+			t.logger.Trace("post-close reclaim: remaining layers covered by the crisis' cheap layers, after ",
+				layeredStage(continuation.layers, ""))
+		}
+		return
 	} else {
 		t.releaseNetworkMemory(context.Background())
 	}
@@ -1565,6 +1574,91 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) {
 	// The reset flushed the cache, retired every reusable pool through ReleaseMemory and forced a
 	// GC: the destructive pass covered every layer the interrupted explicit pass still owed.
 	t.discardPostCloseContinuation()
+}
+
+// crisisCheapPhaseRevokes runs the cheap half of the crisis ladder and re-measures.
+//
+// # Why the destructive pass is not the first thing a crisis does
+//
+// The crisis used to answer a measured footprint above the trigger with a network reset
+// and only then drop the layers that own no socket and collect. But the reset is the most
+// destructive action this process can take - it retires every transport and every
+// reusable pool, and every stream on the device is torn down - and at the moment it runs
+// the process has usually crossed the armed line, not the budget: with the canonical
+// policy that is 45 MiB of a 50 MiB budget. On a device whose answer caches alone are
+// budgeted to 1-8 MiB (dns/cache_budget.go) and whose idle pools hold another measure,
+// the cheap layers can be enough on their own, and the reset then killed every flow for
+// a problem it did not have to solve.
+//
+// So the crisis runs the ladder the way every other reclaim does - cheapest first - and
+// keeps the reset for the case where the measurement says it is still owed. The decision
+// rule is the one this function already applied at its entry point: ONLY A MEASUREMENT may
+// revoke a reset. Nothing here trusts a prediction, a layer's return value or a timing
+// argument; the pass re-reads the footprint after the layers ran, and only a measured
+// reading below the armed line cancels the destructive half.
+//
+// # Why it is bounded
+//
+// The cheap phase is one cache walk and one forced collection. The cache walk is the layer
+// that owns no socket at all, and the reset path would have paid it anyway (ReleaseMemory
+// runs L1 first). The collection is the only new cost, and it is spent only when the
+// process is still UNDER its budget, and only when this build has a cache layer to drop in
+// the first place: a build without L1 has nothing cheap to offer, so it keeps the old
+// order. Past the budget there is no headroom left to buy information with either, so the
+// destructive pass goes first as before. A failed measurement is likewise not evidence of
+// recovery - an unmeasured re-sample keeps the reset.
+//
+// The pool walk (L2) is deliberately NOT part of the cheap phase: the reset retires every
+// reusable pool anyway, so walking them first would be work duplicated in exactly the case
+// where the reset still had to run, and closing a pool socket is already a partial version
+// of the thing this phase exists to avoid.
+//
+// # What it does not do
+//
+// It does not run in report-only mode (nothing destructive exists to skip there, so the
+// extra collection would be charged for no decision), and it touches no owner directly:
+// the L1 capability is the same one the idle and post-close ladders use.
+func (t *adaptiveTimer) crisisCheapPhaseRevokes(request *reclaimRequest) bool {
+	if request == nil || request.reportOnly {
+		return false
+	}
+	if t.trimCaches == nil {
+		// Nothing cheap to run: a collection alone would not tell us anything the reset's
+		// own collection does not.
+		return false
+	}
+	before := t.readSample()
+	beforeReading := sampleReading(before)
+	// Past the budget there is nothing to learn: the line that ends the process has been
+	// crossed, and the destructive pass is owed regardless of what a trim would return.
+	if t.memoryLimit > 0 && before.usage >= t.memoryLimit {
+		return false
+	}
+	layers := make([]string, 0, 2)
+	t.trimCaches(context.Background())
+	layers = append(layers, reclaimLayerCache)
+	// The collection is what lets the re-measurement see the references the cache walk just
+	// dropped; without it an L1 trim is invisible to the footprint for as long as the runtime
+	// keeps the spans.
+	t.freeOSMemoryNow()
+	layers = append(layers, reclaimLayerRuntime)
+	after := t.readSample()
+	afterReading := sampleReading(after)
+	if !afterReading.measured || t.atOrAboveArmed(after) {
+		return false
+	}
+	t.reclaim.record(reclaimActionRecord{
+		Kind:        reclaimActionKindCrisis,
+		Stage:       layeredStage(layers, " (reset skipped)"),
+		At:          t.clockNow(),
+		BeforeBytes: before.usage,
+		AfterBytes:  after.usage,
+		GainBytes:   droppedBytes(beforeReading, afterReading),
+		Mode:        t.policyMode.String(),
+	})
+	t.logger.Warn("memory crisis resolved by the non-destructive layers, network reset skipped, usage: ",
+		byteformats.FormatMemoryBytes(before.usage), " -> ", byteformats.FormatMemoryBytes(after.usage))
+	return true
 }
 
 // crisisStage names the destructive branch that actually ran, so a report cannot mistake a

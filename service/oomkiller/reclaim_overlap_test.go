@@ -2,6 +2,7 @@ package oomkiller
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -120,9 +121,17 @@ func TestCrisisAbortsAnIdlePassBetweenLayers(t *testing.T) {
 
 	cacheEntered := make(chan struct{})
 	cacheRelease := make(chan struct{})
+	// The L1 hook is reached twice in this scenario - once by the idle pass it is written to hold,
+	// and once by the crisis' own cheap layer, which runs before the crisis decides whether the
+	// reset is owed. The gate is therefore single-shot: the point of the fixture is the FIRST
+	// entry, and a second close of the notification channel would panic inside the layer it is
+	// trying to observe.
+	var cacheOnce sync.Once
 	timer.trimCaches = func(context.Context) int {
-		close(cacheEntered)
-		<-cacheRelease
+		cacheOnce.Do(func() {
+			close(cacheEntered)
+			<-cacheRelease
+		})
 		return 0
 	}
 	var resets atomic.Int32

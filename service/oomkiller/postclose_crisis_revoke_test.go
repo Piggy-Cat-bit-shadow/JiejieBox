@@ -19,6 +19,7 @@ package oomkiller
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -29,13 +30,21 @@ import (
 // queueCrisisDuringCacheTrim installs the L1 hook that makes the interleaving deterministic: the
 // explicit pass is already running, and a measured 46 MiB poll queues the crisis before the pass
 // reaches its first boundary. After poll returns, sampleFunc answers with the crisis' re-sample.
+//
+// The injection is single-shot. The hook is no longer reached only by the explicit pass: the crisis
+// itself runs L1 (cheap layer) before it decides whether the reset is owed, so a second invocation is
+// the fixture being consulted twice, not a second interleaving. Firing the injection twice would
+// close the same notification channel twice and panic inside the layer it is trying to observe.
 func queueCrisisDuringCacheTrim(fixture *layeredTimer, resample func() memorySample, queued chan<- struct{}) {
+	var once sync.Once
 	fixture.adaptiveTimer.trimCaches = func(context.Context) int {
-		fixture.note("cache")
-		fixture.adaptiveTimer.sampleFunc = func() memorySample { return idleSample(46) }
-		fixture.adaptiveTimer.poll()
-		fixture.adaptiveTimer.sampleFunc = resample
-		close(queued)
+		once.Do(func() {
+			fixture.note("cache")
+			fixture.adaptiveTimer.sampleFunc = func() memorySample { return idleSample(46) }
+			fixture.adaptiveTimer.poll()
+			fixture.adaptiveTimer.sampleFunc = resample
+			close(queued)
+		})
 		return 0
 	}
 }
@@ -86,7 +95,16 @@ func TestRevokedCrisisDoesNotDropTheDeferredPostCloseLayers(t *testing.T) {
 // The other half of the same handover: when the crisis really executes, its destructive pass flushes
 // the cache, retires every reusable pool through ReleaseMemory and forces one GC. Those are exactly
 // the three layers the explicit pass was going to run, so the deferred work is COVERED, not dropped:
-// no second pool walk and no second GC may follow the reset.
+// no pool walk and no collection may follow the reset for the deferred layers.
+//
+// # Why the collection count is now two
+//
+// The crisis first runs its cheap layer (L1 plus one collection) so that a measurement can decide
+// whether the reset is still owed. Here the re-sample still reads 46 MiB, so the reset runs and its
+// own collection follows: one collection to be able to re-measure, one to collect what the reset
+// released. That is the designed cost of the cheap-first decision, and it is charged only when the
+// process is still under its budget. What must NOT happen is a THIRD collection, or a pool walk, from
+// the deferred pass - that is what the counters and the layer order below assert.
 func TestExecutedCrisisCoversTheDeferredPostCloseLayers(t *testing.T) {
 	fixture, observer, clock := newPostCloseTimer(t, 27)
 	var resets atomic.Int32
@@ -112,10 +130,10 @@ func TestExecutedCrisisCoversTheDeferredPostCloseLayers(t *testing.T) {
 	}, 5*time.Second, time.Millisecond)
 
 	require.Equal(t, int32(1), resets.Load(), "the measured crisis must run exactly one reset")
-	require.Equal(t, int32(1), collections.Load(),
-		"the reset's own GC covers the runtime layer; a deferred pass must not force a second one")
+	require.Equal(t, int32(2), collections.Load(),
+		"one collection lets the crisis re-measure, one collects what the reset released; a deferred pass must not add a third")
 	require.Equal(t, []string{"cache"}, fixture.recordedOrder(),
-		"a reset covers cache, pools and runtime: no deferred pool walk may follow it")
+		"one L1 entry is all this fixture can record - its hook is single-shot - and no deferred pool walk may follow the reset; a pool walk would appear here as \"pools\"")
 
 	snapshot := observer.snapshot(*clock)
 	require.Equal(t, uint64(2), snapshot.Actions)
