@@ -20,10 +20,12 @@
 `sing-anytls 460710636c7f`、`mieru d89f0af1f92c`（`wireguard-go f29ef572d821` 与 `cronet-go b9f445ddb1f4` 两版相同）。
 **按「当前验收目标」指向 tag checkout 的读者会看到另一组 pin**，这是有意的：tag 是发布身份，树 tip 是当前消费。
 
+> **2026-12-03 指向性更正（B3-4 台账审计；不刷新知识库）。** 本节的身份是树 tip `574533d3`、sing-tun pin `586d2d0bc32f`。本轮实际消费的树 tip 是 `963ab6453`，sing-tun pin 是 **`583a76efd6b7`**（`go.mod` replace 与 `release/source-lock.json` 一致）。下表 sing-tun 行的“零 Go 差异”**不成立**：`586d2d0` 虽以 `f1dd9d4` 为父提交，树相对 `f1dd9d4` 仍是 **160 文件 / +14452 −5518**；当前 pin 相对 `f1dd9d4` 是 **156 文件 / +14989 −4167**（其中 6 个 redirect 文件因 B2-1 改回上游实现而与 `f1dd9d4` 逐字节相同）。53 条 `DEFERRED` 的逐项处置与锚点见 [sing-tun-107 台账](../docs/fork/sing-tun-107-ledger.md)：42 个逻辑项 = 关闭 15 / B2 24 / B3 1 / Hako 2，并附漂移即失败的断言脚本。除本条指针外，本节其余内容未重审。
+
 | 模块 | pin | 说明 |
 |---|---|---|
 | `github.com/sagernet/sing` | `0b1cc6d4448f` | 内容合并 |
-| `github.com/sagernet/sing-tun` | `586d2d0bc32f` | **仅祖先记录**：零 Go 差异，107 条中 53 条 `DEFERRED` |
+| `github.com/sagernet/sing-tun` | `586d2d0bc32f` | **仅祖先记录**（“零 Go 差异”已被上方 2026-12-03 更正推翻）：107 条中 53 条 `DEFERRED` |
 | `github.com/sagernet/sing-quic` | `aff66bf5ed99` | 内容合并（`PacketInfo` 适配） |
 | `github.com/sagernet/quic-go` | `5dcec28705e3` | 内容合并（169 文件） |
 | `github.com/metacubex/utls` | `39d9a35c3b5b` | behind 0，无需合并 |
