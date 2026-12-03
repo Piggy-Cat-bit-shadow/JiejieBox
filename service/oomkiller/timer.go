@@ -1539,9 +1539,21 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) {
 		// The layers that own no socket returned the process under the armed line on their
 		// own. The reset is not owed: it exists to end live paths, and there is nothing left
 		// to earn that cost. See crisisCheapPhaseRevokes.
-		if continuation := t.takePostCloseContinuation(); continuation != nil {
-			t.logger.Trace("post-close reclaim: remaining layers covered by the crisis' cheap layers, after ",
-				layeredStage(continuation.layers, ""))
+		//
+		// What the revocation must NOT take with it is the interrupted explicit pass's
+		// remaining layers. The cheap phase ran L1 and one collection, so it covers a
+		// continuation that was only owed the runtime layer - but NOT one that was still owed
+		// the pool walk. That pool walk belongs to the user's close-all, not to the crisis,
+		// and the pre-existing rule for a revoked crisis is that it cancels only the
+		// crisis-specific action. Resuming keeps that rule true for this new path too.
+		continuation := t.takePostCloseContinuation()
+		if continuation != nil {
+			if continuation.next < postCloseLayerRuntime {
+				t.resumePostCloseContinuation(continuation)
+			} else {
+				t.logger.Trace("post-close reclaim: remaining layers covered by the crisis' cheap collection, after ",
+					layeredStage(continuation.layers, ""))
+			}
 		}
 		return
 	} else {
@@ -1627,11 +1639,19 @@ func (t *adaptiveTimer) crisisCheapPhaseRevokes(request *reclaimRequest) bool {
 		// own collection does not.
 		return false
 	}
+	if t.memoryLimit == 0 {
+		// The budget is what makes a re-measurement affordable: "45 of 50 MiB" leaves a
+		// known margin to spend on one cache walk and one collection. Available-memory mode
+		// has no such calibrated ceiling - the reading is the operating system's spare
+		// memory, not this process's distance from a limit - so the cheap phase would be
+		// guessing how much room there is. That mode keeps the reset-first order.
+		return false
+	}
 	before := t.readSample()
 	beforeReading := sampleReading(before)
 	// Past the budget there is nothing to learn: the line that ends the process has been
 	// crossed, and the destructive pass is owed regardless of what a trim would return.
-	if t.memoryLimit > 0 && before.usage >= t.memoryLimit {
+	if before.usage >= t.memoryLimit {
 		return false
 	}
 	layers := make([]string, 0, 2)
@@ -1649,7 +1669,7 @@ func (t *adaptiveTimer) crisisCheapPhaseRevokes(request *reclaimRequest) bool {
 	}
 	t.reclaim.record(reclaimActionRecord{
 		Kind:        reclaimActionKindCrisis,
-		Stage:       layeredStage(layers, " (reset skipped)"),
+		Stage:       measuredStage(layeredStage(layers, " (reset skipped)"), beforeReading, afterReading),
 		At:          t.clockNow(),
 		BeforeBytes: before.usage,
 		AfterBytes:  after.usage,

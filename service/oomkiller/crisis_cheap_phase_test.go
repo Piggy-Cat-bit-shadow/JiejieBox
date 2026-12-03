@@ -189,3 +189,101 @@ func TestReportOnlyCrisisDoesNotRunTheCheapPhase(t *testing.T) {
 	require.Equal(t, int32(1), fixture.collections.Load(),
 		"the diagnostic pass still performs exactly one collection")
 }
+
+// A revoked crisis cancels only the crisis-specific action. An explicit post-close pass
+// interrupted at the cache layer is still owed the POOL WALK, and the cheap phase does not
+// run it. Dropping the continuation here is the regression this test exists for: the user's
+// close-all would silently lose the layer that closes its idle pools.
+func TestRevokedCheapPhaseKeepsTheOwedPoolWalk(t *testing.T) {
+	fixture := newCrisisCheapFixture(t, 46)
+	fixture.adaptiveTimer.trimCaches = func(context.Context) int {
+		fixture.cacheTrims.Add(1)
+		fixture.usage.Store(38 * 1024 * 1024)
+		return 4
+	}
+	// The explicit pass already ran L1 and stopped at the layer boundary: pools and the
+	// runtime layer are still owed.
+	fixture.adaptiveTimer.postCloseResume = &postCloseContinuation{
+		before:       footprintReading{bytes: 46 * 1024 * 1024, measured: true},
+		cacheEntries: 3,
+		layers:       []string{reclaimLayerCache},
+		next:         postCloseLayerPools,
+	}
+
+	fixture.runCrisis(t)
+
+	require.Zero(t, fixture.resets.Load(), "the measured re-sample revokes the reset")
+	require.Equal(t, int32(1), fixture.poolTrims.Load(),
+		"the owed pool walk must still run: the revocation cancels the crisis, not the explicit pass")
+	snapshot := fixture.observer.snapshot(time.Unix(1700000000, 0))
+	require.Equal(t, uint64(2), snapshot.Actions,
+		"the cheap-phase decision and the resumed explicit pass are two measured actions")
+	require.Equal(t, reclaimActionKindCrisis, snapshot.Recent[0].Kind)
+	require.Equal(t, reclaimActionKindPostClose, snapshot.Recent[1].Kind,
+		"the resumed work is still the explicit pass, not a second crisis")
+}
+
+// A continuation that was only owed the runtime layer IS covered by the cheap phase's one
+// collection, so no second collection may be charged for it.
+func TestRevokedCheapPhaseCoversAnOwedRuntimeLayerOnly(t *testing.T) {
+	fixture := newCrisisCheapFixture(t, 46)
+	fixture.adaptiveTimer.trimCaches = func(context.Context) int {
+		fixture.cacheTrims.Add(1)
+		fixture.usage.Store(38 * 1024 * 1024)
+		return 4
+	}
+	fixture.adaptiveTimer.postCloseResume = &postCloseContinuation{
+		before: footprintReading{bytes: 46 * 1024 * 1024, measured: true},
+		layers: []string{reclaimLayerCache, reclaimLayerPools},
+		next:   postCloseLayerRuntime,
+	}
+
+	fixture.runCrisis(t)
+
+	require.Zero(t, fixture.resets.Load())
+	require.Equal(t, int32(1), fixture.collections.Load(),
+		"the cheap phase's collection already covers the owed runtime layer")
+	require.Zero(t, fixture.poolTrims.Load(), "no pool walk was owed")
+}
+
+// An unmeasured BASELINE with a measured re-sample still revokes (the reading that matters is
+// the one that shows the footprint now), but the record must not present the pair as
+// measured: the gain is zero because the subtraction refused to credit it, not because
+// nothing was released.
+func TestCheapPhaseRevokeRecordMarksAnUnmeasuredBaseline(t *testing.T) {
+	fixture := newCrisisCheapFixture(t, 46)
+	calls := 0
+	fixture.adaptiveTimer.sampleFunc = func() memorySample {
+		calls++
+		if calls <= 2 { // entry re-sample and the cheap phase's baseline
+			return memorySample{usage: 46 * 1024 * 1024, footprintUnavailable: true}
+		}
+		return idleSample(38)
+	}
+	fixture.adaptiveTimer.trimCaches = func(context.Context) int {
+		fixture.cacheTrims.Add(1)
+		return 2
+	}
+
+	fixture.runCrisis(t)
+
+	require.Zero(t, fixture.resets.Load())
+	snapshot := fixture.observer.snapshot(time.Unix(1700000000, 0))
+	require.Equal(t, uint64(1), snapshot.Actions)
+	require.Contains(t, snapshot.Recent[0].Stage, "(unmeasured)",
+		"a failed baseline read must be visible in the stage, not hidden behind a zero gain")
+}
+
+// Available-memory mode has no calibrated per-process budget, so the cheap phase would be
+// guessing how much headroom it has. That mode keeps the reset-first order.
+func TestAvailableMemoryModeKeepsTheResetFirst(t *testing.T) {
+	fixture := newCrisisCheapFixture(t, 46)
+	fixture.adaptiveTimer.policyMode = policyModeAvailable
+	fixture.adaptiveTimer.memoryLimit = 0
+
+	revoked := fixture.adaptiveTimer.crisisCheapPhaseRevokes(&reclaimRequest{kind: reclaimCrisis})
+
+	require.False(t, revoked)
+	require.Zero(t, fixture.cacheTrims.Load(), "no cheap layer may run without a budget to spend")
+	require.Zero(t, fixture.collections.Load())
+}
