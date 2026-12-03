@@ -77,7 +77,7 @@
       "slug": "Piggy-Cat-bit-shadow/wireguard-go",
       "branch": "awg3-inject",
       "policy": "controlled",
-      "note": "The AmneziaWG injection line (awg3-inject) consumed through the fork replace; awg-base/awg-graft were archived and deleted on 2026-11-11 after supersession evidence. CONTROLLED since 2026-12-03: the fork tip 245e85678483 changed tun.ReadPacket to Read([]byte) (int, error), so lifting the pin breaks all four transport/wireguard device implementations plus the client bind; a lift is a code change with its own tests, not a preparation step."
+      "note": "The AmneziaWG injection line (awg3-inject) consumed through the fork replace; awg-base/awg-graft were archived and deleted on 2026-11-11 after supersession evidence. CONTROLLED: the fork tip 245e85678483 changed the tun reader ABI (ReadPacket to Read([]byte)), which is why lifting the pin needed code, not a preparation step; that lift landed on 2026-12-03 at 6e9469b264c1 together with the tailscale v1.106.1 migration, adapting the new slab Reader/ReceiveFunc in transport/wireguard and protocol/tailscale. Any further tip move is the same ABI change and needs the same code work plus its own tests."
     },
     {
       "module": "github.com/sagernet/sing-anytls",
