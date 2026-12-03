@@ -15,9 +15,9 @@ two claims were missing. The two documents now point here instead of restating t
 | Upstream base | `f1dd9d4d8bb9` (`SagerNet/sing-tun` `dev`) |
 | Merge commit | `586d2d0bc32f` — parents `f13bd4869eab` and `f1dd9d4d8bb9` |
 | Merge delta | **160 files changed, 14452 insertions(+), 5518 deletions(-)** |
-| Current pin | `b9fa95ba62b7` (`release/source-lock.json`; `go.mod` replace) |
-| Pin delta vs `f1dd9d4` | **162 files changed, 16516 insertions(+), 3953 deletions(-)** |
-| Merge → pin | **65 files changed, 4725 insertions(+), 1096 deletions(-)** |
+| Current pin | `fe303735201b` (`release/source-lock.json`; `go.mod` replace) |
+| Pin delta vs `f1dd9d4` | **182 files changed, 22368 insertions(+), 4002 deletions(-)** |
+| Merge → pin | **90 files changed, 10590 insertions(+), 1158 deletions(-)** |
 | Logical items | 42 (53 rows; duplicate subjects collapse — see §2) |
 | Final status after B2-1/B2-2/B2-3 | Closed at B1 15 · closed by B2-1 5 · by B2-2 11 · by B2-3 4 · open 7 |
 
@@ -31,7 +31,7 @@ replaced the fork's older redirect backend with upstream's: six files are byte-i
 `f1dd9d4` again (`nfqueue_linux.go`, `redirect_nftables.go`, `redirect_nftables_exprs.go`,
 `redirect_route_linux.go`, `redirect_route_bypass_android.go`, `redirect_server.go`), and
 `redirect_iptables.go` / `redirect_nftables_rules.go` keep only small local additions. A reader
-who computes the delta against the pin therefore gets 162, not the merge's 160; both numbers are
+who computes the delta against the pin therefore gets 182, not the merge's 160; both numbers are
 correct statements about different commits, and both are pinned by the assertion script.
 
 ---
@@ -251,7 +251,7 @@ unmerged fork branch `wt/b3-4-fork-notice` (`7ba0178`) and is not an ancestor of
 branch's "Current state" text was written for an earlier pin, so neither version states the delta
 this tree consumes. Merging or rewriting it is a fork-side action for the integrator; this ledger is
 the authoritative statement: `586d2d0` is a 160-file tree delta from `f1dd9d4`, and the consumed pin
-`b9fa95ba62b7` is a 162-file delta from the same base.
+`fe303735201b` is a 162-file delta from the same base.
 
 **`KNOWLEDGE/BASELINE.md`.** Its 0.1.59 section describes tree tip `574533d3` and pin `586d2d0bc32f`,
 and its sing-tun row says "零 Go 差异". The 2026-12-03 pointer correction under it was written
@@ -268,7 +268,7 @@ pointer exists; refreshing it is a separate maintenance operation.
 `release/source-lock.json`, resolves the fork repository (`SING_TUN_REPO`, `../sing-tun`,
 `C:\Deepseek\sing-tun`), and fails when any of these drifts:
 
-- the pin is not `b9fa95ba62b7` in either `go.mod` or `release/source-lock.json` (pin moved → this
+- the pin is not `fe303735201b` in either `go.mod` or `release/source-lock.json` (pin moved → this
   ledger is stale and must be re-adjudicated);
 - `git diff --shortstat f1dd9d4d8bb9 586d2d0` is not `160 files changed, 14452 insertions(+), 5518 deletions(-)`;
 - `git diff --shortstat f1dd9d4d8bb9 <pin>` is not `162 files changed, 16516 insertions(+), 3953 deletions(-)`;

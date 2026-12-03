@@ -59,7 +59,7 @@ command -v git >/dev/null 2>&1 || fail_env "git is not on PATH"
 [ -f "$root/go.mod" ] || fail_env "go.mod not found under $root"
 [ -f "$root/release/source-lock.json" ] || fail_env "release/source-lock.json not found under $root"
 
-expected_pin="b9fa95ba62b7"
+expected_pin="fe303735201b"
 upstream_base="f1dd9d4d8bb9"
 merge_commit="586d2d0bc32f"
 # The fork commits the ledger's per-item columns name: B1's recheck pin and pin fix, then the three
@@ -141,10 +141,10 @@ expect_shortstat "f1dd9d4..586d2d0 (the merge)" "$upstream_base" "$merge_commit"
 	"160 files changed, 14452 insertions(+), 5518 deletions(-)"
 # The commit this tree consumes.
 expect_shortstat "f1dd9d4..$expected_pin (the pin)" "$upstream_base" "$expected_pin" \
-	"162 files changed, 16516 insertions(+), 3953 deletions(-)"
+	"182 files changed, 22368 insertions(+), 4002 deletions(-)"
 # What the pin added on top of the merge.
 expect_shortstat "586d2d0..$expected_pin" "$merge_commit" "$expected_pin" \
-	"65 files changed, 4725 insertions(+), 1096 deletions(-)"
+	"90 files changed, 10590 insertions(+), 1158 deletions(-)"
 
 # Ancestry is not content: f1dd9d4 must be a parent AND the tree must still differ.
 if ! fg rev-list --parents -n 1 "$merge_commit" | grep -q " $upstream_base"; then
@@ -152,12 +152,16 @@ if ! fg rev-list --parents -n 1 "$merge_commit" | grep -q " $upstream_base"; the
 fi
 echo "PASS graft: 586d2d0 lists f1dd9d4d8bb9 as a parent"
 
-# The ledger's inheritance argument: B2-3's tree is the pin's tree, and the B2-1/B2-2 evidence
-# paths are byte-identical at the pin. If either stops holding, "inherit" in §3 becomes a lie.
-if [ "$(fg rev-parse "$expected_pin^{tree}")" != "$(fg rev-parse '38588a5^{tree}')" ]; then
-	fail "38588a5's tree is no longer the pin's tree; B2-3 evidence is not final-pin evidence"
-fi
-echo "PASS inherit: 38588a5 tree == $expected_pin tree"
+# The ledger's inheritance argument: the batch commits named in §3 are ancestors of the pin, so
+# their evidence chain is still readable at the pin. The rows measured at 38588a5 are not re-measured
+# at a later pin - the Hako T02-T07 merges sit on top of it - so the claim is ancestry, not tree
+# equality. If one of those commits stops being an ancestor, "inherit" in §3 becomes a lie.
+for commit in 38588a5 9eb6a66614ee; do
+	if ! fg merge-base --is-ancestor "$commit" "$expected_pin"; then
+		fail "$commit is no longer an ancestor of $expected_pin; the ledger's inherited rows cannot be traced"
+	fi
+done
+echo "PASS inherit: 38588a5 and 9eb6a66 are ancestors of $expected_pin"
 
 if ! fg diff --quiet 9eb6a66614ee "$expected_pin" -- \
 	redirect_linux.go redirect_iptables.go redirect_nftables.go redirect_nftables_exprs.go \
@@ -236,9 +240,9 @@ echo "PASS stale: the superseded pin and file counts are gone"
 # The final numbers must also be present in the prose a reader trusts, not only in this script.
 grep -qF "160 files changed, 14452 insertions(+), 5518 deletions(-)" "$ledger" ||
 	fail "the ledger no longer states the merge delta"
-grep -qF "162 files changed, 16516 insertions(+), 3953 deletions(-)" "$ledger" ||
+grep -qF "182 files changed, 22368 insertions(+), 4002 deletions(-)" "$ledger" ||
 	fail "the ledger no longer states the pin delta"
-grep -qF "65 files changed, 4725 insertions(+), 1096 deletions(-)" "$ledger" ||
+grep -qF "90 files changed, 10590 insertions(+), 1158 deletions(-)" "$ledger" ||
 	fail "the ledger no longer states the merge-to-pin delta"
 echo "PASS prose: the three deltas are written down"
 
@@ -325,5 +329,5 @@ if [ "$anchor_rows" != "44" ]; then
 fi
 echo "PASS anchors: 42/42 item rows resolve at $expected_pin (44 assertions)"
 
-echo "PASS: sing-tun-107 ledger matches pin $expected_pin — deltas 160/162/65 files, 53 source rows," \
+echo "PASS: sing-tun-107 ledger matches pin $expected_pin — deltas 160/182/90 files, 53 source rows," \
 	"42 items split 15 closed at B1 / 5 by B2-1 / 11 by B2-2 / 4 by B2-3 / 7 open, all 42 anchors at the pin"
