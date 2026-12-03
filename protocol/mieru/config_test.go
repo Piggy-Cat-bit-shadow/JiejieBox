@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sagernet/sing-box/option"
 
 	mierutp "github.com/enfein/mieru/v3/apis/trafficpattern"
+	mierucommon "github.com/enfein/mieru/v3/pkg/appctl/appctlcommon"
 	mierupb "github.com/enfein/mieru/v3/pkg/appctl/appctlpb"
 	"google.golang.org/protobuf/proto"
 
@@ -312,6 +314,41 @@ func TestBuildServerConfigBothTransportsAndRanges(t *testing.T) {
 	require.Equal(t, int32(1300), config.Config.GetMtu())
 }
 
+// TestBuildServerConfigTCPIdleTimeout pins the server-side idle timeout to the
+// SDK field that actually consumes it.
+//
+// The assertion is deliberately a round trip through the SDK's own parser: the
+// defect this covers is not "the string was stored" but "the value the server
+// will read is the value the operator wrote". Storing it on a different
+// advanced-settings field, or writing the block in a second whole-struct
+// assignment that overwrites UserHintIsMandatory, both pass a naive
+// non-nil check and both fail here.
+func TestBuildServerConfigTCPIdleTimeout(t *testing.T) {
+	options := validInboundOptions()
+	options.TCPIdleTimeout = "30m"
+	options.UserHintIsMandatory = true
+	config, err := buildServerConfig(options)
+	require.NoError(t, err)
+	advanced := config.Config.GetAdvancedSettings()
+	require.NotNil(t, advanced)
+	require.Equal(t, "30m", advanced.GetTcpIdleTimeout())
+	// The two settings share one block; writing one must not drop the other.
+	require.True(t, advanced.GetUserHintIsMandatory())
+	timeout, err := mierucommon.ParseServerTCPIdleTimeout(advanced.GetTcpIdleTimeout())
+	require.NoError(t, err)
+	require.Equal(t, 30*time.Minute, timeout)
+
+	// Alone, without the hint setting, the block must still exist. An
+	// implementation that only allocated it for UserHintIsMandatory would
+	// silently drop the timeout here.
+	alone := validInboundOptions()
+	alone.TCPIdleTimeout = "600s"
+	config, err = buildServerConfig(alone)
+	require.NoError(t, err)
+	require.Equal(t, "600s", config.Config.GetAdvancedSettings().GetTcpIdleTimeout())
+	require.False(t, config.Config.GetAdvancedSettings().GetUserHintIsMandatory())
+}
+
 func TestBuildServerConfigRejectsInvalid(t *testing.T) {
 	testCases := []struct {
 		name    string
@@ -328,6 +365,8 @@ func TestBuildServerConfigRejectsInvalid(t *testing.T) {
 		{"bad transport", func(options *option.MieruInboundOptions) { options.Transport = "quic" }, "transport must be"},
 		{"bad range", func(options *option.MieruInboundOptions) { options.ListenPortRanges = []string{"80-79"} }, "invalid port binding"},
 		{"bad mtu", func(options *option.MieruInboundOptions) { options.MTU = 9000 }, "mtu 9000 is out of range"},
+		{"unparsable tcp idle timeout", func(options *option.MieruInboundOptions) { options.TCPIdleTimeout = "soon" }, "tcp_idle_timeout"},
+		{"tcp idle timeout under a minute", func(options *option.MieruInboundOptions) { options.TCPIdleTimeout = "30s" }, "tcp_idle_timeout"},
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {

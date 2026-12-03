@@ -462,10 +462,34 @@ func buildServerConfig(options option.MieruInboundOptions) (*mieruserver.ServerC
 	if options.MTU != 0 {
 		serverConfig.Mtu = proto.Int32(int32(options.MTU))
 	}
+	// The advanced settings block is built in ONE place.
+	//
+	// It used to be written only for UserHintIsMandatory, as a whole-struct
+	// assignment. Adding a second field with the same shape - a separate
+	// `if options.TCPIdleTimeout != "" { serverConfig.AdvancedSettings = ... }`
+	// - would make the two settings mutually exclusive: whichever branch ran
+	// last would silently drop the other one's value, and the config would still
+	// parse. Building the block once from both inputs makes that class of bug
+	// unrepresentable.
+	var advancedSettings *mierupb.ServerAdvancedSettings
 	if options.UserHintIsMandatory {
-		serverConfig.AdvancedSettings = &mierupb.ServerAdvancedSettings{
+		advancedSettings = &mierupb.ServerAdvancedSettings{
 			UserHintIsMandatory: proto.Bool(true),
 		}
 	}
+	if options.TCPIdleTimeout != "" {
+		// Validated here, not left to the SDK's start-time check: the value is a
+		// duration the operator wrote by hand, and a typo should be reported
+		// against the option that produced it instead of surfacing later as a
+		// session that never expires.
+		if _, err = mierucommon.ParseServerTCPIdleTimeout(options.TCPIdleTimeout); err != nil {
+			return nil, E.Cause(err, "mieru: tcp_idle_timeout")
+		}
+		if advancedSettings == nil {
+			advancedSettings = &mierupb.ServerAdvancedSettings{}
+		}
+		advancedSettings.TcpIdleTimeout = proto.String(options.TCPIdleTimeout)
+	}
+	serverConfig.AdvancedSettings = advancedSettings
 	return &mieruserver.ServerConfig{Config: serverConfig}, nil
 }

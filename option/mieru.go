@@ -88,6 +88,17 @@ type MieruInboundOptions struct {
 	// UserHintIsMandatory requires every client to present a user-name hint
 	// that matches a configured user before a session is authenticated.
 	UserHintIsMandatory bool `json:"user_hint_is_mandatory,omitempty"`
+	// TCPIdleTimeout is the server's own TCP-underlay idle timeout as a Go
+	// duration string ("600s", "30m"). Empty means the SDK default, which is
+	// DISABLED: a silently idle underlay then lives until the client closes it
+	// or the process exits, so a server carrying many short sessions holds
+	// their goroutines and buffers indefinitely.
+	//
+	// It is the SDK's option, not a sing-box idle policy: the value is handed
+	// to mieru's own session manager, which owns the teardown. Values below one
+	// minute are rejected by the SDK, so an invalid value fails at startup
+	// rather than at the first idle session.
+	TCPIdleTimeout string `json:"tcp_idle_timeout,omitempty"`
 }
 
 type MieruUser struct {
