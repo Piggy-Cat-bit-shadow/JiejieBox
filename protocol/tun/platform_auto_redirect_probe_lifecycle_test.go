@@ -131,15 +131,27 @@ func buildPlatformProbeInboundUnmanaged(t *testing.T, ctx context.Context, logge
 	return typed
 }
 
-// withPlatformCapabilityCapacity shrinks the cache bound for one test. Eviction runs synchronously on
-// the constructor's own goroutine, so no background goroutine reads the variable.
+// withPlatformCapabilityCapacity shrinks the cache bound for one test. The bound is a field of the
+// cache guarded by the cache lock, so probe goroutines re-checking it never read it unsynchronized.
 func withPlatformCapabilityCapacity(t *testing.T, capacity int) {
 	t.Helper()
-	previous := platformAutoRedirectCapabilityCapacity
-	platformAutoRedirectCapabilityCapacity = capacity
+	platformAutoRedirectCache.access.Lock()
+	previous := platformAutoRedirectCache.capacity
+	platformAutoRedirectCache.capacity = capacity
+	platformAutoRedirectCache.access.Unlock()
 	t.Cleanup(func() {
-		platformAutoRedirectCapabilityCapacity = previous
+		platformAutoRedirectCache.access.Lock()
+		platformAutoRedirectCache.capacity = previous
+		platformAutoRedirectCache.evictLocked(nil)
+		platformAutoRedirectCache.access.Unlock()
 	})
+}
+
+// platformCapabilityCapacity returns the cache's current bound under its lock.
+func platformCapabilityCapacity() int {
+	platformAutoRedirectCache.access.Lock()
+	defer platformAutoRedirectCache.access.Unlock()
+	return platformAutoRedirectCache.capacity
 }
 
 // probeCacheEntry returns the capability entry the cache currently holds for platformInterface.
@@ -406,4 +418,103 @@ func TestPlatformAutoRedirectCapabilityCacheIsBounded(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, warm.Close()) })
 	require.Equal(t, int32(1), recorder.platformCalls.Load(),
 		"the re-probed answer must warm the wrapper again")
+}
+
+// TestPlatformAutoRedirectCapabilityCacheConvergesAfterBurst is the fourth review's first
+// counterexample. Eviction used to run only when a new wrapper was inserted, so a burst of probes
+// that all started while the cache was already over its bound found no candidate at insert time
+// (every entry was in flight), and neither their completion nor the return of their references ever
+// reclaimed anything. The probes are released only after every reference is gone, which is exactly
+// the "all calls finished and all Inbounds closed, then settle" state the review checks.
+func TestPlatformAutoRedirectCapabilityCacheConvergesAfterBurst(t *testing.T) {
+	logger := newRecordingContextLogger()
+	cache := &platformAutoRedirectCapabilityCache{
+		capacity: 2,
+		entries:  make(map[adapter.PlatformInterface]*platformAutoRedirectCapability),
+	}
+	release := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+
+	capacity := cache.capacity
+	entries := make([]*platformAutoRedirectCapability, 0, capacity+1)
+	for index := 0; index < capacity+1; index++ {
+		platform := &platformProbeFake{gate: release}
+		platform.value.Store(true)
+		_, entry := cache.acquire(platform, logger)
+		entries = append(entries, entry)
+	}
+	require.Equal(t, capacity+1, cache.entryCount(), "entries with a running probe must be protected")
+
+	for _, entry := range entries {
+		cache.release(entry)
+	}
+	close(release)
+	require.Eventually(t, func() bool {
+		cache.access.Lock()
+		defer cache.access.Unlock()
+		for _, entry := range entries {
+			if entry.inflight {
+				return false
+			}
+		}
+		return true
+	}, 2*time.Second, time.Millisecond, "the burst's probes must finish")
+	require.LessOrEqual(t, cache.entryCount(), capacity,
+		"finished and unreferenced entries must be reclaimed without a new wrapper insert")
+	t.Logf("burst settled at entryCount=%d (capacity %d)", cache.entryCount(), capacity)
+}
+
+// TestPlatformAutoRedirectCapabilitySurvivesCachePressure is the fourth review's second
+// counterexample. With every cached wrapper still referenced by a live Inbound, the old eviction
+// fallback removed a referenced entry, so the serial reload of a still-live wrapper lost its known
+// true capability and silently selected the process-internal redirect.
+func TestPlatformAutoRedirectCapabilitySurvivesCachePressure(t *testing.T) {
+	recorder := installTestAutoRedirectConstructors(t)
+	logger := newRecordingContextLogger()
+	capacity := platformCapabilityCapacity()
+
+	platforms := make([]*platformProbeFake, 0, capacity)
+	inbounds := make([]*Inbound, 0, capacity)
+	for index := 0; index < capacity; index++ {
+		platform := &platformProbeFake{}
+		platform.value.Store(true)
+		platforms = append(platforms, platform)
+		inbound := buildPlatformProbeInboundUnmanaged(t, newPlatformProbeTestContext(t, platform), logger)
+		inbounds = append(inbounds, inbound)
+		t.Cleanup(func() { require.NoError(t, inbound.Close()) })
+		waitForPlatformProbe(t, platform, true)
+	}
+
+	// One wrapper more than the cache can hold, with every entry still referenced.
+	cold := &platformProbeFake{}
+	coldInbound := buildPlatformProbeInboundUnmanaged(t, newPlatformProbeTestContext(t, cold), logger)
+	t.Cleanup(func() { require.NoError(t, coldInbound.Close()) })
+	waitForPlatformProbe(t, cold, false)
+
+	// The production order: close the old Inbound, then rebuild with the same wrapper.
+	require.NoError(t, inbounds[0].Close())
+	rebuild := buildPlatformProbeInboundUnmanaged(t, newPlatformProbeTestContext(t, platforms[0]), logger)
+	t.Cleanup(func() { require.NoError(t, rebuild.Close()) })
+	require.Equal(t, int32(1), recorder.platformCalls.Load(),
+		"cache pressure discarded the known true capability of a still-live wrapper before serial reload")
+
+	// Settle the pressure: every reference is returned and every probe has finished. The cache may
+	// have exceeded its bound while the wrappers were live, but nothing unreferenced is left to keep
+	// it there.
+	require.NoError(t, coldInbound.Close())
+	for _, inbound := range inbounds[1:] {
+		require.NoError(t, inbound.Close())
+	}
+	require.NoError(t, rebuild.Close())
+	require.Eventually(t, func() bool {
+		return platformAutoRedirectCache.entryCount() <= capacity
+	}, 2*time.Second, time.Millisecond,
+		"the cache must return to its bound once the pressure's references are returned")
+	t.Logf("pressure settled at entryCount=%d (capacity %d)", platformAutoRedirectCache.entryCount(), capacity)
 }

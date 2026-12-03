@@ -369,10 +369,16 @@ var platformAutoRedirectProbeTimeout = 15 * time.Second
 //     (daemon/started_service.go:684) and then building the new one (:763) with the SAME wrapper
 //     registered by NewCommandServer, so dropping the entry at Close would throw away a capability
 //     the process already resolved and downgrade the reload to the process-internal redirect - the
-//     audited regression of the third review. Reclamation is bounded instead: the least recently
-//     used entry is evicted when a new wrapper pushes the cache over
-//     platformAutoRedirectCapabilityCapacity. An entry whose platform call is still in flight is
-//     never evicted, because that would let the next construction duplicate the call.
+//     audited regression of the third review.
+//
+//     Reclamation is bounded and it is re-checked on insertion, probe publication and release, not
+//     only on insertion: probes that all start while the cache is over its bound have no eviction
+//     candidate until they finish, and references are returned after the insertions that made the
+//     burst. Only unreferenced, finished entries are evicted, nothing in flight and nothing a live
+//     Inbound still holds; a release skips its own entry for that pass so the close-then-build
+//     window can read the warm answer. The cache may therefore exceed
+//     platformAutoRedirectCapabilityCapacity while probes run or while wrappers are in use, and
+//     settles back to the bound once those are finished and released.
 type platformAutoRedirectCapability struct {
 	// key is the platform interface this entry is stored under.
 	key adapter.PlatformInterface
@@ -389,13 +395,18 @@ type platformAutoRedirectCapability struct {
 	lastUsed uint64
 }
 
-// platformAutoRedirectCapabilityCapacity bounds how many platform wrappers keep a cache entry.
+// platformAutoRedirectCapabilityCapacity is the production bound on how many platform wrappers keep
+// a cache entry.
 //
 // Entries must outlive the Inbounds that used them (see the lifecycle rule above), so the map cannot
 // be reclaimed by reference count. The bound is what keeps a process that reloads Boxes - each with a
-// fresh NewCommandServer wrapper - from retaining one entry per reload for its lifetime. A variable
-// only so a test can shrink it.
-var platformAutoRedirectCapabilityCapacity = 8
+// fresh NewCommandServer wrapper - from retaining one entry per reload for its lifetime.
+//
+// It is a constant rather than a mutable package variable: the cache re-checks the bound from the
+// probe goroutines (publish) and from Close (release), so a mutable default would be read
+// concurrently with a test changing it. The cache carries its own capacity field instead, which is
+// guarded by the same lock as the entries; tests may shrink that field under the lock.
+const platformAutoRedirectCapabilityCapacity = 8
 
 // platformAutoRedirectCapabilityCache is the per-wrapper cache plus the in-flight state. Every field
 // is guarded by access: a lookup, a probe publication, a release and an eviction are serialized, so
@@ -403,12 +414,14 @@ var platformAutoRedirectCapabilityCapacity = 8
 // evicted.
 type platformAutoRedirectCapabilityCache struct {
 	access   sync.Mutex
+	capacity int
 	sequence uint64
 	entries  map[adapter.PlatformInterface]*platformAutoRedirectCapability
 }
 
 var platformAutoRedirectCache = &platformAutoRedirectCapabilityCache{
-	entries: make(map[adapter.PlatformInterface]*platformAutoRedirectCapability),
+	capacity: platformAutoRedirectCapabilityCapacity,
+	entries:  make(map[adapter.PlatformInterface]*platformAutoRedirectCapability),
 }
 
 // The two auto-redirect constructors the block below chooses between are variables so a test can
@@ -460,7 +473,7 @@ func (c *platformAutoRedirectCapabilityCache) acquire(platformInterface adapter.
 	capability := &platformAutoRedirectCapability{key: platformInterface, refs: 1, inflight: true}
 	c.touchLocked(capability)
 	c.entries[platformInterface] = capability
-	c.evictLocked()
+	c.evictLocked(nil)
 	timeout := platformAutoRedirectProbeTimeout
 	go probePlatformAutoRedirectCapability(c, capability, platformInterface, logger, timeout)
 	return false, capability
@@ -472,18 +485,27 @@ func (c *platformAutoRedirectCapabilityCache) touchLocked(capability *platformAu
 	capability.lastUsed = c.sequence
 }
 
-// release forgets one Inbound's reference. The entry stays: a serial reload resolves the same
-// wrapper after the old Inbound is closed, and its warm answer is what keeps the platform path.
+// release forgets one Inbound's reference and then re-checks the cache bound. The entry stays: a
+// serial reload resolves the same wrapper after the old Inbound is closed, and its warm answer is
+// what keeps the platform path. The released entry is protected from this pass only, because the
+// production order is close-then-build (daemon/started_service.go:684 then :763) and reclaiming it in
+// the same instant would guarantee the reload reads the default; it remains a candidate for the next
+// insertion, probe publication or release.
 func (c *platformAutoRedirectCapabilityCache) release(capability *platformAutoRedirectCapability) {
 	c.access.Lock()
 	if capability.refs > 0 {
 		capability.refs--
 	}
+	c.evictLocked(capability)
 	c.access.Unlock()
 }
 
 // publish records what one probe learned and frees the in-flight slot. An error leaves the cached
 // value untouched (last-known semantics).
+//
+// The publication also re-checks the cache bound: eviction used to run only on insertion, so a burst
+// of probes that all started while the cache was already over capacity had no candidate at insert
+// time and nothing ever reclaimed them after they finished.
 func (c *platformAutoRedirectCapabilityCache) publish(capability *platformAutoRedirectCapability, value bool, ok bool) {
 	c.access.Lock()
 	capability.inflight = false
@@ -491,26 +513,33 @@ func (c *platformAutoRedirectCapabilityCache) publish(capability *platformAutoRe
 		capability.value = value
 	}
 	c.touchLocked(capability)
+	c.evictLocked(nil)
 	c.access.Unlock()
 }
 
-// evictLocked drops least-recently-used entries until the cache is back within capacity.
+// evictLocked drops least-recently-used unreferenced entries until the cache is back within
+// capacity.
 //
-// Entries with a platform call in flight are never evicted: the entry is the only thing that knows
-// the call is running, so removing it would let the next construction start a second one. Entries
-// still referenced by a live Inbound are skipped while an unreferenced entry is available, which
-// keeps a wrapper that is in use warm; if every candidate is in use the cache is allowed to exceed
-// the capacity until those Inbounds close.
-func (c *platformAutoRedirectCapabilityCache) evictLocked() {
-	capacity := platformAutoRedirectCapabilityCapacity
+// Two protections are absolute:
+//   - an entry with a platform call in flight is never evicted: it is the only record that the call
+//     is running, so removing it would let the next construction start a second one;
+//   - an entry a live Inbound still references is never evicted. Its wrapper is alive and may be the
+//     one the daemon rebuilds, so reclaiming it would discard a capability the process already
+//     resolved.
+//
+// If every remaining entry is protected the cache is allowed to exceed the capacity: probes that have
+// not returned and wrappers that are in use are both temporary. Convergence is not left to the next
+// insertion - publish and release call this function too - so the cache returns to capacity once the
+// probes finish and the references are returned.
+//
+// protected is the entry whose release triggered this pass; see release for why it is skipped once.
+func (c *platformAutoRedirectCapabilityCache) evictLocked(protected *platformAutoRedirectCapability) {
+	capacity := c.capacity
 	if capacity < 1 {
 		capacity = 1
 	}
 	for len(c.entries) > capacity {
-		victim := c.evictionCandidateLocked(true)
-		if victim == nil {
-			victim = c.evictionCandidateLocked(false)
-		}
+		victim := c.evictionCandidateLocked(protected)
 		if victim == nil {
 			return
 		}
@@ -518,13 +547,10 @@ func (c *platformAutoRedirectCapabilityCache) evictLocked() {
 	}
 }
 
-func (c *platformAutoRedirectCapabilityCache) evictionCandidateLocked(unreferencedOnly bool) *platformAutoRedirectCapability {
+func (c *platformAutoRedirectCapabilityCache) evictionCandidateLocked(protected *platformAutoRedirectCapability) *platformAutoRedirectCapability {
 	var victim *platformAutoRedirectCapability
 	for _, candidate := range c.entries {
-		if candidate.inflight {
-			continue
-		}
-		if unreferencedOnly && candidate.refs > 0 {
+		if candidate == protected || candidate.inflight || candidate.refs > 0 {
 			continue
 		}
 		if victim == nil || candidate.lastUsed < victim.lastUsed {
