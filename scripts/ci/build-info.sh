@@ -37,10 +37,13 @@ case "$flavor" in
   server)                  tags_file="release/DEFAULT_BUILD_TAGS_OTHERS" ;;
   macos|client-macos)      tags_file="release/DEFAULT_BUILD_TAGS" ;;
   windows)                 tags_file="release/DEFAULT_BUILD_TAGS_WINDOWS" ;;
-  android)                 tags_file="" ;;
+  # Both Android products resolve their tags from the builder, not from a file: `android` is the
+  # API 24 `android-main` profile and `android-legacy` the API 21 `android-legacy` profile. The
+  # flavor name IS the profile name for the legacy one because there is no alias to translate.
+  android|android-legacy)  tags_file="" ;;
   server-minimal)          tags_file="release/DEFAULT_BUILD_TAGS_OTHERS" ;;
 esac
-if [ "$flavor" = android ]; then
+if [ "$flavor" = android ] || [ "$flavor" = android-legacy ]; then
   # The ANDROID tags come from the builder that compiles the AAR, not from a list kept here.
   #
   # This line used to be `go run ./cmd/internal/appletags -mobile-only`, which resolves to
@@ -55,10 +58,18 @@ if [ "$flavor" = android ]; then
   # was the one thing that could not be checked against the artifact it described.
   #
   # `-print-resolved-tags` is the SAME flag the artifact workflow already uses to assert its
-  # product decisions, and it reaches ResolveBuildTags("android-main") - the function the builder
+  # product decisions, and it reaches ResolveBuildTags(<profile>) - the function the builder
   # itself calls before handing the set to gomobile. One source, no second list, and no shell-side
   # reconstruction. It prints and exits without needing the Android SDK or Java.
-  build_profile="android-main"
+  #
+  # The profile is the FLAVOR: `android` records android-main (the API 24 producer of libbox.aar,
+  # kept as the flavor name every existing caller passes) and `android-legacy` records
+  # android-legacy (API 21, libbox-legacy.aar). Recording android-main in the legacy file would be
+  # exactly the "record that cannot be checked against its artifact" this comment is about.
+  build_profile="$flavor"
+  if [ "$flavor" = android ]; then
+    build_profile="android-main"
+  fi
   tags="$(go run ./cmd/internal/build_libbox -print-resolved-tags "$build_profile")"
   # Recorded ALONGSIDE rather than instead of: it is the mobile overlay that is genuinely applied
   # on top of the profile, and a consumer asking "does this artifact carry the mobile geometry"

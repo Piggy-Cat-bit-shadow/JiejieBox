@@ -1,6 +1,6 @@
 name: Android Core ARM64
 
-# Builds the Android ARM64 core the product actually ships, through the product's own builder.
+# Builds the Android ARM64 cores the product actually ships, through the product's own builder.
 #
 # # Why this exists
 #
@@ -8,6 +8,15 @@ name: Android Core ARM64
 # target had no CI at all: the only thing a push triggered was Verify, which is a structural gate and
 # builds nothing for mobile. So the builder could have been broken for a week and nothing would have
 # said so.
+#
+# # Two AARs, one build, one provenance record
+#
+# The Android client packages two kernels: `libbox.aar` (android-main, API 24+, naive outbound
+# linked) for the play/other flavors and `libbox-legacy.aar` (android-legacy, API 21, no naive
+# outbound) for `otherLegacy`. Both are built here, from the commit being verified, and both are
+# uploaded with their own checksum, build record and manifest entry. The order matters: one builder
+# run writes ONE `libbox.provenance` that describes both AARs, so the pair cannot silently come from
+# two different revisions.
 #
 # # Why it calls cmd/internal/build_libbox instead of running gomobile itself
 #
@@ -23,8 +32,15 @@ name: Android Core ARM64
 #     one it was asked to build is not a build of that commit);
 #   * the resolved tags carry no gVisor and DO carry the mobile geometry, so a silent revert of either
 #     product decision fails here rather than in a shipped artifact;
-#   * the AAR really contains an AArch64 jni/arm64-v8a/libbox.so, is non-empty, and carries the tag
-#     set and no gvisor module in its Go build info. "The aar exists" is not the assertion.
+#   * each AAR really contains an AArch64 jni/arm64-v8a/libbox.so, is non-empty, and carries the tag
+#     set and no gvisor module in its Go build info. "The aar exists" is not the assertion;
+#   * the two AARs are different bytes, and each records its OWN profile (android-main vs
+#     android-legacy). Two copies of the main build would pass every other check here and fail on an
+#     API 21 device;
+#   * the legacy AAR carries no with_naive_outbound, which is what keeps the legacy product outside
+#     the Cronet rebuild scope;
+#   * `android-libbox-manifest.json` binds the commit, the toolchain, the run identity and the final
+#     bytes of both AARs, so a consumer can compare a lock against it without reading this file.
 
 on:
   workflow_call:
@@ -248,18 +264,29 @@ jobs:
       # The real build, through the product's own builder. -platform selects the single ARM64 target:
       # an all-ABI AAR would not prove the ARM64 payload works, it would only prove gomobile can run.
       #
-      # -android-variant main selects the ONE AAR this workflow ships. The builder's default is
-      # "all", which also builds libbox-legacy.aar (API 21, android-legacy tags) - and this job
-      # neither verifies nor uploads that file, so building it compiled the entire core a second
-      # time, NDK link included, purely to delete the result. `-print-resolved-tags` on this line
-      # would not have caught it either: that mode returns before any build. The selector is the
-      # fix, and "all" stays the default so `make lib_android` and the Android client's dual-AAR
-      # needs are unchanged.
-      - name: Build libbox (android/arm64)
+      # -android-variant all builds BOTH AARs the Android client packages:
+      #
+      #   libbox.aar          android-main    play / other            (API 24+, naive outbound linked)
+      #   libbox-legacy.aar   android-legacy  otherLegacy             (API 21, no naive outbound)
+      #
+      # The workflow used to pass "main" and this job built one AAR. That was correct only while
+      # nothing consumed the legacy one; the Android client's `otherLegacy` flavor has always linked
+      # `libs/libbox-legacy.aar` (app/build.gradle.kts), so `./gradlew :app:assembleOtherLegacyRelease`
+      # had no CI artifact to build against and the only way to produce one was a full local core
+      # build that recorded nothing. Q4 keeps `otherLegacy` as a published product and requires an
+      # independent API 21 AAR, so the artifact this job produces is now the pair - from ONE commit,
+      # with ONE provenance record, which is also what stops the two AARs from drifting to different
+      # revisions.
+      #
+      # The cost is a second gomobile bind (the core is compiled twice, NDK link included). That is
+      # the honest price of shipping two products; the previous shape compiled neither for the legacy
+      # flavor. `-android-variant` still defaults to "all" for `make lib_android`, and "main" /
+      # "legacy" remain available for a one-off.
+      - name: Build libbox (android/arm64, main + legacy)
         run: |
-          go run ./cmd/internal/build_libbox -target android -platform android/arm64 -android-variant main
+          go run ./cmd/internal/build_libbox -target android -platform android/arm64 -android-variant all
 
-      - name: Verify provenance and the ARM64 payload
+      - name: Verify provenance and the ARM64 payloads
         run: |
           set -euo pipefail
           # The builder's real output paths, and they are not the same directory. writeProvenance
@@ -388,6 +415,14 @@ jobs:
           case ",$recorded_tags," in
             *,with_gvisor,*) echo "FAIL: the recorded build_tags name with_gvisor: $recorded_tags" >&2; exit 1 ;;
           esac
+          # The main AAR is the naive-enabled build. This is asserted against the RECORD because the
+          # Android client's two AARs are only distinguishable by this tag: if it silently disappeared
+          # from android-main, libbox.aar would become the legacy profile and the client's
+          # verifyLibboxProvenance gate would be the only place that noticed.
+          case ",$recorded_tags," in
+            *,with_naive_outbound,*) ;;
+            *) echo "FAIL: the recorded build_tags omit with_naive_outbound: $recorded_tags" >&2; exit 1 ;;
+          esac
           echo "PASS: BUILD-INFO-ANDROID.txt records the resolved $expected_profile tag set ($(printf '%s' "$recorded_tags" | tr ',' '\n' | wc -l | tr -d ' ') tags)"
 
           expected_stage="$(printf '%s\n%s\n%s\n%s\n' BUILD-INFO-ANDROID.txt LICENSE libbox.aar libbox.aar.sha256 | sort)"
@@ -395,12 +430,174 @@ jobs:
           [ "$actual_stage" = "$expected_stage" ] || {
             echo "FAIL: the Android release directory is not exactly the four files the packaging step pins:" >&2
             printf '  expected:\n%s\n  actual:\n%s\n' "$expected_stage" "$actual_stage" >&2; exit 1; }
+
+          # ---------------------------------------------------------------------------------
+          # The legacy AAR (API 21, otherLegacy).
+          #
+          # Same payload shape and the same four-file staging rule, in a directory of its own: the
+          # release contract's payload allowlist (scripts/ci/release-artifacts.sh, `allowed+=` for
+          # binary, binary.sha256, buildinfo and LICENSE) and this step's own `expected_stage` check
+          # both pin release-android/ to exactly four files, so the second product cannot be added
+          # there without republishing the contract it is checked against.
+          # The legacy artifact is consumed by the Android client release chain, which places
+          # libbox-legacy.aar in app/libs/ for the otherLegacy flavor.
+          # ---------------------------------------------------------------------------------
+          legacy_aar="_libbox_build/libbox-legacy.aar"
+          if [ ! -f "$legacy_aar" ]; then
+            echo "FAIL: the builder did not produce $legacy_aar even though -android-variant all was requested" >&2
+            ls -la _libbox_build 2>&1 | head -20 >&2
+            exit 1
+          fi
+          echo "legacy aar: $legacy_aar ($(stat -c%s "$legacy_aar") bytes)"
+          rm -rf /tmp/aar-legacy && mkdir -p /tmp/aar-legacy && unzip -q "$legacy_aar" -d /tmp/aar-legacy
+          legacy_so="$(find /tmp/aar-legacy -path '*arm64-v8a*' -name 'libbox.so' | head -1)"
+          if [ -z "$legacy_so" ]; then
+            echo "FAIL: $legacy_aar has no jni/arm64-v8a/libbox.so; the legacy product claims ARM64" >&2
+            exit 1
+          fi
+          legacy_size="$(stat -c%s "$legacy_so")"
+          if [ "$legacy_size" -lt 1000000 ]; then
+            echo "FAIL: $legacy_so is only $legacy_size bytes; an ARM64 libbox is far larger than that" >&2
+            exit 1
+          fi
+          legacy_arch="$(file -b "$legacy_so")"
+          echo "legacy arch: $legacy_arch"
+          case "$legacy_arch" in
+            *aarch64*|*AArch64*|*ARM*64*) echo "PASS: legacy AArch64" ;;
+            *) echo "FAIL: $legacy_so is not AArch64: $legacy_arch" >&2; exit 1 ;;
+          esac
+          # The two AARs are different products. One builder run that ignored the variant selector
+          # would produce two copies of the same file, which every other check here would accept -
+          # the payloads would each be a valid ARM64 AAR, and only the client's API 21 device would
+          # find out. Comparing the final bytes is the cheapest statement that cannot be faked.
+          main_sha="$(sha256sum "$android_stage/libbox.aar" | cut -d' ' -f1)"
+          legacy_sha="$(sha256sum "$legacy_aar" | cut -d' ' -f1)"
+          if [ "$main_sha" = "$legacy_sha" ]; then
+            echo "FAIL: libbox.aar and libbox-legacy.aar are the same bytes; the legacy build did not happen" >&2
+            exit 1
+          fi
+          echo "PASS: the two AARs are different artifacts ($main_sha / $legacy_sha)"
+
+          legacy_stage="$(pwd)/release-android-legacy"
+          rm -rf "$legacy_stage"; mkdir -p "$legacy_stage"
+          cp "$legacy_aar" "$legacy_stage/libbox-legacy.aar"
+          cp LICENSE "$legacy_stage/LICENSE"
+          ./scripts/ci/build-info.sh "$legacy_stage/BUILD-INFO-ANDROID-LEGACY.txt" android arm64 android-legacy "$legacy_stage/libbox-legacy.aar"
+          printf '%s  %s\n' "$(sha256sum "$legacy_aar" | cut -d' ' -f1)" "libbox-legacy.aar" > "$legacy_stage/libbox-legacy.aar.sha256"
+          test -f "$legacy_stage/BUILD-INFO-ANDROID-LEGACY.txt" || {
+            echo "FAIL: build-info.sh wrote no BUILD-INFO-ANDROID-LEGACY.txt into $legacy_stage" >&2; exit 1; }
+          grep -q '^artifact_sha256:' "$legacy_stage/BUILD-INFO-ANDROID-LEGACY.txt" || {
+            echo "FAIL: BUILD-INFO-ANDROID-LEGACY.txt carries no artifact_sha256" >&2; exit 1; }
+          # The legacy record must name the legacy profile, resolved by the same function the builder
+          # used. A record that says android-main here is the failure mode this whole step exists for:
+          # the API 21 APK would ship the API 24 core (Cronet and the naive outbound included).
+          legacy_profile="android-legacy"
+          legacy_expected_tags="$(go run ./cmd/internal/build_libbox -print-resolved-tags "$legacy_profile")"
+          legacy_recorded_profile="$(sed -n 's/^build_profile:[[:space:]]*//p' "$legacy_stage/BUILD-INFO-ANDROID-LEGACY.txt" | head -1)"
+          legacy_recorded_tags="$(sed -n 's/^build_tags:[[:space:]]*//p' "$legacy_stage/BUILD-INFO-ANDROID-LEGACY.txt" | head -1)"
+          [ "$legacy_recorded_profile" = "$legacy_profile" ] || {
+            echo "FAIL: BUILD-INFO-ANDROID-LEGACY.txt records profile '$legacy_recorded_profile', expected '$legacy_profile'" >&2
+            exit 1; }
+          [ "$legacy_recorded_tags" = "$legacy_expected_tags" ] || {
+            echo "FAIL: BUILD-INFO-ANDROID-LEGACY.txt does not record the tags the legacy AAR was compiled with." >&2
+            echo "      expected: $legacy_expected_tags" >&2
+            echo "      recorded: $legacy_recorded_tags" >&2
+            exit 1; }
+          case ",$legacy_recorded_tags," in
+            *,with_naive_outbound,*) echo "FAIL: the legacy build_tags name with_naive_outbound: $legacy_recorded_tags" >&2; exit 1 ;;
+            *,with_low_memory,*) ;;
+            *) echo "FAIL: the legacy build_tags omit with_low_memory: $legacy_recorded_tags" >&2; exit 1 ;;
+          esac
+          case ",$legacy_recorded_tags," in
+            *,with_gvisor,*) echo "FAIL: the legacy build_tags name with_gvisor: $legacy_recorded_tags" >&2; exit 1 ;;
+          esac
+          echo "PASS: BUILD-INFO-ANDROID-LEGACY.txt records the resolved $legacy_profile tag set"
+          expected_legacy_stage="$(printf '%s\n%s\n%s\n%s\n' BUILD-INFO-ANDROID-LEGACY.txt LICENSE libbox-legacy.aar libbox-legacy.aar.sha256 | sort)"
+          actual_legacy_stage="$(find "$legacy_stage" -maxdepth 1 -type f -exec basename {} \; | sort)"
+          [ "$actual_legacy_stage" = "$expected_legacy_stage" ] || {
+            echo "FAIL: the legacy release directory is not exactly the four files its upload pins:" >&2
+            printf '  expected:\n%s\n  actual:\n%s\n' "$expected_legacy_stage" "$actual_legacy_stage" >&2; exit 1; }
+
+          # ---------------------------------------------------------------------------------
+          # The machine-readable manifest.
+          #
+          # `libbox.provenance` records WHERE the bytes came from; `SHA256SUMS.txt` records the
+          # digests; this file joins them with the target, the toolchain and the run identity, so a
+          # consumer can compare a lock against it without knowing this workflow. It is written to
+          # the job root (never into a payload directory) and uploaded with the build records.
+          # ---------------------------------------------------------------------------------
+          go_version="$(go version)"
+          gomobile_version="$(go list -m -f '{{.Version}}' github.com/sagernet/gomobile)"
+          ndk_version="$(basename "${ANDROID_NDK_HOME:-unknown}")"
+          manifest="$(pwd)/android-libbox-manifest.json"
+          python3 - "$manifest" \
+            "$android_stage/libbox.aar" "$android_stage/BUILD-INFO-ANDROID.txt" \
+            "$legacy_stage/libbox-legacy.aar" "$legacy_stage/BUILD-INFO-ANDROID-LEGACY.txt" \
+            "$go_version" "$gomobile_version" "$ndk_version" <<'PY'
+          import hashlib
+          import json
+          import os
+          import sys
+
+          (path, main_aar, main_info, legacy_aar, legacy_info,
+           go_version, gomobile_version, ndk_version) = sys.argv[1:9]
+
+
+          def artifact(aar, info, variant):
+              digest = hashlib.sha256()
+              with open(aar, "rb") as handle:
+                  for chunk in iter(lambda: handle.read(1 << 20), b""):
+                      digest.update(chunk)
+              fields = {}
+              with open(info, encoding="utf-8") as handle:
+                  for line in handle:
+                      key, sep, value = line.partition(":")
+                      if sep:
+                          fields[key.strip()] = value.strip()
+              return {
+                  "variant": variant,
+                  "artifact": os.path.basename(aar),
+                  "build_profile": fields.get("build_profile", ""),
+                  "build_tags": [tag for tag in fields.get("build_tags", "").split(",") if tag],
+                  "abi": "android/arm64",
+                  "bytes": os.path.getsize(aar),
+                  "sha256": digest.hexdigest(),
+              }
+
+
+          manifest = {
+              "schema_version": 1,
+              "target": "android/arm64",
+              "core_commit": os.environ["GITHUB_SHA"],
+              "workflow": os.environ.get("GITHUB_WORKFLOW_REF", "android-core-arm64.yml"),
+              "run_id": os.environ.get("GITHUB_RUN_ID", ""),
+              "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT", ""),
+              "go_version": go_version,
+              "gomobile_version": gomobile_version,
+              "ndk_version": ndk_version,
+              "artifacts": [
+                  artifact(main_aar, main_info, "android-main"),
+                  artifact(legacy_aar, legacy_info, "android-legacy"),
+              ],
+          }
+          with open(path, "w", encoding="utf-8") as handle:
+              json.dump(manifest, handle, indent=2)
+              handle.write("\n")
+          PY
+          test -s "$manifest" || { echo "FAIL: the manifest was not written at $manifest" >&2; exit 1; }
+          python3 -c 'import json,sys; json.load(open(sys.argv[1], encoding="utf-8"))' "$manifest"
+          cat "$manifest"
+          echo "PASS: android-libbox-manifest.json binds the commit, the run and both AAR digests"
+
           # The checksum list names the files as they actually are after the move: the AAR,
-          # the BUILD-INFO and the LICENSE now live in release-android/, and naming them at
-          # the root here would fail the step on a file that is no longer there.
-          sha256sum "$so" "$prov" \
+          # the BUILD-INFO and the LICENSE now live in release-android/ (and release-android-legacy/),
+          # and naming them at the root here would fail the step on a file that is no longer there.
+          sha256sum "$so" "$prov" "$legacy_so" \
             "$android_stage/libbox.aar" "$android_stage/libbox.aar.sha256" \
-            "$android_stage/BUILD-INFO-ANDROID.txt" "$android_stage/LICENSE" | tee SHA256SUMS.txt
+            "$android_stage/BUILD-INFO-ANDROID.txt" "$android_stage/LICENSE" \
+            "$legacy_stage/libbox-legacy.aar" "$legacy_stage/libbox-legacy.aar.sha256" \
+            "$legacy_stage/BUILD-INFO-ANDROID-LEGACY.txt" \
+            "$manifest" | tee SHA256SUMS.txt
 
       - name: Report
         if: always()
@@ -416,24 +613,32 @@ jobs:
             echo "| ndk | \`${ANDROID_NDK_HOME:-unset}\` |"
             echo "| target abi | android/arm64 |"
             echo "| resolved tags | \`$(cat /tmp/android-tags.txt 2>/dev/null || echo unavailable)\` |"
-            echo "| aar | \`libbox.aar\` |"
-            echo "| sha256 | see the SHA256SUMS.txt artifact |"
+            echo "| aar | \`libbox.aar\` (android-main) |"
+            echo "| legacy aar | \`libbox-legacy.aar\` (android-legacy, API 21) |"
+            echo "| sha256 | see the SHA256SUMS.txt and android-libbox-manifest.json artifacts |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # Two artifacts, because payload and evidence are different things with different
+      # Three artifacts, because payload and evidence are different things with different
       # audiences and different lifetimes.
       #
-      # `...-release` is the PUBLIC PAYLOAD: exactly the four files the packaging step already
-      # asserts. It is what the release downloads, by exact name, and it is what becomes the
-      # published tarball.
+      # `...-<sha>` is the PUBLIC PAYLOAD of the API 24+ product: exactly the four files the
+      # packaging step already asserts. It is what the release downloads, by exact name, and it is
+      # what becomes the published tarball.
       #
-      # `...-records-<sha>` is EVIDENCE: the provenance record and the checksum list. It is read
-      # to establish where the bytes came from and is never published. It used to travel inside
-      # the same artifact as the payload, which meant the release downloaded a directory
-      # containing two files that must not be shipped and relied on a downstream file-list check
-      # to keep them out. The producer knew the public payload was four files - it asserts that
-      # above - so the artifact boundary contradicted its own contract. Consumer does not clean up
-      # after producer; producer does not hand over what it does not ship.
+      # `...-legacy-<sha>` is the payload of the API 21 product, in the same four-file shape. It is
+      # deliberately a SEPARATE artifact rather than two more files in the payload above: the
+      # release contract (scripts/ci/release-artifacts.sh) pins the android payload directory to
+      # those four names, so adding the legacy AAR there would fail the release on an unexpected
+      # file. It is consumed by the Android client release chain (app/libs/libbox-legacy.aar).
+      #
+      # `...-records-<sha>` is EVIDENCE: the provenance record, the checksum list and the
+      # machine-readable manifest. It is read to establish where the bytes came from and is never
+      # published. It used to travel inside the same artifact as the payload, which meant the
+      # release downloaded a directory containing two files that must not be shipped and relied on
+      # a downstream file-list check to keep them out. The producer knew the public payload was
+      # four files - it asserts that above - so the artifact boundary contradicted its own
+      # contract. Consumer does not clean up after producer; producer does not hand over what it
+      # does not ship.
       - name: Upload the release payload
         if: success()
         uses: actions/upload-artifact@v4
@@ -447,6 +652,19 @@ jobs:
             release-android/LICENSE
           if-no-files-found: error
 
+      - name: Upload the legacy payload
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          overwrite: true
+          name: android-core-arm64-legacy-${{ github.sha }}
+          path: |
+            release-android-legacy/libbox-legacy.aar
+            release-android-legacy/libbox-legacy.aar.sha256
+            release-android-legacy/BUILD-INFO-ANDROID-LEGACY.txt
+            release-android-legacy/LICENSE
+          if-no-files-found: error
+
       - name: Upload the build records
         if: success()
         uses: actions/upload-artifact@v4
@@ -456,4 +674,5 @@ jobs:
           path: |
             libbox.provenance
             SHA256SUMS.txt
+            android-libbox-manifest.json
           if-no-files-found: error
