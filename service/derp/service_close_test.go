@@ -37,7 +37,10 @@ import (
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/json/badoption"
+	"github.com/sagernet/tailscale/derp"
+	"github.com/sagernet/tailscale/derp/derphttp"
 	"github.com/sagernet/tailscale/derp/derpserver"
+	"github.com/sagernet/tailscale/net/netmon"
 	"github.com/sagernet/tailscale/types/key"
 
 	"github.com/stretchr/testify/require"
@@ -118,11 +121,10 @@ func TestCloseClosesTheServingConnections(t *testing.T) {
 	// A real TLS connection that has completed the handshake and one HTTP exchange, then stays
 	// open (keep-alive): the server holds an accepted connection it must close on shutdown.
 	//
-	// The exchange is completed rather than left mid-handshake on purpose. The pinned sing
-	// LazyConn writes its embedded conn while LazyConn.Close (promoted from that same field) reads
-	// it, so closing a connection whose handshake is still in flight is a DATA RACE in the
-	// dependency - a separate defect, recorded in the handoff, not something this test should
-	// turn into a red gate.
+	// The exchange is completed here because this test is about a session that was established.
+	// The other boundary - Close while the handshake is still in flight - is covered by
+	// TestCloseDuringTheTLSHandshake, which also owns the regression gate for the pinned sing
+	// LazyConn close race (see tls_listener.go).
 	rawConn, err := net.Dial("tcp", netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port).String())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = rawConn.Close() })
@@ -185,6 +187,63 @@ func TestCloseStopsTheMeshWatchers(t *testing.T) {
 	require.Empty(t, service.meshClients)
 	require.Nil(t, service.server)
 	service.access.Unlock()
+}
+
+// An established DERP session is not an http.Server connection: derpserver hijacks it and
+// owns its lifetime. Close must stop that session too, not only the HTTP server's accepted
+// connections - a DERP server whose sessions survive Close is the long-lived leak the
+// lifecycle ownership was added for.
+func TestCloseStopsAnEstablishedDERPSession(t *testing.T) {
+	port := freeTCPPort(t)
+	service := newTestDERPService(t, port)
+	scope := adapter.NewScope(context.Background(), log.NewNOPFactory().Logger())
+	require.NoError(t, service.Start(adapter.StartStateStart, scope))
+	t.Cleanup(func() { _ = scope.Close() })
+
+	serverURL := "https://" + netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port).String() + "/derp"
+	client, err := derphttp.NewClient(key.NewNode(), serverURL, t.Logf, netmon.NewStatic())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+	client.TLSConfig = &tls.Config{InsecureSkipVerify: true}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	require.NoError(t, client.Connect(ctx))
+
+	// The server sends a ServerInfoMessage on a new session. Receiving it proves the
+	// connection was accepted and hijacked, which is the state Close has to end.
+	type recvResult struct {
+		message derp.ReceivedMessage
+		err     error
+	}
+	received := make(chan recvResult, 1)
+	go func() {
+		message, recvErr := client.Recv()
+		received <- recvResult{message, recvErr}
+	}()
+	select {
+	case result := <-received:
+		require.NoError(t, result.err)
+		require.IsType(t, derp.ServerInfoMessage{}, result.message)
+	case <-ctx.Done():
+		t.Fatal("the DERP session was not established")
+	}
+
+	require.NoError(t, service.Close())
+
+	// The hijacked connection is not closed by http.Server, so the derpserver close is what
+	// makes the client observe the session end instead of blocking in Recv forever.
+	sessionEnded := make(chan error, 1)
+	go func() {
+		_, recvErr := client.Recv()
+		sessionEnded <- recvErr
+	}()
+	select {
+	case recvErr := <-sessionEnded:
+		require.Error(t, recvErr, "Close must end the established DERP session")
+	case <-time.After(10 * time.Second):
+		t.Fatal("the established DERP session survived Close")
+	}
 }
 
 // Close before Start is legal: box.go closes a failed start, and every owned piece is nil then.

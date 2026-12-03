@@ -35,7 +35,6 @@ import (
 	"github.com/sagernet/sing/common/logger"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
-	aTLS "github.com/sagernet/sing/common/tls"
 	"github.com/sagernet/sing/service"
 	"github.com/sagernet/sing/service/filemanager"
 	"github.com/sagernet/tailscale/client/local"
@@ -276,7 +275,9 @@ func (d *Service) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		} else if !common.Contains(d.tlsConfig.NextProtos(), http2.NextProtoTLS) {
 			d.tlsConfig.SetNextProtos(append([]string{http2.NextProtoTLS}, d.tlsConfig.NextProtos()...))
 		}
-		tcpListener = aTLS.NewListener(tcpListener, d.tlsConfig)
+		// The lazy TLS listener is wrapped so the service closes the accepted transport
+		// instead of the dependency's swap-prone embedded conn; see tls_listener.go.
+		tcpListener = newOwnedTLSListener(tcpListener, d.tlsConfig)
 		httpServer := &http.Server{
 			//nolint:staticcheck
 			Handler: h2c.NewHandler(derpMux, &http2.Server{}),
