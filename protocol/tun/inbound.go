@@ -477,7 +477,12 @@ func UnpinPlatformAutoRedirect(platformInterface adapter.PlatformInterface) {
 		delete(platformAutoRedirectPins.counts, platformInterface)
 	}
 	platformAutoRedirectPins.access.Unlock()
+	// evictLocked reads the entry map, so the cache lock has to be held here as well: a release can
+	// drop the pin while a background probe is publishing, and the sweep would then walk the map the
+	// publisher is writing.
+	platformAutoRedirectCache.access.Lock()
 	platformAutoRedirectCache.evictLocked(nil)
+	platformAutoRedirectCache.access.Unlock()
 }
 
 // PlatformAutoRedirectPinCount reports the handoff protections currently held for platformInterface.
