@@ -158,12 +158,22 @@ func ExchangeNames(ctx context.Context, names []string, question mDNS.Question, 
 	ExchangeSequential(ctx, nameExchangers, func(response *mDNS.Msg, err error) bool {
 		return err == nil && response.Rcode != mDNS.RcodeNameError
 	}, func(response *mDNS.Msg, err error) {
-		if err != nil || response.Rcode == mDNS.RcodeNameError {
+		// The substitution is only for a NAME ERROR, never for a failure.
+		//
+		// Every candidate that answered "no such name" was recorded above, and one
+		// of those answers has to be the result when the search list ran out. But a
+		// FAILED lookup (timeout, SERVFAIL, transport error) is not evidence that the
+		// name does not exist - and the last candidate is the name the client
+		// actually asked about. Substituting a search suffix's NXDOMAIN there turned
+		// a transient failure into a definitive negative answer, which the caller -
+		// and this process's own answer cache - then keeps. The client that would
+		// have retried never does.
+		if err == nil && response != nil && response.Rcode == mDNS.RcodeNameError {
 			search.access.Lock()
 			nameErrorResponse := search.nameErrorResponse
 			search.access.Unlock()
 			if nameErrorResponse != nil {
-				response, err = nameErrorResponse, nil
+				response = nameErrorResponse
 			}
 		}
 		callback(response, err)

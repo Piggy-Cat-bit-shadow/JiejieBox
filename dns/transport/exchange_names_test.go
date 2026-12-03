@@ -1,0 +1,240 @@
+package transport
+
+import (
+	"context"
+	"errors"
+	"net"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	mDNS "github.com/miekg/dns"
+)
+
+// These tests pin the search-list contract ExchangeNames implements for the
+// DHCP DNS transport: the candidate order, which answers end the search, how an
+// NXDOMAIN is attributed back to the question the client actually asked, and -
+// the one case this file was written for - that a FAILED lookup is not reported
+// as a definitive negative answer.
+//
+// The contract had no test at all before this file. Every function under test
+// is reachable only through a DHCP-derived DNS server that also supplies search
+// domains, which is exactly the configuration where a wrong NXDOMAIN is
+// invisible: the client caches "this name does not exist" and the failure it
+// would have retried never happens again.
+
+// searchFixture answers each candidate from a canned table and records the
+// order the candidates were actually EXCHANGED in.
+//
+// The order has to be recorded at exchange time and not where the exchanger is
+// built: ExchangeNames builds one exchanger per candidate up front, so a record
+// kept in exchangerFor would list every candidate whether or not it was reached.
+type searchFixture struct {
+	answers map[string]func() (*mDNS.Msg, error)
+	access  sync.Mutex
+	order   []string
+	async   bool
+}
+
+func (f *searchFixture) record(fqdn string) {
+	f.access.Lock()
+	f.order = append(f.order, fqdn)
+	f.access.Unlock()
+}
+
+func (f *searchFixture) exchanged() []string {
+	f.access.Lock()
+	defer f.access.Unlock()
+	return append([]string(nil), f.order...)
+}
+
+func (f *searchFixture) exchangerFor(fqdn string) AsyncExchanger {
+	answer := f.answers[fqdn]
+	return func(ctx context.Context, callback func(response *mDNS.Msg, err error)) {
+		f.record(fqdn)
+		deliver := func() {
+			if answer == nil {
+				callback(nil, errors.New("no fixture answer for "+fqdn))
+				return
+			}
+			response, err := answer()
+			callback(response, err)
+		}
+		if f.async {
+			go deliver()
+			return
+		}
+		deliver()
+	}
+}
+
+func nameErrorResponse(question mDNS.Question) *mDNS.Msg {
+	response := &mDNS.Msg{
+		MsgHdr:   mDNS.MsgHdr{Rcode: mDNS.RcodeNameError, Response: true},
+		Question: []mDNS.Question{question},
+	}
+	return response
+}
+
+func addressResponse(question mDNS.Question, owner string) *mDNS.Msg {
+	response := &mDNS.Msg{
+		MsgHdr:   mDNS.MsgHdr{Rcode: mDNS.RcodeSuccess, Response: true},
+		Question: []mDNS.Question{question},
+		Answer: []mDNS.RR{&mDNS.A{
+			Hdr: mDNS.RR_Header{Name: owner, Rrtype: mDNS.TypeA, Class: mDNS.ClassINET, Ttl: 60},
+			A:   net.IPv4(192, 0, 2, 10),
+		}},
+	}
+	return response
+}
+
+func searchQuestion(name string) mDNS.Question {
+	return mDNS.Question{Name: name, Qtype: mDNS.TypeA, Qclass: mDNS.ClassINET}
+}
+
+// exchangeNames is the blocking form of ExchangeNames for a test. It waits for
+// the asynchronous delivery path too, because ExchangeNames may deliver from the
+// exchanger's own goroutine.
+func exchangeNames(t *testing.T, names []string, question mDNS.Question, fixture *searchFixture) (*mDNS.Msg, error) {
+	t.Helper()
+	type result struct {
+		response *mDNS.Msg
+		err      error
+	}
+	delivered := make(chan result, 1)
+	ExchangeNames(context.Background(), names, question, fixture.exchangerFor, func(response *mDNS.Msg, err error) {
+		delivered <- result{response: response, err: err}
+	})
+	select {
+	case got := <-delivered:
+		return got.response, got.err
+	case <-time.After(5 * time.Second):
+		t.Fatal("ExchangeNames must always call back exactly once")
+		return nil, nil
+	}
+}
+
+// The candidates are tried in the order Config.NameList produced, and the first
+// answer that is not NXDOMAIN ends the search. A search suffix that resolves
+// must answer the client, not be probed past.
+func TestExchangeNamesStopsAtTheFirstNonNXDOMAINAnswer(t *testing.T) {
+	for _, async := range []bool{false, true} {
+		fixture := &searchFixture{async: async, answers: map[string]func() (*mDNS.Msg, error){}}
+		resolved := "host.corp.example."
+		fixture.answers[resolved] = func() (*mDNS.Msg, error) {
+			return addressResponse(searchQuestion(resolved), resolved), nil
+		}
+		// The bare name has an answer too; reaching it would be a bug, so its
+		// fixture is a distinctive failure rather than an answer.
+		fixture.answers["host."] = func() (*mDNS.Msg, error) {
+			return nil, errors.New("the search must have stopped at the first answer")
+		}
+		question := searchQuestion("host.")
+		response, err := exchangeNames(t, []string{resolved, "host."}, question, fixture)
+		require.NoError(t, err)
+		require.NotNil(t, response)
+		require.Equal(t, []string{resolved}, fixture.exchanged(), "the second candidate must not be probed")
+		require.Len(t, response.Answer, 1)
+		require.Equal(t, "host.", response.Answer[0].Header().Name,
+			"the answer's owner must be restored to the name the client asked")
+		require.Equal(t, []mDNS.Question{question}, response.Question,
+			"the question section must carry the client's own question, not the probed FQDN")
+	}
+}
+
+// A definitive "this name does not exist" for one suffix is not an answer: the
+// next candidate is still owed.
+func TestExchangeNamesContinuesPastNXDOMAIN(t *testing.T) {
+	fixture := &searchFixture{answers: map[string]func() (*mDNS.Msg, error){}}
+	firstName := "host.corp.example."
+	fixture.answers[firstName] = func() (*mDNS.Msg, error) {
+		return nameErrorResponse(searchQuestion(firstName)), nil
+	}
+	fixture.answers["host."] = func() (*mDNS.Msg, error) {
+		return addressResponse(searchQuestion("host."), "host."), nil
+	}
+	response, err := exchangeNames(t, []string{firstName, "host."}, searchQuestion("host."), fixture)
+	require.NoError(t, err)
+	require.NotNil(t, response)
+	require.Equal(t, []string{firstName, "host."}, fixture.exchanged())
+	require.Len(t, response.Answer, 1, "the bare name's answer must be the one delivered")
+}
+
+// When every candidate says NXDOMAIN, the answer the client receives must be
+// attributed to the ORIGINAL name, not to the first search suffix. A stub
+// resolver discards an answer whose owner it did not ask about, and a negative
+// cache keyed on the wrong name keeps serving that verdict for the wrong
+// question.
+func TestExchangeNamesReportsTheOriginalNamesNXDOMAIN(t *testing.T) {
+	fixture := &searchFixture{answers: map[string]func() (*mDNS.Msg, error){}}
+	firstName := "host.corp.example."
+	fixture.answers[firstName] = func() (*mDNS.Msg, error) {
+		response := nameErrorResponse(searchQuestion(firstName))
+		response.Question = []mDNS.Question{searchQuestion(firstName)}
+		return response, nil
+	}
+	fixture.answers["host."] = func() (*mDNS.Msg, error) {
+		response := nameErrorResponse(searchQuestion("host."))
+		response.Question = []mDNS.Question{searchQuestion("host.")}
+		return response, nil
+	}
+	question := searchQuestion("host.")
+	response, err := exchangeNames(t, []string{firstName, "host."}, question, fixture)
+	require.NoError(t, err)
+	require.NotNil(t, response)
+	require.Equal(t, mDNS.RcodeNameError, response.Rcode)
+	require.Equal(t, []string{firstName, "host."}, fixture.exchanged())
+	require.Equal(t, []mDNS.Question{question}, response.Question,
+		"an NXDOMAIN must be attributed to the original name")
+}
+
+// The regression this test exists for: the last candidate - the name the client
+// actually asked - FAILED. A search suffix had said NXDOMAIN earlier. Reporting
+// that earlier NXDOMAIN as the result turns a transient failure into a
+// definitive "this name does not exist", which the client (and our own answer
+// cache) then holds on to. A failed lookup must come back as a failure.
+func TestExchangeNamesDoesNotMaskAFailureWithAnNXDOMAIN(t *testing.T) {
+	fixture := &searchFixture{answers: map[string]func() (*mDNS.Msg, error){}}
+	firstName := "host.corp.example."
+	fixture.answers[firstName] = func() (*mDNS.Msg, error) {
+		return nameErrorResponse(searchQuestion(firstName)), nil
+	}
+	fixture.answers["host."] = func() (*mDNS.Msg, error) {
+		return nil, errors.New("upstream timeout")
+	}
+	response, err := exchangeNames(t, []string{firstName, "host."}, searchQuestion("host."), fixture)
+	require.Error(t, err, "a failed lookup must not be reported as a name error")
+	require.Nil(t, response)
+}
+
+// The mirror case: the failure happens on a search suffix and the client's own
+// name answers. The answer wins, because the search should never have stopped.
+func TestExchangeNamesKeepsGoingAfterAFailedSuffix(t *testing.T) {
+	fixture := &searchFixture{answers: map[string]func() (*mDNS.Msg, error){}}
+	firstName := "host.corp.example."
+	fixture.answers[firstName] = func() (*mDNS.Msg, error) {
+		return nil, errors.New("suffix server unreachable")
+	}
+	fixture.answers["host."] = func() (*mDNS.Msg, error) {
+		return addressResponse(searchQuestion("host."), "host."), nil
+	}
+	response, err := exchangeNames(t, []string{firstName, "host."}, searchQuestion("host."), fixture)
+	require.NoError(t, err)
+	require.NotNil(t, response)
+	require.Len(t, response.Answer, 1)
+}
+
+func TestExchangeNamesRejectsAnEmptyCandidateList(t *testing.T) {
+	var gotError error
+	var called bool
+	ExchangeNames(context.Background(), nil, searchQuestion("host."), func(fqdn string) AsyncExchanger {
+		return func(ctx context.Context, callback func(response *mDNS.Msg, err error)) {}
+	}, func(response *mDNS.Msg, err error) {
+		called = true
+		gotError = err
+	})
+	require.True(t, called)
+	require.Error(t, gotError)
+}
