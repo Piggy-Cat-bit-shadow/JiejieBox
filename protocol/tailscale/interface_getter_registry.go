@@ -88,6 +88,12 @@ func (b *interfaceBinding) unregister() error {
 			kept = append(kept, candidate)
 		}
 	}
+	// Clear the slots the append overwrote in place: `kept` shares the original backing array,
+	// so leaving the tail intact would keep the released binding - and the manager its getter
+	// closure captures - reachable long after its cleanup returned.
+	for i := len(kept); i < len(processInterfaceBindings.bindings); i++ {
+		processInterfaceBindings.bindings[i] = nil
+	}
 	processInterfaceBindings.bindings = kept
 	return nil
 }

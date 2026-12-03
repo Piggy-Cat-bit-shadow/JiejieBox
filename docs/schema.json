@@ -21209,9 +21209,7 @@
           }
         },
         "persistent_keepalive_interval": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 65535
+          "$ref": "#/$defs/AWGRange"
         },
         "reserved": {
           "anyOf": [
