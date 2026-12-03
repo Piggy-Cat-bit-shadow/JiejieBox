@@ -289,6 +289,51 @@ func TestOverlappingBindingsUseTheNewestLiveOneAndRestoreSystemEnumeration(t *te
 	}
 }
 
+// TestClosingTheNewestBindingFirstFallsBackToTheOlderLiveOne is the other close order the
+// acceptance asks for. The test above closes the OLDEST binding first (which must change
+// nothing); this one closes the NEWEST first, and the older live binding has to take over
+// before the system enumeration is restored.
+func TestClosingTheNewestBindingFirstFallsBackToTheOlderLiveOne(t *testing.T) {
+	const (
+		olderPrefix = "sing-box-netmon-order-older"
+		newerPrefix = "sing-box-netmon-order-newer"
+	)
+	older := registerPlatformInterfaceGetter(func() ([]netmon.Interface, error) {
+		return []netmon.Interface{{Interface: &net.Interface{Name: olderPrefix + "-only", Index: 5005}}}, nil
+	})
+	t.Cleanup(func() { _ = older.unregister() })
+	newer := registerPlatformInterfaceGetter(func() ([]netmon.Interface, error) {
+		return []netmon.Interface{{Interface: &net.Interface{Name: newerPrefix + "-only", Index: 5006}}}, nil
+	})
+	t.Cleanup(func() { _ = newer.unregister() })
+
+	live, err := netmon.GetInterfaceList()
+	require.NoError(t, err)
+	require.Len(t, live, 1)
+	require.Equal(t, newerPrefix+"-only", live[0].Interface.Name)
+
+	// Closing the newest first must reveal the older live binding, not the system list:
+	// a close order that only works one way is not ownership.
+	require.NoError(t, newer.unregister())
+	fallback, err := netmon.GetInterfaceList()
+	require.NoError(t, err)
+	require.Len(t, fallback, 1)
+	require.Equal(t, olderPrefix+"-only", fallback[0].Interface.Name,
+		"the remaining live binding must answer after the newest one leaves")
+
+	// And the last one to leave restores the system enumeration.
+	require.NoError(t, older.unregister())
+	restored, err := netmon.GetInterfaceList()
+	require.NoError(t, err)
+	for _, iface := range restored {
+		if iface.Interface == nil {
+			continue
+		}
+		require.NotContains(t, iface.Interface.Name, "sing-box-netmon-order-",
+			"after the last binding leaves, netmon must enumerate the system")
+	}
+}
+
 // TestUnregisterWaitsForInFlightGetterCalls covers the in-flight half: teardown
 // must not return while a netmon reader is still inside the binding's getter,
 // because the caller closes the NetworkManager immediately after the cleanup

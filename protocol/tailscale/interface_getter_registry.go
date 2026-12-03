@@ -10,30 +10,50 @@ import (
 )
 
 // The interface getter tailscale's netmon reads is a process-global UNSYNCHRONIZED
-// variable in the pinned dependency (net/netmon/state.go: altNetInterfaces, written
-// by RegisterInterfaceGetter and read by netInterfaces with no lock). The pin
-// cannot move here, so the race is removed without touching the dependency:
+// variable in the pinned dependency (net/netmon/state.go: altNetInterfaces, written by
+// RegisterInterfaceGetter and read by netInterfaces with no lock). The pin cannot move
+// here, so the race is removed without touching the dependency. The read side is not
+// ours to lock, which fixes where the one write may happen:
 //
-//   - Exactly ONE getter is ever installed in netmon, the first time this package
-//     registers a binding. Every later registration only updates this package's own
-//     synchronized registry, so netmon's global is never written from a goroutine
-//     that can race a reader.
-//   - The installed getter reads the MOST RECENTLY registered live binding. That is
-//     the process-sharing behaviour the earlier cross-Box leak fix deliberately
-//     kept: overlapping Boxes share netmon, and the newest live binding wins.
-//   - Unregistering removes exactly the calling binding by identity. A stale Box can
-//     no longer clear a newer Box's getter, which the previous
+//   - The dependency's global is written exactly ONCE per process, from init below. At
+//     package initialization no goroutine has run yet, so no netmon Monitor can exist and
+//     no reader can be concurrent with the write. That is the only point where a write to
+//     an unlocked global is safe, and it is also the earliest point this package can
+//     publish. Writing it again later - even under a mutex of ours - could always race a
+//     monitor that another Box already started, because the dependency's reader takes no
+//     lock we could share.
+//   - Every later publication is this package's own synchronized registry: registration
+//     and unregistration take mutex, and netmon's permanent getter reads bindings under
+//     mutex.RLock. A first platform registration in a process that already runs a plain
+//     Tailscale/Tailcat monitor therefore only writes the registry, never the dependency.
+//   - The installed getter reads the MOST RECENTLY registered live binding. That is the
+//     process-sharing behaviour the earlier cross-Box leak fix deliberately kept:
+//     overlapping Boxes share netmon, and the newest live binding wins.
+//   - Unregistering removes exactly the calling binding by identity. A stale Box can no
+//     longer clear a newer Box's getter, which the previous
 //     RegisterInterfaceGetter(nil) cleanup did.
-//   - When the last binding unregisters, the installed getter falls back to the
-//     system interface list - the same answer netmon's own nil-getter path gives -
-//     so the permanent registration never exposes a dead manager.
+//   - When the last binding unregisters, the installed getter falls back to the system
+//     interface list - the same answer netmon's own nil-getter path gives - so the
+//     permanent registration never exposes a dead manager.
 //   - In-flight reads are covered by holding the registry's read lock across the
-//     binding's getter call: unregister takes the write lock, so it cannot return
-//     while a reader is still inside a binding whose manager is being torn down.
+//     binding's getter call: unregister takes the write lock, so it cannot return while a
+//     reader is still inside a binding whose manager is being torn down.
+//
+// The tests in interface_getter_first_write_test.go re-execute the test binary to check the
+// first-write case in a genuinely fresh process; that state cannot be recreated in-process.
 var processInterfaceBindings struct {
-	mutex     sync.RWMutex
-	installed bool
-	bindings  []*interfaceBinding
+	mutex    sync.RWMutex
+	bindings []*interfaceBinding
+}
+
+// init installs the one process-wide netmon getter.
+//
+// It runs before main and before any goroutine, which is what makes the dependency's
+// unsynchronized global safe to write: netmon's readers can only exist after a Monitor is
+// constructed, and that cannot happen before package initialization finishes. Once this is
+// in place, registering a platform interface getter no longer touches the dependency at all.
+func init() {
+	netmon.RegisterInterfaceGetter(processInterfaceGetter)
 }
 
 // interfaceBinding is one registration. released is guarded by the registry mutex.
@@ -42,18 +62,13 @@ type interfaceBinding struct {
 	released bool
 }
 
-// registerPlatformInterfaceGetter installs this binding and, on the first call,
-// the single process-wide netmon getter.
+// registerPlatformInterfaceGetter adds this binding to the process registry. The dependency's
+// global is already owned by processInterfaceGetter (installed at init), so this call cannot
+// race netmon, no matter how many monitors are running.
 func registerPlatformInterfaceGetter(getter func() ([]netmon.Interface, error)) *interfaceBinding {
 	binding := &interfaceBinding{getter: getter}
 	processInterfaceBindings.mutex.Lock()
 	processInterfaceBindings.bindings = append(processInterfaceBindings.bindings, binding)
-	if !processInterfaceBindings.installed {
-		processInterfaceBindings.installed = true
-		// The ONLY write to netmon's global. It happens before any endpoint in this
-		// process can own a monitor, so no netmon read can be concurrent with it.
-		netmon.RegisterInterfaceGetter(processInterfaceGetter)
-	}
 	processInterfaceBindings.mutex.Unlock()
 	return binding
 }

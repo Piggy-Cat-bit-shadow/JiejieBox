@@ -44,8 +44,9 @@ type systemBinding struct {
 // The cleanup unregisters THIS binding from interface_getter_registry.go. It deliberately does NOT
 // call netmon.RegisterInterfaceGetter(nil): that write races netmon's unsynchronized read of the
 // dependency's global, and it lets a stale Box clear a newer Box's getter. The registry installs one
-// permanent getter whose answer is the newest live binding, so overlapping Boxes share netmon
-// correctly and the last one to leave restores the system interface list.
+// permanent getter at package init - before any netmon reader can exist - whose answer is the newest
+// live binding, so overlapping Boxes share netmon correctly and the last one to leave restores the
+// system interface list.
 //
 // A nil cleanup means nothing was registered, which is the case whenever the platform does not own
 // the interfaces. Callers must tolerate nil: the reset is a no-op then, but relying on that would
