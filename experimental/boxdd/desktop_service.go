@@ -296,6 +296,11 @@ func (s *desktopService) SetInsecureModeEnabled(ctx context.Context, request *Se
 		if stopErr != nil && s.daemon.startedService.Instance() != nil {
 			return nil, stopErr
 		}
+		if stopErr != nil {
+			// The setting and the stop both took effect, so the RPC succeeds; the fault would
+			// otherwise disappear entirely, because this path has nothing left to report it through.
+			s.daemon.logger.Warn("stopping the service after disabling insecure mode: ", stopErr)
+		}
 	}
 	return &emptypb.Empty{}, nil
 }
