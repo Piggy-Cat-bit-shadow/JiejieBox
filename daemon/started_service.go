@@ -91,7 +91,15 @@ func (s *connectionStreamSequence) Dropped() uint64 { return s.dropped }
 type StartedService struct {
 	// closeOnce makes Close idempotent and safe to call concurrently; see Close.
 	closeOnce sync.Once
-	ctx       context.Context
+	// closeInstance is the ONE place a running Box is torn down, or nil for (*Instance).Close.
+	//
+	// It exists so the propagation this method owns can be exercised: nothing in the `daemon`
+	// package can build a Box whose teardown fails (the teardown scope belongs to `box` and its
+	// cleanups are unexported), so without a seam the `return closeErr` below could be changed
+	// back to `return nil` and every test here would still pass. Production leaves it nil, and
+	// the default is the real method.
+	closeInstance func(*Instance) error
+	ctx           context.Context
 	// fakeIPIssuanceLedger is the object every Box this service builds records its fakeip issuances
 	// into, and consults before dialling a destination it may have invented. It is held here as well as
 	// registered in the context so that the owner is explicit rather than implied by a registry key:
@@ -843,7 +851,11 @@ func (s *StartedService) CloseService() error {
 	// error is what distinguishes "stopped" from "stopped with a fault".
 	var closeErr error
 	if instance != nil {
-		closeErr = instance.Close()
+		closeInstance := s.closeInstance
+		if closeInstance == nil {
+			closeInstance = (*Instance).Close
+		}
+		closeErr = closeInstance(instance)
 	}
 	s.serviceAccess.Lock()
 	s.startedAt = time.Time{}

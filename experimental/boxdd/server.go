@@ -270,29 +270,31 @@ func (d *Daemon) stopServiceLocked(ownerUserID string) error {
 			return err
 		}
 	}
+	var closeErr error
 	if d.startedService.Instance() != nil {
-		err = d.startedService.CloseService()
-		if err != nil {
-			return err
-		}
+		// The teardown's result is REPORTED, not used to abort the stop.
+		//
+		// This used to be `if err != nil { return err }`, which was unreachable while
+		// CloseService could not fail - it returned a literal nil on every path. Now that it
+		// can fail, an early return here would skip every line below, including
+		// `options.WasRunning = false`. The next daemon start reads that flag and would bring
+		// back a tunnel the user had just stopped, while the client was shown an error. The
+		// stop's bookkeeping must complete either way; the errors travel back with it.
+		closeErr = d.startedService.CloseService()
 	}
 	d.powerManager.Close()
 	libbox.DiscardPowerReportDraft()
 	directory := userWorkingDirectory(ownerUserID)
-	crashReportError := tagUnownedReports(filepath.Join(directory, crashReportsDirectoryName), ownerUserID)
-	if crashReportError != nil {
-		return crashReportError
-	}
-	oomReportError := tagUnownedReports(filepath.Join(directory, oomReportsDirectoryName), ownerUserID)
-	if oomReportError != nil {
-		return oomReportError
-	}
-	powerReportError := tagUnownedReports(filepath.Join(directory, powerReportsDirectoryName), ownerUserID)
-	if powerReportError != nil {
-		return powerReportError
-	}
+	// The report tagging is part of the same bookkeeping, for the same reason: failing to
+	// attribute a crash/OOM/power report must not resurrect the tunnel on the next boot. The
+	// three errors are collected and returned together with the teardown's.
+	reportErr := E.Errors(
+		tagUnownedReports(filepath.Join(directory, crashReportsDirectoryName), ownerUserID),
+		tagUnownedReports(filepath.Join(directory, oomReportsDirectoryName), ownerUserID),
+		tagUnownedReports(filepath.Join(directory, powerReportsDirectoryName), ownerUserID),
+	)
 	options.WasRunning = false
-	return saveStartOptions(ownerUserID, options)
+	return E.Errors(closeErr, reportErr, saveStartOptions(ownerUserID, options))
 }
 
 func (d *Daemon) Close() {

@@ -11,21 +11,20 @@ package daemon
 // refused to close. Every `require.NoError(t, CloseService())` in this package was structurally
 // unable to fail.
 //
-// # Evidence boundaries
+// # Why the failure is driven through a seam
 //
-// The propagating half is pinned one level down, in `box_close_test.go`
-// (`TestBoxCloseRepeatsTheFirstResult`: a scope cleanup's error is exactly what `Box.Close`
-// returns). This package cannot build a Box whose teardown fails - the teardown scope belongs to
-// `box`, its cleanups are unexported, and every component a profile can configure either succeeds
-// on close or fails at start - so what is pinned here is the set of inputs this function owns:
-// nothing to tear down and an already-stopped service both stay silent.
-//
-// The round report classifies the failing half as "code closed, runtime negative control blocked
-// by the daemon/box package boundary" rather than claiming a red/green pair that does not exist.
+// Nothing in this package can build a Box whose teardown fails: the teardown scope belongs to
+// `box` and its cleanups are unexported, and every component a profile can configure either
+// succeeds on close or fails at start. `StartedService.closeInstance` is the one place the Box is
+// torn down, so driving it is what makes this contract falsifiable - with `return closeErr`
+// changed back to `return nil`, the failing test below goes red. Production leaves the field nil
+// and the default is the real method.
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -49,9 +48,41 @@ func TestCloseServiceStaysSilentWithNothingToTearDown(t *testing.T) {
 	require.NoError(t, service.CloseService())
 }
 
-// A clean teardown returns nil, and a second stop - which has no instance left - stays silent
-// too. Both are paths the old literal-nil return also satisfied; keeping them pins that the
-// propagation change did not turn an ordinary stop into a reported fault.
+// The propagating half: the teardown's error reaches the caller.
+func TestCloseServiceReportsTheTeardownFailure(t *testing.T) {
+	teardownErr := errors.New("tun: close adapter: the device is gone")
+
+	ctx := crossSystemContext(t, t.TempDir(), nil)
+	service := NewStartedService(ServiceOptions{Context: ctx})
+	t.Cleanup(service.Close)
+	service.closeInstance = func(*Instance) error { return teardownErr }
+	service.setInstanceLocked(&Instance{})
+
+	err := service.CloseService()
+	require.ErrorIs(t, err, teardownErr,
+		"the teardown's error must reach the caller: the RPC above it is the client's only signal")
+	require.Nil(t, service.Instance(), "the instance must be released whatever the teardown said")
+}
+
+// A successful teardown returns nil, and runs exactly once.
+func TestCloseServiceReportsSuccessThroughTheSameSeam(t *testing.T) {
+	ctx := crossSystemContext(t, t.TempDir(), nil)
+	service := NewStartedService(ServiceOptions{Context: ctx})
+	t.Cleanup(service.Close)
+	var calls atomic.Int32
+	service.closeInstance = func(*Instance) error {
+		calls.Add(1)
+		return nil
+	}
+	service.setInstanceLocked(&Instance{})
+
+	require.NoError(t, service.CloseService())
+	require.EqualValues(t, 1, calls.Load(), "teardown runs exactly once")
+	require.NoError(t, service.CloseService(), "a second stop has nothing to tear down")
+	require.EqualValues(t, 1, calls.Load(), "and must not close twice")
+}
+
+// A clean teardown through the real path stays silent: start a real Box, stop it, and stop again.
 func TestCloseServiceStaysSilentOnACleanTeardown(t *testing.T) {
 	ctx := crossSystemContext(t, t.TempDir(), nil)
 	service := NewStartedService(ServiceOptions{Context: ctx})
