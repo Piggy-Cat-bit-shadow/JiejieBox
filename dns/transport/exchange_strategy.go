@@ -198,6 +198,13 @@ type nameSearchExchange struct {
 func (s *nameSearchExchange) wrap(fqdn string, exchanger AsyncExchanger) AsyncExchanger {
 	return func(ctx context.Context, callback func(response *mDNS.Msg, err error)) {
 		exchanger(ctx, func(response *mDNS.Msg, err error) {
+			// A nil message is not a message with an empty rcode: every branch below dereferences
+			// it. An exchanger that reports (nil, nil) - a transport bug rather than a protocol
+			// answer - used to panic here, before any caller-side check could see it.
+			if err == nil && response == nil {
+				callback(nil, E.New("dns: exchange for ", fqdn, " returned no message and no error"))
+				return
+			}
 			if err == nil {
 				restoreOriginalQuestion(response, fqdn, s.question)
 				if response.Rcode == mDNS.RcodeNameError {

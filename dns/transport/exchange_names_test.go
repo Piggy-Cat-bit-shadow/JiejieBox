@@ -285,3 +285,15 @@ func TestExchangeNamesRejectsAnEmptyCandidateList(t *testing.T) {
 	require.True(t, called)
 	require.Error(t, gotError)
 }
+
+// The (nil, nil) callback is a transport bug rather than an answer, and it used to panic inside
+// the wrapper - before any caller-side nil check could run. It is reported as an error now.
+func TestExchangeNamesReportsANilMessageFromATransport(t *testing.T) {
+	response, err := exchangeNames(t, []string{"host."}, searchQuestion("host."), &searchFixture{
+		answers: map[string]func() (*mDNS.Msg, error){
+			"host.": func() (*mDNS.Msg, error) { return nil, nil },
+		},
+	})
+	require.Error(t, err, "a transport that answers nothing at all must not look like success")
+	require.Nil(t, response)
+}
