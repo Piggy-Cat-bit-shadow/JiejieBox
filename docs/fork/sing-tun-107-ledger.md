@@ -143,8 +143,8 @@ Every row ends in exactly one of five states.
 - `inherit <tree>` — executed against an earlier batch tree whose path is byte-identical at the
   pin. The three merges are `--no-ff` merges of linear children, so each merge's tree equals its
   child's tree: B2-1's merge tree is `1299ec2`'s (`b55af05e`), B2-2's is `8f17b1f`'s (`dd56c1fc`),
-  and the final merge's is `38588a5`'s (`54cbb006`) — the pin's own tree. B2-3's evidence is
-  therefore final-pin evidence, and `git diff 9eb6a66 b9fa95b -- <B2-2 paths>` is empty
+  and the batch merge's is `38588a5`'s (`54cbb006`). The pin now carries the Hako T02–T07 merges on top of it, so these rows are inherited by ancestry: their measurements are at 38588a5, not re-run at the pin. The B2 evidence is
+  still readable from the pin, and `git diff 9eb6a66 fe303735201b -- <B2-2 paths>` is empty
   (only stack/flow files moved), as is `git diff 1299ec2 b9fa95b -- <B2-1 paths>`.
 - `absent @b9fa95b` / `gap @b9fa95b` — the pin still shows the missing API or the unfixed shape;
   that absence is the evidence for an `open` row.
@@ -177,7 +177,7 @@ code is absent, not because evidence went stale: **no row currently needs a reru
 | R19 | Route address sets were stored but unused; hijacked DNS destinations were not rewritten | closed-by-B2-1 | `1299ec2` | `redirect_linux.go:150-292` (`loadRouteAddressSets`, `UpdateRouteAddressSet`), `redirect_dns.go:93-143` (`shouldRewrite`, `NewDNSPacket`, `NewConnectionEx`); `TestNetnsRouteAddressSetReachesNFTables` **run @b9fa95b**. | none. |
 | R20 | Darwin monitor only saw route messages; `InterfaceChanged` not exported | closed-by-B2-2 | `8f17b1f` | `monitor.go:54` exports `InterfaceChanged`; `monitor_darwin_rib.go` classifies by wire type (route, interface, address, interface2); `TestDarwinNetworkUpdateClassifiesInterfaceAndAddressMessages`, `TestDarwinInterfaceMessageLeadsToInterfaceChanged`, `TestInterfaceChangedDetectsEachObservableField` **run @b9fa95b**. | macOS Wi-Fi/address-change runtime is `BLOCKED_BY_ENVIRONMENT` (no macOS host). |
 | G1 | System stack accepted TCP with Go's default 15 s keepalive | closed-by-B2-3 | `38588a5` | `stack_system.go:236` (`systemListenConfig`: Enable, 2 h idle, 75 s interval, 9 probes); `TestSystemListenConfigUsesTheLongIdleKeepAlive` and the real-kernel timer `TestSystemStackTCPKeepAliveUsesTheTwoHourIdle` **run @b9fa95b**. | macOS/Windows runtime timers are `BLOCKED_BY_ENVIRONMENT`. |
-| G2 | Go stack kept references into released read/arena buffers | closed-by-B2-3 | `38588a5` | `stack_go_engine.go:488-499,732` (`clear(e.frames[:count])`, scratch clears), `stack_go_udp.go:383-419`, `stack_go_socket_linux.go:99,156` (`defer b.reset()`); `TestGoEngineClearsTheProcessedReadFrames`, `TestGoPacketBatchIOSendClearsItsVectors`, `TestGoPacketBatchIOReceiveClearsItsVectors` **run @b9fa95b**. | The Hako T02/T05 joint regression (per-I/O splice cleanup, slab reclaim) is still empty; `stack_go_splice.go` was not touched. |
+| G2 | Go stack kept references into released read/arena buffers | closed-by-B2-3 | `38588a5` | `stack_go_engine.go:488-499,732` (`clear(e.frames[:count])`, scratch clears), `stack_go_udp.go:383-419`, `stack_go_socket_linux.go:99,156` (`defer b.reset()`); `TestGoEngineClearsTheProcessedReadFrames`, `TestGoPacketBatchIOSendClearsItsVectors`, `TestGoPacketBatchIOReceiveClearsItsVectors` **run @b9fa95b**. | The Hako T02/T05 joint regression (per-I/O splice cleanup, slab reclaim) is still empty; `stack_go_splice.go` changed by the Hako T02 lane (+10 lines: per-I/O scratch clears), which is the splice half of the same ownership question. |
 | G3 | ICMP forwarder answered pings it could not forward | closed-by-B2-3 | `38588a5` | `stack_go_engine.go:878-886` (only a local-stack verdict may answer an echo), `stack_gvisor_icmp.go:241` (`ICMPErrorNoRoute`); `TestICMPForwarderDoesNotAnswerAPingItCannotForward`, `TestICMPForwarderSendsUnreachableForARejectedFlow` **run @b9fa95b**. | The gVisor `ICMPForwarder` has no product-level harness; the unit cases are the evidence. |
 | G4 | Darwin packet tests assumed IPv6 fragment ordering | closed-by-B1 | not adopted (X-04) | `TestDarwinPacket` **absent @b9fa95b**: the fork carries no such test and no runtime difference. | Test-only; nothing to adopt. |
 | G5 | System stack looped packets of unknown protocols | closed-by-B1 | fork equivalent (X-03) | `stack_system.go:709-760` (`processIPv4/6` return `writeBack=false` unless a protocol branch handled the packet). **source @b9fa95b**. | none. |
@@ -228,8 +228,8 @@ What the final pin carries, batch by batch:
 - `8f17b1f` (B2-2) closed B2-03, B2-04 and B2-05: R3, R4, R12, R13, R11, R15, R20, T2, T5 (plus the
   two rows above). Forwarding, rp_filter, the monitor filter and the Darwin/Windows details all
   have an executed case in `证据-B2-2/`.
-- `38588a5` (B2-3) closed B2-06 and B2-07: G1, G2, G3, G8. Its tree is the pin's tree
-  (`54cbb006`), so those cases are final-pin cases by construction; the same suites were re-run
+- `38588a5` (B2-3) closed B2-06 and B2-07: G1, G2, G3, G8. It is an ancestor of the pin
+  (`54cbb006`) and the Hako merges sit on top, so those cases are inherited at their original tree; the same suites were re-run
   for this ledger.
 - The seven open rows are not leftovers of scheduling: B2-08 looked at `ping/port.go` and recorded a
   reasoned non-adoption, B2-10 looked at the profile and poller items and found no baseline that
@@ -251,7 +251,7 @@ unmerged fork branch `wt/b3-4-fork-notice` (`7ba0178`) and is not an ancestor of
 branch's "Current state" text was written for an earlier pin, so neither version states the delta
 this tree consumes. Merging or rewriting it is a fork-side action for the integrator; this ledger is
 the authoritative statement: `586d2d0` is a 160-file tree delta from `f1dd9d4`, and the consumed pin
-`fe303735201b` is a 162-file delta from the same base.
+`fe303735201b` is a 182-file delta from the same base.
 
 **`KNOWLEDGE/BASELINE.md`.** Its 0.1.59 section describes tree tip `574533d3` and pin `586d2d0bc32f`,
 and its sing-tun row says "零 Go 差异". The 2026-12-03 pointer correction under it was written
@@ -271,7 +271,7 @@ pointer exists; refreshing it is a separate maintenance operation.
 - the pin is not `fe303735201b` in either `go.mod` or `release/source-lock.json` (pin moved → this
   ledger is stale and must be re-adjudicated);
 - `git diff --shortstat f1dd9d4d8bb9 586d2d0` is not `160 files changed, 14452 insertions(+), 5518 deletions(-)`;
-- `git diff --shortstat f1dd9d4d8bb9 <pin>` is not `162 files changed, 16516 insertions(+), 3953 deletions(-)`;
+- `git diff --shortstat f1dd9d4d8bb9 <pin>` is not `182 files changed, 22368 insertions(+), 4002 deletions(-)`;
 - `git diff --shortstat 586d2d0 <pin>` is not `65 files changed, 4725 insertions(+), 1096 deletions(-)`;
 - `586d2d0`'s parent list no longer contains `f1dd9d4`, or the batch commits (`1299ec2`, `8f17b1f`,
   `38588a5`, `9eb6a66`, `d99a6d3`) are missing from the fork;
