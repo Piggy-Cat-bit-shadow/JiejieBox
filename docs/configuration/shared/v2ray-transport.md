@@ -16,6 +16,7 @@ Available transports:
 * QUIC
 * gRPC
 * HTTPUpgrade
+* XHTTP (client only)
 
 !!! warning "Difference from v2ray-core"
 
@@ -227,3 +228,61 @@ The server will verify.
 Extra headers of HTTP request.
 
 The server will write in response if not empty.
+
+### XHTTP
+
+!!! warning "Client only"
+
+    XHTTP (Xray's `splithttp` / `xhttp`) is a client transport in this build. There is no inbound
+    implementation: an inbound, or a `transport.type = "xhttp"` used on the server side, is rejected
+    by `sing-box check` with `unknown transport type: xhttp` - it is not accepted and then left
+    unserved. The option type is shared with the outbound side, so the same decoder parses a client
+    configuration whether it comes from a file or from an SDK.
+
+```json
+{
+  "type": "xhttp",
+  "host": "",
+  "path": "",
+  "mode": "",
+  "headers": {},
+  "x_padding_bytes": "",
+  "no_grpc_header": false,
+  "xmux": {}
+}
+```
+
+#### host
+
+Overrides the HTTP `Host` header. Empty uses the TLS `server_name`, or the server address when TLS
+is not configured.
+
+#### path
+
+Request path prefix. The session id - and in `packet-up` mode the upload sequence number - is
+appended to it.
+
+#### mode
+
+One of `auto`, `packet-up`, `stream-up`, `stream-one`. `auto` selects `stream-one` when the outbound
+uses Reality and `packet-up` otherwise, which is Xray's rule.
+
+#### headers
+
+Extra headers sent on every XHTTP request.
+
+#### x_padding_bytes
+
+Inclusive byte-length range of the padding value, as `"min-max"` or a single integer. Empty uses
+`100-1000`.
+
+#### no_grpc_header
+
+Omits the `Content-Type: application/grpc` header that the streamed-body modes set. It is
+load-bearing in front of a reverse proxy or CDN: response streaming (no buffering) is keyed on that
+content type.
+
+#### xmux
+
+HTTP connection-reuse settings (Xray XMUX). A missing value still enables the pool with
+Xray-compatible defaults.

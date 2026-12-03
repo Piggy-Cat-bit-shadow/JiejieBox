@@ -15,6 +15,7 @@ V2Ray Transport 是 v2ray 发明的一组私有协议，并污染了其他协议
 * QUIC
 * gRPC
 * HTTPUpgrade
+* XHTTP（仅客户端）
 
 !!! warning "与 v2ray-core 的区别"
 
@@ -216,3 +217,55 @@ HTTP 请求路径
 HTTP 请求的额外标头。
 
 如果设置，服务器将写入响应。
+
+### XHTTP
+
+!!! warning "仅客户端"
+
+    本构建中 XHTTP（Xray 的 `splithttp` / `xhttp`）只有客户端实现，没有服务端实现：入站配置，
+    或服务端角色使用的 `transport.type = "xhttp"`，会被 `sing-box check` 以
+    `unknown transport type: xhttp` 拒绝，而不是先接受再静默不提供服务。该选项类型与出站侧共用，
+    因此无论配置来自文件还是 SDK，解析器都是同一个。
+
+```json
+{
+  "type": "xhttp",
+  "host": "",
+  "path": "",
+  "mode": "",
+  "headers": {},
+  "x_padding_bytes": "",
+  "no_grpc_header": false,
+  "xmux": {}
+}
+```
+
+#### host
+
+覆盖 HTTP `Host` 标头。留空时使用 TLS 的 `server_name`；未配置 TLS 时使用服务器地址。
+
+#### path
+
+请求路径前缀。会话 ID（在 `packet-up` 模式下还有上传序号）会追加到其后。
+
+#### mode
+
+`auto`、`packet-up`、`stream-up`、`stream-one` 之一。`auto` 在出站使用 Reality 时选择
+`stream-one`，否则选择 `packet-up`，与 Xray 的规则一致。
+
+#### headers
+
+每个 XHTTP 请求都携带的额外标头。
+
+#### x_padding_bytes
+
+填充长度的闭区间，写作 `"min-max"` 或单个整数。留空时使用 `100-1000`。
+
+#### no_grpc_header
+
+省略流式 body 模式默认设置的 `Content-Type: application/grpc` 标头。反向代理或 CDN 在链路前方时
+应保留该标头：响应流式传输（不缓冲）由该内容类型决定。
+
+#### xmux
+
+HTTP 连接复用设置（Xray XMUX）。不填写仍然启用连接池，并使用 Xray 兼容的默认值。
