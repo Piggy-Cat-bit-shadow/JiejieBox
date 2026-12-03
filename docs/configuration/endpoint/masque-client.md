@@ -118,6 +118,19 @@ Tunnel MTU.
 
 Allow the endpoint to be disconnected when necessary.
 
+## Server-assigned DNS and PREF64
+
+A `masque-client` endpoint accepts the draft-06 `DNS_ASSIGN` and `PREF64` response capsules.
+
+Names claimed by a `DNS_ASSIGN` configuration are resolved through the resolver the server
+advertised, inside the tunnel. A claimed name whose resolver is not usable fails instead of falling
+back to the host resolver. DoH is used only when it can share the tunnel's HTTP/3 connection.
+
+`PREF64` prefixes are **recorded only**. The endpoint exposes the prefix state for diagnostics and
+API consumers but performs no DNS64/NAT64 synthesis: `A` answers are not translated into `AAAA`, and
+no address is synthesized from the prefix. A network that requires NAT64 must have the translation
+done by its DNS resolver, not by this endpoint.
+
 ## HTTP2 Fields
 
 When `version` is `2`.

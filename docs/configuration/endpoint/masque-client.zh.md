@@ -118,6 +118,14 @@ HTTP/3 需要 TLS。
 
 允许该 endpoint 在需要时断开连接。
 
+## 服务器下发的 DNS 与 PREF64
+
+`masque-client` endpoint 接受 draft-06 的 `DNS_ASSIGN` 与 `PREF64` 响应胶囊。
+
+`DNS_ASSIGN` 配置认领的域名通过服务器声明的解析器在隧道内解析。认领的域名没有可用解析器时会直接失败，不会回退到主机解析器。仅当能够复用隧道的 HTTP/3 连接时才使用 DoH。
+
+`PREF64` 前缀**仅记录**：endpoint 暴露前缀状态供诊断与 API 使用，但不做 DNS64/NAT64 合成，不会把 `A` 应答转换为 `AAAA`，也不会用该前缀合成地址。需要 NAT64 的网络必须由其 DNS 解析器完成转换，而不是由本 endpoint 完成。
+
 ## HTTP2 字段
 
 当 `version` 为 `2` 时。

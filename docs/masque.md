@@ -9,7 +9,7 @@ verified. Design decisions that must not be changed casually are in
 - **HTTP CONNECT / CONNECT-UDP over H2 and H3** — the production server's L4 proxy path. HTTP/3 is
   primary; HTTP/2 is the fallback transport.
 - **CONNECT-IP endpoint** — a MASQUE client endpoint with address assignment, route advertisement,
-  DNS_ASSIGN and PREF64 state.
+  DNS_ASSIGN and PREF64 state (recorded only; no DNS64/NAT64 synthesis).
 
 ## Two different MASQUE surfaces
 

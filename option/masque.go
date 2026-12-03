@@ -21,6 +21,11 @@ type MASQUEEndpointOptions struct {
 	UDPNATMax    uint32         `json:"udp_nat_max,omitempty"`
 }
 
+// There is deliberately no PREF64 option here. draft-06 PREF64 prefixes are RESPONSE capsules
+// from the server, and the client records them without DNS64/NAT64 synthesis: they do not affect
+// resolution, and no address is synthesised from them. See ClientEndpoint.Pref64Prefixes and
+// docs/configuration/endpoint/masque-client.md. A future synthesis feature would add its own
+// opt-in option rather than making the recorded prefixes silently active.
 type _MASQUEClientEndpointOptions struct {
 	DialerOptions
 	ServerOptions
