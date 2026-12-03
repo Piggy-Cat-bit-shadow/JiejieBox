@@ -1097,7 +1097,9 @@ func (t *http3FallbackTransport) clearH3Broken(authority string, attempt uint64)
 // transport produced on its own - a QUIC handshake timeout, a stateless reset, a version
 // negotiation failure. Those are the half-dead peers this fallback exists for, and the sibling
 // implementation (`transport/v2rayxhttp`, SPEC 094) takes the same position while keeping
-// `context.DeadlineExceeded` a failure on purpose.
+// `context.DeadlineExceeded` a failure on purpose. A GOAWAY is excluded above through the shared
+// IsH3GracefulShutdown predicate: it is the peer's planned shutdown, and transport/http already
+// classifies it as "fall back but do not advance the ladder".
 func (t *http3FallbackTransport) recordH3AttemptFailure(request *http.Request, authority string, attempt uint64, err error) {
 	if err == nil {
 		return
@@ -1115,6 +1117,16 @@ func (t *http3FallbackTransport) recordH3AttemptFailure(request *http.Request, a
 	if isH3RequestRejected(err) {
 		// The peer explicitly did not process the request: a retry may be safe, but the
 		// transport itself is not known to be broken.
+		return
+	}
+	if IsH3GracefulShutdown(err) {
+		// The peer sent GOAWAY: it is winding the connection down and refused a new request
+		// stream before anything was written. That is a planned lifecycle event, not evidence
+		// about the path. transport/http deliberately keeps the same event off its own ladder
+		// (errHTTP3GracefulShutdown), and charging it here pinned every H3-capable authority to
+		// HTTP/2 for the first window after a server restart - the exact outcome the QP2-05 fix
+		// was written to prevent. The failure still falls back to HTTP/2 for THIS request; only
+		// the memory of the authority is left alone.
 		return
 	}
 	if IsH3IdentityFailure(err) {
@@ -1141,10 +1153,11 @@ func (t *http3FallbackTransport) recordH3AttemptFailure(request *http.Request, a
 // A failure that arrives while the window it opened is still live belongs to the SAME episode. A
 // burst of parallel requests on a dead path joins one dial inside the HTTP/3 transport, so they
 // all report the same failure; charging each of them multiplied the ladder by 2^N in one instant
-// (eleven results took 5 minutes to the 48-hour ceiling, which reads as "HTTP/3 has been down for
-// two days" after one blip). The open window already covers them, so the rung is only advanced
+// (eleven results took the 5s first rung to the 5m ceiling, which reads as "HTTP/3 has been down
+// for minutes" after one blip). The open window already covers them, so the rung is only advanced
 // when the previous window has actually expired - which is also what makes the ladder mean
-// something: 5m, 10m, 20m ... is a record of episodes, not of goroutines.
+// something: 5s, 10s, 20s ... is a record of episodes, not of goroutines. The two rungs are the
+// shared policy in h3_backoff.go, the same one transport/http uses.
 //
 // `attempt` orders the outcome against the other attempts FOR THIS AUTHORITY. Attempt ids come
 // from one global sequence (that is what makes them globally comparable), but the ordering state
@@ -1168,9 +1181,9 @@ func (t *http3FallbackTransport) markH3Broken(authority string, attempt uint64) 
 		t.broken[authority] = entry
 		return
 	}
-	next := 5 * time.Minute
+	next := H3BackoffInitial
 	if entry.backoff > 0 {
-		next = min(entry.backoff*2, 48*time.Hour)
+		next = min(entry.backoff*2, H3BackoffMax)
 	}
 	entry.backoff = next
 	entry.until = now.Add(next)

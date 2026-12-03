@@ -165,7 +165,7 @@ func TestAGenuineHTTP3FailureStillArmsTheVerdict(t *testing.T) {
 	require.True(t, transport.h3Broken(h3VerdictAuthority),
 		"an HTTP/3 failure on a live request is exactly the evidence the per-authority verdict "+
 			"exists for; without it the fallback would relose the same race on every request")
-	require.Equal(t, 5*time.Minute, transport.broken[h3VerdictAuthority].backoff,
+	require.Equal(t, H3BackoffInitial, transport.broken[h3VerdictAuthority].backoff,
 		"and it must arm the documented first rung")
 }
 

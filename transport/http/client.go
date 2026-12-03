@@ -717,13 +717,14 @@ func (c *Client) dialContext(ctx context.Context, network string, destination M.
 			// network's TCP path; nothing is remembered about the peer.
 		} else if errors.Is(err, errHTTP3RequestRejected) {
 			// The peer explicitly did not process the CONNECT: a TCP attempt cannot duplicate it.
-		} else if errors.Is(err, errHTTP3GracefulShutdown) {
+		} else if httpclient.IsH3GracefulShutdown(err) {
 			// The endpoint is draining HTTP/3 connections and the one replacement
 			// connection was refused for new streams too. Nothing was written, so a
 			// TCP attempt cannot duplicate anything. A planned shutdown is not a
 			// transport failure: falling back is right, but the degradation ladder
 			// must not advance, or every restart would pin the next five minutes to
-			// HTTP/2.
+			// HTTP/2. The predicate is shared with common/httpclient so its own ladder
+			// cannot charge the same event (M2-05).
 		} else if errors.Is(err, errHTTP3PreSend) {
 			// Nothing was written, so the CONNECT cannot have reached the peer: a TCP attempt is
 			// safe. Our own window expiring is not a transport verdict either.
@@ -931,9 +932,14 @@ func (c *Client) Close() error {
 	return nil
 }
 
+// The ladder's rungs come from the shared HTTP/3 policy, not from local numbers: this client and
+// common/httpclient's generic H3 transport observe the same authorities, and a failure must be
+// remembered for the same duration by both consumers. The arithmetic stays local because the
+// scopes differ (this verdict is per client and reset by a network change; the generic one is per
+// authority), but a 60x window divergence between the two was the M2-06 defect.
 const (
-	http3BrokenBackoffInitial = 5 * time.Second
-	http3BrokenBackoffMax     = 5 * time.Minute
+	http3BrokenBackoffInitial = httpclient.H3BackoffInitial
+	http3BrokenBackoffMax     = httpclient.H3BackoffMax
 )
 
 // http3EstablishTimeout is the window the HTTP/3 attempt gets inside one dial.

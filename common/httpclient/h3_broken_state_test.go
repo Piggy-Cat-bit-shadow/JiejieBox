@@ -19,8 +19,9 @@ import (
 //
 // # Why this is not cosmetic
 //
-// The fallback transport remembers a failed authority and demotes it to HTTP/2 for at least five
-// minutes (doubling up to 48 h). That memory exists for failures that say something about the PATH.
+// The fallback transport remembers a failed authority and demotes it to HTTP/2 for the shared
+// HTTP/3 ladder window (5s, doubling to the 5m ceiling). That memory exists for failures that say
+// something about the PATH.
 // An admission refusal says only that this process had no slot, no budget or no time; the peer was
 // never contacted. Recording it would let one memory-pressure episode demote a healthy authority and
 // would make the next diagnosis count self-inflicted refusals as H3 path failures - the same class of

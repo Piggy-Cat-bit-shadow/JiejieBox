@@ -35,15 +35,15 @@ func TestHTTP3BrokenBackoffPerAuthority(t *testing.T) {
 	transport := newVerdictTransport()
 
 	transport.markH3Broken("a.example:443", transport.beginH3Attempt())
-	if transport.broken["a.example:443"].backoff != 5*time.Minute {
-		t.Fatalf("first episode should set backoff to 5m, got %v", transport.broken["a.example:443"].backoff)
+	if transport.broken["a.example:443"].backoff != H3BackoffInitial {
+		t.Fatalf("first episode should set backoff to the first rung, got %v", transport.broken["a.example:443"].backoff)
 	}
 	armedUntil := transport.broken["a.example:443"].until
 
 	// Same episode: the window is still open, so another failure must neither move the window
 	// nor advance the ladder.
 	transport.markH3Broken("a.example:443", transport.beginH3Attempt())
-	if transport.broken["a.example:443"].backoff != 5*time.Minute {
+	if transport.broken["a.example:443"].backoff != H3BackoffInitial {
 		t.Fatalf("a failure inside the open window must not advance the ladder, got %v", transport.broken["a.example:443"].backoff)
 	}
 	if !transport.broken["a.example:443"].until.Equal(armedUntil) {
@@ -53,13 +53,13 @@ func TestHTTP3BrokenBackoffPerAuthority(t *testing.T) {
 	// A new episode: the window is over, so the next failure doubles the rung.
 	expireH3Window(transport, "a.example:443")
 	transport.markH3Broken("a.example:443", transport.beginH3Attempt())
-	if transport.broken["a.example:443"].backoff != 10*time.Minute {
-		t.Fatalf("the first failure of a new episode should double to 10m, got %v", transport.broken["a.example:443"].backoff)
+	if transport.broken["a.example:443"].backoff != 2*H3BackoffInitial {
+		t.Fatalf("the first failure of a new episode should double to the second rung, got %v", transport.broken["a.example:443"].backoff)
 	}
 	expireH3Window(transport, "a.example:443")
 	transport.markH3Broken("a.example:443", transport.beginH3Attempt())
-	if transport.broken["a.example:443"].backoff != 20*time.Minute {
-		t.Fatalf("the next episode should double to 20m, got %v", transport.broken["a.example:443"].backoff)
+	if transport.broken["a.example:443"].backoff != 4*H3BackoffInitial {
+		t.Fatalf("the next episode should double to the fourth rung, got %v", transport.broken["a.example:443"].backoff)
 	}
 
 	if _, found := transport.broken["b.example:443"]; found {
@@ -67,18 +67,18 @@ func TestHTTP3BrokenBackoffPerAuthority(t *testing.T) {
 	}
 
 	transport.markH3Broken("b.example:443", transport.beginH3Attempt())
-	if transport.broken["b.example:443"].backoff != 5*time.Minute {
-		t.Fatalf("b.example first mark should start at 5m independent of a.example, got %v", transport.broken["b.example:443"].backoff)
+	if transport.broken["b.example:443"].backoff != H3BackoffInitial {
+		t.Fatalf("b.example first mark should start at the first rung independent of a.example, got %v", transport.broken["b.example:443"].backoff)
 	}
 }
 
 func TestHTTP3BrokenBackoffCap(t *testing.T) {
 	transport := newVerdictTransport()
 
-	transport.broken["a.example:443"] = http3BrokenEntry{backoff: 48 * time.Hour, until: time.Now().Add(-time.Second)}
+	transport.broken["a.example:443"] = http3BrokenEntry{backoff: H3BackoffMax, until: time.Now().Add(-time.Second)}
 	transport.markH3Broken("a.example:443", transport.beginH3Attempt())
-	if transport.broken["a.example:443"].backoff != 48*time.Hour {
-		t.Fatalf("backoff must cap at 48h, got %v", transport.broken["a.example:443"].backoff)
+	if transport.broken["a.example:443"].backoff != H3BackoffMax {
+		t.Fatalf("backoff must cap at the shared ceiling, got %v", transport.broken["a.example:443"].backoff)
 	}
 }
 
@@ -119,14 +119,14 @@ func TestHTTP3BrokenExpiredEntryKeepsLadderMemory(t *testing.T) {
 	transport := newVerdictTransport()
 
 	transport.broken["a.example:443"] = http3BrokenEntry{
-		backoff: 10 * time.Minute,
+		backoff: 2 * H3BackoffInitial,
 		until:   time.Now().Add(-time.Second),
 	}
 	if transport.h3Broken("a.example:443") {
 		t.Fatal("an expired entry must report not broken")
 	}
 	if _, found := transport.broken["a.example:443"]; !found {
-		t.Fatal("an expired entry must keep its rung: deleting it restarts the ladder at 5m")
+		t.Fatal("an expired entry must keep its rung: deleting it restarts the ladder at the first rung")
 	}
 	assertNextEpisodeEscalates(t, transport)
 }
@@ -134,7 +134,7 @@ func TestHTTP3BrokenExpiredEntryKeepsLadderMemory(t *testing.T) {
 func assertNextEpisodeEscalates(t *testing.T, transport *http3FallbackTransport) {
 	t.Helper()
 	transport.markH3Broken("a.example:443", transport.beginH3Attempt())
-	if transport.broken["a.example:443"].backoff != 20*time.Minute {
+	if transport.broken["a.example:443"].backoff != 4*H3BackoffInitial {
 		t.Fatalf("the episode after an expired window must advance the retained ladder, got %v", transport.broken["a.example:443"].backoff)
 	}
 }
@@ -152,8 +152,8 @@ func TestHTTP3BrokenEmptyAuthorityNoOp(t *testing.T) {
 	transport.clearH3Broken("", transport.beginH3Attempt())
 }
 
-// TestHTTP3BrokenConcurrentFailuresChargeOneStep is the reported defect: eleven concurrent results
-// pushed one authority from five minutes to the 48-hour ceiling.
+// TestHTTP3BrokenConcurrentFailuresChargeOneStep is the reported defect: a burst of concurrent
+// results pushed one authority from the first rung straight to the old 48-hour ceiling.
 func TestHTTP3BrokenConcurrentFailuresChargeOneStep(t *testing.T) {
 	transport := newVerdictTransport()
 	attempts := make([]uint64, 16)
@@ -173,7 +173,7 @@ func TestHTTP3BrokenConcurrentFailuresChargeOneStep(t *testing.T) {
 	close(start)
 	wait.Wait()
 
-	if got := transport.broken["a.example:443"].backoff; got != 5*time.Minute {
+	if got := transport.broken["a.example:443"].backoff; got != H3BackoffInitial {
 		t.Fatalf("sixteen observations of one episode must charge one rung (5m), got %v", got)
 	}
 	if !transport.h3Broken("a.example:443") {
@@ -215,13 +215,13 @@ func TestHTTP3BrokenNewerSuccessResetsLadder(t *testing.T) {
 	transport.markH3Broken("a.example:443", transport.beginH3Attempt())
 	expireH3Window(transport, "a.example:443")
 	transport.markH3Broken("a.example:443", transport.beginH3Attempt())
-	if transport.broken["a.example:443"].backoff != 10*time.Minute {
-		t.Fatalf("precondition: ladder should be at 10m, got %v", transport.broken["a.example:443"].backoff)
+	if transport.broken["a.example:443"].backoff != 2*H3BackoffInitial {
+		t.Fatalf("precondition: ladder should be at the second rung, got %v", transport.broken["a.example:443"].backoff)
 	}
 
 	transport.clearH3Broken("a.example:443", transport.beginH3Attempt())
 	transport.markH3Broken("a.example:443", transport.beginH3Attempt())
-	if transport.broken["a.example:443"].backoff != 5*time.Minute {
+	if transport.broken["a.example:443"].backoff != H3BackoffInitial {
 		t.Fatalf("a success must reset the ladder to its first rung, got %v", transport.broken["a.example:443"].backoff)
 	}
 }
@@ -229,12 +229,12 @@ func TestHTTP3BrokenNewerSuccessResetsLadder(t *testing.T) {
 func TestHTTP3BrokenPrunesLongStaleEntries(t *testing.T) {
 	transport := newVerdictTransport()
 	transport.broken["old.example:443"] = http3BrokenEntry{
-		backoff: 5 * time.Minute,
+		backoff: H3BackoffInitial,
 		until:   time.Now().Add(-h3BrokenPruneAge - time.Hour),
 	}
 	for i := 0; i < 80; i++ {
 		transport.broken[fmt.Sprintf("filler%d.example:443", i)] = http3BrokenEntry{
-			backoff: 5 * time.Minute,
+			backoff: H3BackoffInitial,
 			until:   time.Now().Add(time.Hour),
 		}
 	}
