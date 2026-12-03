@@ -93,8 +93,9 @@ func TestDNSOnlySearchDomainChangeIsNotANetworkTransition(t *testing.T) {
 	before := harness.verdictSnapshot()
 
 	// The search list changes, including an equal-but-reordered list. Reordering is a real
-	// resolution-order change (Config.NameList walks the list in order), so it IS handled - but by
-	// the DNS layer's own generation, never by a network transition.
+	// resolution-order change (the transports walk the search list in order when they expand a
+	// query name), so it IS handled - but by the DNS layer's own generation, never by a network
+	// transition.
 	for range 8 {
 		harness.manager.postUpdateNetworkEnvironment()
 	}
