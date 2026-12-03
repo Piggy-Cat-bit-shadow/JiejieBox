@@ -42,7 +42,13 @@ func ktlsRefusalCounter(t *testing.T, name string) int64 {
 		_ = exec.Command("modprobe", "tls").Run()
 	}
 	content, err := os.ReadFile("/proc/net/tls_stat")
-	require.NoError(t, err, "read /proc/net/tls_stat; the tls module must be loadable for this contrast")
+	if err != nil {
+		// The counter is corroboration, not the assertion: on a host without the tls module this
+		// contrast cannot show that a refusal left the kernel counters still, so it is reported as
+		// skipped rather than turned into a pass. The refusal itself is still asserted wherever the
+		// counters exist.
+		t.Skipf("the kernel tls module is unavailable here (%v), so the counters this contrast reads do not exist", err)
+	}
 	for _, line := range strings.Split(string(content), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) == 2 && fields[0] == name {
