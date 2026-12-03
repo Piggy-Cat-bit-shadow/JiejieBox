@@ -1,0 +1,12 @@
+# Native cronet archives a release build links, by module path and content.
+#
+# The module paths are upstream by design; every one of them is replaced with the fork
+# in go.mod, and this file records WHICH BYTES that resolved to. Regenerate only when
+# the cronet pin changes:
+#
+#   scripts/ci/verify-cronet-provenance.sh --record linux
+#
+# Platform: linux (one manifest per product; see the script's case statement).
+#
+# Format: <module-path> <archive> <size-bytes> <sha256>
+github.com/sagernet/cronet-go/lib/linux_amd64 libcronet.a 60643442 cd242761fcccad2aada845767d332282e558006af46ec5caf227891ce7357c29

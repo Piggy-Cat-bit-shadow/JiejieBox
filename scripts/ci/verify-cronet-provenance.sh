@@ -21,8 +21,8 @@
 #      archive that changed under a fixed version cannot pass unnoticed.
 #
 # Usage:
-#   scripts/ci/verify-cronet-provenance.sh apple|linux|windows [arch]
-#   scripts/ci/verify-cronet-provenance.sh --record apple|linux|windows [arch]
+#   scripts/ci/verify-cronet-provenance.sh apple|android|linux|windows [arch]
+#   scripts/ci/verify-cronet-provenance.sh --record apple|android|linux|windows [arch]
 #   scripts/ci/verify-cronet-provenance.sh --require-archives apple
 #
 # Two levels, because they can be checked in different places:
@@ -53,8 +53,20 @@ done
 platform="${1:-apple}"
 arch="${2:-}"
 
-# The slices each product links. Apple links four: the two darwin slices and the two device/simulator
-# iOS slices, which is what build-apple-libbox.sh asks the toolchain for.
+# The slices each platform's build profile consumes, and therefore the archives its manifest must
+# bind. A manifest is a BYTE record, not a claim that every line is shipped:
+#
+#   apple    five Apple-family modules; the two shipped products (iOS arm64 IPA, macOS arm64 DMG)
+#            link ios_arm64 and darwin_arm64, the other three are dependency inventory.
+#   windows  both Windows modules; only windows_amd64 is a shipped product (sing-box.exe).
+#   android  android_arm64 only: the main AAR is built with a single ARM64 platform, and the
+#            other Android ABIs are inventory. The legacy AAR carries no with_naive_outbound.
+#   linux    linux_amd64 only: there is no Linux cronet product; the one build profile that links
+#            the archive is verify.yml's artifact probe on ubuntu-latest.
+#
+# Scoping the two new manifests to the real consumer is deliberate. `--record linux` with the old
+# `lib/linux_*` glob would have recorded all sixteen Linux modules as "a release build links them",
+# which is false: no Linux product links cronet.
 #
 # # Why each platform has its own manifest
 #
@@ -66,9 +78,10 @@ arch="${2:-}"
 # valid; the others are named after their platform.
 case "$platform" in
     apple)   globs=('lib/darwin_*' 'lib/ios_*'); goos="darwin";  manifest="release/cronet-provenance.txt" ;;
-    linux)   globs=('lib/linux_*');             goos="linux";   manifest="release/cronet-provenance-linux.txt" ;;
-    windows) globs=('lib/windows_*');           goos="windows"; manifest="release/cronet-provenance-windows.txt" ;;
-    *) echo "unknown platform '$platform' (apple|linux|windows)" >&2; exit 2 ;;
+    android) globs=('lib/android_arm64');        goos="android"; manifest="release/cronet-provenance-android.txt" ;;
+    linux)   globs=('lib/linux_amd64');          goos="linux";   manifest="release/cronet-provenance-linux.txt" ;;
+    windows) globs=('lib/windows_*');            goos="windows"; manifest="release/cronet-provenance-windows.txt" ;;
+    *) echo "unknown platform '$platform' (apple|android|linux|windows)" >&2; exit 2 ;;
 esac
 
 # sha256_of prints the SHA-256 of one file using whatever tool this host has.
