@@ -226,6 +226,53 @@ func TestExchangeNamesKeepsGoingAfterAFailedSuffix(t *testing.T) {
 	require.Len(t, response.Answer, 1)
 }
 
+// A SERVFAIL is not a definitive answer about a name: it says the server could not answer. The
+// search must continue, or a broken suffix server hides the name the client actually asked for.
+//
+// This used to stop the walk: the accept predicate only excluded NXDOMAIN, so rcode 2 counted as
+// "answered" and the client got SERVFAIL for a name the bare candidate could resolve.
+func TestExchangeNamesContinuesPastSERVFAIL(t *testing.T) {
+	fixture := &searchFixture{answers: map[string]func() (*mDNS.Msg, error){}}
+	firstName := "host.corp.example."
+	fixture.answers[firstName] = func() (*mDNS.Msg, error) {
+		return &mDNS.Msg{
+			MsgHdr:   mDNS.MsgHdr{Rcode: mDNS.RcodeServerFailure, Response: true},
+			Question: []mDNS.Question{searchQuestion(firstName)},
+		}, nil
+	}
+	fixture.answers["host."] = func() (*mDNS.Msg, error) {
+		return addressResponse(searchQuestion("host."), "host."), nil
+	}
+
+	response, err := exchangeNames(t, []string{firstName, "host."}, searchQuestion("host."), fixture)
+	require.NoError(t, err)
+	require.NotNil(t, response)
+	require.Equal(t, []string{firstName, "host."}, fixture.exchanged(),
+		"a SERVFAIL on a search suffix must not end the walk")
+	require.Len(t, response.Answer, 1)
+}
+
+// A SERVFAIL on the last candidate is still delivered: nothing better was found, and inventing an
+// answer or an NXDOMAIN would be worse than reporting what the server said.
+func TestExchangeNamesReturnsALastCandidateSERVFAIL(t *testing.T) {
+	fixture := &searchFixture{answers: map[string]func() (*mDNS.Msg, error){}}
+	firstName := "host.corp.example."
+	fixture.answers[firstName] = func() (*mDNS.Msg, error) {
+		return nameErrorResponse(searchQuestion(firstName)), nil
+	}
+	servfail := &mDNS.Msg{
+		MsgHdr:   mDNS.MsgHdr{Rcode: mDNS.RcodeServerFailure, Response: true},
+		Question: []mDNS.Question{searchQuestion("host.")},
+	}
+	fixture.answers["host."] = func() (*mDNS.Msg, error) { return servfail, nil }
+
+	response, err := exchangeNames(t, []string{firstName, "host."}, searchQuestion("host."), fixture)
+	require.NoError(t, err)
+	require.NotNil(t, response)
+	require.Equal(t, mDNS.RcodeServerFailure, response.Rcode,
+		"the earlier NXDOMAIN must not be substituted for a SERVFAIL the client's own name received")
+}
+
 func TestExchangeNamesRejectsAnEmptyCandidateList(t *testing.T) {
 	var gotError error
 	var called bool

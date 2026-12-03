@@ -155,8 +155,17 @@ func ExchangeNames(ctx context.Context, names []string, question mDNS.Question, 
 	nameExchangers := common.Map(names, func(fqdn string) AsyncExchanger {
 		return search.wrap(fqdn, exchangerFor(fqdn))
 	})
+	// A candidate ends the search only with a DEFINITIVE answer for its own name.
+	//
+	// NXDOMAIN is definitive ("this name does not exist"), so the next candidate is asked.
+	// SERVFAIL is not: the server could not answer, which says nothing about the name - and
+	// stopping there denied the client the name it actually asked for, which a stub resolver
+	// would have tried. REFUSED and the other failure rcodes are left as terminal, because they
+	// are statements about the query itself rather than a transient server condition.
 	ExchangeSequential(ctx, nameExchangers, func(response *mDNS.Msg, err error) bool {
-		return err == nil && response.Rcode != mDNS.RcodeNameError
+		return err == nil && response != nil &&
+			response.Rcode != mDNS.RcodeNameError &&
+			response.Rcode != mDNS.RcodeServerFailure
 	}, func(response *mDNS.Msg, err error) {
 		// The substitution is only for a NAME ERROR, never for a failure.
 		//
