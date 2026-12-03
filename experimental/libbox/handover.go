@@ -24,10 +24,9 @@ package libbox
 //
 // # Test seams
 //
-// The three variables below exist because the branch itself - not the Darwin syscalls under it -
-// is what has to be verified on a host: the only machine this lane runs on is not a Darwin one.
-// They are assigned exactly once, in OpenInterface, and the tests swap them for the duration of a
-// case.
+// The variables below exist because the branch itself - not the Darwin syscalls under it - is
+// what has to be verified on a host: the only machine this lane runs on is not a Darwin one.
+// They hold the production values, and the tests swap them for the duration of a case.
 
 import (
 	tun "github.com/sagernet/sing-tun"
@@ -67,12 +66,28 @@ var (
 	// platform's own descriptor lifetime is unchanged. It is a variable only so a host test can
 	// exercise the handover branch with a synthetic descriptor.
 	dupTunDescriptor = dup
+	// closeTunDescriptor releases a descriptor this package duplicated when the device
+	// constructor refuses it. It is a variable for the same reason as dupTunDescriptor: the
+	// ownership rule is about which descriptor number gets closed, and a host test has to be
+	// able to observe the call.
+	closeTunDescriptor = closeDescriptor
 	// packetFlowDescriptorProbe is the platform probe for the socketpair. The Darwin
 	// implementation looks at the socket type and peer; every other platform says no.
 	packetFlowDescriptorProbe = isPacketFlowDescriptor
 	// packetFlowDeviceBuilder builds the bridge device. The host test replaces it with a bridge
 	// over a fake flow; production uses newPacketFlowDevice.
 	packetFlowDeviceBuilder = newPacketFlowDevice
+	// tunDeviceBuilder is the device constructor. It owns options.FileDescriptor when it returns
+	// a device, and it does NOT close a handed-over descriptor when it refuses one: the Darwin
+	// external-descriptor branch returns the configuration error before the descriptor is
+	// wrapped (tun_darwin.go New). The duplicate is therefore still this package's to close on
+	// that error path (newDirectDevice, newPacketFlowDevice). A variable so a host test can
+	// inject exactly that refusal without a Darwin utun.
+	tunDeviceBuilder = func(options tun.Options) (tun.Tun, error) {
+		// tun.New returns the platform's concrete device type (WinTun on Windows, Tun elsewhere);
+		// the wrapper keeps the seam one type on every platform.
+		return tun.New(options)
+	}
 )
 
 // newPacketFlowDevice builds the MemoryTun-backed device for a handed-over packet-flow
@@ -84,11 +99,30 @@ var (
 // here - the stack runs on the bridge's MemoryTun - so it is created with
 // EXP_ExternalConfiguration: the platform has already configured the interface through
 // NEPacketTunnelNetworkSettings, and a holder must not touch routes or the DNS cache on close.
+//
+// # Descriptor ownership (HK-P2-01)
+//
+// options.FileDescriptor is the duplicate publishHandedOverInterface made, never the descriptor
+// the platform returned. This function owns that duplicate on both outcomes:
+//
+//   - if the device constructor refuses it, the constructor has not closed anything, so the
+//     duplicate is closed here;
+//   - if the holder device exists but the bridge cannot be built, closing the holder is what
+//     releases the duplicate - it owns it from that point - so the number is not closed directly;
+//   - on success the bridge owns the holder, and closing the returned device closes the duplicate
+//     exactly once.
+//
+// The publisher must not close the duplicate after calling this builder: the bridge-failure path
+// has already released it, and a second close of the same number could release an unrelated
+// descriptor once the number is reused.
 func newPacketFlowDevice(options *tun.Options, handler tun.TunFailureHandler) (tun.Tun, error) {
 	descriptorOptions := *options
 	descriptorOptions.EXP_ExternalConfiguration = true
-	descriptor, err := tun.New(descriptorOptions)
+	descriptor, err := tunDeviceBuilder(descriptorOptions)
 	if err != nil {
+		// The constructor refused the descriptor before taking it over: the duplicate is still
+		// this package's to release.
+		_ = closeTunDescriptor(descriptorOptions.FileDescriptor)
 		return nil, E.Cause(err, "open handed-over packet flow descriptor")
 	}
 	bridge, err := tun.NewPacketFlowBridge(tun.NewTunPacketFlow(descriptor), tun.PacketFlowBridgeOptions{
@@ -97,8 +131,30 @@ func newPacketFlowDevice(options *tun.Options, handler tun.TunFailureHandler) (t
 		FailureHandler: handler,
 	})
 	if err != nil {
+		// The holder device owns the duplicate: close it, which releases the descriptor exactly
+		// once, instead of closing the raw number here.
 		_ = descriptor.Close()
 		return nil, E.Cause(err, "create packet flow bridge")
 	}
 	return bridge.Tun(), nil
+}
+
+// newDirectDevice builds the device for a handed-over utun control socket.
+//
+// # Descriptor ownership (HK-P2-01)
+//
+// options.FileDescriptor is the duplicate publishHandedOverInterface made, never the descriptor
+// the platform returned. The constructor owns it on success; on failure this function has already
+// closed it. The constructor deliberately does not close a handed-over descriptor when it refuses
+// it - the external-descriptor configuration error is returned before the descriptor is wrapped
+// in an os.File (tun_darwin.go New) - so without this close every failed startup would leak one
+// descriptor. The platform's own descriptor is never passed to this function and cannot be the one
+// released.
+func newDirectDevice(options *tun.Options) (tun.Tun, error) {
+	device, err := tunDeviceBuilder(*options)
+	if err != nil {
+		_ = closeTunDescriptor(options.FileDescriptor)
+		return nil, err
+	}
+	return device, nil
 }

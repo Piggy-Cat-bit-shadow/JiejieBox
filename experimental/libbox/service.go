@@ -207,6 +207,16 @@ func (w *platformInterfaceWrapper) OpenInterface(options *tun.Options, platformO
 // publishHandedOverInterface classifies the descriptor the platform returned, builds the device
 // for it, and publishes that device as the current tunnel generation. The two transports and the
 // line between them are documented in handover.go.
+//
+// # Descriptor ownership (HK-P2-01)
+//
+// The platform's descriptor (tunFd) belongs to the platform: this method only reads it for the
+// classification and duplicates it, and never closes it. The duplicate set in
+// options.FileDescriptor is owned by the device constructor it is handed to: a returned device
+// closes it on Close, and a constructor that fails has already closed it (newDirectDevice,
+// newPacketFlowDevice). That is why the error path below has no close of its own - the
+// packet-flow builder may already have released the number through its holder device, and a
+// second close could hit an unrelated descriptor once the number is reused.
 func (w *platformInterfaceWrapper) publishHandedOverInterface(options *tun.Options, tunFd int32) (tun.Tun, error) {
 	tunnelName, nameErr := getTunnelName(tunFd)
 	handover := classifyHandover(nameErr, packetFlowDescriptorProbe(tunFd))
@@ -239,8 +249,10 @@ func (w *platformInterfaceWrapper) publishHandedOverInterface(options *tun.Optio
 	} else {
 		w.myTunName = options.Name
 		w.iif.RegisterMyInterface(options.Name)
-		device, err = tun.New(*options)
+		device, err = newDirectDevice(options)
 	}
+	// The builder owns the duplicate on both outcomes (see the ownership section above): no
+	// close here, deliberately.
 	if err != nil {
 		return nil, err
 	}
