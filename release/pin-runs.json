@@ -927,11 +927,12 @@
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
       "tip": "9816e0068c82397e0ae48966cec982c0fd3dee18",
-      "pin": "9816e0068c82397e0ae48966cec982c0fd3dee18",
-      "relation": "identical",
+      "pin": "337641bfb237d6edcdec0b8de7d65873844c2605",
+      "relation": "ahead",
       "policy": "update",
-      "observed_at": "2026-11-28"
-    },
+      "observed_at": "2026-12-03",
+  "note": "The pin is the memory-trim wiring, one commit ahead of the tracked branch: it reports the raw onTrimMemory level to the core, keeps the user report-only choice, and verifies the kernel revision of both AARs before building. It lives on feat/memory-trim-wiring and stays pinned ahead of main only until an APK build compiles it; merge it into main and re-record this observation as identical afterwards."
+  },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
       "branch": "main",
