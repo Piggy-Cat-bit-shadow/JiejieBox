@@ -184,6 +184,27 @@ func (r *NetworkManager) EstablishInitialNetworkEnvironment() {
 // real transition. So the observation is deferred, and EstablishInitialNetworkEnvironment makes it
 // before Start returns - which is also what makes it reach a dial at the right moment.
 func (r *NetworkManager) recomputeNetworkEnvironment() (bool, transitionToken) {
+	return r.recomputeNetworkEnvironmentAdopting(noTransition)
+}
+
+// recomputeNetworkEnvironmentAdopting is recomputeNetworkEnvironment for a caller whose event has
+// ALREADY claimed a transition.
+//
+// A platform handover reaches the manager as one interface notification, and notifyInterfaceUpdate
+// claims the transition at that instant so the network is marked unstable before the update goroutine
+// can be blocked on the reset lock. That claim and the environment observation below describe the
+// SAME physical event, so the observation ADOPTS the claimed token instead of claiming a second one:
+// one event, one epoch, one coordinator advance. The existing code claimed twice, which advanced the
+// reset epoch and fanned out to every registered resource twice for a single handover.
+//
+// Adoption is conditional on the claimed token still being the live owner. A newer notification
+// supersedes the pending one by claiming its own token, and a superseded update must not publish the
+// new environment under an ownership it no longer holds - it claims nothing it can commit anyway, so
+// it takes the ordinary claim, whose body the ownership check will then skip.
+//
+// A caller with no claim of its own passes noTransition and keeps the original behaviour: claim when
+// the fingerprint actually moved.
+func (r *NetworkManager) recomputeNetworkEnvironmentAdopting(claimed transitionToken) (bool, transitionToken) {
 	r.environmentUpdateAccess.Lock()
 	defer r.environmentUpdateAccess.Unlock()
 	if !r.environmentTransitionApplies() {
@@ -280,7 +301,15 @@ func (r *NetworkManager) recomputeNetworkEnvironment() (bool, transitionToken) {
 	// new fingerprint is visible" and "the network is no longer settled" a single observation. Doing
 	// the claim after the unlock - which is what this replaced - left a window in which a reader saw
 	// the new environment while every ownership token still described the old one.
-	token := r.beginTransition()
+	//
+	// Adoption, when the caller's event already claimed, is the same single observation: the token
+	// was claimed before this function was entered, the network is already marked unstable, and the
+	// fingerprint is published under that ownership. The lock order is unchanged - transitionAccess
+	// is taken with stateAccess held, which is the established direction.
+	token := claimed
+	if !r.transitionOwns(token) {
+		token = r.beginTransition()
+	}
 	// Stored AFTER the claim and before the lock is released, so no reader can observe the new
 	// network's capability beside the previous network's ownership, or the reverse. The lock order is
 	// the established one: transitionAccess is only ever taken while stateAccess is held, never the

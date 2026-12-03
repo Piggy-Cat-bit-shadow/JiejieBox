@@ -21,14 +21,31 @@ import (
 	"github.com/sagernet/sing/service"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 type Source struct {
 	interfaceMonitor tun.DefaultInterfaceMonitor
 	access           sync.Mutex
 	updateCallback   *list.Element[tun.DefaultInterfaceUpdateCallback]
-	stale            bool
-	config           *Config
+	dnsWatcher       dnsConfigurationWatcher
+	// watcherFailed records that the registry notification could not be installed. The source then
+	// re-reads the configuration on every request instead of serving a cached one that nothing can
+	// invalidate: a stale resolver list is worse than a registry read.
+	watcherFailed bool
+	stale         bool
+	config        *Config
+}
+
+// dnsConfigurationWatcher is the platform notification this source depends on.
+type dnsConfigurationWatcher interface {
+	Close() error
+}
+
+// dnsConfigurationWatcherFactory builds the notification. It is a variable so a test can install a
+// deterministic one; production uses the registry keys that hold the DNS server configuration.
+var dnsConfigurationWatcherFactory = func(callback func()) (dnsConfigurationWatcher, error) {
+	return newRegistryWatcher(registry.LOCAL_MACHINE, dnsRegistryPaths, callback)
 }
 
 func NewSource(ctx context.Context) *Source {
@@ -38,13 +55,36 @@ func NewSource(ctx context.Context) *Source {
 		source.interfaceMonitor = interfaceMonitor
 		source.updateCallback = interfaceMonitor.RegisterCallback(source.interfaceUpdated)
 	}
+	source.startDNSWatcher()
 	return source
+}
+
+// startDNSWatcher subscribes to the DNS configuration independently of the interface monitor.
+//
+// This is what lets the interface monitor stop comparing resolver lists (sing-tun R4). A resolver
+// or search-domain change that leaves the default interface alone raises no interface update, so
+// this watcher is the only thing that marks the cached configuration stale on that path; before it
+// existed the sing-tun network monitor watched these same keys and turned the change into a network
+// event just so the interface monitor would re-publish the interface it already had.
+func (s *Source) startDNSWatcher() {
+	watcher, err := dnsConfigurationWatcherFactory(s.dnsConfigurationChanged)
+	if err != nil {
+		s.watcherFailed = true
+		return
+	}
+	s.dnsWatcher = watcher
+}
+
+func (s *Source) dnsConfigurationChanged() {
+	s.access.Lock()
+	s.stale = true
+	s.access.Unlock()
 }
 
 func (s *Source) Configuration() *Config {
 	s.access.Lock()
 	defer s.access.Unlock()
-	if s.config != nil && !s.stale && s.updateCallback != nil {
+	if s.config != nil && !s.stale && !s.watcherFailed && s.updateCallback != nil {
 		return s.config
 	}
 	s.stale = false
@@ -72,9 +112,14 @@ func (s *Source) Close() error {
 	s.access.Lock()
 	updateCallback := s.updateCallback
 	s.updateCallback = nil
+	dnsWatcher := s.dnsWatcher
+	s.dnsWatcher = nil
 	s.access.Unlock()
 	if updateCallback != nil {
 		s.interfaceMonitor.UnregisterCallback(updateCallback)
+	}
+	if dnsWatcher != nil {
+		_ = dnsWatcher.Close()
 	}
 	return nil
 }

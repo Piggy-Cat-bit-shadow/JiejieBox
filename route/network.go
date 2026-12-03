@@ -2162,7 +2162,21 @@ func (r *NetworkManager) updateInterface(ctx context.Context, defaultInterface *
 	// The locked form throughout: this function holds resetRunAccess (taken above), and the boundary
 	// resets the network. Calling the exported, self-locking entry from here would self-deadlock,
 	// because sync.Mutex is not reentrant.
-	environmentChanged, environmentToken := r.recomputeNetworkEnvironment()
+	// The transition claim this event already owns, if any.
+	//
+	// notifyInterfaceUpdate claims when the platform event arrives, and this update is the body for
+	// that same event, so the claim is this event's own epoch. Handing it to the recompute lets the
+	// environment publish UNDER that claim instead of claiming a second time for the same handover -
+	// one event, one epoch. Read under interfaceUpdateAccess because that is the lock the notifier
+	// takes to install the pending token; ownership is re-checked inside the recompute, so a
+	// notification that supersedes this one between the read and the recompute wins.
+	r.interfaceUpdateAccess.Lock()
+	var claimedTransition transitionToken
+	if r.networkResetPending {
+		claimedTransition = r.networkResetPendingToken
+	}
+	r.interfaceUpdateAccess.Unlock()
+	environmentChanged, environmentToken := r.recomputeNetworkEnvironmentAdopting(claimedTransition)
 
 	// Consume the pending flag only if THIS update is the one that will act on it.
 	//

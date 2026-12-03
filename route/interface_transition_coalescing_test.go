@@ -164,16 +164,25 @@ func TestInterfaceEnvironmentTransitionCoalescesPendingReset(t *testing.T) {
 	// Settle the fingerprint on SSID "A" first, so the update below is a genuine A -> B move.
 	harness.setSSID("A")
 	require.Equal(t, 0, harness.resetCount(), "establishing the first fingerprint is not a transition")
+
+	// The epoch and reset baseline is taken BEFORE the notification, because the notification is
+	// part of the one logical transition under test: it claims the transition's epoch when the
+	// platform event arrives. Measuring from after the notification was reading the second claim as
+	// if it were the first, which is why the double claim this test is named for was invisible.
+	generationBefore := harness.manager.NetworkResetGeneration()
+	resetsBefore := harness.resetCount()
+
 	harness.setSSID("B")
 	harness.markInterfaceResetPending()
 
-	generationBefore := harness.manager.NetworkResetGeneration()
-	before := harness.resetCount()
-
-	// The production entry: one interface update carrying both reasons.
+	// The production entry: one interface update carrying both reasons. The notification has also
+	// dispatched an update of its own, so the reset may be performed by either; the totals are what
+	// the contract is about.
 	harness.manager.updateInterface(harness.manager.startedContext(), &control.Interface{Index: 1, Name: "en0"})
 
-	require.Equal(t, before+1, harness.resetCount(),
+	require.Eventually(t, func() bool {
+		return harness.resetCount() == resetsBefore+1
+	}, 5*time.Second, 5*time.Millisecond,
 		"one interface update carrying both an environment transition and a pending interface reset "+
 			"must reset exactly once. Two resets means the same physical transition tore the network "+
 			"down twice: once for the environment boundary and once for the pending flag, with no "+

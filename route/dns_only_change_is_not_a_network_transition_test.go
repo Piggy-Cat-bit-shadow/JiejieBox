@@ -27,10 +27,11 @@ import (
 //
 // A DNS configuration change reaches this package by exactly one route in production: the Darwin
 // network monitor's callback, NetworkManager.postUpdateNetworkEnvironment. That monitor
-// (sing-tun's monitor_darwin.go) reads an AF_ROUTE socket and emits only when it parses a
-// *route.RouteMessage, and the interface monitor's checkUpdate emits only when
-// defaultInterfaceChanged reports a different default interface. A dnsinfo change is neither, so the
-// callback is not invoked at all.
+// (sing-tun's monitor_darwin.go) reads an AF_ROUTE socket and emits on a route, interface or
+// interface-address message - none of which a resolver change is - and the interface monitor's
+// checkUpdate emits only when tun.InterfaceChanged reports a different default interface, which does
+// not look at resolvers either. Since B2-04 the sing-tun monitors do not observe the DNS
+// configuration at all (R4), so a dnsinfo change reaches neither callback.
 //
 // These tests call that callback directly, which is strictly MORE than production does for a DNS
 // change. Asserting that nothing moves afterwards is therefore the stronger statement.
