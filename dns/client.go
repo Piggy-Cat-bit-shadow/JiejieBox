@@ -1117,12 +1117,16 @@ func (c *Client) finishExchange(transport adapter.DNSTransport, operation *excha
 		logRejectedResponse(c.logger, ctx, response)
 		return nil, errNetworkTransitioning
 	}
+	// Captured BEFORE applyResponseOptions, which normalises every record TTL to rewrite_ttl.
+	// The widening gate must see what the zone asked for, not what the operator rewrote it to;
+	// see storeNXDomain. Zero when this is not an NXDOMAIN or it carried no usable SOA.
+	authoritativeNegativeTTL := authoritativeNegativeTTLFor(response)
 	timeToLive := applyResponseOptions(question, response, operation.options)
 	// Storing an exact entry or an NXDOMAIN verdict is a state mutation, so it takes the stricter
 	// predicate: a dated answer may be delivered, but it may not be recorded as describing the
 	// network that is current now.
 	if !disableCache {
-		c.commitCacheState(transport, operation, response, timeToLive)
+		c.commitCacheState(transport, operation, response, timeToLive, authoritativeNegativeTTL)
 	}
 	// The answer leaves this client filtered for THIS caller's family strategy. It is done after the
 	// commit on purpose: the stored entry stays the neutral answer, so a later query under a
@@ -1169,7 +1173,7 @@ func (c *Client) finishExchange(transport adapter.DNSTransport, operation *excha
 // lock a query path takes must never be one a purge waits on: the commit takes the guard only for the
 // duration of a cache insert, and a query that never commits - a cache hit, an error, a disabled cache -
 // never takes it at all.
-func (c *Client) commitCacheState(transport adapter.DNSTransport, operation *exchangeOperation, response *dns.Msg, timeToLive uint32) {
+func (c *Client) commitCacheState(transport adapter.DNSTransport, operation *exchangeOperation, response *dns.Msg, timeToLive uint32, authoritativeNegativeTTL uint32) {
 	commit := func() {
 		if !c.stateMutationAllowed(operation) {
 			return
@@ -1192,11 +1196,11 @@ func (c *Client) commitCacheState(transport adapter.DNSTransport, operation *exc
 		// succeeded, and caching is enabled.
 		//
 		// storeNXDomain re-checks the conditions that make widening safe:
-		// RcodeNameError, a usable SOA TTL, and a single question. NODATA and the
-		// error rcodes never reach it, because disableCache already excludes them
-		// above.
+		// RcodeNameError, the authoritative SOA TTL captured before the rewrite, and a
+		// single question. NODATA and the error rcodes never reach it, because
+		// disableCache already excludes them above.
 		if response.Rcode == dns.RcodeNameError {
-			c.storeNXDomain(cacheKey, response, timeToLive)
+			c.storeNXDomain(cacheKey, response, timeToLive, authoritativeNegativeTTL)
 		}
 	}
 	if c.policyStoreGuard == nil {
@@ -2053,8 +2057,11 @@ func (c *Client) backgroundRefreshDNS(transport adapter.DNSTransport, key dnsCac
 		// It goes through the same commit path as an ordinary exchange, so the policy check and the
 		// write are one step here too. A refresh is a cache WRITE like any other, and the epoch check
 		// that authorises it is worth exactly as much as the atomicity around it.
+		// Same capture-before-rewrite ordering as the ordinary exchange path: the refresh
+		// deposits through the same commit, so it must hand it the same authoritative value.
+		authoritativeNegativeTTL := authoritativeNegativeTTLFor(response)
 		timeToLive := applyResponseOptions(key.Question, response, options)
-		c.commitCacheState(transport, refreshOperation, response, timeToLive)
+		c.commitCacheState(transport, refreshOperation, response, timeToLive, authoritativeNegativeTTL)
 		logRefreshedResponse(c.logger, ctx, response, timeToLive)
 	}()
 }

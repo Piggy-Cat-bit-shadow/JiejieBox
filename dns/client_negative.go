@@ -140,12 +140,39 @@ func nxdomainKeyFrom(key dnsCacheKey) nxdomainCacheKey {
 	}
 }
 
+// authoritativeNegativeTTLFor reads the RFC 2308 lifetime the ZONE asked for.
+//
+// It must be called BEFORE applyResponseOptions. That function normalises every record TTL
+// to rewrite_ttl when an operator set one, so reading the SOA afterwards answers "what did
+// the operator ask for" rather than "did the zone authorise negative caching at all". Those
+// are different questions, and only the second one may gate a verdict that is then reused
+// for every other record type of the name.
+//
+// Zero means the gate is closed: no SOA, or a SOA whose min(header TTL, MINIMUM) is zero.
+func authoritativeNegativeTTLFor(response *mDNS.Msg) uint32 {
+	if response.Rcode != mDNS.RcodeNameError {
+		return 0
+	}
+	soaTTL, hasSOA := extractNegativeTTL(response)
+	if !hasSOA {
+		return 0
+	}
+	return soaTTL
+}
+
 // storeNXDomain records a name-wide negative verdict.
 //
-// It is only called for a validated NXDOMAIN with a usable SOA TTL, and it only
-// applies to simple single-question requests, because a multi-question message has
-// no single name to record.
-func (c *Client) storeNXDomain(key dnsCacheKey, response *mDNS.Msg, timeToLive uint32) {
+// It is only called for a validated NXDOMAIN, and it only applies to simple
+// single-question requests, because a multi-question message has no single name to
+// record.
+//
+// Two different TTLs meet here and must not be confused:
+//
+//	authoritativeNegativeTTL   the zone's own value, captured before the rewrite; the gate
+//	                           that decides whether the verdict may be widened at all
+//	timeToLive / SOA TTL       the normalised value, which is what the exact cache and this
+//	                           verdict's own LIFETIME still use
+func (c *Client) storeNXDomain(key dnsCacheKey, response *mDNS.Msg, timeToLive uint32, authoritativeNegativeTTL uint32) {
 	if c.nxdomainCache == nil {
 		return
 	}
@@ -171,15 +198,28 @@ func (c *Client) storeNXDomain(key dnsCacheKey, response *mDNS.Msg, timeToLive u
 	if len(response.Answer) > 0 {
 		return
 	}
-	// A name-wide verdict must come from the SOA, not from whatever TTL the response
-	// carries after rewriting.
+	// A name-wide verdict must come from the SOA as the ZONE sent it, not from whatever TTL
+	// the response carries after rewriting.
 	//
-	// timeToLive is computed after applyResponseOptions, so an operator's rewrite_ttl can
-	// raise it. If the authoritative negative TTL was 0 - meaning the zone did not ask for
-	// this answer to be cached at all - a rewrite must not promote it into a verdict that
-	// then answers every other query type for that name for the rewritten duration. The
-	// ordinary exact cache is free to keep applying the rewrite; only this widening is
+	// This is the ordering bug this parameter exists to close: the response reaches here
+	// after applyResponseOptions, so its SOA header has already been normalised to
+	// rewrite_ttl. Reading the message at this point returned min(rewrite_ttl, MINIMUM) -
+	// which looked cacheable whenever rewrite_ttl was positive, even for a zone that had
+	// explicitly said "do not cache this" with a zero header TTL and a positive MINIMUM.
+	// The result was a name-wide verdict, reuseable by every record type of that name, for
+	// the rewritten duration. The caller now captures the authoritative value before the
+	// rewrite and passes it in; zero closes the gate.
+	//
+	// The ordinary exact cache is free to keep applying the rewrite; only this widening is
 	// gated on the real value.
+	if authoritativeNegativeTTL == 0 {
+		return
+	}
+	// The LIFETIME is a separate question and deliberately unchanged by the gate above: it
+	// still follows the normalised value the rest of the cache uses, so moving the gate does
+	// not alter how long a legitimately cacheable verdict lives. A zero lifetime is refused
+	// because freelru treats AddWithLifetime(0) as "never expire", and a rewrite_ttl of zero
+	// must not mint an immortal verdict.
 	soaTTL, hasSOA := extractNegativeTTL(response)
 	if !hasSOA || soaTTL == 0 {
 		return

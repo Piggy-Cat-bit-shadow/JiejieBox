@@ -169,7 +169,7 @@ func TestTheByteBudgetIsExactAcrossEveryRemovalPath(t *testing.T) {
 
 	// Purge through the public clear, including the negative cache's entries.
 	client.storeCache(third, budgetTestResponse(t, 1, 40), 300)
-	client.storeNXDomain(budgetTestKey("gone.example.", mDNS.TypeA), budgetTestNXDomain(t), 300)
+	client.storeNXDomain(budgetTestKey("gone.example.", mDNS.TypeA), budgetTestNXDomain(t), 300, 300)
 	require.NotZero(t, client.cacheBudget.Used())
 	client.ClearCache()
 	require.Zero(t, client.cacheBudget.Used())
@@ -195,12 +195,12 @@ func TestTheByteBudgetIsSharedWithTheNegativeCache(t *testing.T) {
 	remaining := client.cacheBudget.Limit() - client.cacheBudget.Used()
 	require.Less(t, remaining, int64(verdictSize))
 
-	client.storeNXDomain(budgetTestKey("blocked.example.", mDNS.TypeA), verdict, 300)
+	client.storeNXDomain(budgetTestKey("blocked.example.", mDNS.TypeA), verdict, 300, 300)
 	require.Zero(t, client.nxdomainCache.Len(), "the negative cache must obey the shared budget")
 
 	// After the exact cache releases its charge, the same verdict fits.
 	client.cache.Purge()
-	client.storeNXDomain(budgetTestKey("blocked.example.", mDNS.TypeA), verdict, 300)
+	client.storeNXDomain(budgetTestKey("blocked.example.", mDNS.TypeA), verdict, 300, 300)
 	require.Equal(t, 1, client.nxdomainCache.Len())
 	require.EqualValues(t, budgetTestContents(t, client), client.cacheBudget.Used())
 
@@ -229,7 +229,7 @@ func TestTheByteBudgetLedgerMatchesTheCacheContents(t *testing.T) {
 			// w.r.t. the ledger (a removal here is exercised in the expiry test).
 			client.storeCache(key, budgetTestResponse(t, 1, 20), 1)
 		case 8:
-			client.storeNXDomain(key, budgetTestNXDomain(t), 300)
+			client.storeNXDomain(key, budgetTestNXDomain(t), 300, 300)
 		case 9:
 			if random.Intn(8) == 0 {
 				client.ClearCache()
@@ -293,7 +293,7 @@ func TestTheByteBudgetIsExactWhenAClearRacesTheStores(t *testing.T) {
 					client.storeCache(key, budgetTestResponse(t, 1+random.Intn(4), 20+random.Intn(100)), 300)
 					continue
 				}
-				client.storeNXDomain(key, budgetTestNXDomain(t), 300)
+				client.storeNXDomain(key, budgetTestNXDomain(t), 300, 300)
 			}
 		}(worker)
 	}

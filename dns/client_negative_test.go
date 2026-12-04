@@ -649,6 +649,97 @@ func TestNXDomain_ZeroSOATTLIsNotPromotedByNameWide(t *testing.T) {
 		"a zero negative TTL must not be promoted to a name-wide verdict")
 }
 
+// TestNXDomain_WideningGateReadsTheAuthoritativeNegativeTTL is the ordering regression.
+//
+// applyResponseOptions rewrites every record TTL from rewrite_ttl, and storeNXDomain then
+// read the SOA back out of the already rewritten message. The value it saw was therefore
+// min(rewrite_ttl, MINIMUM), not the negative TTL the zone asked for. A zone that said
+// "do not cache this" with SOA header TTL 0 and a positive MINIMUM was promoted to a
+// name-wide verdict for the rewritten duration, which is exactly what
+// docs/DNS-NXDOMAIN.md promises cannot happen.
+//
+// The three controls are as load-bearing as the defect: a zero MINIMUM, the absence of a
+// rewrite, and a genuinely positive authoritative TTL must each keep the answer they had.
+func TestNXDomain_WideningGateReadsTheAuthoritativeNegativeTTL(t *testing.T) {
+	rewrite := func(value uint32) *uint32 {
+		return &value
+	}
+	testCases := []struct {
+		name        string
+		headerTTL   uint32
+		minimum     uint32
+		rewriteTTL  *uint32
+		wantQueries int
+	}{
+		{
+			// The reproduced defect: header 0 / MINIMUM 120 / rewrite 30 used to take ONE
+			// upstream query, because the rewritten header (30) beat MINIMUM (120) and
+			// looked like a cacheable authoritative value.
+			name:        "header zero, minimum positive, rewrite",
+			headerTTL:   0,
+			minimum:     120,
+			rewriteTTL:  rewrite(30),
+			wantQueries: 2,
+		},
+		{
+			// The shape the existing test covers: min(0, 0) = 0 both before and after the
+			// rewrite, so it kept working while the defect was live.
+			name:        "header zero, minimum zero, rewrite",
+			headerTTL:   0,
+			minimum:     0,
+			rewriteTTL:  rewrite(30),
+			wantQueries: 2,
+		},
+		{
+			// No rewrite to blame: the authoritative value is read correctly.
+			name:        "header zero, minimum positive, no rewrite",
+			headerTTL:   0,
+			minimum:     120,
+			rewriteTTL:  nil,
+			wantQueries: 2,
+		},
+		{
+			// The behaviour that must NOT change: a zone that does ask for negative caching
+			// is still widened, and rewrite_ttl still governs how long the verdict lives.
+			name:        "authoritative TTL positive, rewrite",
+			headerTTL:   300,
+			minimum:     300,
+			rewriteTTL:  rewrite(30),
+			wantQueries: 1,
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			transport := &negativeTransport{respond: func(request *mDNS.Msg) *mDNS.Msg {
+				return nxdomainResponse(request, testCase.headerTTL, testCase.minimum)
+			}}
+			client := newNegativeClient(t, transport)
+
+			var lastResponse *mDNS.Msg
+			for _, qtype := range []uint16{mDNS.TypeA, mDNS.TypeAAAA} {
+				response, err := client.Exchange(context.Background(), transport,
+					negativeQuery("gate.example.", qtype),
+					adapter.DNSQueryOptions{RewriteTTL: testCase.rewriteTTL}, nil)
+				require.NoError(t, err)
+				require.Equal(t, mDNS.RcodeNameError, response.Rcode)
+				lastResponse = response
+			}
+
+			require.Equal(t, testCase.wantQueries, transport.count(),
+				"upstream queries: the widening gate must read the SOA before rewrite_ttl touched it")
+			if testCase.wantQueries == 1 {
+				// Widening is allowed, and the lifetime is still the rewritten one. Moving the
+				// gate must not silently change the cache lifetime, which is a separate
+				// open question about the public semantics.
+				soaTTL, hasSOA := extractNegativeTTL(lastResponse)
+				require.True(t, hasSOA, "a widened verdict must still carry its SOA")
+				require.LessOrEqual(t, soaTTL, uint32(30),
+					"the rewritten lifetime, not the authoritative 300s, still bounds the verdict")
+			}
+		})
+	}
+}
+
 // --- persistent backend (§12) ---------------------------------------------------
 
 // persistentStore is a fake adapter.DNSCacheStore, standing in for a real persistent
