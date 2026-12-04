@@ -59,9 +59,9 @@
     },
     {
       "module": "github.com/sagernet/sing-anytls",
-      "pinned": "cb3053046f30",
+      "pinned": "63e840ef247f",
       "target": "github.com/Piggy-Cat-bit-shadow/sing-anytls",
-      "version": "v0.0.0-20261204203231-cb3053046f30"
+      "version": "v0.0.0-20261204215315-63e840ef247f"
     },
     {
       "module": "github.com/enfein/mieru/v3",
