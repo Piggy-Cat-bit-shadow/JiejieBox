@@ -752,6 +752,16 @@ type failoverAttemptState struct {
 // It is transparent to every other reader: Unwrap returns the original cause, so RetryThisFlow,
 // adapter.IsCallerCancellation, the failure facts and the caller's own errors.Is all keep reading
 // exactly the error they read before. Only failoverExhausted looks for the marker.
+//
+// # Which attempt the marker carries
+//
+// The DECISIVE one, because the ancestor reads it to answer "is a reclaim worth spending?".
+// The ordinary shape is two retryable first-hop failures: the marker carries the first member's
+// error, exactly as a failed retry reports it, and the ancestor may replace the exhausted chain.
+// When the alternate's failure ends the flow - a target-side result, a caller cancellation, a
+// connection that answered and closed: anything RetryThisFlow refuses - the marker carries that
+// alternate's error instead. Carrying the retryable first-hop error there would let the ancestor
+// spend its reclaim after the decisive attempt had already proved another member cannot help.
 type failoverExhaustedError struct {
 	cause error
 }
@@ -859,7 +869,9 @@ func (g *LoadBalance) FailoverEnabled() bool {
 // Two failed attempts are two facts, and each member is penalised for its own. The error the
 // caller sees is the FIRST one, because that is the failure of the member the group chose:
 // reporting the alternate's error would describe a member the caller never heard of and hide
-// the fact that the preferred choice is the one that failed.
+// the fact that the preferred choice is the one that failed. The one exception is the nested
+// exhaustion marker below: when the alternate is what decided the flow, the marker carries ITS
+// error, because the ancestor reads that error to decide whether a reclaim is worth spending.
 func (g *LoadBalance) DialWithFailover(ctx context.Context, metadata *adapter.InboundContext, network string, destination M.Socksaddr) (net.Conn, error) {
 	if !g.failover {
 		// Both call sites refuse to reach here on an unopted group, so this is the honest
@@ -959,13 +971,22 @@ func (g *LoadBalance) DialWithFailover(ctx context.Context, metadata *adapter.In
 		if spentLastAlternate && !failoverExhausted(err) {
 			// The flow's last attempt at this level is gone, so the group that chose this one
 			// has to decide whether to reclaim the alternate and replace the whole chain. The
-			// marker unwraps to the original failure, so the error a caller finally sees is
-			// still the first member's error, exactly as the contract above states.
+			// marker must carry the failure that DECIDES the flow: the ordinary shape is two
+			// retryable first-hop failures, where the first member's error is what the caller
+			// sees, but an alternate that ends the flow - a target-side answer, a caller
+			// cancellation, anything RetryThisFlow refuses - is the decisive attempt. Keeping
+			// the retryable first-hop error in that case would tell the ancestor "another
+			// member could help" after the decisive attempt had already proved it cannot, and
+			// the ancestor would spend its reclaim on a destination that answered.
 			//
 			// A failure that already carries the fact (a nested group deeper in the chain
 			// reported its own exhaustion) is returned as it is: one marker is enough, and
 			// stacking a second would only make the chain noisier.
-			return nil, &failoverExhaustedError{cause: err}
+			cause := err
+			if !RetryThisFlow(alternateErr) {
+				cause = alternateErr
+			}
+			return nil, &failoverExhaustedError{cause: cause}
 		}
 		return nil, err
 	}

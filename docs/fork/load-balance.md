@@ -229,8 +229,11 @@ nested alternate, the reclaim — and an outage never becomes a walk of the memb
 is a field on the same attempt state, not a second budget.
 
 The retry runs on the caller's context, so it shares the remaining deadline. If the alternate also
-fails, the **original** error is returned: that is the failure of the member the group chose. A
-successful fallback moves the selection (the rotation, or the sticky pin) and is logged.
+fails, the **original** error is returned: that is the failure of the member the group chose. The
+one exception is the nested reclaim above: when the alternate's failure is terminal for the flow —
+a target-side answer, a caller cancellation — the decisive error is what travels upward, so the
+outer group does not spend its reclaim on a failure another member cannot cure. A successful
+fallback moves the selection (the rotation, or the sticky pin) and is logged.
 
 The retry lives behind the optional `adapter.FailoverOutboundGroup` capability, which the route
 path asks the matched outbound for and which a group only advertises when its configuration opted
