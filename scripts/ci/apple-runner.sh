@@ -50,15 +50,6 @@ hosted_reason() {
   exit 0
 }
 
-# An explicit request wins over the online check: `hosted` exists so a build can run on GitHub's
-# images even while this account's Mac is awake, and it must not depend on the runner API at all.
-mode="${APPLE_RUNNER_MODE:-auto}"
-case "$mode" in
-  auto) ;;
-  hosted) hosted_reason "APPLE_RUNNER_MODE=hosted was requested for this run" ;;
-  *) hosted_reason "APPLE_RUNNER_MODE=$mode is not a known mode (expected auto or hosted)" ;;
-esac
-
 if [ -z "${GH_TOKEN:-}" ]; then
   hosted_reason "APPLE_RUNNER_TOKEN is not set"
 fi
