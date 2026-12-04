@@ -4,6 +4,7 @@ package tailscale
 
 import (
 	"net/netip"
+	"time"
 
 	"github.com/sagernet/sing-box/adapter"
 	C "github.com/sagernet/sing-box/constant"
@@ -159,6 +160,7 @@ func (t *Endpoint) WritePackets(packets [][]byte) error {
 	if !t.started.Load() {
 		return E.New("Tailscale is not ready yet")
 	}
+	t.lastActivity.Store(time.Now().UnixNano())
 	t.requestResume()
 	unmatched, err := t.wgEngine.InputPackets(packets)
 	if err != nil || len(unmatched) == 0 {

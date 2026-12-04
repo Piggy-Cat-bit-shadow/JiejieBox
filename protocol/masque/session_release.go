@@ -75,6 +75,7 @@ package masque
 
 import (
 	"sync"
+	"time"
 
 	"github.com/sagernet/sing-box/transport/device"
 	E "github.com/sagernet/sing/common/exceptions"
@@ -205,6 +206,10 @@ func (c *ClientEndpoint) retireSession() {
 	if !ok {
 		return
 	}
+	// Recorded before the release attempt, because the timestamp means "the carrier ended", not "the
+	// stack was freed": a refused release leaves a built stack that the residency budget may reclaim
+	// later, and this is the clock that orders it against other idle expansions.
+	c.lastExpansionUse.Store(time.Now().UnixNano())
 	tunnelDevice := c.device
 	if tunnelDevice == nil {
 		// The endpoint was never initialized, so no stack can exist. Counted as empty rather than as a

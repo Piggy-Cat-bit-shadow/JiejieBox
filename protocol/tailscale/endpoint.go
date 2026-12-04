@@ -75,6 +75,20 @@ func RegisterEndpoint(registry *endpoint.Registry) {
 	endpoint.Register[option.TailscaleEndpointOptions](registry, C.TypeTailscale, NewEndpoint)
 }
 
+// tailscaleBackend is the slice of *ipnlocal.LocalBackend the on-demand suspend/resume machine uses.
+//
+// It is an interface rather than the concrete pointer for one reason: the machine has to be
+// exercisable without a control plane. A unit test can then drive "running -> suspended -> resumed"
+// through the same code the product runs, instead of re-implementing the decision beside it. The
+// production value is ALWAYS the real *ipnlocal.LocalBackend (the compile-time assertion below).
+type tailscaleBackend interface {
+	State() ipn.State
+	EditPrefs(*ipn.MaskedPrefs) (ipn.PrefsView, error)
+	WatchNotifications(context.Context, ipn.NotifyWatchOpt, func(), func(*ipn.Notify) bool)
+}
+
+var _ tailscaleBackend = (*ipnlocal.LocalBackend)(nil)
+
 type Endpoint struct {
 	endpoint.Adapter
 	ctx               context.Context
@@ -111,14 +125,25 @@ type Endpoint struct {
 	sshServerInstance *tailssh.Server
 	sshServerOptions  *option.TailscaleSSHServerOptions
 	taildrop          *taildropManager
-	localBackend      atomic.Pointer[ipnlocal.LocalBackend]
-	onDemand          bool
-	suspendAccess     sync.Mutex
-	idleRequested     atomic.Bool
-	suspendPending    atomic.Bool
-	resumeDone        chan struct{}
-	resumePending     atomic.Bool
-	suspended         atomic.Bool
+	// localBackend is the backend the on-demand machine drives, or nil before postStart/after
+	// teardown. It is guarded by suspendAccess, which every reader and both writers already take:
+	// see setLocalBackend. backendPresent is its lock-free mirror for the residency observation,
+	// which must not block on a suspension that is in progress.
+	localBackend   tailscaleBackend
+	backendPresent atomic.Bool
+	onDemand       bool
+	suspendAccess  sync.Mutex
+	idleRequested  atomic.Bool
+	suspendPending atomic.Bool
+	resumeDone     chan struct{}
+	resumePending  atomic.Bool
+	suspended      atomic.Bool
+	// activeDials counts dials inside this endpoint (including one waiting for a resume). It is the
+	// in-use signal the residency budget reads, and the condition Evict refuses on: suspending the
+	// backend between resume and the actual dial would fail a connection the caller already started.
+	activeDials atomic.Int32
+	// lastActivity is the wall clock of the last dial or inbound batch, for the budget's LRU order.
+	lastActivity atomic.Int64
 
 	systemInterface     bool
 	systemInterfaceName string
@@ -370,9 +395,9 @@ func (t *Endpoint) postStart(scope *adapter.Scope) error {
 	}
 	scope.Add(t.server.Close)
 	localBackend := t.server.ExportLocalBackend()
-	t.localBackend.Store(localBackend)
+	t.setLocalBackend(localBackend)
 	scope.Add(func() error {
-		t.localBackend.Store(nil)
+		t.setLocalBackend(nil)
 		return nil
 	})
 	scope.Add(func() error {
@@ -645,6 +670,16 @@ func (t *Endpoint) OnDemand() bool {
 	return t.onDemand
 }
 
+// setLocalBackend publishes the backend the on-demand machine drives. It is the only writer of
+// localBackend; the lock it takes is the same one every reader already holds, so a suspension that
+// is deciding against the old value cannot interleave with a teardown that clears it.
+func (t *Endpoint) setLocalBackend(localBackend tailscaleBackend) {
+	t.suspendAccess.Lock()
+	t.localBackend = localBackend
+	t.backendPresent.Store(localBackend != nil)
+	t.suspendAccess.Unlock()
+}
+
 func (t *Endpoint) SetKeepIdleConnections(keep bool) {
 	wasIdleRequested := t.idleRequested.Swap(!keep)
 	if !keep {
@@ -693,7 +728,7 @@ func (t *Endpoint) suspendLocked() {
 	if t.suspended.Load() || t.resumeDone != nil {
 		return
 	}
-	localBackend := t.localBackend.Load()
+	localBackend := t.localBackend
 	if localBackend == nil || localBackend.State() != ipn.Running {
 		// Not ready yet. The request must survive: clearing the flag here would leave the endpoint
 		// resumed forever, which is the bug this flag exists to prevent.
@@ -726,7 +761,7 @@ func (t *Endpoint) resume(ctx context.Context) error {
 	}
 	resumeDone := t.resumeDone
 	if resumeDone == nil {
-		localBackend := t.localBackend.Load()
+		localBackend := t.localBackend
 		if localBackend == nil {
 			t.suspendAccess.Unlock()
 			return E.New("Tailscale is not ready yet")
@@ -755,7 +790,7 @@ func (t *Endpoint) resume(ctx context.Context) error {
 	return nil
 }
 
-func (t *Endpoint) awaitRunning(localBackend *ipnlocal.LocalBackend, resumeDone chan struct{}) {
+func (t *Endpoint) awaitRunning(localBackend tailscaleBackend, resumeDone chan struct{}) {
 	running := localBackend.State() == ipn.Running
 	if !running {
 		watchCtx, cancel := context.WithTimeout(t.ctx, C.TCPTimeout)
@@ -798,6 +833,9 @@ func (t *Endpoint) DialContext(ctx context.Context, network string, destination 
 	if !t.started.Load() {
 		return nil, E.New("Tailscale is not ready yet")
 	}
+	t.activeDials.Add(1)
+	defer t.activeDials.Add(-1)
+	t.lastActivity.Store(time.Now().UnixNano())
 	resumeErr := t.resume(ctx)
 	if resumeErr != nil {
 		return nil, resumeErr
@@ -855,6 +893,9 @@ func (t *Endpoint) listenPacketWithAddress(ctx context.Context, destination M.So
 	if !t.started.Load() {
 		return nil, E.New("Tailscale is not ready yet")
 	}
+	t.activeDials.Add(1)
+	defer t.activeDials.Add(-1)
+	t.lastActivity.Store(time.Now().UnixNano())
 	resumeErr := t.resume(ctx)
 	if resumeErr != nil {
 		return nil, resumeErr

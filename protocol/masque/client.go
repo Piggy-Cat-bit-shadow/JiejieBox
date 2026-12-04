@@ -117,6 +117,10 @@ type ClientEndpoint struct {
 	// endpoint owns. See session_release.go: Release has exactly one product caller, the
 	// retirement transition, and it is the reason a session ending frees the stack.
 	sessionLifecycle sessionLifecycle
+	// lastExpansionUse is the wall clock of the last transition after which this endpoint's stack
+	// was no longer carried by a session. The residency observation uses it for the budget's LRU
+	// order; it is written on the session-loop goroutine in retireSession.
+	lastExpansionUse atomic.Int64
 }
 
 type clientState struct {
