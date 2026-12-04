@@ -23,7 +23,28 @@ func buildBaseQUICOptions(options option.QUICOptions) qtls.QUICOptions {
 	}
 }
 
-func buildInboundQUICOptions(options option.HysteriaInboundOptions) qtls.QUICOptions {
+// validateQUICBounds is the one place hysteria v1 applies the shared QUIC bounds check.
+//
+// Every other public carrier of option.QUICOptions runs option.ValidateQUICOptions before it narrows
+// the numbers - the HTTP outbound, `http_clients`, transport/http and both MASQUE endpoints. Hysteria
+// v1 was the last constructor that did not, and the narrowing here is not benign:
+//
+//	InitialPacketSizeCeiling  uint16(65536) == 0 removes the cap instead of enforcing it
+//	InitialPacketSize         uint16(65536) == 0 makes quic-go fall back to its own size
+//	StreamReceiveWindow       int32() clamps anything above MaxInt32 (and a negative JSON value
+//	                          already arrived as a huge unsigned one)
+//	idle_timeout/keep_alive   a negative duration reaches quic.Config unchanged
+//
+// A shared check is deliberate: a second derivation here would be a second source of truth for
+// values the rest of the tree already agreed on.
+func validateQUICBounds(quicOptions option.QUICOptions) error {
+	return option.ValidateQUICOptions(quicOptions.HTTP2Options, quicOptions)
+}
+
+func buildInboundQUICOptions(options option.HysteriaInboundOptions) (qtls.QUICOptions, error) {
+	if err := validateQUICBounds(options.QUICOptions); err != nil {
+		return qtls.QUICOptions{}, err
+	}
 	quicOptions := buildBaseQUICOptions(options.QUICOptions)
 	if quicOptions.ConnectionReceiveWindow == 0 {
 		quicOptions.ConnectionReceiveWindow = options.ReceiveWindowConn //nolint:staticcheck
@@ -37,7 +58,7 @@ func buildInboundQUICOptions(options option.HysteriaInboundOptions) qtls.QUICOpt
 	if !quicOptions.DisablePathMTUDiscovery {
 		quicOptions.DisablePathMTUDiscovery = options.DisableMTUDiscovery //nolint:staticcheck
 	}
-	return quicOptions
+	return quicOptions, nil
 }
 
 // outboundPacketSizing is what a proven lower path does to this connection's own QUIC packet.
@@ -137,6 +158,13 @@ func outboundPathCapacity(ctx context.Context, detour string, configuredInitial,
 // precedence: `qtls.ApplyQUICOptions` applies it over both halves, because that is the operator's
 // explicit configuration.
 func buildOutboundQUICOptions(ctx context.Context, logger log.ContextLogger, options option.HysteriaOutboundOptions) (qtls.QUICOptions, error) {
+	// The shared validator owns every numeric bound of the option set, including the ceiling's lower
+	// end that used to be checked by hand here. It runs before the legacy fallbacks and before the
+	// detour capacity, so an unrepresentable OPERATOR value is reported as such rather than being
+	// changed by this layer first. See validateQUICBounds for the narrowing each field undergoes.
+	if err := validateQUICBounds(options.QUICOptions); err != nil {
+		return qtls.QUICOptions{}, err
+	}
 	quicOptions := buildBaseQUICOptions(options.QUICOptions)
 	if quicOptions.ConnectionReceiveWindow == 0 {
 		quicOptions.ConnectionReceiveWindow = options.ReceiveWindowConn //nolint:staticcheck
@@ -146,19 +174,6 @@ func buildOutboundQUICOptions(ctx context.Context, logger log.ContextLogger, opt
 	}
 	if !quicOptions.DisablePathMTUDiscovery {
 		quicOptions.DisablePathMTUDiscovery = options.DisableMTUDiscovery //nolint:staticcheck
-	}
-	// This outbound is now the one place the ceiling becomes effective (the base builder is shared
-	// with the inbound and never copied it), so its lower bound is enforced here: quic-go raises an
-	// Initial below 1200 and then this ceiling lowers it AGAIN, which would leave a handshake no
-	// conforming peer accepts. The upper bound is safe without a check - sing-quic clamps it to
-	// MaxUint16 - while the lower one is not. See option.ValidateQUICOptions for the same rule where
-	// a carrier calls it (the MASQUE constructor); hysteria v1 never did, and this is the one value
-	// whose effectiveness this change introduces.
-	if configuredCeiling := options.InitialPacketSizeCeiling; configuredCeiling != 0 &&
-		configuredCeiling < dialer.MinimumQUICInitialPacketSize {
-		return qtls.QUICOptions{}, E.New("hysteria: initial_packet_size_ceiling must be 0 (unset) or at least ",
-			dialer.MinimumQUICInitialPacketSize, ", got ", configuredCeiling,
-			"; a ceiling below the QUIC minimum cannot be honoured and must not be clamped")
 	}
 	// The base builder is shared with the inbound, so the ceiling field is read here: the outbound is
 	// the side that owns an outer QUIC connection to a server it reaches through a detour.

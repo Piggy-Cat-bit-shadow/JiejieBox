@@ -69,6 +69,13 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 	} else {
 		udpTimeout = C.UDPTimeout
 	}
+	// Validate the constructor-supplied QUIC bounds before the service narrows them. The shared
+	// validator is the same one every other carrier calls; the server side used to accept a
+	// 65536 ceiling and a negative keep-alive silently, exactly like the outbound.
+	quicOptions, err := buildInboundQUICOptions(options)
+	if err != nil {
+		return nil, err
+	}
 	service, err := hysteria.NewService[int](hysteria.ServiceOptions{
 		Context:       ctx,
 		Logger:        logger,
@@ -76,7 +83,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		ReceiveBPS:    receiveBps,
 		XPlusPassword: options.Obfs,
 		TLSConfig:     tlsConfig,
-		QUICOptions:   buildInboundQUICOptions(options),
+		QUICOptions:   quicOptions,
 		UDPTimeout:    udpTimeout,
 		Handler:       inbound,
 	})
