@@ -132,6 +132,12 @@ func NewCommandServer(handler CommandServerHandler, platformInterface PlatformIn
 	service.MustRegister[*oomkiller.Recorder](ctx, oomRecorder)
 	oomRecorder.Start()
 	server.oomRecorder = oomRecorder
+	// The published tunnel generation is tied to the Box that opened the device, not to the
+	// process. A configuration apply that keeps the running instance (unchanged / applied_live, or
+	// a failure that retained it) must keep the device's identity and its one-report entitlement;
+	// a rebuild must retire them. This reader is how the generation knows which Box is serving;
+	// see tunnelGeneration.
+	server.platformWrapper.tunGeneration.setInstanceIdentity(server.currentInstanceID)
 	server.managedService = daemon.NewManagedService(daemon.ManagedServiceOptions{
 		Handler:     (*platformHandler)(server),
 		Debug:       sDebug,
@@ -396,10 +402,17 @@ func (s *CommandServer) ApplyServiceChangeReportWithRequest(requestID string, co
 
 // applyServiceChange is the one implementation behind the exported entry points.
 func (s *CommandServer) applyServiceChange(requestID string, configContent string, options *OverrideOptions) (*daemon.ServiceChangeReport, error) {
-	// A configuration apply replaces the tunnel. Invalidate the old generation before the Box is
-	// rebuilt so a failure still in flight from the old stack cannot cancel the replacement; the
-	// new stack publishes its own generation from OpenInterface.
-	s.platformWrapper.tunGeneration.invalidate()
+	// A configuration apply does NOT retire the published TUN generation up front.
+	//
+	// The daemon decides, from its plan and before it touches the Box, whether this attempt applies
+	// the change to the running Box (`unchanged`/`applied_live`, and a failure that retains it) or
+	// needs a replacement. Only that decision may retire a device: on the live path nothing
+	// publishes a replacement, so a generation retired before the attempt has no successor and the
+	// first failure report of a TUN that is still running is dropped (HK-P1-03-R3-LIVE). A
+	// replacement publishes its own device from OpenInterface, which retires the old one by
+	// identity; `retireTunnelGenerationAfterApply` below retires it only when the attempt is known
+	// to have left nothing running. See tunnelGeneration.
+	previousDevice := s.platformWrapper.tunGeneration.publishedDevice()
 	saveConfigSnapshot(configContent)
 	if s.powerManager.Recorder() != nil {
 		copyConfigSnapshot(filepath.Join(sWorkingPath, powerreport.DraftDirectoryName))
@@ -410,6 +423,7 @@ func (s *CommandServer) applyServiceChange(requestID string, configContent strin
 		ExcludePackage:  iteratorToArray(options.ExcludePackage),
 		LoopbackAddress: parseLoopbackAddresses(options.LoopbackAddress),
 	})
+	s.retireTunnelGenerationAfterApply(report, previousDevice)
 	if err != nil {
 		// The report is returned with the error: a failed attempt still has a state worth
 		// reporting (which document runs, whether the previous one was retained, and why).
@@ -419,6 +433,63 @@ func (s *CommandServer) applyServiceChange(requestID string, configContent strin
 	// the Box that now exists. See rememberDeviceLevel.
 	s.restoreDeviceLevel()
 	return report, nil
+}
+
+// retireTunnelGenerationAfterApply applies the daemon's receipt to the published device generation.
+//
+// # What each outcome means for the device
+//
+//   - `unchanged` / `applied_live`: the daemon kept the running Box, so the device it published is
+//     still the platform's tunnel and its consumed entitlement stays consumed. Nothing is retired.
+//   - `started` / `restarted` / `recovered`: a Box was built and started, and its own
+//     OpenInterface published the replacement device. Nothing is retired here either - retiring
+//     "the old generation" at this point would retire the NEW device, which is the opposite defect.
+//   - `failed` / `interrupted`: the running Box may have been closed before the candidate was
+//     built. This is a real close, so the device is retired - but only when the attempt left
+//     NOTHING running (a failure that retained the running configuration still owns its device),
+//     and only while the generation still names the device the attempt started from (a concurrent
+//     start that published its own device must not be retired by this attempt's ending).
+//
+// The daemon's status is the receipt; the lifecycle is the authority. The status is used here
+// because it is the only place the "kept the Box" and "built a replacement" outcomes are
+// distinguishable without re-reading the plan after the fact - and because a new status added
+// later must be classified deliberately rather than defaulting to "retire".
+func (s *CommandServer) retireTunnelGenerationAfterApply(report *daemon.ServiceChangeReport, previousDevice tun.Tun) {
+	if report == nil {
+		return
+	}
+	switch report.Status {
+	case daemon.ServiceChangeStatusUnchanged, daemon.ServiceChangeStatusAppliedLive,
+		daemon.ServiceChangeStatusStarted, daemon.ServiceChangeStatusRestarted,
+		daemon.ServiceChangeStatusRecovered:
+		return
+	}
+	s.retireTunnelGenerationIfStopped(previousDevice)
+}
+
+// retireTunnelGenerationIfStopped retires previousDevice when nothing is running after an
+// operation that could have stopped the Box.
+//
+// It is the conditional stop boundary shared by the apply and the two reload entries: a call that
+// keeps the running Box must keep its device, and only a call that left nothing running retires
+// the one that was current before it.
+func (s *CommandServer) retireTunnelGenerationIfStopped(previousDevice tun.Tun) {
+	if s.StartedService.Instance() != nil {
+		return
+	}
+	s.platformWrapper.tunGeneration.invalidateDevice(previousDevice)
+}
+
+// currentInstanceID names the Box instance serving right now, or "" when none is.
+//
+// It is read on the engine goroutine from the failure handler, so it is a plain lifecycle read:
+// StartedService.ServiceIdentity takes the service lock for one comparison value and calls into
+// nothing.
+func (s *CommandServer) currentInstanceID() string {
+	if s.StartedService == nil {
+		return ""
+	}
+	return s.StartedService.ServiceIdentity().InstanceID
 }
 
 func (s *CommandServer) CloseService() error {
@@ -878,8 +949,17 @@ func (h *platformHandler) ServiceStop() error {
 }
 
 func (h *platformHandler) ServiceReload(ctx context.Context) error {
-	(*CommandServer)(h).platformWrapper.tunGeneration.invalidate()
-	return (*CommandServer)(h).handler.ServiceReload()
+	server := (*CommandServer)(h)
+	// The platform owns what a reload means: it may restart the Box, apply the change live, or
+	// decide nothing needs to happen. The generation follows that lifecycle - a restart publishes
+	// its own device, a live apply publishes nothing and must keep the device - so the reload entry
+	// retires the device only when the reload left nothing running. Retiring before the platform
+	// has decided dropped the first report of a tunnel the reload kept (HK-P1-03-R3-LIVE); see
+	// tunnelGeneration.
+	previousDevice := server.platformWrapper.tunGeneration.publishedDevice()
+	err := server.handler.ServiceReload()
+	server.retireTunnelGenerationIfStopped(previousDevice)
+	return err
 }
 
 // ServiceReloadWithRequest runs the same platform reload the legacy entry runs, and observes the
@@ -889,8 +969,9 @@ func (h *platformHandler) ServiceReloadWithRequest(ctx context.Context, requestI
 	server := (*CommandServer)(h)
 	previous := server.StartedService.ServiceIdentity()
 	stale := expectedInstanceID != "" && expectedInstanceID != previous.InstanceID
-	server.platformWrapper.tunGeneration.invalidate()
+	previousDevice := server.platformWrapper.tunGeneration.publishedDevice()
 	err := server.handler.ServiceReload()
+	server.retireTunnelGenerationIfStopped(previousDevice)
 	if err != nil {
 		return nil, err
 	}

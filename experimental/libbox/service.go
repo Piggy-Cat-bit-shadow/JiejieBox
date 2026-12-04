@@ -37,42 +37,89 @@ var _ adapter.PlatformInterface = (*platformInterfaceWrapper)(nil)
 //
 // # Validity and invalidation
 //
-// Only the published device is current. invalidate clears it when the service is about to be
-// stopped or replaced - CommandServer.CloseService, a configuration apply, and the platform's
-// stop/reload handlers - so a report that is still in flight when the shutdown starts is
-// dropped instead of cancelling a tunnel that is already going away. A replacement publishes
-// its own generation, and the old token never matches again.
+// A generation is current while the device it published is the one the RUNNING Box opened. Two
+// things end it: a replacement publishes its own device (the old token never matches again), and
+// the service stops (`invalidate`). Nothing else retires a generation - in particular, a
+// configuration apply does NOT. The daemon decides from the plan whether the change is applied to
+// the running Box (`applied_live`/`unchanged`, same Box, same TUN) or needs a rebuild, and a
+// generation retired before that decision drops the first failure report of a tunnel that is
+// still running (HK-P1-03-R3-LIVE).
+//
+// # Why the device alone cannot decide, and what does
+//
+// The device is not enough on the rebuild path: after the old Box is closed and before the
+// replacement's OpenInterface runs, the last published device is still the old one, and a report
+// already in flight from the old stack would match it. The generation therefore records the
+// identity of the Box instance that published the device, and a report is accepted only while
+// that instance is still the one serving. The daemon clears its instance BEFORE it closes the old
+// Box (`StartedService.applyServiceChange`), so this covers the rebuild window from the moment the
+// old stack loses its owner, without a retirement guessed before the apply.
 //
 // # Late and duplicate reports
 //
 // claim decides whether a report may reach the platform: the reporting device must be the
-// current one, and the current generation must not have reported yet. Everything else is a
-// late report from a replaced generation, a report from a stack that is not this tunnel
-// (WireGuard and the other MemoryTun stacks in the same process inherit the same context
-// handler and carry their own device), or a second reporter for the same failure, and is
+// current one, the Box that published it must still be the one running, and the current
+// generation must not have reported yet. Everything else is a late report from a replaced
+// generation, a report from a Box that a rebuild already closed, a report from a stack that is
+// not this tunnel (WireGuard and the other MemoryTun stacks in the same process inherit the same
+// context handler and carry their own device), or a second reporter for the same failure, and is
 // dropped by the caller with a log line.
 //
-// The Go stack already suppresses a report whose Close won the race and already reports at
-// most once per stack (sync.Once). This token is the other half: it covers what the stack
-// cannot see - which device is the platform's current tunnel, and whether that tunnel has
+// The Go stack already suppresses a report whose Close won the race and already reports at most
+// once per stack (sync.Once). This token is the other half: it covers what the stack cannot see -
+// which device is the platform's current tunnel, which Box owns it, and whether that tunnel has
 // already been replaced underneath a stack that is still running.
 type tunnelGeneration struct {
 	access   sync.Mutex
 	device   tun.Tun
 	number   uint64
 	reported bool
+	// instanceIdentity names the Box instance that is serving right now, or "" when none is. It is
+	// installed once by NewCommandServer; nil means the generation is not tied to a service (a
+	// bare wrapper in a unit test), and the device alone decides, which is that shape's contract.
+	instanceIdentity func() string
+	// instance is the identity published with the device. Empty before the first publish and
+	// after an invalidation.
+	instance string
 }
 
 // publish makes device the current generation and returns its number. The device must be the
 // pointer tun.New returned: device identity is an interface comparison, and every device the
 // constructor returns is a pointer, so the comparison is the pointer's identity.
 func (g *tunnelGeneration) publish(device tun.Tun) uint64 {
+	instance := g.currentInstance()
 	g.access.Lock()
 	defer g.access.Unlock()
 	g.number++
 	g.device = device
+	g.instance = instance
 	g.reported = false
 	return g.number
+}
+
+// setInstanceIdentity installs the reader that names the serving Box instance. NewCommandServer
+// calls it once, before any Box can publish or report.
+func (g *tunnelGeneration) setInstanceIdentity(identity func() string) {
+	g.access.Lock()
+	g.instanceIdentity = identity
+	g.access.Unlock()
+}
+
+// currentInstance reads the identity of the Box that is serving right now.
+//
+// The reader is invoked OUTSIDE the generation lock: it reads the service's own lifecycle state,
+// and holding this lock across that read would order a platform callback's claim against a
+// reload's instance change in a way neither side expects. The value is used as an equality probe,
+// so a read that races the change can only make the answer stale by the instant it took to read,
+// never match a different Box.
+func (g *tunnelGeneration) currentInstance() string {
+	g.access.Lock()
+	identity := g.instanceIdentity
+	g.access.Unlock()
+	if identity == nil {
+		return ""
+	}
+	return identity()
 }
 
 // invalidate clears the current device. It is idempotent and safe before any publish: a stop
@@ -80,17 +127,46 @@ func (g *tunnelGeneration) publish(device tun.Tun) uint64 {
 func (g *tunnelGeneration) invalidate() {
 	g.access.Lock()
 	g.device = nil
+	g.instance = ""
 	g.access.Unlock()
+}
+
+// invalidateDevice clears the generation only while it still names device.
+//
+// This is the form used at a stop boundary reached AFTER an operation that may race a start: an
+// unconditional invalidation there could clear a device a concurrent start has just published,
+// which is the same class of defect as retiring before the outcome is known.
+func (g *tunnelGeneration) invalidateDevice(device tun.Tun) {
+	if device == nil {
+		return
+	}
+	g.access.Lock()
+	if g.device == device {
+		g.device = nil
+		g.instance = ""
+	}
+	g.access.Unlock()
+}
+
+// publishedDevice returns the device the generation currently names, or nil.
+func (g *tunnelGeneration) publishedDevice() tun.Tun {
+	g.access.Lock()
+	defer g.access.Unlock()
+	return g.device
 }
 
 // claim reports whether the failure observed on device is the first report of the current
 // generation, and why not when it is not. The status exists for the log line: a report from a
-// replaced tunnel and a duplicate report of the live tunnel are both dropped, but they mean
-// different things to whoever reads the log.
+// replaced tunnel, a report from a Box that a rebuild already closed, and a duplicate report of
+// the live tunnel are all dropped, but they mean different things to whoever reads the log.
 func (g *tunnelGeneration) claim(device tun.Tun) (uint64, tunnelGenerationClaim) {
+	instance := g.currentInstance()
 	g.access.Lock()
 	defer g.access.Unlock()
 	if device == nil || g.device == nil || g.device != device {
+		return g.number, tunnelGenerationNotCurrent
+	}
+	if g.instanceIdentity != nil && g.instance != instance {
 		return g.number, tunnelGenerationNotCurrent
 	}
 	if g.reported {

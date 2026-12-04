@@ -56,15 +56,19 @@ type PlatformInterface interface {
 // # The generation contract of the callback
 //
 // A TUN stack is one tunnel generation. libbox allocates the generation in OpenInterface (the
-// device it just built is the generation's identity), invalidates it before a stop or a
-// replacement, and calls ReportTunFailure at most once per generation:
+// device it just built is the generation's identity) and calls ReportTunFailure at most once per
+// generation. The generation is current while the Box that opened it is still the one serving: a
+// stop retires it, and a replacement publishes its own device, which is what makes the old one a
+// late report. A configuration apply that keeps the running Box (`unchanged`/`applied_live`, or a
+// failure that retained it) keeps the generation, including its consumed report.
 //
 //   - a report from a device that is not the current generation's device is a late report
-//     from a replaced or stopped tunnel and is dropped;
+//     from a replaced tunnel and is dropped;
+//   - a report from a device whose Box a rebuild already closed is dropped the same way;
 //   - the second report of the current generation is dropped;
 //   - an orderly stop or replacement produces no report at all (the Go stack suppresses a
-//     report once it is closed, and libbox invalidates the generation before it asks the
-//     service to close).
+//     report once it is closed, and libbox retires the generation before it asks the service to
+//     close).
 //
 // ReportTunFailure runs on the goroutine that observed the engine exit and must not block.
 // The reason is non-empty and carries the underlying cause (for example "go: engine read:

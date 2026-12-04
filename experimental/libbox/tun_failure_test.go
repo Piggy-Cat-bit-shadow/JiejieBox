@@ -130,8 +130,10 @@ func TestTunFailureGenerationOnceAndLateDrop(t *testing.T) {
 		t.Fatalf("%d reports reached the platform, want 2 (the replacement reports once)", got)
 	}
 
-	// Invalidation is what a stop or a configuration apply does before the stack is closed; a
-	// report racing that shutdown must not cancel a tunnel that is already going away.
+	// Invalidation is what a real stop does before the stack is closed; a report racing that
+	// shutdown must not cancel a tunnel that is already going away. (A configuration apply does
+	// not invalidate: it keeps the device when the daemon keeps the Box, and a replacement
+	// publishes its own device. See HK-P1-03-R3-LIVE and tun_generation_apply_test.go.)
 	wrapper.tunGeneration.invalidate()
 	wrapper.reportTunFailure(replacement, errors.New("report racing the stop"))
 	if got := reporter.count(); got != 2 {
