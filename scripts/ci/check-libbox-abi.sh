@@ -447,14 +447,15 @@ VERIFIED_ANDROID_SHA="337641bfb237d6edcdec0b8de7d65873844c2605"
 # overlay reported "already present in the client; nothing to overlay", so the compiled tree is the
 # client as authored rather than an adapted one.
 #
-# Moved from 97505be to dd21eca by the adoption-ordering fix: the provider now holds a core report
-# from the start of an apply until that attempt has adopted the generation the core published, so a
-# report of the replaced generation can no longer cancel its replacement in the gap between publish
-# and adoption (HK-P1-03-R3). It changes the Swift gate and the provider wiring and adds five host
-# tests; it adds no Libbox accessor and changes no existing call site. Layer 4 is run against the
-# checkout this gitlink names by the Apple client run recorded in release/pin-runs.json for this pin
-# set, and that run compiles the same revision for iOS, the self-sign IPA and macOS.
-VERIFIED_APPLE_SHA="dd21ecac6e30ff19e9ba274de41938d8a8ab52c9"
+# Moved from 97505be to 309c2c0 by the adoption-ordering fix: the provider now holds a core report,
+# and a platform bridge report, from the start of an apply until that attempt has adopted the
+# generation (and bridge) the apply published. A report of the replaced generation therefore cannot
+# cancel its replacement in the gap between publish and adoption (HK-P1-03-R3). It changes the Swift
+# gate and the provider wiring and adds seven host tests; it adds no Libbox accessor and changes no
+# existing call site. Layer 4 is run against the checkout this gitlink names by the Apple client run
+# at this pin, recorded in release/pin-runs.json, which also compiles the same revision for iOS, the
+# self-sign IPA and macOS.
+VERIFIED_APPLE_SHA="309c2c07e04f5fc23a602b2260ad9c5e3b72a450"
 
 client_root=""
 skip_client=0
