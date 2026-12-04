@@ -108,3 +108,19 @@ func (c *XorConn) Read(b []byte) (int, error) {
 func (c *XorConn) Upstream() any {
 	return c.Conn
 }
+
+// CloseWrite forwards the write-direction half-close to the transport.
+//
+// XorConn masks five header bytes in every record, so WriterReplaceable() == true would let
+// UnwrapWriter bypass the XOR and hand a raw header to the copy engine - both a wire-format break and
+// a capability lie. The half-close only needs forwarding, exactly as on CommonConn (see its comment
+// for the route-side contract and the full-close fallback when the transport cannot half-close);
+// CommonConn.CloseWrite reaches this method when the appearance is xorpub/random and CommonConn wraps
+// XorConn.
+func (c *XorConn) CloseWrite() error {
+	closeWriter, isCloseWriter := c.Conn.(interface{ CloseWrite() error })
+	if !isCloseWriter {
+		return c.Close()
+	}
+	return closeWriter.CloseWrite()
+}

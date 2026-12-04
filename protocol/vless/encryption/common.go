@@ -173,6 +173,34 @@ func (c *CommonConn) Upstream() any {
 	return c.Conn
 }
 
+// CloseWrite forwards the write-direction half-close to the transport.
+//
+// # Why this and NOT WriterReplaceable
+//
+// Write seals every record before it reaches the transport, so a WriterReplaceable() == true would
+// be a false capability claim: sing's UnwrapWriter would hand route/conn.go the INNER writer and the
+// copy engine would put plaintext on the wire, bypassing the encryption entirely. The absence of
+// WriterReplaceable is what keeps the transform in the write path.
+//
+// What the route actually needs is narrower than replacement: after the upload copy finishes it asks
+// N.UnwrapWriter(destination).(N.WriteCloser) and, when that succeeds, closes only the write half so
+// the response direction keeps reading. Without this method the assertion fails and route/conn.go
+// falls back to destination.Close(), turning a working half-close into a full close. Forwarding the
+// operation is safe because it touches no bytes: the record stream is already terminated by the time
+// a caller half-closes.
+//
+// A transport that cannot express a half-close (the XHTTP stream is the concrete case) falls back to
+// the full close route/conn.go itself performs when the unwrap yields no WriteCloser. Reporting
+// success without closing anything would leave the upload side open, and a request/response peer may
+// wait on that end of stream forever.
+func (c *CommonConn) CloseWrite() error {
+	closeWriter, isCloseWriter := c.Conn.(interface{ CloseWrite() error })
+	if !isCloseWriter {
+		return c.Close()
+	}
+	return closeWriter.CloseWrite()
+}
+
 type AEAD struct {
 	cipher.AEAD
 	Nonce [12]byte
