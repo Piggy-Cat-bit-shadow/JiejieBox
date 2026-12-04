@@ -561,6 +561,30 @@ jobs:
           fi
           echo "PASS: the iOS Apple source is at the resolved commit $APPLE_CLIENT_SHA"
 
+      - name: run the Hako TUN policy tests
+        # The client's `Tests/HakoTunnelTakeover` package is the behaviour check for the three
+        # rules this feature adds: the tunnel-failure takeover (HK-P1-03), the PacketFlow
+        # frame/budget/backoff policy (HK-P1-04) and the Debug start-option rule (HK-P2-03). The
+        # package links the client's own sources, so it tests the tree being built rather than a
+        # copy, and it needs no Libbox and no network.
+        #
+        # The gate is keyed on the FEATURE, not on the runner script: a client pinned before the
+        # feature existed has nothing to run, while a client that carries
+        # `TunnelFailureTakeover.swift` but has lost its package or runner fails here instead of
+        # passing silently. Deleting the tests therefore cannot make this step green.
+        run: |
+          set -euo pipefail
+          if [ ! -f ./clients/apple/Library/Network/TunnelFailureTakeover.swift ]; then
+            echo "the client at $APPLE_CLIENT_SHA predates the Hako TUN feature; no policy package to run"
+            exit 0
+          fi
+          if [ ! -x ./clients/apple/scripts/run-tunnel-takeover-tests.sh ]; then
+            echo "FAIL: the client carries TunnelFailureTakeover.swift but not its policy test runner." >&2
+            echo "      A feature without the suite that pins it is not a candidate." >&2
+            exit 1
+          fi
+          ./clients/apple/scripts/run-tunnel-takeover-tests.sh
+
       - name: download the verified Libbox artifact
         uses: actions/download-artifact@v4
         with:
