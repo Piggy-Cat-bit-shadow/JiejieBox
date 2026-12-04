@@ -273,10 +273,16 @@ func (s *StartedService) openConfigRecovery(directory string) {
 
 // discardPendingCandidate removes a staged candidate that will never be committed, so a later
 // start does not mistake it for an interrupted attempt.
+//
+// This used to reuse Recover(), which is the STARTUP repair: it can roll the active document back
+// to last-good or clear it when nothing validates. Discarding a candidate is not a startup repair,
+// and routing it through Recover meant a failed start could silently change what would start next -
+// or empty the transaction - as a side effect of throwing away a candidate. DiscardPending removes
+// only the staged file; the active and last-good documents are left exactly as they were.
 func (s *StartedService) discardPendingCandidate() {
 	store := s.configStore()
 	if store == nil {
 		return
 	}
-	_, _ = store.Recover()
+	_ = store.DiscardPending()
 }

@@ -38,7 +38,10 @@ func recoveryStoreWithWriteFault(t *testing.T, directory string, refused []byte)
 	store, err := configtx.Open(directory, configtx.Options{
 		Validator: validConfigDocument,
 		WriteFile: func(path string, content []byte) error {
-			if filepath.Base(path) == "active.json" && bytes.Equal(content, refused) {
+			// The active replacement is atomic, so the refused write is seen either at the target or
+			// at its unpublished temporary file; both must leave the previous active published.
+			base := filepath.Base(path)
+			if (base == "active.json" || base == "active.json.tmp") && bytes.Equal(content, refused) {
 				return errors.New("injected: the disk refused the active document")
 			}
 			return os.WriteFile(path, content, 0o644)
