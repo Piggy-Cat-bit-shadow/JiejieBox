@@ -4,11 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"os"
-	"strings"
 	"sync"
 	"time"
 
@@ -36,9 +34,11 @@ const (
 
 	// The HTTP/2 receive parameters are the official endpoint's defaults
 	// (lib/src/settings.rs:801-818, applied in http2_codec.rs:60-77). They are
-	// stated here explicitly because the Go toolchain's defaults are neither
-	// these values nor stable: Go 1.27 advertises MAX_FRAME_SIZE=1 MiB and
-	// INITIAL_WINDOW_SIZE=1 MiB, so an unset http2.Server already drifted once.
+	// stated here explicitly because they are advertised on the wire by this
+	// package's HTTP/2 server (service_http2.go) and are pinned by
+	// TestServerHTTP2SettingsArePinned: the Go toolchain's defaults are neither
+	// these values nor stable (Go 1.27 advertises MAX_FRAME_SIZE=1 MiB and
+	// INITIAL_WINDOW_SIZE=1 MiB).
 	//
 	// Value rationale, answering the one product question this pin raises
 	// ("official or Chrome disguise?"): this is the SERVER half, and a
@@ -101,8 +101,6 @@ type Service struct {
 	handler    Handler
 	users      userTable
 	congestion string
-	h2Server   *http2.Server
-	httpServer *http.Server
 
 	udp *udpBudget
 
@@ -137,18 +135,7 @@ func NewService(options ServiceOptions) (*Service, error) {
 		handler:    options.Handler,
 		congestion: congestion,
 		udp:        newUDPBudget(options.UDPLimits),
-		h2Server: &http2.Server{
-			MaxConcurrentStreams:         serverMaxConcurrentStreams,
-			MaxDecoderHeaderTableSize:    serverHeaderTableSize,
-			MaxReadFrameSize:             serverMaxFrameSize,
-			MaxUploadBufferPerStream:     serverStreamReceiveWindow,
-			MaxUploadBufferPerConnection: serverConnectionReceiveWindow,
-			IdleTimeout:                  serverIdleTimeout,
-		},
-		httpServer: &http.Server{
-			ErrorLog: log.New(serverLogWriter{contextLogger}, "", 0),
-		},
-		closers: make(map[io.Closer]struct{}),
+		closers:    make(map[io.Closer]struct{}),
 	}
 	service.users.update(options.Users)
 	return service, nil
@@ -228,11 +215,10 @@ func (s *Service) serveHTTP2(conn net.Conn, tlsConfig aTLS.ServerConfig) {
 			": ALPN ", negotiated, " is not h2; check tls.alpn or the client's protocol selection")
 		return
 	}
-	s.h2Server.ServeConn(tlsConn, &http2.ServeConnOpts{
-		Context:    s.ctx,
-		BaseConfig: s.httpServer,
-		Handler:    s,
-	})
+	// The HTTP/2 server is this package's own small implementation (service_http2.go): net/http
+	// cannot end a response while the handler is still reading the request, and the tunnel needs
+	// exactly that to deliver a request tail after the target's FIN.
+	s.serveHTTP2Connection(tlsConn)
 }
 
 // Close stops every listener and closes every session; streams and UDP flows
@@ -293,7 +279,7 @@ func writeErrorResponse(writer http.ResponseWriter, statusCode int) {
 
 // ServeHTTP handles one request of an HTTP/2 or HTTP/3 session.
 func (s *Service) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
-	ctx := request.Context()
+	ctx := tunnelContext(request)
 	source := M.ParseSocksaddr(request.RemoteAddr).Unwrap()
 	if request.Method != http.MethodConnect {
 		// A browser or a scanner sees a web server with nothing on it.
@@ -331,7 +317,7 @@ func (s *Service) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	}
 	conn := &ServerConn{
 		reader:      request.Body,
-		writer:      writer,
+		writer:      wrapResponseWriter(writer),
 		source:      source,
 		destination: destination,
 		done:        make(chan struct{}),
@@ -370,6 +356,36 @@ func flush(writer http.ResponseWriter) error {
 	return http.NewResponseController(writer).Flush()
 }
 
+// responseHalfCloser ends a response direction without ending the request direction. Both server
+// carriers implement it: the HTTP/2 server in this package and the HTTP/3 response writer through
+// quic-go's stream hijack. A writer that does not implement it keeps the older full-duplex shape,
+// where the response ends when ServeHTTP returns.
+type responseHalfCloser interface {
+	CloseWrite() error
+}
+
+// wrapResponseWriter attaches the carrier's response half-close capability when the writer offers
+// one. It is replaced by the with_quic half of the package so this file stays build-tag free.
+var wrapResponseWriter = func(writer http.ResponseWriter) http.ResponseWriter {
+	return writer
+}
+
+// tunnelContextKey stores the carrier context that bounds a tunnel's life from the request context.
+// HTTP/2's request context already has the right lifetime (it is canceled by the stream's reset or
+// the connection's close, not by a response FIN). A QUIC stream's context is canceled when its
+// write side closes, which the response half-close does on purpose, so the HTTP/3 carrier stores
+// the connection-lifetime context here and the tunnel keeps reading after its own FIN.
+type tunnelContextKey struct{}
+
+// tunnelContext returns the context that bounds the CONNECT tunnel. The stream's own reset must
+// still end it; the response half-close must not.
+func tunnelContext(request *http.Request) context.Context {
+	if carrierContext, loaded := request.Context().Value(tunnelContextKey{}).(context.Context); loaded {
+		return carrierContext
+	}
+	return request.Context()
+}
+
 // ServerConn is a TCP CONNECT stream on the server side. The answer to the
 // CONNECT is deferred: 200 goes out on the first Read or Write, 502 with an
 // X-Warning on Fail (or on Close before any I/O), so that the client sees a
@@ -385,8 +401,8 @@ type ServerConn struct {
 	responded bool
 	closed    bool
 	// writeClosed marks the response direction as ended (the target's FIN). readEOF marks the
-	// request direction as ended (the client's FIN). Either one alone is a half-close; the response
-	// may only send END_STREAM when BOTH are known, or when the whole connection is closed.
+	// request direction as ended (the client's FIN). Either one alone is a half-close; the stream is
+	// released only when both are known (or the whole connection is closed).
 	writeClosed bool
 	readEOF     bool
 	finished    bool
@@ -477,15 +493,18 @@ func (c *ServerConn) Write(p []byte) (int, error) {
 // direction may still be carrying them. It is the server's FIN, and the reason a target that only
 // half-closes no longer loses the rest of the client's request.
 //
-// # Why the response does not END_STREAM here
+// # Why the response ends here and not at the request EOF
 //
-// Go's net/http HTTP/2 server has no API for ending the response while the handler is still reading
-// the request: the response is ended when ServeHTTP returns, and returning ends the request body too.
-// So this method records the write half as closed and lets the response END_STREAM as soon as the
-// request side also reaches EOF (or the connection is closed) - the equivalent behaviour, with the
-// exact ordering documented. Every response byte is flushed here; what is delayed is only the
-// END_STREAM that tells the client "no more response data", and the client always reaches it: by its
-// own CloseWrite on the ordinary request/response shape, or by the connection close otherwise.
+// The two directions of a CONNECT stream are independent. The client may wait for the response EOF
+// before sending the rest of its request - "read the answer, then upload" - so binding the response
+// end to the request EOF makes the two halves wait for each other. CloseWrite therefore ends the
+// response direction NOW, through the carrier's own half-close capability:
+//   - the HTTP/2 server sends an empty END_STREAM DATA frame for this stream, and keeps reading the
+//     request body;
+//   - the HTTP/3 response writer closes the QUIC stream's send direction, and keeps reading.
+//
+// What remains delayed is only the stream's release: the handler keeps reading until the client's
+// FIN (or reset) arrives, then ServeHTTP returns.
 func (c *ServerConn) CloseWrite() error {
 	c.access.Lock()
 	if c.closed || c.writeClosed {
@@ -497,6 +516,12 @@ func (c *ServerConn) CloseWrite() error {
 	if err == nil {
 		flushErr = flush(c.writer)
 	}
+	halfCloseErr := error(nil)
+	if err == nil && flushErr == nil {
+		if halfCloser, isHalfCloser := c.writer.(responseHalfCloser); isHalfCloser {
+			halfCloseErr = halfCloser.CloseWrite()
+		}
+	}
 	c.writeClosed = true
 	if c.readEOF {
 		c.finishLocked()
@@ -505,7 +530,10 @@ func (c *ServerConn) CloseWrite() error {
 	if err != nil {
 		return wrapWriteError(err)
 	}
-	return wrapWriteError(flushErr)
+	if flushErr != nil {
+		return wrapWriteError(flushErr)
+	}
+	return wrapWriteError(halfCloseErr)
 }
 
 // finishLocked ends ServeHTTP for this stream, which sends the response END_STREAM and releases the
@@ -549,6 +577,12 @@ func (c *ServerConn) Close() error {
 	c.failLocked(nil)
 	c.closed = true
 	c.finishLocked()
+	// A carrier that already took over the response direction (the HTTP/3 hijacked stream) must be
+	// ended here too: the carrier's own handler-return finalization is skipped for a hijacked
+	// stream.
+	if responseCloser, isResponseCloser := c.writer.(interface{ CloseResponse() error }); isResponseCloser {
+		_ = responseCloser.CloseResponse()
+	}
 	c.access.Unlock()
 	return c.reader.Close()
 }
@@ -575,13 +609,4 @@ func (c *ServerConn) SetWriteDeadline(t time.Time) error {
 
 func (c *ServerConn) NeedAdditionalReadDeadline() bool {
 	return true
-}
-
-type serverLogWriter struct {
-	logger logger.ContextLogger
-}
-
-func (w serverLogWriter) Write(p []byte) (int, error) {
-	w.logger.Debug("trusttunnel: ", strings.TrimSpace(string(p)))
-	return len(p), nil
 }

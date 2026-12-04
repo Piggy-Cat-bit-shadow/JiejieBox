@@ -15,15 +15,16 @@ package trusttunnel
 //
 // What is pinned here:
 //   - streamConn.CloseWrite: FIN on the request side, read half still usable, slot still held;
-//   - ServerConn.CloseWrite: target FIN does not close the request side - the target keeps receiving;
+//   - ServerConn.CloseWrite: target FIN ends the RESPONSE direction immediately, the request side
+//     keeps being read, and a client that waits for the response EOF before uploading its tail
+//     still gets that tail delivered;
 //   - full Close is still a reset, not a FIN: the server's read fails instead of reporting EOF.
 //
-// The server half's END_STREAM cannot be sent while the handler still reads the request: Go's
-// net/http HTTP/2 server ends a response only when the handler returns. ServerConn.CloseWrite
-// therefore records the write half as ended and lets the response END_STREAM as soon as the request
-// side also ends (or on Close); the client still receives every response byte, and the target still
-// receives every request byte, which is the behaviour that was missing. The exact ordering is
-// asserted below rather than left implicit.
+// Both server carriers express the response half-close: the HTTP/2 server in service_http2.go
+// sends END_STREAM for the stream while ServeHTTP keeps reading, and the HTTP/3 response writer
+// closes the QUIC stream's send direction (service_quic.go). The ordering is asserted below rather
+// than left implicit; the first test covers the "client FIN first" order, the second the
+// "response EOF first" order.
 
 import (
 	"context"
@@ -226,6 +227,85 @@ func TestServerHalfCloseKeepsTheRequestSideReadable(t *testing.T) {
 			require.Equal(t, "after-the-target-fin", string(target.receivedBytes()),
 				"the request bytes written after the target's FIN never reached it: the target's "+
 					"half-close was turned into a full close")
+		})
+	}
+}
+
+// TestServerHalfCloseEndsTheResponseBeforeTheRequestFin is the ordering the first half-close test
+// did not cover: the client keeps its write direction OPEN, waits for the response to end, and only
+// then sends the rest of the request.
+//
+// # The defect this pins
+//
+// ServerConn.CloseWrite used to end the response only once the request side reached EOF too. That
+// made the two directions depend on each other: a client that waits for the response EOF before
+// sending its request tail (the ordinary "read the answer, then upload the rest" shape) waits for a
+// FIN the server will not send until that same client stops writing - a mutual wait that only the
+// connection timeout resolves. The target's half-close must end the RESPONSE direction on its own;
+// the request direction is a separate half of the stream and must stay readable.
+//
+// The order asserted here is therefore: target FIN -> client reads response EOF while its write
+// direction is still open -> client sends the tail -> target receives the tail.
+func TestServerHalfCloseEndsTheResponseBeforeTheRequestFin(t *testing.T) {
+	for _, protocol := range clientProtocols() {
+		protocol := protocol
+		t.Run(protocol, func(t *testing.T) {
+			target := startHalfCloseTarget(t, "answer-before-fin")
+			relay := &halfCloseRelayHandler{}
+			server := startTestService(t, protocol, relay, UDPLimits{})
+			client := server.newClient(t, protocol, testPassword, &testDialer{}, nil)
+			ctx := testContext(t)
+
+			conn, err := client.DialContext(ctx, target.address())
+			require.NoError(t, err)
+			defer conn.Close()
+			answer := make([]byte, len("answer-before-fin"))
+			_, err = io.ReadFull(conn, answer)
+			require.NoError(t, err)
+			require.Equal(t, "answer-before-fin", string(answer))
+
+			// The write direction is deliberately NOT half-closed here. The response must still
+			// reach EOF, within a bound: without it the client cannot know the target finished.
+			type readResult struct {
+				n   int
+				err error
+			}
+			responseEnd := make(chan readResult, 1)
+			go func() {
+				n, readErr := conn.Read(make([]byte, 1))
+				responseEnd <- readResult{n: n, err: readErr}
+			}()
+			select {
+			case result := <-responseEnd:
+				require.Equal(t, 0, result.n,
+					"the response carried bytes after the target's answer: %q", result.n)
+				require.True(t, errors.Is(result.err, io.EOF),
+					"the response did not end with EOF while the client was still writing: %v",
+					result.err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("the response never reached EOF: the server binds the response end to the " +
+					"client's request EOF, so a client that waits for the response before sending " +
+					"its tail waits forever")
+			}
+
+			// Only now does the request tail arrive. The target must still receive it.
+			_, err = conn.Write([]byte("after-the-target-fin"))
+			require.NoError(t, err)
+			closeWriter, hasCloseWrite := interface{}(conn).(closeWriterOf)
+			require.True(t, hasCloseWrite,
+				"the client CONNECT stream has no CloseWrite: finishing the request must not "+
+					"require closing the response half")
+			require.NoError(t, closeWriter.CloseWrite())
+
+			select {
+			case <-target.complete:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the tail written after the response EOF never reached the target")
+			}
+			require.False(t, relay.failed.Load())
+			require.Equal(t, "after-the-target-fin", string(target.receivedBytes()),
+				"the request tail written after the response EOF was lost: the early response end "+
+					"must not close the request direction")
 		})
 	}
 }
