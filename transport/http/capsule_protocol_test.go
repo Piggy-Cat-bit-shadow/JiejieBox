@@ -57,6 +57,8 @@ func TestCapsuleProtocolHeaderSemantics(t *testing.T) {
 		{name: "true with a quoted comma in a parameter", values: []string{`?1;extension="a,b"`}, declared: true},
 		{name: "true with a quoted semicolon in a parameter", values: []string{`?1;extension="a;b"`}, declared: true},
 		{name: "a list after a parameter is still a list", values: []string{`?1;extension="a,b", ?0`}, declared: false},
+		{name: "an escaped backslash closes the quote", values: []string{`?1;extension="a\\", ?0`}, declared: false},
+		{name: "an escaped quote stays inside the string", values: []string{`?1;extension="a\"b"`}, declared: true},
 		{name: "absent", values: nil, declared: false},
 		{name: "false is the same as absent", values: []string{"?0"}, declared: false},
 		{name: "not a Boolean", values: []string{"?2"}, declared: false},

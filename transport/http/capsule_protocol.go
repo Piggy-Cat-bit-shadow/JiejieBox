@@ -76,14 +76,24 @@ func capsuleProtocolDeclared(header http.Header) bool {
 // parameters, and whether the line is a List (a comma outside a quoted string).
 func structuredItemBeforeParameters(value string) (string, bool) {
 	inQuotes := false
+	escaped := false
 	parameters := -1
 	for index := 0; index < len(value); index++ {
-		switch value[index] {
-		case '"':
-			// A backslash escapes the next character inside a quoted string.
-			if inQuotes && index > 0 && value[index-1] == '\\' {
-				continue
+		current := value[index]
+		if escaped {
+			// The previous byte was a backslash inside a quoted string: this byte is literal.
+			escaped = false
+			continue
+		}
+		switch current {
+		case '\\':
+			if inQuotes {
+				// A backslash escapes exactly the next byte. Testing "the previous byte was a
+				// backslash" instead mis-handles an escaped backslash (`"a\\"`), where the quote
+				// after the pair really does close the string.
+				escaped = true
 			}
+		case '"':
 			inQuotes = !inQuotes
 		case ',':
 			if !inQuotes {
