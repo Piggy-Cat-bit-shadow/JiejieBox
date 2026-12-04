@@ -34,7 +34,12 @@ func TestUDPEchoCountsByEpoch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stats := server.Snapshot()
+	// The echo counters are incremented after the kernel accepts the reply, so the client can
+	// return from Read before the server has recorded it. Wait for the record instead of racing
+	// it: the ping-pong guarantees it arrives, and a bounded wait keeps a real failure visible.
+	stats := waitForCounts(t, server, func(stats Stats) bool {
+		return stats.EpochDatagrams[42] == 1 && stats.EpochEchoed[42] == 1
+	})
 	if stats.EpochDatagrams[42] != 1 || stats.EpochEchoed[42] != 1 {
 		t.Fatalf("epoch 42 counts = %v/%v, want 1/1", stats.EpochDatagrams, stats.EpochEchoed)
 	}
@@ -64,7 +69,7 @@ func TestUDPEchoCountsByEpoch(t *testing.T) {
 	if _, err = conn.Read(buffer); err != nil {
 		t.Fatal(err)
 	}
-	stats = server.Snapshot()
+	stats = waitForCounts(t, server, func(stats Stats) bool { return stats.Datagrams == 3 })
 	if stats.Datagrams != 3 {
 		t.Fatalf("global datagrams = %d, want 3", stats.Datagrams)
 	}
@@ -76,5 +81,20 @@ func TestUDPEchoCountsByEpoch(t *testing.T) {
 	stats = server.Snapshot()
 	if len(stats.EpochDatagrams) != 0 || len(stats.EpochEchoed) != 0 {
 		t.Fatalf("Reset left epoch counters: %v/%v", stats.EpochDatagrams, stats.EpochEchoed)
+	}
+}
+
+// waitForCounts polls the snapshot until the predicate holds or the budget runs out. The UDP echo
+// path counts a reply after the kernel has taken it, so a fast client can observe the echo before
+// the server's counter moves; polling turns that window into a bounded wait instead of a flake.
+func waitForCounts(t *testing.T, server *Server, done func(Stats) bool) Stats {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		stats := server.Snapshot()
+		if done(stats) || time.Now().After(deadline) {
+			return stats
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
