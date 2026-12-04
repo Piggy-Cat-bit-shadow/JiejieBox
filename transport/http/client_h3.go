@@ -342,13 +342,17 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, generation uint64) (net.
 // Reading the guard from the dial context sees the guard that exists when the connection is
 // created, for every caller, and costs one registry lookup per connection (not per request).
 //
-// # Why a refusal is returned before the H3 classification
+// # Why admission outcomes are separated from the H3 classification
 //
 // dialConn() labels a failed creation ErrHTTP3Unavailable, which advances the H3 verdict and
-// fallback ladder. An admission refusal is this process's own backpressure: the peer was never
-// contacted and the HTTP/2 sibling draws on the SAME gate, so recording it as a path failure would
-// let one memory-pressure episode demote a healthy authority. The refusal is therefore returned
-// unwrapped (see resourceguard.IsLocalRejection).
+// fallback ladder. An admission refusal or wait is this process's own backpressure: the peer was
+// never contacted and the HTTP/2 sibling draws on the SAME gate, so recording it as a path failure
+// would let one memory-pressure episode demote a healthy authority. A refusal is therefore returned
+// as the guard's own error (see resourceguard.IsLocalRejection), and a wait that outlived the
+// attempt window is marked errHTTP3AdmissionDeferred so the two upper-level classifiers cannot
+// mistake it for the QUIC timeout it also is. Using the context error alone was the M06 defect: the
+// window's DeadlineExceeded and a handshake's DeadlineExceeded were the same value, so both were
+// charged to the peer.
 //
 // Failure, cancellation and close all leave through AdmitCreation's deferred release, and a
 // superseded dial (network change) releases its permit when the creation returns before acquire's
@@ -361,8 +365,14 @@ func (c *http3ClientImpl) createConn(ctx context.Context, generation uint64) (ne
 	var (
 		rawConn  net.Conn
 		quicConn *quic.Conn
+		// started records whether the gate let the creation run. It is what separates a local
+		// admission outcome from a creation that ran and failed: AdmitCreation returns the
+		// constructor's error unchanged on the admitted path, so the error ALONE cannot tell
+		// the two apart, and a real QUIC handshake timeout is also a context.DeadlineExceeded.
+		started bool
 	)
 	create := func(admitCtx context.Context) error {
+		started = true
 		var dialErr error
 		rawConn, quicConn, dialErr = c.dialConn(admitCtx, generation)
 		return dialErr
@@ -370,7 +380,24 @@ func (c *http3ClientImpl) createConn(ctx context.Context, generation uint64) (ne
 	// The key is the destination, not just the seam: the fast-fail window it arms must be scoped
 	// to the server that failed, or a storm against one node would slow every other node's H3.
 	if err := guard.AdmitCreation(ctx, "http/h3/"+c.server.String(), create); err != nil {
-		return nil, nil, err
+		if started {
+			// The creation ran and failed; dialConn already classified it.
+			return nil, nil, err
+		}
+		// The creation never started: the gate was still making it wait when this attempt's
+		// own window expired. The gate reports the context's error, and that context IS the
+		// attempt window, so the result is a bare context.DeadlineExceeded - the same value a
+		// QUIC handshake timeout returns. Without a marker the two upper-level classifiers
+		// (client.go, tunnel_client.go) would record a peer they never contacted as unavailable
+		// and fall back for a creation this process itself refused.
+		//
+		// ErrWaitTimeout is the guard's own name for "a waiter did not receive a slot inside
+		// its budget"; mapping to it keeps the outcome a local rejection at the route layer
+		// (route.admissionBackpressure) instead of path evidence.
+		if errors.Is(err, context.DeadlineExceeded) {
+			err = E.Cause1(resourceguard.ErrWaitTimeout, err)
+		}
+		return nil, nil, E.Cause1(errHTTP3AdmissionDeferred, err)
 	}
 	return rawConn, quicConn, nil
 }
@@ -639,9 +666,13 @@ func (c *http3ClientImpl) openStream(ctx context.Context, request *http.Request)
 			// Preserve the markers that say what the attempt proved: "nothing was written" and "the
 			// peer explicitly did not process it" are retryable on another version, "the header may
 			// have been written" is not, and an ANSWERED request keeps its answer. Rewriting any of
-			// these to the caller's expiry would erase what the peer told us.
+			// these to the caller's expiry would erase what the peer told us. The admission marker
+			// is here for the same reason: the attempt's window expiring while the creation waited
+			// is local backpressure, and collapsing it into ctx.Err() would make it look like a
+			// handshake timeout to the classifier above.
 			if errors.Is(err, errHTTP3ResponsePending) || errors.Is(err, errHTTP3PreSend) ||
-				errors.Is(err, errHTTP3RequestRejected) || errors.Is(err, errHTTP3GracefulShutdown) {
+				errors.Is(err, errHTTP3RequestRejected) || errors.Is(err, errHTTP3GracefulShutdown) ||
+				errors.Is(err, errHTTP3AdmissionDeferred) {
 				return nil, nil, err
 			}
 			return nil, nil, ctx.Err()

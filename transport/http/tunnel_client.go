@@ -201,6 +201,14 @@ func (c *Client) openTunnel(ctx context.Context, request tunnelRequest) (net.Con
 		if ctx.Err() != nil {
 			return nil, nil, TunnelTransportUnknown, ctx.Err()
 		}
+		// Same rule as the stream path: the creation never started because this process's
+		// admission policy was still making it wait when the attempt window expired. The peer
+		// was never contacted, so it is local backpressure and not an H3 verdict - no memory, no
+		// fallback. A real QUIC handshake timeout carries no such marker and is classified
+		// below.
+		if errors.Is(err, errHTTP3AdmissionDeferred) {
+			return nil, nil, TunnelTransportUnknown, err
+		}
 		// Strict mode covers EVERY way H3 can fail, including running out of the window above.
 		// Nothing is armed here either: arming the memory is itself a fallback, because it makes
 		// the next tunnel setup skip H3.

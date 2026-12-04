@@ -688,6 +688,16 @@ func (c *Client) dialContext(ctx context.Context, network string, destination M.
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		// This process's admission policy, not the peer, ended the attempt: the creation was
+		// still waiting for a permit when the H3 window expired, so no UDP socket was ever
+		// opened. The error is the gate's local outcome, and it is returned as it is. Charging
+		// it to the H3 verdict would demote a healthy authority to HTTP/2 for the length of the
+		// backoff, and falling back would start a TCP dial for a creation this process just
+		// refused; the caller's own retry policy owns what happens next. A REAL QUIC handshake
+		// timeout has no such marker and still reaches the classification below.
+		if errors.Is(err, errHTTP3AdmissionDeferred) {
+			return nil, err
+		}
 		// Strict mode is checked BEFORE the failure is classified, and it covers EVERY way H3 can
 		// fail - including running out of the window above.
 		//
@@ -1006,6 +1016,12 @@ var (
 	// shutdown says nothing about HTTP/3 being broken: it must not advance the degradation
 	// ladder.
 	errHTTP3GracefulShutdown = E.New("the peer is shutting down HTTP/3 connections")
+	// errHTTP3AdmissionDeferred marks an HTTP/3 creation that NEVER STARTED because this
+	// process's admission policy was still making it wait (or had just refused it) when the
+	// attempt's own window expired. The peer was never contacted, so it is deliberately not
+	// ErrHTTP3Unavailable: the H3 verdict and the version fallback must both be left alone.
+	// See http3ClientImpl.createConn.
+	errHTTP3AdmissionDeferred = E.New("HTTP/3 connection creation was deferred by process admission")
 )
 
 // peerRespondedError marks an error that IS an answer from the proxy: the CONNECT was received
