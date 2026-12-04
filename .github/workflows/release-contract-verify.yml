@@ -83,6 +83,7 @@ on:
       - "scripts/ci/test-release-artifacts.sh"
       - "scripts/ci/lib.sh"
       - "scripts/ci/check-release-workflows.py"
+      - "scripts/ci/check-round1-audit.py"
       - "scripts/ci/inject-desktop-release-version.py"
       - "scripts/ci/test-desktop-release-version.py"
       - "scripts/ci/prepare-desktop-client.sh"
@@ -453,6 +454,24 @@ jobs:
           set -uo pipefail
           mkdir -p verify-logs
           python3 scripts/ci/check-release-workflows.py 2>&1 | tee verify-logs/workflow-structure.log
+
+      - name: the round-1 closure report still checks out against its own snapshot
+        if: always()
+        run: |
+          # The round-1 closure report claims a consistency gate ran PASS. That gate used to read
+          # the LIVE refs and the CURRENT tree, so it exited 1 from the first pin advance and
+          # nothing ran it: the claim could not be reproduced. It now evaluates the closure facts
+          # at the commits they describe - and requires that snapshot to still be an ancestor of
+          # HEAD - which is a statement that stays true. Its own six injected-error controls run
+          # in the same step, because a gate whose only evidence is a PASS line is not evidence.
+          set -uo pipefail
+          mkdir -p verify-logs
+          python3 scripts/ci/check-round1-audit.py 2>&1 | tee verify-logs/round1-audit.log
+          audit_status="${PIPESTATUS[0]}"
+          python3 scripts/ci/check-round1-audit.py --self-test 2>&1 | tee -a verify-logs/round1-audit.log
+          self_test_status="${PIPESTATUS[0]}"
+          test "$audit_status" -eq 0
+          test "$self_test_status" -eq 0
 
       - name: desktop client root resolution (the tooling/core split, really executed)
         if: always()

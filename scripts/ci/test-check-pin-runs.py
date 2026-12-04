@@ -269,6 +269,41 @@ def case_covered_pin_set_passes():
         fixture.cleanup()
 
 
+def case_tip_shape_controls():
+    """The observed tip must be a full 40-character commit id: positive and negative controls.
+
+    The rule exists because a prefix comparison against a 12-character pin cannot tell a real commit
+    from a fabricated tail, and one 38-character tip passed as `identical` before it. The fixtures
+    were migrated to 40 characters, but that only proves the HAPPY path keeps its shape; without a
+    truncated case, relaxing the rule back to a prefix would not turn this suite red. The positive
+    half is the same record with a legal tip, so a rejection cannot be blamed on the fixture.
+    """
+    fixture = Fixture()
+    try:
+        fixture.write_runs([parent_run(fixture.head(), 41)])
+        result = fixture.run(expect=0)
+        check("tip shape: a full 40-hex tip is accepted", "PASS" in result.stdout,
+              result.stdout[-400:])
+
+        tips = observed_tips()
+        tips[1] = dict(tips[1], tip=PIN_NATIVE[:38])
+        fixture.write_runs([parent_run(fixture.head(), 42)], tips=tips)
+        result = fixture.run(expect=1)
+        check("tip shape: a truncated 38-hex tip fails",
+              "the observed tip is not a full 40-character commit id" in result.stdout,
+              result.stdout[-500:])
+
+        tips = observed_tips()
+        tips[1] = dict(tips[1], tip=PIN_NATIVE + "0")
+        fixture.write_runs([parent_run(fixture.head(), 43)], tips=tips)
+        result = fixture.run(expect=1)
+        check("tip shape: a 41-character tip fails",
+              "the observed tip is not a full 40-character commit id" in result.stdout,
+              result.stdout[-500:])
+    finally:
+        fixture.cleanup()
+
+
 def case_moved_pin_without_a_run_fails():
     fixture = Fixture()
     try:
@@ -449,6 +484,7 @@ def main():
     cases = [
         case_shallow_checkout_fetches_only_the_recorded_commit,
         case_covered_pin_set_passes,
+        case_tip_shape_controls,
         case_moved_pin_without_a_run_fails,
         case_cancelled_run_is_not_evidence,
         case_unreachable_run_commit_fails,
