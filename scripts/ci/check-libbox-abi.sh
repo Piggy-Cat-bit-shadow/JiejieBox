@@ -431,14 +431,18 @@ VERIFIED_ANDROID_SHA="337641bfb237d6edcdec0b8de7d65873844c2605"
 # to; a run at this client revision is recorded in release/pin-runs.json with the rest of this
 # round's evidence. It is not a device or TestFlight result.
 #
-# Moved from 79d09f6 to cb56592 for the node-timeout attack round: ONE derivation change
-# (`hasResult` also accepts a positive delay without a completion time, so a delay is never hidden as
-# "never tested"). No Libbox surface and no call-site change. Layer 4 was RUN against the checkout this
-# gitlink names (no submodules), not inherited:
-#   python scripts/ci/probe-accessors.py --contract docs/fork/libbox-abi-contract.tsv \
-#     --lang swift --root C:\Deepseek\sing-box-for-apple
-#   {"scanned": 487, "violations": [], "interface_methods": 3, "error": ""}
-VERIFIED_APPLE_SHA="cb56592ece39c520cc06cb1b870b29bf002ef65f"
+# Moved from cb56592 to 97505be by the Hako TUN client merge (feat/hako-tun-apple, five commits:
+# the tunnel-failure takeover, the PacketFlow fallback, the Debug-only failure injection, and the
+# two policy rules). It adds three Swift files under Library/Network and one protocol conformance
+# (LibboxTunFailureGenerationReporterProtocol, whose reportTunFailure(_:reason:) is the bound form
+# of TunFailureGenerationReporter); it changes no existing Libbox call site.
+#
+# Layer 4 was RUN at this revision by the Apple client run 47376208769 (756 Swift files scanned,
+# 0 violations, 3 interface methods) against the client checkout at this SHA, and the same revision
+# compiled against the Libbox built from the parent testing HEAD in run 47365068576: iOS, the
+# self-sign IPA and macOS all succeeded, and the compatibility overlay reported "already present in
+# the client; nothing to overlay", so the compiled tree is the client as authored.
+VERIFIED_APPLE_SHA="97505bedd5a31518ed0b5a37b1257357922c71d4"
 
 client_root=""
 skip_client=0
