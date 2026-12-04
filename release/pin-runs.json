@@ -891,12 +891,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
-      "tip": "45ebbd2a6c2eb9f2e82d7284fe7cf2a522057888",
-      "pin": "45ebbd2a6c2e",
+      "tip": "061ebfce9bc4067b29e0cc09d764dc0823f9ffc5",
+      "pin": "061ebfce9bc4",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-03",
-      "note": "Hako/debt round: the fork decides a retryable read error before the closed gate (EAGAIN/ENOMEM/ENOBUFS/EINTR recover instead of ending the engine), and carries the splice per-I/O clears, the engine failure notification, the wall-clock gate, the read-before-allocate change and the FD/packet-flow bridge. Consumed by go.mod, test/go.mod and the source lock at 45ebbd2a6c2e."
+      "observed_at": "2026-12-04",
+      "note": "Debt round pin chain: the one commit the pin was behind by adds two tests only (+765 lines, no product file), so the release-freeze gate stops reading behind for a reason this round cannot act on. Consumed by go.mod, test/go.mod and the source lock at 061ebfce9bc4. Coverage of this pin set still needs a Verify run at the commit that carries this file."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
@@ -921,12 +921,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/utls",
       "branch": "main",
-      "tip": "5a3bea42f9d6e94fe90d4962758f969aa12be9b8",
-      "pin": "5a3bea42f9d6",
+      "tip": "66ffa90de8c2a77142b372d0cb021d61d9e582bd",
+      "pin": "66ffa90de8c2",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-11-29",
-      "note": "The three-protocol round: the fork sizes the REALITY target record buffer at the official 17 KiB, records the real remote branch state (only main exists), carries the per-connection randomized fingerprint seed, and wires tls.alpn for REALITY. Consumed by go.mod, test/go.mod and the source lock at 5a3bea42f9d6."
+      "observed_at": "2026-12-04",
+      "note": "Debt round pin chain: the one commit the pin was behind by edits UPSTREAM.md only (documentation), so the freeze gate stops reading behind without changing a single built byte. Consumed by go.mod, test/go.mod and the source lock at 66ffa90de8c2. Coverage of this pin set still needs a Verify run at the commit that carries this file."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/wireguard-go",

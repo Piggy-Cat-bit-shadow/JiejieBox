@@ -60,7 +60,7 @@ import (
 // TestVisionTripwireDependencySourceShape and TestVisionAcceptsCommonConn all
 // pass against it, so the registry, the callback signature and the CommonConn
 // offsets Vision reflects are unchanged.
-const expectedSingVMessVersion = "v0.2.9-0.20261110093549-d800eb57f96c"
+const expectedSingVMessVersion = "v0.2.9-0.20261130040717-f97239c0f17e"
 
 // Importing vless above runs its init first, so the entry lands after the
 // built-in crypto/tls and utls ones.

@@ -27,6 +27,28 @@ func (r *routerResolver) LookupNetIP(ctx context.Context, host string) ([]netip.
 	return r.dnsRouter.Lookup(ctx, strings.TrimSuffix(host, "."), r.queryOptions)
 }
 
+// LookupTXT resolves the TXT records the pinned sing-cloudflared asks for when it
+// selects a feature/edge by TXT (see sing-cloudflared internal/transport/features.go,
+// TXTResolver). It is the same Exchange path as LookupSRV so both go through the
+// router's query options (detour, strategy, timeout) instead of the system resolver.
+func (r *routerResolver) LookupTXT(ctx context.Context, name string) ([]string, error) {
+	message := &mDNS.Msg{}
+	message.SetQuestion(mDNS.Fqdn(name), mDNS.TypeTXT)
+	response, err := r.dnsRouter.Exchange(ctx, message, r.queryOptions)
+	if err != nil {
+		return nil, err
+	}
+	var records []string
+	for _, answer := range response.Answer {
+		record, isTXT := answer.(*mDNS.TXT)
+		if !isTXT {
+			continue
+		}
+		records = append(records, record.Txt...)
+	}
+	return records, nil
+}
+
 func (r *routerResolver) LookupSRV(ctx context.Context, service, proto, name string) ([]*net.SRV, error) {
 	message := &mDNS.Msg{}
 	message.SetQuestion(mDNS.Fqdn("_"+service+"._"+proto+"."+name), mDNS.TypeSRV)
