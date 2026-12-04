@@ -186,37 +186,49 @@ func (s *Store) commitCombined(staged *Staged, pending []byte, references map[st
 	// without the sync it can publish a name whose bytes never reached the platter.
 	if err := syncFile(s.path(commitTempName)); err != nil {
 		removeTemp()
-		cleanupCandidate()
-		if lastGood != nil {
-			_ = s.write(activeName, []byte(lastGood.Content))
-		} else {
-			_ = s.remove(activeName)
-		}
-		_ = s.removeReferencesLocked(staged.Revision)
+		warning := "commit record was not made durable: " + err.Error()
+		result.Warning = warning + s.rollBackPublishedActive(lastGood, staged.Revision, cleanupCandidate)
 		result.Persisted = false
-		result.Warning = "commit record was not made durable: " + err.Error()
 		return result
 	}
 	if err := os.Rename(s.path(commitTempName), s.path(commitName)); err != nil {
 		removeTemp()
-		cleanupCandidate()
 		// Put the legacy active back so both the old and the new reader see the previous
 		// complete combination. For a first commit there is no previous document: removing the
 		// candidate leaves an empty, honest store.
-		if lastGood != nil {
-			_ = s.write(activeName, []byte(lastGood.Content))
-		} else {
-			_ = s.remove(activeName)
-		}
-		_ = s.removeReferencesLocked(staged.Revision)
+		warning := "commit record was not published: " + err.Error()
+		result.Warning = warning + s.rollBackPublishedActive(lastGood, staged.Revision, cleanupCandidate)
 		result.Persisted = false
-		result.Warning = "commit record was not published: " + err.Error()
 		return result
 	}
 	result.Persisted = true
 	cleanupCandidate()
+	// The rename is the commit; the directory entry is made durable after it. A failure here cannot
+	// un-commit anything - the record is already in place - so it is not reported as a lost commit.
 	syncDirectory(s.dir)
 	return result
+}
+
+// rollBackPublishedActive undoes the legacy active write of a commit that never reached its commit
+// point. It restores the previous complete document (or removes active when there is none) and
+// drops the candidate marker only once that is done: the marker is what tells Recover that a
+// combination was in flight, so removing it first would let recovery promote the very content this
+// function is undoing. When the restore itself fails the marker is left behind and the failure is
+// appended to the caller's warning, so the next start sees an unfinished combination instead of a
+// silently committed one.
+func (s *Store) rollBackPublishedActive(lastGood *committedGeneration, revision string, cleanupCandidate func()) string {
+	var restoreErr error
+	if lastGood != nil {
+		restoreErr = s.write(activeName, []byte(lastGood.Content))
+	} else {
+		restoreErr = s.remove(activeName)
+	}
+	if restoreErr != nil {
+		return "; the previous active document could not be restored (the commit candidate is left in place so recovery sees the unfinished combination): " + restoreErr.Error()
+	}
+	cleanupCandidate()
+	_ = s.removeReferencesLocked(revision)
+	return ""
 }
 
 func copyReferenceMap(references map[string]string) map[string]string {
