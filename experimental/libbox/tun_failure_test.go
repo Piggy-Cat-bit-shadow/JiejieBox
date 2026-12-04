@@ -427,6 +427,47 @@ func TestDelayedGenerationReportCarriesTheClaimedGeneration(t *testing.T) {
 	}
 }
 
+// TestAPublishBetweenClaimAndDeliveryDropsTheReport closes the other half of the T03-R3 window.
+//
+// claim releases the generation lock before the reporter runs, so a rebuild can publish its
+// replacement between the claim and the callback. The delayed-callback test above holds the
+// callback inside the reporter and proves the number travels; this one publishes inside the gap
+// before the callback is entered and proves the report is dropped instead of being offered to a
+// platform that has not adopted the replacement's number yet. Without the re-check the report is
+// delivered with the old generation and the platform cancels the tunnel that replaced it.
+func TestAPublishBetweenClaimAndDeliveryDropsTheReport(t *testing.T) {
+	wrapper := &platformInterfaceWrapper{}
+	reporter := &recordingGenerationReporter{}
+	wrapper.setTunFailureGenerationReporter(reporter)
+	oldDevice := &tunFailureTestDevice{}
+	oldGeneration := wrapper.tunGeneration.publish(oldDevice)
+
+	replacement := &tunFailureTestDevice{}
+	published := false
+	tunGenerationAfterClaim = func() {
+		if published {
+			return
+		}
+		published = true
+		wrapper.tunGeneration.publish(replacement)
+	}
+	t.Cleanup(func() { tunGenerationAfterClaim = nil })
+
+	wrapper.reportTunFailure(oldDevice, errors.New("claimed before the replacement was published"))
+
+	if reports := reporter.snapshot(); len(reports) != 0 {
+		t.Fatalf("the replaced generation's report = %+v, want none: the platform cannot know the "+
+			"replacement's number before its apply returns", reports)
+	}
+	// The replacement keeps its own one report, and it carries the replacement's number.
+	wrapper.reportTunFailure(replacement, errors.New("replacement engine read"))
+	reports := reporter.snapshot()
+	if len(reports) != 1 || reports[0].generation != int64(oldGeneration+1) {
+		t.Fatalf("the replacement report = %+v, want exactly one report with generation %d",
+			reports, oldGeneration+1)
+	}
+}
+
 // TestGenerationReporterTakesPrecedenceOverTheLegacyOne keeps one notification, one reporter.
 func TestGenerationReporterTakesPrecedenceOverTheLegacyOne(t *testing.T) {
 	wrapper, legacy := newTunFailureWrapper(t)

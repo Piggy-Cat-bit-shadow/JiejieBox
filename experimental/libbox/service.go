@@ -176,6 +176,28 @@ func (g *tunnelGeneration) claim(device tun.Tun) (uint64, tunnelGenerationClaim)
 	return g.number, tunnelGenerationClaimed
 }
 
+// stillNames reports whether generation is still the live one: the device it was claimed for is
+// still the published device and no replacement has taken its number.
+//
+// The platform cannot answer this question for the window this check covers. It learns the number a
+// rebuild published only after that apply returns, so a callback delivered between the publish and
+// that point carries a number the platform still believes is current; asking it to drop the report
+// there is too late. Re-checking the claim here closes the window to the call itself. A stop that
+// invalidated the device reports false as well, which matches the "an active stop is silent"
+// contract.
+func (g *tunnelGeneration) stillNames(generation uint64) bool {
+	g.access.Lock()
+	defer g.access.Unlock()
+	return g.device != nil && g.number == generation
+}
+
+// tunGenerationAfterClaim runs after a report has claimed a generation and before it is delivered.
+//
+// Production leaves it nil. A host test sets it to publish a replacement in exactly the window
+// claim leaves open (it releases the generation lock before the reporter runs), which is what
+// HK-P1-03-R3 is about.
+var tunGenerationAfterClaim func()
+
 type tunnelGenerationClaim uint8
 
 const (
@@ -263,11 +285,18 @@ func (w *platformInterfaceWrapper) reportTunFailure(device tun.Tun, reason error
 		log.StdLogger().Debug("platform: dropped duplicate tun failure for generation ", generation, ": ", reason)
 		return
 	}
+	if tunGenerationAfterClaim != nil {
+		tunGenerationAfterClaim()
+	}
 	w.tunReporterAccess.Lock()
 	generationReporter := w.tunGenerationReporter
 	reporter := w.tunReporter
 	w.tunReporterAccess.Unlock()
 	if generationReporter != nil {
+		if !w.tunGeneration.stillNames(generation) {
+			log.StdLogger().Debug("platform: dropped tun failure for a replaced tunnel generation ", generation, ": ", reason)
+			return
+		}
 		generationReporter.ReportTunFailure(int64(generation), reason.Error())
 		return
 	}
@@ -276,6 +305,10 @@ func (w *platformInterfaceWrapper) reportTunFailure(device tun.Tun, reason error
 		// logged the exit, and nothing here ends the tunnel. One line, because the Go stack
 		// reports at most once per generation.
 		log.StdLogger().Warn("platform: tun failure not reported (platform has no TunFailureReporter): ", reason)
+		return
+	}
+	if !w.tunGeneration.stillNames(generation) {
+		log.StdLogger().Debug("platform: dropped tun failure for a replaced tunnel generation ", generation, ": ", reason)
 		return
 	}
 	reporter.ReportTunFailure(reason.Error())
