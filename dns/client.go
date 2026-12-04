@@ -823,20 +823,37 @@ func extractNegativeTTL(response *dns.Msg) (uint32, bool) {
 	return 0, false
 }
 
+// computeTimeToLive returns the single lifetime this client may cache a whole message under: the
+// MINIMUM TTL over every record that has one, with zero as a real value.
+//
+// Zero is not "unset". RFC 2181 §8 makes a zero TTL mean "do not cache this record", and the
+// previous running minimum treated the first zero it met as an unassigned accumulator
+// (`timeToLive == 0` in the loop condition), so a message carrying [0, 60] returned 60. The
+// positive number then reached three consumers and each inherited the error: the exact cache stored
+// a non-cacheable answer for a minute, normalizeTTL rewrote the caller's zero-TTL record to 60, and
+// the reverse mapping recorded an address-to-name lifetime the zone had explicitly refused. A
+// message with any zero-TTL record is therefore non-cacheable as a whole, which is the only
+// conclusion a message-granular cache is entitled to draw.
+//
+// A negative answer has no TTL worth taking from its (empty) answer section, so it uses the SOA
+// value: RFC 2308's min(SOA TTL, SOA MINIMUM), which is likewise allowed to be zero.
 func computeTimeToLive(response *dns.Msg) uint32 {
-	var timeToLive uint32
 	if len(response.Answer) == 0 {
 		if soaTTL, hasSOA := extractNegativeTTL(response); hasSOA {
 			return soaTTL
 		}
 	}
+	var timeToLive uint32
+	assigned := false
 	for _, recordList := range [][]dns.RR{response.Answer, response.Ns, response.Extra} {
 		for _, record := range recordList {
 			if record.Header().Rrtype == dns.TypeOPT {
 				continue
 			}
-			if timeToLive == 0 || record.Header().Ttl > 0 && record.Header().Ttl < timeToLive {
-				timeToLive = record.Header().Ttl
+			ttl := record.Header().Ttl
+			if !assigned || ttl < timeToLive {
+				timeToLive = ttl
+				assigned = true
 			}
 		}
 	}

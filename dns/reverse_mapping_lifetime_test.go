@@ -9,10 +9,11 @@ package dns
 // records carry TTL 0 - a resolver explicitly saying "do not cache this" - must never be passed to
 // it. Otherwise one zero-TTL answer leaves a permanent address-to-name mapping.
 //
-// The two answers are separate on purpose: the response's records are normalised to one TTL before
-// anything is stored, so a zero-TTL record sharing a response with a positive one would reach the
-// mapping as the positive value. What this test pins is the shape a resolver actually uses for
-// "do not cache": an answer whose records are all zero-TTL.
+// The two answers are separate on purpose: this test pins the shape a resolver actually uses for
+// "do not cache" - an answer whose records are all zero-TTL. The mixed shape (a zero-TTL record
+// sharing a message with a positive one) is covered separately by
+// TestAMixedZeroTTLAnswerCreatesNoReverseMapping in client_ttl_zero_test.go: computeTimeToLive used
+// to normalise the zero away, so that record reached this mapping as the positive value.
 
 import (
 	"context"
