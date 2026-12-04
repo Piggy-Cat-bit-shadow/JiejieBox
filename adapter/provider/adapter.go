@@ -854,6 +854,14 @@ func (a *Adapter) loopCheck() {
 // URL's failure erased another group's selection evidence and voided every round already in flight
 // for that node. "Not measured" and "measured at 0ms" are still different facts - a group must not
 // treat a failed probe as the fastest node - but that fact belongs to this target.
+//
+// # Why every write is owned
+//
+// The probe is asynchronous with respect to the configuration. A refresh may replace this node's
+// object under the same tag, or remove it, while the round is at the network. The evidence stamps
+// captured before the probe are what make the difference between "this result describes the current
+// object" and "this result describes one that was replaced": the storage compares them under its own
+// lock, so a probe that lost its object cannot publish a latency for the one that replaced it.
 func (a *Adapter) healthcheck(ctx context.Context) (map[string]uint16, error) {
 	result := make(map[string]uint16)
 	if a.target.IsZero() {
@@ -878,29 +886,58 @@ func (a *Adapter) healthcheck(ctx context.Context) (map[string]uint16, error) {
 		b.Go(tag, func() (any, error) {
 			probeCtx, cancel := context.WithTimeout(ctx, a.timeout)
 			defer cancel()
-			// The attempt's start is the ordering identity of its result, so it is taken before the
-			// probe and carried into the display record rather than reconstructed at completion.
+			// The attempt's start is the ordering identity of its result: a probe that started
+			// earlier cannot produce fresher evidence than one that started later, however much
+			// later it completed. It is taken before the probe and carried into both records.
 			attemptStart := time.Now()
+			// The evidence stamps are captured BEFORE the probe, and every write below is made
+			// through them. A same-tag replacement or a removal in the meantime drops this node's
+			// evidence and bumps its epoch, so a result that arrives afterwards describes an object
+			// that is gone: the storage refuses it instead of letting the old object's latency be
+			// published as the new one's measurement.
+			tagEpoch, scopeEpoch := a.history.EvidenceStamp(tag, a.target)
+			ownership := urltest.EvidenceOwnership{TagEpoch: tagEpoch, ScopeEpoch: scopeEpoch}
 			delay, err := urltest.URLTest(probeCtx, a.link, detour)
 			if err != nil {
+				// A round the CALLER ended says nothing about the node: the provider is closing, the
+				// caller withdrew, or the network transition closed the transport underneath it.
+				// Reading either as a probe failure deletes a valid measurement and puts a timeout on
+				// screen for a node that was never given a chance to answer.
+				if adapter.IsOwnTeardown(err) || adapter.IsCallerCancellation(err) {
+					a.logger.Debug("outbound ", tag, " not measured: ", err)
+					return nil, nil
+				}
 				a.logger.Debug("outbound ", tag, " unavailable: ", err)
-				// Only THIS target's measurement stops describing the node. The display success
-				// entry is deliberately untouched: the node did answer something, just not this.
-				a.history.DeleteHealthHistory(tag, a.target)
+				// Only THIS target's measurement stops describing the node, and only while this
+				// attempt is still the current verdict for it: a group round that started later, or
+				// a drop that already removed the evidence, must not be overwritten by this failure.
+				// The display success entry is deliberately untouched - the node did answer
+				// something, just not this - so "not measured" for this target and "the last success"
+				// stay separate facts.
+				if !a.history.DeleteHealthHistoryOlderThanOwned(tag, a.target, attemptStart, ownership) {
+					a.logger.Debug("outbound ", tag, " failure discarded: newer evidence or no longer owned")
+					return nil, nil
+				}
 				// A genuine failure is a display terminal state, not an absence: a client has to be
 				// able to show "timeout" after a provider probe exactly as after a group one.
-				a.history.StoreDisplayResult(tag, a.target, 0, attemptStart, time.Now(), nil)
+				a.history.StoreDisplayResult(tag, a.target, 0, attemptStart, time.Now(), &ownership)
 			} else {
 				a.logger.Debug("outbound ", tag, " available: ", delay, "ms")
 				// The measurement is stored for the TARGET THAT WAS PROBED, not for the default one.
-				a.history.StoreHealthHistory(tag, a.target, &adapter.URLTestHistory{
-					Time:  time.Now(),
+				if !a.history.StoreHealthHistoryOwned(tag, a.target, &adapter.URLTestHistory{
+					Time:  attemptStart,
 					Delay: delay,
-				})
+				}, ownership) {
+					// Not a failure: the probe succeeded, but the state it measured is not the state
+					// this round describes. Reporting it would hand every consumer of the map a
+					// measurement of a member the drop was meant to forget.
+					a.logger.Debug("outbound ", tag, " result discarded: it no longer owns this target's evidence")
+					return nil, nil
+				}
 				// The same completed outcome is recorded as the display terminal state. Writing the
 				// pair on success as well as failure is what stops a failure outliving the success
 				// that followed it.
-				a.history.StoreDisplayResult(tag, a.target, delay, attemptStart, time.Now(), nil)
+				a.history.StoreDisplayResult(tag, a.target, delay, attemptStart, time.Now(), &ownership)
 				resultAccess.Lock()
 				result[tag] = delay
 				resultAccess.Unlock()

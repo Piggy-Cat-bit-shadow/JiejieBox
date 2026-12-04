@@ -40,6 +40,9 @@ type probeNodeOptions struct {
 	// observable: the test can hold a probe in the middle of its round, change the configuration,
 	// and only then let it finish.
 	Gate chan struct{}
+	// Entered, when non-nil, receives one value when a dial starts. It is how a test knows the
+	// probe has captured its evidence stamps and reached the network.
+	Entered chan struct{}
 }
 
 // probeNode carries measurements to the httptest server, or fails on demand.
@@ -51,6 +54,12 @@ type probeNode struct {
 func (*probeNode) Start(adapter.StartStage, *adapter.Scope) error { return nil }
 
 func (n *probeNode) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
+	if n.options.Entered != nil {
+		select {
+		case n.options.Entered <- struct{}{}:
+		default:
+		}
+	}
 	if n.options.Gate != nil {
 		select {
 		case <-n.options.Gate:
@@ -278,4 +287,81 @@ func TestAProviderCustomTargetDoesNotWriteTheDefaultTargetsEvidence(t *testing.T
 		"a failed probe of the custom target must not delete the default target's evidence")
 	require.Nil(t, fixture.history.LoadURLTestHistoryFor(tag, customScope),
 		"the custom target's own stale measurement must be removed by its failure")
+}
+
+// TestAProviderInFlightProbeCannotWriteBackAfterItsNodeIsReplaced is the generation contract.
+//
+// A probe captures the evidence stamps when it STARTS. A same-tag replacement in the meantime drops
+// that node's evidence and bumps the tag's epoch, so the probe is measuring an object that is gone:
+// its result must be refused rather than written back under the tag the NEW object now owns.
+// Otherwise a URLTest group orders the replacement on a dead server's latency, and the node list
+// shows a measurement of an object that no longer exists.
+//
+// The second half pins the other direction: the replacement's own probe captures the NEW stamps and
+// publishes normally.
+func TestAProviderInFlightProbeCannotWriteBackAfterItsNodeIsReplaced(t *testing.T) {
+	fixture := newProbeFixture(t)
+	const tag = "subscription/moved"
+	gate := make(chan struct{})
+	entered := make(chan struct{}, 1)
+	fixture.publish(t, probeNodeOutbound("moved", &probeNodeOptions{Gate: gate, Entered: entered}))
+
+	roundDone := make(chan struct{})
+	go func() {
+		defer close(roundDone)
+		_, _ = fixture.adapter.HealthCheck(context.Background())
+	}()
+	<-entered // the old object's probe has captured its stamps and is at the network
+
+	// Replace the node under the same tag: this drops the tag's evidence and bumps its epoch.
+	fixture.publish(t, probeNodeOutbound("moved", &probeNodeOptions{}))
+	close(gate) // let the OLD probe finish successfully, so only the ownership can refuse it
+	<-roundDone
+
+	require.Nil(t, fixture.history.LoadURLTestHistoryFor(tag, fixture.providerScope),
+		"a probe that started before the replacement must not publish under the replacement's tag")
+	_, loaded := fixture.history.LoadDisplayResult(tag)
+	require.False(t, loaded,
+		"the discarded result must not appear as the replacement's latest completed probe either")
+
+	// The NEW object's own round captures the current stamps and publishes.
+	_, err := fixture.adapter.HealthCheck(context.Background())
+	require.NoError(t, err)
+	require.NotNil(t, fixture.history.LoadURLTestHistoryFor(tag, fixture.providerScope),
+		"the replacement's own probe must be able to publish health evidence")
+	result, loaded := fixture.history.LoadDisplayResult(tag)
+	require.True(t, loaded)
+	require.False(t, result.Failed())
+}
+
+// TestACancelledProviderRoundIsNotAVerdictAboutTheNode is the cancellation contract.
+//
+// A round that the caller withdraws (provider shutdown, a cancelled manual check) did not measure
+// anything: the probe was ended by our own context, not by the node. Treating its error as a probe
+// failure would delete a valid measurement and put a timeout on screen - a fact about the core read
+// as a fact about the node. The same applies to the process closing a transport underneath a probe.
+func TestACancelledProviderRoundIsNotAVerdictAboutTheNode(t *testing.T) {
+	fixture := newProbeFixture(t)
+	const tag = "subscription/member"
+	gate := make(chan struct{})
+	entered := make(chan struct{}, 1)
+	fixture.publish(t, probeNodeOutbound("member", &probeNodeOptions{Gate: gate, Entered: entered}))
+	fixture.history.StoreHealthHistory(tag, fixture.providerScope,
+		&adapter.URLTestHistory{Time: time.Now(), Delay: 11})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	roundDone := make(chan struct{})
+	go func() {
+		defer close(roundDone)
+		_, _ = fixture.adapter.HealthCheck(ctx)
+	}()
+	<-entered
+	cancel() // the caller withdraws; the blocked dial reports context.Canceled
+	<-roundDone
+
+	require.NotNil(t, fixture.history.LoadURLTestHistoryFor(tag, fixture.providerScope),
+		"a cancelled round must not delete the node's health evidence")
+	_, loaded := fixture.history.LoadDisplayResult(tag)
+	require.False(t, loaded,
+		"a cancelled round must not be recorded as a failed probe")
 }
