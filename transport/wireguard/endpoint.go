@@ -1000,7 +1000,7 @@ func (e *Endpoint) SetIdle(idle bool) {
 	}
 }
 
-// suspend is the only reclamation point for the heavy chain.
+// suspend is the idle policy's reclamation point for the heavy chain.
 //
 // The pre-existing behaviour (Device.Down, keeping the Device and its 8.4 MB TUN-reader batch
 // resident) is preserved whenever the release would not be safe:
@@ -1008,6 +1008,13 @@ func (e *Endpoint) SetIdle(idle bool) {
 //   - a flow-creation call is in flight (activeUses > 0);
 //   - a return path is attached, so inbound packets would need the Device that is being closed;
 //   - a Close already won.
+//
+// The safety decision is taken BEFORE the device is taken down. Down() and the release used to run
+// in the other order, so a UDP association that appeared after a sweep had observed "idle" was taken
+// down by the Down() and then reported as a REFUSED release - the worst of both: the device was
+// disturbed and nothing was reclaimed. The check, the Down() and the release now happen under one
+// stateAccess critical section, and the budget-driven caller (EvictHeavyChain) does not touch the
+// device at all when the release would not be safe.
 func (e *Endpoint) suspend() {
 	e.buildAccess.Lock()
 	defer e.buildAccess.Unlock()
@@ -1022,19 +1029,48 @@ func (e *Endpoint) suspend() {
 		e.stateAccess.Unlock()
 		return
 	}
-	wgDevice.Down()
-	release := e.lazyEligible && !e.closing && e.activeUses == 0 && e.returnPath.Load() == nil &&
-		e.udpAssociations.Load() == 0
-	if !release {
+	if e.releaseSafeLocked() {
+		wgDevice = e.releaseChainLocked()
 		e.stateAccess.Unlock()
+		// Close outside stateAccess: it waits for the device's own goroutines, and a pause callback
+		// that wants the lock must not be blocked behind that wait.
+		wgDevice.Close()
+		e.logHeavyChainReleased()
 		return
 	}
+	// The idle policy still declares this endpoint idle: a shape that cannot be released, or one
+	// that has a live use, keeps its Device but is taken down exactly as before.
+	wgDevice.Down()
+	e.stateAccess.Unlock()
+}
+
+// releaseSafeLocked reports whether the heavy chain may be released at this instant. Caller holds
+// stateAccess (and the build lock).
+//
+// It is the single definition of "safe": suspend and EvictHeavyChain would otherwise each carry a
+// copy of the predicate, and a second copy is how the observation and the execution drifted apart in
+// the first place.
+func (e *Endpoint) releaseSafeLocked() bool {
+	return e.lazyEligible && !e.closing && e.activeUses == 0 && e.returnPath.Load() == nil &&
+		e.udpAssociations.Load() == 0
+}
+
+// releaseChainLocked performs a release that releaseSafeLocked has authorized: it takes the device
+// down (so its UDP bind is closed synchronously, exactly as before), detaches it from the stack and
+// records the deferred state. It returns the detached device, which the caller closes OUTSIDE the
+// lock. Caller holds stateAccess (and the build lock).
+func (e *Endpoint) releaseChainLocked() *device.Device {
+	wgDevice := e.device.Load()
+	if wgDevice == nil {
+		return nil
+	}
+	wgDevice.Down()
 	wgDevice = e.detachLocked()
 	e.deferred = true
-	e.stateAccess.Unlock()
-	// Close outside stateAccess: it waits for the device's own goroutines, and a pause callback
-	// that wants the lock must not be blocked behind that wait.
-	wgDevice.Close()
+	return wgDevice
+}
+
+func (e *Endpoint) logHeavyChainReleased() {
 	e.options.Logger.Debug("wireguard[", e.options.Tag, "] suspended: released the wireguard-go device (the stack and its flows are kept)")
 }
 
@@ -1230,17 +1266,41 @@ func (e *Endpoint) HeavyChainState() HeavyChainState {
 // rebuilds it (rebuildOnTrafficDemand). The return value therefore reports the state AFTER the call
 // rather than "an action was attempted": a refused release is a false, which a budget counts as
 // in-use, not as an eviction.
+//
+// # Why it does not reuse suspend()
+//
+// A sweep observes the chain and then acts, and traffic can move in between. suspend() is the IDLE
+// policy: it takes the device down even when it cannot release it, because "this endpoint is idle" is
+// the caller's declaration. For a budget-driven reclaim that behaviour is wrong twice over - the
+// sweep declared nothing about the endpoint, and taking down a device that an association or a
+// flow-creation call needs, only to report "refused", is exactly the transient outage the reclaim
+// path must not create. This method therefore performs the observation, the safety decision and the
+// release under ONE stateAccess critical section, and a refused release leaves every field -
+// including the suspended flag - untouched.
 func (e *Endpoint) EvictHeavyChain() bool {
 	if e == nil {
 		return false
 	}
-	state := e.HeavyChainState()
-	if !state.Eligible {
+	e.buildAccess.Lock()
+	defer e.buildAccess.Unlock()
+	e.stateAccess.Lock()
+	if e.device.Load() == nil {
+		// Already released (or never published): releasing again is a no-op whose honest answer is
+		// whether a released chain exists.
+		released := e.deferred
+		e.stateAccess.Unlock()
+		return released
+	}
+	if !e.releaseSafeLocked() {
+		e.stateAccess.Unlock()
 		return false
 	}
-	e.suspend()
-	after := e.HeavyChainState()
-	return !after.Published && after.Released
+	e.suspended.Store(true)
+	wgDevice := e.releaseChainLocked()
+	e.stateAccess.Unlock()
+	wgDevice.Close()
+	e.logHeavyChainReleased()
+	return true
 }
 
 // lazyState reports whether a heavy chain is published and whether it was released by suspend. It
