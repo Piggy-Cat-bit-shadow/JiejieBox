@@ -196,7 +196,7 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
 	switch version {
 	case httpVersion3:
 		scheme = "https"
-		newConn, err = newHTTP3Transport(dialer, serverAddr, tlsConfig, xmuxConfig.keepAlivePeriod, warn, admission)
+		newConn, err = newHTTP3Transport(ctx, dialer, serverAddr, tlsConfig, xmuxConfig.keepAlivePeriod, warn, admission)
 		if err != nil {
 			return nil, err
 		}

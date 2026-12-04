@@ -7,6 +7,7 @@ import (
 	stdTLS "crypto/tls"
 	"errors"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"runtime"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/sagernet/quic-go"
 	"github.com/sagernet/quic-go/http3"
+	"github.com/sagernet/sing-box/common/dialer"
+	"github.com/sagernet/sing-box/common/quicpolicy"
 	"github.com/sagernet/sing-box/common/tls"
 	E "github.com/sagernet/sing/common/exceptions"
 	M "github.com/sagernet/sing/common/metadata"
@@ -32,6 +35,87 @@ const (
 	// xmux.h_keep_alive_period is 0.
 	http3DefaultKeepAlivePeriod = 10 * time.Second
 )
+
+// detourPathCapacity resolves what a named lower tunnel can carry. It is a
+// variable so the conversion can be driven directly by a test without standing
+// up an endpoint manager; production always uses the shared helper, so the
+// IPv4/IPv6 arithmetic is the same one hysteria2, TUIC and MASQUE use.
+var detourPathCapacity = func(ctx context.Context, tag string) dialer.PathCapacity {
+	return dialer.DetourPathCapacity(ctx, tag)
+}
+
+// applyReceiveWindowPolicy writes the Box's receive-window policy into a
+// hand-built quic.Config, mirroring hysteria2's applyReceiveWindowPolicy
+// (protocol/hysteria2/quicwindow.go): the ceilings always, the advertised grants
+// only when this connection's handshake parameters are its own.
+//
+// XHTTP pins the Chrome QUIC profile by default, and quic-go's populateConfig
+// replaces both advertised windows with the prototype's AFTER every other
+// setting. Writing a grant there would be a configuration that looks applied and
+// is not, which is exactly the failure the quicpolicy package documents. The
+// ceilings are local and cannot be replaced, so they always apply.
+func applyReceiveWindowPolicy(config *quic.Config, windows quicpolicy.ReceiveWindows, handshakeOwnedByProtocol bool) bool {
+	if config == nil {
+		return false
+	}
+	if !handshakeOwnedByProtocol {
+		windows = quicpolicy.ReceiveWindows{MaxStream: windows.MaxStream, MaxConnection: windows.MaxConnection}
+	}
+	return windows.ApplyToQUICConfig(config, false, false)
+}
+
+// initialPacketSizeCeiling walks the dialer chain for a detour that publishes a
+// FIXED inner MTU, and converts it to the QUIC payload that path can carry.
+//
+// A `detour` on an XHTTP outbound is resolved by common/dialer into a
+// DetourDialer, optionally wrapped by a ResolveDialer; both expose the wrapped
+// dialer through Upstream(), and DetourDialer's DetourName is read-only (it
+// resolves nothing). The capacity helper is the same one hysteria2, TUIC and
+// MASQUE use, so the IPv4/IPv6 arithmetic and the lower tunnel's own
+// encapsulation overhead cannot disagree with theirs.
+//
+// A chain with no named detour, or whose detour is a group/dynamic outbound,
+// yields ok=false and the caller must keep its previous behaviour: "we could not
+// prove a capacity" is not "the capacity is zero" (common/dialer's rule).
+func initialPacketSizeCeiling(ctx context.Context, d N.Dialer) (uint16, bool, error) {
+	const maxChainDepth = 8
+	for depth := 0; d != nil && depth < maxChainDepth; depth++ {
+		if named, isNamed := d.(interface{ DetourName() string }); isNamed {
+			tag := named.DetourName()
+			if tag == "" {
+				// The default outbound is a detour declaration too, but not a
+				// fixed-capacity tunnel: nothing to prove.
+				return 0, false, nil
+			}
+			capacity := detourPathCapacity(ctx, tag)
+			ceiling, hasCeiling := capacity.QuicPayloadCeiling()
+			if !hasCeiling {
+				return 0, false, nil
+			}
+			if ceiling < dialer.MinimumQUICInitialPacketSize {
+				return 0, false, E.New("v2ray-xhttp: the lower tunnel ", tag, " (inner MTU ", capacity.InnerMTU,
+					") leaves ", ceiling, " bytes of QUIC payload, which cannot carry a QUIC Initial packet (minimum ",
+					dialer.MinimumQUICInitialPacketSize, "); remove the detour or do not use HTTP/3 for this outbound")
+			}
+			if ceiling > math.MaxUint16 {
+				// quic.Config cannot express a larger ceiling; clamping keeps the
+				// uint16 conversion from wrapping to zero, which would remove the cap.
+				ceiling = math.MaxUint16
+			}
+			return uint16(ceiling), true, nil
+		}
+		upstream, hasUpstream := d.(interface{ Upstream() any })
+		if !hasUpstream {
+			return 0, false, nil
+		}
+		next, isDialer := upstream.Upstream().(N.Dialer)
+		if !isDialer {
+			return 0, false, nil
+		}
+		d = next
+	}
+	return 0, false, nil
+}
 
 // http3XmuxConn is one pooled HTTP/3 connection. http3.Transport keeps one QUIC
 // connection per host and every request targets serverAddr, so the resource is
@@ -98,7 +182,11 @@ func http3PathMTUDiscovery() bool {
 
 // newHTTP3Transport returns the factory of pooled HTTP/3 connections. warn
 // receives the load-time warnings of SPEC 104 §6.
-func newHTTP3Transport(dialer N.Dialer, serverAddr M.Socksaddr, tlsConfig tls.Config, keepAlivePeriod time.Duration, warn func(string), admission creationAdmission) (func() xmuxConn, error) {
+//
+// ctx is the construction context: it carries the Box's QUIC receive-window
+// policy (lx: P3 C01③) and is the context a detour's proven path capacity is
+// resolved in.
+func newHTTP3Transport(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, tlsConfig tls.Config, keepAlivePeriod time.Duration, warn func(string), admission creationAdmission) (func() xmuxConn, error) {
 	stdConfig, fromUTLS, err := tls.STDConfigForQUIC(tlsConfig)
 	var dialErr error
 	if err != nil {
@@ -131,12 +219,37 @@ func newHTTP3Transport(dialer N.Dialer, serverAddr M.Socksaddr, tlsConfig tls.Co
 		}
 	}
 	stdConfig.NextProtos = []string{http3.NextProtoH3}
+	// lx: P3 C01③ — the proven QUIC payload of a fixed-MTU detour, when this
+	// dialer chain names one. A path too small for a conforming Initial packet is
+	// a construction error, not a value to clamp.
+	initialPacketSizeCeilingValue, hasInitialPacketSizeCeiling, ceilingErr := initialPacketSizeCeiling(ctx, dialer)
+	if ceilingErr != nil {
+		return nil, ceilingErr
+	}
 	quicConfig := &quic.Config{
 		MaxIdleTimeout:          http3MaxIdleTimeout,
 		KeepAlivePeriod:         http3KeepAlivePeriod(keepAlivePeriod),
 		MaxIncomingStreams:      -1,
 		DisablePathMTUDiscovery: !http3PathMTUDiscovery(),
 		ChromeParrot:            chromeParrot,
+	}
+	if hasInitialPacketSizeCeiling {
+		// A CONSTRAINT, not a preference: quic-go applies it AFTER the
+		// ChromeParrot override, so it caps the Initial packets (and what path MTU
+		// discovery may grow to) even while the fingerprint pins everything else.
+		quicConfig.InitialPacketSizeCeiling = initialPacketSizeCeilingValue
+	}
+	// lx: P3 C01③ — the Box's QUIC receive-window policy, the same one every other
+	// QUIC outbound converts at construction. XHTTP builds its own quic.Config, so
+	// without this line it keeps the library's 8 MiB / 20 MiB windows while the
+	// rest of an iOS Network Extension is bounded by the platform policy.
+	if windows, hasPolicy := quicpolicy.FromContext(ctx); hasPolicy {
+		grantsApplied := applyReceiveWindowPolicy(quicConfig, windows, !chromeParrot)
+		grantsState := "owned by the Chrome QUIC profile"
+		if grantsApplied {
+			grantsState = "applied"
+		}
+		warn("QUIC receive windows: policy " + windows.String() + ", initial grants " + grantsState)
 	}
 	return func() xmuxConn {
 		conn := &http3XmuxConn{}
