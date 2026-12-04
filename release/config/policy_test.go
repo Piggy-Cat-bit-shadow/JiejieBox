@@ -50,3 +50,31 @@ func TestPackagedServiceKeepsLeastPrivilege(t *testing.T) {
 		t.Fatal("the polkit rule no longer scopes resolved control to sing-box")
 	}
 }
+
+// TestPackagingInstallsTheFilesThePolicyDependsOn pins the other half of the least-privilege
+// decision: keeping the unit unprivileged is only correct if the package actually installs the
+// sysusers entry and the polkit rule. Both manifests lost these two mappings in a half-merge
+// (2026-11-11, 303fbb47d took upstream's deletion of the installation lines while keeping our
+// unprivileged unit), and no test noticed, because the files still exist in the source tree.
+//
+// Consequence of the loss, measured on the pre-image: postinst runs
+// `systemd-sysusers sing-box.conf` under `set -e` with no such file installed, so the service
+// account is never created and the resolved delegation the polkit rule grants never exists.
+// A source-tree-only check cannot see this, which is why the assertion reads the manifests.
+func TestPackagingInstallsTheFilesThePolicyDependsOn(t *testing.T) {
+	for _, manifest := range []string{"../../.fpm_systemd", "../../.fpm_pacman"} {
+		content, err := os.ReadFile(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(content)
+		for _, required := range []string{
+			"release/config/sing-box.sysusers=/usr/lib/sysusers.d/sing-box.conf",
+			"release/config/sing-box.rules=usr/share/polkit-1/rules.d/sing-box.rules",
+		} {
+			if !strings.Contains(text, required) {
+				t.Fatalf("%s does not install %q; the unprivileged unit needs both the account and the polkit rule to exist on the installed system", manifest, required)
+			}
+		}
+	}
+}
