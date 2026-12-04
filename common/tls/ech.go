@@ -143,6 +143,12 @@ type ECHClientConfig struct {
 	lastUpdate    time.Time
 }
 
+// echRetryConfigListKey carries the list a peer supplied in an ECH rejection to
+// exactly one handshake: the redial that follows the rejection. It travels in that
+// dial's context, not on the shared config, so a concurrent dial cannot consume it
+// and a TTL=0 answer cannot send the redial back to DNS (TP-P1-02).
+type echRetryConfigListKey struct{}
+
 // echConfigCacheLimit bounds the cache. The key is a DNS query name, so a config
 // whose server name is rewritten per destination would otherwise keep one entry
 // per destination forever.
@@ -339,6 +345,16 @@ func (s *ECHClientConfig) fetchAndHandshake(ctx context.Context, conn net.Conn) 
 // s.access.
 func (s *ECHClientConfig) resolvedConfigList(ctx context.Context) ([]byte, error) {
 	queryName := s.queryName()
+	// A peer-supplied retry list is bound to the redial that follows the rejection.
+	// It outranks DNS for exactly one handshake: a TTL=0 answer is never fresh, so
+	// going through the cache here would ask DNS again and could hand the retry the
+	// very list the peer just rejected (TP-P1-02). The DNS snapshot fields are left
+	// untouched, so a later independent dial still obeys the HTTPS-RR TTL.
+	if retryList, bound := ctx.Value(echRetryConfigListKey{}).([]byte); bound && len(retryList) > 0 {
+		s.configList = retryList
+		s.listQueryName = queryName
+		return retryList, nil
+	}
 	now := time.Now()
 	if len(s.configList) > 0 && s.listQueryName == queryName && s.lastTTL > 0 && now.Sub(s.lastUpdate) <= s.lastTTL {
 		return s.configList, nil
@@ -385,7 +401,8 @@ func (s *ECHClientConfig) ECHConfigList() []byte {
 // path: the peer rejected the cached list and supplied the one it accepts. The list
 // becomes the answer for the current query name, including for later clones, so the
 // next per-dial clone does not resurrect the rejected list from the still-fresh DNS
-// answer.
+// answer. The redial itself gets the list through its context
+// (echRetryConfigListKey), so this write is only the fallback for later dials.
 func (s *ECHClientConfig) SetECHConfigList(configList []byte) {
 	s.access.Lock()
 	defer s.access.Unlock()

@@ -287,6 +287,12 @@ func handshakeWithECHRetry(ctx context.Context, config Config, dial func(ctx con
 		if !applyECHRetryConfigList(config, echErr.RetryConfigList) {
 			return nil, handshakeErr
 		}
+		// Bind the peer's list to the redial that follows. It travels in this dial's
+		// context, not on the config: the config may be shared by concurrent dials,
+		// and the list answers THIS rejection. A TTL=0 DNS answer is never fresh, so
+		// without the binding the retry would ask DNS again and could receive the
+		// list the peer just rejected (TP-P1-02).
+		ctx = context.WithValue(ctx, echRetryConfigListKey{}, append([]byte(nil), echErr.RetryConfigList...))
 	}
 }
 
