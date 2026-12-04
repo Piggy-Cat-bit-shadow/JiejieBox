@@ -98,14 +98,14 @@
       "slug": "Piggy-Cat-bit-shadow/cronet-go",
       "branch": "go",
       "policy": "controlled",
-      "note": "Root module: Go bindings for the native engine. Moves with `all`. The release now consumes the publish line `go`: the pin b9f445ddb1f4 is the published Go 1.27.4 cgo-archive fix, and its native version (154.0.8037.49) is unchanged from 362e63b. `branch` names `go` so check compares like with like; `policy` stays `controlled` so release preparation still cannot move a native publish pin on its own - a move needs the rebuilt archives and a recorded pin run."
+      "note": "Root module: Go bindings for the native engine. Moves with `all`. The release now consumes the publish line `go`: the pin 956013155a1e is the rebuilt go line carrying the Go 1.27.4 cgo/link fixes, and its native archive bytes are the ones release/cronet-provenance.txt records. `branch` names `go` so check compares like with like; `policy` stays `controlled` so release preparation still cannot move a native publish pin on its own - a move needs the rebuilt archives and a recorded pin run."
     },
     {
       "module": "github.com/sagernet/cronet-go/all",
       "slug": "Piggy-Cat-bit-shadow/cronet-go",
       "branch": "go",
       "policy": "controlled",
-      "note": "The aggregate module. After the cgo-archive fix its publish commit is the same `go`-line commit as the root (b9f445ddb1f4), replacing the earlier split (362e63b14ce2 natives, 7ce9c49b464a aggregate). `branch` names `go` and `policy` is `controlled` for the same reason as the root entry."
+      "note": "The aggregate module. After the cgo-archive fix its publish commit is the same `go`-line commit as the root (956013155a1e), replacing the earlier split (362e63b14ce2 natives, 7ce9c49b464a aggregate). `branch` names `go` and `policy` is `controlled` for the same reason as the root entry."
     }
   ],
   "cronet_native": {

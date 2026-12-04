@@ -22,6 +22,8 @@
 
 > **2026-12-03 指向性更正（B3-4 台账审计；不刷新知识库）。** 本节的身份是树 tip `574533d3`、sing-tun pin `586d2d0bc32f`。本轮实际消费的树 tip 是 `963ab6453`，sing-tun pin 是 **`583a76efd6b7`**（`go.mod` replace 与 `release/source-lock.json` 一致）。下表 sing-tun 行的“零 Go 差异”**不成立**：`586d2d0` 虽以 `f1dd9d4` 为父提交，树相对 `f1dd9d4` 仍是 **160 文件 / +14452 −5518**；当前 pin 相对 `f1dd9d4` 是 **156 文件 / +14989 −4167**（其中 6 个 redirect 文件因 B2-1 改回上游实现而与 `f1dd9d4` 逐字节相同）。53 条 `DEFERRED` 的逐项处置与锚点见 [sing-tun-107 台账](../docs/fork/sing-tun-107-ledger.md)：42 个逻辑项 = 关闭 15 / B2 24 / B3 1 / Hako 2，并附漂移即失败的断言脚本。除本条指针外，本节其余内容未重审。
 
+> **2026-12-04 指向性更正（C 路，文档同步；不刷新知识库）。** 下表 `cronet-go` 与 `clients/android` 两行按当前 `release/source-lock.json`（0.1.60 冻结，树 tip `d6996f13d`）更新：cronet `956013155a1e`、android `337641bfb237`。本节其余身份仍是 0.1.59 树 tip `574533d3` 的记录，**不等于**整节已按 0.1.60 重审。
+
 | 模块 | pin | 说明 |
 |---|---|---|
 | `github.com/sagernet/sing` | `0b1cc6d4448f` | 内容合并 |
@@ -32,8 +34,8 @@
 | `github.com/sagernet/wireguard-go` | `f29ef572d821` | **保持旧 pin**：新分支改了 `tun.Device.Read`，会破钉住的 tailscale |
 | `github.com/sagernet/sing-anytls` | `5400ffb66368` | 仅祖先记录（上游那条已被 `f386524` 超集覆盖） |
 | `github.com/enfein/mieru/v3` | `efe3cf8a2343` | 内容合并（`HashPassword` 拆分 + 关闭状态机） |
-| `github.com/sagernet/cronet-go` | `b9f445ddb1f4` | 生成线未重建；源码修复已在 fork 的 `main`（`4d7e0c544a3b`） |
-| `clients/apple` / `clients/android` / `clients/desktop` | `cb56592ece39` / `9816e0068c82` / `cbd27f73d7ad` | desktop 为 `policy=report`，落后 6 个 Linux 打包文件 |
+| `github.com/sagernet/cronet-go` | `956013155a1e` | 生成线已按 Go 1.27.4 cgo/link 修复重建；29 个原生归档与根模块同一提交 |
+| `clients/apple` / `clients/android` / `clients/desktop` | `cb56592ece39` / `337641bfb237` / `cbd27f73d7ad` | android 是内存取证链 `feat/memory-trim-wiring` 的 pin（main 为 `9816e00`）；desktop 为 `policy=report`，落后 6 个 Linux 打包文件 |
 
 ### 这一节覆盖不到的范围
 

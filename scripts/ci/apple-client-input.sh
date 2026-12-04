@@ -8,7 +8,10 @@
 #
 #   workflow_dispatch input   APPLE_CLIENT_INPUT_SHA  - a maintainer validating one candidate
 #   repository variable       APPLE_CLIENT_REF / APPLE_CLIENT_SHA - reproducing an older build
-#   the refs file             release/apple-client-refs.env - the default, the tip of main
+#   the refs file             release/apple-client-refs.env - the default. Its branch tip is the
+#                             released pin while it matches release/source-lock.json clients/apple
+#                             (the 0.1.60 freeze pins cb56592ece39...); a newer tip is reported by
+#                             the resolver and must not be taken silently by a release build.
 #
 # Precedence alone is not enough, because "the input won silently" and "the variable was ignored"
 # are indistinguishable to a reader of the run afterwards - and a run that built one commit while

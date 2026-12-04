@@ -27,7 +27,7 @@
 
 [常规配置](docs/configuration) · [TrustTunnel 入站](docs/configuration/inbound/trusttunnel.zh.md) / [出站](docs/configuration/outbound/trusttunnel.zh.md) · [AmneziaWG endpoint](docs/configuration/endpoint/wireguard.zh.md#amneziawg-扩展) · [出站 Provider](docs/configuration/provider/index.zh.md) · [本项目扩展配置与示例](docs/FORK-CONFIGURATION.md) · [Naive](docs/naive.md) · [MASQUE](docs/masque.md) · [DNS 广告拦截](KNOWLEDGE/modules/dns-adblock-action.md) · [本地回环](#ios-本地回环)
 
-常规配置参考已纳入的 sing-box **v1.15.0-alpha.13**；XHTTP、Mieru、负载均衡、上传调度等扩展按本项目文档配置。协议可用性取决于平台与[构建档位](docs/BUILD-PROFILES.md)。当前 Naive 引擎为 **Chromium 154.0.8037.49 + NaiveProxy patch5 相关修复**，Mieru 基础 SDK 为 **v3.39.0**，实际消费 fork `v3.39.1-0.20261112135526-b5934f7136b4`。
+常规配置参考已纳入的 sing-box **v1.15.0-alpha.13**；XHTTP、Mieru、负载均衡、上传调度等扩展按本项目文档配置。协议可用性取决于平台与[构建档位](docs/BUILD-PROFILES.md)。当前 Naive 引擎为 **Chromium 154.0.8037.49 + NaiveProxy patch5 相关修复**，Mieru 基础 SDK 为 **v3.39.0**，实际消费 fork `v3.39.1-0.20261202093423-68aa038ab582`。
 
 下文结合具体实现与历史对照介绍功能；性能数字保留测试场景，完整方法与原始记录见 [性能专页](docs/PERFORMANCE-COMPARISONS.md)。
 
