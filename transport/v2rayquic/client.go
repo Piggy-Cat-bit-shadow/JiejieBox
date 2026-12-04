@@ -27,6 +27,11 @@ import (
 
 var _ adapter.V2RayMultiplexClientTransport = (*Client)(nil)
 
+// defaultQUICIdleTimeout is quic-go's documented default when quic.Config.MaxIdleTimeout is zero.
+// The pool measures its own idle budget against the same value, so a connection that outlived the
+// QUIC idle budget is retired before it can be handed out again.
+const defaultQUICIdleTimeout = 30 * time.Second
+
 // Client owns ONE shared QUIC connection for every stream of this transport.
 //
 // # One creation, many waiters
@@ -68,6 +73,28 @@ type Client struct {
 	// shared-task tests replace it so they can hold a dial open and decide its result without a QUIC
 	// handshake. Production never reads it from outside this package.
 	dialConn func(ctx context.Context) (*clientConnection, error)
+	// openStream turns one demand on a pooled connection into the stream the caller uses. It is
+	// nil in production and DialContext then falls back to openStreamOn, the real shape. The
+	// shared-task tests replace it so a first-stream failure at exactly the seam DialContext uses
+	// can be exercised without a QUIC handshake; production never reads it from outside this
+	// package.
+	openStream func(ctx context.Context, conn *clientConnection) (net.Conn, error)
+	// idleRetireAfter is how long a connection may sit with no stream on it before the next demand
+	// retires it instead of reusing it.
+	//
+	// # Why the QUIC idle budget is the limit
+	//
+	// RFC 9000 section 10.1 closes an idle QUIC connection SILENTLY: an idle timeout sends no
+	// CONNECTION_CLOSE, and the peer's timer starts at its own last received packet, which can be
+	// earlier than ours. A connection that has carried nothing for a full idle budget may
+	// therefore already be gone on the peer while our run loop has not fired its own timer yet.
+	// Handing that connection out races the library's close into the caller's first stream, and
+	// the caller has no way to retry its already-written request. Retiring it here, before the
+	// hand-out, turns the race into one fresh handshake. See also DialContext's retry for the
+	// smaller window between the hand-out check and the stream opening.
+	//
+	// Zero disables the check, which is what a client built by a test without a handshake gets.
+	idleRetireAfter time.Duration
 	// admission bounds one SHARED creation of this connection. It is asked exactly once per
 	// creation and never for a reuse, because the creation - UDP socket, TLS handshake, transport
 	// state, run loop - is the expensive event, while every later demand only opens a stream on the
@@ -195,6 +222,12 @@ type clientConnection struct {
 	streams   int
 	closed    bool
 	closeIdle *atomic.Bool
+	// lastUsed is when this connection last carried a stream (creation, acquire or release). It is
+	// only read while streams is zero, which is when the idle budget is measured.
+	lastUsed time.Time
+	// idleRetireAfter mirrors the owning client's idle budget. Zero means "never retire for
+	// idleness", which is the shape a handshake-free test connection gets.
+	idleRetireAfter time.Duration
 	// failedMigrations counts candidate validations that ended at their own deadline without a
 	// switch. A path that cannot be validated once is worth one retry, because a probe can be
 	// lost on a bad moment of a live network; after two, the connection-ID budget this peer
@@ -246,19 +279,28 @@ func (c *clientConnection) active() bool {
 	return !closed && !common.Done(c.ctx)
 }
 
+// acquireStream reserves one stream slot on the connection.
+//
+// The lifetime check is repeated HERE, under the same lock as the accounting, because the
+// connection can end between offer's active() check and this call: a QUIC idle timeout that
+// fired while the hand-out was in flight, or a peer CONNECTION_CLOSE. Reserving a slot on a
+// connection that can no longer open streams is what made the first demand after an idle period
+// fail instead of dialing a fresh connection.
 func (c *clientConnection) acquireStream() bool {
 	c.access.Lock()
 	defer c.access.Unlock()
-	if c.closed {
+	if c.closed || common.Done(c.ctx) {
 		return false
 	}
 	c.streams++
+	c.lastUsed = time.Now()
 	return true
 }
 
 func (c *clientConnection) releaseStream(keepSession bool) {
 	c.access.Lock()
 	c.streams--
+	c.lastUsed = time.Now()
 	// A detached generation closes itself on its last stream, exactly like an idle-policy close.
 	//
 	// It closes even when the caller asked the session to survive its own stream: keepSession means
@@ -271,6 +313,29 @@ func (c *clientConnection) releaseStream(keepSession bool) {
 	if closed {
 		c.closeConn()
 	}
+}
+
+// claimIdleExpired marks the connection closed when it has carried nothing for the whole idle
+// budget, and reports whether THIS call was the one that did it.
+//
+// The mark and the accounting share one lock, so the decision cannot interleave with a demand
+// reserving a stream: either the demand wins (streams becomes non-zero and the connection is
+// left alone) or this wins (a concurrent acquireStream then sees closed and the caller dials a
+// fresh connection instead of using a dead one). closeConn runs outside this lock, in the caller.
+func (c *clientConnection) claimIdleExpired() bool {
+	limit := c.idleRetireAfter
+	if limit <= 0 {
+		return false
+	}
+	c.access.Lock()
+	defer c.access.Unlock()
+	if c.closed || c.streams > 0 || c.lastUsed.IsZero() {
+		return false
+	}
+	if time.Since(c.lastUsed) < limit {
+		return false
+	}
+	return c.markClosedLocked()
 }
 
 func (c *clientConnection) markClosedLocked() bool {
@@ -365,6 +430,14 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
 		tlsConfig:  tlsConfig,
 		quicConfig: quicConfig,
 	}
+	// The pool's own idle budget is the QUIC idle budget: past it the peer may already have
+	// discarded the connection without telling us (RFC 9000 section 10.1). A configured value
+	// wins; zero keeps quic-go's documented default.
+	idleTimeout := quicConfig.MaxIdleTimeout
+	if idleTimeout <= 0 {
+		idleTimeout = defaultQUICIdleTimeout
+	}
+	client.idleRetireAfter = idleTimeout
 	client.dialConn = client.offerNew
 	// The process admission policy, when this build has one. A nil guard keeps the client on its
 	// previous path with no hook, which is what every platform outside an iOS Network Extension and
@@ -396,6 +469,14 @@ func (c *Client) offer(ctx context.Context) (*clientConnection, error) {
 		c.connAccess.Lock()
 		conn := c.conn.Load()
 		if conn != nil && conn.active() {
+			// A connection that has sat unused for the whole QUIC idle budget may already have
+			// been discarded by the peer, silently. It is retired here, before it can be handed
+			// out, and this loop proceeds to a fresh creation. See Client.idleRetireAfter.
+			if conn.claimIdleExpired() {
+				c.connAccess.Unlock()
+				conn.closeConn()
+				continue
+			}
 			c.connAccess.Unlock()
 			if !c.generationStale() {
 				return conn, nil
@@ -574,18 +655,43 @@ func (c *Client) offerNew(ctx context.Context) (*clientConnection, error) {
 	socket := newPathSocket(udpConn)
 	socket.transport = quicConn.HandshakeTransport()
 	conn := &clientConnection{
-		Conn:      quicConn,
-		ctx:       quicConn.Context(),
-		closeIdle: &c.closeIdle,
-		path:      socket,
-		residency: &c.residency,
+		Conn:            quicConn,
+		ctx:             quicConn.Context(),
+		closeIdle:       &c.closeIdle,
+		path:            socket,
+		residency:       &c.residency,
+		lastUsed:        time.Now(),
+		idleRetireAfter: c.idleRetireAfter,
 	}
 	conn.closeFn = func() { _ = quicConn.CloseWithError(0, "") }
 	watchPathCleanup(conn, socket)
 	return conn, nil
 }
 
+// DialContext opens one stream on the shared connection, dialing a fresh connection when the
+// pooled one can no longer carry it.
+//
+// # Why the failure of the FIRST stream is retried, and only that one
+//
+// The stream is opened before the caller has written anything: DialContext's result is a net.Conn
+// whose first use is the protocol handshake. If opening it fails, no byte of this demand has left
+// the process, so retrying on a fresh connection cannot duplicate an application message - the
+// request simply starts on a connection that works.
+//
+// The failure that matters here is the idle dead connection: the pool handed out a connection that
+// was closed (or silently abandoned by the peer) after the offer's liveness check. The connection
+// is retired and ONE retry is made, because after this point the caller owns the stream and its
+// bytes; a second failure is reported rather than replayed.
+//
+// Stream-limit refusals are NOT retried. The connection is healthy and the peer asked us to stop
+// opening streams on it; dialing a second connection would bypass that limit, and a live stream on
+// the same connection must neither be retried nor truncated.
 func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
+	opener := c.openStream
+	if opener == nil {
+		opener = openStreamOn
+	}
+	var retried bool
 	for {
 		conn, err := c.offer(ctx)
 		if err != nil {
@@ -594,14 +700,40 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 		if !conn.acquireStream() {
 			continue
 		}
-		stream, err := conn.OpenStream()
+		stream, err := opener(ctx, conn)
 		if err != nil {
 			conn.releaseStream(false)
-			return nil, err
+			var streamLimitError *quic.StreamLimitReachedError
+			if retried || errors.As(err, &streamLimitError) {
+				return nil, err
+			}
+			// Any other error this early means the connection ended while the demand was being
+			// handed to it (a peer CONNECTION_CLOSE, an idle timeout, a path failure). A healthy
+			// connection's OpenStream does not fail. Retire it - closeConn is once-guarded, and the
+			// connection's other streams are already gone if it really ended - and dial once more.
+			if conn.active() {
+				return nil, err
+			}
+			c.retireConnection(conn)
+			retried = true
+			continue
 		}
-		keepSession := adapter.KeepSessionFromContext(ctx)
-		return &StreamWrapper{Conn: conn.Conn, Stream: stream, onClose: func() { conn.releaseStream(keepSession) }}, nil
+		return stream, nil
 	}
+}
+
+// openStreamOn is the production stream opener: open one bidirectional stream on the pooled
+// connection and bind its close to the pool's stream accounting.
+//
+// It is a named function rather than an inline block so Client.openStream has an exact production
+// value; the fallback in DialContext keeps a test-built Client working without it.
+func openStreamOn(ctx context.Context, conn *clientConnection) (net.Conn, error) {
+	stream, err := conn.OpenStream()
+	if err != nil {
+		return nil, err
+	}
+	keepSession := adapter.KeepSessionFromContext(ctx)
+	return &StreamWrapper{Conn: conn.Conn, Stream: stream, onClose: func() { conn.releaseStream(keepSession) }}, nil
 }
 
 func (c *Client) MultiplexEnabled() bool {
