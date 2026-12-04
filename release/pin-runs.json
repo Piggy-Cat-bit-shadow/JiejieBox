@@ -41,6 +41,15 @@
     {
       "repo": "Piggy-Cat-bit-shadow/JiejieBox",
       "workflow": "Android Core ARM64",
+      "run_id": 47376189763,
+      "head_sha": "bcf3e6e2d46be1fcadd7df6265fe90790b3396c2",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47376189763"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
       "run_id": 47371641413,
       "head_sha": "dd3ecf1044a0d6ab37b235ad76c454910896d613",
       "event": "push",
@@ -980,11 +989,11 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
       "branch": "main",
-      "tip": "cb56592ece39c520cc06cb1b870b29bf002ef65f",
-      "pin": "cb56592ece39c520cc06cb1b870b29bf002ef65f",
+      "tip": "97505bedd5a31518ed0b5a37b1257357922c71d4",
+      "pin": "97505bedd5a31518ed0b5a37b1257357922c71d4",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-11-28"
+      "observed_at": "2026-12-05"
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
