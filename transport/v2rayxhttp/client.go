@@ -161,6 +161,7 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
 		XPaddingMethod:       options.XPaddingMethod,
 		ScMaxEachPostBytes:   options.ScMaxEachPostBytes,
 		ScMinPostsIntervalMs: options.ScMinPostsIntervalMs,
+		ScMaxInflightPosts:   options.ScMaxInflightPosts,
 	}, mode)
 	if err != nil {
 		return nil, err

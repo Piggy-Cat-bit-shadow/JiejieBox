@@ -118,7 +118,6 @@ func (transport *probeTransport) RoundTrip(request *http.Request) (*http.Respons
 	transport.bodies = append(transport.bodies, body)
 	transport.paths = append(transport.paths, request.URL.Path)
 	transport.times = append(transport.times, time.Now())
-	transport.inflight--
 	transport.access.Unlock()
 
 	if transport.responseDelay > 0 {
@@ -126,10 +125,22 @@ func (transport *probeTransport) RoundTrip(request *http.Request) (*http.Respons
 		time.Sleep(transport.responseDelay)
 	}
 
+	var (
+		response *http.Response
+		err      error
+	)
 	if transport.onPost != nil {
-		return transport.onPost(request, body)
+		response, err = transport.onPost(request, body)
+	} else {
+		response = okProbeResponse()
 	}
-	return okProbeResponse(), nil
+	// The exchange is over now — the RESPONSE has been produced, not only the
+	// body consumed. The overlap window is about exchanges, so this is where the
+	// concurrency of a pipelined flusher is observable.
+	transport.access.Lock()
+	transport.inflight--
+	transport.access.Unlock()
+	return response, err
 }
 
 func (transport *probeTransport) snapshot() (bodies [][]byte, paths []string, posts, maxInflight int) {

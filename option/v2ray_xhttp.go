@@ -131,6 +131,19 @@ type V2RayXHTTPOptions struct {
 	// delay between successive packet-up upload POST starts (anti-burst). Empty
 	// defaults to "30-30". "0" disables the wait entirely.
 	ScMinPostsIntervalMs string `json:"sc_min_posts_interval_ms,omitempty"`
+	// ScMaxInflightPosts bounds how many packet-up upload POSTs may be in flight
+	// at once (lx: P3 X04). The default, 1, is the sequential behaviour every
+	// earlier release had: a POST's COMPLETE response is awaited before the next
+	// batch is taken, so a stream's upload rate is one POST per round trip.
+	//
+	// A value above 1 overlaps the POSTs, which removes that round-trip cap as
+	// long as the window is not full: at a 100 ms round trip, 4 in flight is up
+	// to 4x the posts per second for the same bytes per POST. Overlap is
+	// wire-compatible — packet-up posts are already sequenced and the server
+	// reassembles them — but it changes the failure semantics (a failed POST
+	// abandons the queue after it; nothing is ever re-posted), so it is opt-in
+	// and capped at 8.
+	ScMaxInflightPosts int `json:"sc_max_inflight_posts,omitempty"`
 
 	// ---- legacy / accepted-but-ignored -------------------------------------
 

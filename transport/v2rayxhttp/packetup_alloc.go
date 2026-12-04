@@ -346,33 +346,25 @@ func (u *packetUplink) dropAllocationRefLocked(allocation *packetUpAllocation) {
 	}
 }
 
-// takeInFlightAllocationLocked binds the POST that is about to carry payload to the
-// queue's array. When the POST consumes the rest of the queue it becomes the array's
-// only owner (the queue's reference moves to it); otherwise it shares the array and a
-// second reference is taken. Caller holds u.access.
-func (u *packetUplink) takeInFlightAllocationLocked(remaining int) {
+// takePostAllocationLocked binds the POST that is about to carry payload to the
+// queue's array. When the POST consumes the rest of the queue it becomes the
+// array's only owner (the queue's reference moves to it); otherwise it shares the
+// array and a second reference is taken. Caller holds u.access.
+//
+// A POST holds its reference for the whole exchange, so several can be alive at
+// once when the packet-up pipeline overlaps them; the array is released only
+// when the last of the queue and every live POST has dropped theirs.
+func (u *packetUplink) takePostAllocationLocked(remaining int) *packetUpAllocation {
 	allocation := u.pendingAlloc
 	if allocation == nil {
-		return
+		return nil
 	}
 	if remaining == 0 {
 		u.pendingAlloc = nil
-		u.inFlightAlloc = allocation
-		return
+		return allocation
 	}
 	allocation.refs++
-	u.inFlightAlloc = allocation
-}
-
-// releaseInFlightAllocationLocked drops the POST's reference after it returned. Caller
-// holds u.access.
-func (u *packetUplink) releaseInFlightAllocationLocked() {
-	allocation := u.inFlightAlloc
-	if allocation == nil {
-		return
-	}
-	u.inFlightAlloc = nil
-	u.dropAllocationRefLocked(allocation)
+	return allocation
 }
 
 // dropPendingAllocationLocked drops the queue's reference, used when the queue is

@@ -77,6 +77,9 @@ type metaConfig struct {
 
 	scMaxEachPostBytes   intRange
 	scMinPostsIntervalMs intRange
+	// scMaxInflightPosts is the packet-up overlap window (lx: P3 X04). 1 is the
+	// sequential default; the normalized value is always in [1, packetUpMaxInflightPosts].
+	scMaxInflightPosts int
 }
 
 // normalizeMeta validates the placement/obfs option set against the selected mode
@@ -137,6 +140,20 @@ func normalizeMeta(opts metaOptions, mode string) (metaConfig, error) {
 	if m.scMinPostsIntervalMs, err = parseRangeOr(opts.ScMinPostsIntervalMs, "sc_min_posts_interval_ms", intRange{30, 30}); err != nil {
 		return m, err
 	}
+	// --- packet-up POST overlap (lx: P3 X04) ---
+	//
+	// Unset/zero keeps the sequential flusher the transport has always had, so a
+	// configuration that does not mention the field is byte-for-byte the old
+	// behaviour. The upper bound is a hard ceiling rather than a config error: a
+	// subscription can carry anything, and an out-of-range throughput hint should
+	// not take the whole outbound down.
+	m.scMaxInflightPosts = opts.ScMaxInflightPosts
+	if m.scMaxInflightPosts <= 0 {
+		m.scMaxInflightPosts = 1
+	}
+	if m.scMaxInflightPosts > packetUpMaxInflightPosts {
+		m.scMaxInflightPosts = packetUpMaxInflightPosts
+	}
 
 	// --- uplink chunk size (placement-dependent default) ---
 	m.uplinkChunkSize, err = resolveUplinkChunkSize(opts.UplinkChunkSize, m.uplinkDataPlacement, m.scMaxEachPostBytes)
@@ -182,6 +199,7 @@ type metaOptions struct {
 	XPaddingMethod       string
 	ScMaxEachPostBytes   string
 	ScMinPostsIntervalMs string
+	ScMaxInflightPosts   int
 }
 
 // predefinedSessionTables are the named alphabets a session_table may reference,

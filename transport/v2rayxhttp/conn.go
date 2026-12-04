@@ -1035,8 +1035,12 @@ type packetUplink struct {
 	// the resource guard uses for "no guard, old path".
 	budget *sharedUplinkBudget
 
-	access   sync.Mutex
-	notEmpty *sync.Cond
+	access sync.Mutex
+	// work wakes the flusher: a writer appended bytes, a POST settled, the queue
+	// failed, or Close ran. It replaces the old notEmpty cond because the flusher
+	// now also has to wake on COMPLETIONS, not only on writes — one cond for every
+	// state change the flusher inspects is what keeps the loop's wait simple.
+	work *sync.Cond
 	// wakeCh is the write path's wait primitive: broadcastWake closes it and
 	// installs a fresh one, so every writer waiting on the previous channel wakes
 	// at once. It exists instead of a sync.Cond on access because the pool must be
@@ -1048,20 +1052,27 @@ type packetUplink struct {
 	// It is a byte queue rather than a list of write-sized slices so that a
 	// batch is a subslice of it: no copy is made on the way to the wire.
 	pending []byte
-	// pendingAlloc and inFlightAlloc are the allocation ledger's ownership records
-	// for the array behind pending (see packetup_alloc.go). Each live array is
-	// charged once by capacity; pendingAlloc is the queue's reference and
-	// inFlightAlloc the reference a POST holds while it carries a slice of the same
-	// array. The last reference to leave releases the capacity.
-	pendingAlloc  *packetUpAllocation
-	inFlightAlloc *packetUpAllocation
+	// pendingAlloc is the allocation ledger's ownership record for the array
+	// behind pending (see packetup_alloc.go). Every live POST holds its own
+	// reference to the array it reads, so the array cannot be released while a
+	// POST is still building a request over it.
+	pendingAlloc *packetUpAllocation
 	// maxPending bounds the queue. A writer that would exceed it waits, so a
 	// stalled path applies backpressure instead of growing memory without limit.
 	// The shared budget bounds the SUM across streams; this bounds one.
 	maxPending int
-	closed     bool
-	err        error
-	done       chan struct{}
+	// inflightLimit is how many POSTs may overlap (lx: P3 X04). 1 — the default
+	// and the fallback — is the sequential flusher: one POST's complete response
+	// is awaited before the next batch is taken.
+	inflightLimit int
+	closed        bool
+	err           error
+	done          chan struct{}
+	// postCtx is the parent of every in-flight POST's own timeout context. Failing
+	// or aborting the uplink cancels it, so overlapping POSTs stop at once instead
+	// of each running out its 15 s bound.
+	postCtx     context.Context
+	cancelPosts context.CancelFunc
 
 	// seq and lastPost are properties of the POST stream, not of one write.
 	seq      uint64
@@ -1075,10 +1086,13 @@ type packetUplink struct {
 	// reads. PendingBytes is the LOGICAL queued count; RetainedCapacity is the
 	// capacity of the array the queue holds, which can be larger than the payload and
 	// is reported separately rather than presented as footprint. InFlightBytes is
-	// the slice a POST currently owns: it has left the queue but the array is still
-	// alive, so a reader must look at AllocatedCapacity (which counts both) to know
-	// what the stream retains.
+	// the sum of the slices the live POSTs own: they have left the queue but their
+	// arrays are still alive, so a reader must look at AllocatedCapacity (which
+	// counts both) to know what the stream retains.
 	inFlightBytes int
+	// inFlight is how many POSTs currently own a slice. inFlightBytes is their
+	// total payload; together they are the window the bound limits.
+	inFlight int
 	// High-water marks are for tests and diagnosis: they answer "what was the
 	// worst moment", which a snapshot after the burst cannot.
 	pendingHighWater  int
@@ -1109,6 +1123,7 @@ type packetUplinkStats struct {
 	MaxPending        int
 	PendingBytes      int
 	InFlightBytes     int
+	InFlightPosts     int
 	RetainedCapacity  int
 	PendingHighWater  int
 	InFlightHighWater int
@@ -1148,6 +1163,7 @@ func (u *packetUplink) stats() packetUplinkStats {
 		MaxPending:        u.maxPending,
 		PendingBytes:      len(u.pending),
 		InFlightBytes:     u.inFlightBytes,
+		InFlightPosts:     u.inFlight,
 		RetainedCapacity:  retained,
 		PendingHighWater:  u.pendingHighWater,
 		InFlightHighWater: u.inFlightHighWater,
@@ -1198,6 +1214,11 @@ const (
 	// configured sc_max_each_post_bytes is unusually small or large.
 	packetUpPendingFloor   = 64 * 1024
 	packetUpPendingCeiling = 8 * 1024 * 1024
+	// packetUpMaxInflightPosts bounds sc_max_inflight_posts. Overlapping POSTs are
+	// a throughput knob, not a queue: each live POST costs one HTTP stream and one
+	// response, and the server's reorder buffer is what absorbs the completion
+	// order, so the window stays small and the default stays serial.
+	packetUpMaxInflightPosts = 8
 )
 
 // packetUpPendingBound returns the per-stream queue bound for the configured
@@ -1229,8 +1250,13 @@ func newPacketUplink(conn *packetConn) *packetUplink {
 		done:   make(chan struct{}),
 		wakeCh: make(chan struct{}),
 	}
-	uplink.notEmpty = sync.NewCond(&uplink.access)
+	uplink.work = sync.NewCond(&uplink.access)
 	uplink.maxPending = packetUpPendingBound(conn.client.meta)
+	uplink.inflightLimit = conn.client.meta.scMaxInflightPosts
+	if uplink.inflightLimit < 1 {
+		uplink.inflightLimit = 1
+	}
+	uplink.postCtx, uplink.cancelPosts = context.WithCancel(conn.ctx)
 	// Register before the flusher starts and before any writer can charge: the
 	// pool's per-stream totals are keyed by this pointer.
 	uplink.budget.register(uplink)
@@ -1422,7 +1448,7 @@ func (u *packetUplink) write(b []byte) (int, error) {
 				u.pendingHighWater = len(u.pending)
 			}
 			u.lastAppend = timeNow()
-			u.notEmpty.Signal()
+			u.work.Signal()
 		}
 		complete := written == len(b)
 		u.access.Unlock()
@@ -1495,19 +1521,56 @@ func shouldGatherUpload(nextSeq uint64, pendingBytes int) bool {
 }
 
 // run is the flusher: take a batch, post it, repeat until closed and drained.
+//
+// With the default inflightLimit of 1 this is the sequential loop it has always
+// been: one POST's complete response is awaited before the next batch is taken.
+// With a higher limit up to that many POSTs overlap; each batch owns its own
+// slice, its own allocation reference and its own response, and every outcome is
+// settled per POST (lx: P3 X04).
+//
+// # Why overlap is safe
+//
+// The packet-up server reassembles posts by seq, so they may COMPLETE out of
+// order; seq is still allocated in dispatch order, so the sequence has no holes
+// and no duplicates. Each POST is handed to the HTTP layer exactly once — there
+// is no retry at this layer — and a failure stops the stream instead of
+// re-posting: the bytes a failed (or cancelled) POST carried are booked
+// abandoned, and the queue behind them is abandoned with them, because a seq the
+// server never saw cannot be followed by higher seqs.
 func (u *packetUplink) run() {
 	defer close(u.done)
 	// The flusher's exit is when this stream stops existing for the pool: every
 	// charge is now either settled (posted/abandoned) or a defect the pool counts.
 	defer u.finishBudget()
+	// No POST may outlive the flusher: cancelling the shared parent stops every
+	// overlapping exchange, and makes a throttle wait give up.
+	defer u.cancelPosts()
 	for {
 		u.access.Lock()
-		for len(u.pending) == 0 && !u.closed && u.err == nil {
-			u.notEmpty.Wait()
-		}
-		if u.err != nil || (u.closed && len(u.pending) == 0) {
-			u.access.Unlock()
-			return
+		// Wait until one more POST may start, or the flusher must exit.
+		for {
+			if u.err != nil {
+				// A failed POST is a hole in the seq: nothing new may start.
+				// Overlapping POSTs are cancelled; wait for them to settle so every
+				// accepted byte is in exactly one bucket when this returns.
+				if u.inFlight == 0 {
+					u.access.Unlock()
+					return
+				}
+				u.work.Wait()
+				continue
+			}
+			if u.closed && len(u.pending) == 0 && u.inFlight == 0 {
+				u.access.Unlock()
+				return
+			}
+			if len(u.pending) > 0 && u.inFlight < u.inflightLimit {
+				break
+			}
+			// Nothing may start right now: either the queue is empty (wait for a
+			// writer) or the window is full / Close is draining (wait for a POST to
+			// settle). One cond serves both because both are state changes here.
+			u.work.Wait()
 		}
 		// lx: XHTTP finalization — the OPENING PAIR does not gather.
 		//
@@ -1540,7 +1603,7 @@ func (u *packetUplink) run() {
 		u.access.Lock()
 		if u.err != nil {
 			u.access.Unlock()
-			return
+			continue
 		}
 		if len(u.pending) == 0 {
 			u.access.Unlock()
@@ -1553,18 +1616,25 @@ func (u *packetUplink) run() {
 		payload := u.pending[:size]
 		u.pending = u.pending[size:]
 		// The payload has left the queue but still owns its bytes: a POST is
-		// building the request over this slice, so the ARRAY is alive until the post
-		// returns. Ownership moves to the post when the queue is now empty, or is
-		// shared with it otherwise; either way the allocation stays charged until the
-		// last reference leaves (see packetup_alloc.go).
+		// building the request over this slice, so the ARRAY is alive until that
+		// POST returns. Ownership moves to the POST when the queue is now empty, or
+		// is shared with it otherwise (one reference per live POST); either way the
+		// allocation stays charged until the last reference leaves (see
+		// packetup_alloc.go).
 		remaining := len(u.pending)
-		u.takeInFlightAllocationLocked(remaining)
+		allocation := u.takePostAllocationLocked(remaining)
 		if remaining == 0 {
 			// Drop the consumed prefix so the next burst starts a fresh array
 			// instead of carrying a growing offset.
 			u.pending = nil
 		}
-		u.inFlightBytes = len(payload)
+		seq := u.seq
+		u.seq++
+		// Throttle: a floor between POST STARTS. It is computed in dispatch order,
+		// so the seq order is also the order the starts leave this loop.
+		wait := u.nextPostDelay(seq)
+		u.inFlight++
+		u.inFlightBytes += len(payload)
 		if u.inFlightBytes > u.inFlightHighWater {
 			u.inFlightHighWater = u.inFlightBytes
 		}
@@ -1573,72 +1643,99 @@ func (u *packetUplink) run() {
 		// pool) has to be told to look again.
 		u.broadcastWake()
 
-		postErr := u.sendPacket(payload)
-		u.access.Lock()
-		u.inFlightBytes = 0
-		if postErr == nil {
-			u.postedBytes += uint64(len(payload))
-		} else {
-			// The slice left the queue and the server will never see it, so the
-			// bytes are lost with the failure. Moving them to the abandoned
-			// counter is what keeps the ledger closed: they cannot stay pending
-			// (a post owned them) and must not be posted (a seq hole follows).
-			u.abandonedBytes += uint64(len(payload))
+		if wait > 0 {
+			timer := time.NewTimer(wait)
+			select {
+			case <-u.postCtx.Done():
+				timer.Stop()
+				// The uplink failed while this batch waited for its start slot: it
+				// must not be posted, and its bytes are lost with the failure.
+				u.settlePost(payload, allocation, u.postCtx.Err())
+				continue
+			case <-timer.C:
+			}
 		}
-		// Settlement: whether the post was delivered or lost, the bytes it owned
-		// stop being retained here, so they stop being charged here. Posted and
-		// abandoned are two outcomes of ONE ownership release, not two code paths
-		// that each have to remember the pool. The array's capacity is released by
-		// the same step, when this was its last reference.
-		u.releaseBudgetLocked(len(payload))
-		u.releaseInFlightAllocationLocked()
-		u.access.Unlock()
-		u.budget.wakeWaiters()
-		if postErr != nil {
-			u.fail(postErr)
-			return
+		if u.inflightLimit == 1 {
+			// The default: post and await the complete response inline, which is
+			// exactly the previous sequential behaviour.
+			u.settlePost(payload, allocation, u.post(seq, payload))
+			continue
 		}
+		go func(seq uint64, payload []byte, allocation *packetUpAllocation) {
+			u.settlePost(payload, allocation, u.post(seq, payload))
+		}(seq, payload, allocation)
 	}
 }
 
-// sendPacket posts one batch as a single sequenced upload request.
+// settlePost returns one POST's ownership and books its outcome.
+//
+// Posted and abandoned are two outcomes of ONE ownership release, not two code
+// paths that each have to remember the pool: whether the response completed or
+// the exchange failed, the bytes stop being retained here and stop being charged
+// here, and the array's capacity is released by the same step when this was its
+// last reference.
+//
+// A failure also ends the queue. The POST may have reached the server (a cancel
+// cannot know), it is never retried here, and its seq hole means no later POST
+// may be sent: the bytes still queued are booked abandoned rather than left for
+// a flush that cannot happen. Overlapping POSTs are then cancelled so they do
+// not keep a dead session busy for their whole timeout.
+func (u *packetUplink) settlePost(payload []byte, allocation *packetUpAllocation, postErr error) {
+	delivered := postErr == nil
+	u.access.Lock()
+	u.inFlight--
+	u.inFlightBytes -= len(payload)
+	if delivered {
+		u.postedBytes += uint64(len(payload))
+	} else {
+		u.abandonedBytes += uint64(len(payload))
+	}
+	// Settlement: whether the post was delivered or lost, the bytes it owned stop
+	// being retained here, so they stop being charged here.
+	u.releaseBudgetLocked(len(payload))
+	u.dropAllocationRefLocked(allocation)
+	failed := false
+	if !delivered && u.err == nil {
+		u.err = postErr
+		u.abandonPendingLocked()
+		failed = true
+	}
+	// A POST settling frees a window slot, may end a Close drain, or may be the
+	// last thing a failure waits for.
+	u.work.Broadcast()
+	u.access.Unlock()
+	u.budget.wakeWaiters()
+	if failed {
+		u.cancelPosts()
+		u.broadcastWake()
+	}
+}
+
+// post runs one POST exchange for an already-allocated seq and payload.
 //
 // The payload is a subslice of the queue, so it must not be written to after the
 // hand-off; writers only ever append past the region this post owns. A write that
 // needs a bigger queue copies to a NEW array (see ensureQueueCapacityLocked), so the
-// array this slice belongs to is never overwritten while the post reads it.
-func (u *packetUplink) sendPacket(payload []byte) error {
+// array this slice belongs to is never overwritten while the post reads it. The
+// POST's allocation reference is held for the whole exchange — including an HTTP
+// replay — and released once by settlePost.
+func (u *packetUplink) post(seq uint64, payload []byte) error {
 	u.access.Lock()
 	// Only a failed or aborted queue stops a post. `closed` deliberately does
 	// NOT: Close stops accepting new writes and then waits for the queue to
 	// drain, and a flusher that refused to post a closed queue would drop the
 	// tail it was asked to deliver.
-	if u.err != nil {
-		err := u.err
-		u.access.Unlock()
+	err := u.err
+	u.access.Unlock()
+	if err != nil {
 		return err
 	}
-	seq := u.seq
-	u.seq++
-	// Throttle: enforce the minimum inter-post interval since the last post.
-	wait := u.nextPostDelay(seq)
-	u.access.Unlock()
-
-	if wait > 0 {
-		timer := time.NewTimer(wait)
-		select {
-		case <-u.conn.ctx.Done():
-			timer.Stop()
-			return u.conn.ctx.Err()
-		case <-timer.C:
-		}
-	}
-
 	// lx: SPEC 072 — one post is one bounded HTTP exchange: posts ride the
 	// conn-scoped context (they must not die with the dial context), so the
-	// bound has to be their own. Without it a wedged pooled connection blocks
-	// the flusher — and every writer behind it — indefinitely.
-	postCtx, postCancel := context.WithTimeout(u.conn.ctx, packetUpPostTimeout)
+	// bound has to be their own. It starts here, when the POST starts, so a
+	// batch that waited in the queue does not spend its budget there —
+	// postCtx is the per-session parent that a failure cancels for all of them.
+	postCtx, postCancel := context.WithTimeout(u.postCtx, packetUpPostTimeout)
 	defer postCancel()
 	request, err := u.conn.client.newRequest(postCtx, u.conn.client.meta.uplinkHTTPMethod, u.conn.sessionID, strconv.FormatUint(seq, 10), nil)
 	if err != nil {
@@ -1720,7 +1817,7 @@ func (u *packetUplink) nextPostDelay(seq uint64) time.Duration {
 func (u *packetUplink) close(budget time.Duration) {
 	u.access.Lock()
 	u.closed = true
-	u.notEmpty.Broadcast()
+	u.work.Broadcast()
 	u.broadcastWake()
 	u.access.Unlock()
 	select {
@@ -1737,23 +1834,12 @@ func (u *packetUplink) abort(err error) {
 	}
 	u.closed = true
 	u.abandonPendingLocked()
-	u.notEmpty.Broadcast()
+	u.work.Broadcast()
 	u.broadcastWake()
 	u.access.Unlock()
-}
-
-// fail records a post failure and releases everyone waiting on the queue. The
-// error is what every later Write returns; the read side classifies the conn
-// independently (lx: SPEC 076, 094), so the breaker is not touched here.
-func (u *packetUplink) fail(err error) {
-	u.access.Lock()
-	if u.err == nil {
-		u.err = err
-	}
-	u.abandonPendingLocked()
-	u.notEmpty.Broadcast()
-	u.broadcastWake()
-	u.access.Unlock()
+	// A dead session must not leave overlapping POSTs running for their timeout:
+	// the download half already failed, so nothing they deliver can be used.
+	u.cancelPosts()
 }
 
 // abandonPendingLocked drops the queued bytes of a dead uplink and books them as
