@@ -499,11 +499,14 @@ func (s *session) writePackets(buffers []*buf.Buffer) error {
 			charge += buffer.Len()
 		}
 		if charge > 0 {
-			if err := s.uploadBudget.Acquire(s.ctx, charge); err != nil {
+			// The lease records what was actually charged, so the deferred release returns exactly
+			// that even when the request was clamped to the budget's capacity.
+			lease, err := s.uploadBudget.Acquire(s.ctx, charge)
+			if err != nil {
 				buf.ReleaseMulti(buffers)
 				return err
 			}
-			defer s.uploadBudget.Release(charge)
+			defer lease.Release()
 		}
 	}
 	// len>1 only: see the batch=1 note above.

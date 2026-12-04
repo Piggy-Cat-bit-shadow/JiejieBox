@@ -14,17 +14,26 @@
 // # What it is not
 //
 // It is not a queue and it allocates nothing: it is a weighted semaphore over bytes. A caller
-// Acquires the payload it is about to hand to a transport, releases it when the send returned (or
-// failed), and the budget therefore bounds concurrent in-flight payloads across every stream and
-// endpoint sharing it. It does not replace any protocol's own limits; it only makes the SUM bounded.
+// Acquires the payload it is about to hand to a transport, releases the LEASE it received when the
+// send returned (or failed), and the budget therefore bounds concurrent in-flight payloads across
+// every stream and endpoint sharing it. It does not replace any protocol's own limits; it only makes
+// the SUM bounded.
+//
+// # Why Acquire returns a lease
+//
+// Only the approved bytes may be released. A single request larger than the whole capacity is
+// clamped to it rather than waiting forever - a caller that large is above the budget's resolution,
+// and the real bound for one packet is the protocol MTU, not this pool - so "the caller releases the
+// n it asked for" is wrong for exactly that case: it would release bytes it never held, drive Used
+// below zero and increment the defect counter. The lease records what was actually charged, and
+// Release takes the lease, so the request and the charge cannot disagree.
 //
 // # Fairness and cancellation
 //
 // Only the head of the waiter list may take capacity, so a stream that churns cannot take every
 // release before the others see it. Acquisitions are cancellable: a cancelled wait removes itself
-// from the list and never leaves a charge behind. A single request larger than the whole capacity
-// is clamped to it rather than waiting forever - a caller that large is above the budget's
-// resolution, and the real bound for one packet is the protocol MTU, not this pool.
+// from the list and never leaves a charge behind; a grant that wins the race with cancellation is
+// returned through the same lease path rather than leaked.
 package uploadbudget
 
 import (
@@ -81,24 +90,54 @@ func (b *Budget) Capacity() int {
 	return b.capacity
 }
 
-// Acquire waits for room for n bytes.
+// Lease is one granted acquisition.
 //
-// A nil budget admits immediately. n <= 0 is a no-op. The error is the context's cause; the caller
-// must NOT release a charge it never received.
-func (b *Budget) Acquire(ctx context.Context, n int) error {
+// It records the bytes ACTUALLY charged, which is not always the bytes requested: a request larger
+// than the whole capacity is clamped (see Acquire). Release takes the lease rather than a byte count,
+// so a caller cannot release more than it holds and the clamp cannot become an over-release.
+//
+// The zero Lease is "nothing was granted": a nil budget, a non-positive request and a cancelled wait
+// all produce it, and releasing it is a no-op. A lease is a value; releasing the same lease twice is
+// the caller defect that Snapshot.OverReleases exists to expose.
+type Lease struct {
+	budget *Budget
+	bytes  int
+}
+
+// Granted reports how many bytes this lease charged.
+func (l Lease) Granted() int {
+	return l.bytes
+}
+
+// Release returns this lease's bytes to the budget and wakes the head waiter while it fits.
+func (l Lease) Release() {
+	if l.budget == nil || l.bytes <= 0 {
+		return
+	}
+	l.budget.release(l.bytes)
+}
+
+// Acquire waits for room for n bytes and returns the lease that records what was charged.
+//
+// A nil budget admits immediately with the zero lease. n <= 0 is a no-op. A request above the whole
+// capacity is clamped to the capacity: it can never be granted, and waiting forever would turn one
+// oversized datagram into a deadlock. The error is the context's cause; the caller must NOT release
+// a lease it never received.
+func (b *Budget) Acquire(ctx context.Context, n int) (Lease, error) {
 	if b == nil || n <= 0 {
-		return nil
+		return Lease{}, nil
 	}
 	if n > b.capacity {
 		// A single request above the whole bound cannot ever be granted; clamping keeps the
-		// wait monotone instead of turning a large datagram into a deadlock.
+		// wait monotone instead of turning a large datagram into a deadlock. The LEASE records the
+		// clamped number, which is what makes "release what you were charged" true.
 		n = b.capacity
 	}
 	b.access.Lock()
 	if b.waiters.Empty() && b.used+n <= b.capacity {
 		b.chargeLocked(n)
 		b.access.Unlock()
-		return nil
+		return Lease{budget: b, bytes: n}, nil
 	}
 	waiter := &waitEntry{bytes: n, ready: make(chan struct{})}
 	element := b.waiters.PushBack(waiter)
@@ -106,7 +145,7 @@ func (b *Budget) Acquire(ctx context.Context, n int) error {
 
 	select {
 	case <-waiter.ready:
-		return nil
+		return Lease{budget: b, bytes: n}, nil
 	case <-ctx.Done():
 		b.access.Lock()
 		granted := false
@@ -120,18 +159,14 @@ func (b *Budget) Acquire(ctx context.Context, n int) error {
 		if granted {
 			// The grant won the race with cancellation. The caller is not going to use it (it is
 			// returning the error), so the charge is released here rather than leaked.
-			b.Release(n)
+			Lease{budget: b, bytes: n}.Release()
 		}
-		return context.Cause(ctx)
+		return Lease{}, context.Cause(ctx)
 	}
 }
 
-// Release returns n bytes previously acquired. Releasing without a matching Acquire is counted as
-// a defect and clamped, never allowed to move Used below zero.
-func (b *Budget) Release(n int) {
-	if b == nil || n <= 0 {
-		return
-	}
+// release returns n bytes previously charged. Caller holds no lock.
+func (b *Budget) release(n int) {
 	b.access.Lock()
 	defer b.access.Unlock()
 	if n > b.used {
