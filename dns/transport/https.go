@@ -48,7 +48,7 @@ type HTTPSTransport struct {
 	destination      *url.URL
 	headers          http.Header
 	serverAddr       M.Socksaddr
-	fallback         *atomic.Bool
+	plainHTTP        bool
 	keepIdle         atomic.Bool
 	transportAccess  sync.Mutex
 	transport        *HTTPSTransportWrapper
@@ -119,11 +119,9 @@ func NewHTTPSRaw(
 	if tlsConfig != nil {
 		dialer = tls.NewDialer(dialer, tlsConfig)
 	}
-	fallback := new(atomic.Bool)
-	if destination.Scheme == "http" {
-		// plain HTTP DoH used by Tailscale
-		fallback.Store(true)
-	}
+	// A plain HTTP DoH endpoint (the one Tailscale supplies) cannot negotiate h2 at all. Every
+	// other transport starts eligible for h2 and learns otherwise from a real ALPN result.
+	plainHTTP := destination.Scheme == "http"
 	transport := &HTTPSTransport{
 		TransportAdapter: adapter,
 		logger:           logger,
@@ -131,8 +129,8 @@ func NewHTTPSRaw(
 		destination:      destination,
 		headers:          headers,
 		serverAddr:       serverAddr,
-		fallback:         fallback,
-		transport:        NewHTTPSTransportWrapper(dialer, serverAddr, fallback),
+		plainHTTP:        plainHTTP,
+		transport:        NewHTTPSTransportWrapper(dialer, serverAddr, plainHTTP),
 	}
 	transport.keepIdle.Store(true)
 	return transport
@@ -184,8 +182,16 @@ func (t *HTTPSTransport) CloseIdleConnections() {
 }
 
 func (t *HTTPSTransport) resetTransportLocked() {
+	// Rebuild from the transport's configured mode, not from what the previous wrapper observed.
+	//
+	// The ALPN mismatch that sets a wrapper's fallback describes the path at that moment - a proxy,
+	// a captive portal or a middlebox that strips ALPN - and Reset is the operation that claims the
+	// path may have changed. Keeping the fallback inside the wrapper makes this rebuild forget it,
+	// so the next query negotiates once more. The latch still covers every query that reuses the new
+	// wrapper, which is what prevents per-query renegotiation. A plain-HTTP transport passes
+	// plainHTTP=true again, so its HTTP/1.1-only mode is not reopened by a reset.
 	oldTransport := t.transport
-	t.transport = NewHTTPSTransportWrapper(t.dialer, t.serverAddr, t.fallback)
+	t.transport = NewHTTPSTransportWrapper(t.dialer, t.serverAddr, t.plainHTTP)
 	t.transportResetAt = time.Now()
 	oldTransport.Close()
 }

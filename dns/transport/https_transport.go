@@ -23,17 +23,23 @@ var errFallback = E.New("fallback to HTTP/1.1")
 type HTTPSTransportWrapper struct {
 	http2Transport *http2.Transport
 	httpTransport  *http.Transport
-	fallback       *atomic.Bool
-	connAccess     sync.Mutex
-	connections    map[*httpsTrackedConn]struct{}
-	closed         bool
+	// fallback is this wrapper's protocol memory: it starts from the transport's configured mode
+	// (plain HTTP is permanently HTTP/1.1) and latches when a TLS handshake made for h2 does not
+	// negotiate h2. It is owned by the wrapper, not shared with HTTPSTransport, so rebuilding the
+	// wrapper after a Reset is what forgets a transient mismatch and allows one new probe. Within
+	// one wrapper the latch holds for every query, so a server without h2 is not renegotiated per
+	// query.
+	fallback    atomic.Bool
+	connAccess  sync.Mutex
+	connections map[*httpsTrackedConn]struct{}
+	closed      bool
 }
 
-func NewHTTPSTransportWrapper(dialer N.Dialer, serverAddr M.Socksaddr, fallback *atomic.Bool) *HTTPSTransportWrapper {
+func NewHTTPSTransportWrapper(dialer N.Dialer, serverAddr M.Socksaddr, fallback bool) *HTTPSTransportWrapper {
 	wrapper := &HTTPSTransportWrapper{
-		fallback:    fallback,
 		connections: make(map[*httpsTrackedConn]struct{}),
 	}
+	wrapper.fallback.Store(fallback)
 	wrapper.http2Transport = &http2.Transport{
 		DialTLSContext: func(ctx context.Context, _, _ string, _ *tls.STDConfig) (net.Conn, error) {
 			resultConn, err := dialer.DialContext(ctx, N.NetworkTCP, serverAddr)
@@ -44,7 +50,7 @@ func NewHTTPSTransportWrapper(dialer N.Dialer, serverAddr M.Socksaddr, fallback 
 				state := tlsConn.ConnectionState()
 				if state.NegotiatedProtocol != http2.NextProtoTLS {
 					tlsConn.Close()
-					fallback.Store(true)
+					wrapper.fallback.Store(true)
 					return nil, errFallback
 				}
 			}

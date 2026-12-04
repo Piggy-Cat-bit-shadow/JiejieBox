@@ -47,8 +47,7 @@ func TestAnHTTPTransportReusePublishesTheConnectionsChain(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	fallback := new(atomic.Bool)
-	fallback.Store(true) // the HTTP/1.1 half of the wrapper is the pool under test
+	fallback := true // the HTTP/1.1 half of the wrapper is the pool under test
 	dialerFor := &recordingDialer{tag: "node-a", target: server.Listener.Addr().String()}
 	wrapper := NewHTTPSTransportWrapper(dialerFor, M.ParseSocksaddr(server.Listener.Addr().String()), fallback)
 	t.Cleanup(wrapper.Close)
