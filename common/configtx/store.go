@@ -43,6 +43,10 @@ const (
 	activeName   = "active.json"
 	lastGoodName = "last-good.json"
 	pendingName  = "pending.json"
+	// tempSuffix names the UNPUBLISHED file an atomic replacement writes before it renames it over
+	// the target. A file with this suffix is never authoritative: the rename is the publish, so a
+	// crash can only leave the previous complete document plus this orphan, which Recover removes.
+	tempSuffix = ".tmp"
 )
 
 // Classified failures.
@@ -68,7 +72,11 @@ type Validator func(content []byte) error
 type Options struct {
 	// Validator checks a document before it can become active. Nil accepts everything.
 	Validator Validator
-	// WriteFile is the low-level write, replaced in tests to inject storage failures.
+	// WriteFile is the low-level write, replaced in tests to inject storage failures. An atomic
+	// replacement calls it with the temporary path (`<name>.tmp`): a failure there leaves the
+	// target untouched, which is the point of the replacement. The commit record and the
+	// reference sidecar are written through it directly (the commit record becomes authoritative
+	// by its own rename, and the sidecar is not the active document).
 	WriteFile func(path string, content []byte) error
 	// RemoveFile is the low-level removal, replaced with WriteFile in tests.
 	RemoveFile func(path string) error
@@ -279,6 +287,11 @@ func (s *Store) Recover() (*Recovery, error) {
 	s.access.Lock()
 	defer s.access.Unlock()
 	recovery := &Recovery{}
+	// An unpublished replacement is never authoritative: the rename is what publishes it. A crash
+	// during an atomic write can leave one behind, and it must not be read as state.
+	for _, name := range []string{activeName, lastGoodName, pendingName} {
+		_ = s.remove(name + tempSuffix)
+	}
 	if _, err := os.Stat(s.path(pendingName)); err == nil {
 		if removeErr := s.remove(pendingName); removeErr != nil {
 			recovery.Warning = removeErr.Error()
@@ -369,14 +382,20 @@ func (s *Store) Recover() (*Recovery, error) {
 			_ = s.remove(commitCandidateName)
 			return recovery, nil
 		}
-		// The candidate marker is stale (the active write never happened); drop it and read the
-		// legacy active normally.
+		// The candidate marker is stale (the atomic active replacement never happened): drop it and
+		// the references it wrote. They describe a document that never reached the store, and a
+		// later recovery must not be able to pin them by revision.
+		_ = s.removeReferencesLocked(candidate.Revision)
 		_ = s.remove(commitCandidateName)
 	}
 	active, activeErr := os.ReadFile(s.path(activeName))
 	activeValid := activeErr == nil && (s.validator == nil || s.validator(active) == nil)
 	if activeValid {
 		recovery.Active = active
+		// The legacy sidecar still names this document's exact dependencies. It is not the
+		// authoritative record (there is none), but reporting it here keeps Recovery self-contained
+		// instead of making every caller repeat the lookup.
+		recovery.References, _ = s.References(digestOf(active)[:16])
 		return recovery, nil
 	}
 	lastGood, lastGoodErr := os.ReadFile(s.path(lastGoodName))
@@ -432,13 +451,86 @@ func (s *Store) Pending() bool {
 	return err == nil
 }
 
-func (s *Store) path(name string) string { return filepath.Join(s.dir, name) }
-
-func (s *Store) write(name string, content []byte) error {
-	if err := s.writeFile(s.path(name), content); err != nil {
+// DiscardPending removes a staged candidate that will never be committed, and NOTHING else.
+//
+// It exists because Recover is the STARTUP repair: it may roll the active document back to
+// last-good, converge it to a record, or clear it when nothing validates. A caller that merely
+// knows its candidate is dead - a failed start that already gave up on recovery - is not doing a
+// startup repair, and using Recover for this made a failed start silently change what would start
+// next: an active document the caller never asked to roll back could be replaced or removed.
+//
+// The candidate's own marker and references are recovery state, not the staged document: a
+// successful Commit removes them, and a failed commit removes them itself. Neither is touched
+// here; only the pending file is discarded.
+func (s *Store) DiscardPending() error {
+	if err := s.checkContext(); err != nil {
+		return err
+	}
+	s.access.Lock()
+	defer s.access.Unlock()
+	if err := s.remove(pendingName); err != nil {
 		return E.Cause(ErrUnavailable, err.Error())
 	}
 	return nil
+}
+
+func (s *Store) path(name string) string { return filepath.Join(s.dir, name) }
+
+// write publishes content as name.
+//
+// The replacement is ATOMIC: the bytes are written to a temporary file in the same directory,
+// flushed to stable storage, renamed over the target, and the directory entry is flushed. Writing
+// the target in place - which this used to do - leaves a TRUNCATED active document when the write
+// fails halfway through, and there is then no previous complete document to fall back on. A
+// rename publishes either the old bytes or the new ones, never a prefix.
+//
+// The temporary name is deterministic (`<name>.tmp`) because the store serialises its own writes
+// with s.access; a crash can leave it behind and Recover removes it, since an unpublished
+// replacement is never state.
+func (s *Store) write(name string, content []byte) error {
+	target := s.path(name)
+	temporary := target + tempSuffix
+	if err := s.writeFile(temporary, content); err != nil {
+		_ = s.removeFile(temporary)
+		return E.Cause(ErrUnavailable, err.Error())
+	}
+	if err := syncFile(temporary); err != nil {
+		_ = s.removeFile(temporary)
+		return E.Cause(ErrUnavailable, err.Error())
+	}
+	if err := os.Rename(temporary, target); err != nil {
+		_ = s.removeFile(temporary)
+		return E.Cause(ErrUnavailable, err.Error())
+	}
+	syncDirectory(s.dir)
+	return nil
+}
+
+// syncFile flushes the bytes of path to stable storage. The write itself is a separate hook so a
+// test can inject a short write; this makes the replacement durable before it is published.
+func syncFile(path string) error {
+	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	err = file.Sync()
+	closeErr := file.Close()
+	if err != nil {
+		return err
+	}
+	return closeErr
+}
+
+// syncDirectory flushes the directory entry the rename created. A failure is not fatal: Windows
+// cannot flush a directory handle this way (its rename already journals the entry), while on unix
+// this is what makes the rename survive a power loss.
+func syncDirectory(directory string) {
+	handle, err := os.Open(directory)
+	if err != nil {
+		return
+	}
+	_ = handle.Sync()
+	_ = handle.Close()
 }
 
 func (s *Store) remove(name string) error {

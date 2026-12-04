@@ -157,11 +157,13 @@ func TestAPersistenceFailureReportsTheAttemptWithoutLosingThePreviousActive(t *t
 	_, err = store.Commit(first)
 	require.NoError(t, err)
 
-	// The next commit's active write fails, but staging still worked.
+	// The next commit's active write fails, but staging still worked. The active replacement is
+	// atomic, so the hook sees either the target or its unpublished temporary file; failing either
+	// one must leave the previous active published.
 	failing, err := Open(dir, Options{
 		Validator: jsonValidator,
 		WriteFile: func(path string, content []byte) error {
-			if filepath.Base(path) == activeName {
+			if filepath.Base(path) == activeName || filepath.Base(path) == activeName+tempSuffix {
 				return errors.New("disk full")
 			}
 			return os.WriteFile(path, content, 0o644)

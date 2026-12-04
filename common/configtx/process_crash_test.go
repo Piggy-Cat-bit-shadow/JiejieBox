@@ -31,7 +31,10 @@ func TestConfigtxCrashHelper(t *testing.T) {
 			if err := os.WriteFile(path, content, 0o600); err != nil {
 				return err
 			}
-			if filepath.Base(path) == activeName && string(content) == string(candidate) {
+			// The active replacement is atomic, so this is the unpublished temporary file: the
+			// process dies before the rename that would publish the candidate.
+			base := filepath.Base(path)
+			if (base == activeName || base == activeName+tempSuffix) && string(content) == string(candidate) {
 				// The process dies here: no defer, no cleanup, exactly like a kill.
 				os.Exit(crashExitCode)
 			}
@@ -73,7 +76,10 @@ func TestProcessDeathBeforeTheFirstCommitPointLeavesNoConfiguration(t *testing.T
 	require.ErrorIs(t, err, os.ErrNotExist, "the commit point was never published")
 	recovery := recoverFresh(t, directory)
 	require.Empty(t, recovery.Active)
-	require.True(t, recovery.ActiveCleared)
+	// Atomic replacement: the crash left no active document at all (the old code had already
+	// overwritten it with the candidate and recovery removed it).
+	require.False(t, recovery.ActiveCleared, "there was no active document to clear")
+	require.True(t, recovery.DiscardedPending, "the interrupted pending candidate is discarded")
 	_, err = os.Stat(filepath.Join(directory, commitCandidateName))
 	require.ErrorIs(t, err, os.ErrNotExist, "the candidate marker is consumed by recovery")
 }
@@ -89,7 +95,9 @@ func TestProcessDeathDuringLegacyUpgradeKeepsTheLegacyDocument(t *testing.T) {
 	runCrashHelper(t, directory, candidate)
 
 	recovery := recoverFresh(t, directory)
-	require.True(t, recovery.RolledBack)
+	// Atomic replacement: the legacy document was never overwritten, so there is nothing to roll
+	// back and it is still what recovery returns. The candidate is never recovered either way.
+	require.False(t, recovery.RolledBack, "the legacy active was never overwritten, so there is nothing to roll back")
 	require.Equal(t, legacy, recovery.Active)
 	require.Equal(t, legacyReferences, recovery.References)
 }

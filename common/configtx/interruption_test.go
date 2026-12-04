@@ -25,7 +25,10 @@ func stageAndCrash(t *testing.T, directory string, candidate []byte, references 
 			if err := os.WriteFile(path, content, 0o600); err != nil {
 				return err
 			}
-			if filepath.Base(path) == activeName && bytes.Equal(content, candidate) {
+			// The active replacement is atomic, so the crash point is the unpublished temporary
+			// file: the process dies BEFORE the rename that would publish the candidate.
+			base := filepath.Base(path)
+			if (base == activeName || base == activeName+tempSuffix) && bytes.Equal(content, candidate) {
 				panic(crash)
 			}
 			return nil
@@ -57,7 +60,10 @@ func TestCrashBeforeTheFirstCommitPointLeavesNoRecoverableConfiguration(t *testi
 
 	recovery := recoverFresh(t, directory)
 	require.Empty(t, recovery.Active, "an uncommitted first configuration must not be recovered")
-	require.True(t, recovery.ActiveCleared)
+	// The active replacement is atomic, so the crash leaves NO active document to clear: the old
+	// code had already overwritten active.json with the candidate here and recovery removed it.
+	require.False(t, recovery.ActiveCleared, "there was no active document to clear")
+	require.True(t, recovery.DiscardedPending, "the interrupted pending candidate is discarded")
 	_, err = os.Stat(filepath.Join(directory, activeName))
 	require.ErrorIs(t, err, os.ErrNotExist, "the candidate active is removed")
 	_, err = os.Stat(filepath.Join(directory, commitCandidateName))
@@ -80,7 +86,10 @@ func TestCrashDuringLegacyUpgradeKeepsTheLegacyDocument(t *testing.T) {
 	stageAndCrash(t, directory, candidate, map[string]string{"gate": "digest-new"})
 
 	recovery := recoverFresh(t, directory)
-	require.True(t, recovery.RolledBack)
+	// The active replacement is atomic, so the crash never replaced the legacy document: it is
+	// still the active one and no fallback write is needed. The invariant is unchanged - the
+	// candidate never starts.
+	require.False(t, recovery.RolledBack, "the legacy active was never overwritten, so there is nothing to roll back")
 	require.Equal(t, legacy, recovery.Active)
 	require.Equal(t, legacyReferences, recovery.References)
 	active, err := os.ReadFile(filepath.Join(directory, activeName))
