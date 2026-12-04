@@ -439,6 +439,7 @@ func TestScenarioMatrixCoversTheRequiredCombinations(t *testing.T) {
 		"reality-safari",
 		"reality-encryption",
 		"reality-encryption-vision",
+		"tls-vision",
 		"reality-xhttp-stream-one",
 		"reality-encryption-vision-xhttp-stream-one",
 		"reality-xhttp-packet-up",
@@ -783,10 +784,114 @@ func TestBoxConstructionAcceptsGeneratedConfigs(t *testing.T) {
 				Context: RegistryContext(),
 				Options: parsed,
 			})
+			if scenario.ConstructionError != "" {
+				// The product entry refuses this pair on purpose (see Scenario.ConstructionError).
+				// Asserting the refusal - instead of letting the matrix claim box.New succeeds and
+				// skipping the scenario - is what keeps the negative case executable: if the
+				// product ever starts accepting it, this fails and the field must be removed.
+				require.Error(t, err, "box.New must refuse %s, but it accepted the generated config", scenario.Name)
+				require.Nil(t, instance)
+				require.Contains(t, err.Error(), scenario.ConstructionError,
+					"the refusal must come from the product's Vision-vs-transport check, not from an unrelated failure")
+				require.Contains(t, err.Error(), "`flow` "+scenario.Flow())
+				require.Contains(t, err.Error(), "`transport.type` "+scenario.Transport)
+				return
+			}
 			require.NoError(t, err, "box.New must accept %s", pair.ClientConfigPath)
+			require.NotNil(t, instance)
 			require.NoError(t, instance.Close())
 		})
 	}
+}
+
+// TestVisionAndREALITYXHTTPConstruction is TP-P1-06's focused pair of assertions, runnable with
+// only the build tags (no reference binary):
+//
+//   - the refused Vision+XHTTP combination is refused by the PRODUCT entry with its own message,
+//     not merely absent from the matrix;
+//   - the supported carriers still build: Vision on a bare TLS connection, Vision under REALITY
+//     (and its encryption layer), and REALITY+XHTTP.
+//
+// The matrix test already walks every scenario, so why a second test? Because a matrix-wide
+// assertion says "everything succeeded" and hides which pair the review was about. This one names
+// the refusal and the two positive carriers, so a future change that starts accepting Vision+XHTTP
+// (or that breaks bare TLS Vision while fixing it) fails at the claim, not at a subtotal.
+func TestVisionAndREALITYXHTTPConstruction(t *testing.T) {
+	t.Parallel()
+	testCases := []struct {
+		name   string
+		reject bool
+	}{
+		{name: "tls-vision"},
+		{name: "reality-encryption-vision"},
+		{name: "reality-xhttp-stream-one"},
+		{name: "reality-encryption-vision-xhttp-stream-one", reject: true},
+	}
+	for _, testCase := range testCases {
+		testCase := testCase
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			scenario, err := ScenarioByName(testCase.name)
+			require.NoError(t, err)
+			if reason := LiveInteropCapabilityReason(scenario); reason != "" {
+				t.Skip(reason)
+			}
+			if scenario.Transport == TransportXHTTP {
+				if reason := XHTTPOptionLayerSkipReason(); reason != "" {
+					t.Skip(reason)
+				}
+			}
+			if testCase.reject {
+				require.NotEmpty(t, scenario.ConstructionError,
+					"%s is asserted as refused, so the scenario must declare the product's refusal", scenario.Name)
+			}
+			input := validationInput(t, scenario)
+			pair, err := input.Generate()
+			require.NoError(t, err)
+			parsed, err := badjson.UnmarshalExtendedContext[option.Options](RegistryContext(), pair.ClientConfig)
+			require.NoError(t, err)
+			instance, err := box.New(box.Options{
+				Context: RegistryContext(),
+				Options: parsed,
+			})
+			if testCase.reject {
+				require.Error(t, err,
+					"box.New must keep refusing %s: Vision needs the raw TLS connection and a V2Ray "+
+						"transport stream is not it", scenario.Name)
+				require.Nil(t, instance)
+				require.Contains(t, err.Error(), scenario.ConstructionError)
+				return
+			}
+			require.NoError(t, err, "box.New must accept the supported combination %s", scenario.Name)
+			require.NotNil(t, instance)
+			require.NoError(t, instance.Close())
+		})
+	}
+}
+
+// TestRejectedScenariosDeclareTheirRefusal keeps the negative declaration honest: only the
+// Vision-on-a-transport pair is refused, its message names the transport, and the declaration
+// cannot spread to a scenario that is supposed to construct.
+func TestRejectedScenariosDeclareTheirRefusal(t *testing.T) {
+	t.Parallel()
+	rejected := 0
+	for _, scenario := range Scenarios() {
+		if scenario.ConstructionError == "" {
+			continue
+		}
+		rejected++
+		require.True(t, scenario.Vision,
+			"scenario %s declares a construction refusal that is not about Vision", scenario.Name)
+		require.Equal(t, TransportXHTTP, scenario.Transport,
+			"scenario %s declares a construction refusal that is not about the XHTTP transport", scenario.Name)
+		require.Contains(t, scenario.ConstructionError, "`transport.type`")
+	}
+	require.Equal(t, 1, rejected, "exactly one scenario is a declared negative case today")
+	scenario, err := ScenarioByName("reality-encryption-vision-xhttp-stream-one")
+	require.NoError(t, err)
+	require.NotEmpty(t, scenario.ConstructionError,
+		"the refused Vision+XHTTP pair must stay declared as a negative case")
+	require.NotEmpty(t, scenario.Note)
 }
 
 // TestOptionLayerHandlesTheXHTTPTransport guards the one production defect this

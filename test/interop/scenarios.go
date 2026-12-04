@@ -111,9 +111,21 @@ type Scenario struct {
 	// skipped.
 	KnownGap string
 
-	// PlainTLS selects an ordinary TLS security layer instead of REALITY. Only
-	// HTTP/3 needs it: REALITY is a TCP construction, so an H3 scenario cannot
-	// carry it and the client replaces a REALITY ALPN of ["h3"] with ["h2"].
+	// ConstructionError, when non-empty, is the refusal the PRODUCT entry issues for this
+	// scenario's generated client configuration (protocol/vless/outbound.go). The construction
+	// test asserts that refusal instead of box.New success: listing such a scenario as a success
+	// while the product rejects it is a claim the stand cannot back. If the product ever supports
+	// the combination, delete this field and the scenario becomes a normal positive case again -
+	// the test then requires box.New to accept it.
+	//
+	// It is a scenario field rather than a test-local exception because the refusal is part of
+	// what the scenario describes now: the axes (Vision x transport) are still exercised, as a
+	// negative case.
+	ConstructionError string
+
+	// PlainTLS selects an ordinary TLS security layer instead of REALITY. Two cases need it:
+	// HTTP/3 cannot carry REALITY (a TCP construction), and Vision on a bare TLS connection
+	// (tls-vision) needs the ordinary TLS layer as its raw connection.
 	PlainTLS bool
 
 	// H3 declares that the client is expected to speak XHTTP over HTTP/3. It is
@@ -290,6 +302,16 @@ func Scenarios() []Scenario {
 				"anything.",
 		},
 		{
+			Name:     "tls-vision",
+			PlainTLS: true,
+			Vision:   true,
+			Note: "Vision on a bare TLS connection: no REALITY and no transport, which is the " +
+				"carrier Vision's raw-connection requirement actually names. This is the " +
+				"positive control for the refused Vision+XHTTP pair (see " +
+				"reality-encryption-vision-xhttp-stream-one): Vision itself still works when " +
+				"the TLS connection beneath it is the real one.",
+		},
+		{
 			Name:      "reality-xhttp-stream-one",
 			Reality:   true,
 			KeyShare:  RealityKeyShareHybrid,
@@ -308,10 +330,13 @@ func Scenarios() []Scenario {
 			Vision:               true,
 			Transport:            TransportXHTTP,
 			XHTTPMode:            XHTTPModeStreamOne,
-			Note: "THE PRIORITY SCENARIO: every layer at once. Vision over XHTTP can only " +
-				"work at all because the encryption layer registers a TLS-shaped connection " +
-				"underneath it; the ordering of the layers is therefore part of what this " +
-				"scenario asserts, not an implementation detail.",
+			ConstructionError: "`flow` xtls-rprx-vision cannot be carried by " +
+				"`transport.type` xhttp",
+			Note: "NEGATIVE CASE. Vision wraps the RAW TLS connection and a V2Ray transport stream is " +
+				"not that connection, so the product entry refuses this pair while the configuration " +
+				"is built; a live reference can never see it. The scenario stays in the matrix so " +
+				"the refused cross product is visible (and pinned as a refusal), while the supported " +
+				"carriers - tls-vision and reality-xhttp-stream-one - are asserted positively.",
 		},
 		{
 			Name:      "reality-xhttp-packet-up",

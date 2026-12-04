@@ -104,6 +104,13 @@ func runLiveScenarioForName(t *testing.T, name string) {
 	if err != nil {
 		t.Fatalf("%v", err)
 	}
+	if scenario.ConstructionError != "" {
+		// The product refuses this generated config while it is built, so there is no client to
+		// point at a reference. The refusal itself is asserted by
+		// TestVisionAndREALITYXHTTPConstruction; a live run would only fail to start the client.
+		t.Skipf("scenario %s is a declared negative case (%s); the construction test asserts the "+
+			"refusal, so no live reference is exercised for it", scenario.Name, scenario.ConstructionError)
+	}
 	binary := requireLiveInterop(t, scenario)
 	if reason := KnownGapGateReason(scenario); reason != "" {
 		t.Skip(reason)
