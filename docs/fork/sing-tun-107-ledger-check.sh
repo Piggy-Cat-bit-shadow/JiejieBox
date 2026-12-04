@@ -251,6 +251,18 @@ fi
 if ! grep -qF "$expected_pin" "$ledger"; then
 	fail "the ledger never names the pin it is supposed to describe ($expected_pin)"
 fi
+# Field-level: the pin DECLARATION row must carry the pin the tree consumes. A blanket grep is not
+# enough - the pin also appears in the anchor table and in the inherited-evidence prose, so a ledger
+# whose "Current pin" row was edited to the previous pin still satisfied every other assertion
+# (HK-R6-01). Historical sections may keep naming b9fa95b as the batch-tree identity.
+declared_pin="$(grep -m1 '^| Current pin |' "$ledger" | sed -E 's/^[^`]*`([0-9a-f]{12})`.*/\1/')"
+if [ -z "$declared_pin" ]; then
+	fail "the ledger has no 'Current pin' row to check"
+fi
+if [ "$declared_pin" != "$expected_pin" ]; then
+	fail "the ledger declares Current pin $declared_pin, the tree consumes $expected_pin"
+fi
+
 if grep -qF "executed against the pinned tree for this ledger" "$ledger"; then
 	fail "the ledger still calls the batch tree the ledger's pinned tree"
 fi
