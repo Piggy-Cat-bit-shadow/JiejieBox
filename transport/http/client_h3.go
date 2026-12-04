@@ -17,6 +17,7 @@ import (
 	"github.com/sagernet/quic-go/congestion"
 	"github.com/sagernet/quic-go/http3"
 	"github.com/sagernet/sing-box/common/httpclient"
+	"github.com/sagernet/sing-box/common/resourceguard"
 	"github.com/sagernet/sing-quic"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/logger"
@@ -252,7 +253,7 @@ func (c *http3ClientImpl) acquire(ctx context.Context) (*http3.ClientConn, error
 			releaseSlot()
 			continue
 		}
-		rawConn, quicConn, dialErr := c.dialConn(ctx, generation)
+		rawConn, quicConn, dialErr := c.createConn(ctx, generation)
 		if dialErr != nil {
 			releaseSlot()
 			return nil, dialErr
@@ -309,6 +310,67 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, generation uint64) (net.
 			return nil, nil, err
 		}
 		return nil, nil, E.Cause1(ErrHTTP3Unavailable, err)
+	}
+	return rawConn, quicConn, nil
+}
+
+// createConn runs ONE physical H3 connection creation under the process admission policy.
+//
+// # Why this is the creation seam
+//
+// acquire() is the only place this client ever creates a connection; every later use comes from
+// cachedConn. The permit therefore covers exactly a creation and is released when the creation
+// returns, so a reused pooled connection never reaches it - the same rule common/httpclient and
+// transport/v2rayxhttp carry for their own H3 clients. MASQUE's tunnel reaches this seam through
+// NewClientWithTLS (protocol/masque) and OpenTunnelWithInfo (transport/masque), which is why the
+// HTTP/3 branch had no creation bound while its HTTP/2 sibling was charged through common/tls.
+//
+// # Why the candidate race is one creation, not one permit per candidate
+//
+// With an HTTP3ConnDialer the transport may build SEVERAL candidate connections and keep the first
+// whose handshake completes; the losers are closed before the hook returns. That whole race is one
+// logical connection creation, so it is admitted once, before the first candidate. Charging each
+// candidate would multiply one creation by the number of resolved addresses, and under a tight
+// budget the speculative attempts could hold the slots the winner of the same race needs.
+//
+// # Why the guard is read from the DIAL context, not captured at construction
+//
+// A Box constructs endpoints BEFORE the oomkiller service that registers the guard (box.go builds
+// endpoints, then services), and the service registry is a shared mutable value. A guard captured
+// in NewClientWithTLS would therefore be nil for the MASQUE endpoint - exactly the caller this
+// admission exists for - while an HTTP client built after the service (outbounds) would see it.
+// Reading the guard from the dial context sees the guard that exists when the connection is
+// created, for every caller, and costs one registry lookup per connection (not per request).
+//
+// # Why a refusal is returned before the H3 classification
+//
+// dialConn() labels a failed creation ErrHTTP3Unavailable, which advances the H3 verdict and
+// fallback ladder. An admission refusal is this process's own backpressure: the peer was never
+// contacted and the HTTP/2 sibling draws on the SAME gate, so recording it as a path failure would
+// let one memory-pressure episode demote a healthy authority. The refusal is therefore returned
+// unwrapped (see resourceguard.IsLocalRejection).
+//
+// Failure, cancellation and close all leave through AdmitCreation's deferred release, and a
+// superseded dial (network change) releases its permit when the creation returns before acquire's
+// generation check discards the result.
+func (c *http3ClientImpl) createConn(ctx context.Context, generation uint64) (net.Conn, *quic.Conn, error) {
+	guard := resourceguard.FromContext(ctx)
+	if guard == nil {
+		return c.dialConn(ctx, generation)
+	}
+	var (
+		rawConn  net.Conn
+		quicConn *quic.Conn
+	)
+	create := func(admitCtx context.Context) error {
+		var dialErr error
+		rawConn, quicConn, dialErr = c.dialConn(admitCtx, generation)
+		return dialErr
+	}
+	// The key is the destination, not just the seam: the fast-fail window it arms must be scoped
+	// to the server that failed, or a storm against one node would slow every other node's H3.
+	if err := guard.AdmitCreation(ctx, "http/h3/"+c.server.String(), create); err != nil {
+		return nil, nil, err
 	}
 	return rawConn, quicConn, nil
 }
