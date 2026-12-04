@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/netip"
 	"sync"
+	"time"
 
 	"github.com/sagernet/sing-box/common/uploadbudget"
 	transportHTTP "github.com/sagernet/sing-box/transport/http"
@@ -139,7 +140,18 @@ func newSession(ctx context.Context, stream io.ReadWriteCloser, handler sessionH
 
 func (s *session) run() error {
 	stop := context.AfterFunc(s.ctx, func() {
-		s.stream.Close()
+		// The context can be cancelled from any goroutine - a datagram error, the server closing -
+		// while the capsule loop is inside a capsule write. The HTTP/3 stream keeps its partial
+		// DATA-frame state unguarded, so Close must not run concurrently with Write: abort the
+		// in-flight write first (its deadline makes it return), then take the same lock the write
+		// paths use and close.
+		//
+		// Measured by verify.yml's masque race leg: Close reading bytesUnwrittenInFrame while a
+		// capsule Write was updating it in continueDataFrame.
+		s.abortStreamWrite()
+		s.writeAccess.Lock()
+		defer s.writeAccess.Unlock()
+		_ = s.stream.Close()
 	})
 	defer stop()
 	var loops sync.WaitGroup
@@ -148,9 +160,28 @@ func (s *session) run() error {
 	}
 	err := s.loopCapsule()
 	s.cancel(err)
-	s.stream.Close()
+	// Serialized for the same reason as the AfterFunc above. loopCapsule has returned, so this
+	// close cannot wait behind a write that the capsule loop itself would have to finish.
+	s.writeAccess.Lock()
+	_ = s.stream.Close()
+	s.writeAccess.Unlock()
 	loops.Wait()
 	return context.Cause(s.ctx)
+}
+
+// abortStreamWrite makes an in-flight stream write return instead of waiting for the peer.
+//
+// The close path must not run concurrently with a write (see run), but it also must not wait behind
+// one that cannot finish: a peer that stops reading would otherwise keep the write - and the close
+// queued behind it - alive until the connection dies. Setting the write deadline to now makes the
+// write return with an error, so the lock is released and the close can proceed.
+func (s *session) abortStreamWrite() {
+	deadlineSetter, isSetter := s.stream.(interface {
+		SetWriteDeadline(time.Time) error
+	})
+	if isSetter {
+		_ = deadlineSetter.SetWriteDeadline(time.Now())
+	}
 }
 
 // loopDatagram delivers received HTTP Datagrams to the handler.
