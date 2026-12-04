@@ -128,7 +128,7 @@ in the reference's log for each. The affected set is therefore
 | `random` | broken on 4 of 5 draws | **fixed** — draws only from the hybrid-capable presets |
 | `android`, `360` | cannot carry REALITY at all (no TLS 1.3 key share) | unchanged |
 | `chrome` (and its aliases, and the default) | works | works |
-| `randomized` | works (measured over a process) | works |
+| `randomized` | broken for a share of processes, and per connection without a guarantee (seed fixed per process; ALPN 0.70, hybrid 0.50 by weight) | **fixed** — a fresh seed per connection, hybrid share and ALPN forced |
 
 That table is the honest scope of "GO": the fork closes the two fingerprints the brief named and
 leaves three that no available upstream preset can fix. Those three cannot be repaired by taking
@@ -201,7 +201,11 @@ and the key_share extension that preset produces):
 `modernFingerprints` as it stood before the fork split the pool; the `random` row's "one of the five
 'modern' presets, drawn at init" is no longer what the client does. The current pool and the reason
 for the split are in §`random` is not one of those three, above. The other rows are unaffected:
-`edge`, `ios` and `qq` still resolve to the same presets and are still selectable by name.
+`edge`, `ios` and `qq` still resolve to the same presets and are still selectable by name. The
+`randomized` row is historical for the same reason: the REALITY client now forces
+`X25519MLKEM768` and ALPN through the weights and leaves the seed unset, so every connection draws
+a fresh spec (`common/tls/utls_randomized_test.go`, and the register test that classifies the name
+as hybrid-carrying).
 
 Everything else §15 Step 2 asks for was checked in the same pass:
 
@@ -406,10 +410,11 @@ protocol check, and it remains unperformed here.
 
 **If that does not happen before the freeze**, the honest state is not "no-go" and not "fixed": it is
 **verified, with a named, proven, unfixed compatibility gap** — `fingerprint: firefox`, `safari`,
-`edge`, `ios`, `qq` and `randomized` (and `android`/`360`, for the independent reason that they
+`edge`, `ios` and `qq` (and `android`/`360`, for the independent reason that they
 offer no TLS 1.3 key share) cannot complete a REALITY handshake against a reference at or after
-Xray v26.9.8, and `chrome` or `randomized` is the workaround. `random` is deliberately **not** in
-that list any more: it draws only from the hybrid-capable presets, so it can no longer produce a
+Xray v26.9.8, and `chrome` is the workaround. `random` and `randomized` are deliberately **not** in
+that list any more: `random` draws only from the hybrid-capable presets, and `randomized` draws a
+fresh spec per connection with the hybrid share and ALPN forced, so neither can produce a
 greeting a current reference rejects. That sentence,
 with this document as its evidence, is what the release notes owe a user; the register test keeps it
 from being forgotten the moment the dependency does change.

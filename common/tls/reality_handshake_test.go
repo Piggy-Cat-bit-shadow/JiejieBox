@@ -144,6 +144,7 @@ type realityClientHello struct {
 	sessionID  []byte
 	serverName string
 	shares     []realityKeyShare
+	alpn       []string
 }
 
 type realityKeyShare struct {
@@ -198,6 +199,21 @@ func parseRealityClientHello(message []byte) (realityClientHello, error) {
 				if 5+nameLength <= len(data) {
 					parsed.serverName = string(data[5 : 5+nameLength])
 				}
+			}
+		case 16: // application_layer_protocol_negotiation
+			if len(data) < 2 {
+				continue
+			}
+			protocolsLength := int(binary.BigEndian.Uint16(data))
+			position := 2
+			for position < protocolsLength+2 && position < len(data) {
+				nameLength := int(data[position])
+				position++
+				if position+nameLength > len(data) {
+					break
+				}
+				parsed.alpn = append(parsed.alpn, string(data[position:position+nameLength]))
+				position += nameLength
 			}
 		case 51: // key_share
 			if len(data) < 2 {

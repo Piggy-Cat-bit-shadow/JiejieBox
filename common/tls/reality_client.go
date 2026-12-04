@@ -241,7 +241,7 @@ func (e *RealityClientConfig) ClientHandshake(ctx context.Context, conn net.Conn
 		return nil, err
 	}
 	verifier.UConn = uConn
-	authKey, err := e.prepareFirstFlight(uConn, uConfig, nowTime)
+	authKey, err := e.prepareFirstFlight(uConn, nowTime)
 	if err != nil {
 		return nil, err
 	}
@@ -301,13 +301,17 @@ func realityHandshakeTime(config *utls.Config) time.Time {
 // It is separate from ClientHandshake so that every decision about what goes on the wire can be
 // asserted without a server, which is the only way a silent compatibility break in this area is
 // detectable at all.
-func (e *RealityClientConfig) prepareFirstFlight(uConn *utls.UConn, uConfig *utls.Config, nowTime time.Time) ([]byte, error) {
-	if len(uConfig.NextProtos) > 0 {
-		for _, extension := range uConn.Extensions {
-			if alpnExtension, isALPN := extension.(*utls.ALPNExtension); isALPN {
-				alpnExtension.AlpnProtocols = uConfig.NextProtos
-				break
-			}
+func (e *RealityClientConfig) prepareFirstFlight(uConn *utls.UConn, nowTime time.Time) ([]byte, error) {
+	// `tls.alpn` was dead code on REALITY: this loop read `uConfig.NextProtos` AFTER
+	// uTLS had already overwritten it with the preset's list and wrote that value back into the
+	// preset's own ALPN extension. The configured list is still on the stored config - the build
+	// mutates the connection's clone - so applying it means rewriting the extension and
+	// re-marshalling, exactly as the plain uTLS path's ALPN wrapper does. REALITY forwards the
+	// greeting to the camouflage target, so the configured protocols are what the target sees.
+	if configuredALPN := e.uClient.config.NextProtos; len(configuredALPN) > 0 {
+		uConn.Extensions = filterALPSAwareExtensions(uConn.Extensions, configuredALPN)
+		if err := uConn.BuildHandshakeState(); err != nil {
+			return nil, err
 		}
 	}
 

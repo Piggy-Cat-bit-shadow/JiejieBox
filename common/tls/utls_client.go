@@ -464,9 +464,28 @@ func init() {
 	weights := utls.DefaultWeights
 	weights.TLSVersMax_Set_VersionTLS13 = 1
 	weights.FirstKeyShare_Set_CurveP256 = 0
+	// `randomized` is offered as a REALITY fingerprint, so the two properties a REALITY reference
+	// at or after Xray v26.9.8 requires cannot be left to the dependency's coin flips:
+	//
+	//   - the greeting must carry the X25519MLKEM768 key share (the reference derives the auth
+	//     key from it), which the dependency's default gives a 50% chance per connection
+	//     (`KeyShare_Append_RandomGroups: 0.50`) and whose curve must also be offered in
+	//     supported_groups;
+	//   - the camouflage fallback is an HTTP/2 request, so the greeting must advertise an ALPN
+	//     list (`Extensions_Append_ALPN: 0.70` by default).
+	//
+	// Forcing them costs the name some of its randomness, not its purpose: extension order,
+	// ciphers, sigalgs and the other extensions are still drawn per connection.
+	weights.Extensions_Append_ALPN = 1
+	weights.CurveIDs_Append_X25519 = 1
+	weights.KeyShare_Append_RandomGroups = 1
 	randomizedFingerprint = utls.HelloRandomized
-	randomizedFingerprint.Seed, _ = utls.NewPRNGSeed()
 	randomizedFingerprint.Weights = &weights
+	// Seed is deliberately left nil. uTLS draws a fresh seed per connection and stores it on that
+	// connection's own ClientHelloID copy (`generateRandomizedSpec` fills it in when it is nil),
+	// so a nil here means "a different generated ClientHello per connection". Setting a seed in
+	// init is what made this a PROCESS-wide draw: one unlucky seed disabled the name for every
+	// REALITY outbound in the process until it was restarted.
 
 	uTLSFingerprints = map[string]utls.ClientHelloID{
 		// The psk and pq spellings are aliases of Chrome, and they are

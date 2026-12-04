@@ -59,9 +59,6 @@ const (
 	fingerprintCarriesHybrid fingerprintHybridShare = iota
 	// fingerprintLacksHybrid: the preset never builds one.
 	fingerprintLacksHybrid
-	// fingerprintVaries: the name does not resolve to one fixed preset, so neither
-	// answer is a property of the name.
-	fingerprintVaries
 	// fingerprintHybridFromPool: the name resolves to one of SEVERAL presets, chosen once per
 	// process, and the hybrid share is guaranteed for EVERY preset in that pool even though the
 	// preset is not fixed.
@@ -152,10 +149,12 @@ var realityFingerprintRegister = map[string]fingerprintRegisterEntry{
 			"resolver check, which compares against the SPECIFIC preset this process drew.",
 	},
 	"randomized": {
-		preset: "Randomized/0", hybrid: fingerprintVaries, tls13: true,
-		note: "a generated spec, not a preset: the hybrid share is prepended with the " +
-			"dependency's own KeyShare_Append_RandomGroups weight, so this name is not a " +
-			"compatibility claim in either direction",
+		preset: "Randomized/0", hybrid: fingerprintCarriesHybrid, tls13: true,
+		note: "a generated spec, not a preset: every connection draws a fresh seed, and the REALITY " +
+			"weights force X25519MLKEM768 first and an ALPN list, which a current reference and the " +
+			"camouflage fallback both require. The rest of the greeting is still drawn per " +
+			"connection, which is why this name is a compatibility claim about the two forced " +
+			"properties and not about a fixed hello",
 	},
 }
 
@@ -189,7 +188,7 @@ func TestRealityFingerprintRegisterIsExhaustive(t *testing.T) {
 	for name, entry := range realityFingerprintRegister {
 		id, err := uTLSClientHelloID(name)
 		require.NoErrorf(t, err, "registered name %q must resolve", name)
-		if entry.hybrid == fingerprintVaries || entry.hybrid == fingerprintHybridFromPool {
+		if entry.hybrid == fingerprintHybridFromPool {
 			continue
 		}
 		require.Equal(t, entry.preset, id.Client+"/"+id.Version,
@@ -227,10 +226,6 @@ func TestRealityFingerprintGreetingMatchesTheRegister(t *testing.T) {
 						"the dependency change this register exists to catch. Delete the "+
 						"entry from the incompatible set below and re-run the live "+
 						"fingerprint scenarios", name, entry.preset)
-			case fingerprintVaries:
-				// Nothing to assert about a name that resolves to a different preset
-				// each process; the register's job is to say so rather than to claim
-				// either answer.
 			}
 		})
 	}
@@ -262,13 +257,12 @@ func TestRealityFingerprintIncompatibleSetIsDeclared(t *testing.T) {
 	// change to it is a change to what the release claims about REALITY, and it must
 	// be made deliberately rather than by a dependency bump.
 	//
-	// `random` was in this set and is not any more. It is still an open question which
-	// preset a given process draws, but the pool it draws from now guarantees the hybrid
-	// share for every member, so the NAME can no longer produce a greeting a current
-	// reference rejects. That is the difference between a documented gap and a
-	// randomised process-wide outage, and it is the only reason this list changed.
+	// `random` left this set when its pool was narrowed to the hybrid-capable presets;
+	// `randomized` left it when the REALITY client stopped seeding the generated spec once per
+	// process and forced the hybrid share and ALPN through the dependency's weights. Both are
+	// still randomised, but neither can produce a greeting a current reference rejects.
 	require.Equal(t,
-		[]string{"edge", "ios", "qq", "randomized"},
+		[]string{"edge", "ios", "qq"},
 		incompatible,
 		"the set of accepted fingerprints that cannot present X25519MLKEM768, and therefore "+
 			"cannot complete a REALITY handshake against a reference at or after %s, changed. "+
