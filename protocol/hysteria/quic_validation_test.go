@@ -32,6 +32,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/option"
 
 	"github.com/stretchr/testify/require"
@@ -83,6 +84,11 @@ func unrepresentableQUICBounds() []quicBoundCase {
 			wantField: "initial_packet_size",
 		},
 		{
+			name:      "an initial below the QUIC minimum cannot be honoured",
+			literal:   `{"initial_packet_size": 1199}`,
+			wantField: "initial_packet_size",
+		},
+		{
 			name:      "a negative idle timeout",
 			literal:   `{"idle_timeout": "-1s"}`,
 			wantField: "idle_timeout",
@@ -129,6 +135,28 @@ func TestTheHysteriaInboundRejectsUnrepresentableQUICBounds(t *testing.T) {
 				"the error must name the field that is wrong")
 		})
 	}
+}
+
+// TestABelowMinimumInitialIsRefusedAsTheInitialNotAsThePath is the attribution half of the path-size
+// refusal.
+//
+// The detour here PROVES 1232 bytes - enough for a conforming QUIC Initial - so the path is not the
+// thing that is wrong. A configured initial of 1000 is refused because quic-go would raise it to
+// 1200 regardless of the path, and the error must name initial_packet_size. The previous shape
+// clamped first and then judged the result: the clamp kept 1000, the guard read it as "the path
+// cannot carry an Initial", and the operator was told to raise a tunnel MTU that was already large
+// enough.
+func TestABelowMinimumInitialIsRefusedAsTheInitialNotAsThePath(t *testing.T) {
+	_, err := buildOutboundQUICOptions(detourContext(map[string]adapter.Endpoint{
+		"masque-us": &fixedMTUEndpoint{mtu: 1280},
+	}), nil, option.HysteriaOutboundOptions{
+		QUICOptions:   option.QUICOptions{InitialPacketSize: 1000},
+		DialerOptions: option.DialerOptions{Detour: "masque-us"},
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "initial_packet_size")
+	require.NotContains(t, err.Error(), "lower tunnel",
+		"the path proves 1232 bytes; the refusal must not blame the detour")
 }
 
 // TestTheHysteriaConstructorsAcceptRepresentableQUICBounds is the negative control: the shared

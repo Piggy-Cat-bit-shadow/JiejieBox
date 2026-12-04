@@ -139,9 +139,11 @@ func (o HTTPInboundOptions) ResolveServerResources() (ServerResourceOptions, err
 	}, nil
 }
 
-// minimumInitialPacketSizeCeiling is QUIC's minimum datagram size: a ceiling
-// below it can never be satisfied, so it is rejected rather than clamped.
-const minimumInitialPacketSizeCeiling = 1200
+// minimumInitialPacketSize is QUIC's minimum Initial packet size (RFC 9000 §14.1: a client must
+// send Initial packets in datagrams of at least 1200 bytes). A value below it cannot be honoured:
+// the pinned quic-go raises any configured Initial in (0, 1200) to 1200, and a ceiling below it can
+// never be satisfied. Both directions are rejected rather than clamped.
+const minimumInitialPacketSize = 1200
 
 // ValidateQUICOptions runs the numeric QUIC bounds check for public entry points
 // that receive a QUICOptions value through a constructor rather than through JSON
@@ -237,9 +239,9 @@ func validateHTTPResourceBounds(http2Options HTTP2Options, http3Options QUICOpti
 	// path was proven to carry, so silently raising a lower value or lowering a
 	// higher one would misreport that proof.
 	if http3Options.InitialPacketSizeCeiling != 0 {
-		if http3Options.InitialPacketSizeCeiling < minimumInitialPacketSizeCeiling {
+		if http3Options.InitialPacketSizeCeiling < minimumInitialPacketSize {
 			return E.New("initial_packet_size_ceiling must be 0 (unset) or at least ",
-				minimumInitialPacketSizeCeiling, ", got ", http3Options.InitialPacketSizeCeiling,
+				minimumInitialPacketSize, ", got ", http3Options.InitialPacketSizeCeiling,
 				"; a value below the QUIC minimum cannot be honoured and must not be clamped")
 		}
 		if http3Options.InitialPacketSizeCeiling > math.MaxUint16 {
@@ -250,13 +252,24 @@ func validateHTTPResourceBounds(http2Options HTTP2Options, http3Options QUICOpti
 		}
 	}
 
-	// InitialPacketSize is narrowed to uint16, and quic-go rejects values below
-	// 1200 at the transport layer. Anything above MaxUint16 would wrap to a small
-	// number and silently produce a packet size nobody asked for.
+	// InitialPacketSize is narrowed to uint16, and values below QUIC's 1200-byte minimum cannot be
+	// honoured either: the pinned quic-go silently raises anything in (0, 1200) to 1200, so the
+	// operator's declared first-flight size would be replaced without a word. That is the same
+	// decision the ceiling above takes - an unrepresentable number is a configuration error, not a
+	// number to clamp - and it also keeps the bound check in one place: a carrier that clamps a
+	// "preference" against a proven path must be able to assume the preference is already legal.
+	//
+	// 0 keeps its meaning of "unset, use the library default".
 	if http3Options.InitialPacketSize != 0 {
 		if http3Options.InitialPacketSize < 0 {
 			return E.New("initial_packet_size must not be negative, got ",
 				http3Options.InitialPacketSize)
+		}
+		if http3Options.InitialPacketSize < minimumInitialPacketSize {
+			return E.New("initial_packet_size must be 0 (unset) or at least ",
+				minimumInitialPacketSize, ", got ", http3Options.InitialPacketSize,
+				"; quic-go raises a smaller Initial to ", minimumInitialPacketSize,
+				" so the declared size cannot be honoured and must not be silently replaced")
 		}
 		if http3Options.InitialPacketSize > math.MaxUint16 {
 			return E.New("initial_packet_size must not exceed ", uint64(math.MaxUint16),

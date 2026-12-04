@@ -148,6 +148,19 @@ func TestInitialPacketSizeBounds(t *testing.T) {
 		require.NoError(t, resolveWith(t, HTTP2Options{}, QUICOptions{InitialPacketSize: 1200}))
 	})
 
+	t.Run("below the QUIC minimum is rejected", func(t *testing.T) {
+		// The pinned quic-go raises a configured Initial in (0, 1200) to 1200, so
+		// the declared size can never be honoured; the shared validator refuses it
+		// where it is declared rather than letting the transport replace it
+		// silently - the same decision the ceiling takes below.
+		err := resolveWith(t, HTTP2Options{}, QUICOptions{InitialPacketSize: 1199})
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "initial_packet_size")
+		require.Contains(t, err.Error(), "0 (unset) or at least 1200")
+		require.Error(t, ValidateQUICOptions(HTTP2Options{}, QUICOptions{InitialPacketSize: 1199}),
+			"the constructor-facing validator must take the same decision as the resource resolver")
+	})
+
 	t.Run("MaxUint16 is accepted", func(t *testing.T) {
 		require.NoError(t, resolveWith(t, HTTP2Options{}, QUICOptions{InitialPacketSize: 65535}))
 	})

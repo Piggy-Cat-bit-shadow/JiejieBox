@@ -181,7 +181,7 @@ func TestAnInvalidOperatorCeilingIsRefused(t *testing.T) {
 
 // TestAPathTooSmallForAQUICInitialIsRefused is the other end of the arithmetic: below QUIC's
 // 1200-byte minimum there is no conforming handshake to send, so it is a construction error and not
-// a clamped number.
+// a clamped number. The judgement is on the PROVEN CEILING, which is the number the error names.
 func TestAPathTooSmallForAQUICInitialIsRefused(t *testing.T) {
 	// 1232 - 48 = 1184.
 	_, err := buildOutboundQUICOptions(detourContext(map[string]adapter.Endpoint{
@@ -191,6 +191,10 @@ func TestAPathTooSmallForAQUICInitialIsRefused(t *testing.T) {
 	})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "cannot carry a standard QUIC handshake")
+	require.Contains(t, err.Error(), "1184 bytes",
+		"the message must name the proven ceiling it judged")
+	require.NotContains(t, err.Error(), "initial_packet_size",
+		"no operator value is wrong here; the path is")
 }
 
 // TestTheHysteriaPathCeilingReachesTheQUICConfig is the second link: the same applier the pinned

@@ -114,8 +114,18 @@ func outboundPathCapacity(ctx context.Context, detour string, configuredInitial,
 	}
 	sizing.Capacity = capacity
 	sizing.Proven = true
-	effectiveInitial := dialer.ClampToCeiling(configuredInitial, quicPayloadCeiling, true)
-	if effectiveInitial < dialer.MinimumQUICInitialPacketSize {
+	// The PATH is judged, not the operator's preference:
+	//
+	//	ceiling < 1200   no conforming QUIC Initial fits, whatever was configured
+	//	ceiling >= 1200  the path can carry one; ClampToCeiling is then an ordering decision
+	//
+	// The guard used to test the CLAMPED initial instead. With an operator value in (0, 1200) that
+	// quic-go used to raise to 1200, and a detour that proved 1400 bytes, the clamp kept the
+	// operator's 1000 and this branch refused the configuration with the PATH's name on it - a
+	// rejection that was neither about the path nor about the value that caused it. ValidateQUICOptions
+	// now refuses a below-minimum initial where it is declared, so this branch can attribute what it
+	// actually observes.
+	if quicPayloadCeiling < dialer.MinimumQUICInitialPacketSize {
 		return outboundPacketSizing{}, E.New("hysteria: the lower tunnel (inner MTU ", capacity.InnerMTU,
 			", ", capacity.Family.String(),
 			") leaves ", quicPayloadCeiling, " bytes of UDP payload, which cannot carry a QUIC Initial ",
@@ -123,6 +133,7 @@ func outboundPathCapacity(ctx context.Context, detour string, configuredInitial,
 			"). This path cannot carry a standard QUIC handshake; configure a larger tunnel MTU or ",
 			"reach this server without this detour")
 	}
+	effectiveInitial := dialer.ClampToCeiling(configuredInitial, quicPayloadCeiling, true)
 	// The operator's own ceiling is the STRICTER statement when it is lower; a proven path capacity
 	// must never relax a bound the operator declared.
 	effectiveCeiling := int(quicPayloadCeiling)
