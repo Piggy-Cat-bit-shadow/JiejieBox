@@ -153,9 +153,18 @@ def main() -> int:
         #   control      tag-off control with a matching line that passes the tag and one that does
         #                not: the package IS executed, so it is not a gap;
         #   platformonly `//go:build windows`: undecidable on this host, never a gap;
+        #   racetagged   `//go:build race`: a Go toolchain tag, undecidable here, never a gap;
+        #   gotagged     `//go:build go1.27`: a Go release tag, undecidable here, never a gap;
         #   unresolvable its only line's tags come from a `go run` generator: unknown, not a guess;
         #   fromenv      tags come from `$(cat "$TAGS_FILE")` with the file named in `env:`: resolvable,
-        #                so it IS executed.
+        #                so it IS executed;
+        #   negated      `//go:build !with_audit_unused_tag`: a repository tag the line does not pass,
+        #                so the suite DOES compile - negation must not be mistaken for vacuity;
+        #   customtag    `//go:build with_audit_unused_tag`: a repository tag NO line passes, so the
+        #                package is provably vacuous even though no profile file declares the tag;
+        #   combined     `//go:build with_audit_unused_tag && windows`: the repository half is
+        #                definitely false, which settles the conjunction even though the platform half
+        #                is undecidable.
         tag_root = os.path.join(scratch, "tag-root")
         os.makedirs(os.path.join(tag_root, "release"))
         write(os.path.join(tag_root, "release"), "DEFAULT_BUILD_TAGS_OTHERS", "with_utls,with_quic\n")
@@ -166,13 +175,20 @@ def main() -> int:
                 "on_test.go": "//go:build with_utls\n\npackage control\n",
             },
             "platformonly": {"windows_test.go": "//go:build windows\n\npackage platformonly\n"},
+            "racetagged": {"race_test.go": "//go:build race\n\npackage racetagged\n"},
+            "gotagged": {"go_test.go": "//go:build go1.27\n\npackage gotagged\n"},
             "unresolvable": {"generated_test.go": "//go:build with_utls\n\npackage unresolvable\n"},
             "fromenv": {"env_test.go": "//go:build with_utls\n\npackage fromenv\n"},
+            "negated": {"negated_test.go": "//go:build !with_audit_unused_tag\n\npackage negated\n"},
+            "customtag": {"custom_test.go": "//go:build with_audit_unused_tag\n\npackage customtag\n"},
+            "combined": {"combined_test.go": "//go:build with_audit_unused_tag && windows\n\npackage combined\n"},
         }.items():
             os.makedirs(os.path.join(tag_root, package))
             for name, content in test_files.items():
                 write(os.path.join(tag_root, package), name, content)
-        write(scratch, "vacuity-packages.txt", "./tagged\n./control\n./platformonly\n./unresolvable\n./fromenv\n")
+        write(scratch, "vacuity-packages.txt",
+              "./tagged\n./control\n./platformonly\n./racetagged\n./gotagged\n./unresolvable\n./fromenv\n"
+              "./negated\n./customtag\n./combined\n")
         vacuity_workflows = os.path.join(scratch, "vacuity-workflows")
         os.makedirs(vacuity_workflows)
         write(vacuity_workflows, "vacuity.yml", """jobs:
@@ -184,10 +200,15 @@ def main() -> int:
           go test -count=1 -tags "$TAGS" ./control
       - run: go test -count=1 -tags "with_utls" ./control
       - run: go test -count=1 ./platformonly
+      - run: go test -count=1 ./racetagged
+      - run: go test -count=1 ./gotagged
       - run: go test -count=1 -tags "$(go run ./cmd/internal/appletags -print)" ./unresolvable
       - env:
           TAGS_FILE: release/DEFAULT_BUILD_TAGS_OTHERS
         run: go test -count=1 -tags "$(cat "$TAGS_FILE")" ./fromenv
+      - run: go test -count=1 ./negated
+      - run: go test -count=1 ./customtag
+      - run: go test -count=1 ./combined
 """)
         vacuity_packages = os.path.join(scratch, "vacuity-packages.txt")
 
@@ -195,19 +216,19 @@ def main() -> int:
         if code != 1:
             failures.append("a package whose only runner excludes every test file must fail, got %d:\n%s"
                             % (code, output))
-        if "./tagged" not in output or "executed by a workflow line whose build tags exclude" not in output:
-            failures.append("the vacuity failure must name the package and the cause:\n" + output)
+        for expected in ("./tagged", "./customtag", "./combined"):
+            if expected not in output or "executed by a workflow line whose build tags exclude" not in output:
+                failures.append("the vacuity failure must name %s and the cause:\n%s" % (expected, output))
         vacuous_section = output.split("packages a workflow matches but cannot execute")
         vacuous_listing = vacuous_section[1].split("nested modules")[0] if len(vacuous_section) > 1 else ""
-        for innocent in ("./control", "./platformonly", "./unresolvable", "./fromenv"):
+        for innocent in ("./control", "./platformonly", "./racetagged", "./gotagged", "./unresolvable",
+                         "./fromenv", "./negated"):
             if "  " + innocent in vacuous_listing:
-                failures.append("%s was reported vacuous although a runner can execute it:\n%s"
-                                % (innocent, output))
+                failures.append("%s was reported vacuous although a runner can execute it or the tag is "
+                                "undecidable:\n%s" % (innocent, output))
 
-        # Removing the tagged runner from `control`'s second line must NOT change the verdict: the
-        # first line passes the profile tag and executes the `on_test.go` half. And adding the tag to
-        # `tagged`'s only line makes the package green, which is what proves the check follows the
-        # workflow rather than a hard-coded package list.
+        # Passing the tag (or keeping the undecidable platform half) must clear the red control: the
+        # census follows the workflow line rather than a hard-coded package list.
         write(vacuity_workflows, "vacuity.yml", """jobs:
   test:
     steps:
@@ -216,15 +237,23 @@ def main() -> int:
           TAGS="$(cat release/DEFAULT_BUILD_TAGS_OTHERS)"
           go test -count=1 -tags "$TAGS" ./control
       - run: go test -count=1 ./platformonly
+      - run: go test -count=1 ./racetagged
+      - run: go test -count=1 ./gotagged
       - run: go test -count=1 -tags "$(go run ./cmd/internal/appletags -print)" ./unresolvable
       - env:
           TAGS_FILE: release/DEFAULT_BUILD_TAGS_OTHERS
         run: go test -count=1 -tags "$(cat "$TAGS_FILE")" ./fromenv
+      - run: go test -count=1 ./negated
+      - run: go test -count=1 -tags "with_audit_unused_tag" ./customtag
+      - run: go test -count=1 -tags "with_audit_unused_tag" ./combined
 """)
         code, output = run(vacuity_workflows, vacuity_packages, extra=["--root", tag_root])
         if code != 0 or "cannot execute" not in output or "  ./tagged" in output.split("cannot execute")[1]:
             failures.append("a package given a runner with its tag must stop being vacuous, got %d:\n%s"
                             % (code, output))
+        if "  ./customtag" in output.split("cannot execute")[1] or "  ./combined" in output.split("cannot execute")[1]:
+            failures.append("a repository tag passed on the line must clear the control for ./customtag and "
+                            "./combined:\n%s" % output)
 
     if failures:
         for failure in failures:

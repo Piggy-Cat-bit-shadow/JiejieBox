@@ -25,8 +25,13 @@ passes. Tag values are resolved through the places this repository uses: literal
 release/DEFAULT_BUILD_TAGS*)`, and shell variables assigned earlier in the same run block. A value that
 cannot be resolved statically (a `go run` tag generator, an environment variable set outside the run
 block) disables the check for that line rather than guessing - the safe direction for a gate is to
-report a gap, not to invent one. Identifiers outside the repository's own tag profiles (`windows`,
-`cgo`, `go1.27`) are treated as undecided, so a Linux census never calls a Windows-only suite vacuous.
+report a gap, not to invent one.
+
+A constraint identifier is decided when it is a REPOSITORY tag: the repository's own tags are enabled
+when the workflow line passes them and disabled when it does not, so a line that passes none of the tag
+a package's only test file requires is provably vacuous. Identifiers that Go itself defines (`windows`,
+`linux`, `cgo`, `race`, `go1.27`, `goexperiment.*`) stay UNDECIDED, because the census runs on one host
+and calling a Windows-only suite vacuous on Linux would train reviewers to ignore the check.
 
 # Nested modules: the structural blind spot this gate used to have
 
@@ -84,18 +89,23 @@ MODULE = "github.com/sagernet/sing-box"
 # execution; see the module docstring.
 COMPILE_ONLY = re.compile(r"-run[= ]['\"]?\^?\$['\"]?")
 
+# The identifiers Go itself defines, plus the tags the Go toolchain adds for a platform, architecture,
+# cgo, sanitizer, or release version. They are NOT repository tags: a census running on one host
+# cannot decide them, so a constraint naming one stays UNDECIDED. Everything else in a `//go:build`
+# line is a repository tag, and a workflow line decides it by passing it or not - that is what makes
+# "the only test file needs a tag no runner passes" a provable vacuous match instead of a guess.
+PLATFORM_TAGS = frozenset({
+    "aix", "android", "darwin", "dragonfly", "freebsd", "illumos", "ios", "js", "linux",
+    "netbsd", "openbsd", "plan9", "solaris", "wasip1", "windows",
+    "386", "amd64", "arm", "arm64", "loong64", "mips", "mips64", "mips64le", "mipsle",
+    "ppc64", "ppc64le", "riscv64", "s390x", "wasm",
+    "cgo", "gc", "gccgo", "race", "msan", "asan", "unix", "boringcrypto",
+})
+PLATFORM_TAG_PATTERN = re.compile(r"^(?:go1(?:\.[0-9]+)?|goexperiment\.[a-z0-9]+)$")
+
 # Directories that never contain a module this gate must report: VCS metadata, dependency caches, and
 # the client submodules (their Go code, if any, is not part of the kernel's test surface).
 NESTED_SKIP_DIRS = {".git", "node_modules", "vendor", "clients", "testdata"}
-
-# The repository's own build tags. An identifier outside this set is platform- or toolchain-defined
-# (GOOS, GOARCH, cgo, go1.x) and is left UNDECIDED: this census runs on one host, and a Linux host
-# calling a Windows-only suite vacuous would train reviewers to ignore the check.
-TAG_PROFILE_FILES = (
-    "release/DEFAULT_BUILD_TAGS",
-    "release/DEFAULT_BUILD_TAGS_OTHERS",
-    "release/DEFAULT_BUILD_TAGS_WINDOWS",
-)
 
 BUILD_CONSTRAINT = re.compile(r"^//go:build\s+(.+?)\s*$")
 ASSIGNMENT = re.compile(r"^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
@@ -383,25 +393,6 @@ def target_covers(target: str, directory: str) -> bool:
     return directory == target
 
 
-def profile_tags(root: str) -> set[str]:
-    """The build tags this repository's own profiles declare.
-
-    Only these identifiers may be decided by the census. Everything else in a `//go:build` line is
-    platform or toolchain (`windows`, `linux`, `darwin`, `cgo`, `go1.27`) and is left unknown, because
-    guessing it on one host is how a Linux census starts calling a Windows-only suite vacuous.
-    """
-    tags: set[str] = set()
-    for name in TAG_PROFILE_FILES:
-        path = os.path.join(root, name)
-        if not os.path.isfile(path):
-            continue
-        with open(path, "r", encoding="utf-8") as handle:
-            for token in re.split(r"[,\s]+", handle.read().strip()):
-                if token:
-                    tags.add(token)
-    return tags
-
-
 def and_all(values: list[bool | None]) -> bool | None:
     if any(value is False for value in values):
         return False
@@ -418,12 +409,15 @@ def or_all(values: list[bool | None]) -> bool | None:
     return False
 
 
-def evaluate_constraint(expression: str, tags: set[str], known: set[str]) -> bool | None:
+def evaluate_constraint(expression: str, tags: set[str]) -> bool | None:
     """Three-valued evaluation of a `//go:build` expression.
 
-    True/False only when every identifier is one the repository's profiles define; None when any
-    identifier is platform-defined. The third value is what keeps the check honest: a suite gated on
-    `windows` is not vacuous on a Linux census, it is undecidable there.
+    True/False only when every identifier is a repository tag: those are enabled exactly when the
+    executing line passes them, so "the only test file needs a tag this line does not pass" is a
+    definite False. None when any identifier is one Go defines (platform, architecture, cgo,
+    sanitizer, release version), because this census cannot decide another host's tags. The third
+    value is what keeps the check honest: a suite gated on `windows` is not vacuous on a Linux census,
+    it is undecidable there.
     """
     tokens = re.findall(r"\(|\)|&&|\|\||!|[A-Za-z0-9_.]+", expression)
     position = 0
@@ -465,9 +459,9 @@ def evaluate_constraint(expression: str, tags: set[str], known: set[str]) -> boo
             return value
         if token in ("&&", "||", ")"):
             return None
-        if token in known:
-            return token in tags
-        return None
+        if token in PLATFORM_TAGS or PLATFORM_TAG_PATTERN.match(token):
+            return None
+        return token in tags
 
     return parse_or()
 
@@ -585,19 +579,17 @@ def vacuous_matches(packages: list[str], commands: list[tuple[str, str, dict[str
 
     A package qualifies only when every line that matches it is provably vacuous: all of its
     `_test.go` files carry constraints that each such line's tags definitely exclude. One
-    unconditional test file, one satisfied constraint, one undecidable platform identifier, or one
-    match whose tags cannot be resolved leaves the package alone. The subject is the PACKAGE, not the
-    line: a package with a tag-off control has one line that excludes it and one that runs it, and
-    only the package-level question ("does any runner execute it?") is the one this gate answers.
+    unconditional test file, one satisfied repository tag, one undecidable platform identifier, or one
+    match whose tags cannot be resolved leaves the package alone. A package whose only test file needs
+    a repository tag no runner passes IS vacuous - the tag is decidable (it is this repository's, not
+    the host's), and no runner enables it. The subject is the PACKAGE, not the line: a package with a
+    tag-off control has one line that excludes it and one that runs it, and only the package-level
+    question ("does any runner execute it?") is the one this gate answers.
     """
     resolved = []
-    literal: set[str] = set()
     for directory, command, assignments in commands:
         tags = tags_of_command(command, assignments, root, directory)
         resolved.append((directory, command, tags))
-        if tags:
-            literal.update(tags)
-    known = profile_tags(root) | literal
     matches: dict[str, list[dict]] = {}
     for directory, command, tags in resolved:
         for pattern in patterns_in(command):
@@ -613,7 +605,7 @@ def vacuous_matches(packages: list[str], commands: list[tuple[str, str, dict[str
                 if tags is None or any(constraint is None for constraint in constraints):
                     entry["verdict"] = "undecidable"
                 else:
-                    decisions = [evaluate_constraint(constraint, tags, known) for constraint in constraints]
+                    decisions = [evaluate_constraint(constraint, tags) for constraint in constraints]
                     entry["verdict"] = "vacuous" if all(decision is False for decision in decisions) else "executes"
                 matches.setdefault(package, []).append(entry)
     found: dict[tuple[str, str], dict] = {}
