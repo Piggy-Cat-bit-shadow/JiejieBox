@@ -265,9 +265,17 @@ fi
 # declaration is whatever 12-hex value opens that cell. A cell that opens with the old pin and
 # mentions the current one later is still a wrong declaration (HK-R6-01, round 9).
 declared_cell="$(grep '^| Current pin |' "$ledger" | sed -E 's/^\|[^|]*\|([^|]*)\|.*$/\1/')"
-declared_pin="$(printf '%s' "$declared_cell" | sed -E 's/^[^0-9a-fA-F]*([0-9a-fA-F]{12}).*$/\1/')"
+declared_cell="$(printf '%s' "$declared_cell" | sed -E 's/^[[:space:]]+//')"
+# An over-long hex run is a malformed pin, not a pin with a suffix: prefix matching would accept
+# `45ebbd2a6c2e0` as `45ebbd2a6c2e` (HK-R6-01, round 10).
+if printf '%s' "$declared_cell" | grep -qE '[0-9a-fA-F]{13,}'; then
+	fail "the 'Current pin' value cell carries an over-long hex run: $declared_cell"
+fi
+# The cell must OPEN with the pin (optionally backticked) followed by non-hex text; punctuation or
+# a different token before it is a different declaration, not a formatting variation.
+declared_pin="$(printf '%s' "$declared_cell" | sed -nE 's/^`?([0-9a-f]{12})`?([^0-9a-fA-F].*)?$/\1/p')"
 if [ -z "$declared_pin" ]; then
-	fail "the 'Current pin' value cell carries no 12-hex pin"
+	fail "the 'Current pin' value cell must open with a backticked 12-hex pin: $declared_cell"
 fi
 if [ "$declared_pin" != "$expected_pin" ]; then
 	fail "the ledger declares Current pin $declared_pin, the tree consumes $expected_pin"
