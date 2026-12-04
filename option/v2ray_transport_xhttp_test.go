@@ -25,6 +25,20 @@ import (
 //
 // A round trip through the real decoder is the only thing that catches this. Asserting on the
 // struct, the schema, or the registry all pass while the feature is dead.
+//
+// # Decodable is not constructible (HP2-C02)
+//
+// This fixture used to set BOTH `x_padding_bytes`-style ranges AND the mutually exclusive XMUX
+// pair `max_concurrency` + `max_connections`. The decoder accepted that pair, so the test proved
+// the discriminator was switched on while the configuration itself could never be built into a
+// transport - `normalizeXmux` rejects the pair (`xmux.go`, "cannot be specified together with").
+// A fixture no user could run is not evidence that a user's config loads.
+//
+// The fixtures below keep ONE dimension each, and the construction half lives in
+// `transport/v2rayxhttp/xhttp_decoded_fixture_test.go`: that file is in the transport package and
+// therefore may import the constructor this package must not (it would be an import cycle). It
+// decodes the same bytes and asserts the result is constructible, that the ranges land on their
+// exact bounds, and that the mutual-exclusion pair is refused at construction.
 
 const xhttpTransportConfig = `{
 	"type": "xhttp",
@@ -34,10 +48,23 @@ const xhttpTransportConfig = `{
 	"no_grpc_header": true,
 	"session_placement": "header",
 	"seq_placement": "query",
+	"x_padding_bytes": "100-200",
+	"uplink_chunk_size": "64-128",
 	"xmux": {
 		"max_concurrency": "8-16",
-		"max_connections": "1-2",
 		"c_max_reuse_times": "100"
+	}
+}`
+
+// xhttpMaxConnectionsConfig is the OTHER legal XMUX shape. `max_connections` and
+// `max_concurrency` bound the same pool from opposite sides and are mutually exclusive, so a
+// fixture must pick one; this one keeps the connection-count half decodable.
+const xhttpMaxConnectionsConfig = `{
+	"type": "xhttp",
+	"path": "/interop",
+	"mode": "packet-up",
+	"xmux": {
+		"max_connections": "1-2"
 	}
 }`
 
@@ -54,8 +81,25 @@ func TestXHTTPTransportSurvivesTheConfigDecoder(t *testing.T) {
 	require.True(t, transport.XHTTPOptions.NoGRPCHeader)
 	require.Equal(t, "header", transport.XHTTPOptions.SessionPlacement)
 	require.Equal(t, "query", transport.XHTTPOptions.SeqPlacement)
+	require.Equal(t, "100-200", transport.XHTTPOptions.XPaddingBytes)
+	require.Equal(t, "64-128", transport.XHTTPOptions.UplinkChunkSize)
 	require.NotNil(t, transport.XHTTPOptions.Xmux,
 		"the whole nested option block must survive, not just the discriminator")
+	require.Equal(t, "8-16", string(transport.XHTTPOptions.Xmux.MaxConcurrency))
+	require.Empty(t, transport.XHTTPOptions.Xmux.MaxConnections,
+		"the fixture must not request the mutually exclusive pair: this config has to be constructible")
+}
+
+func TestXHTTPMaxConnectionsFixtureSurvivesTheConfigDecoder(t *testing.T) {
+	t.Parallel()
+	var transport V2RayTransportOptions
+	require.NoError(t, json.Unmarshal([]byte(xhttpMaxConnectionsConfig), &transport))
+	require.Equal(t, C.V2RayTransportTypeXHTTP, transport.Type)
+	require.Equal(t, "packet-up", transport.XHTTPOptions.Mode)
+	require.NotNil(t, transport.XHTTPOptions.Xmux)
+	require.Equal(t, "1-2", string(transport.XHTTPOptions.Xmux.MaxConnections))
+	require.Empty(t, transport.XHTTPOptions.Xmux.MaxConcurrency,
+		"the second fixture keeps only the connection-count dimension")
 }
 
 // And the discriminator must still reject a type that does not exist, so the fix did not turn the
