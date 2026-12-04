@@ -2111,6 +2111,10 @@ func (r *NetworkManager) updateInterface(ctx context.Context, defaultInterface *
 	// It is idempotent, so the ordinary notification path pays one slice copy for it.
 	r.observeNonPlatformInterfaces()
 	var options []string
+	// platformInterfaceMissing is set when the platform owns the interface list but the list does not
+	// describe the interface the monitor reported. It only changes the LOG: the update must still run
+	// the transition it is the body of. See the branch below for why returning here was a defect.
+	platformInterfaceMissing := false
 	options = append(options, F.ToString("index ", defaultInterface.Index))
 	if C.IsAndroid && r.platformInterface == nil {
 		var vpnStatus string
@@ -2125,18 +2129,63 @@ func (r *NetworkManager) updateInterface(ctx context.Context, defaultInterface *
 			return it.Interface.Index == defaultInterface.Index
 		})
 		if networkInterface.Name == "" {
-			// race
-			return
-		}
-		options = append(options, F.ToString("type ", networkInterface.Type))
-		if networkInterface.Expensive {
-			options = append(options, "expensive")
-		}
-		if networkInterface.Constrained {
-			options = append(options, "constrained")
+			// The platform's list does not describe the interface the monitor has just reported.
+			//
+			// # Why this must NOT return
+			//
+			// This function is the BODY of the transition notifyInterfaceUpdate has already claimed for
+			// this event: beginTransition ran there, so the network is already marked unsettled and
+			// networkResetPendingToken holds the claim. The only place that claim is consumed is the
+			// single decision further down, which runs AFTER this block. Returning here left the claim
+			// owned but never settled - NetworkTransitionStable() false for the rest of the process, so
+			// dns/client.go refuses every query with errNetworkTransitioning (beginExchange) and every
+			// cache write (generationStillCurrent), and the dialer refuses every hand-over - and it
+			// also skipped router.ResetNetwork and notifyNetworkChangeListeners, so the DNS transports
+			// were never re-pinned to the new environment and no listener was told the network moved.
+			// A real handover was lost over a metadata miss.
+			//
+			// # Why the list can miss, and why the report is still real
+			//
+			// The platform supplies the list (UsePlatformNetworkInterfaces() == true: the Apple and
+			// Android libbox clients). experimental/libbox/monitor.go refreshes the list before it
+			// publishes the default interface, so a miss is supposed to be a race; it is reachable when
+			// that refresh fails - the monitor logs the failure and publishes the callback anyway - or
+			// when the new interface is filtered out of the stored list, which keeps only FlagUp
+			// entries. In both cases the monitor's report is a real observation of the interface the
+			// device is on; what is missing is the platform's type/metered/constrained metadata, which
+			// only decorates the log line below.
+			//
+			// So the update converges on the interface the monitor passed: the metadata is omitted, the
+			// miss is logged, and the ordinary decision consumes the claim, runs the reset body and
+			// commits. A miss that coincides with an environment move still publishes that move,
+			// because the recompute reads the monitor's own default interface.
+			//
+			// This is deliberately NOT "settle without resetting": committing with no body would clear
+			// the unstable state while the transports stayed pinned to the network being left and no
+			// listener was notified - the handover would be silently swallowed.
+			//
+			// It is also not the nil-default-interface case in dispatchInterfaceUpdateLocked, which
+			// stays as it is: there the network is genuinely gone, and the pending transition is meant
+			// to stay unsettled until its recovery event consumes it.
+			platformInterfaceMissing = true
+		} else {
+			options = append(options, F.ToString("type ", networkInterface.Type))
+			if networkInterface.Expensive {
+				options = append(options, "expensive")
+			}
+			if networkInterface.Constrained {
+				options = append(options, "constrained")
+			}
 		}
 	}
-	r.logger.Info("updated default interface ", defaultInterface.Name, ", ", strings.Join(options, ", "))
+	if platformInterfaceMissing {
+		r.logger.Warn("updated default interface ", defaultInterface.Name, ", index ", defaultInterface.Index,
+			", ", strings.Join(options, ", "),
+			": the platform interface list does not describe this interface, so its type is unknown; "+
+				"continuing the transition on the monitor's report")
+	} else {
+		r.logger.Info("updated default interface ", defaultInterface.Name, ", ", strings.Join(options, ", "))
+	}
 	// The Wi-Fi state is read through the monitor. A CHANGE in it moves the environment fingerprint,
 	// but this function must NOT let that take its own boundary: updateInterface already holds
 	// resetRunAccess, and the boundary is a reset. Establishing it from inside here would ask for the
