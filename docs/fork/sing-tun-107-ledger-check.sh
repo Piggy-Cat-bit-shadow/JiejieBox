@@ -255,9 +255,15 @@ fi
 # enough - the pin also appears in the anchor table and in the inherited-evidence prose, so a ledger
 # whose "Current pin" row was edited to the previous pin still satisfied every other assertion
 # (HK-R6-01). Historical sections may keep naming b9fa95b as the batch-tree identity.
-declared_pin="$(grep -m1 '^| Current pin |' "$ledger" | sed -E 's/^[^`]*`([0-9a-f]{12})`.*/\1/')"
+# The declaration must be UNIQUE: a second row (the same value or a conflicting one) let a reader
+# take whichever they read first, and `grep -m1` silently followed the first (HK-R6-01, round 8).
+declared_rows="$(grep -c '^| Current pin |' "$ledger" || true)"
+if [ "$declared_rows" != "1" ]; then
+	fail "the ledger has $declared_rows 'Current pin' rows, exactly one is required"
+fi
+declared_pin="$(grep '^| Current pin |' "$ledger" | sed -E 's/^[^`]*`([0-9a-f]{12})`.*/\1/')"
 if [ -z "$declared_pin" ]; then
-	fail "the ledger has no 'Current pin' row to check"
+	fail "the 'Current pin' row carries no 12-hex pin"
 fi
 if [ "$declared_pin" != "$expected_pin" ]; then
 	fail "the ledger declares Current pin $declared_pin, the tree consumes $expected_pin"
