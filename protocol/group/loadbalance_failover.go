@@ -73,6 +73,17 @@ import (
 // The retry is bounded per FLOW, not per group, through failoverAttemptState in the context:
 // a nested chain spends one alternate in total, so depth cannot multiply the cost of an
 // outage. The budget owns no lock, no goroutine and no timer.
+//
+// # The one exception, and why it is not a second budget
+//
+// A nested capability group spends that alternate itself, and the outer group then learns only
+// that the attempt failed. When the nested group spent it on a member of its own list and still
+// failed, the outer group's members have not been tried at all, and returning the failure would
+// refuse a flow while a healthy member sat idle. The nested group therefore reports that fact in
+// its error (failoverExhaustedError), and the group above RECLAIMS the alternate it spent - once
+// per flow, recorded on the same attempt state, with the replacement chain itself carrying a spent
+// budget so it cannot retry. The flow still owns one alternate; a reclaim moves it up one level
+// rather than granting a second one, and the unit tests pin the resulting three-attempt ceiling.
 
 // loadBalancePenaltyThreshold is the failure count at which a member is demoted.
 //
@@ -697,20 +708,63 @@ func (g *LoadBalance) requestForcedRetest() {
 //
 // # Why the budget is per-flow context state
 //
-// The retry belongs to a user flow, not to a group call. A flow through outer -> inner must
-// make at most two dial attempts in total, and a per-group bound multiplies with nesting:
-// outer attempt #1 -> inner #1, inner #2; outer alternate -> inner #3, inner #4. A
-// package-level counter would be shared by unrelated flows; a parameter would have to be
-// threaded through every caller, including the route path, which has no retry of its own to
-// name; and a mutex would be needed for either. The context is the one channel every attempt
-// already shares, and deriving it inside the outermost capability dial makes it per-flow by
-// construction.
+// The retry belongs to a user flow, not to a group call. A per-group bound multiplies with
+// nesting - outer attempt #1 -> inner #1, inner #2; outer alternate -> inner #3, inner #4 - so
+// the flow carries one budget instead. A package-level counter would be shared by unrelated
+// flows; a parameter would have to be threaded through every caller, including the route path,
+// which has no retry of its own to name; and a mutex would be needed for either. The context is
+// the one channel every attempt already shares, and deriving it inside the outermost capability
+// dial makes it per-flow by construction.
+//
+// The budget is one alternate, plus one reclaim when a nested group reports that it spent that
+// alternate and failed (see failoverExhaustedError): at most three attempts for the flow, never
+// one per level.
 //
 // The state is touched only on the flow's own sequential path - a dial returns before its
 // retry begins - so it owns no lock, no atomic, no goroutine and no timer. The zero value is
 // not a usable budget: one is created with exactly one alternate for the whole flow.
 type failoverAttemptState struct {
 	remainingAlternates int
+	// reclaimed records that this flow already gave the alternate back to a parent after a
+	// nested group spent it and failed.
+	//
+	// It is a field on the SAME budget rather than a second counter: the alternate is moved,
+	// not duplicated, so the flow can spend it again but cannot accumulate alternates. Without
+	// the flag every ancestor above an exhausted group could reclaim in turn and the flow would
+	// walk member lists on an outage - the exact multiplication the shared budget exists to
+	// prevent.
+	reclaimed bool
+}
+
+// failoverExhaustedError marks the failure of a capability dial that spent the flow's last
+// alternate and did not produce a connection.
+//
+// # Why the fact has to travel in the error
+//
+// dialMember returns a nil dialler for a nested capability group, because that group owns its own
+// retry and its own per-attempt ledger; the outer group therefore cannot attribute the failure to
+// a leaf, and must not penalise the wrapper for it. That leaves the outer group one question it
+// can still answer - does it have an alternate of its own? - and one it could not answer at all:
+// whether the nested result means "the flow has no attempt left because the nested list spent it"
+// or "the nested list had no attempt to spend". The error is the channel that already carries the
+// attempt's result back through dialMember, so the fact rides there.
+//
+// It is transparent to every other reader: Unwrap returns the original cause, so RetryThisFlow,
+// adapter.IsCallerCancellation, the failure facts and the caller's own errors.Is all keep reading
+// exactly the error they read before. Only failoverExhausted looks for the marker.
+type failoverExhaustedError struct {
+	cause error
+}
+
+func (e *failoverExhaustedError) Error() string { return e.cause.Error() }
+
+func (e *failoverExhaustedError) Unwrap() error { return e.cause }
+
+// failoverExhausted reports whether err says a nested capability dial spent the flow's last
+// alternate without producing a connection.
+func failoverExhausted(err error) bool {
+	var exhausted *failoverExhaustedError
+	return errors.As(err, &exhausted)
 }
 
 // failoverAttemptStateKey is the context key for the budget.
@@ -749,8 +803,12 @@ func (g *LoadBalance) FailoverEnabled() bool {
 // DialWithFailover implements adapter.FailoverOutboundGroup.
 //
 // One selection, one dial; on a failure that leaves another member worth trying, one more
-// selection with the failed member excluded and one more dial. Never a third attempt, never a
-// fresh deadline, never an interruption of a connection that already exists.
+// selection with the failed member excluded and one more dial. Never a fresh deadline, never an
+// interruption of a connection that already exists. The attempt count is bounded by the flow
+// budget: the ordinary case is two attempts, and the one exception is a nested capability group
+// that spent the alternate and then reported that the attempt failed - the group above reclaims
+// that alternate and spends it on a member outside the nested list, which is the third and last
+// attempt a flow can make (see failoverExhaustedError).
 //
 // # Why the two classifiers are separate
 //
@@ -762,7 +820,22 @@ func (g *LoadBalance) FailoverEnabled() bool {
 // The penalty decision is asked about the RESOLVED outbound, not the selected member: dialMember
 // returns the leaf that actually dialled, and only a leaf can distinguish the destination from an
 // endpoint of its own. The counter is still written against the selected member, because that is
-// the row this group's selection reads.
+// the row this group's selection reads. A nested capability group returns no dialler at all,
+// because its own ledger owns the verdicts for the members it dialled.
+//
+// # When a nested group spends the flow's alternate
+//
+// A nested capability group can spend the flow's one alternate on its own second member. If that
+// attempt fails too, this group's budget is zero, but the nested list is not this group's list:
+// the flow has never tried a member of THIS group. The nested group marks the outcome in the
+// error (failoverExhaustedError), and the reclaim below moves the alternate back up one level so
+// this group can replace the exhausted member. The replacement is a normal re-run of the strategy
+// with the nested member excluded, so health, penalties and the per-flow key all still apply.
+//
+// The reclaim is deliberately not a second alternate: `reclaimed` on the shared state allows one
+// per flow, and the replacement chain is dialled with a spent budget so it never retries. That
+// keeps the worst case at three attempts - the nested primary, the nested alternate, this group's
+// replacement - no matter how deep or how wide the configuration is.
 //
 // # Why the budget is consumed only after every check
 //
@@ -838,10 +911,20 @@ func (g *LoadBalance) DialWithFailover(ctx context.Context, metadata *adapter.In
 			g.requestForcedRetest()
 		}
 	}
+	if budget.remainingAlternates <= 0 && !budget.reclaimed && failoverExhausted(err) {
+		// The nested group spent the flow's alternate on a member of ITS list and the attempt
+		// failed. This group's list has not been tried, so the alternate comes back here - once
+		// per flow, recorded on the same state - and the ordinary selection below replaces the
+		// exhausted member.
+		budget.reclaimed = true
+		budget.remainingAlternates = 1
+	}
 	if budget.remainingAlternates <= 0 {
-		// A nested group already spent the flow's alternate on its own retry. The budget is
-		// what turns "one alternate per group" into "one alternate per flow": without it this
-		// branch would dial a second chain and a two-level nesting could reach four attempts.
+		// The budget is what turns "one alternate per group" into "one alternate per flow":
+		// without it a nested chain could dial a second chain and a two-level nesting could
+		// reach four attempts. Two outcomes are refused here: a nested group that spent the
+		// alternate without saying so, and a flow whose one reclaim has already been used.
+		// Reporting the original failure is the honest answer to both.
 		return nil, err
 	}
 	if ctx.Err() != nil {
@@ -857,6 +940,10 @@ func (g *LoadBalance) DialWithFailover(ctx context.Context, metadata *adapter.In
 		return nil, err
 	}
 	budget.remainingAlternates--
+	// Recorded before the dial, because "this call spent the flow's last alternate" is what the
+	// failure of that dial has to report upward. A group that merely inherited a spent budget
+	// says nothing: its ancestor is the one that spent it and already knows.
+	spentLastAlternate := budget.remainingAlternates == 0
 	if g.logger != nil {
 		g.logger.Debug("loadbalance group ", g.Tag(), ": ", member.Tag(), " failed (", err, "), trying ", alternate.Tag())
 	}
@@ -868,6 +955,17 @@ func (g *LoadBalance) DialWithFailover(ctx context.Context, metadata *adapter.In
 			// for its own reason, not because the first member did. A diagnostic keeps neither,
 			// for the reason stated where the marker is read.
 			g.recordPenalty(alternate)
+		}
+		if spentLastAlternate && !failoverExhausted(err) {
+			// The flow's last attempt at this level is gone, so the group that chose this one
+			// has to decide whether to reclaim the alternate and replace the whole chain. The
+			// marker unwraps to the original failure, so the error a caller finally sees is
+			// still the first member's error, exactly as the contract above states.
+			//
+			// A failure that already carries the fact (a nested group deeper in the chain
+			// reported its own exhaustion) is returned as it is: one marker is enough, and
+			// stacking a second would only make the chain noisier.
+			return nil, &failoverExhaustedError{cause: err}
 		}
 		return nil, err
 	}
@@ -919,7 +1017,9 @@ func (g *LoadBalance) dialOnce(ctx context.Context, metadata *adapter.InboundCon
 //
 // The second result is the outbound whose own DialContext produced err - the resolved leaf - and
 // it is what the penalty classifier must be asked about. It is nil when no leaf ran the attempt:
-// a delegated nested failover group, or a resolution error before any dial.
+// a delegated nested failover group, or a resolution error before any dial. The error itself is
+// passed through unchanged; when the delegated group spent the flow's last alternate and failed,
+// that fact is carried inside it (failoverExhaustedError) and unwraps to the same cause.
 func (g *LoadBalance) dialMember(ctx context.Context, member adapter.Outbound, metadata *adapter.InboundContext, network string, destination M.Socksaddr) (net.Conn, adapter.Outbound, error) {
 	if failover, isFailover := member.(adapter.FailoverOutboundGroup); isFailover && failover.FailoverEnabled() {
 		conn, err := failover.DialWithFailover(ctx, metadata, network, destination)

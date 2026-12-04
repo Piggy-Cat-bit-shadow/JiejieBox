@@ -213,13 +213,20 @@ carrying a connection.
 
 **Bounded retry — one budget for the whole flow.** On a failure worth retrying the group re-runs
 its own selection with the failed member excluded and dials **one** alternate. The budget belongs
-to the user *flow*, not to a group call: a chain such as `outer -> inner` spends **one** alternate
-in total, so two dial attempts for the entire chain, no matter how deeply it nests. A per-group
-bound would multiply — `outer #1 -> inner #1, inner #2; outer alternate -> inner #3, inner #4` —
-so the budget is carried in the context, created by the outermost capability dial and consumed by
-every nested one. It owns no lock, no goroutine and no timer, and it is not spent on an attempt
-that never starts: a failure that is not retryable, a caller whose deadline has already gone, or a
-selection that can name nobody returns before the counter moves.
+to the user *flow*, not to a group call: a chain such as `outer -> inner` shares **one** alternate,
+created by the outermost capability dial and consumed by every nested one. A per-group bound
+would multiply — `outer #1 -> inner #1, inner #2; outer alternate -> inner #3, inner #4` — so the
+budget is carried in the context. It owns no lock, no goroutine and no timer, and it is not spent
+on an attempt that never starts: a failure that is not retryable, a caller whose deadline has
+already gone, or a selection that can name nobody returns before the counter moves.
+
+**The one reclaim.** A nested capability group can spend that alternate itself, and when its second
+member fails too, the outer group's budget is already gone while no member of the OUTER group has
+been tried. The nested group marks that outcome in its error, and the group above **reclaims** the
+alternate once and replaces the exhausted member through its normal selection. The replacement
+chain carries a spent budget, so the flow makes at most three attempts — the nested primary, the
+nested alternate, the reclaim — and an outage never becomes a walk of the member list. The reclaim
+is a field on the same attempt state, not a second budget.
 
 The retry runs on the caller's context, so it shares the remaining deadline. If the alternate also
 fails, the **original** error is returned: that is the failure of the member the group chose. A
@@ -255,7 +262,10 @@ The failure ledger belongs to the group whose rotation the flow entered. The pen
 asked about the resolved leaf, because only a leaf can say whether the connect target was the
 destination, while the counter is written against the member this group selected - that is the row
 its selection reads. A nested group that itself opted into `failover` owns both its retry and its
-ledger, so an outer group does not attribute that attempt a second time.
+ledger, so an outer group does not attribute that attempt a second time. It also reports, in the
+error, when it spent the flow's alternate and the attempt failed: that is what lets the outer
+group reclaim the alternate and carry the flow with a member the nested list does not contain,
+instead of returning a failure while a healthy outer member sits idle.
 
 ## Flow semantics
 

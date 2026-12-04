@@ -422,10 +422,13 @@ type FailoverOutboundGroup interface {
 	//
 	// The contract the caller depends on:
 	//
-	//   - At most two dial attempts for the WHOLE flow, across nesting. The budget is
-	//     carried in the context from the outermost capability dial to every nested one, so
-	//     a chain of groups cannot spend one alternate per level. A third attempt overall
-	//     would turn a bounded replacement into a scan of the member list on every outage.
+	//   - One alternate for the WHOLE flow, across nesting. The budget is carried in the
+	//     context from the outermost capability dial to every nested one, so a chain of
+	//     groups cannot spend one alternate per level. A group whose nested member reports
+	//     that it spent the alternate and failed may RECLAIM that alternate once and replace
+	//     the whole member; a second reclaim is refused, and the replacement chain itself
+	//     carries a spent budget, so the flow makes at most three dial attempts (nested
+	//     primary, nested alternate, the reclaim) and never scans a member list on an outage.
 	//   - The caller's context is used unchanged, so the retry shares the remaining
 	//     deadline instead of extending it. The retry is worth having only while the caller
 	//     is still waiting.

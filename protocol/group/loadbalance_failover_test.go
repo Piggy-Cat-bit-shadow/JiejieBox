@@ -1060,9 +1060,12 @@ func failoverDialTotal(members ...*stubOutbound) int {
 }
 
 // TestLoadBalanceFailoverSpendsOneAlternateAcrossTwoNestedGroups is the nesting regression:
-// outer attempt #1 -> inner#1 #1, inner#1 #2; outer alternate -> inner#2 #3, inner#2 #4. With
-// a per-group bound that is four dials and it multiplies with depth. With one flow budget it
-// is two, and the outer's alternate chain is never entered.
+// outer attempt #1 -> inner#1 #1, inner#1 #2; outer alternate -> inner#2 #3, inner#2 #4. A
+// per-group bound is four dials and it multiplies with depth, so the flow carries one budget.
+//
+// When inner#1 spends that budget and reports that the attempt failed, the outer reclaims it
+// exactly once and enters the second chain: three dials, not four. The replacement chain is dialled with
+// a spent budget, so it makes only its primary attempt.
 func TestLoadBalanceFailoverSpendsOneAlternateAcrossTwoNestedGroups(t *testing.T) {
 	ctx := failoverContext(t)
 	harness := newFailoverHarness(t)
@@ -1088,12 +1091,16 @@ func TestLoadBalanceFailoverSpendsOneAlternateAcrossTwoNestedGroups(t *testing.T
 	require.Error(t, err)
 	require.Nil(t, conn)
 
-	require.Equal(t, 2, failoverDialTotal(nodeA, nodeB, nodeC, nodeD),
-		"one primary plus one alternate for the WHOLE flow, not two per nested group")
-	require.Equal(t, 0, nodeC.dialCount()+nodeD.dialCount(),
-		"the second nested chain must never be entered once the budget is spent")
+	require.Equal(t, 3, failoverDialTotal(nodeA, nodeB, nodeC, nodeD),
+		"one primary plus one alternate for the whole flow, plus the one reclaim the exhausted nested group earned")
+	require.Equal(t, 1, nodeC.dialCount(),
+		"the second nested chain is entered exactly once, by the reclaim")
+	require.Equal(t, 0, nodeD.dialCount(),
+		"the replacement chain carries a spent budget, so it must not retry")
 	require.Equal(t, uint64(2), innerOne.CommittedSelections(),
 		"the nested group made its committed primary choice and its committed alternate choice")
+	require.Equal(t, uint64(2), outer.CommittedSelections(),
+		"the outer group committed its primary choice and the replacement of the exhausted chain")
 }
 
 // TestLoadBalanceFailoverSpendsOneAlternateAcrossThreeLevels pushes the same bound through

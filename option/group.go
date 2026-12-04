@@ -139,10 +139,12 @@ type LoadBalanceOutboundOptions struct {
 	// # One budget for the whole flow
 	//
 	// The retry is bounded to ONE alternate for the entire flow, including a nested group's
-	// own retry: a flow through two balancing groups makes at most two dial attempts in
-	// total, not two per level. The budget is per-flow state created by the outermost
-	// capability dial and consumed by every nested one, so nesting depth cannot multiply
-	// the cost of one outage.
+	// own retry: the budget is per-flow state created by the outermost capability dial and
+	// consumed by every nested one, so nesting depth cannot multiply the cost of one outage.
+	// The one exception is a nested group that spends that alternate itself and then reports
+	// that the attempt failed: the group above reclaims the alternate once and replaces the
+	// whole nested member, so the flow makes at most three dial attempts rather than a
+	// per-level multiple or a scan of the member list.
 	Failover bool `json:"failover,omitempty"`
 	// Hidden is the same display-only property as SelectorOutboundOptions.Hidden: the group keeps
 	// balancing its flows over the same member set, and only its own group card is omitted.
