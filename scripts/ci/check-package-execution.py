@@ -106,7 +106,7 @@ PLATFORM_TAG_PATTERN = re.compile(r"^(?:go1(?:\.[0-9]+)?|goexperiment\.[a-z0-9]+
 # toolchain from GOAMD64/GOARM64, not by a workflow line. Treating them as repository tags made the
 # census call an `amd64.v1`-gated suite vacuous even though it runs and passes - a false positive
 # the second review reproduced. They belong to the undecidable set with the other platform tags.
-ARCH_FEATURE_TAG_PATTERN = re.compile(r"^(?:amd64|arm64|arm|386|mips|mips64|ppc64|riscv64|s390x)\.v[0-9]+(?:\.[0-9]+)?$")
+ARCH_FEATURE_TAG_PATTERN = re.compile(r"^(?:amd64|arm64|arm|386|mips|mipsle|mips64|mips64le|ppc64|ppc64le|riscv64|s390x|loong64|wasm)\.[a-z0-9]+(?:\.[0-9]+)*$")
 
 # Directories that never contain a module this gate must report: VCS metadata, dependency caches, and
 # the client submodules (their Go code, if any, is not part of the kernel's test surface).
