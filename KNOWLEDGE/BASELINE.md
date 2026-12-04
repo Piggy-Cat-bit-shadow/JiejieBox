@@ -45,6 +45,31 @@
   quic-go 的 `v0.66` 内容据其 pin 提交信息称已合入，但模块版本串仍显示 `v0.61.1-…`，**此处不单独断言已补上**。
 - `sing-tun` 的 53 条延后内容、`cronet-go` 的 `go` 线重建、原生 29 模块，均未在本轮验证。
 
+### 2026-12-04 实测增量与待校准模块（本轮只做定点刷新）
+
+以本节记录的树 tip `574533d32e6a` 为起点、本轮基线 `293a925ef` 为终点实测：**196 个提交、326 个文件**（`git rev-list --count 574533d3..293a925ef`；`--no-merges --first-parent` 为 183 个提交）。本轮没有做全库重写，只刷新了一处已由代码固定的判定：
+
+- `modules/dns-demand.md`：“覆盖整个 QNAME 的 NXDOMAIN 负缓存”一节里，`rewrite_ttl` 与零 SOA 头部 TTL 的读取次序已修复并有回归用例（原先记为 `UNVERIFIED`）。
+- `ACCEPTANCE.md` 第 4.6 行随之从 `VERIFIED_SOURCE`（未重跑）升级为 `VERIFIED_UNIT`（2026-12-04 实跑 28 PASS / 0 FAIL）。
+
+下列模块的正文在该区间内有源码改动，必须在下一轮完整校准时重核（按改动文件数排序；行号一律用符号名重新定位，不要沿用旧行号）：
+
+| 模块 | 区间内改动 | 为什么必须重核 |
+|---|---|---|
+| `path-selection-validation.md` | `protocol/tailscale` 26、`transport/wireguard` 20、`common/tls` 6、`protocol/openvpn` 3、`protocol/openconnect` 3 | 启动期校验、detour 能力与 IP 隧道族行为 |
+| `naive-http-transport.md` | `common/httpclient` 17、`transport/http` 14 | HTTP 客户端与 Naive 传输的消费者契约 |
+| `libbox-platform-contract.md` | `experimental/libbox` 15、`adapter/outbound` 4 | ABI、平台事件与内存裁剪接线 |
+| `ci-release.md` | `scripts/ci` 13、`.github/workflows` 9 | 门禁与产物所有权的新增和搬迁 |
+| `masque-connectip.md` | `protocol/masque` 13、`transport/masque` 6 | CONNECT-IP 数据面与会话 |
+| `mieru.md` | `protocol/mieru` 11 | 回退与网络重建 |
+| `dns-demand.md` | `dns/transport` 7 | 传输组与私有解析器（D02 已定点刷新，其余段落未重核） |
+| `power-mobile-lifecycle.md` | `service/oomkiller` 6、`internal/memmetrics` | 内存裁剪与危机策略（A2 整改） |
+| `data-path-optimization.md` / `mtu-and-geometry.md` | `protocol/tun` 6、`common/sniff` 2 | TUN 数据面与嗅探 |
+| `core-lifecycle-runtime.md` | `common/runtimecoord` 2、串行重载整改 | 串行重载与有界淘汰 |
+| `outbound-provider.md` | `adapter/provider` 2、Provider 刷新 | 健康证据与对象交接（02 整改） |
+| `child-repositories.md` | `clients/*` gitlink、cronet pin、嵌套 dashboard | 客户端 pin 与嵌套 pin |
+| `build-pruning-release.md` | 构建档位与生成器 | 标签/档位改动 |
+
 ## 0.1.46 发布后专题增量（2026-11-13）
 
 固定源码目标为已发布 `v0.1.46` / `c795bb5cbbcd9b6a4d2d2f18e854b629915335f5`。本次覆盖 TrustTunnel H3→H2 回退、DNS 测试同步修复、发布前检查与正式发布证据；见 [专题刷新](CALIBRATION-0.1.46.md)、[协议模块](modules/protocols-0145.md)和 [CI 发布模块](modules/ci-release.md)。全局广泛生产基线仍保留 `0067b03e377fbfbe5ecc7ae01d0deaf9e1e10f28`，0.1.45 专题与更早模块仍按各自固定目标计算增量；本次不宣称全仓重新验收。

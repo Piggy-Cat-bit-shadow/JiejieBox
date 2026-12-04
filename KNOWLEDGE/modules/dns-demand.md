@@ -192,10 +192,11 @@ RFC 2308 指出 `NXDOMAIN` 是关于**名字**的陈述，而精确缓存以完�
 * **仅限空回答区段。** 经由 `CNAME` 得到的终止性 `NXDOMAIN` 描述的是别名目标，不是 QNAME；
   扩大它，会把针对已存在别名的 CNAME 查询回答成 `NXDOMAIN`。
 * **可用的 SOA。** `min(SOA TTL, SOA MINIMUM)` 必须非零（`extractNegativeTTL`
-  `dns/client.go:677`）。守卫在存储时会重新读取 SOA，但这次读取发生在 `applyResponseOptions`
-  规范化报文**之后**（`dns/client.go:1582-1589`）。意图是重写不能把权威的零值提升为可用值；
-  **在“头部 TTL 为零 / MINIMUM 为正”这一情形下，这个意图尚未得到证明** ——
-  见下文后续说明。
+  `dns/client.go:812`）。权威负 TTL 在 `applyResponseOptions` 规范化报文**之前**读取
+  （`authoritativeNegativeTTLFor`，`dns/client_negative.go:143-156`；调用点
+  `dns/client.go:1120-1124` 与 `:2062`），因此重写不能把权威的零值提升为可用值。
+  这个次序由 `TestNXDomain_WideningGateReadsTheAuthoritativeNegativeTTL` 固定，
+  见下文“已关闭的边界”。
 
 ### 键、命中与过期语义（Key, hit and expiry semantics）
 
@@ -242,11 +243,9 @@ RFC 2308 指出 `NXDOMAIN` 是关于**名字**的陈述，而精确缓存以完�
 所以这里的状态是 `BLOCKED_BY_ENVIRONMENT`，不是通过。
 由这份契约引出的三条告诫是 §8 的第 13–15 项。
 
-**待验证的边界：`rewrite_ttl` 与零 SOA 头部 TTL。** 守卫的设计意图是不让 TTL 重写把原本为零的权威负 TTL 提升为名字级缓存判定。但源码先由 `applyResponseOptions` 通过 `normalizeTTL` 重写报文，再由 `commitCacheState` 调用 `storeNXDomain`，因此 `extractNegativeTTL` 读到的是 `min(rewritten header TTL, SOA MINIMUM)`。
+**已关闭的边界：`rewrite_ttl` 与零 SOA 头部 TTL（2026-12-04 复验）。** 守卫的设计意图是不让 TTL 重写把原本为零的权威负 TTL 提升为名字级缓存判定。历史实现先由 `applyResponseOptions` 通过 `normalizeTTL` 重写报文，再由 `commitCacheState` 调用 `storeNXDomain`，所以 `extractNegativeTTL` 读到的是 `min(rewritten header TTL, SOA MINIMUM)`；该顺序已经修正：权威值在重写**之前**捕获（`authoritativeNegativeTTLFor`，`dns/client_negative.go:143-156`；调用点 `dns/client.go:1120-1124`、`:2062`），`storeNXDomain` 以它作为扩大条件（`dns/client_negative.go:171-223`）。
 
-如果原始头部 TTL 为 `0`、MINIMUM `> 0`，原始最小值为 `0`，正数 `rewrite_ttl` 却可能使重新读取的值大于 `0`。现有 `TestNXDomain_ZeroSOATTLIsNotPromotedByNameWide` 使用 `min(0,0)`，且未设置 `RewriteTTL`，不能覆盖这一情形。
-
-该边界仍为 **`UNVERIFIED`**。需要构造 `header=0, MINIMUM>0` fixture 并设置 `adapter.DNSQueryOptions{RewriteTTL: ...}` 才能确认行为；在此之前不要把它当作已验证的保证。
+回归用例 `TestNXDomain_WideningGateReadsTheAuthoritativeNegativeTTL` 覆盖四个情形：`header=0, MINIMUM=120, rewrite_ttl=30` 现在向上游查询两次、不发生名字级扩大；MINIMUM=0、无重写、权威 TTL 为正三个对照保持原行为（权威为正时仍扩大，并仍按 rewritten 生命周期计）。2026-12-04 在本机执行 `go test -count=1 -run TestNXDomain -v ./dns/`：28 PASS / 0 FAIL（4.9 s）。这是单元级证据，不是设备或真实上游证据。
 
 ---
 
@@ -398,7 +397,7 @@ cache"（2026-10-09），属于 fork 侧，是发布基线的祖先。
 | DNS 规则遍历、缓存、反向映射与 FakeIP 代次 | `VERIFIED_UNIT` | `go test -count=1 ./dns/...` |
 | DNS 传输的需求模型 | `VERIFIED_UNIT` | `go test -count=1 ./dns/transport/...` |
 | FakeIP 不能回答目的地查询 | `VERIFIED_UNIT` | `go test -count=1 -run FakeIP ./dns/...` |
-| 覆盖整个 QNAME 的 NXDOMAIN 负缓存 | `VERIFIED_SOURCE`；23 个 `TestNXDomain_*` 测试存在，但 2026-10-31 的评审中**未重新执行** | `go test -count=1 -run TestNXDomain ./dns/` |
+| 覆盖整个 QNAME 的 NXDOMAIN 负缓存（含 `rewrite_ttl` 与零头部 TTL 的读取次序） | `VERIFIED_UNIT`：2026-12-04 执行 `-run TestNXDomain` 得 28 PASS / 0 FAIL；`TestNXDomain_WideningGateReadsTheAuthoritativeNegativeTTL` 固定 `header=0` 不被重写提升 | `go test -count=1 -run TestNXDomain ./dns/` |
 | 启动时由路由证明的 DNS 需求 | `VERIFIED_UNIT`（需要 tags） | `go test -count=1 -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS)" -v -run 'TestADNSTransportDetourMustCarryTheQuery\|TestTheDefaultDomainResolverIsAGraphEdge' .` |
 | 解析器权威一致性检查 | `VERIFIED_UNIT`（需要 tags） | `-run TestResolverAuthorityParity .` |
 | `systemd-resolved` goroutine 泄漏 | **它确实已修复**，由 `6b495134c` 修复 | `git log -S'signalLoopStop' e4b7e692..a267e99`；符号见 `local_resolved_linux.go:60-62`、`:221-223`、`:356`、`:367` |
@@ -443,8 +442,9 @@ cache"（2026-10-09），属于 fork 侧，是发布基线的祖先。
     而不是优化细节。
 14. **不要重放已存储的 NXDOMAIN 报文或其原始 TTL。** 针对当前请求重建 ID/问题
     并报告剩余有效期；重放会回答成不同的 QTYPE。
-15. **在“头部为零 / MINIMUM 为正”的情形得到测试之前，不要声称 `rewrite_ttl` 不能提升零负 TTL。**
-    源码顺序（`normalizeTTL` 在存储时的 `extractNegativeTTL` 之前）使这种情形仍然悬而未决；
-    参见 NXDOMAIN 一节中的后续说明。
+15. **不要把权威负 TTL 的读取移回 `applyResponseOptions` 之后。**
+    `header=0 / MINIMUM>0 / rewrite_ttl>0` 这一情形已由
+    `TestNXDomain_WideningGateReadsTheAuthoritativeNegativeTTL` 覆盖：读取必须在重写前，
+    否则零值会被重写提升成名字级判定。
     也不要把传输/ECS/环境从名字缓存键中去掉：
     那会把一个限定范围内的判定变成跨命名空间的判定。
