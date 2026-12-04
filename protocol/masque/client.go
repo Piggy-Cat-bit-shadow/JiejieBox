@@ -203,7 +203,26 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 				", so initial_packet_size ",
 				options.HTTP3Options.InitialPacketSize, " becomes ", effectiveInitialPacketSize)
 		}
-		options.HTTP3Options.InitialPacketSize = effectiveInitialPacketSize
+		// TWO sizes, TWO statements - the same split hysteria2 and TUIC already make.
+		//
+		// `InitialPacketSize` is only the PREFERENCE for the first flight: quic-go is free to
+		// replace it (a fingerprint pins its own size) and path-MTU discovery GROWS it after the
+		// handshake. A packet the path was proven to carry is a hard capacity, so it has to be
+		// written as the ceiling as well, or the clamp above only covers the first packet and the
+		// connection then sends larger datagrams the detour drops - a stall after a successful
+		// handshake, which is worse than a handshake that fails visibly.
+		//
+		// PMTUD is turned off together with the ceiling for the reason hysteria2 documents
+		// (`quicPathSizing`): the ceiling caps growth either way, but probing a path whose capacity
+		// is already known is pointless. A configured ceiling below the proven one is the STRICTER
+		// statement and wins; the proven capacity must never relax it.
+		effectiveCeiling := int(outerPayloadCeiling)
+		if configured := options.HTTP3Options.InitialPacketSizeCeiling; configured != 0 && configured < effectiveCeiling {
+			effectiveCeiling = configured
+		}
+		options.HTTP3Options.InitialPacketSizeCeiling = effectiveCeiling
+		options.HTTP3Options.InitialPacketSize = min(effectiveInitialPacketSize, effectiveCeiling)
+		options.HTTP3Options.DisablePathMTUDiscovery = true
 	}
 	outboundDialer, err := dialer.NewWithOptions(tunnelDialerOptions(ctx, options))
 	if err != nil {

@@ -82,6 +82,46 @@ type http3ClientImpl struct {
 	lifecycleLogger logger.ContextLogger
 }
 
+// QUICConfig reports the configuration this client hands to quic-go for its one shared
+// connection.
+//
+// It is a QUERY, not a setter: the caller gets a clone, so nothing outside this file can change
+// what the connection dials with. It exists because the outer packet-size ceiling is a fact a test
+// (and a diagnostic) has to read from the object the REAL constructor produced - asserting on a
+// configuration struct that was never passed down is exactly how a ceiling can look applied while
+// the library reads another field. See HTTP3QUICConfig for the exported form.
+func (c *http3ClientImpl) QUICConfig() *quic.Config {
+	if c == nil || c.quicConfig == nil {
+		return nil
+	}
+	return c.quicConfig.Clone()
+}
+
+// HTTP3QUICConfig reports the quic.Config the HTTP/3 connection of this client will be dialled
+// with, and false when this client is not configured for HTTP/3.
+//
+// # Why the transport exposes this
+//
+// The outer QUIC packet size of a MASQUE tunnel is decided by the endpoint constructor and then
+// travels through HTTP3Options -> this client -> quic-go. Every link is in a different package, so
+// the only place the chain can be asserted end to end is here, where the quic.Config exists. A
+// test that re-derived the value from the options would pass while a dropped assignment left the
+// library on its default; that is the failure this accessor prevents.
+func (c *Client) HTTP3QUICConfig() (*quic.Config, bool) {
+	if c == nil || c.http3 == nil {
+		return nil, false
+	}
+	provider, isProvider := c.http3.(interface{ QUICConfig() *quic.Config })
+	if !isProvider {
+		return nil, false
+	}
+	config := provider.QUICConfig()
+	if config == nil {
+		return nil, false
+	}
+	return config, true
+}
+
 func newHTTP3Client(options ClientOptions, authorization string) (http3Client, error) {
 	if options.TLSConfig == nil {
 		return nil, E.New("HTTP/3 requires TLS")
