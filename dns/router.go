@@ -1921,6 +1921,11 @@ type reverseMappingAnswer struct {
 
 // reverseMappingAnswersFrom extracts the address-to-name pairs a response carries.
 //
+// A, AAAA and the ipv4hint/ipv6hint values of HTTPS and SVCB records all say the same thing - an
+// address the resolver attributed to an owner name - so all of them are recorded here. The service
+// records are not expanded for their ALPN/target/priority data: only their ADDRESS hints belong in a
+// cache whose key is an address.
+//
 // Fake-IP answers are excluded HERE rather than at the write: a fake address is a local stand-in for
 // a name, not something a resolver said the name means, so it must never enter the one cache route
 // policy reads as "what this address really is".
@@ -1939,27 +1944,72 @@ func reverseMappingAnswersFrom(response *mDNS.Msg, transport adapter.DNSTranspor
 	}
 	var answers []reverseMappingAnswer
 	for _, answer := range response.Answer {
-		var mapping reverseMappingAnswer
 		switch record := answer.(type) {
 		case *mDNS.A:
-			mapping = reverseMappingAnswer{
-				address:  M.AddrFromIP(record.A),
-				domain:   FqdnToDomain(record.Hdr.Name),
-				lifetime: time.Duration(record.Hdr.Ttl) * time.Second,
-			}
+			answers = appendReverseMappingAnswer(answers, M.AddrFromIP(record.A), record.Hdr.Name, record.Hdr.Ttl)
 		case *mDNS.AAAA:
-			mapping = reverseMappingAnswer{
-				address:  M.AddrFromIP(record.AAAA),
-				domain:   FqdnToDomain(record.Hdr.Name),
-				lifetime: time.Duration(record.Hdr.Ttl) * time.Second,
+			answers = appendReverseMappingAnswer(answers, M.AddrFromIP(record.AAAA), record.Hdr.Name, record.Hdr.Ttl)
+		case *mDNS.HTTPS:
+			// HTTPS is a distinct type that embeds SVCB (github.com/miekg/dns svcb.go), and RFC 9460
+			// makes everything valid for SVCB valid for it; the address hints live in the shared
+			// Value list.
+			answers = appendReverseMappingHintAnswers(answers, record.Hdr.Name, record.Hdr.Ttl, record.Value)
+		case *mDNS.SVCB:
+			answers = appendReverseMappingHintAnswers(answers, record.Hdr.Name, record.Hdr.Ttl, record.Value)
+		}
+	}
+	return answers
+}
+
+// appendReverseMappingAnswer appends one address-to-name mapping unless the resolver said the record
+// is not cacheable. Keeping the TTL guard here rather than at the caller means every record shape
+// goes through it.
+func appendReverseMappingAnswer(answers []reverseMappingAnswer, address netip.Addr, name string, ttl uint32) []reverseMappingAnswer {
+	if ttl <= 0 {
+		return answers
+	}
+	return append(answers, reverseMappingAnswer{
+		address:  address,
+		domain:   FqdnToDomain(name),
+		lifetime: time.Duration(ttl) * time.Second,
+	})
+}
+
+// appendReverseMappingHintAnswers expands an HTTPS/SVCB record's ipv4hint and ipv6hint values into
+// mappings under the record's owner name and TTL.
+//
+// The hints carry the same evidence an A/AAAA answer carries, and this repository already reads them
+// for route matching (adapter.DNSResponseAddresses, adapter/inbound.go:269-300), so the parsing path
+// is not new. An IP literal in a hint maps through Unmap, exactly as route's destination address is
+// unmapped before LookupReverseMapping, so an IPv4 hint cannot miss the key the router reads. Invalid
+// addresses are skipped: unlike an A/AAAA field, a hint is a general net.IP and a malformed record
+// must not put an unusable key into the cache.
+func appendReverseMappingHintAnswers(answers []reverseMappingAnswer, name string, ttl uint32, values []mDNS.SVCBKeyValue) []reverseMappingAnswer {
+	if ttl <= 0 {
+		return answers
+	}
+	lifetime := time.Duration(ttl) * time.Second
+	appendAddress := func(address netip.Addr) {
+		if !address.IsValid() {
+			return
+		}
+		answers = append(answers, reverseMappingAnswer{
+			address:  address,
+			domain:   FqdnToDomain(name),
+			lifetime: lifetime,
+		})
+	}
+	for _, value := range values {
+		switch hint := value.(type) {
+		case *mDNS.SVCBIPv4Hint:
+			for _, ip := range hint.Hint {
+				appendAddress(M.AddrFromIP(ip).Unmap())
 			}
-		default:
-			continue
+		case *mDNS.SVCBIPv6Hint:
+			for _, ip := range hint.Hint {
+				appendAddress(M.AddrFromIP(ip))
+			}
 		}
-		if mapping.lifetime <= 0 {
-			continue
-		}
-		answers = append(answers, mapping)
 	}
 	return answers
 }
