@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/uploadbudget"
 	C "github.com/sagernet/sing-box/constant"
 	transportHTTP "github.com/sagernet/sing-box/transport/http"
 	"github.com/sagernet/sing-tun"
@@ -77,6 +78,14 @@ type ClientOptions struct {
 	Path            string
 	AdvertiseRoutes []netip.Prefix
 	Handler         ClientHandler
+	// UploadBudget is the Box-scoped DATAGRAM upload budget, or nil for a Box that has none.
+	//
+	// It bounds the aggregate payload that has been dequeued from the TUN device and is waiting
+	// behind the QUIC DATAGRAM queue across every session of every MASQUE endpoint that shares the
+	// context. nil is the meaningful default: an embedder (or a server side) that installs no
+	// policy keeps exactly the previous behaviour, where each stream's send was bounded only by the
+	// device queue it had already left.
+	UploadBudget *uploadbudget.Budget
 }
 
 type Client struct {
@@ -87,13 +96,17 @@ type Client struct {
 	template        *Template
 	advertiseRoutes []AddressRange
 	handler         ClientHandler
-	access          sync.Mutex
-	current         *clientSession
-	suspended       bool
-	restarting      bool
-	lastError       error
-	stateUpdated    chan struct{}
-	loopDone        chan struct{}
+	// uploadBudget is the Box-scoped DATAGRAM upload budget (nil when none is installed). It is
+	// carried in ctx as well; the field exists so the wiring is inspectable and so a future
+	// caller that builds a session from another context can still be given the same ledger.
+	uploadBudget *uploadbudget.Budget
+	access       sync.Mutex
+	current      *clientSession
+	suspended    bool
+	restarting   bool
+	lastError    error
+	stateUpdated chan struct{}
+	loopDone     chan struct{}
 	// activeLoops counts running event loops. It exists so the single-loop invariant is assertable
 	// rather than merely intended: Suspend, Resume and RestartSession must all influence the one
 	// loop, and a second Start (or a restart path that spawned a worker) must be visible as a
@@ -231,7 +244,10 @@ func NewClient(options ClientOptions) (*Client, error) {
 	if err != nil {
 		return nil, E.Cause(err, "build advertised routes")
 	}
-	ctx, cancel := context.WithCancel(options.Context)
+	// The budget is installed in the client's OWN context, which is the context every session is
+	// created from. That is what makes "one budget for every session of this client" structural
+	// rather than a field each new session has to remember to copy.
+	ctx, cancel := context.WithCancel(uploadbudget.WithContext(options.Context, options.UploadBudget))
 	return &Client{
 		ctx:             ctx,
 		cancel:          cancel,
@@ -240,8 +256,23 @@ func NewClient(options ClientOptions) (*Client, error) {
 		template:        template,
 		advertiseRoutes: advertiseRoutes,
 		handler:         options.Handler,
+		uploadBudget:    options.UploadBudget,
 		stateUpdated:    make(chan struct{}),
 	}, nil
+}
+
+// UploadBudget returns the Box-scoped DATAGRAM upload budget this client's sessions charge, or nil
+// when none was installed.
+//
+// It is a read-only query: it reports the LEDGER, not any state of this client's own. It exists
+// because the wiring ("the endpoint read the budget from its construction context") is otherwise
+// unobservable from outside the package, and a diagnostic wants to name the budget two endpoints
+// share.
+func (c *Client) UploadBudget() *uploadbudget.Budget {
+	if c == nil {
+		return nil
+	}
+	return c.uploadBudget
 }
 
 // ActiveLoops reports how many session loops are running.

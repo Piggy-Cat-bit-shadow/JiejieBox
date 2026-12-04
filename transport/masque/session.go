@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"sync"
 
+	"github.com/sagernet/sing-box/common/uploadbudget"
 	transportHTTP "github.com/sagernet/sing-box/transport/http"
 	"github.com/sagernet/sing/common/buf"
 	E "github.com/sagernet/sing/common/exceptions"
@@ -98,6 +99,11 @@ type session struct {
 	handler             sessionHandler
 	packetHeadroom      func() int
 	writeAccess         sync.Mutex
+	// uploadBudget is the Box-scoped DATAGRAM upload budget, resolved from the construction
+	// context ONCE per session (nil when the Box has none). It bounds the aggregate payload this
+	// session's send path is holding while it waits behind the QUIC DATAGRAM queue; see
+	// common/uploadbudget and writePackets.
+	uploadBudget *uploadbudget.Budget
 }
 
 func newSession(ctx context.Context, stream io.ReadWriteCloser, handler sessionHandler, packetHeadroom func() int) *session {
@@ -126,6 +132,7 @@ func newSession(ctx context.Context, stream io.ReadWriteCloser, handler sessionH
 		reader:              std_bufio.NewReader(stream),
 		handler:             handler,
 		packetHeadroom:      packetHeadroom,
+		uploadBudget:        uploadbudget.FromContext(ctx),
 	}
 	return current
 }
@@ -473,6 +480,32 @@ func classifyWrappedDatagramError(err error) (datagramErrorKind, int) {
 // single-element batch as for a plain send, and the measurement showed a small regression at
 // batch=1. Single packets therefore take the original loop, unchanged.
 func (s *session) writePackets(buffers []*buf.Buffer) error {
+	// The Box's DATAGRAM upload budget, when one is installed.
+	//
+	// # What this charge covers, and what it does not
+	//
+	// It covers the payload this call is holding BETWEEN the TUN device and acceptance by the QUIC
+	// DATAGRAM queue. That is the part with no aggregate bound: the per-device TUN queue bounds the
+	// bytes before the stack dequeues them, and quic-go's own queue bounds what it has accepted,
+	// but a slow path leaves one goroutine per stream in the gap with a whole read burst. Charging
+	// here makes the SUM across every stream and endpoint bounded; it is not a claim about bytes
+	// inside quic-go, which this layer cannot observe.
+	//
+	// The charge is taken before any buffer is prepended or handed over, so the error path can
+	// release the whole slice: no ownership has moved yet.
+	if s.uploadBudget != nil {
+		charge := 0
+		for _, buffer := range buffers {
+			charge += buffer.Len()
+		}
+		if charge > 0 {
+			if err := s.uploadBudget.Acquire(s.ctx, charge); err != nil {
+				buf.ReleaseMulti(buffers)
+				return err
+			}
+			defer s.uploadBudget.Release(charge)
+		}
+	}
 	// len>1 only: see the batch=1 note above.
 	if s.batchOwnedDatagrams != nil && len(buffers) > 1 {
 		consumed := s.writeBatchOwned(buffers)

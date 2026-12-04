@@ -17,6 +17,7 @@ import (
 	"github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-box/common/iponly"
 	"github.com/sagernet/sing-box/common/runtimecoord"
+	"github.com/sagernet/sing-box/common/uploadbudget"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
@@ -345,6 +346,10 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 		Path:            options.Path,
 		AdvertiseRoutes: options.AdvertiseRoutes,
 		Handler:         clientEndpoint,
+		// The Box's shared upload budget for HTTP/3 DATAGRAM payloads. Read from the construction
+		// context, so every MASQUE endpoint of one Box draws on the same ledger; nil when the Box
+		// installs none, which keeps the previous per-stream-only behaviour.
+		UploadBudget: uploadbudget.FromContext(ctx),
 	})
 	if err != nil {
 		httpClient.Close()

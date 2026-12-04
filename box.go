@@ -39,7 +39,6 @@ import (
 	"github.com/sagernet/sing-box/protocol/direct"
 	boxGroup "github.com/sagernet/sing-box/protocol/group"
 	"github.com/sagernet/sing-box/route"
-	"github.com/sagernet/sing-box/transport/v2rayxhttp"
 	"github.com/sagernet/sing/common"
 	E "github.com/sagernet/sing/common/exceptions"
 	F "github.com/sagernet/sing/common/format"
@@ -368,13 +367,14 @@ func New(options Options) (*Box, error) {
 	ctx = withNetworkExtensionQUICReceiveWindows(ctx)
 	// And the unread-payload budget for the protocols that can stop reading instead of allocating.
 	ctx = withNetworkExtensionReceiveBudget(ctx)
-	// One packet-up upload budget for the whole Box. The XHTTP transport asks the
-	// construction context for it when the first client is built (the client is created
-	// inside the vless outbound constructor, which is why the provider travels through
-	// the context rather than an argument). See box_upload_budget.go for the sizing rule
-	// and for the replaced-Box lifecycle.
+	// One packet-up upload budget for the whole Box, plus the shared budget for HTTP/3 DATAGRAM
+	// payloads. The XHTTP transport asks the construction context for its half when the first
+	// client is built (the client is created inside the vless outbound constructor, which is why
+	// the provider travels through the context rather than an argument); the MASQUE data plane
+	// reads its half when the endpoint is constructed and charges every datagram send. See
+	// box_upload_budget.go for the sizing rules and for the replaced-Box lifecycle.
 	uploadBudget := newBoxUploadBudget()
-	ctx = v2rayxhttp.WithUploadBudgetProvider(ctx, uploadBudget)
+	ctx = withBoxUploadBudgets(ctx, uploadBudget)
 
 	endpointRegistry := service.FromContext[adapter.EndpointRegistry](ctx)
 	inboundRegistry := service.FromContext[adapter.InboundRegistry](ctx)
