@@ -461,6 +461,11 @@ func TestScenarioMatrixCoversTheRequiredCombinations(t *testing.T) {
 // A scenario that reproduces a known limitation must DECLARE it: the register
 // test that gates the cause lives in another module, so the scenario is the only
 // place a maintainer sees "this failure is expected" next to the reproduction.
+// The declaration is also what keeps a scenario out of the default matrix, so
+// the set is asserted in BOTH directions: every declared gap carries its reason,
+// and no gap is declared at all in the current matrix. A dependency fix that is
+// not followed by deleting its entry would leave a working scenario silently
+// skipped, which is why an empty set is the assertion rather than a comment.
 func TestKnownGapScenariosAreDeclaredAndCarryTheirReason(t *testing.T) {
 	t.Parallel()
 	declared := make(map[string]bool)
@@ -476,11 +481,12 @@ func TestKnownGapScenariosAreDeclaredAndCarryTheirReason(t *testing.T) {
 				"stand's own baseline is broken rather than one selectable preset", scenario.Name)
 		require.NotEmpty(t, KnownGapGateReason(scenario))
 	}
-	require.Equal(t,
-		map[string]bool{"reality-firefox": true, "reality-safari": true},
-		declared,
-		"the set of scenarios that reproduce a known dependency limitation changed; if a "+
-			"dependency fix landed, delete the entry and run the scenario for real")
+	require.Empty(t, declared,
+		"no scenario in the current matrix may reproduce a known dependency limitation: the two "+
+			"REALITY fingerprint gaps were closed by the pinned uTLS fork (Firefox 148 / Safari "+
+			"26.3 carry X25519MLKEM768) and their entries must stay deleted, so these scenarios "+
+			"run in the default matrix. If a new limitation has to be declared, state its reason "+
+			"and expect this test to fail until the set is deliberately changed")
 }
 
 // TestScenarioFingerprintDefaultIsPinned keeps the assertion in

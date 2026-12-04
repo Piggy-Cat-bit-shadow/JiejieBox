@@ -102,6 +102,13 @@ type Scenario struct {
 	// red for a reason no code in this repository can fix, which is how a real
 	// regression gets ignored. The alternative in the other direction — deleting
 	// it — throws away the only executable reproduction of the gap.
+	//
+	// No scenario declares one today: the two REALITY fingerprint gaps
+	// (reality-firefox, reality-safari) were closed by the pinned uTLS fork and
+	// their entries were deleted with the fix, as
+	// docs/fork/utls-fingerprint-decision.md requires. The field and its gate stay
+	// for the next named limitation, which must be declared here before it can be
+	// skipped.
 	KnownGap string
 
 	// PlainTLS selects an ordinary TLS security layer instead of REALITY. Only
@@ -236,34 +243,26 @@ func Scenarios() []Scenario {
 			Name:        "reality-firefox",
 			Reality:     true,
 			Fingerprint: "firefox",
-			KnownGap: "the pinned metacubex/utls v1.8.7 resolves `firefox` to Firefox 120, whose " +
-				"ClientHello carries no X25519MLKEM768 key share. A REALITY reference at or " +
-				"after Xray v26.9.8 requires that share, so the server answers with the " +
-				"camouflage site and the client reports a verification failure that is " +
-				"indistinguishable from a wrong public key. Workaround: `fingerprint: chrome`. " +
-				"Fixed by the three upstream commits recorded in " +
-				"docs/fork/utls-firefox148-safari263.patch",
 			Note: "REALITY with the Firefox fingerprint and NO explicit key_share, which is the " +
 				"configuration a user gets from `fingerprint: firefox` alone. It is the " +
 				"fingerprint axis rather than a new protocol combination: the preset decides " +
 				"whether the greeting carries X25519MLKEM768, and a reference at or above " +
-				"v26.9.8 requires that share. A failure here is a statement about the pinned " +
-				"uTLS preset, not about this fork's REALITY code, which is why the test " +
-				"records the preset the pinned module resolves the name to.",
+				"v26.9.8 requires that share. The pinned uTLS fork resolves `firefox` to " +
+				"Firefox 148, which carries the share, so this scenario runs in the default " +
+				"matrix; a failure here is a statement about the pin - the register test in " +
+				"common/tls/reality_fingerprint_register_test.go classifies the name - and not " +
+				"about this fork's REALITY code.",
 		},
 		{
 			Name:        "reality-safari",
 			Reality:     true,
 			Fingerprint: "safari",
-			KnownGap: "the pinned metacubex/utls v1.8.7 resolves `safari` to Safari 16.0, whose " +
-				"ClientHello carries no X25519MLKEM768 key share, with the same consequence " +
-				"as reality-firefox. Workaround: `fingerprint: chrome`. Fixed by the same " +
-				"three upstream commits",
 			Note: "REALITY with the Safari fingerprint and no explicit key_share. The same " +
 				"fingerprint axis as reality-firefox and the same reference requirement; it is " +
 				"a separate scenario because the two names resolve to two different presets in " +
-				"the pinned uTLS module and one of them can carry the hybrid share while the " +
-				"other cannot.",
+				"the pinned uTLS module. The pin resolves `safari` to Safari 26.3, which " +
+				"carries the hybrid share, so a failure here is a statement about the pin and " +
+				"the register test is where that claim is measured.",
 		},
 		{
 			Name:    "reality-encryption",
