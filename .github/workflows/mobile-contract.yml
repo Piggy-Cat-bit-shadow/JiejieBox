@@ -125,6 +125,18 @@ jobs:
           fi
           echo "PASS: gofmt clean"
 
+      - name: Load the kernel TLS module the kTLS counter tests read
+        # common/tls's kTLS tests assert movements in /proc/net/tls_stat. Those counters are
+        # created with the tls module, not with the kernel, and this job does not run as root, so
+        # the module is loaded once here. A runner that refuses the load fails this step with the
+        # reason instead of turning every counter assertion into "no such file".
+        run: |
+          set -euo pipefail
+          if [ ! -r /proc/net/tls_stat ]; then
+            sudo modprobe tls
+          fi
+          test -r /proc/net/tls_stat
+
       - name: The mobile tag contract and the low-memory data paths
         # The whole gate, unchanged. It asserts the tag sets from their source of truth and then
         # runs the buffer-geometry packages under with_low_memory. It is the only place either
