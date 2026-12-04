@@ -43,8 +43,12 @@ func RegisterHTTPS(registry *dns.TransportRegistry) {
 
 type HTTPSTransport struct {
 	dns.TransportAdapter
-	logger           logger.ContextLogger
-	dialer           N.Dialer
+	logger logger.ContextLogger
+	dialer N.Dialer
+	// http1Dialer is the dialer for the HTTP/1.1 half of the wrapper. It differs from dialer
+	// whenever the transport owns the ALPN list: it offers only http/1.1 so the fallback retry
+	// cannot negotiate h2. It must survive Reset, because a reset only forgets the latch.
+	http1Dialer      N.Dialer
 	destination      *url.URL
 	headers          http.Header
 	serverAddr       M.Socksaddr
@@ -62,6 +66,10 @@ func NewHTTPS(ctx context.Context, logger log.ContextLogger, tag string, options
 	}
 	tlsOptions := common.PtrValueOrDefault(options.TLS)
 	tlsOptions.Enabled = true
+	// tls.alpn is a user contract. When it is absent this transport owns the list and may narrow
+	// the HTTP/1.1 fallback to http/1.1; when it is present the list is used as written, and the
+	// wrapper refuses to send HTTP/1.1 over a connection that negotiated h2 instead.
+	explicitALPN := len(tlsOptions.ALPN) > 0
 	tlsConfig, err := tls.NewClient(ctx, logger, options.Server, tlsOptions)
 	if err != nil {
 		return nil, err
@@ -96,7 +104,11 @@ func NewHTTPS(ctx context.Context, logger log.ContextLogger, tag string, options
 	if !serverAddr.IsValid() {
 		return nil, E.New("invalid server address: ", serverAddr)
 	}
-	return NewHTTPSRaw(
+	var http1NextProtos []string
+	if !explicitALPN {
+		http1NextProtos = []string{"http/1.1"}
+	}
+	return newHTTPSRaw(
 		dns.NewTransportAdapterWithRemoteOptions(C.DNSTypeHTTPS, tag, options.RemoteDNSServerOptions),
 		logger,
 		transportDialer,
@@ -104,6 +116,7 @@ func NewHTTPS(ctx context.Context, logger log.ContextLogger, tag string, options
 		headers,
 		serverAddr,
 		tlsConfig,
+		http1NextProtos,
 	), nil
 }
 
@@ -116,24 +129,60 @@ func NewHTTPSRaw(
 	serverAddr M.Socksaddr,
 	tlsConfig tls.Config,
 ) *HTTPSTransport {
+	// Raw callers build their own TLS config, so this function cannot tell a hard-coded default
+	// list from a user's tls.alpn. The configured list stays authoritative for every h2 probe and
+	// for Reset; only the fallback connection - the one that will carry an HTTP/1.1 request -
+	// offers http/1.1, which is the protocol it actually speaks.
+	return newHTTPSRaw(adapter, logger, dialer, destination, headers, serverAddr, tlsConfig, []string{"http/1.1"})
+}
+
+// newHTTPSRaw builds the transport. http1NextProtos is the ALPN list the HTTP/1.1 client offers
+// when the fallback latches; nil keeps the configured list untouched (used only when the caller
+// owns tls.alpn, where narrowing would silently change the user's configuration).
+func newHTTPSRaw(
+	adapter dns.TransportAdapter,
+	logger log.ContextLogger,
+	dialer N.Dialer,
+	destination *url.URL,
+	headers http.Header,
+	serverAddr M.Socksaddr,
+	tlsConfig tls.Config,
+	http1NextProtos []string,
+) *HTTPSTransport {
+	http1Dialer := dialer
 	if tlsConfig != nil {
-		dialer = tls.NewDialer(dialer, tlsConfig)
+		tlsDialer := tls.NewDialer(dialer, tlsConfig)
+		http1Dialer = tlsDialer
+		// A plain HTTP endpoint has no TLS layer to configure; its fallback is the same plain
+		// dialer. Everything else may need a separate HTTP/1.1 handshake, because the connection
+		// the fallback uses must not negotiate h2.
+		if len(http1NextProtos) > 0 && !plainHTTPDestination(destination) {
+			http1Config := tlsConfig.Clone()
+			http1Config.SetNextProtos(http1NextProtos)
+			http1Dialer = tls.NewDialer(dialer, http1Config)
+		}
+		dialer = tlsDialer
 	}
 	// A plain HTTP DoH endpoint (the one Tailscale supplies) cannot negotiate h2 at all. Every
 	// other transport starts eligible for h2 and learns otherwise from a real ALPN result.
-	plainHTTP := destination.Scheme == "http"
+	plainHTTP := plainHTTPDestination(destination)
 	transport := &HTTPSTransport{
 		TransportAdapter: adapter,
 		logger:           logger,
 		dialer:           dialer,
+		http1Dialer:      http1Dialer,
 		destination:      destination,
 		headers:          headers,
 		serverAddr:       serverAddr,
 		plainHTTP:        plainHTTP,
-		transport:        NewHTTPSTransportWrapper(dialer, serverAddr, plainHTTP),
+		transport:        newHTTPSTransportWrapper(dialer, http1Dialer, serverAddr, plainHTTP),
 	}
 	transport.keepIdle.Store(true)
 	return transport
+}
+
+func plainHTTPDestination(destination *url.URL) bool {
+	return destination.Scheme == "http"
 }
 
 func (t *HTTPSTransport) Start(stage adapter.StartStage, scope *adapter.Scope) error {
@@ -190,8 +239,11 @@ func (t *HTTPSTransport) resetTransportLocked() {
 	// so the next query negotiates once more. The latch still covers every query that reuses the new
 	// wrapper, which is what prevents per-query renegotiation. A plain-HTTP transport passes
 	// plainHTTP=true again, so its HTTP/1.1-only mode is not reopened by a reset.
+	//
+	// http1Dialer is rebuilt too, but from the same source as before: a reset forgets the latch,
+	// it does not forget the ALPN contract that keeps the HTTP/1.1 half from negotiating h2.
 	oldTransport := t.transport
-	t.transport = NewHTTPSTransportWrapper(t.dialer, t.serverAddr, t.plainHTTP)
+	t.transport = newHTTPSTransportWrapper(t.dialer, t.http1Dialer, t.serverAddr, t.plainHTTP)
 	t.transportResetAt = time.Now()
 	oldTransport.Close()
 }

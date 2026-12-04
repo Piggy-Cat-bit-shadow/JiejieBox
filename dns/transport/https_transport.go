@@ -18,7 +18,14 @@ import (
 	"golang.org/x/net/http2"
 )
 
-var errFallback = E.New("fallback to HTTP/1.1")
+var (
+	errFallback = E.New("fallback to HTTP/1.1")
+	// errFallbackALPNMismatch is the guard for the second half of the fallback: the HTTP/1.1
+	// client may only send an HTTP/1.1 request over a connection that did NOT negotiate h2. It is
+	// reachable when the HTTP/1.1 dial keeps the configured ALPN list (an explicit tls.alpn that
+	// includes h2), because rewriting that list would silently change the user's configuration.
+	errFallbackALPNMismatch = E.New("HTTP/1.1 fallback negotiated h2; refusing to send an HTTP/1.1 request over an HTTP/2 connection")
+)
 
 type HTTPSTransportWrapper struct {
 	http2Transport *http2.Transport
@@ -29,14 +36,28 @@ type HTTPSTransportWrapper struct {
 	// wrapper after a Reset is what forgets a transient mismatch and allows one new probe. Within
 	// one wrapper the latch holds for every query, so a server without h2 is not renegotiated per
 	// query.
-	fallback    atomic.Bool
+	fallback atomic.Bool
+	// http1Dialer is the dialer the HTTP/1.1 client uses. It differs from the h2 dialer whenever
+	// the ALPN list is transport-owned (no explicit tls.alpn): that dialer offers only http/1.1,
+	// so a retry that reaches an h2-capable backend cannot negotiate h2 and then receive an
+	// HTTP/1.1 request. When the list is user-owned, it is the same dialer and DialTLSContext
+	// refuses an h2 connection instead.
+	http1Dialer N.Dialer
 	connAccess  sync.Mutex
 	connections map[*httpsTrackedConn]struct{}
 	closed      bool
 }
 
 func NewHTTPSTransportWrapper(dialer N.Dialer, serverAddr M.Socksaddr, fallback bool) *HTTPSTransportWrapper {
+	return newHTTPSTransportWrapper(dialer, dialer, serverAddr, fallback)
+}
+
+func newHTTPSTransportWrapper(dialer N.Dialer, http1Dialer N.Dialer, serverAddr M.Socksaddr, fallback bool) *HTTPSTransportWrapper {
+	if http1Dialer == nil {
+		http1Dialer = dialer
+	}
 	wrapper := &HTTPSTransportWrapper{
+		http1Dialer: http1Dialer,
 		connections: make(map[*httpsTrackedConn]struct{}),
 	}
 	wrapper.fallback.Store(fallback)
@@ -59,16 +80,27 @@ func NewHTTPSTransportWrapper(dialer N.Dialer, serverAddr M.Socksaddr, fallback 
 	}
 	wrapper.httpTransport = &http.Transport{
 		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
-			resultConn, err := dialer.DialContext(ctx, N.NetworkTCP, serverAddr)
+			resultConn, err := wrapper.http1Dialer.DialContext(ctx, N.NetworkTCP, serverAddr)
 			if err != nil {
 				return nil, err
 			}
 			return wrapper.trackConn(ctx, resultConn)
 		},
 		DialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			resultConn, err := dialer.DialContext(ctx, N.NetworkTCP, serverAddr)
+			resultConn, err := wrapper.http1Dialer.DialContext(ctx, N.NetworkTCP, serverAddr)
 			if err != nil {
 				return nil, err
+			}
+			// The HTTP/1.1 client writes an HTTP/1.1 request. A connection that negotiated h2
+			// would carry HTTP/2 frames, and the exchange would die with a malformed response
+			// instead of the real conflict. This is reachable only when the ALPN list is
+			// user-owned and could not be narrowed for the fallback dial.
+			if tlsConn, isTLSConn := resultConn.(tls.Conn); isTLSConn {
+				state := tlsConn.ConnectionState()
+				if state.NegotiatedProtocol == http2.NextProtoTLS {
+					tlsConn.Close()
+					return nil, errFallbackALPNMismatch
+				}
 			}
 			return wrapper.trackConn(ctx, resultConn)
 		},
