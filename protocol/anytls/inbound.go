@@ -44,13 +44,22 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		logger:  logger,
 	}
 
-	if options.TLS != nil && options.TLS.Enabled {
-		tlsConfig, err := tls.NewServer(ctx, logger, common.PtrValueOrDefault(options.TLS))
-		if err != nil {
-			return nil, err
-		}
-		inbound.tlsConfig = tlsConfig
+	// AnyTLS is a TLS-carried protocol in BOTH directions: sing-anytls's service reads the
+	// password prologue from inside the TLS record stream, and the matching outbound refuses
+	// a configuration without TLS (`C.ErrTLSRequired`). The inbound used to accept the absent
+	// or disabled block and served plaintext AnyTLS framing, which no conforming peer can
+	// reach - the failure surfaced on the first client dial instead of at config time.
+	// Refuse it while the inbound is built, naming the field (QP2-10).
+	if options.TLS == nil || !options.TLS.Enabled {
+		return nil, E.New("`tls` is required for anytls inbound: ",
+			"AnyTLS exchanges its prologue inside the TLS connection, and this inbound was configured without TLS")
 	}
+
+	tlsConfig, err := tls.NewServer(ctx, logger, common.PtrValueOrDefault(options.TLS))
+	if err != nil {
+		return nil, err
+	}
+	inbound.tlsConfig = tlsConfig
 
 	var paddingScheme []byte
 	if len(options.PaddingScheme) > 0 {
