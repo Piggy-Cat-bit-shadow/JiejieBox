@@ -341,6 +341,19 @@ jobs:
       # gomobile is installed inside .github/actions/apple-libbox-build: the toolchain and the
       # framework build belong together, and the macOS-only path needs both on its single runner.
 
+      - name: reset the Apple checkout the host may have left behind
+        # The self-hosted runner keeps ONE workspace between runs, and the parent's `git clean` does
+        # not recurse into the submodule: an untracked file an earlier job wrote under clients/apple
+        # survives the next checkout. The publish suite asks whether that tree is clean, so a
+        # residue from a previous run would fail it for a reason that has nothing to do with this
+        # build. Reset to the pinned commit and drop untracked files - `-fd`, not `-ffd`, so the
+        # Runestone submodule is not treated as a disposable directory.
+        run: |
+          set -euo pipefail
+          pinned="$(git ls-tree HEAD clients/apple | awk '{print $3}')"
+          git -C clients/apple checkout --detach --force "$pinned"
+          git -C clients/apple clean -fd
+
       - name: Apple regression tests
         # Cheap invariant checks for the failures that are otherwise silent: a signed build falling
         # back to unsigned, upstream identifiers left in place, entitlements cleared while signing,
@@ -585,7 +598,15 @@ jobs:
             echo "      A feature without the suite that pins it is not a candidate." >&2
             exit 1
           fi
-          ./clients/apple/scripts/run-tunnel-takeover-tests.sh
+          # `link-test-sources.sh` writes symlinks into the client tree. The self-hosted runner
+          # keeps one workspace between runs and the parent's `git clean` does not recurse into the
+          # submodule, so running it in place would leave clients/apple dirty for the next job -
+          # which is exactly what the publish suite's clean-checkout assertion catches. Run the
+          # suite in a throwaway copy instead; the copy keeps the client's own scripts and sources.
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          cp -R ./clients/apple "$work/apple"
+          "$work/apple/scripts/run-tunnel-takeover-tests.sh"
 
       - name: download the verified Libbox artifact
         uses: actions/download-artifact@v4
