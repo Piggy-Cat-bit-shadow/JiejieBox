@@ -276,7 +276,7 @@ fi
 # Backticks must be PAIRED: a cell with only an opening or only a closing backtick is malformed, and
 # the optional-on-both-sides form accepted it (HK-R6-01, round 11). Two strict alternatives: a fully
 # backticked token, or a bare one.
-declared_pin="$(printf '%s' "$declared_cell" | sed -nE 's/^`([0-9a-f]{12})`([^0-9a-fA-F].*)?$/\1/p')"
+declared_pin="$(printf '%s' "$declared_cell" | sed -nE 's/^`([0-9a-f]{12})`([^0-9a-fA-F`].*)?$/\1/p')"
 if [ -z "$declared_pin" ]; then
 	declared_pin="$(printf '%s' "$declared_cell" | sed -nE 's/^([0-9a-f]{12})([^0-9a-fA-F`].*)?$/\1/p')"
 fi
