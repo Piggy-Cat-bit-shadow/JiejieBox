@@ -71,6 +71,10 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		receiveBps = uint64(options.DownMbps) * hysteria.MbpsToBps
 	}
 	guard := resourceguard.FromContext(ctx)
+	quicOptions, err := buildOutboundQUICOptions(ctx, logger, options)
+	if err != nil {
+		return nil, err
+	}
 	client, err := hysteria.NewClient(hysteria.ClientOptions{
 		Context:       ctx,
 		Dialer:        outboundDialer,
@@ -83,7 +87,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		XPlusPassword: options.Obfs,
 		Password:      password,
 		TLSConfig:     tlsConfig,
-		QUICOptions:   buildOutboundQUICOptions(options),
+		QUICOptions:   quicOptions,
 		UDPDisabled:   !common.Contains(networkList, N.NetworkUDP),
 		// One permit per real connection creation; streams on an established connection never
 		// reach this hook, and concurrent waiters share the one creation it bounds.
