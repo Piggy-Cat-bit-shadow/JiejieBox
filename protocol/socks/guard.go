@@ -3,6 +3,7 @@ package socks
 import (
 	"io"
 	"net"
+	"syscall"
 
 	E "github.com/sagernet/sing/common/exceptions"
 	N "github.com/sagernet/sing/common/network"
@@ -61,7 +62,35 @@ var errEmptyDomain = E.New("socks5: empty domain name in request address")
 // connection would already have been routed by the time the error surfaced. The
 // malformed request is not useful data, so discarding it costs nothing.
 func GuardSOCKS5Address(conn net.Conn) net.Conn {
-	return &addressGuard{forwardedConn: forwardedConn{Conn: conn}}
+	guard := &addressGuard{forwardedConn: forwardedConn{Conn: conn}}
+	// Expose syscall.Conn ONLY when the wrapped connection really has one, by returning a distinct
+	// type whose method set includes it.
+	//
+	// The shared core probes for syscall.Conn by type assertion before it consults
+	// ReaderReplaceable (sing common/network/direct.go, SyscallAvailableForRead). Putting the method
+	// on forwardedConn would therefore make every guard look spliceable - including one wrapping
+	// net.Pipe or a test double - because the assertion cannot see the error SyscallConn would
+	// return. The separate type is what keeps "a real socket" distinct from "a wrapper".
+	if syscallConn, isSyscallConn := conn.(syscall.Conn); isSyscallConn {
+		return &syscallConnAddressGuard{addressGuard: guard, syscallConn: syscallConn}
+	}
+	return guard
+}
+
+// syscallConnAddressGuard is the addressGuard variant used when the wrapped connection owns a
+// descriptor. It changes no behaviour: Read still runs the address scan and every other method is
+// promoted from addressGuard, which forwards to the same conn.
+type syscallConnAddressGuard struct {
+	*addressGuard
+	syscallConn syscall.Conn
+}
+
+// SyscallConn forwards the socket's descriptor to the shared core, which is what keeps the splice
+// and zero-copy paths reachable through the guard. The address scan is not bypassed in the window
+// that matters: the SOCKS handshake is parsed through Read before the connection is routed, so the
+// guard has already reached stateDone (or rejected the stream) by the time a splice can be installed.
+func (g *syscallConnAddressGuard) SyscallConn() (syscall.RawConn, error) {
+	return g.syscallConn.SyscallConn()
 }
 
 type addressGuard struct {
@@ -194,6 +223,12 @@ func (g *addressGuard) advance(b byte) error {
 // splice and zero-copy paths are switched off": the routing layer probes for
 // syscall.Conn, io.ReaderFrom, io.WriterTo and half-close, and a wrapper that
 // answers none of them costs more than it saves.
+//
+// syscall.Conn is deliberately NOT declared here. It is not a best-effort
+// capability: sing checks the type assertion first and treats a wrapper as a
+// socket, so a method here would make a net.Pipe-backed guard claim a descriptor
+// it does not have. GuardSOCKS5Address returns syscallConnAddressGuard instead,
+// and only when the wrapped connection implements syscall.Conn itself.
 type forwardedConn struct {
 	net.Conn
 }
