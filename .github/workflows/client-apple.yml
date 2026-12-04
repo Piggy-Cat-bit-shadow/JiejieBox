@@ -571,7 +571,9 @@ jobs:
         # The gate is keyed on the FEATURE, not on the runner script: a client pinned before the
         # feature existed has nothing to run, while a client that carries
         # `TunnelFailureTakeover.swift` but has lost its package or runner fails here instead of
-        # passing silently. Deleting the tests therefore cannot make this step green.
+        # passing silently. Removing the policy package or its runner therefore cannot make this
+        # step green. Removing the feature file itself is a change to what the pin carries, which
+        # the pin review decides; this step can only report that the feature is absent.
         run: |
           set -euo pipefail
           if [ ! -f ./clients/apple/Library/Network/TunnelFailureTakeover.swift ]; then

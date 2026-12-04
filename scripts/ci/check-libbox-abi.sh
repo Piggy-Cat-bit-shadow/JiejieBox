@@ -437,11 +437,15 @@ VERIFIED_ANDROID_SHA="337641bfb237d6edcdec0b8de7d65873844c2605"
 # (LibboxTunFailureGenerationReporterProtocol, whose reportTunFailure(_:reason:) is the bound form
 # of TunFailureGenerationReporter); it changes no existing Libbox call site.
 #
-# Layer 4 was RUN at this revision by the Apple client run 47376208769 (756 Swift files scanned,
-# 0 violations, 3 interface methods) against the client checkout at this SHA, and the same revision
-# compiled against the Libbox built from the parent testing HEAD in run 47365068576: iOS, the
-# self-sign IPA and macOS all succeeded, and the compatibility overlay reported "already present in
-# the client; nothing to overlay", so the compiled tree is the client as authored.
+# Layer 4 was RUN at this revision by the Apple client run 47376965903, whose libbox job passed the
+# full ABI gate at this SHA (756 Swift files scanned, 0 violations, 3 interface methods); the same
+# run built and self-signed the iOS client and built the macOS client from that checkout. The first
+# run at this pin, 47376208769, is the reason this constant moved, not green evidence: its layer 4
+# also passed at this SHA and its layer 5 failed naming cb56592, which is what this change fixes.
+# The client revision had already compiled against the Libbox built from the previous testing head
+# in run 47365068576 (iOS, the self-sign IPA and macOS all succeeded), where the compatibility
+# overlay reported "already present in the client; nothing to overlay", so the compiled tree is the
+# client as authored rather than an adapted one.
 VERIFIED_APPLE_SHA="97505bedd5a31518ed0b5a37b1257357922c71d4"
 
 client_root=""
