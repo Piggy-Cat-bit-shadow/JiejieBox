@@ -241,7 +241,21 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
 	} else if tlsConfig != nil && tlsConfig.ServerName() != "" {
 		host = tlsConfig.ServerName()
 	} else {
-		host = serverAddr.String()
+		// lx: P3 X03 — the reference's requestURL.Host fallback is the server
+		// ADDRESS with no port (splithttp/dialer.go:320-322). Only the browser
+		// dialer appends the port (dialer.go:323-328), and this transport has no
+		// browser dialer, so host:port here was a client-visible difference on
+		// every default-configured node with a non-standard port. An explicit
+		// transport `host` (or the TLS SNI) is passed through verbatim, including
+		// a port the operator wrote.
+		//
+		// Address, not Socksaddr.String(): the latter is host:port. An IPv6
+		// literal still needs its brackets — removing the port must not produce a
+		// Host header no authority parser can read.
+		host = serverAddr.AddrString()
+		if serverAddr.Addr.Is6() {
+			host = "[" + host + "]"
+		}
 	}
 
 	// Keep the configured path verbatim (only guarantee a leading slash). A
@@ -256,10 +270,21 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
 		path = "/" + path
 	}
 
+	// lx: P3 X03 — the operator's headers are added through http.Header.Add, which
+	// canonicalizes the name exactly as the reference's `header.Add(k, v)` does
+	// (splithttp/config.go:59). A raw map assignment kept a lowercase key
+	// un-findable by Get, which then made the User-Agent special values invisible
+	// and could put TWO User-Agent headers on the wire.
 	headers := make(http.Header)
-	for key, value := range options.Headers {
-		headers[key] = value
+	for key, values := range options.Headers {
+		for _, value := range values {
+			headers.Add(key, value)
+		}
 	}
+	// lx: P3 X03 — the reference's default Chrome/`fetch` masquerade and the
+	// User-Agent special values (common/utils/browser.go TryDefaultHeadersWith).
+	// Applied once: the profile strings are process-wide values.
+	applyDefaultHeaders(headers)
 
 	xmux := newXmuxManager(xmuxConfig, newConn)
 	// The pool's transitions (a connection opened, a connection retired and why)
@@ -627,11 +652,18 @@ func (c *Client) newSessionID() string {
 // (8-4-4-4-12), matching Xray's sessionId = uuid.New().String() (verified against
 // XTLS/Xray-core transport/internet/splithttp dialer.go). This is the default and
 // the form an unconfigured Xray peer also produces.
+//
+// lx: P3 X03 — the version and variant bits are part of "a v4 UUID", and the
+// reference's google/uuid NewString sets them (NewRandomFromReader: B[6] =
+// B[6]&0x0f|0x40, B[8] = B[8]&0x3f|0x80). Sixteen random bytes formatted with
+// dashes look the same to a human and are a different value to a validator.
 func newUUIDSessionID() string {
 	var b [16]byte
 	for i := range b {
 		b[i] = byte(rand.Intn(256))
 	}
+	b[6] = b[6]&0x0f | 0x40 // version 4
+	b[8] = b[8]&0x3f | 0x80 // RFC 4122 variant
 	const hexdigits = "0123456789abcdef"
 	var h [32]byte
 	for i, v := range b {

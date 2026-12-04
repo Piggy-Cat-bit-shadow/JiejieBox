@@ -440,7 +440,10 @@ func (c *Client) applyUplinkData(request *http.Request, payload []byte) {
 		}
 	default: // body / auto
 		request.Body = readCloser{&byteReader{data: payload}}
-		request.Header.Set("Content-Type", "application/octet-stream")
+		// lx: P3 X03 — NO Content-Type. The reference's FillPacketRequest
+		// (splithttp/config.go:338-344) sets the body, ContentLength and GetBody
+		// and nothing else; application/octet-stream was this transport's own
+		// addition and a header a CDN can key on to tell XHTTP clients apart.
 		request.ContentLength = int64(len(payload))
 		// lx: SPEC 076 — the payload is a bounded slice we own, so hand http2 a
 		// replay: with GetBody set the transport silently retries the POST on a
