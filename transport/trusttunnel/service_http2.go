@@ -422,11 +422,22 @@ func (c *h2ServerConn) runHandler(stream *h2ServerStream, request *http.Request)
 }
 
 func (c *h2ServerConn) handleData(frame *http2.DataFrame) error {
+	// RFC 9113 §6.1 defines a DATA frame's payload as Pad Length + Data + Padding, and §6.9.1 puts
+	// the entire payload under flow control. len(frame.Data()) is only the application data, so a
+	// padded frame would be under-counted by the Pad Length field and the padding.
+	size := int64(frame.Header().Length)
+	data := frame.Data()
+	padding := int(size) - len(data)
+	// Charge the connection window before the frame is classified: a discard path may only return
+	// credit that was actually taken, and a frame over the connection window is an error on every
+	// path.
+	if c.connWindow.Add(-size) < 0 {
+		return http2.ConnectionError(http2.ErrCodeFlowControl)
+	}
 	stream := c.streamByID(frame.StreamID)
-	size := int64(len(frame.Data()))
 	if stream == nil {
-		// Data for a stream the handler already released: restore the connection-level credit and
-		// tell the peer the stream is gone.
+		// Data for a stream the handler already released: return the whole frame's credit and tell
+		// the peer the stream is gone.
 		c.restoreConnectionCredit(int(size))
 		return c.writeResetFrame(frame.StreamID, http2.ErrCodeStreamClosed)
 	}
@@ -457,14 +468,10 @@ func (c *h2ServerConn) handleData(frame *http2.DataFrame) error {
 		}
 		return nil
 	}
-	if c.connWindow.Add(-size) < 0 {
-		return http2.ConnectionError(http2.ErrCodeFlowControl)
-	}
 	if stream.recvWindow.Add(-size) < 0 {
 		// The peer overran the stream window: refuse this stream, and keep the connection
-		// accounting whole by returning the connection credit for the rejected frame.
-		c.connWindow.Add(size)
-		stream.recvWindow.Add(size)
+		// accounting whole by returning the connection credit charged above exactly once. The
+		// stream window is dead with the stream, so it is not granted back.
 		c.restoreConnectionCredit(int(size))
 		stream.reset.Store(true)
 		stream.body.fail(http2.StreamError{StreamID: stream.id, Code: http2.ErrCodeFlowControl})
@@ -472,15 +479,23 @@ func (c *h2ServerConn) handleData(frame *http2.DataFrame) error {
 		stream.maybeRelease()
 		return c.writeResetFrame(stream.id, http2.ErrCodeFlowControl)
 	}
-	if !stream.body.append(frame.Data()) {
-		// The stream already ended its request side (or was reset): return the credit for data the
-		// tunnel will never consume.
+	accepted := stream.body.append(data)
+	if !accepted {
+		// The stream already ended its request side (or was reset): return the credit for the whole
+		// frame the tunnel will never consume.
 		c.restoreConnectionCredit(int(size))
 	}
 	if frame.StreamEnded() {
 		stream.requestComplete.Store(true)
 		stream.body.finish()
 		stream.maybeRelease()
+	}
+	if accepted && padding > 0 {
+		// Padding carries no application data and is consumed as the frame is parsed, so its credit
+		// returns now. This runs after END_STREAM is recorded: once the request direction has
+		// ended, only the connection-level window update is useful, and restoreReceiveCredit sends
+		// that one either way.
+		c.restoreReceiveCredit(stream, padding)
 	}
 	return nil
 }
