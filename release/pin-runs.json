@@ -41,6 +41,15 @@
     {
       "repo": "Piggy-Cat-bit-shadow/JiejieBox",
       "workflow": "Android Core ARM64",
+      "run_id": 47437659303,
+      "head_sha": "25c410ea5438af5198767ef96326ad86b8c25ef7",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47437659303"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
       "run_id": 47423363767,
       "head_sha": "dff2c0a4be3689342906f9415eab382f52cbbf09",
       "event": "push",
@@ -995,8 +1004,8 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-anytls",
       "branch": "main",
-      "tip": "cb3053046f304510d992fef56cf52c66e3c089ec",
-      "pin": "cb3053046f30",
+      "tip": "63e840ef247fd5a40914152883427bd13a76c821",
+      "pin": "63e840ef247f",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-05",
