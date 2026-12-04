@@ -90,7 +90,10 @@ func startTunnelTransportServerWithResponseDelay(t *testing.T, responseDelay tim
 					return
 				}
 			}
-			// A tunnel is answered 200 and then held open, so the stream stays usable.
+			// A tunnel is answered 200 and then held open, so the stream stays usable. CONNECT-IP's
+			// ADDRESS_ASSIGN and friends are capsules (RFC 9484 §4.7), so the response has to
+			// declare the Capsule Protocol - the client fails closed without it (QP2-08).
+			writer.Header().Set("Capsule-Protocol", "?1")
 			writer.WriteHeader(http.StatusOK)
 			if flusher, isFlusher := writer.(http.Flusher); isFlusher {
 				flusher.Flush()

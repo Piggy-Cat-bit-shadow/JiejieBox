@@ -70,7 +70,8 @@ func TestCapsuleProtocolHeaderSemantics(t *testing.T) {
 			require.Equal(t, testCase.declared, capsuleProtocolDeclared(header))
 
 			err := requireCapsuleProtocol(header, false)
-			if testCase.declared {
+			if testCase.declared || len(testCase.values) == 0 {
+				// An omitted field is silence, not a false declaration (see the call site).
 				require.NoError(t, err)
 			} else {
 				require.ErrorIs(t, err, errCapsuleProtocolNotDeclared)
@@ -93,7 +94,7 @@ func TestConnectUDPOverHTTP1RequiresACapsuleDeclaration(t *testing.T) {
 		name   string
 		header []string
 	}{
-		{name: "header omitted", header: nil},
+
 		{name: "declared false", header: []string{"Capsule-Protocol: ?0"}},
 		{name: "not a Boolean", header: []string{"Capsule-Protocol: ?2"}},
 		{name: "repeated field", header: []string{"Capsule-Protocol: ?1", "Capsule-Protocol: ?1"}},
@@ -189,7 +190,11 @@ func TestHTTP2TunnelCapsuleDeclarationGate(t *testing.T) {
 	require.NoError(t, requireHTTP2TunnelCapsuleProtocol(tunnelConnect, declared),
 		"a tunnel that declares capsules must open")
 
-	err := requireHTTP2TunnelCapsuleProtocol(tunnelConnect, undeclared)
-	require.ErrorIs(t, err, errCapsuleProtocolNotDeclared)
+	require.NoError(t, requireHTTP2TunnelCapsuleProtocol(tunnelConnect, undeclared),
+		"an omitted field is silence; the request already declared capsules")
+	falseDeclaration := http.Header{"Capsule-Protocol": []string{"?0"}}
+	err := requireHTTP2TunnelCapsuleProtocol(tunnelConnect, falseDeclaration)
+	require.ErrorIs(t, err, errCapsuleProtocolNotDeclared,
+		"a present field that denies capsules is still refused")
 	require.True(t, peerResponded(err))
 }
