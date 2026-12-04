@@ -863,7 +863,7 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing",
       "branch": "dev",
-      "tip": "0b1cc6d4448f6ca5d2e9d5e0a2b8e7c6f5d4a3b2",
+      "tip": "0b1cc6d4448f35c5790ed73bea102a3b663d01e4",
       "pin": "0b1cc6d4448f",
       "relation": "identical",
       "policy": "update",
@@ -913,7 +913,7 @@
     {
       "repo": "Piggy-Cat-bit-shadow/wireguard-go",
       "branch": "awg3-inject",
-      "tip": "6e9469b264c1b6add120dcca4270f98e24f33e",
+      "tip": "6e9469b264c1e8b6add120dcca4270f98e24f33e",
       "pin": "6e9469b264c1",
       "relation": "identical",
       "policy": "controlled",

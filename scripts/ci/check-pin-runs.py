@@ -22,8 +22,13 @@ recorded run stops covering it, on the next push, offline.
 # What else it checks, and why each one is a real failure mode
 
   * every repository whose branch tip the lock is measured against has a dated observation
-    (`observed_tips`), so "the pin is identical / lags by two / is controlled" is a recorded fact
-    rather than an assumption, and `diverged`/`missing` fail closed;
+    (`observed_tips`), and that observation records the tip as a FULL 40-character commit id - the
+    same standard `head_sha` is held to. A 12-character pin can be compared by prefix, but a
+    truncated tip names no commit at all (the record held a 38-character value that `identical`
+    accepted). Shape cannot detect a fabricated 40-character tail, so a tip must be copied from
+    `git ls-remote`, never typed; the record's one fabricated tail was corrected from the fork.
+    "The pin is identical / lags by two / is controlled" is therefore a recorded fact rather than an
+    assumption, and `diverged`/`missing` fail closed;
   * a pin this gate cannot read - the nested Desktop dashboard gitlink, because `verify.yml`
     checks out no submodules - must be declared in `not_covered` together with the workflow+job
     that does read it, and that job must actually check the submodule out. A compensating gate
@@ -379,6 +384,19 @@ def evaluate(repo, lock, record, manifest, fetch_missing=False):
             problems.append("%s: relation %r is not one of %s"
                             % (slug, relation, ", ".join(RELATIONS)))
             continue
+        # The tip is an OBSERVATION of a real commit, so it is held to the same standard as a
+        # recorded run's head_sha. A short value is not a commit and a prefix comparison against
+        # the 12-character pin cannot tell a real commit from a fabricated tail: before this
+        # check, `identical` accepted one 38-character tip and one 40-character value whose last
+        # 28 characters were invented behind the correct pin prefix.
+        tip = row.get("tip")
+        if tip in (None, ""):
+            if relation != REL_NOT_COMPARED:
+                problems.append("%s: no branch tip is recorded, so the %r claim names no commit"
+                                % (slug, relation))
+        elif not re.match(r"^[0-9a-f]{40}$", str(tip)):
+            problems.append("%s: the observed tip is not a full 40-character commit id (%r)"
+                            % (slug, tip))
         expected_pin = pin_sha(lock, info["pins"][0], manifest)
         if row.get("pin") and expected_pin and not same_revision(row["pin"], expected_pin):
             problems.append("%s: the observation is about pin %s but the lock now pins %s"
