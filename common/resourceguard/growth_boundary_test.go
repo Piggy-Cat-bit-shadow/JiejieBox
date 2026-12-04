@@ -300,7 +300,11 @@ func TestBoundaryInteractiveReserveBeatsBulk(t *testing.T) {
 		interactiveReader, interactiveWriter)
 	require.Eventually(t, func() bool { return budget.Stats().InUse == 3 }, testWait, testPoll,
 		"an interactive direction must grow from the reserve")
-	require.NotZero(t, interactiveReader.grownReads())
+	// InUse reaches 3 when the direction is granted, which happens before the reader records its
+	// first grown read; on a loaded runner the two observations are not simultaneous. The claim is
+	// that the interactive direction does grow, so wait for it rather than sampling once.
+	require.Eventually(t, func() bool { return interactiveReader.grownReads() != 0 }, testWait, testPoll,
+		"the interactive direction must record at least one grown read")
 	require.Equal(t, 1, budget.Stats().ReservedInUse)
 	require.Equal(t, uint64(3), budget.Stats().Granted)
 	interactiveWriter.release()
