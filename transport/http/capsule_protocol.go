@@ -76,6 +76,7 @@ func capsuleProtocolDeclared(header http.Header) bool {
 // parameters, and whether the line is a List (a comma outside a quoted string).
 func structuredItemBeforeParameters(value string) (string, bool) {
 	inQuotes := false
+	parameters := -1
 	for index := 0; index < len(value); index++ {
 		switch value[index] {
 		case '"':
@@ -86,13 +87,18 @@ func structuredItemBeforeParameters(value string) (string, bool) {
 			inQuotes = !inQuotes
 		case ',':
 			if !inQuotes {
+				// A comma anywhere outside quotes separates list members, including one that
+				// follows parameters: `?1;extension="a,b", ?0` is a List, not a Boolean.
 				return value, true
 			}
 		case ';':
-			if !inQuotes {
-				return value[:index], false
+			if !inQuotes && parameters < 0 {
+				parameters = index
 			}
 		}
+	}
+	if parameters >= 0 {
+		return value[:parameters], false
 	}
 	return value, false
 }
