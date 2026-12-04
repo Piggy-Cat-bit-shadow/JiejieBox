@@ -141,6 +141,11 @@ type Adapter struct {
 	enabled  bool
 	timeout  time.Duration
 	interval time.Duration
+	// target is the measurement identity this provider's health check writes and deletes evidence
+	// for. It exists because the two were previously asymmetric: the write went through a helper
+	// that silently used the default target, while the failure path deleted the whole tag. Naming
+	// the target once is what lets every branch address the SAME entry. Built in Start.
+	target urltest.MeasurementScope
 }
 
 func NewAdapter(ctx context.Context, router adapter.Router, outbound adapter.OutboundManager, logFactory log.Factory, logger log.ContextLogger, providerTag string, providerType string, options option.ProviderHealthCheckOptions) Adapter {
@@ -182,6 +187,14 @@ func (a *Adapter) Start() error {
 	if a.history == nil {
 		return E.New("missing URL test history storage")
 	}
+	// The health check stores its measurements for ONE target, and every branch must name the same
+	// one. The default target is what the write path used; the failure path will delete exactly this
+	// entry instead of every measurement the tag has.
+	target, targetErr := urltest.NewMeasurementScope(urltest.DefaultURLTestURL, nil)
+	if targetErr != nil {
+		return E.Cause(targetErr, "build health check target")
+	}
+	a.target = target
 	if a.enabled {
 		a.ticker = time.NewTicker(a.interval)
 		a.run(a.loopCheck)
@@ -817,9 +830,23 @@ func (a *Adapter) loopCheck() {
 }
 
 // healthcheck measures every published node and records the result in the shared URL-test history,
-// which is the same store the urltest group reads. A failed probe deletes the entry instead of
-// storing a zero: "not measured" and "measured at 0ms" are different facts, and a group must not
-// treat a failed probe as the fastest node.
+// which is the same store the urltest group reads.
+//
+// # What one probe may change
+//
+// A measurement is a property of a (node, TARGET) pair, so every branch here addresses exactly one
+// target - a.target - and nothing else:
+//
+//	success   the target's health entry and the node's display layers are updated
+//	failure   the target's health entry is removed; the node's display SUCCESS entry is left alone,
+//	          because failing this URL says nothing about a success measured against another one,
+//	          and the failure is recorded as the display TERMINAL state instead
+//
+// The failure branch used to call DeleteURLTestHistory, which is the "the node is gone" operation:
+// it removed both layers for the whole tag, and it bumped the tag's evidence epoch, so one provider
+// URL's failure erased another group's selection evidence and voided every round already in flight
+// for that node. "Not measured" and "measured at 0ms" are still different facts - a group must not
+// treat a failed probe as the fastest node - but that fact belongs to this target.
 func (a *Adapter) healthcheck(ctx context.Context) (map[string]uint16, error) {
 	result := make(map[string]uint16)
 	if a.checking.Swap(true) {
@@ -839,16 +866,28 @@ func (a *Adapter) healthcheck(ctx context.Context) (map[string]uint16, error) {
 		b.Go(tag, func() (any, error) {
 			probeCtx, cancel := context.WithTimeout(ctx, a.timeout)
 			defer cancel()
+			// The attempt's start is the ordering identity of its result, so it is taken before the
+			// probe and carried into the display record rather than reconstructed at completion.
+			attemptStart := time.Now()
 			delay, err := urltest.URLTest(probeCtx, a.link, detour)
 			if err != nil {
 				a.logger.Debug("outbound ", tag, " unavailable: ", err)
-				a.history.DeleteURLTestHistory(tag)
+				// Only THIS target's measurement stops describing the node. The display success
+				// entry is deliberately untouched: the node did answer something, just not this.
+				a.history.DeleteHealthHistory(tag, a.target)
+				// A genuine failure is a display terminal state, not an absence: a client has to be
+				// able to show "timeout" after a provider probe exactly as after a group one.
+				a.history.StoreDisplayResult(tag, a.target, 0, attemptStart, time.Now(), nil)
 			} else {
 				a.logger.Debug("outbound ", tag, " available: ", delay, "ms")
 				a.history.StoreURLTestHistory(tag, &adapter.URLTestHistory{
 					Time:  time.Now(),
 					Delay: delay,
 				})
+				// The same completed outcome is recorded as the display terminal state. Writing the
+				// pair on success as well as failure is what stops a failure outliving the success
+				// that followed it.
+				a.history.StoreDisplayResult(tag, a.target, delay, attemptStart, time.Now(), nil)
 				resultAccess.Lock()
 				result[tag] = delay
 				resultAccess.Unlock()

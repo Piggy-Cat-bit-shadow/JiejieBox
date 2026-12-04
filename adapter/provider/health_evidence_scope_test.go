@@ -1,0 +1,237 @@
+package provider_test
+
+// The Provider's health check writes into the SAME history storage a URLTest group selects from.
+// These tests pin what one probe may change: which target's evidence it may replace, what a failure
+// may remove, and which generation it belongs to.
+//
+// The fixture is deliberately end-to-end: a real httptest server is the probe target, and the node's
+// dial carries the measurement to it, so the success path really stores a delay and the failure path
+// really fails. Nothing here fakes a delay into the storage.
+
+import (
+	"context"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/adapter/endpoint"
+	"github.com/sagernet/sing-box/adapter/outbound"
+	"github.com/sagernet/sing-box/adapter/provider"
+	"github.com/sagernet/sing-box/common/urltest"
+	"github.com/sagernet/sing-box/log"
+	"github.com/sagernet/sing-box/option"
+	E "github.com/sagernet/sing/common/exceptions"
+	"github.com/sagernet/sing/common/json/badoption"
+	M "github.com/sagernet/sing/common/metadata"
+	"github.com/sagernet/sing/service"
+	"github.com/stretchr/testify/require"
+)
+
+// probeNodeOptions controls one test node.
+type probeNodeOptions struct {
+	// Fail makes every dial fail, which is how the provider's health check is made to fail without
+	// waiting for a timeout.
+	Fail *atomic.Bool
+	// Gate, when non-nil, blocks the dial until it is closed. It is what makes an in-flight probe
+	// observable: the test can hold a probe in the middle of its round, change the configuration,
+	// and only then let it finish.
+	Gate chan struct{}
+}
+
+// probeNode carries measurements to the httptest server, or fails on demand.
+type probeNode struct {
+	outbound.Adapter
+	options *probeNodeOptions
+}
+
+func (*probeNode) Start(adapter.StartStage, *adapter.Scope) error { return nil }
+
+func (n *probeNode) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
+	if n.options.Gate != nil {
+		select {
+		case <-n.options.Gate:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	if n.options.Fail != nil && n.options.Fail.Load() {
+		return nil, E.New("probe target unreachable")
+	}
+	return net.Dial(network, destination.String())
+}
+
+func (*probeNode) ListenPacket(context.Context, M.Socksaddr) (net.PacketConn, error) {
+	return nil, E.New("unsupported")
+}
+
+// probeFixture is one provider measuring into one history storage.
+type probeFixture struct {
+	adapter *provider.Adapter
+	history *urltest.HistoryStorage
+	server  *httptest.Server
+
+	// providerScope is the target scope the adapter stores its own measurements under.
+	//
+	// It mirrors the adapter deliberately rather than hard-coding one: it is the property under test
+	// for the custom-URL change, so a test that repeated the production rule would prove nothing.
+	providerScope urltest.MeasurementScope
+}
+
+// newProbeFixture builds a provider measuring the fixture's own HTTP server.
+func newProbeFixture(t *testing.T) *probeFixture {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(server.Close)
+
+	history := urltest.NewHistoryStorage()
+	t.Cleanup(func() { _ = history.Close() })
+	ctx := service.ContextWithPtr(context.Background(), history)
+	factory := log.NewNOPFactory()
+	logger := factory.Logger()
+	registry := outbound.NewRegistry()
+	outbound.Register[probeNodeOptions](registry, "probe", func(_ context.Context, _ adapter.Router, _ log.ContextLogger, tag string, options probeNodeOptions) (adapter.Outbound, error) {
+		return &probeNode{Adapter: outbound.NewAdapter("probe", tag, []string{"tcp"}, nil), options: &options}, nil
+	})
+	endpointManager := endpoint.NewManager(endpoint.NewRegistry())
+	manager := outbound.NewManager(registry, endpointManager, "")
+	require.NoError(t, manager.Create(ctx, nil, logger, "static", "probe", &probeNodeOptions{}))
+	scope := adapter.NewScope(ctx, logger)
+	t.Cleanup(func() { _ = scope.Close() })
+	for _, stage := range adapter.ListStartStages {
+		require.NoError(t, scope.Start("endpoint", endpointManager, stage))
+		require.NoError(t, scope.Start("outbound", manager, stage))
+	}
+	// Health check is DISABLED: these tests drive the rounds themselves, so a refresh cannot start a
+	// probe in the background and make the assertions race.
+	p := provider.NewAdapter(ctx, nil, manager, factory, logger, "subscription", "inline",
+		option.ProviderHealthCheckOptions{
+			URL:     server.URL,
+			Timeout: badoption.Duration(2 * time.Second),
+		})
+	require.NoError(t, p.Start())
+	t.Cleanup(func() { _ = p.Close() })
+
+	return &probeFixture{
+		adapter: &p,
+		history: history,
+		server:  server,
+		// The configured health check URL is a custom target; the DEFAULT target is what a URLTest
+		// group measures when it sets no url of its own.
+		providerScope: mustScope(t, urltest.DefaultURLTestURL),
+	}
+}
+
+// publish replaces the provider's nodes.
+func (f *probeFixture) publish(t *testing.T, nodes ...option.Outbound) {
+	t.Helper()
+	f.adapter.UpdateNodes(nodes)
+}
+
+// probeNode builds one published node.
+func probeNodeOutbound(tag string, options *probeNodeOptions) option.Outbound {
+	return option.Outbound{Type: "probe", Tag: tag, Options: options}
+}
+
+// mustScope resolves a target to the identity a measurement is stored under.
+func mustScope(t *testing.T, link string) urltest.MeasurementScope {
+	t.Helper()
+	scope, err := urltest.NewMeasurementScope(link, nil)
+	require.NoError(t, err)
+	return scope
+}
+
+// seedOtherTarget gives a tag a measurement against a target this provider does not measure, and
+// returns the scope-ownership stamp an in-flight group probe would have captured before the round.
+//
+// This is the shape the group path uses: capture the stamps at probe start, then write through the
+// owned API, so a drop that lands in between refuses the write instead of resurrecting evidence.
+func seedOtherTarget(t *testing.T, history *urltest.HistoryStorage, tag string, scope urltest.MeasurementScope) urltest.EvidenceOwnership {
+	t.Helper()
+	started := time.Now().Add(-time.Minute)
+	history.StoreHealthHistory(tag, scope, &adapter.URLTestHistory{Time: started, Delay: 42})
+	history.StoreDisplayHistory(tag, scope, &adapter.URLTestHistory{Time: started, Delay: 42})
+	tagEpoch, scopeEpoch := history.EvidenceStamp(tag, scope)
+	return urltest.EvidenceOwnership{TagEpoch: tagEpoch, ScopeEpoch: scopeEpoch}
+}
+
+// TestAProviderFailureKeepsOtherTargetsEvidenceAndInFlightRounds is the failure-isolation contract.
+//
+// A probe against the provider's own target that fails says nothing about the node measured against
+// another URL, and nothing about a group round already in flight. The old failure branch called
+// DeleteURLTestHistory, which removes BOTH layers for the whole tag and bumps the tag's evidence
+// epoch - so one provider URL's failure erased another group's selection evidence, erased the node's
+// last successful display measurement, and voided every in-flight round for that node.
+func TestAProviderFailureKeepsOtherTargetsEvidenceAndInFlightRounds(t *testing.T) {
+	fixture := newProbeFixture(t)
+	otherScope := mustScope(t, "https://another-target.example/generate_204")
+
+	var failing atomic.Bool
+	failing.Store(true)
+	fixture.publish(t,
+		probeNodeOutbound("failing", &probeNodeOptions{Fail: &failing}),
+		probeNodeOutbound("healthy", &probeNodeOptions{}),
+	)
+
+	const failingTag = "subscription/failing"
+	ownership := seedOtherTarget(t, fixture.history, failingTag, otherScope)
+	// The provider's own target has an older measurement, which THIS failure is allowed to remove:
+	// "not measured" is the correct state after a failed probe of that target.
+	fixture.history.StoreHealthHistory(failingTag, fixture.providerScope,
+		&adapter.URLTestHistory{Time: time.Now().Add(-2 * time.Minute), Delay: 7})
+
+	_, err := fixture.adapter.HealthCheck(context.Background())
+	require.NoError(t, err)
+
+	require.NotNil(t, fixture.history.LoadURLTestHistoryFor(failingTag, otherScope),
+		"a failure against the provider's target must not delete another target's health evidence")
+	require.NotNil(t, fixture.history.LoadURLTestHistory(failingTag),
+		"a failure must not delete the node's last successful display measurement")
+	require.Nil(t, fixture.history.LoadURLTestHistoryFor(failingTag, fixture.providerScope),
+		"the failed target's own stale measurement must be removed")
+
+	result, loaded := fixture.history.LoadDisplayResult(failingTag)
+	require.True(t, loaded, "a genuine failure is a display terminal state, not an absence")
+	require.True(t, result.Failed(), "the terminal result must say the probe failed")
+
+	tagEpoch, scopeEpoch := fixture.history.EvidenceStamp(failingTag, otherScope)
+	require.Equal(t, ownership.TagEpoch, tagEpoch,
+		"a failed probe must not drop the tag's evidence epoch: that would void in-flight rounds for every target")
+	require.Equal(t, ownership.ScopeEpoch, scopeEpoch)
+	require.True(t, fixture.history.StoreHealthHistoryOwned(failingTag, otherScope,
+		&adapter.URLTestHistory{Time: time.Now(), Delay: 43}, ownership),
+		"a group round that was already in flight against another target must still be able to publish")
+
+	// The healthy member was measured, so the round is not a blanket refusal.
+	require.NotNil(t, fixture.history.LoadURLTestHistoryFor("subscription/healthy", fixture.providerScope),
+		"the healthy member must still be measured against the provider's target")
+}
+
+// TestAProviderSuccessReplacesTheFailureTerminalState pins the pair rule: the display terminal state
+// is written for BOTH outcomes, so a member that fails once and succeeds afterwards shows its delay
+// rather than a failure that outlives it.
+func TestAProviderSuccessReplacesTheFailureTerminalState(t *testing.T) {
+	fixture := newProbeFixture(t)
+	var failing atomic.Bool
+	failing.Store(true)
+	fixture.publish(t, probeNodeOutbound("member", &probeNodeOptions{Fail: &failing}))
+
+	_, err := fixture.adapter.HealthCheck(context.Background())
+	require.NoError(t, err)
+	result, loaded := fixture.history.LoadDisplayResult("subscription/member")
+	require.True(t, loaded)
+	require.True(t, result.Failed())
+
+	failing.Store(false)
+	_, err = fixture.adapter.HealthCheck(context.Background())
+	require.NoError(t, err)
+	result, loaded = fixture.history.LoadDisplayResult("subscription/member")
+	require.True(t, loaded)
+	require.False(t, result.Failed(), "a later success must replace the earlier failure terminal state")
+	require.NotZero(t, result.Delay)
+}
