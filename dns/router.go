@@ -1924,6 +1924,12 @@ type reverseMappingAnswer struct {
 // Fake-IP answers are excluded HERE rather than at the write: a fake address is a local stand-in for
 // a name, not something a resolver said the name means, so it must never enter the one cache route
 // policy reads as "what this address really is".
+//
+// Records with a non-positive TTL are excluded for the same reason, one step further down the
+// lifetime scale: the resolver said this answer is not cacheable at all, and the cache this feeds
+// treats a ZERO lifetime as "never expire" (freelru stores it without an expiry, so neither the read
+// nor PurgeExpired ever removes it). Skipping the record here is what keeps "do not cache" from
+// becoming "keep forever". A positive TTL answer is unaffected.
 func reverseMappingAnswersFrom(response *mDNS.Msg, transport adapter.DNSTransport) []reverseMappingAnswer {
 	if response == nil || len(response.Answer) == 0 {
 		return nil
@@ -1933,20 +1939,27 @@ func reverseMappingAnswersFrom(response *mDNS.Msg, transport adapter.DNSTranspor
 	}
 	var answers []reverseMappingAnswer
 	for _, answer := range response.Answer {
+		var mapping reverseMappingAnswer
 		switch record := answer.(type) {
 		case *mDNS.A:
-			answers = append(answers, reverseMappingAnswer{
+			mapping = reverseMappingAnswer{
 				address:  M.AddrFromIP(record.A),
 				domain:   FqdnToDomain(record.Hdr.Name),
 				lifetime: time.Duration(record.Hdr.Ttl) * time.Second,
-			})
+			}
 		case *mDNS.AAAA:
-			answers = append(answers, reverseMappingAnswer{
+			mapping = reverseMappingAnswer{
 				address:  M.AddrFromIP(record.AAAA),
 				domain:   FqdnToDomain(record.Hdr.Name),
 				lifetime: time.Duration(record.Hdr.Ttl) * time.Second,
-			})
+			}
+		default:
+			continue
 		}
+		if mapping.lifetime <= 0 {
+			continue
+		}
+		answers = append(answers, mapping)
 	}
 	return answers
 }
