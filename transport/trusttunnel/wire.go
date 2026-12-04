@@ -29,6 +29,7 @@ const (
 	headerUserAgent          = "User-Agent"
 	headerWarning            = "X-Warning"
 	headerDNSError           = "X-Adguard-Vpn-Error"
+	headerContentLength      = "Content-Length"
 
 	proxyAuthenticateValue = "Basic realm=Authorization Required"
 )

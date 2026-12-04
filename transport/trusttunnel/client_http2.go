@@ -177,6 +177,11 @@ func (s *http2Session) roundTrip(ctx context.Context, authority string, header h
 	}
 	if pipeWriter != nil {
 		stream.writer = pipeWriter
+		// Closing the request body's writer is the HTTP/2 END_STREAM: FIN to the server, while
+		// response.Body stays readable for the answer.
+		stream.closeWriteFunc = func() {
+			pipeWriter.Close()
+		}
 	}
 	return stream, nil
 }

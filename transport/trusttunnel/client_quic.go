@@ -14,6 +14,8 @@ import (
 	"github.com/sagernet/quic-go"
 	"github.com/sagernet/quic-go/congestion"
 	"github.com/sagernet/quic-go/http3"
+	"github.com/sagernet/sing-box/common/quicpolicy"
+	boxTLS "github.com/sagernet/sing-box/common/tls"
 	"github.com/sagernet/sing-quic"
 	congestion_meta1 "github.com/sagernet/sing-quic/congestion_meta1"
 	congestion_meta2 "github.com/sagernet/sing-quic/congestion_meta2"
@@ -159,6 +161,28 @@ func congestionControlFunc(ctx context.Context, name string) (func(conn *quic.Co
 	}
 }
 
+// quicSessionConfig is the one place the HTTP/3 session's QUIC parameters are built.
+//
+// The Box's receive-window policy is a construction-context value (box_quicwindow.go): on the iOS
+// Network Extension it is the difference between the library's 8/20 MiB windows and the device
+// budget. TrustTunnel builds its own quic.Config instead of going through sing-quic's QUICOptions,
+// so it must apply the policy itself - ApplyToQUICConfig is the value-level half that already knows
+// the monotone normalisation, and there is no operator-level legacy window on this transport to
+// outrank it. The protocol owns its handshake parameters (no ChromeParrot), so both the advertised
+// grants and the local ceilings are applied.
+//
+// A Box with no policy keeps exactly the previous config: quic-go fills its own defaults.
+func (c *Client) quicSessionConfig() *quic.Config {
+	config := &quic.Config{
+		MaxIncomingStreams: -1,
+		MaxIdleTimeout:     maxClientIdleTimeout,
+	}
+	if windows, hasPolicy := quicpolicy.FromContext(c.ctx); hasPolicy {
+		windows.ApplyToQUICConfig(config, false, false)
+	}
+	return config
+}
+
 func (c *Client) connectQUIC(ctx context.Context) (sessionConn, error) {
 	congestionControl, err := congestionControlFunc(c.ctx, c.congestion)
 	if err != nil {
@@ -176,6 +200,20 @@ func (c *Client) connectQUIC(ctx context.Context) (sessionConn, error) {
 // connectQUICOnce is one attempt to open the session; redo is the hook's
 // request for another one.
 func (c *Client) connectQUICOnce(ctx context.Context, congestionControl func(*quic.Conn) congestion.CongestionControl) (sessionConn, bool, error) {
+	// ECH cannot be carried by this HTTP/3 seam: sing-quic hands the session to
+	// tls.Config.STDConfig(), so an ECHClientConfig would perform the handshake WITHOUT fetching
+	// its ECHConfigList - silently, as if ECH had not been configured - and a static ECH list would
+	// be refused by this project's HTTP/3 contract anyway. tls.STDConfigForQUIC is the single place
+	// that decides this (it is what XHTTP-H3 calls too); answering ErrECHOverQUIC here lets the
+	// caller fall back to HTTP/2, where ECH is supported.
+	if _, fromUTLS, tlsErr := boxTLS.STDConfigForQUIC(c.tlsConfig); tlsErr != nil {
+		return nil, false, E.Cause(tlsErr, "trusttunnel: HTTP/3 TLS config")
+	} else if fromUTLS {
+		// A uTLS fingerprint is a TCP/TLS presentation; the QUIC handshake would use the standard
+		// stack and silently drop it. NewOutbound refuses this combination for configuration, and
+		// this branch keeps the lower layer honest for any other caller.
+		return nil, false, E.New("trusttunnel: uTLS fingerprint is not applied over HTTP/3")
+	}
 	attempt := beginQUICDial(c.quicDialHook, ctx)
 	udpConn, err := c.dialer.DialContext(attempt.Context(), N.NetworkUDP, c.server)
 	if err != nil {
@@ -188,10 +226,7 @@ func (c *Client) connectQUICOnce(ctx context.Context, congestionControl func(*qu
 	// timeout counts packets, not streams, so it stays at the server's figure
 	// to keep a silent stream (an idle TCP connection) alive as long as HTTP/2
 	// would.
-	quicConn, err := qtls.Dial(ctx, udpConn, c.tlsConfig, &quic.Config{
-		MaxIncomingStreams: -1,
-		MaxIdleTimeout:     maxClientIdleTimeout,
-	})
+	quicConn, err := qtls.Dial(ctx, udpConn, c.tlsConfig, c.quicSessionConfig())
 	if err != nil {
 		udpConn.Close()
 		return nil, attempt.Done(err), E.Cause(err, "QUIC handshake")
@@ -290,9 +325,16 @@ func (s *http3Session) roundTrip(ctx context.Context, authority string, header h
 		response: response,
 		reader:   stream,
 		writer:   stream,
-		closeFunc: func() {
+		// stream.Close() sends FIN on the request direction only; Read stays available.
+		closeWriteFunc: func() {
 			stream.Close()
-			stream.CancelRead(quic.StreamErrorCode(http3.ErrCodeNoError))
+		},
+		// A full Close is an ABORT, not a FIN: RESET_STREAM plus STOP_SENDING. The graceful path is
+		// CloseWrite above. This is the QUIC form of "FIN and RST must stay distinguishable"; sending
+		// FIN here would tell the server that a half-written request was complete.
+		closeFunc: func() {
+			stream.CancelRead(quic.StreamErrorCode(http3.ErrCodeRequestCanceled))
+			stream.CancelWrite(quic.StreamErrorCode(http3.ErrCodeRequestCanceled))
 		},
 		deadline:  stream,
 		wrapError: qtls.WrapError,

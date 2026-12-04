@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	boxTLS "github.com/sagernet/sing-box/common/tls"
 	"github.com/sagernet/sing/common"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/logger"
@@ -424,6 +425,20 @@ func (c *Client) connectSession(ctx context.Context) (sessionConn, error) {
 	}
 	if ctx.Err() != nil {
 		return nil, err
+	}
+	if errors.Is(err, boxTLS.ErrECHOverQUIC) {
+		// A configuration-level refusal, not a network one: HTTP/2 presents the same ClientHello
+		// over TLS and can carry ECH, so fall back there. The verdict is not armed (cordon) because
+		// it says nothing about the node's UDP path, and the HTTP/2 session is not marked as a
+		// fallback because every future HTTP/3 attempt would be refused identically.
+		c.logger.WarnContext(c.ctx, "trusttunnel: ECH is configured and cannot be carried over HTTP/3 to ", c.server,
+			"; using HTTP/2, which supports it")
+		fallbackConn, fallbackErr := c.connectH2(ctx)
+		if fallbackErr != nil {
+			// Keep both causes: the ECH refusal explains why HTTP/2 was tried.
+			return nil, E.Errors(err, fallbackErr)
+		}
+		return fallbackConn, nil
 	}
 	if !fallbackEligible(err) {
 		return nil, err
@@ -1584,17 +1599,29 @@ type sessionConn interface {
 
 // rawStream is an answered CONNECT stream.
 type rawStream struct {
-	response  *http.Response
-	reader    io.Reader
-	writer    io.Writer
-	closeFunc func()
-	deadline  deadlineSetter
-	wrapError func(error) error
-	closeOnce sync.Once
+	response *http.Response
+	reader   io.Reader
+	writer   io.Writer
+	// closeWriteFunc ends only the write direction (FIN/END_STREAM) and keeps the read half open.
+	// nil means the request side was already ended when the stream was opened (no body).
+	closeWriteFunc func()
+	closeFunc      func()
+	deadline       deadlineSetter
+	wrapError      func(error) error
+	closeOnce      sync.Once
 }
 
 func (s *rawStream) close() {
 	s.closeOnce.Do(s.closeFunc)
+}
+
+// closeWrite ends the write direction without touching the read direction. It is separate from
+// close so that a target's FIN (or a client's) can be propagated as a half-close instead of being
+// upgraded to a full reset.
+func (s *rawStream) closeWrite() {
+	if s.closeWriteFunc != nil {
+		s.closeWriteFunc()
+	}
 }
 
 type deadlineSetter interface {
@@ -1693,11 +1720,12 @@ func (s *clientSession) close() {
 
 // streamConn is a CONNECT stream as a net.Conn.
 type streamConn struct {
-	session    *clientSession
-	stream     *rawStream
-	localAddr  M.Socksaddr
-	remoteAddr M.Socksaddr
-	closeOnce  sync.Once
+	session        *clientSession
+	stream         *rawStream
+	localAddr      M.Socksaddr
+	remoteAddr     M.Socksaddr
+	closeOnce      sync.Once
+	closeWriteOnce sync.Once
 }
 
 func newStreamConn(session *clientSession, stream *rawStream, localAddr M.Socksaddr, remoteAddr M.Socksaddr) *streamConn {
@@ -1728,6 +1756,22 @@ func (c *streamConn) Close() error {
 		c.stream.close()
 		c.session.streams.Add(-1)
 		c.session.drainIfUnused()
+		c.session.markActivity()
+	})
+	return nil
+}
+
+// CloseWrite ends the request direction only: FIN/END_STREAM for the peer, while the response
+// direction stays readable. The stream's slot is NOT returned here - the CONNECT is still alive
+// until the caller closes it or the response ends - so a half-closed stream stays part of the
+// session's accounting until Close.
+//
+// This is the half the route layer's copy engine looks for (`N.CloseWrite`): without it, a target
+// that finished its answer closed the whole connection, and the client's remaining request bytes
+// were lost.
+func (c *streamConn) CloseWrite() error {
+	c.closeWriteOnce.Do(func() {
+		c.stream.closeWrite()
 		c.session.markActivity()
 	})
 	return nil

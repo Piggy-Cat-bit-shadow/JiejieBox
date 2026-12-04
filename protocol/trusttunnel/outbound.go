@@ -124,9 +124,13 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	// nil guard admits everything and keeps the plain path.
 	guard := resourceguard.FromContext(ctx)
 	client, err := trusttunnel.NewClient(trusttunnel.ClientOptions{
-		Context:   ctx,
-		Logger:    logger,
-		Dialer:    outboundDialer, // lx: SPEC 152 — session underlay is internal to the tunnel
+		Context: ctx,
+		Logger:  logger,
+		// lx: SPEC 152 — the session underlay is internal to the tunnel. Without this wrapper the
+		// dialer passes the first user connection's external marker to a selector in `detour`, so a
+		// node switch with interrupt_exist_connections=false spares the old session and new streams
+		// keep using the node the user left. Both HTTP/2 and HTTP/3 dial through this one dialer.
+		Dialer:    dialer.NewSessionDialerLx(outboundDialer),
 		Server:    options.ServerOptions.Build(),
 		TLSConfig: tlsConfig,
 		Protocol:  protocol,

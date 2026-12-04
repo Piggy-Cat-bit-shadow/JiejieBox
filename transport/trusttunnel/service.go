@@ -2,6 +2,7 @@ package trusttunnel
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log"
 	"net"
@@ -32,6 +33,27 @@ const (
 	serverMaxIncomingStreams = 4096
 
 	serverHandshakeTimeout = 15 * time.Second
+
+	// The HTTP/2 receive parameters are the official endpoint's defaults
+	// (lib/src/settings.rs:801-818, applied in http2_codec.rs:60-77). They are
+	// stated here explicitly because the Go toolchain's defaults are neither
+	// these values nor stable: Go 1.27 advertises MAX_FRAME_SIZE=1 MiB and
+	// INITIAL_WINDOW_SIZE=1 MiB, so an unset http2.Server already drifted once.
+	//
+	// Value rationale, answering the one product question this pin raises
+	// ("official or Chrome disguise?"): this is the SERVER half, and a
+	// TrustTunnel client never presents a browser fingerprint to it. Matching the
+	// official endpoint keeps the negotiated windows identical to a real
+	// endpoint and bounds the credit a client can park in this process:
+	//   - stream window 128 KiB  = official initial_stream_window_size;
+	//   - connection window 8 MiB = official initial_connection_window_size;
+	//   - frame size 16384       = official max_frame_size (also the RFC minimum);
+	//   - header table 65536     = official header_table_size;
+	//   - 1000 concurrent streams = official max_concurrent_streams.
+	serverStreamReceiveWindow     = 128 << 10
+	serverConnectionReceiveWindow = 8 << 20
+	serverMaxFrameSize            = 16384
+	serverHeaderTableSize         = 65536
 )
 
 // Metadata describes one tunnelled connection or UDP flow.
@@ -116,8 +138,12 @@ func NewService(options ServiceOptions) (*Service, error) {
 		congestion: congestion,
 		udp:        newUDPBudget(options.UDPLimits),
 		h2Server: &http2.Server{
-			MaxConcurrentStreams: serverMaxConcurrentStreams,
-			IdleTimeout:          serverIdleTimeout,
+			MaxConcurrentStreams:         serverMaxConcurrentStreams,
+			MaxDecoderHeaderTableSize:    serverHeaderTableSize,
+			MaxReadFrameSize:             serverMaxFrameSize,
+			MaxUploadBufferPerStream:     serverStreamReceiveWindow,
+			MaxUploadBufferPerConnection: serverConnectionReceiveWindow,
+			IdleTimeout:                  serverIdleTimeout,
 		},
 		httpServer: &http.Server{
 			ErrorLog: log.New(serverLogWriter{contextLogger}, "", 0),
@@ -256,20 +282,29 @@ func (s *Service) isClosed() bool {
 	return s.closed
 }
 
+// writeErrorResponse answers a non-CONNECT failure. The official endpoint sends
+// Content-Length: 0 on every bad response (http_codec.rs:121-136); it is set explicitly instead of
+// relying on the HTTP/2 stack's zero-body handling, which is a toolchain detail and does not cover
+// the flushed 502 path.
+func writeErrorResponse(writer http.ResponseWriter, statusCode int) {
+	writer.Header().Set(headerContentLength, "0")
+	writer.WriteHeader(statusCode)
+}
+
 // ServeHTTP handles one request of an HTTP/2 or HTTP/3 session.
 func (s *Service) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	ctx := request.Context()
 	source := M.ParseSocksaddr(request.RemoteAddr).Unwrap()
 	if request.Method != http.MethodConnect {
 		// A browser or a scanner sees a web server with nothing on it.
-		writer.WriteHeader(http.StatusNotFound)
+		writeErrorResponse(writer, http.StatusNotFound)
 		return
 	}
 	username, authenticated := s.users.verify(request.Header.Get(headerProxyAuthorization))
 	if !authenticated {
 		s.logger.ErrorContext(ctx, "trusttunnel: process connection from ", source, ": authentication failed")
 		writer.Header().Set(headerProxyAuthenticate, proxyAuthenticateValue)
-		writer.WriteHeader(http.StatusProxyAuthRequired)
+		writeErrorResponse(writer, http.StatusProxyAuthRequired)
 		return
 	}
 	authority := request.Host
@@ -282,7 +317,7 @@ func (s *Service) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		flush(writer)
 		return
 	case AuthorityICMP:
-		writer.WriteHeader(http.StatusNotFound)
+		writeErrorResponse(writer, http.StatusNotFound)
 		return
 	case AuthorityUDP:
 		s.serveUDP(ctx, writer, request, username, source)
@@ -291,7 +326,7 @@ func (s *Service) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	destination, err := parseAuthority(authority)
 	if err != nil {
 		s.logger.DebugContext(ctx, "trusttunnel: process connection from ", source, ": ", err)
-		writer.WriteHeader(http.StatusBadRequest)
+		writeErrorResponse(writer, http.StatusBadRequest)
 		return
 	}
 	conn := &ServerConn{
@@ -349,7 +384,13 @@ type ServerConn struct {
 	access    sync.Mutex
 	responded bool
 	closed    bool
-	done      chan struct{}
+	// writeClosed marks the response direction as ended (the target's FIN). readEOF marks the
+	// request direction as ended (the client's FIN). Either one alone is a half-close; the response
+	// may only send END_STREAM when BOTH are known, or when the whole connection is closed.
+	writeClosed bool
+	readEOF     bool
+	finished    bool
+	done        chan struct{}
 }
 
 func (c *ServerConn) respondLocked() error {
@@ -366,7 +407,18 @@ func (c *ServerConn) failLocked(err error) {
 		return
 	}
 	c.responded = true
-	c.writer.Header().Set(headerWarning, warningFor(err))
+	warning := warningFor(err)
+	c.writer.Header().Set(headerWarning, warning)
+	// The official endpoint adds X-Adguard-Vpn-Error: <host> on its two DNS-refusal verdicts
+	// (http_downstream.rs:463-470). The code alone does not name WHICH host was refused.
+	if code, _ := parseWarning(warning); code == WarningDNSLoopback || code == WarningDNSNonRoutable {
+		host := c.destination.Fqdn
+		if host == "" {
+			host = c.destination.AddrString()
+		}
+		c.writer.Header().Set(headerDNSError, host)
+	}
+	c.writer.Header().Set(headerContentLength, "0")
 	c.writer.WriteHeader(http.StatusBadGateway)
 	flush(c.writer)
 }
@@ -383,16 +435,31 @@ func (c *ServerConn) Read(p []byte) (int, error) {
 		return 0, wrapWriteError(err)
 	}
 	n, err := c.reader.Read(p)
+	mappedErr := baderror.WrapH2(err)
 	if closedErr := streamClosedError(err); closedErr != nil {
-		return n, closedErr
+		mappedErr = closedErr
 	}
-	return n, baderror.WrapH2(err)
+	if errors.Is(mappedErr, io.EOF) {
+		// The client ended its write direction. That is half of the stream ending, not the whole
+		// stream: the response direction may still carry data. It ends the response only when the
+		// target has already half-closed too.
+		c.access.Lock()
+		c.readEOF = true
+		if c.writeClosed {
+			c.finishLocked()
+		}
+		c.access.Unlock()
+	}
+	return n, mappedErr
 }
 
 func (c *ServerConn) Write(p []byte) (int, error) {
 	c.access.Lock()
 	defer c.access.Unlock()
 	if c.closed {
+		return 0, net.ErrClosed
+	}
+	if c.writeClosed {
 		return 0, net.ErrClosed
 	}
 	err := c.respondLocked()
@@ -404,6 +471,51 @@ func (c *ServerConn) Write(p []byte) (int, error) {
 		err = flush(c.writer)
 	}
 	return n, wrapWriteError(err)
+}
+
+// CloseWrite ends the response direction only: the target has no more bytes to send, but the request
+// direction may still be carrying them. It is the server's FIN, and the reason a target that only
+// half-closes no longer loses the rest of the client's request.
+//
+// # Why the response does not END_STREAM here
+//
+// Go's net/http HTTP/2 server has no API for ending the response while the handler is still reading
+// the request: the response is ended when ServeHTTP returns, and returning ends the request body too.
+// So this method records the write half as closed and lets the response END_STREAM as soon as the
+// request side also reaches EOF (or the connection is closed) - the equivalent behaviour, with the
+// exact ordering documented. Every response byte is flushed here; what is delayed is only the
+// END_STREAM that tells the client "no more response data", and the client always reaches it: by its
+// own CloseWrite on the ordinary request/response shape, or by the connection close otherwise.
+func (c *ServerConn) CloseWrite() error {
+	c.access.Lock()
+	if c.closed || c.writeClosed {
+		c.access.Unlock()
+		return nil
+	}
+	err := c.respondLocked()
+	flushErr := error(nil)
+	if err == nil {
+		flushErr = flush(c.writer)
+	}
+	c.writeClosed = true
+	if c.readEOF {
+		c.finishLocked()
+	}
+	c.access.Unlock()
+	if err != nil {
+		return wrapWriteError(err)
+	}
+	return wrapWriteError(flushErr)
+}
+
+// finishLocked ends ServeHTTP for this stream, which sends the response END_STREAM and releases the
+// handler's hold on the CONNECT. It is called at most once.
+func (c *ServerConn) finishLocked() {
+	if c.finished {
+		return
+	}
+	c.finished = true
+	close(c.done)
 }
 
 // wrapWriteError maps a stream the client ended (NO_ERROR, CANCEL and their
@@ -436,8 +548,8 @@ func (c *ServerConn) Close() error {
 	}
 	c.failLocked(nil)
 	c.closed = true
+	c.finishLocked()
 	c.access.Unlock()
-	close(c.done)
 	return c.reader.Close()
 }
 

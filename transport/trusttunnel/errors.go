@@ -39,6 +39,23 @@ const (
 	warningTextConnectionFailed = "Connection failed for some reason"
 	warningTextHostUnreachable  = "Remote host is unreachable"
 	warningTextTimeout          = "Connection timed out"
+	warningTextDNSNonRoutable   = "DNS: resolved address in non-routable network"
+	warningTextDNSLoopback      = "DNS: resolved address in loopback"
+)
+
+// ErrDNSNonRoutable and ErrDNSLoopback are dial verdicts the official endpoint reports as
+// X-Warning 310 and 311 with the destination host in X-Adguard-Vpn-Error (http_downstream.rs:463-470,
+// tcp_forwarder.rs:90-95): the destination resolved to a non-routable or loopback address and the
+// endpoint's private-network policy refused it.
+//
+// They are exported because the verdict belongs to the ROUTER, not to this transport: this package
+// owns the HTTP answer, and the component that resolves the destination and applies the policy
+// returns one of these errors from the handler's dial path. The transport itself has no
+// allow_private_network policy and does not classify an address as either one - silently refusing
+// loopback or private destinations here would break users who proxy a LAN through their own server.
+var (
+	ErrDNSNonRoutable = E.New("trusttunnel: destination resolved to a non-routable address")
+	ErrDNSLoopback    = E.New("trusttunnel: destination resolved to a loopback address")
 )
 
 // StatusError is a CONNECT answered with anything but 200.
@@ -193,6 +210,12 @@ func isStreamClosed(err error) bool {
 // warningFor maps a dial error onto the X-Warning value the official endpoint
 // would send for it.
 func warningFor(err error) string {
+	if errors.Is(err, ErrDNSLoopback) {
+		return strconv.Itoa(WarningDNSLoopback) + " - " + warningTextDNSLoopback
+	}
+	if errors.Is(err, ErrDNSNonRoutable) {
+		return strconv.Itoa(WarningDNSNonRoutable) + " - " + warningTextDNSNonRoutable
+	}
 	var netErr net.Error
 	switch {
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded),
