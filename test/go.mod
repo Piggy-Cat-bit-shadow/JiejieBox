@@ -328,7 +328,7 @@ replace github.com/sagernet/cronet-go/lib/windows_amd64 => github.com/Piggy-Cat-
 
 replace github.com/sagernet/cronet-go/lib/windows_arm64 => github.com/Piggy-Cat-bit-shadow/cronet-go/lib/windows_arm64 v0.0.0-20261202054604-956013155a1e
 
-replace github.com/metacubex/utls => github.com/Piggy-Cat-bit-shadow/utls v1.8.8-0.20261128220229-39d9a35c3b5b
+replace github.com/metacubex/utls => github.com/Piggy-Cat-bit-shadow/utls v1.8.8-0.20261204064606-5a3bea42f9d6
 
 replace github.com/sagernet/wireguard-go => github.com/Piggy-Cat-bit-shadow/wireguard-go v0.8.0-awg.4.0.20261203090146-6e9469b264c1
 

@@ -47,9 +47,9 @@
     },
     {
       "module": "github.com/metacubex/utls",
-      "pinned": "39d9a35c3b5b",
+      "pinned": "5a3bea42f9d6",
       "target": "github.com/Piggy-Cat-bit-shadow/utls",
-      "version": "v1.8.8-0.20261128220229-39d9a35c3b5b"
+      "version": "v1.8.8-0.20261204064606-5a3bea42f9d6"
     },
     {
       "module": "github.com/sagernet/wireguard-go",
