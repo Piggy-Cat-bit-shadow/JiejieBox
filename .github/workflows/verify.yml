@@ -919,6 +919,30 @@ jobs:
           go test -count=1 -timeout 5m -tags with_purego github.com/sagernet/cronet-go \
             -run 'TestWriterGeometryFitsTheCeiling|TestThatWriterMTUSizedPayloadAlwaysFits|TestEveryDeclaredInvariantHolds|TestChunkingCasesMatchTheReferenceSegmentation'
           echo "PASS: tagged naive package and the pinned codec's own tests"
+
+      - name: the pinned USB/IP dependency's userspace tests
+        # USB/IP is an underestimated consumer: every build profile carries `with_usbip`,
+        # `service/usbip` registers two service types from it, and NOTHING here ran the pinned
+        # module's own tests. The module ships 23 tests; the userspace half (control protocol,
+        # URB transaction cancellation, peer session, conn handoff) runs without a kernel module,
+        # and the hardware half declines with SKIP.
+        #
+        # Measured 2026-12-04, linux/amd64, Go 1.27.4 via WSL:
+        #   go test -count=1 -v github.com/sagernet/sing-usbip
+        #   15 PASS / 8 SKIP / 0 FAIL, 0.84 s
+        # The 8 skips are the VHCI smoke/reconcile cases, the official-server control case and the
+        # Darwin-only files - SKIP is not PASS, so this step does not claim them.
+        #
+        # The module revision is whatever this tree resolves (`go list -m -f '{{.Dir}}'` inside the
+        # script), so a moved pin is tested at its new revision and a pin that is not downloaded
+        # fails instead of passing over a stale cache.
+        run: |
+          set -euo pipefail
+          bash scripts/ci/run-pinned-module-tests.sh \
+            --module github.com/sagernet/sing-usbip \
+            --package . \
+            --run '^Test' \
+            --timeout 5m
   race:
     name: race checks
     runs-on: ubuntu-latest
