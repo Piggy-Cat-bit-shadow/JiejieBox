@@ -882,12 +882,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
-      "tip": "fe303735201b7ce631905ca56dfd2100dd63eeb4",
-      "pin": "fe303735201b",
+      "tip": "45ebbd2a6c2eb9f2e82d7284fe7cf2a522057888",
+      "pin": "45ebbd2a6c2e",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-03",
-      "note": "Hako TUN specialisation: the fork now clears the splice scratch vectors after every vector I/O (upstream ed73db7, which the fork never received because its SagerNet merge was empty), reports one unexpected engine exit per generation through an optional handler, replaces the Darwin gate sample-count thresholds with a wall-clock policy, waits for readability before allocating the read buffer, degrades a handed-over descriptor configuration once instead of re-asking for the failed option, and carries the Go side of the packet-flow bridge. Region-address reuse was evaluated and rejected on data (12.9-42.7% more ns/cycle, +2-8 MiB VA, no RSS/region win). Windows and WSL -race suites pass; Apple device metrics remain unmeasured."
+      "note": "Hako/debt round: the fork decides a retryable read error before the closed gate (EAGAIN/ENOMEM/ENOBUFS/EINTR recover instead of ending the engine), and carries the splice per-I/O clears, the engine failure notification, the wall-clock gate, the read-before-allocate change and the FD/packet-flow bridge. Consumed by go.mod, test/go.mod and the source lock at 45ebbd2a6c2e."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
