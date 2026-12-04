@@ -1217,7 +1217,9 @@ const (
 	// packetUpMaxInflightPosts bounds sc_max_inflight_posts. Overlapping POSTs are
 	// a throughput knob, not a queue: each live POST costs one HTTP stream and one
 	// response, and the server's reorder buffer is what absorbs the completion
-	// order, so the window stays small and the default stays serial.
+	// order, so the window stays small and the default stays serial. The window is
+	// only meaningful on multiplexed carriers; HTTP/1.1 forces it to 1 in
+	// newPacketUplink (TP-P1-03).
 	packetUpMaxInflightPosts = 8
 )
 
@@ -1253,6 +1255,14 @@ func newPacketUplink(conn *packetConn) *packetUplink {
 	uplink.work = sync.NewCond(&uplink.access)
 	uplink.maxPending = packetUpPendingBound(conn.client.meta)
 	uplink.inflightLimit = conn.client.meta.scMaxInflightPosts
+	// TP-P1-03 (X04): sc_max_inflight_posts is a window over MULTIPLEXED streams. HTTP/1.1 has
+	// no multiplexing: http.Transport opens a separate TCP connection for every concurrent
+	// exchange, so a window above 1 would not overlap POSTs on one connection - it would open
+	// several, which is a different (and unconfigured) resource shape. The reference keeps the
+	// packet-up upload serial on H1, so the window is forced to 1 there.
+	if conn.client.httpVersion == httpVersion11 {
+		uplink.inflightLimit = 1
+	}
 	if uplink.inflightLimit < 1 {
 		uplink.inflightLimit = 1
 	}
