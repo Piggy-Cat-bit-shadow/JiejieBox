@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sagernet/sing-box/common/dialer"
@@ -218,7 +219,62 @@ func (c *RealityServerConfig) Server(conn net.Conn) (Conn, error) {
 }
 
 func (c *RealityServerConfig) ServerHandshake(ctx context.Context, conn net.Conn) (Conn, error) {
-	tlsConn, err := utls.RealityServer(ctx, conn, c.config)
+	// The pinned uTLS REALITY server reads the ClientHello and the camouflage target's flight on
+	// `context.Background()`: ServerHandshake's budget never reaches either read. A client that
+	// completes the TCP connection and then sends nothing therefore held this call - and one
+	// goroutine per socket - forever, and `handshake_timeout` was accepted but ineffective.
+	//
+	// The budget is enforced on the two sockets those reads block on. Both have to be closed:
+	// the greeting is read from `conn`, the target's flight from the dialed camouflage
+	// connection, and closing only one leaves the other goroutine (and this call) waiting.
+	if c.handshakeTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.handshakeTimeout)
+		defer cancel()
+	}
+	tlsConfig := c.config
+	var (
+		targetAccess sync.Mutex
+		target       net.Conn
+	)
+	if dialContext := c.config.DialContext; dialContext != nil {
+		perConnectionConfig := c.config.Clone()
+		perConnectionConfig.DialContext = func(dialCtx context.Context, network string, address string) (net.Conn, error) {
+			dialed, err := dialContext(dialCtx, network, address)
+			if err != nil {
+				return nil, err
+			}
+			targetAccess.Lock()
+			target = dialed
+			aborted := ctx.Err() != nil
+			targetAccess.Unlock()
+			if aborted {
+				// The budget ended while the dial was in flight; the cancellation watcher has
+				// already run and would never see this connection.
+				_ = dialed.Close()
+				return nil, context.Cause(ctx)
+			}
+			return dialed, nil
+		}
+		tlsConfig = perConnectionConfig
+	}
+	stopCloseOnCancel := context.AfterFunc(ctx, func() {
+		_ = conn.Close()
+		targetAccess.Lock()
+		if target != nil {
+			_ = target.Close()
+		}
+		targetAccess.Unlock()
+	})
+	defer stopCloseOnCancel()
+
+	tlsConn, err := utls.RealityServer(ctx, conn, tlsConfig)
+	if !stopCloseOnCancel() && err == nil {
+		// The budget expired while the handshake was completing; its sockets were closed under
+		// it, so a "successful" connection here would be unusable. Same rule as the standard
+		// library's handshake context.
+		return nil, context.Cause(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}
