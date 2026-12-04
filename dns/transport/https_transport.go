@@ -25,6 +25,12 @@ var (
 	// reachable when the HTTP/1.1 dial keeps the configured ALPN list (an explicit tls.alpn that
 	// includes h2), because rewriting that list would silently change the user's configuration.
 	errFallbackALPNMismatch = E.New("HTTP/1.1 fallback negotiated h2; refusing to send an HTTP/1.1 request over an HTTP/2 connection")
+	// ErrHTTP1FallbackNotAdvertised is returned instead of dialling when the transport's ALPN list
+	// does not include http/1.1. The fallback may never offer a protocol outside the set its caller
+	// permitted, so a list such as the h2-only one a MASQUE assignment advertises cannot be widened
+	// to HTTP/1.1 for a second attempt: the transport reports the refusal instead. Callers can
+	// distinguish it from a transport failure with errors.Is.
+	ErrHTTP1FallbackNotAdvertised = E.New("HTTP/1.1 fallback is not permitted because the transport's ALPN list does not include http/1.1")
 )
 
 type HTTPSTransportWrapper struct {
@@ -43,22 +49,26 @@ type HTTPSTransportWrapper struct {
 	// HTTP/1.1 request. When the list is user-owned, it is the same dialer and DialTLSContext
 	// refuses an h2 connection instead.
 	http1Dialer N.Dialer
-	connAccess  sync.Mutex
-	connections map[*httpsTrackedConn]struct{}
-	closed      bool
+	// http1Refusal is non-nil when the transport's ALPN list forbids HTTP/1.1 altogether. The
+	// fallback is then refused with this error rather than dialled with a widened list.
+	http1Refusal error
+	connAccess   sync.Mutex
+	connections  map[*httpsTrackedConn]struct{}
+	closed       bool
 }
 
 func NewHTTPSTransportWrapper(dialer N.Dialer, serverAddr M.Socksaddr, fallback bool) *HTTPSTransportWrapper {
-	return newHTTPSTransportWrapper(dialer, dialer, serverAddr, fallback)
+	return newHTTPSTransportWrapper(dialer, dialer, serverAddr, fallback, nil)
 }
 
-func newHTTPSTransportWrapper(dialer N.Dialer, http1Dialer N.Dialer, serverAddr M.Socksaddr, fallback bool) *HTTPSTransportWrapper {
+func newHTTPSTransportWrapper(dialer N.Dialer, http1Dialer N.Dialer, serverAddr M.Socksaddr, fallback bool, http1Refusal error) *HTTPSTransportWrapper {
 	if http1Dialer == nil {
 		http1Dialer = dialer
 	}
 	wrapper := &HTTPSTransportWrapper{
-		http1Dialer: http1Dialer,
-		connections: make(map[*httpsTrackedConn]struct{}),
+		http1Dialer:  http1Dialer,
+		http1Refusal: http1Refusal,
+		connections:  make(map[*httpsTrackedConn]struct{}),
 	}
 	wrapper.fallback.Store(fallback)
 	wrapper.http2Transport = &http2.Transport{
@@ -115,16 +125,26 @@ func (h *HTTPSTransportWrapper) RoundTrip(request *http.Request) (*http.Response
 	// this the event fell back to `reused-connection-untracked` for a chain that was known.
 	request = request.WithContext(withDialPathReplayTrace(request.Context()))
 	if h.fallback.Load() {
-		return h.httpTransport.RoundTrip(request)
+		return h.roundTripHTTP1(request)
 	}
 	response, err := h.http2Transport.RoundTrip(request)
 	if err != nil {
 		if errors.Is(err, errFallback) {
-			return h.httpTransport.RoundTrip(request)
+			return h.roundTripHTTP1(request)
 		}
 		return nil, err
 	}
 	return response, nil
+}
+
+// roundTripHTTP1 runs the fallback half, or refuses it when the transport's ALPN list never
+// permitted HTTP/1.1. Refusing before the dial is what keeps the second ClientHello inside the
+// advertised set.
+func (h *HTTPSTransportWrapper) roundTripHTTP1(request *http.Request) (*http.Response, error) {
+	if h.http1Refusal != nil {
+		return nil, h.http1Refusal
+	}
+	return h.httpTransport.RoundTrip(request)
 }
 
 // withDialPathReplayTrace publishes the chain of whichever pooled connection serves this request.

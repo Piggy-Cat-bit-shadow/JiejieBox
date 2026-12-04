@@ -403,7 +403,14 @@ func (t *configurationDNSTransport) exchangeDoH(ctx context.Context, resolver dn
 		if err == nil {
 			return response, nil
 		}
-		lastErr = E.Cause(lastErr, err)
+		// An h2-only advertisement never attempts same-connection DoH, so lastErr can still be
+		// nil here; E.Cause refuses a nil cause and this tunnel failure is the only error the
+		// caller can be told about.
+		if lastErr == nil {
+			lastErr = err
+		} else {
+			lastErr = E.Cause(lastErr, err)
+		}
 	}
 	if lastErr == nil {
 		lastErr = E.New("assigned DNS resolver ", resolver.describe(), ": no DoH transport is available")

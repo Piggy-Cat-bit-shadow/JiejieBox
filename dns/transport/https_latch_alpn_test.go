@@ -94,7 +94,9 @@ func newObservedDoHServer(t *testing.T, nextProtos []string) *observedDoHServer 
 	}))
 	observed.EnableHTTP2 = len(nextProtos) > 1
 	observed.TLS = &tls.Config{
-		NextProtos: append([]string(nil), nextProtos...),
+		// A non-nil empty list means "no ALPN selection", so the handshake succeeds without
+		// negotiating a protocol. A nil list would be replaced by httptest with http/1.1.
+		NextProtos: append([]string{}, nextProtos...),
 		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 			observed.access.Lock()
 			observed.offered = append(observed.offered, append([]string(nil), hello.SupportedProtos...))

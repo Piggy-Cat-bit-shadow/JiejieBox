@@ -65,7 +65,8 @@ func TestDoHExplicitALPNFallbackIsNotRewritten(t *testing.T) {
 		http.Header{},
 		M.SocksaddrFromNet(http1Server.Listener.Addr()),
 		tlsConfig,
-		nil, // explicit: do not narrow the configured ALPN list for the fallback dial
+		nil,  // explicit: do not narrow the configured ALPN list for the fallback dial
+		true, // user-owned list: the fallback itself is permitted; the wrapper's ALPN guard applies
 	)
 	t.Cleanup(transport.CloseIdleConnections)
 

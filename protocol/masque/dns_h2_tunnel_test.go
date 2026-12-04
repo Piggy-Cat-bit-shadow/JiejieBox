@@ -90,9 +90,9 @@ func (d *assignedDoHDialer) snapshot() (int, M.Socksaddr) {
 	return d.dials, d.last
 }
 
-// startAssignedH2DoHServer runs a real HTTP/2 DoH server whose certificate is valid for
-// "doh.example", and returns its address plus the root pool a client must trust.
-func startAssignedH2DoHServer(t *testing.T) (net.Addr, *x509.CertPool) {
+// assignedDoHCertificate issues a certificate valid for "doh.example" plus the root pool a client
+// must trust.
+func assignedDoHCertificate(t *testing.T) (stdTLS.Certificate, *x509.CertPool) {
 	t.Helper()
 	keyPEM, certPEM, err := boxTLS.GenerateCertificate(nil, nil, time.Now, "doh.example", time.Now().Add(time.Hour))
 	require.NoError(t, err)
@@ -102,15 +102,19 @@ func startAssignedH2DoHServer(t *testing.T) (net.Addr, *x509.CertPool) {
 	require.NoError(t, err)
 	pool := x509.NewCertPool()
 	pool.AddCert(leaf)
+	return pair, pool
+}
 
-	handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+// assignedDoHHandler answers one RFC 8484 POST with a fixed A record.
+func assignedDoHHandler() http.HandlerFunc {
+	return func(writer http.ResponseWriter, request *http.Request) {
 		body, readErr := io.ReadAll(io.LimitReader(request.Body, 65535))
 		if readErr != nil {
 			writer.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		var query mDNS.Msg
-		if err = query.Unpack(body); err != nil {
+		if err := query.Unpack(body); err != nil {
 			writer.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -127,9 +131,15 @@ func startAssignedH2DoHServer(t *testing.T) (net.Addr, *x509.CertPool) {
 		}
 		writer.Header().Set("Content-Type", "application/dns-message")
 		_, _ = writer.Write(payload)
-	})
+	}
+}
 
-	server := httptest.NewUnstartedServer(handler)
+// startAssignedH2DoHServer runs a real HTTP/2 DoH server whose certificate is valid for
+// "doh.example", and returns its address plus the root pool a client must trust.
+func startAssignedH2DoHServer(t *testing.T) (net.Addr, *x509.CertPool) {
+	t.Helper()
+	pair, pool := assignedDoHCertificate(t)
+	server := httptest.NewUnstartedServer(assignedDoHHandler())
 	server.EnableHTTP2 = true
 	server.TLS = &stdTLS.Config{
 		Certificates: []stdTLS.Certificate{pair},

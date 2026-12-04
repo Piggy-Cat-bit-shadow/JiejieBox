@@ -48,7 +48,11 @@ type HTTPSTransport struct {
 	// http1Dialer is the dialer for the HTTP/1.1 half of the wrapper. It differs from dialer
 	// whenever the transport owns the ALPN list: it offers only http/1.1 so the fallback retry
 	// cannot negotiate h2. It must survive Reset, because a reset only forgets the latch.
-	http1Dialer      N.Dialer
+	http1Dialer N.Dialer
+	// http1Refusal is non-nil when the caller's ALPN list does not include http/1.1. The fallback
+	// is then refused rather than dialled, and the refusal survives Reset for the same reason the
+	// narrowed dialer does.
+	http1Refusal     error
 	destination      *url.URL
 	headers          http.Header
 	serverAddr       M.Socksaddr
@@ -117,6 +121,7 @@ func NewHTTPS(ctx context.Context, logger log.ContextLogger, tag string, options
 		serverAddr,
 		tlsConfig,
 		http1NextProtos,
+		true,
 	), nil
 }
 
@@ -130,15 +135,41 @@ func NewHTTPSRaw(
 	tlsConfig tls.Config,
 ) *HTTPSTransport {
 	// Raw callers build their own TLS config, so this function cannot tell a hard-coded default
-	// list from a user's tls.alpn. The configured list stays authoritative for every h2 probe and
-	// for Reset; only the fallback connection - the one that will carry an HTTP/1.1 request -
-	// offers http/1.1, which is the protocol it actually speaks.
-	return newHTTPSRaw(adapter, logger, dialer, destination, headers, serverAddr, tlsConfig, []string{"http/1.1"})
+	// list from a user's tls.alpn. The configured list is therefore treated as the set of
+	// protocols the caller permits: the fallback may only offer a subset of it. It still offers
+	// http/1.1 when the list names it (that is the protocol the HTTP/1.1 client speaks), and it
+	// refuses the fallback outright when the list omits it - an h2-only advertisement must not
+	// become an HTTP/1.1 attempt just because the first handshake did not negotiate h2.
+	http1NextProtos, http1FallbackAllowed := http1FallbackPolicy(tlsConfig)
+	return newHTTPSRaw(adapter, logger, dialer, destination, headers, serverAddr, tlsConfig, http1NextProtos, http1FallbackAllowed)
+}
+
+// http1FallbackPolicy derives the fallback ALPN list from the caller's configured list.
+//
+// An empty list expresses no constraint: the caller left ALPN to the transport, so the historical
+// HTTP/1.1-only fallback is kept. A list that names http/1.1 narrows to exactly http/1.1, which is
+// a subset of what the caller permitted. A non-empty list without http/1.1 permits no fallback at
+// all, because the only protocol the fallback can speak was never offered.
+func http1FallbackPolicy(tlsConfig tls.Config) ([]string, bool) {
+	if tlsConfig == nil {
+		return []string{"http/1.1"}, true
+	}
+	configured := tlsConfig.NextProtos()
+	if len(configured) == 0 {
+		return []string{"http/1.1"}, true
+	}
+	for _, protocol := range configured {
+		if protocol == "http/1.1" {
+			return []string{"http/1.1"}, true
+		}
+	}
+	return nil, false
 }
 
 // newHTTPSRaw builds the transport. http1NextProtos is the ALPN list the HTTP/1.1 client offers
 // when the fallback latches; nil keeps the configured list untouched (used only when the caller
 // owns tls.alpn, where narrowing would silently change the user's configuration).
+// http1FallbackAllowed false refuses the fallback instead of dialling it.
 func newHTTPSRaw(
 	adapter dns.TransportAdapter,
 	logger log.ContextLogger,
@@ -148,7 +179,9 @@ func newHTTPSRaw(
 	serverAddr M.Socksaddr,
 	tlsConfig tls.Config,
 	http1NextProtos []string,
+	http1FallbackAllowed bool,
 ) *HTTPSTransport {
+	plainHTTP := plainHTTPDestination(destination)
 	http1Dialer := dialer
 	if tlsConfig != nil {
 		tlsDialer := tls.NewDialer(dialer, tlsConfig)
@@ -156,26 +189,31 @@ func newHTTPSRaw(
 		// A plain HTTP endpoint has no TLS layer to configure; its fallback is the same plain
 		// dialer. Everything else may need a separate HTTP/1.1 handshake, because the connection
 		// the fallback uses must not negotiate h2.
-		if len(http1NextProtos) > 0 && !plainHTTPDestination(destination) {
+		if len(http1NextProtos) > 0 && !plainHTTP {
 			http1Config := tlsConfig.Clone()
 			http1Config.SetNextProtos(http1NextProtos)
 			http1Dialer = tls.NewDialer(dialer, http1Config)
 		}
 		dialer = tlsDialer
 	}
-	// A plain HTTP DoH endpoint (the one Tailscale supplies) cannot negotiate h2 at all. Every
-	// other transport starts eligible for h2 and learns otherwise from a real ALPN result.
-	plainHTTP := plainHTTPDestination(destination)
+	// A plain HTTP DoH endpoint (the one Tailscale supplies) cannot negotiate h2 at all, so it
+	// starts latched and needs no ALPN policy. Every TLS transport either may fall back (with the
+	// narrowed list above) or must refuse it because http/1.1 was never permitted.
+	var http1Refusal error
+	if !http1FallbackAllowed && !plainHTTP {
+		http1Refusal = ErrHTTP1FallbackNotAdvertised
+	}
 	transport := &HTTPSTransport{
 		TransportAdapter: adapter,
 		logger:           logger,
 		dialer:           dialer,
 		http1Dialer:      http1Dialer,
+		http1Refusal:     http1Refusal,
 		destination:      destination,
 		headers:          headers,
 		serverAddr:       serverAddr,
 		plainHTTP:        plainHTTP,
-		transport:        newHTTPSTransportWrapper(dialer, http1Dialer, serverAddr, plainHTTP),
+		transport:        newHTTPSTransportWrapper(dialer, http1Dialer, serverAddr, plainHTTP, http1Refusal),
 	}
 	transport.keepIdle.Store(true)
 	return transport
@@ -241,9 +279,10 @@ func (t *HTTPSTransport) resetTransportLocked() {
 	// plainHTTP=true again, so its HTTP/1.1-only mode is not reopened by a reset.
 	//
 	// http1Dialer is rebuilt too, but from the same source as before: a reset forgets the latch,
-	// it does not forget the ALPN contract that keeps the HTTP/1.1 half from negotiating h2.
+	// it does not forget the ALPN contract that keeps the HTTP/1.1 half from negotiating h2, nor
+	// the refusal that forbids the fallback when http/1.1 was never advertised.
 	oldTransport := t.transport
-	t.transport = newHTTPSTransportWrapper(t.dialer, t.http1Dialer, t.serverAddr, t.plainHTTP)
+	t.transport = newHTTPSTransportWrapper(t.dialer, t.http1Dialer, t.serverAddr, t.plainHTTP, t.http1Refusal)
 	t.transportResetAt = time.Now()
 	oldTransport.Close()
 }
