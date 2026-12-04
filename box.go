@@ -1644,6 +1644,10 @@ func (s *Box) CreatedAt() time.Time {
 
 func (s *Box) CloseIdleConnections() {
 	s.referenceManager.CloseIdleConnections()
+	// The walk is also the deferred budget's documented trigger. See
+	// requestDeferredReclaimAfterIdleWalk for why the request belongs here and not only to the
+	// nodes that implement their own report.
+	s.requestDeferredReclaimAfterIdleWalk()
 }
 
 // DeviceSlept publishes the Apple lifecycle's "the device is going to sleep" fact.

@@ -86,6 +86,31 @@ func (s *Box) DeferredExpansionCount() int {
 	return s.outbound.DeferredExpansionCount()
 }
 
+// requestDeferredReclaimAfterIdleWalk asks the budget for one sweep when the existing idle walk runs.
+//
+// # Why the Box asks, and not only the deferred nodes
+//
+// The policy documents the walk as its first trigger: "a deferred node reports that walk to its
+// owner". Only LazyOutbound can report it (NotifyIdleWalk), because a deferred OUTBOUND is the object
+// that method belongs to. The sweep's namespace is wider than that on purpose - it merges the
+// endpoint manager, so a Heavy WireGuard device is a residency candidate - and an endpoint has no
+// such reporter: it is built by the endpoint manager, not by the deferred seam, so nothing forwards
+// the walk for it.
+//
+// The consequence was measurable: a configuration made only of endpoints (the common phone's one
+// WireGuard endpoint) never requested a sweep at all. The per-unit Heavy cap existed, the sweep
+// would have enforced it, and no trigger ever asked - the device stayed resident until the process
+// died. Asking once per walk closes that without inventing a sampler or a timer: the request carries
+// the same ReclaimCauseIdleWalk the deferred nodes already send, RequestDeferredReclaim debounces it
+// with the policy's own MinInterval, and one sweep covers every object in the namespace (which is
+// also cheaper than the N requests a walk over N deferred nodes currently produces).
+func (s *Box) requestDeferredReclaimAfterIdleWalk() {
+	if s == nil || s.outbound == nil || s.ctx == nil {
+		return
+	}
+	s.outbound.RequestDeferredReclaim(s.ctx, outbound.ReclaimCauseIdleWalk)
+}
+
 // CatalogStats reports the Box's shared record space. It is a diagnostic for the same reason as
 // DeferredExpansionCount: the record bytes and reference count are part of the net cost, not a
 // detail to be inferred from a heap profile.
