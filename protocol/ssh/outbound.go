@@ -32,6 +32,13 @@ func RegisterOutbound(registry *outbound.Registry) {
 	outbound.Register[option.SSHOutboundOptions](registry, C.TypeSSH, NewOutbound)
 }
 
+// sshHandshakeTimeout bounds the SSH transport handshake (ssh.NewClientConn) when the caller's
+// context carries no deadline. It reuses C.TCPTimeout - the same 15-second budget the tree already
+// applies to a pre-authentication peer that accepts a connection and then says nothing - rather than
+// introducing a new tunable. It is a variable only so tests can shrink it, the same pattern the
+// scope's close watchdog uses for C.StopTimeout.
+var sshHandshakeTimeout = C.TCPTimeout
+
 var (
 	_ adapter.InterfaceUpdateListener = (*Outbound)(nil)
 	_ adapter.IdleConnectionKeeper    = (*Outbound)(nil)
@@ -145,20 +152,39 @@ func (s *Outbound) connect(ctx context.Context) (client *ssh.Client, err error) 
 	if err != nil {
 		return nil, err
 	}
-	if ctx.Done() != nil {
-		handshakeConn := conn
-		stopContext := context.AfterFunc(ctx, func() {
-			_ = handshakeConn.Close()
-		})
-		defer func() {
-			if !stopContext() {
-				s.client = nil
-				s.clientConn = nil
-				client = nil
-				err = ctx.Err()
+	// Give the HANDSHAKE a bound of its own.
+	//
+	// The hook below only interrupts when the caller's context is cancelled or already has a
+	// deadline. DialContext callers in this tree routinely pass a context with no deadline, and in
+	// that case ssh.NewClientConn's banner exchange had no bound at all: a peer that completes the
+	// TCP connect and then stays silent parked the outbound forever, holding clientAccess and every
+	// later dial with it. C.TCPTimeout is this tree's existing pre-authentication budget for exactly
+	// that peer shape (see first_read_timeout.go), so the handshake reuses it instead of inventing a
+	// new tunable.
+	//
+	// Both mechanisms stay in force: the timeout above covers the no-deadline caller, while the
+	// AfterFunc still turns the parent context's cancellation into an immediate close.
+	handshakeCtx, cancelHandshake := context.WithTimeout(ctx, sshHandshakeTimeout)
+	defer cancelHandshake()
+	handshakeConn := conn
+	stopContext := context.AfterFunc(handshakeCtx, func() {
+		_ = handshakeConn.Close()
+	})
+	defer func() {
+		if !stopContext() {
+			// The close hook won the race: the socket is already closed, which is what unblocked
+			// ssh.NewClientConn. Drop whatever it returned and report why this dial failed, even if
+			// the handshake happened to complete in the same instant.
+			s.client = nil
+			s.clientConn = nil
+			client = nil
+			if contextErr := ctx.Err(); contextErr != nil {
+				err = contextErr
+			} else {
+				err = E.Cause(context.DeadlineExceeded, "connect to ssh server: handshake timeout after ", sshHandshakeTimeout)
 			}
-		}()
-	}
+		}
+	}()
 	config := &ssh.ClientConfig{
 		User:              s.user,
 		Auth:              s.authMethod,
