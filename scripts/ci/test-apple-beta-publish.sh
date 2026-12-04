@@ -653,6 +653,12 @@ for mode in success failure interrupt; do
   esac
   if any_client_dirty; then
     echo "  FAIL: an interrupted/successful/failed ($mode) run left an Apple checkout dirty" >&2
+    # Name the entries, not just the verdict: the restore can only be reviewed against what stayed
+    # behind, and "dirty" alone cannot tell an unfinished restore from residue an earlier step left.
+    for client in "$submodule_path" "$probe_second"; do
+      [ -e "$client/.git" ] || continue
+      git -C "$client" status --porcelain 2>/dev/null | sed "s|^|    dirty [$client]: |" >&2 || true
+    done
     clean_the_clients
     fail=$((fail + 1))
   else
