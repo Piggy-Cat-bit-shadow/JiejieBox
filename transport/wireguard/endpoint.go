@@ -1175,6 +1175,74 @@ func (e *Endpoint) Close() error {
 	return common.Close(e.tunDevice)
 }
 
+// HeavyChainState is what an owning adapter needs to report this device to a residency budget.
+//
+// # Why the adapter cannot derive it
+//
+// Published, Released, Eligible and the two use counters all live behind stateAccess here, and the
+// adapter must not guess any of them: "published but ineligible" (a system/keepalive shape that can
+// only be brought Down) and "released by idle" (rebuilt on demand) look identical from outside, and
+// reporting either as the other is what makes a budget evict a device it cannot restore or count a
+// device it has already released.
+type HeavyChainState struct {
+	// Eligible reports whether this shape may release the device at all. A shape that cannot must
+	// not be presented as a residency candidate.
+	Eligible bool
+	// Published reports a wireguard-go device is resident right now.
+	Published bool
+	// Released reports the last suspend released the device (it is rebuilt on demand).
+	Released bool
+	// ActiveUses is how many flow-creation calls are inside the stack; a release is refused while
+	// it is non-zero.
+	ActiveUses int
+	// UDPAssociations is how many UDP associations are still open; they need the device and pin it.
+	UDPAssociations int
+	// ReturnPathAttached reports that inbound packets would need the device that a release closes.
+	ReturnPathAttached bool
+}
+
+// HeavyChainState reports the heavy-chain residency described above. It takes the same lock the
+// publish/release paths take and performs no I/O, so a sweep can call it for every endpoint.
+func (e *Endpoint) HeavyChainState() HeavyChainState {
+	if e == nil {
+		return HeavyChainState{}
+	}
+	e.stateAccess.Lock()
+	defer e.stateAccess.Unlock()
+	return HeavyChainState{
+		Eligible:           e.lazyEligible,
+		Published:          e.device.Load() != nil,
+		Released:           e.deferred,
+		ActiveUses:         e.activeUses,
+		UDPAssociations:    int(e.udpAssociations.Load()),
+		ReturnPathAttached: e.returnPath.Load() != nil,
+	}
+}
+
+// EvictHeavyChain releases the device through the SAME suspend path the idle policy uses, and
+// reports whether the device is now released.
+//
+// # Why this is the honest release verb
+//
+// The device is the heavy object, and the documented way to release it is suspend: it refuses while
+// a release would be unsafe (an in-flight flow creation, a live return path, a UDP association) and
+// otherwise closes the wireguard-go device while keeping the stack and its TCP flows. A later packet
+// rebuilds it (rebuildOnTrafficDemand). The return value therefore reports the state AFTER the call
+// rather than "an action was attempted": a refused release is a false, which a budget counts as
+// in-use, not as an eviction.
+func (e *Endpoint) EvictHeavyChain() bool {
+	if e == nil {
+		return false
+	}
+	state := e.HeavyChainState()
+	if !state.Eligible {
+		return false
+	}
+	e.suspend()
+	after := e.HeavyChainState()
+	return !after.Published && after.Released
+}
+
 // lazyState reports whether a heavy chain is published and whether it was released by suspend. It
 // exists for the lifecycle tests and diagnostics, which must distinguish "never built" from
 // "released" without racing the publish.

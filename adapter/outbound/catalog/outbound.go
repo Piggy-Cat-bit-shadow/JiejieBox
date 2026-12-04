@@ -102,6 +102,12 @@ func (c *Constructor) Deferred(ctx context.Context, router adapter.Router, logge
 			return protocol.Build(buildContext, router, logger, tag, retained.Payload())
 		})
 	deferred.SetExpansionEstimate(expansionEstimate)
+	// A catalog node is a rebuildable protocol runtime: kilobytes, so the default unit is the
+	// correct classification. It is stated explicitly because the per-unit budget's object side is
+	// only meaningful if every production construction declares itself; a kind whose expansion is
+	// device-scale must say ResidencyUnitHeavy here instead (see the WireGuard endpoint, which
+	// implements DeferredExpansion directly because it is not built through this seam).
+	deferred.SetExpansionUnit(outbound.ResidencyUnitDefault)
 	return &descriptor{LazyOutbound: deferred, ref: ref, multiplex: facts.Multiplex}, true, nil
 }
 

@@ -197,6 +197,10 @@ func deferredTrojanOutbound(ctx context.Context, router adapter.Router, logger l
 	// reclaim policy's BYTE budget be a real bound for this protocol instead of falling back to the
 	// policy's documented assumption (outbound.DeferredReclaimPolicy.AssumedExpansionBytes).
 	deferred.SetExpansionEstimate(trojanExpansionEstimate)
+	// One expanded Trojan node is a protocol runtime, not a device: the default unit is what the
+	// per-unit budget should hold it to, and stating it keeps the object side of that budget
+	// explicit for every production construction.
+	deferred.SetExpansionUnit(outbound.ResidencyUnitDefault)
 	return &lazyTrojanOutbound{LazyOutbound: deferred}, true, nil
 }
 

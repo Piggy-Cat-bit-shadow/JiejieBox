@@ -208,6 +208,12 @@ type LazyOutbound[T any] struct {
 	// class 576) against a 480 B base (class 480), i.e. each added word costs more than itself at the
 	// boundary - which is why there is one `settled` channel here and not two.
 	expansionEstimate int32
+	// unit is what this expansion costs: the classification the reclamation budget holds heavy and
+	// light objects to different caps by. Zero is ResidencyUnitDefault, which is correct for every
+	// node kind the deferred seam admits today (a rebuildable protocol runtime costs kilobytes).
+	// It is set once at construction by SetExpansionUnit, before the node is published, so a sweep
+	// never reads a half-assigned unit.
+	unit ResidencyUnit
 	// closing distinguishes a Close-in-flight retirement from an Evict-in-flight one. Both use
 	// LazyStateRetiring while their resources are being torn down, but only one of them is allowed
 	// to leave the object revivable: without this, a Close that lands inside Evict's unlocked
@@ -916,6 +922,7 @@ func (lz *LazyOutbound[T]) ExpansionObservation() ExpansionObservation {
 		Conns:          int(lz.conns),
 		EstimatedBytes: int64(lz.expansionEstimate),
 		State:          lz.state,
+		Unit:           lz.unit,
 	}
 	if lz.lastUse != 0 {
 		observation.IdleFor = time.Since(time.Unix(0, lz.lastUse))
@@ -964,6 +971,25 @@ func (lz *LazyOutbound[T]) AcquireExpansionLease() (release func(), ok bool) {
 func (lz *LazyOutbound[T]) SetDeferredReclaimOwner(owner *Manager) {
 	lz.access.Lock()
 	lz.owner = owner
+	lz.access.Unlock()
+}
+
+// SetExpansionUnit records what this expansion costs, so the reclamation policy can hold heavy and
+// light objects to different count caps.
+//
+// It is the object-side half of the per-unit budget: the policy half (MaxExpandedPerUnit, the
+// pressure scaling and the sweep's per-unit accounting) already existed, but nothing in production
+// ever told the policy which unit an object was, so every object counted as ResidencyUnitDefault.
+// A protocol whose expansion is device-scale (a tunnel stack, a WireGuard device) must call this
+// with ResidencyUnitHeavy; a rebuildable protocol runtime leaves it at the default.
+//
+// The unit is a construction property - a protocol does not change how expensive its expansion is
+// at runtime - so setting it after the node is published would make one sweep see two different
+// answers for the same object. It takes the same lock the observation does, which is what keeps
+// that ordering visible: callers set it once, from the constructor, before publishing.
+func (lz *LazyOutbound[T]) SetExpansionUnit(unit ResidencyUnit) {
+	lz.access.Lock()
+	lz.unit = unit
 	lz.access.Unlock()
 }
 

@@ -23,8 +23,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sagernet/sing-box/adapter"
-	"github.com/sagernet/sing-box/adapter/outbound"
 	"github.com/sagernet/wireguard-go/conn"
 	wgTun "github.com/sagernet/wireguard-go/tun"
 
@@ -174,42 +172,45 @@ func TestTheBatchPathKeepsEveryPayloadByteExact(t *testing.T) {
 	d10bSendRound("ipv6 batch", v6, sixEndpoint)
 }
 
-// TestTheWireGuardEndpointIsInvisibleToTheResidencyBudget pins a wiring fact this release's
-// residency work depends on (X01, D10-21), rather than a behaviour that could regress silently.
+// TestTheWireGuardDeviceExposesTheHeavyChainRelease is the production side of the residency
+// wiring, and it replaces an earlier pin that asserted the OPPOSITE.
 //
-// adapter/outbound's sweep now walks the ENDPOINT manager as well as the outbound manager
-// (deferredExpansionCandidates), because a heavy endpoint is exactly what a per-unit budget exists
-// for. But the entry condition is adapter/outbound.DeferredExpansion, and no production endpoint
-// implements it: the only production implementation of ExpansionObservation/Evict is
-// LazyOutbound[T], which reports ResidencyUnitDefault. So a WireGuard device - the heaviest
-// resident object in the tree - is not a residency candidate at all, and no configuration sets
-// MaxExpandedPerUnit.
+// The earlier test certified that a WireGuard device was invisible to the residency budget: no
+// production endpoint implemented DeferredExpansion, so MaxExpandedPerUnit had no heavy object to
+// hold and the heaviest resident object in the tree competed with the 64-node deferred budget it
+// could never fit. That debt is now closed on this side by exposing exactly the two capabilities an
+// owning adapter needs - the state (published/published-and-released/eligible/in use) and the release
+// verb that delegates to the transport's own suspend path. protocol/wireguard.Endpoint reports the
+// Heavy unit and implements DeferredExpansion using them; this test pins this side so a rename cannot
+// make the adapter silently stop delegating.
 //
-// The assertion is deliberately False: if the endpoint ever gains the interface, this fails and the
-// documentation (and the budget's unit classification) has to be updated with it. Until then the
-// heavy endpoint's residency is bounded by nothing in this package.
-func TestTheWireGuardEndpointIsInvisibleToTheResidencyBudget(t *testing.T) {
+// The assertion is deliberately on the PRODUCTION type: the old stub's only job was to prove an
+// interface could be implemented, which is a fact about Go, not about this package.
+func TestTheWireGuardDeviceExposesTheHeavyChainRelease(t *testing.T) {
 	var endpoint *Endpoint
-	_, isDeferred := any(endpoint).(outbound.DeferredExpansion)
-	require.False(t, isDeferred,
-		"the WireGuard endpoint now implements DeferredExpansion; the residency sweep can reach it, "+
-			"so its ExpansionObservation must report ResidencyUnitHeavy and the unit cap must be "+
-			"wired from configuration - flip this pin and update adapter/outbound/reclaim.go")
-	// Control: the interface IS the reachability condition, so a type that implements it must satisfy
-	// the assertion. Without this control the pin above could pass for the wrong reason (a renamed
-	// interface would make every endpoint invisible and this test would still be green).
-	require.Implements(t, (*outbound.DeferredExpansion)(nil), new(d10bDeferredExpansionStub),
-		"a type implementing ExpansionObservation and Evict is no longer a DeferredExpansion, so "+
-			"the pin above asserts nothing about reachability")
+	require.Implements(t, (*heavyChainResidency)(nil), endpoint,
+		"the transport must expose the heavy-chain state and release; protocol/wireguard's "+
+			"DeferredExpansion reporter delegates to exactly these two methods")
+
+	// The control: a type that does not have them must fail the same assertion, or the check above
+	// proves nothing about the interface.
+	require.NotImplements(t, (*heavyChainResidency)(nil), &d10bNoHeavyChain{},
+		"a type without the two capabilities must not satisfy the interface this test asserts")
+
+	// A nil receiver is a legitimate "no transport yet" state: both methods must answer without
+	// panicking, because the adapter can be observed before Start.
+	var absent *Endpoint
+	require.False(t, absent.EvictHeavyChain())
+	require.Equal(t, HeavyChainState{}, absent.HeavyChainState())
 }
 
-// d10bDeferredExpansionStub exists only to prove the interface shape the pin above relies on.
-type d10bDeferredExpansionStub struct {
-	adapter.Outbound
+// heavyChainResidency is the capability the outbound adapter's residency reporter needs from the
+// transport. It is a test-local interface on purpose: the production contract is expressed by the
+// method set, and a named exported interface in this package would be a second place for it to drift.
+type heavyChainResidency interface {
+	HeavyChainState() HeavyChainState
+	EvictHeavyChain() bool
 }
 
-func (s *d10bDeferredExpansionStub) ExpansionObservation() outbound.ExpansionObservation {
-	return outbound.ExpansionObservation{}
-}
-
-func (s *d10bDeferredExpansionStub) Evict() bool { return false }
+// d10bNoHeavyChain is the negative control for the interface assertion above.
+type d10bNoHeavyChain struct{}

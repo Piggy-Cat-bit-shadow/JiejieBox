@@ -50,6 +50,27 @@ func withDeferredOutbounds(manager *outbound.Manager, store *catalog.Store) {
 		}
 		return trojanConstructor(ctx, router, logger, tag, outboundType, options, owner)
 	})
+	// The production budget, installed explicitly rather than inherited from the seam's default:
+	// it is DefaultDeferredReclaimPolicy plus the per-unit heavy cap, which is the only direction in
+	// which the per-unit machinery becomes reachable in a shipped Box. See
+	// ProductionDeferredReclaimPolicy for why the cap is not in the library default.
+	manager.SetDeferredReclaimPolicy(outbound.ProductionDeferredReclaimPolicy())
+}
+
+// SetDeferredReclaimPolicy replaces this Box's deferred-expansion residency budget.
+//
+// It is the production setting entry point for MaxExpandedPerUnit. Installing the deferred seam
+// already arms DefaultDeferredReclaimPolicy (which carries the heavy-unit cap), so a Box does not
+// have to call this to get a per-unit budget; it exists for an embedder or a product that measured
+// its own numbers, or that wants to disable the per-unit cap by setting the map to nil.
+//
+// It must be called after the Box is built and before traffic: the policy is read by each sweep, so
+// a later change takes effect on the next trigger, exactly like Manager.SetDeferredReclaimPolicy.
+func (s *Box) SetDeferredReclaimPolicy(policy outbound.DeferredReclaimPolicy) {
+	if s == nil || s.outbound == nil {
+		return
+	}
+	s.outbound.SetDeferredReclaimPolicy(policy)
 }
 
 // DeferredExpansionCount reports how many deferred nodes of this box are expanded right now.

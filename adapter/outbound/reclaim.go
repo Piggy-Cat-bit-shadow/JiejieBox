@@ -198,6 +198,31 @@ func DefaultDeferredReclaimPolicy() DeferredReclaimPolicy {
 	}
 }
 
+// ProductionDeferredReclaimPolicy is the budget the production Box installs for its own deferred
+// seam: DefaultDeferredReclaimPolicy plus the per-unit count cap.
+//
+// # Why the per-unit cap is a PRODUCTION layer, not the library default
+//
+// The default value is also what an embedder and every unit test of the sweep's arithmetic get, and
+// it has always meant "one global count". Adding a unit map to it would silently change the meaning
+// of a policy a caller constructed for its own numbers, and it would make a test that installs a
+// target cap inherit a second cap it never asked for. The production assembly is the place that
+// KNOWS it is running a Box with endpoint-scale objects (and installs the deferred seam at all), so
+// that is where the cap belongs: box_deferred.go installs this policy together with the seam.
+//
+// # Where the number comes from
+//
+// Device-scale expansions (a WireGuard device, a tunnel stack) cost megabytes each; four of them is
+// the order of the 256 KiB global byte budget divided by that cost, and it is far above the number of
+// heavy endpoints a phone configuration carries. A unit with no entry still falls back to
+// MaxExpanded, and a caller that wants no per-unit accounting sets the map to nil through
+// SetDeferredReclaimPolicy.
+func ProductionDeferredReclaimPolicy() DeferredReclaimPolicy {
+	policy := DefaultDeferredReclaimPolicy()
+	policy.MaxExpandedPerUnit = map[ResidencyUnit]int{ResidencyUnitHeavy: 4}
+	return policy
+}
+
 // pressurized returns the policy as it applies at one pressure level. The levels are resourceguard's,
 // i.e. the same ones the admission gate and the build reservation tighten with: at Armed the budget
 // halves, at Critical it drops to an eighth, always keeping a floor of two so the node a flow is
@@ -325,6 +350,29 @@ func (m *Manager) DisableDeferredReclaim() {
 	state.access.Lock()
 	state.enabled = false
 	state.access.Unlock()
+}
+
+// DeferredReclaimPolicy reports the budget currently installed and whether reclamation is armed.
+//
+// It is a read-only query for diagnostics and for the assembly test that asserts the production
+// policy (DefaultDeferredReclaimPolicy plus the per-unit heavy cap) is what a Box actually installs.
+// It copies the map, so a caller cannot mutate the live policy through the answer.
+func (m *Manager) DeferredReclaimPolicy() (DeferredReclaimPolicy, bool) {
+	if m == nil {
+		return DeferredReclaimPolicy{}, false
+	}
+	state := &m.deferredReclaim
+	state.access.Lock()
+	defer state.access.Unlock()
+	policy := state.policy
+	if policy.MaxExpandedPerUnit != nil {
+		units := make(map[ResidencyUnit]int, len(policy.MaxExpandedPerUnit))
+		for unit, cap := range policy.MaxExpandedPerUnit {
+			units[unit] = cap
+		}
+		policy.MaxExpandedPerUnit = units
+	}
+	return policy, state.enabled
 }
 
 // SetDeferredReclaimPressure installs the pressure source. It must be the process's ONE pressure
