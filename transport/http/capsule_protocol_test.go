@@ -54,6 +54,8 @@ func TestCapsuleProtocolHeaderSemantics(t *testing.T) {
 		{name: "true with OWS", values: []string{"  ?1  "}, declared: true},
 		{name: "true with an unknown parameter", values: []string{"?1;foo=bar"}, declared: true},
 		{name: "true with a bare parameter", values: []string{"?1;foo"}, declared: true},
+		{name: "true with a quoted comma in a parameter", values: []string{`?1;extension="a,b"`}, declared: true},
+		{name: "true with a quoted semicolon in a parameter", values: []string{`?1;extension="a;b"`}, declared: true},
 		{name: "absent", values: nil, declared: false},
 		{name: "false is the same as absent", values: []string{"?0"}, declared: false},
 		{name: "not a Boolean", values: []string{"?2"}, declared: false},

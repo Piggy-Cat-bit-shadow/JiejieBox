@@ -58,16 +58,43 @@ func capsuleProtocolDeclared(header http.Header) bool {
 		return false
 	}
 	value := values[0]
-	if strings.Contains(value, ",") {
+	// Drop the item's parameters before looking at the value: RFC 9297 §3.4 requires
+	// receivers to ignore unknown parameters without invalidating the item, and a parameter
+	// may legally carry a quoted string with a comma inside it (`?1;extension="a,b"`). Only a
+	// comma in the ITEM portion makes the field a List. The scan respects quoted strings so a
+	// comma inside quotes is not mistaken for a separator.
+	if item, isList := structuredItemBeforeParameters(value); isList {
 		// A list on a single line is also a List.
 		return false
-	}
-	if semicolon := strings.IndexByte(value, ';'); semicolon >= 0 {
-		// Drop the item's parameters: RFC 9297 §3.4 requires receivers to ignore
-		// unknown parameters without invalidating the value.
-		value = value[:semicolon]
+	} else {
+		value = item
 	}
 	return strings.TrimSpace(value) == "?1"
+}
+
+// structuredItemBeforeParameters returns the part of a structured-field line before its
+// parameters, and whether the line is a List (a comma outside a quoted string).
+func structuredItemBeforeParameters(value string) (string, bool) {
+	inQuotes := false
+	for index := 0; index < len(value); index++ {
+		switch value[index] {
+		case '"':
+			// A backslash escapes the next character inside a quoted string.
+			if inQuotes && index > 0 && value[index-1] == '\\' {
+				continue
+			}
+			inQuotes = !inQuotes
+		case ',':
+			if !inQuotes {
+				return value, true
+			}
+		case ';':
+			if !inQuotes {
+				return value[:index], false
+			}
+		}
+	}
+	return value, false
 }
 
 // requireCapsuleProtocol validates a successful (101/2xx) MASQUE tunnel response.
