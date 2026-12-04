@@ -213,11 +213,18 @@ func TestSuccessfulPacketFlowHandoverClosesOnlyItsDuplicate(t *testing.T) {
 	// The classification is the thing under test, so assert it before the publish path can hide a
 	// wrong branch behind a later failure: a socketpair must NOT answer as a utun (XNU routes
 	// option 2 to LOCAL_PEERPID on a UNIX socket), and it must answer as a packet flow.
-	tunnelName, nameErr := getTunnelName(pair.core)
-	require.Error(t, nameErr, "a UNIX socketpair must not answer the utun interface-name query")
-	require.Empty(t, tunnelName)
-	require.True(t, isPacketFlowDescriptor(pair.core),
-		"the real probe must classify a connected AF_UNIX datagram socketpair as a packet flow")
+	//
+	// Darwin only. isPacketFlowDescriptor is the Apple PacketFlow probe; on Linux the production
+	// answer is a deliberate false (a handed-over descriptor is a real TUN there, not a bridge),
+	// so asking the Linux build for true asserts the wrong platform's contract. The Darwin-only
+	// case below exercises the real probe end to end.
+	if runtime.GOOS == "darwin" {
+		tunnelName, nameErr := getTunnelName(pair.core)
+		require.Error(t, nameErr, "a UNIX socketpair must not answer the utun interface-name query")
+		require.Empty(t, tunnelName)
+		require.True(t, isPacketFlowDescriptor(pair.core),
+			"the real probe must classify a connected AF_UNIX datagram socketpair as a packet flow")
+	}
 
 	baseline := countOpenDescriptors(t)
 	device, err := wrapper.publishHandedOverInterface(options, pair.core)
