@@ -25,10 +25,10 @@ PYTHON = sys.executable or "python3"
 PASSED = 0
 FAILED = 0
 
-PIN_ONE = "1" * 12
-PIN_NATIVE = "2" * 12
-PIN_CLIENT = "3" * 12
-PIN_NESTED = "4" * 12
+PIN_ONE = "1" * 40
+PIN_NATIVE = "2" * 40
+PIN_CLIENT = "3" * 40
+PIN_NESTED = "4" * 40
 
 
 def check(name, condition, detail=""):
@@ -105,7 +105,7 @@ def observed_tips(dash_relation="behind"):
          "relation": "identical", "policy": "controlled", "observed_at": "2026-11-12"},
         {"repo": "owner/app", "branch": "main", "tip": PIN_CLIENT, "pin": PIN_CLIENT,
          "relation": "identical", "policy": "update", "observed_at": "2026-11-12"},
-        {"repo": "owner/dash", "branch": "main", "tip": "5" * 12, "pin": PIN_NESTED,
+        {"repo": "owner/dash", "branch": "main", "tip": "5" * 40, "pin": PIN_NESTED,
          "relation": dash_relation, "policy": "report", "observed_at": "2026-11-12"},
     ]
 
@@ -273,7 +273,7 @@ def case_moved_pin_without_a_run_fails():
     fixture = Fixture()
     try:
         fixture.write_runs([parent_run(fixture.head(), 12)])
-        moved = lock(client_pin="6" * 12)
+        moved = lock(client_pin="6" * 40)
         fixture._write("release/source-lock.json", moved)
         fixture.commit("move a client pin without a run")
         result = fixture.run(expect=1)
@@ -347,7 +347,7 @@ def case_identical_claim_that_disagrees_fails():
     fixture = Fixture()
     try:
         tips = observed_tips()
-        tips[0] = dict(tips[0], tip="7" * 12, relation="identical")
+        tips[0] = dict(tips[0], tip="7" * 40, relation="identical")
         fixture.write_runs([parent_run(fixture.head(), 18)], tips=tips)
         result = fixture.run(expect=1)
         check("identical: pin != tip under a claimed identical fails",
@@ -402,9 +402,9 @@ def case_undeclared_pin_fails():
     fixture = Fixture()
     try:
         data = lock()
-        data["go_modules"].append({"module": "example.com/two", "pinned": "8" * 12,
+        data["go_modules"].append({"module": "example.com/two", "pinned": "8" * 40,
                                    "target": "github.com/owner/two",
-                                   "version": "v0.0.0-20260101000000-" + "8" * 12})
+                                   "version": "v0.0.0-20260101000000-" + "8" * 40})
         fixture._write("release/source-lock.json", data)
         fixture.commit("add a pin the manifest does not describe")
         fixture.write_runs([parent_run(fixture.head(), 25)])
@@ -427,7 +427,7 @@ def case_moved_gitlink_and_stale_observation_fails():
     fixture = Fixture()
     try:
         data = lock()
-        data["clients"][0]["pinned"] = "9" * 12
+        data["clients"][0]["pinned"] = "9" * 40
         fixture._write("release/source-lock.json", data)
         fixture.commit("client gitlink moved without a fresh observation")
         fixture.write_runs([parent_run(fixture.head(), 26)])
@@ -436,7 +436,7 @@ def case_moved_gitlink_and_stale_observation_fails():
               "owner/app" in result.stdout and "the lock now pins" in result.stdout,
               result.stdout[-500:])
         tips = observed_tips()
-        tips[2] = dict(tips[2], pin="9" * 12, tip="9" * 12)
+        tips[2] = dict(tips[2], pin="9" * 40, tip="9" * 40)
         fixture.write_runs([parent_run(fixture.head(), 27)], tips=tips)
         result = fixture.run(expect=0)
         check("client: the refreshed observation makes the same lock pass",
