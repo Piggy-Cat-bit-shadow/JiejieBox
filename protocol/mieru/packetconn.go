@@ -143,8 +143,20 @@ func newUDPStreamConn(conn net.Conn, destination M.Socksaddr) *udpStreamConn {
 }
 
 func (c *udpStreamConn) Read(p []byte) (int, error) {
-	n, _, err := c.framer.readFrame(p)
-	return n, err
+	for {
+		n, _, err := c.framer.readFrame(p)
+		if err == nil {
+			return n, nil
+		}
+		// A datagram that does not fit is a DROP, not an end of stream. This view presents one
+		// datagram per Read, so there is no way to report "truncated" without also ending the
+		// reader; returning the error here would let ONE oversized datagram tear down the
+		// connected UDP stream. The frame has already been consumed by readFrame, so skipping
+		// it leaves the association synchronized (HP2-C07).
+		if !N.IsPacketTooBig(err) {
+			return n, err
+		}
+	}
 }
 
 func (c *udpStreamConn) Write(p []byte) (int, error) {

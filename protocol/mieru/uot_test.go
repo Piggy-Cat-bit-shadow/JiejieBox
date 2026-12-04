@@ -14,6 +14,7 @@ import (
 
 	"github.com/sagernet/sing/common/buf"
 	M "github.com/sagernet/sing/common/metadata"
+	N "github.com/sagernet/sing/common/network"
 
 	mierucommon "github.com/enfein/mieru/v3/apis/common"
 	mierumodel "github.com/enfein/mieru/v3/apis/model"
@@ -216,8 +217,8 @@ func TestFrameSequenceStaysAligned(t *testing.T) {
 
 // TestOversizedFrameIsDrained verifies that a frame larger than the caller's
 // buffer advances the stream by the whole frame, so the next read is still
-// aligned. This is the difference between a short buffer and a corrupt
-// association.
+// aligned, and that the drop is CLASSIFIED the way the packet loops expect
+// (HP2-C07: the classification is what keeps the association alive).
 func TestOversizedFrameIsDrained(t *testing.T) {
 	destination := M.SocksaddrFrom(netip.MustParseAddr("203.0.113.5"), 9)
 	large := bytes.Repeat([]byte{0xab}, 60000)
@@ -235,7 +236,9 @@ func TestOversizedFrameIsDrained(t *testing.T) {
 	}()
 	shortBuffer := make([]byte, 16)
 	_, _, err := readUOTFrame(serverConn, shortBuffer)
-	require.ErrorIs(t, err, io.ErrShortBuffer)
+	require.True(t, N.IsPacketTooBig(err),
+		"an oversized frame must be a datagram to drop, not an unclassified error "+
+			"that ends the packet loop; got %v", err)
 
 	received := make([]byte, 16)
 	n, _, err := readUOTFrame(serverConn, received)
@@ -243,10 +246,11 @@ func TestOversizedFrameIsDrained(t *testing.T) {
 	require.Equal(t, small, received[:n])
 }
 
-// TestOversizedFrameRejectsBadSuffix keeps the short-buffer path honest: a
-// frame that is too large for the caller still has to end in 0xff. The old
-// drain discarded one byte without checking it, so a malformed suffix was
-// reported as a plain short buffer.
+// TestOversizedFrameRejectsBadSuffix keeps the drain path honest: a frame that
+// is too large for the caller still has to end in 0xff. The old drain discarded
+// one byte without checking it, so a malformed suffix was reported as a plain
+// short buffer. A bad suffix is a BROKEN STREAM and must not be classified as a
+// droppable datagram, or the packet loop would skip a desynchronised stream.
 func TestOversizedFrameRejectsBadSuffix(t *testing.T) {
 	destination := M.SocksaddrFrom(netip.MustParseAddr("203.0.113.6"), 10)
 	var frame bytes.Buffer
@@ -255,7 +259,9 @@ func TestOversizedFrameRejectsBadSuffix(t *testing.T) {
 	encoded[len(encoded)-1] = 0x00
 	_, _, err := readUOTFrame(bytes.NewReader(encoded), make([]byte, 16))
 	require.Error(t, err)
-	require.NotErrorIs(t, err, io.ErrShortBuffer)
+	require.False(t, N.IsPacketTooBig(err),
+		"a malformed suffix must fail the association, not be silently dropped as a "+
+			"too-large datagram")
 }
 
 // TestFrameLengthEnvelope checks the exact bytes of a minimal frame, so a

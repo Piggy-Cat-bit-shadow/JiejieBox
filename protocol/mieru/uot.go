@@ -10,6 +10,7 @@ import (
 
 	"github.com/sagernet/sing/common/buf"
 	M "github.com/sagernet/sing/common/metadata"
+	N "github.com/sagernet/sing/common/network"
 
 	mierumodel "github.com/enfein/mieru/v3/apis/model"
 )
@@ -145,7 +146,14 @@ func (f *uotFramer) readFrame(p []byte) (int, M.Socksaddr, error) {
 		if f.suffix[0] != uotFrameSuffix {
 			return 0, M.Socksaddr{}, fmt.Errorf("mieru: UDP frame suffix 0x%02x is not 0xff", f.suffix[0])
 		}
-		return 0, destination, io.ErrShortBuffer
+		// The frame was consumed IN FULL above - payload and suffix are drained and
+		// validated - so this is a datagram that does not fit the caller's buffer, not a
+		// malformed stream. Report exactly that. `io.ErrShortBuffer` was not recognised by
+		// the framework's packet loops, which only continue on
+		// `N.IsPacketTooBig(err)`/`common/bufio.CopyPacketConn`, so a single oversized
+		// datagram tore down the whole UDP association even though the framing stayed in
+		// sync (HP2-C07). UDP semantics: drop the datagram, keep the association.
+		return 0, destination, N.ErrPacketTooBig
 	}
 	if _, err = io.ReadFull(f.reader, p[:payloadLength]); err != nil {
 		return 0, M.Socksaddr{}, err
