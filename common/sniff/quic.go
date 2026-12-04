@@ -368,7 +368,10 @@ find:
 	// common/sniff/tls.go): the SNI in a QUIC ClientHello is peer-chosen and validated for structure
 	// only, so `1.2.3.4` or `[::1]` would otherwise be written into the domain plane as a domain.
 	// The old oracle for this family is LX 19f57607.
-	metadata.Domain = M.ParseSocksaddrHostPort(fingerprint.ServerName, 0).Fqdn
+	//
+	// The write goes through publishSniffedDomain, which leaves the caller's known Domain alone when
+	// the SNI parses to nothing (an absent SNI, or an address literal): see its comment.
+	publishSniffedDomain(metadata, M.ParseSocksaddrHostPort(fingerprint.ServerName, 0).Fqdn)
 	for metadata.Client == "" {
 		if frames.count == 1 {
 			metadata.Client = C.ClientFirefox

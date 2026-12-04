@@ -36,6 +36,29 @@ func Skip(metadata *adapter.InboundContext) bool {
 	return false
 }
 
+// publishSniffedDomain writes a name a sniffer parsed into the domain plane, and leaves the plane
+// untouched when the parse produced no name.
+//
+// # Why an empty parse must not be written
+//
+// metadata.Domain can already hold the name the flow is for: the inbound knows its destination when
+// it is a domain, and that value is identity. A sniffer that could not extract a name has learned
+// nothing about it, so writing the empty string is not publishing a fact - it is erasing one. The
+// inputs where that happens are ordinary, not exotic: HTTP/1.0 carries no Host header, a ClientHello
+// may omit SNI (ECH, an address-literal target, a peer that simply does not send it), and an
+// address-literal Host/SNI parses to an empty Fqdn by design (LX 19f57607).
+//
+// # What is still written
+//
+// A non-empty Fqdn replaces the caller's value exactly as before: the normalization contract of
+// http.go, tls.go and quic.go is unchanged, and so is the rejection of IP literals as domains.
+func publishSniffedDomain(metadata *adapter.InboundContext, domain string) {
+	if domain == "" {
+		return
+	}
+	metadata.Domain = domain
+}
+
 // DefaultStreamSniffers is the plan a sniff action runs when it names no stream sniffer.
 //
 // The order is the order the parsers are tried in, and it is kept here rather than at the call

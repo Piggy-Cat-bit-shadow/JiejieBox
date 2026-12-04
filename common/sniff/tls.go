@@ -111,7 +111,10 @@ func TLSClientHello(ctx context.Context, metadata *adapter.InboundContext, reade
 		// Metadata.Domain is consumed by domain route rules, by the connections API and by the logs,
 		// and a non-empty Domain also disables the direct fast path - so a client could steer its own
 		// classification by choosing what to put in the field.
-		metadata.Domain = M.ParseSocksaddrHostPort(clientHello.ServerName, 0).Fqdn
+		//
+		// The write goes through publishSniffedDomain, which leaves the caller's known Domain alone
+		// when the SNI parses to nothing (an absent SNI, or an address literal): see its comment.
+		publishSniffedDomain(metadata, M.ParseSocksaddrHostPort(clientHello.ServerName, 0).Fqdn)
 		return nil
 	}
 	if errors.Is(err, io.ErrUnexpectedEOF) {

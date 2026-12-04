@@ -101,7 +101,7 @@ func HTTPHost(_ context.Context, metadata *adapter.InboundContext, reader io.Rea
 		}
 	}
 	metadata.Protocol = C.ProtocolHTTP
-	metadata.Domain = M.ParseSocksaddr(request.Host).Fqdn
+	publishSniffedDomain(metadata, M.ParseSocksaddr(request.Host).Fqdn)
 	return nil
 }
 
