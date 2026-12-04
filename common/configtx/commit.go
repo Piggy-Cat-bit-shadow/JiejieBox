@@ -30,6 +30,15 @@ const (
 // that has NOT reached the commit point yet. Recovery uses it to avoid promoting that candidate.
 type commitCandidate struct {
 	Revision string `json:"revision"`
+	// WroteReferences reports that this commit wrote the revision's sidecar entry before it wrote
+	// the marker. Recovery may remove that entry with the marker only when it did. An
+	// empty-reference commit writes no entry (it must not erase a previous combination's exact
+	// versions before the commit point), so whatever the sidecar holds for the revision belongs to
+	// the previous, still valid combination and must survive the rollback.
+	//
+	// Nil means the marker predates this field: those commits wrote their entry before the marker,
+	// so recovery keeps the old removal behaviour for them.
+	WroteReferences *bool `json:"wroteReferences,omitempty"`
 }
 
 func (s *Store) readCommitCandidate() (*commitCandidate, error) {
@@ -50,8 +59,8 @@ func (s *Store) readCommitCandidate() (*commitCandidate, error) {
 	return &candidate, nil
 }
 
-func (s *Store) writeCommitCandidate(revision string) error {
-	encoded, err := json.Marshal(commitCandidate{Revision: revision})
+func (s *Store) writeCommitCandidate(revision string, wroteReferences bool) error {
+	encoded, err := json.Marshal(commitCandidate{Revision: revision, WroteReferences: &wroteReferences})
 	if err != nil {
 		return err
 	}
@@ -113,7 +122,7 @@ func (s *Store) previousCombination() *committedGeneration {
 		return nil
 	}
 	previous := committedGeneration{Content: string(current), Revision: digestOf(current)[:16]}
-	if stored, err := s.References(previous.Revision); err == nil && len(stored) > 0 {
+	if stored, err := s.sidecarReferences(previous.Revision); err == nil && len(stored) > 0 {
 		previous.References = stored
 	}
 	return &previous
@@ -127,7 +136,7 @@ func (s *Store) commitCombined(staged *Staged, pending []byte, references map[st
 	// dependency versions reuses the previous revision, so writing the candidate's references
 	// overwrites the previous combination's entry; capture it now so a failed commit can put it
 	// back instead of deleting the old exact versions.
-	previousReferences, _ := s.References(staged.Revision)
+	previousReferences, _ := s.sidecarReferences(staged.Revision)
 	record := &commitRecord{
 		Current: committedGeneration{
 			Content:    string(pending),
@@ -154,20 +163,30 @@ func (s *Store) commitCombined(staged *Staged, pending []byte, references map[st
 		}
 	}
 	// References first: if this fails, the legacy active still points at the previous document.
-	if err := s.writeReferencesLocked(staged.Revision, references); err != nil {
+	// A commit that carries no references does not touch the sidecar at all; the marker records
+	// that, so a recovery never deletes an entry this commit did not write.
+	writesReferences := hasReferences(references)
+	wroteReferences, referenceErr := s.writeReferencesLocked(staged.Revision, references)
+	if referenceErr != nil {
 		removeTemp()
 		result.Persisted = false
-		result.Warning = "references were not saved: " + err.Error()
+		result.Warning = "references were not saved: " + referenceErr.Error()
 		return result
 	}
 	cleanupCandidate := func() { _ = s.remove(commitCandidateName) }
 	// restoreReferences undoes the reference sidecar write: the entry that was there before this
-	// commit for the same revision, or removal when there was none.
+	// commit for the same revision, or removal when there was none. A commit that carried no
+	// references never wrote the entry, so there is nothing to undo - and removing it would delete
+	// an older combination's exact versions that this commit never covered.
 	restoreReferences := func() error {
+		if !writesReferences {
+			return nil
+		}
 		if len(previousReferences) == 0 {
 			return s.removeReferencesLocked(staged.Revision)
 		}
-		return s.writeReferencesLocked(staged.Revision, previousReferences)
+		_, err := s.writeReferencesLocked(staged.Revision, previousReferences)
+		return err
 	}
 	// cleanupPublished runs only after the legacy active document has been put back: the marker
 	// is recovery state and must outlive a failed restore.
@@ -177,7 +196,7 @@ func (s *Store) commitCombined(staged *Staged, pending []byte, references map[st
 	}
 	// The marker is written BEFORE the legacy active is replaced: if the process dies between the
 	// two, recovery can tell that active.json is an uncommitted candidate and must not promote it.
-	if err := s.writeCommitCandidate(staged.Revision); err != nil {
+	if err := s.writeCommitCandidate(staged.Revision, wroteReferences); err != nil {
 		removeTemp()
 		_ = restoreReferences()
 		result.Persisted = false

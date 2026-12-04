@@ -272,6 +272,91 @@ func TestSameRevisionCandidateRecoveryDoesNotReportTheRejectedReferences(t *test
 	require.Empty(t, stored, "the rejected combination's references are removed with its marker")
 }
 
+// TestAnEmptyReferenceCommitSupersedesTheSidecarEntryForTheSameRevision is C1a, store side. A
+// successful commit of the SAME document with no references must be what the sidecar readers see:
+// the combined record names that revision with no references, while the legacy sidecar still holds
+// the entry the previous combination wrote. Before the fix every reader of the sidecar returned the
+// old versions even though Recover (the record) said none.
+func TestAnEmptyReferenceCommitSupersedesTheSidecarEntryForTheSameRevision(t *testing.T) {
+	directory := t.TempDir()
+	store, err := Open(directory, Options{Validator: jsonValidator})
+	require.NoError(t, err)
+	document := []byte(`{"config":"same"}`)
+	oldReferences := map[string]string{"gate": "digest-old"}
+
+	stagedFirst, err := store.Stage(document)
+	require.NoError(t, err)
+	_, err = store.CommitWithReferences(stagedFirst, oldReferences)
+	require.NoError(t, err)
+
+	// The same document text carries no references the second time (every artifact was released).
+	stagedSecond, err := store.Stage(document)
+	require.NoError(t, err)
+	require.Equal(t, stagedFirst.Revision, stagedSecond.Revision,
+		"the same document text reuses the revision, which is what makes the stale entry visible")
+	result, err := store.CommitWithReferences(stagedSecond, nil)
+	require.NoError(t, err)
+	require.True(t, result.Persisted)
+
+	// RED before the fix: the sidecar still named the old versions for this revision.
+	stored, err := store.References(stagedSecond.Revision)
+	require.NoError(t, err)
+	require.Empty(t, stored,
+		"the authoritative record names no references, so the sidecar lookup must not either")
+
+	// A restart must agree: the same lookup is what the daemon's recovery seeding performs.
+	reopened, err := Open(directory, Options{Validator: jsonValidator})
+	require.NoError(t, err)
+	recovery, err := reopened.Recover()
+	require.NoError(t, err)
+	require.True(t, recovery.Combined)
+	require.Equal(t, document, recovery.Active)
+	require.Empty(t, recovery.References)
+	stored, err = reopened.References(stagedSecond.Revision)
+	require.NoError(t, err)
+	require.Empty(t, stored, "a fresh handle must report the same empty reference set")
+}
+
+// TestAnInterruptedEmptyReferenceCommitKeepsThePreviousReferences is C1a, recovery side. The
+// authoritative record is damaged, and the next commit - the same document with NO references - is
+// interrupted after its candidate marker was written but before the record was published. That
+// commit never wrote the sidecar entry, so the entry still describes the previous, still valid
+// combination; recovery must not delete it while rolling the uncommitted candidate back.
+func TestAnInterruptedEmptyReferenceCommitKeepsThePreviousReferences(t *testing.T) {
+	directory := t.TempDir()
+	document := []byte(`{"config":"same"}`)
+	revision := digestOf(document)[:16]
+	oldReferences := map[string]string{"gate": "digest-old"}
+
+	store, err := Open(directory, Options{Validator: jsonValidator})
+	require.NoError(t, err)
+	staged, err := store.Stage(document)
+	require.NoError(t, err)
+	_, err = store.CommitWithReferences(staged, oldReferences)
+	require.NoError(t, err)
+
+	// The record is no longer readable: recovery has to fall back to the legacy files.
+	require.NoError(t, os.WriteFile(filepath.Join(directory, commitName), []byte("{not json"), 0o644))
+
+	// Same document, no references, killed between the candidate marker and the commit point.
+	stageAndCrash(t, directory, document, nil)
+
+	recovery := recoverFresh(t, directory)
+	require.True(t, recovery.RolledBack)
+	require.Equal(t, document, recovery.Active, "the previous complete combination is what starts")
+	// RED before the fix: the rollback removed the revision's sidecar entry although this commit
+	// never covered it, losing the previous combination's exact versions.
+	require.Equal(t, oldReferences, recovery.References,
+		"the previous combination's references are still valid and must be reported")
+
+	reopened, err := Open(directory, Options{Validator: jsonValidator})
+	require.NoError(t, err)
+	stored, err := reopened.References(revision)
+	require.NoError(t, err)
+	require.Equal(t, oldReferences, stored,
+		"an interrupted empty-reference commit must not delete the old sidecar entry")
+}
+
 func TestCommitWithoutReferencesSupersedesTheOldRecord(t *testing.T) {
 	directory := t.TempDir()
 	store, err := Open(directory, Options{Validator: jsonValidator})

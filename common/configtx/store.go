@@ -366,6 +366,9 @@ func (s *Store) Recover() (*Recovery, error) {
 			recovery.Warning = candidateErr.Error()
 		}
 	} else if candidate != nil {
+		// A marker from a build that predates the field means the commit wrote its references
+		// before the marker, which is what the old removal behaviour assumed.
+		candidateWroteReferences := candidate.WroteReferences == nil || *candidate.WroteReferences
 		candidateActive, readErr := os.ReadFile(s.path(activeName))
 		if readErr == nil && digestOf(candidateActive)[:16] == candidate.Revision {
 			previous, previousErr := os.ReadFile(s.path(lastGoodName))
@@ -382,15 +385,17 @@ func (s *Store) Recover() (*Recovery, error) {
 				recovery.RolledBack = true
 				recovery.Active = previous
 				previousRevision := digestOf(previous)[:16]
-				if previousRevision == candidate.Revision {
-					// The candidate reused the previous document's revision, so writing its
-					// references overwrote the previous combination's entry before the marker
-					// existed. Those exact versions are no longer on disk; reporting the
-					// candidate's versions as the recovered document's would pin artifacts the
-					// document never used. Recovery reports none instead.
+				if previousRevision == candidate.Revision && candidateWroteReferences {
+					// The candidate reused the previous document's revision and overwrote its
+					// sidecar entry before the marker existed. Those exact versions are no longer
+					// on disk; reporting the candidate's versions as the recovered document's
+					// would pin artifacts the document never used. Recovery reports none (and
+					// removes the rejected entry) instead.
 					recovery.References = nil
 				} else {
-					recovery.References, _ = s.References(previousRevision)
+					// The entry on disk is the previous combination's: either the candidate used
+					// another revision, or it carried no references and never touched this one.
+					recovery.References, _ = s.sidecarReferences(previousRevision)
 				}
 			} else {
 				// First commit: there is no previous document, so an empty store is the truth.
@@ -402,14 +407,22 @@ func (s *Store) Recover() (*Recovery, error) {
 				}
 				recovery.ActiveCleared = true
 			}
-			_ = s.removeReferencesLocked(candidate.Revision)
+			// Only a commit that actually wrote the sidecar entry may take it away: an
+			// empty-reference commit never wrote it, so whatever is there belongs to an older
+			// combination that is still valid.
+			if candidateWroteReferences {
+				_ = s.removeReferencesLocked(candidate.Revision)
+			}
 			_ = s.remove(commitCandidateName)
 			return recovery, nil
 		}
 		// The candidate marker is stale (the atomic active replacement never happened): drop it and
 		// the references it wrote. They describe a document that never reached the store, and a
-		// later recovery must not be able to pin them by revision.
-		_ = s.removeReferencesLocked(candidate.Revision)
+		// later recovery must not be able to pin them by revision. When the commit carried no
+		// references it wrote none, and an entry that is there predates it.
+		if candidateWroteReferences {
+			_ = s.removeReferencesLocked(candidate.Revision)
+		}
 		_ = s.remove(commitCandidateName)
 	}
 	active, activeErr := os.ReadFile(s.path(activeName))
@@ -419,7 +432,7 @@ func (s *Store) Recover() (*Recovery, error) {
 		// The legacy sidecar still names this document's exact dependencies. It is not the
 		// authoritative record (there is none), but reporting it here keeps Recovery self-contained
 		// instead of making every caller repeat the lookup.
-		recovery.References, _ = s.References(digestOf(active)[:16])
+		recovery.References, _ = s.sidecarReferences(digestOf(active)[:16])
 		return recovery, nil
 	}
 	lastGood, lastGoodErr := os.ReadFile(s.path(lastGoodName))
