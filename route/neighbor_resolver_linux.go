@@ -3,10 +3,10 @@
 package route
 
 import (
+	"errors"
 	"net"
 	"net/netip"
 	"os"
-	"slices"
 	"sync"
 	"time"
 
@@ -15,7 +15,6 @@ import (
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/logger"
 
-	"github.com/jsimonetti/rtnetlink"
 	"github.com/mdlayher/netlink"
 	"golang.org/x/sys/unix"
 )
@@ -28,6 +27,39 @@ var defaultLeaseFiles = []string{
 	"/var/lib/kea/kea-leases6.csv",
 }
 
+// defaultNeighborTableOverrunReloadInterval is the debounce on the full neighbor-table read that
+// repairs a netlink receive overrun.
+//
+// # Why a full read is needed at all
+//
+// The subscription socket receives every RTM_NEWNEIGH/RTM_DELNEIGH in the neighbor group. When the
+// kernel cannot enqueue one for this socket - its receive buffer is full, which is the ordinary
+// consequence of the process being descheduled while the neighborhood churns - the socket reports
+// ENOBUFS and the dropped messages are GONE. There is no per-message recovery: the increments and
+// the deletes that were dropped are indistinguishable from changes that never happened, and the
+// cached table stays wrong until a full dump replaces it. Upstream fixed the same defect in
+// 6db3f11263 by re-reading on the error branch.
+//
+// # Why the debounce
+//
+// A burst of churn can produce ENOBUFS on every read for as long as it lasts. Each recovery is a
+// netlink dump of the whole neighbor table, and an undebounced implementation turns an overrun storm
+// into a dump storm against the same kernel that is already dropping messages. One dump per interval
+// is enough: the subscription keeps delivering the updates that DO arrive, so the table is never
+// more than one interval behind a dropped one.
+const defaultNeighborTableOverrunReloadInterval = 2 * time.Second
+
+// neighborUpdateConnection is the subscription socket the resolver reads.
+//
+// *netlink.Conn is the production implementation. The interface exists so the overrun recovery can be
+// driven by a scripted connection: the failure mode is a kernel drop, which a test cannot provoke
+// deterministically against the real socket.
+type neighborUpdateConnection interface {
+	SetReadDeadline(time.Time) error
+	Receive() ([]netlink.Message, error)
+	Close() error
+}
+
 type neighborResolver struct {
 	logger          logger.ContextLogger
 	leaseFiles      []string
@@ -38,6 +70,15 @@ type neighborResolver struct {
 	macToHostname   map[string]string
 	watcher         *fswatch.Watcher
 	done            chan struct{}
+	// listNeighborTable, when set, replaces the full neighbor-table read. Nil in production, where
+	// the read is ReadNeighborEntries. A test sets it to prove that an overrun causes the read
+	// rather than only a log line.
+	listNeighborTable func() (map[netip.Addr]net.HardwareAddr, error)
+	// dialNeighborUpdates, when set, replaces the NETLINK_ROUTE subscription dial. Nil in production.
+	dialNeighborUpdates func() (neighborUpdateConnection, error)
+	// overrunReloadInterval is the debounce for the overrun recovery. Zero means the production
+	// default; a test sets it to prove both halves of the debounce.
+	overrunReloadInterval time.Duration
 }
 
 func newNeighborResolver(resolverLogger logger.ContextLogger, leaseFiles []string) (adapter.NeighborResolver, error) {
@@ -61,7 +102,7 @@ func newNeighborResolver(resolverLogger logger.ContextLogger, leaseFiles []strin
 }
 
 func (r *neighborResolver) Start() error {
-	err := r.loadNeighborTable()
+	_, err := r.reloadNeighborTable()
 	if err != nil {
 		r.logger.Warn(E.Cause(err, "load neighbor table"))
 	}
@@ -143,50 +184,98 @@ func (r *neighborResolver) LookupHostname(address netip.Addr) (string, bool) {
 	return "", false
 }
 
-func (r *neighborResolver) loadNeighborTable() error {
-	connection, err := rtnetlink.Dial(nil)
+// readNeighborTable is the full neighbor-table read, as one value.
+//
+// It replaces the cached map rather than merging into it: an overrun recovery must REMOVE the entries
+// that were deleted while messages were being dropped, and a merge would keep them forever. The same
+// replacement is what Start does, where the map is empty anyway.
+func (r *neighborResolver) readNeighborTable() (map[netip.Addr]net.HardwareAddr, error) {
+	if r.listNeighborTable != nil {
+		return r.listNeighborTable()
+	}
+	entries, err := ReadNeighborEntries()
 	if err != nil {
-		return E.Cause(err, "dial rtnetlink")
+		return nil, err
 	}
-	defer connection.Close()
-	neighbors, err := connection.Neigh.List()
-	if err != nil {
-		return E.Cause(err, "list neighbors")
+	table := make(map[netip.Addr]net.HardwareAddr, len(entries))
+	for _, entry := range entries {
+		table[entry.Address] = entry.MACAddress
 	}
-	r.access.Lock()
-	defer r.access.Unlock()
-	for _, neigh := range neighbors {
-		if neigh.Attributes == nil {
-			continue
-		}
-		if neigh.Attributes.LLAddress == nil || len(neigh.Attributes.Address) == 0 {
-			continue
-		}
-		address, ok := netip.AddrFromSlice(neigh.Attributes.Address)
-		if !ok {
-			continue
-		}
-		r.neighborIPToMAC[address] = slices.Clone(neigh.Attributes.LLAddress)
-	}
-	return nil
+	return table, nil
 }
 
-func (r *neighborResolver) subscribeNeighborUpdates() {
+// reloadNeighborTable reads the whole table and publishes it as the cached view. It returns the
+// number of entries for the recovery log.
+func (r *neighborResolver) reloadNeighborTable() (int, error) {
+	table, err := r.readNeighborTable()
+	if err != nil {
+		return 0, err
+	}
+	r.access.Lock()
+	r.neighborIPToMAC = table
+	r.access.Unlock()
+	return len(table), nil
+}
+
+// neighborOverrunReloadInterval is the debounce in force, defaulted for a resolver built by hand.
+func (r *neighborResolver) neighborOverrunReloadInterval() time.Duration {
+	if r.overrunReloadInterval > 0 {
+		return r.overrunReloadInterval
+	}
+	return defaultNeighborTableOverrunReloadInterval
+}
+
+// isNeighborOverrun reports whether err is the kernel telling this socket that queued neighbor
+// updates were lost.
+//
+// ENOBUFS is the documented answer when the socket's receive buffer cannot hold a message. ENOMEM is
+// the same loss from the kernel's allocation side - the message is not queued - and is treated the
+// same way; the repair is identical and the debounce bounds the cost of both. Every other error keeps
+// the previous behaviour: log it and keep reading, because a read error that is not a drop does not
+// make the cached table stale by itself, and re-reading on it would hide the real fault behind a
+// successful dump.
+func isNeighborOverrun(err error) bool {
+	return errors.Is(err, unix.ENOBUFS) || errors.Is(err, unix.ENOMEM)
+}
+
+// openNeighborUpdateConnection opens the subscription the receive loop reads.
+func (r *neighborResolver) openNeighborUpdateConnection() (neighborUpdateConnection, error) {
+	if r.dialNeighborUpdates != nil {
+		return r.dialNeighborUpdates()
+	}
 	connection, err := netlink.Dial(unix.NETLINK_ROUTE, &netlink.Config{
 		Groups: 1 << (unix.RTNLGRP_NEIGH - 1),
 	})
+	if err != nil {
+		return nil, err
+	}
+	return connection, nil
+}
+
+func (r *neighborResolver) subscribeNeighborUpdates() {
+	connection, err := r.openNeighborUpdateConnection()
 	if err != nil {
 		r.logger.Warn(E.Cause(err, "subscribe neighbor updates"))
 		return
 	}
 	defer connection.Close()
+	r.receiveNeighborUpdates(connection)
+}
+
+// receiveNeighborUpdates applies the subscription's messages to the cached table.
+//
+// An overrun is repaired with a full read, debounced by
+// defaultNeighborTableOverrunReloadInterval; everything else is logged and the loop keeps reading, as
+// before.
+func (r *neighborResolver) receiveNeighborUpdates(connection neighborUpdateConnection) {
+	var lastOverrunReload time.Time
 	for {
 		select {
 		case <-r.done:
 			return
 		default:
 		}
-		err = connection.SetReadDeadline(time.Now().Add(3 * time.Second))
+		err := connection.SetReadDeadline(time.Now().Add(3 * time.Second))
 		if err != nil {
 			r.logger.Warn(E.Cause(err, "set netlink read deadline"))
 			return
@@ -200,6 +289,23 @@ func (r *neighborResolver) subscribeNeighborUpdates() {
 			case <-r.done:
 				return
 			default:
+			}
+			if isNeighborOverrun(err) {
+				// The kernel dropped updates for this socket: the cached table is missing
+				// whatever was in them, and nothing else will ever deliver those changes.
+				if !lastOverrunReload.IsZero() && time.Since(lastOverrunReload) < r.neighborOverrunReloadInterval() {
+					r.logger.Debug("neighbor updates overran again within ",
+						r.neighborOverrunReloadInterval(), ", keeping the last reload")
+					continue
+				}
+				lastOverrunReload = time.Now()
+				reloaded, reloadErr := r.reloadNeighborTable()
+				if reloadErr != nil {
+					r.logger.Warn(E.Cause(reloadErr, "reload neighbor table after netlink overrun"))
+					continue
+				}
+				r.logger.Warn("neighbor updates overran; reloaded ", reloaded, " neighbor table entries")
+				continue
 			}
 			r.logger.Warn(E.Cause(err, "receive neighbor update"))
 			continue
