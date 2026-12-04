@@ -226,7 +226,12 @@ func (c *Client) connectQUICOnce(ctx context.Context, congestionControl func(*qu
 	// timeout counts packets, not streams, so it stays at the server's figure
 	// to keep a silent stream (an idle TCP connection) alive as long as HTTP/2
 	// would.
+	// qtls.Dial owns the TLS handshake here, so the shared TLS client cannot see it.
+	// Record the attempt with the same classifier the TCP seams use; the detail
+	// names this leg, so an HTTP/2 fallback keeps both handshake results.
+	handshakeStarted := time.Now()
 	quicConn, err := qtls.Dial(ctx, udpConn, c.tlsConfig, c.quicSessionConfig())
+	boxTLS.RecordTLSHandshakeStage(ctx, "trusttunnel HTTP/3", handshakeStarted, err)
 	if err != nil {
 		udpConn.Close()
 		return nil, attempt.Done(err), E.Cause(err, "QUIC handshake")

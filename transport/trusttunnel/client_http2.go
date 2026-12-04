@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	boxTLS "github.com/sagernet/sing-box/common/tls"
 	"github.com/sagernet/sing/common/baderror"
 	E "github.com/sagernet/sing/common/exceptions"
 	N "github.com/sagernet/sing/common/network"
@@ -28,7 +29,12 @@ func (c *Client) connectHTTP2(ctx context.Context) (sessionConn, error) {
 	if c.tlsConfigH2 != nil {
 		tlsConfig = c.tlsConfigH2
 	}
+	// Record this real entry through the shared diagnose renderer. The handshake
+	// itself stays exactly where it was (sing's client), so this seam adds the
+	// stage without changing how the connection is made.
+	handshakeStarted := time.Now()
 	tlsConn, err := aTLS.ClientHandshake(ctx, conn, tlsConfig)
+	boxTLS.RecordTLSHandshakeStage(ctx, "trusttunnel HTTP/2", handshakeStarted, err)
 	if err != nil {
 		conn.Close()
 		return nil, E.Cause(err, "TLS handshake")

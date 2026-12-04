@@ -49,16 +49,41 @@ func clientHandshakeWithDiagnostic(ctx context.Context, conn net.Conn, config Co
 	return tlsConn, err
 }
 
+// RecordTLSHandshakeStage records one TLS handshake this package did not perform
+// itself: the HTTP/3 entries hand a config to quic-go's qtls, and TrustTunnel's
+// HTTP/2 entry calls sing's handshake directly, so without this call their
+// attempts are invisible to the diagnostic.
+//
+// It reuses the shared classifier, so a QUIC CRYPTO_ERROR and a TCP TLS alert
+// describe themselves with the same codes. transport names the leg (for example
+// "trusttunnel HTTP/3") in the detail, so a fallback record can attribute each
+// stage to the attempt that produced it.
+func RecordTLSHandshakeStage(ctx context.Context, transport string, started time.Time, err error) {
+	stage := tlsHandshakeStage(started, err)
+	if transport != "" {
+		stage.Detail = transport + ": " + stage.Detail
+	}
+	adapter.RecordDiagnoseStage(ctx, stage)
+}
+
 // handshakeStage renders one handshake attempt as a diagnostic stage.
 func handshakeStage(config Config, started time.Time, err error) adapter.DiagnoseStage {
+	stage := tlsHandshakeStage(started, err)
+	if isRealityConfig(config) {
+		stage.Stage = adapter.DiagnoseStageReality
+	}
+	return stage
+}
+
+// tlsHandshakeStage renders a plain TLS handshake attempt. It is shared by the
+// shared client's seam and by RecordTLSHandshakeStage so both report the same
+// status and code for the same fact.
+func tlsHandshakeStage(started time.Time, err error) adapter.DiagnoseStage {
 	stage := adapter.DiagnoseStage{
 		Stage:      adapter.DiagnoseStageTLS,
 		Status:     adapter.DiagnoseStageStatusOK,
 		Code:       adapter.DiagnoseCodeTLSOK,
 		DurationMs: adapter.DiagnoseStageDuration(started),
-	}
-	if isRealityConfig(config) {
-		stage.Stage = adapter.DiagnoseStageReality
 	}
 	if err == nil {
 		stage.Detail = "the handshake completed"

@@ -284,7 +284,12 @@ func newHTTP3DialFunc(dialer N.Dialer, serverAddr M.Socksaddr, stdConfig *stdTLS
 			if err != nil {
 				return E.Cause(err, "v2ray-xhttp: HTTP/3 needs UDP to the server")
 			}
+			// quic.DialEarlyConn owns the TLS handshake here, so the shared TLS
+			// client cannot see it. Record it through the same classifier; the
+			// detail names this leg, so a later fallback keeps every attempt.
+			handshakeStarted := time.Now()
 			created, handshakeErr := quic.DialEarlyConn(dialCtx, conn, stdConfig.Clone(), quicConfig)
+			tls.RecordTLSHandshakeStage(dialCtx, "v2ray xhttp HTTP/3", handshakeStarted, handshakeErr)
 			if handshakeErr != nil {
 				conn.Close()
 				return handshakeErr
