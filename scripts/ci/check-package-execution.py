@@ -102,6 +102,11 @@ PLATFORM_TAGS = frozenset({
     "cgo", "gc", "gccgo", "race", "msan", "asan", "unix", "boringcrypto",
 })
 PLATFORM_TAG_PATTERN = re.compile(r"^(?:go1(?:\.[0-9]+)?|goexperiment\.[a-z0-9]+)$")
+# Go's architecture feature levels (`amd64.v1`..`amd64.v4`, `arm64.v8.0`, ...) are added by the
+# toolchain from GOAMD64/GOARM64, not by a workflow line. Treating them as repository tags made the
+# census call an `amd64.v1`-gated suite vacuous even though it runs and passes - a false positive
+# the second review reproduced. They belong to the undecidable set with the other platform tags.
+ARCH_FEATURE_TAG_PATTERN = re.compile(r"^(?:amd64|arm64|arm|386|mips|mips64|ppc64|riscv64|s390x)\.v[0-9]+(?:\.[0-9]+)?$")
 
 # Directories that never contain a module this gate must report: VCS metadata, dependency caches, and
 # the client submodules (their Go code, if any, is not part of the kernel's test surface).
@@ -459,7 +464,7 @@ def evaluate_constraint(expression: str, tags: set[str]) -> bool | None:
             return value
         if token in ("&&", "||", ")"):
             return None
-        if token in PLATFORM_TAGS or PLATFORM_TAG_PATTERN.match(token):
+        if token in PLATFORM_TAGS or PLATFORM_TAG_PATTERN.match(token) or ARCH_FEATURE_TAG_PATTERN.match(token):
             return None
         return token in tags
 
