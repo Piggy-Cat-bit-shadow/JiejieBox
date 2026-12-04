@@ -13,6 +13,7 @@ import (
 	"github.com/sagernet/quic-go"
 	"github.com/sagernet/quic-go/http3"
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/quicpolicy"
 	"github.com/sagernet/sing-box/common/resourceguard"
 	"github.com/sagernet/sing-box/common/runtimecoord"
 	"github.com/sagernet/sing-box/common/tls"
@@ -417,6 +418,16 @@ func (o *clientOffer) wait(ctx context.Context) (*clientConnection, error) {
 func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, options option.V2RayQUICOptions, tlsConfig tls.Config) (adapter.V2RayClientTransport, error) {
 	quicConfig := &quic.Config{
 		DisablePathMTUDiscovery: !C.IsLinux && !C.IsWindows,
+	}
+	// The Box's QUIC receive-window policy, when the construction context carries one.
+	//
+	// This transport builds its own quic.Config (it does not go through sing-quic's options), so
+	// without this line it keeps the library's 8 MiB / 20 MiB windows while every other QUIC
+	// outbound of the same iOS Network Extension is bounded by the platform policy. No fingerprint
+	// is pinned anywhere in this path, so the advertised grants are the connection's own and both
+	// halves apply.
+	if receiveWindows, hasPolicy := quicpolicy.FromContext(ctx); hasPolicy {
+		receiveWindows.ApplyToQUICConfig(quicConfig, false, false)
 	}
 	if len(tlsConfig.NextProtos()) == 0 {
 		tlsConfig.SetNextProtos([]string{http3.NextProtoH3})

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/common/dialer"
+	"github.com/sagernet/sing-box/common/quicpolicy"
 	"github.com/sagernet/sing-box/common/resourceguard"
 	"github.com/sagernet/sing-box/common/tls"
 	C "github.com/sagernet/sing-box/constant"
@@ -41,6 +42,10 @@ func NewTransport(ctx context.Context, logger logger.ContextLogger, tag string, 
 		return nil, err
 	}
 	admission := h3AdmissionFromContext(ctx)
+	// The Box's QUIC receive-window policy, resolved ONCE from the construction context. Every
+	// HTTP/3 transport this client rebuilds gets the same policy; the factory below closes over it,
+	// so a rebuild after a network change cannot silently fall back to the library defaults.
+	receiveWindows, hasReceiveWindows := quicpolicy.FromContext(ctx)
 	rawDialer, err := dialer.NewWithOptions(dialer.Options{
 		Context:                 ctx,
 		Options:                 options.DialerOptions,
@@ -91,7 +96,7 @@ func NewTransport(ctx context.Context, logger logger.ContextLogger, tag string, 
 	if err != nil {
 		return nil, err
 	}
-	inner, err := newTransport(rawDialer, baseTLSConfig, options, admission)
+	inner, err := newTransport(rawDialer, baseTLSConfig, options, receiveWindows, hasReceiveWindows, admission)
 	if err != nil {
 		return nil, err
 	}
@@ -103,14 +108,14 @@ func NewTransport(ctx context.Context, logger logger.ContextLogger, tag string, 
 		detour:          options.Detour,
 		defaultOutbound: options.DefaultOutbound,
 		factory: func() (innerTransport, error) {
-			return newTransport(rawDialer, baseTLSConfig, options, admission)
+			return newTransport(rawDialer, baseTLSConfig, options, receiveWindows, hasReceiveWindows, admission)
 		},
 	}
 	managedTransport.epoch.Store(&transportEpoch{transport: inner})
 	return managedTransport, nil
 }
 
-func newTransport(rawDialer N.Dialer, baseTLSConfig tls.Config, options option.HTTPClientOptions, admission creationAdmission) (innerTransport, error) {
+func newTransport(rawDialer N.Dialer, baseTLSConfig tls.Config, options option.HTTPClientOptions, receiveWindows quicpolicy.ReceiveWindows, hasReceiveWindows bool, admission creationAdmission) (innerTransport, error) {
 	version := options.Version
 	if version == 0 {
 		version = 2
@@ -138,14 +143,14 @@ func newTransport(rawDialer N.Dialer, baseTLSConfig tls.Config, options option.H
 			}
 		}
 		if options.DisableVersionFallback {
-			transport, err = newHTTP3Transport(rawDialer, baseTLSConfig, options.HTTP3Options, admission)
+			transport, err = newHTTP3Transport(rawDialer, baseTLSConfig, options.HTTP3Options, receiveWindows, hasReceiveWindows, admission)
 		} else {
 			var h2Fallback innerTransport
 			h2Fallback, err = newHTTP2FallbackTransport(rawDialer, baseTLSConfig, options.HTTP2Options)
 			if err != nil {
 				return nil, err
 			}
-			transport, err = newHTTP3FallbackTransport(rawDialer, baseTLSConfig, h2Fallback, options.HTTP3Options, fallbackDelay, admission)
+			transport, err = newHTTP3FallbackTransport(rawDialer, baseTLSConfig, h2Fallback, options.HTTP3Options, receiveWindows, hasReceiveWindows, fallbackDelay, admission)
 		}
 	default:
 		return nil, E.New("unknown HTTP version: ", version)

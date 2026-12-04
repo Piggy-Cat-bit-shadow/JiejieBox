@@ -17,6 +17,7 @@ import (
 	"github.com/sagernet/quic-go"
 	"github.com/sagernet/quic-go/congestion"
 	"github.com/sagernet/quic-go/http3"
+	"github.com/sagernet/sing-box/common/quicpolicy"
 	"github.com/sagernet/sing-box/common/resourceguard"
 	"github.com/sagernet/sing-box/common/tls"
 	"github.com/sagernet/sing-box/option"
@@ -169,13 +170,15 @@ func newHTTP3RoundTripper(
 	rawDialer N.Dialer,
 	baseTLSConfig tls.Config,
 	options option.QUICOptions,
+	windows quicpolicy.ReceiveWindows,
+	hasWindows bool,
 	admission creationAdmission,
 ) *http3.Transport {
 	var handshakeTimeout time.Duration
 	if baseTLSConfig != nil {
 		handshakeTimeout = baseTLSConfig.HandshakeTimeout()
 	}
-	quicConfig := NewQUICConfig(options)
+	quicConfig := NewQUICConfigWithWindows(options, windows, hasWindows)
 	if handshakeTimeout > 0 {
 		quicConfig.HandshakeIdleTimeout = handshakeTimeout
 	}
@@ -251,10 +254,12 @@ func newHTTP3Transport(
 	rawDialer N.Dialer,
 	baseTLSConfig tls.Config,
 	options option.QUICOptions,
+	windows quicpolicy.ReceiveWindows,
+	hasWindows bool,
 	admission creationAdmission,
 ) (innerTransport, error) {
 	return &http3Transport{
-		h3Transport: newHTTP3RoundTripper(rawDialer, baseTLSConfig, options, admission),
+		h3Transport: newHTTP3RoundTripper(rawDialer, baseTLSConfig, options, windows, hasWindows, admission),
 	}, nil
 }
 
@@ -263,11 +268,13 @@ func newHTTP3FallbackTransport(
 	baseTLSConfig tls.Config,
 	h2Fallback innerTransport,
 	options option.QUICOptions,
+	windows quicpolicy.ReceiveWindows,
+	hasWindows bool,
 	fallbackDelay time.Duration,
 	admission creationAdmission,
 ) (innerTransport, error) {
 	return &http3FallbackTransport{
-		h3Transport:   newHTTP3RoundTripper(rawDialer, baseTLSConfig, options, admission),
+		h3Transport:   newHTTP3RoundTripper(rawDialer, baseTLSConfig, options, windows, hasWindows, admission),
 		h2Fallback:    h2Fallback,
 		fallbackDelay: fallbackDelay,
 		broken:        make(map[string]http3BrokenEntry),
@@ -1207,6 +1214,23 @@ func (t *http3FallbackTransport) pruneH3BrokenLocked(now time.Time) {
 }
 
 func NewQUICConfig(options option.QUICOptions) *quic.Config {
+	return NewQUICConfigWithWindows(options, quicpolicy.ReceiveWindows{}, false)
+}
+
+// NewQUICConfigWithWindows is NewQUICConfig plus the Box's receive-window policy.
+//
+// # Why the policy is applied here
+//
+// The HTTP/3 transport is the second family of QUIC construction point in this tree: it builds a
+// quic.Config from the sing-box option set instead of going through sing-quic's QUICOptions, so the
+// policy has to be applied one level lower. Keeping it in the same function that builds the config
+// is what makes "every HTTP/3 consumer reads the policy" one statement rather than one per caller:
+// transport/http (and through it MASQUE and the http outbound) and common/httpclient both end here.
+//
+// hasWindows distinguishes "the Box installed no policy" from "a policy that says nothing"; the
+// second still runs the legacy-window precedence, which is a no-op for the zero value but is the
+// documented contract, not a special case to skip.
+func NewQUICConfigWithWindows(options option.QUICOptions, windows quicpolicy.ReceiveWindows, hasWindows bool) *quic.Config {
 	quicConfig := &quic.Config{
 		InitialStreamReceiveWindow:     options.StreamReceiveWindow.Value(),
 		MaxStreamReceiveWindow:         options.StreamReceiveWindow.Value(),
@@ -1224,6 +1248,11 @@ func NewQUICConfig(options option.QUICOptions) *quic.Config {
 	}
 	if options.MaxConcurrentStreams > 0 {
 		quicConfig.MaxIncomingStreams = int64(options.MaxConcurrentStreams)
+	}
+	if hasWindows {
+		windows.ApplyToQUICConfig(quicConfig,
+			options.StreamReceiveWindow != nil,
+			options.ConnectionReceiveWindow != nil)
 	}
 	return quicConfig
 }

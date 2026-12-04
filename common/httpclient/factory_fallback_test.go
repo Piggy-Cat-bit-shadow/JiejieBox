@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sagernet/sing-box/common/quicpolicy"
 	"github.com/sagernet/sing-box/common/tls"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common/json/badoption"
@@ -77,7 +78,7 @@ func TestTransportFactoryServesFromH2WhenUDPIsSilent(t *testing.T) {
 				FallbackDelay: badoption.Duration(20 * time.Millisecond),
 			},
 		},
-	}, nil)
+	}, quicpolicy.ReceiveWindows{}, false, nil)
 	require.NoError(t, err)
 	defer transport.Close()
 

@@ -9,13 +9,13 @@ import (
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/outbound"
 	"github.com/sagernet/sing-box/common/dialer"
+	"github.com/sagernet/sing-box/common/quicpolicy"
 	"github.com/sagernet/sing-box/common/resourceguard"
 	"github.com/sagernet/sing-box/common/runtimecoord"
 	"github.com/sagernet/sing-box/common/tls"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
-	qtls "github.com/sagernet/sing-quic"
 	"github.com/sagernet/sing-quic/tuic"
 	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/bufio"
@@ -179,22 +179,21 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	guard := resourceguard.FromContext(ctx)
 	admissionKey := "tuic/" + options.ServerOptions.Build().String()
 
+	// The QUIC windows this connection will ask for, built once before the closure so the policy is a
+	// property of THIS outbound rather than of a dial. See outboundQUICOptions for why TUIC applies
+	// both halves of the Box's policy.
+	quicOptions := outboundQUICOptions(ctx, options, effectiveInitialPacketSize, hardCeiling, disablePMTUD)
+	if windows, hasPolicy := quicpolicy.FromContext(ctx); hasPolicy {
+		logger.Info("QUIC receive windows: policy ", windows.String(),
+			", initial grants applied")
+	}
 	newClient := func(clientDialer N.Dialer) (*tuic.Client, error) {
 		return tuic.NewClient(tuic.ClientOptions{
-			Context:       ctx,
-			Dialer:        clientDialer,
-			ServerAddress: options.ServerOptions.Build(),
-			TLSConfig:     tlsConfig,
-			QUICOptions: qtls.QUICOptions{
-				IdleTimeout:              options.IdleTimeout.Build(),
-				KeepAlivePeriod:          options.KeepAlivePeriod.Build(),
-				StreamReceiveWindow:      options.StreamReceiveWindow.Value(),
-				ConnectionReceiveWindow:  options.ConnectionReceiveWindow.Value(),
-				MaxConcurrentStreams:     options.MaxConcurrentStreams,
-				InitialPacketSize:        effectiveInitialPacketSize,
-				InitialPacketSizeCeiling: hardCeiling,
-				DisablePathMTUDiscovery:  disablePMTUD,
-			},
+			Context:           ctx,
+			Dialer:            clientDialer,
+			ServerAddress:     options.ServerOptions.Build(),
+			TLSConfig:         tlsConfig,
+			QUICOptions:       quicOptions,
 			UUID:              userUUID,
 			Password:          options.Password,
 			CongestionControl: options.CongestionControl,

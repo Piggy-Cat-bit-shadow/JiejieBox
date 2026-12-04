@@ -140,6 +140,80 @@ func (w ReceiveWindows) ApplyGrants(options *qtls.QUICOptions) {
 	}
 }
 
+// ApplyToQUICOptions writes the policy into the option set a protocol hands to sing-quic's
+// ApplyQUICOptions.
+//
+// It is the two existing halves in one call, because every consumer but hysteria2 either owns its
+// handshake parameters or has none. handshakeOwnedByProtocol=false applies only the ceilings and is
+// the hysteria2-with-ChromeParrot case; a caller that passes true gets both, which is what the
+// callers with no fingerprint (TUIC, and any future sing-quic protocol) need.
+//
+// The legacy single-value windows still win: ApplyQUICOptions gives them precedence when the
+// protocol sets one, exactly as documented on ApplyCeilings.
+func (w ReceiveWindows) ApplyToQUICOptions(options *qtls.QUICOptions, handshakeOwnedByProtocol bool) bool {
+	if options == nil {
+		return false
+	}
+	w.ApplyCeilings(options)
+	if !handshakeOwnedByProtocol {
+		return false
+	}
+	w.ApplyGrants(options)
+	return true
+}
+
+// ApplyToQUICConfig writes the policy into a quic.Config a caller has ALREADY built from its own
+// option set.
+//
+// # Why a second applier exists
+//
+// The HTTP/3 construction points (MASQUE, the http outbound, common/httpclient, and v2rayquic's
+// hand-built config) do not go through sing-quic's QUICOptions: they build a quic.Config directly,
+// so the QUICOptions half cannot reach them. This is the same four numbers applied one level lower.
+//
+// # The two exceptions
+//
+//   - legacyStream / legacyConnection report that the OPERATOR configured a single-value
+//     stream_receive_window / connection_receive_window. That is an explicit configuration for
+//     that level, so the policy leaves it alone - the same precedence qtls.ApplyQUICOptions gives,
+//     kept at this level because this caller never passes through it.
+//   - There is no fingerprint flag. Every consumer of this method owns its handshake parameters;
+//     hysteria2 is the one protocol that does not, and it uses ApplyToQUICOptions instead.
+//
+// A level the policy says nothing about is not touched at all: the normalisation below
+// (ceiling raised to the initial window) is a property of the numbers the policy wrote, and a
+// caller-constructed config the policy is silent about must stay exactly as it was.
+func (w ReceiveWindows) ApplyToQUICConfig(config *quic.Config, legacyStream, legacyConnection bool) bool {
+	if config == nil {
+		return false
+	}
+	applied := false
+	if !legacyStream && (w.MaxStream != 0 || w.InitialStream != 0) {
+		if w.MaxStream != 0 {
+			config.MaxStreamReceiveWindow = w.MaxStream
+		}
+		if w.InitialStream != 0 {
+			config.InitialStreamReceiveWindow = w.InitialStream
+		}
+		// The same monotone normalisation sing-quic and quic-go apply: a ceiling below the window
+		// it bounds is raised to it, because the initial window is advertised and cannot be
+		// lowered after the handshake.
+		config.MaxStreamReceiveWindow = max(config.MaxStreamReceiveWindow, config.InitialStreamReceiveWindow)
+		applied = true
+	}
+	if !legacyConnection && (w.MaxConnection != 0 || w.InitialConnection != 0) {
+		if w.MaxConnection != 0 {
+			config.MaxConnectionReceiveWindow = w.MaxConnection
+		}
+		if w.InitialConnection != 0 {
+			config.InitialConnectionReceiveWindow = w.InitialConnection
+		}
+		config.MaxConnectionReceiveWindow = max(config.MaxConnectionReceiveWindow, config.InitialConnectionReceiveWindow)
+		applied = true
+	}
+	return applied
+}
+
 // The two windows a Chrome-parroting connection advertises, and therefore the floor its auto-tuning
 // ceilings are raised to.
 //

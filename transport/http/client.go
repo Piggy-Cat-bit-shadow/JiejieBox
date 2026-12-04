@@ -21,6 +21,7 @@ import (
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/badhttp"
 	"github.com/sagernet/sing-box/common/httpclient"
+	"github.com/sagernet/sing-box/common/quicpolicy"
 	"github.com/sagernet/sing-box/common/tls"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
@@ -99,6 +100,16 @@ type ClientOptions struct {
 	// lifecycle tracing. It is unexported because it is an internal wiring detail: callers
 	// pass their logger to NewClientWithTLS, and that is the only entry point that sets it.
 	lifecycleLogger logger.ContextLogger
+	// quicWindows / hasQUICWindows carry the Box's QUIC receive-window policy to the HTTP/3
+	// client.
+	//
+	// They are unexported, and filled by NewClientWithTLS: the policy is a property of the
+	// construction CONTEXT (the Box installed it), not a configuration surface, so it must not
+	// become a field an embedder can set on a ClientOptions literal. A client built by calling
+	// NewClient directly therefore keeps the library defaults, which is what every non-Box embedder
+	// gets.
+	quicWindows    quicpolicy.ReceiveWindows
+	hasQUICWindows bool
 }
 
 // http3Authority is set when this client is configured for HTTP/3, and is the authority
@@ -260,6 +271,10 @@ func NewClientWithTLS(ctx context.Context, logger logger.ContextLogger, outbound
 			return nil, err
 		}
 	}
+	// The Box's QUIC receive-window policy, read from the context the Box built this client in.
+	// This is the ONE entry point with a context, so it is the only place that can resolve it; the
+	// HTTP/3 client reads the two fields instead of taking a context of its own.
+	options.quicWindows, options.hasQUICWindows = quicpolicy.FromContext(ctx)
 	options.RawDialer = outboundDialer
 	options.Server = serverOptions.Build()
 	options.lifecycleLogger = logger

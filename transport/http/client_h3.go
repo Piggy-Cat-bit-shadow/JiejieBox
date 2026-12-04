@@ -130,7 +130,7 @@ func newHTTP3Client(options ClientOptions, authorization string) (http3Client, e
 	if dialer == nil {
 		dialer = N.SystemDialer
 	}
-	quicConfig := httpclient.NewQUICConfig(options.HTTP3Options)
+	quicConfig := httpclient.NewQUICConfigWithWindows(options.HTTP3Options, options.quicWindows, options.hasQUICWindows)
 	quicConfig.EnableDatagrams = true
 	// Resolve the client congestion control ONCE, at construction, so an
 	// unrecognised value is a configuration error reported at load rather than a
