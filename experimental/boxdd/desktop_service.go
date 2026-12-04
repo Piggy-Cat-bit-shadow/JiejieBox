@@ -93,8 +93,13 @@ func (s *desktopService) StartService(ctx context.Context, request *StartService
 	if err != nil {
 		return nil, s.daemon.cleanFailedStartLocked(identity.UserID, mergedOptions, err)
 	}
+	// What is persisted as the boot input is the document that actually started, NOT the request.
+	// A start that recovered ran the stored last-good profile; writing the rejected request here
+	// made every restart replay that same known failure (config.json is what `restore` reads), even
+	// though the transaction's active document never changed.
+	effectiveConfig := s.daemon.effectiveServiceConfig(request.ConfigContent)
 	directory := userWorkingDirectory(identity.UserID)
-	configError := atomicfile.WriteFile(filepath.Join(directory, serviceConfigFileName), []byte(request.ConfigContent), 0o600)
+	configError := atomicfile.WriteFile(filepath.Join(directory, serviceConfigFileName), []byte(effectiveConfig), 0o600)
 	optionsError := saveStartOptions(identity.UserID, mergedOptions)
 	if configError != nil || optionsError != nil {
 		return nil, s.daemon.cleanFailedStartLocked(identity.UserID, mergedOptions, E.Errors(configError, optionsError))

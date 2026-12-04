@@ -20,6 +20,7 @@ import (
 	"github.com/sagernet/sing-box/service/powerreport"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/service"
+	"github.com/sagernet/tailscale/atomicfile"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -183,6 +184,40 @@ func (d *Daemon) restore() {
 	err = d.startServiceLocked(d.ctx, ownerUserID, configContent, options)
 	if err != nil {
 		d.logger.Error("restore service: ", err)
+		return
+	}
+	// A boot that recovered must repair its own input. Otherwise config.json keeps the document
+	// that just failed and the next boot replays the same failure forever instead of starting the
+	// configuration that is running now.
+	d.syncServiceConfig(ownerUserID, configContent)
+}
+
+// effectiveServiceConfig is the document a successful start must leave as the next boot input: the
+// profile the running Box was ACTUALLY started from. After a recovery that is the stored document,
+// not the request whose start failed - the request never ran, and writing it back would replay a
+// known failure on every restart.
+//
+// The caller's request is returned only when no Box is running, which a successful start cannot
+// produce; keeping the fallback makes the function total instead of inventing a third state.
+func (d *Daemon) effectiveServiceConfig(requested string) string {
+	profile := d.startedService.RunningProfile()
+	if !profile.Available {
+		return requested
+	}
+	return profile.Content
+}
+
+// syncServiceConfig makes the boot input (config.json) the document the running Box was started
+// from. It is used by the start paths that do not otherwise rewrite the file (boot restore and the
+// managed reload); the DesktopService start path writes the effective document directly.
+func (d *Daemon) syncServiceConfig(ownerUserID string, requested string) {
+	effective := d.effectiveServiceConfig(requested)
+	if effective == requested {
+		return
+	}
+	err := atomicfile.WriteFile(filepath.Join(userWorkingDirectory(ownerUserID), serviceConfigFileName), []byte(effective), 0o600)
+	if err != nil {
+		d.logger.Warn("persist the effective configuration as the boot input: ", err)
 	}
 }
 
@@ -225,6 +260,9 @@ func (d *Daemon) startServiceLocked(ctx context.Context, ownerUserID string, con
 	// rather than in the constructor because the directory is only resolved at start time; other
 	// embedders (libbox's clients, attached services) keep the opt-in default and are unaffected.
 	d.startedService.ConfigureConfigRecovery(filepath.Join(directory, configRecoveryDirectoryName), true)
+	// This is the REPORT snapshot, not the boot input: it records what THIS start asked for, which
+	// is what a crash or an OOM report needs to explain the attempt. The boot input is config.json
+	// and it is written from the document that actually started (see effectiveServiceConfig).
 	_ = os.WriteFile(filepath.Join(directory, configSnapshotFileName), []byte(configContent), 0o600)
 	libbox.ReloadSetupOptions(&libbox.SetupOptions{
 		OomKillerEnabled:   options.OOMKillerEnabled,

@@ -152,6 +152,12 @@ type StartedService struct {
 	logSubscriber           *observable.Subscriber[*log.Entry]
 	logObserver             *observable.Observer[*log.Entry]
 	instance                *Instance
+	// runningProfile is the RAW profile text the current instance was started from. instance.options
+	// is the parsed, override-merged document and cannot be encoded back into the text the caller
+	// holds; the boot input needs that text. After a recovery this is the recovered document, never
+	// the request that failed - that request never ran, and persisting it as the next boot input
+	// would replay a known failure on every restart. Written and read under serviceAccess.
+	runningProfile string
 	// instanceID identifies the running instance for the connection-event stream. It is written
 	// under serviceAccess together with instance, and a stream captures it at subscribe time so a
 	// batch produced by a replaced instance can be told apart from the current one.
@@ -181,6 +187,7 @@ func (s *StartedService) setInstanceLocked(instance *Instance) {
 	s.instance = instance
 	if instance == nil {
 		s.instanceID = ""
+		s.runningProfile = ""
 		return
 	}
 	s.instanceID = uuid.Must(uuid.NewV4()).String()
@@ -232,6 +239,48 @@ func (s *StartedService) ServiceIdentity() ServiceIdentity {
 		return ServiceIdentity{InstanceID: s.instanceID}
 	}
 	return ServiceIdentity{InstanceID: s.instanceID, ActiveRevision: s.instance.revision}
+}
+
+// RunningProfile identifies the profile document the running Box was started from.
+//
+// It is returned as a struct for the same binding reason ServiceIdentity is: a multi-value string
+// result is skipped by gobind, a struct result is not.
+type RunningProfile struct {
+	// Content is the raw profile text, byte for byte what the Box was started from.
+	Content string
+	// Revision is that document's identity (the same value a plan and a report carry).
+	Revision string
+	// Available is false when no Box is running; Content and Revision are then meaningless.
+	Available bool
+}
+
+// RunningProfile returns the profile the running Box was ACTUALLY started from.
+//
+// This is the document a caller must persist as the next boot input. After a recovery it is the
+// recovered profile, not the request whose start failed: the request never ran, and writing it
+// back would make every restart replay the same known failure instead of starting what works.
+//
+// The parsed document (instance.options) is not a substitute for this: platform overrides are
+// merged into it and it cannot be encoded back into the text the caller submitted.
+func (s *StartedService) RunningProfile() RunningProfile {
+	s.serviceAccess.RLock()
+	defer s.serviceAccess.RUnlock()
+	if s.instance == nil || s.serviceStatus.Status != ServiceStatus_STARTED || s.runningProfile == "" {
+		return RunningProfile{}
+	}
+	return RunningProfile{
+		Content:   s.runningProfile,
+		Revision:  s.instance.revision,
+		Available: true,
+	}
+}
+
+// setRunningProfile records the raw profile text behind the running instance. The caller does not
+// hold serviceAccess.
+func (s *StartedService) setRunningProfile(profile string) {
+	s.serviceAccess.Lock()
+	s.runningProfile = profile
+	s.serviceAccess.Unlock()
 }
 
 type ServiceOptions struct {
@@ -625,6 +674,9 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 			if providerReport.Status == DomainStatusPartial {
 				report.Reason = providerReport.Reason
 			}
+			// The document is what runs and what persistRunningConfig is about to store; record the
+			// caller's text as the running profile so the boot input is derived from the same bytes.
+			s.setRunningProfile(profileContent)
 			report.Persistence, report.PersistenceWarning = s.persistRunningConfig(profileContent)
 			s.recordServiceChange(report)
 			return report, nil
@@ -652,7 +704,7 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 	if plan.Started && plan.LiveOnly {
 		// Every difference between the running document and this one is owned by an object the
 		// running Box can change in place, so the Box and its connections stay.
-		report, applied := s.tryLiveOnlyChange(plan, targetOptions)
+		report, applied := s.tryLiveOnlyChange(plan, targetOptions, profileContent)
 		if applied {
 			report.ActiveRevision = targetRevision
 			if report.Status == ServiceChangeStatusAppliedLive {
@@ -747,6 +799,7 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 	}
 	s.serviceAccess.Lock()
 	s.startedAt = time.Now()
+	s.runningProfile = profileContent
 	s.updateStatus(ServiceStatus_STARTED)
 	s.serviceAccess.Unlock()
 	runtimeDebug.FreeOSMemory()
@@ -825,6 +878,9 @@ func (s *StartedService) tryRecoverToLastGood(ctx context.Context, reloading boo
 	s.recordConfigRecovery(failedProfile, lastGood, failure)
 	s.serviceAccess.Lock()
 	s.startedAt = time.Now()
+	// The RECOVERED document is what runs now, and it is what a later boot must start from. The
+	// failed request is deliberately not recorded here.
+	s.runningProfile = lastGood
 	s.updateStatus(ServiceStatus_STARTED)
 	s.serviceAccess.Unlock()
 	runtimeDebug.FreeOSMemory()

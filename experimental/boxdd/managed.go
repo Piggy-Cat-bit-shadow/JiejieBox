@@ -62,6 +62,9 @@ func (h *managedHandler) serviceReload(ctx context.Context, requestID string, ex
 	if err != nil {
 		return nil, err
 	}
+	// A reload can recover to the stored last-good document; the boot input must then become that
+	// document, not the one this reload was asked for.
+	h.daemon.syncServiceConfig(ownerUserID, configContent)
 	options.WasRunning = true
 	err = saveStartOptions(ownerUserID, options)
 	if err != nil {

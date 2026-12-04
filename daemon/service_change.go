@@ -385,7 +385,7 @@ func encodeValue(value any) (string, bool) {
 // The boolean says whether the change was actually applied. When it is false the caller must take
 // the restart path: reporting success for a change the running Box refused to absorb would be the
 // one outcome this entry must never produce.
-func (s *StartedService) tryLiveOnlyChange(plan ServiceChangePlan, target option.Options) (ServiceChangeReport, bool) {
+func (s *StartedService) tryLiveOnlyChange(plan ServiceChangePlan, target option.Options, profile string) (ServiceChangeReport, bool) {
 	report := ServiceChangeReport{Plan: plan, Status: ServiceChangeStatusAppliedLive}
 	s.serviceAccess.RLock()
 	status := s.serviceStatus.Status
@@ -434,6 +434,9 @@ func (s *StartedService) tryLiveOnlyChange(plan ServiceChangePlan, target option
 	if s.instance == instance && s.serviceStatus.Status == ServiceStatus_STARTED {
 		s.instance.options = target
 		s.instance.revision = plan.TargetRevision
+		// The raw text and the revision are published under ONE lock: a reader of RunningProfile
+		// must never pair the new revision with the previous document's text.
+		s.runningProfile = profile
 	}
 	s.serviceAccess.Unlock()
 	return report, true
