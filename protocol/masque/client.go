@@ -129,6 +129,19 @@ type clientState struct {
 	routes         []masque.AddressRange
 }
 
+// derivedOuterInitialPacketSize is the default first-flight size for an endpoint that did not declare
+// one: one inner IP packet plus MASQUE's own outer overhead.
+//
+// It is FLOORED at QUIC's 1200-byte minimum. The `mtu` option describes the tunnel's INNER capacity,
+// and a small value (a 900-byte inner MTU is a legal IPv4-only tunnel) would otherwise derive an
+// outer preference no peer can accept; the pinned quic-go raises anything below 1200 anyway, so the
+// floor only makes that fact explicit. It is applied HERE and not in the shared validator, so an
+// OPERATOR-declared initial below 1200 is still refused: ValidateQUICOptions runs before this
+// defaulting, and the operator's number is the one that must not be silently replaced.
+func derivedOuterInitialPacketSize(mtu uint32) int {
+	return max(min(int(mtu)+masque.QUICPacketOverhead, math.MaxUint16), dialer.MinimumQUICInitialPacketSize)
+}
+
 func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.MASQUEClientEndpointOptions) (adapter.Endpoint, error) {
 	// Constructor-supplied QUICOptions bypass JSON decoding, so validate the
 	// numeric bounds before any defaulting or narrowing happens. A 65536 ceiling
@@ -152,7 +165,7 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 	}
 	options.HTTP3Options.HTTP2Options = http2Options
 	if options.HTTP3Options.InitialPacketSize == 0 {
-		options.HTTP3Options.InitialPacketSize = min(int(options.MTU)+masque.QUICPacketOverhead, math.MaxUint16)
+		options.HTTP3Options.InitialPacketSize = derivedOuterInitialPacketSize(options.MTU)
 	}
 	// A proven lower tunnel caps the OUTER QUIC packet, when this endpoint reaches its server through a
 	// detour that can state a fixed inner IP capacity.

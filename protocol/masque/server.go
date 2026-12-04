@@ -3,7 +3,6 @@ package masque
 import (
 	"context"
 	"io"
-	"math"
 	"net"
 	"net/netip"
 	"slices"
@@ -115,7 +114,7 @@ func NewServerEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 		return nil, err
 	}
 	if options.HTTP3Options.InitialPacketSize == 0 {
-		options.HTTP3Options.InitialPacketSize = min(int(options.MTU)+masque.QUICPacketOverhead, math.MaxUint16)
+		options.HTTP3Options.InitialPacketSize = derivedOuterInitialPacketSize(options.MTU)
 	}
 	serverEndpoint := &ServerEndpoint{
 		endpointBase: endpointBase{

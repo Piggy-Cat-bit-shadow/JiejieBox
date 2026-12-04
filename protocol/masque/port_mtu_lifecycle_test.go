@@ -107,6 +107,22 @@ func TestPortMTUIsAnswerableBeforeStart(t *testing.T) {
 	}
 }
 
+// TestTheDerivedOuterInitialIsNeverBelowTheQUICMinimum pins the derivation the small-MTU case
+// depends on.
+//
+// The `mtu` option is the INNER capacity, and a small value is a legal IPv4-only tunnel, but the
+// outer first flight cannot be smaller than 1200: a preference derived from the inner MTU must be
+// floored, or the HTTP/3 client's own validation refuses a configuration that used to work.
+func TestTheDerivedOuterInitialIsNeverBelowTheQUICMinimum(t *testing.T) {
+	for _, configured := range []uint32{0, 900, 1148, 1149, 1280, 1400} {
+		require.GreaterOrEqual(t, derivedOuterInitialPacketSize(configured), 1200,
+			"a derived outer initial for inner MTU %d is below the QUIC minimum", configured)
+	}
+	require.Equal(t, 1331, derivedOuterInitialPacketSize(1280),
+		"a normal inner MTU still derives one inner packet plus the MASQUE overhead")
+	require.Equal(t, 1451, derivedOuterInitialPacketSize(1400))
+}
+
 // mtuCaseName turns a configured MTU into a sub-test name, including the zero case.
 func mtuCaseName(configured uint32) string {
 	if configured == 0 {
