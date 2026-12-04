@@ -531,6 +531,18 @@ func (c *http3ClientImpl) openConnectStreamAttempt(ctx context.Context, request 
 		// receives the status error, and the stream is released.
 		return fail(statusError(response), true)
 	}
+	if isExtendedConnectRequest(request) {
+		// The DATAGRAM exception is CONNECT-UDP only: with SETTINGS_H3_DATAGRAM negotiated its
+		// payloads travel in QUIC DATAGRAM frames and the capsule framing is optional (RFC 9297
+		// §3.5). CONNECT-IP's ADDRESS_ASSIGN/ADDRESS_REQUEST/ROUTE_ADVERTISEMENT are capsules by
+		// definition (RFC 9484 §4.7), so a peer that has not declared the capsule protocol cannot
+		// configure that tunnel even when packets use DATAGRAM frames. Everywhere else the 200
+		// must carry `Capsule-Protocol: ?1` or the attempt fails closed (QP2-08).
+		datagramsAvailable := request.Proto == connectUDPProtocol && clientConn.Settings().EnableDatagrams
+		if capsuleErr := requireCapsuleProtocol(response.Header, datagramsAvailable); capsuleErr != nil {
+			return fail(capsuleErr, true)
+		}
+	}
 	if !stopSetupCancel() && ctx.Err() != nil {
 		// Setup "succeeded" only after the caller gave up. Returning the stream would hand over a
 		// tunnel nobody is waiting for. The connection did come up, so this is the pending case,

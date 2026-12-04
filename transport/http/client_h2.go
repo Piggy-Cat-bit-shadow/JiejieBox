@@ -258,6 +258,16 @@ func (c *Client) roundTripHTTP2(ctx context.Context, clientConn *http2ClientConn
 		pipeWriter.Close()
 		return nil, statusError(response)
 	}
+	// A successful MASQUE tunnel response must declare the Capsule Protocol: HTTP/2 has no
+	// HTTP Datagrams, so the capsule framing is the tunnel's only data path (QP2-08). The
+	// helper gates on the extended-CONNECT marker, because this same round trip also carries
+	// ordinary TCP CONNECT tunnels.
+	if err = requireHTTP2TunnelCapsuleProtocol(request, response.Header); err != nil {
+		response.Body.Close()
+		cancel()
+		pipeWriter.Close()
+		return nil, err
+	}
 	return &clientStreamConn{
 		reader:     response.Body,
 		writer:     pipeWriter,

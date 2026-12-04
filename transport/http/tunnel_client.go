@@ -354,6 +354,12 @@ func (c *Client) openTunnelHTTP1(ctx context.Context, conn net.Conn, request tun
 	if !strings.EqualFold(response.Header.Get("Upgrade"), request.protocol) {
 		return nil, E.New("unexpected upgrade protocol: ", response.Header.Get("Upgrade"))
 	}
+	// A 101 is the peer's agreement to speak this upgrade token, not an agreement to
+	// speak capsules. HTTP/1 has no HTTP Datagram fallback, so the capsule framing is
+	// the whole data path; a peer that did not declare it fails closed (QP2-08).
+	if err = requireCapsuleProtocol(response.Header, false); err != nil {
+		return nil, err
+	}
 	if !stop() {
 		return nil, ctx.Err()
 	}
