@@ -6,6 +6,8 @@ import (
 	"io"
 	"testing"
 
+	C "github.com/sagernet/sing-box/constant"
+
 	"github.com/stretchr/testify/require"
 )
 
@@ -44,6 +46,27 @@ func TestFailureFactsOnAggregate(t *testing.T) {
 func FailureFactsOfOrZero(err error) FailureFacts {
 	facts, _ := FailureFactsOf(err)
 	return facts
+}
+
+// typeOnlyOutbound is the minimum DialsDestination needs. Embedding the interface keeps the stub
+// honest: the function must read only the outbound's Type, never dial through it.
+type typeOnlyOutbound struct {
+	Outbound
+	outboundType string
+}
+
+func (o typeOnlyOutbound) Type() string { return o.outboundType }
+
+// TestDialsDestinationNamesTheDialSite pins the one structural fact the group classifiers use.
+// A group wrapper is not a dial site, so it must answer false and the caller must resolve the
+// leaf first - that resolution is what a nested direct leaf depends on.
+func TestDialsDestinationNamesTheDialSite(t *testing.T) {
+	require.True(t, DialsDestination(typeOnlyOutbound{outboundType: C.TypeDirect}))
+	require.True(t, DialsDestination(typeOnlyOutbound{outboundType: C.TypeBlock}))
+	require.False(t, DialsDestination(typeOnlyOutbound{outboundType: "vless"}))
+	require.False(t, DialsDestination(typeOnlyOutbound{outboundType: C.TypeSelector}))
+	require.False(t, DialsDestination(typeOnlyOutbound{outboundType: C.TypeLoadBalance}))
+	require.False(t, DialsDestination(nil))
 }
 
 func BenchmarkFailureFactsOf(b *testing.B) {

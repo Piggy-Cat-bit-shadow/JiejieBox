@@ -15,7 +15,6 @@ import (
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-box/common/interrupt"
-	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing/common"
 	E "github.com/sagernet/sing/common/exceptions"
 	M "github.com/sagernet/sing/common/metadata"
@@ -63,6 +62,11 @@ import (
 // Those are different questions with different right answers: RetryThisFlow is permissive and
 // about the flow, PenalizeMemberGlobally is conservative and about the member's own first
 // hop. They are separate functions here, and each carries the set it accepts and why.
+//
+// Both questions are asked about the outbound that actually dialled: dialMember resolves a group
+// member to its leaf first, and only that leaf can say whether the connect target was the
+// destination (adapter.DialsDestination). Asking the selected wrapper is what made a nested
+// direct leaf's target-side refusal look like the member's own endpoint failing.
 //
 // # One budget for the whole flow
 //
@@ -230,8 +234,15 @@ func RetryThisFlow(err error) bool {
 	return false
 }
 
-// PenalizeMemberGlobally reports whether a dial failure is evidence that this MEMBER's own
-// first hop is broken.
+// PenalizeMemberGlobally reports whether a dial failure is evidence that the outbound THAT
+// PERFORMED THE DIAL has a broken first hop.
+//
+// dialler must be the outbound whose own DialContext produced err - the resolved leaf - not the
+// group member this group selected. dialMember resolves a group member down to its leaf before
+// dialling, and that leaf is the only object that can say whether the connect target was the
+// destination or an endpoint of its own. Passing the wrapper made a nested direct leaf's
+// target-side refusal look like a member endpoint failure and demoted the whole group for every
+// destination after three flows.
 //
 // It answers a different question from RetryThisFlow - "is the member's path establishment
 // broken?" - and it is deliberately far narrower, because the two situations it must separate
@@ -247,11 +258,23 @@ func RetryThisFlow(err error) bool {
 //
 // # What the stack does and does not tell this function
 //
-// The errno alone cannot separate the two rows above. A proxy that can prove the stage may attach
+// The errno alone cannot separate the two rows above. The dial site's own kind is structural and
+// is checked first: an outbound that dials the DESTINATION (direct, block - see
+// adapter.DialsDestination) never gets a global verdict, because it has no endpoint of its own for
+// the error to describe. For every other dial site, a proxy that can prove the stage may attach
 // adapter.FailureFacts to its error; when present, a Target fact forbids the penalty and a Path
 // fact at dial/handshake permits it. When absent, this function refuses to guess from the errno and
-// falls back to the member's own kind, used below: a member that dials the DESTINATION (direct,
-// block) never gets a global verdict, because the same errno there describes the destination.
+// keeps only the conservative errno table at the bottom.
+//
+// # One errno, two questions
+//
+// The same ECONNREFUSED is read differently here and in common/dialer's family classifier, and the
+// difference is the SUBJECT, not the number. That classifier asks "can this address family carry a
+// packet?"; a refusal proves packets arrived, so it is not a family failure. This function asks
+// "is the member's own endpoint usable?"; now that the dial site is known to be the member's own
+// endpoint (the destination case was filtered by adapter.DialsDestination above), a refusal proves
+// the listener there is gone. The two questions share the errno sets and must not be collapsed:
+// it is the dial site, decided once, that says which listener the kernel was talking to.
 //
 // GLOBAL PENALTY - kernel evidence that a first hop failed before any answer:
 //
@@ -262,26 +285,35 @@ func RetryThisFlow(err error) bool {
 //
 // NO GLOBAL PENALTY - and this is the point of the split:
 //
+//	a destination dial        adapter.DialsDestination(dialler): a structural veto checked
+//	                          before any fact, because this outbound has no member endpoint
 //	a timeout, at any layer   a first-hop timeout and a destination-side timeout are
 //	                          indistinguishable in the final error, so the member keeps its
 //	                          retries and only a health probe may retire it
 //	EADDRNOTAVAIL, ENETDOWN   the local interface, which every member shares
 //	ECONNRESET, io.EOF        something answered and closed; possibly the remote destination
 //	context.Canceled          the caller withdrew
-//	a destination dial        member.Type() is direct or block: the error is the destination's
 //	Target/Proxy/Caller/Local fact (when a protocol attaches it)
 //	anything unclassified
 //
 // The result is a ledger that fires rarely but is almost always right: a member is demoted
 // only when a listener refused it or its network is gone, never because a website was down.
-func PenalizeMemberGlobally(member adapter.Outbound, err error) bool {
-	if err == nil || member == nil {
+func PenalizeMemberGlobally(dialler adapter.Outbound, err error) bool {
+	if err == nil || dialler == nil {
 		return false
 	}
 	if adapter.IsCallerCancellation(err) || adapter.IsOwnTeardown(err) {
 		// A protocol may attach a stage fact to an error that this process or
 		// the caller caused. Neither is evidence against the member; keep the
 		// existing cancellation/teardown invariant ahead of the fact policy.
+		return false
+	}
+	if adapter.DialsDestination(dialler) {
+		// The dial site IS the destination dial, so there is no member endpoint for any fact to
+		// describe: a refusal or an unreachable here describes the destination, and demoting the
+		// member for a target that happened to be closed would take a working outbound out of the
+		// rotation for every future flow. This structural answer therefore precedes the fact
+		// policy; it is the one thing a producer cannot know better than the dial site's kind.
 		return false
 	}
 	if facts, hasFacts := adapter.FailureFactsOf(err); hasFacts {
@@ -305,12 +337,6 @@ func PenalizeMemberGlobally(member adapter.Outbound, err error) bool {
 			}
 			return true
 		}
-	}
-	if memberDialsDestination(member) {
-		// The member IS the destination dial. A refusal or an unreachable here describes the
-		// destination, and demoting the member for a target that happened to be closed would
-		// take a working outbound out of the rotation for every future flow.
-		return false
 	}
 	// Both facts are matched in both spellings, for the reason given at the RetryThisFlow call site:
 	// on Windows the raw Winsock errno arrives (10061, 10065, 10051) and none of the syscall
@@ -338,24 +364,6 @@ func isTimeoutFailure(err error) bool {
 	}
 	var netError net.Error
 	return errors.As(err, &netError) && netError.Timeout()
-}
-
-// memberDialsDestination reports whether a failure from this member describes the flow's
-// destination rather than the member's own first hop.
-//
-// protocol/direct and protocol/block perform the connection to the destination themselves, so
-// their DialContext error IS the destination's answer. Every proxying outbound terminates the
-// flow at an endpoint of its own first and only reports the remote's verdict in band, so a
-// synchronous error from one of those is a first-hop error. A member that is itself a group is
-// treated the same way: the group's dial is still a first hop, whichever leaf inside it
-// answers.
-func memberDialsDestination(member adapter.Outbound) bool {
-	switch member.Type() {
-	case C.TypeDirect, C.TypeBlock:
-		return true
-	default:
-		return false
-	}
 }
 
 // loadBalancePenalty is one member's failure record.
@@ -751,6 +759,11 @@ func (g *LoadBalance) FailoverEnabled() bool {
 // once one errno test, which is how a destination that was merely down could demote a healthy
 // member for every flow. See the two functions for the sets and the reasoning.
 //
+// The penalty decision is asked about the RESOLVED outbound, not the selected member: dialMember
+// returns the leaf that actually dialled, and only a leaf can distinguish the destination from an
+// endpoint of its own. The counter is still written against the selected member, because that is
+// the row this group's selection reads.
+//
 // # Why the budget is consumed only after every check
 //
 // The alternate is the flow's last dial, so it is not spent until a dial is actually about to
@@ -802,7 +815,7 @@ func (g *LoadBalance) DialWithFailover(ctx context.Context, metadata *adapter.In
 	}
 	g.Touch()
 	adapter.RecordDialStep(ctx, g, member)
-	conn, err := g.dialMember(ctx, member, metadata, network, destination)
+	conn, dialler, err := g.dialMember(ctx, member, metadata, network, destination)
 	if err == nil {
 		if !diagnostic {
 			g.recordProofOfLife(member)
@@ -814,7 +827,13 @@ func (g *LoadBalance) DialWithFailover(ctx context.Context, metadata *adapter.In
 		// the flow's one alternate is not spent on it.
 		return nil, err
 	}
-	if !diagnostic && PenalizeMemberGlobally(member, err) {
+	// The verdict is asked about the outbound that actually dialled (dialler), so a nested
+	// direct leaf's refusal is read as the destination answering. The COUNTER stays on the
+	// selected member: the ledger has one row per member of THIS group, and a row keyed by an
+	// inner group's leaf would never be read by the rotation that has to demote. A nil dialler
+	// means a nested failover group made the attempt, and it owns both the retry and the
+	// per-attempt verdict; attributing its result here would count the same failure twice.
+	if !diagnostic && dialler != nil && PenalizeMemberGlobally(dialler, err) {
 		if g.recordPenalty(member) >= loadBalancePenaltyThreshold {
 			g.requestForcedRetest()
 		}
@@ -842,9 +861,9 @@ func (g *LoadBalance) DialWithFailover(ctx context.Context, metadata *adapter.In
 		g.logger.Debug("loadbalance group ", g.Tag(), ": ", member.Tag(), " failed (", err, "), trying ", alternate.Tag())
 	}
 	adapter.RecordDialStep(ctx, g, alternate)
-	alternateConn, alternateErr := g.dialMember(ctx, alternate, metadata, network, destination)
+	alternateConn, alternateDialler, alternateErr := g.dialMember(ctx, alternate, metadata, network, destination)
 	if alternateErr != nil {
-		if !diagnostic && PenalizeMemberGlobally(alternate, alternateErr) {
+		if !diagnostic && alternateDialler != nil && PenalizeMemberGlobally(alternateDialler, alternateErr) {
 			// Both first hops failed, and both facts are worth keeping: the alternate failed
 			// for its own reason, not because the first member did. A diagnostic keeps neither,
 			// for the reason stated where the marker is read.
@@ -878,7 +897,7 @@ func (g *LoadBalance) dialOnce(ctx context.Context, metadata *adapter.InboundCon
 	}
 	g.Touch()
 	adapter.RecordDialStep(ctx, g, member)
-	conn, err := g.dialMember(ctx, member, metadata, network, destination)
+	conn, _, err := g.dialMember(ctx, member, metadata, network, destination)
 	if err != nil {
 		return nil, err
 	}
@@ -891,18 +910,24 @@ func (g *LoadBalance) dialOnce(ctx context.Context, metadata *adapter.InboundCon
 // policy, so a nested group's replacement stays inside the nested group: the outer group chose
 // the nested group, and which member inside it serves the flow is the nested group's decision.
 // The nested call receives the same context, so it consumes the flow's shared budget instead of
-// starting a second one.
+// starting a second one. That group also owns its per-attempt failure ledger, so the returned
+// dialler is nil: the caller must not attribute this attempt to the wrapper it selected.
 //
 // A group that did NOT opt in - and any leaf - is resolved here, committing the nested choice,
 // because the connection this is for is real, and dialled exactly once. The opt-in of a member
 // is the member's own decision: an outer group cannot enable a nested group's retry.
-func (g *LoadBalance) dialMember(ctx context.Context, member adapter.Outbound, metadata *adapter.InboundContext, network string, destination M.Socksaddr) (net.Conn, error) {
+//
+// The second result is the outbound whose own DialContext produced err - the resolved leaf - and
+// it is what the penalty classifier must be asked about. It is nil when no leaf ran the attempt:
+// a delegated nested failover group, or a resolution error before any dial.
+func (g *LoadBalance) dialMember(ctx context.Context, member adapter.Outbound, metadata *adapter.InboundContext, network string, destination M.Socksaddr) (net.Conn, adapter.Outbound, error) {
 	if failover, isFailover := member.(adapter.FailoverOutboundGroup); isFailover && failover.FailoverEnabled() {
-		return failover.DialWithFailover(ctx, metadata, network, destination)
+		conn, err := failover.DialWithFailover(ctx, metadata, network, destination)
+		return conn, nil, err
 	}
 	leaf, err := loadBalanceDialLeaf(member, metadata, network)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// The per-flow dial configuration from `route_options` travels in the context, because a typed assertion on
 	// the failover shim's embedded `adapter.Outbound` hides the parallel surface, and this leaf call used to be
@@ -917,10 +942,12 @@ func (g *LoadBalance) dialMember(ctx context.Context, member adapter.Outbound, m
 	// the shim.
 	if options := adapter.FailoverDialOptionsFromContext(ctx); !options.IsZero() {
 		if parallel, isParallel := leaf.(dialer.ParallelNetworkDialer); isParallel {
-			return parallel.DialParallelNetwork(ctx, network, destination, options.DestinationAddresses, options.NetworkStrategy, options.NetworkType, options.FallbackNetworkType, options.FallbackDelay)
+			conn, err := parallel.DialParallelNetwork(ctx, network, destination, options.DestinationAddresses, options.NetworkStrategy, options.NetworkType, options.FallbackNetworkType, options.FallbackDelay)
+			return conn, leaf, err
 		}
 	}
-	return leaf.DialContext(ctx, network, destination)
+	conn, err := leaf.DialContext(ctx, network, destination)
+	return conn, leaf, err
 }
 
 // loadBalanceDialLeaf resolves a selected member down to the outbound that will carry the

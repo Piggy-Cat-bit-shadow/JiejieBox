@@ -114,14 +114,19 @@ var (
 		syscall.ENETDOWN, wsaENETDOWN,
 	}
 	// PeerAnsweredErrnos are the conditions where the network DELIVERED PACKETS and a LISTENER
-	// replied. They are evidence the path works, so recording one would penalise a healthy family.
+	// replied. For the FAMILY question they are evidence the path works, so recording one would
+	// penalise a healthy family.
 	//
 	// ECONNREFUSED only, and that is deliberate rather than an omission: a refusal is the one answer
-	// that says a listener is reachable, which is what protocol/group's ledger means by "the member is
-	// healthy". A RESET also proves the path carried packets, but it is the shape of a destination-side
-	// failure reported in band by a proxy protocol, so blaming the member for it would take a working
-	// outbound out of the rotation. The two facts are therefore separate sets - see ResetErrnos below -
-	// because they licence different conclusions from the same underlying observation.
+	// that says a listener answered. The same number is read the other way by protocol/group's
+	// MEMBER ledger, and that is not a contradiction - the question differs, so the subject does:
+	// for the family classifier the packet reached the far side, while for the member classifier a
+	// refusal on the member's OWN endpoint means nothing is listening there (the destination case
+	// is filtered first; see adapter.DialsDestination). A RESET also proves the path carried
+	// packets, but it is the shape of a destination-side failure reported in band by a proxy
+	// protocol, so blaming the member for it would take a working outbound out of the rotation.
+	// The two facts are therefore separate sets - see ResetErrnos below - because they licence
+	// different conclusions from the same underlying observation.
 	PeerAnsweredErrnos = []syscall.Errno{
 		syscall.ECONNREFUSED, wsaECONNREFUSED,
 	}

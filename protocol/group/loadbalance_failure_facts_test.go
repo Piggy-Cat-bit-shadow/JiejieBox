@@ -251,3 +251,14 @@ func TestADestinationDialIsNeverBlamedOnTheMember(t *testing.T) {
 			"a block member's refusal describes the rule, not a member: %v", err)
 	}
 }
+
+// TestADestinationDialVetoesEvenAPathFact pins the order of the two structural answers: a direct
+// dial site has no member endpoint for a Path fact to describe, so the destination-dial veto runs
+// before the fact policy. Without this, a future protocol that attached a Path fact to a direct
+// dial would bring the nested-direct-leaf bug back through the fact door.
+func TestADestinationDialVetoesEvenAPathFact(t *testing.T) {
+	direct := &penaltyTestMember{tag: "direct", outboundType: "direct"}
+	pathFact := adapter.WrapFailure(syscall.ECONNREFUSED, adapter.PathFailureFacts(adapter.FailureStageDial))
+	require.False(t, PenalizeMemberGlobally(direct, pathFact),
+		"a direct dial is the destination connection; its dial site is not a member endpoint")
+}

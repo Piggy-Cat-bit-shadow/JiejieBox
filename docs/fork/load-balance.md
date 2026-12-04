@@ -178,14 +178,17 @@ broken?" This one is conservative, and it is the reason the split exists.
 | **any timeout** | **no** — a first-hop timeout and a destination-side timeout are the same error |
 | `EADDRNOTAVAIL`, `ENETDOWN` | no — local interface state that every member shares |
 | `ECONNRESET`, `io.EOF` | no — possibly the remote destination answering and closing |
-| anything on a `direct` or `block` member | no — that member dials the *destination*, so the errno describes the target |
+| anything on a `direct` or `block` dial site | no — that dial site connects to the *destination*, so the errno describes the target |
 
 The dial stack carries no stage tag: this fork's proxy outbounds return their first-hop transport
 error unwrapped, and a destination-side failure is reported in band, on the connection. The one
-structural fact available is the member's own kind, which is why a `direct` or `block` member never
-earns a global penalty. Where evidence cannot justify a global verdict, the flow still gets its
-retry and the ledger stays empty. The practical consequence is that a member which *blackholes*
-rather than refusing is not demoted by live traffic; only a health probe retires it.
+structural fact available is the kind of the outbound that ACTUALLY DIALED, which is why a `direct`
+or `block` dial site never earns a global penalty. A member that is itself a group is resolved to
+its leaf first: the wrapper is a rotation slot, not a dial site, and asking it is what let a nested
+direct leaf's target-side refusal demote the outer group for every destination. Where evidence
+cannot justify a global verdict, the flow still gets its retry and the ledger stays empty. The
+practical consequence is that a member which *blackholes* rather than refusing is not demoted by
+live traffic; only a health probe retires it.
 
 **Penalty.** One counter per member. At `3` the member is *demoted*: it leaves the primary
 rotation. Demotion never deletes health evidence and never interrupts an existing connection. A
@@ -247,6 +250,12 @@ Each group makes its own decision for the chain exactly once, and the leaf that 
 member that is dialed, recorded on the flow and reported by the API. Cycle detection is the
 existing start-time dependency check: a configuration that describes a loop is refused when it
 loads, not when a flow walks into it.
+
+The failure ledger belongs to the group whose rotation the flow entered. The penalty verdict is
+asked about the resolved leaf, because only a leaf can say whether the connect target was the
+destination, while the counter is written against the member this group selected - that is the row
+its selection reads. A nested group that itself opted into `failover` owns both its retry and its
+ledger, so an outer group does not attribute that attempt a second time.
 
 ## Flow semantics
 

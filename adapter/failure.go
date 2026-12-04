@@ -2,6 +2,8 @@ package adapter
 
 import (
 	"errors"
+
+	C "github.com/sagernet/sing-box/constant"
 )
 
 // FailureStage is WHERE an attempt failed, as far as the reporting layer can
@@ -140,4 +142,29 @@ func TargetFailureFacts() FailureFacts {
 
 func PathFailureFacts(stage FailureStage) FailureFacts {
 	return FailureFacts{Stage: stage, Origin: FailureOriginPath}
+}
+
+// DialsDestination reports whether an outbound's own DialContext IS the connection to the flow's
+// destination, rather than to an endpoint the outbound owns.
+//
+// It is the structural half of the group classifiers' "target side or node side?" question, and it
+// lives here so the tree has ONE definition of which dial sites speak for the destination. It must
+// be asked of the outbound that actually performed the connect - a resolved leaf - and never of a
+// group wrapper: a group's DialContext is a first hop whichever leaf inside it answers, and asking
+// the wrapper is how a nested direct leaf's target-side refusal was recorded as the outer group's
+// global penalty for every destination.
+//
+// Only direct and block qualify. It is deliberately narrower than LocalDestinationDialer, which
+// answers a different question ("does the destination NAME reach a peer?") and includes tunnels
+// whose dial is local but whose synchronous error is not the destination's answer.
+func DialsDestination(outbound Outbound) bool {
+	if outbound == nil {
+		return false
+	}
+	switch outbound.Type() {
+	case C.TypeDirect, C.TypeBlock:
+		return true
+	default:
+		return false
+	}
 }
