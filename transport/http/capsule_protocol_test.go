@@ -79,9 +79,14 @@ func TestCapsuleProtocolHeaderSemantics(t *testing.T) {
 					"a successful status without the declaration is a peer ANSWER, not a "+
 						"transport failure, and must not be charged to a fallback ladder")
 			}
-			// The DATAGRAM exception accepts an undeclared peer; the declaration is not
-			// required when the payload path does not use capsules.
-			require.NoError(t, requireCapsuleProtocol(header, true))
+			// The DATAGRAM exception excuses SILENCE only: a peer that leaves the field out
+			// is accepted because its payloads may travel as HTTP Datagrams, but a peer that
+			// answers with a field denying capsules is still refused (QP2-08).
+			if len(testCase.values) == 0 {
+				require.NoError(t, requireCapsuleProtocol(header, true))
+			} else if !testCase.declared {
+				require.ErrorIs(t, requireCapsuleProtocol(header, true), errCapsuleProtocolNotDeclared)
+			}
 		})
 	}
 }

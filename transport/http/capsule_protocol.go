@@ -80,19 +80,17 @@ func requireCapsuleProtocol(header http.Header, datagramsAvailable bool) error {
 	if capsuleProtocolDeclared(header) {
 		return nil
 	}
+	// A present field is a statement, and a statement that denies capsules is refused on every
+	// carrier - including one where the payloads could travel as HTTP Datagrams, because the
+	// caller still opens the tunnel through the capsule framing this field is about.
+	if len(header.Values(capsuleProtocolHeader)) > 0 {
+		return &peerRespondedError{err: errCapsuleProtocolNotDeclared}
+	}
 	if datagramsAvailable {
 		return nil
 	}
-	// Silence is not a contradiction. RFC 9297 §3.4 lets a peer that does not use capsules
-	// leave the field out, and deployed peers do exactly that on CONNECT-IP. A field that is
-	// PRESENT and wrong (`?0`, `?2`, a list) is still refused - that peer answered and then
-	// contradicted itself - but an omitted field keeps the tunnel, because refusing it would
-	// break every peer that never adopted the header. The request already declared `?1`; the
-	// response only has to avoid denying it.
-	if len(header.Values(capsuleProtocolHeader)) == 0 {
-		return nil
-	}
-	return &peerRespondedError{err: errCapsuleProtocolNotDeclared}
+	return nil
+
 }
 
 // requireHTTP2TunnelCapsuleProtocol validates a successful response on the shared HTTP/2
