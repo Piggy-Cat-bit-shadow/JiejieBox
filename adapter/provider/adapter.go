@@ -136,6 +136,12 @@ type Adapter struct {
 	// yet" - cannot be hit dependably by scheduling.
 	testAfterNodeInstall func(tag string)
 	testBeforeCommit     func()
+	// testAfterEvidenceDrop parks an apply after it dropped a replaced tag's evidence but before
+	// the provider publishes the new registry. That shared window - the manager already holds the
+	// replacement, the provider still lists the previous object, the epochs are the new ones - is
+	// the one explanation of the queued-probe defect that an epoch alone cannot see, so the
+	// health-check tests need a deterministic way to stand in it. Production leaves it nil.
+	testAfterEvidenceDrop func(tag string)
 
 	link     string
 	enabled  bool
@@ -864,6 +870,18 @@ func (a *Adapter) loopCheck() {
 // captured before the probe are what make the difference between "this result describes the current
 // object" and "this result describes one that was replaced": the storage compares them under its own
 // lock, so a probe that lost its object cannot publish a latency for the one that replaced it.
+//
+// # Why the stamps are captured when the work is QUEUED
+//
+// The round does not start every probe it asks for: the batch runs ten at a time, so the eleventh
+// work item waits for a slot. Capturing the stamps inside the work item would read them AFTER that
+// wait, and a refresh in the queue window bumps the tag's epoch - so the old object's result would
+// carry the REPLACEMENT's stamp and be authorized by it. The stamps and the object identity are
+// therefore captured together, in the loop that decides what to measure, and carried into the work
+// item. The identity is re-checked against the outbound manager before every write and before a
+// result is reported: an epoch alone cannot see the shared window in which the manager has already
+// installed the replacement and dropped the evidence, while the provider still publishes the old
+// object.
 func (a *Adapter) healthcheck(ctx context.Context) (map[string]uint16, error) {
 	result := make(map[string]uint16)
 	if a.target.IsZero() {
@@ -885,21 +903,36 @@ func (a *Adapter) healthcheck(ctx context.Context) (map[string]uint16, error) {
 			continue
 		}
 		checked[tag] = true
+		// The provenance and the object identity belong to the REQUEST for this measurement, not
+		// to the moment the batch hands the work item a slot. A queued item can wait for a worker
+		// while a refresh replaces the object it was queued for and drops the tag's evidence;
+		// reading the stamps inside the item would then read the replacement's epoch while the
+		// dial still carries the old object. See the ownership section above.
+		tagEpoch, scopeEpoch := a.history.EvidenceStamp(tag, a.target)
+		ownership := urltest.EvidenceOwnership{TagEpoch: tagEpoch, ScopeEpoch: scopeEpoch}
 		b.Go(tag, func() (any, error) {
+			if !a.measurementObjectCurrent(tag, detour) {
+				// The refresh replaced this object while the item was queued. The measurement was
+				// requested for an object that is no longer the registered target, so there is
+				// nothing to measure and nothing it may publish.
+				a.logger.Debug("outbound ", tag, " not measured: the queued object is no longer the registered target")
+				return nil, nil
+			}
 			probeCtx, cancel := context.WithTimeout(ctx, a.timeout)
 			defer cancel()
 			// The attempt's start is the ordering identity of its result: a probe that started
 			// earlier cannot produce fresher evidence than one that started later, however much
 			// later it completed. It is taken before the probe and carried into both records.
 			attemptStart := time.Now()
-			// The evidence stamps are captured BEFORE the probe, and every write below is made
-			// through them. A same-tag replacement or a removal in the meantime drops this node's
-			// evidence and bumps its epoch, so a result that arrives afterwards describes an object
-			// that is gone: the storage refuses it instead of letting the old object's latency be
-			// published as the new one's measurement.
-			tagEpoch, scopeEpoch := a.history.EvidenceStamp(tag, a.target)
-			ownership := urltest.EvidenceOwnership{TagEpoch: tagEpoch, ScopeEpoch: scopeEpoch}
 			delay, err := urltest.URLTest(probeCtx, a.link, detour)
+			if !a.measurementObjectCurrent(tag, detour) {
+				// The object that was measured is no longer the target this tag registers, so this
+				// outcome describes an object the configuration has retired. The captured stamps
+				// already refuse the write; refusing here as well keeps a failure from becoming
+				// the replacement's display terminal state.
+				a.logger.Debug("outbound ", tag, " outcome discarded: the measured object is no longer the registered target")
+				return nil, nil
+			}
 			if err != nil {
 				// A round the CALLER ended says nothing about the node: the provider is closing, the
 				// caller withdrew, or the network transition closed the transport underneath it.
@@ -945,6 +978,13 @@ func (a *Adapter) healthcheck(ctx context.Context) (map[string]uint16, error) {
 				// pair on success as well as failure is what stops a failure outliving the success
 				// that followed it.
 				a.history.StoreDisplayResult(tag, a.target, delay, attemptStart, time.Now(), &ownership)
+				// The round's reported map is a second publication of the same fact. The object can
+				// be replaced between the evidence write and this line; reporting the delay then
+				// would hand the caller a measurement of the object the replacement just retired.
+				if !a.measurementObjectCurrent(tag, detour) {
+					a.logger.Debug("outbound ", tag, " result not reported: the measured object was replaced while the round completed")
+					return nil, nil
+				}
 				resultAccess.Lock()
 				result[tag] = delay
 				resultAccess.Unlock()
@@ -954,6 +994,28 @@ func (a *Adapter) healthcheck(ctx context.Context) (map[string]uint16, error) {
 	}
 	b.Wait()
 	return result, nil
+}
+
+// measurementObjectCurrent reports whether detour is still the object the outbound manager registers
+// for tag.
+//
+// The epoch alone cannot answer this question everywhere. A replacement drops the tag's evidence in
+// the apply's per-node bookkeeping, and the provider publishes its new registry in a later critical
+// section; a round that takes its snapshot in between sees the OLD object under the NEW epoch, and
+// only the object identity can tell that it is measuring an object the manager already retired. The
+// manager is the registry that actually holds the object, so it changes at the replacement itself
+// rather than when the provider gets around to publishing its own list.
+//
+// This read is taken BEFORE each owned write, never under the storage lock (the ownership's
+// StillCurrent callback would invert the lock order). The stamps captured when the measurement was
+// requested close the remaining window: a replacement that lands between this read and the write
+// bumps the epoch under the storage's lock, so the write itself is refused there.
+func (a *Adapter) measurementObjectCurrent(tag string, detour adapter.Outbound) bool {
+	if a.outbound == nil {
+		return false
+	}
+	current, loaded := a.outbound.Outbound(tag)
+	return loaded && current == detour
 }
 
 // RewriteDetourForProvider maps a detour that names a SIBLING node onto the tag that sibling will

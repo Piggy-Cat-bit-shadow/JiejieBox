@@ -202,6 +202,9 @@ func (a *Adapter) UpdateNodes(outOpts []option.Outbound) error {
 		// that keeps the tag and points it at a different server is the ordinary case, so the delay
 		// stored for the replaced object must go with it (see replaceOutbound).
 		a.history.DeleteURLTestHistory(node.tag)
+		if hook := a.testAfterEvidenceDrop; hook != nil {
+			hook(node.tag)
+		}
 		current, _ := a.outbound.Outbound(node.tag)
 		if encoded, ok := payloadFor(planned); ok {
 			records[node.tag] = encoded

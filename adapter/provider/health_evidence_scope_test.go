@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -411,4 +412,149 @@ func TestACancelledProviderRoundIsNotAVerdictAboutTheNode(t *testing.T) {
 	_, loaded := fixture.history.LoadDisplayResult(tag)
 	require.False(t, loaded,
 		"a cancelled round must not be recorded as a failed probe")
+}
+
+// queuePassedNodes publishes eleven probe nodes, starts one round, and waits until the batch has all
+// but one of them at the network. It returns the nodes, a finish function that releases the held
+// dials and yields the round's result, the entered signals, and the index of the node whose work item
+// is still QUEUED.
+//
+// The provider batches ten at a time, so with eleven nodes exactly one item waits for a slot. That
+// queued item is the object this file's queue tests replace or remove: at the moment they change the
+// configuration it has not captured anything yet, and the defect was that it captured the
+// replacement's epoch when it finally ran.
+func queuePassedNodes(t *testing.T, fixture *probeFixture, tags ...string) ([]option.Outbound, func() map[string]uint16, []chan struct{}, int) {
+	t.Helper()
+	gate := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() {
+		releaseOnce.Do(func() { close(gate) })
+	}
+	nodes := make([]option.Outbound, 0, len(tags))
+	entered := make([]chan struct{}, 0, len(tags))
+	for _, tag := range tags {
+		signal := make(chan struct{}, 1)
+		nodes = append(nodes, probeNodeOutbound(tag, &probeNodeOptions{Gate: gate, Entered: signal}))
+		entered = append(entered, signal)
+	}
+	require.NoError(t, fixture.adapter.UpdateNodes(nodes))
+	roundResult := make(chan map[string]uint16, 1)
+	roundDone := make(chan struct{})
+	go func() {
+		defer close(roundDone)
+		result, _ := fixture.adapter.HealthCheck(context.Background())
+		roundResult <- result
+	}()
+	t.Cleanup(func() {
+		release()
+		<-roundDone
+	})
+	require.Eventually(t, func() bool {
+		active := 0
+		for _, signal := range entered {
+			active += len(signal)
+		}
+		return active == 10
+	}, time.Second, time.Millisecond, "ten probes must be at the network and one must still be queued")
+	queued := -1
+	for index, signal := range entered {
+		if len(signal) == 0 {
+			queued = index
+			break
+		}
+	}
+	require.NotEqual(t, -1, queued, "one work item must still be waiting for a batch slot")
+	require.Equal(t, 11, len(nodes))
+	finish := func() map[string]uint16 {
+		release()
+		<-roundDone
+		return <-roundResult
+	}
+	return nodes, finish, entered, queued
+}
+
+// TestAQueuedProbeCannotPublishAfterItsNodeIsReplaced is the QUEUE half of the ownership contract.
+//
+// The round decides what to measure, then hands the work to a ten-slot batch; an eleventh item can
+// wait while a refresh replaces the object it was queued for. The defect was that the item captured
+// its evidence stamps only after it obtained a slot, i.e. AFTER the replacement had dropped the tag's
+// evidence and bumped the epoch: the old object's latency was then stored as the NEW object's
+// measurement, and a URLTest group selected a node that had just been pointed at a dead server.
+//
+// The queued item must neither dial the retired object nor report a delay for the replacement. The
+// replacement's own rounds then produce its negative and its positive result independently, so the
+// fix does not turn the tag into a permanently unmeasurable node.
+func TestAQueuedProbeCannotPublishAfterItsNodeIsReplaced(t *testing.T) {
+	fixture := newProbeFixture(t)
+	nodes, finish, entered, queued := queuePassedNodes(t, fixture, "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k")
+	tag := "subscription/" + nodes[queued].Tag
+	documentTag := nodes[queued].Tag
+	before, found := fixture.adapter.Outbound(tag)
+	require.True(t, found)
+	require.Zero(t, len(entered[queued]), "the queued item must not have dialed its object yet")
+
+	// The replacement is a failing object: a result published for the old object would show the
+	// replacement as healthy, which is exactly the misleading state the defect produced.
+	var replacementFails atomic.Bool
+	replacementFails.Store(true)
+	nodes[queued] = probeNodeOutbound(documentTag, &probeNodeOptions{Fail: &replacementFails})
+	require.NoError(t, fixture.adapter.UpdateNodes(nodes))
+	after, found := fixture.adapter.Outbound(tag)
+	require.True(t, found)
+	require.NotSame(t, before, after, "the fixture must have replaced the object under the same tag")
+	require.Nil(t, fixture.history.LoadURLTestHistoryFor(tag, fixture.providerScope),
+		"the replacement starts unmeasured")
+
+	round := finish()
+	require.NotContains(t, round, tag,
+		"a probe queued for the replaced object must not report a delay for the replacement")
+	require.Nil(t, fixture.history.LoadURLTestHistoryFor(tag, fixture.providerScope),
+		"a probe queued for the replaced object must not store health evidence for the replacement")
+	_, loaded := fixture.history.LoadDisplayResult(tag)
+	require.False(t, loaded,
+		"a probe queued for the replaced object must not leave a display result for the replacement")
+
+	// The replacement's own round records its failure as the target's terminal state.
+	result, err := fixture.adapter.HealthCheck(context.Background())
+	require.NoError(t, err)
+	require.NotContains(t, result, tag)
+	require.Nil(t, fixture.history.LoadURLTestHistoryFor(tag, fixture.providerScope))
+	display, loaded := fixture.history.LoadDisplayResultFor(tag, fixture.providerScope)
+	require.True(t, loaded, "the replacement's failed probe is its own terminal result")
+	require.True(t, display.Failed())
+
+	// ... and its own success afterwards, so the tag is measurable by the new object.
+	replacementFails.Store(false)
+	result, err = fixture.adapter.HealthCheck(context.Background())
+	require.NoError(t, err)
+	require.Contains(t, result, tag, "the replacement's own successful probe must be reported")
+	require.NotNil(t, fixture.history.LoadURLTestHistoryFor(tag, fixture.providerScope),
+		"the replacement's own successful probe must be stored")
+	display, loaded = fixture.history.LoadDisplayResultFor(tag, fixture.providerScope)
+	require.True(t, loaded)
+	require.False(t, display.Failed())
+}
+
+// TestAQueuedProbeCannotPublishAfterItsNodeIsRemoved is the REMOVAL half: the tag is gone from the
+// manager and the provider's publication, and the queued item must not recreate evidence for it (a
+// later subscription may reuse the tag for an unrelated object).
+func TestAQueuedProbeCannotPublishAfterItsNodeIsRemoved(t *testing.T) {
+	fixture := newProbeFixture(t)
+	nodes, finish, entered, queued := queuePassedNodes(t, fixture, "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k")
+	removedTag := "subscription/" + nodes[queued].Tag
+	remaining := make([]option.Outbound, 0, len(nodes)-1)
+	remaining = append(remaining, nodes[:queued]...)
+	remaining = append(remaining, nodes[queued+1:]...)
+	require.NoError(t, fixture.adapter.UpdateNodes(remaining))
+	_, found := fixture.adapter.Outbound(removedTag)
+	require.False(t, found, "the removed node must no longer be published")
+
+	round := finish()
+	require.NotContains(t, round, removedTag,
+		"a probe queued for a removed object must not report a delay for its freed tag")
+	require.Nil(t, fixture.history.LoadURLTestHistoryFor(removedTag, fixture.providerScope))
+	_, loaded := fixture.history.LoadDisplayResult(removedTag)
+	require.False(t, loaded,
+		"a probe queued for a removed object must not leave a display result behind")
+	require.Zero(t, len(entered[queued]), "the queued item must not dial the removed object")
 }
