@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/sagernet/sing-box/common/dialer"
@@ -85,9 +86,20 @@ func NewRealityServer(ctx context.Context, logger log.ContextLogger, options opt
 
 	tlsConfig.SessionTicketsDisabled = true
 	tlsConfig.Log = func(format string, v ...any) {
-		if logger != nil {
-			logger.Trace(fmt.Sprintf(format, v...))
+		if logger == nil {
+			return
 		}
+		// The pinned uTLS fork formats the derived REALITY auth key's first 16 bytes into one
+		// trace line (`hs.c.AuthKey[:16]`). The auth key authenticates every greeting of this
+		// node, and a log is readable by anyone who can read the log: key material does not
+		// belong in it. The fork's format string is the only place the key can be recognised
+		// from here, so the line is dropped rather than re-rendered; everything else the fork
+		// logs (SNI, client version, short id, handshake result) still passes through.
+		if strings.Contains(format, "AuthKey") {
+			logger.Trace("REALITY: auth key material suppressed from the trace log")
+			return
+		}
+		logger.Trace(fmt.Sprintf(format, v...))
 	}
 	tlsConfig.Type = N.NetworkTCP
 	tlsConfig.Dest = options.Reality.Handshake.ServerOptions.Build().String()

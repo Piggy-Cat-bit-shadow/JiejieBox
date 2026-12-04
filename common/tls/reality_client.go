@@ -66,6 +66,15 @@ func newRealityClient(ctx context.Context, logger logger.ContextLogger, serverAd
 	if options.Spoof != "" || options.SpoofMethod != "" {
 		return nil, E.New("spoof is unsupported in reality")
 	}
+	// REALITY replaces VerifyPeerCertificate with its own server check, so a pin placed on the
+	// same configuration would be accepted and then silently stop existing: `newUTLSClient`
+	// installs the pin callback, and ClientHandshake overwrites it. A pin the operator asked for
+	// must either run or be refused, and there is no useful place to run it here - the REALITY
+	// server presents a temporary ed25519 certificate whose signature is an HMAC, not a chain.
+	if len(options.CertificateSHA256) > 0 || len(options.CertificatePublicKeySHA256) > 0 {
+		return nil, E.New("certificate_sha256 and certificate_public_key_sha256 are unavailable in reality: ",
+			"REALITY authenticates the server with its auth key and replaces the pin check")
+	}
 
 	uClient, err := newUTLSClient(ctx, logger, serverAddress, options, allowEmptyServerName)
 	if err != nil {
@@ -216,8 +225,17 @@ func (e *RealityClientConfig) realityUConfig(verifyPeerCertificate func(rawCerts
 }
 
 func (e *RealityClientConfig) ClientHandshake(ctx context.Context, conn net.Conn) (aTLS.Conn, error) {
+	// ONE clock read for the whole handshake: the greeting's timestamp and the fallback
+	// certificate check must judge time by the same instant the connection was configured with.
+	// Reading it twice was a real defect one layer down (buildSessionID), and the certificate
+	// path had the mirror-image defect: it read the HOST clock and the HOST root pool, so a
+	// connection whose injected clock or custom CA made the camouflage site valid still failed
+	// with an x509 error instead of falling back.
+	nowTime := realityHandshakeTime(e.uClient.config)
 	verifier := &realityVerifier{
-		serverName: e.uClient.ServerName(),
+		serverName:  e.uClient.ServerName(),
+		rootCAs:     e.uClient.config.RootCAs,
+		currentTime: nowTime,
 	}
 	uConfig := e.realityUConfig(verifier.VerifyPeerCertificate)
 	uConn, err := e.newClientUConn(conn, uConfig)
@@ -225,7 +243,7 @@ func (e *RealityClientConfig) ClientHandshake(ctx context.Context, conn net.Conn
 		return nil, err
 	}
 	verifier.UConn = uConn
-	authKey, err := e.prepareFirstFlight(uConn, uConfig)
+	authKey, err := e.prepareFirstFlight(uConn, uConfig, nowTime)
 	if err != nil {
 		return nil, err
 	}
@@ -270,19 +288,22 @@ func (e *realityFallbackError) Unwrap() error { return e.cause }
 // ConnectionHandedOff reports that the connection has another owner.
 func (e *realityFallbackError) ConnectionHandedOff() bool { return true }
 
+// realityHandshakeTime resolves the clock this connection was configured with. It is read ONCE per
+// handshake and shared by the greeting's timestamp and by the fallback certificate check, because
+// two reads of an injected clock (or of the host clock) can disagree.
+func realityHandshakeTime(config *utls.Config) time.Time {
+	if config.Time != nil {
+		return config.Time()
+	}
+	return time.Now()
+}
+
 // prepareFirstFlight completes the REALITY greeting: ALPN, the sealed session_id and the auth key.
 //
 // It is separate from ClientHandshake so that every decision about what goes on the wire can be
 // asserted without a server, which is the only way a silent compatibility break in this area is
 // detectable at all.
-func (e *RealityClientConfig) prepareFirstFlight(uConn *utls.UConn, uConfig *utls.Config) ([]byte, error) {
-	var nowTime time.Time
-	if uConfig.Time != nil {
-		nowTime = uConfig.Time()
-	} else {
-		nowTime = time.Now()
-	}
-
+func (e *RealityClientConfig) prepareFirstFlight(uConn *utls.UConn, uConfig *utls.Config, nowTime time.Time) ([]byte, error) {
 	if len(uConfig.NextProtos) > 0 {
 		for _, extension := range uConn.Extensions {
 			if alpnExtension, isALPN := extension.(*utls.ALPNExtension); isALPN {
@@ -432,8 +453,18 @@ func (e *RealityClientConfig) Clone() Config {
 type realityVerifier struct {
 	*utls.UConn
 	serverName string
-	authKey    []byte
-	verified   bool
+	// rootCAs and currentTime are the verification inputs of THIS connection, not the host's.
+	//
+	// They used to be absent, which made the fallback certificate check disagree with the rest of
+	// the handshake: the greeting was built from the configured clock while the camouflage
+	// certificate was verified against the system clock, and a caller that supplied its own roots
+	// (`certificate`) or an NTP-corrected clock had them silently ignored on the one path where a
+	// certificate is checked at all. A host clock outside the certificate's window then turned a
+	// usable camouflage site into "x509: certificate has expired", with no fallback.
+	rootCAs     *x509.CertPool
+	currentTime time.Time
+	authKey     []byte
+	verified    bool
 }
 
 func (c *realityVerifier) VerifyPeerCertificate(rawCerts [][]byte, verifiedChains [][]*x509.Certificate) error {
@@ -448,6 +479,8 @@ func (c *realityVerifier) VerifyPeerCertificate(rawCerts [][]byte, verifiedChain
 		}
 	}
 	opts := x509.VerifyOptions{
+		Roots:         c.rootCAs,
+		CurrentTime:   c.currentTime,
 		DNSName:       c.serverName,
 		Intermediates: x509.NewCertPool(),
 	}

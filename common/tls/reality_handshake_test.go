@@ -258,12 +258,9 @@ func referenceServerAuth(hello []byte, parsed realityClientHello, serverPrivateK
 	if peerPublicKey == nil {
 		return nil, E.New("the greeting carries no key share the server can use")
 	}
-	authKey, err := curve25519.X25519(serverPrivateKey, peerPublicKey)
+	authKey, err := realityAuthKey(serverPrivateKey, peerPublicKey, parsed.random)
 	if err != nil {
 		return nil, E.Cause(err, "derive the REALITY auth key")
-	}
-	if _, err = hkdf.New(sha256.New, authKey, parsed.random[:20], []byte("REALITY")).Read(authKey); err != nil {
-		return nil, E.Cause(err, "run the REALITY HKDF")
 	}
 	block, err := aes.NewCipher(authKey)
 	if err != nil {
@@ -280,6 +277,24 @@ func referenceServerAuth(hello []byte, parsed realityClientHello, serverPrivateK
 		return nil, E.Cause(err, "open the sealed session_id")
 	}
 	return plaintext, nil
+}
+
+// realityAuthKey is the REALITY acceptance path's key derivation, in the server's order: X25519
+// against the peer share the server picks, then HKDF-SHA256 salted with the first 20 bytes of the
+// ClientHello random. It is shared with the trace-log test, which asserts on the key BYTES rather
+// than on the label the pinned fork happens to use for them.
+func realityAuthKey(serverPrivateKey []byte, peerPublicKey []byte, clientRandom []byte) ([]byte, error) {
+	if len(clientRandom) < 20 {
+		return nil, E.New("client random is too short")
+	}
+	authKey, err := curve25519.X25519(serverPrivateKey, peerPublicKey)
+	if err != nil {
+		return nil, err
+	}
+	if _, err = hkdf.New(sha256.New, authKey, clientRandom[:20], []byte("REALITY")).Read(authKey); err != nil {
+		return nil, E.Cause(err, "run the REALITY HKDF")
+	}
+	return authKey, nil
 }
 
 // TestRealityGreetingIsAcceptedByTheReferenceServersCheck is the regression guard for the seal's
