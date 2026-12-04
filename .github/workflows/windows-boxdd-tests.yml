@@ -32,6 +32,20 @@ name: Windows daemon tests
 #   `TestCodeSigningEKUIsRequired`, `TestSignerPinDistinguishesTwoValidCertificates` and
 #   `TestNilSignerCannotSatisfyThePin` cover the identity side.
 #
+# # The platform packages this workflow also executes
+#
+# `common/schannel` is Windows-only (`//go:build windows`), so a Linux `go list` cannot see its
+# test files at all and `check-package-execution.py` on Linux neither lists the package nor misses
+# it - while on Windows the same census correctly reported it as a new gap. The package is not a
+# baseline entry: it belongs in a workflow that runs it, and only a Windows runner can.
+#
+# Four platform state machines - `common/physicalpath`, `common/power`, `common/netcap` and
+# `common/suspendwatch` - are portable and were listed in `scripts/ci/uncovered-packages.txt` as
+# "needs a device or privilege", which was false: all four run in seconds without a device or
+# Administrator. The Linux census counts any `go test` line, in any workflow, as execution, so
+# mounting them here also removes them from the Linux baseline; the entries that stay are the two
+# that really do need Administrator (WinDivert capture / raw-socket spoofing) and the w8 harness.
+#
 # # Why `signtool` is a hard requirement here and not a skip
 #
 # The tamper and signed-fixture tests SKIP when `signtool.exe` is absent, which is correct for a
@@ -43,9 +57,10 @@ name: Windows daemon tests
 #
 # # Why the push trigger is path-filtered
 #
-# This workflow's only input is the daemon package and the files that decide whether it can build.
-# Product source, docs and reports cannot change its verdict, and a push that touches none of the
-# paths below does not need a Windows runner. `workflow_dispatch` is kept on purpose, for the same
+# This workflow's inputs are the daemon package, the memory gate and the platform packages below,
+# plus the files that decide whether they can build. Product source, docs and reports cannot change
+# its verdict, and a push that touches none of the paths below does not need a Windows runner.
+# `workflow_dispatch` is kept on purpose, for the same
 # reason `release-contract-verify.yml` keeps it: a frozen SHA must be able to obtain this evidence on
 # demand, and a `[skip ci]` dependency sync never triggers a push run.
 #
@@ -81,6 +96,13 @@ on:
       # v0.1.58 and v0.1.59.
       - "box.go"
       - "dns/**"
+      # The Windows-only TLS engine and the platform state machines are executed by this workflow
+      # (see "The platform packages this workflow also executes" above).
+      - "common/schannel/**"
+      - "common/physicalpath/**"
+      - "common/power/**"
+      - "common/netcap/**"
+      - "common/suspendwatch/**"
   pull_request:
     paths:
       - "experimental/boxdd/**"
@@ -91,6 +113,12 @@ on:
       - "release/DEFAULT_BUILD_TAGS_WINDOWS"
       - "box.go"
       - "dns/**"
+      - ".github/workflows/windows-boxdd-tests.yml"
+      - "common/schannel/**"
+      - "common/physicalpath/**"
+      - "common/power/**"
+      - "common/netcap/**"
+      - "common/suspendwatch/**"
   workflow_dispatch:
 
 permissions:
@@ -462,4 +490,53 @@ jobs:
         with:
           name: windows-daemon-tests
           path: boxdd-tests.log
+          if-no-files-found: ignore
+
+  windows-platform-tests:
+    name: platform packages (windows)
+    # The Windows-only TLS engine and the platform state machines. Their tests are the ones the
+    # covered-package ratchet used to describe as device-bound; they are not, and `schannel`
+    # cannot run anywhere else. See "The platform packages this workflow also executes" above.
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: check out the source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: run the platform packages
+        # `-count=1` defeats the test cache, so a green run is a real execution rather than a
+        # replay. The package list is explicit rather than `./common/...`: a wildcard would pull
+        # in the packages that really do need a device and turn this gate into a red runner.
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          go test -count=1 -timeout 10m -v ./common/schannel ./common/physicalpath ./common/power ./common/netcap ./common/suspendwatch 2>&1 | Tee-Object -FilePath platform-tests.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: fail when a package executed nothing
+        # `go test` prints "no test files" and exits 0, so a build-tag regression that removed every
+        # test would leave this job green while proving nothing. The pass count makes that visible.
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $passes = (Select-String -Path 'platform-tests.log' -Pattern '^--- PASS' -ErrorAction SilentlyContinue).Count
+          if ($passes -eq 0) { throw "no test reported PASS; this gate executed nothing." }
+          Write-Host "PASS: $passes platform test(s) executed."
+
+      - name: upload the test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-platform-tests
+          path: platform-tests.log
           if-no-files-found: ignore

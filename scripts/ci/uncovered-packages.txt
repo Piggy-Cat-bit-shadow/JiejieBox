@@ -14,12 +14,16 @@
 # first" was waiting for. What remains needs something this environment cannot provide, so it is
 # listed with that reason rather than hidden.
 
-# --- needs a device or privilege: WinDivert/capture (Administrator), power/suspend events, platform
-# path reporting, Windows schannel. NOT_OBSERVABLE in CI; listed so the gate does not lie about them.
-./common/netcap
-./common/physicalpath
-./common/power
-./common/suspendwatch
+# --- needs Administrator or a measurement harness: WinDivert capture (kernel driver), raw-socket
+# ClientHello spoofing, and the on-demand w8 measurement. NOT_OBSERVABLE in the standard runner;
+# listed so the gate does not lie about them.
+#
+# The Windows-only suites that CAN run are NOT here: `windows-boxdd-tests.yml` executes
+# `./common/schannel` (its tests are `//go:build windows`, so a Linux census cannot even see the
+# package) and the platform state machines `./common/physicalpath`, `./common/power`,
+# `./common/netcap` and `./common/suspendwatch` on a real Windows runner. They were previously
+# grouped with the device-bound packages below, which was false: they run without a device or
+# Administrator.
 ./common/tlsspoof
 ./common/windivert
 
