@@ -65,34 +65,41 @@ func alpnWire(protocols ...string) []byte {
 // ALPN requirement
 // ---------------------------------------------------------------------------
 
-// TestDoHRequiresALPNH3 is the core capability test.
+// TestDoHRequiresAnAdvertisedALPN is the core capability test.
 //
 // A dohpath says WHERE to POST, not which protocol carries it. RFC 9460 §7.1.2 requires a client
-// to connect only with protocols both sides support, so a server that did not name h3 must not
-// receive an HTTP/3 request.
-func TestDoHRequiresALPNH3(t *testing.T) {
+// to connect only with protocols both sides support, so the advertised ALPN decides which of the
+// two DoH shapes is legal: h3 for the same-connection shape, h2 for an ordinary HTTP/2
+// connection through the tunnel. Neither is invented when it was not named.
+func TestDoHRequiresAnAdvertisedALPN(t *testing.T) {
 	t.Parallel()
 
 	for _, testCase := range []struct {
-		name         string
-		alpn         []byte
-		expectDoH    bool
-		expectReason string
+		name                 string
+		alpn                 []byte
+		expectDoH            bool
+		expectSameConnection bool
+		expectReason         string
 	}{
 		{
-			name:      "h3 explicitly advertised",
-			alpn:      alpnWire("h3"),
-			expectDoH: true,
+			name:                 "h3 explicitly advertised",
+			alpn:                 alpnWire("h3"),
+			expectDoH:            true,
+			expectSameConnection: true,
 		},
 		{
-			name:      "h2 and h3 advertised",
-			alpn:      alpnWire("h2", "h3"),
-			expectDoH: true,
+			name:                 "h2 and h3 advertised",
+			alpn:                 alpnWire("h2", "h3"),
+			expectDoH:            true,
+			expectSameConnection: true,
 		},
 		{
-			name:         "h2 only",
-			alpn:         alpnWire("h2"),
-			expectReason: "this client implements same-connection DoH over HTTP/3 only, so an h2-only resolver must not be given an HTTP/3 request",
+			name:      "h2 only",
+			alpn:      alpnWire("h2"),
+			expectDoH: true,
+			// Not on the H3 connection: h3 was not named. The request travels as an ordinary
+			// HTTP/2 connection through the tunnel instead.
+			expectSameConnection: false,
 		},
 		{
 			name:         "dot only",
@@ -115,6 +122,12 @@ func TestDoHRequiresALPNH3(t *testing.T) {
 
 			if testCase.expectDoH {
 				require.NotNil(t, resolver.doh, testCase.expectReason)
+				require.Equal(t, testCase.expectSameConnection, resolver.doh.sameConnection,
+					"same-connection DoH is legal only when h3 was advertised and the origin matches")
+				if !testCase.expectSameConnection {
+					require.NotEmpty(t, resolver.doh.tunnelAddresses,
+						"an h2 advertisement must compile the tunnel-HTTPS shape, not be dropped")
+				}
 				return
 			}
 			require.Nil(t, resolver.doh, testCase.expectReason)
@@ -146,25 +159,30 @@ func TestDoHWithoutALPNIsNotDoH(t *testing.T) {
 	require.NotNil(t, resolver.plain, "and plain DNS remains available")
 }
 
-// TestH2OnlyResolverFallsBackToPlainDNS proves an h2-only resolver is still usable when the
-// server left the plain transport available.
+// TestH2OnlyResolverUsesTheTunnelHTTPSShape proves an h2-only resolver is carried instead of
+// being refused.
 //
-// This is the case that would otherwise be lost: refusing same-H3 DoH is correct, but the
-// resolver advertised unencrypted DNS too, and no-default-alpn is absent.
-func TestH2OnlyResolverFallsBackToPlainDNS(t *testing.T) {
+// The server named HTTP/2 and an address routed through the tunnel, so the DoH request is an
+// ordinary inner HTTPS flow. It must not be given an HTTP/3 request, and the plain transport the
+// server left available stays compiled as the second choice.
+func TestH2OnlyResolverUsesTheTunnelHTTPSShape(t *testing.T) {
 	t.Parallel()
 
 	nameserver := dohResolverWithALPN(1, "masque.example", "/dns-query{?dns}", alpnWire("h2"), "192.0.2.1")
 	resolver := compile(t, h3SessionCapability("masque.example"), []string{""}, nameserver).
 		decide("example.com.").configuration.resolvers[0]
 
-	require.Nil(t, resolver.doh, "h2-only must not get same-connection DoH")
-	require.NotNil(t, resolver.plain, "but plain DNS was not withdrawn, so it remains available")
-	require.Equal(t, []assignedTransport{assignedTransportPlainUDP}, resolver.transportPreference())
+	require.NotNil(t, resolver.doh, "h2-only DoH is usable through an inner HTTP/2 connection")
+	require.False(t, resolver.doh.sameConnection, "h2-only must not get same-connection DoH")
+	require.Equal(t, []netip.Addr{netip.MustParseAddr("192.0.2.1")}, resolver.doh.tunnelAddresses)
+	require.NotNil(t, resolver.plain, "and the plain transport the server left available is kept")
+	require.Equal(t, []assignedTransport{assignedTransportDoH, assignedTransportPlainUDP},
+		resolver.transportPreference(), "DoH is still preferred, plain DNS is the fallback")
 }
 
-// TestH2OnlyWithNoDefaultALPNIsUnusable proves the encrypted-only case fails closed.
-func TestH2OnlyWithNoDefaultALPNIsUnusable(t *testing.T) {
+// TestH2OnlyWithNoDefaultALPNIsUsableThroughTheTunnel is the M2-04 case that used to fail
+// closed: the server withdrew plain DNS, and only an h2 DoH was offered.
+func TestH2OnlyWithNoDefaultALPNIsUsableThroughTheTunnel(t *testing.T) {
 	t.Parallel()
 
 	nameserver := dohResolverWithALPN(1, "masque.example", "/dns-query{?dns}", alpnWire("h2"), "192.0.2.1")
@@ -173,8 +191,13 @@ func TestH2OnlyWithNoDefaultALPNIsUnusable(t *testing.T) {
 	snapshot := compile(t, h3SessionCapability("masque.example"), []string{""}, nameserver)
 	decision := snapshot.decide("example.com.")
 	require.True(t, decision.claimed, "the claim survives")
-	require.False(t, decision.usable, "encrypted-only, and the only encrypted transport offered is one we cannot carry")
-	require.Equal(t, unusableNoTransport, decision.configuration.resolvers[0].unusable)
+	require.True(t, decision.usable, "encrypted-only, but the encrypted transport the server named is one this client can carry")
+	resolver := decision.configuration.resolvers[0]
+	require.Equal(t, unusableNone, resolver.unusable)
+	require.NotNil(t, resolver.doh)
+	require.False(t, resolver.doh.sameConnection)
+	require.NotEmpty(t, resolver.doh.tunnelAddresses, "the address route is what carries this through the tunnel")
+	require.Nil(t, resolver.plain, "plain DNS was withdrawn and must stay withdrawn")
 }
 
 // ---------------------------------------------------------------------------

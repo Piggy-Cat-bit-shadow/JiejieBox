@@ -110,7 +110,21 @@ type dnsResolverSnapshot struct {
 	unusable unusableReason
 }
 
-// compiledDoH is the same-connection DoH capability of one resolver.
+// compiledDoH is the DoH capability of one resolver.
+//
+// The server's `alpn` names the protocols the DoH origin speaks, and this client has two ways to
+// carry an RFC 8484 POST to it:
+//
+//	same-connection  when the origin is the tunnel's own HTTP/3 origin (draft-06 §3.5)
+//	tunnel HTTPS     an ordinary HTTP/2 connection to one of the advertised addresses, carried
+//	                 INSIDE the CONNECT-IP tunnel like any other inner TCP flow
+//
+// The second shape is not a fallback invention: `alpn=h2` with `dohpath` is a valid advertisement
+// and the resolver addresses are routed through the tunnel, so the DoH request travels the tunnel
+// whether or not the tunnel itself is HTTP/3. The two are compiled independently because the
+// capability is a joint property of the advertisement and the current session, and only one of
+// them may be available at a given moment (an addressless nameserver has no second shape; an
+// h3-only advertisement has no second shape either).
 type compiledDoH struct {
 	// authority is the full origin a request is addressed to: normalized host plus the
 	// effective port. It is built once so the compile-time capability decision and the
@@ -118,6 +132,13 @@ type compiledDoH struct {
 	authority string
 	// path is the RFC 8484 POST expansion of the advertised dohpath.
 	path string
+	// sameConnection reports that the origin may be reached over the tunnel's live HTTP/3
+	// connection, so the request can be coalesced onto it.
+	sameConnection bool
+	// tunnelAddresses are the resolver addresses reachable over TCP through the advertised
+	// routes. They carry the ordinary HTTPS (HTTP/2) shape. Empty means that shape is
+	// unavailable: no address, no TCP route, or no h2 in the advertisement.
+	tunnelAddresses []netip.Addr
 }
 
 // compiledPlain is the plain DNS capability of one resolver.
@@ -489,53 +510,73 @@ func compileResolver(nameserver masque.DNSNameserver, capability resolverCapabil
 //
 // # The rules, and where each comes from
 //
-//	same-connection DoH requires ALL of:
+//	DoH, same-connection shape requires ALL of:
 //	    a valid dohpath                        RFC 9461 §5
 //	    ALPN that explicitly includes h3       the transport must be named, not assumed
 //	    the current CONNECT-IP session IS h3   draft-06 §3.5 coalescing
 //	    this resolver's origin == the session's origin, INCLUDING the port
 //
+//	DoH, tunnel HTTPS shape requires ALL of:
+//	    a valid dohpath                        RFC 9461 §5
+//	    ALPN that explicitly includes h2       RFC 9460 §7.1.2: only protocols both sides named
+//	    at least one advertised address        there is nothing to connect to otherwise
+//	    that address routable for TCP          otherwise the request would leave the tunnel
+//
 //	plain DNS requires ALL of:
 //	    the server did not withdraw it         no-default-alpn absent (draft-06 §3.2)
 //	    at least one address routable for UDP  otherwise the query leaves the tunnel
 //
-// # Why ALPN must name h3 explicitly
+// # Why the DoH shapes are compiled independently
+//
+// A server that advertises `alpn=h2,h3` can be reached either way, and which one works depends on
+// the CURRENT session: coalescing needs a live H3 connection with the same origin, while the
+// tunnel-HTTPS shape needs an address and a TCP route. Compiling only the shape that happens to be
+// available when the capsule arrives would make a later H3->H2 fallback lose the resolver
+// permanently, which is precisely the audit's M2-04: an `alpn=h2` nameserver with
+// `no-default-alpn` (or any nameserver after an H3->H2 fallback) used to fail closed even though
+// the DoH request could legally travel through the tunnel over HTTP/2.
+//
+// # Why ALPN must name the protocol explicitly
 //
 // An earlier version selected DoH from `hasDohPath` plus a live H3 connection, and never looked
 // at ALPN at all. That is wrong in a way that matters: a server advertising `alpn=h2` with a
 // dohpath was given an HTTP/3 request. The dohpath says WHERE to POST, not which protocol
 // carries it, and RFC 9460 §7.1.2 requires a client to connect only with protocols both sides
-// support.
-//
-// `h2` alone is therefore not enough either: this client implements same-connection DoH over
-// HTTP/3 only, and pretending an h2-only resolver is usable over H3 would be exactly the kind
-// of guess that produces a working-looking path to the wrong endpoint.
+// support. The same rule now decides the tunnel-HTTPS shape: an `alpn=h3`-only resolver is never
+// offered an HTTP/2 connection, even though the address is routable, and HTTP/1.1 is not
+// invented when it was not advertised.
 //
 // # Why both capabilities are compiled
 //
-// A resolver may legitimately offer BOTH. Compiling only the preferred one would hide a
+// A resolver may legitimately offer plain DNS too. Compiling only the preferred one would hide a
 // transport the server advertised as soon as the other became unavailable at query time, so
 // both are recorded and the executor walks them in order.
 func compileCapabilities(resolver dnsResolverSnapshot, capability resolverCapability) (doh *compiledDoH, plain *compiledPlain, reason unusableReason) {
-	// Same-connection DoH.
+	// DoH: same-connection HTTP/3 and/or an ordinary HTTPS connection inside the tunnel.
 	if resolver.hasDohPath && resolver.dohPathErr == "" {
 		authority := resolver.dohAuthority()
+		compiled := &compiledDoH{authority: authority, path: resolver.expandedPath}
 		switch {
 		case !resolver.hasALPN("h3"):
 			// The server did not name HTTP/3, so an HTTP/3 request is not ours to make. A
 			// missing ALPN is the same refusal: absent is not a wildcard.
-			break
 		case !capability.tunnelIsHTTP3:
 			// The session is not carried over HTTP/3, so there is no shared connection to
-			// coalesce onto. This is a CAPABILITY gap, not a malformed advertisement, and the
-			// resolver may still be usable over plain DNS.
-			break
+			// coalesce onto. The tunnel-HTTPS shape below may still serve this resolver.
 		case !capability.sameH3OriginAvailable(authority):
 			// The resolver names a different origin than the connection was authenticated for.
 			// Sending the request would ride on credentials never presented for it.
-			break
 		default:
-			doh = &compiledDoH{authority: authority, path: resolver.expandedPath}
+			compiled.sameConnection = true
+		}
+		if resolver.hasALPN("h2") {
+			// An HTTP/2 DoH connection is an ordinary inner TCP flow to the resolver address, so
+			// it needs a TCP route. UDP-only coverage does not carry it, and sending the request
+			// outside the tunnel is never an option.
+			compiled.tunnelAddresses = reachableForProtocol(resolver.addresses, capability.routes, protocolTCP)
+		}
+		if compiled.sameConnection || len(compiled.tunnelAddresses) > 0 {
+			doh = compiled
 		}
 	}
 
@@ -630,6 +671,20 @@ func (c dnsConfigurationSnapshot) effectiveIdentity() string {
 			builder.WriteString("|doh=")
 			builder.WriteString(resolver.doh.authority)
 			builder.WriteString(resolver.doh.path)
+			// The SHAPE is behaviour: coalesced on the tunnel's H3 connection vs. an inner HTTPS
+			// connection to an address. A session that falls back from H3 to H2 changes where a
+			// DoH query goes even though the advertisement is identical, so it must change the
+			// cache key as well.
+			if resolver.doh.sameConnection {
+				builder.WriteString("|h3")
+			}
+			if len(resolver.doh.tunnelAddresses) > 0 {
+				builder.WriteString("|https=")
+				for _, address := range resolver.doh.tunnelAddresses {
+					builder.WriteString(address.String())
+					builder.WriteString(",")
+				}
+			}
 		}
 		if resolver.plain != nil {
 			builder.WriteString("|udp=")

@@ -13,8 +13,10 @@ import (
 	"strings"
 
 	"github.com/sagernet/sing-box/adapter"
+	boxTLS "github.com/sagernet/sing-box/common/tls"
 	"github.com/sagernet/sing-box/dns"
 	dnsTransport "github.com/sagernet/sing-box/dns/transport"
+	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/transport/masque"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/logger"
@@ -68,8 +70,14 @@ type configurationDNSTransport struct {
 	dns.TransportAdapter
 	logger logger.ContextLogger
 	// dialer is the MASQUE device: every plain DNS query goes through the tunnel. It is
-	// deliberately not optional, because a host socket here would be a cleartext leak.
+	// deliberately not optional, because a host socket here would be a cleartext leak. The
+	// tunnel-HTTPS shape of DoH uses it too; that is the only way its TCP flow stays inside the
+	// tunnel.
 	dialer N.Dialer
+	// serviceContext carries the endpoint's construction-time values into the tunnel-HTTPS DoH
+	// TLS config: the certificate store the request must verify against. The per-query context
+	// does not necessarily carry them. Nil falls back to the exchange context (tests).
+	serviceContext context.Context
 	// configuration is the compiled configuration this transport represents.
 	configuration dnsConfigurationSnapshot
 	// doh issues same-connection DoH requests, or nil when that path is unavailable.
@@ -359,24 +367,56 @@ func (d *assignedResolverDialer) DialContext(ctx context.Context, network string
 	return d.Dialer.DialContext(ctx, network, destination)
 }
 
-// exchangeDoH issues one RFC 8484 POST on the tunnel's own HTTP/3 connection.
+// exchangeDoH issues one RFC 8484 POST for this resolver, using whichever compiled DoH shape the
+// server advertised and this session can carry.
+//
+// # The order, and why it is not arbitrary
+//
+// Same-connection HTTP/3 comes first: draft-06 §3.5 says queries SHOULD be coalesced over the
+// connection the tunnel already uses, so when that connection is live and authenticated for this
+// exact origin it is the preferred carrier. If it fails at query time, the tunnel-HTTPS shape is
+// tried before falling back to plain DNS: the server explicitly advertised HTTP/2 for this
+// origin, and the failure may be about the H3 connection rather than about the resolver.
 //
 // Every value in the request comes from THIS resolver: taking the authority from one nameserver
 // and the path or port from another would address the request to an origin the connection was
 // never authenticated for. The same-origin check in transport/http is the backstop, not the
 // mechanism.
 func (t *configurationDNSTransport) exchangeDoH(ctx context.Context, resolver dnsResolverSnapshot, message *mDNS.Msg) (*mDNS.Msg, error) {
-	if t.doh == nil {
-		return nil, E.New("assigned DNS resolver ", resolver.describe(),
-			": same-connection DoH is not available")
+	if resolver.doh == nil {
+		return nil, E.New("assigned DNS resolver ", resolver.describe(), " has no DoH capability")
 	}
+	var lastErr error
+	if resolver.doh.sameConnection {
+		if t.doh == nil {
+			lastErr = E.New("same-connection DoH is not available")
+		} else {
+			response, err := t.exchangeSameConnectionDoH(ctx, resolver, message)
+			if err == nil {
+				return response, nil
+			}
+			lastErr = err
+		}
+	}
+	if len(resolver.doh.tunnelAddresses) > 0 {
+		response, err := t.exchangeTunnelDoH(ctx, resolver, message)
+		if err == nil {
+			return response, nil
+		}
+		lastErr = E.Cause(lastErr, err)
+	}
+	if lastErr == nil {
+		lastErr = E.New("assigned DNS resolver ", resolver.describe(), ": no DoH transport is available")
+	}
+	return nil, lastErr
+}
+
+// exchangeSameConnectionDoH issues one RFC 8484 POST on the tunnel's own HTTP/3 connection.
+func (t *configurationDNSTransport) exchangeSameConnectionDoH(ctx context.Context, resolver dnsResolverSnapshot, message *mDNS.Msg) (*mDNS.Msg, error) {
 	// EVERY value in the request comes from THIS resolver, through its compiled capability.
 	// Taking the authority from one nameserver and the path or port from another would address
 	// the request to an origin the connection was never authenticated for; the same-origin check
 	// in transport/http is a backstop rather than the mechanism.
-	if resolver.doh == nil {
-		return nil, E.New("assigned DNS resolver ", resolver.describe(), " has no DoH capability")
-	}
 	authority := resolver.doh.authority
 	requestPath := resolver.doh.path
 
@@ -445,6 +485,119 @@ func (t *configurationDNSTransport) exchangeDoH(ctx context.Context, resolver dn
 	// against it.
 	parsed.Id = originalID
 	return &parsed, nil
+}
+
+// exchangeTunnelDoH issues the DoH POST over an ordinary HTTPS connection to one of the
+// resolver's advertised addresses, carried INSIDE the tunnel.
+//
+// # What makes this a legal DoH path
+//
+// RFC 9461 defines `alpn` as the protocols the DoH origin speaks and `dohpath` as the resource,
+// and RFC 9460 §7.1.2 requires a connection with a protocol both sides named. Nothing in that
+// contract requires the DoH connection to BE the tunnel's connection: an `alpn=h2` origin is
+// reached with HTTP/2, and in a CONNECT-IP tunnel that is an ordinary inner TCP flow to the
+// resolver address the server advertised. The coalescing preference of draft-06 §3.5 applies
+// when the tunnel itself is HTTP/3 and the origin matches; it is a preference, not the only
+// legal carrier.
+//
+// # Why this reuses the native DNS transport
+//
+// dns/transport.NewHTTPSRaw already implements the RFC 8484 POST framing, HTTP/2 with an
+// HTTP/1.1 retry, TLS, pooling and deadlines. Reusing it keeps one implementation of the
+// protocol. The dialer handed to it is the MASQUE device, so the TCP flow - and the DNS query on
+// it - cannot leave the tunnel; the compiled address list already contains only addresses the
+// ROUTE_ADVERTISEMENT routes for TCP.
+//
+// The cost is one TLS handshake per attempt: the transport is bound to one configuration
+// snapshot and one lookup, exactly like the per-query plain DNS transport, and its idle
+// connections are closed as soon as the exchange returns. If profiling ever shows the handshake
+// dominating, a snapshot-held transport can be added deliberately with a real owner.
+func (t *configurationDNSTransport) exchangeTunnelDoH(ctx context.Context, resolver dnsResolverSnapshot, message *mDNS.Msg) (*mDNS.Msg, error) {
+	if len(resolver.doh.tunnelAddresses) == 0 {
+		return nil, E.New("assigned DNS resolver ", resolver.describe(), " has no address reachable over TCP")
+	}
+	host := normalizeHostName(resolver.authenticationDomainName)
+	if host == "" {
+		return nil, E.New("assigned DNS resolver ", resolver.describe(),
+			": an HTTP/2 DoH connection needs an authentication domain name to verify the server")
+	}
+	alpn := tunnelDoHALPN(resolver.alpn)
+	if len(alpn) == 0 {
+		return nil, E.New("assigned DNS resolver ", resolver.describe(),
+			": the advertisement names no HTTP/2 or HTTP/1.1 ALPN for the tunnel connection")
+	}
+	// The certificate store lives in the endpoint's construction context; a per-query context
+	// does not necessarily carry the box services. Tests inject it through the exchange context.
+	tlsContext := t.serviceContext
+	if tlsContext == nil {
+		tlsContext = ctx
+	}
+	tlsConfig, err := boxTLS.NewClient(tlsContext, t.logger, host, option.OutboundTLSOptions{
+		Enabled:    true,
+		ServerName: host,
+		ALPN:       alpn,
+	})
+	if err != nil {
+		return nil, E.Cause(err, "build the DoH TLS config")
+	}
+	requestURL, err := buildDoHRequestURL(resolver.doh.authority, resolver.doh.path)
+	if err != nil {
+		return nil, E.Cause(err, "build DoH request URL")
+	}
+	destinationURL, err := url.Parse(requestURL)
+	if err != nil {
+		return nil, E.Cause(err, "parse DoH request URL")
+	}
+
+	var lastErr error
+	for _, address := range resolver.doh.tunnelAddresses {
+		serverAddress := M.SocksaddrFrom(address, resolver.dohPort())
+		// A non-nil header map is required: HTTPSTransport clones it and then sets the two
+		// content headers, and Clone on a nil map yields nil.
+		native := dnsTransport.NewHTTPSRaw(
+			dns.NewTransportAdapter(assignedDNSType, "masque-assigned-doh", nil),
+			t.logger,
+			t.dialer,
+			destinationURL,
+			http.Header{},
+			serverAddress,
+			tlsConfig,
+		)
+		response, exchangeErr := native.Exchange(ctx, message)
+		// The transport was never Start()ed, so nothing else releases its pooled connection:
+		// closing here is the whole lifecycle of this attempt.
+		native.CloseIdleConnections()
+		if exchangeErr == nil {
+			return response, nil
+		}
+		lastErr = E.Cause(exchangeErr, "DoH over HTTPS to ", address)
+		t.logger.DebugContext(ctx, "assigned DoH to ", address, " over the tunnel failed: ", exchangeErr)
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	if lastErr == nil {
+		lastErr = E.New("no usable address")
+	}
+	return nil, E.Cause(lastErr, "assigned DNS resolver ", resolver.describe(),
+		" over an HTTP/2 connection through the tunnel")
+}
+
+// tunnelDoHALPN keeps only the advertised protocols the tunnel-HTTPS shape can speak.
+//
+// h3 is a QUIC ALPN and is meaningless on a TCP connection; offering it would be a guess rather
+// than a protocol both sides named. HTTP/1.1 is included only when the server named it. The
+// caller only reaches this path for an advertisement that names h2, so the result is non-empty
+// in practice.
+func tunnelDoHALPN(advertised []string) []string {
+	alpn := make([]string, 0, len(advertised))
+	for _, protocol := range advertised {
+		switch protocol {
+		case "h2", "http/1.1":
+			alpn = append(alpn, protocol)
+		}
+	}
+	return alpn
 }
 
 // zeroDNSMessageID sets a packed DNS message's ID to zero and returns the original.

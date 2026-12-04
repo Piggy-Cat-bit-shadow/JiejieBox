@@ -920,13 +920,19 @@ func (c *ClientEndpoint) lookupInner(ctx context.Context, domain string) ([]neti
 		// Claimed and serveable. The transport is bound to THIS configuration, so the choice
 		// made here cannot drift if a new assignment is published while the query is in flight.
 		queryOptions := c.innerQueryOptions
-		queryOptions.Transport = newConfigurationDNSTransport(
+		assignedDNSTransport := newConfigurationDNSTransport(
 			c.logger,
 			c.device,
 			c.dnsTag,
 			decision.configuration,
 			c.dohExecutor(),
 		)
+		// The tunnel-HTTPS DoH shape builds a client TLS config and must verify the server
+		// against the certificate store held in the endpoint's construction context; the
+		// per-query context is derived from the tunnel data path and does not necessarily carry
+		// box services.
+		assignedDNSTransport.serviceContext = c.ctx
+		queryOptions.Transport = assignedDNSTransport
 		return c.dnsRouter.Lookup(ctx, domain, queryOptions)
 	}
 }

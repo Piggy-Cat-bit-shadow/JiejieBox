@@ -124,7 +124,22 @@ A `masque-client` endpoint accepts the draft-06 `DNS_ASSIGN` and `PREF64` respon
 
 Names claimed by a `DNS_ASSIGN` configuration are resolved through the resolver the server
 advertised, inside the tunnel. A claimed name whose resolver is not usable fails instead of falling
-back to the host resolver. DoH is used only when it can share the tunnel's HTTP/3 connection.
+back to the host resolver.
+
+DoH from an assignment is carried by one of two shapes, chosen by the advertised `alpn` and the
+current tunnel:
+
+- **Same-connection DoH** when the server advertises `h3` and the tunnel itself is HTTP/3 for the
+  same origin. The request is coalesced onto the tunnel's connection (draft-06 §3.5).
+- **HTTP/2 through the tunnel** when the server advertises `h2` and a resolver address is covered
+  by the advertised routes for TCP. The request is an ordinary HTTPS connection to that address
+  inside the tunnel, verified against the assignment's authentication domain name.
+
+The same-connection shape is preferred and the HTTP/2 shape is used when the tunnel falls back from
+HTTP/3 to HTTP/2 or when the DoH origin differs from the tunnel's origin. The remaining cases fail
+closed and are never resolved by another resolver: an advertisement that names neither `h3` nor
+`h2` (for example DoT or DoQ only), an `h2` advertisement with no address or no TCP route, and a
+same-connection advertisement on a non-HTTP/3 tunnel with no address.
 
 `PREF64` prefixes are **recorded only**. The endpoint exposes the prefix state for diagnostics and
 API consumers but performs no DNS64/NAT64 synthesis: `A` answers are not translated into `AAAA`, and

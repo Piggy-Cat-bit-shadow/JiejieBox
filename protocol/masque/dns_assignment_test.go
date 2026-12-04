@@ -266,18 +266,24 @@ func TestAddresslessDoHIsUsableOnAnH3Tunnel(t *testing.T) {
 	require.Equal(t, unusableNoTransport, h2Decision.configuration.resolvers[0].unusable)
 }
 
-// TestSameOriginIsRequiredForDoH proves a resolver whose origin does not match the tunnel's
-// authenticated origin does not get the same-connection path.
-func TestSameOriginIsRequiredForDoH(t *testing.T) {
+// TestSameOriginIsRequiredForSameConnectionDoH proves a resolver whose origin does not match the
+// tunnel's authenticated origin does not get the same-connection path.
+//
+// It may still be carried over an ordinary HTTP/2 connection through the tunnel when the server
+// named h2: that connection authenticates the DoH origin itself and does not ride on the
+// tunnel's credentials.
+func TestSameOriginIsRequiredForSameConnectionDoH(t *testing.T) {
 	t.Parallel()
 
 	nameserver := dohResolver(1, "dns-a.example.", "/dns-query{?dns}", "192.0.2.1")
 	snapshot := compile(t, h3Capability("masque.example.org"), []string{""}, nameserver)
 	resolver := snapshot.decide("example.com.").configuration.resolvers[0]
-	require.Nil(t, resolver.doh,
+	require.NotNil(t, resolver.doh, "the h2 half of the advertisement is still carryable")
+	require.False(t, resolver.doh.sameConnection,
 		"a different origin must not ride on the tunnel's credentials")
+	require.Equal(t, []netip.Addr{netip.MustParseAddr("192.0.2.1")}, resolver.doh.tunnelAddresses)
 	require.NotNil(t, resolver.plain,
-		"it falls back to plain DNS, which its address and the routes allow")
+		"plain DNS remains available too; its address and the routes allow it")
 }
 
 // TestTrailingRootDotNormalization proves the FQDN spelling the wire uses matches the authority
