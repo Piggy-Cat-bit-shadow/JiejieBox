@@ -188,13 +188,20 @@ func (a *Adapter) Start() error {
 		return E.New("missing URL test history storage")
 	}
 	// The health check stores its measurements for ONE target, and every branch must name the same
-	// one. The default target is what the write path used; the failure path will delete exactly this
-	// entry instead of every measurement the tag has.
-	target, targetErr := urltest.NewMeasurementScope(urltest.DefaultURLTestURL, nil)
+	// one. The target is the URL the provider actually probes - NOT the default one: registering a
+	// measurement of `health_check.url` as evidence for the default target lets a URLTest group that
+	// measures a different URL select on a delay that answers another question. An empty url means
+	// the default target, which is the one case where the two coincide.
+	target, targetErr := urltest.NewMeasurementScope(a.link, nil)
 	if targetErr != nil {
-		return E.Cause(targetErr, "build health check target")
+		// An unusable target cannot produce evidence for ANY scope, so the provider keeps no target
+		// and the round is refused rather than recorded. It is deliberately not a start failure:
+		// health_check is an optional diagnostic, and a typo in it must not take the configuration
+		// down - a probe against it could only fail anyway.
+		a.logger.Error("health check target ", a.link, ": ", targetErr)
+	} else {
+		a.target = target
 	}
-	a.target = target
 	if a.enabled {
 		a.ticker = time.NewTicker(a.interval)
 		a.run(a.loopCheck)
@@ -849,6 +856,11 @@ func (a *Adapter) loopCheck() {
 // treat a failed probe as the fastest node - but that fact belongs to this target.
 func (a *Adapter) healthcheck(ctx context.Context) (map[string]uint16, error) {
 	result := make(map[string]uint16)
+	if a.target.IsZero() {
+		// Start refused the configured target; there is no scope this round's results could belong
+		// to, so no probe is made and no evidence is touched.
+		return result, E.New("provider ", a.providerTag, ": health check target ", a.link, " is not a usable URL")
+	}
 	if a.checking.Swap(true) {
 		return result, nil
 	}
@@ -880,7 +892,8 @@ func (a *Adapter) healthcheck(ctx context.Context) (map[string]uint16, error) {
 				a.history.StoreDisplayResult(tag, a.target, 0, attemptStart, time.Now(), nil)
 			} else {
 				a.logger.Debug("outbound ", tag, " available: ", delay, "ms")
-				a.history.StoreURLTestHistory(tag, &adapter.URLTestHistory{
+				// The measurement is stored for the TARGET THAT WAS PROBED, not for the default one.
+				a.history.StoreHealthHistory(tag, a.target, &adapter.URLTestHistory{
 					Time:  time.Now(),
 					Delay: delay,
 				})

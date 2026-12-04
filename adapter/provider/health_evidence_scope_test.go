@@ -74,10 +74,9 @@ type probeFixture struct {
 	history *urltest.HistoryStorage
 	server  *httptest.Server
 
-	// providerScope is the target scope the adapter stores its own measurements under.
-	//
-	// It mirrors the adapter deliberately rather than hard-coding one: it is the property under test
-	// for the custom-URL change, so a test that repeated the production rule would prove nothing.
+	// providerScope is the target scope the adapter stores its own measurements under: the health
+	// check URL it was configured with. The failure tests seed and inspect THAT entry, which is the
+	// one a provider probe is allowed to change.
 	providerScope urltest.MeasurementScope
 }
 
@@ -121,9 +120,8 @@ func newProbeFixture(t *testing.T) *probeFixture {
 		adapter: &p,
 		history: history,
 		server:  server,
-		// The configured health check URL is a custom target; the DEFAULT target is what a URLTest
-		// group measures when it sets no url of its own.
-		providerScope: mustScope(t, urltest.DefaultURLTestURL),
+		// The adapter stores its measurements for the target it actually probes.
+		providerScope: mustScope(t, server.URL),
 	}
 }
 
@@ -234,4 +232,50 @@ func TestAProviderSuccessReplacesTheFailureTerminalState(t *testing.T) {
 	require.True(t, loaded)
 	require.False(t, result.Failed(), "a later success must replace the earlier failure terminal state")
 	require.NotZero(t, result.Delay)
+}
+
+// TestAProviderCustomTargetDoesNotWriteTheDefaultTargetsEvidence is the scope-identity contract.
+//
+// A delay belongs to a (node, target) pair. The provider's health check may be configured with its
+// own url, and the result of that probe was nevertheless registered under the DEFAULT target -
+// because the storage call it used took no target at all. A URLTest group that sets no url of its
+// own then reads a measurement of a different URL as though it were its own evidence: interval
+// skipping, ordering and tolerance all act on a number that answers another question.
+func TestAProviderCustomTargetDoesNotWriteTheDefaultTargetsEvidence(t *testing.T) {
+	fixture := newProbeFixture(t)
+	const tag = "subscription/member"
+	var failing atomic.Bool
+	fixture.publish(t, probeNodeOutbound("member", &probeNodeOptions{Fail: &failing}))
+
+	_, err := fixture.adapter.HealthCheck(context.Background())
+	require.NoError(t, err)
+
+	defaultScope := mustScope(t, urltest.DefaultURLTestURL)
+	customScope := mustScope(t, fixture.server.URL)
+	require.NotEqual(t, customScope, defaultScope, "the fixture must use a custom probe target")
+
+	require.Nil(t, fixture.history.LoadURLTestHistoryFor(tag, defaultScope),
+		"a probe of the configured url must not be registered as evidence for the default target")
+	require.NotNil(t, fixture.history.LoadURLTestHistoryFor(tag, customScope),
+		"the measurement belongs to the target that was actually probed")
+
+	_, loaded := fixture.history.LoadDisplayResultFor(tag, defaultScope)
+	require.False(t, loaded,
+		"the scoped display result belongs to the probed target as well, not to the default one")
+	_, loaded = fixture.history.LoadDisplayResultFor(tag, customScope)
+	require.True(t, loaded)
+
+	// The tag-level display entry is still the node's most recent successful measurement.
+	require.NotNil(t, fixture.history.LoadURLTestHistory(tag))
+
+	// A FAILURE at the custom target must likewise leave the default target alone: it removes the
+	// custom scope's entry (written by the success above) and nothing else.
+	fixture.history.StoreHealthHistory(tag, defaultScope, &adapter.URLTestHistory{Time: time.Now(), Delay: 42})
+	failing.Store(true)
+	_, err = fixture.adapter.HealthCheck(context.Background())
+	require.NoError(t, err)
+	require.NotNil(t, fixture.history.LoadURLTestHistoryFor(tag, defaultScope),
+		"a failed probe of the custom target must not delete the default target's evidence")
+	require.Nil(t, fixture.history.LoadURLTestHistoryFor(tag, customScope),
+		"the custom target's own stale measurement must be removed by its failure")
 }
