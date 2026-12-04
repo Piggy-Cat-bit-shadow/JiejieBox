@@ -16,10 +16,13 @@
 # no fork-side list to update when upstream registers a new protocol, which was
 # the whole point of retiring the product registry.
 #
-# The single deviation from upstream's tag file is the removal of
-# `with_clash_api`, which no longer names any file: the Clash API was deleted
-# from this fork as a control-plane decision (see docs/FORK-DIFF.md), not as a
-# size cut. Keeping the tag would advertise a capability that does not exist.
+# The control plane is NOT a deviation from upstream's tag file: `with_clash_api` is
+# part of this profile. The Clash API ships as upstream's, sharing one traffic and
+# routing-mode manager with the Native API rather than being a separate plane (see
+# docs/FORK-DIFF.md). An earlier revision of this comment claimed the Clash API had
+# been deleted; that was stale, and a tag edit made against it would have removed a
+# capability the product actually ships. The required-tag check below now asserts
+# `with_clash_api` explicitly so the claim cannot go stale in the other direction.
 #
 # # CGO
 #
@@ -51,14 +54,15 @@ tags="$(cat "$tags_file")"
 # The profile must actually be the full upstream feature set. Asserted rather than
 # assumed, because a silent revert to a narrower tag list would still produce a
 # working binary and nothing downstream would notice that the core had lost
-# capabilities. The list is upstream's own Darwin baseline; the point of the
-# check is that the file still names all of it.
+# capabilities. `with_clash_api` is in the list because the Clash API is a shipped
+# capability (see the header), not a retired one. The rest is upstream's own Darwin
+# baseline; the point of the check is that the file still names all of it.
 #
 # with_gvisor is deliberately NOT in this list. Upstream removed the gVisor
 # dependency (f857f0814, "Remove dependency on gVisor") and drives the TUN stack
 # through the in-process Go stack instead, so the tag no longer exists in the
 # upstream Darwin baseline this check mirrors.
-for required in with_quic with_utls with_naive_outbound with_wireguard with_tailscale; do
+for required in with_quic with_utls with_naive_outbound with_wireguard with_tailscale with_clash_api; do
   if ! grep -q "$required" <<<"$tags"; then
     echo "$tags_file is missing $required; the macOS core would lose part of the upstream feature profile" >&2
     exit 2

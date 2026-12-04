@@ -220,14 +220,14 @@ with_xhttp, badlinkname`。
 
 ### 一条声称某已发布能力被删除的过期注释（A stale comment that claims a shipped capability was deleted）
 
-`scripts/ci/build-macos-client.sh:19-22` 说：
+`scripts/ci/build-macos-client.sh:19-22`（2026-12-04 修正**前**）曾说：
 
 > *"The single deviation from upstream's tag file is the removal of `with_clash_api`, which no longer
 > names any file: the Clash API was deleted from this fork as a control-plane decision."*
 
 （中文：与上游构建标签文件相比，唯一变化是移除了该标签，因为它不再对应任何文件：本 fork 出于控制面设计决定删除了 Clash API。）
 
-**在发布基线上，这三个子句全都是假的。** 该脚本逐字读取
+**在修正前的发布基线上，这三个子句全都是假的。** 该脚本逐字读取
 `release/DEFAULT_BUILD_TAGS`（`:44`、`:49`），而 `with_clash_api` **确实**就在这个文件里；
 `include/clashapi.go:1` 与 `include/clashapi_stub.go:1` 就是指向它的标签极性文件；而且
 `server-linux-amd64.yml:350-449` 会实时探测 Clash API。
@@ -239,6 +239,10 @@ with_xhttp, badlinkname`。
 Clash API 的真实历史是移除一次、再**恢复**：`bbfc31582`（−1908 行）→
 `968395304`（+2254 行）→ `76cd68eaf`、`332e20194`。它确实存在，`with_clash_api` 也在每个
 profile 里。
+
+> **2026-12-04 更正。** 上面引用的过期注释已由 C 路改写：`build-macos-client.sh` 现在说明
+> `with_clash_api` 是产品能力，并把该标签加入必需标签断言（缺标签即构建失败）。本节其余历史
+> 保留；`release/DEFAULT_BUILD_TAGS*` 的 profile 表（§3 开头）仍停在 0.1.45，未随本次修正重审。
 
 两个标签文件的内容都是**上游的**，不是 fork 发明的；fork 加的是
 `badlinkname` 处理、`JIEJIE_VERSION` 以及 Apple 固定值元数据。
