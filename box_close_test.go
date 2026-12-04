@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/adapter/outbound/catalog"
 	"github.com/sagernet/sing-box/log"
 
 	"github.com/stretchr/testify/require"
@@ -139,4 +140,34 @@ func TestBoxCloseDistinguishesCancellationFromTeardownFailure(t *testing.T) {
 		require.NotErrorIs(t, closeErr, net.ErrClosed)
 		require.ErrorIs(t, box.Close(), teardownErr, "and every caller sees that failure")
 	})
+}
+
+// A cleanup panic must not skip the post-scope teardown the Box owns itself.
+//
+// # The defect this pins
+//
+// adapter.Scope.Close used to run each cleanup directly, so a panicking cleanup unwound through the
+// rest of the drain. The panic reached Box.Close's recover, which turned it into "panic during
+// close" - but by then `close()` had already unwound past `s.catalogStore.Close()`, so the Box's own
+// descriptor store was leaked AND the caller still got the documented panic wording. The scope now
+// recovers per cleanup and returns the panic as an error, which keeps that wording while letting
+// close() reach the phases after the drain. This is the Box-level half of
+// adapter.TestCleanupPanicIsIsolatedAndAggregated.
+func TestBoxClosePanicInScopeCleanupStillClosesCatalogStore(t *testing.T) {
+	ctx := context.Background()
+	scope := adapter.NewScope(ctx, log.NewNOPFactory().Logger())
+	scope.AddNamed("close panicking", func() error {
+		panic("cleanup exploded")
+	})
+	store := catalog.NewStore()
+	box := &Box{ctx: ctx, scope: scope, catalogStore: store}
+
+	closeErr := box.Close()
+	require.ErrorContains(t, closeErr, "panic during close: cleanup exploded",
+		"Box.Close must keep the documented panic wording rather than becoming silent")
+	require.True(t, store.Stats().Closed,
+		"the catalog store close after scope.Close was skipped by the cleanup panic: the Box's own "+
+			"post-drain teardown must still run")
+	require.ErrorContains(t, box.Close(), "panic during close: cleanup exploded",
+		"the repeated Close reports the same final result")
 }

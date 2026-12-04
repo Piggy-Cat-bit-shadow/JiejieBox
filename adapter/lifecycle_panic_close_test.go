@@ -1,18 +1,21 @@
 package adapter
 
-// A panic inside one cleanup must not leave the Scope permanently uncloseable.
+// A panic inside one cleanup must neither abort the remaining cleanups nor leave the Scope
+// permanently uncloseable.
 //
 // # The shape this pins
 //
-// `Scope.Close` marks the scope `scopeClosing`, takes the cleanup list, arms `closeDone` and then
-// drains. The completion signal used to be a plain `close(done)` at the end of that drain, so a
-// cleanup that panicked skipped it: the FIRST Close unwound through the panic and every LATER Close
-// found `scopeClosing`, parked on `<-done`, and waited for a signal nothing would ever send. A
-// libbox host recovers the panic and keeps the process alive, which is exactly when the hang is
-// reachable - the second Close is what the app's shutdown path calls.
+// The completion signal used to be a plain `close(done)` at the end of the drain, so a cleanup that
+// panicked skipped it: the FIRST Close unwound through the panic and every LATER Close found
+// `scopeClosing`, parked on `<-done`, and waited for a signal nothing would ever send. A libbox host
+// recovers the panic and keeps the process alive, which is exactly when the hang is reachable - the
+// second Close is what the app's shutdown path calls.
 //
-// The documented rule that cleanups after a panicking one are NOT run is unchanged, so this test
-// asserts both halves: the later cleanup did not run, and the second Close still returned.
+// The old rule that cleanups after a panicking one are NOT run has been replaced: the drain now
+// isolates each cleanup (see Scope.Close and runCleanup), so the later cleanup DOES run and the
+// panic is reported through closeErr as "panic during close: ...". This test asserts the whole
+// contract: the later cleanup ran, the panic is still visible rather than swallowed, and a second
+// Close returns the same final aggregate instead of parking.
 
 import (
 	"context"
@@ -27,30 +30,33 @@ func TestAPanickingCleanupDoesNotMakeTheScopeUncloseable(t *testing.T) {
 	scope := NewScope(context.Background(), nil)
 
 	var ranLater atomic.Bool
-	// Registered first, so it runs LAST in the reverse-order drain: it must not run once the
-	// panicking cleanup has aborted the drain.
+	// Registered first, so it runs LAST in the reverse-order drain: it must still run even though
+	// the cleanup before it panicked.
 	scope.Add(func() error {
 		ranLater.Store(true)
 		return nil
 	})
-	// Registered second, so it runs FIRST and aborts the drain.
+	// Registered second, so it runs FIRST and used to abort the drain.
 	scope.Add(func() error {
 		panic("a component's Close panicked")
 	})
 
-	// The panic propagates out of the first Close; that is the documented behaviour and not what
-	// this test is about. Recover it so the test process survives to make the second call.
-	require.Panics(t, func() {
-		_ = scope.Close()
-	}, "the panic must still propagate: this fix may not swallow it")
-	require.False(t, ranLater.Load(),
-		"a cleanup after the panicking one must not run: that ordering rule is documented and unchanged")
+	// The panic no longer propagates: it is recovered per cleanup and folded into closeErr with the
+	// same wording Box.Close has always reported.
+	closeErr := scope.Close()
+	require.ErrorContains(t, closeErr, "panic during close: a component's Close panicked",
+		"the panic must remain visible in the close result: this fix may not swallow it")
+	require.True(t, ranLater.Load(),
+		"a cleanup after the panicking one must run: the remaining resources depend on it")
 
-	// The point: a later Close returns instead of parking on a completion nothing will send.
+	// The point: a later Close returns instead of parking on a completion nothing will send, and it
+	// reports the same final result rather than re-running the queue.
 	closeReturned := make(chan error, 1)
 	go func() { closeReturned <- scope.Close() }()
 	select {
-	case <-closeReturned:
+	case secondErr := <-closeReturned:
+		require.ErrorContains(t, secondErr, "panic during close: a component's Close panicked",
+			"closeErr is final; a repeated Close must return the same aggregate")
 	case <-time.After(5 * time.Second):
 		t.Fatal("a second Close never returned after a cleanup panicked: the drain's completion " +
 			"signal was skipped by the panic, so the scope stayed in scopeClosing and every later " +

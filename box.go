@@ -1364,8 +1364,11 @@ func (s *Box) Close() error {
 	// Idempotent, and safe against a concurrent second call: a repeat Close joins the first one
 	// rather than unregistering a callback that is already gone or walking a half-torn-down scope.
 	s.closeOnce.Do(func() {
-		// A panic in a Scope cleanup unwinds past the remaining cleanups. Recover it here so
-		// sync.Once cannot leave closeErr nil on the next Close: a repeated Close would otherwise
+		// Scope cleanups are isolated and recovered inside adapter.Scope.Close, which reports a
+		// cleanup panic as the same "panic during close: ..." error this recover used to produce and
+		// then lets close() continue to the catalog store. The recover stays as the backstop for a
+		// panic OUTSIDE the drain (the status view, the power governor, the catalog store, a future
+		// phase): sync.Once must not leave closeErr nil on the next Close, or a repeated Close would
 		// report success after a half-finished teardown.
 		closeErr := func() (closeErr error) {
 			defer func() {

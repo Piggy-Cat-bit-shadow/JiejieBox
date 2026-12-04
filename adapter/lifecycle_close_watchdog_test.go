@@ -191,16 +191,18 @@ func TestScopeCloseWatchdogIsStoppedAfterAFastClose(t *testing.T) {
 	require.Nil(t, closeDiagnosticsOf(scope))
 }
 
-// TestScopeCloseWatchdogIsStoppedWhenACleanupPanics covers the path where the drain never reaches its
-// normal completion: the deferred disarm must still stop the timer, or the panic would leave a
-// repeating report behind on a process that is already in a bad state.
+// TestScopeCloseWatchdogIsStoppedWhenACleanupPanics covers the path where a cleanup panics: the
+// panic is recovered per cleanup (its position/name are logged), but the deferred disarm must still
+// stop the timer, or the panic path would leave a repeating report behind on a process that is
+// already in a bad state.
 func TestScopeCloseWatchdogIsStoppedWhenACleanupPanics(t *testing.T) {
 	shrinkCloseWatchdog(t, 100*time.Millisecond)
 	logger := &lateCleanupLogger{}
 	scope := NewScope(context.Background(), logger)
 	scope.Add(func() error { panic("cleanup panic") })
 
-	require.Panics(t, func() { _ = scope.Close() })
+	closeErr := scope.Close()
+	require.ErrorContains(t, closeErr, "panic during close: cleanup panic")
 	time.Sleep(250 * time.Millisecond)
 
 	require.NotContains(t, logger.captured(), "close is still running",

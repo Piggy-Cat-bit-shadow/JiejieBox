@@ -320,6 +320,15 @@ func (s *Scope) startOwned(name string, component Lifecycle, stage StartStage) e
 //     folded into the closeErr that was already returned, and closeErr is final, so a later Close
 //     does not pick it up either. Only the log records it.
 //
+// A panic inside a cleanup is recovered PER cleanup, not at the top of the drain. It is logged with
+// the cleanup's position and name, converted into the same "panic during close: ..." error Box.Close
+// used to report, aggregated with every other cleanup's error, and the drain CONTINUES: one broken
+// cleanup must not leave the remaining resources - the Box's catalog store among them - unreleased.
+// Recovering here rather than letting the panic reach Box.Close is what keeps the post-scope close
+// work reachable; the outward "panic during close" wording is unchanged. The scope still reaches
+// scopeClosed and closeErr is final, so a repeated Close reports the same aggregate instead of
+// parking.
+//
 // A Start that was in flight is told the Scope is gone through its own context and must report
 // failure rather than success; see Scope.Start.
 //
@@ -352,13 +361,15 @@ func (s *Scope) Close() error {
 	done := s.closeDone
 	s.startCloseDiagnosticsLocked(len(cleanups))
 	s.access.Unlock()
-	// The drain must publish its completion even if a cleanup panics.
+	// The drain must publish its completion even if something outside the per-cleanup recovery
+	// panics.
 	//
 	// `close(done)` used to be a plain statement at the end of this function, and a cleanup that
 	// panicked skipped it: the scope stayed in `scopeClosing` forever, so the FIRST Close unwound
-	// through the panic while every LATER Close parked on `<-done` with nothing left to close it. The
-	// documented rule that a cleanup after a panicking one is not run is unchanged - the panic still
-	// aborts the drain and still propagates - but the scope no longer becomes permanently uncloseable.
+	// through the panic while every LATER Close parked on `<-done` with nothing left to close it.
+	// Cleanup panics are now recovered one at a time by runCleanup, so the ordinary path cannot reach
+	// here panicking; this defer stays as the backstop for a panic from the aggregation or reporting
+	// around the drain, and still guarantees that a waiter is released.
 	//
 	// Deferred here, before the drain, so it covers a panic from any cleanup and from the reporting
 	// around them. It is registered BEFORE stopCloseDiagnostics, so LIFO runs close(done) LAST: the
@@ -379,10 +390,10 @@ func (s *Scope) Close() error {
 		cleanupErrors []error
 		err           error
 	)
-	for _, cleanup := range slices.Backward(cleanups) {
+	for position, cleanup := range slices.Backward(cleanups) {
 		s.setCloseStage(cleanup.name)
 		started := time.Now()
-		cleanupErr := cleanup.run()
+		cleanupErr := s.runCleanup(cleanup, len(cleanups)-position, len(cleanups))
 		s.finishCloseStage(cleanup.name, time.Since(started))
 		cleanupErrors = append(cleanupErrors, E.Expand(cleanupErr)...)
 	}
@@ -414,6 +425,30 @@ func (s *Scope) Close() error {
 	s.state = scopeClosed
 	s.access.Unlock()
 	return err
+}
+
+// runCleanup runs one cleanup behind its own recovery boundary.
+//
+// The drain must not be aborted by one cleanup: a panic here used to unwind through the remaining
+// queue, skip the state/closeErr publication, and leave the resources of every later cleanup held
+// forever (the Box's catalog store is the concrete case). Recovering per cleanup keeps the ordering
+// rule - reverse registration order, each exactly once - while making one broken owner a reported
+// error rather than an unclosed process.
+//
+// The panic is logged with the drain position and the registered name, then converted into the same
+// "panic during close: ..." text Box.Close has always reported, so the outward contract does not
+// become silent. It is returned as an ordinary error and aggregated with the other cleanups by the
+// caller, which keeps the existing E.Errors semantics.
+func (s *Scope) runCleanup(cleanup scopeCleanup, position, total int) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			if s.logger != nil {
+				s.logger.Error("cleanup ", position, "/", total, " (", cleanup.name, ") panicked during close: ", recovered)
+			}
+			err = E.New("panic during close: ", recovered)
+		}
+	}()
+	return cleanup.run()
 }
 
 // startCloseDiagnosticsLocked arms the bounded slow-close report for a drain of total cleanups.
