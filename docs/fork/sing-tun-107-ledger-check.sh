@@ -261,9 +261,13 @@ declared_rows="$(grep -c '^| Current pin |' "$ledger" || true)"
 if [ "$declared_rows" != "1" ]; then
 	fail "the ledger has $declared_rows 'Current pin' rows, exactly one is required"
 fi
-declared_pin="$(grep '^| Current pin |' "$ledger" | sed -E 's/^[^`]*`([0-9a-f]{12})`.*/\1/')"
+# Parse the VALUE CELL, not the whole row: the row may cite history in a parenthetical, and the
+# declaration is whatever 12-hex value opens that cell. A cell that opens with the old pin and
+# mentions the current one later is still a wrong declaration (HK-R6-01, round 9).
+declared_cell="$(grep '^| Current pin |' "$ledger" | sed -E 's/^\|[^|]*\|([^|]*)\|.*$/\1/')"
+declared_pin="$(printf '%s' "$declared_cell" | sed -E 's/^[^0-9a-fA-F]*([0-9a-fA-F]{12}).*$/\1/')"
 if [ -z "$declared_pin" ]; then
-	fail "the 'Current pin' row carries no 12-hex pin"
+	fail "the 'Current pin' value cell carries no 12-hex pin"
 fi
 if [ "$declared_pin" != "$expected_pin" ]; then
 	fail "the ledger declares Current pin $declared_pin, the tree consumes $expected_pin"
