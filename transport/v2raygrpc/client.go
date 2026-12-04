@@ -39,6 +39,13 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
 		if len(tlsConfig.NextProtos()) == 0 {
 			tlsConfig.SetNextProtos([]string{http2.NextProtoTLS})
 		}
+		// The TLS handshake must run in the shared TLS dialer, not in grpc's credentials:
+		// REALITY hands a failed-verification socket to its camouflage fallback, and the dialer
+		// is the component that knows not to close a handed-off connection. The credentials
+		// below then reuse the connection this dialer produced. They cannot honour the handoff
+		// themselves: grpc-go closes the raw connection when the credential handshake returns an
+		// error, which is the socket the fallback is still using.
+		dialer = tls.NewDialer(dialer, tlsConfig)
 		dialOptions = append(dialOptions, grpc.WithTransportCredentials(NewTLSTransportCredentials(tlsConfig)))
 		if tlsConfig.ServerName() != "" {
 			dialOptions = append(dialOptions, grpc.WithAuthority(tlsConfig.ServerName()))

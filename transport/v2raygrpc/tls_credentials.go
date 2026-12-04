@@ -26,17 +26,25 @@ func (c *TLSTransportCredentials) Info() credentials.ProtocolInfo {
 }
 
 func (c *TLSTransportCredentials) ClientHandshake(ctx context.Context, authority string, rawConn net.Conn) (net.Conn, credentials.AuthInfo, error) {
-	cfg := c.config.Clone()
-	if cfg.ServerName() == "" {
-		serverName, _, err := net.SplitHostPort(authority)
-		if err != nil {
-			serverName = authority
+	// A connection that already carries a TLS state comes from the shared TLS dialer, which
+	// performs the handshake itself so that it can honour a REALITY handoff. Handshaking again
+	// would wrap a TLS stream in TLS and, worse, would bypass the ownership rule the dialer
+	// implements.
+	conn, isDialedTLS := rawConn.(tls.Conn)
+	if !isDialedTLS {
+		cfg := c.config.Clone()
+		if cfg.ServerName() == "" {
+			serverName, _, err := net.SplitHostPort(authority)
+			if err != nil {
+				serverName = authority
+			}
+			cfg.SetServerName(serverName)
 		}
-		cfg.SetServerName(serverName)
-	}
-	conn, err := tls.ClientHandshake(ctx, rawConn, cfg)
-	if err != nil {
-		return nil, nil, err
+		var err error
+		conn, err = tls.ClientHandshake(ctx, rawConn, cfg)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	tlsInfo := credentials.TLSInfo{
 		State: conn.ConnectionState(),
@@ -48,7 +56,9 @@ func (c *TLSTransportCredentials) ClientHandshake(ctx context.Context, authority
 	if id != nil {
 		tlsInfo.SPIFFEID = id
 	}
-	return internal_credentials.WrapSyscallConn(rawConn, conn), tlsInfo, nil
+	// The syscall wrapper (grpc channelz's syscall.Conn support) needs the UNDERLYING connection
+	// when the TLS layer is a wrapper: the TLS conn does not implement syscall.Conn.
+	return internal_credentials.WrapSyscallConn(conn.NetConn(), conn), tlsInfo, nil
 }
 
 func (c *TLSTransportCredentials) ServerHandshake(rawConn net.Conn) (net.Conn, credentials.AuthInfo, error) {

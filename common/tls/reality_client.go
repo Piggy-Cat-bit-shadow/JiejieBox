@@ -27,7 +27,6 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/sagernet/sing-box/adapter"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common"
@@ -35,7 +34,6 @@ import (
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/logger"
 	M "github.com/sagernet/sing/common/metadata"
-	"github.com/sagernet/sing/common/ntp"
 	aTLS "github.com/sagernet/sing/common/tls"
 
 	utls "github.com/metacubex/utls"
@@ -407,14 +405,25 @@ func realityClientFallback(ctx context.Context, timeout time.Duration, uConn net
 	// handshake budget it is standing in for.
 	ctx, cancel := realityFallbackContext(ctx, timeout)
 	defer cancel()
+	// Closing the socket is the fallback's own responsibility and must not depend on the HTTP/2
+	// transport noticing the request context: a write blocked on the prober's socket, or a
+	// connection the transport is still setting up, would otherwise outlive the caller that owns
+	// the budget. This is the same guard the standard library's TLS handshake uses, and it is
+	// what makes "parent cancelled" mean "socket closed" without an argument about which
+	// dependency is currently careful about contexts.
+	stopCancelWatch := context.AfterFunc(ctx, func() {
+		_ = uConn.Close()
+	})
+	defer stopCancelWatch()
 	client := &http.Client{
+		// DialTLSContext hands the already-handshaked connection to the transport; when it is
+		// set, x/net/http2 ignores TLSClientConfig entirely (it never verifies and never reads
+		// NextProtos on this path), so a TLS config here would be dead configuration that looks
+		// like it participates in the camouflage request. Server certificate verification
+		// belongs to the uTLS handshake that already happened.
 		Transport: &http2.Transport{
 			DialTLSContext: func(ctx context.Context, network, addr string, config *tls.Config) (net.Conn, error) {
 				return uConn, nil
-			},
-			TLSClientConfig: &tls.Config{
-				Time:    ntp.TimeFuncFromContext(ctx),
-				RootCAs: adapter.RootPoolFromContext(ctx),
 			},
 		},
 	}
