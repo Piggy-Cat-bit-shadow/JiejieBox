@@ -122,18 +122,29 @@ func (s *HistoryStorage) StoreDisplayResult(tag string, scope MeasurementScope, 
 		s.access.Unlock()
 		return false
 	}
-	scoped := scope.URL != ""
 	if ownership != nil && !ownership.authorizesLocked(s, tag, scope) {
 		s.access.Unlock()
 		return false
 	}
+	stored := s.storeDisplayResultLocked(tag, scope, delay, startedAt, completedAt)
+	s.access.Unlock()
+	if stored {
+		s.notifyUpdated()
+	}
+	return stored
+}
+
+// storeDisplayResultLocked writes one terminal result. Caller holds the write lock and has already
+// established the ownership; the ordering rule lives here so the failure-recording path (which
+// writes the terminal state under the same lock as the health removal) cannot drift from it.
+func (s *HistoryStorage) storeDisplayResultLocked(tag string, scope MeasurementScope, delay uint16, startedAt time.Time, completedAt time.Time) bool {
 	result := DisplayResult{Delay: delay, StartedAt: startedAt, CompletedAt: completedAt}
 	stored := false
 	if existing, loaded := s.displayResults[tag]; !loaded || !existing.StartedAt.After(startedAt) {
 		s.displayResults[tag] = result
 		stored = true
 	}
-	if scoped {
+	if scope.URL != "" {
 		// shareScopeLocked keeps one copy of the target identity for every entry that names it,
 		// exactly like healthHistory: a node's key must not retain its own URL copy.
 		key := scopedHistoryKey{Tag: tag, Scope: s.shareScopeLocked(scope)}
@@ -141,10 +152,6 @@ func (s *HistoryStorage) StoreDisplayResult(tag string, scope MeasurementScope, 
 			s.scopedDisplayResults[key] = result
 			stored = true
 		}
-	}
-	s.access.Unlock()
-	if stored {
-		s.notifyUpdated()
 	}
 	return stored
 }

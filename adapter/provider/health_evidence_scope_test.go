@@ -243,6 +243,53 @@ func TestAProviderSuccessReplacesTheFailureTerminalState(t *testing.T) {
 	require.NotZero(t, result.Delay)
 }
 
+// TestAProviderFailureVoidsTheInFlightProbeItOvertook is the SAME-TARGET half of the in-flight
+// contract, and the shape two real probes can produce: a URLTest group round for the same
+// (node, target) was already at the network when the provider's own probe started later, failed,
+// and removed the evidence. The group's result describes an earlier path, so it must not land
+// afterwards and restore the health evidence the failure removed.
+//
+// The failure-recorded-as-absence detail is the reason the timestamp rule cannot cover this on its
+// own: with nothing stored, there is no record for the late write to be older than. The failure
+// therefore advances the target's scope epoch, and the in-flight probe's stamp no longer matches.
+func TestAProviderFailureVoidsTheInFlightProbeItOvertook(t *testing.T) {
+	fixture := newProbeFixture(t)
+	const tag = "subscription/member"
+	var failing atomic.Bool
+	failing.Store(true)
+	fixture.publish(t, probeNodeOutbound("member", &probeNodeOptions{Fail: &failing}))
+
+	// The in-flight group probe captures its stamps BEFORE the provider's round starts, and its
+	// result is stamped with its own start - earlier than the failure.
+	tagEpoch, scopeEpoch := fixture.history.EvidenceStamp(tag, fixture.providerScope)
+	inFlight := urltest.EvidenceOwnership{TagEpoch: tagEpoch, ScopeEpoch: scopeEpoch}
+	probeStart := time.Now().Add(-time.Second)
+
+	_, err := fixture.adapter.HealthCheck(context.Background())
+	require.NoError(t, err)
+	require.Nil(t, fixture.history.LoadURLTestHistoryFor(tag, fixture.providerScope),
+		"the failed probe must leave the target unmeasured")
+
+	// The older attempt finishes after the failure: both of its records must be refused.
+	require.False(t, fixture.history.StoreHealthHistoryOwned(tag, fixture.providerScope,
+		&adapter.URLTestHistory{Time: probeStart, Delay: 25}, inFlight),
+		"an attempt that started before the failure must not restore the removed health evidence")
+	require.Nil(t, fixture.history.LoadURLTestHistoryFor(tag, fixture.providerScope))
+	require.False(t, fixture.history.StoreDisplayResult(tag, fixture.providerScope, 25,
+		probeStart, time.Now(), &inFlight))
+	result, loaded := fixture.history.LoadDisplayResultFor(tag, fixture.providerScope)
+	require.True(t, loaded)
+	require.True(t, result.Failed(), "the failure must remain the target's terminal state")
+
+	// The advance is not permanent damage: a round that starts afterwards captures the new stamps
+	// and publishes normally.
+	failing.Store(false)
+	_, err = fixture.adapter.HealthCheck(context.Background())
+	require.NoError(t, err)
+	require.NotNil(t, fixture.history.LoadURLTestHistoryFor(tag, fixture.providerScope),
+		"a probe that started after the failure must still be able to publish")
+}
+
 // TestAProviderCustomTargetDoesNotWriteTheDefaultTargetsEvidence is the scope-identity contract.
 //
 // A delay belongs to a (node, target) pair. The provider's health check may be configured with its

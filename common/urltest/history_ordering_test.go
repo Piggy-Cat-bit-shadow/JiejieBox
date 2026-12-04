@@ -85,13 +85,13 @@ func TestAFailedOlderAttemptCannotDeleteNewerEvidence(t *testing.T) {
 
 	// The failure belongs to an attempt that started BEFORE the stored result: it says nothing
 	// about the path that result measured.
-	storage.DeleteHealthHistoryOlderThanOwned("node-a", scope, attemptStart, EvidenceOwnership{})
+	storage.FailAttemptOwned("node-a", scope, attemptStart, time.Now(), EvidenceOwnership{})
 	require.NotNil(t, storage.LoadURLTestHistoryFor("node-a", scope),
 		"a failed attempt must not remove evidence that started after it")
 
 	// The same failure, from an attempt that started later than the stored result, IS the newer
 	// fact and removes it.
-	storage.DeleteHealthHistoryOlderThanOwned("node-a", scope, newer.Add(2*time.Second), EvidenceOwnership{})
+	storage.FailAttemptOwned("node-a", scope, newer.Add(2*time.Second), time.Now(), EvidenceOwnership{})
 	require.Nil(t, storage.LoadURLTestHistoryFor("node-a", scope))
 }
 
@@ -117,6 +117,50 @@ func TestAnOldNetworkResultCannotOverwriteNewEvidence(t *testing.T) {
 	require.EqualValues(t, 30, stored.Delay)
 
 	// A late FAILURE from the pre-switch probe must not delete it either.
-	storage.DeleteHealthHistoryOlderThanOwned("node-a", scope, oldEpochStart, EvidenceOwnership{})
+	storage.FailAttemptOwned("node-a", scope, oldEpochStart, time.Now(), EvidenceOwnership{})
 	require.NotNil(t, storage.LoadURLTestHistoryFor("node-a", scope))
+}
+
+// TestAnEarlierAttemptCannotWriteBackAfterItsTargetFailed is the out-of-order shape the epoch exists
+// for: "started first, failed last".
+//
+// A failure is stored as an ABSENCE, so the ordering rule that protects a stored success cannot
+// protect it - there is nothing on disk for the late write to be compared with, and the store writes
+// whenever the key is missing. The attempt below started BEFORE the failing one, so its result
+// describes an earlier path; letting it land after the failure removed the evidence would restore
+// "healthy" for a node the failure just measured as unreachable, until the next round.
+func TestAnEarlierAttemptCannotWriteBackAfterItsTargetFailed(t *testing.T) {
+	storage := NewHistoryStorage()
+	scope := testScope(t)
+	const tag = "node-a"
+
+	// Attempt A starts and captures the stamps it will publish under.
+	earlierStart := time.Now().Add(-time.Second)
+	tagEpoch, scopeEpoch := storage.EvidenceStamp(tag, scope)
+	earlierOwnership := EvidenceOwnership{TagEpoch: tagEpoch, ScopeEpoch: scopeEpoch}
+
+	// Attempt B starts later and fails; there is no record to remove, which is exactly the case the
+	// timestamp comparison cannot see.
+	require.True(t, storage.FailAttemptOwned(tag, scope, time.Now(), time.Now(), EvidenceOwnership{}),
+		"a failure with nothing stored must still be the current verdict")
+
+	// A completes now. Its ownership predates the failure, so it must be refused ...
+	require.False(t, storage.StoreHealthHistoryOwned(tag, scope,
+		historyAt(earlierStart, 21), earlierOwnership),
+		"an attempt that started before the failure must not write health afterwards")
+	require.Nil(t, storage.LoadURLTestHistoryFor(tag, scope))
+	require.False(t, storage.StoreDisplayResult(tag, scope, 21, earlierStart, time.Now(), &earlierOwnership),
+		"nor may it become the target's latest completed result")
+	if result, loaded := storage.LoadDisplayResultFor(tag, scope); loaded {
+		require.True(t, result.Failed(), "the failure must remain the target's terminal state")
+	}
+
+	// An attempt that starts AFTER the failure captures the advanced stamp and publishes normally.
+	nextTagEpoch, nextScopeEpoch := storage.EvidenceStamp(tag, scope)
+	require.True(t, storage.StoreHealthHistoryOwned(tag, scope,
+		historyAt(time.Now(), 18), EvidenceOwnership{TagEpoch: nextTagEpoch, ScopeEpoch: nextScopeEpoch}),
+		"a probe that started after the failure must still be able to publish")
+	stored := storage.LoadURLTestHistoryFor(tag, scope)
+	require.NotNil(t, stored)
+	require.EqualValues(t, 18, stored.Delay)
 }

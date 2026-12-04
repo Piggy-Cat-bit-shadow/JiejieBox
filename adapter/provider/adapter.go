@@ -845,9 +845,11 @@ func (a *Adapter) loopCheck() {
 // target - a.target - and nothing else:
 //
 //	success   the target's health entry and the node's display layers are updated
-//	failure   the target's health entry is removed; the node's display SUCCESS entry is left alone,
-//	          because failing this URL says nothing about a success measured against another one,
-//	          and the failure is recorded as the display TERMINAL state instead
+//	failure   the target's health entry is removed and the failure becomes its display TERMINAL
+//	          state; the node's display SUCCESS entry is left alone, because failing this URL says
+//	          nothing about a success measured against another one. The removal also advances this
+//	          target's scope epoch, so a probe that started before this attempt cannot store its
+//	          result afterwards and resurrect the evidence the failure removed.
 //
 // The failure branch used to call DeleteURLTestHistory, which is the "the node is gone" operation:
 // it removed both layers for the whole tag, and it bumped the tag's evidence epoch, so one provider
@@ -913,14 +915,19 @@ func (a *Adapter) healthcheck(ctx context.Context) (map[string]uint16, error) {
 				// a drop that already removed the evidence, must not be overwritten by this failure.
 				// The display success entry is deliberately untouched - the node did answer
 				// something, just not this - so "not measured" for this target and "the last success"
-				// stay separate facts.
-				if !a.history.DeleteHealthHistoryOlderThanOwned(tag, a.target, attemptStart, ownership) {
+				// stay separate facts. The terminal "timeout" display result is written by the same
+				// call, under the same lock as the removal, so a client can show it exactly as after
+				// a group probe.
+				//
+				// Recording the failure also ADVANCES the target's scope epoch. That is what stops a
+				// probe that started before this one - a group round already in flight when this
+				// attempt failed - from completing afterwards and re-creating the health entry this
+				// failure has just removed. A failure is stored as an absence, so no timestamp check
+				// could have defended it.
+				if !a.history.FailAttemptOwned(tag, a.target, attemptStart, time.Now(), ownership) {
 					a.logger.Debug("outbound ", tag, " failure discarded: newer evidence or no longer owned")
 					return nil, nil
 				}
-				// A genuine failure is a display terminal state, not an absence: a client has to be
-				// able to show "timeout" after a provider probe exactly as after a group one.
-				a.history.StoreDisplayResult(tag, a.target, 0, attemptStart, time.Now(), &ownership)
 			} else {
 				a.logger.Debug("outbound ", tag, " available: ", delay, "ms")
 				// The measurement is stored for the TARGET THAT WAS PROBED, not for the default one.

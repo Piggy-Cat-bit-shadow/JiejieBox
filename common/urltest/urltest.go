@@ -591,10 +591,19 @@ func (s *HistoryStorage) DeleteHealthHistory(tag string, scope MeasurementScope)
 	s.notifyUpdated()
 }
 
-// DeleteHealthHistoryOlderThanOwned removes one failed attempt's health entry, unless newer evidence
-// has been stored since that attempt started or the attempt no longer owns the evidence.
+// FailAttemptOwned records one GENUINE failed attempt against (node, target) and advances that
+// target's evidence epoch.
 //
-// # Why a failure needs an ordering too
+// # What one failure may change
+//
+//   - the target's health entry is removed, unless newer evidence has been stored since the attempt
+//     started;
+//   - the failure becomes the DISPLAY TERMINAL state for the target (delay 0), under the same
+//     ordering identity, so a client can show "timeout" instead of an absence;
+//   - the target's SCOPE epoch advances, so an attempt that started BEFORE this one can no longer
+//     store its result afterwards.
+//
+// # Why the failure needs an ordering
 //
 // A failed probe is evidence that the node was unusable while the attempt ran. It is not evidence
 // about a LATER attempt: a probe that started before a network change and failed after it says
@@ -609,12 +618,27 @@ func (s *HistoryStorage) DeleteHealthHistory(tag string, scope MeasurementScope)
 // failed). The ownership check is what makes "this failure describes the current state" a fact
 // rather than an inference from time.
 //
+// # Why the epoch advances too
+//
+// A failure is recorded as an ABSENCE, so ordering cannot defend it: there is no record for a later
+// write to be compared against, and storeHealthLocked writes whenever the key is missing. An attempt
+// that started EARLIER but completed AFTER this failure would therefore re-create the evidence the
+// failure removed - the node would read as healthy until the next round, which is exactly the state
+// the failure was meant to end. Advancing the scope epoch under the same lock authorizes a late
+// write only if it captured its stamps after this attempt recorded its verdict.
+//
+// The TAG epoch is deliberately not touched: a failure against one target says nothing about the
+// node measured against another, and voiding every target is the bug that made one provider URL's
+// failure erase another group's evidence. The flip side is documented rather than hidden: an
+// attempt that started later than this one but had not written yet loses its write, which is the
+// fail-closed direction (a missing measurement is re-probed; a resurrected one is not).
+//
 // It reports whether this failure is the CURRENT verdict for the (node, target): true when the
 // attempt owns the evidence and no newer result has been stored since it started. That is true even
 // when there was nothing to delete - a member that has already failed must be able to fail again on
 // the next round - and false when a newer success supersedes it or the attempt no longer owns the
 // evidence.
-func (s *HistoryStorage) DeleteHealthHistoryOlderThanOwned(tag string, scope MeasurementScope, attemptStart time.Time, ownership EvidenceOwnership) bool {
+func (s *HistoryStorage) FailAttemptOwned(tag string, scope MeasurementScope, attemptStart time.Time, completedAt time.Time, ownership EvidenceOwnership) bool {
 	if s == nil {
 		return false
 	}
@@ -627,15 +651,19 @@ func (s *HistoryStorage) DeleteHealthHistoryOlderThanOwned(tag string, scope Mea
 		s.access.Unlock()
 		return false
 	}
-	key := scopedHistoryKey{Tag: tag, Scope: scope}
+	key := scopedHistoryKey{Tag: tag, Scope: s.shareScopeLocked(scope)}
 	if existing, loaded := s.healthHistory[key]; loaded && existing.Time.After(attemptStart) {
 		s.access.Unlock()
 		return false
 	}
-	_, loaded := s.healthHistory[key]
+	_, healthExisted := s.healthHistory[key]
 	delete(s.healthHistory, key)
+	// Written in the SAME critical section, under the pre-bump ownership: this attempt is entitled
+	// to publish its own terminal state, and the bump below must not invalidate it.
+	displayUpdated := s.storeDisplayResultLocked(tag, scope, 0, attemptStart, completedAt)
+	s.bumpScopeEpochLocked(tag, scope)
 	s.access.Unlock()
-	if loaded {
+	if healthExisted || displayUpdated {
 		s.notifyUpdated()
 	}
 	return true

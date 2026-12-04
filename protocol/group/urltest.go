@@ -2436,8 +2436,8 @@ func (b *urlTestBatch) test(outbounds []adapter.Outbound, link string, interval 
 					// The display terminal state is recorded by the branches below, using the
 					// scope/ownership/start identity declared above.
 					if b.mode == TestHistoryHealth && b.history != nil {
-						if b.history.DeleteHealthHistoryOlderThanOwned(tag, b.scope,
-							displayStarted, displayOwnership) {
+						if b.history.FailAttemptOwned(tag, b.scope,
+							displayStarted, time.Now(), displayOwnership) {
 							// Only this target's health result is removed. The display success
 							// entry is left alone: a failed check against this group's target does
 							// not invalidate a previous success against another one.
@@ -2447,9 +2447,13 @@ func (b *urlTestBatch) test(outbounds []adapter.Outbound, link string, interval 
 							// also scoped to the attempt's OWNERSHIP: a failure measured on the
 							// previous network, or before an evidence drop, has no right to remove
 							// the current state's evidence.
+							//
+							// The same call writes the display TERMINAL state and advances this
+							// target's scope epoch, so a probe that started before this attempt
+							// cannot complete afterwards and re-create the health entry the
+							// failure removed. The epoch is per (node, target): another target's
+							// in-flight probe is untouched.
 							b.publish(tag, roundPublishedFailure, 0)
-							b.history.StoreDisplayResult(tag, displayScope, 0,
-								displayStarted, time.Now(), &displayOwnership)
 						}
 					} else if b.history != nil {
 						// DISPLAY-ONLY round (a manual test of a generic group or of one node).
