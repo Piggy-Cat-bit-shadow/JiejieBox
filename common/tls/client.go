@@ -19,6 +19,7 @@ import (
 	"github.com/sagernet/sing/common/logger"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
+	aTLS "github.com/sagernet/sing/common/tls"
 )
 
 var errMissingServerName = E.New("missing server_name or insecure=true")
@@ -151,7 +152,7 @@ func (d *defaultDialer) ListenPacket(ctx context.Context, destination M.Socksadd
 
 func (d *defaultDialer) DialTLSContext(ctx context.Context, destination M.Socksaddr) (Conn, error) {
 	return handshakeWithAdmissionFor(ctx, destination.String(), func(dialCtx context.Context) (Conn, error) {
-		return d.dialContext(dialCtx, destination, true)
+		return d.dialContext(dialCtx, destination)
 	})
 }
 
@@ -232,26 +233,69 @@ func isHandedOff(err error) bool {
 	return errors.As(err, &handoff) && handoff.ConnectionHandedOff()
 }
 
-func (d *defaultDialer) dialContext(ctx context.Context, destination M.Socksaddr, echRetry bool) (Conn, error) {
-	conn, err := d.dialer.DialContext(ctx, N.NetworkTCP, destination)
-	if err != nil {
-		return nil, err
-	}
-	tlsConn, err := clientHandshakeWithDiagnostic(ctx, conn, d.config)
-	if err != nil {
-		if !isHandedOff(err) {
+func (d *defaultDialer) dialContext(ctx context.Context, destination M.Socksaddr) (Conn, error) {
+	return handshakeWithECHRetry(ctx, d.config, func(ctx context.Context) (net.Conn, error) {
+		return d.dialer.DialContext(ctx, N.NetworkTCP, destination)
+	}, clientHandshakeWithDiagnostic)
+}
+
+// handshakeWithECHRetry dials a connection and performs the client handshake on it,
+// retrying once when the peer rejects the ECH config list in use.
+//
+// # Why the retry is bound to the dial
+//
+// crypto/tls reports the rejection as ECHRejectionError, carrying the config list
+// the peer currently accepts, but the connection that carried it is already past
+// its ClientHello: the retry needs a NEW connection. This function therefore takes
+// the dial, and the two seams that own one share it - defaultDialer (every outbound
+// built on tls.NewDialer) and common/httpclient's dialTLS (the HTTP transports and
+// the H3 fallback).
+//
+// The seams that receive an established connection - ClientHandshake itself, the
+// gRPC credentials and TrustTunnel's sing aTLS handshake - cannot adopt the list
+// here: re-dialling is not theirs to do. They report the rejection, and the list is
+// dropped with the connection. That is a real coverage boundary, not a silent one:
+// see the retry tests in ech_retry_test.go.
+//
+// # Why exactly once
+//
+// The retry list is the peer's current answer. A second rejection means the answer
+// and the peer disagree again, and looping would turn a configuration error into a
+// dial storm.
+func handshakeWithECHRetry(ctx context.Context, config Config, dial func(ctx context.Context) (net.Conn, error), handshake func(ctx context.Context, conn net.Conn, config Config) (aTLS.Conn, error)) (aTLS.Conn, error) {
+	for attempt := 0; ; attempt++ {
+		conn, err := dial(ctx)
+		if err != nil {
+			return nil, err
+		}
+		tlsConn, handshakeErr := handshake(ctx, conn, config)
+		if handshakeErr == nil {
+			return tlsConn, nil
+		}
+		// A handed-off connection belongs to the fallback that is still using it
+		// (REALITY answers like the camouflage site after reporting the failure).
+		if !isHandedOff(handshakeErr) {
 			conn.Close()
 		}
-		var echErr *tls.ECHRejectionError
-		if echRetry && errors.As(err, &echErr) && len(echErr.RetryConfigList) > 0 {
-			if echConfig, isECH := d.config.(ECHCapableConfig); isECH {
-				echConfig.SetECHConfigList(echErr.RetryConfigList)
-				return d.dialContext(ctx, destination, false)
-			}
+		if attempt > 0 {
+			return nil, handshakeErr
 		}
-		return nil, err
+		var echErr *tls.ECHRejectionError
+		if !errors.As(handshakeErr, &echErr) || len(echErr.RetryConfigList) == 0 {
+			return nil, handshakeErr
+		}
+		if !applyECHRetryConfigList(config, echErr.RetryConfigList) {
+			return nil, handshakeErr
+		}
 	}
-	return tlsConn, nil
+}
+
+// ClientHandshakeWithRetry dials with dial and performs the standard client
+// handshake, retrying once with the config list a peer supplied in an ECH rejection.
+// Use it at a seam that owns its dial; a seam that is only handed a connection
+// cannot retry and must use ClientHandshake.
+func ClientHandshakeWithRetry(ctx context.Context, config Config, dial func(ctx context.Context) (net.Conn, error)) (Conn, error) {
+	return handshakeWithECHRetry(ctx, config, dial, ClientHandshake)
 }
 
 func (d *defaultDialer) Upstream() any {

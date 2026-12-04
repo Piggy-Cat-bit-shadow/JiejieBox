@@ -24,13 +24,10 @@ func dialTLS(ctx context.Context, rawDialer N.Dialer, baseTLSConfig tls.Config, 
 		tlsConfig.SetServerName(destination.AddrString())
 	}
 	tlsConfig.SetNextProtos(nextProtos)
-	conn, err := rawDialer.DialContext(ctx, N.NetworkTCP, destination)
+	tlsConn, err := tls.ClientHandshakeWithRetry(ctx, tlsConfig, func(ctx context.Context) (net.Conn, error) {
+		return rawDialer.DialContext(ctx, N.NetworkTCP, destination)
+	})
 	if err != nil {
-		return nil, err
-	}
-	tlsConn, err := tls.ClientHandshake(ctx, conn, tlsConfig)
-	if err != nil {
-		conn.Close()
 		return nil, err
 	}
 	if expectProto != "" && tlsConn.ConnectionState().NegotiatedProtocol != expectProto {
