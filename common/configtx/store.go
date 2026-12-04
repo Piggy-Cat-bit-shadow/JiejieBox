@@ -195,7 +195,12 @@ func (s *Store) commit(staged *Staged, references map[string]string) (*Result, e
 		// would write a document nobody checked.
 		return nil, ErrStaleCandidate
 	}
-	if len(references) > 0 {
+	// The combined record is the authoritative commit point once it exists, so every later
+	// successful commit must move it - including one that carries no references. Leaving an old
+	// record in place made a restart converge the active document back to the combination that
+	// record names, undoing the commit that just succeeded.
+	record, recordErr := s.readCommitRecord()
+	if len(references) > 0 || record != nil || recordErr != nil {
 		// The document and its exact references move together; see commit.go.
 		result := s.commitCombined(staged, pending, references)
 		if result.Persisted {
@@ -275,7 +280,7 @@ type Recovery struct {
 	Active []byte
 	// References are the exact artifact versions the recovered document used.
 	References map[string]string
-	// Warning carries a removal failure.
+	// Warning carries a recovery failure that was reported instead of being treated as success.
 	Warning string
 }
 
@@ -366,20 +371,36 @@ func (s *Store) Recover() (*Recovery, error) {
 			previous, previousErr := os.ReadFile(s.path(lastGoodName))
 			if previousErr == nil && (s.validator == nil || s.validator(previous) == nil) {
 				if writeErr := s.write(activeName, previous); writeErr != nil {
-					recovery.Warning = writeErr.Error()
+					// The rollback did not happen. Removing the marker now would tell the next
+					// start that no combination was in flight, and it would promote the very
+					// document this recovery is undoing. Keep the marker (and the candidate's
+					// references, which are recovery state) and report the failure so a later
+					// recovery retries the rollback.
+					recovery.Warning = appendRecoveryWarning(recovery.Warning, writeErr.Error())
+					return recovery, nil
+				}
+				recovery.RolledBack = true
+				recovery.Active = previous
+				previousRevision := digestOf(previous)[:16]
+				if previousRevision == candidate.Revision {
+					// The candidate reused the previous document's revision, so writing its
+					// references overwrote the previous combination's entry before the marker
+					// existed. Those exact versions are no longer on disk; reporting the
+					// candidate's versions as the recovered document's would pin artifacts the
+					// document never used. Recovery reports none instead.
+					recovery.References = nil
 				} else {
-					recovery.RolledBack = true
-					recovery.Active = previous
-					previousRevision := digestOf(previous)[:16]
 					recovery.References, _ = s.References(previousRevision)
 				}
 			} else {
 				// First commit: there is no previous document, so an empty store is the truth.
 				if removeErr := s.remove(activeName); removeErr != nil {
-					recovery.Warning = removeErr.Error()
-				} else {
-					recovery.ActiveCleared = true
+					// Without the removal the candidate is still what would start next, so the
+					// marker must survive for the retry, exactly as in the rollback failure above.
+					recovery.Warning = appendRecoveryWarning(recovery.Warning, removeErr.Error())
+					return recovery, nil
 				}
+				recovery.ActiveCleared = true
 			}
 			_ = s.removeReferencesLocked(candidate.Revision)
 			_ = s.remove(commitCandidateName)
@@ -422,6 +443,14 @@ func (s *Store) Recover() (*Recovery, error) {
 		}
 	}
 	return recovery, nil
+}
+
+// appendRecoveryWarning adds a failure to a recovery warning without hiding an earlier one.
+func appendRecoveryWarning(warning, message string) string {
+	if warning == "" {
+		return message
+	}
+	return warning + "; " + message
 }
 
 // Active returns the document that would start.

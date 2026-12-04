@@ -123,6 +123,11 @@ func (s *Store) previousCombination() *committedGeneration {
 func (s *Store) commitCombined(staged *Staged, pending []byte, references map[string]string) *Result {
 	result := &Result{Active: pending}
 	lastGood := s.previousCombination()
+	// References are keyed by document revision. A commit of the same document text with new
+	// dependency versions reuses the previous revision, so writing the candidate's references
+	// overwrites the previous combination's entry; capture it now so a failed commit can put it
+	// back instead of deleting the old exact versions.
+	previousReferences, _ := s.References(staged.Revision)
 	record := &commitRecord{
 		Current: committedGeneration{
 			Content:    string(pending),
@@ -155,16 +160,30 @@ func (s *Store) commitCombined(staged *Staged, pending []byte, references map[st
 		result.Warning = "references were not saved: " + err.Error()
 		return result
 	}
+	cleanupCandidate := func() { _ = s.remove(commitCandidateName) }
+	// restoreReferences undoes the reference sidecar write: the entry that was there before this
+	// commit for the same revision, or removal when there was none.
+	restoreReferences := func() error {
+		if len(previousReferences) == 0 {
+			return s.removeReferencesLocked(staged.Revision)
+		}
+		return s.writeReferencesLocked(staged.Revision, previousReferences)
+	}
+	// cleanupPublished runs only after the legacy active document has been put back: the marker
+	// is recovery state and must outlive a failed restore.
+	cleanupPublished := func() {
+		cleanupCandidate()
+		_ = restoreReferences()
+	}
 	// The marker is written BEFORE the legacy active is replaced: if the process dies between the
 	// two, recovery can tell that active.json is an uncommitted candidate and must not promote it.
 	if err := s.writeCommitCandidate(staged.Revision); err != nil {
 		removeTemp()
-		_ = s.removeReferencesLocked(staged.Revision)
+		_ = restoreReferences()
 		result.Persisted = false
 		result.Warning = "commit candidate marker was not written: " + err.Error()
 		return result
 	}
-	cleanupCandidate := func() { _ = s.remove(commitCandidateName) }
 	// Legacy active: an older build keeps working, and the active-directory test still fails here
 	// before the new record becomes authoritative.
 	if err := s.write(activeName, pending); err != nil {
@@ -172,7 +191,7 @@ func (s *Store) commitCombined(staged *Staged, pending []byte, references map[st
 		cleanupCandidate()
 		result.Persisted = false
 		// The references must not describe a configuration that never reached the disk.
-		if removeErr := s.removeReferencesLocked(staged.Revision); removeErr != nil && result.Warning == "" {
+		if removeErr := restoreReferences(); removeErr != nil && result.Warning == "" {
 			result.Warning = removeErr.Error()
 		}
 		if result.Warning == "" {
@@ -187,7 +206,7 @@ func (s *Store) commitCombined(staged *Staged, pending []byte, references map[st
 	if err := syncFile(s.path(commitTempName)); err != nil {
 		removeTemp()
 		warning := "commit record was not made durable: " + err.Error()
-		result.Warning = warning + s.rollBackPublishedActive(lastGood, staged.Revision, cleanupCandidate)
+		result.Warning = warning + s.rollBackPublishedActive(lastGood, cleanupPublished)
 		result.Persisted = false
 		return result
 	}
@@ -197,7 +216,7 @@ func (s *Store) commitCombined(staged *Staged, pending []byte, references map[st
 		// complete combination. For a first commit there is no previous document: removing the
 		// candidate leaves an empty, honest store.
 		warning := "commit record was not published: " + err.Error()
-		result.Warning = warning + s.rollBackPublishedActive(lastGood, staged.Revision, cleanupCandidate)
+		result.Warning = warning + s.rollBackPublishedActive(lastGood, cleanupPublished)
 		result.Persisted = false
 		return result
 	}
@@ -211,12 +230,12 @@ func (s *Store) commitCombined(staged *Staged, pending []byte, references map[st
 
 // rollBackPublishedActive undoes the legacy active write of a commit that never reached its commit
 // point. It restores the previous complete document (or removes active when there is none) and
-// drops the candidate marker only once that is done: the marker is what tells Recover that a
-// combination was in flight, so removing it first would let recovery promote the very content this
-// function is undoing. When the restore itself fails the marker is left behind and the failure is
-// appended to the caller's warning, so the next start sees an unfinished combination instead of a
-// silently committed one.
-func (s *Store) rollBackPublishedActive(lastGood *committedGeneration, revision string, cleanupCandidate func()) string {
+// only then runs cleanup, which drops the candidate marker and restores the previous references:
+// the marker is what tells Recover that a combination was in flight, so removing it first would
+// let recovery promote the very content this function is undoing. When the restore itself fails
+// the marker and its references are left behind and the failure is appended to the caller's
+// warning, so the next start sees an unfinished combination instead of a silently committed one.
+func (s *Store) rollBackPublishedActive(lastGood *committedGeneration, cleanup func()) string {
 	var restoreErr error
 	if lastGood != nil {
 		restoreErr = s.write(activeName, []byte(lastGood.Content))
@@ -226,8 +245,7 @@ func (s *Store) rollBackPublishedActive(lastGood *committedGeneration, revision 
 	if restoreErr != nil {
 		return "; the previous active document could not be restored (the commit candidate is left in place so recovery sees the unfinished combination): " + restoreErr.Error()
 	}
-	cleanupCandidate()
-	_ = s.removeReferencesLocked(revision)
+	cleanup()
 	return ""
 }
 
