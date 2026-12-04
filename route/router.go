@@ -410,13 +410,28 @@ func (r *Router) NeighborResolver() adapter.NeighborResolver {
 	return r.neighborResolver
 }
 
-// TrimIdleResources is the router's half of the progressive memory pass: it releases reusable
-// pools (outbound idle connections and DNS transport connections) and nothing else.
+// TrimIdleResources is the router's half of the progressive memory pass: it releases the
+// closed-connection window its trackers retain and then the reusable pools (outbound idle
+// connections and DNS transport connections).
 //
 // It is deliberately separate from ResetNetwork, which is a barrier - it advances the DNS
 // generation and retires every transport - and therefore costs a rebuild. Memory that is only
 // elevated must not pay that.
+//
+// # Why the tracker walk is here, and first
+//
+// A closed-connection record holds no socket and no reusable transport, so dropping it cannot cost a
+// handshake; the pool walk below can. The trackers are the router's own registry (AppendTracker),
+// so the retained window is reached through the ownership that already consumes it rather than
+// through a second list of memory-managed objects. A tracker that retains no window does not
+// implement adapter.ConnectionHistoryReleaser and the assertion skips it.
 func (r *Router) TrimIdleResources() {
+	for _, tracker := range r.trackers {
+		historyReleaser, isHistoryReleaser := tracker.(adapter.ConnectionHistoryReleaser)
+		if isHistoryReleaser {
+			historyReleaser.TrimConnectionHistory()
+		}
+	}
 	if r.referenceManager != nil {
 		r.referenceManager.TrimIdleResources()
 		return

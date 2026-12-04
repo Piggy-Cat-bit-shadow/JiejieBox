@@ -40,8 +40,9 @@ type ConnectionEvent struct {
 const closedConnectionsLimit = 1000
 
 var (
-	_ adapter.ConnectionTracker = (*Manager)(nil)
-	_ adapter.LifecycleService  = (*Manager)(nil)
+	_ adapter.ConnectionTracker         = (*Manager)(nil)
+	_ adapter.LifecycleService          = (*Manager)(nil)
+	_ adapter.ConnectionHistoryReleaser = (*Manager)(nil)
 )
 
 type Manager struct {
@@ -265,6 +266,19 @@ func (m *Manager) CloseAllConnections() {
 	})
 }
 
+// Clear drops the retained closed-connection window.
+//
+// # One implementation, two triggers
+//
+// The scope cleanup registered in Start calls this at shutdown, and the progressive memory pass
+// reaches it through TrimConnectionHistory. The two triggers share this body deliberately: the
+// operation has a half that is easy to lose in a copy - folding each dropped record's counters into
+// the closed totals - and a second clearing routine would eventually disagree with this one about
+// it.
+//
+// Live connections are not history and are never touched here; the closed list is the only structure
+// this owns. A trim that could drop a live connection would be a disconnect wearing a
+// memory-management name.
 func (m *Manager) Clear() {
 	m.closedConnectionsAccess.Lock()
 	defer m.closedConnectionsAccess.Unlock()
@@ -273,4 +287,14 @@ func (m *Manager) Clear() {
 		m.closedDownloadTotal += element.Value.Download.Load()
 	}
 	m.closedConnections.Init()
+}
+
+// TrimConnectionHistory implements adapter.ConnectionHistoryReleaser for the progressive memory
+// pass.
+//
+// It is Clear under the name that pass uses, not a second implementation and not a second owner of
+// the list: the history can only shrink through Clear, whether the trigger is shutdown or memory
+// pressure.
+func (m *Manager) TrimConnectionHistory() {
+	m.Clear()
 }
