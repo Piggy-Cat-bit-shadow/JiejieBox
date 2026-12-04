@@ -21108,6 +21108,9 @@
             "sc_min_posts_interval_ms": {
               "type": "string"
             },
+            "sc_max_inflight_posts": {
+              "type": "integer"
+            },
             "sc_max_concurrent_posts": {
               "type": "integer"
             },

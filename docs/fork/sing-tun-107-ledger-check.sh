@@ -59,7 +59,7 @@ command -v git >/dev/null 2>&1 || fail_env "git is not on PATH"
 [ -f "$root/go.mod" ] || fail_env "go.mod not found under $root"
 [ -f "$root/release/source-lock.json" ] || fail_env "release/source-lock.json not found under $root"
 
-expected_pin="fe303735201b"
+expected_pin="45ebbd2a6c2e"
 upstream_base="f1dd9d4d8bb9"
 merge_commit="586d2d0bc32f"
 # The fork commits the ledger's per-item columns name: B1's recheck pin and pin fix, then the three
@@ -141,10 +141,10 @@ expect_shortstat "f1dd9d4..586d2d0 (the merge)" "$upstream_base" "$merge_commit"
 	"160 files changed, 14452 insertions(+), 5518 deletions(-)"
 # The commit this tree consumes.
 expect_shortstat "f1dd9d4..$expected_pin (the pin)" "$upstream_base" "$expected_pin" \
-	"182 files changed, 22368 insertions(+), 4002 deletions(-)"
+	"182 files changed, 22377 insertions(+), 4004 deletions(-)"
 # What the pin added on top of the merge.
 expect_shortstat "586d2d0..$expected_pin" "$merge_commit" "$expected_pin" \
-	"90 files changed, 10590 insertions(+), 1158 deletions(-)"
+	"90 files changed, 10601 insertions(+), 1162 deletions(-)"
 
 # Ancestry is not content: f1dd9d4 must be a parent AND the tree must still differ.
 if ! fg rev-list --parents -n 1 "$merge_commit" | grep -q " $upstream_base"; then
@@ -242,6 +242,15 @@ done
 if grep -qF "the pin's own tree" "$ledger"; then
 	fail "the ledger still calls the batch tree the pin's tree"
 fi
+# A shorter spelling of the same wrong claim ("the pinned tree for this ledger") slipped past the
+# full-sentence assertion that HK-P1-02 added, so the gate now matches the phrase itself and also
+# requires the ledger to actually name the pin it describes.
+if grep -qE "pinned tree (for|of) this ledger" "$ledger"; then
+	fail "the ledger still calls the batch tree the ledger's pinned tree"
+fi
+if ! grep -qF "$expected_pin" "$ledger"; then
+	fail "the ledger never names the pin it is supposed to describe ($expected_pin)"
+fi
 if grep -qF "executed against the pinned tree for this ledger" "$ledger"; then
 	fail "the ledger still calls the batch tree the ledger's pinned tree"
 fi
@@ -254,9 +263,9 @@ echo "PASS stale: the superseded pin and file counts are gone"
 # The final numbers must also be present in the prose a reader trusts, not only in this script.
 grep -qF "160 files changed, 14452 insertions(+), 5518 deletions(-)" "$ledger" ||
 	fail "the ledger no longer states the merge delta"
-grep -qF "182 files changed, 22368 insertions(+), 4002 deletions(-)" "$ledger" ||
+grep -qF "182 files changed, 22377 insertions(+), 4004 deletions(-)" "$ledger" ||
 	fail "the ledger no longer states the pin delta"
-grep -qF "90 files changed, 10590 insertions(+), 1158 deletions(-)" "$ledger" ||
+grep -qF "90 files changed, 10601 insertions(+), 1162 deletions(-)" "$ledger" ||
 	fail "the ledger no longer states the merge-to-pin delta"
 echo "PASS prose: the three deltas are written down"
 
