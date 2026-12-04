@@ -147,12 +147,92 @@ def main() -> int:
         if code != 0 or "nested:executed" not in output:
             failures.append("a stale nested baseline entry must be reported and not fail:\n" + output)
 
+        # Build-tag vacuity: a `go test` line that matches a package but passes none of the tags its
+        # test files require compiles the package and runs nothing, and exits 0. The census must fail
+        # it and must NOT fail the cases that only look similar:
+        #   control      tag-off control with a matching line that passes the tag and one that does
+        #                not: the package IS executed, so it is not a gap;
+        #   platformonly `//go:build windows`: undecidable on this host, never a gap;
+        #   unresolvable its only line's tags come from a `go run` generator: unknown, not a guess;
+        #   fromenv      tags come from `$(cat "$TAGS_FILE")` with the file named in `env:`: resolvable,
+        #                so it IS executed.
+        tag_root = os.path.join(scratch, "tag-root")
+        os.makedirs(os.path.join(tag_root, "release"))
+        write(os.path.join(tag_root, "release"), "DEFAULT_BUILD_TAGS_OTHERS", "with_utls,with_quic\n")
+        for package, test_files in {
+            "tagged": {"tagged_test.go": "//go:build with_utls\n\npackage tagged\n"},
+            "control": {
+                "off_test.go": "//go:build !with_utls\n\npackage control\n",
+                "on_test.go": "//go:build with_utls\n\npackage control\n",
+            },
+            "platformonly": {"windows_test.go": "//go:build windows\n\npackage platformonly\n"},
+            "unresolvable": {"generated_test.go": "//go:build with_utls\n\npackage unresolvable\n"},
+            "fromenv": {"env_test.go": "//go:build with_utls\n\npackage fromenv\n"},
+        }.items():
+            os.makedirs(os.path.join(tag_root, package))
+            for name, content in test_files.items():
+                write(os.path.join(tag_root, package), name, content)
+        write(scratch, "vacuity-packages.txt", "./tagged\n./control\n./platformonly\n./unresolvable\n./fromenv\n")
+        vacuity_workflows = os.path.join(scratch, "vacuity-workflows")
+        os.makedirs(vacuity_workflows)
+        write(vacuity_workflows, "vacuity.yml", """jobs:
+  test:
+    steps:
+      - run: go test -count=1 ./tagged
+      - run: |
+          TAGS="$(cat release/DEFAULT_BUILD_TAGS_OTHERS)"
+          go test -count=1 -tags "$TAGS" ./control
+      - run: go test -count=1 -tags "with_utls" ./control
+      - run: go test -count=1 ./platformonly
+      - run: go test -count=1 -tags "$(go run ./cmd/internal/appletags -print)" ./unresolvable
+      - env:
+          TAGS_FILE: release/DEFAULT_BUILD_TAGS_OTHERS
+        run: go test -count=1 -tags "$(cat "$TAGS_FILE")" ./fromenv
+""")
+        vacuity_packages = os.path.join(scratch, "vacuity-packages.txt")
+
+        code, output = run(vacuity_workflows, vacuity_packages, extra=["--root", tag_root])
+        if code != 1:
+            failures.append("a package whose only runner excludes every test file must fail, got %d:\n%s"
+                            % (code, output))
+        if "./tagged" not in output or "executed by a workflow line whose build tags exclude" not in output:
+            failures.append("the vacuity failure must name the package and the cause:\n" + output)
+        vacuous_section = output.split("packages a workflow matches but cannot execute")
+        vacuous_listing = vacuous_section[1].split("nested modules")[0] if len(vacuous_section) > 1 else ""
+        for innocent in ("./control", "./platformonly", "./unresolvable", "./fromenv"):
+            if "  " + innocent in vacuous_listing:
+                failures.append("%s was reported vacuous although a runner can execute it:\n%s"
+                                % (innocent, output))
+
+        # Removing the tagged runner from `control`'s second line must NOT change the verdict: the
+        # first line passes the profile tag and executes the `on_test.go` half. And adding the tag to
+        # `tagged`'s only line makes the package green, which is what proves the check follows the
+        # workflow rather than a hard-coded package list.
+        write(vacuity_workflows, "vacuity.yml", """jobs:
+  test:
+    steps:
+      - run: go test -count=1 -tags "with_utls" ./tagged
+      - run: |
+          TAGS="$(cat release/DEFAULT_BUILD_TAGS_OTHERS)"
+          go test -count=1 -tags "$TAGS" ./control
+      - run: go test -count=1 ./platformonly
+      - run: go test -count=1 -tags "$(go run ./cmd/internal/appletags -print)" ./unresolvable
+      - env:
+          TAGS_FILE: release/DEFAULT_BUILD_TAGS_OTHERS
+        run: go test -count=1 -tags "$(cat "$TAGS_FILE")" ./fromenv
+""")
+        code, output = run(vacuity_workflows, vacuity_packages, extra=["--root", tag_root])
+        if code != 0 or "cannot execute" not in output or "  ./tagged" in output.split("cannot execute")[1]:
+            failures.append("a package given a runner with its tag must stop being vacuous, got %d:\n%s"
+                            % (code, output))
+
     if failures:
         for failure in failures:
             print("FAIL: " + failure, file=sys.stderr)
         return 1
     print("PASS: the package-execution gate catches a new gap, ignores compile-only lines, joins "
-          "continuations, ratchets on its baseline, and reports nested modules instead of ignoring them")
+          "continuations, ratchets on its baseline, reports nested modules instead of ignoring them, "
+          "and fails a package whose matched `go test` line excludes every test file by build tag")
     return 0
 
 

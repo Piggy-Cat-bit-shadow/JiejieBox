@@ -400,6 +400,55 @@ jobs:
         # tolerate; it does not weaken the assertion.
         run: go test -count=1 -p 1 ./cmd/internal/...
 
+      - name: with_clash_api tag-off control
+        # `include/clashapi_stub_test.go` is `//go:build !with_clash_api`, and it was the one package
+        # in this repository whose EVERY workflow match passed `with_clash_api`: the two lines that
+        # name `./include` use release/DEFAULT_BUILD_TAGS* and DEFAULT_BUILD_TAGS, both of which carry
+        # the tag. So the control was compiled by nothing and the steps that look like they run it
+        # reported success over zero tests - the same shape as `protocol/naive`'s old
+        # `[no tests to run]`, one level harder to see because the package match does exist.
+        #
+        # The census now evaluates every matched package's `//go:build` constraints against the tags
+        # the line actually passes and failed on this package until this step existed.
+        #
+        # NO TAGS IS DELIBERATE: the control asserts that an UNTAGGED build refuses a
+        # `experimental.clash_api` configuration with a startup error naming `with_clash_api`, instead
+        # of accepting the always-compiled option field and silently serving nothing. It is a control,
+        # not a shipped profile, and that is exactly why no profile line can run it.
+        run: go test -count=1 -timeout 5m ./include
+
+      - name: nested test module - config analysis and first-packet resource suites
+        # Two suites in the nested `test` module that no workflow executed:
+        #
+        #   ./contract/config  one test, three subtests, `//go:build with_utls` - so a run without the
+        #                      production tags compiles the package away. It pins that an initialisation
+        #                      failure names the failing element's type and tag, not just its index.
+        #   ./resource         the reF1nd cached-first-packet semantics: delivery without a second
+        #                      read, the one-shot contract, Close-before-take, a real loopback socket
+        #                      pair, the batch-writer matrix and counter ownership.
+        #
+        # `check-package-execution.py` reported the `test` module PARTIAL and named these two
+        # directories as executed by no workflow; the run is ~0.2 s of test after compilation.
+        run: |
+          set -euo pipefail
+          tags="$(cat release/DEFAULT_BUILD_TAGS_OTHERS)"
+          cd test
+          go test -count=1 -timeout 5m -tags "$tags" -v ./contract/config/ ./resource/
+
+      - name: nested perf laboratory - its unit tests, not the measurement campaign
+        # `scripts/perf` is its own module, so neither `go list ./...` nor `go test ./...` from the
+        # repository root descends into it. `scripts/ci/uncovered-packages.txt` carried
+        # `nested:scripts/perf` with the reason "mounting it would need the shaped-link netns harness".
+        # That reason described the MEASUREMENT CAMPAIGN (run-baseline.sh, shaped links, a full
+        # campaign is tens of minutes); the module's own unit files are standard-library only and
+        # finish in ~10 s. They assert the load generator's pacing and drain semantics, the runner's
+        # parameter and provenance handling, the sampler and the source cache - the code that decides
+        # whether a measured number is comparable, which is worth a push-time gate.
+        run: |
+          set -euo pipefail
+          cd scripts/perf
+          go test -count=1 -timeout 10m ./...
+
       - name: the Apple startup policy is composed by the builder, not restated in YAML
         # The Apple build now links a runtime startup policy through -print-startup-policy's own
         # composer. Asserting the string here would answer a different question and would be the
@@ -791,8 +840,30 @@ jobs:
         # The fork pin for cronet-go lives in 31 replace directives, and a replace written for
         # one module is not inherited by another: module paths stay upstream so imports need no
         # rewriting, so a missing replace is invisible in the source and links upstream in the
-        # binary. This checks the resolved replacements and the archive bytes they provide.
-        run: ./scripts/ci/verify-cronet-provenance.sh apple
+        # binary. This checks the resolved replacements AND the archive bytes they provide.
+        #
+        # `--require-archives` is what makes the second half a check instead of an opportunity: on a
+        # runner whose module cache does not hold the platform's slices the script prints SKIP and
+        # exits 0, so the step would verify the pins while its name and this comment claimed the
+        # bytes. That is the same false green as `[no tests to run]`, and the Apple release path
+        # (`scripts/release-apple.sh`) already passes the flag - a push simply never did.
+        #
+        # The download is explicit because `go list -m -f '{{.Dir}}'` does NOT fetch a missing
+        # module: measured on an empty module cache it returns an empty `.Dir` (1.1 s), which would
+        # make `--require-archives` fail for the wrong reason. `go mod download` on the five slices
+        # the Apple profile links does fetch them (measured: darwin_arm64 48 MB in 5.2 s on a cold
+        # cache, no go.sum change), and the module cache is restored by the setup-go step above for
+        # as long as go.sum stays the same. The cost is a one-time ~240 MB per go.sum change, paid
+        # once per cronet pin rather than once per push.
+        run: |
+          set -euo pipefail
+          go mod download \
+            github.com/sagernet/cronet-go/lib/darwin_amd64 \
+            github.com/sagernet/cronet-go/lib/darwin_arm64 \
+            github.com/sagernet/cronet-go/lib/ios_amd64_simulator \
+            github.com/sagernet/cronet-go/lib/ios_arm64 \
+            github.com/sagernet/cronet-go/lib/ios_arm64_simulator
+          ./scripts/ci/verify-cronet-provenance.sh --require-archives apple
 
       - name: the naive transport under its own tag, and the pinned codec's own tests
         # # Why this step exists (HP2-C04, HP2-C05)
@@ -934,7 +1005,12 @@ jobs:
           # ORDERING: the tailscale leg is RED at the parent SHA until the IP2-03 fix (the netmon
           # interface-getter registration vs a live netmon poll) lands. That redness is this step
           # doing its job, not a flake: sequence IP2-03 before this gate, or land both together.
-          go test -race -count=1 -timeout 30m -tags "$tags" ./common/trafficclass/... ./common/trafficsched/... ./common/dialer/... ./protocol/direct/... ./protocol/mieru/... ./protocol/tun/... ./transport/v2rayxhttp/... ./route/... ./adapter/... ./transport/device/... ./protocol/masque/... ./protocol/tailscale/... ./service/derp ./protocol/openvpn ./protocol/openconnect
+          #
+          # ./common/uploadbudget joins here because it is the shared upload accounting primitive
+          # under both data planes (protocol/masque and transport/v2rayxhttp) and it had tests that
+          # no workflow ran: the census named it as a new gap. It is a lock-guarded budget, which is
+          # what `-race` is for.
+          go test -race -count=1 -timeout 30m -tags "$tags" ./common/trafficclass/... ./common/trafficsched/... ./common/dialer/... ./common/uploadbudget/... ./protocol/direct/... ./protocol/mieru/... ./protocol/tun/... ./transport/v2rayxhttp/... ./route/... ./adapter/... ./transport/device/... ./protocol/masque/... ./protocol/tailscale/... ./service/derp ./protocol/openvpn ./protocol/openconnect
 
       - name: race on the control channel
         # The control channel's decision logic is concurrent by construction - a connection generation

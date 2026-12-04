@@ -11,6 +11,23 @@ Granularity: "executed" means some workflow line runs `go test` with a pattern t
 package. `go test -run '^$' ./...` is COMPILE ONLY and deliberately does not count, because that is the
 exact line that made the gap invisible in the first place.
 
+# Build-tag vacuity: a match that compiles the package and runs nothing
+
+A pattern match is necessary, not sufficient. When every `_test.go` file in a package carries a
+`//go:build` constraint that the executing line does not satisfy, `go test` still exits 0: the package
+compiles, its test files are filtered out, and the report says nothing ran. That is the same class of
+false green as compile-only, one level harder to see, because the workflow line LOOKS like it runs the
+suite. The recorded instance is `protocol/naive`: the literal command from the old task book printed
+`ok ... [no tests to run]`, and only `-tags 'with_naive_outbound,with_purego'` executed the 33 tests.
+
+So the census evaluates every matched package's test-file constraints against the tags the line actually
+passes. Tag values are resolved through the places this repository uses: literal lists, `$(cat
+release/DEFAULT_BUILD_TAGS*)`, and shell variables assigned earlier in the same run block. A value that
+cannot be resolved statically (a `go run` tag generator, an environment variable set outside the run
+block) disables the check for that line rather than guessing - the safe direction for a gate is to
+report a gap, not to invent one. Identifiers outside the repository's own tag profiles (`windows`,
+`cgo`, `go1.27`) are treated as undecided, so a Linux census never calls a Windows-only suite vacuous.
+
 # Nested modules: the structural blind spot this gate used to have
 
 `go list ./...` does not descend into a directory that has its own `go.mod`, and neither does a
@@ -70,6 +87,21 @@ COMPILE_ONLY = re.compile(r"-run[= ]['\"]?\^?\$['\"]?")
 # Directories that never contain a module this gate must report: VCS metadata, dependency caches, and
 # the client submodules (their Go code, if any, is not part of the kernel's test surface).
 NESTED_SKIP_DIRS = {".git", "node_modules", "vendor", "clients", "testdata"}
+
+# The repository's own build tags. An identifier outside this set is platform- or toolchain-defined
+# (GOOS, GOARCH, cgo, go1.x) and is left UNDECIDED: this census runs on one host, and a Linux host
+# calling a Windows-only suite vacuous would train reviewers to ignore the check.
+TAG_PROFILE_FILES = (
+    "release/DEFAULT_BUILD_TAGS",
+    "release/DEFAULT_BUILD_TAGS_OTHERS",
+    "release/DEFAULT_BUILD_TAGS_WINDOWS",
+)
+
+BUILD_CONSTRAINT = re.compile(r"^//go:build\s+(.+?)\s*$")
+ASSIGNMENT = re.compile(r"^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
+# One `-tags` argument, quoted or bare, allowing a `$(...)` substitution (which may itself contain
+# spaces) inside the quotes. Applied after normalize_nested_quotes.
+TAG_ARGUMENT = re.compile(r"-tags(?:=|\s+)(?:\"((?:[^\"]|\$\([^)]*\))*)\"|'([^']*)'|(\S+))")
 
 
 def packages_with_tests(root: str = ROOT) -> list[str]:
@@ -144,14 +176,20 @@ def nested_test_directories(root: str, module: str) -> dict[str, int]:
     return directories
 
 
-def workflow_shell_commands(workflows_dir: str) -> list[tuple[str, str]]:
-    """Every logical shell line of every workflow, with the directory it would run in.
+def workflow_shell_commands(workflows_dir: str) -> list[tuple[str, str, dict[str, str]]]:
+    """Every logical shell line of every workflow, with its directory and shell variables.
 
-    Returns `(working_directory, line)` pairs. The working directory is assembled from the step's
-    `working-directory:` and the `cd` lines that precede the line inside the same `run:` block,
-    because a nested module is only executed when the command runs FROM INSIDE it: a
+    Returns `(working_directory, line, assignments)` triples. The working directory is assembled from
+    the step's `working-directory:` and the `cd` lines that precede the line inside the same `run:`
+    block, because a nested module is only executed when the command runs FROM INSIDE it: a
     `go test ./test/...` line at the repository root resolves the nested module as "outside the main
     module" and runs nothing.
+
+    `assignments` is the shell variables set earlier in the same `run:` block (`TAGS="$(cat
+    release/DEFAULT_BUILD_TAGS_OTHERS)"` then `go test -tags "$TAGS"`). It is carried because the
+    executing command's build tags decide whether a package's test files are compiled at all, and a
+    variable name alone cannot answer that. Assignments are scoped to one `run:` block: a step with
+    two `run:` keys does not leak the first block's variables into the second.
 
     Shell continuations are joined first: a `go test ... \\` followed by its package list on the next
     line is one command, and a line-based reader misses every package it runs. That false negative was
@@ -172,6 +210,15 @@ def workflow_shell_commands(workflows_dir: str) -> list[tuple[str, str]]:
     for path in sorted(glob.glob(os.path.join(workflows_dir, "*.yml")) + glob.glob(os.path.join(workflows_dir, "*.yaml"))):
         with open(path, "r", encoding="utf-8") as handle:
             lines = handle.read().splitlines()
+        # YAML `env:` values are a job/step-level tag source too (`TAGS_FILE:
+        # release/DEFAULT_BUILD_TAGS`, then `-tags "$(cat "$TAGS_FILE")"`). Only ALL_CAPS keys are
+        # collected: that is this repository's convention for environment variables, and it keeps
+        # `name:`, `uses:` and `run:` out of the namespace.
+        file_env: dict[str, str] = {}
+        for raw in lines:
+            match = re.match(r"^\s*([A-Z][A-Z0-9_]*):\s+(\S+)\s*$", raw)
+            if match:
+                file_env[match.group(1)] = match.group(2)
         logical = []
         pending = ""
         for raw in lines:
@@ -188,10 +235,12 @@ def workflow_shell_commands(workflows_dir: str) -> list[tuple[str, str]]:
 
         step_directory = ""
         run_directory = ""
+        assignments: dict[str, str] = dict(file_env)
         for line in logical:
             if line.startswith("- "):
                 step_directory = ""
                 run_directory = ""
+                assignments = dict(file_env)
                 line = line[2:].lstrip()
             directory_match = re.match(r"working-directory:\s*(.+)$", line)
             if directory_match:
@@ -199,6 +248,7 @@ def workflow_shell_commands(workflows_dir: str) -> list[tuple[str, str]]:
                 continue
             if line.startswith("run:"):
                 run_directory = ""
+                assignments = dict(file_env)
                 rest = line[len("run:"):].strip()
                 if rest in ("", "|", ">", "|-", ">-", "|+", ">+"):
                     continue
@@ -218,19 +268,33 @@ def workflow_shell_commands(workflows_dir: str) -> list[tuple[str, str]]:
                 if not line:
                     continue
             directory = posixpath.join(step_directory, run_directory).strip("/") if run_directory else step_directory
-            commands.append((directory, line))
+            assignment_match = ASSIGNMENT.match(line)
+            if assignment_match:
+                # An environment prefix is not an assignment: `JIEJIE_SING_BOX_BINARY=/tmp/x go test
+                # ...` sets a variable AND runs the command on the same logical line. Treating the
+                # whole line as an assignment silently dropped that `go test`, which is how this
+                # parser first lost `test/jiejie/reference`.
+                remainder = re.sub(
+                    r"^(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|\"[^\"]*\"|\S+)\s+", "", line, count=1)
+                if remainder != line and re.match(r"(?:go|bash|sh|python3?|\./)\b", remainder):
+                    line = remainder
+                else:
+                    assignments[assignment_match.group(1)] = assignment_match.group(2).strip()
+                    continue
+            commands.append((directory, line, dict(assignments)))
     return commands
 
 
-def workflow_commands(workflows_dir: str) -> list[tuple[str, str]]:
+def workflow_commands(workflows_dir: str) -> list[tuple[str, str, dict[str, str]]]:
     """The `go test` lines: executed packages, compile-only lines excluded."""
-    return [(directory, line) for directory, line in workflow_shell_commands(workflows_dir)
+    return [(directory, line, assignments) for directory, line, assignments in workflow_shell_commands(workflows_dir)
             if "go test" in line and not COMPILE_ONLY.search(line)]
 
 
-def vet_commands(workflows_dir: str) -> list[tuple[str, str]]:
+def vet_commands(workflows_dir: str) -> list[tuple[str, str, dict[str, str]]]:
     """The `go vet` lines. Vet type-checks test files and links nothing: never execution."""
-    return [(directory, line) for directory, line in workflow_shell_commands(workflows_dir) if "go vet" in line]
+    return [(directory, line, assignments) for directory, line, assignments in workflow_shell_commands(workflows_dir)
+            if "go vet" in line]
 
 
 def patterns_in(command: str) -> list[str]:
@@ -271,7 +335,7 @@ def uncovered(packages: list[str], commands: list[tuple[str, str]]) -> list[str]
     nested modules invisible in the first place).
     """
     targets = []
-    for directory, command in commands:
+    for directory, command, _assignments in commands:
         for pattern in patterns_in(command):
             targets.append(repo_target(pattern, directory))
     result = []
@@ -319,6 +383,254 @@ def target_covers(target: str, directory: str) -> bool:
     return directory == target
 
 
+def profile_tags(root: str) -> set[str]:
+    """The build tags this repository's own profiles declare.
+
+    Only these identifiers may be decided by the census. Everything else in a `//go:build` line is
+    platform or toolchain (`windows`, `linux`, `darwin`, `cgo`, `go1.27`) and is left unknown, because
+    guessing it on one host is how a Linux census starts calling a Windows-only suite vacuous.
+    """
+    tags: set[str] = set()
+    for name in TAG_PROFILE_FILES:
+        path = os.path.join(root, name)
+        if not os.path.isfile(path):
+            continue
+        with open(path, "r", encoding="utf-8") as handle:
+            for token in re.split(r"[,\s]+", handle.read().strip()):
+                if token:
+                    tags.add(token)
+    return tags
+
+
+def and_all(values: list[bool | None]) -> bool | None:
+    if any(value is False for value in values):
+        return False
+    if any(value is None for value in values):
+        return None
+    return True
+
+
+def or_all(values: list[bool | None]) -> bool | None:
+    if any(value is True for value in values):
+        return True
+    if any(value is None for value in values):
+        return None
+    return False
+
+
+def evaluate_constraint(expression: str, tags: set[str], known: set[str]) -> bool | None:
+    """Three-valued evaluation of a `//go:build` expression.
+
+    True/False only when every identifier is one the repository's profiles define; None when any
+    identifier is platform-defined. The third value is what keeps the check honest: a suite gated on
+    `windows` is not vacuous on a Linux census, it is undecidable there.
+    """
+    tokens = re.findall(r"\(|\)|&&|\|\||!|[A-Za-z0-9_.]+", expression)
+    position = 0
+
+    def parse_or() -> bool | None:
+        nonlocal position
+        values = [parse_and()]
+        while position < len(tokens) and tokens[position] == "||":
+            position += 1
+            values.append(parse_and())
+        return or_all(values)
+
+    def parse_and() -> bool | None:
+        nonlocal position
+        values = [parse_unary()]
+        while position < len(tokens) and tokens[position] == "&&":
+            position += 1
+            values.append(parse_unary())
+        return and_all(values)
+
+    def parse_unary() -> bool | None:
+        nonlocal position
+        if position < len(tokens) and tokens[position] == "!":
+            position += 1
+            value = parse_unary()
+            return None if value is None else not value
+        return parse_atom()
+
+    def parse_atom() -> bool | None:
+        nonlocal position
+        if position >= len(tokens):
+            return None
+        token = tokens[position]
+        position += 1
+        if token == "(":
+            value = parse_or()
+            if position < len(tokens) and tokens[position] == ")":
+                position += 1
+            return value
+        if token in ("&&", "||", ")"):
+            return None
+        if token in known:
+            return token in tags
+        return None
+
+    return parse_or()
+
+
+def build_constraint(path: str) -> str | None:
+    """The `//go:build` expression of one source file, or None when it is unconditional."""
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            for raw in handle:
+                line = raw.strip()
+                if line.startswith("package "):
+                    break
+                match = BUILD_CONSTRAINT.match(line)
+                if match:
+                    return match.group(1)
+    except OSError:
+        return None
+    return None
+
+
+def test_file_constraints(root: str, directory: str) -> list[str | None]:
+    """Every `_test.go` constraint in one package directory (None = that file always compiles)."""
+    base = os.path.join(root, *directory.split("/")) if directory not in (".", "") else root
+    if not os.path.isdir(base):
+        return []
+    constraints: list[str | None] = []
+    for name in sorted(os.listdir(base)):
+        if name.endswith("_test.go") and not name.startswith("."):
+            constraints.append(build_constraint(os.path.join(base, name)))
+    return constraints
+
+
+def expand_variables(text: str, assignments: dict[str, str], root: str, directory: str,
+                     depth: int) -> str | None:
+    """Substitute `$NAME` / `${NAME}` from the run block, or None when one is unknown."""
+    variable = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
+    while True:
+        match = variable.search(text)
+        if not match:
+            return text
+        name = match.group(1) or match.group(2)
+        if name not in assignments:
+            return None
+        replacement = expand_tag_value(assignments[name].strip().strip("'\""), assignments, root, directory, depth + 1)
+        if replacement is None:
+            return None
+        text = text[: match.start()] + replacement + text[match.end():]
+
+
+def expand_tag_value(value: str, assignments: dict[str, str], root: str, directory: str,
+                     depth: int = 0) -> str | None:
+    """Resolve a workflow's `-tags` value to text, or None when it cannot be resolved statically.
+
+    Supported because they are what this repository actually writes: a literal list, `$(cat
+    release/DEFAULT_BUILD_TAGS*)` (the path may itself be an environment variable, as in
+    `$(cat "$TAGS_FILE")`), and `$VAR` assigned earlier in the same `run:` block or declared in the
+    workflow's `env:`. Anything else (`$(go run ./cmd/internal/appletags -mobile-only)`, a substitution
+    this parser does not know) returns None and the caller skips the line - the gate must not guess a
+    tag set.
+    """
+    if depth > 8:
+        return None
+    while True:
+        match = re.search(r"\$\(([^()]*)\)", value)
+        if not match:
+            break
+        content = expand_variables(match.group(1).strip(), assignments, root, directory, depth)
+        if content is None or not content.startswith("cat "):
+            return None
+        path = content[len("cat "):].strip().strip("'\"")
+        found = None
+        for base in (os.path.join(root, directory) if directory else root, root):
+            candidate = os.path.normpath(os.path.join(base, path))
+            if os.path.isfile(candidate):
+                with open(candidate, "r", encoding="utf-8") as handle:
+                    found = handle.read().strip()
+                break
+        if found is None:
+            return None
+        value = value[: match.start()] + found + value[match.end():]
+    value = expand_variables(value, assignments, root, directory, depth)
+    if value is None or "$" in value:
+        return None
+    return value
+
+
+def normalize_nested_quotes(command: str) -> str:
+    """Drop the quotes inside `$(...)` so a naive splitter can still see the substitution.
+
+    `-tags "$(cat "$TAGS_FILE")"` is ONE shell word, but the inner quotes belong to the command
+    substitution's own context and reappear in the token stream if it is split first. Removing them
+    inside `$(...)` keeps the one-word boundary and changes nothing about the value: the substitution
+    body is parsed again by `expand_tag_value`.
+    """
+    return re.sub(r"\$\(([^()]*)\)", lambda match: "$(" + match.group(1).replace('"', "").replace("'", "") + ")", command)
+
+
+def tags_of_command(command: str, assignments: dict[str, str], root: str, directory: str) -> set[str] | None:
+    """The build tags one `go test` line passes, or None when they cannot be resolved."""
+    tags: set[str] = set()
+    found = False
+    for match in TAG_ARGUMENT.finditer(normalize_nested_quotes(command)):
+        found = True
+        value = match.group(1) if match.group(1) is not None else match.group(2) if match.group(2) is not None else match.group(3)
+        expanded = expand_tag_value(value, assignments, root, directory)
+        if expanded is None:
+            return None
+        tags.update(tag for tag in re.split(r"[,\s]+", expanded) if tag)
+    return tags if found else set()
+
+
+def vacuous_matches(packages: list[str], commands: list[tuple[str, str, dict[str, str]]],
+                    root: str) -> list[dict]:
+    """Packages counted as executed although NO matching line can compile a test file.
+
+    A package qualifies only when every line that matches it is provably vacuous: all of its
+    `_test.go` files carry constraints that each such line's tags definitely exclude. One
+    unconditional test file, one satisfied constraint, one undecidable platform identifier, or one
+    match whose tags cannot be resolved leaves the package alone. The subject is the PACKAGE, not the
+    line: a package with a tag-off control has one line that excludes it and one that runs it, and
+    only the package-level question ("does any runner execute it?") is the one this gate answers.
+    """
+    resolved = []
+    literal: set[str] = set()
+    for directory, command, assignments in commands:
+        tags = tags_of_command(command, assignments, root, directory)
+        resolved.append((directory, command, tags))
+        if tags:
+            literal.update(tags)
+    known = profile_tags(root) | literal
+    matches: dict[str, list[dict]] = {}
+    for directory, command, tags in resolved:
+        for pattern in patterns_in(command):
+            target = repo_target(pattern, directory)
+            for package in packages:
+                package_directory = "." if package == "./" else package[2:] if package.startswith("./") else package
+                if not target_covers(target, package_directory):
+                    continue
+                constraints = test_file_constraints(root, package_directory)
+                if not constraints:
+                    continue
+                entry = {"command": command, "constraints": constraints, "tags": sorted(tags) if tags is not None else None}
+                if tags is None or any(constraint is None for constraint in constraints):
+                    entry["verdict"] = "undecidable"
+                else:
+                    decisions = [evaluate_constraint(constraint, tags, known) for constraint in constraints]
+                    entry["verdict"] = "vacuous" if all(decision is False for decision in decisions) else "executes"
+                matches.setdefault(package, []).append(entry)
+    found: dict[tuple[str, str], dict] = {}
+    for package in sorted(matches):
+        entries = matches[package]
+        if any(entry["verdict"] != "vacuous" for entry in entries):
+            continue
+        for entry in entries:
+            found[(package, entry["command"])] = {
+                "package": package,
+                "command": entry["command"],
+                "constraints": entry["constraints"],
+                "tags": entry["tags"] or [],
+            }
+    return [found[key] for key in sorted(found)]
+
+
 def nested_status(root: str, module: str, test_commands: list[tuple[str, str]], vet_commands_list: list[tuple[str, str]]) -> dict:
     """The execution/vet status of one nested module, and the test directories nothing reaches."""
     directories = nested_test_directories(root, module)
@@ -334,7 +646,7 @@ def nested_status(root: str, module: str, test_commands: list[tuple[str, str]], 
         stat["unknown"] = "the module directory could not be read"
         stat["status"] = "UNKNOWN"
         return stat
-    for directory, command in test_commands:
+    for directory, command, _assignments in test_commands:
         in_module = directory == module or directory.startswith(module + "/")
         if not in_module:
             continue
@@ -343,7 +655,7 @@ def nested_status(root: str, module: str, test_commands: list[tuple[str, str]], 
             for test_directory in stat["directories"]:
                 if target_covers(target, test_directory) and test_directory not in stat["executed"]:
                     stat["executed"].append(test_directory)
-    for directory, command in vet_commands_list:
+    for directory, command, _assignments in vet_commands_list:
         in_module = directory == module or directory.startswith(module + "/")
         if not in_module:
             continue
@@ -451,15 +763,31 @@ def main() -> int:
     commands = workflow_commands(args.workflows)
     vets = vet_commands(args.workflows)
     missing = uncovered(packages, commands)
+    vacuous = vacuous_matches(packages, commands, args.root)
     nested_stats = [nested_status(args.root, module, commands, vets) for module in nested]
 
     print("packages with tests that no workflow runs: %d of %d" % (len(missing), len(packages)))
     for package in missing:
         print("  " + package)
+    print("packages a workflow matches but cannot execute (build tags exclude every test file): %d" % len(vacuous))
+    for entry in vacuous:
+        print("  " + entry["package"])
+        print("    command:     " + entry["command"])
+        print("    constraints: " + "; ".join(entry["constraints"]))
+        print("    tags passed: " + (",".join(entry["tags"]) if entry["tags"] else "(none)"))
     nested_failures, nested_warnings = report_nested(nested_stats, args.strict_nested)
     if nested_failures:
         print("FAIL: %d nested module(s) are not executed by any workflow: %s" % (
             len(nested_failures), ", ".join(nested_failures)), file=sys.stderr)
+
+    if vacuous:
+        print("FAIL: these packages are counted as executed by a workflow line whose build tags exclude "
+              "EVERY test file, so the step compiles the package and runs nothing:", file=sys.stderr)
+        for entry in vacuous:
+            print("  " + entry["package"] + "  <- " + entry["command"], file=sys.stderr)
+        print("Pass the missing tag on that line (or give the suite its own line with the tag its profile "
+              "declares). `go test` exits 0 here, so no test log will ever show the gap.", file=sys.stderr)
+        return 1
 
     if args.list or not args.baseline:
         if nested_warnings:

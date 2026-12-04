@@ -39,8 +39,7 @@
 # accepted ratchet, and are read as `nested:<path>` (the plain `./path` form above is for root-module
 # packages only).
 #
-# scripts/perf is the measurement laboratory: its own module (standard library only), driven on
-# demand by scripts/perf/run-baseline.sh on Linux/WSL2. Its unit tests run with the harness when a
-# measurement campaign is prepared; no push-time workflow runs inside the module, and mounting it
-# would need the shaped-link netns harness this repository's standard runners do not provide.
-nested:scripts/perf
+# `scripts/perf` was accepted here with the reason "mounting it would need the shaped-link netns
+# harness". That was true of the MEASUREMENT CAMPAIGN and false of the module's unit files: they are
+# standard-library only, run in ~10 s, and verify.yml now executes them. The line was pruned when
+# verify.yml gained the step, which is the direction this ratchet wants.
