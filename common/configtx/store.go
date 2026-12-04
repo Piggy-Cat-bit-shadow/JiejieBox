@@ -289,9 +289,12 @@ func (s *Store) Recover() (*Recovery, error) {
 	recovery := &Recovery{}
 	// An unpublished replacement is never authoritative: the rename is what publishes it. A crash
 	// during an atomic write can leave one behind, and it must not be read as state.
-	for _, name := range []string{activeName, lastGoodName, pendingName} {
+	for _, name := range []string{activeName, lastGoodName, pendingName, commitCandidateName} {
 		_ = s.remove(name + tempSuffix)
 	}
+	// The commit record is assembled under its own unpublished name and only the rename publishes
+	// it, so a leftover one is never state either.
+	_ = s.remove(commitTempName)
 	if _, err := os.Stat(s.path(pendingName)); err == nil {
 		if removeErr := s.remove(pendingName); removeErr != nil {
 			recovery.Warning = removeErr.Error()

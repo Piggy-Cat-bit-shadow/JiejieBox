@@ -55,7 +55,10 @@ func (s *Store) writeCommitCandidate(revision string) error {
 	if err != nil {
 		return err
 	}
-	return s.writeFile(filepath.Join(s.dir, commitCandidateName), encoded)
+	// The candidate is what recovery reads to decide whether an interrupted combination is still
+	// being assembled, so it must never exist as a prefix: it goes through the same atomic
+	// replacement as every other state file.
+	return s.write(commitCandidateName, encoded)
 }
 
 // committedGeneration is one complete, recoverable combination.
@@ -179,7 +182,21 @@ func (s *Store) commitCombined(staged *Staged, pending []byte, references map[st
 		}
 		return result
 	}
-	// The commit point.
+	// The commit point. The record is made durable before it is published: a rename is atomic, but
+	// without the sync it can publish a name whose bytes never reached the platter.
+	if err := syncFile(s.path(commitTempName)); err != nil {
+		removeTemp()
+		cleanupCandidate()
+		if lastGood != nil {
+			_ = s.write(activeName, []byte(lastGood.Content))
+		} else {
+			_ = s.remove(activeName)
+		}
+		_ = s.removeReferencesLocked(staged.Revision)
+		result.Persisted = false
+		result.Warning = "commit record was not made durable: " + err.Error()
+		return result
+	}
 	if err := os.Rename(s.path(commitTempName), s.path(commitName)); err != nil {
 		removeTemp()
 		cleanupCandidate()
@@ -198,6 +215,7 @@ func (s *Store) commitCombined(staged *Staged, pending []byte, references map[st
 	}
 	result.Persisted = true
 	cleanupCandidate()
+	syncDirectory(s.dir)
 	return result
 }
 

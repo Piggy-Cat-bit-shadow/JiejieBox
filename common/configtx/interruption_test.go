@@ -143,7 +143,10 @@ func TestCrashDuringASameDocumentReferenceUpdateKeepsTheOldReferences(t *testing
 			if err := os.WriteFile(path, content, 0o600); err != nil {
 				return err
 			}
-			if filepath.Base(path) == commitCandidateName {
+			// The candidate marker is now an atomic replacement too, so the crash point is the
+			// unpublished temporary: the process dies before the rename publishes the marker.
+			base := filepath.Base(path)
+			if base == commitCandidateName || base == commitCandidateName+tempSuffix {
 				panic(crash)
 			}
 			return nil
