@@ -257,6 +257,7 @@ jobs:
           export GOOS="$GOOS_TARGET" GOARCH="$GOARCH_TARGET" CGO_ENABLED="$CGO_ENABLED_TARGET"
           go test -count=1 -timeout 10m -v \
             ./common/localpeer ./cmd/jiejie-tun-service 2>&1 | tee /tmp/a-native-tun-tests.log
+          mkdir -p dist
           go build -o dist/jiejie-tun-service-darwin-arm64 ./cmd/jiejie-tun-service
           file dist/jiejie-tun-service-darwin-arm64
           echo "PASS: A-line native TUN unit tests and supervisor binary"
