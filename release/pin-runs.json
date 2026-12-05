@@ -40,6 +40,15 @@
   "parent_runs": [
     {
       "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
+      "run_id": 47480233608,
+      "head_sha": "d24f228c148283de88b836bb8875eb8347cf596f",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47480233608"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
       "workflow": "Apple client",
       "run_id": 47474117062,
       "head_sha": "23863798d91f1f94ab1a2fce5fe0c56c50e33827",
@@ -971,8 +980,8 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing",
       "branch": "dev",
-      "tip": "0b1cc6d4448f35c5790ed73bea102a3b663d01e4",
-      "pin": "0b1cc6d4448f",
+      "tip": "dd446587d3fa13cfb6359383ee17e963af377124",
+      "pin": "dd446587d3fa",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-02",
@@ -1061,8 +1070,8 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
       "branch": "main",
-      "tip": "80a6cdfc2766a6e47d215fb9a37bbc5de3cf749f",
-      "pin": "80a6cdfc2766a6e47d215fb9a37bbc5de3cf749f",
+      "tip": "3fbb6e0726ea530c3745cfb3fb49fb7845bf63cf",
+      "pin": "3fbb6e0726ea530c3745cfb3fb49fb7845bf63cf",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-05"
@@ -1070,8 +1079,8 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "56273a8038e179dcf1cfed1492260a81789e875b",
-      "pin": "56273a8038e179dcf1cfed1492260a81789e875b",
+      "tip": "c496a7475c078c6fec39299ae0a4959a12a56f8e",
+      "pin": "c496a7475c078c6fec39299ae0a4959a12a56f8e",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-03",
