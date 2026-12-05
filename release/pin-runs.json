@@ -41,6 +41,24 @@
     {
       "repo": "Piggy-Cat-bit-shadow/JiejieBox",
       "workflow": "Release contract verification",
+      "run_id": 47565093874,
+      "head_sha": "172b57fead57d5221ce2a5f4955a8500db288e7b",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47565093874"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
+      "run_id": 47565093620,
+      "head_sha": "172b57fead57d5221ce2a5f4955a8500db288e7b",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47565093620"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Release contract verification",
       "run_id": 47556077114,
       "head_sha": "2101e876b0e58358dbf5f1d8c56c0cff02318a44",
       "event": "push",
