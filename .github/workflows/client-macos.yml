@@ -184,6 +184,20 @@ jobs:
           cache: false
 
       # -----------------------------------------------------------------------
+      # A-line evidence probe (never a gate).
+      #
+      # The native-TUN line depends on what this host permits a non-root,
+      # non-interactive process to do: sudo, the launchd/GUI session, an utun
+      # control socket, SMAppService.daemon with an ad-hoc signature, and the
+      # administrator-privileges prompt. The script answers those with measured
+      # output and exits 0 by construction (see its header); the product checks
+      # below remain hard gates. It is deliberately BEFORE the gates so one
+      # dispatch yields the evidence even if a later check is red.
+      # -----------------------------------------------------------------------
+      - name: A-line macOS probe (evidence)
+        run: ./scripts/ci/a-mac-probe.sh
+
+      # -----------------------------------------------------------------------
       # Cheap static checks.
       # -----------------------------------------------------------------------
       - name: gofmt
