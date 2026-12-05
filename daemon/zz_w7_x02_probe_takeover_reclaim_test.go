@@ -37,9 +37,9 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	outboundmgr "github.com/sagernet/sing-box/adapter/outbound"
 	"github.com/sagernet/sing-box/common/resourceguard"
 	"github.com/sagernet/sing-box/common/urltest"
-	outboundmgr "github.com/sagernet/sing-box/adapter/outbound"
 	M "github.com/sagernet/sing/common/metadata"
 
 	"github.com/stretchr/testify/require"
@@ -376,7 +376,7 @@ func TestX02ProbeSessionBusinessTakeoverOldTokenAndPressureReclamation(t *testin
 		MinInterval:           time.Hour,
 	})
 	pressure.Store(int32(resourceguard.LevelCritical))
-	require.Eventually(t, func() bool { return guard.Level() == resourceguard.LevelCritical }, time.Second, time.Millisecond,
+	require.Eventually(t, func() bool { return guard.Advance() == resourceguard.LevelCritical }, time.Second, time.Millisecond,
 		"the guard must publish the critical level")
 
 	sweep := manager.ReclaimDeferredExpansions(ctx, outboundmgr.ReclaimCauseExplicit)

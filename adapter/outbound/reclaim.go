@@ -395,6 +395,11 @@ func (m *Manager) SetDeferredReclaimPressure(pressure func(context.Context) reso
 
 // defaultDeferredReclaimPressure reads the guard the pressure policy owner registered. No guard means
 // no pressure policy, which is resourceguard.LevelNormal - the same mapping the build gate uses.
+//
+// guard.Level is the READ-ONLY half: a reclaim policy asks what the owner decided, it does not
+// advance the guard's state machine, and reading it cannot run a shed hook. That matters here more
+// than anywhere else - a policy that advanced the guard would inspect pressure and thereby trigger
+// the very CloseIdle/CloseAll pass it is deciding about (g3-dm/M09).
 func defaultDeferredReclaimPressure(ctx context.Context) resourceguard.Level {
 	if ctx == nil {
 		return resourceguard.LevelNormal

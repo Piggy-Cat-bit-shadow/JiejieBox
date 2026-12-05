@@ -134,9 +134,9 @@ func TestConcurrentPublicationsKeepTheGateAndTheLevelInStep(t *testing.T) {
 	// seen once, then the clock advanced, then seen again - otherwise this assertion would be
 	// testing the demote schedule rather than the publication order.
 	setPressure(LevelNormal)
-	guard.Level()
+	guard.Advance()
 	clock.Advance(DefaultNetworkExtensionConfig().DemoteAfter)
-	guard.Level()
+	guard.Advance()
 
 	final := guard.Stats()
 	require.Equal(t, LevelNormal, final.Level)

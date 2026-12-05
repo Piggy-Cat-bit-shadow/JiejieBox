@@ -316,7 +316,7 @@ func TestX14PressureBuildGateURLTestPriorityAndLiveBusinessFlows(t *testing.T) {
 
 	// ---- Pressure tightening + buildgate queueing, with both business flows still live. ----
 	pressure.Store(int32(resourceguard.LevelCritical))
-	require.Eventually(t, func() bool { return guard.Level() == resourceguard.LevelCritical }, 2*time.Second, time.Millisecond,
+	require.Eventually(t, func() bool { return guard.Advance() == resourceguard.LevelCritical }, 2*time.Second, time.Millisecond,
 		"the guard must publish critical pressure")
 	require.Equal(t, resourceguard.LevelCritical, gate.Level(), "the build reservation follows the same pressure fact")
 

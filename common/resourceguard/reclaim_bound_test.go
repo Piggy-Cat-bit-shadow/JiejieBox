@@ -52,7 +52,7 @@ func TestReclaimRateUnderSustainedCriticalIsBounded(t *testing.T) {
 		if second == 4 {
 			level = LevelCritical
 		}
-		guard.Level()
+		guard.Advance()
 		clock.Advance(250 * time.Millisecond)
 	}
 	require.Equal(t, 1, sheds,
@@ -79,16 +79,16 @@ func TestReclaimRateUnderJitterIsZero(t *testing.T) {
 	guard.RegisterShed(func() { sheds++ })
 
 	// Enter critical once.
-	guard.Level()
+	guard.Advance()
 	require.Equal(t, 1, sheds)
 
 	// Then jitter below the line for 1.9 s, above for 0.1 s, for a simulated minute.
 	for round := 0; round < 30; round++ {
 		level = LevelNormal
-		guard.Level()
+		guard.Advance()
 		clock.Advance(1900 * time.Millisecond)
 		level = LevelCritical
-		guard.Level()
+		guard.Advance()
 		clock.Advance(100 * time.Millisecond)
 	}
 	require.Equal(t, 1, sheds,
@@ -120,7 +120,7 @@ func TestReclaimRateBoundWithRealDwell(t *testing.T) {
 		} else {
 			level = LevelNormal
 		}
-		guard.Level()
+		guard.Advance()
 		clock.Advance(100 * time.Millisecond)
 	}
 

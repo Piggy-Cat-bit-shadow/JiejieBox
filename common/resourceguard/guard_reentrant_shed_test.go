@@ -8,17 +8,24 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The reclaim/diagnostics pair (audit P12).
+// The reclaim/diagnostics pair, under the split contract.
 //
-// Stats() is not read-only: it observes and, when the observation completes a transition, applies
-// the plan and runs the shed hooks. That is a documented contract, not a defect - but it makes every
-// diagnostic path a potential REENTRANT caller of the reclaimer: the OOM report, the guard-metadata
-// map and the level getter all run on a request path and can be reached from inside a hook (a hook
-// that logs its outcome, a protocol that reports its state while it reclaims).
+// # What changed and why
 //
-// The two failure modes that would follow are deadlock (Stats re-taking a lock the shed path still
-// holds) and repeated reclaim (every diagnostic read re-running the hooks of the same transition).
-// Both are checked here by executing them, not by reading the lock order.
+// Stats and Level used to observe the state machine, apply the plan and run the shed hooks; the
+// package documented that as "reading has a side effect" and defended it with the freshness of the
+// reported plan. That contract made every diagnostic path a potential REENTRANT caller of the
+// reclaimer, and - the reason this was split (g3-dm/M09) - it meant a process that merely ASKED how
+// much pressure it was under, from a build admission or a reclaim policy, could run CloseIdle /
+// CloseAll against outbound pools.
+//
+// Now the policy ADVANCES explicitly (Advance, or the admission path) and everyone else READS. The
+// invariants that survive, and that these tests pin, are:
+//
+//   - a shed hook that calls back into the guard does not deadlock, and does not re-run the hook;
+//   - a READER does not run the hook, does not move the published level, and cannot be the thing
+//     that completes a transition;
+//   - the owner's Advance still reclaims exactly once per transition, including a recovery.
 
 // TestShedHookCanCallStatsWithoutDeadlockOrReclaimingTwice executes the reentrant call. apply()
 // publishes under `access` and then releases it before runShed(), and runShed() copies the hook list
@@ -27,7 +34,7 @@ import (
 func TestShedHookCanCallStatsWithoutDeadlockOrReclaimingTwice(t *testing.T) {
 	var pressure atomic.Uint32
 	config := DefaultNetworkExtensionConfig()
-	config.DemoteAfter = 5 * time.Millisecond // the demote edge is exercised below
+	config.DemoteAfter = 5 * time.Millisecond
 	guard := NewGuard(config, func() Level { return Level(pressure.Load()) })
 
 	var hookCalls atomic.Int32
@@ -43,50 +50,67 @@ func TestShedHookCanCallStatsWithoutDeadlockOrReclaimingTwice(t *testing.T) {
 	})
 
 	pressure.Store(uint32(LevelCritical))
-	done := make(chan GuardStats, 1)
-	go func() { done <- guard.Stats() }()
+	done := make(chan Level, 1)
+	go func() { done <- guard.Advance() }()
 	select {
-	case stats := <-done:
-		require.Equal(t, LevelCritical, stats.Level)
+	case level := <-done:
+		require.Equal(t, LevelCritical, level)
 	case <-time.After(5 * time.Second):
-		t.Fatal("Stats deadlocked while a shed hook called Stats from inside the reclaim")
+		t.Fatal("Advance deadlocked while a shed hook called Stats/Level from inside the reclaim")
 	}
 	require.Equal(t, int32(1), hookCalls.Load(), "the transition reclaimed more than once")
 	require.Equal(t, uint32(LevelCritical), statsFromHook.Load(),
 		"the reentrant Stats did not see the level the reclaim belongs to")
 	require.Equal(t, uint32(LevelCritical), levelFromHook.Load())
 
-	// Repeated diagnostics at the same level must stay free of reclaim work: a report polled every
-	// second is not a reason to run the hooks again.
+	// Repeated reads at the same level must stay free of reclaim work: a report polled every second
+	// is not a reason to run the hooks again, and it is not a reason to move the level either.
 	for index := 0; index < 8; index++ {
 		require.Equal(t, LevelCritical, guard.Stats().Level)
+		require.Equal(t, LevelCritical, guard.Level())
 	}
-	require.Equal(t, int32(1), hookCalls.Load(), "repeated Stats calls re-ran the shed hooks")
+	require.Equal(t, int32(1), hookCalls.Load(), "repeated reads re-ran the shed hooks")
 
-	// A genuinely NEW transition still reclaims exactly once.
+	// The policy owner can still drive the recovery and the next transition; each reclaims once.
 	pressure.Store(uint32(LevelNormal))
-	require.Eventually(t, func() bool { return guard.Level() == LevelNormal }, time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return guard.Advance() == LevelNormal }, time.Second, time.Millisecond)
 	pressure.Store(uint32(LevelCritical))
-	require.Eventually(t, func() bool { return guard.Level() == LevelCritical }, time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return guard.Advance() == LevelCritical }, time.Second, time.Millisecond)
 	require.Equal(t, int32(2), hookCalls.Load(), "the second transition did not reclaim exactly once")
 }
 
-// TestRepeatedStatsDuringRecoveryDoesNotStallTheQueue is the second half of the pair: a diagnostic
-// reader must not be able to hold the transition that hands capacity back. The recovery edge is
-// driven here by Stats() alone (no Acquire in the loop) because that is exactly the shape of a
-// report-only caller: if a reader could not advance the edge, a process whose load is measured only
-// through reports would never demote.
-func TestRepeatedStatsDuringRecoveryDoesNotStallTheQueue(t *testing.T) {
+// TestRepeatedReadsDuringRecoveryDoNotStallTheQueue keeps the second half of the old pair: a
+// diagnostic reader must not be able to hold the transition that hands capacity back, and the
+// recovery must still happen - driven by the owner, not by the reader.
+func TestRepeatedReadsDuringRecoveryDoNotStallTheQueue(t *testing.T) {
 	var pressure atomic.Uint32
 	pressure.Store(uint32(LevelCritical))
 	config := DefaultNetworkExtensionConfig()
 	config.DemoteAfter = 5 * time.Millisecond
 	guard := NewGuard(config, func() Level { return Level(pressure.Load()) })
 
-	require.Equal(t, LevelCritical, guard.Stats().Level)
+	require.Equal(t, LevelCritical, guard.Advance())
 	pressure.Store(uint32(LevelNormal))
-	require.Eventually(t, func() bool { return guard.Stats().Level == LevelNormal }, 5*time.Second, time.Millisecond,
-		"repeated report reads never completed the recovery transition")
+
+	stop := make(chan struct{})
+	readersDone := make(chan struct{})
+	go func() {
+		defer close(readersDone)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			_ = guard.Stats()
+			_ = guard.Level()
+		}
+	}()
+
+	require.Eventually(t, func() bool { return guard.Advance() == LevelNormal }, 5*time.Second, time.Millisecond,
+		"the owner's advance never completed the recovery transition")
 	stats := guard.Stats()
 	require.Equal(t, 32, stats.Gate.Limit, "the recovered plan is not the normal one")
+	close(stop)
+	<-readersDone
 }

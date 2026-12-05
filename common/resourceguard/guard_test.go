@@ -18,7 +18,7 @@ func TestNilGuardAdmitsEverything(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, permit)
 	require.NotPanics(t, permit.Release)
-	require.Equal(t, LevelNormal, guard.Level())
+	require.Equal(t, LevelNormal, guard.Advance())
 	require.Equal(t, GuardStats{}, guard.Stats())
 	require.NotPanics(t, func() { guard.RegisterShed(func() {}) })
 }
@@ -29,24 +29,24 @@ func TestGuardLevelRisesImmediatelyAndFallsAfterDwell(t *testing.T) {
 	config.DemoteAfter = 60 * time.Millisecond
 	guard := NewGuard(config, func() Level { return Level(level.Load()) })
 
-	require.Equal(t, LevelNormal, guard.Level())
+	require.Equal(t, LevelNormal, guard.Advance())
 	require.Equal(t, 32, guard.Stats().Gate.Limit)
 
 	level.Store(uint32(LevelArmed))
-	require.Equal(t, LevelArmed, guard.Level())
+	require.Equal(t, LevelArmed, guard.Advance())
 	require.Equal(t, 16, guard.Stats().Gate.Limit)
 	require.Equal(t, 128, guard.Stats().Gate.QueueLimit)
 	require.Equal(t, 2500*time.Millisecond, guard.Stats().Gate.WaitBudget)
 
 	level.Store(uint32(LevelCritical))
-	require.Equal(t, LevelCritical, guard.Level())
+	require.Equal(t, LevelCritical, guard.Advance())
 	require.Equal(t, 8, guard.Stats().Gate.Limit)
 
 	// A fall is delayed: one quiet read must not re-open admission into a burst that is still
 	// arriving.
 	level.Store(uint32(LevelNormal))
-	require.Equal(t, LevelCritical, guard.Level())
-	require.Eventually(t, func() bool { return guard.Level() == LevelNormal }, time.Second, 5*time.Millisecond)
+	require.Equal(t, LevelCritical, guard.Advance())
+	require.Eventually(t, func() bool { return guard.Advance() == LevelNormal }, time.Second, 5*time.Millisecond)
 	require.Equal(t, 32, guard.Stats().Gate.Limit)
 	require.Equal(t, uint64(3), guard.Stats().Transitions)
 }
@@ -61,20 +61,20 @@ func TestGuardShedRunsOnCriticalEntryOnly(t *testing.T) {
 	guard.RegisterShed(func() { sheds.Add(1) })
 
 	level.Store(uint32(LevelArmed))
-	guard.Level()
+	guard.Advance()
 	require.Zero(t, sheds.Load(), "armed is not a shed transition")
 
 	level.Store(uint32(LevelCritical))
-	guard.Level()
-	guard.Level()
-	guard.Level()
+	guard.Advance()
+	guard.Advance()
+	guard.Advance()
 	require.Equal(t, int64(1), sheds.Load(), "one shed per entry, not one per observation")
 
 	// Returning to normal and re-entering critical is a NEW entry.
 	level.Store(uint32(LevelNormal))
-	require.Eventually(t, func() bool { return guard.Level() == LevelNormal }, time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return guard.Advance() == LevelNormal }, time.Second, 5*time.Millisecond)
 	level.Store(uint32(LevelCritical))
-	guard.Level()
+	guard.Advance()
 	require.Equal(t, int64(2), sheds.Load())
 }
 
@@ -85,10 +85,10 @@ func TestGuardShedFiresOnceWhenBuiltInsideCritical(t *testing.T) {
 	guard.RegisterShed(func() { sheds.Add(1) })
 	// The first observation is a transition INTO critical (the guard starts normal), so it
 	// sheds once; every later observation at the same level must not shed again.
-	guard.Level()
+	guard.Advance()
 	require.Equal(t, int64(1), sheds.Load())
-	guard.Level()
-	guard.Level()
+	guard.Advance()
+	guard.Advance()
 	require.Equal(t, int64(1), sheds.Load())
 }
 

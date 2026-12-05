@@ -183,15 +183,15 @@ func TestAttackOscillatingPressureDoesNotAmplifyReclaim(t *testing.T) {
 
 	for round := 0; round < 10; round++ {
 		level.Store(uint32(LevelCritical))
-		guard.Level()
+		guard.Advance()
 		time.Sleep(5 * time.Millisecond)
 		level.Store(uint32(LevelNormal))
-		guard.Level()
+		guard.Advance()
 		time.Sleep(5 * time.Millisecond)
 	}
 	require.Equal(t, int64(1), sheds.Load(),
 		"toggling every 5 ms under a 50 ms dwell must not re-shed on each toggle")
-	require.Equal(t, LevelCritical, guard.Level(), "the dwell must keep the guard critical")
+	require.Equal(t, LevelCritical, guard.Advance(), "the dwell must keep the guard critical")
 }
 
 // ATTACK: "the queue bound, not the limit, must decide who is refused at every size".

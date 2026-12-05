@@ -79,7 +79,7 @@ func TestSoakCyclesReopenAdmission(t *testing.T) {
 
 		// Recovery: the level falls and the dwell elapses, so the next burst is absorbed again.
 		level.Store(uint32(resourceguard.LevelNormal))
-		require.Eventually(t, func() bool { return guard.Level() == resourceguard.LevelNormal },
+		require.Eventually(t, func() bool { return guard.Advance() == resourceguard.LevelNormal },
 			time.Second, time.Millisecond, "cycle %d must recover", cycle)
 		require.Equal(t, 4, guard.Stats().Gate.Limit, "cycle %d must reopen the limit", cycle)
 

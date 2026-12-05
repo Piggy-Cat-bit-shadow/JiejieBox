@@ -75,6 +75,9 @@ func TestTheBoxBuildGateFollowsTheRegisteredPressureGuard(t *testing.T) {
 	// The policy owner registers its guard - AFTER the gate was built - on the shared registry.
 	source := registerPressureGuard(base)
 	source.set(resourceguard.LevelCritical)
+	// The level is PUBLISHED by its owner. Reading the source does not publish it (g3-dm/M09): that
+	// is what stops a build admission from running the guard's reclaim hooks.
+	require.Equal(t, resourceguard.LevelCritical, resourceguard.FromContext(base).Advance())
 
 	// The function the box installed reads the guard through the registry the two contexts share,
 	// even though the gate captured the context before the registration existed.
@@ -94,6 +97,7 @@ func TestTheBuildPressureFunctionIsLazy(t *testing.T) {
 
 	source := registerPressureGuard(base)
 	source.set(resourceguard.LevelArmed)
+	require.Equal(t, resourceguard.LevelArmed, resourceguard.FromContext(base).Advance())
 	require.Equal(t, resourceguard.LevelArmed, pressure())
 
 	// A different process-wide context has its own registry and its own answer: two contexts cannot
@@ -126,6 +130,8 @@ func TestTheInstalledGateDefersOnlyAtTheDerivedLimit(t *testing.T) {
 	// Critical: the derived limit is one build, so a second one is deferred EVEN THOUGH the normal
 	// capacity is still free - the slot count is what pressure changes.
 	source.set(resourceguard.LevelCritical)
+	require.Equal(t, resourceguard.LevelCritical, resourceguard.FromContext(base).Advance(),
+		"the policy owner publishes the level")
 	require.Equal(t, resourceguard.LevelCritical, gate.Level())
 	firstRelease()
 	secondRelease()
@@ -134,4 +140,67 @@ func TestTheInstalledGateDefersOnlyAtTheDerivedLimit(t *testing.T) {
 	_, err = gate.Acquire(context.Background())
 	require.ErrorIs(t, err, buildgate.ErrDeferred, "critical pressure must not admit two builds")
 	criticalRelease()
+}
+
+// TestABuildAdmissionReadsPressureWithoutReclaiming is g3-dm/M09 at the box boundary.
+//
+// The build reservation's pressure function is a READ: a build admission asks the process guard what
+// the policy owner decided. Before the split that read advanced the guard's state machine, so a
+// build admission arriving just after pressure rose could complete the transition and run the shed
+// hooks - CloseIdle/CloseAll against outbound pools - as a side effect of admitting a configuration
+// build. The assertion is the acceptance's: a read must not change the guard's state and must not
+// reclaim anything.
+func TestABuildAdmissionReadsPressureWithoutReclaiming(t *testing.T) {
+	originalLimit, originalQueue, originalWait := buildGateLimit, buildGateQueue, buildGateWait
+	buildGateLimit, buildGateQueue, buildGateWait = 2, 4, time.Second
+	t.Cleanup(func() {
+		buildGateLimit, buildGateQueue, buildGateWait = originalLimit, originalQueue, originalWait
+	})
+
+	base := registryContext()
+	ctx := withBuildGate(base)
+	source := registerPressureGuard(base)
+	guard := resourceguard.FromContext(base)
+	var closeIdle atomic.Int32
+	guard.RegisterShed(func() { closeIdle.Add(1) })
+	gate := buildgate.FromContext(ctx)
+
+	// Pressure rises. The source changed; nothing has been published yet.
+	source.set(resourceguard.LevelCritical)
+
+	// A build admission runs. It READS the pressure: the published level must not move and the
+	// reclaim hook - the close-idle pass in production - must not run.
+	release, err := gate.Acquire(context.Background())
+	require.NoError(t, err,
+		"the reservation is still shaped by the published level, which is normal until its owner "+
+			"advances")
+	release()
+	require.Zero(t, closeIdle.Load(),
+		"a build admission ran the process guard's reclaim hooks: CloseIdle/CloseAll could be "+
+			"invoked on outbound pools by a configuration build")
+	require.Equal(t, resourceguard.LevelNormal, guard.Level(),
+		"a build admission advanced the process guard's state machine")
+
+	// Repeated reads likewise change nothing.
+	for index := 0; index < 50; index++ {
+		_ = buildPressure(ctx)()
+	}
+	require.Zero(t, closeIdle.Load())
+	require.Equal(t, resourceguard.LevelNormal, guard.Level())
+
+	// The owner publishes the level explicitly. Only now do the hooks run and the reservation
+	// tighten.
+	require.Equal(t, resourceguard.LevelCritical, guard.Advance())
+	require.Equal(t, int32(1), closeIdle.Load(), "the critical transition must reclaim exactly once")
+	require.Equal(t, resourceguard.LevelCritical, buildPressure(ctx)())
+	require.Equal(t, resourceguard.LevelCritical, gate.Level(),
+		"the reservation did not adopt the level its owner published")
+	require.Equal(t, 1, gate.Budget().Limit, "the critical plan admits one build at a time")
+
+	// Reads after the transition do not reclaim again.
+	for index := 0; index < 50; index++ {
+		_ = buildPressure(ctx)()
+		_ = guard.Stats()
+	}
+	require.Equal(t, int32(1), closeIdle.Load(), "a read after the transition re-ran the reclaim hooks")
 }

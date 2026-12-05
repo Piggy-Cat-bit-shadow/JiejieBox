@@ -104,8 +104,9 @@ func TestAttackMixedOutcomesKeepTheAccountingExact(t *testing.T) {
 	}
 }
 
-// TestAttackShedIsEdgeTriggeredFromTheMetricsPath proves the shed hooks are not reachable through
-// a polling reader either: whatever calls Stats, one entry into critical is one shed.
+// TestAttackShedIsEdgeTriggeredFromTheMetricsPath proves the shed hooks are not reachable through a
+// polling reader at all: one entry into critical is one shed, driven by the owner's advance, and a
+// thousand Stats reads neither trigger one nor repeat it.
 func TestAttackShedIsEdgeTriggeredFromTheMetricsPath(t *testing.T) {
 	var level atomic.Uint32
 	level.Store(uint32(LevelCritical))
@@ -113,6 +114,14 @@ func TestAttackShedIsEdgeTriggeredFromTheMetricsPath(t *testing.T) {
 	var sheds atomic.Int64
 	guard.RegisterShed(func() { sheds.Add(1) })
 
+	// The reader cannot be the trigger: a thousand polls at critical reclaims nothing.
+	for index := 0; index < 1000; index++ {
+		_ = guard.Stats()
+	}
+	require.Zero(t, sheds.Load(), "polling the metrics ran a reclaim")
+
+	require.Equal(t, LevelCritical, guard.Advance())
+	require.Equal(t, int64(1), sheds.Load(), "entering critical must shed exactly once")
 	for index := 0; index < 1000; index++ {
 		_ = guard.Stats()
 	}

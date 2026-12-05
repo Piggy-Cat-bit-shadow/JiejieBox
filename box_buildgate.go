@@ -56,6 +56,11 @@ func withBuildGate(ctx context.Context) context.Context {
 // It reads the guard the pressure policy owner registered (service/oomkiller on a Network
 // Extension) rather than sampling anything itself: a second measurement here would be the drift
 // this tree has paid for before. A nil guard means no pressure policy, which is LevelNormal.
+//
+// The read is the READ-ONLY Level: a build admission asks the policy owner what it decided. It does
+// not advance the guard's state machine and it cannot run a shed hook - before this was split, a
+// build admission that read the level could complete a transition and call CloseIdle/CloseAll on
+// outbound pools (g3-dm/M09). Advancing is the admission path's and the owner's job.
 func buildPressure(ctx context.Context) func() resourceguard.Level {
 	return func() resourceguard.Level {
 		guard := resourceguard.FromContext(ctx)

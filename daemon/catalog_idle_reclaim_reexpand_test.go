@@ -99,7 +99,7 @@ func TestCatalogAURLTestedNodeIsReclaimedThenReexpandedByNewBusiness(t *testing.
 		MinInterval:           time.Hour,
 	})
 	pressure.Store(int32(resourceguard.LevelCritical))
-	require.Eventually(t, func() bool { return guard.Level() == resourceguard.LevelCritical }, time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return guard.Advance() == resourceguard.LevelCritical }, time.Second, time.Millisecond)
 
 	// Drive the PRODUCTION trigger instead of calling the sweep directly: the memory pass /
 	// DEEP_IDLE walk asks every outbound for CloseIdleConnections, the catalog descriptor
@@ -116,7 +116,7 @@ func TestCatalogAURLTestedNodeIsReclaimedThenReexpandedByNewBusiness(t *testing.
 
 	// 3. A NEW business request through the PRODUCTION entry must expand it again and succeed.
 	pressure.Store(int32(resourceguard.LevelNormal))
-	require.Eventually(t, func() bool { return guard.Level() == resourceguard.LevelNormal }, 15*time.Second, 10*time.Millisecond,
+	require.Eventually(t, func() bool { return guard.Advance() == resourceguard.LevelNormal }, 15*time.Second, 10*time.Millisecond,
 		"raising the pressure ceiling must not be a one-way door")
 	client := newProxyClient(t, proxyPort)
 	defer client.CloseIdleConnections()

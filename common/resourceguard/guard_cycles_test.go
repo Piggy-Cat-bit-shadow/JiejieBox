@@ -26,19 +26,19 @@ func TestGuardRepeatedPressureCycles(t *testing.T) {
 
 	const cycles = 5
 	for cycle := 0; cycle < cycles; cycle++ {
-		require.Equal(t, LevelNormal, guard.Level(), "cycle %d must start normal", cycle)
+		require.Equal(t, LevelNormal, guard.Advance(), "cycle %d must start normal", cycle)
 		require.Equal(t, 32, guard.Stats().Gate.Limit, "cycle %d must reopen the limit", cycle)
 
 		level.Store(uint32(LevelArmed))
-		require.Equal(t, LevelArmed, guard.Level(), "cycle %d must arm immediately", cycle)
+		require.Equal(t, LevelArmed, guard.Advance(), "cycle %d must arm immediately", cycle)
 		require.Equal(t, 16, guard.Stats().Gate.Limit)
 
 		level.Store(uint32(LevelCritical))
-		require.Equal(t, LevelCritical, guard.Level(), "cycle %d must trigger immediately", cycle)
+		require.Equal(t, LevelCritical, guard.Advance(), "cycle %d must trigger immediately", cycle)
 		require.Equal(t, 8, guard.Stats().Gate.Limit)
 
 		level.Store(uint32(LevelNormal))
-		require.Eventually(t, func() bool { return guard.Level() == LevelNormal }, time.Second, time.Millisecond,
+		require.Eventually(t, func() bool { return guard.Advance() == LevelNormal }, time.Second, time.Millisecond,
 			"cycle %d must recover", cycle)
 	}
 

@@ -14,6 +14,8 @@ import (
 func guardContextAt(t *testing.T, level Level) context.Context {
 	t.Helper()
 	guard := NewGuard(DefaultNetworkExtensionConfig(), func() Level { return level })
+	// The policy owner publishes the level; the consumer (BackgroundAllowed) only reads it.
+	require.Equal(t, level, guard.Advance())
 	return NewContext(context.Background(), guard)
 }
 

@@ -21,6 +21,7 @@ func TestGuardStatsReportsThePlanTheLevelImplies(t *testing.T) {
 	guard := NewGuard(config, func() Level { return Level(level.Load()) })
 
 	level.Store(uint32(LevelCritical))
+	require.Equal(t, LevelCritical, guard.Advance(), "the policy owner advances before the report")
 	stats := guard.Stats()
 	require.Equal(t, LevelCritical, stats.Level)
 	require.Equal(t, 8, stats.Gate.Limit, "the reported limit must be the critical one")
@@ -29,13 +30,14 @@ func TestGuardStatsReportsThePlanTheLevelImplies(t *testing.T) {
 	require.Equal(t, uint64(1), stats.Transitions)
 
 	level.Store(uint32(LevelArmed))
-	// A fall waits the dwell, so an immediate read still reports critical - and still a critical
+	// A fall waits the dwell, so an immediate advance still reports critical - and still a critical
 	// limit. The two must agree at every instant, including during the dwell.
+	require.Equal(t, LevelCritical, guard.Advance())
 	stats = guard.Stats()
 	require.Equal(t, LevelCritical, stats.Level)
 	require.Equal(t, 8, stats.Gate.Limit)
 
-	require.Eventually(t, func() bool { return guard.Stats().Level == LevelArmed }, time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return guard.Advance() == LevelArmed }, time.Second, time.Millisecond)
 	stats = guard.Stats()
 	require.Equal(t, 16, stats.Gate.Limit, "after the dwell the plan must have followed the level")
 }
@@ -45,5 +47,5 @@ func TestGuardStatsReportsThePlanTheLevelImplies(t *testing.T) {
 func TestGuardMetadataMapIsNilWithoutGuard(t *testing.T) {
 	var guard *Guard
 	require.Equal(t, GuardStats{}, guard.Stats())
-	require.Equal(t, LevelNormal, guard.Level())
+	require.Equal(t, LevelNormal, guard.Advance())
 }

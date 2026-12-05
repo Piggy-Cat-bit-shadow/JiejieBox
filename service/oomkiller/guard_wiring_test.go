@@ -61,8 +61,10 @@ func TestGuardMetadataDescribesTheLevelAndPlan(t *testing.T) {
 		require.Contains(t, metadata, key, "the report must carry %s", key)
 	}
 
-	// A critical process reports the plan its level implies, in the same object.
+	// A critical process reports the plan its level implies, in the same object. The published level
+	// moves when the policy owner advances; the report is a reader (g3-dm/M09).
 	service.pressure.Store(uint32(tun.MemoryPressureCritical))
+	require.Equal(t, resourceguard.LevelCritical, service.guard.Advance())
 	metadata, ok = service.guardMetadata().(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, "critical", metadata["level"])

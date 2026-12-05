@@ -116,7 +116,7 @@ func TestPublishedCriticalPressureStopsARealExpensiveCreation(t *testing.T) {
 	// intervention beyond the level returning to normal. The dwell is the guard's own hysteresis.
 	service.pressure.Store(uint32(tun.MemoryPressureNone))
 	require.Eventually(t, func() bool {
-		return guard.Level() == resourceguard.LevelNormal
+		return guard.Advance() == resourceguard.LevelNormal
 	}, 2*time.Second, time.Millisecond, "the guard never demoted after the pressure was cleared")
 	holder.Release()
 	_, err = tlsDialer.DialTLSContext(ctx, destination)

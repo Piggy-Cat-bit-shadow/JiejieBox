@@ -276,12 +276,32 @@ func (g *Guard) RegisterShed(hook func()) {
 	g.shedAccess.Unlock()
 }
 
-// Level reports the current level after advancing the state machine.
+// Level reports the level the guard has PUBLISHED: the level its gate currently admits under.
 //
-// Reading has a side effect - it can complete a transition and run shed hooks - because the
-// transition is edge-triggered from the observation itself rather than from a timer the guard
-// does not have. Callers that only want to display the level should use Stats.
+// READING HAS NO SIDE EFFECT. It neither observes the pressure source nor applies a plan nor runs a
+// shed hook; a caller can loop on it without changing anything. That is exactly why it is separate
+// from Advance: the pressure source's CONSUMERS - the build reservation (box_buildgate.go) and the
+// deferred reclaim policy (adapter/outbound/reclaim.go) - read the policy owner's decision. They
+// must not be the ones that advance it, and a build admission must not be able to run
+// CloseIdle/CloseAll against outbound pools as a side effect of asking how much pressure the process
+// is under.
+//
+// A caller that wants the state machine to look at the CURRENT pressure asks Advance, or is on the
+// admission path (Acquire), which advances as part of deciding.
 func (g *Guard) Level() Level {
+	if g == nil {
+		return LevelNormal
+	}
+	return Level(g.applied.Load())
+}
+
+// Advance makes the state machine observe the pressure source and publishes the resulting plan,
+// running the shed hooks when the transition reaches LevelCritical.
+//
+// It is the explicit half of the split: the policy ADVANCES here (or on an admission), and everyone
+// else READS with Level/Stats. An owner that wants the published level refreshed without admitting
+// anything calls this; the admission path calls it once per expensive creation.
+func (g *Guard) Advance() Level {
 	if g == nil {
 		return LevelNormal
 	}
@@ -309,8 +329,10 @@ func (g *Guard) AcquireFor(ctx context.Context, class Class, key string) (*Permi
 	if g == nil {
 		return nil, nil
 	}
-	level, version := g.observe()
-	g.apply(level, version)
+	// The admission path ADVANCES the policy: a new expensive creation is the moment at which the
+	// current pressure must be reflected in the gate's shape, and a shed hook may run for a
+	// transition that lands here. Readers never do this (see Level).
+	g.Advance()
 	// The fast-fail policy is deliberately applied AFTER the level is published and BEFORE the
 	// gate is consulted. It is not a capacity decision: a window says the far side has been failing
 	// instantaneously, so starting more work now is waste. The interactive class is exempt, because
@@ -429,38 +451,29 @@ type GuardStats struct {
 
 // Stats reports a consistent snapshot: the level, how often it moved, and the gate's counters.
 //
-// # Why reading applies the level
+// # Why reading does not apply the level
 //
-// The reported limit has to describe the SAME state as the reported level. If Stats only read
-// the stored level, a caller could be told "critical, limit 32" purely because no admission had
-// happened since the pressure changed - a snapshot that contradicts itself and is exactly what a
-// red-team report is written from. So Stats observes and applies, like Level: an observation can
-// complete a transition and run the shed hooks for it. That is one behaviour with one rule, not a
-// read-only path that quietly reports a stale plan.
+// This used to observe and apply before reading, so a caller could be told "critical, limit 32"
+// whenever no admission had happened since the pressure changed. The cure was worse than the
+// problem: a REPORT could complete a transition and run the shed hooks - CloseIdle/CloseAll against
+// outbound pools - because someone asked for numbers. Stats is a reader now, like Level, and the
+// consistency the old comment was defending comes from where it always really came from: `applied`
+// and the gate's plan are published under ONE lock, so a snapshot read under that same lock always
+// describes one transition. The freshness is the policy owner's job (Advance, or the admission
+// path), not the report's.
 func (g *Guard) Stats() GuardStats {
 	if g == nil {
 		return GuardStats{}
 	}
-	level, version := g.observe()
-	g.apply(level, version)
 	// The snapshot is read under the policy lock, and the level is the one the gate is actually
-	// publishing - not the level THIS observation saw.
-	//
-	// # Why the observation is not the answer
-	//
-	// observe and apply are two steps, and apply is deliberately not atomic with the shed hooks.
-	// A caller can therefore be inside its own transition's apply while a newer transition lands:
-	// it resumes with a stale observation, its apply correctly refuses to overwrite the newer plan,
-	// and a snapshot built from the observation would then report "level critical, limit 32" - this
-	// observation's level next to the newer transition's plan. That is precisely the self-
-	// contradicting snapshot the shared report exists to avoid.
+	// publishing.
 	//
 	// apply publishes `applied` and the gate's plan under ONE lock, so reading both under that same
-	// lock makes the pair describe one transition by construction. The counters of a transition that
-	// has been observed but not yet applied are allowed to lag: a report may be one transition
-	// behind, but it can never mix two.
+	// lock makes the pair describe one transition by construction. The counters may lag an
+	// observation that has not been applied yet: a report may be one transition behind, but it can
+	// never mix two.
 	g.access.Lock()
-	level = Level(g.applied.Load())
+	level := Level(g.applied.Load())
 	transitions := g.transitions
 	gateStats := g.gate.Stats()
 	g.access.Unlock()

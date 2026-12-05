@@ -128,6 +128,8 @@ func TestBuildGateMetadataSeparatesTheAdmissionLimitFromTheOverlap(t *testing.T)
 	require.NoError(t, err)
 	defer releaseSecond()
 	level = resourceguard.LevelCritical
+	// The reservation observes the pressure on its own level read; the report is a reader.
+	require.Equal(t, resourceguard.LevelCritical, gate.Level())
 
 	rendered, isMap := killer.buildGateMetadata().(map[string]any)
 	require.True(t, isMap)

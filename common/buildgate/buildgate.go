@@ -306,11 +306,17 @@ func AcquireBuildFromContext(ctx context.Context, options BuildOptions) (*Reserv
 }
 
 // Level reports the pressure level the reservation is currently shaped by.
+//
+// It ADVANCES the reservation's OWN guard (the inner one, which has no shed hooks) so the reported
+// shape follows the pressure function the reservation was built with; it does not advance the
+// process's guard - that one is only read here, through the pressure function. resourceguard's
+// Advance is the explicit half of that split: a build admission must never be the thing that runs
+// the process guard's reclaim hooks (g3-dm/M09).
 func (g *Gate) Level() resourceguard.Level {
 	if g == nil {
 		return resourceguard.LevelNormal
 	}
-	return g.inner.Level()
+	return g.inner.Advance()
 }
 
 // Budget is the reservation's explicable budget at one moment.
@@ -371,6 +377,10 @@ func (g *Gate) Budget() Budget {
 	if g == nil {
 		return Budget{ByteBoundKnown: false, Note: "no build reservation in this build"}
 	}
+	// Refresh the reservation's OWN plan before reading it. This advances the inner guard (the
+	// reservation's, which has no shed hooks); the process guard behind the pressure function is
+	// only READ, so a budget report cannot run the process's reclaim hooks (g3-dm/M09).
+	g.Level()
 	stats := g.inner.Stats()
 	limit := stats.Gate.Limit
 	inflight := stats.Gate.Inflight
