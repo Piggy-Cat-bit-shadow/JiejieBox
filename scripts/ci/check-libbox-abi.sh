@@ -467,10 +467,16 @@ VERIFIED_ANDROID_SHA="56273a8038e179dcf1cfed1492260a81789e875b"
 # Moved from 309c2c0 to 80a6cdf by the second half of the same fix: the apply window is a depth, so
 # an earlier attempt's close cannot end a later attempt's window, and a platform-settings rebuild
 # re-opens the stop latch for the replacement so its own first report is judged instead of dropped
-# as a user stop. Four more host tests (74 total); no Libbox accessor or call-site change. Layer 4
-# is run against the checkout this gitlink names by the Apple client run at this pin, recorded in
-# release/pin-runs.json, which also compiles the same revision for iOS, the self-sign IPA and macOS.
-VERIFIED_APPLE_SHA="80a6cdfc2766a6e47d215fb9a37bbc5de3cf749f"
+# as a user stop. Four more host tests (74 total); no Libbox accessor or call-site change.
+#
+# Moved from 80a6cdf to 3fbb6e0 by the review residuals: closing the window and judging the held
+# reports are one locked step (finishApply), so a new attempt cannot open a window between them; and
+# re-opening the stop latch takes the token the rebuild's own stop ended on, so a genuine stop that
+# arrived later wins instead of being cleared. Two more host tests (76 total); no Libbox accessor or
+# call-site change. Layer 4 is run against the checkout this gitlink names by the Apple client run
+# at this pin, recorded in release/pin-runs.json, which also compiles the same revision for iOS, the
+# self-sign IPA and macOS.
+VERIFIED_APPLE_SHA="3fbb6e0726ea530c3745cfb3fb49fb7845bf63cf"
 
 client_root=""
 skip_client=0
