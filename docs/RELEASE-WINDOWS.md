@@ -23,7 +23,7 @@ gh workflow run release-prepare.yml -R $repo --ref testing -f dry_run=false -f c
 - **在最终候选提交上复核锁和 gitlink。** 在干净检出执行 `git submodule update --init --recursive`、`python scripts/ci/release-freeze.py verify --lock release/source-lock.json --strict`，并用 `git ls-tree HEAD clients/apple clients/android clients/desktop` 对照锁文件。v0.1.42 的 preparation 曾用 `git add -A` 把已暂存的新 gitlink 覆盖成旧 checkout。发现不一致时先修候选，确认根仓提交和子模块实际检出与锁文件一致，再启动正式构建。参见 [v0.1.42 交接记录](releases/RELEASE-0.1.42-HANDOFF.md)。
 - **在 preparation 可能前移 Apple gitlink 时，先比较跟踪分支头与 `scripts/ci/check-libbox-abi.sh` 的已验证 Apple SHA。** v0.1.44 首次 preparation 前移 gitlink 后因 ABI 常量仍指向旧客户端而失败，且尚未推送候选。先对目标客户端运行 `python scripts/ci/probe-accessors.py --contract docs/fork/libbox-abi-contract.tsv --lang swift --root <Apple checkout>`，结合客户端差异核对 Libbox 消费者，再更新已验证 SHA；重新运行 preparation。最终候选上仍要跑 `scripts/ci/check-libbox-abi.sh --pin-only`。改动 Apple workflow、Libbox 消费者或 TF 参数时，在正式构建前跑 `scripts/ci/test-apple-beta-publish.sh`，确认回归断言跟上实现。
 - **确认最终候选有同一 SHA 的 Verify 与 Release contract 成功运行。** preparation 若移动 pin 并由 `GITHUB_TOKEN` 推送候选，GitHub 可能不会自动创建这两个工作流运行；含 `[skip ci]` 的提交也需要为正式候选显式取得门禁。先从 preparation 的输出取得最终候选 SHA；缺失时在 `testing` 上手动派发 `verify.yml` 与 `release-contract-verify.yml`，确认各自 `head_sha` 等于候选且所有必需作业成功，再重跑 preparation。Verify 内的 pin-runs 与知识库事实门禁也须通过；不能借用移动 pin 前的绿色记录。
-- 重新枚举本轮公开附件。当前是 Linux amd64、macOS arm64 CLI、Windows amd64 core、Android ARM64 AAR、Apple Libbox、Windows x64 安装器、自签 unsigned IPA 和 SHA256SUMS。新增或移除产物时同时更新编排、产物契约和验收。Android AAR 与独立仓 Satelite APK 分别记录。
+- 重新枚举本轮公开附件。当前是 Linux amd64、macOS arm64 CLI、Windows amd64 core、Android ARM64 AAR、Apple Libbox、Windows x64 安装器、macOS arm64 DMG（`jiejiebox-macos-arm64-<版本>-unsigned.dmg`）、自签 unsigned IPA 和 SHA256SUMS。新增或移除产物时同时更新编排、产物契约和验收。DMG 与安装器、IPA 一样由 `release-artifacts.sh` 的 `public_asset_names` 派生名字并进入 `SHA256SUMS`，缺失或出现契约外的 DMG 名字都会在发布前失败。**DMG 当前以 unsigned 模式构建（`CODE_SIGNING_ALLOWED=NO`、`APPLE_SIGNING_MODE=unsigned`）且未公证**：镜像内容与签名只在产出它的 macOS runner 上验证，Linux 发布侧校验文件名、UDIF 结构、构建记录声明的签名模式和哈希，并在输出中把"未在本宿主执行"的 macOS 校验显式记录，不写成 PASS。Android AAR 与独立仓 Satelite APK 分别记录。
 
 ### 正式构建前的检查与止损
 
@@ -60,7 +60,7 @@ gh workflow run kernel-release.yml -R $repo --ref testing -f dry_run=false
 
 发起后在 Actions 核对 run 的 `head_sha` 等于计划 SHA。只验收时用 dry run。已明确要正式发版时直接发起正式运行，避免例行先干跑再从头构建。dry run 不建 tag 或 Release，它的产物当前没有跨 run 晋升入口。
 
-冻结检查通过后，源码与契约检查、Linux、macOS CLI、Windows core、Windows 安装器、Android AAR、Apple workflow 并行启动。`freeze` 严格核对 source lock、嵌套 gitlink、远端分支关系与 pin-runs 记录，并上传 `release-pin-report`；应回读该报告。Windows 安装器在候选模式绑定版本、源码、工具和桌面客户端来源。Apple 先固定客户端并构建一份 Libbox，然后 iOS 验证、macOS GUI 验证和自签 IPA 分别消费同一次运行的库。Apple 的单平台手动入口用于诊断。正式编排要求两平台和自签 IPA 完成；正常的 `Kernel release` 路径已包含自签 IPA 构建，不需要另行运行 self-sign 工作流。
+冻结检查通过后，源码与契约检查、Linux、macOS CLI、Windows core、Windows 安装器、Android AAR、Apple workflow 并行启动。`freeze` 严格核对 source lock、嵌套 gitlink、远端分支关系与 pin-runs 记录，并上传 `release-pin-report`；应回读该报告。Windows 安装器在候选模式绑定版本、源码、工具和桌面客户端来源。Apple 先固定客户端并构建一份 Libbox，然后 iOS 验证、macOS GUI 验证（产出 unsigned DMG）和自签 IPA 分别消费同一次运行的库。Apple 的单平台手动入口用于诊断。正式编排要求两平台和自签 IPA 完成；正常的 `Kernel release` 路径已包含自签 IPA 构建，不需要另行运行 self-sign 工作流。
 
 ## 3. 内核正式版验收、恢复和交接
 
@@ -123,7 +123,7 @@ TF 是整轮发布的第三个发布面，与内核、Satelite 并列。**它不
 Connect 的实际状态为准。入口、状态判据与单平台恢复的短版见 [GitHub TF 短指引](TESTFLIGHT-GITHUB.md)；
 本节是规则与验收的完整版本。
 
-1. **前置**：内核正式版已公开并完成第 3 节回读（tag 剥离 SHA、8 项附件、`SHA256SUMS`、正文非空）。
+1. **前置**：内核正式版已公开并完成第 3 节回读（tag 剥离 SHA、本期 9 项附件——历史版本为 8 项，未含 macOS DMG、`SHA256SUMS`、正文非空）。
    TF 消费的是**已公开 Release 的 Libbox 资产**，不是某次 Actions 产物；身份以 tag 剥离 SHA 为准。
 2. **入口**：`.github/workflows/apple-testflight.yml`（`workflow_dispatch`）。输入：
    `kernel_tag`（如 `v0.1.58`）、`confirm_tag`（必须与 `kernel_tag` 相同，防误发）、
