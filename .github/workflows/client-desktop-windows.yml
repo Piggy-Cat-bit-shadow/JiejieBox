@@ -631,6 +631,14 @@ jobs:
         run: |
           candidate_flag=""
           if [ "${{ inputs.candidate }}" = "true" ]; then candidate_flag=--candidate; fi
+          # `release_kind: audit` means the tag requirement was dropped at gate 1 on purpose: a
+          # commit is audited before it is labelled. Gate 3 applies the same rule to the same
+          # fact. Without it the audit path stops here the moment the candidate's own version
+          # has never been tagged, which is exactly the case audit mode exists for (measured on
+          # run 47527599071: describe 'v0.1.59-396-g48525d130' refused for a 0.1.60 candidate).
+          # What remains enforced: the exact core SHA, the exact toolchain, and the version the
+          # daemon reports at runtime (step 3), which is the stronger check.
+          if [ "${{ inputs.release_kind }}" = "audit" ]; then candidate_flag=--candidate; fi
           # The toolchain is read from the SAME version.json the job installed and the client
           # stamped: the artifact gate must prove the daemon was built by the version this
           # candidate declares, not merely that some Go compiled it.
