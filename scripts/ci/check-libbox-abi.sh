@@ -477,12 +477,19 @@ VERIFIED_ANDROID_SHA="c496a7475c078c6fec39299ae0a4959a12a56f8e"
 # at this pin, recorded in release/pin-runs.json, which also compiles the same revision for iOS, the
 # self-sign IPA and macOS.
 #
+# Moved from 81880f5 to c2f003a by the review's last ordering point: stopService() now returns the
+# token its own beginStop() created, and the replacement attempt uses that token for both the latch
+# re-open and the adoption re-arm instead of reading the gate's current token afterwards, so a
+# genuine stop that arrived in between can no longer be adopted as the rebuild's own. One more host
+# test (78 total); no Libbox accessor or call-site change. Layer 4 is run against the checkout this
+# gitlink names by the Apple client run at this pin.
+# 
 # Moved from 3fbb6e0 to 81880f5 by the two P3s the independent review named: the depth guard in
 # finishApply() is now pinned by a test that drives the production entry point, and the window opens
 # before the replacement latch so a report in the gap is held instead of judged live. One more host
 # test (77 total); no Libbox accessor or call-site change. Layer 4 is run against the checkout this
 # gitlink names by the Apple client run at this pin.
-VERIFIED_APPLE_SHA="81880f573b5dc7f7d9da8a1f0606afabad835aa0"
+VERIFIED_APPLE_SHA="c2f003a994d859f94ce805bffa7b09f51cf28533"
 
 client_root=""
 skip_client=0
