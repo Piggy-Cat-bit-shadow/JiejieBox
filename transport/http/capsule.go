@@ -267,6 +267,17 @@ func (c *capsuleConn) IsUDPConnect() bool { return true }
 
 var _ adapter.UDPConnectPacketConn = (*capsuleConn)(nil)
 
+// DatagramStream is the byte stream carrying one HTTP/3 CONNECT-UDP tunnel.
+//
+// Write and Close are called from DIFFERENT goroutines: the packet writer calls
+// Write, and http3PacketConn.closeWithError calls Close when the tunnel is closed or
+// one of its readers fails. Close therefore MUST be safe while a Write is in flight.
+// Both implementations make it so by arming the write deadline first - which releases
+// a Write parked on the QUIC flow-control window - and only then taking a lock the
+// Write path also holds: see http3RequestDatagramStream and the server's
+// datagramStream. Wrapping quic-go's http3.Stream is not enough on its own, because
+// its Close reads the DATA-frame bookkeeping (bytesUnwrittenInFrame) that its Write
+// mutates.
 type DatagramStream interface {
 	io.ReadWriteCloser
 	SendDatagram(payload []byte) error

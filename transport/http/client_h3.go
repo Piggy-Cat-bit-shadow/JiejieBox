@@ -838,6 +838,22 @@ func (c *http3StreamConn) NeedAdditionalReadDeadline() bool {
 type http3RequestDatagramStream struct {
 	stream           *http3.RequestStream
 	datagramsEnabled bool
+	// writeAccess serializes Write against Close, for the same reason
+	// http3StreamConn.writeAccess does.
+	//
+	// quic-go's http3.Stream keeps the DATA frame being written in plain fields
+	// (frameHeader, bytesUnwrittenInFrame): Write mutates them, and Stream.Close
+	// READS them to decide between a clean FIN and a reset (hasUnfinishedFrame).
+	// Close is therefore not safe while a Write is in flight, and this wrapper is
+	// exactly the place that has to make sure it never happens: the capsule path
+	// writes from one goroutine and http3PacketConn.closeWithError calls Close from
+	// another, and a Write parked on the stream's flow-control window is released by
+	// the SetWriteDeadline below, so the two really do overlap.
+	//
+	// The order matters: set the deadline FIRST, so a parked Write returns, and only
+	// then wait for it. Taking the lock before the deadline would wait for a write
+	// that cannot finish until the connection's idle timeout.
+	writeAccess sync.Mutex
 }
 
 func (s *http3RequestDatagramStream) Read(p []byte) (int, error) {
@@ -845,11 +861,15 @@ func (s *http3RequestDatagramStream) Read(p []byte) (int, error) {
 }
 
 func (s *http3RequestDatagramStream) Write(p []byte) (int, error) {
+	s.writeAccess.Lock()
+	defer s.writeAccess.Unlock()
 	return s.stream.Write(p)
 }
 
 func (s *http3RequestDatagramStream) Close() error {
 	s.stream.SetWriteDeadline(time.Now())
+	s.writeAccess.Lock()
+	defer s.writeAccess.Unlock()
 	s.stream.CancelRead(0)
 	return s.stream.Close()
 }

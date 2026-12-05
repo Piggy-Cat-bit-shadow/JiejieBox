@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/sagernet/quic-go"
@@ -188,6 +189,27 @@ func init() {
 type datagramStream struct {
 	*http3.Stream
 	datagramsEnabled bool
+	// writeAccess is the server-side counterpart of the mutex on
+	// http3RequestDatagramStream: http3.Stream.Close reads the in-flight DATA frame
+	// state that Write mutates, so a close from the reader goroutine must not overlap
+	// a write from the handler/router goroutine. It is the same defect on the other
+	// carrier, and the same ordering applies - arm the write deadline first, then
+	// wait for the write it releases.
+	writeAccess sync.Mutex
+}
+
+func (s *datagramStream) Write(p []byte) (int, error) {
+	s.writeAccess.Lock()
+	defer s.writeAccess.Unlock()
+	return s.Stream.Write(p)
+}
+
+func (s *datagramStream) Close() error {
+	s.Stream.SetWriteDeadline(time.Now())
+	s.writeAccess.Lock()
+	defer s.writeAccess.Unlock()
+	s.Stream.CancelRead(0)
+	return s.Stream.Close()
 }
 
 // DatagramsEnabled reports whether the peer negotiated HTTP Datagrams.
@@ -213,12 +235,6 @@ func (s *datagramStream) SendDatagram(payload []byte) error {
 		return &DatagramTooLargeError{MaxPayloadSize: int(tooLarge.MaxDatagramPayloadSize) - VarintLen(uint64(s.Stream.StreamID()/4))}
 	}
 	return err
-}
-
-func (s *datagramStream) Close() error {
-	s.Stream.SetWriteDeadline(time.Now())
-	s.Stream.CancelRead(0)
-	return s.Stream.Close()
 }
 
 // parseBBRProfile maps an option name onto a profile that actually exists in
