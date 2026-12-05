@@ -45,9 +45,10 @@ func TestNaiveShedHookNeverCutsALiveTunnel(t *testing.T) {
 	pool := &countingPoolCloser{}
 	registerNaiveShedHook(guard, pool)
 
-	// Reading the level advances the state machine, applies the plan and runs the shed hooks of the
-	// transition into Critical — the same edge a dial would observe.
-	require.Equal(t, resourceguard.LevelCritical, guard.Level())
+	// Advance applies the plan and runs the shed hooks of the transition into Critical — the same
+	// edge a dial observes. It is explicit because Level() became read-only with the M09 split: a
+	// status read must not be what decides whether a hook runs.
+	require.Equal(t, resourceguard.LevelCritical, guard.Advance())
 	require.EqualValues(t, 0, pool.calls.Load(),
 		"the guard's shed hook closed the engine pool; a hook must not close a connection that is "+
 			"serving a flow (resourceguard.RegisterShed), and this pin's only close primitive "+

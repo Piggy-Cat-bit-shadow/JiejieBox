@@ -59,6 +59,10 @@ func TestConnectionManagerGrowthBudgetUsesTheGuardPressure(t *testing.T) {
 		return resourceguard.Level(level.Load())
 	})
 	level.Store(uint32(resourceguard.LevelCritical))
+	// The policy ADVANCES explicitly: Level() is read-only after the M09 split, and the growth
+	// budget reads the level the gate publishes. Reading it here would only report whatever the
+	// last admission saw.
+	require.Equal(t, resourceguard.LevelCritical, guard.Advance())
 	ctx := resourceguard.NewContext(context.Background(), guard)
 	manager := NewConnectionManager(log.NewNOPFactory().Logger())
 	scope := adapter.NewScope(ctx, log.NewNOPFactory().Logger())
@@ -79,6 +83,9 @@ func TestConnectionManagerGrowthBudgetUsesTheGuardPressure(t *testing.T) {
 
 	level.Store(uint32(resourceguard.LevelNormal))
 	require.Eventually(t, func() bool {
+		// Still explicit: the descent is published by an Advance, and Level() is a read. The
+		// dwell means "not before", not "eventually on its own".
+		guard.Advance()
 		return manager.growth.Stats().Level == resourceguard.LevelNormal
 	}, time.Second, time.Millisecond, "the budget must follow the guard down after its dwell")
 	threshold, plan = manager.growthThreshold(trafficclass.ClassBulk, nil, untunedConn{}, untunedConn{})

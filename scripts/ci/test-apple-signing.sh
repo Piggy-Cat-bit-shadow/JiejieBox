@@ -80,10 +80,27 @@ expects_fail "preflight fails for development without a certificate" \
       APPLE_BASE_BUNDLE_ID=com.example.jb APPLE_APP_GROUP_ID=group.com.example.jb \
       ./scripts/ci/check-apple-signing-environment.sh
 
-echo "== unsigned mode is untouched =="
+echo "== unsigned mode: the structural checks still run =="
 check "preflight skips in unsigned mode" ./scripts/ci/check-apple-signing-environment.sh
-check "artifact verification skips in unsigned mode" \
+# The unsigned path used to print SKIP and exit 0 before it looked at the file, so a missing
+# artifact passed the one step whose job is to verify it. These three cases pin the replacement:
+# a missing file, a file that is not the declared kind, and a real one all have to answer.
+expects_fail "artifact verification refuses a missing artifact even in unsigned mode" \
   ./scripts/ci/verify-apple-signed-artifact.sh ios-ipa /nonexistent
+unsigned_fixture_dir="$(mktemp -d)"
+unsigned_ipa="$unsigned_fixture_dir/fixture.ipa"
+not_an_ipa="$unsigned_fixture_dir/truncated.ipa"
+python3 - "$unsigned_ipa" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as archive:
+    archive.writestr("Payload/Fixture.app/Fixture", "fixture")
+PY
+printf 'not a zip' > "$not_an_ipa"
+check "artifact verification accepts a structurally valid unsigned IPA" \
+  ./scripts/ci/verify-apple-signed-artifact.sh ios-ipa "$unsigned_ipa"
+expects_fail "artifact verification refuses an IPA with no Payload/*.app" \
+  ./scripts/ci/verify-apple-signed-artifact.sh ios-ipa "$not_an_ipa"
+rm -rf "$unsigned_fixture_dir"
 
 echo "== the build scripts never disable entitlements while signing =="
 # The single most dangerous regression: clearing CODE_SIGN_ENTITLEMENTS in a signed
