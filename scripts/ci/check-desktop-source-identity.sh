@@ -141,7 +141,21 @@ describe="$(git -C "$core_dir" describe --tags 2>/dev/null || true)"
 #
 #   describe == v<version>                  -> at the tag
 #   describe == v<version>-<n>-g<sha>       -> a descendant of the tag
+#   describe == v<older>-<n>-g<sha>         -> AUDIT ONLY: a descendant of an OLDER release
+#                                              tag, accepted when <sha> names core_sha
 #   describe == <no tag> / v<other>         -> refused in BOTH modes
+#
+# The `v<older>-<n>-g<sha>` row is the shape of a candidate whose own version has never been
+# tagged: release/JIEJIE_VERSION says 0.1.60, the newest published tag is v0.1.59, and
+# `git describe` reports v0.1.59-<n>-g1836b1680. Requiring the describe to name the TARGET
+# version made the audit impossible until the release decision it exists to inform had been
+# taken - the same inversion the tag requirement itself had, one level down. `git describe`
+# embeds THIS commit's abbreviation after `-g`, so requiring it to name core_sha keeps the
+# identity exact while letting the diagnostic path run: a commit that is not the audited one
+# still cannot match. A checkout sitting exactly ON another release (`v<other>` with no
+# `-n-g` suffix) is still refused, because it belongs to that release rather than to the
+# commit under audit. What the version stamp then says is injected explicitly on this path
+# (SING_BOX_BUILD_VERSION), so the refusal is about identity, not about the stamp.
 #
 # The version the daemon actually reports is set by SING_BOX_BUILD_VERSION on the audit path (see
 # build_shared.ReadTag, which consults it first), and it is asserted downstream by the runtime
@@ -153,14 +167,27 @@ if [ "$candidate" -eq 1 ] || [ "$describe" = "v$version" ]; then
 elif [ "$audit_only" -eq 1 ]; then
   case "$describe" in
     "v$version"-[0-9]*-g*) describe_ok=1 ;;
+    v[0-9]*.[0-9]*.[0-9]*-[0-9]*-g*)
+      # A descendant of an OLDER release tag. The suffix `git describe` appends after `-g`
+      # is this commit's own abbreviation, so it is what proves the checkout is the audited
+      # commit rather than some other release's tree. An empty suffix cannot match.
+      describe_sha="${describe##*-g}"
+      if [ -n "$describe_sha" ]; then
+        case "$core_sha" in
+          "$describe_sha"*) describe_ok=1 ;;
+        esac
+      fi
+      ;;
   esac
 fi
 [ "$describe_ok" -eq 1 ] || {
   echo "FAIL: the daemon version stamp derives from \`git describe --tags\`," >&2
   echo "      which must be v$version in this checkout, but is '${describe:-<none>}'" >&2
   if [ "$audit_only" -eq 1 ]; then
-    echo "      (audit mode accepts 'v$version-<n>-g<sha>' as a descendant of the release tag," >&2
-    echo "      but the checkout must still belong to the v$version release.)" >&2
+    echo "      (audit mode accepts 'v$version-<n>-g<sha>', and a descendant of an OLDER" >&2
+    echo "      release tag whose '-g<sha>' names $core_sha, so a candidate whose own" >&2
+    echo "      version has never been tagged is still auditable. A checkout sitting on" >&2
+    echo "      another release, or on no tag at all, is not.)" >&2
   fi
   exit 1; }
 

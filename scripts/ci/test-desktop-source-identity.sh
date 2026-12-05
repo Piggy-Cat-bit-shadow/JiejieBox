@@ -241,6 +241,30 @@ report_expect_fail "AUDIT: a checkout that describes no release at all is still 
   chk --audit-only
 g "$CORE" tag "v0.1.7" "$CORE_SHA"
 
+# --- AUDIT mode: a candidate whose own version has never been tagged ----------
+#
+# The production shape this exists for: release/JIEJIE_VERSION says 0.1.60, the newest published
+# tag is v0.1.59, and the audited commit sits past it, so `git describe` reports
+# v0.1.59-<n>-g1836b1680. The audit could not run at all until the release decision it exists to
+# inform had been taken. Audit mode now accepts a descendant of an OLDER release when the `-g`
+# suffix names the audited commit. The release path is unchanged, and a checkout that sits exactly
+# ON another release is still refused - that tree belongs to that release, not to this audit.
+g "$CORE" tag -d "v0.1.7"
+g "$CORE" tag "v0.1.6" "$CORE_SHA"
+g "$CORE" checkout -q --detach "$OTHER_SHA"
+g "$TOOLING" checkout -q --detach "$OTHER_SHA"
+report "12d. the audit fixture really describes an older release" 0 \
+  "describe=$(git -C "$CORE" describe --tags 2>/dev/null || true)"
+report_expect_pass "AUDIT: a descendant of an older release is auditable when the version is untagged" \
+  chk --audit-only --core-sha "$OTHER_SHA" --tooling-sha "$OTHER_SHA"
+report_expect_fail "RELEASE: that same checkout is still refused" \
+  chk --core-sha "$OTHER_SHA" --tooling-sha "$OTHER_SHA"
+g "$CORE" checkout -q --detach "$CORE_SHA"
+g "$TOOLING" checkout -q --detach "$CORE_SHA"
+report_expect_fail "AUDIT: a checkout sitting exactly on another release is refused" chk --audit-only
+g "$CORE" tag -d "v0.1.6"
+g "$CORE" tag "v0.1.7" "$CORE_SHA"
+
 # The record has to SAY it was an audit, because the value of an audit-only run is exactly the
 # thing a reader must not mistake for an acceptance result.
 g "$CORE" checkout -q --detach "$OTHER_SHA"
