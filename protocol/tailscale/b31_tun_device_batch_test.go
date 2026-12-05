@@ -76,6 +76,13 @@ func (f *b31TailscaleSlabTun) Read(p []byte) (int, error) {
 	if len(f.payloads) == 0 {
 		return 0, nil
 	}
+	// sing-tun prepends tun.PacketOffset bytes of address-family header on
+	// Darwin (0 elsewhere) and counts them in the return value; the fake has to
+	// do the same or the Darwin half of the contract is never exercised.
+	if singTun.PacketOffset > 0 {
+		singTun.PacketFillHeader(p[:singTun.PacketOffset], singTun.PacketIPVersion(f.payloads[0]))
+		return copy(p[singTun.PacketOffset:], f.payloads[0]) + singTun.PacketOffset, nil
+	}
 	return copy(p, f.payloads[0]), nil
 }
 
@@ -173,6 +180,9 @@ func TestTheTailscaleBatchReadFollowsTheSlabSpacing(t *testing.T) {
 func TestTheTailscaleSinglePacketReadKeepsTheVirtualHeaderOut(t *testing.T) {
 	const mtu = 1280
 	payload := b31TailscalePayload(3, 512)
+	// A real IPv4 version nibble, so the address-family header the Darwin device
+	// prepends is a meaningful value and not a degenerate zero one.
+	payload[0] = 0x45
 	fake := &b31TailscaleSlabTun{payloads: [][]byte{payload}}
 	adapter := &tunDeviceAdapter{
 		tun:    fake,
@@ -185,11 +195,22 @@ func TestTheTailscaleSinglePacketReadKeepsTheVirtualHeaderOut(t *testing.T) {
 	count, err := adapter.Read(slab, packets)
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
-	require.Equal(t, len(slab)-2*wgTun.ReadPacketSpacing, fake.plainReadLen,
-		"the device must be given exactly the region between the two spacing reservations")
+	require.Equal(t, len(slab)-2*wgTun.ReadPacketSpacing+singTun.PacketOffset, fake.plainReadLen,
+		"the device must be given exactly the region between the two spacing reservations, "+
+			"widened by tun.PacketOffset at the front on platforms whose device prepends a "+
+			"virtual header (Darwin: 4 bytes)")
 	require.Equal(t, wgTun.ReadPacketSpacing, packets[0].Offset)
-	require.Equal(t, len(payload), packets[0].Size)
+	require.Equal(t, len(payload), packets[0].Size,
+		"the reported size must exclude the virtual header the device prepended")
 	require.Equal(t, payload, slab[packets[0].Offset:packets[0].Offset+packets[0].Size])
+	if singTun.PacketOffset > 0 {
+		expectedHeader := make([]byte, singTun.PacketOffset)
+		singTun.PacketFillHeader(expectedHeader, singTun.PacketIPVersion(payload))
+		require.Equal(t, expectedHeader,
+			slab[wgTun.ReadPacketSpacing-singTun.PacketOffset:wgTun.ReadPacketSpacing],
+			"the virtual header must land inside the reserved spacing, never inside the packet "+
+				"the module parses")
+	}
 }
 
 // TestTheTailscaleWritePathKeepsTheOffset covers both write branches.
