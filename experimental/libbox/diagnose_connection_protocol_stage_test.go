@@ -1,6 +1,6 @@
 package libbox
 
-// Q22 鈥?the protocol-depth stages a diagnostic reports, end to end through the production dial.
+// Q22 —the protocol-depth stages a diagnostic reports, end to end through the production dial.
 //
 // The reviewed gap was that the diagnostic stopped at "the dial failed": a TLS handshake the device
 // rejected, a proxy that answered the CONNECT with 407, and a stream transport that never came up

@@ -1,6 +1,6 @@
 package libbox
 
-// O02 鈥?the ACTIVE diagnostic's concurrency bound.
+// O02 —the ACTIVE diagnostic's concurrency bound.
 //
 // The per-test budgets bound one run; they say nothing about how many run at once. A client that
 // taps "diagnose" again - or retries after its own UI timeout - would otherwise start a second dial

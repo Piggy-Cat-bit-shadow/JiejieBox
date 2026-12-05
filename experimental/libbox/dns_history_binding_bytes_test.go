@@ -1,6 +1,6 @@
 package libbox
 
-// P1.3 (round 3) 鈥?the DNS history's retention and its BINDING response are both bounded by real
+// P1.3 (round 3) —the DNS history's retention and its BINDING response are both bounded by real
 // bytes.
 //
 // The reviewed failure: a local adblock rule whose `domain_keyword` list contains a 40,000-character
