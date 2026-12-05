@@ -272,5 +272,22 @@ fi
 rm -f /tmp/osascript.out
 security authorizationdb read system.privilege.admin 2>&1 | head -20 || true
 
+say "== installed native-TUN service (if any) =="
+# A non-root probe cannot install the service, but it can record whether one is
+# installed and, if so, run the same checks an authorized Mac would run.
+NATIVE_DIR="/Library/Application Support/JiejieBox"
+if [ -f "$NATIVE_DIR/owner.json" ]; then
+    ./scripts/macos/verify-tun-service.sh 2>&1 | sed 's/^/  /'
+else
+    probe native_tun_service_installed no
+    if launchctl print system/io.jiejie.tun-service >/dev/null 2>&1; then
+        probe native_tun_launchd present
+    else
+        probe native_tun_launchd absent
+    fi
+    say "not installed here. On an authorized Mac:"
+    say "  sudo ./scripts/macos/install-tun-service.sh --binary <sing-box> --supervisor <jiejie-tun-service> --config <tun.json>"
+    say "  ./scripts/macos/verify-tun-service.sh --other-user nobody"
+fi
 say "== end of probe =="
 exit 0
