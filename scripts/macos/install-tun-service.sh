@@ -143,6 +143,6 @@ launchctl print "system/${LABEL}" | sed -n '1,12p'
 
 echo
 echo "installed. Control socket: $INSTALL_DIR/command.sock"
-echo "The GUI must be launched with -JiejieNativeTun (or built with the"
-echo "JiejieNativeTunService Info.plist key) to use this backend."
+echo "A native-TUN Release build uses this backend by default. Other builds need"
+echo "the JiejieNativeTunService Info.plist key (or -JiejieNativeTun) to select it."
 echo "Uninstall: sudo ./scripts/macos/uninstall-tun-service.sh"

@@ -290,10 +290,20 @@ do_ios() {
 }
 
 do_macos() {
-  step "build signed macOS DMG"
-  APPLE_CLIENT_DIR="$macos_client_dir" \
+  step "build the native TUN service payload"
+  # The DMG is the native-TUN release product now: its Service/ folder must
+  # carry the supervisor and the core, both built from this commit.
+  ./scripts/ci/build-macos-client.sh arm64 dist/sing-box-darwin-arm64
+  go build -trimpath -buildvcs=false -o dist/jiejie-tun-service-darwin-arm64 ./cmd/jiejie-tun-service
+  step "build native macOS DMG"
+  APPLE_CLIENT_DIR="$macos_client_dir" JIEJIE_MACOS_VARIANT=native \
     ./scripts/ci/build-macos-dmg.sh dist/apple/SFM-${APPLE_SIGNING_MODE}.dmg
-  step "verify the signed DMG"
+  step "verify the native variant inside the DMG"
+  JIEJIE_NATIVE_BASE_BUNDLE_ID="$APPLE_BASE_BUNDLE_ID" \
+    JIEJIE_NATIVE_EXPECTED_BUNDLE_ID="${APPLE_BASE_BUNDLE_ID}.native" \
+    ./scripts/ci/verify-macos-native-variant.sh \
+      dist/apple/SFM-${APPLE_SIGNING_MODE}.dmg "$macos_client_dir"
+  step "verify the signed DMG structure"
   ./scripts/ci/verify-apple-signed-artifact.sh macos-dmg dist/apple/SFM-${APPLE_SIGNING_MODE}.dmg
 }
 
@@ -307,8 +317,9 @@ print_topology() {
   Record:     one App Store Connect record (universal purchase)
 
   The macOS App Store app is the SFM target. SFM.System ($APPLE_MACOS_STANDALONE_BUNDLE_ID)
-  is a separate Developer ID product - it is unsandboxed and installs a privileged
-  helper and a System Extension - and is deliberately NOT part of this record.
+  is a separate certificate-free native-TUN Release product - it is unsandboxed,
+  installs a launchd service with administrator approval, and is deliberately NOT
+  part of this record.
 EOF
 }
 
@@ -353,12 +364,11 @@ if [ "$APPLE_SIGNING_MODE" = "unsigned" ]; then
   cat <<'EOF'
 
   These are UNSIGNED artifacts: they validate that the client builds and packages
-  correctly, and they have the right structure. Their App Group, Network Extension
-  and System Extension do not work at runtime.
+  correctly, and they have the right structure. The DMG's native app and Service/
+  payload are present, but the administrator install and the utun are NOT exercised.
 
-  For something you can actually run, set real Apple values and use:
-      APPLE_TEAM_ID=... APPLE_BASE_BUNDLE_ID=... APPLE_APP_GROUP_ID=... \
-        ./scripts/release-apple.sh development
+  For a runnable native Release, mount the DMG and use its Service/ installer with
+  administrator approval.
 EOF
 elif [ "$APPLE_SIGNING_MODE" = "development" ]; then
   cat <<'EOF'
