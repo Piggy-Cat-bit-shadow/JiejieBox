@@ -29,15 +29,15 @@
     },
     {
       "module": "github.com/sagernet/sing-tun",
-      "pinned": "061ebfce9bc4",
+      "pinned": "499a8eb5a40f",
       "target": "github.com/Piggy-Cat-bit-shadow/sing-tun",
-      "version": "v0.9.7-0.20261204131436-061ebfce9bc4"
+      "version": "v0.9.7-0.20261205010618-499a8eb5a40f"
     },
     {
       "module": "github.com/sagernet/sing-quic",
-      "pinned": "072b3a8abeab",
+      "pinned": "b1bdd25bdc71",
       "target": "github.com/Piggy-Cat-bit-shadow/sing-quic",
-      "version": "v0.7.2-0.20261203094718-072b3a8abeab"
+      "version": "v0.7.2-0.20261205010658-b1bdd25bdc71"
     },
     {
       "module": "github.com/sagernet/quic-go",
