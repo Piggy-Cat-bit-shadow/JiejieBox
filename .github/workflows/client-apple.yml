@@ -676,9 +676,11 @@ jobs:
           ./scripts/ci/build-ios-ipa.sh dist/apple/SFI-unsigned.ipa
 
       - name: verify the signed artifact
-        # In unsigned mode this prints SKIP. In development mode it checks each
-        # nested code object, reads the SIGNED entitlements back, and compares them
-        # against the embedded provisioning profiles - including that the app and
+        # In unsigned mode this no longer prints SKIP: it proves the file exists, is non-empty and
+        # is a ZIP carrying Payload/*.app, then says in its output that the signature, entitlement
+        # and profile checks do NOT apply and were not executed - a verdict it does not call PASS.
+        # In development mode it checks each nested code object, reads the SIGNED entitlements back,
+        # and compares them against the embedded provisioning profiles - including that the app and
         # its extensions agree on one App Group.
         run: ./scripts/ci/verify-apple-signed-artifact.sh ios-ipa dist/apple/SFI-unsigned.ipa
 
@@ -1106,6 +1108,13 @@ jobs:
           ./scripts/ci/build-macos-dmg.sh dist/apple/SFM-unsigned.dmg
 
       - name: verify the signed artifact
+        # The DMG is UNSIGNED (`CODE_SIGNING_ALLOWED=NO`, `APPLE_SIGNING_MODE=unsigned`), so this
+        # step does not check a signature. What it does check, on this Mac where the tools exist:
+        # the file exists and is a UDIF image, `hdiutil verify` passes, the image mounts, it holds
+        # exactly one .app, the app's Info.plist names an executable that exists and is arm64, and
+        # the bundle's code-signature state is none or ad-hoc (a real Apple identity would
+        # contradict the declared mode and is refused). Signing, entitlement, profile and App Group
+        # checks are reported as NOT EXECUTED for this mode - never as PASS.
         run: ./scripts/ci/verify-apple-signed-artifact.sh macos-dmg dist/apple/SFM-unsigned.dmg
 
       - name: name the artifact

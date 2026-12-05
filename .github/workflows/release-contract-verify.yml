@@ -81,6 +81,11 @@ on:
       - "release/source-lock.json"
       - "scripts/ci/release-artifacts.sh"
       - "scripts/ci/test-release-artifacts.sh"
+      # The macOS DMG is a release asset. Its producer and its verifier are release-path inputs:
+      # a change to either must run this suite, because the release reads the image's name,
+      # structure, declared signing mode and hash from them.
+      - "scripts/ci/build-macos-dmg.sh"
+      - "scripts/ci/verify-apple-signed-artifact.sh"
       - "scripts/ci/lib.sh"
       - "scripts/ci/check-release-workflows.py"
       - "scripts/ci/check-round1-audit.py"
@@ -398,6 +403,7 @@ jobs:
           set -euo pipefail
           mkdir -p verify-logs
           for f in scripts/ci/release-artifacts.sh scripts/ci/lib.sh \
+                   scripts/ci/verify-apple-signed-artifact.sh \
                    scripts/publish-apple-beta.sh scripts/release-apple.sh \
                    scripts/ci/apple-client-source.sh \
                    scripts/ci/build-ios-testflight.sh scripts/ci/build-macos-testflight.sh \
