@@ -3,6 +3,7 @@ package masque
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"mime"
 	"net"
@@ -409,7 +410,12 @@ func (t *configurationDNSTransport) exchangeDoH(ctx context.Context, resolver dn
 		if lastErr == nil {
 			lastErr = err
 		} else {
-			lastErr = E.Cause(lastErr, err)
+			// Both carriers failed. E.Cause keeps only the FIRST error's unwrap chain, so a
+			// caller looking for the second carrier's reason - the ALPN refusal that says "this
+			// advertisement does not allow an HTTP/1.1 fallback" - would not find it even
+			// though the text mentions it. errors.Join keeps both identities reachable with
+			// errors.Is while the messages stay in order.
+			lastErr = errors.Join(lastErr, err)
 		}
 	}
 	if lastErr == nil {

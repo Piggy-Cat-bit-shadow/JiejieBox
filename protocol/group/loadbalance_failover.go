@@ -15,6 +15,7 @@ import (
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-box/common/interrupt"
+	"github.com/sagernet/sing-box/common/resourceguard"
 	"github.com/sagernet/sing/common"
 	E "github.com/sagernet/sing/common/exceptions"
 	M "github.com/sagernet/sing/common/metadata"
@@ -186,8 +187,7 @@ func RetryThisFlow(err error) bool {
 			}
 		}
 	}
-	if dialer.ErroredWith(err, dialer.ResetErrnos...) || errors.Is(err, io.EOF) {
-		// Something answered and then closed. That is the shape of a destination-side
+	if dialer.ErroredWith(err, dialer.ResetErrnos...) || errors.Is(err, io.EOF) { // Something answered and then closed. That is the shape of a destination-side
 		// failure reported in band by a proxy protocol, so it is explicitly NOT retried: an
 		// alternate member would very likely reproduce it, and the flow's one alternate is
 		// worth more than a second look at a target that already spoke.
@@ -199,6 +199,15 @@ func RetryThisFlow(err error) bool {
 		// TODAY, so the change is behaviour-preserving, but it is only correct by coincidence until
 		// it is written down - and the moment another branch grows a broader fallback, an
 		// unclassified reset would be retried, which is precisely what this branch forbids.
+		return false
+	}
+	if errors.Is(err, resourceguard.ErrWaitTimeout) {
+		// The attempt never left this process: an admission gate made it wait and the wait
+		// expired. Another member cannot cure a budget shared by the whole process, and the
+		// flow has one alternate - spending it on a second attempt that would queue behind
+		// the same gate is worse than reporting the local rejection. This test sits before
+		// the deadline branch below because the same error also carries the context's
+		// DeadlineExceeded, and that value alone would classify it as a path failure.
 		return false
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
@@ -367,6 +376,11 @@ func PenalizeMemberGlobally(dialler adapter.Outbound, err error) bool {
 // a fact may prove a first-hop handshake failed, but it cannot prove the path
 // is permanently gone rather than slow (or a credential/blackhole timeout).
 func isTimeoutFailure(err error) bool {
+	if errors.Is(err, resourceguard.ErrWaitTimeout) {
+		// A local admission wait says nothing about the member - it was never contacted - so it
+		// must not become penalty evidence either.
+		return false
+	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
 		return true
 	}
