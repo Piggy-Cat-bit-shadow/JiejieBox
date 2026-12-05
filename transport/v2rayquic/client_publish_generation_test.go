@@ -30,7 +30,6 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/sagernet/sing-box/common/runtimecoord"
 	N "github.com/sagernet/sing/common/network"
@@ -78,10 +77,15 @@ func TestAPublishIsNotAcknowledgedForAGenerationItWasNotBuiltFor(t *testing.T) {
 	require.False(t, client.generationStale())
 	require.Equal(t, 2, dialer.count(),
 		"the retry must dial the new generation rather than reuse the discarded one")
-	_, err = next.Write([]byte("after-the-change"))
-	require.NoError(t, err)
-	require.Eventually(t, func() bool { return server.streamCount.Load() == 1 },
-		migrationSettle, time.Millisecond,
+	// One RECORD, not raw bytes: the endpoint reads a 16-byte header and then a payload of the length
+	// that header names (migrationServer.readStream). The bare write this replaced was itself exactly
+	// 16 bytes, so the endpoint read "afte" as a length of 1634107493 and allocated 1.63 GB for a
+	// payload that never came - a repetition run of this test dies of it (fatal error: out of memory)
+	// and a single run puts that much pressure on the release runner for a record nothing checked.
+	sendRecord(t, next, 0, "after-the-change")
+	require.EqualValues(t, 1, server.streamCount.Load(),
 		"exactly one stream must have opened: the discarded connection carried none, and the "+
 			"recovered one carries this record")
+	require.Len(t, server.waitRecords(t, 0, 1), 1,
+		"the record the recovered connection carried must have been accepted by the endpoint")
 }
