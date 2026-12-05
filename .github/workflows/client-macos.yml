@@ -246,6 +246,21 @@ jobs:
             ./include ./route ./adapter/... ./dns/... ./service/... ./experimental/clashmode
           echo "PASS: unit tests under the macOS tags"
 
+      - name: A-line native TUN tests (Darwin only)
+        # The certificate-free privileged-service prototype: owner record, peer
+        # identity, owner-only socket, and the supervisor that starts the product
+        # core. These tests are macOS-only by build tag and exercise the real
+        # syscalls on the runner; the core's utun creation is the one part that
+        # needs root and is therefore reported as BLOCKED, never as PASS.
+        run: |
+          set -euo pipefail
+          export GOOS="$GOOS_TARGET" GOARCH="$GOARCH_TARGET" CGO_ENABLED="$CGO_ENABLED_TARGET"
+          go test -count=1 -timeout 10m -v \
+            ./common/localpeer ./cmd/jiejie-tun-service 2>&1 | tee /tmp/a-native-tun-tests.log
+          go build -o dist/jiejie-tun-service-darwin-arm64 ./cmd/jiejie-tun-service
+          file dist/jiejie-tun-service-darwin-arm64
+          echo "PASS: A-line native TUN unit tests and supervisor binary"
+
       - name: build macOS core
         run: |
           set -euo pipefail
