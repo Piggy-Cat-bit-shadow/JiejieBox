@@ -151,23 +151,31 @@ cleanup() {
   local status=$?
   set +e
   if [ "$swapping" -eq 1 ]; then
+    # A rollback must not mutate payload files while a job is running against
+    # them, and it must not (re)start anything until the payload is whole. So:
+    # first take the replacement job down (whether or not we got as far as
+    # bootstrapping it - an already-loaded job is exactly the state that broke
+    # the first recovery attempt), then restore files, then start the old job
+    # only if every restore actually landed.
+    if [ "$launchd_stopped" -eq 1 ]; then
+      launchctl bootout "system/${LABEL}" >/dev/null 2>&1 || true
+    fi
     # Reverse activation order: the launchd definition first, then the files it
-    # points at; the daemon restart comes after everything is back.
+    # points at.
     if [ "$plist_swapped" -eq 1 ]; then restore_path "$PLIST" "$plist_backup"; fi
     if [ "$owner_swapped" -eq 1 ]; then restore_path "$OWNER_RECORD" "$backup/owner.json"; fi
     if [ "$config_swapped" -eq 1 ]; then restore_path "$CONFIG_TARGET" "$backup/config.json"; fi
     if [ "$supervisor_swapped" -eq 1 ]; then restore_path "$SUPERVISOR_TARGET" "$backup/jiejie-tun-service"; fi
     if [ "$core_swapped" -eq 1 ]; then restore_path "$CORE_TARGET" "$backup/sing-box"; fi
-    if [ "$launchd_stopped" -eq 1 ]; then
-      launchctl bootout "system/${LABEL}" >/dev/null 2>&1 || true
-      if ! launchctl bootstrap system "$PLIST" >/dev/null 2>&1; then
-        echo "error: the previous installation was restored but launchd did not restart it;" >&2
-        echo "       run: sudo launchctl bootstrap system '$PLIST'" >&2
-      else
-        launchctl kickstart -k "system/${LABEL}" >/dev/null 2>&1 || true
-      fi
-    fi
     if [ "$rollback_failed" -eq 0 ]; then
+      if [ "$launchd_stopped" -eq 1 ]; then
+        if ! launchctl bootstrap system "$PLIST" >/dev/null 2>&1; then
+          echo "error: the previous installation was restored but launchd did not restart it;" >&2
+          echo "       run: sudo launchctl bootstrap system '$PLIST'" >&2
+        else
+          launchctl kickstart -k "system/${LABEL}" >/dev/null 2>&1 || true
+        fi
+      fi
       echo "error: the upgrade did not complete; the previous installation was restored" >&2
     fi
   fi
@@ -175,11 +183,25 @@ cleanup() {
   # survives exactly when the rollback did not: a clean run or a complete
   # restore removes it, a partial one keeps it and names it.
   if [ "$rollback_failed" -eq 1 ]; then
+    kept_plist=0
+    if [ "$plist_swapped" -eq 1 ] && [ -e "$plist_backup" ]; then kept_plist=1; fi
     echo "error: the previous installation could NOT be fully restored." >&2
-    echo "       the files it was made from are kept in: $backup" >&2
-    [ -n "$plist_backup" ] && echo "       the previous launchd definition is kept in: $plist_backup" >&2
-    echo "       recover with: sudo cp -a '$backup/.' '$INSTALL_DIR'/ && sudo launchctl bootstrap system '$PLIST'" >&2
-    echo "       nothing was deleted; re-run this installer only after that recovery" >&2
+    echo "       the service is DOWN and was not restarted: starting it against a" >&2
+    echo "       half-restored payload is worse than leaving it stopped." >&2
+    echo "       files kept in: $backup" >&2
+    if [ "$kept_plist" -eq 1 ]; then
+      echo "       previous launchd definition kept in: $plist_backup" >&2
+      echo "       recover with:" >&2
+      echo "         sudo cp -a '$backup/.' '$INSTALL_DIR'/" >&2
+      echo "         sudo cp -p '$plist_backup' '$PLIST'" >&2
+    else
+      echo "       the previous launchd definition is already back at: $PLIST" >&2
+      echo "       recover with:" >&2
+      echo "         sudo cp -a '$backup/.' '$INSTALL_DIR'/" >&2
+    fi
+    echo "         sudo launchctl bootout 'system/${LABEL}' 2>/dev/null || true" >&2
+    echo "         sudo launchctl bootstrap system '$PLIST'" >&2
+    echo "       then re-run this installer if you want the new version." >&2
   else
     [ -n "$backup" ] && rm -rf "$backup"
     [ -n "$plist_backup" ] && rm -f "$plist_backup"

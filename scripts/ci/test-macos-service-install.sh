@@ -169,7 +169,17 @@ SH
 
 cat > "$bin/launchctl" <<'SH'
 #!/usr/bin/env bash
+# Records every call. JIEJIE_TEST_FAIL_KICKSTART_NEW makes the kickstart of the
+# NEW definition fail once, which is the post-activation fault the rollback cases
+# are about: the swaps succeeded and launchd was touched.
 printf '%s\n' "$*" >> "$JIEJIE_TEST_LAUNCHCTL"
+if [ "${1:-}" = kickstart ] && [ "${JIEJIE_TEST_FAIL_KICKSTART_NEW:-}" = 1 ]; then
+  if [ ! -e "$JIEJIE_TEST_LAUNCHCTL.kickstart-failed" ]; then
+    : > "$JIEJIE_TEST_LAUNCHCTL.kickstart-failed"
+    echo "launchctl: simulated kickstart failure" >&2
+    exit 1
+  fi
+fi
 exit 0
 SH
 
@@ -230,7 +240,10 @@ target=""
 backup=""
 for arg in "$@"; do
   target="$arg"
-  case "$arg" in */.backup.*/*) backup="$arg" ;; esac
+  case "$arg" in
+    */.backup.*/*) backup="$arg" ;;
+    *.plist.backup.*) backup="$arg" ;;
+  esac
 done
 if [ -n "$backup" ] && [ "${JIEJIE_TEST_FAIL_RESTORE:-}" = "$(basename "$target")" ]; then
   echo "cp: simulated failure restoring $target" >&2
@@ -277,6 +290,10 @@ SH
 chmod +x "$supervisor"
 
 run_install() {
+  # Each run gets its own one-shot kickstart fault: the sentinel is what makes the
+  # injected failure fire exactly once, and it must not leak into the next case (a
+  # leaked sentinel makes a following case succeed unexpectedly).
+  rm -f "$launchctl_log.kickstart-failed" 2>/dev/null || true
   PATH="$bin:$PATH" \
   JIEJIE_INSTALL_DIR="$installed" \
   JIEJIE_PLIST="$plist" \
@@ -287,6 +304,8 @@ run_install() {
   JIEJIE_TEST_FAIL_INSTALL="${JIEJIE_TEST_FAIL_INSTALL:-}" \
   JIEJIE_TEST_FAIL_ACTIVATE="${JIEJIE_TEST_FAIL_ACTIVATE:-}" \
   JIEJIE_TEST_STAT_BAD_PATH="${JIEJIE_TEST_STAT_BAD_PATH:-}" \
+  JIEJIE_TEST_FAIL_RESTORE="${JIEJIE_TEST_FAIL_RESTORE:-}" \
+  JIEJIE_TEST_FAIL_KICKSTART_NEW="${JIEJIE_TEST_FAIL_KICKSTART_NEW:-}" \
   bash "$subject" \
     --binary "$core" --supervisor "$supervisor" --config "$config" --user audit
 }
@@ -470,6 +489,109 @@ else
 fi
 # Clean the fixture so the suite can keep running from a known state.
 find "$installed" -maxdepth 1 -name '.backup.*' -type d -exec rm -rf {} + 2>/dev/null || true
+
+# --- 8/9. rollback after launchd was touched --------------------------------
+#
+# The harder half of A-DMG-01: the swaps completed and the job was restarted, so
+# a rollback has to take the replacement job down BEFORE it mutates the payload,
+# and must not start the previous job at all when a restore failed - starting a
+# daemon against a half-restored payload is worse than leaving it stopped.
+
+# 8. the core cannot be restored after the job was restarted
+echo
+echo "== 8. a post-activation core restore failure leaves the service down =="
+printf 'core-v8' > "$core"
+before_calls="$(wc -l < "$launchctl_log" | tr -d ' ')"
+post_core_out=""
+post_core_rc=0
+# Fail the restore of the core only. The swaps all succeed, so launchd is
+# touched and the rollback runs from cleanup.
+post_core_out="$(JIEJIE_TEST_FAIL_KICKSTART_NEW=1 JIEJIE_TEST_FAIL_RESTORE=sing-box run_install 2>&1)" || post_core_rc=$?
+if [ "$post_core_rc" -ne 0 ]; then ok "the post-activation core failure exits non-zero"; else bad "the post-activation core failure exited 0"; fi
+if printf '%s' "$post_core_out" | grep -qF "the service is DOWN and was not restarted"; then
+  ok "a failed post-activation rollback says the service was left down"
+else
+  bad "a failed post-activation rollback did not say the service is left down"
+  printf '%s\n' "$post_core_out" | sed 's/^/        | /' >&2
+fi
+if printf '%s' "$post_core_out" | grep -qF "starting it against a"; then
+  ok "the failure explains why the service was not restarted"
+else
+  bad "the failure does not explain why the service was left stopped"
+fi
+# The tail of the launchctl log after the mutation must contain no bootstrap and
+# no kickstart: those are exactly what would start a broken installation.
+# Everything after the failed kickstart of the NEW job is the rollback itself.
+last_kick="$(grep -n 'kickstart' "$launchctl_log" | tail -1 | cut -d: -f1)"
+tail_calls="$(tail -n +$((last_kick + 1)) "$launchctl_log" 2>/dev/null || true)"
+if printf '%s' "$tail_calls" | grep -qE '^bootstrap '; then
+  bad "the failed rollback still bootstrapped a job"
+  printf '%s\n' "$tail_calls" | sed 's/^/        | /' >&2
+else
+  ok "the failed rollback bootstrapped nothing"
+fi
+if printf '%s' "$tail_calls" | grep -q '^kickstart'; then
+  bad "the failed rollback still kickstarted a job"
+else
+  ok "the failed rollback kickstarted nothing"
+fi
+if printf '%s' "$tail_calls" | grep -q 'bootout'; then
+  ok "the failed rollback took the replacement job down before restoring"
+else
+  bad "the failed rollback did not bootout before restoring"
+fi
+if printf '%s' "$post_core_out" | grep -qF "sudo launchctl bootout 'system/"; then
+  ok "the recovery instructions handle the job's loaded state"
+else
+  bad "the recovery instructions do not handle the job's loaded state"
+fi
+kept_core="$(find "$installed" -maxdepth 2 -path '*/.backup.*/sing-box' -type f 2>/dev/null | head -1)"
+if [ -n "$kept_core" ] && [ "$(cat "$kept_core" 2>/dev/null)" = "core-v7" ]; then
+  # core-v7, not core-v5: case 7 could not restore the core either, so the active
+  # core when case 8 ran was already the un-restored v7. The backup must hold exactly
+  # what was active before this install.
+  ok "the previous core survives in the kept backup"
+else
+  bad "the previous core did not survive (found: ${kept_core:-none}, content: $(cat "$kept_core" 2>/dev/null || echo unreadable))"
+fi
+find "$installed" -maxdepth 1 -name '.backup.*' -type d -exec rm -rf {} + 2>/dev/null || true
+
+# 9. the previous launchd definition cannot be restored
+echo
+echo "== 9. a plist restore failure names the kept definition =="
+printf 'core-v9' > "$core"
+before_calls="$(wc -l < "$launchctl_log" | tr -d ' ')"
+post_plist_out=""
+post_plist_rc=0
+post_plist_out="$(JIEJIE_TEST_FAIL_KICKSTART_NEW=1 JIEJIE_TEST_FAIL_RESTORE='io.jiejie.tun-service.plist' run_install 2>&1)" || post_plist_rc=$?
+if [ "$post_plist_rc" -ne 0 ]; then ok "the plist restore failure exits non-zero"; else bad "the plist restore failure exited 0"; fi
+if printf '%s' "$post_plist_out" | grep -qF "previous launchd definition kept in:"; then
+  ok "the kept launchd definition is named"
+else
+  bad "the kept launchd definition is not named"
+  printf '%s\n' "$post_plist_out" | sed 's/^/        | /' >&2
+fi
+if printf '%s' "$post_plist_out" | grep -qF "sudo cp -p"; then
+  ok "the recovery instructions restore the previous launchd definition"
+else
+  bad "the recovery instructions do not restore the previous launchd definition"
+fi
+kept_plist="$(find "$(dirname "$plist")" -maxdepth 1 -name '.io.jiejie.tun-service.plist.backup.*' -type f 2>/dev/null | head -1)"
+if [ -n "$kept_plist" ]; then
+  ok "the previous launchd definition survives in a kept backup"
+else
+  bad "the previous launchd definition was deleted after a failed restore"
+fi
+last_kick="$(grep -n 'kickstart' "$launchctl_log" | tail -1 | cut -d: -f1)"
+tail_calls="$(tail -n +$((last_kick + 1)) "$launchctl_log" 2>/dev/null || true)"
+if printf '%s' "$tail_calls" | grep -qE '^bootstrap '; then
+  bad "the plist restore failure still bootstrapped a job"
+  printf '%s\n' "$tail_calls" | sed 's/^/        | /' >&2
+else
+  ok "the plist restore failure bootstrapped nothing"
+fi
+find "$installed" -maxdepth 1 -name '.backup.*' -type d -exec rm -rf {} + 2>/dev/null || true
+find "$(dirname "$plist")" -maxdepth 1 -name '.io.jiejie.tun-service.plist.backup.*' -type f -delete 2>/dev/null || true
 
 echo
 echo "test-macos-service-install: $pass passed, $fail failed"
