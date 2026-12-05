@@ -1165,6 +1165,7 @@ func (g *LoadBalance) dialMember(ctx context.Context, member adapter.Outbound, m
 		conn, err := failover.DialWithFailover(ctx, metadata, network, destination)
 		return conn, nil, err
 	}
+
 	leaf, err := loadBalanceDialLeaf(member, metadata, network)
 	if err != nil {
 		return nil, nil, err
@@ -1181,10 +1182,19 @@ func (g *LoadBalance) dialMember(ctx context.Context, member adapter.Outbound, m
 	// dial options are advisory - the packet path kept them all along, because it passes the leaf rather than
 	// the shim.
 	if options := adapter.FailoverDialOptionsFromContext(ctx); !options.IsZero() {
+
 		if parallel, isParallel := leaf.(dialer.ParallelNetworkDialer); isParallel {
 			conn, err := parallel.DialParallelNetwork(ctx, network, destination, options.DestinationAddresses, options.NetworkStrategy, options.NetworkType, options.FallbackNetworkType, options.FallbackDelay)
 			return conn, leaf, err
 		}
+		// A leaf WITHOUT the parallel surface still gets the whole candidate list. Falling through
+		// to leaf.DialContext here would dial only `destination` and silently discard every other
+		// candidate - exactly the behaviour the connection manager provided for these flows before
+		// the group owned their dial, so this is the same call it made (`DialSerialNetwork`), with
+		// the same serial order. The route shim reaches this branch for every multi-address flow
+		// (route/failover.go), so a proxy member must keep its fallback addresses.
+		conn, err := dialer.DialSerialNetwork(ctx, leaf, network, destination, options.DestinationAddresses, options.NetworkStrategy, options.NetworkType, options.FallbackNetworkType, options.FallbackDelay)
+		return conn, leaf, err
 	}
 	conn, err := leaf.DialContext(ctx, network, destination)
 	return conn, leaf, err

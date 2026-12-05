@@ -161,6 +161,18 @@ func (m *routeGroupManager) Outbound(tag string) (adapter.Outbound, bool) {
 // newRouteLoadBalance builds a started balancing group over the given members.
 func newLoadBalanceRouteFixture(t testing.TB, options option.LoadBalanceOutboundOptions, members ...*routeRecordingOutbound) (adapter.Outbound, *urltest.HistoryStorage) {
 	t.Helper()
+	general := make([]adapter.Outbound, 0, len(members))
+	for _, member := range members {
+		general = append(general, member)
+	}
+	return newLoadBalanceRouteFixtureMembers(t, options, general...)
+}
+
+// newLoadBalanceRouteFixtureMembers is the same fixture over any member shape, so a test can use a
+// member that implements the richer parallel surface without teaching routeRecordingOutbound a
+// capability the older fixtures do not have.
+func newLoadBalanceRouteFixtureMembers(t testing.TB, options option.LoadBalanceOutboundOptions, members ...adapter.Outbound) (adapter.Outbound, *urltest.HistoryStorage) {
+	t.Helper()
 	ctx := service.ContextWithPtr(context.Background(), urltest.NewHistoryStorage())
 	manager := &routeGroupManager{members: make(map[string]adapter.Outbound, len(members))}
 	tags := make([]string, 0, len(members))

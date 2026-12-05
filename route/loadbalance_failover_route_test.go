@@ -3,7 +3,6 @@ package route
 import (
 	"context"
 	"net"
-	"net/netip"
 	"sync"
 	"syscall"
 	"testing"
@@ -168,33 +167,13 @@ func TestRouteFailoverDoesNotRetryThePacketPath(t *testing.T) {
 	require.Equal(t, uint64(1), loadBalanceCursor(t, outbound))
 }
 
-// TestRouteFailoverDoesNotReSelectPerAddress is the one-flow-one-member guard.
-//
-// The connection manager dials each candidate address through the same dialer. A group that
-// owned the dial would therefore make a fresh choice after the first address failed, and a
-// single flow could be carried by two members - the property the whole group exists to
-// preserve. A flow with several candidate addresses therefore keeps the old behaviour: one
-// committed selection, dialled by the leaf.
-func TestRouteFailoverDoesNotReSelectPerAddress(t *testing.T) {
-	members := fourRouteMembers()
-	outbound, _ := newLoadBalanceRouteFixture(t, option.LoadBalanceOutboundOptions{Strategy: "round_robin", Failover: true}, members...)
-
-	metadata := lbMetadata(N.NetworkTCP, "example.com", "192.168.1.9")
-	metadata.DestinationAddresses = []netip.Addr{
-		netip.MustParseAddr("93.184.216.34"),
-		netip.MustParseAddr("2606:4700::1"),
-	}
-
-	// The route path's rule: several candidate addresses mean the group does not own the dial.
-	require.NotNil(t, routeDialOwner(outbound), "the group itself has the capability")
-	chain, owner, err := routeDialDecision(outbound, metadata, N.NetworkTCP)
-	require.NoError(t, err)
-	require.Nil(t, owner, "several candidate addresses take the flow out of the capability")
-	require.Equal(t, uint64(1), loadBalanceCursor(t, outbound),
-		"the flow makes one selection, and it is the resolution that makes it")
-	require.Equal(t, chain[len(chain)-1], routeDialer(chain[len(chain)-1], owner, metadata),
-		"the leaf dials every candidate address, so the two of them share one member")
-}
+// The multi-candidate flow used to be exempted from the capability here
+// (TestRouteFailoverDoesNotReSelectPerAddress: several candidate addresses meant "no group owns the
+// dial", because a group dialling per address could pick a second member for one flow). That
+// premise is refuted and the exemption is gone; the replacement contract is pinned in
+// failover_multicandidate_test.go, where the candidate list is asserted to reach the member (or be
+// dialled serially by it) so only the failover alternate - never a candidate address - can consume a
+// second selection.
 
 // routeHandlerOutbound is a member that owns the whole connection: it consumes the client
 // connection instead of returning a remote one.

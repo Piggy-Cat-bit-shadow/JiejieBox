@@ -59,27 +59,37 @@ func routeDialOwner(outbound adapter.Outbound) adapter.FailoverOutboundGroup {
 
 // routeDialDecision resolves a flow's chain and reports who owns the dial.
 //
-// This is the whole route-path half of the capability, in one place so the three questions it
+// This is the whole route-path half of the capability, in one place so the two questions it
 // answers cannot drift apart:
 //
 //   - Does the matched outbound own the dial? If not, the walk commits exactly as it always
 //     did and nothing below changes.
-//   - Does the flow have more than one candidate address? The connection manager dials each
-//     candidate through the SAME dialer, so a group that owned the dial would make a fresh
-//     choice per address: after one address failed, the next could go to a different member,
-//     and one flow would have taken two. One flow is one member for the flow's whole life, so
-//     such a flow keeps the old single-member behaviour and has no failover.
 //   - Does the resolved member own the WHOLE connection (adapter.ConnectionHandler)? Then it
 //     never returns one to this layer, the capability cannot apply, and the preview that was
 //     resolved above would have been this flow's only resolution - so the walk is re-run with
 //     commit=true to pay the one decision the flow owes. The member is the one the preview
 //     named, which is the invariant the commit flag exists to preserve, so the returned chain
 //     is the chain the flow takes.
+//
+// # The removed multi-candidate exemption
+//
+// This used to answer a third question: a flow with more than one candidate address was routed
+// as if no group had the capability, because the connection manager dials each candidate through
+// the SAME dialer and "a group that owned the dial would make a fresh choice per address". That
+// premise is no longer true, and the exemption had become the defect:
+//
+//   - the group forwards the candidate list itself (LoadBalance.DialParallelNetwork selects once
+//     and hands the complete list to the member, serially through dialer.DialSerialNetwork when
+//     the member has no parallel surface), and
+//   - the route shim carries the same list in the context, where dialMember applies it to
+//     whichever member the flow's PRIMARY attempt and its ONE alternate resolve to.
+//
+// A candidate address therefore never consumes a group selection: the flow spends one decision
+// for its primary and at most one for the failover alternate, exactly as a single-address flow
+// does, and each attempt still dials every candidate. Keeping the exemption meant such a flow
+// silently lost the retry the configuration asked for.
 func routeDialDecision(selected adapter.Outbound, metadata *adapter.InboundContext, network string) ([]adapter.Outbound, adapter.FailoverOutboundGroup, error) {
 	owner := routeDialOwner(selected)
-	if len(metadata.DestinationAddresses) > 1 {
-		owner = nil
-	}
 	chain, err := resolveOutbound(selected, metadata, network, owner == nil)
 	if err != nil {
 		return nil, nil, err
