@@ -513,7 +513,15 @@ func BackgroundAllowed(ctx context.Context) bool {
 	if guard == nil {
 		return true
 	}
-	return guard.Level() != LevelCritical
+	// This is a DECISION about whether work may start, not a status read, so it ADVANCES the policy
+	// first - the same rule AcquireFor follows. Level() is deliberately read-only after the M09
+	// split, and a process that is quiet (no admissions) would otherwise keep its applied level at
+	// whatever the last admission saw: the "critical pressure stops periodic work" rule would then
+	// hold only while traffic was already flowing, which is exactly when it matters least.
+	//
+	// The alternative - advancing on a timer - would put the pressure source in a goroutine that
+	// has to exist in every build, for a decision that is already made on a tick.
+	return guard.Advance() != LevelCritical
 }
 
 // clockNow reads the guard's clock, defaulting to the wall clock when the field is unset.
