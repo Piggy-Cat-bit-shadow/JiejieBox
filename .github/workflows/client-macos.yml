@@ -262,6 +262,15 @@ jobs:
           file dist/jiejie-tun-service-darwin-arm64
           echo "PASS: A-line native TUN unit tests and supervisor binary"
 
+      - name: A-line before-red contrast (mutations)
+        # A test that has never been red is not evidence. This step reverts each
+        # load-bearing decision to the pre-fix shape, requires the claiming test to
+        # fail, restores the source and requires it to pass. See the script header.
+        run: |
+          set -euo pipefail
+          export GOOS="$GOOS_TARGET" GOARCH="$GOARCH_TARGET" CGO_ENABLED="$CGO_ENABLED_TARGET"
+          ./scripts/ci/a-native-tun-before-red.sh
+
       - name: build macOS core
         run: |
           set -euo pipefail
