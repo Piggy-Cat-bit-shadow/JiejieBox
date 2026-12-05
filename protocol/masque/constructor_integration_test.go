@@ -128,7 +128,14 @@ func requireHTTP3Client(t *testing.T) {
 }
 func buildTestEndpoint(t *testing.T, router adapter.DNSRouter, serverAddress string, tlsOptions option.OutboundTLSOptions) (adapter.Endpoint, error) {
 	t.Helper()
-	ctx := newTestRegistryContext(router)
+	return buildTestEndpointIn(t, newTestRegistryContext(router), serverAddress, tlsOptions)
+}
+
+// buildTestEndpointIn builds the same endpoint on a context the caller prepared. It exists so a
+// test can install the runtime coordinator the network-generation gate is built from, which is the
+// only dependency the plain helper does not provide.
+func buildTestEndpointIn(t *testing.T, ctx context.Context, serverAddress string, tlsOptions option.OutboundTLSOptions) (adapter.Endpoint, error) {
+	t.Helper()
 	endpointOptions := option.MASQUEClientEndpointOptions{
 		ServerOptions: option.ServerOptions{
 			Server:     serverAddress,

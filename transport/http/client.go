@@ -794,6 +794,42 @@ func (c *Client) dialContext(ctx context.Context, network string, destination M.
 	return c.connectAndClose(ctx, conn, destination)
 }
 
+// HTTP3Verdict is the remembered HTTP/3 failure ladder together with the network generation it
+// belongs to.
+//
+// The three values are ONE fact, which is why they are returned together: BrokenUntil and Backoff
+// are the memory this client carries, and NetworkEpoch is the generation they describe. A caller
+// that reads them separately can observe a window from the generation it has just left.
+type HTTP3Verdict struct {
+	// BrokenUntil is when HTTP/3 may be attempted again; the zero value means "no verdict".
+	BrokenUntil time.Time
+	// Backoff is the current ladder step: the length the last armed window was given.
+	Backoff time.Duration
+	// NetworkEpoch advances once per ResetConnections, so it counts the network transitions this
+	// client has observed.
+	NetworkEpoch uint64
+}
+
+// HTTP3Verdict reports the remembered HTTP/3 verdict for the current network generation.
+//
+// It is a DIAGNOSTIC surface, not a decision one: the dial path reads the same fields directly, and
+// nothing here may be used to decide whether to try HTTP/3. It exists because "a remembered verdict
+// must not outlive the network it described" is a CROSS-LAYER invariant - the clearing happens in
+// ResetConnections, the trigger is another layer's network transition (protocol/masque's generation
+// gate), and only a caller that holds both ends can assert they compose. See
+// protocol/masque/generation_recovery_test.go.
+func (c *Client) HTTP3Verdict() HTTP3Verdict {
+	brokenUntil := c.http3Broken.Load()
+	if brokenUntil == 0 {
+		return HTTP3Verdict{NetworkEpoch: c.networkEpoch.Load()}
+	}
+	return HTTP3Verdict{
+		BrokenUntil:  time.Unix(0, brokenUntil),
+		Backoff:      time.Duration(c.http3Backoff.Load()),
+		NetworkEpoch: c.networkEpoch.Load(),
+	}
+}
+
 // CloseIdleConnections drops the idle HTTP/2 connections. It is the trim action the reference
 // walk calls on an unreferenced outbound: it never dials and never closes a connection carrying a
 // stream. HTTP/3 has no idle-only API and is deliberately untouched.
