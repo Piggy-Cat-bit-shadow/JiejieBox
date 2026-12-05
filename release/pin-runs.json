@@ -1161,12 +1161,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "e81333d975095020b9f9e651d05e68ee0290cb56",
-      "pin": "e81333d975095020b9f9e651d05e68ee0290cb56",
+      "tip": "dbf3c0f82cf316b95f6b5ff754482274fd08c4ff",
+      "pin": "dbf3c0f82cf316b95f6b5ff754482274fd08c4ff",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-06",
-      "note": "0.1.60 final candidate: the lock names the core ec31968c2 with the two AAR digests that run 47559840824 published; the kernel cross-artifact checker (check-android-client-libbox-lock.py) passes against that manifest."
+      "note": "0.1.60 closing candidate: the lock names kernel 16f779667 with the two AAR digests run 47576475021 published (b70d6492..., 3d63d85b...); check-android-client-libbox-lock.py passes against that manifest. Kernel HEAD stays one metadata commit ahead because the digests only exist after the run - the pin records the run id it was measured against."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
