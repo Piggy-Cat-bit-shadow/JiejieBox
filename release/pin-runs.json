@@ -1066,7 +1066,7 @@
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-03",
-      "note": "The pin is the memory-trim wiring, one commit ahead of the tracked branch: it reports the raw onTrimMemory level to the core, keeps the user report-only choice, and verifies the kernel revision of both AARs before building. It lives on feat/memory-trim-wiring and stays pinned ahead of main only until an APK build compiles it; merge it into main and re-record this observation as identical afterwards."
+      "note": "The memory-trim wiring is now on main, not on a side branch: feat/memory-trim-wiring was fast-forwarded in together with the platform-probe-cache commit (9816e00 -> 56273a8), so the pin and the tracked branch are the same commit. It reports the raw onTrimMemory level to the core, keeps the user report-only choice, and verifies the kernel revision of both AARs before building. Still open: libbox.lock.properties keeps three empty provenance values, which the kernel checker treats as a failure but nothing calls yet - one kernel AAR run fills them."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
@@ -1076,7 +1076,7 @@
       "relation": "identical",
       "policy": "report",
       "observed_at": "2026-11-28",
-      "note": "report policy: main is 5 commits ahead (version bumps, Linux package rename); the release keeps the pinned Windows client."
+      "note": "The pin now tracks main (cbd27f73d7 -> 7b682595fa, five commits: version records plus the Linux package rename to sfl and the removal of the /usr/bin/sing-box link). Windows and macOS payloads are unchanged by those five; the Linux package name and that unlink are the visible change, so the next desktop build should assert ACTUAL == 7b682595fa."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-dashboard",
