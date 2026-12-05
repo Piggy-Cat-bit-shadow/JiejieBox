@@ -971,6 +971,8 @@ jobs:
         #                              ROUTE, ADAPTER, DNS, V2RAYXHTTP, MASQUE, DEVICE,
         #                              TAILSCALE, DERP, OPENVPN, OPENCONNECT
         #                              - push, every push
+        #   verify.yml (HTTP step)     HTTP (whole package)
+        #                              - push, every push; see that step's own comment
         #   server-linux-amd64.yml     masque, http, naive, ROUTE, httpclient
         #                              - workflow_dispatch WITH deep_checks=true
         #   client-macos.yml           masque(x2), http, naive, ROUTE, httpclient, TRAFFICSCHED
@@ -1115,3 +1117,29 @@ jobs:
           set -euo pipefail
           tags="$(cat release/DEFAULT_BUILD_TAGS_OTHERS)"
           go test -race -count=1 -timeout 30m -tags "$tags" ./option/...
+
+      - name: race on the HTTP/3 CONNECT-UDP carrier
+        # transport/http was in NO push-time `-race` list. The artifact workflows race it
+        # only behind the manual `deep_checks` input, and run 47520224765 proved the gap:
+        # the macOS deep leg failed "deep check - race tests" with four DATA RACE reports
+        # (two in the HTTP/3 capsule write/close path, two in the CONNECT-UDP test
+        # recorder) while this push gate stayed green, because no step here named the
+        # package at all.
+        #
+        # # Why the whole package and not a -run list of the four failing tests
+        #
+        # A `-run` list would freeze the oracle at today's four test names: renaming or
+        # adding a test would silently drop it, which is the same "green step that ran
+        # nothing" shape this workflow keeps fixing. The whole package is the command the
+        # deep legs run (macOS under the Darwin profile, server-linux under the same
+        # DEFAULT_BUILD_TAGS_OTHERS this step uses), so the push gate and the frozen-SHA
+        # gate now agree on the package and differ only in tag profile where the product
+        # does. Measured on the development host (Linux, go1.27.4, CGO_ENABLED=1):
+        # 109.2 s of test time, 129 s wall including the instrumented test-binary build;
+        # a targeted four-test `-run` was 34.5 s test time / 89 s wall. Both fit the
+        # 30 m job timeout and the 40 m workflow budget; the whole package buys every
+        # other test in it for ~1.5 extra minutes.
+        run: |
+          set -euo pipefail
+          tags="$(cat release/DEFAULT_BUILD_TAGS_OTHERS)"
+          go test -race -count=1 -timeout 20m -tags "$tags" ./transport/http/
