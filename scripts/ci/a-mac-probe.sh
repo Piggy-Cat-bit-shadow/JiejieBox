@@ -89,6 +89,7 @@ cat > "$UTUN_SRC" <<'EOF'
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/ioctl.h>
+#include <unistd.h>
 #include <sys/sys_domain.h>
 #include <sys/kern_control.h>
 #include <net/if_utun.h>
@@ -217,6 +218,30 @@ if cc -o "$APP/Contents/MacOS/AProbed" "$WORK/probed.c" &&
         *"register=ok"*) probe smappservice_adhoc_register accepted ;;
         *) probe smappservice_adhoc_register unknown ;;
     esac
+    # SMAppService may additionally require the app to live in /Applications.
+    # The runner user is in the admin group, so /Applications is writable without
+    # sudo on this host; retry from there to tell "ad-hoc rejected" apart from
+    # "wrong location rejected".
+    if [ -w /Applications ]; then
+        APPS_APP="/Applications/AProbe-$$.app"
+        rm -rf "$APPS_APP"
+        if cp -R "$APP" "$APPS_APP"; then
+            codesign --force --sign - "$APPS_APP" >/dev/null 2>&1 || true
+            say "--- retry from /Applications ---"
+            REG_APPS="$(run_with_timeout 60 "$APPS_APP/Contents/MacOS/AProbe" 2>&1 || echo "AProbe exit=$?")"
+            say "$REG_APPS"
+            case "$REG_APPS" in
+                *"register=ok"*) probe smappservice_applications=accepted ;;
+                *"register=error"*) probe smappservice_applications=rejected ;;
+                *) probe smappservice_applications=unknown ;;
+            esac
+            rm -rf "$APPS_APP"
+        else
+            probe smappservice_applications=copy_failed
+        fi
+    else
+        probe smappservice_applications=/Applications_not_writable
+    fi
     say "--- launchctl print system/io.jiejie.aprobe.daemon ---"
     launchctl print system/io.jiejie.aprobe.daemon 2>&1 | head -8 || true
     say "--- unregister ---"

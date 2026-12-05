@@ -63,6 +63,16 @@ name: macOS arm64
 # changes is ready for validation.
 on:
   workflow_call:
+    # Declared even though the release pipeline never sets it: a called workflow
+    # must declare every input its expressions read, and the product job's
+    # `if: !inputs.probe_only` reads this one. The default keeps release runs on
+    # the product job.
+    inputs:
+      probe_only:
+        description: Run only the A-line macOS probe (diagnostics; never set by the release pipeline)
+        type: boolean
+        required: false
+        default: false
     # Declared, not inherited: kernel-release.yml passes these by name, and GitHub refuses a named
     # secret the called workflow does not declare. APPLE_RUNNER_TOKEN is the runner selector's; the
     # bench pair is what the deep checks read, and it used to arrive through `inherit`.
@@ -85,6 +95,16 @@ on:
         required: false
         default: ''
         type: string
+      probe_only:
+        # Re-runs only the A-line evidence probe. The probe answers host-permission
+        # questions (sudo, GUI session, utun errno, ad-hoc SMAppService, admin
+        # prompt) and costs about a minute, while the product job is ~12 minutes.
+        # When this is true the product job is skipped, so a probe iteration does
+        # not consume a full core validation slot.
+        description: Run only the A-line macOS probe (skip the product job)
+        required: false
+        default: false
+        type: boolean
 
 # `group` includes the MODE as well as the ref, so a manual deep dispatch and a
 # push run for the same ref no longer cancel each other; a newer run of the SAME
@@ -161,7 +181,22 @@ jobs:
           GH_TOKEN: ${{ secrets.APPLE_RUNNER_TOKEN }}
         run: ./scripts/ci/apple-runner.sh
 
+  probe:
+    name: A-line macOS probe
+    # Only when a dispatch asked for it; a release build never pays for it.
+    if: ${{ inputs.probe_only }}
+    needs: select-runner
+    runs-on: ${{ fromJSON(needs.select-runner.outputs.runner) }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: A-line macOS probe (evidence)
+        run: ./scripts/ci/a-mac-probe.sh
+
   macos-arm64:
+    # The product job. A probe-only dispatch skips it; a workflow_call from the
+    # release pipeline has no `probe_only` input and therefore runs it.
+    if: ${{ !inputs.probe_only }}
     # Native macOS runner: a darwin binary cross-compiled on Linux cannot be
     # executed, so none of the runtime verification below would be possible, and
     # the Cronet/CGO profile is not reliably cross-compilable at all.
