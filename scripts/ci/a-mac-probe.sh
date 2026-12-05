@@ -16,9 +16,13 @@
 # so a log alone is enough to re-derive the table in the A report.
 
 set -u
+# This script is EVIDENCE, never a gate: turn off the -e the workflow's bash
+# starts with, so one unexpected non-zero command cannot skip the product steps
+# behind it. Every probe is expected to end with exit 0.
+set +e
 
 say() { printf '%s\n' "$*"; }
-probe() { printf 'PROBE %s=%s\n' "$1" "$2"; }
+probe() { printf 'PROBE %s=%s\n' "$1" "${2-}"; }
 
 # macOS ships no `timeout(1)`. A password sheet is exactly what could hang this
 # probe forever, so run the interactive candidates under our own alarm.
@@ -231,16 +235,16 @@ if cc -o "$APP/Contents/MacOS/AProbed" "$WORK/probed.c" &&
             REG_APPS="$(run_with_timeout 60 "$APPS_APP/Contents/MacOS/AProbe" 2>&1 || echo "AProbe exit=$?")"
             say "$REG_APPS"
             case "$REG_APPS" in
-                *"register=ok"*) probe smappservice_applications=accepted ;;
-                *"register=error"*) probe smappservice_applications=rejected ;;
-                *) probe smappservice_applications=unknown ;;
+                *"register=ok"*) probe smappservice_applications accepted ;;
+                *"register=error"*) probe smappservice_applications rejected ;;
+                *) probe smappservice_applications unknown ;;
             esac
             rm -rf "$APPS_APP"
         else
-            probe smappservice_applications=copy_failed
+            probe smappservice_applications copy_failed
         fi
     else
-        probe smappservice_applications=/Applications_not_writable
+        probe smappservice_applications /Applications_not_writable
     fi
     say "--- launchctl print system/io.jiejie.aprobe.daemon ---"
     launchctl print system/io.jiejie.aprobe.daemon 2>&1 | head -8 || true
