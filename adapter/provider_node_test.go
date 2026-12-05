@@ -55,3 +55,12 @@ func TestProviderNodeReferenceHintIsAppendedNotReplacing(t *testing.T) {
 	require.True(t, strings.HasPrefix(message, "outbound detour not found: p/n"),
 		"the historical message must remain a prefix; got %q", message)
 }
+func TestProviderNodeEmptyDirectHintNamesTheProviderWithoutATimingClaim(t *testing.T) {
+	hint := ProviderNodeEmptyDirectHint("p/n")
+	require.Contains(t, hint, "provider p")
+	require.Contains(t, hint, "node n")
+	require.Contains(t, hint, "plain direct outbound")
+	require.NotContains(t, hint, "AFTER the DNS transports",
+		"the node RESOLVED here, so the publication-order explanation would be false")
+	require.Empty(t, ProviderNodeEmptyDirectHint("ghost"))
+}

@@ -91,3 +91,30 @@ func (o *directTestOutbound) Tag() string            { return o.tag }
 func (o *directTestOutbound) Type() string           { return "direct" }
 func (o *directTestOutbound) IsEmpty() bool          { return false }
 func (o *directTestOutbound) Dependencies() []string { return nil }
+
+// TestAProviderNodePublishedAsAPlainDirectNamesTheProvider is the second pv02 artifact: the node WAS
+// published (an inline provider publishes at construction), and it is a plain `direct`, so the detour
+// is refused for a different reason. The provider and the node are still what the reader needs to see.
+func TestAProviderNodePublishedAsAPlainDirectNamesTheProvider(t *testing.T) {
+	resolved := &resolvingOutboundManager{outbound: &emptyDirectTestOutbound{tag: "p/n"}}
+	detour := NewDetour(resolved, "p/n", false)
+
+	err := InitializeDetour(detour)
+	require.Error(t, err)
+	message := err.Error()
+	require.Contains(t, message, "detour to an empty direct outbound makes no sense")
+	require.Contains(t, message, "provider p", "the provider must be named; got: "+message)
+	require.Contains(t, message, "node n")
+	require.NotContains(t, message, "AFTER the DNS transports",
+		"the node resolved, so the publication-order explanation must not be claimed")
+}
+
+// emptyDirectTestOutbound reports itself empty, which is what a plain `direct` does.
+type emptyDirectTestOutbound struct {
+	adapter.Outbound
+	tag string
+}
+
+func (o *emptyDirectTestOutbound) Tag() string   { return o.tag }
+func (o *emptyDirectTestOutbound) Type() string  { return "direct" }
+func (o *emptyDirectTestOutbound) IsEmpty() bool { return true }

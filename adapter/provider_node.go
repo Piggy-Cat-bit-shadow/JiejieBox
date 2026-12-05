@@ -54,3 +54,20 @@ func ProviderNodeReferenceHint(tag string) string {
 		"so a direct reference to such a node cannot resolve at this point. Reference it through a " +
 		"selector or group fed by that provider, or use a static outbound)"
 }
+
+// ProviderNodeEmptyDirectHint is the same idea for the OTHER refusal a provider node can produce: the
+// node WAS published, and it is a plain `direct` outbound, so making it a detour of the ambient path
+// is the same as configuring no detour at all.
+//
+// The two refusals need different tails: the publication-order hint above would be false here (the
+// node resolved), and this hint would be false there (there is nothing to inspect). It is empty for a
+// tag without the provider shape, so the historical short message stays byte-identical.
+func ProviderNodeEmptyDirectHint(tag string) string {
+	providerTag, nodeTag, ok := ProviderNodeTagShape(tag)
+	if !ok {
+		return ""
+	}
+	return " (provider " + providerTag + " published node " + nodeTag + " as a plain direct outbound, " +
+		"which is the ambient path itself: a detour to it would not change where the query goes. Give " +
+		"the node its own bind/interface options, or reference a real proxy outbound)"
+}
