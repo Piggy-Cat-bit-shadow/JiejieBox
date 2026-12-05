@@ -11,6 +11,7 @@ import (
 
 	"github.com/sagernet/sing-box/experimental/locale"
 	E "github.com/sagernet/sing/common/exceptions"
+	"github.com/sagernet/sing/service/filemanager"
 )
 
 func insecureFeatureError(ctx context.Context, feature string) error {
@@ -110,6 +111,48 @@ func (m *restrictedFileManager) OpenFile(name string, flag int, perm os.FileMode
 		return nil, err
 	}
 	return os.OpenFile(path, flag, perm)
+}
+
+// OpenRoot opens a directory as a confined handle instead of resolving its path
+// a second time from the filesystem root.
+//
+// In restricted mode the only trusted anchor is the working directory the
+// daemon changed into before accepting requests. That directory is opened once,
+// and the path checkPath has already accepted is resolved beneath that handle;
+// a link swapped in after the check cannot leave the working directory because
+// os.Root refuses any resolution that escapes its root. The default manager and
+// the unrestricted mode keep opening the configured path directly, which is
+// what the policy allows there.
+func (m *restrictedFileManager) OpenRoot(path string) (*filemanager.Root, error) {
+	checkedPath, err := m.checkPath(path)
+	if err != nil {
+		return nil, err
+	}
+	if m.daemon.insecureModeEnabled() {
+		root, err := os.OpenRoot(checkedPath)
+		if err != nil {
+			return nil, err
+		}
+		return &filemanager.Root{Root: root}, nil
+	}
+	currentDirectory, err := os.Getwd()
+	if err != nil {
+		return nil, err
+	}
+	relativePath, err := filepath.Rel(currentDirectory, checkedPath)
+	if err != nil {
+		return nil, err
+	}
+	workingDirectoryRoot, err := os.OpenRoot(currentDirectory)
+	if err != nil {
+		return nil, err
+	}
+	defer workingDirectoryRoot.Close()
+	root, err := workingDirectoryRoot.OpenRoot(relativePath)
+	if err != nil {
+		return nil, err
+	}
+	return &filemanager.Root{Root: root}, nil
 }
 
 func (m *restrictedFileManager) Create(name string) (*os.File, error) {

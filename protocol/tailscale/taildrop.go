@@ -165,59 +165,20 @@ func newTaildropManager(ctx context.Context, logger logger.ContextLogger, tag st
 	return manager
 }
 
-// taildropRoot is the receive directory opened as a single directory handle.
+// The receive directory is opened once, as a confined directory handle.
 //
-// Upstream 9ceabd283 reaches the directory through filemanager.OpenRoot, a
-// function added to github.com/sagernet/sing by the same commit. This tree's
-// sing pin predates it, so the same boundary is built from the standard library
-// primitive that function wraps: the directory is opened once and every later
-// name is resolved relative to that handle. os.Root refuses to follow a
-// symbolic link that would leave the root, which is the escape the upstream
-// commit closes - a sender can create a symlink inside the receive directory,
-// and the pre-fix code then opened, stat'ed, renamed and removed through it.
-//
-// The file manager remains the policy boundary for which directory may be
-// opened at all: openRoot stats the configured directory through
-// filemanager.Stat, so the restricted manager still refuses a path outside the
-// working directory when insecure mode is off. (The restrictedFileManager
-// OpenRoot override in experimental/boxdd/insecure_mode_supported.go cannot be
-// declared until the sing pin exposes filemanager.Root; the policy it encodes
-// is what filemanager.Stat applies here.)
-type taildropRoot struct {
-	*os.Root
-}
-
-// ReadDir lists the root directory. os.Root has no ReadDir method; opening "."
-// is the supported way to reach the directory's entries through the handle.
-func (r *taildropRoot) ReadDir(name string) ([]os.DirEntry, error) {
-	directory, err := r.Root.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	entries, err := directory.ReadDir(-1)
-	closeErr := directory.Close()
-	if err != nil {
-		return nil, err
-	}
-	if closeErr != nil {
-		return nil, closeErr
-	}
-	slices.SortFunc(entries, func(left, right os.DirEntry) int {
-		return strings.Compare(left.Name(), right.Name())
-	})
-	return entries, nil
-}
-
-func (m *taildropManager) openRoot() (*taildropRoot, error) {
-	_, err := filemanager.Stat(m.ctx, m.directory)
-	if err != nil {
-		return nil, err
-	}
-	root, err := os.OpenRoot(filemanager.BasePath(m.ctx, m.directory))
-	if err != nil {
-		return nil, err
-	}
-	return &taildropRoot{Root: root}, nil
+// In restricted mode the handle comes from the file manager, which opens it
+// beneath the working directory's own handle: the policy check proves which
+// directory may be used, and the open then resolves that directory relative to
+// the already-open working directory instead of resolving the absolute path a
+// second time. A link swapped in between the two steps therefore cannot leave
+// the working directory - os.Root refuses any resolution that escapes its root.
+// Every later name is resolved relative to this handle, which is what closes
+// the escape a sender's file name or a planted symlink could otherwise use.
+// The default manager and the unrestricted daemon mode open the configured path
+// directly.
+func (m *taildropManager) openRoot() (*filemanager.Root, error) {
+	return filemanager.OpenRoot(m.ctx, m.directory)
 }
 
 func (m *taildropManager) readDirectory() ([]os.DirEntry, error) {
@@ -582,7 +543,7 @@ func (m *taildropManager) putFile(senderID string, senderName string, baseName s
 	return nil
 }
 
-func (m *taildropManager) renamePartial(root *taildropRoot, partialName string, baseName string) (string, error) {
+func (m *taildropManager) renamePartial(root *filemanager.Root, partialName string, baseName string) (string, error) {
 	partialInfo, err := root.Stat(partialName)
 	if err != nil {
 		return "", E.Cause(err, "taildrop: stat partial file")
@@ -619,7 +580,7 @@ func (m *taildropManager) renamePartial(root *taildropRoot, partialName string, 
 	return "", E.New("taildrop: too many rename attempts for ", baseName)
 }
 
-func filesIdentical(root *taildropRoot, leftName string, rightName string, leftSize int64) (bool, error) {
+func filesIdentical(root *filemanager.Root, leftName string, rightName string, leftSize int64) (bool, error) {
 	rightInfo, err := root.Stat(rightName)
 	if err != nil {
 		return false, err
@@ -638,7 +599,7 @@ func filesIdentical(root *taildropRoot, leftName string, rightName string, leftS
 	return leftSum == rightSum, nil
 }
 
-func fileChecksum(root *taildropRoot, name string) ([sha256.Size]byte, error) {
+func fileChecksum(root *filemanager.Root, name string) ([sha256.Size]byte, error) {
 	var sum [sha256.Size]byte
 	file, err := root.Open(name)
 	if err != nil {

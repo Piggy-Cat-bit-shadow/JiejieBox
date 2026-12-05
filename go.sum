@@ -76,8 +76,8 @@ github.com/Piggy-Cat-bit-shadow/mieru/v3 v3.39.1-0.20261202093423-68aa038ab582 h
 github.com/Piggy-Cat-bit-shadow/mieru/v3 v3.39.1-0.20261202093423-68aa038ab582/go.mod h1:zJBUCsi5rxyvHM8fjFf+GLaEl4OEjjBXr1s5F6Qd3hM=
 github.com/Piggy-Cat-bit-shadow/quic-go v0.61.1-0.20261202051618-5dcec28705e3 h1:EVHTAtwM1yvTK/olhDWnMRpjKh9be1/lFBm5GzoVXI4=
 github.com/Piggy-Cat-bit-shadow/quic-go v0.61.1-0.20261202051618-5dcec28705e3/go.mod h1:GsXBH6ah5arLHN3DvgStVdgyDwYvFm5pLFseLsc3NeU=
-github.com/Piggy-Cat-bit-shadow/sing v0.9.6-0.20261202045259-0b1cc6d4448f h1:jSRyj1yoRmOzx+M4FHCsV4SgHQxXyJ5W6YDk8P+i6F8=
-github.com/Piggy-Cat-bit-shadow/sing v0.9.6-0.20261202045259-0b1cc6d4448f/go.mod h1:K3Owt3xPhHugvlnlPPxZJ/exXdaJfEPOTNorGk4AXjo=
+github.com/Piggy-Cat-bit-shadow/sing v0.9.6-0.20261205042541-dd446587d3fa h1:1RlVuTr+Lqqyfui2ywfK8eewbjAGKLuLHlVgPl9PBpw=
+github.com/Piggy-Cat-bit-shadow/sing v0.9.6-0.20261205042541-dd446587d3fa/go.mod h1:K3Owt3xPhHugvlnlPPxZJ/exXdaJfEPOTNorGk4AXjo=
 github.com/Piggy-Cat-bit-shadow/sing-anytls v0.0.0-20261204215315-63e840ef247f h1:DK3A/3d7mhL+4mx1RzPDyqFtgn9CtvPDf9csiZg4p2A=
 github.com/Piggy-Cat-bit-shadow/sing-anytls v0.0.0-20261204215315-63e840ef247f/go.mod h1:ZjH8X9awKp6xdfgbJJZXH76Q0RNbDxxV/fgkXvt083o=
 github.com/Piggy-Cat-bit-shadow/sing-quic v0.7.2-0.20261205010658-b1bdd25bdc71 h1:j+A4b70VsaQyIMLHYZAAaD2OnnZOQANHBJSugdJR9Lo=
