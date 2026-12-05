@@ -1081,7 +1081,7 @@ func (g *LoadBalance) DialWithFailover(ctx context.Context, metadata *adapter.In
 			// for the reason stated where the marker is read.
 			g.recordPenalty(alternate)
 		}
-		if spentLastAlternate && !failoverExhausted(err) {
+		if spentLastAlternate {
 			// The flow's last attempt at this level is gone, so the group that chose this one
 			// has to decide whether to reclaim the alternate and replace the whole chain. The
 			// marker must carry the failure that DECIDES the flow: the ordinary shape is two
@@ -1092,14 +1092,20 @@ func (g *LoadBalance) DialWithFailover(ctx context.Context, metadata *adapter.In
 			// member could help" after the decisive attempt had already proved it cannot, and
 			// the ancestor would spend its reclaim on a destination that answered.
 			//
-			// A failure that already carries the fact (a nested group deeper in the chain
-			// reported its own exhaustion) is returned as it is: one marker is enough, and
-			// stacking a second would only make the chain noisier.
-			cause := err
+			// The rule is asked at THIS level even when the primary error already carries the
+			// fact (a nested group deeper in the chain reported its own exhaustion), because
+			// THIS level is the one that spent the flow's last alternate: its alternate's
+			// result is what decides the flow. A retryable nested marker is still returned as
+			// it is - one marker is enough, and stacking a second would only make the chain
+			// noisier - but a decisive alternate replaces that marker's cause. Without the
+			// replacement the three-level shape would report the innermost retryable first-hop
+			// refusal for a flow that ended on a target-side answer one level up.
 			if !RetryThisFlow(alternateErr) {
-				cause = alternateErr
+				return nil, &failoverExhaustedError{cause: alternateErr}
 			}
-			return nil, &failoverExhaustedError{cause: cause}
+			if !failoverExhausted(err) {
+				return nil, &failoverExhaustedError{cause: err}
+			}
 		}
 		return nil, err
 	}
