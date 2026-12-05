@@ -14,6 +14,8 @@ const (
 	extensionsHeaderLen     int    = 2
 	extensionHeaderLen      int    = 4
 	sniExtensionHeaderLen   int    = 5
+	dummyCCSRecordLen       int    = 6
+	changeCipherSpecType    uint8  = 20
 	contentType             uint8  = 22
 	handshakeType           uint8  = 1
 	sniExtensionType        uint16 = 0
@@ -29,6 +31,14 @@ type MyServerName struct {
 	ExtensionsListLengthIndex int
 }
 
+// IndexTLSServerName finds the SNI in the first TLS record of payload.
+//
+// The handshake is indexed against the record's declared length, not against
+// everything after its header. A write may carry more than the ClientHello - a
+// TLS 1.3 client coalesces its next records into the same write, and the
+// post-HelloRetryRequest flight may carry a dummy ChangeCipherSpec in front of
+// the second ClientHello - and requiring the handshake to be the whole tail made
+// the SNI unfindable exactly in those cases (upstream b954b3563).
 func IndexTLSServerName(payload []byte) *MyServerName {
 	if len(payload) < recordLayerHeaderLen || payload[0] != contentType {
 		return nil
@@ -37,7 +47,7 @@ func IndexTLSServerName(payload []byte) *MyServerName {
 	if len(payload) < recordLayerHeaderLen+int(segmentLen) {
 		return nil
 	}
-	serverName := indexTLSServerNameFromHandshake(payload[recordLayerHeaderLen:])
+	serverName := indexTLSServerNameFromHandshake(payload[recordLayerHeaderLen : recordLayerHeaderLen+int(segmentLen)])
 	if serverName == nil {
 		return nil
 	}
@@ -133,4 +143,24 @@ func indexTLSServerNameFromExtensions(exs []byte) *MyServerName {
 		currentIndex += 4 + int(exLen)
 	}
 	return nil
+}
+
+// isDummyChangeCipherSpec reports whether payload starts with a ChangeCipherSpec
+// record of the shape a TLS 1.3 client sends for middlebox compatibility: the
+// legacy TLS 1.0-1.2 record version and the single byte 0x01.
+//
+// A HelloRetryRequest makes the client send that record immediately before the
+// second ClientHello (crypto/tls sendDummyChangeCipherSpec). The 6 bytes are not
+// part of the handshake the fragmenter rewrites, but they do sit in front of it,
+// so they have to be recognised and carried through unchanged instead of being
+// parsed as the ClientHello header.
+func isDummyChangeCipherSpec(payload []byte) bool {
+	if len(payload) < dummyCCSRecordLen || payload[0] != changeCipherSpecType {
+		return false
+	}
+	tlsVersion := binary.BigEndian.Uint16(payload[1:3])
+	if tlsVersion&tlsVersionBitmask != 0x0300 && tlsVersion != tls13 {
+		return false
+	}
+	return payload[3] == 0x00 && payload[4] == 0x01 && payload[5] == 0x01
 }
