@@ -118,9 +118,32 @@ unsigned_structure() {
         *.ipa) ;;
         *) problem "$(basename "$path") does not end in .ipa" ;;
       esac
-      # An IPA is a ZIP with the app under Payload/. `unzip -l` reads the central directory, so a
-      # truncated archive is refused without unpacking anything.
-      if unzip -l "$path" 2>/dev/null | awk '$4 ~ /^Payload\/[^/]+[.]app\// { found = 1 } END { exit !found }'; then
+      # An IPA is a ZIP with the app under Payload/. The central directory is read rather than the
+      # payload, so a truncated archive is refused without unpacking anything.
+      #
+      # `unzip` is not guaranteed: the macOS runner image this pipeline uses has been measured
+      # without it (run 47531355308, apple/libbox: the accept case failed while the missing-artifact
+      # and no-Payload cases passed, which is what a missing LISTER looks like). python3 is present
+      # wherever this pipeline runs and reads the same central directory, so the check asks either
+      # one and fails only when neither can answer.
+      ipa_names=""
+      if command -v unzip >/dev/null 2>&1; then
+        ipa_names="$(unzip -l "$path" 2>/dev/null || true)"
+      fi
+      if [ -z "$ipa_names" ] && command -v python3 >/dev/null 2>&1; then
+        ipa_names="$(python3 - "$path" <<'PY' 2>/dev/null || true
+import sys, zipfile
+try:
+    with zipfile.ZipFile(sys.argv[1]) as archive:
+        print("\n".join(archive.namelist()))
+except Exception:
+    pass
+PY
+)"
+      fi
+      if [ -z "$ipa_names" ]; then
+        problem "$(basename "$path") could not be listed (neither unzip nor python3 is available)"
+      elif printf '%s\n' "$ipa_names" | grep -Eq '(^|/)Payload/[^/]+\.app/'; then
         note "ZIP structure: Payload/*.app present"
       else
         problem "$(basename "$path") holds no Payload/*.app entry"

@@ -34,11 +34,16 @@ TEST_BASE="com.example.jiejiebox"
 check() {
   local name="$1"
   shift
-  if "$@" >/dev/null 2>&1; then
+  local output
+  if output="$("$@" 2>&1)"; then
     echo "  PASS: $name"
     pass=$((pass + 1))
   else
     echo "  FAIL: $name" >&2
+    # Print what the command actually said. A silent failure here costs a full
+    # Apple-pipeline round trip to diagnose, and the reason ("no unzip", "not a
+    # ZIP", "no Payload/...") is always in the output.
+    printf '%s\n' "$output" | tail -6 | sed 's/^/      | /' >&2
     fail=$((fail + 1))
   fi
 }
@@ -47,8 +52,10 @@ check() {
 expects_fail() {
   local name="$1"
   shift
-  if "$@" >/dev/null 2>&1; then
+  local output
+  if output="$("$@" 2>&1)"; then
     echo "  FAIL: $name (expected failure, but it succeeded)" >&2
+    printf '%s\n' "$output" | tail -6 | sed 's/^/      | /' >&2
     fail=$((fail + 1))
   else
     echo "  PASS: $name"
