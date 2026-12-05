@@ -424,11 +424,20 @@ type loadBalancePenalties struct {
 
 // loadBalanceAttempt is everything the strategies and the retry must agree on for one
 // selection: which member a retry may not choose again, whether health filtering is
-// suspended, and the failure ledger's view.
+// suspended, whether the nested-unavailability filter is suspended, and the failure ledger's view.
 type loadBalanceAttempt struct {
 	ignoreHealth bool
-	penalties    loadBalancePenalties
-	exclude      adapter.Outbound
+	// ignoreUnavailable suspends the nested-group unavailability filter for this selection.
+	//
+	// The filter is a PREFERENCE about which member to try first, and it is the only one of the
+	// three that reads evidence held by another group. It is suspended for the same reason health
+	// filtering is: a group must dial somebody, so a fact that would leave the selection with
+	// nobody to dial is ignored rather than turned into a refusal. It is also suspended when the
+	// other two filters have jointly removed every alternative - a state neither of them can see
+	// on its own; see attempt.
+	ignoreUnavailable bool
+	penalties         loadBalancePenalties
+	exclude           adapter.Outbound
 }
 
 // countOf reports the member's live penalty count, or zero when it has none, its record
@@ -555,6 +564,12 @@ func (g *LoadBalance) emergencyOrder(members []adapter.Outbound, network string,
 		if !common.Contains(member.Network(), network) {
 			continue
 		}
+		if !attempt.ignoreUnavailable && unavailableMember(member, network) {
+			// The same candidate test the walk applies, so the rank list cannot name a member
+			// the walk would then skip: a nested group whose whole list is exhausted is ranked
+			// out only while this selection has somewhere else to go.
+			continue
+		}
 		if g.url != "" && !attempt.ignoreHealth && !g.healthy(member, network) {
 			continue
 		}
@@ -664,6 +679,90 @@ func (g *LoadBalance) recordProofOfLife(member adapter.Outbound) {
 		entries[existingTag] = entry
 	}
 	g.penalties.Store(&loadBalancePenaltyTable{generation: current.generation, entries: entries})
+}
+
+// GroupUnavailable implements adapter.GroupUnavailableReporter.
+//
+// It answers one question for a PARENT group: does this group currently have any member its own
+// filter would prefer to dial? The answer is derived from the live-dial ledger this group already
+// keeps for its own selection - no new counter, no new window and no new state machine - and it is
+// true exactly while EVERY member that can carry the network has a live record at or above the
+// demotion threshold, in the current network generation.
+//
+// # Why the threshold, and not "has ever failed"
+//
+// The per-member threshold is the tree's existing, deliberately conservative answer to "is this
+// member still worth choosing first?", and a group-level claim must not be built from weaker
+// evidence than the member-level one: one refusal is as likely to be a transient on a working path
+// as a dead endpoint, which is why `loadBalancePenaltyThreshold` is three and why a timeout never
+// counts at all. "Every member is at or above the threshold" is therefore the first moment the
+// group's own selection has NO preferred member left - it fail-opens and dials a demoted member,
+// because a group must carry the flow rather than refuse it - and that is precisely the moment a
+// parent can start by choosing someone else.
+//
+// # Why this is not the penalty the outer group must not record
+//
+// The inner ledger already owns every verdict about the member that dialled; this function only
+// REPORTS the state of that ledger. No count moves, no record is written, and the outer group's
+// ledger stays empty for the nested member. That distinction is what keeps a failure from being
+// counted twice while still letting the outer group learn something true about the nested one.
+//
+// # Recovery
+//
+// The fact stops holding when ONE member leaves its window, which happens on the ledger's own
+// recovery: a successful dial clears that member's record (recordProofOfLife), a record expires
+// after `loadBalancePenaltyTTL`, or a network-generation change drops the whole table. `Until`
+// names the earliest expiry, so a group that is never chosen again returns to the rotation without
+// any sweeper, timer or callback. The group is never locked out: a parent with no other candidate
+// still dials it, which is also how a success can clear the record instead of waiting for the TTL.
+func (g *LoadBalance) GroupUnavailable(network string) (adapter.GroupUnavailability, bool) {
+	if !g.failover {
+		// An unopted group keeps no ledger, so it has no evidence to publish. This is also what
+		// preserves the compatibility guarantee: an existing configuration's group can never be
+		// skipped by a fact it did not opt into producing.
+		return adapter.GroupUnavailability{}, false
+	}
+	members := g.snapshot()
+	if len(members) == 0 {
+		return adapter.GroupUnavailability{}, false
+	}
+	table := g.penalties.Load()
+	if table == nil || table.generation != g.epoch() {
+		// No failure has ever been recorded, or the records belong to a network generation that no
+		// longer exists. Both mean "nothing current to report", exactly as penaltySelection reads
+		// them.
+		return adapter.GroupUnavailability{}, false
+	}
+	now := g.now()
+	var fact adapter.GroupUnavailability
+	capable := 0
+	for _, member := range members {
+		if !common.Contains(member.Network(), network) {
+			continue
+		}
+		capable++
+		entry, loaded := table.entries[member.Tag()]
+		if !loaded || !now.Before(entry.expiresAt) {
+			// One member is outside its failure window, so this group still has something its own
+			// selection would prefer. A group-level fact made from the OTHER members would claim
+			// more than the evidence supports.
+			return adapter.GroupUnavailability{}, false
+		}
+		if entry.count < loadBalancePenaltyThreshold {
+			return adapter.GroupUnavailability{}, false
+		}
+		if capable == 1 || entry.count < fact.Failures {
+			fact.Failures = entry.count
+		}
+		if capable == 1 || entry.expiresAt.Before(fact.Until) {
+			fact.Until = entry.expiresAt
+		}
+	}
+	if capable == 0 {
+		return adapter.GroupUnavailability{}, false
+	}
+	fact.Members = capable
+	return fact, true
 }
 
 // loadBalanceRetestValve throttles the forced health round a demotion asks for.

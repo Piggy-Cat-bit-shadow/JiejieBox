@@ -127,10 +127,21 @@ func TestNestedNodeSideFailureStillPenalisesTheMember(t *testing.T) {
 			"the nested group owns the failure of the leaf it dialled")
 		require.Equal(t, 0, penaltyCountOf(topology.outer, "inner"),
 			"the outer group must not count the same failure a second time")
+		// The outer choice still moves, but for the reason the outer ledger cannot express: after
+		// three flows the nested list has no member its own filter would prefer, and the nested
+		// group PUBLISHES that fact (adapter.GroupUnavailability) instead of the outer group
+		// inventing a penalty against a wrapper that never dialled. The penalty assertion above is
+		// the part this control exists for, and it is unchanged: a real node-side failure is still
+		// recorded, exactly once, by the group that owns the dial.
+		fact, unavailable := topology.inner.GroupUnavailable(N.NetworkTCP)
+		require.True(t, unavailable,
+			"the nested group reports that every member is in its failure window")
+		require.Equal(t, loadBalancePenaltyThreshold, fact.Failures,
+			"the fact carries the ledger's own count; it is not a second, invented one")
 		selected := topology.outer.SelectForFlow(failoverMetadata("example.com"), N.NetworkTCP, false)
 		require.NotNil(t, selected)
-		require.Equal(t, "inner", selected.Tag(),
-			"the outer member itself was not found failing")
+		require.Equal(t, "alternate", selected.Tag(),
+			"the outer group starts on its other member because of the published fact, not because of a penalty")
 	})
 }
 

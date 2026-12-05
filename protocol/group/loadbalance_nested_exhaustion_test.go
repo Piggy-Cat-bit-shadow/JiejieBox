@@ -35,6 +35,7 @@ import (
 // refusal is the member's own first hop refusing (the target-side case is covered separately in
 // loadbalance_penalty_attribution_test.go and must stay unpenalised).
 type doubleDeadNestedTopology struct {
+	harness *failoverHarness
 	outer   *LoadBalance
 	inner   *LoadBalance
 	deadOne *stubOutbound
@@ -61,7 +62,7 @@ func newDoubleDeadNestedTopology(t *testing.T) doubleDeadNestedTopology {
 		Failover:  true,
 		Outbounds: []string{"inner", "proxy-healthy"},
 	})
-	return doubleDeadNestedTopology{outer: outer, inner: inner, deadOne: deadOne, deadTwo: deadTwo, healthy: healthy}
+	return doubleDeadNestedTopology{harness: harness, outer: outer, inner: inner, deadOne: deadOne, deadTwo: deadTwo, healthy: healthy}
 }
 
 // selectorOver builds a real Selector over the harness manager, which is what a configuration

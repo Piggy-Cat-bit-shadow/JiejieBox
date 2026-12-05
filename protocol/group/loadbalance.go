@@ -32,10 +32,11 @@ func RegisterLoadBalance(registry *outbound.Registry) {
 }
 
 var (
-	_ adapter.OutboundGroup          = (*LoadBalance)(nil)
-	_ adapter.FlowAwareOutboundGroup = (*LoadBalance)(nil)
-	_ adapter.FailoverOutboundGroup  = (*LoadBalance)(nil)
-	_ adapter.Referrer               = (*LoadBalance)(nil)
+	_ adapter.OutboundGroup            = (*LoadBalance)(nil)
+	_ adapter.FlowAwareOutboundGroup   = (*LoadBalance)(nil)
+	_ adapter.FailoverOutboundGroup    = (*LoadBalance)(nil)
+	_ adapter.GroupUnavailableReporter = (*LoadBalance)(nil)
+	_ adapter.Referrer                 = (*LoadBalance)(nil)
 	// A balancing group may be kept out of the client's group list while staying a full group.
 	_ adapter.HiddenOutboundGroup = (*LoadBalance)(nil)
 	_ D.ParallelNetworkDialer     = (*LoadBalance)(nil)
@@ -311,13 +312,43 @@ func (g *LoadBalance) selectForFlow(members []adapter.Outbound, metadata *adapte
 // exclude is the member a retry may not choose again. It is a member of the group, NOT a
 // health or penalty fact: one path-dead failure is well below the demotion threshold, and
 // the retry must move off the failed member anyway, or it would dial the same node twice.
+//
+// # Why the unavailability filter is decided last
+//
+// Health and the failure ledger are computed from THIS group's own evidence, and each of them
+// already falls open only when IT would leave nobody - which is why the two can be combined: the
+// penalty view is computed against the health decision. The nested-unavailability fact is read from
+// ANOTHER group's ledger, so neither of those can account for it, and the combination can leave
+// nobody in a state each filter considers fine on its own:
+//
+//	member A  available here, but its own list is exhausted   -> excluded by the fact
+//	member B  demoted here, but its own list is fine          -> excluded by the ledger
+//
+// Each filter found an alternative; together they found none. Refusing the flow there would be a
+// regression this filter introduced, so it yields to the pre-existing two: the fact is a preference
+// about which member to try FIRST, and the invariant that a group with a reachable member still
+// dials one outranks it.
 func (g *LoadBalance) attempt(members []adapter.Outbound, network string, exclude adapter.Outbound) loadBalanceAttempt {
 	ignoreHealth := g.noHealthyCandidate(members, network, exclude)
-	return loadBalanceAttempt{
+	attempt := loadBalanceAttempt{
 		ignoreHealth: ignoreHealth,
 		penalties:    g.penaltySelection(members, network, ignoreHealth, exclude),
 		exclude:      exclude,
+		// A group that did not opt into failover keeps the pre-capability selection exactly: the
+		// fact is produced by, and consumed as part of, the failover behaviour, so a configuration
+		// that never asked for it is never moved by another group's ledger. This is the same
+		// opt-in rule the retry itself follows, applied to the one place the fact could otherwise
+		// change an existing configuration's first choice.
+		ignoreUnavailable: !g.failover,
 	}
+	if g.failover {
+		ignoreUnavailable, availabilityEngaged := availabilityFilter(members, network, exclude)
+		if availabilityEngaged && !ignoreUnavailable && !g.hasCandidate(members, network, attempt) {
+			ignoreUnavailable = true
+		}
+		attempt.ignoreUnavailable = ignoreUnavailable
+	}
+	return attempt
 }
 
 // selectRoundRobin returns the next member in rotation.
@@ -404,6 +435,69 @@ func (g *LoadBalance) noHealthyCandidate(members []adapter.Outbound, network str
 	return true
 }
 
+// availabilityFilter reports whether every member this selection could choose has published an
+// unavailability fact, and whether any member published one at all.
+//
+// # Why a group's own exhaustion is a fact its parent can read
+//
+// A nested failover group is ONE member of this group, and it dials its own members itself. When
+// every one of its members is at or above its demotion threshold, the parent has no node-side
+// evidence against the wrapper - it never dialled, so no penalty can be recorded - and without this
+// fact it keeps choosing the exhausted nested list as its primary on every flow. Each flow then
+// pays the nested group's full internal retry before the parent is allowed to replace it. The fact
+// lets the parent START somewhere else, which is the difference between a flow that costs one
+// wasted dial and a flow that costs the whole nested chain.
+//
+// # Why it is a preference, not an exclusion
+//
+// The second result is what lets attempt suspend the filter when the other two have jointly left
+// nobody: a fact that would turn into a refusal is ignored instead. The nested group stays
+// dialable as an alternate, stays in the rotation for its own recovery (one success clears its
+// ledger; the records also expire), and a parent that lists nothing else still chooses it. The
+// caller decides; this only describes.
+func availabilityFilter(members []adapter.Outbound, network string, exclude adapter.Outbound) (ignore bool, engaged bool) {
+	capable := 0
+	available := 0
+	for _, member := range members {
+		if member == exclude || !common.Contains(member.Network(), network) {
+			continue
+		}
+		capable++
+		if unavailableMember(member, network) {
+			engaged = true
+			continue
+		}
+		available++
+	}
+	return capable > 0 && available == 0, engaged
+}
+
+// unavailableMember reports whether this member is a group that has published an unavailability
+// fact for this network.
+//
+// The assertion is on the OUTBOUND, and the fact is read fresh on every call rather than cached:
+// the group recomputes it from its own ledger, so the answer cannot outlive the records it
+// describes. A member that is not a group, or a group that did not opt into the ledger, simply
+// does not implement the interface and can never be skipped by this fact.
+func unavailableMember(member adapter.Outbound, network string) bool {
+	reporter, isReporter := member.(adapter.GroupUnavailableReporter)
+	if !isReporter {
+		return false
+	}
+	_, unavailable := reporter.GroupUnavailable(network)
+	return unavailable
+}
+
+// hasCandidate reports whether at least one member may serve this flow under a prepared attempt.
+func (g *LoadBalance) hasCandidate(members []adapter.Outbound, network string, attempt loadBalanceAttempt) bool {
+	for _, member := range members {
+		if g.isCandidate(member, network, attempt) {
+			return true
+		}
+	}
+	return false
+}
+
 // selectByHash pins a destination identity to a member.
 //
 // The bucket space is the member list, NOT the candidate set, so that a member becoming
@@ -477,6 +571,15 @@ func (g *LoadBalance) isCandidate(member adapter.Outbound, network string, attem
 		return false
 	}
 	if !common.Contains(member.Network(), network) {
+		return false
+	}
+	if !attempt.ignoreUnavailable && unavailableMember(member, network) {
+		// A nested group has said that every member of ITS list is in its failure window. This
+		// group has no verdict of its own about the wrapper - it never dialled, so no penalty can
+		// exist - so without this the exhausted list is chosen first on every flow and each flow
+		// pays the nested retry before this group is allowed to fall back. It is a preference:
+		// attempt suspends the filter as soon as it would leave nobody, and the group is still a
+		// candidate when it is the only one.
 		return false
 	}
 	if attempt.penalties.demotes(member) {
