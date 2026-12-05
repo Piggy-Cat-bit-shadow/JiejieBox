@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -83,7 +84,23 @@ func (h *connectUDPSetupHandler) NewPacketConnectionEx(_ context.Context, conn N
 }
 
 // flushingRecorder is a ResponseWriter for the HTTP/2 and HTTP/3 carriers.
+//
+// # Why status, body and flushed are lock-guarded
+//
+// The H2/H3 success tests drive serveConnectUDP on its own goroutine (the handler
+// writes the 200 once the silent target is established) and poll for the status
+// from the test goroutine. Without the lock that poll is a read/write data race on
+// status, which the race detector reports as a second, unrelated root cause next to
+// the production one in the same package. body and flushed are written on the same
+// handler path, so they take the same lock instead of leaving the next poller a
+// new race to find.
+//
+// header is deliberately NOT guarded: it is mutated only by the handler goroutine,
+// and every test reads it after that goroutine has finished (synchronous call or a
+// channel receive), so a lock around Header() would protect nothing it could
+// actually cover - callers use the map outside the call.
 type flushingRecorder struct {
+	access  sync.Mutex
 	header  http.Header
 	status  int
 	body    []byte
@@ -97,12 +114,16 @@ func newFlushingRecorder() *flushingRecorder {
 func (r *flushingRecorder) Header() http.Header { return r.header }
 
 func (r *flushingRecorder) WriteHeader(statusCode int) {
+	r.access.Lock()
+	defer r.access.Unlock()
 	if r.status == 0 {
 		r.status = statusCode
 	}
 }
 
 func (r *flushingRecorder) Write(p []byte) (int, error) {
+	r.access.Lock()
+	defer r.access.Unlock()
 	if r.status == 0 {
 		r.status = http.StatusOK
 	}
@@ -110,7 +131,19 @@ func (r *flushingRecorder) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (r *flushingRecorder) Flush() { r.flushed = true }
+func (r *flushingRecorder) Flush() {
+	r.access.Lock()
+	defer r.access.Unlock()
+	r.flushed = true
+}
+
+// Status reports the recorded status code, or zero if none was written yet. It is
+// safe to call while serveConnectUDP is still running.
+func (r *flushingRecorder) Status() int {
+	r.access.Lock()
+	defer r.access.Unlock()
+	return r.status
+}
 
 const connectUDPTestPath = connectUDPPathPrefix + "192.0.2.1/9/"
 
@@ -274,8 +307,8 @@ func TestConnectUDPH2SuccessIsOK(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the target socket was never established")
 	}
-	require.Eventually(t, func() bool { return recorder.status != 0 }, 5*time.Second, time.Millisecond)
-	require.Equal(t, http.StatusOK, recorder.status)
+	require.Eventually(t, func() bool { return recorder.Status() != 0 }, 5*time.Second, time.Millisecond)
+	require.Equal(t, http.StatusOK, recorder.Status())
 	close(release)
 	<-done
 }
@@ -300,8 +333,8 @@ func TestConnectUDPH3SuccessIsOK(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the target socket was never established")
 	}
-	require.Eventually(t, func() bool { return recorder.status != 0 }, 5*time.Second, time.Millisecond)
-	require.Equal(t, http.StatusOK, recorder.status)
+	require.Eventually(t, func() bool { return recorder.Status() != 0 }, 5*time.Second, time.Millisecond)
+	require.Equal(t, http.StatusOK, recorder.Status())
 	close(release)
 	cancel()
 	select {
