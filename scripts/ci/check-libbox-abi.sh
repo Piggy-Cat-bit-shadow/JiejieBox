@@ -168,7 +168,15 @@ PROJECT_GOMOBILE_VERSION="$(cd "$repo_root" && go list -m -f '{{.Version}}' gith
 # `./gradlew :app:compilePlayDebugKotlin` could not start. Re-run it before the next client
 # release; the two AAR revisions and their digests are checked separately by
 # scripts/ci/check-android-client-libbox-lock.py and the client's own preBuild gate.
-VERIFIED_ANDROID_SHA="337641bfb237d6edcdec0b8de7d65873844c2605"
+#
+# Moved to 56273a80 on 2026-12-05, when the client's memory-trim line was fast-forwarded into
+# `main` and the product gitlink moved with it (337641bf was a branch tip, which is why the pin
+# was not on the line the client maintains). The delta is the platform-probe-cache commit on top
+# of the same memory-trim tree: the auto-redirect capability answer stops blocking, so the ABI
+# surface the contract describes is unchanged. Layer 4 was RUN against the new revision, not
+# inherited: 311 Kotlin files, 3 interface methods, zero violations, same as the previous value.
+# The Kotlin compile is still NOT_RUN here for the same reason as above.
+VERIFIED_ANDROID_SHA="56273a8038e179dcf1cfed1492260a81789e875b"
 # Moved from 90a0e9aef when the Apple gitlink advanced to d05249121, because the two must
 # be the same commit or this gate fails - which is exactly what it did.
 #
