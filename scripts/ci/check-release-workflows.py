@@ -143,6 +143,10 @@ def check_release():
 
     report("release.yml: stages the desktop installer",
            "release-artifacts.sh desktop" in text)
+    report("release.yml: stages the macOS DMG",
+           "release-artifacts.sh macos-dmg" in text)
+    report("release.yml: verifies the macOS DMG from its own record",
+           "--macos-dmg-dir" in text and "--macos-dmg-records" in text)
     report("release.yml: verifies the desktop installer's provenance",
            "--desktop-dir" in text and "--version" in text)
     report("release.yml: enforces the upload contract before publishing",
@@ -180,6 +184,13 @@ def check_release():
     report("release.yml: the publish step holds no second copy of the asset list",
            "Jiejiebox-v${version}-windows-x64.exe" not in publish_step
            and "jiejie-sing-box-linux-amd64-${tag}.tar.gz" not in publish_step)
+    # The macOS DMG's name is derived in `release-artifacts.sh` (from the version) and nowhere
+    # else. A literal here - in the publish step or anywhere in the workflow - would be a second
+    # owner of that name, which is exactly how v0.1.8 shipped six assets against a contract of
+    # seven. The staging step finds the file by extension and `flatten` renames it, so this must
+    # stay zero.
+    report("release.yml: carries no literal macOS DMG asset name",
+           "jiejiebox-macos-arm64-" not in text)
     # Read-back through the contract, by name, from the API - and asserted on the DRAFT before the
     # release is exposed, which is what makes a missing asset stop at a draft.
     report("release.yml: the published set is proved by the contract, by name",
@@ -1107,8 +1118,11 @@ def check_gh_token():
     jobs = workflow.get("jobs") or {}
 
     # Derived by reading release-artifacts.sh, not guessed: `resolve_workflow_id` and `newest_run`
-    # are the only API readers, and `download`/`desktop` shell out to `gh run download`.
-    api_subcommands = {"evidence", "plan", "download", "desktop"}
+    # are the only API readers, and `download`/`desktop`/`macos-dmg` shell out to `gh run download`.
+    # `macos-dmg` is here because it resolves a workflow and lists a run's artifacts before
+    # downloading one; leaving it out would let a future edit drop the step's GH_TOKEN and fail the
+    # step with a message naming the workflow rather than the token.
+    api_subcommands = {"evidence", "plan", "download", "desktop", "macos-dmg"}
 
     offenders = []
     authenticated = 0
