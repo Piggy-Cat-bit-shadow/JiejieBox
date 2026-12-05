@@ -93,6 +93,11 @@ on:
       - "scripts/ci/test-desktop-release-version.py"
       - "scripts/ci/prepare-desktop-client.sh"
       - "scripts/ci/test-desktop-client-root.sh"
+      # The macOS native-TUN service installer is a release-path input: the DMG
+      # ships it, and a second run with the same owner is the supported upgrade.
+      # Both the installer and its behavioural suite must trigger this workflow.
+      - "scripts/macos/install-tun-service.sh"
+      - "scripts/ci/test-macos-service-install.sh"
       - "scripts/ci/check-desktop-source-identity.sh"
       - "scripts/ci/test-desktop-source-identity.sh"
       - "scripts/ci/require-executed-coverage.sh"
@@ -421,6 +426,14 @@ jobs:
             fi
             echo "syntax OK: $f"
           done
+          for f in scripts/macos/install-tun-service.sh \
+                   scripts/ci/test-macos-service-install.sh; do
+            if ! bash -n "$f"; then
+              echo "FAIL: $f does not parse" >&2
+              exit 1
+            fi
+            echo "syntax OK: $f"
+          done
 
       - name: the publish gate actually refuses bad candidates
         if: always()
@@ -492,6 +505,20 @@ jobs:
           # This step EXECUTES the script against a fixture shaped like that job, so a path bug fails
           # here rather than on a release run.
           bash scripts/ci/test-desktop-client-root.sh 2>&1 | tee verify-logs/desktop-client-root.log
+          exit "${PIPESTATUS[0]}"
+
+      - name: the native-TUN service installer's upgrade lifecycle
+        if: always()
+        run: |
+          set -uo pipefail
+          mkdir -p verify-logs
+          # The installer used to copy the new core and config onto the active
+          # paths and only then call install-owner; a second run with the same owner
+          # exited 1 after the files were already replaced and before launchd was
+          # touched. This executes the real installer against a fixture, including
+          # a failed staging copy, a failed mid-swap and a mismatched owner, so the
+          # upgrade path fails here rather than on a user's Mac.
+          bash scripts/ci/test-macos-service-install.sh 2>&1 | tee verify-logs/macos-service-install.log
           exit "${PIPESTATUS[0]}"
 
       - name: the suite carries its own mock, so it cannot reach GitHub

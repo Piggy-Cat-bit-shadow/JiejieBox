@@ -4,12 +4,12 @@
 # WHAT THIS DOES, AND WHY IT NEEDS THE ADMINISTRATOR
 #
 #   It is the one-time "administrator explicitly names the owner" action. It:
-#     1. creates /Library/Application Support/JiejieBox (root:wheel, 0755 - the GUI
-#        must be able to stat the record, not read it),
-#     2. copies the product core and the supervisor there, ad-hoc signs them (arm64
-#        macOS refuses to execute unsigned binaries), mode 0755,
-#     3. writes the owner record naming the invoking login user, root-only,
-#     4. installs and starts a launchd system daemon for the supervisor.
+#     1. validates the request and the existing installation BEFORE writing,
+#     2. stages the product core, the supervisor, the configuration, the owner
+#        record and the launchd definition together,
+#     3. swaps the staged files into place as one upgrade, rolling the previous
+#        files back if any step after the first swap fails,
+#     4. restarts the launchd daemon against the new definition.
 #
 #   Nothing here needs an Apple Developer certificate. The signature is ad-hoc and
 #   exists because the kernel requires *a* signature, not because anything trusts
@@ -19,6 +19,18 @@
 #   the GUI stays an ordinary user process. The supervisor NEVER accepts a command
 #   from a process whose uid is not the recorded one.
 #
+# SAME-OWNER UPGRADE
+#
+#   Running this again with the same owner is an upgrade: the existing owner record
+#   is the trust anchor and is left untouched, and the new core/supervisor/config
+#   replace the old ones after every input has been verified. A run naming a
+#   DIFFERENT owner is refused before anything is written; changing the owner is an
+#   explicit uninstall + install, never a side effect of an upgrade.
+#
+#   A failed upgrade leaves the previous installation usable: files staged but not
+#   yet swapped are discarded, and files already swapped are restored from a
+#   hardlinked backup. The previous launchd daemon is restarted if it was stopped.
+#
 # USAGE
 #   sudo ./scripts/macos/install-tun-service.sh \
 #       --binary dist/sing-box-darwin-arm64 \
@@ -27,6 +39,13 @@
 #
 #   The configuration must be a native-TUN configuration (`"type": "tun"` inbound,
 #   no Network Extension). It is copied root-only; it is not read by the GUI.
+#
+# TEST INJECTION
+#
+#   JIEJIE_INSTALL_DIR and JIEJIE_PLIST override the two absolute target paths so
+#   `scripts/ci/test-macos-service-install.sh` can run the real script against a
+#   fixture. sudo does not forward these variables; production always uses the
+#   defaults below, which are the paths the GUI and the packaging checks expect.
 set -euo pipefail
 
 usage() {
@@ -37,8 +56,16 @@ usage: sudo install-tun-service.sh --binary <sing-box> --supervisor <jiejie-tun-
   --supervisor  jiejie-tun-service binary
   --config      native TUN configuration for the core
   --user        login user allowed to control the service (default: $SUDO_USER)
+
+Re-running with the same owner is an upgrade. A different owner is refused
+before anything is written.
 EOF
   exit 2
+}
+
+die() {
+  echo "error: $*" >&2
+  exit 1
 }
 
 BINARY=""
@@ -57,6 +84,73 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+LABEL="io.jiejie.tun-service"
+INSTALL_DIR="${JIEJIE_INSTALL_DIR:-/Library/Application Support/JiejieBox}"
+PLIST="${JIEJIE_PLIST:-/Library/LaunchDaemons/${LABEL}.plist}"
+OWNER_RECORD="$INSTALL_DIR/owner.json"
+CONFIG_TARGET="$INSTALL_DIR/config.json"
+CORE_TARGET="$INSTALL_DIR/sing-box"
+SUPERVISOR_TARGET="$INSTALL_DIR/jiejie-tun-service"
+
+# Staging and backup paths are created only after every preflight check passed.
+staging=""
+backup=""
+plist_backup=""
+created_install_dir=0
+launchd_stopped=0
+swapping=0
+core_swapped=0
+supervisor_swapped=0
+config_swapped=0
+owner_swapped=0
+plist_swapped=0
+
+# restore_path puts one active path back to what it was before the swap: the
+# backup if there was an old file, nothing if the file is new in this install.
+restore_path() { # active path, backup path
+  if [ -e "$2" ]; then
+    if ! mv -f "$2" "$1"; then
+      echo "error: ROLLBACK FAILED restoring $1; the previous installation may be incomplete" >&2
+    fi
+  else
+    rm -f "$1"
+  fi
+}
+
+cleanup() {
+  local status=$?
+  set +e
+  if [ "$swapping" -eq 1 ]; then
+    # Reverse activation order: the launchd definition first, then the files it
+    # points at; the daemon restart comes after everything is back.
+    if [ "$plist_swapped" -eq 1 ]; then restore_path "$PLIST" "$plist_backup"; fi
+    if [ "$owner_swapped" -eq 1 ]; then restore_path "$OWNER_RECORD" "$backup/owner.json"; fi
+    if [ "$config_swapped" -eq 1 ]; then restore_path "$CONFIG_TARGET" "$backup/config.json"; fi
+    if [ "$supervisor_swapped" -eq 1 ]; then restore_path "$SUPERVISOR_TARGET" "$backup/jiejie-tun-service"; fi
+    if [ "$core_swapped" -eq 1 ]; then restore_path "$CORE_TARGET" "$backup/sing-box"; fi
+    if [ "$launchd_stopped" -eq 1 ]; then
+      launchctl bootout "system/${LABEL}" >/dev/null 2>&1 || true
+      if ! launchctl bootstrap system "$PLIST" >/dev/null 2>&1; then
+        echo "error: the previous installation was restored but launchd did not restart it;" >&2
+        echo "       run: sudo launchctl bootstrap system '$PLIST'" >&2
+      else
+        launchctl kickstart -k "system/${LABEL}" >/dev/null 2>&1 || true
+      fi
+    fi
+    echo "error: the upgrade did not complete; the previous installation was restored" >&2
+  fi
+  [ -n "$staging" ] && rm -rf "$staging"
+  [ -n "$backup" ] && rm -rf "$backup"
+  [ -n "$plist_backup" ] && rm -f "$plist_backup"
+  if [ "$created_install_dir" -eq 1 ]; then
+    rmdir "$INSTALL_DIR" 2>/dev/null || true
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
+
+# --- 1. Preflight: no writes until every check below has passed. -------------
+
 if [ "$(id -u)" -ne 0 ]; then
   echo "error: run this with sudo; the owner record and the launchd daemon are administrator objects" >&2
   exit 1
@@ -73,43 +167,160 @@ for file in "$BINARY" "$SUPERVISOR" "$CONFIG"; do
     echo "error: not a file: $file" >&2
     exit 1
   fi
+  if [ ! -r "$file" ]; then
+    echo "error: not readable: $file" >&2
+    exit 1
+  fi
+  if [ ! -s "$file" ]; then
+    echo "error: staged input is empty: $file" >&2
+    exit 1
+  fi
 done
 
 OWNER_UID="$(id -u "$OWNER_USER")"
 OWNER_GID="$(id -g "$OWNER_USER")"
+case "$OWNER_UID" in ''|*[!0-9]*) die "cannot resolve a numeric uid for $OWNER_USER" ;; esac
+case "$OWNER_GID" in ''|*[!0-9]*) die "cannot resolve a numeric gid for $OWNER_USER" ;; esac
 
-INSTALL_DIR="/Library/Application Support/JiejieBox"
-LABEL="io.jiejie.tun-service"
-PLIST="/Library/LaunchDaemons/${LABEL}.plist"
+# stat is the only way to prove that the directory and the files the next run
+# will replace are still administrator-owned. Fail closed if it is unavailable.
+path_owner_mode() {
+  if [ "$(uname -s)" = "Darwin" ]; then
+    stat -f '%u:%g:%Lp' "$1"
+  else
+    stat -c '%u:%g:%a' "$1"
+  fi
+}
 
-echo "== installing for $OWNER_USER ($OWNER_UID:$OWNER_GID) =="
-install -d -o root -g wheel -m 0755 "$INSTALL_DIR"
-# Keep the directory traversable by the owner but not writable by anyone but root:
-# a writable directory would let the owner replace the socket name.
-chmod 0755 "$INSTALL_DIR"
+require_root_owned() { # path, description
+  local info uid mode
+  info="$(path_owner_mode "$1")" || die "cannot stat $2 $1; refusing to touch an unverified installation"
+  uid="${info%%:*}"
+  mode="${info##*:}"
+  if [ "$uid" != "0" ]; then
+    die "$2 $1 is owned by uid $uid, not root; refusing to replace an installation another user controls"
+  fi
+  case "$mode" in
+    ''|*[!0-7]*) die "$2 $1 has an unreadable mode '$mode'" ;;
+  esac
+  if [ $((0$mode & 022)) -ne 0 ]; then
+    die "$2 $1 has mode $mode; group/other must not be able to write it"
+  fi
+}
 
-install -o root -g wheel -m 0755 "$BINARY" "$INSTALL_DIR/sing-box"
-install -o root -g wheel -m 0755 "$SUPERVISOR" "$INSTALL_DIR/jiejie-tun-service"
-install -o root -g wheel -m 0600 "$CONFIG" "$INSTALL_DIR/config.json"
-
-# arm64 macOS refuses to exec a completely unsigned binary. Ad-hoc is enough for
-# the kernel; no gatekeeper policy, certificate or notarization is involved.
-for target in "$INSTALL_DIR/sing-box" "$INSTALL_DIR/jiejie-tun-service"; do
-  if command -v codesign >/dev/null 2>&1; then
-    codesign --force --sign - --timestamp=none "$target" >/dev/null
-    codesign --verify --strict "$target"
+if [ -L "$INSTALL_DIR" ]; then
+  die "$INSTALL_DIR is a symlink; refusing to install through it"
+fi
+if [ -e "$INSTALL_DIR" ] && [ ! -d "$INSTALL_DIR" ]; then
+  die "$INSTALL_DIR exists and is not a directory"
+fi
+install_parent="$(dirname "$INSTALL_DIR")"
+[ -d "$install_parent" ] || die "the parent directory of $INSTALL_DIR does not exist: $install_parent"
+if [ -d "$INSTALL_DIR" ]; then
+  require_root_owned "$INSTALL_DIR" "install directory"
+fi
+for target in "$CORE_TARGET" "$SUPERVISOR_TARGET" "$CONFIG_TARGET" "$OWNER_RECORD"; do
+  if [ -L "$target" ]; then
+    die "$target is a symlink; refusing to replace it"
+  fi
+  if [ -e "$target" ] && [ ! -f "$target" ]; then
+    die "$target exists and is not a regular file"
+  fi
+  if [ -f "$target" ]; then
+    require_root_owned "$target" "installed file"
   fi
 done
+if [ -L "$PLIST" ]; then
+  die "$PLIST is a symlink; refusing to replace it"
+fi
+if [ -e "$PLIST" ] && [ ! -f "$PLIST" ]; then
+  die "$PLIST exists and is not a regular file"
+fi
+if [ -f "$PLIST" ]; then
+  require_root_owned "$PLIST" "launchd definition"
+fi
+[ -d "$(dirname "$PLIST")" ] || die "the launchd directory does not exist: $(dirname "$PLIST")"
 
-# The owner record. `install-owner` refuses to run as non-root, refuses to
-# overwrite unless told to, and writes 0600 atomically.
-"$INSTALL_DIR/jiejie-tun-service" install-owner \
-  --owner-record "$INSTALL_DIR/owner.json" \
-  --uid "$OWNER_UID" --gid "$OWNER_GID" --user "$OWNER_USER"
-chown root:wheel "$INSTALL_DIR/owner.json"
-chmod 0600 "$INSTALL_DIR/owner.json"
+# The owner record is the upgrade decision. Same owner: upgrade in place and keep
+# the anchor byte-for-byte. Different or unreadable: refuse BEFORE any write.
+record_present=0
+if [ -f "$OWNER_RECORD" ]; then
+  record_uid="$(sed -n 's/^[[:space:]]*"uid"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$OWNER_RECORD")"
+  record_gid="$(sed -n 's/^[[:space:]]*"gid"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$OWNER_RECORD")"
+  if [ -z "$record_uid" ] || [ -z "$record_gid" ]; then
+    die "$OWNER_RECORD exists but is not a readable owner record; refusing to overwrite it"
+  fi
+  if [ "$record_uid" != "$OWNER_UID" ] || [ "$record_gid" != "$OWNER_GID" ]; then
+    die "refusing to change the service owner: $OWNER_RECORD names uid=$record_uid gid=$record_gid, this run names uid=$OWNER_UID gid=$OWNER_GID; uninstall first if that is intended"
+  fi
+  record_present=1
+fi
 
-cat > "$PLIST" <<EOF
+# Disk space for the staged payload, the backup of the current files, and slack.
+input_bytes=$(( $(wc -c < "$BINARY") + $(wc -c < "$SUPERVISOR") + $(wc -c < "$CONFIG") ))
+existing_bytes=0
+for file in "$CORE_TARGET" "$SUPERVISOR_TARGET" "$CONFIG_TARGET" "$OWNER_RECORD" "$PLIST"; do
+  if [ -f "$file" ]; then
+    existing_bytes=$((existing_bytes + $(wc -c < "$file")))
+  fi
+done
+required_kb=$(( (input_bytes + existing_bytes + 1023) / 1024 + 8192 ))
+space_dir="$install_parent"
+[ -d "$INSTALL_DIR" ] && space_dir="$INSTALL_DIR"
+available_kb="$(df -Pk "$space_dir" 2>/dev/null | awk 'NR > 1 { value = $4 } END { print value }')"
+case "$available_kb" in
+  ''|*[!0-9]*) die "cannot determine free space for $space_dir; refusing to start an upgrade" ;;
+esac
+if [ "$available_kb" -lt "$required_kb" ]; then
+  die "not enough free space in $space_dir: ${available_kb} KiB available, ${required_kb} KiB needed"
+fi
+
+# --- 2. Stage: every write lands in a private directory first. ---------------
+
+if [ ! -d "$INSTALL_DIR" ]; then
+  install -d -o root -g wheel -m 0755 "$INSTALL_DIR" || die "cannot create $INSTALL_DIR"
+  created_install_dir=1
+fi
+chmod 0755 "$INSTALL_DIR"
+staging="$INSTALL_DIR/.install.$$"
+backup="$INSTALL_DIR/.backup.$$"
+plist_backup="$(dirname "$PLIST")/.${LABEL}.plist.backup.$$"
+install -d -o root -g wheel -m 0700 "$staging" || die "cannot create the staging directory $staging"
+install -d -o root -g wheel -m 0700 "$backup" || die "cannot create the backup directory $backup"
+
+install -o root -g wheel -m 0755 "$BINARY" "$staging/sing-box" || die "cannot stage the core"
+install -o root -g wheel -m 0755 "$SUPERVISOR" "$staging/jiejie-tun-service" || die "cannot stage the supervisor"
+install -o root -g wheel -m 0600 "$CONFIG" "$staging/config.json" || die "cannot stage the configuration"
+
+# Staged input integrity: the copy must be byte-identical to the input, so a
+# truncated or short read is caught before it can replace a working core.
+cmp -s "$BINARY" "$staging/sing-box" || die "the staged core does not match $BINARY"
+cmp -s "$SUPERVISOR" "$staging/jiejie-tun-service" || die "the staged supervisor does not match $SUPERVISOR"
+cmp -s "$CONFIG" "$staging/config.json" || die "the staged configuration does not match $CONFIG"
+
+# arm64 macOS refuses to exec a completely unsigned binary. Ad-hoc is enough for
+# the kernel; no gatekeeper policy, certificate or notarization is involved. Sign
+# the staged copies, so a signing failure cannot have touched the active files.
+if command -v codesign >/dev/null 2>&1; then
+  for target in "$staging/sing-box" "$staging/jiejie-tun-service"; do
+    codesign --force --sign - --timestamp=none "$target" >/dev/null || die "ad-hoc signing failed: $target"
+    codesign --verify --strict "$target" || die "ad-hoc signature verification failed: $target"
+  done
+fi
+
+# The owner record. On a fresh install, `install-owner` writes it into the staging
+# directory; an upgrade keeps the existing anchor untouched. It refuses to run as
+# non-root and writes 0600 atomically.
+if [ "$record_present" -eq 0 ]; then
+  "$staging/jiejie-tun-service" install-owner \
+    --owner-record "$staging/owner.json" \
+    --uid "$OWNER_UID" --gid "$OWNER_GID" --user "$OWNER_USER" \
+    || die "writing the owner record failed"
+  chown root:wheel "$staging/owner.json" || die "cannot own the staged owner record"
+  chmod 0600 "$staging/owner.json" || die "cannot restrict the staged owner record"
+fi
+
+cat > "$staging/plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -117,12 +328,12 @@ cat > "$PLIST" <<EOF
   <key>Label</key><string>${LABEL}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>${INSTALL_DIR}/jiejie-tun-service</string>
+    <string>${SUPERVISOR_TARGET}</string>
     <string>run</string>
     <string>-socket</string><string>${INSTALL_DIR}/command.sock</string>
-    <string>-owner-record</string><string>${INSTALL_DIR}/owner.json</string>
-    <string>-config</string><string>${INSTALL_DIR}/config.json</string>
-    <string>-binary</string><string>${INSTALL_DIR}/sing-box</string>
+    <string>-owner-record</string><string>${OWNER_RECORD}</string>
+    <string>-config</string><string>${CONFIG_TARGET}</string>
+    <string>-binary</string><string>${CORE_TARGET}</string>
   </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
@@ -131,15 +342,50 @@ cat > "$PLIST" <<EOF
 </dict>
 </plist>
 EOF
-chown root:wheel "$PLIST"
-chmod 0644 "$PLIST"
+chown root:wheel "$staging/plist" || die "cannot own the staged launchd definition"
+chmod 0644 "$staging/plist" || die "cannot set the staged launchd definition mode"
 
-# Replace a previous daemon if there is one; bootstrap the new definition.
+# --- 3. Back up the active files, then swap. --------------------------------
+
+for name in sing-box jiejie-tun-service config.json owner.json; do
+  if [ -f "$INSTALL_DIR/$name" ]; then
+    # Same-directory hardlink: the old inode stays alive while the active name is
+    # replaced, so a rollback is a rename, not a second copy.
+    if ! ln -f "$INSTALL_DIR/$name" "$backup/$name" 2>/dev/null; then
+      cp -p "$INSTALL_DIR/$name" "$backup/$name" || die "cannot back up $INSTALL_DIR/$name"
+    fi
+  fi
+done
+if [ -f "$PLIST" ]; then
+  cp -p "$PLIST" "$plist_backup" || die "cannot back up $PLIST"
+fi
+
+swapping=1
+core_swapped=1
+mv -f "$staging/sing-box" "$CORE_TARGET" || die "cannot replace $CORE_TARGET"
+supervisor_swapped=1
+mv -f "$staging/jiejie-tun-service" "$SUPERVISOR_TARGET" || die "cannot replace $SUPERVISOR_TARGET"
+config_swapped=1
+mv -f "$staging/config.json" "$CONFIG_TARGET" || die "cannot replace $CONFIG_TARGET"
+if [ "$record_present" -eq 0 ]; then
+  owner_swapped=1
+  mv -f "$staging/owner.json" "$OWNER_RECORD" || die "cannot replace $OWNER_RECORD"
+fi
+plist_swapped=1
+mv -f "$staging/plist" "$PLIST" || die "cannot replace $PLIST"
+
+# --- 4. Restart launchd. On failure the restored files are put back. --------
+
+launchd_stopped=1
 launchctl bootout "system/${LABEL}" >/dev/null 2>&1 || true
-launchctl bootstrap system "$PLIST"
-launchctl kickstart -k "system/${LABEL}"
+launchctl bootstrap system "$PLIST" || die "launchd refused the new definition"
+launchctl kickstart -k "system/${LABEL}" || die "launchd could not start the new definition"
 sleep 1
-launchctl print "system/${LABEL}" | sed -n '1,12p'
+# Diagnostics only: a failure to print the unit must not roll back an install
+# whose bootstrap and kickstart already succeeded.
+launchctl print "system/${LABEL}" 2>/dev/null | sed -n '1,12p' || true
+
+swapping=0
 
 echo
 echo "installed. Control socket: $INSTALL_DIR/command.sock"
