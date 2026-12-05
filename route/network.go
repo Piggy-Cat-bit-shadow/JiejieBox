@@ -248,6 +248,17 @@ type NetworkManager struct {
 	lastDefaultInterfaceIndex int
 	lastDefaultInterfaceKnown bool
 	resetRunAccess            sync.Mutex
+	// listenerPhaseDone is closed when every listener of the CURRENT network-change phase has
+	// returned, and listenerPhaseInFlight says whether one is still outstanding.
+	//
+	// The phase itself stops WAITING at networkChangeListenerBudget, which bounds the transition but
+	// not the goroutine: a listener that ignores its context keeps running against transports the
+	// scope is about to close. These two fields are what lets teardown join that leftover instead of
+	// leaking it - see awaitNetworkChangeListeners. Phases cannot overlap (each runs inside a
+	// transition, and transitions are serialised by resetRunAccess), so one slot is enough.
+	listenerPhaseAccess   sync.Mutex
+	listenerPhaseDone     chan struct{}
+	listenerPhaseInFlight bool
 	// memoryReclaimAccess serialises the memory reclaim entry points against each other.
 	//
 	// # Why TrimMemory and ReleaseMemory need a gate of their own
@@ -610,6 +621,11 @@ func (r *NetworkManager) Start(stage adapter.StartStage, scope *adapter.Scope) e
 			}
 		}
 	case adapter.StartStatePostStart:
+		// Registered FIRST here, so that it runs LAST at teardown (Scope.Close runs cleanups in
+		// reverse order). It must run after the resetRunAccess cleanup below has joined every
+		// in-flight transition body: at that point the phase has already returned, and what is left
+		// to join is exactly the listener goroutines the phase budget stopped waiting for.
+		scope.Add(r.awaitNetworkChangeListeners)
 		if r.needWIFIState && !(r.platformInterface != nil && r.platformInterface.UsePlatformWIFIMonitor()) {
 			wifiMonitor, err := settings.NewWIFIMonitor(r.onWIFIStateChanged)
 			if err != nil {
@@ -1759,7 +1775,11 @@ func (r *NetworkManager) performTransitionLockedWithReason(ctx context.Context, 
 // migration is 2 s probe + 2 s retire), and a listener that honours its context stops when this
 // expires. It exists so a listener that ignores its context cannot hold the transition - and every
 // reset behind it - open forever.
-const networkChangeListenerBudget = 6 * time.Second
+//
+// A variable rather than a constant only so a test can shrink it: the teardown join below is a
+// seconds-scale behaviour, and proving it by sleeping through six real seconds would make the case
+// unrunnable in CI. Production never writes it.
+var networkChangeListenerBudget = 6 * time.Second
 
 // notifyNetworkChangeListeners tells every endpoint, inbound and outbound about the new network.
 //
@@ -1821,24 +1841,80 @@ func (r *NetworkManager) notifyNetworkChangeListeners(ctx context.Context) {
 	phaseContext, cancelPhase := context.WithTimeout(context.WithoutCancel(ctx), networkChangeListenerBudget)
 	defer cancelPhase()
 
+	// Publish the join of THIS phase before any listener runs, so a teardown that begins while the
+	// phase is in flight waits for the listeners this call starts. The one goroutine below is both
+	// the phase's own join and the teardown's: it closes phaseDone when the last listener returns.
+	phaseDone := make(chan struct{})
+	r.listenerPhaseAccess.Lock()
+	r.listenerPhaseDone = phaseDone
+	r.listenerPhaseInFlight = true
+	r.listenerPhaseAccess.Unlock()
+
 	var waitGroup sync.WaitGroup
 	waitGroup.Add(len(listeners))
+	go func() {
+		waitGroup.Wait()
+		r.listenerPhaseAccess.Lock()
+		r.listenerPhaseInFlight = false
+		r.listenerPhaseAccess.Unlock()
+		close(phaseDone)
+	}()
 	for _, listener := range listeners {
 		go func() {
 			defer waitGroup.Done()
 			listener.InterfaceUpdated(phaseContext)
 		}()
 	}
-	finished := make(chan struct{})
-	go func() {
-		waitGroup.Wait()
-		close(finished)
-	}()
 	select {
-	case <-finished:
+	case <-phaseDone:
 	case <-phaseContext.Done():
 		r.logger.Error("network change listeners did not finish within ", networkChangeListenerBudget,
-			"; the new generation is published and the leftovers are bounded by each listener's own budget")
+			"; the new generation is published and the leftovers are joined by teardown")
+	}
+}
+
+// awaitNetworkChangeListeners joins the listener phase at teardown.
+//
+// # Why a bounded phase still needs this
+//
+// notifyNetworkChangeListeners stops WAITING at networkChangeListenerBudget, but it cannot stop the
+// goroutine: a listener that ignores its context keeps executing InterfaceUpdated - against the
+// transports, the pause manager and the outbound manager that teardown is closing underneath it.
+// MEASURED as the leak this closes: a listener that needed 7 s on a 6 s budget outlived Box.Close()
+// and ran its final work after the scope had returned.
+//
+// PostStart registers this method as the FIRST cleanup of the run, which makes it the LAST to run:
+// by then the resetRunAccess cleanup has released the transition it joined, so every phase body has
+// returned and only leftover listener goroutines remain.
+//
+// # Why the wait is bounded
+//
+// A listener that ignores its context forever must be reported, not allowed to hold teardown open -
+// that is the same rule the phase itself follows. The budget is reused rather than invented: it is
+// the longest a listener was ever allowed to take while the box was alive.
+func (r *NetworkManager) awaitNetworkChangeListeners() error {
+	deadline := time.Now().Add(networkChangeListenerBudget)
+	for {
+		r.listenerPhaseAccess.Lock()
+		inFlight := r.listenerPhaseInFlight
+		done := r.listenerPhaseDone
+		r.listenerPhaseAccess.Unlock()
+		if !inFlight || done == nil {
+			return nil
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			r.logger.Error("network change listeners are still running at teardown; the teardown " +
+				"budget expired and the remaining goroutines are bounded by each listener's own budget")
+			return nil
+		}
+		select {
+		case <-done:
+		case <-time.After(remaining):
+			r.logger.Error("network change listeners did not finish before the teardown budget; " +
+				"the remaining goroutines are bounded by each listener's own budget")
+			return nil
+		}
 	}
 }
 
