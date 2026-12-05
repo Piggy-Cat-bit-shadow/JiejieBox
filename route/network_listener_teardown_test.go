@@ -64,6 +64,92 @@ func (l *blockedListener) InterfaceUpdated(context.Context) {
 	l.exit.Do(func() { close(l.exited) })
 }
 
+// TestCloseJoinsAListenerLeftOverFromAnEarlierPhase is the SAME leak one phase later, and it is the
+// case the single-phase test in this file cannot see.
+//
+// The phase budget stops WAITING, it does not stop the goroutine, so a timed-out phase's listeners
+// are still running when the transition body returns. A second network change then starts a second
+// phase while those leftovers still run: the phases' BODIES do not overlap (resetRunAccess serialises
+// them), but their LEFTOVERS do. With a single done slot the second phase overwrote the first one's
+// join, and its completion cleared the shared in-flight flag - so teardown read "nothing in flight"
+// and returned with the first listener still executing against the transports it was closing.
+//
+// # Why this shape is deterministic
+//
+// No sleep orders the two phases: phase one's notify call returns only at the budget, with its
+// listener still blocked; phase two's listener is released BEFORE it is notified, so phase two's
+// notify call returns only after its own done channel has been closed (and, before the fix, after the
+// shared flag has been cleared). Close then runs with exactly one leftover - phase one's listener.
+func TestCloseJoinsAListenerLeftOverFromAnEarlierPhase(t *testing.T) {
+	originalBudget := networkChangeListenerBudget
+	networkChangeListenerBudget = 500 * time.Millisecond
+	t.Cleanup(func() { networkChangeListenerBudget = originalBudget })
+
+	harness := newInterfaceTransitionHarness(t)
+	// PostStart registers the teardown cleanups under test. The interface monitor is detached for
+	// this call so PostStart's initial dispatch cannot start a phase of its own; the two phases
+	// below are driven directly.
+	harness.manager.interfaceMonitor = nil
+	scope := adapter.NewScope(context.Background(), log.NewNOPFactory().Logger())
+	require.NoError(t, harness.manager.Start(adapter.StartStatePostStart, scope))
+
+	// Phase one: a listener that ignores its context and outlives the phase budget. notify returns
+	// at the budget while the listener is still blocked - that leftover is what teardown must join.
+	first := newBlockedListener()
+	releasedFirst := false
+	defer func() {
+		if !releasedFirst {
+			close(first.released)
+		}
+	}()
+	harness.manager.outbound = &listenerOutboundManager{outbounds: []adapter.Outbound{first}}
+	harness.manager.notifyNetworkChangeListeners(context.Background())
+	select {
+	case <-first.entered:
+	default:
+		t.Fatal("the first listener was never told about the transition")
+	}
+
+	// Phase two: a second network change while phase one's listener is still blocked. Its listener
+	// is released before it starts, so this call returns only once phase two has completed.
+	second := newBlockedListener()
+	close(second.released)
+	harness.manager.outbound = &listenerOutboundManager{outbounds: []adapter.Outbound{second}}
+	harness.manager.notifyNetworkChangeListeners(context.Background())
+	select {
+	case <-second.exited:
+	default:
+		t.Fatal("the second listener did not finish, so its phase did not complete")
+	}
+
+	// Teardown begins now: one phase completed, one leftover still running. Close must wait for the
+	// leftover even though the phase it belonged to is not the most recent one.
+	closeReturned := make(chan struct{})
+	go func() {
+		_ = scope.Close()
+		close(closeReturned)
+	}()
+	select {
+	case <-closeReturned:
+		t.Fatal("Close returned while a listener left over from an earlier phase was still running: " +
+			"its work then lands on torn-down transports")
+	case <-time.After(150 * time.Millisecond):
+	}
+
+	close(first.released)
+	releasedFirst = true
+	select {
+	case <-closeReturned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not return after the leftover listener returned")
+	}
+	select {
+	case <-first.exited:
+	default:
+		t.Fatal("Close returned before the leftover listener's goroutine finished")
+	}
+}
+
 func TestCloseWaitsForANetworkChangeListenerThatOutlivedThePhaseBudget(t *testing.T) {
 	originalBudget := networkChangeListenerBudget
 	networkChangeListenerBudget = 500 * time.Millisecond

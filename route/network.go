@@ -248,17 +248,21 @@ type NetworkManager struct {
 	lastDefaultInterfaceIndex int
 	lastDefaultInterfaceKnown bool
 	resetRunAccess            sync.Mutex
-	// listenerPhaseDone is closed when every listener of the CURRENT network-change phase has
-	// returned, and listenerPhaseInFlight says whether one is still outstanding.
+	// listenerPhases holds the join of every network-change listener phase whose listeners have not
+	// all returned yet: a channel that is closed when the last of them returns, removed from the set
+	// at that same moment.
 	//
-	// The phase itself stops WAITING at networkChangeListenerBudget, which bounds the transition but
-	// not the goroutine: a listener that ignores its context keeps running against transports the
-	// scope is about to close. These two fields are what lets teardown join that leftover instead of
-	// leaking it - see awaitNetworkChangeListeners. Phases cannot overlap (each runs inside a
-	// transition, and transitions are serialised by resetRunAccess), so one slot is enough.
-	listenerPhaseAccess   sync.Mutex
-	listenerPhaseDone     chan struct{}
-	listenerPhaseInFlight bool
+	// A SET, not one slot. The phase body stops WAITING at networkChangeListenerBudget, which bounds
+	// the transition but not the goroutine: a listener that ignores its context keeps running
+	// against transports the scope is about to close. Those leftovers OUTLIVE their phase, and the
+	// next network change starts a new phase while they are still running - the phase BODIES are
+	// serialised by resetRunAccess, the leftovers are not. With one done slot the later phase
+	// overwrote the earlier phase's join, and its completion cleared the shared in-flight flag, so
+	// teardown read "nothing in flight" and returned with the earlier listener still running
+	// (g4-llx/NEW-L-01). Every phase is kept here until its OWN listeners return, and
+	// awaitNetworkChangeListeners joins all of them under one teardown deadline.
+	listenerPhaseAccess sync.Mutex
+	listenerPhases      map[chan struct{}]struct{}
 	// memoryReclaimAccess serialises the memory reclaim entry points against each other.
 	//
 	// # Why TrimMemory and ReleaseMemory need a gate of their own
@@ -1781,6 +1785,36 @@ func (r *NetworkManager) performTransitionLockedWithReason(ctx context.Context, 
 // unrunnable in CI. Production never writes it.
 var networkChangeListenerBudget = 6 * time.Second
 
+// registerListenerPhase publishes the join of a new listener phase before any of its listeners runs,
+// and returns the channel that is closed when the last of them returns.
+//
+// Registration is separate from the wait on purpose: a teardown that begins while the phase is
+// running must find the join, and a phase whose listeners outlive the budget must stay findable
+// until they return - which is exactly what a single, overwritten slot failed to do.
+func (r *NetworkManager) registerListenerPhase() chan struct{} {
+	phaseDone := make(chan struct{})
+	r.listenerPhaseAccess.Lock()
+	if r.listenerPhases == nil {
+		r.listenerPhases = make(map[chan struct{}]struct{})
+	}
+	r.listenerPhases[phaseDone] = struct{}{}
+	r.listenerPhaseAccess.Unlock()
+	return phaseDone
+}
+
+// unregisterListenerPhase removes a phase whose listeners have all returned, then closes its join.
+//
+// Removal comes before the close: a teardown that no longer sees the phase has already had the
+// return it would have waited for, and one that still sees it is waiting on the close. A phase is
+// removed only by its own completion goroutine, after the WaitGroup, so no other phase's completion
+// can clear it.
+func (r *NetworkManager) unregisterListenerPhase(phaseDone chan struct{}) {
+	r.listenerPhaseAccess.Lock()
+	delete(r.listenerPhases, phaseDone)
+	r.listenerPhaseAccess.Unlock()
+	close(phaseDone)
+}
+
 // notifyNetworkChangeListeners tells every endpoint, inbound and outbound about the new network.
 //
 // # Why this is concurrent
@@ -1842,22 +1876,17 @@ func (r *NetworkManager) notifyNetworkChangeListeners(ctx context.Context) {
 	defer cancelPhase()
 
 	// Publish the join of THIS phase before any listener runs, so a teardown that begins while the
-	// phase is in flight waits for the listeners this call starts. The one goroutine below is both
-	// the phase's own join and the teardown's: it closes phaseDone when the last listener returns.
-	phaseDone := make(chan struct{})
-	r.listenerPhaseAccess.Lock()
-	r.listenerPhaseDone = phaseDone
-	r.listenerPhaseInFlight = true
-	r.listenerPhaseAccess.Unlock()
+	// phase is in flight waits for the listeners this call starts - and, because every phase keeps
+	// its join until its own listeners return, for the leftovers of phases that timed out earlier.
+	// The one goroutine below is both the phase's own join and the teardown's: it unregisters and
+	// closes phaseDone when the last listener returns.
+	phaseDone := r.registerListenerPhase()
 
 	var waitGroup sync.WaitGroup
 	waitGroup.Add(len(listeners))
 	go func() {
 		waitGroup.Wait()
-		r.listenerPhaseAccess.Lock()
-		r.listenerPhaseInFlight = false
-		r.listenerPhaseAccess.Unlock()
-		close(phaseDone)
+		r.unregisterListenerPhase(phaseDone)
 	}()
 	for _, listener := range listeners {
 		go func() {
@@ -1873,7 +1902,7 @@ func (r *NetworkManager) notifyNetworkChangeListeners(ctx context.Context) {
 	}
 }
 
-// awaitNetworkChangeListeners joins the listener phase at teardown.
+// awaitNetworkChangeListeners joins every listener phase at teardown.
 //
 // # Why a bounded phase still needs this
 //
@@ -1887,34 +1916,49 @@ func (r *NetworkManager) notifyNetworkChangeListeners(ctx context.Context) {
 // by then the resetRunAccess cleanup has released the transition it joined, so every phase body has
 // returned and only leftover listener goroutines remain.
 //
+// # Why EVERY phase, not just the last one
+//
+// A leftover outlives the phase that started it, so the next network change can start a second phase
+// while the first phase's listener still runs (g4-llx/NEW-L-01). The join therefore cannot be a
+// single slot: it is a set, one entry per phase, removed only by that phase's own completion. This
+// method snapshots the set and waits for each entry, so a phase that completed earlier cannot stand
+// in for one that did not, and no phase's completion can clear another phase's join.
+//
 // # Why the wait is bounded
 //
 // A listener that ignores its context forever must be reported, not allowed to hold teardown open -
-// that is the same rule the phase itself follows. The budget is reused rather than invented: it is
-// the longest a listener was ever allowed to take while the box was alive.
+// that is the same rule the phase itself follows. ONE deadline covers every outstanding phase, so
+// the total wait stays bounded no matter how many phases are left over. The budget is reused rather
+// than invented: it is the longest a listener was ever allowed to take while the box was alive.
 func (r *NetworkManager) awaitNetworkChangeListeners() error {
 	deadline := time.Now().Add(networkChangeListenerBudget)
 	for {
 		r.listenerPhaseAccess.Lock()
-		inFlight := r.listenerPhaseInFlight
-		done := r.listenerPhaseDone
+		outstanding := make([]chan struct{}, 0, len(r.listenerPhases))
+		for phaseDone := range r.listenerPhases {
+			outstanding = append(outstanding, phaseDone)
+		}
 		r.listenerPhaseAccess.Unlock()
-		if !inFlight || done == nil {
+		if len(outstanding) == 0 {
 			return nil
 		}
-		remaining := time.Until(deadline)
-		if remaining <= 0 {
-			r.logger.Error("network change listeners are still running at teardown; the teardown " +
-				"budget expired and the remaining goroutines are bounded by each listener's own budget")
-			return nil
+		for _, phaseDone := range outstanding {
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				r.logger.Error("network change listeners are still running at teardown; the teardown " +
+					"budget expired and the remaining goroutines are bounded by each listener's own budget")
+				return nil
+			}
+			select {
+			case <-phaseDone:
+			case <-time.After(remaining):
+				r.logger.Error("network change listeners did not finish before the teardown budget; " +
+					"the remaining goroutines are bounded by each listener's own budget")
+				return nil
+			}
 		}
-		select {
-		case <-done:
-		case <-time.After(remaining):
-			r.logger.Error("network change listeners did not finish before the teardown budget; " +
-				"the remaining goroutines are bounded by each listener's own budget")
-			return nil
-		}
+		// A phase that started while this snapshot was being joined is caught by the next pass: its
+		// join is published before any of its listeners runs, so it cannot be missed here.
 	}
 }
 
