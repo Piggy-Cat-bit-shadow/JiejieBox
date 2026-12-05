@@ -479,3 +479,30 @@ func historyRecordSize(event QueryEvent) int {
 	}
 	return size
 }
+
+// LatestMatching returns the most recent retained record whose event satisfies match, scanning
+// newest first.
+//
+// # Why newest-first with an early exit
+//
+// A diagnostic asks about ONE question ("what answered the last query for this name?"), and the ring
+// is bounded: the worst case is the ring size, and the usual case stops within a few records because
+// the question was asked recently. A caller that needed the whole window would page with QueryPage;
+// this is the read that answers a question about a single fact.
+//
+// The record is copied under the same lock every other read takes, so a concurrent eviction cannot
+// hand the caller a record that is being recycled.
+func (h *History) LatestMatching(match func(QueryEvent) bool) (QueryEvent, bool) {
+	if h == nil || match == nil {
+		return QueryEvent{}, false
+	}
+	h.access.Lock()
+	defer h.access.Unlock()
+	h.expireLocked(time.Now())
+	for index := len(h.records) - 1; index >= 0; index-- {
+		if match(h.records[index].Event) {
+			return h.records[index].Event, true
+		}
+	}
+	return QueryEvent{}, false
+}

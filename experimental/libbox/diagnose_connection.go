@@ -269,6 +269,19 @@ type connectionTestDNSPreview struct {
 	Server     string
 	ServerType string
 	Unknown    string
+	// The cache half (WP-DIAG-CACHE-FACTS): what the resolver already knows about this question.
+	//
+	// CacheObserved is the gate. False means the preview could not measure the cache (no live DNS
+	// client), and then the three facts below are NOT "a miss" - a report that printed "cache miss"
+	// for an unmeasured cache would describe a resolver nobody asked.
+	CacheObserved bool
+	CacheHit      bool
+	// CacheAgeMs is how old the stored answer is; CacheTTLMs is the lifetime it has left.
+	CacheAgeMs int64
+	CacheTTLMs int64
+	// CacheLastSource is what the DNS history says answered the most recent REAL query for this
+	// question ("cache", "upstream", ...), empty when history is not enabled or holds no record.
+	CacheLastSource string
 }
 
 // ConnectionTest runs one bounded active test from root over network to target and returns
@@ -1141,6 +1154,23 @@ func dnsPreviewDetail(preview connectionTestDNSPreview) string {
 		detail += " " + preview.Server
 		if preview.ServerType != "" {
 			detail += " (" + preview.ServerType + ")"
+		}
+	}
+	// The cache half. It is appended only when it was MEASURED (or when the history named an answer),
+	// so a build without a DNS client keeps the exact detail it always had instead of claiming a miss
+	// it never observed.
+	if preview.CacheObserved || preview.CacheLastSource != "" {
+		switch {
+		case preview.CacheHit:
+			detail += "; cache hit, age " + strconv.FormatInt(preview.CacheAgeMs, 10) + "ms, ttl " +
+				strconv.FormatInt(preview.CacheTTLMs, 10) + "ms"
+		case preview.CacheObserved:
+			detail += "; cache miss"
+		default:
+			detail += "; cache not measured"
+		}
+		if preview.CacheLastSource != "" {
+			detail += ", last answered from " + preview.CacheLastSource
 		}
 	}
 	return detail + " [A]"

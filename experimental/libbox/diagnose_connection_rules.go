@@ -152,5 +152,12 @@ func (p *boxConnectionTestPath) PreviewDNSRule(network string, domain string, po
 		Server:     result.Server,
 		ServerType: result.ServerType,
 		Unknown:    unknown,
+		// The cache half travels with the SAME answer: a reader must not have to make a second call
+		// (and see a different instant) to learn whether this query would have been served from cache.
+		CacheObserved:   result.CacheObserved,
+		CacheHit:        result.CacheHit,
+		CacheAgeMs:      result.CacheAge.Milliseconds(),
+		CacheTTLMs:      result.CacheTTL.Milliseconds(),
+		CacheLastSource: string(result.CacheLastSource),
 	}, true
 }

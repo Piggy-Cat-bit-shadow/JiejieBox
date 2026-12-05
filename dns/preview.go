@@ -13,6 +13,7 @@ package dns
 import (
 	"context"
 	"net/netip"
+	"time"
 
 	"github.com/sagernet/sing-box/adapter"
 	R "github.com/sagernet/sing-box/route/rule"
@@ -69,6 +70,24 @@ type PreviewResult struct {
 	Unknown bool
 	// DependsOn names the missing fact ("process_path"), for a caller that wants to say why.
 	DependsOn string
+
+	// CacheObserved reports that the cache half of this answer was MEASURED. False means the preview
+	// had no live DNS client to ask, so the fields below are "not measured" rather than "a miss" -
+	// the same distinction the history keeps between "not enabled" and "a quiet window".
+	CacheObserved bool
+	// CacheHit reports that the exact DNS cache holds a live answer for the question and server this
+	// preview names: an exchange issued now would be served without an upstream query.
+	CacheHit bool
+	// CacheAge is how long ago that cached answer was stored, derived from the entry's own lifetime
+	// (original TTL minus what is left). Zero when CacheHit is false.
+	CacheAge time.Duration
+	// CacheTTL is the lifetime left on that cached answer. Zero when CacheHit is false.
+	CacheTTL time.Duration
+	// CacheLastSource is what the live DNS history says answered the most recent REAL query for this
+	// exact question ("cache", "upstream", ...), or empty when history is not enabled or holds no
+	// record. It is the half that survives an expired entry: once the TTL runs out the cache reports
+	// a miss while this still says whether the resolver had answered the question recently.
+	CacheLastSource QuerySource
 }
 
 // previewModernWalk mirrors the MODERN rule walk's decision points without any of its work.
@@ -80,11 +99,16 @@ type PreviewResult struct {
 // of walking past them to a default server - the reviewed failure was a preview saying
 // "Server=final, Unknown=false" for a configuration whose real exchange returned the evaluate
 // rule's answer.
-func (r *Router) previewModernWalk(ctx context.Context, rules []adapter.DNSRule, allowFakeIP bool, isAddressQuery bool, options *adapter.DNSQueryOptions) (adapter.DNSTransport, adapter.DNSRule, int, string) {
+func (r *Router) previewModernWalk(ctx context.Context, rules []adapter.DNSRule, allowFakeIP bool, isAddressQuery bool, options adapter.DNSQueryOptions) (adapter.DNSTransport, adapter.DNSRule, int, string, adapter.DNSQueryOptions) {
 	metadata := adapter.ContextFrom(ctx)
 	if metadata == nil {
-		return nil, nil, -1, ""
+		return nil, nil, -1, "", options
 	}
+	// effective carries the query options the chosen transport would actually run with: a
+	// `route_options` action rewrites client_subnet and friends, and the cache key includes the client
+	// subnet. Returning the CALLER's options would let the preview report the cache facts of a key the
+	// exchange never uses.
+	effective := options
 	_ = ctx // the walk performs no I/O
 	for index, rule := range rules {
 		if rule.WithAddressLimit() && !isAddressQuery {
@@ -93,10 +117,10 @@ func (r *Router) previewModernWalk(ctx context.Context, rules []adapter.DNSRule,
 		// A rule bound to a response cannot be evaluated without one. The production walk waits for
 		// that response; a preview has none, so whether the rule would match is unknown.
 		if len(rule.MatchResponseTags()) > 0 || rule.MatchResponseAnonymous() {
-			return nil, rule, index, "dns_response"
+			return nil, rule, index, "dns_response", effective
 		}
 		if need := r.processNeedAt(index); need != dnsNeedNone && !metadataHasProcessNeed(metadata, need) {
-			return nil, rule, index, processNeedDependency(need)
+			return nil, rule, index, processNeedDependency(need), effective
 		}
 		metadata.ResetRuleCache()
 		metadata.DNSResponse = nil
@@ -107,26 +131,27 @@ func (r *Router) previewModernWalk(ctx context.Context, rules []adapter.DNSRule,
 		}
 		switch action := rule.Action().(type) {
 		case *R.RuleActionDNSRouteOptions:
-			routeOptions := *options
+			routeOptions := effective
 			r.applyDNSRouteOptions(&routeOptions, *action)
+			effective = routeOptions
 			continue
 		case *R.RuleActionDNSRoute:
-			routeOptions := *options
+			routeOptions := effective
 			transport, status := r.resolveDNSRoute(action.Server, action.RuleActionDNSRouteOptions, allowFakeIP, &routeOptions)
 			switch status {
 			case dnsRouteStatusMissing, dnsRouteStatusSkipped:
 				continue
 			}
-			return transport, rule, index, ""
+			return transport, rule, index, "", routeOptions
 		case *R.RuleActionReject, *R.RuleActionPredefined, *R.RuleActionAdblock:
 			// A local verdict: decided without any upstream exchange, so the preview can name it.
-			return nil, rule, index, ""
+			return nil, rule, index, "", effective
 		case *R.RuleActionEvaluate, *R.RuleActionRespond:
 			// Reached only when the rule matched; both need a real response to continue.
-			return nil, rule, index, "dns_response"
+			return nil, rule, index, "dns_response", effective
 		}
 	}
-	return r.transport.Default(), nil, -1, ""
+	return r.transport.Default(), nil, -1, "", effective
 }
 
 // PreviewLookup explains which rule decides the query and which server would answer it.
@@ -139,10 +164,12 @@ func (r *Router) PreviewLookup(ctx context.Context, query PreviewQuery) PreviewR
 	rules := r.rules
 	r.rulesAccess.RUnlock()
 	if len(rules) == 0 {
-		if transport := r.transport.Default(); transport != nil {
+		transport := r.transport.Default()
+		if transport != nil {
 			result.Server = transport.Tag()
 			result.ServerType = transport.Type()
 		}
+		r.attachPreviewCacheFacts(&result, query, transport, adapter.DNSQueryOptions{})
 		return result
 	}
 
@@ -185,11 +212,14 @@ func (r *Router) PreviewLookup(ctx context.Context, query PreviewQuery) PreviewR
 		rule      adapter.DNSRule
 		index     int
 		dependsOn string
+		// effectiveOptions is what the selected transport would run with, which is what the cache key
+		// is built from.
+		effectiveOptions = options
 	)
 	if legacyMode {
 		transport, rule, index, dependsOn = r.matchDNS(previewContext, rules, query.AllowFakeIP, -1, isAddress, &options, false)
 	} else {
-		transport, rule, index, dependsOn = r.previewModernWalk(previewContext, rules, query.AllowFakeIP, isAddress, &options)
+		transport, rule, index, dependsOn, effectiveOptions = r.previewModernWalk(previewContext, rules, query.AllowFakeIP, isAddress, options)
 	}
 	if dependsOn != "" {
 		// The walk reached a rule it cannot decide from the stated facts. Reporting the default
@@ -203,6 +233,9 @@ func (r *Router) PreviewLookup(ctx context.Context, query PreviewQuery) PreviewR
 			result.ActionType = rule.Action().Type()
 		}
 		result.Evaluated = index + 1
+		// No transport was chosen, so no cache entry can be named; the history half is still
+		// answerable and is what tells a caller whether the question was recently resolved.
+		r.attachPreviewCacheFacts(&result, query, nil, effectiveOptions)
 		return result
 	}
 	result.Evaluated = len(rules)
@@ -216,5 +249,57 @@ func (r *Router) PreviewLookup(ctx context.Context, query PreviewQuery) PreviewR
 		result.Server = transport.Tag()
 		result.ServerType = transport.Type()
 	}
+	r.attachPreviewCacheFacts(&result, query, transport, effectiveOptions)
 	return result
+}
+
+// attachPreviewCacheFacts is the cache/history half of the explanation: what the resolver ALREADY
+// knows about this question, as opposed to which rule would decide it.
+//
+// # Why both halves are reported
+//
+// They answer different questions and one outlives the other. The cache probe says whether an exchange
+// issued NOW would go upstream (and how old the stored answer is); the history says what actually
+// answered the most recent real query. After an entry expires the first says "miss" while the second
+// still says "this name was answered from cache four minutes ago", and a diagnostic that only reported
+// the cache would describe a quiet resolver that has in fact been serving the name.
+//
+// # Why the caller's options are passed in
+//
+// The cache key includes the client subnet. A `route_options` action rewrites it for the selected
+// transport, so the CALLER's options are not necessarily the ones the exchange would use; the walk
+// returns the effective copy and this function keys with it.
+func (r *Router) attachPreviewCacheFacts(result *PreviewResult, query PreviewQuery, transport adapter.DNSTransport, options adapter.DNSQueryOptions) {
+	name := FqdnToDomain(query.Name)
+	if history := r.DNSHistory(); history != nil {
+		event, found := history.LatestMatching(func(event QueryEvent) bool {
+			return event.QType == query.QType && FqdnToDomain(event.Name) == name
+		})
+		if found {
+			result.CacheLastSource = event.Source
+		}
+	}
+	if r.concreteClient == nil || transport == nil {
+		// Either there is no DNS client to ask (a router built without one) or no server was named, so
+		// nothing about the cache is measurable. CacheObserved stays false: "not measured", not "miss".
+		return
+	}
+	// The cache key is the LITERAL question name, and the product's own callers write it in both
+	// forms: a rule-resolved lookup passes the domain, a proxied query forwards the FQDN it received.
+	// Both are asked for, because inventing a normalisation here would answer a question the exchange
+	// never asks.
+	for _, candidate := range []string{name, mDNS.Fqdn(name)} {
+		question := mDNS.Question{Name: candidate, Qtype: query.QType, Qclass: mDNS.ClassINET}
+		hit, age, ttl, observed := r.concreteClient.PreviewCacheFacts(transport, question, options)
+		if !observed {
+			return
+		}
+		result.CacheObserved = true
+		if hit {
+			result.CacheHit = true
+			result.CacheAge = age
+			result.CacheTTL = ttl
+			return
+		}
+	}
 }

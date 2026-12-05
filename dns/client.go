@@ -2272,3 +2272,88 @@ func FixedResponseMX(id uint16, question dns.Question, records []*net.MX, timeTo
 	}
 	return &response
 }
+
+// PreviewCacheFacts reports what the exact DNS cache holds for one question and transport, without
+// storing, removing, refreshing or normalising anything it reads.
+//
+// # Why this lives on the client
+//
+// The cache key is (question, transport, client subnet, network environment), and the client is the
+// only object that can build it: the environment fingerprint is pinned per transport here, so a
+// preview that rebuilt the key itself would disagree with the exchange it explains exactly when the
+// network moved. The read is the same lookup `loadResponse` performs, minus every side effect except
+// the cache's own recency bookkeeping (an entry the diagnostic asked about counts as used; that cannot
+// change hit/miss or the stored message).
+//
+// # What "age" is, and what it is not
+//
+// The entry is stored with the lifetime the answer's TTL bought, and the stored message still carries
+// those original TTLs (storeCache copies before any normalisation), so age = original - remaining is
+// the age of THIS entry rather than of some earlier observation of it. A caller that wants "when did
+// this question last get answered", including after the entry expired, reads the history - that is
+// what PreviewResult.CacheLastSource is.
+func (c *Client) PreviewCacheFacts(transport adapter.DNSTransport, question dns.Question, options adapter.DNSQueryOptions) (hit bool, age time.Duration, ttl time.Duration, observed bool) {
+	if c == nil || transport == nil {
+		// No client means no cache to ask. Reported as NOT MEASURED, never as a miss.
+		return false, 0, 0, false
+	}
+	if c.disableCache || options.DisableCache {
+		// Measured, and the answer is that an exchange would never be served from a cache.
+		return false, 0, 0, true
+	}
+	message := new(dns.Msg)
+	message.Question = []dns.Question{question}
+	key := c.newCacheKey(transport, question, message, options)
+	now := time.Now()
+	if c.dnsCache != nil {
+		rawMessage, expireAt, loaded := c.dnsCache.LoadDNSCache(key.persistentName(), key.Name, key.Qtype)
+		if !loaded {
+			return false, 0, 0, true
+		}
+		if !c.disableExpire && !now.Before(expireAt) {
+			return false, 0, 0, true
+		}
+		stored := new(dns.Msg)
+		if err := stored.Unpack(rawMessage); err != nil {
+			// A record the cache cannot decode is not a hit, and it is not a miss either: the
+			// preview reports it the way the exchange would experience it, which is a miss.
+			return false, 0, 0, true
+		}
+		hit, age, ttl = cacheEntryFacts(stored, expireAt, now, c.disableExpire)
+		return hit, age, ttl, true
+	}
+	if c.cache == nil {
+		return false, 0, 0, true
+	}
+	stored, expireAt, loaded := c.cache.GetWithLifetimeNoExpire(key)
+	if !loaded {
+		return false, 0, 0, true
+	}
+	if !c.disableExpire && !now.Before(expireAt) {
+		return false, 0, 0, true
+	}
+	hit, age, ttl = cacheEntryFacts(stored, expireAt, now, c.disableExpire)
+	return hit, age, ttl, true
+}
+
+// cacheEntryFacts turns one loaded entry into (hit, age, ttl). It is separate so the in-memory and the
+// persistent backends report the same numbers from the same rule.
+func cacheEntryFacts(stored *dns.Msg, expireAt time.Time, now time.Time, disableExpire bool) (hit bool, age time.Duration, ttl time.Duration) {
+	original := time.Duration(computeTimeToLive(stored)) * time.Second
+	if disableExpire {
+		// The entry does not count down, so its remaining lifetime is its whole lifetime and it has
+		// not aged. Reporting ttl=0 here would say "about to expire" about an entry that never does.
+		return true, 0, original
+	}
+	remaining := expireAt.Sub(now)
+	if remaining < 0 {
+		remaining = 0
+	}
+	entryAge := original - remaining
+	if entryAge < 0 {
+		// The TTL was rewritten upward after the store (a cached answer served with a longer
+		// lifetime than it was stored with). Age is unknown rather than negative.
+		entryAge = 0
+	}
+	return true, entryAge, remaining
+}
