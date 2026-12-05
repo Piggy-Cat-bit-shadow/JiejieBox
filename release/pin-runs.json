@@ -1115,11 +1115,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
       "branch": "main",
-      "tip": "c2f003a994d859f94ce805bffa7b09f51cf28533",
-      "pin": "c2f003a994d859f94ce805bffa7b09f51cf28533",
+      "tip": "06ea0f37244c441cac36f0d798c53eadf99657ac",
+      "pin": "06ea0f37244c441cac36f0d798c53eadf99657ac",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-05"
+      "observed_at": "2026-12-06",
+      "note": "0.1.60 native-TUN Release variant: SFM.Native scheme builds SFM.System with JIEJIE_NATIVE_TUN, ExtensionProfile.load() returns the native profile before the NE manager query, app bundle io.nekohasekai.sfamt.native, service io.jiejie.tun-service; SFM/TF untouched and the checker asserts no native marker on them. Built by run 47552039718."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
