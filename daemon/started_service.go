@@ -779,6 +779,11 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 				Plan: plan, Status: ServiceChangeStatusRecovered, Retained: retained,
 				RestartRequired: plan.RestartRequired,
 				ActiveRevision:  recoveredRevision, Reason: err.Error(),
+				// The document that now runs is the one the store returned: it IS the persisted
+				// configuration, and a later failed start can return to it. Leaving this empty
+				// described the recovery as "no store was ever involved", which is both false and
+				// the one state where the store is the reason anything is running at all.
+				Persistence: persistenceSaved,
 			}
 			s.recordServiceChange(report)
 			return report, nil

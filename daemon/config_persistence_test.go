@@ -59,6 +59,27 @@ func TestAConfigurationTheDiskRefusedIsReportedAsDegraded(t *testing.T) {
 	require.Equal(t, ServiceChangeStatusStarted, report.Status)
 }
 
+// A recovered configuration is the one the STORE held: it is durable by construction, and it is the
+// document a later failed start returns to. The record of what persistence did with the running
+// configuration therefore cannot be empty for that state - empty is what a daemon that was never
+// given a store reports, and it is also what the recovery branch used to leave behind. A caller
+// that has to decide whether the recovery target still exists cannot answer that from a report whose
+// persistence field says nothing.
+func TestARecoveredConfigurationIsReportedAsSaved(t *testing.T) {
+	directory := t.TempDir()
+	service := recoveryService(t, directory, true)
+	require.NoError(t, service.StartOrReloadService(context.Background(), minimalConfig, nil),
+		"the document the store keeps must start")
+
+	require.NoError(t, service.StartOrReloadService(context.Background(), buildFailingConfig, nil))
+	report := service.LastServiceChange()
+	require.NotNil(t, report)
+	require.Equal(t, ServiceChangeStatusRecovered, report.Status)
+	require.Equal(t, persistenceSaved, report.Persistence,
+		"the recovered document came from the store, so reporting no persistence describes the wrong disk state")
+	require.Empty(t, report.PersistenceWarning)
+}
+
 func TestALiveChangeThatTheDiskRefusedIsStillReportedAsAppliedAndDegraded(t *testing.T) {
 	directory := t.TempDir()
 	service := recoveryService(t, directory, false)
