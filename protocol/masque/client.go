@@ -1208,3 +1208,22 @@ func (c *ClientEndpoint) SegmentStats() masque.SegmentStats {
 	}
 	return c.client.SegmentStats()
 }
+
+// HTTP3Verdict reports the tunnel's remembered HTTP/3 failure ladder together with the network
+// generation it belongs to.
+//
+// It is a READ-ONLY DIAGNOSTIC, for exactly the reason transport/http.Client.HTTP3Verdict is one:
+// "a remembered verdict must not outlive the network it described" is a cross-layer invariant, the
+// clearing happens in the HTTP client, and the trigger is the network manager's listener phase. A
+// caller that holds the ENDPOINT rather than its HTTP client - the route listener phase is the one
+// that matters - could otherwise not observe whether the composition worked, and a test would have
+// to call the endpoint's internals directly instead of going through the product's own phase.
+//
+// Nothing in this endpoint reads it to make a decision; the dial path reads the same fields
+// directly inside transport/http.
+func (c *ClientEndpoint) HTTP3Verdict() http.HTTP3Verdict {
+	if c.httpClient == nil {
+		return http.HTTP3Verdict{}
+	}
+	return c.httpClient.HTTP3Verdict()
+}
