@@ -580,6 +580,68 @@ make_desktop() {
   fi
 }
 
+# make_dmg <dir> <version> <core sha> [flags...]
+#
+# The macOS DMG artifact as client-apple.yml's `macos` job uploads it: ONE artifact holding the
+# image, its build record, the producer's checksum list and the source manifest. The image is a
+# minimal UDIF file - a body plus the 512-byte trailer whose first four bytes are 'koly' - because
+# that is exactly what the release reads without hdiutil. Nothing here pretends to be a mountable
+# image, and no release-gate case mounts one; the macOS-only half is exercised separately, by
+# verify-apple-signed-artifact.sh, and is recorded as not executed on this host.
+#
+# flags inject the defects the release must refuse:
+#
+#   no-record      the build record is absent (nothing declares the signing mode)
+#   bad-hash       the producer's SHA256SUMS names a digest that is not the image's
+#   wrong-version  the image is named for another version
+#   not-a-dmg      the file is named .dmg but carries no UDIF trailer
+#   signed-mode    the record declares `development` signing
+make_dmg() {
+  local dir="$1" version="$2" core_sha="$3"
+  shift 3
+  local flags=" $* "
+  local name="jiejiebox-macos-arm64-${version}-1a2b3c4-unsigned.dmg"
+  [[ "$flags" == *" wrong-version "* ]] && name="jiejiebox-macos-arm64-9.9.9-1a2b3c4-unsigned.dmg"
+  rm -rf "$dir"; mkdir -p "$dir"
+
+  python3 - "$dir/$name" "$flags" <<'PY'
+import sys
+path, flags = sys.argv[1], sys.argv[2]
+body = bytearray(8192)
+body[0:16] = b"jiejiebox-dmg-1\x00"
+trailer = bytearray(512)
+if " not-a-dmg " not in flags:
+    trailer[0:4] = b"koly"
+with open(path, "wb") as handle:
+    handle.write(body)
+    handle.write(trailer)
+PY
+
+  local hash
+  hash="$(sha_of "$dir/$name")"
+  [[ "$flags" == *" bad-hash "* ]] && hash="5555555555555555555555555555555555555555555555555555555555555555"
+
+  local mode="unsigned"
+  [[ "$flags" == *" signed-mode "* ]] && mode="development"
+
+  if [[ "$flags" != *" no-record "* ]]; then
+    {
+      printf 'Jiejie sing-box Apple client build information\n'
+      printf '=============================================\n'
+      printf 'platform:               macos\n'
+      printf 'arch:                   arm64\n'
+      printf 'notarized:              no\n'
+      printf 'version:                %s\n' "$version"
+      printf 'parent_sha:             %s\n' "$core_sha"
+      printf 'signing_mode:           %s\n' "$mode"
+      printf 'runtime_validation:     NOT EXECUTED\n'
+    } > "$dir/BUILD-INFO-MACOS-APP.txt"
+  fi
+
+  printf '%s  %s\n' "$hash" "$name" > "$dir/SHA256SUMS-MACOS-APP.txt"
+  printf '{"parent_sha": "%s", "platform": "macos"}\n' "$core_sha" > "$dir/SOURCE-MANIFEST.json"
+}
+
 # Built once, before any verify case runs.
 make_desktop "$DESKTOP_DIR" "0.1" "$SHA"
 
@@ -886,6 +948,30 @@ fi
 
 expect_ok "check-upload accepts the staged contract" \
   check-upload --out "$work/upload" --tag v0.1 --version 0.1
+
+# The macOS DMG belongs to the Apple target, and this two-product contract has no Apple target - so
+# it must NOT carry the DMG. This is the control for the gating the full-contract case relies on: if
+# the DMG were unconditional, every case in this section would need an Apple fixture and `verify`
+# would demand an image from a contract with no workflow that could produce one.
+two_product_assets="$(run_gate expected-assets --tag v0.1 --version 0.1)"
+if printf '%s\n' "$two_product_assets" | grep -q '\.dmg$'; then
+  report "two-product contract carries no macOS DMG" 0 1 "got: $(printf '%s' "$two_product_assets" | tr '\n' ' ')"
+else
+  report "two-product contract carries no macOS DMG" 0 0
+fi
+
+# And the requirement is two-sided: a contract WITHOUT the Apple target must refuse a DMG rather
+# than stage a file it has no name for. A one-sided check would let the two-product mode publish an
+# asset the contract cannot describe, which is the v0.1.8 fault in the other direction.
+expect_fail "two-product verify refuses a DMG the contract does not carry" \
+  "--macos-dmg-dir was given" -- \
+  verify --desktop-dir "$DESKTOP_DIR" --version 0.1 --dir "$work/assets" --sha "$SHA" \
+    --macos-dmg-dir "$work/desktop"
+expect_fail "two-product flatten refuses a DMG the contract does not carry" \
+  "--macos-dmg was given" -- \
+  flatten --plan "$plan" --dir "$work/assets" --out "$work/upload-dmg" --tag v0.1 \
+    --desktop "$work/desktop/Jiejiebox-v0.1-windows-x64.exe" \
+    --macos-dmg "$work/desktop/Jiejiebox-v0.1-windows-x64.exe" --version 0.1
 
 # The tarball contents are pinned, so the shipped file set cannot grow silently.
 # The `./` entry is tar's own directory record, not a file in the artifact.
@@ -1290,6 +1376,13 @@ count="$(grep -c 'release-artifacts.sh' "$wf" || true)"
 if [ "$count" -ge 5 ]; then report "release.yml delegates to the tested gate (>=5 call sites)" 0 0 "count=$count"
 else report "release.yml delegates to the tested gate (>=5 call sites)" 0 1 "count=$count"; fi
 
+# `public_asset_names` is the ONLY place the macOS DMG's name is derived, so release.yml must not
+# contain it at all: the staging step finds the file by extension and `flatten` renames it. This is
+# the same rule as "the publish step holds no second copy of the asset list", applied to the one
+# asset whose producer name carries extra fields a workflow might be tempted to recompute.
+count="$(grep -v '^[[:space:]]*#' "$wf" | grep -c 'jiejiebox-macos-arm64-' || true)"
+check_wf "release.yml carries no literal macOS DMG name" 0 "$count"
+
 # The tag and the dry-run flag reach the scripts through the environment, never
 # interpolated into a shell body: `${{ inputs.tag }}` inside `run:` is a
 # script-injection sink.
@@ -1468,17 +1561,18 @@ expect_fail "an unresolvable workflow id -> FAIL" "cannot resolve workflow" -- \
   plan --repo o/r --sha "$SHA" --out "$work/plan-gone.tsv" --interval 1 --timeout 5
 
 # ---------------------------------------------------------------------------
-# Case 13: the FULL public asset contract - five products and the desktop installer
+# Case 13: the FULL public asset contract - five products, the desktop installer and the macOS DMG
 # ---------------------------------------------------------------------------
 #
 # Everything above runs the lightweight two-product fixture, which keeps the general cases
 # focused and is deliberately left alone. It cannot prove the SHAPE OF A RELEASE, though:
-# a release publishes four core platforms plus the Windows desktop installer, and the
-# contract check, the manifest and the asset list are all sized by that number.
+# a release publishes four core platforms, the Apple Libbox bundle, the Windows desktop installer
+# and the macOS DMG, and the contract check, the manifest and the asset list are all sized by that
+# number.
 #
 # So this case builds the real shape. It is the only one that exercises
 # RELEASE_EXTRA_PLATFORMS=true, which is what release.yml sets, and the only one whose
-# expected counts are the release's own: 6 files, 5 manifest entries.
+# expected counts are the release's own: 8 files, 7 manifest entries.
 #
 # The point is not the counts. It is that the helper is executed against the real
 # deliverable set before a release is, rather than the two-product subset this suite uses
@@ -1629,6 +1723,13 @@ with open(buildinfo, "w", encoding="utf-8") as handle:
     handle.writelines(lines)
 PY
 
+  # ---- the macOS DMG: its own artifact, uploaded by the same run's `macos` job --------------
+  #
+  # Not a row in FULL_PRODUCTS, for the same reason Apple is not: a row describes a
+  # binary-with-sidecar tarball product, and the DMG is a single image with a build record. Built
+  # by its own fixture builder so the release verifies the shape the workflow actually uploads.
+  make_dmg "$work/fixtures/macos-dmg" "$FULL_VERSION" "$SHA"
+
   # The mock resolves an artifact entry by looking for this directory under fixtures/.
   rm -rf "$work/fixtures/apple-records"
   mkdir -p "$work/fixtures/apple-records"
@@ -1644,9 +1745,10 @@ PY
 # those two being the same string is what makes the download resolve.
 write_full_scenario() {
   MOCK_STATE="$work/state" MOCK_FIXTURES="$work/fixtures" \
-    python3 - "$SHA" "$FULL_PRODUCTS" "$FULL_DESKTOP_ID" "$FULL_APPLE_ID" <<'PY'
+    python3 - "$SHA" "$FULL_PRODUCTS" "$FULL_DESKTOP_ID" "$FULL_APPLE_ID" "$FULL_VERSION" <<'PY'
 import json, os, pathlib, sys
 sha, products, desktop_id, apple_id = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+version = sys.argv[5]
 state = pathlib.Path(os.environ["MOCK_STATE"])
 state.mkdir(parents=True, exist_ok=True)
 for stale in state.glob("count-*"):
@@ -1734,7 +1836,14 @@ artifacts[str(desktop_id)] = [
 #     so a rename on either side breaks this case rather than passing quietly;
 #   * the artifact DIRECTORY (`dir`) is where make_full_artifacts put the real packed bundle.
 workflows["client-apple.yml"] = wf(8011, "client-apple.yml", [run(apple_id, 31, 8011)])
-artifacts[str(apple_id)] = [{"dir": "apple", "name": "jiejiebox-libbox-" + sha}]
+# The run uploads TWO artifacts: the Libbox payload the plan downloads, and the macOS DMG its
+# `macos` job uploaded under the producer's version-and-commit name. The DMG's artifact name must
+# equal the image's file name - `split_dmg_artifact` refuses otherwise - so the fixture's file name
+# is this string.
+artifacts[str(apple_id)] = [
+    {"dir": "apple", "name": "jiejiebox-libbox-" + sha},
+    {"dir": "macos-dmg", "name": "jiejiebox-macos-arm64-%s-1a2b3c4-unsigned.dmg" % version},
+]
 
 (state / "scenario.json").write_text(json.dumps(
     {"workflows": workflows, "artifacts": artifacts}, indent=1))
@@ -1882,13 +1991,58 @@ else
     "stage=$(find "$work/full/desktop-dl" -type f 2>/dev/null | tr '\n' ' ')"
 fi
 
-full_expect_ok "full contract: verify five products and the installer" \
+full_expect_ok "full contract: stage the macOS DMG" \
+  macos-dmg --repo o/r --sha "$SHA" --version "$FULL_VERSION" \
+    --out "$work/full/dmg-dl" --interval 1 --timeout 10
+
+# The producer's name, which the release must accept as the STAGED name and then publish under the
+# contract's version-only name. Spelled once here as the fixture's identity; the assertion below is
+# against the gate's derivation, not against this string.
+DMG_ARTIFACT="jiejiebox-macos-arm64-$FULL_VERSION-1a2b3c4-unsigned.dmg"
+DMG_STAGE_ROOT="$work/full/dmg-dl"
+DMG_STAGED="$DMG_STAGE_ROOT/$DMG_ARTIFACT/$DMG_ARTIFACT"
+DMG_RECORDS="$DMG_STAGE_ROOT.records"
+DMG_PUBLIC="jiejiebox-macos-arm64-$FULL_VERSION-unsigned.dmg"
+
+# The same shape assertion as the installer's: the image alone in its artifact-named directory, and
+# every record file outside it in a tree `flatten` is never pointed at. The split is the only thing
+# keeping BUILD-INFO-MACOS-APP.txt out of the download page, so it is asserted rather than assumed.
+if [ -f "$DMG_STAGED" ] \
+   && [ -z "$(find "$DMG_STAGE_ROOT/$DMG_ARTIFACT" -maxdepth 1 -type f ! -name '*.dmg' -print -quit)" ] \
+   && [ -n "$(find "$DMG_RECORDS" -maxdepth 1 -type f -name 'BUILD-INFO-MACOS-APP*.txt' -print -quit)" ] \
+   && [ -n "$(find "$DMG_RECORDS" -maxdepth 1 -type f -name 'SHA256SUMS-MACOS-APP*.txt' -print -quit)" ]; then
+  report "full contract: the DMG is staged apart from its build record" 0 0
+else
+  report "full contract: the DMG is staged apart from its build record" 0 1 \
+    "stage=$(find "$DMG_STAGE_ROOT" -type f 2>/dev/null | tr '\n' ' ')"
+fi
+
+# `--run` pins the ARTIFACT to one exact run instead of searching, which is the mode the candidate
+# orchestration uses: it knows its own run id but not the producer's artifact name. Same staging
+# assertions, so the search mode and the pinned mode cannot drift apart.
+full_expect_ok "full contract: stage the DMG from an exact run" \
+  macos-dmg --repo o/r --sha "$SHA" --version "$FULL_VERSION" --run "$FULL_APPLE_ID" \
+    --out "$work/full/dmg-pinned" --interval 1 --timeout 10
+if [ -f "$work/full/dmg-pinned/$DMG_ARTIFACT/$DMG_ARTIFACT" ]; then
+  report "full contract: the pinned run stages the same artifact" 0 0 "$DMG_ARTIFACT"
+else
+  report "full contract: the pinned run stages the same artifact" 0 1 \
+    "got: $(find "$work/full/dmg-pinned" -type f 2>/dev/null | tr '\n' ' ')"
+fi
+full_expect_fail "full contract: a DMG run for another commit is refused" \
+  "is for" -- \
+  macos-dmg --repo o/r --sha "2222222222222222222222222222222222222222" --version "$FULL_VERSION" \
+    --run "$FULL_APPLE_ID" --out "$work/full/dmg-wrongsha" --interval 1 --timeout 10
+rm -rf "$work/full/dmg-pinned" "$work/full/dmg-pinned.records" "$work/full/dmg-wrongsha" "$work/full/dmg-wrongsha.records"
+
+full_expect_ok "full contract: verify five products, the installer and the DMG" \
   verify --dir "$work/full/assets" --sha "$SHA" \
     --desktop-dir "$work/full/desktop-dl" --desktop-records "$DESKTOP_RECORDS" \
+    --macos-dmg-dir "$DMG_STAGE_ROOT" --macos-dmg-records "$DMG_RECORDS" \
     --version "$FULL_VERSION"
 full_expect_ok "full contract: flatten -> PASS" \
   flatten --plan "$full_plan" --dir "$work/full/assets" --out "$work/full/upload" \
-    --tag "$FULL_TAG" --desktop "$DESKTOP_INSTALLER" \
+    --tag "$FULL_TAG" --desktop "$DESKTOP_INSTALLER" --macos-dmg "$DMG_STAGED" \
     --version "$FULL_VERSION"
 full_expect_ok "full contract: check-upload -> PASS" \
   check-upload --out "$work/full/upload" --tag "$FULL_TAG" --version "$FULL_VERSION"
@@ -1934,29 +2088,56 @@ fi
 
 full_listing="$(find "$work/full/upload" -mindepth 1 -maxdepth 1 -type f -exec basename {} \; | sort)"
 if [ "$full_listing" = "$(printf '%s\n' "$full_expected" | sort)" ]; then
-  report "full contract: the staging directory is exactly the seven public files" 0 0
+  report "full contract: the staging directory is exactly the eight public files" 0 0
 else
-  report "full contract: the staging directory is exactly the seven public files" 0 1 "got: $full_listing"
+  report "full contract: the staging directory is exactly the eight public files" 0 1 "got: $full_listing"
 fi
 
-if [ "$(find "$work/full/upload" -mindepth 1 -maxdepth 1 -type f | wc -l | tr -d ' ')" = "7" ]; then
-  report "full contract: public file count is 7" 0 0
+if [ "$(find "$work/full/upload" -mindepth 1 -maxdepth 1 -type f | wc -l | tr -d ' ')" = "8" ]; then
+  report "full contract: public file count is 8" 0 0
 else
-  report "full contract: public file count is 7" 0 1 \
+  report "full contract: public file count is 8" 0 1 \
     "got $(find "$work/full/upload" -mindepth 1 -maxdepth 1 -type f | wc -l | tr -d ' ')"
 fi
 
-# Six listed files plus SHA256SUMS itself. The sixth is the Apple bundle, which is published but
-# NOT repacked, so it appears in the manifest under its own name rather than a tag-derived one.
-full_entries="$(grep -c . "$work/full/upload/SHA256SUMS")"
-if [ "$full_entries" = "6" ]; then
-  report "full contract: SHA256SUMS has exactly 6 entries" 0 0
+# ---- the macOS DMG is in the contract, the staging directory and the manifest ----------------
+#
+# Three separate facts, because each has failed differently elsewhere in this file's history:
+# the NAME must come from the derivation (not from a literal here), the staged BYTES must be the
+# verified image (not a re-pack), and the MANIFEST must cover it (a published file with no entry is
+# the one an uploader could swap unnoticed).
+if printf '%s\n' "$full_expected" | grep -qxF -- "$DMG_PUBLIC"; then
+  report "full contract: the contract carries the derived macOS DMG name" 0 0 "$DMG_PUBLIC"
 else
-  report "full contract: SHA256SUMS has exactly 6 entries" 0 1 "got $full_entries"
+  report "full contract: the contract carries the derived macOS DMG name" 0 1 \
+    "expected '$DMG_PUBLIC'; contract: $(printf '%s' "$full_expected" | tr '\n' ' ')"
+fi
+
+if [ -f "$work/full/upload/$DMG_PUBLIC" ] && cmp -s "$DMG_STAGED" "$work/full/upload/$DMG_PUBLIC"; then
+  report "full contract: the published DMG is the verified image, byte for byte" 0 0
+else
+  report "full contract: the published DMG is the verified image, byte for byte" 0 1 \
+    "upload=$(find "$work/full/upload" -maxdepth 1 -name '*.dmg' -exec basename {} \; | tr '\n' ' ')"
+fi
+
+if grep -qF -- "  $DMG_PUBLIC" "$work/full/upload/SHA256SUMS"; then
+  report "full contract: SHA256SUMS names the macOS DMG" 0 0
+else
+  report "full contract: SHA256SUMS names the macOS DMG" 0 1 \
+    "manifest: $(tr '\n' ' ' < "$work/full/upload/SHA256SUMS")"
+fi
+
+# Seven listed files plus SHA256SUMS itself. The seventh is the Apple bundle (published but not
+# repacked, so it appears under its own name) and one of the seven is the DMG.
+full_entries="$(grep -c . "$work/full/upload/SHA256SUMS")"
+if [ "$full_entries" = "7" ]; then
+  report "full contract: SHA256SUMS has exactly 7 entries" 0 0
+else
+  report "full contract: SHA256SUMS has exactly 7 entries" 0 1 "got $full_entries"
 fi
 
 # The manifest's SHAPE, not just its length. Every line must be a bare filename naming one
-# of the six published files: no path prefix, no './', and none of the CI records that live in
+# of the seven published files: no path prefix, no './', and none of the CI records that live in
 # the desktop artifact directory - those are provenance, not downloads.
 #
 # The expected names come from the SAME derivation as the staging listing above. SHA256SUMS lists
@@ -1965,9 +2146,9 @@ fi
 full_named="$(sed -n 's/^[0-9a-f]\{64\}  //p' "$work/full/upload/SHA256SUMS" | sort)"
 full_want_named="$(printf '%s\n' "$full_expected" | grep -vxF 'SHA256SUMS' | sort)"
 if [ "$full_named" = "$full_want_named" ]; then
-  report "full contract: the manifest names exactly the six public files" 0 0
+  report "full contract: the manifest names exactly the seven public files" 0 0
 else
-  report "full contract: the manifest names exactly the six public files" 0 1 "got: $full_named"
+  report "full contract: the manifest names exactly the seven public files" 0 1 "got: $full_named"
 fi
 
 # And the manifest must list every public asset exactly once, which the comparison above already
@@ -1998,9 +2179,9 @@ fi
 # And it must verify in the directory it describes - the command the release notes give a
 # downloader.
 if ( cd "$work/full/upload" && sha256sum -c SHA256SUMS >/dev/null 2>&1 ); then
-  report "full contract: sha256sum -c passes over the six files" 0 0
+  report "full contract: sha256sum -c passes over the seven files" 0 0
 else
-  report "full contract: sha256sum -c passes over the six files" 0 1 "manifest does not verify"
+  report "full contract: sha256sum -c passes over the seven files" 0 1 "manifest does not verify"
 fi
 
 # --- the self-sign IPA is part of the contract exactly when its flag is on ---
@@ -2027,6 +2208,7 @@ selfsign_rc=0
 run_gate_full_selfsign flatten \
   --plan "$full_plan" --dir "$work/full/assets" --out "$work/full/upload-selfsign" \
   --tag "$FULL_TAG" --desktop "$DESKTOP_INSTALLER" --self-sign "$selfsign_ipa" \
+  --macos-dmg "$DMG_STAGED" \
   --version "$FULL_VERSION" >"$work/full/flatten-selfsign.out" 2>&1 || selfsign_rc=$?
 if [ "$selfsign_rc" -eq 0 ]; then
   report "full contract: flatten stages the self-sign IPA when the flag is on" 0 0
@@ -2036,17 +2218,26 @@ else
 fi
 
 selfsign_count="$(find "$work/full/upload-selfsign" -mindepth 1 -maxdepth 1 -type f 2>/dev/null | wc -l | tr -d ' ')"
-if [ -f "$work/full/upload-selfsign/$selfsign_ipa_name" ] && [ "$selfsign_count" = "8" ]; then
-  report "full contract: the self-sign release publishes eight files including the IPA" 0 0
+if [ -f "$work/full/upload-selfsign/$selfsign_ipa_name" ] && [ "$selfsign_count" = "9" ]; then
+  report "full contract: the self-sign release publishes nine files including the IPA" 0 0
 else
-  report "full contract: the self-sign release publishes eight files including the IPA" 0 1 \
+  report "full contract: the self-sign release publishes nine files including the IPA" 0 1 \
     "got $selfsign_count: $(find "$work/full/upload-selfsign" -mindepth 1 -maxdepth 1 -type f -exec basename {} \; 2>/dev/null | sort | tr '\n' ' ')"
+fi
+
+# The flag that adds the IPA must not remove or duplicate anything else: the DMG is in this set too,
+# which is what makes the two switches independent rather than mutually exclusive.
+if [ -f "$work/full/upload-selfsign/$DMG_PUBLIC" ]; then
+  report "full contract: the self-sign set still carries the macOS DMG" 0 0
+else
+  report "full contract: the self-sign set still carries the macOS DMG" 0 1 \
+    "got $(find "$work/full/upload-selfsign" -mindepth 1 -maxdepth 1 -type f -exec basename {} \; 2>/dev/null | sort | tr '\n' ' ')"
 fi
 
 # The manifest must cover the IPA too: a published file with no checksum is the one an
 # uploader could replace unnoticed.
 selfsign_entries="$(grep -c . "$work/full/upload-selfsign/SHA256SUMS" 2>/dev/null || echo 0)"
-if [ "$selfsign_entries" = "7" ] \
+if [ "$selfsign_entries" = "8" ] \
    && grep -qF -- "$selfsign_ipa_name" "$work/full/upload-selfsign/SHA256SUMS" \
    && ( cd "$work/full/upload-selfsign" && sha256sum -c SHA256SUMS >/dev/null 2>&1 ); then
   report "full contract: SHA256SUMS covers the self-sign IPA" 0 0
@@ -2116,6 +2307,187 @@ if [ "${FULL_CONTRACT_EXTRA_NEGATIVES:-true}" = "true" ]; then
     "not public deliverable" -- \
     check-upload --out "$work/full/upload" --tag "$FULL_TAG" --version "$FULL_VERSION"
   rm -f "$work/full/upload/SHA256SUMS-WINDOWS-DESKTOP-$FULL_TAG.txt"
+fi
+
+# --- the macOS DMG: absence and unexpected names are refusals -----------------
+#
+# Every case here is about the DMG being a REQUIRED public asset with ONE name derived in
+# `public_asset_names`. A release without it must be refused, and a DMG whose name the contract does
+# not know must be refused BY NAME - "the staged set does not match" with no file named is how a
+# wrong-version artifact gets diagnosed as a tooling bug.
+
+# (1) Absence. `verify` decides whether the staged set is complete, so it refuses before looking at
+# anything else; `flatten` refuses to build an upload directory without it.
+full_expect_fail "full contract: no DMG staged -> verify FAILS" \
+  "--macos-dmg-dir is required" -- \
+  verify --dir "$work/full/assets" --sha "$SHA" \
+    --desktop-dir "$work/full/desktop-dl" --desktop-records "$DESKTOP_RECORDS" \
+    --version "$FULL_VERSION"
+full_expect_fail "full contract: no DMG staged -> flatten FAILS" \
+  "--macos-dmg is required" -- \
+  flatten --plan "$full_plan" --dir "$work/full/assets" --out "$work/full/upload-nodmg" \
+    --tag "$FULL_TAG" --desktop "$DESKTOP_INSTALLER" --version "$FULL_VERSION"
+
+# (2) A DMG for another version in the staging tree. The staged name must be the producer's name for
+# THIS release, so the refusal names the file rather than only counting it.
+DMG_WRONG_VERSION="jiejiebox-macos-arm64-9.9.9-1a2b3c4-unsigned.dmg"
+mv "$DMG_STAGED" "$DMG_STAGE_ROOT/$DMG_ARTIFACT/$DMG_WRONG_VERSION"
+full_expect_fail "full contract: a DMG for another version -> verify FAILS naming it" \
+  "$DMG_WRONG_VERSION" -- \
+  verify --dir "$work/full/assets" --sha "$SHA" \
+    --desktop-dir "$work/full/desktop-dl" --desktop-records "$DESKTOP_RECORDS" \
+    --macos-dmg-dir "$DMG_STAGE_ROOT" --macos-dmg-records "$DMG_RECORDS" \
+    --version "$FULL_VERSION"
+mv "$DMG_STAGE_ROOT/$DMG_ARTIFACT/$DMG_WRONG_VERSION" "$DMG_STAGED"
+
+# (3) Two images in the staging tree: ambiguous, and refused rather than one being picked.
+cp "$DMG_STAGED" "$DMG_STAGE_ROOT/$DMG_ARTIFACT/duplicate.dmg"
+full_expect_fail "full contract: a second DMG in the staging tree -> verify FAILS" \
+  "expected exactly 1" -- \
+  verify --dir "$work/full/assets" --sha "$SHA" \
+    --desktop-dir "$work/full/desktop-dl" --desktop-records "$DESKTOP_RECORDS" \
+    --macos-dmg-dir "$DMG_STAGE_ROOT" --macos-dmg-records "$DMG_RECORDS" \
+    --version "$FULL_VERSION"
+rm -f "$DMG_STAGE_ROOT/$DMG_ARTIFACT/duplicate.dmg"
+
+# (4) A DMG name the contract does not know, in the UPLOAD directory. `check-upload` derives the
+# expected set from `public_asset_names`, so this is "not a public deliverable" and the file is named.
+DMG_UNKNOWN_NAME="jiejiebox-macos-arm64-$FULL_VERSION-unexpected.dmg"
+cp "$work/full/upload/$DMG_PUBLIC" "$work/full/upload/$DMG_UNKNOWN_NAME"
+full_expect_fail "full contract: an unknown DMG name in staging -> check-upload FAILS naming it" \
+  "$DMG_UNKNOWN_NAME" -- \
+  check-upload --out "$work/full/upload" --tag "$FULL_TAG" --version "$FULL_VERSION"
+rm -f "$work/full/upload/$DMG_UNKNOWN_NAME"
+
+# (5) Read-back: the published DMG bytes are covered by SHA256SUMS, so tampering with the staged
+# file after `flatten` must fail `check-upload`. If SHA256SUMS did not name the DMG this case would
+# SUCCEED, which is why the assertion is a refusal and not a manifest grep.
+cp "$work/full/upload/$DMG_PUBLIC" "$work/full/dmg-published.bak"
+printf 'tampered after flatten\n' >> "$work/full/upload/$DMG_PUBLIC"
+full_expect_fail "full contract: a tampered published DMG -> check-upload FAILS" \
+  "does not pass" -- \
+  check-upload --out "$work/full/upload" --tag "$FULL_TAG" --version "$FULL_VERSION"
+cp "$work/full/dmg-published.bak" "$work/full/upload/$DMG_PUBLIC"
+full_expect_ok "full contract: the restored published DMG verifies again (control)" \
+  check-upload --out "$work/full/upload" --tag "$FULL_TAG" --version "$FULL_VERSION"
+
+# (6) The producer's own checksum list disagreeing with the image: the staging command must refuse,
+# because a download that succeeded is not the same claim as a download that landed the right bytes.
+make_dmg "$work/fixtures/macos-dmg" "$FULL_VERSION" "$SHA" bad-hash
+full_expect_fail "full contract: the producer's DMG checksum disagrees -> macos-dmg FAILS" \
+  "does not verify the DMG" -- \
+  macos-dmg --repo o/r --sha "$SHA" --version "$FULL_VERSION" \
+    --out "$work/full/dmg-bad" --interval 1 --timeout 10
+rm -rf "$work/full/dmg-bad" "$work/full/dmg-bad.records"
+make_dmg "$work/fixtures/macos-dmg" "$FULL_VERSION" "$SHA"
+full_expect_ok "full contract: the restored DMG stages again (control)" \
+  macos-dmg --repo o/r --sha "$SHA" --version "$FULL_VERSION" \
+    --out "$DMG_STAGE_ROOT" --interval 1 --timeout 10
+full_expect_ok "full contract: the restored DMG verifies again (control)" \
+  verify --dir "$work/full/assets" --sha "$SHA" \
+    --desktop-dir "$work/full/desktop-dl" --desktop-records "$DESKTOP_RECORDS" \
+    --macos-dmg-dir "$DMG_STAGE_ROOT" --macos-dmg-records "$DMG_RECORDS" \
+    --version "$FULL_VERSION"
+
+# (7) An image whose record declares a real signing mode must not be published under a name that
+# says `unsigned`. The record is the only carrier of that fact, so this is the check that keeps the
+# name honest.
+DMG_RECORD="$(find "$DMG_RECORDS" -maxdepth 1 -type f -name 'BUILD-INFO-MACOS-APP*.txt' -print -quit)"
+cp "$DMG_RECORD" "$work/full/dmg-record.bak"
+sed 's/^signing_mode: *unsigned$/signing_mode:           development/' \
+  "$work/full/dmg-record.bak" > "$DMG_RECORD"
+full_expect_fail "full contract: a signed-mode DMG under an -unsigned name -> verify FAILS" \
+  "signing mode 'development'" -- \
+  verify --dir "$work/full/assets" --sha "$SHA" \
+    --desktop-dir "$work/full/desktop-dl" --desktop-records "$DESKTOP_RECORDS" \
+    --macos-dmg-dir "$DMG_STAGE_ROOT" --macos-dmg-records "$DMG_RECORDS" \
+    --version "$FULL_VERSION"
+
+# (8) ... and an image whose recorded commit is not this release is refused for the same reason a
+# BUILD-INFO from another commit is refused in every other platform's check.
+sed 's/^parent_sha: .*/parent_sha:             2222222222222222222222222222222222222222/' \
+  "$work/full/dmg-record.bak" > "$DMG_RECORD"
+full_expect_fail "full contract: a DMG built from another commit -> verify FAILS" \
+  "built from parent commit" -- \
+  verify --dir "$work/full/assets" --sha "$SHA" \
+    --desktop-dir "$work/full/desktop-dl" --desktop-records "$DESKTOP_RECORDS" \
+    --macos-dmg-dir "$DMG_STAGE_ROOT" --macos-dmg-records "$DMG_RECORDS" \
+    --version "$FULL_VERSION"
+cp "$work/full/dmg-record.bak" "$DMG_RECORD"
+
+# ---------------------------------------------------------------------------
+# Case 14: an UNSIGNED Apple artifact is verified structurally, never skipped
+# ---------------------------------------------------------------------------
+#
+# The script this exercises used to print `SKIP` and exit 0 in unsigned mode BEFORE it looked at the
+# file at all, so a missing or corrupt DMG passed the step client-apple.yml runs to verify the image
+# it just built. The cases below pin the three things that make that impossible to reintroduce:
+#
+#   * a missing artifact is a FAILURE, not a skip;
+#   * a file that is not a disk image is a FAILURE;
+#   * a real image passes the host-independent checks, and anything that could not run on this host
+#     is PRINTED as "NOT EXECUTED" - the verdict must never say SKIP, and must never claim PASS for
+#     the signature half.
+
+signed_verifier="$repo_root/scripts/ci/verify-apple-signed-artifact.sh"
+unsigned_dir="$work/unsigned"
+make_dmg "$unsigned_dir" "$FULL_VERSION" "$SHA"
+unsigned_dmg="$unsigned_dir/jiejiebox-macos-arm64-$FULL_VERSION-1a2b3c4-unsigned.dmg"
+
+run_unsigned_verifier() {
+  APPLE_SIGNING_MODE=unsigned bash "$signed_verifier" "$@"
+}
+
+unsigned_rc=0
+unsigned_out="$(run_unsigned_verifier macos-dmg "$unsigned_dir/absent.dmg" 2>&1)" || unsigned_rc=$?
+if [ "$unsigned_rc" -ne 0 ] && printf '%s' "$unsigned_out" | grep -q "does not exist"; then
+  report "unsigned mode: a missing artifact FAILS instead of skipping" 0 0
+else
+  report "unsigned mode: a missing artifact FAILS instead of skipping" nonzero "$unsigned_rc" \
+    "$(printf '%s' "$unsigned_out" | tr '\n' ' ' | cut -c1-200)"
+fi
+
+printf 'not a disk image\n' > "$unsigned_dir/not-a-dmg.dmg"
+unsigned_rc=0
+unsigned_out="$(run_unsigned_verifier macos-dmg "$unsigned_dir/not-a-dmg.dmg" 2>&1)" || unsigned_rc=$?
+if [ "$unsigned_rc" -ne 0 ] && printf '%s' "$unsigned_out" | grep -q "not a disk image"; then
+  report "unsigned mode: a .dmg that is not a disk image FAILS" 0 0
+else
+  report "unsigned mode: a .dmg that is not a disk image FAILS" nonzero "$unsigned_rc" \
+    "$(printf '%s' "$unsigned_out" | tr '\n' ' ' | cut -c1-200)"
+fi
+
+unsigned_rc=0
+unsigned_out="$(run_unsigned_verifier macos-dmg "$unsigned_dmg" 2>&1)" || unsigned_rc=$?
+if command -v hdiutil >/dev/null 2>&1; then
+  # On macOS the fixture cannot pass hdiutil verify, and the honest expectation is a refusal - which
+  # also proves the macOS branch RAN rather than being skipped.
+  if [ "$unsigned_rc" -ne 0 ] && printf '%s' "$unsigned_out" | grep -q "hdiutil"; then
+    report "unsigned mode: the macOS checks run (and refuse a stub image)" 0 0
+  else
+    report "unsigned mode: the macOS checks run (and refuse a stub image)" nonzero "$unsigned_rc" \
+      "$(printf '%s' "$unsigned_out" | tr '\n' ' ' | cut -c1-300)"
+  fi
+else
+  if [ "$unsigned_rc" -eq 0 ] \
+     && printf '%s' "$unsigned_out" | grep -q "UNSIGNED MODE" \
+     && printf '%s' "$unsigned_out" | grep -q "NOT EXECUTED on this host" \
+     && printf '%s' "$unsigned_out" | grep -q "NOT EXECUTED (this mode)" \
+     && ! printf '%s' "$unsigned_out" | grep -q "SKIP" \
+     && ! printf '%s' "$unsigned_out" | grep -qE "(^| )PASS( |$)"; then
+    report "unsigned mode: valid image passes host checks and records what did NOT run" 0 0
+  else
+    report "unsigned mode: valid image passes host checks and records what did NOT run" 0 "$unsigned_rc" \
+      "$(printf '%s' "$unsigned_out" | tr '\n' ' ' | cut -c1-300)"
+  fi
+fi
+
+# And a static half, because the behavioural cases above would still pass if a SKIP branch came back
+# beside them: the unsigned mode must not have a blanket early exit.
+if grep -q "SKIP (APPLE_SIGNING_MODE" "$signed_verifier"; then
+  report "unsigned mode: the script carries no blanket SKIP branch" 0 1 "the SKIP branch is back"
+else
+  report "unsigned mode: the script carries no blanket SKIP branch" 0 0
 fi
 
 # ---------------------------------------------------------------------------
