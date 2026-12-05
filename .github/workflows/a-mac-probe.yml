@@ -1,0 +1,189 @@
+name: A macOS channel probe
+
+# Evidence probe for the A (native TUN) line: what the self-hosted Mac runner can and
+# cannot do without a certificate, a password, or a desktop user. Nothing here is a
+# product gate; every step records its own result and the job always succeeds, so one
+# queued run answers all the environment questions at once.
+#
+# Manual dispatch only.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: a-mac-probe-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    name: probe the Mac runner
+    runs-on: [self-hosted, macOS, ARM64, jiejie-apple]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: identify the host
+        run: |
+          set -u
+          echo "== hardware / os =="
+          sw_vers || true
+          uname -a || true
+          sysctl -n hw.model machdep.cpu.brand_string 2>/dev/null || true
+          echo "== identity =="
+          id || true
+          echo "groups: $(id -Gn)"
+          echo "console user: $(stat -f '%Su' /dev/console 2>/dev/null || echo unknown)"
+          echo "logged-in users:"; who || true
+          echo "== sudo =="
+          if sudo -n true 2>/dev/null; then echo "SUDO_NOPASSWD=yes"; else echo "SUDO_NOPASSWD=no"; fi
+          echo "== launchd session =="
+          launchctl managername 2>/dev/null || true
+          echo "launchctl uid: $(id -u)"
+          launchctl print "gui/$(id -u)" 2>/dev/null | head -5 || echo "no gui domain"
+          echo "== xcode / swift =="
+          xcodebuild -version 2>/dev/null || echo "no xcodebuild"
+          swiftc --version 2>/dev/null || echo "no swiftc"
+          echo "== writable root dirs =="
+          test -w /Library && echo "/Library writable by user" || echo "/Library NOT writable by user"
+          test -w /Library/LaunchDaemons && echo "/Library/LaunchDaemons writable by user" || echo "/Library/LaunchDaemons NOT writable by user"
+          ls -ld /Library/LaunchDaemons 2>/dev/null || true
+
+      - name: can a non-root process open an utun control socket
+        run: |
+          set -u
+          cat > /tmp/utunprobe.c <<'EOF'
+          #include <stdio.h>
+          #include <errno.h>
+          #include <string.h>
+          #include <sys/socket.h>
+          #include <sys/sys_domain.h>
+          #include <sys/kern_control.h>
+          #include <net/if_utun.h>
+
+          int main(void) {
+              int fd = socket(PF_SYSTEM, SOCK_DGRAM, SYSPROTO_CONTROL);
+              if (fd < 0) { printf("socket(PF_SYSTEM)=ENOENT errno=%d (%s)\n", errno, strerror(errno)); return 0; }
+              struct ctl_info info;
+              memset(&info, 0, sizeof(info));
+              strncpy(info.ctl_name, UTUN_CONTROL_NAME, sizeof(info.ctl_name) - 1);
+              if (ioctl(fd, CTLIOCGINFO, &info) < 0) {
+                  printf("CTLIOCGINFO errno=%d (%s)\n", errno, strerror(errno));
+                  close(fd); return 0;
+              }
+              struct sockaddr_ctl addr;
+              memset(&addr, 0, sizeof(addr));
+              addr.sc_id = info.ctl_id;
+              addr.sc_len = sizeof(addr);
+              addr.sc_family = AF_SYSTEM;
+              addr.ss_sysaddr = AF_SYS_CONTROL;
+              addr.sc_unit = 0;
+              int rc = connect(fd, (struct sockaddr *)&addr, sizeof(addr));
+              if (rc < 0) printf("connect(utun)=errno %d (%s)\n", errno, strerror(errno));
+              else printf("connect(utun)=ok\n");
+              close(fd);
+              return 0;
+          }
+          EOF
+          cc -o /tmp/utunprobe /tmp/utunprobe.c && /tmp/utunprobe
+          echo "--- ifconfig create ---"
+          ifconfig utun99 create 2>&1 || echo "ifconfig create exit=$?"
+          ifconfig utun99 destroy 2>/dev/null || true
+          echo "--- scutil dns (baseline only) ---"
+          scutil --dns | head -20 || true
+
+      - name: SMAppService.daemon registration with an ad-hoc signature
+        run: |
+          set -u
+          WORK=/tmp/a-smappservice-probe
+          rm -rf "$WORK"; mkdir -p "$WORK/AProbe.app/Contents/MacOS" "$WORK/AProbe.app/Contents/Library/LaunchDaemons"
+          APP="$WORK/AProbe.app"
+          cat > "$APP/Contents/Info.plist" <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleIdentifier</key><string>io.jiejie.aprobe</string>
+            <key>CFBundleExecutable</key><string>AProbe</string>
+            <key>CFBundleName</key><string>AProbe</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>1.0</string>
+            <key>CFBundleVersion</key><string>1</string>
+            <key>LSMinimumSystemVersion</key><string>13.0</string>
+          </dict></plist>
+          EOF
+          cat > "$APP/Contents/Library/LaunchDaemons/io.jiejie.aprobe.daemon.plist" <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>Label</key><string>io.jiejie.aprobe.daemon</string>
+            <key>BundleProgram</key><string>Contents/MacOS/AProbed</string>
+            <key>MachServices</key><dict><key>io.jiejie.aprobe.daemon</key><true/></dict>
+            <key>RunAtLoad</key><true/>
+            <key>AssociatedBundleIdentifiers</key><array><string>io.jiejie.aprobe</string></array>
+          </dict></plist>
+          EOF
+          cat > "$WORK/main.swift" <<'EOF'
+          import Foundation
+          import ServiceManagement
+          let service = SMAppService.daemon(plistName: "io.jiejie.aprobe.daemon.plist")
+          print("status.before=\(service.status.rawValue)")
+          do {
+              try service.register()
+              print("register=ok")
+          } catch {
+              print("register=error \((error as NSError).domain)/\((error as NSError).code): \(error.localizedDescription)")
+          }
+          print("status.after=\(service.status.rawValue)")
+          if #available(macOS 13.0, *) {
+              print("status.enabled=\(SMAppService.Status.enabled.rawValue) requiresApproval=\(SMAppService.Status.requiresApproval.rawValue) notFound=\(SMAppService.Status.notFound.rawValue) notRegistered=\(SMAppService.Status.notRegistered.rawValue)")
+          }
+          EOF
+          printf 'int main(){return 0;}\n' > "$WORK/probed.c"
+          cc -o "$APP/Contents/MacOS/AProbed" "$WORK/probed.c"
+          swiftc -o "$APP/Contents/MacOS/AProbe" "$WORK/main.swift" 2>&1 | tail -5
+          codesign --force --sign - "$APP/Contents/MacOS/AProbed"
+          codesign --force --sign - "$APP"
+          echo "--- signature ---"
+          codesign -dv "$APP" 2>&1 | head -10
+          echo "--- register ---"
+          timeout 60 "$APP/Contents/MacOS/AProbe" || echo "AProbe exit=$?"
+          echo "--- launchctl after ---"
+          launchctl print "system/io.jiejie.aprobe.daemon" 2>&1 | head -5 || true
+          echo "--- unregister ---"
+          cat > "$WORK/unreg.swift" <<'EOF'
+          import Foundation
+          import ServiceManagement
+          let service = SMAppService.daemon(plistName: "io.jiejie.aprobe.daemon.plist")
+          do { try service.unregister(); print("unregister=ok") } catch { print("unregister=error: \(error.localizedDescription)") }
+          print("status.after.unregister=\(service.status.rawValue)")
+          EOF
+          swiftc -o "$WORK/AUnreg" "$WORK/unreg.swift" && timeout 60 "$WORK/AUnreg" || true
+
+      - name: osascript administrator privileges (non-interactive outcome)
+        run: |
+          set -u
+          echo "GUI session: console=$(stat -f '%Su' /dev/console 2>/dev/null || echo none)"
+          # `with administrator privileges` needs the security agent and a password. Run it with a
+          # timeout so a password sheet cannot hang the runner; the outcome is the evidence.
+          if timeout 20 osascript -e 'do shell script "id -u" with administrator privileges' 2>&1; then
+            echo "OSASCRIPT_ADMIN=ok"
+          else
+            echo "OSASCRIPT_ADMIN=unavailable (exit $?)"
+          fi
+          echo "--- AuthorizationRight for admin ---"
+          security authorizationdb read system.privilege.admin 2>&1 | head -20 || true
+
+      - name: summary
+        if: always()
+        run: |
+          {
+            echo "### A macOS channel probe"
+            echo ""
+            echo "- runner: $(uname -m) $(sw_vers -productVersion 2>/dev/null)"
+            echo "- user: $(id -un) ($(id -u)), admin group: $(id -Gn | tr ' ' '\n' | grep -c admin)"
+            echo "- passwordless sudo: $(if sudo -n true 2>/dev/null; then echo yes; else echo no; fi)"
+            echo "- console user: $(stat -f '%Su' /dev/console 2>/dev/null || echo none)"
+            echo "- raw results are in the step logs above"
+          } >> "$GITHUB_STEP_SUMMARY"
