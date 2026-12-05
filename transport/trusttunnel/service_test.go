@@ -498,6 +498,19 @@ func testReservedAuthorities(t *testing.T, protocol string) {
 }
 
 func testStreamLimit(t *testing.T, protocol string) {
+	// The server frees a closed stream's concurrency slot from its frame loop and the handler's
+	// goroutine, not synchronously with the client's Close. The follow-up dial must wait on that
+	// release - the stream table the server's own limit check reads - because a CONNECT sent while
+	// the closed stream is still counted is legitimately refused (REFUSED_STREAM) even though the
+	// client has a slot. That refusal is not a second session; it is the one session retried. The
+	// test observes the release instead of assuming a wall-clock ordering.
+	var h2Conn atomic.Pointer[h2ServerConn]
+	if protocol == ProtocolHTTP2 {
+		testHookH2ServerConn.Store(&h2ServerConnHook{run: func(conn *h2ServerConn) {
+			h2Conn.CompareAndSwap(nil, conn)
+		}})
+		t.Cleanup(func() { testHookH2ServerConn.Store(nil) })
+	}
 	server := startTestServer(t, protocol)
 	dialer := &testDialer{}
 	client := server.newClient(t, protocol, testPassword, dialer, nil)
@@ -535,6 +548,9 @@ func testStreamLimit(t *testing.T, protocol string) {
 		t.Fatal("stream above the limit opened")
 	}
 	conns[0].Close()
+	if protocol == ProtocolHTTP2 {
+		waitForServerStreamSlot(t, &h2Conn, limit)
+	}
 	conn, err := client.DialContext(ctx, destination)
 	if err != nil {
 		t.Fatal(err)
@@ -545,6 +561,29 @@ func testStreamLimit(t *testing.T, protocol string) {
 	}
 	if dials := dialer.dials.Load(); dials != 1 {
 		t.Fatalf("%d sessions opened, want 1", dials)
+	}
+}
+
+// waitForServerStreamSlot blocks until the HTTP/2 server's stream table holds fewer than limit
+// streams, i.e. until the slot a closed stream was occupying has actually been released. That table
+// is the exact value handleRequestHeaders compares with serverMaxConcurrentStreams, so the next
+// CONNECT cannot race a slot the server still counts.
+func waitForServerStreamSlot(t *testing.T, serverConn *atomic.Pointer[h2ServerConn], limit int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if conn := serverConn.Load(); conn != nil {
+			conn.stateMu.Lock()
+			active := len(conn.streams)
+			conn.stateMu.Unlock()
+			if active < limit {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the server kept the closed stream's concurrency slot")
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 

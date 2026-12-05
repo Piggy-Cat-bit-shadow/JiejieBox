@@ -1152,6 +1152,13 @@ func (c *Client) roundTrip(ctx context.Context, trace *ClientTrace, session *cli
 			connectionError := E.Cause(err, "trusttunnel: CONNECT ", authority)
 			return nil, E.Cause1(connectionError, errCarrierRetired)
 		}
+		if refusedStreamError(err) {
+			// The peer closed the stream before processing it (RFC 9113 §8.7): its concurrency
+			// accounting had not yet observed the close of an earlier stream. That is a timing fact
+			// about the stream limit, never evidence that the carrier is unusable, so the session is
+			// kept and the retry reuses this connection instead of paying a new one.
+			return nil, E.Cause(err, "trusttunnel: CONNECT ", authority)
+		}
 		c.retireOnFailure(session, "CONNECT failed: "+err.Error())
 		return nil, E.Cause(err, "trusttunnel: CONNECT ", authority)
 	}

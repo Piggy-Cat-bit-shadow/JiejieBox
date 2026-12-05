@@ -174,6 +174,15 @@ var quicConnectionError func(error) bool
 // with_quic half; nil without HTTP/3.
 var quicStreamError func(error) bool
 
+// refusedStreamError reports the HTTP/2 REFUSED_STREAM refusal. With that code the peer states
+// that the stream was closed before any processing occurred (RFC 9113 §8.7), so the CONNECT it
+// carried can be repeated on the SAME session: the refusal is a fact about the peer's concurrency
+// accounting - its view of an earlier stream's close had not arrived yet - not about the carrier.
+func refusedStreamError(err error) bool {
+	var streamError http2.StreamError
+	return errors.As(err, &streamError) && streamError.Code == http2.ErrCodeRefusedStream
+}
+
 // streamClosedError reports a stream that either side ended normally rather
 // than with a protocol error: io.EOF for NO_ERROR (HTTP/2) and H3_NO_ERROR,
 // net.ErrClosed for CANCEL (HTTP/2), H3_REQUEST_CANCELLED and a closed HTTP/2

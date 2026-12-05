@@ -93,6 +93,17 @@ type h2ServerConn struct {
 	connWindow atomic.Int64
 }
 
+// testHookH2ServerConn runs with each accepted HTTP/2 server connection, before it serves. Tests
+// use it to read the connection's stream table - the same table the stream-limit check reads - so
+// "the server released the slot" is an observed fact instead of a wall-clock guess. Production
+// leaves it empty. It is atomic because a test swaps it while service goroutines may still be
+// finishing their connections.
+var testHookH2ServerConn atomic.Pointer[h2ServerConnHook]
+
+type h2ServerConnHook struct {
+	run func(*h2ServerConn)
+}
+
 // serveHTTP2Connection serves one already-handshaked h2 connection until it closes.
 func (s *Service) serveHTTP2Connection(conn net.Conn) {
 	serverConn := &h2ServerConn{
@@ -115,6 +126,9 @@ func (s *Service) serveHTTP2Connection(conn net.Conn) {
 	decoder.SetMaxStringLength(h2MaxHeaderListSize)
 	serverConn.framer.ReadMetaHeaders = decoder
 	serverConn.encoder = hpack.NewEncoder(bufferWriter{&serverConn.headerBuf})
+	if hook := testHookH2ServerConn.Load(); hook != nil {
+		hook.run(serverConn)
+	}
 	defer serverConn.close(nil)
 	if err := serverConn.handshake(); err != nil {
 		s.logger.DebugContext(s.ctx, "trusttunnel: HTTP/2 connection from ", conn.RemoteAddr(), ": ", err)
