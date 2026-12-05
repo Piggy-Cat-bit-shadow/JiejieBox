@@ -11,12 +11,24 @@ package v2rayquic
 // through a gap a comparison cannot close, and it is why the sibling pools' publish decisions became
 // one call; the QUIC pool was the last one left.
 //
-// The test moves the epoch inside exactly that window with the package's test hook, which is the only
+// The test moves the epoch inside exactly that window with the client's test hook, which is the only
 // deterministic way to stand in it.
+//
+// R-B2 follow-up (E-03): the hook used to be a package-level variable, and this test was the only
+// caller that expected it. A test binary also runs the offers that earlier tests left in flight - a
+// shared creation lives on the CLIENT's lifetime, not the caller's, so the drop-everything control
+// returns on its own deadline while its creation keeps dialing - and one of those reached the same
+// load while this test had the hook installed. The leftover consumed the move: it advanced the epoch
+// before this dial had read its start generation, this dial then published with nothing having
+// changed since it read the clock, and the failure surfaced here as `require.Nil(t, conn)` with the
+// hook nowhere in the message. The hook is now scoped to the client this test drives (see
+// Client.testHookBeforePublish), and the count below makes a move that did not happen here fail as
+// itself instead of as a published connection.
 
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -35,14 +47,20 @@ func TestAPublishIsNotAcknowledgedForAGenerationItWasNotBuiltFor(t *testing.T) {
 	t.Cleanup(func() { _ = client.Close() })
 
 	// The epoch moves after the dial's own re-confirmation and before the publish decision.
+	var hookRuns atomic.Int32
 	hook := func() {
-		testHookBeforePublish.Store(nil)
+		hookRuns.Add(1)
+		client.testHookBeforePublish.Store(nil)
 		coordinator.Advance(1)
 	}
-	testHookBeforePublish.Store(&hook)
-	t.Cleanup(func() { testHookBeforePublish.Store(nil) })
+	client.testHookBeforePublish.Store(&hook)
+	t.Cleanup(func() { client.testHookBeforePublish.Store(nil) })
 
 	conn, err := client.DialContext(context.Background())
+	require.EqualValues(t, 1, hookRuns.Load(),
+		"this dial's publish seam must be the one that moved the epoch: a hook that ran %d times "+
+			"means the window under test was never stood in, and the assertions below would be "+
+			"describing a dial that never crossed the change", hookRuns.Load())
 	require.Nil(t, conn, "a connection built for the previous generation must not be handed out")
 	require.True(t, errors.As(err, new(staleGenerationError)),
 		"a result published across a network change is a retryable stale generation, got %v", err)

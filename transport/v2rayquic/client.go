@@ -80,6 +80,28 @@ type Client struct {
 	// can be exercised without a QUIC handshake; production never reads it from outside this
 	// package.
 	openStream func(ctx context.Context, conn *clientConnection) (net.Conn, error)
+	// testHookBeforePublish is nil in production. A test installs it on the client it is driving to
+	// move the epoch between the dial's own re-confirmation and the publish decision, which is the
+	// only way to stand in that window deterministically.
+	//
+	// # Why it belongs to the client and not to the package
+	//
+	// A test binary is not a sequence of isolated worlds. A client whose shared creation outlives
+	// its test - `TestAPathThatDropsEverythingFailsForTheCaller` is the case: the caller returns on
+	// ITS deadline while the creation keeps dialing under the client's lifetime, which is what
+	// newOfferContext deliberately does - still reaches this load after its test has ended and the
+	// next test has started. As a package-level variable the hook was reachable from that leftover,
+	// and the leftover was the hook's only caller: it consumed the move, so it advanced the epoch
+	// BEFORE the next test's dial had read its start generation. That dial then published
+	// legitimately (nothing had changed since it read the clock) and the publish-window test failed
+	// on `require.Nil(t, conn)` with no mention of the hook at all. The window that test exists to
+	// stand in requires the move to land AFTER its own dial read its start generation, so the hook
+	// has to be scoped to the dial that owns it.
+	//
+	// atomic.Pointer for the same reason as dns.go's testHookDNSPacketDispatch: the offer goroutine
+	// loads it while the test goroutine stores it. Production never stores a value here, so the load
+	// is the only cost.
+	testHookBeforePublish atomic.Pointer[func()]
 	// idleRetireAfter is how long a connection may sit with no stream on it before the next demand
 	// retires it instead of reusing it.
 	//
@@ -569,9 +591,10 @@ func (c *Client) completeOffer(pending *clientOffer, offerCtx context.Context) {
 		err = staleGenerationError{}
 	}
 
-	if hook := testHookBeforePublish.Load(); hook != nil {
+	if hook := c.testHookBeforePublish.Load(); hook != nil {
 		// A test moves the epoch here: between the dial's own re-confirmation above and the publish
-		// decision below. Nil in production.
+		// decision below. Nil in production, and per-client even under test, so an offer left in
+		// flight by another test cannot consume the move: see the field's comment.
 		(*hook)()
 	}
 
