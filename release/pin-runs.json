@@ -1143,12 +1143,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "c496a7475c078c6fec39299ae0a4959a12a56f8e",
-      "pin": "c496a7475c078c6fec39299ae0a4959a12a56f8e",
+      "tip": "e81333d975095020b9f9e651d05e68ee0290cb56",
+      "pin": "e81333d975095020b9f9e651d05e68ee0290cb56",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-03",
-      "note": "The memory-trim wiring is now on main, not on a side branch: feat/memory-trim-wiring was fast-forwarded in together with the platform-probe-cache commit (9816e00 -> 56273a8), so the pin and the tracked branch are the same commit. It reports the raw onTrimMemory level to the core, keeps the user report-only choice, and verifies the kernel revision of both AARs before building. Still open: libbox.lock.properties keeps three empty provenance values, which the kernel checker treats as a failure but nothing calls yet - one kernel AAR run fills them."
+      "observed_at": "2026-12-06",
+      "note": "0.1.60 final candidate: the lock names the core ec31968c2 with the two AAR digests that run 47559840824 published; the kernel cross-artifact checker (check-android-client-libbox-lock.py) passes against that manifest."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",

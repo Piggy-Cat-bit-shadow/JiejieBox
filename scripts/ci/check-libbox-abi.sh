@@ -176,7 +176,7 @@ PROJECT_GOMOBILE_VERSION="$(cd "$repo_root" && go list -m -f '{{.Version}}' gith
 # surface the contract describes is unchanged. Layer 4 was RUN against the new revision, not
 # inherited: 311 Kotlin files, 3 interface methods, zero violations, same as the previous value.
 # The Kotlin compile is still NOT_RUN here for the same reason as above.
-VERIFIED_ANDROID_SHA="c496a7475c078c6fec39299ae0a4959a12a56f8e"
+VERIFIED_ANDROID_SHA="e81333d975095020b9f9e651d05e68ee0290cb56"
 # Moved from 90a0e9aef when the Apple gitlink advanced to d05249121, because the two must
 # be the same commit or this gate fails - which is exactly what it did.
 #
