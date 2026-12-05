@@ -193,25 +193,55 @@ SH
 
 cat > "$bin/mv" <<'SH'
 #!/usr/bin/env bash
-# Real mv, except one staged file can fail to activate. Only a source under a
-# .install.* staging directory fails, so the installer's rollback (which moves
-# from .backup.*) still works.
+# Real mv, except one staged file can fail to activate, and one backup file can
+# fail to be restored. Only a source under a .install.* staging directory fails
+# to activate, and only a source under a .backup.* directory fails to restore,
+# so each injected fault exercises exactly the branch it names.
 set -eu
 target=""
 staged=""
+backup=""
 for arg in "$@"; do
   target="$arg"
-  case "$arg" in */.install.*/*) staged="$arg" ;; esac
+  case "$arg" in
+    */.install.*/*) staged="$arg" ;;
+    */.backup.*/*) backup="$arg" ;;
+  esac
 done
-if [ -n "$staged" ] && [ "${JIEJIE_TEST_FAIL_ACTIVATE:-}" = "$(basename "$target")" ]; then
+if [ -n "$staged" ] && [ -z "$backup" ] && [ "${JIEJIE_TEST_FAIL_ACTIVATE:-}" = "$(basename "$target")" ]; then
   echo "mv: simulated failure activating $target" >&2
+  exit 1
+fi
+if [ -n "$backup" ] && [ "${JIEJIE_TEST_FAIL_RESTORE:-}" = "$(basename "$target")" ]; then
+  echo "mv: simulated failure restoring $target" >&2
   exit 1
 fi
 exec "$JIEJIE_TEST_REAL_MV" "$@"
 SH
 
+# The rollback copies a backup back over the active path (cp -p), because a
+# hardlinked backup and the active name can be the same inode where a rename
+# cannot work. Case 7 injects its fault here.
+cat > "$bin/cp" <<'SH'
+#!/usr/bin/env bash
+# Real cp, except a backup source can fail to be restored.
+set -eu
+target=""
+backup=""
+for arg in "$@"; do
+  target="$arg"
+  case "$arg" in */.backup.*/*) backup="$arg" ;; esac
+done
+if [ -n "$backup" ] && [ "${JIEJIE_TEST_FAIL_RESTORE:-}" = "$(basename "$target")" ]; then
+  echo "cp: simulated failure restoring $target" >&2
+  exit 1
+fi
+exec "$JIEJIE_TEST_REAL_CP" "$@"
+SH
+
 chmod +x "$bin"/*
 real_mv="$(command -v mv)"
+real_cp="$(command -v cp)"
 
 cat > "$supervisor" <<'SH'
 #!/usr/bin/env bash
@@ -253,6 +283,7 @@ run_install() {
   JIEJIE_TEST_CALLS="$calls" \
   JIEJIE_TEST_LAUNCHCTL="$launchctl_log" \
   JIEJIE_TEST_REAL_MV="$real_mv" \
+  JIEJIE_TEST_REAL_CP="$real_cp" \
   JIEJIE_TEST_FAIL_INSTALL="${JIEJIE_TEST_FAIL_INSTALL:-}" \
   JIEJIE_TEST_FAIL_ACTIVATE="${JIEJIE_TEST_FAIL_ACTIVATE:-}" \
   JIEJIE_TEST_STAT_BAD_PATH="${JIEJIE_TEST_STAT_BAD_PATH:-}" \
@@ -390,6 +421,55 @@ else
 fi
 expect_content "the refused run left the active core alone" "$installed/sing-box" "core-v5"
 expect_launchctl_calls "the refused run did not restart the daemon" 20
+
+# --- 7. rollback that cannot restore must keep the backup --------------------
+
+echo
+echo "== 7. a failed rollback keeps the backup instead of destroying it =="
+# Two faults at once: the swap dies part-way (so the rollback runs) and the
+# restore of the old core fails. The installer must NOT claim the previous
+# installation was restored, must exit non-zero, and must keep the backup it
+# would otherwise have deleted - that directory is the only way an operator can
+# finish the rollback by hand.
+printf 'core-v7' > "$core"
+rollback_out=""
+rollback_rc=0
+rollback_out="$(JIEJIE_TEST_FAIL_ACTIVATE=config.json JIEJIE_TEST_FAIL_RESTORE=sing-box run_install 2>&1)" || rollback_rc=$?
+if [ "$rollback_rc" -ne 0 ]; then
+  ok "a failed rollback exits non-zero"
+else
+  bad "a failed rollback exited 0"
+fi
+if printf '%s' "$rollback_out" | grep -qF "could NOT be fully restored"; then
+  ok "the failed rollback says so by name"
+else
+  bad "the failed rollback was not reported as such"
+  printf '%s\n' "$rollback_out" | sed 's/^/        | /' >&2
+fi
+if printf '%s' "$rollback_out" | grep -qF "the previous installation was restored"; then
+  bad "the failed rollback still claimed the previous installation was restored"
+else
+  ok "the failed rollback does not claim a restore it did not perform"
+fi
+kept_backups="$(find "$installed" -maxdepth 1 -name '.backup.*' -type d 2>/dev/null | wc -l | tr -d ' ')"
+if [ "$kept_backups" -ge 1 ]; then
+  ok "the backup survives a failed rollback"
+  kept_core="$(find "$installed" -maxdepth 2 -path '*/\.backup.*/sing-box' -type f 2>/dev/null | head -1)"
+  if [ -n "$kept_core" ] && [ "$(cat "$kept_core" 2>/dev/null)" = "core-v5" ]; then
+    ok "the surviving backup holds the previous core"
+  else
+    bad "the surviving backup does not hold the previous core (found: ${kept_core:-none})"
+  fi
+  if printf '%s' "$rollback_out" | grep -qF "recover with:"; then
+    ok "the failure names the recovery command"
+  else
+    bad "the failure does not name a recovery command"
+  fi
+else
+  bad "the backup was deleted after a failed rollback"
+fi
+# Clean the fixture so the suite can keep running from a known state.
+find "$installed" -maxdepth 1 -name '.backup.*' -type d -exec rm -rf {} + 2>/dev/null || true
 
 echo
 echo "test-macos-service-install: $pass passed, $fail failed"

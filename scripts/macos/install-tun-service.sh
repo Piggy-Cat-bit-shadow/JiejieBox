@@ -107,13 +107,43 @@ plist_swapped=0
 
 # restore_path puts one active path back to what it was before the swap: the
 # backup if there was an old file, nothing if the file is new in this install.
+#
+# A restore that FAILS is not something to swallow: the caller keeps the backup
+# and says where it is. Deleting the backup after a failed restore is how an
+# upgrade that went wrong also destroys the material needed to put it right.
+rollback_failed=0
 restore_path() { # active path, backup path
-  if [ -e "$2" ]; then
-    if ! mv -f "$2" "$1"; then
-      echo "error: ROLLBACK FAILED restoring $1; the previous installation may be incomplete" >&2
+  if [ ! -e "$2" ]; then
+    if ! rm -f "$1"; then
+      rollback_failed=1
+      echo "error: ROLLBACK FAILED removing $1, which this install created" >&2
     fi
-  else
-    rm -f "$1"
+    return
+  fi
+  # The core, config, supervisor and owner record are backed up with a
+  # same-directory HARDLINK (see the backup loop below), so the backup and the
+  # active name can still be the same inode. A rename in that case fails with
+  # "are the same file" and would turn a recoverable swap failure into a
+  # destroyed installation; here the active name already points at the old
+  # inode, so dropping the backup name is the whole restore.
+  if [ "$1" -ef "$2" ]; then
+    if ! rm -f "$2"; then
+      rollback_failed=1
+      echo "error: ROLLBACK FAILED dropping the backup name $2" >&2
+    fi
+    return
+  fi
+  # Copy the bytes back rather than renaming, so this works for a copied backup
+  # (the launchd plist) and for a hardlinked one that has diverged, and verify
+  # what landed before the only copy of the old file is removed.
+  if ! cp -p "$2" "$1" || ! cmp -s "$1" "$2"; then
+    rollback_failed=1
+    echo "error: ROLLBACK FAILED restoring $1 from $2" >&2
+    return
+  fi
+  if ! rm -f "$2"; then
+    rollback_failed=1
+    echo "error: ROLLBACK FAILED removing the activated backup $2" >&2
   fi
 }
 
@@ -137,12 +167,25 @@ cleanup() {
         launchctl kickstart -k "system/${LABEL}" >/dev/null 2>&1 || true
       fi
     fi
-    echo "error: the upgrade did not complete; the previous installation was restored" >&2
+    if [ "$rollback_failed" -eq 0 ]; then
+      echo "error: the upgrade did not complete; the previous installation was restored" >&2
+    fi
+  fi
+  # The backup is the ONLY way to finish a failed rollback by hand, so it
+  # survives exactly when the rollback did not: a clean run or a complete
+  # restore removes it, a partial one keeps it and names it.
+  if [ "$rollback_failed" -eq 1 ]; then
+    echo "error: the previous installation could NOT be fully restored." >&2
+    echo "       the files it was made from are kept in: $backup" >&2
+    [ -n "$plist_backup" ] && echo "       the previous launchd definition is kept in: $plist_backup" >&2
+    echo "       recover with: sudo cp -a '$backup/.' '$INSTALL_DIR'/ && sudo launchctl bootstrap system '$PLIST'" >&2
+    echo "       nothing was deleted; re-run this installer only after that recovery" >&2
+  else
+    [ -n "$backup" ] && rm -rf "$backup"
+    [ -n "$plist_backup" ] && rm -f "$plist_backup"
   fi
   [ -n "$staging" ] && rm -rf "$staging"
-  [ -n "$backup" ] && rm -rf "$backup"
-  [ -n "$plist_backup" ] && rm -f "$plist_backup"
-  if [ "$created_install_dir" -eq 1 ]; then
+  if [ "$created_install_dir" -eq 1 ] && [ "$rollback_failed" -eq 0 ]; then
     rmdir "$INSTALL_DIR" 2>/dev/null || true
   fi
   exit "$status"
