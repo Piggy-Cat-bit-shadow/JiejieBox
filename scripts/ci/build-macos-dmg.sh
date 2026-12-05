@@ -1,15 +1,29 @@
 #!/usr/bin/env bash
-# Builds an UNSIGNED macOS arm64 DMG from the macOS Apple client source.
+# Builds the certificate-free macOS ARM64 native-TUN release DMG.
 #
-# Usage: build-macos-dmg.sh <output-dmg>
+# Usage: JIEJIE_MACOS_VARIANT=native build-macos-dmg.sh <output-dmg>
 #
-# Reads APPLE_CLIENT_DIR (default: clients/apple). The macOS source is a distinct Apple
-# branch from the iOS one - see release/apple-client-refs.env - so the release pipeline
-# points this at the macOS checkout.
+# # Which product this is
+#
+# This builder produces the NATIVE-TUN release variant: the ordinary-user GUI
+# talks to an administrator-installed launchd service, and that service starts
+# the Darwin `sing-box run` core which creates a real utun. It is deliberately
+# not the Network Extension product.
+#
+#   Release / DMG   Apple scheme SFM.Native -> target SFM.System -> native profile
+#   TestFlight      Apple scheme SFM        -> target SFM        -> NE profile
+#
+# `JIEJIE_MACOS_VARIANT` is the explicit selection. Only `native` is accepted
+# here: the NE/TestFlight product has its own builder
+# (`build-macos-testflight.sh`, scheme SFM), and silently building it here under
+# a DMG name is the exact mismatch an earlier acceptance round found. The DMG's
+# asset name is owned by the workflow (`jiejiebox-macos-arm64-<version>-unsigned.dmg`)
+# and does not change.
 #
 # # What this produces
 #
-#   SFM.app (arm64, unsigned) inside a compressed DMG.
+#   SFM.app (arm64, unsigned) at the DMG root, plus Service/ with the supervisor,
+#   the core, the installer/uninstaller scripts and an example config.
 #
 # # Why not `make build_macos_dmg_apple`
 #
@@ -36,12 +50,41 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
 
 out="${1:?usage: build-macos-dmg.sh <output-dmg>}"
-scheme="SFM.System"
+
+variant="${JIEJIE_MACOS_VARIANT:-native}"
+case "$variant" in
+  native)
+    scheme="${JIEJIE_MACOS_SCHEME:-SFM.Native}"
+    expected_variant="native-tun"
+    ;;
+  *)
+    echo "FAIL: JIEJIE_MACOS_VARIANT=$variant is not a Release variant." >&2
+    echo "      This script builds the native-TUN DMG (scheme SFM.Native)." >&2
+    echo "      The NE/TestFlight product is built by build-macos-testflight.sh (scheme SFM)." >&2
+    exit 2
+    ;;
+esac
 
 # Signing configuration: mode, team, identifiers and the multicast switch all come
 # from here, so nothing is hardcoded and nothing is silently defaulted in a signed
 # build. See scripts/ci/apple-signing-config.sh.
 eval "$("$root/scripts/ci/apple-signing-config.sh")"
+
+# The native app's own identifier base. It is deliberately NOT the SFM/NE base
+# for the APP ID (the target appends `.native`), while keeping the upstream base
+# that the target's embedded System Extension build phases still expect. The
+# embedded NE pieces are inert in this variant (the native delegate never installs
+# them); overriding the base here would make those copy phases look for a file
+# that was built under a different name.
+if [ "$APPLE_SIGNING_MODE" = "unsigned" ]; then
+  native_base="${JIEJIE_NATIVE_BASE_BUNDLE_ID:-io.nekohasekai.sfamt}"
+  native_group="${JIEJIE_NATIVE_APP_GROUP_ID:-group.io.nekohasekai.sfamt.native}"
+  expected_bundle_id="$native_base.native"
+else
+  native_base="$APPLE_BASE_BUNDLE_ID"
+  native_group="$APPLE_APP_GROUP_ID"
+  expected_bundle_id="$native_base.native"
+fi
 
 work="build/apple-macos"
 mkdir -p "$(dirname "$out")"
@@ -140,7 +183,10 @@ build_settings=(
   #
   # Passing it here overrides every one of those blocks at once, so all targets
   # agree by construction rather than by two expressions coinciding.
-  APP_GROUP_IDENTIFIER="$APPLE_APP_GROUP_ID"
+  APP_GROUP_IDENTIFIER="$native_group"
+  # The native line's identifier base. The target appends `.native`, so this is
+  # what makes the Release app distinct from the SFM/NE app (`$(BASE_PACKAGE_IDENTIFIER)`).
+  BASE_PACKAGE_IDENTIFIER="$native_base"
 )
 
 if [ "$APPLE_SIGNING_MODE" = "unsigned" ]; then
@@ -248,6 +294,43 @@ if [ -z "$app" ]; then
 fi
 echo "built app: $app"
 
+# --- 2b. The built bundle must be the native product, not the NE product. ------
+#
+# The scheme name is an input; this reads the PRODUCT. A build that silently
+# selected the SFM target would still produce an app, and its bundle id and
+# plist are the facts that distinguish it.
+app_plist="$app/Contents/Info.plist"
+built_bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app_plist" 2>/dev/null || true)"
+built_variant="$(/usr/libexec/PlistBuddy -c 'Print :JiejieReleaseVariant' "$app_plist" 2>/dev/null || true)"
+built_native="$(/usr/libexec/PlistBuddy -c 'Print :JiejieNativeTunService' "$app_plist" 2>/dev/null || true)"
+built_channel="$(/usr/libexec/PlistBuddy -c 'Print :JiejieUpdateChannel' "$app_plist" 2>/dev/null || true)"
+built_display="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$app_plist" 2>/dev/null || true)"
+echo "variant:  $built_variant (channel: $built_channel)"
+echo "bundle:   $built_bundle_id"
+echo "display:  $built_display"
+
+if [ "$built_bundle_id" != "$expected_bundle_id" ]; then
+  echo "FAIL: the built app is '$built_bundle_id', expected the native bundle id '$expected_bundle_id'." >&2
+  echo "      This is the wrong product (NE/SFM identity) or a mis-expanded base identifier." >&2
+  exit 1
+fi
+if [ "$built_variant" != "$expected_variant" ]; then
+  echo "FAIL: the built app declares release variant '$built_variant', expected '$expected_variant'." >&2
+  exit 1
+fi
+case "$built_native" in
+  true|1|YES) ;;
+  *) echo "FAIL: JiejieNativeTunService is '$built_native', expected true." >&2; exit 1 ;;
+esac
+if [ "$built_channel" != "native-release" ]; then
+  echo "FAIL: JiejieUpdateChannel is '$built_channel', expected 'native-release'." >&2
+  exit 1
+fi
+if [ "$built_display" != "JiejieBox Native" ]; then
+  echo "FAIL: CFBundleDisplayName is '$built_display', expected 'JiejieBox Native'." >&2
+  exit 1
+fi
+
 # --- 3. Verify structure and architecture before packaging. --------------------
 fail=0
 app_name="$(basename "$app")"
@@ -292,16 +375,86 @@ done < <(find "$app/Contents" \( -path "*/MacOS/*" -o -path "*frameworks/*" -o -
 
 [ "$fail" -eq 0 ] || { echo "FAIL: macOS app verification failed" >&2; exit 1; }
 
-# --- 4. Build the DMG. ----------------------------------------------------------
-# create-dmg makes a Finder-friendly disk image. If it is unavailable, hdiutil
-# produces an equivalent (if plainer) image, so the build does not depend on a
-# Homebrew formula being installed.
+# --- 3b. Stage the privileged service payload. --------------------------------
+#
+# The app is only half the product: an ordinary user cannot create a utun. The
+# DMG must carry the supervisor, the core it supervises, and the administrator
+# installer, or the mounted image cannot produce the chain this variant exists
+# for. The installer resolves these files from ITS OWN directory, so the
+# packaging check can prove the DMG is self-contained.
+service_bin="${JIEJIE_NATIVE_SERVICE_BIN:-dist/jiejie-tun-service-darwin-arm64}"
+core_bin="${JIEJIE_NATIVE_CORE_BIN:-dist/sing-box-darwin-arm64}"
+for payload in "$service_bin" "$core_bin"; do
+  if [ ! -f "$payload" ]; then
+    echo "FAIL: the native service payload '$payload' is missing." >&2
+    echo "      Build it first:" >&2
+    echo "        ./scripts/ci/build-macos-client.sh arm64 dist/sing-box-darwin-arm64" >&2
+    echo "        go build -o dist/jiejie-tun-service-darwin-arm64 ./cmd/jiejie-tun-service" >&2
+    exit 1
+  fi
+  payload_archs="$(lipo -archs "$payload" 2>/dev/null || true)"
+  case "$payload_archs" in
+    *x86_64*) echo "FAIL: $payload contains an x86_64 slice; this stage is arm64 only" >&2; exit 1 ;;
+    *arm64*) ;;
+    *) echo "FAIL: $payload is not arm64 (lipo reports '$payload_archs')" >&2; exit 1 ;;
+  esac
+  echo "service payload: $payload ($payload_archs)"
+done
+
 dmg_stage="$work/dmg"
 rm -rf "$dmg_stage"
 mkdir -p "$dmg_stage"
 ditto "$app" "$dmg_stage/$app_name"
 ln -s /Applications "$dmg_stage/Applications"
 
+service_stage="$dmg_stage/Service"
+mkdir -p "$service_stage"
+install -m 0755 "$service_bin" "$service_stage/jiejie-tun-service"
+install -m 0755 "$core_bin" "$service_stage/sing-box"
+for script in install-native-service.sh install-tun-service.sh uninstall-tun-service.sh verify-tun-service.sh; do
+  src="$root/scripts/macos/$script"
+  [ -f "$src" ] || { echo "FAIL: $src is missing; the DMG would carry no installer" >&2; exit 1; }
+  install -m 0755 "$src" "$service_stage/$script"
+done
+install -m 0644 "$root/scripts/macos/config.example.json" "$service_stage/config.example.json"
+cat > "$service_stage/README.txt" <<'EOF'
+JiejieBox macOS native TUN service
+==================================
+
+This folder is the privileged half of the app. The GUI runs as your ordinary
+user; creating the utun interface and installing routes needs an administrator.
+
+Install (from this folder, in Terminal):
+
+    sudo ./install-native-service.sh --config ./config.example.json
+
+The example config routes directly. Replace it with your own native-TUN config
+(a "type": "tun" inbound; no Network Extension) to carry real traffic.
+
+Check the installed service:
+
+    ./verify-tun-service.sh
+
+Uninstall:
+
+    sudo ./uninstall-tun-service.sh
+EOF
+
+# The application bundle must not smuggle the NE profile path into the package
+# through an embedded Packet Tunnel extension's presence: the native app still
+# embeds the old SFM.System extension for target compatibility, but its default
+# entry is asserted in check-macos-native-variant.py. What this check prevents
+# here is a stale installer being paired with a different core.
+[ -f "$service_stage/jiejie-tun-service" ] && [ -f "$service_stage/sing-box" ] || {
+  echo "FAIL: the service payload was not staged" >&2
+  exit 1
+}
+
+# --- 4. Build the DMG. ----------------------------------------------------------
+# create-dmg makes a Finder-friendly disk image. If it is unavailable, hdiutil
+# produces an equivalent (if plainer) image, so the build does not depend on a
+# Homebrew formula being installed.
+volume_name="${JIEJIE_NATIVE_VOLUME_NAME:-JiejieBox Native}"
 rm -f "$out"
 if command -v create-dmg >/dev/null 2>&1; then
   echo "packaging with create-dmg"
@@ -309,7 +462,7 @@ if command -v create-dmg >/dev/null 2>&1; then
   icon_args=()
   [ -f "$icon" ] && icon_args=(--volicon "$icon")
   create-dmg \
-    --volname "sing-box" \
+    --volname "$volume_name" \
     "${icon_args[@]}" \
     --icon "$app_name" 0 0 \
     --hide-extension "$app_name" \
@@ -318,11 +471,11 @@ if command -v create-dmg >/dev/null 2>&1; then
     "$out" "$dmg_stage" >/dev/null 2>&1 || {
       echo "create-dmg failed; falling back to hdiutil" >&2
       rm -f "$out"
-      hdiutil create -volname "sing-box" -srcfolder "$dmg_stage" -ov -format UDZO "$out" >/dev/null
+      hdiutil create -volname "$volume_name" -srcfolder "$dmg_stage" -ov -format UDZO "$out" >/dev/null
     }
 else
   echo "create-dmg not installed; packaging with hdiutil"
-  hdiutil create -volname "sing-box" -srcfolder "$dmg_stage" -ov -format UDZO "$out" >/dev/null
+  hdiutil create -volname "$volume_name" -srcfolder "$dmg_stage" -ov -format UDZO "$out" >/dev/null
 fi
 
 if [ ! -f "$out" ]; then
@@ -348,6 +501,20 @@ if hdiutil attach "$out" -mountpoint "$mount_point" -nobrowse -readonly >/dev/nu
     *arm64*) ;;
     *) echo "FAIL: the app inside the DMG is not arm64" >&2; hdiutil detach "$mount_point" >/dev/null 2>&1 || true; exit 1 ;;
   esac
+  for entry in Service/jiejie-tun-service Service/sing-box Service/install-native-service.sh Service/install-tun-service.sh Service/uninstall-tun-service.sh; do
+    if [ ! -f "$mount_point/$entry" ]; then
+      echo "FAIL: the mounted DMG has no $entry; the image is not the native product" >&2
+      ls -la "$mount_point" >&2
+      hdiutil detach "$mount_point" >/dev/null 2>&1 || true
+      exit 1
+    fi
+  done
+  installed_paths="$(bash "$mount_point/Service/install-native-service.sh" --print-paths 2>&1)" || {
+    echo "FAIL: the packaged installer could not resolve its payload: $installed_paths" >&2
+    hdiutil detach "$mount_point" >/dev/null 2>&1 || true
+    exit 1
+  }
+  printf '%s\n' "$installed_paths" | sed 's/^/  /'
   hdiutil detach "$mount_point" >/dev/null 2>&1 || true
 else
   echo "FAIL: the DMG could not be mounted for verification" >&2

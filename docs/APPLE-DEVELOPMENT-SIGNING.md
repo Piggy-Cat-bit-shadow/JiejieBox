@@ -189,7 +189,7 @@ read from the project rather than assumed:
 | IntentsExtension | `<base>.intents` | iOS |
 | ShareExtension | `<base>.share` | iOS |
 | WidgetExtension | `<base>.widget` | iOS |
-| SFM.System | `<base>.standalone` | macOS |
+| SFM.System | `<base>.native` | macOS native TUN Release |
 | SystemExtension | `<base>.system` | macOS |
 | ShareExtension.System | `<base>.standalone.share` | macOS |
 | RootHelper | `<base>.helper` | macOS |
@@ -469,15 +469,13 @@ product:
 |---|---|---|---|
 | `SFI` | `<base>` | yes | iOS App Store |
 | `SFM` | `<base>` | yes | **macOS App Store** |
-| `SFM.System` | `<base>.standalone` | no | Developer ID, outside the store |
+| `SFM.System` | `<base>.native` | no | native-TUN GitHub Release |
 
-`SFM.System` is upstream's stand-alone build: it installs a privileged helper
-(`RootHelper`) and a System Extension, and declares
-`com.apple.developer.system-extension.install`. A sandboxed App Store app may not do
-either, so it is not part of the record and keeps its own identifier. Its
-`.standalone` suffix is load-bearing rather than cosmetic — it appears inside the
-code-signing requirement strings in `CommandXPC`, `RootHelperService` and the
-helper's launchd plist, so those must keep matching that target's real name.
+`SFM.System` is now the certificate-free native-TUN release variant. It is
+deliberately unsandboxed because its privileged peer is an administrator-installed
+launchd daemon, not an App Sandbox-embedded extension. It has no App Store record,
+does not use a System Extension at runtime, and carries its own `.native` bundle
+identifier so it can be installed beside the SFM app.
 
 The bundle identifier is **frozen after the first upload**, so
 `build-macos-testflight.sh` refuses to archive unless the macOS and iOS ids are

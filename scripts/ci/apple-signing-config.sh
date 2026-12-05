@@ -198,19 +198,17 @@ APPLE_IOS_APP_BUNDLE_ID="$base"
 #
 #   SFI        <base>             sandboxed, packet-tunnel-provider   (iOS)
 #   SFM        <base>             sandboxed, packet-tunnel-provider   (macOS)
-#   SFM.System <base>.standalone  no sandbox, System Extension        (Developer ID)
+#   SFM.System <base>.native   certificate-free native-TUN release
 #
-# SFM.System is upstream's stand-alone distribution: it installs a System Extension
-# and a privileged helper, so it cannot be sandboxed and is not an App Store product.
-# It keeps the .standalone suffix and is NOT part of the single-record model. The
-# suffix is load-bearing rather than cosmetic - it appears in code-signing
-# requirement strings (CommandXPC, RootHelperService, the helper's launchd plist),
-# so those must keep matching whatever that target is actually called.
+# SFM.System is the Release-only native-TUN variant: an ordinary-user GUI talks
+# to an administrator-installed launchd service, and the core creates a Darwin
+# utun. It is not a Network Extension product and it is not part of the App Store
+# record. The `.native` suffix keeps its bundle id distinct from the SFM app.
 APPLE_IOS_EXTENSION_BUNDLE_ID="$base.extension"
 APPLE_MACOS_APP_BUNDLE_ID="$base"
 APPLE_MACOS_SYSTEM_EXTENSION_BUNDLE_ID="$base.system"
-# The Developer ID stand-alone product, which is not an App Store record.
-APPLE_MACOS_STANDALONE_BUNDLE_ID="$base.standalone"
+# The native Release product, which is not an App Store record.
+APPLE_MACOS_STANDALONE_BUNDLE_ID="$base.native"
 
 group="${APPLE_APP_GROUP_ID:-group.$UPSTREAM_BUNDLE_PREFIX.sfamt}"
 

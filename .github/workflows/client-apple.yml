@@ -1046,6 +1046,29 @@ jobs:
           set -euo pipefail
           ./scripts/ci/prepare-apple-client.sh
 
+      - name: native variant checker self-test
+        # The DMG check must be able to fail. This exercises its red cases with
+        # synthetic trees before it is pointed at the real product, so a checker
+        # that silently stopped matching cannot pass the build.
+        run: python3 ./scripts/ci/test-check-macos-native-variant.py
+
+      - name: build the native TUN service payload
+        # An ordinary user cannot create a utun. The DMG must carry the supervisor
+        # and the core it supervises, and the installer resolves them from the
+        # image, so they are built from THIS commit before packaging.
+        #
+        # The core is the same production profile the macOS CLI uses (full Darwin
+        # feature set, Cronet/CGO); the supervisor is the localpeer-authenticated
+        # launchd service. Both are arm64 because the DMG is arm64-only.
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          ./scripts/ci/build-macos-client.sh arm64 dist/sing-box-darwin-arm64
+          go build -trimpath -buildvcs=false -o dist/jiejie-tun-service-darwin-arm64 ./cmd/jiejie-tun-service
+          file dist/sing-box-darwin-arm64 dist/jiejie-tun-service-darwin-arm64
+          lipo -archs dist/sing-box-darwin-arm64
+          lipo -archs dist/jiejie-tun-service-darwin-arm64
+
       - name: verify the prepared macOS app is branded
         # The other half of the name check: the suite above proved the overlay is right about
         # a copy of the pinned source, and this proves the PREPARED tree - the one that will
@@ -1086,19 +1109,43 @@ jobs:
             exit 1
           fi
 
-          # The neighbours this task must not touch: the Developer ID product keeps its
-          # own name and bundle id, and the other app targets keep upstream's product name.
-          for untouched in 'PRODUCT_NAME = SFM;' 'PRODUCT_BUNDLE_IDENTIFIER = "$(BASE_PACKAGE_IDENTIFIER).standalone";' 'PRODUCT_NAME = "sing-box";'; do
+          # The neighbours this task must not touch: the native release product keeps
+          # its own name and bundle id, and the other app targets keep upstream's
+          # product name. SFM.System is the native variant now; `.standalone` (the
+          # old NE Developer ID identity) must not come back.
+          for untouched in 'PRODUCT_NAME = SFM;' 'PRODUCT_BUNDLE_IDENTIFIER = "$(BASE_PACKAGE_IDENTIFIER).native";' 'PRODUCT_NAME = "sing-box";'; do
             grep -qF "$untouched" "$pbx" || {
               echo "FAIL: the prepared tree no longer contains '$untouched'." >&2
               exit 1
             }
           done
+          native_bundle_values="$(grep -cF 'PRODUCT_BUNDLE_IDENTIFIER = "$(BASE_PACKAGE_IDENTIFIER).native";' "$pbx")"
+          if [ "$native_bundle_values" != "2" ]; then
+            echo "FAIL: expected SFM.System Debug and Release to use the .native bundle id, found $native_bundle_values." >&2
+            exit 1
+          fi
+          native_flags="$(grep -c 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = .*JIEJIE_NATIVE_TUN' "$pbx")"
+          if [ "$native_flags" != "2" ]; then
+            echo "FAIL: expected exactly SFM.System Debug and Release to compile JIEJIE_NATIVE_TUN, found $native_flags." >&2
+            exit 1
+          fi
+          [ -f "$APPLE_CLIENT_DIR/sing-box.xcodeproj/xcshareddata/xcschemes/SFM.Native.xcscheme" ] || {
+            echo "FAIL: the native scheme SFM.Native is missing." >&2
+            exit 1
+          }
+          grep -q 'JiejieReleaseVariant' "$APPLE_CLIENT_DIR/SFM.System/Info.plist" || {
+            echo "FAIL: SFM.System/Info.plist does not declare the native release variant." >&2
+            exit 1
+          }
+          if grep -q 'JiejieNativeTunService' "$APPLE_CLIENT_DIR/SFM/Info.plist"; then
+            echo "FAIL: the SFM/TestFlight plist claims the native service; the NE line must stay independent." >&2
+            exit 1
+          fi
           if grep -q 'BuildableName = "sing-box.app"' "$scheme"; then
             echo "FAIL: the SFM scheme still names sing-box.app; the archive would collide with the official client." >&2
             exit 1
           fi
-          echo "PASS: the prepared macOS SFM app is JiejieBox.app displaying JiejieBox, with identity unchanged"
+          echo "PASS: the prepared macOS SFM app is JiejieBox.app displaying JiejieBox, the Release target is the native variant, and the NE identity is unchanged"
 
       - name: write the source manifest
         # The same file the self-sign entry writes: core SHA, client SHA, version, toolchain and the
@@ -1116,9 +1163,21 @@ jobs:
             --apple-sha "$RESOLVED_SHA" --platform macos
           cat dist/apple/out/SOURCE-MANIFEST.json
       - name: build unsigned DMG
+        # JIEJIE_MACOS_VARIANT is the explicit product selection. The builder
+        # refuses any value other than `native`; the NE/TestFlight product has its
+        # own builder and is not a DMG variant of this script.
         run: |
           set -euo pipefail
-          ./scripts/ci/build-macos-dmg.sh dist/apple/SFM-unsigned.dmg
+          JIEJIE_MACOS_VARIANT=native ./scripts/ci/build-macos-dmg.sh dist/apple/SFM-unsigned.dmg
+
+      - name: verify the native variant inside the DMG
+        # Reads the PRODUCT, not the build log: bundle id, native marker, update
+        # channel, display name, the Service/ payload and the packaged installer's
+        # own path resolution. It also re-checks that the SFM/TestFlight source is
+        # still the NE identity.
+        run: |
+          set -euo pipefail
+          ./scripts/ci/verify-macos-native-variant.sh dist/apple/SFM-unsigned.dmg "$APPLE_CLIENT_DIR"
 
       - name: verify the signed artifact
         # The DMG is UNSIGNED (`CODE_SIGNING_ALLOWED=NO`, `APPLE_SIGNING_MODE=unsigned`), so this
@@ -1151,7 +1210,8 @@ jobs:
             echo "============================================="
             echo "platform:               macos"
             echo "arch:                   arm64"
-            echo "target:                 SFM.System"
+            echo "target:                 SFM.System (native TUN)"
+            echo "release_variant:        native-tun"
             echo "notarized:              no"
             echo "version:                $(cat release/JIEJIE_VERSION)"
             echo ""
@@ -1169,9 +1229,14 @@ jobs:
             echo "apple_sha_source:       resolved $APPLE_CLIENT_SOURCE_MODE (Apple client repository, once per run; the SAME commit the iOS job builds)"
             echo "apple_gitlink_sha:      $(git ls-tree HEAD "$APPLE_SUBMODULE" | awk '{print $3}')"
             echo "apple_client_dir:       $APPLE_CLIENT_DIR"
-            echo "scheme:                 SFM"
+            echo "scheme:                 SFM.Native"
             echo "ui_contract:            upstream macOS (runtime routing in the Apple source)"
             echo "ui:                     $APPLE_CLIENT_UI"
+            echo "native_bundle_id:       ${JIEJIE_NATIVE_BASE_BUNDLE_ID:-io.nekohasekai.sfamt}.native"
+            echo "native_service_label:   io.jiejie.tun-service"
+            echo "native_service_dir:     /Library/Application Support/JiejieBox"
+            echo "native_update_channel:  native-release"
+            echo "native_service_payload: Service/ (jiejie-tun-service, sing-box, install-native-service.sh, uninstall-tun-service.sh)"
             echo ""
             echo "build_time_utc:         $(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo "xcode:                  $(xcodebuild -version | head -1)"
@@ -1180,8 +1245,8 @@ jobs:
             echo "signing_mode:           $APPLE_SIGNING_MODE"
             echo "signing_style:          $APPLE_SIGNING_STYLE"
             echo "team_id:                ${APPLE_TEAM_ID:-N/A}"
-            echo "base_bundle_id:         $APPLE_BASE_BUNDLE_ID"
-            echo "app_group:              $APPLE_APP_GROUP_ID"
+            echo "base_bundle_id:         ${JIEJIE_NATIVE_BASE_BUNDLE_ID:-io.nekohasekai.sfamt}"
+            echo "app_group:              ${JIEJIE_NATIVE_APP_GROUP_ID:-group.io.nekohasekai.sfamt.native}"
             echo "multicast_enabled:      $APPLE_ENABLE_MULTICAST"
             if [ "$APPLE_SIGNING_MODE" = "development" ]; then
               echo "provisioning_validation: PASS"
@@ -1230,7 +1295,12 @@ jobs:
             echo ""
             echo "| field | value |"
             echo "|---|---|"
-            echo "| target | SFM.System |"
+            echo "| target | SFM.System (native TUN) |"
+            echo "| scheme | SFM.Native |"
+            echo "| release variant | native-tun |"
+            echo "| bundle id | \`io.nekohasekai.sfamt.native\` |"
+            echo "| service label | \`io.jiejie.tun-service\` |"
+            echo "| update channel | native-release |"
             echo "| platform | macos |"
             echo "| arch | arm64 |"
             echo "| DMG | \`$DMG_NAME\` |"
@@ -1242,26 +1312,25 @@ jobs:
             echo "|---|---|"
             echo "| Signing mode | \`$APPLE_SIGNING_MODE\` |"
             echo "| Team ID | ${APPLE_TEAM_ID:-N/A (unsigned)} |"
-            echo "| Base bundle ID | \`$APPLE_BASE_BUNDLE_ID\` |"
-            echo "| App Group | \`$APPLE_APP_GROUP_ID\` |"
+            echo "| Base bundle ID | \`${JIEJIE_NATIVE_BASE_BUNDLE_ID:-io.nekohasekai.sfamt}\` |"
+            echo "| App Group | \`${JIEJIE_NATIVE_APP_GROUP_ID:-group.io.nekohasekai.sfamt.native}\` |"
             echo "| Multicast | $APPLE_ENABLE_MULTICAST |"
             if [ "$APPLE_SIGNING_MODE" = "development" ]; then
               echo "| Provisioning validation | PASS |"
               echo "| Entitlement validation | PASS |"
               echo "| App Group consistency | PASS |"
-              echo "| System Extension entitlement | PASS |"
+              echo "| Native service payload | PRESENT (Service/) |"
               echo ""
               echo "**Runtime Candidate: YES** — statically verified, not yet executed."
               echo ""
               echo "| runtime check | result |"
               echo "|---|---|"
               echo "| App launch | NOT TESTED |"
-              echo "| App Group container | NOT TESTED |"
-              echo "| System Extension activation | NOT TESTED |"
+              echo "| Native service install | NOT TESTED |"
+              echo "| Darwin utun / traffic | NOT TESTED |"
               echo ""
-              echo "A GitHub runner cannot activate a System Extension, which needs an"
-              echo "interactive approval. Run \`scripts/ci/verify-macos-runtime.sh\` on"
-              echo "your own Mac."
+              echo "A GitHub runner cannot install a privileged launchd daemon or"
+              echo "create a utun, both of which need an interactive administrator."
             else
               echo "| Provisioning validation | N/A |"
               echo "| Entitlement validation | N/A |"
@@ -1271,15 +1340,15 @@ jobs:
               echo "> Build, packaging and architecture are verified; the client's"
               echo "> runtime capabilities are **not**:"
               echo ">"
-              echo "> - Signing: UNSIGNED"
-              echo "> - Runtime entitlement validation: NOT AVAILABLE"
-              echo "> - App Group at runtime: NOT VALIDATED"
-              echo "> - System Extension: NOT VALIDATED"
+              echo "> - Signing: UNSIGNED (ad-hoc only for the service binaries at install time)"
+              echo "> - App Group at runtime: N/A for this variant"
+              echo "> - Administrator service installation: NOT EXECUTED"
+              echo "> - Darwin utun creation and traffic: NOT EXECUTED"
               echo ">"
-              echo "> An unsigned \`SFM.System\` build mounts and has the right"
-              echo "> architecture, but its App Group and System Extension do not"
-              echo "> function. Re-run with \`APPLE_SIGNING_MODE=development\` for a"
-              echo "> usable client."
+              echo "> The unsigned \`SFM.app\` mounts with the right architecture and its"
+              echo "> default entry is the native profile; the \`Service/\` payload installs"
+              echo "> a launchd daemon with administrator approval. No runner may install"
+              echo "> that daemon or create a utun, so the device receipt remains open."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 

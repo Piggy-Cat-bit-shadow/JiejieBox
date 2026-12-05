@@ -7,22 +7,18 @@
 #
 # The project has two macOS apps, and only one of them is an App Store product:
 #
-#   SFM         bundle id <base>             sandboxed, packet-tunnel-provider
-#   SFM.System  bundle id <base>.standalone  no sandbox, System Extension + helper
-#
-# SFM.System exists so the client can run outside the sandbox as a stand-alone
-# install: it ships a privileged helper (RootHelper) and a System Extension, and it
-# declares com.apple.developer.system-extension.install. Sandboxing is not optional
-# for Mac App Store distribution, and installing a privileged helper is not
-# something a sandboxed App Store app may do, so that product is distributed outside
-# the store (Developer ID) and is not part of a TestFlight build.
+#   SFM         bundle id <base>          sandboxed, packet-tunnel-provider
+#   SFM.System  bundle id <base>.native   certificate-free native-TUN release
 #
 # SFM is the sandboxed app whose bundle identifier is the SAME as the iOS app's,
 # which is what allows both platforms to live in one App Store Connect record.
 #
-# So this is not a stripped-down build of SFM.System: it is a different target that
-# was already designed for the App Store, and the DMG flow in build-macos-dmg.sh
-# continues to cover SFM.System for local use.
+# SFM.System is no longer a Developer ID Network Extension product: the Release
+# line repurposed that target as the native-TUN release variant (see
+# scripts/ci/build-macos-dmg.sh and check-macos-native-variant.py). It is still
+# not a TestFlight product - it has no App Store record and no NE path - so this
+# builder remains on SFM, and the check below fails if SFM ever starts compiling
+# the native flag.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -48,6 +44,12 @@ scheme="SFM"
 work="build/apple-testflight-macos"
 archive_path="$work/SFM.xcarchive"
 mkdir -p "$work"
+
+# The two macOS products share one source now. This asserts the NE/TestFlight half
+# of that source is still the NE identity before the archive is built: if the SFM
+# target ever compiled JIEJIE_NATIVE_TUN, the signed app would ship with the native
+# entry and no Packet Tunnel, while still being uploaded to the NE App Store record.
+python3 "$root/scripts/ci/check-macos-native-variant.py" --variant ne --apple-source "$client"
 
 marketing_version="$(tr -d '[:space:]' < release/JIEJIE_VERSION)"
 build_number="${APPLE_BUILD_NUMBER:-$(date -u +%Y%m%d%H%M)}"

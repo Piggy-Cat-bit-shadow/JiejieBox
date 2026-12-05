@@ -13,7 +13,33 @@ parts still need a privileged Mac.
 | Supervisor daemon | `cmd/jiejie-tun-service` | root (via launchd) |
 | Core that creates utun | the existing `sing-box` binary, `run -c <config>` | child of the supervisor |
 | Installer / uninstaller | `scripts/macos/install-tun-service.sh`, `uninstall-tun-service.sh` | administrator |
+| Release installer (DMG payload) | `scripts/macos/install-native-service.sh` | administrator |
 | GUI seam | `sing-box-for-apple` `Library/Network/ExtensionProfile.swift` (`NativeTunService`) | ordinary user |
+
+## Release variant
+
+The GitHub Release DMG is built from the Apple `SFM.Native` scheme (target
+`SFM.System`, compiled with `JIEJIE_NATIVE_TUN`) and is the native product by
+default. It does not need `-JiejieNativeTun`, and it does not create a
+`NETunnelProviderManager`.
+
+| Identity | Native Release | SFM / TestFlight (NE) |
+| --- | --- | --- |
+| Apple scheme | `SFM.Native` | `SFM` |
+| Bundle id | `io.nekohasekai.sfamt.native` | `<base>` (the App Store record) |
+| Backend selection | compiled in | NEVPNManager only |
+| Privileged peer | launchd `io.jiejie.tun-service` | System Extension / RootHelper |
+| Data directory | `/Library/Application Support/JiejieBox` (service) + per-user fallback | App Group container |
+| Update channel | `native-release` (declared, updater disabled) | upstream channel disabled |
+| DMG payload | `SFM.app` + `Service/` | signed TestFlight app, no DMG |
+
+The DMG's `Service/` folder contains `jiejie-tun-service`, `sing-box`,
+`install-native-service.sh`, `install-tun-service.sh`,
+`uninstall-tun-service.sh`, `verify-tun-service.sh` and `config.example.json`.
+`install-native-service.sh` resolves the binaries beside itself, so a mounted
+DMG is self-contained. It still needs the administrator's approval; nothing in
+the GUI installs a daemon silently.
+
 
 Install layout:
 

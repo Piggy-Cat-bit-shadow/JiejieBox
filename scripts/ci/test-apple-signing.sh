@@ -158,11 +158,14 @@ fi
 echo "== the App Group is passed explicitly to xcodebuild =="
 # The project's macOS configuration blocks use $(TeamIdentifierPrefix), which is
 # empty outside a signed build and produced an invalid App Group. The build must
-# override it so every target agrees.
-for script in scripts/ci/build-ios-ipa.sh scripts/ci/build-macos-dmg.sh; do
+# override it so every target agrees. The macOS Release variant passes its own
+# native App Group (`$native_group`) because the DMG is no longer the SFM/NE app.
+for script in scripts/ci/build-ios-ipa.sh; do
   check "$script passes APP_GROUP_IDENTIFIER" \
     grep -q 'APP_GROUP_IDENTIFIER="\$APPLE_APP_GROUP_ID"' "$script"
 done
+check "build-macos-dmg.sh passes the native App Group" \
+  grep -q 'APP_GROUP_IDENTIFIER="\$native_group"' scripts/ci/build-macos-dmg.sh
 
 echo "== testflight mode =="
 check "testflight is a recognised mode" \
