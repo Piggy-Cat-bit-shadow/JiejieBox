@@ -35,12 +35,8 @@ artifact_path="${2:?usage: verify-apple-signed-artifact.sh <ios-ipa|macos-dmg|io
 
 eval "$("$root/scripts/ci/apple-signing-config.sh")"
 
-if [ "$APPLE_SIGNING_MODE" = "unsigned" ]; then
-  echo "verify-apple-signed-artifact: SKIP (APPLE_SIGNING_MODE=$APPLE_SIGNING_MODE)"
-  echo "  Entitlements and provisioning are only meaningful for a signed build."
-  exit 0
-fi
-
+# The artifact must exist BEFORE the mode branch. The unsigned path used to print SKIP and exit 0
+# first, so a missing file passed a step whose entire purpose is to look at it.
 if [ ! -e "$artifact_path" ]; then
   echo "FAIL: $artifact_path does not exist" >&2
   exit 1
@@ -59,6 +55,188 @@ trap cleanup EXIT
 fail=0
 note() { echo "  $*"; }
 problem() { echo "  FAIL: $*" >&2; fail=1; }
+
+# ---------------------------------------------------------------------------
+# UNSIGNED / AD-HOC MODE
+# ---------------------------------------------------------------------------
+#
+# `APPLE_SIGNING_MODE=unsigned` means no Apple identity was used, so the checks further down -
+# signed entitlements, provisioning profiles, App Group and team agreement - have nothing to compare
+# against. That is NOT the same as having nothing to check, and this script used to treat it as
+# such: it printed SKIP and exited 0 before it had looked at the file at all, so a missing,
+# truncated or not-an-image DMG passed the one step whose job is to verify it.
+#
+# What is proved here instead:
+#
+#   * the artifact exists, is non-empty, and - for a DMG - is a real UDIF image (the 512-byte 'koly'
+#     trailer at the end). These need no Apple tools and run on ANY host;
+#   * on macOS, additionally: the image's own checksum (hdiutil verify), that it mounts, that it
+#     holds exactly one application bundle at its root, that the bundle has the executable its
+#     Info.plist names, that the executable is arm64, and what its code signature state is -
+#     none (unsigned), ad-hoc, or a real Apple identity, which would contradict the declared mode;
+#   * and what could NOT be checked is NAMED as not executed, never rounded up to PASS.
+#
+# The verdict below is deliberately not the word PASS. An unsigned artifact's result is "the
+# structural checks passed and the signing checks do not apply"; calling that PASS is how the
+# previous SKIP became a green step on a release page that claimed verification.
+
+host_is_macos() { [ "$(uname -s 2>/dev/null || echo unknown)" = "Darwin" ]; }
+
+# unsigned_structure <kind> <path> - the checks that need no Apple tooling.
+unsigned_structure() {
+  local kind="$1" path="$2" size magic
+  if [ -d "$path" ]; then
+    [ "$kind" = "ios-archive" ] || problem "$(basename "$path") is a directory, which is not a $kind artifact"
+    return 0
+  fi
+  size="$(wc -c < "$path" | tr -d ' ')"
+  if [ "$size" -le 0 ]; then
+    problem "$(basename "$path") is empty (0 bytes)"
+    return 0
+  fi
+  note "size: $size bytes"
+  case "$kind" in
+    macos-dmg)
+      case "$path" in
+        *.dmg) ;;
+        *) problem "$(basename "$path") does not end in .dmg"; return 0 ;;
+      esac
+      if [ "$size" -le 512 ]; then
+        problem "$(basename "$path") is too small to be a disk image"
+        return 0
+      fi
+      # A DMG is a UDIF image: the last 512 bytes are the trailer and start with 'koly'.
+      magic="$(od -An -tx1 -j $((size - 512)) -N 4 "$path" | tr -d ' \n')"
+      if [ "$magic" = "6b6f6c79" ]; then
+        note "UDIF disk image: koly trailer present"
+      else
+        problem "$(basename "$path") has no UDIF trailer (magic '$magic'), so it is not a disk image"
+      fi
+      ;;
+    ios-ipa)
+      case "$path" in
+        *.ipa) ;;
+        *) problem "$(basename "$path") does not end in .ipa" ;;
+      esac
+      # An IPA is a ZIP with the app under Payload/. `unzip -l` reads the central directory, so a
+      # truncated archive is refused without unpacking anything.
+      if unzip -l "$path" 2>/dev/null | awk '$4 ~ /^Payload\/[^/]+[.]app\// { found = 1 } END { exit !found }'; then
+        note "ZIP structure: Payload/*.app present"
+      else
+        problem "$(basename "$path") holds no Payload/*.app entry"
+      fi
+      ;;
+    ios-archive)
+      if [ -d "$path/Products/Applications" ]; then
+        note "archive: Products/Applications present"
+      else
+        problem "$(basename "$path") holds no Products/Applications directory"
+      fi
+      ;;
+  esac
+}
+
+# unsigned_macos_app <mount point> - the bundle checks that need macOS.
+unsigned_macos_app() {
+  local mount="$1" apps count app exe binary archs
+  apps="$(find "$mount" -maxdepth 1 -name '*.app' -type d | sort)"
+  count="$(printf '%s\n' "$apps" | grep -c . || true)"
+  if [ "$count" -ne 1 ]; then
+    problem "the image holds $count application bundle(s) at its root, expected exactly 1"
+    return 0
+  fi
+  app="$apps"
+  note "app bundle: $(basename "$app")"
+  if [ ! -f "$app/Contents/Info.plist" ]; then
+    problem "$(basename "$app") has no Contents/Info.plist"
+    return 0
+  fi
+  exe="$(plutil -extract CFBundleExecutable raw -o - "$app/Contents/Info.plist" 2>/dev/null || true)"
+  if [ -z "$exe" ]; then
+    problem "$(basename "$app") declares no CFBundleExecutable"
+    return 0
+  fi
+  binary="$app/Contents/MacOS/$exe"
+  if [ ! -f "$binary" ]; then
+    problem "$(basename "$app") has no executable at Contents/MacOS/$exe"
+    return 0
+  fi
+  note "executable: $exe"
+  archs="$(lipo -archs "$binary" 2>/dev/null || true)"
+  case " $archs " in
+    *" arm64 "*) note "architecture: $archs" ;;
+    *) problem "Contents/MacOS/$exe is not arm64 (lipo reports '$archs')" ;;
+  esac
+  if [ -L "$mount/Applications" ]; then
+    note "installer layout: /Applications symlink present"
+  else
+    note "installer layout: no /Applications symlink (the drag-to-install hint is absent)"
+  fi
+  # The signature state is this mode's own subject, so it is READ rather than assumed.
+  if codesign --verify --strict "$app" >/dev/null 2>&1; then
+    local detail team
+    detail="$(codesign -dv --verbose=2 "$app" 2>&1 || true)"
+    if printf '%s' "$detail" | grep -q 'Signature=adhoc'; then
+      note "code signature: AD-HOC only - no Apple identity or notarization, so a copy carrying the"
+      note "  quarantine attribute is refused by Gatekeeper until the user overrides it. That is a"
+      note "  documented limitation of the unsigned flow, not a defect of this image."
+    else
+      team="$(printf '%s' "$detail" | sed -n 's/^TeamIdentifier=//p' | head -1)"
+      problem "the bundle carries a real code signature (team '${team:-<none>}') while APPLE_SIGNING_MODE=unsigned. The artifact does not match its declared mode."
+    fi
+  else
+    note "code signature: none (unsigned, as declared)"
+  fi
+}
+
+unsigned_verify() {
+  echo "verify-apple-signed-artifact: $artifact_kind - UNSIGNED MODE ($APPLE_SIGNING_MODE)"
+  echo "  no Apple identity is configured: there is no signature, entitlement or profile to check"
+
+  unsigned_structure "$artifact_kind" "$artifact_path"
+
+  case "$artifact_kind" in
+    macos-dmg)
+      if host_is_macos && command -v hdiutil >/dev/null 2>&1; then
+        if hdiutil verify "$artifact_path" >/dev/null 2>&1; then
+          note "hdiutil verify: image checksum ok"
+        else
+          problem "hdiutil verify failed: the image is corrupt"
+        fi
+        mount_point="$work/mnt"
+        mkdir -p "$mount_point"
+        if hdiutil attach "$artifact_path" -mountpoint "$mount_point" -nobrowse -readonly >/dev/null 2>&1; then
+          mounted_at="$mount_point"
+          unsigned_macos_app "$mount_point"
+        else
+          problem "hdiutil attach failed: the image cannot be mounted"
+        fi
+      else
+        note "NOT EXECUTED on this host: image checksum, mount, contents, architecture, signature"
+        note "  (they need macOS: hdiutil, lipo, codesign). This is NOT a PASS for those checks."
+      fi
+      ;;
+    ios-ipa)
+      note "NOT EXECUTED for an unsigned IPA: the payload is not inspected for identity or entitlements"
+      note "  (an unsigned IPA has none to inspect; re-sign it and verify the signed result)"
+      ;;
+  esac
+
+  if [ "$fail" -ne 0 ]; then
+    echo "verify-apple-signed-artifact: FAIL (unsigned mode: a structural check above failed)" >&2
+    return 1
+  fi
+  echo "verify-apple-signed-artifact: UNSIGNED MODE - every executable check passed"
+  echo "  NOT EXECUTED (this mode): signed entitlements, provisioning profiles, App Group, team identity."
+  echo "  Nothing here proves a signature, an entitlement or an installable device build."
+  return 0
+}
+
+if [ "$APPLE_SIGNING_MODE" = "unsigned" ]; then
+  unsigned_rc=0
+  unsigned_verify || unsigned_rc=$?
+  exit "$unsigned_rc"
+fi
 
 # entitlements_of prints the SIGNED entitlements of a code object as a plist.
 entitlements_of() {
