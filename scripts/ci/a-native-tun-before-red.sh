@@ -70,25 +70,25 @@ expect_green() {
 }
 
 echo "== 1. owner record: no permission check (pre-fix shape) =="
-replace common/localpeer/perm_unix.go 'return mode.Perm()&0o077 == 0' 'return true // MUTATION: pre-fix had no mode check'
+replace common/localpeer/perm_unix.go 'return mode.Perm()&0o077 == 0' 'return true // MUTATION: pre-fix had no mode check' || { echo 'FAIL: mutation anchor missing'; exit 1; }
 expect_red "owner record mode" ./common/localpeer TestOwnerRecordIsOwnerVisibleOnly
 cp "$BACKUP/perm_unix.go" common/localpeer/perm_unix.go
 expect_green "owner record mode" ./common/localpeer TestOwnerRecordIsOwnerVisibleOnly
 
 echo "== 2. listener: no peer-uid decision (pre-fix shape) =="
-replace common/localpeer/listen_darwin.go 'if credErr == nil && credentials.UID != l.record.UID {' 'if false { // MUTATION: pre-fix accepted any uid'
+replace common/localpeer/listen_darwin.go 'if credErr == nil && credentials.UID != l.record.UID {' 'if false { // MUTATION: pre-fix accepted any uid' || { echo 'FAIL: mutation anchor missing'; exit 1; }
 expect_red "peer uid" ./common/localpeer TestDarwinAcceptSkipsUnauthorizedPeerAndKeepsServing
 cp "$BACKUP/listen_darwin.go" common/localpeer/listen_darwin.go
 expect_green "peer uid" ./common/localpeer TestDarwinAcceptSkipsUnauthorizedPeerAndKeepsServing
 
 echo "== 3. socket: world-writable mode (pre-fix shape, boxdd used 0666) =="
-replace common/localpeer/listen_darwin.go 'os.Chmod(path, 0o600)' 'os.Chmod(path, 0o666) // MUTATION: pre-fix mode'
+replace common/localpeer/listen_darwin.go 'os.Chmod(path, 0o600)' 'os.Chmod(path, 0o666) // MUTATION: pre-fix mode' || { echo 'FAIL: mutation anchor missing'; exit 1; }
 expect_red "socket mode" ./common/localpeer TestDarwinListenerIsOwnerOnlyAndReportsPeerIdentity
 cp "$BACKUP/listen_darwin.go" common/localpeer/listen_darwin.go
 expect_green "socket mode" ./common/localpeer TestDarwinListenerIsOwnerOnlyAndReportsPeerIdentity
 
 echo "== 4. owner record: group/other-readable record accepted =="
-replace common/localpeer/owner.go 'if !recordPermissionsSafe(info.Mode()) {' 'if false { // MUTATION: pre-fix trusted any mode'
+replace common/localpeer/owner.go 'if !recordPermissionsSafe(info.Mode()) {' 'if false { // MUTATION: pre-fix trusted any mode' || { echo 'FAIL: mutation anchor missing'; exit 1; }
 expect_red "record validation" ./common/localpeer TestOwnerRecordIsOwnerVisibleOnly
 cp "$BACKUP/owner.go" common/localpeer/owner.go
 expect_green "record validation" ./common/localpeer TestOwnerRecordIsOwnerVisibleOnly
