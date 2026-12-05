@@ -143,7 +143,9 @@ PY
       fi
       if [ -z "$ipa_names" ]; then
         problem "$(basename "$path") could not be listed (neither unzip nor python3 is available)"
-      elif printf '%s\n' "$ipa_names" | grep -Eq '(^|/)Payload/[^/]+\.app/'; then
+      # `unzip -l` pads the name column with spaces, the python fallback prints one bare name per
+      # line, so the entry must be matchable after whitespace, after a slash, or at line start.
+      elif printf '%s\n' "$ipa_names" | grep -Eq '(^|[[:space:]/])Payload/[^/]+\.app/'; then
         note "ZIP structure: Payload/*.app present"
       else
         problem "$(basename "$path") holds no Payload/*.app entry"
