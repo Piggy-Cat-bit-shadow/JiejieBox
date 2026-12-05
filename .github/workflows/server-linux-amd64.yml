@@ -181,6 +181,39 @@ jobs:
         # This is platform-independent, so it lives here only -- not duplicated on macOS.
         run: ./scripts/ci/check-go-module-integrity.sh
 
+      - name: Load the kernel TLS module the kTLS counter tests read
+        # `unit tests` runs ./common/tls, whose kTLS tests assert movements in
+        # /proc/net/tls_stat. Those counters are created with the tls module, not with the
+        # kernel, and this job does not run as root, so the module is loaded once here. The
+        # same precondition step exists in mobile-contract.yml.
+        #
+        # Whether a hosted runner already has the module loaded is a property of the host VM,
+        # not of the candidate: at SHA 1836b1680 this job was red on two of three runs
+        # (47517135595, 47522540809) and green on one (47520989673), always with
+        # "open /proc/net/tls_stat: no such file or directory". A host that refuses the load
+        # now fails HERE, at a step named for the missing capability, instead of turning every
+        # kTLS assertion into a random test failure.
+        #
+        # It deliberately does not skip the tests when the module is missing. The kTLS tests
+        # assert kernel accounting; without the observation surface they prove nothing, and a
+        # green job would be cited as if the capability had been verified. A missing capability
+        # is a failure of this gate, reported with its reason.
+        run: |
+          set -euo pipefail
+          if [ ! -r /proc/net/tls_stat ]; then
+            if ! sudo modprobe tls; then
+              echo "::error::this host cannot exercise the kTLS suite: 'sudo modprobe tls' failed."
+              echo "::error::common/tls asserts kernel accounting in /proc/net/tls_stat; without it the tests prove nothing."
+              echo "::error::Run on a Linux host with CONFIG_TLS and a loadable tls module, or as root."
+              exit 1
+            fi
+          fi
+          if [ ! -r /proc/net/tls_stat ]; then
+            echo "::error::the tls module loaded but /proc/net/tls_stat is still not readable; this host cannot exercise the kTLS suite."
+            exit 1
+          fi
+          echo "PASS: /proc/net/tls_stat is readable; the kTLS counter tests can run"
+
       - name: unit tests (production tags)
         # Focused for the same reason as vet: every listed package is one the
         # server compiles, plus the ones this fork actually modifies. transport/http
