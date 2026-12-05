@@ -476,7 +476,13 @@ VERIFIED_ANDROID_SHA="c496a7475c078c6fec39299ae0a4959a12a56f8e"
 # call-site change. Layer 4 is run against the checkout this gitlink names by the Apple client run
 # at this pin, recorded in release/pin-runs.json, which also compiles the same revision for iOS, the
 # self-sign IPA and macOS.
-VERIFIED_APPLE_SHA="3fbb6e0726ea530c3745cfb3fb49fb7845bf63cf"
+#
+# Moved from 3fbb6e0 to 81880f5 by the two P3s the independent review named: the depth guard in
+# finishApply() is now pinned by a test that drives the production entry point, and the window opens
+# before the replacement latch so a report in the gap is held instead of judged live. One more host
+# test (77 total); no Libbox accessor or call-site change. Layer 4 is run against the checkout this
+# gitlink names by the Apple client run at this pin.
+VERIFIED_APPLE_SHA="81880f573b5dc7f7d9da8a1f0606afabad835aa0"
 
 client_root=""
 skip_client=0
