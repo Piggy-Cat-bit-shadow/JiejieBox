@@ -119,9 +119,20 @@ import re, sys
 src = open(sys.argv[1], encoding='utf-8').read()
 # Find the unsigned branch and the development branch, then assert the empty
 # entitlements override appears only in the former.
-m = re.search(r'if \[ "\$APPLE_SIGNING_MODE" = "unsigned" \]; then(.*?)\nelse\n(.*?)\nfi', src, re.S)
-if not m:
+#
+# The file may contain MORE THAN ONE `if [ "$APPLE_SIGNING_MODE" = "unsigned" ]`
+# block - build-macos-dmg.sh now has an early one that derives the native bundle
+# ids, and the one that actually prepares the build settings. Matching the FIRST
+# one made this assertion read the wrong pair of branches: the non-greedy scan
+# ran from the id block across the settings block and the two groups stopped
+# describing one if/else. Pick the match whose unsigned body prepares the build
+# settings, which is the branch this assertion is about.
+pattern = r'if \[ "\$APPLE_SIGNING_MODE" = "unsigned" \]; then(.*?)\nelse\n(.*?)\nfi'
+matches = [m for m in re.finditer(pattern, src, re.S) if 'build_settings+=(' in m.group(1)]
+if not matches:
+    print("no unsigned branch that prepares the build settings", file=sys.stderr)
     sys.exit(1)
+m = matches[0]
 unsigned_branch, dev_branch = m.group(1), m.group(2)
 if 'CODE_SIGN_ENTITLEMENTS=""' not in unsigned_branch:
     print("unsigned branch must clear entitlements", file=sys.stderr)
