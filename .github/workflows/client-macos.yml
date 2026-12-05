@@ -73,6 +73,11 @@ on:
         type: boolean
         required: false
         default: false
+      native_tun_only:
+        description: Run only the A-line native-TUN tests and contrast (diagnostics)
+        type: boolean
+        required: false
+        default: false
     # Declared, not inherited: kernel-release.yml passes these by name, and GitHub refuses a named
     # secret the called workflow does not declare. APPLE_RUNNER_TOKEN is the runner selector's; the
     # bench pair is what the deep checks read, and it used to arrive through `inherit`.
@@ -95,6 +100,15 @@ on:
         required: false
         default: ''
         type: string
+      native_tun_only:
+        # Runs only the A-line native-TUN tests and their before-red contrast. The
+        # product job keeps them as a hard step; this input exists so the evidence
+        # can be produced without being blocked by an unrelated flaky package test
+        # in the 12-minute product gate.
+        description: Run only the A-line native-TUN tests and contrast (skip the product job)
+        required: false
+        default: false
+        type: boolean
       probe_only:
         # Re-runs only the A-line evidence probe. The probe answers host-permission
         # questions (sudo, GUI session, utun errno, ad-hoc SMAppService, admin
@@ -181,6 +195,37 @@ jobs:
           GH_TOKEN: ${{ secrets.APPLE_RUNNER_TOKEN }}
         run: ./scripts/ci/apple-runner.sh
 
+  native-tun:
+    name: A-line native TUN tests
+    # See the `native_tun_only` input: the same commands the product job runs,
+    # isolated so an unrelated flaky package cannot hide this evidence. A
+    # workflow_call never sets the input, so release runs use the product job.
+    if: ${{ inputs.native_tun_only }}
+    needs: select-runner
+    runs-on: ${{ fromJSON(needs.select-runner.outputs.runner) }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: A-line native TUN tests (Darwin only)
+        run: |
+          set -euo pipefail
+          export GOOS=darwin GOARCH=arm64 CGO_ENABLED=1
+          go test -count=1 -timeout 10m -v \
+            ./common/localpeer ./cmd/jiejie-tun-service 2>&1 | tee /tmp/a-native-tun-tests.log
+          mkdir -p dist
+          go build -o dist/jiejie-tun-service-darwin-arm64 ./cmd/jiejie-tun-service
+          file dist/jiejie-tun-service-darwin-arm64
+          echo "PASS: A-line native TUN unit tests and supervisor binary"
+      - name: A-line before-red contrast (mutations)
+        run: |
+          set -euo pipefail
+          export GOOS=darwin GOARCH=arm64 CGO_ENABLED=1
+          ./scripts/ci/a-native-tun-before-red.sh
+
   probe:
     name: A-line macOS probe
     # Only when a dispatch asked for it; a release build never pays for it.
@@ -196,7 +241,7 @@ jobs:
   macos-arm64:
     # The product job. A probe-only dispatch skips it; a workflow_call from the
     # release pipeline has no `probe_only` input and therefore runs it.
-    if: ${{ !inputs.probe_only }}
+    if: ${{ !inputs.probe_only && !inputs.native_tun_only }}
     # Native macOS runner: a darwin binary cross-compiled on Linux cannot be
     # executed, so none of the runtime verification below would be possible, and
     # the Cronet/CGO profile is not reliably cross-compilable at all.
