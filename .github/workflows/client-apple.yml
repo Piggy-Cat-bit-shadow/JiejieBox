@@ -216,6 +216,16 @@ jobs:
           echo "config:  APPLE_CLIENT_REPOSITORY=$APPLE_CLIENT_REPOSITORY"
           echo "config:  APPLE_CLIENT_BRANCH=$APPLE_CLIENT_BRANCH"
           echo "resolved: $sha  ($mode)"
+          # Record WHICH revision selected the commit, not just the branch the refs file names.
+          # A run that builds an override must not carry `branch=main` beside a SHA main is not
+          # at: that was the one field in the frozen identity a reader could take as a claim the
+          # run did not make. Only a branch tip may claim its branch; an override records the
+          # ref it used, or nothing when it names a raw commit.
+          case "$mode" in
+            latest-main)  source=branch-tip; ref="$APPLE_CLIENT_BRANCH" ;;
+            explicit-ref) source=override;   ref="${APPLE_CLIENT_EFFECTIVE_REF:-}" ;;
+            *)            source=override;   ref="" ;;
+          esac
           {
             echo "apple_client_sha=$sha"
             echo "apple_client_repository=$APPLE_CLIENT_REPOSITORY"
@@ -230,7 +240,8 @@ jobs:
             echo "|---|---|"
             echo "| \`APPLE_CLIENT_SHA\` | \`$sha\` |"
             echo "| repository | \`$APPLE_CLIENT_REPOSITORY\` |"
-            echo "| branch | \`$APPLE_CLIENT_BRANCH\` |"
+            echo "| source | \`$source\` |"
+            echo "| ref | \`${ref:-<none>}\` |"
             echo "| mode | \`$mode\` |"
             echo
             echo "Every other job in this run is pinned to the SHA above and must not re-resolve."
@@ -239,7 +250,9 @@ jobs:
           python3 scripts/ci/apple-release.py candidate \
             --apple-sha "$sha" \
             --apple-repository "$APPLE_CLIENT_REPOSITORY" \
-            --apple-branch "$APPLE_CLIENT_BRANCH" \
+            --apple-source "$source" \
+            --apple-source-mode "$mode" \
+            --apple-ref "$ref" \
             --build-ios '${{ inputs.build_ios }}' \
             --build-macos '${{ inputs.build_macos }}' \
             --out build/apple-release.json

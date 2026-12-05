@@ -24,7 +24,16 @@ def candidate():
     return dict(schema_version=1, repository="owner/core", run_id=123, run_attempt=2,
                 parent_sha="a" * 40, jj_version="0.1.36", release_tag="v0.1.36",
                 apple_client_sha="b" * 40, apple_client_repository="https://github.com/owner/apple",
-                apple_client_branch="main", build_ios=True, build_macos=True)
+                apple_client_source="branch-tip", apple_client_source_mode="latest-main",
+                apple_client_ref="main", apple_client_branch="main", build_ios=True, build_macos=True)
+
+
+def candidate_args(**changes):
+    values = dict(apple_sha="b" * 40, apple_repository="https://github.com/owner/apple",
+                  apple_source="branch-tip", apple_source_mode="latest-main", apple_ref="main",
+                  out="apple-release.json", build_ios="true", build_macos="true")
+    values.update(changes)
+    return argparse.Namespace(**values)
 
 
 def manifest(c=None):
@@ -62,6 +71,72 @@ class ReleaseTests(unittest.TestCase):
 
     def test_candidate_accepts_explicit_identity(self):
         self.assertEqual(ar.validate_candidate(candidate())["jj_version"], "0.1.36")
+
+    def test_candidate_records_the_source_that_selected_the_commit(self):
+        cases = [
+            (dict(apple_source="branch-tip", apple_source_mode="latest-main", apple_ref="main"),
+             dict(apple_client_source="branch-tip", apple_client_source_mode="latest-main",
+                  apple_client_ref="main", apple_client_branch="main")),
+            (dict(apple_source="override", apple_source_mode="explicit-input", apple_ref=""),
+             dict(apple_client_source="override", apple_client_source_mode="explicit-input",
+                  apple_client_ref="", apple_client_branch="")),
+            (dict(apple_source="override", apple_source_mode="explicit-ref",
+                  apple_ref="fix/mac-gui-lifecycle"),
+             dict(apple_client_source="override", apple_client_source_mode="explicit-ref",
+                  apple_client_ref="fix/mac-gui-lifecycle", apple_client_branch="")),
+        ]
+        for changes, expected in cases:
+            with self.subTest(mode=changes["apple_source_mode"]), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "apple-release.json"
+                previous = os.getcwd()
+                os.chdir(tmp)
+                try:
+                    (Path("release")).mkdir()
+                    (Path("release/JIEJIE_VERSION")).write_text("0.1.36\n")
+                    with patch.object(ar, "run", return_value="a" * 40), \
+                         patch.dict(os.environ, GITHUB_REPOSITORY="owner/core",
+                                    GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="2"):
+                        ar.candidate(candidate_args(**dict(changes, out=str(out))))
+                finally:
+                    os.chdir(previous)
+                record = ar.read_json(out)
+                for key, value in expected.items():
+                    self.assertEqual(record[key], value, key)
+                self.assertEqual(record["apple_client_sha"], "b" * 40)
+
+    def test_source_record_rejects_contradictions(self):
+        bad = [
+            # An override must not claim the refs file's branch.
+            dict(apple_client_source="override", apple_client_source_mode="explicit-input",
+                 apple_client_ref="", apple_client_branch="main"),
+            # A branch tip must name the branch it followed in both fields.
+            dict(apple_client_source="branch-tip", apple_client_source_mode="latest-main",
+                 apple_client_ref="main", apple_client_branch="dev"),
+            # explicit-ref without a ref says nothing about what was built.
+            dict(apple_client_source="override", apple_client_source_mode="explicit-ref",
+                 apple_client_ref="", apple_client_branch=""),
+            # A raw SHA records no ref.
+            dict(apple_client_source="override", apple_client_source_mode="explicit-sha",
+                 apple_client_ref="main", apple_client_branch=""),
+            dict(apple_client_source="", apple_client_source_mode="latest-main",
+                 apple_client_ref="main", apple_client_branch="main"),
+            dict(apple_client_source="override", apple_client_source_mode="guessed",
+                 apple_client_ref="", apple_client_branch=""),
+            dict(apple_client_source="override", apple_client_source_mode="explicit-ref",
+                 apple_client_ref="fix\nEVIL=1", apple_client_branch=""),
+        ]
+        for changes in bad:
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                ar.validate_candidate(dict(candidate(), **changes))
+
+    def test_historical_identity_without_a_source_record_still_validates(self):
+        legacy = dict(candidate())
+        for key in ("apple_client_source", "apple_client_source_mode", "apple_client_ref"):
+            legacy.pop(key)
+        self.assertEqual(ar.validate_candidate(legacy)["apple_client_branch"], "main")
+        legacy.pop("apple_client_branch")
+        with self.assertRaises(ValueError):
+            ar.validate_candidate(legacy)
 
     def test_candidate_rejects_bad_and_missing_fields(self):
         changes = dict(parent_sha="main", apple_client_sha="latest", jj_version="0.1.36+sha",

@@ -23,6 +23,10 @@ import zipfile
 
 WORKFLOW = ".github/workflows/client-apple.yml"
 PENDING = {"queued", "in_progress", "waiting", "pending", "requested"}
+# How the Apple source commit was selected. Recorded in the frozen identity, because
+# "apple_client_branch=main" beside an override SHA was the one field that could be read as a
+# claim the run did not make: this build did NOT follow main to that commit.
+SOURCE_MODES = {"latest-main", "explicit-input", "explicit-ref", "explicit-sha"}
 
 
 def run(*args, cwd=None, env=None):
@@ -58,6 +62,44 @@ def file_sha256(path):
     return digest.hexdigest()
 
 
+def validate_apple_source(c):
+    """Validate the record of WHICH revision selected the Apple commit.
+
+    The defect this exists to prevent: a run built from an explicit commit recorded
+    `apple_client_branch=main` because that is the refs file's branch, so the manifest said
+    "main" and a SHA that main was not at. The record now names the source kind and value:
+
+        apple_client_source       "branch-tip" | "override"
+        apple_client_source_mode  "latest-main" | "explicit-input" | "explicit-ref" | "explicit-sha"
+        apple_client_ref          the revision that selected the commit, "" for a raw SHA
+        apple_client_branch       the branch ONLY when the commit is that branch's tip, else ""
+
+    Historical v1 identities, written before these fields existed, still validate: their
+    `apple_client_branch` is required to be a branch name and the new fields stay absent.
+    """
+    source = c.get("apple_client_source")
+    branch = c.get("apple_client_branch", "")
+    if source is None:
+        require(re.fullmatch(r"[A-Za-z0-9_./-]+", branch or ""), "invalid Apple branch")
+        return
+    require(source in ("branch-tip", "override"), "invalid apple_client_source")
+    mode = c.get("apple_client_source_mode")
+    require(mode in SOURCE_MODES, "invalid apple_client_source_mode")
+    ref = c.get("apple_client_ref", "")
+    require(isinstance(ref, str) and re.fullmatch(r"[A-Za-z0-9_./-]*", ref),
+            "invalid apple_client_ref")
+    if source == "branch-tip":
+        require(mode == "latest-main", "a branch-tip source must record the latest-main mode")
+        require(ref, "a branch-tip source must record the branch it followed")
+        require(branch == ref, "a branch-tip source must record the same branch in both fields")
+    else:
+        require(branch == "", "an override must not claim a branch")
+        if mode == "explicit-ref":
+            require(ref, "an explicit-ref source must record the ref it used")
+        else:
+            require(ref == "", f"a {mode} source is a raw SHA and records no ref")
+
+
 def validate_candidate(c):
     require(isinstance(c, dict) and c.get("schema_version") == 1, "unsupported Apple release identity")
     for key in ("parent_sha", "apple_client_sha"):
@@ -67,7 +109,7 @@ def validate_candidate(c):
     require(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", c.get("repository", "")), "invalid repository")
     require(re.fullmatch(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git)?",
                          c.get("apple_client_repository", "")), "invalid Apple repository")
-    require(re.fullmatch(r"[A-Za-z0-9_./-]+", c.get("apple_client_branch", "")), "invalid Apple branch")
+    validate_apple_source(c)
     for key in ("run_id", "run_attempt"):
         require(type(c.get(key)) is int and c[key] > 0, f"invalid {key}")
     for key in ("build_ios", "build_macos"):
@@ -78,13 +120,17 @@ def validate_candidate(c):
 
 def candidate(args):
     version = Path("release/JIEJIE_VERSION").read_text().strip()
+    # Only a branch tip may claim a branch. An override is recorded as what it is - a ref or a
+    # raw commit - so a later reader cannot mistake the refs file's branch for the source.
+    branch = args.apple_ref if args.apple_source == "branch-tip" else ""
     c = validate_candidate(dict(
         schema_version=1, repository=os.environ["GITHUB_REPOSITORY"],
         run_id=int(os.environ["GITHUB_RUN_ID"]), run_attempt=int(os.environ["GITHUB_RUN_ATTEMPT"]),
         parent_sha=run("git", "rev-parse", "HEAD"), jj_version=version, release_tag="v" + version,
         apple_client_sha=args.apple_sha, apple_client_repository=args.apple_repository,
-        apple_client_branch=args.apple_branch, build_ios=args.build_ios == "true",
-        build_macos=args.build_macos == "true"))
+        apple_client_source=args.apple_source, apple_client_source_mode=args.apple_source_mode,
+        apple_client_ref=args.apple_ref, apple_client_branch=branch,
+        build_ios=args.build_ios == "true", build_macos=args.build_macos == "true"))
     write_json(args.out, c)
 
 
@@ -388,7 +434,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="command", required=True)
     c = sub.add_parser("candidate")
-    for name in ("apple-sha", "apple-repository", "apple-branch", "out"):
+    for name in ("apple-sha", "apple-repository", "apple-source", "apple-source-mode",
+                 "apple-ref", "out"):
         c.add_argument("--" + name, required=True)
     for name in ("build-ios", "build-macos"):
         c.add_argument("--" + name, choices=("true", "false"), required=True)
