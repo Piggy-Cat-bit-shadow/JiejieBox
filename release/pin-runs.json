@@ -1043,9 +1043,9 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "9816e0068c82397e0ae48966cec982c0fd3dee18",
-      "pin": "337641bfb237d6edcdec0b8de7d65873844c2605",
-      "relation": "ahead",
+      "tip": "56273a8038e179dcf1cfed1492260a81789e875b",
+      "pin": "56273a8038e179dcf1cfed1492260a81789e875b",
+      "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-03",
       "note": "The pin is the memory-trim wiring, one commit ahead of the tracked branch: it reports the raw onTrimMemory level to the core, keeps the user report-only choice, and verifies the kernel revision of both AARs before building. It lives on feat/memory-trim-wiring and stays pinned ahead of main only until an APK build compiles it; merge it into main and re-record this observation as identical afterwards."
@@ -1054,8 +1054,8 @@
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
       "branch": "main",
       "tip": "7b682595fa982d1393cba14fb2edf24bf04eda4b",
-      "pin": "cbd27f73d7ad0e94e1732ff0f06d1eb41f4f0d46",
-      "relation": "behind",
+      "pin": "7b682595fa982d1393cba14fb2edf24bf04eda4b",
+      "relation": "identical",
       "policy": "report",
       "observed_at": "2026-11-28",
       "note": "report policy: main is 5 commits ahead (version bumps, Linux package rename); the release keeps the pinned Windows client."

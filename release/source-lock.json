@@ -6,11 +6,11 @@
     },
     {
       "path": "clients/android",
-      "pinned": "337641bfb237d6edcdec0b8de7d65873844c2605"
+      "pinned": "56273a8038e179dcf1cfed1492260a81789e875b"
     },
     {
       "path": "clients/desktop",
-      "pinned": "cbd27f73d7ad0e94e1732ff0f06d1eb41f4f0d46"
+      "pinned": "7b682595fa982d1393cba14fb2edf24bf04eda4b"
     }
   ],
   "cronet_native": {
