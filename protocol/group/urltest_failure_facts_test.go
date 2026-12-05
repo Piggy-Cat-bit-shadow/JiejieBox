@@ -9,162 +9,176 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
-	"github.com/sagernet/sing-box/common/urltest"
+	C "github.com/sagernet/sing-box/constant"
+	"github.com/sagernet/sing-box/log"
+	M "github.com/sagernet/sing/common/metadata"
+	N "github.com/sagernet/sing/common/network"
 
 	"github.com/stretchr/testify/require"
 )
 
-// Failure / outcome facts, at the behaviour level.
+// What a failed traffic dial is allowed to conclude about the COMMITTED member of a URL-test group.
 //
-// # The rule these tests exist for
+// # The gap these close (g11-dsrt/DS10)
 //
-// A measurement that never happened is NOT a measurement that failed. Three different conditions can
-// end a probe without the node having answered, and all three must leave the member's health evidence
-// exactly as they found it:
+// A failed DialContext clears the cached selection and requests a forced health round, unless the
+// failure is a cancellation or a diagnostic dial. The check never read adapter.FailureFacts, so a
+// failure the producer had already attributed to the DESTINATION - a refused target, a reset - still
+// discarded the committed member and started a probe round against every member. The balancing
+// group has drawn the narrow line for a long time (PenalizeMemberGlobally); this is the same
+// judgement at the URL-test selection:
 //
-//	the resource is idle and this probe may not wake it   adapter.ErrResourceSuspended
-//	THIS process ended the operation                       net.ErrClosed
-//	the caller went away                                   context.Canceled
-//
-// Only the first was handled. The other two fell through to the health-failure branch, so a network
-// transition - which closes the members' transports and makes in-flight dials fail with net.ErrClosed
-// - deleted the health history of every member it caught mid-probe. The selection could then move
-// because the device changed networks, which is the same class of mistake as waking an idle tunnel to
-// measure it: a fact about the CORE being read as a fact about the NODE.
-//
-// The three are covered together here rather than one per condition, because the point is that they
-// are one fact family at the health layer and must stay one answer.
+//   - direct/block member: its dial IS the destination dial (adapter.DialsDestination), so no errno
+//     it reports is evidence about the member;
+//   - a classified failure (mieru, naive): caller, local-policy and target origins are not evidence
+//     about the member's path;
+//   - everything else - a path/proxy failure, or an unclassified error - still moves the selection,
+//     exactly as before. The last two tests are the controls that keep the change narrow.
 
-// healthFactCase is one way a probe can end without an answer.
-type healthFactCase struct {
-	name string
-	// err is what the member's dial returns.
-	err error
-	// roundCancelled cancels the round's own context instead, which is the fourth shape: the round
-	// itself was abandoned.
-	roundCancelled bool
+// failureFactsMember fails every traffic dial with the error the test installs. It is a member, not
+// a dialer double: Type/Tag/Network/DialContext/ListenPacket are the real interface.
+type failureFactsMember struct {
+	adapter.Outbound
+	tag        string
+	typeName   string
+	trafficErr error
 }
 
-func healthFactCases() []healthFactCase {
-	return []healthFactCase{
-		{name: "suspended sentinel", err: adapter.ErrResourceSuspended},
-		{name: "wrapped suspended sentinel", err: errors.Join(errors.New("dial failed"), adapter.ErrResourceSuspended)},
-		{name: "this process closed the transport", err: net.ErrClosed},
-		{name: "wrapped net.ErrClosed", err: errors.Join(errors.New("dial failed"), net.ErrClosed)},
-		{name: "caller cancelled", err: context.Canceled},
-		{name: "round cancelled", roundCancelled: true},
+func (o *failureFactsMember) Type() string {
+	if o.typeName != "" {
+		return o.typeName
 	}
+	return "stub"
+}
+func (o *failureFactsMember) Tag() string       { return o.tag }
+func (o *failureFactsMember) Network() []string { return []string{N.NetworkTCP, N.NetworkUDP} }
+
+func (o *failureFactsMember) DialContext(context.Context, string, M.Socksaddr) (net.Conn, error) {
+	return nil, o.trafficErr
 }
 
-// TestAProbeThatNeverHappenedLeavesTheHealthEvidenceAlone is the §5.4 requirement for every condition
-// that means "not measured", asserted at the observable-behaviour layer: the history storage the
-// selection reads.
-func TestAProbeThatNeverHappenedLeavesTheHealthEvidenceAlone(t *testing.T) {
-	for _, testCase := range healthFactCases() {
-		t.Run(testCase.name, func(t *testing.T) {
-			member := &probeMarkingOutbound{tag: "node", dialErr: testCase.err}
-			group, storage := newGroupFixture(t, "https://probe.example/generate_204", member)
-			scope, err := urltest.NewMeasurementScope("https://probe.example/generate_204", nil)
-			require.NoError(t, err)
-
-			previous := &adapter.URLTestHistory{Time: time.Now(), Delay: 42}
-			storage.StoreHealthHistory("node", scope, previous)
-
-			roundCtx := context.Background()
-			if testCase.roundCancelled {
-				var cancel context.CancelFunc
-				roundCtx, cancel = context.WithCancel(roundCtx)
-				cancel()
-			}
-			group.CheckOutbounds(roundCtx, true)
-
-			after := storage.LoadURLTestHistoryFor("node", scope)
-			require.NotNil(t, after,
-				"health evidence was deleted for a probe that never happened: the device would treat a %s as a node failure",
-				testCase.name)
-			require.EqualValues(t, previous.Delay, after.Delay,
-				"health evidence was replaced for a probe that never happened")
-		})
-	}
+func (o *failureFactsMember) ListenPacket(context.Context, M.Socksaddr) (net.PacketConn, error) {
+	return nil, o.trafficErr
 }
 
-// TestARealDialFailureStillDeletesTheHealthEvidence is the other direction, and it is what keeps the
-// test above from being satisfied by simply never deleting anything.
-//
-// A path error is a measurement that DID happen and came back bad. The member's health evidence must
-// go, or a dead node keeps its old latency and keeps being selected.
-func TestARealDialFailureStillDeletesTheHealthEvidence(t *testing.T) {
-	for _, pathErr := range []error{
-		syscall.EHOSTUNREACH,
-		syscall.ENETUNREACH,
-		syscall.ECONNREFUSED,
-		syscall.ETIMEDOUT,
-		// A remote close is a measurement that happened and came back bad. It must NOT be read as
-		// this process's own teardown, which is why net.ErrClosed means "closed on this side" and
-		// this does not.
-		syscall.ECONNRESET,
-		errors.New("no route to host"),
-	} {
-		t.Run(pathErr.Error(), func(t *testing.T) {
-			member := &probeMarkingOutbound{tag: "node", dialErr: pathErr}
-			group, storage := newGroupFixture(t, "https://probe.example/generate_204", member)
-			scope, err := urltest.NewMeasurementScope("https://probe.example/generate_204", nil)
-			require.NoError(t, err)
+// TestATargetSideDialFailureDoesNotClearTheSelectionOrRequestARecheck is the acceptance assertion.
+func TestATargetSideDialFailureDoesNotClearTheSelectionOrRequestARecheck(t *testing.T) {
+	targetFailure := adapter.WrapFailure(errors.New("connection refused"), adapter.TargetFailureFacts())
+	member := &failureFactsMember{tag: "node-a", trafficErr: targetFailure}
 
-			storage.StoreHealthHistory("node", scope, &adapter.URLTestHistory{Time: time.Now(), Delay: 42})
-			group.CheckOutbounds(context.Background(), true)
-
-			require.Nil(t, storage.LoadURLTestHistoryFor("node", scope),
-				"a real dial failure (%s) must remove the member's health evidence, or a dead node keeps its old latency", pathErr)
-		})
-	}
-}
-
-// TestATargetFactLeavesTheHealthEvidenceAlone covers the fourth "not the
-// node" condition: the member carried the probe, but the destination refused
-// or the local configuration rejected the request. The existing condition
-// family is about a measurement that never happened; this one is about a
-// measurement that happened against a third party. In both cases the member's
-// own path is not the thing that failed.
-func TestATargetFactLeavesTheHealthEvidenceAlone(t *testing.T) {
-	member := &probeMarkingOutbound{
-		tag: "node",
-		dialErr: adapter.WrapFailure(
-			errors.New("server returned socks5 error code 2"),
-			adapter.TargetFailureFacts(),
-		),
-	}
 	group, storage := newGroupFixture(t, "https://probe.example/generate_204", member)
-	scope, err := urltest.NewMeasurementScope("https://probe.example/generate_204", nil)
-	require.NoError(t, err)
+	storage.StoreURLTestHistoryFor("node-a", group.scope, &adapter.URLTestHistory{Time: time.Now(), Delay: 20})
+	group.selected.Store(&selectedState{tcp: member, udp: member})
 
-	previous := &adapter.URLTestHistory{Time: time.Now(), Delay: 42}
-	storage.StoreHealthHistory("node", scope, previous)
-	group.CheckOutbounds(context.Background(), true)
+	outbound := newTestURLTestWrapper(group, log.NewNOPFactory().NewLogger("urltest"))
+	_, err := outbound.DialContext(context.Background(), N.NetworkTCP, M.ParseSocksaddr("203.0.113.9:443"))
+	require.Error(t, err, "the caller must still be told the dial failed")
 
-	after := storage.LoadURLTestHistoryFor("node", scope)
-	require.NotNil(t, after, "a target failure must not delete the member's last valid measurement")
-	require.EqualValues(t, previous.Delay, after.Delay)
+	// The error itself is unchanged: this is about what the group concluded, not about rewriting it.
+	facts, hasFacts := adapter.FailureFactsOf(err)
+	require.True(t, hasFacts, "the producer's classification must survive to the caller")
+	require.Equal(t, adapter.FailureOriginTarget, facts.Origin)
+
+	state := group.selected.Load()
+	require.NotNil(t, state, "the selection must not be replaced by an empty state")
+	require.NotNil(t, state.tcp,
+		"a target-side refusal is not evidence about the member: clearing the committed selection "+
+			"would let a website that is down move the group")
+	require.Same(t, member, state.tcp, "the committed member must still be the member that failed")
+	require.Zero(t, group.recheckRequested,
+		"and it must not request a health round: a round probes every member, and its verdict could "+
+			"then move the whole group on evidence about the target")
+	require.NotNil(t, storage.LoadURLTestHistoryFor("node-a", group.scope),
+		"the measurement is still correct, because nothing about the member failed")
 }
 
-// TestATargetFactIsNotAPathFact is the positive control for the test above:
-// the same errno wrapped with a Path fact must still invalidate the
-// measurement, so the target branch cannot become "never delete anything".
-func TestATargetFactIsNotAPathFact(t *testing.T) {
-	member := &probeMarkingOutbound{
-		tag: "node",
-		dialErr: adapter.WrapFailure(
-			syscall.ECONNREFUSED,
-			adapter.PathFailureFacts(adapter.FailureStageDial),
-		),
-	}
+// TestATargetSideTimeoutDoesNotClearTheSelection is the second half of the acceptance: a TIMEOUT the
+// producer attributed to the destination is the same non-evidence as a refusal.
+func TestATargetSideTimeoutDoesNotClearTheSelection(t *testing.T) {
+	// A net timeout, NOT context.DeadlineExceeded: the latter was already excluded before this
+	// change, so using it would make the assertion pass without the facts rule.
+	targetTimeout := adapter.WrapFailure(timeoutDialError{}, adapter.TargetFailureFacts())
+	member := &failureFactsMember{tag: "node-a", trafficErr: targetTimeout}
+
 	group, storage := newGroupFixture(t, "https://probe.example/generate_204", member)
-	scope, err := urltest.NewMeasurementScope("https://probe.example/generate_204", nil)
-	require.NoError(t, err)
+	storage.StoreURLTestHistoryFor("node-a", group.scope, &adapter.URLTestHistory{Time: time.Now(), Delay: 20})
+	group.selected.Store(&selectedState{tcp: member, udp: member})
 
-	storage.StoreHealthHistory("node", scope, &adapter.URLTestHistory{Time: time.Now(), Delay: 42})
-	group.CheckOutbounds(context.Background(), true)
+	outbound := newTestURLTestWrapper(group, log.NewNOPFactory().NewLogger("urltest"))
+	_, err := outbound.DialContext(context.Background(), N.NetworkTCP, M.ParseSocksaddr("203.0.113.9:443"))
+	require.Error(t, err)
 
-	require.Nil(t, storage.LoadURLTestHistoryFor("node", scope),
-		"a proved path failure must still invalidate the stale measurement")
+	state := group.selected.Load()
+	require.NotNil(t, state)
+	require.NotNil(t, state.tcp, "a target-side timeout must not clear the selection")
+	require.Same(t, member, state.tcp)
+	require.Zero(t, group.recheckRequested, "nor request a health round")
+}
+
+// TestADirectMembersTargetFailureDoesNotClearTheSelection pins the structural rule: a direct/block
+// member's dial IS the destination dial, so its error describes the target even when no producer
+// attached a fact.
+func TestADirectMembersTargetFailureDoesNotClearTheSelection(t *testing.T) {
+	member := &failureFactsMember{tag: "direct", typeName: C.TypeDirect, trafficErr: syscall.ECONNREFUSED}
+
+	group, storage := newGroupFixture(t, "https://probe.example/generate_204", member)
+	storage.StoreURLTestHistoryFor("direct", group.scope, &adapter.URLTestHistory{Time: time.Now(), Delay: 20})
+	group.selected.Store(&selectedState{tcp: member, udp: member})
+
+	outbound := newTestURLTestWrapper(group, log.NewNOPFactory().NewLogger("urltest"))
+	_, err := outbound.DialContext(context.Background(), N.NetworkTCP, M.ParseSocksaddr("203.0.113.9:443"))
+	require.Error(t, err)
+
+	state := group.selected.Load()
+	require.NotNil(t, state)
+	require.NotNil(t, state.tcp,
+		"a direct member dials the destination itself, so a refusal from it is the target's answer, "+
+			"not evidence about the member")
+	require.Same(t, member, state.tcp)
+	require.Zero(t, group.recheckRequested)
+}
+
+// TestAPathSideDialFailureStillClearsTheSelectionAndRequestsARecheck is the first negative control:
+// the narrow judgement must not become "never clear anything". A classified PATH failure is exactly
+// the evidence a health round exists to re-examine.
+func TestAPathSideDialFailureStillClearsTheSelectionAndRequestsARecheck(t *testing.T) {
+	pathFailure := adapter.WrapFailure(syscall.ENETUNREACH, adapter.PathFailureFacts(adapter.FailureStageDial))
+	member := &failureFactsMember{tag: "node-a", trafficErr: pathFailure}
+
+	group, storage := newGroupFixture(t, "https://probe.example/generate_204", member)
+	storage.StoreURLTestHistoryFor("node-a", group.scope, &adapter.URLTestHistory{Time: time.Now(), Delay: 20})
+	group.selected.Store(&selectedState{tcp: member, udp: member})
+
+	outbound := newTestURLTestWrapper(group, log.NewNOPFactory().NewLogger("urltest"))
+	_, err := outbound.DialContext(context.Background(), N.NetworkTCP, M.ParseSocksaddr("203.0.113.9:443"))
+	require.Error(t, err)
+
+	state := group.selected.Load()
+	require.NotNil(t, state)
+	require.Nil(t, state.tcp,
+		"a path failure is evidence about the member, so the committed selection must be cleared")
+	require.Positive(t, group.recheckRequested,
+		"and a health round must be requested, because a probe is the only thing that can re-examine it")
+}
+
+// TestAnUnclassifiedDialFailureStillClearsTheSelection is the compatibility control: a member whose
+// producer attached no facts keeps the historical behaviour, so this change is narrow rather than a
+// silent redefinition of "the dial failed".
+func TestAnUnclassifiedDialFailureStillClearsTheSelection(t *testing.T) {
+	member := &failureFactsMember{tag: "node-a", trafficErr: errors.New("connection refused")}
+
+	group, storage := newGroupFixture(t, "https://probe.example/generate_204", member)
+	storage.StoreURLTestHistoryFor("node-a", group.scope, &adapter.URLTestHistory{Time: time.Now(), Delay: 20})
+	group.selected.Store(&selectedState{tcp: member, udp: member})
+
+	outbound := newTestURLTestWrapper(group, log.NewNOPFactory().NewLogger("urltest"))
+	_, err := outbound.DialContext(context.Background(), N.NetworkTCP, M.ParseSocksaddr("203.0.113.9:443"))
+	require.Error(t, err)
+
+	state := group.selected.Load()
+	require.NotNil(t, state)
+	require.Nil(t, state.tcp,
+		"without a classification the conservative historical rule still applies: the member that "+
+			"failed a real dial is cleared until a probe says otherwise")
+	require.Positive(t, group.recheckRequested)
 }

@@ -722,15 +722,40 @@ func (s *URLTest) selectMemberForDial(ctx context.Context, network string) (*URL
 }
 
 // dialFailureMovesSelection reports whether a failed dial is evidence that the selected member
-// should be cleared. A cancellation (the caller gave up, or a switch cancelled this setup) is not:
-// clearing the selection there would let a stale dial clear the member a concurrent switch just
-// chose. A diagnostic dial is not a flow and never moves the selection.
-func (s *URLTest) dialFailureMovesSelection(ctx context.Context, err error) bool {
+// should be cleared and a health round requested. A cancellation (the caller gave up, or a switch
+// cancelled this setup) is not: clearing the selection there would let a stale dial clear the member
+// a concurrent switch just chose. A diagnostic dial is not a flow and never moves the selection.
+//
+// # Why the destination's own failure is not the member's
+//
+// The first version excluded only cancellation and diagnostic dials, so every target-side refusal or
+// reset cleared the committed member and asked for a round of probes against every member - and the
+// round could then move the whole group on evidence about a website. The balancing group's
+// PenalizeMemberGlobally already draws the narrow line; this is the same judgement at the URL-test
+// selection:
+//
+//   - a direct/block member's dial IS the destination dial, so everything it reports describes the
+//     target (the structural rule, asked first because no producer can know better than the dial
+//     site's kind);
+//   - a producer that classified the failure (mieru, naive) is believed: caller, local-policy and
+//     target origins are not evidence about this member's path.
+//
+// A path/proxy failure - and anything unclassified - still moves the selection, exactly as before.
+func (s *URLTest) dialFailureMovesSelection(ctx context.Context, outbound adapter.Outbound, err error) bool {
 	if adapter.IsDiagnosticDial(ctx) || ctx.Err() != nil {
 		return false
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
+	}
+	if adapter.DialsDestination(outbound) {
+		return false
+	}
+	if facts, hasFacts := adapter.FailureFactsOf(err); hasFacts {
+		switch facts.Origin {
+		case adapter.FailureOriginCaller, adapter.FailureOriginLocal, adapter.FailureOriginTarget:
+			return false
+		}
 	}
 	return true
 }
@@ -750,7 +775,7 @@ func (s *URLTest) DialContext(ctx context.Context, network string, destination M
 		// A real connection failed, so the node is not usable now regardless of what an earlier
 		// measurement said. Only this target's result is invalidated, and only if this outbound is
 		// still the selected one - a concurrent update may already have moved on.
-		if s.dialFailureMovesSelection(ctx, err) {
+		if s.dialFailureMovesSelection(ctx, outbound, err) {
 			current.clearSelectionFor(network, outbound)
 		}
 		return nil, err
@@ -770,7 +795,7 @@ func (s *URLTest) ListenPacket(ctx context.Context, destination M.Socksaddr) (ne
 	conn, err := outbound.ListenPacket(dial.Context(), destination)
 	if err != nil {
 		s.logger.ErrorContext(ctx, err)
-		if s.dialFailureMovesSelection(ctx, err) {
+		if s.dialFailureMovesSelection(ctx, outbound, err) {
 			current.clearSelectionFor(N.NetworkUDP, outbound)
 		}
 		return nil, err
@@ -795,7 +820,7 @@ func (s *URLTest) DialParallelNetwork(ctx context.Context, network string, desti
 	}
 	if err != nil {
 		s.logger.ErrorContext(ctx, err)
-		if s.dialFailureMovesSelection(ctx, err) {
+		if s.dialFailureMovesSelection(ctx, outbound, err) {
 			current.clearSelectionFor(network, outbound)
 		}
 		return nil, err
@@ -823,7 +848,7 @@ func (s *URLTest) ListenSerialNetworkPacket(ctx context.Context, destination M.S
 	}
 	if err != nil {
 		s.logger.ErrorContext(ctx, err)
-		if s.dialFailureMovesSelection(ctx, err) {
+		if s.dialFailureMovesSelection(ctx, outbound, err) {
 			current.clearSelectionFor(N.NetworkUDP, outbound)
 		}
 		return nil, address, err
