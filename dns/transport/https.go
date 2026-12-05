@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -72,7 +73,10 @@ func NewHTTPS(ctx context.Context, logger log.ContextLogger, tag string, options
 	tlsOptions.Enabled = true
 	// tls.alpn is a user contract. When it is absent this transport owns the list and may narrow
 	// the HTTP/1.1 fallback to http/1.1; when it is present the list is used as written, and the
-	// wrapper refuses to send HTTP/1.1 over a connection that negotiated h2 instead.
+	// wrapper refuses to send HTTP/1.1 over a connection that negotiated h2 instead. A list that
+	// does not name http/1.1 also forbids the fallback entirely: a handshake that negotiated no
+	// protocol (or anything other than h2) must not become an HTTP/1.1 attempt the caller never
+	// permitted.
 	explicitALPN := len(tlsOptions.ALPN) > 0
 	tlsConfig, err := tls.NewClient(ctx, logger, options.Server, tlsOptions)
 	if err != nil {
@@ -109,8 +113,14 @@ func NewHTTPS(ctx context.Context, logger log.ContextLogger, tag string, options
 		return nil, E.New("invalid server address: ", serverAddr)
 	}
 	var http1NextProtos []string
+	http1FallbackAllowed := true
 	if !explicitALPN {
 		http1NextProtos = []string{"http/1.1"}
+	} else if !slices.Contains(tlsOptions.ALPN, "http/1.1") {
+		// The user's list does not include http/1.1, so the fallback has no permitted protocol to
+		// speak. Refuse it instead of dialling a handshake whose only possible HTTP client is
+		// HTTP/1.1. The list itself is still used as written, never narrowed or widened.
+		http1FallbackAllowed = false
 	}
 	return newHTTPSRaw(
 		dns.NewTransportAdapterWithRemoteOptions(C.DNSTypeHTTPS, tag, options.RemoteDNSServerOptions),
@@ -121,7 +131,7 @@ func NewHTTPS(ctx context.Context, logger log.ContextLogger, tag string, options
 		serverAddr,
 		tlsConfig,
 		http1NextProtos,
-		true,
+		http1FallbackAllowed,
 	), nil
 }
 
