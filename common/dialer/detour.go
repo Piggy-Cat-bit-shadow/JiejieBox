@@ -70,7 +70,7 @@ func (d *DetourDialer) init() {
 		var loaded bool
 		dialer, loaded = d.outboundManager.Outbound(d.detour)
 		if !loaded {
-			d.initErr = E.New("outbound detour not found: ", d.detour)
+			d.initErr = E.New("outbound detour not found: ", d.detour, adapter.ProviderNodeReferenceHint(d.detour))
 			return
 		}
 	} else {

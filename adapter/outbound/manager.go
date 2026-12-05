@@ -645,7 +645,7 @@ func (m *Manager) lintOutbounds(outbounds []adapter.Outbound) ([]adapter.Outboun
 				return it.Tag() == problemOutboundTag
 			})
 			if problemOutbound == nil {
-				return E.New("dependency[", problemOutboundTag, "] not found for outbound[", oCurrent.Tag(), "]")
+				return E.New("dependency[", problemOutboundTag, "] not found for outbound[", oCurrent.Tag(), "]", adapter.ProviderNodeReferenceHint(problemOutboundTag))
 			}
 			return lintOutbound(append(oTree, problemOutboundTag), problemOutbound)
 		}
