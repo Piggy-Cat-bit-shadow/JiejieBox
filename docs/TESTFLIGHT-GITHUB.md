@@ -66,6 +66,23 @@ tag 剥离 SHA、非 draft/prerelease、Libbox 摘要一致；**不得**从当�
 
 具体 Secret 名称、文件路径与录入步骤不写进公开文档。
 
+### 5.1 钥匙串 ACL 探针的最近实测（2026-12-06 回读）
+
+`apple-testflight.yml` 的 job `TestFlight upload (both)` 在 2026-12-02 的 `testing` 运行
+[46843651490](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46843651490)（13m54s，结论
+success）里逐步成功：`6 unlock the dedicated signing keychain` → `7 preflight the signing environment
+(probe only, no archive or upload)` → `9 sign, export and upload` → `10 remove the profiles ...` →
+`11 lock the keychains when the job ends`。
+
+第 7 步就是专用钥匙串的 ACL 探针，它只能在第 6 步解锁成功之后通过；第 9 步是真实签名、导出与上传。
+所以这一 run 同时证明「专用钥匙串可解锁、ACL 探针 PASS、签名与上传真的发生」，不是一条只跑 preflight
+的假绿。上表「只在签名 Mac 的登录钥匙串」这一行仍然成立：钥匙串在 runner 上是临时解锁、结束即锁回。
+
+**按分支过滤再判断「最近一次」。** 2026-12-02 08:58 的
+[46846389502](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46846389502) 只有 35 秒，
+且跑在 `fix/tf-security` 分支上，是安全修复期间的 preflight 专用 run；把它当成「最近一次带签名的 run」
+会得出「只有 preflight」的错误结论。取证时要按 `head_branch=testing` 过滤。
+
 ## 6. 完成条件
 
 内核、Satelite、TF（iOS 与 macOS 两平台）三面都达到各自验收条件，才算整轮完成；
