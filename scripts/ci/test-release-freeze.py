@@ -553,6 +553,44 @@ def case_diverged_fails_closed():
         fixture.cleanup()
 
 
+def case_report_carries_the_release_verdict():
+    """The JSON the release workflow reads must carry the verdict, not only the rows.
+
+    kernel-release.yml used to re-derive "is this tree releasable" with a jq expression of its own,
+    and the two answers drifted: this tool treats a `behind` pin with policy=update as something
+    `apply` moves (exit 0), while that expression treated it as fatal. On a fixed SHA the release
+    job went red while `check` printed PASS. The workflow now reads `release_blockers`, so this case
+    fixes what that field means for both states.
+    """
+    fixture = Fixture()
+    try:
+        new_apple = "5" * 11 + "f"
+        resolve = fixture.write_resolution({"clients/apple": new_apple})
+        report = os.path.join(fixture.dir, "behind.json")
+        fixture.run("check", "--resolve", resolve, "--json", report, expect=0)
+        with open(report, "r", encoding="utf-8") as handle:
+            behind = json.load(handle)
+        check("verdict: a behind pin is not a release blocker",
+              behind.get("release_blockers") == [], str(behind.get("release_blockers")))
+        check("verdict: the behind pin is still reported for `apply`",
+              any("clients/apple" in entry for entry in behind.get("behind_updates") or []),
+              str(behind.get("behind_updates")))
+
+        diverged = fixture.write_resolution(
+            {"github.com/sagernet/sing": "9" * 11 + "e"},
+            statuses={"github.com/sagernet/sing": "diverged"})
+        report = os.path.join(fixture.dir, "diverged.json")
+        fixture.run("check", "--resolve", diverged, "--json", report, expect=1)
+        with open(report, "r", encoding="utf-8") as handle:
+            blocked = json.load(handle)
+        check("verdict: a diverged pin is a release blocker",
+              any(entry.get("target") == "github.com/sagernet/sing"
+                  for entry in blocked.get("release_blockers") or []),
+              str(blocked.get("release_blockers")))
+    finally:
+        fixture.cleanup()
+
+
 def case_missing_branch_fails():
     fixture = Fixture()
     try:
@@ -923,6 +961,7 @@ def main():
         case_lock_records_the_release_version,
         case_parse_block_form,
         case_lock_is_stable_when_only_a_branch_tip_moves,
+        case_report_carries_the_release_verdict,
     ]
     for case in cases:
         print("--- %s" % case.__name__)

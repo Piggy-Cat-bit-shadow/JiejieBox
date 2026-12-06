@@ -48,7 +48,14 @@ jobs:
           python3 scripts/ci/release-freeze.py verify --lock release/source-lock.json --strict
           python3 scripts/ci/release-freeze.py resolve --out release-resolve.tsv
           python3 scripts/ci/release-freeze.py check --resolve release-resolve.tsv --json release-pin-report.json
-          jq -e '[.go_modules[], .clients[]] | all(.policy != "update" or .relation != "behind")' release-pin-report.json
+          # ONE verdict, read from the report: `release_blockers` is release-freeze.py's own
+          # failures() list. This step used to carry a second, hand-written jq rule
+          # (all(.policy != "update" or .relation != "behind")) which disagreed with the script:
+          # the script treats a `behind` pin with policy=update as something `apply` moves and exits
+          # 0, so on a fixed SHA the job went red while `check` printed PASS. Both now answer the
+          # same question the same way; behind pins are still printed below, they just do not block.
+          jq -e '.release_blockers | length == 0' release-pin-report.json
+          jq -r '.behind_updates[]? | "behind (moved by apply): \(.)"' release-pin-report.json
           # Q42: the pins above were BUILT by a recorded run, not merely frozen. This needs no
           # network for the pins themselves; `--fetch-missing` brings the recorded run commits into
           # this one-commit checkout (depth 1) so their lock files can be read.

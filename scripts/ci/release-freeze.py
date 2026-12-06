@@ -595,12 +595,27 @@ def cmd_check(repo, args):
     data = manifest(repo)
     resolution = read_resolve(args.resolve)
     report = build_report(repo, data, resolution)
-    print_report(report)
-    if args.json:
-        dump_json(args.json, report)
+    # The report carries the release verdict itself. The workflow used to re-derive it with a jq
+    # expression of its own, and the two drifted: this function treats a `behind` pin with
+    # `policy=update` as something `apply` is expected to move (a note, exit 0), while the jq
+    # expression that followed it treated the same row as fatal. On a fixed SHA that made the
+    # release job red while `check` printed PASS - two answers to "is this tree releasable".
+    # `release_blockers` is failures() serialised, so the workflow reads the one verdict instead of
+    # restating it.
     problems = failures(report)
     updates = [row for row in report["go_modules"] + report["clients"]
                if row["relation"] == REL_BEHIND and row["policy"] == "update"]
+    report["release_blockers"] = [{
+        "target": row.get("module") or row.get("path") or "?",
+        "relation": row.get("relation"),
+        "reason": row.get("reason", ""),
+    } for row in problems]
+    report["behind_updates"] = ["%s@%s" % (row.get("module") or row.get("path"),
+                                           (row.get("pinned") or "")[:12])
+                                for row in updates]
+    print_report(report)
+    if args.json:
+        dump_json(args.json, report)
     say()
     for row in report["go_modules"] + report["clients"] + report["nested"]:
         if row["relation"] in (REL_AHEAD, REL_IDENTICAL):
