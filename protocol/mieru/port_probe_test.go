@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"runtime"
+	"strconv"
 	"syscall"
 	"testing"
 
@@ -15,32 +16,54 @@ import (
 // The Windows per-transport port exclusions are what make "one number free for both TCP and UDP"
 // non-trivial. On the reference host BOTH address families exclude 51042-51941 for TCP and
 // 51659-52558 for UDP, so 51942-52558 binds for TCP and never for UDP while 51042-51658 is the
-// mirror image. Both of the tests below drive the real probe over that band, so they are only
-// meaningful where those tables exist.
+// mirror image. Both tests below measure the contiguous UDP-refused run starting at
+// excludedMixedFamilyFirst on the host actually running them, so a moved or porous table narrows
+// the band instead of asserting a host fact that no longer holds.
 const (
 	excludedMixedFamilyFirst = 51942
 	excludedMixedFamilyLast  = 52558
 )
 
-// requireExclusionBandSkipIfAbsent reports whether this host still refuses UDP inside the band the
-// tests below depend on. The tables move when Hyper-V/winnat reservations change, so the tests skip
-// with a diagnostic instead of asserting a host fact that no longer holds.
-func requireExclusionBandSkipIfAbsent(t *testing.T, host, udpNetwork, tcpNetwork string) {
+// requireExclusionBandSkipIfAbsent measures the contiguous run that starts at
+// excludedMixedFamilyFirst and refuses UDP while accepting TCP, and returns its last port.
+//
+// The tables move when Hyper-V/winnat reservations change, and they are not guaranteed to stay
+// contiguous. The original guard sampled only the band's first port, so a host whose first hole sat
+// INSIDE the documented band (this one: TCP and UDP both bind 52004) failed the assertion for a host
+// fact rather than for a probe defect. Measuring the run keeps the regression meaningful: the probe
+// must still step over every UDP-refused candidate and return a number past the run it actually had
+// to skip, and the same run feeds the exhaustion half below.
+func requireExclusionBandSkipIfAbsent(t *testing.T, host, udpNetwork, tcpNetwork string) int {
 	t.Helper()
 	if runtime.GOOS != "windows" {
 		t.Skip("per-transport port exclusions this exercises are a Windows feature")
 	}
-	address := net.JoinHostPort(host, fmt.Sprint(excludedMixedFamilyFirst))
-	packetConn, udpErr := net.ListenPacket(udpNetwork, address)
-	if udpErr == nil {
-		require.NoError(t, packetConn.Close())
+	bandEnd := excludedMixedFamilyFirst - 1
+	for port := excludedMixedFamilyFirst; port <= excludedMixedFamilyLast; port++ {
+		address := net.JoinHostPort(host, strconv.Itoa(port))
+		packetConn, udpErr := net.ListenPacket(udpNetwork, address)
+		if udpErr == nil {
+			require.NoError(t, packetConn.Close())
+			break
+		}
+		bandEnd = port
+	}
+	if bandEnd < excludedMixedFamilyFirst {
+		address := net.JoinHostPort(host, strconv.Itoa(excludedMixedFamilyFirst))
 		t.Skipf("this host no longer refuses %s on %s; the exclusion band moved", udpNetwork, address)
 	}
-	listener, tcpErr := net.Listen(tcpNetwork, address)
-	if tcpErr != nil {
-		t.Skipf("this host refuses %s on %s too; the band shape changed", tcpNetwork, address)
+	// The shape that makes the walk non-trivial is "UDP refused, TCP available": a number refused
+	// for both transports would be skipped by any probe and prove nothing about the two-transport
+	// scan. Check both ends of the measured run.
+	for _, port := range []int{excludedMixedFamilyFirst, bandEnd} {
+		address := net.JoinHostPort(host, strconv.Itoa(port))
+		listener, tcpErr := net.Listen(tcpNetwork, address)
+		if tcpErr != nil {
+			t.Skipf("this host refuses %s on %s too; the band shape changed", tcpNetwork, address)
+		}
+		require.NoError(t, listener.Close())
 	}
-	require.NoError(t, listener.Close())
+	return bandEnd
 }
 
 // TestPortProbeWalksPastAnExcludedBand is the C5-P2-01 regression: the probe must step over numbers
@@ -60,13 +83,13 @@ func TestPortProbeWalksPastAnExcludedBand(t *testing.T) {
 	}
 	for _, family := range families {
 		t.Run(family.name, func(t *testing.T) {
-			requireExclusionBandSkipIfAbsent(t, family.host, family.udpNetwork, family.tcpNetwork)
-			// Start inside the band and allow enough candidates to reach the far side of it.
+			bandEnd := requireExclusionBandSkipIfAbsent(t, family.host, family.udpNetwork, family.tcpNetwork)
+			// Start inside the measured run and allow enough candidates to reach the far side of it.
 			port, err := probeLoopbackPort(t, family.host, family.udpNetwork, family.tcpNetwork,
-				excludedMixedFamilyFirst, excludedMixedFamilyLast-excludedMixedFamilyFirst+64, 0)
+				excludedMixedFamilyFirst, bandEnd-excludedMixedFamilyFirst+64, 0)
 			require.NoError(t, err)
-			require.Greater(t, int(port), excludedMixedFamilyLast,
-				"the probe must return a number past the band instead of reusing a refused one")
+			require.Greater(t, int(port), bandEnd,
+				"the probe must return a number past the run instead of reusing a refused one")
 			// The returned number really is usable for both transports.
 			packetConn, packetErr := net.ListenPacket(family.udpNetwork, net.JoinHostPort(family.host, fmt.Sprint(port)))
 			require.NoError(t, packetErr)
@@ -92,9 +115,9 @@ func TestPortProbeExhaustionIsAnError(t *testing.T) {
 		{"ipv6", "::1", "udp6", "tcp6"},
 	} {
 		t.Run(family.name, func(t *testing.T) {
-			requireExclusionBandSkipIfAbsent(t, family.host, family.udpNetwork, family.tcpNetwork)
+			bandEnd := requireExclusionBandSkipIfAbsent(t, family.host, family.udpNetwork, family.tcpNetwork)
 			port, err := probeLoopbackPort(t, family.host, family.udpNetwork, family.tcpNetwork,
-				excludedMixedFamilyFirst, 32, 0)
+				excludedMixedFamilyFirst, bandEnd-excludedMixedFamilyFirst+1, 0)
 			require.Error(t, err, "every candidate in the band is UDP-refused, so the scan cannot succeed")
 			require.Zero(t, port)
 			require.Contains(t, err.Error(), family.udpNetwork,
