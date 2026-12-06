@@ -19,7 +19,7 @@ on:
   workflow_call:
   workflow_dispatch:
   push:
-    branches: [testing, main]
+    branches: [testing]
     paths:
       - 'e2e/**'
       - 'protocol/tun/**'
