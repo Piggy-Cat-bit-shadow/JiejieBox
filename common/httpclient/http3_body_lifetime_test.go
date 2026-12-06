@@ -5,7 +5,6 @@ package httpclient
 import (
 	"context"
 	stdTLS "crypto/tls"
-	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -193,32 +192,51 @@ func TestColdH3AbandonedResponseReleasesABlockedUpload(t *testing.T) {
 	require.Equal(t, int32(1), tracked.closes.Load())
 }
 
-type firstReadErrorBody struct{}
-
-func (firstReadErrorBody) Read([]byte) (int, error) {
-	return 0, errors.New("first upload read failed")
-}
-
-func (firstReadErrorBody) Close() error { return nil }
-
-// TestFirstUploadReadErrorStillClosesTheBody: the very first Read returns 0, err. The transport
-// then reports a request error (the peer sees an incomplete request), and the body must still be
-// closed - the send goroutine's only Close must not be swallowed.
+// TestFirstUploadReadErrorStillClosesTheBody: the very first Read returns 0, err.
+//
+// Two things must hold: the body is closed exactly once even though the upload never produced a
+// byte, and the peer never sees the upload as complete (a reset stream, not a FIN that would look
+// like a complete zero-length body).
+//
+// "RoundTrip returns an error" is deliberately NOT asserted. The pinned quic-go writes the body in
+// its own goroutine and reports a body error through httptrace.WroteRequest, not through
+// RoundTrip; a 200 that the server wrote after the reset is therefore returned with err == nil.
+// The minimal experiment and the source references are in http3_upload_error_test.go; the wire
+// observation below is what the transport actually owes the caller here.
 func TestFirstUploadReadErrorStillClosesTheBody(t *testing.T) {
-	server := startRetrySafetyH3Server(t, okHandler)
-	transport := newRetrySafetyTransport(nil, dialRetrySafetyH3(server.address), time.Hour)
+	observation, address := startUploadObservationH3Server(t)
+	transport := newRetrySafetyTransport(nil, dialRetrySafetyH3(address), time.Hour)
 	t.Cleanup(func() { _ = transport.h3Transport.Close() })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	tracked := &auditTrackedBody{Reader: firstReadErrorBody{}}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+server.address, tracked)
+	// The gate forces the ordering the wire assertion needs: the server has the request and is
+	// inside Read before the body fails. Without it the client's reset can overtake its own
+	// HEADERS, the handler never runs, and there is nothing for the peer to have observed.
+	tracked := &auditTrackedBody{Reader: &gatedFirstReadErrorBody{gate: observation.handlerRan, ctx: ctx}}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+address, tracked)
 	require.NoError(t, err)
-	response, err := transport.RoundTrip(request)
-	if response != nil {
-		_ = response.Body.Close()
+	response, roundTripErr := transport.RoundTrip(request)
+	select {
+	case <-observation.handlerDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the server handler never finished reading the request body")
 	}
-	require.Error(t, err, "a body read error aborts the request")
+	if response != nil {
+		// Both dispositions are legal (see the doc comment); a response with an error is not.
+		require.NoError(t, roundTripErr)
+		require.Equal(t, http.StatusOK, response.StatusCode)
+		_ = response.Body.Close()
+	} else {
+		require.Error(t, roundTripErr)
+	}
+	require.Error(t, observation.readErr, "the peer observed the upload as complete")
+	var h3Err *http3.Error
+	require.ErrorAs(t, observation.readErr, &h3Err)
+	require.Equal(t, http3.ErrCodeRequestCanceled, h3Err.ErrorCode)
+	require.Equal(t, int64(0), observation.readBytes)
 	require.Eventually(t, func() bool { return tracked.closes.Load() == 1 }, time.Second, time.Millisecond,
 		"the upload body must be closed even when the first read fails")
+	require.Equal(t, int32(1), tracked.closes.Load(),
+		"the upload body must be closed exactly once")
 }
