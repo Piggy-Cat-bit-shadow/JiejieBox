@@ -77,3 +77,33 @@ func TestLoadBalanceFailoverNestedAttemptDeadlineStillReclaims(t *testing.T) {
 	require.True(t, RetryThisFlow(context.DeadlineExceeded),
 		"the plain deadline keeps its retryable classification")
 }
+
+// TestLoadBalanceFailoverNestedBareAdmissionDeadlineIsRetryable is the NEGATIVE control for the
+// admission marker (g11-dsrt/NEW-DS-02-R1, case 1).
+//
+// The positive case above says "a gate rejection stops the outer group". This case holds the same
+// topology and the same deadline value but drops the resourceguard.ErrWaitTimeout marker, and the
+// outer group MUST retry: a real attempt-window deadline is a path failure, and the only thing that
+// makes the identical deadline decisive is the marker. Asserting both classifications in one place
+// is what turns "the positive case passes" into "the marker is the discriminator".
+func TestLoadBalanceFailoverNestedBareAdmissionDeadlineIsRetryable(t *testing.T) {
+	marked := admissionDeferredError()
+	require.False(t, RetryThisFlow(marked),
+		"the gate's own name makes the deadline decisive")
+	require.True(t, RetryThisFlow(context.DeadlineExceeded),
+		"the same deadline without the marker is a retryable path failure")
+
+	topology := newNestedOutcomeTopology(t, context.DeadlineExceeded)
+	conn, err := topology.outer.DialWithFailover(failoverContext(t), failoverMetadata("example.com"), N.NetworkTCP, failoverDestination())
+
+	require.NoError(t, err, "a bare deadline is retryable and the outer replacement can carry the flow")
+	require.NotNil(t, conn)
+	require.NoError(t, conn.Close())
+	require.Equal(t, 1, topology.dead.dialCount(), "the inner primary was attempted once")
+	require.Equal(t, 1, topology.alternate.dialCount(), "the inner alternate was attempted once")
+	require.Equal(t, 1, topology.healthy.dialCount(),
+		"without the ErrWaitTimeout marker the deadline is a path failure, so the outer must spend one replacement")
+	require.Equal(t, 3, topology.dialTotal(),
+		"three leaf dials: inner primary, inner alternate, one outer replacement")
+	require.False(t, RetryThisFlow(err), "the connection succeeded, so there is no failure to classify")
+}
