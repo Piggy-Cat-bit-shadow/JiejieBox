@@ -80,6 +80,12 @@ func TestFallbackExpiryKeepsTheHealthyHTTP2SessionWhenTheCandidateFails(t *testi
 	require.NoError(t, err)
 	require.NoError(t, first.Close())
 	require.NoError(t, second.Close())
+
+	// One opportunity per window: the failed candidate armed the cooldown, so the next demand must
+	// reuse the session without another attempt.
+	require.NoError(t, dialFallback(t, ctx, client))
+	require.EqualValues(t, 2, h3Calls.Load(), "a demand inside the re-armed window opened another candidate")
+	require.EqualValues(t, 1, h2Calls.Load(), "a demand inside the re-armed window opened another HTTP/2 session")
 }
 
 // TestFallbackExpiryRetiresHTTP2OnlyWhenTheCandidateIsPublished pins the success half: while the
@@ -161,6 +167,11 @@ func TestFallbackExpiryRetiresHTTP2OnlyWhenTheCandidateIsPublished(t *testing.T)
 	require.NoError(t, carrier.ctx.Err(), "the retirement cut the stream that was already on the HTTP/2 session")
 	require.EqualValues(t, 1, h2Calls.Load(), "the recovery must not open another HTTP/2 session")
 
+	// The reclamation ledger sees the superseded session as draining, not as a second live one.
+	ledger := client.ResidencyLedger()
+	require.EqualValues(t, 1, ledger.Draining, "the superseded HTTP/2 session must be draining while its stream runs")
+	require.EqualValues(t, 1, ledger.Active+ledger.Idle, "exactly one live carrier is left: the published HTTP/3 one")
+
 	// The stream opened on the HTTP/2 session crosses the retirement untouched, and the session is
 	// released once it ends.
 	_, err = first.Write([]byte("across-the-recovery"))
@@ -168,6 +179,9 @@ func TestFallbackExpiryRetiresHTTP2OnlyWhenTheCandidateIsPublished(t *testing.T)
 	require.NoError(t, first.Close())
 	require.Eventually(t, func() bool { return carrier.ctx.Err() != nil }, 5*time.Second, 10*time.Millisecond,
 		"the superseded HTTP/2 session was not released after its last stream")
+	ledger = client.ResidencyLedger()
+	require.Zero(t, ledger.Draining, "the drained HTTP/2 session is still counted as draining")
+	require.EqualValues(t, 1, ledger.Terminated, "the drained HTTP/2 session was not released exactly once")
 	require.NoError(t, recovered.Close())
 }
 
