@@ -199,6 +199,9 @@ type Guard struct {
 
 	shedAccess sync.Mutex
 	shedHooks  []func()
+	// reclaim is the shared serialisation point between runShed and the other reclaim executor
+	// (the OOM killer's idle/crisis ladder). See ReclaimClaim and Guard.ReclaimClaim.
+	reclaim ReclaimClaim
 }
 
 // NewGuard builds a guard around a pressure source.
@@ -427,7 +430,19 @@ func (g *Guard) apply(level Level, version uint64) {
 // from its own poll, which is already a sequential executor, and running them inline keeps the
 // "one reclaim authority" property - a second goroutine per transition would be a second
 // executor racing the first.
+//
+// The pass takes the shared ReclaimClaim first. The OOM killer's idle/crisis ladder is the other
+// executor of the same pools and this is the one point at which the two can be told apart:
+// a ladder pass already in flight makes these hooks redundant for the same pressure event, so the
+// hooks are skipped rather than run on top of it (g3-dm/M11).
 func (g *Guard) runShed() {
+	release, claimed := g.reclaim.TryClaim()
+	if !claimed {
+		// Another executor is reclaiming for this event. Running the hooks too would close pools it
+		// is already closing and would double-report the benefit of one reclaim.
+		return
+	}
+	defer release()
 	g.shedAccess.Lock()
 	hooks := make([]func(), len(g.shedHooks))
 	copy(hooks, g.shedHooks)
@@ -435,6 +450,22 @@ func (g *Guard) runShed() {
 	for _, hook := range hooks {
 		hook()
 	}
+}
+
+// ReclaimClaim returns the claim both reclaim executors share.
+//
+// The guard's shed hooks take it in runShed; an external executor (the OOM killer's idle/crisis
+// ladder) must take the SAME object before its pass and call the returned release when the pass
+// ends. That is what makes "only one reclaim runs for one pressure event" structural instead of a
+// convention between two goroutines.
+//
+// It returns nil for a nil Guard, and TryClaim is nil-safe, so a caller without a guard keeps its
+// previous behaviour.
+func (g *Guard) ReclaimClaim() *ReclaimClaim {
+	if g == nil {
+		return nil
+	}
+	return &g.reclaim
 }
 
 // GuardStats is the observability surface: the level, how often it moved, and the gate's
