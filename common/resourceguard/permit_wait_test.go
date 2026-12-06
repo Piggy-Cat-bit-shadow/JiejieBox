@@ -64,3 +64,47 @@ func TestPermitWaitCountsAQueuedWaiter(t *testing.T) {
 		"a caller that queued for ~20 ms reported %v", permit.Wait())
 	require.Less(t, permit.Wait(), 2*time.Second)
 }
+
+// TestGateReportExposesTheQueueWait is g3-dm/M15's production half: Permit.Wait had no caller, so
+// the admission latency it computes never reached any report. The gate now records the same
+// interval at the grant, under the same lock as its other counters, and Stats publishes it.
+//
+// The control is the first assertion: an immediate admission is NOT a zero-latency sample, so a
+// report cannot be diluted by callers that never queued.
+func TestGateReportExposesTheQueueWait(t *testing.T) {
+	gate := NewGate(plan{limit: 1, queue: 1, wait: time.Second}, 0)
+	held, err := gate.Acquire(context.Background(), ClassNormal)
+	require.NoError(t, err)
+	require.Zero(t, gate.Stats().QueueWaited,
+		"an immediate admission has no queueing latency and must not be counted as a sample")
+
+	waited := make(chan *Permit, 1)
+	go func() {
+		permit, acquireErr := gate.Acquire(context.Background(), ClassNormal)
+		if acquireErr == nil {
+			waited <- permit
+		}
+	}()
+	require.Eventually(t, func() bool { return gate.Stats().Waiters == 1 }, time.Second, time.Millisecond)
+	time.Sleep(20 * time.Millisecond)
+	held.Release()
+
+	var permit *Permit
+	select {
+	case permit = <-waited:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the queued waiter was never admitted")
+	}
+	defer permit.Release()
+
+	stats := gate.Stats()
+	require.EqualValues(t, 1, stats.QueueWaited, "exactly the caller that queued is a sample")
+	require.GreaterOrEqual(t, stats.QueueWaitLast, 15*time.Millisecond,
+		"the report's last queue wait (%v) does not reflect the ~20ms the caller waited", stats.QueueWaitLast)
+	require.GreaterOrEqual(t, stats.QueueWaitMax, 15*time.Millisecond,
+		"the report's maximum queue wait (%v) does not reflect the ~20ms the caller waited", stats.QueueWaitMax)
+	require.Equal(t, stats.QueueWaitMax, stats.QueueWaitTotal,
+		"with one sample the total and the maximum are the same interval")
+	require.GreaterOrEqual(t, permit.Wait(), 15*time.Millisecond,
+		"the per-caller API and the report must describe the same wait")
+}

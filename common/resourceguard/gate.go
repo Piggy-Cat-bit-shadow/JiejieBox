@@ -106,6 +106,17 @@ type Gate struct {
 	// counterpart of maxInflight: sampling Waiters can miss the peak between two reads, and the audit
 	// had to estimate it. It is updated under access where pending changes.
 	maxWaiters int
+	// Queue-wait accounting. Permit.Wait reports one caller's admission latency, but nothing in the
+	// tree called it, so the number never reached a report (g3-dm/M15). These fields make the same
+	// interval observable from Stats: they are written at the GRANT, where both timestamps exist,
+	// and read under the same lock as every other counter.
+	//
+	// Only callers that actually queued are counted; an immediate admission has no queueing latency
+	// to report, and counting it as a zero sample would dilute the average into meaninglessness.
+	queueWaited    uint64
+	queueWaitLast  time.Duration
+	queueWaitMax   time.Duration
+	queueWaitTotal time.Duration
 
 	// Counters are cumulative since construction. They are read by Stats and are the evidence
 	// that a state change actually changed behaviour rather than only changing a field.
@@ -377,6 +388,19 @@ func (g *Gate) grantLocked() bool {
 		if g.inflight > g.maxInflight {
 			g.maxInflight = g.inflight
 		}
+		// Measured HERE, not when the waiter's goroutine wakes: the slot was handed over at this
+		// instant, and scheduling delay after the hand-off is the caller's latency, not the gate's.
+		waited := g.now().Sub(created.enqueued)
+		if waited < 0 {
+			// A clock that moved backwards must not publish a negative wait into a report.
+			waited = 0
+		}
+		g.queueWaited++
+		g.queueWaitLast = waited
+		g.queueWaitTotal += waited
+		if waited > g.queueWaitMax {
+			g.queueWaitMax = waited
+		}
 		created.channel <- struct{}{}
 		return true
 	}
@@ -473,6 +497,14 @@ type Stats struct {
 	TimedOut  uint64
 	Canceled  uint64
 	Released  uint64
+
+	// QueueWait is the admission latency of the callers that actually waited (g3-dm/M15). Last is
+	// the most recent grant, Max the worst, Total and Waited feed an average. A permit's own
+	// Permit.Wait is the per-caller view of the same interval; these are the report's view.
+	QueueWaited    uint64
+	QueueWaitLast  time.Duration
+	QueueWaitMax   time.Duration
+	QueueWaitTotal time.Duration
 }
 
 // Stats reads the gate's counters under its lock, so the numbers are one consistent snapshot
@@ -495,5 +527,10 @@ func (g *Gate) Stats() Stats {
 		TimedOut:    g.timedOut,
 		Canceled:    g.canceled,
 		Released:    g.released,
+
+		QueueWaited:    g.queueWaited,
+		QueueWaitLast:  g.queueWaitLast,
+		QueueWaitMax:   g.queueWaitMax,
+		QueueWaitTotal: g.queueWaitTotal,
 	}
 }
