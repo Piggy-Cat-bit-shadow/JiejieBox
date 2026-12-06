@@ -39,6 +39,19 @@ func newRawSpoofer(conn net.Conn, method Method) (rawSpoofer, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The raw socket must inherit the TCP connection's routing decision. Linux routes an
+	// IP_HDRINCL packet by the RAW SOCKET's bound device, mark and bound address, not by
+	// the addresses in the header the caller supplied (raw_sendmsg), so a spoofed
+	// ClientHello for a connection that reached its server through a policy route, a
+	// specific interface or a marked socket would otherwise leave by a different path -
+	// or be dropped - and the server would never see the fake SNI.
+	err = control.Conn(tcpConn, func(raw uintptr) error {
+		return inheritRouting(fd, int(raw), src)
+	})
+	if err != nil {
+		unix.Close(fd)
+		return nil, err
+	}
 	spoofer := &linuxSpoofer{
 		method:      method,
 		src:         src,
@@ -73,6 +86,61 @@ func openLinuxRawSocket(dst netip.AddrPort) (int, unix.Sockaddr, error) {
 	// user-supplied IPv6 header under IPV6_HDRINCL.
 	sockaddr := &unix.SockaddrInet6{Addr: dst.Addr().As16()}
 	return fd, sockaddr, nil
+}
+
+// inheritRouting makes the raw socket follow the same routing decision as the TCP
+// connection whose packets it is impersonating.
+//
+// # Why the header is not enough
+//
+// Linux routes an IP_HDRINCL packet by the raw socket's bound device, routing mark and
+// bound source address (raw_sendmsg), not by the addresses in the supplied header. A
+// connection that arrived through SO_BINDTODEVICE, a policy route selected by SO_MARK, or
+// a non-default source address would therefore have its spoofed ClientHello sent by a
+// different path than the real one - or rejected - defeating the whole spoof.
+//
+// # What is inherited, and in which order
+//
+//	SO_BINDTODEVICE  the outgoing interface, when the TCP socket has one
+//	SO_MARK          the policy-routing mark, when set
+//	source address   bind the raw socket to it, so the kernel selects the same route
+//
+// The socket-level routing inputs are copied BEFORE the source bind: binding first would
+// fix the source address while the route lookup could still pick another interface.
+//
+// This requires the same privileges the caller already needs for TCP_REPAIR
+// (CAP_NET_ADMIN); reading SO_MARK and SO_BINDTODEVICE on the TCP socket is part of that
+// contract, not an extra requirement.
+func inheritRouting(rawSocket, tcpSocket int, src netip.AddrPort) error {
+	bindInterface, err := unix.GetsockoptString(tcpSocket, unix.SOL_SOCKET, unix.SO_BINDTODEVICE)
+	if err != nil {
+		return E.Cause(err, "read SO_BINDTODEVICE")
+	}
+	if bindInterface != "" {
+		err = unix.BindToDevice(rawSocket, bindInterface)
+		if err != nil {
+			return E.Cause(err, "bind raw socket to interface ", bindInterface)
+		}
+	}
+	routingMark, err := unix.GetsockoptInt(tcpSocket, unix.SOL_SOCKET, unix.SO_MARK)
+	if err != nil {
+		return E.Cause(err, "read SO_MARK")
+	}
+	if routingMark != 0 {
+		err = unix.SetsockoptInt(rawSocket, unix.SOL_SOCKET, unix.SO_MARK, routingMark)
+		if err != nil {
+			return E.Cause(err, "set raw socket SO_MARK")
+		}
+	}
+	if src.Addr().Is4() {
+		err = unix.Bind(rawSocket, &unix.SockaddrInet4{Addr: src.Addr().As4()})
+	} else {
+		err = unix.Bind(rawSocket, &unix.SockaddrInet6{Addr: src.Addr().As16()})
+	}
+	if err != nil {
+		return E.Cause(err, "bind raw socket to ", src.Addr())
+	}
+	return nil
 }
 
 // loadSequenceNumbers puts the socket briefly into TCP_REPAIR mode to read
