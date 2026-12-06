@@ -306,6 +306,40 @@ def case_verify_evidence_staleness_rule_missing_fails():
         fixture.cleanup()
 
 
+def case_pin_table_must_name_every_lock_pin():
+    """The module table is hand-copied prose; nothing used to compare it with the lock.
+
+    BASELINE.md named the 0.1.59 pins while release/source-lock.json had moved to 0.1.60, and every
+    sentence in the page stayed true, so the gate passed. The case requires a lock pin to appear next
+    to its own module, and requires the paired form to satisfy the gate.
+    """
+    fixture = Fixture()
+    try:
+        fixture.write("release/source-lock.json",
+                      json.dumps({"schema": 1, "release_version": "0.1.45",
+                                  "go_modules": [{"module": "github.com/sagernet/sing",
+                                                  "pinned": "dd446587d3fa",
+                                                  "version": "v0.0.0-20261205042541-dd446587d3fa"}]},
+                                 ensure_ascii=False) + "\n")
+        result = fixture.run(expect=1)
+        check("pins: a lock pin the table never names fails",
+              "github.com/sagernet/sing" in result.stdout and "module table is stale" in result.stdout,
+              result.stdout[-600:])
+        # The pin alone is not enough: it has to be on the module's own line.
+        fixture.write("KNOWLEDGE/BASELINE.md", fixture.read("KNOWLEDGE/BASELINE.md") +
+                      "\n| `github.com/metacubex/utls` | `dd446587d3fa` | 错配的行 |\n")
+        result = fixture.run(expect=1)
+        check("pins: a pin under the wrong module still fails",
+              "module table is stale" in result.stdout, result.stdout[-600:])
+        fixture.write("KNOWLEDGE/BASELINE.md", fixture.read("KNOWLEDGE/BASELINE.md") +
+                      "\n| `github.com/sagernet/sing` | `dd446587d3fa` | 内容合并 |\n")
+        result = fixture.run(expect=0)
+        check("pins: the paired row satisfies the gate", "PASS" in result.stdout,
+              result.stdout[-300:])
+    finally:
+        fixture.cleanup()
+
+
 def case_missing_release_file_is_an_input_error():
     fixture = Fixture()
     try:
@@ -346,6 +380,7 @@ def main():
         case_verify_evidence_staleness_rule_missing_fails,
         case_missing_release_file_is_an_input_error,
         case_undocumented_status_fails,
+        case_pin_table_must_name_every_lock_pin,
     ]
     for case in cases:
         print("--- %s" % case.__name__)
