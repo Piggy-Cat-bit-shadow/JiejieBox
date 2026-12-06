@@ -192,6 +192,12 @@ jobs:
           set -euo pipefail
           git clone --quiet "$APPLE_CLIENT_REPO" apple
           ( cd apple && git checkout --detach "$APPLE_REF" )
+          # The app's Xcode project links the nested `Frameworks/Runestone` package, and Xcode
+          # resolves the whole graph before it will list a scheme. Initialising here (the pin's
+          # submodule revisions, not a branch tip) is what makes `xcodebuild -list` answerable;
+          # without it the probe still compiles the Swift packages, but the scheme list - which
+          # is the other half of what this job reports - is unreadable.
+          git -C apple submodule update --init --recursive
           echo "requested: $APPLE_REF"
           echo "checked out: $(git -C apple rev-parse HEAD)"
           git -C apple log --oneline -1
@@ -283,10 +289,28 @@ jobs:
           : > "$out/summary.txt"
           failed=0
           broken_pkgs=()
+          current=""
+
+          # The failure this exists for is a real one from the first dispatch: the step ended
+          # with "Process completed with exit code 1" and NOTHING else - no package name, no
+          # compiler output - because the loop had redirected the build into a file and the
+          # shell died before the branch that would have printed it. A probe that cannot say
+          # which package it was building is a probe whose red is another investigation.
+          probe_died() {
+            local rc=$?
+            if [ "$rc" -ne 0 ] && [ -n "$current" ] && [ -f "$out/$current.build.log" ]; then
+              echo "::error title=Apple Swift probe::exited $rc while building $current" >&2
+              echo "--- last 60 lines of $current.build.log ---" >&2
+              tail -n 60 "$out/$current.build.log" >&2
+            fi
+            return "$rc"
+          }
+          trap probe_died EXIT
 
           while IFS= read -r pair; do
             [ -n "$pair" ] || continue
             pkg="${pair%%:*}"
+            current="$pkg"
             echo "::group::build $pkg"
             ( cd "Tests/$pkg" && swift build --build-tests ) > "$out/$pkg.build.log" 2>&1
             status=$?
@@ -317,6 +341,9 @@ jobs:
             echo "::endgroup::"
           done <<< "$APPLE_TEST_PACKAGES"
 
+          # The loop finished on its own: a non-zero exit from here is the summary's to report,
+          # not the trap's, so the "died while building" path cannot fire on a normal failure.
+          current=""
           echo "=== probe summary ==="
           cat "$out/summary.txt"
           echo "logs: $out"
