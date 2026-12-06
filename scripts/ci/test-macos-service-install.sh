@@ -169,17 +169,42 @@ SH
 
 cat > "$bin/launchctl" <<'SH'
 #!/usr/bin/env bash
-# Records every call. JIEJIE_TEST_FAIL_KICKSTART_NEW makes the kickstart of the
-# NEW definition fail once, which is the post-activation fault the rollback cases
-# are about: the swaps succeeded and launchd was touched.
+# Records every call and MODELS the loaded state, because the installer now has
+# to confirm that a bootout actually removed the job before it mutates payload
+# files. State lives in $JIEJIE_TEST_LAUNCHCTL.state ("loaded" / absent).
+#   JIEJIE_TEST_FAIL_BOOTOUT=1     bootout fails and the job stays loaded
+#   JIEJIE_TEST_FAIL_KICKSTART_NEW one-shot kickstart failure of the NEW job
 printf '%s\n' "$*" >> "$JIEJIE_TEST_LAUNCHCTL"
-if [ "${1:-}" = kickstart ] && [ "${JIEJIE_TEST_FAIL_KICKSTART_NEW:-}" = 1 ]; then
-  if [ ! -e "$JIEJIE_TEST_LAUNCHCTL.kickstart-failed" ]; then
-    : > "$JIEJIE_TEST_LAUNCHCTL.kickstart-failed"
-    echo "launchctl: simulated kickstart failure" >&2
+state="$JIEJIE_TEST_LAUNCHCTL.state"
+case "${1:-}" in
+  bootstrap)
+    printf 'loaded' > "$state"
+    exit 0
+    ;;
+  bootout)
+    if [ "${JIEJIE_TEST_FAIL_BOOTOUT:-}" = 1 ]; then
+      echo "launchctl: simulated bootout failure" >&2
+      exit 1
+    fi
+    rm -f "$state"
+    exit 0
+    ;;
+  print)
+    [ -f "$state" ] && exit 0
+    echo "launchctl: no such service" >&2
     exit 1
-  fi
-fi
+    ;;
+  kickstart)
+    if [ "${JIEJIE_TEST_FAIL_KICKSTART_NEW:-}" = 1 ]; then
+      if [ ! -e "$JIEJIE_TEST_LAUNCHCTL.kickstart-failed" ]; then
+        : > "$JIEJIE_TEST_LAUNCHCTL.kickstart-failed"
+        echo "launchctl: simulated kickstart failure" >&2
+        exit 1
+      fi
+    fi
+    exit 0
+    ;;
+esac
 exit 0
 SH
 
@@ -306,6 +331,7 @@ run_install() {
   JIEJIE_TEST_STAT_BAD_PATH="${JIEJIE_TEST_STAT_BAD_PATH:-}" \
   JIEJIE_TEST_FAIL_RESTORE="${JIEJIE_TEST_FAIL_RESTORE:-}" \
   JIEJIE_TEST_FAIL_KICKSTART_NEW="${JIEJIE_TEST_FAIL_KICKSTART_NEW:-}" \
+  JIEJIE_TEST_FAIL_BOOTOUT="${JIEJIE_TEST_FAIL_BOOTOUT:-}" \
   bash "$subject" \
     --binary "$core" --supervisor "$supervisor" --config "$config" --user audit
 }
@@ -508,7 +534,7 @@ post_core_rc=0
 # touched and the rollback runs from cleanup.
 post_core_out="$(JIEJIE_TEST_FAIL_KICKSTART_NEW=1 JIEJIE_TEST_FAIL_RESTORE=sing-box run_install 2>&1)" || post_core_rc=$?
 if [ "$post_core_rc" -ne 0 ]; then ok "the post-activation core failure exits non-zero"; else bad "the post-activation core failure exited 0"; fi
-if printf '%s' "$post_core_out" | grep -qF "the service is DOWN and was not restarted"; then
+if printf '%s' "$post_core_out" | grep -qF "the service is DOWN"; then
   ok "a failed post-activation rollback says the service was left down"
 else
   bad "a failed post-activation rollback did not say the service is left down"
@@ -544,6 +570,16 @@ if printf '%s' "$post_core_out" | grep -qF "sudo launchctl bootout 'system/"; th
   ok "the recovery instructions handle the job's loaded state"
 else
   bad "the recovery instructions do not handle the job's loaded state"
+fi
+# Order matters: stopping first is the whole point. Assert bootout appears before
+# the payload copy in the printed block.
+order_line="$(printf '%s\n' "$post_core_out" | grep -n "recover with:" | head -1 | cut -d: -f1)"
+boot_line="$(printf '%s\n' "$post_core_out" | grep -n "launchctl bootout" | head -1 | cut -d: -f1)"
+copy_line="$(printf '%s\n' "$post_core_out" | grep -n "cp -a '" | head -1 | cut -d: -f1)"
+if [ -n "$boot_line" ] && [ -n "$copy_line" ] && [ "$boot_line" -lt "$copy_line" ]; then
+  ok "the recovery instructions stop the job before copying anything"
+else
+  bad "the recovery instructions copy before stopping (boot=$boot_line copy=$copy_line recover=$order_line)"
 fi
 kept_core="$(find "$installed" -maxdepth 2 -path '*/.backup.*/sing-box' -type f 2>/dev/null | head -1)"
 if [ -n "$kept_core" ] && [ "$(cat "$kept_core" 2>/dev/null)" = "core-v7" ]; then
@@ -592,6 +628,60 @@ else
 fi
 find "$installed" -maxdepth 1 -name '.backup.*' -type d -exec rm -rf {} + 2>/dev/null || true
 find "$(dirname "$plist")" -maxdepth 1 -name '.io.jiejie.tun-service.plist.backup.*' -type f -delete 2>/dev/null || true
+
+# --- 10. a job that cannot be stopped is not restored underneath ------------
+#
+# Codex round 6 measured the false report this case exists to prevent: cleanup
+# ignored a failed bootout, restored files over the running job and then claimed
+# the service was DOWN. If the stop cannot be confirmed, the payload must be
+# left alone and the installation reported as the NEW, coherent one.
+
+echo
+echo "== 10. a failed bootout leaves the payload alone and says so =="
+printf 'core-v10' > "$core"
+before_calls="$(wc -l < "$launchctl_log" | tr -d ' ')"
+stuck_out=""
+stuck_rc=0
+stuck_out="$(JIEJIE_TEST_FAIL_KICKSTART_NEW=1 JIEJIE_TEST_FAIL_BOOTOUT=1 run_install 2>&1)" || stuck_rc=$?
+if [ "$stuck_rc" -ne 0 ]; then ok "the unstoppable-job failure exits non-zero"; else bad "the unstoppable-job failure exited 0"; fi
+if printf '%s' "$stuck_out" | grep -qF "could not stop system/"; then
+  ok "the failure names the job it could not stop"
+else
+  bad "the failure does not name the job it could not stop"
+  printf '%s\n' "$stuck_out" | sed 's/^/        | /' >&2
+fi
+if printf '%s' "$stuck_out" | grep -qF "no file was restored over it"; then
+  ok "the failure says the payload was left untouched"
+else
+  bad "the failure does not say the payload was left untouched"
+fi
+if printf '%s' "$stuck_out" | grep -qF "the service is DOWN"; then
+  bad "the unstoppable-job path still claimed the service is DOWN"
+else
+  ok "the unstoppable-job path does not claim the service is DOWN"
+fi
+# The NEW core must still be the active one: nothing was restored underneath the
+# running job, so the installation stays coherent at the new version.
+expect_content "the new core is still the active one" "$installed/sing-box" "core-v10"
+if [ -f "$installed/.backup."* ] 2>/dev/null; then
+  :
+fi
+kept_backups="$(find "$installed" -maxdepth 1 -name '.backup.*' -type d 2>/dev/null | wc -l | tr -d ' ')"
+if [ "$kept_backups" -ge 1 ]; then
+  ok "the previous files are kept for a manual rollback"
+else
+  bad "the previous files were deleted although the job could not be stopped"
+fi
+# Recovery order in this path too: stop first, then copy.
+boot_line="$(printf '%s\n' "$stuck_out" | grep -n "launchctl bootout" | head -1 | cut -d: -f1)"
+copy_line="$(printf '%s\n' "$stuck_out" | grep -n "cp -a '" | head -1 | cut -d: -f1)"
+if [ -n "$boot_line" ] && [ -n "$copy_line" ] && [ "$boot_line" -lt "$copy_line" ]; then
+  ok "the manual rollback stops the job before copying"
+else
+  bad "the manual rollback copies before stopping (boot=$boot_line copy=$copy_line)"
+fi
+find "$installed" -maxdepth 1 -name '.backup.*' -type d -exec rm -rf {} + 2>/dev/null || true
+rm -f "$launchctl_log.state"
 
 echo
 echo "test-macos-service-install: $pass passed, $fail failed"

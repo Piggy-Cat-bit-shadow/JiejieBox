@@ -150,6 +150,7 @@ restore_path() { # active path, backup path
 cleanup() {
   local status=$?
   set +e
+  local stop_verified=0
   if [ "$swapping" -eq 1 ]; then
     # A rollback must not mutate payload files while a job is running against
     # them, and it must not (re)start anything until the payload is whole. So:
@@ -159,6 +160,27 @@ cleanup() {
     # only if every restore actually landed.
     if [ "$launchd_stopped" -eq 1 ]; then
       launchctl bootout "system/${LABEL}" >/dev/null 2>&1 || true
+      # A failed bootout is not a stopped job. Confirm the absence before
+      # touching the payload: if the job is still loaded, restoring files would
+      # rewrite the files it is running from AND we would report a "down"
+      # service that is in fact still up.
+      if ! launchctl print "system/${LABEL}" >/dev/null 2>&1; then
+        stop_verified=1
+      fi
+      if [ "$stop_verified" -eq 0 ]; then
+        echo "error: could not stop system/${LABEL}; the running job was left on the" >&2
+        echo "       NEW payload and no file was restored over it." >&2
+        echo "       the installation is at the NEW version and coherent; the" >&2
+        echo "       previous files are kept in: $backup" >&2
+        [ -e "$plist_backup" ] && echo "       the previous launchd definition is kept in: $plist_backup" >&2
+        echo "       to roll back by hand: stop it first, then restore:" >&2
+        echo "         sudo launchctl bootout 'system/${LABEL}'" >&2
+        echo "         sudo cp -a '$backup/.' '$INSTALL_DIR'/" >&2
+        [ -e "$plist_backup" ] && echo "         sudo cp -p '$plist_backup' '$PLIST'" >&2
+        echo "         sudo launchctl bootstrap system '$PLIST'" >&2
+        [ -n "$staging" ] && rm -rf "$staging"
+        exit "$status"
+      fi
     fi
     # Reverse activation order: the launchd definition first, then the files it
     # points at.
@@ -186,20 +208,27 @@ cleanup() {
     kept_plist=0
     if [ "$plist_swapped" -eq 1 ] && [ -e "$plist_backup" ]; then kept_plist=1; fi
     echo "error: the previous installation could NOT be fully restored." >&2
-    echo "       the service is DOWN and was not restarted: starting it against a" >&2
-    echo "       half-restored payload is worse than leaving it stopped." >&2
+    if [ "$launchd_stopped" -eq 1 ] && [ "$stop_verified" -eq 1 ]; then
+      echo "       the service is DOWN: it was stopped and was not restarted, because" >&2
+      echo "       starting it against a half-restored payload is worse than leaving it off." >&2
+    else
+      echo "       this run never stopped the service (the failure happened before" >&2
+      echo "       launchd was touched), so whatever was loaded is still loaded." >&2
+    fi
     echo "       files kept in: $backup" >&2
     if [ "$kept_plist" -eq 1 ]; then
       echo "       previous launchd definition kept in: $plist_backup" >&2
-      echo "       recover with:" >&2
-      echo "         sudo cp -a '$backup/.' '$INSTALL_DIR'/" >&2
-      echo "         sudo cp -p '$plist_backup' '$PLIST'" >&2
     else
       echo "       the previous launchd definition is already back at: $PLIST" >&2
-      echo "       recover with:" >&2
-      echo "         sudo cp -a '$backup/.' '$INSTALL_DIR'/" >&2
     fi
+    # Stop before copying: copying under a running job is exactly the mistake
+    # this whole block exists to prevent. Copy, then start.
+    echo "       recover with:" >&2
     echo "         sudo launchctl bootout 'system/${LABEL}' 2>/dev/null || true" >&2
+    echo "         sudo cp -a '$backup/.' '$INSTALL_DIR'/" >&2
+    if [ "$kept_plist" -eq 1 ]; then
+      echo "         sudo cp -p '$plist_backup' '$PLIST'" >&2
+    fi
     echo "         sudo launchctl bootstrap system '$PLIST'" >&2
     echo "       then re-run this installer if you want the new version." >&2
   else
