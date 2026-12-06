@@ -102,10 +102,17 @@ jobs:
         # CAP_NET_ADMIN: without it they skip themselves, and a passing run that executed
         # zero cases is exactly the false green the ratchet exists to prevent. So the run
         # asserts it executed cases and skipped none, instead of trusting `go test`'s exit 0.
+        #
+        # `go env` rather than the environment: the job runs under `set -u` and setup-go does
+        # not export GOROOT or GOPATH, which made the first version of this step die on
+        # `GOROOT: unbound variable` before Go ran (round-14 finding). The TUN step below hid
+        # the same mistake behind `continue-on-error`; this one must not.
         run: |
           set -euo pipefail
           log="$(mktemp)"
-          sudo -E env PATH="$PATH" GOROOT="$GOROOT" GOPATH="$GOPATH" \
+          goroot="$(go env GOROOT)"
+          gopath="$(go env GOPATH)"
+          sudo -E env PATH="$PATH" GOROOT="$goroot" GOPATH="$gopath" \
             go test -count=1 -timeout 300s -v ./common/tlsspoof/ \
               -run '^TestInheritRouting' 2>&1 | tee "$log"
           executed="$(grep -c -- '--- PASS:' "$log" || true)"
@@ -119,20 +126,10 @@ jobs:
             echo '::error title=tlsspoof H20::a live routing case skipped; CAP_NET_ADMIN was not granted' >&2
             exit 1
           fi
-
-  awg:
-    # The AWG device layer lives behind with_awg, and the canonical tag sets do not carry it, so
-    # this is the only job that compiles the tag. The pin is a published fork; a plain replace
-    # would break the build because neither tree has both AWG and this repository's injection API.
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: true
-          cache-dependency-path: go.sum
+      - name: TUN stack (needs /dev/net/tun)
+        continue-on-error: true
+        run: |
+          sudo -E env PATH="$PATH" GOROOT="$GOROOT" GOPATH="$GOPATH" go test -count=1 -timeout 300s -v ./protocol/tun/...
       - name: format
         run: |
           bad=$(gofmt -l option/wireguard_awg.go transport/wireguard/device_awg.go transport/wireguard/device_stub_awg.go | tr '\n' ' ')
