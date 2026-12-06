@@ -52,11 +52,13 @@ type reloadRecordingHandler struct {
 // baseManagedHandler implements the legacy half with harmless behaviour.
 type baseManagedHandler struct{}
 
-func (baseManagedHandler) ServiceStop() error                                  { return nil }
-func (baseManagedHandler) ServiceReload(context.Context) error                 { return nil }
-func (baseManagedHandler) SystemProxyStatus() (*SystemProxyStatus, error)      { return &SystemProxyStatus{}, nil }
-func (baseManagedHandler) SetSystemProxyEnabled(bool) error                    { return nil }
-func (baseManagedHandler) TriggerNativeCrash() error                           { return nil }
+func (baseManagedHandler) ServiceStop() error                  { return nil }
+func (baseManagedHandler) ServiceReload(context.Context) error { return nil }
+func (baseManagedHandler) SystemProxyStatus() (*SystemProxyStatus, error) {
+	return &SystemProxyStatus{}, nil
+}
+func (baseManagedHandler) SetSystemProxyEnabled(bool) error { return nil }
+func (baseManagedHandler) TriggerNativeCrash() error        { return nil }
 
 func (h *reloadRecordingHandler) ServiceReload(ctx context.Context) error {
 	h.access.Lock()

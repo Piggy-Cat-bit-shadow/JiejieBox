@@ -73,8 +73,8 @@ func TestANewMessageIsReadableByAnOlderDecoder(t *testing.T) {
 	// working against the new daemon; it is a proto guarantee, asserted here so a future hand-rolled
 	// encoder cannot silently drop field 1 or 2.
 	encoded, err := proto.Marshal(&ConnectionEvents{
-		Events:   []*ConnectionEvent{{Type: ConnectionEventType_CONNECTION_EVENT_NEW, Id: "new"}},
-		Reset_:   true,
+		Events:     []*ConnectionEvent{{Type: ConnectionEventType_CONNECTION_EVENT_NEW, Id: "new"}},
+		Reset_:     true,
 		InstanceId: "instance-42",
 		Sequence:   1,
 		Dropped:    7,
