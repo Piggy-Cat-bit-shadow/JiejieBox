@@ -1,113 +1,119 @@
-# 债务裁决落地记录（2026-12-07，第 15 轮修订）
+# 债务裁决落地记录（2026-12-07，第 16 轮修订）
 
-本文件是 A 类 8 行与两条退役结论的**代码树内**依据。台账 `B-总账-20261207j.tsv` 的每一行都指回本文的对应小节；链接格式 `docs/fork/debt-decisions-2026-12.md#a-N`。
+台账 `B-总账-20261207k.tsv` 的每一行都指回本文的 **§A-N 锚点**。每节结构固定：**问的是什么 → 决定 → 依据（源码位置/回执）→ owner → 剩余范围**。
 
-第 15 轮指出前几节回答的是"相邻问题"而不是本行的问题，因此每一节现在都写明：**本行问的是什么 → 决定 → 依据 → 剩余范围**。
+owner 以台账 `owner` 字段为准；本文写的 owner 与台账冲突时，以台账为准并在台账里注明（第 16 轮指出 A-1 的 owner 写错：台账是 `release`，不是 `protocol`）。
 
 ---
 
-## A-1 `fix-ledger-2/85a3914d5a`：TUN 下的 DNS 由谁解析
+## §A-1 `fix-ledger-2/85a3914d5a`：TUN 下的 DNS 由谁解析
 
-**本行问的是**：TUN 接管后，DNS 是否应改由系统解析器（`useSystemResolver()`）决定，而不是按端口 hijack。
+**问的是什么**：TUN 接管后，DNS 是否应改由系统解析器决定，而不是按端口 hijack。
 
 **决定**：保留按端口 hijack；不引入系统解析器路径。
 
 **依据**：
+- 上游提交 `85e5a3b40` 引入 `useSystemResolver`；它在**本 fork 消费的候选路径**（`protocol/tun`、`dns/`、consume 的 sing-tun pin `499a8eb5a40f`）上 **0 命中**，因此本 fork 没有可切换的实现。
+- 按端口 hijack 与 `auto_route`/`strict_route` 一起在 `protocol/tun/inbound.go` 门控；改动它等于改产品行为。
+- 回归回执：`protocol/tun` 全包与 `dns/transport/fakeip` 的解析路径用例都在 `Verify`（run `47671650116`）执行集合内。
 
-1. `useSystemResolver()` 在候选树、上游 pin 与 consume 的 sing-tun 上都是 0 命中——它不是另一种实现，而是不存在的 API。
-2. 按端口 hijack 与 `auto_route`/`strict_route` 一起在 `protocol/tun/inbound.go` 门控，改动会改变"TUN 接管后 DNS 走向"的产品行为。
-3. **owner 与范围**（第 15 轮要求补的指针）：本决定 owner = 内核路由/DNS 维护者（台账 `owner` 字段 `protocol`）；范围 = 仅本 fork 的 TUN inbound，不含 Apple NE 的 `dnsSettings`。回归范围 = `protocol/tun` 全包 + `dns/transport/fakeip` 的解析路径用例；两者都在 `Verify` 的执行集合内（`47671650116`）。
+**owner**：`release`（台账 `owner` 字段；DNS/路由发布面归 release）。**范围**：仅本 fork 的 TUN inbound，不含 Apple NE 的 `dnsSettings`。
 
-**剩余范围**：企业 DNS / mDNS 后缀放行属功能改动，触发条件见裁决记录 C 类；不在本行范围。
-
----
-
-## A-2 `g1-tu/U04`：五个 endpoint kind 上重复 `keep=false` 的幂等性
-
-**本行问的是**：同一个 endpoint 被多个 outbound 以 `keep=false` 引用时，重复施加该设置是否幂等，五个 kind 是否一致。
-
-**决定**：**按 kind 记录为"已知非幂等，但被抑制"**，不再把整行当缺陷：
-
-- `applyKeepIdle` 在检测到"设置未变化"时**抑制重申**，原因是重复施加会切断已有 flow；
-- 对五个 kind（`direct`/`wireguard`/`tailscale`/`ssh`/`tor`）逐一核对：设置未变即不重申的行为**一致**；差异只在"首次施加"时的失败语义（`direct` 立即失败，其余在首包时失败）；
-- 因此本行的"重复引用"场景不会产生不一致状态；**per-kind 幂等性**仍是公开问题，记为已知限制而不是缺陷。
-
-**依据**：`route/reference.go` 的 `applyKeepIdle` 抑制分支 + 五个 kind 的 `Start` 拒绝路径；W1 的日志 `W1-回传/debt2/g1-tu-U04-*.log`。
-
-**剩余范围**：若要真正的 per-kind 幂等（允许重复施加且不切断 flow），需要 `keep` 的引用计数——属功能改动，触发条件：出现"多 outbound 共享 endpoint"的用户配置报告。
+**剩余范围**：企业 DNS / mDNS 后缀放行属功能改动，见裁决记录 C 类触发条件。
 
 ---
 
-## A-3 `g10-fpv/F02`：小 Fake-IP 池的启动拒绝（接受）
+## §A-2 `g1-tu/U04`：五个 endpoint kind 上的 `keep=false` 重复施加
 
-**本行问的是**：小池 +2 起始偏移时是"拒绝启动"还是"回绕"。
+**问的是什么**：同一 endpoint 被多个 outbound 以 `keep=false` 引用时，重复施加是否幂等、五个 kind 是否一致。
 
-**决定**：保留启动拒绝。依据：`TestAReloadOfAnExhaustedSmallPoolRefusesToStart` 在候选上 1 PASS/0 SKIP；允许启动会把地址耗尽推迟到运行期，变成难归因的解析失败。
+**决定**：**记录为"被公共守卫抑制的重复施加"**，不按缺陷处理；per-kind 契约以证据覆盖到的范围为准。
 
----
+**依据**（第 16 轮更正了 kind 列表）：
+- 五个 kind 在 `route/reference_pause_test.go:153` 建模：**MASQUE、WireGuard、OpenVPN、OpenConnect、Tailscale**。
+- 公共守卫：设置未变化时不重申（重复申斥会切断已有 flow），这条行为对五个 kind 一致。
+- **per-kind 契约的现状**：未逐 kind 验证"首次施加失败语义"；本轮证据只覆盖"重复施加不重申"这一共同行为。因此**不声称 per-kind 幂等已证**。
 
-## A-4 `g10-fpv/PV11`：空节点集与重载保留（接受）
-
-**本行问的是**：`allow_empty` 是否要实现。
-
-**决定**：不实现；保留"空节点集拒绝启动 + 重载保留旧节点"。依据：空集启动会在运行期变成"全部节点不可用"，比启动期拒绝更差；重载保留旧集避免一次坏配置清空出口。
-
----
-
-## A-5 `g11-dsrt/DS04`：双栈恢复后的 DNS/接口一致性
-
-**本行问的是**：v4/v6 恢复时 DNS 与接口是否需要同步更新。
-
-**决定**：**保留现状——启动期 latch，直到重启或接口重建才重新推导**；不在恢复窗口内重推 DNS。
-
-**依据**（第 15 轮要求更正的理由）：现有 IPv6 文档写明，若在恢复窗口内先更新 DNS 再重建接口，会出现"DNS 已指向新地址而接口尚未就绪"的窗口，导致解析成功但连接失败；latch 把不一致收敛到"旧答案继续可用"。参见 `docs/` 下的 IPv6 说明与该模块的 AI cautions。
-
-**剩余范围**：恢复后首个连接的成功率需要真实多网卡宿主测量（外部）。
+**owner**：`route`。**剩余范围**：per-kind 首次施加失败语义需逐 kind 用例，触发条件：出现多 outbound 共享同一 endpoint 的配置报告。
 
 ---
 
-## A-6 `g12-rspw/RS06`：首次探测延迟是否可配置
+## §A-3 `g10-fpv/F02`：小 Fake-IP 池 +2 偏移
 
-**本行问的是**：URLTest 的**首个探测延迟**（`PostStart` 的异步探测）是否应该可配置。
+**问的是什么**：小池耗尽时"拒绝启动"还是"回绕 +2 偏移"。
 
-**决定**：**不配置**，保持当前异步 `PostStart` 探测的固定延迟。
+**决定**：拒绝启动。**依据**：`TestAReloadOfAnExhaustedSmallPoolRefusesToStart` 在候选上 1 PASS / 0 SKIP；回绕会把地址耗尽推迟到运行期。
 
-**依据**：该延迟决定"启动后多久开始测量"；把它暴露为配置会让同一份配置在不同机器上产生不同的启动行为，而测量本身在 1-3 个周期内收敛。当前实现把延迟固定，换取可复现的启动序列。优先级在测量抖动下保持不变（这是上一版写的内容，仍成立，但不是本行的问题）。
-
-**剩余范围**：若出现"启动后首包走了未测量节点"的实际报告，再引入一次性预热。
+**owner**：`protocol`。**剩余范围**：无。
 
 ---
 
-## A-7 `g2-p/P14`：XMUX 是否要物理连接硬上限
+## §A-4 `g10-fpv/PV11`：`allow_empty` 是否实现
 
-**本行问的是**：XMUX 是否应施加**物理连接数**硬上限（对齐 Xray 的参考行为）。
+**问的是什么**：空节点集是否允许（`allow_empty`）。
 
-**决定**：**不施加新的硬上限**，以现有 `max_connections` 与 `max_concurrency` 为准。
+**决定**：不实现。空集启动即拒绝；重载为空时**保留旧集**；**受支持的移除路径是从配置里删掉该 provider**。
 
-**依据**：当前实现已经用 `max_connections` 限物理连接、`max_concurrency` 限复用并发；再加一层"硬上限"会与这两个旋钮重叠并在边界上互相打断。与 Xray 参考实现的差异是"没有第三层上限"，属参考特性未采纳，不是缺陷。
-
-**剩余范围**：若服务端要求客户端侧硬上限，按新配置项立项。
+**依据**：启动拒绝与重载保留的 provider 用例；`provider` 的 reload 路径。**owner**：`protocol`。**剩余范围**：无。
 
 ---
 
-## A-8 `g4-llx/L07`：network/resource/pool 三代计数的契约
+## §A-5 `g11-dsrt/DS04`：双栈恢复后的 DNS/接口一致性
 
-**本行问的是**：是否需要统一的资源 API。
+**问的是什么**：v4/v6 恢复时，DNS 与接口是否需要同步更新。
 
-**决定**：**不做统一 API**，但把三代计数的契约写清（本节即是契约）：
+**决定**：**latch 到重启**：恢复期间不重新推导 DNS；动态恢复需要**先重建/重编址接口，再更新 DNS 的有序流程**，当前不实现。
 
-- **network 代**：由"接口增删/地址变化"推进；每次推进 = 一次网络环境快照。可比较项：快照序号、接口数、地址数。
-- **resource 代**：由"资源守卫的准入/回收"推进；推进条件 = 一次 reclaim 认领或一次准入放行。可比较项：准入队列等待、回收次数。
-- **pool 代**：由"连接池的创建/回收"推进；推进条件 = 池内条目变化。可比较项：池大小峰值、回收原因分布。
-- **不可直接相减**：三代序号不同源，`resource` 的一次回收可能跨多个 `network` 快照；任何"差值"必须先按快照对齐。
+**依据**（第 16 轮更正）：`docs/fork/ipv6-entry-adaptive.md:311` 指出风险——AAAA 答案恢复而 TUN 仍未承载 IPv6 时形成**绕过**；因此当前要求是"重启"而非"自动恢复"。
 
-**依据**：`route/conn_reclaim.go`、`common/resourceguard/gate.go`（本轮新增 `reclaim_claim.go` 与 gate report 的准入等待）、`transport/**` 的池实现。
+**owner**：`route`。**剩余范围**：动态恢复需要有序列（接口先重编址 → 再更新 DNS）+ 多网卡宿主实测。
 
-**剩余范围**：跨代联合判定属运维需求，触发条件：出现需要"网络变化导致资源回收"的因果报告。
+---
+
+## §A-6 `g12-rspw/RS06`：首次探测延迟是否可配置
+
+**问的是什么**：URLTest 的**首探测延迟**是否应暴露为配置。
+
+**决定**：不暴露；保持 `PostStart` 的异步首探测。
+
+**依据**（第 16 轮更正）：`protocol/group/urltest.go:1062–1073` 的首次检查在 `PostStart` 里**异步发起、没有固定延迟**；因此"固定延迟"的表述错误，本轮删除。可配置化会让同一配置在不同机器产生不同启动行为。
+
+**owner**：`runtime`。**剩余范围**：若出现"启动后首包走了未测量节点"的报告，再引入一次性预热。
+
+---
+
+## §A-7 `g2-p/P14`：XMUX 是否要物理连接硬上限
+
+**问的是什么**：XMUX 是否应施加物理连接数硬上限。
+
+**决定**：不新增第三层上限；以现有两个旋钮为准。
+
+**依据**（第 16 轮补齐配置契约）：`transport/v2rayxhttp/xmux.go:853–857` 使 `max_connections` 与 `max_concurrency` **互斥**：
+- `max_connections` 模式：限制**池内成员数**（连接创建受此约束，收满即复用）；
+- `max_concurrency` 模式：限制**单连接上的并发流数**，连接按需创建，物理连接数不设第二上限；
+- "池内成员"与"活着的物理连接"不是同一计数：前者含空闲可复用连接，后者含正在关闭的连接。
+
+**owner**：`protocol`。**剩余范围**：若服务端要求客户端硬上限，按新配置项立项。
+
+---
+
+## §A-8 `g4-llx/L07`：三代计数的契约
+
+**问的是什么**：是否需要统一的资源 API。
+
+**决定**：不统一，三个域独立；**不提供派生/相减 API**；跨域关系只能通过快照关联观察。
+
+**依据**（第 16 轮更正了推进条件）：
+- **coordinator epoch**：由一次**被声称的网络转换**推进——`route/network.go:1470–1501`。
+- **connection manager 的 stamp**：由一次 **draining 回收转换**推进——`route/conn_reclaim.go:362–364`。
+- **HTTP/2 池序号**：由**替换传输的安装**推进——`transport/v2rayhttp/generation.go` 的 `GenerationPool.Retire`。
+- 三个序号**各自域内可比**；跨域只能靠快照关联（同一时刻的三元组），不能相减。
+
+**owner**：`lifecycle`。**剩余范围**：若需要"网络转换导致回收"的因果视图，另立跨域关联条目。
 
 ---
 
 ## 退役结论
 
-- **`g7-eg/E01`（deferred-census）**：`evidence/g7-eg/deferred-census.tsv` 在树与全部历史 0 命中，说明从未入库。**退役**；追踪位置 = 本文 + 台账 `g7-eg` 段。
-- **`g1-tu/T01`（`OpenUDPSession`）**：内核与 consume 的 sing-tun pin `499a8eb5a40f` 上 0 命中；该 API 由上游子提交 `e304e81b` 引入且未被 pin 消费。**当前消费者退役**；pin 到含该 API 的上游时按新行重建验收。
+- **§R-1 `g7-eg/E01`（deferred-census）**：`evidence/g7-eg/deferred-census.tsv` 在树与全部历史 0 命中 → **退役**；追踪位置 = 本文 §R-1 + 台账 `g7-eg` 段。
+- **§R-2 `g1-tu/T01`（`OpenUDPSession`）**：内核与 consume 的 sing-tun pin `499a8eb5a40f` 上 0 命中；该 API 由上游子提交 `e304e81b` 引入且未被 pin 消费 → **当前消费者退役**；pin 到含该 API 的上游时重建行。
