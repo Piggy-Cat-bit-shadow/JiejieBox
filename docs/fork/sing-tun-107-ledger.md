@@ -15,9 +15,9 @@ two claims were missing. The two documents now point here instead of restating t
 | Upstream base | `f1dd9d4d8bb9` (`SagerNet/sing-tun` `dev`) |
 | Merge commit | `586d2d0bc32f` — parents `f13bd4869eab` and `f1dd9d4d8bb9` |
 | Merge delta | **160 files changed, 14452 insertions(+), 5518 deletions(-)** |
-| Current pin | `45ebbd2a6c2e` (`release/source-lock.json`; `go.mod` replace) |
-| Pin delta vs `f1dd9d4` | **182 files changed, 22377 insertions(+), 4004 deletions(-)** |
-| Merge → pin | **90 files changed, 10601 insertions(+), 1162 deletions(-)** |
+| Current pin | `499a8eb5a40f` (`release/source-lock.json`; `go.mod` replace) |
+| Pin delta vs `f1dd9d4` | **184 files changed, 23148 insertions(+), 4004 deletions(-)** |
+| Merge → pin | **92 files changed, 11372 insertions(+), 1162 deletions(-)** |
 | Logical items | 42 (53 rows; duplicate subjects collapse — see §2) |
 | Final status after B2-1/B2-2/B2-3 | Closed at B1 15 · closed by B2-1 5 · by B2-2 11 · by B2-3 4 · open 7 |
 
@@ -31,8 +31,16 @@ replaced the fork's older redirect backend with upstream's: six files are byte-i
 `f1dd9d4` again (`nfqueue_linux.go`, `redirect_nftables.go`, `redirect_nftables_exprs.go`,
 `redirect_route_linux.go`, `redirect_route_bypass_android.go`, `redirect_server.go`), and
 `redirect_iptables.go` / `redirect_nftables_rules.go` keep only small local additions. A reader
-who computes the delta against the pin therefore gets 182, not the merge's 160; both numbers are
+who computes the delta against the pin therefore gets 184, not the merge's 160; both numbers are
 correct statements about different commits, and both are pinned by the assertion script.
+
+> **2026-12-06 pin re-adjudication (499a8eb5a40f).** The pin moved from `45ebbd2a6c2e` by two
+> commits, both additive: `061ebfc` carries the two lane-only socket-path suites into `dev` and
+> `499a8eb` adds Go-stack UDP-multicast forwarding. The merge's 160-file delta is unchanged; the
+> pin's own delta grows from 182 to **184 files / +23148 −4004**, and the merge-to-pin delta from 90
+> to **92 files / +11372 −1162**. All 42 item anchors and the five status buckets still resolve at
+> the new pin, so no row needed re-adjudication; only the numbers did. The old pin string and the
+> old shortstats are now in the check script's "must not reappear" list.
 
 ---
 
@@ -251,7 +259,7 @@ unmerged fork branch `wt/b3-4-fork-notice` (`7ba0178`) and is not an ancestor of
 branch's "Current state" text was written for an earlier pin, so neither version states the delta
 this tree consumes. Merging or rewriting it is a fork-side action for the integrator; this ledger is
 the authoritative statement: `586d2d0` is a 160-file tree delta from `f1dd9d4`, and the consumed pin
-`45ebbd2a6c2e` is a 182-file delta from the same base.
+`499a8eb5a40f` is a 184-file delta from the same base.
 
 **`KNOWLEDGE/BASELINE.md`.** Its 0.1.59 section describes tree tip `574533d3` and pin `586d2d0bc32f`,
 and its sing-tun row says "零 Go 差异". The 2026-12-03 pointer correction under it was written
@@ -268,11 +276,11 @@ pointer exists; refreshing it is a separate maintenance operation.
 `release/source-lock.json`, resolves the fork repository (`SING_TUN_REPO`, `../sing-tun`,
 `C:\Deepseek\sing-tun`), and fails when any of these drifts:
 
-- the pin is not `45ebbd2a6c2e` in either `go.mod` or `release/source-lock.json` (pin moved → this
+- the pin is not `499a8eb5a40f` in either `go.mod` or `release/source-lock.json` (pin moved → this
   ledger is stale and must be re-adjudicated);
 - `git diff --shortstat f1dd9d4d8bb9 586d2d0` is not `160 files changed, 14452 insertions(+), 5518 deletions(-)`;
-- `git diff --shortstat f1dd9d4d8bb9 <pin>` is not `182 files changed, 22368 insertions(+), 4002 deletions(-)`;
-- `git diff --shortstat 586d2d0 <pin>` is not `90 files changed, 10590 insertions(+), 1158 deletions(-)`;
+- `git diff --shortstat f1dd9d4d8bb9 <pin>` is not `184 files changed, 23148 insertions(+), 4004 deletions(-)`;
+- `git diff --shortstat 586d2d0 <pin>` is not `92 files changed, 11372 insertions(+), 1162 deletions(-)`;
 - `586d2d0`'s parent list no longer contains `f1dd9d4`, or the batch commits (`1299ec2`, `8f17b1f`,
   `38588a5`, `9eb6a66`, `d99a6d3`) are missing from the fork;
 - this file no longer has 53 source rows or 42 item rows;

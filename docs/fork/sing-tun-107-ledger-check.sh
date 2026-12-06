@@ -2,8 +2,8 @@
 #
 # Assert that docs/fork/sing-tun-107-ledger.md still describes the tree it claims to describe.
 #
-# The ledger says the sing-tun merge carried 160 files, the consumed pin carries 162, and the pin
-# added 65 more; that the 53 deferred admission rows collapse into 42 items; that those items split
+# The ledger says the sing-tun merge carried 160 files, the consumed pin carries 184, and the pin
+# added 92 more; that the 53 deferred admission rows collapse into 42 items; that those items split
 # 15 closed at B1 / 5 closed by B2-1 / 11 by B2-2 / 4 by B2-3 / 7 open; and that every item's
 # evidence anchor resolves at the pin. Every one of those numbers and anchors is hardcoded here ON
 # PURPOSE: when the pin moves or the fork's history is rewritten, this script fails instead of
@@ -59,7 +59,7 @@ command -v git >/dev/null 2>&1 || fail_env "git is not on PATH"
 [ -f "$root/go.mod" ] || fail_env "go.mod not found under $root"
 [ -f "$root/release/source-lock.json" ] || fail_env "release/source-lock.json not found under $root"
 
-expected_pin="45ebbd2a6c2e"
+expected_pin="499a8eb5a40f"
 upstream_base="f1dd9d4d8bb9"
 merge_commit="586d2d0bc32f"
 # The fork commits the ledger's per-item columns name: B1's recheck pin and pin fix, then the three
@@ -141,10 +141,10 @@ expect_shortstat "f1dd9d4..586d2d0 (the merge)" "$upstream_base" "$merge_commit"
 	"160 files changed, 14452 insertions(+), 5518 deletions(-)"
 # The commit this tree consumes.
 expect_shortstat "f1dd9d4..$expected_pin (the pin)" "$upstream_base" "$expected_pin" \
-	"182 files changed, 22377 insertions(+), 4004 deletions(-)"
+	"184 files changed, 23148 insertions(+), 4004 deletions(-)"
 # What the pin added on top of the merge.
 expect_shortstat "586d2d0..$expected_pin" "$merge_commit" "$expected_pin" \
-	"90 files changed, 10601 insertions(+), 1162 deletions(-)"
+	"92 files changed, 11372 insertions(+), 1162 deletions(-)"
 
 # Ancestry is not content: f1dd9d4 must be a parent AND the tree must still differ.
 if ! fg rev-list --parents -n 1 "$merge_commit" | grep -q " $upstream_base"; then
@@ -228,9 +228,13 @@ if [ "$unknown_status" != "0" ]; then
 fi
 echo "PASS status: every item row uses one of the five tokens"
 
-# The superseded pin and the superseded counts must not come back. These literals are the previous
+# The superseded pin's shortstats must not come back. These literals are the previous
 # adjudication's numbers; a ledger that still carries them is describing the old pin again.
-for stale in "583a76e" "156 files changed" "14989 insertions" "2374 insertions"; do
+# The superseded PIN STRING is deliberately not in this list: the ledger keeps a dated note that
+# records the move, and the strict "Current pin" cell assertion below is what makes a stale
+# declaration fail. A blanket grep would forbid recording history at all.
+for stale in "583a76e" "156 files changed" "14989 insertions" "2374 insertions" \
+	"182 files changed" "22377 insertions" "90 files changed" "10601 insertions"; do
 	if grep -qF -e "$stale" "$ledger"; then
 		fail "the ledger still contains the superseded value '$stale'"
 	fi
@@ -299,9 +303,9 @@ echo "PASS stale: the superseded pin and file counts are gone"
 # The final numbers must also be present in the prose a reader trusts, not only in this script.
 grep -qF "160 files changed, 14452 insertions(+), 5518 deletions(-)" "$ledger" ||
 	fail "the ledger no longer states the merge delta"
-grep -qF "182 files changed, 22377 insertions(+), 4004 deletions(-)" "$ledger" ||
+grep -qF "184 files changed, 23148 insertions(+), 4004 deletions(-)" "$ledger" ||
 	fail "the ledger no longer states the pin delta"
-grep -qF "90 files changed, 10601 insertions(+), 1162 deletions(-)" "$ledger" ||
+grep -qF "92 files changed, 11372 insertions(+), 1162 deletions(-)" "$ledger" ||
 	fail "the ledger no longer states the merge-to-pin delta"
 echo "PASS prose: the three deltas are written down"
 
@@ -388,5 +392,5 @@ if [ "$anchor_rows" != "44" ]; then
 fi
 echo "PASS anchors: 42/42 item rows resolve at $expected_pin (44 assertions)"
 
-echo "PASS: sing-tun-107 ledger matches pin $expected_pin 闁?deltas 160/182/90 files, 53 source rows," \
+echo "PASS: sing-tun-107 ledger matches pin $expected_pin 闁?deltas 160/184/92 files, 53 source rows," \
 	"42 items split 15 closed at B1 / 5 by B2-1 / 11 by B2-2 / 4 by B2-3 / 7 open, all 42 anchors at the pin"
