@@ -1,8 +1,43 @@
 # 基线（Baseline）
 
+## 0.1.60 依赖 pin 校准（2026-12-06）
+
+本段是当前入口：它只校准**依赖 pin 表**。下一段标题仍是 0.1.59，那段记录的是 0.1.59 的发布身份、上游祖先与「覆盖不到的范围」，仍然有效，**不因本段重写**；但它的 pin 表属于 0.1.59 树 tip，已不是当前消费。
+
+| | |
+|---|---|
+| 版本 | `release/JIEJIE_VERSION` = `0.1.60`，`release/source-lock.json` 的 `release_version` 同值 |
+| 发布身份 | **`v0.1.60` 尚未打 tag**（`git tag -l 'v0.1.60'` 无输出，`git cat-file -t v0.1.60` 报 not a valid object）。当前验收目标仍是上一发布 `v0.1.59`：tag 对象 `490ee019bdd3` 剥离到 `42912dab39acbd944642bbabfaaa5b4225353828`，那组 pin 见下一段，未重审 |
+| pin 来源 | `release/source-lock.json`：`go_modules` 10 条 + `clients` 3 条 = **13 条**（`cronet-go` 与 `cronet-go/all` 同 pin，占两条）；`nested` 的 `clients/desktop/dashboard` 单列在下表之后 |
+| 校准范围 | 只换 pin 表；0.1.59 之后的模块正文、行为与平台增量**未**在本轮重审（见下一段「这一节覆盖不到的范围」） |
+
+### 0.1.60 依赖 pin（13 条）
+
+下表逐条抄自 0.1.60 的 `release/source-lock.json`，并与 `go.mod` 的 `replace` 逐条对照（10 条 Go replace + 3 条子仓 gitlink）。**它不是 `v0.1.59` tag 的 pin**：tag 剥离 `42912dab3` 对应的是 0.1.59 的锁集，逐条见下一段。
+
+| 模块 | pin | 说明 |
+|---|---|---|
+| `github.com/sagernet/sing` | `dd446587d3fa` | 内容合并 |
+| `github.com/sagernet/sing-tun` | `499a8eb5a40f` | **仅祖先记录**：107 条中 53 条 `DEFERRED`，逐项锚点见 [sing-tun-107 台账](../docs/fork/sing-tun-107-ledger.md) |
+| `github.com/sagernet/sing-quic` | `b1bdd25bdc71` | 内容合并（`PacketInfo` 适配） |
+| `github.com/sagernet/quic-go` | `5dcec28705e3` | 内容合并（169 文件） |
+| `github.com/metacubex/utls` | `66ffa90de8c2` | behind 0，无需合并 |
+| `github.com/sagernet/wireguard-go` | `6e9469b264c1` | **保持旧 pin**：新分支改了 `tun.Device.Read`，会破钉住的 tailscale |
+| `github.com/sagernet/sing-anytls` | `63e840ef247f` | 仅祖先记录（上游那条已被 `f386524` 超集覆盖） |
+| `github.com/enfein/mieru/v3` | `68aa038ab582` | 内容合并（`HashPassword` 拆分 + 关闭状态机） |
+| `github.com/sagernet/cronet-go` | `956013155a1e` | 生成线已按 Go 1.27.4 cgo/link 修复重建；29 个原生归档与根模块同一提交 |
+| `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin，`go_modules` 的第二条 |
+| `clients/apple` | `06ea0f37244c441cac36f0d798c53eadf99657ac` | 子仓 gitlink（Apple 客户端 pin） |
+| `clients/android` | `dbf3c0f82cf316b95f6b5ff754482274fd08c4ff` | 内存取证链 `feat/memory-trim-wiring` 的 pin（main 为 `9816e00`） |
+| `clients/desktop` | `7b682595fa982d1393cba14fb2edf24bf04eda4b` | `policy=report`，落后 6 个 Linux 打包文件 |
+
+`nested`：`clients/desktop/dashboard` = `63a68d8cb2a7e18494b4022c70bbef2e5753014e`（不在这 13 条内，单独列出）。
+
+> 这张表由 `scripts/ci/check-knowledge-facts.py` 门禁守着：锁里每一条 pin 都必须在本文件里与它所属的模块/子仓名出现在同一行，否则门禁失败。换锁时忘了同步这里，会被当场拦住。
+
 ## 0.1.59 上游融合基线（2026-12-02）
 
-本节是当前入口。它替换「最新基线」的位置，但**不撤销**下方 0.1.46 及更早章节的固定目标——那些章节仍按各自目标
+本段记录 0.1.59 的发布身份与彼时 pin 表（当前 pin 表见上一段）。它替换「最新基线」的位置，但**不撤销**下方 0.1.46 及更早章节的固定目标——那些章节仍按各自目标
 计算增量。
 
 | | |

@@ -112,6 +112,31 @@ def strip_code(text):
     return text.replace(BT, "")
 
 
+def pin_table_problems(repo, lock):
+    """Every pin the release lock freezes must be named next to its own module in BASELINE.
+
+    The module table is prose, hand-copied from `release/source-lock.json`; nothing made the two
+    agree. A lock bump that skipped the table left a page that named the previous baseline's pins
+    while every sentence in it stayed true - the drift this gate exists for. The pairing matters:
+    a pin that moved to another module is as wrong as a pin that is missing.
+    """
+    lines = read(repo, BASELINE).splitlines()
+    entries = [(entry.get("module") or "?", entry.get("pinned") or "")
+               for entry in lock.get("go_modules") or []]
+    entries += [(entry.get("path") or "?", entry.get("pinned") or "")
+                for entry in lock.get("clients") or []]
+    problems = []
+    for name, pinned in entries:
+        if not pinned:
+            continue
+        prefix = pinned[:12]
+        if any(name in line and prefix in line for line in lines):
+            continue
+        problems.append("%s pins %s at %s, but no line in %s names that module with that pin: "
+                        "the module table is stale" % (LOCK, name, prefix, BASELINE))
+    return problems
+
+
 def evaluate(repo):
     problems = []
     notes = []
@@ -129,6 +154,9 @@ def evaluate(repo):
     if tree_version and locked_version != version_text:
         problems.append("%s says %s but %s records release %r; the lock must be regenerated"
                         % (VERSION_FILE, version_text, LOCK, locked_version))
+
+    # -- 1b. the lock's pins are the ones the module table names ------------------------------
+    problems.extend(pin_table_problems(repo, lock))
 
     # -- 2. the README's entry table ---------------------------------------------------------
     readme = read(repo, README)
