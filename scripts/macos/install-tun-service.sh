@@ -5,11 +5,14 @@
 #
 #   It is the one-time "administrator explicitly names the owner" action. It:
 #     1. validates the request and the existing installation BEFORE writing,
-#     2. stages the product core, the supervisor, the configuration, the owner
+#     2. takes the PRE-EXISTING launchd job's real state and stops it, confirming
+#        the stop, before staging anything; an unreadable or unconfirmed state
+#        aborts with zero writes,
+#     3. stages the product core, the supervisor, the configuration, the owner
 #        record and the launchd definition together,
-#     3. swaps the staged files into place as one upgrade, rolling the previous
+#     4. swaps the staged files into place as one upgrade, rolling the previous
 #        files back if any step after the first swap fails,
-#     4. restarts the launchd daemon against the new definition.
+#     5. starts the launchd daemon against the new definition.
 #
 #   Nothing here needs an Apple Developer certificate. The signature is ad-hoc and
 #   exists because the kernel requires *a* signature, not because anything trusts
@@ -29,7 +32,10 @@
 #
 #   A failed upgrade leaves the previous installation usable: files staged but not
 #   yet swapped are discarded, and files already swapped are restored from a
-#   hardlinked backup. The previous launchd daemon is restarted if it was stopped.
+#   hardlinked backup. The previous launchd job was stopped before the first swap,
+#   so it is restarted after every affected path was restored - and only then. A
+#   failed fresh install deletes the files it created and names any path it could
+#   not delete; it never asks the operator to bootstrap this run's own definition.
 #
 # USAGE
 #   sudo ./scripts/macos/install-tun-service.sh \
@@ -97,13 +103,25 @@ staging=""
 backup=""
 plist_backup=""
 created_install_dir=0
+# launchd_stopped is 1 ONLY when a pre-existing job was booted out and its
+# absence confirmed before the first swap. It is not a "we touched launchd"
+# flag: it answers "was there a previous job that cleanup must put back?".
 launchd_stopped=0
+# Set immediately before the replacement job is bootstrapped. From then on a
+# loaded job may exist even if the bootstrap call itself failed.
+job_activation_attempted=0
 swapping=0
 core_swapped=0
 supervisor_swapped=0
 config_swapped=0
 owner_swapped=0
 plist_swapped=0
+# Paths this run created (no previous file) and removed, and paths it created
+# but could not remove. They are reported separately from the kept backups:
+# a created path must be DELETED on failure, never "restored" and never
+# bootstrapped as if it were the previous definition.
+created_removed_list=""
+created_kept_list=""
 
 # restore_path puts one active path back to what it was before the swap: the
 # backup if there was an old file, nothing if the file is new in this install.
@@ -114,9 +132,17 @@ plist_swapped=0
 rollback_failed=0
 restore_path() { # active path, backup path
   if [ ! -e "$2" ]; then
-    if ! rm -f "$1"; then
+    # No backup: this path is NEW in this install, so a rollback deletes it.
+    if [ ! -e "$1" ]; then
+      return
+    fi
+    if rm -f "$1"; then
+      created_removed_list="${created_removed_list}${1}"$'\n'
+    else
       rollback_failed=1
+      created_kept_list="${created_kept_list}${1}"$'\n'
       echo "error: ROLLBACK FAILED removing $1, which this install created" >&2
+      echo "       it is still at: $1" >&2
     fi
     return
   fi
@@ -147,40 +173,83 @@ restore_path() { # active path, backup path
   fi
 }
 
+# launchd_job_state answers the only question a rollback may not guess about:
+# is the job loaded right now? `launchctl print` failing is NOT proof of absence -
+# it fails for permissions and transport reasons too - so only its documented
+# "Could not find service" error is `absent`; every other failure is `unknown`.
+launchd_job_state() {
+  local out
+  if out="$(launchctl print "system/${LABEL}" 2>&1)"; then
+    printf 'loaded\n'
+    return 0
+  fi
+  case "$out" in
+    *"Could not find service"*|*"could not find service"*)
+      printf 'absent\n' ;;
+    *)
+      printf 'unknown\n' ;;
+  esac
+}
+
+restart_previous_job() {
+  if ! launchctl bootstrap system "$PLIST"; then
+    echo "error: the previous installation was restored, but launchd did not load it;" >&2
+    echo "       run: sudo launchctl bootstrap system '$PLIST'" >&2
+    return 1
+  fi
+  if ! launchctl kickstart -k "system/${LABEL}"; then
+    echo "error: the previous installation was restored and loaded, but launchd did not start it;" >&2
+    echo "       run: sudo launchctl kickstart -k 'system/${LABEL}'" >&2
+    return 1
+  fi
+  return 0
+}
+
 cleanup() {
   local status=$?
   set +e
-  local stop_verified=0
+  local stop_verified=1
+  local state_after_stop=""
   if [ "$swapping" -eq 1 ]; then
     # A rollback must not mutate payload files while a job is running against
-    # them, and it must not (re)start anything until the payload is whole. So:
-    # first take the replacement job down (whether or not we got as far as
-    # bootstrapping it - an already-loaded job is exactly the state that broke
-    # the first recovery attempt), then restore files, then start the old job
-    # only if every restore actually landed.
-    if [ "$launchd_stopped" -eq 1 ]; then
+    # them. The previous job was already stopped (and its absence confirmed)
+    # before the first swap; here the only job that can be loaded is the
+    # replacement this run bootstrapped. Take it down and CONFIRM the state
+    # before deciding whether any file may be touched.
+    if [ "$job_activation_attempted" -eq 1 ]; then
       launchctl bootout "system/${LABEL}" >/dev/null 2>&1 || true
-      # A failed bootout is not a stopped job. Confirm the absence before
-      # touching the payload: if the job is still loaded, restoring files would
-      # rewrite the files it is running from AND we would report a "down"
-      # service that is in fact still up.
-      if ! launchctl print "system/${LABEL}" >/dev/null 2>&1; then
-        stop_verified=1
+      state_after_stop="$(launchd_job_state)"
+      if [ "$state_after_stop" != "absent" ]; then
+        stop_verified=0
       fi
-      if [ "$stop_verified" -eq 0 ]; then
-        echo "error: could not stop system/${LABEL}; the running job was left on the" >&2
-        echo "       NEW payload and no file was restored over it." >&2
-        echo "       the installation is at the NEW version and coherent; the" >&2
-        echo "       previous files are kept in: $backup" >&2
-        [ -e "$plist_backup" ] && echo "       the previous launchd definition is kept in: $plist_backup" >&2
-        echo "       to roll back by hand: stop it first, then restore:" >&2
+    fi
+    if [ "$stop_verified" -eq 0 ]; then
+      # No copy, delete or bootstrap is printed as runnable here: each one is
+      # gated behind confirming the job is gone, because copying over a job
+      # that is still loaded (or in a state we could not determine) is how the
+      # payload and the report both become false.
+      echo "error: could not stop system/${LABEL} or confirm that it is gone." >&2
+      echo "       the running job was left on the NEW payload and no file was restored over it." >&2
+      echo "       the installation is at the NEW version and coherent; the previous files are kept in: $backup" >&2
+      [ -e "$plist_backup" ] && echo "       the previous launchd definition is kept in: $plist_backup" >&2
+      echo "       nothing may be copied, deleted or bootstrapped until the job is confirmed gone." >&2
+      if [ "$state_after_stop" = "loaded" ]; then
+        echo "       the job is still loaded. stop it, then confirm it is gone:" >&2
         echo "         sudo launchctl bootout 'system/${LABEL}'" >&2
-        echo "         sudo cp -a '$backup/.' '$INSTALL_DIR'/" >&2
-        [ -e "$plist_backup" ] && echo "         sudo cp -p '$plist_backup' '$PLIST'" >&2
-        echo "         sudo launchctl bootstrap system '$PLIST'" >&2
-        [ -n "$staging" ] && rm -rf "$staging"
-        exit "$status"
+        echo "         sudo launchctl print 'system/${LABEL}'   # continue only when this reports \"Could not find service\"" >&2
+      else
+        echo "       the job state could not be determined. check it first:" >&2
+        echo "         sudo launchctl print 'system/${LABEL}'   # loaded -> stop it; \"Could not find service\" -> continue" >&2
+        echo "         sudo launchctl bootout 'system/${LABEL}' # only if the print above says the job is loaded" >&2
+        echo "         sudo launchctl print 'system/${LABEL}'   # continue only when this reports \"Could not find service\"" >&2
       fi
+      echo "       only after the job is confirmed absent, restore the previous files:" >&2
+      echo "         sudo cp -a '$backup/.' '$INSTALL_DIR'/" >&2
+      [ -e "$plist_backup" ] && echo "         sudo cp -p '$plist_backup' '$PLIST'" >&2
+      echo "       do not bootstrap anything until every copy above has succeeded and been verified;" >&2
+      echo "       then re-run this installer." >&2
+      [ -n "$staging" ] && rm -rf "$staging"
+      exit "$status"
     fi
     # Reverse activation order: the launchd definition first, then the files it
     # points at.
@@ -191,14 +260,24 @@ cleanup() {
     if [ "$core_swapped" -eq 1 ]; then restore_path "$CORE_TARGET" "$backup/sing-box"; fi
     if [ "$rollback_failed" -eq 0 ]; then
       if [ "$launchd_stopped" -eq 1 ]; then
-        if ! launchctl bootstrap system "$PLIST" >/dev/null 2>&1; then
-          echo "error: the previous installation was restored but launchd did not restart it;" >&2
-          echo "       run: sudo launchctl bootstrap system '$PLIST'" >&2
-        else
-          launchctl kickstart -k "system/${LABEL}" >/dev/null 2>&1 || true
+        # Restart only after EVERY affected path was restored; restart_previous_job
+        # reports a bootstrap or kickstart failure instead of swallowing it.
+        if restart_previous_job; then
+          echo "error: the upgrade did not complete; the previous installation was restored" >&2
         fi
+      elif [ "$record_present" -eq 0 ]; then
+        echo "error: the install did not complete; every file this run created was removed and no service was left loaded" >&2
+      else
+        echo "error: the upgrade did not complete; the previous installation was restored (no service was loaded at the start, so none was started)" >&2
       fi
-      echo "error: the upgrade did not complete; the previous installation was restored" >&2
+    fi
+  fi
+  # A failure before the first swap (staging, signing, owner record) left the
+  # previous job stopped during preflight; put it back, because the active files
+  # were never touched.
+  if [ "$status" -ne 0 ] && [ "$swapping" -eq 0 ] && [ "$launchd_stopped" -eq 1 ]; then
+    if restart_previous_job; then
+      echo "error: the install did not complete; the previous installation was restarted" >&2
     fi
   fi
   # The backup is the ONLY way to finish a failed rollback by hand, so it
@@ -207,30 +286,58 @@ cleanup() {
   if [ "$rollback_failed" -eq 1 ]; then
     kept_plist=0
     if [ "$plist_swapped" -eq 1 ] && [ -e "$plist_backup" ]; then kept_plist=1; fi
-    echo "error: the previous installation could NOT be fully restored." >&2
-    if [ "$launchd_stopped" -eq 1 ] && [ "$stop_verified" -eq 1 ]; then
-      echo "       the service is DOWN: it was stopped and was not restarted, because" >&2
-      echo "       starting it against a half-restored payload is worse than leaving it off." >&2
+    plist_created_kept=0
+    if [ "$plist_swapped" -eq 1 ] && [ ! -e "$plist_backup" ] && [ -e "$PLIST" ]; then plist_created_kept=1; fi
+    if [ "$record_present" -eq 0 ]; then
+      echo "error: this fresh install failed and could NOT remove every file it created." >&2
     else
-      echo "       this run never stopped the service (the failure happened before" >&2
-      echo "       launchd was touched), so whatever was loaded is still loaded." >&2
+      echo "error: the previous installation could NOT be fully restored." >&2
     fi
-    echo "       files kept in: $backup" >&2
+    if [ "$job_activation_attempted" -eq 1 ]; then
+      echo "       the service is DOWN: the replacement job was stopped and confirmed gone, and" >&2
+      echo "       it was not started, because starting it against a half-restored payload is" >&2
+      echo "       worse than leaving it off." >&2
+    elif [ "$launchd_stopped" -eq 1 ]; then
+      echo "       the service is DOWN: the previous job was stopped before the swap and was" >&2
+      echo "       not restarted, because starting it against a half-restored payload is" >&2
+      echo "       worse than leaving it off." >&2
+    else
+      echo "       no job was loaded by this run and none was started." >&2
+    fi
+    [ -n "$backup" ] && echo "       files kept in: $backup" >&2
     if [ "$kept_plist" -eq 1 ]; then
       echo "       previous launchd definition kept in: $plist_backup" >&2
-    else
-      echo "       the previous launchd definition is already back at: $PLIST" >&2
     fi
-    # Stop before copying: copying under a running job is exactly the mistake
-    # this whole block exists to prevent. Copy, then start.
-    echo "       recover with:" >&2
-    echo "         sudo launchctl bootout 'system/${LABEL}' 2>/dev/null || true" >&2
-    echo "         sudo cp -a '$backup/.' '$INSTALL_DIR'/" >&2
-    if [ "$kept_plist" -eq 1 ]; then
-      echo "         sudo cp -p '$plist_backup' '$PLIST'" >&2
+    if [ -n "$created_removed_list" ]; then
+      echo "       this run's created files that were removed:" >&2
+      while IFS= read -r removed_path; do
+        [ -n "$removed_path" ] || continue
+        echo "         $removed_path" >&2
+      done <<< "$created_removed_list"
     fi
-    echo "         sudo launchctl bootstrap system '$PLIST'" >&2
-    echo "       then re-run this installer if you want the new version." >&2
+    if [ -n "$created_kept_list" ]; then
+      echo "       this run created these paths and could NOT remove them:" >&2
+      while IFS= read -r created_path; do
+        [ -n "$created_path" ] || continue
+        echo "         $created_path" >&2
+        echo "         remove it with: sudo rm -f '$created_path'" >&2
+      done <<< "$created_kept_list"
+      echo "       these are NOT previous installation files; do not bootstrap them." >&2
+    fi
+    if [ "$kept_plist" -eq 1 ] || [ -n "$backup" ]; then
+      echo "       the job is confirmed gone; finish the rollback in this order:" >&2
+      if [ -n "$backup" ] && [ -n "$(find "$backup" -type f 2>/dev/null | head -1)" ]; then
+        echo "         sudo cp -a '$backup/.' '$INSTALL_DIR'/" >&2
+      fi
+      if [ "$kept_plist" -eq 1 ]; then
+        echo "         sudo cp -p '$plist_backup' '$PLIST'" >&2
+      fi
+      if [ "$plist_created_kept" -eq 1 ]; then
+        echo "         sudo rm -f '$PLIST'" >&2
+      fi
+      echo "       do not bootstrap any job until every copy and delete above has succeeded" >&2
+      echo "       and been verified; then re-run this installer, which re-checks before starting." >&2
+    fi
   else
     [ -n "$backup" ] && rm -rf "$backup"
     [ -n "$plist_backup" ] && rm -f "$plist_backup"
@@ -369,6 +476,36 @@ if [ "$available_kb" -lt "$required_kb" ]; then
   die "not enough free space in $space_dir: ${available_kb} KiB available, ${required_kb} KiB needed"
 fi
 
+# --- 1b. The job's REAL state, before this run writes anything. --------------
+#
+# The job must not be left running on a half-swapped payload: a swap can fail
+# after the core has been replaced, and an old job booted from the old plist
+# keeps executing the new core from the same path. So the previous job is
+# stopped HERE, before staging, and its absence is CONFIRMED. If the state
+# cannot be determined, or the stop cannot be confirmed, this run writes
+# nothing at all: the payload and whatever the old job is running stay exactly
+# as they were.
+entered_job_state="$(launchd_job_state)"
+case "$entered_job_state" in
+  loaded)
+    if ! launchctl bootout "system/${LABEL}" >/dev/null 2>&1; then
+      if [ "$(launchd_job_state)" != "absent" ]; then
+        die "could not stop system/${LABEL}; refusing to touch the installation and writing nothing (check: sudo launchctl print 'system/${LABEL}')"
+      fi
+    fi
+    if [ "$(launchd_job_state)" != "absent" ]; then
+      die "could not confirm that system/${LABEL} is gone after bootout; refusing to touch the installation and writing nothing (check: sudo launchctl print 'system/${LABEL}')"
+    fi
+    launchd_stopped=1
+    ;;
+  absent)
+    launchd_stopped=0
+    ;;
+  *)
+    die "cannot determine whether system/${LABEL} is loaded; refusing to touch the installation and writing nothing (check: sudo launchctl print 'system/${LABEL}')"
+    ;;
+esac
+
 # --- 2. Stage: every write lands in a private directory first. ---------------
 
 if [ ! -d "$INSTALL_DIR" ]; then
@@ -468,12 +605,15 @@ fi
 plist_swapped=1
 mv -f "$staging/plist" "$PLIST" || die "cannot replace $PLIST"
 
-# --- 4. Restart launchd. On failure the restored files are put back. --------
-
-launchd_stopped=1
-launchctl bootout "system/${LABEL}" >/dev/null 2>&1 || true
-launchctl bootstrap system "$PLIST" || die "launchd refused the new definition"
-launchctl kickstart -k "system/${LABEL}" || die "launchd could not start the new definition"
+# --- 4. Start launchd against the new definition. ---------------------------
+#
+# The pre-existing job (if any) is already stopped and confirmed gone, so a
+# failure from here on has at most the NEW job loaded. job_activation_attempted
+# tells cleanup that it must take that job down, and launchd_stopped tells it
+# whether there is a previous job to restart after the files are restored.
+job_activation_attempted=1
+launchctl bootstrap system "$PLIST" || die "launchd refused the new definition; retry with: sudo launchctl bootstrap system '$PLIST'"
+launchctl kickstart -k "system/${LABEL}" || die "launchd could not start the new definition; retry with: sudo launchctl kickstart -k 'system/${LABEL}'"
 sleep 1
 # Diagnostics only: a failure to print the unit must not roll back an install
 # whose bootstrap and kickstart already succeeded.

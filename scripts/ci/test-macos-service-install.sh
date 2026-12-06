@@ -19,7 +19,7 @@
 # It executes the REAL installer (no copy with its paths text-substituted) against
 # a fixture. Two environment variables override the absolute target paths, and a
 # mock PATH supplies the privileged commands (id, install, chown, codesign,
-# launchctl, sleep, stat, mv). The cases are the upgrade lifecycle, in order:
+# launchctl, sleep, stat, mv, rm). The cases are the upgrade lifecycle, in order:
 #
 #   1. fresh install
 #   2. same-owner install (upgrade) - must succeed, keep the anchor, restart
@@ -27,10 +27,21 @@
 #   4. swap failure mid-activation - the old files must be restored, retry works
 #   5. different owner - must refuse before writing anything
 #   6. active directory not root-owned - must refuse before writing anything
+#   7. rollback that cannot restore - must keep the backup, not claim success
+#   8/9. rollback after launchd was touched, with core / plist restore failures
+#   10. a job that cannot be stopped - no file restored underneath it
+#   11. a job loaded at entry - bootout BEFORE the first swap, then restore
+#   12. a job absent at entry - no bootout, and no previous job restarted
+#   13. a fresh install failure - delete what it created, name what it could not
+#   14. bootout failure at entry - zero writes, zero copies, zero bootstrap
+#   15. `launchctl print` fails with another error - state UNKNOWN, zero writes
+#   16. the same, during cleanup - not treated as stopped
+#   17/18. bootstrap / kickstart of the restored installation fails - reported
 #
 # Case 3's injected failure is in the staging copy; case 4's is the first swap,
 # which is the harder property: files have already been replaced and must be
-# rolled back.
+# rolled back. The launchctl mock models loaded/absent state and distinguishes
+# "could not find service" (absent) from every other print failure (unknown).
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -102,6 +113,26 @@ expect_launchctl_calls() { # name count
   fi
 }
 
+# A per-run marker, so assertions about one case never read another case's
+# launchctl or install calls.
+launchctl_mark() { wc -l < "$launchctl_log" | tr -d ' '; }
+calls_mark() { wc -l < "$calls" | tr -d ' '; }
+after_mark() { # logfile mark
+  tail -n +$(( $2 + 1 )) "$1" 2>/dev/null || true
+}
+job_loaded() { printf 'loaded' > "$launchctl_log.state"; }
+job_absent() { rm -f "$launchctl_log.state"; }
+
+expect_clean_at() { # name dir
+  local leftovers
+  leftovers="$(find "$2" -maxdepth 1 \( -name '.install.*' -o -name '.backup.*' \) 2>/dev/null)"
+  if [ -z "$leftovers" ]; then
+    ok "$1"
+  else
+    bad "$1 (left behind: $leftovers)"
+  fi
+}
+
 # --- fixture -----------------------------------------------------------------
 
 bin="$work/bin"
@@ -169,20 +200,39 @@ SH
 
 cat > "$bin/launchctl" <<'SH'
 #!/usr/bin/env bash
-# Records every call and MODELS the loaded state, because the installer now has
-# to confirm that a bootout actually removed the job before it mutates payload
+# Records every call and MODELS the loaded state, because the installer has to
+# confirm that a bootout actually removed the job before it mutates payload
 # files. State lives in $JIEJIE_TEST_LAUNCHCTL.state ("loaded" / absent).
-#   JIEJIE_TEST_FAIL_BOOTOUT=1     bootout fails and the job stays loaded
-#   JIEJIE_TEST_FAIL_KICKSTART_NEW one-shot kickstart failure of the NEW job
+#   JIEJIE_TEST_FAIL_BOOTOUT_ALWAYS=1  every bootout fails and the job stays loaded
+#   JIEJIE_TEST_FAIL_BOOTOUT=1         bootout fails once this run bootstrapped
+#   JIEJIE_TEST_FAIL_KICKSTART_NEW=1   one-shot kickstart failure of the NEW job
+#   JIEJIE_TEST_FAIL_KICKSTART_AT=N    the Nth kickstart of this run fails
+#   JIEJIE_TEST_FAIL_BOOTSTRAP_AT=N    the Nth bootstrap of this run fails
+#   JIEJIE_TEST_PRINT_UNKNOWN=1        print fails with a non-"could not find" error
+#   JIEJIE_TEST_PRINT_UNKNOWN_AFTER_BOOTSTRAP=1
+#                                      the same, but only after this run bootstrapped
 printf '%s\n' "$*" >> "$JIEJIE_TEST_LAUNCHCTL"
+printf 'launchctl %s\n' "$*" >> "$JIEJIE_TEST_CALLS"
 state="$JIEJIE_TEST_LAUNCHCTL.state"
+count_of() { local file="$1" n=0; [ -f "$file" ] && n="$(cat "$file")"; printf '%s' "$n"; }
 case "${1:-}" in
   bootstrap)
+    n=$(( $(count_of "$JIEJIE_TEST_LAUNCHCTL.bootstrap-count") + 1 ))
+    printf '%s' "$n" > "$JIEJIE_TEST_LAUNCHCTL.bootstrap-count"
+    if [ "${JIEJIE_TEST_FAIL_BOOTSTRAP_AT:-}" = "$n" ]; then
+      echo "launchctl: simulated bootstrap failure" >&2
+      exit 1
+    fi
     printf 'loaded' > "$state"
+    : > "$JIEJIE_TEST_LAUNCHCTL.bootstrapped"
     exit 0
     ;;
   bootout)
-    if [ "${JIEJIE_TEST_FAIL_BOOTOUT:-}" = 1 ]; then
+    if [ "${JIEJIE_TEST_FAIL_BOOTOUT_ALWAYS:-}" = 1 ]; then
+      echo "launchctl: simulated bootout failure" >&2
+      exit 1
+    fi
+    if [ "${JIEJIE_TEST_FAIL_BOOTOUT:-}" = 1 ] && [ -e "$JIEJIE_TEST_LAUNCHCTL.bootstrapped" ]; then
       echo "launchctl: simulated bootout failure" >&2
       exit 1
     fi
@@ -190,11 +240,25 @@ case "${1:-}" in
     exit 0
     ;;
   print)
+    if [ "${JIEJIE_TEST_PRINT_UNKNOWN:-}" = 1 ]; then
+      echo "launchctl: operation not permitted" >&2
+      exit 1
+    fi
+    if [ "${JIEJIE_TEST_PRINT_UNKNOWN_AFTER_BOOTSTRAP:-}" = 1 ] && [ -e "$JIEJIE_TEST_LAUNCHCTL.bootstrapped" ]; then
+      echo "launchctl: operation not permitted" >&2
+      exit 1
+    fi
     [ -f "$state" ] && exit 0
-    echo "launchctl: no such service" >&2
+    echo "Could not find service \"${2:-}\" in domain for system" >&2
     exit 1
     ;;
   kickstart)
+    n=$(( $(count_of "$JIEJIE_TEST_LAUNCHCTL.kickstart-count") + 1 ))
+    printf '%s' "$n" > "$JIEJIE_TEST_LAUNCHCTL.kickstart-count"
+    if [ "${JIEJIE_TEST_FAIL_KICKSTART_AT:-}" = "$n" ]; then
+      echo "launchctl: simulated kickstart failure" >&2
+      exit 1
+    fi
     if [ "${JIEJIE_TEST_FAIL_KICKSTART_NEW:-}" = 1 ]; then
       if [ ! -e "$JIEJIE_TEST_LAUNCHCTL.kickstart-failed" ]; then
         : > "$JIEJIE_TEST_LAUNCHCTL.kickstart-failed"
@@ -251,7 +315,24 @@ if [ -n "$backup" ] && [ "${JIEJIE_TEST_FAIL_RESTORE:-}" = "$(basename "$target"
   echo "mv: simulated failure restoring $target" >&2
   exit 1
 fi
+printf 'mv %s\n' "$target" >> "$JIEJIE_TEST_CALLS"
 exec "$JIEJIE_TEST_REAL_MV" "$@"
+SH
+
+cat > "$bin/rm" <<'SH'
+#!/usr/bin/env bash
+# Real rm, except one exact path can fail to be removed, for the fresh-install
+# failure whose cleanup must delete its own plist but cannot.
+set -eu
+last=""
+for arg in "$@"; do
+  case "$arg" in -*) ;; *) last="$arg" ;; esac
+done
+if [ -n "${JIEJIE_TEST_FAIL_RM_PATH:-}" ] && [ "$last" = "$JIEJIE_TEST_FAIL_RM_PATH" ]; then
+  echo "rm: simulated failure removing $last" >&2
+  exit 1
+fi
+exec "$JIEJIE_TEST_REAL_RM" "$@"
 SH
 
 # The rollback copies a backup back over the active path (cp -p), because a
@@ -280,6 +361,7 @@ SH
 chmod +x "$bin"/*
 real_mv="$(command -v mv)"
 real_cp="$(command -v cp)"
+real_rm="$(command -v rm)"
 
 cat > "$supervisor" <<'SH'
 #!/usr/bin/env bash
@@ -315,26 +397,62 @@ SH
 chmod +x "$supervisor"
 
 run_install() {
-  # Each run gets its own one-shot kickstart fault: the sentinel is what makes the
-  # injected failure fire exactly once, and it must not leak into the next case (a
-  # leaked sentinel makes a following case succeed unexpectedly).
-  rm -f "$launchctl_log.kickstart-failed" 2>/dev/null || true
+  # Each run gets its own one-shot kickstart fault and its own launchd
+  # per-run sentinels: the sentinel is what makes an injected failure fire
+  # exactly once and scope it to this run, and it must not leak into the next
+  # case (a leaked sentinel makes a following case succeed unexpectedly).
+  local dir="${run_dir:-$installed}"
+  local pl="${run_plist:-$plist}"
+  local cl="${run_calls:-$calls}"
+  local ll="${run_launchctl_log:-$launchctl_log}"
+  rm -f "$ll.kickstart-failed" 2>/dev/null || true
+  rm -f "$ll.bootstrapped" 2>/dev/null || true
+  rm -f "$ll.bootstrap-count" 2>/dev/null || true
+  rm -f "$ll.kickstart-count" 2>/dev/null || true
   PATH="$bin:$PATH" \
-  JIEJIE_INSTALL_DIR="$installed" \
-  JIEJIE_PLIST="$plist" \
-  JIEJIE_TEST_CALLS="$calls" \
-  JIEJIE_TEST_LAUNCHCTL="$launchctl_log" \
+  JIEJIE_INSTALL_DIR="$dir" \
+  JIEJIE_PLIST="$pl" \
+  JIEJIE_TEST_CALLS="$cl" \
+  JIEJIE_TEST_LAUNCHCTL="$ll" \
   JIEJIE_TEST_REAL_MV="$real_mv" \
   JIEJIE_TEST_REAL_CP="$real_cp" \
+  JIEJIE_TEST_REAL_RM="$real_rm" \
   JIEJIE_TEST_FAIL_INSTALL="${JIEJIE_TEST_FAIL_INSTALL:-}" \
   JIEJIE_TEST_FAIL_ACTIVATE="${JIEJIE_TEST_FAIL_ACTIVATE:-}" \
   JIEJIE_TEST_STAT_BAD_PATH="${JIEJIE_TEST_STAT_BAD_PATH:-}" \
   JIEJIE_TEST_FAIL_RESTORE="${JIEJIE_TEST_FAIL_RESTORE:-}" \
   JIEJIE_TEST_FAIL_KICKSTART_NEW="${JIEJIE_TEST_FAIL_KICKSTART_NEW:-}" \
+  JIEJIE_TEST_FAIL_KICKSTART_AT="${JIEJIE_TEST_FAIL_KICKSTART_AT:-}" \
+  JIEJIE_TEST_FAIL_BOOTSTRAP_AT="${JIEJIE_TEST_FAIL_BOOTSTRAP_AT:-}" \
   JIEJIE_TEST_FAIL_BOOTOUT="${JIEJIE_TEST_FAIL_BOOTOUT:-}" \
+  JIEJIE_TEST_FAIL_BOOTOUT_ALWAYS="${JIEJIE_TEST_FAIL_BOOTOUT_ALWAYS:-}" \
+  JIEJIE_TEST_FAIL_RM_PATH="${JIEJIE_TEST_FAIL_RM_PATH:-}" \
+  JIEJIE_TEST_PRINT_UNKNOWN="${JIEJIE_TEST_PRINT_UNKNOWN:-}" \
+  JIEJIE_TEST_PRINT_UNKNOWN_AFTER_BOOTSTRAP="${JIEJIE_TEST_PRINT_UNKNOWN_AFTER_BOOTSTRAP:-}" \
   bash "$subject" \
     --binary "$core" --supervisor "$supervisor" --config "$config" --user audit
 }
+
+# A second, entirely empty installation, for the fresh-install failure cases.
+# It has its own launchd state and call logs so nothing from the upgrade
+# sequence leaks into it.
+fresh_root="$work/fresh"
+fresh_installed="$fresh_root/installed"
+fresh_launchd_dir="$fresh_root/LaunchDaemons"
+fresh_plist="$fresh_launchd_dir/io.jiejie.tun-service.plist"
+fresh_calls="$work/fresh-calls.log"
+fresh_launchctl_log="$work/fresh-launchctl.log"
+mkdir -p "$fresh_launchd_dir"
+: > "$fresh_calls"
+: > "$fresh_launchctl_log"
+run_fresh_install() {
+  run_dir="$fresh_installed" \
+  run_plist="$fresh_plist" \
+  run_calls="$fresh_calls" \
+  run_launchctl_log="$fresh_launchctl_log" \
+  run_install
+}
+fresh_launchctl_mark() { wc -l < "$fresh_launchctl_log" | tr -d ' '; }
 
 # --- 1. fresh install --------------------------------------------------------
 
@@ -368,7 +486,7 @@ if [ "$(cat "$installed/owner.json")" = "$record_before" ]; then
 else
   bad "the upgrade rewrote the owner record"
 fi
-expect_launchctl_calls "the upgrade restarted the daemon" 8
+expect_launchctl_calls "the upgrade restarted the daemon" 10
 expect_clean "the upgrade left no staging or backup directory"
 
 # --- 3. copy failure while staging ------------------------------------------
@@ -388,12 +506,12 @@ else
 fi
 expect_content "the previous core is still active after the failed copy" "$installed/sing-box" "core-v2"
 expect_content "the previous config is still active after the failed copy" "$installed/config.json" "config-v2"
-expect_launchctl_calls "the failed copy did not restart the daemon" 8
+expect_launchctl_calls "the failed copy did not restart the daemon" 15
 expect_clean "the failed copy removed its staging directory"
 expect_status "a retry after the failed copy succeeds" 0 run_install
 expect_content "the retry installed the new core" "$installed/sing-box" "core-v3"
 expect_content "the retry installed the new config" "$installed/config.json" "config-v3"
-expect_launchctl_calls "the retry restarted the daemon" 12
+expect_launchctl_calls "the retry restarted the daemon" 21
 
 # --- 4. swap failure mid-activation -----------------------------------------
 
@@ -412,12 +530,12 @@ else
 fi
 expect_content "the rolled-back core is the previous core" "$installed/sing-box" "core-v3"
 expect_content "the previous config survived the failed swap" "$installed/config.json" "config-v3"
-expect_launchctl_calls "the failed swap did not restart the daemon" 12
+expect_launchctl_calls "the failed swap did not restart the daemon" 26
 expect_clean "the failed swap removed its staging and backup directories"
 expect_status "a retry after the failed swap succeeds" 0 run_install
 expect_content "the retry installed the new core after the rollback" "$installed/sing-box" "core-v4"
 expect_content "the retry installed the new config after the rollback" "$installed/config.json" "config-v4"
-expect_launchctl_calls "the retry after the rollback restarted the daemon" 16
+expect_launchctl_calls "the retry after the rollback restarted the daemon" 32
 
 # --- 5. different owner ------------------------------------------------------
 
@@ -441,14 +559,14 @@ if grep -q '"uid": 999' "$installed/owner.json"; then
 else
   bad "the refused run rewrote the owner record"
 fi
-expect_launchctl_calls "the refused run did not restart the daemon" 16
+expect_launchctl_calls "the refused run did not restart the daemon" 32
 expect_clean "the refused run wrote nothing"
 
 # Restore the owner the service was installed for; the upgrade must now work.
 printf '{\n  "uid": 501,\n  "gid": 20,\n  "user_name": "audit",\n  "version": 1\n}\n' > "$installed/owner.json"
 expect_status "the install succeeds again once the owner record matches" 0 run_install
 expect_content "the recovered upgrade installed the new core" "$installed/sing-box" "core-v5"
-expect_launchctl_calls "the recovered upgrade restarted the daemon" 20
+expect_launchctl_calls "the recovered upgrade restarted the daemon" 38
 
 # --- 6. active directory not root-owned -------------------------------------
 
@@ -465,7 +583,7 @@ else
   printf '%s\n' "$failure_out" | sed 's/^/        | /' >&2
 fi
 expect_content "the refused run left the active core alone" "$installed/sing-box" "core-v5"
-expect_launchctl_calls "the refused run did not restart the daemon" 20
+expect_launchctl_calls "the refused run did not restart the daemon" 38
 
 # --- 7. rollback that cannot restore must keep the backup --------------------
 
@@ -505,10 +623,20 @@ if [ "$kept_backups" -ge 1 ]; then
   else
     bad "the surviving backup does not hold the previous core (found: ${kept_core:-none})"
   fi
-  if printf '%s' "$rollback_out" | grep -qF "recover with:"; then
+  if printf '%s' "$rollback_out" | grep -qF "finish the rollback in this order:"; then
     ok "the failure names the recovery command"
   else
     bad "the failure does not name a recovery command"
+  fi
+  if printf '%s' "$rollback_out" | grep -qF "do not bootstrap any job until every copy"; then
+    ok "the failed rollback gates the restart on every restore"
+  else
+    bad "the failed rollback does not gate the restart on the restores"
+  fi
+  if printf '%s' "$rollback_out" | grep -qF "sudo launchctl bootstrap"; then
+    bad "the failed rollback printed a bootstrap command"
+  else
+    ok "the failed rollback prints no bootstrap command"
   fi
 else
   bad "the backup was deleted after a failed rollback"
@@ -526,6 +654,7 @@ find "$installed" -maxdepth 1 -name '.backup.*' -type d -exec rm -rf {} + 2>/dev
 # 8. the core cannot be restored after the job was restarted
 echo
 echo "== 8. a post-activation core restore failure leaves the service down =="
+job_loaded
 printf 'core-v8' > "$core"
 before_calls="$(wc -l < "$launchctl_log" | tr -d ' ')"
 post_core_out=""
@@ -566,20 +695,26 @@ if printf '%s' "$tail_calls" | grep -q 'bootout'; then
 else
   bad "the failed rollback did not bootout before restoring"
 fi
-if printf '%s' "$post_core_out" | grep -qF "sudo launchctl bootout 'system/"; then
-  ok "the recovery instructions handle the job's loaded state"
+if printf '%s' "$post_core_out" | grep -qF "the job is confirmed gone"; then
+  ok "the recovery instructions state the job is already stopped"
 else
-  bad "the recovery instructions do not handle the job's loaded state"
+  bad "the recovery instructions do not state the job is already stopped"
 fi
-# Order matters: stopping first is the whole point. Assert bootout appears before
-# the payload copy in the printed block.
-order_line="$(printf '%s\n' "$post_core_out" | grep -n "recover with:" | head -1 | cut -d: -f1)"
-boot_line="$(printf '%s\n' "$post_core_out" | grep -n "launchctl bootout" | head -1 | cut -d: -f1)"
-copy_line="$(printf '%s\n' "$post_core_out" | grep -n "cp -a '" | head -1 | cut -d: -f1)"
-if [ -n "$boot_line" ] && [ -n "$copy_line" ] && [ "$boot_line" -lt "$copy_line" ]; then
-  ok "the recovery instructions stop the job before copying anything"
+if printf '%s' "$post_core_out" | grep -qF "sudo launchctl bootstrap"; then
+  bad "the failed rollback printed a bootstrap command"
 else
-  bad "the recovery instructions copy before stopping (boot=$boot_line copy=$copy_line recover=$order_line)"
+  ok "the failed rollback prints no bootstrap command"
+fi
+# Order matters: the confirmed-absent statement must precede the payload copy,
+# and the restart must be gated on every restore having succeeded.
+confirm_line="$(printf '%s\n' "$post_core_out" | grep -n "the job is confirmed gone" | head -1 | cut -d: -f1)" || true
+copy_line="$(printf '%s\n' "$post_core_out" | grep -n "cp -a '" | head -1 | cut -d: -f1)" || true
+gate_line="$(printf '%s\n' "$post_core_out" | grep -n "do not bootstrap any job until every copy" | head -1 | cut -d: -f1)" || true
+if [ -n "$confirm_line" ] && [ -n "$copy_line" ] && [ "$confirm_line" -lt "$copy_line" ] &&
+   [ -n "$gate_line" ] && [ "$gate_line" -gt "$copy_line" ]; then
+  ok "the recovery instructions stop, then copy, then gate the restart"
+else
+  bad "the recovery instructions are out of order (confirm=$confirm_line copy=$copy_line gate=$gate_line)"
 fi
 kept_core="$(find "$installed" -maxdepth 2 -path '*/.backup.*/sing-box' -type f 2>/dev/null | head -1)"
 if [ -n "$kept_core" ] && [ "$(cat "$kept_core" 2>/dev/null)" = "core-v7" ]; then
@@ -595,6 +730,7 @@ find "$installed" -maxdepth 1 -name '.backup.*' -type d -exec rm -rf {} + 2>/dev
 # 9. the previous launchd definition cannot be restored
 echo
 echo "== 9. a plist restore failure names the kept definition =="
+job_loaded
 printf 'core-v9' > "$core"
 before_calls="$(wc -l < "$launchctl_log" | tr -d ' ')"
 post_plist_out=""
@@ -611,6 +747,11 @@ if printf '%s' "$post_plist_out" | grep -qF "sudo cp -p"; then
   ok "the recovery instructions restore the previous launchd definition"
 else
   bad "the recovery instructions do not restore the previous launchd definition"
+fi
+if printf '%s' "$post_plist_out" | grep -qF "sudo launchctl bootstrap"; then
+  bad "the plist restore failure printed a bootstrap command"
+else
+  ok "the plist restore failure prints no bootstrap command"
 fi
 kept_plist="$(find "$(dirname "$plist")" -maxdepth 1 -name '.io.jiejie.tun-service.plist.backup.*' -type f 2>/dev/null | head -1)"
 if [ -n "$kept_plist" ]; then
@@ -638,6 +779,7 @@ find "$(dirname "$plist")" -maxdepth 1 -name '.io.jiejie.tun-service.plist.backu
 
 echo
 echo "== 10. a failed bootout leaves the payload alone and says so =="
+job_loaded
 printf 'core-v10' > "$core"
 before_calls="$(wc -l < "$launchctl_log" | tr -d ' ')"
 stuck_out=""
@@ -672,16 +814,387 @@ if [ "$kept_backups" -ge 1 ]; then
 else
   bad "the previous files were deleted although the job could not be stopped"
 fi
-# Recovery order in this path too: stop first, then copy.
-boot_line="$(printf '%s\n' "$stuck_out" | grep -n "launchctl bootout" | head -1 | cut -d: -f1)"
-copy_line="$(printf '%s\n' "$stuck_out" | grep -n "cp -a '" | head -1 | cut -d: -f1)"
+# Recovery order in this path too: stop first, then copy, and only behind an
+# explicit "confirmed absent" gate. The printed block must not hand the operator
+# a bootstrap command that would run against a job whose stop failed.
+boot_line="$(printf '%s\n' "$stuck_out" | grep -n "launchctl bootout" | head -1 | cut -d: -f1)" || true
+gate_line="$(printf '%s\n' "$stuck_out" | grep -n "continue only when this reports" | head -1 | cut -d: -f1)" || true
+copy_line="$(printf '%s\n' "$stuck_out" | grep -n "cp -a '" | head -1 | cut -d: -f1)" || true
 if [ -n "$boot_line" ] && [ -n "$copy_line" ] && [ "$boot_line" -lt "$copy_line" ]; then
   ok "the manual rollback stops the job before copying"
 else
   bad "the manual rollback copies before stopping (boot=$boot_line copy=$copy_line)"
 fi
+if [ -n "$gate_line" ] && [ -n "$copy_line" ] && [ "$gate_line" -lt "$copy_line" ]; then
+  ok "the manual rollback gates the copy on a confirmed-absent job"
+else
+  bad "the manual rollback copies without a confirmed-absent gate (gate=$gate_line copy=$copy_line)"
+fi
+if printf '%s' "$stuck_out" | grep -qF "sudo launchctl bootstrap"; then
+  bad "the stop-failure path printed a bootstrap command"
+else
+  ok "the stop-failure path prints no bootstrap command"
+fi
+if printf '%s' "$stuck_out" | grep -qF "the job state could not be determined"; then
+  bad "the loaded job was reported as an undeterminable state"
+else
+  ok "the loaded job is reported as loaded, not as undeterminable"
+fi
 find "$installed" -maxdepth 1 -name '.backup.*' -type d -exec rm -rf {} + 2>/dev/null || true
 rm -f "$launchctl_log.state"
+
+# --- 11. a job loaded at entry is stopped BEFORE the first swap --------------
+#
+# Codex round 7 reproduced this: a pre-activation failure (the config cannot be
+# activated) left the OLD job running on a MIXED payload - the new core had
+# already replaced the old one, launchd had never been touched, and cleanup
+# claimed the old job was still the coherent previous installation. The job must
+# be booted out, and its absence confirmed, before any active file changes; if
+# the run then fails, the previous files are restored and the old job restarted.
+
+echo
+echo "== 11. a loaded job is stopped before the first swap =="
+job_loaded
+printf 'core-v11' > "$core"
+printf 'config-v11' > "$config"
+ll_mark="$(launchctl_mark)"
+call_mark="$(calls_mark)"
+loaded_out=""
+loaded_rc=0
+loaded_out="$(JIEJIE_TEST_FAIL_ACTIVATE=config.json run_install 2>&1)" || loaded_rc=$?
+loaded_calls="$(after_mark "$launchctl_log" "$ll_mark")"
+loaded_install_calls="$(after_mark "$calls" "$call_mark")"
+if [ "$loaded_rc" -ne 0 ]; then ok "the loaded-job pre-activation failure exits non-zero"; else bad "the loaded-job pre-activation failure exited 0"; fi
+if printf '%s' "$loaded_out" | grep -qF "the previous installation was restored" &&
+   printf '%s' "$loaded_out" | grep -qF "did not complete"; then
+  ok "the loaded-job failure reports the previous installation was restored"
+else
+  bad "the loaded-job failure does not report a restored previous installation"
+  printf '%s\n' "$loaded_out" | sed 's/^/        | /' >&2
+fi
+if [ "$(printf '%s\n' "$loaded_calls" | sed -n '1p')" = "print system/io.jiejie.tun-service" ] &&
+   [ "$(printf '%s\n' "$loaded_calls" | sed -n '2p')" = "bootout system/io.jiejie.tun-service" ] &&
+   [ "$(printf '%s\n' "$loaded_calls" | sed -n '3p')" = "print system/io.jiejie.tun-service" ]; then
+  ok "the job state was read, then bootout, then confirmed before staging"
+else
+  bad "the job was not stopped and confirmed before staging"
+  printf '%s\n' "$loaded_calls" | sed 's/^/        | /' >&2
+fi
+boot_at="$(printf '%s\n' "$loaded_install_calls" | grep -n '^launchctl bootout' | head -1 | cut -d: -f1)" || true
+core_swap_at="$(printf '%s\n' "$loaded_install_calls" | grep -n '^mv .*/sing-box$' | head -1 | cut -d: -f1)" || true
+if [ -n "$boot_at" ] && [ -n "$core_swap_at" ] && [ "$boot_at" -lt "$core_swap_at" ]; then
+  ok "the bootout happened before the core was replaced"
+else
+  bad "the core was replaced before the bootout (bootout=$boot_at core=$core_swap_at)"
+  printf '%s\n' "$loaded_install_calls" | sed 's/^/        | /' >&2
+fi
+if printf '%s' "$loaded_calls" | grep -qE '^(bootstrap|kickstart) '; then
+  ok "the previous job was restarted after the restore"
+else
+  bad "the previous job was not restarted after the restore"
+  printf '%s\n' "$loaded_calls" | sed 's/^/        | /' >&2
+fi
+expect_content "the loaded-job rollback restored the previous core" "$installed/sing-box" "core-v10"
+expect_content "the loaded-job rollback restored the previous config" "$installed/config.json" "config-v4"
+[ -f "$launchctl_log.state" ] && ok "the previous job is loaded again" || bad "the previous job was not loaded again"
+expect_clean "the loaded-job rollback left no staging or backup directory"
+
+# --- 12. a job absent at entry is not booted out and is not restarted ---------
+#
+# The same upgrade, but nothing was loaded when the run started. There is
+# nothing to bootout before the swap and, when the swap fails, no previous job
+# may be started: a bootstrap/kickstart here would create the service the user
+# did not have.
+
+echo
+echo "== 12. a job absent at entry is neither booted out nor restarted =="
+job_absent
+printf 'core-v12' > "$core"
+printf 'config-v12' > "$config"
+ll_mark="$(launchctl_mark)"
+absent_out=""
+absent_rc=0
+absent_out="$(JIEJIE_TEST_FAIL_ACTIVATE=config.json run_install 2>&1)" || absent_rc=$?
+absent_calls="$(after_mark "$launchctl_log" "$ll_mark")"
+if [ "$absent_rc" -ne 0 ]; then ok "the absent-job pre-activation failure exits non-zero"; else bad "the absent-job pre-activation failure exited 0"; fi
+if printf '%s' "$absent_out" | grep -qF "no service was loaded at the start, so none was started"; then
+  ok "the absent-job failure says no service was started"
+else
+  bad "the absent-job failure does not say no service was started"
+  printf '%s\n' "$absent_out" | sed 's/^/        | /' >&2
+fi
+if [ "$(printf '%s\n' "$absent_calls" | wc -l | tr -d ' ')" = "1" ] &&
+   [ "$(printf '%s\n' "$absent_calls")" = "print system/io.jiejie.tun-service" ]; then
+  ok "an absent job is read once and never booted out"
+else
+  bad "an absent job produced bootout/bootstrap/kickstart calls"
+  printf '%s\n' "$absent_calls" | sed 's/^/        | /' >&2
+fi
+if printf '%s' "$absent_calls" | grep -qE '^(bootout|bootstrap|kickstart) '; then
+  bad "the absent-job rollback booted, loaded or started a job"
+else
+  ok "the absent-job rollback started nothing"
+fi
+expect_content "the absent-job rollback restored the previous core" "$installed/sing-box" "core-v10"
+expect_content "the absent-job rollback restored the previous config" "$installed/config.json" "config-v4"
+[ ! -f "$launchctl_log.state" ] && ok "the job stayed absent" || bad "a job was loaded although none was present at entry"
+# A successful run against an absent job still installs and starts the NEW
+# definition - that is activation, not a restart of the previous job.
+ll_mark="$(launchctl_mark)"
+expect_status "the upgrade with an absent job succeeds" 0 run_install
+absent_ok_calls="$(after_mark "$launchctl_log" "$ll_mark")"
+if printf '%s' "$absent_ok_calls" | grep -q '^bootout '; then
+  bad "the successful absent-job upgrade booted a job out"
+else
+  ok "the successful absent-job upgrade did not boot a job out"
+fi
+if printf '%s' "$absent_ok_calls" | grep -qE '^bootstrap ' && printf '%s' "$absent_ok_calls" | grep -q '^kickstart '; then
+  ok "the successful absent-job upgrade loaded and started the new definition"
+else
+  bad "the successful absent-job upgrade did not start the new definition"
+fi
+expect_content "the absent-job upgrade installed the new core" "$installed/sing-box" "core-v12"
+
+# --- 13. a fresh install that fails must delete what it created --------------
+#
+# Codex round 7 reproduced this: with no previous plist, a kickstart failure and
+# a plist that cannot be removed, the message said "the previous definition is
+# already back" and told the operator to bootstrap a NEW definition whose core
+# had just been deleted. Created paths are deleted on failure, the kept path is
+# named with an executable rm, and no bootstrap is printed.
+
+echo
+echo "== 13. a fresh install failure names what it could not delete =="
+printf 'core-f13' > "$core"
+printf 'config-f13' > "$config"
+job_absent
+ll_mark="$(fresh_launchctl_mark)"
+fresh_out=""
+fresh_rc=0
+fresh_out="$(JIEJIE_TEST_FAIL_KICKSTART_NEW=1 JIEJIE_TEST_FAIL_RM_PATH="$fresh_plist" run_fresh_install 2>&1)" || fresh_rc=$?
+fresh_calls_slice="$(after_mark "$fresh_launchctl_log" "$ll_mark")"
+if [ "$fresh_rc" -ne 0 ]; then ok "the fresh install failure exits non-zero"; else bad "the fresh install failure exited 0"; fi
+if printf '%s' "$fresh_out" | grep -qF "this fresh install failed and could NOT remove"; then
+  ok "the fresh install failure is reported as a fresh install"
+else
+  bad "the fresh install failure is reported as a previous installation"
+  printf '%s\n' "$fresh_out" | sed 's/^/        | /' >&2
+fi
+if printf '%s' "$fresh_out" | grep -qF "$fresh_plist" &&
+   printf '%s' "$fresh_out" | grep -qF "remove it with: sudo rm -f '$fresh_plist'"; then
+  ok "the kept plist is named with an executable delete command"
+else
+  bad "the kept plist is not named with an executable delete command"
+  printf '%s\n' "$fresh_out" | sed 's/^/        | /' >&2
+fi
+if printf '%s' "$fresh_out" | grep -qF "sudo launchctl bootstrap"; then
+  bad "the fresh install failure printed a bootstrap command"
+else
+  ok "the fresh install failure prints no bootstrap command"
+fi
+if printf '%s' "$fresh_out" | grep -qF "these are NOT previous installation files"; then
+  ok "the created plist is identified as this run's, not a previous definition"
+else
+  bad "the created plist is not distinguished from a previous definition"
+fi
+if printf '%s' "$fresh_out" | grep -qF "this run's created files that were removed:" &&
+   printf '%s' "$fresh_out" | grep -qF "$fresh_installed/sing-box"; then
+  ok "the removed core is listed explicitly"
+else
+  bad "the removed core is not listed"
+  printf '%s\n' "$fresh_out" | sed 's/^/        | /' >&2
+fi
+[ ! -e "$fresh_installed/sing-box" ] && ok "the new core was removed" || bad "the new core was left behind"
+[ ! -e "$fresh_installed/config.json" ] && ok "the new config was removed" || bad "the new config was left behind"
+[ ! -e "$fresh_installed/jiejie-tun-service" ] && ok "the new supervisor was removed" || bad "the new supervisor was left behind"
+[ ! -e "$fresh_installed/owner.json" ] && ok "the new owner record was removed" || bad "the new owner record was left behind"
+[ -f "$fresh_plist" ] && ok "the unremovable plist is still there" || bad "the plist disappeared although rm was made to fail"
+last_boot_line="$(printf '%s\n' "$fresh_calls_slice" | grep -n '^bootout ' | tail -1 | cut -d: -f1)" || true
+after_boot="$(printf '%s\n' "$fresh_calls_slice" | tail -n "+$((last_boot_line + 1))")"
+if printf '%s' "$fresh_calls_slice" | grep -qE '^bootstrap ' &&
+   ! printf '%s' "$after_boot" | grep -qE '^(bootstrap|kickstart) '; then
+  ok "the failed fresh install did not reload a job after stopping"
+else
+  bad "the failed fresh install reloaded a job after stopping"
+  printf '%s\n' "$fresh_calls_slice" | sed 's/^/        | /' >&2
+fi
+
+# --- 14. a bootout failure at entry writes nothing at all --------------------
+#
+# The real state is taken BEFORE staging precisely so that a stop that cannot
+# be performed or confirmed costs zero writes: no staging directory, no backup,
+# no swap, no bootstrap.
+
+echo
+echo "== 14. a preflight bootout failure writes nothing =="
+job_loaded
+printf 'core-v14' > "$core"
+printf 'config-v14' > "$config"
+ll_mark="$(launchctl_mark)"
+call_mark="$(calls_mark)"
+early_out=""
+early_rc=0
+early_out="$(JIEJIE_TEST_FAIL_BOOTOUT_ALWAYS=1 run_install 2>&1)" || early_rc=$?
+early_calls="$(after_mark "$launchctl_log" "$ll_mark")"
+early_install_calls="$(after_mark "$calls" "$call_mark")"
+if [ "$early_rc" -ne 0 ]; then ok "the preflight bootout failure exits non-zero"; else bad "the preflight bootout failure exited 0"; fi
+if printf '%s' "$early_out" | grep -qF "could not stop system/io.jiejie.tun-service"; then
+  ok "the preflight failure names the job it could not stop"
+else
+  bad "the preflight failure does not name the job it could not stop"
+  printf '%s\n' "$early_out" | sed 's/^/        | /' >&2
+fi
+if printf '%s' "$early_out" | grep -qF "writing nothing"; then
+  ok "the preflight failure says nothing was written"
+else
+  bad "the preflight failure does not say nothing was written"
+fi
+expect_clean_at "the preflight failure created no staging or backup directory" "$installed"
+if printf '%s' "$early_install_calls" | grep -qE '^(install|mv) '; then
+  bad "the preflight failure copied or replaced a file"
+  printf '%s\n' "$early_install_calls" | sed 's/^/        | /' >&2
+else
+  ok "the preflight failure copied and replaced nothing"
+fi
+if printf '%s' "$early_calls" | grep -qE '^(bootstrap|kickstart) '; then
+  bad "the preflight failure loaded or started a job"
+else
+  ok "the preflight failure loaded and started nothing"
+fi
+expect_content "the preflight failure left the active core alone" "$installed/sing-box" "core-v12"
+[ -f "$launchctl_log.state" ] && ok "the still-loaded job was not reported as stopped" || bad "the still-loaded job state was discarded"
+
+# --- 15. a print failure that is not "could not find" is UNKNOWN -------------
+#
+# `launchctl print` exiting non-zero is not proof the job is absent: it fails
+# for permissions too. Only the documented "Could not find service" is absence;
+# anything else must abort with zero writes rather than guess.
+
+echo
+echo "== 15. an undeterminable job state aborts with zero writes =="
+job_loaded
+printf 'core-v15' > "$core"
+printf 'config-v15' > "$config"
+ll_mark="$(launchctl_mark)"
+call_mark="$(calls_mark)"
+unknown_out=""
+unknown_rc=0
+unknown_out="$(JIEJIE_TEST_PRINT_UNKNOWN=1 run_install 2>&1)" || unknown_rc=$?
+unknown_calls="$(after_mark "$launchctl_log" "$ll_mark")"
+unknown_install_calls="$(after_mark "$calls" "$call_mark")"
+if [ "$unknown_rc" -ne 0 ]; then ok "the undeterminable-state run exits non-zero"; else bad "the undeterminable-state run exited 0"; fi
+if printf '%s' "$unknown_out" | grep -qF "cannot determine whether system/io.jiejie.tun-service is loaded"; then
+  ok "the undeterminable state is named as such"
+else
+  bad "the undeterminable state is not named"
+  printf '%s\n' "$unknown_out" | sed 's/^/        | /' >&2
+fi
+if [ "$(printf '%s\n' "$unknown_calls" | wc -l | tr -d ' ')" = "1" ] &&
+   [ "$(printf '%s\n' "$unknown_calls")" = "print system/io.jiejie.tun-service" ]; then
+  ok "the unknown state was read once and then abandoned"
+else
+  bad "the unknown state led to further launchctl calls"
+  printf '%s\n' "$unknown_calls" | sed 's/^/        | /' >&2
+fi
+expect_clean_at "the unknown state created no staging or backup directory" "$installed"
+if printf '%s' "$unknown_install_calls" | grep -qE '^(install|mv) '; then
+  bad "the unknown state copied or replaced a file"
+else
+  ok "the unknown state copied and replaced nothing"
+fi
+expect_content "the unknown state left the active core alone" "$installed/sing-box" "core-v12"
+[ -f "$launchctl_log.state" ] && ok "the unknown state left the job untouched" || bad "the unknown state discarded the job"
+
+# --- 16. a state that cannot be determined during cleanup is not "absent" ----
+#
+# After the replacement job is booted out, if `print` fails for a reason other
+# than "Could not find service", the stop is NOT verified: no file is restored,
+# the printed block asks the operator to determine the state first, and it
+# prints no bootstrap.
+
+echo
+echo "== 16. an undeterminable cleanup state is not treated as stopped =="
+job_loaded
+printf 'core-v16' > "$core"
+printf 'config-v16' > "$config"
+ll_mark="$(launchctl_mark)"
+cleanup_unknown_out=""
+cleanup_unknown_rc=0
+cleanup_unknown_out="$(JIEJIE_TEST_FAIL_KICKSTART_NEW=1 JIEJIE_TEST_PRINT_UNKNOWN_AFTER_BOOTSTRAP=1 run_install 2>&1)" || cleanup_unknown_rc=$?
+if [ "$cleanup_unknown_rc" -ne 0 ]; then ok "the undeterminable-cleanup failure exits non-zero"; else bad "the undeterminable-cleanup failure exited 0"; fi
+if printf '%s' "$cleanup_unknown_out" | grep -qF "the job state could not be determined"; then
+  ok "the cleanup distinguishes an undeterminable state"
+else
+  bad "the cleanup calls an undeterminable state stopped or loaded"
+  printf '%s\n' "$cleanup_unknown_out" | sed 's/^/        | /' >&2
+fi
+if printf '%s' "$cleanup_unknown_out" | grep -qF "the job is still loaded"; then
+  bad "the undeterminable state was reported as loaded"
+else
+  ok "the undeterminable state is not reported as loaded"
+fi
+if printf '%s' "$cleanup_unknown_out" | grep -qF "sudo launchctl print 'system/io.jiejie.tun-service'"; then
+  ok "the printed block asks for the state to be determined first"
+else
+  bad "the printed block does not ask for the state to be determined"
+fi
+if printf '%s' "$cleanup_unknown_out" | grep -qF "sudo launchctl bootstrap"; then
+  bad "the undeterminable state printed a bootstrap command"
+else
+  ok "the undeterminable state printed no bootstrap command"
+fi
+expect_content "the undeterminable state restored nothing" "$installed/sing-box" "core-v16"
+kept_backups="$(find "$installed" -maxdepth 1 -name '.backup.*' -type d 2>/dev/null | wc -l | tr -d ' ')"
+if [ "$kept_backups" -ge 1 ]; then
+  ok "the undeterminable state kept the previous files"
+else
+  bad "the undeterminable state deleted the previous files"
+fi
+find "$installed" -maxdepth 1 -name '.backup.*' -type d -exec rm -rf {} + 2>/dev/null || true
+
+# --- 17/18. a failed restart of the previous installation is reported --------
+#
+# Restarting is allowed only after every restore landed, but bootstrap and
+# kickstart can still fail there. Both must be reported with the exact command,
+# not swallowed.
+
+echo
+echo "== 17. a recovery bootstrap failure is reported =="
+job_loaded
+printf 'core-v17' > "$core"
+printf 'config-v17' > "$config"
+restore_boot_out=""
+restore_boot_rc=0
+restore_boot_out="$(JIEJIE_TEST_FAIL_KICKSTART_NEW=1 JIEJIE_TEST_FAIL_BOOTSTRAP_AT=2 run_install 2>&1)" || restore_boot_rc=$?
+if [ "$restore_boot_rc" -ne 0 ]; then ok "the recovery bootstrap failure exits non-zero"; else bad "the recovery bootstrap failure exited 0"; fi
+if printf '%s' "$restore_boot_out" | grep -qF "launchd did not load it" &&
+   printf '%s' "$restore_boot_out" | grep -qF "run: sudo launchctl bootstrap system"; then
+  ok "the recovery bootstrap failure is reported with the command"
+else
+  bad "the recovery bootstrap failure is not reported"
+  printf '%s\n' "$restore_boot_out" | sed 's/^/        | /' >&2
+fi
+expect_content "the recovery bootstrap failure still restored the previous core" "$installed/sing-box" "core-v16"
+[ ! -f "$launchctl_log.state" ] && ok "no job is loaded after the failed recovery bootstrap" || bad "a job was reported loaded after the failed bootstrap"
+
+echo
+echo "== 18. a recovery kickstart failure is reported =="
+job_loaded
+printf 'core-v18' > "$core"
+printf 'config-v18' > "$config"
+restore_kick_out=""
+restore_kick_rc=0
+restore_kick_out="$(JIEJIE_TEST_FAIL_KICKSTART_NEW=1 JIEJIE_TEST_FAIL_KICKSTART_AT=2 run_install 2>&1)" || restore_kick_rc=$?
+if [ "$restore_kick_rc" -ne 0 ]; then ok "the recovery kickstart failure exits non-zero"; else bad "the recovery kickstart failure exited 0"; fi
+if printf '%s' "$restore_kick_out" | grep -qF "launchd did not start it" &&
+   printf '%s' "$restore_kick_out" | grep -qF "run: sudo launchctl kickstart -k"; then
+  ok "the recovery kickstart failure is reported with the command"
+else
+  bad "the recovery kickstart failure is not reported"
+  printf '%s\n' "$restore_kick_out" | sed 's/^/        | /' >&2
+fi
+expect_content "the recovery kickstart failure still restored the previous core" "$installed/sing-box" "core-v16"
+[ -f "$launchctl_log.state" ] && ok "the recovered job is loaded" || bad "the recovered job is not loaded"
 
 echo
 echo "test-macos-service-install: $pass passed, $fail failed"
