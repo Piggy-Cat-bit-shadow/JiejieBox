@@ -2,6 +2,11 @@ package adapter
 
 import (
 	"context"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"os"
 	"runtime"
 	"slices"
 	"sync"
@@ -336,6 +341,29 @@ func (s *Scope) startOwned(name string, component Lifecycle, stage StartStage) e
 // a cleanup blocks. Close is NOT reentrant from a cleanup running on the SAME Scope: such a call
 // would be waiting for the drain it is itself inside. Closing a nested Scope from a parent's cleanup
 // is the supported direction and is what every dynamic sub-scope in this tree does.
+// expectedCloseOutcomes is the explicit accept list for Scope.Close. These are the outcomes that
+// mean "the thing being closed was already closed, or the work was told to stop", and only these:
+// the library predicates that used to stand in for this list (E.IsClosed, E.IsCanceled) also match
+// EPIPE, ECONNRESET, ENOTCONN and context.DeadlineExceeded, and those are teardown failures a caller
+// must be able to act on.
+var expectedCloseOutcomes = []error{
+	io.EOF,
+	net.ErrClosed,
+	os.ErrClosed,
+	io.ErrClosedPipe,
+	http.ErrServerClosed,
+	context.Canceled,
+}
+
+func isExpectedCloseOutcome(err error) bool {
+	for _, outcome := range expectedCloseOutcomes {
+		if errors.Is(err, outcome) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Scope) Close() error {
 	s.access.Lock()
 	switch s.state {
@@ -401,15 +429,18 @@ func (s *Scope) Close() error {
 		if cleanupErr == nil {
 			continue
 		}
-		// Scope.Close is a DECLARED close context. A resource that is already gone, or one whose
-		// context was cancelled, reports the expected outcome of closing rather than a failure of
-		// it; aggregating those into the result makes an orderly shutdown look like a fault, which
-		// is the same rule this project applies elsewhere - a local cancellation is not a remote
-		// failure.
+		// Scope.Close is a DECLARED close context. A resource that is already gone, or a context
+		// that was cancelled, reports the expected outcome of closing rather than a failure of it.
 		//
-		// The filter is narrow and local on purpose. The same errors on a business I/O path are not
-		// harmless, and nothing outside this function filters them.
-		if E.IsClosed(cleanupErr) || E.IsCanceled(cleanupErr) {
+		// The accept list is EXPLICIT and narrower than the library predicates it replaces. The
+		// previous test was `E.IsClosed(cleanupErr) || E.IsCanceled(cleanupErr)`, and both are
+		// coarse classes, not close outcomes: sing's IsClosed also matches EPIPE, ECONNRESET and
+		// ENOTCONN, and IsCanceled also matches context.DeadlineExceeded. A cleanup that failed to
+		// flush or hand over its state commonly reports one of those, so the old test silently
+		// dropped real teardown failures - a deadline that expired during close is the close
+		// failing, not the caller cancelling. Only these six outcomes are expected here; everything
+		// else reaches the caller.
+		if isExpectedCloseOutcome(cleanupErr) {
 			// Removing an error from the RESULT is a decision about what the caller can act on, not
 			// a reason to lose the observation: the record of what the close saw is what makes a
 			// double release or an unexpected cancellation visible at all.

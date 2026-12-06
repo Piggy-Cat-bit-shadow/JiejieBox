@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -72,8 +73,7 @@ func TestScopeCloseDoesNotReportAlreadyClosedResourcesAsFailures(t *testing.T) {
 		os.ErrClosed,
 		io.ErrClosedPipe,
 		io.EOF,
-		syscall.EPIPE,
-		syscall.ECONNRESET,
+		http.ErrServerClosed,
 		E.Cause(net.ErrClosed, "close listener"),
 	}
 	for _, closedErr := range alreadyGone {
@@ -85,10 +85,14 @@ func TestScopeCloseDoesNotReportAlreadyClosedResourcesAsFailures(t *testing.T) {
 }
 
 // TestScopeCloseDoesNotReportCancellationAsFailure is the same rule for the cancellation axis.
+//
+// Only a CANCELLED context is an expected close outcome. DeadlineExceeded is not: a deadline that
+// expired while the close was draining means the close did not finish, which is exactly what the
+// caller needs to see. It used to be swallowed with the cancellation because sing's IsCanceled
+// matches both, and that is the defect this case pins.
 func TestScopeCloseDoesNotReportCancellationAsFailure(t *testing.T) {
 	cancelled := []error{
 		context.Canceled,
-		context.DeadlineExceeded,
 		E.Cause(context.Canceled, "wait for in-flight work"),
 	}
 	for _, cancelErr := range cancelled {
@@ -96,6 +100,29 @@ func TestScopeCloseDoesNotReportCancellationAsFailure(t *testing.T) {
 		scope.Add(func() error { return cancelErr })
 		require.NoError(t, scope.Close(),
 			"a cancellation observed while closing is not a failure of the close: %v", cancelErr)
+	}
+}
+
+// TestScopeCloseReportsAPeerResetOrAnExpiredDeadline is the other half of the accept list.
+//
+// EPIPE, ECONNRESET and ENOTCONN are what a cleanup reports when it could not hand its state over
+// or flush it, and DeadlineExceeded is a close that ran out of time. All four are teardown failures,
+// not close outcomes; the coarse class predicates that used to filter them
+// (E.IsClosed/E.IsCanceled) had no way to tell them apart from net.ErrClosed/context.Canceled.
+func TestScopeCloseReportsAPeerResetOrAnExpiredDeadline(t *testing.T) {
+	teardownFailures := []error{
+		syscall.EPIPE,
+		syscall.ECONNRESET,
+		syscall.ENOTCONN,
+		context.DeadlineExceeded,
+		E.Cause(syscall.ECONNRESET, "flush state"),
+		E.Cause(context.DeadlineExceeded, "drain connections"),
+	}
+	for _, teardownErr := range teardownFailures {
+		scope := newSemanticScope(log.NewNOPFactory().Logger())
+		scope.Add(func() error { return teardownErr })
+		require.ErrorIs(t, scope.Close(), teardownErr,
+			"a teardown failure must reach the caller: %v", teardownErr)
 	}
 }
 
