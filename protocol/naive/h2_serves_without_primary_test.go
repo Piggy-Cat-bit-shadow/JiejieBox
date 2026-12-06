@@ -9,11 +9,11 @@ import (
 
 	"github.com/sagernet/cronet-go"
 
-	C "github.com/sagernet/sing-box/constant"
 	outboundadapter "github.com/sagernet/sing-box/adapter/outbound"
+	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing/common/logger"
-	N "github.com/sagernet/sing/common/network"
 	M "github.com/sagernet/sing/common/metadata"
+	N "github.com/sagernet/sing/common/network"
 
 	"github.com/stretchr/testify/require"
 )
@@ -59,11 +59,11 @@ func TestAHealthyH2FallbackServesWhenThePrimaryEngineCannotStart(t *testing.T) {
 	primaryStartErr := errors.New("cold engine start refused")
 	fallbackClient := &countingH2Client{}
 	outbound := &Outbound{
-		Adapter: outboundadapter.NewAdapter(C.TypeNaive, "h2-only-serve", []string{N.NetworkTCP, N.NetworkUDP}, nil),
-		ctx:     context.Background(),
-		logger:  logger.NOP(),
+		Adapter:      outboundadapter.NewAdapter(C.TypeNaive, "h2-only-serve", []string{N.NetworkTCP, N.NetworkUDP}, nil),
+		ctx:          context.Background(),
+		logger:       logger.NOP(),
 		fallbackToH2: true, // the opt-in this whole path exists for
-		primary:       newEngineHolder((&failingPrimaryFactory{err: primaryStartErr}).create),
+		primary:      newEngineHolder((&failingPrimaryFactory{err: primaryStartErr}).create),
 		h2Fallback: newH2FallbackClient(func() (naiveH2Client, error) {
 			return fallbackClient, nil
 		}),
@@ -75,7 +75,6 @@ func TestAHealthyH2FallbackServesWhenThePrimaryEngineCannotStart(t *testing.T) {
 	require.Equal(t, 1, fallbackClient.dials, "the H2 fallback must be dialled exactly once")
 	require.NoError(t, conn.Close())
 }
-
 
 // TestBothPathsFailingReturnsBothReasons pins the other half of H3-02: when the primary cannot
 // start AND the H2 engine cannot be created, the caller gets one error naming both, and the dial
