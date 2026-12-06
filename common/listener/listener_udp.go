@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"runtime"
 	"strings"
 	"syscall"
 
@@ -65,6 +66,11 @@ func ListenUDPWithOptions(ctx context.Context, listenOptions option.ListenOption
 }
 
 func listenUDPWithOptions(ctx context.Context, listenOptions option.ListenOptions, port uint16, tproxy bool, listenConfig net.ListenConfig, bindFunc control.Func) (net.PacketConn, error) {
+	// The socket buffer is raised for EVERY UDP socket these listen options produce, not only the
+	// ones (*Listener) opens: ListenUDPWithOptions hands this path to protocol SDKs, and a socket
+	// they create must carry the same receive budget as the inbound that owns the options.
+	// Upstream added this to its two public entry points; this fork funnels both through here.
+	listenConfig.Control = control.Append(listenConfig.Control, control.UDPSocketBuffer(UDPSocketBufferSize()))
 	bindAddr := M.SocksaddrFrom(listenOptions.Listen.Build(netip.AddrFrom4([4]byte{127, 0, 0, 1})), port)
 	if listenOptions.BindInterface != "" {
 		if bindFunc == nil {
@@ -140,7 +146,10 @@ func (l *Listener) loopUDPIn() {
 			}
 		}
 	}
-	var buffer *buf.Buffer
+	var (
+		buffer    *buf.Buffer
+		readCount int
+	)
 	if !l.threadUnsafePacketWriter {
 		buffer = buf.NewPacket()
 		defer buffer.Release()
@@ -169,6 +178,11 @@ func (l *Listener) loopUDPIn() {
 			}
 			buffer.Truncate(n)
 			l.oobPacketHandler.NewPacket(buffer, oob[:oobN], M.SocksaddrFromNetIP(addr).Unwrap())
+			readCount++
+			if readCount == sBufio.DefaultPacketReadBatchSize {
+				readCount = 0
+				runtime.Gosched()
+			}
 		}
 	} else {
 		for {
@@ -191,6 +205,11 @@ func (l *Listener) loopUDPIn() {
 			}
 			buffer.Truncate(n)
 			l.packetHandler.NewPacket(buffer, M.SocksaddrFromNetIP(addr).Unwrap())
+			readCount++
+			if readCount == sBufio.DefaultPacketReadBatchSize {
+				readCount = 0
+				runtime.Gosched()
+			}
 		}
 	}
 }
@@ -211,7 +230,11 @@ func (l *Listener) loopUDPInBatch(handler adapter.PacketBatchHandler, readWaiter
 			l.logger.Error("udp listener closed: ", err)
 			return
 		}
+		fullBatch := len(buffers) == readWaitOptions.BatchSize
 		handler.NewPacketBatch(buffers, sources)
+		if fullBatch {
+			runtime.Gosched()
+		}
 	}
 }
 

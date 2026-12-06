@@ -1700,6 +1700,18 @@ func (c *CommandClient) TailscaleLogout(endpointTag string) error {
 	return nil
 }
 
+func (c *CommandClient) TailscaleReauthenticate(endpointTag string) error {
+	_, err := callWithResult(c, func(ctx context.Context, client daemon.StartedServiceClient) (*emptypb.Empty, error) {
+		return client.TailscaleReauthenticate(ctx, &daemon.TailscaleReauthenticateRequest{
+			EndpointTag: endpointTag,
+		})
+	})
+	if err != nil {
+		return E.Cause(err, "tailscale reauthenticate")
+	}
+	return nil
+}
+
 func (c *CommandClient) StartTailscalePing(endpointTag string, peerIP string, handler TailscalePingHandler) (*TailscalePingSession, error) {
 	client, parentCtx, lease, err := c.getClientForCallWithLease()
 	if err != nil {

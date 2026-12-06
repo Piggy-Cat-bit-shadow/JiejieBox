@@ -45,6 +45,7 @@ service StartedService {
   rpc StartTailscalePing(TailscalePingRequest) returns (stream TailscalePingResponse) {}
   rpc SetTailscaleExitNode(SetTailscaleExitNodeRequest) returns (google.protobuf.Empty) {}
   rpc TailscaleLogout(TailscaleLogoutRequest) returns (google.protobuf.Empty) {}
+  rpc TailscaleReauthenticate(TailscaleReauthenticateRequest) returns (google.protobuf.Empty) {}
   rpc GetTailscaleCertificate(TailscaleCertificateRequest) returns (TailscaleCertificate) {}
   rpc StartTailscaleSSHSession(stream TailscaleSSHClientMessage) returns (stream TailscaleSSHServerMessage) {}
   rpc SubscribeTaildropInbox(SubscribeTaildropInboxRequest) returns (stream TaildropInbox) {}
@@ -459,6 +460,10 @@ message SetTailscaleExitNodeRequest {
 }
 
 message TailscaleLogoutRequest {
+  string endpointTag = 1;
+}
+
+message TailscaleReauthenticateRequest {
   string endpointTag = 1;
 }
 

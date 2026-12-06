@@ -102,12 +102,35 @@ func evaluateDNSRule(rule option.DNSRule, mode string) staticMatch {
 	}
 }
 
+// collectRulePreferredBy keeps the outbounds a `preferred_by` item names in the reference set.
+//
+// The item consumes each of those outbounds' preferred-route state (route/rule's PreferredByItem
+// resolves them through the outbound manager at Start), and URLTest selection treats an unreferenced
+// member differently - its history stops being a reason to keep the connection. Without this the
+// only evidence that a tag is still needed is a rule target, so an outbound used solely as the
+// `preferred_by` of a rule would be retired while a rule still asks it questions.
+//
+// Adopted from upstream 37fffa325 ("Fix URLTest selection and idle connection references"), which
+// this fork had not absorbed.
+func collectRulePreferredBy(rule option.Rule, outbounds *[]string) {
+	switch rule.Type {
+	case C.RuleTypeDefault:
+		*outbounds = append(*outbounds, rule.DefaultOptions.PreferredBy...)
+	case C.RuleTypeLogical:
+		for _, subRule := range rule.LogicalOptions.Rules {
+			collectRulePreferredBy(subRule, outbounds)
+		}
+	}
+}
+
 func collectRuleReferences(rules []option.Rule, mode string, outbounds *[]string, transports *[]string) (shadowed bool) {
 	for _, rule := range rules {
 		match := evaluateRule(rule, mode)
 		if match == staticMatchNever {
 			continue
 		}
+		collectRulePreferredBy(rule, outbounds)
+		*transports = appendRuleTransports(*transports, rule)
 		var action option.RuleAction
 		switch rule.Type {
 		case C.RuleTypeDefault:
@@ -143,6 +166,7 @@ func collectDNSRuleReferences(rules []option.DNSRule, mode string, transports *[
 		if match == staticMatchNever {
 			continue
 		}
+		*transports = appendDNSRuleTransports(*transports, rule)
 		var action option.DNSRuleAction
 		switch rule.Type {
 		case C.RuleTypeDefault:
@@ -165,4 +189,38 @@ func collectDNSRuleReferences(rules []option.DNSRule, mode string, transports *[
 		}
 	}
 	return false
+}
+
+func appendRuleTransports(transports []string, rule option.Rule) []string {
+	switch rule.Type {
+	case C.RuleTypeDefault:
+		if rule.DefaultOptions.DNSServerAddress != nil {
+			transports = append(transports, rule.DefaultOptions.DNSServerAddress.Keys()...)
+		}
+		if rule.DefaultOptions.DNSSearchDomain != nil {
+			transports = append(transports, rule.DefaultOptions.DNSSearchDomain.Keys()...)
+		}
+	case C.RuleTypeLogical:
+		for _, subRule := range rule.LogicalOptions.Rules {
+			transports = appendRuleTransports(transports, subRule)
+		}
+	}
+	return transports
+}
+
+func appendDNSRuleTransports(transports []string, rule option.DNSRule) []string {
+	switch rule.Type {
+	case C.RuleTypeDefault:
+		if rule.DefaultOptions.DNSServerAddress != nil {
+			transports = append(transports, rule.DefaultOptions.DNSServerAddress.Keys()...)
+		}
+		if rule.DefaultOptions.DNSSearchDomain != nil {
+			transports = append(transports, rule.DefaultOptions.DNSSearchDomain.Keys()...)
+		}
+	case C.RuleTypeLogical:
+		for _, subRule := range rule.LogicalOptions.Rules {
+			transports = appendDNSRuleTransports(transports, subRule)
+		}
+	}
+	return transports
 }

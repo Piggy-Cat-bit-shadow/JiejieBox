@@ -8,7 +8,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/sagernet/fswatch"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/srs"
 	C "github.com/sagernet/sing-box/constant"
@@ -34,9 +33,16 @@ type LocalRuleSet struct {
 	rules      []adapter.HeadlessRule
 	metadata   adapter.RuleSetMetadata
 	fileFormat string
-	watcher    *fswatch.Watcher
-	callbacks  list.List[adapter.RuleSetUpdateCallback]
-	refs       atomic.Int32
+	// path is the absolute source path of a file-backed set, and empty for an inline one.
+	//
+	// The file is watched by the RuleSetUpdater, not by this type: one watcher serves every local
+	// rule-set in the configuration (upstream 581e45ebc, "Share one file watcher across local
+	// rule-sets and normalize certificate watch paths"). A per-set watcher costs a platform handle
+	// and a goroutine each, and the reload decision is the same for all of them, so the updater owns
+	// the watcher and calls updateOnce on the sets whose path it fired for.
+	path      string
+	callbacks list.List[adapter.RuleSetUpdateCallback]
+	refs      atomic.Int32
 	// derivedCache reuses the compiled form of this file across reloads on platforms that serve
 	// rule-sets from a mapping. It is nil where the platform does not, and every use is guarded:
 	// the cache can only make a load cheaper, never make it fail.
@@ -64,23 +70,11 @@ func NewLocalRuleSet(ctx context.Context, logger logger.Logger, tag string, opti
 		if mmapRuleSetPlatform {
 			ruleSet.derivedCache = newDerivedRuleSetCache(ctx, logger)
 		}
+		ruleSet.path = filePath
 		err := ruleSet.reloadFile(filePath)
 		if err != nil {
 			return nil, err
 		}
-		watcher, err := fswatch.NewWatcher(fswatch.Options{
-			Path: []string{filePath},
-			Callback: func(path string) {
-				uErr := ruleSet.reloadFile(path)
-				if uErr != nil {
-					logger.Error(E.Cause(uErr, "reload rule-set ", tag))
-				}
-			},
-		})
-		if err != nil {
-			return nil, err
-		}
-		ruleSet.watcher = watcher
 	}
 	return ruleSet, nil
 }
@@ -106,14 +100,25 @@ func (s *LocalRuleSet) String() string {
 	return strings.Join(F.MapToString(s.currentRules()), " ")
 }
 
+// StartContext has nothing to start: the file is watched by the shared RuleSetUpdater watcher,
+// which is created when the Router starts (see the path field).
 func (s *LocalRuleSet) StartContext(ctx context.Context, startContext *adapter.HTTPStartContext) error {
-	if s.watcher != nil {
-		err := s.watcher.Start()
-		if err != nil {
-			s.logger.Error(E.Cause(err, "watch rule-set file"))
-		}
-	}
 	return nil
+}
+
+// updateOnce reloads the file-backed set and then applies the same release rule a refresh uses:
+// once the new rules are published, a set nothing references any more may drop them.
+//
+// Called by the shared watcher for every set registered on the path that changed. The error is
+// logged rather than returned because a reload runs on the watcher's goroutine and a stale set is
+// still better than a stopped watcher: the next write to the file tries again.
+func (s *LocalRuleSet) updateOnce() {
+	err := s.reloadFile(s.path)
+	if err != nil {
+		s.logger.Error(E.Cause(err, "reload rule-set ", s.tag))
+		return
+	}
+	s.Cleanup()
 }
 
 // localReloadWindowTestHook is a TEST-ONLY seam placed at the exact interleaving window this cache
@@ -382,7 +387,9 @@ func (s *LocalRuleSet) Close() error {
 	s.access.Lock()
 	s.rules = nil
 	s.access.Unlock()
-	return common.Close(common.PtrOrNil(s.watcher))
+	// Nothing owned here is closed: the watcher belongs to the RuleSetUpdater, which closes it once
+	// for every set it watches.
+	return nil
 }
 
 func (s *LocalRuleSet) Match(metadata *adapter.InboundContext) bool {

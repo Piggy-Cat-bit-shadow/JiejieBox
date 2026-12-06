@@ -43,19 +43,29 @@ func (s *MemoryStorage) FakeIPSaveMetadata(metadata *adapter.FakeIPMetadata) err
 func (s *MemoryStorage) FakeIPStore(address netip.Addr, domain string) error {
 	s.addressAccess.Lock()
 	s.domainAccess.Lock()
-	if oldDomain, loaded := s.addressCache[address]; loaded {
+	if oldDomain, loaded := s.addressCache[address]; loaded && oldDomain != domain {
 		if address.Is4() {
-			delete(s.domainCache4, oldDomain)
+			if s.domainCache4[oldDomain] == address {
+				delete(s.domainCache4, oldDomain)
+			}
 		} else {
-			delete(s.domainCache6, oldDomain)
+			if s.domainCache6[oldDomain] == address {
+				delete(s.domainCache6, oldDomain)
+			}
 		}
 	}
-	s.addressCache[address] = domain
 	if address.Is4() {
+		if oldAddress, loaded := s.domainCache4[domain]; loaded && oldAddress != address {
+			delete(s.addressCache, oldAddress)
+		}
 		s.domainCache4[domain] = address
 	} else {
+		if oldAddress, loaded := s.domainCache6[domain]; loaded && oldAddress != address {
+			delete(s.addressCache, oldAddress)
+		}
 		s.domainCache6[domain] = address
 	}
+	s.addressCache[address] = domain
 	s.domainAccess.Unlock()
 	s.addressAccess.Unlock()
 	return nil

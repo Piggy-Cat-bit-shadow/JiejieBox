@@ -5,6 +5,8 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"net"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -531,6 +533,17 @@ func NewSTDServer(ctx context.Context, logger log.ContextLogger, options option.
 	} else {
 		handshakeTimeout = C.TCPTimeout
 	}
+	certificatePath := options.CertificatePath
+	keyPath := options.KeyPath
+	clientCertificatePath := slices.Clone(options.ClientCertificatePath)
+	for _, path := range []*string{&certificatePath, &keyPath, &echKeyPath} {
+		if *path != "" {
+			*path, _ = filepath.Abs(filemanager.BasePath(ctx, *path))
+		}
+	}
+	for i, path := range clientCertificatePath {
+		clientCertificatePath[i], _ = filepath.Abs(filemanager.BasePath(ctx, path))
+	}
 	serverConfig := &STDServerConfig{
 		ctx:                   ctx,
 		config:                tlsConfig,
@@ -540,9 +553,9 @@ func NewSTDServer(ctx context.Context, logger log.ContextLogger, options option.
 		acmeService:           acmeService,
 		certificate:           certificate,
 		key:                   key,
-		certificatePath:       options.CertificatePath,
-		clientCertificatePath: options.ClientCertificatePath,
-		keyPath:               options.KeyPath,
+		certificatePath:       certificatePath,
+		clientCertificatePath: clientCertificatePath,
+		keyPath:               keyPath,
 		echKeyPath:            echKeyPath,
 	}
 	serverConfig.config.GetConfigForClient = func(info *tls.ClientHelloInfo) (*tls.Config, error) {

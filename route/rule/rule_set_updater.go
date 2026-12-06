@@ -2,19 +2,35 @@ package rule
 
 import (
 	"context"
+	"maps"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 
+	"github.com/sagernet/fswatch"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/power"
+	E "github.com/sagernet/sing/common/exceptions"
+	"github.com/sagernet/sing/common/logger"
 	"github.com/sagernet/sing/service"
 )
 
 type RuleSetUpdater struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
+	logger   logger.Logger
 	ruleSets []*RemoteRuleSet
+	// localRuleSets are the file-backed local rule-sets whose files this updater watches. They are
+	// folded into one fswatch watcher (upstream 581e45ebc): a per-set watcher costs a platform handle
+	// and a goroutine each, and the reload decision is identical for all of them.
+	//
+	// The list is emptied by startWatcher - the watch map owns them from then on, keyed by path, and
+	// keeping a second reference would only invite a later start to filter them twice.
+	localRuleSets []*LocalRuleSet
+	// watcher is the single watcher for every local rule-set above, or nil when none of them is
+	// referenced at start time (there is then nothing to keep fresh) or when watching failed.
+	watcher *fswatch.Watcher
 	// powerGovernor is the fork's sleep authority, or nil when none was installed. RemoteRuleSet has
 	// carried an unused pauseManager field since before this - the intent to defer these refreshes was
 	// there and the wiring never was.
@@ -33,27 +49,51 @@ type RuleSetUpdater struct {
 	started bool
 }
 
-func NewRuleSetUpdater(ctx context.Context, ruleSets []adapter.RuleSet) *RuleSetUpdater {
-	var remoteRuleSets []*RemoteRuleSet
+// NewRuleSetUpdater builds the updater for the rule-sets a router owns.
+//
+// The logger is the optional LAST parameter rather than upstream's second one, so every existing
+// two-argument caller (the w8measure fixtures and the lifecycle tests) keeps working unchanged. It
+// is the logger the shared file watcher needs - fswatch's own diagnostics and the errors of creating
+// or starting it; a caller that does not supply one gets a NOP logger and watching still works.
+func NewRuleSetUpdater(ctx context.Context, ruleSets []adapter.RuleSet, optionalLogger ...logger.Logger) *RuleSetUpdater {
+	var (
+		remoteRuleSets []*RemoteRuleSet
+		localRuleSets  []*LocalRuleSet
+	)
 	for _, ruleSet := range ruleSets {
-		remoteRuleSet, isRemote := ruleSet.(*RemoteRuleSet)
-		if isRemote {
-			remoteRuleSets = append(remoteRuleSets, remoteRuleSet)
+		switch typedRuleSet := ruleSet.(type) {
+		case *RemoteRuleSet:
+			remoteRuleSets = append(remoteRuleSets, typedRuleSet)
+		case *LocalRuleSet:
+			if typedRuleSet.path != "" {
+				localRuleSets = append(localRuleSets, typedRuleSet)
+			}
 		}
 	}
-	if len(remoteRuleSets) == 0 {
+	if len(remoteRuleSets) == 0 && len(localRuleSets) == 0 {
 		return nil
+	}
+	var updaterLogger logger.Logger = logger.NOP()
+	if len(optionalLogger) > 0 && optionalLogger[0] != nil {
+		updaterLogger = optionalLogger[0]
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	return &RuleSetUpdater{
 		ctx:           ctx,
 		cancel:        cancel,
+		logger:        updaterLogger,
 		ruleSets:      remoteRuleSets,
+		localRuleSets: localRuleSets,
 		powerGovernor: service.FromContext[*power.Governor](ctx),
 		done:          make(chan struct{}),
 	}
 }
 
+// Start opens the shared watcher and starts the refresh loop.
+//
+// The watcher is opened first and synchronously: a rollback that follows a Start is entitled to a
+// watcher in place to close, and a local rule-set whose file changes immediately after startup must
+// not be missed.
 func (u *RuleSetUpdater) Start() {
 	u.gate.Lock()
 	if u.closed || u.started {
@@ -62,10 +102,43 @@ func (u *RuleSetUpdater) Start() {
 	}
 	u.started = true
 	u.gate.Unlock()
+	u.startWatcher()
 	go func() {
 		defer close(u.done)
 		u.loopUpdate()
 	}()
+}
+
+func (u *RuleSetUpdater) startWatcher() {
+	watchedRuleSets := make(map[string][]*LocalRuleSet)
+	for _, ruleSet := range u.localRuleSets {
+		if ruleSet.refs.Load() > 0 {
+			watchedRuleSets[ruleSet.path] = append(watchedRuleSets[ruleSet.path], ruleSet)
+		}
+	}
+	u.localRuleSets = nil
+	if len(watchedRuleSets) == 0 {
+		return
+	}
+	watcher, err := fswatch.NewWatcher(fswatch.Options{
+		Path: slices.Collect(maps.Keys(watchedRuleSets)),
+		Callback: func(path string) {
+			for _, ruleSet := range watchedRuleSets[path] {
+				ruleSet.updateOnce()
+			}
+		},
+		Logger: u.logger,
+	})
+	if err != nil {
+		u.logger.Error(E.Cause(err, "create rule-set file watcher"))
+		return
+	}
+	err = watcher.Start()
+	if err != nil {
+		u.logger.Error(E.Cause(err, "watch rule-set files"))
+		return
+	}
+	u.watcher = watcher
 }
 
 // Close stops the loop and WAITS for it when the loop was started.
@@ -78,19 +151,34 @@ func (u *RuleSetUpdater) Start() {
 // An updater that never started is closed without waiting: done is closed by Start's goroutine, and
 // the Router registers Close one stage before it calls Start, so a rollback in between must not
 // block. Start after Close is ignored, which is the same rule the rest of this type follows.
+//
+// The shared watcher is closed here as well, and before the wait: it is the only part of this type
+// that can call back into a rule-set after Close, and its error is the one this method returns.
 func (u *RuleSetUpdater) Close() error {
 	u.gate.Lock()
 	u.closed = true
 	started := u.started
 	u.gate.Unlock()
 	u.cancel()
+	// Guarded rather than common.Close(common.PtrOrNil(...)): a typed nil would reach fswatch's
+	// Close as a non-nil io.Closer and dereference a nil receiver.
+	var watcherErr error
+	if u.watcher != nil {
+		watcherErr = u.watcher.Close()
+	}
 	if started {
 		<-u.done
 	}
-	return nil
+	return watcherErr
 }
 
 func (u *RuleSetUpdater) loopUpdate() {
+	// A configuration with only local rule-sets has no refresh loop: the shared watcher keeps them
+	// fresh and waiting for "the next update time" of an empty list would index a zero-length slice.
+	// The goroutine still runs to completion so Close's barrier (done) is closed for every Start.
+	if len(u.ruleSets) == 0 {
+		return
+	}
 	nextUpdates := make([]time.Time, len(u.ruleSets))
 	for i, ruleSet := range u.ruleSets {
 		nextUpdates[i] = ruleSet.lastUpdateTime().Add(ruleSet.updateInterval)

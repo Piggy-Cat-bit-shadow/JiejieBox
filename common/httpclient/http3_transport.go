@@ -282,7 +282,19 @@ func newHTTP3FallbackTransport(
 }
 
 func (t *http3Transport) RoundTrip(request *http.Request) (*http.Response, error) {
-	return t.h3Transport.RoundTrip(request)
+	return roundTripHTTP3(t.h3Transport, request)
+}
+
+func roundTripHTTP3(transport *http3.Transport, request *http.Request) (*http.Response, error) {
+	response, err := transport.RoundTrip(request)
+	if !errors.Is(err, http3.ErrNoMoreStreams) || !requestReplayable(request) {
+		return response, err
+	}
+	request, err = cloneRequestForRetry(request)
+	if err != nil {
+		return nil, err
+	}
+	return transport.RoundTrip(request)
 }
 
 func (t *http3Transport) CloseIdleConnections() {

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/sagernet/sing-box/common/iponly"
 	"github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common"
 	N "github.com/sagernet/sing/common/network"
@@ -392,6 +393,15 @@ func unwrapSpliceTargetWithReason(conn any, allowOffload bool) (spliceTarget, sp
 				target.offload = offload
 				return target, spliceReasonHandoverAccepted, true
 			}
+		}
+		// The IP-only wrapper is not transparent to the generic walk: it forwards WritePacket but
+		// exposes no replaceable writer pair, so the ReaderWithUpstream check below would refuse a
+		// flow the kernel could still take. Unwrap it explicitly, at the same position upstream uses
+		// (6e7168a4b, "Rework forward NAT with UDP mapping and fragment support").
+		ipOnlyConn, isIPOnly := conn.(*iponly.PacketConn)
+		if isIPOnly {
+			conn = ipOnlyConn.Upstream()
+			continue
 		}
 		readerWithUpstream, isReaderWithUpstream := conn.(N.ReaderWithUpstream)
 		if !isReaderWithUpstream || !readerWithUpstream.ReaderReplaceable() {

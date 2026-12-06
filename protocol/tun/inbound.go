@@ -112,12 +112,16 @@ type Inbound struct {
 	// configuration has no fakeip transport at all. It is a slice read without a lock on the per-flow
 	// path; everything it can miss was issued after Start, i.e. inside the CURRENT range, which
 	// `Contains` already answers.
-	fakeIPRetired               []adapter.FakeIPIssuanceInterval
-	stack                       string
-	tunIf                       tun.Tun
-	tunStack                    tun.Stack
-	platformInterface           adapter.PlatformInterface
-	usePlatformInterface        bool
+	fakeIPRetired        []adapter.FakeIPIssuanceInterval
+	stack                string
+	tunIf                tun.Tun
+	tunStack             tun.Stack
+	platformInterface    adapter.PlatformInterface
+	usePlatformInterface bool
+	// usePlatformAutoRedirect records that the auto-redirect is owned by the platform (Android
+	// VpnService). Such a platform installs its own routes, so the TUN route address lists are
+	// cleared before the interface is opened; see Start.
+	usePlatformAutoRedirect     bool
 	platformOptions             option.TunPlatformOptions
 	autoRedirect                tun.AutoRedirect
 	routeRuleSet                []adapter.RuleSet
@@ -930,6 +934,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 			usePlatformAutoRedirect, platformCapability = platformAutoRedirectCapabilityValue(platformInterface, logger)
 			inbound.platformCapability.Store(platformCapability)
 		}
+		inbound.usePlatformAutoRedirect = usePlatformAutoRedirect
 		if usePlatformAutoRedirect {
 			inbound.autoRedirect, err = autoRedirectPlatformConstructor(inbound)
 		} else {
@@ -1194,6 +1199,12 @@ func (t *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 			// applied here or a route_address_set would hand the platform the IPv6 routes the
 			// decision just removed. See appendRouteSetPrefixes.
 			appendRouteSetPrefixes(&tunOptions, routeAddressSet, routeExcludeAddressSet, t.entryIPv4Only)
+		}
+		if t.usePlatformAutoRedirect {
+			tunOptions.Inet4RouteAddress = nil
+			tunOptions.Inet6RouteAddress = nil
+			tunOptions.Inet4RouteExcludeAddress = nil
+			tunOptions.Inet6RouteExcludeAddress = nil
 		}
 		monitor.Start("open interface")
 		if t.usePlatformInterface {
@@ -1993,3 +2004,5 @@ func loopbackStackWarning(stack string, addresses int, isIos bool) string {
 		return fmt.Sprintf("`loopback_address` is configured but the `%s` stack does not reflect loopback traffic; only the `go` stack does, so the address will not be answered", stack)
 	}
 }
+
+var _ tun.AutoRedirectHandler = (*autoRedirectHandler)(nil)

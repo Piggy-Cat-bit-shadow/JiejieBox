@@ -98,6 +98,15 @@ func NewReferenceManager(ctx context.Context, logger log.ContextLogger, options 
 	for _, endpointOptions := range options.Endpoints {
 		staticTransports = appendDomainResolver(staticTransports, endpointOptions.Options)
 	}
+	// A hysteria2 inbound's realm STUN resolver is its own dialer target: it is resolved before any
+	// rule matches, so nothing else would reference the DNS server it names and the reference pass
+	// would retire it while the inbound still needs it.
+	for _, inboundOptions := range options.Inbounds {
+		hysteria2Options, isHysteria2 := inboundOptions.Options.(*option.Hysteria2InboundOptions)
+		if isHysteria2 && hysteria2Options.Realm != nil && hysteria2Options.Realm.STUNDomainResolver != nil {
+			staticTransports = append(staticTransports, hysteria2Options.Realm.STUNDomainResolver.Server)
+		}
+	}
 	var (
 		rules    []option.Rule
 		dnsRules []option.DNSRule
