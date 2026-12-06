@@ -29,7 +29,7 @@ func TestResolveActionMatchOnlyDecodes(t *testing.T) {
 		var action option.RuleAction
 		err := json.UnmarshalContext(context.Background(), []byte(`{"action":"resolve","match_only":true}`), &action)
 		require.NoError(t, err)
-		require.Equal(t, C.RuleActionTypeResolve, action.Action)
+		require.Equal(t, C.RuleActionTypeResolve, string(action.Action))
 		require.True(t, action.ResolveOptions.MatchOnly,
 			"match_only:true must reach the action, not be dropped as an unknown field")
 	})

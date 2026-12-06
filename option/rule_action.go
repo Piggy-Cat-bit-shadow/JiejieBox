@@ -15,8 +15,38 @@ import (
 	"github.com/sagernet/sing/common/json/badoption"
 )
 
+// RuleActionType is the `action` discriminator of a route rule action.
+//
+// The enum check lives on the field type, not in a RuleAction.UnmarshalJSON method, because of how
+// the context-aware decoder dispatches unmarshalers: sing/common/json checks
+// encoding/json.Unmarshaler before UnmarshalerContext
+// (common/json/internal/contextjson/decode.go:501-510), so a struct-level UnmarshalJSON shim
+// shadows RuleAction.UnmarshalJSONContext and replaces the caller's context with a background one.
+// `fallback_delay` reports its deprecation through that context
+// (FallbackDelayCompat.UnmarshalJSONContext -> deprecated.Report), so such a shim turns a numeric
+// fallback_delay into a successful parse with no deprecation note. Validating the action name needs
+// no context: doing it here keeps the context-aware path intact while plain encoding/json still
+// rejects removed and unknown actions.
+type RuleActionType string
+
+func (t *RuleActionType) UnmarshalJSON(data []byte) error {
+	var value string
+	err := json.Unmarshal(data, &value)
+	if err != nil {
+		return err
+	}
+	switch value {
+	case "", C.RuleActionTypeRoute, C.RuleActionTypeRouteOptions, C.RuleActionTypeBypass,
+		C.RuleActionTypeReject, C.RuleActionTypeHijackDNS, C.RuleActionTypeSniff, C.RuleActionTypeResolve:
+		*t = RuleActionType(value)
+		return nil
+	default:
+		return E.New("unknown rule action: ", value)
+	}
+}
+
 type _RuleAction struct {
-	Action              string                    `json:"action,omitempty" enum:"route,route-options,bypass,reject,hijack-dns,sniff,resolve"`
+	Action              RuleActionType            `json:"action,omitempty" enum:"route,route-options,bypass,reject,hijack-dns,sniff,resolve"`
 	RouteOptions        RouteActionOptions        `json:"-"`
 	RouteOptionsOptions RouteOptionsActionOptions `json:"-"`
 	BypassOptions       RouteActionOptions        `json:"-"`
@@ -49,7 +79,7 @@ func (r RuleAction) MarshalJSON() ([]byte, error) {
 	case C.RuleActionTypeResolve:
 		v = r.ResolveOptions
 	default:
-		return nil, E.New("unknown rule action: " + r.Action)
+		return nil, E.New("unknown rule action: " + string(r.Action))
 	}
 	if v == nil {
 		return badjson.MarshallObjects(_RuleAction(r))
@@ -80,7 +110,7 @@ func (r *RuleAction) UnmarshalJSONContext(ctx context.Context, data []byte) erro
 	case C.RuleActionTypeResolve:
 		v = &r.ResolveOptions
 	default:
-		return E.New("unknown rule action: " + r.Action)
+		return E.New("unknown rule action: " + string(r.Action))
 	}
 	if v == nil {
 		return json.UnmarshalContextDisallowUnknownFields(ctx, data, &_RuleAction{})

@@ -74,7 +74,7 @@ func inspectRouteRuleAction(ctx context.Context, content []byte) (string, RouteA
 	if err != nil {
 		return "", RouteActionOptions{}, err
 	}
-	return rawAction.Action, routeOptions, nil
+	return string(rawAction.Action), routeOptions, nil
 }
 
 func inspectDNSRuleAction(ctx context.Context, content []byte) (string, DNSRouteActionOptions, error) {
