@@ -1,0 +1,469 @@
+name: apple-swift-tests
+
+# The Apple client's Swift-package suites, run on the macOS runner.
+#
+# # Why this file exists
+#
+# Three debt items - `CT05`, `CT06` and the decode half of `CT03` - were recorded as "needs a
+# macOS host" because the checks they need are Swift, and the Apple client's suites are Swift
+# Packages under `Tests/<name>/` that the Windows and Linux hosts used for development cannot
+# compile: `Tests/HakoSubscriptionUsage/Sources/Libbox/LibboxStub.swift` names `NSErrorPointer`,
+# an Apple-platform type alias, so the Linux attempt stopped at "cannot find type
+# 'NSErrorPointer' in scope" before a single test ran.
+#
+# The suites need no Libbox build, no `.app`, no signing and no device. They compile the client's
+# own shipped sources through symlinks that are committed in the client repository (mode 120000,
+# verified at the pin: 32 of them), so a bare clone plus a macOS toolchain is the whole
+# requirement. This workflow is that toolchain, on the repository's own Mac.
+#
+# # What it covers, and what it deliberately does not
+#
+# COVERED
+#   * `ConfigurationPlanVerdictTests` - the configuration-plan verdict (CT05/CT06). It lives in
+#     `Tests/HakoSubscriptionUsage/Tests/CoreTests/` and is reached through
+#     `scripts/run-subscription-usage-tests.sh`.
+#   * The `ConfigurationRecovery` decode in `Library/Database/ConfigurationDocuments.swift`, which
+#     `link-test-sources.sh` compiles into `Tests/HakoSubscriptionUsage` and
+#     `Tests/HakoConfigurationOwnership`.
+#   * The other seven packages, for the same reason: they are the only unit-test level checks
+#     this client has. The Xcode project carries three UI-testing bundles and ZERO unit-test
+#     bundles, which is why these packages exist at all.
+#
+# NOT COVERED - and no amount of probing will change this
+#   `ApplicationLibrary/Views/Setting/ConfigurationStatusView.swift` and the
+#   `ConfigurationStatusProbe` surface behind it are views. Exercising a view needs a booted,
+#   signed app in a GUI session, i.e. the `SFMUITests` bundle. The opt-in `xcode-ui` job at the
+#   bottom of this file is the placeholder for that and is OFF by default. So this gate moves
+#   `CT05`/`CT06` to "verified" and `CT03` only to "its decode is verified, its UI still needs a
+#   device" - not to "verified".
+#
+# # The runner, and why the label is not written here
+#
+# The machine is named `jiejie-mac-air-m1`; the LABEL that selects it is `jiejie-apple`
+# (the runner's label list is `self-hosted`, `macOS`, `ARM64`, `jiejie-apple` - the name is not
+# a label, so `runs-on: [self-hosted, macOS, jiejie-mac-air-m1]` would match nothing and wait in
+# the queue forever). `apple-testflight.yml` writes `[self-hosted, macOS, jiejie-apple]` because
+# a signing job must never silently land on a hosted image.
+#
+# For a TEST job the hosted image is an acceptable answer, so this file uses the same selection
+# the other Apple producers use: `select-runner` runs on Ubuntu, asks
+# `scripts/ci/apple-runner.sh` whether the owner's Mac is online, and publishes
+# `["self-hosted","jiejie-apple"]` or `["macos-latest"]`. `runs-on` cannot express "this machine
+# while it is awake, the hosted image otherwise" - a job whose labels match no idle runner waits
+# instead of falling back - so the choice is made before the job is queued. Both outcomes are a
+# real result: the suites are plain SwiftPM on macOS, not a device check.
+#
+# # The single slot
+#
+# That Mac is ONE runner, and it already carries the TestFlight signing job, the Apple GUI build
+# and `apple-tls-verify`. Occupancy is therefore a design constraint, not an afterthought:
+#
+#   * ONE macOS job does the probing and the testing. Two jobs would queue behind each other on
+#     the same slot and pay the clone and the cold builds twice.
+#   * A `push` runs the probe only. `mode` defaults to `probe` and a push carries no inputs, so a
+#     gate change cannot start nine test builds on the owner's machine unasked.
+#   * `timeout-minutes: 60` bounds the slot even if a build hangs.
+#   * `concurrency` never cancels: a cancelled `swift test` leaves a half-written `.build` in the
+#     workspace for the NEXT run to trip over. Queued, not cancelled.
+#
+# Trigger it with `workflow_dispatch` + `mode: test` when the Apple pin moves or a client change
+# touches `Library/**`. Do not put it on `push` for the client's paths: the pin is a kernel
+# decision, so the kernel commit that moves it is the right moment.
+
+on:
+  workflow_dispatch:
+    inputs:
+      apple_ref:
+        description: 'Apple client commit, tag or branch to test'
+        type: string
+        required: false
+        default: '06ea0f37244c441cac36f0d798c53eadf99657ac'
+      mode:
+        description: 'probe compiles and lists only; test also runs the suites'
+        type: choice
+        options:
+          - probe
+          - test
+        default: probe
+      xcode_ui:
+        description: 'also run the SFM UI-test bundle (needs a signed app, a GUI session and screen access)'
+        type: boolean
+        default: false
+  # Only this file. A gate change must be verified by the gate it changes; nothing else should
+  # wake the single Mac, and the Apple pin is moved by a kernel commit that dispatches this.
+  push:
+    paths:
+      - '.github/workflows/apple-swift-tests.yml'
+
+# Pushes and dispatches on the same ref queue rather than replace each other, and nothing is ever
+# cancelled mid-build: a half-written SwiftPM `.build` directory is what the next run would inherit.
+concurrency:
+  group: apple-swift-tests-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  # The client repository, not a submodule of this one: this gate tests the commit the kernel pin
+  # names, and the pin is a commit of THIS repository's Apple client.
+  APPLE_CLIENT_REPO: https://github.com/Piggy-Cat-bit-shadow/sing-box-for-apple
+  # The packages under `Tests/` and the runner script each one owns. An empty script means the
+  # package links its sources through COMMITTED symlinks only and `swift test` is the whole
+  # invocation (`run-quota-caption-tests.sh` says the same thing in prose).
+  #
+  # Kept as one list so a package added to the client is a one-line change here, and so the probe
+  # and the test step cannot disagree about what they cover.
+  APPLE_TEST_PACKAGES: |
+    HakoCommandSubscription:
+    HakoConfigurationOwnership:run-config-ownership-tests.sh
+    HakoDiagnosticsCost:run-diagnostics-cost-tests.sh
+    HakoInterfaceStartup:run-interface-startup-tests.sh
+    HakoScreenState:run-screen-state-tests.sh
+    HakoSubscriptionUsage:run-subscription-usage-tests.sh
+    HakoTunnelTakeover:run-tunnel-takeover-tests.sh
+    SubscriptionQuotaCaption:run-quota-caption-tests.sh
+    URLTestDisplay:run-url-test-display-tests.sh
+
+jobs:
+  # The same selection `client-apple.yml`, `client-macos.yml` and `apple-tls-verify.yml` make, and
+  # for the same reason. `apple-runner.sh` owns the decision, including both hosted fallbacks.
+  select-runner:
+    name: select the macOS runner
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runner: ${{ steps.select.outputs.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: select the Apple runner
+        id: select
+        env:
+          GH_TOKEN: ${{ secrets.APPLE_RUNNER_TOKEN }}
+        run: ./scripts/ci/apple-runner.sh
+
+  # ONE macOS job: probe, then test. The probe is not decorative - it is how this file was
+  # written. Nothing here could be run on the Windows host that authored it, so the first
+  # dispatch answers whether the toolchain can compile the packages at all, and `mode: test`
+  # builds on that answer instead of assuming it.
+  swift:
+    name: Apple Swift packages (${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'probe' }})
+    needs: select-runner
+    runs-on: ${{ fromJSON(needs.select-runner.outputs.runner) }}
+    timeout-minutes: 60
+    env:
+      # The selector's answer, printed in the first step: on a failure the first question is
+      # always whether this ran on the owner's Mac or on the hosted image, and the run log should
+      # not have to be cross-referenced with another job to answer it.
+      RESOLVED_RUNNER: ${{ needs.select-runner.outputs.runner }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # Nothing from this repository is compiled here; the client is cloned below. A shallow
+          # checkout keeps the slot's time budget for the Swift builds.
+          fetch-depth: 1
+
+      # Raw, not summarised: the Xcode version is the thing that decides whether a package that
+      # declares `.macOS(.v13)` and swift-tools 5.7 resolves at all, and the report has to be able
+      # to quote it. `xcodebuild -version` printing a version is also the proof that full Xcode,
+      # not only the Command Line Tools, is selected - `swift test` needs XCTest from Xcode.
+      - name: environment
+        run: |
+          set -euo pipefail
+          echo "selected runner:  ${RESOLVED_RUNNER}"
+          echo "runner name:      ${RUNNER_NAME:-unknown}"
+          echo "runner os/arch:   ${RUNNER_OS:-unknown}/${RUNNER_ARCH:-unknown}"
+          sw_vers
+          uname -m
+          echo "xcode-select:     $(xcode-select -p)"
+          xcodebuild -version
+          swift --version
+          swift package --version
+          git --version
+          python3 --version 2>&1 || echo "python3: absent (only link-test-sources.sh wants it)"
+
+      # A clone, not a submodule: the point is to test an arbitrary commit of the client without
+      # moving this repository's gitlink, and the repository is ~30 MiB, so depth is not worth the
+      # ways `--depth` breaks checking out a commit that is not a ref tip.
+      - name: clone the Apple client at the requested commit
+        env:
+          APPLE_REF: ${{ inputs.apple_ref || '06ea0f37244c441cac36f0d798c53eadf99657ac' }}
+        run: |
+          set -euo pipefail
+          git clone --quiet "$APPLE_CLIENT_REPO" apple
+          ( cd apple && git checkout --detach "$APPLE_REF" )
+          echo "requested: $APPLE_REF"
+          echo "checked out: $(git -C apple rev-parse HEAD)"
+          git -C apple log --oneline -1
+          # A full SHA is the pin form this gate exists for, so it is compared exactly rather
+          # than trusted: a branch or tag that moved would otherwise test something else while
+          # reporting the pin's name.
+          case "$APPLE_REF" in
+            [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])
+              actual="$(git -C apple rev-parse HEAD)"
+              if [ "$actual" != "$APPLE_REF" ]; then
+                echo "FAIL: the client is at $actual but the pin is $APPLE_REF." >&2
+                exit 1
+              fi
+              ;;
+          esac
+          echo "PASS: the client tree under test is $(git -C apple rev-parse HEAD)"
+
+      # The packages point at `Library/**` through symlinks. At the pin all 32 are COMMITTED
+      # (git mode 120000), so a clone already resolves them and `link-test-sources.sh` only
+      # rewrites the same relative targets. That is asserted here rather than trusted, because a
+      # broken link is indistinguishable from a compile error two steps later.
+      #
+      # The refresh is attempted after the assertion and its failure is NOT fatal: it needs
+      # python3 to compute a relative path, and it writes into the checkout, so on a host without
+      # python3 the committed links are the correct state anyway.
+      - name: check the test-source symlinks, then refresh them
+        # POSIX tools only (`git ls-files -s | awk`, `readlink`): the runner's BSD userland has no
+        # `grep -z`, and this check must work on a stock macOS image as well as on the owner's Mac.
+        run: |
+          set -uo pipefail
+          cd apple
+          links="$(git ls-files -s Tests | awk '$1 == "120000" { print $4 }')"
+          if [ -z "$links" ]; then
+            echo "FAIL: no committed test-source link under Tests/. The packages compile the" >&2
+            echo "      client's sources through these links; a clone without them tests nothing." >&2
+            exit 1
+          fi
+          total="$(printf '%s\n' "$links" | wc -l | tr -d ' ')"
+          broken=0
+          while IFS= read -r link; do
+            [ -n "$link" ] || continue
+            if [ ! -f "$link" ]; then
+              echo "BROKEN: $link -> $(readlink "$link" 2>/dev/null || echo '?')" >&2
+              broken=$((broken + 1))
+            fi
+          done <<< "$links"
+          if [ "$broken" -ne 0 ]; then
+            echo "FAIL: $broken of $total committed test-source link(s) do not resolve." >&2
+            exit 1
+          fi
+          echo "PASS: all $total committed test-source links under Tests/ resolve"
+          if [ -x scripts/link-test-sources.sh ] || [ -f scripts/link-test-sources.sh ]; then
+            bash scripts/link-test-sources.sh || echo "note: link-test-sources.sh did not complete; the committed links (asserted above) are what the packages use"
+          fi
+
+      # `xcodebuild -list` is information, not a gate: it answers which schemes exist and proves
+      # the project file opens under this Xcode. Its raw output is printed because the scheme list
+      # is what decides whether the `xcode-ui` job below has anything to run.
+      #
+      # `set +e` on purpose, and no `continue-on-error`: a project whose schemes cannot be listed
+      # is a fact the reader needs, while failing the run for it would hide the Swift results that
+      # ran before it.
+      - name: "xcodebuild -list (raw)"
+        run: |
+          set +e
+          cd apple
+          echo "--- xcodebuild -list -project sing-box.xcodeproj ---"
+          xcodebuild -list -project sing-box.xcodeproj 2>&1
+          status=$?
+          echo "--- exit status: $status ---"
+          if [ "$status" -ne 0 ]; then
+            echo "note: the scheme list could not be read. That does not fail this probe, but the"
+            echo "      xcode-ui job needs it: it also needs the nested submodule"
+            echo "      (Frameworks/Runestone), which this clone did not initialise."
+          fi
+
+      # The probe proper. Compiling the test targets is the only way to know whether a suite can
+      # run at all, and it is the step that separates "needs a macOS host" from "needs a device":
+      # a package that builds here has no device prerequisite.
+      #
+      # The suite names are listed afterwards so the report can name the tests instead of
+      # asserting that they exist.
+      - name: probe - compile every test package and list its tests
+        run: |
+          set -uo pipefail
+          cd apple
+          out="$RUNNER_TEMP/apple-swift-probe"
+          mkdir -p "$out"
+          : > "$out/summary.txt"
+          failed=0
+          broken_pkgs=()
+
+          while IFS= read -r pair; do
+            [ -n "$pair" ] || continue
+            pkg="${pair%%:*}"
+            echo "::group::build $pkg"
+            ( cd "Tests/$pkg" && swift build --build-tests ) > "$out/$pkg.build.log" 2>&1
+            status=$?
+            if [ "$status" -eq 0 ]; then
+              # `swift test list` is the current spelling; `--list-tests` is what older
+              # toolchains accept. Either output is printed unedited.
+              ( cd "Tests/$pkg" && swift test --list-tests ) > "$out/$pkg.list.log" 2>&1 \
+                || ( cd "Tests/$pkg" && swift test list ) > "$out/$pkg.list.log" 2>&1 \
+                || true
+              # The exact listing format differs between toolchains (`Suite.testName`,
+              # `Module.Suite/testName`), so the count only claims "lines that look like a test
+              # identifier"; the listing itself is printed below and is the authority.
+              count="$(grep -cE '^[^[:space:]]+\.[^[:space:]]+$' "$out/$pkg.list.log" 2>/dev/null || true)"
+              [ -n "$count" ] || count=0
+              echo "PASS: $pkg builds ($count test identifier(s) listed)"
+              printf '%s\tbuild=ok\ttests=%s\n' "$pkg" "$count" >> "$out/summary.txt"
+              sed -n '1,80p' "$out/$pkg.list.log"
+            else
+              echo "FAIL: $pkg does not build" >&2
+              failed=$((failed + 1))
+              broken_pkgs+=("$pkg")
+              printf '%s\tbuild=FAILED\n' "$pkg" >> "$out/summary.txt"
+              echo "--- errors ---" >&2
+              grep -E 'error: ' "$out/$pkg.build.log" | head -n 40 >&2 || true
+              echo "--- last 60 lines ---" >&2
+              tail -n 60 "$out/$pkg.build.log" >&2
+            fi
+            echo "::endgroup::"
+          done <<< "$APPLE_TEST_PACKAGES"
+
+          echo "=== probe summary ==="
+          cat "$out/summary.txt"
+          echo "logs: $out"
+          if [ "$failed" -ne 0 ]; then
+            echo "::error title=Apple Swift probe::${failed} package(s) do not build: ${broken_pkgs[*]}"
+            exit 1
+          fi
+          echo "PASS: every Apple Swift package builds with this toolchain"
+          if [ "${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'probe' }}" != "test" ]; then
+            echo "PROBE ONLY: dispatch this workflow with mode=test to run the suites."
+          fi
+
+      # ---------------------------------------------------------------------------------------
+      # VERSION A of the real test step - SwiftPM. Active when `mode: test`.
+      #
+      # The suites are Swift Packages, so this is the whole invocation; the client's own runner
+      # scripts add nothing but a `cd` (and, for the packages whose sources are not committed
+      # symlinks, a link step that is a no-op at the pin). They are invoked through `bash`
+      # deliberately: `scripts/run-diagnostics-cost-tests.sh` is committed mode 100644, so
+      # executing it directly would fail with "permission denied" for a reason that has nothing to
+      # do with the tests.
+      # ---------------------------------------------------------------------------------------
+      - name: test - run every package's suite
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'test' }}
+        run: |
+          set -uo pipefail
+          cd apple
+          out="$RUNNER_TEMP/apple-swift-tests"
+          mkdir -p "$out"
+          : > "$out/summary.txt"
+          failed=0
+          failed_pkgs=()
+
+          while IFS= read -r pair; do
+            [ -n "$pair" ] || continue
+            pkg="${pair%%:*}"
+            script="${pair#*:}"
+            echo "::group::test $pkg"
+            if [ -n "$script" ]; then
+              echo "invoking scripts/$script"
+              bash "./scripts/$script" > "$out/$pkg.test.log" 2>&1
+            else
+              echo "invoking swift test in Tests/$pkg"
+              ( cd "Tests/$pkg" && swift test ) > "$out/$pkg.test.log" 2>&1
+            fi
+            status=$?
+            executed="$(grep -E 'Executed [0-9]+ test' "$out/$pkg.test.log" | tail -n 1 || true)"
+            if [ "$status" -eq 0 ]; then
+              echo "PASS: $pkg ${executed}"
+              printf '%s\tok\t%s\n' "$pkg" "${executed:-no XCTest count printed}" >> "$out/summary.txt"
+              # The requirement this step exists for: the suite's RAW output is in the run log, not
+              # only a count. A count cannot show which case was skipped on this toolchain.
+              cat "$out/$pkg.test.log"
+            else
+              failed=$((failed + 1))
+              failed_pkgs+=("$pkg")
+              printf '%s\tFAILED\t%s\n' "$pkg" "${executed:-no XCTest count printed}" >> "$out/summary.txt"
+              echo "::error title=$pkg suite::the suite failed; failing cases are listed below"
+              echo "--- failing test cases ---" >&2
+              # XCTest prints `Test Case '-[Suite testName]' failed` for a failing case; a compile
+              # failure prints no such line, which is why the error lines are printed as well.
+              grep -E "Test Case .*' failed|error: " "$out/$pkg.test.log" | head -n 40 >&2 || true
+              echo "--- full log ---" >&2
+              cat "$out/$pkg.test.log" >&2
+            fi
+            echo "::endgroup::"
+          done <<< "$APPLE_TEST_PACKAGES"
+
+          echo "=== test summary ==="
+          cat "$out/summary.txt"
+          echo "logs: $out"
+          if [ "$failed" -ne 0 ]; then
+            echo "::error title=Apple Swift tests::${failed} package(s) failed: ${failed_pkgs[*]}"
+            exit 1
+          fi
+          echo "PASS: every Apple Swift package's suite passed"
+
+      # ---------------------------------------------------------------------------------------
+      # VERSION B of the real test step - the Xcode route, kept here as the exact command that
+      # would run it, so the next person does not have to rediscover it.
+      #
+      # It is unused by default because of what the project actually contains: three UI-testing
+      # bundles (`SFIUITests`, `SFMUITests`, `SFTUITests`) and no unit-test bundle. `xcodebuild
+      # test` therefore launches the app, which needs a Development signing identity, a GUI
+      # session the runner can draw into, and Accessibility permission. Those are signing and
+      # device prerequisites, i.e. exactly the class this gate cannot remove.
+      #
+      #   - name: test - SFM UI suite
+      #     run: |
+      #       set -euo pipefail
+      #       cd apple
+      #       git submodule update --init --recursive   # Frameworks/Runestone
+      #       xcodebuild test \
+      #         -project sing-box.xcodeproj \
+      #         -scheme SFM \
+      #         -destination 'platform=macOS' \
+      #         -only-testing:SFMUITests \
+      #         CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
+      # ---------------------------------------------------------------------------------------
+
+  # The UI route as a job, so the opt-in is a dispatch input rather than an edit. OFF by default:
+  # it needs the nested submodule, a signing identity and a GUI session, and it occupies the same
+  # single slot as the suites.
+  xcode-ui:
+    name: SFM UI tests (opt-in)
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.xcode_ui }}
+    needs: select-runner
+    runs-on: ${{ fromJSON(needs.select-runner.outputs.runner) }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+      - name: clone the Apple client with its nested submodule
+        env:
+          APPLE_REF: ${{ inputs.apple_ref || '06ea0f37244c441cac36f0d798c53eadf99657ac' }}
+        run: |
+          set -euo pipefail
+          git clone --quiet --recurse-submodules "$APPLE_CLIENT_REPO" apple
+          ( cd apple && git checkout --detach "$APPLE_REF" && git submodule update --init --recursive )
+          echo "checked out: $(git -C apple rev-parse HEAD)"
+          git -C apple submodule status || true
+      - name: list the project's schemes
+        run: |
+          set -euo pipefail
+          cd apple
+          xcodebuild -list -project sing-box.xcodeproj 2>&1 | tee "$RUNNER_TEMP/xcodebuild-list.txt"
+      - name: run the SFM UI suite
+        # Unsigned on purpose: this is the only form that can run without a provisioning profile,
+        # and it is also the reason a failure here may be an environment failure rather than a
+        # defect. Read the log before believing the red mark.
+        run: |
+          set -euo pipefail
+          cd apple
+          xcodebuild test \
+            -project sing-box.xcodeproj \
+            -scheme SFM \
+            -destination 'platform=macOS' \
+            -only-testing:SFMUITests \
+            CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= 2>&1 | tee "$RUNNER_TEMP/sfm-uitests.log"
+      - name: surface failing cases
+        if: failure()
+        run: |
+          set -uo pipefail
+          log="$RUNNER_TEMP/sfm-uitests.log"
+          [ -f "$log" ] || { echo "no log"; exit 0; }
+          echo "--- failing test cases ---"
+          grep -E "Test Case .*' failed|error: |\*\* TEST (FAILED|EXECUTE FAILED)" "$log" | head -n 60 || true
+          echo "--- last 100 lines ---"
+          tail -n 100 "$log" || true
