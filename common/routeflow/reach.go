@@ -22,7 +22,7 @@ import (
 //     reject produced the same answer as the reject first - the reject could not save a flow that
 //     an earlier rule had already sent away, and a reject placed after a catch-all was read as
 //     though it had filtered the catch-all;
-//   - a terminal action that is NOT a route - reject, hijack-dns, direct - was invisible, so the
+//   - a terminal action that is NOT a route - reject, hijack-dns - was invisible, so the
 //     protocols it provably consumes stayed in the requirement;
 //   - only leaf rules were read, so a logical rule contributed nothing at all rather than the
 //     AND/OR of its tree;
@@ -38,7 +38,7 @@ import (
 //   - a rule whose scope NEVER matches a network cannot consume that network, whatever its action;
 //   - a rule whose scope ALWAYS matches a network consumes it, and its action decides where it
 //     goes: a route names the tag, a bypass names the tag when it has one and otherwise falls
-//     through exactly as the router does, and reject / hijack-dns / direct consume it without
+//     through exactly as the router does, and reject / hijack-dns consume it without
 //     delivering it to any outbound - so it is gone from every later rule's reach;
 //   - a rule whose scope is UNKNOWN for a network may or may not consume it. Nothing is proved
 //     about that network at that point, so it stays available to every later rule, and it is
@@ -200,13 +200,15 @@ func Reach(rules []adapter.Rule, finalOutbound string) Demand {
 //	bypass                                 - ONLY when the action names an outbound;
 //	                                         `bypass` with no outbound `continue match`es
 //
-// and falls through for `route-options`, `direct`, `sniff`, `resolve` and `evaluate`. `route-options`
-// and `direct` are the two that a naive reading gets wrong, and getting them wrong is a FALSE
-// NEGATIVE rather than a cosmetic difference: MEASURED, with a first rule `{"action": "direct"}`
-// followed by `{network: udp, outbound: tcp-only}`, treating `direct` as terminal recorded udp as
-// consumed and the configuration STARTED, while at run time the udp flow falls through to the
-// tcp-only outbound and fails there. `{"action": "route-options"}` and an outbound-less
-// `{"action": "bypass"}` reproduce the same hole exactly.
+// and falls through for `route-options`, `sniff`, `resolve`, `evaluate` and every other action
+// that only mutates the flow's metadata. `route-options` and an outbound-less `bypass` are the two
+// that a naive reading gets wrong, and getting them wrong is a FALSE NEGATIVE rather than a
+// cosmetic difference: MEASURED, with a first rule whose terminal action named no outbound,
+// followed by `{network: udp, outbound: tcp-only}`, treating that first rule as terminal recorded
+// udp as consumed and the configuration STARTED, while at run time the udp flow fell through to
+// the tcp-only outbound and failed there. The measurement was taken while the now-removed `direct`
+// action existed; `{"action": "route-options"}` and an outbound-less `{"action": "bypass"}`
+// reproduce the same hole with the current action set.
 //
 // `reject` and `hijack-dns` terminate WITHOUT naming an outbound, which is why the termination
 // decision cannot be derived from `deliveredTag` either: both must be consulted, and they answer
@@ -221,8 +223,12 @@ func terminates(action adapter.RuleAction) bool {
 		// protocol from the only rule able to serve it.
 		return typed.Outbound != ""
 	default:
-		// route-options, direct, sniff, resolve, evaluate, and anything this tree does not
-		// ship: an unrecognised action must not consume a protocol.
+		// Every other action this tree can build - route-options, sniff, resolve, evaluate,
+		// the DNS-scoped variants and respond - falls through in `Router.matchRule`, which
+		// breaks out only for route, reject, hijack-dns and a bypass that names an outbound.
+		// The removed direct action is absent because it can no longer be constructed; an
+		// action this tree does not recognise is treated the same way, because consuming a
+		// protocol on a guess is the false-negative direction this analysis exists to avoid.
 		return false
 	}
 }
