@@ -96,6 +96,29 @@ jobs:
         continue-on-error: true
         run: |
           sudo -E env PATH="$PATH" GOROOT="$GOROOT" GOPATH="$GOPATH" go test -count=1 -timeout 300s -v ./protocol/tun/...
+      - name: tlsspoof raw-socket routing inheritance (needs CAP_NET_ADMIN)
+        # `common/tlsspoof` gained its first tests in the 2026-12-06 debt round and the
+        # package-execution ratchet named them at once. The two live cases need
+        # CAP_NET_ADMIN: without it they skip themselves, and a passing run that executed
+        # zero cases is exactly the false green the ratchet exists to prevent. So the run
+        # asserts it executed cases and skipped none, instead of trusting `go test`'s exit 0.
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          sudo -E env PATH="$PATH" GOROOT="$GOROOT" GOPATH="$GOPATH" \
+            go test -count=1 -timeout 300s -v ./common/tlsspoof/ \
+              -run '^TestInheritRouting' 2>&1 | tee "$log"
+          executed="$(grep -c -- '--- PASS:' "$log" || true)"
+          skipped="$(grep -c -- '--- SKIP:' "$log" || true)"
+          echo "executed=$executed skipped=$skipped"
+          if [ "$executed" -eq 0 ]; then
+            echo '::error title=tlsspoof H20::the selector executed no case, so this step proves nothing' >&2
+            exit 1
+          fi
+          if [ "$skipped" -ne 0 ]; then
+            echo '::error title=tlsspoof H20::a live routing case skipped; CAP_NET_ADMIN was not granted' >&2
+            exit 1
+          fi
 
   awg:
     # The AWG device layer lives behind with_awg, and the canonical tag sets do not carry it, so
