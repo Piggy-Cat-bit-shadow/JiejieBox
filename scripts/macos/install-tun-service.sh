@@ -36,6 +36,11 @@
 #   so it is restarted after every affected path was restored - and only then. A
 #   failed fresh install deletes the files it created and names any path it could
 #   not delete; it never asks the operator to bootstrap this run's own definition.
+#   Neither does a launchd refusal: the retry command is printed only after cleanup
+#   has stopped the job and settled every file. If the replacement job cannot be
+#   confirmed gone, nothing is touched and the printed recovery says, path by path,
+#   what has a previous file to restore and what this run created and must delete -
+#   a fresh install has no previous files, so it is never told to copy any.
 #
 # USAGE
 #   sudo ./scripts/macos/install-tun-service.sh \
@@ -110,6 +115,11 @@ launchd_stopped=0
 # Set immediately before the replacement job is bootstrapped. From then on a
 # loaded job may exist even if the bootstrap call itself failed.
 job_activation_attempted=0
+# Why launchd refused the replacement definition, if it did. The retry command is
+# deliberately NOT printed where the failure is detected: cleanup has to stop the
+# job and settle every file first, because for a fresh install the definition such
+# a command would name is deleted before the run is over.
+activation_failure=""
 swapping=0
 core_swapped=0
 supervisor_swapped=0
@@ -228,10 +238,44 @@ cleanup() {
       # gated behind confirming the job is gone, because copying over a job
       # that is still loaded (or in a state we could not determine) is how the
       # payload and the report both become false.
+      #
+      # The recovery block is PER PATH and describes the real state: a path with
+      # a previous file is restored, a path this run created is deleted. A fresh
+      # install has no previous files at all, so it must never be handed a copy
+      # from the backup directory - that directory is empty, the copy would leave
+      # the failed install exactly where it was, and no service is left to start.
+      local any_backup=0 created_paths="" name active swapped
+      for name in sing-box jiejie-tun-service config.json owner.json; do
+        case "$name" in
+          sing-box) active="$CORE_TARGET"; swapped="$core_swapped" ;;
+          jiejie-tun-service) active="$SUPERVISOR_TARGET"; swapped="$supervisor_swapped" ;;
+          config.json) active="$CONFIG_TARGET"; swapped="$config_swapped" ;;
+          owner.json) active="$OWNER_RECORD"; swapped="$owner_swapped" ;;
+        esac
+        if [ "$swapped" -ne 1 ]; then
+          continue
+        fi
+        if [ -e "$backup/$name" ]; then
+          any_backup=1
+        elif [ -e "$active" ]; then
+          created_paths="${created_paths}${active}"$'\n'
+        fi
+      done
+      if [ "$plist_swapped" -eq 1 ]; then
+        if [ -e "$plist_backup" ]; then
+          any_backup=1
+        elif [ -e "$PLIST" ]; then
+          created_paths="${created_paths}${PLIST}"$'\n'
+        fi
+      fi
       echo "error: could not stop system/${LABEL} or confirm that it is gone." >&2
       echo "       the running job was left on the NEW payload and no file was restored over it." >&2
-      echo "       the installation is at the NEW version and coherent; the previous files are kept in: $backup" >&2
-      [ -e "$plist_backup" ] && echo "       the previous launchd definition is kept in: $plist_backup" >&2
+      if [ "$any_backup" -eq 1 ]; then
+        echo "       the installation is at the NEW version and coherent; the previous files are kept in: $backup" >&2
+        [ -e "$plist_backup" ] && echo "       the previous launchd definition is kept in: $plist_backup" >&2
+      else
+        echo "       the installation is at the NEW version and coherent; every file in it was created by this run, so there are no previous files." >&2
+      fi
       echo "       nothing may be copied, deleted or bootstrapped until the job is confirmed gone." >&2
       if [ "$state_after_stop" = "loaded" ]; then
         echo "       the job is still loaded. stop it, then confirm it is gone:" >&2
@@ -243,11 +287,37 @@ cleanup() {
         echo "         sudo launchctl bootout 'system/${LABEL}' # only if the print above says the job is loaded" >&2
         echo "         sudo launchctl print 'system/${LABEL}'   # continue only when this reports \"Could not find service\"" >&2
       fi
-      echo "       only after the job is confirmed absent, restore the previous files:" >&2
-      echo "         sudo cp -a '$backup/.' '$INSTALL_DIR'/" >&2
-      [ -e "$plist_backup" ] && echo "         sudo cp -p '$plist_backup' '$PLIST'" >&2
-      echo "       do not bootstrap anything until every copy above has succeeded and been verified;" >&2
-      echo "       then re-run this installer." >&2
+      if [ "$any_backup" -eq 1 ]; then
+        echo "       only after the job is confirmed absent, restore the previous files:" >&2
+        if [ -n "$(find "$backup" -type f 2>/dev/null | head -1)" ]; then
+          echo "         sudo cp -a '$backup/.' '$INSTALL_DIR'/" >&2
+        fi
+        if [ "$plist_swapped" -eq 1 ] && [ -e "$plist_backup" ]; then
+          echo "         sudo cp -p '$plist_backup' '$PLIST'" >&2
+        fi
+        if [ -n "$created_paths" ]; then
+          echo "       then delete every path this run created (it has no previous file):" >&2
+          while IFS= read -r active; do
+            [ -n "$active" ] || continue
+            echo "         sudo rm -f '$active'" >&2
+          done <<< "$created_paths"
+        fi
+        echo "       do not bootstrap anything until every copy and delete above has succeeded and been verified;" >&2
+        echo "       then re-run this installer." >&2
+      else
+        echo "       only after the job is confirmed absent, delete the files this run created." >&2
+        echo "       there are no previous files to restore, so nothing may be copied back:" >&2
+        while IFS= read -r active; do
+          [ -n "$active" ] || continue
+          echo "         sudo rm -f '$active'" >&2
+        done <<< "$created_paths"
+        echo "         sudo rmdir '$backup'   # this run's empty backup directory" >&2
+        if [ "$created_install_dir" -eq 1 ]; then
+          echo "         sudo rmdir '$INSTALL_DIR'   # only if nothing else remains" >&2
+        fi
+        echo "       do not bootstrap anything until every delete above has succeeded and been verified;" >&2
+        echo "       after those deletes nothing this run created remains; there is no previous service to start." >&2
+      fi
       [ -n "$staging" ] && rm -rf "$staging"
       exit "$status"
     fi
@@ -261,12 +331,28 @@ cleanup() {
     if [ "$rollback_failed" -eq 0 ]; then
       if [ "$launchd_stopped" -eq 1 ]; then
         # Restart only after EVERY affected path was restored; restart_previous_job
-        # reports a bootstrap or kickstart failure instead of swallowing it.
-        if restart_previous_job; then
-          echo "error: the upgrade did not complete; the previous installation was restored" >&2
+        # reports a bootstrap or kickstart failure instead of swallowing it. A
+        # previous job can only be loaded from a definition that still exists: if
+        # this run created the plist and the rollback removed it, there is nothing
+        # to bootstrap and no command may be offered for it.
+        if [ -e "$PLIST" ]; then
+          if restart_previous_job; then
+            echo "error: the upgrade did not complete; the previous installation was restored" >&2
+          fi
+        else
+          echo "error: the install did not complete; this run created the launchd definition and removed it, so there is no previous job to load" >&2
         fi
       elif [ "$record_present" -eq 0 ]; then
-        echo "error: the install did not complete; every file this run created was removed and no service was left loaded" >&2
+        # The final state is known here: every path this run created has just
+        # been removed and the job is confirmed absent. Only now may the reason
+        # be reported, and it carries no runnable command, because the plist and
+        # the payload such a command would address no longer exist.
+        if [ -n "$activation_failure" ]; then
+          echo "error: $activation_failure; the install did not complete" >&2
+        else
+          echo "error: the install did not complete" >&2
+        fi
+        echo "       every file this run created was removed and no service was left loaded" >&2
       else
         echo "error: the upgrade did not complete; the previous installation was restored (no service was loaded at the start, so none was started)" >&2
       fi
@@ -611,9 +697,21 @@ mv -f "$staging/plist" "$PLIST" || die "cannot replace $PLIST"
 # failure from here on has at most the NEW job loaded. job_activation_attempted
 # tells cleanup that it must take that job down, and launchd_stopped tells it
 # whether there is a previous job to restart after the files are restored.
+#
+# A launchd refusal is recorded, not reported with a retry command: cleanup has
+# not yet stopped the job or settled the payload, and on a fresh install it
+# removes the definition and the core this failure just created. The command is
+# printed only after cleanup knows the final state (and, for a fresh install,
+# there is nothing left to start and no command is printed at all).
 job_activation_attempted=1
-launchctl bootstrap system "$PLIST" || die "launchd refused the new definition; retry with: sudo launchctl bootstrap system '$PLIST'"
-launchctl kickstart -k "system/${LABEL}" || die "launchd could not start the new definition; retry with: sudo launchctl kickstart -k 'system/${LABEL}'"
+if ! launchctl bootstrap system "$PLIST"; then
+  activation_failure="launchd refused the new definition"
+  exit 1
+fi
+if ! launchctl kickstart -k "system/${LABEL}"; then
+  activation_failure="launchd could not start the new definition"
+  exit 1
+fi
 sleep 1
 # Diagnostics only: a failure to print the unit must not roll back an install
 # whose bootstrap and kickstart already succeeded.

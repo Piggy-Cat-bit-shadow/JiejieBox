@@ -37,6 +37,8 @@
 #   15. `launchctl print` fails with another error - state UNKNOWN, zero writes
 #   16. the same, during cleanup - not treated as stopped
 #   17/18. bootstrap / kickstart of the restored installation fails - reported
+#   19/20. a fresh activation failure prints no command for the removed definition
+#   21/22. a fresh install whose job cannot be stopped is told to delete, not copy
 #
 # Case 3's injected failure is in the staging copy; case 4's is the first swap,
 # which is the harder property: files have already been replaced and must be
@@ -125,11 +127,36 @@ job_absent() { rm -f "$launchctl_log.state"; }
 
 expect_clean_at() { # name dir
   local leftovers
-  leftovers="$(find "$2" -maxdepth 1 \( -name '.install.*' -o -name '.backup.*' \) 2>/dev/null)"
+  leftovers="$(find "$2" -maxdepth 1 \( -name '.install.*' -o -name '.backup.*' \) 2>/dev/null || true)"
   if [ -z "$leftovers" ]; then
     ok "$1"
   else
     bad "$1 (left behind: $leftovers)"
+  fi
+}
+
+# Fixed-string output assertions. `line_of` returns the 1-based line number of the
+# first match (empty when absent), so a case can prove that a command is printed
+# only AFTER the state it depends on was established.
+line_of() { # output fixed-string
+  printf '%s\n' "$1" | grep -nF "$2" | head -1 | cut -d: -f1
+}
+
+expect_contains() { # name output fixed-string
+  if printf '%s\n' "$2" | grep -qF "$3"; then
+    ok "$1"
+  else
+    bad "$1 (missing: $3)"
+    printf '%s\n' "$2" | sed 's/^/        | /' >&2
+  fi
+}
+
+expect_absent() { # name output fixed-string
+  if printf '%s\n' "$2" | grep -qF "$3"; then
+    bad "$1 (printed: $3)"
+    printf '%s\n' "$2" | sed 's/^/        | /' >&2
+  else
+    ok "$1"
   fi
 }
 
@@ -453,6 +480,18 @@ run_fresh_install() {
   run_install
 }
 fresh_launchctl_mark() { wc -l < "$fresh_launchctl_log" | tr -d ' '; }
+
+# Empty the fresh fixture again. Some failures deliberately leave the NEW files
+# in place (an unconfirmed stop), so a later case must not inherit an install
+# directory that already has an owner record - it would stop being a fresh
+# install and exercise the upgrade path by accident.
+reset_fresh() {
+  rm -rf "$fresh_installed" "$fresh_plist"
+  rm -f "$fresh_launchctl_log".*
+  mkdir -p "$fresh_launchd_dir"
+  : > "$fresh_calls"
+  : > "$fresh_launchctl_log"
+}
 
 # --- 1. fresh install --------------------------------------------------------
 
@@ -1195,6 +1234,128 @@ else
 fi
 expect_content "the recovery kickstart failure still restored the previous core" "$installed/sing-box" "core-v16"
 [ -f "$launchctl_log.state" ] && ok "the recovered job is loaded" || bad "the recovered job is not loaded"
+
+# --- 19/20. a fresh activation failure must not name a removed definition -----
+#
+# Codex round 8 measured this: with an empty installation, a bootstrap failure
+# printed "retry with: sudo launchctl bootstrap <plist>" at the point of failure,
+# and cleanup then deleted that plist and the core. The same happened for a
+# kickstart failure. A command may be printed only once the final job and file
+# state is known; a fresh install that fails activation has nothing left to
+# start, so it must be given no command at all.
+
+echo
+echo "== 19. a fresh install whose bootstrap fails names no removed definition =="
+reset_fresh
+printf 'core-f19' > "$core"
+printf 'config-f19' > "$config"
+fresh_boot_out=""
+fresh_boot_rc=0
+fresh_boot_out="$(JIEJIE_TEST_FAIL_BOOTSTRAP_AT=1 run_fresh_install 2>&1)" || fresh_boot_rc=$?
+if [ "$fresh_boot_rc" -ne 0 ]; then ok "the fresh bootstrap failure exits non-zero"; else bad "the fresh bootstrap failure exited 0"; fi
+expect_contains "the fresh bootstrap failure names the refused definition" "$fresh_boot_out" "launchd refused the new definition"
+expect_contains "the fresh bootstrap failure states the final state" "$fresh_boot_out" "every file this run created was removed and no service was left loaded"
+expect_absent "the fresh bootstrap failure prints no launchctl command" "$fresh_boot_out" "sudo launchctl"
+expect_absent "the fresh bootstrap failure prints no retry command" "$fresh_boot_out" "retry with:"
+expect_absent "the fresh bootstrap failure does not name the deleted definition" "$fresh_boot_out" "$fresh_plist"
+[ ! -e "$fresh_plist" ] && ok "the failed bootstrap left no definition behind" || bad "the failed bootstrap left its definition behind"
+[ ! -e "$fresh_installed/sing-box" ] && ok "the failed bootstrap left no core behind" || bad "the failed bootstrap left its core behind"
+expect_clean_at "the failed bootstrap left no staging or backup directory" "$fresh_installed"
+
+echo
+echo "== 20. a fresh install whose kickstart fails names no removed job =="
+reset_fresh
+printf 'core-f20' > "$core"
+printf 'config-f20' > "$config"
+fresh_kick_out=""
+fresh_kick_rc=0
+fresh_kick_out="$(JIEJIE_TEST_FAIL_KICKSTART_NEW=1 run_fresh_install 2>&1)" || fresh_kick_rc=$?
+if [ "$fresh_kick_rc" -ne 0 ]; then ok "the fresh kickstart failure exits non-zero"; else bad "the fresh kickstart failure exited 0"; fi
+expect_contains "the fresh kickstart failure names the refused start" "$fresh_kick_out" "launchd could not start the new definition"
+expect_contains "the fresh kickstart failure states the final state" "$fresh_kick_out" "every file this run created was removed and no service was left loaded"
+expect_absent "the fresh kickstart failure prints no launchctl command" "$fresh_kick_out" "sudo launchctl"
+expect_absent "the fresh kickstart failure prints no retry command" "$fresh_kick_out" "retry with:"
+expect_absent "the fresh kickstart failure does not name the deleted definition" "$fresh_kick_out" "$fresh_plist"
+[ ! -e "$fresh_plist" ] && ok "the failed kickstart left no definition behind" || bad "the failed kickstart left its definition behind"
+[ ! -e "$fresh_installed/sing-box" ] && ok "the failed kickstart left no core behind" || bad "the failed kickstart left its core behind"
+expect_clean_at "the failed kickstart left no staging or backup directory" "$fresh_installed"
+
+# --- 21/22. a fresh install whose job cannot be stopped tells the truth ------
+#
+# Codex round 8 measured this: with an empty installation and an unconfirmed stop,
+# the recovery block said "restore the previous files" and printed a copy from an
+# EMPTY backup directory, and never said to delete the files this run had created.
+# Executing it left the failed fresh install exactly where it was. The block is now
+# per path and behind the confirmed-absent gate: a path with a previous file is
+# restored, a path this run created is deleted, and a fresh install is never told
+# to copy old files, to bootstrap, or to restart a service that does not exist.
+
+echo
+echo "== 21. a fresh install with an unconfirmed stop offers deletes, not copies =="
+reset_fresh
+printf 'core-f21' > "$core"
+printf 'config-f21' > "$config"
+fresh_stuck_out=""
+fresh_stuck_rc=0
+fresh_stuck_out="$(JIEJIE_TEST_FAIL_KICKSTART_NEW=1 JIEJIE_TEST_FAIL_BOOTOUT=1 run_fresh_install 2>&1)" || fresh_stuck_rc=$?
+if [ "$fresh_stuck_rc" -ne 0 ]; then ok "the fresh unconfirmed stop exits non-zero"; else bad "the fresh unconfirmed stop exited 0"; fi
+expect_contains "the fresh unconfirmed stop is reported" "$fresh_stuck_out" "could not stop system/"
+expect_contains "the still-loaded job is reported as loaded" "$fresh_stuck_out" "the job is still loaded"
+expect_contains "the delete of the created core is printed" "$fresh_stuck_out" "sudo rm -f '$fresh_installed/sing-box'"
+expect_contains "the delete of the created definition is printed" "$fresh_stuck_out" "sudo rm -f '$fresh_plist'"
+expect_contains "the created files are identified as this run's" "$fresh_stuck_out" "there are no previous files to restore"
+expect_absent "no previous-file restore is suggested" "$fresh_stuck_out" "restore the previous files"
+expect_absent "no copy from the empty backup is suggested" "$fresh_stuck_out" "cp -a"
+expect_absent "no copy of a previous definition is suggested" "$fresh_stuck_out" "cp -p"
+expect_absent "the empty backup is not offered as holding previous files" "$fresh_stuck_out" "previous files are kept in:"
+expect_absent "no re-run is suggested while the job may still be loaded" "$fresh_stuck_out" "re-run this installer"
+expect_absent "no bootstrap command is printed" "$fresh_stuck_out" "sudo launchctl bootstrap"
+expect_absent "no kickstart command is printed" "$fresh_stuck_out" "sudo launchctl kickstart"
+stop_line="$(line_of "$fresh_stuck_out" "launchctl bootout")" || true
+gate_line="$(line_of "$fresh_stuck_out" "only after the job is confirmed absent")" || true
+delete_line="$(line_of "$fresh_stuck_out" "sudo rm -f '$fresh_installed/sing-box'")" || true
+if [ -n "$stop_line" ] && [ -n "$gate_line" ] && [ -n "$delete_line" ] &&
+   [ "$stop_line" -lt "$gate_line" ] && [ "$gate_line" -lt "$delete_line" ]; then
+  ok "the delete is gated behind stopping and confirming the job is gone"
+else
+  bad "the delete is not gated behind the confirmed stop (stop=$stop_line gate=$gate_line delete=$delete_line)"
+fi
+expect_content "nothing was deleted while the job could not be stopped" "$fresh_installed/sing-box" "core-f21"
+[ -e "$fresh_plist" ] && ok "the definition was left in place while the job could not be stopped" || bad "the definition was deleted while the job could not be stopped"
+
+echo
+echo "== 22. a fresh install with an undeterminable cleanup state offers deletes =="
+reset_fresh
+printf 'core-f22' > "$core"
+printf 'config-f22' > "$config"
+fresh_unknown_out=""
+fresh_unknown_rc=0
+fresh_unknown_out="$(JIEJIE_TEST_FAIL_KICKSTART_NEW=1 JIEJIE_TEST_PRINT_UNKNOWN_AFTER_BOOTSTRAP=1 run_fresh_install 2>&1)" || fresh_unknown_rc=$?
+if [ "$fresh_unknown_rc" -ne 0 ]; then ok "the fresh undeterminable-state failure exits non-zero"; else bad "the fresh undeterminable-state failure exited 0"; fi
+expect_contains "the undeterminable state is named" "$fresh_unknown_out" "the job state could not be determined"
+expect_absent "the undeterminable state is not reported as loaded" "$fresh_unknown_out" "the job is still loaded"
+expect_contains "the state must be determined with print first" "$fresh_unknown_out" "sudo launchctl print 'system/io.jiejie.tun-service'"
+expect_contains "the delete of the created core is printed" "$fresh_unknown_out" "sudo rm -f '$fresh_installed/sing-box'"
+expect_contains "the delete of the created definition is printed" "$fresh_unknown_out" "sudo rm -f '$fresh_plist'"
+expect_contains "the created files are identified as this run's" "$fresh_unknown_out" "there are no previous files to restore"
+expect_absent "no previous-file restore is suggested" "$fresh_unknown_out" "restore the previous files"
+expect_absent "no copy from the empty backup is suggested" "$fresh_unknown_out" "cp -a"
+expect_absent "no copy of a previous definition is suggested" "$fresh_unknown_out" "cp -p"
+expect_absent "the empty backup is not offered as holding previous files" "$fresh_unknown_out" "previous files are kept in:"
+expect_absent "no re-run is suggested while the state is unknown" "$fresh_unknown_out" "re-run this installer"
+expect_absent "no bootstrap command is printed" "$fresh_unknown_out" "sudo launchctl bootstrap"
+expect_absent "no kickstart command is printed" "$fresh_unknown_out" "sudo launchctl kickstart"
+print_line="$(line_of "$fresh_unknown_out" "sudo launchctl print")" || true
+gate_line="$(line_of "$fresh_unknown_out" "only after the job is confirmed absent")" || true
+delete_line="$(line_of "$fresh_unknown_out" "sudo rm -f '$fresh_installed/sing-box'")" || true
+if [ -n "$print_line" ] && [ -n "$gate_line" ] && [ -n "$delete_line" ] &&
+   [ "$print_line" -lt "$gate_line" ] && [ "$gate_line" -lt "$delete_line" ]; then
+  ok "the delete is gated behind determining the job is gone"
+else
+  bad "the delete is not gated behind the state check (print=$print_line gate=$gate_line delete=$delete_line)"
+fi
+expect_content "nothing was deleted while the job state was undeterminable" "$fresh_installed/sing-box" "core-f22"
+[ -e "$fresh_plist" ] && ok "the definition was left in place while the state was undeterminable" || bad "the definition was deleted while the state was undeterminable"
 
 echo
 echo "test-macos-service-install: $pass passed, $fail failed"
