@@ -31,7 +31,8 @@ import (
 //  6. the window is not extended by a second parallel failure;
 //  7. a network transition clears the window;
 //  8. an out-of-order failure cannot arm the window after a newer success;
-//  9. when both transports fail, the H2 error is the one the caller sees;
+//  9. when both transports fail, both reasons are recorded - and only the H2
+//     one may carry failure facts, because the H3 leg's Path fact describes UDP;
 // 10. the opt-in switch is the only thing that changes behaviour: with it off the
 //     ordinary dial path is used unchanged.
 //

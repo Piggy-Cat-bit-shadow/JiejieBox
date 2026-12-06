@@ -76,6 +76,25 @@ import (
 //	    "Something answered" or "the caller left" are already neutral for the
 //	    group; a timeout is not proof that the path is permanently gone.
 //
+// # What happens when the H3 attempt fails and the HTTP/2 retry fails too
+//
+// The two reasons must both be recorded, and they must not compete for the
+// answer to "whose failure is this?". The rule (see naiveH3FallbackFailure in
+// h3_fallback.go) is:
+//
+//	the HTTP/2 leg OWNS the error chain -> FailureFactsOf, errors.Is and
+//	                                       dialer.ErroredWith all read it;
+//	the HTTP/3 leg contributes its reason as TEXT only.
+//
+// The asymmetry is not cosmetic. The H3 attempt's own fact-producing outcomes
+// are exactly the ones this fallback exists to distrust: a refused or
+// unreachable UDP endpoint lands in the {Handshake, Path} row above, and an
+// expired probe budget arrives as context.DeadlineExceeded. Promoting either
+// over the H2 leg would report "the member's path is broken" for a member whose
+// TCP leg failed for an unrelated reason - the escalation H3-03 forbids. Because
+// the H3 error is not in the chain, neither the fact lookup nor the errno table
+// can reach it.
+//
 // The status text is produced by the pinned cronet-go dependency
 // (naive_conn.go: `E.New("unexpected response status: ", headers[":status"])`).
 // It is matched on a suffix so an outer E.Cause wrapper does not break it, and

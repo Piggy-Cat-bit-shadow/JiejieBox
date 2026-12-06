@@ -3,7 +3,6 @@ package trusttunnel
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"io"
 	"net"
@@ -440,8 +439,10 @@ func (c *Client) connectSession(ctx context.Context) (sessionConn, error) {
 			"; using HTTP/2, which supports it")
 		fallbackConn, fallbackErr := c.connectH2(ctx)
 		if fallbackErr != nil {
-			// Keep both causes: the ECH refusal explains why HTTP/2 was tried.
-			return nil, E.Errors(err, fallbackErr)
+			// Keep both reasons: the ECH refusal explains why HTTP/2 was tried, and the HTTP/2 error
+			// is what the caller's session actually failed with. The fallback leg owns the chain -
+			// see fallbackFailure.
+			return nil, fallbackFailure(err, fallbackErr)
 		}
 		return fallbackConn, nil
 	}
@@ -474,11 +475,42 @@ func (c *Client) connectSession(ctx context.Context) (sessionConn, error) {
 		if errors.Is(fallbackErr, errKeepHTTP2Session) {
 			return nil, fallbackErr
 		}
-		// Keep both causes: the HTTP/3 failure explains why HTTP/2 was tried, and the HTTP/2 error is
-		// what the caller's session actually failed with.
-		return nil, E.Errors(err, fallbackErr)
+		// Keep both reasons: the HTTP/3 failure explains why HTTP/2 was tried, and the HTTP/2 error is
+		// what the caller's session actually failed with - as the CHAIN, so the failure facts and the
+		// errno table read the leg the flow would have been carried on. See fallbackFailure.
+		return nil, fallbackFailure(err, fallbackErr)
 	}
 	return fallbackConn, nil
+}
+
+// fallbackFailure reports "the HTTP/3 attempt failed AND the HTTP/2 fallback after it failed",
+// keeping both reasons while letting only the HTTP/2 leg own the error chain.
+//
+// # Why this is not E.Errors any more
+//
+// E.Errors builds a multi-error, and adapter.FailureFactsOf / errors.Is walk its branches in order:
+// the HTTP/3 branch first. That order is what made a single-sided UDP failure able to speak for the
+// node. Two readers were exposed:
+//
+//	FailureFactsOf     a fact attached to the HTTP/3 leg (Path, from a refused UDP endpoint) would be
+//	                   found before the HTTP/2 leg's real answer - a Target warning or a refused
+//	                   credential - and PenalizeMemberGlobally would demote the member for it.
+//	dialer.ErroredWith the raw UDP errno (ECONNREFUSED from the connected UDP socket) would be found
+//	                   by the group's errno table even when the HTTP/2 leg proved something else, or
+//	                   proved nothing and the table fell through to it.
+//
+// The HTTP/3 leg of a fallback is the transport that is EXPECTED to fail without the member being
+// broken - that is why the fallback exists - so it may contribute its reason but not its verdict.
+// This is the same rule protocol/naive applies by structure in naiveH3FallbackFailure, and it keeps
+// the message in the order the attempt happened: HTTP/3 first, then the leg that decided the flow.
+func fallbackFailure(h3Err error, fallbackErr error) error {
+	if fallbackErr == nil {
+		return nil
+	}
+	if h3Err == nil {
+		return fallbackErr
+	}
+	return E.Cause(fallbackErr, "trusttunnel: the HTTP/3 attempt failed (", h3Err, "), and the HTTP/2 fallback after it")
 }
 
 // connectFallbackHTTP2 opens the HTTP/2 leg of a fallback and marks it. The marker is what lets a
@@ -555,32 +587,19 @@ func fallbackEligible(err error) bool {
 	if errors.Is(err, ErrQUICNotIncluded) {
 		return false
 	}
-	var certificateVerificationError *tls.CertificateVerificationError
-	if errors.As(err, &certificateVerificationError) {
-		return false
-	}
-	var unknownAuthorityError x509.UnknownAuthorityError
-	if errors.As(err, &unknownAuthorityError) {
-		return false
-	}
-	var hostnameError x509.HostnameError
-	if errors.As(err, &hostnameError) {
-		return false
-	}
-	var certificateInvalidError x509.CertificateInvalidError
-	if errors.As(err, &certificateInvalidError) {
+	// A certificate/name verdict: the HTTP/2 leg presents the same certificate to the same name
+	// over the same TLS stack, so retrying there repeats the refusal. isPeerIdentityVerdict is the
+	// one definition of that verdict - dialFailureFacts uses the same one to attribute it to the
+	// endpoint - so the two cannot drift apart.
+	if isPeerIdentityVerdict(err) {
 		return false
 	}
 	var alertError tls.AlertError
 	if errors.As(err, &alertError) {
 		return false
 	}
-	// The certificate/name alerts as the QUIC stack represents them (CRYPTO_ERROR), and an
-	// authentication refusal: neither is evidence about the UDP path, and retrying them over TCP
-	// repeats the refusal. Other TLS alerts remain fallback-eligible.
-	if quicTLSLayerError != nil && quicTLSLayerError(err) {
-		return false
-	}
+	// An authentication refusal: not evidence about the UDP path, and retrying it over TCP repeats
+	// the refusal.
 	if quicAuthenticationError != nil && quicAuthenticationError(err) {
 		return false
 	}
@@ -1060,7 +1079,10 @@ func (c *Client) openStream(ctx context.Context, trace *ClientTrace, authority s
 		if retry {
 			continue
 		}
-		return session, stream, err
+		// The fact is attached once, here, where the whole attempt is known: session creation
+		// (including the HTTP/3 -> HTTP/2 fallback aggregate) and the CONNECT answer both end in
+		// this error. See failure_facts.go for the proven rows and for how the two legs compete.
+		return session, stream, attachDialFailureFacts(err)
 	}
 }
 

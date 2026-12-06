@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/sagernet/cronet-go"
-	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing-box/adapter"
+	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/logger"
 	M "github.com/sagernet/sing/common/metadata"
 )
@@ -257,8 +257,10 @@ func (h *Outbound) dialWithH3Fallback(ctx context.Context, destination M.Socksad
 			return conn, nil
 		}
 		// Both paths are gone for this flow, and the caller needs both reasons: the start failure
-		// explains why H3 was never attempted, the H2 error explains what the fallback hit.
-		return nil, E.Cause(h2Err, err)
+		// explains why H3 was never attempted, the H2 error explains what the fallback hit. Same
+		// rule as the ordinary fallback: the H2 leg owns the chain, so a start failure cannot
+		// attach a fact of its own to a flow the HTTP/2 leg answered for.
+		return nil, naiveH3FallbackFailure(err, h2Err)
 	}
 	return dialNaiveWithH3Fallback(ctx, client, &h.h3Fallback, h.h2Fallback, h.logger, destination)
 }
@@ -279,6 +281,10 @@ func (h *Outbound) dialWithH3Fallback(ctx context.Context, destination M.Socksad
 // that is later replaced. There is no migration and no replay.
 func dialNaiveWithH3Fallback(ctx context.Context, client naiveDialerClient, fallback *h3Fallback, h2 *h2FallbackClient, l logger.ContextLogger, destination M.Socksaddr) (net.Conn, error) {
 	attempt := fallback.begin()
+	// h3Failure is the H3 attempt's OWN reason, set only when an attempt really ran and failed.
+	// It is recorded when the HTTP/2 retry fails too (naiveH3FallbackFailure), and it is recorded
+	// as text: the H2 leg owns the error chain and therefore the failure facts.
+	var h3Failure error
 	if fallback.available(time.Now()) {
 		probeCtx, cancelProbe, bounded := h3ProbeContext(ctx)
 		if bounded {
@@ -294,35 +300,87 @@ func dialNaiveWithH3Fallback(ctx context.Context, client naiveDialerClient, fall
 			if ctx.Err() != nil {
 				return nil, err
 			}
-			if probeExpired {
-				// The proxy ANSWERED. Our own window expiring afterwards changes nothing about
-				// that answer, and a second CONNECT over HTTP/2 would be a duplicate attempt at a
-				// question the peer already answered - with the same credentials, and usually the
-				// same status. The classification is checked before the ambiguity of the expiry
-				// so a 407 that raced the timer is reported as the 407 it is.
-				if _, isProxyAnswer := naiveResponseStatus(err); isProxyAnswer {
-					return nil, err
-				}
+			h3Failure = err
+			switch {
+			case probeExpired && isNaiveProxyAnswer(err):
+				// The proxy ANSWERED and our own window expired in the same instant. That answer
+				// is the stronger fact, and a second CONNECT over HTTP/2 would be a duplicate
+				// attempt at a question the peer already answered - with the same credentials, and
+				// usually the same status. Checked before the ambiguity of the expiry, so a 407
+				// that raced the timer is reported as the 407 it is.
+				return nil, err
+			case probeExpired:
 				// AMBIGUOUS: our own bound fired before Chromium reached a
 				// verdict. The path is neither proven broken nor proven working,
 				// so this flow retries over H2 but the window stays unarmed -
 				// the next connection must be free to try H3 again.
 				l.DebugContext(ctx, "naive H3 attempt ran out of its probe budget, retrying over HTTP/2 for this flow only: ", err)
-				return dialNaiveH2(ctx, client, h2, l, destination)
-			}
-			if !h3TransportFailure(err) {
+			case !h3TransportFailure(err):
 				return nil, err
-			}
-			if fallback.markBroken(attempt, time.Now()) {
-				// First failure of a window: this is a statement about the path, and it is exactly the
-				// kind of deterministic failure (ALPN mismatch included) that used to be invisible at
-				// the default log level.
-				l.WarnContext(ctx, "naive H3 attempt failed at the transport; using HTTP/2 for ",
-					h3FallbackWindow, ": ", err)
-			} else {
-				l.DebugContext(ctx, "naive H3 attempt failed at the transport, retrying over HTTP/2: ", err)
+			default:
+				if fallback.markBroken(attempt, time.Now()) {
+					// First failure of a window: this is a statement about the path, and it is exactly the
+					// kind of deterministic failure (ALPN mismatch included) that used to be invisible at
+					// the default log level.
+					l.WarnContext(ctx, "naive H3 attempt failed at the transport; using HTTP/2 for ",
+						h3FallbackWindow, ": ", err)
+				} else {
+					l.DebugContext(ctx, "naive H3 attempt failed at the transport, retrying over HTTP/2: ", err)
+				}
 			}
 		}
 	}
-	return dialNaiveH2(ctx, client, h2, l, destination)
+	conn, err := dialNaiveH2(ctx, client, h2, l, destination)
+	if err != nil && h3Failure != nil {
+		// Both legs are gone for this flow: the caller gets both reasons, but the H2 leg keeps the
+		// error chain so that FailureFactsOf cannot read the failed UDP attempt as this member's
+		// verdict. See naiveH3FallbackFailure.
+		return nil, naiveH3FallbackFailure(h3Failure, err)
+	}
+	return conn, err
+}
+
+// naiveH3FallbackFailure reports "the HTTP/3 attempt failed AND the HTTP/2 retry after it failed",
+// keeping both reasons while letting only the HTTP/2 leg decide what the failure means.
+//
+// # Why the H3 reason is text and the H2 error is the error
+//
+// adapter.FailureFactsOf walks the chain with errors.As, and a multi-error is walked branch by branch
+// in order. Putting the H3 error in the chain next to the H2 one (E.Errors) would therefore let the
+// H3 attempt's OWN facts win - and the H3 attempt's fact-producing outcomes are exactly the ones this
+// fallback exists to distrust:
+//
+//	cronet refused / address unreachable   Path fact on the H3 handshake. It proves the UDP endpoint
+//	                                       failed, not that the member is broken: the same member is
+//	                                       the reason the HTTP/2 retry was started at all.
+//	the probe budget expired              context.DeadlineExceeded, which RetryThisFlow reads as a
+//	                                       path timeout.
+//
+// Either one, promoted over the H2 leg, turns "UDP failed and TCP failed for its own reason" into
+// "this member's path is broken" - the single escalation H3-03 forbids. The errno table has the same
+// problem: errors.Is on a combined chain would find the UDP ECONNREFUSED and PenalizeMemberGlobally
+// would read it as this member's endpoint refusing.
+//
+// The rule is therefore structural rather than a precedence helper:
+//
+//	the HTTP/2 leg OWNS the error chain, and therefore FailureFactsOf and dialer.ErroredWith;
+//	the HTTP/3 leg contributes its reason as TEXT only.
+//
+// Both reasons are still recorded, which is what the caller and the log need, and E.Cause keeps the
+// message in the order the attempt happened: H3 first, then the retry that decided the flow.
+func naiveH3FallbackFailure(h3Err error, h2Err error) error {
+	if h2Err == nil {
+		return nil
+	}
+	if h3Err == nil {
+		return h2Err
+	}
+	return E.Cause(h2Err, "naive: the HTTP/3 attempt failed (", h3Err, "), and the HTTP/2 retry after it")
+}
+
+// isNaiveProxyAnswer reports whether the peer answered the CONNECT, whatever it said. The retry
+// ordering uses it to check "did the proxy answer?" before the ambiguity of our own expired budget.
+func isNaiveProxyAnswer(err error) bool {
+	_, isStatus := naiveResponseStatus(err)
+	return isStatus
 }
