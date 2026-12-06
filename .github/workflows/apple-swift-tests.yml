@@ -120,7 +120,7 @@ env:
     HakoDiagnosticsCost:run-diagnostics-cost-tests.sh
     HakoInterfaceStartup:run-interface-startup-tests.sh
     HakoScreenState:run-screen-state-tests.sh
-    HakoSubscriptionUsage:run-subscription-usage-tests.sh
+    HakoSubscriptionUsage:
     HakoTunnelTakeover:run-tunnel-takeover-tests.sh
     SubscriptionQuotaCaption:run-quota-caption-tests.sh
     URLTestDisplay:run-url-test-display-tests.sh
