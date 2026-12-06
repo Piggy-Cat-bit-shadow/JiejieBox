@@ -253,16 +253,8 @@ echo "== entitlements after the overlay is applied =="
 #
 # `checkout ios` is the same operation the real build runs, and it is idempotent: it fetches the
 # resolved commit only when HEAD differs, so a tree already at the right revision costs nothing.
-resolved_apple_sha="$(./scripts/ci/apple-client-source.sh sha ios)"
 apple_dir="$(./scripts/ci/apple-client-source.sh dir ios)"
-apple_head_before="$(git -C "$apple_dir" rev-parse HEAD)"
 
-# The gitlink relation is asserted HERE, before anything moves, rather than at the end of the file
-# where it used to live. Two reasons, and the second is the important one:
-#
-#   * the property is about the CHECKOUT the suite starts from, so this is where it is meaningful;
-#   * by the end of the file the overlays have run, and asserting a clean gitlink relation after
-#     deliberately modifying the submodule is a check that can only pass by accident.
 apple_toplevel="$(git -C "$apple_dir" rev-parse --show-toplevel 2>/dev/null || true)"
 parent_toplevel="$(git rev-parse --show-toplevel 2>/dev/null || true)"
 if [ -z "$apple_toplevel" ] || [ "$apple_toplevel" = "$parent_toplevel" ]; then
@@ -274,6 +266,17 @@ if [ -z "$apple_toplevel" ] || [ "$apple_toplevel" = "$parent_toplevel" ]; then
   exit 0
 fi
 trap restore_client_head EXIT
+
+resolved_apple_sha="$(./scripts/ci/apple-client-source.sh sha ios)"
+apple_head_before="$(git -C "$apple_dir" rev-parse HEAD)"
+
+# The gitlink relation is asserted HERE, before anything moves, rather than at the end of the file
+# where it used to live. Two reasons, and the second is the important one:
+#
+#   * the property is about the CHECKOUT the suite starts from, so this is where it is meaningful;
+#   * by the end of the file the overlays have run, and asserting a clean gitlink relation after
+#     deliberately modifying the submodule is a check that can only pass by accident.
+
 
 check "the parent gitlink matches the submodule HEAD" \
   test "$(git ls-tree HEAD clients/apple | awk '{print $3}')" = "$apple_head_before"
