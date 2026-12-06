@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sagernet/cronet-go"
+	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing/common/logger"
 	M "github.com/sagernet/sing/common/metadata"
@@ -239,7 +240,25 @@ func h3ProbeContext(ctx context.Context) (context.Context, context.CancelFunc, b
 func (h *Outbound) dialWithH3Fallback(ctx context.Context, destination M.Socksaddr) (net.Conn, error) {
 	client, err := h.acquirePrimary(ctx)
 	if err != nil {
-		return nil, err
+		// The fallback is an INDEPENDENT engine, so a primary that cannot even start must not
+		// deny the flow the H2 path.
+		//
+		// Before this, a cold Cronet initialisation failure (or an engine the platform refused)
+		// returned the start error unchanged even though the QUIC-disabled engine was ready to
+		// serve the same CONNECT. That is the one failure the fallback exists for and the one it
+		// could not answer: the H3 attempt is what the H2 path is a retry OF, and a start failure
+		// happens strictly before any attempt.
+		if h.h2Fallback == nil || adapter.IsCallerCancellation(err) || ctx.Err() != nil {
+			return nil, err
+		}
+		conn, h2Err := dialNaiveH2(ctx, nil, h.h2Fallback, h.logger, destination)
+		if h2Err == nil {
+			h.logger.DebugContext(ctx, "naive primary engine could not start, served the flow over HTTP/2: ", err)
+			return conn, nil
+		}
+		// Both paths are gone for this flow, and the caller needs both reasons: the start failure
+		// explains why H3 was never attempted, the H2 error explains what the fallback hit.
+		return nil, E.Cause(h2Err, err)
 	}
 	return dialNaiveWithH3Fallback(ctx, client, &h.h3Fallback, h.h2Fallback, h.logger, destination)
 }

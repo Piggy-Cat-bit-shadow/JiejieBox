@@ -343,6 +343,12 @@ func dialNaiveH2(ctx context.Context, primary naiveDialerClient, h2 *h2FallbackC
 			// QUIC through a cached Alt-Svc, so this attempt is best-effort HTTP/2 at most - and
 			// calling it "HTTP/2" in the logs is how a fallback that did not happen looks like one
 			// that did (round-07 audit, finding D2).
+			if primary == nil {
+				// There is no primary to continue on: this call exists because the primary could
+				// not start. Dialling with a nil client would panic inside the tunnel path, so the
+				// creation failure is the answer.
+				return nil, err
+			}
 			l.WarnContext(ctx, "naive H2 fallback engine unavailable (", err,
 				"); continuing on the primary engine, which is NOT guaranteed to use HTTP/2: ",
 				"it may still negotiate QUIC via a cached Alt-Svc")
