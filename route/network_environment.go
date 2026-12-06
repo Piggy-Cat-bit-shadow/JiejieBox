@@ -43,6 +43,16 @@ func (r *NetworkManager) NetworkEnvironment() uint64 {
 // this function: it recomputes and establishes the boundary itself, inline, under the lock it
 // already has.
 func (r *NetworkManager) postUpdateNetworkEnvironment() {
+	// `closed` is armed FIRST during teardown, before the monitor's callback is unregistered (see
+	// StartStatePostStart), because unregistering is not a delivery barrier: sing-tun's emit
+	// snapshots the callback list and only then invokes it, so one notification can still arrive
+	// after UnregisterCallback returned. A dead manager must not recompute the environment - the
+	// boundary write would re-pin transports that no longer exist - and must not reach
+	// FlushSystemDNSCache(), which is what made this reachable from the last route change of a
+	// torn-down Box (g4-llx/L02).
+	if r.closed.Load() {
+		return
+	}
 	r.updateNetworkEnvironment()
 }
 

@@ -112,12 +112,21 @@ type NetworkManager struct {
 	// hostPort is the tun stack as a routed port. It is published once when the stack starts and
 	// read on the flow-judging path, so the read is a plain atomic load: a nil here means "no
 	// routed port", which is the pre-existing behaviour.
-	hostPortAccess   sync.Mutex
-	hostPort         tun.RoutedPort
-	networkMonitor   tun.NetworkUpdateMonitor
-	interfaceMonitor tun.DefaultInterfaceMonitor
-	packageManager   tun.PackageManager
-	powerListener    winpowrprof.EventListener
+	hostPortAccess sync.Mutex
+	hostPort       tun.RoutedPort
+	networkMonitor tun.NetworkUpdateMonitor
+	// networkMonitorElement is the network monitor's registration ticket.
+	//
+	// The network callback is registered at construction, but construction is not the owner of the
+	// monitor: Start is. Without keeping the element, teardown could not give the callback back, and
+	// the monitor outlives the manager - every later route change reached a NetworkManager that had
+	// already been torn down, and postUpdateNetworkEnvironment recomputed the environment and called
+	// FlushSystemDNSCache on it. See the unregister cleanup in Start and the `closed` guard in
+	// postUpdateNetworkEnvironment.
+	networkMonitorElement *list.Element[tun.NetworkUpdateCallback]
+	interfaceMonitor      tun.DefaultInterfaceMonitor
+	packageManager        tun.PackageManager
+	powerListener         winpowrprof.EventListener
 	// suspendWatcher is the macOS resume detector.
 	//
 	// Windows has a real power listener; Apple has the NetworkExtension sleep()/wake() pair in the
@@ -536,7 +545,7 @@ func NewNetworkManager(ctx context.Context, logger logger.ContextLogger, options
 				return nil, E.Cause(err, "create network monitor")
 			}
 			nm.networkMonitor = networkMonitor
-			networkMonitor.RegisterCallback(nm.postUpdateNetworkEnvironment)
+			nm.registerNetworkMonitorCallback()
 			interfaceMonitor, err := tun.NewDefaultInterfaceMonitor(nm.networkMonitor, logger, tun.DefaultInterfaceMonitorOptions{
 				InterfaceFinder:       nm.interfaceFinder,
 				OverrideAndroidVPN:    options.OverrideAndroidVPN,
@@ -551,6 +560,20 @@ func NewNetworkManager(ctx context.Context, logger logger.ContextLogger, options
 		nm.interfaceMonitor = nm.platformInterface.CreateDefaultInterfaceMonitor(logger)
 	}
 	return nm, nil
+}
+
+// registerNetworkMonitorCallback installs the route-change callback and keeps its registration
+// ticket.
+//
+// It is a method rather than two statements in NewNetworkManager because two facts have to stay in
+// step: the callback must be registered exactly once, and the element must be retained so Start's
+// cleanup can give it back. A construction that registered without retaining is the defect
+// g4-llx/L02 measured; a test can call this directly with a counting monitor and assert both halves.
+func (r *NetworkManager) registerNetworkMonitorCallback() {
+	if r.networkMonitor == nil {
+		return
+	}
+	r.networkMonitorElement = r.networkMonitor.RegisterCallback(r.postUpdateNetworkEnvironment)
 }
 
 func (r *NetworkManager) Start(stage adapter.StartStage, scope *adapter.Scope) error {
@@ -568,6 +591,17 @@ func (r *NetworkManager) Start(stage adapter.StartStage, scope *adapter.Scope) e
 				return err
 			}
 			scope.Add(r.networkMonitor.Close)
+			// Registered AFTER Close, so reverse-order teardown unregisters FIRST: the callback is
+			// given back before the monitor it belongs to is closed. The element is saved because
+			// UnregisterCallback needs the ticket back; discarding it left the route-change callback
+			// installed on a monitor that outlives this manager (g4-llx/L02).
+			if r.networkMonitorElement != nil {
+				element := r.networkMonitorElement
+				scope.Add(func() error {
+					r.networkMonitor.UnregisterCallback(element)
+					return nil
+				})
+			}
 		}
 		if r.interfaceMonitor != nil {
 			monitor.Start("initialize interface monitor")
