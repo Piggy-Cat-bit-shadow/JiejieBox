@@ -120,11 +120,18 @@ func TestADemotionStartsOneRealForcedHealthRound(t *testing.T) {
 	require.Equal(t, loadBalancePenaltyThreshold, penaltyCountOf(group, witness.tag),
 		"the demotion threshold is what asks for the round")
 
-	// The round runs on a goroutine, so the probe dial is the barrier.
+	// The round runs on a goroutine and performs a REAL HTTP round trip before it publishes. The
+	// barrier must therefore be the publication, not the probe dial: waiting only for the dial left
+	// the test reading history in the window between "probe dialled" and "measurement written", which
+	// is the flake g11-dsrt/RT07 measured in full-package runs (dialled but not published).
 	require.Eventually(t, func() bool {
-		_, probes := witness.counts()
-		return probes >= 1
-	}, 5*time.Second, 5*time.Millisecond, "the forced health round never measured the demoted member")
+		refreshed := harness.storage.LoadURLTestHistoryFor(witness.tag, group.healthScope)
+		return refreshed != nil && refreshed.Time.After(seeded)
+	}, 5*time.Second, 5*time.Millisecond,
+		"the forced health round never published a measurement for the demoted member")
+
+	// Read the counters at the publication barrier. A probe count of one is now a stable fact
+	// rather than a race against the write: the round is over once it has published.
 	flows, probes := witness.counts()
 	require.Equal(t, loadBalancePenaltyThreshold, flows,
 		"three flows must make three flow dials; the round must not be counted as a flow")
@@ -136,17 +143,20 @@ func TestADemotionStartsOneRealForcedHealthRound(t *testing.T) {
 	refreshed := harness.storage.LoadURLTestHistoryFor(witness.tag, group.healthScope)
 	require.NotNil(t, refreshed)
 	require.True(t, refreshed.Time.After(seeded),
-		"the seeded evidence is still the newest, so no measurement was published - the probe was "+
-			"dialled but the round did not complete")
+		"the seeded evidence is still the newest, so no measurement was published")
 
 	// And the valve still bounds it: the next demotion inside the two-minute window must not start
 	// another round. This is the same fact the valve's unit test pins, now measured on the round.
 	_, err := group.DialWithFailover(ctx, failoverMetadata("example.com"), N.NetworkTCP, failoverDestination())
 	require.Error(t, err)
-	// Give a wrongly started round the time to reach the witness before asserting its absence.
-	time.Sleep(200 * time.Millisecond)
-	_, probesAfter := witness.counts()
-	require.Equal(t, 1, probesAfter,
+	// A negative barrier: the probe count must STAY at one for a window long enough to cover a
+	// round's start, instead of sleeping and sampling once. A wrongly started round increments
+	// `probes` before it can be observed by a single read after the sleep, which is the same class
+	// of barrier error the publication wait above removes.
+	require.Never(t, func() bool {
+		_, currentProbes := witness.counts()
+		return currentProbes != 1
+	}, 500*time.Millisecond, 5*time.Millisecond,
 		"a second demotion inside the window started another forced round; the valve must collapse "+
 			"a burst into one round")
 }
