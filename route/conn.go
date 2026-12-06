@@ -29,7 +29,6 @@ import (
 	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/buf"
 	"github.com/sagernet/sing/common/bufio"
-	"github.com/sagernet/sing/common/canceler"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/logger"
 	M "github.com/sagernet/sing/common/metadata"
@@ -990,8 +989,30 @@ func (m *ConnectionManager) NewPacketConnection(ctx context.Context, this N.Dial
 	} else if metadata.RouteOriginalDestination.IsValid() && metadata.RouteOriginalDestination != metadata.Destination {
 		remotePacketConn = bufio.NewDestinationNATPacketConn(bufio.NewPacketConn(remotePacketConn), metadata.Destination, metadata.RouteOriginalDestination)
 	}
+	// The flow's idle timeout is enforced HERE, by the copy path that observes every datagram,
+	// instead of being delegated to the connection's own timeout facility.
+	//
+	// # Why not canceler.NewPacketConn
+	//
+	// It hands the timeout to the connection when the connection implements its PacketConn
+	// interface (Timeout/SetTimeout), and returns the connection unchanged when that call
+	// succeeds. The TUN stack's UDP NAT connection implements it, but its SetTimeout only
+	// re-arms a cache lifetime inside the stack: measured on a real device, a flow whose route
+	// carried udp_timeout=2s was still charged to the traffic table 20s later, and only
+	// stopping the inbound released it. The accounting - the tracker wrapped around this
+	// connection - belongs to the route, so the timer that releases it has to belong to the
+	// route as well.
+	//
+	// # Why the timer is not a connection wrapper
+	//
+	// The packet copy engine reaches the batch capabilities (CreatePacketBatchWriter /
+	// CreatePacketBatchReadWaiter) by unwrapping Upstream() through replaceable wrappers.
+	// canceler's own wrapper does not forward them, so delegating to it and then wrapping again
+	// would turn every timed flow's copies into one syscall per datagram. A timer fed by the
+	// copy counters costs one atomic store per datagram and changes nothing about the data path.
+	var idleTimer *flowIdleTimer
 	if udpTimeout > 0 {
-		ctx, conn = canceler.NewPacketConn(ctx, conn, udpTimeout)
+		idleTimer = newFlowIdleTimer(conn, udpTimeout)
 	}
 	destination := bufio.NewPacketConn(remotePacketConn)
 	var done atomic.Bool
@@ -1000,8 +1021,8 @@ func (m *ConnectionManager) NewPacketConnection(ctx context.Context, this N.Dial
 	// Nil when the dial did not go through this manager's dialer, in which case there is nothing to
 	// record and the copy behaves exactly as before.
 	activity := managedConnStateOf(remoteConn)
-	go m.packetConnectionCopy(ctx, conn, destination, false, &done, onClose, uploadPacketWriter, uploadPacketFlow, activity)
-	go m.packetConnectionCopy(ctx, destination, conn, true, &done, onClose, nil, nil, activity)
+	go m.packetConnectionCopy(ctx, conn, destination, false, &done, onClose, uploadPacketWriter, uploadPacketFlow, activity, idleTimer)
+	go m.packetConnectionCopy(ctx, destination, conn, true, &done, onClose, nil, nil, activity, idleTimer)
 }
 
 // uploadPacketGate installs the scheduler gate on the UDP upload direction.
@@ -1458,7 +1479,61 @@ func deliverCachedBuffer(destinationWriter io.Writer, cachedBuffer *buf.Buffer) 
 	return err
 }
 
-func (m *ConnectionManager) packetConnectionCopy(ctx context.Context, source N.PacketReader, destination N.PacketWriter, direction bool, done *atomic.Bool, onClose N.CloseHandlerFunc, copyWriter N.PacketWriter, flow *trafficsched.Flow, activity *managedConnState) {
+// flowIdleTimer closes a flow's packet connection once no datagram has crossed it for the flow's
+// own udp_timeout.
+//
+// # What it is for
+//
+// A UDP flow has no close signal: when the application stops, the connection stays open until a
+// timeout releases it, and until then it is charged to the traffic table. The timeout is a route
+// decision (a rule's udp_timeout, or the protocol default from C.ProtocolTimeouts), so the timer
+// that applies it is owned here rather than by the transport underneath - see the comment at the
+// construction site in NewPacketConnection for what delegating it measured.
+//
+// # Why it is not an inactivity goroutine
+//
+// A datagram only stores a timestamp (one atomic store per datagram, and nothing at all on an idle
+// flow); the timer itself is a runtime timer armed with time.AfterFunc, which costs no goroutine
+// while it waits. check re-arms itself for the remainder when a datagram arrived after the timer
+// was armed, so a fire that races a busy flow cannot close it.
+type flowIdleTimer struct {
+	conn       N.PacketConn
+	timeout    time.Duration
+	lastActive atomic.Int64
+	timer      *time.Timer
+}
+
+func newFlowIdleTimer(conn N.PacketConn, timeout time.Duration) *flowIdleTimer {
+	timer := &flowIdleTimer{conn: conn, timeout: timeout}
+	timer.lastActive.Store(time.Now().UnixNano())
+	timer.timer = time.AfterFunc(timeout, timer.check)
+	return timer
+}
+
+// check is the timer callback: close the connection only when it really is idle, and otherwise
+// wait out the remainder of the timeout.
+func (t *flowIdleTimer) check() {
+	idle := time.Since(time.Unix(0, t.lastActive.Load()))
+	if idle < t.timeout {
+		t.timer.Reset(t.timeout - idle)
+		return
+	}
+	_ = t.conn.Close()
+}
+
+// count is an N.CountFunc: the packet copy engine calls it once per datagram that reached the far
+// side, in either direction, so upload and download both count as activity.
+func (t *flowIdleTimer) count(int64) {
+	t.lastActive.Store(time.Now().UnixNano())
+}
+
+// stop disarms the timer when the flow ends for a reason other than the timeout, so a finished
+// flow cannot close a connection that has already been replaced.
+func (t *flowIdleTimer) stop() {
+	t.timer.Stop()
+}
+
+func (m *ConnectionManager) packetConnectionCopy(ctx context.Context, source N.PacketReader, destination N.PacketWriter, direction bool, done *atomic.Bool, onClose N.CloseHandlerFunc, copyWriter N.PacketWriter, flow *trafficsched.Flow, activity *managedConnState, idleTimer *flowIdleTimer) {
 	if flow != nil {
 		defer flow.Close()
 	}
@@ -1496,6 +1571,14 @@ func (m *ConnectionManager) packetConnectionCopy(ctx context.Context, source N.P
 	if activity != nil && direction {
 		readCounters = []N.CountFunc{activity.countBytes}
 	}
+	if idleTimer != nil {
+		// Both directions are activity for the flow's OWN idle timeout: the drain policy above
+		// needs proof that the path still works, while "has this flow been silent" only needs
+		// evidence that a datagram crossed it. A client that keeps sending into a black hole is
+		// not idle, and its udp_timeout must not expire under it.
+		readCounters = append(readCounters, idleTimer.count)
+		writeCounters = append(writeCounters, idleTimer.count)
+	}
 	_, err := bufio.CopyPacketWithCounters(copyWriter, source, source, readCounters, writeCounters)
 	if !direction {
 		if err == nil {
@@ -1515,6 +1598,9 @@ func (m *ConnectionManager) packetConnectionCopy(ctx context.Context, source N.P
 		}
 	}
 	if !done.Swap(true) {
+		if idleTimer != nil {
+			idleTimer.stop()
+		}
 		if onClose != nil {
 			onClose(err)
 		}

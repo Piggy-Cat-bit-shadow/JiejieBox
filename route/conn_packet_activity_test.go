@@ -74,7 +74,7 @@ func TestPacketCopyRecordsReceivedActivity(t *testing.T) {
 
 	var done atomic.Bool
 	manager.packetConnectionCopy(
-		context.Background(), source, destination, true, &done, nil, nil, nil, &state)
+		context.Background(), source, destination, true, &done, nil, nil, nil, &state, nil)
 
 	require.NotZero(t, state.lastActive.Load(),
 		"the copy loop received datagrams but the connection still reports no observed activity, so a "+
@@ -100,7 +100,7 @@ func TestPacketCopyUploadIsNotEvidenceOfAPath(t *testing.T) {
 
 	var done atomic.Bool
 	manager.packetConnectionCopy(
-		context.Background(), source, destination, false, &done, nil, nil, nil, &state)
+		context.Background(), source, destination, false, &done, nil, nil, nil, &state, nil)
 
 	require.Zero(t, state.lastActive.Load(),
 		"an upload refreshed lastActive; a dead UDP path would then look active for as long as the "+
@@ -118,7 +118,7 @@ func TestPacketCopyWithoutStateIsUnchanged(t *testing.T) {
 
 	var done atomic.Bool
 	manager.packetConnectionCopy(
-		context.Background(), source, destination, false, &done, nil, nil, nil, nil)
+		context.Background(), source, destination, false, &done, nil, nil, nil, nil, nil)
 }
 
 // TestManagedConnStateIsFoundThroughWrappers is what makes the copy-site observation reach the
