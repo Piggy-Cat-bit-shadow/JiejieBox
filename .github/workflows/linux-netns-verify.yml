@@ -1,12 +1,35 @@
 name: linux-netns-verify
 
-# Manual gate for the Linux-only lifecycle pieces: the unshare namespace holder, the signal policy
-# that keeps it alive until the parent closes the pipe, the root/user-namespace command line, and the
-# strategy-aware ICMP control. These need CAP_SYS_ADMIN, so they are dispatched explicitly instead of
-# running on every push.
+# The Linux namespace gate. This file has two callers and has to serve both:
+#
+#   * `specialist-verification.yml` calls it as the `linux-netns` suite (workflow_call). The `linux`
+#     job below keeps its original step list untouched for that caller.
+#   * it is also a real push gate on `testing` for the REAL /dev/net/tun path. Until this trigger
+#     existed, `scripts/ci/tun-netns.sh` was invoked by NO workflow: the Q17 device test skipped with
+#     "run through scripts/ci/tun-netns.sh", the script existed, and nothing ever ran it. A test that
+#     is never reached is not a gate.
+#
+# The `tun-netns` job is that gate. It does not skip when the runner lacks TUN: the detection step
+# and the script's own `--self-check` both exit nonzero with the reason, because "the device is
+# unavailable" reported as success is the exact defect this gate exists to prevent. The hosted
+# runner path is root in the current namespace (`sudo`); the unprivileged `unshare -Urnm` path the
+# script also supports is kept for WSL and for hosts that allow it.
 
 on:
   workflow_call:
+  workflow_dispatch:
+  push:
+    branches: [testing]
+    paths:
+      - 'e2e/**'
+      - 'protocol/tun/**'
+      - 'route/**'
+      - 'scripts/ci/tun-netns.sh'
+      - 'scripts/ci/tun-netns*'
+      - 'release/DEFAULT_BUILD_TAGS*'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/linux-netns-verify.yml'
 
 permissions:
   contents: read
@@ -36,3 +59,67 @@ jobs:
         run: |
           sudo /tmp/netns.test -test.run 'TestUnshareNamespace|TestHolderIgnoresTerminationSignals|TestOwnsUserNamespaceFalseForRoot' -test.v -test.timeout 120s
           sudo /tmp/cmd.test -test.run '^TestHasEffectiveCapabilities$' -test.v -test.timeout 60s
+
+  tun-netns:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GOFLAGS: -mod=readonly
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            test/go.sum
+
+      # The kernel capability is a PRECONDITION, not a nicety: a run without it would either fail
+      # inside the test (unreadable) or skip the device test (a false green). So this step must be
+      # able to fail, and it does: a missing module, device, iproute2 or a failed functional probe
+      # exits nonzero. `modprobe tun` is best-effort because the module can be built into the
+      # kernel, in which case /dev/net/tun already exists and the functional probe decides.
+      - name: Detect kernel TUN capability
+        run: |
+          set -euo pipefail
+          mkdir -p verify-logs
+          {
+            echo "kernel: $(uname -srm)"
+            echo "user:   $(id)"
+            if command -v modprobe >/dev/null 2>&1; then
+              sudo modprobe tun || echo "modprobe tun: not loadable here (built in, or no module); falling through to /dev/net/tun"
+            else
+              echo "modprobe: not installed; falling through to /dev/net/tun"
+            fi
+            ls -l /dev/net/tun || echo "/dev/net/tun: ls failed"
+          } 2>&1 | tee verify-logs/kernel-capability.log
+
+          if [ ! -c /dev/net/tun ]; then
+            echo "::error::/dev/net/tun is not a character device on this runner; the real-TUN gate cannot run, so it fails here instead of silently skipping"
+            exit 1
+          fi
+          if ! command -v ip >/dev/null 2>&1; then
+            echo "::error::iproute2 is not installed; the namespace setup cannot run"
+            exit 1
+          fi
+          sudo -E env PATH="$PATH" GOROOT="${GOROOT:-}" GOPATH="${GOPATH:-$HOME/go}" \
+            bash ./scripts/ci/tun-netns.sh --self-check 2>&1 | tee verify-logs/self-check.log
+
+      # `sudo -E env ...` is deliberate: sudo's secure_path drops the tool cache, and the script
+      # shells out to `go` as root. GOFLAGS is passed explicitly so `go test` runs `-mod=readonly`
+      # in the same way a developer runs it.
+      - name: Real /dev/net/tun test in a namespace (root)
+        run: |
+          set -euo pipefail
+          sudo -E env PATH="$PATH" GOROOT="${GOROOT:-}" GOPATH="${GOPATH:-$HOME/go}" "GOFLAGS=$GOFLAGS" \
+            bash ./scripts/ci/tun-netns.sh 2>&1 | tee verify-logs/tun-netns.log
+
+      - name: Upload verify logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-netns-verify-logs
+          path: verify-logs/
+          if-no-files-found: warn
+          retention-days: 7
