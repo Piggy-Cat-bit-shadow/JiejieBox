@@ -11,7 +11,8 @@ package trusttunnel
 //   - a caller's cancellation is not a verdict about the node (no fallback, no cooldown);
 //   - the HTTP/3 attempt is bounded, and a shorter caller deadline is not extended;
 //   - the cooldown keeps later sessions off UDP, expires by the clock, and the next REAL demand
-//     probes HTTP/3 again by retiring the healthy HTTP/2 session it was using;
+//     probes HTTP/3 again as a candidate that KEEPS the healthy HTTP/2 session: the session is only
+//     retired when the candidate is published, and a failed candidate continues on it;
 //   - one shared creation never multiplies into per-demand attempts.
 
 import (
@@ -256,12 +257,23 @@ func TestFallbackCordonsHTTP3AndProbesAgainByDemand(t *testing.T) {
 	require.EqualValues(t, 1, h3Calls.Load(), "inside the cooldown new sessions go straight to HTTP/2")
 	require.EqualValues(t, 2, h2Calls.Load())
 
-	// The cooldown expires by the clock, and the next REAL demand retries HTTP/3 by retiring the
-	// healthy HTTP/2 session instead of cutting its streams.
+	// The cooldown expires by the clock, and the next REAL demand opens one HTTP/3 candidate while
+	// keeping the healthy HTTP/2 session. The candidate fails again, so the demand continues on that
+	// same session: no second HTTP/2 dial and no retirement of a carrier that never failed.
+	client.access.Lock()
+	carrier := client.session
+	client.access.Unlock()
+	require.NotNil(t, carrier)
 	clock.Add(int64(2 * time.Second))
 	require.NoError(t, dialFallback(t, context.Background(), client))
-	require.EqualValues(t, 2, h3Calls.Load(), "an expired cooldown means one new HTTP/3 probe")
-	require.EqualValues(t, 3, h2Calls.Load(), "which falls back again because the path is still down")
+	require.EqualValues(t, 2, h3Calls.Load(), "an expired cooldown means one new HTTP/3 candidate")
+	require.EqualValues(t, 2, h2Calls.Load(),
+		"a failed candidate must reuse the healthy HTTP/2 session, not pay for a second one")
+	client.access.Lock()
+	after := client.session
+	client.access.Unlock()
+	require.Same(t, carrier, after, "the failed candidate replaced the healthy HTTP/2 session")
+	require.False(t, carrier.retiring.Load(), "the healthy HTTP/2 session was retired although HTTP/3 is still down")
 }
 
 func TestFallbackResetForgetsTheVerdict(t *testing.T) {

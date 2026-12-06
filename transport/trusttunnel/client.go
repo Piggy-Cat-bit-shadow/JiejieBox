@@ -234,6 +234,11 @@ type clientOffer struct {
 	cancel    func(error)
 	trace     *ClientTrace
 	traceCtx  context.Context
+	// previous is the healthy HTTP/2 session an HTTP/3 verification candidate is keeping. It stays
+	// the client's session while the candidate runs and keeps serving; only a candidate that is
+	// actually published retires it (publishOffer), so a failed candidate leaves the fallback
+	// carrier untouched. Nil for every ordinary creation.
+	previous *clientSession
 	// waiters counts the demands currently waiting on this creation. The count is maintained under
 	// the client lock that publishes/clears `pending`, so "the last waiter left" and "a new demand
 	// joined" cannot both win: see abandonOffer.
@@ -443,17 +448,32 @@ func (c *Client) connectSession(ctx context.Context) (sessionConn, error) {
 	if !fallbackEligible(err) {
 		return nil, err
 	}
+	// keeping reports whether this creation is the HTTP/3 verification candidate that keeps a healthy
+	// HTTP/2 session. It decides the log line and the fallback below; the session itself is retired
+	// only if this candidate is actually published.
+	keeping := c.keptHTTP2Session() != nil
 	if c.cordonForGeneration(generation) {
 		// The first failure inside a cooldown window is a statement about the node and the network, not
 		// a transient blip: it is worth a warn so a deterministic ALPN or UDP-path failure is visible at
 		// the default log level. Repeats stay at debug so a flapping path cannot flood the log.
-		c.logger.WarnContext(c.ctx, "trusttunnel: HTTP/3 attempt to ", c.server, " failed (", err,
-			"); using HTTP/2 for the next ", c.h3Cooldown, " (further failures are logged at debug)")
+		if keeping {
+			c.logger.WarnContext(c.ctx, "trusttunnel: HTTP/3 attempt to ", c.server, " failed (", err,
+				"); keeping the existing HTTP/2 session and using HTTP/2 for the next ", c.h3Cooldown)
+		} else {
+			c.logger.WarnContext(c.ctx, "trusttunnel: HTTP/3 attempt to ", c.server, " failed (", err,
+				"); using HTTP/2 for the next ", c.h3Cooldown, " (further failures are logged at debug)")
+		}
+	} else if keeping {
+		c.logger.DebugContext(c.ctx, "trusttunnel: HTTP/3 attempt to ", c.server, " failed (", err,
+			"), keeping the existing HTTP/2 session")
 	} else {
 		c.logger.DebugContext(c.ctx, "trusttunnel: HTTP/3 attempt to ", c.server, " failed (", err, "), opening HTTP/2 for this session")
 	}
 	fallbackConn, fallbackErr := c.connectFallbackHTTP2(ctx)
 	if fallbackErr != nil {
+		if errors.Is(fallbackErr, errKeepHTTP2Session) {
+			return nil, fallbackErr
+		}
 		// Keep both causes: the HTTP/3 failure explains why HTTP/2 was tried, and the HTTP/2 error is
 		// what the caller's session actually failed with.
 		return nil, E.Errors(err, fallbackErr)
@@ -462,15 +482,27 @@ func (c *Client) connectSession(ctx context.Context) (sessionConn, error) {
 }
 
 // connectFallbackHTTP2 opens the HTTP/2 leg of a fallback and marks it. The marker is what lets a
-// later demand retire this session once the cooldown has expired, whether the session was opened by
-// the attempt that failed or by a later one that skipped HTTP/3 because of the cooldown.
+// later demand open a verification candidate on a session the fallback produced, whether that session
+// was opened by the attempt that failed or by a later one that skipped HTTP/3 because of the cooldown.
+//
+// A healthy HTTP/2 session the client still holds means this creation IS the verification candidate:
+// its failure is the candidate's answer, not a reason to pay for a second HTTP/2 session, so it is
+// reported as errKeepHTTP2Session and the candidate's waiter continues on the kept session.
 func (c *Client) connectFallbackHTTP2(ctx context.Context) (sessionConn, error) {
+	if c.keptHTTP2Session() != nil {
+		return nil, errKeepHTTP2Session
+	}
 	conn, err := c.connectH2(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return fallbackHTTP2Session{conn: conn}, nil
 }
+
+// errKeepHTTP2Session reports a failed HTTP/3 verification candidate whose HTTP/2 session was kept.
+// It is not a caller-visible failure: getSession hands the kept session to the demand that opened the
+// candidate, and any other waiter re-examines the client (the candidate armed the cooldown).
+var errKeepHTTP2Session = E.New("trusttunnel: HTTP/3 verification candidate failed, keeping the HTTP/2 session")
 
 // h3AttemptContext bounds one HTTP/3 attempt. The budget is this client's own cap and the caller's
 // remaining time is used when it is shorter - never extended, so a short caller deadline stays short.
@@ -713,12 +745,59 @@ func (c *Client) clearCordonLocked() {
 	c.h3CordonUntil.Store(0)
 }
 
-// recoverableFallbackSession reports whether a live session should be retired so that the demand just
-// arriving can try HTTP/3 again: the session came from the fallback, its carrier is healthy, and the
-// cooldown has expired. Retiring (not closing) it keeps every stream that is already on it, which is
-// the same boundary RetireSuspect uses.
+// recoverableFallbackSession reports whether a live session should open the demand's HTTP/3
+// verification candidate: the session came from the fallback, its carrier is healthy, and the
+// cooldown has expired. Retiring is NOT part of this decision: the session keeps serving while the
+// candidate runs, and a failed candidate hands it back to its demand. The candidate that is actually
+// published retires it at that point (publishOffer), which is the same boundary RetireSuspect uses:
+// no new stream attaches and the streams already on it finish.
 func (c *Client) recoverableFallbackSession(session *clientSession) bool {
 	return c.quicFallback && session.fallbackH2 && !c.h3Cordoned()
+}
+
+// keptHTTP2Session returns the healthy HTTP/2 session the fallback produced, if the client still
+// holds one. It is what a failed HTTP/3 verification candidate must keep instead of paying for a
+// second HTTP/2 session; it is nil in every other state, so every ordinary creation dials normally.
+func (c *Client) keptHTTP2Session() *clientSession {
+	c.access.Lock()
+	defer c.access.Unlock()
+	session := c.session
+	if session == nil || !session.fallbackH2 || session.retiring.Load() || !session.conn.alive() {
+		return nil
+	}
+	return session
+}
+
+// handOffKeptHTTP2 hands a demand the HTTP/2 session a failed HTTP/3 verification candidate kept. The
+// session is still the client's current one and was never retired, so this is the ordinary reuse
+// hand-off: mark it used and reserve the caller's stream slot under the lock. It reports false when
+// the session is no longer the client's to lend (a trim, Reset, a teardown or a reuse boundary won the
+// race), and the caller must then create normally.
+func (c *Client) handOffKeptHTTP2(ctx context.Context, trace *ClientTrace) (*clientSession, bool) {
+	c.access.Lock()
+	session := c.session
+	if session == nil || !session.fallbackH2 || session.retiring.Load() || !session.conn.alive() {
+		c.access.Unlock()
+		return nil, false
+	}
+	session.markActivity()
+	session.streams.Add(1)
+	c.access.Unlock()
+	trace.sessionReused(ctx, session.carrier, c.server, session.opened)
+	callSessionHandedOffHook(session)
+	return session, true
+}
+
+// detachLocked removes session from reuse and counts the retirement. The caller holds access; it is
+// the one place that writes c.session = nil for a retirement, so the ledger cannot be counted twice.
+func (c *Client) detachLocked(session *clientSession) bool {
+	if c.session != session {
+		return false
+	}
+	c.session = nil
+	session.retiring.Store(true)
+	c.residency.noteRetired()
+	return true
 }
 
 // retireSession removes a session from reuse without closing the streams it already carries. It is
@@ -728,14 +807,11 @@ func (c *Client) recoverableFallbackSession(session *clientSession) bool {
 // failure gets false and must not count the retirement twice).
 func (c *Client) retireSession(session *clientSession, reason string) bool {
 	c.access.Lock()
-	if c.session != session {
-		c.access.Unlock()
+	detached := c.detachLocked(session)
+	c.access.Unlock()
+	if !detached {
 		return false
 	}
-	c.session = nil
-	session.retiring.Store(true)
-	c.residency.noteRetired()
-	c.access.Unlock()
 	c.logger.DebugContext(c.ctx, "trusttunnel: retiring ", session.carrier, " session ", session.id,
 		" to ", c.server, " (", reason, ", streams=", session.streams.Load(), ")")
 	session.drainIfUnused()
@@ -1298,51 +1374,53 @@ func (c *Client) getSession(ctx context.Context, trace *ClientTrace) (*clientSes
 			c.access.Unlock()
 			return nil, false, net.ErrClosed
 		}
+		// kept is the healthy HTTP/2 session this demand's HTTP/3 verification candidate keeps. A
+		// candidate is opened only when nothing else is creating; every other demand reuses the
+		// session instead of queueing behind the candidate.
+		var kept *clientSession
 		if session := c.session; session != nil {
 			if session.conn.alive() {
-				if c.recoverableFallbackSession(session) {
-					// The HTTP/3 cooldown is over on a session the fallback produced. Retire it - the
-					// streams already on it finish - and let THIS demand create a fresh session, which
-					// prefers HTTP/3 again. Demand-driven: no timer, no probe traffic of its own.
-					c.session = nil
-					session.retiring.Store(true)
-					c.residency.noteRetired()
-					c.access.Unlock()
-					c.logger.DebugContext(ctx, "trusttunnel: HTTP/2 fallback session to ", c.server, " retired to retry HTTP/3")
-					session.drainIfUnused()
-					continue
-				}
 				if c.quicFallback && session.carrier == ProtocolHTTP3 && c.h3Cordoned() {
 					// The runtime verdict was armed after this HTTP/3 session was published (for
 					// example by an attempt that was already in flight). The verdict applies to every
 					// HTTP/3 session, not only to new creations, or a just-published session would
 					// silently keep the client on the carrier that was just declared unusable.
-					c.session = nil
-					session.retiring.Store(true)
-					c.residency.noteRetired()
+					c.detachLocked(session)
 					c.access.Unlock()
 					c.logger.DebugContext(ctx, "trusttunnel: HTTP/3 session ", session.id,
 						" to ", c.server, " retired while the HTTP/2 verdict is open")
 					session.drainIfUnused()
 					continue
 				}
-				session.markActivity()
-				// Reserve the caller's stream slot while the client lock is still held. Everything that
-				// decides "this carrier is unused" - CloseIdleConnections, retireSession's drainIfUnused,
-				// the idle watcher and the residency ledger - reads streams under this lock, so a session
-				// that is being handed out can no longer be judged idle. roundTrip consumes the slot: it
-				// becomes the stream, or it is given back on every path that does not end in one.
-				session.streams.Add(1)
+				if c.recoverableFallbackSession(session) && c.pending == nil {
+					// The HTTP/3 cooldown is over on a session the fallback produced. THIS demand
+					// opens the one bounded HTTP/3 verification candidate, and the healthy HTTP/2
+					// session stays the carrier: it is retired only when the candidate is actually
+					// published, and a failed candidate leaves this demand on it. Demand-driven: no
+					// timer and no probe traffic of its own.
+					kept = session
+				} else {
+					session.markActivity()
+					// Reserve the caller's stream slot while the client lock is still held. Everything that
+					// decides "this carrier is unused" - CloseIdleConnections, retireSession's drainIfUnused,
+					// the idle watcher and the residency ledger - reads streams under this lock, so a session
+					// that is being handed out can no longer be judged idle. roundTrip consumes the slot: it
+					// becomes the stream, or it is given back on every path that does not end in one.
+					session.streams.Add(1)
+					c.access.Unlock()
+					// The trace names the session's REAL carrier, not the configured protocol: a
+					// quic_fallback_to_h2 client that fell back is carrying this request on HTTP/2.
+					trace.sessionReused(ctx, session.carrier, c.server, session.opened)
+					callSessionHandedOffHook(session)
+					return session, false, nil
+				}
+			} else {
+				c.session = nil
 				c.access.Unlock()
-				trace.sessionReused(ctx, c.protocol, c.server, session.opened)
-				callSessionHandedOffHook(session)
-				return session, false, nil
+				session.close()
+				c.logger.DebugContext(ctx, "trusttunnel: session to ", c.server, " is closed")
+				continue
 			}
-			c.session = nil
-			c.access.Unlock()
-			session.close()
-			c.logger.DebugContext(ctx, "trusttunnel: session to ", c.server, " is closed")
-			continue
 		}
 		if pending := c.pending; pending != nil {
 			pending.waiters.Add(1)
@@ -1350,6 +1428,12 @@ func (c *Client) getSession(ctx context.Context, trace *ClientTrace) (*clientSes
 			session, err := pending.wait(ctx)
 			if err != nil {
 				c.abandonOffer(pending)
+				if errors.Is(err, errKeepHTTP2Session) {
+					// This demand joined the wait because it saw no usable session, and the candidate
+					// kept one that is not this demand's to take. Re-examine the client: the candidate
+					// armed the cooldown, so a creation now goes straight to HTTP/2.
+					continue
+				}
 				return nil, false, err
 			}
 			pending.waiters.Add(-1)
@@ -1364,7 +1448,7 @@ func (c *Client) getSession(ctx context.Context, trace *ClientTrace) (*clientSes
 				// reservation. It cannot carry the CONNECT; look at the session the client holds now.
 				continue
 			}
-			trace.sessionReused(ctx, c.protocol, c.server, session.opened)
+			trace.sessionReused(ctx, session.carrier, c.server, session.opened)
 			callSessionHandedOffHook(session)
 			return session, false, nil
 		}
@@ -1381,6 +1465,7 @@ func (c *Client) getSession(ctx context.Context, trace *ClientTrace) (*clientSes
 			cancel:   cancelOffer,
 			trace:    trace,
 			traceCtx: ctx,
+			previous: kept,
 		}
 		pending.waiters.Store(1)
 		c.pending = pending
@@ -1389,6 +1474,18 @@ func (c *Client) getSession(ctx context.Context, trace *ClientTrace) (*clientSes
 		session, err := pending.wait(ctx)
 		if err != nil {
 			c.abandonOffer(pending)
+			if kept != nil && ctx.Err() == nil {
+				// The candidate failed. The HTTP/2 session it kept was never detached, so this demand
+				// continues on the same carrier instead of paying for a second session or failing.
+				if handedOff, ok := c.handOffKeptHTTP2(ctx, trace); ok {
+					return handedOff, false, nil
+				}
+			}
+			if errors.Is(err, errKeepHTTP2Session) {
+				// The kept session is no longer usable. One more creation: the candidate's verdict is
+				// armed, so it goes straight to HTTP/2.
+				continue
+			}
 			return nil, false, err
 		}
 		pending.waiters.Add(-1)
@@ -1499,6 +1596,7 @@ func (c *Client) publishOffer(pending *clientOffer, conn sessionConn, err error)
 		err = E.New("trusttunnel: session creation returned no connection")
 	}
 	var session *clientSession
+	var retired *clientSession
 	if err == nil {
 		session = newClientSession(c.ctx, conn)
 		session.id = c.nextSessionID.Add(1)
@@ -1520,6 +1618,15 @@ func (c *Client) publishOffer(pending *clientOffer, conn sessionConn, err error)
 	case err != nil:
 		pending.err = E.Cause(err, "trusttunnel: open session to ", c.server)
 	default:
+		// A verification candidate was published: the healthy HTTP/2 session it kept stops taking new
+		// streams NOW, after the candidate proved HTTP/3 works. Its streams keep their owner and it
+		// closes when the last one returns - the same boundary RetireSuspect uses. A failed candidate
+		// never reaches this branch, so it leaves the fallback carrier untouched.
+		if previous := pending.previous; previous != nil && c.session == previous {
+			if c.detachLocked(previous) {
+				retired = previous
+			}
+		}
 		session.generation = c.generation
 		pending.session = session
 		c.session = session
@@ -1529,6 +1636,12 @@ func (c *Client) publishOffer(pending *clientOffer, conn sessionConn, err error)
 	}
 	close(pending.done)
 	c.access.Unlock()
+	if retired != nil {
+		c.logger.DebugContext(pending.traceCtx, "trusttunnel: retiring HTTP/2 session ", retired.id,
+			" to ", c.server, " after the HTTP/3 verification candidate was published (streams=",
+			retired.streams.Load(), ")")
+		retired.drainIfUnused()
+	}
 	if discard {
 		// The result belongs to a discarded offer: it is never published. Release the session
 		// context (a child of the client's) even though no stream was ever attached, and close the
