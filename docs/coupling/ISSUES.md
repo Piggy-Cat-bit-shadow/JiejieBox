@@ -71,9 +71,11 @@ Tests: `protocol/mieru/generation_boundary_test.go` — a generation change duri
 the dial closes the connection exactly once and fails; an unchanged generation
 returns the connection untouched.
 
-The other half of F-07 (no creation single-flight for Mieru underlays; the SDK's
-idle cleaner racing `AddSession`) lives inside the SDK and is recorded below
-unchanged.
+The other half of F-07 (no creation single-flight for Mieru underlays) lives
+inside the SDK and is recorded below. Its attach race is already closed in the
+pin: `baseUnderlay.AddSession` holds `closeMutex` across the closed check and the
+attachment, so a teardown racing the attach is refused (`io.ErrClosedPipe`)
+instead of landing a session on a transport that is already closed.
 
 ### F-06 — AnyTLS creation admission is charged for the creation, not the reuse (Medium, fixed)
 
@@ -123,18 +125,22 @@ business continuity under a real lock screen, per
 `docs/fork/apple-screen-state-acceptance.md` §6; it is not claimed by the unit
 tests. Rationale and rejected option (b) in `docs/coupling/DECISIONS.md` D-4.
 
-### F-07 (remaining) — Mieru has no creation single-flight and can lose a dial on an idle-clean race (Medium, documented)
+### F-07 (remaining) — Mieru has no creation single-flight (Medium, documented)
 
 Every concurrent cold dial calls the SDK's `newUnderlay`; there is no waiter join,
-so a burst creates N sockets up to the admission limit. In the SDK, the idle
-cleaner can close an underlay between `Mux.DialContext` picking it and
-`AddSession`, and the fork's dial returns that failure without a retry. Both
-live inside the SDK; the generation half of this finding is fixed above.
+so a burst creates N sockets up to the admission limit.
 
-Next step: a single-flight wrapper around `newUnderlay` and a retry on
-`AddSession` failure are local to the fork's adapter but change the SDK's
-connection-count semantics, so they need a measurement of the burst they are
-meant to damp first.
+The attach half is **closed in the pin, not an open defect**: `baseUnderlay.AddSession`
+holds `closeMutex` across the closed check and the attachment
+(`pkg/protocol/underlay_base.go`, `AddSession` → `addSessionLocked`), so a teardown
+that races `Mux.DialContext`'s pick makes the attach fail observably
+(`io.ErrClosedPipe`) instead of landing a session on a closed transport. What
+remains is that the fork's dial returns that refusal without a retry.
+
+Next step: a single-flight wrapper around `newUnderlay` (and optionally one retry
+on the attach refusal) is local to the fork's adapter but changes the SDK's
+connection-count semantics, so it needs a measurement of the burst it is meant to
+damp first.
 
 ### F-10 — QUIC/H3 creations are outside the admission budget (Medium, documented)
 

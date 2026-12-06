@@ -168,8 +168,12 @@ TCP/UDP 能力试运行、真实设备/真实订阅。
 
 ## Known limits
 
-- A static outbound's `detour` that names a provider node is resolved once by the fork's
-  `DetourDialer` cache; a provider refresh will not redirect it. Use providers through groups.
+- A static outbound or DNS transport whose `detour` names a **remote or local** provider node is
+  refused at startup: such a node is published only from the provider's own `Start`, which runs
+  after the DNS transports and the outbound graph, so a direct reference cannot resolve at that
+  point (`adapter.ProviderNodeReferenceHint`). Reference provider nodes through a selector or group
+  fed by that provider. An **inline** provider publishes at construction, so a direct reference is
+  legal there — and an inline provider never refreshes.
 - Provider endpoints and TLS/AnyTLS overrides are not implemented (see scope).
 - The Clash API lists provider nodes through the outbound manager and the groups; the
   provider-specific `/providers/proxies` endpoints are not part of this stage.
@@ -179,9 +183,10 @@ TCP/UDP 能力试运行、真实设备/真实订阅。
   every subscribed group rebuilt its membership; a failed round keeps the old object serving the
   previous selection. It is closed after that barrier, so connections using it are interrupted at
   that point; unchanged nodes keep their connections. See the second 2026-11-07 record below.
-- A static outbound or DNS transport whose `detour` names a provider node directly may cache the
-  previous object; the replacement is retained until that reference disappears or teardown, because
-  closing it would break the cached holder. Such direct references are not redirected by a refresh.
+- An inline provider node that a static outbound or DNS transport names directly can be cached by
+  that holder; the manager treats every non-group live object as a possible cached holder, so the
+  previous object is retained until that reference disappears or teardown, because closing it would
+  break the holder. This is the price of allowing the direct reference at all.
 - An empty or unrecognised document is a failed refresh, never "remove all nodes". The safe default
   means a provider that legitimately becomes empty keeps its previous nodes until it is removed from
   the configuration.
