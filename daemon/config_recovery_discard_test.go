@@ -21,6 +21,11 @@ import (
 
 func TestDiscardingACandidateDoesNotTouchTheActiveDocument(t *testing.T) {
 	directory := t.TempDir()
+	// The service is constructed on the EMPTY directory, before the crash state exists. Construction
+	// is the startup repair (see config_recovery_startup_test.go) and would legitimately roll this
+	// damaged active document back; this test is about discardPendingCandidate only, so the service
+	// must already exist when the damage is laid down.
+	service := recoveryService(t, directory, true)
 	store, err := configtx.Open(directory, configtx.Options{Validator: validConfigDocument})
 	require.NoError(t, err)
 	commitDocument := func(content string) {
@@ -45,7 +50,6 @@ func TestDiscardingACandidateDoesNotTouchTheActiveDocument(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, store.Pending())
 
-	service := recoveryService(t, directory, true)
 	service.discardPendingCandidate()
 
 	require.False(t, store.Pending(), "the dead candidate is discarded")

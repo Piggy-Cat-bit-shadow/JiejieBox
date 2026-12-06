@@ -23,14 +23,40 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/sagernet/sing-box/common/configtx"
+	"github.com/sagernet/sing-box/log"
 )
 
 // configtxStore is the transaction store type, aliased so the service struct does not need the
 // configtx import.
 type configtxStore = configtx.Store
+
+// ConfigStoreRepair reports what the startup repair of the last-good transaction did to the store.
+//
+// The transaction's Recover() is a BOOT action: it removes a candidate an interrupted attempt left
+// pending, rolls a damaged active document back to last-good, or clears it when nothing usable
+// remains. None of those facts is an error, so they were invisible until they were reported here:
+// the previous behaviour only ever called Recover() from a failed start's fallback, and a
+// successful start's own Stage+Commit silently overwrote the crashed candidate, which is why the
+// damage looked repaired without ever having been repaired or reported.
+type ConfigStoreRepair struct {
+	// DiscardedPending reports that a pending file from an interrupted attempt was removed.
+	DiscardedPending bool `json:"discardedPending"`
+	// RolledBack reports that the active document did not validate and last-good was restored.
+	RolledBack bool `json:"rolledBack"`
+	// ActiveCleared reports that neither document was usable and the active one was removed.
+	ActiveCleared bool `json:"activeCleared"`
+	// Warning carries a repair failure that did not undo the repair.
+	Warning string `json:"warning,omitempty"`
+}
+
+// repaired reports whether the startup repair changed the store or could not complete cleanly.
+func (r *ConfigStoreRepair) repaired() bool {
+	return r != nil && (r.DiscardedPending || r.RolledBack || r.ActiveCleared || r.Warning != "")
+}
 
 // ConfigRecoveryInfo is one recovery event, kept for the caller to surface.
 type ConfigRecoveryInfo struct {
@@ -41,6 +67,9 @@ type ConfigRecoveryInfo struct {
 	ActiveRevision string `json:"activeRevision"`
 	// Error is the failure of the requested profile.
 	Error string `json:"error"`
+	// StoreRepair is the startup repair that ran before this start, when it changed the store.
+	// It is omitted for a failed-start recovery, so the existing document keeps its shape.
+	StoreRepair *ConfigStoreRepair `json:"storeRepair,omitempty"`
 }
 
 // LastConfigRecovery returns the most recent recovery, or nil when the last start was normal.
@@ -263,12 +292,62 @@ func (s *StartedService) ConfigureConfigRecovery(directory string, recoverToLast
 	}
 }
 
+// RecoverStoredConfiguration repairs the last-good transaction at startup and reports what it did.
+//
+// This is the store's missing consumer: the transaction's Recover() is the boot repair (discard an
+// interrupted candidate, roll a damaged active document back to last-good, or clear it when nothing
+// usable remains), but it used to run only inside a FAILED start's fallback. A process that had
+// crashed between Stage and Commit therefore left the damage in place until some later successful
+// start's own Stage+Commit overwrote the candidate - the pending file disappeared without the repair
+// ever running, and DiscardedPending/RolledBack/ActiveCleared/Warning were reported to nobody.
+//
+// It is called on every path that configures a directory BEFORE the first StartOrReloadService, so
+// "a directory is configured" now means "the store was repaired". It does not change the boot input:
+// config.json remains what the start reads; Recover only repairs the transaction's own files.
+//
+// A clean store returns nil and records nothing, so a normal start still reports no recovery. A
+// store that needed repair is recorded as the last recovery event and logged as a warning, because
+// the daemon is now starting from a store it had to fix and the facts would otherwise be lost.
+func (s *StartedService) RecoverStoredConfiguration() *ConfigStoreRepair {
+	store := s.configStore()
+	if store == nil {
+		return nil
+	}
+	repair := &ConfigStoreRepair{}
+	recovery, err := store.Recover()
+	if err != nil {
+		// The repair itself could not run (for example the service context is already cancelled).
+		// That is a degraded store, not a clean one, so it is reported instead of swallowed.
+		repair.Warning = err.Error()
+	} else if recovery != nil {
+		repair.DiscardedPending = recovery.DiscardedPending
+		repair.RolledBack = recovery.RolledBack
+		repair.ActiveCleared = recovery.ActiveCleared
+		repair.Warning = recovery.Warning
+	}
+	if !repair.repaired() {
+		return nil
+	}
+	s.configRecoveryAccess.Lock()
+	s.lastConfigRecovery = &ConfigRecoveryInfo{
+		Time:        time.Now(),
+		StoreRepair: repair,
+	}
+	s.configRecoveryAccess.Unlock()
+	s.WriteMessage(log.LevelWarn, fmt.Sprintf(
+		"configuration store repaired at startup: discardedPending=%t rolledBack=%t activeCleared=%t warning=%q",
+		repair.DiscardedPending, repair.RolledBack, repair.ActiveCleared, repair.Warning,
+	))
+	return repair
+}
+
 // openConfigRecovery prepares the store when the caller configured a directory in the constructor.
 func (s *StartedService) openConfigRecovery(directory string) {
 	if directory == "" {
 		return
 	}
 	s.ConfigureConfigRecovery(directory, s.recoverToLastGood)
+	s.RecoverStoredConfiguration()
 }
 
 // discardPendingCandidate removes a staged candidate that will never be committed, so a later

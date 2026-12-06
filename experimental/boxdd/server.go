@@ -260,6 +260,11 @@ func (d *Daemon) startServiceLocked(ctx context.Context, ownerUserID string, con
 	// rather than in the constructor because the directory is only resolved at start time; other
 	// embedders (libbox's clients, attached services) keep the opt-in default and are unaffected.
 	d.startedService.ConfigureConfigRecovery(filepath.Join(directory, configRecoveryDirectoryName), true)
+	// A directory being configured now also means the store left behind by the previous process is
+	// repaired BEFORE this start: a candidate from an interrupted attempt is discarded and a
+	// damaged active document is rolled back to last-good. The facts are reported through
+	// LastConfigRecovery as storeRepair; the boot input is still config.json.
+	d.startedService.RecoverStoredConfiguration()
 	// This is the REPORT snapshot, not the boot input: it records what THIS start asked for, which
 	// is what a crash or an OOM report needs to explain the attempt. The boot input is config.json
 	// and it is written from the document that actually started (see effectiveServiceConfig).
@@ -287,7 +292,10 @@ func (d *Daemon) startServiceLocked(ctx context.Context, ownerUserID string, con
 		}
 	}
 	err = d.startedService.StartOrReloadService(ctx, configContent, nil)
-	if recovery := d.startedService.LastConfigRecovery(); recovery != nil {
+	// A startup store repair is also recorded as a recovery, but it has no failed start to explain:
+	// only a failed-start recovery carries the failure. Logging the latter here (and not the
+	// repair, which the store entry already warned about) keeps the message truthful.
+	if recovery := d.startedService.LastConfigRecovery(); recovery != nil && recovery.Error != "" {
 		d.logger.Warn("configuration recovered after a failed start: ", recovery.Error,
 			"; running revision ", recovery.ActiveRevision, " instead of ", recovery.FailedRevision)
 	}
