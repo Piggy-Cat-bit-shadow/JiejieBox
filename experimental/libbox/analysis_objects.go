@@ -74,6 +74,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
@@ -329,16 +330,185 @@ type referenceField struct {
 	tag  string
 }
 
+// referenceWalkPlan is the TYPE-level half of the reference walk: which fields of a struct can
+// matter, and whether the type can hold a reference at all.
+//
+// # Why it exists
+//
+// The walk used to do its type work per INSTANCE: for every struct value it re-read `json` and
+// `reference` struct tags and re-derived the JSON field name. On a 1.08 MB document (800 outbounds,
+// 16000 route rules) that is millions of `reflect.StructTag.Lookup` calls whose answers depend only
+// on the type - and it was the single most expensive thing the analysis did after parsing
+// (NEW-OB-01: `AnalyzeConfig` cost more than `CheckConfig`, which parses the same document AND
+// builds a throwaway Box).
+//
+// # The invariants the plan has to keep, because they are the old walk's behaviour
+//
+//  1. `json:"-"` fields are still WALKED, at the owner's path, and their `reference` tag is NOT
+//     honoured (the old code recursed and `continue`d before looking at it). The typed body of an
+//     object, a rule's default/logical half and a rule set's per-type body all live behind such a
+//     field, so skipping them would skip most of the document.
+//  2. Anonymous fields keep the owner's path and DO honour a `reference` tag (the old code applied
+//     the tag check outside the `!Anonymous` block).
+//  3. Unexported fields are not part of the document.
+//  4. Document order: struct fields in index order, slice elements in index order. The reference
+//     list is truncated to the FIRST `maxAnalysisReferences` entries, so order is load-bearing.
+//
+// `mayContainReference` is the pruning fact: it is false only when no field of the type, at any
+// depth, can produce a reference. A false negative would silently drop references, so the builder
+// errs toward true: an interface can hold anything, and a type that is still being built (a cycle)
+// is treated as "may contain" for the edge that asked.
+type referenceWalkPlan struct {
+	fields              []referenceWalkField
+	mayContainReference bool
+}
+
+// referenceWalkField is one field of a planned struct type.
+//
+// pathName is the JSON name this field contributes to a path; empty means the field keeps the
+// owner's path (anonymous field, or `json:"-"`). referenceKind is non-empty for a field whose value
+// IS the reference (recorded instead of recursed into).
+type referenceWalkField struct {
+	index         int
+	pathName      string
+	referenceKind string
+}
+
+// referenceWalkPlans caches one plan per struct type. It is keyed by reflect.Type, so the same plan
+// serves every instance of that type in every analysis this process runs.
+var referenceWalkPlans sync.Map // reflect.Type -> *referenceWalkPlan
+
+// referenceWalkPlanFor returns the plan for a type, building (and caching) it on first use.
+func referenceWalkPlanFor(valueType reflect.Type) *referenceWalkPlan {
+	if cached, ok := referenceWalkPlans.Load(valueType); ok {
+		return cached.(*referenceWalkPlan)
+	}
+	builder := referenceWalkPlanBuilder{
+		plans:      make(map[reflect.Type]*referenceWalkPlan),
+		inProgress: make(map[reflect.Type]bool),
+	}
+	plan := builder.plan(valueType)
+	// Every type reached from here is cached, not just the requested one: a document is a tree of
+	// the same few dozen option types, and the first analysis pays for all of them.
+	for plannedType, planned := range builder.plans {
+		referenceWalkPlans.Store(plannedType, planned)
+	}
+	return plan
+}
+
+// referenceWalkPlanBuilder builds plans for one type graph, with the recursion guard cycles need.
+type referenceWalkPlanBuilder struct {
+	plans      map[reflect.Type]*referenceWalkPlan
+	inProgress map[reflect.Type]bool
+}
+
+// plan builds the plan for one struct type.
+func (b *referenceWalkPlanBuilder) plan(valueType reflect.Type) *referenceWalkPlan {
+	if planned, ok := b.plans[valueType]; ok {
+		return planned
+	}
+	if b.inProgress[valueType] {
+		// A cycle. The edge that asks is answered conservatively; the real plan is built when the
+		// outermost call for this type completes, and it is never overwritten by this placeholder.
+		return &referenceWalkPlan{mayContainReference: true}
+	}
+	b.inProgress[valueType] = true
+	planned := &referenceWalkPlan{}
+	for index := 0; index < valueType.NumField(); index++ {
+		field := valueType.Field(index)
+		if field.PkgPath != "" {
+			continue
+		}
+		walkField := referenceWalkField{index: index}
+		if !field.Anonymous {
+			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+			if name == "-" {
+				// Invariant 1: walked at the owner's path, tag not honoured. It is kept only when
+				// something under it can be a reference, for the same reason as below.
+				if !b.kindMayContain(field.Type) {
+					continue
+				}
+				planned.fields = append(planned.fields, walkField)
+				planned.mayContainReference = true
+				continue
+			}
+			if name == "" {
+				name = field.Name
+			}
+			walkField.pathName = name
+		}
+		if referenceKind := field.Tag.Get("reference"); referenceKind != "" {
+			walkField.referenceKind = referenceKind
+			planned.mayContainReference = true
+			planned.fields = append(planned.fields, walkField)
+			continue
+		}
+		// A field whose static type cannot reach a reference is not kept in the plan at all: walking
+		// into it could only ever end in "nothing here". This is what removes most of the document
+		// from the walk (every matcher list, every transport body) without a runtime check per field.
+		if !b.kindMayContain(field.Type) {
+			continue
+		}
+		planned.fields = append(planned.fields, walkField)
+		planned.mayContainReference = true
+	}
+	delete(b.inProgress, valueType)
+	b.plans[valueType] = planned
+	return planned
+}
+
+// kindMayContain reports whether a value of this static type can reach a reference field.
+func (b *referenceWalkPlanBuilder) kindMayContain(valueType reflect.Type) bool {
+	for {
+		switch valueType.Kind() {
+		case reflect.Pointer, reflect.Slice, reflect.Array:
+			valueType = valueType.Elem()
+		case reflect.Interface:
+			// The dynamic value can be any type, including one this plan has never seen.
+			return true
+		case reflect.Struct:
+			return b.plan(valueType).mayContainReference
+		default:
+			return false
+		}
+	}
+}
+
+// typeMayContainReference is kindMayContain for the walk, where the plan for every statically
+// reachable type already exists. It exists so a slice of scalars (the overwhelming majority of the
+// lists in a document) is skipped BEFORE an index string is built for each of its elements: building
+// those strings was, by itself, 10% of the whole analysis.
+func typeMayContainReference(valueType reflect.Type) bool {
+	for {
+		switch valueType.Kind() {
+		case reflect.Pointer, reflect.Slice, reflect.Array:
+			valueType = valueType.Elem()
+		case reflect.Interface:
+			return true
+		case reflect.Struct:
+			return referenceWalkPlanFor(valueType).mayContainReference
+		default:
+			return false
+		}
+	}
+}
+
 // collectDocumentReferences walks the decoded document and returns every reference the option
 // schema declares, in document order.
 func collectDocumentReferences(options *option.Options) []referenceField {
 	var fields []referenceField
-	walkReferenceFields("", reflect.ValueOf(options), &fields, 0)
+	walkReferenceFields(nil, reflect.ValueOf(options), &fields, 0)
 	return fields
 }
 
-// walkReferenceFields recurses through the decoded value, building the JSON path as it goes.
-func walkReferenceFields(prefix string, value reflect.Value, fields *[]referenceField, depth int) {
+// walkReferenceFields recurses through the decoded value, carrying the document path as a stack of
+// segments.
+//
+// The path is a slice, not a joined string: a segment is appended in place and never joined until a
+// reference is actually recorded. Joining on every field (the old behaviour) was ~10% of the whole
+// analysis, because it allocated a string per field per instance - including the millions that
+// could not possibly hold a reference.
+func walkReferenceFields(path []string, value reflect.Value, fields *[]referenceField, depth int) {
 	if depth > maxReferenceWalkDepth || !value.IsValid() {
 		return
 	}
@@ -347,76 +517,90 @@ func walkReferenceFields(prefix string, value reflect.Value, fields *[]reference
 		if value.IsNil() {
 			return
 		}
-		walkReferenceFields(prefix, value.Elem(), fields, depth+1)
+		walkReferenceFields(path, value.Elem(), fields, depth+1)
 	case reflect.Slice, reflect.Array:
 		if value.Kind() == reflect.Slice && value.IsNil() {
 			return
 		}
+		if !typeMayContainReference(value.Type().Elem()) {
+			// A list of scalars (domain_suffix, ip_cidr, keyword, ...) cannot hold a reference.
+			// Skipping it here is what avoids building an index string per element - by itself 10%
+			// of the whole analysis before this check existed.
+			return
+		}
 		for index := 0; index < value.Len(); index++ {
-			walkReferenceFields(prefix+"["+strconv.Itoa(index)+"]", value.Index(index), fields, depth+1)
+			walkReferenceFields(appendReferenceIndex(path, index), value.Index(index), fields, depth+1)
 		}
 	case reflect.Struct:
-		valueType := value.Type()
-		for index := 0; index < value.NumField(); index++ {
-			field := valueType.Field(index)
-			if field.PkgPath != "" {
-				// An unexported field is not part of the document.
+		planned := referenceWalkPlanFor(value.Type())
+		if !planned.mayContainReference {
+			// Nothing under this type can name a reference. This is the pruning that pays for the
+			// walk: most of a document (log, DNS servers, matcher conditions, transport bodies)
+			// never does.
+			return
+		}
+		for _, walkField := range planned.fields {
+			fieldValue := value.Field(walkField.index)
+			if walkField.referenceKind != "" {
+				appendReferenceTags(path, walkField.pathName, walkField.referenceKind, fieldValue, fields)
 				continue
 			}
-			fieldValue := value.Field(index)
-			fieldPath := prefix
-			if !field.Anonymous {
-				name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
-				if name == "-" {
-					// The document does not NAME this field, but its contents are still part of the
-					// decoded value: the typed body of an object (`Options`), a rule's default or
-					// logical half, and a rule set's per-type body all live under a `json:"-"` field
-					// and are written by that type's own marshaller. Skipping them would skip most
-					// of the document, so they are walked at the owner's path.
-					walkReferenceFields(prefix, fieldValue, fields, depth+1)
-					continue
-				}
-				if name == "" {
-					name = field.Name
-				}
-				fieldPath = joinReferencePath(prefix, name)
-			}
-			if referenceKind := field.Tag.Get("reference"); referenceKind != "" {
-				appendReferenceTags(fieldPath, referenceKind, fieldValue, fields)
-				continue
-			}
-			walkReferenceFields(fieldPath, fieldValue, fields, depth+1)
+			walkReferenceFields(appendReferenceName(path, walkField.pathName), fieldValue, fields, depth+1)
 		}
 	}
+}
+
+// appendReferenceName pushes one JSON field name onto the path stack. An empty name (anonymous
+// field, `json:"-"`) pushes nothing, which is what "keep the owner's path" means.
+func appendReferenceName(path []string, name string) []string {
+	if name == "" {
+		return path
+	}
+	return append(path, name)
+}
+
+// appendReferenceIndex pushes one list index onto the path stack.
+func appendReferenceIndex(path []string, index int) []string {
+	return append(path, "["+strconv.Itoa(index)+"]")
+}
+
+// referencePathString joins a path stack into the document path a client sees: names joined by ".",
+// an index attached to the segment before it without a separator.
+func referencePathString(path []string) string {
+	var builder strings.Builder
+	for index, segment := range path {
+		if index > 0 && !strings.HasPrefix(segment, "[") {
+			builder.WriteByte('.')
+		}
+		builder.WriteString(segment)
+	}
+	return builder.String()
 }
 
 // appendReferenceTags records the non-empty tags a reference field holds. A reference field is a
 // string, a pointer to one, or a list of them; anything else is a schema change this build does not
 // know how to read, and it is skipped rather than guessed at.
-func appendReferenceTags(path string, kind string, value reflect.Value, fields *[]referenceField) {
+func appendReferenceTags(path []string, pathName string, kind string, value reflect.Value, fields *[]referenceField) {
+	appendReferenceValue(appendReferenceName(path, pathName), kind, value, fields)
+}
+
+// appendReferenceValue is appendReferenceTags for a value whose path is already complete.
+func appendReferenceValue(path []string, kind string, value reflect.Value, fields *[]referenceField) {
 	switch value.Kind() {
 	case reflect.Pointer, reflect.Interface:
 		if value.IsNil() {
 			return
 		}
-		appendReferenceTags(path, kind, value.Elem(), fields)
+		appendReferenceValue(path, kind, value.Elem(), fields)
 	case reflect.String:
 		if tag := value.String(); tag != "" {
-			*fields = append(*fields, referenceField{path: path, kind: kind, tag: tag})
+			*fields = append(*fields, referenceField{path: referencePathString(path), kind: kind, tag: tag})
 		}
 	case reflect.Slice, reflect.Array:
 		for index := 0; index < value.Len(); index++ {
-			appendReferenceTags(path+"["+strconv.Itoa(index)+"]", kind, value.Index(index), fields)
+			appendReferenceValue(appendReferenceIndex(path, index), kind, value.Index(index), fields)
 		}
 	}
-}
-
-// joinReferencePath appends one JSON field name to a document path.
-func joinReferencePath(prefix string, name string) string {
-	if prefix == "" {
-		return name
-	}
-	return prefix + "." + name
 }
 
 // classifyReference resolves one reference against the tags the document declares.
