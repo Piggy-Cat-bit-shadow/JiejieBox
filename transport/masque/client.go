@@ -535,7 +535,25 @@ func (c *Client) WaitReady(ctx context.Context) error {
 				return nil
 			}
 		} else if lastError != nil {
-			return lastError
+			// A failed attempt leaves its error here while the loop sleeps in the reconnect
+			// backoff: loop() clears lastError at the START of every attempt and sets it again
+			// only after connect() returned. So this value is a verdict on a generation whose
+			// session is already gone, and the current generation has not produced one yet.
+			//
+			// Returning it would lose a race against the retry: an on-demand wake-up (Resume
+			// then WaitReady) would fail for a problem that is already being retried. Clear the
+			// exact value observed here - re-checked under the same lock that guards the write -
+			// and keep waiting for the retry to publish its own state. Only a suspended client
+			// has no retry pending, and only there is the old error still the current answer.
+			c.access.Lock()
+			retryPending := !c.suspended && !c.restarting
+			if retryPending {
+				c.lastError = nil
+			}
+			c.access.Unlock()
+			if !retryPending {
+				return lastError
+			}
 		}
 		select {
 		case <-stateUpdated:
