@@ -606,6 +606,38 @@ jobs:
           fi
           echo "PASS: recovery, provider snapshots, reload identity, hidden-group republication and the pinned-artifact repairs still hold"
 
+      - name: the configuration entry points stay inside their budget
+        # CT08/NEW-OB-01: `experimental/libbox` had no benchmark of any kind, so the entries the
+        # debt measured BY HAND (AnalyzeConfig, CheckConfig, the ServiceChange preview and the
+        # documented-missing InstantiateConfig) could regress with nothing noticing. The numbers
+        # lived in a report and could only be reproduced by re-typing the throwaway program that
+        # produced them. The benchmarks now sit next to the package
+        # (`analysis_bench_test.go`); the ceilings and the derivation of each one are in
+        # scripts/ci/check-analysis-budget.py, together with the 2026-12-06 measurement they came
+        # from.
+        #
+        # The gate's own self-test runs FIRST. If a rename, a table edit or a parser change broke
+        # the gate, this step fails as a gate bug instead of a number that is quietly no longer
+        # compared with anything. The corpus-size tripwire runs next, because a budget pointed at
+        # a silently different document is a budget for a different workload.
+        #
+        # The check is deliberately a REGRESSION BACKSTOP: -benchtime=3x (three samples, matching
+        # the acceptance command), 5x ceilings on a shared runner, and a hardware-independent
+        # analyze/check ratio for the one relational debt (a parse-only projection must not cost
+        # more than the full check). A measurement campaign is `-benchtime=10x` by hand. The
+        # profile is DEFAULT_BUILD_TAGS_OTHERS because this job is a Linux runner; the Windows
+        # profile is what the development host uses and is recorded in the report.
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          python3 scripts/ci/test-check-analysis-budget.py
+          tags="$(cat release/DEFAULT_BUILD_TAGS_OTHERS)"
+          go test -mod=readonly -count=1 -tags "$tags" -run '^TestAnalysisBenchmarkCorpus$' ./experimental/libbox/
+          go test -mod=readonly -count=1 -v -tags "$tags" -run '^$' \
+            -bench . -benchtime=3x ./experimental/libbox/ 2>&1 | tee build/analysis-bench.log
+          python3 scripts/ci/check-analysis-budget.py \
+            --bench-log build/analysis-bench.log --json build/analysis-budget.json
+
       - name: the module's toolchain directive is the toolchain that runs
         # setup-go v6 reads go.mod's `toolchain` directive through go-version-file; v5 read only
         # the `go` directive. If that behaviour ever changes, every workflow that derives its Go
