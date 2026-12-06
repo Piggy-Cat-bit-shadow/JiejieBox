@@ -26,7 +26,7 @@ name: Maintenance ledger
 # retired - those remain recorded measurement tasks on the ledger itself.
 on:
   push:
-    branches: [testing]
+    branches: [testing, main]
     paths:
       - "docs/fork/upstream-retirement-batch2.md"
       - "docs/fork/upstream-retirement-batch2.tsv"

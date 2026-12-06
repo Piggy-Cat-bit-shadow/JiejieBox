@@ -46,7 +46,7 @@ on:
   workflow_call:
   workflow_dispatch:
   push:
-    branches: [testing]
+    branches: [testing, main]
     paths:
       # The shared linker flags carry every artifact's -X runtime.godebugDefault, which REPLACES the
       # go.mod default and therefore decides the ClientHello this build ships. A change there must

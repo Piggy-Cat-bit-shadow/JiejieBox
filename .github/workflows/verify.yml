@@ -35,7 +35,7 @@ name: Verify
 on:
   workflow_call:
   push:
-    branches: [testing]
+    branches: [testing, main]
     # A docs-only push must not start an expensive Verify. This is not about concurrency: a
     # report-only commit used to start a second Verify while a real code Verify was still in
     # its build or race stage, and the concurrency group then cancelled the run that mattered,

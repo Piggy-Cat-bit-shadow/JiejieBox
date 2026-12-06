@@ -41,7 +41,7 @@ name: Mobile contract verification
 on:
   workflow_dispatch:
   push:
-    branches: [testing]
+    branches: [testing, main]
     # The paths this contract actually depends on, derived from what the script reads:
     #
     #   * the tag sources it asks for the Apple sets (cmd/internal/appletags,
