@@ -222,11 +222,14 @@ func (s *datagramStream) DatagramsEnabled() bool {
 	return s.datagramsEnabled
 }
 
-func (s *datagramStream) SendDatagram(payload []byte) error {
-	if !s.datagramsEnabled {
-		return ErrDatagramUnsupported
-	}
-	err := s.Stream.SendDatagram(payload)
+// translateDatagramSendError converts quic-go's size failure into the error the MASQUE
+// session classifies.
+//
+// The subtraction accounts for the HTTP/3 framing this layer added on the caller's behalf
+// (the quarter stream ID), so the ceiling reported to the session is the space left for
+// the caller's own payload. Reporting quic-go's number unchanged would make every ICMP
+// Packet Too Big one varint too large.
+func (s *datagramStream) translateDatagramSendError(err error) error {
 	if err == nil {
 		return nil
 	}
@@ -235,6 +238,41 @@ func (s *datagramStream) SendDatagram(payload []byte) error {
 		return &DatagramTooLargeError{MaxPayloadSize: int(tooLarge.MaxDatagramPayloadSize) - VarintLen(uint64(s.Stream.StreamID()/4))}
 	}
 	return err
+}
+
+func (s *datagramStream) SendDatagram(payload []byte) error {
+	if !s.datagramsEnabled {
+		return ErrDatagramUnsupported
+	}
+	return s.translateDatagramSendError(s.Stream.SendDatagram(payload))
+}
+
+// SendDatagramOwned and SendDatagramsOwned are defined EXPLICITLY, and the reason is a
+// real defect rather than symmetry.
+//
+// datagramStream embeds *http3.Stream, so before these methods existed the owned-send
+// capabilities the MASQUE session type-asserts for (transportHTTP.AsOwnedDatagramSender /
+// AsBatchOwnedDatagramSender) were satisfied by PROMOTION straight to the http3 methods.
+// Those return quic-go's *quic.DatagramTooLargeError, while only SendDatagram above
+// translated it. The MASQUE session therefore classified an oversize send from the server
+// as "other", returned it from writePackets, and killed the tunnel instead of emitting
+// ICMP Packet Too Big - the exact failure the PTB path exists to avoid, on the side that
+// echoes the client's traffic.
+//
+// The translation must stay identical to SendDatagram's: the same oversize packet has to
+// produce the same Packet Too Big ceiling whichever send path happened to be used.
+func (s *datagramStream) SendDatagramOwned(payload http3.OwnedDatagramPayload) error {
+	if !s.datagramsEnabled {
+		return ErrDatagramUnsupported
+	}
+	return s.translateDatagramSendError(s.Stream.SendDatagramOwned(payload))
+}
+
+func (s *datagramStream) SendDatagramsOwned(payloads []http3.OwnedDatagramPayload) error {
+	if !s.datagramsEnabled {
+		return ErrDatagramUnsupported
+	}
+	return s.translateDatagramSendError(s.Stream.SendDatagramsOwned(payloads))
 }
 
 // parseBBRProfile maps an option name onto a profile that actually exists in

@@ -594,21 +594,54 @@ func (s *serverSession) handlePacket(buffer *buf.Buffer) {
 	}
 }
 
-// handlePacketTooBig reports a Packet Too Big to the peer whose packet did not fit.
+// handlePacketTooBig reports a Packet Too Big for a packet the endpoint could not fit into
+// this peer's tunnel.
 //
-// The error is addressed to the PEER rather than to the source of the oversized packet.
-// buildICMPError answers the quoted packet's source, which is correct when that packet
-// arrived from a peer, but this path handles a packet the endpoint was SENDING into the
-// tunnel - so the source is frequently the endpoint's own tunnel address, and routing the
-// error by that destination finds no session and delivers it to the local device instead.
+// # Two copies, and why neither is redundant
+//
+// The packet that failed was handed to this session's outbound queue, so it came either
+// from the endpoint's own device or from a peer-to-peer forward. In BOTH cases the IP source
+// is the party that has to lower its path MTU, and the most direct way to reach that party
+// is the local stack: for a locally generated packet - the common case, e.g. a TCP segment
+// of a tunnelled connection - the local stack IS the source, and the error written into the
+// device is what makes it retransmit with smaller segments. Upstream sing-box delivered only
+// this copy. Dropping it (as an earlier revision of this function did) lets the local TCP
+// source keep emitting full-MTU packets forever: every one is refused, the peer is told, and
+// the peer cannot do anything with an error quoting a packet it never sent. MEASURED as
+// TestMASQUEPacketTooBig hanging until its deadline with a live tunnel that never dies.
+//
+// The peer-directed copy is kept as well, because the endpoint's own stack is not always the
+// party that can act - a peer that sized its request so that the reply cannot fit can shrink
+// it - and because it is the delivery the live CONNECT-IP PTB contract pins
+// (test/jiejie/reference/connect_ip_ptb_live_test.go). It is harmless to a peer that did not
+// send the quoted packet: a stack only acts on an ICMP error whose quoted packet matches one
+// of its own sends, so the copy is ignored rather than misattributed.
+//
+// # Why the peer copy is addressed, not routed
+//
+// buildICMPError answers the quoted packet's source, which for an endpoint-generated packet
+// is the endpoint's own tunnel address. Routing that error by its destination looks up the
+// ENDPOINT's address, which lookup() refuses by design because that address is the server's
+// and not a client's, so no session is found. The peer copy is therefore addressed to this
+// session's own assigned address and queued on this session.
 func (s *serverSession) handlePacketTooBig(buffer *buf.Buffer, mtu int) {
-	peerAddress := firstPeerAddress(buffer.Bytes(), s.assignedAddresses(nil))
+	packet := buffer.Bytes()
+	localReply, localBuilt := buildICMPError(packet, tun.ICMPErrorPacketTooBig, s.server.inet4Address, s.server.inet6Address, mtu, s.server.handler.FrontHeadroom())
+	if localBuilt {
+		err := s.server.handler.WriteInboundBuffers([]*buf.Buffer{localReply})
+		if err != nil {
+			s.server.logger.DebugContext(s.ctx, E.Cause(err, "write packet to device"))
+		}
+	}
+	peerAddress := firstPeerAddress(packet, s.assignedAddresses(nil))
 	if !peerAddress.IsValid() {
 		// No address is assigned in the packet's family, so there is no peer to report to.
+		// The local copy above has already reported it to the source, which is the only
+		// party that can act on it.
 		buffer.Release()
 		return
 	}
-	reply, built := buildICMPErrorTo(buffer.Bytes(), tun.ICMPErrorPacketTooBig, s.server.inet4Address, s.server.inet6Address, peerAddress, mtu, s.server.receivedPacketHeadroom())
+	reply, built := buildICMPErrorTo(packet, tun.ICMPErrorPacketTooBig, s.server.inet4Address, s.server.inet6Address, peerAddress, mtu, s.server.receivedPacketHeadroom())
 	buffer.Release()
 	if !built {
 		return

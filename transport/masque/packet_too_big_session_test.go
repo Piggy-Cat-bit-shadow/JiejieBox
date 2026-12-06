@@ -15,13 +15,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Packet Too Big must be delivered to the peer whose tunnel produced it, and to no other.
+// Packet Too Big must be delivered to the session that owns the failing tunnel, and to the
+// local stack that sourced the packet, but never to another peer's session.
+//
+// # Why the local copy exists
+//
+// The packet that failed was handed to one session's outbound queue, so its IP source is a
+// local sender (the endpoint's device or a routed site) or another peer. Writing the error
+// into the device is what makes a LOCAL TCP source retransmit with smaller segments; without
+// it the source keeps emitting full-MTU packets that are refused forever. That is the
+// TestMASQUEPacketTooBig hang, and it is why the local copy is load-bearing rather than
+// redundant with the peer copy.
 //
 // # Why this is a security-relevant test and not just a correctness one
 //
 // The endpoint serves several peers from one Server. A Packet Too Big is generated because
 // a packet the endpoint was SENDING could not fit in one peer's QUIC connection, so the
-// error belongs to that peer alone.
+// peer copy belongs to that peer alone.
 //
 // The delivery path used to look up the session from the ERROR's destination address, which
 // is derived from the quoted packet's source. For an endpoint-generated packet that source
@@ -118,14 +128,23 @@ func newServerSessionForTest(t *testing.T, server *Server, addresses []netip.Add
 // newServerForTest builds the minimum Server a serverSession needs for delivery.
 func newServerForTest(t *testing.T) *Server {
 	t.Helper()
+	server, _ := newServerAndHandlerForTest(t)
+	return server
+}
+
+// newServerAndHandlerForTest is newServerForTest plus the handler that observes the LOCAL
+// copy of a Packet Too Big, which is delivered through WriteInboundBuffers.
+func newServerAndHandlerForTest(t *testing.T) (*Server, *ptbTestHandler) {
+	t.Helper()
 	// The server needs a handler because handlePacketTooBig derives its ICMP headroom from
 	// the device through receivedPacketHeadroom, which reads handler.FrontHeadroom.
+	handler := &ptbTestHandler{}
 	return &Server{
 		logger:       logger.NOP(),
-		handler:      &ptbTestHandler{},
+		handler:      handler,
 		inet4Address: netip.MustParseAddr("198.18.0.1"),
 		inet6Address: netip.MustParseAddr("2001:db8::1"),
-	}
+	}, handler
 }
 
 // buildIPv4PacketForTest builds a valid IPv4 packet so buildICMPErrorTo accepts it.
@@ -144,6 +163,52 @@ func buildIPv4PacketForTest(t *testing.T, source, destination netip.Addr, payloa
 	ipHeader.SetChecksum(0)
 	ipHeader.SetChecksum(^ipHeader.CalculateChecksum())
 	return packet
+}
+
+// TestPacketTooBigIsAlsoDeliveredToTheLocalStack is the PMTU-feedback assertion.
+//
+// The quoted packet's source is the gateway, so the local copy must be addressed BACK to the
+// gateway: that is the only form a local stack matches against its own in-flight send. The
+// peer copy is asserted alongside it so a future change cannot satisfy one by deleting the
+// other.
+func TestPacketTooBigIsAlsoDeliveredToTheLocalStack(t *testing.T) {
+	server, handler := newServerAndHandlerForTest(t)
+
+	gateway := netip.MustParseAddr("198.18.0.1")
+	peer := netip.MustParseAddr("198.18.0.2")
+	session, _ := newServerSessionForTest(t, server, []netip.Addr{peer})
+
+	oversized := buildIPv4PacketForTest(t, gateway, peer, 1400)
+	const advertisedMTU = 1311
+
+	session.handlePacketTooBig(buf.As(oversized), advertisedMTU)
+
+	// The local stack must receive exactly one error, and it must be the same ICMP Packet
+	// Too Big shape as the peer copy.
+	local := handler.localDeliveries()
+	require.Len(t, local, 1,
+		"the local stack that sourced the oversized packet must be told, or a TCP source "+
+			"never lowers its path MTU and every full-size packet is refused forever")
+	packet := local[0]
+	require.Equal(t, uint8(4), packet[0]>>4, "the local reply must be IPv4")
+	require.Equal(t, uint8(3), packet[20], "the local reply must be ICMP Destination Unreachable")
+	require.Equal(t, uint8(4), packet[21], "the code must be 4 (Fragmentation Needed)")
+	require.Equal(t, gateway.As4(), [4]byte(packet[12:16]),
+		"the local error must be sourced from the gateway")
+	require.Equal(t, gateway.As4(), [4]byte(packet[16:20]),
+		"the local error must be addressed to the quoted packet's SOURCE, which is the "+
+			"stack that has to lower its MTU; addressing it to the peer would be ignored "+
+			"there because the peer never sent the quoted packet")
+	require.Equal(t, uint16(advertisedMTU), uint16(packet[26])<<8|uint16(packet[27]),
+		"the advertised MTU must be carried through unchanged")
+
+	// And the peer copy is still produced. Both deliveries are required; this one is the
+	// established CONNECT-IP contract, the local one is what makes a TCP flow converge.
+	replies := queuedReplies(session, 1)
+	require.Len(t, replies, 1,
+		"the owning peer must still receive its copy of the Packet Too Big")
+	require.Equal(t, peer.As4(), [4]byte(replies[0][16:20]),
+		"the peer copy must be addressed to the owning peer")
 }
 
 // TestPacketTooBigIsDeliveredOnlyToTheOwningSession is the isolation assertion.
@@ -264,9 +329,11 @@ func TestPacketTooBigIsNotBroadcastToEverySession(t *testing.T) {
 
 // TestPacketTooBigWithoutAnAssignedAddressIsDropped proves the degenerate case is handled.
 //
-// With no assigned address in the packet's family there is no peer to inform, and the
-// buffer must be released rather than delivered to the local device handler - an error
-// addressed to nobody would be attributed to the local stack.
+// With no assigned address in the packet's family there is no peer copy to make, and the
+// buffer must be released rather than queued on a session that cannot carry the right
+// address family. The LOCAL copy is still delivered: it carries the PMTU correction to the
+// source regardless of whether any peer is addressable, and that is the copy the source
+// acts on.
 func TestPacketTooBigWithoutAnAssignedAddressIsDropped(t *testing.T) {
 	server := newServerForTest(t)
 	gateway := netip.MustParseAddr("198.18.0.1")
@@ -349,13 +416,26 @@ func newTestOutboundQueue(handler func(packetBuffers []*buf.Buffer)) *tun.Outbou
 	return memoryTun.NewOutboundQueue(handler)
 }
 
-// ptbTestHandler satisfies ServerHandler for the Packet Too Big fixture, which needs only a
-// headroom source and a queue factory; deliveries are captured by the test registry.
-type ptbTestHandler struct{}
+// ptbTestHandler satisfies ServerHandler for the Packet Too Big fixture, which needs a
+// headroom source, a queue factory, and a record of the LOCAL copies written to the device.
+type ptbTestHandler struct {
+	// local holds a copy of every packet handed to WriteInboundBuffers. These tests drive
+	// one call at a time from one goroutine and read the field after it returns, so no
+	// mutex is needed.
+	local [][]byte
+}
 
 func (h *ptbTestHandler) WriteInboundBuffers(packetBuffers []*buf.Buffer) error {
+	for _, packetBuffer := range packetBuffers {
+		h.local = append(h.local, append([]byte(nil), packetBuffer.Bytes()...))
+	}
 	buf.ReleaseMulti(packetBuffers)
 	return nil
+}
+
+// localDeliveries returns copies of the packets written into the local device.
+func (h *ptbTestHandler) localDeliveries() [][]byte {
+	return h.local
 }
 
 func (h *ptbTestHandler) FrontHeadroom() int { return PacketHeadroom }
