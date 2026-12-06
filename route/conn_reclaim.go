@@ -45,6 +45,16 @@ const (
 	ReclaimNetworkTransition ReclaimReason = iota
 	// ReclaimIdle is pause, background or a gentle memory release: reclaim what is idle, never a
 	// stream that is in use.
+	//
+	// DELIBERATELY RETAINED WITH NO PRODUCTION CALLER. Nothing in this tree currently constructs
+	// this reason: pause and the idle half of a memory release reach the same policy through
+	// CloseIdleConnections, which does not name a ReclaimReason, and every caller of Reclaim names
+	// one of the reasons below. The value is kept because the policy it identifies - "idle only, a
+	// stream that is moving bytes is never touched" - is the one a future call site must be able to
+	// request explicitly, and because the reclaim policy table and its tests pin the distinction.
+	// Its only non-test references are therefore this definition, the policy switch in Reclaim, and
+	// the doc comments around them; `grep -rn ReclaimIdle` exists to re-check that claim
+	// (g4-llx/LX14).
 	ReclaimIdle
 	// ReclaimDeadPath is a HARD transition: the device has no default interface at all, so no
 	// connection can still be reaching anywhere. There is nothing to drain and nothing to preserve.
@@ -57,6 +67,12 @@ const (
 	ReclaimDeadPath
 	// ReclaimShutdown is teardown. Everything goes, including active streams, because there is
 	// nothing left to serve them.
+	//
+	// DELIBERATELY RETAINED WITH NO PRODUCTION CALLER, for the same reason as ReclaimIdle:
+	// ConnectionManager.Close performs the shutdown reclaim through CloseAll, so nothing in
+	// production constructs this value. It names the teardown policy explicitly for a future caller
+	// and keeps the policy table's four-way distinction complete (shutdown / dead path / memory
+	// pressure / idle) rather than collapsing teardown into another reason's semantics.
 	ReclaimShutdown
 	// ReclaimMemoryPressure is the reclaim ladder's crisis step: the process is about to die of
 	// memory pressure and the per-flow retention has to go with everything else.
