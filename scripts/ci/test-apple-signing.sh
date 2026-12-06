@@ -271,6 +271,22 @@ restore_client_head() {
   # this checkout, and a test that moves a submodule and walks away changes what they build.
   git -C "$apple_dir" checkout --detach "$apple_head_before" >/dev/null 2>&1 || true
 }
+
+# `git -C clients/apple rev-parse HEAD` SUCCEEDS on an uninitialised submodule: git walks up to the
+# enclosing repository and answers with the PARENT's HEAD. Registering the trap above on that
+# answer detached the parent checkout on the way out - a test harness must never move the tree it
+# was run in. Require the client directory to be its own Git top level before anything is restored
+# or moved, and report the missing prerequisite instead of pretending the revision is known.
+apple_toplevel="$(git -C "$apple_dir" rev-parse --show-toplevel 2>/dev/null || true)"
+parent_toplevel="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+if [ -z "$apple_toplevel" ] || [ "$apple_toplevel" = "$parent_toplevel" ]; then
+  echo "SKIP: the Apple client checkout at $apple_dir is not initialised (it resolves to the parent" >&2
+  echo "      repository at $parent_toplevel). Run 'git submodule update --init clients/apple' first;" >&2
+  echo "      nothing was moved and no restore trap was registered." >&2
+  unset -f restore_client_head
+  trap - EXIT
+  exit 0
+fi
 trap restore_client_head EXIT
 
 ./scripts/ci/apple-client-source.sh checkout ios >/dev/null
