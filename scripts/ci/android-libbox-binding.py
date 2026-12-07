@@ -72,41 +72,7 @@ LOCK_NAME = "libbox.lock.properties"
 SOURCE_LOCK_PATH = "release/source-lock.json"
 CLIENT_PATH = "clients/android"
 
-# Paths that a change to must rebuild the AAR, in addition to the workflow's own `paths:` filter.
-# The workflow file is listed by its own filter; keeping it here would double-count.
-EXTRA_INPUT_PATHS = [
-    "go.mod",
-    "go.sum",
-]
 
-# Files under the workflow's path filter that are NOT build inputs.
-#
-# The workflow's filter is a *trigger* list, deliberately over-broad: it fires on anything that
-# could plausibly matter. The digest has to be narrower, because it is what claims "this release
-# would build the same AAR". Nothing under these trees reaches the AAR bytes:
-#
-#   release/   the embedded version comes from `git describe --tags` (build_shared.ReadTag), the
-#              build-tag set from cmd/internal/mobilebuildtags, and release/JIEJIE_VERSION only
-#              labels BUILD-INFO. `release/` also carries the release chain's own bookkeeping -
-#              source-lock.json, pin-runs.json, this binding - which move as pins move and must not
-#              make a valid producer look stale.
-#   scripts/   shell helpers that run around the build, never inside it.
-#   docs/      prose.
-#   clients/   the client submodules; the AAR does not compile them.
-#   e2e/       end-to-end fixtures.
-#   test/      the separate test module (its own go.mod; not an input of the AAR).
-NON_INPUT_PREFIXES = [
-    "release/",
-    "scripts/",
-    "docs/",
-    "clients/",
-    "e2e/",
-    "test/",
-]
-
-# Paths under an excluded prefix that still decide the bytes - currently none, because the only
-# `.github/` file in the filter is the workflow itself, which is NOT excluded.
-EXCLUDED_PREFIX_EXCEPTIONS = []
 
 # Metadata files that describe the producer; changing one cannot change the AAR bytes.
 METADATA_EXCLUSIONS = [
@@ -158,83 +124,96 @@ def read_properties(path):
     return values
 
 
-def workflow_input_paths(root, rev=None):
-    """The AAR-relevant paths, read from the producer workflow's own `push.paths:` filter.
+def ndk_pin(client_tree):
+    """The NDK version the client asks for, read from its gradle.properties.
 
-    Reading the filter rather than restating it means this cannot drift from what actually triggers
-    a rebuild. The block is a plain `- 'glob'` list under `push:`, so it is parsed without a YAML
-    dependency; if the shape changes, the parse fails loudly instead of silently hashing nothing.
+    The AAR is cross-compiled with this NDK, so it is a build input. It is NOT the client commit:
+    the client moves for reasons that have nothing to do with the AAR (a lock value, a UI fix), and
+    hashing the whole submodule would invalidate a valid producer on every client release. The
+    workflow derives the NDK from this same line, so hashing the VALUE keeps the check aligned with
+    what actually gets installed.
     """
-    if rev:
-        text = git(root, "show", "%s:%s" % (rev, WORKFLOW_PATH))
-    else:
-        with open(os.path.join(root, WORKFLOW_PATH), encoding="utf-8") as handle:
-            text = handle.read()
-    paths = []
-    inside = False
-    for line in text.splitlines():
-        stripped = line.strip()
-        if stripped == "paths:":
-            inside = True
-            continue
-        if inside:
-            if stripped.startswith("- "):
-                value = stripped[2:].strip()
-                if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-                    value = value[1:-1]
-                paths.append(value)
-            elif stripped and not stripped.startswith("#"):
-                break
-    if not paths:
-        raise Failure("%s: could not read a push.paths filter; refusing to hash an empty input set" % WORKFLOW_PATH)
-    return paths
+    path = os.path.join(client_tree, "gradle.properties")
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            stripped = line.strip()
+            if stripped.startswith("ndkVersion"):
+                _, _, value = stripped.partition("=")
+                value = value.strip()
+                if value:
+                    return value
+    return None
 
 
-def pathspec_of(glob):
-    """Turn a workflow path filter into a git pathspec that matches the same files.
+def is_build_input(path):
+    """Whether a tracked file can change the AAR bytes.
 
-    `git ls-tree` accepts a directory as a pathspec and lists everything under it, which is what a
-    trailing `/**` means. Passing `dir/**` through verbatim would depend on pathspec wildcard
-    matching, and a pattern that silently matches nothing would make every input set look equal -
-    the exact failure this digest exists to prevent.
+    The selection is deliberately the WHOLE root module, not the workflow's `paths:` trigger list.
+    The trigger list is a heuristic someone wrote to save CI minutes; using it as the definition of
+    "what the artifact depends on" is how the first version of this check managed to hash 1,248
+    files while ignoring `box.go`, `include/` and `daemon/` - all of which `experimental/libbox`
+    imports. An independent review demonstrated the hole by changing `box.New` and watching the
+    digest stay put. A gate that can miss a one-line behavioural change is not an equivalence
+    contract.
+
+    Included: every tracked `.go` file that is not a test, plus `go.mod`, `go.sum` and the AAR
+    workflow (it decides the feature tags and the toolchain).
+    Excluded, each for a stated reason:
+      _test.go, testdata/   not compiled into the artifact
+      test/                 a separate Go module with its own go.mod
+      clients/              submodules; the AAR does not compile them (the NDK pin is hashed
+                            separately, by value)
+      release/, scripts/,   release-chain bookkeeping and shell helpers; none is read by the
+      docs/, e2e/           compiler. `release/` moves with every pin bump and must not make a
+                            valid producer look stale.
     """
-    for suffix in ("/**", "/*"):
-        if glob.endswith(suffix):
-            return glob[: -len(suffix)]
-    return glob
+    if path_is_metadata(path):
+        return False
+    if path in (BINDING_PATH, WORKFLOW_PATH, "go.mod", "go.sum"):
+        return True
+    if not path.endswith(".go") or path.endswith("_test.go"):
+        return False
+    if path.startswith("test/") or path.startswith("clients/"):
+        return False
+    if path.startswith("release/") or path.startswith("scripts/") or path.startswith("docs/"):
+        return False
+    if "/testdata/" in path or path.startswith("testdata/"):
+        return False
+    return True
 
 
-def input_digest(root, rev):
+def path_is_metadata(path):
+    return path in METADATA_EXCLUSIONS
+
+
+def input_digest(root, rev, client_tree=None):
     """sha256 over `path\\0blobsha` for every tracked file the AAR build depends on, at `rev`."""
-    globs = workflow_input_paths(root, rev) + EXTRA_INPUT_PATHS
-    paths = [pathspec_of(glob) for glob in globs]
-    raw = git(root, "ls-tree", "-r", "-z", rev, "--", *paths, binary=True)
+    raw = git(root, "ls-tree", "-r", "-z", rev, binary=True)
     entries = []
     for record in raw.split(b"\0"):
         if not record:
             continue
-        meta, _, path = record.partition(b"\t")
+        meta, _, raw_path = record.partition(b"\t")
         fields = meta.split(b" ")
         if len(fields) != 3 or fields[1] != b"blob":
             continue
-        path = path.decode("utf-8", "replace")
-        if path in METADATA_EXCLUSIONS:
-            continue
-        if path in EXCLUDED_PREFIX_EXCEPTIONS:
-            entries.append((path, fields[2].decode("ascii")))
-            continue
-        if any(path.startswith(prefix) for prefix in NON_INPUT_PREFIXES):
-            continue
-        # Tests and their fixtures are not compiled into the AAR. A gate that hashed them would fail
-        # every time someone added a test, and would report "the producer is stale" for a change that
-        # cannot move a byte of the artifact.
-        if path.endswith("_test.go"):
-            continue
-        if "/testdata/" in path or path.startswith("testdata/"):
+        path = raw_path.decode("utf-8", "replace")
+        if not is_build_input(path):
             continue
         entries.append((path, fields[2].decode("ascii")))
+    if client_tree:
+        value = ndk_pin(client_tree)
+        if value is None:
+            raise Failure(
+                "no ndkVersion in %s/gradle.properties; the AAR toolchain cannot be tied to the tree"
+                % client_tree
+            )
+        # Synthesized entry: the NDK value, not the client commit.
+        entries.append(("clients/android#ndkVersion", sha256_bytes(value.encode("utf-8"))))
     if not entries:
-        raise Failure("no input files at %s; the pathspec set resolved to nothing" % rev)
+        raise Failure("no input files at %s; the input selection resolved to nothing" % rev)
     entries.sort()
     payload = "".join("%s\0%s\n" % (path, blob) for path, blob in entries).encode("utf-8")
     return sha256_bytes(payload), entries
@@ -426,7 +405,9 @@ def verify(root, binding_path, client_tree, manifest_path, aar_path, legacy_aar_
 
     # --- the inputs this tree would build from are the inputs P was built from --------------------
     recorded = (binding.get("build_inputs") or {}).get("digest")
-    head_digest, head_entries = input_digest(root, "HEAD")
+    if client_tree is None:
+        note("the NDK pin was not hashed: no --client-tree was supplied")
+    head_digest, head_entries = input_digest(root, "HEAD", client_tree)
     check("this tree's AAR build inputs are the producer's",
           head_digest == recorded,
           "tree=%s binding=%s (%d input files)" % (head_digest, recorded, len(head_entries)))
@@ -438,7 +419,7 @@ def verify(root, binding_path, client_tree, manifest_path, aar_path, legacy_aar_
         note("producer commit %s is not in this clone; the input set was not re-derived from it" % p_commit)
     for rev in sorted(producers):
         try:
-            digest, entries = input_digest(root, rev)
+            digest, entries = input_digest(root, rev, client_tree)
         except Failure as exc:
             check("the producer's own input digest can be recomputed", False, str(exc))
             continue
@@ -498,6 +479,7 @@ def selftest_repo(work):
     write(os.path.join(root, "go.mod"), "module example.invalid/x\n")
     write(os.path.join(root, "go.sum"), "")
     write(os.path.join(root, "protocol", "a.go"), "package protocol\n")
+    write(os.path.join(root, "box.go"), "package singbox\n")
     write(os.path.join(root, "release", "JIEJIE_VERSION"), "0.1.60\n")
     binding = {
         "schema_version": 1,
@@ -519,16 +501,19 @@ def selftest_repo(work):
     write(os.path.join(root, BINDING_PATH), json.dumps(binding, indent=2) + "\n")
     write(os.path.join(root, SOURCE_LOCK_PATH),
           json.dumps({"clients": [{"path": CLIENT_PATH, "pinned": SELFTEST_CONSUMER}]}, indent=2) + "\n")
+    # The client checkout exists before the digest is taken: the NDK pin is part of the input set,
+    # so a fixture that measured the digest without it would encode a different contract.
+    client = os.path.join(work, "client")
+    os.makedirs(client)
+    write(os.path.join(client, "gradle.properties"), "ndkVersion = 28.0.13004108\n")
     commit_all(root, "base")
-    digest, _ = input_digest(root, "HEAD")
+    digest, _ = input_digest(root, "HEAD", client)
     binding["build_inputs"]["digest"] = digest
     write(os.path.join(root, BINDING_PATH), json.dumps(binding, indent=2) + "\n")
     commit_all(root, "bind")
     # The binding is metadata: re-deriving must not move the digest when only it changes.
-    after, _ = input_digest(root, "HEAD")
+    after, _ = input_digest(root, "HEAD", client)
     assert after == digest, "the binding file leaked into the build-input digest"
-    client = os.path.join(work, "client")
-    os.makedirs(client)
     lock = selftest_lock()
     write(os.path.join(client, LOCK_NAME), lock)
     binding["consumer"]["lock_sha256"] = sha256_bytes(open(os.path.join(client, LOCK_NAME), "rb").read())
@@ -653,18 +638,41 @@ def selftest():
              lambda: git(root, "checkout", "-q", "--", BINDING_PATH))
 
         # A test file is not an AAR input: adding one must not make a valid producer look stale.
-        before_test, _ = input_digest(root, "HEAD")
+        before_test, _ = input_digest(root, "HEAD", client)
         write(os.path.join(root, "protocol", "extra_test.go"), "package protocol\n")
         commit_all(root, "add a test file")
-        after_test, _ = input_digest(root, "HEAD")
+        after_test, _ = input_digest(root, "HEAD", client)
         ok = before_test == after_test
         print("%s  self-test: adding a _test.go file does not move the digest" % ("PASS" if ok else "FAIL"))
         if not ok:
             failures += 1
 
+        # The control the previous review used to break the first version of this check: a one-line
+        # change to the root package. `box.go` sits outside the workflow's `paths:` trigger list and
+        # is imported by experimental/libbox, so a digest that ignores it can authorise a stale AAR.
+        before_root, _ = input_digest(root, "HEAD", client)
+        write(os.path.join(root, "box.go"), "package singbox\n\n// behavioural change\n")
+        commit_all(root, "touch the root package")
+        after_root, _ = input_digest(root, "HEAD", client)
+        ok = before_root != after_root
+        print("%s  self-test: a root-package change moves the digest" % ("PASS" if ok else "FAIL"))
+        if not ok:
+            failures += 1
+
+        # And the NDK pin is an input by value: a different NDK must move the digest, while a
+        # client commit that keeps the same NDK must not.
+        before_ndk, _ = input_digest(root, "HEAD", client)
+        write(os.path.join(client, "gradle.properties"), "ndkVersion = 27.0.12077973\n")
+        after_ndk, _ = input_digest(root, "HEAD", client)
+        write(os.path.join(client, "gradle.properties"), "ndkVersion = 28.0.13004108\n")
+        ok = before_ndk != after_ndk and input_digest(root, "HEAD", client)[0] == before_ndk
+        print("%s  self-test: the NDK pin moves the digest and nothing else does" % ("PASS" if ok else "FAIL"))
+        if not ok:
+            failures += 1
+
         # And the exclusions must actually hold: re-binding and moving release bookkeeping must not
         # move the digest, or a valid producer would look stale every time a pin moves.
-        before, before_entries = input_digest(root, "HEAD")
+        before, before_entries = input_digest(root, "HEAD", client)
         if any(path.startswith("release/") for path, _ in before_entries):
             print("FAIL  self-test: a release/ file leaked into the build-input digest")
             failures += 1
@@ -674,7 +682,7 @@ def selftest():
         write(os.path.join(root, SOURCE_LOCK_PATH),
               json.dumps({"clients": [{"path": CLIENT_PATH, "pinned": "f" * 40}]}, indent=2) + "\n")
         commit_all(root, "metadata only")
-        after, _ = input_digest(root, "HEAD")
+        after, _ = input_digest(root, "HEAD", client)
         ok = before == after
         print("%s  self-test: re-binding and moving release bookkeeping do not move the digest"
               % ("PASS" if ok else "FAIL"))
@@ -704,6 +712,8 @@ def main():
     inputs_parser = sub.add_parser("inputs", help="print the build-input digest at a revision")
     inputs_parser.add_argument("--root", default=".")
     inputs_parser.add_argument("--rev", default="HEAD")
+    inputs_parser.add_argument("--client-tree", default=None,
+                               help="a checkout of clients/android, so the NDK pin is hashed too")
 
     sub.add_parser("selftest", help="run the fabricated-fixture self-test")
 
@@ -711,7 +721,7 @@ def main():
     if args.command == "selftest":
         return selftest()
     if args.command == "inputs":
-        digest, entries = input_digest(args.root, args.rev)
+        digest, entries = input_digest(args.root, args.rev, args.client_tree)
         print("digest %s" % digest)
         print("files  %d" % len(entries))
         for path, blob in entries:
