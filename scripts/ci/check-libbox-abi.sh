@@ -169,7 +169,14 @@ PROJECT_GOMOBILE_VERSION="$(cd "$repo_root" && go list -m -f '{{.Version}}' gith
 # release; the two AAR revisions and their digests are checked separately by
 # scripts/ci/check-android-client-libbox-lock.py and the client's own preBuild gate.
 #
-# Moved to 41527e26 on 2026-12-07 (DEP-01). The previous value was dbf3c0f82, which lived only on
+# Moved to 30c09030 on 2026-12-07. This is the client commit whose lock names the producer the
+# release now ships; the move from 41527e26 is `libbox.lock.properties` alone (one file), and layer 4
+# was RE-RUN against the new checkout rather than inherited:
+#   python scripts/ci/probe-accessors.py --contract docs/fork/libbox-abi-contract.tsv \
+#     --lang kotlin --root <checkout at 30c09030>
+#   -> {"scanned": 311, "violations": [], "interface_methods": 3}
+#
+# Moved to 41527e26 earlier on 2026-12-07 (DEP-01). The previous value was dbf3c0f82, which lived only on
 # `fix/lock-final-kernel`; the client now records the frozen AAR producer on `main` itself, so the
 # revision this gate must agree with is `main`'s. The delta against the previous value is
 # `libbox.lock.properties` alone - no Kotlin, no ABI surface - and that is asserted rather than
@@ -180,7 +187,7 @@ PROJECT_GOMOBILE_VERSION="$(cd "$repo_root" && go list -m -f '{{.Version}}' gith
 #   -> {"scanned": 311, "violations": [], "interface_methods": 3}
 # The Kotlin compile is still NOT_RUN here: it needs JDK 17 and a Gradle build against freshly built
 # AARs, which this host cannot do (no Android SDK).
-VERIFIED_ANDROID_SHA="41527e2679bf1622b378469ad65dcb8b5aab6808"
+VERIFIED_ANDROID_SHA="30c0903023e064e96156dda58027a803af6272d7"
 # Moved from 90a0e9aef when the Apple gitlink advanced to d05249121, because the two must
 # be the same commit or this gate fails - which is exactly what it did.
 #
