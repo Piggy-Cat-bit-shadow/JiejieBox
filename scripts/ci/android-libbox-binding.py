@@ -728,6 +728,12 @@ def _embed_matches(tracked, base, token):
     import fnmatch
     prefix = (base + "/") if base else ""
     out = []
+    # `//go:embed all:dir` embeds dot and underscore files too; `//go:embed dir` embeds a whole
+    # directory. Both are ordinary Go and both were missed by the first scanner, which treated every
+    # non-wildcard token as a single file name.
+    recursive_all = token.startswith("all:")
+    if recursive_all:
+        token = token[len("all:"):]
     if any(ch in token for ch in "*?["):
         if token.endswith("/**"):
             root_dir = prefix + token[:-3]
@@ -744,6 +750,17 @@ def _embed_matches(tracked, base, token):
                 out.append(path)
         return out
     literal = prefix + token
+    directory = literal.rstrip("/") + "/"
+    under = [path for path in tracked if path.startswith(directory)]
+    if under:
+        for path in under:
+            leaf = path[len(directory):]
+            if not recursive_all and path.endswith("/"):
+                continue
+            if not recursive_all and any(part.startswith((".", "_")) for part in leaf.split("/") if part):
+                continue
+            out.append(path)
+        return out
     if literal in tracked:
         out.append(literal)
     return out
@@ -807,6 +824,7 @@ def covers(root, rev, dependency_list_path, require_native=False, require_embed=
         for path in native:
             if path not in native_hashed:
                 wanted.add(os.path.join(root, path))
+    embed_targets = 0
     if require_embed:
         # `//go:embed` targets are compiled into the artifact and are invisible to a host
         # dependency graph when the file sits in an Android-only build. They are inside the
@@ -831,6 +849,7 @@ def covers(root, rev, dependency_list_path, require_native=False, require_embed=
                     if token.startswith("-"):
                         continue
                     for candidate in _embed_matches(tracked, base, token):
+                        embed_targets += 1
                         wanted.add(os.path.join(os.path.abspath(root), candidate))
 
     _, entries = input_digest(root, rev)
@@ -858,7 +877,13 @@ def covers(root, rev, dependency_list_path, require_native=False, require_embed=
             "no dependency file resolved inside %s; every listed file is outside the checkout, so "
             "this check would pass without comparing anything" % os.path.abspath(root)
         )
-    print("covers: %d in-tree dependency files were compared against the hashed set" % matched)
+    print("covers: %d in-tree dependency files were compared against the hashed set"
+          % matched)
+    if require_embed:
+        if embed_targets == 0:
+            raise Failure("no //go:embed target resolved; the embed half of this check would pass "
+                          "vacuously")
+        print("covers: %d //go:embed target(s) resolved and required" % embed_targets)
     print("covers: %d dependency files, %d hashed, %d missing" % (len(wanted), len(hashed), len(missing)))
     for path in missing:
         print("MISSING  %s" % path)

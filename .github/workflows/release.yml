@@ -333,6 +333,7 @@ jobs:
             apple_args=(--apple-run-id "$RELEASE_APPLE_RUN_ID" --apple-run-attempt "$RELEASE_APPLE_RUN_ATTEMPT")
           fi
           ./tooling/scripts/ci/release-artifacts.sh plan \
+            --binding release-android-binding.json \
             --repo "$GITHUB_REPOSITORY" \
             --sha "$sha" \
             --out release-plan/runs.tsv \
@@ -372,6 +373,10 @@ jobs:
           # selected from the frozen producer run rather than from the tag run.
           gh api "repos/$GITHUB_REPOSITORY/contents/release/android-libbox-binding.json?ref=$RELEASE_SHA" \
             --jq .content | base64 -d > release-android-binding.json
+          test -s release-android-binding.json || {
+            echo "FAIL: the tagged tree carries no release/android-libbox-binding.json; the Android payload cannot be selected or authorised" >&2
+            exit 1
+          }
           ./tooling/scripts/ci/release-artifacts.sh download \
             --binding release-android-binding.json \
             --repo "$GITHUB_REPOSITORY" \
@@ -454,6 +459,7 @@ jobs:
           # the image and reading codesign - cannot run on this Linux runner, and the command says
           # so in its output rather than implying it passed.
           ./tooling/scripts/ci/release-artifacts.sh verify \
+            --binding release-android-binding.json \
             --dir release-assets \
             --sha "$RELEASE_SHA" \
             --desktop-dir release-desktop \

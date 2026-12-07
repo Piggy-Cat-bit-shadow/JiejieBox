@@ -438,8 +438,29 @@ cmd_release_version() {
 # Plan columns: workflow_file, workflow_id, run_id, run_number, status,
 #               conclusion, head_sha, html_url
 
+
+# binding_android_fields <binding file>
+#
+# Prints `run_id producer_commit main_artifact legacy_artifact records_artifact` for the frozen
+# Android producer. One helper, used by plan, download and verify, so the three cannot disagree
+# about which run, which commit and which artifact name the Android payload has - the failure an
+# independent recheck found was exactly that: the plan named the tag run's artifact while the
+# downloader fetched the producer's.
+binding_android_fields() {
+  local binding="$1"
+  [ -f "$binding" ] || return 1
+  command -v python3 >/dev/null 2>&1 || return 1
+  python3 - "$binding" <<'PY'
+import json, sys
+b = json.load(open(sys.argv[1], encoding="utf-8"))
+p = b["producer"]
+print(p["run_id"], p["commit"], p["artifacts"][0]["artifact"], p["artifacts"][1]["artifact"],
+      p["manifest"]["artifact"])
+PY
+}
+
 cmd_plan() {
-  local repo="" sha="" out="" interval=30 timeout=5400
+  local repo="" sha="" out="" interval=30 timeout=5400 binding=""
   local apple_run_id="" apple_run_attempt=1
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -450,6 +471,7 @@ cmd_plan() {
       --timeout) timeout="${2:-}"; shift 2 ;;
       --apple-run-id) apple_run_id="${2:-}"; shift 2 ;;
       --apple-run-attempt) apple_run_attempt="${2:-}"; shift 2 ;;
+      --binding) binding="${2:-}"; shift 2 ;;
       *) die "plan: unknown argument '$1'" ;;
     esac
   done
@@ -532,10 +554,21 @@ $(for f in "${TARGET_WORKFLOWS[@]}"; do printf '        gh workflow run %s --rep
 
       # The ninth column is the EXACT name of the artifact holding this product's public
       # payload. `download` reads it back so selection is an identity rather than a search.
-      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-        "$wf" "$wfid" "$rid" "$rnum" "$status" "$conclusion" "$sha" "$url" \
-        "$(payload_artifact "$wf" "$sha")" >> "$out"
-      note "  $wf: selected run $rid (#$rnum) $conclusion  payload artifact $(payload_artifact "$wf" "$sha")  $url"
+      # The Android payload is the frozen producer's: its run, its commit and its artifact name.
+    local row_sha="$sha" artifact
+    artifact="$(payload_artifact "$wf" "$sha")"
+    if [ -n "$binding" ] && [ "$wf" = ".github/workflows/android-core-arm64.yml" ]; then
+      local b_run b_commit b_main b_legacy b_records
+      read -r b_run b_commit b_main b_legacy b_records <<<"$(binding_android_fields "$binding")" || die \
+        "plan: --binding was given but '$binding' is not a readable producer binding"
+      [ -n "$b_run" ] || die "plan: the binding at '$binding' names no producer run"
+      note "  android: the binding pins producer run $b_run at $b_commit (artifact '$b_main')"
+      rid="$b_run"; row_sha="$b_commit"; artifact="$b_main"
+    fi
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+        "$wf" "$wfid" "$rid" "$rnum" "$status" "$conclusion" "$row_sha" "$url" \
+        "$artifact" >> "$out"
+      note "  $wf: selected run $rid (#$rnum) $conclusion  payload artifact $artifact  $url"
     done
 
     [ "$pending" -eq 0 ] && break
@@ -768,14 +801,9 @@ cmd_download() {
     IFS=$'\t' read -r wf wfid rid rnum status conclusion sha url artifact <<<"$row"
     # The android row is re-pointed at the frozen producer when a binding is supplied.
     if [ -n "$binding" ] && [ "$wf" = ".github/workflows/android-core-arm64.yml" ]; then
-      local bound_run bound_commit bound_main bound_legacy
-      read -r bound_run bound_commit bound_main bound_legacy <<<"$(python3 - "$binding" <<'PY'
-import json, sys
-b = json.load(open(sys.argv[1], encoding='utf-8'))
-print(b["producer"]["run_id"], b["producer"]["commit"],
-      b["producer"]["artifacts"][0]["artifact"], b["producer"]["artifacts"][1]["artifact"])
-PY
-)"
+      local bound_run bound_commit bound_main bound_legacy bound_records
+      read -r bound_run bound_commit bound_main bound_legacy bound_records <<<"$(binding_android_fields "$binding")" || die \
+        "download: --binding was given but '$binding' is not a readable producer binding"
       [ -n "$bound_run" ] || die "the binding at $binding names no producer run; it is not the file this gate reads"
       note "android: the binding pins producer run $bound_run at $bound_commit; downloading that instead of run $rid"
       rid="$bound_run"
@@ -1842,7 +1870,7 @@ $(printf '      %s\n' ${dmgs:-<none>})
 }
 
 cmd_verify() {
-  local dir="" sha="" desktop_dir="" desktop_records="" macos_dmg_dir="" macos_dmg_records="" version=""
+  local dir="" sha="" desktop_dir="" desktop_records="" macos_dmg_dir="" macos_dmg_records="" version="" binding=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --dir) dir="${2:-}"; shift 2 ;;
@@ -1852,6 +1880,9 @@ cmd_verify() {
       --macos-dmg-dir) macos_dmg_dir="${2:-}"; shift 2 ;;
       --macos-dmg-records) macos_dmg_records="${2:-}"; shift 2 ;;
       --version) version="${2:-}"; shift 2 ;;
+      # Recovery stages the producer's artifact NAMES, so verify has to look for those names or it
+      # reports a missing payload that is in fact staged correctly.
+      --binding) binding="${2:-}"; shift 2 ;;
       *) die "verify: unknown argument '$1'" ;;
     esac
   done
@@ -1871,6 +1902,12 @@ cmd_verify() {
   for wf in "${TARGET_WORKFLOWS[@]}"; do
     binary="$(target_field "$wf" binary)"
     artifact="$(payload_artifact "$wf" "$sha")"
+    if [ -n "$binding" ] && [ "$wf" = ".github/workflows/android-core-arm64.yml" ]; then
+      local v_run v_commit v_main v_legacy v_records
+      read -r v_run v_commit v_main v_legacy v_records <<<"$(binding_android_fields "$binding")" || die \
+        "verify: --binding was given but '$binding' is not a readable producer binding"
+      artifact="$v_main"
+    fi
     [ -d "$dir/$binary/$artifact" ] || die \
       "verify: $wf declares payload artifact '$artifact', but $dir/$binary/$artifact does not exist."
     kind="$(target_field "$wf" kind)"

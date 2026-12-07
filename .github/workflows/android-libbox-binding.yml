@@ -95,7 +95,7 @@ jobs:
             tags="$(go run ./cmd/internal/build_libbox -print-resolved-tags "$profile" | tr ',' ' ')"
             go list -deps -json -tags "$tags" ./experimental/libbox > "deps-$profile.json"
             python3 scripts/ci/android-libbox-binding.py covers \
-              --root . --rev HEAD --deps "deps-$profile.json" --require-native
+              --root . --rev HEAD --deps "deps-$profile.json" --require-native --require-embed
           done
 
       - name: Resolve the frozen producer from the binding
