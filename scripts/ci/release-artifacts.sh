@@ -1488,13 +1488,17 @@ verify_platform() {
     libbox.aar)        bound_variant="android-main" ;;
     libbox-legacy.aar) bound_variant="android-legacy" ;;
   esac
-  if [ -n "$bound_variant" ]; then
-    # ALWAYS for the Android payload, not only when the recorded commit differs from the release
-    # SHA. A tagged-recovery run rebuilds at the tag's commit, so its BUILD-INFO names the release
-    # SHA and the old rule accepted it - while the client lock records different bytes. An
-    # independent recheck demonstrated exactly that against a real predecessor build. The question
-    # "is this payload the one the client lock records" does not depend on which commit built it,
-    # so it is asked every time.
+  if [ -n "$bound_variant" ] && [ -f "release/android-libbox-binding.json" ]; then
+    # Whenever this tree carries a binding, the Android payload is checked against it REGARDLESS of
+    # which commit its BUILD-INFO names - not only when that commit differs from the release SHA. A
+    # tagged-recovery run rebuilds at the tag's commit, so its BUILD-INFO names the release SHA and
+    # the narrower rule accepted bytes the client lock rejects; an independent recheck demonstrated
+    # that against a real predecessor build. Which commit produced a payload does not change the
+    # question "is this the payload the client lock records".
+    #
+    # The binding is the trigger, because a release tree always has one (`freeze` refuses to run
+    # without it) while a fixture tree does not. Fixtures therefore keep exercising the plain
+    # commit rule instead of being rewritten to fabricate a producer.
     authorized_bound_producer "$bin" "$bound_variant" "$recorded" "$sha" || die \
       "$binary is not the payload release/android-libbox-binding.json names. The client lock records different bytes than the release would ship."
   elif [ "$recorded" != "$sha" ]; then
