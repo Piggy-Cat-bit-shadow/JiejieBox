@@ -756,9 +756,20 @@ def covers(root, rev, dependency_list_path, require_native=False):
         # toolchain: every tracked native source in the module must be in the hashed set, so a cgo
         # file cannot hide behind an exclusion the host graph never visits.
         raw = git(root, "ls-tree", "-r", rev)
-        native = [line.split("\t", 1)[1] for line in raw.splitlines()
-                  if len(line.split("\t", 1)) == 2 and line.split("\t", 1)[1].lower().endswith(
-                      (".c", ".h", ".cc", ".cpp", ".s", ".syso"))]
+        native = []
+        for line in raw.splitlines():
+            parts = line.split("\t", 1)
+            if len(parts) != 2:
+                continue
+            path = parts[1]
+            if not path.lower().endswith((".c", ".h", ".cc", ".cpp", ".s", ".syso")):
+                continue
+            # Only the trees the AAR build can compile. `scripts/` holds CI probes with their own
+            # C sources (an Apple ABI probe, for instance) that no Go package imports; demanding
+            # they be hashed would be noise that forces a re-bind whenever a probe changes.
+            if path.startswith(("scripts/", "docs/", "clients/", "release/", "test/", "e2e/")):
+                continue
+            native.append(path)
         _, native_entries = input_digest(root, rev)
         native_hashed = {path for path, _ in native_entries}
         for path in native:
@@ -768,15 +779,28 @@ def covers(root, rev, dependency_list_path, require_native=False):
     hashed = {path for path, _ in entries}
     # Dependencies resolved from the module cache live outside this repository; they are pinned by
     # `go.sum`, which IS hashed, so only in-tree files can be missing from the set.
-    prefix = os.path.normpath(root) + os.sep
+    #
+    # `root` must be absolutised first: with `--root .` the prefix became `./`, which no absolute
+    # dependency path starts with, so EVERY file was skipped and the check passed vacuously. An
+    # independent review caught that. `matched` is reported so a vacuous pass cannot look like a
+    # real one.
+    prefix = os.path.abspath(root) + os.sep
     missing = []
+    matched = 0
     for absolute in sorted(wanted):
-        normalised = os.path.normpath(absolute)
-        if not normalised.startswith(prefix) and not normalised.lower().startswith(prefix.lower()):
+        normalised = os.path.abspath(os.path.normpath(absolute))
+        if not (normalised + os.sep).startswith(prefix):
             continue
-        relative = os.path.relpath(normalised, root).replace(os.sep, "/")
+        matched += 1
+        relative = os.path.relpath(normalised, os.path.abspath(root)).replace(os.sep, "/")
         if relative not in hashed:
             missing.append(relative)
+    if matched == 0:
+        raise Failure(
+            "no dependency file resolved inside %s; every listed file is outside the checkout, so "
+            "this check would pass without comparing anything" % os.path.abspath(root)
+        )
+    print("covers: %d in-tree dependency files were compared against the hashed set" % matched)
     print("covers: %d dependency files, %d hashed, %d missing" % (len(wanted), len(hashed), len(missing)))
     for path in missing:
         print("MISSING  %s" % path)
