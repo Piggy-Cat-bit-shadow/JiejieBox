@@ -1510,7 +1510,9 @@ verify_platform() {
     "$buildinfo records artifact_sha256 $recorded_sha, but the downloaded $binary hashes to $actual_sha"
 
   note "    $binary  $size bytes  sha256=$actual_sha"
-  note "    verified: binary, checksum, build info, platform magic, commit $sha"
+  # Name the commit the bytes were actually built from, not the release SHA: when the payload is
+  # the frozen producer's, printing $sha here would be the exact conflation this gate exists to stop.
+  note "    verified: binary, checksum, build info, platform magic, commit $recorded"
 }
 
 # # Why the Apple file set has exactly four names
