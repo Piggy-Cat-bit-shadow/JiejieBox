@@ -1135,6 +1135,15 @@
       "event": "push",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47307798742"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
+      "run_id": 47880488842,
+      "head_sha": "b6a96d5ca5e9f03b9a43b4b8d3c3c6750e2c0759",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47880488842"
     }
   ],
   "child_runs": [],
@@ -1242,12 +1251,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "30c0903023e064e96156dda58027a803af6272d7",
-      "pin": "30c0903023e064e96156dda58027a803af6272d7",
+      "tip": "d8deab3aa34f4f02093a59786d558d9378d5cdde",
+      "pin": "d8deab3aa34f4f02093a59786d558d9378d5cdde",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-07",
-      "note": "DEP-01: the lock now names the producer the release actually ships - run 47765991293 at kernel 113d92880 - because android-core-arm64.yml consumes the frozen producer instead of rebuilding a pair the lock would reject."
+      "observed_at": "2026-12-08",
+      "note": "Re-bind after the naive cooldown fix: the kernel tree changed, so the producer moved to run 47877723889 at 1f364a02b. The client verifies the new pair itself - its APK run 47880231100 downloaded the three artifacts and passed the lock/manifest/provenance/AAR byte gate, so this observation is backed by an executed build, not by a declaration."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
