@@ -47,25 +47,31 @@ func TestPackagedServiceKeepsLeastPrivilege(t *testing.T) {
 	// org.freedesktop.resolve1 name and talk to it at all. The 90-commit upstream merge took
 	// upstream's copy of this file, which grants only root, and the package would then install a
 	// bus policy that denies the account the unit runs as.
+	//
+	// The assertion DECODES the policy instead of searching the file. A substring search cannot
+	// tell the service account's stanza apart from the root stanza: both contain the same three
+	// `<allow .../>` strings, so removing one grant from the `sing-box` policy - or commenting the
+	// whole stanza out - left the search satisfied. What has to hold is per element and per user.
 	bus, err := os.ReadFile("sing-box-split-dns.xml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	busText := string(bus)
-	if !strings.Contains(busText, `policy user="sing-box"`) {
-		t.Fatal("sing-box-split-dns.xml lost the policy stanza for the service account")
+	policies := decodeBusPolicies(t, bus)
+	serviceGrants := policies["sing-box"]
+	if serviceGrants == nil {
+		t.Fatal("sing-box-split-dns.xml lost the active policy element for the service account")
 	}
-	for _, required := range []string{
-		`<allow own="org.freedesktop.resolve1"/>`,
-		`<allow send_destination="org.freedesktop.resolve1"/>`,
-		`<allow receive_sender="org.freedesktop.resolve1"/>`,
+	for _, grant := range []busAllow{
+		{Own: "org.freedesktop.resolve1"},
+		{SendDestination: "org.freedesktop.resolve1"},
+		{ReceiveSender: "org.freedesktop.resolve1"},
 	} {
-		if !strings.Contains(busText, required) {
-			t.Fatalf("sing-box-split-dns.xml lost %q from the sing-box policy", required)
+		if !serviceGrants[grant] {
+			t.Fatalf("the sing-box bus policy lost %+v; the unprivileged unit cannot use split DNS without it", grant)
 		}
 	}
-	if !strings.Contains(busText, `policy user="root"`) {
-		t.Fatal("sing-box-split-dns.xml lost the root policy")
+	if policies["root"] == nil {
+		t.Fatal("sing-box-split-dns.xml lost the active policy element for root")
 	}
 
 	rules, err := os.ReadFile("sing-box.rules")
