@@ -187,7 +187,7 @@ PROJECT_GOMOBILE_VERSION="$(cd "$repo_root" && go list -m -f '{{.Version}}' gith
 #   -> {"scanned": 311, "violations": [], "interface_methods": 3}
 # The Kotlin compile is still NOT_RUN here: it needs JDK 17 and a Gradle build against freshly built
 # AARs, which this host cannot do (no Android SDK).
-VERIFIED_ANDROID_SHA="d8deab3aa34f4f02093a59786d558d9378d5cdde"
+VERIFIED_ANDROID_SHA="2f32684ea7716e8d369473d44eb5605cc40cd2b5"
 # Moved from 90a0e9aef when the Apple gitlink advanced to d05249121, because the two must
 # be the same commit or this gate fails - which is exactly what it did.
 #
