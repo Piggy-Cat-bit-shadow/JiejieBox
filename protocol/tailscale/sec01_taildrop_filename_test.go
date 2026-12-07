@@ -25,6 +25,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// backslashSeparates is true on the platforms where `\` is a path separator. The product's boundary
+// is `filepath.Base(name) == name && filepath.IsLocal(name)`, so the SET of refused names is
+// deliberately platform-dependent: `sub\escape.txt` addresses a directory on Windows and one plain
+// file inside the receive directory on Unix. Asserting a single cross-platform answer is what made
+// the first version of this test pass here and fail on the Linux race job - the test was wrong, not
+// the boundary.
+var backslashSeparates = filepath.Separator == '\\'
+
 func TestSEC01TaildropFileNameBoundary(t *testing.T) {
 	accepted := []string{
 		"photo.jpg",
@@ -43,13 +51,8 @@ func TestSEC01TaildropFileNameBoundary(t *testing.T) {
 		"current directory":  ".",
 		"parent directory":   "..",
 		"parent traversal":   "../escape.txt",
-		"windows traversal":  `..\escape.txt`,
 		"subdirectory":       "sub/escape.txt",
-		"windows subdir":     `sub\escape.txt`,
 		"absolute unix":      "/etc/passwd",
-		"absolute windows":   `C:\Windows\System32\evil.dll`,
-		"drive relative":     `C:escape.txt`,
-		"UNC":                `\\server\share\evil.dll`,
 		"nul byte":           "name\x00.txt",
 		"overlong":           strings.Repeat("a", 256),
 		"partial suffix":     "report.txt" + taildropPartialSuffix,
@@ -57,11 +60,41 @@ func TestSEC01TaildropFileNameBoundary(t *testing.T) {
 		"invalid utf8":       string([]byte{0xff, 0xfe, 0xfd}),
 		"trailing separator": "dir/",
 	}
+	if backslashSeparates {
+		rejected["windows traversal"] = `..\escape.txt`
+		rejected["windows subdir"] = `sub\escape.txt`
+		rejected["absolute windows"] = `C:\Windows\System32\evil.dll`
+		rejected["drive relative"] = `C:escape.txt`
+		rejected["UNC"] = `\\server\share\evil.dll`
+	}
 	for label, name := range rejected {
 		err := validateTaildropFileName(name)
 		require.Error(t, err, "the boundary accepted %s: %q", label, name)
 		require.ErrorIs(t, err, errTaildropInvalidFileName,
 			"the %s case was refused for a different reason than the boundary check: %v", label, err)
+	}
+
+	// On Unix a backslash is an ordinary character, so the same strings must be ACCEPTED - not
+	// ignored. Asserting the acceptance is what makes the platform split a contract instead of a
+	// hole: the name resolves to exactly one entry inside the receive directory, which is the whole
+	// property the boundary exists to guarantee. The stricter question - should a receiver refuse
+	// backslash names everywhere so a receive directory that is later copied to Windows cannot
+	// change meaning - is a product/security decision and is recorded as such, not decided here.
+	if !backslashSeparates {
+		for label, name := range map[string]string{
+			"windows traversal": `..\escape.txt`,
+			"windows subdir":    `sub\escape.txt`,
+			"absolute windows":  `C:\Windows\System32\evil.dll`,
+			"drive relative":    `C:escape.txt`,
+			"UNC":               `\\server\share\evil.dll`,
+		} {
+			require.NoError(t, validateTaildropFileName(name),
+				"on Unix %s is one plain file name and the boundary must accept it: %q", label, name)
+			require.Equal(t, name, filepath.Base(name),
+				"the accepted %s must resolve to one entry, not a path", label)
+			require.True(t, filepath.IsLocal(name),
+				"the accepted %s must stay inside the receive directory", label)
+		}
 	}
 }
 
@@ -71,7 +104,11 @@ func TestSEC01ARefusedReceiveCreatesNothing(t *testing.T) {
 	received := t.TempDir()
 	manager := newTestTaildropManager(t, received)
 
-	for _, name := range []string{"../escape.txt", `..\escape.txt`, "/abs/escape.txt", `C:\escaped.txt`} {
+	// Only names refused on EVERY platform belong here. The backslash forms are a platform
+	// contract, and asserting them here would make this test's verdict depend on the host rather
+	// than on the receive path it claims to exercise.
+	refused := []string{"../escape.txt", "/abs/escape.txt", ".", "..", "name\x00.txt"}
+	for _, name := range refused {
 		err := manager.putFile("sender-id", "Sender", name, strings.NewReader("payload"), 0, int64(len("payload")), func() {})
 		require.Error(t, err, "putFile accepted %q", name)
 		require.ErrorIs(t, err, errTaildropInvalidFileName)
