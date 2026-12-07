@@ -49,6 +49,16 @@ func startQUICServer(t *testing.T, serverTLS *testTLSConfig) *quic.Listener {
 				return
 			}
 			go func(conn *quic.Conn) {
+				// A handshake alone is not an HTTP/3 session: this server also opens the control
+				// stream and sends an empty SETTINGS frame, which is what makes the peer usable and
+				// what the client now waits for before publishing a candidate. Without it the client
+				// is right to call the session undeliverable, and this mock would no longer model a
+				// working HTTP/3 peer.
+				if str, openErr := conn.OpenUniStreamSync(holdCtx); openErr == nil {
+					// stream type 0x00 = control stream, then frame type 0x04 (SETTINGS), length 0.
+					str.Write([]byte{0x00, 0x04, 0x00})
+					str.Close()
+				}
 				<-holdCtx.Done()
 				conn.CloseWithError(0, "")
 			}(conn)

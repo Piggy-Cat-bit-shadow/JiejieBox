@@ -261,6 +261,27 @@ func (c *Client) connectQUICOnce(ctx context.Context, congestionControl func(*qu
 	quicConn.SetCongestionControl(congestionControl(quicConn))
 	transport := &http3.Transport{DisableCompression: true}
 	clientConn := transport.NewClientConn(quicConn)
+	// A completed QUIC handshake proves the peer speaks TLS, not that it speaks HTTP/3. Until the
+	// peer's SETTINGS arrive this client cannot put a single request on the session, so treating the
+	// handshake as deliverability hands publishOffer a candidate it may publish - and the success
+	// branch retires the old HTTP/2 on the strength of it. Bound the wait, and fail as a transport
+	// failure so the demand falls through to HTTP/2 instead of being published against a silent peer.
+	if !waitHTTP3Settings(ctx, clientConn.ReceivedSettings()) {
+		clientConn.CloseWithError(0, "")
+		quicConn.CloseWithError(0, "")
+		udpConn.Close()
+		err = E.New("trusttunnel: HTTP/3 session opened but the server never sent SETTINGS, so no " +
+			"request could be carried on it")
+		if c.logger != nil {
+			consequence := "; the HTTP/2 fallback is enabled"
+			if !c.quicFallback {
+				consequence = "; HTTP/2 fallback is DISABLED for this outbound"
+			}
+			c.logger.Warn("trusttunnel: HTTP/3 handshake with ", c.server,
+				" completed but the peer sent no SETTINGS within ", http3SettingsTimeout, consequence)
+		}
+		return nil, false, err
+	}
 	// quic-go does not own the socket: release it when the connection ends.
 	go func() {
 		<-quicConn.Context().Done()
@@ -370,3 +391,23 @@ type noQUICDialAttempt struct{ ctx context.Context }
 func (a noQUICDialAttempt) Context() context.Context { return a.ctx }
 func (noQUICDialAttempt) Dialed(net.Conn)            {}
 func (noQUICDialAttempt) Done(error) bool            { return false }
+
+// http3SettingsTimeout bounds how long a session that completed its QUIC handshake may stay silent
+// before it is treated as not deliverable. It is a package variable so a test can shorten it.
+var http3SettingsTimeout = 10 * time.Second
+
+// waitHTTP3Settings reports whether the peer sent its HTTP/3 SETTINGS before the bound. A session
+// without them cannot carry a request: the handshake alone is not a usable HTTP/3 connection.
+func waitHTTP3Settings(ctx context.Context, received <-chan struct{}) bool {
+	if received == nil {
+		return false
+	}
+	bounded, cancel := context.WithTimeout(ctx, http3SettingsTimeout)
+	defer cancel()
+	select {
+	case <-received:
+		return true
+	case <-bounded.Done():
+		return false
+	}
+}

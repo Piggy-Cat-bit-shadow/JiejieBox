@@ -1719,7 +1719,16 @@ func (c *Client) publishOffer(pending *clientOffer, conn sessionConn, err error)
 			" opened (id ", session.id, ", generation ", session.generation,
 			", fallback after the ", c.protocol, " attempt failed)")
 	} else {
-		c.logger.DebugContext(pending.traceCtx, "trusttunnel: ", c.protocol, " session to ", c.server,
+		// Same rule as the branch above, and it is the one that was still wrong: `c.protocol` is the
+		// CONFIGURED protocol, but a session can open on HTTP/2 while the configuration says HTTP/3 -
+		// ECH is refused over this HTTP/3 seam and answered over H2. Naming the configuration there
+		// printed "h3 session opened" while every byte was on TCP, which is the attribution the
+		// trace is supposed to make impossible. The carrier is what the session runs on.
+		carrier := session.carrier
+		if carrier == "" {
+			carrier = c.carrierOfConn(conn)
+		}
+		c.logger.DebugContext(pending.traceCtx, "trusttunnel: ", carrier, " session to ", c.server,
 			" opened (id ", session.id, ", generation ", session.generation, ")")
 	}
 	if c.idleTimeout > 0 {
