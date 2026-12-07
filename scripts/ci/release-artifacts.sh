@@ -441,7 +441,7 @@ cmd_release_version() {
 
 # binding_android_fields <binding file>
 #
-# Prints `run_id producer_commit main_artifact legacy_artifact records_artifact` for the frozen
+# Prints `run_id attempt producer_commit main_artifact legacy_artifact records_artifact` for the frozen
 # Android producer. One helper, used by plan, download and verify, so the three cannot disagree
 # about which run, which commit and which artifact name the Android payload has - the failure an
 # independent recheck found was exactly that: the plan named the tag run's artifact while the
@@ -454,8 +454,10 @@ binding_android_fields() {
 import json, sys
 b = json.load(open(sys.argv[1], encoding="utf-8"))
 p = b["producer"]
-print(p["run_id"], p["commit"], p["artifacts"][0]["artifact"], p["artifacts"][1]["artifact"],
-      p["manifest"]["artifact"])
+# run_id attempt commit main legacy records - the attempt matters: a producer that was re-run is a
+# different artifact set, and the binding names one attempt.
+print(p["run_id"], p.get("run_attempt", ""), p["commit"],
+      p["artifacts"][0]["artifact"], p["artifacts"][1]["artifact"], p["manifest"]["artifact"])
 PY
 }
 
@@ -500,11 +502,17 @@ cmd_plan() {
         # The binding is the identity here, so the tag SHA is never queried for an Android run: a
         # tagged recovery has no Android run of its own, and asking for one is what made planning
         # stop before the binding was even read.
-        local b_run b_commit b_main b_legacy b_records
-        read -r b_run b_commit b_main b_legacy b_records <<<"$(binding_android_fields "$binding")" || die \
+        local b_run b_attempt b_commit b_main b_legacy b_records
+        read -r b_run b_attempt b_commit b_main b_legacy b_records <<<"$(binding_android_fields "$binding")" || die \
           "plan: --binding was given but '$binding' is not a readable producer binding"
         [ -n "$b_run" ] || die "plan: the binding at '$binding' names no producer run"
-        note "  android: the binding pins producer run $b_run at $b_commit (artifact '$b_main')"
+        [ -n "$b_attempt" ] || die "plan: the binding at '$binding' names no producer attempt"
+        local producer_attempt
+        producer_attempt="$(gh api "repos/$repo/actions/runs/$b_run" --jq .run_attempt)" \
+          || die "could not read the bound Android producer attempt"
+        [ "$producer_attempt" = "$b_attempt" ] || die \
+          "plan: Android producer run $b_run is at attempt $producer_attempt, but the binding names attempt $b_attempt. A re-run is a different artifact set; re-bind deliberately instead of silently taking the newer one."
+        note "  android: the binding pins producer run $b_run attempt $b_attempt at $b_commit (artifact '$b_main')"
         newest="$(gh api "repos/$repo/actions/runs/$b_run" \
           --jq '[.id, .run_number, .status, (if (.conclusion // "") == "" then "-" else .conclusion end), .created_at, .html_url, .head_sha, .workflow_id] | @tsv')" \
           || die "could not read the bound Android producer run $b_run"
@@ -570,6 +578,12 @@ $(for f in "${TARGET_WORKFLOWS[@]}"; do printf '        gh workflow run %s --rep
       # payload. `download` reads it back so selection is an identity rather than a search.
       local row_sha="$expected_sha" artifact
     artifact="$(payload_artifact "$wf" "$row_sha")"
+    # A bound producer names its own payload artifact; deriving it from the commit happens to agree
+    # only while the name is the default `android-core-arm64-<commit>`. A binding that used any other
+    # name would have had plan publish one name while download fetched another.
+    if [ -n "${b_main:-}" ]; then
+      artifact="$b_main"
+    fi
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
         "$wf" "$wfid" "$rid" "$rnum" "$status" "$conclusion" "$row_sha" "$url" \
         "$artifact" >> "$out"
@@ -789,7 +803,7 @@ cmd_download() {
 
   local rows=0
   local wf wfid rid rnum status conclusion sha url artifact evidence dest subdirs files row
-  local bound_run="" bound_commit="" bound_main="" bound_legacy="" bound_records=""
+  local bound_run="" bound_attempt="" bound_commit="" bound_main="" bound_legacy="" bound_records=""
   while IFS= read -r row; do
     [ -n "$row" ] || continue
     # See newest_run: an empty field would shift the rest of the row, and here that
@@ -808,7 +822,7 @@ cmd_download() {
     # The android row is re-pointed at the frozen producer when a binding is supplied.
     if [ -n "$binding" ] && [ "$wf" = ".github/workflows/android-core-arm64.yml" ]; then
       bound_run=""; bound_commit=""; bound_main=""; bound_legacy=""; bound_records=""
-      read -r bound_run bound_commit bound_main bound_legacy bound_records <<<"$(binding_android_fields "$binding")" || die \
+      read -r bound_run bound_attempt bound_commit bound_main bound_legacy bound_records <<<"$(binding_android_fields "$binding")" || die \
         "download: --binding was given but '$binding' is not a readable producer binding"
       [ -n "$bound_run" ] || die "the binding at $binding names no producer run; it is not the file this gate reads"
       note "android: the binding pins producer run $bound_run at $bound_commit; downloading that instead of run $rid"
@@ -1890,7 +1904,7 @@ verify_payload_name() {
   local wf="$1" sha="$2" binding="$3"
   if [ -n "$binding" ] && [ "$wf" = ".github/workflows/android-core-arm64.yml" ]; then
     local b_run b_commit b_main b_legacy b_records
-    if read -r b_run b_commit b_main b_legacy b_records <<<"$(binding_android_fields "$binding")" && [ -n "$b_main" ]; then
+    if read -r b_run b_attempt b_commit b_main b_legacy b_records <<<"$(binding_android_fields "$binding")" && [ -n "$b_main" ]; then
       printf '%s\n' "$b_main"
       return 0
     fi
@@ -1932,8 +1946,8 @@ cmd_verify() {
     binary="$(target_field "$wf" binary)"
     artifact="$(verify_payload_name "$wf" "$sha" "${binding:-}")"
     if [ -n "$binding" ] && [ "$wf" = ".github/workflows/android-core-arm64.yml" ]; then
-      local v_run v_commit v_main v_legacy v_records
-      read -r v_run v_commit v_main v_legacy v_records <<<"$(binding_android_fields "$binding")" || die \
+      local v_run v_attempt v_commit v_main v_legacy v_records
+      read -r v_run v_attempt v_commit v_main v_legacy v_records <<<"$(binding_android_fields "$binding")" || die \
         "verify: --binding was given but '$binding' is not a readable producer binding"
       artifact="$v_main"
     fi
