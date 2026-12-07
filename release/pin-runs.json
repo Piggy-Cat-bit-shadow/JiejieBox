@@ -1144,6 +1144,15 @@
       "event": "push",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47880488842"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
+      "run_id": 47894967480,
+      "head_sha": "9fa8e4fd19bdad3add94fdef55e1826dca5b95bb",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47894967480"
     }
   ],
   "child_runs": [],
@@ -1251,12 +1260,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "d8deab3aa34f4f02093a59786d558d9378d5cdde",
-      "pin": "d8deab3aa34f4f02093a59786d558d9378d5cdde",
+      "tip": "2f32684ea7716e8d369473d44eb5605cc40cd2b5",
+      "pin": "2f32684ea7716e8d369473d44eb5605cc40cd2b5",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-08",
-      "note": "Re-bind after the naive cooldown fix: the kernel tree changed, so the producer moved to run 47877723889 at 1f364a02b. The client verifies the new pair itself - its APK run 47880231100 downloaded the three artifacts and passed the lock/manifest/provenance/AAR byte gate, so this observation is backed by an executed build, not by a declaration."
+      "note": "Second re-bind of this round, after the TrustTunnel deliverability fix (SETTINGS gate + carrier attribution): producer run 47890232050 at b28e8a33d. The client verified the pair itself - APK run 47893278706 downloaded the three artifacts and passed the lock/manifest/provenance/AAR byte gate before building."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
