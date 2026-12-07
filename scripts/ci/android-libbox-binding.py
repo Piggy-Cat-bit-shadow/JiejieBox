@@ -404,13 +404,22 @@ def verify(root, binding_path, client_tree, manifest_path, aar_path, legacy_aar_
               "disk=%d producer=%d" % (os.path.getsize(path), by_variant[variant]["bytes"]))
 
     # --- the inputs this tree would build from are the inputs P was built from --------------------
-    recorded = (binding.get("build_inputs") or {}).get("digest")
+    inputs = binding.get("build_inputs") or {}
+    # The source half needs no client checkout, so staging can check it too. The NDK half needs the
+    # client tree; where it is absent the check is reported as NOT RUN rather than assumed.
+    if inputs.get("source_digest"):
+        head_source, head_entries = input_digest(root, "HEAD")
+        check("this tree's AAR source inputs are the producer's",
+              head_source == inputs["source_digest"],
+              "tree=%s binding=%s (%d source files)" % (head_source, inputs["source_digest"], len(head_entries)))
     if client_tree is None:
-        note("the NDK pin was not hashed: no --client-tree was supplied")
-    head_digest, head_entries = input_digest(root, "HEAD", client_tree)
-    check("this tree's AAR build inputs are the producer's",
-          head_digest == recorded,
-          "tree=%s binding=%s (%d input files)" % (head_digest, recorded, len(head_entries)))
+        note("the NDK half of the input digest was not checked: no --client-tree was supplied")
+    else:
+        head_digest, head_entries = input_digest(root, "HEAD", client_tree)
+        check("this tree's full AAR build inputs (sources + NDK) are the producer's",
+              head_digest == inputs.get("digest"),
+              "tree=%s binding=%s (%d input files)" % (head_digest, inputs.get("digest"), len(head_entries)))
+        recorded = inputs.get("digest")
     producers = set()
     try:
         git(root, "cat-file", "-e", p_commit + "^{commit}")
@@ -419,13 +428,22 @@ def verify(root, binding_path, client_tree, manifest_path, aar_path, legacy_aar_
         note("producer commit %s is not in this clone; the input set was not re-derived from it" % p_commit)
     for rev in sorted(producers):
         try:
-            digest, entries = input_digest(root, rev, client_tree)
+            if client_tree is None:
+                digest, entries = input_digest(root, rev)
+                expected = inputs.get("source_digest")
+                label = "the producer commit hashes to the recorded source input digest"
+            else:
+                digest, entries = input_digest(root, rev, client_tree)
+                expected = inputs.get("digest")
+                label = "the producer commit hashes to the recorded input digest"
         except Failure as exc:
             check("the producer's own input digest can be recomputed", False, str(exc))
             continue
-        check("the producer commit hashes to the recorded input digest",
-              digest == recorded,
-              "%s=%s binding=%s (%d input files)" % (rev[:9], digest, recorded, len(entries)))
+        if not expected:
+            note("the binding records no digest for that half; %s was not compared" % rev[:9])
+            continue
+        check(label, digest == expected,
+              "%s=%s binding=%s (%d input files)" % (rev[:9], digest, expected, len(entries)))
 
     return failures
 
@@ -694,6 +712,73 @@ def selftest():
     return 1 if failures else 0
 
 
+def bound_payload(root, binding_path, payload_path, variant, recorded_commit):
+    """Is this payload authorised to ship under the release SHA even though it was built at P?
+
+    Called from `scripts/ci/release-artifacts.sh`, where the release contract used to insist that
+    every payload's BUILD-INFO `git_commit` equal the release SHA. The Android AAR cannot satisfy
+    that and also match the client lock: LinkerFlags embeds constant.Version, which carries the
+    commit, so a rebuild at the release commit produces different bytes. The release therefore ships
+    the frozen producer's bytes, and this is the gate that decides whether that is allowed.
+
+    It is deliberately narrow. It accepts exactly one shape:
+      * the payload's recorded commit is the binding's producer;
+      * the payload's bytes and length are the binding's;
+      * the client the release embeds is the binding's consumer;
+      * this tree's AAR source inputs still hash to what the producer was built from.
+    The NDK half of the input digest is not recomputed here because staging checks out no
+    submodule; it is covered by the client gitlink check above (the NDK is a property of that
+    commit) and by the binding workflow, which does have the submodule.
+    """
+    failures = []
+
+    def check(label, ok, detail=""):
+        print("%s  %s%s" % ("PASS" if ok else "FAIL", label, (" - " + detail) if detail else ""))
+        if not ok:
+            failures.append(label)
+        return ok
+
+    if not os.path.isfile(binding_path):
+        raise Failure("no binding at %s; a payload built at another commit cannot be authorised" % binding_path)
+    binding = load_binding(binding_path)
+    problems = binding_shape(binding)
+    check("the binding is well formed", not problems, "; ".join(problems))
+    if problems:
+        return failures
+
+    producer = binding["producer"]
+    consumer = binding["consumer"]
+    inputs = binding.get("build_inputs") or {}
+    p_commit = producer["commit"].lower()
+
+    check("the binding's producer is the commit the payload records",
+          recorded_commit.lower() == p_commit,
+          "payload=%s producer=%s" % (recorded_commit, p_commit))
+    gitlink = git(root, "rev-parse", "HEAD:" + CLIENT_PATH).strip()
+    check("the clients/android gitlink is the bound consumer", gitlink == consumer["commit"],
+          "gitlink=%s binding=%s" % (gitlink, consumer["commit"]))
+    head_source, entries = input_digest(root, "HEAD")
+    check("this tree's AAR source inputs are the producer's",
+          head_source == inputs.get("source_digest"),
+          "tree=%s binding=%s (%d source files)" % (head_source, inputs.get("source_digest"), len(entries)))
+
+    entry = variant_digest_map(binding).get(variant)
+    if entry is None:
+        check("the binding carries the %s artifact" % variant, False, variant)
+        return failures
+    if not os.path.isfile(payload_path):
+        check("the %s payload exists" % variant, False, payload_path)
+        return failures
+    actual = sha256_file(payload_path)
+    check("the payload is the producer's %s bytes" % variant,
+          actual == entry["sha256"].lower(),
+          "disk=%s producer=%s" % (actual, entry["sha256"]))
+    check("the payload length is the producer's %s length" % variant,
+          os.path.getsize(payload_path) == entry["bytes"],
+          "disk=%d producer=%d" % (os.path.getsize(payload_path), entry["bytes"]))
+    return failures
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command")
@@ -717,7 +802,32 @@ def main():
 
     sub.add_parser("selftest", help="run the fabricated-fixture self-test")
 
+    payload_parser = sub.add_parser(
+        "bound-payload",
+        help="authorise a payload built at the frozen producer to ship under another release SHA",
+    )
+    payload_parser.add_argument("--root", default=".")
+    payload_parser.add_argument("--binding", default=None,
+                                help="defaults to %s under --root" % BINDING_PATH)
+    payload_parser.add_argument("--payload", required=True)
+    payload_parser.add_argument("--variant", required=True, choices=[MAIN_VARIANT, LEGACY_VARIANT])
+    payload_parser.add_argument("--recorded-commit", required=True,
+                                help="the git_commit line from the payload's own BUILD-INFO")
+
     args = parser.parse_args()
+    if args.command == "bound-payload":
+        binding = args.binding or os.path.join(args.root, BINDING_PATH)
+        try:
+            failures = bound_payload(args.root, binding, args.payload, args.variant, args.recorded_commit)
+        except Failure as exc:
+            print("::error::%s" % exc, file=sys.stderr)
+            return 1
+        if failures:
+            print("%d check(s) FAILED: this payload is not authorised to ship under the release commit."
+                  % len(failures))
+            return 1
+        print("authorised: the payload is the frozen producer's bytes and this tree is built from them.")
+        return 0
     if args.command == "selftest":
         return selftest()
     if args.command == "inputs":

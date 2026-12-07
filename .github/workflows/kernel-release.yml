@@ -21,6 +21,7 @@ jobs:
     outputs:
       version: ${{ steps.freeze.outputs.version }}
       apple_sha: ${{ steps.freeze.outputs.apple_sha }}
+      android_producer_run_id: ${{ steps.freeze.outputs.android_producer_run_id }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -60,6 +61,16 @@ jobs:
           # network for the pins themselves; `--fetch-missing` brings the recorded run commits into
           # this one-commit checkout (depth 1) so their lock files can be read.
           python3 scripts/ci/check-pin-runs.py --fetch-missing --json release-pin-runs.json
+          # DEP-01: the Android AAR is shipped from a frozen producer, not rebuilt here, because a
+          # rebuild at this commit cannot match the client lock (the commit is inside the bytes via
+          # `-X constant.Version`). The binding names that producer; the android job consumes it.
+          # The source half of the input digest is checked HERE, in the job that has submodules, so a
+          # release that moved AAR-relevant Go source stops before building anything.
+          python3 scripts/ci/android-libbox-binding.py verify \
+            --root . --client-tree clients/android \
+            --binding release/android-libbox-binding.json >/dev/null
+          android_producer_run_id="$(python3 -c "import json;print(json.load(open('release/android-libbox-binding.json',encoding='utf-8'))['producer']['run_id'])")"
+          echo "android_producer_run_id=$android_producer_run_id" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "apple_sha=$(git rev-parse HEAD:clients/apple)" >> "$GITHUB_OUTPUT"
       - name: Save dependency observations
@@ -112,6 +123,10 @@ jobs:
   android:
     needs: freeze
     uses: ./.github/workflows/android-core-arm64.yml
+    with:
+      # Non-empty: ship the frozen producer's bytes (verified against the binding) instead of
+      # rebuilding a pair the client lock would reject. See android-core-arm64.yml `workflow_call`.
+      producer_run_id: ${{ needs.freeze.outputs.android_producer_run_id }}
   apple:
     needs: freeze
     uses: ./.github/workflows/client-apple.yml

@@ -74,6 +74,8 @@
   "build_inputs": {
     "count": 1577,
     "digest": "7800a00e3867e93bf8fa15a8f065402d605195b44b8820e532ac4214a293d73f",
-    "selection": "every tracked non-test .go file of the root module, go.mod, go.sum, the AAR workflow, and the client NDK pin by value"
+    "selection": "every tracked non-test .go file of the root module, go.mod, go.sum and the AAR workflow; plus the client NDK pin by value (digest), which staging cannot recompute without a submodule checkout (source_digest)",
+    "source_count": 1576,
+    "source_digest": "0c54a69e1549209065f6ce8c82353b49ab4f9985d7032194595371b8f5aae533"
   }
 }

@@ -1399,6 +1399,38 @@ count_files() {
   printf '%s\n' "$n"
 }
 
+# authorized_bound_producer <payload> <variant> <recorded commit> <release sha>
+#
+# # Why one payload is allowed to be built at a commit that is not the release SHA
+#
+# The Android AAR cannot be rebuilt at the release commit and still match the client that embeds it.
+# `cmd/internal/build_libbox` passes `-X .../constant.Version=<git describe>` into the link, so the
+# commit is inside the bytes: the same sources at two kernel commits produce two different AAR
+# digests. The Android client records the digests it packages in `libbox.lock.properties`, and that
+# lock lives in a repository whose gitlink is committed HERE - so "record the digests, then build at
+# the commit that contains them" is a fixed point that does not exist. An independent pre-launch
+# review reproduced exactly that as DEP-01, and its recheck showed the release rebuilding a pair the
+# lock still rejects.
+#
+# So the release ships the FROZEN PRODUCER's bytes and authorises them explicitly:
+# `release/android-libbox-binding.json` names the producer commit, run, attempt and exact digests,
+# the client commit that consumes them, and a digest over the AAR build inputs. This function asks
+# that checker whether this payload is authorised. It is not a blanket exemption: the checker also
+# requires the client gitlink to be the bound consumer and this tree's AAR source inputs to hash to
+# what the producer was built from, so a release that changed the sources still fails here.
+authorized_bound_producer() {
+  local payload="$1" variant="$2" recorded="$3" release_sha="$4"
+  local binding="release/android-libbox-binding.json"
+  [ -f "$binding" ] || return 1
+  command -v python3 >/dev/null 2>&1 || return 1
+  note "    $variant records git_commit $recorded (not the release SHA); asking the binding"
+  python3 scripts/ci/android-libbox-binding.py bound-payload \
+    --root . --binding "$binding" --payload "$payload" --variant "$variant" \
+    --recorded-commit "$recorded" || return 1
+  note "    authorized: $variant is the frozen producer's bytes, sanctioned for $release_sha"
+  return 0
+}
+
 # verify_platform <dir> <sha> <workflow file>
 #
 # Every requirement is enforced PER PLATFORM. A hash for Linux does not stand in
@@ -1444,13 +1476,23 @@ verify_platform() {
   check_sha256_file "$bin_dir" "$(basename "$sum")" || die \
     "$binary.sha256 does not match $binary. The published checksum would not verify the published binary."
 
-  # The sidecar must name THIS commit. A binary from a different commit can share
-  # the artifact name, so the recorded commit is what ties the bytes to the tag.
+  # The sidecar must name the commit whose bytes these are. A binary from a different commit can
+  # share the artifact name, so the recorded commit is what ties the bytes to their producer. It
+  # equals the release SHA for every platform that can be rebuilt there; the one payload that
+  # cannot be rebuilt there must instead be authorised by the frozen-producer binding.
   local recorded
   recorded="$(sed -n 's/^git_commit:[[:space:]]*//p' "$info")"
   [ -n "$recorded" ] || die "$buildinfo has no git_commit line"
-  [ "$recorded" = "$sha" ] || die \
-    "$buildinfo records git_commit $recorded, but the release is verifying $sha. These bytes were built from a different commit."
+  if [ "$recorded" != "$sha" ]; then
+    local bound_variant=""
+    case "$(basename "$bin")" in
+      libbox.aar)        bound_variant="android-main" ;;
+      libbox-legacy.aar) bound_variant="android-legacy" ;;
+    esac
+    if [ -z "$bound_variant" ] || ! authorized_bound_producer "$bin" "$bound_variant" "$recorded" "$sha"; then
+      die "$buildinfo records git_commit $recorded, but the release is verifying $sha. These bytes were built from a different commit."
+    fi
+  fi
 
   local recorded_platform recorded_arch
   recorded_platform="$(sed -n 's/^platform:[[:space:]]*//p' "$info")"

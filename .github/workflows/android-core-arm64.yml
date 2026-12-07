@@ -44,6 +44,23 @@ name: Android Core ARM64
 
 on:
   workflow_call:
+    # When set, this workflow does NOT rebuild: it downloads that run's AARs, proves they are the
+    # frozen producer the release binding names, and re-publishes them under this run's SHA.
+    #
+    # This exists because the AAR cannot be rebuilt at the release commit and still match the client
+    # that embeds it. `cmd/internal/build_libbox` passes `-X .../constant.Version=<git describe>` into
+    # the link, so the commit is inside the bytes; the client records the digests it packages in
+    # `libbox.lock.properties`, and that lock lives in a repository whose gitlink is committed here.
+    # "Record the digests, then build at the commit that contains them" is therefore a fixed point
+    # that does not exist - the exact shape an independent pre-launch review reproduced as DEP-01.
+    # The release ships the frozen producer's bytes instead, and `release/android-libbox-binding.json`
+    # is what says which producer, which client and which inputs.
+    inputs:
+      producer_run_id:
+        description: 'Kernel run whose AARs to ship instead of rebuilding (empty = rebuild)'
+        type: string
+        required: false
+        default: ''
   workflow_dispatch:
   push:
     branches: [testing]
@@ -72,6 +89,9 @@ on:
 
 permissions:
   contents: read
+  # `actions: read` is only needed by the frozen-producer path, which downloads another run's
+  # artifacts. It does not widen what this workflow can push: `contents` stays read-only.
+  actions: read
 
 # `group` is keyed by the ref AND the event, so a newer push to the same ref supersedes
 # the run the previous push started - this workflow builds the ARM64 core on every push
@@ -88,6 +108,9 @@ concurrency:
 jobs:
   android-core-arm64:
     name: Android ARM64 core
+    # A frozen-producer call must never also rebuild: two paths that both upload the same artifact
+    # names would race, and the one that finished last would silently decide what the release ships.
+    if: ${{ inputs.producer_run_id == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -639,6 +662,175 @@ jobs:
       # four files - it asserts that above - so the artifact boundary contradicted its own
       # contract. Consumer does not clean up after producer; producer does not hand over what it
       # does not ship.
+      - name: Upload the release payload
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          overwrite: true
+          name: android-core-arm64-${{ github.sha }}
+          path: |
+            release-android/libbox.aar
+            release-android/libbox.aar.sha256
+            release-android/BUILD-INFO-ANDROID.txt
+            release-android/LICENSE
+          if-no-files-found: error
+
+      - name: Upload the legacy payload
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          overwrite: true
+          name: android-core-arm64-legacy-${{ github.sha }}
+          path: |
+            release-android-legacy/libbox-legacy.aar
+            release-android-legacy/libbox-legacy.aar.sha256
+            release-android-legacy/BUILD-INFO-ANDROID-LEGACY.txt
+            release-android-legacy/LICENSE
+          if-no-files-found: error
+
+      - name: Upload the build records
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          overwrite: true
+          name: android-core-arm64-records-${{ github.sha }}
+          path: |
+            libbox.provenance
+            SHA256SUMS.txt
+            android-libbox-manifest.json
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------------------------
+  # Frozen-producer path (DEP-01).
+  #
+  # Runs INSTEAD of the build when the caller names a producer run. It downloads that run's own
+  # payloads and records, proves each of them against `release/android-libbox-binding.json`, and
+  # republishes them under this run's artifact names so the release contract's download step sees
+  # exactly the shape it already expects.
+  #
+  # What this does NOT do: it does not re-derive the AAR. It cannot - the bytes only exist once, at
+  # the producer. What it proves is that the bytes the release will package are the bytes the client
+  # lock records, and that this tree's AAR source inputs are still the ones the producer compiled.
+  # A tree that moved any Go source fails the binding check and the release stops here rather than
+  # shipping a stale core.
+  # ---------------------------------------------------------------------------------------------
+  android-core-arm64-frozen:
+    name: Android ARM64 core (frozen producer)
+    if: ${{ inputs.producer_run_id != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Check out the Android client submodule
+        run: |
+          set -euo pipefail
+          git submodule update --init --depth 1 clients/android
+          test -f clients/android/libbox.lock.properties || {
+            echo "FAIL: clients/android/libbox.lock.properties is missing; the consumer half cannot be read" >&2
+            exit 1
+          }
+
+      - name: Resolve the frozen producer from the binding
+        id: producer
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          binding = json.load(open("release/android-libbox-binding.json", encoding="utf-8"))
+          producer = binding["producer"]
+          print("commit=%s" % producer["commit"])
+          print("run_id=%s" % producer["run_id"])
+          print("run_attempt=%s" % producer["run_attempt"])
+          print("main_artifact=%s" % producer["artifacts"][0]["artifact"])
+          print("legacy_artifact=%s" % producer["artifacts"][1]["artifact"])
+          print("records_artifact=%s" % producer["manifest"]["artifact"])
+          PY
+          requested="${{ inputs.producer_run_id }}"
+          recorded="$(sed -n 's/^run_id=//p' <<< "$(cat "$GITHUB_OUTPUT")")"
+          if [ "$requested" != "$recorded" ]; then
+            echo "FAIL: the release asked for producer run $requested but the binding names $recorded." >&2
+            echo "      Re-binding means editing release/android-libbox-binding.json, not pointing at another run." >&2
+            exit 1
+          fi
+          cat "$GITHUB_OUTPUT"
+
+      - name: Download the frozen producer's payloads and records
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p producer
+          gh run download "${{ steps.producer.outputs.run_id }}" \
+            --repo "${{ github.repository }}" \
+            --dir producer \
+            --pattern 'android-core-arm64*'
+          find producer -type f -printf '%p %s\n' | sort
+
+      - name: Verify every link of the binding on the producer's own bytes
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/android-libbox-binding.py verify \
+            --root . \
+            --client-tree clients/android \
+            --manifest "producer/${{ steps.producer.outputs.records_artifact }}/android-libbox-manifest.json" \
+            --aar "producer/${{ steps.producer.outputs.main_artifact }}/libbox.aar" \
+            --aar-legacy "producer/${{ steps.producer.outputs.legacy_artifact }}/libbox-legacy.aar" \
+            --expected-producer "${{ steps.producer.outputs.commit }}"
+          python3 scripts/ci/check-android-client-libbox-lock.py \
+            --manifest "producer/${{ steps.producer.outputs.records_artifact }}/android-libbox-manifest.json" \
+            --lock clients/android/libbox.lock.properties \
+            --aar "producer/${{ steps.producer.outputs.main_artifact }}/libbox.aar" \
+            --aar-legacy "producer/${{ steps.producer.outputs.legacy_artifact }}/libbox-legacy.aar" \
+            --expected-core-sha "${{ steps.producer.outputs.commit }}"
+
+      - name: Stage the payloads under this run's identity
+        run: |
+          set -euo pipefail
+          main_src="producer/${{ steps.producer.outputs.main_artifact }}"
+          legacy_src="producer/${{ steps.producer.outputs.legacy_artifact }}"
+          records_src="producer/${{ steps.producer.outputs.records_artifact }}"
+
+          # The producer's four-file payload shape is asserted again rather than trusted: the
+          # release contract pins these names exactly, so a producer artifact that grew a file would
+          # fail three steps later inside the staging script with a less useful message.
+          for src in "$main_src" "$legacy_src"; do
+            actual="$(find "$src" -maxdepth 1 -type f -exec basename {} \; | sort | tr '\n' ' ')"
+            case "$actual" in
+              "BUILD-INFO-ANDROID.txt LICENSE libbox.aar libbox.aar.sha256 ") ;;
+              "BUILD-INFO-ANDROID-LEGACY.txt LICENSE libbox-legacy.aar libbox-legacy.aar.sha256 ") ;;
+              *) echo "FAIL: $src is not the four-file payload shape the release pins: $actual" >&2; exit 1 ;;
+            esac
+          done
+
+          rm -rf release-android release-android-legacy
+          mkdir -p release-android release-android-legacy
+          cp "$main_src"/* release-android/
+          cp "$legacy_src"/* release-android-legacy/
+
+          # The records travel beside the payloads, exactly as the build path leaves them.
+          cp "$records_src/libbox.provenance" ./libbox.provenance
+          cp "$records_src/SHA256SUMS.txt" ./SHA256SUMS.txt
+          cp "$records_src/android-libbox-manifest.json" ./android-libbox-manifest.json
+          ls -la release-android release-android-legacy
+          cat ./libbox.provenance
+
+      - name: Report
+        if: always()
+        run: |
+          {
+            echo "## Android Core ARM64 (frozen producer)"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| release commit | \`$GITHUB_SHA\` |"
+            echo "| producer commit | \`${{ steps.producer.outputs.commit }}\` |"
+            echo "| producer run | \`${{ steps.producer.outputs.run_id }}\` attempt \`${{ steps.producer.outputs.run_attempt }}\` |"
+            echo "| client | \`$(git rev-parse HEAD:clients/android)\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload the release payload
         if: success()
         uses: actions/upload-artifact@v4
