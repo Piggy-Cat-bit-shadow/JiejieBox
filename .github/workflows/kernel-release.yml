@@ -144,6 +144,9 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.freeze.outputs.version }}
       RELEASE_EXTRA_PLATFORMS: 'true'
+      # The Android payload is the frozen producer's bytes, not the release commit's; the gate is
+      # told to check it against release/android-libbox-binding.json instead of a rebuild.
+      REQUIRE_ANDROID_BINDING: '1'
       RELEASE_SELF_SIGN_IPA: 'true'
     outputs:
       artifact_id: ${{ steps.bundle.outputs.artifact-id }}

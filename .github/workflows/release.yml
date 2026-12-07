@@ -433,6 +433,10 @@ jobs:
       - name: verify the downloaded artifacts
         env:
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          # The Android payload is the frozen producer's bytes; tagged recovery rebuilds at the
+          # tag's commit, so its BUILD-INFO names the release SHA and the older rule accepted bytes
+          # the client lock rejects. This tells the gate to check the binding instead.
+          REQUIRE_ANDROID_BINDING: '1'
         run: |
           set -euo pipefail
           # The installer and its build record arrive in two different artifacts, and only
