@@ -42,6 +42,32 @@ func TestPackagedServiceKeepsLeastPrivilege(t *testing.T) {
 		t.Fatal("the sysusers entry no longer creates the service account")
 	}
 
+	// The system-bus policy is the other half of running as the service account: polkit covers
+	// the resolved METHODS, while this file lets a process owned by sing-box take the
+	// org.freedesktop.resolve1 name and talk to it at all. The 90-commit upstream merge took
+	// upstream's copy of this file, which grants only root, and the package would then install a
+	// bus policy that denies the account the unit runs as.
+	bus, err := os.ReadFile("sing-box-split-dns.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	busText := string(bus)
+	if !strings.Contains(busText, `policy user="sing-box"`) {
+		t.Fatal("sing-box-split-dns.xml lost the policy stanza for the service account")
+	}
+	for _, required := range []string{
+		`<allow own="org.freedesktop.resolve1"/>`,
+		`<allow send_destination="org.freedesktop.resolve1"/>`,
+		`<allow receive_sender="org.freedesktop.resolve1"/>`,
+	} {
+		if !strings.Contains(busText, required) {
+			t.Fatalf("sing-box-split-dns.xml lost %q from the sing-box policy", required)
+		}
+	}
+	if !strings.Contains(busText, `policy user="root"`) {
+		t.Fatal("sing-box-split-dns.xml lost the root policy")
+	}
+
 	rules, err := os.ReadFile("sing-box.rules")
 	if err != nil {
 		t.Fatal(err)
