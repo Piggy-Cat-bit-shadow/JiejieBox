@@ -87,12 +87,15 @@ jobs:
       - name: Every resolved dependency file is inside the hashed input set
         run: |
           set -euo pipefail
-          export GOTOOLCHAIN=local CGO_ENABLED=1 GOOS=android GOARCH=arm64
+          # Host graph, not android: cross-listing the Android cgo files needs the NDK, which
+          # this job does not install. The toolchain graph catches what the host can see;
+          # --require-native catches every tracked native source the host graph never visits.
+          export GOTOOLCHAIN=local CGO_ENABLED=1
           for profile in android-main android-legacy; do
             tags="$(go run ./cmd/internal/build_libbox -print-resolved-tags "$profile" | tr ',' ' ')"
             go list -deps -json -tags "$tags" ./experimental/libbox > "deps-$profile.json"
             python3 scripts/ci/android-libbox-binding.py covers \
-              --root . --rev HEAD --deps "deps-$profile.json"
+              --root . --rev HEAD --deps "deps-$profile.json" --require-native
           done
 
       - name: Resolve the frozen producer from the binding

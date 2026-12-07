@@ -717,7 +717,7 @@ def selftest():
     return 1 if failures else 0
 
 
-def covers(root, rev, dependency_list_path):
+def covers(root, rev, dependency_list_path, require_native=False):
     """Is every file `go list -deps` resolved for the AAR inside the hashed input set?
 
     The hash set is fail-closed, but "fail-closed" is a claim about a list of exclusions, and the
@@ -750,6 +750,20 @@ def covers(root, rev, dependency_list_path):
                     wanted.add(os.path.normpath(os.path.join(directory, name)))
     if not wanted:
         raise Failure("%s carries no file list; the coverage check would pass vacuously" % dependency_list_path)
+    if require_native:
+        # A host graph cannot see the Android-only cgo files, and cross-listing them needs the NDK,
+        # which this job does not install. The extension rule closes the same hole without a
+        # toolchain: every tracked native source in the module must be in the hashed set, so a cgo
+        # file cannot hide behind an exclusion the host graph never visits.
+        raw = git(root, "ls-tree", "-r", rev)
+        native = [line.split("\t", 1)[1] for line in raw.splitlines()
+                  if len(line.split("\t", 1)) == 2 and line.split("\t", 1)[1].lower().endswith(
+                      (".c", ".h", ".cc", ".cpp", ".s", ".syso"))]
+        _, native_entries = input_digest(root, rev)
+        native_hashed = {path for path, _ in native_entries}
+        for path in native:
+            if path not in native_hashed:
+                wanted.add(os.path.join(root, path))
     _, entries = input_digest(root, rev)
     hashed = {path for path, _ in entries}
     # Dependencies resolved from the module cache live outside this repository; they are pinned by
@@ -882,13 +896,15 @@ def main():
     )
     covers_parser.add_argument("--root", default=".")
     covers_parser.add_argument("--rev", default="HEAD")
+    covers_parser.add_argument("--require-native", action="store_true",
+                               help="also require every tracked native source to be hashed")
     covers_parser.add_argument("--deps", required=True,
                                help="a go list -deps -json dump for one AAR profile")
 
     args = parser.parse_args()
     if args.command == "covers":
         try:
-            missing = covers(args.root, args.rev, args.deps)
+            missing = covers(args.root, args.rev, args.deps, require_native=args.require_native)
         except Failure as exc:
             print("::error::%s" % exc, file=sys.stderr)
             return 1
