@@ -789,6 +789,7 @@ cmd_download() {
 
   local rows=0
   local wf wfid rid rnum status conclusion sha url artifact evidence dest subdirs files row
+  local bound_run="" bound_commit="" bound_main="" bound_legacy="" bound_records=""
   while IFS= read -r row; do
     [ -n "$row" ] || continue
     # See newest_run: an empty field would shift the rest of the row, and here that
@@ -806,7 +807,7 @@ cmd_download() {
     IFS=$'\t' read -r wf wfid rid rnum status conclusion sha url artifact <<<"$row"
     # The android row is re-pointed at the frozen producer when a binding is supplied.
     if [ -n "$binding" ] && [ "$wf" = ".github/workflows/android-core-arm64.yml" ]; then
-      local bound_run bound_commit bound_main bound_legacy bound_records
+      bound_run=""; bound_commit=""; bound_main=""; bound_legacy=""; bound_records=""
       read -r bound_run bound_commit bound_main bound_legacy bound_records <<<"$(binding_android_fields "$binding")" || die \
         "download: --binding was given but '$binding' is not a readable producer binding"
       [ -n "$bound_run" ] || die "the binding at $binding names no producer run; it is not the file this gate reads"
@@ -872,6 +873,11 @@ cmd_download() {
     # The producer's separated evidence, when it declares one. It goes to its own tree and is
     # NOT part of the payload staging, so no later step can publish it by accident.
     evidence="$(evidence_artifact "$wf" "$sha")"
+    # A bound producer names its own records artifact; deriving it from the SHA is what split the
+    # identity when a binding used a different artifact name.
+    if [ -n "$binding" ] && [ "$wf" = ".github/workflows/android-core-arm64.yml" ]; then
+      evidence="$bound_records"
+    fi
     if [ -n "$evidence" ]; then
       [ -n "$evidence_dir" ] || die \
         "$wf separates its payload from its evidence (artifact '$evidence'), but download was not given --evidence-dir. Refusing to silently drop the evidence."

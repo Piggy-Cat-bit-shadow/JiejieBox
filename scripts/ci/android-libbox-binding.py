@@ -172,7 +172,8 @@ def is_build_input(path):
         return False
     if "/testdata/" in path or path.startswith("testdata/"):
         return False
-    if path.lower().endswith((".c", ".h", ".cc", ".cpp", ".s", ".syso")):
+    if path.lower().endswith((".c", ".h", ".hh", ".hpp", ".inc", ".cc", ".cpp", ".cxx",
+                              ".s", ".sx", ".syso")):
         # Native sources are compiled wherever they live; a header under `scripts/` that a cgo file
         # includes changes the artifact just as much as one under `protocol/`.
         return not path.startswith("clients/")
@@ -784,6 +785,22 @@ def _embed_matches(tracked, base, token):
         for path in tracked:
             if matcher.match(path):
                 out.append(path)
+        # Go's `//go:embed a*` also embeds any DIRECTORY the pattern names, recursively: with
+        # `anchor.bin` and `assets/` present, `a*` yields both. Matching files only left the
+        # directory's contents unhashed while the build embedded them.
+        directories = set()
+        for path in tracked:
+            parts = path.split("/")
+            for depth in range(1, len(parts)):
+                directories.add("/".join(parts[:depth]))
+        for directory in sorted(directories):
+            if matcher.match(directory):
+                for path in tracked:
+                    if path.startswith(directory + "/"):
+                        leaf = path[len(directory) + 1:]
+                        if not recursive_all and any(part.startswith((".", "_")) for part in leaf.split("/") if part):
+                            continue
+                        out.append(path)
         return out
     literal = prefix + token
     directory = literal.rstrip("/") + "/"
@@ -847,7 +864,8 @@ def covers(root, rev, dependency_list_path, require_native=False, require_embed=
             if len(parts) != 2:
                 continue
             path = parts[1]
-            if not path.lower().endswith((".c", ".h", ".cc", ".cpp", ".s", ".syso")):
+            if not path.lower().endswith((".c", ".h", ".hh", ".hpp", ".inc", ".cc", ".cpp", ".cxx",
+                                  ".s", ".sx", ".syso")):
                 continue
             # Only the trees the AAR build can compile. `scripts/` holds CI probes with their own
             # C sources (an Apple ABI probe, for instance) that no Go package imports; demanding
