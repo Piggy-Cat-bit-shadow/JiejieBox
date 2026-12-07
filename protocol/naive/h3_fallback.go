@@ -230,14 +230,24 @@ func h3ProbeContext(ctx context.Context) (context.Context, context.CancelFunc, b
 	return probeCtx, cancel, true
 }
 
-// dialWithH3Fallback is the opt-in availability path used by the TCP outbound.
+// dialWithH3Fallback is the opt-in availability path used by the TCP outbound and the UoT dialer.
 //
-// The primary engine is acquired here, on the dial path, because the H3 attempt is the one that
-// needs it. A node whose H3 window is still open goes through `dialNaiveWithH3Fallback`'s H2 branch,
-// but the primary acquire happens before that decision - the engine is the same one the flow would
-// use if the window cleared, and acquiring it here keeps the retry's fallback-to-primary branch
-// (best-effort per-request H2) available without a second start path.
+// The order of the two decisions is load-bearing. A node whose H3 window is CLOSED (a cooldown hit)
+// is going over HTTP/2 whatever the primary engine does, so that flow must not wait for the primary
+// to start: acquiring it first made a healthy standalone H2 sit behind an engine start it would
+// never use, which is the exact user-visible failure this fallback exists to remove. The cold-start
+// engine is the one that FAILED; it must not be on the critical path of the flow that is replacing it.
+//
+// A node whose window is still open does need the primary: the H3 attempt runs on it. There the
+// engine is acquired first, and the retry's fallback-to-primary branch (best-effort per-request H2)
+// stays available without a second start path.
 func (h *Outbound) dialWithH3Fallback(ctx context.Context, destination M.Socksaddr) (net.Conn, error) {
+	// Cooldown hit, and there is an independent engine to serve it: go straight there. Nothing in
+	// the HTTP/2 leg needs the primary, and starting one here is what turned a healthy fallback into
+	// a flow that waited on the engine that had just failed.
+	if h.h2Fallback != nil && !h.h3Fallback.available(time.Now()) {
+		return dialNaiveH2(ctx, nil, h.h2Fallback, h.logger, destination)
+	}
 	client, err := h.acquirePrimary(ctx)
 	if err != nil {
 		// The fallback is an INDEPENDENT engine, so a primary that cannot even start must not
