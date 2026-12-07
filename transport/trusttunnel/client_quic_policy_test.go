@@ -132,7 +132,15 @@ func TestECHOverQUICFallsBackWithoutArmingTheNetworkVerdict(t *testing.T) {
 	// The HTTP/2 session is NOT marked as a suspicious fallback: ECH is refused over HTTP/3 by
 	// design, so retiring this session later to "retry HTTP/3" would only repeat the same refusal.
 	// A plain session is reused until it dies, and the next creation makes the same choice.
-	require.Same(t, h2Session, session, "the ECH refusal must fall back to the HTTP/2 leg")
+	//
+	// The returned connection is the HTTP/2 leg wrapped in the carrier label - the wrapper exists
+	// only so publishOffer records `h2` for a session that is not a recoverable fallback. Identity
+	// of the underlying session is what this assertion is about.
+	labelled, ok := session.(echHTTP2Session)
+	require.True(t, ok, "the ECH refusal must fall back to the HTTP/2 leg")
+	require.Same(t, h2Session, labelled.conn, "the ECH fallback must reuse the HTTP/2 leg it created")
+	require.False(t, usedFallback(session),
+		"the ECH fallback must stay non-recoverable: an ECH refusal says nothing about the UDP path")
 	require.Equal(t, 1, h3Attempts, "the HTTP/2 fallback must not re-attempt the refused HTTP/3 leg")
 	require.False(t, client.h3Cordoned(),
 		"an ECH refusal armed the HTTP/3 network verdict: a configuration-level refusal is not "+

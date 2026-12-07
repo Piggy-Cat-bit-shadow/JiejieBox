@@ -444,7 +444,9 @@ func (c *Client) connectSession(ctx context.Context) (sessionConn, error) {
 			// see fallbackFailure.
 			return nil, fallbackFailure(err, fallbackErr)
 		}
-		return fallbackConn, nil
+		// Labelled, not marked: this session runs on HTTP/2, but it must NOT become eligible for a
+		// later HTTP/3 verification candidate (an ECH refusal says nothing about the UDP path).
+		return echHTTP2Session{conn: fallbackConn}, nil
 	}
 	if !fallbackEligible(err) {
 		return nil, err
@@ -511,6 +513,36 @@ func fallbackFailure(h3Err error, fallbackErr error) error {
 		return fallbackErr
 	}
 	return E.Cause(fallbackErr, "trusttunnel: the HTTP/3 attempt failed (", h3Err, "), and the HTTP/2 fallback after it")
+}
+
+// echHTTP2Session marks an HTTP/2 session opened by the ECH branch.
+//
+// The carrier and the fallback marker answer different questions. The marker says "a later
+// HTTP/3 verification candidate may open on this session"; the ECH branch must not claim that,
+// because an ECH configuration-level refusal says nothing about the node's UDP path. The
+// carrier says what the session actually runs on, and this session runs on HTTP/2 - deriving it
+// from the marker alone reported a live HTTP/2 session as h3.
+type echHTTP2Session struct {
+	conn sessionConn
+}
+
+func (s echHTTP2Session) roundTrip(ctx context.Context, authority string, header http.Header, withBody bool) (*rawStream, error) {
+	return s.conn.roundTrip(ctx, authority, header, withBody)
+}
+
+func (s echHTTP2Session) alive() bool  { return s.conn.alive() }
+func (s echHTTP2Session) close() error { return s.conn.close() }
+
+// carrierOfConn is the one place a session's carrier is decided.
+func (c *Client) carrierOfConn(conn sessionConn) string {
+	if usedFallback(conn) {
+		return ProtocolHTTP2
+	}
+	if labelled, ok := conn.(echHTTP2Session); ok {
+		_ = labelled
+		return ProtocolHTTP2
+	}
+	return c.protocol
 }
 
 // connectFallbackHTTP2 opens the HTTP/2 leg of a fallback and marks it. The marker is what lets a
@@ -1622,11 +1654,10 @@ func (c *Client) publishOffer(pending *clientOffer, conn sessionConn, err error)
 	if err == nil {
 		session = newClientSession(c.ctx, conn)
 		session.id = c.nextSessionID.Add(1)
-		session.carrier = c.protocol
+		// The carrier is decided by what the session runs on, not only by the fallback marker:
+		// the ECH branch hands back an HTTP/2 session that must stay non-recoverable.
+		session.carrier = c.carrierOfConn(conn)
 		session.fallbackH2 = usedFallback(conn)
-		if session.fallbackH2 {
-			session.carrier = ProtocolHTTP2
-		}
 		session.onClose = c.residency.noteReleased
 	}
 	c.access.Lock()

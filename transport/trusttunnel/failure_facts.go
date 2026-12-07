@@ -77,11 +77,18 @@ func dialFailureFacts(err error) adapter.FailureFacts {
 	if err == nil {
 		return adapter.FailureFacts{}
 	}
-	if isTargetSideStatus(err) {
-		return adapter.TargetFailureFacts()
-	}
+	// The explicit authentication verdict comes BEFORE the advisory X-Warning.
+	//
+	// A 407 is the endpoint saying "these credentials are not accepted here"; X-Warning 301/310/311
+	// is it saying "the destination was unusable". A response can carry both - the endpoint tried
+	// the destination and also refused the credentials - and the credential statement is about THIS
+	// node, while the warning is about one destination behind it. Classifying that response as a
+	// target failure demotes a healthy node for a credential problem, so the status wins.
 	if IsAuthenticationRequired(err) {
 		return proxyHandshakeFacts()
+	}
+	if isTargetSideStatus(err) {
+		return adapter.TargetFailureFacts()
 	}
 	if isPeerIdentityVerdict(err) {
 		return proxyHandshakeFacts()
