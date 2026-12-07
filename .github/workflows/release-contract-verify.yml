@@ -32,8 +32,11 @@ on:
   push:
     branches:
       - testing
-      - fix/release-asset-contract
       - "release/**"
+    # `fix/release-asset-contract` used to be listed here. It no longer exists on any remote: the
+    # branch-convergence audit read all 18 `origin`s and found it absent, so the line could only
+    # ever be dead config that made the trigger look wider than it is. `workflow_dispatch` below is
+    # the real on-demand entry and is unaffected.
     # P1 (trigger narrowing): a push runs this suite only when release TOOLING moved. This
     # workflow owns the behavioural tests for the release helper, the workflows and the
     # release path's shell - so product source, docs and reports are not its input, and a

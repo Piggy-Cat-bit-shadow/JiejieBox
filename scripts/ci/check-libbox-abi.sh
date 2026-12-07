@@ -169,14 +169,18 @@ PROJECT_GOMOBILE_VERSION="$(cd "$repo_root" && go list -m -f '{{.Version}}' gith
 # release; the two AAR revisions and their digests are checked separately by
 # scripts/ci/check-android-client-libbox-lock.py and the client's own preBuild gate.
 #
-# Moved to 56273a80 on 2026-12-05, when the client's memory-trim line was fast-forwarded into
-# `main` and the product gitlink moved with it (337641bf was a branch tip, which is why the pin
-# was not on the line the client maintains). The delta is the platform-probe-cache commit on top
-# of the same memory-trim tree: the auto-redirect capability answer stops blocking, so the ABI
-# surface the contract describes is unchanged. Layer 4 was RUN against the new revision, not
-# inherited: 311 Kotlin files, 3 interface methods, zero violations, same as the previous value.
-# The Kotlin compile is still NOT_RUN here for the same reason as above.
-VERIFIED_ANDROID_SHA="dbf3c0f82cf316b95f6b5ff754482274fd08c4ff"
+# Moved to 41527e26 on 2026-12-07 (DEP-01). The previous value was dbf3c0f82, which lived only on
+# `fix/lock-final-kernel`; the client now records the frozen AAR producer on `main` itself, so the
+# revision this gate must agree with is `main`'s. The delta against the previous value is
+# `libbox.lock.properties` alone - no Kotlin, no ABI surface - and that is asserted rather than
+# assumed: `git diff --stat dbf3c0f82 41527e26` names one file, and layer 4 was RE-RUN against the
+# new checkout, not inherited:
+#   python scripts/ci/probe-accessors.py --contract docs/fork/libbox-abi-contract.tsv \
+#     --lang kotlin --root <checkout at 41527e26>
+#   -> {"scanned": 311, "violations": [], "interface_methods": 3}
+# The Kotlin compile is still NOT_RUN here: it needs JDK 17 and a Gradle build against freshly built
+# AARs, which this host cannot do (no Android SDK).
+VERIFIED_ANDROID_SHA="41527e2679bf1622b378469ad65dcb8b5aab6808"
 # Moved from 90a0e9aef when the Apple gitlink advanced to d05249121, because the two must
 # be the same commit or this gate fails - which is exactly what it did.
 #
