@@ -68,6 +68,8 @@ on:
       - "scripts/ci/test-release-freeze.py"
       - "scripts/ci/check-pin-runs.py"
       - "scripts/ci/test-check-pin-runs.py"
+      - "scripts/ci/release-artifacts.sh"
+      - "scripts/ci/test-android-binding-recovery.sh"
       - "release/pin-runs.json"
       - ".github/workflows/client-apple.yml"
       - ".github/actions/apple-libbox-build/action.yml"
@@ -319,6 +321,20 @@ jobs:
           mkdir -p verify-logs
           set +e
           python3 scripts/ci/test-check-pin-runs.py 2>&1 | tee verify-logs/pin-runs.log
+
+      # The frozen-producer recovery path: plan/download/verify with --binding. A separate suite
+      # because the release suite only covers the case where the producer IS the release commit, and
+      # an independent review showed two green gates both missing the recovery breakage for exactly
+      # that reason: neither executed the changed path.
+      - name: the binding-aware recovery path
+        run: |
+          set -uo pipefail
+          set +e
+          bash scripts/ci/test-android-binding-recovery.sh 2>&1 | tee verify-logs/android-binding-recovery.log
+          rc="${PIPESTATUS[0]}"
+          set -e
+          exit "$rc"
+
           rc="${PIPESTATUS[0]}"
           set -e
           echo "$rc" > verify-logs/pin-runs.exit
