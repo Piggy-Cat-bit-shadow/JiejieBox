@@ -175,6 +175,10 @@ def is_build_input(path):
     for prefix in ("test/", "clients/", "release/", "scripts/", "docs/", "e2e/"):
         if path.startswith(prefix):
             return False
+    # Other workflows cannot change the AAR: only the one that composes the build does, and it is
+    # re-included by the exact-path test above.
+    if path.startswith(".github/") and path != WORKFLOW_PATH:
+        return False
     lowered = path.lower()
     if lowered.endswith(".md") or lowered.endswith(".txt"):
         return False

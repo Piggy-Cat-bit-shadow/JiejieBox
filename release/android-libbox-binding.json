@@ -72,10 +72,10 @@
     "lock_sha256": "43f11debaec0077857ddc7c472ef6de5a9b776c7295d5debd0d1758bb32de548"
   },
   "build_inputs": {
-    "count": 2863,
-    "digest": "13a034f4f58360164e0e75e22b7ddb4d772093e3d55a2f23acda84ef3cb99625",
+    "count": 2818,
+    "digest": "75132832feb747b40f08e807ee080da4c815bfa08dfbd67c50589a9c9a16e86f",
     "selection": "fail-closed: every tracked file of the root module except tests/fixtures, the test/ module, client submodules, release/ and scripts/ bookkeeping, docs/ and markdown/licence text; plus the client NDK pin by value (digest), which staging cannot recompute without a submodule checkout (source_digest). Cross-checked against `go list -deps` for both AAR profiles.",
-    "source_count": 2862,
-    "source_digest": "b0083c9cef80f78924e1b5c2ea9a3090b37b2670ae2ace4393f19d72e0519663"
+    "source_count": 2817,
+    "source_digest": "7caf0ebfb0faabaac19594ca63c2baf71de984cd846f5bf0eff0f4f4e4cbd206"
   }
 }
