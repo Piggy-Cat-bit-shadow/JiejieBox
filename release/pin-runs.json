@@ -1215,12 +1215,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "41527e2679bf1622b378469ad65dcb8b5aab6808",
-      "pin": "41527e2679bf1622b378469ad65dcb8b5aab6808",
+      "tip": "30c0903023e064e96156dda58027a803af6272d7",
+      "pin": "30c0903023e064e96156dda58027a803af6272d7",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-07",
-      "note": "DEP-01: the lock now names the frozen producer run 47743140645 at kernel 0e0c2168d, with the exact bytes that run published (24c44518..., 0a9855a5...) and its run id and attempt. The previous note recorded a lock that named a kernel commit whose AARs had already been rebuilt twice, which is the drift release/android-libbox-binding.json now makes checkable."
+      "note": "DEP-01: the lock now names the producer the release actually ships - run 47765991293 at kernel 113d92880 - because android-core-arm64.yml consumes the frozen producer instead of rebuilding a pair the lock would reject."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
