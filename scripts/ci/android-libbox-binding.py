@@ -736,14 +736,10 @@ def _embed_matches(tracked, base, token):
         token = token[len("all:"):]
     if any(ch in token for ch in "*?["):
         if token.endswith("/**"):
-            root_dir = prefix + token[:-3]
+            root_dir = (prefix + token[:-3]).rstrip("/") + "/"
             for path in tracked:
-                if path.startswith(root_dir) and not path.endswith("/"):
+                if path.startswith(root_dir):
                     out.append(path)
-            if not out:
-                for path in tracked:
-                    if path.startswith(root_dir.rstrip("/") + "/"):
-                        out.append(path)
             return out
         for path in tracked:
             if fnmatch.fnmatch(path, prefix + token):
@@ -839,16 +835,25 @@ def covers(root, rev, dependency_list_path, require_native=False, require_embed=
             text = git(root, "show", "%s:%s" % (rev, path))
             for line in text.splitlines():
                 stripped = line.strip()
-                if not (stripped.startswith("//go:embed ") or stripped == "//go:embed"):
+                if not re.match(r"^//go:embed(?:[ \t]+|$)", stripped):
                     continue
-                pattern = stripped[len("//go:embed"):].strip()
+                pattern = re.sub(r"^//go:embed[ \t]*", "", stripped).strip()
                 if not pattern:
                     continue
                 base = os.path.dirname(path)
                 for token in pattern.split():
                     if token.startswith("-"):
                         continue
-                    for candidate in _embed_matches(tracked, base, token):
+                    if len(token) >= 2 and token[0] == token[-1] and token[0] in "'\"":
+                        token = token[1:-1]
+                    matches = _embed_matches(tracked, base, token)
+                    if not matches:
+                        raise Failure(
+                            "%s has a //go:embed pattern that resolved no tracked file (%r). Go would "
+                            "fail the build; a pass here would mean the scanner, not the tree, is "
+                            "wrong." % (path, token)
+                        )
+                    for candidate in matches:
                         embed_targets += 1
                         wanted.add(os.path.join(os.path.abspath(root), candidate))
 

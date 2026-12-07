@@ -495,7 +495,21 @@ cmd_plan() {
     pending=0
     for wf in "${TARGET_WORKFLOWS[@]}"; do
       wfid="$(resolve_workflow_id "$repo" "$wf")"
-      if [ "$wf" = ".github/workflows/client-apple.yml" ] && [ -n "$apple_run_id" ]; then
+      local expected_sha="$sha"
+      if [ -n "$binding" ] && [ "$wf" = ".github/workflows/android-core-arm64.yml" ]; then
+        # The binding is the identity here, so the tag SHA is never queried for an Android run: a
+        # tagged recovery has no Android run of its own, and asking for one is what made planning
+        # stop before the binding was even read.
+        local b_run b_commit b_main b_legacy b_records
+        read -r b_run b_commit b_main b_legacy b_records <<<"$(binding_android_fields "$binding")" || die \
+          "plan: --binding was given but '$binding' is not a readable producer binding"
+        [ -n "$b_run" ] || die "plan: the binding at '$binding' names no producer run"
+        note "  android: the binding pins producer run $b_run at $b_commit (artifact '$b_main')"
+        newest="$(gh api "repos/$repo/actions/runs/$b_run" \
+          --jq '[.id, .run_number, .status, (if (.conclusion // "") == "" then "-" else .conclusion end), .created_at, .html_url, .head_sha, .workflow_id] | @tsv')" \
+          || die "could not read the bound Android producer run $b_run"
+        expected_sha="$b_commit"
+      elif [ "$wf" = ".github/workflows/client-apple.yml" ] && [ -n "$apple_run_id" ]; then
         # Pin the producer the signing Mac used. A newer run for the same core
         # SHA may resolve a different Apple UI or produce different library bytes.
         newest="$(gh api "repos/$repo/actions/runs/$apple_run_id" \
@@ -532,7 +546,7 @@ $(for f in "${TARGET_WORKFLOWS[@]}"; do printf '        gh workflow run %s --rep
       $newest"
       [[ "$rsha" =~ ^[0-9a-f]{40}$ ]] || die "could not read the commit of the newest run of $wf (got '$rsha'); the API row was not in the expected shape:
       $newest"
-      [ "$rsha" = "$sha" ] || die "the newest run of $wf reports head_sha $rsha, not $sha"
+      [ "$rsha" = "$expected_sha" ] || die "the run of $wf reports head_sha $rsha, not $expected_sha"
       [ "$rwfid" = "$wfid" ] || die "the newest run of $wf reports workflow_id $rwfid, not $wfid"
 
       if is_in_flight "$status"; then
@@ -554,17 +568,8 @@ $(for f in "${TARGET_WORKFLOWS[@]}"; do printf '        gh workflow run %s --rep
 
       # The ninth column is the EXACT name of the artifact holding this product's public
       # payload. `download` reads it back so selection is an identity rather than a search.
-      # The Android payload is the frozen producer's: its run, its commit and its artifact name.
-    local row_sha="$sha" artifact
-    artifact="$(payload_artifact "$wf" "$sha")"
-    if [ -n "$binding" ] && [ "$wf" = ".github/workflows/android-core-arm64.yml" ]; then
-      local b_run b_commit b_main b_legacy b_records
-      read -r b_run b_commit b_main b_legacy b_records <<<"$(binding_android_fields "$binding")" || die \
-        "plan: --binding was given but '$binding' is not a readable producer binding"
-      [ -n "$b_run" ] || die "plan: the binding at '$binding' names no producer run"
-      note "  android: the binding pins producer run $b_run at $b_commit (artifact '$b_main')"
-      rid="$b_run"; row_sha="$b_commit"; artifact="$b_main"
-    fi
+      local row_sha="$expected_sha" artifact
+    artifact="$(payload_artifact "$wf" "$row_sha")"
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
         "$wf" "$wfid" "$rid" "$rnum" "$status" "$conclusion" "$row_sha" "$url" \
         "$artifact" >> "$out"
@@ -1869,6 +1874,24 @@ $(printf '      %s\n' ${dmgs:-<none>})
   note "      that built the image; BUILD-INFO-MACOS-APP.txt is that step's record."
 }
 
+
+# verify_payload_name <wf> <sha> <binding>
+#
+# The payload directory name for a workflow. For Android with a binding this is the producer's
+# artifact, not the tag SHA's: recovery stages the producer's names, and every traversal inside
+# verify has to agree or it reports the payload missing after staging it correctly.
+verify_payload_name() {
+  local wf="$1" sha="$2" binding="$3"
+  if [ -n "$binding" ] && [ "$wf" = ".github/workflows/android-core-arm64.yml" ]; then
+    local b_run b_commit b_main b_legacy b_records
+    if read -r b_run b_commit b_main b_legacy b_records <<<"$(binding_android_fields "$binding")" && [ -n "$b_main" ]; then
+      printf '%s\n' "$b_main"
+      return 0
+    fi
+  fi
+  payload_artifact "$wf" "$sha"
+}
+
 cmd_verify() {
   local dir="" sha="" desktop_dir="" desktop_records="" macos_dmg_dir="" macos_dmg_records="" version="" binding=""
   while [ "$#" -gt 0 ]; do
@@ -1901,7 +1924,7 @@ cmd_verify() {
   local wf binary artifact kind
   for wf in "${TARGET_WORKFLOWS[@]}"; do
     binary="$(target_field "$wf" binary)"
-    artifact="$(payload_artifact "$wf" "$sha")"
+    artifact="$(verify_payload_name "$wf" "$sha" "$binding")"
     if [ -n "$binding" ] && [ "$wf" = ".github/workflows/android-core-arm64.yml" ]; then
       local v_run v_commit v_main v_legacy v_records
       read -r v_run v_commit v_main v_legacy v_records <<<"$(binding_android_fields "$binding")" || die \
@@ -1981,7 +2004,7 @@ cmd_verify() {
   done
   for wf in "${TARGET_WORKFLOWS[@]}"; do
     binary="$(target_field "$wf" binary)"
-    artifact="$(payload_artifact "$wf" "$sha")"
+    artifact="$(verify_payload_name "$wf" "$sha" "$binding")"
     while IFS= read -r f; do
       [ -n "$f" ] || continue
       local ok=0 a
@@ -2670,7 +2693,7 @@ cmd_stage_candidate() {
   }
 
   for wf in "${TARGET_WORKFLOWS[@]}"; do
-    artifact="$(payload_artifact "$wf" "$sha")"
+    artifact="$(verify_payload_name "$wf" "$sha" "$binding")"
     binary="$(target_field "$wf" binary)"
     download_candidate_artifact "$artifact" "release-assets/$binary/$artifact"
     printf '%s\t-\t%s\t-\tcompleted\tsuccess\t%s\t-\t%s\n' \

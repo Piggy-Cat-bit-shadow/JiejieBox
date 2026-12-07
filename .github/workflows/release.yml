@@ -328,6 +328,16 @@ jobs:
           # Published to later steps through the environment so the publish step
           # names the same commit this step verified.
           echo "RELEASE_SHA=$sha" >> "$GITHUB_ENV"
+          # The binding lives in the product tree at the tag, and plan READS it to choose the Android
+          # row, so it has to exist before planning. An earlier version fetched it in the download
+          # step, one step too late: planning then asked the tag SHA for an Android run that a tagged
+          # recovery does not have.
+          gh api "repos/$GITHUB_REPOSITORY/contents/release/android-libbox-binding.json?ref=$RELEASE_SHA" \
+            --jq .content | base64 -d > release-android-binding.json
+          test -s release-android-binding.json || {
+            echo "FAIL: the tagged tree carries no release/android-libbox-binding.json; the Android payload cannot be selected or authorised" >&2
+            exit 1
+          }
           apple_args=()
           if [ -n "$RELEASE_APPLE_RUN_ID" ]; then
             apple_args=(--apple-run-id "$RELEASE_APPLE_RUN_ID" --apple-run-attempt "$RELEASE_APPLE_RUN_ATTEMPT")
@@ -369,14 +379,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          # The binding lives in the product tree at the tag; fetch it so the Android payload can be
-          # selected from the frozen producer run rather than from the tag run.
-          gh api "repos/$GITHUB_REPOSITORY/contents/release/android-libbox-binding.json?ref=$RELEASE_SHA" \
-            --jq .content | base64 -d > release-android-binding.json
-          test -s release-android-binding.json || {
-            echo "FAIL: the tagged tree carries no release/android-libbox-binding.json; the Android payload cannot be selected or authorised" >&2
-            exit 1
-          }
           ./tooling/scripts/ci/release-artifacts.sh download \
             --binding release-android-binding.json \
             --repo "$GITHUB_REPOSITORY" \
