@@ -72,7 +72,7 @@
     "lock_sha256": "db62fb3a91d352798c744427f82278e1a150080fcfe7c6b8e4d6b0696d3275b4"
   },
   "build_inputs": {
-    "count": 3095,
-    "digest": "eb26a7c2ec502503d69291ac609fd709150341dd8ea896ed0b670c0c9abb69db"
+    "count": 1248,
+    "digest": "2c8b40de17f6e9c4e7065b2e14e7facdf2ba94995788c922dd89317ae86d2da8"
   }
 }

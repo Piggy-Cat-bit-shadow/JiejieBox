@@ -225,6 +225,13 @@ def input_digest(root, rev):
             continue
         if any(path.startswith(prefix) for prefix in NON_INPUT_PREFIXES):
             continue
+        # Tests and their fixtures are not compiled into the AAR. A gate that hashed them would fail
+        # every time someone added a test, and would report "the producer is stale" for a change that
+        # cannot move a byte of the artifact.
+        if path.endswith("_test.go"):
+            continue
+        if "/testdata/" in path or path.startswith("testdata/"):
+            continue
         entries.append((path, fields[2].decode("ascii")))
     if not entries:
         raise Failure("no input files at %s; the pathspec set resolved to nothing" % rev)
@@ -644,6 +651,16 @@ def selftest():
 
         case("a structurally empty binding fails", True, m_empty,
              lambda: git(root, "checkout", "-q", "--", BINDING_PATH))
+
+        # A test file is not an AAR input: adding one must not make a valid producer look stale.
+        before_test, _ = input_digest(root, "HEAD")
+        write(os.path.join(root, "protocol", "extra_test.go"), "package protocol\n")
+        commit_all(root, "add a test file")
+        after_test, _ = input_digest(root, "HEAD")
+        ok = before_test == after_test
+        print("%s  self-test: adding a _test.go file does not move the digest" % ("PASS" if ok else "FAIL"))
+        if not ok:
+            failures += 1
 
         # And the exclusions must actually hold: re-binding and moving release bookkeeping must not
         # move the digest, or a valid producer would look stale every time a pin moves.
