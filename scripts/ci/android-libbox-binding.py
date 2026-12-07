@@ -172,6 +172,10 @@ def is_build_input(path):
         return False
     if "/testdata/" in path or path.startswith("testdata/"):
         return False
+    if path.lower().endswith((".c", ".h", ".cc", ".cpp", ".s", ".syso")):
+        # Native sources are compiled wherever they live; a header under `scripts/` that a cgo file
+        # includes changes the artifact just as much as one under `protocol/`.
+        return not path.startswith("clients/")
     for prefix in ("test/", "clients/", "release/", "scripts/", "docs/", "e2e/"):
         if path.startswith(prefix):
             return False
@@ -718,6 +722,42 @@ def selftest():
 
 
 
+
+def _go_pattern(pattern):
+    """Translate a Go path.Match pattern into an equivalent regex.
+
+    Go's syntax is NOT fnmatch's: `[^a]` negates and `[!a]` matches `!` or `a`, `*` never crosses a
+    separator and `?` is one non-separator character. Borrowing fnmatch silently inverted that, and
+    an independent review used `[!t]estdata/probe.bin` to make the scanner resolve the hashed
+    `bestdata/` while Go resolved the excluded `testdata/`.
+    """
+    import re as _re
+    out = []
+    index = 0
+    while index < len(pattern):
+        ch = pattern[index]
+        if ch == "*":
+            out.append("[^/]*")
+        elif ch == "?":
+            out.append("[^/]")
+        elif ch == "[":
+            end = pattern.find("]", index + 1)
+            if end < 0:
+                out.append(_re.escape(ch))
+            else:
+                body = pattern[index + 1:end]
+                negate = body.startswith("^")
+                if negate:
+                    body = body[1:]
+                body = body.replace("\\", "\\\\").replace("^", "\\^")
+                out.append("[" + ("^" if negate else "") + body + "]")
+                index = end
+        else:
+            out.append(_re.escape(ch))
+        index += 1
+    return _re.compile("^" + "".join(out) + "$")
+
+
 def _embed_matches(tracked, base, token):
     """Files a `//go:embed` pattern names, relative to the repository root.
 
@@ -725,7 +765,6 @@ def _embed_matches(tracked, base, token):
     that exist in the tree are returned, which is what makes the caller's assertion meaningful - a
     pattern that matches nothing is a build error in Go, not a pass here.
     """
-    import fnmatch
     prefix = (base + "/") if base else ""
     out = []
     # `//go:embed all:dir` embeds dot and underscore files too; `//go:embed dir` embeds a whole
@@ -741,8 +780,9 @@ def _embed_matches(tracked, base, token):
                 if path.startswith(root_dir):
                     out.append(path)
             return out
+        matcher = _go_pattern(prefix + token)
         for path in tracked:
-            if fnmatch.fnmatch(path, prefix + token):
+            if matcher.match(path):
                 out.append(path)
         return out
     literal = prefix + token
@@ -812,7 +852,10 @@ def covers(root, rev, dependency_list_path, require_native=False, require_embed=
             # Only the trees the AAR build can compile. `scripts/` holds CI probes with their own
             # C sources (an Apple ABI probe, for instance) that no Go package imports; demanding
             # they be hashed would be noise that forces a re-bind whenever a probe changes.
-            if path.startswith(("scripts/", "docs/", "clients/", "release/", "test/", "e2e/")):
+            # Only the client submodules are out of reach. A cgo source anywhere else can include a
+            # header from anywhere else - an independent review reached a header under `scripts/`
+            # and changed the preprocessor result without moving the digest.
+            if path.startswith("clients/"):
                 continue
             native.append(path)
         _, native_entries = input_digest(root, rev)
@@ -1048,7 +1091,12 @@ def main():
         print("digest %s" % digest)
         print("files  %d" % len(entries))
         for path, blob in entries:
-            print("  %s %s" % (blob[:12], path))
+            # A path the console cannot encode aborted the whole listing with OSError; a diagnostic
+            # command must not die while printing its own output.
+            try:
+                print("  %s %s" % (blob[:12], path))
+            except OSError:
+                print("  %s %s" % (blob[:12], path.encode("ascii", "backslashreplace").decode("ascii")))
         return 0
     if args.command == "verify":
         binding = args.binding or os.path.join(args.root, BINDING_PATH)

@@ -72,10 +72,10 @@
     "lock_sha256": "43f11debaec0077857ddc7c472ef6de5a9b776c7295d5debd0d1758bb32de548"
   },
   "build_inputs": {
-    "count": 2818,
-    "digest": "75132832feb747b40f08e807ee080da4c815bfa08dfbd67c50589a9c9a16e86f",
-    "selection": "fail-closed: every tracked file of the root module except tests/fixtures, the test/ module, client submodules, release/ and scripts/ bookkeeping, docs/ and markdown/licence text; plus the client NDK pin by value (digest), which staging cannot recompute without a submodule checkout (source_digest). Cross-checked against `go list -deps` for both AAR profiles.",
-    "source_count": 2817,
-    "source_digest": "7caf0ebfb0faabaac19594ca63c2baf71de984cd846f5bf0eff0f4f4e4cbd206"
+    "count": 2819,
+    "digest": "a98295f7dedcb290807a6059f40d49859a741a3bc1f07e38b3a0826654b84838",
+    "selection": "fail-closed over the root module: tests and fixtures, the test/ module, client submodules, release/ and scripts/ bookkeeping, docs/ and markdown/licence text are excluded; native sources anywhere outside clients/ are included because a cgo file can include a header from any tree; plus the client NDK pin by value. Cross-checked with go list -deps and a //go:embed scan for both profiles.",
+    "source_count": 2818,
+    "source_digest": "d0476cc3cccfa6459b2244be74ddf57ac59ae74839196471c4d1788429ab521d"
   }
 }

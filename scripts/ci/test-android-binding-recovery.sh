@@ -77,6 +77,19 @@ def emit(text):
     sys.stdout.write(text)
     sys.exit(0)
 
+if args and args[0] == "run" and len(args) > 2 and args[1] == "download":
+    def opt(flag, default=""):
+        return args[args.index(flag) + 1] if flag in args else default
+    name = opt("--name")
+    dest = opt("--dir")
+    if not name or not dest:
+        print("mock-gh: run download needs --name and --dir", file=sys.stderr)
+        sys.exit(93)
+    os.makedirs(dest, exist_ok=True)
+    with open(os.path.join(dest, "payload-from-" + name[:40]), "w") as fh:
+        fh.write("payload")
+    emit("")
+
 if not args or args[0] != "api":
     print("mock-gh: unsupported command %r" % (args,), file=sys.stderr)
     sys.exit(97)
@@ -215,6 +228,28 @@ if grep -q "workflows/1004/runs?head_sha=$TAG_SHA" "$work/calls.log"; then
   failures=$((failures + 1))
 else
   printf 'PASS  %-62s the producer run is the only Android lookup\n' "android is never looked up at the tag SHA"
+fi
+cases=$((cases + 1))
+
+# --- 2b. download materialises the producer's directory, not the tag SHA's ---------------------
+assets="$work/release-assets"
+down_rc=0
+bash "$gate" download --repo owner/repo --plan "$plan" --dir "$assets" \
+  --evidence-dir "$work/evidence" --binding "$BINDING" > "$work/download.log" 2>&1 || down_rc=$?
+report "download with a binding succeeds" 0 "$down_rc" "$(tail -1 "$work/download.log")"
+if [ -d "$assets/libbox.aar/$MAIN_ARTIFACT" ]; then
+  printf 'PASS  %-62s %s\n' "download materialises the producer directory" "$MAIN_ARTIFACT"
+else
+  printf 'FAIL  %-62s no %s under %s (saw: %s)\n' "download materialises the producer directory" \
+    "$MAIN_ARTIFACT" "$assets/libbox.aar" "$(ls "$assets/libbox.aar" 2>/dev/null | tr '\n' ' ')"
+  failures=$((failures + 1))
+fi
+cases=$((cases + 1))
+if [ -e "$assets/libbox.aar/android-core-arm64-$TAG_SHA" ]; then
+  printf 'FAIL  %-62s a tag-SHA directory exists\n' "no tag-SHA directory is created"
+  failures=$((failures + 1))
+else
+  printf 'PASS  %-62s %s\n' "no tag-SHA directory is created" "absent"
 fi
 cases=$((cases + 1))
 

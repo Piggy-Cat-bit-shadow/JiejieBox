@@ -1924,7 +1924,7 @@ cmd_verify() {
   local wf binary artifact kind
   for wf in "${TARGET_WORKFLOWS[@]}"; do
     binary="$(target_field "$wf" binary)"
-    artifact="$(verify_payload_name "$wf" "$sha" "$binding")"
+    artifact="$(verify_payload_name "$wf" "$sha" "${binding:-}")"
     if [ -n "$binding" ] && [ "$wf" = ".github/workflows/android-core-arm64.yml" ]; then
       local v_run v_commit v_main v_legacy v_records
       read -r v_run v_commit v_main v_legacy v_records <<<"$(binding_android_fields "$binding")" || die \
@@ -2004,7 +2004,7 @@ cmd_verify() {
   done
   for wf in "${TARGET_WORKFLOWS[@]}"; do
     binary="$(target_field "$wf" binary)"
-    artifact="$(verify_payload_name "$wf" "$sha" "$binding")"
+    artifact="$(verify_payload_name "$wf" "$sha" "${binding:-}")"
     while IFS= read -r f; do
       [ -n "$f" ] || continue
       local ok=0 a
@@ -2693,7 +2693,7 @@ cmd_stage_candidate() {
   }
 
   for wf in "${TARGET_WORKFLOWS[@]}"; do
-    artifact="$(verify_payload_name "$wf" "$sha" "$binding")"
+    artifact="$(verify_payload_name "$wf" "$sha" "${binding:-}")"
     binary="$(target_field "$wf" binary)"
     download_candidate_artifact "$artifact" "release-assets/$binary/$artifact"
     printf '%s\t-\t%s\t-\tcompleted\tsuccess\t%s\t-\t%s\n' \

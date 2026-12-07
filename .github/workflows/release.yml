@@ -332,7 +332,10 @@ jobs:
           # row, so it has to exist before planning. An earlier version fetched it in the download
           # step, one step too late: planning then asked the tag SHA for an Android run that a tagged
           # recovery does not have.
-          gh api "repos/$GITHUB_REPOSITORY/contents/release/android-libbox-binding.json?ref=$RELEASE_SHA" \
+          # `$RELEASE_SHA` is written to $GITHUB_ENV a few lines above and would only be available to
+          # LATER steps; expanding it here aborted this step with "RELEASE_SHA: unbound variable"
+          # under `set -u`. The step already has the commit in `$sha`.
+          gh api "repos/$GITHUB_REPOSITORY/contents/release/android-libbox-binding.json?ref=$sha" \
             --jq .content | base64 -d > release-android-binding.json
           test -s release-android-binding.json || {
             echo "FAIL: the tagged tree carries no release/android-libbox-binding.json; the Android payload cannot be selected or authorised" >&2
