@@ -213,6 +213,10 @@ type w8Relay struct {
 	scope   *adapter.Scope
 	dialer  *w8ProbeDialer
 	budget  *resourceguard.GrowthBudget
+	// guard and level are what the budget reads pressure from. They are kept so a scenario
+	// can PUBLISH a level instead of only storing one; see setLevel.
+	guard *resourceguard.Guard
+	level *atomic.Int32
 }
 
 func w8NewRelay(t *testing.T, pressure *atomic.Int32) *w8Relay {
@@ -245,6 +249,8 @@ func w8NewRelay(t *testing.T, pressure *atomic.Int32) *w8Relay {
 		scope:   scope,
 		dialer:  &w8ProbeDialer{pending: make(chan net.Conn, 4096)},
 		budget:  budget,
+		guard:   guard,
+		level:   pressure,
 	}
 	t.Cleanup(func() {
 		_ = manager.Close()
@@ -274,6 +280,31 @@ func (r *w8Relay) connect(t *testing.T, pair *w8RelayPair, class trafficclass.Cl
 			Destination:  M.ParseSocksaddrHostPort("w8.measure.example", 443),
 			TrafficClass: class,
 		}, nil)
+}
+
+// setLevel moves the harness's pressure source to level and PUBLISHES it through the
+// production guard, then waits until the budget reports that level.
+//
+// Storing the harness's atomic alone is not enough, and that was a defect in this harness:
+// the budget's pressure source is Guard.Level, which reports the level the guard has
+// PUBLISHED ("READING HAS NO SIDE EFFECT"; guard.go). Publication happens in Advance,
+// which is what AcquireFor calls on every expensive creation. A scenario that only stored
+// the atomic therefore left the budget at LevelNormal for its whole run - the Armed and
+// Critical branches were never taken, and the "must be refused" assertions were measuring
+// an unarmed budget that had 256 free units, not 128.
+//
+// A rise publishes on the first Advance; a fall waits DemoteAfter (1ms in this harness),
+// so the loop advances until the budget observes the new level.
+func (r *w8Relay) setLevel(t *testing.T, level resourceguard.Level) {
+	t.Helper()
+	if r.guard == nil || r.level == nil {
+		t.Fatal("setLevel on a relay built without a pressuring guard")
+	}
+	r.level.Store(int32(level))
+	w8WaitFor(t, 5*time.Second, "the guard to publish "+level.String(), func() bool {
+		r.guard.Advance()
+		return r.budget.Stats().Level == level
+	})
 }
 
 // ---------------------------------------------------------------------------
@@ -754,8 +785,10 @@ func TestW8W2Pressure(t *testing.T) {
 	}()
 
 	var level atomic.Int32
-	level.Store(int32(resourceguard.LevelArmed))
 	relay := w8NewRelay(t, &level)
+	// Arming must go through the guard, or the budget keeps reading LevelNormal and the
+	// whole scenario measures an unarmed cap (see setLevel).
+	relay.setLevel(t, resourceguard.LevelArmed)
 	row["armed_initial"] = w8StatsRow("armed", relay.budget.Stats())
 
 	// Fill the Armed ordinary cap with grown directions. Each flow uploads past the copy
@@ -806,7 +839,7 @@ func TestW8W2Pressure(t *testing.T) {
 	require.Greater(t, reservedStats.ReservedInUse, 0, "the interactive direction was charged to the ordinary cap, not the reserve")
 
 	// Pressure rises to Critical: no new growth, and no existing permit is revoked.
-	level.Store(int32(resourceguard.LevelCritical))
+	relay.setLevel(t, resourceguard.LevelCritical)
 	criticalBefore := relay.budget.Stats()
 	require.Equal(t, reservedStats.InUse, criticalBefore.InUse,
 		"raising pressure revoked an existing grown direction; the buffer is still live")
@@ -826,10 +859,7 @@ func TestW8W2Pressure(t *testing.T) {
 	require.Equal(t, criticalBefore.InUse, criticalStats.InUse, "Critical revoked or added permits")
 
 	// Recovery: back to Normal, a fresh direction grows again once permits return.
-	level.Store(int32(resourceguard.LevelNormal))
-	w8WaitFor(t, 5*time.Second, "the guard to demote to Normal", func() bool {
-		return relay.budget.Stats().Level == resourceguard.LevelNormal
-	})
+	relay.setLevel(t, resourceguard.LevelNormal)
 	for _, pair := range held {
 		pair.close()
 	}
@@ -866,8 +896,10 @@ func TestW8W2Pressure(t *testing.T) {
 // the ordinary cap.
 func TestW8W2Geometry(t *testing.T) {
 	var level atomic.Int32
-	level.Store(int32(resourceguard.LevelCritical))
 	relay := w8NewRelay(t, &level)
+	// Critical must be PUBLISHED through the guard, or the ordinary control below runs at
+	// LevelNormal and the assertion would pass for the wrong reason.
+	relay.setLevel(t, resourceguard.LevelCritical)
 
 	row := map[string]any{"case": "w2", "scenario": "geometry"}
 	defer func() {
@@ -877,7 +909,11 @@ func TestW8W2Geometry(t *testing.T) {
 		w8Emit(t, row)
 	}()
 
-	size := w8EnvInt(t, "W8_GEOMETRY_BYTES", 200<<10)
+	// Large enough to CROSS bufio.DefaultIncreaseBufferAfter (512000), which is the only
+	// point at which an ordinary direction asks the seam. At 200 KiB the control below
+	// never reached the growth boundary, so "did not expand" would have held even with no
+	// budget installed at all: it was a vacuous control.
+	size := w8EnvInt(t, "W8_GEOMETRY_BYTES", 700<<10)
 
 	// Control: ordinary direction at Critical must not grow.
 	ordinary := w8NewPair(t, true)
