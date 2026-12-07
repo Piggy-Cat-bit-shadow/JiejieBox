@@ -296,6 +296,23 @@ else
 fi
 cases=$((cases + 1))
 
+# --- the OTHER entry: no binding at all -------------------------------------------------------
+# The task book asks both entry points to be covered, and this is the one that is easy to lose:
+# without a binding the gate must fall back to the tag-SHA lookup and refuse with something an
+# operator can act on. What it must never do is abort inside the shell - `set -u` on an unset
+# binding variable is the exact failure that took the staging path down once already.
+rc=0
+bash "$gate" plan --repo owner/repo --sha "$TAG_SHA" --out "$work/plan-nobind.tsv" \
+  --interval 1 --timeout 5 > "$work/plan-nobind.log" 2>&1 || rc=$?
+nobind_log="$(cat "$work/plan-nobind.log" 2>/dev/null || true)"
+if [ "$rc" -ne 0 ] && [ -n "$nobind_log" ] && ! printf '%s' "$nobind_log" | grep -qiE 'unbound variable|parameter not set'; then
+  printf 'PASS  %-62s exit %s: %s\n' "plan without a binding refuses without a shell abort" "$rc" "$(tail -1 "$work/plan-nobind.log")"
+else
+  printf 'FAIL  %-62s exit %s log=%s\n' "plan without a binding refuses without a shell abort" "$rc" "$nobind_log"
+  failures=$((failures + 1))
+fi
+cases=$((cases + 1))
+
 printf '\n%d passed, %d failed\n' "$((cases - failures))" "$failures"
 _suite_verdict_printed=1
 [ "$failures" -eq 0 ] || exit 1
