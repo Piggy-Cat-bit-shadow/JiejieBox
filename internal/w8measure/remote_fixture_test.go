@@ -50,7 +50,7 @@ import (
 
 // The URL is fixed across processes on purpose: the artifact key is derived from it.
 const (
-	w8RuleSetURL = "https://rules.w8-measure.invalid/rule-set"
+	w8RuleSetURL  = "https://rules.w8-measure.invalid/rule-set"
 	w8ProviderURL = "https://nodes.w8-measure.invalid/subscription"
 )
 
@@ -235,7 +235,7 @@ func (t *w8Transport) RoundTrip(request *http.Request) (*http.Response, error) {
 }
 
 func (t *w8Transport) CloseIdleConnections() { t.base.CloseIdleConnections() }
-func (t *w8Transport) Reset()               { t.base.CloseIdleConnections() }
+func (t *w8Transport) Reset()                { t.base.CloseIdleConnections() }
 
 type w8HTTPClientManager struct {
 	adapter.HTTPClientManager

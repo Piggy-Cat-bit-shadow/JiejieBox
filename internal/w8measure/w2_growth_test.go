@@ -55,8 +55,8 @@ import (
 	"github.com/sagernet/sing-box/common/trafficclass"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/route"
-	M "github.com/sagernet/sing/common/metadata"
 	"github.com/sagernet/sing/common/buf"
+	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 
 	"github.com/stretchr/testify/require"
@@ -229,7 +229,7 @@ func w8NewRelay(t *testing.T, pressure *atomic.Int32) *w8Relay {
 			// The harness flips pressure levels inside one process; a production-length
 			// demotion window would only make the A/B slower, not more faithful. The
 			// BUDGET's derivation from the level is the product code under test.
-			DemoteAfter:      time.Millisecond,
+			DemoteAfter:     time.Millisecond,
 			StarvationAfter: time.Second,
 		}, func() resourceguard.Level {
 			return resourceguard.Level(pressure.Load())
@@ -446,18 +446,18 @@ func w8WaitFor(t *testing.T, timeout time.Duration, what string, condition func(
 
 func w8StatsRow(prefix string, stats resourceguard.GrowthStats) map[string]any {
 	return map[string]any{
-		prefix + "_level":            stats.Level.String(),
-		prefix + "_flows":            stats.Flows,
-		prefix + "_reserve":          stats.Reserve,
-		prefix + "_in_use":           stats.InUse,
-		prefix + "_reserved_in_use":  stats.ReservedInUse,
-		prefix + "_peak":             stats.Peak,
-		prefix + "_granted":          stats.Granted,
-		prefix + "_released":         stats.Released,
-		prefix + "_refused":          stats.Refused,
-		prefix + "_geometry_needed":  stats.GeometryNeeded,
-		prefix + "_double_releases":  stats.DoubleReleases,
-		prefix + "_identity_holds":   stats.InUse == int(stats.Granted-stats.Released),
+		prefix + "_level":           stats.Level.String(),
+		prefix + "_flows":           stats.Flows,
+		prefix + "_reserve":         stats.Reserve,
+		prefix + "_in_use":          stats.InUse,
+		prefix + "_reserved_in_use": stats.ReservedInUse,
+		prefix + "_peak":            stats.Peak,
+		prefix + "_granted":         stats.Granted,
+		prefix + "_released":        stats.Released,
+		prefix + "_refused":         stats.Refused,
+		prefix + "_geometry_needed": stats.GeometryNeeded,
+		prefix + "_double_releases": stats.DoubleReleases,
+		prefix + "_identity_holds":  stats.InUse == int(stats.Granted-stats.Released),
 	}
 }
 
@@ -468,14 +468,14 @@ func w8StatsRow(prefix string, stats resourceguard.GrowthStats) map[string]any {
 // w8BulkTransfer streams size bytes in BOTH directions of one bulk flow, measures wall
 // time, verifies both payload hashes, and returns the digest and per-direction counters.
 type w8BulkResult struct {
-	elapsed       time.Duration
-	uploadDigest  string
-	downloadDigest string
-	uploadReads   int
-	uploadGrown   int
-	uploadExpanded int
-	downloadReads int
-	downloadGrown int
+	elapsed          time.Duration
+	uploadDigest     string
+	downloadDigest   string
+	uploadReads      int
+	uploadGrown      int
+	uploadExpanded   int
+	downloadReads    int
+	downloadGrown    int
 	downloadExpanded int
 }
 
@@ -741,8 +741,8 @@ func TestW8W2Pressure(t *testing.T) {
 	size := w8EnvInt(t, "W8_PRESSURE_BYTES", 700<<10)
 
 	row := map[string]any{
-		"case":          "w2",
-		"scenario":      "pressure",
+		"case":           "w2",
+		"scenario":       "pressure",
 		"pressure_flows": flows,
 		"pressure_bytes": size,
 	}
@@ -920,4 +920,3 @@ func TestW8W2Geometry(t *testing.T) {
 	row["final_goroutines"] = runtime.NumGoroutine()
 	require.Zero(t, finalStats.DoubleReleases)
 }
-

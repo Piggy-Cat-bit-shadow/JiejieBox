@@ -80,16 +80,16 @@ func w8ReadMem() w8Mem {
 // w8Proc is one process-level sample. The OS counters are read from the kernel, not
 // inferred from Go allocations.
 type w8Proc struct {
-	RSS       uint64 `json:"rss"`
-	PeakRSS   uint64 `json:"peak_rss"`
-	ReadOps   uint64 `json:"read_ops"`
-	WriteOps  uint64 `json:"write_ops"`
-	ReadBytes uint64 `json:"read_bytes"`
+	RSS        uint64 `json:"rss"`
+	PeakRSS    uint64 `json:"peak_rss"`
+	ReadOps    uint64 `json:"read_ops"`
+	WriteOps   uint64 `json:"write_ops"`
+	ReadBytes  uint64 `json:"read_bytes"`
 	WriteBytes uint64 `json:"write_bytes"`
-	HandleCnt uint64 `json:"handles"`
-	MemOK     bool   `json:"mem_ok"`
-	IOOK      bool   `json:"io_ok"`
-	HandleOK  bool   `json:"handle_ok"`
+	HandleCnt  uint64 `json:"handles"`
+	MemOK      bool   `json:"mem_ok"`
+	IOOK       bool   `json:"io_ok"`
+	HandleOK   bool   `json:"handle_ok"`
 }
 
 func w8ReadProc() w8Proc {

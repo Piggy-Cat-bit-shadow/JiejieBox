@@ -36,8 +36,8 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/artifact"
-	"github.com/sagernet/sing-box/route/rule"
 	C "github.com/sagernet/sing-box/constant"
+	"github.com/sagernet/sing-box/route/rule"
 
 	"github.com/stretchr/testify/require"
 )

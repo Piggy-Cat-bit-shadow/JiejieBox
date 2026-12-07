@@ -1,0 +1,17 @@
+# Line endings for the files a runner executes.
+#
+# `release.yml` is currently 628/628 CRLF lines and its current blob has no execution
+# history on any runner. A CRLF line ending inside a `run:` block or a step name is the
+# kind of difference that makes a reviewed file behave differently from the file that
+# runs. `text eol=lf` makes every checkout write these files with LF, so the bytes a
+# review reads and the bytes a runner executes are the same without rewriting history.
+#
+# The stored blobs are left as they are: this file changes what is checked out, not what
+# is committed, so an unrelated whitespace churn does not enter a release candidate.
+*.sh          text eol=lf
+*.bash        text eol=lf
+*.py          text eol=lf
+*.yml         text eol=lf
+*.yaml        text eol=lf
+.github/**    text eol=lf
+scripts/**    text eol=lf
