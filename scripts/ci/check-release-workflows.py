@@ -419,12 +419,18 @@ def check_source_verify():
     push = on.get("push") or {}
     pr = on.get("pull_request") or {}
     ign = push.get("paths-ignore") or []
-    report("source verify: report-only markdown is ignored on push",
-           ign == ["*.md"], str(ign))
+    # `KNOWLEDGE/**` joined the list deliberately: a knowledge-base commit is a report and cannot
+    # move anything the build matrix measures, and running the 40-minute matrix for it made doc
+    # uploads expensive. The knowledge pages are still gated - maintenance-ledger.yml triggers on
+    # `KNOWLEDGE/**` and runs check-knowledge-facts.py - so this does not leave them unchecked.
+    # `docs/` stays forbidden: part of it is parsed by release scripts as release input.
+    expected_ignore = ["*.md", "KNOWLEDGE/**"]
+    report("source verify: report-only markdown and the knowledge base are ignored on push",
+           ign == expected_ignore, str(ign))
     report("source verify: the same filter applies to pull_request",
            (pr.get("paths-ignore") or []) == ign, str(pr.get("paths-ignore")))
-    report("source verify: the filter cannot reach the machine-read docs",
-           not any(p.startswith("docs") or p.startswith("KNOWLEDGE") or p == "**" for p in ign),
+    report("source verify: the filter cannot reach the machine-read release docs",
+           not any(p.startswith("docs") or p == "**" for p in ign),
            str(ign))
     report("source verify: the filter cannot reach source identity",
            not any(p in (".gitmodules", "clients/**", "clients/*", "go.mod", "go.sum",

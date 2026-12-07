@@ -34,10 +34,14 @@ name: Android libbox binding
 on:
   push:
     branches: [testing]
-    # No `paths:` filter, deliberately. The binding's input set is fail-closed over the whole root
-    # module, so an ordinary Go or cgo change can invalidate it; a narrow filter was itself part of
-    # the hole an independent recheck found ("the dedicated binding workflow's push paths still omit
-    # ordinary Go and C changes"). This job takes ~2 minutes and builds nothing.
+    # No `paths:` allowlist, deliberately: the binding's input set is fail-closed over the whole
+    # root module, so an ordinary Go or cgo change can invalidate it, and a narrow allowlist was
+    # itself part of the hole an independent recheck found. `paths-ignore` is the right shape
+    # instead - everything that can move a byte triggers, and a report-only commit does not pay
+    # for a job that builds nothing.
+    paths-ignore:
+      - "*.md"
+      - "KNOWLEDGE/**"
   workflow_dispatch:
     inputs:
       producer_run_id:

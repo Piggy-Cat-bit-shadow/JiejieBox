@@ -67,8 +67,13 @@ on:
     # None of those is listed here, because `paths-ignore` is a subtractive filter: anything
     # not named still triggers. The list below is therefore the COMPLETE set of paths allowed
     # to skip Verify, and it is short on purpose.
+    # A KNOWLEDGE-only commit is a report: it cannot change what the benchmarks and the build
+    # matrix measure, and running them for it is what made doc uploads cost 40 minutes. The
+    # knowledge-base consistency gate lives in maintenance-ledger.yml and still runs on
+    # `KNOWLEDGE/**`, so skipping Verify here does not leave those pages unchecked.
     paths-ignore:
       - "*.md"
+      - "KNOWLEDGE/**"
   pull_request:
     # The same filter, for the same reason and with the same exclusions: a pull request that
     # only adds a report does not need a 40-minute build matrix, and a pull request that
@@ -76,6 +81,7 @@ on:
     # those, since they live under `docs/fork/`.
     paths-ignore:
       - "*.md"
+      - "KNOWLEDGE/**"
   workflow_dispatch:
 
 permissions:
