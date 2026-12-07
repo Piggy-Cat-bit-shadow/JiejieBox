@@ -196,7 +196,8 @@ jobs:
             ./common/runtimecoord ./common/sniff ./common/srs ./common/tlsfragment \
             ./common/trafficcontrol ./common/urltest \
             ./experimental/cachefile ./experimental/clashapi ./experimental/deprecated \
-            ./internal/memmetrics ./internal/testport ./log ./provider/local ./provider/parser \
+            ./internal/memmetrics ./internal/testport ./internal/w8measure ./log \
+            ./provider/local ./provider/parser \
             ./release/config ./scripts/bench/benchstat ./scripts/bench/memmatrix \
             ./scripts/bench/memsummary
 
