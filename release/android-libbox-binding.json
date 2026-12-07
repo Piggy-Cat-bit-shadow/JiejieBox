@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "_comment": [
+    "The authoritative Android binding: which kernel run's AARs this release ships, and which",
+    "client commit consumes them. P (producer) and C (consumer) are named independently - neither",
+    "is derived from the other - so the release chain is not a fixed point problem.",
+    "",
+    "Why a run id and not just a revision: the Android AAR is not bit-reproducible across kernel",
+    "commits. LinkerFlags embeds constant.Version, whose value comes from `git describe` and",
+    "therefore carries the commit; identical sources at two kernel commits yield two digests. A",
+    "lock that named only a revision could never match the AAR rebuilt by the next commit. That is",
+    "the mismatch an independent pre-launch review reproduced as DEP-01.",
+    "",
+    "`build_inputs.digest` is what keeps this honest: it hashes every tracked file the AAR build",
+    "reads (the android-core-arm64.yml path filter, minus release/, scripts/, docs/, clients/,",
+    "e2e/ and test/, which never reach the bytes). A release may ship P's bytes only while its own",
+    "AAR inputs still hash to this value; the checker recomputes it on the release tree and fails",
+    "when it differs.",
+    "",
+    "Verification: scripts/ci/android-libbox-binding.py verify"
+  ],
+  "producer": {
+    "commit": "0e0c2168dc09d9c82255269a61aadaab8a43aa0e",
+    "repository": "Piggy-Cat-bit-shadow/JiejieBox",
+    "workflow": ".github/workflows/android-core-arm64.yml",
+    "run_id": 47743140645,
+    "run_attempt": 1,
+    "run_url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47743140645",
+    "manifest": {
+      "artifact": "android-core-arm64-records-0e0c2168dc09d9c82255269a61aadaab8a43aa0e",
+      "file": "android-libbox-manifest.json",
+      "sha256": "eae9d4d32ceeaabff2aa2ec3180dd13fdd67bd6a7b4d7efc9a74a78240e80059",
+      "bytes": 2372
+    },
+    "provenance": {
+      "artifact": "android-core-arm64-records-0e0c2168dc09d9c82255269a61aadaab8a43aa0e",
+      "file": "libbox.provenance",
+      "sha256": "c1aec074e5075c9eed64153ffa5688a9680589434bf9c47990212bf4b49e62a0"
+    },
+    "toolchain": {
+      "go_version": "go1.27.4 linux/amd64",
+      "gomobile_version": "v0.1.12",
+      "ndk_version": "28.0.13004108"
+    },
+    "artifacts": [
+      {
+        "variant": "android-main",
+        "artifact": "android-core-arm64-0e0c2168dc09d9c82255269a61aadaab8a43aa0e",
+        "file": "libbox.aar",
+        "build_profile": "android-main",
+        "abi": "android/arm64",
+        "bytes": 31807830,
+        "sha256": "24c445189a90b024c6b57c7bdeb38eb22ba6b5cf745be9c95c99716f89397077"
+      },
+      {
+        "variant": "android-legacy",
+        "artifact": "android-core-arm64-legacy-0e0c2168dc09d9c82255269a61aadaab8a43aa0e",
+        "file": "libbox-legacy.aar",
+        "build_profile": "android-legacy",
+        "abi": "android/arm64",
+        "bytes": 26576194,
+        "sha256": "0a9855a5762e6a7a7f3cffed62a28ea681477993769e21d54d2ab63a510755ff"
+      }
+    ]
+  },
+  "consumer": {
+    "path": "clients/android",
+    "repository": "Piggy-Cat-bit-shadow/sing-box-for-android",
+    "branch": "main",
+    "commit": "41527e2679bf1622b378469ad65dcb8b5aab6808",
+    "lock": "libbox.lock.properties",
+    "lock_sha256": "db62fb3a91d352798c744427f82278e1a150080fcfe7c6b8e4d6b0696d3275b4"
+  },
+  "build_inputs": {
+    "count": 3095,
+    "digest": "eb26a7c2ec502503d69291ac609fd709150341dd8ea896ed0b670c0c9abb69db"
+  }
+}

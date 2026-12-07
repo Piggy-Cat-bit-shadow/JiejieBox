@@ -1,0 +1,162 @@
+name: Android libbox binding
+
+# DEP-01: prove the kernel's Android AARs and the client that packages them are one chain.
+#
+# # The problem this gate closes
+#
+# The Android AAR is not bit-reproducible across kernel commits: LinkerFlags embeds
+# `constant.Version`, whose value comes from `git describe` and therefore carries the commit. The
+# same sources at two kernel commits produce two different digests. `clients/android` records the
+# AARs it packages in `libbox.lock.properties`, and that lock lives in a repository whose gitlink is
+# committed in this one - so "commit the digests, then build at the commit that contains them" is a
+# fixed point that cannot exist. An independent pre-launch review reproduced exactly that as DEP-01:
+# the pinned lock named one producer commit and digest pair while the candidate AARs were a
+# different pair, and nothing in the tree compared them.
+#
+# `release/android-libbox-binding.json` breaks the cycle by freezing the producer: kernel commit +
+# run id + attempt + the exact bytes that run published, plus the client commit that records them
+# and a digest over the AAR build inputs. This workflow runs the checker on it, in both halves:
+#
+#   * the STATIC half needs only this repository - binding vs source-lock vs gitlink vs the client
+#     lock vs the AAR build-input digest. It runs on every push that can change any of those.
+#   * the FULL half additionally downloads the frozen producer run's own records and payloads and
+#     hashes the bytes. It runs here too, because the producer is a fixed run that is always
+#     identifiable - a gate that only checks metadata is the gate DEP-01 got past.
+#
+# What this does NOT do: it does not change which bytes the kernel release stages. The release
+# workflow still rebuilds the AARs at its own commit (`.github/workflows/kernel-release.yml`
+# `android:` calls this repository's AAR builder), and `scripts/ci/release-artifacts.sh` refuses a
+# payload whose BUILD-INFO `git_commit` is not the release SHA. Consuming the frozen producer
+# instead is a change to that release contract and needs an explicit owner decision; until then this
+# gate makes the drift visible instead of silent. See
+# `docs/RELEASE-PLAYBOOK.md` and the DEP-01 section of the round's evidence for the comparison.
+
+on:
+  push:
+    branches: [testing]
+    paths:
+      - 'release/android-libbox-binding.json'
+      - 'release/source-lock.json'
+      - 'scripts/ci/android-libbox-binding.py'
+      - 'scripts/ci/check-android-client-libbox-lock.py'
+      - '.github/workflows/android-libbox-binding.yml'
+  workflow_dispatch:
+    inputs:
+      producer_run_id:
+        description: 'Kernel run whose AARs the binding must name (defaults to the binding itself)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: android-libbox-binding-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
+jobs:
+  binding:
+    name: Android libbox binding
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      # The lock lives inside the submodule, and only that submodule: an uninitialised checkout has
+      # no libbox.lock.properties, and clients/apple is a large submodule with signing state this
+      # gate has no business touching.
+      - name: Check out the Android client submodule
+        run: |
+          set -euo pipefail
+          git submodule update --init --depth 1 clients/android
+          test -f clients/android/libbox.lock.properties || {
+            echo "FAIL: clients/android/libbox.lock.properties is missing; the consumer half cannot be read" >&2
+            exit 1
+          }
+          echo "client at $(git -C clients/android rev-parse HEAD)"
+
+      - name: The checker's own negative controls
+        run: python3 scripts/ci/android-libbox-binding.py selftest
+
+      - name: Resolve the frozen producer from the binding
+        id: producer
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          binding = json.load(open("release/android-libbox-binding.json", encoding="utf-8"))
+          producer = binding["producer"]
+          print("commit=%s" % producer["commit"])
+          print("run_id=%s" % producer["run_id"])
+          print("run_attempt=%s" % producer["run_attempt"])
+          print("expected_artifact_main=%s" % producer["artifacts"][0]["artifact"])
+          print("expected_artifact_legacy=%s" % producer["artifacts"][1]["artifact"])
+          print("records=%s" % producer["manifest"]["artifact"])
+          PY
+          cat "$GITHUB_OUTPUT" | tail -7
+
+      # A dispatch may ask for a different run; it must be the one the binding names, and the check
+      # below fails if it is not. There is no mode in which an arbitrary run is accepted.
+      - name: Download the frozen producer's records and payloads
+        run: |
+          set -euo pipefail
+          requested="${{ inputs.producer_run_id }}"
+          run_id="${{ steps.producer.outputs.run_id }}"
+          if [ -n "$requested" ] && [ "$requested" != "$run_id" ]; then
+            echo "FAIL: dispatch requested run $requested but the binding names $run_id." >&2
+            echo "      Re-binding means rewriting release/android-libbox-binding.json, not bypassing it." >&2
+            exit 1
+          fi
+          mkdir -p producer
+          gh run download "$run_id" \
+            --repo "$GITHUB_REPOSITORY" \
+            --dir producer \
+            --pattern 'android-core-arm64*'
+          find producer -type f -printf '%p %s\n' | sort
+
+      - name: Verify the whole chain on the producer's own bytes
+        run: |
+          set -euo pipefail
+          records="producer/${{ steps.producer.outputs.records }}"
+          main_dir="producer/${{ steps.producer.outputs.expected_artifact_main }}"
+          legacy_dir="producer/${{ steps.producer.outputs.expected_artifact_legacy }}"
+          python3 scripts/ci/android-libbox-binding.py verify \
+            --root . \
+            --client-tree clients/android \
+            --manifest "$records/android-libbox-manifest.json" \
+            --aar "$main_dir/libbox.aar" \
+            --aar-legacy "$legacy_dir/libbox-legacy.aar" \
+            --expected-producer "${{ steps.producer.outputs.commit }}"
+
+      # The lock-vs-manifest checker the client's Gradle gate cannot run: it compares a committed
+      # lock against a producer's published manifest, which is the cross-artifact question.
+      - name: Cross-check the lock against the producer manifest
+        run: |
+          set -euo pipefail
+          records="producer/${{ steps.producer.outputs.records }}"
+          main_dir="producer/${{ steps.producer.outputs.expected_artifact_main }}"
+          legacy_dir="producer/${{ steps.producer.outputs.expected_artifact_legacy }}"
+          python3 scripts/ci/check-android-client-libbox-lock.py \
+            --manifest "$records/android-libbox-manifest.json" \
+            --lock clients/android/libbox.lock.properties \
+            --aar "$main_dir/libbox.aar" \
+            --aar-legacy "$legacy_dir/libbox-legacy.aar" \
+            --expected-core-sha "${{ steps.producer.outputs.commit }}"
+
+      - name: Report
+        if: always()
+        run: |
+          {
+            echo "## Android libbox binding"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| producer commit | \`${{ steps.producer.outputs.commit }}\` |"
+            echo "| producer run | \`${{ steps.producer.outputs.run_id }}\` attempt \`${{ steps.producer.outputs.run_attempt }}\` |"
+            echo "| consumer commit | \`$(git rev-parse HEAD:clients/android)\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
