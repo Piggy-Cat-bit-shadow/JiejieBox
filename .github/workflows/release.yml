@@ -368,7 +368,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          # The binding lives in the product tree at the tag; fetch it so the Android payload can be
+          # selected from the frozen producer run rather than from the tag run.
+          gh api "repos/$GITHUB_REPOSITORY/contents/release/android-libbox-binding.json?ref=$RELEASE_SHA" \
+            --jq .content | base64 -d > release-android-binding.json
           ./tooling/scripts/ci/release-artifacts.sh download \
+            --binding release-android-binding.json \
             --repo "$GITHUB_REPOSITORY" \
             --plan release-plan/runs.tsv \
             --dir release-assets \

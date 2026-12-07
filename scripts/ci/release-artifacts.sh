@@ -720,7 +720,7 @@ $(printf '      %s\n' $bad)      A run whose job was skipped or failed did not p
 # ---------------------------------------------------------------------------
 
 cmd_download() {
-  local repo="" plan="" dir="" evidence_dir=""
+  local repo="" plan="" dir="" evidence_dir="" binding=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --repo) repo="${2:-}"; shift 2 ;;
@@ -730,6 +730,10 @@ cmd_download() {
       # --dir: the payload tree is what becomes the published tarballs, and the whole point of
       # the split is that evidence must never be able to reach it.
       --evidence-dir) evidence_dir="${2:-}"; shift 2 ;;
+      # Tagged recovery: the Android payload is the FROZEN PRODUCER's bytes, which live in that
+      # run, not in the tag's run and not under the tag's SHA in their artifact name. Without this
+      # the recovery path can only fail the binding check - safe, but it cannot ship Android at all.
+      --binding) binding="${2:-}"; shift 2 ;;
       *) die "download: unknown argument '$1'" ;;
     esac
   done
@@ -762,6 +766,22 @@ cmd_download() {
       artifact name). Re-run 'plan' with this version of the gate:
       $row"
     IFS=$'\t' read -r wf wfid rid rnum status conclusion sha url artifact <<<"$row"
+    # The android row is re-pointed at the frozen producer when a binding is supplied.
+    if [ -n "$binding" ] && [ "$wf" = ".github/workflows/android-core-arm64.yml" ]; then
+      local bound_run bound_commit bound_main bound_legacy
+      read -r bound_run bound_commit bound_main bound_legacy <<<"$(python3 - "$binding" <<'PY'
+import json, sys
+b = json.load(open(sys.argv[1], encoding='utf-8'))
+print(b["producer"]["run_id"], b["producer"]["commit"],
+      b["producer"]["artifacts"][0]["artifact"], b["producer"]["artifacts"][1]["artifact"])
+PY
+)"
+      [ -n "$bound_run" ] || die "the binding at $binding names no producer run; it is not the file this gate reads"
+      note "android: the binding pins producer run $bound_run at $bound_commit; downloading that instead of run $rid"
+      rid="$bound_run"
+      artifact="$bound_main"
+      sha="$bound_commit"
+    fi
     [ -n "$artifact" ] || die "the release plan names no payload artifact for $wf. Refusing to guess which artifact to publish."
     binary="$(target_field "$wf" binary)"
     # One directory per product, named for the binary it must contain, so a

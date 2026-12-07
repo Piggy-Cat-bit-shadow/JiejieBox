@@ -717,7 +717,39 @@ def selftest():
     return 1 if failures else 0
 
 
-def covers(root, rev, dependency_list_path, require_native=False):
+
+def _embed_matches(tracked, base, token):
+    """Files a `//go:embed` pattern names, relative to the repository root.
+
+    The pattern language is Go's: a literal path, a `dir/*` set, or `dir/**` recursion. Only paths
+    that exist in the tree are returned, which is what makes the caller's assertion meaningful - a
+    pattern that matches nothing is a build error in Go, not a pass here.
+    """
+    import fnmatch
+    prefix = (base + "/") if base else ""
+    out = []
+    if any(ch in token for ch in "*?["):
+        if token.endswith("/**"):
+            root_dir = prefix + token[:-3]
+            for path in tracked:
+                if path.startswith(root_dir) and not path.endswith("/"):
+                    out.append(path)
+            if not out:
+                for path in tracked:
+                    if path.startswith(root_dir.rstrip("/") + "/"):
+                        out.append(path)
+            return out
+        for path in tracked:
+            if fnmatch.fnmatch(path, prefix + token):
+                out.append(path)
+        return out
+    literal = prefix + token
+    if literal in tracked:
+        out.append(literal)
+    return out
+
+
+def covers(root, rev, dependency_list_path, require_native=False, require_embed=False):
     """Is every file `go list -deps` resolved for the AAR inside the hashed input set?
 
     The hash set is fail-closed, but "fail-closed" is a claim about a list of exclusions, and the
@@ -775,6 +807,32 @@ def covers(root, rev, dependency_list_path, require_native=False):
         for path in native:
             if path not in native_hashed:
                 wanted.add(os.path.join(root, path))
+    if require_embed:
+        # `//go:embed` targets are compiled into the artifact and are invisible to a host
+        # dependency graph when the file sits in an Android-only build. They are inside the
+        # fail-closed set by construction; this proves it instead of asserting it, and it fails if
+        # an embed target is ever moved under an excluded tree (testdata/ is excluded, and an
+        # embed of testdata would be exactly the kind of miss the recheck found twice).
+        tracked = [line.split("\t", 1)[1] for line in git(root, "ls-tree", "-r", rev).splitlines()
+                   if len(line.split("\t", 1)) == 2]
+        for path in tracked:
+            if not path.endswith(".go") or path.endswith("_test.go"):
+                continue
+            text = git(root, "show", "%s:%s" % (rev, path))
+            for line in text.splitlines():
+                stripped = line.strip()
+                if not (stripped.startswith("//go:embed ") or stripped == "//go:embed"):
+                    continue
+                pattern = stripped[len("//go:embed"):].strip()
+                if not pattern:
+                    continue
+                base = os.path.dirname(path)
+                for token in pattern.split():
+                    if token.startswith("-"):
+                        continue
+                    for candidate in _embed_matches(tracked, base, token):
+                        wanted.add(os.path.join(os.path.abspath(root), candidate))
+
     _, entries = input_digest(root, rev)
     hashed = {path for path, _ in entries}
     # Dependencies resolved from the module cache live outside this repository; they are pinned by
@@ -920,6 +978,8 @@ def main():
     )
     covers_parser.add_argument("--root", default=".")
     covers_parser.add_argument("--rev", default="HEAD")
+    covers_parser.add_argument("--require-embed", action="store_true",
+                               help="also require every //go:embed target to be hashed")
     covers_parser.add_argument("--require-native", action="store_true",
                                help="also require every tracked native source to be hashed")
     covers_parser.add_argument("--deps", required=True,
@@ -928,7 +988,8 @@ def main():
     args = parser.parse_args()
     if args.command == "covers":
         try:
-            missing = covers(args.root, args.rev, args.deps, require_native=args.require_native)
+            missing = covers(args.root, args.rev, args.deps, require_native=args.require_native,
+                             require_embed=args.require_embed)
         except Failure as exc:
             print("::error::%s" % exc, file=sys.stderr)
             return 1
