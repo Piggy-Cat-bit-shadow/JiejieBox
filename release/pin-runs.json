@@ -36,8 +36,44 @@
     "and the gitlinks, the lock snapshots them, and `pin`/`head_sha` here only say which run or",
     "observation was about which revision."
   ],
-  "recorded_at": "2026-12-05",
+  "recorded_at": "2026-12-07",
   "parent_runs": [
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
+      "run_id": 47752797677,
+      "head_sha": "3e4cdddb44918f2f950dd3b5e002ca54b20c7e32",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47752797677"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Release contract verification",
+      "run_id": 47752064430,
+      "head_sha": "85905e6e4d026b082cbd125bc7b03fc9edc1e4e3",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47752064430"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Mobile contract verification",
+      "run_id": 47749055108,
+      "head_sha": "521de317ab984d6495be24e47922dbe584e59e7d",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47749055108"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "linux-netns-verify",
+      "run_id": 47749055049,
+      "head_sha": "521de317ab984d6495be24e47922dbe584e59e7d",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47749055049"
+    },
     {
       "repo": "Piggy-Cat-bit-shadow/JiejieBox",
       "workflow": "Release contract verification",
