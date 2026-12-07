@@ -34,12 +34,10 @@ name: Android libbox binding
 on:
   push:
     branches: [testing]
-    paths:
-      - 'release/android-libbox-binding.json'
-      - 'release/source-lock.json'
-      - 'scripts/ci/android-libbox-binding.py'
-      - 'scripts/ci/check-android-client-libbox-lock.py'
-      - '.github/workflows/android-libbox-binding.yml'
+    # No `paths:` filter, deliberately. The binding's input set is fail-closed over the whole root
+    # module, so an ordinary Go or cgo change can invalidate it; a narrow filter was itself part of
+    # the hole an independent recheck found ("the dedicated binding workflow's push paths still omit
+    # ordinary Go and C changes"). This job takes ~2 minutes and builds nothing.
   workflow_dispatch:
     inputs:
       producer_run_id:
@@ -82,6 +80,20 @@ jobs:
 
       - name: The checker's own negative controls
         run: python3 scripts/ci/android-libbox-binding.py selftest
+      # Producer-side derivation of the input set. The hash set is fail-closed over the root module,
+      # but "fail-closed" is a claim about an exclusion list; this compares it against the
+      # toolchain's own answer for BOTH AAR profiles and fails if any resolved Go, cgo, C, C++,
+      # assembly, header, syso or embedded file is outside it.
+      - name: Every resolved dependency file is inside the hashed input set
+        run: |
+          set -euo pipefail
+          export GOTOOLCHAIN=local CGO_ENABLED=1 GOOS=android GOARCH=arm64
+          for profile in android-main android-legacy; do
+            tags="$(go run ./cmd/internal/build_libbox -print-resolved-tags "$profile" | tr ',' ' ')"
+            go list -deps -json -tags "$tags" ./experimental/libbox > "deps-$profile.json"
+            python3 scripts/ci/android-libbox-binding.py covers \
+              --root . --rev HEAD --deps "deps-$profile.json"
+          done
 
       - name: Resolve the frozen producer from the binding
         id: producer

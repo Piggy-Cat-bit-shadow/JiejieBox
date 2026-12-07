@@ -1483,15 +1483,22 @@ verify_platform() {
   local recorded
   recorded="$(sed -n 's/^git_commit:[[:space:]]*//p' "$info")"
   [ -n "$recorded" ] || die "$buildinfo has no git_commit line"
-  if [ "$recorded" != "$sha" ]; then
-    local bound_variant=""
-    case "$(basename "$bin")" in
-      libbox.aar)        bound_variant="android-main" ;;
-      libbox-legacy.aar) bound_variant="android-legacy" ;;
-    esac
-    if [ -z "$bound_variant" ] || ! authorized_bound_producer "$bin" "$bound_variant" "$recorded" "$sha"; then
-      die "$buildinfo records git_commit $recorded, but the release is verifying $sha. These bytes were built from a different commit."
-    fi
+  local bound_variant=""
+  case "$(basename "$bin")" in
+    libbox.aar)        bound_variant="android-main" ;;
+    libbox-legacy.aar) bound_variant="android-legacy" ;;
+  esac
+  if [ -n "$bound_variant" ]; then
+    # ALWAYS for the Android payload, not only when the recorded commit differs from the release
+    # SHA. A tagged-recovery run rebuilds at the tag's commit, so its BUILD-INFO names the release
+    # SHA and the old rule accepted it - while the client lock records different bytes. An
+    # independent recheck demonstrated exactly that against a real predecessor build. The question
+    # "is this payload the one the client lock records" does not depend on which commit built it,
+    # so it is asked every time.
+    authorized_bound_producer "$bin" "$bound_variant" "$recorded" "$sha" || die \
+      "$binary is not the payload release/android-libbox-binding.json names. The client lock records different bytes than the release would ship."
+  elif [ "$recorded" != "$sha" ]; then
+    die "$buildinfo records git_commit $recorded, but the release is verifying $sha. These bytes were built from a different commit."
   fi
 
   local recorded_platform recorded_arch

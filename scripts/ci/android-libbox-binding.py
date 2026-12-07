@@ -150,36 +150,37 @@ def ndk_pin(client_tree):
 def is_build_input(path):
     """Whether a tracked file can change the AAR bytes.
 
-    The selection is deliberately the WHOLE root module, not the workflow's `paths:` trigger list.
-    The trigger list is a heuristic someone wrote to save CI minutes; using it as the definition of
-    "what the artifact depends on" is how the first version of this check managed to hash 1,248
-    files while ignoring `box.go`, `include/` and `daemon/` - all of which `experimental/libbox`
-    imports. An independent review demonstrated the hole by changing `box.New` and watching the
-    digest stay put. A gate that can miss a one-line behavioural change is not an equivalence
-    contract.
+    Fail-closed by construction: everything in the root module is an input except the trees and
+    file kinds that provably cannot reach the artifact. The previous version whitelisted `.go` plus
+    a couple of files and was caught twice - first by the workflow trigger list missing `box.go`,
+    then by `.go` alone missing the cgo sources `common/jni/jni_android.c` and
+    `common/certificate/system_android.c` that `go list -deps` reports for both Android profiles.
+    A whitelist has to be right every time; this only has to be wrong about an exclusion, and each
+    exclusion below is a file kind nothing compiles.
 
-    Included: every tracked `.go` file that is not a test, plus `go.mod`, `go.sum` and the AAR
-    workflow (it decides the feature tags and the toolchain).
-    Excluded, each for a stated reason:
-      _test.go, testdata/   not compiled into the artifact
-      test/                 a separate Go module with its own go.mod
-      clients/              submodules; the AAR does not compile them (the NDK pin is hashed
-                            separately, by value)
-      release/, scripts/,   release-chain bookkeeping and shell helpers; none is read by the
-      docs/, e2e/           compiler. `release/` moves with every pin bump and must not make a
-                            valid producer look stale.
+    Excluded: tests and their fixtures, the separate `test/` module, client submodules (the NDK pin
+    is hashed separately, by value), the release-chain bookkeeping under `release/`, shell helpers
+    under `scripts/`, prose under `docs/`, and markdown/licence text anywhere. Everything else is
+    hashed, so a new kind of source file is covered the day it is added rather than the day someone
+    remembers to extend a list.
     """
     if path_is_metadata(path):
         return False
     if path in (BINDING_PATH, WORKFLOW_PATH, "go.mod", "go.sum"):
         return True
-    if not path.endswith(".go") or path.endswith("_test.go"):
-        return False
-    if path.startswith("test/") or path.startswith("clients/"):
-        return False
-    if path.startswith("release/") or path.startswith("scripts/") or path.startswith("docs/"):
+    if path.endswith("_test.go"):
         return False
     if "/testdata/" in path or path.startswith("testdata/"):
+        return False
+    for prefix in ("test/", "clients/", "release/", "scripts/", "docs/", "e2e/"):
+        if path.startswith(prefix):
+            return False
+    lowered = path.lower()
+    if lowered.endswith(".md") or lowered.endswith(".txt"):
+        return False
+    if lowered.rsplit("/", 1)[-1] in ("license", "licence", "notice", "authors"):
+        return False
+    if lowered.endswith(".png") or lowered.endswith(".jpg") or lowered.endswith(".gif"):
         return False
     return True
 
@@ -712,6 +713,63 @@ def selftest():
     return 1 if failures else 0
 
 
+def covers(root, rev, dependency_list_path):
+    """Is every file `go list -deps` resolved for the AAR inside the hashed input set?
+
+    The hash set is fail-closed, but "fail-closed" is a claim about a list of exclusions, and the
+    only way to keep it honest is to compare it against the toolchain's own answer. The producer's
+    two profiles are resolved on the runner (`go list -deps -json` with the exact recorded tags)
+    and every Go, C, C++, assembly, header or syso file in that output must be in the set. A miss
+    fails here rather than becoming a silently unpinned input.
+    """
+    with open(dependency_list_path, encoding="utf-8", errors="replace") as handle:
+        text = handle.read()
+    # `go list -deps -json` emits consecutive JSON values, not an array and not `---` separated
+    # documents; both shapes are accepted so a future caller cannot silently produce an empty set.
+    documents = []
+    decoder = json.JSONDecoder()
+    index = 0
+    while index < len(text):
+        while index < len(text) and text[index] in " \t\r\n":
+            index += 1
+        if index >= len(text):
+            break
+        value, index = decoder.raw_decode(text, index)
+        documents.append(value)
+    wanted = set()
+    for data in documents:
+        for package in data if isinstance(data, list) else [data]:
+            directory = package.get("Dir") or ""
+            for key in ("GoFiles", "CgoFiles", "CFiles", "CXXFiles", "HFiles", "SFiles", "SysoFiles",
+                        "EmbedFiles"):
+                for name in package.get(key) or []:
+                    wanted.add(os.path.normpath(os.path.join(directory, name)))
+    if not wanted:
+        raise Failure("%s carries no file list; the coverage check would pass vacuously" % dependency_list_path)
+    _, entries = input_digest(root, rev)
+    hashed = {path for path, _ in entries}
+    # Dependencies resolved from the module cache live outside this repository; they are pinned by
+    # `go.sum`, which IS hashed, so only in-tree files can be missing from the set.
+    prefix = os.path.normpath(root) + os.sep
+    missing = []
+    for absolute in sorted(wanted):
+        normalised = os.path.normpath(absolute)
+        if not normalised.startswith(prefix) and not normalised.lower().startswith(prefix.lower()):
+            continue
+        relative = os.path.relpath(normalised, root).replace(os.sep, "/")
+        if relative not in hashed:
+            missing.append(relative)
+    print("covers: %d dependency files, %d hashed, %d missing" % (len(wanted), len(hashed), len(missing)))
+    for path in missing:
+        print("MISSING  %s" % path)
+    return missing
+
+
+def rev_root(root, rev):
+    """The repository-relative form of `root`, so dependency paths under the checkout are recognised."""
+    return os.path.basename(os.path.normpath(root))
+
+
 def bound_payload(root, binding_path, payload_path, variant, recorded_commit):
     """Is this payload authorised to ship under the release SHA even though it was built at P?
 
@@ -814,7 +872,27 @@ def main():
     payload_parser.add_argument("--recorded-commit", required=True,
                                 help="the git_commit line from the payload's own BUILD-INFO")
 
+    covers_parser = sub.add_parser(
+        "covers",
+        help="assert every file `go list -deps` resolved is inside the hashed input set",
+    )
+    covers_parser.add_argument("--root", default=".")
+    covers_parser.add_argument("--rev", default="HEAD")
+    covers_parser.add_argument("--deps", required=True,
+                               help="a go list -deps -json dump for one AAR profile")
+
     args = parser.parse_args()
+    if args.command == "covers":
+        try:
+            missing = covers(args.root, args.rev, args.deps)
+        except Failure as exc:
+            print("::error::%s" % exc, file=sys.stderr)
+            return 1
+        if missing:
+            print("%d dependency file(s) are outside the hashed input set." % len(missing))
+            return 1
+        print("every resolved dependency file is inside the hashed input set.")
+        return 0
     if args.command == "bound-payload":
         binding = args.binding or os.path.join(args.root, BINDING_PATH)
         try:
