@@ -1179,12 +1179,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "dbf3c0f82cf316b95f6b5ff754482274fd08c4ff",
-      "pin": "dbf3c0f82cf316b95f6b5ff754482274fd08c4ff",
+      "tip": "41527e2679bf1622b378469ad65dcb8b5aab6808",
+      "pin": "41527e2679bf1622b378469ad65dcb8b5aab6808",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-06",
-      "note": "0.1.60 closing candidate: the lock names kernel 16f779667 with the two AAR digests run 47576475021 published (b70d6492..., 3d63d85b...); check-android-client-libbox-lock.py passes against that manifest. Kernel HEAD stays one metadata commit ahead because the digests only exist after the run - the pin records the run id it was measured against."
+      "observed_at": "2026-12-07",
+      "note": "DEP-01: the lock now names the frozen producer run 47743140645 at kernel 0e0c2168d, with the exact bytes that run published (24c44518..., 0a9855a5...) and its run id and attempt. The previous note recorded a lock that named a kernel commit whose AARs had already been rebuilt twice, which is the drift release/android-libbox-binding.json now makes checkable."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
