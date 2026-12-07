@@ -63,3 +63,39 @@ func TestWaitReadyIgnoresTheErrorOfAReplacedGeneration(t *testing.T) {
 
 	require.NoError(t, <-ready, "the ready retry must be reported as success")
 }
+
+// TestWaitReadyPrefersTheReadyGenerationOverALateOldError is the other side of the same ownership
+// rule: the stale value must not be able to fail a generation that has ALREADY published a ready
+// session, even if it is still sitting in the field when the caller arrives.
+func TestWaitReadyPrefersTheReadyGenerationOverALateOldError(t *testing.T) {
+	client := &Client{
+		ctx:          context.Background(),
+		stateUpdated: make(chan struct{}),
+	}
+	client.lastError = errors.New("previous generation failed")
+
+	session := newLedgerSession(client, true)
+	client.access.Lock()
+	client.current = session
+	client.notifyStateLocked()
+	client.access.Unlock()
+
+	waitCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	require.NoError(t, client.WaitReady(waitCtx),
+		"a replaced generation's error failed the generation that published a ready session")
+}
+
+// TestWaitReadyHonoursTheCallersCancellation is the "genuinely terminated" control: with no session
+// and no error, only the caller's own context can end the wait, and that is reported as the
+// caller's cancellation rather than as a connection verdict.
+func TestWaitReadyHonoursTheCallersCancellation(t *testing.T) {
+	client := &Client{
+		ctx:          context.Background(),
+		stateUpdated: make(chan struct{}),
+	}
+	waitCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	require.ErrorIs(t, client.WaitReady(waitCtx), context.Canceled,
+		"a cancelled WaitReady must report its own cancellation")
+}
