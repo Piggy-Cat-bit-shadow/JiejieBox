@@ -469,7 +469,13 @@ func requireTheSniffCensusReturnsToBaseline(t *testing.T, before int, message st
 // one goroutine started by this package, read the same way the lifecycle predicates read it - from a
 // callback goroutine, through the correction - and to come back when that goroutine is released.
 func TestTheSniffCensusMovesForExactlyOneLeakedGoroutine(t *testing.T) {
-	baseline := sniffGoroutines()
+	// A single instantaneous reading is not a baseline: under a loaded runner a goroutine left by an
+	// earlier test in this binary can still be unwinding, and the census would then start one or two
+	// above its resting value - which the exact `baseline+1` bound below would report as "the census
+	// moved by more than one" for a reason that has nothing to do with the instrument. Settling the
+	// reading first is what makes the measurement about the census rather than about the runner; the
+	// bound itself is not relaxed.
+	baseline := settledSniffCensus(t, 5*time.Second)
 
 	release := make(chan struct{})
 	started := make(chan struct{})
@@ -506,6 +512,33 @@ func TestTheSniffCensusMovesForExactlyOneLeakedGoroutine(t *testing.T) {
 	require.Equal(t, baseline, returned,
 		"the census must come back to its baseline once the goroutine is released, or it reports an "+
 			"accumulation that is not there (baseline was %d)", baseline)
+}
+
+// settledSniffCensus reads the plain census until three consecutive samples agree, and returns that
+// value. It exists so a calibration baseline describes the instrument at rest instead of whatever
+// the runner happened to be doing at the instant the test started; the callee's bound is unchanged.
+func settledSniffCensus(t *testing.T, window time.Duration) int {
+	t.Helper()
+	deadline := time.Now().Add(window)
+	previous, stable := -1, 0
+	last := sniffGoroutines()
+	for {
+		current := sniffGoroutines()
+		if current == previous {
+			stable++
+			if stable >= 2 {
+				return current
+			}
+		} else {
+			stable = 0
+			previous = current
+		}
+		last = current
+		if time.Now().After(deadline) {
+			return last
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 // pollCensusFromCallback reads the census the way a lifecycle predicate reads it - from a goroutine
