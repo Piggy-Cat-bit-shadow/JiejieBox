@@ -122,14 +122,15 @@ if "/actions/workflows/" in path:
 
 if "/actions/runs/" in path:
     rid = path.rsplit("/actions/runs/", 1)[1]
+    # The gate asks twice about the same run: once for the row, once for `.run_attempt`. Answering
+    # the second with the row is what made plan compare a workflow id against the binding's attempt.
+    if "run_attempt" in " ".join(args):
+        emit("%d\n" % scenario["producer_attempt"])
     if rid == producer_run:
         emit(ROW % (rid, scenario["producer_number"], scenario["producer_url"],
                     producer_commit, scenario["android_wfid"]) + "\n")
     print("mock-gh: unknown run %r" % rid, file=sys.stderr)
     sys.exit(95)
-
-if path.endswith("/run_attempt"):
-    emit("1\n")
 
 print("mock-gh: unhandled api path %r" % path, file=sys.stderr)
 sys.exit(94)
@@ -160,6 +161,7 @@ scenario = {
     "producer_run": int(producer_run),
     "producer_commit": producer,
     "producer_number": 77,
+    "producer_attempt": 1,
     "producer_url": "https://example.invalid/producer",
     "android_wfid": workflow_ids["android-core-arm64.yml"],
     "workflow_ids": workflow_ids,
@@ -285,7 +287,7 @@ cases=$((cases + 1))
 
 # The helper the three subcommands share must read the binding once, coherently.
 fields="$(binding_android_fields "$BINDING")"
-expected="$PRODUCER_RUN $PRODUCER $MAIN_ARTIFACT $MAIN_ARTIFACT-legacy $MAIN_ARTIFACT-records"
+expected="$PRODUCER_RUN 1 $PRODUCER $MAIN_ARTIFACT $MAIN_ARTIFACT-legacy $MAIN_ARTIFACT-records"
 if [ "$fields" = "$expected" ]; then
   printf 'PASS  %-62s %s\n' "the binding helper is one source of identity" "$fields"
 else
