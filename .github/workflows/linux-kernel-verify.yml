@@ -60,7 +60,7 @@ jobs:
           gofmt -l transport/trusttunnel protocol/trusttunnel include/trusttunnel.go include/trusttunnel_stub.go option/trusttunnel.go
           bad=$(gofmt -l transport/trusttunnel protocol/trusttunnel include/trusttunnel.go include/trusttunnel_stub.go option/trusttunnel.go | tr '\n' ' ')
           if [ -n "${bad// /}" ]; then echo "gofmt needs running on: $bad"; exit 1; fi
-          go vet -tags with_trusttunnel ./transport/trusttunnel/ ./protocol/trusttunnel/ ./include/
+          go vet -tags with_trusttunnel,with_quic ./transport/trusttunnel/ ./protocol/trusttunnel/ ./include/
       - name: transport and protocol tests (with_trusttunnel)
         run: |
           go test -tags with_trusttunnel -count=1 -v ./transport/trusttunnel/ ./protocol/trusttunnel/
@@ -69,10 +69,14 @@ jobs:
       # relay that forwards TCP and silently drops UDP until the test restores it. Nothing is mocked:
       # the client pays a real QUIC handshake timeout, then falls back to a real TLS/TCP HTTP/2
       # session, carries payload, and recovers HTTP/3 once the cooldown expires.
-      - name: real relay black hole falls back to HTTP/2 (with_quic)
+      # The whole package runs under both tags, not a named case. The previous `-run` named one
+      # scenario, and a new HTTP/3 case was silently outside it: the suite was green, the file was
+      # never compiled by the vet step, and nothing in CI would have caught its regression. The
+      # census cannot see this either - it judges packages, and a `-run` filter is invisible to it.
+      - name: HTTP/2 and HTTP/3 transport tests (with_trusttunnel,with_quic)
         run: |
           go test -tags with_trusttunnel,with_quic -count=1 -timeout 300s -v \
-            -run 'TestRealRelayBlackholeFallsBackToHTTP2' ./transport/trusttunnel/
+            ./transport/trusttunnel/
       - name: the tag set still builds without the feature
         run: |
           go build -tags with_quic,with_wireguard,with_utls,badlinkname ./include/ ./protocol/trusttunnel/ ./transport/trusttunnel/
