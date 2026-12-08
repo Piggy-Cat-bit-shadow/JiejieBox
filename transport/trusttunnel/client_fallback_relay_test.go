@@ -39,6 +39,10 @@ type dualTestServer struct {
 	handler *testHandler
 	address M.Socksaddr
 	client  *testTLSConfig
+	// serverTLS is the certificate the node presents. A fixture that needs a second peer on the same
+	// identity (the silent HTTP/3 peer of the SETTINGS gate) reuses it, so the case can vary one thing
+	// - whether the peer speaks HTTP/3 - instead of also varying the certificate and failing earlier.
+	serverTLS *testTLSConfig
 }
 
 func startDualProtocolTestServer(t *testing.T) *dualTestServer {
@@ -87,10 +91,11 @@ func startDualProtocolTestServer(t *testing.T) *dualTestServer {
 	go func() { _ = service.ServeQUIC(udpConn, quicTLS) }()
 
 	return &dualTestServer{
-		service: service,
-		handler: handler,
-		address: M.SocksaddrFromNet(tcpListener.Addr()),
-		client:  clientTLS,
+		service:   service,
+		handler:   handler,
+		address:   M.SocksaddrFromNet(tcpListener.Addr()),
+		client:    clientTLS,
+		serverTLS: serverTLS,
 	}
 }
 
