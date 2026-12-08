@@ -547,6 +547,12 @@ func (s *ProviderRemote) resolveTransport() (adapter.HTTPTransport, error) {
 			DisableEmptyDirectCheck: true,
 		})
 	}
+	// The shared default transport, deliberately. An outbound provider has no per-provider field
+	// that would express "an HTTP client with the default outbound", so this IS the supported shape
+	// for a provider without `http_client`; the `implicit-default-http-client` deprecation names
+	// remote RULE-SETS and is reported where that fallback is taken (route/rule/rule_set_remote.go),
+	// not here. Revisit when upstream removes the shared default client: a provider must then build
+	// an explicit default-outbound transport of its own.
 	defaultTransport := httpClientManager.DefaultTransport()
 	if defaultTransport == nil {
 		return nil, E.New("default http client transport is not initialized")

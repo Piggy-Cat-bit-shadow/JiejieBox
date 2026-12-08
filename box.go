@@ -33,7 +33,6 @@ import (
 	"github.com/sagernet/sing-box/experimental"
 	"github.com/sagernet/sing-box/experimental/cachefile"
 	"github.com/sagernet/sing-box/experimental/clashmode"
-	"github.com/sagernet/sing-box/experimental/deprecated"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/protocol/direct"
@@ -1000,7 +999,18 @@ func New(options Options) (*Box, error) {
 		)
 	})
 	httpClientManager.Initialize(func() (*httpclient.ManagedTransport, error) {
-		deprecated.Report(ctx, deprecated.OptionImplicitDefaultHTTPClient)
+		// The `implicit-default-http-client` deprecation is NOT reported here.
+		//
+		// This initializer builds the shared default transport on first use, and the consumers are
+		// not all the same deprecated shape: a remote RULE-SET without `http_client` is the case the
+		// note names, while an outbound PROVIDER without `http_client` is an ordinary configuration
+		// with no field to migrate at the provider's level. Reporting at construction made the note
+		// fire for the second shape too, and a note is a modal warning in the Android client - every
+		// subscription-based profile showed "Deprecated Warning" on every start.
+		//
+		// So the report belongs to the consumer that is actually deprecated; it lives in
+		// route/rule/rule_set_remote.go, next to the fallback it describes. What remains the same is
+		// the transport itself: default outbound, built once, shared.
 		var httpClientOptions option.HTTPClientOptions
 		httpClientOptions.DefaultOutbound = true
 		return httpclient.NewTransport(ctx, logFactory.NewLogger("httpclient"), "", httpClientOptions)

@@ -1091,6 +1091,14 @@ func (s *RemoteRuleSet) resolveTransport() (adapter.HTTPTransport, error) {
 			DisableEmptyDirectCheck: true,
 		})
 	}
+	// This is the shape the note `implicit-default-http-client` names: a remote rule-set with no
+	// `http_client` of its own, downloading through the client the Box built at start. The report
+	// lives HERE rather than in the transport's initializer because the initializer is shared with
+	// every other consumer of the default client (an outbound provider with no `http_client` is the
+	// one that matters): reporting at construction turned one deprecated shape into a modal warning
+	// for configurations that never used it - a provider-based subscription showed "Deprecated
+	// Warning" on every start while the user had no field to change.
+	deprecated.Report(s.ctx, deprecated.OptionImplicitDefaultHTTPClient)
 	defaultTransport := httpClientManager.DefaultTransport()
 	if defaultTransport == nil {
 		return nil, E.New("default http client transport is not initialized")
