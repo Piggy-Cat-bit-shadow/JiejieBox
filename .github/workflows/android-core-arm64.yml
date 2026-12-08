@@ -159,6 +159,22 @@ jobs:
       #
       # What is asserted here is what only this job can assert: the resolved tag set the AAR is
       # actually compiled with. That stays.
+      - name: The toolchain is at least Go 1.26
+        # The gomobile surface carries 23 grandfather declarations whose packed result frame contains a
+        # Go pointer. That shape stopped being a lifetime hazard when cmd/cgo gained the alignment fix
+        # (CL 692935, Go 1.26); the declarations are frozen, not converted, so the SAFETY of freezing
+        # rests on the toolchain and must not be inherited silently by a downgrade. `go-version-file`
+        # reads go.mod, which pins 1.26.11 with a 1.27.4 toolchain today - this step makes the floor
+        # explicit and fails the build instead of shipping an AAR from a toolchain without the fix.
+        run: |
+          set -euo pipefail
+          version="$(go env GOVERSION)"
+          echo "toolchain: $version"
+          case "$version" in
+            go1.26*|go1.27*|go1.28*|go1.29*|go1.3[0-9]*|go1.[4-9][0-9]*) echo "PASS: >= go1.26" ;;
+            *) echo "FAIL: the Android core must be built with go >= 1.26 (got $version)" >&2; exit 1 ;;
+          esac
+
       - name: Module integrity
         run: |
           go mod tidy -diff

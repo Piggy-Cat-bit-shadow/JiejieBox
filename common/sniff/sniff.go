@@ -56,23 +56,31 @@ func Skip(metadata *adapter.InboundContext) bool {
 //
 // # The one exception: a Fake-IP destination already knows its name
 //
-// For a connection to a Fake-IP placeholder, the router has already restored the real domain from the
-// mapping and set metadata.FakeIP before any rule action runs (route/route.go). That name is what the
-// client asked for; the sniffer sees only what the peer put on the wire. With ECH the two differ by
-// construction: the outer ClientHello carries the PUBLIC name, while the mapping holds the real one.
-// Overwriting there routes the flow by the public name - a different host - and reports it in the
-// connections API and the logs, which is the upstream defect `Fix sniffed ECH public name overriding
-// DNS mapped domain` (f2816c258) addresses.
+// For a connection to a Fake-IP placeholder, the router has restored the real domain from the mapping
+// before any rule action runs (route/route.go) - into `Destination.Fqdn`, not into `Domain`. That name
+// is what the client asked for; the sniffer sees only what the peer put on the wire. With ECH the two
+// differ by construction: the outer ClientHello carries the PUBLIC name, while the mapping holds the
+// real one. Overwriting there routes the flow by the public name - a different host - and reports it in
+// the connections API and the logs, which is the upstream defect `Fix sniffed ECH public name
+// overriding DNS mapped domain` (f2816c258) addresses.
 //
-// The fork has no ECHPublicName field, so the upstream patch does not apply literally; this is the
-// equivalent guard at the point where the fork actually writes the plane. The sniffed name is dropped
-// rather than stored: it is not the flow's identity, and there is no second field in the context that
-// means "the name on the wire" (adding one is a separate change with its own consumers).
+// The guard keys on the RECOVERY, not on an already-present `Domain`. `FakeIP` is set exactly when the
+// destination came from the mapping, and the mapped name lives in `Destination.Fqdn`; `Domain` is
+// deliberately empty on that path (see route/candidate_admission.go, and the domain rule's fallback to
+// the destination). A guard that required `Domain != ""` would therefore never fire - an earlier
+// attempt did exactly that, and a review proved it with a production-shaped case.
+//
+// This is WIDER than upstream on purpose. Upstream remembers domain -> ECH public name and ignores the
+// sniffed name only when it equals that public name, which preserves a non-ECH SNI override (domain
+// fronting). This fork does not carry the ECH public name at all, so it drops the wire name for every
+// Fake-IP flow and keeps the mapped one: the routing identity is what the client resolved, and a flow
+// whose destination came from our own mapping has no business being re-classified by its peer. If the
+// connections API ever needs to show the public name, that needs a field of its own - not this write.
 func publishSniffedDomain(metadata *adapter.InboundContext, domain string) {
 	if domain == "" {
 		return
 	}
-	if metadata.FakeIP && metadata.Domain != "" {
+	if metadata.FakeIP {
 		return
 	}
 	metadata.Domain = domain

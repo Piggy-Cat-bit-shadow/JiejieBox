@@ -2,51 +2,60 @@ package sniff
 
 // A Fake-IP flow already knows which domain it is for, and sniffing must not replace that answer.
 //
-// For a connection to a Fake-IP placeholder the router restores the real domain from the mapping and
-// sets `metadata.FakeIP` (route/route.go) BEFORE any rule action runs, so by the time a `sniff` action
-// looks at the payload, `metadata.Domain` is the name the client asked for. The sniffer only sees what
-// the peer wrote on the wire.
+// The shape matters, and an earlier version of this file got it wrong: for a connection to a Fake-IP
+// placeholder the router restores the real domain into `Destination.Fqdn` and sets `metadata.FakeIP`,
+// while `metadata.Domain` stays EMPTY (`route/candidate_admission.go` says so in as many words). A
+// guard keyed on `Domain != ""` therefore never fires on the real path; it only fired in tests that
+// hand-preset `Domain`. Every case below uses the production shape unless it is explicitly labelled as
+// the defence-in-depth shape.
 //
-// With ECH those two are different by design: the outer ClientHello carries the PUBLIC name, the
-// mapping holds the real one. Overwriting routes the flow by the public name - a different host - and
-// shows that name in the connections API and the logs. Upstream closed this as f2816c258 ("Fix sniffed
-// ECH public name overriding DNS mapped domain"); this fork has no ECHPublicName field, so the guard
-// lives where the fork writes the plane instead.
-//
-// The cases below are the whole contract: the Fake-IP name survives a conflicting sniff, a non-Fake-IP
-// flow keeps the previous behaviour (the sniffed name wins), and an empty parse still changes nothing.
+// With ECH the wire name differs by design: the outer ClientHello carries the PUBLIC name, the mapping
+// holds the real one. Overwriting routes the flow by the public name - a different host - and shows it
+// in the connections API and the logs. Upstream closed this as f2816c258; this fork drops the wire name
+// for every Fake-IP flow, which is wider than upstream and is stated in publishSniffedDomain.
 
 import (
 	"testing"
 
 	"github.com/sagernet/sing-box/adapter"
+	M "github.com/sagernet/sing/common/metadata"
 
 	"github.com/stretchr/testify/require"
 )
 
-func TestAFakeIPFlowKeepsTheDomainItsMappingRestored(t *testing.T) {
-	metadata := adapter.InboundContext{Domain: "real.example", FakeIP: true}
-
-	publishSniffedDomain(&metadata, "public-name.example")
-
-	require.Equal(t, "real.example", metadata.Domain,
-		"the mapping's domain is the client's question; the wire name is not an answer to it")
+// fakeIPRecoveredMetadata is what route.go produces for a connection to a Fake-IP placeholder: the
+// mapped name is in the DESTINATION, Domain is empty, and FakeIP marks the recovery.
+func fakeIPRecoveredMetadata(realDomain string) adapter.InboundContext {
+	return adapter.InboundContext{
+		FakeIP:      true,
+		Destination: M.ParseSocksaddrHostPort(realDomain, 443),
+	}
 }
 
-func TestAFakeIPFlowWithoutARestoredDomainStillPublishesTheSniffedOne(t *testing.T) {
-	// The guard is about a CONFLICT, not about Fake-IP in general: if the mapping produced no name
-	// (a lookup that missed, or a flow that reached here before the restore), the sniffer's answer is
-	// the only one there is.
-	metadata := adapter.InboundContext{FakeIP: true}
+func TestAFakeIPFlowKeepsTheNameItsMappingRestored(t *testing.T) {
+	metadata := fakeIPRecoveredMetadata("real.example")
 
 	publishSniffedDomain(&metadata, "public-name.example")
 
-	require.Equal(t, "public-name.example", metadata.Domain)
+	require.Empty(t, metadata.Domain,
+		"the wired name must not be published on a Fake-IP flow; the mapped name is the identity")
+	require.Equal(t, "real.example", metadata.Destination.Fqdn,
+		"the mapped name stays where the recovery put it")
+}
+
+func TestAFakeIPFlowWithAPresetDomainIsNotOverwrittenEither(t *testing.T) {
+	// Defence in depth: some callers do set Domain before sniffing. The guard is the recovery flag, so
+	// this shape is covered too.
+	metadata := fakeIPRecoveredMetadata("real.example")
+	metadata.Domain = "real.example"
+
+	publishSniffedDomain(&metadata, "public-name.example")
+
+	require.Equal(t, "real.example", metadata.Domain)
 }
 
 func TestAnOrdinaryFlowStillTakesTheSniffedName(t *testing.T) {
-	// Everything that is not a Fake-IP destination keeps the behaviour this function has always had:
-	// a non-empty parse replaces the caller's value.
+	// Everything that is not a Fake-IP destination keeps the behaviour this function has always had.
 	metadata := adapter.InboundContext{Domain: "dialed.example"}
 
 	publishSniffedDomain(&metadata, "sni.example")
