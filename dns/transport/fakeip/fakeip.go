@@ -35,7 +35,7 @@ func NewTransport(ctx context.Context, logger log.ContextLogger, tag string, opt
 	if !inet4Range.IsValid() && !inet6Range.IsValid() {
 		return nil, E.New("at least one of inet4_range or inet6_range must be set")
 	}
-	store := NewStore(ctx, logger, inet4Range, inet6Range)
+	store := NewStore(ctx, logger, inet4Range, inet6Range, storeOptions(logger, options)...)
 	return &Transport{
 		TransportAdapter: dns.NewTransportAdapter(C.DNSTypeFakeIP, tag, nil),
 		logger:           logger,
@@ -43,6 +43,21 @@ func NewTransport(ctx context.Context, logger log.ContextLogger, tag string, opt
 		inet4Enabled:     inet4Range.IsValid(),
 		inet6Enabled:     inet6Range.IsValid(),
 	}, nil
+}
+
+// storeOptions maps the configuration's exhaustion policy onto the store. An unknown value is a
+// configuration error rather than a silent fallback: "refuse" spelled wrong would otherwise ship the
+// wrap the operator was trying to avoid.
+func storeOptions(logger log.ContextLogger, options option.FakeIPDNSServerOptions) []StoreOption {
+	switch options.Exhaustion {
+	case "", string(ExhaustionWrap):
+		return nil
+	case string(ExhaustionRefuse):
+		return []StoreOption{WithExhaustionPolicy(ExhaustionRefuse)}
+	default:
+		panic(E.New("unknown fakeip exhaustion policy ", options.Exhaustion,
+			": use \"wrap\" or \"refuse\""))
+	}
 }
 
 func (t *Transport) Start(stage adapter.StartStage, scope *adapter.Scope) error {

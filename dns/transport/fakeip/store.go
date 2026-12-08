@@ -70,14 +70,41 @@ type Store struct {
 	// the previous wrap behaviour.
 	inet4Issued map[netip.Addr]struct{}
 	inet6Issued map[netip.Addr]struct{}
+	// exhaustion is what Create does when the pool has no unused address left. See ExhaustionPolicy.
+	exhaustion ExhaustionPolicy
 }
 
-func NewStore(ctx context.Context, logger logger.Logger, inet4Range netip.Prefix, inet6Range netip.Prefix) *Store {
+// ExhaustionPolicy is what Create does when every address the pool may issue is already issued.
+type ExhaustionPolicy string
+
+const (
+	// ExhaustionWrap advances past the last address and rebinds the oldest one: the shipped default.
+	ExhaustionWrap ExhaustionPolicy = "wrap"
+	// ExhaustionRefuse fails the allocation instead of rebinding a live address.
+	ExhaustionRefuse ExhaustionPolicy = "refuse"
+)
+
+// StoreOption configures a Store at construction. Variadic so the shipped call sites stay unchanged.
+type StoreOption func(*Store)
+
+// WithExhaustionPolicy sets what Create does when the pool is exhausted. The zero value is
+// ExhaustionWrap, which is what every existing caller gets.
+func WithExhaustionPolicy(policy ExhaustionPolicy) StoreOption {
+	return func(store *Store) {
+		store.exhaustion = policy
+	}
+}
+
+func NewStore(ctx context.Context, logger logger.Logger, inet4Range netip.Prefix, inet6Range netip.Prefix, options ...StoreOption) *Store {
 	store := &Store{
+		exhaustion: ExhaustionWrap,
 		ctx:        ctx,
 		logger:     logger,
 		inet4Range: inet4Range,
 		inet6Range: inet6Range,
+	}
+	for _, option := range options {
+		option(store)
 	}
 	if inet4Range.IsValid() {
 		store.inet4Last = broadcastAddress(inet4Range)
@@ -539,12 +566,29 @@ func (s *Store) Create(domain string, isIPv6 bool) (netip.Addr, error) {
 	}
 	s.reservedCount--
 	var address netip.Addr
+	var previous netip.Addr
 	if !isIPv6 {
+		previous = s.inet4Current
 		s.inet4Current = nextAddress(s.inet4Range, s.inet4Last, s.inet4Current)
 		address = s.inet4Current
 	} else {
+		previous = s.inet6Current
 		s.inet6Current = nextAddress(s.inet6Range, s.inet6Last, s.inet6Current)
 		address = s.inet6Current
+	}
+	// The wrap is the exhaustion event: the cursor moved BACKWARDS, so every address in the pool has
+	// been issued at least once in this generation. Rebinding the oldest one is what makes a client
+	// that still holds it reach a different host, so a policy may refuse here instead. The default is
+	// wrap, which is what shipped.
+	if s.exhaustion == ExhaustionRefuse && previous.IsValid() && address.Compare(previous) < 0 {
+		if isIPv6 {
+			return netip.Addr{}, E.New("the IPv6 fakeip range ", s.inet6Range,
+				" is exhausted and its exhaustion policy refuses to rebind an address a client may "+
+					"still hold")
+		}
+		return netip.Addr{}, E.New("the IPv4 fakeip range ", s.inet4Range,
+			" is exhausted and its exhaustion policy refuses to rebind an address a client may "+
+				"still hold")
 	}
 	// The previous generation's addresses stay protected for the whole life of this store, not just at
 	// the first allocation.
