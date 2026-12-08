@@ -1278,12 +1278,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "f229ccce8de44ff4e4abb7a239a3a95f13df1990",
-      "pin": "f229ccce8de44ff4e4abb7a239a3a95f13df1990",
+      "tip": "06f17444fb018f0a1e5b8a46f905a17a5c5319de",
+      "pin": "06f17444fb018f0a1e5b8a46f905a17a5c5319de",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-08",
-      "note": "Android 0.1.60 candidate, post-freeze: the update-asset flavor match was made case-insensitive (8d3d768) and ten files were renormalised to LF (f229ccc). Neither touches the packaged core, so the lock still names the frozen producer 077aece0e / run 47996368690 and its digests are unchanged."
+      "note": "Android 0.1.60 candidate: the default-interface listener is now keyed by core and the interface resolution is epoch-guarded (M04), on top of the earlier update-asset flavor match and the LF renormalisation. The packaged core is unchanged, so the lock still names the frozen producer 077aece0e / run 47996368690."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
