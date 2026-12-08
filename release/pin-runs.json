@@ -1305,12 +1305,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "ba02847af8ed23fe162e2c41f143e5f0c38f42b5",
-      "pin": "ba02847af8ed23fe162e2c41f143e5f0c38f42b5",
+      "tip": "361faf8ad1d8d494bbab13ce2835a69a41afea62",
+      "pin": "361faf8ad1d8d494bbab13ce2835a69a41afea62",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-08",
-      "note": "Android 0.1.60 candidate. Fake-IP exhaustion now defaults to refuse (wrap is the explicit opt-out), the sniff guard keys on the Fake-IP recovery, M04 keys the interface listener by core, the update-asset flavor match is case-insensitive and ten files are LF. Producer 956f24021 / run 48081331581 rebuilt the AARs; the client names those bytes."
+      "observed_at": "2026-12-09",
+      "note": "Android 0.1.60 candidate. R1-02's open half is fixed in the kernel (a closed httpclient transport no longer falls back to HTTP/2), producer 6a3ca336c / run 48113679406 rebuilt the AARs, and this client names those bytes."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
