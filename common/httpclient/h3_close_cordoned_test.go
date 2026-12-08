@@ -1,0 +1,78 @@
+//go:build with_quic
+
+package httpclient
+
+// R1-02, second round: the paths a closed transport could still use to spend a TCP leg.
+//
+// The first round guarded the attempt-failure and race dispatch points; the review named the rest:
+//
+//   - a LIVE verdict (the authority is cordoned) sends the request straight to HTTP/2 without an
+//     HTTP/3 attempt, so nothing had been checked when it went out;
+//   - retryOverH2AfterSentAttempt clones the request and dispatches again;
+//   - Close() closed the HTTP/3 transport and the IDLE HTTP/2 connections only, so the fallback
+//     could still dial even after the transport was shut down.
+//
+// The guard now sits where every HTTP/2 leg converges, and Close takes the fallback with it.
+
+import (
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+// countingTransport fails every call and counts how often it was asked: any count above zero means a
+// leg was dispatched to HTTP/2.
+type countingTransport struct {
+	count *int
+	tr    http.RoundTripper
+}
+
+func (c countingTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	*c.count++
+	return nil, errTransportClosed
+}
+
+func (c countingTransport) CloseIdleConnections() {}
+
+func (c countingTransport) Close() error { return nil }
+
+func TestACordonedAuthorityDoesNotDialAfterClose(t *testing.T) {
+	calls := 0
+	transport := &http3FallbackTransport{
+		broken:        make(map[string]http3BrokenEntry),
+		h2Fallback:    countingTransport{count: &calls},
+		fallbackDelay: time.Second,
+	}
+	transport.broken["cordoned.example:443"] = http3BrokenEntry{
+		until:   time.Now().Add(time.Hour),
+		backoff: time.Hour,
+	}
+	// Close() itself is exercised by the production rig; what these cases need is the state it sets.
+	transport.closed.Store(true)
+
+	request, err := http.NewRequest(http.MethodPost, "https://cordoned.example/path", nil)
+	require.NoError(t, err)
+	_, err = transport.RoundTrip(request)
+	require.ErrorIs(t, err, errTransportClosed,
+		"a closed transport must refuse even the branch that never attempts HTTP/3")
+	require.Zero(t, calls, "no HTTP/2 leg may be dispatched after Close")
+}
+
+func TestTheFallbackChokePointRefusesAfterClose(t *testing.T) {
+	// The direct choke point, without going through RoundTrip: every caller (cordoned fast path,
+	// retry-after-sent, the attempt branches) ends here.
+	calls := 0
+	transport := &http3FallbackTransport{
+		broken:     make(map[string]http3BrokenEntry),
+		h2Fallback: countingTransport{count: &calls},
+	}
+	transport.closed.Store(true)
+
+	request, err := http.NewRequest(http.MethodGet, "https://any.example/", nil)
+	require.NoError(t, err)
+	_, err = transport.h2FallbackRoundTrip(request)
+	require.ErrorIs(t, err, errTransportClosed)
+	require.Zero(t, calls)
+}

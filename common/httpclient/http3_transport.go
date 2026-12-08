@@ -1009,6 +1009,15 @@ func (b *responseBodyWithOwner) Close() error {
 }
 
 func (t *http3FallbackTransport) h2FallbackRoundTrip(request *http.Request) (*http.Response, error) {
+	// Every HTTP/2 leg passes through here, including the ones that are reached without an HTTP/3
+	// attempt having failed (a live verdict sends the request straight here, and a retry after a sent
+	// attempt clones and calls this). A shutdown therefore has to be refused at THIS point: the
+	// per-branch guards cover the branches they sit in, and a new branch added later would silently
+	// inherit the old behaviour. Body ownership stays with the callers, which know whether the
+	// attempt reached a transport at all.
+	if t.closed.Load() {
+		return nil, errTransportClosed
+	}
 	if fallback, isFallback := t.h2Fallback.(*http2FallbackTransport); isFallback {
 		return fallback.roundTrip(request, true)
 	}
@@ -1025,7 +1034,14 @@ func (t *http3FallbackTransport) Close() error {
 	// the shutdown, not a transport error it would fall back from.
 	t.closed.Store(true)
 	t.CloseIdleConnections()
-	return t.h3Transport.Close()
+	// Closing only idle HTTP/2 connections left the fallback able to DIAL: a request that raced the
+	// close still had a live transport underneath and spent a TCP leg (the review's finding). The
+	// fallback is closed as well where it supports it, so the refusal is not only this layer's state.
+	var fallbackErr error
+	if closer, ok := t.h2Fallback.(io.Closer); ok {
+		fallbackErr = closer.Close()
+	}
+	return E.Errors(t.h3Transport.Close(), fallbackErr)
 }
 
 // claimH3Probe decides whether THIS request is the authority's one recovery probe for the current
