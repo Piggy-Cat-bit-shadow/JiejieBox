@@ -1,0 +1,208 @@
+name: Android core x86_64
+
+# The x86_64 Android core, built by the product's own builder.
+#
+# # Why this is a separate workflow, and why it is dispatch-only
+#
+# `android-core-arm64.yml` produces the bytes the release actually ships, and
+# `release/android-libbox-binding.json` names that one run. Adding a second platform to it would put a
+# second artifact family behind the same binding without deciding how the lock, the manifest and the
+# ABI selection grow to four entries - a decision, not a build.
+#
+# So this workflow is the first step of O3: it proves the x86_64 core can be produced in CI, from a
+# pin-able commit, with a provenance record and byte digests, and uploads it as INVENTORY. Nothing in
+# the release chain points at these artifacts yet; promoting them means extending the binding schema
+# and the client lock to one entry per ABI, which is a separate change with its own verification.
+#
+# It is dispatch-only on purpose: a push trigger would spend a 15-minute native build on every product
+# change for an artifact nothing consumes yet.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-core-x86_64-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  android-core-x86_64:
+    name: Android x86_64 core
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Check out the Android client submodule
+        run: |
+          set -euo pipefail
+          git submodule update --init --depth 1 clients/android
+          if [ ! -f clients/android/gradle.properties ]; then
+            echo "FAIL: clients/android was not checked out; the NDK pin cannot be read" >&2
+            exit 1
+          fi
+          echo "android client at $(git -C clients/android rev-parse --short HEAD)"
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            test/go.sum
+
+      - name: Module integrity
+        run: |
+          go mod tidy -diff
+          go mod verify
+
+      - name: Emit the resolved tags and assert the product decisions
+        run: |
+          go run ./cmd/internal/build_libbox -print-resolved-tags android-main > /tmp/android-tags.txt
+          cat /tmp/android-tags.txt
+          python3 - <<'PY'
+          tags = open('/tmp/android-tags.txt').read().strip().split(',')
+          assert 'with_gvisor' not in tags, 'Android must not ship with_gvisor: %r' % (tags,)
+          assert 'with_low_memory' in tags, 'Android must ship the mobile geometry: %r' % (tags,)
+          print('PASS: android-main carries the mobile geometry and no gVisor')
+          PY
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install NDK
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          NDK_VERSION="$(sed -n 's/^ndkVersion[[:space:]]*=[[:space:]]*//p' clients/android/gradle.properties | tr -d '[:space:]')"
+          if [ -z "$NDK_VERSION" ]; then
+            echo "FAIL: no ndkVersion in clients/android/gradle.properties; refusing to guess one" >&2
+            exit 1
+          fi
+          echo "ndk version (from the client's gradle.properties): $NDK_VERSION"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "FAIL: no sdkmanager under $SDK_ROOT/cmdline-tools; the runner image changed" >&2
+            exit 1
+          fi
+          "$SDKMANAGER" --install "ndk;$NDK_VERSION" </dev/null >/dev/null
+          NDK_DIR="$SDK_ROOT/ndk/$NDK_VERSION"
+          if [ ! -d "$NDK_DIR" ]; then
+            echo "FAIL: the NDK was not installed at $NDK_DIR" >&2
+            exit 1
+          fi
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK_DIR" >> "$GITHUB_ENV"
+
+      - name: Install the pinned gomobile toolchain
+        run: |
+          set -euo pipefail
+          GOMOBILE_VERSION="$(go list -m -f '{{.Version}}' github.com/sagernet/gomobile)"
+          if [ -z "$GOMOBILE_VERSION" ] || [ "$GOMOBILE_VERSION" = "null" ]; then
+            echo "FAIL: root go.mod does not require github.com/sagernet/gomobile" >&2
+            exit 1
+          fi
+          echo "gomobile module: github.com/sagernet/gomobile@$GOMOBILE_VERSION"
+          go install "github.com/sagernet/gomobile/cmd/gomobile@$GOMOBILE_VERSION"
+          go install "github.com/sagernet/gomobile/cmd/gobind@$GOMOBILE_VERSION"
+          gobin="$(go env GOPATH)/bin"
+          echo "$gobin" >> "$GITHUB_PATH"
+          for tool in gomobile gobind; do
+            if [ ! -x "$gobin/$tool" ]; then
+              echo "FAIL: $tool was not installed into $gobin" >&2
+              exit 1
+            fi
+          done
+          echo "PASS: gomobile and gobind installed from $GOMOBILE_VERSION"
+
+      - name: Build libbox (android/amd64, main + legacy)
+        run: |
+          set -euo pipefail
+          go run ./cmd/internal/build_libbox -target android -platform android/amd64 -android-variant all
+
+      - name: Verify provenance and the x86_64 payloads
+        run: |
+          set -euo pipefail
+          prov="libbox.provenance"
+          if [ ! -f "$prov" ]; then
+            echo "FAIL: the builder did not write $prov; it did not record what it built" >&2
+            ls -la | head -20 >&2
+            exit 1
+          fi
+          echo "--- $prov ---"; cat "$prov"
+          prov_commit="$(sed -n 's/^commit=//p' "$prov")"
+          if [ "$prov_commit" != "$GITHUB_SHA" ]; then
+            echo "FAIL: provenance commit '$prov_commit' != GITHUB_SHA '$GITHUB_SHA'" >&2
+            exit 1
+          fi
+          echo "PASS: provenance names the commit that was built"
+
+          for variant in libbox libbox-legacy; do
+            aar="_libbox_build/$variant.aar"
+            if [ ! -f "$aar" ]; then
+              echo "FAIL: the builder did not produce $aar" >&2
+              ls -la _libbox_build 2>&1 | head -20 >&2
+              exit 1
+            fi
+            echo "$variant: $(stat -c%s "$aar") bytes"
+            rm -rf /tmp/aar && mkdir -p /tmp/aar && unzip -q "$aar" -d /tmp/aar
+            find /tmp/aar -name '*.so' -printf '%p %s\n' | sort
+            so="$(find /tmp/aar -path '*x86_64*' -name 'libbox.so' | head -1)"
+            if [ -z "$so" ]; then
+              echo "FAIL: $aar has no jni/x86_64/libbox.so; this build claims x86_64" >&2
+              exit 1
+            fi
+            size="$(stat -c%s "$so")"
+            if [ "$size" -lt 1000000 ]; then
+              echo "FAIL: $so is only $size bytes; an x86_64 libbox is far larger than that" >&2
+              exit 1
+            fi
+            arch="$(file -b "$so")"
+            echo "arch: $arch"
+            case "$arch" in
+              *x86-64*|*x86_64*|*X86-64*) echo "PASS: x86_64" ;;
+              *) echo "FAIL: $so is not x86_64: $arch" >&2; exit 1 ;;
+            esac
+          done
+
+      - name: Record the bytes and the build inputs
+        run: |
+          set -euo pipefail
+          sha256sum _libbox_build/libbox.aar _libbox_build/libbox-legacy.aar | tee _libbox_build/SHA256SUMS.txt
+          {
+            echo "commit=$GITHUB_SHA"
+            echo "run_id=$GITHUB_RUN_ID"
+            echo "run_attempt=$GITHUB_RUN_ATTEMPT"
+            echo "platform=android/amd64"
+            echo "go=$(go version)"
+            echo "ndk=$ANDROID_NDK_HOME"
+            echo "gomobile=$(go list -m -f '{{.Version}}' github.com/sagernet/gomobile)"
+          } > _libbox_build/BUILD-RECORD.txt
+          cp libbox.provenance _libbox_build/libbox.provenance
+          cat _libbox_build/BUILD-RECORD.txt
+
+      - name: Upload the x86_64 cores
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-core-x86_64-${{ github.sha }}
+          path: |
+            _libbox_build/libbox.aar
+            _libbox_build/libbox-legacy.aar
+            _libbox_build/SHA256SUMS.txt
+            _libbox_build/BUILD-RECORD.txt
+
+      - name: Upload the records
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-core-x86_64-records-${{ github.sha }}
+          path: |
+            _libbox_build/libbox.provenance
+            _libbox_build/SHA256SUMS.txt
+            _libbox_build/BUILD-RECORD.txt
