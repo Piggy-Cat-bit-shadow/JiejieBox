@@ -78,10 +78,13 @@ type Store struct {
 type ExhaustionPolicy string
 
 const (
-	// ExhaustionWrap advances past the last address and rebinds the oldest one: the shipped default.
-	ExhaustionWrap ExhaustionPolicy = "wrap"
-	// ExhaustionRefuse fails the allocation instead of rebinding a live address.
+	// ExhaustionRefuse fails the allocation instead of rebinding a live address. The DEFAULT, and the
+	// semantics `docs/fork/debt-decisions-2026-12.md` §A-3 already chose for the same class: an
+	// exhausted pool must not hand out an address a client may still hold.
 	ExhaustionRefuse ExhaustionPolicy = "refuse"
+	// ExhaustionWrap advances past the last address and rebinds the oldest one: the explicit opt-out
+	// for callers that need every name to keep resolving.
+	ExhaustionWrap ExhaustionPolicy = "wrap"
 )
 
 // StoreOption configures a Store at construction. Variadic so the shipped call sites stay unchanged.
@@ -97,7 +100,7 @@ func WithExhaustionPolicy(policy ExhaustionPolicy) StoreOption {
 
 func NewStore(ctx context.Context, logger logger.Logger, inet4Range netip.Prefix, inet6Range netip.Prefix, options ...StoreOption) *Store {
 	store := &Store{
-		exhaustion: ExhaustionWrap,
+		exhaustion: ExhaustionRefuse,
 		ctx:        ctx,
 		logger:     logger,
 		inet4Range: inet4Range,
@@ -580,7 +583,13 @@ func (s *Store) Create(domain string, isIPv6 bool) (netip.Addr, error) {
 	// been issued at least once in this generation. Rebinding the oldest one is what makes a client
 	// that still holds it reach a different host, so a policy may refuse here instead. The default is
 	// wrap, which is what shipped.
-	if s.exhaustion == ExhaustionRefuse && previous.IsValid() && address.Compare(previous) < 0 {
+	// Anything that is not an explicit wrap refuses: an unknown value (a typo reaching the store
+	// directly) must fail closed rather than silently rebound an address.
+	//
+	// Only when there is no inherited issuance to step around: with protected intervals the path below
+	// owns the decision and reports which interval blocked it, which is the message its own cases pin.
+	if len(protectedOf(s, isIPv6)) == 0 &&
+		s.exhaustion != ExhaustionWrap && previous.IsValid() && address.Compare(previous) < 0 {
 		if isIPv6 {
 			return netip.Addr{}, E.New("the IPv6 fakeip range ", s.inet6Range,
 				" is exhausted and its exhaustion policy refuses to rebind an address a client may "+
@@ -657,6 +666,14 @@ func (s *Store) Create(domain string, isIPv6 bool) (netip.Addr, error) {
 		s.ledger.RecordIssued(s.generationSequence, generationLive, address)
 	}
 	return address, nil
+}
+
+// protectedOf is the inherited-issuance snapshot for one family, as Create uses it.
+func protectedOf(s *Store, isIPv6 bool) []adapter.FakeIPIssuanceInterval {
+	if isIPv6 {
+		return s.inet6Protected
+	}
+	return s.inet4Protected
 }
 
 func (s *Store) Lookup(address netip.Addr) (string, bool) {

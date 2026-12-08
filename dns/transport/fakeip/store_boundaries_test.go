@@ -20,7 +20,9 @@ import (
 func newBoundaryStore(t *testing.T, ledger *adapter.FakeIPIssuanceLedger, addressRange netip.Prefix) *Store {
 	t.Helper()
 	ctx := service.ContextWithPtr(t.Context(), ledger)
-	store := NewStore(ctx, log.NewNOPFactory().NewLogger("fakeip"), addressRange, netip.Prefix{})
+	// These cases pin the WRAP, which is now the explicit opt-out rather than the default.
+	store := NewStore(ctx, log.NewNOPFactory().NewLogger("fakeip"), addressRange, netip.Prefix{},
+		WithExhaustionPolicy(ExhaustionWrap))
 	require.NoError(t, store.Start())
 	return store
 }

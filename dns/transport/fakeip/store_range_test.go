@@ -53,7 +53,9 @@ func TestADegenerateRangeIssuesNothingOutsideItself(t *testing.T) {
 // which is the path that produced the out-of-range address before the guard existed.
 func TestEveryIssuedAddressIsInsideItsRange(t *testing.T) {
 	prefix := netip.MustParsePrefix("198.18.0.0/29")
-	store := NewStore(t.Context(), log.NewNOPFactory().NewLogger("fakeip"), prefix, netip.Prefix{})
+	// This case walks the cursor around the pool, so it pins the WRAP path (now the explicit opt-out).
+	store := NewStore(t.Context(), log.NewNOPFactory().NewLogger("fakeip"), prefix, netip.Prefix{},
+		WithExhaustionPolicy(ExhaustionWrap))
 	require.NoError(t, store.Start())
 	t.Cleanup(func() { _ = store.Close() })
 

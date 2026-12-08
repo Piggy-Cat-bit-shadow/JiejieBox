@@ -50,10 +50,10 @@ func NewTransport(ctx context.Context, logger log.ContextLogger, tag string, opt
 // wrap the operator was trying to avoid.
 func storeOptions(logger log.ContextLogger, options option.FakeIPDNSServerOptions) []StoreOption {
 	switch options.Exhaustion {
-	case "", string(ExhaustionWrap):
-		return nil
-	case string(ExhaustionRefuse):
-		return []StoreOption{WithExhaustionPolicy(ExhaustionRefuse)}
+	case "", string(ExhaustionRefuse):
+		return nil // the store's own default is refuse; no option needed
+	case string(ExhaustionWrap):
+		return []StoreOption{WithExhaustionPolicy(ExhaustionWrap)}
 	default:
 		panic(E.New("unknown fakeip exhaustion policy ", options.Exhaustion,
 			": use \"wrap\" or \"refuse\""))

@@ -40,12 +40,10 @@ What the pool does when every address it may issue is already issued and a new n
 
 | Value | Behaviour |
 | --- | --- |
-| `wrap` (default) | Advance past the last address and rebind the oldest one. |
-| `refuse` | Fail the query instead of rebinding an address a client may still hold. |
+| `refuse` (default) | Fail the query instead of rebinding an address a client may still hold. |
+| `wrap` | Advance past the last address and rebind the oldest one. Every name keeps resolving, at the cost of routing a live client to the newest name for that address. |
 
-`wrap` is the shipped default because a released client must keep resolving. It is not harmless at
-small pool sizes: `Lookup` answers with the newest domain for a rebound address, so a client still
-holding the old answer is routed to a different host with no error anywhere. `refuse` fails that one
-query instead, and leaves every live mapping untouched. The cross-generation path already refuses in
-the same situation; this field extends the choice to exhaustion within one generation and is
-recommended when the configured range is small.
+The default is `refuse`, matching the semantics already chosen for a previous generation's addresses
+and recorded in `docs/fork/debt-decisions-2026-12.md`: an exhausted pool must not hand out an address
+a client may still hold. `wrap` is the explicit opt-out for deployments that must keep resolving every
+name and accept that a live client may be routed to the newest name for a rebound address.

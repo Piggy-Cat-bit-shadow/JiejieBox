@@ -26,7 +26,9 @@ import (
 func newOverlapStore(t *testing.T, ledger *adapter.FakeIPIssuanceLedger, prefix netip.Prefix) *Store {
 	t.Helper()
 	ctx := service.ContextWithPtr(t.Context(), ledger)
-	store := NewStore(ctx, log.NewNOPFactory().NewLogger("fakeip"), prefix, netip.Prefix{})
+	// The overlap cases describe the WRAP path's interactions with inherited issuance.
+	store := NewStore(ctx, log.NewNOPFactory().NewLogger("fakeip"), prefix, netip.Prefix{},
+		WithExhaustionPolicy(ExhaustionWrap))
 	return store
 }
 

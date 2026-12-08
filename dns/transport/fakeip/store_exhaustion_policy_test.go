@@ -30,7 +30,7 @@ func newPolicyStore(t *testing.T, addressRange netip.Prefix, options ...StoreOpt
 
 func TestTheWrapPolicyRebindsTheOldestAddress(t *testing.T) {
 	// /29 with the +2 start convention issues .2 .3 .4 .5 .6, then wraps to .2.
-	store := newPolicyStore(t, netip.MustParsePrefix("198.18.0.0/29"))
+	store := newPolicyStore(t, netip.MustParsePrefix("198.18.0.0/29"), WithExhaustionPolicy(ExhaustionWrap))
 
 	var addresses []netip.Addr
 	for index := 0; index < 5; index++ {
@@ -41,7 +41,7 @@ func TestTheWrapPolicyRebindsTheOldestAddress(t *testing.T) {
 	require.Len(t, addresses, 5)
 
 	sixth, err := store.Create("sixth.example", false)
-	require.NoError(t, err, "the default policy wraps rather than failing")
+	require.NoError(t, err, "an explicit wrap policy keeps allocating rather than failing")
 	require.Equal(t, addresses[0], sixth, "the wrap reuses the oldest address")
 
 	domain, loaded := store.Lookup(addresses[0])
@@ -95,8 +95,16 @@ func TestAnUnknownExhaustionPolicyIsRejectedAtConstruction(t *testing.T) {
 	// A typo must not silently fall back to the wrap the operator was trying to avoid. The transport
 	// validates the configured string; the store itself accepts only the two typed values.
 	store := newPolicyStore(t, netip.MustParsePrefix("198.18.0.0/29"), WithExhaustionPolicy("refuze"))
-	address, err := store.Create("one.example", false)
-	require.NoError(t, err)
-	require.True(t, address.IsValid(),
-		"a value that is not ExhaustionRefuse keeps the shipped behaviour; the transport rejects typos")
+	// Fails closed: a value that is not an explicit wrap behaves as refuse, so a typo cannot silently
+	// resurrect the wrap the operator was trying to avoid. The transport rejects the spelling earlier;
+	// this pins what the store does if one ever reaches it directly.
+	var addresses []netip.Addr
+	for index := 0; index < 5; index++ {
+		address, err := store.Create("name-"+string(rune('a'+index))+".example", false)
+		require.NoError(t, err)
+		addresses = append(addresses, address)
+	}
+	_, err := store.Create("sixth.example", false)
+	require.Error(t, err, "an unknown policy must not silently wrap")
+	require.Contains(t, err.Error(), "exhausted")
 }
