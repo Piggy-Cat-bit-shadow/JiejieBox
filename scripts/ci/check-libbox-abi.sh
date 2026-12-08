@@ -187,7 +187,18 @@ PROJECT_GOMOBILE_VERSION="$(cd "$repo_root" && go list -m -f '{{.Version}}' gith
 #   -> {"scanned": 311, "violations": [], "interface_methods": 3}
 # The Kotlin compile is still NOT_RUN here: it needs JDK 17 and a Gradle build against freshly built
 # AARs, which this host cannot do (no Android SDK).
-VERIFIED_ANDROID_SHA="2f32684ea7716e8d369473d44eb5605cc40cd2b5"
+#
+# Moved to 618ba530 on 2026-12-08, when the gitlink advanced from 2f32684ea to the candidate that
+# carries the Android 0.1.60 work (M09/M11 report+refresh, product identity, platform facts, the two
+# review passes). Re-derived rather than assumed: layer 4 was re-run against a clean checkout at
+# 618ba530 (23 Kotlin files changed across the range, 2021 insertions / 713 deletions):
+#   python scripts/ci/probe-accessors.py --contract docs/fork/libbox-abi-contract.tsv \
+#     --lang kotlin --root <checkout at 618ba530>
+#   -> {"scanned": 320, "violations": [], "interface_methods": 3}
+# The range is also covered by the client's own CI (run 47998948999) which built all three variants
+# against the newly pinned AARs (core 077aece0e / run 47996368690) and asserted lib/arm64-v8a/libbox.so
+# is packaged. The previous value was 2f32684ea.
+VERIFIED_ANDROID_SHA="618ba53077a6d91d93b4daedc108a8242ddda46a"
 # Moved from 90a0e9aef when the Apple gitlink advanced to d05249121, because the two must
 # be the same commit or this gate fails - which is exactly what it did.
 #
