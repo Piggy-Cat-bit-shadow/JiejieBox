@@ -1314,12 +1314,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "361faf8ad1d8d494bbab13ce2835a69a41afea62",
-      "pin": "361faf8ad1d8d494bbab13ce2835a69a41afea62",
+      "tip": "cbb03f14af9c5f0336ddd30a607ed511cfddce3b",
+      "pin": "cbb03f14af9c5f0336ddd30a607ed511cfddce3b",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-09",
-      "note": "Android 0.1.60 candidate. R1-02's open half is fixed in the kernel (a closed httpclient transport no longer falls back to HTTP/2), producer 6a3ca336c / run 48113679406 rebuilt the AARs, and this client names those bytes."
+      "note": "Android 0.1.60 candidate. R1-02 round two: the shutdown check sits at the HTTP/2 choke point and Close closes the fallback transport, so no leg is dispatched after Close. Producer d37dfe427 / run 48147924308 rebuilt the AARs."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
