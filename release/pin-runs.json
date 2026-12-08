@@ -1216,7 +1216,7 @@
       "branch": "dev",
       "tip": "dd446587d3fa13cfb6359383ee17e963af377124",
       "pin": "dd446587d3fa",
-      "relation": "identical",
+      "relation": "behind",
       "policy": "update",
       "observed_at": "2026-12-02",
       "note": "0.1.59 candidate: the LazyConn/UoT tests (0b1cc6d) close the acceptance caveat."
@@ -1304,12 +1304,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
       "branch": "main",
-      "tip": "06ea0f37244c441cac36f0d798c53eadf99657ac",
+      "tip": "28d68283b97b2205b607fe0d47625435fba0d634",
       "pin": "06ea0f37244c441cac36f0d798c53eadf99657ac",
-      "relation": "identical",
+      "relation": "behind",
       "policy": "update",
       "observed_at": "2026-12-06",
-      "note": "0.1.60 native-TUN Release variant: SFM.Native scheme builds SFM.System with JIEJIE_NATIVE_TUN, ExtensionProfile.load() returns the native profile before the NE manager query, app bundle io.nekohasekai.sfamt.native, service io.jiejie.tun-service; SFM/TF untouched and the checker asserts no native marker on them. Built by run 47552039718."
+      "note": "0.1.60 native-TUN Release variant: SFM.Native scheme builds SFM.System with JIEJIE_NATIVE_TUN, ExtensionProfile.load() returns the native profile before the NE manager query, app bundle io.nekohasekai.sfamt.native, service io.jiejie.tun-service; SFM/TF untouched and the checker asserts no native marker on them. Built by run 47552039718. OBSERVED HEAD MOVE 2026-12-09: the Hako/debt chain (debt/a01-a07-platform-interface, 12 commits: GRDB/Combine compile fixes, extension TUN settings, profile-update background task, Hako parity strings, official picker) was fast-forwarded into main, so main is now 28d68283b and this pin 06ea0f37 is its ancestor. The kernel gitlink and source-lock still consume 06ea0f37: moving the pin is a user ruling, and the SFM native-TUN variant has to be rebuilt and re-verified at the new SHA first."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
