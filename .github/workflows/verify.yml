@@ -803,13 +803,24 @@ jobs:
         # a configuration where they did not exist. `protocol/tuic` runs here too because it is
         # the other consumer of the same QUIC pins and costs under two seconds.
         #
+        # `common/httpclient` belongs here too: 25 of its `_test.go` files carry
+        # `//go:build with_quic`, including the R1-02 regression
+        # `h3_close_no_tcp_leg_test.go`. No push gate compiled or ran them: the untagged
+        # `go test -run '^$' ./...` cannot see the tag, this step did not name the package, and
+        # the only workflows that do (`server-linux-amd64.yml`, `client-macos.yml`) are
+        # workflow_dispatch only. `check-package-execution.py` counts the package as executed
+        # because one of those manual workflows names it, so the hole was invisible to the census
+        # for the same reason the H3-04 and `common/tlsspoof` holes were. Measured 18.15 s
+        # (Windows host, CGO off) so it is affordable on every push.
+        #
         # The tag comes from the server profile rather than being spelled here, so this step
         # builds what Linux ships. The explicit check below is the part that keeps it honest: if
         # the profile ever drops `with_quic`, the `go test` line would go back to vacuously green,
         # and a green step that ran nothing is the failure this step was added to remove.
         #
         # Reproduce locally with `go test -tags with_quic ./transport/v2rayquic ./transport/masque
-        # ./protocol/tuic -count=1`; measured 12.0 s / 9.7 s / 1.7 s (Windows host, no -race).
+        # ./protocol/tuic ./common/httpclient -count=1`; measured 12.0 s / 9.7 s / 1.7 s / 18.2 s
+        # (Windows host, no -race).
         run: |
           set -euo pipefail
           tags="$(cat release/DEFAULT_BUILD_TAGS_OTHERS)"
@@ -820,7 +831,7 @@ jobs:
               exit 1
               ;;
           esac
-          go test -count=1 -tags "$tags" ./transport/v2rayquic ./transport/masque ./protocol/tuic
+          go test -count=1 -tags "$tags" ./transport/v2rayquic ./transport/masque ./protocol/tuic ./common/httpclient
 
       - name: kTLS wait-path tests
         # The wait path is Linux + badlinkname only, so it is invisible to the Windows host
