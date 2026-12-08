@@ -50,29 +50,10 @@ func Skip(metadata *adapter.InboundContext) bool {
 //
 // # What is still written
 //
-// A non-empty Fqdn replaces the caller's value, exactly as before, when the caller's value is not
-// already the answer to a different question: the normalization contract of http.go, tls.go and
-// quic.go is unchanged, and so is the rejection of IP literals as domains.
-//
-// # The one exception: a Fake-IP destination already knows its name
-//
-// For a connection to a Fake-IP placeholder, the router has already restored the real domain from the
-// mapping and set metadata.FakeIP before any rule action runs (route/route.go). That name is what the
-// client asked for; the sniffer sees only what the peer put on the wire. With ECH the two differ by
-// construction: the outer ClientHello carries the PUBLIC name, while the mapping holds the real one.
-// Overwriting there routes the flow by the public name - a different host - and reports it in the
-// connections API and the logs, which is the upstream defect `Fix sniffed ECH public name overriding
-// DNS mapped domain` (f2816c258) addresses.
-//
-// The fork has no ECHPublicName field, so the upstream patch does not apply literally; this is the
-// equivalent guard at the point where the fork actually writes the plane. The sniffed name is dropped
-// rather than stored: it is not the flow's identity, and there is no second field in the context that
-// means "the name on the wire" (adding one is a separate change with its own consumers).
+// A non-empty Fqdn replaces the caller's value exactly as before: the normalization contract of
+// http.go, tls.go and quic.go is unchanged, and so is the rejection of IP literals as domains.
 func publishSniffedDomain(metadata *adapter.InboundContext, domain string) {
 	if domain == "" {
-		return
-	}
-	if metadata.FakeIP && metadata.Domain != "" {
 		return
 	}
 	metadata.Domain = domain

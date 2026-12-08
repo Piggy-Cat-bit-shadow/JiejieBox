@@ -291,16 +291,12 @@ var gomobileResultDebt = map[string]string{
 		"clients/android/app/src/main/java/io/nekohasekai/sfa/compose/screen/dashboard/ProfilesCard.kt, ProfilePickerSheet.kt"),
 	"GoVersion": debtCallSites(debtUtilityFunction,
 		"clients/apple/Library/Shared/CrashReportManager.swift"),
-	// GoroutineDump has exactly one caller and it is not in this repository: the Apple client calls
-	// it from its hang watchdog (`Library/Shared/HangWatchdog.swift`, `go = goroutineDump()`), which
-	// is the whole reason the utility exists - a watchdog that cannot ask Go for a dump cannot report
-	// a hang. The earlier note here said "no caller in Go, Apple or Android ... deleting the function
-	// outright is the better future cleanup", and that was wrong: deleting it would remove the
-	// watchdog's only evidence source, and the Swift call site would stop linking. It is held, not
-	// converted, for the same reason as the other utilities: converting changes a published static
-	// method's signature for every client.
-	"GoroutineDump": debtCallSites(debtUtilityFunction,
-		"clients/apple/Library/Shared/HangWatchdog.swift (go = goroutineDump())"),
+	// GoroutineDump is the one utility with no caller in Go, Apple or Android: it is dead API,
+	// and only the checked-in prebuilt headers still name it. It is held here rather than
+	// converted because the instruction for package-level helpers is to leave them registered,
+	// and converting a published static method that nothing calls is pure API churn. Deleting
+	// the function outright would remove the entry as well and is the better future cleanup.
+	"GoroutineDump": debtUtilityFunction,
 	"ProxyDisplayType": debtCallSites(debtUtilityFunction,
 		"clients/apple/Library/Network/OutboundGroup.swift",
 		"clients/android/app/src/main/java/io/nekohasekai/sfa/compose/screen/tools/OutboundPickerScreen.kt, .../compose/model/Groups.kt"),
