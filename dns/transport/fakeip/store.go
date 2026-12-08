@@ -90,8 +90,9 @@ const (
 // StoreOption configures a Store at construction. Variadic so the shipped call sites stay unchanged.
 type StoreOption func(*Store)
 
-// WithExhaustionPolicy sets what Create does when the pool is exhausted. The zero value is
-// ExhaustionWrap, which is what every existing caller gets.
+// WithExhaustionPolicy sets what Create does when the pool is exhausted. Without it the store uses
+// ExhaustionRefuse, the policy the fork decided on: an exhausted pool must not hand a live address to
+// a second name. `wrap` is the explicit opt-out, and the configuration field can still select it.
 func WithExhaustionPolicy(policy ExhaustionPolicy) StoreOption {
 	return func(store *Store) {
 		store.exhaustion = policy
@@ -579,17 +580,20 @@ func (s *Store) Create(domain string, isIPv6 bool) (netip.Addr, error) {
 		s.inet6Current = nextAddress(s.inet6Range, s.inet6Last, s.inet6Current)
 		address = s.inet6Current
 	}
-	// The wrap is the exhaustion event: the cursor moved BACKWARDS, so every address in the pool has
-	// been issued at least once in this generation. Rebinding the oldest one is what makes a client
-	// that still holds it reach a different host, so a policy may refuse here instead. The default is
-	// wrap, which is what shipped.
-	// Anything that is not an explicit wrap refuses: an unknown value (a typo reaching the store
-	// directly) must fail closed rather than silently rebound an address.
+	// The wrap is the exhaustion event: the cursor moved BACKWARDS or came back to the address it was
+	// on, so every address in the pool has been issued at least once in this generation. The `<=` is
+	// not cosmetic: a pool with ONE issuable address (a /30 or a /128) wraps onto the same address
+	// every time, and a strict `<` never saw that wrap - the review measured `/30 + refuse` handing
+	// out `.2` twice with a nil error, which is exactly the silent rebind the policy exists to stop.
+	//
+	// Rebinding the oldest one is what makes a client that still holds it reach a different host, so
+	// a policy may refuse here instead. The default is refuse (see the Store field); an unknown value
+	// (a typo reaching the store directly) fails closed rather than silently rebinding.
 	//
 	// Only when there is no inherited issuance to step around: with protected intervals the path below
 	// owns the decision and reports which interval blocked it, which is the message its own cases pin.
 	if len(protectedOf(s, isIPv6)) == 0 &&
-		s.exhaustion != ExhaustionWrap && previous.IsValid() && address.Compare(previous) < 0 {
+		s.exhaustion != ExhaustionWrap && previous.IsValid() && address.Compare(previous) <= 0 {
 		if isIPv6 {
 			return netip.Addr{}, E.New("the IPv6 fakeip range ", s.inet6Range,
 				" is exhausted and its exhaustion policy refuses to rebind an address a client may "+

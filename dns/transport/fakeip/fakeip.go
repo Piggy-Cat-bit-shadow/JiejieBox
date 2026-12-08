@@ -35,7 +35,11 @@ func NewTransport(ctx context.Context, logger log.ContextLogger, tag string, opt
 	if !inet4Range.IsValid() && !inet6Range.IsValid() {
 		return nil, E.New("at least one of inet4_range or inet6_range must be set")
 	}
-	store := NewStore(ctx, logger, inet4Range, inet6Range, storeOptions(logger, options)...)
+	storeOpts, err := storeOptions(logger, options)
+	if err != nil {
+		return nil, err
+	}
+	store := NewStore(ctx, logger, inet4Range, inet6Range, storeOpts...)
 	return &Transport{
 		TransportAdapter: dns.NewTransportAdapter(C.DNSTypeFakeIP, tag, nil),
 		logger:           logger,
@@ -48,15 +52,17 @@ func NewTransport(ctx context.Context, logger log.ContextLogger, tag string, opt
 // storeOptions maps the configuration's exhaustion policy onto the store. An unknown value is a
 // configuration error rather than a silent fallback: "refuse" spelled wrong would otherwise ship the
 // wrap the operator was trying to avoid.
-func storeOptions(logger log.ContextLogger, options option.FakeIPDNSServerOptions) []StoreOption {
+func storeOptions(logger log.ContextLogger, options option.FakeIPDNSServerOptions) ([]StoreOption, error) {
 	switch options.Exhaustion {
 	case "", string(ExhaustionRefuse):
-		return nil // the store's own default is refuse; no option needed
+		return nil, nil // the store's own default is refuse; no option needed
 	case string(ExhaustionWrap):
-		return []StoreOption{WithExhaustionPolicy(ExhaustionWrap)}
+		return []StoreOption{WithExhaustionPolicy(ExhaustionWrap)}, nil
 	default:
-		panic(E.New("unknown fakeip exhaustion policy ", options.Exhaustion,
-			": use \"wrap\" or \"refuse\""))
+		// A configuration error, not a crash: `NewTransport` returns an error and `Box.New` does not
+		// recover, so panicking here took the whole process down for a typo in a DNS server entry.
+		return nil, E.New("unknown fakeip exhaustion policy ", options.Exhaustion,
+			": use \"wrap\" or \"refuse\"")
 	}
 }
 

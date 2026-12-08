@@ -214,14 +214,14 @@ type FakeIPDNSServerOptions struct {
 	// Exhaustion is what a pool does when every address it may issue is already issued and a new
 	// name arrives.
 	//
-	//	"" or "wrap"  advance past the end and REBIND the oldest address (the shipped behaviour)
-	//	"refuse"      fail the query instead of rebinding a live address
+	//	"" or "refuse"  fail the query instead of rebinding a live address (the DEFAULT)
+	//	"wrap"           advance past the end and REBIND the oldest address (explicit opt-out)
 	//
 	// The wrap is not harmless at small sizes: `Lookup` answers with the newest domain for a rebound
 	// address, so a client still holding the old answer is routed to a different host with no error
-	// anywhere. The cross-generation path already refuses in the same situation; this option extends
-	// that choice to exhaustion WITHIN one generation. "refuse" is the recommended value when the
-	// pool is small, and the default stays "wrap" because a released client must keep resolving.
+	// anywhere. The cross-generation path already refuses in the same situation, so the same answer is
+	// the default HERE as well; `wrap` stays available for a pool whose owner needs every name to keep
+	// resolving and accepts that cost.
 	Exhaustion string `json:"exhaustion,omitempty" examples:"wrap | refuse"`
 }
 

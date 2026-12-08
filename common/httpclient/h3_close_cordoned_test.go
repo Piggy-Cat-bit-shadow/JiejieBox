@@ -54,7 +54,10 @@ func TestACordonedAuthorityDoesNotDialAfterClose(t *testing.T) {
 
 	request, err := http.NewRequest(http.MethodPost, "https://cordoned.example/path", nil)
 	require.NoError(t, err)
-	_, err = transport.RoundTrip(request)
+	// Call the DECISION POINT, not RoundTrip: a request that arrives after Close is refused at the top
+	// of RoundTrip, so calling RoundTrip here would exercise the entry check and pass with the guards
+	// removed - the review caught exactly that. roundTripHTTP3 is the branch the cordoned path takes.
+	_, err = transport.roundTripHTTP3(request)
 	require.ErrorIs(t, err, errTransportClosed,
 		"a closed transport must refuse even the branch that never attempts HTTP/3")
 	require.Zero(t, calls, "no HTTP/2 leg may be dispatched after Close")

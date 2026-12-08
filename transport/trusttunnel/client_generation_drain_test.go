@@ -73,12 +73,22 @@ func TestGenerationsDrainUnderConcurrentDemands(t *testing.T) {
 				}()
 			}
 
+			// Sample the drain WHILE the generations are being retired: asserting only the final zero
+			// would pass even if the retirement never incremented the draining count (a session that is
+			// simply released looks the same at the end). The review measured exactly that with
+			// noteRetired removed, so the live sample is the discriminating half of this case.
+			var observedDraining uint64
 			for generation := 0; generation < generations; generation++ {
 				time.Sleep(3 * time.Millisecond)
 				client.RetireSuspect()
+				if draining := client.ResidencyLedger().Draining; draining > observedDraining {
+					observedDraining = draining
+				}
 			}
 			close(stop)
 			demandersDone.Wait()
+			require.Greater(t, observedDraining, uint64(0),
+				"a retired generation that still carries streams must be counted as draining while it runs")
 
 			openedAccess.Lock()
 			for _, conn := range opened {
