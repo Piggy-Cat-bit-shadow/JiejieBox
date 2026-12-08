@@ -448,3 +448,39 @@ cache"（2026-10-09），属于 fork 侧，是发布基线的祖先。
     否则零值会被重写提升成名字级判定。
     也不要把传输/ECS/环境从名字缓存键中去掉：
     那会把一个限定范围内的判定变成跨命名空间的判定。
+
+## 基线之后的 Fake-IP 耗尽策略（Post-baseline delta, 2026-12-08）
+
+**一句话**：池子耗尽后，默认**拒绝**新分配（`refuse`），`wrap`（回绕并重绑最旧地址）是显式退出口。
+
+### 为什么默认是拒绝
+
+回绕不是无害的：`Lookup` 对回绕后的地址返回**最新的**域名，仍持有旧答案的客户端会被静默路由到另一个目的地，
+没有任何错误。跨代路径本来就选择拒绝（`store.go` 的 `skipProtected` 无安全地址即报错，三条用例守着），
+`docs/fork/debt-decisions-2026-12.md §A-3` 对同类问题也定了"拒绝"。所以同一个语义延伸到**同代耗尽**。
+
+### 形状（The shape）
+
+| 取值 | 行为 |
+| --- | --- |
+| `refuse`（默认） | 分配返回错误、不写映射、`Lookup` 不变；IPv4/IPv6 各自带范围与原因 |
+| `wrap`（显式） | 越过最后地址回绕，重绑最旧地址；行为与历史一致 |
+
+- 判据是**游标是否倒退**（候选地址数值小于上一个），即"这一圈已经走完"；不建逐地址 map（默认 `/15` 不付 16384 项的开销）。
+- 只有在本代没有继承发行（`protected` 为空）时才由该策略裁断；有继承发行时走原有 `skipProtected` 路径并保留其专属报错。
+- 一个不是显式 `wrap` 的取值（例如拼写错误）按 `refuse` 处理；transport 层仍会直接拒绝未知拼写。
+- 相关：`option.FakeIPDNSServerOptions.Exhaustion`、`dns/transport/fakeip` 的 `ExhaustionPolicy`/`WithExhaustionPolicy`。
+
+### 证据（Evidence）
+
+- `TestTheRefusePolicyFailsInsteadOfRebinding`、`TestTheWrapPolicyRebindsTheOldestAddress`、
+  `TestTheRefusePolicyDoesNotAffectAPoolWithAFreeTail`、`TestAnUnknownExhaustionPolicyIsRejectedAtConstruction`
+  （`store_exhaustion_policy_test.go`）；两条走游标的旧用例改为显式选 `wrap`。
+- 去掉守卫时 refuse 用例红（"An error is expected but got nil"）；文档 `docs/configuration/dns/server/fakeip.md`
+  与 `.zh.md` 写明新默认；`docs/schema.json` 已重生成。
+- 提交：`956f24021`；随 producer `956f24021` 进发布链。
+
+### AI 注意事项（AI cautions）
+
+- 不要为了"让每个名字都能解析"而悄悄恢复回绕：那是把静默错路由换成"少一次失败"。
+- 不要把"默认 `/15` 很大"当作理由忽略小池：用户配置的池可以小到 `/29`。

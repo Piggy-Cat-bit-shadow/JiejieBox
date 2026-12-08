@@ -520,3 +520,19 @@ External repositories
     （`probe-accessors.py`，或在 macOS 主机上运行 `check-libbox-abi.sh --client-root <checkout>`）。
     v0.1.28 的移动就是现成例子：`6e559a4` -> `3aedd741` 改变了配额标题、配置
     标题与路径监视器，没有 ABI 调用点，而常量不得不被重新推导以与之匹配。
+
+## 基线之后的 gomobile 指针返回与工具链地板（Post-baseline delta, 2026-12-08）
+
+**一句话**：23 条指针返回（`string`/`[]byte` 结果）全部**冻结**，安全性依赖构建工具链 ≥ Go 1.26，Android 生产者已加断言。
+
+- 清单是 `experimental/libbox/gomobile_surface_test.go` 的 `gomobileResultDebt`：每条带"不迁移的理由 + 调用点"，
+  tripwire 双向校验（新增即红、登记项消失也红）。当前 `490 bound declarations, 23 pointer-bearing`。
+- 冻结的技术依据：这些形状的打包帧含 Go 指针，`cmd/cgo` 的对齐修复（CL 692935）在 Go 1.26 落地；本仓构建工具链是
+  go1.27.4，因此**已发布构建不含该风险**。冻结成立的前提是工具链不降级，所以 `.github/workflows/android-core-arm64.yml`
+  增加了一步 `go env GOVERSION` 断言，低于 1.26 直接失败。
+- 迁移时机只有两个：新增接口；或某个接口因别的需求本来就要改签名。**不做按调用者的批量迁移**（那需要两端客户端同步发版）。
+- 已更正的一条前提：`GoroutineDump` 不是死 API——Apple 客户端的 `Library/Shared/HangWatchdog.swift` 在调用它取 Go 栈 dump。
+  按"无调用者"删掉会拆掉 watchdog 的唯一证据来源（提交 `bb3a1196a`）。
+
+**AI 注意事项**：不要以"没人调用"为由删除 `gomobileResultDebt` 里的条目——先 `git grep` 两个客户端仓；
+不要在没有客户端改版计划时批量迁移返回值形状。

@@ -279,3 +279,39 @@ fork 重新应用了自己基线已经包含的上游补丁。
     在 `e4b7e692` 处的 blob 相等性证明并非如此。
 15. **不要把 QUIC 单帧 `ClientFirefox` 误分类报告为 fork 回归。**
     它已被测量、记录，且有意排除在范围之外。
+
+## 基线之后的 Fake-IP 域名身份（Post-baseline delta, 2026-12-08）
+
+**一句话**：Fake-IP 恢复流已经有名字，嗅探器不得用线上名字替换它；判据是 `metadata.FakeIP`，**不是** `Domain != ""`。
+
+### 形状（The shape that matters）
+
+`route/route.go` 对命中 Fake-IP 占位符的目的地做恢复时，把映射到的真实域名写进 **`Destination.Fqdn`**、置
+`metadata.FakeIP = true`，并**保持 `metadata.Domain` 为空**（`route/candidate_admission.go` 明写这一条）。
+域规则在 `Domain` 为空时回退到 `Destination.Fqdn`（`route/rule/rule_item_domain.go`）。因此：
+
+- 判据写成 `metadata.FakeIP && metadata.Domain != ""` 的守卫在真实链路上**永不触发**——它只在测试手工预置
+  `Domain` 时生效。2026-12-08 的第一版修复就是这样落空的，独立复核用生产形状用例证伪（`Domain` 被写成
+  `public-name.example`），随后按 `metadata.FakeIP` 改正。
+- 为什么线上名字会不同：ECH 的外层 ClientHello 带的是**公共名**，映射里是真实域名。上游 `f2816c258`
+  （`Fix sniffed ECH public name overriding DNS mapped domain`）为此引入 `ECHPublicName` 与
+  domain → 公共名缓存；**本 fork 没有该字段**，选择了更宽的规则：Fake-IP 流一律丢弃线上名字。
+
+### 仍然成立与不再成立（What still holds, what does not）
+
+- 仍成立：非 Fake-IP 流上，非空嗅探名照旧覆盖（`publishSniffedDomain` 的原有语义）；空解析不改变任何东西。
+- 不再成立：任何"用 `Domain` 是否为空来判断是否该保护"的写法。
+
+### 证据（Evidence）
+
+- `common/sniff/sniff.go` 的 `publishSniffedDomain` 注释写明更宽口径与"要显示公共名需另加字段"。
+- 用例：`common/sniff/fakeip_domain_guard_test.go`（生产形状 `FakeIP + Destination.Fqdn + 空 Domain`；
+  把守卫还原成 `Domain != ""` 即红）、`route/rule/fakeip_domain_rule_test.go`（`domain:real.example` 命中、
+  `domain:public-name.example` 不命中）。
+- 提交：`d28a778f1`；随 producer `956f24021` 进发布链。
+
+### AI 注意事项（AI cautions）
+
+- 不要用 `metadata.Domain` 判空来保护 Fake-IP 流；`Domain` 在这条路径上**本来就是空的**。
+- 本 fork 的策略比上游宽：它丢弃 Fake-IP 流上的任何线上名字，不只是等于公共名的那个。若要保留非 ECH 的
+  SNI 覆盖（domain fronting），需要先引入公共名字段，那是另一个产品取舍。

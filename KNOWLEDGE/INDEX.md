@@ -188,6 +188,9 @@
 | FakeIP 已知域名与分片 QUIC 嗅探 | `modules/sniff.md` | 基线之后的 FakeIP 章节 |
 | DNS 路由器、代次、缓存提交 | `modules/dns-demand.md` | §2 缓存提交不变量 |
 | FakeIP | `modules/dns-demand.md` | §3 |
+| Fake-IP 流上嗅探名不得覆盖映射名（判据是 `FakeIP`，不是 `Domain`） | `modules/sniff.md` | 基线之后的小节 |
+| Fake-IP 池耗尽策略（默认 refuse，wrap 为显式退出） | `modules/dns-demand.md` | 基线之后的小节 |
+| gomobile 指针返回冻结与 Go ≥ 1.26 地板 | `modules/libbox-platform-contract.md` | 基线之后的小节 |
 | 消费方需求 | `modules/dns-demand.md` | §4 |
 | QNAME 级 NXDOMAIN 负缓存：什么时候可以放宽到名字层级、命中与 TTL 语义、容量、`disable_expire` | `modules/dns-demand.md` | “The QNAME-wide NXDOMAIN negative cache”一节 |
 | DNS 泄漏 | `modules/dns-demand.md` | §5 DNS 泄漏与 DNS 的作用范围 |
