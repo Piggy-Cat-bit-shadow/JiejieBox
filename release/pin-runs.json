@@ -1216,10 +1216,10 @@
       "branch": "dev",
       "tip": "dd446587d3fa13cfb6359383ee17e963af377124",
       "pin": "dd446587d3fa",
-      "relation": "behind",
+      "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-02",
-      "note": "0.1.59 candidate: the LazyConn/UoT tests (0b1cc6d) close the acceptance caveat."
+      "observed_at": "2026-12-09",
+      "note": "0.1.59 candidate: the LazyConn/UoT tests (0b1cc6d) close the acceptance caveat. 2026-12-09 read-back: `git ls-remote https://github.com/Piggy-Cat-bit-shadow/sing refs/heads/dev` returns dd446587d3fa13cfb6359383ee17e963af377124, which is the pin in go.mod, so the relation is `identical`. The `behind` written by 2bfde666e was a record error (tip and pin were the same commit); it also made check-pin-runs print a false NOTE."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
