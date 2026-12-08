@@ -1287,12 +1287,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "06f17444fb018f0a1e5b8a46f905a17a5c5319de",
-      "pin": "06f17444fb018f0a1e5b8a46f905a17a5c5319de",
+      "tip": "990417076efdc420859476d6e9324b1dc53ac4be",
+      "pin": "990417076efdc420859476d6e9324b1dc53ac4be",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-08",
-      "note": "Android 0.1.60 candidate: the default-interface listener is now keyed by core and the interface resolution is epoch-guarded (M04), on top of the earlier update-asset flavor match and the LF renormalisation. The packaged core is unchanged, so the lock still names the frozen producer 077aece0e / run 47996368690."
+      "note": "Android 0.1.60 candidate. The Fake-IP sniff guard now keys on the recovery itself (the first attempt keyed on an empty Domain field and was a fake fix, found by the independent review). The guard changes kernel sources, so producer d28a778f1 / run 48065942042 rebuilt the AARs and this client names those bytes."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
