@@ -4,7 +4,6 @@ package trusttunnel
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
 	"net"
 	"strings"
@@ -178,5 +177,3 @@ func TestASilentHTTP3PeerIsNeverPublishedAsTheSession(t *testing.T) {
 		"a peer that completed the handshake and never sent SETTINGS was published as a session: %v",
 		logger.debugMessages())
 }
-
-var _ = tls.Config{}
