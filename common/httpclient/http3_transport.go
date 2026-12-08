@@ -322,6 +322,14 @@ func (t *http3FallbackTransport) RoundTrip(request *http.Request) (*http.Respons
 		return nil, errTransportClosed
 	}
 	if request.URL.Scheme != "https" || requestRequiresHTTP1(request) {
+		// This branch never attempts HTTP/3 and never reaches the choke point below. A request that
+		// arrives AFTER Close is already refused at the top of this function; this guard covers the
+		// narrow window where Close lands between that check and this branch, which cannot be driven
+		// deterministically from a test - so it is defence in depth, not a pinned behaviour.
+		if t.closed.Load() {
+			closeRequestBody(request)
+			return nil, errTransportClosed
+		}
 		return t.h2Fallback.RoundTrip(request)
 	}
 	return t.roundTripHTTP3(request)
@@ -363,10 +371,20 @@ func (t *http3FallbackTransport) roundTripHTTP3(request *http.Request) (*http.Re
 		// may already have executed it. Such a request goes straight to the fallback, which was
 		// always the safe answer, and a later replayable request claims the probe instead.
 		if !requestIdempotent(request) || !requestReplayable(request) {
+			if t.closed.Load() {
+				// The choke point refuses without touching the body: this path never reached a
+				// transport, so the body is ours to release.
+				closeRequestBody(request)
+				return nil, errTransportClosed
+			}
 			return t.h2FallbackRoundTrip(request)
 		}
 		probeBudget, claimed := t.claimH3Probe(authority, request.Context())
 		if !claimed {
+			if t.closed.Load() {
+				closeRequestBody(request)
+				return nil, errTransportClosed
+			}
 			return t.h2FallbackRoundTrip(request)
 		}
 		// The slot is released on EVERY return path, including a caller cancellation: an
@@ -504,6 +522,11 @@ func (t *http3FallbackTransport) roundTripHTTP3Cold(request *http.Request, autho
 // rebuildable. When either is missing the caller gets the HTTP/3 error, because a duplicated side
 // effect cannot be undone and a half-read body would be a different request.
 func (t *http3FallbackTransport) retryOverH2AfterSentAttempt(request *http.Request, h3Err error) (*http.Response, error) {
+	if t.closed.Load() {
+		// A shutdown is not a path verdict: the retry must not be dispatched. The original body is
+		// NOT closed here - this attempt reached a transport, which owns it.
+		return nil, E.Errors(h3Err, errTransportClosed)
+	}
 	if !requestReplayable(request) {
 		return nil, h3Err
 	}
