@@ -164,7 +164,16 @@ type http3FallbackTransport struct {
 	// comparable across authorities; the ORDERING state lives per authority (see
 	// http3BrokenEntry.outcome), because an outcome for one authority says nothing about another.
 	attempt uint64
+	// closed is set by Close. A shutdown is not a verdict about the path, so an attempt that is
+	// interrupted by it must not be turned into an HTTP/2 leg: doing that spends a TCP dial and, when
+	// the fallback answered, reports success for a transport the caller already closed. Measured as
+	// the open half of R1-02 (`tcp.calls=1` after Close).
+	closed atomic.Bool
 }
+
+// errTransportClosed is the shutdown cause of an attempt that was interrupted by Close. It is a
+// local sentinel because the caller-visible contract is "this transport is gone", not a path verdict.
+var errTransportClosed = E.New("common/httpclient: the transport was closed")
 
 func newHTTP3RoundTripper(
 	rawDialer N.Dialer,
@@ -307,6 +316,11 @@ func (t *http3Transport) Close() error {
 }
 
 func (t *http3FallbackTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if t.closed.Load() {
+		// New work after Close: the caller's body is ours to release, because no transport saw it.
+		closeRequestBody(request)
+		return nil, errTransportClosed
+	}
 	if request.URL.Scheme != "https" || requestRequiresHTTP1(request) {
 		return t.h2Fallback.RoundTrip(request)
 	}
@@ -389,6 +403,10 @@ func (t *http3FallbackTransport) roundTripHTTP3(request *http.Request) (*http.Re
 		// request's probe window. Waiting longer would spend this request's budget on another
 		// request's handshake. Nothing was sent by this one, so the fallback is safe and the
 		// still-running dial is left alone.
+		if t.closed.Load() {
+			closeRequestBody(request)
+			return nil, errTransportClosed
+		}
 		return t.h2FallbackRoundTrip(request)
 	case errors.Is(probe.err, http3.ErrNoCachedConn):
 		if probe.sent {
@@ -419,6 +437,14 @@ func (t *http3FallbackTransport) roundTripHTTP3(request *http.Request) (*http.Re
 			return nil, probe.err
 		}
 		t.recordH3AttemptFailure(request, authority, attempt, probe.err)
+		if t.closed.Load() {
+			// A shutdown is not a path verdict: neither leg may be dispatched, and the body is
+			// released only when this attempt never reached a transport.
+			if !probe.sent {
+				closeRequestBody(request)
+			}
+			return nil, errTransportClosed
+		}
 		if !probe.sent {
 			return t.h2FallbackRoundTrip(request)
 		}
@@ -456,6 +482,12 @@ func (t *http3FallbackTransport) roundTripHTTP3Cold(request *http.Request, autho
 		return nil, cold.err
 	}
 	t.recordH3AttemptFailure(request, authority, attempt, cold.err)
+	if t.closed.Load() {
+		if !cold.sent {
+			closeRequestBody(request)
+		}
+		return nil, errTransportClosed
+	}
 	if !cold.sent {
 		// No connection was obtained, so no byte of this request could have reached the peer:
 		// safe to re-send over HTTP/2 whatever the method or body. issueH3 left the body
@@ -851,6 +883,11 @@ func (t *http3FallbackTransport) roundTripHTTP3Race(request *http.Request, autho
 	for {
 		select {
 		case <-timer.C:
+			if t.closed.Load() {
+				// The HTTP/2 leg would spend a TCP dial for a transport the caller has closed.
+				finish(-1)
+				return nil, errTransportClosed
+			}
 			if len(cancels) == 1 {
 				startRoundTrip(1, false, h2Leg)
 			}
@@ -899,6 +936,10 @@ func (t *http3FallbackTransport) roundTripHTTP3Race(request *http.Request, autho
 				// normal convergence (the other leg may still answer, which serves the business).
 				t.recordH3AttemptFailure(request, authority, attempt, raceResult.err)
 				h3Err = raceResult.err
+				if t.closed.Load() {
+					finish(-1)
+					return nil, errTransportClosed
+				}
 				if len(cancels) == 1 {
 					if !timer.Stop() {
 						select {
@@ -980,6 +1021,9 @@ func (t *http3FallbackTransport) CloseIdleConnections() {
 }
 
 func (t *http3FallbackTransport) Close() error {
+	// Set before anything is torn down: an attempt that is unblocked by the close below must see
+	// the shutdown, not a transport error it would fall back from.
+	t.closed.Store(true)
 	t.CloseIdleConnections()
 	return t.h3Transport.Close()
 }
