@@ -1,0 +1,99 @@
+name: Upstream merge guard
+
+# The ancestry-only merge refusal, with a caller.
+#
+# `scripts/ci/upstream-merge-guard.py` answers one question that neither ancestry nor patch-id can:
+# does the FIRST PARENT's tree already contain every upstream behaviour the disposition ledger claims?
+# On 2026-11-28 a merge with `-s ours` discarded eleven upstream changes and one fork fix, and
+# `git diff first-parent merge` was empty the whole time - the merge changed nothing, and that was
+# the problem.
+#
+# The script was written for that incident and had no caller: it needs three explicit revisions, so it
+# cannot be a push-time gate. This workflow gives it one. It runs only on dispatch, takes the four
+# inputs the script requires, and refuses to guess any of them - a merge guard that invented the
+# first parent would be the failure mode it exists to prevent.
+#
+# It creates nothing, merges nothing and writes nothing to the repository: it reads the tree and exits
+# non-zero when the state is not safe to merge. `--audit-only` runs the same reading without demanding
+# that a merge already exists, which is what a pre-merge check wants.
+
+on:
+  workflow_dispatch:
+    inputs:
+      merge:
+        description: 'Merge commit to judge (40-hex), or the candidate merge for --audit-only'
+        required: true
+        type: string
+      upstream:
+        description: 'Upstream revision the merge claims to have absorbed (40-hex)'
+        required: true
+        type: string
+      first_parent:
+        description: 'First parent of the merge (40-hex)'
+        required: true
+        type: string
+      disposition:
+        description: 'Path to the disposition ledger markdown'
+        required: true
+        default: 'docs/fork/upstream-sync-disposition-2026-11-29.md'
+        type: string
+      audit_only:
+        description: 'Read the state without requiring the merge to exist'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-merge-guard-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guard:
+    name: upstream merge guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          # The guard reads both parents and the upstream range, so a shallow checkout cannot answer it.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate the inputs are revisions, not descriptions
+        env:
+          MERGE: ${{ inputs.merge }}
+          UPSTREAM: ${{ inputs.upstream }}
+          FIRST_PARENT: ${{ inputs.first_parent }}
+          DISPOSITION: ${{ inputs.disposition }}
+        run: |
+          set -euo pipefail
+          for pair in "merge:$MERGE" "upstream:$UPSTREAM" "first_parent:$FIRST_PARENT"; do
+            name="${pair%%:*}"
+            value="${pair#*:}"
+            if [[ ! "$value" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+              echo "::error::${name} is not a revision: '$value'"; exit 1
+            fi
+            git cat-file -e "${value}^{commit}" 2>/dev/null \
+              || { echo "::error::${name} ${value} is not in this clone"; exit 1; }
+          done
+          test -f "$DISPOSITION" \
+            || { echo "::error::disposition ledger not found: $DISPOSITION"; exit 1; }
+
+      - name: Run the guard
+        env:
+          MERGE: ${{ inputs.merge }}
+          UPSTREAM: ${{ inputs.upstream }}
+          FIRST_PARENT: ${{ inputs.first_parent }}
+          DISPOSITION: ${{ inputs.disposition }}
+          AUDIT_ONLY: ${{ inputs.audit_only }}
+        run: |
+          set -euo pipefail
+          args=(--merge "$MERGE" --upstream "$UPSTREAM" --first-parent "$FIRST_PARENT" --disposition "$DISPOSITION")
+          if [[ "$AUDIT_ONLY" == "true" ]]; then
+            args+=(--audit-only)
+          fi
+          python3 scripts/ci/upstream-merge-guard.py "${args[@]}"
