@@ -1,5 +1,16 @@
 {
   "schema": 3,
+  "_superseded": {
+    "since": "2026-12-08",
+    "by": "release/source-lock.json",
+    "reason": [
+      "This snapshot records the 0.1.45 branch consolidation. The pins it names were superseded by",
+      "release/source-lock.json, which is regenerated from the tree and gated by release-freeze.py,",
+      "check-pin-runs.py and the Android binding verifier. The file is kept because four audit",
+      "documents cite it by path; it is NOT a source of truth and must not be read as one.",
+      "Recorded as NEW-G-02 in the history-debt ledger."
+    ]
+  },
   "stage": "branch-consolidation-merged-2026-11-11",
   "generated_at": "2026-11-11T15:02:00+08:00",
   "release_version": "0.1.45",

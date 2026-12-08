@@ -288,6 +288,18 @@ jobs:
         # cannot see, which is what a local run wants.
         run: python3 scripts/ci/check-pin-runs.py --fetch-missing --json build/pin-runs.json
 
+      - name: every periodic maintenance loop is in the census
+        # A ticker is a cadence with an owner, a wake condition and an exit; adding one without
+        # saying so is how a periodic loop ends up owned by nobody. The census document IS the
+        # answer, so the gate fails when the tree has a ticker the document does not name. It was
+        # written for audit Q46 but had no caller - the check could not fail in CI, and nine rows
+        # had already drifted past their line numbers before this wiring existed.
+        #
+        # Line numbers are part of the key deliberately: a moved ticker must be re-read, because
+        # "the loop still exists somewhere in that file" is not the same statement as "this is the
+        # loop the census describes".
+        run: python3 scripts/ci/maintenance-loop-census.py --check
+
       - name: the pinned mieru teardown fix still passes its own deterministic test
         # Every step above judges the PIN. None of them EXECUTES it, and the root module cannot
         # stand in: this workflow runs `./protocol/mieru/...`, which imports the dependency but
