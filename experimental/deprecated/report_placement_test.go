@@ -27,6 +27,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -74,16 +75,33 @@ func repositoryFile(t *testing.T, relative string) string {
 	return string(content)
 }
 
-func TestTheImplicitHTTPClientNoteIsReportedByItsConsumerNotTheTransport(t *testing.T) {
-	const report = "deprecated.Report(s.ctx, deprecated.OptionImplicitDefaultHTTPClient)"
+// stripLineComments removes `//` comments so a mention of the symbol in prose cannot satisfy or
+// violate the placement rule. A package comment describing the incident names the same constant, and
+// a tripwire that read comments would turn documentation into a failure.
+func stripLineComments(source string) string {
+	var builder strings.Builder
+	for _, line := range strings.Split(source, "\n") {
+		if index := strings.Index(line, "//"); index >= 0 {
+			line = line[:index]
+		}
+		builder.WriteString(line)
+		builder.WriteString("\n")
+	}
+	return builder.String()
+}
 
-	consumer := repositoryFile(t, filepath.Join("route", "rule", "rule_set_remote.go"))
-	require.Contains(t, consumer, report,
+func TestTheImplicitHTTPClientNoteIsReportedByItsConsumerNotTheTransport(t *testing.T) {
+	// Whitespace-tolerant: renaming the receiver or wrapping the call should not fail the check, but
+	// reporting the note from a different file must.
+	report := regexp.MustCompile(`deprecated\.Report\([^)]*deprecated\.OptionImplicitDefaultHTTPClient\)`)
+
+	consumer := stripLineComments(repositoryFile(t, filepath.Join("route", "rule", "rule_set_remote.go")))
+	require.Regexp(t, report, consumer,
 		"the rule-set download is the consumer the note describes; it must be the one reporting it")
 
 	// box.go builds the shared default transport. Reporting there makes every profile that resolves
 	// that transport show the warning, whether or not it uses the deprecated shape - the incident.
-	initializer := repositoryFile(t, "box.go")
+	initializer := stripLineComments(repositoryFile(t, "box.go"))
 	// `require.False` rather than `require.NotContains`: the container is a 30 KB source file, and a
 	// failed assertion would print all of it.
 	require.False(t, strings.Contains(initializer, "deprecated.OptionImplicitDefaultHTTPClient"),
