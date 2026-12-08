@@ -116,9 +116,15 @@ jobs:
           log="$(mktemp)"
           goroot="$(go env GOROOT)"
           gopath="$(go env GOPATH)"
+          # The WHOLE package runs, not a `-run` subset. The narrow selector was there because the
+          # integration cases need root, but it had the same effect as the H3-04 defect: six
+          # `TestIntegration*` cases (real TLS handshake, spoofer, IPv4/IPv6 inject-then-forward,
+          # distinct SNIs) skipped themselves under the non-root job and nothing ran them here
+          # either, while the package-execution census counted the package as executed. They all
+          # use loopback listeners (`127.0.0.1:0`, `[::1]:0`), so no external network is involved;
+          # the skip condition was privilege, and this step has it.
           sudo -E env PATH="$PATH" GOROOT="$goroot" GOPATH="$gopath" \
-            go test -count=1 -timeout 300s -v ./common/tlsspoof/ \
-              -run '^TestInheritRouting' 2>&1 | tee "$log"
+            go test -count=1 -timeout 300s -v ./common/tlsspoof/ 2>&1 | tee "$log"
           executed="$(grep -c -- '--- PASS:' "$log" || true)"
           skipped="$(grep -c -- '--- SKIP:' "$log" || true)"
           echo "executed=$executed skipped=$skipped"
