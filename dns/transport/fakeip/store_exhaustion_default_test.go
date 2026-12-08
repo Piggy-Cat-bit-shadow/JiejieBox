@@ -18,29 +18,39 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestASingleAddressPoolRefusesInsteadOfRebinding is the `/30` case: one usable address, so the wrap
-// lands on the same value and a strict comparison never fires.
+// TestASingleAddressPoolRefusesInsteadOfRebinding is the `/30` and `/126` case: one usable address, so
+// the wrap lands on the same value and a strict comparison never fires.
 func TestASingleAddressPoolRefusesInsteadOfRebinding(t *testing.T) {
 	for _, testCase := range []struct {
-		name string
-		v4   string
+		name   string
+		v4     string
+		v6     string
+		isIPv6 bool
 	}{
 		{name: "v4 /30", v4: "198.18.0.0/30"},
-		{name: "v6 /126", v4: "2001:db8::/126"},
+		{name: "v6 /126", v6: "2001:db8::/126", isIPv6: true},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
-			prefix := netip.MustParsePrefix(testCase.v4)
-			store := NewStore(t.Context(), log.NewNOPFactory().NewLogger("fakeip"), prefix, netip.Prefix{},
+			// The range has to land in the family's OWN slot: passing a v6 prefix as inet4Range would
+			// exercise the IPv4 branch with a v6-shaped range, which is not the path this case is about.
+			inet4 := netip.Prefix{}
+			inet6 := netip.Prefix{}
+			if testCase.isIPv6 {
+				inet6 = netip.MustParsePrefix(testCase.v6)
+			} else {
+				inet4 = netip.MustParsePrefix(testCase.v4)
+			}
+			store := NewStore(t.Context(), log.NewNOPFactory().NewLogger("fakeip"), inet4, inet6,
 				WithExhaustionPolicy(ExhaustionRefuse))
 			require.NoError(t, store.Start())
 			t.Cleanup(func() { _ = store.Close() })
 
-			first, err := store.Create("one.example", false)
+			first, err := store.Create("one.example", testCase.isIPv6)
 			require.NoError(t, err)
 			// A /30 has one host address per the allocator's walk; the second name must not get it.
 			var refused bool
 			for index := 0; index < 3; index++ {
-				address, createErr := store.Create("extra-"+string(rune('a'+index))+".example", false)
+				address, createErr := store.Create("extra-"+string(rune('a'+index))+".example", testCase.isIPv6)
 				if createErr != nil {
 					refused = true
 					require.False(t, address.IsValid())
