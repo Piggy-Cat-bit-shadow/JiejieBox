@@ -2161,6 +2161,12 @@
               "examples": [
                 "fc00::/18"
               ]
+            },
+            "exhaustion": {
+              "type": "string",
+              "examples": [
+                "wrap | refuse"
+              ]
             }
           },
           "required": [
