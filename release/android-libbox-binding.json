@@ -20,22 +20,22 @@
     "Verification: scripts/ci/android-libbox-binding.py verify"
   ],
   "producer": {
-    "commit": "d37dfe427c3e1221c8b5169f1833a2ba19e33912",
+    "commit": "871e363d7b4c696ec6ea0f7cbe048baa0474ef7c",
     "repository": "Piggy-Cat-bit-shadow/JiejieBox",
     "workflow": ".github/workflows/android-core-arm64.yml",
-    "run_id": 48147924308,
+    "run_id": 48159937567,
     "run_attempt": 1,
-    "run_url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48147924308",
+    "run_url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48159937567",
     "manifest": {
-      "artifact": "android-core-arm64-records-d37dfe427c3e1221c8b5169f1833a2ba19e33912",
+      "artifact": "android-core-arm64-records-871e363d7b4c696ec6ea0f7cbe048baa0474ef7c",
       "file": "android-libbox-manifest.json",
-      "sha256": "28e59a723e7b372277f061a6b47643466082aed53d48d501dc90295453ee5341",
+      "sha256": "b0b63ab564256d406a815159ffa4137daa17817fed1742d76cee00f438f74a34",
       "bytes": 2372
     },
     "provenance": {
-      "artifact": "android-core-arm64-records-d37dfe427c3e1221c8b5169f1833a2ba19e33912",
+      "artifact": "android-core-arm64-records-871e363d7b4c696ec6ea0f7cbe048baa0474ef7c",
       "file": "libbox.provenance",
-      "sha256": "0c6f074bbe3c32792e1dc77c79ada7053cbfa08d13d60b54347f028f4d4d4881"
+      "sha256": "3233ac722457cb1ec97fe8787084f6067e0c5fc6b573bed601920d1c0a815462"
     },
     "toolchain": {
       "go_version": "go1.27.4 linux/amd64",
@@ -45,21 +45,21 @@
     "artifacts": [
       {
         "variant": "android-main",
-        "artifact": "android-core-arm64-d37dfe427c3e1221c8b5169f1833a2ba19e33912",
+        "artifact": "android-core-arm64-871e363d7b4c696ec6ea0f7cbe048baa0474ef7c",
         "file": "libbox.aar",
         "build_profile": "android-main",
         "abi": "android/arm64",
-        "bytes": 31859560,
-        "sha256": "774181e5e55c92e97e2685b33bbea5d8be54e77112288128787475f06d2540a4"
+        "bytes": 31858847,
+        "sha256": "5abe566cf59b7d16c2302d6032391193b4a464cf3e8760b9dd4a88bfbf1dd84e"
       },
       {
         "variant": "android-legacy",
-        "artifact": "android-core-arm64-legacy-d37dfe427c3e1221c8b5169f1833a2ba19e33912",
+        "artifact": "android-core-arm64-legacy-871e363d7b4c696ec6ea0f7cbe048baa0474ef7c",
         "file": "libbox-legacy.aar",
         "build_profile": "android-legacy",
         "abi": "android/arm64",
-        "bytes": 26511774,
-        "sha256": "b4511f149de7469b1ec2927651b0e0ffdea05e55b6df270ba240f742e4af9c46"
+        "bytes": 26540323,
+        "sha256": "c1472f210c584f4b77aa661c6b780c57fceb0a0e275923c2f4fa6ad75128a9c0"
       }
     ]
   },
@@ -67,15 +67,15 @@
     "path": "clients/android",
     "repository": "Piggy-Cat-bit-shadow/sing-box-for-android",
     "branch": "main",
-    "commit": "cbb03f14af9c5f0336ddd30a607ed511cfddce3b",
+    "commit": "1468f5186ea18118d87c0f726c82e47b97abe55d",
     "lock": "libbox.lock.properties",
-    "lock_sha256": "9ae056fca80d8766ff8d7c79ad3198c25db4cd7e9204122ccc42c5b598e094fd"
+    "lock_sha256": "2ee295a3c2a327a86e2d6ba6fe779420726edd7cddd93dcc13c84562d070efde"
   },
   "build_inputs": {
     "count": 2819,
-    "digest": "c0d04369be780ede531b26302db19c82454018a7b2d8dd4ecdb5ffa0595ea325",
+    "digest": "02efc3fc8b520a8c091ad54d8cb646143f1c84b1abf3336409f3103d0b04f29f",
     "selection": "fail-closed over the root module: tests and fixtures, the test/ module, client submodules, release/ and scripts/ bookkeeping, docs/ and markdown/licence text are excluded; native sources anywhere outside clients/ are included because a cgo file can include a header from any tree; plus the client NDK pin by value. Cross-checked with go list -deps and a //go:embed scan for both profiles.",
     "source_count": 2818,
-    "source_digest": "f8c3092eb49add1ee355eb18d4e2e63d73a24553724a6000ba48586ae3612cec"
+    "source_digest": "63c9bdc6fddcc924d72a822f7feaf1d843329c5d41366cd15f2a6bd6fd0c1120"
   }
 }

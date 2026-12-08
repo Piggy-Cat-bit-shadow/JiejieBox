@@ -1323,12 +1323,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "cbb03f14af9c5f0336ddd30a607ed511cfddce3b",
-      "pin": "cbb03f14af9c5f0336ddd30a607ed511cfddce3b",
+      "tip": "1468f5186ea18118d87c0f726c82e47b97abe55d",
+      "pin": "1468f5186ea18118d87c0f726c82e47b97abe55d",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-09",
-      "note": "Android 0.1.60 candidate. R1-02 round two: the shutdown check sits at the HTTP/2 choke point and Close closes the fallback transport, so no leg is dispatched after Close. Producer d37dfe427 / run 48147924308 rebuilt the AARs."
+      "note": "Android 0.1.60 candidate. R1-02 round three closes the remaining routes to HTTP/2 after Close (early branch, cordoned body release, retry entry). Producer 871e363d7b4 / run 48159937567 rebuilt the AARs."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
