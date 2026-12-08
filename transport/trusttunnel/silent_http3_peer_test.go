@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	M "github.com/sagernet/sing/common/metadata"
 	"github.com/sagernet/quic-go"
 	"github.com/sagernet/quic-go/http3"
+	M "github.com/sagernet/sing/common/metadata"
 
 	"github.com/stretchr/testify/require"
 )
