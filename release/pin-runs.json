@@ -1269,12 +1269,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "618ba53077a6d91d93b4daedc108a8242ddda46a",
-      "pin": "618ba53077a6d91d93b4daedc108a8242ddda46a",
+      "tip": "f229ccce8de44ff4e4abb7a239a3a95f13df1990",
+      "pin": "f229ccce8de44ff4e4abb7a239a3a95f13df1990",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-08",
-      "note": "Android 0.1.60 candidate. Producer run 47996368690 at 077aece0e (the implicit-default-http-client report moved to the rule-set fallback); the client re-pinned that run in 618ba53 and its own CI run 47998948999 downloaded the three artifacts, passed the lock/manifest/provenance/AAR byte gate and built all three variants with lib/arm64-v8a/libbox.so packaged."
+      "note": "Android 0.1.60 candidate, post-freeze: the update-asset flavor match was made case-insensitive (8d3d768) and ten files were renormalised to LF (f229ccc). Neither touches the packaged core, so the lock still names the frozen producer 077aece0e / run 47996368690 and its digests are unchanged."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
