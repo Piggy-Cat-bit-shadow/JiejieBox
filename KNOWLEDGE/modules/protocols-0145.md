@@ -26,6 +26,9 @@
 
 ## TrustTunnel
 
+> **继任指针**：TrustTunnel 的会话代际、流槽位生命周期、截断/丢响应后的归还与排空的可观察性见
+> [trusttunnel-transport.md](trusttunnel-transport.md)。本节只记它与 H3/H2 回退的关系。
+
 `option/trusttunnel.go` 定义入站和出站；`include/trusttunnel.go` 注册 build tag。`protocol/trusttunnel/outbound.go` 要求 TLS 与凭据，H2/TCP 和 H3/QUIC 共享外层会话，业务 TCP stream 和 UDP `_udp2` association 各自保留边界。入站 network 选择监听传输，出站 network 选择业务类型。其 DNS、Dialer、路由、traffic class、GenerationGate 和资源 guard 与既有 owner 接合。相同会话的等待者共享创建，退出的等待者不取消仍有人需要的工作。服务端授权与 UDP 关联归服务端 owner 清理。
 
 ## AWG

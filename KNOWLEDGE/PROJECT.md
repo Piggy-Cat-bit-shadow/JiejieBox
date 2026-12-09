@@ -111,3 +111,31 @@ JiejieBox 是在 sing-box 基础上持续开发的跨平台代理内核，配套
 发布于 2026-10-29 05:34:42 UTC；v0.1.33（`a0bbf666d`）是它的祖先。在做出当前发布声明之前，
 请自行重新核对分支、标签和 Release；光凭 `release/JIEJIE_VERSION` 不算发布声明。校准台账
 记下了这些检查和证据局限。
+
+## 本轮收尾坐标（Closeout coordinates, 2026-12-09）
+
+这一节回答「现在的知识库对应哪一次构建」。它是**固定历史快照**，不是实时身份——实时身份看
+`release/source-lock.json`、`release/android-libbox-binding.json` 与 `release/pin-runs.json`。
+
+| 项 | 值 |
+| --- | --- |
+| 主仓（内核） | `a963dbb75e3ea49098801b96ff66a409df9ba781` |
+| 版本 | `release/JIEJIE_VERSION` = `0.1.60`（**尚未 tag**） |
+| Android 生产者 | `a982d3e20e08` / run `48171485370` #1 |
+| x86_64 生产者 | `a626bed85123` / run `48188736678` #1 |
+| 客户端锁 SHA-256 | `89aa15e63cf2a5674d8d56aaf0c22dd092838f7a2157e54cec45e927fd7410d4` |
+| 绑定消费者 | `860f717414d4` |
+
+客户端与嵌套 pin：
+
+| 路径 | pin |
+| --- | --- |
+| `clients/apple` | `28d68283b97b2205b607fe0d47625435fba0d634` |
+| `clients/android` | `860f717414d4d298ec1172c421847dcdba915df1` |
+| `clients/desktop` | `7b682595fa982d1393cba14fb2edf24bf04eda4b` |
+| `clients/desktop:dashboard` | `63a68d8cb2a7e18494b4022c70bbef2e5753014e` |
+
+**证据覆盖与边界**：五项内核判据（U10 / F12·F10 / H3-08 / R1-02 / F01）经独立复核通过；Android 双 ABI 的
+APK 装配与消费入口经定向复审通过（跨 run 误选已关闭、下载已绑定到已验证的 artifact）。以下**没有**被本轮
+覆盖，不得据本节推断为已验：Apple 平台行为（SFM native-TUN 在新 pin `28d68283b` 上未重建复验）、真机 arm64
+与 Doze、macOS 构建、官方对端互通、正式发布与 TF 上传。`SKIP` 不算 `PASS`。
