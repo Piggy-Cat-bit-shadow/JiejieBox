@@ -1637,7 +1637,6 @@ def check_apple_runner_selection():
            re.search(r'if \[ -z "\$\{GH_TOKEN:-\}" \]; then\n  hosted_reason', script) is not None)
 
     for label, path in (("apple", APPLE),
-                        ("macos core", os.path.join(WF, "client-macos.yml")),
                         ("apple tls", os.path.join(WF, "apple-tls-verify.yml"))):
         if not os.path.isfile(path):
             report("%s: the workflow exists" % label, False, path)
@@ -1656,20 +1655,6 @@ def check_apple_runner_selection():
         report("%s: select-runner receives the token and nothing else reads it" % label,
                "APPLE_RUNNER_TOKEN" in env and text.count("secrets.APPLE_RUNNER_TOKEN") == 1,
                "references=%d" % text.count("secrets.APPLE_RUNNER_TOKEN"))
-        # A caller passing a secret by NAME is refused at startup when the called workflow does not
-        # declare it - the run does not fail, it never starts, and the failure names no job. That
-        # happened to this wiring once already. The declaration is part of the contract.
-        declares = {"APPLE_RUNNER_TOKEN"}
-        if label == "macos core":
-            declares |= {"NAIVE_BENCH_USER", "NAIVE_BENCH_PASS"}
-        declared = ((on.get("workflow_call") or {}).get("secrets") or {})
-        report("%s: the called workflow declares every secret its caller names" % label,
-               declares <= set(declared), "declared=%s" % sorted(declared))
-        report("%s: no job names a hosted macOS image directly" % label,
-               not [name for name, job in jobs.items()
-                    if str(job.get("runs-on", "")).startswith("macos")],
-               ", ".join(name for name, job in jobs.items()
-                         if str(job.get("runs-on", "")).startswith("macos")) or "none")
         report("%s: every macOS job resolves its runner through the selector" % label,
                all(_macos_runner(job.get("runs-on"), jobs, script)
                    for job in jobs.values()
@@ -1678,36 +1663,61 @@ def check_apple_runner_selection():
                          for name, job in jobs.items()
                          if str(job.get("runs-on", "")).strip() != "ubuntu-latest"))
 
-    # The callers have to hand the secret over, or the selector is decorative in exactly the
-    # pipeline that matters (a release) while working in the one that does not (a dispatch).
-    for label, path, names in (
-            ("kernel release", os.path.join(WF, "kernel-release.yml"), ("macos", "apple")),
-            ("specialist verification", os.path.join(WF, "specialist-verification.yml"), ("apple-tls",))):
-        if not os.path.isfile(path):
-            report("%s: the workflow exists" % label, False, path)
+    # client-macos.yml is deliberately NOT selector-driven. It builds and executes the Go core -
+    # no signing identity, no archive - and it was holding one of the Mac's three slots for 12-20
+    # minutes while the GUI jobs, which cannot run anywhere else, queued behind it. Moving it to
+    # the hosted image is the load-balancing half of the same change that added the local slots.
+    core = os.path.join(WF, "client-macos.yml")
+    report("macos core: the hosted-only producer exists", os.path.isfile(core), core)
+    if os.path.isfile(core):
+        text, workflow, on = load(core)
+        jobs = workflow.get("jobs") or {}
+        runners = {name: str(job.get("runs-on", "")) for name, job in jobs.items()}
+        report("macos core: it has no runner selector left to wire",
+               "select-runner" not in jobs and "apple-runner.sh" not in text,
+               ", ".join(sorted(jobs)))
+        report("macos core: every job names the hosted image",
+               bool(runners) and all(value == "macos-latest" for value in runners.values()),
+               str(runners))
+        report("macos core: it declares no runner token a caller could still pass",
+               "APPLE_RUNNER_TOKEN" not in ((on.get("workflow_call") or {}).get("secrets") or {}))
+
+    def declared_secrets(path):
+        _, _, on = load(path)
+        return set(((on.get("workflow_call") or {}).get("secrets") or {}))
+
+    # A caller that names a secret the callee does not declare is refused at startup: no job is
+    # created, the run never starts, and the failure names no job. That happened to this wiring
+    # once (8dffc43), so every call is checked against the callee's own declaration rather than
+    # against a list restated here.
+    calls = (
+        ("kernel release", os.path.join(WF, "kernel-release.yml"),
+         (("macos", os.path.join(WF, "client-macos.yml")), ("apple", APPLE))),
+        ("specialist verification", os.path.join(WF, "specialist-verification.yml"),
+         (("apple-tls", os.path.join(WF, "apple-tls-verify.yml")),)),
+    )
+    for label, caller_path, targets in calls:
+        if not os.path.isfile(caller_path):
+            report("%s: the workflow exists" % label, False, caller_path)
             continue
-        with open(path, encoding="utf-8") as handle:
-            jobs = (yaml.safe_load(handle) or {}).get("jobs") or {}
-        for name in names:
-            job = jobs.get(name) or {}
-            mapping = job.get("secrets")
-            passed = mapping.get("APPLE_RUNNER_TOKEN") if isinstance(mapping, dict) else None
-            report("%s: %s hands the runner token to the called workflow" % (label, name),
-                   passed == "${{ secrets.APPLE_RUNNER_TOKEN }}",
-                   "secrets=%s" % (mapping,))
-            # `inherit` reads as "give the callee what the caller has", and what the caller has is
-            # every secret in the repository - handed to a workflow that checks out submodules and
-            # runs third-party actions. The explicit list is the whole point of the narrower form.
-            report("%s: %s passes an explicit secret list, not `inherit`" % (label, name),
-                   mapping != "inherit",
-                   "secrets=%s" % (mapping,))
+        with open(caller_path, encoding="utf-8") as handle:
+            caller_jobs = (yaml.safe_load(handle) or {}).get("jobs") or {}
+        for name, callee_path in targets:
+            mapping = (caller_jobs.get(name) or {}).get("secrets")
+            passed = set(mapping) if isinstance(mapping, dict) else set()
+            declared = declared_secrets(callee_path) if os.path.isfile(callee_path) else set()
+            report("%s: %s passes an explicit list, not `inherit`" % (label, name),
+                   mapping != "inherit", "secrets=%s" % (mapping,))
+            report("%s: %s passes only secrets the callee declares" % (label, name),
+                   passed <= declared, "passed=%s declared=%s" % (sorted(passed), sorted(declared)))
             if name == "macos":
-                # client-macos.yml reads these in its deep checks; narrowing the mapping without
-                # carrying them would fail a release build rather than a test.
+                report("kernel release: macos no longer receives the runner token",
+                       "APPLE_RUNNER_TOKEN" not in passed)
                 report("kernel release: macos keeps the bench credentials it used to inherit",
-                       isinstance(mapping, dict)
-                       and {"NAIVE_BENCH_USER", "NAIVE_BENCH_PASS"} <= set(mapping),
-                       "secrets=%s" % (mapping,))
+                       {"NAIVE_BENCH_USER", "NAIVE_BENCH_PASS"} <= passed)
+            else:
+                report("%s: %s hands the runner token to the called workflow" % (label, name),
+                       "APPLE_RUNNER_TOKEN" in passed)
 
 
 def check_apple_go_cache():

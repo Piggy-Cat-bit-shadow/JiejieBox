@@ -79,11 +79,9 @@ on:
         required: false
         default: false
     # Declared, not inherited: kernel-release.yml passes these by name, and GitHub refuses a named
-    # secret the called workflow does not declare. APPLE_RUNNER_TOKEN is the runner selector's; the
-    # bench pair is what the deep checks read, and it used to arrive through `inherit`.
+    # secret the called workflow does not declare. The bench pair is what the deep checks read, and
+    # it used to arrive through `inherit`.
     secrets:
-      APPLE_RUNNER_TOKEN:
-        required: false
       NAIVE_BENCH_USER:
         required: false
       NAIVE_BENCH_PASS:
@@ -175,34 +173,26 @@ env:
   GOARCH_TARGET: arm64
   CGO_ENABLED_TARGET: '1'
 
+# This workflow is HOSTED-ONLY, and that is a load-balancing decision rather than a capability one.
+#
+# Everything here builds and executes the Go core: no signing identity, no provisioning profile,
+# no Xcode archive. The Apple GUI pipeline (`client-apple.yml`) is the part that cannot leave the
+# owner's Mac, and it is the long pole - libbox gates three GUI jobs, and those three are what the
+# local slots exist for. Letting a 12-20 minute Go build compete with them for one of three local
+# runners is how the release spent 91% of its wall clock in a serial macOS queue.
+#
+# The trade-off is explicit: if GitHub cannot assign a hosted macOS image, this producer waits -
+# the same queue the whole pipeline used to sit in. That is accepted because the alternative is
+# waiting for the Mac's slot while the Mac is busy doing the work only it can do. `client-apple.yml`
+# and `apple-tls-verify.yml` still have the selector and still fall back to the hosted image.
 jobs:
-  # The same selection the Apple GUI pipeline makes, for the same reason: `runs-on` cannot say
-  # "this machine while it is awake, the hosted image otherwise", and a job whose labels match no
-  # idle runner waits in the queue instead of falling back. `client-apple.yml` carries the full
-  # reasoning; the decision itself is `scripts/ci/apple-runner.sh` in both places.
-  select-runner:
-    name: select the macOS runner
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      runner: ${{ steps.select.outputs.runner }}
-      runner_macos_26: ${{ steps.select.outputs.runner_macos_26 }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: select the Apple runner
-        id: select
-        env:
-          GH_TOKEN: ${{ secrets.APPLE_RUNNER_TOKEN }}
-        run: ./scripts/ci/apple-runner.sh
-
   native-tun:
     name: A-line native TUN tests
     # See the `native_tun_only` input: the same commands the product job runs,
     # isolated so an unrelated flaky package cannot hide this evidence. A
     # workflow_call never sets the input, so release runs use the product job.
     if: ${{ inputs.native_tun_only }}
-    needs: select-runner
-    runs-on: ${{ fromJSON(needs.select-runner.outputs.runner) }}
+    runs-on: macos-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
@@ -230,8 +220,7 @@ jobs:
     name: A-line macOS probe
     # Only when a dispatch asked for it; a release build never pays for it.
     if: ${{ inputs.probe_only }}
-    needs: select-runner
-    runs-on: ${{ fromJSON(needs.select-runner.outputs.runner) }}
+    runs-on: macos-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
@@ -246,10 +235,9 @@ jobs:
     # executed, so none of the runtime verification below would be possible, and
     # the Cronet/CGO profile is not reliably cross-compilable at all.
     #
-    # Which native macOS runner is select-runner's answer, not this file's, and that job is a
-    # dependency for exactly one reason: a job cannot read an output of a job it does not need.
-    needs: select-runner
-    runs-on: ${{ fromJSON(needs.select-runner.outputs.runner) }}
+    # The hosted image, not the owner's Mac: see the note above `jobs:`. This is the job that used
+    # to hold a local slot for 12-20 minutes while the three GUI jobs queued behind it.
+    runs-on: macos-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
