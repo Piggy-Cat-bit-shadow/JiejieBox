@@ -8,6 +8,7 @@
 ## v0.1.39 新的所有权域（New ownership domains）
 
 | 模块 | 主责与原模块的关系 |
+| 要知道 2026-12-05~06 那批历史债务的口径、当时分布与未清缺口 | [`technical-debt.md`](technical-debt.md) |
 | --- | --- |
 | [resource-admission.md](resource-admission.md) | common/resourceguard、TLS/AnyTLS 准入、压力版本发布、许可与 OOM 账本；power/mobile 仍拥有其他生命周期和回收策略 |
 | [apple-selfsign-loopback.md](apple-selfsign-loopback.md) | 签名授权、共享容器、短 command socket、覆盖→TUN→NE route；libbox-platform-contract 保留通用 ABI 责任 |
