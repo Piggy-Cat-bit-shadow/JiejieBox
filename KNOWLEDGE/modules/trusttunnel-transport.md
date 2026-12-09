@@ -14,7 +14,7 @@ TrustTunnel 是自定义传输：客户端与服务端之间维持会话（sessi
 
 | 文件 | 作用 |
 | --- | --- |
-| `client.go`（82.6 KB） | 主体：会话建立、流槽位计数（`session.streams`）、`drainIfUnused`、`noteRetired`、`rawStream.wrapError` |
+| `client.go`（82.6 KB） | 主体：会话建立、流槽位计数（`session.streams`）、`drainIfUnused`、`noteRetired`、`rawStream` 的 `wrapError` 字段 |
 | `client_http2.go` / `client_quic.go` | 两条载体的客户端侧；HTTP/2 装 `baderror.WrapH2` 作为 `wrapError` |
 | `service*.go` | 服务端侧（HTTP/2、QUIC、UDP 与其限额） |
 | `errors.go` / `failure_facts.go` | 错误分类与失败事实记录 |
@@ -29,7 +29,7 @@ TrustTunnel 是自定义传输：客户端与服务端之间维持会话（sessi
    把两者搞混（例如用"曾经观察到的最大值"判断）会让退休提前或永不发生。
 3. **排空必须可观察。** 只断言"最终 `Draining == 0`"会把"从未排水"也判成通过；必须观察到 `Draining > 0`
    的中间状态。
-4. **错误必须经过生产的包装函数。** `rawStream.wrapError` 在生产里是 `baderror.WrapH2`（HTTP/2 路径），
+4. **错误必须经过生产的包装函数。** `rawStream` 的 `wrapError` 字段（`client.go`）在生产里是 `baderror.WrapH2`（HTTP/2 路径），
    它不是"包一层"那么简单，而是**选择性**改写（见下）。
 
 ## 生产包装的真实行为（实测）
@@ -40,7 +40,7 @@ TrustTunnel 是自定义传输：客户端与服务端之间维持会话（sessi
 | --- | --- |
 | 不含下列标记的原始错误（如流重置） | **原样返回** |
 | `io.ErrUnexpectedEOF` | 变成 `io.EOF` |
-| `stream error:` / `connection error:` / `http2: server sent GOAWAY` | `protocolError`，保留 cause |
+| `stream error:` / `connection error:` / `http2: server sent GOAWAY` | 一个保留 cause 的包装类型（`baderror` 内部，位于 sing 模块，不在本仓）（`baderror` 内部，位于 sing 模块，不在本仓） |
 
 因此"错误被包装"这句话对前者**不成立**；用恒等夹具（`wrapError: func(err error) error { return err }`）
 写的用例，只能证明槽位归还，证明不了调用方看到的是什么。
