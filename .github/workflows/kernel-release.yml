@@ -105,9 +105,8 @@ jobs:
     # caller has is every secret in the repository - handed to a workflow that checks out
     # submodules and runs third-party actions. The list below is the whole of what it needs: the
     # selector's token, and the bench credentials the deep checks already used.
-    # No APPLE_RUNNER_TOKEN: client-macos.yml is hosted-only now and no longer declares it, and a
-    # caller that names a secret the callee does not declare fails the run at startup.
     secrets:
+      APPLE_RUNNER_TOKEN: ${{ secrets.APPLE_RUNNER_TOKEN }}
       NAIVE_BENCH_USER: ${{ secrets.NAIVE_BENCH_USER }}
       NAIVE_BENCH_PASS: ${{ secrets.NAIVE_BENCH_PASS }}
   windows:
