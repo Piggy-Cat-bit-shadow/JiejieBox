@@ -127,6 +127,20 @@ jobs:
       # Non-empty: ship the frozen producer's bytes (verified against the binding) instead of
       # rebuilding a pair the client lock would reject. See android-core-arm64.yml `workflow_call`.
       producer_run_id: ${{ needs.freeze.outputs.android_producer_run_id }}
+  sfa:
+    # The SFA GUI is source at the parent tree's locked `clients/android` gitlink; the AARs it
+    # packages are the frozen producers the binding names. It is a producer beside `android`, not
+    # a rebuild of the kernel, so it starts from the same frozen candidate and its artifact lands
+    # in THIS run under `jiejiebox-sfa-apks-<sha>` - which is what `stage` downloads by ID.
+    needs: freeze
+    uses: ./.github/workflows/sfa-apk-release.yml
+    # Explicit names, never `inherit`: the caller's secret set is the whole repository's, and this
+    # workflow only needs the owner signing material. The certificate may be a repository variable
+    # or a secret; the called workflow fails if both are set to different values.
+    secrets:
+      SFA_RELEASE_KEYSTORE_BASE64: ${{ secrets.SFA_RELEASE_KEYSTORE_BASE64 }}
+      SFA_RELEASE_LOCAL_PROPERTIES: ${{ secrets.SFA_RELEASE_LOCAL_PROPERTIES }}
+      SFA_RELEASE_CERT_SHA256: ${{ secrets.SFA_RELEASE_CERT_SHA256 }}
   apple:
     needs: freeze
     uses: ./.github/workflows/client-apple.yml
@@ -138,7 +152,7 @@ jobs:
       APPLE_RUNNER_TOKEN: ${{ secrets.APPLE_RUNNER_TOKEN }}
 
   stage:
-    needs: [freeze, verify, contract, linux, macos, windows, desktop, android, apple]
+    needs: [freeze, verify, contract, linux, macos, windows, desktop, android, apple, sfa]
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -148,6 +162,10 @@ jobs:
       # told to check it against release/android-libbox-binding.json instead of a rebuild.
       REQUIRE_ANDROID_BINDING: '1'
       RELEASE_SELF_SIGN_IPA: 'true'
+      # The SFA job's APKs + updater metadata are part of the same public contract. This flag must
+      # be identical in `stage` and `publish`: both derive `public_asset_names`, and a flag that
+      # disagrees would make the upload list and the read-back describe different releases.
+      RELEASE_SFA_APK: 'true'
     outputs:
       artifact_id: ${{ steps.bundle.outputs.artifact-id }}
       artifact_digest: ${{ steps.bundle.outputs.artifact-digest }}
@@ -193,6 +211,7 @@ jobs:
       BUNDLE_HASHES: ${{ needs.stage.outputs.bundle_hashes }}
       RELEASE_EXTRA_PLATFORMS: 'true'
       RELEASE_SELF_SIGN_IPA: 'true'
+      RELEASE_SFA_APK: 'true'
     steps:
       - uses: actions/checkout@v4
       - name: Download the staged bundle by artifact ID

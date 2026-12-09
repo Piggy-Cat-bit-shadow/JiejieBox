@@ -2255,6 +2255,163 @@ report "full contract: check-upload accepts the self-sign asset set" 0 "$selfsig
   "$(tail -n 2 "$work/full/check-upload-selfsign.out" 2>/dev/null | tr '\n' ' ')"
 
 
+# --- the SFA APKs: a third shape in the same contract ----------------------
+#
+# SFA publishes files, not an archive: two signed APKs named by the updater and one metadata
+# document. `flatten` must copy exactly those three, leave the internal record behind, and
+# `check-upload`/`verify` must refuse a set that lost one. This block runs the FULL contract with
+# the SFA flag on, against a payload produced by the same verifier the signing job uses, so the
+# producer and consumer cannot drift into two private definitions of "the SFA payload".
+SFA_VERSION_CODE=1001
+SFA_CERT="abababababababababababababababababababababababababababababababab"
+SFA_TOOL_MAP="$work/full/sfa-tools.json"
+export SFA_TOOL_MAP
+
+cat > "$work/bin/aapt2" <<'SH'
+#!/usr/bin/env python3
+import json, os, sys
+m = json.load(open(os.environ["SFA_TOOL_MAP"], encoding="utf-8"))
+print(m["aapt2"][os.path.basename(sys.argv[-1])], end="")
+SH
+cat > "$work/bin/apksigner" <<'SH'
+#!/usr/bin/env python3
+import json, os, sys
+m = json.load(open(os.environ["SFA_TOOL_MAP"], encoding="utf-8"))
+print(m["apksigner"][os.path.basename(sys.argv[-1])], end="")
+SH
+chmod +x "$work/bin/aapt2" "$work/bin/apksigner"
+
+sfa_root="$work/full/sfa"
+rm -rf "$sfa_root"
+mkdir -p "$sfa_root/aars" "$sfa_root/apks"
+python3 - "$sfa_root" "$FULL_VERSION" "$SFA_VERSION_CODE" "$SFA_CERT" <<'PY'
+import json, os, sys, zipfile
+
+root, version, version_code, cert = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+aars, apks = os.path.join(root, "aars"), os.path.join(root, "apks")
+bytes_for = {"arm64-v8a": b"arm64 libbox fixture\n", "x86_64": b"x86_64 libbox fixture\n"}
+for abi, payload in bytes_for.items():
+    with zipfile.ZipFile(os.path.join(aars, "libbox.aar" if abi == "arm64-v8a"
+                                     else "libbox-x86_64.aar"), "w") as archive:
+        archive.writestr("jni/%s/libbox.so" % abi, payload)
+    with zipfile.ZipFile(os.path.join(apks, "JiejieBox-%s-%s.apk" % (version, abi)), "w") as archive:
+        archive.writestr("AndroidManifest.xml", b"binary manifest")
+        archive.writestr("lib/%s/libbox.so" % abi, payload)
+
+def badging(abi):
+    return ("package: name='io.github.piggycatbitshadow.jiejiebox' versionCode='%d' "
+            "versionName='%s' compileSdkVersion='37'\nsdkVersion:'24'\nnative-code: '%s'\n"
+            % (version_code, version, abi))
+
+document = {
+    "aapt2": {"JiejieBox-%s-%s.apk" % (version, abi): badging(abi)
+              for abi in ("arm64-v8a", "x86_64")},
+    "apksigner": {"JiejieBox-%s-%s.apk" % (version, abi):
+                  "Signer #1 certificate SHA-256 digest: %s\n" % cert
+                  for abi in ("arm64-v8a", "x86_64")},
+}
+with open(os.environ["SFA_TOOL_MAP"], "w", encoding="utf-8") as handle:
+    json.dump(document, handle)
+PY
+
+sfa_build_rc=0
+PATH="$work/bin:$PATH" python3 "$repo_root/scripts/ci/verify-sfa-apks.py" build \
+  --apk-dir "$sfa_root/apks" --aars-dir "$sfa_root/aars" --out-dir "$sfa_root/stage" \
+  --version "$FULL_VERSION" --version-code "$SFA_VERSION_CODE" --cert-sha256 "$SFA_CERT" \
+  --root "$work" --client-commit "" --binding "" >"$work/full/sfa-build.out" 2>&1 \
+  || sfa_build_rc=$?
+report "full contract: the SFA signing verifier builds a payload" 0 "${sfa_build_rc:-0}" \
+  "$(tail -n 3 "$work/full/sfa-build.out" 2>/dev/null | tr '\n' ' ')"
+
+mkdir -p "$work/full/assets/sfa-apks/jiejiebox-sfa-apks-$SHA"
+cp "$sfa_root/stage"/* "$work/full/assets/sfa-apks/jiejiebox-sfa-apks-$SHA/"
+cp "$full_plan" "$work/full-plan-sfa.tsv"
+printf '.github/workflows/sfa-apk-release.yml\t-\t-\t-\tcompleted\tsuccess\t%s\t-\tjiejiebox-sfa-apks-%s\n' \
+  "$SHA" "$SHA" >> "$work/full-plan-sfa.tsv"
+
+# Tagged recovery runs from the release checkout, where the binding and the client tree may be
+# present. This fixture deliberately runs from `$work` so the binding cross-check is skipped; the
+# binding path is exercised by the verifier's own suite and by the real stage job.
+ln -s "$repo_root/scripts" "$work/scripts"
+run_gate_full_sfa() {
+  ( cd "$work" && PATH="$work/bin:$PATH" MOCK_STATE="$work/state" MOCK_FIXTURES="$work/fixtures" \
+      RELEASE_EXTRA_PLATFORMS=true RELEASE_SFA_APK=true "$gate" "$@" )
+}
+
+full_sfa_verify_rc=0
+run_gate_full_sfa verify --dir "$work/full/assets" --sha "$SHA" \
+  --desktop-dir "$work/full/desktop-dl" --desktop-records "$DESKTOP_RECORDS" \
+  --macos-dmg-dir "$DMG_STAGE_ROOT" --macos-dmg-records "$DMG_RECORDS" \
+  --version "$FULL_VERSION" >"$work/full/verify-sfa.out" 2>&1 || full_sfa_verify_rc=$?
+report "full contract: verify accepts the six products including SFA" 0 "$full_sfa_verify_rc" \
+  "$(tail -n 3 "$work/full/verify-sfa.out" 2>/dev/null | tr '\n' ' ')"
+
+full_sfa_flatten_rc=0
+run_gate_full_sfa flatten --plan "$work/full-plan-sfa.tsv" --dir "$work/full/assets" \
+  --out "$work/full/upload-sfa" --tag "$FULL_TAG" --desktop "$DESKTOP_INSTALLER" \
+  --macos-dmg "$DMG_STAGED" --version "$FULL_VERSION" >"$work/full/flatten-sfa.out" 2>&1 \
+  || full_sfa_flatten_rc=$?
+report "full contract: flatten stages the SFA payload" 0 "$full_sfa_flatten_rc" \
+  "$(tail -n 3 "$work/full/flatten-sfa.out" 2>/dev/null | tr '\n' ' ')"
+
+sfa_upload_count="$(find "$work/full/upload-sfa" -mindepth 1 -maxdepth 1 -type f 2>/dev/null | wc -l | tr -d ' ')"
+sfa_arm="JiejieBox-${FULL_VERSION}-arm64-v8a.apk"
+sfa_x86="JiejieBox-${FULL_VERSION}-x86_64.apk"
+sfa_meta="JiejieBox-version-metadata.json"
+if [ "$sfa_upload_count" = "11" ] \
+   && [ -f "$work/full/upload-sfa/$sfa_arm" ] && [ -f "$work/full/upload-sfa/$sfa_x86" ] \
+   && [ -f "$work/full/upload-sfa/$sfa_meta" ] \
+   && [ ! -f "$work/full/upload-sfa/SFA-apk-record.json" ]; then
+  report "full contract: the SFA release publishes two APKs + metadata, not the record" 0 0
+else
+  report "full contract: the SFA release publishes two APKs + metadata, not the record" 0 1 \
+    "count=$sfa_upload_count files=$(find "$work/full/upload-sfa" -mindepth 1 -maxdepth 1 -type f -exec basename {} \; 2>/dev/null | sort | tr '\n' ' ')"
+fi
+
+if grep -qF -- "  $sfa_arm" "$work/full/upload-sfa/SHA256SUMS" \
+   && grep -qF -- "  $sfa_x86" "$work/full/upload-sfa/SHA256SUMS" \
+   && grep -qF -- "  $sfa_meta" "$work/full/upload-sfa/SHA256SUMS" \
+   && ( cd "$work/full/upload-sfa" && sha256sum -c SHA256SUMS >/dev/null 2>&1 ); then
+  report "full contract: SHA256SUMS covers the SFA APKs and metadata" 0 0
+else
+  report "full contract: SHA256SUMS covers the SFA APKs and metadata" 0 1 \
+    "$(tr '\n' ' ' < "$work/full/upload-sfa/SHA256SUMS" 2>/dev/null)"
+fi
+
+full_sfa_check_rc=0
+run_gate_full_sfa check-upload --out "$work/full/upload-sfa" --tag "$FULL_TAG" \
+  --version "$FULL_VERSION" >"$work/full/check-upload-sfa.out" 2>&1 || full_sfa_check_rc=$?
+report "full contract: check-upload accepts the SFA asset set" 0 "$full_sfa_check_rc" \
+  "$(tail -n 2 "$work/full/check-upload-sfa.out" 2>/dev/null | tr '\n' ' ')"
+
+rm -f "$work/full/upload-sfa/$sfa_x86"
+full_sfa_missing_rc=0
+run_gate_full_sfa check-upload --out "$work/full/upload-sfa" --tag "$FULL_TAG" \
+  --version "$FULL_VERSION" >"$work/full/check-upload-sfa-missing.out" 2>&1 || full_sfa_missing_rc=$?
+if [ "$full_sfa_missing_rc" -ne 0 ] && grep -qF -- "$sfa_x86" "$work/full/check-upload-sfa-missing.out"; then
+  report "full contract: a missing SFA APK is refused and named" 0 0
+else
+  report "full contract: a missing SFA APK is refused and named" 0 1 \
+    "rc=$full_sfa_missing_rc output=$(tail -n 4 "$work/full/check-upload-sfa-missing.out" 2>/dev/null | tr '\n' ' ')"
+fi
+
+# And the bytes are checked, not just the names: change one byte of the staged x86_64 APK and the
+# same `verify` that passed above must fail on the record digest.
+cp "$sfa_root/stage/$sfa_x86" "$work/full/assets/sfa-apks/jiejiebox-sfa-apks-$SHA/$sfa_x86"
+printf 'tamper' >> "$work/full/assets/sfa-apks/jiejiebox-sfa-apks-$SHA/$sfa_x86"
+full_sfa_tamper_rc=0
+run_gate_full_sfa verify --dir "$work/full/assets" --sha "$SHA" \
+  --desktop-dir "$work/full/desktop-dl" --desktop-records "$DESKTOP_RECORDS" \
+  --macos-dmg-dir "$DMG_STAGE_ROOT" --macos-dmg-records "$DMG_RECORDS" \
+  --version "$FULL_VERSION" >"$work/full/verify-sfa-tamper.out" 2>&1 || full_sfa_tamper_rc=$?
+if [ "$full_sfa_tamper_rc" -ne 0 ] && grep -qF 'record says' "$work/full/verify-sfa-tamper.out"; then
+  report "full contract: a tampered SFA APK is refused by the record digest" 0 0
+else
+  report "full contract: a tampered SFA APK is refused by the record digest" 0 1 \
+    "rc=$full_sfa_tamper_rc output=$(tail -n 4 "$work/full/verify-sfa-tamper.out" 2>/dev/null | tr '\n' ' ')"
+fi
+cp "$sfa_root/stage/$sfa_x86" "$work/full/assets/sfa-apks/jiejiebox-sfa-apks-$SHA/$sfa_x86"
+
 # --- negative: a missing product must not publish --------------------------
 #
 # The release-tree check is rebuilt with Android's whole payload directory removed. A release

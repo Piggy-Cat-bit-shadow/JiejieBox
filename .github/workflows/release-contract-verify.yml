@@ -53,6 +53,7 @@ on:
       # declarations, so those files are tooling inputs too.
       - ".github/workflows/release.yml"
       - ".github/workflows/kernel-release.yml"
+      - ".github/workflows/sfa-apk-release.yml"
       - "scripts/ci/publish-kernel-candidate.sh"
       - "scripts/ci/test-publish-kernel-candidate.sh"
       - "scripts/ci/release-approval.sh"
@@ -70,6 +71,10 @@ on:
       - "scripts/ci/test-check-pin-runs.py"
       - "scripts/ci/release-artifacts.sh"
       - "scripts/ci/test-android-binding-recovery.sh"
+      - "scripts/ci/verify-sfa-apks.py"
+      - "scripts/ci/test-sfa-apks.py"
+      - "scripts/ci/test-sfa-release-contract.sh"
+      - "scripts/ci/sfa-keep-bound-libbox.init.gradle"
       - "release/pin-runs.json"
       - ".github/workflows/client-apple.yml"
       - ".github/actions/apple-libbox-build/action.yml"
@@ -174,6 +179,11 @@ jobs:
           echo "release-gate exit status: $rc"
           echo "$rc" > verify-logs/release-gate.exit
           exit "$rc"
+
+      - name: SFA APK and public asset contract
+        run: |
+          python3 scripts/ci/test-sfa-apks.py
+          bash scripts/ci/test-sfa-release-contract.sh
 
       - name: canonical Libbox source selection (PRESENT_INVALID cannot fall back)
         # The rule this proves is the one the whole Apple supply chain rests on:

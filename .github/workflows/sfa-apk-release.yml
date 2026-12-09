@@ -1,0 +1,367 @@
+name: SFA APK release
+
+# Builds the two signed SFA release APKs the kernel Release publishes.
+#
+# # What this job is, and what it is not
+#
+# The kernel's Android AARs are produced once, by frozen producer runs, because their bytes carry
+# `constant.Version` and cannot be rebuilt at a later release commit and still match the client
+# lock (DEP-01). The SFA GUI is NOT frozen: it is source at `clients/android`, pinned by the parent
+# tree's gitlink, and it is built here from that exact checkout against the frozen producers'
+# AARs. So this job is a producer for the two APKs, not a rebuild of the kernel.
+#
+# It runs in two shapes from one file:
+#
+#   * `workflow_call` - the kernel release calls it, so its artifact lands in the orchestration
+#     run the stage job downloads from (same run, artifact ID, digest);
+#   * `workflow_dispatch` - tagged recovery has no orchestration run for the tag, so the same
+#     contract is dispatched at the tag and `release.yml` selects that run by exact SHA.
+#
+# # The chain this file makes machine-checkable
+#
+#   parent tree gitlink == clients/android checkout == release/source-lock.json pin
+#     -> release/android-libbox-binding.json names the ARM64 and x86_64 producer runs
+#     -> the client lock names the same producer commits / run ids / attempts / AAR digests
+#     -> the downloaded AARs and records are verified by the kernel's existing helpers
+#     -> verifyLibboxProvenance runs in Gradle before `assembleOtherRelease`
+#     -> the release APKs are signed with the owner key and checked by apksigner/aapt2
+#     -> each APK's packaged lib/<abi>/libbox.so equals the frozen AAR's jni/<abi>/libbox.so
+#     -> exactly two APKs + the updater metadata are published, plus an internal record
+#
+# # Signing
+#
+# The release variant uses the owner's existing signingConfig. There is no fallback: the tracked
+# `app/release.keystore` is DELETED before the secret is decoded, the job refuses to start without
+# all three signing inputs, and a wrong/absent certificate fails after the build. The temporary
+# keystore and local.properties are removed in an `always()` step.
+#
+# The three inputs:
+#
+#   SFA_RELEASE_KEYSTORE_BASE64      base64 of the owner's release keystore
+#   SFA_RELEASE_LOCAL_PROPERTIES     base64 of a Properties file with KEYSTORE_PASS, ALIAS_NAME,
+#                                    ALIAS_PASS - the client's Gradle already accepts this through
+#                                    the LOCAL_PROPERTIES environment variable
+#   SFA_RELEASE_CERT_SHA256          the APK signing certificate's SHA-256; accepted from this
+#                                    repository VARIABLE or SECRET, and the job fails if both are
+#                                    set to different values
+#
+# # Why no `continue-on-error`
+#
+# A missing AAR, a producer re-run, a digest mismatch, a missing secret, an unsigned APK or a
+# packaged `libbox.so` that is not the frozen producer's must fail the job. The release contract
+# treats the two APKs as required deliverables, so a green run that produced nothing would be
+# worse than a red one.
+
+on:
+  workflow_call:
+    secrets:
+      SFA_RELEASE_KEYSTORE_BASE64:
+        required: true
+      SFA_RELEASE_LOCAL_PROPERTIES:
+        required: true
+      SFA_RELEASE_CERT_SHA256:
+        required: false
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  # Reading the frozen producer runs' artifacts in this same repository.
+  actions: read
+
+concurrency:
+  group: sfa-apk-release-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  sfa-apk:
+    name: SFA signed APKs
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SFA_CERT_FROM_VARIABLE: ${{ vars.SFA_RELEASE_CERT_SHA256 }}
+      SFA_CERT_FROM_SECRET: ${{ secrets.SFA_RELEASE_CERT_SHA256 }}
+    steps:
+      - name: Check out the release tree
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check out the locked Android client
+        run: |
+          set -euo pipefail
+          git submodule update --init --depth 1 clients/android
+          gitlink="$(git rev-parse HEAD:clients/android)"
+          checkout="$(git -C clients/android rev-parse HEAD)"
+          if [ "$gitlink" != "$checkout" ]; then
+            echo "FAIL: clients/android is $checkout, the parent tree pins $gitlink" >&2
+            exit 1
+          fi
+          test -f clients/android/libbox.lock.properties
+          test -f clients/android/version.properties
+          test -x clients/android/gradlew
+          echo "SFA client: $checkout"
+          git -C clients/android status --short
+
+      - name: Resolve the owner signing material
+        id: signing
+        env:
+          SFA_RELEASE_KEYSTORE_BASE64: ${{ secrets.SFA_RELEASE_KEYSTORE_BASE64 }}
+          SFA_RELEASE_LOCAL_PROPERTIES: ${{ secrets.SFA_RELEASE_LOCAL_PROPERTIES }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          normalize() {
+            printf '%s' "$1" | tr -d ':' | tr -d '[:space:]' | tr 'A-F' 'a-f'
+          }
+
+          [ -n "${SFA_RELEASE_KEYSTORE_BASE64:-}" ] \
+            || fail "SFA_RELEASE_KEYSTORE_BASE64 is empty. The owner release keystore is required; this job never falls back to the tracked keystore or the debug signer."
+          [ -n "${SFA_RELEASE_LOCAL_PROPERTIES:-}" ] \
+            || fail "SFA_RELEASE_LOCAL_PROPERTIES is empty. The Gradle signing properties are required."
+
+          variable="$(normalize "${SFA_CERT_FROM_VARIABLE:-}")"
+          secret="$(normalize "${SFA_CERT_FROM_SECRET:-}")"
+          if [ -n "$variable" ] && [ -n "$secret" ] && [ "$variable" != "$secret" ]; then
+            fail "vars.SFA_RELEASE_CERT_SHA256 and secrets.SFA_RELEASE_CERT_SHA256 are both set but disagree. A certificate is one fact; remove or correct one of them."
+          fi
+          cert="${variable:-$secret}"
+          [ -n "$cert" ] \
+            || fail "SFA_RELEASE_CERT_SHA256 is not set as a repository variable or secret. The APK signature cannot be checked against an expected identity."
+          [[ "$cert" =~ ^[0-9a-f]{64}$ ]] || fail "SFA_RELEASE_CERT_SHA256 is not a SHA-256: '$cert'"
+
+          # The secret is base64 Properties. Validate the keys the client reads, without ever
+          # printing a value, and remove the temporary copy immediately.
+          tmp="$RUNNER_TEMP/sfa-local.properties"
+          umask 077
+          printf '%s' "$SFA_RELEASE_LOCAL_PROPERTIES" | base64 -d > "$tmp" \
+            || fail "SFA_RELEASE_LOCAL_PROPERTIES is not valid base64"
+          for key in KEYSTORE_PASS ALIAS_NAME ALIAS_PASS; do
+            grep -q "^[[:space:]]*$key[[:space:]]*=[[:space:]]*[^[:space:]]" "$tmp" \
+              || { rm -f "$tmp"; fail "SFA_RELEASE_LOCAL_PROPERTIES does not carry $key"; }
+          done
+          rm -f "$tmp"
+
+          # Overwrite whatever the checkout carried. The tracked app/release.keystore is public
+          # material and must never be the signer of a release APK.
+          keystore="clients/android/app/release.keystore"
+          rm -f "$keystore"
+          umask 077
+          printf '%s' "$SFA_RELEASE_KEYSTORE_BASE64" | base64 -d > "$keystore" \
+            || fail "SFA_RELEASE_KEYSTORE_BASE64 is not valid base64"
+          [ -s "$keystore" ] || fail "the decoded release keystore is empty"
+
+          echo "cert=$cert" >> "$GITHUB_OUTPUT"
+          {
+            echo "### SFA release signing"
+            echo ""
+            echo "- certificate SHA-256: \`$cert\`"
+            echo "- source: $([ -n "$variable" ] && echo 'repository variable' || echo 'repository secret')"
+            echo "- tracked keystore: replaced and never used"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify the frozen producers and the client lock
+        id: producers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+
+          binding=release/android-libbox-binding.json
+          lock=clients/android/libbox.lock.properties
+          [ -f "$binding" ] || fail "$binding is missing; the frozen producers cannot be named"
+          [ -f "$lock" ] || fail "$lock is missing; the client names no kernel"
+
+          # The parent tree, the source lock and the binding must all name the same consumer, and
+          # the client lock must be the file the binding hashes. This runs before any download so
+          # a moved gitlink or a stale binding fails in seconds.
+          python3 scripts/ci/android-libbox-binding.py verify \
+            --root . --client-tree clients/android --binding "$binding"
+
+          arm_run="$(jq -er 'first(.producer.run_id)' "$binding")"
+          arm_attempt="$(jq -er 'first(.producer.run_attempt)' "$binding")"
+          arm_commit="$(jq -er 'first(.producer.commit)' "$binding")"
+          arm_main="$(jq -er 'first(.producer.artifacts[] | select(.variant == "android-main") | .artifact)' "$binding")"
+          arm_legacy="$(jq -er 'first(.producer.artifacts[] | select(.variant == "android-legacy") | .artifact)' "$binding")"
+          arm_records="$(jq -er 'first(.producer.manifest.artifact)' "$binding")"
+
+          x86_record="$(jq -er 'first(.additional_producers[] | select(.abi == "android/x86_64"))' "$binding")"
+          x86_run="$(jq -er '.run_id' <<<"$x86_record")"
+          x86_attempt="$(jq -er '.run_attempt' <<<"$x86_record")"
+          x86_commit="$(jq -er '.commit' <<<"$x86_record")"
+          x86_main="$(jq -er 'first(.artifacts[] | select(.variant == "android-main") | .artifact)' <<<"$x86_record")"
+          x86_records="$(jq -er 'first(.record.artifact)' <<<"$x86_record")"
+
+          for value in "$arm_run" "$arm_attempt" "$arm_commit" "$x86_run" "$x86_attempt" "$x86_commit"; do
+            [[ "$value" =~ ^[0-9a-f]{40}$ || "$value" =~ ^[0-9]+$ ]] \
+              || fail "the binding produced a non-numeric/non-revision identity '$value'"
+          done
+
+          mkdir -p producer/arm64 producer/x86_64
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$arm_run" > producer/arm64/run.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$arm_run/artifacts?per_page=100" \
+            > producer/arm64/artifacts.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$x86_run" > producer/x86_64/run.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$x86_run/artifacts?per_page=100" \
+            > producer/x86_64/artifacts.json
+
+          # The client's own selection helper proves the identity, attempt, conclusion, artifact
+          # ownership and expiry before downloading by artifact ID. A re-run is a different
+          # batch and is refused rather than silently followed.
+          python3 clients/android/scripts/ci/kernel-batch-selection.py verify \
+            --lock "$lock" --abi arm64 \
+            --run producer/arm64/run.json --artifacts producer/arm64/artifacts.json \
+            --require "$arm_main" --require "$arm_legacy" --require "$arm_records"
+          python3 clients/android/scripts/ci/kernel-batch-selection.py download \
+            --lock "$lock" --abi arm64 --repo "$GITHUB_REPOSITORY" \
+            --run producer/arm64/run.json --artifacts producer/arm64/artifacts.json \
+            --require "$arm_main=producer/arm64/main" \
+            --require "$arm_legacy=producer/arm64/legacy" \
+            --require "$arm_records=producer/arm64/records"
+
+          python3 clients/android/scripts/ci/kernel-batch-selection.py verify \
+            --lock "$lock" --abi x86_64 \
+            --run producer/x86_64/run.json --artifacts producer/x86_64/artifacts.json \
+            --require "$x86_main" --require "$x86_records"
+          python3 clients/android/scripts/ci/kernel-batch-selection.py download \
+            --lock "$lock" --abi x86_64 --repo "$GITHUB_REPOSITORY" \
+            --run producer/x86_64/run.json --artifacts producer/x86_64/artifacts.json \
+            --require "$x86_main=producer/x86_64/main" \
+            --require "$x86_records=producer/x86_64/records"
+
+          test -s producer/arm64/main/libbox.aar
+          test -s producer/arm64/legacy/libbox-legacy.aar
+          test -s producer/arm64/records/android-libbox-manifest.json
+          test -s producer/x86_64/main/libbox.aar
+          test -s producer/x86_64/main/libbox-legacy.aar
+          test -s producer/x86_64/records/BUILD-RECORD.txt
+          test -s producer/x86_64/records/libbox.provenance
+
+          # Every link of the binding is re-checked on the producer's own bytes and records.
+          python3 scripts/ci/android-libbox-binding.py verify \
+            --root . --client-tree clients/android --binding "$binding" \
+            --manifest producer/arm64/records/android-libbox-manifest.json \
+            --aar producer/arm64/main/libbox.aar \
+            --aar-legacy producer/arm64/legacy/libbox-legacy.aar \
+            --expected-producer "$arm_commit"
+          python3 scripts/ci/check-android-client-libbox-lock.py \
+            --manifest producer/arm64/records/android-libbox-manifest.json \
+            --lock "$lock" \
+            --aar producer/arm64/main/libbox.aar \
+            --aar-legacy producer/arm64/legacy/libbox-legacy.aar \
+            --expected-core-sha "$arm_commit"
+          python3 scripts/ci/android_libbox_binding_abi.py \
+            --binding "$binding" --lock "$lock" \
+            --record "android/x86_64=producer/x86_64/records/BUILD-RECORD.txt" \
+            --provenance "android/x86_64=producer/x86_64/records/libbox.provenance" \
+            --payload "android/x86_64/android-main=producer/x86_64/main/libbox.aar" \
+            --payload "android/x86_64/android-legacy=producer/x86_64/main/libbox-legacy.aar"
+
+          mkdir -p clients/android/app/libs
+          cp producer/arm64/main/libbox.aar clients/android/app/libs/libbox.aar
+          cp producer/arm64/legacy/libbox-legacy.aar clients/android/app/libs/libbox-legacy.aar
+          cp producer/arm64/records/libbox.provenance clients/android/app/libs/libbox.provenance
+          cp producer/x86_64/main/libbox.aar clients/android/app/libs/libbox-x86_64.aar
+          cp producer/x86_64/main/libbox-legacy.aar clients/android/app/libs/libbox-legacy-x86_64.aar
+          cp producer/x86_64/records/libbox.provenance clients/android/app/libs/libbox-x86_64.provenance
+
+          {
+            echo "arm_run=$arm_run"
+            echo "arm_attempt=$arm_attempt"
+            echo "arm_commit=$arm_commit"
+            echo "x86_run=$x86_run"
+            echo "x86_attempt=$x86_attempt"
+            echo "x86_commit=$x86_commit"
+          } >> "$GITHUB_OUTPUT"
+          echo "PASS: both frozen producers and the client lock agree"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Install the Android SDK the client pins
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools platforms;android-37.1 build-tools;36.0.0 ndk;28.0.13004108"
+
+      - name: Build the signed release APKs
+        env:
+          # Gradle reads this and decodes it itself; no local.properties file is written.
+          LOCAL_PROPERTIES: ${{ secrets.SFA_RELEASE_LOCAL_PROPERTIES }}
+        run: |
+          set -euo pipefail
+          chmod +x clients/android/gradlew
+          cd clients/android
+          # The provenance gate is also wired to preBuild; invoking it explicitly puts its verdict
+          # in the log before assembly starts. `assembleOtherRelease` is the signed, API 24+,
+          # non-play flavor whose two ABI splits produce the public assets.
+          ./gradlew --no-daemon --console=plain --stacktrace \
+            --init-script ../../scripts/ci/sfa-keep-bound-libbox.init.gradle \
+            :app:verifyLibboxProvenance :app:assembleOtherRelease
+
+      - name: Verify the APKs and write the updater metadata
+        env:
+          SFA_CERT_SHA256: ${{ steps.signing.outputs.cert }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+
+          kernel_version="$(tr -d '[:space:]' < release/JIEJIE_VERSION)"
+          version="$(sed -n 's/^VERSION_NAME=//p' clients/android/version.properties | tr -d '\r')"
+          version_code="$(sed -n 's/^VERSION_CODE=//p' clients/android/version.properties | tr -d '\r')"
+          [ -n "$kernel_version" ] || fail "release/JIEJIE_VERSION is empty"
+          [ "$version" = "$kernel_version" ] \
+            || fail "clients/android/version.properties VERSION_NAME=$version, but this kernel release is $kernel_version. The APK and the release must name one version."
+          [[ "$version_code" =~ ^[1-9][0-9]*$ ]] \
+            || fail "clients/android/version.properties VERSION_CODE='$version_code' is not a positive integer"
+
+          out="$RUNNER_TEMP/sfa-release"
+          rm -rf "$out"
+          python3 scripts/ci/verify-sfa-apks.py build \
+            --apk-dir clients/android/app/build/outputs/apk/other/release \
+            --aars-dir clients/android/app/libs \
+            --out-dir "$out" \
+            --version "$version" \
+            --version-code "$version_code" \
+            --cert-sha256 "$SFA_CERT_SHA256" \
+            --root . \
+            --binding release/android-libbox-binding.json \
+            --kernel-version "$kernel_version"
+
+          {
+            echo "### SFA release APKs"
+            echo ""
+            echo "| file | sha256 |"
+            echo "| --- | --- |"
+            for apk in "$out"/*.apk; do
+              printf '| %s | `%s` |\n' "$(basename "$apk")" "$(sha256sum "$apk" | cut -d' ' -f1)"
+            done
+            echo ""
+            echo "- version: \`$version\` (\`$version_code\`)"
+            echo "- certificate: \`$SFA_CERT_SHA256\`"
+            echo "- producers: arm64 run ${{ steps.producers.outputs.arm_run }} attempt ${{ steps.producers.outputs.arm_attempt }}; x86_64 run ${{ steps.producers.outputs.x86_run }} attempt ${{ steps.producers.outputs.x86_attempt }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the SFA APK payload and internal record
+        uses: actions/upload-artifact@v4
+        with:
+          name: jiejiebox-sfa-apks-${{ github.sha }}
+          path: ${{ runner.temp }}/sfa-release/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+
+      - name: Remove the temporary signing material
+        if: always()
+        run: |
+          rm -f clients/android/app/release.keystore
+          rm -f clients/android/local.properties
+          rm -f "$RUNNER_TEMP/sfa-local.properties"

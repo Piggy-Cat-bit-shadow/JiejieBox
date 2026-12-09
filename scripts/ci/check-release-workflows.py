@@ -67,6 +67,7 @@ AUDIT = os.path.join(WF, "client-desktop-windows-runtime-audit.yml")
 LINUX = os.path.join(WF, "server-linux-amd64.yml")
 MOBILE = os.path.join(WF, "mobile-contract.yml")
 APPLE = os.path.join(WF, "client-apple.yml")
+SFA = os.path.join(WF, "sfa-apk-release.yml")
 APPLE_RUNNER = os.path.join(REPO, "scripts", "ci", "apple-runner.sh")
 PREPARE = os.path.join(WF, "release-prepare.yml")
 GATE = os.path.join(REPO, "scripts", "ci", "release-artifacts.sh")
@@ -1752,7 +1753,7 @@ def check_kernel_release_graph():
     with open(os.path.join(WF, "kernel-release.yml"), encoding="utf-8") as handle:
         workflow = yaml.safe_load(handle)
     jobs = workflow["jobs"]
-    producers = {"linux", "macos", "windows", "desktop", "android", "apple"}
+    producers = {"linux", "macos", "windows", "desktop", "android", "apple", "sfa"}
     checks = {"verify", "contract"}
     report("kernel release: producers and checks start from the same frozen candidate",
            all(jobs.get(name, {}).get("needs") == "freeze" for name in producers | checks),
@@ -1770,6 +1771,101 @@ def check_kernel_release_graph():
     report("kernel release: desktop builds in candidate mode before tagging",
            jobs["desktop"]["with"].get("candidate") is True,
            str(jobs["desktop"]["with"]))
+
+    # SFA is a producer, but it is called rather than defined here: the same contract must also
+    # be dispatchable by tagged recovery. The caller passes the signing secrets by NAME, never
+    # `inherit`, and the two release-contract flags are read by both stage and publish.
+    sfa = jobs.get("sfa") or {}
+    report("kernel release: SFA is the reusable APK workflow",
+           sfa.get("uses") == "./.github/workflows/sfa-apk-release.yml",
+           str(sfa.get("uses")))
+    report("kernel release: SFA starts from the frozen candidate",
+           sfa.get("needs") == "freeze", str(sfa.get("needs")))
+    secrets = sfa.get("secrets")
+    expected_secrets = {
+        "SFA_RELEASE_KEYSTORE_BASE64",
+        "SFA_RELEASE_LOCAL_PROPERTIES",
+        "SFA_RELEASE_CERT_SHA256",
+    }
+    report("kernel release: SFA receives the owner signing material by explicit name",
+           isinstance(secrets, dict) and expected_secrets <= set(secrets) and secrets != "inherit",
+           str(secrets))
+    report("kernel release: SFA can check the configured variable against the original secret",
+           isinstance(secrets, dict)
+           and secrets.get("SFA_RELEASE_CERT_SHA256") == "${{ secrets.SFA_RELEASE_CERT_SHA256 }}",
+           str(secrets.get("SFA_RELEASE_CERT_SHA256") if isinstance(secrets, dict) else None))
+    report("kernel release: stage and publish agree on the SFA contract flag",
+           str((jobs["stage"].get("env") or {}).get("RELEASE_SFA_APK")) == "true"
+           and str((jobs["publish"].get("env") or {}).get("RELEASE_SFA_APK")) == "true",
+           "stage=%r publish=%r" % (
+               (jobs["stage"].get("env") or {}).get("RELEASE_SFA_APK"),
+               (jobs["publish"].get("env") or {}).get("RELEASE_SFA_APK")))
+
+
+def check_sfa_release_workflow():
+    """The SFA APK producer: read-only, signed, provenance-bound, and without a debug fallback."""
+    if not os.path.isfile(SFA):
+        report("SFA APK workflow exists", False, SFA)
+        return
+    text, workflow, on = load(SFA)
+    perms = workflow.get("permissions") or {}
+    report("SFA APK: read-only", perms.get("contents") == "read", str(perms))
+    report("SFA APK: only actions: read is added", perms.get("actions") == "read", str(perms))
+    report("SFA APK: no write permission anywhere",
+           "contents: write" not in text and "actions: write" not in text)
+    report("SFA APK: callable by the kernel release and dispatchable for tagged recovery",
+           "workflow_call" in on and "workflow_dispatch" in on, str(list(on)))
+    declared = ((on.get("workflow_call") or {}).get("secrets") or {})
+    report("SFA APK: declares every signing secret it requires",
+           {"SFA_RELEASE_KEYSTORE_BASE64", "SFA_RELEASE_LOCAL_PROPERTIES",
+            "SFA_RELEASE_CERT_SHA256"} <= set(declared), str(sorted(declared)))
+
+    jobs = workflow.get("jobs") or {}
+    job = jobs.get("sfa-apk") or {}
+    steps = job.get("steps") or []
+    body = "\n".join(str(step.get("run") or "") for step in steps)
+    report("SFA APK: bounded job", isinstance(job.get("timeout-minutes"), int),
+           str(job.get("timeout-minutes")))
+    report("SFA APK: checks out the locked client submodule",
+           "git submodule update --init --depth 1 clients/android" in body
+           and "git rev-parse HEAD:clients/android" in body)
+    report("SFA APK: verifies the binding and both frozen producers",
+           "android-libbox-binding.py verify" in body
+           and "--abi arm64" in body and "--abi x86_64" in body
+           and "android_libbox_binding_abi.py" in body)
+    report("SFA APK: builds the signed release variant, never assembleDebug",
+           ":app:verifyLibboxProvenance :app:assembleOtherRelease" in body
+           and "assembleDebug" not in body)
+    report("SFA APK: shares one verifier with the release gate",
+           "verify-sfa-apks.py build" in body)
+    report("SFA APK: refuses to start without the signing material",
+           "SFA_RELEASE_KEYSTORE_BASE64" in body
+           and "SFA_RELEASE_LOCAL_PROPERTIES" in body
+           and "SFA_RELEASE_CERT_SHA256" in body)
+    report("SFA APK: deletes the tracked keystore before decoding the secret",
+           'rm -f "$keystore"' in body and 'keystore="clients/android/app/release.keystore"' in body)
+    cleanup = [step for step in steps
+               if str(step.get("name", "")).startswith("Remove the temporary signing material")]
+    report("SFA APK: removes the temporary signing material in an always() step",
+           len(cleanup) == 1 and str(cleanup[0].get("if")) == "always()"
+           and "clients/android/app/release.keystore" in str(cleanup[0].get("run", "")))
+    uploads = [step for step in steps
+               if str(step.get("uses", "")).startswith("actions/upload-artifact")]
+    report("SFA APK: uploads exactly the SFA payload artifact name the contract downloads",
+           len(uploads) == 1
+           and str((uploads[0].get("with") or {}).get("name"))
+           == "jiejiebox-sfa-apks-${{ github.sha }}"
+           and str((uploads[0].get("with") or {}).get("if-no-files-found")) == "error",
+           str([(step.get("with") or {}).get("name") for step in uploads]))
+
+    release_text = open(RELEASE, encoding="utf-8").read()
+    report("release.yml: decides the SFA contract from the tagged tree, not the current branch",
+           "git cat-file -e \"HEAD:.github/workflows/sfa-apk-release.yml\"" in release_text)
+    report("release.yml: historical tags keep the old asset set",
+           "RELEASE_SFA_APK=false" in release_text)
+    report("release.yml: tagged recovery re-checks the APK signature with build-tools",
+           "SFA_REQUIRE_APKSIGNER=true" in release_text
+           and "android-actions/setup-android" in release_text)
 
 
 def check_apple_libbox_single_implementation():
@@ -1832,7 +1928,7 @@ def main(argv=None):
              "Expected to FAIL until that work lands; it never changes the default verdict.")
     args = parser.parse_args(argv)
 
-    needed = [RELEASE, DESKTOP, VERIFY, SOURCE_VERIFY, AUDIT, LINUX, MOBILE, APPLE]
+    needed = [RELEASE, DESKTOP, VERIFY, SOURCE_VERIFY, AUDIT, LINUX, MOBILE, APPLE, SFA]
     if args.target_state:
         needed = needed + [GATE]
     for path in needed:
@@ -1883,6 +1979,8 @@ def main(argv=None):
     print()
     check_apple_single_runner_mode()
     check_kernel_release_graph()
+    print()
+    check_sfa_release_workflow()
     print()
     check_apple_libbox_single_implementation()
     print()

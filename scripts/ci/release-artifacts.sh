@@ -121,6 +121,25 @@ case "${RELEASE_EXTRA_PLATFORMS:-false}" in
   *) die "RELEASE_EXTRA_PLATFORMS must be exactly true or false" ;;
 esac
 
+# The SFA GUI APKs are a release deliverable from 0.1.60 on. They are not a rebuild of the kernel
+# AARs; they are built by `.github/workflows/sfa-apk-release.yml` from the parent tree's locked
+# `clients/android` gitlink against the frozen producers the binding names.
+#
+# The flag exists so a HISTORICAL tagged recovery keeps its old asset set: `release.yml` sets it
+# from the tagged tree (present only from 0.1.60), and the kernel release sets it explicitly in
+# both `stage` and `publish`. `public_asset_names` is the only consumer, so stage, upload list and
+# published read-back move together.
+RELEASE_SFA_APK="${RELEASE_SFA_APK:-false}"
+case "$RELEASE_SFA_APK" in
+  false) ;;
+  true)
+    [ "${RELEASE_EXTRA_PLATFORMS:-false}" = true ] || die \
+      "RELEASE_SFA_APK=true requires RELEASE_EXTRA_PLATFORMS=true. The SFA APK is an Android release product, not part of the default two-target fixture set."
+    TARGET_WORKFLOWS+=( ".github/workflows/sfa-apk-release.yml" )
+    ;;
+  *) die "RELEASE_SFA_APK must be exactly true or false" ;;
+esac
+
 # The REQUIRED EVIDENCE gates: workflows that produce no release artifact but prove something the
 # release depends on. They are a separate list from TARGET_WORKFLOWS on purpose - see `evidence`.
 #
@@ -173,6 +192,18 @@ target_field() {
     .github/workflows/android-core-arm64.yml:arch)      echo "arm64" ;;
     .github/workflows/android-core-arm64.yml:tarball)   echo "jiejie-sing-box-android-arm64" ;;
 
+    # SFA is a different SHAPE from the four tarball products: its public files are two APKs and
+    # the updater metadata, and its internal record travels with them but is not published. The
+    # directory is named `sfa-apks` so `download` stages it under a name that cannot collide with
+    # the Android AAR payload, and `kind=sfa-apks` is what tells `verify`, `flatten` and the
+    # archive count to use the APK rules rather than "binary + .sha256 + BUILD-INFO".
+    .github/workflows/sfa-apk-release.yml:binary)       echo "sfa-apks" ;;
+    .github/workflows/sfa-apk-release.yml:buildinfo)    echo "SFA-apk-record.json" ;;
+    .github/workflows/sfa-apk-release.yml:magic)        echo "apk" ;;
+    .github/workflows/sfa-apk-release.yml:platform)     echo "android" ;;
+    .github/workflows/sfa-apk-release.yml:arch)         echo "arm64+x86_64" ;;
+    .github/workflows/sfa-apk-release.yml:tarball)      echo "" ;;
+
     # `kind` is declared for EVERY target, including the four whose value is the default.
     #
     # The alternative - defaulting an absent `kind` to "binary" - reads as harmless and is not:
@@ -186,6 +217,7 @@ target_field() {
     .github/workflows/client-macos.yml:kind)            echo "binary" ;;
     .github/workflows/windows-core-amd64.yml:kind)      echo "binary" ;;
     .github/workflows/android-core-arm64.yml:kind)      echo "binary" ;;
+    .github/workflows/sfa-apk-release.yml:kind)         echo "sfa-apks" ;;
 
     # Apple is the one target whose verification is not "a binary plus a sidecar checksum", and the
     # `kind` field is what says so. It publishes `Libbox.xcframework` - a directory - and its
@@ -223,6 +255,7 @@ target_field() {
     .github/workflows/client-macos.yml:payload_artifact)          echo "macos-arm64-$3" ;;
     .github/workflows/windows-core-amd64.yml:payload_artifact)    echo "windows-core-amd64-$3" ;;
     .github/workflows/android-core-arm64.yml:payload_artifact)    echo "android-core-arm64-$3" ;;
+    .github/workflows/sfa-apk-release.yml:payload_artifact)       echo "jiejiebox-sfa-apks-$3" ;;
     .github/workflows/client-apple.yml:payload_artifact)          echo "jiejiebox-libbox-$3" ;;
 
     # The evidence artifact, where a producer separates it from the payload. Empty when the
@@ -233,6 +266,7 @@ target_field() {
     .github/workflows/client-macos.yml:evidence_artifact)         echo "" ;;
     .github/workflows/windows-core-amd64.yml:evidence_artifact)   echo "" ;;
     .github/workflows/android-core-arm64.yml:evidence_artifact)   echo "android-core-arm64-records-$3" ;;
+    .github/workflows/sfa-apk-release.yml:evidence_artifact)      echo "" ;;
     .github/workflows/client-apple.yml:evidence_artifact)         echo "" ;;
 
     *) die "the release contract has no '$field' for workflow '$wf'" ;;
@@ -464,6 +498,7 @@ PY
 cmd_plan() {
   local repo="" sha="" out="" interval=30 timeout=5400 binding=""
   local apple_run_id="" apple_run_attempt=1
+  local b_run="" b_attempt="" b_commit="" b_main="" b_legacy="" b_records=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --repo) repo="${2:-}"; shift 2 ;;
@@ -498,6 +533,9 @@ cmd_plan() {
     for wf in "${TARGET_WORKFLOWS[@]}"; do
       wfid="$(resolve_workflow_id "$repo" "$wf")"
       local expected_sha="$sha"
+      # Reset per iteration. `local` is function-scoped in bash, so the Android row's `b_main`
+      # otherwise survives into the next target and re-points its payload artifact at the AAR.
+      b_main=""
       if [ -n "$binding" ] && [ "$wf" = ".github/workflows/android-core-arm64.yml" ]; then
         # The binding is the identity here, so the tag SHA is never queried for an Android run: a
         # tagged recovery has no Android run of its own, and asking for one is what made planning
@@ -1912,6 +1950,35 @@ verify_payload_name() {
   payload_artifact "$wf" "$sha"
 }
 
+# verify_sfa_apks <payload dir> <version> <binding file or empty> <sha>
+#
+# The SFA payload is two signed APKs, the updater metadata and an internal record. The record is
+# written by the SIGNING job, which is the only place the owner key and the frozen AARs exist; it
+# binds each APK's digest, package/version facts, signing certificate and packaged libbox.so
+# digest. This side re-checks every digest, the exact file set, the metadata's version, and - when
+# the binding and the locked client are present - that the record names the same frozen producers
+# and the same consumer the parent tree pins. On the publishing runner (SFA_REQUIRE_APKSIGNER=true)
+# it additionally re-reads package/version/certificate from the APK bytes with aapt2/apksigner.
+verify_sfa_apks() {
+  local dir="$1" version="$2" binding="$3" sha="$4"
+  local args=( --dir "$dir" --version "$version" --root . )
+  [ -n "$sha" ] || die "verify: the SFA payload has no candidate SHA"
+  if [ -z "$binding" ] && [ -f release/android-libbox-binding.json ]; then
+    binding=release/android-libbox-binding.json
+  fi
+  [ -z "$binding" ] || args+=( --binding "$binding" )
+  if [ -f clients/android/libbox.lock.properties ]; then
+    args+=( --client-tree clients/android )
+  fi
+  local client
+  client="$(git rev-parse HEAD:clients/android 2>/dev/null || true)"
+  [ -z "$client" ] || args+=( --client-commit "$client" )
+  if [ "${SFA_REQUIRE_APKSIGNER:-false}" = true ]; then
+    args+=( --require-tools )
+  fi
+  python3 "$(dirname "${BASH_SOURCE[0]}")/verify-sfa-apks.py" release "${args[@]}"
+}
+
 cmd_verify() {
   local dir="" sha="" desktop_dir="" desktop_records="" macos_dmg_dir="" macos_dmg_records="" version="" binding=""
   while [ "$#" -gt 0 ]; do
@@ -1959,6 +2026,10 @@ cmd_verify() {
         [ -n "$version" ] || die \
           "verify: $wf is a manifest-based target and needs --version, which comes from the release tag."
         verify_apple "$dir/$binary/$artifact" "$sha" "$wf" "$version" ;;
+      sfa-apks)
+        [ -n "$version" ] || die \
+          "verify: $wf needs --version, which comes from the release tag, to name its APK assets."
+        verify_sfa_apks "$dir/$binary/$artifact" "$version" "${binding:-}" "$sha" ;;
       *)
         verify_platform "$dir/$binary/$artifact" "$sha" "$wf" ;;
     esac
@@ -2018,6 +2089,14 @@ cmd_verify() {
     kind="$(target_field "$wf" kind)"
     if [ "$kind" = "xcframework-manifest" ]; then
       allowed+=( Libbox.xcframework.tar.gz SHA256SUMS-LIBBOX.txt manifest.json BUILD-INFO-LIBBOX.txt )
+      continue
+    fi
+    if [ "$kind" = "sfa-apks" ]; then
+      # The internal record is allowed in the payload directory because the release gate reads it
+      # there; it is not a public asset, and `flatten` never copies it. The APK names are the
+      # contract's own (derived from the version), not a second list owned by this function.
+      allowed+=( "JiejieBox-${version}-arm64-v8a.apk" "JiejieBox-${version}-x86_64.apk"
+                 "JiejieBox-version-metadata.json" "SFA-apk-record.json" )
       continue
     fi
     allowed+=( "$(target_field "$wf" binary)" "$(target_field "$wf" binary).sha256" "$(target_field "$wf" buildinfo)" )
@@ -2096,6 +2175,7 @@ cmd_flatten() {
   mkdir -p "$out"
 
   local wf binary buildinfo prefix src expected actual artifact kind
+  local archives_expected=0
   for wf in "${TARGET_WORKFLOWS[@]}"; do
     binary="$(target_field "$wf" binary)"
     buildinfo="$(target_field "$wf" buildinfo)"
@@ -2142,6 +2222,33 @@ cmd_flatten() {
     # The inner `Libbox.xcframework.tar.gz` is NOT repacked: its digest is what `manifest.json`
     # records and what `verify` proved, so it is copied in byte-for-byte. Only the outer container is
     # new, and the outer container is not the artifact under test.
+    # SFA is the one target that publishes files rather than an archive. Its two APKs and the
+    # updater metadata are copied under the names `public_asset_names` derives; the internal
+    # record is read by `verify` and deliberately NOT copied, so it cannot reach the download
+    # page. The source directory is pinned to exactly those four files: a producer that grew a
+    # file would otherwise be silently accepted here and only fail at `check-upload`.
+    if [ "$kind" = "sfa-apks" ]; then
+      local sfa_arm="JiejieBox-${version}-arm64-v8a.apk"
+      local sfa_x86="JiejieBox-${version}-x86_64.apk"
+      local sfa_meta="JiejieBox-version-metadata.json"
+      local sfa_record="SFA-apk-record.json"
+      local sfa_expected sfa_actual
+      sfa_expected="$(printf '%s\n' "$sfa_arm" "$sfa_x86" "$sfa_meta" "$sfa_record" | sort)"
+      sfa_actual="$(find "$src" -maxdepth 1 -type f -exec basename {} \; | sort)"
+      [ "$sfa_actual" = "$sfa_expected" ] || die \
+        "flatten: the SFA payload directory $src is not the contract's four files.
+    expected:
+$(printf '      %s\n' $sfa_expected)
+    actual:
+$(printf '      %s\n' $sfa_actual)"
+      cp "$src/$sfa_arm" "$out/$sfa_arm"
+      cp "$src/$sfa_x86" "$out/$sfa_x86"
+      cp "$src/$sfa_meta" "$out/$sfa_meta"
+      note "staged $sfa_arm and $sfa_x86 with $sfa_meta"
+      continue
+    fi
+
+    archives_expected=$((archives_expected + 1))
     if [ "$kind" = "xcframework-manifest" ]; then
       local apple_name="jiejie-libbox-apple-${version}.tar.gz"
       local apple_inner="Libbox.xcframework.tar.gz"
@@ -2301,16 +2408,15 @@ $(printf '      %s\n' $listing)"
   check_sha256_file "$out" SHA256SUMS >/dev/null ||
     die "SHA256SUMS does not verify against the files it names"
 
-  # One archive per target, where an archive is what a target produces. A manifest-based target
-  # publishes a `.tar.gz` too, so the count is still one per target - but it is stated in terms of
-  # the target table rather than assumed to come from `flatten`'s own `tar` invocation, because
-  # Apple's arrives by `cp` and a fall in this number would otherwise look like a packaging bug
-  # rather than a missing product.
+  # One archive per target that publishes an archive. SFA is the exception: it publishes two APKs
+  # and the updater metadata instead, so the expected count is the number of non-SFA targets
+  # (`archives_expected`, accumulated in the loop) rather than the whole target list.
   local archives
   archives="$(count_files "$out" -maxdepth 1 -type f -name '*.tar.gz')"
-  [ "$archives" -eq "${#TARGET_WORKFLOWS[@]}" ] || die \
-    "flatten produced $archives tarball(s), expected ${#TARGET_WORKFLOWS[@]} - one per release target.
-      Apple's bundle arrives by copy rather than by tar, and still counts."
+  [ "$archives" -eq "$archives_expected" ] || die \
+    "flatten produced $archives tarball(s), expected $archives_expected - one per archive-producing
+      release target. Apple's bundle arrives by copy rather than by tar, and still counts; SFA
+      publishes APKs and metadata rather than a tarball."
 
   note "release assets:"
   ( cd "$out" && ls -la . && cat SHA256SUMS )
@@ -2465,6 +2571,16 @@ macos_dmg_asset_name() {
 public_asset_names() {
   local tag="$1" version="$2" wf
   for wf in "${TARGET_WORKFLOWS[@]}"; do
+    if [ "$(target_field "$wf" kind)" = "sfa-apks" ]; then
+      # The updater (`GitHubUpdateChecker` / `UpdateAssetSelection`) looks for exactly
+      # `JiejieBox-<version>-<abi>.apk` for the two shipped ABIs, and requires the metadata asset
+      # to carry `version_code`. The names are derived here, once, for `flatten`, `check-upload`,
+      # `publish-args`, `expected-assets` and the published read-back.
+      printf '%s\n' "JiejieBox-${version}-arm64-v8a.apk" \
+                    "JiejieBox-${version}-x86_64.apk" \
+                    "JiejieBox-version-metadata.json"
+      continue
+    fi
     if [ "$(target_field "$wf" kind)" = "xcframework-manifest" ]; then
       printf '%s\n' "jiejie-libbox-apple-${version}.tar.gz"
       # The Apple target has TWO public deliverables: the Libbox bundle its consumers validate and

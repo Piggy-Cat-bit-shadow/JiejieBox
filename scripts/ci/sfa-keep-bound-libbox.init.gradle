@@ -1,0 +1,10 @@
+// Preserve the frozen libbox.so bytes, which the release verifier compares against the AAR.
+gradle.beforeProject { project ->
+    if (project.path == ':app') {
+        project.pluginManager.withPlugin('com.android.application') {
+            project.extensions.getByName('androidComponents').finalizeDsl { android ->
+                android.packaging.jniLibs.keepDebugSymbols.add('**/libbox.so')
+            }
+        }
+    }
+}

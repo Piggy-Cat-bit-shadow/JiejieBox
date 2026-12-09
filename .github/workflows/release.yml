@@ -300,6 +300,38 @@ jobs:
       # Computed, never inferred inline. Anything that is not exactly `true` or
       # `false` fails here, so a malformed or missing input cannot reach the
       # publish step and be read as "not a dry run".
+      - name: decide whether this tag carries the SFA APK contract
+        # The SFA APK is a release asset from 0.1.60 onward. Historical tags predate both this
+        # workflow file and the APK contract, and `release-artifacts.sh` must keep recovering them
+        # exactly as it did before. The tagged TREE is therefore the switch: a tag whose checkout
+        # carries `.github/workflows/sfa-apk-release.yml` must have a successful dispatch of it
+        # for the same SHA (the plan/download step below selects that run); an older tag keeps the
+        # old asset set, byte for byte.
+        #
+        # `RELEASE_SFA_APK` and `SFA_REQUIRE_APKSIGNER` are written to the environment because
+        # every later `release-artifacts.sh` call derives the public asset set from them. The
+        # kernel-release `stage` and `publish` jobs set the same flag explicitly; the two paths
+        # must agree or the upload list and the published read-back would describe two releases.
+        id: sfa_contract
+        run: |
+          set -euo pipefail
+          if git cat-file -e "HEAD:.github/workflows/sfa-apk-release.yml" 2>/dev/null; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "RELEASE_SFA_APK=true" >> "$GITHUB_ENV"
+            # The publishing runner installs build-tools below and re-reads the certificate,
+            # package and version from the downloaded APKs. A tagged recovery must not publish an
+            # APK whose signature it has not checked against the approved identity.
+            echo "SFA_REQUIRE_APKSIGNER=true" >> "$GITHUB_ENV"
+            echo "SFA APK contract: enabled for this tag"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "RELEASE_SFA_APK=false" >> "$GITHUB_ENV"
+            echo "SFA APK contract: not present in this historical tag; old asset set preserved"
+          fi
+
+      # Computed, never inferred inline. Anything that is not exactly `true` or
+      # `false` fails here, so a malformed or missing input cannot reach the
+      # publish step and be read as "not a dry run".
       - name: decide whether this run may publish
         id: plan
         env:
@@ -439,6 +471,16 @@ jobs:
             --out release-macos-dmg \
             --interval 30 \
             --timeout 5400
+
+      # The SFA APKs are signed by the owner key on the build runner. A tagged recovery downloads
+      # those bytes, so it re-reads the signature, package id and versions here rather than
+      # trusting the internal record's prose. build-tools supplies both aapt2 and apksigner; the
+      # verifier itself finds them under ANDROID_HOME even when PATH is minimal.
+      - name: install Android build-tools for the SFA APK check
+        if: steps.sfa_contract.outputs.enabled == 'true'
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "build-tools;36.0.0"
 
       # Per platform: the binary, its .sha256, its BUILD-INFO, a real
       # `sha256sum -c`, the platform read out of the file's own header, and the
