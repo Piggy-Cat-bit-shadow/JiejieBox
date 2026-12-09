@@ -17,7 +17,7 @@
 | 公开状态 | 非 draft、非 prerelease，`published_at=2026-12-09T19:39:21Z` |
 | `Kernel release` 运行 | **48383782368**（attempt 1，`head_sha=a46a30cb8`，成功；19:15:50Z 开始，19:39:26Z 结束） |
 | 公开附件 | 12 项：两个 SFA APK、`JiejieBox-version-metadata.json`、macOS DMG、Windows x64 安装器、自签 IPA、Apple Libbox、四个 sing-box tarball、`SHA256SUMS` |
-| Release 正文 | 已补写并回读，`body_len=3401`；资产清单与正文编辑后未变化 |
+| Release 正文 | 已补写并回读，`body_len=2639` 字符；资产清单与正文编辑后未变化 |
 
 发布提交同时包含 SFA 接入（`91a211966`）、Apple 多 runner 发布构建（`791a59286` + 回退 `44cd9bb23`）以及 SFA 验签兼容修复（`1cebee29c`、`b1e40830f`、`6a613332b`、`a46a30cb8`）。
 
