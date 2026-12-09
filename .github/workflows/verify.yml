@@ -839,8 +839,15 @@ jobs:
         # record is compared with the lock's ABI-specific keys.
         run: |
           set -euo pipefail
+          lock=clients/android/libbox.lock.properties
+          if [ ! -f "$lock" ]; then
+            # This job does not initialise the client submodule; the binding workflow runs the same
+            # check against a real client tree and is the authoritative place for it.
+            echo "NOTE: $lock is not populated in this job; the per-ABI check runs in Android libbox binding"
+            exit 0
+          fi
           python3 scripts/ci/android_libbox_binding_abi.py \
-            release/android-libbox-binding.json clients/android/libbox.lock.properties
+            release/android-libbox-binding.json "$lock"
 
       - name: kTLS wait-path tests
         # The wait path is Linux + badlinkname only, so it is invisible to the Windows host
