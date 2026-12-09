@@ -2315,7 +2315,10 @@ with open(os.environ["SFA_TOOL_MAP"], "w", encoding="utf-8") as handle:
 PY
 
 sfa_build_rc=0
-PATH="$work/bin:$PATH" python3 "$repo_root/scripts/ci/verify-sfa-apks.py" build \
+# The fixture's aapt2/apksigner are the ones written above under $work/bin. Clear the SDK roots:
+# verify-sfa-apks.py prefers ANDROID_HOME's pinned build-tools over PATH (the 0.1.60 fix), and a
+# runner image exports a real SDK that would otherwise parse these synthetic APKs.
+ANDROID_HOME= ANDROID_SDK_ROOT= PATH="$work/bin:$PATH" python3 "$repo_root/scripts/ci/verify-sfa-apks.py" build \
   --apk-dir "$sfa_root/apks" --aars-dir "$sfa_root/aars" --out-dir "$sfa_root/stage" \
   --version "$FULL_VERSION" --version-code "$SFA_VERSION_CODE" --cert-sha256 "$SFA_CERT" \
   --root "$work" --client-commit "" --binding "" >"$work/full/sfa-build.out" 2>&1 \
