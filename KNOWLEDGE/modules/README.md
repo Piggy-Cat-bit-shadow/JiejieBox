@@ -48,6 +48,8 @@
 | 构建标签、协议裁剪、发布档位、生成器、固定版本 | `build-pruning-release.md` |
 | CI 门禁、工作流所有权、发布产物与溯源 | `ci-release.md` |
 | MTU、包大小边界、缓冲区几何、低内存档位 | `mtu-and-geometry.md` |
+| HTTP 客户端回退（H3→H2→HTTP/1.1）、Cordone、`Close` 后不得再开 TCP 腿 | `http-client-fallback.md` |
+| TrustTunnel 会话/流槽位生命周期、截断与丢响应、代际排空 | `trusttunnel-transport.md` |
 
 表中模块应与索引一起维护。如果路径失效，应检查知识库是否遗漏了相应更新。
 
@@ -79,6 +81,8 @@
 | `internal/memmetrics` | 877 | `power-mobile-lifecycle.md` |
 | `transport/v2rayxhttp` | 7,181 | `xhttp-client-transport.md` |
 | `protocol/vless/encryption` | 历史计数 1,771 | `xhttp-client-transport.md` —— 客户端加密边界 |
+| `common/httpclient` | 20 个非测试文件、3,265 行：H3→H2 回退、cordoned、`Close` 收口与 H1 标记时限 | `http-client-fallback.md` |
+| `transport/trusttunnel` | 20 个非测试文件、5,912 行：会话代际、流槽位、截断/丢响应的归还 | `trusttunnel-transport.md` |
 
 ## 大幅修改的包（Heavily modified packages）
 
