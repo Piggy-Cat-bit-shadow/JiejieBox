@@ -60,7 +60,9 @@ PACKAGE_RE = re.compile(
 )
 SDK_RE = re.compile(r"^(?:minSdkVersion|sdkVersion):'([0-9]+)'", re.MULTILINE)
 NATIVE_RE = re.compile(r"^native-code:(.*)$", re.MULTILINE)
-CERT_RE = re.compile(r"Signer #1 certificate SHA-256 digest:\s*([0-9A-Fa-f:]+)")
+CERT_RE = re.compile(
+    r"(?:Signer #1|V[0-9]+ Signer):?\s*certificate SHA-256 digest:\s*([0-9A-Fa-f:]+)"
+)
 
 
 def fail(message):

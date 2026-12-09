@@ -47,7 +47,8 @@ def badging(package, version=VERSION, version_code=VERSION_CODE, min_sdk=24, abi
     )
 
 
-def write_tool_map(path, package=None, cert=CERT, version=VERSION, version_code=VERSION_CODE):
+def write_tool_map(path, package=None, cert=CERT, version=VERSION, version_code=VERSION_CODE,
+                   signer_prefix="Signer #1"):
     package = package or "io.github.piggycatbitshadow.jiejiebox"
     document = {
         "aapt2": {
@@ -58,9 +59,9 @@ def write_tool_map(path, package=None, cert=CERT, version=VERSION, version_code=
         },
         "apksigner": {
             "JiejieBox-%s-arm64-v8a.apk" % VERSION:
-                "Signer #1 certificate SHA-256 digest: %s\n" % cert,
+                "%s certificate SHA-256 digest: %s\n" % (signer_prefix, cert),
             "JiejieBox-%s-x86_64.apk" % VERSION:
-                "Signer #1 certificate SHA-256 digest: %s\n" % cert,
+                "%s certificate SHA-256 digest: %s\n" % (signer_prefix, cert),
         },
     }
     with open(path, "w", encoding="utf-8") as handle:
@@ -184,6 +185,16 @@ def main():
         report("build metadata carries the updater version_code and version_name",
                metadata == {"version_code": VERSION_CODE, "version_name": VERSION},
                json.dumps(metadata))
+
+        # Build-tools 37 changed --print-certs to "V2 Signer: certificate ...". The verifier must
+        # read both that label and the older "Signer #1 certificate ..." label.
+        write_tool_map(tool_map, signer_prefix="V2 Signer")
+        v2_common = list(common)
+        v2_common[v2_common.index("--out-dir") + 1] = os.path.join(root, "v2-stage")
+        result = run(["build"] + v2_common, env)
+        report("build accepts the newer apksigner 'V2 Signer' label",
+               result.returncode == 0, result.stdout + result.stderr)
+        write_tool_map(tool_map)
 
         release_common = [
             "--dir", stage, "--version", VERSION, "--root", root,
