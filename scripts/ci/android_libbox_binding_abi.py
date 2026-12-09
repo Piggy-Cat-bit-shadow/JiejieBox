@@ -176,10 +176,14 @@ def verify_additional_producers(binding, lock, record_paths=None, provenance_pat
             notes.append("%s: the record carries no build_inputs, so its sources were not tied to the tree"
                          % label)
 
-        # payload bytes, when they are on disk
+        # payload bytes, when they are on disk. A payload that was not supplied is a NOTE: the bytes
+        # are pinned by the client's own provenance gate, which fails outright when a lock pins an ABI
+        # whose AAR is missing, so this layer reports what it could not check instead of staying silent.
         for variant, entry in by_variant.items():
             path = payload_paths.get(label + "/" + variant) or payload_paths.get(variant)
             if not path:
+                notes.append("%s: no %s payload supplied, so its bytes were not re-checked"
+                             % (label, variant))
                 continue
             if not os.path.isfile(path):
                 notes.append("%s: %s payload not present at %s" % (label, variant, path))

@@ -193,19 +193,22 @@ jobs:
               [ -n "$label" ] || continue
               safe="$(printf '%s' "$label" | tr '/' '-')"
               root="producer/extra-$safe"
-              record="$(find "$root" -name 'BUILD-RECORD.txt' -o -name 'android-libbox-manifest.json' | head -1)"
-              provenance="$(find "$root" -name 'libbox.provenance' | head -1)"
-              main_aar="$(find "$root" -name 'libbox.aar' | head -1)"
-              legacy_aar="$(find "$root" -name 'libbox-legacy.aar' | head -1)"
+              # `-print -quit` rather than `| head -1`: under `pipefail` a large candidate list can
+              # make find exit on SIGPIPE (141) and turn the command substitution into a fake failure.
+              record="$(find "$root" \( -name 'BUILD-RECORD.txt' -o -name 'android-libbox-manifest.json' \) -print -quit)"
+              provenance="$(find "$root" -name 'libbox.provenance' -print -quit)"
+              main_aar="$(find "$root" -name 'libbox.aar' -print -quit)"
+              legacy_aar="$(find "$root" -name 'libbox-legacy.aar' -print -quit)"
               [ -n "$record" ] || { echo "::error::$label: the run produced no build record"; exit 1; }
               [ -n "$provenance" ] || { echo "::error::$label: the run produced no provenance"; exit 1; }
+              # A payload the download did not bring is a FAIL here, not a gap the gate has to guess:
+              # the record names two payload digests, and a run that published only one of them cannot
+              # be the run the binding records.
+              [ -n "$main_aar" ] || { echo "::error::$label: the download has no libbox.aar"; exit 1; }
+              [ -n "$legacy_aar" ] || { echo "::error::$label: the download has no libbox-legacy.aar"; exit 1; }
               set -- "$@" --record "$label=$record" --provenance "$label=$provenance"
-              if [ -n "$main_aar" ]; then
-                set -- "$@" --payload "$label/android-main=$main_aar"
-              fi
-              if [ -n "$legacy_aar" ]; then
-                set -- "$@" --payload "$label/android-legacy=$legacy_aar"
-              fi
+              set -- "$@" --payload "$label/android-main=$main_aar" \
+                --payload "$label/android-legacy=$legacy_aar"
             done < /tmp/additional-runs.txt
           fi
           python3 scripts/ci/android_libbox_binding_abi.py "$@" 
