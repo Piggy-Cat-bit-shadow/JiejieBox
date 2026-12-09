@@ -518,8 +518,20 @@ their separation causes duplicated explanations
 
 ## Evidence level
 
-记录本模块这一轮的证据级别与其边界：`MEASURED`（本机或 CI 实跑，附 run/命令）、`READ-BACK`（远端或文件
-读回同一身份）、`UNVERIFIED`（只能声明未复验，写清缺什么）。`SKIP` 不算 `PASS`。
+证据标签**只有一套**，定义在 §16。写模块时从下列里选，不自造新词：
+
+```text
+VERIFIED_SOURCE  读清了源码并能指出位置
+VERIFIED_GIT     从提交/树对象读回的事实
+VERIFIED_UNIT    单元测试覆盖（写出测试名）
+VERIFIED_INTEGRATION / VERIFIED_INTEROP / VERIFIED_CI / VERIFIED_ARTIFACT / VERIFIED_DEVICE
+INFERRED         推断，未直接验证
+UNVERIFIED       未验，写清缺什么
+UNKNOWN / BLOCKED_BY_ENVIRONMENT
+```
+
+一些便捷说法必须映射到上表，不得当标签用：「本轮 CI 实跑」→ `VERIFIED_CI`；「从远端/文件
+读回」→ `VERIFIED_SOURCE` 或 `VERIFIED_GIT`（按对象选）；「未执行」→ `BLOCKED_BY_ENVIRONMENT`。**`SKIP` 不等于 `PASS`**。
 
 ## Current design
 

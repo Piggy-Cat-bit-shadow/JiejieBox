@@ -81,3 +81,10 @@ go test -tags "with_quic,with_trusttunnel" ./common/httpclient/
 
 - 若将来引入"关闭后可重启"的语义，需要重新定义 `errTransportClosed` 的边界，并同步 `!sent` 窗口的记录。
 - D4（窗口到期并发探测是否单飞）不在此模块：它属 Naive/Cronet 的 native 路径，待带 native 的宿主取证。
+
+## Evidence level
+
+- `VERIFIED_SOURCE`：回退判别、关闭语义与池化缓存处理逐段读过源码并标了行号。
+- `VERIFIED_UNIT`：H3-08、U10、F12·F10 的夹具（见下表"取消即失败"列），本地 `go test` 实跑。
+- `INFERRED`：`!sent` 与取消之间的 **bounded race** ——已记录、未关闭，不当作已修复。
+- `UNVERIFIED`：真实网络下的竞态序列与 Cordone 两层行为的实测。

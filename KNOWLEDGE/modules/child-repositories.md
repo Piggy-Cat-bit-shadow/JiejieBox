@@ -1,5 +1,59 @@
 # 子仓库与分叉依赖（Child repositories and forked dependencies）
 
+## 17 仓关系图（2026-12-09）
+
+这个项目的仓库不是一个平面清单：**内核消费 Go 依赖，客户端消费内核产物，`cronet-go` 消费 Chromium 源码**。
+按消费方向读，比按字母序读有用。下表覆盖本项目的全部 17 个仓；组织里另有 4 个无关仓库（`address`、
+`cloud-mail`、`mihomo-mrs-converter`、`sing-box-drover`）不在此列。
+
+### A. 内核仓（1）
+
+| 仓 | 角色 | 谁消费它 |
+| --- | --- | --- |
+| `JiejieBox` | 内核 fork（本仓）；`testing` 是开发线 | 四个客户端以 AAR / framework / 二进制消费 |
+
+### B. 客户端仓（5，**两个 Android 客户端分开**）
+
+| 仓 | 平台与角色 | 消费什么 |
+| --- | --- | --- |
+| `sing-box-for-android` | **Android 客户端（主线）**：正式 App，`main` 走锁定的内核 AAR | 内核 arm64 / x86_64 AAR |
+| `satelite-one` | **Android 客户端（另一支）**：基于自定义内核的另一款 Android 客户端，与上者并列，**不是其分支** | 自定义内核构建 |
+| `sing-box-for-apple` | iOS / macOS / tvOS 客户端（Swift） | 内核 framework，pin 由 `source-lock` 与 gitlink 双重约束 |
+| `sing-box-for-desktop` | Windows 实验客户端 | 内核二进制；嵌套引用 dashboard |
+| `JiejieBoxFlutter` | Flutter 五平台客户端（Windows 宿主） | 内核库 |
+
+### C. 依赖与源码链（11）
+
+| 仓 | 角色 | 关系 |
+| --- | --- | --- |
+| `naiveproxy` | Chromium / Cronet 源码支线，默认分支 `cronet-go-dev-v154-patch5` | **链条起点**：为 `cronet-go` 提供源码 |
+| `cronet-go` | 定制 Cronet 的规范 fork；`main` = 源码，`go` = 已发布模块与原生库 | **中间层**：`naiveproxy` → 本仓 → 内核；它同时是内核 `go.mod` 的两个 replace 条目（`cronet-go`、`cronet-go/all`） |
+| `sing` | 核心库 | 内核 `go.mod` replace |
+| `sing-tun` | 透明代理与 TUN 库 | 同上 |
+| `sing-quic` | quic-go 之上的 QUIC 封装 | 同上 |
+| `quic-go` | QUIC 实现 fork | 同上 |
+| `utls` | TLS 指纹库 fork | 同上 |
+| `wireguard-go` | wireguard-go pin + AmneziaWG 3.x 移植（own 仓） | 同上 |
+| `sing-anytls` | AnyTLS 协议库 | 同上 |
+| `mieru` | mieru 协议库 | 同上 |
+| `sing-box-dashboard` | Web 面板 | 被 `sing-box-for-desktop` 以嵌套 gitlink 固定 |
+
+### D. 三条跨仓链
+
+```text
+Chromium/Cronet 源码：  naiveproxy ──► cronet-go ──► JiejieBox（内核的 HTTP 栈与 native 宿主）
+Go 依赖：                sing / sing-tun / sing-quic / quic-go / utls / wireguard-go / sing-anytls / mieru
+                                                              └──► JiejieBox 的 go.mod replace（10 个）
+内核产物：              JiejieBox ──► sing-box-for-android（AAR，双 ABI）
+                                ──► sing-box-for-apple（framework，gitlink pin）
+                                ──► sing-box-for-desktop ──► sing-box-dashboard（嵌套 gitlink）
+                                ──► JiejieBoxFlutter（五平台）
+                                ──► satelite-one（另一支 Android 客户端，与上面那个并列）
+```
+
+**当前 pin 的权威来源**始终是 `release/source-lock.json` 与客户端各自锁文件；本页只给关系，不复述数字。
+要查当前值，用上面的关系找仓，再用 `source-lock` 取 pin。
+
 ## 0.1.45 依赖融合（2026-11-13 scoped delta）
 
 固定源码目标：`3032ca5199dbd151be0b2cd006fba191b87cc1e8`。以下为本轮源码锚点与既有定向回归层级；设备、性能和发布结论另见验收索引。
@@ -9,7 +63,7 @@
 
 ## 当前 pin（2026-12-09 实测，优先于下面的 2026-11-13 清单）
 
-**这一节是当前事实**；下面「2026-11-13 依赖仓库清单」保留为历史，它的 pin 已经过期，不要据此追上游差异。
+**这一节是当前事实**；下面「历史（2026-11-13）依赖仓库清单——**已不是当前事实**」保留为历史，它的 pin 已经过期，不要据此追上游差异。
 机器可读的权威仍是 `release/dependencies.json`（仓库/分支/策略）与 `release/source-lock.json`（pin）；
 本节由前者摊平而来。
 

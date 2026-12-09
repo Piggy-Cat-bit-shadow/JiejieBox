@@ -25,8 +25,12 @@ TrustTunnel 是自定义传输：客户端与服务端之间维持会话（sessi
 1. **流槽位恰好归还一次。** 建立时 `streams.Add(1)`，销毁路径 `streams.Add(-1)`；读取或写入半途失败时，
    归还必须发生在**调用方关闭**的那条路径上——不是"失败即归还"，也不是"归还两次"。
    槽位漏归还的表现是：连接对象看起来已关，会话却永远等不到 `drainIfUnused`。
-2. **退休只在"没有在用流"时发生。** `drainIfUnused` 的判据是 `streams.Load()`，`noteRetired` 记录退休事实。
-   把两者搞混（例如用"曾经观察到的最大值"判断）会让退休提前或永不发生。
+2. **退休是「摘除复用 → 排空 → 关闭」三步，不是「没在用流才退休」。**
+   `detachLocked`（`client.go:844`）在持锁时**立即**把 `c.session` 置空、置 `retiring = true`、
+   并界 `noteRetired()` 记账——**不等待**任何流。之后的新 CONNECT 已找不到它；已建立的流继续跑，
+   每条流关闭都调 `drainIfUnused()`，直到最后一条归还时 `streams.Load() == 0` 才由 `drainOnce` 关闭会话。
+   所以：摘除（不再接新活）发生在第一时间，关闭发生在最后一条流之后；H3-08 观察到的正数
+   `Draining` 就是**带活流的退休态**，不是「还没开始退休」。受伤流不因退休而被切：已建立的连接跑完才收。
 3. **排空必须可观察。** 只断言"最终 `Draining == 0`"会把"从未排水"也判成通过；必须观察到 `Draining > 0`
    的中间状态。
 4. **错误必须经过生产的包装函数。** `rawStream` 的 `wrapError` 字段（`client.go`）在生产里是 `baderror.WrapH2`（HTTP/2 路径），
@@ -87,3 +91,9 @@ go test -tags "with_trusttunnel,with_quic" ./transport/trusttunnel/
 - D4（窗口到期并发探测是否单飞）不在本包：它属 Naive/Cronet 的 native 路径，需带 native 的宿主取证。
 - 若将来把 `wrapError` 换成别的包装，`TestTheProductionWrapperIsWhatTheCallerSees` 必须同步改，否则它会
   继续"通过"一个已不存在的映射。
+
+## Evidence level
+
+- `VERIFIED_SOURCE`：会话与流槽位、`detachLocked` → `drainIfUnused` 的退休路径、包装函数起点，逐段读过。
+- `VERIFIED_UNIT`：H3-08 与 `TestGenerationsDrainUnderConcurrentDemands`。
+- `UNVERIFIED`：真实跨海 QUIC 失效下的退休时序；本模块不声称线上复现。
