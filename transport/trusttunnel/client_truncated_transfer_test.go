@@ -22,6 +22,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sagernet/sing/common/baderror"
+
 	"github.com/stretchr/testify/require"
 )
 
@@ -167,4 +169,74 @@ func TestALostResponseSurfacesAndReturnsItsSlot(t *testing.T) {
 		return ledger.Live() == 0 && ledger.Draining == 0
 	}, 5*time.Second, 10*time.Millisecond,
 		"the session must drain after its only stream failed: %+v", client.ResidencyLedger())
+}
+
+// TestTheProductionWrapperIsWhatTheCallerSees pins the half the identity fixture could not: production
+// installs `baderror.WrapH2` (client_http2.go), and that wrapper is SELECTIVE, not a blanket wrap.
+//
+//   - an error it does not recognise (a raw stream reset) is handed back unchanged;
+//   - `io.ErrUnexpectedEOF` becomes `io.EOF` - so "the response body stopped mid-way" reaches the
+//     caller as EOF, which is the behaviour a relay sees and the reason the identity fixture was
+//     misleading.
+//
+// Both cases also require the stream slot to be returned exactly once: the wrapper must not change the
+// accounting.
+func TestTheProductionWrapperIsWhatTheCallerSees(t *testing.T) {
+	t.Run("an unrecognised error passes through", func(t *testing.T) {
+		stream := &rawStream{
+			response:  &http.Response{StatusCode: http.StatusOK, Header: http.Header{}},
+			reader:    strings.NewReader(""),
+			writer:    &failingWriter{limit: 4096},
+			closeFunc: func() {},
+			wrapError: baderror.WrapH2,
+		}
+		client := newInjectingClient(t, stream)
+		conn, err := client.DialContext(testContext(t), holdDestination())
+		require.NoError(t, err)
+		streamConnValue, ok := conn.(*streamConn)
+		require.True(t, ok)
+
+		chunk := make([]byte, 4096)
+		_, err = conn.Write(chunk)
+		require.NoError(t, err)
+		_, err = conn.Write(chunk)
+		require.ErrorIs(t, err, errUploadTruncated,
+			"a raw stream reset carries none of the wrapper's markers, so it is handed back unchanged")
+		require.False(t, errors.Is(err, io.EOF), "it must NOT be reclassified as a clean end of body")
+
+		require.NoError(t, conn.Close())
+		require.Zero(t, streamConnValue.session.streams.Load())
+	})
+
+	t.Run("a truncated body becomes EOF", func(t *testing.T) {
+		stream := &rawStream{
+			response: &http.Response{StatusCode: http.StatusOK, Header: http.Header{}},
+			reader:   &truncatedReader{prefix: strings.NewReader("partial"), err: io.ErrUnexpectedEOF},
+			writer:   io.Discard,
+			closeFunc: func() {
+			},
+			wrapError: baderror.WrapH2,
+		}
+		client := newInjectingClient(t, stream)
+		conn, err := client.DialContext(testContext(t), holdDestination())
+		require.NoError(t, err)
+		streamConnValue, ok := conn.(*streamConn)
+		require.True(t, ok)
+
+		buffer := make([]byte, 32)
+		var readErr error
+		for {
+			_, readErr = conn.Read(buffer)
+			if readErr != nil {
+				break
+			}
+		}
+		require.ErrorIs(t, readErr, io.EOF,
+			"the production wrapper maps a truncated body to EOF, which is what the relay layer sees")
+		require.False(t, errors.Is(readErr, io.ErrUnexpectedEOF),
+			"the unexpected-EOF marker does not survive the wrapper")
+
+		require.NoError(t, conn.Close())
+		require.Zero(t, streamConnValue.session.streams.Load())
+	})
 }
