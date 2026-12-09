@@ -833,6 +833,15 @@ jobs:
           esac
           go test -count=1 -tags "$tags" ./transport/v2rayquic ./transport/masque ./protocol/tuic ./common/httpclient
 
+      - name: Every additional ABI producer is the one the client pins
+        # The primary chain is verified by the binding workflow; this is the per-ABI half, which has
+        # to run wherever the lock can change. It needs no downloaded payload: every identity in the
+        # record is compared with the lock's ABI-specific keys.
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/android_libbox_binding_abi.py \
+            release/android-libbox-binding.json clients/android/libbox.lock.properties
+
       - name: kTLS wait-path tests
         # The wait path is Linux + badlinkname only, so it is invisible to the Windows host
         # checks and to the untagged compile gate. Exercise the delayed-data/error contract on

@@ -67,9 +67,9 @@
     "path": "clients/android",
     "repository": "Piggy-Cat-bit-shadow/sing-box-for-android",
     "branch": "main",
-    "commit": "682b9f04bfda4a7fe1782f22509bb7afbfb5a424",
+    "commit": "0d7851fcbd1bfb034a6c05f97dea00f1604d7210",
     "lock": "libbox.lock.properties",
-    "lock_sha256": "e8f409c7951d246db32517decbf030670d55fe724ba6eb0d7317162437eb2d32"
+    "lock_sha256": "89aa15e63cf2a5674d8d56aaf0c22dd092838f7a2157e54cec45e927fd7410d4"
   },
   "build_inputs": {
     "count": 2819,
@@ -77,5 +77,67 @@
     "selection": "fail-closed over the root module: tests and fixtures, the test/ module, client submodules, release/ and scripts/ bookkeeping, docs/ and markdown/licence text are excluded; native sources anywhere outside clients/ are included because a cgo file can include a header from any tree; plus the client NDK pin by value. Cross-checked with go list -deps and a //go:embed scan for both profiles.",
     "source_count": 2818,
     "source_digest": "96ea75f5d57635fc838f5c2170f0d597534c21f609da07d631706d6cea01245b"
-  }
+  },
+  "additional_producers": [
+    {
+      "abi": "android/x86_64",
+      "platform": "android/amd64",
+      "commit": "a626bed85123dae399f47eeb20399f9c1d3545f9",
+      "repository": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": ".github/workflows/android-core-x86_64.yml",
+      "run_id": 48188736678,
+      "run_attempt": 1,
+      "run_url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48188736678",
+      "record": {
+        "artifact": "android-core-x86_64-records-a626bed85123dae399f47eeb20399f9c1d3545f9",
+        "file": "BUILD-RECORD.txt",
+        "sha256": "3ba0a3cf45cc0ebfe55c1138eeaf60430f097d7bba8283bf1ef74b6a0cfa3581",
+        "bytes": 205,
+        "note": "the inventory workflow writes a BUILD-RECORD, not the Android manifest: it does not run the Android release profiles, so it has no manifest to bind"
+      },
+      "provenance": {
+        "artifact": "android-core-x86_64-records-a626bed85123dae399f47eeb20399f9c1d3545f9",
+        "file": "libbox.provenance",
+        "sha256": "4b6b6b0c6f8ff63a909918ce27b9181f9ffe0f4b59c40abc5e1a9d0b9a113d4a"
+      },
+      "toolchain": {
+        "go_version": "go1.27.4 linux/amd64",
+        "gomobile_version": "v0.1.12",
+        "ndk_version": "28.0.13004108"
+      },
+      "artifacts": [
+        {
+          "variant": "android-main",
+          "artifact": "android-core-x86_64-a626bed85123dae399f47eeb20399f9c1d3545f9",
+          "file": "libbox.aar",
+          "build_profile": "android-main",
+          "abi": "android/x86_64",
+          "bytes": 33996161,
+          "sha256": "cf9eb6a3f87242a2b68b130495dc90a4181bb2965edc8509a740c9c39cd8a4f4"
+        },
+        {
+          "variant": "android-legacy",
+          "artifact": "android-core-x86_64-a626bed85123dae399f47eeb20399f9c1d3545f9",
+          "file": "libbox-legacy.aar",
+          "build_profile": "android-legacy",
+          "abi": "android/x86_64",
+          "bytes": 28620568,
+          "sha256": "317ba048b2b2345e7e8e51750be1976dad1a425e33d1e8fb7c52b12f74920dc9"
+        }
+      ],
+      "build_inputs": {
+        "count": 2819,
+        "digest": "136f6432fc46f42447b354a135a55d137b78c3c50f9f31cf7a8b42e45d9fa5cd",
+        "source_count": 2818,
+        "source_digest": "96ea75f5d57635fc838f5c2170f0d597534c21f609da07d631706d6cea01245b"
+      },
+      "lock_keys": {
+        "coreCommit": "coreCommitX8664",
+        "coreRunId": "coreRunIdX8664",
+        "coreRunAttempt": "coreRunAttemptX8664",
+        "main": "libboxX8664Sha256",
+        "legacy": "libboxLegacyX8664Sha256"
+      }
+    }
+  ]
 }

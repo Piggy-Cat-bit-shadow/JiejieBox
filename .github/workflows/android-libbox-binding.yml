@@ -152,6 +152,15 @@ jobs:
             --aar-legacy "$legacy_dir/libbox-legacy.aar" \
             --expected-producer "${{ steps.producer.outputs.commit }}"
 
+      # The second kernel ABI, when the binding declares one. `android-libbox-binding.py verify`
+      # answers the primary chain only; this checks each `additional_producers` record against the
+      # client lock's ABI-specific keys, and against the payload bytes when they were downloaded.
+      - name: Verify every additional ABI producer
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/android_libbox_binding_abi.py \
+            release/android-libbox-binding.json clients/android/libbox.lock.properties
+
       # The lock-vs-manifest checker the client's Gradle gate cannot run: it compares a committed
       # lock against a producer's published manifest, which is the cross-artifact question.
       - name: Cross-check the lock against the producer manifest
