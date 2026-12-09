@@ -149,6 +149,17 @@ git diff --stat    <production-baseline>..HEAD
 git diff --name-only <production-baseline>..HEAD
 ```
 
+### 首次阅读路线的验收（why the entry is checked, not just updated）
+
+外部读者从 `README.md`（开发层入口）进入，先看到什么，本身就是收尾的一部分：范围声明各自正确，整体路径
+仍可能把人送到旧结论。因此「入口随流程或模块地图调整」不足以收尾，还要在一次刷新结束前走一遍三条阅读路线：
+
+1. 普通用户从根 `README.md` 选一个特性，能走到用法；
+2. 技术读者从开发入口沿一个真实问题理解一个机制及其优化证据；
+3. 熟悉上游的读者沿同一页追出原版差异、源码与子仓库的真实消费关系。
+
+三条路线中任一条落到「当前」却指向旧版本标签，就是本轮的缺口，回同一批修正，不另开一期公告。
+
 ## 知识修订（Knowledge Revision）
 
 用于标识知识文档最近一次修订的提交。当前基线文件的修订可用 `git log -1 --format=%H -- KNOWLEDGE/BASELINE.md` 查询。
@@ -270,6 +281,20 @@ UNKNOWN
 ```
 
 定义：
+
+### 增量合并规则（where a new fact has to land）
+
+对行为有实质影响的增量，必须在**首次相关解释处**合并，或紧邻该处放一条明确的继任指针，并处理与新事实
+冲突的旧句与标题。原始增量、run 记录与适用范围仍按原方式保留，用于追溯——它们不代替正文。
+
+判断标准不是「文档里有没有提到」，而是「第一次读到这里的人会不会得到过时的结论」。追加在模块末尾、而
+正文前部仍按旧版范围展开，正是修订稿记录的那类缺口。
+
+### 日常归档与集中刷新分开记
+
+日常施工可以把原始日志、实测报告、失败尝试和交接放进既有报告区，附日期、对应提交或 run、覆盖与未决项；
+这**不表示正文已重审**。集中刷新是另一个动作：重审旧正文、合并增量、校准范围、修正入口，并留下本轮记录：
+日期、固定主仓 SHA、该 SHA 的锁或实际子仓快照、实审范围。某模块审核面窄、缺平台或只是证据搬迁，直接标注。
 
 ## 自有（OWN）
 
@@ -490,6 +515,12 @@ their separation causes duplicated explanations
 
 ## Scope
 
+
+## Evidence level
+
+记录本模块这一轮的证据级别与其边界：`MEASURED`（本机或 CI 实跑，附 run/命令）、`READ-BACK`（远端或文件
+读回同一身份）、`UNVERIFIED`（只能声明未复验，写清缺什么）。`SKIP` 不算 `PASS`。
+
 ## Current design
 
 ## Why it is designed this way
@@ -635,6 +666,16 @@ static audit -> device behavior
 one platform -> all platforms
 SKIP -> PASS
 ```
+
+### 三类内容分开写（stable mechanism / fixed snapshot / live identity）
+
+稳定机制说明写「为什么这样设计、必须保住什么」；固定历史快照写「某候选在某日期的实测」，带日期与 SHA，
+可以长期保留；实时工程身份（当前 pin、当前生产者 run、当前公开版本）不手抄，指向权威文件：
+`release/source-lock.json`、`release/android-libbox-binding.json`、客户端的 `libbox.lock.properties` 与
+`release/pin-runs.json`。
+
+当前说法不得依赖旧段落「碰巧命中」门禁：`scripts/ci/check-knowledge-facts.py` 只校验模块名与 SHA 出现在
+同一行，不校验同一行的说明、生产者、真实分支或构建是否执行过——通过只证明它实际检查的内容。
 
 ## 16.1 声明状态（claim status）与证据级别分开
 
