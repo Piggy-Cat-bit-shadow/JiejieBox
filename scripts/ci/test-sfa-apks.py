@@ -152,6 +152,11 @@ def main():
         env = dict(os.environ)
         env["PATH"] = tools + os.pathsep + env.get("PATH", "")
         env["FAKE_TOOL_MAP"] = tool_map
+        # The fake tools live on PATH; a developer or CI image with a real SDK exported must not
+        # redirect these cases at it. find_tool() prefers ANDROID_HOME by design (the SFA job pins
+        # build-tools 36.0.0), so the fake-tool cases must clear it.
+        env.pop("ANDROID_HOME", None)
+        env.pop("ANDROID_SDK_ROOT", None)
 
         common = [
             "--apk-dir", fixture["apks"], "--aars-dir", fixture["aars"],
@@ -280,6 +285,33 @@ def main():
         report("release without Android tools still proves the digest chain (and notes it)",
                result.returncode == 0 and "not re-read" in (result.stdout + result.stderr),
                result.stdout + result.stderr)
+
+        # The pinned SDK must outrank a PATH entry that exits 0 and prints nothing. This is the
+        # 0.1.60 regression: the signing job's build-tools printed the expected certificate, but
+        # the verifier used a silent PATH wrapper, so a signed APK was reported as unsigned.
+        bad_tools = os.path.join(root, "bin-bad")
+        os.makedirs(bad_tools)
+        silent = "#!/usr/bin/env python3\nimport sys\nsys.exit(0)\n"
+        for name in ("aapt2", "apksigner"):
+            path = os.path.join(bad_tools, name)
+            with open(path, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(silent)
+            os.chmod(path, 0o755)
+        sdk = os.path.join(root, "sdk")
+        sdk_bin = os.path.join(sdk, "build-tools", "36.0.0")
+        os.makedirs(sdk_bin)
+        for name in ("aapt2", "apksigner"):
+            shutil.copy(os.path.join(tools, name), sdk_bin)
+        pref_env = dict(env)
+        pref_env["PATH"] = bad_tools + os.pathsep + tools + os.pathsep + os.environ.get("PATH", "")
+        pref_env["FAKE_TOOL_MAP"] = tool_map
+        pref_env["ANDROID_HOME"] = sdk
+        pref_env["ANDROID_SDK_ROOT"] = sdk
+        pref_common = list(common)
+        pref_common[pref_common.index("--out-dir") + 1] = os.path.join(root, "prefer-sdk")
+        result = run(["build"] + pref_common, pref_env)
+        report("build prefers the pinned SDK over a silent PATH wrapper",
+               result.returncode == 0, result.stdout + result.stderr)
     finally:
         shutil.rmtree(root, ignore_errors=True)
 

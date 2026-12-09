@@ -96,9 +96,12 @@ def aar_name(abi):
 
 
 def find_tool(name):
-    found = shutil.which(name)
-    if found:
-        return found
+    # The SDK the job installed and pinned is the authority, not whatever PATH names first.
+    # A runner image can put a wrapper or an older build-tools directory ahead of the one
+    # `setup-android` installed; if that wrapper exits 0 while printing no signer, a correctly
+    # signed APK reads as unsigned (0.1.60's first SFA run did exactly that: the explicit
+    # build-tools 36.0.0 path printed the expected certificate, while the verifier's PATH lookup
+    # produced no digest). Both callers - the signing job and the release gate - set ANDROID_HOME.
     roots = [os.environ.get("ANDROID_HOME"), os.environ.get("ANDROID_SDK_ROOT")]
     for root in [root for root in roots if root]:
         candidates = sorted(glob.glob(os.path.join(root, "build-tools", "*", name)))
@@ -107,7 +110,7 @@ def find_tool(name):
         candidate = os.path.join(root, "platform-tools", name)
         if os.path.isfile(candidate):
             return candidate
-    return None
+    return shutil.which(name)
 
 
 def run_tool(tool, args, what):
