@@ -143,10 +143,11 @@ def parse_badging(text, apk):
     }
 
 
-def parse_cert(text, apk):
+def parse_cert(text, apk, tool):
     match = CERT_RE.search(text)
     if not match:
-        fail("apksigner printed no Signer #1 SHA-256 digest for %s" % apk)
+        fail("apksigner printed no Signer #1 SHA-256 digest for %s (tool=%s, output=%r)"
+             % (apk, tool, text[-800:]))
     return normalize_cert(match.group(1))
 
 
@@ -169,7 +170,7 @@ def verify_apk_with_tools(apk, abi, expected_version, expected_version_code, exp
         return None
     badging = parse_badging(run_tool(aapt2, ["dump", "badging", apk], "aapt2"), apk)
     signature = parse_cert(
-        run_tool(apksigner, ["verify", "--print-certs", apk], "apksigner"), apk
+        run_tool(apksigner, ["verify", "--print-certs", apk], "apksigner"), apk, apksigner
     )
     if badging["package"] != EXPECTED_PACKAGE:
         fail("%s package is %r, expected %r"

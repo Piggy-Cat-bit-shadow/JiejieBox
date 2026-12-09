@@ -2337,7 +2337,10 @@ printf '.github/workflows/sfa-apk-release.yml\t-\t-\t-\tcompleted\tsuccess\t%s\t
 # binding path is exercised by the verifier's own suite and by the real stage job.
 ln -s "$repo_root/scripts" "$work/scripts"
 run_gate_full_sfa() {
-  ( cd "$work" && PATH="$work/bin:$PATH" MOCK_STATE="$work/state" MOCK_FIXTURES="$work/fixtures" \
+  # The fixture APKs are synthetic and the fixture aapt2/apksigner are under $work/bin. The
+  # verifier now prefers ANDROID_HOME's pinned build-tools (the 0.1.60 fix), so clear the SDK
+  # roots here too: otherwise a runner image's real aapt2 parses the fixture and rejects it.
+  ( cd "$work" && ANDROID_HOME= ANDROID_SDK_ROOT= PATH="$work/bin:$PATH" MOCK_STATE="$work/state" MOCK_FIXTURES="$work/fixtures" \
       RELEASE_EXTRA_PLATFORMS=true RELEASE_SFA_APK=true "$gate" "$@" )
 }
 
