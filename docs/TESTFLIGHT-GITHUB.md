@@ -21,8 +21,7 @@ Actions → `Apple TestFlight` → Run workflow。四个输入：
 | `platform` | `both` / `ios` / `macos` |
 | `mode` | 先 `preflight`，确认签名环境可用后再 `upload` |
 
-- `preflight` 只读环境：打印 Xcode/SDK 版本与签名身份、描述文件**数量**，不签名、不上传。
-- `upload` 才归档、签名、上传。
+- `preflight` 记录 Xcode/SDK 版本及签名身份、描述文件的**数量**，并尝试用分发身份签一个临时探针。回读 `signing capability` 的实际结果，应用归档和上传在 `upload` 模式执行。
 - `confirm_tag` 校验、公开性检查（拒绝 draft/prerelease）、Libbox 资产存在性检查都在任何签名动作之前完成。
 - 同一时刻只有一个 TF 作业（`concurrency: apple-testflight`，排队而不是取消；取消可能留下半个归档）。
 
@@ -59,7 +58,7 @@ tag 剥离 SHA、非 draft/prerelease、Libbox 摘要一致；**不得**从当�
 
 | 材料 | 谁维护 | 边界 |
 |---|---|---|
-| 分发证书与私钥 | 所有者 | 只在签名 Mac 的登录钥匙串；仓库不存私钥、不存 p12 口令 |
+| 分发证书与私钥 | 所有者 | 签名 Mac 的专用签名钥匙串。登录钥匙串用于 Apple Development 身份与 Xcode 会话 |
 | App Store 分发描述文件 | 所有者 | 以受保护 Secret 形式存放，运行期临时装入、结束后删除 |
 | App Store Connect 会话 | 所有者 | 在签名 Mac 的 Xcode 中 |
 | Runner 凭据 | 所有者 | 只用于 `gh release view/download` 与私有客户端检出，不进 codesign |
@@ -76,7 +75,7 @@ success）里逐步成功：`6 unlock the dedicated signing keychain` → `7 pre
 
 第 7 步就是专用钥匙串的 ACL 探针，它只能在第 6 步解锁成功之后通过；第 9 步是真实签名、导出与上传。
 所以这一 run 同时证明「专用钥匙串可解锁、ACL 探针 PASS、签名与上传真的发生」，不是一条只跑 preflight
-的假绿。上表「只在签名 Mac 的登录钥匙串」这一行仍然成立：钥匙串在 runner 上是临时解锁、结束即锁回。
+的假绿。签名钥匙串在 runner 上临时解锁，作业结束后锁回。
 
 **按分支过滤再判断「最近一次」。** 2026-12-02 08:58 的
 [46846389502](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46846389502) 只有 35 秒，

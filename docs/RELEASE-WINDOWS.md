@@ -1,16 +1,16 @@
 # Release 构建指引
 
-从 Windows 执行整轮 Release。先发布并回读内核仓库正式版，再启动、发布并回读 Satelite 安卓客户端。两个仓库各自发布资产，整轮 Release 须两边都验收通过。用户明确要求仅发内核时才跳过 Satelite，并在交接中注明。Mac TF 可在内核正式版验收后独立开始，与 Satelite 互不等待。
+从 Windows 启动内核和 Satelite 的发布流程。先发布并验收内核正式版，再并行推进 Satelite 签名 APK 与 iOS、macOS TestFlight。三部分均达到各自的验收条件后，才记录整轮完成。若本轮明确只发内核，按第 3 节验收并在交接中注明范围。
 
-本页是**操作指引，不是发布授权**。最近完成版本及失败复盘见 [0.1.46 交接](releases/RELEASE-0.1.46-HANDOFF.md)；阅读前核对[知识库基线](../KNOWLEDGE/BASELINE.md)、[CI 与发布模块](../KNOWLEDGE/modules/ci-release.md)及当前远端 `testing`。知识库的固定专题 SHA 不是自动选用的发布 SHA。
+发布前先核对远端 `testing`、目标版本和本轮候选，再按第 3A 节取得该候选的发布批准。历史交接见[版本记录](releases/)，例如 [0.1.59 交接](releases/RELEASE-0.1.59-HANDOFF.md)。知识库基线用于查证过去的发布和验收范围，正式发布以本轮 preparation 确认的候选 SHA 为准。
 
 ## 1. 锁定本轮候选
 
 从 [调查基线](RELEASE-PLAYBOOK.md) 查旧事故和证据。每次记录本轮 Git SHA、对照基线和观察时间。检查基线到目标提交的 workflow、发布脚本、依赖声明、客户端 gitlink 与产物差异。当前构建入口见 [Kernel release](../.github/workflows/kernel-release.yml)，公开资产契约见 [release-artifacts.sh](../scripts/ci/release-artifacts.sh)。以候选源码为准。
 
-- 核对主仓 `testing`、目标版本、远端 tag 与正式 Release。选择尚未使用的版本，更新 `release/JIEJIE_VERSION`，提交并推到 `testing`；Release preparation 会根据实际固定的依赖生成 `release/source-lock.json`。工作区应干净，不要从仍指向旧版本或旧 pin 的快照启动正式构建。
+- 核对主仓 `testing` 上的 `release/JIEJIE_VERSION`，确认目标版本的远端 tag 与 Release 尚未占用。版本已正确时直接准备候选，需要改版本时才更新该文件并提交到 `testing`。Release preparation 会按实际依赖生成 `release/source-lock.json`。
 - **提前准备面向读者的版本说明。** `.github/RELEASE_NOTES.md` 按现有自动发布契约保持空文件，但这不代表公开 Release 页面应一直空白。按根目录 `CHANGELOG.md` 的既有排版起草本版内容；正式构建通过、附件公开并回读后，把同一版说明写入 `CHANGELOG.md` 和 GitHub Release 正文。发布后的文档提交不移动已冻结 tag。
-- 对照 `release/dependencies.json`、根和 test 模块、Apple/Android/Desktop gitlink、嵌套 dashboard 及 Cronet native provenance。检查跟踪分支 tip，记录采用或保留理由。dashboard 变更先进入 Desktop 再冻结主仓。Cronet 原生库按受控流程验证字节。
+- 对照 `release/dependencies.json` 声明的消费分支和策略，核对根和 test 模块、Apple/Android/Desktop gitlink、嵌套 dashboard 及 Cronet native provenance。Cronet 的 Go 模块和原生库对照发布分支 `go`，源码分支 `main` 用于追溯上游输入。按 `update`、`controlled`、`report` 策略处理差异，记录采用或保留理由。dashboard 更新先进入 Desktop，再冻结主仓。Cronet 原生库更新走受控重建和字节校验。
 - **核对 pin 的执行证据。** `release/source-lock.json` 证明冻结版本与源码一致；`release/pin-runs.json` 记录真实成功运行所覆盖的 pin 集合、分支头观察和未覆盖项。在候选上运行 `python scripts/ci/check-pin-runs.py`，核对 run ID、`head_sha`、结果与该 run 提交内的 source lock。浅克隆可按脚本说明使用 `--fetch-missing`。若 preparation 前移 pin，旧 run 不自动覆盖新集合：先让新 pin 的构建和验证真实运行，按结果更新记录，再取得新候选的 Verify 和 Release contract 证据。不能借用旧 SHA 的绿色运行。
 - 运行 `python scripts/ci/check-knowledge-facts.py`，检查知识库入口、版本、source lock 与报告索引的一致性；该门禁不替代协议互通、设备或发布产物验证。
 - 在正式构建前运行 Release preparation，**同时指定 `dry_run=false` 和 `create_tag=false`**，取得最终候选提交。该运行会前移仅落后的 update pin、重新生成锁文件、在有变更时提交推送，并等待最终 SHA 的门禁。默认 `dry_run=true` 只生成报告，不会更新 pin 或锁文件；不能把它的起始 SHA 当成最终候选。分叉的 pin 会提前失败，须先查明并处理。若 Apple 客户端修复尚未进入父仓 `clients/apple` gitlink，此步不可跳过。
@@ -22,7 +22,7 @@ gh workflow run release-prepare.yml -R $repo --ref testing -f dry_run=false -f c
 
 - **在最终候选提交上复核锁和 gitlink。** 在干净检出执行 `git submodule update --init --recursive`、`python scripts/ci/release-freeze.py verify --lock release/source-lock.json --strict`，并用 `git ls-tree HEAD clients/apple clients/android clients/desktop` 对照锁文件。v0.1.42 的 preparation 曾用 `git add -A` 把已暂存的新 gitlink 覆盖成旧 checkout。发现不一致时先修候选，确认根仓提交和子模块实际检出与锁文件一致，再启动正式构建。参见 [v0.1.42 交接记录](releases/RELEASE-0.1.42-HANDOFF.md)。
 - **在 preparation 可能前移 Apple gitlink 时，先比较跟踪分支头与 `scripts/ci/check-libbox-abi.sh` 的已验证 Apple SHA。** v0.1.44 首次 preparation 前移 gitlink 后因 ABI 常量仍指向旧客户端而失败，且尚未推送候选。先对目标客户端运行 `python scripts/ci/probe-accessors.py --contract docs/fork/libbox-abi-contract.tsv --lang swift --root <Apple checkout>`，结合客户端差异核对 Libbox 消费者，再更新已验证 SHA；重新运行 preparation。最终候选上仍要跑 `scripts/ci/check-libbox-abi.sh --pin-only`。改动 Apple workflow、Libbox 消费者或 TF 参数时，在正式构建前跑 `scripts/ci/test-apple-beta-publish.sh`，确认回归断言跟上实现。
-- **确认最终候选有同一 SHA 的 Verify 与 Release contract 成功运行。** preparation 若移动 pin 并由 `GITHUB_TOKEN` 推送候选，GitHub 可能不会自动创建这两个工作流运行；含 `[skip ci]` 的提交也需要为正式候选显式取得门禁。先从 preparation 的输出取得最终候选 SHA；缺失时在 `testing` 上手动派发 `verify.yml` 与 `release-contract-verify.yml`，确认各自 `head_sha` 等于候选且所有必需作业成功，再重跑 preparation。Verify 内的 pin-runs 与知识库事实门禁也须通过；不能借用移动 pin 前的绿色记录。
+- **确认最终候选有同一 SHA 的 Verify 与 Release contract 成功运行。** 从 preparation 日志读取 `candidate commit`。工作流推送、路径过滤或 `[skip ci]` 都可能让自动运行缺席。若缺失，先确认远端 `testing` 仍指向候选，再手动派发缺失的 `verify.yml` 或 `release-contract-verify.yml`。回读运行的 `head_sha` 和必需作业结果，全部成功后重跑 preparation。即使候选相对上次绿色运行只改了文档，也要使用候选自身的运行记录。
 - 重新枚举本轮公开附件。当前是 Linux amd64、macOS arm64 CLI、Windows amd64 core、Android ARM64 AAR、Apple Libbox、Windows x64 安装器、macOS arm64 DMG（`jiejiebox-macos-arm64-<版本>-unsigned.dmg`）、自签 unsigned IPA 和 SHA256SUMS。新增或移除产物时同时更新编排、产物契约和验收。DMG 与安装器、IPA 一样由 `release-artifacts.sh` 的 `public_asset_names` 派生名字并进入 `SHA256SUMS`，缺失或出现契约外的 DMG 名字都会在发布前失败。**DMG 当前以 unsigned 模式构建（`CODE_SIGNING_ALLOWED=NO`、`APPLE_SIGNING_MODE=unsigned`）且未公证**：镜像内容与签名只在产出它的 macOS runner 上验证，Linux 发布侧校验文件名、UDIF 结构、构建记录声明的签名模式和哈希，并在输出中把"未在本宿主执行"的 macOS 校验显式记录，不写成 PASS。Android AAR 与独立仓 Satelite APK 分别记录。
 
 ### 正式构建前的检查与止损
@@ -32,6 +32,7 @@ gh workflow run release-prepare.yml -R $repo --ref testing -f dry_run=false -f c
 | 检查时机 | 前置动作 | 对应教训 |
 | --- | --- | --- |
 | 每个最终候选 | 完整 Git 历史下执行 `python scripts/ci/check-upstream-retirement.py` 与 `python scripts/ci/check-knowledge-facts.py`；账本漂移先用 `python scripts/ci/upstream-retirement-batch2.py --write` 重生成、审阅差异，再复检 | 0.1.46 marker 行号和测试文件计数过期；该门禁在独立 Maintenance ledger 中，不能用 Verify 绿色替代 |
+| 每个最终候选的 Android AAR | 初始化 Android 子模块后运行 `python scripts/ci/android-libbox-binding.py verify --client-tree clients/android`。核对候选输入摘要（源码和 NDK）、客户端锁及冻结生产者。在覆盖当前绑定的 `Android libbox binding` 运行中回读双 ABI 的生产记录和 AAR 校验结果 | 客户端锁摘要一致只证明它指向同一份绑定。若输入摘要不一致，逐文件核对选择范围。归档文档若被误计入，先修正选择规则并复验。实际构建输入变化时，重新构建受影响的 AAR 并更新绑定与客户端锁 |
 | Apple pin、Libbox API 或调用方改变 | ABI 探针之外，先取得实际目标客户端 iOS/macOS 编译证据；语法解析与 pin-only 不能替代 Swift 类型检查和链接。核对已有成功运行的源码与 pin，已有适用证据时不重复生产 | 0.1.45 到整轮构建才发现未穷尽分支、类型及绑定方法调用错误 |
 | Native API、实例生命周期、事件订阅改变 | 在目标平台提前运行对应 headless 冒烟，包含独立 `run` 的 `SubscribeConnections` 初始快照；使用当前平台工作流中的实际命令 | 0.1.45 实例身份未初始化，直到 macOS 冒烟才报 `service is not running` |
 | 并发竞速、选举、取消或相关测试改变；或最近出现同类失败 | 对受影响用例做有界重复运行，改变 CPU 并发度；等待业务完成条件而非请求已发出。修复后保留原业务断言 | 0.1.45 HTTP 竞速断言和 0.1.46 DNS 收集器同步缺陷；不能简单延长 sleep 或碰运气重跑 |
@@ -47,7 +48,7 @@ go test -run '^TestFastestWinExpiryTriggersReelection$' -count=1000 '-cpu=1,2,8,
 
 ## 2. 从 Windows 启动
 
-在有 Git 和已登录 GitHub CLI 的 Windows PowerShell 里执行其中一个入口。
+在有 Git 和已登录 GitHub CLI 的 Windows PowerShell 里执行其中一个入口。**正式运行前先完成第 3A 节的批准，并确认远端 `testing` 仍指向已批准的候选 SHA。** 仅构建验收可走 dry run。
 
 ```powershell
 $repo = 'Piggy-Cat-bit-shadow/JiejieBox'
@@ -60,7 +61,7 @@ gh workflow run kernel-release.yml -R $repo --ref testing -f dry_run=false
 
 发起后在 Actions 核对 run 的 `head_sha` 等于计划 SHA。只验收时用 dry run。已明确要正式发版时直接发起正式运行，避免例行先干跑再从头构建。dry run 不建 tag 或 Release，它的产物当前没有跨 run 晋升入口。
 
-冻结检查通过后，源码与契约检查、Linux、macOS CLI、Windows core、Windows 安装器、Android AAR、Apple workflow 并行启动。`freeze` 严格核对 source lock、嵌套 gitlink、远端分支关系与 pin-runs 记录，并上传 `release-pin-report`；应回读该报告。Windows 安装器在候选模式绑定版本、源码、工具和桌面客户端来源。Apple 先固定客户端并构建一份 Libbox，然后 iOS 验证、macOS GUI 验证（产出 unsigned DMG）和自签 IPA 分别消费同一次运行的库。Apple 的单平台手动入口用于诊断。正式编排要求两平台和自签 IPA 完成；正常的 `Kernel release` 路径已包含自签 IPA 构建，不需要另行运行 self-sign 工作流。
+冻结检查通过后，源码与契约检查、Linux、macOS CLI、Windows core、Windows 安装器、Android AAR 和 Apple 作业并行启动。`freeze` 核对 source lock、嵌套 gitlink、远端分支关系、pin-runs 记录和 Android 绑定。回读 `release-pin-report` 确认分支关系和门禁结果。Android 作业复用绑定中冻结的 ARM64 生产者产物。Windows 安装器在候选模式绑定版本、源码、工具和桌面客户端来源。Apple 先固定客户端并构建一份 Libbox，iOS 验证、macOS GUI 验证（产出 unsigned DMG）和自签 IPA 随后消费同一次运行的库。Apple 的单平台手动入口用于诊断。
 
 ## 3. 内核正式版验收、恢复和交接
 
@@ -72,10 +73,10 @@ gh workflow run kernel-release.yml -R $repo --ref testing -f dry_run=false
 - v0.1.44 的首轮正式构建在 `contract / release helper tests` 被误判阻断：测试用 `grep -v | grep -q` 查找 workflow 调用，`set -o pipefail` 下前一个进程偶发收到 SIGPIPE，虽然 `release.yml` 确实调用了 `evidence`。遇到类似失败，先核对失败用例、实际 workflow 文本与同 SHA 的独立契约运行；修复检查器后必须提交、重新运行门禁和 preparation，再启动新的正式构建。v0.1.44 还遇到 Verify 的并发测试丢失对端读取信号：确认是测试同步缺陷后修复，不能把测试失败直接当作可忽略的偶发错误。
 - 交接记录应包含版本、tag 剥离后的完整 SHA、Release URL、公开资产和校验和、Apple SHA、Libbox 摘要、run ID/attempt、回读时间。内核验收后可把这份记录交给独立的 [TF 构建指引](TESTFLIGHT-MAC.md) 执行者，同时继续第 4 节的 Satelite 发布。
 
-## 3A. 发布审核（受保护批准记录）
+## 3A. 正式构建前取得发布批准
 
 任何内核正式写入之前，`Kernel release` 的 publish 作业会运行
-`bash scripts/ci/release-approval.sh check --candidate "$GITHUB_SHA" --version "$VERSION" --workflow kernel-release.yml`。
+`bash scripts/ci/release-approval.sh check --candidate "$GITHUB_SHA" --version "$APPROVAL_VERSION" --workflow kernel-release.yml`。
 它只认一条记录：`refs/tags/release-approval/v<version>` 的**附注标签**，标签正文就是审核结论 JSON。
 没有记录、记录指向别的候选或别的版本、`release/source-lock.json` 在审核之后变过、结论不是 `pass`、
 证据不是该候选上的 completed success，任一条都会在**任何 tag、Release 或附件写入之前**中止，并打印
@@ -87,18 +88,16 @@ gh workflow run kernel-release.yml -R $repo --ref testing -f dry_run=false
 2. 在 Required reviewers 里加入授权审核人（可多个）；建议同时勾选 Prevent self-review。
 3. 建议在 Deployment branches 里只允许受保护分支，避免从任意分支触发记录写入。
 
-**建立一条记录（审核方，每个版本一次）：**
+**由审核方为本轮最终候选建立记录。** 在 Windows PowerShell 中，将 `$candidateSha`、`$version`、`$reviewSource` 和 `$sateliteVersion` 设为本轮的完整候选 SHA、内核版本、审核记录来源和 Satelite 版本。
 
-```bash
-gh workflow run release-approval.yml -R Piggy-Cat-bit-shadow/JiejieBox \
-  -f version=<x.y.z> -f candidate_sha=<40 位完整 SHA> -f verdict=pass \
-  -f review_source=<review id / thread id / URL> -f satelite_version=<x.y.z>
+```powershell
+$repo = 'Piggy-Cat-bit-shadow/JiejieBox'
+gh workflow run release-approval.yml -R $repo --ref testing -f "version=$version" -f "candidate_sha=$candidateSha" -f verdict=pass -f "review_source=$reviewSource" -f "satelite_version=$sateliteVersion"
 ```
 
 工作流在 Environment 审核通过后才开始，依次校验候选、`release/JIEJIE_VERSION`、版本尚未打 tag、
 `verify.yml` 与 `release-contract-verify.yml` 在该候选上有 completed success；拒绝覆盖已存在的记录；
-写完记录后用同一个读取方自检。记录一旦建立不可移动：需要换候选时必须先用新版本或显式删除旧记录，
-不能把新结论叠在旧记录上。
+写完记录后用同一个读取方自检。回读成功运行和批准 tag，确认批准记录指向本轮候选，然后执行第 2 节正式构建。候选换 SHA（包括新增文档提交）时，需重新审核。已有批准记录时，改用新版本，或由维护者撤销旧记录后重新审核。
 
 **回读与排障：**
 
@@ -115,7 +114,7 @@ bash scripts/ci/test-release-approval.sh          # 14 个拒绝用例，含绕�
 2. 将对齐后的 Satelite 提交推到 `main`，确认 `v<versionName>` 尚未被占用，再把 Satelite 自己的正式 tag 打到**该客户端提交**并推送至 Satelite 的 `origin`。这是 `.github/workflows/release-apk.yml` 的正式签名构建和发布入口。手动 dry run 只能用于预检。正式发版提交和 tag 推送应允许 Actions 运行，避免在发版提交消息中加入 `[skip ci]`。
 3. 确认 `Release APK` 是本轮 Satelite tag push 触发，run 的 `head_sha` 等于该客户端提交。等待构建、签名与发布完成。若 tag 已存在，先核对目标 SHA、已有运行和 Release 状态。相同提交的暂时故障优先在原运行重跑失败任务，已有 tag 指向其他提交时停止并查明原因。
 4. 确认本次 `Release APK` 运行的构建、产物校验、签名检查和发布均通过。回读 Satelite 的指定公开 Release，核对 tag、客户端提交和附件清单。清单应包含 `arm64-v8a` 和 `x86_64` 两个签名 APK、`SHA256SUMS.txt`、`build-info.json` 与 `apksigner-verify.txt`。版本和内核来源以本次运行记录及已核对的客户端提交为准，无需下载附件重复验包。
-5. 把 Satelite Release 链接、tag、客户端 SHA、内核 SHA、`versionCode`、run ID、APK 校验结果与内核记录汇总。只完成内核时，状态写「内核已发布，Satelite 待完成」，直到两个仓库的资产都验收通过才记录整轮完成。主仓 Android ARM64 AAR 和 Satelite 的两个 APK 分别在各自仓库验收。
+5. 把 Satelite Release 链接、tag、客户端 SHA、内核 SHA、`versionCode`、run ID、APK 校验结果与内核记录汇总。内核已公开而 Satelite 尚未验收时，状态写「内核已发布，Satelite 待验收」，并单独记录两个平台的 TestFlight 状态。主仓 Android ARM64 AAR 和 Satelite 的两个 APK 分别在各自仓库验收。
 
 ## 4A. 发布 iOS / macOS TestFlight
 
@@ -123,16 +122,13 @@ TF 是整轮发布的第三个发布面，与内核、Satelite 并列。**它不
 Connect 的实际状态为准。入口、状态判据与单平台恢复的短版见 [GitHub TF 短指引](TESTFLIGHT-GITHUB.md)；
 本节是规则与验收的完整版本。
 
-1. **前置**：内核正式版已公开并完成第 3 节回读（tag 剥离 SHA、本期 9 项附件——历史版本为 8 项，未含 macOS DMG、`SHA256SUMS`、正文非空）。
+1. **前置**。内核正式版已公开并完成第 3 节回读，含 tag 剥离 SHA、该版本契约的完整附件与 `SHA256SUMS`、非空正文。
    TF 消费的是**已公开 Release 的 Libbox 资产**，不是某次 Actions 产物；身份以 tag 剥离 SHA 为准。
 2. **入口**：`.github/workflows/apple-testflight.yml`（`workflow_dispatch`）。输入：
    `kernel_tag`（如 `v0.1.58`）、`confirm_tag`（必须与 `kernel_tag` 相同，防误发）、
    `platform`（`both`/`ios`/`macos`）、`mode`（`preflight`/`upload`）。
-   先跑 `mode=preflight`：它只打印 Xcode/SDK 版本与签名身份、描述文件**数量**，不签名不上传。
-   确认签名环境可用后再跑 `mode=upload`。
-3. **签名边界**：分发私钥始终留在自托管签名 Mac 的登录钥匙串里，仓库不存私钥、不存 p12 口令。
-   工作流每次运行把该版的 App Store 分发描述文件临时装入、结束后删除；`confirm_tag` 与公开性检查在
-   任何签名动作之前完成。参考 [TF 构建指引](TESTFLIGHT-MAC.md)（保留为本地/应急入口）。
+   先跑 `mode=preflight`。它记录 Xcode/SDK 版本及签名身份、描述文件的数量，并尝试用分发身份签一个临时探针。回读 `signing capability` 的实际结果，确认签名环境可用后再跑 `mode=upload` 归档、签名并上传应用。
+3. **签名环境**。分发私钥留在自托管签名 Mac 的专用签名钥匙串。上传模式临时安装 App Store 分发描述文件，结束后清理。`confirm_tag` 与公开性检查在签名探针和上传前完成。本地应急入口见 [TF 构建指引](TESTFLIGHT-MAC.md)。
 4. **验收**：`mode=upload` 成功后仍需在 App Store Connect 确认「已上传 → 处理完成 → 内部测试组可用」。
    只上传成功、未经处理与分组，状态写「已上传，处理中」，不写完成。两个平台分别记录构建号。
 5. **阻塞与恢复**：签名环境不可用时状态写 `IMPLEMENTED-BLOCKED`，并记录**错误原文、所需环境、下一步**
@@ -144,6 +140,6 @@ Connect 的实际状态为准。入口、状态判据与单平台恢复的短版
 
 ## 5. 发布后文档收尾与耗时复盘
 
-两个仓库验收后，在产品分支补齐本版 `CHANGELOG.md`、GitHub Release 正文、交接记录和受影响的配置/知识库入口；沿用已有日志“目的、协议与配置、修复、验证与发布”的写法，具体程度随改动范围调整。记录固定源码目标、证据级别和未验收范围；专题刷新不推进未重新审阅模块的全局基线。文档提交不移动正式 tag，也不重建已发布附件。
+内核公开后按第 3 节补写并回读本版 Release 正文，以便 TestFlight 开始。随后在产品分支补齐 `CHANGELOG.md`、交接记录和受影响的配置或知识库入口。交接按第 3、4、4A 节分别记录内核、Satelite 和两个平台的 TestFlight 状态、固定源码与证据。专题刷新沿用已审阅模块的基线范围。
 
 每轮交接记录分别统计：开始准备至整轮验收的总墙钟时间、最终成功编排时间、失败构建与排队时间、人工排障与补证时间、内核完成后的 Satelite 时间。没有起点记录就写未知，不把最终成功 run 的时长当作整轮耗时。0.1.45 最终成功内核运行 28 分 17 秒，0.1.46 为 28 分 38 秒；用户经历的数小时还包含此前失败与重建，必须把可前置发现的缺陷转成上面的检查项。一次正式运行中途需要修代码时，先收集已暴露的其它独立失败，集中修复、复检、重冻，避免修一个就立刻重开整轮。
