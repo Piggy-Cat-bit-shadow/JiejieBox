@@ -4,6 +4,51 @@
 
 [正式发布与下载](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases) · [原始详细日志归档](docs/archive/2026-10-dev-cycle/CHANGELOG-DETAIL-2026-11-01.md) · [工程架构与改造评估](KNOWLEDGE/reports/core/JiejieBox_工程架构与改造最终评估报告_2026-11-01.md)
 
+## [v0.1.60](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.60) — 2026-12-10
+
+### 本次更新
+
+v0.1.60 把 **SFA（sing-box for Android）正式签名 APK** 接入主仓 Release，并把 **macOS 原生 TUN DMG** 纳入同一份公开资产契约；Apple 发布构建改为三个本地 macOS runner 槽位。内核侧延续 0.1.59 之后的 Fake-IP、HTTP/2 回退、TrustTunnel 资源预算与 Android x86_64 绑定整改。
+
+### 一、SFA 正式 APK 进入主仓 Release
+
+- 新增 `JiejieBox-0.1.60-arm64-v8a.apk`、`JiejieBox-0.1.60-x86_64.apk` 和 `JiejieBox-version-metadata.json`（`version_code=748`）。
+- 两个 ABI 使用同一张正式发布证书，SHA-256 为 `8de14ce27d98212992709e8aef23aede089b3d53d3b0d2f077a3b7dbc70b16cf`。该包名此前没有面向用户分发的 APK，本版为首次正式分发并新建专用发布密钥；后续版本沿用同一证书以保持覆盖升级。
+- 包名为 `io.github.piggycatbitshadow.jiejiebox`；原版 SFA 的包名是 `io.nekohasekai.sfa`，两者可以并装、互不覆盖。
+- APK 仍以 `release/android-libbox-binding.json` 冻结的 ARM64 与 x86_64 生产者 AAR 打包，并在构建时校验生产者、客户端锁、包内 `libbox.so` 与 AAR 的字节一致性。
+- 发布验签兼容 Android build-tools 37 的 `V2 Signer:` 证书输出，并固定优先使用 `ANDROID_HOME` 中安装的 build-tools，而不是 PATH 中可能存在的包装脚本。
+
+### 二、macOS 原生 TUN DMG
+
+- 主仓 Release 新增 `jiejiebox-macos-arm64-0.1.60-unsigned.dmg` 并纳入 `SHA256SUMS`。
+- 镜像由 `client-apple.yml` 的 macOS 作业从固定 Apple 客户端构建，承载原生 TUN 的 macOS 客户端；当前以 unsigned / 未公证模式构建，Gatekeeper 对带隔离属性的副本会要求手动放行。
+- Linux 发布侧核对文件名、UDIF 结构、构建记录声明的签名模式和哈希；镜像内容、挂载与签名只在产出它的 macOS runner 上验证。
+
+### 三、Apple 发布构建
+
+- macOS 构建改为三个本地 runner 槽位（`jiejie-mac-air-m1/m2/m3`，同一 `jiejie-apple` 标签），Libbox 与 iOS、macOS、自签 IPA 作业可以重叠，缩短关键路径。
+- `client-macos.yml` 的纯 Go 生产者保留本地 runner 选择器；把该生产者迁到 hosted 镜像的试验在首次调度时让 `macos-arm64` 长时间排队而本地 runner 空闲，已回退。
+- 发布工作流继续按冻结候选生成 Libbox，并让 iOS、macOS GUI 与自签 IPA 消费同一次运行的库。
+
+### 四、内核与依赖增量
+
+- **Fake-IP**：单地址回绕、未知耗尽策略、映射域名保护等边界改为拒绝或显式处理，避免把流量交给错误映射。
+- **HTTP 客户端**：关闭后的 HTTP/2 回退、连接初始化与预留释放、R1-02 相关路径继续收紧；关闭的传输不再回退到 HTTP/2。
+- **TrustTunnel / HTTP/3**：并发需求下的资源代次、槽位归还与物理尝试计数补上断言，避免预算被错误复用。
+- **Android**：x86_64 内核生产者、绑定与 ABI 门禁进入发布链路；SFA 的两个 ABI 都消费对应冻结产物。
+- **Apple**：客户端 pin 推进到 `28d68283b`，原生 TUN 与 SFM 相关输入按发布锁固定。
+- **发布门禁**：pin/run 证据、per-ABI 绑定、Android 绑定、SFA 资产契约和 Apple ABI 探针继续作为发布前检查；本版新增 SFA 签名与资产的契约测试。
+
+### 五、资产与验收
+
+本版公开资产包括两个 SFA APK、`JiejieBox-version-metadata.json`、`jiejiebox-macos-arm64-0.1.60-unsigned.dmg`、Windows 安装器、自签 IPA、Apple Libbox、四个 sing-box 平台 tarball 和 `SHA256SUMS`。四个主交付物都列在 `SHA256SUMS` 中；两个 SFA APK 使用同一证书、同一包名，版本均为 0.1.60（versionCode 748）。发布运行与回读记录见 [0.1.60 交接](docs/releases/RELEASE-0.1.60-HANDOFF.md)。
+
+### 六、未包含与遗留
+
+- 本记录验收的是**内核 Release 与其中的 SFA APK**。Satelite 0.1.60 的独立 APK 发布、iOS/macOS TestFlight 上传仍是各自独立的发布面，需按各自指引另行执行和回读。
+- macOS DMG 是 unsigned / 未公证镜像；本版没有 Developer ID 签名或公证产物。
+- 上游 `testing` 分支在本轮准备期间发生重写，维护账本 `docs/fork/upstream-retirement-batch1.meta.json` 的旧测量 tip 与当前上游不一致；这是知识库维护项，不影响本版构建产物，已在交接中单独登记。
+
 ## [v0.1.59](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.59) — 2026-12-02
 
 ### 本次更新
