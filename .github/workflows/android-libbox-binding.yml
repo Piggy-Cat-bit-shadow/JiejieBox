@@ -138,6 +138,34 @@ jobs:
             --pattern 'android-core-arm64*'
           find producer -type f -printf '%p %s\n' | sort
 
+      # Every additional ABI is downloaded from ITS OWN run: the records and payloads are what the
+      # per-ABI gate re-hashes, and a record that is never downloaded is a record that is never
+      # checked.
+      - name: Download every additional ABI producer
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' > /tmp/additional-runs.txt
+          import json
+          binding = json.load(open("release/android-libbox-binding.json", encoding="utf-8"))
+          for index, record in enumerate(binding.get("additional_producers") or []):
+              label = record.get("abi") or "additional-%d" % index
+              print("%s	%s	%s" % (label, record["run_id"], record["commit"]))
+          PY
+          if [ ! -s /tmp/additional-runs.txt ]; then
+            echo "the binding declares no additional ABI producer"
+            exit 0
+          fi
+          while IFS=$'\t' read -r label run commit; do
+            [ -n "$label" ] || continue
+            safe="$(printf '%s' "$label" | tr '/' '-')"
+            mkdir -p "producer/extra-$safe"
+            gh run download "$run" \
+              --repo "$GITHUB_REPOSITORY" \
+              --dir "producer/extra-$safe" \
+              --pattern "*$commit*"
+            find "producer/extra-$safe" -type f -printf '%p %s\n' | sort
+          done < /tmp/additional-runs.txt
+
       - name: Verify the whole chain on the producer's own bytes
         run: |
           set -euo pipefail
@@ -158,8 +186,29 @@ jobs:
       - name: Verify every additional ABI producer
         run: |
           set -euo pipefail
-          python3 scripts/ci/android_libbox_binding_abi.py \
-            release/android-libbox-binding.json clients/android/libbox.lock.properties
+          set -- --binding release/android-libbox-binding.json \
+            --lock clients/android/libbox.lock.properties
+          if [ -s /tmp/additional-runs.txt ]; then
+            while IFS=$'\t' read -r label run commit; do
+              [ -n "$label" ] || continue
+              safe="$(printf '%s' "$label" | tr '/' '-')"
+              root="producer/extra-$safe"
+              record="$(find "$root" -name 'BUILD-RECORD.txt' -o -name 'android-libbox-manifest.json' | head -1)"
+              provenance="$(find "$root" -name 'libbox.provenance' | head -1)"
+              main_aar="$(find "$root" -name 'libbox.aar' | head -1)"
+              legacy_aar="$(find "$root" -name 'libbox-legacy.aar' | head -1)"
+              [ -n "$record" ] || { echo "::error::$label: the run produced no build record"; exit 1; }
+              [ -n "$provenance" ] || { echo "::error::$label: the run produced no provenance"; exit 1; }
+              set -- "$@" --record "$label=$record" --provenance "$label=$provenance"
+              if [ -n "$main_aar" ]; then
+                set -- "$@" --payload "$label/android-main=$main_aar"
+              fi
+              if [ -n "$legacy_aar" ]; then
+                set -- "$@" --payload "$label/android-legacy=$legacy_aar"
+              fi
+            done < /tmp/additional-runs.txt
+          fi
+          python3 scripts/ci/android_libbox_binding_abi.py "$@" 
 
       # The lock-vs-manifest checker the client's Gradle gate cannot run: it compares a committed
       # lock against a producer's published manifest, which is the cross-artifact question.

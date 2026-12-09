@@ -4,15 +4,21 @@ name: Android core x86_64
 #
 # # Why this is a separate workflow, and why it is dispatch-only
 #
-# `android-core-arm64.yml` produces the bytes the release actually ships, and
-# `release/android-libbox-binding.json` names that one run. Adding a second platform to it would put a
-# second artifact family behind the same binding without deciding how the lock, the manifest and the
-# ABI selection grow to four entries - a decision, not a build.
+# `android-core-arm64.yml` produces the bytes the release ships for arm64, and
+# `release/android-libbox-binding.json` names that run in its PRIMARY `producer` block. The x86_64
+# core is a second ABI behind the same binding, recorded in `additional_producers` and checked by
+# `scripts/ci/android_libbox_binding_abi.py` against the client lock's ABI-specific keys. The two are
+# separate workflows on purpose: the primary one runs on every push because it produces the shipped
+# arm64 bytes, while this one is DISPATCH-ONLY because it is expensive and the release only needs one
+# frozen x86_64 producer per release.
 #
-# So this workflow is the first step of O3: it proves the x86_64 core can be produced in CI, from a
-# pin-able commit, with a provenance record and byte digests, and uploads it as INVENTORY. Nothing in
-# the release chain points at these artifacts yet; promoting them means extending the binding schema
-# and the client lock to one entry per ABI, which is a separate change with its own verification.
+# # What a release has to do
+#
+# Dispatch this workflow at the FREEZE commit - the same commit, or a commit whose build inputs are
+# identical, as the arm64 producer - then record its run id, commit, build record, provenance and both
+# payload digests under `additional_producers` in the binding, and copy the two digests into the
+# client's `libbox.lock.properties` (`libboxX8664Sha256` / `libboxLegacyX8664Sha256`). The gate fails
+# on a record without a run, a lock key without a record, or a digest that does not match.
 #
 # It is dispatch-only on purpose: a push trigger would spend a 15-minute native build on every product
 # change for an artifact nothing consumes yet.

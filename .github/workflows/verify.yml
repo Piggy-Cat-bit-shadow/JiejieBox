@@ -847,7 +847,7 @@ jobs:
             exit 0
           fi
           python3 scripts/ci/android_libbox_binding_abi.py \
-            release/android-libbox-binding.json "$lock"
+            --binding release/android-libbox-binding.json --lock "$lock"
 
       - name: kTLS wait-path tests
         # The wait path is Linux + badlinkname only, so it is invisible to the Windows host
