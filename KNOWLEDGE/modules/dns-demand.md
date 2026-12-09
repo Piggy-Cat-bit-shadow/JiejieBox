@@ -466,7 +466,8 @@ cache"（2026-10-09），属于 fork 侧，是发布基线的祖先。
 | `refuse`（默认） | 分配返回错误、不写映射、`Lookup` 不变；IPv4/IPv6 各自带范围与原因 |
 | `wrap`（显式） | 越过最后地址回绕，重绑最旧地址；行为与历史一致 |
 
-- 判据是**游标是否倒退**（候选地址数值小于上一个），即"这一圈已经走完"；不建逐地址 map（默认 `/15` 不付 16384 项的开销）。
+- 判据是**游标是否倒退或停滞**（候选地址数值**小于等于**上一个），即"这一圈已经走完"；不建逐地址 map（默认 `/15` 不付 16384 项的开销）。
+  用严格小于（`<`）会漏掉**只有一个地址的池**：`/30` 只剩一个可用地址、`/126` 同理，此时候选与上一个**相等**，严格小于判不出"一圈走完"，于是回绕把同一个地址重绑给第二个名字——正是 `refuse` 要防的那种静默错路由。
 - 只有在本代没有继承发行（`protected` 为空）时才由该策略裁断；有继承发行时走原有 `skipProtected` 路径并保留其专属报错。
 - 一个不是显式 `wrap` 的取值（例如拼写错误）按 `refuse` 处理；transport 层仍会直接拒绝未知拼写。
 - 相关：`option.FakeIPDNSServerOptions.Exhaustion`、`dns/transport/fakeip` 的 `ExhaustionPolicy`/`WithExhaustionPolicy`。
@@ -478,6 +479,10 @@ cache"（2026-10-09），属于 fork 侧，是发布基线的祖先。
   （`store_exhaustion_policy_test.go`）；两条走游标的旧用例改为显式选 `wrap`。
 - 去掉守卫时 refuse 用例红（"An error is expected but got nil"）；文档 `docs/configuration/dns/server/fakeip.md`
   与 `.zh.md` 写明新默认；`docs/schema.json` 已重生成。
+- **单地址池**：`TestASingleAddressPoolRefusesInsteadOfRebinding` 覆盖 IPv4 `/30` 与真实 IPv6 `/126`
+  两行（`store_exhaustion_default_test.go`）。把 `store.go` 的 `<= 0` 改回 `< 0`，**两行都会红**——
+  这正是 2026-12-09 独立复核发现的漏网：早先只有 `/30` 那行红，`/126` 那一行因为写在 v4 槽位里，
+  实际走的是 IPv4 分支，测不到 v6 的前缀形状。
 - 提交：`956f24021`；随 producer `956f24021` 进发布链。
 
 ### AI 注意事项（AI cautions）
