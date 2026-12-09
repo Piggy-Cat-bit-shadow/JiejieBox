@@ -1,6 +1,6 @@
 # Release 构建指引
 
-从 Windows 启动内核和 Satelite 的发布流程。先发布并验收内核正式版，再并行推进 Satelite 签名 APK 与 iOS、macOS TestFlight。三部分均达到各自的验收条件后，才记录整轮完成。若本轮明确只发内核，按第 3 节验收并在交接中注明范围。
+**发布请求的默认范围**。「按 Release 指引发布」指整轮发布，包含内核正式版、Satelite 签名 APK，以及同版的 iOS 和 macOS TestFlight。先公开并验收内核，再由同一执行者主动启动 Satelite 和第 4A 节的 TestFlight，两者可以并行。整轮发布请求已包含派发 TestFlight 的授权，无需等用户另行发指令。只在用户明确缩小范围时跳过相应部分，并在交接中注明。
 
 发布前先核对远端 `testing`、目标版本和本轮候选，再按第 3A 节取得该候选的发布批准。历史交接见[版本记录](releases/)，例如 [0.1.59 交接](releases/RELEASE-0.1.59-HANDOFF.md)。知识库基线用于查证过去的发布和验收范围，正式发布以本轮 preparation 确认的候选 SHA 为准。
 
@@ -71,7 +71,7 @@ gh workflow run kernel-release.yml -R $repo --ref testing -f dry_run=false
 - **Apple Libbox 尚未产出时，局部重跑须同时重建发布身份。** `resolve the Apple client source` 上传的 `apple-release.json` 和 Libbox manifest 都绑定 `run_attempt`。v0.1.46 在 runner 容量失败后仅重跑失败 job，沿用了 attempt 1 的身份，却构建 attempt 2 的库，因 `Libbox run_attempt differs from the frozen release` 被正确拒绝。此时不能继续只重跑 Libbox；须重跑整次 `Kernel release`，或使用已确认能把身份解析与全部 Apple 下游放在同一 attempt 的恢复入口。需要修改源码时仍按下一条重新冻结和完整构建，不改写身份文件或放宽校验。详见 [v0.1.46 交接记录](releases/RELEASE-0.1.46-HANDOFF.md)。
 - 需要改代码、pin 或工具时重新冻结并构建。若正式 tag 已指向不同提交，使用新版本。旧 tag 的历史恢复入口为 Release (tagged recovery)，按对应提交的工作流契约和产物来源恢复；该恢复入口不重新构建，要求同一提交已有成功的 self-sign 产物。缺少时先从同一 SHA 的 Apple client self-sign 入口取得产物，再运行恢复流程。这是历史恢复的前置条件，不是正常 `Kernel release` 的额外步骤。
 - v0.1.44 的首轮正式构建在 `contract / release helper tests` 被误判阻断：测试用 `grep -v | grep -q` 查找 workflow 调用，`set -o pipefail` 下前一个进程偶发收到 SIGPIPE，虽然 `release.yml` 确实调用了 `evidence`。遇到类似失败，先核对失败用例、实际 workflow 文本与同 SHA 的独立契约运行；修复检查器后必须提交、重新运行门禁和 preparation，再启动新的正式构建。v0.1.44 还遇到 Verify 的并发测试丢失对端读取信号：确认是测试同步缺陷后修复，不能把测试失败直接当作可忽略的偶发错误。
-- 交接记录应包含版本、tag 剥离后的完整 SHA、Release URL、公开资产和校验和、Apple SHA、Libbox 摘要、run ID/attempt、回读时间。内核验收后可把这份记录交给独立的 [TF 构建指引](TESTFLIGHT-MAC.md) 执行者，同时继续第 4 节的 Satelite 发布。
+- 交接记录应包含版本、tag 剥离后的完整 SHA、Release URL、公开资产和校验和、Apple SHA、Libbox 摘要、run ID/attempt、回读时间。内核验收后，立即按第 4A 节启动同版 TestFlight，同时继续第 4 节的 Satelite 发布。
 
 ## 3A. 正式构建前取得发布批准
 
@@ -118,16 +118,18 @@ bash scripts/ci/test-release-approval.sh          # 14 个拒绝用例，含绕�
 
 ## 4A. 发布 iOS / macOS TestFlight
 
-TF 是整轮发布的第三个发布面，与内核、Satelite 并列。**它不通过下载附件来判定完成**，而是以 App Store
-Connect 的实际状态为准。入口、状态判据与单平台恢复的短版见 [GitHub TF 短指引](TESTFLIGHT-GITHUB.md)；
-本节是规则与验收的完整版本。
+**内核验收后由发布执行者派发本版 TestFlight。** `Kernel release` 完成后，`apple-testflight.yml` 仍需要独立派发。若本轮已有人启动同版 TestFlight，先回读已有运行和 App Store Connect 状态，继续尚未完成的阶段或平台，避免重复上传。[GitHub TF 短指引](TESTFLIGHT-GITHUB.md)
 
 1. **前置**。内核正式版已公开并完成第 3 节回读，含 tag 剥离 SHA、该版本契约的完整附件与 `SHA256SUMS`、非空正文。
    TF 消费的是**已公开 Release 的 Libbox 资产**，不是某次 Actions 产物；身份以 tag 剥离 SHA 为准。
-2. **入口**：`.github/workflows/apple-testflight.yml`（`workflow_dispatch`）。输入：
-   `kernel_tag`（如 `v0.1.58`）、`confirm_tag`（必须与 `kernel_tag` 相同，防误发）、
-   `platform`（`both`/`ios`/`macos`）、`mode`（`preflight`/`upload`）。
-   先跑 `mode=preflight`。它记录 Xcode/SDK 版本及签名身份、描述文件的数量，并尝试用分发身份签一个临时探针。回读 `signing capability` 的实际结果，确认签名环境可用后再跑 `mode=upload` 归档、签名并上传应用。
+2. **派发**。在 Windows PowerShell 中把 `$kernelTag` 设为刚验收的公开 tag。整轮默认用 `platform=both`。先执行第一条命令，回读对应运行的 `signing capability`，确认签名预检通过后再执行第二条。两个命令使用同一内核 tag。
+
+   ```powershell
+   $repo = 'Piggy-Cat-bit-shadow/JiejieBox'
+   gh workflow run apple-testflight.yml -R $repo --ref testing -f "kernel_tag=$kernelTag" -f "confirm_tag=$kernelTag" -f platform=both -f mode=preflight
+   # 预检通过后再运行
+   gh workflow run apple-testflight.yml -R $repo --ref testing -f "kernel_tag=$kernelTag" -f "confirm_tag=$kernelTag" -f platform=both -f mode=upload
+   ```
 3. **签名环境**。分发私钥留在自托管签名 Mac 的专用签名钥匙串。上传模式临时安装 App Store 分发描述文件，结束后清理。`confirm_tag` 与公开性检查在签名探针和上传前完成。本地应急入口见 [TF 构建指引](TESTFLIGHT-MAC.md)。
 4. **验收**：`mode=upload` 成功后仍需在 App Store Connect 确认「已上传 → 处理完成 → 内部测试组可用」。
    只上传成功、未经处理与分组，状态写「已上传，处理中」，不写完成。两个平台分别记录构建号。
