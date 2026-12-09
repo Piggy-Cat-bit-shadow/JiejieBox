@@ -58,7 +58,7 @@ NOT_APPLICABLE                    1
 
 ## 怎么用它
 
-- 要知道某个旧 id 当时是什么状态：查 [`债务-键清单.tsv`](../reports/technical-debt-2026-12-06/%E5%80%BA%E5%8A%A1-%E9%94%AE%E6%B8%85%E5%8D%95.tsv)；
+- 要知道某个旧 id 当时是什么状态：查 [`债务-键清单.md`](../reports/technical-debt-2026-12-06/%E5%80%BA%E5%8A%A1-%E9%94%AE%E6%B8%85%E5%8D%95.md)（原 `.tsv` 的同一份数据，放在 `tsv` 代码块里；见该文件开头的说明）；
 - 要知道某条“已关”靠什么：查 [`债务-关闭证据索引.md`](../reports/technical-debt-2026-12-06/%E5%80%BA%E5%8A%A1-%E5%85%B3%E9%97%AD%E8%AF%81%E6%8D%AE%E7%B4%A2%E5%BC%95.md)，里面逐条给命令、日志与提交；
 - 要知道当时的完整叙事：读 [`B-主账与批次记录.md`](../reports/technical-debt-2026-12-06/B-%E4%B8%BB%E8%B4%A6%E4%B8%8E%E6%89%B9%E6%AC%A1%E8%AE%B0%E5%BD%95.md)。
 
