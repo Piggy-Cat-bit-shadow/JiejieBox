@@ -7,6 +7,35 @@
 主仓 pin 消费 sing、sing-tun、sing-quic、quic-go、uTLS、wireguard-go、sing-anytls、Mieru、cronet-go 等 fork；sing-tun 与 Mieru 已迁到其默认分支提交。核对顺序为父仓 gitlink、嵌套 gitlink、Go replace、release/source-lock.json，再读子仓实现；不把移动分支头等同于固定消费。
 
 
+## 当前 pin（2026-12-09 实测，优先于下面的 2026-11-13 清单）
+
+**这一节是当前事实**；下面「2026-11-13 依赖仓库清单」保留为历史，它的 pin 已经过期，不要据此追上游差异。
+机器可读的权威仍是 `release/dependencies.json`（仓库/分支/策略）与 `release/source-lock.json`（pin）；
+本节由前者摊平而来。
+
+| 模块 / 路径 | 仓库 | 当前 pin（`release/source-lock.json`） |
+|---|---|---|
+| `github.com/sagernet/sing` | `Piggy-Cat-bit-shadow/sing` | `dd446587d3fa` |
+| `github.com/sagernet/sing-tun` | `Piggy-Cat-bit-shadow/sing-tun` | `499a8eb5a40f` |
+| `github.com/sagernet/sing-quic` | `Piggy-Cat-bit-shadow/sing-quic` | `b1bdd25bdc71` |
+| `github.com/sagernet/quic-go` | `Piggy-Cat-bit-shadow/quic-go` | `5dcec28705e3` |
+| `github.com/metacubex/utls` | `Piggy-Cat-bit-shadow/utls` | `66ffa90de8c2` |
+| `github.com/sagernet/wireguard-go` | `Piggy-Cat-bit-shadow/wireguard-go` | `6e9469b264c1` |
+| `github.com/sagernet/sing-anytls` | `Piggy-Cat-bit-shadow/sing-anytls` | `63e840ef247f` |
+| `github.com/enfein/mieru/v3` | `Piggy-Cat-bit-shadow/mieru` | `68aa038ab582` |
+| `github.com/sagernet/cronet-go` | `Piggy-Cat-bit-shadow/cronet-go` | `956013155a1e` |
+| `github.com/sagernet/cronet-go/all` | `Piggy-Cat-bit-shadow/cronet-go` | `956013155a1e` |
+| `clients/apple` | `Piggy-Cat-bit-shadow/sing-box-for-apple` | `28d68283b97b2205b607fe0d47625435fba0d634` |
+| `clients/android` | `Piggy-Cat-bit-shadow/sing-box-for-android` | `860f717414d4d298ec1172c421847dcdba915df1` |
+| `clients/desktop` | `Piggy-Cat-bit-shadow/sing-box-for-desktop` | `7b682595fa982d1393cba14fb2edf24bf04eda4b` |
+| `clients/desktop:dashboard` | `Piggy-Cat-bit-shadow/sing-box-dashboard` | `63a68d8cb2a7e18494b4022c70bbef2e5753014e` |
+
+- 客户端 pin 与 `clients/*` gitlink、`scripts/ci/check-libbox-abi.sh` 的 `VERIFIED_*_SHA` 必须同时移动，
+  否则门禁会拿两个版本互比；
+- Apple pin 现为 `28d68283b`（2026-12-09 用户决定前移）。这是**pin 事实**，不是平台验证：SFM native-TUN 在
+  新 SHA 上的重建与复验需要 macOS 宿主，尚未进行；
+- `cronet-go/lib/*` 的平台归档属 `controlled`：只在重建归档时移动，不随 `go.mod` 自动前移。
+
 ## 2026-11-13 依赖仓库清单（Current dependency repositories）
 
 本节只更新**仓库名单与当前 pin**，不重写下面的历史节；完整刷新流程见 `KNOWLEDGE/REFRESH.md` §25A。
