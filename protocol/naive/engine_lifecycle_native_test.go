@@ -580,7 +580,14 @@ func TestTheH2FallbackEngineIsReleasedAndRebuiltWithTheRealEngine(t *testing.T) 
 
 	conn = naiveRoundTrip(t, outbound, "second-fallback-flow")
 	require.NoError(t, conn.Close())
-	require.EqualValues(t, 2, outbound.primary.stats().generations)
+	// The idle walk above released both engines but it does not reopen the H3 window: the cooldown
+	// armed by the first fallback is still running, and 1f364a02b made a cooldown hit a flow that is
+	// served by the standalone H2 WITHOUT acquiring the primary at all. So "rebuilt by the next
+	// fallback" is a statement about the FALLBACK engine, which is what the next two assertions own;
+	// asserting a second primary generation here would demand that the flow pay for the engine whose
+	// window already says it will not answer.
+	require.EqualValues(t, 1, outbound.primary.stats().generations,
+		"a cooldown hit started the primary engine")
 	fallbackStats = outbound.h2Fallback.stats()
 	require.EqualValues(t, 2, fallbackStats.generations, "the second fallback did not rebuild its engine")
 	require.True(t, fallbackStats.resident)
