@@ -1,3 +1,41 @@
+## 开发入口（Development entry, 2026-12-09）
+
+这是 fork 的知识库入口。**第一屏只给四种身份**：读任何结论前，先确认它属于哪一档；混用这四档是本知识库
+历史上最主要的错误来源。
+
+| 身份 | 当前值 | 说明 |
+| --- | --- | --- |
+| **公开版**（public release） | `v0.1.59` | 唯一对外发布过的版本；`v0.1.60` **尚未打 tag** |
+| **当前验收目标**（current acceptance target：本知识库描述的候选） | 版本 `0.1.60`（`release/JIEJIE_VERSION`）；内核 `testing@33f5a8e563732ee6d884510168514b582f3b2a85`、Android `main@860f717414d4d298ec1172c421847dcdba915df1`、Apple pin `28d68283b97b2205b607fe0d47625435fba0d634` | 已构建、已核验，但未发布。固定坐标见 [`PROJECT.md` § 本轮收尾坐标](PROJECT.md) |
+| **核验范围**（verified scope） | 五项内核判据（U10 / F12·F10 / H3-08 / R1-02 / F01）经独立复核通过；Android 双 ABI 装配与消费入口经定向复审通过 | 范围之外的一律按未验处理，见下 |
+| **生产基线**（production baseline：模块校准的历史点） | `0.1.45` 源码目标 `3032ca5199dbd151be0b2cd006fba191b87cc1e8`；`v0.1.47`–`v0.1.59` 的模块级校准（2026-12-02 窗口） | 归档性质，见本节之后的各历史窗口 |
+
+**明确未验**（不得据本知识库推断为已验）：Apple 平台在新 pin `28d68283b` 上的 SFM native-TUN 重建、
+arm64 真机与 Doze、macOS 构建、官方服务端互通、公开发布与 TestFlight。`SKIP` 不算 `PASS`。
+
+### 这个 fork 改了什么（按机制索引，不按版本）
+
+| 想了解 | 读 |
+| --- | --- |
+| 嗅探与 Fake-IP 域名归属 | [`modules/sniff.md`](modules/sniff.md) |
+| DNS 缓存、Fake-IP 耗尽策略 | [`modules/dns-demand.md`](modules/dns-demand.md) |
+| HTTP 客户端回退与关闭语义（H3→H2→HTTP/1.1、Cordone） | [`modules/http-client-fallback.md`](modules/http-client-fallback.md) |
+| TrustTunnel 会话代际与流槽位 | [`modules/trusttunnel-transport.md`](modules/trusttunnel-transport.md) |
+| 各传输与协议 | [`modules/`](modules/README.md) 的模块地图（按任务查文件） |
+| 子仓库、fork 依赖与当前 pin | [`modules/child-repositories.md`](modules/child-repositories.md) |
+| 哪些旧文档还能当当前事实读 | [`ARCHIVE-CLASSIFICATION-2026-12-09.md`](ARCHIVE-CLASSIFICATION-2026-12-09.md) |
+| 怎么刷新这个知识库 | [`REFRESH.md`](REFRESH.md) |
+
+### 三条阅读路线（提交前需自行走通）
+
+1. **普通用户**：从根 `README.md` 选一个特性 → 走到用法；
+2. **技术读者**：从本页选一个机制 → 读到实现与证据；
+3. **熟悉上游的人**：从同一页追出与上游的差异、源码位置和子仓库消费关系。
+
+任一条落到"当前"却指向旧版本或旧 pin，就是本轮的缺口。
+
+---
+
 # 分支知识库（Fork knowledge base）
 
 ## 0.1.59 与上游融合（2026-12-02）
