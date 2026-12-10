@@ -40,6 +40,33 @@
   "parent_runs": [
     {
       "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "linux-netns-verify",
+      "run_id": 48573488967,
+      "head_sha": "890132b5a242e4492407836ee393dbbfcee9af77",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48573488967"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Release contract verification",
+      "run_id": 48573488772,
+      "head_sha": "890132b5a242e4492407836ee393dbbfcee9af77",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48573488772"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
+      "run_id": 48573488566,
+      "head_sha": "890132b5a242e4492407836ee393dbbfcee9af77",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48573488566"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
       "workflow": "Release contract verification",
       "run_id": 47767236922,
       "head_sha": "47605f42013ae2e2376b884318975aae869dd0f6",
@@ -1367,32 +1394,32 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing",
       "branch": "dev",
-      "tip": "dd446587d3fa13cfb6359383ee17e963af377124",
-      "pin": "dd446587d3fa",
+      "tip": "0f5cce423b3786b28faa3c8f8026aea8f996aa43",
+      "pin": "0f5cce423b37",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-09",
-      "note": "0.1.59 candidate: the LazyConn/UoT tests (0b1cc6d) close the acceptance caveat. 2026-12-09 read-back: `git ls-remote https://github.com/Piggy-Cat-bit-shadow/sing refs/heads/dev` returns dd446587d3fa13cfb6359383ee17e963af377124, which is the pin in go.mod, so the relation is `identical`. The `behind` written by 2bfde666e was a record error (tip and pin were the same commit); it also made check-pin-runs print a false NOTE."
+      "observed_at": "2026-12-10",
+      "note": "2026-12-10 upstream-sync round: the fork's branch tip is this commit and go.mod/test/go.mod consume it through the replace, so the relation is identical by construction. "
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
-      "tip": "499a8eb5a40fc76dc36fe09a8935bc1d792f18d2",
-      "pin": "499a8eb5a40f",
+      "tip": "2be4bddf0b97186d2d32849689c1c07f425021f6",
+      "pin": "2be4bddf0b97",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-04",
-      "note": "Debt round pin chain: the one commit the pin was behind by adds two tests only (+765 lines, no product file), so the release-freeze gate stops reading behind for a reason this round cannot act on. Consumed by go.mod, test/go.mod and the source lock at 061ebfce9bc4. Coverage of this pin set still needs a Verify run at the commit that carries this file."
+      "observed_at": "2026-12-10",
+      "note": "2026-12-10 upstream-sync round: the fork's branch tip is this commit and go.mod/test/go.mod consume it through the replace, so the relation is identical by construction. "
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
       "branch": "main",
-      "tip": "b1bdd25bdc71b90ac430bef4246be34c9196c539",
-      "pin": "b1bdd25bdc71",
+      "tip": "fc25c33986b63c93884ebbee93cfcf90335f9119",
+      "pin": "fc25c33986b6",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-03",
-      "note": "Lifted: the TUIC service authenticates against one immutable user table, so a credential reload can no longer be observed half-updated; and the module resolves a quic-go that actually has quic.PacketInfo, so it builds outside a consumer replace."
+      "observed_at": "2026-12-10",
+      "note": "2026-12-10 upstream-sync round: the fork's branch tip is this commit and go.mod/test/go.mod consume it through the replace, so the relation is identical by construction. "
     },
     {
       "repo": "Piggy-Cat-bit-shadow/quic-go",
@@ -1437,12 +1464,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/mieru",
       "branch": "main",
-      "tip": "68aa038ab5823cc4038f6048eae90083f9673666",
-      "pin": "68aa038ab582",
+      "tip": "9b14c1f845b86c51787640167bb60818cc5ca4c0",
+      "pin": "9b14c1f845b8",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-02",
-      "note": "0.1.59 收尾闭环：pin 移到 68aa038ab582，修复「关闭中的 stream 会话仍把被拒 payload 记账并投递」（sing-box TestReceiveQuotaCloseReleasesAParkedReader 由 1/4 失败变为 12/12 通过）。"
+      "observed_at": "2026-12-10",
+      "note": "2026-12-10 upstream-sync round: the fork's branch tip is this commit and go.mod/test/go.mod consume it through the replace, so the relation is identical by construction. "
     },
     {
       "repo": "Piggy-Cat-bit-shadow/cronet-go",
