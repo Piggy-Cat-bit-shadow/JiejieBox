@@ -1,1490 +1,1501 @@
-{
-  "schema": 1,
-  "comment": [
-    "The executed evidence behind release/source-lock.json (audit Q42): which runs actually built",
-    "the pin set this tree ships, and which branch tip each pin was measured against.",
-    "",
-    "Why this file exists: `release/source-lock.json` is derived from the tree and proves only that",
-    "the pins are CONSISTENT. Nothing in it says a build ever ran against them, and the review that",
-    "raised Q42 found exactly that gap - the correspondence lived in prose, and a workflow",
-    "DECLARATION was being read as if it were a run. `scripts/ci/check-pin-runs.py` re-reads the",
-    "lock out of each recorded commit: a run covers these pins only when the lock at that commit",
-    "has the same pin projection as the lock now. Move a pin without recording a new run and the",
-    "coverage disappears, offline, on the next push.",
-    "",
-    "parent_runs: completed runs of THIS repository at a commit whose lock carries the current pin",
-    "  set. `Verify` is the build/vet/test gate, `Mobile contract verification` the Apple-tag and",
-    "  libbox half, `Android Core ARM64` the cross-compile. A cancelled run is not listed: the",
-    "  parent repository cancels superseded runs on the same ref, so a cancelled run is not",
-    "  evidence about the pins either way. A pull_request run is listed on the same terms: the",
-    "  gate re-reads the lock at every recorded commit, so a recorded run is evidence of the pin",
-    "  projection it built, not of the ref it was triggered from. The 2026-11-14 integration",
-    "  window is recorded that way: its runs ran on the work branch whose lock is the one merged.",
-    "child_runs: runs in a child repository that built that client at its pinned revision. Empty",
-    "  today, and that is a MEASURED emptiness: on 2026-11-13 `gh run list -R <slug>",
-    "  --commit <pin>` was run against all four client repositories and none has a run at the",
-    "  pinned revision. The parent runs cover the gitlinks the parent builds; a client's own build",
-    "  is additional evidence, not a substitute.",
-    "observed_tips: each repository's tracked branch tip, observed on the date given, with the",
-    "  relation the freeze's `check` would report. `not-compared` states why a relation could not",
-    "  be decided from this checkout, and never stands in for `identical`.",
-    "not_covered: pins no parent run in this repository can read, each with the workflow+job that",
-    "  does read them. The checker verifies that job still checks submodules out, so a deleted",
-    "  compensating gate fails instead of leaving a silently empty section.",
-    "",
-    "This file records OBSERVATIONS. It is not a second copy of the pins: the pins live in go.mod",
-    "and the gitlinks, the lock snapshots them, and `pin`/`head_sha` here only say which run or",
-    "observation was about which revision."
-  ],
-  "recorded_at": "2026-12-10",
-  "parent_runs": [
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Release contract verification",
-      "run_id": 47767236922,
-      "head_sha": "47605f42013ae2e2376b884318975aae869dd0f6",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47767236922"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android libbox binding",
-      "run_id": 47767236833,
-      "head_sha": "47605f42013ae2e2376b884318975aae869dd0f6",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47767236833"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 47767236828,
-      "head_sha": "47605f42013ae2e2376b884318975aae869dd0f6",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47767236828"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 47752797677,
-      "head_sha": "3e4cdddb44918f2f950dd3b5e002ca54b20c7e32",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47752797677"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Release contract verification",
-      "run_id": 47752064430,
-      "head_sha": "85905e6e4d026b082cbd125bc7b03fc9edc1e4e3",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47752064430"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Mobile contract verification",
-      "run_id": 47749055108,
-      "head_sha": "521de317ab984d6495be24e47922dbe584e59e7d",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47749055108"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "linux-netns-verify",
-      "run_id": 47749055049,
-      "head_sha": "521de317ab984d6495be24e47922dbe584e59e7d",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47749055049"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Release contract verification",
-      "run_id": 47578248749,
-      "head_sha": "f9a98967de6e6564993d58faf8676f0e2783a63f",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47578248749"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 47578248885,
-      "head_sha": "f9a98967de6e6564993d58faf8676f0e2783a63f",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47578248885"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Release contract verification",
-      "run_id": 47565093874,
-      "head_sha": "172b57fead57d5221ce2a5f4955a8500db288e7b",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47565093874"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 47565093620,
-      "head_sha": "172b57fead57d5221ce2a5f4955a8500db288e7b",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47565093620"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Release contract verification",
-      "run_id": 47556077114,
-      "head_sha": "2101e876b0e58358dbf5f1d8c56c0cff02318a44",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47556077114"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 47556077104,
-      "head_sha": "2101e876b0e58358dbf5f1d8c56c0cff02318a44",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47556077104"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Apple client",
-      "run_id": 47491075861,
-      "head_sha": "3be6f263862cef7fb4197e189d07554c2c768dc5",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47491075861"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Apple client",
-      "run_id": 47486528905,
-      "head_sha": "02ba168e414bc0ceaaa49f6cd9055301fb46a457",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47486528905"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 47486722628,
-      "head_sha": "02ba168e414bc0ceaaa49f6cd9055301fb46a457",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47486722628"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 47483826524,
-      "head_sha": "0ff13e22d127781fd01d19fd71bd1503047041b5",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47483826524"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Apple client",
-      "run_id": 47481528341,
-      "head_sha": "63ba35a6c188369e3c6fb8b68e4f924f9346c609",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47481528341"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 47480233608,
-      "head_sha": "d24f228c148283de88b836bb8875eb8347cf596f",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47480233608"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Apple client",
-      "run_id": 47474117062,
-      "head_sha": "23863798d91f1f94ab1a2fce5fe0c56c50e33827",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47474117062"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 47473087596,
-      "head_sha": "23863798d91f1f94ab1a2fce5fe0c56c50e33827",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47473087596"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 47471618275,
-      "head_sha": "188bc0e374ed5023f8d9d3391f1fcb9d33962dbb",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47471618275"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 47437659303,
-      "head_sha": "25c410ea5438af5198767ef96326ad86b8c25ef7",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47437659303"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 47423363767,
-      "head_sha": "dff2c0a4be3689342906f9415eab382f52cbbf09",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47423363767"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Apple client",
-      "run_id": 47400261017,
-      "head_sha": "4c9dcd143864336aae0177588d1cbf7e1f702482",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47400261017"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 47396446324,
-      "head_sha": "03b9cd66f1466d9b590b4893d0d9f40808f11e01",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47396446324"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Apple client",
-      "run_id": 47376965903,
-      "head_sha": "67230316dae4af56f2c88d332fe982086e80d6fd",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47376965903"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 47376189763,
-      "head_sha": "bcf3e6e2d46be1fcadd7df6265fe90790b3396c2",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47376189763"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 47371641413,
-      "head_sha": "dd3ecf1044a0d6ab37b235ad76c454910896d613",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47371641413"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 47085373087,
-      "head_sha": "e1b27bdae58bc22338381801052cc50ab9351b4a",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47085373087"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 47079791075,
-      "head_sha": "8daeff8937d9026ff97e39f027d6add571fa4fa2",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47079791075"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 47073907562,
-      "head_sha": "0db4720cd9df43346ae290c9ffde5b3731f2409c",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47073907562"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 47071658719,
-      "head_sha": "9e81f5e94ee2c9920e97f4bacfa871c9b3dae272",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47071658719"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Release contract verification",
-      "run_id": 46103991806,
-      "head_sha": "82fb109fd3360e9df4f90a16d1e2518d5787f297",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46103991806"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 45145580896,
-      "head_sha": "4781c3ab407167c8f1ad8f36d7e9b3fbc0ef87d5",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/45145580896"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Release contract verification",
-      "run_id": 45145581067,
-      "head_sha": "4781c3ab407167c8f1ad8f36d7e9b3fbc0ef87d5",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/45145581067"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Apple client",
-      "run_id": 45133371980,
-      "head_sha": "54250132cf393cca115e712b4842bffdfb983d6b",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/45133371980"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 45133316056,
-      "head_sha": "54250132cf393cca115e712b4842bffdfb983d6b",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/45133316056"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 45127066004,
-      "head_sha": "7fc52af00e17277e0989111cfed0cb5a35fcaef0",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/45127066004"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Release contract verification",
-      "run_id": 45127065896,
-      "head_sha": "7fc52af00e17277e0989111cfed0cb5a35fcaef0",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/45127065896"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 45117131354,
-      "head_sha": "f7e4a70f58dd928957776a3e422641d3b74c441d",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/45117131354"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Mobile contract verification",
-      "run_id": 45115919013,
-      "head_sha": "303e083146c980b06bc3aadd09be9d2b4c8b8c83",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/45115919013"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 45115918933,
-      "head_sha": "303e083146c980b06bc3aadd09be9d2b4c8b8c83",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/45115918933"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 43713121151,
-      "head_sha": "f512b8e8b02969ee80eb9d5878017384f26fec91",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43713121151"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Release contract verification",
-      "run_id": 43585890178,
-      "head_sha": "7460c6318cd82114183c2631da0ca0a107487077",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43585890178"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 43565910015,
-      "head_sha": "064bc8a22af2bf213af2c558deaa372a112b0e3e",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43565910015"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Release contract verification",
-      "run_id": 43565910111,
-      "head_sha": "064bc8a22af2bf213af2c558deaa372a112b0e3e",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43565910111"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Mobile contract verification",
-      "run_id": 43565910019,
-      "head_sha": "064bc8a22af2bf213af2c558deaa372a112b0e3e",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43565910019"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 43350914802,
-      "head_sha": "efe37e130c3e0e68a9c37fceaf5495df32a09436",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43350914802"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Release contract verification",
-      "run_id": 43350914799,
-      "head_sha": "efe37e130c3e0e68a9c37fceaf5495df32a09436",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43350914799"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Mobile contract verification",
-      "run_id": 43303390856,
-      "head_sha": "427889cf24b69fa1719e99c2cdef3ca452013eb0",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43303390856"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Verify",
-      "run_id": 43305405689,
-      "head_sha": "2aca83b92ab1ce2ec7788a289ec3e17b83bd98bd",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43305405689"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Release contract verification",
-      "run_id": 43302064254,
-      "head_sha": "427889cf24b69fa1719e99c2cdef3ca452013eb0",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43302064254"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 43303411774,
-      "head_sha": "427889cf24b69fa1719e99c2cdef3ca452013eb0",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43303411774"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Verify",
-      "run_id": 43271312923,
-      "head_sha": "8d232df4a7cb07e64e050ef4047c9bf8048c9a59",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43271312923"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Release contract verification",
-      "run_id": 43271321059,
-      "head_sha": "8d232df4a7cb07e64e050ef4047c9bf8048c9a59",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43271321059"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Verify",
-      "run_id": 43197054114,
-      "head_sha": "dcb38b0a579edaded147b680297792686ddbf443",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43197054114"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Mobile contract verification",
-      "run_id": 43197060180,
-      "head_sha": "dcb38b0a579edaded147b680297792686ddbf443",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43197060180"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 43197067192,
-      "head_sha": "dcb38b0a579edaded147b680297792686ddbf443",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43197067192"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Verify",
-      "run_id": 43196389727,
-      "head_sha": "7887f2e6c311cfbceb06974930d58b3fc531919f",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43196389727"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Mobile contract verification",
-      "run_id": 43196396147,
-      "head_sha": "7887f2e6c311cfbceb06974930d58b3fc531919f",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43196396147"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 43196404623,
-      "head_sha": "7887f2e6c311cfbceb06974930d58b3fc531919f",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43196404623"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Verify",
-      "run_id": 43188735633,
-      "head_sha": "1bececc29a54ed5296583a45081448d959dfe617",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43188735633"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Mobile contract verification",
-      "run_id": 43188742398,
-      "head_sha": "1bececc29a54ed5296583a45081448d959dfe617",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43188742398"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 43188749259,
-      "head_sha": "1bececc29a54ed5296583a45081448d959dfe617",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43188749259"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Verify",
-      "run_id": 43170623453,
-      "head_sha": "3664231dfb3086db3d5e8a5723d628c98f1ce56c",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43170623453"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Mobile contract verification",
-      "run_id": 43170623438,
-      "head_sha": "3664231dfb3086db3d5e8a5723d628c98f1ce56c",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43170623438"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 43170623441,
-      "head_sha": "3664231dfb3086db3d5e8a5723d628c98f1ce56c",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43170623441"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Verify",
-      "run_id": 43090341663,
-      "head_sha": "718e127e4ef9ca94cc67eddade0a63da2e41a155",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43090341663"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Mobile contract verification",
-      "run_id": 43090341795,
-      "head_sha": "718e127e4ef9ca94cc67eddade0a63da2e41a155",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43090341795"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 43090341603,
-      "head_sha": "718e127e4ef9ca94cc67eddade0a63da2e41a155",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43090341603"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "linux-kernel-verify",
-      "run_id": 43610259083,
-      "head_sha": "99bdccbe4a0e511b7a66e16008e114750488b223",
-      "event": "pull_request",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43610259083"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Release contract verification",
-      "run_id": 43610259097,
-      "head_sha": "99bdccbe4a0e511b7a66e16008e114750488b223",
-      "event": "pull_request",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43610259097"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "linux-kernel-verify",
-      "run_id": 43614907446,
-      "head_sha": "afaf778745cd9e96cb17946a7518c988c09e76b0",
-      "event": "pull_request",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43614907446"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Release contract verification",
-      "run_id": 43614907448,
-      "head_sha": "afaf778745cd9e96cb17946a7518c988c09e76b0",
-      "event": "pull_request",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43614907448"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "linux-kernel-verify",
-      "run_id": 43631412925,
-      "head_sha": "6735233ff13e1d994cc23c54b570700946d6e496",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43631412925"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Release contract verification",
-      "run_id": 43631416287,
-      "head_sha": "6735233ff13e1d994cc23c54b570700946d6e496",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43631416287"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 43978088027,
-      "head_sha": "2417787b6e56ba1433b1a69c43496c8b3c888c13",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43978088027"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Verify",
-      "run_id": 43979461960,
-      "head_sha": "bcc9a7a8bd469064d3079e2d8499c4ea49227541",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43979461960"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 43979461881,
-      "head_sha": "bcc9a7a8bd469064d3079e2d8499c4ea49227541",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43979461881"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Mobile contract verification",
-      "run_id": 43979473831,
-      "head_sha": "bcc9a7a8bd469064d3079e2d8499c4ea49227541",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43979473831"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 43991875219,
-      "head_sha": "d865220eb8191415d1d2dd7cbd19d819872c0be0",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43991875219"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Release contract verification",
-      "run_id": 43991875072,
-      "head_sha": "d865220eb8191415d1d2dd7cbd19d819872c0be0",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43991875072"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 44597652014,
-      "head_sha": "879a770fce690a24531910a2cc9bbeeffedc75b3",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44597652014"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 44601679540,
-      "head_sha": "f568dfe018932301d59c4f6a1504cad12fd0a845",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44601679540"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Release contract verification",
-      "run_id": 44601679497,
-      "head_sha": "f568dfe018932301d59c4f6a1504cad12fd0a845",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44601679497"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "linux-kernel-verify",
-      "run_id": 44678300273,
-      "head_sha": "0e2726686abd72e5c117f9378e480f0cbd040a1f",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44678300273"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Release contract verification",
-      "run_id": 44678300270,
-      "head_sha": "0e2726686abd72e5c117f9378e480f0cbd040a1f",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44678300270"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Release contract verification",
-      "run_id": 44729605464,
-      "head_sha": "5ef174bf9845bfb7d63872e5dafe2d7399e7d81b",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44729605464"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 44729605187,
-      "head_sha": "5ef174bf9845bfb7d63872e5dafe2d7399e7d81b",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44729605187"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Windows daemon tests",
-      "run_id": 44729605203,
-      "head_sha": "5ef174bf9845bfb7d63872e5dafe2d7399e7d81b",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44729605203"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Maintenance ledger",
-      "run_id": 44729605177,
-      "head_sha": "5ef174bf9845bfb7d63872e5dafe2d7399e7d81b",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44729605177"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Release contract verification",
-      "run_id": 44737114897,
-      "head_sha": "c6a68a4d374f494e4dfe8861891a24aaf6072c12",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44737114897"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 44737115000,
-      "head_sha": "c6a68a4d374f494e4dfe8861891a24aaf6072c12",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44737115000"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Maintenance ledger",
-      "run_id": 44737114886,
-      "head_sha": "c6a68a4d374f494e4dfe8861891a24aaf6072c12",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44737114886"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Release contract verification",
-      "run_id": 44748942881,
-      "head_sha": "d4e614b0763893946a10d4cb83ed42afec6fc15b",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44748942881"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 44748943111,
-      "head_sha": "d4e614b0763893946a10d4cb83ed42afec6fc15b",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44748943111"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Maintenance ledger",
-      "run_id": 44748942895,
-      "head_sha": "d4e614b0763893946a10d4cb83ed42afec6fc15b",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44748942895"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 44909336522,
-      "head_sha": "12a0729bc54d7375989b444b1726bcbc3d735974",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44909336522"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Release contract verification",
-      "run_id": 44909336425,
-      "head_sha": "12a0729bc54d7375989b444b1726bcbc3d735974",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44909336425"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Maintenance ledger",
-      "run_id": 44909336964,
-      "head_sha": "12a0729bc54d7375989b444b1726bcbc3d735974",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44909336964"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 44995713916,
-      "head_sha": "1ade18ec86134df937ce399a88fb792ca26f20f2",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44995713916"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Maintenance ledger",
-      "run_id": 45083784629,
-      "head_sha": "ea4b9c24b4d6db4a82a14be7c721371a4f3fb6b2",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/45083784629"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "linux-kernel-verify",
-      "run_id": 46177412290,
-      "head_sha": "9a33595420f688b412f0343b85fbf4849b094667",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46177412290"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "linux-kernel-verify",
-      "run_id": 46199548140,
-      "head_sha": "41c4954f9609b4b2a2af1bd637310e1faf9b9dae",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46199548140"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "linux-kernel-verify",
-      "run_id": 46219366374,
-      "head_sha": "cf838b153ca076b5ef564edd64284f1eb077acd4",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46219366374"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "linux-kernel-verify",
-      "run_id": 46231918724,
-      "head_sha": "78447f2aeaae46f194e007e4724f4374d1c2c18a",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46231918724"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 46560738687,
-      "head_sha": "05cbc30db65d7ad834b331fbc65c634408d46749",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46560738687"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 46585591923,
-      "head_sha": "5e57dcd6d4c32a8ac1a62ce1eab2249b18a01d81",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46585591923"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 46601186795,
-      "head_sha": "df349e2d000691f0027511c239e09b3d6188d9de",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46601186795"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 46636575909,
-      "head_sha": "7e66b4adf854bec2a0736947e6a1bcaa975428b9",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46636575909"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 46688556164,
-      "head_sha": "110bad79b7856d22b71e937ec928cdfcddbbbfdd",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46688556164"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 46817516956,
-      "head_sha": "2d2bd3e575d5c7ac109b59d79d4d1a1e3724a1d4",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46817516956"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Mobile contract verification",
-      "run_id": 46817516983,
-      "head_sha": "2d2bd3e575d5c7ac109b59d79d4d1a1e3724a1d4",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46817516983"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 46859444174,
-      "head_sha": "c717a94a2d0a711698ea969057db9fb2bf1f793f",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46859444174"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 47031277593,
-      "head_sha": "b67eb99bb154cd5fd97b8e0003c7cd7673ba12f7",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47031277593"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 47110426825,
-      "head_sha": "17d2b2262a0441965394742b05de0ec77f81162b",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47110426825"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 47115626051,
-      "head_sha": "95fb0b0a4504aca2e505a3fbab61179684451267",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47115626051"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 47126076758,
-      "head_sha": "85623d58f2f9b23d1c0e6c931b4e15aa4fe0a537",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47126076758"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 47190445331,
-      "head_sha": "368e045ee78b33a68a5450ef8eca34130e168d1c",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47190445331"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 47288436755,
-      "head_sha": "b8073b82b297c25449817b03e2f1a33745fb9a72",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47288436755"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 47307798742,
-      "head_sha": "ca448c02c737cb46fb36ee0585ee575063957873",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47307798742"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 47880488842,
-      "head_sha": "b6a96d5ca5e9f03b9a43b4b8d3c3c6750e2c0759",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47880488842"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 47894967480,
-      "head_sha": "9fa8e4fd19bdad3add94fdef55e1826dca5b95bb",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47894967480"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 47999101303,
-      "head_sha": "910064204222a27b392ce7b8c85087d9a18b52e2",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47999101303"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 48035905564,
-      "head_sha": "757ef6990f62eaf1a9ee48a2762ae38f24b29cda",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48035905564"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 48047926092,
-      "head_sha": "f80fef49a46036f3ab251bca0000834d0c6c45c4",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48047926092"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 48069067117,
-      "head_sha": "81e8ad818f0e9c16ce76780043513dcb6553be77",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48069067117"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 48089591431,
-      "head_sha": "ce3c6ad698d701329bdfec18f8eb45e5c85fd502",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48089591431"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 48117554946,
-      "head_sha": "6de3fa248616959ba1a0939362eef546402ecfc8",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48117554946"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 48150135127,
-      "head_sha": "2510e3211c66afeb90903e9e14387bdec5c58574",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48150135127"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 48162003594,
-      "head_sha": "57491b0743e6bf067ffb7c3d97c735c83a902e4c",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48162003594"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 48175093357,
-      "head_sha": "a1b02134f1ae073b721d7f3114d6f4eb5db3d42e",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48175093357"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 48194471927,
-      "head_sha": "742e7ce93ace615197e86255c11c56c7cfc8fcc2",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48194471927"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 48208254424,
-      "head_sha": "256d65aa7d3056a6f3bf583dab024767b7529f5b",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48208254424"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 48214053441,
-      "head_sha": "75e088ed2990940aa0a58016115509c849c6a599",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48214053441"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 48231998840,
-      "head_sha": "26d80e1026acc74733b692c610bece48cae535dc",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48231998840"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 48249579384,
-      "head_sha": "c35a7b6cec54168dff05dc5a63f9101b78eaacf9",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48249579384"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "Android Core ARM64",
-      "run_id": 48260397619,
-      "head_sha": "60acb10dbd25ba0ec097b87bdafd923168dc0aa2",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48260397619"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "SFA APK release",
-      "run_id": 48484097295,
-      "head_sha": "82a7bed052b77f71892766595f395d02a6a82643",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48484097295"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "SFA APK release",
-      "run_id": 48487205471,
-      "head_sha": "05d880d744d3a7d3e294cc41c80e133d993e103e",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48487205471"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "SFA APK release",
-      "run_id": 48490258300,
-      "head_sha": "f7d7b6a95de0eb33cdcd5dd953f0827bf6010377",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48490258300"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "SFA APK release",
-      "run_id": 48494910810,
-      "head_sha": "41bfae8614252cb046ea38ee847cdbbe3e7fe0f6",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48494910810"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "SFA APK release",
-      "run_id": 48499110188,
-      "head_sha": "418ca231c69ab3a54132d0a3d1a111be2effa747",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48499110188"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "workflow": "SFA APK release",
-      "run_id": 48508155890,
-      "head_sha": "4928dc34db73f62b9153a2917585937f8a2e95a3",
-      "event": "workflow_dispatch",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48508155890"
-    }
-  ],
-  "child_runs": [],
-  "observed_tips": [
-    {
-      "repo": "Piggy-Cat-bit-shadow/sing",
-      "branch": "dev",
-      "tip": "dd446587d3fa13cfb6359383ee17e963af377124",
-      "pin": "dd446587d3fa",
-      "relation": "identical",
-      "policy": "update",
-      "observed_at": "2026-12-09",
-      "note": "0.1.59 candidate: the LazyConn/UoT tests (0b1cc6d) close the acceptance caveat. 2026-12-09 read-back: `git ls-remote https://github.com/Piggy-Cat-bit-shadow/sing refs/heads/dev` returns dd446587d3fa13cfb6359383ee17e963af377124, which is the pin in go.mod, so the relation is `identical`. The `behind` written by 2bfde666e was a record error (tip and pin were the same commit); it also made check-pin-runs print a false NOTE."
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/sing-tun",
-      "branch": "dev",
-      "tip": "499a8eb5a40fc76dc36fe09a8935bc1d792f18d2",
-      "pin": "499a8eb5a40f",
-      "relation": "identical",
-      "policy": "update",
-      "observed_at": "2026-12-04",
-      "note": "Debt round pin chain: the one commit the pin was behind by adds two tests only (+765 lines, no product file), so the release-freeze gate stops reading behind for a reason this round cannot act on. Consumed by go.mod, test/go.mod and the source lock at 061ebfce9bc4. Coverage of this pin set still needs a Verify run at the commit that carries this file."
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/sing-quic",
-      "branch": "main",
-      "tip": "b1bdd25bdc71b90ac430bef4246be34c9196c539",
-      "pin": "b1bdd25bdc71",
-      "relation": "identical",
-      "policy": "update",
-      "observed_at": "2026-12-03",
-      "note": "Lifted: the TUIC service authenticates against one immutable user table, so a credential reload can no longer be observed half-updated; and the module resolves a quic-go that actually has quic.PacketInfo, so it builds outside a consumer replace."
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/quic-go",
-      "branch": "sagernet",
-      "tip": "5dcec28705e3ad88b3cb66c27d9f4b5f2214eea5",
-      "pin": "5dcec28705e3",
-      "relation": "identical",
-      "policy": "update",
-      "observed_at": "2026-12-02",
-      "note": "0.1.59 candidate: b400 plus the stale msgx-stub deletion that fixes the linux/arm64 build."
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/utls",
-      "branch": "main",
-      "tip": "66ffa90de8c2a77142b372d0cb021d61d9e582bd",
-      "pin": "66ffa90de8c2",
-      "relation": "identical",
-      "policy": "update",
-      "observed_at": "2026-12-04",
-      "note": "Debt round pin chain: the one commit the pin was behind by edits UPSTREAM.md only (documentation), so the freeze gate stops reading behind without changing a single built byte. Consumed by go.mod, test/go.mod and the source lock at 66ffa90de8c2. Coverage of this pin set still needs a Verify run at the commit that carries this file."
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/wireguard-go",
-      "branch": "awg3-inject",
-      "tip": "6e9469b264c1e8b6add120dcca4270f98e24f33e",
-      "pin": "6e9469b264c1",
-      "relation": "identical",
-      "policy": "controlled",
-      "observed_at": "2026-12-03",
-      "note": "Lifted with the tailscale v1.106.1 migration: the new Read(slab) and ReceiveFunc interfaces are adapted in transport/wireguard and protocol/tailscale, and the fork declares the message-type constants untyped so tailscale can compare a raw byte."
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/sing-anytls",
-      "branch": "main",
-      "tip": "63e840ef247fd5a40914152883427bd13a76c821",
-      "pin": "63e840ef247f",
-      "relation": "identical",
-      "policy": "update",
-      "observed_at": "2026-12-05",
-      "note": "0.1.59 candidate: ancestry-only merge; no tree change."
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/mieru",
-      "branch": "main",
-      "tip": "68aa038ab5823cc4038f6048eae90083f9673666",
-      "pin": "68aa038ab582",
-      "relation": "identical",
-      "policy": "update",
-      "observed_at": "2026-12-02",
-      "note": "0.1.59 收尾闭环：pin 移到 68aa038ab582，修复「关闭中的 stream 会话仍把被拒 payload 记账并投递」（sing-box TestReceiveQuotaCloseReleasesAParkedReader 由 1/4 失败变为 12/12 通过）。"
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/cronet-go",
-      "branch": "go",
-      "tip": "956013155a1e9febc6ac7650e34df276c55451a6",
-      "pin": "956013155a1e",
-      "relation": "identical",
-      "policy": "controlled",
-      "observed_at": "2026-12-03",
-      "note": "The generated line was rebuilt after 2026-11-28; the 0.1.60 candidate adopts it (owner decision) instead of merging two generated lines. run 47031277593 is the Android Core ARM64 workflow (job Android ARM64 core, head b67eb99bb, success): it built the Android arm64 core only, not the 29 native archives. This pin 956013155a1e changes module metadata only (31 go.mod/go.sum files, zero archives); the five product slices remain those rebuilt at 4c96192, with windows_amd64 rebuilt at 0a08bed."
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
-      "branch": "main",
-      "tip": "28d68283b97b2205b607fe0d47625435fba0d634",
-      "pin": "28d68283b97b2205b607fe0d47625435fba0d634",
-      "relation": "identical",
-      "policy": "update",
-      "observed_at": "2026-12-09",
-      "note": "Apple pin moved 06ea0f37 -> 28d68283b by user decision (2026-12-09). The move is a pin fact, not a platform verification: the SFM native-TUN rebuild and re-verification on the new SHA require a macOS host and have NOT been done. Anything that depends on the Apple platform behaviour of 28d68283b is still UNVERIFIED until that rebuild is recorded."
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
-      "branch": "main",
-      "tip": "850bedfa7ad12362d3683006ae0a1b16667a82da",
-      "pin": "850bedfa7ad12362d3683006ae0a1b16667a82da",
-      "relation": "identical",
-      "policy": "update",
-      "observed_at": "2026-12-10",
-      "note": "Android thorough-fix final candidate: rejected-credential clearing (next apply recovers), pre-registration cancel tombstone, cancellable apply, first-session recheck, Binder epoch, start generation before dispatch, reload retention, loaded-core identity, restored upstream mark. Producer 897aa065f (ARM64 48506577555, x86_64 48506584100)."
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
-      "branch": "main",
-      "tip": "7b682595fa982d1393cba14fb2edf24bf04eda4b",
-      "pin": "7b682595fa982d1393cba14fb2edf24bf04eda4b",
-      "relation": "identical",
-      "policy": "report",
-      "observed_at": "2026-11-28",
-      "note": "The pin now tracks main (cbd27f73d7 -> 7b682595fa, five commits: version records plus the Linux package rename to sfl and the removal of the /usr/bin/sing-box link). Windows and macOS payloads are unchanged by those five; the Linux package name and that unlink are the visible change, so the next desktop build should assert ACTUAL == 7b682595fa."
-    },
-    {
-      "repo": "Piggy-Cat-bit-shadow/sing-box-dashboard",
-      "branch": "main",
-      "tip": "63a68d8cb2a7e18494b4022c70bbef2e5753014e",
-      "pin": "63a68d8cb2a7e18494b4022c70bbef2e5753014e",
-      "relation": "identical",
-      "policy": "report",
-      "observed_at": "2026-11-28",
-      "note": "Follows the Desktop pin; read by kernel-release's freeze with submodules checked out."
-    }
-  ],
-  "not_covered": [
-    {
-      "pin": "nested:clients/desktop:dashboard",
-      "why": "verify.yml checks out no submodules, so the nested gitlink inside clients/desktop cannot be read on a push",
-      "checked_by": {
-        "workflow": "kernel-release.yml",
-        "job": "freeze"
-      }
-    }
-  ]
+﻿{
+    "schema":  1,
+    "comment":  [
+                    "The executed evidence behind release/source-lock.json (audit Q42): which runs actually built",
+                    "the pin set this tree ships, and which branch tip each pin was measured against.",
+                    "",
+                    "Why this file exists: `release/source-lock.json` is derived from the tree and proves only that",
+                    "the pins are CONSISTENT. Nothing in it says a build ever ran against them, and the review that",
+                    "raised Q42 found exactly that gap - the correspondence lived in prose, and a workflow",
+                    "DECLARATION was being read as if it were a run. `scripts/ci/check-pin-runs.py` re-reads the",
+                    "lock out of each recorded commit: a run covers these pins only when the lock at that commit",
+                    "has the same pin projection as the lock now. Move a pin without recording a new run and the",
+                    "coverage disappears, offline, on the next push.",
+                    "",
+                    "parent_runs: completed runs of THIS repository at a commit whose lock carries the current pin",
+                    "  set. `Verify` is the build/vet/test gate, `Mobile contract verification` the Apple-tag and",
+                    "  libbox half, `Android Core ARM64` the cross-compile. A cancelled run is not listed: the",
+                    "  parent repository cancels superseded runs on the same ref, so a cancelled run is not",
+                    "  evidence about the pins either way. A pull_request run is listed on the same terms: the",
+                    "  gate re-reads the lock at every recorded commit, so a recorded run is evidence of the pin",
+                    "  projection it built, not of the ref it was triggered from. The 2026-11-14 integration",
+                    "  window is recorded that way: its runs ran on the work branch whose lock is the one merged.",
+                    "child_runs: runs in a child repository that built that client at its pinned revision. Empty",
+                    "  today, and that is a MEASURED emptiness: on 2026-11-13 `gh run list -R \u003cslug\u003e",
+                    "  --commit \u003cpin\u003e` was run against all four client repositories and none has a run at the",
+                    "  pinned revision. The parent runs cover the gitlinks the parent builds; a client\u0027s own build",
+                    "  is additional evidence, not a substitute.",
+                    "observed_tips: each repository\u0027s tracked branch tip, observed on the date given, with the",
+                    "  relation the freeze\u0027s `check` would report. `not-compared` states why a relation could not",
+                    "  be decided from this checkout, and never stands in for `identical`.",
+                    "not_covered: pins no parent run in this repository can read, each with the workflow+job that",
+                    "  does read them. The checker verifies that job still checks submodules out, so a deleted",
+                    "  compensating gate fails instead of leaving a silently empty section.",
+                    "",
+                    "This file records OBSERVATIONS. It is not a second copy of the pins: the pins live in go.mod",
+                    "and the gitlinks, the lock snapshots them, and `pin`/`head_sha` here only say which run or",
+                    "observation was about which revision."
+                ],
+    "recorded_at":  "2026-12-10",
+    "parent_runs":  [
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Release contract verification",
+                            "run_id":  47767236922,
+                            "head_sha":  "47605f42013ae2e2376b884318975aae869dd0f6",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47767236922"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android libbox binding",
+                            "run_id":  47767236833,
+                            "head_sha":  "47605f42013ae2e2376b884318975aae869dd0f6",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47767236833"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  47767236828,
+                            "head_sha":  "47605f42013ae2e2376b884318975aae869dd0f6",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47767236828"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  47752797677,
+                            "head_sha":  "3e4cdddb44918f2f950dd3b5e002ca54b20c7e32",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47752797677"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Release contract verification",
+                            "run_id":  47752064430,
+                            "head_sha":  "85905e6e4d026b082cbd125bc7b03fc9edc1e4e3",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47752064430"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Mobile contract verification",
+                            "run_id":  47749055108,
+                            "head_sha":  "521de317ab984d6495be24e47922dbe584e59e7d",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47749055108"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "linux-netns-verify",
+                            "run_id":  47749055049,
+                            "head_sha":  "521de317ab984d6495be24e47922dbe584e59e7d",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47749055049"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Release contract verification",
+                            "run_id":  47578248749,
+                            "head_sha":  "f9a98967de6e6564993d58faf8676f0e2783a63f",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47578248749"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  47578248885,
+                            "head_sha":  "f9a98967de6e6564993d58faf8676f0e2783a63f",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47578248885"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Release contract verification",
+                            "run_id":  47565093874,
+                            "head_sha":  "172b57fead57d5221ce2a5f4955a8500db288e7b",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47565093874"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  47565093620,
+                            "head_sha":  "172b57fead57d5221ce2a5f4955a8500db288e7b",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47565093620"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Release contract verification",
+                            "run_id":  47556077114,
+                            "head_sha":  "2101e876b0e58358dbf5f1d8c56c0cff02318a44",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47556077114"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  47556077104,
+                            "head_sha":  "2101e876b0e58358dbf5f1d8c56c0cff02318a44",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47556077104"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Apple client",
+                            "run_id":  47491075861,
+                            "head_sha":  "3be6f263862cef7fb4197e189d07554c2c768dc5",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47491075861"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Apple client",
+                            "run_id":  47486528905,
+                            "head_sha":  "02ba168e414bc0ceaaa49f6cd9055301fb46a457",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47486528905"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  47486722628,
+                            "head_sha":  "02ba168e414bc0ceaaa49f6cd9055301fb46a457",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47486722628"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  47483826524,
+                            "head_sha":  "0ff13e22d127781fd01d19fd71bd1503047041b5",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47483826524"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Apple client",
+                            "run_id":  47481528341,
+                            "head_sha":  "63ba35a6c188369e3c6fb8b68e4f924f9346c609",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47481528341"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  47480233608,
+                            "head_sha":  "d24f228c148283de88b836bb8875eb8347cf596f",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47480233608"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Apple client",
+                            "run_id":  47474117062,
+                            "head_sha":  "23863798d91f1f94ab1a2fce5fe0c56c50e33827",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47474117062"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  47473087596,
+                            "head_sha":  "23863798d91f1f94ab1a2fce5fe0c56c50e33827",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47473087596"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  47471618275,
+                            "head_sha":  "188bc0e374ed5023f8d9d3391f1fcb9d33962dbb",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47471618275"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  47437659303,
+                            "head_sha":  "25c410ea5438af5198767ef96326ad86b8c25ef7",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47437659303"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  47423363767,
+                            "head_sha":  "dff2c0a4be3689342906f9415eab382f52cbbf09",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47423363767"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Apple client",
+                            "run_id":  47400261017,
+                            "head_sha":  "4c9dcd143864336aae0177588d1cbf7e1f702482",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47400261017"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  47396446324,
+                            "head_sha":  "03b9cd66f1466d9b590b4893d0d9f40808f11e01",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47396446324"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Apple client",
+                            "run_id":  47376965903,
+                            "head_sha":  "67230316dae4af56f2c88d332fe982086e80d6fd",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47376965903"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  47376189763,
+                            "head_sha":  "bcf3e6e2d46be1fcadd7df6265fe90790b3396c2",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47376189763"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  47371641413,
+                            "head_sha":  "dd3ecf1044a0d6ab37b235ad76c454910896d613",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47371641413"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  47085373087,
+                            "head_sha":  "e1b27bdae58bc22338381801052cc50ab9351b4a",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47085373087"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  47079791075,
+                            "head_sha":  "8daeff8937d9026ff97e39f027d6add571fa4fa2",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47079791075"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  47073907562,
+                            "head_sha":  "0db4720cd9df43346ae290c9ffde5b3731f2409c",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47073907562"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  47071658719,
+                            "head_sha":  "9e81f5e94ee2c9920e97f4bacfa871c9b3dae272",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47071658719"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Release contract verification",
+                            "run_id":  46103991806,
+                            "head_sha":  "82fb109fd3360e9df4f90a16d1e2518d5787f297",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46103991806"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  45145580896,
+                            "head_sha":  "4781c3ab407167c8f1ad8f36d7e9b3fbc0ef87d5",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/45145580896"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Release contract verification",
+                            "run_id":  45145581067,
+                            "head_sha":  "4781c3ab407167c8f1ad8f36d7e9b3fbc0ef87d5",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/45145581067"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Apple client",
+                            "run_id":  45133371980,
+                            "head_sha":  "54250132cf393cca115e712b4842bffdfb983d6b",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/45133371980"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  45133316056,
+                            "head_sha":  "54250132cf393cca115e712b4842bffdfb983d6b",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/45133316056"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  45127066004,
+                            "head_sha":  "7fc52af00e17277e0989111cfed0cb5a35fcaef0",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/45127066004"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Release contract verification",
+                            "run_id":  45127065896,
+                            "head_sha":  "7fc52af00e17277e0989111cfed0cb5a35fcaef0",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/45127065896"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  45117131354,
+                            "head_sha":  "f7e4a70f58dd928957776a3e422641d3b74c441d",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/45117131354"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Mobile contract verification",
+                            "run_id":  45115919013,
+                            "head_sha":  "303e083146c980b06bc3aadd09be9d2b4c8b8c83",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/45115919013"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  45115918933,
+                            "head_sha":  "303e083146c980b06bc3aadd09be9d2b4c8b8c83",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/45115918933"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  43713121151,
+                            "head_sha":  "f512b8e8b02969ee80eb9d5878017384f26fec91",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43713121151"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Release contract verification",
+                            "run_id":  43585890178,
+                            "head_sha":  "7460c6318cd82114183c2631da0ca0a107487077",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43585890178"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  43565910015,
+                            "head_sha":  "064bc8a22af2bf213af2c558deaa372a112b0e3e",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43565910015"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Release contract verification",
+                            "run_id":  43565910111,
+                            "head_sha":  "064bc8a22af2bf213af2c558deaa372a112b0e3e",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43565910111"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Mobile contract verification",
+                            "run_id":  43565910019,
+                            "head_sha":  "064bc8a22af2bf213af2c558deaa372a112b0e3e",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43565910019"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  43350914802,
+                            "head_sha":  "efe37e130c3e0e68a9c37fceaf5495df32a09436",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43350914802"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Release contract verification",
+                            "run_id":  43350914799,
+                            "head_sha":  "efe37e130c3e0e68a9c37fceaf5495df32a09436",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43350914799"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Mobile contract verification",
+                            "run_id":  43303390856,
+                            "head_sha":  "427889cf24b69fa1719e99c2cdef3ca452013eb0",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43303390856"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Verify",
+                            "run_id":  43305405689,
+                            "head_sha":  "2aca83b92ab1ce2ec7788a289ec3e17b83bd98bd",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43305405689"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Release contract verification",
+                            "run_id":  43302064254,
+                            "head_sha":  "427889cf24b69fa1719e99c2cdef3ca452013eb0",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43302064254"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  43303411774,
+                            "head_sha":  "427889cf24b69fa1719e99c2cdef3ca452013eb0",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43303411774"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Verify",
+                            "run_id":  43271312923,
+                            "head_sha":  "8d232df4a7cb07e64e050ef4047c9bf8048c9a59",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43271312923"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Release contract verification",
+                            "run_id":  43271321059,
+                            "head_sha":  "8d232df4a7cb07e64e050ef4047c9bf8048c9a59",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43271321059"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Verify",
+                            "run_id":  43197054114,
+                            "head_sha":  "dcb38b0a579edaded147b680297792686ddbf443",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43197054114"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Mobile contract verification",
+                            "run_id":  43197060180,
+                            "head_sha":  "dcb38b0a579edaded147b680297792686ddbf443",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43197060180"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  43197067192,
+                            "head_sha":  "dcb38b0a579edaded147b680297792686ddbf443",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43197067192"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Verify",
+                            "run_id":  43196389727,
+                            "head_sha":  "7887f2e6c311cfbceb06974930d58b3fc531919f",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43196389727"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Mobile contract verification",
+                            "run_id":  43196396147,
+                            "head_sha":  "7887f2e6c311cfbceb06974930d58b3fc531919f",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43196396147"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  43196404623,
+                            "head_sha":  "7887f2e6c311cfbceb06974930d58b3fc531919f",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43196404623"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Verify",
+                            "run_id":  43188735633,
+                            "head_sha":  "1bececc29a54ed5296583a45081448d959dfe617",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43188735633"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Mobile contract verification",
+                            "run_id":  43188742398,
+                            "head_sha":  "1bececc29a54ed5296583a45081448d959dfe617",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43188742398"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  43188749259,
+                            "head_sha":  "1bececc29a54ed5296583a45081448d959dfe617",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43188749259"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Verify",
+                            "run_id":  43170623453,
+                            "head_sha":  "3664231dfb3086db3d5e8a5723d628c98f1ce56c",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43170623453"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Mobile contract verification",
+                            "run_id":  43170623438,
+                            "head_sha":  "3664231dfb3086db3d5e8a5723d628c98f1ce56c",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43170623438"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  43170623441,
+                            "head_sha":  "3664231dfb3086db3d5e8a5723d628c98f1ce56c",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43170623441"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Verify",
+                            "run_id":  43090341663,
+                            "head_sha":  "718e127e4ef9ca94cc67eddade0a63da2e41a155",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43090341663"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Mobile contract verification",
+                            "run_id":  43090341795,
+                            "head_sha":  "718e127e4ef9ca94cc67eddade0a63da2e41a155",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43090341795"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  43090341603,
+                            "head_sha":  "718e127e4ef9ca94cc67eddade0a63da2e41a155",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43090341603"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "linux-kernel-verify",
+                            "run_id":  43610259083,
+                            "head_sha":  "99bdccbe4a0e511b7a66e16008e114750488b223",
+                            "event":  "pull_request",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43610259083"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Release contract verification",
+                            "run_id":  43610259097,
+                            "head_sha":  "99bdccbe4a0e511b7a66e16008e114750488b223",
+                            "event":  "pull_request",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43610259097"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "linux-kernel-verify",
+                            "run_id":  43614907446,
+                            "head_sha":  "afaf778745cd9e96cb17946a7518c988c09e76b0",
+                            "event":  "pull_request",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43614907446"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Release contract verification",
+                            "run_id":  43614907448,
+                            "head_sha":  "afaf778745cd9e96cb17946a7518c988c09e76b0",
+                            "event":  "pull_request",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43614907448"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "linux-kernel-verify",
+                            "run_id":  43631412925,
+                            "head_sha":  "6735233ff13e1d994cc23c54b570700946d6e496",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43631412925"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Release contract verification",
+                            "run_id":  43631416287,
+                            "head_sha":  "6735233ff13e1d994cc23c54b570700946d6e496",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43631416287"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  43978088027,
+                            "head_sha":  "2417787b6e56ba1433b1a69c43496c8b3c888c13",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43978088027"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Verify",
+                            "run_id":  43979461960,
+                            "head_sha":  "bcc9a7a8bd469064d3079e2d8499c4ea49227541",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43979461960"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  43979461881,
+                            "head_sha":  "bcc9a7a8bd469064d3079e2d8499c4ea49227541",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43979461881"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Mobile contract verification",
+                            "run_id":  43979473831,
+                            "head_sha":  "bcc9a7a8bd469064d3079e2d8499c4ea49227541",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43979473831"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  43991875219,
+                            "head_sha":  "d865220eb8191415d1d2dd7cbd19d819872c0be0",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43991875219"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Release contract verification",
+                            "run_id":  43991875072,
+                            "head_sha":  "d865220eb8191415d1d2dd7cbd19d819872c0be0",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/43991875072"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  44597652014,
+                            "head_sha":  "879a770fce690a24531910a2cc9bbeeffedc75b3",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44597652014"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  44601679540,
+                            "head_sha":  "f568dfe018932301d59c4f6a1504cad12fd0a845",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44601679540"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Release contract verification",
+                            "run_id":  44601679497,
+                            "head_sha":  "f568dfe018932301d59c4f6a1504cad12fd0a845",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44601679497"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "linux-kernel-verify",
+                            "run_id":  44678300273,
+                            "head_sha":  "0e2726686abd72e5c117f9378e480f0cbd040a1f",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44678300273"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Release contract verification",
+                            "run_id":  44678300270,
+                            "head_sha":  "0e2726686abd72e5c117f9378e480f0cbd040a1f",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44678300270"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Release contract verification",
+                            "run_id":  44729605464,
+                            "head_sha":  "5ef174bf9845bfb7d63872e5dafe2d7399e7d81b",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44729605464"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  44729605187,
+                            "head_sha":  "5ef174bf9845bfb7d63872e5dafe2d7399e7d81b",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44729605187"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Windows daemon tests",
+                            "run_id":  44729605203,
+                            "head_sha":  "5ef174bf9845bfb7d63872e5dafe2d7399e7d81b",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44729605203"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Maintenance ledger",
+                            "run_id":  44729605177,
+                            "head_sha":  "5ef174bf9845bfb7d63872e5dafe2d7399e7d81b",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44729605177"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Release contract verification",
+                            "run_id":  44737114897,
+                            "head_sha":  "c6a68a4d374f494e4dfe8861891a24aaf6072c12",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44737114897"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  44737115000,
+                            "head_sha":  "c6a68a4d374f494e4dfe8861891a24aaf6072c12",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44737115000"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Maintenance ledger",
+                            "run_id":  44737114886,
+                            "head_sha":  "c6a68a4d374f494e4dfe8861891a24aaf6072c12",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44737114886"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Release contract verification",
+                            "run_id":  44748942881,
+                            "head_sha":  "d4e614b0763893946a10d4cb83ed42afec6fc15b",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44748942881"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  44748943111,
+                            "head_sha":  "d4e614b0763893946a10d4cb83ed42afec6fc15b",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44748943111"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Maintenance ledger",
+                            "run_id":  44748942895,
+                            "head_sha":  "d4e614b0763893946a10d4cb83ed42afec6fc15b",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44748942895"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  44909336522,
+                            "head_sha":  "12a0729bc54d7375989b444b1726bcbc3d735974",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44909336522"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Release contract verification",
+                            "run_id":  44909336425,
+                            "head_sha":  "12a0729bc54d7375989b444b1726bcbc3d735974",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44909336425"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Maintenance ledger",
+                            "run_id":  44909336964,
+                            "head_sha":  "12a0729bc54d7375989b444b1726bcbc3d735974",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44909336964"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  44995713916,
+                            "head_sha":  "1ade18ec86134df937ce399a88fb792ca26f20f2",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/44995713916"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Maintenance ledger",
+                            "run_id":  45083784629,
+                            "head_sha":  "ea4b9c24b4d6db4a82a14be7c721371a4f3fb6b2",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/45083784629"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "linux-kernel-verify",
+                            "run_id":  46177412290,
+                            "head_sha":  "9a33595420f688b412f0343b85fbf4849b094667",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46177412290"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "linux-kernel-verify",
+                            "run_id":  46199548140,
+                            "head_sha":  "41c4954f9609b4b2a2af1bd637310e1faf9b9dae",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46199548140"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "linux-kernel-verify",
+                            "run_id":  46219366374,
+                            "head_sha":  "cf838b153ca076b5ef564edd64284f1eb077acd4",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46219366374"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "linux-kernel-verify",
+                            "run_id":  46231918724,
+                            "head_sha":  "78447f2aeaae46f194e007e4724f4374d1c2c18a",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46231918724"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  46560738687,
+                            "head_sha":  "05cbc30db65d7ad834b331fbc65c634408d46749",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46560738687"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  46585591923,
+                            "head_sha":  "5e57dcd6d4c32a8ac1a62ce1eab2249b18a01d81",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46585591923"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  46601186795,
+                            "head_sha":  "df349e2d000691f0027511c239e09b3d6188d9de",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46601186795"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  46636575909,
+                            "head_sha":  "7e66b4adf854bec2a0736947e6a1bcaa975428b9",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46636575909"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  46688556164,
+                            "head_sha":  "110bad79b7856d22b71e937ec928cdfcddbbbfdd",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46688556164"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  46817516956,
+                            "head_sha":  "2d2bd3e575d5c7ac109b59d79d4d1a1e3724a1d4",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46817516956"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Mobile contract verification",
+                            "run_id":  46817516983,
+                            "head_sha":  "2d2bd3e575d5c7ac109b59d79d4d1a1e3724a1d4",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46817516983"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  46859444174,
+                            "head_sha":  "c717a94a2d0a711698ea969057db9fb2bf1f793f",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/46859444174"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  47031277593,
+                            "head_sha":  "b67eb99bb154cd5fd97b8e0003c7cd7673ba12f7",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47031277593"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  47110426825,
+                            "head_sha":  "17d2b2262a0441965394742b05de0ec77f81162b",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47110426825"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  47115626051,
+                            "head_sha":  "95fb0b0a4504aca2e505a3fbab61179684451267",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47115626051"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  47126076758,
+                            "head_sha":  "85623d58f2f9b23d1c0e6c931b4e15aa4fe0a537",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47126076758"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  47190445331,
+                            "head_sha":  "368e045ee78b33a68a5450ef8eca34130e168d1c",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47190445331"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  47288436755,
+                            "head_sha":  "b8073b82b297c25449817b03e2f1a33745fb9a72",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47288436755"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  47307798742,
+                            "head_sha":  "ca448c02c737cb46fb36ee0585ee575063957873",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47307798742"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  47880488842,
+                            "head_sha":  "b6a96d5ca5e9f03b9a43b4b8d3c3c6750e2c0759",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47880488842"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  47894967480,
+                            "head_sha":  "9fa8e4fd19bdad3add94fdef55e1826dca5b95bb",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47894967480"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  47999101303,
+                            "head_sha":  "910064204222a27b392ce7b8c85087d9a18b52e2",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/47999101303"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  48035905564,
+                            "head_sha":  "757ef6990f62eaf1a9ee48a2762ae38f24b29cda",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48035905564"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  48047926092,
+                            "head_sha":  "f80fef49a46036f3ab251bca0000834d0c6c45c4",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48047926092"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  48069067117,
+                            "head_sha":  "81e8ad818f0e9c16ce76780043513dcb6553be77",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48069067117"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  48089591431,
+                            "head_sha":  "ce3c6ad698d701329bdfec18f8eb45e5c85fd502",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48089591431"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  48117554946,
+                            "head_sha":  "6de3fa248616959ba1a0939362eef546402ecfc8",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48117554946"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  48150135127,
+                            "head_sha":  "2510e3211c66afeb90903e9e14387bdec5c58574",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48150135127"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  48162003594,
+                            "head_sha":  "57491b0743e6bf067ffb7c3d97c735c83a902e4c",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48162003594"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  48175093357,
+                            "head_sha":  "a1b02134f1ae073b721d7f3114d6f4eb5db3d42e",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48175093357"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  48194471927,
+                            "head_sha":  "742e7ce93ace615197e86255c11c56c7cfc8fcc2",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48194471927"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  48208254424,
+                            "head_sha":  "256d65aa7d3056a6f3bf583dab024767b7529f5b",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48208254424"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  48214053441,
+                            "head_sha":  "75e088ed2990940aa0a58016115509c849c6a599",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48214053441"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  48231998840,
+                            "head_sha":  "26d80e1026acc74733b692c610bece48cae535dc",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48231998840"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  48249579384,
+                            "head_sha":  "c35a7b6cec54168dff05dc5a63f9101b78eaacf9",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48249579384"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "Android Core ARM64",
+                            "run_id":  48260397619,
+                            "head_sha":  "60acb10dbd25ba0ec097b87bdafd923168dc0aa2",
+                            "event":  "push",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48260397619"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "SFA APK release",
+                            "run_id":  48484097295,
+                            "head_sha":  "82a7bed052b77f71892766595f395d02a6a82643",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48484097295"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "SFA APK release",
+                            "run_id":  48487205471,
+                            "head_sha":  "05d880d744d3a7d3e294cc41c80e133d993e103e",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48487205471"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "SFA APK release",
+                            "run_id":  48490258300,
+                            "head_sha":  "f7d7b6a95de0eb33cdcd5dd953f0827bf6010377",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48490258300"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "SFA APK release",
+                            "run_id":  48494910810,
+                            "head_sha":  "41bfae8614252cb046ea38ee847cdbbe3e7fe0f6",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48494910810"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "SFA APK release",
+                            "run_id":  48499110188,
+                            "head_sha":  "418ca231c69ab3a54132d0a3d1a111be2effa747",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48499110188"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "SFA APK release",
+                            "run_id":  48508155890,
+                            "head_sha":  "4928dc34db73f62b9153a2917585937f8a2e95a3",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48508155890"
+                        },
+                        {
+                            "repo":  "Piggy-Cat-bit-shadow/JiejieBox",
+                            "workflow":  "SFA APK release",
+                            "run_id":  48516004217,
+                            "head_sha":  "b8bb06b88a952463031f5c38c92a89145ceaf6a7",
+                            "event":  "workflow_dispatch",
+                            "conclusion":  "success",
+                            "url":  "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48516004217"
+                        }
+                    ],
+    "child_runs":  [
+
+                   ],
+    "observed_tips":  [
+                          {
+                              "repo":  "Piggy-Cat-bit-shadow/sing",
+                              "branch":  "dev",
+                              "tip":  "dd446587d3fa13cfb6359383ee17e963af377124",
+                              "pin":  "dd446587d3fa",
+                              "relation":  "identical",
+                              "policy":  "update",
+                              "observed_at":  "2026-12-09",
+                              "note":  "0.1.59 candidate: the LazyConn/UoT tests (0b1cc6d) close the acceptance caveat. 2026-12-09 read-back: `git ls-remote https://github.com/Piggy-Cat-bit-shadow/sing refs/heads/dev` returns dd446587d3fa13cfb6359383ee17e963af377124, which is the pin in go.mod, so the relation is `identical`. The `behind` written by 2bfde666e was a record error (tip and pin were the same commit); it also made check-pin-runs print a false NOTE."
+                          },
+                          {
+                              "repo":  "Piggy-Cat-bit-shadow/sing-tun",
+                              "branch":  "dev",
+                              "tip":  "499a8eb5a40fc76dc36fe09a8935bc1d792f18d2",
+                              "pin":  "499a8eb5a40f",
+                              "relation":  "identical",
+                              "policy":  "update",
+                              "observed_at":  "2026-12-04",
+                              "note":  "Debt round pin chain: the one commit the pin was behind by adds two tests only (+765 lines, no product file), so the release-freeze gate stops reading behind for a reason this round cannot act on. Consumed by go.mod, test/go.mod and the source lock at 061ebfce9bc4. Coverage of this pin set still needs a Verify run at the commit that carries this file."
+                          },
+                          {
+                              "repo":  "Piggy-Cat-bit-shadow/sing-quic",
+                              "branch":  "main",
+                              "tip":  "b1bdd25bdc71b90ac430bef4246be34c9196c539",
+                              "pin":  "b1bdd25bdc71",
+                              "relation":  "identical",
+                              "policy":  "update",
+                              "observed_at":  "2026-12-03",
+                              "note":  "Lifted: the TUIC service authenticates against one immutable user table, so a credential reload can no longer be observed half-updated; and the module resolves a quic-go that actually has quic.PacketInfo, so it builds outside a consumer replace."
+                          },
+                          {
+                              "repo":  "Piggy-Cat-bit-shadow/quic-go",
+                              "branch":  "sagernet",
+                              "tip":  "5dcec28705e3ad88b3cb66c27d9f4b5f2214eea5",
+                              "pin":  "5dcec28705e3",
+                              "relation":  "identical",
+                              "policy":  "update",
+                              "observed_at":  "2026-12-02",
+                              "note":  "0.1.59 candidate: b400 plus the stale msgx-stub deletion that fixes the linux/arm64 build."
+                          },
+                          {
+                              "repo":  "Piggy-Cat-bit-shadow/utls",
+                              "branch":  "main",
+                              "tip":  "66ffa90de8c2a77142b372d0cb021d61d9e582bd",
+                              "pin":  "66ffa90de8c2",
+                              "relation":  "identical",
+                              "policy":  "update",
+                              "observed_at":  "2026-12-04",
+                              "note":  "Debt round pin chain: the one commit the pin was behind by edits UPSTREAM.md only (documentation), so the freeze gate stops reading behind without changing a single built byte. Consumed by go.mod, test/go.mod and the source lock at 66ffa90de8c2. Coverage of this pin set still needs a Verify run at the commit that carries this file."
+                          },
+                          {
+                              "repo":  "Piggy-Cat-bit-shadow/wireguard-go",
+                              "branch":  "awg3-inject",
+                              "tip":  "6e9469b264c1e8b6add120dcca4270f98e24f33e",
+                              "pin":  "6e9469b264c1",
+                              "relation":  "identical",
+                              "policy":  "controlled",
+                              "observed_at":  "2026-12-03",
+                              "note":  "Lifted with the tailscale v1.106.1 migration: the new Read(slab) and ReceiveFunc interfaces are adapted in transport/wireguard and protocol/tailscale, and the fork declares the message-type constants untyped so tailscale can compare a raw byte."
+                          },
+                          {
+                              "repo":  "Piggy-Cat-bit-shadow/sing-anytls",
+                              "branch":  "main",
+                              "tip":  "63e840ef247fd5a40914152883427bd13a76c821",
+                              "pin":  "63e840ef247f",
+                              "relation":  "identical",
+                              "policy":  "update",
+                              "observed_at":  "2026-12-05",
+                              "note":  "0.1.59 candidate: ancestry-only merge; no tree change."
+                          },
+                          {
+                              "repo":  "Piggy-Cat-bit-shadow/mieru",
+                              "branch":  "main",
+                              "tip":  "68aa038ab5823cc4038f6048eae90083f9673666",
+                              "pin":  "68aa038ab582",
+                              "relation":  "identical",
+                              "policy":  "update",
+                              "observed_at":  "2026-12-02",
+                              "note":  "0.1.59 收尾闭环：pin 移到 68aa038ab582，修复「关闭中的 stream 会话仍把被拒 payload 记账并投递」（sing-box TestReceiveQuotaCloseReleasesAParkedReader 由 1/4 失败变为 12/12 通过）。"
+                          },
+                          {
+                              "repo":  "Piggy-Cat-bit-shadow/cronet-go",
+                              "branch":  "go",
+                              "tip":  "956013155a1e9febc6ac7650e34df276c55451a6",
+                              "pin":  "956013155a1e",
+                              "relation":  "identical",
+                              "policy":  "controlled",
+                              "observed_at":  "2026-12-03",
+                              "note":  "The generated line was rebuilt after 2026-11-28; the 0.1.60 candidate adopts it (owner decision) instead of merging two generated lines. run 47031277593 is the Android Core ARM64 workflow (job Android ARM64 core, head b67eb99bb, success): it built the Android arm64 core only, not the 29 native archives. This pin 956013155a1e changes module metadata only (31 go.mod/go.sum files, zero archives); the five product slices remain those rebuilt at 4c96192, with windows_amd64 rebuilt at 0a08bed."
+                          },
+                          {
+                              "repo":  "Piggy-Cat-bit-shadow/sing-box-for-apple",
+                              "branch":  "main",
+                              "tip":  "28d68283b97b2205b607fe0d47625435fba0d634",
+                              "pin":  "28d68283b97b2205b607fe0d47625435fba0d634",
+                              "relation":  "identical",
+                              "policy":  "update",
+                              "observed_at":  "2026-12-09",
+                              "note":  "Apple pin moved 06ea0f37 -\u003e 28d68283b by user decision (2026-12-09). The move is a pin fact, not a platform verification: the SFM native-TUN rebuild and re-verification on the new SHA require a macOS host and have NOT been done. Anything that depends on the Apple platform behaviour of 28d68283b is still UNVERIFIED until that rebuild is recorded."
+                          },
+                          {
+                              "repo":  "Piggy-Cat-bit-shadow/sing-box-for-android",
+                              "branch":  "main",
+                              "tip":  "850bedfa7ad12362d3683006ae0a1b16667a82da",
+                              "pin":  "850bedfa7ad12362d3683006ae0a1b16667a82da",
+                              "relation":  "identical",
+                              "policy":  "update",
+                              "observed_at":  "2026-12-10",
+                              "note":  "Android thorough-fix final candidate: rejected-credential clearing (next apply recovers), pre-registration cancel tombstone, cancellable apply, first-session recheck, Binder epoch, start generation before dispatch, reload retention, loaded-core identity, restored upstream mark. Producer 897aa065f (ARM64 48506577555, x86_64 48506584100)."
+                          },
+                          {
+                              "repo":  "Piggy-Cat-bit-shadow/sing-box-for-desktop",
+                              "branch":  "main",
+                              "tip":  "7b682595fa982d1393cba14fb2edf24bf04eda4b",
+                              "pin":  "7b682595fa982d1393cba14fb2edf24bf04eda4b",
+                              "relation":  "identical",
+                              "policy":  "report",
+                              "observed_at":  "2026-11-28",
+                              "note":  "The pin now tracks main (cbd27f73d7 -\u003e 7b682595fa, five commits: version records plus the Linux package rename to sfl and the removal of the /usr/bin/sing-box link). Windows and macOS payloads are unchanged by those five; the Linux package name and that unlink are the visible change, so the next desktop build should assert ACTUAL == 7b682595fa."
+                          },
+                          {
+                              "repo":  "Piggy-Cat-bit-shadow/sing-box-dashboard",
+                              "branch":  "main",
+                              "tip":  "63a68d8cb2a7e18494b4022c70bbef2e5753014e",
+                              "pin":  "63a68d8cb2a7e18494b4022c70bbef2e5753014e",
+                              "relation":  "identical",
+                              "policy":  "report",
+                              "observed_at":  "2026-11-28",
+                              "note":  "Follows the Desktop pin; read by kernel-release\u0027s freeze with submodules checked out."
+                          }
+                      ],
+    "not_covered":  [
+                        {
+                            "pin":  "nested:clients/desktop:dashboard",
+                            "why":  "verify.yml checks out no submodules, so the nested gitlink inside clients/desktop cannot be read on a push",
+                            "checked_by":  {
+                                               "workflow":  "kernel-release.yml",
+                                               "job":  "freeze"
+                                           }
+                        }
+                    ]
 }
