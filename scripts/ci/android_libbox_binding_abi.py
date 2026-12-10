@@ -78,6 +78,14 @@ def verify_additional_producers(binding, lock, record_paths=None, provenance_pat
         commit = str(record.get("commit", ""))
         if not SHA_RE.match(commit):
             problems.append("%s: commit is not a 40-hex revision: %r" % (label, commit))
+        binding_version = str((binding.get("producer") or {}).get("version", ""))
+        record_version = str(record.get("version", ""))
+        if record_version != binding_version:
+            problems.append("%s: record version %r != binding version %r"
+                            % (label, record_version, binding_version))
+        if binding_version and lock.get("coreVersionX8664", "") != binding_version:
+            problems.append("%s: lock coreVersionX8664=%r, binding version=%r"
+                            % (label, lock.get("coreVersionX8664", ""), binding_version))
         for field in ("run_id", "run_attempt"):
             if not str(record.get(field, "")).isdigit():
                 problems.append("%s: %s is not numeric: %r" % (label, field, record.get(field)))

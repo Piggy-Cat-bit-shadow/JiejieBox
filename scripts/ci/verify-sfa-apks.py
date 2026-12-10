@@ -303,6 +303,18 @@ def verify_build(args):
         if packaged != expected:
             fail("%s lib/%s/libbox.so is not the frozen AAR's jni/%s/libbox.so"
                  % (os.path.basename(apk), abi, abi))
+        if version.encode() not in packaged:
+            fail("%s libbox.so does not carry the release version atom %s"
+                 % (os.path.basename(apk), version))
+        producer_commit = str((binding.get("producer") or {}).get("commit", ""))
+        if abi != "arm64-v8a":
+            for extra in binding.get("additional_producers") or []:
+                if str(extra.get("abi", "")).endswith(abi):
+                    producer_commit = str(extra.get("commit", ""))
+                    break
+        if producer_commit and producer_commit.encode() not in packaged:
+            fail("%s libbox.so does not carry the producer commit %s"
+                 % (os.path.basename(apk), producer_commit))
         packaged_sha = hashlib.sha256(packaged).hexdigest()
         aar_sha = hashlib.sha256(expected).hexdigest()
 

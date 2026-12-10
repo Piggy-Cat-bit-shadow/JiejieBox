@@ -36,7 +36,7 @@
     "and the gitlinks, the lock snapshots them, and `pin`/`head_sha` here only say which run or",
     "observation was about which revision."
   ],
-  "recorded_at": "2026-12-08",
+  "recorded_at": "2026-12-10",
   "parent_runs": [
     {
       "repo": "Piggy-Cat-bit-shadow/JiejieBox",
@@ -1288,6 +1288,15 @@
       "event": "push",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48260397619"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "SFA APK release",
+      "run_id": 48484097295,
+      "head_sha": "82a7bed052b77f71892766595f395d02a6a82643",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48484097295"
     }
   ],
   "child_runs": [],
@@ -1395,12 +1404,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "860f717414d4d298ec1172c421847dcdba915df1",
-      "pin": "860f717414d4d298ec1172c421847dcdba915df1",
+      "tip": "d0172857d0643c006784e817466006ead800baa1",
+      "pin": "d0172857d0643c006784e817466006ead800baa1",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-09",
-      "note": "Android 0.1.60 candidate. R1-02 round three closes the remaining routes to HTTP/2 after Close (early branch, cordoned body release, retry entry). Producer 871e363d7b4 / run 48159937567 rebuilt the AARs."
+      "observed_at": "2026-12-10",
+      "note": "Android thorough-fix candidate: explicit Root preparation, loaded-core identity, restored upstream launcher mark, refused-reload retention and Binder generation. AAR producer e9e308283; the new signed APK run is recorded after it runs."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",

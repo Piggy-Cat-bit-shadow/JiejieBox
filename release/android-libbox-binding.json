@@ -69,16 +69,16 @@
     "path": "clients/android",
     "repository": "Piggy-Cat-bit-shadow/sing-box-for-android",
     "branch": "main",
-    "commit": "3b349520a322595cdc4a66701c6e2c12bb620723",
+    "commit": "d0172857d0643c006784e817466006ead800baa1",
     "lock": "libbox.lock.properties",
     "lock_sha256": "f2efc893ed610b23d57364eaa012dd91787509d2ccf917f731075aa631262217"
   },
   "build_inputs": {
-    "count": 2822,
-    "digest": "004433c0741c87c1bb64f7857c0b9389ed59022de55e509850bfbf1a159935be",
-    "selection": "fail-closed over the root module: tests and fixtures, the test/ module, client submodules, release/ and scripts/ bookkeeping, docs/ and markdown/licence text are excluded; native sources anywhere outside clients/ are included because a cgo file can include a header from any tree; plus the client NDK pin by value. Cross-checked with go list -deps and a //go:embed scan for both profiles.",
-    "source_count": 2821,
-    "source_digest": "d4053c488d238b9aeffd0c60132d5b504ab12ea363be8ecdbede08f8f8202ee9"
+    "count": 2823,
+    "digest": "f7326f6208a4a50a15c435b8649dad30bee4258ddceba1dcf9e3abcfbad65ade",
+    "selection": "fail-closed over the root module: tests and fixtures, the test/ module, client submodules, release/ and scripts/ bookkeeping, docs/ and markdown/licence text are excluded; native sources anywhere outside clients/ are included because a cgo file can include a header from any tree; plus the client NDK pin by value. Cross-checked with go list -deps and a //go:embed scan for both profiles. The pinned release/JIEJIE_VERSION is included: the embedded version is a build input, not a display hint.",
+    "source_count": 2822,
+    "source_digest": "2566760031d84a990837d6261aac3eed63c6dc94dca23388632297b4cc7ef154"
   },
   "additional_producers": [
     {
@@ -129,10 +129,10 @@
         }
       ],
       "build_inputs": {
-        "count": 2822,
-        "digest": "004433c0741c87c1bb64f7857c0b9389ed59022de55e509850bfbf1a159935be",
-        "source_count": 2821,
-        "source_digest": "d4053c488d238b9aeffd0c60132d5b504ab12ea363be8ecdbede08f8f8202ee9"
+        "count": 2823,
+        "digest": "f7326f6208a4a50a15c435b8649dad30bee4258ddceba1dcf9e3abcfbad65ade",
+        "source_count": 2822,
+        "source_digest": "2566760031d84a990837d6261aac3eed63c6dc94dca23388632297b4cc7ef154"
       },
       "lock_keys": {
         "coreCommit": "coreCommitX8664",

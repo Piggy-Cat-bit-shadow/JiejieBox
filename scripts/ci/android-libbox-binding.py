@@ -166,7 +166,7 @@ def is_build_input(path):
     """
     if path_is_metadata(path):
         return False
-    if path in (BINDING_PATH, WORKFLOW_PATH, "go.mod", "go.sum"):
+    if path in (BINDING_PATH, WORKFLOW_PATH, "release/JIEJIE_VERSION", "go.mod", "go.sum"):
         return True
     if path.endswith("_test.go"):
         return False
@@ -244,6 +244,8 @@ def binding_shape(binding):
     consumer = binding.get("consumer") or {}
     if not SHA_RE.match(str(producer.get("commit", ""))):
         problems.append("producer.commit is not a 40-hex revision: %r" % producer.get("commit"))
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", str(producer.get("version", ""))):
+        problems.append("producer.version is not a normalized X.Y.Z version: %r" % producer.get("version"))
     if not str(producer.get("run_id", "")).isdigit():
         problems.append("producer.run_id is not numeric: %r" % producer.get("run_id"))
     if not str(producer.get("run_attempt", "")).isdigit():
@@ -307,6 +309,18 @@ def verify(root, binding_path, client_tree, manifest_path, aar_path, legacy_aar_
     p_commit = producer["commit"].lower()
     c_commit = consumer["commit"].lower()
 
+    # The explicit embedded version is a frozen build input, not a display hint. It must be the
+    # release tree's version and the same one the producer's records carry.
+    binding_version = str(producer.get("version", ""))
+    try:
+        with open(os.path.join(root, "release", "JIEJIE_VERSION"), encoding="utf-8") as handle:
+            tree_version = handle.read().strip()
+        check("release/JIEJIE_VERSION is a normalized version", bool(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", tree_version)), tree_version)
+        check("the binding version is release/JIEJIE_VERSION", binding_version == tree_version,
+              "binding=%r tree=%r" % (binding_version, tree_version))
+    except OSError as exc:
+        check("release/JIEJIE_VERSION is readable", False, str(exc))
+
     if expected_producer:
         check("the binding names the producer the release expects", p_commit == expected_producer.lower(),
               "binding=%s expected=%s" % (p_commit, expected_producer))
@@ -343,6 +357,9 @@ def verify(root, binding_path, client_tree, manifest_path, aar_path, legacy_aar_
                   sha256_bytes(lock_bytes) == consumer["lock_sha256"],
                   "disk=%s binding=%s" % (sha256_bytes(lock_bytes), consumer["lock_sha256"]))
             lock = read_properties(lock_path)
+            check("the client lock pins the bound version",
+                  lock.get("coreVersion", "") == binding_version,
+                  "lock=%s binding=%s" % (lock.get("coreVersion", ""), binding_version))
             check("the client lock pins the bound producer",
                   lock.get("coreCommit", "").lower() == p_commit,
                   "lock=%s producer=%s" % (lock.get("coreCommit", ""), p_commit))
@@ -371,6 +388,9 @@ def verify(root, binding_path, client_tree, manifest_path, aar_path, legacy_aar_
         check("the producer manifest names the bound attempt",
               str(manifest.get("run_attempt", "")) == str(producer["run_attempt"]),
               "manifest=%s binding=%s" % (manifest.get("run_attempt"), producer["run_attempt"]))
+        check("the producer manifest names the bound version",
+              str(manifest.get("core_version", "")) == binding_version,
+              "manifest=%s binding=%s" % (manifest.get("core_version"), binding_version))
         if manifest_paths.get("sha256"):
             check("the producer manifest is the file the binding names",
                   sha256_file(manifest_path) == manifest_paths["sha256"],
