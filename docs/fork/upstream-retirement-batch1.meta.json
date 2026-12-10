@@ -3,22 +3,25 @@
   "method": "git patch-id --stable, equality of stable patch-ids",
   "note": "A fork commit absent from this file has no upstream commit with an equal stable patch-id at upstream_tip. That is a measurement, not an assumption - provided the commit is within the population, which check-upstream-retirement.py verifies.",
   "originally_generated_at": "2026-11-13",
-  "pairs": 203,
+  "pairs": 171,
   "population": "every non-merge commit reachable from population_commit; batch 1 emitted a stable patch-id for each and intersected the set with the upstream tip's",
   "population_commit": "ddae30cc1e72380051d63d5d3a1474906eacceca",
-  "recorded_by": "round 09 batch 1 (see package evidence q47_upstream_retirement_round09.txt); re-measured at the current upstream tip by the 0.1.57 ledger maintenance pass (2026-11-29)",
-  "remeasured_at": "2026-11-29",
+  "recorded_by": "re-measured at the current upstream tip by the 2026-12-10 upstream-sync round (the tip moved again: the previous record was taken at 64417bc8e802)",
+  "remeasured_at": "2026-12-10",
   "remeasurement": {
     "criterion": "one pair for every fork commit reachable from population_commit whose stable patch-id equals that of a different-SHA non-merge upstream commit reachable from upstream_tip; the previously recorded upstream commit is kept when it still carries that patch, otherwise the equal one is named",
-    "method_check": "re-deriving this criterion at the previous tip yields 221 pairs that contain every one of the 218 recorded pairs (added 3, removed 0), so the criterion matches batch 1's; the count difference is the rewritten upstream, not a changed rule",
-    "patch_id_cross_check": "89 commits compared against `git show <c> | git patch-id --stable`, 0 mismatch(es)",
-    "previous_pairs": 218,
-    "previous_upstream_tip": "a13dbe1f785f66c86acbf3985c33fdafea0cbfd6",
-    "recorded_upstream_commits_no_longer_reachable_from_tip": 175,
-    "recorded_upstream_commits_still_reachable_from_tip": 43,
-    "why": "upstream/testing was rewritten between the two tips: a13dbe1f785f is not an ancestor of 64417bc8e802 (merge-base b33a1a5c6b8d), so batch 1's recorded upstream commits cannot all be carried forward and the pairs had to be re-derived, not re-pointed. Of the 218 recorded fork commits, 177 still have an equal-patch-id upstream commit (some at a new SHA) and 41 no longer do; 26 fork commits gained an equivalent patch at the new tip."
+    "method": "git log -p --no-merges --format='commit %H' <tip> | git patch-id --stable, one pass per population, then an exact patch-id intersection",
+    "previous_pairs": 203,
+    "previous_upstream_tip": "64417bc8e802367a2fb25edaddf6dee06bbed29c",
+    "pairs_kept_at_their_previous_commit": 46,
+    "pairs_repointed_to_the_equal_patch_at_the_new_tip": 125,
+    "fork_commits_added": 0,
+    "fork_commits_removed": 32,
+    "why": "upstream/testing was rewritten again between 2026-11-29 and 2026-12-10 (the 2026-12-07 20:11 rewrite), so the recorded upstream commits are no longer all reachable from the new tip and the pairs had to be re-derived from patch-ids rather than re-pointed blindly.",
+    "upstream_population_non_merge_commits": 3138,
+    "fork_population_commits_with_a_patch_id": 6726
   },
   "schema": 1,
   "unresolved": 0,
-  "upstream_tip": "64417bc8e802367a2fb25edaddf6dee06bbed29c"
+  "upstream_tip": "bbfdc9d5c06c8ac4223f8331de6e0e36f48072a1"
 }
