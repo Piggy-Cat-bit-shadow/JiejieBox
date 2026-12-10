@@ -32,12 +32,17 @@ type handoffTestPlatform struct {
 	// prepareResult is what the explicit Root preparation returns; zero is "ready". The default
 	// zero is harmless because the daemon only asks on Android (the tests that exercise the Root
 	// path set this and platformAutoRedirectPreparationOS).
-	prepareResult int32
-	prepareCalls  int
+	prepareResult  int32
+	prepareResults []int32
+	prepareCalls   int
 }
 
 func (p *handoffTestPlatform) PreparePlatformAutoRedirect() (int32, error) {
+	index := p.prepareCalls
 	p.prepareCalls++
+	if index < len(p.prepareResults) {
+		return p.prepareResults[index], nil
+	}
 	return p.prepareResult, nil
 }
 

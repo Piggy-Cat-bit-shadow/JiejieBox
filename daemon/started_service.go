@@ -902,6 +902,12 @@ func (s *StartedService) preparePlatformAutoRedirect(options option.Options) (st
 	if err := tun.PreparePlatformAutoRedirect(platformInterface, token); err != nil {
 		return "", nil, E.Cause(err, "prepare root auto-redirect")
 	}
+	// The preparation and the teardown are separated by more than a token: a Root Binder can die
+	// in between. Re-ask the platform before returning to the caller, whose next step is closing
+	// the healthy instance.
+	if err := tun.RecheckPreparedPlatformAutoRedirect(platformInterface, token); err != nil {
+		return "", nil, E.Cause(err, "recheck root auto-redirect")
+	}
 	return token, func() {
 		tun.ReleasePreparedPlatformAutoRedirect(platformInterface, token)
 	}, nil

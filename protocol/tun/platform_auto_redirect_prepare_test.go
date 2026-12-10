@@ -173,6 +173,32 @@ func TestReleasedPreparationIsNotConsumed(t *testing.T) {
 	require.ErrorContains(t, err, "not prepared for this start")
 }
 
+// TestRecheckKeepsAReadyAnswer pins the path where the Binder is still alive: the pre-teardown
+// recheck must not consume the answer the constructor is about to read.
+func TestRecheckKeepsAReadyAnswer(t *testing.T) {
+	forceAndroidPreparedPath(t, 2000)
+	platformInterface := &platformPreparerFake{platformProbeFake: &platformProbeFake{}, code: platformAutoRedirectPrepared}
+	require.NoError(t, PreparePlatformAutoRedirect(platformInterface, "prepare:test:9"))
+	require.NoError(t, RecheckPreparedPlatformAutoRedirect(platformInterface, "prepare:test:9"))
+	capability, err := consumePreparedPlatformAutoRedirect(platformInterface, "prepare:test:9")
+	require.NoError(t, err)
+	require.NotNil(t, capability)
+	platformAutoRedirectCache.release(capability)
+}
+
+// TestRecheckRejectsAStaleReady is the Binder-death window: the first preparation was ready, but
+// the recheck sees the Root service gone. The close-old step must not proceed.
+func TestRecheckRejectsAStaleReady(t *testing.T) {
+	forceAndroidPreparedPath(t, 2000)
+	platformInterface := &platformPreparerFake{platformProbeFake: &platformProbeFake{}, code: platformAutoRedirectPrepared}
+	require.NoError(t, PreparePlatformAutoRedirect(platformInterface, "prepare:test:10"))
+	platformInterface.code = platformAutoRedirectBinderFell
+	err := RecheckPreparedPlatformAutoRedirect(platformInterface, "prepare:test:10")
+	require.ErrorContains(t, err, "Root service disconnected")
+	_, err = consumePreparedPlatformAutoRedirect(platformInterface, "prepare:test:10")
+	require.ErrorContains(t, err, "not prepared for this start")
+}
+
 // TestAndroidRootProcessKeepsTheInternalPath pins the other side of the gate: a CLI-style process
 // that really runs as uid 0 can still use sing-tun's internal redirect. It must not be forced
 // through the app's preparation path, and it must not call the preparer.

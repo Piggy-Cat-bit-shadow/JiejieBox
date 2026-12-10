@@ -976,6 +976,51 @@ func consumePreparedPlatformAutoRedirect(platformInterface adapter.PlatformInter
 	return capability, nil
 }
 
+// RecheckPreparedPlatformAutoRedirect re-asks the platform immediately before the daemon closes
+// the healthy instance. The first preparation can be seconds old; a Binder that died or was
+// replaced in between must not let the close proceed on a stale answer. The recheck keeps the
+// prepared answer only if the platform still returns ready for the same token.
+func RecheckPreparedPlatformAutoRedirect(platformInterface adapter.PlatformInterface, token string) error {
+	if platformInterface == nil {
+		return E.New("platform auto-redirect: no platform interface")
+	}
+	if token == "" {
+		return E.New("root auto-redirect was not prepared for this start: no preparation token")
+	}
+	if reflect.TypeOf(platformInterface).Comparable() {
+		platformAutoRedirectCache.access.Lock()
+		capability := platformAutoRedirectCache.entries[platformInterface]
+		if capability == nil || !capability.prepared || capability.preparedToken != token {
+			platformAutoRedirectCache.access.Unlock()
+			return E.New("root auto-redirect was not prepared for this start")
+		}
+		platformAutoRedirectCache.access.Unlock()
+	}
+	var (
+		code int32
+		err  error
+	)
+	if preparer, isPreparer := platformInterface.(platformAutoRedirectPreparer); isPreparer {
+		code, err = preparer.PreparePlatformAutoRedirect()
+	} else {
+		if platformInterface.UsePlatformAutoRedirect() {
+			code = platformAutoRedirectPrepared
+		} else {
+			code = platformAutoRedirectNoRoot
+		}
+	}
+	if err == nil && code == platformAutoRedirectPrepared {
+		return nil
+	}
+	if err == nil {
+		err = platformAutoRedirectPreparationError(code)
+	} else {
+		err = E.Cause(err, "recheck root auto-redirect")
+	}
+	ReleasePreparedPlatformAutoRedirect(platformInterface, token)
+	return err
+}
+
 // ReleasePreparedPlatformAutoRedirect clears a preparation that was not consumed by a
 // constructor. It is deliberately a no-op after consumption: the capability reference is then
 // owned by the Inbound and released by Inbound.Close.
