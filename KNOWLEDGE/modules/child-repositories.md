@@ -69,14 +69,14 @@ Go 依赖：                sing / sing-tun / sing-quic / quic-go / utls / wireg
 
 | 模块 / 路径 | 仓库 | 当前 pin（`release/source-lock.json`） |
 |---|---|---|
-| `github.com/sagernet/sing` | `Piggy-Cat-bit-shadow/sing` | `dd446587d3fa` |
-| `github.com/sagernet/sing-tun` | `Piggy-Cat-bit-shadow/sing-tun` | `499a8eb5a40f` |
-| `github.com/sagernet/sing-quic` | `Piggy-Cat-bit-shadow/sing-quic` | `b1bdd25bdc71` |
+| `github.com/sagernet/sing` | `Piggy-Cat-bit-shadow/sing` | `0f5cce423b37` |
+| `github.com/sagernet/sing-tun` | `Piggy-Cat-bit-shadow/sing-tun` | `2be4bddf0b97` |
+| `github.com/sagernet/sing-quic` | `Piggy-Cat-bit-shadow/sing-quic` | `fc25c33986b6` |
 | `github.com/sagernet/quic-go` | `Piggy-Cat-bit-shadow/quic-go` | `5dcec28705e3` |
 | `github.com/metacubex/utls` | `Piggy-Cat-bit-shadow/utls` | `66ffa90de8c2` |
 | `github.com/sagernet/wireguard-go` | `Piggy-Cat-bit-shadow/wireguard-go` | `6e9469b264c1` |
 | `github.com/sagernet/sing-anytls` | `Piggy-Cat-bit-shadow/sing-anytls` | `63e840ef247f` |
-| `github.com/enfein/mieru/v3` | `Piggy-Cat-bit-shadow/mieru` | `68aa038ab582` |
+| `github.com/enfein/mieru/v3` | `Piggy-Cat-bit-shadow/mieru` | `9b14c1f845b8` |
 | `github.com/sagernet/cronet-go` | `Piggy-Cat-bit-shadow/cronet-go` | `956013155a1e` |
 | `github.com/sagernet/cronet-go/all` | `Piggy-Cat-bit-shadow/cronet-go` | `956013155a1e` |
 | `clients/apple` | `Piggy-Cat-bit-shadow/sing-box-for-apple` | `28d68283b97b2205b607fe0d47625435fba0d634` |
