@@ -19,7 +19,7 @@
 | 模块 | pin | 说明 |
 |---|---|---|
 | `github.com/sagernet/sing` | `0f5cce423b37` | 内容合并：真实合并 `de294b3b5cc2`，behind 0 |
-| `github.com/sagernet/sing-tun` | `2be4bddf0b97` | 内容合并：上游两代之间净差 11 文件，再叠受守卫的祖先合并 `2be4bdd`，behind 0；本轮 81 行台账取代 sing-tun-107 台账 |
+| `github.com/sagernet/sing-tun` | `b120e477fbb6` | 内容合并：上游两代之间净差 11 文件 + 受守卫的祖先合并，再叠一处修复（VNET_HDR 探测仅在请求 GSO 时执行，上游把它做成了对所有继承 fd 致命）；behind 0 |
 | `github.com/sagernet/sing-quic` | `fc25c33986b6` | 内容合并：真实合并 `a512d1004402`，behind 0 |
 | `github.com/sagernet/quic-go` | `5dcec28705e3` | 内容合并（169 文件） |
 | `github.com/metacubex/utls` | `66ffa90de8c2` | behind 0，无需合并 |

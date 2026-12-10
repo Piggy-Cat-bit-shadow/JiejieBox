@@ -41,6 +41,42 @@
     {
       "repo": "Piggy-Cat-bit-shadow/JiejieBox",
       "workflow": "linux-netns-verify",
+      "run_id": 48585267523,
+      "head_sha": "51c7e1cc74253df0cb207f6664c969ca065bbeda",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48585267523"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
+      "run_id": 48585268043,
+      "head_sha": "51c7e1cc74253df0cb207f6664c969ca065bbeda",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48585268043"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Release contract verification",
+      "run_id": 48585268430,
+      "head_sha": "51c7e1cc74253df0cb207f6664c969ca065bbeda",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48585268430"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Mobile contract verification",
+      "run_id": 48585267382,
+      "head_sha": "51c7e1cc74253df0cb207f6664c969ca065bbeda",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48585267382"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "linux-netns-verify",
       "run_id": 48573488967,
       "head_sha": "890132b5a242e4492407836ee393dbbfcee9af77",
       "event": "push",
@@ -1404,12 +1440,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
-      "tip": "2be4bddf0b97186d2d32849689c1c07f425021f6",
-      "pin": "2be4bddf0b97",
+      "tip": "b120e477fbb6ec4b2916993bd0d235cfa257d856",
+      "pin": "b120e477fbb6",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-10",
-      "note": "2026-12-10 upstream-sync round: the fork's branch tip is this commit and go.mod/test/go.mod consume it through the replace, so the relation is identical by construction. "
+      "note": "2026-12-10 upstream-sync round: the pin was moved once more after the Mobile gate found the external-descriptor VNET_HDR probe was fatal for a socketpair; the tip is this commit and the replace consumes it."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
