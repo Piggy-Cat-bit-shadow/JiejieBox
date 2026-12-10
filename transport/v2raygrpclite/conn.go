@@ -104,6 +104,10 @@ func (c *GunConn) read(b []byte) (n int, err error) {
 func (c *GunConn) Write(b []byte) (n int, err error) {
 	varLen := varbin.UvarintLen(uint64(len(b)))
 	buffer := buf.NewSize(6 + varLen + len(b))
+	// The buffer is allocated for one write and never handed to the caller, so the write path owns
+	// it. Without this the pool's buffer is lost on every call - upstream fixed the same leak in
+	// 61c433762 while unifying the transport.
+	defer buffer.Release()
 	header := buffer.Extend(6 + varLen)
 	header[0] = 0x00
 	binary.BigEndian.PutUint32(header[1:5], uint32(1+varLen+len(b)))

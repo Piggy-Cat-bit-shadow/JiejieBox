@@ -236,18 +236,26 @@ func (c *Client) dialHTTP2(ctx context.Context) (net.Conn, error) {
 			if handshakeTimedOut.Load() {
 				err = os.ErrDeadlineExceeded
 			}
+			// The request body is this pipe. RoundTrip has returned, so nobody will read it again;
+			// leaving it open keeps the pipe's reader goroutine and its buffer alive for the life of
+			// the process on every failed dial. Upstream fixed the same leak in 61c433762.
+			pipeInReader.CloseWithError(err)
 			conn.Setup(nil, err)
 		} else if response.StatusCode != 200 {
 			response.Body.Close()
 			c.pool.Finish(generation)
-			conn.Setup(nil, E.New("v2ray-http: unexpected status: ", response.Status))
+			err = E.New("v2ray-http: unexpected status: ", response.Status)
+			pipeInReader.CloseWithError(err)
+			conn.Setup(nil, err)
 		} else if !c.publishIfCurrent(startGeneration) {
 			// The result belongs to a generation that ended while it was in flight, or the network
 			// moved between the check and the acknowledgement. Discard it: acknowledging it would
 			// claim the pool is current on evidence from the old network.
 			response.Body.Close()
 			c.pool.Finish(generation)
-			conn.Setup(nil, staleGenerationError{})
+			staleErr := staleGenerationError{}
+			pipeInReader.CloseWithError(staleErr)
+			conn.Setup(nil, staleErr)
 		} else {
 			conn.Setup(&generationBody{ReadCloser: response.Body, release: func() { c.pool.Finish(generation) }}, nil)
 		}
