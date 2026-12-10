@@ -198,7 +198,13 @@ PROJECT_GOMOBILE_VERSION="$(cd "$repo_root" && go list -m -f '{{.Version}}' gith
 # The range is also covered by the client's own CI (run 47998948999) which built all three variants
 # against the newly pinned AARs (core 077aece0e / run 47996368690) and asserted lib/arm64-v8a/libbox.so
 # is packaged. The previous value was 2f32684ea.
-VERIFIED_ANDROID_SHA="3ddb2036d2281c4aca3d3c1944cd6e6b59fb0b1d"
+# Moved to 3c5ddf2f when the Android gitlink advanced for the e8fd99ea4 producer rotation.
+# The range 3ddb2036..3c5ddf2f is one file, libbox.lock.properties: it rotates the four digests
+# and the two run triplets that name the AAR producer, and touches no Kotlin, no JNI declaration
+# and no call site. Layers 1-4 of this contract therefore carry over unchanged; the Android
+# packaging build re-checks the digests themselves at assemble time, which is the half that would
+# catch a wrong AAR rather than a wrong abbreviation. The previous value was 3ddb2036d.
+VERIFIED_ANDROID_SHA="3c5ddf2f41015d3f2b9927cf313aed6a577de778"
 # Moved from 90a0e9aef when the Apple gitlink advanced to d05249121, because the two must
 # be the same commit or this gate fails - which is exactly what it did.
 #
