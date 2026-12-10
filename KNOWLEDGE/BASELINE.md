@@ -29,7 +29,7 @@
 | `github.com/sagernet/cronet-go` | `956013155a1e` | 生成线已按 Go 1.27.4 cgo/link 修复重建；29 个原生归档与根模块同一提交 |
 | `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin，`go_modules` 的第二条 |
 | `clients/apple` | `28d68283b97b2205b607fe0d47625435fba0d634` | 子仓 gitlink（Apple 客户端 pin） |
-| `clients/android` | `860f717414d4d298ec1172c421847dcdba915df1` | DEP-01：锁记录冻结生产者（内核 `077aece0e`、run `47996368690` #1、两枚 AAR 摘要），见 `release/android-libbox-binding.json`；2026-12-08 重绑，前值为 `2f32684ea771`（生产 `b28e8a33d`/run `47890232050`） |
+| `clients/android` | `6b6d372598aecd3095f3fdb73b700b436a00e29b` | 2026-12-10 彻底修复候选：锁记录冻结生产者 `a5929cd2d`（ARM64 run `48497218586` / x86_64 run `48497224250`，version `0.1.60`、两枚 AAR 摘要），见 `release/android-libbox-binding.json`；前值为 `860f717414d4`（P01/0.1.60 候选） |
 | `clients/desktop` | `7b682595fa982d1393cba14fb2edf24bf04eda4b` | `policy=report`，落后 6 个 Linux 打包文件 |
 
 `nested`：`clients/desktop/dashboard` = `63a68d8cb2a7e18494b4022c70bbef2e5753014e`（不在这 13 条内，单独列出）。
