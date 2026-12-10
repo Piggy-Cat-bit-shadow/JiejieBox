@@ -82,8 +82,8 @@ macOS GUI 作业在自托管 Mac runner 上成功；镜像内容、挂载和签�
 
 ## 五、范围、未覆盖与已知遗留
 
-1. **Satelite 0.1.60**：独立仓 `satelite-one` 的正式 APK 发布尚未执行/验收；需按指引 §4 单独推进。
-2. **TestFlight（iOS/macOS）**：仍未上传/验收；需按 §4A 单独执行。本记录只签内核与 SFA 部分。
+1. **Satelite 0.1.60**：已在 `satelite-one` 发布，见 §八；证据以该仓 Release 与 `Release APK` 运行为准。
+2. **TestFlight（iOS/macOS）**：已上传，见 §八；App Store Connect 处理完成与内部测试组确认仍待回读。
 3. **macOS DMG**：unsigned / 未公证；没有 Developer ID 或公证产物。发布侧只核对名称、UDIF 结构、构建记录签名模式和哈希。
 4. **上游维护账本**：`python scripts/ci/check-upstream-retirement.py` 在最终候选上仍失败：
    - `docs/fork/upstream-retirement-batch1.meta.json` 记录的 `upstream_tip` 是 `64417bc8e802`，当前 `upstream/testing` 是 `bbfdc9d5c06c`；
@@ -110,3 +110,35 @@ macOS GUI 作业在自托管 Mac runner 上成功；镜像内容、挂载和签�
 - 正式发布运行：19:15:50Z–19:39:26Z（约 23m36s），其中 SFA 作业约 8 分钟。
 - 整轮墙钟约 2h40m；包含 SFA 验签排障、多次瞬时网络失败重试，以及等待 Verify/Apple 作业。
 - 旧发布批准/旧候选的失败运行和取消记录未计入本版产物。
+
+## 八、Satelite 与 TestFlight（2026-12-10 补充）
+
+### Satelite 0.1.60
+
+| 项 | 值 |
+|---|---|
+| 客户端提交 | `b71a9987a85dab7c3913dedd43e86971706d668e`（`main`） |
+| tag | `v0.1.60`，annotated `a27c3dcd933c1ad8136b888661a9166591c41267`，剥离后即上述客户端提交 |
+| Release | https://github.com/Piggy-Cat-bit-shadow/satelite-one/releases/tag/v0.1.60 |
+| `Release APK` 运行 | **48431663866**，`head_sha=b71a998`，success（23:33:55Z–00:00:12Z，约 26m17s） |
+| 版本 | `versionName=0.1.60`、`versionCode=72`、`coreCommit=a46a30cb83b475c001e4b480183012fe63e7053c` |
+| 公开附件 | 5 项：两个签名 APK、`SHA256SUMS.txt`、`build-info.json`、`apksigner-verify.txt` |
+| 包名 / 签名 | `com.interstellar.proxy`；`signed-by-user`，证书 SHA-256 `dfebfb1d07cce60c7f64d277f985f9485823f32286388be40760d60409d8718d` |
+| APK SHA-256 | arm64-v8a `6d33ce11d13f40fd893a3c31619fe77f02ac1691f01920ad5d86701130e067a4`；x86_64 `2ce6d4309d86c6ef55a2d8f1734a3bb76fdf715f46b5cb7ed50dd7a6ca6802b0` |
+
+Satelite 的 `build-info.json` 记录 `app_version=0.1.60`、`app_version_code=72`、`core_commit=a46a30cb8`，`apksigner` 实测两个 ABI 均为 `SIGNED`。与原版 SFA 使用不同包名，互不覆盖。
+
+### TestFlight 0.1.60（iOS + macOS）
+
+| 项 | 值 |
+|---|---|
+| preflight 运行 | **48429107139**，success；Xcode 27.0 / SDK 27.0；Apple Distribution 身份 2 个、Apple Development 1 个、profile 26 个；`signing capability: PASS` |
+| upload 运行 | **48429434808**，success（23:20:19Z–23:32:42Z，约 12m23s） |
+| 入口 | `apple-testflight.yml`，`kernel_tag=v0.1.60`、`confirm_tag=v0.1.60`、`platform=both`、`mode=upload` |
+| 构建号 | `202612092321`（iOS 与 macOS 同一个 App Store Connect 记录） |
+| 源码 / Libbox | 父 SHA `a46a30cb8`；公开资产 `jiejie-libbox-apple-0.1.60.tar.gz`，校验后 Libbox 摘要 `c40b62b50e1681ef59f840b172119e82434fd223d645ee3a06d43873058ade71` |
+| 工作流结果 | `TESTFLIGHT UPLOAD: PASS (iOS + macOS, one App Store Connect record)` |
+| App Store Connect | **待回读**：上传成功只到第 1 层；处理完成和内部测试组可用需要在 App Store Connect 确认，当前记录为「已上传，处理中」 |
+
+TF 工作流曾因 `CHANGELOG.md` 的版本节在 tag 树中晚于 tag 提交而无法启动；已改为在任何签名前校验**公开 Release 正文非空**（tag 树缺少该节只记录 note）。该修改提交为 `95ebd36f8`，不移动已冻结的 `v0.1.60` tag。
+

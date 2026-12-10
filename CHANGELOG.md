@@ -45,7 +45,7 @@ v0.1.60 把 **SFA（sing-box for Android）正式签名 APK** 接入主仓 Relea
 
 ### 六、未包含与遗留
 
-- 本记录验收的是**内核 Release 与其中的 SFA APK**。Satelite 0.1.60 的独立 APK 发布、iOS/macOS TestFlight 上传仍是各自独立的发布面，需按各自指引另行执行和回读。
+- 本记录的内核 Release 与 SFA APK 已验收；Satelite 0.1.60 已在 `satelite-one` 发布（build 72，core `a46a30cb8`），iOS/macOS 已上传 TestFlight（build `202612092321`），仍需在 App Store Connect 确认处理完成与内部测试组可用后才算对应平台完成。
 - macOS DMG 是 unsigned / 未公证镜像；本版没有 Developer ID 签名或公证产物。
 - 上游 `testing` 分支在本轮准备期间发生重写，维护账本 `docs/fork/upstream-retirement-batch1.meta.json` 的旧测量 tip 与当前上游不一致；这是知识库维护项，不影响本版构建产物，已在交接中单独登记。
 
