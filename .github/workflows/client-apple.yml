@@ -68,12 +68,6 @@ on:
       selfsign_diagnostic:
         type: boolean
         default: false
-      force_power_report:
-        # Opt-in overlay for the event-capture build only. It rewrites the client's power-report
-        # default in the checked-out tree before compiling; every other run keeps the shared
-        # default (off), and the patch is recorded in DIAGNOSTIC-OVERLAY.txt beside the IPA.
-        type: boolean
-        default: false
   workflow_dispatch:
     inputs:
       build_selfsign:
@@ -82,10 +76,6 @@ on:
         default: true
       selfsign_diagnostic:
         description: Also build the Packet Tunnel diagnostic IPA
-        type: boolean
-        default: false
-      force_power_report:
-        description: Force the power report on in the built app (event-capture build only)
         type: boolean
         default: false
       build_ios:
@@ -677,13 +667,6 @@ jobs:
         run: |
           set -euo pipefail
           ./scripts/ci/prepare-apple-client.sh
-
-      - name: force the diagnostic power report on
-        # Opt-in only. This is the event-capture build's overlay: the shared default stays off and
-        # the patch is recorded in DIAGNOSTIC-OVERLAY.txt beside the IPA, so the run's Apple SHA is
-        # not mistaken for the patched tree. Normal unsigned IPAs keep the unpatched source.
-        if: inputs.force_power_report
-        run: ./scripts/ci/prepare-apple-diagnostic.sh
 
       - name: write the source manifest
         # The same file the self-sign entry writes: core SHA, client SHA, version, toolchain and the
@@ -1460,15 +1443,6 @@ jobs:
         # The same overlays the official iOS job applies: the libbox API compatibility patch,
         # the multicast entitlement removal, and the JiejieBox display-name branding.
         run: ./scripts/ci/prepare-apple-client.sh
-
-      - name: force the diagnostic power report on
-        if: inputs.force_power_report
-        # Diagnostic-only source overlay, applied AFTER the shared overlays and only in this job:
-        # the event-capture artifact must record from the first tunnel start. The patched tree is
-        # not the pinned Apple commit byte-for-byte, so the step writes DIAGNOSTIC-OVERLAY.txt into
-        # the artifact directory; the official iOS job and every release build keep the shared
-        # default (off).
-        run: ./scripts/ci/prepare-apple-diagnostic.sh
 
       - name: build the full unsigned IPA
         run: ./scripts/experiment/build-ios-selfsign-ipa.sh dist/apple/experiment/jiejiebox-selfsign-full.ipa
