@@ -70,7 +70,7 @@ Go 依赖：                sing / sing-tun / sing-quic / quic-go / utls / wireg
 | 模块 / 路径 | 仓库 | 当前 pin（`release/source-lock.json`） |
 |---|---|---|
 | `github.com/sagernet/sing` | `Piggy-Cat-bit-shadow/sing` | `0f5cce423b37` |
-| `github.com/sagernet/sing-tun` | `Piggy-Cat-bit-shadow/sing-tun` | `b120e477fbb6` |
+| `github.com/sagernet/sing-tun` | `Piggy-Cat-bit-shadow/sing-tun` | `ba4550bc359f` |
 | `github.com/sagernet/sing-quic` | `Piggy-Cat-bit-shadow/sing-quic` | `fc25c33986b6` |
 | `github.com/sagernet/quic-go` | `Piggy-Cat-bit-shadow/quic-go` | `5dcec28705e3` |
 | `github.com/metacubex/utls` | `Piggy-Cat-bit-shadow/utls` | `66ffa90de8c2` |

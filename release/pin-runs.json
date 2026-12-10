@@ -41,6 +41,24 @@
     {
       "repo": "Piggy-Cat-bit-shadow/JiejieBox",
       "workflow": "linux-netns-verify",
+      "run_id": 48609308789,
+      "head_sha": "cdda626b229417d8a043c6a07899adcb4d5ad603",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48609308789"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Release contract verification",
+      "run_id": 48609308260,
+      "head_sha": "cdda626b229417d8a043c6a07899adcb4d5ad603",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48609308260"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "linux-netns-verify",
       "run_id": 48585267523,
       "head_sha": "51c7e1cc74253df0cb207f6664c969ca065bbeda",
       "event": "push",
@@ -1440,12 +1458,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
-      "tip": "b120e477fbb6ec4b2916993bd0d235cfa257d856",
-      "pin": "b120e477fbb6",
+      "tip": "ba4550bc359fc1998950c2814a32751a51446cca",
+      "pin": "ba4550bc359f",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-10",
-      "note": "2026-12-10 upstream-sync round: the pin was moved once more after the Mobile gate found the external-descriptor VNET_HDR probe was fatal for a socketpair; the tip is this commit and the replace consumes it."
+      "observed_at": "2026-12-11",
+      "note": "2026-12-11 second upstream wave: upstream rewrote dev again (5f062b67); the two-generation net delta was two files and the tip is this commit."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
