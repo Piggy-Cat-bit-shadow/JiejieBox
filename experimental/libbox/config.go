@@ -15,6 +15,7 @@ import (
 	"github.com/sagernet/sing-box/include"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
+	protocoltun "github.com/sagernet/sing-box/protocol/tun"
 	"github.com/sagernet/sing-box/schema"
 	tun "github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common/control"
@@ -57,6 +58,10 @@ func CheckConfig(configContent string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	ctx = service.ContextWith[adapter.PlatformInterface](ctx, (*platformInterfaceStub)(nil))
+	// Validation builds the Box but does not start it. It must not request Root or consume a
+	// preparation: a profile with TUN auto_redirect has to be checkable without the device's Root
+	// state, and a check must never become the source of a real start's prepared answer.
+	ctx = protocoltun.ContextWithPlatformAutoRedirectConfigCheck(ctx)
 	instance, err := box.New(box.Options{
 		Context: ctx,
 		Options: options,

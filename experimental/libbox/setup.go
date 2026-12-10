@@ -179,6 +179,22 @@ func Version() string {
 	return C.Version
 }
 
+// CoreCommit is the producer source revision embedded by build_libbox. The Android client reads
+// this from the loaded Libbox instead of a Gradle BuildConfig that describes only the first AAR.
+//
+// It returns a bound *StringBox, not a bare string: gomobile's packed result frame cannot carry a
+// Go pointer, and a bare string in this package is exactly the crash the ABI gate exists for.
+func CoreCommit() *StringBox {
+	return wrapString(C.Commit)
+}
+
+// CoreABI is the ABI of the loaded native library. It is the client's only unambiguous answer to
+// "which of the two packaged AARs is running", because the ABI split and the universal APK both
+// carry one native payload per process.
+func CoreABI() *StringBox {
+	return wrapString(runtime.GOARCH)
+}
+
 func GoVersion() string {
 	return runtime.Version() + ", " + runtime.GOOS + "/" + runtime.GOARCH
 }

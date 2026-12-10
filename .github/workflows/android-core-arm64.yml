@@ -321,6 +321,17 @@ jobs:
       # the honest price of shipping two products; the previous shape compiled neither for the legacy
       # flavor. `-android-variant` still defaults to "all" for `make lib_android`, and "main" /
       # "legacy" remain available for a one-off.
+      - name: Pin the explicit release version into the embedded core
+        run: |
+          set -euo pipefail
+          version="$(cat release/JIEJIE_VERSION)"
+          if ! [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]; then
+            echo "FAIL: release/JIEJIE_VERSION is not X.Y.Z: $version" >&2
+            exit 1
+          fi
+          echo "SING_BOX_BUILD_VERSION=$version" >> "$GITHUB_ENV"
+          echo "PASS: embedded core version pinned to $version"
+
       - name: Build libbox (android/arm64, main + legacy)
         run: |
           go run ./cmd/internal/build_libbox -target android -platform android/arm64 -android-variant all
@@ -348,7 +359,12 @@ jobs:
             echo "FAIL: provenance commit '$prov_commit' != GITHUB_SHA '$GITHUB_SHA'" >&2
             exit 1
           fi
-          echo "PASS: provenance names the commit that was built"
+          prov_version="$(sed -n 's/^version=//p' "$prov" | head -1)"
+          if [ "$prov_version" != "$SING_BOX_BUILD_VERSION" ]; then
+            echo "FAIL: provenance version '$prov_version' != pinned '$SING_BOX_BUILD_VERSION'" >&2
+            exit 1
+          fi
+          echo "PASS: provenance names the commit and the pinned version"
 
           aar="_libbox_build/libbox.aar"
           if [ ! -f "$aar" ]; then
@@ -608,6 +624,7 @@ jobs:
               "schema_version": 1,
               "target": "android/arm64",
               "core_commit": os.environ["GITHUB_SHA"],
+              "core_version": os.environ.get("SING_BOX_BUILD_VERSION", ""),
               "workflow": os.environ.get("GITHUB_WORKFLOW_REF", "android-core-arm64.yml"),
               "run_id": os.environ.get("GITHUB_RUN_ID", ""),
               "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT", ""),

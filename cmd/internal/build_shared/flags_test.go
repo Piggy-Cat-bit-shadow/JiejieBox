@@ -57,3 +57,25 @@ func TestLinkerFlagsCarryTheReleaseGODEBUGDefaults(t *testing.T) {
 			"the shipped libraries must keep the pre-1.26 key-share set the product's camouflage is built for")
 	}
 }
+
+// TestLinkerFlagsWithCommitEmbedsTheProducerIdentity pins the Android-only extension. The old
+// LinkerFlags string stays byte-identical (the godebug default test above still covers it); the
+// Android builder adds constant.Commit so the loaded Libbox can report the ABI's real revision.
+func TestLinkerFlagsWithCommitEmbedsTheProducerIdentity(t *testing.T) {
+	const (
+		version = "0.1.60"
+		commit  = "a982d3e20e08b45d4c17c0f5370ce497a98aa650"
+	)
+	for _, debug := range []bool{false, true} {
+		flags := LinkerFlagsWithCommit(version, commit, debug)
+		require.Contains(t, flags, "-X github.com/sagernet/sing-box/constant.Version="+version)
+		require.Contains(t, flags, "-X github.com/sagernet/sing-box/constant.Commit="+commit)
+		require.Equal(t, godebugDefaultFrom(t, LinkerFlags("v1.0.0", debug)), godebugDefaultFrom(t, flags),
+			"the commit extension must not change the shipped GODEBUG default")
+		if debug {
+			require.NotContains(t, flags, "-s -w")
+		} else {
+			require.Contains(t, flags, "-s -w")
+		}
+	}
+}

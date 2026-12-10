@@ -101,6 +101,12 @@ func NewCommandServer(handler CommandServerHandler, platformInterface PlatformIn
 	} else if reporter, isReporter := platformInterface.(TunFailureReporter); isReporter {
 		platformWrapper.setTunFailureReporter(reporter)
 	}
+	// A Go embedder that implements the preparation on the value it passes can be wired here. A
+	// bound client cannot rely on this assertion (gomobile materializes one proxy per interface),
+	// so it attaches the preparer explicitly with SetPlatformAutoRedirectPreparer.
+	if preparer, isPreparer := platformInterface.(PlatformAutoRedirectPreparer); isPreparer {
+		platformWrapper.setAutoRedirectPreparer(preparer)
+	}
 	// Every Go stack built from this service context reports its first unexpected engine exit
 	// here. The wrapper's tunnel generation decides whether the report belongs to the tunnel
 	// that is current right now; see tunnelGeneration.
@@ -167,6 +173,17 @@ func NewCommandServer(handler CommandServerHandler, platformInterface PlatformIn
 // call per replaced tunnel.
 func (s *CommandServer) SetTunFailureReporter(reporter TunFailureReporter) {
 	s.platformWrapper.setTunFailureReporter(reporter)
+}
+
+// SetPlatformAutoRedirectPreparer attaches the explicit Android Root preparation path.
+//
+// A bound client implements PlatformAutoRedirectPreparer and hands the implementation over after
+// NewCommandServer, because gomobile cannot surface a conformance the client added to the object
+// it already passes as the PlatformInterface. Until it is attached, the daemon falls back to the
+// historical boolean query; a Root start that requires the explicit path then fails closed instead
+// of selecting the process-internal redirect.
+func (s *CommandServer) SetPlatformAutoRedirectPreparer(preparer PlatformAutoRedirectPreparer) {
+	s.platformWrapper.setAutoRedirectPreparer(preparer)
 }
 
 // SetTunFailureGenerationReporter attaches the generation-carrying tunnel-failure reporter (T03-R3).

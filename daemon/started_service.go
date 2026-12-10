@@ -28,6 +28,7 @@ import (
 	"github.com/sagernet/sing-box/service/oomkiller"
 	"github.com/sagernet/sing-box/service/powerreport"
 	"github.com/sagernet/sing/common"
+	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/memory"
 	N "github.com/sagernet/sing/common/network"
 	"github.com/sagernet/sing/common/observable"
@@ -141,18 +142,22 @@ type StartedService struct {
 	// userID           int
 	// groupID          int
 	// systemProxyEnabled      bool
-	lifecycleAccess         sync.Mutex
-	serviceAccess           sync.RWMutex
-	closed                  bool
-	startInterrupted        bool
-	serviceStatus           *ServiceStatus
-	serviceStatusSubscriber *observable.Subscriber[*ServiceStatus]
-	serviceStatusObserver   *observable.Observer[*ServiceStatus]
-	logAccess               sync.RWMutex
-	logLines                logRing
-	logSubscriber           *observable.Subscriber[*log.Entry]
-	logObserver             *observable.Observer[*log.Entry]
-	instance                *Instance
+	lifecycleAccess  sync.Mutex
+	serviceAccess    sync.RWMutex
+	closed           bool
+	startInterrupted bool
+	// pendingPlatformAutoRedirectToken is the preparation credential for the Box this apply is
+	// building. It is written under lifecycleAccess and read by newInstance; empty means no Root
+	// preparation was required for this attempt.
+	pendingPlatformAutoRedirectToken string
+	serviceStatus                    *ServiceStatus
+	serviceStatusSubscriber          *observable.Subscriber[*ServiceStatus]
+	serviceStatusObserver            *observable.Observer[*ServiceStatus]
+	logAccess                        sync.RWMutex
+	logLines                         logRing
+	logSubscriber                    *observable.Subscriber[*log.Entry]
+	logObserver                      *observable.Observer[*log.Entry]
+	instance                         *Instance
 	// runningProfile is the RAW profile text the current instance was started from. instance.options
 	// is the parsed, override-merged document and cannot be encoded back into the text the caller
 	// holds; the boot input needs that text. After a recovery this is the recovered document, never
@@ -720,6 +725,27 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 		plan.LiveOnly = false
 		plan.RestartRequired = true
 	}
+	// The Root capability is prepared BEFORE the running instance is touched. On Android the TUN
+	// constructor consumes this answer to choose the RootService path; a failure here must leave
+	// the healthy instance in place instead of closing it and then failing to build a replacement.
+	prepareToken, releaseAutoRedirect, prepareErr := s.preparePlatformAutoRedirect(targetOptions)
+	if prepareErr != nil {
+		_, runningRevision, running := s.runningDocumentSnapshot()
+		report := &ServiceChangeReport{
+			Plan:           plan,
+			Status:         ServiceChangeStatusFailed,
+			Retained:       running,
+			ActiveRevision: runningRevision,
+			Reason:         prepareErr.Error(),
+		}
+		s.recordServiceChange(report)
+		return report, prepareErr
+	}
+	s.pendingPlatformAutoRedirectToken = prepareToken
+	defer func() {
+		s.pendingPlatformAutoRedirectToken = ""
+		releaseAutoRedirect()
+	}()
 	s.serviceAccess.Lock()
 	if s.closed {
 		s.serviceAccess.Unlock()
@@ -825,6 +851,62 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 	return report, nil
 }
 
+// platformAutoRedirectRequired reports whether this effective configuration will build a TUN
+// inbound that asks the platform for Root Auto Redirect. The overrides have already been merged
+// into the options, so this is the same decision the TUN constructor will make; it is not the
+// client's setting and not the inbound count.
+func platformAutoRedirectRequired(options option.Options) bool {
+	return platformAutoRedirectCount(options) > 0
+}
+
+// platformAutoRedirectCount counts TUN inbounds that request Root Auto Redirect. Android drives one
+// packet tunnel, so more than one is a configuration error rather than a reason to prepare twice.
+func platformAutoRedirectCount(options option.Options) int {
+	count := 0
+	for _, inbound := range options.Inbounds {
+		tunOptions, isTUN := inbound.Options.(*option.TunInboundOptions)
+		if !isTUN {
+			continue
+		}
+		if tunOptions.AutoRedirect {
+			count++
+		}
+	}
+	return count
+}
+
+// preparePlatformAutoRedirect performs the explicit Root capability preparation before the
+// running instance is closed. A failure here leaves the healthy instance in place: the caller
+// reports the error before the close-then-build window.
+//
+// The returned release is deferred by the caller. On success the TUN constructor consumes the
+// prepared answer; release is then a no-op. On a build failure or an interrupted start it clears
+// the unconsumed answer so a later start cannot consume a stale one.
+// platformAutoRedirectPreparationOS selects the platform whose Root preparation is required. It is
+// a variable so the host tests can describe an Android apply without a device; production reads
+// runtime.GOOS once.
+var platformAutoRedirectPreparationOS = runtime.GOOS
+
+func (s *StartedService) preparePlatformAutoRedirect(options option.Options) (string, func(), error) {
+	if platformAutoRedirectPreparationOS != "android" || !platformAutoRedirectRequired(options) {
+		return "", func() {}, nil
+	}
+	if count := platformAutoRedirectCount(options); count > 1 {
+		return "", nil, E.New("multiple TUN inbounds request auto_redirect; Android supports one Root redirect TUN")
+	}
+	platformInterface := service.FromContext[adapter.PlatformInterface](s.ctx)
+	if platformInterface == nil {
+		return "", nil, E.New("prepare root auto-redirect: the platform interface is unavailable")
+	}
+	token := uuid.Must(uuid.NewV4()).String()
+	if err := tun.PreparePlatformAutoRedirect(platformInterface, token); err != nil {
+		return "", nil, E.Cause(err, "prepare root auto-redirect")
+	}
+	return token, func() {
+		tun.ReleasePreparedPlatformAutoRedirect(platformInterface, token)
+	}, nil
+}
+
 // buildAndStart builds one Box and starts it.
 //
 // It returns (nil, nil) when the start was interrupted and (nil, err) when it failed, having
@@ -877,6 +959,15 @@ func (s *StartedService) tryRecoverToLastGood(ctx context.Context, reloading boo
 	if err != nil {
 		return "", false
 	}
+	prepareToken, releaseAutoRedirect, prepareErr := s.preparePlatformAutoRedirect(lastGoodOptions)
+	if prepareErr != nil {
+		return "", false
+	}
+	s.pendingPlatformAutoRedirectToken = prepareToken
+	defer func() {
+		s.pendingPlatformAutoRedirectToken = ""
+		releaseAutoRedirect()
+	}()
 	instance, err := s.buildAndStart(ctx, lastGoodOptions, lastGoodRevision, reloading, pinnedReferences, s.persistedReferenceSnapshot(), options)
 	if err != nil || instance == nil {
 		return "", false

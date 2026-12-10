@@ -16,6 +16,7 @@ import (
 	"github.com/sagernet/sing-box/experimental/locale"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing-box/protocol/tun"
 	"github.com/sagernet/sing-box/service/oomkiller"
 	"github.com/sagernet/sing-box/service/powerreport"
 	E "github.com/sagernet/sing/common/exceptions"
@@ -233,6 +234,9 @@ func (s *StartedService) newInstance(ctx context.Context, options option.Options
 	selectedLocale := locale.FromContext(ctx)
 	ctx, _ = locale.ContextWithLocale(s.ctx, selectedLocale.Locale)
 	ctx = service.ExtendContext(ctx)
+	if prepareToken := s.pendingPlatformAutoRedirectToken; prepareToken != "" {
+		ctx = tun.ContextWithPlatformAutoRedirectToken(ctx, prepareToken)
+	}
 	service.MustRegister[deprecated.Manager](ctx, new(deprecatedManager))
 	ctx, cancel := context.WithCancel(ctx)
 	artifactReferences := artifact.NewReferenceSet(pinnedReferences, retainedReferences)

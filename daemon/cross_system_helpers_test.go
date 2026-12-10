@@ -45,6 +45,7 @@ import (
 	protocolhttp "github.com/sagernet/sing-box/protocol/http"
 	protocolsocks "github.com/sagernet/sing-box/protocol/socks"
 	protocoltrojan "github.com/sagernet/sing-box/protocol/trojan"
+	protocoltun "github.com/sagernet/sing-box/protocol/tun"
 	providerlocal "github.com/sagernet/sing-box/provider/local"
 	providerremote "github.com/sagernet/sing-box/provider/remote"
 	"github.com/sagernet/sing/common/json/badoption"
@@ -121,6 +122,7 @@ func crossSystemContext(t *testing.T, directory string, recorder *crossSystemRec
 	inboundRegistry := inbound.NewRegistry()
 	protocolhttp.RegisterInbound(inboundRegistry)
 	protocolsocks.RegisterInbound(inboundRegistry)
+	protocoltun.RegisterInbound(inboundRegistry)
 	outboundRegistry := outbound.NewRegistry()
 	protocoldirect.RegisterOutbound(outboundRegistry)
 	protocolblock.RegisterOutbound(outboundRegistry)

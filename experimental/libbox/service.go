@@ -235,6 +235,10 @@ type platformInterfaceWrapper struct {
 	// a callback that is delayed past a replacement still carries the old number and the platform
 	// can drop it. It takes precedence over tunReporter when both are attached.
 	tunGenerationReporter TunFailureGenerationReporter
+	// autoRedirectPreparer is the explicit Android Root preparation path. It is nil for a client
+	// that has not attached one; the kernel then falls back to the historical boolean query.
+	autoRedirectPreparerAccess sync.Mutex
+	autoRedirectPreparer       PlatformAutoRedirectPreparer
 }
 
 // setTunFailureReporter attaches the platform's tunnel-failure reporter. It is idempotent and
@@ -251,6 +255,28 @@ func (w *platformInterfaceWrapper) setTunFailureGenerationReporter(reporter TunF
 	w.tunReporterAccess.Lock()
 	w.tunGenerationReporter = reporter
 	w.tunReporterAccess.Unlock()
+}
+
+// setAutoRedirectPreparer attaches the explicit Android Root preparation path. It is idempotent;
+// the last preparer wins, so a client that rebuilds the object can re-attach it.
+func (w *platformInterfaceWrapper) setAutoRedirectPreparer(preparer PlatformAutoRedirectPreparer) {
+	w.autoRedirectPreparerAccess.Lock()
+	w.autoRedirectPreparer = preparer
+	w.autoRedirectPreparerAccess.Unlock()
+}
+
+// PreparePlatformAutoRedirect implements the kernel's optional preparer contract. The daemon calls
+// it before closing a healthy instance; the client's preparer owns the su/RootService budget and
+// returns the closed result vocabulary. A missing preparer is a hard error, not a false: the
+// daemon must not close the running instance for a start it cannot confirm.
+func (w *platformInterfaceWrapper) PreparePlatformAutoRedirect() (int32, error) {
+	w.autoRedirectPreparerAccess.Lock()
+	preparer := w.autoRedirectPreparer
+	w.autoRedirectPreparerAccess.Unlock()
+	if preparer == nil {
+		return -1, E.New("platform: the client has not attached an auto-redirect preparer")
+	}
+	return preparer.PrepareAutoRedirect()
 }
 
 // currentTunnelGeneration returns the number of the tunnel generation libbox last published.

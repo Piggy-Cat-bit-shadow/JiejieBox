@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -391,12 +392,51 @@ type platformAutoRedirectCapability struct {
 	// inflight is true from the moment a probe is started until the platform call returns - not
 	// until the overdue timer fires.
 	inflight bool
+	// prepared records that an explicit preparation completed without an error. Android Root
+	// Auto Redirect consumes this answer in the TUN constructor instead of reading the
+	// background-probe cache: the constructor must not decide from an answer that was never
+	// bound to this start.
+	prepared bool
+	// prepareErr is the error the explicit preparation received. A prepared false with a nil
+	// error means the platform answered "no"; a non-nil error means "could not find out" and is
+	// never flattened into the process-internal path.
+	prepareErr error
+	// preparedAt is when the successful preparation was published. An answer is only valid for
+	// platformAutoRedirectPrepareTTL: a root grant or revocation while the app is alive must be
+	// confirmed again for the next start.
+	preparedAt time.Time
+	// preparedToken binds the ready answer to one apply. The daemon stores the token on the
+	// service and the constructor receives it through the Box context; a stale answer from a
+	// cancelled request or an older configuration therefore cannot be consumed.
+	preparedToken string
+	// prepareGeneration invalidates a preparation whose platform call returned after the
+	// preparation itself timed out. Only the newest generation may publish.
+	prepareGeneration uint64
 	// refs counts the Inbounds that currently hold this entry. It never decides whether the entry is
 	// removed; it only moves a LIVE wrapper out of the eviction path.
 	refs int
 	// lastUsed is the cache sequence at the last acquire or probe publication, which is what LRU
 	// eviction orders by.
 	lastUsed uint64
+}
+
+// Android needs the explicit preparation path: the platform answer decides between the
+// platform-owned RootService redirect and sing-tun's process-internal redirect, which requires
+// uid 0. A non-root app process that takes the internal path fails in Start() with
+// "auto_redirect requires root" after the whole service has been torn down. The preparation is
+// therefore consumed by the constructor, not by Start.
+//
+// These are variables rather than constants so the unit tests can describe an Android process on
+// a host without changing the production decision.
+var (
+	platformAutoRedirectRequiresPreparation = runtime.GOOS == "android"
+	platformAutoRedirectProcessUID          = os.Getuid
+	platformAutoRedirectPrepareTTL          = 2 * time.Minute
+	platformAutoRedirectPrepareTimeout      = 12 * time.Second
+)
+
+func androidRootAutoRedirectNeedsPreparation() bool {
+	return platformAutoRedirectRequiresPreparation && platformAutoRedirectProcessUID() != 0
 }
 
 // platformAutoRedirectCapabilityCapacity is the production bound on how many platform wrappers keep
@@ -722,6 +762,239 @@ func probePlatformAutoRedirectOnce(platformInterface adapter.PlatformInterface) 
 	return platformInterface.UsePlatformAutoRedirect(), nil
 }
 
+// platformAutoRedirectPreparer is the explicit Android preparation path. It is an OPTIONAL
+// interface, deliberately separate from adapter.PlatformInterface: adding a required method there
+// would break every existing client conformance (the ABI guard exists for exactly that failure).
+// The libbox wrapper implements this method by delegating to the preparer the bound client attaches
+// with CommandServer.SetPlatformAutoRedirectPreparer.
+type platformAutoRedirectPreparer interface {
+	PreparePlatformAutoRedirect() (int32, error)
+}
+
+// The preparation result is a small closed vocabulary instead of a bool: "the platform said no",
+// "the user denied it", "it timed out" and "the Root service disconnected" have different user
+// actions, and flattening them into false is what made the original failure unreadable.
+const (
+	platformAutoRedirectPrepared      int32 = 0
+	platformAutoRedirectNoRoot        int32 = 1
+	platformAutoRedirectDenied        int32 = 2
+	platformAutoRedirectTimedOut      int32 = 3
+	platformAutoRedirectBinderFell    int32 = 4
+	platformAutoRedirectUnknown       int32 = 5
+	platformAutoRedirectPreparerError int32 = -1
+)
+
+func platformAutoRedirectPreparationError(code int32) error {
+	switch code {
+	case platformAutoRedirectNoRoot:
+		return E.New("root auto-redirect is unavailable: the device does not provide a Root service")
+	case platformAutoRedirectDenied:
+		return E.New("root auto-redirect was denied: the Root authorization was refused")
+	case platformAutoRedirectTimedOut:
+		return E.New("root auto-redirect timed out: no Root authorization or Root service within the budget")
+	case platformAutoRedirectBinderFell:
+		return E.New("root auto-redirect is unavailable: the Root service disconnected")
+	case platformAutoRedirectUnknown:
+		return E.New("root auto-redirect could not be confirmed: the Root authorization state is unknown")
+	default:
+		return E.New("root auto-redirect preparation returned an unknown result: ", code)
+	}
+}
+
+// The token binds a preparation to one apply: the daemon prepares for the target configuration,
+// stores the token on the service, and the constructor receives the same token through the Box
+// context. A stale preparation from a cancelled apply or an older service therefore cannot be
+// consumed by the next build.
+type platformAutoRedirectTokenKey struct{}
+
+func ContextWithPlatformAutoRedirectToken(ctx context.Context, token string) context.Context {
+	return context.WithValue(ctx, platformAutoRedirectTokenKey{}, token)
+}
+
+func PlatformAutoRedirectTokenFromContext(ctx context.Context) string {
+	token, _ := ctx.Value(platformAutoRedirectTokenKey{}).(string)
+	return token
+}
+
+// A configuration check parses and builds a Box to validate its shape; it must never request Root
+// or consume a preparation. It runs on the stub platform and does not start the Box, so the legacy
+// capability path is safe there and keeps profile validation independent from the Root lifecycle.
+type platformAutoRedirectConfigCheckKey struct{}
+
+func ContextWithPlatformAutoRedirectConfigCheck(ctx context.Context) context.Context {
+	return context.WithValue(ctx, platformAutoRedirectConfigCheckKey{}, true)
+}
+
+func PlatformAutoRedirectConfigCheckFromContext(ctx context.Context) bool {
+	value, _ := ctx.Value(platformAutoRedirectConfigCheckKey{}).(bool)
+	return value
+}
+
+// PreparePlatformAutoRedirect resolves the Root capability for the start that is about to build a
+// TUN. It is called by the daemon BEFORE the healthy instance is closed. A non-ready result is an
+// error here, not a value the constructor later discovers: closing the old instance and then
+// failing the new build would destroy a working service on behalf of a start that cannot succeed.
+//
+// The platform call is bounded. The timeout only abandons the wait; the platform call keeps running
+// (it has no context), so a newer preparation invalidates its publication with prepareGeneration.
+func PreparePlatformAutoRedirect(platformInterface adapter.PlatformInterface, token string) error {
+	if platformInterface == nil {
+		return E.New("platform auto-redirect: no platform interface")
+	}
+	if token == "" {
+		return E.New("platform auto-redirect: a preparation token is required")
+	}
+	var (
+		capability *platformAutoRedirectCapability
+		generation uint64
+	)
+	if reflect.TypeOf(platformInterface).Comparable() {
+		platformAutoRedirectCache.access.Lock()
+		capability = platformAutoRedirectCache.entries[platformInterface]
+		if capability == nil {
+			capability = &platformAutoRedirectCapability{key: platformInterface}
+			platformAutoRedirectCache.entries[platformInterface] = capability
+			platformAutoRedirectCache.touchLocked(capability)
+			platformAutoRedirectCache.evictLocked(nil)
+		} else {
+			platformAutoRedirectCache.touchLocked(capability)
+		}
+		capability.prepareGeneration++
+		generation = capability.prepareGeneration
+		capability.prepared = false
+		capability.preparedToken = ""
+		capability.prepareErr = nil
+		platformAutoRedirectCache.access.Unlock()
+	}
+	type outcome struct {
+		code int32
+		err  error
+	}
+	result := make(chan outcome, 1)
+	go func() {
+		var (
+			code int32
+			err  error
+		)
+		if preparer, isPreparer := platformInterface.(platformAutoRedirectPreparer); isPreparer {
+			code, err = preparer.PreparePlatformAutoRedirect()
+		} else {
+			// Compatibility for an embedder that has not attached the explicit preparer. The
+			// boolean query cannot classify a failure, so a false is a hard non-ready result and
+			// the daemon keeps the running instance.
+			if platformInterface.UsePlatformAutoRedirect() {
+				code = platformAutoRedirectPrepared
+			} else {
+				code = platformAutoRedirectNoRoot
+			}
+		}
+		result <- outcome{code: code, err: err}
+	}()
+	select {
+	case prepared := <-result:
+		var prepareErr error
+		switch {
+		case prepared.err != nil:
+			prepareErr = E.Cause(prepared.err, "prepare root auto-redirect")
+		case prepared.code != platformAutoRedirectPrepared:
+			prepareErr = platformAutoRedirectPreparationError(prepared.code)
+		}
+		if capability != nil {
+			platformAutoRedirectCache.access.Lock()
+			if capability.prepareGeneration == generation {
+				if prepareErr != nil {
+					capability.prepared = false
+					capability.prepareErr = prepareErr
+					capability.preparedAt = time.Time{}
+				} else {
+					capability.prepared = true
+					capability.prepareErr = nil
+					capability.value = true
+					capability.preparedAt = time.Now()
+					capability.preparedToken = token
+				}
+			}
+			platformAutoRedirectCache.access.Unlock()
+		}
+		return prepareErr
+	case <-time.After(platformAutoRedirectPrepareTimeout):
+		timeoutErr := platformAutoRedirectPreparationError(platformAutoRedirectTimedOut)
+		if capability != nil {
+			platformAutoRedirectCache.access.Lock()
+			if capability.prepareGeneration == generation {
+				capability.prepared = false
+				capability.prepareErr = timeoutErr
+				capability.preparedToken = ""
+				capability.prepareGeneration++
+			}
+			platformAutoRedirectCache.access.Unlock()
+		}
+		return timeoutErr
+	}
+}
+
+// consumePreparedPlatformAutoRedirect takes the READY answer prepared for this exact start. The
+// token must match; a preparation for another config or a cancelled request is not usable. Only a
+// ready answer is stored, so this function has no "false" return.
+func consumePreparedPlatformAutoRedirect(platformInterface adapter.PlatformInterface, token string) (*platformAutoRedirectCapability, error) {
+	if platformInterface == nil {
+		return nil, E.New("platform auto-redirect: no platform interface")
+	}
+	if token == "" {
+		return nil, E.New("root auto-redirect was not prepared for this start: no preparation token")
+	}
+	if !reflect.TypeOf(platformInterface).Comparable() {
+		return nil, E.New("root auto-redirect was not prepared for this start: the platform interface cannot carry a preparation")
+	}
+	platformAutoRedirectCache.access.Lock()
+	capability := platformAutoRedirectCache.entries[platformInterface]
+	if capability == nil {
+		platformAutoRedirectCache.access.Unlock()
+		return nil, E.New("root auto-redirect was not prepared for this start")
+	}
+	if capability.prepareErr != nil {
+		err := capability.prepareErr
+		capability.prepareErr = nil
+		platformAutoRedirectCache.access.Unlock()
+		return nil, E.Cause(err, "prepare root auto-redirect")
+	}
+	if !capability.prepared || capability.preparedToken != token {
+		platformAutoRedirectCache.access.Unlock()
+		return nil, E.New("root auto-redirect was not prepared for this start")
+	}
+	if time.Since(capability.preparedAt) > platformAutoRedirectPrepareTTL {
+		capability.prepared = false
+		capability.preparedToken = ""
+		platformAutoRedirectCache.access.Unlock()
+		return nil, E.New("root auto-redirect preparation expired; retry the start")
+	}
+	capability.prepared = false
+	capability.preparedToken = ""
+	capability.refs++
+	platformAutoRedirectCache.touchLocked(capability)
+	platformAutoRedirectCache.access.Unlock()
+	return capability, nil
+}
+
+// ReleasePreparedPlatformAutoRedirect clears a preparation that was not consumed by a
+// constructor. It is deliberately a no-op after consumption: the capability reference is then
+// owned by the Inbound and released by Inbound.Close.
+func ReleasePreparedPlatformAutoRedirect(platformInterface adapter.PlatformInterface, token string) {
+	if platformInterface == nil || !reflect.TypeOf(platformInterface).Comparable() {
+		return
+	}
+	platformAutoRedirectCache.access.Lock()
+	if capability := platformAutoRedirectCache.entries[platformInterface]; capability != nil {
+		if capability.prepared && capability.preparedToken == token {
+			capability.prepared = false
+			capability.preparedToken = ""
+			capability.prepareErr = nil
+			capability.preparedAt = time.Time{}
+		}
+	}
+	platformAutoRedirectCache.access.Unlock()
+}
+
 func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.TunInboundOptions) (adapter.Inbound, error) {
 	//nolint:staticcheck
 	if len(options.Inet4Address) > 0 || len(options.Inet6Address) > 0 ||
@@ -931,8 +1204,19 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 			platformCapability      *platformAutoRedirectCapability
 		)
 		if platformInterface != nil {
-			usePlatformAutoRedirect, platformCapability = platformAutoRedirectCapabilityValue(platformInterface, logger)
+			if androidRootAutoRedirectNeedsPreparation() && !PlatformAutoRedirectConfigCheckFromContext(ctx) {
+				preparedCapability, prepareErr := consumePreparedPlatformAutoRedirect(platformInterface, PlatformAutoRedirectTokenFromContext(ctx))
+				if prepareErr != nil {
+					return nil, E.Cause(prepareErr, "prepare root auto-redirect")
+				}
+				usePlatformAutoRedirect = true
+				platformCapability = preparedCapability
+			} else {
+				usePlatformAutoRedirect, platformCapability = platformAutoRedirectCapabilityValue(platformInterface, logger)
+			}
 			inbound.platformCapability.Store(platformCapability)
+		} else if androidRootAutoRedirectNeedsPreparation() && !PlatformAutoRedirectConfigCheckFromContext(ctx) {
+			return nil, E.New("root auto-redirect was not prepared for this start: no platform interface")
 		}
 		inbound.usePlatformAutoRedirect = usePlatformAutoRedirect
 		if usePlatformAutoRedirect {

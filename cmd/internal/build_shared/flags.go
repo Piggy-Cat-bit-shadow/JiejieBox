@@ -31,6 +31,27 @@ func LinkerFlags(version string, debug bool) string {
 	return linkerFlags(version, debug, godebugDefaults)
 }
 
+// LinkerFlagsWithCommit is LinkerFlags plus the producer source revision. It exists for the Android
+// AAR, whose client must display the revision of the ABI that is actually loaded. Keeping the old
+// LinkerFlags byte-identical preserves every non-Android artifact; only the Android builder calls
+// this function.
+func LinkerFlagsWithCommit(version, commit string, debug bool) string {
+	return linkerFlagsWithCommit(version, commit, debug, godebugDefaults)
+}
+
+func linkerFlagsWithCommit(version, commit string, debug bool, godebug string) string {
+	flags := []string{
+		"-X github.com/sagernet/sing-box/constant.Version=" + version,
+		"-X github.com/sagernet/sing-box/constant.Commit=" + commit,
+		"-X runtime.godebugDefault=" + godebug,
+		"-checklinkname=0",
+	}
+	if !debug {
+		flags = append(flags, "-s", "-w", "-buildid=")
+	}
+	return strings.Join(flags, " ")
+}
+
 // LinkerFlagsWithStartupPolicy is LinkerFlags with a startup policy appended to the godebug default.
 //
 // It exists so the Apple library build can opt into a runtime startup candidate (see

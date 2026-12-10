@@ -28,6 +28,17 @@ import (
 // deliberate - any other method reaching it is a call these tests did not expect.
 type handoffTestPlatform struct {
 	adapter.PlatformInterface
+
+	// prepareResult is what the explicit Root preparation returns; zero is "ready". The default
+	// zero is harmless because the daemon only asks on Android (the tests that exercise the Root
+	// path set this and platformAutoRedirectPreparationOS).
+	prepareResult int32
+	prepareCalls  int
+}
+
+func (p *handoffTestPlatform) PreparePlatformAutoRedirect() (int32, error) {
+	p.prepareCalls++
+	return p.prepareResult, nil
 }
 
 func (p *handoffTestPlatform) Initialize(adapter.NetworkManager) error { return nil }

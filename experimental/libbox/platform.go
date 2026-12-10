@@ -33,6 +33,32 @@ type PlatformInterface interface {
 	CreateAutoRedirect(options []byte, handler AutoRedirectHandler) (AutoRedirectSession, error)
 }
 
+// PlatformAutoRedirectPreparer is the explicit Android Root preparation path.
+//
+// # Why this is not a PlatformInterface method
+//
+// PlatformInterface is what every client conformance implements: adding a required method would
+// make an old client unable to build or run against a new core, and the ABI guard exists precisely
+// because such a break ships as a runtime failure. Like TunFailureReporter, this is a separate
+// optional interface that a bound client attaches with
+// CommandServer.SetPlatformAutoRedirectPreparer - gomobile cannot surface a conformance the client
+// added to the object it already passes as PlatformInterface.
+//
+// The return value is the closed vocabulary the daemon reports to the user:
+//
+//	0 ready
+//	1 no Root service on this device
+//	2 the authorization was refused
+//	3 timed out waiting for authorization or the Root service
+//	4 the Root service disconnected
+//	5 could not confirm the authorization state
+//
+// A negative value (or an error) means the preparation itself failed. The kernel maps the value to
+// a user-facing error and never treats a non-ready result as a running capability.
+type PlatformAutoRedirectPreparer interface {
+	PrepareAutoRedirect() (int32, error)
+}
+
 // TunFailureReporter is the optional tunnel-failure half of the platform interface.
 //
 // # Why this is not a PlatformInterface method

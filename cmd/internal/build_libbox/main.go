@@ -382,8 +382,8 @@ func init() {
 	}
 	buildVersion = currentTag
 	buildCommit = build_shared.ReadCommit()
-	sharedFlags = append(sharedFlags, "-ldflags", build_shared.LinkerFlags(currentTag, false))
-	debugFlags = append(debugFlags, "-ldflags", build_shared.LinkerFlags(currentTag, true))
+	sharedFlags = append(sharedFlags, "-ldflags", build_shared.LinkerFlagsWithCommit(currentTag, buildCommit, false))
+	debugFlags = append(debugFlags, "-ldflags", build_shared.LinkerFlagsWithCommit(currentTag, buildCommit, true))
 
 	// The shared feature set lives in cmd/internal/mobilebuildtags because Android and Apple both
 	// ship it, and it is not Apple's to define. Reading it from an Apple-named package - which is
