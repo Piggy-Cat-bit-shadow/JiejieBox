@@ -1444,6 +1444,14 @@ jobs:
         # the multicast entitlement removal, and the JiejieBox display-name branding.
         run: ./scripts/ci/prepare-apple-client.sh
 
+      - name: force the diagnostic power report on
+        # Diagnostic-only source overlay, applied AFTER the shared overlays and only in this job:
+        # the event-capture artifact must record from the first tunnel start. The patched tree is
+        # not the pinned Apple commit byte-for-byte, so the step writes DIAGNOSTIC-OVERLAY.txt into
+        # the artifact directory; the official iOS job and every release build keep the shared
+        # default (off).
+        run: ./scripts/ci/prepare-apple-diagnostic.sh
+
       - name: build the full unsigned IPA
         run: ./scripts/experiment/build-ios-selfsign-ipa.sh dist/apple/experiment/jiejiebox-selfsign-full.ipa
 
