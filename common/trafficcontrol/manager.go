@@ -51,6 +51,10 @@ type Manager struct {
 	closedConnections       list.List[TrackerMetadata]
 	closedUploadTotal       int64
 	closedDownloadTotal     int64
+	// closedConnectionsTotal counts every connection that actually left this manager, before the
+	// bounded window above drops the record. The window length cannot be used as a total: it
+	// saturates at closedConnectionsLimit.
+	closedConnectionsTotal atomic.Uint64
 
 	events *eventFanout
 	// eventSequence stamps every emitted event; see ConnectionEvent.Sequence.
@@ -139,6 +143,9 @@ func (m *Manager) leave(tracker Tracker) {
 		m.closedConnectionsAccess.Unlock()
 		return
 	}
+	// Counted after the successful delete: a duplicate leave must not move the total, because the
+	// power report differences this value across a sampling window.
+	m.closedConnectionsTotal.Add(1)
 	// ClosedAt is written to the COPY that goes into the closed list, never to metadata itself.
 	//
 	// metadata is the live tracker's own struct, and Connections hands that same pointer out.
@@ -226,6 +233,12 @@ func (m *Manager) Total() (uplinkTotal int64, downlinkTotal int64) {
 
 func (m *Manager) ConnectionsLen() int {
 	return m.connections.Len()
+}
+
+// ClosedConnectionsTotal is how many connections actually left this manager over its lifetime.
+// It is not bounded by closedConnectionsLimit, so a report can difference it across a window.
+func (m *Manager) ClosedConnectionsTotal() uint64 {
+	return m.closedConnectionsTotal.Load()
 }
 
 func (m *Manager) Connections() []*TrackerMetadata {

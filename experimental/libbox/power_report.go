@@ -32,6 +32,9 @@ func PowerReportOptions(startedService *daemon.StartedService) powerreport.Optio
 		Logger:        log.StdLogger(),
 		Metadata:      metadata,
 		OwnerCallback: chownReport,
+		// The tracker view is read through the captured instance, so a reload cannot mix the
+		// counts of two boxes, and the generation travels with the numbers.
+		ConnectionStats: startedService.ConnectionStats,
 		LogCallback: func() []byte {
 			return formatLogEntries(startedService.SavedLog())
 		},
@@ -43,6 +46,13 @@ func PowerReportOptions(startedService *daemon.StartedService) powerreport.Optio
 	}
 }
 
+// DiscardPowerReportDraft keeps its exported name for the client's startup call, but it no longer
+// deletes the draft. A draft exists only because a previous session failed to archive or exited
+// mid-recording, and it is the only copy of that data; the call now archives a complete draft and
+// quarantines an incomplete one. Deleting it here was destroying the evidence before the recorder's
+// own recovery could see it.
 func DiscardPowerReportDraft() {
-	powerreport.DiscardDraft(sWorkingPath)
+	if err := powerreport.RecoverStaleDraft(sWorkingPath); err != nil {
+		log.StdLogger().Warn("power report: recover stale draft: ", err)
+	}
 }

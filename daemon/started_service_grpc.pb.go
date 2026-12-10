@@ -37,6 +37,7 @@ const (
 	StartedService_SubscribeConnections_FullMethodName           = "/daemon.StartedService/SubscribeConnections"
 	StartedService_CloseConnection_FullMethodName                = "/daemon.StartedService/CloseConnection"
 	StartedService_CloseAllConnections_FullMethodName            = "/daemon.StartedService/CloseAllConnections"
+	StartedService_StopPowerReport_FullMethodName                = "/daemon.StartedService/StopPowerReport"
 	StartedService_GetDeprecatedWarnings_FullMethodName          = "/daemon.StartedService/GetDeprecatedWarnings"
 	StartedService_GetStartedAt_FullMethodName                   = "/daemon.StartedService/GetStartedAt"
 	StartedService_PreviewServiceChange_FullMethodName           = "/daemon.StartedService/PreviewServiceChange"
@@ -98,6 +99,9 @@ type StartedServiceClient interface {
 	SubscribeConnections(ctx context.Context, in *SubscribeConnectionsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ConnectionEvents], error)
 	CloseConnection(ctx context.Context, in *CloseConnectionRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
 	CloseAllConnections(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*emptypb.Empty, error)
+	// StopPowerReport stops the power report recorder and archives it while the tunnel keeps
+	// running. An older server answers Unimplemented; an older client never calls it.
+	StopPowerReport(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*emptypb.Empty, error)
 	GetDeprecatedWarnings(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*DeprecatedWarnings, error)
 	GetStartedAt(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*StartedAt, error)
 	// Additive configuration surface: JSON preserves the in-process contract without forcing every
@@ -366,6 +370,16 @@ func (c *startedServiceClient) CloseAllConnections(ctx context.Context, in *empt
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(emptypb.Empty)
 	err := c.cc.Invoke(ctx, StartedService_CloseAllConnections_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *startedServiceClient) StopPowerReport(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*emptypb.Empty, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(emptypb.Empty)
+	err := c.cc.Invoke(ctx, StartedService_StopPowerReport_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -863,6 +877,9 @@ type StartedServiceServer interface {
 	SubscribeConnections(*SubscribeConnectionsRequest, grpc.ServerStreamingServer[ConnectionEvents]) error
 	CloseConnection(context.Context, *CloseConnectionRequest) (*emptypb.Empty, error)
 	CloseAllConnections(context.Context, *emptypb.Empty) (*emptypb.Empty, error)
+	// StopPowerReport stops the power report recorder and archives it while the tunnel keeps
+	// running. An older server answers Unimplemented; an older client never calls it.
+	StopPowerReport(context.Context, *emptypb.Empty) (*emptypb.Empty, error)
 	GetDeprecatedWarnings(context.Context, *emptypb.Empty) (*DeprecatedWarnings, error)
 	GetStartedAt(context.Context, *emptypb.Empty) (*StartedAt, error)
 	// Additive configuration surface: JSON preserves the in-process contract without forcing every
@@ -963,6 +980,9 @@ func (UnimplementedStartedServiceServer) CloseConnection(context.Context, *Close
 }
 func (UnimplementedStartedServiceServer) CloseAllConnections(context.Context, *emptypb.Empty) (*emptypb.Empty, error) {
 	return nil, status.Error(codes.Unimplemented, "method CloseAllConnections not implemented")
+}
+func (UnimplementedStartedServiceServer) StopPowerReport(context.Context, *emptypb.Empty) (*emptypb.Empty, error) {
+	return nil, status.Error(codes.Unimplemented, "method StopPowerReport not implemented")
 }
 func (UnimplementedStartedServiceServer) GetDeprecatedWarnings(context.Context, *emptypb.Empty) (*DeprecatedWarnings, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetDeprecatedWarnings not implemented")
@@ -1353,6 +1373,24 @@ func _StartedService_CloseAllConnections_Handler(srv interface{}, ctx context.Co
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(StartedServiceServer).CloseAllConnections(ctx, req.(*emptypb.Empty))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _StartedService_StopPowerReport_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(emptypb.Empty)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StartedServiceServer).StopPowerReport(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StartedService_StopPowerReport_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StartedServiceServer).StopPowerReport(ctx, req.(*emptypb.Empty))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1945,6 +1983,10 @@ var StartedService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CloseAllConnections",
 			Handler:    _StartedService_CloseAllConnections_Handler,
+		},
+		{
+			MethodName: "StopPowerReport",
+			Handler:    _StartedService_StopPowerReport_Handler,
 		},
 		{
 			MethodName: "GetDeprecatedWarnings",

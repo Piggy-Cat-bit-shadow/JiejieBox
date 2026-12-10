@@ -16,6 +16,7 @@ import (
 	"github.com/sagernet/sing-box/experimental/locale"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing-box/service/oomkiller"
 	"github.com/sagernet/sing-box/service/powerreport"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/json"
@@ -317,6 +318,16 @@ func (i *Instance) registerPowerReport(ctx context.Context, reloading bool) {
 	recorder := powerManager.Recorder()
 	if recorder != nil {
 		recorder.RecordServiceStart(i.instance.CreatedAt(), reloading)
+	}
+	// The reclaim executor's completed actions are forwarded to the same recorder, so one report
+	// carries the action that ran and the memory curve it ran on. The wiring is per instance and
+	// idempotent: a reload replaces the sink with the same recorder.
+	if oomService := service.FromContext[*oomkiller.Service](ctx); oomService != nil {
+		var sink oomkiller.ReclaimEventSink
+		if recorder != nil {
+			sink = recorder
+		}
+		oomService.SetReclaimSink(sink)
 	}
 	if i.pauseManager == nil {
 		return

@@ -26,6 +26,7 @@ import (
 	"github.com/sagernet/sing-box/protocol/group"
 	"github.com/sagernet/sing-box/protocol/tun"
 	"github.com/sagernet/sing-box/service/oomkiller"
+	"github.com/sagernet/sing-box/service/powerreport"
 	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/memory"
 	N "github.com/sagernet/sing/common/network"
@@ -1919,11 +1920,61 @@ func (s *StartedService) CloseConnection(ctx context.Context, request *CloseConn
 	return &emptypb.Empty{}, nil
 }
 
+// ConnectionStats reports the traffic-control tracker of the running instance, tagged with the
+// instance identity that owns it.
+//
+// The identity is not decoration: the closed total is cumulative per instance, and a reload
+// replaces the instance. A reader that differences the total across two identities would invent
+// closures that never happened, so the power report records the identity beside the number.
+func (s *StartedService) ConnectionStats() powerreport.ConnectionStats {
+	s.serviceAccess.RLock()
+	instance := s.instance
+	instanceID := s.instanceID
+	s.serviceAccess.RUnlock()
+	return connectionStatsFrom(instance, instanceID)
+}
+
+// connectionStatsFrom reads the tracker of ONE captured instance, with the identity captured
+// beside it. A close-all must describe the instance it is closing, not whichever instance the
+// field holds when the second reading happens.
+func connectionStatsFrom(instance *Instance, instanceID string) powerreport.ConnectionStats {
+	if instance == nil || instance.trafficManager == nil {
+		return powerreport.ConnectionStats{}
+	}
+	return powerreport.ConnectionStats{
+		Generation: instanceID,
+		Active:     instance.trafficManager.ConnectionsLen(),
+		Closed:     instance.trafficManager.ClosedConnectionsTotal(),
+		Available:  true,
+	}
+}
+
 func (s *StartedService) CloseAllConnections(ctx context.Context, empty *emptypb.Empty) (*emptypb.Empty, error) {
 	s.serviceAccess.RLock()
 	nowService := s.instance
+	nowInstanceID := s.instanceID
 	s.serviceAccess.RUnlock()
 	if nowService != nil {
+		// The close-all events are for the power report, not a second close path. They are
+		// appended to an in-memory slice under the recorder's own short lock and written by its
+		// worker; nothing here touches a file, waits for a consumer or changes the traversal. A
+		// recorder that is not running makes every call a no-op.
+		// A service constructed without a context (unit fixtures) has no registry to consult; the
+		// recorder is optional, so that case simply records nothing.
+		var powerManager *powerreport.Manager
+		if s.ctx != nil {
+			powerManager = service.FromContext[*powerreport.Manager](s.ctx)
+		}
+		operationID := uuid.Must(uuid.NewV4()).String()
+		var connectionsBefore *int
+		if stats := connectionStatsFrom(nowService, nowInstanceID); stats.Available {
+			active := stats.Active
+			connectionsBefore = &active
+		}
+		if powerManager != nil {
+			powerManager.RecordCloseAllRequested(operationID, connectionsBefore)
+		}
+		traversalStarted := time.Now()
 		// The reclaim context is selected TOGETHER with the instance, before either close pass runs.
 		// The close passes enter the route/connection managers and can take long enough for a reload
 		// to publish a replacement; deciding "which instance's OOM policy" after them would let the
@@ -1936,6 +1987,7 @@ func (s *StartedService) CloseAllConnections(ctx context.Context, empty *emptypb
 		if nowService.trafficManager != nil {
 			nowService.trafficManager.CloseAllConnections()
 		}
+		var reclaimAccepted *bool
 		// The explicit post-close reclaim is requested AFTER both close passes and OUTSIDE the
 		// lifecycle lock. Opening the reclaim path under serviceAccess would hold every status,
 		// log and stream reader behind a cache walk and a forced GC, and the request itself is
@@ -1947,9 +1999,45 @@ func (s *StartedService) CloseAllConnections(ctx context.Context, empty *emptypb
 		// discarded by that instance's own stopped flag).
 		if reclaimCtx != nil {
 			if reclaimService := service.FromContext[*oomkiller.Service](reclaimCtx); reclaimService != nil {
-				reclaimService.RequestPostCloseReclaim()
+				accepted := reclaimService.RequestPostCloseReclaimForOperation(operationID)
+				reclaimAccepted = &accepted
 			}
 		}
+		if powerManager != nil {
+			var connectionsAfter *int
+			if stats := connectionStatsFrom(nowService, nowInstanceID); stats.Available {
+				active := stats.Active
+				connectionsAfter = &active
+			}
+			powerManager.RecordCloseAllTraversal(operationID, connectionsAfter, time.Since(traversalStarted), reclaimAccepted)
+		}
+	}
+	return &emptypb.Empty{}, nil
+}
+
+// StopPowerReport stops the power report recorder and archives it. The tunnel is not touched: the
+// recorder is a listener on the running instance, not part of it.
+//
+// The comparison a caller needs is between "the recording stopped" and "the report can be read",
+// and the archive step is what makes the second true: Manager.Close waits for the worker, takes a
+// final sample, flushes and finalizes the draft before returning.
+//
+// Old servers do not implement this method at all (gRPC answers Unimplemented); a new server
+// without a recorder answers FailedPrecondition, and one without a power service answers
+// Unavailable. Those are three different facts and a client must show them differently.
+func (s *StartedService) StopPowerReport(ctx context.Context, empty *emptypb.Empty) (*emptypb.Empty, error) {
+	var powerManager *powerreport.Manager
+	if s.ctx != nil {
+		powerManager = service.FromContext[*powerreport.Manager](s.ctx)
+	}
+	if powerManager == nil {
+		return nil, status.Error(codes.Unavailable, "power report is not available")
+	}
+	if powerManager.Recorder() == nil {
+		return nil, status.Error(codes.FailedPrecondition, "power report is not recording")
+	}
+	if err := powerManager.Close(); err != nil {
+		return nil, status.Error(codes.Internal, "stop power report: "+err.Error())
 	}
 	return &emptypb.Empty{}, nil
 }

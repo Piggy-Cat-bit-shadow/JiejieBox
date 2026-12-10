@@ -1096,6 +1096,19 @@ func (c *CommandClient) CloseConnections() error {
 	return nil
 }
 
+// StopPowerReport stops the power report recorder and archives it; the tunnel keeps running. An
+// older server answers Unimplemented, which the caller must report as "this build cannot stop a
+// recording" rather than as a failure of the tunnel.
+func (c *CommandClient) StopPowerReport() error {
+	_, err := callWithResult(c, func(ctx context.Context, client daemon.StartedServiceClient) (*emptypb.Empty, error) {
+		return client.StopPowerReport(ctx, &emptypb.Empty{})
+	})
+	if err != nil {
+		return E.Cause(err, "stop power report")
+	}
+	return nil
+}
+
 type serviceReloadResult struct {
 	Supported      bool   `json:"supported"`
 	Unconfirmed    bool   `json:"unconfirmed,omitempty"`

@@ -138,6 +138,12 @@ type reclaimRequest struct {
 	// and trimming caches or closing idle pools there would be churn paid for nothing. The ordinary
 	// ladder is unchanged; this flag only chooses which layers the same executor runs.
 	runtimeOnly bool
+	// operationID is the control-plane operation that asked for this pass, when there is one. It
+	// travels to the action record so a close-all event and the pass it triggered share a value.
+	// A merged request set carries the last NON-EMPTY identity: a plain request that merges into an\r
+	// already-named one does not erase it. The field says "one of the operations that asked", not\r
+	// "the only one".
+	operationID string
 }
 
 type memorySample struct {
@@ -357,6 +363,13 @@ type adaptiveTimer struct {
 	// requestPostCloseReclaim). It only tells submitPostCloseLocked that the executor is busy.
 	postCloseRequested bool
 	postCloseInFlight  bool
+	// postCloseRequestedOperationID is the latest NON-EMPTY operation identity among merged clicks.\r
+	// It is written under access with postCloseRequested and cleared by the pass that consumes it.
+	postCloseRequestedOperationID string
+	// operationID is the operation the RUNNING post-close pass belongs to. It is written and read
+	// only on the executor goroutine, which is also what lets a resumed continuation keep the
+	// identity of the request that asked for it.
+	operationID string
 	// postCloseEligibleAt is the SHORT GRACE before the pass may measure what the close left behind.
 	// The manager CloseAll calls return after the sockets are closed, but their Go objects become
 	// unreachable asynchronously, so a pass in the same instant would collect a heap that still
@@ -720,6 +733,12 @@ func (t *adaptiveTimer) poll() {
 // started or has stopped. Refusing after stop is what keeps a late RPC from touching owners that
 // have been retired.
 func (t *adaptiveTimer) requestPostCloseReclaim() bool {
+	return t.requestPostCloseReclaimForOperation("")
+}
+
+// requestPostCloseReclaimForOperation is requestPostCloseReclaim with the control-plane operation
+// that asked. The identity is carried to the action record; it is not used for scheduling.
+func (t *adaptiveTimer) requestPostCloseReclaimForOperation(operationID string) bool {
 	t.access.Lock()
 	defer t.access.Unlock()
 	if t.timer == nil || t.reclaimStopped {
@@ -734,11 +753,15 @@ func (t *adaptiveTimer) requestPostCloseReclaim() bool {
 		// grace has elapsed. Re-arming (instead of ignoring) the click is what keeps it deferred
 		// rather than consumed by a pass that is already running or already queued.
 		t.postCloseRequested = true
+		if operationID != "" {
+			t.postCloseRequestedOperationID = operationID
+		}
 		if eligibleAt := now.Add(t.minInterval); eligibleAt.After(t.postCloseEligibleAt) {
 			t.postCloseEligibleAt = eligibleAt
 		}
 	} else {
 		t.postCloseRequested = true
+		t.postCloseRequestedOperationID = operationID
 		t.postCloseEligibleAt = now.Add(t.minInterval)
 	}
 	// The grace is the re-arm, so a timer that was at maxInterval observes the request one sampling
@@ -774,10 +797,13 @@ func (t *adaptiveTimer) submitPostCloseLocked(sample memorySample, connections i
 		return false
 	}
 	t.postCloseRequested = false
+	operationID := t.postCloseRequestedOperationID
+	t.postCloseRequestedOperationID = ""
 	t.enqueueReclaimLocked(&reclaimRequest{
 		kind:        reclaimPostClose,
 		sample:      sample,
 		connections: connections,
+		operationID: operationID,
 	})
 	return true
 }
@@ -1110,7 +1136,11 @@ func (t *adaptiveTimer) runReclaim(request *reclaimRequest) {
 	case reclaimIdle:
 		t.runIdleReclaim(request)
 	case reclaimPostClose:
+		// The continuation needs the operation identity when a crisis preempts the pass and the
+		// remainder is resumed later, so it is published on the executor for the duration.
+		t.operationID = request.operationID
 		t.runPostCloseReclaim()
+		t.operationID = ""
 	case reclaimPressure:
 		t.runPressureReclaim()
 	case reclaimCrisis:
@@ -1250,6 +1280,7 @@ func (t *adaptiveTimer) runPostCloseReclaimLocked() {
 		// to the crisis pass, which either covers it with the reset or revokes itself and completes it.
 		continuation = &postCloseContinuation{
 			before:       t.readFootprint(),
+			operationID:  t.operationID,
 			cacheEntries: -1,
 			layers:       make([]string, 0, 3),
 		}
@@ -1272,6 +1303,9 @@ type postCloseContinuation struct {
 	// resumes, so a destructive pass that ran in between (the report-only branch) is not credited to
 	// the explicit pass.
 	before footprintReading
+	// operationID is the control-plane operation that asked for this pass, carried across a
+	// preemption so the completion record names the same operation as the request.
+	operationID string
 	// cacheEntries is the L1 count for THIS SEGMENT, or -1 when this segment did not run L1. A
 	// handoff starts a new segment: the count of the part that already ran stays on that record and
 	// is not copied here, which is what keeps "one trim, one count" true across a preemption.
@@ -1375,6 +1409,9 @@ func (t *adaptiveTimer) postCloseMustYield() bool {
 // discards them with the rest of the lifecycle's queued work.
 func (t *adaptiveTimer) runPostCloseLayersLocked(continuation *postCloseContinuation) {
 	ctx := context.Background()
+	// The continuation owns the identity: a pass resumed after a crisis must still name the
+	// operation that asked for it, not the operation that preempted it.
+	t.operationID = continuation.operationID
 	started := len(continuation.layers) > 0
 	// A pass that has not touched an owner yet records nothing when it is cancelled: there is no
 	// measured action, and the old contract also returned silently here.
@@ -1487,6 +1524,16 @@ func (t *adaptiveTimer) discardPostCloseContinuation() {
 // segments (two records) when a crisis preempted the pass between them, and one record with the
 // cache count when the same pass reached both. Otherwise one trim would appear once per segment and
 // the report would claim work the completion never did (the C2 red case reported 9 twice).
+// recordOperationID names the operation a record belongs to. Only the explicit post-close pass has
+// one: idle, pressure and crisis are not requested by a control-plane operation, and naming the
+// running operation there would link records that were never asked for.
+func (t *adaptiveTimer) recordOperationID(kind string) string {
+	if kind != reclaimActionKindPostClose {
+		return ""
+	}
+	return t.operationID
+}
+
 func (t *adaptiveTimer) finishLayeredReclaim(kind string, before footprintReading, after footprintReading, stage string, cacheEntries int) {
 	measured := before.measured && after.measured
 	gain := droppedBytes(before, after)
@@ -1521,6 +1568,7 @@ func (t *adaptiveTimer) finishLayeredReclaim(kind string, before footprintReadin
 		LowYield:            lowYield,
 		CooldownUntil:       cooldownUntil,
 		Mode:                t.policyMode.String(),
+		OperationID:         t.recordOperationID(kind),
 	})
 
 	if kind == reclaimActionKindPostClose {

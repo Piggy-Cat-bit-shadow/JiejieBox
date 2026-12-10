@@ -3,6 +3,7 @@ package powerreport
 import (
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 type Manager struct {
@@ -41,4 +42,26 @@ func (m *Manager) Close() error {
 
 func (m *Manager) Recorder() *Recorder {
 	return m.recorder.Load()
+}
+
+// The forwarding methods below exist so a caller that holds the manager (the daemon's control
+// plane, the reclaim executor's sink) does not have to re-read the recorder on every event, and so
+// "recording is off" is a single nil check rather than a race with Start/Close.
+
+func (m *Manager) RecordCloseAllRequested(operationID string, connectionsBefore *int) {
+	if recorder := m.Recorder(); recorder != nil {
+		recorder.RecordCloseAllRequested(operationID, connectionsBefore)
+	}
+}
+
+func (m *Manager) RecordCloseAllTraversal(operationID string, connectionsAfter *int, duration time.Duration, reclaimAccepted *bool) {
+	if recorder := m.Recorder(); recorder != nil {
+		recorder.RecordCloseAllTraversal(operationID, connectionsAfter, duration, reclaimAccepted)
+	}
+}
+
+func (m *Manager) RecordReclaim(kind string, stage string, at time.Time, beforeBytes uint64, afterBytes uint64, gainBytes uint64, lowYield bool, cooldownUntil time.Time, operationID string) {
+	if recorder := m.Recorder(); recorder != nil {
+		recorder.RecordReclaim(kind, stage, at, beforeBytes, afterBytes, gainBytes, lowYield, cooldownUntil, operationID)
+	}
 }

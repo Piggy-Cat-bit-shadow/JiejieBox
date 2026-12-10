@@ -8975,7 +8975,7 @@ const file_started_service_proto_rawDesc = "" +
 	"\x17USB_BACKEND_LINUX_SYSFS\x10\x01\x12\x17\n" +
 	"\x13USB_BACKEND_DYNAMIC\x10\x02\x12\x1c\n" +
 	"\x18USB_BACKEND_DARWIN_IOKIT\x10\x03\x12\x1f\n" +
-	"\x1bUSB_BACKEND_WINDOWS_VBOXUSB\x10\x042\xeb!\n" +
+	"\x1bUSB_BACKEND_WINDOWS_VBOXUSB\x10\x042\xb0\"\n" +
 	"\x0eStartedService\x127\n" +
 	"\n" +
 	"GetVersion\x12\x16.google.protobuf.Empty\x1a\x0f.daemon.Version\"\x00\x12K\n" +
@@ -8994,7 +8994,8 @@ const file_started_service_proto_rawDesc = "" +
 	"\x0eSetGroupExpand\x12\x1d.daemon.SetGroupExpandRequest\x1a\x16.google.protobuf.Empty\"\x00\x12Y\n" +
 	"\x14SubscribeConnections\x12#.daemon.SubscribeConnectionsRequest\x1a\x18.daemon.ConnectionEvents\"\x000\x01\x12K\n" +
 	"\x0fCloseConnection\x12\x1e.daemon.CloseConnectionRequest\x1a\x16.google.protobuf.Empty\"\x00\x12G\n" +
-	"\x13CloseAllConnections\x12\x16.google.protobuf.Empty\x1a\x16.google.protobuf.Empty\"\x00\x12M\n" +
+	"\x13CloseAllConnections\x12\x16.google.protobuf.Empty\x1a\x16.google.protobuf.Empty\"\x00\x12C\n" +
+	"\x0fStopPowerReport\x12\x16.google.protobuf.Empty\x1a\x16.google.protobuf.Empty\"\x00\x12M\n" +
 	"\x15GetDeprecatedWarnings\x12\x16.google.protobuf.Empty\x1a\x1a.daemon.DeprecatedWarnings\"\x00\x12;\n" +
 	"\fGetStartedAt\x12\x16.google.protobuf.Empty\x1a\x11.daemon.StartedAt\"\x00\x12S\n" +
 	"\x14PreviewServiceChange\x12#.daemon.PreviewServiceChangeRequest\x1a\x14.daemon.JSONDocument\"\x00\x12F\n" +
@@ -9256,97 +9257,99 @@ var file_started_service_proto_depIdxs = []int32{
 	22,  // 80: daemon.StartedService.SubscribeConnections:input_type -> daemon.SubscribeConnectionsRequest
 	34,  // 81: daemon.StartedService.CloseConnection:input_type -> daemon.CloseConnectionRequest
 	123, // 82: daemon.StartedService.CloseAllConnections:input_type -> google.protobuf.Empty
-	123, // 83: daemon.StartedService.GetDeprecatedWarnings:input_type -> google.protobuf.Empty
-	123, // 84: daemon.StartedService.GetStartedAt:input_type -> google.protobuf.Empty
-	7,   // 85: daemon.StartedService.PreviewServiceChange:input_type -> daemon.PreviewServiceChangeRequest
-	123, // 86: daemon.StartedService.GetLastServiceChange:input_type -> google.protobuf.Empty
-	123, // 87: daemon.StartedService.GetLastConfigRecovery:input_type -> google.protobuf.Empty
-	123, // 88: daemon.StartedService.SubscribeOutbounds:input_type -> google.protobuf.Empty
-	39,  // 89: daemon.StartedService.StartNetworkQualityTest:input_type -> daemon.NetworkQualityTestRequest
-	41,  // 90: daemon.StartedService.StartSTUNTest:input_type -> daemon.STUNTestRequest
-	123, // 91: daemon.StartedService.SubscribeTailscaleStatus:input_type -> google.protobuf.Empty
-	47,  // 92: daemon.StartedService.StartTailscalePing:input_type -> daemon.TailscalePingRequest
-	49,  // 93: daemon.StartedService.SetTailscaleExitNode:input_type -> daemon.SetTailscaleExitNodeRequest
-	50,  // 94: daemon.StartedService.TailscaleLogout:input_type -> daemon.TailscaleLogoutRequest
-	51,  // 95: daemon.StartedService.TailscaleReauthenticate:input_type -> daemon.TailscaleReauthenticateRequest
-	52,  // 96: daemon.StartedService.GetTailscaleCertificate:input_type -> daemon.TailscaleCertificateRequest
-	54,  // 97: daemon.StartedService.StartTailscaleSSHSession:input_type -> daemon.TailscaleSSHClientMessage
-	64,  // 98: daemon.StartedService.SubscribeTaildropInbox:input_type -> daemon.SubscribeTaildropInboxRequest
-	65,  // 99: daemon.StartedService.MarkTaildropInboxRead:input_type -> daemon.MarkTaildropInboxReadRequest
-	69,  // 100: daemon.StartedService.SendTaildropFiles:input_type -> daemon.TaildropSendClientMessage
-	76,  // 101: daemon.StartedService.DownloadTaildropFile:input_type -> daemon.DownloadTaildropFileRequest
-	78,  // 102: daemon.StartedService.DeleteTaildropFile:input_type -> daemon.DeleteTaildropFileRequest
-	79,  // 103: daemon.StartedService.CancelTaildropReceiving:input_type -> daemon.CancelTaildropReceivingRequest
-	80,  // 104: daemon.StartedService.ProvideUSBDevices:input_type -> daemon.USBProviderMessage
-	123, // 105: daemon.StartedService.SubscribeUSBIPServerStatus:input_type -> google.protobuf.Empty
-	123, // 106: daemon.StartedService.SubscribeOpenConnectStatus:input_type -> google.protobuf.Empty
-	107, // 107: daemon.StartedService.SubmitOpenConnectAuthResponse:input_type -> daemon.OpenConnectAuthResponseSubmission
-	108, // 108: daemon.StartedService.CancelOpenConnectAuthChallenge:input_type -> daemon.OpenConnectAuthChallengeCancel
-	123, // 109: daemon.StartedService.SubscribeOpenVPNStatus:input_type -> google.protobuf.Empty
-	113, // 110: daemon.StartedService.SubmitOpenVPNChallengeResponse:input_type -> daemon.OpenVPNChallengeSubmission
-	114, // 111: daemon.StartedService.CancelOpenVPNChallenge:input_type -> daemon.OpenVPNChallengeCancel
-	123, // 112: daemon.StartedService.SubscribeNotifications:input_type -> google.protobuf.Empty
-	23,  // 113: daemon.StartedService.DNSHistoryEnable:input_type -> daemon.DNSHistoryEnableRequest
-	123, // 114: daemon.StartedService.DNSHistoryDisable:input_type -> google.protobuf.Empty
-	24,  // 115: daemon.StartedService.DNSHistoryQuery:input_type -> daemon.DNSHistoryQueryRequest
-	123, // 116: daemon.StartedService.DNSHistoryStats:input_type -> google.protobuf.Empty
-	27,  // 117: daemon.StartedService.DNSHistoryTopK:input_type -> daemon.DNSHistoryTopKRequest
-	123, // 118: daemon.StartedService.DNSHistoryClear:input_type -> google.protobuf.Empty
-	5,   // 119: daemon.StartedService.GetVersion:output_type -> daemon.Version
-	8,   // 120: daemon.StartedService.SubscribeServiceStatus:output_type -> daemon.ServiceStatus
-	10,  // 121: daemon.StartedService.SubscribeLog:output_type -> daemon.Log
-	11,  // 122: daemon.StartedService.GetDefaultLogLevel:output_type -> daemon.DefaultLogLevel
-	123, // 123: daemon.StartedService.ClearLogs:output_type -> google.protobuf.Empty
-	12,  // 124: daemon.StartedService.SubscribeStatus:output_type -> daemon.Status
-	13,  // 125: daemon.StartedService.SubscribeGroups:output_type -> daemon.Groups
-	21,  // 126: daemon.StartedService.GetClashModeStatus:output_type -> daemon.ClashModeStatus
-	20,  // 127: daemon.StartedService.SubscribeClashMode:output_type -> daemon.ClashMode
-	123, // 128: daemon.StartedService.SetClashMode:output_type -> google.protobuf.Empty
-	120, // 129: daemon.StartedService.RefreshRemoteProviders:output_type -> daemon.RemoteProviderRefreshResponse
-	123, // 130: daemon.StartedService.URLTest:output_type -> google.protobuf.Empty
-	18,  // 131: daemon.StartedService.SelectOutbound:output_type -> daemon.SelectOutboundResponse
-	123, // 132: daemon.StartedService.SetGroupExpand:output_type -> google.protobuf.Empty
-	31,  // 133: daemon.StartedService.SubscribeConnections:output_type -> daemon.ConnectionEvents
-	123, // 134: daemon.StartedService.CloseConnection:output_type -> google.protobuf.Empty
-	123, // 135: daemon.StartedService.CloseAllConnections:output_type -> google.protobuf.Empty
-	35,  // 136: daemon.StartedService.GetDeprecatedWarnings:output_type -> daemon.DeprecatedWarnings
-	37,  // 137: daemon.StartedService.GetStartedAt:output_type -> daemon.StartedAt
-	6,   // 138: daemon.StartedService.PreviewServiceChange:output_type -> daemon.JSONDocument
-	6,   // 139: daemon.StartedService.GetLastServiceChange:output_type -> daemon.JSONDocument
-	6,   // 140: daemon.StartedService.GetLastConfigRecovery:output_type -> daemon.JSONDocument
-	38,  // 141: daemon.StartedService.SubscribeOutbounds:output_type -> daemon.OutboundList
-	40,  // 142: daemon.StartedService.StartNetworkQualityTest:output_type -> daemon.NetworkQualityTestProgress
-	42,  // 143: daemon.StartedService.StartSTUNTest:output_type -> daemon.STUNTestProgress
-	43,  // 144: daemon.StartedService.SubscribeTailscaleStatus:output_type -> daemon.TailscaleStatusUpdate
-	48,  // 145: daemon.StartedService.StartTailscalePing:output_type -> daemon.TailscalePingResponse
-	123, // 146: daemon.StartedService.SetTailscaleExitNode:output_type -> google.protobuf.Empty
-	123, // 147: daemon.StartedService.TailscaleLogout:output_type -> google.protobuf.Empty
-	123, // 148: daemon.StartedService.TailscaleReauthenticate:output_type -> google.protobuf.Empty
-	53,  // 149: daemon.StartedService.GetTailscaleCertificate:output_type -> daemon.TailscaleCertificate
-	58,  // 150: daemon.StartedService.StartTailscaleSSHSession:output_type -> daemon.TailscaleSSHServerMessage
-	66,  // 151: daemon.StartedService.SubscribeTaildropInbox:output_type -> daemon.TaildropInbox
-	123, // 152: daemon.StartedService.MarkTaildropInboxRead:output_type -> google.protobuf.Empty
-	74,  // 153: daemon.StartedService.SendTaildropFiles:output_type -> daemon.TaildropSendServerMessage
-	77,  // 154: daemon.StartedService.DownloadTaildropFile:output_type -> daemon.DownloadTaildropFileChunk
-	123, // 155: daemon.StartedService.DeleteTaildropFile:output_type -> google.protobuf.Empty
-	123, // 156: daemon.StartedService.CancelTaildropReceiving:output_type -> google.protobuf.Empty
-	81,  // 157: daemon.StartedService.ProvideUSBDevices:output_type -> daemon.USBServerMessage
-	92,  // 158: daemon.StartedService.SubscribeUSBIPServerStatus:output_type -> daemon.USBIPServerStatusUpdate
-	95,  // 159: daemon.StartedService.SubscribeOpenConnectStatus:output_type -> daemon.OpenConnectStatusUpdate
-	123, // 160: daemon.StartedService.SubmitOpenConnectAuthResponse:output_type -> google.protobuf.Empty
-	123, // 161: daemon.StartedService.CancelOpenConnectAuthChallenge:output_type -> google.protobuf.Empty
-	109, // 162: daemon.StartedService.SubscribeOpenVPNStatus:output_type -> daemon.OpenVPNStatusUpdate
-	123, // 163: daemon.StartedService.SubmitOpenVPNChallengeResponse:output_type -> google.protobuf.Empty
-	123, // 164: daemon.StartedService.CancelOpenVPNChallenge:output_type -> google.protobuf.Empty
-	115, // 165: daemon.StartedService.SubscribeNotifications:output_type -> daemon.NotificationEvent
-	123, // 166: daemon.StartedService.DNSHistoryEnable:output_type -> google.protobuf.Empty
-	123, // 167: daemon.StartedService.DNSHistoryDisable:output_type -> google.protobuf.Empty
-	25,  // 168: daemon.StartedService.DNSHistoryQuery:output_type -> daemon.DNSHistoryQueryResponse
-	26,  // 169: daemon.StartedService.DNSHistoryStats:output_type -> daemon.DNSHistoryStatsResponse
-	28,  // 170: daemon.StartedService.DNSHistoryTopK:output_type -> daemon.DNSHistoryTopKResponse
-	29,  // 171: daemon.StartedService.DNSHistoryClear:output_type -> daemon.DNSHistoryClearResponse
-	119, // [119:172] is the sub-list for method output_type
-	66,  // [66:119] is the sub-list for method input_type
+	123, // 83: daemon.StartedService.StopPowerReport:input_type -> google.protobuf.Empty
+	123, // 84: daemon.StartedService.GetDeprecatedWarnings:input_type -> google.protobuf.Empty
+	123, // 85: daemon.StartedService.GetStartedAt:input_type -> google.protobuf.Empty
+	7,   // 86: daemon.StartedService.PreviewServiceChange:input_type -> daemon.PreviewServiceChangeRequest
+	123, // 87: daemon.StartedService.GetLastServiceChange:input_type -> google.protobuf.Empty
+	123, // 88: daemon.StartedService.GetLastConfigRecovery:input_type -> google.protobuf.Empty
+	123, // 89: daemon.StartedService.SubscribeOutbounds:input_type -> google.protobuf.Empty
+	39,  // 90: daemon.StartedService.StartNetworkQualityTest:input_type -> daemon.NetworkQualityTestRequest
+	41,  // 91: daemon.StartedService.StartSTUNTest:input_type -> daemon.STUNTestRequest
+	123, // 92: daemon.StartedService.SubscribeTailscaleStatus:input_type -> google.protobuf.Empty
+	47,  // 93: daemon.StartedService.StartTailscalePing:input_type -> daemon.TailscalePingRequest
+	49,  // 94: daemon.StartedService.SetTailscaleExitNode:input_type -> daemon.SetTailscaleExitNodeRequest
+	50,  // 95: daemon.StartedService.TailscaleLogout:input_type -> daemon.TailscaleLogoutRequest
+	51,  // 96: daemon.StartedService.TailscaleReauthenticate:input_type -> daemon.TailscaleReauthenticateRequest
+	52,  // 97: daemon.StartedService.GetTailscaleCertificate:input_type -> daemon.TailscaleCertificateRequest
+	54,  // 98: daemon.StartedService.StartTailscaleSSHSession:input_type -> daemon.TailscaleSSHClientMessage
+	64,  // 99: daemon.StartedService.SubscribeTaildropInbox:input_type -> daemon.SubscribeTaildropInboxRequest
+	65,  // 100: daemon.StartedService.MarkTaildropInboxRead:input_type -> daemon.MarkTaildropInboxReadRequest
+	69,  // 101: daemon.StartedService.SendTaildropFiles:input_type -> daemon.TaildropSendClientMessage
+	76,  // 102: daemon.StartedService.DownloadTaildropFile:input_type -> daemon.DownloadTaildropFileRequest
+	78,  // 103: daemon.StartedService.DeleteTaildropFile:input_type -> daemon.DeleteTaildropFileRequest
+	79,  // 104: daemon.StartedService.CancelTaildropReceiving:input_type -> daemon.CancelTaildropReceivingRequest
+	80,  // 105: daemon.StartedService.ProvideUSBDevices:input_type -> daemon.USBProviderMessage
+	123, // 106: daemon.StartedService.SubscribeUSBIPServerStatus:input_type -> google.protobuf.Empty
+	123, // 107: daemon.StartedService.SubscribeOpenConnectStatus:input_type -> google.protobuf.Empty
+	107, // 108: daemon.StartedService.SubmitOpenConnectAuthResponse:input_type -> daemon.OpenConnectAuthResponseSubmission
+	108, // 109: daemon.StartedService.CancelOpenConnectAuthChallenge:input_type -> daemon.OpenConnectAuthChallengeCancel
+	123, // 110: daemon.StartedService.SubscribeOpenVPNStatus:input_type -> google.protobuf.Empty
+	113, // 111: daemon.StartedService.SubmitOpenVPNChallengeResponse:input_type -> daemon.OpenVPNChallengeSubmission
+	114, // 112: daemon.StartedService.CancelOpenVPNChallenge:input_type -> daemon.OpenVPNChallengeCancel
+	123, // 113: daemon.StartedService.SubscribeNotifications:input_type -> google.protobuf.Empty
+	23,  // 114: daemon.StartedService.DNSHistoryEnable:input_type -> daemon.DNSHistoryEnableRequest
+	123, // 115: daemon.StartedService.DNSHistoryDisable:input_type -> google.protobuf.Empty
+	24,  // 116: daemon.StartedService.DNSHistoryQuery:input_type -> daemon.DNSHistoryQueryRequest
+	123, // 117: daemon.StartedService.DNSHistoryStats:input_type -> google.protobuf.Empty
+	27,  // 118: daemon.StartedService.DNSHistoryTopK:input_type -> daemon.DNSHistoryTopKRequest
+	123, // 119: daemon.StartedService.DNSHistoryClear:input_type -> google.protobuf.Empty
+	5,   // 120: daemon.StartedService.GetVersion:output_type -> daemon.Version
+	8,   // 121: daemon.StartedService.SubscribeServiceStatus:output_type -> daemon.ServiceStatus
+	10,  // 122: daemon.StartedService.SubscribeLog:output_type -> daemon.Log
+	11,  // 123: daemon.StartedService.GetDefaultLogLevel:output_type -> daemon.DefaultLogLevel
+	123, // 124: daemon.StartedService.ClearLogs:output_type -> google.protobuf.Empty
+	12,  // 125: daemon.StartedService.SubscribeStatus:output_type -> daemon.Status
+	13,  // 126: daemon.StartedService.SubscribeGroups:output_type -> daemon.Groups
+	21,  // 127: daemon.StartedService.GetClashModeStatus:output_type -> daemon.ClashModeStatus
+	20,  // 128: daemon.StartedService.SubscribeClashMode:output_type -> daemon.ClashMode
+	123, // 129: daemon.StartedService.SetClashMode:output_type -> google.protobuf.Empty
+	120, // 130: daemon.StartedService.RefreshRemoteProviders:output_type -> daemon.RemoteProviderRefreshResponse
+	123, // 131: daemon.StartedService.URLTest:output_type -> google.protobuf.Empty
+	18,  // 132: daemon.StartedService.SelectOutbound:output_type -> daemon.SelectOutboundResponse
+	123, // 133: daemon.StartedService.SetGroupExpand:output_type -> google.protobuf.Empty
+	31,  // 134: daemon.StartedService.SubscribeConnections:output_type -> daemon.ConnectionEvents
+	123, // 135: daemon.StartedService.CloseConnection:output_type -> google.protobuf.Empty
+	123, // 136: daemon.StartedService.CloseAllConnections:output_type -> google.protobuf.Empty
+	123, // 137: daemon.StartedService.StopPowerReport:output_type -> google.protobuf.Empty
+	35,  // 138: daemon.StartedService.GetDeprecatedWarnings:output_type -> daemon.DeprecatedWarnings
+	37,  // 139: daemon.StartedService.GetStartedAt:output_type -> daemon.StartedAt
+	6,   // 140: daemon.StartedService.PreviewServiceChange:output_type -> daemon.JSONDocument
+	6,   // 141: daemon.StartedService.GetLastServiceChange:output_type -> daemon.JSONDocument
+	6,   // 142: daemon.StartedService.GetLastConfigRecovery:output_type -> daemon.JSONDocument
+	38,  // 143: daemon.StartedService.SubscribeOutbounds:output_type -> daemon.OutboundList
+	40,  // 144: daemon.StartedService.StartNetworkQualityTest:output_type -> daemon.NetworkQualityTestProgress
+	42,  // 145: daemon.StartedService.StartSTUNTest:output_type -> daemon.STUNTestProgress
+	43,  // 146: daemon.StartedService.SubscribeTailscaleStatus:output_type -> daemon.TailscaleStatusUpdate
+	48,  // 147: daemon.StartedService.StartTailscalePing:output_type -> daemon.TailscalePingResponse
+	123, // 148: daemon.StartedService.SetTailscaleExitNode:output_type -> google.protobuf.Empty
+	123, // 149: daemon.StartedService.TailscaleLogout:output_type -> google.protobuf.Empty
+	123, // 150: daemon.StartedService.TailscaleReauthenticate:output_type -> google.protobuf.Empty
+	53,  // 151: daemon.StartedService.GetTailscaleCertificate:output_type -> daemon.TailscaleCertificate
+	58,  // 152: daemon.StartedService.StartTailscaleSSHSession:output_type -> daemon.TailscaleSSHServerMessage
+	66,  // 153: daemon.StartedService.SubscribeTaildropInbox:output_type -> daemon.TaildropInbox
+	123, // 154: daemon.StartedService.MarkTaildropInboxRead:output_type -> google.protobuf.Empty
+	74,  // 155: daemon.StartedService.SendTaildropFiles:output_type -> daemon.TaildropSendServerMessage
+	77,  // 156: daemon.StartedService.DownloadTaildropFile:output_type -> daemon.DownloadTaildropFileChunk
+	123, // 157: daemon.StartedService.DeleteTaildropFile:output_type -> google.protobuf.Empty
+	123, // 158: daemon.StartedService.CancelTaildropReceiving:output_type -> google.protobuf.Empty
+	81,  // 159: daemon.StartedService.ProvideUSBDevices:output_type -> daemon.USBServerMessage
+	92,  // 160: daemon.StartedService.SubscribeUSBIPServerStatus:output_type -> daemon.USBIPServerStatusUpdate
+	95,  // 161: daemon.StartedService.SubscribeOpenConnectStatus:output_type -> daemon.OpenConnectStatusUpdate
+	123, // 162: daemon.StartedService.SubmitOpenConnectAuthResponse:output_type -> google.protobuf.Empty
+	123, // 163: daemon.StartedService.CancelOpenConnectAuthChallenge:output_type -> google.protobuf.Empty
+	109, // 164: daemon.StartedService.SubscribeOpenVPNStatus:output_type -> daemon.OpenVPNStatusUpdate
+	123, // 165: daemon.StartedService.SubmitOpenVPNChallengeResponse:output_type -> google.protobuf.Empty
+	123, // 166: daemon.StartedService.CancelOpenVPNChallenge:output_type -> google.protobuf.Empty
+	115, // 167: daemon.StartedService.SubscribeNotifications:output_type -> daemon.NotificationEvent
+	123, // 168: daemon.StartedService.DNSHistoryEnable:output_type -> google.protobuf.Empty
+	123, // 169: daemon.StartedService.DNSHistoryDisable:output_type -> google.protobuf.Empty
+	25,  // 170: daemon.StartedService.DNSHistoryQuery:output_type -> daemon.DNSHistoryQueryResponse
+	26,  // 171: daemon.StartedService.DNSHistoryStats:output_type -> daemon.DNSHistoryStatsResponse
+	28,  // 172: daemon.StartedService.DNSHistoryTopK:output_type -> daemon.DNSHistoryTopKResponse
+	29,  // 173: daemon.StartedService.DNSHistoryClear:output_type -> daemon.DNSHistoryClearResponse
+	120, // [120:174] is the sub-list for method output_type
+	66,  // [66:120] is the sub-list for method input_type
 	66,  // [66:66] is the sub-list for extension type_name
 	66,  // [66:66] is the sub-list for extension extendee
 	0,   // [0:66] is the sub-list for field type_name

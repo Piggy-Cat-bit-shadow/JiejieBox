@@ -1,0 +1,124 @@
+package powerreport
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+// powerReportSchemaVersion is the version of the report DOCUMENT, not of the client. v1 is every
+// report without this key; v2 adds memoryV2, the close-all and reclaim events, the connection
+// counts, samplingPlan and samplingStats. All of it is additive: a v1 reader ignores the keys it
+// does not know, and a v2 reader treats their absence as "not recorded", never as zero.
+const powerReportSchemaVersion = 2
+
+// samplingPlan is the reported sampling contract, written once when the recorder starts.
+//
+// It is in the document so a reader can tell a two-minute gap in the curve from a two-minute
+// slowdown: without the plan, an absent sample is indistinguishable from a skipped one.
+type samplingPlan struct {
+	RegularIntervalMS int64 `json:"regularIntervalMs"`
+	GateIntervalMS    int64 `json:"gateIntervalMs"`
+	BurstIntervalMS   int64 `json:"burstIntervalMs"`
+	BurstDurationMS   int64 `json:"burstDurationMs"`
+	BurstCooldownMS   int64 `json:"burstCooldownMs"`
+	BurstMaxPerHour   int   `json:"burstMaxPerHour"`
+	// BurstTriggers names what may open a burst, so a reader does not have to infer it from the
+	// events it happened to receive.
+	BurstTriggers []string `json:"burstTriggers"`
+}
+
+// samplingStats is what the plan actually did, written again when the recorder closes.
+type samplingStats struct {
+	BurstsStarted    uint64 `json:"burstsStarted"`
+	BurstsSuppressed uint64 `json:"burstsSuppressed"`
+	BurstSamples     uint64 `json:"burstSamples"`
+	// BurstProfileCut reports that a burst interrupted an already-running CPU profile. The profile
+	// is truncated, and a reader must not treat it as a full window.
+	BurstProfileCut bool `json:"burstProfileCut,omitempty"`
+	// BurstTriggers counts every trigger received, including the merged and suppressed ones, by
+	// reason.
+	BurstTriggers map[string]uint64 `json:"burstTriggers,omitempty"`
+	// RecordsDropped counts records discarded after a failed write filled the pending buffer. A
+	// non-zero value means the timeline has a hole and why.
+	RecordsDropped uint64 `json:"recordsDropped,omitempty"`
+}
+
+func (r *Recorder) samplingPlanDocument() samplingPlan {
+	return samplingPlan{
+		RegularIntervalMS: r.sampleNano / int64(time.Millisecond),
+		GateIntervalMS:    r.gateNano / int64(time.Millisecond),
+		BurstIntervalMS:   r.burstInterval.Milliseconds(),
+		BurstDurationMS:   r.burstDuration.Milliseconds(),
+		BurstCooldownMS:   r.burstCooldown.Milliseconds(),
+		BurstMaxPerHour:   r.burstMaxPerHour,
+		BurstTriggers:     []string{"close-all", "reclaim"},
+	}
+}
+
+func (r *Recorder) samplingStatsDocument() samplingStats {
+	triggers := make(map[string]uint64, len(r.burstTriggers))
+	for reason, count := range r.burstTriggers {
+		triggers[reason] = count
+	}
+	return samplingStats{
+		BurstsStarted:    r.burstsStarted,
+		BurstsSuppressed: r.burstsSuppressed,
+		BurstSamples:     r.burstSamples,
+		BurstProfileCut:  r.burstProfileCut,
+		BurstTriggers:    triggers,
+		RecordsDropped:   r.recordsDropped,
+	}
+}
+
+// metadataDocumentLocked renders metadata.json as bytes. The caller holds access; the disk write
+// happens outside it (see writeMetadataFile) so a close-all producer never waits on storage.
+func (r *Recorder) metadataDocumentLocked() ([]byte, error) {
+	document := make(map[string]json.RawMessage)
+	if r.metadata != nil {
+		content, err := json.Marshal(r.metadata)
+		if err != nil {
+			return nil, err
+		}
+		if err = json.Unmarshal(content, &document); err != nil {
+			return nil, err
+		}
+	}
+	schemaVersion, err := json.Marshal(powerReportSchemaVersion)
+	if err != nil {
+		return nil, err
+	}
+	document["schemaVersion"] = schemaVersion
+	plan, err := json.Marshal(r.samplingPlanDocument())
+	if err != nil {
+		return nil, err
+	}
+	document["samplingPlan"] = plan
+	stats, err := json.Marshal(r.samplingStatsDocument())
+	if err != nil {
+		return nil, err
+	}
+	document["samplingStats"] = stats
+	return json.Marshal(document)
+}
+
+// writeMetadataFile writes an already rendered document. No recorder lock is required.
+func (r *Recorder) writeMetadataFile(content []byte) error {
+	path := filepath.Join(r.draftPath, metadataFileName)
+	if err := os.WriteFile(path, content, 0o666); err != nil {
+		return err
+	}
+	r.chown(path)
+	return nil
+}
+
+// writeMetadataLocked is the convenience form for callers that already hold access and are not on a
+// producer path (Start). It renders and writes in one step.
+func (r *Recorder) writeMetadataLocked() error {
+	content, err := r.metadataDocumentLocked()
+	if err != nil {
+		return err
+	}
+	return r.writeMetadataFile(content)
+}

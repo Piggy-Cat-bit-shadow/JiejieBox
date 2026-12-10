@@ -74,6 +74,11 @@ type reclaimActionRecord struct {
 	// "memory_limit", "available" or "none"), because the same bytes mean different things under
 	// a fixed limit and under an available-memory policy.
 	Mode string `json:"mode"`
+	// OperationID is the close-all operation this action was requested by, when the caller supplied
+	// one. It is empty for passes that no user action asked for, and it is the ONLY link between a
+	// request and an asynchronous pass: a merged request set may name several operations, so a
+	// reader must treat this as "one of the operations that asked", not as one-to-one.
+	OperationID string `json:"operationId,omitempty"`
 }
 
 // reclaimObserver aggregates what the reclaim executor actually did, for one process.
@@ -87,8 +92,25 @@ type reclaimActionRecord struct {
 //
 // Zero value is not usable for recording (it is nil-safe instead); construct with
 // newReclaimObserver, which is what the owning Service does once.
+// ReclaimEventSink receives a copy of every completed reclaim action.
+//
+// # The contract
+//
+// It is called on the executor's goroutine AFTER the action finished and AFTER the observer's own
+// lock is released, so a sink can never delay or reorder the reclaim decision, and a slow sink
+// cannot deadlock a pass. Implementations must be non-blocking: append to a queue, do not write
+// files, do not run a pass. A sink that returns nothing is the whole contract; failures are the
+// sink's to report in its own record.
+type ReclaimEventSink interface {
+	RecordReclaim(kind string, stage string, at time.Time, beforeBytes uint64, afterBytes uint64, gainBytes uint64, lowYield bool, cooldownUntil time.Time, operationID string)
+}
+
 type reclaimObserver struct {
 	access sync.Mutex
+
+	// sink is set once at wiring time (daemon instance setup) and read under access. It is the
+	// power report's recorder or nil; nothing here depends on it being present.
+	sink ReclaimEventSink
 
 	// actions is the TOTAL number of recorded actions. idleActions, pressureActions and
 	// crisisActions name three of the four kinds; the residual is the explicit "post-close" pass,
@@ -128,14 +150,24 @@ type reclaimSnapshot struct {
 	Recent []reclaimActionRecord
 }
 
+// SetSink installs the optional forwarder. It may be called once per instance wiring; a later call
+// replaces the sink for actions that have not completed yet.
+func (o *reclaimObserver) SetSink(sink ReclaimEventSink) {
+	if o == nil {
+		return
+	}
+	o.access.Lock()
+	o.sink = sink
+	o.access.Unlock()
+}
+
 // record stores one completed action and updates the totals. It is nil-safe so a test fixture that
-// drives the executor directly needs no observer.
+// drives the executor directly needs no observer. The forwarder runs after the lock is released.
 func (o *reclaimObserver) record(action reclaimActionRecord) {
 	if o == nil {
 		return
 	}
 	o.access.Lock()
-	defer o.access.Unlock()
 	o.actions++
 	switch action.Kind {
 	case reclaimActionKindIdle:
@@ -156,6 +188,11 @@ func (o *reclaimObserver) record(action reclaimActionRecord) {
 	}
 	if action.CooldownUntil.After(o.lastCooldownUntil) {
 		o.lastCooldownUntil = action.CooldownUntil
+	}
+	sink := o.sink
+	o.access.Unlock()
+	if sink != nil {
+		sink.RecordReclaim(action.Kind, action.Stage, action.At, action.BeforeBytes, action.AfterBytes, action.GainBytes, action.LowYield, action.CooldownUntil, action.OperationID)
 	}
 }
 
@@ -222,6 +259,9 @@ func (o *reclaimObserver) metadata(now time.Time) any {
 		}
 		if !action.CooldownUntil.IsZero() {
 			entry["cooldownUntil"] = action.CooldownUntil.UTC().Format(time.RFC3339Nano)
+		}
+		if action.OperationID != "" {
+			entry["operationId"] = action.OperationID
 		}
 		recent = append(recent, entry)
 	}

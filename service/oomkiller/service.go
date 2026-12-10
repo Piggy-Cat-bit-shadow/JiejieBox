@@ -498,6 +498,12 @@ func (s *Service) stopTimer() {
 // or, when the previous pass already started, is kept as ONE delayed recheck (see
 // adaptiveTimer.requestPostCloseReclaim); the timing contract lives in the timer, not here.
 func (s *Service) RequestPostCloseReclaim() bool {
+	return s.RequestPostCloseReclaimForOperation("")
+}
+
+// RequestPostCloseReclaimForOperation is RequestPostCloseReclaim with the control-plane operation
+// that asked. The identity is carried into the action record; it does not change scheduling.
+func (s *Service) RequestPostCloseReclaimForOperation(operationID string) bool {
 	if s == nil {
 		return false
 	}
@@ -507,7 +513,7 @@ func (s *Service) RequestPostCloseReclaim() bool {
 		s.logger.Trace("post-close reclaim not scheduled: the timer is not running")
 		return false
 	}
-	if !timer.requestPostCloseReclaim() {
+	if !timer.requestPostCloseReclaimForOperation(operationID) {
 		s.logger.Trace("post-close reclaim not scheduled: policy, lifecycle, throttle or an armed pass")
 		return false
 	}
@@ -521,4 +527,13 @@ func (s *Service) PostCloseReclaimRequests() uint64 {
 		return 0
 	}
 	return s.postCloseRequests.Load()
+}
+
+// SetReclaimSink forwards each completed reclaim action to sink. It is optional wiring: a service
+// without a sink keeps its own bounded record and changes no decision. Passing nil detaches.
+func (s *Service) SetReclaimSink(sink ReclaimEventSink) {
+	if s == nil {
+		return
+	}
+	s.reclaim.SetSink(sink)
 }

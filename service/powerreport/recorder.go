@@ -3,6 +3,7 @@ package powerreport
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime/metrics"
@@ -14,7 +15,6 @@ import (
 
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/logger"
-	"github.com/sagernet/sing/common/memory"
 	"github.com/sagernet/sing/service/pause"
 )
 
@@ -32,6 +32,15 @@ const (
 	defaultSampleInterval   = time.Minute
 	defaultFlushInterval    = 15 * time.Minute
 	defaultFallbackInterval = 10 * time.Minute
+
+	// Burst sampling after a memory-relevant event. Five seconds is fast enough to see the step a
+	// close-all or a reclaim pass makes, slow enough that a two-minute burst costs 24 samples, and
+	// far cheaper than a continuous high-rate series. The cooldown and the hourly cap are what keep
+	// an event storm from turning the report into a profiler.
+	defaultBurstInterval   = 5 * time.Second
+	defaultBurstDuration   = 2 * time.Minute
+	defaultBurstCooldown   = 5 * time.Minute
+	defaultBurstMaxPerHour = 12
 
 	activityRefreshNano = int64(time.Second)
 
@@ -56,6 +65,16 @@ type Options struct {
 	SampleInterval   time.Duration
 	FlushInterval    time.Duration
 	FallbackInterval time.Duration
+	// Burst sampling: after a low-frequency event that changes memory state, sample every
+	// BurstInterval for BurstDuration, then stay quiet for BurstCooldown. BurstMaxPerHour bounds
+	// the total. Zero values select the defaults.
+	BurstInterval   time.Duration
+	BurstDuration   time.Duration
+	BurstCooldown   time.Duration
+	BurstMaxPerHour int
+	// ConnectionStats is the tracker's current view, or nil when the caller has no tracker to
+	// offer. It is called from the sampling worker; it must not block.
+	ConnectionStats func() ConnectionStats
 }
 
 type Recorder struct {
@@ -85,6 +104,7 @@ type Recorder struct {
 	dnsQueries         atomic.Uint64
 	connectionsOpened  atomic.Uint64
 	networkPathUpdates atomic.Uint64
+	eventSeq           atomic.Uint64
 
 	trafficAccess sync.RWMutex
 	traffic       map[trafficKey]*TrafficCounter
@@ -114,6 +134,39 @@ type Recorder struct {
 	wakeDNSQueries   uint64
 	wakeConnections  uint64
 	windowRate       float64
+
+	connectionStats    func() ConnectionStats
+	lastConnGeneration string
+	lastConnClosed     uint64
+	hasConnBaseline    bool
+
+	burstInterval   time.Duration
+	burstDuration   time.Duration
+	burstCooldown   time.Duration
+	burstMaxPerHour int
+	// The fields below are guarded by access.
+	burstUntil       time.Time
+	burstCooldownAt  time.Time
+	burstStarts      []time.Time
+	burstTriggers    map[string]uint64
+	burstsStarted    uint64
+	burstsSuppressed uint64
+	burstSamples     uint64
+	// recordsDropped counts records discarded because the pending buffer hit its cap after a
+	// failed write. It is the report's own statement that the series has a hole.
+	recordsDropped uint64
+	// storageBroken records that a rollback failed, so the timeline may now contain a partial line.
+	// It is a one-way state for the lifetime of this recording: a later successful flush cannot
+	// make the file trustworthy again, so Close refuses to write the completion marker.
+	storageBroken    bool
+	burstProfileCut  bool
+	burstTickPending bool
+	// burstPendingProfileStop defers an already-running profile's stop to the worker: stopping it
+	// inside armBurstLocked would block the close-all or reclaim caller on pprof's flush.
+	burstPendingProfileStop bool
+	// flushAccess serialises the file writes of one flushed batch. It is never held together with
+	// access, so a slow disk cannot block a producer.
+	flushAccess sync.Mutex
 
 	done       chan struct{}
 	workerDone chan struct{}
@@ -175,6 +228,22 @@ func NewRecorder(options Options) *Recorder {
 	if fallbackInterval == 0 {
 		fallbackInterval = defaultFallbackInterval
 	}
+	burstInterval := options.BurstInterval
+	if burstInterval <= 0 {
+		burstInterval = defaultBurstInterval
+	}
+	burstDuration := options.BurstDuration
+	if burstDuration <= 0 {
+		burstDuration = defaultBurstDuration
+	}
+	burstCooldown := options.BurstCooldown
+	if burstCooldown <= 0 {
+		burstCooldown = defaultBurstCooldown
+	}
+	burstMaxPerHour := options.BurstMaxPerHour
+	if burstMaxPerHour <= 0 {
+		burstMaxPerHour = defaultBurstMaxPerHour
+	}
 	return &Recorder{
 		draftPath:        filepath.Join(options.BasePath, DraftDirectoryName),
 		logger:           recorderLogger,
@@ -186,19 +255,19 @@ func NewRecorder(options Options) *Recorder {
 		sampleNano:       int64(sampleInterval),
 		flushInterval:    flushInterval,
 		fallbackInterval: fallbackInterval,
+		burstInterval:    burstInterval,
+		burstDuration:    burstDuration,
+		burstCooldown:    burstCooldown,
+		burstMaxPerHour:  burstMaxPerHour,
 		baseTime:         time.Now(),
 		notify:           make(chan struct{}, 1),
 		traffic:          make(map[trafficKey]*TrafficCounter),
 		dnsDomains:       make(map[string]uint64),
-		metricsSamples: []metrics.Sample{
-			{Name: "/cpu/classes/gc/total:cpu-seconds"},
-			{Name: "/sched/goroutines:goroutines"},
-			{Name: "/gc/cycles/total:gc-cycles"},
-			{Name: "/memory/classes/total:bytes"},
-			{Name: "/gc/heap/live:bytes"},
-		},
-		done:       make(chan struct{}),
-		workerDone: make(chan struct{}),
+		connectionStats:  options.ConnectionStats,
+		burstTriggers:    make(map[string]uint64),
+		metricsSamples:   newMemoryMetrics(),
+		done:             make(chan struct{}),
+		workerDone:       make(chan struct{}),
 	}
 }
 
@@ -208,22 +277,20 @@ func (r *Recorder) Start() error {
 	if r.started {
 		return nil
 	}
-	DiscardDraft(filepath.Dir(r.draftPath))
+	if err := recoverStaleDraft(filepath.Dir(r.draftPath)); err != nil {
+		return err
+	}
 	err := os.MkdirAll(r.draftPath, 0o777)
 	if err != nil {
 		return E.Cause(err, "create power report draft directory")
 	}
 	r.chown(r.draftPath)
-	if r.metadata != nil {
-		metadataContent, marshalErr := json.Marshal(r.metadata)
-		if marshalErr == nil {
-			metadataPath := filepath.Join(r.draftPath, metadataFileName)
-			os.WriteFile(metadataPath, metadataContent, 0o666)
-			r.chown(metadataPath)
-		}
+	if err = r.writeMetadataLocked(); err != nil {
+		return E.Cause(err, "power report: write metadata")
 	}
 	now := time.Now()
-	r.resetPreviousLocked(now)
+	snapshot := r.readMemorySnapshot(now)
+	r.resetPreviousLocked(now, snapshot)
 	r.lastSampleAt.Store(int64(now.Sub(r.baseTime)))
 	r.lastFlushAt = now
 	r.started = true
@@ -245,14 +312,52 @@ func (r *Recorder) Close() error {
 	<-r.workerDone
 	now := time.Now()
 	r.access.Lock()
-	r.stopProfileLocked()
+	profileFile, profileTimer := r.detachProfileLocked()
 	r.consumeBreakLocked()
 	r.sampleLocked(now)
-	r.flushLocked(now)
 	r.access.Unlock()
+	if profileFile != nil {
+		finishProfileStop(profileFile, profileTimer)
+	}
+	var closeErrors []error
+	// The final flush runs outside access for the same reason every other one does: a Close is not
+	// allowed to make a producer wait on the disk.
+	flushErr := r.flush(now)
+	if flushErr != nil {
+		closeErrors = append(closeErrors, flushErr)
+	}
+	// Render the final document under the lock (it reads the burst counters), write it outside.
+	r.access.Lock()
+	metadataContent, metadataErr := r.metadataDocumentLocked()
+	r.access.Unlock()
+	if metadataErr != nil {
+		closeErrors = append(closeErrors, E.Cause(metadataErr, "power report: render metadata"))
+	} else if err := r.writeMetadataFile(metadataContent); err != nil {
+		metadataErr = err
+		closeErrors = append(closeErrors, E.Cause(err, "power report: write metadata"))
+	}
 	r.writeProfiles()
 	r.writeLog()
-	finalizeDraft(r.draftPath)
+	r.access.Lock()
+	storageBroken := r.storageBroken
+	r.access.Unlock()
+	if flushErr != nil || metadataErr != nil || storageBroken {
+		// Archiving a recording whose tail or document could not be written would publish an
+		// incomplete report under a name that says it is complete. No completion marker means the
+		// next Start quarantines this draft instead of archiving it. storageBroken covers the case
+		// where THIS flush succeeded after an earlier rollback failed: the file may still hold a
+		// partial line from that earlier batch.
+		closeErrors = append(closeErrors, E.New("power report: recording incomplete; draft kept and not archived"))
+	} else if err := r.writeCompletionMarker(); err != nil {
+		// The draft is complete but the proof could not be written; Start will quarantine it.
+		closeErrors = append(closeErrors, E.Cause(err, "power report: write completion marker"))
+	} else if err := finalizeDraft(r.draftPath); err != nil {
+		// The marker is on disk: the next Start archives this complete draft.
+		closeErrors = append(closeErrors, err)
+	}
+	if len(closeErrors) != 0 {
+		return errors.Join(closeErrors...)
+	}
 	return nil
 }
 
@@ -362,6 +467,35 @@ func (r *Recorder) CountConnectionOpened() {
 	r.connectionsOpened.Add(1)
 }
 
+// attachConnectionStatsLocked records the tracker's current view.
+//
+// The closed total is cumulative for ONE instance. A reload replaces the generation, and a
+// difference across generations would be a fabricated number, so the first sample of a new
+// generation records no delta and only re-baselines. "No tracker" is recorded as absent, not zero.
+func (r *Recorder) attachConnectionStatsLocked(row *timelineRow) {
+	if r.connectionStats == nil {
+		return
+	}
+	stats := r.connectionStats()
+	if !stats.Available {
+		// The tracker is between instances, or was not read at all. Close the baseline: leaving it
+		// open would make the next available sample report every closure of the unobserved gap as
+		// if it happened in one window.
+		r.hasConnBaseline = false
+		return
+	}
+	row.ConnectionGeneration = stats.Generation
+	active := stats.Active
+	row.TrackedActiveConnections = &active
+	if r.hasConnBaseline && r.lastConnGeneration == stats.Generation && stats.Closed >= r.lastConnClosed {
+		closed := stats.Closed - r.lastConnClosed
+		row.TrackedConnectionsClosed = &closed
+	}
+	r.lastConnGeneration = stats.Generation
+	r.lastConnClosed = stats.Closed
+	r.hasConnBaseline = true
+}
+
 // The service log prefixes each line with whole monotonic seconds since createdAt, so a
 // line at [N] sits at logBaseMonoMS + N*1000 on the monoMS axis of events and timeline rows.
 func (r *Recorder) RecordServiceStart(createdAt time.Time, reload bool) {
@@ -379,6 +513,68 @@ func (r *Recorder) RecordServiceStart(createdAt time.Time, reload bool) {
 	r.notifyWorker()
 }
 
+// RecordCloseAllRequested is the first synchronous half of the explicit close-all action: the
+// control plane accepted the request and is about to walk the managers.
+//
+// The event is appended under the recorder lock and the write itself happens on the worker, so a
+// close-all traversal never waits for disk. A nil connectionsBefore means the caller could not read
+// a count, which is different from zero.
+func (r *Recorder) RecordCloseAllRequested(operationID string, connectionsBefore *int) {
+	r.recordCloseAllEvent(eventTypeCloseAllRequested, operationID, connectionsBefore, nil, 0, nil)
+}
+
+// RecordCloseAllTraversal is the second synchronous half: both manager walks returned. The
+// duration is the traversal time, not the asynchronous reclaim.
+func (r *Recorder) RecordCloseAllTraversal(operationID string, connectionsAfter *int, duration time.Duration, reclaimAccepted *bool) {
+	r.recordCloseAllEvent(eventTypeCloseAllTraversal, operationID, nil, connectionsAfter, duration, reclaimAccepted)
+}
+
+func (r *Recorder) recordCloseAllEvent(eventType string, operationID string, connectionsBefore, connectionsAfter *int, duration time.Duration, reclaimAccepted *bool) {
+	now := time.Now()
+	r.access.Lock()
+	if !r.started || r.closed {
+		r.access.Unlock()
+		return
+	}
+	event := r.newEvent(eventType, now)
+	event.OperationID = operationID
+	event.ConnectionsBefore = connectionsBefore
+	event.ConnectionsAfter = connectionsAfter
+	event.DurationMS = duration.Milliseconds()
+	event.ReclaimAccepted = reclaimAccepted
+	r.events = append(r.events, event)
+	r.armBurstLocked("close-all", now)
+	r.access.Unlock()
+	r.notifyWorker()
+}
+
+// RecordReclaim forwards one completed action from the memory reclaim executor. It is the
+// executor's measurement, not a second one: the kind, stage and bytes are copied verbatim.
+// operationID is non-empty only when a control-plane operation asked for the pass; a merged
+// request set carries the last click's identity, so it is "one of the operations that asked".
+func (r *Recorder) RecordReclaim(kind string, stage string, at time.Time, beforeBytes uint64, afterBytes uint64, gainBytes uint64, lowYield bool, cooldownUntil time.Time, operationID string) {
+	r.access.Lock()
+	if !r.started || r.closed {
+		r.access.Unlock()
+		return
+	}
+	event := r.newEvent(eventTypeReclaim, at)
+	event.Kind = kind
+	event.Stage = stage
+	event.OperationID = operationID
+	event.BeforeBytes = beforeBytes
+	event.AfterBytes = afterBytes
+	event.GainBytes = gainBytes
+	event.LowYield = lowYield
+	if !cooldownUntil.IsZero() {
+		event.CooldownUntil = cooldownUntil.UTC().Format(time.RFC3339)
+	}
+	r.events = append(r.events, event)
+	r.armBurstLocked("reclaim", time.Now())
+	r.access.Unlock()
+	r.notifyWorker()
+}
+
 func (r *Recorder) RecordDeviceSleep() {
 	now := time.Now()
 	r.access.Lock()
@@ -387,13 +583,16 @@ func (r *Recorder) RecordDeviceSleep() {
 		return
 	}
 	r.wakePending.Store(false)
-	r.stopProfileLocked()
+	profileFile, profileTimer := r.detachProfileLocked()
 	event := r.newEvent(eventTypeSleep, now)
 	if r.awake {
 		event.Window = r.endWakeWindowLocked(now)
 	}
 	r.events = append(r.events, event)
 	r.access.Unlock()
+	if profileFile != nil {
+		finishProfileStop(profileFile, profileTimer)
+	}
 	r.notifyWorker()
 }
 
@@ -492,9 +691,10 @@ func (r *Recorder) UpdateNetworkPath(description string) {
 
 func (r *Recorder) newEvent(eventType string, now time.Time) eventRecord {
 	return eventRecord{
-		Type:   eventType,
-		At:     now.UTC().Format(time.RFC3339),
-		MonoMS: int64(now.Sub(r.baseTime) / time.Millisecond),
+		Type:    eventType,
+		At:      now.UTC().Format(time.RFC3339),
+		MonoMS:  int64(now.Sub(r.baseTime) / time.Millisecond),
+		EventID: r.eventSeq.Add(1),
 	}
 }
 
@@ -531,17 +731,56 @@ func (r *Recorder) process() {
 	r.consumeBreakLocked()
 	var request *profileRequest
 	nowNano := int64(now.Sub(r.baseTime))
-	if nowNano-r.lastSampleAt.Load() >= r.sampleNano {
+	burstActive := r.inBurstLocked(now)
+	interval := r.sampleNano
+	if burstActive {
+		interval = int64(r.burstInterval)
+	}
+	if nowNano-r.lastSampleAt.Load() >= interval {
 		r.lastSampleAt.Store(nowNano)
 		request = r.sampleLocked(now)
+		if burstActive {
+			r.burstSamples++
+			r.scheduleBurstTickLocked()
+		}
+	} else if burstActive {
+		// The window is open but this sample is not due yet: wake again at the burst cadence.
+		r.scheduleBurstTickLocked()
 	}
-	if now.Sub(r.lastFlushAt) >= r.flushInterval || len(r.rows) >= rowCapacity || len(r.events) >= eventCapacity {
-		r.flushLocked(now)
+	if !r.burstUntil.IsZero() && !now.Before(r.burstUntil) {
+		r.endBurstLocked(now)
+	}
+	flushDue := now.Sub(r.lastFlushAt) >= r.flushInterval || len(r.rows) >= rowCapacity || len(r.events) >= eventCapacity
+	stopProfile := r.burstPendingProfileStop
+	if stopProfile {
+		r.burstPendingProfileStop = false
 	}
 	r.access.Unlock()
+	if stopProfile {
+		r.stopProfileForBurst()
+	}
 	if request != nil {
 		r.startProfile(request)
 	}
+	if flushDue {
+		if err := r.flush(now); err != nil {
+			r.logger.Error(err)
+		}
+	}
+}
+
+// stopProfileForBurst stops a profile that was already running when the burst opened. It records
+// the truncation on the worker, never on the triggering caller.
+func (r *Recorder) stopProfileForBurst() {
+	r.access.Lock()
+	file, timer := r.detachProfileLocked()
+	if file == nil {
+		r.access.Unlock()
+		return
+	}
+	r.burstProfileCut = true
+	r.access.Unlock()
+	finishProfileStop(file, timer)
 }
 
 func (r *Recorder) consumeBreakLocked() {
@@ -561,13 +800,12 @@ func (r *Recorder) consumeBreakLocked() {
 	r.events = append(r.events, event)
 }
 
-func (r *Recorder) resetPreviousLocked(now time.Time) {
-	metrics.Read(r.metricsSamples)
+func (r *Recorder) resetPreviousLocked(now time.Time, snapshot *memorySnapshotV2) {
 	r.previous = previousSample{
 		at:                 now,
 		usage:              readSystemUsage(),
-		gcSeconds:          r.metricsSamples[0].Value.Float64(),
-		gcCycles:           r.metricsSamples[2].Value.Uint64(),
+		gcSeconds:          snapshot.gcSeconds,
+		gcCycles:           snapshot.gcCycles,
 		interfaces:         readInterfaceCounters(),
 		dnsQueries:         r.dnsQueries.Load(),
 		connectionsOpened:  r.connectionsOpened.Load(),
@@ -579,7 +817,8 @@ func (r *Recorder) resetPreviousLocked(now time.Time) {
 
 func (r *Recorder) sampleLocked(now time.Time) *profileRequest {
 	previous := r.previous
-	r.resetPreviousLocked(now)
+	snapshot := r.readMemorySnapshot(now)
+	r.resetPreviousLocked(now, snapshot)
 	current := &r.previous
 	row := timelineRow{
 		From:               previous.at.UTC().Format(time.RFC3339),
@@ -587,20 +826,20 @@ func (r *Recorder) sampleLocked(now time.Time) *profileRequest {
 		MonoMS:             int64(now.Sub(r.baseTime) / time.Millisecond),
 		AwakeMS:            int64(now.Sub(previous.at) / time.Millisecond),
 		CPUGCMS:            int64((current.gcSeconds - previous.gcSeconds) * 1000),
-		Goroutines:         r.metricsSamples[1].Value.Uint64(),
+		Goroutines:         snapshot.goroutines,
 		GCCycles:           current.gcCycles - previous.gcCycles,
-		GoMemoryBytes:      r.metricsSamples[3].Value.Uint64(),
-		GoHeapLiveBytes:    r.metricsSamples[4].Value.Uint64(),
+		GoMemoryBytes:      snapshot.legacyGoTotal(),
+		GoHeapLiveBytes:    snapshot.legacyGoLive(),
 		DNSQueries:         current.dnsQueries - previous.dnsQueries,
 		DNSDomains:         r.collectDNSDomains(),
 		ConnectionsOpened:  current.connectionsOpened - previous.connectionsOpened,
 		Traffic:            trafficDeltas(current.traffic, previous.traffic),
 		NetworkType:        r.networkType,
 		NetworkPathUpdates: current.networkPathUpdates - previous.networkPathUpdates,
+		MemoryV2:           snapshot,
 	}
-	if memory.TotalAvailable() {
-		row.MemoryBytes = memory.Total()
-	}
+	row.MemoryBytes = snapshot.legacyFootprint()
+	r.attachConnectionStatsLocked(&row)
 	if current.usage.valid && previous.usage.valid {
 		row.CPUUserMS = (current.usage.userTime - previous.usage.userTime) / int64(time.Millisecond)
 		row.CPUSystemMS = (current.usage.systemTime - previous.usage.systemTime) / int64(time.Millisecond)
@@ -746,6 +985,11 @@ func (r *Recorder) requestProfileLocked(now time.Time, rate float64) *profileReq
 	if r.closed || rate == 0 || r.profileFile != nil {
 		return nil
 	}
+	// A profile started during a burst would measure the burst's own sampling, and it costs far
+	// more than the sample it would accompany. Bursts are for the memory step, not for profiling.
+	if r.inBurstLocked(now) {
+		return nil
+	}
 	lowestIndex := -1
 	if len(r.profiles) >= maxProfiles {
 		lowestIndex = 0
@@ -789,6 +1033,14 @@ func (r *Recorder) startProfile(request *profileRequest) {
 		os.Remove(request.writePath)
 		return
 	}
+	// The request was built before this lock was taken; a burst can have opened in between. A
+	// profile that starts inside a burst would measure the burst's own sampling, which is exactly
+	// what the burst is for, so it must be refused here and not only where it was requested.
+	if r.inBurstLocked(time.Now()) {
+		file.Close()
+		os.Remove(request.writePath)
+		return
+	}
 	err = pprof.StartCPUProfile(file)
 	if err != nil {
 		file.Close()
@@ -801,18 +1053,43 @@ func (r *Recorder) startProfile(request *profileRequest) {
 
 func (r *Recorder) stopProfile() {
 	r.access.Lock()
-	defer r.access.Unlock()
-	r.stopProfileLocked()
+	file, timer := r.detachProfileLocked()
+	r.access.Unlock()
+	if file == nil {
+		return
+	}
+	finishProfileStop(file, timer)
 }
 
 func (r *Recorder) stopProfileLocked() {
-	if r.profileFile == nil {
+	file, timer := r.detachProfileLocked()
+	if file == nil {
 		return
 	}
-	r.profileTimer.Stop()
-	pprof.StopCPUProfile()
-	r.profileFile.Close()
+	finishProfileStop(file, timer)
+}
+
+// detachProfileLocked removes the running profile from the recorder so the slow part (pprof's
+// flush and the file close) can run without the producer lock.
+func (r *Recorder) detachProfileLocked() (*os.File, *time.Timer) {
+	if r.profileFile == nil {
+		return nil, nil
+	}
+	file := r.profileFile
+	timer := r.profileTimer
 	r.profileFile = nil
+	r.profileTimer = nil
+	return file, timer
+}
+
+// finishProfileStop stops the CPU profile and closes its file. It never runs under access: pprof's
+// stop flushes the samples, and a close-all or reclaim producer must not wait on that.
+func finishProfileStop(file *os.File, timer *time.Timer) {
+	if timer != nil {
+		timer.Stop()
+	}
+	pprof.StopCPUProfile()
+	file.Close()
 }
 
 func (r *Recorder) chown(path string) {
@@ -821,46 +1098,158 @@ func (r *Recorder) chown(path string) {
 	}
 }
 
-func (r *Recorder) flushLocked(now time.Time) {
-	err := appendRecords(r, filepath.Join(r.draftPath, timelineFileName), r.rows)
-	if err == nil {
-		r.rows = r.rows[:0]
-	} else {
-		r.logger.Error(E.Cause(err, "power report: write timeline"))
-		if len(r.rows) >= rowCapacity {
-			r.rows = r.rows[len(r.rows)-rowCapacity/2:]
-		}
-	}
-	err = appendRecords(r, filepath.Join(r.draftPath, eventsFileName), r.events)
-	if err == nil {
-		r.events = r.events[:0]
-	} else {
-		r.logger.Error(E.Cause(err, "power report: write events"))
-		if len(r.events) >= eventCapacity {
-			r.events = r.events[len(r.events)-eventCapacity/2:]
-		}
-	}
+// takeFlushBatchLocked detaches the pending records so the write can happen without the lock every
+// producer needs. Both slices are handed over; the recorder starts empty ones.
+func (r *Recorder) takeFlushBatchLocked(now time.Time) ([]timelineRow, []eventRecord) {
+	rows := r.rows
+	events := r.events
+	r.rows = nil
+	r.events = nil
 	r.lastFlushAt = now
+	return rows, events
 }
 
-func appendRecords[T any](r *Recorder, path string, records []T) error {
-	if len(records) == 0 {
+// flush writes one detached batch outside access.
+//
+// # Why the write is outside the lock
+//
+// The same mutex guards event appends, and a close-all or a reclaim callback appends an event. A
+// disk write inside that lock made the control plane wait on storage. The batch is detached under
+// the lock (a slice assignment), written with only flushAccess held, and a failed write is put back
+// at the FRONT of the pending records because it is older than anything appended meanwhile.
+func (r *Recorder) flush(now time.Time) error {
+	r.access.Lock()
+	rows, events := r.takeFlushBatchLocked(now)
+	r.access.Unlock()
+	if len(rows) == 0 && len(events) == 0 {
 		return nil
+	}
+	r.flushAccess.Lock()
+	defer r.flushAccess.Unlock()
+	var flushErrors []error
+	var droppedRows, droppedEvents uint64
+	rollbackFailed := false
+	timelinePath := filepath.Join(r.draftPath, timelineFileName)
+	rowsStart, rowsExisted, statErr := fileSize(timelinePath)
+	if statErr != nil {
+		// The file state is unknown, so neither a write nor a rollback can be judged safe. Leave the
+		// batch pending and report; nothing is written this round.
+		r.logger.Error(E.Cause(statErr, "power report: stat timeline"))
+		flushErrors = append(flushErrors, statErr)
+	} else if _, err := appendRecords(r, timelinePath, rows); err != nil {
+		r.logger.Error(E.Cause(err, "power report: write timeline"))
+		flushErrors = append(flushErrors, err)
+		// Roll back to the batch's start and replay the WHOLE batch. Appending only the unwritten
+		// tail can duplicate records after a short write, and leaves a partial line in place.
+		if rollbackErr := rollbackAppend(timelinePath, rowsStart, rowsExisted); rollbackErr != nil {
+			// Without a rollback a replay would corrupt or duplicate the file. Drop the batch,
+			// count it, and mark the recording broken for its whole lifetime: a later successful
+			// flush cannot prove the old partial line is gone.
+			r.logger.Error(E.Cause(rollbackErr, "power report: rollback timeline"))
+			flushErrors = append(flushErrors, rollbackErr)
+			droppedRows = uint64(len(rows))
+			rows = nil
+			rollbackFailed = true
+		}
+	} else {
+		rows = nil
+	}
+	eventsPath := filepath.Join(r.draftPath, eventsFileName)
+	eventsStart, eventsExisted, statErr := fileSize(eventsPath)
+	if statErr != nil {
+		r.logger.Error(E.Cause(statErr, "power report: stat events"))
+		flushErrors = append(flushErrors, statErr)
+	} else if _, err := appendRecords(r, eventsPath, events); err != nil {
+		r.logger.Error(E.Cause(err, "power report: write events"))
+		flushErrors = append(flushErrors, err)
+		if rollbackErr := rollbackAppend(eventsPath, eventsStart, eventsExisted); rollbackErr != nil {
+			r.logger.Error(E.Cause(rollbackErr, "power report: rollback events"))
+			flushErrors = append(flushErrors, rollbackErr)
+			droppedEvents = uint64(len(events))
+			events = nil
+			rollbackFailed = true
+		}
+	} else {
+		events = nil
+	}
+	if len(rows) > 0 || len(events) > 0 || droppedRows > 0 || droppedEvents > 0 || rollbackFailed {
+		r.access.Lock()
+		if rollbackFailed {
+			r.storageBroken = true
+		}
+		r.recordsDropped += droppedRows + droppedEvents
+		if len(rows) > 0 {
+			r.rows = append(rows, r.rows...)
+			if len(r.rows) > rowCapacity {
+				dropped := len(r.rows) - rowCapacity
+				r.rows = r.rows[dropped:]
+				r.recordsDropped += uint64(dropped)
+			}
+		}
+		if len(events) > 0 {
+			r.events = append(events, r.events...)
+			if len(r.events) > eventCapacity {
+				dropped := len(r.events) - eventCapacity
+				r.events = r.events[dropped:]
+				r.recordsDropped += uint64(dropped)
+			}
+		}
+		r.access.Unlock()
+	}
+	if len(flushErrors) == 0 {
+		return nil
+	}
+	return errors.Join(flushErrors...)
+}
+
+// fileSize reports the current size and whether the file existed, which is the truncation point a
+// failed batch is rolled back to. A stat error other than "not exist" is returned: treating it as
+// "the file was not there" would let a rollback delete a file whose state is unknown.
+func fileSize(path string) (int64, bool, error) {
+	info, err := os.Stat(path)
+	if err == nil {
+		return info.Size(), true, nil
+	}
+	if os.IsNotExist(err) {
+		return 0, false, nil
+	}
+	return 0, false, err
+}
+
+// rollbackAppend restores the file to the state it had before the failed batch. A file this batch
+// created is removed; an existing one is truncated back to its start size.
+func rollbackAppend(path string, size int64, existed bool) error {
+	if !existed {
+		err := os.Remove(path)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	return os.Truncate(path, size)
+}
+
+// appendRecords writes records and returns how many were fully written. The count is what lets a
+// failed batch be retried from the first UNWRITTEN record instead of being rewritten whole, which
+// would duplicate the records that did reach the file.
+func appendRecords[T any](r *Recorder, path string, records []T) (int, error) {
+	if len(records) == 0 {
+		return 0, nil
 	}
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o666)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer file.Close()
 	r.chown(path)
 	encoder := json.NewEncoder(file)
-	for _, record := range records {
+	for index, record := range records {
 		err = encoder.Encode(record)
 		if err != nil {
-			return err
+			return index, err
 		}
 	}
-	return nil
+	return len(records), nil
 }
 
 func (r *Recorder) writeProfiles() {
