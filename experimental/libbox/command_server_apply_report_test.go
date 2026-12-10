@@ -75,7 +75,7 @@ func TestTheApplyReportIsReturnedByTheCallThatProducedIt(t *testing.T) {
 // returning the error.
 func TestAFailedApplyStillAnswersWithADocument(t *testing.T) {
 	server := newApplyReportServer(t)
-	_, err := server.applyServiceChange("", `{"log":{"level":"error"}}`, &OverrideOptions{})
+	_, err := server.applyServiceChange(server.ctx, "", `{"log":{"level":"error"}}`, &OverrideOptions{})
 	require.NoError(t, err)
 
 	outcome := decodeApplyOutcome(t, server.ApplyServiceChangeReport(`{"log":`, &OverrideOptions{}))

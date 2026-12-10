@@ -50,6 +50,12 @@ type CommandServer struct {
 	axisAccess        sync.Mutex
 	deviceAxisPaused  bool
 	deviceAxisTouched bool
+	// applyCancels owns the context of an in-flight ApplyServiceChangeReportWithRequest. A client
+	// stop can cancel the request id it started even while the daemon is blocked in the Root
+	// preparation/recheck; the daemon then sees ctx.Err() before close-old and retains the old
+	// instance instead of creating a TUN nobody asked for.
+	applyAccess  sync.Mutex
+	applyCancels map[string]context.CancelFunc
 	// sleepEpisode numbers macOS sleep episodes so the wake and the watchdog reports for one sleep
 	// share an identity. It is monotonic for the life of the process and survives a reload; the
 	// network manager dedups by it instead of by a wall-clock window, which could swallow a second,
@@ -321,6 +327,7 @@ func (s *CommandServer) Start() error {
 }
 
 func (s *CommandServer) Close() {
+	s.cancelPendingApplies()
 	if s.grpcServer != nil {
 		s.grpcServer.Stop()
 	}
@@ -379,7 +386,7 @@ func parseLoopbackAddresses(iterator StringIterator) []netip.Addr {
 // the same attempt with the report attached; keeping both means an older client cannot be affected
 // by the newer one, and the newer one cannot drift from the older one's behaviour.
 func (s *CommandServer) StartOrReloadService(configContent string, options *OverrideOptions) error {
-	_, err := s.applyServiceChange("", configContent, options)
+	_, err := s.applyServiceChange(s.ctx, "", configContent, options)
 	return err
 }
 
@@ -413,12 +420,55 @@ func (s *CommandServer) ApplyServiceChangeReport(configContent string, options *
 // names. That is enough for a client to answer "did MY reload produce the instance I am talking to",
 // including for the two outcomes that return no error at all.
 func (s *CommandServer) ApplyServiceChangeReportWithRequest(requestID string, configContent string, options *OverrideOptions) *StringBox {
-	report, applyErr := s.applyServiceChange(requestID, configContent, options)
+	ctx := s.ctx
+	cancel := func() {}
+	if requestID != "" {
+		ctx, cancel = context.WithCancel(s.ctx)
+		s.applyAccess.Lock()
+		if s.applyCancels == nil {
+			s.applyCancels = make(map[string]context.CancelFunc)
+		}
+		if previous := s.applyCancels[requestID]; previous != nil {
+			previous()
+		}
+		s.applyCancels[requestID] = cancel
+		s.applyAccess.Unlock()
+		defer func() {
+			s.applyAccess.Lock()
+			delete(s.applyCancels, requestID)
+			s.applyAccess.Unlock()
+			cancel()
+		}()
+	}
+	report, applyErr := s.applyServiceChange(ctx, requestID, configContent, options)
 	return wrapString(daemon.EncodeServiceChangeOutcome(daemon.DescribeServiceChangeOutcome(report, applyErr)))
 }
 
+// CancelServiceChange cancels the in-flight apply that owns requestID. It is safe to call when the
+// id is unknown or the apply already returned.
+func (s *CommandServer) CancelServiceChange(requestID string) {
+	if requestID == "" {
+		return
+	}
+	s.applyAccess.Lock()
+	cancel := s.applyCancels[requestID]
+	s.applyAccess.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (s *CommandServer) cancelPendingApplies() {
+	s.applyAccess.Lock()
+	for id, cancel := range s.applyCancels {
+		cancel()
+		delete(s.applyCancels, id)
+	}
+	s.applyAccess.Unlock()
+}
+
 // applyServiceChange is the one implementation behind the exported entry points.
-func (s *CommandServer) applyServiceChange(requestID string, configContent string, options *OverrideOptions) (*daemon.ServiceChangeReport, error) {
+func (s *CommandServer) applyServiceChange(ctx context.Context, requestID string, configContent string, options *OverrideOptions) (*daemon.ServiceChangeReport, error) {
 	// A configuration apply does NOT retire the published TUN generation up front.
 	//
 	// The daemon decides, from its plan and before it touches the Box, whether this attempt applies
@@ -434,7 +484,7 @@ func (s *CommandServer) applyServiceChange(requestID string, configContent strin
 	if s.powerManager.Recorder() != nil {
 		copyConfigSnapshot(filepath.Join(sWorkingPath, powerreport.DraftDirectoryName))
 	}
-	report, err := s.StartedService.ApplyServiceChangeWithRequest(s.ctx, requestID, configContent, &daemon.OverrideOptions{
+	report, err := s.StartedService.ApplyServiceChangeWithRequest(ctx, requestID, configContent, &daemon.OverrideOptions{
 		AutoRedirect:    options.AutoRedirect,
 		IncludePackage:  iteratorToArray(options.IncludePackage),
 		ExcludePackage:  iteratorToArray(options.ExcludePackage),
@@ -510,6 +560,7 @@ func (s *CommandServer) currentInstanceID() string {
 }
 
 func (s *CommandServer) CloseService() error {
+	s.cancelPendingApplies()
 	// Invalidate before the Box is asked to close. The Go stack suppresses a report it detects
 	// after its own Close; this closes the earlier window in which a failure that raced the stop
 	// could still be delivered for a tunnel that is already going away. See tunnelGeneration.
