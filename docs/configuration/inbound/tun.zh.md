@@ -2,14 +2,14 @@
 icon: material/new-box
 ---
 
-!!! quote "sing-box 1.15.0 中的更改"
+!!! quote "sing-box 1.15.0 涓殑鏇存敼"
 
     :material-plus: [auto_redirect_tproxy_mark](#auto_redirect_tproxy_mark)  
     :material-plus: [file_descriptor](#file_descriptor)  
     :material-plus: [multi_queue](#multi_queue)  
     :material-delete-clock: [stack](#stack)
 
-!!! quote "sing-box 1.14.0 中的更改"
+!!! quote "sing-box 1.14.0 涓殑鏇存敼"
 
     :material-plus: [include_mac_address](#include_mac_address)  
     :material-plus: [exclude_mac_address](#exclude_mac_address)  
@@ -20,28 +20,28 @@ icon: material/new-box
     :material-plus: [udp_filtering](/zh/configuration/shared/udp-nat/#udp_filtering)  
     :material-plus: [udp_nat_max](/zh/configuration/shared/udp-nat/#udp_nat_max)
 
-!!! quote "sing-box 1.13.3 中的更改"
+!!! quote "sing-box 1.13.3 涓殑鏇存敼"
 
     :material-alert: [strict_route](#strict_route)
 
-!!! quote "sing-box 1.13.0 中的更改"
+!!! quote "sing-box 1.13.0 涓殑鏇存敼"
 
     :material-plus: [auto_redirect_reset_mark](#auto_redirect_reset_mark)  
     :material-plus: [auto_redirect_nfqueue](#auto_redirect_nfqueue)  
     :material-plus: [exclude_mptcp](#exclude_mptcp)  
     :material-plus: [auto_redirect_iproute2_fallback_rule_index](#auto_redirect_iproute2_fallback_rule_index)
 
-!!! quote "sing-box 1.12.0 中的更改"
+!!! quote "sing-box 1.12.0 涓殑鏇存敼"
 
     :material-plus: [loopback_address](#loopback_address)
 
-!!! quote "sing-box 1.11.0 中的更改"
+!!! quote "sing-box 1.11.0 涓殑鏇存敼"
 
     :material-delete-alert: [gso](#gso)  
     :material-alert-decagram: [route_address_set](#stack)  
     :material-alert-decagram: [route_exclude_address_set](#stack)
 
-!!! quote "sing-box 1.10.0 中的更改"
+!!! quote "sing-box 1.10.0 涓殑鏇存敼"
 
     :material-plus: [address](#address)  
     :material-delete-clock: [inet4_address](#inet4_address)  
@@ -60,28 +60,26 @@ icon: material/new-box
     :material-plus: [route_address_set](#route_address_set)  
     :material-plus: [route_exclude_address_set](#route_address_set)
 
-!!! quote "sing-box 1.9.0 中的更改"
+!!! quote "sing-box 1.9.0 涓殑鏇存敼"
 
     :material-plus: [platform.http_proxy.bypass_domain](#platformhttp_proxybypass_domain)  
     :material-plus: [platform.http_proxy.match_domain](#platformhttp_proxymatch_domain)
 
-!!! quote "sing-box 1.8.0 中的更改"
+!!! quote "sing-box 1.8.0 涓殑鏇存敼"
 
     :material-plus: [gso](#gso)  
     :material-alert-decagram: [stack](#stack)
 
 !!! quote ""
 
-    仅支持 Linux、Windows 和 macOS。
-
-### 结构
+    浠呮敮鎸?Linux銆乄indows 鍜?macOS銆?
+### 缁撴瀯
 
 ```json
 {
   "type": "tun",
   "tag": "tun-in",
   "interface_name": "tun0",
-  "file_descriptor": 0,
   "address": [
     "172.18.0.1/30",
     "fdfe:dcba:9876::1/126"
@@ -126,7 +124,7 @@ icon: material/new-box
   ],
   "endpoint_independent_nat": false,
 
-  ... // UDP NAT 字段
+  ... // UDP NAT 瀛楁
 
   "multi_queue": false,
   "include_interface": [
@@ -173,8 +171,7 @@ icon: material/new-box
     }
   },
 
-  // 已弃用
-  "stack": "system",
+  // 宸插純鐢?  "stack": "system",
   "gso": false,
   "inet4_address": [
     "172.19.0.1/30"
@@ -197,538 +194,390 @@ icon: material/new-box
     "fc00::/7"
   ],
   
-  ... // 监听字段
+  ... // 鐩戝惉瀛楁
 }
 ```
 
 !!! note ""
 
-    当内容只有一项时，可以忽略 JSON 数组 [] 标签。
-
+    褰撳唴瀹瑰彧鏈変竴椤规椂锛屽彲浠ュ拷鐣?JSON 鏁扮粍 [] 鏍囩銆?
 !!! warning ""
 
-    如果 tun 在非特权模式下运行，地址和 MTU 将不会自动配置，请确保设置正确。
-
-### Tun 字段
+    濡傛灉 tun 鍦ㄩ潪鐗规潈妯″紡涓嬭繍琛岋紝鍦板潃鍜?MTU 灏嗕笉浼氳嚜鍔ㄩ厤缃紝璇风‘淇濊缃纭€?
+### Tun 瀛楁
 
 #### interface_name
 
-虚拟设备名称，默认自动选择。
-
-#### file_descriptor
-
-!!! question "自 sing-box 1.15.0 起"
-
-!!! quote ""
-
-    仅支持 Linux。
-
-已有 TUN 接口的继承文件描述符。
-
-与 `interface_name`、`netns`、`auto_route`、`auto_redirect` 和 `multi_queue` 冲突。
-
+铏氭嫙璁惧鍚嶇О锛岄粯璁よ嚜鍔ㄩ€夋嫨銆?
 #### netns
 
-!!! question "自 sing-box 1.14.0 起"
+!!! question "鑷?sing-box 1.14.0 璧?
 
 !!! quote ""
 
-    仅支持 Linux。
-
-在指定的网络命名空间中创建 tun 接口，可以是名称、路径，或[网络命名空间](/zh/configuration/network-namespace/)的标签。
-
-设置后，`auto_route` 和 `auto_redirect` 在该命名空间内生效；若命名空间归当前用户所有，则无需 root 权限。
-
-与 `platform` 冲突。
-
+    浠呮敮鎸?Linux銆?
+鍦ㄦ寚瀹氱殑缃戠粶鍛藉悕绌洪棿涓垱寤?tun 鎺ュ彛锛屽彲浠ユ槸鍚嶇О銆佽矾寰勶紝鎴朳缃戠粶鍛藉悕绌洪棿](/zh/configuration/network-namespace/)鐨勬爣绛俱€?
+璁剧疆鍚庯紝`auto_route` 鍜?`auto_redirect` 鍦ㄨ鍛藉悕绌洪棿鍐呯敓鏁堬紱鑻ュ懡鍚嶇┖闂村綊褰撳墠鐢ㄦ埛鎵€鏈夛紝鍒欐棤闇€ root 鏉冮檺銆?
+涓?`platform` 鍐茬獊銆?
 #### address
 
-!!! question "自 sing-box 1.10.0 起"
+!!! question "鑷?sing-box 1.10.0 璧?
 
-==必填==
+==蹇呭～==
 
-tun 接口的 IPv4 和 IPv6 前缀。
-
+tun 鎺ュ彛鐨?IPv4 鍜?IPv6 鍓嶇紑銆?
 #### inet4_address
 
-!!! failure "已在 sing-box 1.10.0 废弃"
+!!! failure "宸插湪 sing-box 1.10.0 搴熷純"
 
-    `inet4_address` 已合并到 `address` 且将在 sing-box 1.12.0 中被移除。
+    `inet4_address` 宸插悎骞跺埌 `address` 涓斿皢鍦?sing-box 1.12.0 涓绉婚櫎銆?
+==蹇呭～==
 
-==必填==
-
-tun 接口的 IPv4 前缀。
-
+tun 鎺ュ彛鐨?IPv4 鍓嶇紑銆?
 #### inet6_address
 
-!!! failure "已在 sing-box 1.10.0 废弃"
+!!! failure "宸插湪 sing-box 1.10.0 搴熷純"
 
-    `inet6_address` 已合并到 `address` 且将在 sing-box 1.12.0 中被移除。
-
-tun 接口的 IPv6 前缀。
-
+    `inet6_address` 宸插悎骞跺埌 `address` 涓斿皢鍦?sing-box 1.12.0 涓绉婚櫎銆?
+tun 鎺ュ彛鐨?IPv6 鍓嶇紑銆?
 #### mtu
 
-最大传输单元。
-
+鏈€澶т紶杈撳崟鍏冦€?
 #### dns_mode
 
-!!! question "自 sing-box 1.14.0 起"
+!!! question "鑷?sing-box 1.14.0 璧?
 
-TUN 接口上 DNS 的处理方式。
-
-| 模式       | 描述                                                                                                  |
+TUN 鎺ュ彛涓?DNS 鐨勫鐞嗘柟寮忋€?
+| 妯″紡       | 鎻忚堪                                                                                                  |
 |------------|-------------------------------------------------------------------------------------------------------|
-| `disabled` | 不设置原生 DNS，也不劫持 DNS 流量。                                                                    |
-| `native`   | 尽可能设置平台的原生接口 DNS：Windows 与 Apple 上的接口 DNS，Linux 上的 `systemd-resolved` 接口 DNS。   |
-| `hijack`   | 与 `native` 相同，并额外执行下文所述的 53 端口劫持。                                                  |
+| `disabled` | 涓嶈缃師鐢?DNS锛屼篃涓嶅姭鎸?DNS 娴侀噺銆?                                                                   |
+| `native`   | 灏藉彲鑳借缃钩鍙扮殑鍘熺敓鎺ュ彛 DNS锛歐indows 涓?Apple 涓婄殑鎺ュ彛 DNS锛孡inux 涓婄殑 `systemd-resolved` 鎺ュ彛 DNS銆?  |
+| `hijack`   | 涓?`native` 鐩稿悓锛屽苟棰濆鎵ц涓嬫枃鎵€杩扮殑 53 绔彛鍔寔銆?                                                 |
 
-启用 [`auto_route`](#auto_route) 时默认使用 `hijack`，否则默认使用 `disabled`。
-
-`hijack` 在 `native` 之上额外执行：
-
-*Linux*：发往本机接口地址（如 `127.0.0.53` 或本机 LAN 接口 IP）的 DNS 不会被劫持。
-
-- 未启用 `auto_redirect` 时：发往直连子网的 53 端口流量也会经由 TUN 路由。
-- 启用 `auto_redirect` 时：53 端口流量被重定向至
-  [`dns_address`](#dns_address)。
-
-*Windows 启用 [`strict_route`](#strict_route) 时*：阻止经由非 TUN 接口的 53 端口流量。
-
+鍚敤 [`auto_route`](#auto_route) 鏃堕粯璁や娇鐢?`hijack`锛屽惁鍒欓粯璁や娇鐢?`disabled`銆?
+`hijack` 鍦?`native` 涔嬩笂棰濆鎵ц锛?
+*Linux*锛氬彂寰€鏈満鎺ュ彛鍦板潃锛堝 `127.0.0.53` 鎴栨湰鏈?LAN 鎺ュ彛 IP锛夌殑 DNS 涓嶄細琚姭鎸併€?
+- 鏈惎鐢?`auto_redirect` 鏃讹細鍙戝線鐩磋繛瀛愮綉鐨?53 绔彛娴侀噺涔熶細缁忕敱 TUN 璺敱銆?- 鍚敤 `auto_redirect` 鏃讹細53 绔彛娴侀噺琚噸瀹氬悜鑷?  [`dns_address`](#dns_address)銆?
+*Windows 鍚敤 [`strict_route`](#strict_route) 鏃?锛氶樆姝㈢粡鐢遍潪 TUN 鎺ュ彛鐨?53 绔彛娴侀噺銆?
 #### dns_address
 
-!!! question "自 sing-box 1.14.0 起"
+!!! question "鑷?sing-box 1.14.0 璧?
 
-[`dns_mode`](#dns_mode) 使用的 DNS 服务器地址列表。
-
-未设置时，使用 [`address`](#address) 中第一个 IPv4 和 IPv6 条目的下一个地址，
-发往该地址的连接按 [`hijack-dns`](/zh/configuration/route/rule_action/#hijack-dns) 路由动作处理。
-
-设置后，请配置 [`hijack-dns`](/zh/configuration/route/rule_action/#hijack-dns)
-路由规则以处理发往这些地址的 DNS 流量。
-
+[`dns_mode`](#dns_mode) 浣跨敤鐨?DNS 鏈嶅姟鍣ㄥ湴鍧€鍒楄〃銆?
+鏈缃椂锛屼娇鐢?[`address`](#address) 涓涓€涓?IPv4 鍜?IPv6 鏉＄洰鐨勪笅涓€涓湴鍧€锛?鍙戝線璇ュ湴鍧€鐨勮繛鎺ユ寜 [`hijack-dns`](/zh/configuration/route/rule_action/#hijack-dns) 璺敱鍔ㄤ綔澶勭悊銆?
+璁剧疆鍚庯紝璇烽厤缃?[`hijack-dns`](/zh/configuration/route/rule_action/#hijack-dns)
+璺敱瑙勫垯浠ュ鐞嗗彂寰€杩欎簺鍦板潃鐨?DNS 娴侀噺銆?
 #### gso
 
-!!! failure "已在 sing-box 1.11.0 废弃"
+!!! failure "宸插湪 sing-box 1.11.0 搴熷純"
 
-    GSO 对于透明代理场景没有优势，已废弃和不再生效，且将在 sing-box 1.12.0 中被移除。
-
-!!! question "自 sing-box 1.8.0 起"
+    GSO 瀵逛簬閫忔槑浠ｇ悊鍦烘櫙娌℃湁浼樺娍锛屽凡搴熷純鍜屼笉鍐嶇敓鏁堬紝涓斿皢鍦?sing-box 1.12.0 涓绉婚櫎銆?
+!!! question "鑷?sing-box 1.8.0 璧?
 
 !!! quote ""
 
-    仅支持 Linux。
-
-启用通用分段卸载。
-
+    浠呮敮鎸?Linux銆?
+鍚敤閫氱敤鍒嗘鍗歌浇銆?
 #### auto_route
 
-设置到 Tun 的默认路由。
-
+璁剧疆鍒?Tun 鐨勯粯璁よ矾鐢便€?
 !!! quote ""
 
-    为避免流量环回，请设置 `route.auto_detect_interface` 或 `route.default_interface` 或 `outbound.bind_interface`。
+    涓洪伩鍏嶆祦閲忕幆鍥烇紝璇疯缃?`route.auto_detect_interface` 鎴?`route.default_interface` 鎴?`outbound.bind_interface`銆?
+!!! note "涓?Android VPN 涓€璧蜂娇鐢?
 
-!!! note "与 Android VPN 一起使用"
+    VPN 榛樿浼樺厛浜?tun銆傝浣?tun 缁忚繃 VPN锛屽惎鐢?`route.override_android_vpn`銆?
+!!! note "涔熷惎鐢?`auto_redirect`"
 
-    VPN 默认优先于 tun。要使 tun 经过 VPN，启用 `route.override_android_vpn`。
-
-!!! note "也启用 `auto_redirect`"
-
-  在 Linux 上始终推荐使用 `auto_redirect`，它提供更好的路由， 更高的性能（优于 tproxy）， 并避免 TUN 与 Docker 桥接网络冲突。
-
+  鍦?Linux 涓婂缁堟帹鑽愪娇鐢?`auto_redirect`锛屽畠鎻愪緵鏇村ソ鐨勮矾鐢憋紝 鏇撮珮鐨勬€ц兘锛堜紭浜?tproxy锛夛紝 骞堕伩鍏?TUN 涓?Docker 妗ユ帴缃戠粶鍐茬獊銆?
 #### iproute2_table_index
 
-!!! question "自 sing-box 1.10.0 起"
+!!! question "鑷?sing-box 1.10.0 璧?
 
-`auto_route` 生成的 iproute2 路由表索引。
-
-默认使用 `2022`。
-
+`auto_route` 鐢熸垚鐨?iproute2 璺敱琛ㄧ储寮曘€?
+榛樿浣跨敤 `2022`銆?
 #### iproute2_rule_index
 
-!!! question "自 sing-box 1.10.0 起"
+!!! question "鑷?sing-box 1.10.0 璧?
 
-`auto_route` 生成的 iproute2 规则起始索引。
-
-默认使用 `9000`。
-
+`auto_route` 鐢熸垚鐨?iproute2 瑙勫垯璧峰绱㈠紩銆?
+榛樿浣跨敤 `9000`銆?
 #### auto_redirect
 
-!!! question "自 sing-box 1.10.0 起"
+!!! question "鑷?sing-box 1.10.0 璧?
 
 !!! quote ""
 
-    仅支持 Linux，且需要 `auto_route` 已启用。
-
-通过使用 nftables 改善 TUN 路由和性能。
-
-在 Linux 上始终推荐使用 `auto_redirect`，它提供更好的路由、更高的性能（优于 tproxy），并避免了 TUN 和 Docker 桥接网络之间的冲突。
-
-预匹配需要内核支持 nfqueue（`nfnetlink_queue`）。
-
-`auto_redirect` 在 Android 上通过图形客户端的 root 服务或 root shell 得到完整支持，包括转发流量（热点、中继器）。
-
-`auto_redirect` 还会自动将兼容性规则插入 OpenWrt 的 fw4 表中，即无需额外配置即可在路由器上工作。
-
-与 `route.default_mark` 和 `[dialOptions].routing_mark` 冲突。
-
+    浠呮敮鎸?Linux锛屼笖闇€瑕?`auto_route` 宸插惎鐢ㄣ€?
+閫氳繃浣跨敤 nftables 鏀瑰杽 TUN 璺敱鍜屾€ц兘銆?
+鍦?Linux 涓婂缁堟帹鑽愪娇鐢?`auto_redirect`锛屽畠鎻愪緵鏇村ソ鐨勮矾鐢便€佹洿楂樼殑鎬ц兘锛堜紭浜?tproxy锛夛紝骞堕伩鍏嶄簡 TUN 鍜?Docker 妗ユ帴缃戠粶涔嬮棿鐨勫啿绐併€?
+棰勫尮閰嶉渶瑕佸唴鏍告敮鎸?nfqueue锛坄nfnetlink_queue`锛夈€?
+`auto_redirect` 鍦?Android 涓婇€氳繃鍥惧舰瀹㈡埛绔殑 root 鏈嶅姟鎴?root shell 寰楀埌瀹屾暣鏀寔锛屽寘鎷浆鍙戞祦閲忥紙鐑偣銆佷腑缁у櫒锛夈€?
+`auto_redirect` 杩樹細鑷姩灏嗗吋瀹规€ц鍒欐彃鍏?OpenWrt 鐨?fw4 琛ㄤ腑锛屽嵆鏃犻渶棰濆閰嶇疆鍗冲彲鍦ㄨ矾鐢卞櫒涓婂伐浣溿€?
+涓?`route.default_mark` 鍜?`[dialOptions].routing_mark` 鍐茬獊銆?
 #### auto_redirect_input_mark
 
-!!! question "自 sing-box 1.10.0 起"
+!!! question "鑷?sing-box 1.10.0 璧?
 
-`auto_redirect` 使用的连接输入标记。
-
-默认使用 `0x2023`（Android 上为 `0x400000`）。
-
+`auto_redirect` 浣跨敤鐨勮繛鎺ヨ緭鍏ユ爣璁般€?
+榛樿浣跨敤 `0x2023`锛圓ndroid 涓婁负 `0x400000`锛夈€?
 #### auto_redirect_output_mark
 
-!!! question "自 sing-box 1.10.0 起"
+!!! question "鑷?sing-box 1.10.0 璧?
 
-`auto_redirect` 使用的连接输出标记。
-
-默认使用 `0x2024`（Android 上为 `0x200000`）。
-
+`auto_redirect` 浣跨敤鐨勮繛鎺ヨ緭鍑烘爣璁般€?
+榛樿浣跨敤 `0x2024`锛圓ndroid 涓婁负 `0x200000`锛夈€?
 #### auto_redirect_reset_mark
 
-!!! question "自 sing-box 1.13.0 起"
+!!! question "鑷?sing-box 1.13.0 璧?
 
-`auto_redirect` 预匹配使用的连接重置标记。
-
-默认使用 `0x2025`（Android 上为 `0x600000`）。
-
+`auto_redirect` 棰勫尮閰嶄娇鐢ㄧ殑杩炴帴閲嶇疆鏍囪銆?
+榛樿浣跨敤 `0x2025`锛圓ndroid 涓婁负 `0x600000`锛夈€?
 #### auto_redirect_tproxy_mark
 
-!!! question "自 sing-box 1.15.0 起"
+!!! question "鑷?sing-box 1.15.0 璧?
 
-`auto_redirect` iptables 后端为 IPv6 TCP 使用的连接 TPROXY 标记。
-
-默认使用 `0x2026`（Android 上为 `0x800000`）。
-
+`auto_redirect` iptables 鍚庣涓?IPv6 TCP 浣跨敤鐨勮繛鎺?TPROXY 鏍囪銆?
+榛樿浣跨敤 `0x2026`锛圓ndroid 涓婁负 `0x800000`锛夈€?
 #### auto_redirect_nfqueue
 
-!!! question "自 sing-box 1.13.0 起"
+!!! question "鑷?sing-box 1.13.0 璧?
 
-`auto_redirect` 预匹配使用的 NFQueue 编号。
-
-默认使用 `100`。
-
+`auto_redirect` 棰勫尮閰嶄娇鐢ㄧ殑 NFQueue 缂栧彿銆?
+榛樿浣跨敤 `100`銆?
 #### auto_redirect_iproute2_fallback_rule_index
 
-!!! question "自 sing-box 1.12.18 起"
+!!! question "鑷?sing-box 1.12.18 璧?
 
-`auto_redirect` 生成的 iproute2 回退规则索引。
-
-此规则在系统默认规则（32766: main，32767: default）之后检查，
-仅当系统路由表中未找到路由时才将流量路由到 sing-box 路由表。
-
-默认使用 `32768`。
-
+`auto_redirect` 鐢熸垚鐨?iproute2 鍥為€€瑙勫垯绱㈠紩銆?
+姝よ鍒欏湪绯荤粺榛樿瑙勫垯锛?2766: main锛?2767: default锛変箣鍚庢鏌ワ紝
+浠呭綋绯荤粺璺敱琛ㄤ腑鏈壘鍒拌矾鐢辨椂鎵嶅皢娴侀噺璺敱鍒?sing-box 璺敱琛ㄣ€?
+榛樿浣跨敤 `32768`銆?
 #### exclude_mptcp
 
-!!! question "自 sing-box 1.13.0 起"
+!!! question "鑷?sing-box 1.13.0 璧?
 
 !!! quote ""
 
-    仅支持 Linux，且需要 nftables，`auto_route` 和 `auto_redirect` 已启用。
-
-由于协议限制，MPTCP 无法被透明代理。
-
-此类流量通常由 Apple 系统创建。
-
-启用时，MPTCP 连接将绕过 sing-box 直接连接，否则，将被拒绝以避免错误。
-
+    浠呮敮鎸?Linux锛屼笖闇€瑕?nftables锛宍auto_route` 鍜?`auto_redirect` 宸插惎鐢ㄣ€?
+鐢变簬鍗忚闄愬埗锛孧PTCP 鏃犳硶琚€忔槑浠ｇ悊銆?
+姝ょ被娴侀噺閫氬父鐢?Apple 绯荤粺鍒涘缓銆?
+鍚敤鏃讹紝MPTCP 杩炴帴灏嗙粫杩?sing-box 鐩存帴杩炴帴锛屽惁鍒欙紝灏嗚鎷掔粷浠ラ伩鍏嶉敊璇€?
 #### loopback_address
 
-!!! question "自 sing-box 1.12.0 起"
+!!! question "鑷?sing-box 1.12.0 璧?
 
-环回地址是用于使指向指定地址的 TCP 连接连接到来源地址的。
-
-将选项值设置为 `10.7.0.1` 可实现与 SideStore/StosVPN 相同的行为。
-
-IPv4-mapped IPv6 写法（如 `::ffff:10.7.0.1`）会在 TUN 边界规范化为 IPv4：栈会把数据包目的地
-Unmap 后与 IPv4 列表比较，平台主机路由也使用同一族。普通 IPv4/IPv6 条目保持原族与顺序。
-
-当启用 `auto_redirect` 时，可以作为网关为局域网设备（而不仅仅是本地）实现相同的行为。
-
+鐜洖鍦板潃鏄敤浜庝娇鎸囧悜鎸囧畾鍦板潃鐨?TCP 杩炴帴杩炴帴鍒版潵婧愬湴鍧€鐨勩€?
+灏嗛€夐」鍊艰缃负 `10.7.0.1` 鍙疄鐜颁笌 SideStore/StosVPN 鐩稿悓鐨勮涓恒€?
+IPv4-mapped IPv6 鍐欐硶锛堝 `::ffff:10.7.0.1`锛変細鍦?TUN 杈圭晫瑙勮寖鍖栦负 IPv4锛氭爤浼氭妸鏁版嵁鍖呯洰鐨勫湴
+Unmap 鍚庝笌 IPv4 鍒楄〃姣旇緝锛屽钩鍙颁富鏈鸿矾鐢变篃浣跨敤鍚屼竴鏃忋€傛櫘閫?IPv4/IPv6 鏉＄洰淇濇寔鍘熸棌涓庨『搴忋€?
+褰撳惎鐢?`auto_redirect` 鏃讹紝鍙互浣滀负缃戝叧涓哄眬鍩熺綉璁惧锛堣€屼笉浠呬粎鏄湰鍦帮級瀹炵幇鐩稿悓鐨勮涓恒€?
 #### strict_route
 
-当启用 `auto_route` 时，强制执行严格的路由规则：
+褰撳惎鐢?`auto_route` 鏃讹紝寮哄埗鎵ц涓ユ牸鐨勮矾鐢辫鍒欙細
 
-*在 Linux 中*：
+*鍦?Linux 涓?锛?
+* 浣夸笉鏀寔鐨勭綉缁滀笉鍙揪銆?* 鍑轰簬鍘嗗彶閬楃暀鍘熷洜锛屽綋鏈惎鐢?`strict_route` 鎴?`auto_redirect` 鏃讹紝鎵€鏈?ICMP 娴侀噺灏嗕笉浼氶€氳繃 TUN銆?* 褰撳惎鐢?`auto_redirect` 鏃讹紝`strict_route` 涔熷奖鍝?`SO_BINDTODEVICE` 娴侀噺锛?    * 鍚敤锛歚SO_BINDTODEVICE` 娴侀噺琚噸瀹氬悜閫氳繃 sing-box銆?    * 绂佺敤锛歚SO_BINDTODEVICE` 娴侀噺缁曡繃 sing-box銆?
+*鍦?Windows 涓?锛?
+* 浣夸笉鏀寔鐨勭綉缁滀笉鍙揪銆?* 闃绘 Windows 鐨?[鏅€氬瀹夸富 DNS 瑙ｆ瀽琛屼负](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2008-R2-and-2008/dd197552%28v%3Dws.10%29) 閫犳垚鐨?DNS 娉勯湶
 
-* 使不支持的网络不可达。
-* 出于历史遗留原因，当未启用 `strict_route` 或 `auto_redirect` 时，所有 ICMP 流量将不会通过 TUN。
-* 当启用 `auto_redirect` 时，`strict_route` 也影响 `SO_BINDTODEVICE` 流量：
-    * 启用：`SO_BINDTODEVICE` 流量被重定向通过 sing-box。
-    * 禁用：`SO_BINDTODEVICE` 流量绕过 sing-box。
-
-*在 Windows 中*：
-
-* 使不支持的网络不可达。
-* 阻止 Windows 的 [普通多宿主 DNS 解析行为](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2008-R2-and-2008/dd197552%28v%3Dws.10%29) 造成的 DNS 泄露
-
-它可能会使某些 Windows 应用程序（如 VirtualBox）在某些情况下无法正常工作。
-
+瀹冨彲鑳戒細浣挎煇浜?Windows 搴旂敤绋嬪簭锛堝 VirtualBox锛夊湪鏌愪簺鎯呭喌涓嬫棤娉曟甯稿伐浣溿€?
 #### route_address
 
-!!! question "自 sing-box 1.10.0 起"
+!!! question "鑷?sing-box 1.10.0 璧?
 
-设置到 Tun 的自定义路由。
-
+璁剧疆鍒?Tun 鐨勮嚜瀹氫箟璺敱銆?
 #### inet4_route_address
 
-!!! failure "已在 sing-box 1.10.0 废弃"
+!!! failure "宸插湪 sing-box 1.10.0 搴熷純"
 
-    `inet4_route_address` 已合并到 `route_address` 且将在 sing-box 1.12.0 中被移除。
-
-启用 `auto_route` 时使用自定义路由而不是默认路由。
-
+    `inet4_route_address` 宸插悎骞跺埌 `route_address` 涓斿皢鍦?sing-box 1.12.0 涓绉婚櫎銆?
+鍚敤 `auto_route` 鏃朵娇鐢ㄨ嚜瀹氫箟璺敱鑰屼笉鏄粯璁よ矾鐢便€?
 #### inet6_route_address
 
-!!! failure "已在 sing-box 1.10.0 废弃"
+!!! failure "宸插湪 sing-box 1.10.0 搴熷純"
 
-    `inet6_route_address` 已合并到 `route_address` 且将在 sing-box 1.12.0 中被移除。
-
-启用 `auto_route` 时使用自定义路由而不是默认路由。
-
+    `inet6_route_address` 宸插悎骞跺埌 `route_address` 涓斿皢鍦?sing-box 1.12.0 涓绉婚櫎銆?
+鍚敤 `auto_route` 鏃朵娇鐢ㄨ嚜瀹氫箟璺敱鑰屼笉鏄粯璁よ矾鐢便€?
 #### route_exclude_address
 
-!!! question "自 sing-box 1.10.0 起"
+!!! question "鑷?sing-box 1.10.0 璧?
 
-设置到 Tun 的排除自定义路由。
-
+璁剧疆鍒?Tun 鐨勬帓闄よ嚜瀹氫箟璺敱銆?
 #### inet4_route_exclude_address
 
-!!! failure "已在 sing-box 1.10.0 废弃"
+!!! failure "宸插湪 sing-box 1.10.0 搴熷純"
 
-    `inet4_route_exclude_address` 已合并到 `route_exclude_address` 且将在 sing-box 1.12.0 中被移除。
-
-启用 `auto_route` 时排除自定义路由。
-
+    `inet4_route_exclude_address` 宸插悎骞跺埌 `route_exclude_address` 涓斿皢鍦?sing-box 1.12.0 涓绉婚櫎銆?
+鍚敤 `auto_route` 鏃舵帓闄よ嚜瀹氫箟璺敱銆?
 #### inet6_route_exclude_address
 
-!!! failure "已在 sing-box 1.10.0 废弃"
+!!! failure "宸插湪 sing-box 1.10.0 搴熷純"
 
-    `inet6_route_exclude_address` 已合并到 `route_exclude_address` 且将在 sing-box 1.12.0 中被移除。
-
-启用 `auto_route` 时排除自定义路由。
-
+    `inet6_route_exclude_address` 宸插悎骞跺埌 `route_exclude_address` 涓斿皢鍦?sing-box 1.12.0 涓绉婚櫎銆?
+鍚敤 `auto_route` 鏃舵帓闄よ嚜瀹氫箟璺敱銆?
 #### route_address_set
 
-=== "`auto_redirect` 已启用"
+=== "`auto_redirect` 宸插惎鐢?
 
-    !!! question "自 sing-box 1.10.0 起"
+    !!! question "鑷?sing-box 1.10.0 璧?
     
     !!! quote ""
     
-        仅支持 Linux，且需要 `auto_route` 和 `auto_redirect` 已启用。
-    
-    在预匹配中匹配指定规则集中的目标 IP CIDR 规则。
-    不匹配的流量将绕过 sing-box 路由。
+        浠呮敮鎸?Linux锛屼笖闇€瑕?`auto_route` 鍜?`auto_redirect` 宸插惎鐢ㄣ€?    
+    鍦ㄩ鍖归厤涓尮閰嶆寚瀹氳鍒欓泦涓殑鐩爣 IP CIDR 瑙勫垯銆?    涓嶅尮閰嶇殑娴侀噺灏嗙粫杩?sing-box 璺敱銆?
+=== "`auto_redirect` 鏈惎鐢?
 
-=== "`auto_redirect` 未启用"
+    !!! question "鑷?sing-box 1.11.0 璧?
 
-    !!! question "自 sing-box 1.11.0 起"
-
-    将指定规则集中的目标 IP CIDR 规则添加到路由，相当于添加到 `route_address`。
-    不匹配的流量将绕过 sing-box 路由。
-
-    请注意，由于 Android VpnService 无法处理大量路由（DeadSystemException），
-    因此它**在 Android 图形客户端上不起作用**，但除此之外，它在所有命令行客户端和 Apple 平台上都可以正常工作。
-
+    灏嗘寚瀹氳鍒欓泦涓殑鐩爣 IP CIDR 瑙勫垯娣诲姞鍒拌矾鐢憋紝鐩稿綋浜庢坊鍔犲埌 `route_address`銆?    涓嶅尮閰嶇殑娴侀噺灏嗙粫杩?sing-box 璺敱銆?
+    璇锋敞鎰忥紝鐢变簬 Android VpnService 鏃犳硶澶勭悊澶ч噺璺敱锛圖eadSystemException锛夛紝
+    鍥犳瀹?*鍦?Android 鍥惧舰瀹㈡埛绔笂涓嶈捣浣滅敤**锛屼絾闄ゆ涔嬪锛屽畠鍦ㄦ墍鏈夊懡浠よ瀹㈡埛绔拰 Apple 骞冲彴涓婇兘鍙互姝ｅ父宸ヤ綔銆?
 #### route_exclude_address_set
 
-=== "`auto_redirect` 已启用"
+=== "`auto_redirect` 宸插惎鐢?
 
-    !!! question "自 sing-box 1.10.0 起"
+    !!! question "鑷?sing-box 1.10.0 璧?
     
     !!! quote ""
     
-        仅支持 Linux，且需要 `auto_route` 和 `auto_redirect` 已启用。
+        浠呮敮鎸?Linux锛屼笖闇€瑕?`auto_route` 鍜?`auto_redirect` 宸插惎鐢ㄣ€?
+    鍦ㄩ鍖归厤涓尮閰嶆寚瀹氳鍒欓泦涓殑鐩爣 IP CIDR 瑙勫垯銆?    鍖归厤鐨勬祦閲忓皢缁曡繃 sing-box 璺敱銆?
+    涓?`route.default_mark` 鍜?`[dialOptions].routing_mark` 鍐茬獊銆?
+=== "`auto_redirect` 鏈惎鐢?
 
-    在预匹配中匹配指定规则集中的目标 IP CIDR 规则。
-    匹配的流量将绕过 sing-box 路由。
+    !!! question "鑷?sing-box 1.11.0 璧?
 
-    与 `route.default_mark` 和 `[dialOptions].routing_mark` 冲突。
-
-=== "`auto_redirect` 未启用"
-
-    !!! question "自 sing-box 1.11.0 起"
-
-    将指定规则集中的目标 IP CIDR 规则添加到路由，相当于添加到 `route_exclude_address`。
-    匹配的流量将绕过 sing-box 路由。
-
-    请注意，由于 Android VpnService 无法处理大量路由（DeadSystemException），
-    因此它**在 Android 图形客户端上不起作用**，但除此之外，它在所有命令行客户端和 Apple 平台上都可以正常工作。
-
+    灏嗘寚瀹氳鍒欓泦涓殑鐩爣 IP CIDR 瑙勫垯娣诲姞鍒拌矾鐢憋紝鐩稿綋浜庢坊鍔犲埌 `route_exclude_address`銆?    鍖归厤鐨勬祦閲忓皢缁曡繃 sing-box 璺敱銆?
+    璇锋敞鎰忥紝鐢变簬 Android VpnService 鏃犳硶澶勭悊澶ч噺璺敱锛圖eadSystemException锛夛紝
+    鍥犳瀹?*鍦?Android 鍥惧舰瀹㈡埛绔笂涓嶈捣浣滅敤**锛屼絾闄ゆ涔嬪锛屽畠鍦ㄦ墍鏈夊懡浠よ瀹㈡埛绔拰 Apple 骞冲彴涓婇兘鍙互姝ｅ父宸ヤ綔銆?
 #### endpoint_independent_nat
 
-此选项自 sing-box 1.11.0 起不再生效，可从配置中移除。
-
-自 sing-box 1.14.0 起，可使用 [UDP NAT 字段](/zh/configuration/shared/udp-nat/)自定义映射和过滤行为。
-
+姝ら€夐」鑷?sing-box 1.11.0 璧蜂笉鍐嶇敓鏁堬紝鍙粠閰嶇疆涓Щ闄ゃ€?
+鑷?sing-box 1.14.0 璧凤紝鍙娇鐢?[UDP NAT 瀛楁](/zh/configuration/shared/udp-nat/)鑷畾涔夋槧灏勫拰杩囨护琛屼负銆?
 #### stack
 
-!!! failure "已在 sing-box 1.15.0 废弃"
+!!! failure "宸插湪 sing-box 1.15.0 搴熷純"
 
-    `stack` 已废弃，并将在 sing-box 1.17.0 中被移除。
-    移除 `stack` 参数以使用 sing-tun 自有的 TCP/IP stack。
-    参阅[迁移指南](/zh/migration/#迁移-tun-stack)。
+    `stack` 宸插簾寮冿紝骞跺皢鍦?sing-box 1.17.0 涓绉婚櫎銆?    绉婚櫎 `stack` 鍙傛暟浠ヤ娇鐢?sing-tun 鑷湁鐨?TCP/IP stack銆?    鍙傞槄[杩佺Щ鎸囧崡](/zh/migration/#杩佺Щ-tun-stack)銆?
+!!! quote "sing-box 1.15.0 涓殑鏇存敼"
 
-!!! quote "sing-box 1.15.0 中的更改"
+    鑷?1.15.0 璧凤紝sing-tun 浣跨敤鑷湁 TCP/IP stack锛屾瀬闄愭€ц兘銆佽兘鏁堜互鍙婂唴瀛樺崰鐢ㄥ潎澶у箙棰嗗厛浜庢墍鏈夋棫瀹炵幇銆?
+!!! quote "sing-box 1.8.0 涓殑鏇存敼"
 
-    自 1.15.0 起，sing-tun 使用自有 TCP/IP stack，极限性能、能效以及内存占用均大幅领先于所有旧实现。
-
-!!! quote "sing-box 1.8.0 中的更改"
-
-    :material-delete-alert: 旧的 LWIP 栈已被弃用并移除。
-
-TCP/IP 栈。
-
-| 栈       | 描述                                                                                                  | 
+    :material-delete-alert: 鏃х殑 LWIP 鏍堝凡琚純鐢ㄥ苟绉婚櫎銆?
+TCP/IP 鏍堛€?
+| 鏍?      | 鎻忚堪                                                                                                  | 
 |----------|-------------------------------------------------------------------------------------------------------|
-| `system` | 基于系统网络栈执行 L3 到 L4 转换                                                                        |
-| `gvisor` | 基于 [gVisor](https://github.com/google/gvisor) 虚拟网络栈执行 L3 到 L4 转换                            |
-| `mixed`  | 混合 `system` TCP 栈与 `gvisor` UDP 栈                                                                 |
+| `system` | 鍩轰簬绯荤粺缃戠粶鏍堟墽琛?L3 鍒?L4 杞崲                                                                        |
+| `gvisor` | 鍩轰簬 [gVisor](https://github.com/google/gvisor) 铏氭嫙缃戠粶鏍堟墽琛?L3 鍒?L4 杞崲                            |
+| `mixed`  | 娣峰悎 `system` TCP 鏍堜笌 `gvisor` UDP 鏍?                                                                |
 
 #### multi_queue
 
 !!! quote ""
 
-    仅在 Linux 下被支持，且需要使用 sing-tun 自有的 TCP/IP stack。
-
-启用基于 `IFF_MULTI_QUEUE` 的多队列支持，使吞吐量能够随 CPU 核心数量扩展。
-
+    浠呭湪 Linux 涓嬭鏀寔锛屼笖闇€瑕佷娇鐢?sing-tun 鑷湁鐨?TCP/IP stack銆?
+鍚敤鍩轰簬 `IFF_MULTI_QUEUE` 鐨勫闃熷垪鏀寔锛屼娇鍚炲悙閲忚兘澶熼殢 CPU 鏍稿績鏁伴噺鎵╁睍銆?
 #### include_interface
 
 !!! quote ""
 
-    接口规则仅在 Linux 下被支持，并且需要 `auto_route`。
-
-限制被路由的接口。默认不限制。
-
-与 `exclude_interface` 冲突。
-
+    鎺ュ彛瑙勫垯浠呭湪 Linux 涓嬭鏀寔锛屽苟涓旈渶瑕?`auto_route`銆?
+闄愬埗琚矾鐢辩殑鎺ュ彛銆傞粯璁や笉闄愬埗銆?
+涓?`exclude_interface` 鍐茬獊銆?
 #### exclude_interface
 
 !!! warning ""
 
-    当 `strict_route` 启用，到被排除接口的回程流量将不会被自动排除，因此也要添加它们（例：`br-lan` 与 `pppoe-wan`）。
-
-排除路由的接口。
-
-与 `include_interface` 冲突。
-
+    褰?`strict_route` 鍚敤锛屽埌琚帓闄ゆ帴鍙ｇ殑鍥炵▼娴侀噺灏嗕笉浼氳鑷姩鎺掗櫎锛屽洜姝や篃瑕佹坊鍔犲畠浠紙渚嬶細`br-lan` 涓?`pppoe-wan`锛夈€?
+鎺掗櫎璺敱鐨勬帴鍙ｃ€?
+涓?`include_interface` 鍐茬獊銆?
 #### include_uid
 
 !!! quote ""
 
-    UID 规则仅在 Linux 下被支持，并且需要 `auto_route`。
-
-限制被路由的用户。默认不限制。
-
+    UID 瑙勫垯浠呭湪 Linux 涓嬭鏀寔锛屽苟涓旈渶瑕?`auto_route`銆?
+闄愬埗琚矾鐢辩殑鐢ㄦ埛銆傞粯璁や笉闄愬埗銆?
 #### include_uid_range
 
-限制被路由的用户范围。
-
+闄愬埗琚矾鐢辩殑鐢ㄦ埛鑼冨洿銆?
 #### exclude_uid
 
-排除路由的用户。
-
+鎺掗櫎璺敱鐨勭敤鎴枫€?
 #### exclude_uid_range
 
-排除路由的用户范围。
-
+鎺掗櫎璺敱鐨勭敤鎴疯寖鍥淬€?
 #### include_android_user
 
 !!! quote ""
 
-    Android 用户和应用规则仅在 Android 下被支持，并且需要 `auto_route`。
-
-限制被路由的 Android 用户。
-
-| 常用用户 | ID |
+    Android 鐢ㄦ埛鍜屽簲鐢ㄨ鍒欎粎鍦?Android 涓嬭鏀寔锛屽苟涓旈渶瑕?`auto_route`銆?
+闄愬埗琚矾鐢辩殑 Android 鐢ㄦ埛銆?
+| 甯哥敤鐢ㄦ埛 | ID |
 |------|----|
-| 您    | 0  |
-| 工作资料 | 10 |
+| 鎮?   | 0  |
+| 宸ヤ綔璧勬枡 | 10 |
 
 #### include_package
 
-限制被路由的 Android 应用包名。
-
+闄愬埗琚矾鐢辩殑 Android 搴旂敤鍖呭悕銆?
 #### exclude_package
 
-排除路由的 Android 应用包名。
-
+鎺掗櫎璺敱鐨?Android 搴旂敤鍖呭悕銆?
 #### include_mac_address
 
-!!! question "自 sing-box 1.14.0 起"
+!!! question "鑷?sing-box 1.14.0 璧?
 
 !!! quote ""
 
-    仅支持 Linux，且需要 `auto_route` 和 `auto_redirect` 已启用。
-
-限制被路由的 MAC 地址。默认不限制。
-
-与 `exclude_mac_address` 冲突。
-
+    浠呮敮鎸?Linux锛屼笖闇€瑕?`auto_route` 鍜?`auto_redirect` 宸插惎鐢ㄣ€?
+闄愬埗琚矾鐢辩殑 MAC 鍦板潃銆傞粯璁や笉闄愬埗銆?
+涓?`exclude_mac_address` 鍐茬獊銆?
 #### exclude_mac_address
 
-!!! question "自 sing-box 1.14.0 起"
+!!! question "鑷?sing-box 1.14.0 璧?
 
 !!! quote ""
 
-    仅支持 Linux，且需要 `auto_route` 和 `auto_redirect` 已启用。
-
-排除路由的 MAC 地址。
-
-与 `include_mac_address` 冲突。
-
+    浠呮敮鎸?Linux锛屼笖闇€瑕?`auto_route` 鍜?`auto_redirect` 宸插惎鐢ㄣ€?
+鎺掗櫎璺敱鐨?MAC 鍦板潃銆?
+涓?`include_mac_address` 鍐茬獊銆?
 #### platform
 
-平台特定的设置，由客户端应用提供。
-
+骞冲彴鐗瑰畾鐨勮缃紝鐢卞鎴风搴旂敤鎻愪緵銆?
 #### platform.http_proxy
 
-系统 HTTP 代理设置。
-
+绯荤粺 HTTP 浠ｇ悊璁剧疆銆?
 ##### platform.http_proxy.enabled
 
-启用系统 HTTP 代理。
-
+鍚敤绯荤粺 HTTP 浠ｇ悊銆?
 ##### platform.http_proxy.server
 
-==必填==
+==蹇呭～==
 
-系统 HTTP 代理服务器地址。
-
+绯荤粺 HTTP 浠ｇ悊鏈嶅姟鍣ㄥ湴鍧€銆?
 ##### platform.http_proxy.server_port
 
-==必填==
+==蹇呭～==
 
-系统 HTTP 代理服务器端口。
-
+绯荤粺 HTTP 浠ｇ悊鏈嶅姟鍣ㄧ鍙ｃ€?
 ##### platform.http_proxy.bypass_domain
 
 !!! note ""
 
-    在 Apple 平台，`bypass_domain` 项匹配主机名 **后缀**.
+    鍦?Apple 骞冲彴锛宍bypass_domain` 椤瑰尮閰嶄富鏈哄悕 **鍚庣紑**.
 
-绕过代理的主机名列表。
-
+缁曡繃浠ｇ悊鐨勪富鏈哄悕鍒楄〃銆?
 ##### platform.http_proxy.match_domain
 
 !!! quote ""
 
-    仅在 Apple 平台图形客户端中支持。
+    浠呭湪 Apple 骞冲彴鍥惧舰瀹㈡埛绔腑鏀寔銆?
+浠ｇ悊鐨勪富鏈哄悕鍒楄〃銆?
+### UDP NAT 瀛楁
 
-代理的主机名列表。
+鍙傞槄 [UDP NAT 瀛楁](/zh/configuration/shared/udp-nat/)銆?
+### 鐩戝惉瀛楁
 
-### UDP NAT 字段
-
-参阅 [UDP NAT 字段](/zh/configuration/shared/udp-nat/)。
-
-### 监听字段
-
-参阅 [监听字段](/zh/configuration/shared/listen/)。
+鍙傞槄 [鐩戝惉瀛楁](/zh/configuration/shared/listen/)銆?
