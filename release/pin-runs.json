@@ -1333,6 +1333,15 @@
       "event": "workflow_dispatch",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48499110188"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "SFA APK release",
+      "run_id": 48508155890,
+      "head_sha": "4928dc34db73f62b9153a2917585937f8a2e95a3",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48508155890"
     }
   ],
   "child_runs": [],
