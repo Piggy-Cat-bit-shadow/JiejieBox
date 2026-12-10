@@ -18,6 +18,7 @@ type platformPreparerFake struct {
 	code         int32
 	err          error
 	delay        time.Duration
+	finished     chan struct{}
 	prepareCalls int
 }
 
@@ -25,6 +26,9 @@ func (f *platformPreparerFake) PreparePlatformAutoRedirect() (int32, error) {
 	f.prepareCalls++
 	if f.delay > 0 {
 		time.Sleep(f.delay)
+	}
+	if f.finished != nil {
+		f.finished <- struct{}{}
 	}
 	return f.code, f.err
 }
@@ -135,18 +139,30 @@ func TestPreparePlatformAutoRedirectRejectsLateAnswerAfterTimeout(t *testing.T) 
 	t.Cleanup(func() {
 		platformAutoRedirectPrepareTimeout = previousTimeout
 	})
+	finished := make(chan struct{}, 2)
 	platformInterface := &platformPreparerFake{
 		platformProbeFake: &platformProbeFake{},
 		code:              platformAutoRedirectPrepared,
 		delay:             120 * time.Millisecond,
+		finished:          finished,
 	}
 	require.Error(t, PreparePlatformAutoRedirect(platformInterface, "prepare:test:6"))
 
 	// Wait for the abandoned call itself to return; the test must observe the call, not an
-	// `inflight` flag the explicit preparation path does not use.
-	time.Sleep(160 * time.Millisecond)
+	// `inflight` flag the explicit preparation path does not use. The channel send also orders the
+	// delay reset after the goroutine's read, which is what the race detector needs.
+	select {
+	case <-finished:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the abandoned platform call never returned")
+	}
 	platformInterface.delay = 0
 	require.NoError(t, PreparePlatformAutoRedirect(platformInterface, "prepare:test:6"))
+	select {
+	case <-finished:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the replacement platform call never returned")
+	}
 	capability, err := consumePreparedPlatformAutoRedirect(platformInterface, "prepare:test:6")
 	require.NoError(t, err)
 	require.NotNil(t, capability)

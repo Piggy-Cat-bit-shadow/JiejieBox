@@ -29,8 +29,8 @@ longer owns a timer.
 | 4 | `common/networkquality/networkquality.go:989` | network-quality stability | stability window | `stabilityInterval` | measurement context done | keep: stability is a moving-window summary, not a probe |
 | 5 | `common/networkquality/networkquality.go:991` | network-quality progress | progress reporting | `progressInterval` | measurement context done | keep: request-scoped reporting |
 | 6 | `common/suspendwatch/watcher.go:95` | suspend watcher | wall-clock gap detection after wake | `w.interval` | stop channel and `done` | keep: it is the mechanism that detects a suspend gap |
-| 7 | `daemon/started_service.go:1082` | daemon status stream | gRPC subscriber asked for updates | subscriber `Interval` (default 1 s) | stream end (`defer ticker.Stop`) | keep, request-scoped: it exists only while a client streams |
-| 8 | `daemon/started_service.go:1632` | daemon connections stream | gRPC subscriber asked for connections | subscriber `Interval` (default 1 s) | stream end | keep, request-scoped |
+| 7 | `daemon/started_service.go:1204` | daemon status stream | gRPC subscriber asked for updates | subscriber `Interval` (default 1 s) | stream end (`defer ticker.Stop`) | keep, request-scoped: it exists only while a client streams |
+| 8 | `daemon/started_service.go:1754` | daemon connections stream | gRPC subscriber asked for connections | subscriber `Interval` (default 1 s) | stream end | keep, request-scoped |
 | 9 | `daemon/started_service_tailscale_ssh.go:265` | Tailscale SSH pump | session output polling | 30 s | SSH session context | keep: Tailscale's API is poll-only here |
 | 10 | `experimental/cachefile/dns_cache.go:99` | DNS cache file | cleanup sweep | configured cleanup `interval` | context cancellation | keep: cache expiry is storage-owned |
 | 11 | `experimental/clashapi/api_meta.go:78` | Clash API meta stream | one streaming HTTP response | 1 s | request end | keep, request-scoped |
