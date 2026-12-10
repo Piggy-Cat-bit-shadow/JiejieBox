@@ -1449,12 +1449,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "bc0908aa8880697a77178d1f51a3a96cecb78e3c",
-      "pin": "bc0908aa8880697a77178d1f51a3a96cecb78e3c",
+      "tip": "850bedfa7ad12362d3683006ae0a1b16667a82da",
+      "pin": "850bedfa7ad12362d3683006ae0a1b16667a82da",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-10",
-      "note": "Android thorough-fix final candidate: pre-registration cancel tombstone, cancellable apply, first-session recheck, Binder session epoch, start generation before dispatch, reload retention, loaded-core identity, restored upstream mark. Producer 897aa065f (ARM64 48506577555, x86_64 48506584100)."
+      "note": "Android thorough-fix final candidate: rejected-credential clearing (next apply recovers), pre-registration cancel tombstone, cancellable apply, first-session recheck, Binder epoch, start generation before dispatch, reload retention, loaded-core identity, restored upstream mark. Producer 897aa065f (ARM64 48506577555, x86_64 48506584100)."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
