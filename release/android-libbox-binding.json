@@ -68,7 +68,7 @@
   "consumer": {
     "path": "clients/android",
     "repository": "Piggy-Cat-bit-shadow/sing-box-for-android",
-    "branch": "fix/sfa-artifact-thorough",
+    "branch": "main",
     "commit": "3b349520a322595cdc4a66701c6e2c12bb620723",
     "lock": "libbox.lock.properties",
     "lock_sha256": "f2efc893ed610b23d57364eaa012dd91787509d2ccf917f731075aa631262217"
