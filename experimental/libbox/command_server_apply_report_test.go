@@ -70,6 +70,18 @@ func TestTheApplyReportIsReturnedByTheCallThatProducedIt(t *testing.T) {
 	require.NotEmpty(t, outcome.Report.ActiveRevision, "the receipt names the document that runs")
 }
 
+// TestCancelBeforeRegistrationCancelsTheApply covers the Stop window between the client writing
+// its request id and the bridge registering the CancelFunc: the cancel is remembered and the
+// apply sees a cancelled context before it can prepare or start anything.
+func TestCancelBeforeRegistrationCancelsTheApply(t *testing.T) {
+	server := newApplyReportServer(t)
+	server.CancelServiceChange("pre-register")
+	outcome := decodeApplyOutcome(t, server.ApplyServiceChangeReportWithRequest(
+		"pre-register", `{"log":{"level":"error"}}`, &OverrideOptions{}))
+	require.False(t, outcome.OK)
+	require.NotEmpty(t, outcome.Error, "the cancelled apply is described in the document")
+}
+
 // TestAFailedApplyStillAnswersWithADocument is the reason the receipt is not an error: the bridge
 // would drop it. The failure is reported in the document, and the older error-only method keeps
 // returning the error.

@@ -56,6 +56,11 @@ type CommandServer struct {
 	// instance instead of creating a TUN nobody asked for.
 	applyAccess  sync.Mutex
 	applyCancels map[string]context.CancelFunc
+	// cancelledApplies remembers a cancel that arrived before the apply registered its
+	// CancelFunc. The client writes its request id and then enters the bridge; a Stop in that
+	// window must not be lost. The tombstone is consumed by the apply and capped so a caller
+	// cannot grow it without bound.
+	cancelledApplies map[string]struct{}
 	// sleepEpisode numbers macOS sleep episodes so the wake and the watchdog reports for one sleep
 	// share an identity. It is monotonic for the life of the process and survives a reload; the
 	// network manager dedups by it instead of by a wall-clock window, which could swallow a second,
@@ -433,6 +438,17 @@ func (s *CommandServer) ApplyServiceChangeReportWithRequest(requestID string, co
 		}
 		s.applyCancels[requestID] = cancel
 		s.applyAccess.Unlock()
+		s.applyAccess.Lock()
+		_, cancelledBeforeRegister := s.cancelledApplies[requestID]
+		if cancelledBeforeRegister {
+			delete(s.cancelledApplies, requestID)
+		}
+		s.applyAccess.Unlock()
+		if cancelledBeforeRegister {
+			// The Stop won the race; the apply must see a cancelled context before it can
+			// prepare a Root capability or build a TUN.
+			cancel()
+		}
 		defer func() {
 			s.applyAccess.Lock()
 			delete(s.applyCancels, requestID)
@@ -452,6 +468,19 @@ func (s *CommandServer) CancelServiceChange(requestID string) {
 	}
 	s.applyAccess.Lock()
 	cancel := s.applyCancels[requestID]
+	if cancel == nil {
+		if s.cancelledApplies == nil {
+			s.cancelledApplies = make(map[string]struct{})
+		}
+		// Bound the tombstone set: a client that cancels ids it never applies must not grow it.
+		if len(s.cancelledApplies) >= 64 {
+			for id := range s.cancelledApplies {
+				delete(s.cancelledApplies, id)
+				break
+			}
+		}
+		s.cancelledApplies[requestID] = struct{}{}
+	}
 	s.applyAccess.Unlock()
 	if cancel != nil {
 		cancel()
@@ -464,6 +493,7 @@ func (s *CommandServer) cancelPendingApplies() {
 		cancel()
 		delete(s.applyCancels, id)
 	}
+	s.cancelledApplies = nil
 	s.applyAccess.Unlock()
 }
 
