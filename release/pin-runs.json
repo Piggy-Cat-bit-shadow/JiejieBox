@@ -41,6 +41,33 @@
     {
       "repo": "Piggy-Cat-bit-shadow/JiejieBox",
       "workflow": "Android Core ARM64",
+      "run_id": 48640010383,
+      "head_sha": "c7583e3b634d671468dbf0da62824369457da00f",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48640010383"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Release contract verification",
+      "run_id": 48640010596,
+      "head_sha": "c7583e3b634d671468dbf0da62824369457da00f",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48640010596"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android libbox binding",
+      "run_id": 48640010591,
+      "head_sha": "c7583e3b634d671468dbf0da62824369457da00f",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48640010591"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
       "run_id": 48613013559,
       "head_sha": "9c24935bc6e989b504e84b350b40fc9e950264b4",
       "event": "push",
@@ -1575,12 +1602,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "3c5ddf2f41015d3f2b9927cf313aed6a577de778",
-      "pin": "3c5ddf2f4101",
+      "tip": "04e2a1c07414e56f2d13aedf500eefc3c27bff9a",
+      "pin": "04e2a1c07414",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-11",
-      "note": "2026-12-11: the client lock now names the candidate's producer (e8fd99ea4), so the consumer pin moved with the binding; the same commit carries both."
+      "note": "2026-12-11: the client implements underAppStore(), which the kernel interface requires; the same commit carries the binding consumer."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
