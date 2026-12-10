@@ -23,21 +23,21 @@
   "go_modules": [
     {
       "module": "github.com/sagernet/sing",
-      "pinned": "dd446587d3fa",
+      "pinned": "0f5cce423b37",
       "target": "github.com/Piggy-Cat-bit-shadow/sing",
-      "version": "v0.9.6-0.20261205042541-dd446587d3fa"
+      "version": "v0.9.6-0.20261210130635-0f5cce423b37"
     },
     {
       "module": "github.com/sagernet/sing-tun",
-      "pinned": "499a8eb5a40f",
+      "pinned": "2be4bddf0b97",
       "target": "github.com/Piggy-Cat-bit-shadow/sing-tun",
-      "version": "v0.9.7-0.20261205010618-499a8eb5a40f"
+      "version": "v0.9.7-0.20261210132711-2be4bddf0b97"
     },
     {
       "module": "github.com/sagernet/sing-quic",
-      "pinned": "b1bdd25bdc71",
+      "pinned": "fc25c33986b6",
       "target": "github.com/Piggy-Cat-bit-shadow/sing-quic",
-      "version": "v0.7.2-0.20261205010658-b1bdd25bdc71"
+      "version": "v0.7.2-0.20261210130744-fc25c33986b6"
     },
     {
       "module": "github.com/sagernet/quic-go",
@@ -65,9 +65,9 @@
     },
     {
       "module": "github.com/enfein/mieru/v3",
-      "pinned": "68aa038ab582",
+      "pinned": "2e54a4a9e549",
       "target": "github.com/Piggy-Cat-bit-shadow/mieru/v3",
-      "version": "v3.39.1-0.20261202093423-68aa038ab582"
+      "version": "v3.39.1-0.20261210131135-2e54a4a9e549"
     },
     {
       "module": "github.com/sagernet/cronet-go",

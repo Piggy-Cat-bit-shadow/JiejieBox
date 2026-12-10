@@ -74,7 +74,7 @@ require (
 	github.com/sagernet/sing-shadowtls v0.2.2-0.20261130041900-48a23e99c5db
 	github.com/sagernet/sing-snell v0.0.0-20261130040758-408285b2f496
 	github.com/sagernet/sing-tun v0.9.7-0.20261125222744-24464fedf70b
-	github.com/sagernet/sing-usbip v0.0.0-20260817040617-28bd42667eca
+	github.com/sagernet/sing-usbip v0.0.0-20261207105222-acdb2783a594
 	github.com/sagernet/sing-vmess v0.2.9-0.20261130040717-f97239c0f17e
 	github.com/sagernet/smux v1.5.50-sing-box-mod.1
 	github.com/sagernet/tailscale v1.106.3-sing-box-1.15-mod.1
@@ -234,7 +234,7 @@ require (
 // expression per pattern through a weak-reference cache, instead of BEING the compiled
 // object. Build() returns the same shallow copy the standard library's Regexp.Copy
 // returns, so a caller's Longest cannot change another holder's matching.
-replace github.com/sagernet/sing => github.com/Piggy-Cat-bit-shadow/sing v0.9.6-0.20261205042541-dd446587d3fa
+replace github.com/sagernet/sing => github.com/Piggy-Cat-bit-shadow/sing v0.9.6-0.20261210130635-0f5cce423b37
 
 // Adds async read/write buffer pinning (correctness: the native side retains the pointer
 // until its completion callback) and the EarlyCopyBufferGrowth capability the upload copy
@@ -359,7 +359,7 @@ replace github.com/sagernet/quic-go => github.com/Piggy-Cat-bit-shadow/quic-go v
 // ConnectionReceiveWindow keep their "one value for both" meaning and still win when set; 6c2f947
 // adds the real-loopback matrix that proves 1/10/40 streams still deliver byte-exact payloads under
 // the lowered grant with immediate, throttled and paused readers.
-replace github.com/sagernet/sing-quic => github.com/Piggy-Cat-bit-shadow/sing-quic v0.7.2-0.20261205010658-b1bdd25bdc71
+replace github.com/sagernet/sing-quic => github.com/Piggy-Cat-bit-shadow/sing-quic v0.7.2-0.20261210130744-fc25c33986b6
 
 // The system stack's TCP accept loop used to die permanently on one unexpected listener error:
 // the listener is bound to the stack's own address and its port is what every new SYN is rewritten
@@ -438,7 +438,7 @@ replace github.com/sagernet/wireguard-go => github.com/Piggy-Cat-bit-shadow/wire
 // through its own kqueue + recvmsg_x loop and never calls BatchRead/BatchWrite; those four arrays
 // are now built on first use (33,280 B at the NE MTU of 4064). The system and mixed stacks still
 // call them, so the machinery stays - only the eager allocation goes.
-replace github.com/sagernet/sing-tun => github.com/Piggy-Cat-bit-shadow/sing-tun v0.9.7-0.20261205010618-499a8eb5a40f
+replace github.com/sagernet/sing-tun => github.com/Piggy-Cat-bit-shadow/sing-tun v0.9.7-0.20261210132711-2be4bddf0b97
 
 // gVisor is RETIRED, and this is deliberately a comment rather than a replace directive.
 //
@@ -473,4 +473,4 @@ replace github.com/sagernet/sing-anytls => github.com/Piggy-Cat-bit-shadow/sing-
 // it on every drop, duplicate, close and late-delivery path; and a byte quota that pauses the
 // EXCLUSIVE stream underlay's reader instead of allocating more. Library default stays disabled;
 // common/receivebudget is what turns it on, per Box.
-replace github.com/enfein/mieru/v3 => github.com/Piggy-Cat-bit-shadow/mieru/v3 v3.39.1-0.20261202093423-68aa038ab582
+replace github.com/enfein/mieru/v3 => github.com/Piggy-Cat-bit-shadow/mieru/v3 v3.39.1-0.20261210131135-2e54a4a9e549
