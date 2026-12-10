@@ -162,6 +162,17 @@ func TestPrepareTokenMismatchIsNotConsumed(t *testing.T) {
 	require.ErrorContains(t, err, "not prepared for this start")
 }
 
+// TestReleasedPreparationIsNotConsumed covers the cancel/stop cleanup path: the daemon's deferred
+// release must leave nothing for a later constructor to consume.
+func TestReleasedPreparationIsNotConsumed(t *testing.T) {
+	forceAndroidPreparedPath(t, 2000)
+	platformInterface := &platformPreparerFake{platformProbeFake: &platformProbeFake{}, code: platformAutoRedirectPrepared}
+	require.NoError(t, PreparePlatformAutoRedirect(platformInterface, "prepare:test:8"))
+	ReleasePreparedPlatformAutoRedirect(platformInterface, "prepare:test:8")
+	_, err := consumePreparedPlatformAutoRedirect(platformInterface, "prepare:test:8")
+	require.ErrorContains(t, err, "not prepared for this start")
+}
+
 // TestAndroidRootProcessKeepsTheInternalPath pins the other side of the gate: a CLI-style process
 // that really runs as uid 0 can still use sing-tun's internal redirect. It must not be forced
 // through the app's preparation path, and it must not call the preparer.
