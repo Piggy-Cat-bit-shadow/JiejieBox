@@ -545,6 +545,12 @@ jobs:
           echo "self-sign run: $run_id"
           gh run download "$run_id" --repo "$GITHUB_REPOSITORY" \
             --name "$artifact" --dir release-selfsign
+          # A diagnostic build carries DIAGNOSTIC-OVERLAY.txt. The release path must never publish
+          # one, even if a dispatch or a manual artifact name points it at a diagnostic artifact.
+          if find release-selfsign -name 'DIAGNOSTIC-OVERLAY.txt' -print -quit | grep -q .; then
+            echo "FAIL: the selected self-sign artifact carries a diagnostic overlay; refusing to publish it." >&2
+            exit 1
+          fi
           # The producer's own contract, re-run on the bytes that are about to be published.
           build="$(printf '%s' "$RELEASE_VERSION" | tr -cd '0-9' | sed -E 's/^0+//')"
           python3 tooling/scripts/experiment/verify-selfsign-ipa.py \
