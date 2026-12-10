@@ -75,6 +75,21 @@ def ledger_status(path):
     return counts, owing, deferred
 
 
+def frozen_range(range_base, upstream):
+    """The exact non-merge commit set a frozen F0..U0 range owes a ledger row for.
+
+    The round's own range is the authority, not a count baked into this file: the
+    2026-12-02 ledger had 101 rows and the 2026-12 kernel round has 84, and an
+    expectation that is not derived from the range either goes stale or silently
+    accepts a ledger written for a different range.
+    """
+    code, out, _ = git("rev-list", "--no-merges", "%s..%s" % (range_base, upstream))
+    if code != 0:
+        return None, ("gate 3: cannot enumerate the frozen range %s..%s"
+                      % (range_base[:10], upstream[:10]))
+    return set(line for line in out.splitlines() if line), None
+
+
 VERDICT = re.compile(r"^(STILL-PRESENT|REWRITTEN-EQUIVALENT|NO-IN-TREE-OBJECT)\b")
 NO_IN_TREE = re.compile(r"(no in-tree|dependency/docs only|NO-IN-TREE-OBJECT)", re.IGNORECASE)
 SHA_IN_TEXT = re.compile(r"\b[0-9a-f]{7,40}\b")
@@ -148,7 +163,14 @@ def main():
     parser.add_argument("--merge", required=True, help="the two-parent merge commit to validate")
     parser.add_argument("--upstream", required=True, help="the upstream commit that must become an ancestor")
     parser.add_argument("--first-parent", required=True, help="the product tip the merge keeps")
-    parser.add_argument("--disposition", required=True, help="DISPOSITION-101.md")
+    parser.add_argument("--disposition", required=True, help="DISPOSITION-*.md")
+    parser.add_argument("--range-base",
+                        help="F0: the frozen lower bound of this round's upstream range. When given, "
+                             "gate 3 derives the expected row set from `rev-list --no-merges F0..U0` "
+                             "and requires the ledger to name exactly those commits - no row missing, "
+                             "duplicated or outside the frozen range. Omit only to re-validate a "
+                             "legacy ledger that predates the frozen-range rule (the old 101-row "
+                             "fixture), which is checked against the hardcoded count instead.")
     parser.add_argument("--allow-lost", action="store_true",
                         help="audit only: report LOST rows without failing")
     parser.add_argument("--skip-inventory", action="store_true",
@@ -196,10 +218,52 @@ def main():
         counts, owing, deferred = ledger_status(args.disposition)
         rows = ledger_rows(args.disposition)
         total_rows = sum(counts.values())
-        if total_rows != 101:
-            failures.append("gate 3: ledger summary counts sum to %d, expected 101" % total_rows)
-        if len(rows) != 101:
-            failures.append("gate 3: ledger has %d per-item rows, expected 101" % len(rows))
+        if args.range_base:
+            expected, range_failure = frozen_range(args.range_base, args.upstream)
+            if range_failure:
+                failures.append(range_failure)
+            else:
+                ledger_shas = [row[0] for row in rows]
+                seen = set()
+                duplicates = []
+                for sha in ledger_shas:
+                    if sha in seen and sha not in duplicates:
+                        duplicates.append(sha)
+                    seen.add(sha)
+                missing = sorted(expected.difference(seen))
+                foreign = sorted(seen.difference(expected))
+                if total_rows != len(expected):
+                    failures.append("gate 3: ledger summary counts sum to %d, expected %d non-merge "
+                                    "commits in %s..%s"
+                                    % (total_rows, len(expected), args.range_base[:10], args.upstream[:10]))
+                if len(rows) != len(expected):
+                    failures.append("gate 3: ledger has %d per-item rows, expected %d (missing %d, "
+                                    "duplicated %d, outside the range %d)"
+                                    % (len(rows), len(expected), len(missing), len(duplicates), len(foreign)))
+                if duplicates:
+                    failures.append("gate 3: ledger repeats %d commits (first: %s)"
+                                    % (len(duplicates), ", ".join(duplicates[:5])))
+                if missing:
+                    failures.append("gate 3: ledger is missing %d frozen upstream commits (first: %s)"
+                                    % (len(missing), ", ".join(missing[:5])))
+                if foreign:
+                    failures.append("gate 3: ledger cites %d commits outside %s..%s (first: %s)"
+                                    % (len(foreign), args.range_base[:10], args.upstream[:10],
+                                       ", ".join(foreign[:5])))
+                if not (total_rows == len(expected) == len(rows)) or duplicates or missing or foreign:
+                    pass
+                else:
+                    notes.append("gate 3: ledger covers exactly the %d non-merge commits in %s..%s"
+                                 % (len(expected), args.range_base[:10], args.upstream[:10]))
+        else:
+            if total_rows != 101:
+                failures.append("gate 3: ledger summary counts sum to %d, expected 101 (pass "
+                                "--range-base to derive the expectation from the frozen range)"
+                                % total_rows)
+            if len(rows) != 101:
+                failures.append("gate 3: ledger has %d per-item rows, expected 101 (pass "
+                                "--range-base to derive the expectation from the frozen range)"
+                                % len(rows))
         if owing and not args.allow_lost:
             failures.append("gate 3: %d rows are LOST/FORK-FIX-LOST; re-land or reject them first" % owing)
         pending = 0
