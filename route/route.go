@@ -40,6 +40,11 @@ import (
 // list there.
 var defaultPacketSniffers = sniff.DefaultPacketSniffers
 
+// maxSniffPacketBuffers bounds how many packet buffers one sniff may hold. Every
+// round retains a 16 KiB buffer and QUICClientHello allocates from the running
+// fragment total, so an unbounded loop grows both.
+const maxSniffPacketBuffers = 16
+
 // Deprecated: use RouteConnectionEx instead.
 func (r *Router) RouteConnection(ctx context.Context, conn net.Conn, metadata adapter.InboundContext) error {
 	done := make(chan any)
@@ -1802,6 +1807,9 @@ func (r *Router) actionSniff(
 			r.logger.DebugContext(ctx, "packet sniff skipped due to previous error: ", metadata.SniffError)
 			return
 		}
+		defer func() {
+			metadata.SniffContext = nil
+		}()
 		quicMoreData := func() bool {
 			return slices.Equal(metadata.SnifferNames, action.SnifferNames) && errors.Is(metadata.SniffError, sniff.ErrNeedMoreData)
 		}
@@ -1811,6 +1819,12 @@ func (r *Router) actionSniff(
 		} else {
 			packetSniffers = defaultPacketSniffers
 		}
+		sniffTimeout := C.ReadPayloadTimeout
+		if action.Timeout > 0 {
+			sniffTimeout = action.Timeout
+		}
+		// sniffDeadline, not deadline: the bufio/deadline package is used by the transport guard below.
+		sniffDeadline := time.Now().Add(sniffTimeout)
 		var err error
 		sniffRounds := 0
 		for _, packetBuffer := range inputPacketBuffers {
@@ -1861,7 +1875,7 @@ func (r *Router) actionSniff(
 			r.logger.DebugContext(ctx, "sniff needed another datagram, but this transport has no usable read deadline; replaying what was staged")
 			goto finally
 		}
-		for {
+		for len(inputPacketBuffers)+len(packetBuffers) < maxSniffPacketBuffers {
 			var (
 				sniffBuffer = buf.NewPacket()
 				destination M.Socksaddr
@@ -1894,11 +1908,7 @@ func (r *Router) actionSniff(
 			}
 			sniffRounds++
 			go func() {
-				sniffTimeout := C.ReadPayloadTimeout
-				if action.Timeout > 0 {
-					sniffTimeout = action.Timeout
-				}
-				inputPacketConn.SetReadDeadline(time.Now().Add(sniffTimeout))
+				inputPacketConn.SetReadDeadline(sniffDeadline)
 				destination, err = inputPacketConn.ReadPacket(sniffBuffer)
 				inputPacketConn.SetReadDeadline(time.Time{})
 				close(done)

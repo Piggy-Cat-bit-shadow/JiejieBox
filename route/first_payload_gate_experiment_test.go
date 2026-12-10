@@ -176,6 +176,12 @@ func TestThePreDialSniffReadIsTheOnlyPayloadWaitToday(t *testing.T) {
 	source := readRouteSource(t, "route.go")
 	require.Contains(t, source, "sniffTimeout := C.ReadPayloadTimeout",
 		"the pre-dial payload wait must stay bounded by the production constant")
-	require.Contains(t, source, "inputPacketConn.SetReadDeadline(time.Now().Add(sniffTimeout))",
+	// The deadline is now computed once before the loop, not inline at the single read that used
+	// to be the only read: the loop may take several rounds for a fragmented ClientHello, and a
+	// per-round `time.Now()` would give each round a fresh budget instead of bounding the whole
+	// sniff. The wait is still the same wait, so the guard stays on both halves.
+	require.Contains(t, source, "sniffDeadline := time.Now().Add(sniffTimeout)",
 		"the packet sniff must keep a deadline, or a silent flow parks the walk")
+	require.Contains(t, source, "inputPacketConn.SetReadDeadline(sniffDeadline)",
+		"the deadline computed above must actually be applied to the read")
 }

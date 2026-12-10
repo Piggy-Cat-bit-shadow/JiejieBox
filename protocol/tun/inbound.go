@@ -1091,6 +1091,29 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 	if options.NetNs != "" && !C.IsLinux {
 		return nil, E.New("`netns` is only supported on Linux")
 	}
+	if options.FileDescriptor != 0 {
+		if !C.IsLinux {
+			return nil, E.New("`file_descriptor` is only supported on Linux")
+		}
+		if usePlatformInterface {
+			return nil, E.New("`file_descriptor` is conflict with platform interface")
+		}
+		if options.InterfaceName != "" {
+			return nil, E.New("`file_descriptor` is conflict with `interface_name`")
+		}
+		if options.NetNs != "" {
+			return nil, E.New("`file_descriptor` is conflict with `netns`")
+		}
+		if options.AutoRoute {
+			return nil, E.New("`file_descriptor` is conflict with `auto_route`")
+		}
+		if options.AutoRedirect {
+			return nil, E.New("`file_descriptor` is conflict with `auto_redirect`")
+		}
+		if options.MultiQueue {
+			return nil, E.New("`file_descriptor` is conflict with `multi_queue`")
+		}
+	}
 	tunMTU := options.MTU
 	if tunMTU == 0 {
 		if platformInterface != nil && platformInterface.UnderNetworkExtension() {
@@ -1178,6 +1201,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		logger:         logger,
 		tunOptions: tun.Options{
 			Name:                                  options.InterfaceName,
+			FileDescriptor:                        options.FileDescriptor,
 			NetNs:                                 options.NetNs,
 			MTU:                                   tunMTU,
 			GSO:                                   enableGSO,
@@ -1449,10 +1473,10 @@ func (t *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 				}
 			}
 		}
-		if C.IsAndroid && t.platformInterface == nil {
+		if C.IsAndroid && t.platformInterface == nil && t.tunOptions.FileDescriptor == 0 {
 			t.tunOptions.BuildAndroidRules(t.networkManager.PackageManager())
 		}
-		if t.tunOptions.Name == "" {
+		if t.tunOptions.Name == "" && t.tunOptions.FileDescriptor == 0 {
 			t.tunOptions.Name = tun.CalculateInterfaceName("")
 		}
 		t.tunOptions.BridgeInterface = t.networkManager.BridgeInterfaces()
@@ -1538,6 +1562,8 @@ func (t *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		monitor.Start("open interface")
 		if t.usePlatformInterface {
 			tunInterface, err = t.platformInterface.OpenInterface(&tunOptions, t.platformOptions)
+		} else if tunOptions.FileDescriptor != 0 {
+			tunInterface, tunOptions.Name, err = openFileDescriptorTUN(tunOptions)
 		} else {
 			tunInterface, err = tun.New(tunOptions)
 		}
@@ -1548,6 +1574,9 @@ func (t *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		}
 		t.interfaceStartup.acquire(tunInterface.Close)
 		scope.Add(t.interfaceStartup.releaseByScope)
+		if t.tunOptions.FileDescriptor != 0 {
+			t.networkManager.InterfaceMonitor().RegisterMyInterface(t.tunOptions.Name)
+		}
 		t.logger.Trace("creating stack")
 		t.tunIf = tunInterface
 		if t.platformInterface != nil {
