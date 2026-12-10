@@ -198,7 +198,7 @@ PROJECT_GOMOBILE_VERSION="$(cd "$repo_root" && go list -m -f '{{.Version}}' gith
 # The range is also covered by the client's own CI (run 47998948999) which built all three variants
 # against the newly pinned AARs (core 077aece0e / run 47996368690) and asserted lib/arm64-v8a/libbox.so
 # is packaged. The previous value was 2f32684ea.
-VERIFIED_ANDROID_SHA="3e73cdebe5a980e58e7fadbf78d743506ea333f7"
+VERIFIED_ANDROID_SHA="6b6d372598aecd3095f3fdb73b700b436a00e29b"
 # Moved from 90a0e9aef when the Apple gitlink advanced to d05249121, because the two must
 # be the same commit or this gate fails - which is exactly what it did.
 #

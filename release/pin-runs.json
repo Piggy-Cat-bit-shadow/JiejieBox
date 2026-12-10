@@ -1431,12 +1431,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "3e73cdebe5a980e58e7fadbf78d743506ea333f7",
-      "pin": "3e73cdebe5a980e58e7fadbf78d743506ea333f7",
+      "tip": "6b6d372598aecd3095f3fdb73b700b436a00e29b",
+      "pin": "6b6d372598aecd3095f3fdb73b700b436a00e29b",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-10",
-      "note": "Android thorough-fix final candidate: Go cancellation-gated recheck, Binder session epoch, start generation before dispatch, reload retention, loaded-core identity, restored upstream mark. Producer a3743246d (ARM64 run 48493192224, x86_64 run 48493197100)."
+      "note": "Android thorough-fix final candidate: cancellable apply request + Go ctx gates, Binder session epoch, start generation before dispatch, reload retention, loaded-core identity, restored upstream mark. Producer a5929cd2d (ARM64 48497218586, x86_64 48497224250)."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",

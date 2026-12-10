@@ -21,8 +21,10 @@ VERIFIER = os.path.join(HERE, "verify-sfa-apks.py")
 VERSION = "0.1.60"
 VERSION_CODE = 748
 CERT = "ab" * 32
-ARM64_SO = b"arm64 libbox fixture bytes\n"
-X8664_SO = b"x86_64 libbox fixture bytes\n"
+ARM64_COMMIT = "a" * 40
+X8664_COMMIT = "b" * 40
+ARM64_SO = ("%s %s arm64 libbox fixture bytes\n" % (VERSION, ARM64_COMMIT)).encode()
+X8664_SO = ("%s %s x86_64 libbox fixture bytes\n" % (VERSION, X8664_COMMIT)).encode()
 
 failures = []
 
@@ -269,6 +271,46 @@ def main():
                result.stdout + result.stderr)
         make_zip(os.path.join(fixture["aars"], "libbox-x86_64.aar"),
                  {"jni/x86_64/libbox.so": X8664_SO})
+
+        # The version and producer identity are part of the frozen payload, not a display hint.
+        # Keep APK and AAR bytes identical, but change the atom the verifier must read.
+        bad_version_payload = ("0.1.59 %s arm64 libbox fixture bytes\n" % ARM64_COMMIT).encode()
+        make_zip(os.path.join(fixture["aars"], "libbox.aar"),
+                 {"jni/arm64-v8a/libbox.so": bad_version_payload})
+        make_zip(os.path.join(fixture["apks"], "JiejieBox-%s-arm64-v8a.apk" % VERSION),
+                 {"AndroidManifest.xml": b"binary manifest",
+                  "lib/arm64-v8a/libbox.so": bad_version_payload})
+        stage_bad_version = os.path.join(root, "stage-bad-version")
+        result = run(["build", "--apk-dir", fixture["apks"], "--aars-dir", fixture["aars"],
+                      "--out-dir", stage_bad_version, "--version", VERSION,
+                      "--version-code", str(VERSION_CODE), "--cert-sha256", CERT,
+                      "--binding", fixture["binding"], "--client-commit", fixture["client_commit"],
+                      "--root", root], env)
+        report("build refuses a payload that does not carry the release version",
+               result.returncode != 0 and "release version" in (result.stdout + result.stderr),
+               result.stdout + result.stderr)
+
+        bad_commit_payload = ("%s %s arm64 libbox fixture bytes\n" % (VERSION, "c" * 40)).encode()
+        make_zip(os.path.join(fixture["aars"], "libbox.aar"),
+                 {"jni/arm64-v8a/libbox.so": bad_commit_payload})
+        make_zip(os.path.join(fixture["apks"], "JiejieBox-%s-arm64-v8a.apk" % VERSION),
+                 {"AndroidManifest.xml": b"binary manifest",
+                  "lib/arm64-v8a/libbox.so": bad_commit_payload})
+        stage_bad_commit = os.path.join(root, "stage-bad-commit")
+        result = run(["build", "--apk-dir", fixture["apks"], "--aars-dir", fixture["aars"],
+                      "--out-dir", stage_bad_commit, "--version", VERSION,
+                      "--version-code", str(VERSION_CODE), "--cert-sha256", CERT,
+                      "--binding", fixture["binding"], "--client-commit", fixture["client_commit"],
+                      "--root", root], env)
+        report("build refuses a payload that does not carry the producer commit",
+               result.returncode != 0 and "producer commit" in (result.stdout + result.stderr),
+               result.stdout + result.stderr)
+
+        make_zip(os.path.join(fixture["aars"], "libbox.aar"),
+                 {"jni/arm64-v8a/libbox.so": ARM64_SO})
+        make_zip(os.path.join(fixture["apks"], "JiejieBox-%s-arm64-v8a.apk" % VERSION),
+                 {"AndroidManifest.xml": b"binary manifest",
+                  "lib/arm64-v8a/libbox.so": ARM64_SO})
 
         # A binding that names another producer must not be accepted by the release side.
         shutil.rmtree(stage, ignore_errors=True)
