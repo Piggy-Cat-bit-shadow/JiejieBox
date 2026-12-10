@@ -2289,7 +2289,8 @@ import json, os, sys, zipfile
 
 root, version, version_code, cert = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
 aars, apks = os.path.join(root, "aars"), os.path.join(root, "apks")
-bytes_for = {"arm64-v8a": b"arm64 libbox fixture\n", "x86_64": b"x86_64 libbox fixture\n"}
+bytes_for = {"arm64-v8a": ("%s arm64 libbox fixture\n" % version).encode(),
+             "x86_64": ("%s x86_64 libbox fixture\n" % version).encode()}
 for abi, payload in bytes_for.items():
     with zipfile.ZipFile(os.path.join(aars, "libbox.aar" if abi == "arm64-v8a"
                                      else "libbox-x86_64.aar"), "w") as archive:

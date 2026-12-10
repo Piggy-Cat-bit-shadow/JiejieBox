@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
@@ -79,15 +80,34 @@ func TestRouteSelectionMetadata(t *testing.T) {
 			"bob.test:" + fmt.Sprint(echoPort):   echo.listener.Addr().String(),
 		}
 	}
-	proxyPort := freePort(t)
 	dnsLocal := startDNSResponder(t, "dns-local", map[string]netip.Addr{
 		"client.test": netip.MustParseAddr("127.0.0.1"),
 		"bob.test":    netip.MustParseAddr("127.0.0.1"),
 		"bulk.test":   netip.MustParseAddr("127.0.0.1"),
 	})
-	config := fmt.Sprintf(routeMetadataConfig, chainLogLevel, dnsLocal.port(), proxyPort,
-		uint16(sinkA.listener.Addr().(*net.TCPAddr).Port), uint16(sinkB.listener.Addr().(*net.TCPAddr).Port))
-	running := startChain(t, config)
+	// freePort releases the listener before the Box binds it, so another process can win the race.
+	// Pick a fresh port for every attempt instead of reusing the same occupied one.
+	var (
+		running   *chain
+		proxyPort uint16
+	)
+	for attempt := 0; attempt < 5; attempt++ {
+		proxyPort = freePort(t)
+		config := fmt.Sprintf(routeMetadataConfig, chainLogLevel, dnsLocal.port(), proxyPort,
+			uint16(sinkA.listener.Addr().(*net.TCPAddr).Port), uint16(sinkB.listener.Addr().(*net.TCPAddr).Port))
+		candidate := buildChain(t, config, nil)
+		err := candidate.instance.Start()
+		if err == nil {
+			running = candidate
+			break
+		}
+		candidate.closeNow()
+		if !strings.Contains(err.Error(), "address already in use") {
+			t.Fatalf("box.Start failed: %v", err)
+		}
+		t.Logf("port collision on attempt %d, picking another port: %v", attempt, err)
+	}
+	require.NotNil(t, running, "box.Start never found a free port")
 	proxyAddress := fmt.Sprintf("127.0.0.1:%d", proxyPort)
 
 	// -------------------------------------------------------------------

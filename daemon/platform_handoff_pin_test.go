@@ -35,11 +35,21 @@ type handoffTestPlatform struct {
 	prepareResult  int32
 	prepareResults []int32
 	prepareCalls   int
+	// recheckStarted/recheckRelease let a cancellation test hold the second (pre-teardown)
+	// platform call open, cancel the request, and then release it.
+	recheckStarted chan struct{}
+	recheckRelease chan struct{}
 }
 
 func (p *handoffTestPlatform) PreparePlatformAutoRedirect() (int32, error) {
 	index := p.prepareCalls
 	p.prepareCalls++
+	if index == 1 && p.recheckStarted != nil {
+		close(p.recheckStarted)
+		if p.recheckRelease != nil {
+			<-p.recheckRelease
+		}
+	}
 	if index < len(p.prepareResults) {
 		return p.prepareResults[index], nil
 	}

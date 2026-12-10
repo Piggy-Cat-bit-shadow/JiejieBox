@@ -533,6 +533,7 @@ def selftest_repo(work):
         "schema_version": 1,
         "producer": {
             "commit": "b" * 40,
+            "version": "0.1.60",
             "run_id": SELFTEST_RUN,
             "run_attempt": 1,
             "manifest": {"workflow": "Piggy-Cat/x/" + WORKFLOW_PATH, "sha256": "c" * 64},
@@ -568,7 +569,8 @@ def selftest_repo(work):
     write(os.path.join(root, BINDING_PATH), json.dumps(binding, indent=2) + "\n")
     commit_all(root, "bind the real lock digest")
     manifest = {
-        "schema_version": 1, "core_commit": "b" * 40, "run_id": SELFTEST_RUN, "run_attempt": "1",
+        "schema_version": 1, "core_commit": "b" * 40, "core_version": "0.1.60",
+        "run_id": SELFTEST_RUN, "run_attempt": "1",
         "artifacts": [
             {"variant": MAIN_VARIANT, "sha256": SELFTEST_MAIN_DIGEST,
              "bytes": len(SELFTEST_MAIN_PAYLOAD), "build_profile": MAIN_VARIANT},
@@ -589,10 +591,10 @@ def selftest_repo(work):
 
 
 def selftest_lock(main_digest=SELFTEST_MAIN_DIGEST, legacy_digest=SELFTEST_LEGACY_DIGEST,
-                  commit="b" * 40, run_id=SELFTEST_RUN, attempt="1"):
-    return ("coreCommit=%s\ncoreRunId=%s\ncoreRunAttempt=%s\n"
+                  commit="b" * 40, run_id=SELFTEST_RUN, attempt="1", version="0.1.60"):
+    return ("coreCommit=%s\ncoreVersion=%s\ncoreRunId=%s\ncoreRunAttempt=%s\n"
             "libboxSha256=%s\nlibboxLegacySha256=%s\n"
-            % (commit, run_id, attempt, main_digest, legacy_digest))
+            % (commit, version, run_id, attempt, main_digest, legacy_digest))
 
 
 def run_verify_quiet(root, client, **kwargs):
@@ -651,6 +653,39 @@ def selftest():
             write(os.path.join(client, LOCK_NAME), selftest_lock())
 
         case("a lock recording another byte digest fails", True, m_lock_digest, r_lock_digest)
+
+        def m_lock_version():
+            write(os.path.join(client, LOCK_NAME), selftest_lock(version="0.1.61"))
+
+        case("a lock recording another core version fails", True, m_lock_version, r_lock_digest)
+
+        def m_binding_version():
+            doc = json.load(open(os.path.join(root, BINDING_PATH), encoding="utf-8"))
+            doc["producer"]["version"] = "0.1.61"
+            write(os.path.join(root, BINDING_PATH), json.dumps(doc, indent=2) + "\n")
+
+        case("a binding version other than release/JIEJIE_VERSION fails", True, m_binding_version,
+             lambda: git(root, "checkout", "-q", "--", BINDING_PATH))
+
+        manifest_original = open(manifest, "rb").read()
+
+        def m_manifest_version():
+            doc = json.loads(manifest_original)
+            doc["core_version"] = "0.1.61"
+            write(manifest, json.dumps(doc, indent=2) + "\n")
+
+        def r_manifest():
+            with open(manifest, "wb") as handle:
+                handle.write(manifest_original)
+
+        case("a manifest recording another core version fails", True, m_manifest_version, r_manifest)
+
+        def m_manifest_commit():
+            doc = json.loads(manifest_original)
+            doc["core_commit"] = "c" * 40
+            write(manifest, json.dumps(doc, indent=2) + "\n")
+
+        case("the same payload with another producer SHA fails", True, m_manifest_commit, r_manifest)
 
         def m_inputs():
             write(os.path.join(root, "protocol", "a.go"), "package protocol\n// changed\n")
@@ -719,10 +754,24 @@ def selftest():
             failures += 1
 
         # And the exclusions must actually hold: re-binding and moving release bookkeeping must not
-        # move the digest, or a valid producer would look stale every time a pin moves.
+        # move the digest, or a valid producer would look stale every time a pin moves. The one
+        # release/ file that IS an input is the pinned version itself.
         before, before_entries = input_digest(root, "HEAD", client)
-        if any(path.startswith("release/") for path, _ in before_entries):
-            print("FAIL  self-test: a release/ file leaked into the build-input digest")
+        if any(path.startswith("release/") and path != "release/JIEJIE_VERSION"
+               for path, _ in before_entries):
+            print("FAIL  self-test: a release/ file other than JIEJIE_VERSION leaked into the build-input digest")
+            failures += 1
+
+        before_version, _ = input_digest(root, "HEAD", client)
+        write(os.path.join(root, "release", "JIEJIE_VERSION"), "0.1.61\n")
+        commit_all(root, "touch the pinned version")
+        after_version, _ = input_digest(root, "HEAD", client)
+        write(os.path.join(root, "release", "JIEJIE_VERSION"), "0.1.60\n")
+        commit_all(root, "restore the pinned version")
+        ok = before_version != after_version and input_digest(root, "HEAD", client)[0] == before_version
+        print("%s  self-test: the pinned version moves the digest and nothing else does"
+              % ("PASS" if ok else "FAIL"))
+        if not ok:
             failures += 1
         doc = json.load(open(os.path.join(root, BINDING_PATH), encoding="utf-8"))
         doc["producer"]["run_attempt"] = 2

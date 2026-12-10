@@ -728,7 +728,7 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 	// The Root capability is prepared BEFORE the running instance is touched. On Android the TUN
 	// constructor consumes this answer to choose the RootService path; a failure here must leave
 	// the healthy instance in place instead of closing it and then failing to build a replacement.
-	prepareToken, releaseAutoRedirect, prepareErr := s.preparePlatformAutoRedirect(targetOptions)
+	prepareToken, releaseAutoRedirect, prepareErr := s.preparePlatformAutoRedirect(ctx, targetOptions)
 	if prepareErr != nil {
 		_, runningRevision, running := s.runningDocumentSnapshot()
 		report := &ServiceChangeReport{
@@ -740,6 +740,19 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 		}
 		s.recordServiceChange(report)
 		return report, prepareErr
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		releaseAutoRedirect()
+		_, runningRevision, running := s.runningDocumentSnapshot()
+		report := &ServiceChangeReport{
+			Plan:           plan,
+			Status:         ServiceChangeStatusFailed,
+			Retained:       running,
+			ActiveRevision: runningRevision,
+			Reason:         "the request was cancelled after the Root capability was prepared; the running configuration was left in place: " + ctxErr.Error(),
+		}
+		s.recordServiceChange(report)
+		return report, ctxErr
 	}
 	s.pendingPlatformAutoRedirectToken = prepareToken
 	defer func() {
@@ -887,7 +900,7 @@ func platformAutoRedirectCount(options option.Options) int {
 // runtime.GOOS once.
 var platformAutoRedirectPreparationOS = runtime.GOOS
 
-func (s *StartedService) preparePlatformAutoRedirect(options option.Options) (string, func(), error) {
+func (s *StartedService) preparePlatformAutoRedirect(ctx context.Context, options option.Options) (string, func(), error) {
 	if platformAutoRedirectPreparationOS != "android" || !platformAutoRedirectRequired(options) {
 		return "", func() {}, nil
 	}
@@ -899,14 +912,25 @@ func (s *StartedService) preparePlatformAutoRedirect(options option.Options) (st
 		return "", nil, E.New("prepare root auto-redirect: the platform interface is unavailable")
 	}
 	token := uuid.Must(uuid.NewV4()).String()
+	if err := ctx.Err(); err != nil {
+		return "", nil, E.Cause(err, "root auto-redirect preparation cancelled")
+	}
 	if err := tun.PreparePlatformAutoRedirect(platformInterface, token); err != nil {
 		return "", nil, E.Cause(err, "prepare root auto-redirect")
+	}
+	if err := ctx.Err(); err != nil {
+		tun.ReleasePreparedPlatformAutoRedirect(platformInterface, token)
+		return "", nil, E.Cause(err, "root auto-redirect preparation cancelled")
 	}
 	// The preparation and the teardown are separated by more than a token: a Root Binder can die
 	// in between. Re-ask the platform before returning to the caller, whose next step is closing
 	// the healthy instance.
 	if err := tun.RecheckPreparedPlatformAutoRedirect(platformInterface, token); err != nil {
 		return "", nil, E.Cause(err, "recheck root auto-redirect")
+	}
+	if err := ctx.Err(); err != nil {
+		tun.ReleasePreparedPlatformAutoRedirect(platformInterface, token)
+		return "", nil, E.Cause(err, "root auto-redirect preparation cancelled")
 	}
 	return token, func() {
 		tun.ReleasePreparedPlatformAutoRedirect(platformInterface, token)
@@ -965,7 +989,7 @@ func (s *StartedService) tryRecoverToLastGood(ctx context.Context, reloading boo
 	if err != nil {
 		return "", false
 	}
-	prepareToken, releaseAutoRedirect, prepareErr := s.preparePlatformAutoRedirect(lastGoodOptions)
+	prepareToken, releaseAutoRedirect, prepareErr := s.preparePlatformAutoRedirect(ctx, lastGoodOptions)
 	if prepareErr != nil {
 		return "", false
 	}
