@@ -1,12 +1,12 @@
 package v2raygrpclite
 
-// A real GOAWAY, with the server still able to accept afterwards.
+// A real GOAWAY, with the peer still able to accept while the accepted stream is draining.
 //
 // `http.Server.Shutdown` sends GOAWAY and closes the LISTENER, so the "new stream must travel on a
-// different connection" half of the scenario cannot be asserted with one httptest server. The trick
-// here is to bind the SAME address again after the shutdown: the first server sends the GOAWAY and
-// drains its stream, then a second server takes the port back, so a new stream has somewhere to go
-// and we can prove it did not ride the retired connection.
+// different connection" half cannot be asserted with one httptest server. The fixture therefore
+// rebinds the SAME address as soon as the listener is gone and starts the next stream WHILE the old
+// one is still open, which is the ordering the review asked for: the client must not wait for the
+// retired connection to drain before it can make progress, and it must not reuse that connection.
 
 import (
 	"context"
@@ -30,6 +30,7 @@ func newGRPCServerWithListener(t *testing.T, handler http.Handler, listener net.
 	server.StartTLS()
 	return server
 }
+
 func TestTheGRPCRealGoAwayDrainsTheStreamAndTheNextOneGetsANewConnection(t *testing.T) {
 	ctx, _ := newGRPCGenerationContext(t)
 
@@ -56,12 +57,38 @@ func TestTheGRPCRealGoAwayDrainsTheStreamAndTheNextOneGetsANewConnection(t *test
 
 	// A real graceful shutdown: net/http sends GOAWAY on the active HTTP/2 connection and waits for
 	// the handler that is already running.
-	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 20*time.Second)
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancelShutdown()
 	shutdownDone := make(chan error, 1)
 	go func() { shutdownDone <- first.Config.Shutdown(shutdownCtx) }()
-	time.Sleep(300 * time.Millisecond)
 
+	// Take the address back as soon as Shutdown has released the listener - WHILE the accepted stream
+	// is still open, so the next stream is started during the drain rather than after it.
+	var listener net.Listener
+	require.Eventually(t, func() bool {
+		var listenErr error
+		listener, listenErr = net.Listen("tcp", address)
+		return listenErr == nil
+	}, 20*time.Second, 20*time.Millisecond, "the fixture must be able to bind the address again after the GOAWAY")
+	acceptedSecond := new(atomic.Int32)
+	second := newGRPCServerWithListener(t, handler, &countingListener{Listener: listener, accepted: acceptedSecond})
+	t.Cleanup(second.Close)
+
+	// The next stream must succeed while the old one is still draining: the retired connection must
+	// not be offered, and the client must not wait for the drain to finish.
+	fresh, err := client.DialContext(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "new", readGRPCExactly(t, fresh, 3),
+		"the new stream must be served on a NEW connection while the accepted one is still draining")
+	require.Eventually(t, func() bool {
+		return acceptedSecond.Load() >= 1
+	}, 5*time.Second, 10*time.Millisecond,
+		"the post-GOAWAY stream must reach the replacement listener")
+	require.Equal(t, int32(1), acceptedFirst.Load(),
+		"the retired connection must not accept anything after the GOAWAY")
+	require.NoError(t, fresh.Close())
+
+	// Only now release the accepted stream: it must still deliver its tail.
 	close(releaseOld)
 	require.Equal(t, "end", readGRPCExactly(t, draining, 3),
 		"a stream the peer had already accepted must drain after the GOAWAY")
@@ -69,27 +96,7 @@ func TestTheGRPCRealGoAwayDrainsTheStreamAndTheNextOneGetsANewConnection(t *test
 
 	select {
 	case <-shutdownDone:
-	case <-time.After(25 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("the first server never finished shutting down")
 	}
-
-	// Take the same address back so a new stream has somewhere to go.
-	listener, listenErr := net.Listen("tcp", address)
-	require.NoError(t, listenErr, "the fixture must be able to bind the address again after shutdown")
-	acceptedSecond := new(atomic.Int32)
-	second := newGRPCServerWithListener(t, handler, &countingListener{Listener: listener, accepted: acceptedSecond})
-	t.Cleanup(second.Close)
-
-	fresh, err := client.DialContext(ctx)
-	require.NoError(t, err)
-	require.Equal(t, "new", readGRPCExactly(t, fresh, 3),
-		"the new stream must be served on a NEW connection, not the one that received the GOAWAY")
-	require.NoError(t, fresh.Close())
-
-	require.Eventually(t, func() bool {
-		return acceptedSecond.Load() >= 1
-	}, 5*time.Second, 10*time.Millisecond,
-		"the post-GOAWAY stream must reach the replacement listener")
-	require.Equal(t, int32(1), acceptedFirst.Load(),
-		"the retired connection must not have accepted anything else")
 }
