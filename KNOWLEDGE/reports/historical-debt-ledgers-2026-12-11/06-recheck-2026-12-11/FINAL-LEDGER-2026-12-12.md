@@ -233,6 +233,8 @@ source-lock / `VERIFIED_APPLE_SHA` / 知识库四处对齐到 `b56aaf78`；`rele
 
 云端定向验收：`Android libbox binding` `48843879039` **success**（整链、第二 ABI、lock 交叉核对全过）、
 `Release contract verification` `48843878829` success。
+最终候选 `8d4e42195` 上的 `Verify`（`workflow_dispatch`，run `48850125506`）**success**，即在云端确认
+「frozen pins 由已执行 run 承载」一步转绿；覆盖 run 为 `48843878922`（AAR 构建）与 `48843879039`（binding 验证）。
 
 ### 写进台账的教训
 
