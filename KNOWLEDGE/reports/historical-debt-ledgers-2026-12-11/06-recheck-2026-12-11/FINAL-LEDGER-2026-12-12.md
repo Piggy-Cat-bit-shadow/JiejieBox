@@ -2,7 +2,8 @@
 
 - 起点：`FINAL-LEDGER-2026-12-11`（176 条复核内 + 77 条 12-07 原已闭 = 253）
 - 本页：施工窗口按计划书 §12.1 替换的**当前口径**。旧 12-11 复核文件保留为历史入口，不覆盖原始证据。
-- 候选：内核 `1e6441801`（本页所在分支 `debt/historical-debt-closeout`），Apple 客户端 pin `b56aaf78`
+- 候选：内核分支 `debt/historical-debt-closeout`（本页随该分支推进；首次写入时为 `1e6441801`），Apple 客户端 pin `b56aaf78`
+- 读回：`origin/debt/historical-debt-closeout` = `d805384caba6c36ea79af6b0d091c983b8d04ead`，本文件 blob `ae6a4874e516643bc727e8d0f1e281e6e044da73`
 - 结论：176 条复核内 **102 CLOSED / 20 WAIVED_NO_HOST / 23 BLOCKED_BY_INTEGRATION / 3 VERIFY / 6 OPEN / 2 DECIDE / 17 DEFERRED_0.1.62 / 3 OTHER_WINDOW**；加 77 条 12-07 原已闭 = **179/253**。
 
 ## 与 12-11 口径的差异（只有这七条状态变了）
