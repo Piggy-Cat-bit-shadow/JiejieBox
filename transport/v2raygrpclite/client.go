@@ -181,18 +181,27 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 			if handshakeTimedOut.Load() {
 				err = os.ErrDeadlineExceeded
 			}
+			// The request body is this pipe. RoundTrip has returned, so nobody will read it again;
+			// leaving it open keeps the stream, and the goroutine copying from it, alive on every
+			// failed dial. Upstream closes it in 61c433762 on the same two branches the HTTP/2
+			// transport has; this fork also has the stale-generation branch below.
+			pipeInReader.CloseWithError(err)
 			conn.setup(nil, err)
 		} else if response.StatusCode != 200 {
 			response.Body.Close()
 			releaseGeneration()
-			conn.setup(nil, E.New("v2ray-grpc: unexpected status: ", response.Status))
+			err = E.New("v2ray-grpc: unexpected status: ", response.Status)
+			pipeInReader.CloseWithError(err)
+			conn.setup(nil, err)
 		} else if !c.acknowledgeGenerationIfCurrent(startGeneration) {
 			// The result belongs to a generation that ended while it was in flight, or the network
 			// moved between the check and the acknowledgement. Discard it: acknowledging it would
 			// claim the pool is current on evidence from the old network.
 			response.Body.Close()
 			releaseGeneration()
-			conn.setup(nil, staleGenerationError{})
+			staleErr := staleGenerationError{}
+			pipeInReader.CloseWithError(staleErr)
+			conn.setup(nil, staleErr)
 		} else {
 			conn.setup(response.Body, nil)
 		}
