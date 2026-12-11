@@ -209,6 +209,21 @@ source-lock / `VERIFIED_APPLE_SHA` / 知识库四处对齐到 `b56aaf78`；`rele
 `dsh_collab_review` 任务 `tmxj9thcbxrnzmt` 已提交（wait 超时，仍在跑）。其结果作为**独立评审证据**并入本页；
 该任务与 R5 的 Codex 定向复核是两条不同来源，结论冲突时以能给出命令+退出码的一侧为准。
 
+### R6：R5 之后的增量复核
+
+R5 的结论只覆盖到内核 `838cd475f` / 阶段包 `12a29ba84`。之后本窗口又做了 Android 生产者重建与整链搬迁、
+retirement 索引再生、L06 差额分析，因此另开了一条**只审增量**的请求：
+
+- 请求键 `R6-ANDROID-PRODUCER-20261212`，id `ee2c6f2a-2a6e-4599-9fd1-f74c1e9fa3a1`，状态 `queued`
+- 候选 `JiejieBox@4bc5cdfb2` + `sing-box-for-apple@b56aaf78` + `sing-box-for-android@12ba0aef`
+- 请它判定三处：「编译进 AAR 即过期」的路径集合是否够严；consumer 这一跳顺带四个上游 sync 是否可接受；
+  `consumer.lock_sha256` 是否该由工具生成而不是手工维护
+
+**桥接口径提醒**：`R5-DEBT-CLOSEOUT-20261212` 在 relay 里永远是 `queued`，因为原目标聊天 `notLoaded`、
+Codex 走接管通道回复。下个窗口按请求键先查
+[`R5-复审接管与口径-2026-12-12.md`](../../../../../../.codex-collab/R5-复审接管与口径-2026-12-12.md)，
+不要重发。
+
 
 ## Android producer 刷新（2026-12-12，R5 §12 的红门处置）
 
