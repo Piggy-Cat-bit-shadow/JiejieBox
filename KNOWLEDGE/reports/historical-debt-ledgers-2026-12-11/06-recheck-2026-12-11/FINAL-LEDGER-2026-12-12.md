@@ -79,7 +79,7 @@ macOS-only 构建**通过**（run 48829664798 与 48832251341 均 success，产�
 | `g1-tu/T02` | 需改 sing-tun 依赖仓 + re-pin | 0.1.62 窗口；现在 re-pin 会让本轮 Apple 构建证据失效 |
 | `g1-tu/T06` | 同上；且 12-07 复审推翻过它的前提，W7 标「已过时，fdbased 目标应另立行」 | 重开前先重判口径 |
 | `g1-tu/T08` | 同上；还缺 Linux 真 TUN 与稳定 CPU 基线 | 0.1.62 窗口 |
-| `g5-apple/AP01` | 需「加 ctx/timeout 重载 + ABI 升版」或「接受一次一个驻留线程」的裁决 | apple owner 书面裁决；证据先行（复现同步调用风险），未复现不 bump ABI |
+| `g5-apple/AP01` | 需「加 ctx/timeout 重载 + ABI 升版」或「接受一次一个驻留线程」的裁决。**证据半已做**：`ServiceClose` 面对按住 1.5s 的 daemon 等满 1.51s 才成功返回（无客户端 deadline，风险复现）；同一次慢停止进行中，无关调用在 <0.75s 内返回（阻塞只在调用方内） | apple owner 书面裁决；ABI 升版属共享接口变更，未自行施工，也未自行加超时。实验：`experimental/libbox/service_close_deadline_test.go`，判据见 `evidence/ap01-sync-call.md` |
 | `g6-cam/C01` | **PAUSED**：8 份文档 ↔ 10 遗留项的对应关系在任何可核对材料中都不存在 | 见下节 |
 | `g7-eg/NEW-E-05` | 接线与非空断言成立、缺 ledger 被拦；但树里没有 `DISPOSITION-*.md`，无法接到 PR | 先为冻结 range 写 ledger |
 
