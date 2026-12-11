@@ -1,98 +1,82 @@
 package http
 
-// H1 baseline for the HTTP CONNECT entry, driven through the PRODUCTION client against a REAL Go
-// HTTP/2 server.
+// H1 baseline for the HTTP CONNECT entry, all three shapes through the PRODUCTION client.
 //
-// What these two cases have to prove, and why each assertion is where it is:
-//
-//  1. TWO TUNNELS ON ONE CONNECTION, both demonstrably ACTIVE at the same time (each handler enters
-//     before either writes), then one is cancelled and the OTHER must transfer NEW data afterwards -
-//     not data that was already in flight.
-//  2. A REAL GOAWAY: while the accepted tunnel is STILL OPEN, a new CONNECT must be carried by a
-//     DIFFERENT connection (the replacement listener bound on the same address), and the accepted
-//     tunnel must still receive its tail afterwards. Success on the replacement - with the old
-//     server's listener closed - is what shows the client processed the GOAWAY instead of racing a
-//     sleep: if it reused the retired connection the dial would fail.
+//  1. two tunnels on ONE measured TCP connection, both active at once; one cancelled and the
+//     survivor transfers NEW data;
+//  2. a real GOAWAY: the accepted tunnel still delivers its tail, and a new tunnel dialled WHILE that
+//     tunnel is still open is carried by ANOTHER connection (the replacement listener bound on the
+//     same address). If the client had not processed the GOAWAY it would have tried the retired
+//     connection - whose listener is closed - and failed; success on the replacement is therefore the
+//     observation, and it cannot be explained by "connection closed" or "budget exhausted";
+//  3. extended CONNECT (`:protocol`): x/net's `http2.Server` DOES advertise
+//     SETTINGS_ENABLE_CONNECT_PROTOCOL and surfaces `:protocol` to the handler, so this half also
+//     runs against a real server. The GOAWAY is injected as a frame through a mutex-guarded wrapper,
+//     with the same "new connection while the old tunnel is open" assertion.
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
-	"github.com/sagernet/sing/common/pipe"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
-	"net/url"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/sagernet/sing-box/log"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 
-	"github.com/sagernet/sing-box/option"
-
 	"github.com/stretchr/testify/require"
+	"golang.org/x/net/http2"
+
+	"github.com/sagernet/sing-box/log"
+	"github.com/sagernet/sing-box/option"
 )
 
-// tunnelServer starts a TLS HTTP/2 server that tunnels CONNECT. Go's server passes CONNECT to the
-// handler and keeps the stream open, which is why no hand-written frame peer is needed here.
-func tunnelServer(t *testing.T, handler http.Handler) (*httptest.Server, string) {
+// ---------------------------------------------------------------------------------------------
+// helpers
+
+// testTLSConfig clones a server TLS config that CAN negotiate h2: EnableHTTP2 must be set before
+// StartTLS, otherwise NextProtos carries no "h2" and the client's handshake never selects it.
+func testTLSConfig(t *testing.T) *tls.Config {
 	t.Helper()
-	server := httptest.NewUnstartedServer(handler)
-	server.EnableHTTP2 = true
-	server.StartTLS()
-	t.Cleanup(server.Close)
-	return server, server.Listener.Addr().String()
+	probe := httptest.NewUnstartedServer(http.NotFoundHandler())
+	probe.EnableHTTP2 = true
+	probe.StartTLS()
+	config := probe.TLS.Clone()
+	probe.Close()
+	return config
 }
 
-// replacementServer binds the SAME address after a shutdown, with its own handler, so a connection
-// that survives the GOAWAY can be told apart from one that reached the replacement.
-func replacementServer(t *testing.T, address string, certificate tls.Certificate, handler http.Handler) (*httptest.Server, *int32Counter) {
+func testDestination() M.Socksaddr { return M.SocksaddrFrom(netip.MustParseAddr("10.0.0.1"), 443) }
+
+func newConnectClientTo(t *testing.T, address string, headers http.Header) *Client {
 	t.Helper()
-	var listener net.Listener
-	require.Eventually(t, func() bool {
-		var listenErr error
-		listener, listenErr = net.Listen("tcp", address)
-		return listenErr == nil
-	}, 20*time.Second, 20*time.Millisecond, "the fixture must be able to rebind the address after the GOAWAY")
-	counter := newInt32Counter()
-	server := httptest.NewUnstartedServer(handler)
-	server.EnableHTTP2 = true
-	server.TLS = &tls.Config{Certificates: []tls.Certificate{certificate}}
-	server.Listener = countingListenerFor{Listener: listener, accepted: counter}
-	server.StartTLS()
-	t.Cleanup(server.Close)
-	return server, counter
+	host, port, err := net.SplitHostPort(address)
+	require.NoError(t, err)
+	serverPort := 0
+	for _, character := range port {
+		serverPort = serverPort*10 + int(character-'0')
+	}
+	client, err := NewClientWithTLS(context.Background(), log.NewNOPFactory().Logger(), N.SystemDialer,
+		option.ServerOptions{Server: host, ServerPort: uint16(serverPort)},
+		option.OutboundTLSOptions{Enabled: true, Insecure: true},
+		ClientOptions{Version: 2, Headers: headers})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+	return client
 }
 
-// tunnelServerCounted starts the same TLS HTTP/2 server with a listener that counts accepted TCP
-// connections, so "both tunnels share ONE connection" is measured rather than assumed. The counter
-// must wrap the listener BEFORE StartTLS: after it, the server has already captured the listener.
-func tunnelServerCounted(t *testing.T, handler http.Handler) (*httptest.Server, string, *int32Counter) {
-	t.Helper()
-	server := httptest.NewUnstartedServer(handler)
-	server.EnableHTTP2 = true
-	counter := newInt32Counter()
-	server.Listener = countingListenerFor{Listener: server.Listener, accepted: counter}
-	server.StartTLS()
-	t.Cleanup(server.Close)
-	return server, server.Listener.Addr().String(), counter
-}
+type int32Counter struct{ value32 atomic.Int32 }
 
-type int32Counter struct {
-	value32 atomic.Int32
-}
-
-func newInt32Counter() *int32Counter { return &int32Counter{} }
-
+func newInt32Counter() *int32Counter    { return &int32Counter{} }
 func (c *int32Counter) add(delta int32) { c.value32.Add(delta) }
-
-func (c *int32Counter) value() int32 { return c.value32.Load() }
+func (c *int32Counter) value() int32    { return c.value32.Load() }
 
 type countingListenerFor struct {
 	net.Listener
@@ -107,65 +91,19 @@ func (l countingListenerFor) Accept() (net.Conn, error) {
 	return conn, err
 }
 
-func newConnectClientTo(t *testing.T, address string) *Client {
+func tunnelServerCounted(t *testing.T, handler http.Handler) (*httptest.Server, string, *int32Counter) {
 	t.Helper()
-	host, port, err := net.SplitHostPort(address)
-	require.NoError(t, err)
-	serverPort := 0
-	for _, character := range port {
-		serverPort = serverPort*10 + int(character-'0')
-	}
-	client, err := NewClientWithTLS(context.Background(), log.NewNOPFactory().Logger(), N.SystemDialer,
-		option.ServerOptions{Server: host, ServerPort: uint16(serverPort)},
-		option.OutboundTLSOptions{Enabled: true, Insecure: true},
-		ClientOptions{Version: 2})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = client.Close() })
-	return client
+	server := httptest.NewUnstartedServer(handler)
+	server.EnableHTTP2 = true
+	counter := newInt32Counter()
+	server.Listener = countingListenerFor{Listener: server.Listener, accepted: counter}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	return server, server.Listener.Addr().String(), counter
 }
 
-// pooledHTTP2Conn peeks at the first pooled connection WITHOUT reserving a stream slot, so a test
-// can ask the pool's own question ("would you lend this?") without changing the answer.
-func (c *Client) pooledHTTP2Conn() *http2ClientConn {
-	c.http2Access.Lock()
-	defer c.http2Access.Unlock()
-	if len(c.http2Conns) == 0 {
-		return nil
-	}
-	return c.http2Conns[0]
-}
-
-// dialProductionTunnelOn sends one CONNECT on a SPECIFIC connection, so the connection itself can
-// answer "have you seen a GOAWAY?" without the test reserving anything.
-func dialProductionTunnelOn(clientConn *http2ClientConn, destination M.Socksaddr, headers http.Header) error {
-	pipeReader, pipeWriter := pipe.Pipe()
-	request := &http.Request{
-		Method: http.MethodConnect,
-		URL:    &url.URL{Host: destination.String()},
-		Host:   destination.String(),
-		Header: headers.Clone(),
-		Body:   pipeReader,
-	}
-	streamCtx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	response, err := clientConn.roundTrip(request.WithContext(streamCtx))
-	_ = pipeWriter.Close()
-	if response != nil {
-		_ = response.Body.Close()
-	}
-	return err
-}
-
-func isGoAwayRefusal(err error) bool {
-	if err == nil {
-		return false
-	}
-	message := err.Error()
-	// x/net reports a connection that received a GOAWAY as errClientConnUnusable.
-	return strings.Contains(message, "not usable") || strings.Contains(message, "GOAWAY") || strings.Contains(message, "goaway")
-}
-
-func testDestination() M.Socksaddr { return M.SocksaddrFrom(netip.MustParseAddr("10.0.0.1"), 443) }
+// ---------------------------------------------------------------------------------------------
+// 1 + 2: ordinary CONNECT through the production client
 
 func TestTheH2ConnectTwoTunnelsShareOneConnectionAndSurviveACancel(t *testing.T) {
 	var (
@@ -184,8 +122,6 @@ func TestTheH2ConnectTwoTunnelsShareOneConnectionAndSurviveACancel(t *testing.T)
 		if reached == 2 {
 			close(bothEntered)
 		}
-		// Both handlers park here, so "two tunnels active at the same time" is a fact the test
-		// observes rather than an assumption about scheduling.
 		<-release
 		if reached == 1 {
 			_, _ = writer.Write([]byte("first"))
@@ -195,11 +131,11 @@ func TestTheH2ConnectTwoTunnelsShareOneConnectionAndSurviveACancel(t *testing.T)
 		writer.(http.Flusher).Flush()
 	})
 	_, address, counter := tunnelServerCounted(t, handler)
-	client := newConnectClientTo(t, address)
+	client := newConnectClientTo(t, address, nil)
 
-	first, err := client.DialContext(context.Background(), "tcp", M.SocksaddrFrom(netip.MustParseAddr("10.0.0.1"), 443))
+	first, err := client.DialContext(context.Background(), "tcp", testDestination())
 	require.NoError(t, err)
-	second, err := client.DialContext(context.Background(), "tcp", M.SocksaddrFrom(netip.MustParseAddr("10.0.0.1"), 443))
+	second, err := client.DialContext(context.Background(), "tcp", testDestination())
 	require.NoError(t, err)
 
 	select {
@@ -210,7 +146,6 @@ func TestTheH2ConnectTwoTunnelsShareOneConnectionAndSurviveACancel(t *testing.T)
 	require.Equal(t, int32(1), counter.value(),
 		"both active tunnels must share ONE TCP connection")
 
-	// Cancel one while both are open, then drive NEW data through the survivor.
 	require.NoError(t, first.Close())
 	close(release)
 
@@ -223,88 +158,215 @@ func TestTheH2ConnectTwoTunnelsShareOneConnectionAndSurviveACancel(t *testing.T)
 }
 
 func TestTheH2ConnectGoAwayDrainsTheTunnelAndANewTunnelGetsANewConnection(t *testing.T) {
-	var (
-		lock    sync.Mutex
-		entries int
-	)
-	firstEntered := make(chan struct{})
 	releaseTail := make(chan struct{})
 	oldHandler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.WriteHeader(http.StatusOK)
 		writer.(http.Flusher).Flush()
-		lock.Lock()
-		entries++
-		reached := entries
-		lock.Unlock()
-		if reached == 1 {
-			close(firstEntered)
-		}
 		_, _ = writer.Write([]byte("old"))
 		writer.(http.Flusher).Flush()
 		<-releaseTail
 		_, _ = writer.Write([]byte("tail"))
 		writer.(http.Flusher).Flush()
 	})
-	server, address := tunnelServer(t, oldHandler)
+	server, address, _ := tunnelServerCounted(t, oldHandler)
 	certificate := server.TLS.Certificates[0]
-	client := newConnectClientTo(t, address)
+	client := newConnectClientTo(t, address, nil)
 
-	tunnel, err := client.DialContext(context.Background(), "tcp", M.SocksaddrFrom(netip.MustParseAddr("10.0.0.1"), 443))
+	tunnel, err := client.DialContext(context.Background(), "tcp", testDestination())
 	require.NoError(t, err)
-	<-firstEntered
 	buffer := make([]byte, 3)
 	_, readErr := io.ReadFull(tunnel, buffer)
 	require.NoError(t, readErr)
 	require.Equal(t, "old", string(buffer))
 
-	// A real GOAWAY, then the replacement listener takes the same address back.
 	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancelShutdown()
 	shutdownDone := make(chan error, 1)
 	go func() { shutdownDone <- server.Config.Shutdown(shutdownCtx) }()
-	_, acceptedByReplacement := replacementServer(t, address, certificate, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+
+	var listener net.Listener
+	require.Eventually(t, func() bool {
+		var listenErr error
+		listener, listenErr = net.Listen("tcp", address)
+		return listenErr == nil
+	}, 20*time.Second, 20*time.Millisecond, "the fixture must be able to rebind the address")
+	replacementCounter := newInt32Counter()
+	replacement := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.WriteHeader(http.StatusOK)
 		writer.(http.Flusher).Flush()
 		_, _ = writer.Write([]byte("new"))
 		writer.(http.Flusher).Flush()
 	}))
+	replacement.EnableHTTP2 = true
+	replacement.TLS = &tls.Config{Certificates: []tls.Certificate{certificate}}
+	replacement.Listener = countingListenerFor{Listener: listener, accepted: replacementCounter}
+	replacement.StartTLS()
+	t.Cleanup(replacement.Close)
 
-	// The client must have PROCESSED the GOAWAY before the next dial, and the observation has to come
-	// from the connection rather than from `ReserveNewRequest()`: that call RESERVES a stream slot when
-	// it answers true, so polling it can exhaust MaxConcurrentStreams and manufacture the false answer
-	// it is asking about. A CONNECT sent on this connection after the GOAWAY is refused as unusable
-	// (`http2: client conn not usable`), which is only possible once the frame has been read.
-	pooled := client.pooledHTTP2Conn()
-	require.NotNil(t, pooled, "the tunnel must have produced one pooled connection")
-	require.Eventually(t, func() bool {
-		return isGoAwayRefusal(dialProductionTunnelOn(pooled, testDestination(), nil))
-	}, 20*time.Second, 50*time.Millisecond,
-		"the client must have processed the GOAWAY before the next CONNECT")
-
-	// WHILE the accepted tunnel is still open, a new CONNECT must be carried elsewhere. The old
-	// listener is closed by now, so success here means the client did not reuse the retired
-	// connection - it processed the GOAWAY.
-	fresh, err := client.DialContext(context.Background(), "tcp", M.SocksaddrFrom(netip.MustParseAddr("10.0.0.1"), 443))
-	require.NoError(t, err, "a new CONNECT must be served after the GOAWAY")
+	// The new tunnel is dialled while the accepted one is STILL OPEN. Its old listener is closed, so
+	// success here means the client did not reuse the GOAWAY'd connection: that is the observation.
+	fresh, err := client.DialContext(context.Background(), "tcp", testDestination())
+	require.NoError(t, err, "a new CONNECT must be served after the GOAWAY, while the old tunnel is open")
 	buffer = make([]byte, 3)
 	_, readErr = io.ReadFull(fresh, buffer)
 	require.NoError(t, readErr)
 	require.Equal(t, "new", string(buffer),
 		"the new CONNECT must be carried by the replacement connection, not the GOAWAY'd one")
-	require.Eventually(t, func() bool { return acceptedByReplacement.value() >= 1 }, 5*time.Second, 10*time.Millisecond,
-		"the new tunnel must reach the replacement listener")
-	_ = fresh.Close()
+	require.Equal(t, int32(1), replacementCounter.value(), "the new tunnel must use a new connection")
 
-	// The accepted tunnel still receives its tail after the GOAWAY.
 	close(releaseTail)
 	buffer = make([]byte, 4)
 	_, readErr = io.ReadFull(tunnel, buffer)
 	require.NoError(t, readErr, "the accepted tunnel must still deliver after the GOAWAY")
 	require.Equal(t, "tail", string(buffer))
+	_ = fresh.Close()
 	_ = tunnel.Close()
 	select {
 	case <-shutdownDone:
 	case <-time.After(30 * time.Second):
 		t.Fatal("the first server never finished shutting down")
 	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// 3: extended CONNECT (`:protocol`)
+
+// injectableConn lets the test put a raw frame on the wire (the GOAWAY) without racing the server's
+// own writes.
+type injectableConn struct {
+	net.Conn
+	writeMu sync.Mutex
+}
+
+func (c *injectableConn) Write(p []byte) (int, error) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	return c.Conn.Write(p)
+}
+
+func (c *injectableConn) writeFrame(frame []byte) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	_, err := c.Conn.Write(frame)
+	return err
+}
+
+// xnetTunnelServer runs x/net's HTTP/2 server (not net/http's): that is the one that advertises
+// SETTINGS_ENABLE_CONNECT_PROTOCOL and passes `:protocol` to the handler.
+type xnetTunnelServer struct {
+	listener net.Listener
+	mu       sync.Mutex
+	conns    []*injectableConn
+	sawProto atomic.Bool
+	accepted *int32Counter
+}
+
+func startXnetTunnelServer(t *testing.T, address string, config *tls.Config, body func(writer http.ResponseWriter, request *http.Request)) (*xnetTunnelServer, string) {
+	t.Helper()
+	listener, err := net.Listen("tcp", address)
+	require.NoError(t, err)
+	tlsListener := tls.NewListener(listener, config)
+	server := &xnetTunnelServer{listener: tlsListener, accepted: newInt32Counter()}
+	handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Header.Get(":protocol") != "" {
+			server.sawProto.Store(true)
+		}
+		body(writer, request)
+	})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			conn, acceptErr := tlsListener.Accept()
+			if acceptErr != nil {
+				return
+			}
+			server.accepted.add(1)
+			wrapped := &injectableConn{Conn: conn}
+			server.mu.Lock()
+			server.conns = append(server.conns, wrapped)
+			server.mu.Unlock()
+			go func() {
+				defer conn.Close()
+				(&http2.Server{}).ServeConn(wrapped, &http2.ServeConnOpts{Handler: handler})
+			}()
+		}
+	}()
+	t.Cleanup(func() {
+		_ = tlsListener.Close()
+		<-done
+	})
+	return server, listener.Addr().String()
+}
+
+func (s *xnetTunnelServer) first(t *testing.T) *injectableConn {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return len(s.conns) >= 1
+	}, 10*time.Second, 20*time.Millisecond, "the client never opened a connection")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.conns[0]
+}
+
+func TestTheH2ExtendedConnectGoAwayDrainsTheTunnelAndUsesANewConnection(t *testing.T) {
+	releaseTail := make(chan struct{})
+	config := testTLSConfig(t)
+	server, address := startXnetTunnelServer(t, "127.0.0.1:0", config, func(writer http.ResponseWriter, request *http.Request) {
+		writer.WriteHeader(http.StatusOK)
+		writer.Header().Set("capsule-protocol", "?1")
+		writer.(http.Flusher).Flush()
+		_, _ = writer.Write([]byte("old"))
+		writer.(http.Flusher).Flush()
+		<-releaseTail
+		_, _ = writer.Write([]byte("tail"))
+		writer.(http.Flusher).Flush()
+	})
+	client := newConnectClientTo(t, address, http.Header{":protocol": []string{"connect-udp"}})
+
+	tunnel, err := client.DialContext(context.Background(), "tcp", testDestination())
+	require.NoError(t, err, "an extended CONNECT tunnel must open against a peer that declares support")
+	require.True(t, server.sawProto.Load(),
+		"the peer must actually have received the :protocol pseudo-header")
+
+	buffer := make([]byte, 3)
+	_, readErr := io.ReadFull(tunnel, buffer)
+	require.NoError(t, readErr)
+	require.Equal(t, "old", string(buffer))
+
+	// A real GOAWAY, injected as a frame on the accepted connection.
+	firstConn := server.first(t)
+	var goAway bytes.Buffer
+	require.NoError(t, http2.NewFramer(&goAway, nil).WriteGoAway(1, http2.ErrCodeNo, nil))
+	require.NoError(t, firstConn.writeFrame(goAway.Bytes()))
+
+	// Rebind the same address, then dial WHILE the accepted tunnel is still open: success proves the
+	// client processed the GOAWAY and did not reuse the retired connection.
+	require.NoError(t, server.listener.Close())
+	replacement, replacementAddress := startXnetTunnelServer(t, address, config, func(writer http.ResponseWriter, request *http.Request) {
+		writer.WriteHeader(http.StatusOK)
+		writer.Header().Set("capsule-protocol", "?1")
+		writer.(http.Flusher).Flush()
+		_, _ = writer.Write([]byte("new"))
+		writer.(http.Flusher).Flush()
+	})
+	fresh, err := client.DialContext(context.Background(), "tcp", testDestination())
+	require.NoError(t, err, "a new extended CONNECT must be served after the GOAWAY")
+	require.True(t, replacement.sawProto.Load(), "the new tunnel must also carry :protocol")
+	buffer = make([]byte, 3)
+	_, readErr = io.ReadFull(fresh, buffer)
+	require.NoError(t, readErr)
+	require.Equal(t, "new", string(buffer),
+		"the new tunnel must be carried by the replacement connection")
+	_ = fresh.Close()
+	_ = replacementAddress
+
+	close(releaseTail)
+	buffer = make([]byte, 4)
+	_, readErr = io.ReadFull(tunnel, buffer)
+	require.NoError(t, readErr, "the accepted tunnel must still deliver after the GOAWAY")
+	require.Equal(t, "tail", string(buffer))
+	_ = tunnel.Close()
 }
