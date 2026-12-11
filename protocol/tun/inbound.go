@@ -1091,6 +1091,20 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 	if options.NetNs != "" && !C.IsLinux {
 		return nil, E.New("`netns` is only supported on Linux")
 	}
+	// The App Store build may not configure a loopback address, and this is the only place that
+	// can refuse it. App Review reads the TUN's declared routes as the app's own claim about what
+	// it captures; a loopback route makes that claim broader than the product needs, and the
+	// rejection has to happen at CONSTRUCTION so a configuration carrying one cannot reach a
+	// started tunnel at all. Refusing it when the stack is opened would be too late: the tunnel
+	// has already asked the system to route by then.
+	//
+	// The platform interface is nil for an embedder that never registered one, and that embedder
+	// is not an App Store build, so the nil check is part of the contract rather than defensive
+	// padding. Every non-App-Store platform (macOS, TestFlight, DEBUG, JAILBREAK, the self-sign
+	// Release) answers false and keeps the historical behaviour.
+	if len(options.LoopbackAddress) > 0 && platformInterface != nil && platformInterface.UnderAppStore() {
+		return nil, E.New("`loopback_address` is not available in App Store builds")
+	}
 	if options.FileDescriptor != 0 {
 		if !C.IsLinux {
 			return nil, E.New("`file_descriptor` is only supported on Linux")
