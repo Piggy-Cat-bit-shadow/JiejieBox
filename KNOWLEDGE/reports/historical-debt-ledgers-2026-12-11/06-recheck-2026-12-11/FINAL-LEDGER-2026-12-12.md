@@ -1,0 +1,154 @@
+# 历史债务最终台账 — 施工窗口 2026-12-12
+
+- 起点：`FINAL-LEDGER-2026-12-11`（176 条复核内 + 77 条 12-07 原已闭 = 253）
+- 本页：施工窗口按计划书 §12.1 替换的**当前口径**。旧 12-11 复核文件保留为历史入口，不覆盖原始证据。
+- 候选：内核 `1e6441801`（本页所在分支 `debt/historical-debt-closeout`），Apple 客户端 pin `b56aaf78`
+- 结论：176 条复核内 **102 CLOSED / 20 WAIVED_NO_HOST / 23 BLOCKED_BY_INTEGRATION / 3 VERIFY / 6 OPEN / 2 DECIDE / 17 DEFERRED_0.1.62 / 3 OTHER_WINDOW**；加 77 条 12-07 原已闭 = **179/253**。
+
+## 与 12-11 口径的差异（只有这七条状态变了）
+
+| key | 12-11 | 现在 | 依据 |
+| --- | --- | --- | --- |
+| `g5-apple/AP07` | VERIFY | **CLOSED** | 三套 Swift 套件在 Mac 上真跑：screen-state 49/0、subscription-usage 66 执行 5 跳过 0 失败、quota-caption 10/0，exit 全 0；run 48832251341 |
+| `g4-llx/L06` | VERIFY | **CLOSED** | 5 协议 × 3 状态 15 格全部有逐格断言 + 五真实类型 conformance；`go test -tags … ./route/... ./protocol/...` 全绿 |
+| `g7-eg/NEW-G-02` | OPEN | **CLOSED** | `_superseded` tombstone 在位；`check-round1-audit.py` 只把该路径列进「允许变更」白名单、不读真值；audit PASS |
+| `g3-dm/D09` | OPEN | **CLOSED** | naiveproxy 源修订进独立账 `release/cronet-source-revisions.txt`；`cronet-provenance.txt` 仍是 5 条归档（门禁形状不变）；audit PASS |
+| `g7-eg/NEW-E-02` | OPEN | **CLOSED** | `check-pin-runs.py --verify-tips` 做 `git ls-remote` 回读；负例（旧记录）判 FAIL、修正后只剩「无覆盖 run」一条 |
+| `g7-eg/G08` | OPEN | **CLOSED** | 4 条过期 observed_tip 刷新为当前远端 tip（pin 不动，relation=behind）；回读 12/13 identical、1 条 behind 已登记 |
+| `g13-obct/OB12` | OPEN | **CLOSED** | API 5 的首个操作 `TailscaleReauthenticate` 加 per-operation 版本闸 + 三向协商测试（拒绝/放行/仅该操作） |
+
+`g9-stqmh/MH03` **没有**变成 CLOSED，而是拆项：`MH03-FakeIP` 已闭（反例 + 红对照 + 整包 31 例绿），
+`MH03-AppleUI` 仍是 VERIFY（需 macOS）。整行仍按 VERIFY 计，所以 VERIFY 从 5 降到 3。
+
+## BLOCKED_BY_INTEGRATION（23）— 根因已修，逐条判定待构建证据
+
+23 条共同根因是客户端 pin 缺 `underAppStore()`，使 Apple 构建停在
+`ExtensionPlatformInterface.swift:13: type 'ExtensionPlatformInterface' does not conform to protocol
+'LibboxPlatformInterfaceProtocol'`。该根因本轮已修并进候选：
+
+- 客户端 `2a965a1`（cherry-pick）+ `50778a5`（SELFSIGN 豁免）+ `b56aaf78`（套件 locale 修正）
+- 内核 `9319ff171`（启动期拒绝 + 两层测试）
+- pin 链 `b93ce27d6`（gitlink / source-lock / VERIFIED_APPLE_SHA / 知识库四处 + pin-runs 观测）
+
+**但这不等于 23 条可以写成 CLOSED**。按计划书 §A6：
+
+- 纯 CI 行 `A10`/`AP10` 要 Debug+Release 双配置 ABI probe；`AP08-T` 要 tvOS 构建**并运行**。
+- MIXED 行要「代码/构建半 + 设备半按六件套豁免」才能半豁免关闭。
+- DEVICE 行缺真机仍按六件套 WAIVED_NO_HOST，不能算 PASS。
+
+23 条 key：`U16`、`RT09`、`RS08`、`CT03`、`CT05`、`CT06`、`A01`、`A02`、`A03`、`A06`、`A07`、`A08`、
+`A09`、`A10`、`A11`、`A12`、`AP03`、`AP04`、`AP10`、`AP08-T`、`E13`、`S10`、`S22`。
+
+**下一动作**：在 macOS 构建 run 绿之后，按每条的 acceptance 逐条给出「构建已过 / 行为已证 / 仍需设备」，
+纯 CI 行随构建关闭，设备行转六件套。这一步是逐条 judgement，不能用一个 run 号代替 23 条结论。
+
+## VERIFY（3）
+
+| key | 原因 | 下一动作 |
+| --- | --- | --- |
+| `g5-apple/AP07` | ↑ 已闭，本行不计 | — |
+| `g12-rspw/PW08` | Go 侧收敛已证；缺 Android 真实投递顺序日志 | 真机/模拟器出现后抓 `adb logcat`，落 `evidence/fix-l1/g12-rspw/PW08/android-order.log`；六件套见 `evidence/WAIVED-six-piece-2026-12-12.md` |
+| `g9-stqmh/MH03` | 已拆：FakeIP 半 CLOSED（反例 + 红对照 + 31 例绿）；Apple UI 半缺 macOS | `MH03-AppleUI` 单列，等 macOS |
+| `g15-h/NEW-H-03` | 缺 ≥2 网卡 Linux 宿主；只有源码锚点 | 六件套已登记；宿主出现后跑 wire witness。**未**用 WSL 顶替（合成网卡证明不了真机线序） |
+
+（`g4-llx/L06` 与 `g5-apple/AP07` 已从这里移出，见上表。）
+
+## OPEN（6）
+
+| key | 原因 | 下一动作 |
+| --- | --- | --- |
+| `g1-tu/T02` | 需改 sing-tun 依赖仓 + re-pin | 0.1.62 窗口；现在 re-pin 会让本轮 Apple 构建证据失效 |
+| `g1-tu/T06` | 同上；且 12-07 复审推翻过它的前提，W7 标「已过时，fdbased 目标应另立行」 | 重开前先重判口径 |
+| `g1-tu/T08` | 同上；还缺 Linux 真 TUN 与稳定 CPU 基线 | 0.1.62 窗口 |
+| `g5-apple/AP01` | 需「加 ctx/timeout 重载 + ABI 升版」或「接受一次一个驻留线程」的裁决 | apple owner 书面裁决；证据先行（复现同步调用风险），未复现不 bump ABI |
+| `g6-cam/C01` | **PAUSED**：8 份文档 ↔ 10 遗留项的对应关系在任何可核对材料中都不存在 | 见下节 |
+| `g7-eg/NEW-E-05` | 接线与非空断言成立、缺 ledger 被拦；但树里没有 `DISPOSITION-*.md`，无法接到 PR | 先为冻结 range 写 ledger |
+
+### C01 为什么是 PAUSED 而不是 CLOSED
+
+计划书 §6 要求先建「8 份文档 → 10 个遗留项」的固定映射，并写明「其余 5 份从 12-07 总账与 C01 证据目录取，
+**不得凭记忆**」。实测该输入不存在：
+
+1. 12-07 总账 C01 行的 acceptance 只有断言与命令，`evidence` 列是 5 个**代码**锚点（不是文档）；
+2. C01 证据目录的 `g6-cam-C01-android-10item-doc.log` 内容是 `exit=1 hits=0`，只记录「没找到表」；
+3. 审计窗口自己的 W4 核销报告 §4.4 写明该表在 `337641b` 与候选 `docs/fork` 均未找到；
+4. `docs/fork` 下与 Android 债务相关的文档只有 4 份，凑不满 8 份。
+
+按「未补齐只暂停 C01」，本项不虚构映射。**恢复条件**：给出 8 份文档清单与 10 项对应，或给出 10 项各自原文出处，
+或授权以现存 4 份文档重新枚举 10 项。
+
+## DECIDE（2）
+
+`g5-apple/A13`（pin 真值源）、`g6-cam/C04`（桌面范围）——只准备选项，未施工，等 owner 书面裁决。
+A13 的现场事实：Apple pin 真值源是客户端仓 `main` 的 tip（构建开始时解析并冻结），本轮已让 gitlink /
+source-lock / `VERIFIED_APPLE_SHA` / 知识库四处对齐到 `b56aaf78`；`release/apple-client-refs.env` 只保留
+仓库/分支选择。两处过期元数据（`release/dependencies.json:124`、`release/dependency-final-shas.json`）未动。
+
+## WAIVED_NO_HOST（20）
+
+与 12-11 一致，未变。逐行六件套见 `KNOWLEDGE/reports/historical-debt-ledgers-2026-12-11/03-gaps/`。
+
+## DEFERRED_0.1.62（17）/ OTHER_WINDOW（3）
+
+未变。`Q01` 解冻后补 30min quic-go soak；`E02/E03/E04` 由另一窗口负责。
+
+## CLOSED（102）
+
+12-11 已有的 95 条（key 列表见同目录 `delta-2026-12-11.md`，本页不重复搬运）：
+
+`g1-tu/U06`、`g1-tu/U10`、`g10-fpv/F01`、`g10-fpv/F08`、`g10-fpv/F09`、`g10-fpv/NEW-PV-01`、
+`g11-dsrt/DS06`、`g11-dsrt/DS08`、`g11-dsrt/RT02`、`g12-rspw/PW01`、`g12-rspw/PW02`、`g12-rspw/PW03`、
+`g12-rspw/PW04`、`g12-rspw/PW05`、`g12-rspw/PW07`、`g12-rspw/NEW-PW-01`、`g12-rspw/NEW-PW-02`、
+`g13-obct/OB01`、`g13-obct/OB02`、`g13-obct/OB04`、`g13-obct/OB05`、`g13-obct/OB06`、`g13-obct/OB07`、
+`g13-obct/OB08`、`g13-obct/OB09`、`g13-obct/OB10`、`g13-obct/OB11`、`g13-obct/CT01`、`g14-dp/DP01`、
+`g14-dp/DP02`、`g14-dp/DP03`、`g14-dp/DP04`、`g14-dp/DP05`、`g14-dp/DP06`、`g14-dp/DP12`、
+`g14-dp/NEW-DP-02`、`g14-dp/NEW-DP-03`、`g15-h/H20`、`g2-p/P03`、`g2-p/P06`、`g2-p/NEW-P-02`、
+`g2-p/NEW-P-03`、`g2-p/NEW-P-04`、`g3-dm/D05`、`g3-dm/M01`、`g3-dm/M03`、`g3-dm/M04`、`g3-dm/M11`、
+`g3-dm/M13`、`g3-dm/M15`、`g3-dm/M16`、`g4-llx/LX04`、`g4-llx/LX09`、`g4-llx/LX10`、`g4-llx/LX13`、
+`g4-llx/NEW-L-03`、`g4-llx/NEW-L-04`、`g5-apple/A04`、`g5-apple/A05`、`g5-apple/AP02`、`g5-apple/AP06`、
+`g5-apple/AP09`、`g6-cam/C02`、`g6-cam/C07`、`g6-cam/C08`、`g6-cam/AM06`、`g6-cam/AM07`、`g6-cam/AM09`、
+`g6-cam/NEW-C-01`、`g6-cam/NEW-AM-01`、`g7-eg/E05`、`g7-eg/E08`、`g7-eg/E09`、`g7-eg/E16`、`g7-eg/G02`、
+`g7-eg/NEW-E-03`、`g7-eg/NEW-E-04`、`g8-s/S04`、`g8-s/S15`、`g8-s/S18`、`g8-s/S20`、`g8-s/NEW-S-02`、
+`g9-stqmh/ST02`、`g9-stqmh/ST03`、`g9-stqmh/ST04`、`g9-stqmh/ST05`、`g9-stqmh/Q02`、`g9-stqmh/Q05`、
+`g9-stqmh/MH01`、`g9-stqmh/NEW-Q-01`、`g9-stqmh/NEW-Q-02`、`g11-dsrt/NEW-DS-02-R1`、
+`g13-obct/NEW-CT-03`、`g4-llx/NEW-LX-03`、`g4-llx/NEW-LX-04`
+
+本轮新增 7 条（证据见下一节）：
+
+| key | 命令 | 退出码 | 证据路径 | 复核人 |
+| --- | --- | --- | --- | --- |
+| `g5-apple/AP07` | `./scripts/ci/apple-unit-tests.sh`（run 48832251341 job macos） | 0 | `evidence/apple/AP07/AP07-three-suites.md` | 待 Codex |
+| `g4-llx/L06` | `go test -tags $TAGS ./route/ -run TestTheOnDemandSuspendMatrix`（15 格）+ `./route/... ./protocol/...` | 0 | `evidence/g4-llx/L06-matrix.log` | 待 Codex |
+| `g7-eg/NEW-G-02` | `python scripts/ci/check-round1-audit.py` | 0 | 本页 §与 12-11 差异 | 待 Codex |
+| `g3-dm/D09` | `git -C cronet-go ls-tree 956013155a1e naiveproxy` + audit | 0 | `release/cronet-source-revisions.txt` | 待 Codex |
+| `g7-eg/NEW-E-02` | `python scripts/ci/check-pin-runs.py --verify-tips` | 0（修正后） | 本页 §与 12-11 差异 + 负例见施工记录 | 待 Codex |
+| `g7-eg/G08` | 同上（回读 13 行） | 0 | 同上 | 待 Codex |
+| `g13-obct/OB12` | `go test ./experimental/libbox/ -run 'TestAnOperationNewerThanTheDaemonIsRefusedByVersion\|TestAnOperationTheDaemonCarriesIsAllowed\|TestTheGateIsPerOperationNotPerConnection'` | 0 | 本页 §与 12-11 差异 | 待 Codex |
+
+> 「待 Codex」= 本窗口实现了这些条，但按计划书 §10.3，复核人必须是未实现该条的独立复核者。
+> 在 Codex 复核落盘前，这 7 条的证据齐全但**签署未完成**。
+
+## 已研究过的否定结论（必须保留，避免下个窗口重试）
+
+1. **Apple A+ 的 B/C 方案都不成立**：B「把 `UnderAppStore` 改成可选接口 + 类型断言」对 gomobile 绑定的
+   Swift/Kotlin 客户端无效——绑定会为每个接口生成一个代理类型，从 `PlatformInterface` 值上做类型断言看不到
+   客户端额外加的一致性（`experimental/libbox/platform.go` 的 `TunFailureReporter` 注释记录了同一条理由）。
+   C「从 `PlatformInterface` 移除 `UnderAppStore`」会破坏内核已经要求的 ABI。唯一可行路线是客户端补实现（已做）。
+2. **AP07 此前不是「假绿」**：`set -euo pipefail` + `exec swift test` 能正确传播构建失败。真正缺的是**入口**——
+   三套脚本没有任何 workflow 引用。第一次真跑就抓出一个真实缺陷（locale 相关断言）。
+3. **C01 的 10/10 表不能从现有材料重建**：见上节四条实测。
+4. **L06 的「整包绿」不等于 15 格**：整包绿证明包能跑，证明不了 5 协议 × 3 状态每一格都收到期望判定。
+5. **D09 不能靠「加第 6 行」**：`cronet-provenance.txt` 是门禁输入，行形状是「每归档一条」；加 gitlink 行会让
+   `verify-cronet-provenance.sh` 失败。源修订必须走独立账。
+6. **NEW-E-05 的默认输入此前指向一个从不存在的文件**：接受默认值的调度者会拿到「ledger not found」。
+7. **T02/T06/T08 现在不能动**：改 sing-tun 并 re-pin 会让本轮 Apple 候选的构建证据全部失效。
+
+## 证据入口
+
+| 路径 | 内容 |
+| --- | --- |
+| `C:\Deepseek\.tmp\debt-verify\construction\STATUS.md` | 执行状态、授权与操作记录、工具链现场 |
+| `C:\Deepseek\.tmp\debt-verify\evidence\apple\` | A1 / A2 / A3 / AP07 证据 |
+| `C:\Deepseek\.tmp\debt-verify\evidence\g4-llx\L06-matrix.log` | 15 格逐格输出 |
+| `C:\Deepseek\.tmp\debt-verify\evidence\g9-stqmh\MH03-fakeip.log` | FakeIP 反例 + 红对照 + 整包 |
+| `C:\Deepseek\.tmp\debt-verify\evidence\WAIVED-six-piece-2026-12-12.md` | 六件套与阻塞记录（PW08 / NEW-H-03 / T02-T08 / C01 / NEW-E-05 / A13-C04） |

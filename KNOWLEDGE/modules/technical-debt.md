@@ -74,3 +74,22 @@ NOT_APPLICABLE                    1
 - `VERIFIED_SOURCE`：上表的口径、计数与阻塞分类逐条读自原主账与回填回执。
 - `VERIFIED_GIT`：快照引用的候选为 `e61e7dd26`（与 `origin/testing` 一致）与 `1836b1680`（`integ/2026-12-05`）。
 - `UNVERIFIED`：本页不重新验证任一条账本结论；那需要回到当时的树按证据索引重跑。
+
+
+## 当前状态（2026-12-12，施工窗口覆盖本页 12-06 口径）
+
+本页记录的是 2026-12-06 的快照（379 行 / 244 需处理），**不是当前债务规模**。当前口径见
+[FINAL-LEDGER-2026-12-12](../reports/historical-debt-ledgers-2026-12-11/06-recheck-2026-12-11/FINAL-LEDGER-2026-12-12.md)：
+
+| 状态 | 176 条复核内 | 说明 |
+| --- | ---: | --- |
+| CLOSED | 102 | 含本轮新增 7 条（AP07、L06、NEW-G-02、D09、NEW-E-02、G08、OB12） |
+| WAIVED_NO_HOST | 20 | 六件套齐备，缺宿主/对端 |
+| BLOCKED_BY_INTEGRATION | 23 | 共同根因（客户端缺 `underAppStore`）已修并进候选；逐条判定待构建证据 |
+| VERIFY | 3 | PW08（Android 顺序日志）、MH03-AppleUI（macOS）、NEW-H-03（多网卡宿主） |
+| OPEN | 6 | T02/T06/T08（需 re-pin 的时机问题）、AP01（待裁决）、C01（缺输入，PAUSED）、NEW-E-05（缺 disposition ledger） |
+| DECIDE | 2 | A13 pin 真值源、C04 桌面范围 |
+| DEFERRED_0.1.62 | 17 | 已裁决延后 |
+| OTHER_WINDOW | 3 | E02/E03/E04 |
+
+加 77 条 12-07 原已闭 = **179/253**。旧 110/108/25/96 与 95/20/23/5/11 等数字只作历史过程，不是当前入口。
