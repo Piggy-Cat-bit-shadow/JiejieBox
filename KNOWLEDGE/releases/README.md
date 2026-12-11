@@ -194,16 +194,20 @@ python KNOWLEDGE/releases/check-release-pages.py
 57 个 tag），并把上游 sing-box 产品线的其余 tag 打印成「out of scope」计数（当前 160 个 `v1.x`）。
 项目升到 1.0 时范围自动变成 `v1.x*`——这就是它不写 `v0.1*` 的原因。
 
-**它必须会红，否则等于没查。** 四个负控，逐条手工可复现（每条约 10 秒）：
+**它必须会红，否则等于没查。** 四个负控 + 三个跨版本用例，逐条手工可复现：
 
 | # | 破坏什么 | 期望报错片段 |
 |---|---|---|
 | 1 | 移走任意一个版本页（如 `v0.1.60.md`） | `… which is missing` |
 | 2 | 在「有 tag 但未有公开发布」表里复制一行 | `appears in both tables` |
 | 3 | 把某行的「对比基线」改成另一个**存在**的 tag | `a baseline must be the previous release` |
-| 4 | `git tag v0.1.61 HEAD`（同一条线上新 tag、索引里没有） | `is in neither table`（跑完记得 `git tag -d`） |
+| 4 | `git tag v0.1.61 HEAD`（当前线新 tag、索引里没有） | `is on the current release line but is in neither table` |
+| 5 | 用隔离仓保留全部 `v0.1` 行，把 `release/JIEJIE_VERSION` 改成 `0.2.0` 并加 `v0.2.0` 行（上一正式版写 `0.1.60`） | **必须 PASS**——旧行不能因为换了版本线就变成"tag 不存在" |
+| 6 | 同上，再加 `v1.0.0` 一行（上一正式版写 `0.2.0`） | **必须 PASS**——两条历史线都要留着 |
+| 7 | 指向一个没有身份字段的 `v0.1.md`（首版是两段版本号） | `header is missing`——页名规则必须覆盖 `v0.1` 这类首版 |
 
-2026-12-12 实测：四条都按期望变红，恢复后 PASS（脚本与输出见交付包 `证据/`）。
+用例 5–7 在隔离仓里跑（`证据/cross-version-cases.py`）：把真实索引与检查器复制进去、行内 SHA 改成一个合成提交、
+按索引里的 tag 名单打 tag，然后逐例断言。**2026-12-12 实测：1–4 全红、5–6 PASS、7 红。**
 
 ### 独立发布面怎么取证（内核之外的三个面各有自己的仓库和身份）
 

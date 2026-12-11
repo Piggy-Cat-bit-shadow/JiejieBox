@@ -18,11 +18,16 @@ of the deliverable):
   * every relative markdown link in this directory resolves, and every `#anchor` resolves to a
     heading in the target file.
 
-**Scope is derived, never hardcoded.** The scope is the tag line the tree's own version authority
-names: `release/JIEJIE_VERSION` = `X.Y.Z` puts every `vX.Y*` tag in scope. A literal `v0.1*` would
-silently skip the day this project ships 1.0; this rule follows the tree instead. Tags outside that
-line are upstream sing-box product tags - they are printed as a count so the drift stays visible,
-not hidden.
+**Scope is derived, never hardcoded.** What must be classified is the line the tree is on:
+`release/JIEJIE_VERSION` = `X.Y.Z` requires every `vX.Y*` tag to appear in one of the two tables.
+What the index *names* may be older lines - the index is history, so after the tree moves to
+`v0.2.0` the `v0.1` rows must stay valid and `v0.1.60` must remain a legal previous release. A
+literal `v0.1*` would have silently skipped the day this project ships 1.0; a scope that forgot the
+history would have rejected every older row that same day. Both directions are covered by
+`证据/cross-version-cases.py` in the delivery package.
+
+Page names may carry any number of version components: the first release is `v0.1`, and a page for
+it is held to the same header rule as `v0.1.60`.
 
 What it does NOT check: whether the published release exists on GitHub, whether a page's prose is
 true, whether a dependency pin equals the tag's lock, or whether the overview is complete. Those are
@@ -146,9 +151,14 @@ def main(argv):
     scope_line = "v%s.%s" % (parts[0], parts[1])
 
     every_tag = {name for name in git(repo, "tag", "--list").split() if TAG_NAME.match(name)}
-    tags = {name for name in every_tag if name.startswith(scope_line + ".") or name == scope_line}
-    out_of_scope = len(every_tag) - len(tags)
-    if not tags:
+    # What must be classified is the line the tree is on. What the index NAMES may be older lines:
+    # a knowledge base that outlives one release line keeps its history, so an older row stays valid
+    # after `release/JIEJIE_VERSION` moves on (v0.2.0 / v1.0.0 must not orphan the v0.1 rows, and
+    # v0.1.60 stays the legitimate previous release of the first v0.2 entry).
+    must_classify = {name for name in every_tag
+                     if name == scope_line or name.startswith(scope_line + ".")}
+    other_tags = every_tag - must_classify
+    if not must_classify:
         raise InputError("no release tags on the %s line (release/JIEJIE_VERSION=%s)"
                          % (scope_line, tree_version))
 
@@ -176,7 +186,7 @@ def main(argv):
             problems.append("%s: %s is classified twice" % (README, tag))
             continue
         classified[tag] = "released"
-        if tag not in tags:
+        if tag not in every_tag:
             problems.append("%s: index names tag %s, which does not exist" % (README, tag))
             continue
         stripped = git(repo, "rev-parse", tag + "^{}")
@@ -232,7 +242,7 @@ def main(argv):
             problems.append("%s: %s appears in both tables (or twice in one)" % (README, tag))
             continue
         classified[tag] = "unreleased"
-        if tag not in tags:
+        if tag not in every_tag:
             problems.append("%s: 未公开发布 table names %s, which does not exist" % (README, tag))
             continue
         stripped = git(repo, "rev-parse", tag + "^{}")
@@ -241,19 +251,23 @@ def main(argv):
             problems.append("%s: %s row's commit does not match git" % (README, tag))
     counts["unreleased rows"] = early
 
-    for tag in sorted(tags):
+    for tag in sorted(must_classify):
         if tag not in classified:
-            problems.append("%s: tag %s is in neither table; classify it" % (README, tag))
+            problems.append("%s: tag %s is on the current release line but is in neither table; "
+                            "classify it" % (README, tag))
 
     # -- version pages ------------------------------------------------------------------------
+    # Any number of version components: the first release is `v0.1`, and a page for it must be
+    # held to the same header rule as `v0.1.60`. Requiring three components let a first-release
+    # page with no identity fields pass unread.
     pages = sorted(name for name in os.listdir(directory)
-                   if re.match(r"^v[0-9]+\.[0-9]+\.[0-9]+\.md$", name))
+                   if re.match(r"^v[0-9]+(?:\.[0-9]+)*\.md$", name))
     counts["version pages"] = len(pages)
     required = ("依赖清单", "发布事实", "覆盖状态", "前一正式发布", "比较范围")
     for name in pages:
         text = read(os.path.join(directory, name))
         tag = name[:-3]
-        if tag not in tags:
+        if tag not in every_tag:
             problems.append("%s: page exists for %s, which is not a tag" % (name, tag))
             continue
         stripped = git(repo, "rev-parse", tag + "^{}")
@@ -293,9 +307,10 @@ def main(argv):
     counts["links resolved"] = checked
 
     print("release pages")
-    print("  scope             : %s*  (from release/JIEJIE_VERSION = %s)" % (scope_line, tree_version))
-    print("  tags in scope     : %d" % len(tags))
-    print("  tags out of scope : %d  (upstream product line, not this project's releases)" % out_of_scope)
+    print("  current line      : %s (from release/JIEJIE_VERSION = %s)" % (scope_line, tree_version))
+    print("  tags to classify  : %d  (on the current line)" % len(must_classify))
+    print("  other release tags: %d  (older lines and upstream; named rows are still checked)"
+          % len(other_tags))
     for key in sorted(counts):
         print("  %-18s %s" % (key + ":", counts[key]))
     if problems:
