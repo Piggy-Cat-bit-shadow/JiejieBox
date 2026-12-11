@@ -1,5 +1,41 @@
 # CI、证据与发布（CI, evidence and release）
 
+## v0.1.60 发布事实（Release facts）—— SFA 首次分发、macOS 原生 TUN 与 TestFlight 上传
+
+按 `REFRESH.md` §43.3 记录；claim status 按 §16.1，主落点仍是本模块末尾的 `Known limitations`。
+代码变化概述见 [`releases/v0.1.60.md`](../releases/v0.1.60.md)（本版是版本知识库的第一个样板）。
+
+### 发布事实（Release facts）
+
+| 字段 | 值 |
+|---|---|
+| 内核 tag → 剥离 SHA | `v0.1.60`（annotated tag `f57846e134f9d2b5a2338ec1f9bb50e490388ce6`）→ `a46a30cb83b475c001e4b480183012fe63e7053c` |
+| 附件（12 项） | `jiejie-sing-box-linux-amd64-v0.1.60.tar.gz`、`jiejie-sing-box-windows-amd64-v0.1.60.tar.gz`、`jiejie-sing-box-macos-arm64-v0.1.60.tar.gz`、`jiejie-sing-box-android-arm64-v0.1.60.tar.gz`、`jiejie-libbox-apple-0.1.60.tar.gz`、`jiejie-ios-selfsign-unsigned-0.1.60.ipa`、`jiejiebox-macos-arm64-0.1.60-unsigned.dmg`、`Jiejiebox-v0.1.60-windows-x64.exe`、`JiejieBox-0.1.60-arm64-v8a.apk`、`JiejieBox-0.1.60-x86_64.apk`、`JiejieBox-version-metadata.json`、`SHA256SUMS` |
+| `SHA256SUMS` | 存在（1,143 B）；每个附件另有 GitHub 侧 `digest`（`sha256:…`），两者互为独立来源 |
+| Satelite | tag `v0.1.60`（annotated `a27c3dcd933c1ad8136b888661a9166591c41267`）→ 客户端提交 `b71a9987a85dab7c3913dedd43e86971706d668e`；`versionName=0.1.60`、`versionCode=72`、`coreCommit=a46a30cb8…`；双 ABI `satelite-one-0.1.60-arm64-v8a-signed-v0.1.60.apk`、`-x86_64-signed-`；Release 5 项附件（两个 APK + `SHA256SUMS.txt` + `build-info.json` + `apksigner-verify.txt`）；包名 `com.interstellar.proxy`、`signed-by-user` |
+| TestFlight | iOS 与 macOS **均已上传**：`apple-testflight.yml`，`kernel_tag=v0.1.60`、`platform=both`、`mode=upload`，构建号 `202612092321`（同一个 App Store Connect 记录），工作流自报 `TESTFLIGHT UPLOAD: PASS`。按 §16.1 只把**上传这一层**记为 `IMPLEMENTED-VERIFIED`（有 run ID）；**App Store Connect 处理完成与内部测试组可用未回读**，该项留在 `Known limitations` |
+| 运行 | 内核 `48383782368`（success，19:15:50Z–19:39:26Z，22 个 job：19 success / 3 skipped）；`Verify` `48378700494`、`Release contract verification` `48378700736`、`Android libbox binding` `48378700401`、`SFA APK release` `48378713738`、`Release approval` `48383512973` 均 success 且 `head_sha=a46a30cb8`；Satelite `Release APK` `48431663866`（success，`head_sha=b71a9987a`）；TF 预检 `48429107139`、上传 `48429434808`（均 success，`head_sha=95ebd36f8`） |
+| 回读方式 | `git ls-remote origin 'refs/tags/v0.1.60' 'refs/tags/v0.1.60^{}'`；`gh release view v0.1.60 --json assets,publishedAt`；Satelite `gh api repos/Piggy-Cat-bit-shadow/satelite-one/releases/tags/v0.1.60` 与 `build-info.json`；`gh run view <id> --json jobs,conclusion,headSha`；`gh api repos/Piggy-Cat-bit-shadow/JiejieBox/releases/tags/v0.1.60` 取每个资产的 `digest` |
+| 本版要点 | 三个发布面第一次同时有产物：内核（含 macOS 原生 TUN 的 DMG 与 **SFA 首次正式分发**的两枚 APK）、Satelite、TestFlight（iOS+macOS）。发布跑在 `a46a30cb8`，TF 跑在 `95ebd36f8`（**tag 之后的 5 个提交**，只改工作流入口：改为校验**公开 Release 正文非空**而不是 tag 树里的 `CHANGELOG.md` 节；tag 未移动，见 `docs/releases/RELEASE-0.1.60-HANDOFF.md` §八） |
+
+- **两个新身份**：SFA 的包名是 `io.github.piggycatbitshadow.jiejiebox`（与原版 `io.nekohasekai.sfa` 不同，可并装），
+  versionCode `748`，两枚 APK 同证书（证书 SHA-256 `8de14ce2…`）；macOS DMG 是 `unsigned / 未公证`，
+  `CODE_SIGNING_ALLOWED=NO`，发布侧只核对名称、UDIF 结构与哈希。
+- **批准记录**：`release-approval/v0.1.60` = annotated `68f8c4b6f2…` → 候选 `a46a30cb8`，verdict `pass`；
+  旧的 `release-approval/v0.1.60` 指向 `b444ab93a`（不含 SFA）已撤销重建。
+- **已知遗留（不影响本版产物）**：`scripts/ci/check-upstream-retirement.py` 在最终候选上仍为红——batch-1 的
+  `upstream_tip` 是 `64417bc8e802`，而 `upstream/testing` 已到 `bbfdc9d5c06c`，203 条 batch-1 记录中 157 条的
+  upstream commit 不在新 tip 的可达历史内（上游再次重写）；这是知识库维护项，交接原文见 `RELEASE-0.1.60-HANDOFF.md` §五.4。
+
+### 本版发布链路的关键变化（判读用）
+
+| 变化 | 用户/发布者可观察的差别 | 证据 |
+|---|---|---|
+| 新增 `release/android-libbox-binding.json` | Android AAR 的**生产者（内核 run + build_inputs 摘要）**与**消费者（客户端提交 + `libbox.lock.properties`）**第一次被同一个文件冻结，并带 `scripts/ci/android-libbox-binding.py verify` 校验 | 新文件；`Android libbox binding` `48378700401` success |
+| SFA 进入发布链 | `sfa-apk-release.yml` 独立验签 + `Kernel release` 内的 `sfa / SFA signed APKs` 作业；APK 由 `stage` 收进 `SHA256SUMS` | `48378713738`；job `148589553921` |
+| TestFlight 入口从「tag 树 changelog」改为「公开 Release 正文」 | tag 树里的版本节晚于 tag 时，工作流不再拒绝启动；改的是入口校验，不是签名 | `95ebd36f8`（tag 之后 5 个提交） |
+| macOS 原生 TUN 进入 Release 资产 | 多 runner 构建（`791a59286` + 回退 `44cd9bb23`），产出 unsigned DMG | 附件清单中的 `jiejiebox-macos-arm64-0.1.60-unsigned.dmg`（99,458,768 B） |
+
 ## v0.1.58 发布事实与 TestFlight 状态（Release facts and the TestFlight claim state）
 
 本节按 `REFRESH.md` §43.3 的发布事实块格式记录，claim status 按 §16.1 判定：主落点是本模块末尾的
@@ -892,8 +928,14 @@ DEFAULT_BUILD_TAGS_OTHERS … the same list with with_naive_outbound removed
 
 ## Known limitations
 
-- **TestFlight 上传阻塞（`IMPLEMENTED-BLOCKED`）**：`apple-testflight.yml` 已实现，并在 0.1.58 上跑通预检
-  （Xcode 27.0、iOS/macOS 27.0 SDK、2 个 Apple Distribution 身份、11 张 Store profile 由工作流每次运行临时安装）。
+- **TestFlight 上传**：v0.1.58 当时记为 `IMPLEMENTED-BLOCKED`（下方保留当时的阻塞证据）；**v0.1.60 已把上传打通**
+  （预检 `48429107139`、上传 `48429434808`，构建号 `202612092321`）。
+  当前状态按面拆开写，不再用一条状态覆盖两版：
+  - 上传这一层：`IMPLEMENTED-VERIFIED`（有 run ID 与工作流自报的 PASS）。
+  - **App Store Connect 处理完成与内部测试组可用：未回读**——上升为「已上传、处理中」，不能写成「已可安装」。
+    所需动作：在 App Store Connect 里确认该构建号的处理状态与测试组可见性，并把结论写回本节。
+  - 历史（v0.1.58，`IMPLEMENTED-BLOCKED`）：`apple-testflight.yml` 已实现，并在 0.1.58 上跑通预检
+    （Xcode 27.0、iOS/macOS 27.0 SDK、2 个 Apple Distribution 身份、11 张 Store profile 由工作流每次运行临时安装）。
   归档在 CodeSign 失败：`FileProviderExtension.appex: errSecInternalComponent`——自托管 runner 会话下，
   签名 Mac 的**登录钥匙串处于锁定状态**，codesign 取不到私钥。
   - **所需环境/凭证**：在 runner 会话中解锁该钥匙串（需登录口令，应进受保护 secret），或建一个专用签名
@@ -905,6 +947,14 @@ DEFAULT_BUILD_TAGS_OTHERS … the same list with with_naive_outbound removed
     证据；此后工作流在安装步骤加了 `mkdir -p`（`apple-testflight.yml` 的 install 步骤），该目录问题已修。
 - **Satelite 与内核的版本一致性由人工保证**：`coreCommit` 是发版前手填的内核剥离 SHA，没有门禁校验它等于
   对应 tag 的剥离 SHA；本轮靠回读 `build-info.json` 才发现一致。
+- **macOS DMG 的包内版本串不是 `0.1.60`**：`scripts/ci/build-macos-dmg.sh` **不传** `MARKETING_VERSION` /
+  `CURRENT_PROJECT_VERSION`（`git grep` 在该脚本里无命中），只检查 `CFBundleShortVersionString`/`CFBundleVersion`
+  **存在**；而 Apple 客户端工程的 8 个构建配置里 `MARKETING_VERSION = "1.15.0-alpha.13"`、
+  `CURRENT_PROJECT_VERSION = 10`。所以 `jiejiebox-macos-arm64-0.1.60-unsigned.dmg` 的文件名是发布号、
+  **包内 app 的版本串是上游基线号**。对照组：`build-ios-ipa.sh`、`build-ios-testflight.sh`、
+  `build-macos-testflight.sh` 都显式传 `MARKETING_VERSION`，`scripts/experiment/build-ios-selfsign-ipa.sh`
+  还留着"当初没传、产物版本是错的"的注释——同一类缺陷。
+  下一步：在构建脚本里传入版本后重发，或先在 macOS 上回读确认，再决定是否作为已知偏差接受。
 
 ## Follow-up
 

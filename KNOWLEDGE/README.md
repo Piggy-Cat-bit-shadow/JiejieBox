@@ -5,13 +5,15 @@
 
 | 身份 | 当前值 | 说明 |
 | --- | --- | --- |
-| **公开版**（public release） | `v0.1.59` | 唯一对外发布过的版本；`v0.1.60` **尚未打 tag** |
-| **当前验收目标**（current acceptance target：本知识库描述的候选） | 版本 `0.1.60`（`release/JIEJIE_VERSION`）；内核 `testing@33f5a8e563732ee6d884510168514b582f3b2a85`、Android `main@860f717414d4d298ec1172c421847dcdba915df1`、Apple pin `b56aaf78fecd551308b78bc6030560e3fe24f611` | 已构建、已核验，但未发布。固定坐标见 [`PROJECT.md` § 本轮收尾坐标](PROJECT.md) |
+| **公开版**（public release） | `v0.1.60` | 最新对外正式版：tag `v0.1.60`（annotated `f57846e13`）→ 剥离 `a46a30cb8`，发布于 2026-12-09T19:39:21Z。上一版 `v0.1.59`。逐版索引与版本页见 [`releases/README.md`](releases/README.md) |
+| **当前验收目标**（current acceptance target：本知识库描述的候选） | 版本 `0.1.60`（`release/JIEJIE_VERSION`）；内核 `testing@33f5a8e563732ee6d884510168514b582f3b2a85`、Android `main@860f717414d4d298ec1172c421847dcdba915df1`、Apple pin `b56aaf78fecd551308b78bc6030560e3fe24f611` | 已构建、已核验。注意：`v0.1.60` 现已作为正式版发布（tag 剥离 `a46a30cb8`，比本坐标晚 15 个提交，两者锁相同）；本行的 Apple pin 与 `BASELINE.md` 的 pin 表属于**树 tip 的当前消费**，不是那一版的发布内容，后者见 [`releases/v0.1.60.md`](releases/v0.1.60.md) |
 | **核验范围**（verified scope） | 五项内核判据（U10 / F12·F10 / H3-08 / R1-02 / F01）经独立复核通过；Android 双 ABI 装配与消费入口经定向复审通过 | 范围之外的一律按未验处理，见下 |
 | **生产基线**（production baseline：模块校准的历史点） | `0.1.45` 源码目标 `3032ca5199dbd151be0b2cd006fba191b87cc1e8`；`v0.1.47`–`v0.1.59` 的模块级校准（2026-12-02 窗口） | 归档性质，见本节之后的各历史窗口 |
 
 **明确未验**（不得据本知识库推断为已验）：Apple 平台在新 pin `28d68283b` 上的 SFM native-TUN 重建、
-arm64 真机与 Doze、macOS 构建、官方服务端互通、公开发布与 TestFlight。`SKIP` 不算 `PASS`。
+arm64 真机与 Doze、官方服务端互通、TestFlight 的 App Store Connect 处理完成与内部测试组可用。
+`SKIP` 不算 `PASS`。`v0.1.60` 的**公开发布**本身已有回读证据（tag、12 项附件、运行），见
+[`modules/ci-release.md`](modules/ci-release.md) 的 `v0.1.60 发布事实`。
 
 ### 这个 fork 改了什么（按机制索引，不按版本）
 
@@ -23,6 +25,7 @@ arm64 真机与 Doze、macOS 构建、官方服务端互通、公开发布与 Te
 | TrustTunnel 会话代际与流槽位 | [`modules/trusttunnel-transport.md`](modules/trusttunnel-transport.md) |
 | 各传输与协议 | [`modules/`](modules/README.md) 的模块地图（按任务查文件） |
 | 子仓库、fork 依赖与当前 pin | [`modules/child-repositories.md`](modules/child-repositories.md) |
+| **这一版相对上一版变了什么、证据在哪**（逐版索引与版本页） | [`releases/README.md`](releases/README.md)，样板 [`releases/v0.1.60.md`](releases/v0.1.60.md)，模板 [`releases/TEMPLATE.md`](releases/TEMPLATE.md) |
 | 哪些旧文档还能当当前事实读 | [`ARCHIVE-CLASSIFICATION-2026-12-09.md`](ARCHIVE-CLASSIFICATION-2026-12-09.md) |
 | 怎么刷新这个知识库 | [`REFRESH.md`](REFRESH.md) |
 

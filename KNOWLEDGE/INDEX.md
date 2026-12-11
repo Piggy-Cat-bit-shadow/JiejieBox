@@ -9,6 +9,20 @@
 | Android 0.1.60 运行验证与性能：x86_64 证据、M11 红绿、复验整改、同构建类型对照与 iOS 启发 | [2026-12-08 Android 报告](reports/2026-12-08-Android-0.1.60-运行验证与性能报告.md) |
 | 哪些历史文档还能当当前事实读 | [历史文档分类 2026-12-09](ARCHIVE-CLASSIFICATION-2026-12-09.md)：KEEP / ABSORB / ARCHIVE / DELETE 逐类给路径与理由 |
 
+## 版本知识库入口（2026-12-12：逐版变化与证据）
+
+版本页回答「这一版代码上变了什么」，与发布事实块（发布了什么）、模块知识（机制现状）分开。模板与流程见
+[`releases/TEMPLATE.md`](releases/TEMPLATE.md) 与 [`REFRESH.md`](REFRESH.md) §28A。
+
+| 你的问题 | 去哪 |
+|---|---|
+| 有哪些正式发布、每版的 tag 与剥离 SHA、上一版是谁 | [版本索引](releases/README.md) 的「正式发布索引」（49 项）与「有 tag 但未有公开发布」（8 项） |
+| 某个版本号到底发布过没有（含 `0.1.1`、`0.1.29`、`0.1.38`、`0.1.41` 这类空档） | [版本索引](releases/README.md) §3：每个空档都给当时的依据（提交正文、Release 运行、交接文档） |
+| `v0.1.60` 相对 `v0.1.59` 变了什么、配置与默认值影响、依赖与客户端怎么动 | [v0.1.60 版本页](releases/v0.1.60.md) |
+| 某一版发布了什么（附件、运行、Satelite、TestFlight 三面） | [`modules/ci-release.md`](modules/ci-release.md) 的 `v0.1.NN 发布事实` 块（`0.1.47`–`0.1.60`） |
+| 写一版新的版本页，或回填一个历史版本 | [`REFRESH.md`](REFRESH.md) §28A + [`releases/TEMPLATE.md`](releases/TEMPLATE.md) |
+| 版本页与索引自身的一致性怎么查（可复跑） | `python KNOWLEDGE/releases/check-release-pages.py`（只读；覆盖与不覆盖什么见脚本 docstring） |
+
 
 ## 0.1.59 上游融合入口（发布身份 `42912dab3`，树 tip `574533d3`，2026-12-02）
 
@@ -127,6 +141,7 @@
 | `README.md` | **ALWAYS** | 基线指针、状态标签、证据规则 |
 | `INDEX.md`（本文件） | **ALWAYS** | 按任务查找相关文档 |
 | `BASELINE.md` | **ALWAYS**，在信任任何模块之前 | 模块描述的 SHA，以及此后的增量 |
+| `releases/README.md` | **TASK_MATCH（版本相关）** | 逐版索引、tag → 剥离 SHA、对比基线、版本页状态；要写或建议发布说明时先读它 |
 | `modules/README.md` | TASK_MATCH | 任务 → 模块映射、fork 术语表、覆盖缺口 |
 | `PROJECT.md` | TASK_MATCH | fork 是什么，刻意没有改动什么 |
 | `reports/core/JiejieBox_工程架构与改造最终评估报告_2026-11-01.md` | HISTORY_ONLY | 工程架构、协议协作、历史改造与证据边界的综合评估；对应报告所列的源码与时间，不替代当前源码 |
