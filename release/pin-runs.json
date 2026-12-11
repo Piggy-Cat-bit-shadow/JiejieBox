@@ -1558,6 +1558,24 @@
       "event": "workflow_dispatch",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48835784789"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
+      "run_id": 48843878922,
+      "head_sha": "4c9b9ad4f7e8b5d2cc751ecdafc094db6ea6815f",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48843878922"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android libbox binding",
+      "run_id": 48843879039,
+      "head_sha": "4c9b9ad4f7e8b5d2cc751ecdafc094db6ea6815f",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48843879039"
     }
   ],
   "child_runs": [],
