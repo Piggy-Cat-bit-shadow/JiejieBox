@@ -1665,12 +1665,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "ec29f626a4fd88e734f9894a8d4024cfa96a6ac9",
-      "pin": "eb2e490acd1a",
-      "relation": "behind",
+      "tip": "12ba0aef8cc3473ec52c139bd2cb8e148a02c20a",
+      "pin": "12ba0aef8cc3",
+      "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-12",
-      "note": "2026-12-11 R2 final: the client lock names the producer built at 3cae8edf6."
+      "note": "2026-12-12 收口：pin 前移到 12ba0aef8cc3，该 commit 的锁记录冻结生产者 9f5ee83dd（ARM64 run 48838373089 / x86_64 run 48841704604）。前移的原因是 AAR 输入变了：experimental/libbox/command_client.go 与 protocol/tun/inbound.go 都编译进 AAR，旧生产者 3cae8edf 的字节不含这两处修复。pin 与 main tip 相同。"
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",

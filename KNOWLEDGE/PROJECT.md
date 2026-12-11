@@ -131,7 +131,7 @@ JiejieBox 是在 sing-box 基础上持续开发的跨平台代理内核，配套
 | 路径 | pin |
 | --- | --- |
 | `clients/apple` | `b56aaf78fecd551308b78bc6030560e3fe24f611` |
-| `clients/android` | `860f717414d4d298ec1172c421847dcdba915df1` |
+| `clients/android` | `12ba0aef8cc3473ec52c139bd2cb8e148a02c20a（2026-12-12 刷新：此前该行仍记 860f7174，已落后 code pin 两代）` |
 | `clients/desktop` | `7b682595fa982d1393cba14fb2edf24bf04eda4b` |
 | `clients/desktop:dashboard` | `63a68d8cb2a7e18494b4022c70bbef2e5753014e` |
 

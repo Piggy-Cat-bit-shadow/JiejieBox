@@ -80,7 +80,7 @@ Go 依赖：                sing / sing-tun / sing-quic / quic-go / utls / wireg
 | `github.com/sagernet/cronet-go` | `Piggy-Cat-bit-shadow/cronet-go` | `956013155a1e` |
 | `github.com/sagernet/cronet-go/all` | `Piggy-Cat-bit-shadow/cronet-go` | `956013155a1e` |
 | `clients/apple` | `Piggy-Cat-bit-shadow/sing-box-for-apple` | `b56aaf78fecd551308b78bc6030560e3fe24f611` |
-| `clients/android` | `Piggy-Cat-bit-shadow/sing-box-for-android` | `860f717414d4d298ec1172c421847dcdba915df1` |
+| `clients/android` | `Piggy-Cat-bit-shadow/sing-box-for-android` | `12ba0aef8cc3473ec52c139bd2cb8e148a02c20a（2026-12-12 刷新：此前该行仍记 860f7174，已落后 code pin 两代）` |
 | `clients/desktop` | `Piggy-Cat-bit-shadow/sing-box-for-desktop` | `7b682595fa982d1393cba14fb2edf24bf04eda4b` |
 | `clients/desktop:dashboard` | `Piggy-Cat-bit-shadow/sing-box-dashboard` | `63a68d8cb2a7e18494b4022c70bbef2e5753014e` |
 
