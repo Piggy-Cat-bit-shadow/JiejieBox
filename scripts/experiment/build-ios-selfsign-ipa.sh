@@ -101,6 +101,12 @@ build_settings=(
   APP_GROUP_IDENTIFIER="$experiment_group"
   MARKETING_VERSION="$version"
   CURRENT_PROJECT_VERSION="$build_number"
+  # A self-sign build is not the App Store build, and the core needs to be told so in the only
+  # channel it reads: compile conditions. `Variant.underAppStore` exempts macOS, DEBUG, JAILBREAK,
+  # TESTFLIGHT and SELFSIGN; `-configuration Release` defines none of the others, so without this
+  # the artifact a third-party signer produces would be treated as the store archive and its
+  # configured loopback address would be refused.
+  SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) SELFSIGN'
   # Unsigned, exactly as the official builder does it. Entitlements are still processed - the
   # app must declare what it will be signed FOR - only the signature is absent.
   CODE_SIGNING_ALLOWED=NO

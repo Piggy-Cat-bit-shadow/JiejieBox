@@ -138,6 +138,16 @@ build_settings=(
   # Passing it here overrides every one of those blocks at once, so all targets
   # agree by construction rather than by two expressions coinciding.
   APP_GROUP_IDENTIFIER="$APPLE_APP_GROUP_ID"
+  # This script builds NEITHER the App Store archive NOR the TestFlight one: it is the unsigned
+  # and the development-signed IPA. The client classifies a build from compile conditions
+  # (`Variant.underAppStore`: macOS, DEBUG, JAILBREAK, TESTFLIGHT, SELFSIGN are exempt), and
+  # `-configuration Release` defines none of them, so without this both modes would look exactly
+  # like the store archive and a configured `loopback_address` would become illegal in artifacts
+  # the App Store never sees.
+  #
+  # SELFSIGN is that marker and nothing else sets it, which is what keeps the real store archive
+  # the only build that answers true. `$(inherited)` preserves the configuration's own condition.
+  SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) SELFSIGN'
 )
 
 if [ "$APPLE_SIGNING_MODE" = "unsigned" ]; then

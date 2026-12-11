@@ -171,6 +171,22 @@ if [ -n "${APPLE_ARCHIVE_CODE_SIGN_IDENTITY:-}" ]; then
 fi
 
 archive_log="$derived_data/archive.log"
+# THE ARCHIVE MUST SAY IT IS TESTFLIGHT, IN A COMPILE CONDITION
+#
+# The client refuses a configured `loopback_address` in the App Store build and keeps it
+# everywhere else, and it decides which build it is from compile conditions alone
+# (`Variant.underAppStore`: macOS, DEBUG, JAILBREAK, TESTFLIGHT and SELFSIGN are exempt; the store
+# archive alone answers true). TestFlight archives must therefore carry TESTFLIGHT or they are
+# classified as the store build, which is the opposite of what they are.
+#
+# It is passed as a BUILD SETTING on this command rather than exported into the environment:
+# xcodebuild forwards build settings to Swift and does not forward plain environment variables, so
+# an export here would look right and change nothing. `$(inherited)` adds the condition instead of
+# replacing whatever the configuration already defines.
+#
+# It is also NOT written as a comment inside the continuation below. A `#` after a continued line
+# terminates the command rather than commenting one argument: the backslash-newline is consumed by
+# the comment, so every setting after it would silently stop being passed.
 set +e
 xcodebuild archive \
   -project "$client/sing-box.xcodeproj" \
@@ -188,6 +204,7 @@ xcodebuild archive \
   DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
   CODE_SIGN_STYLE=Automatic \
   ${archive_identity_setting[@]+"${archive_identity_setting[@]}"} \
+  SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) TESTFLIGHT' \
   -allowProvisioningUpdates \
   -skipPackagePluginValidation \
   > "$archive_log" 2>&1
