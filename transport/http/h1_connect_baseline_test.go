@@ -312,11 +312,11 @@ func (s *xnetTunnelServer) first(t *testing.T) *injectableConn {
 	return s.conns[0]
 }
 
-// isProfileWithoutExtendedConnect reports the build-profile rejection of the `:protocol`
-// pseudo-header, which net/http validates as an invalid header name. It is not a behaviour of the
-// client under test, so the extended-CONNECT case skips (with this reason) in such a profile.
-func isProfileWithoutExtendedConnect(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "invalid header field name")
+// isExtendedConnectHeaderRejection matches the ONE rejection that means "this build cannot carry the
+// `:protocol` pseudo-header": net/http's header-name validation, naming that exact field. A looser
+// match would let any other header problem skip the case, including in the shipped profile.
+func isExtendedConnectHeaderRejection(err error) bool {
+	return err != nil && strings.Contains(err.Error(), `invalid header field name ":protocol"`)
 }
 
 func TestTheH2ExtendedConnectGoAwayDrainsTheTunnelAndUsesANewConnection(t *testing.T) {
@@ -335,12 +335,12 @@ func TestTheH2ExtendedConnectGoAwayDrainsTheTunnelAndUsesANewConnection(t *testi
 	client := newConnectClientTo(t, address, http.Header{":protocol": []string{"connect-udp"}})
 
 	tunnel, err := client.DialContext(context.Background(), "tcp", testDestination())
-	if err != nil && isProfileWithoutExtendedConnect(err) {
-		// The `:protocol` pseudo-header travels in the request headers. The profiles that build
-		// `client_h2_legacy.go` (including the shipped DEFAULT_BUILD_TAGS set, which carries
-		// `http2legacy`) pass it through; a profile that validates header names rejects it before any
-		// frame is written. That is a property of the build, not of the behaviour under test, so the
-		// case is skipped there with the reason named instead of failing red.
+	if !h1ExtendedConnectTestable && isExtendedConnectHeaderRejection(err) {
+		// Skipping is allowed only here: a build WITHOUT `http2legacy` (which the shipped profile
+		// carries), the FIRST dial, and the exact rejection of this one pseudo-header. The shipped
+		// profile never reaches this branch, so a failure there stays a failure; and the dial after
+		// the GOAWAY below keeps its assertion, because by then the first dial has proved this
+		// profile can carry the header.
 		t.Skipf("this build profile cannot carry the :protocol pseudo-header: %v", err)
 	}
 	require.NoError(t, err, "an extended CONNECT tunnel must open against a peer that declares support")
@@ -369,9 +369,6 @@ func TestTheH2ExtendedConnectGoAwayDrainsTheTunnelAndUsesANewConnection(t *testi
 		writer.(http.Flusher).Flush()
 	})
 	fresh, err := client.DialContext(context.Background(), "tcp", testDestination())
-	if err != nil && isProfileWithoutExtendedConnect(err) {
-		t.Skipf("this build profile cannot carry the :protocol pseudo-header: %v", err)
-	}
 	require.NoError(t, err, "a new extended CONNECT must be served after the GOAWAY")
 	require.True(t, replacement.sawProto.Load(), "the new tunnel must also carry :protocol")
 	buffer = make([]byte, 3)
