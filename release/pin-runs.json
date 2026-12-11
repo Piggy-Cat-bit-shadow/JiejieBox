@@ -1549,6 +1549,15 @@
       "event": "workflow_dispatch",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48524403287"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Apple client",
+      "run_id": 48835784789,
+      "head_sha": "838cd475f2c096faa7becb7b2755608f64f2dac2",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48835784789"
     }
   ],
   "child_runs": [],
