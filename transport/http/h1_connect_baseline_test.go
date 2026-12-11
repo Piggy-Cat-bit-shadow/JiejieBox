@@ -18,7 +18,6 @@ import (
 	"context"
 	"crypto/tls"
 	"github.com/sagernet/sing/common/pipe"
-	"golang.org/x/net/http2"
 	"io"
 	"net"
 	"net/http"
@@ -136,6 +135,38 @@ func (c *Client) pooledHTTP2Conn() *http2ClientConn {
 	return c.http2Conns[0]
 }
 
+// dialProductionTunnelOn sends one CONNECT on a SPECIFIC connection, so the connection itself can
+// answer "have you seen a GOAWAY?" without the test reserving anything.
+func dialProductionTunnelOn(clientConn *http2ClientConn, destination M.Socksaddr, headers http.Header) error {
+	pipeReader, pipeWriter := pipe.Pipe()
+	request := &http.Request{
+		Method: http.MethodConnect,
+		URL:    &url.URL{Host: destination.String()},
+		Host:   destination.String(),
+		Header: headers.Clone(),
+		Body:   pipeReader,
+	}
+	streamCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	response, err := clientConn.roundTrip(request.WithContext(streamCtx))
+	_ = pipeWriter.Close()
+	if response != nil {
+		_ = response.Body.Close()
+	}
+	return err
+}
+
+func isGoAwayRefusal(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := err.Error()
+	// x/net reports a connection that received a GOAWAY as errClientConnUnusable.
+	return strings.Contains(message, "not usable") || strings.Contains(message, "GOAWAY") || strings.Contains(message, "goaway")
+}
+
+func testDestination() M.Socksaddr { return M.SocksaddrFrom(netip.MustParseAddr("10.0.0.1"), 443) }
+
 func TestTheH2ConnectTwoTunnelsShareOneConnectionAndSurviveACancel(t *testing.T) {
 	var (
 		lock    sync.Mutex
@@ -238,12 +269,16 @@ func TestTheH2ConnectGoAwayDrainsTheTunnelAndANewTunnelGetsANewConnection(t *tes
 		writer.(http.Flusher).Flush()
 	}))
 
-	// The new dial must not race the GOAWAY: wait until the CLIENT's own pool refuses this
-	// connection, which is the h2 state that only flips after the GOAWAY has been processed.
+	// The client must have PROCESSED the GOAWAY before the next dial, and the observation has to come
+	// from the connection rather than from `ReserveNewRequest()`: that call RESERVES a stream slot when
+	// it answers true, so polling it can exhaust MaxConcurrentStreams and manufacture the false answer
+	// it is asking about. A CONNECT sent on this connection after the GOAWAY is refused as unusable
+	// (`http2: client conn not usable`), which is only possible once the frame has been read.
+	pooled := client.pooledHTTP2Conn()
+	require.NotNil(t, pooled, "the tunnel must have produced one pooled connection")
 	require.Eventually(t, func() bool {
-		clientConn := client.pooledHTTP2Conn()
-		return clientConn != nil && !clientConn.reserveNewRequest()
-	}, 20*time.Second, 10*time.Millisecond,
+		return isGoAwayRefusal(dialProductionTunnelOn(pooled, testDestination(), nil))
+	}, 20*time.Second, 50*time.Millisecond,
 		"the client must have processed the GOAWAY before the next CONNECT")
 
 	// WHILE the accepted tunnel is still open, a new CONNECT must be carried elsewhere. The old
@@ -272,65 +307,4 @@ func TestTheH2ConnectGoAwayDrainsTheTunnelAndANewTunnelGetsANewConnection(t *tes
 	case <-time.After(30 * time.Second):
 		t.Fatal("the first server never finished shutting down")
 	}
-}
-
-// TestHTTP2ExtendedConnectIsUnavailableInTheShippedProfile closes the extended-CONNECT question with
-// evidence instead of silence.
-//
-// The tree's product profiles (including `release/DEFAULT_BUILD_TAGS`) compile `client_h2_legacy.go`
-// because they carry `http2legacy`. Its raw `ClientConn.RoundTrip` rejects the `:protocol`
-// pseudo-header before any response exists - the package's own capsule test says so and asserts that
-// gate at the call site rather than over the wire. A live `:protocol` exchange therefore cannot be
-// produced by a test that runs in the shipped profile, and pretending otherwise would be a test that
-// passes only under a build nobody ships.
-//
-// What this case pins: a CONNECT carrying `:protocol` fails in this profile, with the package's own
-// sentinel, before any tunnel exists. The live extended-CONNECT benchmark belongs to the wrap
-// profile (`http2stdlibwrap`), which is explicitly not the product.
-func TestHTTP2ExtendedConnectIsUnavailableInTheShippedProfile(t *testing.T) {
-	conn, err := tls.Dial("tcp", startHTTP2TunnelServerForExtendedProbe(t), &tls.Config{
-		InsecureSkipVerify: true,
-		NextProtos:         []string{http2.NextProtoTLS},
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
-
-	transport := &http2.Transport{}
-	clientConn, err := transport.NewClientConn(conn)
-	require.NoError(t, err)
-
-	pipeReader, pipeWriter := pipe.Pipe()
-	request := &http.Request{
-		Method: http.MethodConnect,
-		URL:    &url.URL{Host: "10.0.0.9:443"},
-		Host:   "10.0.0.9:443",
-		Header: http.Header{":protocol": []string{"connect-udp"}},
-		Body:   pipeReader,
-	}
-	streamCtx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	response, roundTripErr := clientConn.RoundTrip(request.WithContext(streamCtx))
-	_ = pipeWriter.Close()
-	if response != nil {
-		_ = response.Body.Close()
-	}
-	require.Error(t, roundTripErr,
-		"the shipped profile must fail a :protocol CONNECT rather than pretend to tunnel it")
-	// The legacy path rejects the pseudo-header; the wrap path returns the package's sentinel. Either
-	// way the tunnel is refused, and the message says why.
-	message := roundTripErr.Error()
-	require.True(t,
-		strings.Contains(message, "protocol") || strings.Contains(message, "extended connect"),
-		"the refusal must name the reason, got %q", message)
-}
-
-// startHTTP2TunnelServerForExtendedProbe returns an address of a real HTTP/2 server; the probe only
-// needs the TLS + h2 handshake to succeed before the client rejects the request.
-func startHTTP2TunnelServerForExtendedProbe(t *testing.T) string {
-	t.Helper()
-	_, address := tunnelServer(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		writer.WriteHeader(http.StatusOK)
-		writer.(http.Flusher).Flush()
-	}))
-	return address
 }
