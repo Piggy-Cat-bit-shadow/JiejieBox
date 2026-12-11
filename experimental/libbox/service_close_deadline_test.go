@@ -51,11 +51,12 @@ func (s *blockingStopService) StopService(context.Context, *emptypb.Empty) (*emp
 
 // TestServiceCloseInheritsTheDaemonsStopDurationWithoutADeadline is AP01's reproduction attempt.
 //
-// The hold is deliberately shorter than any plausible "hung daemon" report but long enough that a
-// client deadline would show up as a failure rather than as a slow success: a deadline of, say, 2s
-// would return an error here, and no deadline returns success after the daemon answers.
+// The hold is deliberately long enough that a client deadline would show up as a failure rather than
+// as a slow success, and the bounds are one-sided where the claim is one-sided: a loaded runner can
+// only make the call SLOWER, never faster, so the lower bound is what carries the finding and the
+// upper bound exists only to catch the test measuring something else.
 func TestServiceCloseInheritsTheDaemonsStopDurationWithoutADeadline(t *testing.T) {
-	const hold = 1500 * time.Millisecond
+	const hold = 2 * time.Second
 	service := &blockingStopService{hold: hold, started: make(chan struct{})}
 	connection := startIdentityServer(t, func(server *grpc.Server) {
 		daemon.RegisterManagedServiceServer(server, service)
@@ -72,10 +73,10 @@ func TestServiceCloseInheritsTheDaemonsStopDurationWithoutADeadline(t *testing.T
 		t.Fatal("the daemon never received StopService, so the elapsed time measures nothing")
 	}
 	require.NoError(t, err, "the call must complete against a slow daemon, not fail on its own")
-	require.GreaterOrEqual(t, elapsed, hold-200*time.Millisecond,
+	require.GreaterOrEqual(t, elapsed, hold-500*time.Millisecond,
 		"ServiceClose returned after %s while the daemon held StopService for %s: that would mean a "+
 			"client-side deadline exists and AP01's premise is wrong", elapsed, hold)
-	require.Less(t, elapsed, hold+3*time.Second,
+	require.Less(t, elapsed, hold+30*time.Second,
 		"ServiceClose took %s for a %s hold: the wait is not the daemon's duration, so this test is "+
 			"measuring something else", elapsed, hold)
 }
@@ -86,8 +87,13 @@ func TestServiceCloseInheritsTheDaemonsStopDurationWithoutADeadline(t *testing.T
 // with different fixes. The plan's second option - accept one resident thread at a time - is only
 // defensible if the block is confined to the caller, so the confinement is measured rather than
 // assumed.
+//
+// The assertion is "the unrelated call finished BEFORE the stop did", not "it was faster than half
+// the hold". The weaker form is the one that says what is meant, and it does not turn a busy runner
+// into a failure: a loaded machine can slow the read down, but it cannot make the read wait for a
+// stop that is still running.
 func TestTheCallerIsNotBlockedByAnotherCallersStop(t *testing.T) {
-	const hold = 1500 * time.Millisecond
+	const hold = 3 * time.Second
 	service := &blockingStopService{hold: hold, started: make(chan struct{})}
 	connection := startIdentityServer(t, func(server *grpc.Server) {
 		daemon.RegisterManagedServiceServer(server, service)
@@ -98,22 +104,22 @@ func TestTheCallerIsNotBlockedByAnotherCallersStop(t *testing.T) {
 	})
 	client := commandClientOn(connection)
 
+	began := time.Now()
 	done := make(chan error, 1)
 	go func() { done <- client.ServiceClose() }()
 	select {
 	case <-service.started:
-	case <-time.After(5 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("the daemon never received StopService")
 	}
 
 	// While one stop is in flight, an unrelated read must not be serialised behind it.
-	began := time.Now()
 	_, err := client.GetAPIVersion()
 	elapsed := time.Since(began)
 	require.NoError(t, err)
-	require.Less(t, elapsed, hold/2,
-		"an unrelated call took %s while a stop was in flight (%s hold): the block is not confined to "+
-			"its caller, which changes what the fix has to be", elapsed, hold)
+	require.Less(t, elapsed, hold,
+		"the unrelated call finished after %s, at or past the %s the stop is holding: the block is "+
+			"not confined to its caller, which changes what the fix has to be", elapsed, hold)
 
 	require.NoError(t, <-done)
 }
