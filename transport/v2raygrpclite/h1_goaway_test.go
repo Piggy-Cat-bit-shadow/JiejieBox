@@ -71,15 +71,20 @@ func TestTheGRPCRealGoAwayDrainsTheStreamAndTheNextOneGetsANewConnection(t *test
 		return listenErr == nil
 	}, 20*time.Second, 20*time.Millisecond, "the fixture must be able to bind the address again after the GOAWAY")
 	acceptedSecond := new(atomic.Int32)
-	second := newGRPCServerWithListener(t, handler, &countingListener{Listener: listener, accepted: acceptedSecond})
+	// The replacement answers with a payload the first listener never sends, so the new stream's
+	// content - not the connection count - is what proves which listener served it.
+	replacementHandler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writeGRPCMessage(writer, "rep")
+	})
+	second := newGRPCServerWithListener(t, replacementHandler, &countingListener{Listener: listener, accepted: acceptedSecond})
 	t.Cleanup(second.Close)
 
 	// The next stream must succeed while the old one is still draining: the retired connection must
 	// not be offered, and the client must not wait for the drain to finish.
 	fresh, err := client.DialContext(ctx)
 	require.NoError(t, err)
-	require.Equal(t, "new", readGRPCExactly(t, fresh, 3),
-		"the new stream must be served on a NEW connection while the accepted one is still draining")
+	require.Equal(t, "rep", readGRPCExactly(t, fresh, 3),
+		"the new stream must be served by the REPLACEMENT listener while the accepted one is still draining")
 	require.Eventually(t, func() bool {
 		return acceptedSecond.Load() >= 1
 	}, 5*time.Second, 10*time.Millisecond,

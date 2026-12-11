@@ -75,13 +75,21 @@ func TestTheH2RealGoAwayDrainsTheStreamAndTheNextOneGetsANewConnection(t *testin
 		listener, listenErr = net.Listen("tcp", address)
 		return listenErr == nil
 	}, 20*time.Second, 20*time.Millisecond, "the fixture must be able to bind the address again after the GOAWAY")
-	second, acceptedSecond, _ := newGenerationServerWithListener(t, handler, listener)
+	// The replacement answers with a payload the first listener never sends, so the new stream's
+	// content - not the connection count - is what proves which listener served it.
+	replacementHandler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.WriteHeader(http.StatusOK)
+		writer.(http.Flusher).Flush()
+		_, _ = writer.Write([]byte("rep"))
+		writer.(http.Flusher).Flush()
+	})
+	second, acceptedSecond, _ := newGenerationServerWithListener(t, replacementHandler, listener)
 	t.Cleanup(second.Close)
 
 	fresh, err := client.DialContext(ctx)
 	require.NoError(t, err)
-	require.Equal(t, "new", readExactly(t, fresh, 3),
-		"the new stream must be served on a NEW connection while the accepted one is still draining")
+	require.Equal(t, "rep", readExactly(t, fresh, 3),
+		"the new stream must be served by the REPLACEMENT listener while the accepted one is still draining")
 	require.Eventually(t, func() bool {
 		return acceptedSecond.Load() >= 1
 	}, 5*time.Second, 10*time.Millisecond,
