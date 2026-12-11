@@ -14,6 +14,7 @@ through the graphical clients, the Dashboard, or `sing-box api tailscale reauthe
 
 #### 1.14.9
 
+* iOS/tvOS: Reject `tun.loopback_address` in App Store builds
 * Fixes and improvements
 
 #### 1.15.0-alpha.17
