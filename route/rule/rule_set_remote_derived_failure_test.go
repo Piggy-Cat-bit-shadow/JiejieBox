@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -564,11 +565,17 @@ func TestRemoteDerivedE07LiveMappingSurvivesCollect(t *testing.T) {
 	source, err := box.artifactStore.LoadExact(box.artifactKey, digestB)
 	require.NoError(t, err, "the live source version is collectable only after its lease is gone")
 	source.Release()
+	// The lease that keeps A's conversion alive is held by the mapping the matcher names, and the
+	// mapping is released from a runtime cleanup. Go ends a variable's lifetime at its last read, so
+	// without this edge the matcher above is already unreachable by the Collect call - a GC pass at
+	// any earlier point then releases the lease and Collect legitimately removes A's version, which
+	// is what the red `Verify` run 48701187409 measured (`should have 2 item(s), but has 1`).
+	// KeepAlive is what the claim "Collect while the old mapping is live" needs to mean anything.
+	runtime.KeepAlive(oldRules)
 
 	// Drop the old matcher: its mapping cleanup releases the derived lease, then Collect may remove
-	// the old version. Finalization is asynchronous by contract, so the test drives GC.
-	oldRules = nil
-	_ = oldRules
+	// the old version. Finalization is asynchronous by contract, so the test drives GC. The last
+	// read of oldRules is the KeepAlive above, so from here on the matcher is collectable.
 	require.True(t, awaitDerivedState(t, 10*time.Second, func() bool {
 		require.NoError(t, box.artifactStore.Collect(derivedKey))
 		return len(remoteDerivedTestStoreDerivedVersions(t, base)) == 1
