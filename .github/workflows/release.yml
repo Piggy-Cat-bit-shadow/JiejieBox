@@ -328,6 +328,24 @@ jobs:
             echo "SFA APK contract: not present in this historical tag; old asset set preserved"
           fi
 
+      # The DMG is no longer a public asset, and a tagged recovery runs the TOOLING TREE OF THE TAG
+      # IT RECOVERS - so a tag cut before the removal still derives a `.dmg` name from its own
+      # `public_asset_names`. Recovering such a tag with this entry point would either republish an
+      # image the contract no longer carries, or fail after a public write had already happened.
+      #
+      # So the contract is read back from `expected-assets` with THIS run's production switches (the
+      # same derivation the upload list and the published read-back use) and refused if it names an
+      # image. It runs before the first download and long before `gh release create`, so the
+      # refusal costs nothing and writes nothing.
+      - name: refuse a public contract that still carries a macOS DMG
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          ./tooling/scripts/ci/release-artifacts.sh expected-assets \
+            --tag "$INPUT_TAG" --version "$RELEASE_VERSION" \
+            | ./tooling/scripts/ci/release-artifacts.sh refuse-dmg-assets
+
       # Computed, never inferred inline. Anything that is not exactly `true` or
       # `false` fails here, so a malformed or missing input cannot reach the
       # publish step and be read as "not a dry run".

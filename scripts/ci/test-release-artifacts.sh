@@ -1394,6 +1394,20 @@ count="$(grep -v '^[[:space:]]*#' "$wf" | grep -c 'release-artifacts.sh macos-dm
 check_wf "release.yml does not stage the macOS DMG" 0 "$count"
 count="$(grep -v '^[[:space:]]*#' "$wf" | grep -c -- '--macos-dmg' || true)"
 check_wf "release.yml passes no --macos-dmg* option" 0 "$count"
+# ...and the tagged-recovery entry must REFUSE a contract that still names an image, before the
+# first public write. Two assertions, because either alone is satisfiable by a workflow that does
+# the check in the wrong place: the guard is present, and it runs before `gh release create`.
+count="$(grep -v '^[[:space:]]*#' "$wf" | grep -c 'refuse-dmg-assets' || true)"
+check_wf "release.yml runs the DMG-contract guard" 1 "$count"
+guard_line="$(grep -v '^[[:space:]]*#' "$wf" | grep -n 'refuse-dmg-assets' | head -1 | cut -d: -f1)"
+create_line="$(grep -n 'gh release create' "$wf" | head -1 | cut -d: -f1)"
+if [ -n "$guard_line" ] && [ -n "$create_line" ] && [ "$guard_line" -lt "$create_line" ]; then
+  report "release.yml runs the DMG-contract guard before the first public write" 0 0 \
+    "guard@$guard_line < create@$create_line"
+else
+  report "release.yml runs the DMG-contract guard before the first public write" 0 1 \
+    "guard@${guard_line:-<none>} create@${create_line:-<none>}"
+fi
 
 # The tag and the dry-run flag reach the scripts through the environment, never
 # interpolated into a shell body: `${{ inputs.tag }}` inside `run:` is a
@@ -2564,6 +2578,77 @@ make_dmg "$work/fixtures/macos-dmg" "$FULL_VERSION" "$SHA"
 full_expect_ok "full contract: the restored DMG stages again (control)" \
   macos-dmg --repo o/r --sha "$SHA" --version "$FULL_VERSION" \
     --out "$DMG_STAGE_ROOT" --interval 1 --timeout 10
+
+# --- refuse-dmg-assets: the tagged-recovery guard, before any public write -------------------
+#
+# A tagged recovery runs the TOOLING TREE OF THE TAG IT RECOVERS, so a tag cut before the DMG was
+# removed still derives a `.dmg` name from its own `public_asset_names`. `release.yml` therefore
+# reads the contract back with `expected-assets` and pipes it through `refuse-dmg-assets` BEFORE it
+# downloads anything. These cases pin all four answers: the production contract passes, the retired
+# public name is refused by name, an arbitrary image name is refused, and an empty contract is
+# refused (a tool tree that derives nothing is not a smaller release).
+#
+# The mock `gh` records every invocation, so "nothing was written" is an assertion about the call
+# log rather than a claim: none of these cases may reach it.
+refuse_dir="$work/refuse-dmg"
+mkdir -p "$refuse_dir"
+rm -f "$work/state/calls.log"
+
+run_gate_full expected-assets --tag "$FULL_TAG" --version "$FULL_VERSION" > "$refuse_dir/contract.txt" 2>&1
+if [ -s "$refuse_dir/contract.txt" ]; then
+  report "refuse-dmg-assets: the production contract was derived for the fixture" 0 0 "$(grep -c . "$refuse_dir/contract.txt") names"
+else
+  report "refuse-dmg-assets: the production contract was derived for the fixture" 0 1 "empty derivation"
+fi
+
+refuse_rc=0
+run_gate_full refuse-dmg-assets < "$refuse_dir/contract.txt" > "$refuse_dir/ok.out" 2> "$refuse_dir/ok.err" || refuse_rc=$?
+if [ "$refuse_rc" -eq 0 ] && cmp -s "$refuse_dir/contract.txt" "$refuse_dir/ok.out" \
+   && grep -q 'carries no macOS disk image' "$refuse_dir/ok.err"; then
+  report "refuse-dmg-assets: the production contract passes and is echoed unchanged" 0 0
+else
+  report "refuse-dmg-assets: the production contract passes and is echoed unchanged" 0 1 \
+    "rc=$refuse_rc out=$(tr '\n' ' ' < "$refuse_dir/ok.out" | cut -c1-160) err=$(tr '\n' ' ' < "$refuse_dir/ok.err" | cut -c1-160)"
+fi
+
+printf '%s\n' "jiejie-sing-box-linux-amd64-${FULL_TAG}.tar.gz" \
+  "jiejiebox-macos-arm64-${FULL_VERSION}-1a2b3c4-unsigned.dmg" "SHA256SUMS" > "$refuse_dir/old-contract.txt"
+refuse_rc=0
+run_gate_full refuse-dmg-assets < "$refuse_dir/old-contract.txt" > "$refuse_dir/old.out" 2>&1 || refuse_rc=$?
+if [ "$refuse_rc" -ne 0 ] && grep -q 'still carries a macOS disk image' "$refuse_dir/old.out" \
+   && grep -q 'jiejiebox-macos-arm64-'"${FULL_VERSION}"'-1a2b3c4-unsigned.dmg' "$refuse_dir/old.out"; then
+  report "refuse-dmg-assets: a pre-removal contract is refused and the image is named" 0 0
+else
+  report "refuse-dmg-assets: a pre-removal contract is refused and the image is named" 0 1 \
+    "rc=$refuse_rc out=$(tr '\n' ' ' < "$refuse_dir/old.out" | cut -c1-240)"
+fi
+
+printf '%s\n' "some-installer-${FULL_VERSION}.DMG" "SHA256SUMS" > "$refuse_dir/any-contract.txt"
+refuse_rc=0
+run_gate_full refuse-dmg-assets < "$refuse_dir/any-contract.txt" > "$refuse_dir/any.out" 2>&1 || refuse_rc=$?
+if [ "$refuse_rc" -ne 0 ] && grep -q 'some-installer-'"${FULL_VERSION}"'.DMG' "$refuse_dir/any.out"; then
+  report "refuse-dmg-assets: an arbitrary .dmg (any case) is refused by name" 0 0
+else
+  report "refuse-dmg-assets: an arbitrary .dmg (any case) is refused by name" 0 1 \
+    "rc=$refuse_rc out=$(tr '\n' ' ' < "$refuse_dir/any.out" | cut -c1-240)"
+fi
+
+: > "$refuse_dir/empty-contract.txt"
+refuse_rc=0
+run_gate_full refuse-dmg-assets < "$refuse_dir/empty-contract.txt" > "$refuse_dir/empty.out" 2>&1 || refuse_rc=$?
+if [ "$refuse_rc" -ne 0 ] && grep -q 'is empty' "$refuse_dir/empty.out"; then
+  report "refuse-dmg-assets: an empty contract is refused rather than passed vacuously" 0 0
+else
+  report "refuse-dmg-assets: an empty contract is refused rather than passed vacuously" 0 1 \
+    "rc=$refuse_rc out=$(tr '\n' ' ' < "$refuse_dir/empty.out" | cut -c1-240)"
+fi
+
+if [ ! -s "$work/state/calls.log" ]; then
+  report "refuse-dmg-assets: the guard makes no public write (no gh invocation)" 0 0
+else
+  report "refuse-dmg-assets: the guard makes no public write (no gh invocation)" 0 1 \
+    "gh calls: $(tr '\n' ' ' < "$work/state/calls.log" | cut -c1-200)"
+fi
 
 # ---------------------------------------------------------------------------
 # Case 14: an UNSIGNED Apple artifact is verified structurally, never skipped

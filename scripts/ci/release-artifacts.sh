@@ -2422,6 +2422,52 @@ cmd_expected_assets() {
   public_asset_names "$tag" "$version"
 }
 
+# refuse-dmg-assets
+#
+# Reads a public asset list on stdin and refuses it if it carries a macOS disk image.
+#
+# # Why this exists separately from `check-upload`
+#
+# `check-upload` decides what a STAGING DIRECTORY may contain, and it runs after everything has been
+# downloaded and flattened. A tagged recovery is a different shape of problem: it runs the TOOLING
+# TREE OF THE TAG IT RECOVERS, so a tag cut before the DMG was removed still derives a `.dmg` name
+# from its own `public_asset_names` - and recovering that tag with the current entry point would
+# republish an image the contract no longer carries, or fail somewhere in the middle after a public
+# write had already happened.
+#
+# The decision therefore has to be made on the CONTRACT, before the first write, and it has to read
+# the contract the tag itself computes. `release.yml` pipes `expected-assets` (with the production
+# switches) through this command before it downloads anything, so a contract that still names an
+# image is refused by name, with nothing published and no network call made.
+#
+# The list is also refused when it is EMPTY: a contract that derives no asset at all is not a
+# smaller release, it is a broken tool tree, and "contains no .dmg" would be trivially true.
+cmd_refuse_dmg_assets() {
+  [ "$#" -eq 0 ] || die "refuse-dmg-assets: takes no arguments, it reads the contract on stdin"
+  local line
+  local -a names=() dmgs=()
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    names+=( "$line" )
+    case "$(printf '%s' "$line" | tr '[:upper:]' '[:lower:]')" in
+      *.dmg) dmgs+=( "$line" ) ;;
+    esac
+  done
+  [ "${#names[@]}" -gt 0 ] || die \
+    "refuse-dmg-assets: the contract derived by this tool tree is empty. An empty public set is a
+      broken tool tree, not a release whose download page happens to have no files."
+  [ "${#dmgs[@]}" -eq 0 ] || die \
+    "refuse-dmg-assets: this contract still carries a macOS disk image:
+$(printf '      %s\n' "${dmgs[@]}")
+      The DMG is not a public asset of this product any more, so a tagged recovery of a contract
+      that names one is refused BEFORE the first public write. Recover that tag with the tooling
+      tree it was built with, or cut a new tag; do not widen this check to make a recovery pass."
+  # The list goes to stdout so this is usable as a filter; the verdict goes to stderr so a caller
+  # that captures stdout gets the contract and nothing else.
+  printf '%s\n' "${names[@]}"
+  printf 'PASS: the public contract carries no macOS disk image (%s assets)\n' "${#names[@]}" >&2
+}
+
 # publish-args --dir <upload dir> --tag <tag> --version <version>
 #
 # The upload arguments for `gh release create`, derived from the same contract, one per line.
@@ -2685,7 +2731,7 @@ cmd_stage_candidate() {
 }
 
 main() {
-  [ "$#" -gt 0 ] || die "usage: release-artifacts.sh <check-tag|release-version|plan|evidence|download|desktop|macos-dmg|verify|flatten|check-upload|publish-flag|expected-assets|self-sign-asset-name|publish-args|verify-public-release> [args]"
+  [ "$#" -gt 0 ] || die "usage: release-artifacts.sh <check-tag|release-version|plan|evidence|download|desktop|macos-dmg|verify|flatten|check-upload|publish-flag|expected-assets|refuse-dmg-assets|self-sign-asset-name|publish-args|verify-public-release> [args]"
   local sub="$1"
   shift
   case "$sub" in
@@ -2702,6 +2748,7 @@ main() {
     check-upload) cmd_check_upload "$@" ;;
     publish-flag) cmd_publish_flag "$@" ;;
     expected-assets) cmd_expected_assets "$@" ;;
+    refuse-dmg-assets) cmd_refuse_dmg_assets "$@" ;;
     self-sign-asset-name)
       [ "$#" -eq 2 ] && [ "$1" = "--version" ] || die "self-sign-asset-name: --version is required"
       case "$2" in ''|*[!0-9A-Za-z._+-]*) die "self-sign-asset-name: unsafe version" ;; esac
