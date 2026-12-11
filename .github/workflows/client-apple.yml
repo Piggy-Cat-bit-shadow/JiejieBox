@@ -68,6 +68,12 @@ on:
       selfsign_diagnostic:
         type: boolean
         default: false
+      run_apple_tests:
+        # AP07. Opt-in, because an ordinary macOS build should not pay for suites it is not
+        # asked to prove, and a release build already has its own gates. When it IS on, the step
+        # is a real gate rather than a recording one - see the step's comment.
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       build_selfsign:
@@ -76,6 +82,10 @@ on:
         default: true
       selfsign_diagnostic:
         description: Also build the Packet Tunnel diagnostic IPA
+        type: boolean
+        default: false
+      run_apple_tests:
+        description: 'Run the client Swift unit suites (screen-state, subscription-usage, quota-caption)'
         type: boolean
         default: false
       build_ios:
@@ -975,6 +985,36 @@ jobs:
         run: |
           set -euo pipefail
           ./scripts/ci/test-apple-macos-name.sh
+
+      # AP07. The client's three Swift suites were correct about the thing they had been fixed for
+      # - `set -euo pipefail` plus `exec swift test` propagates a build failure - and had NO
+      # workflow entry at all, so they only ever ran on a developer's Mac. The passing claim this
+      # repository could make about them was therefore a claim about a script, not about a run.
+      #
+      # They run HERE because this job already has the Swift toolchain and the resolved client
+      # checkout, and they run BEFORE the build: a suite that does not compile should not cost
+      # twenty minutes of xcodebuild to discover.
+      #
+      # It is a real gate, not a recording one. scripts/ci/apple-unit-tests.sh does not judge the
+      # exit status: `swift test` exits 0 having executed NOTHING when its filter matches no
+      # target, and "0 命中" is not a pass here. The judge reads XCTest's own
+      # `Executed N tests, with M failures` line and requires N to reach a floor per suite.
+      - name: run the Apple unit suites
+        if: ${{ inputs.run_apple_tests }}
+        run: ./scripts/ci/apple-unit-tests.sh
+
+      - name: upload the Apple unit suite logs
+        # `always()` so a failing suite still hands over the log that says WHY. The pair
+        # (log, exit) is what the judge reads, and an artifact that only appears on success would
+        # make every failure a re-run.
+        if: ${{ always() && inputs.run_apple_tests }}
+        uses: actions/upload-artifact@v4
+        with:
+          overwrite: true
+          name: apple-unit-tests-${{ github.sha }}
+          path: dist/apple-tests
+          if-no-files-found: warn
+          retention-days: 30
 
       # No `go mod download all` here either - see the note in the ios job. This job
       # compiles no Go from this repository: Libbox is the shared artifact, and the
