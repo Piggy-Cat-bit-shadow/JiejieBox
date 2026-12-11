@@ -1,0 +1,99 @@
+package v2rayhttp
+
+// A real GOAWAY, with the server still able to accept afterwards.
+//
+// `http.Server.Shutdown` sends GOAWAY and closes the LISTENER, so the "new stream must travel on a
+// different connection" half of the scenario cannot be asserted with one httptest server. The trick
+// here is to bind the SAME address again after the shutdown: the first server sends the GOAWAY and
+// drains its stream, then a second server takes the port back, so a new stream has somewhere to go
+// and we can prove it did not ride the retired connection.
+
+import (
+	"context"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+// newGenerationServerWithListener is newGenerationServer with a caller-supplied listener, so a
+// fixture can take a specific port back after a shutdown.
+func newGenerationServerWithListener(t *testing.T, handler http.Handler, listener net.Listener) (*httptest.Server, *atomic.Int32, *atomic.Int32) {
+	t.Helper()
+	server := httptest.NewUnstartedServer(handler)
+	server.EnableHTTP2 = true
+	accepted := new(atomic.Int32)
+	closed := new(atomic.Int32)
+	server.Listener = &generationListener{Listener: listener, accepted: accepted, closed: closed}
+	server.StartTLS()
+	return server, accepted, closed
+}
+
+func TestTheH2RealGoAwayDrainsTheStreamAndTheNextOneGetsANewConnection(t *testing.T) {
+	ctx, _ := generationTestContext(t)
+
+	var served atomic.Int32
+	releaseOld := make(chan struct{})
+	handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.WriteHeader(http.StatusOK)
+		writer.(http.Flusher).Flush()
+		if served.Add(1) == 1 {
+			_, _ = writer.Write([]byte("old"))
+			writer.(http.Flusher).Flush()
+			<-releaseOld
+			_, _ = writer.Write([]byte("end"))
+			writer.(http.Flusher).Flush()
+			return
+		}
+		_, _ = writer.Write([]byte("new"))
+		writer.(http.Flusher).Flush()
+	})
+
+	first, acceptedFirst, _ := newGenerationServer(t, handler)
+	address := first.Listener.Addr().String()
+	client := newGenerationClient(t, ctx, address)
+
+	draining, err := client.DialContext(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "old", readExactly(t, draining, 3))
+	require.Equal(t, int32(1), acceptedFirst.Load())
+
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancelShutdown()
+	shutdownDone := make(chan error, 1)
+	go func() { shutdownDone <- first.Config.Shutdown(shutdownCtx) }()
+	time.Sleep(300 * time.Millisecond)
+
+	close(releaseOld)
+	require.Equal(t, "end", readExactly(t, draining, 3),
+		"a stream the peer had already accepted must drain after the GOAWAY")
+
+	select {
+	case <-shutdownDone:
+	case <-time.After(25 * time.Second):
+		t.Fatal("the first server never finished shutting down")
+	}
+	require.NoError(t, draining.Close())
+
+	listener, listenErr := net.Listen("tcp", address)
+	require.NoError(t, listenErr, "the fixture must be able to bind the address again after shutdown")
+	second, acceptedSecond, _ := newGenerationServerWithListener(t, handler, listener)
+	t.Cleanup(second.Close)
+
+	fresh, err := client.DialContext(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "new", readExactly(t, fresh, 3),
+		"the new stream must be served on a NEW connection, not the one that received the GOAWAY")
+	require.NoError(t, fresh.Close())
+
+	require.Eventually(t, func() bool {
+		return acceptedSecond.Load() >= 1
+	}, 5*time.Second, 10*time.Millisecond,
+		"the post-GOAWAY stream must reach the replacement listener")
+	require.Equal(t, int32(1), acceptedFirst.Load(),
+		"the retired connection must not have accepted anything else")
+}

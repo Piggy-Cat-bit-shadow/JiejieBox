@@ -96,8 +96,12 @@ func TestTheGRPCResetDrainsTheOldStreamAndServesTheNextOnANewGeneration(t *testi
 	require.Equal(t, "old", readGRPCExactly(t, draining, 3))
 	require.Equal(t, int32(1), accepted.Load())
 
+	require.NotNil(t, client.registration, "the pool must still own its registration")
 	require.NoError(t, client.Reset(),
 		"Reset is the network-change entry and must not fail while a stream is running")
+	require.True(t, client.ResidencyLedger().Draining > 0,
+		"the generation carrying the running stream must be draining, not gone")
+	require.NotNil(t, client.registration, "Reset must keep the registration, not release it")
 
 	fresh, err := client.DialContext(ctx)
 	require.NoError(t, err)
