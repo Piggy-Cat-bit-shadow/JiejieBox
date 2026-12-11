@@ -21,7 +21,7 @@
 | 本版 tag → 剥离提交 | `vX.Y.Z`（annotated `<tag 对象 SHA>`）→ `<剥离后的提交 SHA>` |
 | 前一正式发布 | `vX.Y.Z-1` → `<剥离后的提交 SHA>`（见 [`README.md`](README.md) 索引的「对比基线」） |
 | 比较范围 | `git rev-list --count '<前版>^{}..<本版>^{}'` = `<总数>` 个提交，其中第一父链 `<数>` 个、合并提交 `<数>` 个；`git diff --shortstat` = `<文件数> 文件 / +<增> −<删>` |
-| 依赖清单 | `release/source-lock.json`（`release_version` = `X.Y.Z`）：`go_modules` 10 条 + `clients` 3 条 + `nested` 1 条，逐条见 §4；**不要**抄 [`BASELINE.md`](../BASELINE.md) 的 pin 表（那是树 tip 的当前消费，不是本版） |
+| 依赖清单 | `release/source-lock.json`（`release_version` = `X.Y.Z`）的**实际条数**，逐条见 §4；**不要**抄 [`BASELINE.md`](../BASELINE.md) 的 pin 表（那是树 tip 的当前消费，不是本版）。条数会变：写之前从锁里数一遍，别照抄上一版的「10 + 3 + 1」 |
 | 发布事实 | [`modules/ci-release.md`](../modules/ci-release.md) 的 `vX.Y.Z 发布事实` 块（附件、运行、Satelite、TestFlight） |
 | 覆盖状态 | `FILLED` / `PARTIAL`（缺哪一节就写在这里） |
 | 取证环境 | <日期>，<OS/架构>，本地克隆 `<主仓 HEAD 短SHA>`；依赖仓按 §4 的 pin 逐个 checkout 或 `git cat-file` 确认对象存在 |

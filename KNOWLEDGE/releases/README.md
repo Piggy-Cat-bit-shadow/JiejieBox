@@ -130,7 +130,7 @@ NOT-A-RELEASE 不是本仓发布（例如继承来的上游 tag）
 |---|---|
 | `0.1.1` / `0.1.2` | 归档报告明确「there is no `v0.1.1` or `v0.1.2`」（同上）；首版 `v0.1` 之后直接是 `v0.1.3` |
 | `0.1.29` | Release 运行 `40520844453` 因 macOS 失败停止，随后以 `0.1.30` 发布；`docs/RELEASE-PLAYBOOK.md:161` 记录该失败与「基础设施失败先原 SHA 重试，勿改版本求解排队问题」的教训 |
-| `0.1.38` | **这个 tag 曾经存在过**：`fc7e400`（`release(0.1.39): cut 0.1.39 instead of 0.1.38`）的正文写明「a tag already existed at the previous commit, and this repository does not move published tags」，因为 flatten 拒绝了自签 IPA，候选改为 0.1.39；今天本地与远端都查不到该 tag，说明它后来被删除 |
+| `0.1.38` | **这个 tag 曾经存在过**：`fc7e400`（`release(0.1.39): cut 0.1.39 instead of 0.1.38`）的正文写明「a tag already existed at the previous commit, and this repository does not move published tags」，因为 flatten 拒绝了自签 IPA，候选改为 0.1.39。**它的推送与后来的删除都没有留下记录**——没有运行时日志、没有交接文档写明谁在什么时候推/删；今天本地与远端都查不到该 ref，只有那条提交正文能证明它存在过。这一条本身就是覆盖缺口，写在这里而不是推测过程 |
 | `0.1.41` | 未使用（`docs/releases/RELEASE-0.1.42-HANDOFF.md:19-20`：`0.1.41` 未被使用） |
 
 **这一节的方法学结论**（都对后续回填有用）：
@@ -204,3 +204,29 @@ python KNOWLEDGE/releases/check-release-pages.py
 | 4 | `git tag v0.1.61 HEAD`（同一条线上新 tag、索引里没有） | `is in neither table`（跑完记得 `git tag -d`） |
 
 2026-12-12 实测：四条都按期望变红，恢复后 PASS（脚本与输出见交付包 `证据/`）。
+
+### 独立发布面怎么取证（内核之外的三个面各有自己的仓库和身份）
+
+版本页第 5 节要写「内核 / Satelite / TestFlight」三面，它们的权威来源不是同一个地方，按面查：
+
+```sh
+# 内核：tag → 剥离 SHA → 附件（含 SFA APK、macOS DMG、Windows 安装器）
+git ls-remote origin 'refs/tags/v0.1.60' 'refs/tags/v0.1.60^{}'
+gh api repos/Piggy-Cat-bit-shadow/JiejieBox/releases/tags/v0.1.60   # assets[].digest 是逐资产的 sha256
+
+# Satelite：另一个仓库，同名 tag 不代表同一个提交
+gh api repos/Piggy-Cat-bit-shadow/satelite-one/releases/tags/v0.1.60
+git -C <satelite-one clone> ls-remote origin 'refs/tags/v0.1.60' 'refs/tags/v0.1.60^{}'
+# 消费者核对：Release 里的 build-info.json（app_version / app_version_code / core_commit）
+
+# TestFlight：没有 Release 对象，只有运行；工作流版本可能与 tag 不同
+gh run view <preflight-id> --json jobs,conclusion,headSha
+gh run view <upload-id>   --json jobs,conclusion,headSha
+# App Store Connect 的“处理完成/可测试”读不到时，只能写到“已上传”，不要写成“可安装”
+
+# SFA APK：它是内核 Release 的资产，核心来自冻结的生产者 AAR
+gh api repos/Piggy-Cat-bit-shadow/JiejieBox/contents/release/android-libbox-binding.json?ref=v0.1.60
+```
+
+**判据**：每个面都要能给出「身份（tag/run/构建号）+ 证据（命令输出或文件）」两件东西；
+只给结论不给身份的三面之一，整版只能写 `PARTIAL`（`REFRESH.md` §43.5）。
