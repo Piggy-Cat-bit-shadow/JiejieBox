@@ -222,14 +222,25 @@ Use an already-open TUN device instead of creating one. The launcher (a containe
 Android app, or a test harness) opens the device, passes the descriptor into the process, and names
 it here.
 
+```json
+{
+  "type": "tun",
+  "tag": "tun-in",
+  "file_descriptor": 3,
+  "stack": "system"
+}
+```
+
 sing-box duplicates the descriptor with `F_DUPFD_CLOEXEC` and gives the duplicate to the device,
 which owns it from then on: the duplicate is closed when the inbound stops, and the launcher's
-original descriptor stays open. No device is created, and the device's addresses and MTU are not
-configured here - the launcher is expected to have done that - so `auto_route` is not applied to a
-descriptor-backed device.
+original descriptor stays open. No device is created here, and the device's addresses and MTU are
+not configured - the launcher is expected to have done that before handing the descriptor over.
 
-Conflict with `platform`. If the descriptor is not open, or is not a TUN device, the inbound fails
-to start rather than falling back to creating one.
+Because the launcher owns the device, this option conflicts with everything that would have sing-box
+create or configure one: `interface_name`, `netns`, `auto_route`, `auto_redirect`, `multi_queue`, and
+the platform interface. Any of those combined with `file_descriptor` fails the start with an explicit
+conflict error rather than silently ignoring one of them. A descriptor that is not open, or is not a
+TUN device, also fails the start.
 
 #### netns
 

@@ -15,11 +15,15 @@ import (
 // The option is a fork-retained feature: upstream added it in bbfdc9d5c and removed it again in
 // c66fab8d, this fork keeps it, and the documentation and schema must describe the same field.
 func TestTunFileDescriptorOptionIsAccepted(t *testing.T) {
+	// The example the documentation shows: a descriptor and a stack, and nothing
+	// that would conflict with it. interface_name, netns, auto_route,
+	// auto_redirect and multi_queue are conflicts inside the inbound, so a "valid"
+	// positive case must not carry them.
 	const configuration = `{
 		"type": "tun",
 		"tag": "tun-in",
 		"file_descriptor": 3,
-		"interface_name": "tun0"
+		"stack": "system"
 	}`
 	var options TunInboundOptions
 	err := singjson.Unmarshal([]byte(configuration), &options)
@@ -29,8 +33,8 @@ func TestTunFileDescriptorOptionIsAccepted(t *testing.T) {
 	if options.FileDescriptor != 3 {
 		t.Fatalf("file_descriptor = %d, want 3", options.FileDescriptor)
 	}
-	if options.InterfaceName != "tun0" {
-		t.Fatalf("interface_name = %q, want tun0", options.InterfaceName)
+	if options.InterfaceName != "" {
+		t.Fatalf("interface_name = %q, want empty: it conflicts with file_descriptor", options.InterfaceName)
 	}
 }
 
