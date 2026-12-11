@@ -1,3 +1,7 @@
+> **版本前移（2026-12-11）**：为取得 `kernel-release` 的 `stage` 证据（Codex 正式结案条件之一），
+> `release/JIEJIE_VERSION` 与 `release/source-lock.json` 的 `release_version` 已推进到 `0.1.61`，
+> 尚未打 tag、尚未发布。下面 0.1.60 的 pin 记录仍是**上一候选**的事实，pin 集未变。
+
 # 基线（Baseline）
 
 ## 0.1.60 依赖 pin 校准（2026-12-06）
