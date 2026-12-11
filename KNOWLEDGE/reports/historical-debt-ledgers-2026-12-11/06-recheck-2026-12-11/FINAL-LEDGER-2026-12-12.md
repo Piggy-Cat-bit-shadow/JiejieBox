@@ -208,3 +208,41 @@ source-lock / `VERIFIED_APPLE_SHA` / 知识库四处对齐到 `b56aaf78`；`rele
 
 `dsh_collab_review` 任务 `tmxj9thcbxrnzmt` 已提交（wait 超时，仍在跑）。其结果作为**独立评审证据**并入本页；
 该任务与 R5 的 Codex 定向复核是两条不同来源，结论冲突时以能给出命令+退出码的一侧为准。
+
+
+## Android producer 刷新（2026-12-12，R5 §12 的红门处置）
+
+`testing@9f5ee83dd` 的 `Android libbox binding` 失败，原因不是摘要抄错，而是**冻结生产者过期**：
+`3cae8edf` 落后候选 121 提交，而 `experimental/libbox/command_client.go`（OB12）与
+`protocol/tun/inbound.go`（A2）都编译进 AAR，旧生产者的字节不含这两处修复。
+
+重建生产者并一次搬完整条链（细节与逐值证据见
+`C:\Deepseek\.tmp\debt-verify\evidence\android-producer-refresh-2026-12-12.md`）：
+
+| ABI | run | `libbox.aar` | `libbox-legacy.aar` |
+| --- | --- | --- | --- |
+| android/arm64 | 48838373089 | `8b828145…` | `50719647…` |
+| android/x86_64 | 48841704604 | `aebbd089…` | `7fc70f39…` |
+
+| 位置 | 新值 |
+| --- | --- |
+| `sing-box-for-android:main` / `clients/android` gitlink | `12ba0aef8cc3473ec52c139bd2cb8e148a02c20a` |
+| `release/source-lock.json` / `VERIFIED_ANDROID_SHA` | 同上 |
+| `release/android-libbox-binding.json` | producer `9f5ee83dd`，含 x86_64 additional producer 与两个 build-input 摘要 |
+| `release/pin-runs.json` | android 观测行 `pin=tip=12ba0aef`；新增覆盖 run `48843878922`（AAR 构建）与 `48843879039`（binding 验证） |
+
+云端定向验收：`Android libbox binding` `48843879039` **success**（整链、第二 ABI、lock 交叉核对全过）、
+`Release contract verification` `48843878829` success。
+
+### 写进台账的教训
+
+**任何编译进 AAR 的改动都会让 Android producer 过期。** 判据不是「binding 摘要有没有变」，而是
+`git diff <producer>..HEAD -- experimental/libbox common adapter route protocol` 是否非空；非空即需重建生产者、
+重刷 `libbox.lock.properties`、移动 `clients/android` gitlink 与四处 pin。只改 `release/*.json` 无法绕过：
+摘要的作用正是拒绝这种绕过。
+
+### 同时修掉的维护门
+
+`Maintenance ledger` 在 `4c9b9ad4f` 因 `docs/fork/upstream-retirement-batch2.tsv` 索引未随新增测试文件再生而失败
+（两行 regression-surface 计数 91→93、364→366）；已用 `upstream-retirement-batch2.py --write` 再生，
+`ecc56fc66` 上该门 **success**。
