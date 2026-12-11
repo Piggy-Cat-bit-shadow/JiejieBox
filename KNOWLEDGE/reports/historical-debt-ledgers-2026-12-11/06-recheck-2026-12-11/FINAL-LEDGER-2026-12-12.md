@@ -4,19 +4,20 @@
 - 本页：施工窗口按计划书 §12.1 替换的**当前口径**。旧 12-11 复核文件保留为历史入口，不覆盖原始证据。
 - 候选：内核分支 `debt/historical-debt-closeout`（本页随该分支推进；首次写入时为 `1e6441801`），Apple 客户端 pin `b56aaf78`
 - 读回：`origin/debt/historical-debt-closeout` = `d805384caba6c36ea79af6b0d091c983b8d04ead`，本文件 blob `ae6a4874e516643bc727e8d0f1e281e6e044da73`
-- 结论：176 条复核内 **102 CLOSED / 20 WAIVED_NO_HOST / 23 BLOCKED_BY_INTEGRATION / 3 VERIFY / 6 OPEN / 2 DECIDE / 17 DEFERRED_0.1.62 / 3 OTHER_WINDOW**；加 77 条 12-07 原已闭 = **179/253**。
+- 结论：176 条复核内 **100 CLOSED / 20 WAIVED_NO_HOST / 23 BLOCKED_BY_INTEGRATION / 4 VERIFY / 7 OPEN / 2 DECIDE / 17 DEFERRED_0.1.62 / 3 OTHER_WINDOW**；加 77 条 12-07 原已闭 = **177/253**。
+（R5 复核后：`L06` 由 CLOSED 退回 VERIFY——共享层矩阵被接受，真实端点行为保留差额；`OB12` 由 CLOSED 退回 OPEN——实现成立，缺 daemon owner 原裁决记录链接。）
 
 ## 与 12-11 口径的差异（只有这七条状态变了）
 
 | key | 12-11 | 现在 | 依据 |
 | --- | --- | --- | --- |
 | `g5-apple/AP07` | VERIFY | **CLOSED** | 三套 Swift 套件在 Mac 上真跑：screen-state 49/0、subscription-usage 66 执行 5 跳过 0 失败、quota-caption 10/0，exit 全 0；run 48832251341 |
-| `g4-llx/L06` | VERIFY | **CLOSED** | 5 协议 × 3 状态 15 格全部有逐格断言 + 五真实类型 conformance；`go test -tags … ./route/... ./protocol/...` 全绿 |
+| `g4-llx/L06` | VERIFY | **VERIFY**（R5 退回） | 共享层 15 格矩阵与五真实类型 conformance 已复核接受；真实端点上的 suspend/resume 行为无证据（真实构造函数需非 nil router）→ 差额保留 |
 | `g7-eg/NEW-G-02` | OPEN | **CLOSED** | `_superseded` tombstone 在位；`check-round1-audit.py` 只把该路径列进「允许变更」白名单、不读真值；audit PASS |
 | `g3-dm/D09` | OPEN | **CLOSED** | naiveproxy 源修订进独立账 `release/cronet-source-revisions.txt`；`cronet-provenance.txt` 仍是 5 条归档（门禁形状不变）；audit PASS |
 | `g7-eg/NEW-E-02` | OPEN | **CLOSED** | `check-pin-runs.py --verify-tips` 做 `git ls-remote` 回读；负例（旧记录）判 FAIL、修正后只剩「无覆盖 run」一条 |
 | `g7-eg/G08` | OPEN | **CLOSED** | 4 条过期 observed_tip 刷新为当前远端 tip（pin 不动，relation=behind）；回读 12/13 identical、1 条 behind 已登记 |
-| `g13-obct/OB12` | OPEN | **CLOSED** | API 5 的首个操作 `TailscaleReauthenticate` 加 per-operation 版本闸 + 三向协商测试（拒绝/放行/仅该操作） |
+| `g13-obct/OB12` | OPEN | **OPEN**（R5 退回） | 实现与三向测试被接受为 API 5 按操作设闸的技术证据；但未核到 daemon owner 的原裁决记录，关闭前需补该证据链接 |
 
 `g9-stqmh/MH03` **没有**变成 CLOSED，而是拆项：`MH03-FakeIP` 已闭（反例 + 红对照 + 整包 31 例绿），
 `MH03-AppleUI` 仍是 VERIFY（需 macOS）。整行仍按 VERIFY 计，所以 VERIFY 从 5 降到 3。
@@ -64,18 +65,19 @@ macOS-only 构建**通过**：run 48829664798 与 48832251341（`f41472c02`）�
 逐行表见 `C:\Deepseek\.tmp\debt-verify\evidence\apple\A5-A6-build-and-23-rows.md`。
 
 
-## VERIFY（3）
+## VERIFY（4）
 
 | key | 原因 | 下一动作 |
 | --- | --- | --- |
 | `g5-apple/AP07` | ↑ 已闭，本行不计 | — |
+| `g4-llx/L06` | 共享层 15 格矩阵与五真实类型 conformance 已被 R5 接受；**真实端点**上的 suspend/resume 行为无证据（真实构造函数需非 nil router，另需各协议有效凭据/对端） | 找现成的协议测试夹具或生产挂起入口，逐项说明本机可验部分；其余项需对端/设备 |
 | `g12-rspw/PW08` | Go 侧收敛已证；缺 Android 真实投递顺序日志 | 真机/模拟器出现后抓 `adb logcat`，落 `evidence/fix-l1/g12-rspw/PW08/android-order.log`；六件套见 `evidence/WAIVED-six-piece-2026-12-12.md` |
 | `g9-stqmh/MH03` | 已拆：FakeIP 半 CLOSED（反例 + 红对照 + 31 例绿）；Apple UI 半缺 macOS | `MH03-AppleUI` 单列，等 macOS |
 | `g15-h/NEW-H-03` | 缺 ≥2 网卡 Linux 宿主；只有源码锚点 | 六件套已登记；宿主出现后跑 wire witness。**未**用 WSL 顶替（合成网卡证明不了真机线序） |
 
-（`g4-llx/L06` 与 `g5-apple/AP07` 已从这里移出，见上表。）
+（`g5-apple/AP07` 已从这里移出；`g4-llx/L06` 按 R5 结论留在这里，共享层已验、真实端点差额未闭。）
 
-## OPEN（6）
+## OPEN（7）
 
 | key | 原因 | 下一动作 |
 | --- | --- | --- |
@@ -85,6 +87,7 @@ macOS-only 构建**通过**：run 48829664798 与 48832251341（`f41472c02`）�
 | `g5-apple/AP01` | 需「加 ctx/timeout 重载 + ABI 升版」或「接受一次一个驻留线程」的裁决。**证据半已做**：`ServiceClose` 面对按住 1.5s 的 daemon 等满 1.51s 才成功返回（无客户端 deadline，风险复现）；同一次慢停止进行中，无关调用在 <0.75s 内返回（阻塞只在调用方内） | apple owner 书面裁决；ABI 升版属共享接口变更，未自行施工，也未自行加超时。实验：`experimental/libbox/service_close_deadline_test.go`，判据见 `evidence/ap01-sync-call.md` |
 | `g6-cam/C01` | **PAUSED**：8 份文档 ↔ 10 遗留项的对应关系在任何可核对材料中都不存在 | 见下节 |
 | `g7-eg/NEW-E-05` | 接线与非空断言成立、缺 ledger 被拦；但树里没有 `DISPOSITION-*.md`，无法接到 PR | 先为冻结 range 写 ledger |
+| `g13-obct/OB12` | 实现（`requireAPIVersion`）与三向协商测试已被 R5 接受为技术证据；缺 **daemon owner 的原裁决记录**链接 | 把既有 T3/daemon owner 决定、旧客户端兼容范围、实现与复验链接写进台账，再关闭 |
 
 ### C01 为什么是 PAUSED 而不是 CLOSED
 
@@ -135,17 +138,15 @@ source-lock / `VERIFIED_APPLE_SHA` / 知识库四处对齐到 `b56aaf78`；`rele
 `g9-stqmh/MH01`、`g9-stqmh/NEW-Q-01`、`g9-stqmh/NEW-Q-02`、`g11-dsrt/NEW-DS-02-R1`、
 `g13-obct/NEW-CT-03`、`g4-llx/NEW-LX-03`、`g4-llx/NEW-LX-04`
 
-本轮新增 7 条（证据见下一节）：
+本轮新增 5 条（证据见下一节）。原列的 `L06` 与 `OB12` 按 R5 结论分别退回 VERIFY 与 OPEN，不在本节：
 
 | key | 命令 | 退出码 | 证据路径 | 复核人 |
 | --- | --- | --- | --- | --- |
 | `g5-apple/AP07` | `./scripts/ci/apple-unit-tests.sh`（run 48832251341 job macos） | 0 | `evidence/apple/AP07/AP07-three-suites.md` | 待 Codex |
-| `g4-llx/L06` | `go test -tags $TAGS ./route/ -run TestTheOnDemandSuspendMatrix`（15 格）+ `./route/... ./protocol/...` | 0 | `evidence/g4-llx/L06-matrix.log` | 待 Codex |
 | `g7-eg/NEW-G-02` | `python scripts/ci/check-round1-audit.py` | 0 | 本页 §与 12-11 差异 | 待 Codex |
 | `g3-dm/D09` | `git -C cronet-go ls-tree 956013155a1e naiveproxy` + audit | 0 | `release/cronet-source-revisions.txt` | 待 Codex |
 | `g7-eg/NEW-E-02` | `python scripts/ci/check-pin-runs.py --verify-tips` | 0（修正后） | 本页 §与 12-11 差异 + 负例见施工记录 | 待 Codex |
 | `g7-eg/G08` | 同上（回读 13 行） | 0 | 同上 | 待 Codex |
-| `g13-obct/OB12` | `go test ./experimental/libbox/ -run 'TestAnOperationNewerThanTheDaemonIsRefusedByVersion\|TestAnOperationTheDaemonCarriesIsAllowed\|TestTheGateIsPerOperationNotPerConnection'` | 0 | 本页 §与 12-11 差异 | 待 Codex |
 
 > 「待 Codex」= 本窗口实现了这些条，但按计划书 §10.3，复核人必须是未实现该条的独立复核者。
 > 在 Codex 复核落盘前，这 7 条的证据齐全但**签署未完成**。
@@ -174,3 +175,36 @@ source-lock / `VERIFIED_APPLE_SHA` / 知识库四处对齐到 `b56aaf78`；`rele
 | `C:\Deepseek\.tmp\debt-verify\evidence\g4-llx\L06-matrix.log` | 15 格逐格输出 |
 | `C:\Deepseek\.tmp\debt-verify\evidence\g9-stqmh\MH03-fakeip.log` | FakeIP 反例 + 红对照 + 整包 |
 | `C:\Deepseek\.tmp\debt-verify\evidence\WAIVED-six-piece-2026-12-12.md` | 六件套与阻塞记录（PW08 / NEW-H-03 / T02-T08 / C01 / NEW-E-05 / A13-C04） |
+
+
+## R5 复核结论与回填（2026-12-12 01:55）
+
+原请求 `R5-DEBT-CLOSEOUT-20261212`（桥接 id `e459b943-a905-4242-a045-23f51f9b614b`）。
+原目标 Codex 聊天 `01a2569a-…` 处于 `notLoaded`；当前 Codex 聊天 `01a24e98-a9e1-7613-bd88-23278b83d39a`
+按原编号接管定向复核，记录在
+[`R5-复审接管与口径-2026-12-12.md`](../../../../../../.codex-collab/R5-复审接管与口径-2026-12-12.md)，
+回传任务 `tmxj9ujaxjazedm`。**本窗口已收到并回填。**
+
+| R5 口径 | 落点 |
+| --- | --- |
+| L06：共享层矩阵接受，真实端点保留 VERIFY | 本页差异表与 VERIFY 表，L06 退回 VERIFY |
+| A4/A5-1：接受同 pin 集 macOS 构建证据，登记准确构建提交与适用范围 | 构建提交 `838cd475f`（run `48835784789`）；当前候选 `9f5ee83dd` 上 `Verify` run `48838373150` 亦为 success |
+| MH03：按计划允许拆项，整行保持 VERIFY | 本页 MH03 行与差异表不变（FakeIP 子项 + AppleUI 单列） |
+| OB12：实现可作技术证据，但关闭前补 owner 原决定链接 | 本页 OPEN 表，OB12 退回 OPEN |
+| AP07：接受测试入口/已执行用例/负对照；五条 gated 用例另登记为验证差额 | 本页 AP07 行 + 下方「AP07 验证差额」 |
+
+### AP07 验证差额（R5 要求单列）
+
+`CoreTests.UAGatedPanelTests` 的 5 条用例由 `HAKO_UA_PROBE_URL` 显式 gate，本轮未跑。它们是：
+
+`testProbeCapturesTheHeaderWithoutDownloadingTheBody`、`testProbeIsGrantedTheHeaderTheBodyIdentityIsDenied`、
+`testProbeRequestAsksIntermediariesToRevalidate`、`testRepeatedProbesKeepCapturingDespiteACacheablePanelResponse`、
+`testTheBodyRequestStillReadsTheWholeConfiguration`。
+
+恢复条件：提供一个合用且有授权的订阅测试端点，设置 `HAKO_UA_PROBE_URL` 后重跑
+`./scripts/ci/apple-unit-tests.sh`；届时 `subscription-usage` 的 executed 从 66 升到 71、skipped 归 0。
+
+### 独立评审（DSH）
+
+`dsh_collab_review` 任务 `tmxj9thcbxrnzmt` 已提交（wait 超时，仍在跑）。其结果作为**独立评审证据**并入本页；
+该任务与 R5 的 Codex 定向复核是两条不同来源，结论冲突时以能给出命令+退出码的一侧为准。
