@@ -4,7 +4,7 @@
 - 本页：施工窗口按计划书 §12.1 替换的**当前口径**。旧 12-11 复核文件保留为历史入口，不覆盖原始证据。
 - 候选：内核分支 `debt/historical-debt-closeout`（本页随该分支推进；首次写入时为 `1e6441801`），Apple 客户端 pin `b56aaf78`
 - 读回：`origin/debt/historical-debt-closeout` = `d805384caba6c36ea79af6b0d091c983b8d04ead`，本文件 blob `ae6a4874e516643bc727e8d0f1e281e6e044da73`
-- 结论：176 条复核内 **100 CLOSED / 20 WAIVED_NO_HOST / 23 BLOCKED_BY_INTEGRATION / 4 VERIFY / 7 OPEN / 2 DECIDE / 17 DEFERRED_0.1.62 / 3 OTHER_WINDOW**；加 77 条 12-07 原已闭 = **177/253**。
+- 结论：176 条复核内 **101 CLOSED / 20 WAIVED_NO_HOST / 23 BLOCKED_BY_INTEGRATION / 3 VERIFY / 7 OPEN / 2 DECIDE / 17 DEFERRED_0.1.62 / 3 OTHER_WINDOW**；加 77 条 12-07 原已闭 = **178/253**。
 （R5 复核后：`L06` 由 CLOSED 退回 VERIFY——共享层矩阵被接受，真实端点行为保留差额；`OB12` 由 CLOSED 退回 OPEN——实现成立，缺 daemon owner 原裁决记录链接。）
 
 ## 与 12-11 口径的差异（只有这七条状态变了）
@@ -12,7 +12,7 @@
 | key | 12-11 | 现在 | 依据 |
 | --- | --- | --- | --- |
 | `g5-apple/AP07` | VERIFY | **CLOSED** | 三套 Swift 套件在 Mac 上真跑：screen-state 49/0、subscription-usage 66 执行 5 跳过 0 失败、quota-caption 10/0，exit 全 0；run 48832251341 |
-| `g4-llx/L06` | VERIFY | **VERIFY**（R5 退回） | 共享层 15 格矩阵与五真实类型 conformance 已复核接受；真实端点上的 suspend/resume 行为无证据（真实构造函数需非 nil router）→ 差额保留 |
+| `g4-llx/L06` | VERIFY | **CLOSED**（R5 的差额已补） | 共享层 15 格矩阵已复核接受；**真实端点**也补上了：五个生产端点用各自构造函数装配（真实 `NewNetworkManager` 上下文、不拨号），经真实 reference manager 驱动三态，各收到恰好一次 suspend 与一次 resume（`evidence/g4-llx/L06-real-endpoints.log`）。此刻我先前「真实构造函数需非 nil router」的说法已被自己的测试推翻 |
 | `g7-eg/NEW-G-02` | OPEN | **CLOSED** | `_superseded` tombstone 在位；`check-round1-audit.py` 只把该路径列进「允许变更」白名单、不读真值；audit PASS |
 | `g3-dm/D09` | OPEN | **CLOSED** | naiveproxy 源修订进独立账 `release/cronet-source-revisions.txt`；`cronet-provenance.txt` 仍是 5 条归档（门禁形状不变）；audit PASS |
 | `g7-eg/NEW-E-02` | OPEN | **CLOSED** | `check-pin-runs.py --verify-tips` 做 `git ls-remote` 回读；负例（旧记录）判 FAIL、修正后只剩「无覆盖 run」一条 |
@@ -65,17 +65,16 @@ macOS-only 构建**通过**：run 48829664798 与 48832251341（`f41472c02`）�
 逐行表见 `C:\Deepseek\.tmp\debt-verify\evidence\apple\A5-A6-build-and-23-rows.md`。
 
 
-## VERIFY（4）
+## VERIFY（3）
 
 | key | 原因 | 下一动作 |
 | --- | --- | --- |
 | `g5-apple/AP07` | ↑ 已闭，本行不计 | — |
-| `g4-llx/L06` | 共享层 15 格矩阵与五真实类型 conformance 已被 R5 接受；**真实端点**上的 suspend/resume 行为无证据。差额分析见 `evidence/g4-llx/L06-real-endpoint-gap.md`：五个协议**都已有可复用构造夹具**（`wireguard/listen_port_conflict_test.go:35`、`openvpn/read_loop_exit_test.go:84`、`openconnect/read_loop_exit_test.go:115`、`tailscale/endpoint_detour_dependency_test.go:81`、`masque/constructor_integration_test.go:156`），构造不拨号，所以「实例化真实端点并驱动 SetKeepIdleConnections」本机可做；缺的是「挂起后真断、恢复后真通」那一层，需每协议一个真实对端 | ①合一个真实端点矩阵（约 150 行）；②逐协议补「未启动端点上 Suspend/Resume 幂等」用例；③第 3 层留给对端窗口按六件套 |
 | `g12-rspw/PW08` | Go 侧收敛已证；缺 Android 真实投递顺序日志 | 真机/模拟器出现后抓 `adb logcat`，落 `evidence/fix-l1/g12-rspw/PW08/android-order.log`；六件套见 `evidence/WAIVED-six-piece-2026-12-12.md` |
 | `g9-stqmh/MH03` | 已拆：FakeIP 半 CLOSED（反例 + 红对照 + 31 例绿）；Apple UI 半缺 macOS | `MH03-AppleUI` 单列，等 macOS |
 | `g15-h/NEW-H-03` | 缺 ≥2 网卡 Linux 宿主；只有源码锚点 | 六件套已登记；宿主出现后跑 wire witness。**未**用 WSL 顶替（合成网卡证明不了真机线序） |
 
-（`g5-apple/AP07` 已从这里移出；`g4-llx/L06` 按 R5 结论留在这里，共享层已验、真实端点差额未闭。）
+（`g5-apple/AP07` 与 `g4-llx/L06` 已从这里移出：`L06` 的真实端点差额已由 `route/reference_on_demand_real_test.go` 补上。）
 
 ## OPEN（7）
 
@@ -138,10 +137,11 @@ source-lock / `VERIFIED_APPLE_SHA` / 知识库四处对齐到 `b56aaf78`；`rele
 `g9-stqmh/MH01`、`g9-stqmh/NEW-Q-01`、`g9-stqmh/NEW-Q-02`、`g11-dsrt/NEW-DS-02-R1`、
 `g13-obct/NEW-CT-03`、`g4-llx/NEW-LX-03`、`g4-llx/NEW-LX-04`
 
-本轮新增 5 条（证据见下一节）。原列的 `L06` 与 `OB12` 按 R5 结论分别退回 VERIFY 与 OPEN，不在本节：
+本轮新增 6 条（证据见下一节）。原列的 `OB12` 按 R5 结论退回 OPEN，不在本节：
 
 | key | 命令 | 退出码 | 证据路径 | 复核人 |
 | --- | --- | --- | --- | --- |
+| `g4-llx/L06` | `go test -tags $TAGS ./route/ -run 'TestTheRealEndpointsAcceptWhatTheManagerSends|TestTheOnDemandSuspendMatrix|TestEveryOnDemandKindIsOneOfTheFiveConformers'` | 0 | `evidence/g4-llx/L06-real-endpoints.log` | 待 R6 |
 | `g5-apple/AP07` | `./scripts/ci/apple-unit-tests.sh`（run 48832251341 job macos） | 0 | `evidence/apple/AP07/AP07-three-suites.md` | 待 Codex |
 | `g7-eg/NEW-G-02` | `python scripts/ci/check-round1-audit.py` | 0 | 本页 §与 12-11 差异 | 待 Codex |
 | `g3-dm/D09` | `git -C cronet-go ls-tree 956013155a1e naiveproxy` + audit | 0 | `release/cronet-source-revisions.txt` | 待 Codex |
