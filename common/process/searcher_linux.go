@@ -84,9 +84,15 @@ type linuxSearcher struct {
 // processPathsScan is one in-flight /proc walk shared by every lookup for the
 // same UID. done is closed after paths/err are published.
 type processPathsScan struct {
-	done  chan struct{}
-	paths map[uint32][]string
-	err   error
+	done chan struct{}
+	// generation is the cache generation this walk belongs to. A lookup that
+	// arrives after ResetCache must not join a walk that started before it: the
+	// snapshot it would receive describes the process table the reset was called
+	// to forget, and returning it is the same defect the publication check
+	// prevents on the write side.
+	generation uint64
+	paths      map[uint32][]string
+	err        error
 }
 
 type uidProcessPaths struct {
@@ -282,17 +288,17 @@ func (s *linuxSearcher) findProcessPaths(targetInode, uid uint32) ([]string, err
 // process table the reset was called to forget.
 func (s *linuxSearcher) scanProcessPaths(uid uint32) (map[uint32][]string, error) {
 	s.scanAccess.Lock()
-	if scan, loaded := s.scans[uid]; loaded {
+	generation := s.generation.Load()
+	if scan, loaded := s.scans[uid]; loaded && scan.generation == generation {
 		s.scanAccess.Unlock()
 		<-scan.done
 		return scan.paths, scan.err
 	}
-	scan := &processPathsScan{done: make(chan struct{})}
+	scan := &processPathsScan{done: make(chan struct{}), generation: generation}
 	s.scans[uid] = scan
 	s.scanAccess.Unlock()
 
 	s.scanSlots <- struct{}{}
-	generation := s.generation.Load()
 	processPaths, err := s.scan(uid)
 	<-s.scanSlots
 
@@ -305,7 +311,12 @@ func (s *linuxSearcher) scanProcessPaths(uid uint32) (map[uint32][]string, error
 	scan.paths = processPaths
 	scan.err = err
 	s.scanAccess.Lock()
-	delete(s.scans, uid)
+	// A walk that was superseded by a reset is no longer the entry under this
+	// UID; removing it blindly would delete the newer walk a joining lookup
+	// is waiting on.
+	if s.scans[uid] == scan {
+		delete(s.scans, uid)
+	}
 	s.scanAccess.Unlock()
 	close(scan.done)
 	return processPaths, err
