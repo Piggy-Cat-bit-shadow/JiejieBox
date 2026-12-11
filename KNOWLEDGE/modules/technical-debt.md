@@ -4,6 +4,10 @@
 **原件已归档**在 [`reports/technical-debt-2026-12-06/`](../reports/technical-debt-2026-12-06/README.md)。它描述的是当时的树，
 不是当前状态——当前验收目标见 [`README.md` § 开发入口](../README.md)。
 
+**更全的台账全集**（2026-12-11 汇集，含 12-07 收尾总账、批次/窗口核销、历史缺件与裁决）：
+[`reports/historical-debt-ledgers-2026-12-11/`](../reports/historical-debt-ledgers-2026-12-11/README.md)。
+本页的 379/244 等数字是 12-06 及更早口径；12-07 最终总账按 `(group, id)` 去重为 253 行，两者不要直接相减。
+
 ## 账本口径
 
 | 项 | 值 |
