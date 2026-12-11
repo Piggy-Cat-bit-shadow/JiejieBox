@@ -45,9 +45,11 @@
 
 ### 2026-12-12 01:25 更新：构建已绿，逐条判定已做，**仍然 0/23 CLOSED**
 
-macOS-only 构建**通过**（run 48829664798 与 48832251341 均 success，产出
-`jiejiebox-macos-arm64-0.1.60-f41472c02-unsigned.dmg` ~97 MB + `jiejiebox-libbox-…` ~75.7 MB），
-即 23 条的共同根因（客户端缺 `underAppStore` 导致 `ExtensionPlatformInterface.swift:13` 协议一致性失败）已消失。
+macOS-only 构建**通过**：run 48829664798 与 48832251341（`f41472c02`）各产出
+`jiejiebox-macos-arm64-0.1.60-f41472c02-unsigned.dmg` ~97 MB + `jiejiebox-libbox-…` ~75.7 MB；
+**run 48835784789（`838cd475f`）在 pin 本身上也通过**——该 commit 的 `release/source-lock.json` 已 pin
+`b56aaf78`，所以构建、pin 与证据是同一个候选，并同时作为 `check-pin-runs` 的覆盖 run（门禁转 PASS）。
+这证明 23 条的共同根因（客户端缺 `underAppStore` 导致 `ExtensionPlatformInterface.swift:13` 协议一致性失败）已消失。
 
 逐条判定后，23 条的 acceptance 分别要求：18 条真机/Instruments/越狱/tvOS 运行、3 条 Apple UI 消费面截图、
 2 条 Debug+Release 双配置 ABI probe。**构建绿不覆盖任何一条的真实断言**，所以一条都没有写成 CLOSED。
