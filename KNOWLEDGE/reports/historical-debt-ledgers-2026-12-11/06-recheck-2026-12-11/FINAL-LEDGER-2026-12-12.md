@@ -70,7 +70,7 @@ macOS-only 构建**通过**：run 48829664798 与 48832251341（`f41472c02`）�
 | key | 原因 | 下一动作 |
 | --- | --- | --- |
 | `g5-apple/AP07` | ↑ 已闭，本行不计 | — |
-| `g4-llx/L06` | 共享层 15 格矩阵与五真实类型 conformance 已被 R5 接受；**真实端点**上的 suspend/resume 行为无证据（真实构造函数需非 nil router，另需各协议有效凭据/对端） | 找现成的协议测试夹具或生产挂起入口，逐项说明本机可验部分；其余项需对端/设备 |
+| `g4-llx/L06` | 共享层 15 格矩阵与五真实类型 conformance 已被 R5 接受；**真实端点**上的 suspend/resume 行为无证据。差额分析见 `evidence/g4-llx/L06-real-endpoint-gap.md`：五个协议**都已有可复用构造夹具**（`wireguard/listen_port_conflict_test.go:35`、`openvpn/read_loop_exit_test.go:84`、`openconnect/read_loop_exit_test.go:115`、`tailscale/endpoint_detour_dependency_test.go:81`、`masque/constructor_integration_test.go:156`），构造不拨号，所以「实例化真实端点并驱动 SetKeepIdleConnections」本机可做；缺的是「挂起后真断、恢复后真通」那一层，需每协议一个真实对端 | ①合一个真实端点矩阵（约 150 行）；②逐协议补「未启动端点上 Suspend/Resume 幂等」用例；③第 3 层留给对端窗口按六件套 |
 | `g12-rspw/PW08` | Go 侧收敛已证；缺 Android 真实投递顺序日志 | 真机/模拟器出现后抓 `adb logcat`，落 `evidence/fix-l1/g12-rspw/PW08/android-order.log`；六件套见 `evidence/WAIVED-six-piece-2026-12-12.md` |
 | `g9-stqmh/MH03` | 已拆：FakeIP 半 CLOSED（反例 + 红对照 + 31 例绿）；Apple UI 半缺 macOS | `MH03-AppleUI` 单列，等 macOS |
 | `g15-h/NEW-H-03` | 缺 ≥2 网卡 Linux 宿主；只有源码锚点 | 六件套已登记；宿主出现后跑 wire witness。**未**用 WSL 顶替（合成网卡证明不了真机线序） |
