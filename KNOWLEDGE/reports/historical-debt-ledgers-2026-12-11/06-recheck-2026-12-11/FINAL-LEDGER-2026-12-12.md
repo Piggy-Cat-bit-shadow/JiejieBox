@@ -42,6 +42,25 @@
 **下一动作**：在 macOS 构建 run 绿之后，按每条的 acceptance 逐条给出「构建已过 / 行为已证 / 仍需设备」，
 纯 CI 行随构建关闭，设备行转六件套。这一步是逐条 judgement，不能用一个 run 号代替 23 条结论。
 
+### 2026-12-12 01:25 更新：构建已绿，逐条判定已做，**仍然 0/23 CLOSED**
+
+macOS-only 构建**通过**（run 48829664798 与 48832251341 均 success，产出
+`jiejiebox-macos-arm64-0.1.60-f41472c02-unsigned.dmg` ~97 MB + `jiejiebox-libbox-…` ~75.7 MB），
+即 23 条的共同根因（客户端缺 `underAppStore` 导致 `ExtensionPlatformInterface.swift:13` 协议一致性失败）已消失。
+
+逐条判定后，23 条的 acceptance 分别要求：18 条真机/Instruments/越狱/tvOS 运行、3 条 Apple UI 消费面截图、
+2 条 Debug+Release 双配置 ABI probe。**构建绿不覆盖任何一条的真实断言**，所以一条都没有写成 CLOSED。
+本轮新增的单元/CI 半边证据：
+
+- `RS08`：`go test ./dns/ -run TestOptimisticRefresh` 5/5 PASS（设备半：唤醒首查 RTT 记录）
+- `CT03`：`go test ./daemon -run '<三例>'` 3/3 PASS（缺 gRPC/boxdd/libbox/Apple UI 四个消费面）
+- `A11`：macOS 上 `run-screen-state-tests.sh` 49/0 exit 0（缺真机锁屏→解锁）
+- `A10`/`AP10`：前置已具备（run 48832251341 产出 `Libbox.xcframework`），缺「双配置 `apple-abi-probe.sh` 各一次」
+- `RT09`：`./protocol/masque/... ./route/...` 全绿，但 acceptance 要的「H3 判决被清 + fake client 计数=1」代际断言未独立复核
+
+逐行表见 `C:\Deepseek\.tmp\debt-verify\evidence\apple\A5-A6-build-and-23-rows.md`。
+
+
 ## VERIFY（3）
 
 | key | 原因 | 下一动作 |
