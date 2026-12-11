@@ -1,0 +1,38 @@
+# Source revisions inside the pinned cronet-go tree, by submodule path.
+#
+# # Why this file exists, and why it is NOT release/cronet-provenance.txt
+#
+# `release/cronet-provenance.txt` is a gate INPUT. scripts/ci/verify-cronet-provenance.sh opens it,
+# expects exactly one row per native archive the pinned cronet-go build provides, and compares the
+# recorded size and sha256 against the archive on disk. Its shape is
+#
+#   <module-path> <archive> <size-bytes> <sha256>
+#
+# one row per ARCHIVE. A row naming a gitlink instead of a file does not match any of the gate's
+# globs and turns it into a failure - which is what happened the first time the sixth row was
+# proposed, and why D09 sat open with the note "adding the sixth row breaks the release gate".
+#
+# The two records answer different questions and are therefore kept apart:
+#
+#   cronet-provenance.txt        WHICH BYTES a release build links   (archive digest, gate input)
+#   cronet-source-revisions.txt  WHICH SOURCE the archive was built from  (gitlink revision, account)
+#
+# A digest proves the artifact; it says nothing about the source it came from, and a gitlink proves
+# the source; it says nothing about the bytes shipped. Neither substitutes for the other.
+#
+# # Format
+#
+#   <submodule-path> <40-hex commit>
+#
+# One row per submodule of the pinned cronet-go tree that a release consumes as source. Comments and
+# blank lines are ignored; nothing parses this file today, which is deliberate - it is an account,
+# not a whitelist, and it must not become a second gate that silently disagrees with the first.
+#
+# # How to re-derive a row
+#
+#   git -C <cronet-go checkout> ls-tree <the cronet-go pin> <submodule-path>
+#
+# The cronet-go pin the rows below were read at: 956013155a1e (release/source-lock.json,
+# cronet_native.shas).
+
+naiveproxy 0ca66a00765564593eb4d2e6d061fe950ac7cce2

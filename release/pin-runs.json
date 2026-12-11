@@ -1636,41 +1636,41 @@
     {
       "repo": "Piggy-Cat-bit-shadow/cronet-go",
       "branch": "go",
-      "tip": "956013155a1e9febc6ac7650e34df276c55451a6",
+      "tip": "3c63a22296c14fe182039c05d7b7e77d9a6f3710",
       "pin": "956013155a1e",
-      "relation": "identical",
+      "relation": "behind",
       "policy": "controlled",
-      "observed_at": "2026-12-03",
+      "observed_at": "2026-12-12",
       "note": "The generated line was rebuilt after 2026-11-28; the 0.1.60 candidate adopts it (owner decision) instead of merging two generated lines. run 47031277593 is the Android Core ARM64 workflow (job Android ARM64 core, head b67eb99bb, success): it built the Android arm64 core only, not the 29 native archives. This pin 956013155a1e changes module metadata only (31 go.mod/go.sum files, zero archives); the five product slices remain those rebuilt at 4c96192, with windows_amd64 rebuilt at 0a08bed."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
       "branch": "main",
-      "tip": "28d68283b97b2205b607fe0d47625435fba0d634",
-      "pin": "28d68283b97b2205b607fe0d47625435fba0d634",
+      "tip": "b56aaf78fecd551308b78bc6030560e3fe24f611",
+      "pin": "b56aaf78fecd551308b78bc6030560e3fe24f611",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-09",
-      "note": "Apple pin moved 06ea0f37 -> 28d68283b by user decision (2026-12-09). The move is a pin fact, not a platform verification: the SFM native-TUN rebuild and re-verification on the new SHA require a macOS host and have NOT been done. Anything that depends on the Apple platform behaviour of 28d68283b is still UNVERIFIED until that rebuild is recorded."
+      "observed_at": "2026-12-12",
+      "note": "2026-12-12: the pin moved because the client now implements underAppStore() and exempts the self-sign Release build, which is what the kernel's PlatformInterface already required (A1/A3 of the Apple A+ repair). The product sources are the same as 50778a58; the only delta is a test-locale fix found by the new AP07 job on its first run."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "eb2e490acd1afd8dd21df6e7b99c590ff3d7d216",
+      "tip": "ec29f626a4fd88e734f9894a8d4024cfa96a6ac9",
       "pin": "eb2e490acd1a",
-      "relation": "identical",
+      "relation": "behind",
       "policy": "update",
-      "observed_at": "2026-12-11",
+      "observed_at": "2026-12-12",
       "note": "2026-12-11 R2 final: the client lock names the producer built at 3cae8edf6."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
       "branch": "main",
-      "tip": "7b682595fa982d1393cba14fb2edf24bf04eda4b",
+      "tip": "ebb6e1cd1a9fab0436327409a0ac665645b21fe4",
       "pin": "7b682595fa982d1393cba14fb2edf24bf04eda4b",
-      "relation": "identical",
-      "policy": "report",
-      "observed_at": "2026-11-28",
+      "relation": "behind",
+      "policy": "update",
+      "observed_at": "2026-12-12",
       "note": "The pin now tracks main (cbd27f73d7 -> 7b682595fa, five commits: version records plus the Linux package rename to sfl and the removal of the /usr/bin/sing-box link). Windows and macOS payloads are unchanged by those five; the Linux package name and that unlink are the visible change, so the next desktop build should assert ACTUAL == 7b682595fa."
     },
     {

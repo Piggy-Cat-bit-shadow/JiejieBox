@@ -6,7 +6,7 @@
 | 身份 | 当前值 | 说明 |
 | --- | --- | --- |
 | **公开版**（public release） | `v0.1.59` | 唯一对外发布过的版本；`v0.1.60` **尚未打 tag** |
-| **当前验收目标**（current acceptance target：本知识库描述的候选） | 版本 `0.1.60`（`release/JIEJIE_VERSION`）；内核 `testing@33f5a8e563732ee6d884510168514b582f3b2a85`、Android `main@860f717414d4d298ec1172c421847dcdba915df1`、Apple pin `28d68283b97b2205b607fe0d47625435fba0d634` | 已构建、已核验，但未发布。固定坐标见 [`PROJECT.md` § 本轮收尾坐标](PROJECT.md) |
+| **当前验收目标**（current acceptance target：本知识库描述的候选） | 版本 `0.1.60`（`release/JIEJIE_VERSION`）；内核 `testing@33f5a8e563732ee6d884510168514b582f3b2a85`、Android `main@860f717414d4d298ec1172c421847dcdba915df1`、Apple pin `b56aaf78fecd551308b78bc6030560e3fe24f611` | 已构建、已核验，但未发布。固定坐标见 [`PROJECT.md` § 本轮收尾坐标](PROJECT.md) |
 | **核验范围**（verified scope） | 五项内核判据（U10 / F12·F10 / H3-08 / R1-02 / F01）经独立复核通过；Android 双 ABI 装配与消费入口经定向复审通过 | 范围之外的一律按未验处理，见下 |
 | **生产基线**（production baseline：模块校准的历史点） | `0.1.45` 源码目标 `3032ca5199dbd151be0b2cd006fba191b87cc1e8`；`v0.1.47`–`v0.1.59` 的模块级校准（2026-12-02 窗口） | 归档性质，见本节之后的各历史窗口 |
 

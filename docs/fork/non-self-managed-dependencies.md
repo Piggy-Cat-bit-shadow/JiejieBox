@@ -70,3 +70,23 @@ git diff --no-index --stat "$M/gliderssh@v0.3.4-0.20260531100337-2194faca5648" "
 
 The `--no-index` diffs exit 1 by design (a difference exists); that is the measurement, not a
 failure.
+
+## The Chromium native archive is not a Go module, and its source is a separate account
+
+`github.com/sagernet/cronet-go` is consumed two ways, and only one of them is a Go module:
+
+- its `lib/*` directories carry prebuilt Chromium native archives (`libcronet.a`) that a release
+  build LINKS. Those are not Go modules and `go.mod` says nothing about them; what a release links
+  is frozen by `release/cronet-provenance.txt` (archive size + sha256), checked by
+  `scripts/ci/verify-cronet-provenance.sh` when the archives are present.
+- its `naiveproxy` submodule is a SOURCE dependency: the archives above are built from it. That
+  revision is a gitlink inside the cronet-go tree, not an archive, so it cannot go into
+  `cronet-provenance.txt` - that file is a gate input whose shape is one row per archive, and a row
+  naming a gitlink fails it.
+
+The source revision therefore has its own account, `release/cronet-source-revisions.txt`
+(`naiveproxy 0ca66a00765564593eb4d2e6d061fe950ac7cce2` at cronet-go pin `956013155a1e`). The two
+files answer different questions - which bytes shipped versus which source produced them - and
+neither substitutes for the other. D09 is closed by that split; the reason it could not be closed by
+"just add a sixth row" is recorded here so the next window does not retry it.
+

@@ -28,7 +28,7 @@
 | `github.com/enfein/mieru/v3` | `9b14c1f845b8` | 内容合并：真实合并 `4ebaaae1e627`（重传调优 + metrics goroutine 泄漏修复）；上游对 close/drain 状态机的结构重写未采纳，理由见该合并提交 |
 | `github.com/sagernet/cronet-go` | `956013155a1e` | 生成线已按 Go 1.27.4 cgo/link 修复重建；29 个原生归档与根模块同一提交 |
 | `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin，`go_modules` 的第二条 |
-| `clients/apple` | `28d68283b97b2205b607fe0d47625435fba0d634` | 子仓 gitlink（Apple 客户端 pin） |
+| `clients/apple` | `b56aaf78fecd551308b78bc6030560e3fe24f611` | 子仓 gitlink（Apple 客户端 pin） |
 | `clients/android` | `eb2e490acd1afd8dd21df6e7b99c590ff3d7d216` | 2026-12-11 R2 终版：锁记录冻结生产者 `3cae8edf6`（ARM64 run `48688561259` / x86_64 run `48688569745`），四枚 AAR 摘要与 `release/android-libbox-binding.json` 同源 |
 | `clients/desktop` | `7b682595fa982d1393cba14fb2edf24bf04eda4b` | `policy=report`，落后 6 个 Linux 打包文件 |
 

@@ -517,7 +517,7 @@ VERIFIED_ANDROID_SHA="eb2e490acd1afd8dd21df6e7b99c590ff3d7d216"
 # before the replacement latch so a report in the gap is held instead of judged live. One more host
 # test (77 total); no Libbox accessor or call-site change. Layer 4 is run against the checkout this
 # gitlink names by the Apple client run at this pin.
-VERIFIED_APPLE_SHA="28d68283b97b2205b607fe0d47625435fba0d634"
+VERIFIED_APPLE_SHA="b56aaf78fecd551308b78bc6030560e3fe24f611"
 
 client_root=""
 skip_client=0
