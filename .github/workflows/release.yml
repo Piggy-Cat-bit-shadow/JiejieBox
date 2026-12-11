@@ -333,18 +333,49 @@ jobs:
       # `public_asset_names`. Recovering such a tag with this entry point would either republish an
       # image the contract no longer carries, or fail after a public write had already happened.
       #
-      # So the contract is read back from `expected-assets` with THIS run's production switches (the
-      # same derivation the upload list and the published read-back use) and refused if it names an
-      # image. It runs before the first download and long before `gh release create`, so the
-      # refusal costs nothing and writes nothing.
+      # # Why the CONTRACT comes from the tag and the FILTER comes from this file
+      #
+      # Both halves matter, and they have different owners:
+      #
+      #   * the contract must be the TAG's, because that is what the tag would publish. It is read
+      #     with `./tooling/...` (the tagged checkout) and this run's production switches, the same
+      #     derivation the upload list and the read-back use;
+      #   * the filter must be THIS FILE's, because `release.yml` is taken from the ref the workflow
+      #     was dispatched on, not from the tag. Calling a `refuse-dmg-assets` subcommand of the
+      #     tagged tree would be a check that an old tag simply does not have - it would die with
+      #     "unknown subcommand" instead of refusing the image by name, which is what the first
+      #     version of this step did.
+      #
+      # The loop below is therefore inline. It runs before the first download and long before
+      # `gh release create`, so a refusal costs no artifact download and no public write.
       - name: refuse a public contract that still carries a macOS DMG
         env:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          ./tooling/scripts/ci/release-artifacts.sh expected-assets \
-            --tag "$INPUT_TAG" --version "$RELEASE_VERSION" \
-            | ./tooling/scripts/ci/release-artifacts.sh refuse-dmg-assets
+          assets="$(./tooling/scripts/ci/release-artifacts.sh expected-assets \
+            --tag "$INPUT_TAG" --version "$RELEASE_VERSION")"
+          [ -n "$assets" ] || {
+            echo "FAIL: the contract derived from '$INPUT_TAG' is empty. An empty public set is a" >&2
+            echo "      broken tool tree, not a release whose download page happens to have no files." >&2
+            exit 1
+          }
+          printf '%s\n' "$assets"
+          dmgs=()
+          while IFS= read -r name; do
+            case "$name" in
+              *.[dD][mM][gG]) dmgs+=( "$name" ) ;;
+            esac
+          done <<< "$assets"
+          if [ "${#dmgs[@]}" -gt 0 ]; then
+            echo "FAIL: the contract of '$INPUT_TAG' still carries a macOS disk image:" >&2
+            printf '      %s\n' "${dmgs[@]}" >&2
+            echo "      The DMG is not a public asset of this product any more, so this recovery is" >&2
+            echo "      refused BEFORE the first public write. Recover that tag with the tooling tree" >&2
+            echo "      it was built with, or cut a new tag; do not widen this check." >&2
+            exit 1
+          fi
+          echo "PASS: the contract of '$INPUT_TAG' carries no macOS disk image"
 
       # Computed, never inferred inline. Anything that is not exactly `true` or
       # `false` fails here, so a malformed or missing input cannot reach the

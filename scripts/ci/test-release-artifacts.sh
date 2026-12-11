@@ -1397,10 +1397,10 @@ check_wf "release.yml passes no --macos-dmg* option" 0 "$count"
 # ...and the tagged-recovery entry must REFUSE a contract that still names an image, before the
 # first public write. Two assertions, because either alone is satisfiable by a workflow that does
 # the check in the wrong place: the guard is present, and it runs before `gh release create`.
-count="$(grep -v '^[[:space:]]*#' "$wf" | grep -c 'refuse-dmg-assets' || true)"
+count="$(grep -v '^[[:space:]]*#' "$wf" | grep -c 'still carries a macOS disk image' || true)"
 check_wf "release.yml runs the DMG-contract guard" 1 "$count"
-guard_line="$(grep -v '^[[:space:]]*#' "$wf" | grep -n 'refuse-dmg-assets' | head -1 | cut -d: -f1)"
-create_line="$(grep -n 'gh release create' "$wf" | head -1 | cut -d: -f1)"
+guard_line="$(grep -n 'refuse a public contract that still carries a macOS DMG' "$wf" | head -1 | cut -d: -f1)"
+create_line="$(grep -v '^[[:space:]]*#' "$wf" | grep -n 'gh release create' | head -1 | cut -d: -f1)"
 if [ -n "$guard_line" ] && [ -n "$create_line" ] && [ "$guard_line" -lt "$create_line" ]; then
   report "release.yml runs the DMG-contract guard before the first public write" 0 0 \
     "guard@$guard_line < create@$create_line"
@@ -2579,79 +2579,115 @@ full_expect_ok "full contract: the restored DMG stages again (control)" \
   macos-dmg --repo o/r --sha "$SHA" --version "$FULL_VERSION" \
     --out "$DMG_STAGE_ROOT" --interval 1 --timeout 10
 
-# --- refuse-dmg-assets: the tagged-recovery guard, before any public write -------------------
+# --- the tagged-recovery DMG guard: the WORKFLOW's own filter, over a REAL tag's contract ------
 #
-# A tagged recovery runs the TOOLING TREE OF THE TAG IT RECOVERS, so a tag cut before the DMG was
-# removed still derives a `.dmg` name from its own `public_asset_names`. `release.yml` therefore
-# reads the contract back with `expected-assets` and pipes it through `refuse-dmg-assets` BEFORE it
-# downloads anything. These cases pin all four answers: the production contract passes, the retired
-# public name is refused by name, an arbitrary image name is refused, and an empty contract is
-# refused (a tool tree that derives nothing is not a smaller release).
+# The guard has two halves with different owners, and the first version of this step got that
+# wrong: it piped the tagged tree's `expected-assets` into the tagged tree's own
+# `refuse-dmg-assets` subcommand, which a pre-removal tag does not have - so recovering such a tag
+# would have died with "unknown subcommand" instead of refusing the image by name.
 #
-# The mock `gh` records every invocation, so "nothing was written" is an assertion about the call
-# log rather than a claim: none of these cases may reach it.
-refuse_dir="$work/refuse-dmg"
-mkdir -p "$refuse_dir"
+# This case executes the step's `run:` body VERBATIM, taken out of release.yml, with:
+#
+#   * `./tooling/scripts/ci/release-artifacts.sh` replaced by a stub that prints an OLD contract -
+#     the one a tag cut before the removal derives, including the retired public DMG name;
+#   * the mock `gh` on PATH, so "no public write" and "no artifact download" are assertions about
+#     its call log rather than claims.
+#
+# The body is extracted rather than copied on purpose: a copy would pass forever while the workflow
+# drifted, which is the v0.1.8 fault in miniature.
+guard_dir="$work/guard"
+mkdir -p "$guard_dir/tooling/scripts/ci"
+awk '
+  /- name: refuse a public contract that still carries a macOS DMG/ { inside = 1; next }
+  inside && /^[[:space:]]*run: \|/ { body = 1; next }
+  body {
+    if ($0 ~ /^[[:space:]]*- name:/) exit
+    if ($0 ~ /^[^ ]/) exit
+    sub(/^          /, "")
+    print
+  }
+' "$wf" > "$guard_dir/step.sh"
+if [ -s "$guard_dir/step.sh" ] && grep -q 'still carries a macOS disk image' "$guard_dir/step.sh"; then
+  report "tagged-recovery guard: the step body was extracted from release.yml" 0 0 "$(grep -c . "$guard_dir/step.sh") lines"
+else
+  report "tagged-recovery guard: the step body was extracted from release.yml" 0 1 \
+    "extracted=$(grep -c . "$guard_dir/step.sh" 2>/dev/null || echo 0) lines"
+fi
+
+cat > "$guard_dir/tooling/scripts/ci/release-artifacts.sh" <<'STUB'
+#!/usr/bin/env bash
+# Stands in for the tooling tree OF THE TAG being recovered: prints the pre-removal contract.
+[ "$1" = "expected-assets" ] || { echo "stub: unexpected subcommand $1" >&2; exit 9; }
+printf '%s\n' \
+  "jiejie-sing-box-linux-amd64-v0.1.59.tar.gz" \
+  "jiejie-sing-box-macos-arm64-v0.1.59.tar.gz" \
+  "jiejie-libbox-apple-0.1.59.tar.gz" \
+  "Jiejiebox-v0.1.59-windows-x64.exe" \
+  "jiejiebox-macos-arm64-0.1.59-unsigned.dmg" \
+  "SHA256SUMS"
+STUB
+chmod +x "$guard_dir/tooling/scripts/ci/release-artifacts.sh"
+
 rm -f "$work/state/calls.log"
-
-run_gate_full expected-assets --tag "$FULL_TAG" --version "$FULL_VERSION" > "$refuse_dir/contract.txt" 2>&1
-if [ -s "$refuse_dir/contract.txt" ]; then
-  report "refuse-dmg-assets: the production contract was derived for the fixture" 0 0 "$(grep -c . "$refuse_dir/contract.txt") names"
+guard_rc=0
+( cd "$guard_dir" && env PATH="$work/bin:$PATH" MOCK_STATE="$work/state" MOCK_FIXTURES="$work/fixtures" \
+    INPUT_TAG=v0.1.59 RELEASE_VERSION=0.1.59 bash step.sh ) > "$guard_dir/old.out" 2>&1 || guard_rc=$?
+if [ "$guard_rc" -ne 0 ] && grep -q 'still carries a macOS disk image' "$guard_dir/old.out" \
+   && grep -q 'jiejiebox-macos-arm64-0.1.59-unsigned.dmg' "$guard_dir/old.out"; then
+  report "tagged-recovery guard: a pre-removal tag contract is refused by name" 0 0
 else
-  report "refuse-dmg-assets: the production contract was derived for the fixture" 0 1 "empty derivation"
-fi
-
-refuse_rc=0
-run_gate_full refuse-dmg-assets < "$refuse_dir/contract.txt" > "$refuse_dir/ok.out" 2> "$refuse_dir/ok.err" || refuse_rc=$?
-if [ "$refuse_rc" -eq 0 ] && cmp -s "$refuse_dir/contract.txt" "$refuse_dir/ok.out" \
-   && grep -q 'carries no macOS disk image' "$refuse_dir/ok.err"; then
-  report "refuse-dmg-assets: the production contract passes and is echoed unchanged" 0 0
-else
-  report "refuse-dmg-assets: the production contract passes and is echoed unchanged" 0 1 \
-    "rc=$refuse_rc out=$(tr '\n' ' ' < "$refuse_dir/ok.out" | cut -c1-160) err=$(tr '\n' ' ' < "$refuse_dir/ok.err" | cut -c1-160)"
-fi
-
-printf '%s\n' "jiejie-sing-box-linux-amd64-${FULL_TAG}.tar.gz" \
-  "jiejiebox-macos-arm64-${FULL_VERSION}-1a2b3c4-unsigned.dmg" "SHA256SUMS" > "$refuse_dir/old-contract.txt"
-refuse_rc=0
-run_gate_full refuse-dmg-assets < "$refuse_dir/old-contract.txt" > "$refuse_dir/old.out" 2>&1 || refuse_rc=$?
-if [ "$refuse_rc" -ne 0 ] && grep -q 'still carries a macOS disk image' "$refuse_dir/old.out" \
-   && grep -q 'jiejiebox-macos-arm64-'"${FULL_VERSION}"'-1a2b3c4-unsigned.dmg' "$refuse_dir/old.out"; then
-  report "refuse-dmg-assets: a pre-removal contract is refused and the image is named" 0 0
-else
-  report "refuse-dmg-assets: a pre-removal contract is refused and the image is named" 0 1 \
-    "rc=$refuse_rc out=$(tr '\n' ' ' < "$refuse_dir/old.out" | cut -c1-240)"
-fi
-
-printf '%s\n' "some-installer-${FULL_VERSION}.DMG" "SHA256SUMS" > "$refuse_dir/any-contract.txt"
-refuse_rc=0
-run_gate_full refuse-dmg-assets < "$refuse_dir/any-contract.txt" > "$refuse_dir/any.out" 2>&1 || refuse_rc=$?
-if [ "$refuse_rc" -ne 0 ] && grep -q 'some-installer-'"${FULL_VERSION}"'.DMG' "$refuse_dir/any.out"; then
-  report "refuse-dmg-assets: an arbitrary .dmg (any case) is refused by name" 0 0
-else
-  report "refuse-dmg-assets: an arbitrary .dmg (any case) is refused by name" 0 1 \
-    "rc=$refuse_rc out=$(tr '\n' ' ' < "$refuse_dir/any.out" | cut -c1-240)"
-fi
-
-: > "$refuse_dir/empty-contract.txt"
-refuse_rc=0
-run_gate_full refuse-dmg-assets < "$refuse_dir/empty-contract.txt" > "$refuse_dir/empty.out" 2>&1 || refuse_rc=$?
-if [ "$refuse_rc" -ne 0 ] && grep -q 'is empty' "$refuse_dir/empty.out"; then
-  report "refuse-dmg-assets: an empty contract is refused rather than passed vacuously" 0 0
-else
-  report "refuse-dmg-assets: an empty contract is refused rather than passed vacuously" 0 1 \
-    "rc=$refuse_rc out=$(tr '\n' ' ' < "$refuse_dir/empty.out" | cut -c1-240)"
+  report "tagged-recovery guard: a pre-removal tag contract is refused by name" 0 1 \
+    "rc=$guard_rc out=$(tr '\n' ' ' < "$guard_dir/old.out" | cut -c1-240)"
 fi
 
 if [ ! -s "$work/state/calls.log" ]; then
-  report "refuse-dmg-assets: the guard makes no public write (no gh invocation)" 0 0
+  report "tagged-recovery guard: the refusal downloads nothing and writes nothing" 0 0
 else
-  report "refuse-dmg-assets: the guard makes no public write (no gh invocation)" 0 1 \
+  report "tagged-recovery guard: the refusal downloads nothing and writes nothing" 0 1 \
     "gh calls: $(tr '\n' ' ' < "$work/state/calls.log" | cut -c1-200)"
 fi
 
-# ---------------------------------------------------------------------------
-# Case 14: an UNSIGNED Apple artifact is verified structurally, never skipped
+# The same body, pointed at the CURRENT contract, must pass and print the whole list: the guard is
+# a filter, not a blanket refusal of tagged recoveries.
+cat > "$guard_dir/tooling/scripts/ci/release-artifacts.sh" <<'STUB'
+#!/usr/bin/env bash
+[ "$1" = "expected-assets" ] || { echo "stub: unexpected subcommand $1" >&2; exit 9; }
+printf '%s\n' \
+  "jiejie-sing-box-linux-amd64-v0.1.60.tar.gz" \
+  "jiejie-libbox-apple-0.1.60.tar.gz" \
+  "Jiejiebox-v0.1.60-windows-x64.exe" \
+  "SHA256SUMS"
+STUB
+chmod +x "$guard_dir/tooling/scripts/ci/release-artifacts.sh"
+guard_rc=0
+( cd "$guard_dir" && env PATH="$work/bin:$PATH" MOCK_STATE="$work/state" MOCK_FIXTURES="$work/fixtures" \
+    INPUT_TAG=v0.1.60 RELEASE_VERSION=0.1.60 bash step.sh ) > "$guard_dir/new.out" 2>&1 || guard_rc=$?
+if [ "$guard_rc" -eq 0 ] && grep -q 'carries no macOS disk image' "$guard_dir/new.out" \
+   && [ "$(grep -c . "$guard_dir/new.out")" -ge 5 ]; then
+  report "tagged-recovery guard: the current contract passes and is printed" 0 0
+else
+  report "tagged-recovery guard: the current contract passes and is printed" 0 1 \
+    "rc=$guard_rc out=$(tr '\n' ' ' < "$guard_dir/new.out" | cut -c1-200)"
+fi
+
+# An empty contract is refused rather than passing vacuously: a tool tree that derives no asset is
+# not a smaller release.
+cat > "$guard_dir/tooling/scripts/ci/release-artifacts.sh" <<'STUB'
+#!/usr/bin/env bash
+exit 0
+STUB
+chmod +x "$guard_dir/tooling/scripts/ci/release-artifacts.sh"
+guard_rc=0
+( cd "$guard_dir" && env PATH="$work/bin:$PATH" MOCK_STATE="$work/state" MOCK_FIXTURES="$work/fixtures" \
+    INPUT_TAG=v0.1.60 RELEASE_VERSION=0.1.60 bash step.sh ) > "$guard_dir/empty.out" 2>&1 || guard_rc=$?
+if [ "$guard_rc" -ne 0 ] && grep -q 'is empty' "$guard_dir/empty.out"; then
+  report "tagged-recovery guard: an empty tag contract is refused" 0 0
+else
+  report "tagged-recovery guard: an empty tag contract is refused" 0 1 \
+    "rc=$guard_rc out=$(tr '\n' ' ' < "$guard_dir/empty.out" | cut -c1-200)"
+fi
+
+# ---------------------------------------------------------------------------# Case 14: an UNSIGNED Apple artifact is verified structurally, never skipped
 # ---------------------------------------------------------------------------
 #
 # The script this exercises used to print `SKIP` and exit 0 in unsigned mode BEFORE it looked at the
