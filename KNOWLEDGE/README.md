@@ -6,7 +6,8 @@
 | 身份 | 当前值 | 说明 |
 | --- | --- | --- |
 | **公开版**（public release） | `v0.1.60` | 最新对外正式版：tag `v0.1.60`（annotated `f57846e13`）→ 剥离 `a46a30cb8`，发布于 2026-12-09T19:39:21Z。上一版 `v0.1.59`。逐版索引与版本页见 [`releases/README.md`](releases/README.md) |
-| **当前验收目标**（current acceptance target：本知识库描述的候选） | 版本 `0.1.60`（`release/JIEJIE_VERSION`）；内核 `testing@33f5a8e563732ee6d884510168514b582f3b2a85`、Android `main@860f717414d4d298ec1172c421847dcdba915df1`、Apple pin `b56aaf78fecd551308b78bc6030560e3fe24f611` | 已构建、已核验。注意：`v0.1.60` 现已作为正式版发布（tag 剥离 `a46a30cb8`，比本坐标晚 15 个提交，两者锁相同）；本行的 Apple pin 与 `BASELINE.md` 的 pin 表属于**树 tip 的当前消费**，不是那一版的发布内容，后者见 [`releases/v0.1.60.md`](releases/v0.1.60.md) |
+| **当前验收目标（快照）**（current acceptance target：本知识库正文描述的候选） | 版本 `0.1.60`（`release/JIEJIE_VERSION`）；内核 `testing@33f5a8e563732ee6d884510168514b582f3b2a85`、Android `main@860f717414d4d298ec1172c421847dcdba915df1`、Apple `28d68283b97b2205b607fe0d47625435fba0d634` | **这一行是一个快照坐标**，三条都取该候选树上的值（与 `v0.1.60` tag 的锁相同，三条实测一致）。`v0.1.60` 已发布：tag `f57846e13` → 剥离 `a46a30cb8`，比本坐标晚 15 个提交。版本页见 [`releases/v0.1.60.md`](releases/v0.1.60.md) |
+| **树 tip 的当前消费**（不是快照） | 开工时 `origin/testing` = `be9468b04746a539a5dbf4e4fb05241a7e022985`；其中 Apple pin 已是 `b56aaf78fecd551308b78bc6030560e3fe24f611` | 这一档随分支移动，**不属于**上面那个快照；`BASELINE.md` 的 pin 表记录的就是这一档。不要把它的 pin 读成"那一版发布了什么" |
 | **核验范围**（verified scope） | 五项内核判据（U10 / F12·F10 / H3-08 / R1-02 / F01）经独立复核通过；Android 双 ABI 装配与消费入口经定向复审通过 | 范围之外的一律按未验处理，见下 |
 | **生产基线**（production baseline：模块校准的历史点） | `0.1.45` 源码目标 `3032ca5199dbd151be0b2cd006fba191b87cc1e8`；`v0.1.47`–`v0.1.59` 的模块级校准（2026-12-02 窗口） | 归档性质，见本节之后的各历史窗口 |
 

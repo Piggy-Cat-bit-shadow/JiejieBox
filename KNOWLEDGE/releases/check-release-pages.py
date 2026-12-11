@@ -1,19 +1,28 @@
 #!/usr/bin/env python3
 """The version index, the version pages and git must name the same releases.
 
-What this checks (and nothing more - see `KNOWLEDGE/REFRESH.md` §43.4 for why that sentence is
-part of the deliverable):
+What this checks (and nothing more - see `KNOWLEDGE/REFRESH.md` §43.4 for why that sentence is part
+of the deliverable):
 
   * every row of the index's 正式发布 table names a tag that exists locally and carries the
     12-character stripped commit the row prints;
-  * every row's `对比基线` names a tag that exists, or is the documented first-release marker;
-  * every tag in `git tag --list 'v0.1*'` appears exactly once across the index and the
-    "no public release" table, so a new tag cannot be pushed without being classified;
+  * the 正式发布 table is in ascending version order, each row's `对比基线` is exactly the
+    *previous released row* (not merely some tag that exists), and the first row carries the
+    first-release marker;
+  * every release tag in scope appears exactly once across the two tables, and a tag is never
+    listed twice in either one - so a new tag cannot be pushed without being classified, and a
+    duplicate row is a failure rather than a harmless repeat;
   * every `版本页` link resolves to a file in this directory;
   * every version page's header states the tag, the stripped commit and the six required fields,
     and the tag/commit it states agree with git;
   * every relative markdown link in this directory resolves, and every `#anchor` resolves to a
     heading in the target file.
+
+**Scope is derived, never hardcoded.** The scope is the tag line the tree's own version authority
+names: `release/JIEJIE_VERSION` = `X.Y.Z` puts every `vX.Y*` tag in scope. A literal `v0.1*` would
+silently skip the day this project ships 1.0; this rule follows the tree instead. Tags outside that
+line are upstream sing-box product tags - they are printed as a count so the drift stays visible,
+not hidden.
 
 What it does NOT check: whether the published release exists on GitHub, whether a page's prose is
 true, whether a dependency pin equals the tag's lock, or whether the overview is complete. Those are
@@ -34,13 +43,14 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 README = "README.md"
 TEMPLATE = "TEMPLATE.md"
-SCREENS = (README, TEMPLATE)
 
 ROW = re.compile(r"^\|\s*(.+?)\s*\|(.*)\|\s*$")
 SHA12 = re.compile(r"`([0-9a-f]{12})`")
 LINK = re.compile(r"\[([^\]]*)\]\(([^)]+)\)")
-TAG_CELL = re.compile(r"^`?(v0\.[0-9.]+)`?$")
+TAG_CELL = re.compile(r"^`?(v\d+(?:\.\d+)*)`?$")
+TAG_NAME = re.compile(r"^v\d+(?:\.\d+)*$")
 HEADING = re.compile(r"^#{1,6}\s+(.*)$")
+VERSION_ROW = re.compile(r"^\|\s*`(\d+(?:\.\d+)*)`\s*\|")
 
 
 class InputError(Exception):
@@ -74,6 +84,10 @@ def tag_of(line):
     return None
 
 
+def version_key(tag):
+    return tuple(int(part) for part in tag.lstrip("v").split("."))
+
+
 def slug(heading):
     """GitHub's heading anchor: lowercase, punctuation dropped, spaces -> '-'."""
     text = heading.strip().lower()
@@ -100,10 +114,9 @@ def read(path):
 
 def section(text, title):
     """The body of the `## <title>` section, up to the next level-2 heading."""
-    lines = text.splitlines()
     body = []
     inside = False
-    for line in lines:
+    for line in text.splitlines():
         if line.startswith("## "):
             inside = title in line
             continue
@@ -121,25 +134,48 @@ def main(argv):
     problems = []
     counts = {}
 
-    tags = set(git(repo, "tag", "--list", "v0.1*").split()) if git(repo, "rev-parse", "--git-dir") else set()
+    if not git(repo, "rev-parse", "--git-dir"):
+        raise InputError("no repository at %s" % repo)
+    try:
+        tree_version = read(os.path.join(repo, "release", "JIEJIE_VERSION")).strip()
+    except InputError:
+        raise InputError("release/JIEJIE_VERSION is missing; it is what defines the tag scope")
+    parts = tree_version.split(".")
+    if len(parts) < 2 or not all(part.isdigit() for part in parts):
+        raise InputError("release/JIEJIE_VERSION is %r, not x.y[.z]" % tree_version)
+    scope_line = "v%s.%s" % (parts[0], parts[1])
+
+    every_tag = {name for name in git(repo, "tag", "--list").split() if TAG_NAME.match(name)}
+    tags = {name for name in every_tag if name.startswith(scope_line + ".") or name == scope_line}
+    out_of_scope = len(every_tag) - len(tags)
     if not tags:
-        raise InputError("no v0.1* tags: is --repo a git checkout?")
+        raise InputError("no release tags on the %s line (release/JIEJIE_VERSION=%s)"
+                         % (scope_line, tree_version))
 
     index = read(os.path.join(directory, README))
-    classified = {}
-    sections = section(index, "2. 正式发布索引")
-    unreleased_sections = section(index, "3. 有 tag 但未有公开发布的版本")
-    if not sections or not unreleased_sections:
+    released_section = section(index, "2. 正式发布索引")
+    unreleased_section = section(index, "3. 有 tag 但未有公开发布的版本")
+    if not released_section or not unreleased_section:
         raise InputError("%s: the 正式发布索引 / 未公开发布 sections moved; update this check"
                          % README)
 
+    classified = {}
+
     # -- the public-release table -------------------------------------------------------------
-    released = 0
-    for line in sections.splitlines():
+    rows = []
+    for line in released_section.splitlines():
         tag = tag_of(line)
         if tag is None:
             continue
-        columns = cells(line)
+        rows.append((line, cells(line), tag))
+    counts["released rows"] = len(rows)
+
+    previous = None
+    for position, (line, columns, tag) in enumerate(rows):
+        if tag in classified:
+            problems.append("%s: %s is classified twice" % (README, tag))
+            continue
+        classified[tag] = "released"
         if tag not in tags:
             problems.append("%s: index names tag %s, which does not exist" % (README, tag))
             continue
@@ -153,14 +189,24 @@ def main(argv):
         elif not stripped.startswith(row_sha.group(1)):
             problems.append("%s: %s peels to %s, the row prints %s"
                             % (README, tag, stripped[:12], row_sha.group(1)))
+
         baseline = columns[4] if len(columns) > 4 else ""
-        base_tag = re.search(r"`(0\.[0-9.]+)`", baseline)
-        if base_tag is None:
+        base_named = re.search(r"`v?(\d+(?:\.\d+)*)`", baseline)
+        if previous is None:
             if "首个正式发布" not in baseline:
-                problems.append("%s: %s row has no usable 对比基线 (%r)" % (README, tag, baseline))
-        elif "v" + base_tag.group(1) not in tags:
-            problems.append("%s: %s row compares against %s, which is not a tag"
-                            % (README, tag, base_tag.group(1)))
+                problems.append("%s: the first release row must carry the 首个正式发布 marker, "
+                                "it says %r" % (README, baseline))
+        elif base_named is None:
+            problems.append("%s: %s states no 对比基线 (%r)" % (README, tag, baseline))
+        elif base_named.group(1) != previous.lstrip("v"):
+            problems.append("%s: %s compares against %s, but the previous released row is %s - "
+                            "a baseline must be the previous release, not any tag"
+                            % (README, tag, base_named.group(1), previous))
+        if position and version_key(tag) <= version_key(rows[position - 1][2]):
+            problems.append("%s: %s is not after %s; the table must be in release order"
+                            % (README, tag, rows[position - 1][2]))
+        previous = tag
+
         page = columns[6] if len(columns) > 6 else ""
         page_link = re.search(r"\((v[0-9.]+\.md)\)", page)
         if page_link:
@@ -172,18 +218,20 @@ def main(argv):
         elif "INDEXED-ONLY" not in page:
             problems.append("%s: %s row has no page and no INDEXED-ONLY status (%r)"
                             % (README, tag, page))
-        if tag in classified:
-            problems.append("%s: %s is classified twice" % (README, tag))
-        classified[tag] = "released"
-        released += 1
-    counts["released rows"] = released
 
     # -- the no-public-release table ----------------------------------------------------------
     early = 0
-    for line in unreleased_sections.splitlines():
+    for line in unreleased_section.splitlines():
         tag = tag_of(line)
         if tag is None:
             continue
+        if not TAG_NAME.match(tag):
+            continue
+        early += 1
+        if tag in classified:
+            problems.append("%s: %s appears in both tables (or twice in one)" % (README, tag))
+            continue
+        classified[tag] = "unreleased"
         if tag not in tags:
             problems.append("%s: 未公开发布 table names %s, which does not exist" % (README, tag))
             continue
@@ -191,8 +239,6 @@ def main(argv):
         row_sha = SHA12.search(line)
         if row_sha is None or not stripped.startswith(row_sha.group(1)):
             problems.append("%s: %s row's commit does not match git" % (README, tag))
-        classified[tag] = "unreleased"
-        early += 1
     counts["unreleased rows"] = early
 
     for tag in sorted(tags):
@@ -247,16 +293,19 @@ def main(argv):
     counts["links resolved"] = checked
 
     print("release pages")
+    print("  scope             : %s*  (from release/JIEJIE_VERSION = %s)" % (scope_line, tree_version))
+    print("  tags in scope     : %d" % len(tags))
+    print("  tags out of scope : %d  (upstream product line, not this project's releases)" % out_of_scope)
     for key in sorted(counts):
-        print("  %-16s %s" % (key + ":", counts[key]))
+        print("  %-18s %s" % (key + ":", counts[key]))
     if problems:
         print()
         for problem in problems:
             print("FAIL: %s" % problem)
         print("\nFAILED: %d stated fact(s) do not hold." % len(problems))
         return 1
-    print("\nPASS: every tag is classified once, every row's commit and baseline match git, "
-          "every page states its identity, and every link resolves.")
+    print("\nPASS: every release tag is classified once, every row's commit and baseline match git "
+          "and its release order, every page states its identity, and every link resolves.")
     return 0
 
 

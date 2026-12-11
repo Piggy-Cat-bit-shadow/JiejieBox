@@ -947,14 +947,16 @@ DEFAULT_BUILD_TAGS_OTHERS … the same list with with_naive_outbound removed
     证据；此后工作流在安装步骤加了 `mkdir -p`（`apple-testflight.yml` 的 install 步骤），该目录问题已修。
 - **Satelite 与内核的版本一致性由人工保证**：`coreCommit` 是发版前手填的内核剥离 SHA，没有门禁校验它等于
   对应 tag 的剥离 SHA；本轮靠回读 `build-info.json` 才发现一致。
-- **macOS DMG 的包内版本串不是 `0.1.60`**：`scripts/ci/build-macos-dmg.sh` **不传** `MARKETING_VERSION` /
+- **macOS DMG 的包内版本串不是 `0.1.60`（v0.1.60 的历史发布身份缺陷，已确认）**：**正式构建日志**
+  （job `148595783446`，属 run `48383782368`）直接读出 `CFBundleShortVersionString=1.15.0-alpha.13`、
+  `CFBundleVersion=10`。源码侧同证：`scripts/ci/build-macos-dmg.sh` **不传** `MARKETING_VERSION` /
   `CURRENT_PROJECT_VERSION`（`git grep` 在该脚本里无命中），只检查 `CFBundleShortVersionString`/`CFBundleVersion`
   **存在**；而 Apple 客户端工程的 8 个构建配置里 `MARKETING_VERSION = "1.15.0-alpha.13"`、
   `CURRENT_PROJECT_VERSION = 10`。所以 `jiejiebox-macos-arm64-0.1.60-unsigned.dmg` 的文件名是发布号、
   **包内 app 的版本串是上游基线号**。对照组：`build-ios-ipa.sh`、`build-ios-testflight.sh`、
   `build-macos-testflight.sh` 都显式传 `MARKETING_VERSION`，`scripts/experiment/build-ios-selfsign-ipa.sh`
   还留着"当初没传、产物版本是错的"的注释——同一类缺陷。
-  下一步：在构建脚本里传入版本后重发，或先在 macOS 上回读确认，再决定是否作为已知偏差接受。
+  下一步：在构建脚本里传入版本后**重发**；已发布的 0.1.60 按历史缺陷记录，不改写产物描述。
 
 ## Follow-up
 

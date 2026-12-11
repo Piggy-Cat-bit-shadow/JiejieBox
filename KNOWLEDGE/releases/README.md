@@ -180,3 +180,27 @@ NOT-A-RELEASE 不是本仓发布（例如继承来的上游 tag）
    （tag → 剥离 SHA、附件、运行），否则状态只能是 `PARTIAL`。
 4. **每条结论带证据**：`commit 短SHA` + `路径`，或 `gh` 命令 + `run id`。行号只在「截至某提交」的陈述里出现（§43.1）。
 5. **索引与真相同步**：索引表由 GitHub Releases 与本地 tag 生成；发现不一致时先修索引，再修结论。
+
+---
+
+## 7. 复核命令（只读，可在任意 checkout 上跑）
+
+```sh
+# 1) 结构与身份：每个在范围 tag 都被分类一次、行内 SHA 与 git 一致、对比基线就是上一正式发布、页首字段齐、链接可达
+python KNOWLEDGE/releases/check-release-pages.py
+```
+
+**它的范围是派生的，不是写死的**：`release/JIEJIE_VERSION = X.Y.Z` 把 `vX.Y*` 全部纳入范围（当前 `0.1` →
+57 个 tag），并把上游 sing-box 产品线的其余 tag 打印成「out of scope」计数（当前 160 个 `v1.x`）。
+项目升到 1.0 时范围自动变成 `v1.x*`——这就是它不写 `v0.1*` 的原因。
+
+**它必须会红，否则等于没查。** 四个负控，逐条手工可复现（每条约 10 秒）：
+
+| # | 破坏什么 | 期望报错片段 |
+|---|---|---|
+| 1 | 移走任意一个版本页（如 `v0.1.60.md`） | `… which is missing` |
+| 2 | 在「有 tag 但未有公开发布」表里复制一行 | `appears in both tables` |
+| 3 | 把某行的「对比基线」改成另一个**存在**的 tag | `a baseline must be the previous release` |
+| 4 | `git tag v0.1.61 HEAD`（同一条线上新 tag、索引里没有） | `is in neither table`（跑完记得 `git tag -d`） |
+
+2026-12-12 实测：四条都按期望变红，恢复后 PASS（脚本与输出见交付包 `证据/`）。
