@@ -1713,7 +1713,49 @@ func (c *CommandClient) TailscaleLogout(endpointTag string) error {
 	return nil
 }
 
+// APIVersionTailscaleReauthenticate is the API version that introduced
+// `TailscaleReauthenticate`. `daemon.APIVersion` moved from 4 to 5 in the commit that added the
+// Tailscale re-authentication RPCs, so 5 is the first daemon that can answer it.
+const APIVersionTailscaleReauthenticate = 5
+
+// requireAPIVersion refuses an operation the connected daemon does not implement, by MINIMUM
+// VERSION rather than by inspecting the gRPC status afterwards.
+//
+// # Why a version gate and not "call it and see"
+//
+// A daemon that predates a method answers UNIMPLEMENTED, and that reaches the caller as an error -
+// so the operation "fails" either way. The difference is what the user is told and what the caller
+// can do about it. `rpc error: code = Unimplemented desc = unknown service daemon.StartedService`
+// reads as a broken installation, and the code has to be parsed out of a string to tell it apart
+// from a real failure; "tailscale reauthenticate requires API version 5, the connected daemon
+// reports 4" names the pairing and the upgrade.
+//
+// The version is a property of the CONNECTION, and every call already re-establishes one, so this
+// asks the daemon that is about to serve the call rather than a value cached at process start.
+// That is what makes it per-operation: a caller that never uses an API-5 operation pays nothing,
+// and one that does pays a single `GetVersion` round trip.
+//
+// # Why not a blanket gate in callWithResult
+//
+// Most operations predate the oldest daemon this product supports, and gating them all would turn a
+// useful diagnostic into a compatibility break: a daemon that reports 0 (or nothing) would suddenly
+// be refused operations it has always served.
+func (c *CommandClient) requireAPIVersion(minimum int32, operation string) error {
+	current, err := c.GetAPIVersion()
+	if err != nil {
+		return E.Cause(err, "check API version for ", operation)
+	}
+	if current < minimum {
+		return E.New(operation, " requires API version ", minimum,
+			", the connected daemon reports ", current)
+	}
+	return nil
+}
+
 func (c *CommandClient) TailscaleReauthenticate(endpointTag string) error {
+	if err := c.requireAPIVersion(APIVersionTailscaleReauthenticate, "tailscale reauthenticate"); err != nil {
+		return err
+	}
 	_, err := callWithResult(c, func(ctx context.Context, client daemon.StartedServiceClient) (*emptypb.Empty, error) {
 		return client.TailscaleReauthenticate(ctx, &daemon.TailscaleReauthenticateRequest{
 			EndpointTag: endpointTag,

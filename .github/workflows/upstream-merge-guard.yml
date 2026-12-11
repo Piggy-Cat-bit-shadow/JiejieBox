@@ -34,8 +34,17 @@ on:
         type: string
       disposition:
         description: 'Path to the disposition ledger markdown'
+        # REQUIRED, with no default. The default used to be
+        # `docs/fork/upstream-sync-disposition-2026-11-29.md`, a path that does not exist in this
+        # repository and never has, so a dispatcher who accepted the default got "disposition ledger
+        # not found" from a file the workflow itself had invented. A gate whose default input cannot
+        # exist teaches people to ignore its first failure.
+        #
+        # There is NO `DISPOSITION-*.md` ledger in the tree today, so this workflow cannot run until
+        # one is written for a frozen F0..U0 range. That is recorded as the remaining half of
+        # NEW-E-05: the guard is wired and refuses a missing ledger, but the input it needs has to be
+        # produced before it can gate a merge or a pull request.
         required: true
-        default: 'docs/fork/upstream-sync-disposition-2026-11-29.md'
         type: string
       audit_only:
         description: 'Read the state without requiring the merge to exist'

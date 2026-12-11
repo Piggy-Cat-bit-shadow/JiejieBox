@@ -488,6 +488,51 @@ def report_rows(result, lock, record, manifest):
     return rows
 
 
+# -- the remote readback (NEW-E-02) --------------------------------------------
+#
+# `evaluate` judges the RECORD against ITSELF. It checks that a tip is a full 40-hex commit and that
+# `identical` really means pin == tip - but "the branch tip" is a claim about a REMOTE, and a record
+# cannot confirm its own claim. A tip that was copied correctly on the day and never refreshed is
+# still internally consistent, which is the state this gate found: rows named tips that were commits
+# behind, and nothing failed.
+#
+# So this comparison asks the remote. It is opt-in because it needs network and the push gate runs
+# offline; when it runs, a recorded tip that is not the branch's current tip is a FAILURE, because the
+# record would be stating something it never observed.
+#
+# `not-compared` rows are skipped: they declare, with a reason that `evaluate` already requires, that
+# no tip was observed at all. Inventing one here would be worse than recording none.
+def verify_remote_tips(record):
+    problems = []
+    for row in record.get("observed_tips") or []:
+        if row.get("relation") == REL_NOT_COMPARED:
+            continue
+        slug = row.get("repo") or ""
+        branch = row.get("branch") or ""
+        tip = row.get("tip") or ""
+        url = "https://github.com/%s" % slug
+        completed = subprocess.run(["git", "ls-remote", "--heads", url, "refs/heads/%s" % branch],
+                                   capture_output=True, text=True, encoding="utf-8")
+        if completed.returncode != 0:
+            tail = (completed.stderr or "").strip().splitlines()
+            problems.append("%s: the remote readback failed, so the recorded tip is unverified: %s"
+                            % (slug, tail[-1] if tail else "git ls-remote exited non-zero"))
+            continue
+        remote = ""
+        for line in completed.stdout.splitlines():
+            parts = line.split()
+            if len(parts) == 2 and parts[1] == "refs/heads/%s" % branch:
+                remote = parts[0]
+        if not remote:
+            problems.append("%s: refs/heads/%s does not exist on the remote, so no observed tip for "
+                            "it can be right" % (slug, branch))
+        elif remote != tip:
+            problems.append("%s: the record says %s is the tip of %s, but the remote says %s; the "
+                            "observation is stale and must be refreshed, not left in place"
+                            % (slug, tip[:12], branch, remote[:12]))
+    return problems
+
+
 def main(argv):
     parser = argparse.ArgumentParser(prog="check-pin-runs.py",
                                      description="Bind the release pins to executed runs.")
@@ -498,6 +543,9 @@ def main(argv):
     parser.add_argument("--json", default="", help="write the report as JSON here")
     parser.add_argument("--fetch-missing", action="store_true",
                         help="fetch recorded commits this checkout lacks (depth 1) before judging")
+    parser.add_argument("--verify-tips", action="store_true",
+                        help="also compare each observed tip with its branch tip on the remote "
+                             "(git ls-remote); needs network, so it is off by default")
     args = parser.parse_args(argv)
 
     repo = os.path.abspath(args.repo)
@@ -509,6 +557,9 @@ def main(argv):
     manifest = load_json(os.path.join(repo, MANIFEST_PATH), "the dependency manifest")
 
     result = evaluate(repo, lock, record, manifest, fetch_missing=args.fetch_missing)
+    if args.verify_tips:
+        tips = verify_remote_tips(record)
+        result["problems"].extend(tips)
 
     say("pin -> executed-run binding")
     say("  lock    : %s (release %s)" % (args.lock, lock.get("release_version") or "-"))
