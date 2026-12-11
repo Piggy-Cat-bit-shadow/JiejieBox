@@ -146,6 +146,12 @@ jobs:
     uses: ./.github/workflows/client-apple.yml
     with:
       apple_client_sha: ${{ needs.freeze.outputs.apple_sha }}
+      # The macOS GUI DMG is not a public Release asset any more, so the release does not ask for
+      # it: the Apple run still builds Libbox, the iOS package and the self-sign IPA, and it keeps
+      # the DMG available through the workflow's own dispatch for local acceptance. Removing the
+      # image from the asset contract without this switch would leave the release waiting for an
+      # artifact it no longer publishes.
+      build_macos: false
     # Same reason as `macos` above, and the same refusal of `inherit`: this workflow needs the
     # selector's token and nothing else.
     secrets:

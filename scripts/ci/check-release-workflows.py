@@ -144,10 +144,15 @@ def check_release():
 
     report("release.yml: stages the desktop installer",
            "release-artifacts.sh desktop" in text)
-    report("release.yml: stages the macOS DMG",
-           "release-artifacts.sh macos-dmg" in text)
-    report("release.yml: verifies the macOS DMG from its own record",
-           "--macos-dmg-dir" in text and "--macos-dmg-records" in text)
+    # The macOS GUI DMG is not a public Release asset any more. Both entries must say so by ABSENCE:
+    # no staging call, and no `--macos-dmg*` option handed to `verify`/`flatten`. Leaving either in
+    # place would put a file back in the upload set that `check-upload` now refuses, so the release
+    # could not publish at all - the failure would arrive on a tag, which is why it is asserted
+    # statically here as well as covered by the gate's own suite.
+    report("release.yml: does not stage a macOS DMG",
+           "release-artifacts.sh macos-dmg" not in text)
+    report("release.yml: passes no macOS DMG option to verify or flatten",
+           "--macos-dmg" not in text)
     report("release.yml: verifies the desktop installer's provenance",
            "--desktop-dir" in text and "--version" in text)
     report("release.yml: enforces the upload contract before publishing",
@@ -185,11 +190,10 @@ def check_release():
     report("release.yml: the publish step holds no second copy of the asset list",
            "Jiejiebox-v${version}-windows-x64.exe" not in publish_step
            and "jiejie-sing-box-linux-amd64-${tag}.tar.gz" not in publish_step)
-    # The macOS DMG's name is derived in `release-artifacts.sh` (from the version) and nowhere
-    # else. A literal here - in the publish step or anywhere in the workflow - would be a second
-    # owner of that name, which is exactly how v0.1.8 shipped six assets against a contract of
-    # seven. The staging step finds the file by extension and `flatten` renames it, so this must
-    # stay zero.
+    # The macOS DMG is not in the contract, so no `.dmg` name may be spelled out here either: a
+    # literal is how a second authority over the asset list appears, which is exactly how v0.1.8
+    # shipped six assets against a contract of seven. It must stay zero now that the image is not
+    # published at all.
     report("release.yml: carries no literal macOS DMG asset name",
            "jiejiebox-macos-arm64-" not in text)
     # Read-back through the contract, by name, from the API - and asserted on the DRAFT before the

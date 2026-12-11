@@ -91,9 +91,11 @@ on:
       - "release/source-lock.json"
       - "scripts/ci/release-artifacts.sh"
       - "scripts/ci/test-release-artifacts.sh"
-      # The macOS DMG is a release asset. Its producer and its verifier are release-path inputs:
-      # a change to either must run this suite, because the release reads the image's name,
-      # structure, declared signing mode and hash from them.
+      # The macOS GUI DMG is no longer a release asset: `public_asset_names` derives no `.dmg`
+      # name and `check-upload` refuses one. These two files still trigger this suite because
+      # they remain Apple-pipeline inputs (`client-apple.yml` still builds and verifies the image)
+      # and because the gate suite still covers the `macos-dmg` development staging entry. What
+      # they can no longer do is change what a Release publishes.
       - "scripts/ci/build-macos-dmg.sh"
       - "scripts/ci/verify-apple-signed-artifact.sh"
       - "scripts/ci/lib.sh"
@@ -103,9 +105,9 @@ on:
       - "scripts/ci/test-desktop-release-version.py"
       - "scripts/ci/prepare-desktop-client.sh"
       - "scripts/ci/test-desktop-client-root.sh"
-      # The macOS native-TUN service installer is a release-path input: the DMG
-      # ships it, and a second run with the same owner is the supported upgrade.
-      # Both the installer and its behavioural suite must trigger this workflow.
+      # The macOS native-TUN service installer is still a release-path input through the macOS CLI
+      # job and the Apple image's payload, and a second run with the same owner is the supported
+      # upgrade. Both the installer and its behavioural suite must trigger this workflow.
       - "scripts/macos/install-tun-service.sh"
       - "scripts/ci/test-macos-service-install.sh"
       - "scripts/ci/check-desktop-source-identity.sh"

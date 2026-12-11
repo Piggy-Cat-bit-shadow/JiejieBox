@@ -18,9 +18,14 @@ parts still need a privileged Mac.
 
 ## Release variant
 
-The GitHub Release DMG is built from the Apple `SFM.Native` scheme (target
-`SFM.System`, compiled with `JIEJIE_NATIVE_TUN`) and is the native product by
-default. It does not need `-JiejieNativeTun`, and it does not create a
+The GitHub Release does **not** carry the native DMG. The Apple `SFM.Native` scheme (target
+`SFM.System`, compiled with `JIEJIE_NATIVE_TUN`) still builds the native product by default in
+`client-apple.yml`, and that job verifies the image, but the DMG was removed from the public asset
+contract: `public_asset_names` derives no `.dmg` name, both release entries call the Apple workflow
+with `build_macos: false`, and `check-upload` refuses any `.dmg` that reaches a staging directory.
+To get a native DMG, build it from the Apple job's own artifact (or locally with
+`scripts/ci/build-macos-dmg.sh`) - it is a verified build product, not a download on the Release
+page. It does not need `-JiejieNativeTun`, and it does not create a
 `NETunnelProviderManager`.
 
 | Identity | Native Release | SFM / TestFlight (NE) |

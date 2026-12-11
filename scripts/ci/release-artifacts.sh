@@ -8,8 +8,9 @@
 #   release-artifacts.sh evidence   --repo R --sha SHA --out FILE [--interval N] [--timeout N]
 #   release-artifacts.sh download   --repo R --plan FILE --dir DIR
 #   release-artifacts.sh macos-dmg  --repo R --sha SHA --version V --out DIR [--run ID]
-#   release-artifacts.sh verify     --dir DIR --sha SHA [--macos-dmg-dir DIR]
-#   release-artifacts.sh flatten    --plan FILE --dir DIR --out DIR --tag TAG [--macos-dmg FILE]
+#                                   (development entry; NOT part of the public asset contract)
+#   release-artifacts.sh verify     --dir DIR --sha SHA
+#   release-artifacts.sh flatten    --plan FILE --dir DIR --out DIR --tag TAG
 #   release-artifacts.sh publish-flag --dry-run VALUE
 #
 # `plan` and `evidence` answer two different release questions and both must pass before
@@ -71,15 +72,18 @@ note() { printf '%s\n' "$*"; }
 #
 #   from a target workflow   linux-amd64, macos-arm64, windows-core-amd64, android-arm64 tarballs,
 #                            and the Apple Libbox bundle (`kind=xcframework-manifest`)
-#   staged separately        the Windows desktop installer (see `desktop`), the macOS DMG
-#                            (see `macos-dmg`)
+#   staged separately        the Windows desktop installer (see `desktop`)
 #
-# The DMG belongs to the Apple target: with `RELEASE_EXTRA_PLATFORMS=false` (the unit fixtures)
-# there is no Apple target, so there is no Libbox bundle and no DMG - the default target set is not
-# the product, as the paragraph below says. Both release workflows set the variable true, and both
-# now require the DMG by name: a release that staged eight Apple/Windows/Linux assets but silently
-# omitted the one macOS installer users actually download is the incomplete release, not a smaller
-# one.
+# The macOS GUI DMG is NOT in this contract. It is still built and verified by the Apple
+# workflow (`client-apple.yml` -> `build-macos-dmg.sh` / `verify-apple-signed-artifact.sh`), and
+# `macos-dmg` below still stages one for development, but it is no longer a public Release asset:
+# this contract, `flatten`, `check-upload`, `publish-args`, `expected-assets` and the published
+# read-back all carry it nowhere, and `check-upload` refuses any `.dmg` that reaches a staging
+# directory. Re-adding it is a product decision that needs its own candidate and evidence.
+#
+# The Apple target still owns the Libbox bundle: with `RELEASE_EXTRA_PLATFORMS=false` (the unit
+# fixtures) there is no Apple target, so there is no Libbox bundle either - the default target set
+# is not the product, as the paragraph below says. Both release workflows set the variable true.
 #
 # `TARGET_WORKFLOWS` below holds two of the four workflow targets by DEFAULT, which is a
 # fixture-focus decision and not the product contract: the unit fixtures build two products so
@@ -1151,7 +1155,11 @@ $(printf '      %s\n' $leftover)
 # macos-dmg
 # ---------------------------------------------------------------------------
 #
-# Stages the macOS DMG, which is a public deliverable and not a tarball product.
+# Stages the macOS DMG for a DEVELOPER. It is not a public Release asset and it is not called by
+# either release workflow: `public_asset_names` derives no `.dmg` name, `verify`/`flatten` take no
+# image, and `check-upload` refuses one that reaches a staging directory. The image is still built
+# and verified by client-apple.yml on the Mac; this command exists so the same download-and-split
+# logic can be exercised locally without an Apple runner.
 #
 # # Where it comes from
 #
@@ -1483,26 +1491,6 @@ PY
   return 0
 }
 
-# check_udif_image <file>
-#
-# A DMG is a UDIF image: a 512-byte trailer whose first four bytes are 'koly'. This is the cheapest
-# structure check that reads the FILE instead of its name, and it works on a host with no hdiutil -
-# which is the point. The release gate runs on Linux and must not report having verified an image it
-# never opened; `verify-apple-signed-artifact.sh` does the macOS-only half on the Mac that built it.
-check_udif_image() {
-  local file="$1" size magic
-  size="$(wc -c < "$file" | tr -d ' ')"
-  [ "$size" -gt 512 ] || { echo "FAIL: $(basename "$file") is $size bytes, too small to be a disk image" >&2; return 1; }
-  # `od -j` rather than `tail | od`: a pipeline that ends early raises SIGPIPE, which `pipefail`
-  # reports as a failure of the check rather than of the image.
-  magic="$(od -An -tx1 -j $((size - 512)) -N 4 "$file" | tr -d ' \n')"
-  [ "$magic" = "6b6f6c79" ] || {
-    echo "FAIL: $(basename "$file") has no UDIF trailer (last-block magic '${magic}', want '6b6f6c79' = koly), so it is not a disk image" >&2
-    return 1
-  }
-  return 0
-}
-
 # count_files <find args...> - prints the number of matches, 0 when there are none.
 count_files() {
   local n
@@ -1806,131 +1794,11 @@ verify_desktop() {
   note "PASS: desktop $expected_name verified against $declared_sha (version $declared_version)"
 }
 
-# verify_macos_dmg <staged dir> <sha> <version> [records dir]
-#
-# The macOS DMG is verified from the image's own STRUCTURE and from the build record its workflow
-# wrote, not from its file name. What is provable here:
-#
-#   * exactly one image, and its name is the producer's name for THIS version;
-#   * non-empty, and a real UDIF image (koly trailer), not a renamed file;
-#   * the recorded parent commit is the commit being released, and the recorded version is the
-#     release version;
-#   * the recorded signing mode is `unsigned` - which is what the public name says, so a signed
-#     image cannot be published under a name that misdescribes it - and `notarized: no`;
-#   * the producer's SHA256SUMS-MACOS-APP.txt names this image and hashes the bytes on disk.
-#
-# What is NOT provable here, and is therefore RECORDED AS NOT EXECUTED rather than implied by a
-# green release: mounting the image, reading the application bundle inside it, checking the
-# architecture of its executable and asking codesign what signed it. Those need macOS. The
-# producer's own `macos` job runs `scripts/ci/verify-apple-signed-artifact.sh macos-dmg` on the
-# image it just built, and BUILD-INFO-MACOS-APP.txt is the record that step produced.
-verify_macos_dmg() {
-  local staged="$1" sha="$2" version="$3" records="${4:-}"
-  [ -n "$records" ] || records="$staged"
-
-  note "--- macos/arm64 ($MACOS_DMG_WORKFLOW dmg)"
-
-  local dmgs count
-  dmgs="$(find "$staged" -type f -name '*.dmg')"
-  count="$(printf '%s\n' "$dmgs" | grep -c . || true)"
-  [ "$count" -eq 1 ] || die \
-    "the macOS DMG staging tree holds $count .dmg file(s), expected exactly 1:
-$(printf '      %s\n' ${dmgs:-<none>})
-      A missing image is a release without the macOS installer users download; a second one has no
-      name in the contract."
-  local dmg="$dmgs" name
-  name="$(basename "$dmg")"
-  # The staged name is the PRODUCER's, and it must carry THIS release's version. `flatten` renames
-  # it to the contract name, so a mismatch here means the artifact came from another release or is
-  # a file the contract has never heard of - both refused BY NAME rather than by count.
-  case "$name" in
-    "jiejiebox-macos-arm64-${version}-"*"-unsigned.dmg") ;;
-    *) die \
-      "the staged DMG '$name' is not a name this release derives.
-      Expected jiejiebox-macos-arm64-${version}-<commit>-unsigned.dmg - the producer's name for this
-      version. The release publishes it as $(macos_dmg_asset_name "$version"); anything else is not
-      this product." ;;
-  esac
-
-  local size digest
-  size="$(wc -c < "$dmg" | tr -d ' ')"
-  [ "$size" -gt 0 ] || die "$name is empty (0 bytes)"
-  check_udif_image "$dmg" || die "$name is not a UDIF disk image"
-
-  # ---- the build record: commit, version, platform and the DECLARED signing mode --------------
-  #
-  # The field names are the ones `BUILD-INFO-MACOS-APP.txt` actually carries, with a colon and
-  # padded values: "parent_sha:             <sha>". Read with one pattern, not with a prose parse.
-  local record count_record
-  record="$(find "$records" -type f -name 'BUILD-INFO-MACOS-APP*.txt')"
-  count_record="$(printf '%s\n' "$record" | grep -c . || true)"
-  [ "$count_record" -eq 1 ] || die \
-    "expected exactly 1 BUILD-INFO-MACOS-APP*.txt under '$records', found $count_record. The record
-      is what declares this image's signing mode; a file name is not provenance."
-  record="$(printf '%s\n' "$record")"
-
-  dmg_field() { sed -n "s/^$1:[[:space:]]\{1,\}//p" "$record" | head -1; }
-
-  local declared_sha declared_version declared_platform declared_arch declared_mode declared_notarized
-  declared_sha="$(dmg_field parent_sha)"
-  declared_version="$(dmg_field version)"
-  declared_platform="$(dmg_field platform)"
-  declared_arch="$(dmg_field arch)"
-  declared_mode="$(dmg_field signing_mode)"
-  declared_notarized="$(dmg_field notarized)"
-
-  [ -n "$declared_sha" ] || die "$record has no parent_sha line"
-  [ "$declared_sha" = "$sha" ] || die \
-    "the macOS DMG was built from parent commit $declared_sha, but this release is $sha."
-  [ "$declared_version" = "$version" ] || die \
-    "the macOS DMG build record says version '$declared_version', expected '$version'."
-  [ "$declared_platform" = "macos" ] || die \
-    "the macOS DMG build record says platform '$declared_platform', expected 'macos'"
-  [ "$declared_arch" = "arm64" ] || die \
-    "the macOS DMG build record says arch '$declared_arch', expected 'arm64'"
-  [ "$declared_mode" = "unsigned" ] || die \
-    "the macOS DMG build record declares signing mode '$declared_mode'. The public asset is named
-      $(macos_dmg_asset_name "$version"), and that name is part of the contract: an image that
-      carries an Apple identity published under a name that says 'unsigned' would misdescribe what
-      a downloader gets. Build an unsigned image, or move the contract to the signed mode
-      deliberately - do not widen this check to make a release pass."
-  [ "$declared_notarized" = "no" ] || die \
-    "the macOS DMG build record says notarized '$declared_notarized', but the contract publishes an
-      unsigned, non-notarized image."
-
-  # ---- the producer's own manifest, read back against the staged bytes -----------------------
-  #
-  # `cmd_macos_dmg` already proved this before the split. It is repeated on the STAGED image because
-  # staging is a copy, and the point of a read-back is that it happens after the copy: a manifest
-  # that agreed with the download and not with what is about to be published would prove nothing.
-  local sum sum_name recorded_sha entries
-  sum="$(find "$records" -type f -name 'SHA256SUMS-MACOS-APP*.txt' -print -quit)"
-  [ -n "$sum" ] || die \
-    "no SHA256SUMS-MACOS-APP*.txt under '$records'. Without the producer's checksum the published
-      SHA256SUMS would be the only record of these bytes, and it is written after the download."
-  entries="$(grep -c . "$sum" || true)"
-  [ "$entries" -eq 1 ] || die \
-    "the producer's $(basename "$sum") has $entries entries, expected exactly the one image."
-  sum_name="$(sed -n 's/^[0-9a-f]\{64\}  \.\{0,2\}\([^ ].*\)$/\1/p' "$sum")"
-  recorded_sha="$(sed -n 's/^\([0-9a-f]\{64\}\)  \.\{0,2\}[^ ].*$/\1/p' "$sum")"
-  [ "$sum_name" = "$name" ] || die \
-    "the producer's $(basename "$sum") names '$sum_name', but the staged image is '$name'. The
-      record and the image are not from the same build."
-  [ -n "$recorded_sha" ] || die "the producer's $(basename "$sum") holds no SHA-256 line"
-  digest="$(sha256_of "$dmg")"
-  [ "$recorded_sha" = "$digest" ] || die \
-    "the producer's $(basename "$sum") records $recorded_sha, but the staged $name hashes to
-      $digest. These bytes are not the ones the producer hashed."
-
-  note "    $name  $size bytes  sha256=$digest"
-  note "    declared signing mode: $declared_mode (notarized: $declared_notarized); the producer's $(basename "$sum") matches the bytes"
-  # The honest half. Do not rewrite this as a PASS: it is the record that the macOS-only half of the
-  # DMG's verification did not run on the release host, and which step does run it.
-  note "    DMG content and signature: NOT EXECUTED on this host (the release gate runs on Linux;"
-  note "      mounting the image and reading codesign need macOS)."
-  note "      client-apple.yml runs scripts/ci/verify-apple-signed-artifact.sh macos-dmg on the Mac"
-  note "      that built the image; BUILD-INFO-MACOS-APP.txt is that step's record."
-}
+# The macOS DMG verifier that used to live here was removed with the DMG's public asset status:
+# `verify` no longer takes a staged image, because `public_asset_names` derives no `.dmg` name and
+# `check-upload` refuses one. `client-apple.yml` still verifies the image where it can actually be
+# mounted (`verify-apple-signed-artifact.sh macos-dmg`), and `macos-dmg` still stages one for a
+# developer. See docs/RELEASE-WINDOWS.md for the current contract.
 
 
 # verify_payload_name <wf> <sha> <binding>
@@ -1980,15 +1848,13 @@ verify_sfa_apks() {
 }
 
 cmd_verify() {
-  local dir="" sha="" desktop_dir="" desktop_records="" macos_dmg_dir="" macos_dmg_records="" version="" binding=""
+  local dir="" sha="" desktop_dir="" desktop_records="" version="" binding=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --dir) dir="${2:-}"; shift 2 ;;
       --sha) sha="${2:-}"; shift 2 ;;
       --desktop-dir) desktop_dir="${2:-}"; shift 2 ;;
       --desktop-records) desktop_records="${2:-}"; shift 2 ;;
-      --macos-dmg-dir) macos_dmg_dir="${2:-}"; shift 2 ;;
-      --macos-dmg-records) macos_dmg_records="${2:-}"; shift 2 ;;
       --version) version="${2:-}"; shift 2 ;;
       # Recovery stages the producer's artifact NAMES, so verify has to look for those names or it
       # reports a missing payload that is in fact staged correctly.
@@ -2049,26 +1915,12 @@ cmd_verify() {
     die "verify: --desktop-dir is required. The Windows desktop installer is a public deliverable; a release without it is incomplete."
   fi
 
-  # The macOS DMG belongs to the Apple target, so it is required exactly when that target is in the
-  # contract - and then a release that silently omitted it would still pass every check below. The
-  # requirement is two-sided: a DMG given for a contract that does not carry one is refused too,
-  # because the staging tree would then hold a file `check-upload` could never accept.
-  if apple_is_release_target; then
-    [ -n "$version" ] || die "verify: --version is required with --macos-dmg-dir"
-    [ -n "$macos_dmg_dir" ] || die \
-      "verify: --macos-dmg-dir is required. The Apple target publishes the macOS DMG, and a release
-      without the one installer macOS users download is incomplete."
-    [ -d "$macos_dmg_dir" ] || die "verify: '$macos_dmg_dir' does not exist"
-    if [ -n "$macos_dmg_records" ]; then
-      [ -d "$macos_dmg_records" ] || die "verify: '$macos_dmg_records' does not exist"
-    fi
-    verify_macos_dmg "$macos_dmg_dir" "$sha" "$version" "$macos_dmg_records"
-  else
-    [ -z "$macos_dmg_dir" ] || die \
-      "verify: --macos-dmg-dir was given, but the Apple target is not part of this release contract
-      (RELEASE_EXTRA_PLATFORMS is not true). A DMG outside the contract has no name to publish it
-      under, so this is refused rather than staged."
-  fi
+  # The macOS GUI DMG used to be verified here, from its own build record. It is no longer a public
+  # asset: `public_asset_names` does not carry it, so there is no name to publish one under and
+  # `check-upload` refuses any `.dmg` that reaches a staging directory. The image is still built and
+  # verified by `client-apple.yml` (`build-macos-dmg.sh` + `verify-apple-signed-artifact.sh
+  # macos-dmg`), on the Mac that can mount it - which is also why verifying it here never proved
+  # anything about its contents. `macos-dmg` remains a development entry for staging one locally.
 
   # Nothing outside the contract may reach the release. The allowlist is derived
   # from the same table that produced the checks above, so a third product cannot
@@ -2136,7 +1988,7 @@ $(printf '      %s\n' $unexpected)
 # ---------------------------------------------------------------------------
 
 cmd_flatten() {
-  local plan="" dir="" out="" tag="" desktop="" self_sign="" version="" macos_dmg=""
+  local plan="" dir="" out="" tag="" desktop="" self_sign="" version=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --plan) plan="${2:-}"; shift 2 ;;
@@ -2145,7 +1997,6 @@ cmd_flatten() {
       --tag) tag="${2:-}"; shift 2 ;;
       --desktop) desktop="${2:-}"; shift 2 ;;
       --self-sign) self_sign="${2:-}"; shift 2 ;;
-      --macos-dmg) macos_dmg="${2:-}"; shift 2 ;;
       --version) version="${2:-}"; shift 2 ;;
       *) die "flatten: unknown argument '$1'" ;;
     esac
@@ -2288,31 +2139,10 @@ $(printf '      %s\n' $actual)"
   cp "$desktop" "$out/$installer"
   note "staged $installer"
 
-  # The macOS DMG is a public deliverable of the Apple target, staged the same way and for the same
-  # reason: copied in under the name `public_asset_names` derives, never repacked. The producer's
-  # name carries the commit's short SHA, which is identity inside a run and noise on a download page,
-  # so the rename is where the two names meet - and it is the ONLY place, because both come from
-  # this file.
-  #
-  # Required exactly when the Apple target is in the contract. The two-sided refusal matters: a DMG
-  # passed while the contract does not carry one would end up in `$out` as a file the allowlist below
-  # cannot name, and the failure would read as "flatten is broken" instead of "this release does not
-  # publish a DMG".
-  if apple_is_release_target; then
-    [ -n "$macos_dmg" ] || die \
-      "flatten: --macos-dmg is required. The Apple target publishes the macOS DMG, and staging
-      without it would produce a release whose download page has no macOS installer."
-    [ -f "$macos_dmg" ] || die "flatten: no macOS DMG at '$macos_dmg'"
-    local dmg_name
-    dmg_name="$(macos_dmg_asset_name "$version")"
-    cp "$macos_dmg" "$out/$dmg_name"
-    note "staged $dmg_name"
-  elif [ -n "$macos_dmg" ]; then
-    die \
-      "flatten: --macos-dmg was given, but the Apple target is not part of this release contract
-      (RELEASE_EXTRA_PLATFORMS is not true). A DMG outside the contract has no public name, so it
-      cannot be staged."
-  fi
+  # The macOS DMG used to be copied in here under the name `public_asset_names` derived. It is no
+  # longer a public asset, so there is no name to copy it to and no `--macos-dmg` input: a staging
+  # directory that holds one fails `check-upload`, which is the single place that decides what may be
+  # published. The image is still built and verified by client-apple.yml.
 
   # The unsigned self-sign IPA, when the contract carries it. Required exactly when the flag that
   # adds it to the asset set is on: a release that promised the file and staged nothing would fail
@@ -2458,9 +2288,14 @@ cmd_publish_flag() {
 #     Jiejiebox-v<version>-windows-x64.exe
 #     jiejie-sing-box-{linux-amd64,macos-arm64,windows-amd64,android-arm64}-<tag>.tar.gz
 #     jiejie-libbox-apple-<version>.tar.gz                       (when the Apple target is enabled)
-#     jiejiebox-macos-arm64-<version>-unsigned.dmg               (when the Apple target is enabled)
+#     JiejieBox-<version>-{arm64-v8a,x86_64}.apk                 (when RELEASE_SFA_APK=true)
+#     JiejieBox-version-metadata.json                            (when RELEASE_SFA_APK=true)
 #     jiejie-ios-selfsign-unsigned-<version>.ipa                 (when RELEASE_SELF_SIGN_IPA=true)
 #     SHA256SUMS
+#
+# No `.dmg` is in that set, and one that nevertheless reaches the staging directory is refused BY
+# EXTENSION as well as by the exact-set comparison - see the check below for why it is worth saying
+# twice.
 #
 # and SHA256SUMS names every one of them, with no entry for anything else, and verifies.
 #
@@ -2520,52 +2355,16 @@ self_sign_asset_name() {
 
 # apple_is_release_target
 #
-# True when the Apple target is part of THIS release. The Apple GUI products - the Libbox bundle and
-# the macOS DMG - are gated by `RELEASE_EXTRA_PLATFORMS`, exactly like the Windows core and the
-# Android libbox, because they are Apple products and a two-product unit fixture has no Apple
-# workflow to download them from. Everything downstream that must require the DMG asks this
-# question instead of re-testing the environment variable, so there is one answer.
+# True when the Apple target is part of THIS release, which is what makes the Libbox bundle a
+# deliverable. Gated by `RELEASE_EXTRA_PLATFORMS`, exactly like the Windows core and the Android
+# libbox, because the unit fixtures build a two-product set and have no Apple workflow to download a
+# bundle from - so the default target set is not the product.
 apple_is_release_target() {
   local wf
   for wf in "${TARGET_WORKFLOWS[@]}"; do
     [ "$(target_field "$wf" kind)" = "xcframework-manifest" ] && return 0
   done
   return 1
-}
-
-# macos_dmg_asset_name <version>
-#
-# THE name of the macOS DMG on the download page, derived from the release version and nothing else.
-#
-# # Why it is not the producer's name verbatim
-#
-# The `macos` job of client-apple.yml uploads the image as
-#
-#     jiejiebox-macos-arm64-<version>-<short-sha>-unsigned.dmg
-#
-# The short commit SHA is a useful identity INSIDE a run, where every consumer also knows the
-# commit, and it is exactly what a public asset name must not carry: `public_asset_names` is
-# called with a tag and a version only (the read-back from the GitHub API has no commit), the name
-# is what a downloader types, and a commit fragment in it makes every re-release of one version a
-# different filename. So the version survives and the commit fragment does not:
-#
-#     jiejiebox-macos-arm64-<version>-unsigned.dmg
-#
-# The prefix and the `-unsigned` suffix are the producer's, not invented here: they are what the
-# workflow has published since the DMG existed, and `verify` requires the staged image's name to
-# be the producer shape derived from the SAME version, so the rename is the only difference and it
-# is deliberate.
-#
-# # Why `-unsigned` is part of the name rather than a note
-#
-# The workflow builds with `CODE_SIGNING_ALLOWED=NO` and `APPLE_SIGNING_MODE=unsigned`: no Apple
-# identity, no notarization, Gatekeeper will refuse a quarantined copy until the user allows it.
-# That is the artifact's defining property for a downloader, so it belongs in the name. A future
-# ad-hoc or Developer ID image must therefore change THIS function deliberately and add the
-# verification it needs; it is not a flag, because a name that says `unsigned` while the bytes
-# carry an identity would misdescribe what is being published.
-macos_dmg_asset_name() {
-  printf 'jiejiebox-macos-arm64-%s-unsigned.dmg\n' "$1"
 }
 
 public_asset_names() {
@@ -2582,13 +2381,11 @@ public_asset_names() {
       continue
     fi
     if [ "$(target_field "$wf" kind)" = "xcframework-manifest" ]; then
+      # ONE public deliverable, not two: the Libbox bundle its consumers validate. The macOS GUI
+      # DMG was removed from this contract deliberately (it stays a build/verify product of
+      # client-apple.yml), so nothing downstream may derive a `.dmg` name from here again without
+      # the product decision that put it back.
       printf '%s\n' "jiejie-libbox-apple-${version}.tar.gz"
-      # The Apple target has TWO public deliverables: the Libbox bundle its consumers validate and
-      # the macOS DMG a user installs. They are produced by different jobs of the same workflow and
-      # staged by different commands, and both names are declared here because this function is the
-      # contract. See `macos_dmg_asset_name` for the derivation and for why the producer's short SHA
-      # is not in it.
-      macos_dmg_asset_name "$version"
       continue
     fi
     printf '%s\n' "$(target_field "$wf" tarball)-${tag}.tar.gz"
@@ -2745,6 +2542,20 @@ cmd_check_upload() {
 
   extra="$(comm -13 <(printf '%s\n' "$want") <(printf '%s\n' "$found"))"
   missing="$(comm -23 <(printf '%s\n' "$want") <(printf '%s\n' "$found"))"
+  # The `.dmg` rule is stated separately from the general "extra file" rule on purpose. A DMG in the
+  # staging directory is not a stray CI record; it is a product that was deliberately removed from
+  # the public asset set, so the message has to say that, and the refusal has to hold even for a
+  # name the contract once derived (`jiejiebox-macos-arm64-<version>-unsigned.dmg`) as well as for
+  # any other one. The exact-set comparison below would already catch it; this check is what a
+  # reader sees, and it is what a test can assert by name.
+  local dmgs
+  dmgs="$(printf '%s\n' "$found" | grep -i '\.dmg$' || true)"
+  [ -z "$dmgs" ] || die \
+    "the staging directory holds a macOS disk image, and this release contract publishes none:
+$(printf '      %s\n' $dmgs)
+      The macOS GUI DMG is built and verified by client-apple.yml but it is not a public Release
+      asset of this product any more. Publishing one here would put it on the download page by
+      accident, so it is refused by extension rather than by an unexpected-name comparison."
   [ -z "$extra" ] || die \
     "the upload directory holds file(s) that are not public deliverables:
 $(printf '      %s\n' $extra)
@@ -2843,26 +2654,10 @@ cmd_stage_candidate() {
   download_candidate_artifact jiejiebox-windows-build-records release-desktop.records
   download_candidate_artifact "jiejiebox-ios-selfsign-$sha" release-selfsign
 
-  # The macOS DMG is a product of the Apple workflow called INSIDE this orchestration run, so it is
-  # an artifact of `$run` like the others - but its name is not knowable in advance: the producer
-  # appends the commit's short SHA, and a hard-coded abbreviation here would be a second naming
-  # rule that a different clone could break. It is therefore selected by the version-shaped pattern
-  # `dmg_artifact_name_matches` declares, required to be unique, and pinned to its artifact ID and
-  # digest like every other candidate input. The download is then split by the SAME function the
-  # standalone staging command uses, so the two paths cannot disagree about what is publishable.
-  local dmg_artifact
-  dmg_artifact="$(jq -er --arg prefix "jiejiebox-macos-arm64-${version}-" '
-    map(select(.expired == false
-               and (.name | startswith($prefix))
-               and (.name | endswith("-unsigned.dmg")))) |
-    if length == 1 then .[0].name else error("expected exactly one macOS DMG artifact") end
-  ' release-plan/artifacts.json)" || die \
-    "expected exactly one live macOS DMG artifact named jiejiebox-macos-arm64-$version-<commit>-unsigned.dmg in run $run. The Apple workflow's macOS job did not upload one, so this candidate has no macOS installer."
-  rm -rf release-plan/dmg release-macos-dmg release-macos-dmg.records
-  download_candidate_artifact "$dmg_artifact" release-plan/dmg
-  split_dmg_artifact release-plan/dmg release-macos-dmg "$dmg_artifact"
-  [ -n "$(find release-macos-dmg.records -type f -name 'BUILD-INFO-MACOS-APP*.txt' -print -quit)" ] || die \
-    "the macOS DMG artifact '$dmg_artifact' carries no BUILD-INFO-MACOS-APP*.txt, so the image cannot be attributed. Refusing to continue."
+  # The macOS GUI DMG is NOT downloaded here. It is no longer a public asset of this release (see
+  # `public_asset_names`), so a candidate that carries no such artifact is the correct candidate, not
+  # an incomplete one. The Apple workflow still builds and verifies the image on its macOS job; the
+  # TestFlight handoff below consumes the Libbox artifact, which is unrelated to the image.
 
   grep -Fxq 'release mode      candidate' "release-desktop.records/BUILD-INFO-WINDOWS-DESKTOP-$version.txt" ||
     die "Windows installer was not built in candidate mode"
@@ -2882,14 +2677,10 @@ cmd_stage_candidate() {
   ALLOW_DESKTOP_CANDIDATE=true RELEASE_APPLE_RUN_ID="$run" RELEASE_APPLE_RUN_ATTEMPT="$apple_attempt" \
     cmd_verify --dir release-assets --sha "$sha" --desktop-dir release-desktop \
       --desktop-records release-desktop.records \
-      --macos-dmg-dir release-macos-dmg --macos-dmg-records release-macos-dmg.records \
       --version "$version"
   installer="release-desktop/Jiejiebox-v$version-windows-x64.exe"
-  local dmg
-  dmg="$(find release-macos-dmg -type f -name '*.dmg' -print -quit)"
-  [ -n "$dmg" ] && [ -f "$dmg" ] || die "the staged macOS DMG was not found under release-macos-dmg"
   cmd_flatten --plan release-plan/runs.tsv --dir release-assets --out upload \
-    --tag "v$version" --desktop "$installer" --self-sign "$ipa" --macos-dmg "$dmg" --version "$version"
+    --tag "v$version" --desktop "$installer" --self-sign "$ipa" --version "$version"
   cmd_check_upload --out upload --tag "v$version" --version "$version"
 }
 

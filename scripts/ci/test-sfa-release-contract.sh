@@ -44,10 +44,10 @@ else
   report "default asset set carries no SFA APK" 1 "got $(printf '%s' "$plain_assets" | tr '\n' ' ')"
 fi
 plain_count="$(printf '%s\n' "$plain_assets" | grep -c .)"
-if [ "$plain_count" -eq 8 ]; then
-  report "default asset set still has 8 names (7 binaries + SHA256SUMS)" 0
+if [ "$plain_count" -eq 7 ]; then
+  report "default asset set still has 7 names (6 binaries + SHA256SUMS)" 0
 else
-  report "default asset set still has 8 names (7 binaries + SHA256SUMS)" 1 "got $plain_count"
+  report "default asset set still has 7 names (6 binaries + SHA256SUMS)" 1 "got $plain_count"
 fi
 
 for name in \
@@ -61,10 +61,10 @@ for name in \
   fi
 done
 sfa_count="$(printf '%s\n' "$sfa_assets" | grep -c .)"
-if [ "$sfa_count" -eq 11 ]; then
-  report "SFA contract adds exactly 3 names to the 8-name default" 0
+if [ "$sfa_count" -eq 10 ]; then
+  report "SFA contract adds exactly 3 names to the 7-name default" 0
 else
-  report "SFA contract adds exactly 3 names to the 8-name default" 1 "got $sfa_count"
+  report "SFA contract adds exactly 3 names to the 7-name default" 1 "got $sfa_count"
 fi
 
 # A staging directory that has every expected public file, with a manifest that verifies. The

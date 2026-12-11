@@ -92,11 +92,10 @@ jobs:
     #
     # The job previously had NO timeout, while the product plan waits up to 5400s (90 minutes)
     # and the desktop step waits up to another 5400s. A release that hung would therefore hold a
-    # `contents: write` runner indefinitely. The macOS DMG adds a third bounded wait of 5400s - it
-    # is normally satisfied by the run the plan already waited for, but the selector is allowed to
-    # wait for a run that is still building - so the ceiling is 90 + 90 + 90. It is not a target,
-    # it is a ceiling.
-    timeout-minutes: 270
+    # `contents: write` runner indefinitely. The macOS DMG staging step that used to add a third
+    # bounded wait is gone (the image is not a public asset any more), so the ceiling is
+    # 90 + 90. It is not a target, it is a ceiling.
+    timeout-minutes: 200
     env:
       RELEASE_EXTRA_PLATFORMS: true
       # The unsigned IPA the self-sign path ships. It becomes a release asset from this revision
@@ -445,32 +444,13 @@ jobs:
             --interval 30 \
             --timeout 5400
 
-      # The macOS DMG is the public deliverable most users of this fork download, and it is a
-      # product of the SAME Apple client workflow whose Libbox the plan selects - but by a
-      # different job, uploaded as its own artifact under a name that carries the version and the
-      # commit's short SHA.
-      #
-      # It is staged by its own command and NOT through the plan's Apple row, deliberately. That
-      # row can be pinned with `--apple-run-id` to the run the Mac TestFlight publish followed, and
-      # a TestFlight dispatch may build Libbox only. Taking the DMG from that run would make the
-      # DMG - and therefore this release - depend on TestFlight, which it must not: the image is
-      # published here, and TestFlight is a separate delivery surface. `macos-dmg` therefore finds
-      # the newest SUCCESSFUL client-apple run at this commit that actually carries the versioned
-      # image, and fails with the dispatch command when none does - a release without it is
-      # incomplete rather than smaller.
-      - name: stage the macOS DMG
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          ./tooling/scripts/ci/release-artifacts.sh macos-dmg \
-            --repo "$GITHUB_REPOSITORY" \
-            --sha "$RELEASE_SHA" \
-            --version "$RELEASE_VERSION" \
-            --out release-macos-dmg \
-            --interval 30 \
-            --timeout 5400
+      # The macOS GUI DMG is NOT staged here. It is no longer a public asset of this product (see
+      # `public_asset_names` in release-artifacts.sh): no `.dmg` name is derived, `verify` and
+      # `flatten` take no image, and `check-upload` refuses one that reaches the staging directory.
+      # The image is still built and verified by client-apple.yml on the Mac that can mount it, and
+      # its own record stays in Actions. A tagged recovery therefore does NOT depend on a DMG
+      # producer existing for the tag: the remaining assets still fail the contract if one of THEM
+      # is missing.
 
       # The SFA APKs are signed by the owner key on the build runner. A tagged recovery downloads
       # those bytes, so it re-reads the signature, package id and versions here rather than
@@ -500,19 +480,14 @@ jobs:
           # the installer is a deliverable, so they are staged apart. `--desktop-records`
           # names where the record is; without it the installer's core cannot be proven.
           #
-          # The macOS DMG is verified the same way and from its own record: commit, version,
-          # declared signing mode (`unsigned`) and the producer's checksum are read back from
-          # BUILD-INFO-MACOS-APP.txt and SHA256SUMS-MACOS-APP.txt. Its macOS-only half - mounting
-          # the image and reading codesign - cannot run on this Linux runner, and the command says
-          # so in its output rather than implying it passed.
+          # No macOS DMG is passed: it is not part of this contract any more, and `verify` does not
+          # accept one. `check-upload` below is what refuses a stray `.dmg` if one ever appears.
           ./tooling/scripts/ci/release-artifacts.sh verify \
             --binding release-android-binding.json \
             --dir release-assets \
             --sha "$RELEASE_SHA" \
             --desktop-dir release-desktop \
             --desktop-records release-desktop.records \
-            --macos-dmg-dir release-macos-dmg \
-            --macos-dmg-records release-macos-dmg.records \
             --version "$RELEASE_VERSION"
 
       # The unsigned self-sign IPA is produced by the self-sign entry, which is a manual workflow:
@@ -572,18 +547,12 @@ jobs:
           # is named after the artifact, whose version literal has been stale before.
           installer="$(find release-desktop -type f -name "Jiejiebox-v${RELEASE_VERSION}-windows-x64.exe" -print -quit)"
           [ -n "$installer" ] && [ -f "$installer" ] || { echo "FAIL: the staged desktop installer was not found" >&2; exit 1; }
-          # The DMG is found by its extension, never by a literal name: `flatten` renames it to
-          # the one the contract derives, and a name written here would be the second copy of the
-          # contract this workflow must not contain.
-          dmg="$(find release-macos-dmg -type f -name '*.dmg' -print -quit)"
-          [ -n "$dmg" ] && [ -f "$dmg" ] || { echo "FAIL: the staged macOS DMG was not found" >&2; exit 1; }
           ./tooling/scripts/ci/release-artifacts.sh flatten \
             --plan release-plan/runs.tsv \
             --dir release-assets \
             --out upload \
             --tag "$RELEASE_TAG" \
             --desktop "$installer" \
-            --macos-dmg "$dmg" \
             --self-sign release-selfsign/jiejiebox-selfsign-full.ipa \
             --version "$RELEASE_VERSION"
 

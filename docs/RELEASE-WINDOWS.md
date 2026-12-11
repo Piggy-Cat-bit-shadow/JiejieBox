@@ -23,7 +23,7 @@ gh workflow run release-prepare.yml -R $repo --ref testing -f dry_run=false -f c
 - **在最终候选提交上复核锁和 gitlink。** 在干净检出执行 `git submodule update --init --recursive`、`python scripts/ci/release-freeze.py verify --lock release/source-lock.json --strict`，并用 `git ls-tree HEAD clients/apple clients/android clients/desktop` 对照锁文件。v0.1.42 的 preparation 曾用 `git add -A` 把已暂存的新 gitlink 覆盖成旧 checkout。发现不一致时先修候选，确认根仓提交和子模块实际检出与锁文件一致，再启动正式构建。参见 [v0.1.42 交接记录](releases/RELEASE-0.1.42-HANDOFF.md)。
 - **在 preparation 可能前移 Apple gitlink 时，先比较跟踪分支头与 `scripts/ci/check-libbox-abi.sh` 的已验证 Apple SHA。** v0.1.44 首次 preparation 前移 gitlink 后因 ABI 常量仍指向旧客户端而失败，且尚未推送候选。先对目标客户端运行 `python scripts/ci/probe-accessors.py --contract docs/fork/libbox-abi-contract.tsv --lang swift --root <Apple checkout>`，结合客户端差异核对 Libbox 消费者，再更新已验证 SHA；重新运行 preparation。最终候选上仍要跑 `scripts/ci/check-libbox-abi.sh --pin-only`。改动 Apple workflow、Libbox 消费者或 TF 参数时，在正式构建前跑 `scripts/ci/test-apple-beta-publish.sh`，确认回归断言跟上实现。
 - **确认最终候选有同一 SHA 的 Verify 与 Release contract 成功运行。** 从 preparation 日志读取 `candidate commit`。工作流推送、路径过滤或 `[skip ci]` 都可能让自动运行缺席。若缺失，先确认远端 `testing` 仍指向候选，再手动派发缺失的 `verify.yml` 或 `release-contract-verify.yml`。回读运行的 `head_sha` 和必需作业结果，全部成功后重跑 preparation。即使候选相对上次绿色运行只改了文档，也要使用候选自身的运行记录。
-- 重新枚举本轮公开附件。当前是 Linux amd64、macOS arm64 CLI、Windows amd64 core、Android ARM64 AAR、Apple Libbox、Windows x64 安装器、macOS arm64 DMG（`jiejiebox-macos-arm64-<版本>-unsigned.dmg`）、自签 unsigned IPA 和 SHA256SUMS。新增或移除产物时同时更新编排、产物契约和验收。DMG 与安装器、IPA 一样由 `release-artifacts.sh` 的 `public_asset_names` 派生名字并进入 `SHA256SUMS`，缺失或出现契约外的 DMG 名字都会在发布前失败。**DMG 当前以 unsigned 模式构建（`CODE_SIGNING_ALLOWED=NO`、`APPLE_SIGNING_MODE=unsigned`）且未公证**：镜像内容与签名只在产出它的 macOS runner 上验证，Linux 发布侧校验文件名、UDIF 结构、构建记录声明的签名模式和哈希，并在输出中把"未在本宿主执行"的 macOS 校验显式记录，不写成 PASS。Android AAR 与独立仓 Satelite APK 分别记录。
+- 重新枚举本轮公开附件。当前是 Linux amd64、macOS arm64 CLI、Windows amd64 core、Android ARM64 AAR、Apple Libbox、Windows x64 安装器、自签 unsigned IPA 和 SHA256SUMS（SFA 打开时再加两个 APK 与 versionmetadata）。新增或移除产物时同时更新编排、产物契约和验收：名字由 `release-artifacts.sh` 的 `public_asset_names` 派生并进入 `SHA256SUMS`，缺失会失败，契约外文件也会失败。**macOS GUI DMG 不在公开附件里**：它仍由 `client-apple.yml` 的 macOS 作业构建与校验（`scripts/ci/verify-apple-signed-artifact.sh`），也是本机可用的开发产物，但不再是任何一次 Release 的附件；把 `.dmg` 放进暂存目录会被 `check-upload` 拒绝（按扩展名拒绝，不只是"未知名字"），因此重新纳入需要单独的产品裁决与候选。Android AAR 与独立仓 Satelite APK 分别记录。
 
 ### 正式构建前的检查与止损
 
@@ -61,7 +61,7 @@ gh workflow run kernel-release.yml -R $repo --ref testing -f dry_run=false
 
 发起后在 Actions 核对 run 的 `head_sha` 等于计划 SHA。只验收时用 dry run。已明确要正式发版时直接发起正式运行，避免例行先干跑再从头构建。dry run 不建 tag 或 Release，它的产物当前没有跨 run 晋升入口。
 
-冻结检查通过后，源码与契约检查、Linux、macOS CLI、Windows core、Windows 安装器、Android AAR 和 Apple 作业并行启动。`freeze` 核对 source lock、嵌套 gitlink、远端分支关系、pin-runs 记录和 Android 绑定。回读 `release-pin-report` 确认分支关系和门禁结果。Android 作业复用绑定中冻结的 ARM64 生产者产物。Windows 安装器在候选模式绑定版本、源码、工具和桌面客户端来源。Apple 先固定客户端并构建一份 Libbox，iOS 验证、macOS GUI 验证（产出 unsigned DMG）和自签 IPA 随后消费同一次运行的库。Apple 的单平台手动入口用于诊断。
+冻结检查通过后，源码与契约检查、Linux、macOS CLI、Windows core、Windows 安装器、Android AAR 和 Apple 作业并行启动。`freeze` 核对 source lock、嵌套 gitlink、远端分支关系、pin-runs 记录和 Android 绑定。回读 `release-pin-report` 确认分支关系和门禁结果。Android 作业复用绑定中冻结的 ARM64 生产者产物。Windows 安装器在候选模式绑定版本、源码、工具和桌面客户端来源。Apple 先固定客户端并构建一份 Libbox，iOS 验证与自签 IPA 随后消费同一次运行的库；macOS GUI（含 DMG）仍可经该作业构建与校验，但**不进入 Release 暂存**（`build_macos: false`），所以 DMG 生产者的缺失不会阻塞发布。Apple 的单平台手动入口用于诊断。
 
 ## 3. 内核正式版验收、恢复和交接
 

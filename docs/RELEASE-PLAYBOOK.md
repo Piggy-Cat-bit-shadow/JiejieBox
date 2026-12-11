@@ -125,7 +125,7 @@
 | iOS 自签 unsigned IPA | `experiment-ios-selfsign.yml` | 名称仍带 experiment，但已是正式发布产物；优先复用同 SHA 的合格 Libbox |
 | 主仓校验和 | `release-artifacts.sh` → `SHA256SUMS` | 随完整公开资产集合生成与回读 |
 | Satelite APK | 独立仓 `satelite-one/.github/workflows/release-apk.yml` | arm64-v8a / x86_64 签名 APK、build-info、签名验证和校验和；独立版本与 coreCommit |
-| Apple GUI CI IPA/DMG | `client-apple.yml` | 构建验证产物；基线时不是主仓那 8 项附件中的独立 GUI 发布包 |
+| Apple GUI CI IPA/DMG | `client-apple.yml` | 构建验证产物；DMG 不是公开附件（Release 以 `build_macos: false` 调用它），公开集合无 `.dmg` |
 | iOS/macOS TF | Mac 上 `publish-apple-beta.sh` / `release-apple.sh` | 依赖正式版已完成、本机签名条件、精确版本和已验证 Libbox |
 
 主仓公开清单唯一权威是目标提交的 `scripts/ci/release-artifacts.sh::public_asset_names()`，并结合 `release.yml` 的开关。基线启用 `RELEASE_EXTRA_PLATFORMS=true` 和 `RELEASE_SELF_SIGN_IPA=true`。在具有 Bash 的目标检出中可只读生成：
