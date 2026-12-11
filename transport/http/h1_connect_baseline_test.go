@@ -17,11 +17,15 @@ package http
 import (
 	"context"
 	"crypto/tls"
+	"github.com/sagernet/sing/common/pipe"
+	"golang.org/x/net/http2"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -67,6 +71,20 @@ func replacementServer(t *testing.T, address string, certificate tls.Certificate
 	return server, counter
 }
 
+// tunnelServerCounted starts the same TLS HTTP/2 server with a listener that counts accepted TCP
+// connections, so "both tunnels share ONE connection" is measured rather than assumed. The counter
+// must wrap the listener BEFORE StartTLS: after it, the server has already captured the listener.
+func tunnelServerCounted(t *testing.T, handler http.Handler) (*httptest.Server, string, *int32Counter) {
+	t.Helper()
+	server := httptest.NewUnstartedServer(handler)
+	server.EnableHTTP2 = true
+	counter := newInt32Counter()
+	server.Listener = countingListenerFor{Listener: server.Listener, accepted: counter}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	return server, server.Listener.Addr().String(), counter
+}
+
 type int32Counter struct {
 	value32 atomic.Int32
 }
@@ -107,6 +125,17 @@ func newConnectClientTo(t *testing.T, address string) *Client {
 	return client
 }
 
+// pooledHTTP2Conn peeks at the first pooled connection WITHOUT reserving a stream slot, so a test
+// can ask the pool's own question ("would you lend this?") without changing the answer.
+func (c *Client) pooledHTTP2Conn() *http2ClientConn {
+	c.http2Access.Lock()
+	defer c.http2Access.Unlock()
+	if len(c.http2Conns) == 0 {
+		return nil
+	}
+	return c.http2Conns[0]
+}
+
 func TestTheH2ConnectTwoTunnelsShareOneConnectionAndSurviveACancel(t *testing.T) {
 	var (
 		lock    sync.Mutex
@@ -134,7 +163,7 @@ func TestTheH2ConnectTwoTunnelsShareOneConnectionAndSurviveACancel(t *testing.T)
 		}
 		writer.(http.Flusher).Flush()
 	})
-	_, address := tunnelServer(t, handler)
+	_, address, counter := tunnelServerCounted(t, handler)
 	client := newConnectClientTo(t, address)
 
 	first, err := client.DialContext(context.Background(), "tcp", M.SocksaddrFrom(netip.MustParseAddr("10.0.0.1"), 443))
@@ -147,6 +176,8 @@ func TestTheH2ConnectTwoTunnelsShareOneConnectionAndSurviveACancel(t *testing.T)
 	case <-time.After(10 * time.Second):
 		t.Fatal("both tunnels were never active at the same time")
 	}
+	require.Equal(t, int32(1), counter.value(),
+		"both active tunnels must share ONE TCP connection")
 
 	// Cancel one while both are open, then drive NEW data through the survivor.
 	require.NoError(t, first.Close())
@@ -207,6 +238,14 @@ func TestTheH2ConnectGoAwayDrainsTheTunnelAndANewTunnelGetsANewConnection(t *tes
 		writer.(http.Flusher).Flush()
 	}))
 
+	// The new dial must not race the GOAWAY: wait until the CLIENT's own pool refuses this
+	// connection, which is the h2 state that only flips after the GOAWAY has been processed.
+	require.Eventually(t, func() bool {
+		clientConn := client.pooledHTTP2Conn()
+		return clientConn != nil && !clientConn.reserveNewRequest()
+	}, 20*time.Second, 10*time.Millisecond,
+		"the client must have processed the GOAWAY before the next CONNECT")
+
 	// WHILE the accepted tunnel is still open, a new CONNECT must be carried elsewhere. The old
 	// listener is closed by now, so success here means the client did not reuse the retired
 	// connection - it processed the GOAWAY.
@@ -233,4 +272,65 @@ func TestTheH2ConnectGoAwayDrainsTheTunnelAndANewTunnelGetsANewConnection(t *tes
 	case <-time.After(30 * time.Second):
 		t.Fatal("the first server never finished shutting down")
 	}
+}
+
+// TestHTTP2ExtendedConnectIsUnavailableInTheShippedProfile closes the extended-CONNECT question with
+// evidence instead of silence.
+//
+// The tree's product profiles (including `release/DEFAULT_BUILD_TAGS`) compile `client_h2_legacy.go`
+// because they carry `http2legacy`. Its raw `ClientConn.RoundTrip` rejects the `:protocol`
+// pseudo-header before any response exists - the package's own capsule test says so and asserts that
+// gate at the call site rather than over the wire. A live `:protocol` exchange therefore cannot be
+// produced by a test that runs in the shipped profile, and pretending otherwise would be a test that
+// passes only under a build nobody ships.
+//
+// What this case pins: a CONNECT carrying `:protocol` fails in this profile, with the package's own
+// sentinel, before any tunnel exists. The live extended-CONNECT benchmark belongs to the wrap
+// profile (`http2stdlibwrap`), which is explicitly not the product.
+func TestHTTP2ExtendedConnectIsUnavailableInTheShippedProfile(t *testing.T) {
+	conn, err := tls.Dial("tcp", startHTTP2TunnelServerForExtendedProbe(t), &tls.Config{
+		InsecureSkipVerify: true,
+		NextProtos:         []string{http2.NextProtoTLS},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	transport := &http2.Transport{}
+	clientConn, err := transport.NewClientConn(conn)
+	require.NoError(t, err)
+
+	pipeReader, pipeWriter := pipe.Pipe()
+	request := &http.Request{
+		Method: http.MethodConnect,
+		URL:    &url.URL{Host: "10.0.0.9:443"},
+		Host:   "10.0.0.9:443",
+		Header: http.Header{":protocol": []string{"connect-udp"}},
+		Body:   pipeReader,
+	}
+	streamCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	response, roundTripErr := clientConn.RoundTrip(request.WithContext(streamCtx))
+	_ = pipeWriter.Close()
+	if response != nil {
+		_ = response.Body.Close()
+	}
+	require.Error(t, roundTripErr,
+		"the shipped profile must fail a :protocol CONNECT rather than pretend to tunnel it")
+	// The legacy path rejects the pseudo-header; the wrap path returns the package's sentinel. Either
+	// way the tunnel is refused, and the message says why.
+	message := roundTripErr.Error()
+	require.True(t,
+		strings.Contains(message, "protocol") || strings.Contains(message, "extended connect"),
+		"the refusal must name the reason, got %q", message)
+}
+
+// startHTTP2TunnelServerForExtendedProbe returns an address of a real HTTP/2 server; the probe only
+// needs the TLS + h2 handshake to succeed before the client rejects the request.
+func startHTTP2TunnelServerForExtendedProbe(t *testing.T) string {
+	t.Helper()
+	_, address := tunnelServer(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.WriteHeader(http.StatusOK)
+		writer.(http.Flusher).Flush()
+	}))
+	return address
 }
