@@ -269,6 +269,10 @@ def main():
                         help="audit only: report LOST rows without failing")
     parser.add_argument("--skip-inventory", action="store_true",
                         help="audit only: skip gate 4 (slow); requires --audit-only")
+    parser.add_argument("--expect-tree", dest="expect_tree",
+                        help="require the judged object's tree to be this sha. A pre-merge run records the "
+                             "tree it approved; the merge entry passes it back here, so what lands is the "
+                             "object that was judged rather than an object that merely resembles it.")
     parser.add_argument("--audit-only", action="store_true",
                         help="audit mode: permits --allow-lost and --skip-inventory, never a merge gate")
     parser.add_argument("--verify-tree", dest="verify_tree", action="store_true", default=True,
@@ -332,6 +336,18 @@ def main():
         failures.append("gate 1: merge tree %s != first-parent tree %s" % (merge_tree[:10], parent_tree[:10]))
     else:
         notes.append("gate 1: tree unchanged (%s)" % merge_tree[:10])
+
+    # 1b. the judged object's tree must be the one a pre-merge run approved. Two runs that each
+    # synthesise an object from their own tree are two different objects; naming the tree is what makes
+    # "judged" and "landed" the same thing.
+    if args.expect_tree:
+        expected_tree = args.expect_tree.strip()
+        actual_tree = tree_of(args.merge)
+        if actual_tree != expected_tree:
+            failures.append("gate 1b: the judged object's tree is %s, but the approved tree is %s"
+                            % ((actual_tree or "?")[:10], expected_tree[:10]))
+        else:
+            notes.append("gate 1b: tree is the approved one (%s)" % expected_tree[:10])
 
     # 2. the first parent must be the frozen candidate, i.e. the merge's first parent is it
     # Compare resolved SHAs: `git rev-parse <merge>^1` prints 40 characters while the caller may pass an
@@ -609,6 +625,25 @@ def main():
                                 "reverse-applies to %s, so the row is a STILL-PRESENT claim in the "
                                 "wrong column" % (upstream_sha[:10], tree[:10]))
                 continue
+            # 7e. Every rewrite row has to name a concrete piece of this tree, and that piece has to be
+            # there. R13's point about 7d: 'one added line matched' is a weak threshold that a short line
+            # can satisfy by accident, and it says nothing row by row. The anchor is a path plus a line
+            # of the replacement that the row's author picked, so the check is per row and it names what
+            # it verified.
+            anchor_match = ANCHOR_CLAIM.search(decision)
+            if not anchor_match:
+                failures.append("gate 7e: %s is claimed REWRITTEN-EQUIVALENT without an "
+                                "'anchor=`<path>`|`<line>`' naming the content it is verified against"
+                                % upstream_sha[:10])
+                continue
+            anchor_path, anchor_line = anchor_match.group(1), anchor_match.group(2)
+            code, anchor_content, _ = git("show", "%s:%s" % (tree, anchor_path))
+            if code != 0:
+                failures.append("gate 7e: %s names anchor path %s, which is not in %s"
+                                % (upstream_sha[:10], anchor_path, tree[:10]))
+            elif anchor_line not in anchor_content:
+                failures.append("gate 7e: %s names anchor %.60s, which is not in %s at %s"
+                                % (upstream_sha[:10], anchor_line, anchor_path, tree[:10]))
             # 7c. A rewrite has to be a rewrite, not a revert. The patch no longer applying is
             # consistent with the change having been undone, and R12 asked for the positive half: the
             # lines the upstream commit removed must be gone from the tree. Only substantial lines are
@@ -648,25 +683,6 @@ def main():
                 failures.append("gate 7d: %s is claimed REWRITTEN-EQUIVALENT but none of its %d added "
                                 "line(s) are in %s: the replacement was not kept, so the rewrite claim "
                                 "has no content behind it" % (upstream_sha[:10], len(added), tree[:10]))
-            # 7e. Every rewrite row has to name a concrete piece of this tree, and that piece has to be
-            # there. R13's point about 7d: 'one added line matched' is a weak threshold that a short line
-            # can satisfy by accident, and it says nothing row by row. The anchor is a path plus a line
-            # of the replacement that the row's author picked, so the check is per row and it names what
-            # it verified.
-            anchor_match = ANCHOR_CLAIM.search(decision)
-            if not anchor_match:
-                failures.append("gate 7e: %s is claimed REWRITTEN-EQUIVALENT without an "
-                                "'anchor=`<path>`|`<line>`' naming the content it is verified against"
-                                % upstream_sha[:10])
-                continue
-            anchor_path, anchor_line = anchor_match.group(1), anchor_match.group(2)
-            code, anchor_content, _ = git("show", "%s:%s" % (tree, anchor_path))
-            if code != 0:
-                failures.append("gate 7e: %s names anchor path %s, which is not in %s"
-                                % (upstream_sha[:10], anchor_path, tree[:10]))
-            elif anchor_line not in anchor_content:
-                failures.append("gate 7e: %s names anchor %.60s, which is not in %s at %s"
-                                % (upstream_sha[:10], anchor_line, anchor_path, tree[:10]))
         if rewrites_checked:
             notes.append("gate 7b: %d REWRITTEN-EQUIVALENT rows re-verified against the first-parent "
                          "tree %s" % (rewrites_checked, (resolved_first_parent or args.first_parent)[:10]))

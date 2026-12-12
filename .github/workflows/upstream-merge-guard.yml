@@ -72,6 +72,10 @@ on:
         description: 'Path to the disposition ledger. Empty = the frozen ledger path'
         required: false
         type: string
+      expected_tree:
+        description: 'Tree sha the pre-merge run approved (40-hex). When given, a merge whose tree is not that one is refused: this is what makes the object that lands the object that was judged.'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -179,6 +183,7 @@ jobs:
 
       - name: Resolve the merge coordinate
         env:
+          INPUT_EXPECTED_TREE: ${{ inputs.expected_tree }}
           INPUT_MERGE: ${{ inputs.merge }}
           INPUT_FIRST_PARENT: ${{ inputs.first_parent }}
           INPUT_UPSTREAM: ${{ inputs.upstream }}
@@ -213,6 +218,12 @@ jobs:
             echo "RANGE_BASE=$range_base"
             echo "DISPOSITION=$disposition"
           } >> "$GITHUB_ENV"
+          if [ -n "${INPUT_EXPECTED_TREE:-}" ]; then
+            [[ "$INPUT_EXPECTED_TREE" =~ ^[0-9a-fA-F]{40}$ ]] \
+              || { echo "::error::expected_tree is not a 40-hex tree: '$INPUT_EXPECTED_TREE'"; exit 1; }
+            echo "EXPECTED_TREE=$INPUT_EXPECTED_TREE" >> "$GITHUB_ENV"
+            echo "expected_tree=$INPUT_EXPECTED_TREE" | tee -a guard-context.log
+          fi
           echo "GUARD_SUBJECT=yes" >> "$GITHUB_ENV"
           { echo "merge=$merge"; echo "first_parent=$first_parent"; echo "upstream=$upstream";
             echo "range_base=$range_base"; echo "disposition=$disposition"; } | tee guard-context.log
@@ -221,12 +232,15 @@ jobs:
         if: env.GUARD_SUBJECT == 'yes'
         run: |
           set -euo pipefail
-          python3 scripts/ci/upstream-merge-guard.py \
-            --merge "$MERGE" \
-            --upstream "$UPSTREAM" \
-            --first-parent "$FIRST_PARENT" \
-            --range-base "$RANGE_BASE" \
-            --disposition "$DISPOSITION" 2>&1 | tee guard-merge.log
+          # When the pre-merge run recorded the tree it approved, this refuses a merge that lands a
+          # different tree. That is the binding R14 asked for: the object that lands is the object that
+          # was judged, not an object that merely resembles it.
+          args=(--merge "$MERGE" --upstream "$UPSTREAM" --first-parent "$FIRST_PARENT"
+                --range-base "$RANGE_BASE" --disposition "$DISPOSITION")
+          if [ -n "${EXPECTED_TREE:-}" ]; then
+            args+=(--expect-tree "$EXPECTED_TREE")
+          fi
+          python3 scripts/ci/upstream-merge-guard.py "${args[@]}" 2>&1 | tee guard-merge.log
 
       - name: Upload the merge evidence
         if: always()

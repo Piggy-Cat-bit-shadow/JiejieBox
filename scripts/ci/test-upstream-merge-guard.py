@@ -336,9 +336,11 @@ def main():
         # refuse it.
         with tempfile.TemporaryDirectory() as reverted_root:
             reverted = build_reverted_fixture(reverted_root)
+            # The anchor is valid on purpose: gate 7e runs before 7c and would otherwise be the one to
+            # refuse, and this case exists to prove 7c catches the residue.
             rows = [(reverted["u3"], "U3 removes the legacy line", "MATCHED-H",
                      "REWRITTEN-EQUIVALENT: added 0/0 present, removed 1/1 gone on `legacy.go` "
-                     "@product; rewrite=%s" % reverted["first_parent"])]
+                     "@product; rewrite=%s; anchor=`legacy.go`|`// keep`" % reverted["first_parent"])]
             path = ledger(os.path.join(reverted_root, "DISPOSITION-revert.md"), reverted["base"],
                           reverted["upstream"], rows)
             result = run(["--merge", reverted["merge"], "--upstream", reverted["upstream"],
