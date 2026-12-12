@@ -1,0 +1,26 @@
+﻿# C01 R12: the tunnel-mode probe (measured 2026-12-12 23:56-23:58, Android 16 emulator)
+
+## The mode rule (client source)
+clients/android/app/src/main/java/io/nekohasekai/sfa/database/Settings.kt:165-172
+  needVPNService() = Libbox.hasTunInbound(profile content)
+  detectServiceMode() = VPN if needVPNService() else NORMAL
+So the app runs in VPN (TUN) mode ONLY when the selected profile declares a tun inbound.
+Default serviceMode = NORMAL (Settings.kt: serviceMode default ServiceMode.NORMAL).
+
+## Attempt 1: outbound-only profile (the one PW08 used)
+WITNESS app mode = NORMAL: core starts, no tun inbound, no tun0 interface.
+  12-12 23:57:17.463 sing-box: INFO sing-box started (0.34s)
+  ip -o link show | grep tun0  -> nothing
+Consequence: device traffic does not traverse the core, so no flow is tracked.
+
+## Attempt 2: profile with a declared tun inbound
+  12-12 23:56:07.452 sing-box: TRACE inbound/tun[tun-in]: creating stack
+  12-12 23:56:07.461 sing-box: DEBUG close: status-view 0s, pause-callback 0s, power-governor 0s, scope 15ms
+  ip -o link show | grep tun0  -> nothing
+The core creates the stack and then closes; no tun0 appears, so the tunnel never comes up.
+
+## What this means for R12
+The half-close MECHANISM is measured at the socket level (see halfclose-server.py + the device run), but the
+shutdown summary line ("half-closed flows: ...") is written per tunnel lifetime and needs a running tunnel.
+Neither mode above produced one, so the line was not observed and R12 stays PARTIAL until the tun inbound
+path is understood (app-side), not because the core's half-close handling is unproven.
