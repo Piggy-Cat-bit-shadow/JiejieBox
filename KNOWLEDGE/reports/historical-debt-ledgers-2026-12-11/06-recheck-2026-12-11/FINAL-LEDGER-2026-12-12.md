@@ -613,10 +613,21 @@ Debug/Release 双配置，取 `libbox` manifest 与 `check-libbox-abi.sh --pin-o
 所以 PW08 的"真实投递顺序日志"在本机拿不到，缺的是 **emulator 包 + system image（约 2 GB 下载）** 与可用的
 硬件加速，不是权限。六件套与采集命令先备好，是否下载镜像另行裁定。
 
-#### NEW-H-03：`≥2 网卡` 在本机**可以造**
+#### NEW-H-03：判据与采集命令已就绪，本机 **REFUSE**（这条差额是真的）
 
-WSL root 能建 veth（本轮已用它跑通 4 条 netns 用例），所以"缺 ≥2 网卡宿主"这条理由不成立；
-缺的是 wire witness 的采集判据与断言。下一步用 veth 造双网卡线序，采 `getsockopt`/路由与进程侧证据。
+写了 `scripts/ci/wire-witness-multinic.sh`：对每个"up 且非 loopback 且有地址"的接口做三件事——
+`SO_BINDTODEVICE` 能否设置、`SO_MARK` 能否设置并读回、以及**从该绑定 socket 发出的报文的源地址**
+（有同网段对端时标 `WIRE=checked`，没有则标 `not-observed` 并说明原因）。
+
+它**拒绝在不足两个可用接口的宿主上出结论**（exit 2）。本机 WSL root 实跑：
+
+```
+WITNESS interface_eth0=172.21.193.87/20
+REFUSE: this host has 1 usable interface address(es); NEW-H-03 needs at least two ...
+```
+
+即：**差额是真的**。台账原先写的"未用 WSL 顶替（合成网卡证明不了真机线序）"保留，且现在有了可执行的判据——
+宿主一到位就是一条命令的事，不需要再设计。
 
 ### 仍存差额（逐条，无一写成通过）
 
