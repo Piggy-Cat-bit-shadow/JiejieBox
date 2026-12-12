@@ -590,6 +590,34 @@ R25 指出「推无可推」不成立，并给出这三项的具体缺口。本�
 证据：`evidence/r25/RT07-four-tests.log`、`DS05-package.log`、`MH07-package.log`。
 三处都在 `git log` 里各有一条提交与 `git push`（内核候选已推到远端，不再是本地副本）。
 
+### R25 剩下三批的第一步：探测结果（2026-12-12）
+
+#### Apple：**三台自托管 macOS ARM64 runner 在线**（`jiejie-mac-air-m1/m2/m3`，标签 `self-hosted, macOS, ARM64, jiejie-apple`，均 idle）
+
+这把 R11 里「Apple 项缺宿主」的判断翻过来了：A10/AP10（双配置 ABI probe）、MH03-AppleUI、T06 的 Darwin 实跑、
+AP08-T 构建，都变成**可派发**而不是等宿主。现有的 `scripts/ci/apple-runner.sh` 已经会在这池在线时选它、
+否则回落 hosted（`client-apple.yml` 的 `select-runner` 作业发布该选择），所以派发路径是现成的。
+
+下一步：在自托管 Mac 上用单 runner 验收模式（`build_macos=true`、`build_ios=false`）跑一次 ABI probe +
+Debug/Release 双配置，取 `libbox` manifest 与 `check-libbox-abi.sh --pin-only` 的输出，A10/AP10 以该证据关闭。
+
+#### PW08：本机探测——模拟器不可用
+
+| 探测 | 结果 |
+| --- | --- |
+| `adb` | 在（`C:\Android\Sdk\platform-toolsdb.exe`，1.0.41），**无设备** |
+| `emulator` 包 | **未安装**（SDK 只有 `build-tools;36.0.0` 与 `platform-tools`） |
+| `system-images` | **不存在** |
+| AVD | 有两个配置（`dsh36.avd`、`pp07.avd`），都指向 `system-images/android-36/google_apis/x86_64` —— **该镜像未安装** |
+
+所以 PW08 的"真实投递顺序日志"在本机拿不到，缺的是 **emulator 包 + system image（约 2 GB 下载）** 与可用的
+硬件加速，不是权限。六件套与采集命令先备好，是否下载镜像另行裁定。
+
+#### NEW-H-03：`≥2 网卡` 在本机**可以造**
+
+WSL root 能建 veth（本轮已用它跑通 4 条 netns 用例），所以"缺 ≥2 网卡宿主"这条理由不成立；
+缺的是 wire witness 的采集判据与断言。下一步用 veth 造双网卡线序，采 `getsockopt`/路由与进程侧证据。
+
 ### 仍存差额（逐条，无一写成通过）
 
 1. **Darwin 未跑**：本机无 macOS 宿主。`go test -count=1 -run 'MemoryTun|Poller'` 在 Darwin 上需宿主窗口。
