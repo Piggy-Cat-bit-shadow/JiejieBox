@@ -1227,7 +1227,7 @@ gh run view <id> --json jobs,conclusion,headSha
 | 谁写 | 发布执行人之外的维护者可以先起草；至少由**撰写者之外的一人**抽样复算一条主仓结论、一条依赖结论、一条客户端结论 |
 | 何时触发 | 公开发布后必做；冻结候选后可先做 `PARTIAL` 草稿；普通功能提交**不**触发（§5「刷新是显式维护操作」） |
 | 主落点 | 发布身份 → `modules/ci-release.md` 发布事实块；代码变化 → `releases/vX.Y.Z.md`；机制 → `modules/`。同一事实只在一处维护，另处用链接 |
-| 门禁 | `scripts/ci/check-knowledge-facts.py`：covers 入口版本与目标 SHA、报告索引、55 项矩阵、`verify-evidence` 规则；**does-not-cover** 版本页内容、pin 是否等于 tag 锁、链接是否可达、概述是否漏了某个仓。后四项靠 §28A.5 的人工回查与复核者抽查，`门禁 PASS` 不代表它们通过（§43.4） |
+| 门禁 | `scripts/ci/check-knowledge-facts.py`：covers 入口版本与目标 SHA、报告索引、55 项矩阵、`verify-evidence` 规则；**does-not-cover** 版本页内容、pin 是否等于 tag 锁、链接是否可达、概述是否漏了某个仓。`releases/check-release-pages.py` 另管版本索引：每个**本项目**的 `v*` tag 有且只有一行（继承的上游 tag 用 `git ls-remote --tags upstream` 排除；问不到就降级并明说），每行的剥离 SHA 与上一正式版邻接，行只能链自己的版本页。后四项靠 §28A.5 的人工回查与复核者抽查，`门禁 PASS` 不代表它们通过（§43.4） |
 | 复核命令 | 见 `releases/README.md` 末尾「复核命令」；只读，可在任意 checkout 上跑 |
 
 ---

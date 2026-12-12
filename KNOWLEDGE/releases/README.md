@@ -130,7 +130,7 @@ NOT-A-RELEASE 不是本仓发布（例如继承来的上游 tag）
 |---|---|
 | `0.1.1` / `0.1.2` | 归档报告明确「there is no `v0.1.1` or `v0.1.2`」（同上）；首版 `v0.1` 之后直接是 `v0.1.3` |
 | `0.1.29` | Release 运行 `40520844453` 因 macOS 失败停止，随后以 `0.1.30` 发布；`docs/RELEASE-PLAYBOOK.md:161` 记录该失败与「基础设施失败先原 SHA 重试，勿改版本求解排队问题」的教训 |
-| `0.1.38` | **这个 tag 曾经存在过**：`fc7e400`（`release(0.1.39): cut 0.1.39 instead of 0.1.38`）的正文写明「a tag already existed at the previous commit, and this repository does not move published tags」，因为 flatten 拒绝了自签 IPA，候选改为 0.1.39。今天本地与远端都查不到该 ref；**它是怎么被推上去、又怎么消失的，都没有留下记录**（无运行时日志、无交接文档），只有那条提交正文能证明它存在过。这一条本身就是覆盖缺口，写在这里而不是推测过程 |
+| `0.1.38` | **这个 tag 曾经存在过**：`fc7e400`（`release(0.1.39): cut 0.1.39 instead of 0.1.38`）的正文写明「a tag already existed at the previous commit, and this repository does not move published tags」，因为 flatten 拒绝了自签 IPA，候选改为 0.1.39。今天本地与远端都查不到该 ref，**未找到远端推送或删除记录**（无运行时日志、无交接文档），只有那条提交正文能证明它存在过。这一条本身就是覆盖缺口，写在这里而不是推测过程 |
 | `0.1.41` | 未使用（`docs/releases/RELEASE-0.1.42-HANDOFF.md:19-20`：`0.1.41` 未被使用） |
 
 **这一节的方法学结论**（都对后续回填有用）：
@@ -201,15 +201,23 @@ python KNOWLEDGE/releases/check-release-pages.py
 | 1 | 移走任意一个版本页（如 `v0.1.60.md`） | `… which is missing` |
 | 2 | 在「有 tag 但未有公开发布」表里复制一行 | `appears in both tables` |
 | 3 | 把某行的「对比基线」改成另一个**存在**的 tag | `a baseline must be the previous release` |
-| 4 | 把 `release/JIEJIE_VERSION` 改成 `0.1.61` 并 `git tag v0.1.61 HEAD`（树声明的版本没登记） | `the tree is at v0.1.61 but that tag is in neither table` |
+| 4 | 把 `release/JIEJIE_VERSION` 改成 `0.1.61` 并 `git tag v0.1.61 HEAD`（树声明的版本没登记） | `v0.1.61 is not an inherited upstream tag, but no row classifies it` |
 | 5 | 把 `v0.1` 行的版本页链接指向另一版（`v0.1.60.md`） | `which is another release's page` |
-| 6 | 用隔离仓保留全部 `v0.1` 行，把 `release/JIEJIE_VERSION` 改成 `0.2.0` 并加 `v0.2.0` 行（上一正式版写 `0.1.60`） | **必须 PASS**——旧行不能因为换了版本线就变成"tag 不存在" |
-| 7 | 同上，再加 `v1.0.0` 一行（上一正式版写 `0.2.0`），并保留上游的 `v1.0`、`v1.0.1`–`v1.0.7` | **必须 PASS**——上游同号 tag 不算本仓要登记的版本 |
-| 8 | 同上，但**不登记** `v1.0.0`（tags 里仍有 `v1.0.0` 与上游 `v1.0.1`–`v1.0.7`） | **只报 `v1.0.0`**，不得把上游 `v1.0.1`–`v1.0.7` 一并要求登记 |
 
-用例 1–5 在真实仓上做（跑完恢复）；用例 6–8 在隔离仓里跑（`证据/cross-version-cases.py`）。
-规则是「**树声明的版本必须登记**」——`release/JIEJIE_VERSION` = `X.Y.Z` 要求索引里有 `vX.Y.Z`，
-旧版本行与上游同号 tag 都不因此变成义务。**2026-12-12 实测：1–5 全红、6–7 PASS、8 只点名 `v1.0.0`。**
+隔离仓里的四个用例（`证据/cross-version-cases.py`，自带一个只广告上游 tag 的 `upstream` bare remote）：
+
+| # | 场景 | 期望 |
+|---|---|---|
+| 6 | 保留全部 `v0.1` 行，`JIEJIE_VERSION` 改 `0.2.0`，加 `v0.2.0` 行（上一正式版 `0.1.60`） | **PASS**——旧行不因换线变成"tag 不存在" |
+| 7 | 再叠 `v1.0.0`（上一正式版 `0.2.0`），本地同时有上游的 `v1.0`、`v1.0.1`–`v1.0.7` | **PASS**——继承来的上游 tag 不算本仓要登记的版本 |
+| 8 | 同上但**不登记** `v1.0.0` | **只报 `v1.0.0`**，不得把上游 `v1.0.1`–`v1.0.7` 一并要求 |
+| 9 | 删掉 `v0.1.40` 那一行（它既不是上游 tag，也是本项目的历史候选） | **必须红**——`v0.1.40 is not an inherited upstream tag` |
+
+**规则是「本项目自己的 tag 必须登记」**：`git ls-remote --tags upstream` 广告的是继承来的上游 tag
+（SagerNet 的 `v1.0`、`v1.0.1`–`v1.0.7`、2022 年的 `v0.1.0` 等），不要求登记；其余 `refs/tags` 下的 `v*`
+都是本项目的，漏一行就红——**撤下某个候选 tag 的行也一样**（用例 9）。上游 remote 问不到时（离线、
+没有 `upstream` remote），检查器降级为「只要求树声明的版本」，并在输出里明说降级，不会假装查过历史。
+**2026-12-12 实测：1–5 全红、6–7 PASS、8 只点名 `v1.0.0`、9 点名 `v0.1.40`；上游 tag 从不出现在报错里。**
 
 ### 独立发布面怎么取证（内核之外的三个面各有自己的仓库和身份）
 

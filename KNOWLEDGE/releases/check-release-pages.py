@@ -131,9 +131,32 @@ def section(text, title):
     return "\n".join(body)
 
 
+def upstream_tag_names(repo, remote):
+    """Tag names the upstream remote advertises, or None when it cannot be asked.
+
+    This is what separates this project's release tags from the ones it inherited: the fork carries
+    SagerNet's tags (v1.0, v1.0.1..v1.0.7, v1.9.x, and the 2022 v0.1.0) in the same refs/tags
+    namespace, and ancestry cannot tell them apart - upstream rewrote its history, so its own tags
+    are not reachable from `upstream/testing` either. Asking the remote is the only authoritative
+    split that does not hardcode a list.
+    """
+    proc = subprocess.run(("git", "ls-remote", "--tags", remote), cwd=repo, capture_output=True)
+    if proc.returncode != 0:
+        return None
+    names = set()
+    for line in proc.stdout.decode("utf-8", "replace").splitlines():
+        if "refs/tags/" not in line:
+            continue
+        name = line.split("refs/tags/", 1)[1].strip()
+        names.add(name[:-3] if name.endswith("^{}") else name)
+    return names
+
+
 def main(argv):
     parser = argparse.ArgumentParser(prog="check-release-pages.py")
     parser.add_argument("--repo", default=os.path.dirname(os.path.dirname(HERE)))
+    parser.add_argument("--upstream-remote", default="upstream",
+                        help="remote whose tags are inherited, not this project's releases")
     args = parser.parse_args(argv)
     repo = os.path.abspath(args.repo)
     directory = os.path.join(repo, "KNOWLEDGE", "releases")
@@ -149,20 +172,25 @@ def main(argv):
     parts = tree_version.split(".")
     if len(parts) < 2 or not all(part.isdigit() for part in parts):
         raise InputError("release/JIEJIE_VERSION is %r, not x.y[.z]" % tree_version)
-    scope_line = "v%s.%s" % (parts[0], parts[1])
+    line_name = "v%s.%s" % (parts[0], parts[1])  # display only
 
     every_tag = {name for name in git(repo, "tag", "--list").split() if TAG_NAME.match(name)}
-    # What must be classified is exactly the version the tree says it is: `release/JIEJIE_VERSION`
-    # = X.Y.Z must be listed as `vX.Y.Z`. Older rows stay valid (the index is history), and the
-    # upstream product line does not become this project's obligation just because both use a `v1.0`
-    # number - SagerNet ships `v1.0`, `v1.0.1`..`v1.0.7`, and requiring those as this project's
-    # releases was the false positive the r5 verdict found.
-    required_version = "v" + tree_version
-    must_classify = {required_version} & every_tag
+    # Two duties, kept apart:
+    #   1. classification: every tag that is THIS project's release must appear in one of the two
+    #      tables - so deleting a row (a withdrawn candidate, an old release) is a failure, not a
+    #      silent omission;
+    #   2. inheritance: a tag the upstream remote advertises is SagerNet's, not ours. Requiring
+    #      `v1.0`, `v1.0.1`..`v1.0.7` just because this project also uses a `v1.0` number was the
+    #      false positive the r5 verdict found.
+    upstream = upstream_tag_names(repo, args.upstream_remote)
+    if upstream is None:
+        project = {name for name in every_tag if name == "v" + tree_version}
+        degraded = True
+    else:
+        project = every_tag - upstream
+        degraded = False
+    must_classify = project
     other_tags = every_tag - must_classify
-    if not must_classify:
-        # The tree is between a version bump and its tag: nothing to enforce yet, but say so.
-        must_classify = set()
 
     index = read(os.path.join(directory, README))
     released_section = section(index, "2. 正式发布索引")
@@ -259,7 +287,7 @@ def main(argv):
 
     for tag in sorted(must_classify):
         if tag not in classified:
-            problems.append("%s: the tree is at %s but that tag is in neither table; classify it"
+            problems.append("%s: %s is not an inherited upstream tag, but no row classifies it"
                             % (README, tag))
 
     # -- version pages ------------------------------------------------------------------------
@@ -313,9 +341,14 @@ def main(argv):
     counts["links resolved"] = checked
 
     print("release pages")
-    print("  tree version      : %s  -> required tag %s" % (tree_version, required_version))
-    print("  tags to classify  : %d  (the tree's own version; 0 while it is untagged)"
-          % len(must_classify))
+    print("  tree version      : %s  (line %s)" % (tree_version, line_name))
+    if degraded:
+        print("  inherited tags    : unknown - '%s' not reachable; only the tree's own version is "
+              "enforced this run" % args.upstream_remote)
+    else:
+        print("  inherited tags    : %d  (advertised by remote '%s')"
+              % (len(every_tag - project), args.upstream_remote))
+    print("  tags to classify  : %d  (this project's tags that need a row)" % len(must_classify))
     print("  other release tags: %d  (history and upstream; every named row is still checked)"
           % len(other_tags))
     for key in sorted(counts):
