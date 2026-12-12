@@ -76,6 +76,17 @@ icon: material/new-box
 
 并发隧道连接数。多连接使隧道更容易被流量分析检测，违背 NaiveProxy 抵抗流量分析的设计目的。
 
+#### insecure_concurrency_single_engine
+
+让 `insecure_concurrency` 共用**一个** Cronet 引擎，而不是每条隧道连接各起一个。
+
+每个引擎都是一整套 Chromium 网络栈（自己的线程池、socket 池、缓存与 DNS 层），所以 macOS 上
+`insecure_concurrency: 4` 否则会起四个。开启本项后只保留一个引擎，仍然开 N 条独立的 HTTP/2 会话，
+靠每条连接池的 `-network-isolation-key` 头部区分——iOS 构建一直用的就是这个机制。
+
+之所以是可选而非默认：它改变的是**哪条 Chromium 代码路径承载流量**，不只是内存占用。改动默认值前请把两种
+形态都测一遍；A/B 边界与 macOS 默认未改的原因见[工程说明](../../ENGINEERING-NOTES.md)。
+
 #### extra_headers
 
 HTTP 请求中发送的额外头部。

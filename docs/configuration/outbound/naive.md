@@ -77,6 +77,19 @@ Authentication password.
 
 Number of concurrent tunnel connections. Multiple connections make the tunneling easier to detect through traffic analysis, which defeats the purpose of NaiveProxy's design to resist traffic analysis.
 
+#### insecure_concurrency_single_engine
+
+Makes `insecure_concurrency` share a single Cronet engine instead of starting one per tunnel connection.
+
+Each engine is a complete Chromium network stack with its own thread pool, socket pools, caches and DNS layer, so
+`insecure_concurrency: 4` on macOS otherwise starts four of them. With this option the client keeps one engine and
+still opens N independent HTTP/2 sessions, using a per-pool `-network-isolation-key` header - the mechanism the iOS
+build already relies on.
+
+It is opt-in because it changes which Chromium code path carries the traffic, not only how much memory it uses.
+Compare both shapes before making it the default; see [engineering notes](../../ENGINEERING-NOTES.md) for the A/B
+boundary and why the macOS default is unchanged.
+
 #### extra_headers
 
 Extra headers to send in HTTP requests.
