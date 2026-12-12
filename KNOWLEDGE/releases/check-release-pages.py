@@ -37,7 +37,8 @@ the reviewer's job (`REFRESH.md` §28A.5).
 Usage:
   python KNOWLEDGE/releases/check-release-pages.py [--repo DIR]
 
-Exit status: 0 pass, 1 a stated fact does not hold, 2 input or environment error.
+Exit status: 0 pass, 1 a stated fact does not hold, 2 input or environment error, 3 structure
+passed but the verdict is incomplete because the upstream remote could not be asked.
 """
 
 import argparse
@@ -131,25 +132,31 @@ def section(text, title):
     return "\n".join(body)
 
 
-def upstream_tag_names(repo, remote):
-    """Tag names the upstream remote advertises, or None when it cannot be asked.
+def upstream_tags(repo, remote):
+    """Map each tag the upstream remote advertises to its peeled object SHA; None if it cannot ask.
 
-    This is what separates this project's release tags from the ones it inherited: the fork carries
-    SagerNet's tags (v1.0, v1.0.1..v1.0.7, v1.9.x, and the 2022 v0.1.0) in the same refs/tags
-    namespace, and ancestry cannot tell them apart - upstream rewrote its history, so its own tags
-    are not reachable from `upstream/testing` either. Asking the remote is the only authoritative
-    split that does not hardcode a list.
+    A tag is *inherited* only when both its name and its object match: this project may legitimately
+    publish a `v1.0.1` of its own, and excluding it by name alone let a missing row for that tag pass
+    (the r8 verdict reproduced exactly that).
+
+    Ancestry cannot make this split: upstream rewrote its history, so its own tags are not reachable
+    from `upstream/testing` either. Asking the remote is the only authoritative split that does not
+    hardcode a list.
     """
     proc = subprocess.run(("git", "ls-remote", "--tags", remote), cwd=repo, capture_output=True)
     if proc.returncode != 0:
         return None
-    names = set()
+    direct, peeled = {}, {}
     for line in proc.stdout.decode("utf-8", "replace").splitlines():
         if "refs/tags/" not in line:
             continue
-        name = line.split("refs/tags/", 1)[1].strip()
-        names.add(name[:-3] if name.endswith("^{}") else name)
-    return names
+        sha, ref = line.split("\t", 1) if "\t" in line else line.split(None, 1)
+        name = ref.split("refs/tags/", 1)[1].strip()
+        if name.endswith("^{}"):
+            peeled[name[:-3]] = sha
+        else:
+            direct[name] = sha
+    return {name: peeled.get(name, sha) for name, sha in direct.items()}
 
 
 def main(argv):
@@ -182,12 +189,17 @@ def main(argv):
     #   2. inheritance: a tag the upstream remote advertises is SagerNet's, not ours. Requiring
     #      `v1.0`, `v1.0.1`..`v1.0.7` just because this project also uses a `v1.0` number was the
     #      false positive the r5 verdict found.
-    upstream = upstream_tag_names(repo, args.upstream_remote)
+    upstream = upstream_tags(repo, args.upstream_remote)
     if upstream is None:
         project = {name for name in every_tag if name == "v" + tree_version}
+        inherited = every_tag - project
         degraded = True
     else:
-        project = every_tag - upstream
+        # inherited only when the name AND the peeled object match: a same-named tag this project
+        # published itself is ours and must be classified.
+        inherited = {name for name in every_tag
+                     if upstream.get(name) and upstream[name] == git(repo, "rev-parse", name + "^{}")}
+        project = every_tag - inherited
         degraded = False
     must_classify = project
     other_tags = every_tag - must_classify
@@ -346,8 +358,8 @@ def main(argv):
         print("  inherited tags    : unknown - '%s' not reachable; only the tree's own version is "
               "enforced this run" % args.upstream_remote)
     else:
-        print("  inherited tags    : %d  (advertised by remote '%s')"
-              % (len(every_tag - project), args.upstream_remote))
+        print("  inherited tags    : %d  (advertised by remote '%s' with the same object)"
+              % (len(inherited), args.upstream_remote))
     print("  tags to classify  : %d  (this project's tags that need a row)" % len(must_classify))
     print("  other release tags: %d  (history and upstream; every named row is still checked)"
           % len(other_tags))
@@ -359,6 +371,12 @@ def main(argv):
             print("FAIL: %s" % problem)
         print("\nFAILED: %d stated fact(s) do not hold." % len(problems))
         return 1
+    if degraded:
+        print("\nINCOMPLETE: '%s' did not answer, so which tags are inherited could not be "
+              "established; historical coverage is NOT verified this run. The structural checks "
+              "above passed; re-run with the remote reachable for the full verdict."
+              % args.upstream_remote)
+        return 3
     print("\nPASS: every release tag is classified once, every row's commit and baseline match git "
           "and its release order, every page states its identity, and every link resolves.")
     return 0
