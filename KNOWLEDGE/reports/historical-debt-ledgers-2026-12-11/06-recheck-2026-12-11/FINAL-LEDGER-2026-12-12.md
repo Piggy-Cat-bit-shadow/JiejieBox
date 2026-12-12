@@ -431,7 +431,7 @@ R11 说这五条的"缺宿主"里有一部分根本不存在，本机判据先�
 
 | key | 本机复跑 | 结果 | 仍缺 |
 | --- | --- | --- | --- |
-| `g11-dsrt/DS05` | `go test -tags $tags ./common/dialer/... ./protocol/group/...` | **exit 0**（dialer 23.1s、group 11.1s） | 4 层叠加的"总拨号数 ≤ 预算"专项断言仍缺用例 |
+| `g11-dsrt/DS05` | 三轮补测：①`dual_stack_dial_budget_test.go` 三例（一次调用 ≤ 候选数且无重复、重试不放大、死路仍守预算）；②`dual_stack_four_layer_budget_test.go` 两组（恢复入口真的命中、接口列表原样到达尝试）；③`loadbalance_dial_budget_test.go` 四层合成 + 成功路径（R30 配方让恢复层真的触发；R32 的屏障按「lookup 已进入且仍扣住 → 流已返回成功 → 才放行」修好后 **300 轮/600 次断言通过**）；④**接口 fallback 在真实 veth 上验收**：两对 veth、对端各在独立 namespace、只有备用对端监听 → 负对照真实拨号超时且socket=1；fallback 时 **`SO_BINDTODEVICE=ds05f`**、本地与对端观察均为 `10.233.20.1`、socket=2，连跑三轮通过（`scripts/ci/run-interface-fallback-netns.sh`） | 候选调度、恢复查找、组级 failover **在一条流上**计数；**真实换接口**在 veth 上计数 | **把组级 failover 与真实 veth 换接口合到同一条流**（R33 README 的下一步） | **保持 PARTIAL**（R27 裁定），差额已缩到一格 |
 | `g11-dsrt/RT07` | `go test -tags $tags -run 'TestLoadBalance|TestGroup|TestFailover|TestURLTest|TestForcedRetest|TestOutboundGroup' -v ./protocol/group/` | **exit 0，111 个用例命中、0 FAIL** | fake checker 计数=1 的强制轮断言仍在既有用例里，未单列 |
 | `g4-llx/L05` | 代码前提复核：`protocol/mieru/outbound.go` 仍无 `IdleConnectionReleaser` | **前提成立**（不是宿主问题，是上游缺口） | 需在依赖仓补实现；本机不可代做 |
 | `g8-s/S12` | 代码前提复核：pin `9cdc0254e52b` 的 `client.go:251` 确为 `cmp.Or(maxStreams, minStreams, 8)` | **前提成立** | 上游 #4373 场景的 H2Mux+Brutal 会话失效用例仍缺 |
