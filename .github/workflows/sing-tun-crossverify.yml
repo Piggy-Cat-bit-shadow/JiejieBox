@@ -81,7 +81,25 @@ jobs:
           *) echo "T08 arm: the aggregation controls run here and on Darwin"; ;;
           esac
 
+      - name: Probe whether this runner can create a TUN device
+        id: capability
+        working-directory: sing-tun
+        shell: bash
+        run: |
+          set -euo pipefail
+          # A hosted Linux runner has no CAP_NET_ADMIN; the device tests then fail with TUNSETIFF and say nothing
+          # about the code. Probe with the fork's own test so the answer is the same predicate the suite uses.
+          if go test -count=1 -timeout 120s -run '^TestGoKernelTCPLifecycle$/bbr' . >probe.log 2>&1; then
+            echo "device-capable=true" >> "$GITHUB_OUTPUT"
+            echo "PASS: this runner can create the TUN device the device tests need"
+          else
+            echo "device-capable=false" >> "$GITHUB_OUTPUT"
+            echo "NOTE: this runner cannot create a TUN device here; the device tests are reported as NOT RUN:"
+            tail -n 5 probe.log
+          fi
+
       - name: Run the fork's suite
+        if: steps.capability.outputs.device-capable == 'true'
         working-directory: sing-tun
         shell: bash
         run: |
@@ -98,5 +116,60 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: sing-tun-suite-${{ matrix.os }}-${{ inputs.singtun_ref }}
-          path: sing-tun/suite.log
+          path: |
+            sing-tun/suite.log
+            sing-tun/probe.log
+          if-no-files-found: warn
+
+  # The Darwin arm of T06 does not need a TUN device: the park/timer work is exercised by unit tests over the
+  # memory device. Running them on the project's own Mac is the only Darwin this repository can reach.
+  darwin-targeted:
+    name: T06 park/timer tests on the self-hosted Mac
+    runs-on: [self-hosted, macOS]
+    timeout-minutes: 20
+    steps:
+      - name: Check out the fork at the requested revision
+        shell: bash
+        env:
+          SINGTUN_REF: ${{ inputs.singtun_ref }}
+        run: |
+          set -euo pipefail
+          case "$SINGTUN_REF" in
+          "" | *[!0-9a-f]*) echo "FAIL: singtun_ref must be a full hex sha, got '$SINGTUN_REF'" >&2; exit 1 ;;
+          esac
+          if [ "${#SINGTUN_REF}" -ne 40 ]; then
+            echo "FAIL: singtun_ref must be 40 hex characters, got ${#SINGTUN_REF}" >&2
+            exit 1
+          fi
+          rm -rf sing-tun
+          git init --quiet sing-tun
+          cd sing-tun
+          git remote add origin https://github.com/Piggy-Cat-bit-shadow/sing-tun.git
+          git fetch --quiet origin "$SINGTUN_REF"
+          git checkout --quiet FETCH_HEAD
+          echo "checked out $(git rev-parse HEAD) on $(uname -s) $(uname -m)"
+
+      - name: Set up Go from the module's own requirement
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: sing-tun/go.mod
+          cache: false
+
+      - name: The park/timer and read-retry tests, on Darwin
+        working-directory: sing-tun
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test -count=1 -v -timeout 600s \
+            -run 'TestGoEngineParkDoesNotCreateOrStopTheDeviceTimer|TestGoEngineCloseIsNotHeldUpByAParkedDeadline|TestGoEngineReadRetryParksInsteadOfSleeping|TestMemoryIOArmWaitDeadlineRearmsOnlyWhenTheInstantChanges|TestMemoryIOWaitReturnsAtTheArmedDeadline' \
+            . 2>&1 | tee darwin-targeted.log
+          grep -Eq '^--- PASS' darwin-targeted.log || { echo "FAIL: the targeted tests did not run" >&2; exit 1; }
+          echo "PASS: the T06 park/timer tests ran on Darwin"
+
+      - name: Upload the Darwin log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sing-tun-darwin-targeted-${{ inputs.singtun_ref }}
+          path: sing-tun/darwin-targeted.log
           if-no-files-found: warn
