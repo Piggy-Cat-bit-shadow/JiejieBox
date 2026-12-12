@@ -4,8 +4,8 @@
 - 本页：施工窗口按计划书 §12.1 替换的**当前口径**。旧 12-11 复核文件保留为历史入口，不覆盖原始证据。
 - 候选：内核分支 `debt/historical-debt-closeout`（自 `testing` 切出，**尚未合并回去**；2026-12-12 最终 tip 见 `05-入口` 同级的 `01-执行状态-STATUS.md`），Apple 客户端 pin `b56aaf78`、Android 客户端 pin `12ba0aef`、发布 pin 未前移
 - 读回：`git rev-parse HEAD` 与 `git rev-parse HEAD:<本文件>` 的当前值记在交付入口 `01-执行状态-STATUS.md`（那张表由脚本从仓库状态生成，不会与本页脱节）。本页只保证**内容**与结论一致
-- 结论（R26 裁定回填后）：176 条复核内 **106 CLOSED / 19 WAIVED_NO_HOST / 23 BLOCKED_BY_INTEGRATION / 3 VERIFY / 5 OPEN / 0 DECIDE / 17 DEFERRED_0.1.62 / 3 OTHER_WINDOW**；加 77 条 12-07 原已闭 = **182/253**。
-  （R11 关掉 `AP01`、`OB12`、`A13`、`C04` 四项；**R26 关掉 `RT07`**；`T02`、`T06`、`T08`、`C01`、`NEW-E-05` 仍 OPEN，逐条见 §「R11 裁定回填」与 §「R25 本机判据补测」。）
+- 结论（R29 裁定回填后）：176 条复核内 **107 CLOSED / 19 WAIVED_NO_HOST / 23 BLOCKED_BY_INTEGRATION / 2 VERIFY / 5 OPEN / 0 DECIDE / 17 DEFERRED_0.1.62 / 3 OTHER_WINDOW**；加 77 条 12-07 原已闭 = **184/253**。
+  （R11 关掉 `AP01`、`OB12`、`A13`、`C04` 四项；**R26 关掉 `RT07`**、**R29 关掉 `MH07`**；`T02`、`T06`、`T08`、`C01`、`NEW-E-05` 仍 OPEN，逐条见 §「R11 裁定回填」与 §「R25 本机判据补测」。）
 （R5 曾把 `L06` 退回 VERIFY、`OB12` 退回 OPEN；`L06` 已按 R6 补齐真实端点 busy 格并重新 CLOSED；`OB12` 由 **R11 裁定关闭**，历史 owner 席位照实保留。剩下五项 OPEN 是 `T02`、`T06`、`T08`、`C01`、`NEW-E-05`，理由逐条见 §OPEN。）
 
 ## 与 12-11 口径的差异（第一窗口的七条）
@@ -68,7 +68,7 @@ macOS-only 构建**通过**：run 48829664798 与 48832251341（`f41472c02`）�
 逐行表见 `C:\Deepseek\.tmp\debt-verify\evidence\apple\A5-A6-build-and-23-rows.md`。
 
 
-## VERIFY（3）
+## VERIFY（2）
 
 | key | 原因 | 下一动作 |
 | --- | --- | --- |
