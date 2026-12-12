@@ -20,10 +20,10 @@ ledger written for one range cannot validate a merge that claims another.
 ## Summary
 
 | `DEFERRED-PIN-CHAIN` | 8 |
-| `MATCHED-H` | 23 |
+| `MATCHED-H` | 22 |
 | `MATCHED-R` | 3 |
 | `RE-LANDED-PARTIAL` | 41 |
-| `UNVERIFIED` | 15 |
+| `UNVERIFIED` | 16 |
 
 The counts sum to 90, which is the number of per-commit rows below and the number the
 guard derives from `rev-list --no-merges F0..U0`. There is no `TOTAL` row on purpose:
@@ -39,7 +39,7 @@ the summary is a census of categories, and an extra row would be read as a categ
 | `08d57c150038046592b933c50d5201185d9c7210` | Fix UDP/QUIC sniffing resource exhaustion and multi-record TLS sniffing | `UNVERIFIED` | UNVERIFIED: carried 37/49 lines on `common/sniff/quic.go`, `common/sniff/tls.go`, `route/route.go` @b5693be7ce; no absorbed-lineage counterpart for this patch, so there is no landing commit to cite; needs a behavioural check against the fork's own implementation before this row can be called matched |
 | `8c1ccdcbf110c1e104a6bd9a10832497a09739d5` | Fix QUIC stream close error wrapping, external Linux TUN descriptor handling and macOS USB/IP endpoint interval in dependencies | `DEFERRED-PIN-CHAIN` | DEFERRED-PIN-CHAIN: dependency manifests `go.mod`, `go.sum`, `test/go.mod` @b5693be7ce; the pinned revision this commit asks for is not what the tree resolves; moving the pin chain is a separate authorised round; resume when the fork's dependency forks are released at that revision |
 | `62d6fd375b2533dbb398c7bc6d200150708af62b` | Disable loopback address in App Store builds | `UNVERIFIED` | UNVERIFIED: carried 18/20 lines on `.github/workflows/build.yml`, `adapter/platform.go`, `experimental/boxdd/platform_linux.go` @b5693be7ce; no absorbed-lineage counterpart for this patch, so there is no landing commit to cite; needs a behavioural check against the fork's own implementation before this row can be called matched |
-| `61c43376218ec7cb200bdc097c69d3e08e6384b2` | Fix goroutine leak on failed dials in v2ray HTTP/2 and gRPC lite transports | `MATCHED-H` | REWRITTEN-EQUIVALENT: added 9/9 present, removed 2/2 gone on `transport/v2raygrpclite/client.go`, `transport/v2raygrpclite/conn.go`, `transport/v2rayhttp/client.go` @b5693be7ce; rewrite=5096008e53; fork=none; pid=fe6c0ad0cd8b; anchor=`transport/v2raygrpclite/client.go`|`err = E.New("v2ray-grpc: unexpected status: ", response.Status)` |
+| `61c43376218ec7cb200bdc097c69d3e08e6384b2` | Fix goroutine leak on failed dials in v2ray HTTP/2 and gRPC lite transports | `UNVERIFIED` | REWRITTEN-EQUIVALENT: added 9/9 present, removed 2/2 gone on `transport/v2raygrpclite/client.go`, `transport/v2raygrpclite/conn.go`, `transport/v2rayhttp/client.go` @b5693be7ce; rewrite=5096008e53; fork=none; pid=fe6c0ad0cd8b; carried=text-only; anchor=`transport/v2raygrpclite/client.go`|`err = E.New("v2ray-grpc: unexpected status: ", response.Status)` |
 | `8bc288a0831db134787a6432fb91e9270e009901` | Fix macOS auto route removing routes of other interfaces and missing IPv6 interface prefix | `DEFERRED-PIN-CHAIN` | DEFERRED-PIN-CHAIN: dependency manifests `go.mod`, `go.sum`, `test/go.mod` @b5693be7ce; the pinned revision this commit asks for is not what the tree resolves; moving the pin chain is a separate authorised round; resume when the fork's dependency forks are released at that revision |
 | `45705f2fd5aaece9b64ee55802b5ec04e658c6a0` | Bump version | `DEFERRED-PIN-CHAIN` | DEFERRED-PIN-CHAIN: dependency manifests `clients/android`, `clients/apple`, `clients/desktop` @b5693be7ce; the pinned revision this commit asks for is not what the tree resolves; moving the pin chain is a separate authorised round; resume when the fork's dependency forks are released at that revision |
 | `2d796e9a96046c2d02258cf86e53ada36ca8d898` | Format plural list options as arrays | `RE-LANDED-PARTIAL` | RE-LANDED-PARTIAL: carried 308/621 lines of this commit on `common/httpclient/apple_transport_darwin_test.go`, `docs/schema.json`, `option/acme.go`; landed-via=c97ae25b67e; the upstream counterpart this content came from is row 1 of the Counterparts table; 7 added lines not in the tree |
