@@ -121,6 +121,21 @@ jobs:
           fi
           echo "BASE_SHA=$BASE_SHA" >> "$GITHUB_ENV"
 
+      - name: Judge the object that would land
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # The merge keeps its first parent, so what lands is the PR HEAD: after the merge, HEAD is the
+          # first parent's tip. So the strict gates run twice - once against the baseline merge and once
+          # against the merge built from the head - and both have to pass. The second run is the one
+          # that answers "does the tree we are about to land really hold the ledger's claims".
+          python3 scripts/ci/upstream-merge-guard.py \
+            --premerge "$HEAD_SHA" \
+            --upstream "$FROZEN_UPSTREAM" \
+            --range-base "$FROZEN_RANGE_BASE" \
+            --disposition "$DISPOSITION" 2>&1 | tee guard-precheck-head.log
+
       - name: Run the strict guard against the merge this PR would produce
         run: |
           set -euo pipefail
@@ -146,6 +161,7 @@ jobs:
           name: upstream-merge-guard-precheck
           path: |
             guard-precheck.log
+            guard-precheck-head.log
             precheck-context.log
           if-no-files-found: warn
 

@@ -109,6 +109,7 @@ def frozen_range(range_base, upstream):
 
 
 VERDICT = re.compile(r"^(STILL-PRESENT|REWRITTEN-EQUIVALENT|NO-IN-TREE-OBJECT)\b")
+ANCHOR_CLAIM = re.compile(r"anchor=`([^`]+)`\|`([^`]+)`")
 NO_IN_TREE = re.compile(r"(no in-tree|dependency/docs only|NO-IN-TREE-OBJECT)", re.IGNORECASE)
 SHA_IN_TEXT = re.compile(r"\b[0-9a-f]{7,40}\b")
 
@@ -647,6 +648,25 @@ def main():
                 failures.append("gate 7d: %s is claimed REWRITTEN-EQUIVALENT but none of its %d added "
                                 "line(s) are in %s: the replacement was not kept, so the rewrite claim "
                                 "has no content behind it" % (upstream_sha[:10], len(added), tree[:10]))
+            # 7e. Every rewrite row has to name a concrete piece of this tree, and that piece has to be
+            # there. R13's point about 7d: 'one added line matched' is a weak threshold that a short line
+            # can satisfy by accident, and it says nothing row by row. The anchor is a path plus a line
+            # of the replacement that the row's author picked, so the check is per row and it names what
+            # it verified.
+            anchor_match = ANCHOR_CLAIM.search(decision)
+            if not anchor_match:
+                failures.append("gate 7e: %s is claimed REWRITTEN-EQUIVALENT without an "
+                                "'anchor=`<path>`|`<line>`' naming the content it is verified against"
+                                % upstream_sha[:10])
+                continue
+            anchor_path, anchor_line = anchor_match.group(1), anchor_match.group(2)
+            code, anchor_content, _ = git("show", "%s:%s" % (tree, anchor_path))
+            if code != 0:
+                failures.append("gate 7e: %s names anchor path %s, which is not in %s"
+                                % (upstream_sha[:10], anchor_path, tree[:10]))
+            elif anchor_line not in anchor_content:
+                failures.append("gate 7e: %s names anchor %.60s, which is not in %s at %s"
+                                % (upstream_sha[:10], anchor_line, anchor_path, tree[:10]))
         if rewrites_checked:
             notes.append("gate 7b: %d REWRITTEN-EQUIVALENT rows re-verified against the first-parent "
                          "tree %s" % (rewrites_checked, (resolved_first_parent or args.first_parent)[:10]))
