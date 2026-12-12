@@ -4,8 +4,8 @@
 - 本页：施工窗口按计划书 §12.1 替换的**当前口径**。旧 12-11 复核文件保留为历史入口，不覆盖原始证据。
 - 候选：内核分支 `debt/historical-debt-closeout`（自 `testing` 切出，**尚未合并回去**；2026-12-12 最终 tip 见 `05-入口` 同级的 `01-执行状态-STATUS.md`），Apple 客户端 pin `b56aaf78`、Android 客户端 pin `12ba0aef`、发布 pin 未前移
 - 读回：`git rev-parse HEAD` 与 `git rev-parse HEAD:<本文件>` 的当前值记在交付入口 `01-执行状态-STATUS.md`（那张表由脚本从仓库状态生成，不会与本页脱节）。本页只保证**内容**与结论一致
-- 结论（R37 裁定回填后）：176 条复核内 **108 CLOSED / 18 WAIVED_NO_HOST / 23 BLOCKED_BY_INTEGRATION / 2 VERIFY / 5 OPEN / 0 DECIDE / 17 DEFERRED_0.1.62 / 3 OTHER_WINDOW**；加 77 条 12-07 原已闭 = **185/253**。
-  （R11 关掉 `AP01`、`OB12`、`A13`、`C04` 四项；**R26 关掉 `RT07`**、**R29 关掉 `MH07`**、**R37 关掉 `DS05`**；`T02`、`T06`、`T08`、`C01`、`NEW-E-05` 仍 OPEN，逐条见 §「R11 裁定回填」与 §「R25 本机判据补测」。）
+- 结论（R38 裁定回填后）：176 条复核内 **110 CLOSED / 16 WAIVED_NO_HOST / 23 BLOCKED_BY_INTEGRATION / 2 VERIFY / 5 OPEN / 0 DECIDE / 17 DEFERRED_0.1.62 / 3 OTHER_WINDOW**；加 77 条 12-07 原已闭 = **187/253**。
+  （R11 关掉 `AP01`、`OB12`、`A13`、`C04` 四项；**R26 关掉 `RT07`**、**R29 关掉 `MH07`**、**R37 关掉 `DS05`**、**R38 关掉 `A10`/`AP10`**；`T02`、`T06`、`T08`、`C01`、`NEW-E-05` 仍 OPEN，逐条见 §「R11 裁定回填」与 §「R25 本机判据补测」。）
 （R5 曾把 `L06` 退回 VERIFY、`OB12` 退回 OPEN；`L06` 已按 R6 补齐真实端点 busy 格并重新 CLOSED；`OB12` 由 **R11 裁定关闭**，历史 owner 席位照实保留。剩下五项 OPEN 是 `T02`、`T06`、`T08`、`C01`、`NEW-E-05`，理由逐条见 §OPEN。）
 
 ## 与 12-11 口径的差异（第一窗口的七条）
@@ -632,11 +632,20 @@ A10/AP10 的判据（"callsites/implementer/redcheck 在 Debug+Release 均编译
 `SO_BINDTODEVICE` 能否设置、`SO_MARK` 能否设置并读回、以及**从该绑定 socket 发出的报文的源地址**
 （有同网段对端时标 `WIRE=checked`，没有则标 `not-observed` 并说明原因）。
 
-它**拒绝在不足两个可用接口的宿主上出结论**（exit 2）。本机 WSL root 实跑：
+它**拒绝在不足两个可用接口的宿主上出结论**（exit 2）。R38 指出脚本两处缺陷，都已修：
+
+| 缺陷 | 修法 | 自证 |
+| --- | --- | --- |
+| 按**地址族**计数，单块双栈网卡被算成两块 | 改为按 **ifindex** 计数（`devices_from_listing`） | `--self-test` 喂入 `2 eth0 inet` + `2 eth0 inet6`，断言 **1** |
+| `WIRE=checked` 只看 `sendto` 成功 | 必须有**对端回显**，且用 `IP_PKTINFO`/`IPV6_PKTINFO` 读**入接口**，与预期 ifindex 比对才 print `WIRE=checked`；无对端一律 `not-observed` 并写原因 | 本机无对端，如实 `not-observed` |
+
+（`SO_MARK` 现在也在**发送端 socket** 上读回，符合裁定第 2 点。）
+
+本机 WSL root 实跑：
 
 ```
-WITNESS interface_eth0=172.21.193.87/20
-REFUSE: this host has 1 usable interface address(es); NEW-H-03 needs at least two ...
+WITNESS devices=eth0
+REFUSE: this host has 1 usable interface(s); NEW-H-03 needs at least two DEVICES ...
 ```
 
 即：**差额是真的**。台账原先写的"未用 WSL 顶替（合成网卡证明不了真机线序）"保留，且现在有了可执行的判据——

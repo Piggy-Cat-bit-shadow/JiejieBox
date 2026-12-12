@@ -9,109 +9,199 @@
 # and does not run anywhere that lacks them - it checks the host, and if the host cannot answer the question it
 # exits 2 with the reason rather than producing a green line that means nothing.
 #
-# # What it asserts
+# # Counting: interfaces, not address families
 #
-# For each non-loopback interface with an IPv4 or IPv6 address:
+# The first version counted every interface ADDRESS, so one dual-stack NIC counted as two and the host looked
+# like it could answer the question. It cannot: what has to differ is the DEVICE. The count is therefore over
+# distinct interface indices that have at least one address, and each one is witnessed once per family.
 #
-#   1. a raw socket bound with SO_BINDTODEVICE reads that device back (SO_BINDTODEVICE is write-only on some
-#      kernels, so the readback is attempted and its absence is reported rather than failed),
-#   2. the same socket with SO_MARK set reads the mark back,
-#   3. a UDP payload sent from the bound socket has the interface's own address as its source, witnessed by a
-#      listener on the peer side of that interface - this is the wire half: the peer's observation, not ours.
+# # What "the wire" requires
 #
-# The last one needs a peer. Without one the script still checks 1 and 2 and says so, which is why the summary
-# distinguishes "checked the socket" from "checked the wire".
+# A successful `sendto` is not evidence of which interface carried the packet - the kernel chooses, and with a
+# destination on the local subnet the answer may be "the one with the best route". So `WIRE=checked` is printed
+# only when a PEER echoed the probe back and the echo's ingress interface and source address were read with
+# IP_PKTINFO/IPV6_PKTINFO. Without a peer (--peer ifname=address, repeatable) the line says `not-observed` and
+# names the reason. This is the receiver-side evidence the adjudication asked for.
 #
-# Usage:  sudo bash scripts/ci/wire-witness-multinic.sh
-# Exit:   0 all checks that the host can support passed; 2 the host cannot answer the question; 1 a check failed.
+# Usage:
+#   sudo bash scripts/ci/wire-witness-multinic.sh [--peer ifname=address]...
+# Exit:   0 every check the host can support passed; 2 the host cannot answer the question; 1 a check failed.
 set -uo pipefail
 
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 refuse() { printf 'REFUSE: %s\n' "$*" >&2; exit 2; }
 witness() { printf 'WITNESS %s=%s\n' "$1" "${2-}"; }
 
-[ "$(id -u)" = 0 ] || refuse "this witness needs root: SO_BINDTODEVICE and SO_MARK are privileged"
-
-# Interfaces that could plausibly carry traffic: up, not loopback, with an address of either family.
-interfaces=$(ip -o link show up | awk -F': ' '{print $2}' | grep -v '^lo$' || true)
-[ -n "$interfaces" ] || refuse "no non-loopback interface is up, so there is nothing to witness"
-
-usable=0
-for iif in $interfaces; do
-	for family in "-4" "-6"; do
-		address=$(ip $family -o addr show dev "$iif" scope global 2>/dev/null | awk '{print $4}' | head -1)
-		if [ -n "$address" ]; then
-			usable=$((usable + 1))
-			witness "interface_${iif}" "$address"
-		fi
-	done
+self_test=no
+peers=()
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--self-test)
+		self_test=yes
+		shift
+		;;
+	--peer)
+		[ $# -ge 2 ] || refuse "--peer needs ifname=address"
+		peers+=("$2")
+		shift 2
+		;;
+	*)
+		refuse "unknown argument: $1"
+		;;
+	esac
 done
 
-if [ "$usable" -lt 2 ]; then
-	refuse "this host has $usable usable interface address(es); NEW-H-03 needs at least two so the device choice" \
+[ "$(id -u)" = 0 ] || refuse "this witness needs root: SO_BINDTODEVICE and SO_MARK are privileged"
+
+# One row per DEVICE, keyed by ifindex. Address families are attributes of a device, not devices: a dual-stack
+# NIC is one interface and this counts it once. The listing is a function so the self-test below can feed it the
+# case that used to be wrong.
+devices_from_listing() {
+	# input lines: <ifindex> <ifname> <family>; output: one "<ifindex> <ifname>" per distinct ifindex
+	awk '{ seen[$1] = $1 " " $2 } END { for (idx in seen) print seen[idx] }' | sort -n
+}
+
+list_host_devices() {
+	ip -o link show up | awk -F': ' '{print $2}' | grep -v '^lo$' | while read -r iif; do
+		dev_index=$(cat "/sys/class/net/$iif/ifindex" 2>/dev/null) || continue
+		# `index` is a gawk builtin, so the awk variable is named idx: the first version used it and gawk
+		# refused the program outright.
+		ip -o addr show dev "$iif" scope global 2>/dev/null | awk -v idx="$dev_index" -v name="$iif" \
+			'$3 == "inet" || $3 == "inet6" { print idx, name, $3 }'
+	done
+}
+
+if [ "$self_test" = yes ]; then
+	# The exact input that was miscounted: one device, two families.
+	got=$(printf '2 eth0 inet\n2 eth0 inet6\n' | devices_from_listing | wc -l)
+	witness self_test_dual_stack_devices "$got"
+	[ "$got" = 1 ] || fail "a dual-stack device must count as ONE device, got $got"
+	got2=$(printf '2 eth0 inet\n3 eth1 inet\n' | devices_from_listing | wc -l)
+	witness self_test_two_devices "$got2"
+	[ "$got2" = 2 ] || fail "two devices must count as two, got $got2"
+	echo "OK: interface counting is per DEVICE"
+	exit 0
+fi
+
+mapfile -t devices < <(list_host_devices | devices_from_listing)
+witness devices "$(for row in "${devices[@]:-}"; do printf '%s ' "${row##* }"; done)"
+
+if [ "${#devices[@]}" -lt 2 ]; then
+	refuse "this host has ${#devices[@]} usable interface(s); NEW-H-03 needs at least two DEVICES so the choice" \
 		"can actually differ. A veth pair is not substituted on purpose: a synthetic topology proves the socket" \
-		"layer agrees with itself, not that a real second NIC's wire carries the traffic."
+		"layer agrees with itself, not that a real second NIC's wire carries the traffic." \
+		"Pass --peer ifname=address for each interface whose far side can echo a probe."
 fi
 
 checked_wire=0
 failed=0
-for iif in $interfaces; do
-	address=$(ip -o addr show dev "$iif" scope global 2>/dev/null | awk '{print $4}' | head -1)
+for row in "${devices[@]}"; do
+	index=${row%% *}
+	iif=${row##* }
+	address=$(ip -o addr show dev "$iif" scope global 2>/dev/null | awk '$3 == "inet" {print $4; exit}')
+	[ -n "$address" ] || address=$(ip -o addr show dev "$iif" scope global 2>/dev/null | awk '$3 == "inet6" {print $4; exit}')
 	[ -n "$address" ] || continue
-	host=${address%%/*}
-	prefix=${address##*/}
-	# A peer address on the same subnet: the last host address in a /24, or the .1 for anything narrower.
-	case "$host" in
-	*.*) peer="$(echo "$host" | awk -F. '{printf "%s.%s.%s.254", $1, $2, $3}')" ;;
-	*) peer="" ;;
-	esac
+	source=${address%%/*}
 
-	python3 - "$iif" "$host" "$peer" <<'PY'
+	peer=""
+	for entry in "${peers[@]:-}"; do
+		if [ "${entry%%=*}" = "$iif" ]; then
+			peer="${entry#*=}"
+		fi
+	done
+
+	python3 - "$iif" "$index" "$source" "$peer" <<'PY'
 import socket
 import struct
 import sys
 
-interface, source, peer = sys.argv[1], sys.argv[2], sys.argv[3]
+interface, expected_index, source, peer = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
 failures = []
 
 def witness(key, value):
     print("WITNESS %s=%s" % (key, value))
 
-# 1 + 2: the socket records the device and the mark it was given.
-sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+family = socket.AF_INET6 if ":" in source else socket.AF_INET
+
+# 1: the device the socket was told to use.
+sock = socket.socket(family, socket.SOCK_DGRAM)
 try:
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, interface.encode() + b"\0")
     witness("bind_device_%s" % interface, "accepted")
 except OSError as error:
     failures.append("SO_BINDTODEVICE on %s: %s" % (interface, error))
+
+# 2: the mark, read back on the SENDING socket (the adjudication's second point) where the kernel allows it.
 try:
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_MARK, 0x2A)
-    mark_present = True
-except OSError as error:
-    mark_present = False
-    failures.append("SO_MARK on %s: %s" % (interface, error))
-if mark_present:
-    # SO_MARK is not readable on every kernel; its absence from the readback is reported, not failed.
     try:
         witness("mark_%s" % interface, sock.getsockopt(socket.SOL_SOCKET, socket.SO_MARK))
     except OSError:
-        witness("mark_%s" % interface, "not-readable")
+        witness("mark_%s" % interface, "set-not-readable")
+except OSError as error:
+    failures.append("SO_MARK on %s: %s" % (interface, error))
 
-# 3: the source address the wire sees. Without a peer this is our own view, which is why it is labelled.
 sock.bind((source, 0))
 witness("bound_source_%s" % interface, sock.getsockname()[0])
-if peer:
-    try:
-        sock.sendto(b"witness", (peer, 9))
-        witness("wire_%s" % interface, "sent-from=%s to=%s" % (source, peer))
-        print("WIRE %s=checked" % interface)
-    except OSError as error:
-        # A send failure on an idle interface is information, not a conclusion: no ARP answer for the guessed
-        # peer is the normal case on a host whose peer address is a guess.
-        witness("wire_%s" % interface, "not-observed (%s)" % error)
+
+# 3: the wire. An echo from a peer, with the ingress interface read from the RECEIVING socket, is the only
+# evidence of which device carried it - a successful send is not.
+if not peer:
+    witness("wire_%s" % interface, "not-observed (no --peer for this interface)")
+    print("FAIL: %s" % failures.pop(0) if failures else "", end="")
+    sock.close()
+    sys.exit(1 if failures else 0)
+
+receiver = socket.socket(family, socket.SOCK_DGRAM)
+if family == socket.AF_INET:
+    receiver.setsockopt(socket.IPPROTO_IP, socket.IP_PKTINFO, 1)
 else:
-    witness("wire_%s" % interface, "not-observed (no peer address for this family)")
+    receiver.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_RECVPKTINFO, 1)
+receiver.bind((source, 0))
+receiver.settimeout(2.0)
+probe = b"witness-%s" % interface.encode()
+try:
+    sock.sendto(probe, (peer, receiver.getsockname()[1]))
+    witness("wire_attempt_%s" % interface, "sent from %s to %s:%d" % (source, peer, receiver.getsockname()[1]))
+except OSError as error:
+    witness("wire_%s" % interface, "not-observed (send failed: %s)" % error)
+    sock.close()
+    receiver.close()
+    sys.exit(1 if failures else 0)
+
+try:
+    data, ancdata, _, from_address = receiver.recvmsg(2048, 1024)
+except socket.timeout:
+    witness("wire_%s" % interface, "not-observed (no echo from %s within 2s)" % peer)
+    sock.close()
+    receiver.close()
+    sys.exit(1 if failures else 0)
+
+if data != probe:
+    witness("wire_%s" % interface, "not-observed (echo carried %r)" % data[:32])
+    sock.close()
+    receiver.close()
+    sys.exit(1 if failures else 0)
+
+ingress = None
+for level, kind, payload in ancdata:
+    if level == socket.IPPROTO_IP and kind == socket.IP_PKTINFO:
+        _, _, _, ingress = struct.unpack("=I4s4sI", payload)
+    elif level == socket.IPPROTO_IPV6 and kind == socket.IPV6_PKTINFO:
+        _, _, ingress = struct.unpack("=16sI4s", payload)
+
+if ingress != expected_index:
+    witness("wire_%s" % interface,
+            "not-observed (echo arrived on ifindex %s, expected %d: the probe did not travel the device it " 
+            "was bound to)" % (ingress, expected_index))
+    sock.close()
+    receiver.close()
+    sys.exit(1)
+
+witness("wire_%s" % interface, "echoed by %s, arrived on ifindex %d" % (from_address[0], ingress))
+print("WIRE %s=checked" % interface)
 sock.close()
+receiver.close()
 
 for failure in failures:
     print("FAIL: %s" % failure, file=sys.stderr)
@@ -126,10 +216,10 @@ PY
 	fi
 done
 
-witness interfaces_usable "$usable"
-witness interfaces_witnessed "$checked_wire"
+witness interfaces_usable "${#devices[@]}"
 if [ "$failed" -ne 0 ]; then
 	fail "$failed interface(s) failed the socket-level checks"
 fi
-printf 'OK: %s usable interface address(es), %s witnessed. Wire-level source verification needs a peer on the' \
-	"per-interface subnet and is reported per interface above.\n" "$usable" "$checked_wire"
+printf 'OK: %s usable DEVICE(S) witnessed. A WIRE=checked line requires a peer that echoed the probe and an ' \
+	"ingress interface read on the receiving socket; anything else says not-observed with its reason.\n" \
+	"${#devices[@]}"
