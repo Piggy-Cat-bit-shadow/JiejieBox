@@ -72,12 +72,11 @@ macOS-only 构建**通过**：run 48829664798 与 48832251341（`f41472c02`）�
 
 | key | 原因 | 下一动作 |
 | --- | --- | --- |
-| `g5-apple/AP07` | ↑ 已闭，本行不计 | — |
 | `g12-rspw/PW08` | Go 侧收敛已证；缺 Android 真实投递顺序日志 | 真机/模拟器出现后抓 `adb logcat`，落 `evidence/fix-l1/g12-rspw/PW08/android-order.log`；六件套见 `evidence/WAIVED-six-piece-2026-12-12.md` |
 | `g9-stqmh/MH03` | 已拆：FakeIP 半 CLOSED（反例 + 红对照 + 31 例绿）；Apple UI 半缺 macOS | `MH03-AppleUI` 单列，等 macOS |
 | `g15-h/NEW-H-03` | 缺 ≥2 网卡 Linux 宿主；只有源码锚点 | 六件套已登记；宿主出现后跑 wire witness。**未**用 WSL 顶替（合成网卡证明不了真机线序） |
 
-（`g5-apple/AP07` 与 `g4-llx/L06` 已从这里移出：`L06` 的真实端点差额已由 `route/reference_on_demand_real_test.go` 补上。）
+（`g5-apple/AP07` 与 `g4-llx/L06` 已从这里转 CLOSED：`L06` 的真实端点差额由 `route/reference_on_demand_real_test.go` 补上，`AP07` 由三套 Swift 套件在 Mac 上真跑通过。）
 
 ## OPEN（5）
 
