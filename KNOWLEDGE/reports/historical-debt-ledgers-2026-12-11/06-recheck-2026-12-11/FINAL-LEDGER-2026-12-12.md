@@ -483,6 +483,20 @@ Release contract verification 48923238809（3m53s）· Android Core ARM64 489232
 
 仍按原样保留的：T08 的 CPU/吞吐（真机）、23 条 BLOCKED、3 条 VERIFY、17 条 DEFERRED、发布 pin 停位。
 
+### R13 复核回填（Codex，2026-12-12）：四条缺口与整改
+
+R13 判定「继续施工」，四个缺口逐条对应如下（都在 `84390d3ce` → `c0ff44d15` 之间完成）：
+
+| R13 缺口 | 整改 | 判据 |
+| --- | --- | --- |
+| `--premerge` 通过但真实待合并对象未接入；PR 仍从 base 树合成、第二父由脚本指定 | PR 作业现在**同时判两个对象**：基线合并 + **以 PR head 为第一父的合并**（合并保留第一父，所以落地后 head 就是第一父的 tip）。两者都跑严格门禁，第二父必须是 U0 | `--premerge HEAD` 通过；workflow 两个 run 各自留 `guard-precheck*.log` |
+| 7c/7d 只是文字证据，替代行为仍待验；11 条改写里只有 8 条真正跑了新增行比较 | **gate 7e**：每条 `REWRITTEN-EQUIVALENT` 必须写 `anchor=\`<path>\`|\`<line>\``，门禁核那一行确实在该路径的树里；11 条全部绑定锚点，1 条无合格行→改记 `UNVERIFIED`（MATCHED-H 24→23、UNVERIFIED 14→15，摘要表按行重写） | 10 条锚点全过；把锚点指向不存在的行→**逐条点名拒绝**（`evidence/new-e-05/gate7e-negative-control.log`） |
+| T08 的零聚合仍是 `Skipf`，`Fatalf` 版只在工作树 | 已提交（`fddf7d9`）：能跑的宿主上零聚合 = 失败；WSL root 正/负对照各 PASS | `evidence/t08/linux-real-tcp.log` |
+| 交付包：00/01/10 仍引用旧候选与旧门禁；13 份日志含 NUL | 三份文档改指 `c0ff44d15` 与本轮 run id；目录内 **33 份文本**统一转 UTF-8（含 UTF-16 日志转码与 NUL 清理），复查 0 份残留 | 重新封包，MANIFEST/ZIP 同源 |
+
+**仍然只能记差额的**：分支必过规则（PR 已跑严格门禁，但"必须通过才能合并"是分支保护设置，属授权差额）；
+T08 的 CPU/吞吐（真机）；Darwin；23 条 BLOCKED；3 条 VERIFY；17 条 DEFERRED；发布 pin 停位。
+
 ### 仍存差额（逐条，无一写成通过）
 
 1. **Darwin 未跑**：本机无 macOS 宿主。`go test -count=1 -run 'MemoryTun|Poller'` 在 Darwin 上需宿主窗口。
