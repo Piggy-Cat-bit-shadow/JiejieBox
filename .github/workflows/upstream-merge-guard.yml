@@ -250,16 +250,40 @@ jobs:
           { echo "merge=$merge"; echo "first_parent=$first_parent"; echo "upstream=$upstream";
             echo "range_base=$range_base"; echo "disposition=$disposition"; } | tee guard-context.log
 
-      - name: Judge the merge
+      - name: Prepare the merge this landing would create
+        if: env.GUARD_SUBJECT == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_REF: ${{ inputs.target_ref }}
+        run: |
+          set -euo pipefail
+          # The approval is read from ONE successful precheck run, and the merge is created from the values
+          # that run approved. Nothing is accepted from the caller: R19 showed a same-tree commit can be
+          # substituted when the merge sha is an input.
+          run_id=$(gh run list --workflow upstream-merge-guard.yml --status success --limit 20 \
+                     --json databaseId --jq '.[].databaseId' 2>/dev/null | head -1)
+          test -n "$run_id" || { echo "::error::no successful precheck run to read an approval from"; exit 1; }
+          rm -rf precheck && mkdir -p precheck
+          gh run download "$run_id" -n upstream-merge-guard-precheck -D precheck
+          echo "precheck_run=$run_id" | tee guard-land.log
+          python3 scripts/ci/land-approved-merge.py --prepare \
+            --precheck-dir precheck --target "$TARGET_REF" --upstream "$UPSTREAM" 2>&1 | tee -a guard-land.log
+          merge=$(sed -n 's/^landed-merge=//p' guard-land.log | tail -1)
+          lease=$(sed -n 's/^landed-lease=//p' guard-land.log | tail -1)
+          test -n "$merge" && test -n "$lease" || { echo "::error::prepare printed no merge/lease"; exit 1; }
+          echo "MERGE=$merge" >> "$GITHUB_ENV"
+          echo "LEASE=$lease" >> "$GITHUB_ENV"
+
+      - name: Judge that exact merge
         if: env.GUARD_SUBJECT == 'yes'
         run: |
           set -euo pipefail
-          # The strict gates, on the merge itself. This is a check, not a write.
+          # The strict gates, on the sha the landing will push. This is the whole point of preparing first.
           python3 scripts/ci/upstream-merge-guard.py \
-            --merge "$MERGE" --upstream "$UPSTREAM" --first-parent "$FIRST_PARENT" \
+            --merge "$MERGE" --upstream "$UPSTREAM" --first-parent "$(git rev-parse "${MERGE}^1")" \
             --range-base "$RANGE_BASE" --disposition "$DISPOSITION" 2>&1 | tee guard-merge.log
 
-      - name: Land the merge, or leave the branch where it is
+      - name: Land that same merge, or leave the branch where it is
         if: env.GUARD_SUBJECT == 'yes' && inputs.land
         env:
           GH_TOKEN: ${{ github.token }}
@@ -267,30 +291,18 @@ jobs:
           LAND_TOKEN: ${{ secrets.JIEJIEBOX_LAND_TOKEN }}
         run: |
           set -euo pipefail
-          # R18's finding: every check ran after something else had moved the branch. This step is the
-          # write, and it is the same script the rehearsal exercises. R19's findings added two more
-          # constraints: it consumes ONE artifact (never re-selecting), and it CREATES the merge from the
-          # approved values so a different sha with the same tree cannot be substituted.
           : "${LAND_TOKEN:?landing needs a token with write access; set the JIEJIEBOX_LAND_TOKEN secret}"
-          run_id=$(gh run list --workflow upstream-merge-guard.yml --status success --limit 20 \
-                     --json databaseId --jq '.[].databaseId' 2>/dev/null | head -1)
-          test -n "$run_id" || { echo "::error::no successful precheck run to read an approval from"; exit 1; }
-          rm -rf precheck && mkdir -p precheck
-          gh run download "$run_id" -n upstream-merge-guard-precheck -D precheck
-          echo "using precheck run $run_id" | tee guard-land.log
-          python3 scripts/ci/land-approved-merge.py \
-            --precheck-dir precheck \
-            --target "$TARGET_REF" \
-            --upstream "$UPSTREAM" 2>&1 | tee -a guard-land.log
-          merge=$(sed -n 's/^landed-merge=//p' guard-land.log | tail -1)
-          lease=$(sed -n 's/^landed-lease=//p' guard-land.log | tail -1)
-          test -n "$merge" && test -n "$lease" || { echo "::error::the landing printed no merge/lease"; exit 1; }
-          # The remote write is a compare-and-swap against the same old value the local update required: a
-          # plain push would succeed even if the remote had moved between the check and the push.
+          # --commit refuses any sha but the held one, re-checks that the target's tip is still the leased
+          # value, and re-checks that the merge contains it: a lease alone would let a swap drop history.
+          python3 scripts/ci/land-approved-merge.py --commit "$MERGE" \
+            --precheck-dir precheck --target "$TARGET_REF" --upstream "$UPSTREAM" 2>&1 | tee -a guard-land.log
           branch="${TARGET_REF#refs/heads/}"
           remote="https://x-access-token:${LAND_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          git push --force-with-lease="refs/heads/${branch}:${lease}" "$remote" "${merge}:refs/heads/${branch}" \
+          git push --force-with-lease="refs/heads/${branch}:${LEASE}" "$remote" "${MERGE}:refs/heads/${branch}" \
             2>&1 | tee -a guard-land.log
+          landed=$(git rev-parse "$TARGET_REF")
+          test "$landed" = "$MERGE" || { echo "::error::the local ref is $landed, not $MERGE"; exit 1; }
+          echo "LANDED $landed"
 
       - name: Upload the merge evidence
         if: always()
