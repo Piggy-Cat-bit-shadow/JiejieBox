@@ -285,3 +285,100 @@ R6 独立复跑了真实端点、共享层 15 格、五类型一致性，三项�
 记录比对真实构建输入」，且现有选择器**不含** `.github/workflows/android-core-x86_64.yml`（本批无差异，
 但后续改该流程时要单独校验并补负对照）；四个 sync 作为 pin 前移的实际范围单独留证，只有确需保留旧客户端
 行为时才做 lock-only 候选；`consumer.lock_sha256` 应改为派生生成（当前值已被 R6 独立复算一致）。
+
+## 2026-12-12 第二窗口：六件收口（续作任务书 §2）
+
+本窗口按 `JiejieBox-收口续作任务书-2026-12-12.md` 施工，R9 §8 的口径修正优先。
+**发布 pin 未动**（`release/source-lock.json`、`release/android-libbox-binding.json` 的 commit/run、
+两个客户端 gitlink 全部保持 `b5693be7c` 时的值），所以 Apple `48835784789` 与
+Android `48838373089`/`48841704604` 的证据不作废。
+
+### 状态变化（只有这几项，别的一律不动）
+
+| key | 12-12 第一窗口 | 现在 | 依据 |
+| --- | --- | --- | --- |
+| `g1-tu/T06` | OPEN | **OPEN**（隔离候选已验，待集成） | `feat/t06-memory-timer@6d6eba5`：判据=Start 后恰好 1 个 deadline timer、24 次 park 里创建 0/停止 0；红→绿同一命令；Windows 21/21、Linux 21/21 |
+| `g1-tu/T02` | OPEN | **OPEN**（隔离候选已验，待集成） | 同一候选：退避期间 parked 采样由 0/554 转正；`Close()` 由 778.8ms 转正；退避序列逐项不变 |
+| `g1-tu/T08` | OPEN | **OPEN**（本机判据成立，收益外阻） | 同一候选：能力/前缀/分段计数 7 例正反对照 + 4 条复核回归；offload 的 CPU/吞吐与 TCP 每帧段数未测 |
+| `g6-cam/C01` | OPEN（PAUSED） | **OPEN**（表已交，口径差额待 owner） | `evidence/c01/C01-10items-rebuilt.md`：12 项可溯源（10 执行 + 2 需设备）+ 1 个非 Android 锚点；8 份文档 0/8、10 个旧编号 0/10 |
+| `g7-eg/NEW-E-05` | OPEN | 见下节 | 冻结 range `fcb5e9cd7e..d23e153a33`（90 个非 merge 提交）+ guard 增强 + 五条对照 |
+| `g16-…/Q01` | DEFERRED_0.1.62 | 见下节 | 32 分钟 quic-go soak（`5dcec28705e3`，loopback） |
+
+**这三项为什么仍是 OPEN**：本窗口只完成"隔离验证"，把 `feat/t06-memory-timer` 前移成消费 pin
+属集成动作；前移时要按影响重建 Android 生产者、复核 Apple/Android 覆盖证据（R8 第 6 条）。
+按 R9 §8 第 4 条，隔离验证、正式消费集成、真机验收、owner 签字分别记账。
+
+### R6 两条 Android 防错（本窗口实施）
+
+| 建议 | 实施 | 判据与证据 |
+| --- | --- | --- |
+| 生产者失效判据改为"与冻结生产者记录比对真实构建输入" | `scripts/ci/android-libbox-binding.py` 的构建输入选择改为**两份 ABI 组合流程都算输入**（arm64 + x86_64）；摘要重算为 `7aa1849c…`，在生产者 `9f5ee83dd` 与当前候选上**相同**（2825 项） | 负对照 `scripts/ci/test-android-binding-inputs.py` 7/7 PASS；对旧选择器实测 `is_build_input('.github/workflows/android-core-x86_64.yml')=False`（红） |
+| `consumer.lock_sha256` 改派生生成 | 新增 `scripts/ci/derive-consumer-lock.py`：从冻结 consumer 提交的锁文件**原始字节**派生 | 复现记录值 `facf1829…`（exit 0）；负对照换 consumer 提交 → 派生出不同值 |
+
+**仍未实施**：第三条建议里的"端到端摘要契约变更"（改摘要契约需成套迁移），以及把 `--write` 接入
+现有的绑定更新入口（本窗口只提供生成器与判据）。
+
+### NEW-E-05 —— 冻结 range 台账 + PR 入口 + 五条对照
+
+- **冻结对象**：F0 `fcb5e9cd7eff1c0db45843c2e446783df2f7683e`（上一轮真实 sync `c97ae25b6` 吸收的上游 tip）、
+  U0 `d23e153a336c860df9c918ee823b22ce1f94bc38`（当前 `upstream/testing` tip）。区间内
+  **90 个非 merge 提交**，逐提交一行。
+- **一个决定形态的发现**：U0 已经是候选 tip 的祖先 —— 2026-12-11 的 `1dcd7f5eb`
+  （"record … as an ancestor (**tree unchanged**)"）把它塞进来的；而 F0 甚至不是 U0 的祖先（上游改写过分支）。
+  所以"祖先齐了"与"树里有"完全脱钩，这正是本条要堵的口子。
+- **树级判据**：把上游提交的 diff **反向套到第一父树的 tree object**（临时索引 + 只物化本补丁涉及的路径），
+  patch-id 只用来定位对应提交。guard 新增 gate 3a/3b/7/8，并修掉 gate 4 在"第一父已含 U0"时的误拒。
+- **台账**：`docs/fork/DISPOSITION-fcb5e9cd7e..d23e153a33.md` —— `MATCHED-H` 24
+  （STILL-PRESENT 13 + REWRITTEN-EQUIVALENT 11）、`RE-LANDED-PARTIAL` 41、`DEFERRED-PIN-CHAIN` 8、
+  `MATCHED-R` 3、`UNVERIFIED` 14，合计 90；两个 LOST 分类均为 0。
+- **入口**：`.github/workflows/upstream-merge-guard.yml` 从"只有 dispatch"补成
+  **PR 预检（`--audit-only`，合成预期合并提交）+ 正式合并（完整 guard）**两条真入口，
+  并把 range 与 U0 跟台账的 frozen-objects 段交叉校验。
+- **真跑出的退出码**：`--check` 0（三个 revision）；guard 单测 0（25 checks）；`--audit-only` 正对照 0；
+  正式 guard 跑**真实 merge** `1dcd7f5eb` 0；五条负对照各 1（缺台账 / pending 行 / 错 range /
+  历史有对应但当前树已撤回 / 分类填错）；workflow YAML 解析 0。
+- **负对照 4 用真实历史**：`git log -S` 证明 `6d43364f9b` 的 go.mod 行由 `4ebc00414e` 引入、`3aff5d0f10` 删除，
+  当前树已无 —— patch-id 与祖先仍说"有对应"，只有 gate 7 能拒。
+- **差额**：14 行 `UNVERIFIED`（`CONTENT-COMPLETE = NO`，这些补丁从未在本 fork 落地）、8 行 pin 链未动、
+  41 行只量化"部分携带"；两条 Actions 路径**没有真实 run**（本机无 GitHub runner，只有 YAML 解析 +
+  本地等价命令），记 `BLOCKED_BY_ENVIRONMENT`。
+
+### Q01 —— 30 分钟 quic-go soak
+
+固定消费 pin `5dcec28705e3`（`github.com/sagernet/quic-go v0.61.1-0.20261202051618-5dcec28705e3`），
+loopback 持续流量 + 连接 churn（16 workers，每个连接 2–6 s 生命周期，每流 4 KiB 双向），5 s 采样一次；
+**32.0 分钟流量**，预热 120 s 不进趋势，分析窗口 **30.0 分钟**，停止后回收 120 s。
+
+| 计数 | 值 |
+| --- | --- |
+| 连接 opened / closed | **9224 / 9224** |
+| 流 / 回显字节 / 错误 | 2,802,128 / 21.38 GiB / **0** |
+| RSS | 首 35.67 → 末 29.64 MiB；窗口跨度 12.76 MiB；拟合 **−0.078 MiB/分钟** |
+| heap_alloc | 首 8.37 → 末 10.24 MiB；跨度 12.55 MiB；拟合 +0.035 MiB/分钟 |
+| 停止后回收 | RSS 峰值 37.40 → 19.26 MiB；heap_alloc → **1.23 MiB**；objects 53,681 → 3,309；goroutines 135 → 7 |
+
+**结论**：趋势比噪声小（RSS 拟合在 30 分钟里只解释 −2.33 MiB，跨度 12.76 MiB），这次运行
+**没有观察到爬升**，且停止后资源确实还回去了。**差额**：只有 loopback（无真实链路、无丢包/重排/网络切换）；
+单进程兼做两端；quic-go 无公开池计数，"池/对象"用 `heap_objects` + `goroutines` 代理；
+驱动脚本的进程退出码未记到（进程打完全部采样才结束，所以运行完整，但"退出码 0"不写）。
+
+### 仍存差额（逐条，无一写成通过）
+
+1. **Darwin 未跑**：本机无 macOS 宿主。`go test -count=1 -run 'MemoryTun|Poller'` 在 Darwin 上需宿主窗口。
+2. **fd poller 的退避仍是 sleep**：`goLinuxIO`/`goDarwinIO`/`goWindowsIO` 对 tun 描述符电平触发，
+   "可读但先不读"表达不出来；要收掉需在退避期间把 tun 描述符从 poll 集摘掉（三平台各一套）。
+3. **T08 的收益未测**：offload 前后 CPU/吞吐需真机基线；engine 级 TCP 每帧段数需 routed TCP harness。
+4. **C01 口径差额待 owner**：8 份文档清单与 10 个旧编号都不存在；台账的 `6 闭/2 未闭/2 需设备`
+   只在"10 个产品项 + 当前 pin + 把 R03 视作闭"这组设定下精确重现（`337641b` 基线 4/6/2，当前 pin 6/4/2）。
+5. **NEW-E-05 的真实 PR 事件**：本机判据成立，但一次真实 PR 的运行需要远端 PR 对象。
+6. **Q01 只有 loopback**：归档本机结论，真机/真实链路的资源曲线仍是差额。
+7. **三件签字仍未拿到**：AP01（Apple owner）、OB12（daemon owner）、A13/C04（owner）——状态不变。
+8. **23 条 BLOCKED 与其余外阻逐条保留**：只有拿到设备/端点/裁决才改状态。
+
+### 一笔要记住的教训（写进台账，避免第四次往返）
+
+T06 的"计时器数 0"、T02 的"不再 `time.Sleep`"、T08 的"1 帧 = 1 次写入"**都能在不满足语义的情况下成立**。
+本窗口的独立复核用三条对抗用例证明：退避等待把别人的唤醒吃掉时，"不再 sleep"等于又睡了一个窗口；
+短于设备头的帧"被读出"等于把半个 IP 头交给引擎；声明了 offload 却没让设备看到任何分段事实。
+三条已整改并由分支内永久回归用例钉住（`stack_go_memory_review_regression_test.go`，4/4）。
+**判据要写成"语义在什么条件下还能被打破"，不是"我改掉的那个调用消失了吗"。**
