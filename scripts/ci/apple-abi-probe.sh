@@ -40,7 +40,20 @@
 # fails without them.
 set -euo pipefail
 
-fw="${1:?usage: apple-abi-probe.sh <path-to-Libbox.xcframework>}"
+fw="${1:?usage: apple-abi-probe.sh <path-to-Libbox.xcframework> [debug|release]}"
+# A10's acceptance says the call sites, the implementer and the red check must compile in BOTH Xcode
+# configurations. This script does not invoke Xcode: it type-checks Swift against the framework, so the two
+# configurations are the two optimization settings a Release build actually differs by. Anything else about
+# Release - whole-module optimisation, the deployment target - is the client's build setting, not the ABI's.
+case "${2:-debug}" in
+debug) opt_flag="-Onone" ;;
+release) opt_flag="-O" ;;
+*)
+	echo "usage: apple-abi-probe.sh <path-to-Libbox.xcframework> [debug|release]" >&2
+	exit 2
+	;;
+esac
+echo "PROBE configuration=${2:-debug} swiftc_optimization=$opt_flag"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/apple-abi-probe"
 
 ios_slice="$fw/ios-arm64"
@@ -64,7 +77,7 @@ echo "  macos slice: $macos_slice"
 # recordScreenState/recordLockState only exist in that configuration.
 echo
 echo "-- green: migrated call sites + implementer + observer, arm64-apple-ios15.0"
-if swiftc -typecheck -target arm64-apple-ios15.0 -sdk "$ios_sdk" -F "$ios_slice" \
+if swiftc "$opt_flag" -typecheck -target arm64-apple-ios15.0 -sdk "$ios_sdk" -F "$ios_slice" \
     "$here/callsites.swift" "$here/implementer.swift" "$here/observer.swift" 2>"$tmp/green.log"; then
   echo "   GREEN OK (0 errors)"
 else
@@ -76,7 +89,7 @@ fi
 # --- 2. GREEN: the same shapes for macOS -------------------------------------
 echo
 echo "-- green: the same three files, arm64-apple-macos13.0 (the observer compiles away)"
-if swiftc -typecheck -target arm64-apple-macos13.0 -sdk "$macos_sdk" -F "$macos_slice" \
+if swiftc "$opt_flag" -typecheck -target arm64-apple-macos13.0 -sdk "$macos_sdk" -F "$macos_slice" \
     "$here/callsites.swift" "$here/implementer.swift" "$here/observer.swift" 2>"$tmp/macos.log"; then
   echo "   GREEN OK (0 errors)"
 else
@@ -88,7 +101,7 @@ fi
 # --- 3. RED: the pre-migration shapes must be rejected ------------------------
 echo
 echo "-- red: the pre-migration shapes must NOT compile"
-if swiftc -typecheck -target arm64-apple-ios15.0 -sdk "$ios_sdk" -F "$ios_slice" \
+if swiftc "$opt_flag" -typecheck -target arm64-apple-ios15.0 -sdk "$ios_sdk" -F "$ios_slice" \
     "$here/redcheck.swift" 2>"$tmp/red.log"; then
   echo "   FAIL: the old ABI shapes compiled - the migration is not in this artifact" >&2
   exit 1
@@ -104,7 +117,7 @@ echo "   RED OK ($(grep -c 'error:' "$tmp/red.log") errors, all naming LibboxStr
 echo
 echo "-- runtime: link and run against the macOS slice"
 # shellcheck disable=SC2086
-if swiftc -target arm64-apple-macos13.0 -sdk "$macos_sdk" -F "$macos_slice" "$here/runtime.swift" \
+if swiftc "$opt_flag" -target arm64-apple-macos13.0 -sdk "$macos_sdk" -F "$macos_slice" "$here/runtime.swift" \
     -framework Foundation -framework AppKit -framework CoreFoundation -framework CoreText \
     -framework CoreServices -framework CFNetwork -framework Network -framework SystemConfiguration \
     -framework Security -framework IOKit -framework IOUSBHost -framework UniformTypeIdentifiers \

@@ -84,6 +84,10 @@ on:
         description: Also build the Packet Tunnel diagnostic IPA
         type: boolean
         default: false
+      run_abi_probe:
+        description: 'Run the libbox ABI probe in both Xcode configurations against the installed framework'
+        type: boolean
+        default: false
       run_apple_tests:
         description: 'Run the client Swift unit suites (screen-state, subscription-usage, quota-caption)'
         type: boolean
@@ -1078,6 +1082,24 @@ jobs:
             --parent-sha "${{ github.sha }}" \
             --jj-version "$jj"
           ./scripts/ci/apple-libbox-artifact.sh install build/apple-libbox "$APPLE_CLIENT_DIR"
+
+      - name: libbox ABI probe, both configurations
+        # A10 / AP10's acceptance: `scripts/ci/apple-abi-probe.sh` must compile the migrated call sites, the
+        # interface implementer and the red check against a framework that was actually built, and must do it
+        # in BOTH Xcode configurations. The framework was installed by the step above, so this runs against the
+        # bytes the app is about to be built with - not against a rebuild.
+        #
+        # It is a separate step rather than part of the build so a probe that fails says which configuration
+        # failed, and so it can be dispatched on its own (`run_abi_probe`) without waiting for a DMG.
+        if: ${{ inputs.run_abi_probe }}
+        run: |
+          set -euo pipefail
+          framework="$APPLE_CLIENT_DIR/Libbox.xcframework"
+          [ -d "$framework" ] || { echo "FAIL: no Libbox.xcframework at $framework" >&2; exit 1; }
+          for configuration in debug release; do
+            echo "== apple-abi-probe: $configuration"
+            ./scripts/ci/apple-abi-probe.sh "$framework" "$configuration"
+          done | tee apple-abi-probe.log
 
       - name: apply the build overlays
         # Compatibility shims for the client's libbox API, plus the
