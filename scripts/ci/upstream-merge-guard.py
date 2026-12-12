@@ -248,6 +248,10 @@ def patch_id_inventory(first_parent, upstream):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--merge", help="the two-parent merge commit to validate")
+    parser.add_argument("--premerge-baseline",
+                        help="the commit the landing will move FROM, as a literal revision. The premerge "
+                             "output records it as premerge-base=, which is what a landing checks the "
+                             "target against.")
     parser.add_argument("--premerge-target",
                         help="the branch the landing will move. When given, the premerge output records its "
                              "tip as the baseline this approval was issued against, so a landing can refuse "
@@ -316,12 +320,23 @@ def main():
         print("premerge: judging %s (tree of %s, second parent %s)"
               % (prospective[:10], resolved_project[:10], args.upstream[:10]))
         print("premerge-candidate=%s" % resolved_project)
-        baseline_code, baseline, _ = git("rev-parse", args.premerge_target) if args.premerge_target else (1, "", "")
-        if args.premerge_target:
-            if baseline_code != 0:
+        # The baseline is the tip the landing will move FROM: either a ref whose current value is read, or
+        # a literal sha the caller already knows (the PR path knows its base and does not want a lookup).
+        baseline = ""
+        if args.premerge_baseline:
+            resolved_code, resolved_baseline, _ = git("rev-parse", args.premerge_baseline)
+            if resolved_code != 0:
+                print("REFUSED: --premerge-baseline %s is not a revision" % args.premerge_baseline)
+                return 1
+            baseline = resolved_baseline.strip()
+        elif args.premerge_target:
+            resolved_code, resolved_baseline, _ = git("rev-parse", args.premerge_target)
+            if resolved_code != 0:
                 print("REFUSED: --premerge-target %s is not a revision" % args.premerge_target)
                 return 1
-            print("premerge-base=%s" % baseline.strip())
+            baseline = resolved_baseline.strip()
+        if baseline:
+            print("premerge-base=%s" % baseline)
         print("premerge-tree=%s" % tree)
         print("premerge-upstream=%s" % args.upstream)
     if not args.merge:

@@ -148,8 +148,11 @@ jobs:
           # first parent's tip. So the strict gates run twice - once against the baseline merge and once
           # against the merge built from the head - and both have to pass. The second run is the one
           # that answers "does the tree we are about to land really hold the ledger's claims".
+          # The baseline the landing will move from is the PR's base: recording it here is what lets the
+          # landing refuse an approval issued against a branch that has since moved.
           python3 scripts/ci/upstream-merge-guard.py \
             --premerge "$HEAD_SHA" \
+            --premerge-baseline "$BASE_SHA" \
             --upstream "$FROZEN_UPSTREAM" \
             --range-base "$FROZEN_RANGE_BASE" \
             --disposition "$DISPOSITION" 2>&1 | tee guard-precheck-head.log
@@ -199,7 +202,6 @@ jobs:
       - name: Resolve the merge coordinate
         env:
           GH_TOKEN: ${{ github.token }}
-          INPUT_EXPECTED_TREE: ${{ inputs.expected_tree }}
           INPUT_MERGE: ${{ inputs.merge }}
           INPUT_FIRST_PARENT: ${{ inputs.first_parent }}
           INPUT_UPSTREAM: ${{ inputs.upstream }}
@@ -242,34 +244,8 @@ jobs:
             echo "RANGE_BASE=$range_base"
             echo "DISPOSITION=$disposition"
           } >> "$GITHUB_ENV"
-          approved="${INPUT_EXPECTED_TREE:-}"
-          if [ -z "$approved" ]; then
-            # The approval is an artifact of the precheck run, so read it from there rather than from the
-            # person dispatching this job. `approved-tree=` carries the whole sha on one line; the prose
-            # note beside it is ten characters and was never enough for a reader to match.
-            echo "expected_tree not supplied; reading the newest successful precheck that names this candidate"
-            if [ -z "${GH_TOKEN:-}" ]; then
-              echo "::error::no token to read the precheck artifact, and expected_tree was not supplied"
-              exit 1
-            fi
-            for run_id in $(gh run list --workflow upstream-merge-guard.yml --status success --limit 20 \
-                              --json databaseId --jq '.[].databaseId' 2>/dev/null); do
-              rm -rf precheck && mkdir -p precheck
-              gh run download "$run_id" -n upstream-merge-guard-precheck -D precheck 2>/dev/null || continue
-              if candidate_tree=$(python3 scripts/ci/read-approved-tree.py \
-                                    --precheck-dir precheck --candidate "$first_parent" --upstream "$upstream"); then
-                approved="${candidate_tree#approved-tree=}"
-                echo "approval from precheck run $run_id for $first_parent"
-                break
-              else
-                echo "precheck run $run_id did not approve $first_parent (see the reason above)"
-              fi
-            done
-          fi
-          [[ "$approved" =~ ^[0-9a-fA-F]{40}$ ]] \
-            || { echo "::error::no approved tree for $first_parent: neither expected_tree nor a successful precheck names one"; exit 1; }
-          echo "EXPECTED_TREE=$approved" >> "$GITHUB_ENV"
-          echo "expected_tree=$approved" | tee -a guard-context.log
+          # No artifact is read here. The landing step is the only consumer of the precheck artifact,
+          # because a check that reads one run and a write that reads another is not one decision.
           echo "GUARD_SUBJECT=yes" >> "$GITHUB_ENV"
           { echo "merge=$merge"; echo "first_parent=$first_parent"; echo "upstream=$upstream";
             echo "range_base=$range_base"; echo "disposition=$disposition"; } | tee guard-context.log
@@ -291,22 +267,30 @@ jobs:
           LAND_TOKEN: ${{ secrets.JIEJIEBOX_LAND_TOKEN }}
         run: |
           set -euo pipefail
-          # R18's finding: every check so far ran after something else had already moved the branch, so a
-          # failure could only complain. This step is the write, and it is the same script the rehearsal
-          # exercises. It refuses unless the precheck artifact names this candidate AND the target tip it
-          # was issued against, and it does nothing to the ref until all of that holds.
+          # R18's finding: every check ran after something else had moved the branch. This step is the
+          # write, and it is the same script the rehearsal exercises. R19's findings added two more
+          # constraints: it consumes ONE artifact (never re-selecting), and it CREATES the merge from the
+          # approved values so a different sha with the same tree cannot be substituted.
           : "${LAND_TOKEN:?landing needs a token with write access; set the JIEJIEBOX_LAND_TOKEN secret}"
-          remote="https://x-access-token:${LAND_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          rm -rf precheck && mkdir -p precheck
           run_id=$(gh run list --workflow upstream-merge-guard.yml --status success --limit 20 \
                      --json databaseId --jq '.[].databaseId' 2>/dev/null | head -1)
+          test -n "$run_id" || { echo "::error::no successful precheck run to read an approval from"; exit 1; }
+          rm -rf precheck && mkdir -p precheck
           gh run download "$run_id" -n upstream-merge-guard-precheck -D precheck
+          echo "using precheck run $run_id" | tee guard-land.log
           python3 scripts/ci/land-approved-merge.py \
             --precheck-dir precheck \
-            --merge "$MERGE" \
             --target "$TARGET_REF" \
-            --upstream "$UPSTREAM" 2>&1 | tee guard-land.log
-          git push "$remote" "$MERGE:${TARGET_REF#refs/heads/}" 2>&1 | tee -a guard-land.log
+            --upstream "$UPSTREAM" 2>&1 | tee -a guard-land.log
+          merge=$(sed -n 's/^landed-merge=//p' guard-land.log | tail -1)
+          lease=$(sed -n 's/^landed-lease=//p' guard-land.log | tail -1)
+          test -n "$merge" && test -n "$lease" || { echo "::error::the landing printed no merge/lease"; exit 1; }
+          # The remote write is a compare-and-swap against the same old value the local update required: a
+          # plain push would succeed even if the remote had moved between the check and the push.
+          branch="${TARGET_REF#refs/heads/}"
+          remote="https://x-access-token:${LAND_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push --force-with-lease="refs/heads/${branch}:${lease}" "$remote" "${merge}:refs/heads/${branch}" \
+            2>&1 | tee -a guard-land.log
 
       - name: Upload the merge evidence
         if: always()

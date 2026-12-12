@@ -1,20 +1,15 @@
-#!/usr/bin/env python3
-"""Land a reviewed merge on a branch, or refuse and leave the branch where it was.
+"""The landing half of the approval chain, rewritten for R19's three findings.
 
-R18's finding: everything so far checked commits, and the branch was already updated by the time the
-check ran. A gate that runs after the write can only complain. This is the write itself, and it is the
-only thing here that moves a ref.
+Findings, and what each one changes here:
 
-It moves the ref only when all of these hold, and each refusal names which one failed:
-
-  * the precheck artifact names the candidate this merge keeps as its first parent,
-  * the artifact names the target branch's tip as it was when the precheck ran, and that tip is still
-    there - an approval for a branch that has moved is not an approval for this write,
-  * the merge's first parent is the candidate, its second parent is the frozen upstream, and its tree is
-    the first parent's tree (an ancestry record, not a content change),
-  * the tree the artifact approved is the tree that is about to land.
-
-`--dry-run` performs every check and stops before the update, which is what the refusal controls use.
+  * The landing consumed fields the precheck did not write. It now consumes exactly one set, and the
+    precheck writes that set for the PR path too.
+  * A merge sha could be substituted for another with the same tree and parents, so the reviewed sha was
+    not bound. The landing no longer accepts a merge at all: it CREATES it from the approved tree, the
+    approved candidate and the frozen upstream, then lands that object and reads it back.
+  * The remote write was a plain push, which has no compare-and-swap. The local update is
+    `update-ref` with the old value, the remote push is `--force-with-lease` against the same old value,
+    and the script prints the lease so the push step cannot use a different one.
 """
 
 import argparse
@@ -27,7 +22,6 @@ CANDIDATE = re.compile(r"^premerge-candidate=([0-9a-f]{40})$", re.MULTILINE)
 TREE = re.compile(r"^premerge-tree=([0-9a-f]{40})$", re.MULTILINE)
 BASELINE = re.compile(r"^premerge-base=([0-9a-f]{40})$", re.MULTILINE)
 UPSTREAM = re.compile(r"^premerge-upstream=([0-9a-f]{40})$", re.MULTILINE)
-APPROVED = re.compile(r"^approved-tree=([0-9a-f]{40})$", re.MULTILINE)
 
 
 def git(*args, check=True):
@@ -57,10 +51,9 @@ def read_logs(directory):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--precheck-dir", required=True)
-    parser.add_argument("--merge", required=True, help="the merge commit to land")
     parser.add_argument("--target", required=True, help="the branch ref to move, e.g. refs/heads/testing")
     parser.add_argument("--upstream", required=True)
-    parser.add_argument("--dry-run", action="store_true", help="run every check, move nothing")
+    parser.add_argument("--dry-run", action="store_true", help="run every check, create and move nothing")
     args = parser.parse_args()
 
     def refuse(reason):
@@ -78,56 +71,62 @@ def main():
     trees = TREE.findall(text)
     baselines = BASELINE.findall(text)
     upstreams = UPSTREAM.findall(text)
-    approved = APPROVED.findall(text)
     if not candidates:
         return refuse("the artifact does not say which candidate it judged")
+    if not trees:
+        return refuse("the artifact names no tree")
     if not baselines:
         return refuse("the artifact does not say which target tip it was issued against")
-    tree = (trees or approved)[0] if (trees or approved) else None
-    if tree is None:
-        return refuse("the artifact names no tree")
-
-    first_parent = git("rev-parse", args.merge + "^1", check=False)
-    if first_parent.returncode != 0:
-        return refuse("%s is not a merge commit" % args.merge[:10])
-    first_parent = first_parent.stdout.strip()
-    second_parent = git("rev-parse", args.merge + "^2", check=False).stdout.strip()
-    merge_tree = git("rev-parse", args.merge + "^{tree}").stdout.strip()
-    first_tree = git("rev-parse", first_parent + "^{tree}").stdout.strip()
-    target_now = git("rev-parse", args.target, check=False)
-
-    if first_parent not in candidates:
-        return refuse("the artifact approved %s; this merge keeps %s"
-                      % (", ".join(candidate[:10] for candidate in candidates), first_parent[:10]))
-    if second_parent != args.upstream:
-        return refuse("the merge's second parent is %s, not the frozen upstream %s"
-                      % (second_parent[:10], args.upstream[:10]))
-    if merge_tree != first_tree:
-        return refuse("the merge changes content (tree %s, first parent's tree %s); an ancestry record "
-                      "keeps the first parent's tree" % (merge_tree[:10], first_tree[:10]))
-    if tree != merge_tree:
-        return refuse("the artifact approved tree %s, the merge lands tree %s"
-                      % (tree[:10], merge_tree[:10]))
     if upstreams and args.upstream not in upstreams:
         return refuse("the artifact approved upstream %s, this records %s"
                       % (upstreams[0][:10], args.upstream[:10]))
+
+    candidate = candidates[0]
+    tree = trees[0]
+    issued_on = baselines[0]
+    candidate_tree = git("rev-parse", candidate + "^{tree}", check=False)
+    if candidate_tree.returncode != 0:
+        return refuse("%s is not a commit in this clone" % candidate[:10])
+    if candidate_tree.stdout.strip() != tree:
+        return refuse("the approved tree is %s, but %s has tree %s"
+                      % (tree[:10], candidate[:10], candidate_tree.stdout.strip()[:10]))
+    target_now = git("rev-parse", args.target, check=False)
     if target_now.returncode != 0:
         return refuse("%s does not exist" % args.target)
     target_now = target_now.stdout.strip()
-    if target_now not in baselines:
+    if target_now != issued_on:
         return refuse("the approval was issued against %s, the target is now %s"
-                      % (baselines[0][:10], target_now[:10]))
+                      % (issued_on[:10], target_now[:10]))
+
+    # The merge is built here rather than accepted from outside, so the object that lands is the object
+    # this process created from the approved values. Nothing else can be substituted for it.
+    created = git("commit-tree", tree, "-p", candidate, "-p", args.upstream, "-m",
+                  "merge: record %s as an ancestor of %s" % (args.upstream[:12], candidate[:12]))
+    if created.returncode != 0:
+        return refuse("cannot create the merge object: %s" % created.stderr.strip())
+    merge = created.stdout.strip()
+    readback_tree = git("rev-parse", merge + "^{tree}").stdout.strip()
+    readback_first = git("rev-parse", merge + "^1").stdout.strip()
+    readback_second = git("rev-parse", merge + "^2").stdout.strip()
+    if readback_tree != tree or readback_first != candidate or readback_second != args.upstream:
+        return refuse("the created merge does not read back as approved (tree %s, parents %s %s)"
+                      % (readback_tree[:10], readback_first[:10], readback_second[:10]))
 
     if args.dry_run:
-        print("WOULD LAND: %s -> %s (tree %s, approved on baseline %s)"
-              % (args.target, args.merge[:10], merge_tree[:10], target_now[:10]))
+        print("WOULD LAND: %s -> %s (tree %s, first parent %s, second parent %s, lease %s)"
+              % (args.target, merge, tree, candidate[:10], args.upstream[:10], target_now))
         return 0
 
-    git("update-ref", args.target, args.merge, target_now)
+    updated = git("update-ref", args.target, merge, target_now, check=False)
+    if updated.returncode != 0:
+        return refuse("the ref moved under us: %s" % updated.stderr.strip())
     landed = git("rev-parse", args.target).stdout.strip()
-    if landed != args.merge:
-        return refuse("the ref moved to %s, not to %s" % (landed[:10], args.merge[:10]))
-    print("LANDED: %s is now %s (was %s, tree %s)" % (args.target, landed, target_now, merge_tree))
+    if landed != merge:
+        return refuse("the ref moved to %s, not to %s" % (landed[:10], merge[:10]))
+    # Both facts a push needs, on their own lines: what to push, and the old value to lease against.
+    print("landed-merge=%s" % merge)
+    print("landed-lease=%s" % target_now)
+    print("LANDED: %s is now %s (was %s, tree %s)" % (args.target, landed, target_now, tree))
     return 0
 
 

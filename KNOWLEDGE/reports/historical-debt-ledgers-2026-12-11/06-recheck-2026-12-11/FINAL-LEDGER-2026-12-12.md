@@ -527,6 +527,22 @@ R14：**T08 的回归整改通过**（独立复跑：正对照 86 帧中 18 帧�
 
 **分支必过设置**继续单列授权差额。
 
+### R17 / R18 / R19 复核回填：NEW-E-05 的"审批 → 写入"链
+
+三轮退回都只落在同一条链上，逐轮如下（**没有一条被写成通过**，只有可重放的证据）：
+
+| 轮次 | 退回项 | 整改 | 证据 |
+| --- | --- | --- | --- |
+| R17 | 自动读取拿不到批准树（预检没写该字段；脚本只打印 10 位、读取端匹配 12 位）；审批未绑定本次写入 | 机器可读行 `premerge-candidate/base/tree/upstream`、`approved-tree=<40>`；读取逻辑从 shell 管道变成脚本 `read-approved-tree.py`；预检记录坐标 | 读取器命中 40 位树；无审批/空工件/候选变更三组被拒 |
+| R18 | 演练没更新目标分支；手填 `expected_tree` 可绕过工件；审批没绑定目标基线 | 判定与写入合成一个脚本 `land-approved-merge.py`；`expected_tree` 弃用（只认工件）；预检记录 `premerge-base`，读取器校验目标当前 tip | `landing-rehearsal.log` 四组：有效审批落地并读回、无工件/手填树/基线移动三组拒绝且指针不动 |
+| R19 | 正式工作流接不上 PR 工件（`precheck-base` vs `premerge-base`、reader 两行被当单个 SHA、两步各选一次工件）；远端写入没有锁旧 SHA；同树异 SHA 可被替换 | 预检统一写 `premerge-base`（`--premerge-baseline`）；合并路径只保留**一个**工件消费者；落地脚本**自己创建** merge（不再接受外部 SHA）；远端用 `--force-with-lease=<old>` | `remote-landing-rehearsal.log` 六组，含"远端在检查后前移 → 推送被 lease 拒绝，远端不动" |
+
+修掉的两处编码缺陷（都是跑这条链时撞到的，不是读代码看出来的）：Windows 工件是 UTF-16LE，
+CRLF 行尾让 `$` 锚定的模式永不匹配。
+
+**观察到的性质**：空提交不改变树，所以仅靠树绑定不住候选与基线——绑定必须同时有 candidate、base、
+tree 三个值，且写入端的 CAS 必须作用在**远端**旧值上，而不是只作用在本地 ref。
+
 ### 仍存差额（逐条，无一写成通过）
 
 1. **Darwin 未跑**：本机无 macOS 宿主。`go test -count=1 -run 'MemoryTun|Poller'` 在 Darwin 上需宿主窗口。
