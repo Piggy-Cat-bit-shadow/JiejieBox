@@ -30,6 +30,7 @@ CANDIDATE = re.compile(r"^premerge-candidate=([0-9a-f]{40})$", re.MULTILINE)
 TREE = re.compile(r"^premerge-tree=([0-9a-f]{40})$", re.MULTILINE)
 BASELINE = re.compile(r"^premerge-base=([0-9a-f]{40})$", re.MULTILINE)
 UPSTREAM = re.compile(r"^premerge-upstream=([0-9a-f]{40})$", re.MULTILINE)
+TARGET_REF = re.compile(r"^premerge-target=(.+)$", re.MULTILINE)
 
 
 def git(*args, check=True):
@@ -74,7 +75,7 @@ def approved(path):
     if not baselines:
         return None, "the artifact does not say which target tip it was issued against"
     return {"candidate": candidates[0], "tree": trees[0], "baseline": baselines[0],
-            "upstreams": upstreams}, None
+            "upstreams": upstreams, "targets": [name.strip() for name in TARGET_REF.findall(text)]}, None
 
 
 def check_approval(values, target, upstream, target_required=True):
@@ -89,6 +90,13 @@ def check_approval(values, target, upstream, target_required=True):
     if values["upstreams"] and upstream not in values["upstreams"]:
         return None, ("the artifact approved upstream %s, this records %s"
                       % (values["upstreams"][0][:10], upstream[:10]))
+    # The ref itself is part of the approval: two branches can share a tip, and landing on the other one is
+    # not what was approved. R21's second refusal.
+    if not values["targets"]:
+        return None, "the artifact does not say which ref it was issued for"
+    if target not in values["targets"]:
+        return None, ("the artifact approved %s, this landing moves %s"
+                      % (", ".join(values["targets"]), target))
     target_now = git("rev-parse", target, check=False)
     if target_now.returncode != 0:
         return None, "%s does not exist" % target

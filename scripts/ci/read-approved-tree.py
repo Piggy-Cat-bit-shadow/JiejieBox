@@ -17,12 +17,14 @@ no approval at all are three different refusals, and they are told apart in the 
 import argparse
 import os
 import re
+import subprocess
 import sys
 
 CANDIDATE = re.compile(r"^premerge-candidate=([0-9a-f]{40})$", re.MULTILINE)
 TREE = re.compile(r"^premerge-tree=([0-9a-f]{40})$", re.MULTILINE)
 APPROVED = re.compile(r"^approved-tree=([0-9a-f]{40})$", re.MULTILINE)
 BASELINE = re.compile(r"^premerge-base=([0-9a-f]{40})$", re.MULTILINE)
+TARGET_REF = re.compile(r"^premerge-target=(.+)$", re.MULTILINE)
 UPSTREAM = re.compile(r"^premerge-upstream=([0-9a-f]{40})$", re.MULTILINE)
 
 
@@ -56,6 +58,9 @@ def main():
     parser.add_argument("--precheck-dir", required=True, help="directory the precheck artifact was unpacked into")
     parser.add_argument("--candidate", required=True, help="the commit this merge will keep as its first parent")
     parser.add_argument("--upstream", help="when given, the approval must name this upstream too")
+    parser.add_argument("--target-ref", help="the ref this landing moves. When given, the approval must "
+                                             "name that same ref: two branches with the same tip are not "
+                                             "the same branch")
     parser.add_argument("--target", help="the target branch's CURRENT tip. When given, the approval must "
                                          "have been issued against that same baseline: an approval for a "
                                          "branch that has moved since is not an approval for this write")
@@ -90,6 +95,25 @@ def main():
               % (", ".join(upstream[:10] for upstream in upstreams), args.upstream[:10]), file=sys.stderr)
         return 1
     baselines = BASELINE.findall(text)
+    if args.target and not re.match(r"^[0-9a-f]{40}$", args.target):
+        # A ref is a legitimate argument: resolve it here rather than making every caller do it, because
+        # the caller that forgot is the one that compared "refs/heads/testing" against a sha and refused.
+        resolved = subprocess.run(("git", "rev-parse", "--verify", "--quiet", args.target + "^{commit}"),
+                                  capture_output=True, text=True, encoding="utf-8")
+        if resolved.returncode != 0:
+            print("no approval: --target %s is neither a sha nor a resolvable ref" % args.target,
+                  file=sys.stderr)
+            return 1
+        args.target = resolved.stdout.strip()
+    target_refs = [name.strip() for name in TARGET_REF.findall(text)]
+    if args.target_ref and target_refs and args.target_ref not in target_refs:
+        print("no approval for this ref: the artifact approved %s, this landing moves %s"
+              % (", ".join(target_refs), args.target_ref), file=sys.stderr)
+        return 1
+    if args.target_ref and not target_refs:
+        print("no approval for this ref: the artifact does not say which ref it was issued for",
+              file=sys.stderr)
+        return 1
     if args.target:
         if not baselines:
             print("no approval for this baseline: the artifact does not say which target tip it was issued "

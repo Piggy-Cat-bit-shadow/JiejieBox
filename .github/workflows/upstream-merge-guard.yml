@@ -76,6 +76,10 @@ on:
         description: 'Deprecated: the approval is read from the precheck artifact. Left accepted so an older caller does not fail, but a hand-filled value is not an approval and the landing step ignores it.'
         required: false
         type: string
+      candidate:
+        description: 'The reviewed commit to land (40-hex). Required when land=true: the approval is selected by which candidate it names, and the merge is created from that candidate.'
+        required: false
+        type: string
       land:
         description: 'Actually move the target branch. Without it this job only judges, which is what the rehearsal and the audit path use.'
         required: false
@@ -153,6 +157,7 @@ jobs:
           python3 scripts/ci/upstream-merge-guard.py \
             --premerge "$HEAD_SHA" \
             --premerge-baseline "$BASE_SHA" \
+            --premerge-target-name "refs/heads/${{ github.event.pull_request.base.ref }}" \
             --upstream "$FROZEN_UPSTREAM" \
             --range-base "$FROZEN_RANGE_BASE" \
             --disposition "$DISPOSITION" 2>&1 | tee guard-precheck-head.log
@@ -201,6 +206,9 @@ jobs:
 
       - name: Resolve the merge coordinate
         env:
+          INPUT_LAND: ${{ inputs.land }}
+          INPUT_CANDIDATE: ${{ inputs.candidate }}
+          INPUT_TARGET_REF: ${{ inputs.target_ref }}
           GH_TOKEN: ${{ github.token }}
           INPUT_MERGE: ${{ inputs.merge }}
           INPUT_FIRST_PARENT: ${{ inputs.first_parent }}
@@ -213,11 +221,26 @@ jobs:
           upstream="${INPUT_UPSTREAM:-$FROZEN_UPSTREAM}"
           range_base="${INPUT_RANGE_BASE:-$FROZEN_RANGE_BASE}"
           disposition="${INPUT_DISPOSITION:-$DISPOSITION}"
-          merge="${INPUT_MERGE:-$(git rev-parse HEAD)}"
-          first_parent="${INPUT_FIRST_PARENT:-$(git rev-parse "${merge}^1" 2>/dev/null || true)}"
-          test -n "$first_parent" \
-            || { echo "::error::$merge has no first parent; this gate needs a merge commit"; exit 1; }
-          if [ -z "${INPUT_MERGE:-}" ]; then
+          if [ "${INPUT_LAND:-false}" = "true" ]; then
+            # No merge exists yet: this job creates it, and the strict gate runs on the object it created.
+            merge=""
+            first_parent="${INPUT_CANDIDATE:-}"
+          else
+            merge="${INPUT_MERGE:-$(git rev-parse HEAD)}"
+            first_parent="${INPUT_FIRST_PARENT:-$(git rev-parse "${merge}^1" 2>/dev/null || true)}"
+            test -n "$first_parent" \
+              || { echo "::error::$merge has no first parent; this gate needs a merge commit"; exit 1; }
+          fi
+          if [ "${INPUT_LAND:-false}" = "true" ]; then
+            # A landing request is its own subject: there is no merge to inspect, because this job is the
+            # one that creates it. R21's finding was that the scan below applied here too, found nothing
+            # and skipped the whole landing.
+            [[ "${INPUT_CANDIDATE:-}" =~ ^[0-9a-fA-F]{40}$ ]] \
+              || { echo "::error::land=true needs candidate=<40-hex reviewed commit>, got '${INPUT_CANDIDATE:-}'"; exit 1; }
+            echo "CANDIDATE=$INPUT_CANDIDATE" >> "$GITHUB_ENV"
+            echo "landing request for $INPUT_CANDIDATE into ${INPUT_TARGET_REF:-refs/heads/testing}" \
+              | tee guard-context.log
+          elif [ -z "${INPUT_MERGE:-}" ]; then
             # A push to testing is not automatically the sync merge. Only a two-parent merge whose
             # second parent is the frozen upstream object is judged; every other push records that
             # it was not this gate's subject rather than failing a release for being unrelated.
@@ -260,12 +283,22 @@ jobs:
           # The approval is read from ONE successful precheck run, and the merge is created from the values
           # that run approved. Nothing is accepted from the caller: R19 showed a same-tree commit can be
           # substituted when the merge sha is an input.
-          run_id=$(gh run list --workflow upstream-merge-guard.yml --status success --limit 20 \
-                     --json databaseId --jq '.[].databaseId' 2>/dev/null | head -1)
-          test -n "$run_id" || { echo "::error::no successful precheck run to read an approval from"; exit 1; }
-          rm -rf precheck && mkdir -p precheck
-          gh run download "$run_id" -n upstream-merge-guard-precheck -D precheck
-          echo "precheck_run=$run_id" | tee guard-land.log
+          # The run is chosen by what it approved, not by when it ran: an approval for another candidate
+          # is not an approval for this landing, and two targets with the same old sha would otherwise both
+          # accept it. `read-approved-tree.py` is the same reader the precheck summary uses.
+          run_id=""
+          for candidate_run in $(gh run list --workflow upstream-merge-guard.yml --status success \
+                                   --limit 40 --json databaseId --jq '.[].databaseId' 2>/dev/null); do
+            rm -rf precheck && mkdir -p precheck
+            gh run download "$candidate_run" -n upstream-merge-guard-precheck -D precheck 2>/dev/null || continue
+            if python3 scripts/ci/read-approved-tree.py --precheck-dir precheck --candidate "$CANDIDATE" \
+                 --target "$TARGET_REF" --upstream "$UPSTREAM" > /dev/null 2>&1; then
+              run_id="$candidate_run"
+              echo "precheck_run=$candidate_run approved candidate $CANDIDATE" | tee guard-land.log
+              break
+            fi
+          done
+          test -n "$run_id" || { echo "::error::no successful precheck approved this candidate for $TARGET_REF"; exit 1; }
           python3 scripts/ci/land-approved-merge.py --prepare \
             --precheck-dir precheck --target "$TARGET_REF" --upstream "$UPSTREAM" 2>&1 | tee -a guard-land.log
           merge=$(sed -n 's/^landed-merge=//p' guard-land.log | tail -1)

@@ -248,6 +248,9 @@ def patch_id_inventory(first_parent, upstream):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--merge", help="the two-parent merge commit to validate")
+    parser.add_argument("--premerge-target-name",
+                        help="the ref name the landing would move, recorded as premerge-target=. A sha alone "
+                             "cannot tell two branches with the same tip apart.")
     parser.add_argument("--premerge-baseline",
                         help="the commit the landing will move FROM, as a literal revision. The premerge "
                              "output records it as premerge-base=, which is what a landing checks the "
@@ -337,6 +340,9 @@ def main():
             baseline = resolved_baseline.strip()
         if baseline:
             print("premerge-base=%s" % baseline)
+        target_name = args.premerge_target_name or args.premerge_target
+        if target_name:
+            print("premerge-target=%s" % target_name)
         print("premerge-tree=%s" % tree)
         print("premerge-upstream=%s" % args.upstream)
     if not args.merge:
