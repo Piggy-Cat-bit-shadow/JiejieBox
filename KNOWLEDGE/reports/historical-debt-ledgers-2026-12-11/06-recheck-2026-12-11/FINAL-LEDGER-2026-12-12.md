@@ -4,7 +4,8 @@
 - 本页：施工窗口按计划书 §12.1 替换的**当前口径**。旧 12-11 复核文件保留为历史入口，不覆盖原始证据。
 - 候选：内核分支 `debt/historical-debt-closeout` = `testing`（本页随分支推进；2026-12-12 收尾时 tip 为 `3971453e6`），Apple 客户端 pin `b56aaf78`、Android 客户端 pin `12ba0aef`
 - 读回（2026-12-12 收尾，本页上一版）：`origin/testing` = `3971453e6d067288921a964fa604076b947b7825`，本文件在该提交上的 blob = `ed5653226769678be39bec41eee3a00736344821`。最终 commit 与最终 blob 的读回记在交付入口 `01-执行状态-STATUS.md`
-- 结论：176 条复核内 **101 CLOSED / 20 WAIVED_NO_HOST / 23 BLOCKED_BY_INTEGRATION / 3 VERIFY / 7 OPEN / 2 DECIDE / 17 DEFERRED_0.1.62 / 3 OTHER_WINDOW**；加 77 条 12-07 原已闭 = **178/253**。
+- 结论（R11 裁定回填后）：176 条复核内 **105 CLOSED / 20 WAIVED_NO_HOST / 23 BLOCKED_BY_INTEGRATION / 3 VERIFY / 5 OPEN / 0 DECIDE / 17 DEFERRED_0.1.62 / 3 OTHER_WINDOW**；加 77 条 12-07 原已闭 = **182/253**。
+  （R11 关掉 `AP01`、`OB12`、`A13`、`C04` 四项；`T02`、`T06`、`T08`、`C01`、`NEW-E-05` 仍 OPEN，逐条见 §「R11 裁定回填」。）
 （R5 曾把 `L06` 退回 VERIFY、`OB12` 退回 OPEN；`L06` 已按 R6 的要求补齐真实端点 busy 格并重新 CLOSED，`OB12` 仍 OPEN——实现成立，缺 daemon owner 原裁决记录链接。）
 
 ## 与 12-11 口径的差异（只有这七条状态变了）
@@ -386,6 +387,54 @@ loopback 持续流量 + 连接 churn（16 workers，每个连接 2–6 s 生命�
    R03/R04/R10 的 Cronet 实跑与 WSL 用例），并做文档纠偏（A3 改第 14 行、A4 移出 C01、A5 指到第 53 行起）。
 
 **T06 的通过不改变状态**：隔离验证通过、Darwin 未跑、正式消费集成未做，仍记 `OPEN`。
+
+### R11 裁定回填（Codex，2026-12-12，用户授权的本轮技术裁定）
+
+用户本轮明确授权：**不把签字项留给用户**，技术证据足够、在现有目标与授权内可决定的，由 Codex 直接裁定。
+裁定记录 `.codex-collab/R11-OWNER-裁定-2026-12-12.md`；署名口径「Codex，2026-12-12，用户授权的本轮技术裁定」。
+**历史 owner 记录照实保留**，不覆盖。
+
+#### 关掉的四项
+
+| key | 新状态 | 裁定与证据 |
+| --- | --- | --- |
+| `g5-apple/AP01` | **CLOSED** | 接受现有 ABI 与「每 profile 一个在途 `ServiceClose`、无客户端 deadline」的风险；系统停止与 UI 恢复不依赖该 RPC。风险复现 `evidence/AP01-同步调用实验.md`；AP01/OB12 共 5 条定向测试通过 |
+| `g13-obct/OB12` | **CLOSED** | 批准 API 5 按操作设闸；低版本对新操作明确拒绝、旧操作维持兼容。原缺的 owner 裁决记录由本裁定补齐 |
+| `g5-apple/A13` | **CLOSED**（原 DECIDE） | `main` 选候选、`source-lock` 冻结 SHA 用于正式构建与重跑；`release/dependencies.json:124` 的 0.1.51 说明保留为历史并指回权威入口 |
+| `g6-cam/C04` | **CLOSED**（原 DECIDE） | 本轮正式桌面产物限定 Windows x64 安装器；其余桌面平台另立验收（`docs/fork/desktop-scope-2026-12-12.md`） |
+
+#### C01 口径
+
+- **批准以 12 项（`R01`–`R12`）作为正式替代口径**，`X1` 移出 Android 计数；旧 8→10 写
+  「已由 R11 替代，原映射未找到」，历史原文保留。
+- `C01` 主项**保持 OPEN**（按现有证据与设备差额施工，不必再等签字）；R11/R12 维持 `NOT_RUN`。
+- 重建表已按 R10-E 回填（`evidence/c01/C01-10items-rebuilt.md` §6）：文档纠偏四处、证据回填四项。
+
+#### 延后项与"假阻塞"的逐类处置
+
+| 类别 | 处置 |
+| --- | --- |
+| `DEFERRED_0.1.62`（17） | **只延后依赖尚未发版产物的那一步**（pin 链 8 条）；设计项逐项裁定，不再一律挂着 |
+| `BLOCKED_BY_INTEGRATION`（23） | `A10`/`AP10` 转**自托管 Mac 双配置 CI**；`AP08-T` 先构建、再凭 tvOS 运行证据关闭；其余维持设备外阻 |
+| `VERIFY`（3） | `PW08` 改用**可运行候选 APK 的模拟器**取日志；`MH03-AppleUI` 用可启动 UI 的 Mac runner；`NEW-H-03` 保留真实多网卡 Linux 差额 |
+| `WAIVED_NO_HOST`（20） | 只保留真正缺宿主的部分；**`DS05`、`RT07`、`L05`、`S12`、`MH07` 的本机判据先复跑** |
+
+#### Q01
+
+`g9-stqmh/Q01`（旧写法 `g16-…/Q01` 是错的，已改正）主账**保持 `VERIFY`**：本机 loopback 结论归档，
+真实链路与 packet buffer pool 专项继续挂账。归档按 R10-F 校正三处：覆盖范围写明单进程双端/回环/并发负载
+与独立 harness 的差异；连接计数是建立与关闭调用次数，堆对象与 goroutine 是进程级指标；
+完成证据由 `traffic_stopped`/`after_recovery`/`final` 三个采样支撑，**退出码仍记未记录**。
+
+#### T02 / T08 的继续项
+
+- **T02**：`b4192ba` 让退避等待**交付普通 socket 事件**（此前传 `nil` 等于丢弃）；Windows 改为 1 ms 分片等待
+  以消化 IOCP 完成事件、避免被"设备可读"变成零超时；入方向字节预算补上设备头。
+- **T08**：两条永久回归已改成**能区分新旧**——在 `6d6eba5` 上分别以
+  "dropping short frames freed ring slots without waking the parked writer" 与
+  "a 2400-byte aggregate left as 2 frames, want 1" 失败（红日志在 `evidence/t08/`）。
+  真实 TCP 输出对照已落地：**负对照通过**（无声明设备 → 每帧一段、无头）；**正对照测到聚合为 0**
+  （96 KiB → 68 个单段帧、最大 1510 字节），作为**未决测量**记录，不写成通过。
 
 ### 仍存差额（逐条，无一写成通过）
 
