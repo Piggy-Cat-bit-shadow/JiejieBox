@@ -566,6 +566,25 @@ def main():
                 failures.append("gate 7b: %s is claimed REWRITTEN-EQUIVALENT but its patch still "
                                 "reverse-applies to %s, so the row is a STILL-PRESENT claim in the "
                                 "wrong column" % (upstream_sha[:10], tree[:10]))
+                continue
+            # 7c. A rewrite has to be a rewrite, not a revert. The patch no longer applying is
+            # consistent with the change having been undone, and R12 asked for the positive half: the
+            # lines the upstream commit removed must be gone from the tree. Only substantial lines are
+            # compared - a line of punctuation or a bare brace says nothing about behaviour.
+            removed = [line[1:].strip() for line in patch.splitlines()
+                       if line.startswith("-") and not line.startswith("---")]
+            removed = [line for line in removed if len(line) >= 12]
+            if not removed:
+                continue
+            for target in paths:
+                code, content, _ = git("show", "%s:%s" % (tree, target))
+                if code != 0 or not content:
+                    continue
+                present = [line for line in removed if line in content]
+                if present:
+                    failures.append("gate 7c: %s is claimed REWRITTEN-EQUIVALENT but %d removed "
+                                    "line(s) are still in %s at %s (first: %.60s)"
+                                    % (upstream_sha[:10], len(present), target, tree[:10], present[0]))
         if rewrites_checked:
             notes.append("gate 7b: %d REWRITTEN-EQUIVALENT rows re-verified against the first-parent "
                          "tree %s" % (rewrites_checked, (resolved_first_parent or args.first_parent)[:10]))

@@ -128,6 +128,39 @@ def ledger(path, base, upstream, rows, summary=None):
     return path
 
 
+def build_reverted_fixture(root):
+    """A product line where the upstream removal was put back, and the row still claims the rewrite.
+
+    Its own repository, with exactly one upstream commit, so the ledger's row set matches the frozen
+    range and the only thing under test is the tree verdict.
+    """
+    git(root, "init", "-q", "-b", "main")
+    git(root, "config", "user.email", "guard@example.invalid")
+    git(root, "config", "user.name", "guard test")
+    git(root, "config", "commit.gpgsign", "false")
+    git(root, "config", "core.autocrlf", "false")
+    # The line has to EXIST before the upstream commit removes it, or the patch is a pure addition and
+    # has no removed line to check the tree against.
+    base = commit(root, "base", {"README.md": "base\n",
+                                 "legacy.go": "// keep\nconst legacyTimeout = 15\n"})
+
+    git(root, "checkout", "-q", "-b", "upstream", base)
+    removed = commit(root, "U1 removes the legacy line", {"legacy.go": "// keep\n"})
+    upstream = removed
+
+    git(root, "checkout", "-q", "-b", "product", base)
+    commit(root, "P1 takes the removal", {"legacy.go": "// keep\n"})
+    reverted = commit(root, "P2 puts the legacy line back",
+                      {"legacy.go": "// keep\nconst legacyTimeout = 15\n"})
+    tree = git(root, "rev-parse", reverted + "^{tree}")
+    merge = git(root, "commit-tree", tree, "-p", reverted, "-p", upstream,
+                "-m", "merge: record upstream as an ancestor (tree unchanged)")
+    git(root, "update-ref", "refs/heads/product", merge)
+    git(root, "checkout", "-q", "product")
+    return {"base": base, "u3": upstream, "upstream": upstream,
+            "first_parent": reverted, "merge": merge}
+
+
 def still_present_rows(fixture, verdict="STILL-PRESENT"):
     return [
         (fixture["u1"], "U1 adds a.go", "MATCHED-H",
@@ -295,6 +328,25 @@ def main():
                     result.stdout)
         case.expect("upstream already an ancestor: gate 4 explains the empty range",
                     "already contains" in result.stdout, result.stdout)
+
+        # --- 12. a rewrite claim the product line does not hold ----------------------------
+        # R12 asked for the positive half of a rewrite verdict: the patch not applying is consistent
+        # with the change having been undone. The fixture puts the removed line back on the product
+        # line, so every sentence the row says is true except the one that matters, and gate 7c has to
+        # refuse it.
+        with tempfile.TemporaryDirectory() as reverted_root:
+            reverted = build_reverted_fixture(reverted_root)
+            rows = [(reverted["u3"], "U3 removes the legacy line", "MATCHED-H",
+                     "REWRITTEN-EQUIVALENT: added 0/0 present, removed 1/1 gone on `legacy.go` "
+                     "@product; rewrite=%s" % reverted["first_parent"])]
+            path = ledger(os.path.join(reverted_root, "DISPOSITION-revert.md"), reverted["base"],
+                          reverted["upstream"], rows)
+            result = run(["--merge", reverted["merge"], "--upstream", reverted["upstream"],
+                          "--first-parent", reverted["first_parent"], "--disposition", path,
+                          "--range-base", reverted["base"], "--audit-only"], reverted_root)
+            case.expect("a reverted rewrite: non-zero", result.returncode != 0, result.stdout)
+            case.expect("a reverted rewrite: gate 7c refuses",
+                        "gate 7c" in result.stdout, result.stdout)
 
         print()
         if case.failures:
