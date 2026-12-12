@@ -94,6 +94,21 @@ jobs:
           echo "$rc" > verify-logs/knowledge-facts.exit
           exit "$rc"
 
+      - name: every workflow shell block still parses
+        # R23 found a step that never ran: an apostrophe inside a `${VAR:?message}` guard made the block
+        # unparseable and the step exited 2 before its first command. The YAML was fine, the intent was
+        # clear, and only bash disagreed - so bash is asked.
+        run: |
+          set -uo pipefail
+          mkdir -p verify-logs
+          set +e
+          bash -n /dev/null
+          python3 scripts/ci/check-workflow-shell.py 2>&1 | tee verify-logs/workflow-shell.log
+          rc="${PIPESTATUS[0]}"
+          set -e
+          echo "$rc" > verify-logs/workflow-shell.exit
+          exit "$rc"
+
       - name: the disposition ledger's numbers still come from this tree
         # The disposition rows are counts: how many of an upstream commit's added lines are present, how
         # many of its removed lines are gone. `--check` re-derives them here and refuses a ledger whose

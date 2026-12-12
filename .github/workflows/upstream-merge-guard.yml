@@ -278,6 +278,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TARGET_REF: ${{ inputs.target_ref }}
+          LAND_TOKEN: ${{ secrets.JIEJIEBOX_LAND_TOKEN }}
         run: |
           set -euo pipefail
           # The approval is read from ONE successful precheck run, and the merge is created from the values
@@ -302,7 +303,7 @@ jobs:
             fi
           done
           test -n "$run_id" || { echo "::error::no successful precheck approved this candidate for $TARGET_REF"; exit 1; }
-          : "${LAND_TOKEN:?preparing a landing needs a token to read the target's tip; set JIEJIEBOX_LAND_TOKEN}"
+          : "${LAND_TOKEN:?preparing a landing needs a token to read the target tip; set JIEJIEBOX_LAND_TOKEN}"
           remote_url="https://x-access-token:${LAND_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           python3 scripts/ci/land-approved-merge.py --prepare \
             --precheck-dir precheck --target "$TARGET_REF" --remote "$remote_url" \
@@ -331,6 +332,8 @@ jobs:
         run: |
           set -euo pipefail
           : "${LAND_TOKEN:?landing needs a token with write access; set the JIEJIEBOX_LAND_TOKEN secret}"
+          # This step is its own shell: it cannot see a variable the prepare step set.
+          remote_url="https://x-access-token:${LAND_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           # --commit refuses any sha but the held one, re-checks that the target's tip is still the leased
           # value, and re-checks that the merge contains it: a lease alone would let a swap drop history.
           # --commit pushes with the lease and reads the result back FROM the remote: a local ref is not
