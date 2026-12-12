@@ -1696,7 +1696,7 @@
       "tip": "ebb6e1cd1a9fab0436327409a0ac665645b21fe4",
       "pin": "7b682595fa982d1393cba14fb2edf24bf04eda4b",
       "relation": "behind",
-      "policy": "update",
+      "policy": "report",
       "observed_at": "2026-12-12",
       "note": "The pin now tracks main (cbd27f73d7 -> 7b682595fa, five commits: version records plus the Linux package rename to sfl and the removal of the /usr/bin/sing-box link). Windows and macOS payloads are unchanged by those five; the Linux package name and that unlink are the visible change, so the next desktop build should assert ACTUAL == 7b682595fa."
     },

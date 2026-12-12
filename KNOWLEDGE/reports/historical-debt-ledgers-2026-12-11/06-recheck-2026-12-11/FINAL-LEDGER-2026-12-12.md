@@ -2,10 +2,10 @@
 
 - 起点：`FINAL-LEDGER-2026-12-11`（176 条复核内 + 77 条 12-07 原已闭 = 253）
 - 本页：施工窗口按计划书 §12.1 替换的**当前口径**。旧 12-11 复核文件保留为历史入口，不覆盖原始证据。
-- 候选：内核分支 `debt/historical-debt-closeout`（本页随该分支推进；首次写入时为 `1e6441801`），Apple 客户端 pin `b56aaf78`
-- 读回：`origin/debt/historical-debt-closeout` = `d805384caba6c36ea79af6b0d091c983b8d04ead`，本文件 blob `ae6a4874e516643bc727e8d0f1e281e6e044da73`
+- 候选：内核分支 `debt/historical-debt-closeout` = `testing`（本页随分支推进；2026-12-12 收尾时 tip 为 `3971453e6`），Apple 客户端 pin `b56aaf78`、Android 客户端 pin `12ba0aef`
+- 读回（2026-12-12 收尾，本页上一版）：`origin/testing` = `3971453e6d067288921a964fa604076b947b7825`，本文件在该提交上的 blob = `ed5653226769678be39bec41eee3a00736344821`。最终 commit 与最终 blob 的读回记在交付入口 `01-执行状态-STATUS.md`
 - 结论：176 条复核内 **101 CLOSED / 20 WAIVED_NO_HOST / 23 BLOCKED_BY_INTEGRATION / 3 VERIFY / 7 OPEN / 2 DECIDE / 17 DEFERRED_0.1.62 / 3 OTHER_WINDOW**；加 77 条 12-07 原已闭 = **178/253**。
-（R5 复核后：`L06` 由 CLOSED 退回 VERIFY——共享层矩阵被接受，真实端点行为保留差额；`OB12` 由 CLOSED 退回 OPEN——实现成立，缺 daemon owner 原裁决记录链接。）
+（R5 曾把 `L06` 退回 VERIFY、`OB12` 退回 OPEN；`L06` 已按 R6 的要求补齐真实端点 busy 格并重新 CLOSED，`OB12` 仍 OPEN——实现成立，缺 daemon owner 原裁决记录链接。）
 
 ## 与 12-11 口径的差异（只有这七条状态变了）
 
@@ -16,11 +16,11 @@
 | `g7-eg/NEW-G-02` | OPEN | **CLOSED** | `_superseded` tombstone 在位；`check-round1-audit.py` 只把该路径列进「允许变更」白名单、不读真值；audit PASS |
 | `g3-dm/D09` | OPEN | **CLOSED** | naiveproxy 源修订进独立账 `release/cronet-source-revisions.txt`；`cronet-provenance.txt` 仍是 5 条归档（门禁形状不变）；audit PASS |
 | `g7-eg/NEW-E-02` | OPEN | **CLOSED** | `check-pin-runs.py --verify-tips` 做 `git ls-remote` 回读；负例（旧记录）判 FAIL、修正后只剩「无覆盖 run」一条 |
-| `g7-eg/G08` | OPEN | **CLOSED** | 4 条过期 observed_tip 刷新为当前远端 tip（pin 不动，relation=behind）；回读 12/13 identical、1 条 behind 已登记 |
+| `g7-eg/G08` | OPEN | **CLOSED** | 4 条过期 observed_tip 刷新为当前远端 tip（pin 不动）；当前 `release/pin-runs.json` 回读 **11/13 identical、2 条 behind（cronet-go、sing-box-for-desktop）** |
 | `g13-obct/OB12` | OPEN | **OPEN**（R5 退回） | 实现与三向测试被接受为 API 5 按操作设闸的技术证据；但未核到 daemon owner 的原裁决记录，关闭前需补该证据链接 |
 
 `g9-stqmh/MH03` **没有**变成 CLOSED，而是拆项：`MH03-FakeIP` 已闭（反例 + 红对照 + 整包 31 例绿），
-`MH03-AppleUI` 仍是 VERIFY（需 macOS）。整行仍按 VERIFY 计，所以 VERIFY 从 5 降到 3。
+`MH03-AppleUI` 仍是 VERIFY（需 macOS），整行仍按 VERIFY 计。VERIFY 从 5 降到 3 的原因是 `AP07` 与 `L06` 各由 VERIFY 转 CLOSED（5−2=3），与 MH03 的拆项无关。
 
 ## BLOCKED_BY_INTEGRATION（23）— 根因已修，逐条判定待构建证据
 

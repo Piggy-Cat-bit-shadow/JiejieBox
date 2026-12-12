@@ -86,8 +86,8 @@ Go 依赖：                sing / sing-tun / sing-quic / quic-go / utls / wireg
 
 - 客户端 pin 与 `clients/*` gitlink、`scripts/ci/check-libbox-abi.sh` 的 `VERIFIED_*_SHA` 必须同时移动，
   否则门禁会拿两个版本互比；
-- Apple pin 现为 `b56aaf78f`（2026-12-12 前移：客户端补 underAppStore + 自签豁免）。这是**pin 事实**，不是平台验证：SFM native-TUN 在
-  新 SHA 上的重建与复验需要 macOS 宿主，尚未进行；
+- Apple pin 现为 `b56aaf78f`（2026-12-12 前移：客户端补 underAppStore + 自签豁免）。这是**pin 事实**，不是平台验证。该 pin 上的 macOS 构建**已跑通**
+  （run 48835784789，DMG 97 044 718 B，六个框架全部 arm64）；仍需宿主的是 SFM native-TUN 的设备行为与 iOS 真机；
 - `cronet-go/lib/*` 的平台归档属 `controlled`：只在重建归档时移动，不随 `go.mod` 自动前移。
 
 ## 2026-11-13 依赖仓库清单（Current dependency repositories）
