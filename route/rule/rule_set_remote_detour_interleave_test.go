@@ -80,14 +80,18 @@ func (m *barrierMember) ListenPacket(_ context.Context, _ M.Socksaddr) (net.Pack
 // singleMemberManager resolves the group by tag, which is what the detour dialer asks the real manager.
 type singleMemberManager struct {
 	adapter.OutboundManager
-	group adapter.Outbound
-	tag   string
+	group   adapter.Outbound
+	tag     string
+	members map[string]adapter.Outbound
 }
 
 func (m *singleMemberManager) Outbounds() []adapter.Outbound { return []adapter.Outbound{m.group} }
 func (m *singleMemberManager) Outbound(tag string) (adapter.Outbound, bool) {
 	if tag == m.tag {
 		return m.group, true
+	}
+	if member, loaded := m.members[tag]; loaded {
+		return member, true
 	}
 	return nil, false
 }
@@ -276,4 +280,118 @@ func parseURLHost(serverURL string) (string, error) {
 		}
 	}
 	return "", E.New("unsupported host in ", serverURL)
+}
+
+// TestTheProductionURLTestOutboundCarriesTheDownloadWhileItsRoundIsParked is the same interleaving through
+// the objects production actually uses.
+//
+// # What R27 said about the first version, and what this changes
+//
+// The first version called `URLTestGroup.Select` from its own outbound adapter and assigned
+// `ruleSet.httpClient` by hand. Both are shortcuts past the code under test: the production path is
+// `URLTest.DialContext` on an outbound built by `group.NewURLTest`, and a rule set that builds its own
+// transport in `StartContext`. So this version builds the outbound, starts it, drives its round through
+// the exported `CheckOutboundsHealth`, and lets the rule set create its transport through the manager that
+// installs the detour.
+func TestTheProductionURLTestOutboundCarriesTheDownloadWhileItsRoundIsParked(t *testing.T) {
+	payload := writeRuleSetPayload(t, "10.0.0.0/8")
+	ruleSetServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = writer.Write(payload)
+	}))
+	t.Cleanup(ruleSetServer.Close)
+	probeServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(probeServer.Close)
+
+	member := &barrierMember{
+		probeAddress: mustHostPort(t, probeServer.URL),
+		probeParked:  make(chan struct{}),
+		probeRelease: make(chan struct{}),
+	}
+
+	// The REAL URL-test outbound, over the member, built by the same constructor the configuration uses.
+	// The manager has to exist first: NewURLTest reads it from the context to collect its members.
+	baseCtx := ruleSetArtifactContext(t)
+	baseCtx = service.ContextWithPtr(baseCtx, urltest.NewHistoryStorage())
+	manager := &singleMemberManager{tag: "probe-group",
+		members: map[string]adapter.Outbound{"member": member}}
+	service.MustRegister[adapter.OutboundManager](baseCtx, manager)
+	urlTestOutbound, err := group.NewURLTest(baseCtx, nil, log.NewNOPFactory().NewLogger("probe-group"),
+		"probe-group", option.URLTestOutboundOptions{
+			Outbounds: []string{"member"},
+			URL:       probeServer.URL + "/generate_204",
+		})
+	require.NoError(t, err)
+	manager.group = urlTestOutbound
+	// NewURLTest returns the outbound interface; the lifecycle is on the concrete type behind it.
+	// The concrete surface the production wrapper offers a diagnostics caller.
+	type urlTestSurface interface {
+		Start(adapter.StartStage, *adapter.Scope) error
+		Close() error
+		CheckOutboundsHealth(ctx context.Context, force bool)
+	}
+	started := urlTestOutbound.(urlTestSurface)
+	require.NoError(t, started.Start(adapter.StartStateStart, nil))
+	t.Cleanup(func() { _ = started.Close() })
+
+	// The detour dialer resolves the outbound through the same manager, as it does in production.
+	transportManager := &detourTransportManager{manager: manager}
+	ctx := detourContext(t, transportManager)
+
+	// The rule set is built and STARTED, so its own StartContext creates the transport, resolves the
+	// detour and installs the client. Nothing here assigns httpClient.
+	ruleSet := newDetourRuleSet(t, ctx, ruleSetServer.URL+"/rules.rs", option.RemoteRuleSet{
+		URL:            ruleSetServer.URL + "/rules.rs",
+		DownloadDetour: "probe-group",
+	})
+	startContext := adapter.NewHTTPStartContext()
+	require.NoError(t, ruleSet.StartContext(ctx, startContext),
+		"the rule set must build its transport through its own entry point")
+	require.NotNil(t, ruleSet.httpClient, "StartContext installs the client")
+	require.Equal(t, []string{"probe-group"}, transportManager.seenTags,
+		"the rule set asked the manager for the detour it was configured with")
+
+	// Park the outbound's first round on the member's probe dial.
+	roundDone := make(chan struct{})
+	go func() {
+		started.CheckOutboundsHealth(context.Background(), true)
+		close(roundDone)
+	}()
+	select {
+	case <-member.probeParked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the outbound's round never reached the barrier")
+	}
+	select {
+	case <-roundDone:
+		t.Fatal("the round finished without the barrier being released")
+	default:
+	}
+
+	// Now the download, through the outbound's own DialContext.
+	fetched := make(chan error, 1)
+	go func() { fetched <- ruleSet.fetch(ctx, true) }()
+	select {
+	case err := <-fetched:
+		require.NoError(t, err,
+			"the download must complete through the production outbound while its round is parked")
+		require.True(t, ruleSetRemoteMatches(t, ruleSet, "10.1.2.3"), "the download's bytes are the live rules")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the download waited on the outbound's first measurement")
+	}
+
+	close(member.probeRelease)
+	select {
+	case <-roundDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the released round did not finish")
+	}
+	_ = ruleSet.Close()
+}
+
+func ruleSetRemoteMatches(t *testing.T, ruleSet *RemoteRuleSet, address string) bool {
+	t.Helper()
+	return remoteRuleSetMatches(t, ruleSet, address)
 }
