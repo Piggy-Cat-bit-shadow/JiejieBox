@@ -1,0 +1,34 @@
+﻿== whoami: desktop-0f552p6\jie at 2026-12-13T02:03:18.6221578+08:00
+== go: go version go1.27.4 windows/amd64
+== package root (Windows-native, elevated)
+--- FAIL: TestGoKernelPacketBatchIdle (84.43s)
+    --- FAIL: TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false (43.44s)
+        --- FAIL: TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false/ipv6=false/batch (5.06s)
+            stack_go_integration_packet_test.go:744: idle wait deadline reached: last native I/O 36.1416ms ago, 32 pooled buffers retained
+    --- FAIL: TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false (40.99s)
+        --- FAIL: TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false/ipv6=false/batch (5.04s)
+            stack_go_integration_packet_test.go:744: idle wait deadline reached: last native I/O 465.5117ms ago, 25 pooled buffers retained
+FAIL
+FAIL	github.com/sagernet/sing-tun	675.044s
+FAIL
+== exit=1
+== internal/winipcfg (the interface-dependent package)
+--- FAIL: TestIPChangeMetric (0.02s)
+    winipcfg_test.go:188: getTestIPInterface() returned an error: Element not found.
+--- FAIL: TestIPChangeMTU (0.02s)
+    winipcfg_test.go:278: getTestIPInterface() returned an error: Element not found.
+--- FAIL: TestGetIfRow (0.02s)
+    winipcfg_test.go:325: getTestInterface() returned an error: Element not found.
+--- FAIL: TestAddDeleteIPAddress (0.02s)
+    winipcfg_test.go:370: getTestInterface() returned an error: Element not found.
+--- FAIL: TestAddDeleteRoute (0.02s)
+    winipcfg_test.go:482: getTestInterface() returned an error: Element not found.
+--- FAIL: TestFlushDNS (0.03s)
+    winipcfg_test.go:576: getTestInterface() returned an error: Element not found.
+--- FAIL: TestSetDNS (0.02s)
+    winipcfg_test.go:619: getTestInterface() returned an error: Element not found.
+FAIL
+FAIL	github.com/sagernet/sing-tun/internal/winipcfg	0.277s
+FAIL
+== exit=1
+== done at 2026-12-13T02:14:35.9782885+08:00

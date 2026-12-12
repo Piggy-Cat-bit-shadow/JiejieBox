@@ -1,0 +1,38 @@
+﻿== whoami: desktop-0f552p6\jie at 2026-12-13T02:14:54.6546822+08:00
+== run 1
+--- FAIL: TestGoKernelPacketBatchIdle (77.35s)
+    --- FAIL: TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false (38.82s)
+        --- FAIL: TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false/ipv6=false/batch (5.10s)
+            stack_go_integration_packet_test.go:744: idle wait deadline reached: last native I/O 512.7108ms ago, 30 pooled buffers retained
+    --- FAIL: TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false (38.53s)
+        --- FAIL: TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false/ipv6=false/batch (5.04s)
+            stack_go_integration_packet_test.go:744: idle wait deadline reached: last native I/O 442.8624ms ago, 25 pooled buffers retained
+FAIL
+FAIL	github.com/sagernet/sing-tun	77.444s
+FAIL
+== run 1 exit=1
+== run 2
+--- FAIL: TestGoKernelPacketBatchIdle (76.70s)
+    --- FAIL: TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false (38.23s)
+        --- FAIL: TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false/ipv6=false/batch (5.03s)
+            stack_go_integration_packet_test.go:744: idle wait deadline reached: last native I/O 351.4347ms ago, 30 pooled buffers retained
+    --- FAIL: TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false (38.47s)
+        --- FAIL: TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false/ipv6=false/batch (5.03s)
+            stack_go_integration_packet_test.go:744: idle wait deadline reached: last native I/O 447.8328ms ago, 25 pooled buffers retained
+FAIL
+FAIL	github.com/sagernet/sing-tun	76.788s
+FAIL
+== run 2 exit=1
+== run 3
+--- FAIL: TestGoKernelPacketBatchIdle (78.31s)
+    --- FAIL: TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false (39.78s)
+        --- FAIL: TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false/ipv6=false/batch (5.01s)
+            stack_go_integration_packet_test.go:744: idle wait deadline reached: last native I/O 359.928ms ago, 30 pooled buffers retained
+    --- FAIL: TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false (38.52s)
+        --- FAIL: TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false/ipv6=false/batch (5.05s)
+            stack_go_integration_packet_test.go:744: idle wait deadline reached: last native I/O 462.5669ms ago, 25 pooled buffers retained
+FAIL
+FAIL	github.com/sagernet/sing-tun	78.396s
+FAIL
+== run 3 exit=1
+== done at 2026-12-13T02:18:50.7641137+08:00

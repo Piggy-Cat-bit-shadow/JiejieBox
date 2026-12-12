@@ -1,0 +1,89 @@
+name: sing-tun cross-platform verification
+
+# The fork's TUN behaviour has three platform-specific claims that only a real kernel can answer:
+#
+#   T02  a read retry must take the device out of the poll set, and on Windows that means pausing the device
+#        rather than polling it - the fix is Windows-specific, and the Windows tests need an elevated runner;
+#   T06  a positive timeout wait must not build and tear down a timer per wait - the arm that matters on Darwin;
+#   T08  the aggregation claim, which needs a real TCP sender on each platform.
+#
+# This repository's Actions are enabled and it has macOS runners, while the sing-tun fork's own Actions are disabled,
+# so the fork's suite is run from here against an exact revision: that is the consumer-side verification of the
+# revision this kernel would pin, not a rebuild of it.
+on:
+  workflow_dispatch:
+    inputs:
+      singtun_ref:
+        description: 'sing-tun revision to verify (a commit sha on the fork)'
+        type: string
+        required: true
+        default: 'fddf7d9'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sing-tun-crossverify-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: sing-tun@${{ inputs.singtun_ref }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # windows-latest runs elevated, which is what the Windows device tests need; macos-latest is the only
+        # Darwin the project can reach from this repository.
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - name: Check out the fork at the requested revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --quiet sing-tun
+          cd sing-tun
+          git remote add origin https://github.com/Piggy-Cat-bit-shadow/sing-tun.git
+          git fetch --quiet --depth 1 origin '${{ inputs.singtun_ref }}'
+          git checkout --quiet FETCH_HEAD
+          echo "checked out $(git rev-parse HEAD)"
+          echo "module $(head -1 go.mod)"
+
+      - name: Set up Go from the module's own requirement
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: sing-tun/go.mod
+          cache: false
+
+      - name: Report the toolchain and the platform the claims are about
+        shell: bash
+        run: |
+          set -euo pipefail
+          go version
+          go env GOOS GOARCH
+          case "${{ matrix.os }}" in
+          windows-*) echo "T02 arm: Windows device pause during a read retry requires an elevated process"; ;;
+          macos-*) echo "T06 arm: the Darwin wait path; this is the run that was missing"; ;;
+          *) echo "T08 arm: the aggregation controls run here and on Darwin"; ;;
+          esac
+
+      - name: Run the fork's suite
+        working-directory: sing-tun
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test -count=1 -timeout 1800s ./... 2>&1 | tee suite.log
+          # A zero-test run would look like a pass; the packages that carry the three claims must have said "ok".
+          for pkg in 'github.com/sagernet/sing-tun\s' 'github.com/sagernet/sing-tun/ping'; do
+            grep -Eq "^ok\s+$pkg" suite.log || { echo "FAIL: $pkg did not report ok" >&2; exit 1; }
+          done
+          echo "PASS: the fork's suite ran and the packages carrying T02/T06/T08 reported ok"
+
+      - name: Upload the suite log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sing-tun-suite-${{ matrix.os }}-${{ inputs.singtun_ref }}
+          path: sing-tun/suite.log
+          if-no-files-found: warn
