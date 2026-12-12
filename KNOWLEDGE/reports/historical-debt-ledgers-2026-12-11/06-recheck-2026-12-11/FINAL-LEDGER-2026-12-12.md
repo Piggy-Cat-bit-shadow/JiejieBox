@@ -2,13 +2,15 @@
 
 - 起点：`FINAL-LEDGER-2026-12-11`（176 条复核内 + 77 条 12-07 原已闭 = 253）
 - 本页：施工窗口按计划书 §12.1 替换的**当前口径**。旧 12-11 复核文件保留为历史入口，不覆盖原始证据。
-- 候选：内核分支 `debt/historical-debt-closeout` = `testing`（本页随分支推进；2026-12-12 收尾时 tip 为 `3971453e6`），Apple 客户端 pin `b56aaf78`、Android 客户端 pin `12ba0aef`
-- 读回（2026-12-12 收尾，本页上一版）：`origin/testing` = `3971453e6d067288921a964fa604076b947b7825`，本文件在该提交上的 blob = `ed5653226769678be39bec41eee3a00736344821`。最终 commit 与最终 blob 的读回记在交付入口 `01-执行状态-STATUS.md`
+- 候选：内核分支 `debt/historical-debt-closeout`（自 `testing` 切出，**尚未合并回去**；2026-12-12 最终 tip 见 `05-入口` 同级的 `01-执行状态-STATUS.md`），Apple 客户端 pin `b56aaf78`、Android 客户端 pin `12ba0aef`、发布 pin 未前移
+- 读回：`git rev-parse HEAD` 与 `git rev-parse HEAD:<本文件>` 的当前值记在交付入口 `01-执行状态-STATUS.md`（那张表由脚本从仓库状态生成，不会与本页脱节）。本页只保证**内容**与结论一致
 - 结论（R11 裁定回填后）：176 条复核内 **105 CLOSED / 20 WAIVED_NO_HOST / 23 BLOCKED_BY_INTEGRATION / 3 VERIFY / 5 OPEN / 0 DECIDE / 17 DEFERRED_0.1.62 / 3 OTHER_WINDOW**；加 77 条 12-07 原已闭 = **182/253**。
   （R11 关掉 `AP01`、`OB12`、`A13`、`C04` 四项；`T02`、`T06`、`T08`、`C01`、`NEW-E-05` 仍 OPEN，逐条见 §「R11 裁定回填」。）
-（R5 曾把 `L06` 退回 VERIFY、`OB12` 退回 OPEN；`L06` 已按 R6 的要求补齐真实端点 busy 格并重新 CLOSED，`OB12` 仍 OPEN——实现成立，缺 daemon owner 原裁决记录链接。）
+（R5 曾把 `L06` 退回 VERIFY、`OB12` 退回 OPEN；`L06` 已按 R6 补齐真实端点 busy 格并重新 CLOSED；`OB12` 由 **R11 裁定关闭**，历史 owner 席位照实保留。剩下五项 OPEN 是 `T02`、`T06`、`T08`、`C01`、`NEW-E-05`，理由逐条见 §OPEN。）
 
-## 与 12-11 口径的差异（只有这七条状态变了）
+## 与 12-11 口径的差异（第一窗口的七条）
+
+R11 之后另有四条变化（`AP01`、`OB12`、`A13`、`C04` 关闭），见 §「R11 裁定回填」；本表保留第一窗口原文。
 
 | key | 12-11 | 现在 | 依据 |
 | --- | --- | --- | --- |
@@ -77,17 +79,17 @@ macOS-only 构建**通过**：run 48829664798 与 48832251341（`f41472c02`）�
 
 （`g5-apple/AP07` 与 `g4-llx/L06` 已从这里移出：`L06` 的真实端点差额已由 `route/reference_on_demand_real_test.go` 补上。）
 
-## OPEN（7）
+## OPEN（5）
 
-| key | 原因 | R8 裁定后的下一动作 |
+| key | 现在为什么还 OPEN | 下一动作 |
 | --- | --- | --- |
-| `g1-tu/T02` | 需改 sing-tun 依赖仓 | **继续施工**（R8 第 4 条）：取当前 pin 的真实读错误入口，用可控时钟验证调度不阻塞、关闭/恢复语义不退化；在**隔离候选**里临时消费，不动发布 pin |
-| `g1-tu/T06` | 12-07 复审曾推翻其前提 | **前提成立，继续施工**（R8 第 1 条选 a）。已在消费 pin `ba4550bc359f` 上复核：`stack_go.go:107` 选 `goMemoryIO`、`stack_go_engine.go:468` 零等待探测后 `:471` 按 `idleTimeout` 等待、`stack_go_io_memory.go:48/50` 创建/重置 timer。下一步在隔离候选加「空队列正超时」测试并证旧 arm 路径消失 |
-| `g1-tu/T08` | 缺 Linux 真 TUN 与稳定 CPU 基线 | **本机做假设备判据**（R8 第 4 条）：假设备能力、前缀与分段计数正反对照；真机性能证据单列 |
-| `g5-apple/AP01` | 需在「加 ctx/timeout + ABI 升版」与「接受一次一个驻留线程」间选 | **技术选 (a)**（R8 第 2 条）：维持现有 ABI，把「同步调用无客户端 deadline、每 profile 只保留一个 best-effort 调用、系统停止与 UI 恢复不依赖该 RPC 返回」写进决策记录；**待 Apple owner 书面确认**后闭合 |
-| `g6-cam/C01` | 原 PAUSED：8 份文档 ↔ 10 项映射不存在 | **R8 第 3 条授权立即重建**：按现存四份文档 + 五个代码锚点整理，逐项填来源提交与位置、旧编号关系、当前断言与证据、缺口；按可证数量列项，无法对应的明写未找到 |
-| `g7-eg/NEW-E-05` | 树里没有 `DISPOSITION-*.md` | **按 R8 修正方案推进**：真实冻结 range + 现有上游处置表，patch-id 等值作迁移对应、再核第一父树是否仍保有该内容；`--audit-only` 预检 + 正常 guard 跑真实合并；三条负对照再加「有历史对应但当前树已撤回」对照 |
-| `g13-obct/OB12` | 缺 daemon owner 原裁决记录 | **技术依据已由 R8 确认**，仍待 owner 签一行：`ID OB12｜owner 与日期｜API 5 按操作设闸｜低版本对新操作明确拒绝、旧操作维持兼容｜实施 SHA 与三向测试链接`；原决定与后补决定分别登记 |
+| `g1-tu/T02` | 读错误退避已在隔离候选实现（`b4192ba`）：fd poller 的 tun 在退避期间摘出 poll 集、Windows 改为读暂停；引擎不再 `sleep`。**未做**：正式消费集成、原生 Wintun 全链验收 | 消费 pin 前移后跑全链 |
+| `g1-tu/T06` | 隔离验证通过（正超时等待不再逐次建/停 timer），**未做**：Darwin 实跑、正式消费集成 | 同上；Darwin 需 macOS 宿主 |
+| `g1-tu/T08` | **隔离功能通过**：真实 TCP 输出驱动声明 offload 的假设备，实测 86 帧中 18 帧多段、最大 14542 字节；零聚合在能跑的宿主上已判失败。**未做**：真机 CPU/吞吐收益、正式消费集成 | 真机基线 |
+| `g6-cam/C01` | 12 项替代口径已获批（R11），文档纠偏与证据回填已并入重建表；**主项未闭**：R11/R12 两项设备断言 `NOT_RUN` | 拿到设备补两项断言 |
+| `g7-eg/NEW-E-05` | 严格路径已绑真实待合并对象（`--premerge`）、改写残留与承载有 7c/7d/7e、落地走"一个 SHA：创建→门禁→推送→远端读回"；**未做**：真实 PR 事件由远端触发一遍 | 下一次真实同步合并时观察 |
+
+`AP01` 与 `OB12` 已由 R11 裁定关闭，不再是 OPEN——原表把"待 owner 签字"当成 OPEN 的理由，而 R11 明确授权由 Codex 技术裁定，故转 CLOSED 并保留历史 owner 席位。
 
 ### C01 为什么是 PAUSED 而不是 CLOSED
 
@@ -102,18 +104,11 @@ macOS-only 构建**通过**：run 48829664798 与 48832251341（`f41472c02`）�
 按「未补齐只暂停 C01」，本项不虚构映射。**恢复条件**：给出 8 份文档清单与 10 项对应，或给出 10 项各自原文出处，
 或授权以现存 4 份文档重新枚举 10 项。
 
-## DECIDE（2）
+## DECIDE（0）
 
-`g5-apple/A13`（pin 真值源）、`g6-cam/C04`（桌面范围）——R8 已给推荐结论，剩 owner 定稿：
-
-- **A13**：`main` 用于**选候选**，冻结 SHA 用于**正式验证与重跑**（`apple-client-source.sh` 与
-  `client-apple.yml` 已能一次解析并向各 job 传同一 SHA）；不另建 tag/SHA 清单。`release/dependencies.json:124`
-  的 0.1.51 说明按 R8 标为历史并指回当前权威入口；`release/dependency-final-shas.json:86` 保留其历史 SHA。
-- **C04**：现行发布只暂存 **Windows x64 安装器**，`report` 只记录 Desktop pin 差距。已按此写出可判定范围说明
-  （`docs/fork/desktop-scope-2026-12-12.md`）；owner 确认后补来源链接并关闭。
-A13 的现场事实：Apple pin 真值源是客户端仓 `main` 的 tip（构建开始时解析并冻结），本轮已让 gitlink /
-source-lock / `VERIFIED_APPLE_SHA` / 知识库四处对齐到 `b56aaf78`；`release/apple-client-refs.env` 只保留
-仓库/分支选择。两处过期元数据（`release/dependencies.json:124`、`release/dependency-final-shas.json`）未动。
+`A13`（pin 真值源）与 `C04`（桌面范围）已由 **R11 裁定关闭**：A13 定为「`main` 选候选、`source-lock` 冻结 SHA
+用于正式验证与重跑」；C04 定为「本轮正式桌面产物限定 Windows x64 安装器，其余平台另立验收」
+（`docs/fork/desktop-scope-2026-12-12.md`）。两项的历史论证原文保留在 R11 之前的版本里，结论以 R11 为准。
 
 ## WAIVED_NO_HOST（20）
 
@@ -123,7 +118,7 @@ source-lock / `VERIFIED_APPLE_SHA` / 知识库四处对齐到 `b56aaf78`；`rele
 
 未变。`Q01` 解冻后补 30min quic-go soak；`E02/E03/E04` 由另一窗口负责。
 
-## CLOSED（102）
+## CLOSED（105）
 
 12-11 已有的 95 条（key 列表见同目录 `delta-2026-12-11.md`，本页不重复搬运）：
 
@@ -570,14 +565,16 @@ Darwin、23 条 BLOCKED、3 条 VERIFY、17 条 DEFERRED、发布 pin 停位。
 ### 仍存差额（逐条，无一写成通过）
 
 1. **Darwin 未跑**：本机无 macOS 宿主。`go test -count=1 -run 'MemoryTun|Poller'` 在 Darwin 上需宿主窗口。
-2. **fd poller 的退避仍是 sleep**：`goLinuxIO`/`goDarwinIO`/`goWindowsIO` 对 tun 描述符电平触发，
-   "可读但先不读"表达不出来；要收掉需在退避期间把 tun 描述符从 poll 集摘掉（三平台各一套）。
+2. **~~fd poller 的退避仍是 sleep~~（已收）**：`goLinuxIO`/`goDarwinIO` 退避时把 tun 描述符从 poll 集摘掉，
+   `goWindowsIO` 改用读暂停标志；欠的是原生 Wintun 全链与消费集成的验收，不是实现。
 3. **T08 的收益未测**：offload 前后 CPU/吞吐需真机基线；engine 级 TCP 每帧段数需 routed TCP harness。
 4. **C01 口径差额待 owner**：8 份文档清单与 10 个旧编号都不存在；台账的 `6 闭/2 未闭/2 需设备`
    只在"10 个产品项 + 当前 pin + 把 R03 视作闭"这组设定下精确重现（`337641b` 基线 4/6/2，当前 pin 6/4/2）。
-5. **NEW-E-05 的真实 PR 事件**：本机判据成立，但一次真实 PR 的运行需要远端 PR 对象。
+5. **NEW-E-05 的真实 PR 事件**：正式入口已在隔离远端按原样入口验证（目标分支只在远端、错 ref 工件在前，
+   远端读回与门禁同一 SHA），**欠的是一次真实 PR 触发**，不是实现。
 6. **Q01 只有 loopback**：归档本机结论，真机/真实链路的资源曲线仍是差额。
-7. **三件签字仍未拿到**：AP01（Apple owner）、OB12（daemon owner）、A13/C04（owner）——状态不变。
+7. **~~三件签字仍未拿到~~（已收）**：`AP01`、`OB12`、`A13`、`C04` 由 **R11** 以「Codex，2026-12-12，
+   用户授权的本轮技术裁定」关闭；历史 owner 席位照实保留。仍单列的是**授权差额**：远端 `testing` 的必过规则。
 8. **23 条 BLOCKED 与其余外阻逐条保留**：只有拿到设备/端点/裁决才改状态。
 
 ### 一笔要记住的教训（写进台账，避免第四次往返）
