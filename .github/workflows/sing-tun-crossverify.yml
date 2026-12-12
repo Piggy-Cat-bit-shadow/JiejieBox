@@ -14,10 +14,10 @@ on:
   workflow_dispatch:
     inputs:
       singtun_ref:
-        description: 'sing-tun revision to verify (a commit sha on the fork)'
+        description: 'sing-tun revision to verify: the FULL 40-hex commit sha (a short one is not a remote ref)'
         type: string
         required: true
-        default: 'fddf7d9'
+        default: 'fddf7d98b2956cf4a0e9c148e089716e69366942'
 
 permissions:
   contents: read
@@ -40,14 +40,25 @@ jobs:
     steps:
       - name: Check out the fork at the requested revision
         shell: bash
+        env:
+          SINGTUN_REF: ${{ inputs.singtun_ref }}
         run: |
           set -euo pipefail
+          # The input must be a FULL sha: a short one is not a remote ref, which is how the first run failed on
+          # every leg with "couldn't find remote ref fddf7d9".
+          case "$SINGTUN_REF" in
+          "" | *[!0-9a-f]*) echo "FAIL: singtun_ref must be a full hex sha, got '$SINGTUN_REF'" >&2; exit 1 ;;
+          esac
+          if [ "${#SINGTUN_REF}" -ne 40 ]; then
+            echo "FAIL: singtun_ref must be 40 hex characters, got ${#SINGTUN_REF}" >&2
+            exit 1
+          fi
           git init --quiet sing-tun
           cd sing-tun
           git remote add origin https://github.com/Piggy-Cat-bit-shadow/sing-tun.git
           # NOT --depth 1: a shallow fetch of an arbitrary commit sha is refused by the remote, and the whole point of
           # this input is to name an exact revision rather than a branch tip.
-          git fetch --quiet origin '${{ inputs.singtun_ref }}'
+          git fetch --quiet origin "$SINGTUN_REF"
           git checkout --quiet FETCH_HEAD
           echo "checked out $(git rev-parse HEAD)"
           echo "module $(head -1 go.mod)"
