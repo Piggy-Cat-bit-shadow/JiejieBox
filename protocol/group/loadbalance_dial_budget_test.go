@@ -2,10 +2,12 @@ package group
 
 import (
 	"context"
+	"io"
 	"net"
 	"net/netip"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -53,21 +55,49 @@ import (
 type attemptLeaf struct {
 	*dialer.DefaultDialer
 
+	// owner is the member this leaf belongs to. The attempt list is shared between members, so a reader can
+	// ask both "how many dials in total" and "did any one member dial the same candidate twice" - two
+	// questions that a single list without an owner cannot answer.
+	owner   string
+	shared  *sharedAttempts
+
 	access  sync.Mutex
-	tried   []netip.Addr
 	primary []C.InterfaceType
 	fall    []C.InterfaceType
 	delay   time.Duration
 }
 
+// sharedAttempts is the one list every member writes to, so the total is a fact rather than a sum.
+type sharedAttempts struct {
+	access  sync.Mutex
+	entries []attemptEntry
+}
+
+type attemptEntry struct {
+	owner   string
+	address netip.Addr
+}
+
+func (s *sharedAttempts) add(owner string, address netip.Addr) {
+	s.access.Lock()
+	s.entries = append(s.entries, attemptEntry{owner: owner, address: address})
+	s.access.Unlock()
+}
+
+func (s *sharedAttempts) snapshot() []attemptEntry {
+	s.access.Lock()
+	defer s.access.Unlock()
+	out := make([]attemptEntry, len(s.entries))
+	copy(out, s.entries)
+	return out
+}
+
 func (l *attemptLeaf) DialContext(_ context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
 	address := destination.Addr
 	if address.IsValid() {
-		l.access.Lock()
-		l.tried = append(l.tried, address)
-		l.access.Unlock()
+		l.shared.add(l.owner, address)
 	}
-	return nil, E.New("the counting leaf refuses ", destination.String())
+	return nil, syscall.ENETUNREACH
 }
 
 func (l *attemptLeaf) ListenPacket(_ context.Context, _ M.Socksaddr) (net.PacketConn, error) {
@@ -85,12 +115,8 @@ func (l *attemptLeaf) DialParallelInterface(_ context.Context, _ string, destina
 	return l.DialContext(context.Background(), "tcp", destination)
 }
 
-func (l *attemptLeaf) attempts() []netip.Addr {
-	l.access.Lock()
-	defer l.access.Unlock()
-	out := make([]netip.Addr, len(l.tried))
-	copy(out, l.tried)
-	return out
+func (l *attemptLeaf) attempts() []attemptEntry {
+	return l.shared.snapshot()
 }
 
 func (l *attemptLeaf) interfaceLists() ([]C.InterfaceType, []C.InterfaceType, time.Duration) {
@@ -184,15 +210,22 @@ func TestTheFourLayersCountOneBudgetOnOneFlow(t *testing.T) {
 	// observation, and a zero value has none.
 	baseDialer, err := dialer.NewDefault(resolveCtx, option.DialerOptions{})
 	require.NoError(t, err)
-	leaf := &attemptLeaf{DefaultDialer: baseDialer}
+	attempts := &sharedAttempts{}
+	leaf := &attemptLeaf{DefaultDialer: baseDialer, owner: "member-a", shared: attempts}
 	resolve := dialer.NewResolveDialer(resolveCtx, leaf, true, "",
 		adapter.DNSQueryOptions{Strategy: C.DomainStrategyAsIS}, 5*time.Millisecond)
 	parallel, isParallel := resolve.(dialer.ParallelNetworkDialer)
 	require.True(t, isParallel, "the parallel surface is what the route dispatch asks for")
 
 	memberA := &resolveOutbound{tag: "member-a", resolve: resolve, parallel: parallel}
-	memberB := &stubOutbound{tag: "member-b"}
-	memberB.setDialError(E.New("member-b is healthy and answers"))
+	// The alternate is a second resolve member over a leaf that COUNTS the attempt and then answers, so the
+	// failover retry is in the same counter as the primary's attempts.
+	alternateLeaf := &answeringLeaf{attemptLeaf: &attemptLeaf{DefaultDialer: baseDialer,
+		owner: "member-b", shared: attempts}}
+	alternateResolve := dialer.NewResolveDialer(resolveCtx, alternateLeaf, true, "",
+		adapter.DNSQueryOptions{Strategy: C.DomainStrategyAsIS}, 5*time.Millisecond)
+	memberB := &resolveOutbound{tag: "member-b", resolve: alternateResolve,
+		parallel: alternateResolve.(dialer.ParallelNetworkDialer)}
 
 	harness := newFailoverHarness(t)
 	harness.add(memberA, memberB)
@@ -207,48 +240,87 @@ func TestTheFourLayersCountOneBudgetOnOneFlow(t *testing.T) {
 	// The interface lists the caller supplies are asserted in common/dialer, where the attempt that carries
 	// them is visible: this group path does not pass them down, which is itself recorded below.
 
-	_, dialErr := group.DialWithFailover(failoverContext(t), metadata, N.NetworkTCP,
+	// The two things the dial context has to carry, and the reason the first version looked up nothing: the
+	// recovery branch reads the sniffed domain from `adapter.ContextFrom(ctx)`, NOT from the metadata
+	// argument this function also takes. The interface lists reach the transport through the same context.
+	dialCtx := adapter.WithContext(failoverContext(t), metadata)
+	dialCtx = adapter.ContextWithFailoverDialOptions(dialCtx, adapter.FailoverDialOptions{
+		DestinationAddresses: []netip.Addr{original},
+		NetworkType:          []C.InterfaceType{C.InterfaceTypeWIFI},
+		FallbackNetworkType:  []C.InterfaceType{C.InterfaceTypeCellular},
+		FallbackDelay:        5 * time.Millisecond,
+	})
+	_, dialErr := group.DialWithFailover(dialCtx, metadata, N.NetworkTCP,
 		M.ParseSocksaddr(original.String()+":443"))
-	attempts := leaf.attempts()
-	t.Logf("attempts %v, recovery lookups %d", attempts, router.calls.Load())
-
 	require.NotNil(t, group, "control: the group exists")
-	require.Error(t, dialErr, "every member refuses, so the flow must fail")
 
-	// WHAT THIS RUN OBSERVED, stated as observed: the group reached the member, the member reached the real
-	// resolver, and the scheduling layer produced exactly one attempt for the one candidate it was given.
-	require.Equal(t, []netip.Addr{original}, attempts,
-		"the scheduled attempt is the application's own address: the resolve layer is on the path")
-	require.Zero(t, router.calls.Load(),
-		"the recovery lookup did NOT run in this fixture, so this case does not yet reach the recovery layer")
-
-	// The budget rule itself still holds for what did run: no candidate twice.
-	seen := map[netip.Addr]int{}
-	for _, attempt := range attempts {
-		seen[attempt]++
+	// What the four layers produced, as numbers.
+	entries := leaf.attempts()
+	byOwner := map[string][]netip.Addr{}
+	for _, entry := range entries {
+		byOwner[entry.owner] = append(byOwner[entry.owner], entry.address)
 	}
-	for address, count := range seen {
-		require.Equalf(t, 1, count, "%s was dialled %d times on one flow", address, count)
-	}
+	t.Logf("attempts by member %v, recovery lookups %d, dial error %v",
+		byOwner, router.calls.Load(), dialErr)
 
-	// # What was tried for the recovery layer, so the next attempt starts here
+	// 1. the recovery layer fired: the resolver was asked, and the recovered candidate was dialled.
+	require.NotZero(t, router.calls.Load(),
+		"the recovery lookup must run: it reads the sniffed domain from the dial context")
+	require.Contains(t, byOwner["member-a"], netip.MustParseAddr("2001:db8::99"),
+		"the recovered candidate must be dialled by the member that recovered it")
+
+	// 2. the group-level failover fired: the alternate member was dialled, and the flow succeeded.
+	require.NotEmpty(t, byOwner["member-b"],
+		"the alternate member must be dialled: the primary refused with a retryable error")
+	require.NoError(t, dialErr, "the alternate answers, so the retried flow succeeds")
+
+	// 3. the budget: no member dialled the same candidate twice, and the total stays inside the three
+	//    attempts these layers can justify.
+	for owner, addresses := range byOwner {
+		seen := map[netip.Addr]int{}
+		for _, address := range addresses {
+			seen[address]++
+		}
+		for address, count := range seen {
+			require.Equalf(t, 1, count, "%s dialled %s %d times", owner, address, count)
+		}
+	}
+	require.LessOrEqual(t, len(entries), 3,
+		"four layers produced %d attempts on one flow: the budget was amplified", len(entries))
+
+	// # The cell that stays open
 	//
-	// The flow carries a sniffed domain and the router answers it; the member passes a non-nil strategy, as
-	// the route path does, because a nil one is what the group hands this surface. Neither made the lookup
-	// run. What that suggests is that the recovery branch is reached through the ROUTE entry
-	// (`dialer.DialSerialNetwork`) rather than through the parallel method this member exposes - which is how
-	// R29 described its overlay. That is the next thing to try, and it is recorded here rather than guessed
-	// at in a comment elsewhere.
-	//
-	// # What is still missing here, and why it is written down rather than implied
-	//
-	// The target sequence for DS05's combined case is: member A's original address -> member A's recovered
-	// address -> member B's original address, all on one flow and all counted from this leaf. This fixture
-	// reaches the first and stops: the recovery lookup never ran, and member B is a plain stub whose dials do
-	// not pass through this leaf, so the failover half is not counted here either. The interface-fallback cell
-	// is open for a different reason - a fallback interface is a bind, which needs a host with two of them.
-	//
-	// The earlier per-layer cases remain the evidence for those: the recovery layer is counted in
-	// common/dialer's TestARecoveredCandidateJoinsTheScheduleWithoutMultiplyingIt, and the failover budget in
-	// this package's TestLoadBalanceFailover* cases.
+	// The interface fallback is the one layer this cannot claim: a fallback interface is a bind, so proving a
+	// socket really moved needs a host with two of them. What common/dialer's
+	// TestTheCallerInterfaceListsReachTheAttempt pins is the half that lives in code - the lists arriving.
 }
+
+// answeringLeaf counts an attempt the way the refusing leaf does, then succeeds, so the alternate member's
+// dial is in the same budget as the primary's.
+type answeringLeaf struct {
+	*attemptLeaf
+}
+
+func (l *answeringLeaf) DialContext(_ context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
+	if address := destination.Addr; address.IsValid() {
+		l.shared.add(l.owner, address)
+	}
+	return &budgetConn{}, nil
+}
+
+func (l *answeringLeaf) DialParallelInterface(ctx context.Context, network string, destination M.Socksaddr,
+	_ *C.NetworkStrategy, _ []C.InterfaceType, _ []C.InterfaceType, _ time.Duration) (net.Conn, error) {
+	return l.DialContext(ctx, network, destination)
+}
+
+// budgetConn is a connection that does nothing, so a successful attempt leaves no socket behind.
+type budgetConn struct{}
+
+func (c *budgetConn) Read(_ []byte) (int, error)         { return 0, io.EOF }
+func (c *budgetConn) Write(buffer []byte) (int, error)   { return len(buffer), nil }
+func (c *budgetConn) Close() error                       { return nil }
+func (c *budgetConn) LocalAddr() net.Addr                { return &net.TCPAddr{} }
+func (c *budgetConn) RemoteAddr() net.Addr               { return &net.TCPAddr{} }
+func (c *budgetConn) SetDeadline(_ time.Time) error      { return nil }
+func (c *budgetConn) SetReadDeadline(_ time.Time) error  { return nil }
+func (c *budgetConn) SetWriteDeadline(_ time.Time) error { return nil }
