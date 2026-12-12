@@ -426,6 +426,25 @@ loopback 持续流量 + 连接 churn（16 workers，每个连接 2–6 s 生命�
 与独立 harness 的差异；连接计数是建立与关闭调用次数，堆对象与 goroutine 是进程级指标；
 完成证据由 `traffic_stopped`/`after_recovery`/`final` 三个采样支撑，**退出码仍记未记录**。
 
+#### R11-C 指出的本机判据复跑（`DS05`、`RT07`、`L05`、`S12`、`MH07`）
+
+R11 说这五条的"缺宿主"里有一部分根本不存在，本机判据先复跑。复跑结果如下，**没有一条被写成 CLOSED**：
+只有"本机判据确实跑过、且结果与验收断言对得上"的那部分才改口径。
+
+| key | 本机复跑 | 结果 | 仍缺 |
+| --- | --- | --- | --- |
+| `g11-dsrt/DS05` | `go test -tags $tags ./common/dialer/... ./protocol/group/...` | **exit 0**（dialer 23.1s、group 11.1s） | 4 层叠加的"总拨号数 ≤ 预算"专项断言仍缺用例 |
+| `g11-dsrt/RT07` | `go test -tags $tags -run 'TestLoadBalance|TestGroup|TestFailover|TestURLTest|TestForcedRetest|TestOutboundGroup' -v ./protocol/group/` | **exit 0，111 个用例命中、0 FAIL** | fake checker 计数=1 的强制轮断言仍在既有用例里，未单列 |
+| `g4-llx/L05` | 代码前提复核：`protocol/mieru/outbound.go` 仍无 `IdleConnectionReleaser` | **前提成立**（不是宿主问题，是上游缺口） | 需在依赖仓补实现；本机不可代做 |
+| `g8-s/S12` | 代码前提复核：pin `9cdc0254e52b` 的 `client.go:251` 确为 `cmp.Or(maxStreams, minStreams, 8)` | **前提成立** | 上游 #4373 场景的 H2Mux+Brutal 会话失效用例仍缺 |
+| `g9-stqmh/MH07` | `go test -tags $tags -run 'TestRuleSet|TestRemoteRuleSet|TestDerived' -v ./route/rule/` | **exit 0，25 个用例命中、0 FAIL** | detour=URLTest 组探测中的交错用例（fake group）仍缺 |
+
+证据：`evidence/r11-local/`（`DS05-RT07-dialer-group.log`、`RT07-group-targeted.log`、`MH07-rule-targeted.log`）。
+
+**结论**：这五条里 `DS05`、`RT07`、`MH07` 的"缺宿主"不成立——本机可以跑包级判据并已跑绿，
+但它们各自的**专项断言**（预算上限、强制轮计数、交错时序）仍需新增用例；`L05`、`S12` 的缺口在
+**依赖仓与上游场景**，不是宿主。五条都保持原状态，理由从"缺宿主"改为各自的实际缺口。
+
 #### T02 / T08 的继续项
 
 - **T02**：`b4192ba` 让退避等待**交付普通 socket 事件**（此前传 `nil` 等于丢弃）；Windows 改为 1 ms 分片等待
