@@ -4,8 +4,8 @@
 - 本页：施工窗口按计划书 §12.1 替换的**当前口径**。旧 12-11 复核文件保留为历史入口，不覆盖原始证据。
 - 候选：内核分支 `debt/historical-debt-closeout`（自 `testing` 切出，**尚未合并回去**；2026-12-12 最终 tip 见 `05-入口` 同级的 `01-执行状态-STATUS.md`），Apple 客户端 pin `b56aaf78`、Android 客户端 pin `12ba0aef`、发布 pin 未前移
 - 读回：`git rev-parse HEAD` 与 `git rev-parse HEAD:<本文件>` 的当前值记在交付入口 `01-执行状态-STATUS.md`（那张表由脚本从仓库状态生成，不会与本页脱节）。本页只保证**内容**与结论一致
-- 结论（R29 裁定回填后）：176 条复核内 **107 CLOSED / 19 WAIVED_NO_HOST / 23 BLOCKED_BY_INTEGRATION / 2 VERIFY / 5 OPEN / 0 DECIDE / 17 DEFERRED_0.1.62 / 3 OTHER_WINDOW**；加 77 条 12-07 原已闭 = **184/253**。
-  （R11 关掉 `AP01`、`OB12`、`A13`、`C04` 四项；**R26 关掉 `RT07`**、**R29 关掉 `MH07`**；`T02`、`T06`、`T08`、`C01`、`NEW-E-05` 仍 OPEN，逐条见 §「R11 裁定回填」与 §「R25 本机判据补测」。）
+- 结论（R37 裁定回填后）：176 条复核内 **108 CLOSED / 18 WAIVED_NO_HOST / 23 BLOCKED_BY_INTEGRATION / 2 VERIFY / 5 OPEN / 0 DECIDE / 17 DEFERRED_0.1.62 / 3 OTHER_WINDOW**；加 77 条 12-07 原已闭 = **185/253**。
+  （R11 关掉 `AP01`、`OB12`、`A13`、`C04` 四项；**R26 关掉 `RT07`**、**R29 关掉 `MH07`**、**R37 关掉 `DS05`**；`T02`、`T06`、`T08`、`C01`、`NEW-E-05` 仍 OPEN，逐条见 §「R11 裁定回填」与 §「R25 本机判据补测」。）
 （R5 曾把 `L06` 退回 VERIFY、`OB12` 退回 OPEN；`L06` 已按 R6 补齐真实端点 busy 格并重新 CLOSED；`OB12` 由 **R11 裁定关闭**，历史 owner 席位照实保留。剩下五项 OPEN 是 `T02`、`T06`、`T08`、`C01`、`NEW-E-05`，理由逐条见 §OPEN。）
 
 ## 与 12-11 口径的差异（第一窗口的七条）
@@ -431,7 +431,7 @@ R11 说这五条的"缺宿主"里有一部分根本不存在，本机判据先�
 
 | key | 本机复跑 | 结果 | 仍缺 |
 | --- | --- | --- | --- |
-| `g11-dsrt/DS05` | 三轮补测：①`dual_stack_dial_budget_test.go` 三例（一次调用 ≤ 候选数且无重复、重试不放大、死路仍守预算）；②`dual_stack_four_layer_budget_test.go` 两组（恢复入口真的命中、接口列表原样到达尝试）；③`loadbalance_dial_budget_test.go` 四层合成 + 成功路径（R30 配方让恢复层真的触发；R32 的屏障按「lookup 已进入且仍扣住 → 流已返回成功 → 才放行」修好后 **300 轮/600 次断言通过**）；④**接口 fallback 在真实 veth 上验收**：两对 veth、对端各在独立 namespace、只有备用对端监听 → 负对照真实拨号超时且socket=1；fallback 时 **`SO_BINDTODEVICE=ds05f`**、本地与对端观察均为 `10.233.20.1`、socket=2，连跑三轮通过（`scripts/ci/run-interface-fallback-netns.sh`） | 候选调度、恢复查找、组级 failover **在一条流上**计数；**真实换接口**在 veth 上计数 | **把组级 failover 与真实 veth 换接口合到同一条流**（R33 README 的下一步） | **保持 PARTIAL**（R27 裁定），差额已缩到一格 |
+| `g11-dsrt/DS05` | **R37 裁定 CLOSED**。四层在一条流上：纯网络夹具（恢复候选 + 组级 failover）**300 轮/600 次断言**；真实 veth 上（`scripts/ci/run-interface-fallback-netns.sh`）`member-a:[原地址, 恢复地址]`、`member-b:[原地址, 原地址]`（主接口尝试 + fallback）、**合计 4 socket、1 次恢复查找**、成功连接读回 **`SO_BINDTODEVICE=ds05f`**，两条 Linux 用例各三轮无 SKIP。Codex 独立复跑一致 | ——（四层均在同一条流上计数） | 无 | **CLOSED**（R37） |
 | `g11-dsrt/RT07` | `go test -tags $tags -run 'TestLoadBalance|TestGroup|TestFailover|TestURLTest|TestForcedRetest|TestOutboundGroup' -v ./protocol/group/` | **exit 0，111 个用例命中、0 FAIL** | fake checker 计数=1 的强制轮断言仍在既有用例里，未单列 |
 | `g4-llx/L05` | 代码前提复核：`protocol/mieru/outbound.go` 仍无 `IdleConnectionReleaser` | **前提成立**（不是宿主问题，是上游缺口） | 需在依赖仓补实现；本机不可代做 |
 | `g8-s/S12` | 代码前提复核：pin `9cdc0254e52b` 的 `client.go:251` 确为 `cmp.Or(maxStreams, minStreams, 8)` | **前提成立** | 上游 #4373 场景的 H2Mux+Brutal 会话失效用例仍缺 |
