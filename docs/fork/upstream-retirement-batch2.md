@@ -27,7 +27,7 @@ Measured, not assumed: batch 1 compared stable patch-ids at upstream tip `bbfdc9
 | spec | kind | commits | last touched | trigger | regression | upstream | upstream commit | disposition |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 002 | code | 3 | 2026-12-11 | transport/v2rayxhttp/client.go:268: // that trim happens locally in applyMeta, not globally here (lx: SPEC 002). | transport/v2rayxhttp/url_test.go, transport/v2rayxhttp/xhtt… | not-comparable | - | HOLD |
-| 015 | code | 2 | 2026-12-11 | daemon/started_service.go:1427: // SPEC 015 §3.5): the UI then shows a proxy list that is missing groups the | none names this patch | not-comparable | - | HOLD |
+| 015 | code | 2 | 2026-12-11 | daemon/started_service.go:1447: // SPEC 015 §3.5): the UI then shows a proxy list that is missing groups the | none names this patch | not-comparable | - | HOLD |
 | 016 | code | 2 | 2026-12-11 | experimental/libbox/command_types_race_test.go:59: // TestConnectionsConcurrentApplyAndReadIsRaceFree is the SPEC 016 r… | experimental/libbox/command_types_race_test.go | not-comparable | - | HOLD |
 | 022 | code | 2 | 2026-12-11 | transport/v2rayxhttp/conn.go:668: // channel is effectively free (SPEC 022 #7). | none names this patch | not-comparable | - | HOLD |
 | 038 | analysis | 2 | 2026-12-11 | KNOWLEDGE/reports/historical-debt-ledgers-2026-12-11/05-source-ledgers/upstream-retirement-batch2-table.md:13: 038 e475… | none names this patch | not-comparable | - | ANALYSIS |
@@ -43,9 +43,9 @@ Measured, not assumed: batch 1 compared stable patch-ids at upstream tip `bbfdc9
 | 080 | code | 2 | 2026-12-11 | transport/wireguard/device_awg.go:126: // AmneziaWG 3.x (SPEC 080) | none names this patch | not-comparable | - | HOLD |
 | 082 | code | 4 | 2026-12-11 | common/badh2/stream_error.go:2: // conns our transports build on top of HTTP/2 bodies (lx: SPEC 082). | transport/v2rayxhttp/breaker_test.go, transport/v2rayxhttp/… | not-comparable | - | HOLD |
 | 094 | code | 5 | 2026-12-11 | common/httpclient/http3_transport.go:1208: // implementation (`transport/v2rayxhttp`, SPEC 094) takes the same position… | common/httpclient/http3_verdict_evidence_test.go, transport… | not-comparable | - | HOLD |
-| 097 | code | 2 | 2026-12-11 | daemon/started_service.go:3223: // adapter.IdleStateReporter (WG/AWG suspend, SPEC 097/106). This fork has no | none names this patch | not-comparable | - | HOLD |
+| 097 | code | 2 | 2026-12-11 | daemon/started_service.go:3243: // adapter.IdleStateReporter (WG/AWG suspend, SPEC 097/106). This fork has no | none names this patch | not-comparable | - | HOLD |
 | 104 | code | 3 | 2026-12-11 | common/tls/std_config_quic_lx.go:17: // config (lx: SPEC 104). It first asks STDConfig(); when that refuses, it unwraps | transport/v2rayxhttp/http1_test.go, transport/v2rayxhttp/ht… | not-comparable | - | HOLD |
-| 106 | code | 2 | 2026-12-11 | daemon/started_service.go:3223: // adapter.IdleStateReporter (WG/AWG suspend, SPEC 097/106). This fork has no | none names this patch | not-comparable | - | HOLD |
+| 106 | code | 2 | 2026-12-11 | daemon/started_service.go:3243: // adapter.IdleStateReporter (WG/AWG suspend, SPEC 097/106). This fork has no | none names this patch | not-comparable | - | HOLD |
 | 119 | analysis | 2 | 2026-12-11 | KNOWLEDGE/reports/historical-debt-ledgers-2026-12-11/05-source-ledgers/upstream-retirement-batch2-table.md:29: 119 51c5… | none names this patch | not-comparable | - | ANALYSIS |
 | 120 | analysis | 2 | 2026-12-11 | KNOWLEDGE/reports/historical-debt-ledgers-2026-12-11/05-source-ledgers/upstream-retirement-batch2-table.md:30: 120 4f5a… | none names this patch | not-comparable | - | ANALYSIS |
 | 122 | analysis | 3 | 2026-12-11 | KNOWLEDGE/reports/historical-debt-ledgers-2026-12-11/05-source-ledgers/upstream-retirement-batch2-table.md:31: 122 195d… | none names this patch | not-comparable | - | ANALYSIS |
