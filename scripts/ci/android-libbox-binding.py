@@ -1103,6 +1103,82 @@ def bound_payload(root, binding_path, payload_path, variant, recorded_commit):
     return failures
 
 
+
+def rebind(root, binding_path, rev, write=False):
+    """Recompute the derived fields of a binding from the frozen objects it names.
+
+    Three fields are derived rather than authored, and all three used to be typed by whichever script
+    happened to be running at the time:
+
+      - `consumer.lock_sha256` is the frozen consumer's lock file bytes;
+      - `build_inputs.source_digest` / `source_count` are the tracked build inputs at `--rev`;
+      - `build_inputs.digest` / `count` add the pinned version and the NDK pin to that.
+
+    Writing them from their inputs is the point: a digest typed from the other end is right until the
+    tree moves, and then it is a number nobody re-derived. The same derivation must be used for the
+    additional producer, because both AARs are built from the same inputs.
+
+    Returns (changes, failures). With write=False nothing is modified and a non-empty change list means
+    the binding is stale.
+    """
+    with open(binding_path, encoding="utf-8") as handle:
+        text = handle.read()
+    binding = json.loads(text)
+    failures = []
+    changes = []
+
+    client_tree = os.path.join(root, CLIENT_PATH)
+    if not os.path.isdir(client_tree):
+        failures.append("%s is not a checkout; the frozen consumer's bytes are not reachable" % client_tree)
+        return changes, failures
+
+    consumer = binding.get("consumer") or {}
+    # The bytes come from the object database, not from a checkout: a round-trip through a filesystem
+    # or an editor can add a byte order mark or rewrite line endings, and both change the digest.
+    lock_raw = git(client_tree, "cat-file", "blob",
+                   "%s:%s" % (consumer.get("commit", ""), consumer.get("lock", LOCK_NAME)), binary=True)
+    lock_digest = sha256_bytes(lock_raw)
+    if str(consumer.get("lock_sha256", "")).lower() != lock_digest:
+        changes.append(("consumer.lock_sha256", consumer.get("lock_sha256"), lock_digest))
+
+    source_digest, source_entries = input_digest(root, rev)
+    full_digest, full_entries = input_digest(root, rev, client_tree)
+    for label, recorded, derived, count, count_derived in (
+        ("producer.build_inputs.source_digest", (binding.get("build_inputs") or {}).get("source_digest"),
+         source_digest, (binding.get("build_inputs") or {}).get("source_count"), len(source_entries)),
+        ("producer.build_inputs.digest", (binding.get("build_inputs") or {}).get("digest"),
+         full_digest, (binding.get("build_inputs") or {}).get("count"), len(full_entries)),
+    ):
+        if recorded != derived:
+            changes.append((label, recorded, derived))
+        if count != count_derived:
+            changes.append((label.replace("digest", "count"), count, count_derived))
+    for index, additional in enumerate(binding.get("additional_producers") or []):
+        recorded = (additional.get("build_inputs") or {}).get("digest")
+        if recorded != full_digest:
+            changes.append(("additional_producers[%d].build_inputs.digest" % index, recorded, full_digest))
+
+    if not changes:
+        return changes, failures
+    if not write:
+        return changes, failures
+
+    # Targeted replacement: rewriting the document would reflow a hand-written file and bury the
+    # one-line change a reviewer has to check.
+    replacements = [
+        (r'("lock_sha256"\s*:\s*")[0-9a-f]{64}(")', lock_digest),
+        (r'("source_digest"\s*:\s*")[0-9a-f]{64}(")', source_digest),
+        (r'("source_count"\s*:\s*)\d+', str(len(source_entries))),
+        (r'("digest"\s*:\s*")[0-9a-f]{64}(")', full_digest),
+        (r'("count"\s*:\s*)\d+', str(len(full_entries))),
+    ]
+    for pattern, value in replacements:
+        text = re.sub(pattern, lambda match, v=value: match.group(1) + v + (match.group(2) if match.lastindex and match.lastindex > 1 else ""), text, count=0)
+    with open(binding_path, "w", encoding="utf-8", newline="") as handle:
+        handle.write(text)
+    return changes, failures
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command")
@@ -1125,6 +1201,17 @@ def main():
                                help="a checkout of clients/android, so the NDK pin is hashed too")
 
     sub.add_parser("selftest", help="run the fabricated-fixture self-test")
+
+    rebind_parser = sub.add_parser(
+        "rebind",
+        help="recompute the derived fields (consumer lock digest, build-input digests) from their inputs",
+    )
+    rebind_parser.add_argument("--root", default=".")
+    rebind_parser.add_argument("--binding", default=None,
+                               help="defaults to %s under --root" % BINDING_PATH)
+    rebind_parser.add_argument("--rev", default="HEAD")
+    rebind_parser.add_argument("--write", action="store_true",
+                               help="write the derived values; without it a stale binding is reported")
 
     payload_parser = sub.add_parser(
         "bound-payload",
@@ -1152,6 +1239,24 @@ def main():
                                help="a go list -deps -json dump for one AAR profile")
 
     args = parser.parse_args()
+    if args.command == "rebind":
+        binding = args.binding or os.path.join(args.root, BINDING_PATH)
+        try:
+            changes, failures = rebind(args.root, binding, args.rev, args.write)
+        except Failure as exc:
+            print("::error::%s" % exc, file=sys.stderr)
+            return 1
+        for failure in failures:
+            print("::error::%s" % failure, file=sys.stderr)
+        for label, recorded, derived in changes:
+            print("%-52s %s -> %s" % (label, recorded, derived))
+        if failures:
+            return 1
+        if not changes:
+            print("OK: every derived field is the value its inputs produce")
+            return 0
+        print("%d field(s) %s" % (len(changes), "written" if args.write else "are stale; re-run with --write"))
+        return 0 if args.write else 1
     if args.command == "covers":
         try:
             missing = covers(args.root, args.rev, args.deps, require_native=args.require_native,
