@@ -559,6 +559,11 @@ R20 之后的五轮都只落在"审批 → 写入"这一条链上。逐轮与整
 提取正式工作流的四个步骤，在独立 shell 与隔离远端（目标分支只存在于远端、同旧 SHA 的错 ref 工件排在前面）
 原样复跑，Resolve/Prepare/严格门禁/Land 全部 exit 0，远端读回的完整 SHA 与严格门禁使用的 SHA 一致。
 
+**最终门禁（代码身份 `4e5897d54`，五条全绿）**：
+Maintenance ledger 48950057512 · Android libbox binding 48950050308 ·
+Release contract verification 48950064766 · Android Core ARM64 48950071752 ·
+**Verify 48950079254**。
+
 **仍单列授权差额**：生产分支的必过规则（仓库分支保护设置）。**仍单列外部差额**：T08 的 CPU/吞吐（真机）、
 Darwin、23 条 BLOCKED、3 条 VERIFY、17 条 DEFERRED、发布 pin 停位。
 
