@@ -4,7 +4,7 @@
 - 本页：施工窗口按计划书 §12.1 替换的**当前口径**。旧 12-11 复核文件保留为历史入口，不覆盖原始证据。
 - 候选：内核分支 `debt/historical-debt-closeout`（自 `testing` 切出，**尚未合并回去**；2026-12-12 最终 tip 见 `05-入口` 同级的 `01-执行状态-STATUS.md`），Apple 客户端 pin `b56aaf78`、Android 客户端 pin `12ba0aef`、发布 pin 未前移
 - 读回：`git rev-parse HEAD` 与 `git rev-parse HEAD:<本文件>` 的当前值记在交付入口 `01-执行状态-STATUS.md`（那张表由脚本从仓库状态生成，不会与本页脱节）。本页只保证**内容**与结论一致
-- 结论（R40 裁定回填后）：176 条复核内 **111 CLOSED / 15 WAIVED_NO_HOST / 23 BLOCKED_BY_INTEGRATION / 2 VERIFY / 5 OPEN / 0 DECIDE / 17 DEFERRED_0.1.62 / 3 OTHER_WINDOW**；加 77 条 12-07 原已闭 = **188/253**。
+- 结论（R48 裁定回填后）：176 条复核内 **112 CLOSED / 15 WAIVED_NO_HOST / 23 BLOCKED_BY_INTEGRATION / 1 VERIFY / 5 OPEN / 0 DECIDE / 17 DEFERRED_0.1.62 / 3 OTHER_WINDOW**；加 77 条 12-07 原已闭 = **189/253**。
   （R11 关掉 `AP01`、`OB12`、`A13`、`C04` 四项；**R26 关掉 `RT07`**、**R29 关掉 `MH07`**、**R37 关掉 `DS05`**、**R38 关掉 `A10`/`AP10`**、**R40 关掉 `PW08`**；`T02`、`T06`、`T08`、`C01`、`NEW-E-05` 仍 OPEN，逐条见 §「R11 裁定回填」与 §「R25 本机判据补测」。）
 （R5 曾把 `L06` 退回 VERIFY、`OB12` 退回 OPEN；`L06` 已按 R6 补齐真实端点 busy 格并重新 CLOSED；`OB12` 由 **R11 裁定关闭**，历史 owner 席位照实保留。剩下五项 OPEN 是 `T02`、`T06`、`T08`、`C01`、`NEW-E-05`，理由逐条见 §OPEN。）
 
@@ -73,7 +73,7 @@ macOS-only 构建**通过**：run 48829664798 与 48832251341（`f41472c02`）�
 | key | 原因 | 下一动作 |
 | --- | --- | --- |
 | `g12-rspw/PW08` | **R40 裁定 CLOSED**。①Go 侧收敛表 9 种顺序（含模拟器实际投递的`关屏→转后台→回前台→开屏→trim`）；②客户端在**跨越进核心的那一刻**留证：`trim.callback`（系统送到）/`trim.invoke`（原等级交给 libbox）/`trim.return`（成功），带 pid 与单调时钟；③Android 16 x86_64 模拟器实测：`trim_level_before=0` 时 `RUNNING_LOW` 注入 `rc=0`，客户端收到 10 并原值投递；④**debug 构建限定**（`BuildConfig.DEBUG`，release 折叠掉），复跑入口为 `scripts/ci/pw08-android-order.sh` | 设备实测顺序与投递成功均在原始 logcat 中 | 无（trim 为 **shell 注入**，非系统内存压力；APK 为 x86_64 debug，未重建核心、未改发布 pin） | **CLOSED**（R40） |
-| `g9-stqmh/MH03` | FakeIP 半已 CLOSED（反例 + 红对照 + 31 例绿）；**Apple UI 半本轮跑到了**：run `49009271083`（`testing`，`client-apple.yml`，`run_apple_tests=true`）在 macOS 上跑完三套 Swift 套件——`screen-state` 49 例 0 失败、`subscription-usage` 66 例 0 失败 5 跳过、`quota-caption` 10 例 0 失败，均 PASS；同一条 job 还建了 Libbox 与未签名 DMG | **差额**：托管 Mac 上的单元套件，不是真机 UI 手势/截图验证；macOS-only job 里 iOS 专属层仍 SKIP（run 日志明写 PARTIAL）。`MH03-AppleUI` 的"能不能跑"已答，设备级 UI 结论未作 |
+| `g9-stqmh/MH03` | **R48 裁定：按可追溯的 FakeIP 判据关闭**。原始台账的可追溯要求是三条 FakeIP 行为——写盘中途退出后重启、旧地址不被当成新地址、活动缓存删除的复验——这三条已由 FakeIP 半的证据覆盖（反例 + 红对照 + 31 例绿）。R47 曾把"Apple UI 面"当作一条已定义的 GUI 验收，R48 明确撤回：后续记录只留下 UI 备注，没有对应的行为/入口/断言。Swift 套件在 Mac 上跑过（`49009271083`：49/66/10 例 0 失败）作为附注保留，不是本项判据 | **CLOSED**（R48）；屏幕状态与 `reconcile` 去重属另一条验证线 |
 | `g15-h/NEW-H-03` | 缺 ≥2 网卡 Linux 宿主；只有源码锚点 | 六件套已登记；宿主出现后跑 wire witness。**未**用 WSL 顶替（合成网卡证明不了真机线序） |
 
 （`g5-apple/AP07` 与 `g4-llx/L06` 已从这里转 CLOSED：`L06` 的真实端点差额由 `route/reference_on_demand_real_test.go` 补上，`AP07` 由三套 Swift 套件在 Mac 上真跑通过。）

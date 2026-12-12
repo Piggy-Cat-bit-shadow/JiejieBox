@@ -29,7 +29,7 @@
 | `github.com/sagernet/cronet-go` | `956013155a1e` | 生成线已按 Go 1.27.4 cgo/link 修复重建；29 个原生归档与根模块同一提交 |
 | `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin，`go_modules` 的第二条 |
 | `clients/apple` | `b56aaf78fecd551308b78bc6030560e3fe24f611` | 子仓 gitlink（Apple 客户端 pin） |
-| `clients/android` | `12ba0aef8cc3473ec52c139bd2cb8e148a02c20a` | 2026-12-12 收口：锁记录冻结生产者 `9f5ee83dd`（ARM64 run `48838373089` / x86_64 run `48841704604`），四枚 AAR 摘要与 `release/android-libbox-binding.json` 同源；生产者前移的原因是 `experimental/libbox/command_client.go` 与 `protocol/tun/inbound.go` 都是 AAR 输入，旧生产者的字节不含本轮两处修复 |
+| `clients/android` | `847e62d90f80b88f8d6315cb00645b2a19b7bbd7` | 2026-12-13 收口：锁记录冻结生产者 `5df6de92e`（ARM64 run `49012397766` / x86_64 run `49012402507`），四枚 AAR 摘要与 `release/android-libbox-binding.json` 同源；生产者再前移的原因是本轮 `route/conn.go` 的关停接线（scope 关停改为跑完整 `ConnectionManager.Close`，隧道停止才会写汇总行）属于 AAR 输入，旧生产者的字节不含该修复；`verify` 已全链通过 |
 | `clients/desktop` | `7b682595fa982d1393cba14fb2edf24bf04eda4b` | `policy=report`，落后 6 个 Linux 打包文件 |
 
 `nested`：`clients/desktop/dashboard` = `63a68d8cb2a7e18494b4022c70bbef2e5753014e`（不在这 13 条内，单独列出）。
