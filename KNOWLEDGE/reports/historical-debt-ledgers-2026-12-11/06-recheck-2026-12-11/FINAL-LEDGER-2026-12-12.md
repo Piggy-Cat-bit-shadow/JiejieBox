@@ -4,8 +4,8 @@
 - 本页：施工窗口按计划书 §12.1 替换的**当前口径**。旧 12-11 复核文件保留为历史入口，不覆盖原始证据。
 - 候选：内核分支 `debt/historical-debt-closeout`（自 `testing` 切出，**尚未合并回去**；2026-12-12 最终 tip 见 `05-入口` 同级的 `01-执行状态-STATUS.md`），Apple 客户端 pin `b56aaf78`、Android 客户端 pin `12ba0aef`、发布 pin 未前移
 - 读回：`git rev-parse HEAD` 与 `git rev-parse HEAD:<本文件>` 的当前值记在交付入口 `01-执行状态-STATUS.md`（那张表由脚本从仓库状态生成，不会与本页脱节）。本页只保证**内容**与结论一致
-- 结论（R11 裁定回填后）：176 条复核内 **105 CLOSED / 20 WAIVED_NO_HOST / 23 BLOCKED_BY_INTEGRATION / 3 VERIFY / 5 OPEN / 0 DECIDE / 17 DEFERRED_0.1.62 / 3 OTHER_WINDOW**；加 77 条 12-07 原已闭 = **182/253**。
-  （R11 关掉 `AP01`、`OB12`、`A13`、`C04` 四项；`T02`、`T06`、`T08`、`C01`、`NEW-E-05` 仍 OPEN，逐条见 §「R11 裁定回填」。）
+- 结论（R26 裁定回填后）：176 条复核内 **106 CLOSED / 19 WAIVED_NO_HOST / 23 BLOCKED_BY_INTEGRATION / 3 VERIFY / 5 OPEN / 0 DECIDE / 17 DEFERRED_0.1.62 / 3 OTHER_WINDOW**；加 77 条 12-07 原已闭 = **182/253**。
+  （R11 关掉 `AP01`、`OB12`、`A13`、`C04` 四项；**R26 关掉 `RT07`**；`T02`、`T06`、`T08`、`C01`、`NEW-E-05` 仍 OPEN，逐条见 §「R11 裁定回填」与 §「R25 本机判据补测」。）
 （R5 曾把 `L06` 退回 VERIFY、`OB12` 退回 OPEN；`L06` 已按 R6 补齐真实端点 busy 格并重新 CLOSED；`OB12` 由 **R11 裁定关闭**，历史 owner 席位照实保留。剩下五项 OPEN 是 `T02`、`T06`、`T08`、`C01`、`NEW-E-05`，理由逐条见 §OPEN。）
 
 ## 与 12-11 口径的差异（第一窗口的七条）
@@ -572,9 +572,20 @@ R25 指出「推无可推」不成立，并给出这三项的具体缺口。本�
 
 | key | 已有（本轮复跑或新增） | 覆盖到哪 | 仍缺 | 我的建议 |
 | --- | --- | --- | --- | --- |
-| `g11-dsrt/RT07` | 四个具名用例全 PASS：`TestADemotionStartsOneRealForcedHealthRound`（强制轮**恰好一次**、探针计数=1）、`TestForcedRoundQueuesWhenAGuardIsHeldByARealRound`（守卫被真实轮占用时**排队而非丢弃**，且随后被服务）、`TestForcedRecheckIsQueuedRatherThanDroppedWhenBusy`（单元级同一命题）、`TestTrafficFailureBurstCoalescesToOneQueuedForcedRound`（突发合并成一轮） | 验收断言**两条都在**，且是真实 checker + 真实 HTTP 204，不是内部标志 | 无（R25 说的"先复跑、只补未覆盖的排队语义"——排队语义已有三条） | **CLOSED** |
+| `g11-dsrt/RT07` | 四个具名用例全 PASS：`TestADemotionStartsOneRealForcedHealthRound`（强制轮**恰好一次**、探针计数=1）、`TestForcedRoundQueuesWhenAGuardIsHeldByARealRound`（守卫被真实轮占用时**排队而非丢弃**，且随后被服务）、`TestForcedRecheckIsQueuedRatherThanDroppedWhenBusy`（单元级同一命题）、`TestTrafficFailureBurstCoalescesToOneQueuedForcedRound`（突发合并成一轮） | 验收断言**两条都在**，且是真实 checker + 真实 HTTP 204，不是内部标志 | 无（R25 的"先复跑、只补未覆盖的排队语义"——排队语义已有三条） | **CLOSED（R26 裁定）** |
 | `g11-dsrt/DS05` | 新增 `dual_stack_dial_budget_test.go` 三例：一次调用 ≤ 候选数且**无候选被拨两次**、调用方重试不放大预算、死路（两候选都拒）仍 ≤ 预算 | **候选调度**与**恢复查找**两层可测；文件里写明接口 fallback（在 leaf 传输内）与组级 failover 重试（另一包）**测不到** | 接口 fallback 与组级 failover 叠加后的总预算 | **PARTIAL→CLOSED（附两层不可测的声明）** 或保持 OPEN，看你 |
 | `g9-stqmh/MH07` | 新增 `rule_set_remote_detour_test.go` 四例：`download_detour` 必须解析成 `DisableEmptyDirectCheck=true` 的传输（不因未测量而拒）、`http_client` 与 detour 冲突被拒、5 分钟界钉住、**真实 HTTP 服务上"迟到→失败→重试成功"** | 下载侧的两条机制（不被 empty-direct 拒、超时后可重试）已钉住 | "URLTest 组自身在首轮探测时 `DialContext` 立即返回"——那是 `protocol/group` 的性质，本文件写明未断言 | **CLOSED（附未断言项）** 或保持 VERIFY |
+
+#### RT07 的实际语义（R26 要求按两种情况改写）
+
+旧文写的「强制轮不排队」只在空闲情形下成立，按 R26 改成两条：
+
+1. **空闲时**：一次降级/一次请求触发的强制轮**恰好执行一次**，探针计数 = 1，不会重复成「重连风暴」；
+2. **忙时**：已有真实轮占用时，**调用方立即返回**，该请求作为**待办**记下来
+   （`recheckRequested > recheckServed`），由随后的一次强制轮**合并执行**——不是丢弃，也不是各自排队成多轮。
+
+对应用例：`urltest_recheck_handoff_test.go` 的三个（含 `:273` 的「守卫被真实轮占用」格）与
+`loadbalance_forced_retest_round_test.go` 的强制轮用例。
 
 证据：`evidence/r25/RT07-four-tests.log`、`DS05-package.log`、`MH07-package.log`。
 三处都在 `git log` 里各有一条提交与 `git push`（内核候选已推到远端，不再是本地副本）。
