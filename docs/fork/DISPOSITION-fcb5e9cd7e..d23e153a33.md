@@ -27,6 +27,11 @@ ledger written for one range cannot validate a merge that claims another.
 | `DEFERRED-PIN-CHAIN` | 8 |
 | `UNVERIFIED` | 14 |
 
+`carried X/Y lines` on a `RE-LANDED-PARTIAL` row is a **reference measurement**, not a gate input:
+it is the added-line count of the upstream patch that is still textually present at the touched paths,
+computed once by `scripts/ci/upstream-disposition.py`. The guard does not re-derive it, so it must not be
+read as a verified proportion - the verified part of such a row is the landing commit it cites.
+
 The counts sum to 90, which is the number of per-commit rows below and the number the
 guard derives from `rev-list --no-merges F0..U0`. There is no `TOTAL` row on purpose:
 the summary is a census of categories, and an extra row would be read as a category.
@@ -91,7 +96,7 @@ the summary is a census of categories, and an extra row would be read as a categ
 | `0a6d898bff4d8a4cc9aa2f0d19b8ce1e6ea43d92` | Fix DNS server address and search domain rule items | `RE-LANDED-PARTIAL` | RE-LANDED-PARTIAL: carried 73/90 lines of this commit on `dns/transport/dhcp/dhcp.go`, `dns/transport/local/local.go`, `dns/transport/local/local_resolved.go`; landed-via=c97ae25b67e; the upstream counterpart this content came from is row 26 of the Counterparts table; 11 added lines not in the tree |
 | `26c5fd94464ee1c2cc3e3a3f04f3f2a7110189a8` | Fix on-demand endpoints staying resumed while idle | `RE-LANDED-PARTIAL` | RE-LANDED-PARTIAL: carried 17/22 lines of this commit on `protocol/tailscale/endpoint.go`, `route/reference.go`; landed-via=c97ae25b67e; the upstream counterpart this content came from is row 27 of the Counterparts table; 4 added lines not in the tree |
 | `582a56d6fc88dfc967b8eab8eb54142b23931055` | Set AnyTLS control frame write deadline under the write lock | `DEFERRED-PIN-CHAIN` | DEFERRED-PIN-CHAIN: dependency manifests `go.mod`, `go.sum` @b5693be7ce; the pinned revision this commit asks for is not what the tree resolves; moving the pin chain is a separate authorised round; resume when the fork's dependency forks are released at that revision |
-| `ea5997e946a2a0bacb6c0eed566dcfbb88b4b0cb` | Fix WireGuard TCP keepalive overriding the default interval | `MATCHED-H` | REWRITTEN-EQUIVALENT: added 0/0 present, removed 2/2 gone on `transport/wireguard/device_stack.go` @b5693be7ce; rewrite=none; fork=none; pid=4f8d22f56d5f |
+| `ea5997e946a2a0bacb6c0eed566dcfbb88b4b0cb` | Fix WireGuard TCP keepalive overriding the default interval | `MATCHED-H` | REWRITTEN-EQUIVALENT: added 0/0 present, removed 2/2 gone on `transport/wireguard/device_stack.go` @b5693be7ce - a pure deletion whose effect the fork reached itself, which is why the upstream patch no longer reverse-applies (context moved); rewrite=64d0746ac; fork=none; pid=4f8d22f56d5f |
 | `9379eb770082816927e8381a179f941dc4ad4c34` | Add explanation to HTTP/1 error responses | `MATCHED-H` | REWRITTEN-EQUIVALENT: added 16/16 present, removed 11/11 gone on `transport/http/server.go`, `transport/http/server_conn.go` @b5693be7ce; rewrite=3f900f2c7b; fork=none; pid=421c1648f1b0 |
 | `6792ccd9af3dc2d966b2c6e6a90e58dd69237a32` | Name sing-tun's own stack in the multi_queue error | `MATCHED-H` | STILL-PRESENT: reverse-apply ok on `protocol/tun/inbound.go` @b5693be7ce; fork=abf35ac994; pid=0c316ce80867 |
 | `d7fbcd596233608a7f28d3162cb0f2333e79d6f5` | Fix multiplex min_streams ignored without max_connections | `UNVERIFIED` | UNVERIFIED: carried 14/20 lines on `docs/configuration/shared/multiplex.md`, `docs/configuration/shared/multiplex.zh.md`, `go.mod` @b5693be7ce; no absorbed-lineage counterpart for this patch, so there is no landing commit to cite; needs a behavioural check against the fork's own implementation before this row can be called matched |

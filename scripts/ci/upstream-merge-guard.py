@@ -304,6 +304,31 @@ def main():
     else:
         notes.append("gate 2: first parent is the frozen candidate (%s)" % resolved_first_parent[:10])
 
+    # 2b. the merge's SECOND parent must be the frozen upstream object. Gate 5 asks whether U0 is an
+    # ancestor of the merge, and after the 2026-12-11 ancestry markers it is an ancestor of the tip
+    # before the merge even exists - so ancestry cannot say which object the merge actually absorbed.
+    # The second parent is that object. A merge that names some other branch has not merged U0 however
+    # its ancestry graph looks.
+    if code == 0:
+        _, second_parent_of_merge, second_code = git("rev-parse", args.merge + "^2")
+        _, resolved_upstream_arg, _ = git("rev-parse", args.upstream)
+        if second_code != 0:
+            if args.audit_only:
+                # A pre-merge audit names a synthesised object: it exists to ask the row and tree
+                # questions before any merge is created, so "no second parent yet" is the expected
+                # state rather than a refusal. The strict path is where the real merge is checked.
+                notes.append("gate 2b: audit object %s has no second parent; the strict path checks "
+                             "the real merge's second parent against U0" % args.merge[:10])
+            else:
+                failures.append("gate 2b: %s is not a two-parent merge, so it absorbed no upstream object"
+                                % args.merge[:10])
+        elif second_parent_of_merge != resolved_upstream_arg:
+            failures.append("gate 2b: merge's second parent is %s, expected the frozen upstream %s"
+                            % (second_parent_of_merge[:10], resolved_upstream_arg[:10]))
+        else:
+            notes.append("gate 2b: second parent is the frozen upstream (%s)"
+                         % second_parent_of_merge[:10])
+
     # 3. the ledger must be closed, row by row - a summary can say LOST 0 while rows say pending
     counts = {}
     if not os.path.isfile(args.disposition):
@@ -495,6 +520,55 @@ def main():
                                 "reverse-applies to %s (%s)"
                                 % (upstream_sha[:10], tree[:10],
                                    (error.splitlines() or [""])[0]))
+        # 7b. REWRITTEN-EQUIVALENT claims the opposite of STILL-PRESENT - the upstream patch no
+        # longer applies because the behaviour was rewritten - so it is checked the other way round,
+        # and the rewrite it names must be on the product line. The command is cheap and it is the
+        # only mechanical difference between a rewrite and a revert nobody noticed.
+        rewrites_checked = 0
+        # The product line is a chain, and a rewrite has to be on it: `rev-list --first-parent`
+        # enumerates exactly that, so membership is a set lookup rather than a second ancestry walk.
+        _, first_parent_list, _ = git("rev-list", "--first-parent", tree)
+        first_parent_chain = set(line for line in first_parent_list.splitlines() if line)
+        for upstream_sha, disposition, decision in ledger_rows(args.disposition):
+            if disposition != "MATCHED-H" or not decision.startswith("REWRITTEN-EQUIVALENT"):
+                continue
+            rewrite = re.search(r"rewrite=([0-9a-f]{7,40})", decision)
+            if not rewrite:
+                failures.append("gate 7b: %s is claimed REWRITTEN-EQUIVALENT without naming the "
+                                "rewrite commit (decision: %s)"
+                                % (upstream_sha[:10], decision[:80]))
+                continue
+            rewrite_sha = rewrite.group(1)
+            if git("merge-base", "--is-ancestor", rewrite_sha, tree)[0] != 0:
+                failures.append("gate 7b: %s cites rewrite %s, which is not an ancestor of %s"
+                                % (upstream_sha[:10], rewrite_sha[:10], tree[:10]))
+                continue
+            _, resolved_rewrite, _ = git("rev-parse", rewrite_sha)
+            if resolved_rewrite not in first_parent_chain:
+                failures.append("gate 7b: %s cites rewrite %s, which is not on the first-parent "
+                                "chain of %s: a rewrite off the product line cannot explain the "
+                                "tree's state" % (upstream_sha[:10], rewrite_sha[:10], tree[:10]))
+                continue
+            code, out, _ = git("diff-tree", "--no-commit-id", "--name-only", "-r", upstream_sha)
+            if code != 0:
+                failures.append("gate 7b: %s names an upstream commit this clone does not have"
+                                % upstream_sha)
+                continue
+            paths = [path for path in out.splitlines() if path]
+            patch = show_patch(upstream_sha, paths) if paths else ""
+            if not patch or not patch.strip():
+                failures.append("gate 7b: %s is claimed REWRITTEN-EQUIVALENT but produces no patch"
+                                % upstream_sha[:10])
+                continue
+            applies, _ = reverse_applies(tree, patch, paths)
+            rewrites_checked += 1
+            if applies:
+                failures.append("gate 7b: %s is claimed REWRITTEN-EQUIVALENT but its patch still "
+                                "reverse-applies to %s, so the row is a STILL-PRESENT claim in the "
+                                "wrong column" % (upstream_sha[:10], tree[:10]))
+        if rewrites_checked:
+            notes.append("gate 7b: %d REWRITTEN-EQUIVALENT rows re-verified against the first-parent "
+                         "tree %s" % (rewrites_checked, (resolved_first_parent or args.first_parent)[:10]))
         if checked_tree:
             notes.append("gate 7: %d STILL-PRESENT rows re-verified against the first-parent tree %s"
                          % (checked_tree, (resolved_first_parent or args.first_parent)[:10]))

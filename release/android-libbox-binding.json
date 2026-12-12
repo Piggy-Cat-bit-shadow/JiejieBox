@@ -75,11 +75,11 @@
     "lock_sha256": "facf18296f37728fb60d675fb67903c7061369fb55d8422b70a42b1dbc61fe27"
   },
   "build_inputs": {
-    "count": 2825,
-    "digest": "7aa1849c1e7246d5604c7f830905a2ff8dd63d33fa7251d841df07333d7bf538",
+    "count": 2826,
+    "digest": "255df8d0cd88e8fbf8886172b3c03c2e9d630ee5a007055a1f84266b98cfc507",
     "selection": "The pinned release/JIEJIE_VERSION is included: the embedded version is a build input, not a display hint. Everything else follows the fail-closed selection.",
-    "source_count": 2824,
-    "source_digest": "32211dae30803a843e8fd1c98fceabf31f617b5d388e9323009d36311f95d2ee"
+    "source_count": 2825,
+    "source_digest": "7aa1849c1e7246d5604c7f830905a2ff8dd63d33fa7251d841df07333d7bf538"
   },
   "additional_producers": [
     {
@@ -130,11 +130,11 @@
         }
       ],
       "build_inputs": {
-        "count": 2825,
-        "digest": "7aa1849c1e7246d5604c7f830905a2ff8dd63d33fa7251d841df07333d7bf538",
+        "count": 2826,
+        "digest": "255df8d0cd88e8fbf8886172b3c03c2e9d630ee5a007055a1f84266b98cfc507",
         "selection": "The pinned release/JIEJIE_VERSION is included: the embedded version is a build input, not a display hint. Everything else follows the fail-closed selection.",
-        "source_count": 2824,
-        "source_digest": "32211dae30803a843e8fd1c98fceabf31f617b5d388e9323009d36311f95d2ee"
+        "source_count": 2825,
+        "source_digest": "7aa1849c1e7246d5604c7f830905a2ff8dd63d33fa7251d841df07333d7bf538"
       },
       "lock_keys": {
         "coreCommit": "coreCommitX8664",
