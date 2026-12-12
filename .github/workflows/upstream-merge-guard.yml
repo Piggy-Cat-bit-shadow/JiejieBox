@@ -246,18 +246,14 @@ jobs:
                               --json databaseId --jq '.[].databaseId' 2>/dev/null); do
               rm -rf precheck && mkdir -p precheck
               gh run download "$run_id" -n upstream-merge-guard-precheck -D precheck 2>/dev/null || continue
-              log=$(ls precheck/guard-precheck-head.log precheck/guard-precheck*.log 2>/dev/null | head -1)
-              [ -n "$log" ] || continue
-              candidate=$(sed -n 's/^premerge-candidate=//p' "$log" | head -1)
-              tree=$(sed -n 's/^premerge-tree=//p' "$log" | head -1)
-              # The approval has to be for THIS candidate, on the same baseline this merge keeps.
-              if [ "$candidate" != "$first_parent" ]; then
-                echo "precheck run $run_id approved $candidate, not $first_parent; skipping"
-                continue
+              if candidate_tree=$(python3 scripts/ci/read-approved-tree.py \
+                                    --precheck-dir precheck --candidate "$first_parent" --upstream "$upstream"); then
+                approved="${candidate_tree#approved-tree=}"
+                echo "approval from precheck run $run_id for $first_parent"
+                break
+              else
+                echo "precheck run $run_id did not approve $first_parent (see the reason above)"
               fi
-              approved="$tree"
-              echo "approval from precheck run $run_id for $candidate"
-              break
             done
           fi
           [[ "$approved" =~ ^[0-9a-fA-F]{40}$ ]] \

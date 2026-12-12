@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Read the tree a precheck run approved, and refuse an approval issued for something else.
+
+The merge entry needs one answer: may this merge land, and which tree was approved for it. Keeping that
+answer in a shell pipeline made the seam untestable, and it is the seam that failed twice - first a field
+nothing wrote, then a reader that matched twelve characters of a ten-character note. So the reader is a
+script with an exit code and a test.
+
+Input is the directory a precheck artifact was downloaded into. The files it reads are the ones the guard
+writes: `premerge-candidate=`, `premerge-tree=`, `premerge-upstream=` and `approved-tree=`.
+
+Exit 0 with `approved-tree=<40-hex>` on stdout when an approval names exactly this candidate; exit 1 with
+the reason on stderr otherwise. An approval for another candidate, an approval for another upstream, and
+no approval at all are three different refusals, and they are told apart in the message.
+"""
+
+import argparse
+import os
+import re
+import sys
+
+CANDIDATE = re.compile(r"^premerge-candidate=([0-9a-f]{40})$", re.MULTILINE)
+TREE = re.compile(r"^premerge-tree=([0-9a-f]{40})$", re.MULTILINE)
+APPROVED = re.compile(r"^approved-tree=([0-9a-f]{40})$", re.MULTILINE)
+UPSTREAM = re.compile(r"^premerge-upstream=([0-9a-f]{40})$", re.MULTILINE)
+
+
+def read_logs(directory):
+    """Every text file under the artifact directory, concatenated. An artifact unpacks into whatever
+    shape the upload used, so the reader does not assume a file name."""
+    chunks = []
+    for root, _, files in os.walk(directory):
+        for name in sorted(files):
+            path = os.path.join(root, name)
+            try:
+                with open(path, "rb") as handle:
+                    raw = handle.read()
+            except OSError:
+                continue
+            # An artifact carries whatever the runner wrote. Windows shells default to UTF-16LE, and a
+            # reader that assumes UTF-8 sees NUL bytes between every character and no fields at all -
+            # which is how a missing field and an unreadable file look identical from the outside.
+            if raw.startswith(b"\xff\xfe") or raw.startswith(b"\xfe\xff"):
+                chunks.append(raw.decode("utf-16", "replace"))
+            else:
+                chunks.append(raw.decode("utf-8", "replace"))
+    # CRLF is the normal line ending on a Windows runner, and the backslash-r sits between the value and
+    # the line end, so a pattern anchored with a dollar sign never matches. Normalise the endings here
+    # rather than loosening every pattern.
+    return "\n".join(chunks).replace("\r\n", "\n").replace("\r", "\n")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--precheck-dir", required=True, help="directory the precheck artifact was unpacked into")
+    parser.add_argument("--candidate", required=True, help="the commit this merge will keep as its first parent")
+    parser.add_argument("--upstream", help="when given, the approval must name this upstream too")
+    args = parser.parse_args()
+
+    if not os.path.isdir(args.precheck_dir):
+        print("no approval: %s is not a directory" % args.precheck_dir, file=sys.stderr)
+        return 1
+    text = read_logs(args.precheck_dir)
+    if not text.strip():
+        print("no approval: the precheck artifact is empty", file=sys.stderr)
+        return 1
+
+    candidates = CANDIDATE.findall(text)
+    trees = TREE.findall(text)
+    approved = APPROVED.findall(text)
+    upstreams = UPSTREAM.findall(text)
+    if not trees and not approved:
+        print("no approval: the artifact names no tree (looked for premerge-tree= and approved-tree=)",
+              file=sys.stderr)
+        return 1
+    tree = (trees or approved)[0]
+    if not candidates:
+        print("no approval: the artifact does not say which candidate it judged", file=sys.stderr)
+        return 1
+    if args.candidate not in candidates:
+        print("no approval for this candidate: the artifact approved %s, this merge keeps %s"
+              % (", ".join(candidate[:10] for candidate in candidates), args.candidate[:10]), file=sys.stderr)
+        return 1
+    if args.upstream and upstreams and args.upstream not in upstreams:
+        print("no approval for this upstream: the artifact approved %s, the merge records %s"
+              % (", ".join(upstream[:10] for upstream in upstreams), args.upstream[:10]), file=sys.stderr)
+        return 1
+    if approved and approved[0] != tree:
+        print("no approval: the artifact names two different trees (%s and %s)"
+              % (tree[:10], approved[0][:10]), file=sys.stderr)
+        return 1
+    print("approved-tree=%s" % tree)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
