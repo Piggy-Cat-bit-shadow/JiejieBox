@@ -133,11 +133,13 @@ def section(text, title):
 
 
 def upstream_tags(repo, remote):
-    """Map each tag the upstream remote advertises to its peeled object SHA; None if it cannot ask.
+    """Map each tag the upstream remote advertises to its DIRECT ref object SHA; None if it cannot ask.
 
-    A tag is *inherited* only when both its name and its object match: this project may legitimately
-    publish a `v1.0.1` of its own, and excluding it by name alone let a missing row for that tag pass
-    (the r8 verdict reproduced exactly that).
+    Direct, not peeled: this project may re-tag the same commit with its own annotated tag, and the
+    two refs then have different objects while peeling to the same commit. Such a tag is ours (it is
+    a release this project made), so comparing peeled SHAs let a missing row pass - the r9 verdict
+    reproduced exactly that. The index's own row check still compares peeled commits, because there
+    the question is which release commit a row names, not which object the tag is.
 
     Ancestry cannot make this split: upstream rewrote its history, so its own tags are not reachable
     from `upstream/testing` either. Asking the remote is the only authoritative split that does not
@@ -146,17 +148,16 @@ def upstream_tags(repo, remote):
     proc = subprocess.run(("git", "ls-remote", "--tags", remote), cwd=repo, capture_output=True)
     if proc.returncode != 0:
         return None
-    direct, peeled = {}, {}
+    direct = {}
     for line in proc.stdout.decode("utf-8", "replace").splitlines():
         if "refs/tags/" not in line:
             continue
         sha, ref = line.split("\t", 1) if "\t" in line else line.split(None, 1)
         name = ref.split("refs/tags/", 1)[1].strip()
         if name.endswith("^{}"):
-            peeled[name[:-3]] = sha
-        else:
-            direct[name] = sha
-    return {name: peeled.get(name, sha) for name, sha in direct.items()}
+            continue          # the peeled line is the commit, not the ref object
+        direct[name] = sha
+    return direct
 
 
 def main(argv):
@@ -195,10 +196,11 @@ def main(argv):
         inherited = every_tag - project
         degraded = True
     else:
-        # inherited only when the name AND the peeled object match: a same-named tag this project
-        # published itself is ours and must be classified.
+        # inherited only when the name AND the direct ref object match: a same-named tag this
+        # project published itself - even on the same commit, re-tagged - is ours and must be
+        # classified. The row check below still uses peeled commits.
         inherited = {name for name in every_tag
-                     if upstream.get(name) and upstream[name] == git(repo, "rev-parse", name + "^{}")}
+                     if upstream.get(name) and upstream[name] == git(repo, "rev-parse", name)}
         project = every_tag - inherited
         degraded = False
     must_classify = project
