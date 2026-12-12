@@ -121,28 +121,23 @@ jobs:
           fi
           echo "BASE_SHA=$BASE_SHA" >> "$GITHUB_ENV"
 
-      - name: Synthesise the merge this PR would produce
+      - name: Run the strict guard against the merge this PR would produce
         run: |
           set -euo pipefail
-          # The commit a merge keeps is its first parent - here the PR baseline. Its tree is the
-          # product line's tree, so a synthetic merge with that tree and the frozen upstream object
-          # as second parent is exactly the merge the guard has to judge before it is created.
-          tree=$(git rev-parse "${BASE_SHA}^{tree}")
-          synth=$(git commit-tree "$tree" -p "$BASE_SHA" -p "$FROZEN_UPSTREAM" \
-                    -m "precheck: expected merge of ${FROZEN_UPSTREAM} into ${BASE_SHA}")
-          echo "SYNTHETIC_MERGE=$synth" >> "$GITHUB_ENV"
-          echo "synthetic merge $synth (tree ${tree}, parents ${BASE_SHA} ${FROZEN_UPSTREAM})" | tee precheck-context.log
-
-      - name: Run the guard in audit mode against the synthetic merge
-        run: |
-          set -euo pipefail
+          # `--premerge` builds the object the merge would create - the product ref's tree, the ref as
+          # first parent, the frozen upstream as second parent - and judges THAT object with the strict
+          # gates. This is pre-merge enforcement rather than a post-hoc check: gates 2b, 7, 7b, 7c, 7d
+          # and 8 all run, so a PR cannot merge a ledger whose tree claims the first parent does not
+          # hold, or whose second parent is not the frozen upstream object.
+          #
+          # What this still cannot do is make itself required: that is a branch-protection setting, and
+          # until the rule exists the gate reports rather than blocks. The strict run is the evidence
+          # the rule would consume.
           python3 scripts/ci/upstream-merge-guard.py \
-            --merge "$SYNTHETIC_MERGE" \
+            --premerge "$BASE_SHA" \
             --upstream "$FROZEN_UPSTREAM" \
-            --first-parent "$BASE_SHA" \
             --range-base "$FROZEN_RANGE_BASE" \
-            --disposition "$DISPOSITION" \
-            --audit-only 2>&1 | tee guard-precheck.log
+            --disposition "$DISPOSITION" 2>&1 | tee guard-precheck.log
 
       - name: Upload the precheck evidence
         if: always()

@@ -94,6 +94,34 @@ jobs:
           echo "$rc" > verify-logs/knowledge-facts.exit
           exit "$rc"
 
+      - name: the disposition ledger's numbers still come from this tree
+        # The disposition rows are counts: how many of an upstream commit's added lines are present, how
+        # many of its removed lines are gone. `--check` re-derives them here and refuses a ledger whose
+        # recorded numbers no longer match, so a rewritten row cannot keep a stale ratio. This is the
+        # half the merge guard does not do - the guard re-checks the STILL-PRESENT patches and the
+        # rewrite residue, this re-checks the counts the rows assert.
+        run: |
+          set -uo pipefail
+          mkdir -p verify-logs
+          set +e
+          found=0
+          for ledger in docs/fork/DISPOSITION-*.md; do
+            [ -f "$ledger" ] || continue
+            found=1
+            echo "checking $ledger"
+            python3 scripts/ci/upstream-disposition.py --check "$ledger" 2>&1 | tee -a verify-logs/disposition-check.log
+            rc="${PIPESTATUS[0]}"
+            if [ "$rc" -ne 0 ]; then
+              echo "::error::$ledger does not match this tree"
+              exit "$rc"
+            fi
+          done
+          if [ "$found" -eq 0 ]; then
+            echo "::error::no DISPOSITION ledger found; the upstream round has no disposition record"
+            exit 1
+          fi
+          exit 0
+
       - name: the maintenance ledger still describes this tree
         # Q47's finding: the retirement ledger counted maintained patches it could not name, cited
         # triggers nobody re-read, and asserted "upstream has no equivalent" for every code row

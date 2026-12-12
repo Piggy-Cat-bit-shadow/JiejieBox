@@ -44,6 +44,7 @@ Exit status 0 means every gate passed; non-zero means a merge commit must not be
 state, and the printed reasons say which gate refused.
 """
 import argparse
+import atexit
 import os
 import re
 import shutil
@@ -245,9 +246,16 @@ def patch_id_inventory(first_parent, upstream):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--merge", required=True, help="the two-parent merge commit to validate")
+    parser.add_argument("--merge", help="the two-parent merge commit to validate")
+    parser.add_argument("--premerge", metavar="PROJECT_REF",
+                        help="build the prospective merge from this real product ref and judge it: the "
+                             "tree is the ref's tree, the first parent is the ref, and the second parent "
+                             "is --upstream. This is the strict pre-merge path: it judges the object a "
+                             "merge would create, from the objects that exist, instead of an existing "
+                             "merge after the fact.")
     parser.add_argument("--upstream", required=True, help="the upstream commit that must become an ancestor")
-    parser.add_argument("--first-parent", required=True, help="the product tip the merge keeps")
+    parser.add_argument("--first-parent", help="the product tip the merge keeps; with --premerge it is "
+                                               "derived from the product ref")
     parser.add_argument("--disposition", required=True, help="DISPOSITION-*.md")
     parser.add_argument("--range-base",
                         help="F0: the frozen lower bound of this round's upstream range. When given, "
@@ -269,6 +277,39 @@ def main():
                         help="audit only: skip gate 7. The ledger's presence claims then rest on "
                              "the author's word, which is what gate 7 exists to replace")
     args = parser.parse_args()
+    if args.premerge:
+        # Resolve the product ref and synthesise the merge object it would produce. Nothing is written to
+        # a ref: `commit-tree` returns an id, and every gate then reads that object like any other.
+        code, resolved_project, _ = git("rev-parse", args.premerge)
+        if code != 0:
+            print("REFUSED: --premerge %s is not a revision" % args.premerge)
+            return 1
+        resolved_project = resolved_project.strip()
+        tree = tree_of(resolved_project)
+        if not tree:
+            print("REFUSED: cannot resolve a tree for %s" % resolved_project[:10])
+            return 1
+        code, prospective, stderr = git("commit-tree", tree, "-p", resolved_project,
+                                        "-p", args.upstream, "-m",
+                                        "premerge: %s + %s" % (resolved_project[:10], args.upstream[:10]))
+        if code != 0:
+            print("REFUSED: cannot create the prospective merge: %s" % stderr)
+            return 1
+        prospective = prospective.strip()
+        # A commit nothing points at can be pruned by the auto-gc a later git command triggers, and then
+        # gate 2b reads a missing object and refuses for the wrong reason. A temporary ref keeps it alive
+        # for the length of the run and is removed on exit.
+        hold = "refs/jiejiebox/premerge-%s" % prospective[:12]
+        git("update-ref", hold, prospective)
+        atexit.register(lambda: git("update-ref", "-d", hold))
+        args.merge = prospective
+        args.first_parent = resolved_project
+        print("premerge: judging %s (tree of %s, second parent %s)"
+              % (prospective[:10], resolved_project[:10], args.upstream[:10]))
+    if not args.merge:
+        parser.error("one of --merge or --premerge is required")
+    if not args.first_parent:
+        parser.error("--first-parent is required unless --premerge derives it")
 
     failures = []
     notes = []
@@ -310,7 +351,7 @@ def main():
     # The second parent is that object. A merge that names some other branch has not merged U0 however
     # its ancestry graph looks.
     if code == 0:
-        _, second_parent_of_merge, second_code = git("rev-parse", args.merge + "^2")
+        second_code, second_parent_of_merge, _ = git("rev-parse", args.merge + "^2")
         _, resolved_upstream_arg, _ = git("rev-parse", args.upstream)
         if second_code != 0:
             if args.audit_only:
