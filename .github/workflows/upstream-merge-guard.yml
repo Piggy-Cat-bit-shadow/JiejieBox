@@ -34,6 +34,8 @@ env:
   # ==============================================================================================
 
 on:
+  push:
+    branches: [testing]
   pull_request:
     # Any branch whose name contains "testing": the upstream sync lands there, and that is the only
     # path this gate is authorised to cover.
@@ -73,8 +75,8 @@ on:
         required: false
         type: string
       expected_tree:
-        description: 'Tree sha the pre-merge run approved (40-hex). When given, a merge whose tree is not that one is refused: this is what makes the object that lands the object that was judged.'
-        required: false
+        description: 'Tree sha the pre-merge run approved (40-hex), copied from its guard-precheck-head.log artifact. Required: a merge entry that cannot name the approved tree cannot show that what it lands is what was judged.'
+        required: true
         type: string
 
 permissions:
@@ -169,6 +171,45 @@ jobs:
             precheck-context.log
           if-no-files-found: warn
 
+  landed:
+    name: Strict guard on the landed commit
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out the landed commit
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Judge what landed
+        run: |
+          set -euo pipefail
+          # A push is not automatically the sync merge: only a two-parent commit whose first parent's tree
+          # it keeps is judged here. Anything else records that it was not this gate's subject.
+          if [ "$(git rev-parse --verify -q HEAD^2 || true)" = "" ]; then
+            echo "::notice::$(git rev-parse --short HEAD) is not a merge commit; nothing for this gate to judge"
+            exit 0
+          fi
+          # The strict gates, on the object that actually landed: the second parent must be the frozen
+          # upstream, the first parent's tree must equal the merge's, and the ledger's tree claims must
+          # hold at that first parent.
+          python3 scripts/ci/upstream-merge-guard.py \
+            --merge HEAD \
+            --first-parent "$(git rev-parse HEAD^1)" \
+            --upstream "$FROZEN_UPSTREAM" \
+            --range-base "$FROZEN_RANGE_BASE" \
+            --disposition "$DISPOSITION" 2>&1 | tee guard-landed.log
+
+      - name: Upload the landing evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upstream-merge-guard-landed
+          path: guard-landed.log
+          if-no-files-found: warn
+
   guard:
     name: Formal guard on a real merge
     if: github.event_name != 'pull_request'
@@ -218,12 +259,10 @@ jobs:
             echo "RANGE_BASE=$range_base"
             echo "DISPOSITION=$disposition"
           } >> "$GITHUB_ENV"
-          if [ -n "${INPUT_EXPECTED_TREE:-}" ]; then
-            [[ "$INPUT_EXPECTED_TREE" =~ ^[0-9a-fA-F]{40}$ ]] \
-              || { echo "::error::expected_tree is not a 40-hex tree: '$INPUT_EXPECTED_TREE'"; exit 1; }
-            echo "EXPECTED_TREE=$INPUT_EXPECTED_TREE" >> "$GITHUB_ENV"
-            echo "expected_tree=$INPUT_EXPECTED_TREE" | tee -a guard-context.log
-          fi
+          [[ "${INPUT_EXPECTED_TREE:-}" =~ ^[0-9a-fA-F]{40}$ ]] \
+            || { echo "::error::expected_tree is missing or not a 40-hex tree: '${INPUT_EXPECTED_TREE:-}'"; exit 1; }
+          echo "EXPECTED_TREE=$INPUT_EXPECTED_TREE" >> "$GITHUB_ENV"
+          echo "expected_tree=$INPUT_EXPECTED_TREE" | tee -a guard-context.log
           echo "GUARD_SUBJECT=yes" >> "$GITHUB_ENV"
           { echo "merge=$merge"; echo "first_parent=$first_parent"; echo "upstream=$upstream";
             echo "range_base=$range_base"; echo "disposition=$disposition"; } | tee guard-context.log
