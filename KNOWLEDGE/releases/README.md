@@ -130,7 +130,7 @@ NOT-A-RELEASE 不是本仓发布（例如继承来的上游 tag）
 |---|---|
 | `0.1.1` / `0.1.2` | 归档报告明确「there is no `v0.1.1` or `v0.1.2`」（同上）；首版 `v0.1` 之后直接是 `v0.1.3` |
 | `0.1.29` | Release 运行 `40520844453` 因 macOS 失败停止，随后以 `0.1.30` 发布；`docs/RELEASE-PLAYBOOK.md:161` 记录该失败与「基础设施失败先原 SHA 重试，勿改版本求解排队问题」的教训 |
-| `0.1.38` | **这个 tag 曾经存在过**：`fc7e400`（`release(0.1.39): cut 0.1.39 instead of 0.1.38`）的正文写明「a tag already existed at the previous commit, and this repository does not move published tags」，因为 flatten 拒绝了自签 IPA，候选改为 0.1.39。**它的推送与后来的删除都没有留下记录**——没有运行时日志、没有交接文档写明谁在什么时候推/删；今天本地与远端都查不到该 ref，只有那条提交正文能证明它存在过。这一条本身就是覆盖缺口，写在这里而不是推测过程 |
+| `0.1.38` | **这个 tag 曾经存在过**：`fc7e400`（`release(0.1.39): cut 0.1.39 instead of 0.1.38`）的正文写明「a tag already existed at the previous commit, and this repository does not move published tags」，因为 flatten 拒绝了自签 IPA，候选改为 0.1.39。今天本地与远端都查不到该 ref；**它是怎么被推上去、又怎么消失的，都没有留下记录**（无运行时日志、无交接文档），只有那条提交正文能证明它存在过。这一条本身就是覆盖缺口，写在这里而不是推测过程 |
 | `0.1.41` | 未使用（`docs/releases/RELEASE-0.1.42-HANDOFF.md:19-20`：`0.1.41` 未被使用） |
 
 **这一节的方法学结论**（都对后续回填有用）：
@@ -201,13 +201,15 @@ python KNOWLEDGE/releases/check-release-pages.py
 | 1 | 移走任意一个版本页（如 `v0.1.60.md`） | `… which is missing` |
 | 2 | 在「有 tag 但未有公开发布」表里复制一行 | `appears in both tables` |
 | 3 | 把某行的「对比基线」改成另一个**存在**的 tag | `a baseline must be the previous release` |
-| 4 | `git tag v0.1.61 HEAD`（当前线新 tag、索引里没有） | `is on the current release line but is in neither table` |
-| 5 | 用隔离仓保留全部 `v0.1` 行，把 `release/JIEJIE_VERSION` 改成 `0.2.0` 并加 `v0.2.0` 行（上一正式版写 `0.1.60`） | **必须 PASS**——旧行不能因为换了版本线就变成"tag 不存在" |
-| 6 | 同上，再加 `v1.0.0` 一行（上一正式版写 `0.2.0`） | **必须 PASS**——两条历史线都要留着 |
-| 7 | 指向一个没有身份字段的 `v0.1.md`（首版是两段版本号） | `header is missing`——页名规则必须覆盖 `v0.1` 这类首版 |
+| 4 | 把 `release/JIEJIE_VERSION` 改成 `0.1.61` 并 `git tag v0.1.61 HEAD`（树声明的版本没登记） | `the tree is at v0.1.61 but that tag is in neither table` |
+| 5 | 把 `v0.1` 行的版本页链接指向另一版（`v0.1.60.md`） | `which is another release's page` |
+| 6 | 用隔离仓保留全部 `v0.1` 行，把 `release/JIEJIE_VERSION` 改成 `0.2.0` 并加 `v0.2.0` 行（上一正式版写 `0.1.60`） | **必须 PASS**——旧行不能因为换了版本线就变成"tag 不存在" |
+| 7 | 同上，再加 `v1.0.0` 一行（上一正式版写 `0.2.0`），并保留上游的 `v1.0`、`v1.0.1`–`v1.0.7` | **必须 PASS**——上游同号 tag 不算本仓要登记的版本 |
+| 8 | 同上，但**不登记** `v1.0.0`（tags 里仍有 `v1.0.0` 与上游 `v1.0.1`–`v1.0.7`） | **只报 `v1.0.0`**，不得把上游 `v1.0.1`–`v1.0.7` 一并要求登记 |
 
-用例 5–7 在隔离仓里跑（`证据/cross-version-cases.py`）：把真实索引与检查器复制进去、行内 SHA 改成一个合成提交、
-按索引里的 tag 名单打 tag，然后逐例断言。**2026-12-12 实测：1–4 全红、5–6 PASS、7 红。**
+用例 1–5 在真实仓上做（跑完恢复）；用例 6–8 在隔离仓里跑（`证据/cross-version-cases.py`）。
+规则是「**树声明的版本必须登记**」——`release/JIEJIE_VERSION` = `X.Y.Z` 要求索引里有 `vX.Y.Z`，
+旧版本行与上游同号 tag 都不因此变成义务。**2026-12-12 实测：1–5 全红、6–7 PASS、8 只点名 `v1.0.0`。**
 
 ### 独立发布面怎么取证（内核之外的三个面各有自己的仓库和身份）
 
@@ -232,5 +234,5 @@ gh run view <upload-id>   --json jobs,conclusion,headSha
 gh api repos/Piggy-Cat-bit-shadow/JiejieBox/contents/release/android-libbox-binding.json?ref=v0.1.60
 ```
 
-**判据**：每个面都要能给出「身份（tag/run/构建号）+ 证据（命令输出或文件）」两件东西；
-只给结论不给身份的三面之一，整版只能写 `PARTIAL`（`REFRESH.md` §43.5）。
+**判据**：**该版实际提供的每个发布面**都要能给出「身份（tag/run/构建号）+ 证据（命令输出或文件）」两件东西；
+该版根本没有安排的面记 `不适用`（`REFRESH.md` §28A.6），不拉低整版；只有"提供了面、却缺身份或证据"才写 `PARTIAL`（§43.5）。

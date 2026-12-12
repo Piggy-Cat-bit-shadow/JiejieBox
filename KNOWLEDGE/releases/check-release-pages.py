@@ -18,16 +18,17 @@ of the deliverable):
   * every relative markdown link in this directory resolves, and every `#anchor` resolves to a
     heading in the target file.
 
-**Scope is derived, never hardcoded.** What must be classified is the line the tree is on:
-`release/JIEJIE_VERSION` = `X.Y.Z` requires every `vX.Y*` tag to appear in one of the two tables.
-What the index *names* may be older lines - the index is history, so after the tree moves to
-`v0.2.0` the `v0.1` rows must stay valid and `v0.1.60` must remain a legal previous release. A
-literal `v0.1*` would have silently skipped the day this project ships 1.0; a scope that forgot the
-history would have rejected every older row that same day. Both directions are covered by
-`证据/cross-version-cases.py` in the delivery package.
+**What must be classified is the version the tree says it is.** `release/JIEJIE_VERSION` = `X.Y.Z`
+requires the index to list `vX.Y.Z` (nothing else). Older rows stay valid - the index is history - and
+the upstream sing-box line does not become this project's obligation just because both use a `v1.0`
+number: SagerNet ships `v1.0`, `v1.0.1`..`v1.0.7`, and demanding those as this project's releases was
+the false positive the r5 verdict reproduced. A run whose tree sits between a version bump and its tag
+has nothing to enforce. Both directions are covered by `证据/cross-version-cases.py` in the delivery
+package (cases A/B pass, C/D/E fail on purpose).
 
-Page names may carry any number of version components: the first release is `v0.1`, and a page for
-it is held to the same header rule as `v0.1.60`.
+Page names may carry any number of version components (the first release is `v0.1`), a page for a row
+must be that row's own tag's page (linking `v0.1` at `v0.1.60.md` is a failure), and a first-release
+page is held to the same header rule as `v0.1.60`.
 
 What it does NOT check: whether the published release exists on GitHub, whether a page's prose is
 true, whether a dependency pin equals the tag's lock, or whether the overview is complete. Those are
@@ -151,16 +152,17 @@ def main(argv):
     scope_line = "v%s.%s" % (parts[0], parts[1])
 
     every_tag = {name for name in git(repo, "tag", "--list").split() if TAG_NAME.match(name)}
-    # What must be classified is the line the tree is on. What the index NAMES may be older lines:
-    # a knowledge base that outlives one release line keeps its history, so an older row stays valid
-    # after `release/JIEJIE_VERSION` moves on (v0.2.0 / v1.0.0 must not orphan the v0.1 rows, and
-    # v0.1.60 stays the legitimate previous release of the first v0.2 entry).
-    must_classify = {name for name in every_tag
-                     if name == scope_line or name.startswith(scope_line + ".")}
+    # What must be classified is exactly the version the tree says it is: `release/JIEJIE_VERSION`
+    # = X.Y.Z must be listed as `vX.Y.Z`. Older rows stay valid (the index is history), and the
+    # upstream product line does not become this project's obligation just because both use a `v1.0`
+    # number - SagerNet ships `v1.0`, `v1.0.1`..`v1.0.7`, and requiring those as this project's
+    # releases was the false positive the r5 verdict found.
+    required_version = "v" + tree_version
+    must_classify = {required_version} & every_tag
     other_tags = every_tag - must_classify
     if not must_classify:
-        raise InputError("no release tags on the %s line (release/JIEJIE_VERSION=%s)"
-                         % (scope_line, tree_version))
+        # The tree is between a version bump and its tag: nothing to enforce yet, but say so.
+        must_classify = set()
 
     index = read(os.path.join(directory, README))
     released_section = section(index, "2. 正式发布索引")
@@ -220,6 +222,10 @@ def main(argv):
         page = columns[6] if len(columns) > 6 else ""
         page_link = re.search(r"\((v[0-9.]+\.md)\)", page)
         if page_link:
+            if page_link.group(1) != tag + ".md":
+                problems.append("%s: %s row links %s, which is another release's page - a row may "
+                                "only point at its own tag's page"
+                                % (README, tag, page_link.group(1)))
             if not os.path.isfile(os.path.join(directory, page_link.group(1))):
                 problems.append("%s: %s row links %s, which is missing"
                                 % (README, tag, page_link.group(1)))
@@ -253,8 +259,8 @@ def main(argv):
 
     for tag in sorted(must_classify):
         if tag not in classified:
-            problems.append("%s: tag %s is on the current release line but is in neither table; "
-                            "classify it" % (README, tag))
+            problems.append("%s: the tree is at %s but that tag is in neither table; classify it"
+                            % (README, tag))
 
     # -- version pages ------------------------------------------------------------------------
     # Any number of version components: the first release is `v0.1`, and a page for it must be
@@ -307,9 +313,10 @@ def main(argv):
     counts["links resolved"] = checked
 
     print("release pages")
-    print("  current line      : %s (from release/JIEJIE_VERSION = %s)" % (scope_line, tree_version))
-    print("  tags to classify  : %d  (on the current line)" % len(must_classify))
-    print("  other release tags: %d  (older lines and upstream; named rows are still checked)"
+    print("  tree version      : %s  -> required tag %s" % (tree_version, required_version))
+    print("  tags to classify  : %d  (the tree's own version; 0 while it is untagged)"
+          % len(must_classify))
+    print("  other release tags: %d  (history and upstream; every named row is still checked)"
           % len(other_tags))
     for key in sorted(counts):
         print("  %-18s %s" % (key + ":", counts[key]))
