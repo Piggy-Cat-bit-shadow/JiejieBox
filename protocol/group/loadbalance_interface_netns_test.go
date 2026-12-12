@@ -63,11 +63,17 @@ func TestOneFlowSpendsItsBudgetAcrossTheFourLayers(t *testing.T) {
 	router := &layerRouter{domain: "ds05.example", answer: recovered}
 
 	counter := &layerCounter{}
-	manager := &layerManager{interfaces: []adapter.NetworkInterface{
+	interfaces := []adapter.NetworkInterface{
 		layerInterface(t, "ds05p", "10.233.10.1/30", C.InterfaceTypeWIFI),
 		layerInterface(t, "ds05f", "10.233.20.1/30", C.InterfaceTypeCellular),
-	}, counter: counter}
-	baseCtx := service.ContextWith[adapter.NetworkManager](context.Background(), manager)
+	}
+	// One manager per member, tagged, over ONE shared counter: the socket hook fires for every dial including
+	// the ones the resolver starts on its own, so the record is (member, destination address) per socket.
+	managerA := &layerManager{interfaces: interfaces, counter: counter, member: "member-a"}
+	managerB := &layerManager{interfaces: interfaces, counter: counter, member: "member-b"}
+	baseCtxA := service.ContextWith[adapter.NetworkManager](context.Background(), managerA)
+	service.MustRegister[adapter.DNSRouter](baseCtxA, router)
+	baseCtx := service.ContextWith[adapter.NetworkManager](context.Background(), managerB)
 	service.MustRegister[adapter.DNSRouter](baseCtx, router)
 	resolveStrategy := C.NetworkStrategyDefault
 	parallelStrategy := C.NetworkStrategyFallback
@@ -77,7 +83,7 @@ func TestOneFlowSpendsItsBudgetAcrossTheFourLayers(t *testing.T) {
 	// Two dialers over ONE manager, each carrying the interface policy its member means:
 	// member-a may use the primary type only, member-b has the fallback list. A single dialer with no policy
 	// reaches the fallback interface itself, which is how the first version of this case "succeeded".
-	primaryDialer, err := dialer.NewDefault(baseCtx, option.DialerOptions{
+	primaryDialer, err := dialer.NewDefault(baseCtxA, option.DialerOptions{
 		AbstractDialerOptions: option.AbstractDialerOptions{
 			NetworkType: badoption.Listable[option.InterfaceType]{option.InterfaceType(C.InterfaceTypeWIFI)},
 		},
@@ -94,7 +100,7 @@ func TestOneFlowSpendsItsBudgetAcrossTheFourLayers(t *testing.T) {
 	require.NoError(t, err)
 	// member-a goes through the REAL resolver, so the recovery candidate enters the same schedule the primary
 	// attempt uses. Without it this case measures a plain dialler twice.
-	resolveCtx := pause.WithDefaultManager(baseCtx)
+	resolveCtx := pause.WithDefaultManager(baseCtxA)
 	resolve := dialer.NewResolveDialer(resolveCtx, primaryDialer, true, "",
 		adapter.DNSQueryOptions{Strategy: C.DomainStrategyAsIS}, 5*time.Millisecond)
 	resolveParallel, isParallel := resolve.(dialer.ParallelNetworkDialer)
@@ -169,28 +175,29 @@ func TestOneFlowSpendsItsBudgetAcrossTheFourLayers(t *testing.T) {
 	// candidate), and the sockets are the sum of those attempts - two for the alternate, because its primary
 	// interface attempt fails before the fallback one connects.
 	require.GreaterOrEqual(t, router.calls.Load(), int32(1),
-		"the recovery lookup must have run for the recovered candidate to exist")
-	if !containsAddress(attempts["member-a"], recovered) {
-		// MEASURED, NOT ASSUMED: the lookup runs and the router answers with %v, but the recovered candidate is
-		// not started inside member-a's bounded attempt, so this case cannot yet assert the fourth layer on
-		// the veth topology. The pure-network four-layer case does assert it, which is why the skip names the
-		// difference rather than pretending the layer is missing everywhere.
-		t.Skipf("recovery lookup ran (%d) and answered %v, but the recovered candidate was not dialled "+
-			"inside the bounded attempt: member-a dialled %v, sockets %d. The pure-network case "+
-			"(TestTheFourLayersCountOneBudgetOnOneFlow) does reach it; this topology needs the timing "+
-			"recipe from the adjudication.",
-			router.calls.Load(), recovered, attempts["member-a"], counter.sockets())
-	}
+		"the recovery lookup must have run: it reads the sniffed domain from the dial context")
+
+	// The table R36 measured, now the assertion. The socket hook sees every dial, including the ones the
+	// resolver starts on its own, which is why the per-member record lives there.
+	byMember := counter.byMember()
+	t.Logf("sockets by member %v, total %d, interface %q, lookups %d",
+		byMember, counter.sockets(), counter.interfaceName(), router.calls.Load())
+
+	require.Contains(t, byMember["member-a"], destination.Addr,
+		"member-a must dial the application's own address")
+	require.Contains(t, byMember["member-a"], recovered,
+		"member-a must also dial the RECOVERED candidate: it is started by the resolver, so only the socket "+
+			"hook can see it")
+	require.Len(t, byMember["member-a"], 2,
+		"member-a's two candidates are the original and the recovered one, nothing else: %v", byMember["member-a"])
+
+	require.Equal(t, []netip.Addr{destination.Addr, destination.Addr}, byMember["member-b"],
+		"member-b dials the endpoint twice: its primary interface attempt and the fallback that connects")
 	require.Equal(t, "ds05f", counter.interfaceName(),
 		"the connection this flow returned is bound to the FALLBACK device")
-	require.LessOrEqual(t, len(attempts["member-a"]), 2,
-		"member-a spent more than its two candidates (original and recovered): %v", attempts["member-a"])
-	require.LessOrEqual(t, len(attempts["member-b"]), 1, "member-b spent more than its candidate set")
-	require.LessOrEqual(t, counter.sockets(), 4,
-		"four layers created %d sockets for two members on one flow", counter.sockets())
-	require.GreaterOrEqual(t, counter.sockets(), 3,
-		"the alternate member's own interface fallback must have created a second socket: %d sockets means "+
-			"the fallback did not happen", counter.sockets())
+	require.Equal(t, 4, counter.sockets(),
+		"the four layers spend four sockets on one flow: two for the primary member's two candidates, two for "+
+			"the alternate member's interface fallback")
 }
 
 type layerCounter struct {
@@ -209,10 +216,20 @@ func (c *layerCounter) add(member string, address netip.Addr) {
 	c.entries[member] = append(c.entries[member], address)
 }
 
-func (c *layerCounter) socketCreated() {
+func (c *layerCounter) socketCreated(member, address string) {
 	c.access.Lock()
+	defer c.access.Unlock()
 	c.created++
-	c.access.Unlock()
+	host := address
+	if parsed, _, err := net.SplitHostPort(address); err == nil {
+		host = parsed
+	}
+	if address, err := netip.ParseAddr(host); err == nil {
+		if c.entries == nil {
+			c.entries = make(map[string][]netip.Addr)
+		}
+		c.entries[member] = append(c.entries[member], address)
+	}
 }
 
 func (c *layerCounter) byMember() map[string][]netip.Addr {
@@ -252,6 +269,7 @@ type layerManager struct {
 	adapter.NetworkManager
 	interfaces []adapter.NetworkInterface
 	counter    *layerCounter
+	member     string
 }
 
 func (m *layerManager) NetworkInterfaces() []adapter.NetworkInterface { return m.interfaces }
@@ -266,7 +284,7 @@ func (m *layerManager) AutoDetectInterface() bool              { return false }
 // to count them: a counter outside the dialer would miss the sockets it creates for its own attempts.
 func (m *layerManager) AutoRedirectOutputMarkFunc() control.Func {
 	return func(network, address string, conn syscall.RawConn) error {
-		m.counter.socketCreated()
+		m.counter.socketCreated(m.member, address)
 		return nil
 	}
 }
@@ -300,7 +318,9 @@ func (o *layerOutbound) Dependencies() []string       { return nil }
 func (o *layerOutbound) Start(_ adapter.StartStage, _ *adapter.Scope) error { return nil }
 
 func (o *layerOutbound) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
-	o.counter.add(o.tag, destination.Addr)
+	// The socket hook is the ONLY record: a member-level counter here sees just the address the group asked
+	// for, and the recovery candidate is dialled inside the resolver, so counting here would miss it and
+	// double-count the original.
 	return o.attempt(ctx, network, destination)
 }
 
