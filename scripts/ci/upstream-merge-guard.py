@@ -585,6 +585,27 @@ def main():
                     failures.append("gate 7c: %s is claimed REWRITTEN-EQUIVALENT but %d removed "
                                     "line(s) are still in %s at %s (first: %.60s)"
                                     % (upstream_sha[:10], len(present), target, tree[:10], present[0]))
+            # 7d. The residue check is only half of it: R12-A1 asked for the replacement to be shown
+            # valid, not just for the old content to be gone. The replacement is the upstream change's
+            # own added content, carried forward by the rewrite - so at least one of those added lines
+            # has to be in the tree at the paths the commit touched. A revert of the rewrite leaves the
+            # upstream patch unable to apply and the removed lines absent, and 7b and 7c would both
+            # still pass; this is the half that notices.
+            added = [line[1:].strip() for line in patch.splitlines()
+                     if line.startswith("+") and not line.startswith("+++")]
+            added = [line for line in added if len(line) >= 12]
+            if not added:
+                continue
+            carried = 0
+            for target in paths:
+                code, content, _ = git("show", "%s:%s" % (tree, target))
+                if code != 0 or not content:
+                    continue
+                carried += sum(1 for line in added if line in content)
+            if carried == 0:
+                failures.append("gate 7d: %s is claimed REWRITTEN-EQUIVALENT but none of its %d added "
+                                "line(s) are in %s: the replacement was not kept, so the rewrite claim "
+                                "has no content behind it" % (upstream_sha[:10], len(added), tree[:10]))
         if rewrites_checked:
             notes.append("gate 7b: %d REWRITTEN-EQUIVALENT rows re-verified against the first-parent "
                          "tree %s" % (rewrites_checked, (resolved_first_parent or args.first_parent)[:10]))
