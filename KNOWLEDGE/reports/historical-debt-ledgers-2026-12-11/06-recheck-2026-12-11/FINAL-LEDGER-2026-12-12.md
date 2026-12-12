@@ -598,8 +598,21 @@ R25 指出「推无可推」不成立，并给出这三项的具体缺口。本�
 AP08-T 构建，都变成**可派发**而不是等宿主。现有的 `scripts/ci/apple-runner.sh` 已经会在这池在线时选它、
 否则回落 hosted（`client-apple.yml` 的 `select-runner` 作业发布该选择），所以派发路径是现成的。
 
-下一步：在自托管 Mac 上用单 runner 验收模式（`build_macos=true`、`build_ios=false`）跑一次 ABI probe +
-Debug/Release 双配置，取 `libbox` manifest 与 `check-libbox-abi.sh --pin-only` 的输出，A10/AP10 以该证据关闭。
+**已用单 runner 验收模式实跑**（run `48972493682`，job `macos`，`build_macos=true`/`build_ios=false`/
+`run_abi_probe=true`）：该 job 内建出 Libbox → 校验并安装 → **`apple-abi-probe` 双配置各一次**：
+
+```
+== apple-abi-probe: debug
+PROBE configuration=debug swiftc_optimization=-Onone
+apple-abi-probe: PASS
+== apple-abi-probe: release
+PROBE configuration=release swiftc_optimization=-O
+apple-abi-probe: PASS
+```
+
+run 结论 `success`（整条流水含未签名 DMG 构建）。证据 `evidence/r25/apple-abi/run-48972493682.log`。
+A10/AP10 的判据（"callsites/implementer/redcheck 在 Debug+Release 均编译通过、脚本 exit 0"）**已满足**，
+只等 Codex 裁定。
 
 #### PW08：本机探测——模拟器不可用
 
