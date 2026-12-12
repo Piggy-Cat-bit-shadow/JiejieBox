@@ -79,9 +79,15 @@ PY
 		sleep 0.02
 	done
 	[[ -s $scratch/port ]]
-	DS05_NETNS_ENDPOINT="10.233.20.2:$(cat "$scratch/port")" \
-		"$scratch/dialer.test" -test.v -test.timeout=30s \
-		-test.count=3 -test.run='^TestTheFallbackInterfaceCarriesRealVethTraffic$'
+	endpoint="10.233.20.2:$(cat "$scratch/port")"
+	run_case() {
+		local binary=$1 pattern=$2 label=$3
+		echo "== $label"
+		DS05_NETNS_ENDPOINT="$endpoint" "$scratch/$binary" -test.v -test.timeout=40s \
+			-test.count="${DS05_NETNS_RUNS:-3}" -test.run="$pattern"
+	}
+	run_case dialer.test '^TestTheFallbackInterfaceCarriesRealVethTraffic$' "dialer: the interface fallback itself"
+	run_case group.test '^TestOneFlowSpendsItsBudgetAcrossTheFourLayers$' "group: one flow across the four layers"
 	exit
 fi
 
@@ -93,8 +99,10 @@ cd "$repo"
 	exit 1
 }
 scratch=$(mktemp -d)
-trap 'rm -f -- "$scratch/dialer.test" "$scratch/port"; rmdir -- "$scratch"' EXIT
+trap 'rm -f -- "$scratch/dialer.test" "$scratch/group.test" "$scratch/port"; rmdir -- "$scratch"' EXIT
 export GOTOOLCHAIN=local CGO_ENABLED=0
 go test -c -mod=readonly -buildvcs=false -tags "$(<release/DEFAULT_BUILD_TAGS_OTHERS)" \
 	-o "$scratch/dialer.test" ./common/dialer
+go test -c -mod=readonly -buildvcs=false -tags "$(<release/DEFAULT_BUILD_TAGS_OTHERS)" \
+	-o "$scratch/group.test" ./protocol/group
 unshare --net bash "$0" --inside "$scratch"
