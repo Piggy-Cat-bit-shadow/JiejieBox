@@ -565,6 +565,20 @@ Release contract verification 48950064766 · Android Core ARM64 48950071752 ·
 **仍单列授权差额**：生产分支的必过规则（仓库分支保护设置）。**仍单列外部差额**：T08 的 CPU/吞吐（真机）、
 Darwin、23 条 BLOCKED、3 条 VERIFY、17 条 DEFERRED、发布 pin 停位。
 
+### R25 本机判据补测：DS05 / RT07 / MH07（**状态未改，等裁定**）
+
+R25 指出「推无可推」不成立，并给出这三项的具体缺口。本机判据已补，**分类计数一律未动**——
+下面只是新增证据与我的建议，改不改由裁定决定。
+
+| key | 已有（本轮复跑或新增） | 覆盖到哪 | 仍缺 | 我的建议 |
+| --- | --- | --- | --- | --- |
+| `g11-dsrt/RT07` | 四个具名用例全 PASS：`TestADemotionStartsOneRealForcedHealthRound`（强制轮**恰好一次**、探针计数=1）、`TestForcedRoundQueuesWhenAGuardIsHeldByARealRound`（守卫被真实轮占用时**排队而非丢弃**，且随后被服务）、`TestForcedRecheckIsQueuedRatherThanDroppedWhenBusy`（单元级同一命题）、`TestTrafficFailureBurstCoalescesToOneQueuedForcedRound`（突发合并成一轮） | 验收断言**两条都在**，且是真实 checker + 真实 HTTP 204，不是内部标志 | 无（R25 说的"先复跑、只补未覆盖的排队语义"——排队语义已有三条） | **CLOSED** |
+| `g11-dsrt/DS05` | 新增 `dual_stack_dial_budget_test.go` 三例：一次调用 ≤ 候选数且**无候选被拨两次**、调用方重试不放大预算、死路（两候选都拒）仍 ≤ 预算 | **候选调度**与**恢复查找**两层可测；文件里写明接口 fallback（在 leaf 传输内）与组级 failover 重试（另一包）**测不到** | 接口 fallback 与组级 failover 叠加后的总预算 | **PARTIAL→CLOSED（附两层不可测的声明）** 或保持 OPEN，看你 |
+| `g9-stqmh/MH07` | 新增 `rule_set_remote_detour_test.go` 四例：`download_detour` 必须解析成 `DisableEmptyDirectCheck=true` 的传输（不因未测量而拒）、`http_client` 与 detour 冲突被拒、5 分钟界钉住、**真实 HTTP 服务上"迟到→失败→重试成功"** | 下载侧的两条机制（不被 empty-direct 拒、超时后可重试）已钉住 | "URLTest 组自身在首轮探测时 `DialContext` 立即返回"——那是 `protocol/group` 的性质，本文件写明未断言 | **CLOSED（附未断言项）** 或保持 VERIFY |
+
+证据：`evidence/r25/RT07-four-tests.log`、`DS05-package.log`、`MH07-package.log`。
+三处都在 `git log` 里各有一条提交与 `git push`（内核候选已推到远端，不再是本地副本）。
+
 ### 仍存差额（逐条，无一写成通过）
 
 1. **Darwin 未跑**：本机无 macOS 宿主。`go test -count=1 -run 'MemoryTun|Poller'` 在 Darwin 上需宿主窗口。
