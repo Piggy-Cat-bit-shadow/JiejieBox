@@ -78,7 +78,18 @@ def approved(path):
             "upstreams": upstreams, "targets": [name.strip() for name in TARGET_REF.findall(text)]}, None
 
 
-def check_approval(values, target, upstream, target_required=True):
+def remote_tip(remote, ref):
+    result = git("ls-remote", remote, ref, check=False)
+    if result.returncode != 0:
+        return None, result.stderr.strip()
+    for line in result.stdout.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[1] == ref:
+            return parts[0], None
+    return None, "the remote has no %s" % ref
+
+
+def check_approval(values, target, upstream, remote=None, target_required=True):
     """Everything that has to be true of the artifact, the candidate and the target, in one place."""
     candidate_tree = git("rev-parse", values["candidate"] + "^{tree}", check=False)
     if candidate_tree.returncode != 0:
@@ -97,10 +108,15 @@ def check_approval(values, target, upstream, target_required=True):
     if target not in values["targets"]:
         return None, ("the artifact approved %s, this landing moves %s"
                       % (", ".join(values["targets"]), target))
-    target_now = git("rev-parse", target, check=False)
-    if target_now.returncode != 0:
-        return None, "%s does not exist" % target
-    target_now = target_now.stdout.strip()
+    if remote:
+        target_now, why = remote_tip(remote, target)
+        if target_now is None:
+            return None, why
+    else:
+        resolved_now = git("rev-parse", target, check=False)
+        if resolved_now.returncode != 0:
+            return None, "%s does not exist" % target
+        target_now = resolved_now.stdout.strip()
     if target_required and target_now != values["baseline"]:
         return None, ("the approval was issued against %s, the target is now %s"
                       % (values["baseline"][:10], target_now[:10]))
@@ -127,6 +143,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--precheck-dir", required=True)
     parser.add_argument("--target", required=True)
+    parser.add_argument("--remote", help="when given, the target's current tip is read from this "
+                                         "remote and the write is pushed to it with a lease. A landing "
+                                         "that needs a local branch cannot run from a fresh checkout, "
+                                         "which is where it runs")
     parser.add_argument("--upstream", required=True)
     parser.add_argument("--prepare", action="store_true",
                         help="create and hold the merge, print its sha, move nothing")
@@ -144,7 +164,7 @@ def main():
     values, reason = approved(args.precheck_dir)
     if values is None:
         return refuse(reason)
-    target_now, reason = check_approval(values, args.target, args.upstream)
+    target_now, reason = check_approval(values, args.target, args.upstream, remote=args.remote)
     if reason:
         return refuse(reason)
 
@@ -164,6 +184,7 @@ def main():
         git("update-ref", HOLD, merge)
         print("landed-merge=%s" % merge)
         print("landed-lease=%s" % target_now)
+        print("landed-target=%s" % args.target)
         print("PREPARED: %s (tree %s, first parent %s, second parent %s); the gate runs on this sha"
               % (merge, values["tree"][:10], values["candidate"][:10], args.upstream[:10]))
         return 0
@@ -184,17 +205,31 @@ def main():
                       % (held_tree[:10], held_first[:10], held_second[:10]))
     if not contains_old(held):
         return refuse("the merge does not contain the target's current tip %s" % target_now[:10])
-    updated = git("update-ref", args.target, held, target_now, check=False)
-    if updated.returncode != 0:
-        return refuse("the ref moved under us: %s" % updated.stderr.strip())
-    landed = git("rev-parse", args.target).stdout.strip()
-    if landed != args.commit:
-        return refuse("the ref moved to %s, not to %s" % (landed[:10], args.commit[:10]))
+    if args.remote:
+        # The compare-and-swap happens at the remote, against the value it reported a moment ago. Then the
+        # readback asks the remote again: a local ref is not evidence of what the branch now is.
+        pushed = git("push", "--force-with-lease=%s:%s" % (args.target, target_now), args.remote,
+                     "%s:%s" % (held, args.target), check=False)
+        if pushed.returncode != 0:
+            return refuse("the remote refused the push: %s" % pushed.stderr.strip())
+        landed, why = remote_tip(args.remote, args.target)
+        if landed is None:
+            return refuse(why)
+        if landed != args.commit:
+            return refuse("the remote is at %s, not %s" % (landed[:10], args.commit[:10]))
+    else:
+        updated = git("update-ref", args.target, held, target_now, check=False)
+        if updated.returncode != 0:
+            return refuse("the ref moved under us: %s" % updated.stderr.strip())
+        landed = git("rev-parse", args.target).stdout.strip()
+        if landed != args.commit:
+            return refuse("the ref moved to %s, not to %s" % (landed[:10], args.commit[:10]))
     git("update-ref", "-d", HOLD, check=False)
     print("landed-merge=%s" % landed)
     print("landed-lease=%s" % target_now)
-    print("LANDED: %s is now %s (was %s, tree %s)" % (args.target, landed, target_now,
-                                                      values["tree"][:10]))
+    print("LANDED: %s is now %s (was %s, tree %s)%s" % (args.target, landed, target_now,
+                                                       values["tree"][:10],
+                                                       " on the remote" if args.remote else ""))
     return 0
 
 

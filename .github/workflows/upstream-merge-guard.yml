@@ -286,21 +286,27 @@ jobs:
           # The run is chosen by what it approved, not by when it ran: an approval for another candidate
           # is not an approval for this landing, and two targets with the same old sha would otherwise both
           # accept it. `read-approved-tree.py` is the same reader the precheck summary uses.
+          # The tip is whatever the remote says it is: a fresh checkout has no local branch by that name.
+          target_sha=$(git ls-remote "origin" "$TARGET_REF" 2>/dev/null | awk '{print $1}')
+          test -n "$target_sha" || { echo "::error::cannot read $TARGET_REF from the remote"; exit 1; }
           run_id=""
           for candidate_run in $(gh run list --workflow upstream-merge-guard.yml --status success \
                                    --limit 40 --json databaseId --jq '.[].databaseId' 2>/dev/null); do
             rm -rf precheck && mkdir -p precheck
             gh run download "$candidate_run" -n upstream-merge-guard-precheck -D precheck 2>/dev/null || continue
             if python3 scripts/ci/read-approved-tree.py --precheck-dir precheck --candidate "$CANDIDATE" \
-                 --target "$TARGET_REF" --upstream "$UPSTREAM" > /dev/null 2>&1; then
+                 --target-ref "$TARGET_REF" --target-sha "$target_sha" --upstream "$UPSTREAM" > /dev/null 2>&1; then
               run_id="$candidate_run"
               echo "precheck_run=$candidate_run approved candidate $CANDIDATE" | tee guard-land.log
               break
             fi
           done
           test -n "$run_id" || { echo "::error::no successful precheck approved this candidate for $TARGET_REF"; exit 1; }
+          : "${LAND_TOKEN:?preparing a landing needs a token to read the target's tip; set JIEJIEBOX_LAND_TOKEN}"
+          remote_url="https://x-access-token:${LAND_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           python3 scripts/ci/land-approved-merge.py --prepare \
-            --precheck-dir precheck --target "$TARGET_REF" --upstream "$UPSTREAM" 2>&1 | tee -a guard-land.log
+            --precheck-dir precheck --target "$TARGET_REF" --remote "$remote_url" \
+            --upstream "$UPSTREAM" 2>&1 | tee -a guard-land.log
           merge=$(sed -n 's/^landed-merge=//p' guard-land.log | tail -1)
           lease=$(sed -n 's/^landed-lease=//p' guard-land.log | tail -1)
           test -n "$merge" && test -n "$lease" || { echo "::error::prepare printed no merge/lease"; exit 1; }
@@ -327,15 +333,14 @@ jobs:
           : "${LAND_TOKEN:?landing needs a token with write access; set the JIEJIEBOX_LAND_TOKEN secret}"
           # --commit refuses any sha but the held one, re-checks that the target's tip is still the leased
           # value, and re-checks that the merge contains it: a lease alone would let a swap drop history.
+          # --commit pushes with the lease and reads the result back FROM the remote: a local ref is not
+          # evidence of what the branch now is, and a fresh checkout may not have one at all.
           python3 scripts/ci/land-approved-merge.py --commit "$MERGE" \
-            --precheck-dir precheck --target "$TARGET_REF" --upstream "$UPSTREAM" 2>&1 | tee -a guard-land.log
-          branch="${TARGET_REF#refs/heads/}"
-          remote="https://x-access-token:${LAND_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          git push --force-with-lease="refs/heads/${branch}:${LEASE}" "$remote" "${MERGE}:refs/heads/${branch}" \
-            2>&1 | tee -a guard-land.log
-          landed=$(git rev-parse "$TARGET_REF")
-          test "$landed" = "$MERGE" || { echo "::error::the local ref is $landed, not $MERGE"; exit 1; }
-          echo "LANDED $landed"
+            --precheck-dir precheck --target "$TARGET_REF" --remote "$remote_url" \
+            --upstream "$UPSTREAM" 2>&1 | tee -a guard-land.log
+          landed=$(git ls-remote "$remote_url" "$TARGET_REF" | awk '{print $1}')
+          test "$landed" = "$MERGE" || { echo "::error::the remote is at $landed, not $MERGE"; exit 1; }
+          echo "LANDED $landed (read back from the remote)"
 
       - name: Upload the merge evidence
         if: always()

@@ -61,6 +61,8 @@ def main():
     parser.add_argument("--target-ref", help="the ref this landing moves. When given, the approval must "
                                              "name that same ref: two branches with the same tip are not "
                                              "the same branch")
+    parser.add_argument("--target-sha", help="the target's current tip, when the caller already read it from "
+                                             "the remote and there is no local ref to resolve")
     parser.add_argument("--target", help="the target branch's CURRENT tip. When given, the approval must "
                                          "have been issued against that same baseline: an approval for a "
                                          "branch that has moved since is not an approval for this write")
@@ -95,7 +97,11 @@ def main():
               % (", ".join(upstream[:10] for upstream in upstreams), args.upstream[:10]), file=sys.stderr)
         return 1
     baselines = BASELINE.findall(text)
-    if args.target and not re.match(r"^[0-9a-f]{40}$", args.target):
+    if args.target_sha:
+        # A fresh checkout has no local branch to resolve, so the caller may pass the tip it read from the
+        # remote. That is the value the artifact's premerge-base has to match either way.
+        args.target = args.target_sha
+    elif args.target and not re.match(r"^[0-9a-f]{40}$", args.target):
         # A ref is a legitimate argument: resolve it here rather than making every caller do it, because
         # the caller that forgot is the one that compared "refs/heads/testing" against a sha and refused.
         resolved = subprocess.run(("git", "rev-parse", "--verify", "--quiet", args.target + "^{commit}"),
