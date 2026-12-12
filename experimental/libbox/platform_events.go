@@ -255,7 +255,30 @@ func NewPlatformEvents(server *CommandServer) *PlatformEvents {
 // Level 20 is ignored by the shared policy on purpose. If the app wants the transition it should
 // report SetAppForeground / SetScreenOn from the lifecycle and display callbacks that own that fact,
 // not derive it from a memory callback whose delivery is not guaranteed.
+// recordFact writes one line for a platform fact that ARRIVED.
+//
+// # Why the sink logs and the policy does not
+//
+// The policy's job is to turn facts into actions, and it is deliberately logger-free so a unit test can drive it
+// without one. What cannot be reconstructed afterwards is the ORDER the platform delivered the facts in:
+// Android sends them from the trim callback, the activity lifecycle and the screen broadcast, on different
+// threads, and neither the client nor this package used to record a line. PW08's remaining half is that order.
+//
+// It is a debug line and nothing else: no state, no branch, no early return. A fact whose delivery is invisible
+// is a fact nobody can check.
+func (e *PlatformEvents) recordFact(what string, value any) {
+	if e == nil || e.service == nil {
+		return
+	}
+	log := e.service.Logger()
+	if log == nil {
+		return
+	}
+	log.Debug("platform: ", what, value)
+}
+
 func (e *PlatformEvents) MemoryTrim(level int32) {
+	e.recordFact("memory trim level=", level)
 	e.policy.MemoryTrim(runtimecoord.TrimLevel(level))
 }
 
@@ -265,6 +288,7 @@ func (e *PlatformEvents) MemoryTrim(level int32) {
 // the background", and a single boolean cannot represent it. This fact never stops the tunnel
 // carrying traffic for whatever is in front; its effect is on when the wake nudge may run.
 func (e *PlatformEvents) SetAppForeground(foreground bool) {
+	e.recordFact("app foreground=", foreground)
 	e.policy.SetAppForeground(foreground)
 }
 
@@ -283,6 +307,7 @@ func (e *PlatformEvents) SetAppForeground(foreground bool) {
 // here and retire the Doze-driven pause/wake on the Android client in the same change, or leave the
 // device axis entirely to the old path and report only the app and memory facts here.
 func (e *PlatformEvents) SetScreenOn(on bool) {
+	e.recordFact("screen on=", on)
 	e.policy.SetScreenOn(on)
 }
 
@@ -291,6 +316,7 @@ func (e *PlatformEvents) SetScreenOn(on bool) {
 // It is the strongest of the lifecycle facts: the device just became usable, which is the event the
 // WireGuard wake nudge exists for.
 func (e *PlatformEvents) ReportDeviceWake() {
+	e.recordFact("device wake", "")
 	e.policy.DeviceWake()
 }
 

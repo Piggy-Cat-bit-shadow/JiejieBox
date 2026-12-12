@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	logger "github.com/sagernet/sing/common/logger"
 	"context"
 	"encoding/json"
 	"net/netip"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-box/common/networkquality"
 	"github.com/sagernet/sing-box/common/runtimecoord"
@@ -21,7 +23,6 @@ import (
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/experimental/deprecated"
 	"github.com/sagernet/sing-box/experimental/locale"
-	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/protocol/group"
 	"github.com/sagernet/sing-box/protocol/tun"
@@ -432,6 +433,25 @@ func (s *StartedService) SetOOMKillerOptions(enabled bool, killerDisabled bool, 
 // The read takes serviceAccess because both flags are written by SetOOMKillerOptions and by the
 // constructor. A platform callback is off the main thread by contract, so the brief lock is not on a
 // UI path.
+// Logger returns the service's own logger, or nil before the factory exists.
+//
+// It exists for the callers that see a PLATFORM fact arrive and need to record that they saw it - the libbox
+// platform sink being the one that matters, because a delivery order is only observable if somebody writes it
+// down. Returning nil rather than a no-op keeps the caller's guard honest: "no logger yet" is a state, not a
+// logger that silently drops everything.
+func (s *StartedService) Logger() logger.Logger {
+	if s == nil || s.ctx == nil {
+		return nil
+	}
+	// The factory is registered in the service's context, the same lookup the instance uses when it builds one:
+	// there is no second owner of it that could get out of step.
+	factory := service.FromContext[log.Factory](s.ctx)
+	if factory == nil {
+		return nil
+	}
+	return factory.Logger()
+}
+
 func (s *StartedService) DestructiveReleaseAuthorized() bool {
 	s.serviceAccess.Lock()
 	defer s.serviceAccess.Unlock()
