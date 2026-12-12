@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -282,22 +283,41 @@ func parseURLHost(serverURL string) (string, error) {
 	return "", E.New("unsupported host in ", serverURL)
 }
 
-// TestTheProductionURLTestOutboundCarriesTheDownloadWhileItsRoundIsParked is the same interleaving through
-// the objects production actually uses.
+// TestTheProductionURLTestOutboundCarriesTheDownloadWhileItsRoundIsParked is the interleaving through the
+// objects production actually uses, with the timeout and the retry on the same path.
 //
-// # What R27 said about the first version, and what this changes
+// # What R27 and R28 changed
 //
-// The first version called `URLTestGroup.Select` from its own outbound adapter and assigned
-// `ruleSet.httpClient` by hand. Both are shortcuts past the code under test: the production path is
-// `URLTest.DialContext` on an outbound built by `group.NewURLTest`, and a rule set that builds its own
-// transport in `StartContext`. So this version builds the outbound, starts it, drives its round through
-// the exported `CheckOutboundsHealth`, and lets the rule set create its transport through the manager that
-// installs the detour.
+// R27: the first version called `URLTestGroup.Select` from its own adapter and assigned
+// `ruleSet.httpClient`, so neither `URLTest.DialContext` nor the rule set's own transport initialisation was
+// on the path. Both are back - the outbound comes from `group.NewURLTest` and the client from
+// `StartContext`.
+//
+// R28: two weaknesses in that version. The rules it asserted could have been the ones `StartContext`
+// restored at startup, and the barrier's release proved only that the round ended, not that a timeout
+// happened. So the server now counts every request, holds the FIRST one past the caller's deadline, and
+// answers the retry with a different rule set: the assertions are that the first attempt failed, that the
+// request had already arrived while the round was parked, and that the retry's rules replaced the first.
 func TestTheProductionURLTestOutboundCarriesTheDownloadWhileItsRoundIsParked(t *testing.T) {
-	payload := writeRuleSetPayload(t, "10.0.0.0/8")
-	ruleSetServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+	firstPayload := writeRuleSetPayload(t, "10.0.0.0/8")
+	retryPayload := writeRuleSetPayload(t, "192.168.0.0/16")
+	var requests atomic.Int32
+	var stall atomic.Bool
+	ruleSetServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		requests.Add(1)
+		if stall.Load() {
+			select {
+			case <-request.Context().Done():
+			case <-time.After(2 * time.Second):
+			}
+			return
+		}
 		writer.Header().Set("Content-Type", "application/octet-stream")
-		_, _ = writer.Write(payload)
+		if requests.Load() == 1 {
+			_, _ = writer.Write(firstPayload)
+			return
+		}
+		_, _ = writer.Write(retryPayload)
 	}))
 	t.Cleanup(ruleSetServer.Close)
 	probeServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
@@ -311,8 +331,8 @@ func TestTheProductionURLTestOutboundCarriesTheDownloadWhileItsRoundIsParked(t *
 		probeRelease: make(chan struct{}),
 	}
 
-	// The REAL URL-test outbound, over the member, built by the same constructor the configuration uses.
-	// The manager has to exist first: NewURLTest reads it from the context to collect its members.
+	// The REAL URL-test outbound over the member, built by the constructor the configuration uses. The
+	// manager has to exist first: NewURLTest reads it from the context to collect its members.
 	baseCtx := ruleSetArtifactContext(t)
 	baseCtx = service.ContextWithPtr(baseCtx, urltest.NewHistoryStorage())
 	manager := &singleMemberManager{tag: "probe-group",
@@ -325,12 +345,13 @@ func TestTheProductionURLTestOutboundCarriesTheDownloadWhileItsRoundIsParked(t *
 		})
 	require.NoError(t, err)
 	manager.group = urlTestOutbound
-	// NewURLTest returns the outbound interface; the lifecycle is on the concrete type behind it.
+
 	// The concrete surface the production wrapper offers a diagnostics caller.
 	type urlTestSurface interface {
 		Start(adapter.StartStage, *adapter.Scope) error
 		Close() error
 		CheckOutboundsHealth(ctx context.Context, force bool)
+		HealthSnapshot() group.HealthSnapshot
 	}
 	started := urlTestOutbound.(urlTestSurface)
 	require.NoError(t, started.Start(adapter.StartStateStart, nil))
@@ -340,18 +361,18 @@ func TestTheProductionURLTestOutboundCarriesTheDownloadWhileItsRoundIsParked(t *
 	transportManager := &detourTransportManager{manager: manager}
 	ctx := detourContext(t, transportManager)
 
-	// The rule set is built and STARTED, so its own StartContext creates the transport, resolves the
-	// detour and installs the client. Nothing here assigns httpClient.
+	// The rule set is BUILT AND STARTED, so its own StartContext creates the transport, resolves the detour
+	// and installs the client. Nothing here assigns httpClient.
 	ruleSet := newDetourRuleSet(t, ctx, ruleSetServer.URL+"/rules.rs", option.RemoteRuleSet{
 		URL:            ruleSetServer.URL + "/rules.rs",
 		DownloadDetour: "probe-group",
 	})
-	startContext := adapter.NewHTTPStartContext()
-	require.NoError(t, ruleSet.StartContext(ctx, startContext),
+	require.NoError(t, ruleSet.StartContext(ctx, adapter.NewHTTPStartContext()),
 		"the rule set must build its transport through its own entry point")
 	require.NotNil(t, ruleSet.httpClient, "StartContext installs the client")
 	require.Equal(t, []string{"probe-group"}, transportManager.seenTags,
 		"the rule set asked the manager for the detour it was configured with")
+	before := requests.Load()
 
 	// Park the outbound's first round on the member's probe dial.
 	roundDone := make(chan struct{})
@@ -370,28 +391,43 @@ func TestTheProductionURLTestOutboundCarriesTheDownloadWhileItsRoundIsParked(t *
 	default:
 	}
 
-	// Now the download, through the outbound's own DialContext.
-	fetched := make(chan error, 1)
-	go func() { fetched <- ruleSet.fetch(ctx, true) }()
+	// First attempt: the server holds it past the caller's deadline, so it fails for the reason a retry
+	// exists - and it fails while the round is still parked.
+	stall.Store(true)
+	shortCtx, shortCancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer shortCancel()
+	firstErr := ruleSet.fetch(shortCtx, true)
+	require.Error(t, firstErr, "the first attempt must fail: the server held it past the deadline")
+	require.Greater(t, requests.Load(), before,
+		"not one request reached the server: the download never went through the outbound's dialer")
 	select {
-	case err := <-fetched:
-		require.NoError(t, err,
-			"the download must complete through the production outbound while its round is parked")
-		require.True(t, ruleSetRemoteMatches(t, ruleSet, "10.1.2.3"), "the download's bytes are the live rules")
-	case <-time.After(5 * time.Second):
-		t.Fatal("the download waited on the outbound's first measurement")
+	case <-roundDone:
+		t.Fatal("the round finished while the first attempt was in flight: it was not parked for this")
+	default:
 	}
 
+	// Retry on the same path, and the answer is DIFFERENT - so "the retry's rules are live" is a claim about
+	// a change, not about whatever was loaded at startup.
+	stall.Store(false)
+	require.NoError(t, ruleSet.fetch(ctx, true), "the retry must succeed while the round is still parked")
+	require.True(t, remoteRuleSetMatches(t, ruleSet, "192.168.1.1"),
+		"the retry's bytes are the live rules")
+	require.False(t, remoteRuleSetMatches(t, ruleSet, "10.1.2.3"),
+		"the first rule set must be gone: otherwise this proves only that some rules exist, not that the "+
+			"retry replaced them")
+	require.GreaterOrEqual(t, requests.Load(), before+2,
+		"two attempts must mean two requests reaching the server")
+
+	// Release the round and let it finish, so the round's ending is observed rather than assumed.
 	close(member.probeRelease)
 	select {
 	case <-roundDone:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the released round did not finish")
 	}
+	snapshot := started.HealthSnapshot()
+	require.NotEmpty(t, snapshot.Selected,
+		"after the release the round must have selected a member, so the parked state above was a state and "+
+			"not a guess")
 	_ = ruleSet.Close()
-}
-
-func ruleSetRemoteMatches(t *testing.T, ruleSet *RemoteRuleSet, address string) bool {
-	t.Helper()
-	return remoteRuleSetMatches(t, ruleSet, address)
 }
