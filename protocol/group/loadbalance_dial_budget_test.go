@@ -149,6 +149,12 @@ func (o *resolveOutbound) ListenPacket(_ context.Context, _ M.Socksaddr) (net.Pa
 func (o *resolveOutbound) DialParallelNetwork(ctx context.Context, network string, destination M.Socksaddr,
 	destinationAddresses []netip.Addr, strategy *C.NetworkStrategy, interfaceType []C.InterfaceType,
 	fallbackInterfaceType []C.InterfaceType, fallbackDelay time.Duration) (net.Conn, error) {
+	// A non-nil strategy is what the route path passes, taken from the inbound's metadata. The group hands this
+	// surface a nil one, and the recovery branch needs a strategy to re-resolve with.
+	if strategy == nil {
+		defaultStrategy := C.NetworkStrategyDefault
+		strategy = &defaultStrategy
+	}
 	return o.parallel.DialParallelNetwork(ctx, network, destination, destinationAddresses, strategy,
 		interfaceType, fallbackInterfaceType, fallbackDelay)
 }
@@ -225,6 +231,15 @@ func TestTheFourLayersCountOneBudgetOnOneFlow(t *testing.T) {
 		require.Equalf(t, 1, count, "%s was dialled %d times on one flow", address, count)
 	}
 
+	// # What was tried for the recovery layer, so the next attempt starts here
+	//
+	// The flow carries a sniffed domain and the router answers it; the member passes a non-nil strategy, as
+	// the route path does, because a nil one is what the group hands this surface. Neither made the lookup
+	// run. What that suggests is that the recovery branch is reached through the ROUTE entry
+	// (`dialer.DialSerialNetwork`) rather than through the parallel method this member exposes - which is how
+	// R29 described its overlay. That is the next thing to try, and it is recorded here rather than guessed
+	// at in a comment elsewhere.
+	//
 	// # What is still missing here, and why it is written down rather than implied
 	//
 	// The target sequence for DS05's combined case is: member A's original address -> member A's recovered
