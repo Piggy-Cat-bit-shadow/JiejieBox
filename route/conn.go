@@ -77,6 +77,8 @@ type ConnectionManager struct {
 	// time up to drainSweepMaxInterval. See scheduleDrainSweepLocked.
 	sweepBackoff int
 	closed       atomic.Bool
+	// closeOnce makes Close idempotent; see the comment there for why two callers exist.
+	closeOnce sync.Once
 	// disposal owns the physical close of every connection that has already left the tracked
 	// set. One worker per manager; pending counts objects not yet physically closed, so
 	// shutdown waits on a number rather than on a goroutine set. See stageDisposals.
@@ -205,10 +207,10 @@ func (m *ConnectionManager) Start(stage adapter.StartStage, scope *adapter.Scope
 		}
 		m.growth = resourceguard.NewGrowthBudget(resourceguard.DefaultGrowthConfig(), pressure)
 	}
-	scope.Add(func() error {
-		m.CloseAll()
-		return nil
-	})
+	// The FULL shutdown, not CloseAll: the summaries and the pending-observation settlement live in Close, and a
+	// scope close is the only teardown a real tunnel ever performs. Calling CloseAll here closed the flows and then
+	// reported nothing about them, which is indistinguishable from a tunnel that carried no traffic at all.
+	scope.Add(m.Close)
 	return nil
 }
 
@@ -300,6 +302,14 @@ func (m *ConnectionManager) UploadRate() int64 {
 }
 
 func (m *ConnectionManager) Close() error {
+	// Idempotent, because two things may close a manager: the scope drain that owns teardown, and an explicit
+	// teardown path. Running the sequence twice would settle observations that are already settled and print
+	// the summaries twice, which would look like two tunnel lifetimes in the log.
+	first := false
+	m.closeOnce.Do(func() { first = true })
+	if !first {
+		return nil
+	}
 	// Order matters: mark closed so a sweep in flight will not reschedule itself, then close the
 	// dial setup gate so no in-flight dial can still establish and no later dial can start, then
 	// stop the timer, and only then tear the connections down. A timer that fired after this
@@ -356,7 +366,11 @@ func (m *ConnectionManager) Close() error {
 		}
 		// The half-close observation summary, on the same terms: one line, only when the mechanism
 		// actually ran, so a phone run reports it without any instrumentation of its own.
-		if snapshot := m.HalfCloseDiagnostics(); snapshot.Observed > 0 {
+		// Counted, not just observed: a tunnel whose every flow was unarmable (skipped > 0, observed 0) used to
+		// print nothing at all, which reads exactly like a tunnel that carried no traffic. The skip reasons are
+		// what distinguish them, so they have to reach the log.
+		if snapshot := m.HalfCloseDiagnostics(); snapshot.Observed > 0 ||
+			snapshot.SkippedUnarmable > 0 || snapshot.SkippedUnobservable > 0 {
 			m.logger.Info(snapshot.HalfCloseSummary())
 		}
 	}
