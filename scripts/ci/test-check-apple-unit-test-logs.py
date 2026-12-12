@@ -22,6 +22,9 @@ PASSED = 0
 FAILED = 0
 
 GOOD_SUMMARY = "Test Suite 'All tests' passed at 2026-12-11 12:00:00.000\n\t Executed %d tests, with %d failures (0 unexpected) in 1.234 (1.234) seconds\n"
+#: The OTHER summary XCTest prints, and the one R7 caught this gate mis-reading.
+SKIP_SUMMARY = ("Test Suite 'All tests' passed at 2026-12-11 12:00:00.000\n"
+                "\t Executed %d tests, with %d tests skipped and %d failures (0 unexpected) in 1.234 (1.234) seconds\n")
 BUILD_FAILURE = "error: no such module 'Foundation'\n** BUILD FAILED **\n"
 
 
@@ -45,9 +48,11 @@ def write_case(directory, logs, exits):
             handle.write(content + "\n")
 
 
-def run(directory):
-    result = subprocess.run([PYTHON, TOOL, "--logs", directory, "--quiet"],
-                            capture_output=True, text=True)
+def run(directory, quiet=True):
+    command = [PYTHON, TOOL, "--logs", directory]
+    if quiet:
+        command.append("--quiet")
+    result = subprocess.run(command, capture_output=True, text=True)
     return result.returncode, result.stdout + result.stderr
 
 
@@ -120,6 +125,33 @@ def main():
                    {"screen-state": "0"})
         code, output = run(directory)
     check("a recorded skip does not fail the gate", code == 0, output.strip()[-400:])
+
+    # 8. R7's finding, in the form it arrived. A suite that skips anything prints EVERY summary with
+    #    the skip clause, so a regex that only knows the plain shape matches no line at all: the
+    #    executed count fell back to a per-class line and the failure count stayed 0. These two cases
+    #    pin both halves - the shape is read, and a failure inside it is still a failure.
+    with tempfile.TemporaryDirectory() as directory:
+        green(directory)
+        write_case(directory, {"subscription-usage": SKIP_SUMMARY % (66, 5, 0)},
+                   {"subscription-usage": "0"})
+        code, output = run(directory)
+    check("a skip-carrying summary with no failures passes", code == 0, output.strip()[-400:])
+
+    def skip_failure(directory):
+        write_case(directory, {"subscription-usage": SKIP_SUMMARY % (66, 5, 2)},
+                   {"subscription-usage": "0"})
+    case("a skip-carrying summary WITH failures fails the gate", skip_failure, "test(s) failed")
+
+    # 9. The count must be XCTest's own, not a grep of the word "skipped": the real log has five
+    #    per-test skip lines plus three summary lines carrying the clause, and the gate reported 13.
+    with tempfile.TemporaryDirectory() as directory:
+        green(directory)
+        log_text = "".join("Test Case '-[X test%d]' skipped (0.001 seconds).\n" % index
+                           for index in range(5)) + SKIP_SUMMARY % (66, 5, 0)
+        write_case(directory, {"subscription-usage": log_text}, {"subscription-usage": "0"})
+        code, output = run(directory, quiet=False)
+    check("the skip count is XCTest's number, not the word count",
+          code == 0 and " 5 " in output, output.strip()[-400:])
 
     print()
     print("%d passed, %d failed" % (PASSED, FAILED))
