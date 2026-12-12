@@ -45,7 +45,9 @@ jobs:
           git init --quiet sing-tun
           cd sing-tun
           git remote add origin https://github.com/Piggy-Cat-bit-shadow/sing-tun.git
-          git fetch --quiet --depth 1 origin '${{ inputs.singtun_ref }}'
+          # NOT --depth 1: a shallow fetch of an arbitrary commit sha is refused by the remote, and the whole point of
+          # this input is to name an exact revision rather than a branch tip.
+          git fetch --quiet origin '${{ inputs.singtun_ref }}'
           git checkout --quiet FETCH_HEAD
           echo "checked out $(git rev-parse HEAD)"
           echo "module $(head -1 go.mod)"
