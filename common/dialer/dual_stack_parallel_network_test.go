@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"sync"
 	"testing"
 	"time"
 
@@ -104,11 +105,44 @@ type parallelProductionChain struct {
 // those tests exercise.
 type candidateDialer struct {
 	*capabilityLeaf
+
+	// What the last attempt was handed. The interface fallback happens inside the transport (it binds a
+	// socket), so the only thing this package can observe - and the only thing it can break - is whether
+	// the caller's lists and delay arrive here at all.
+	attemptAccess   sync.Mutex
+	attempts        int
+	attemptPrimary  []C.InterfaceType
+	attemptFallback []C.InterfaceType
+	attemptDelay    time.Duration
+}
+
+type attemptInterface struct {
+	primary  []C.InterfaceType
+	fallback []C.InterfaceType
+	delay    time.Duration
+}
+
+func (d *candidateDialer) attemptCalls() int {
+	d.attemptAccess.Lock()
+	defer d.attemptAccess.Unlock()
+	return d.attempts
+}
+
+func (d *candidateDialer) lastAttemptInterface() attemptInterface {
+	d.attemptAccess.Lock()
+	defer d.attemptAccess.Unlock()
+	return attemptInterface{primary: d.attemptPrimary, fallback: d.attemptFallback, delay: d.attemptDelay}
 }
 
 // DialParallelInterface routes one SCHEDULED attempt to the transport. This is the method the
 // scheduler calls per candidate, and it is the only thing the parallel surface adds.
 func (d *candidateDialer) DialParallelInterface(ctx context.Context, network string, destination M.Socksaddr, strategy *C.NetworkStrategy, interfaceType []C.InterfaceType, fallbackInterfaceType []C.InterfaceType, fallbackDelay time.Duration) (net.Conn, error) {
+	d.attemptAccess.Lock()
+	d.attempts++
+	d.attemptPrimary = interfaceType
+	d.attemptFallback = fallbackInterfaceType
+	d.attemptDelay = fallbackDelay
+	d.attemptAccess.Unlock()
 	return d.inner.DialContext(ctx, network, destination)
 }
 
