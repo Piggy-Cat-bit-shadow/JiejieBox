@@ -4,8 +4,8 @@
 - 本页：施工窗口按计划书 §12.1 替换的**当前口径**。旧 12-11 复核文件保留为历史入口，不覆盖原始证据。
 - 候选：内核分支 `debt/historical-debt-closeout`（自 `testing` 切出，**尚未合并回去**；2026-12-12 最终 tip 见 `05-入口` 同级的 `01-执行状态-STATUS.md`），Apple 客户端 pin `b56aaf78`、Android 客户端 pin `12ba0aef`、发布 pin 未前移
 - 读回：`git rev-parse HEAD` 与 `git rev-parse HEAD:<本文件>` 的当前值记在交付入口 `01-执行状态-STATUS.md`（那张表由脚本从仓库状态生成，不会与本页脱节）。本页只保证**内容**与结论一致
-- 结论（R38 裁定回填后）：176 条复核内 **110 CLOSED / 16 WAIVED_NO_HOST / 23 BLOCKED_BY_INTEGRATION / 2 VERIFY / 5 OPEN / 0 DECIDE / 17 DEFERRED_0.1.62 / 3 OTHER_WINDOW**；加 77 条 12-07 原已闭 = **187/253**。
-  （R11 关掉 `AP01`、`OB12`、`A13`、`C04` 四项；**R26 关掉 `RT07`**、**R29 关掉 `MH07`**、**R37 关掉 `DS05`**、**R38 关掉 `A10`/`AP10`**；`T02`、`T06`、`T08`、`C01`、`NEW-E-05` 仍 OPEN，逐条见 §「R11 裁定回填」与 §「R25 本机判据补测」。）
+- 结论（R40 裁定回填后）：176 条复核内 **111 CLOSED / 15 WAIVED_NO_HOST / 23 BLOCKED_BY_INTEGRATION / 2 VERIFY / 5 OPEN / 0 DECIDE / 17 DEFERRED_0.1.62 / 3 OTHER_WINDOW**；加 77 条 12-07 原已闭 = **188/253**。
+  （R11 关掉 `AP01`、`OB12`、`A13`、`C04` 四项；**R26 关掉 `RT07`**、**R29 关掉 `MH07`**、**R37 关掉 `DS05`**、**R38 关掉 `A10`/`AP10`**、**R40 关掉 `PW08`**；`T02`、`T06`、`T08`、`C01`、`NEW-E-05` 仍 OPEN，逐条见 §「R11 裁定回填」与 §「R25 本机判据补测」。）
 （R5 曾把 `L06` 退回 VERIFY、`OB12` 退回 OPEN；`L06` 已按 R6 补齐真实端点 busy 格并重新 CLOSED；`OB12` 由 **R11 裁定关闭**，历史 owner 席位照实保留。剩下五项 OPEN 是 `T02`、`T06`、`T08`、`C01`、`NEW-E-05`，理由逐条见 §OPEN。）
 
 ## 与 12-11 口径的差异（第一窗口的七条）
@@ -72,7 +72,7 @@ macOS-only 构建**通过**：run 48829664798 与 48832251341（`f41472c02`）�
 
 | key | 原因 | 下一动作 |
 | --- | --- | --- |
-| `g12-rspw/PW08` | Go 侧收敛已证；缺 Android 真实投递顺序日志 | 真机/模拟器出现后抓 `adb logcat`，落 `evidence/fix-l1/g12-rspw/PW08/android-order.log`；六件套见 `evidence/WAIVED-six-piece-2026-12-12.md` |
+| `g12-rspw/PW08` | **R40 裁定 CLOSED**。①Go 侧收敛表 9 种顺序（含模拟器实际投递的`关屏→转后台→回前台→开屏→trim`）；②客户端在**跨越进核心的那一刻**留证：`trim.callback`（系统送到）/`trim.invoke`（原等级交给 libbox）/`trim.return`（成功），带 pid 与单调时钟；③Android 16 x86_64 模拟器实测：`trim_level_before=0` 时 `RUNNING_LOW` 注入 `rc=0`，客户端收到 10 并原值投递；④**debug 构建限定**（`BuildConfig.DEBUG`，release 折叠掉），复跑入口为 `scripts/ci/pw08-android-order.sh` | 设备实测顺序与投递成功均在原始 logcat 中 | 无（trim 为 **shell 注入**，非系统内存压力；APK 为 x86_64 debug，未重建核心、未改发布 pin） | **CLOSED**（R40） |
 | `g9-stqmh/MH03` | 已拆：FakeIP 半 CLOSED（反例 + 红对照 + 31 例绿）；Apple UI 半缺 macOS | `MH03-AppleUI` 单列，等 macOS |
 | `g15-h/NEW-H-03` | 缺 ≥2 网卡 Linux 宿主；只有源码锚点 | 六件套已登记；宿主出现后跑 wire witness。**未**用 WSL 顶替（合成网卡证明不了真机线序） |
 
