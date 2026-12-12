@@ -166,6 +166,21 @@ jobs:
           grep -Eq '^--- PASS' darwin-targeted.log || { echo "FAIL: the targeted tests did not run" >&2; exit 1; }
           echo "PASS: the T06 park/timer tests ran on Darwin"
 
+      - name: Open a real utun and carry a UDP flow (the native fixture on Darwin)
+        working-directory: sing-tun
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The native fixture opens a real utun adapter and carries a UDP flow through the stack: the platform path a
+          # memory device cannot exercise. One subtest, named in full, so the evidence is that exact case.
+          go test -count=1 -v -timeout 600s \
+            -run 'TestGoKernelPacketWriteAfterClose/gso=false/memory=false/ipv6=false' . 2>&1 | tee darwin-native.log
+          grep -Eq '^=== RUN   TestGoKernelPacketWriteAfterClose/gso=false/memory=false/ipv6=false' darwin-native.log \
+            || { echo 'FAIL: the native subtest did not run' >&2; exit 1; }
+          grep -Eq '^--- PASS: TestGoKernelPacketWriteAfterClose ' darwin-native.log \
+            || { echo 'FAIL: the native subtest did not pass' >&2; exit 1; }
+          echo 'PASS: the native utun fixture opened and the UDP flow ran on Darwin'
+
       - name: Upload the Darwin log
         if: always()
         uses: actions/upload-artifact@v4
