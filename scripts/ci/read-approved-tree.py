@@ -22,6 +22,7 @@ import sys
 CANDIDATE = re.compile(r"^premerge-candidate=([0-9a-f]{40})$", re.MULTILINE)
 TREE = re.compile(r"^premerge-tree=([0-9a-f]{40})$", re.MULTILINE)
 APPROVED = re.compile(r"^approved-tree=([0-9a-f]{40})$", re.MULTILINE)
+BASELINE = re.compile(r"^premerge-base=([0-9a-f]{40})$", re.MULTILINE)
 UPSTREAM = re.compile(r"^premerge-upstream=([0-9a-f]{40})$", re.MULTILINE)
 
 
@@ -55,6 +56,9 @@ def main():
     parser.add_argument("--precheck-dir", required=True, help="directory the precheck artifact was unpacked into")
     parser.add_argument("--candidate", required=True, help="the commit this merge will keep as its first parent")
     parser.add_argument("--upstream", help="when given, the approval must name this upstream too")
+    parser.add_argument("--target", help="the target branch's CURRENT tip. When given, the approval must "
+                                         "have been issued against that same baseline: an approval for a "
+                                         "branch that has moved since is not an approval for this write")
     args = parser.parse_args()
 
     if not os.path.isdir(args.precheck_dir):
@@ -85,11 +89,23 @@ def main():
         print("no approval for this upstream: the artifact approved %s, the merge records %s"
               % (", ".join(upstream[:10] for upstream in upstreams), args.upstream[:10]), file=sys.stderr)
         return 1
+    baselines = BASELINE.findall(text)
+    if args.target:
+        if not baselines:
+            print("no approval for this baseline: the artifact does not say which target tip it was issued "
+                  "against, so it cannot be an approval for %s" % args.target[:10], file=sys.stderr)
+            return 1
+        if args.target not in baselines:
+            print("no approval for this baseline: the artifact approved on %s, the target is now %s"
+                  % (baselines[0][:10], args.target[:10]), file=sys.stderr)
+            return 1
     if approved and approved[0] != tree:
         print("no approval: the artifact names two different trees (%s and %s)"
               % (tree[:10], approved[0][:10]), file=sys.stderr)
         return 1
     print("approved-tree=%s" % tree)
+    if baselines:
+        print("approved-base=%s" % baselines[0])
     return 0
 
 

@@ -73,8 +73,18 @@ on:
         required: false
         type: string
       expected_tree:
-        description: 'Tree sha the pre-merge run approved (40-hex), copied from its guard-precheck-head.log artifact. Required: a merge entry that cannot name the approved tree cannot show that what it lands is what was judged.'
-        required: true
+        description: 'Deprecated: the approval is read from the precheck artifact. Left accepted so an older caller does not fail, but a hand-filled value is not an approval and the landing step ignores it.'
+        required: false
+        type: string
+      land:
+        description: 'Actually move the target branch. Without it this job only judges, which is what the rehearsal and the audit path use.'
+        required: false
+        default: false
+        type: boolean
+      target_ref:
+        description: 'Branch ref the landing moves, e.g. refs/heads/testing.'
+        required: false
+        default: refs/heads/testing
         type: string
 
 permissions:
@@ -264,19 +274,39 @@ jobs:
           { echo "merge=$merge"; echo "first_parent=$first_parent"; echo "upstream=$upstream";
             echo "range_base=$range_base"; echo "disposition=$disposition"; } | tee guard-context.log
 
-      - name: Run the formal guard (no audit mode)
+      - name: Judge the merge
         if: env.GUARD_SUBJECT == 'yes'
         run: |
           set -euo pipefail
-          # When the pre-merge run recorded the tree it approved, this refuses a merge that lands a
-          # different tree. That is the binding R14 asked for: the object that lands is the object that
-          # was judged, not an object that merely resembles it.
-          args=(--merge "$MERGE" --upstream "$UPSTREAM" --first-parent "$FIRST_PARENT"
-                --range-base "$RANGE_BASE" --disposition "$DISPOSITION")
-          if [ -n "${EXPECTED_TREE:-}" ]; then
-            args+=(--expect-tree "$EXPECTED_TREE")
-          fi
-          python3 scripts/ci/upstream-merge-guard.py "${args[@]}" 2>&1 | tee guard-merge.log
+          # The strict gates, on the merge itself. This is a check, not a write.
+          python3 scripts/ci/upstream-merge-guard.py \
+            --merge "$MERGE" --upstream "$UPSTREAM" --first-parent "$FIRST_PARENT" \
+            --range-base "$RANGE_BASE" --disposition "$DISPOSITION" 2>&1 | tee guard-merge.log
+
+      - name: Land the merge, or leave the branch where it is
+        if: env.GUARD_SUBJECT == 'yes' && inputs.land
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_REF: ${{ inputs.target_ref }}
+          LAND_TOKEN: ${{ secrets.JIEJIEBOX_LAND_TOKEN }}
+        run: |
+          set -euo pipefail
+          # R18's finding: every check so far ran after something else had already moved the branch, so a
+          # failure could only complain. This step is the write, and it is the same script the rehearsal
+          # exercises. It refuses unless the precheck artifact names this candidate AND the target tip it
+          # was issued against, and it does nothing to the ref until all of that holds.
+          : "${LAND_TOKEN:?landing needs a token with write access; set the JIEJIEBOX_LAND_TOKEN secret}"
+          remote="https://x-access-token:${LAND_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          rm -rf precheck && mkdir -p precheck
+          run_id=$(gh run list --workflow upstream-merge-guard.yml --status success --limit 20 \
+                     --json databaseId --jq '.[].databaseId' 2>/dev/null | head -1)
+          gh run download "$run_id" -n upstream-merge-guard-precheck -D precheck
+          python3 scripts/ci/land-approved-merge.py \
+            --precheck-dir precheck \
+            --merge "$MERGE" \
+            --target "$TARGET_REF" \
+            --upstream "$UPSTREAM" 2>&1 | tee guard-land.log
+          git push "$remote" "$MERGE:${TARGET_REF#refs/heads/}" 2>&1 | tee -a guard-land.log
 
       - name: Upload the merge evidence
         if: always()

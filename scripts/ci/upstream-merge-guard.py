@@ -248,6 +248,10 @@ def patch_id_inventory(first_parent, upstream):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--merge", help="the two-parent merge commit to validate")
+    parser.add_argument("--premerge-target",
+                        help="the branch the landing will move. When given, the premerge output records its "
+                             "tip as the baseline this approval was issued against, so a landing can refuse "
+                             "an approval for a branch that has moved since.")
     parser.add_argument("--premerge", metavar="PROJECT_REF",
                         help="build the prospective merge from this real product ref and judge it: the "
                              "tree is the ref's tree, the first parent is the ref, and the second parent "
@@ -312,6 +316,12 @@ def main():
         print("premerge: judging %s (tree of %s, second parent %s)"
               % (prospective[:10], resolved_project[:10], args.upstream[:10]))
         print("premerge-candidate=%s" % resolved_project)
+        baseline_code, baseline, _ = git("rev-parse", args.premerge_target) if args.premerge_target else (1, "", "")
+        if args.premerge_target:
+            if baseline_code != 0:
+                print("REFUSED: --premerge-target %s is not a revision" % args.premerge_target)
+                return 1
+            print("premerge-base=%s" % baseline.strip())
         print("premerge-tree=%s" % tree)
         print("premerge-upstream=%s" % args.upstream)
     if not args.merge:
