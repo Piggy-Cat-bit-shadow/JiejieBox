@@ -12,7 +12,8 @@
     "the mismatch an independent pre-launch review reproduced as DEP-01.",
     "",
     "`build_inputs.digest` is what keeps this honest: it hashes every tracked file the AAR build",
-    "reads (the android-core-arm64.yml path filter, minus release/, scripts/, docs/, clients/,",
+    "reads, including both workflows that compose an ABI's build (android-core-arm64.yml and",
+    "android-core-x86_64.yml), minus release/, scripts/, docs/, clients/,",
     "e2e/ and test/, which never reach the bytes). A release may ship P's bytes only while its own",
     "AAR inputs still hash to this value; the checker recomputes it on the release tree and fails",
     "when it differs.",
@@ -75,7 +76,7 @@
   },
   "build_inputs": {
     "count": 2825,
-    "digest": "9a2c76811ce77f3918a6ab07831acdc818a0874943f768ebca6bbb838627a6d6",
+    "digest": "7aa1849c1e7246d5604c7f830905a2ff8dd63d33fa7251d841df07333d7bf538",
     "selection": "The pinned release/JIEJIE_VERSION is included: the embedded version is a build input, not a display hint. Everything else follows the fail-closed selection.",
     "source_count": 2824,
     "source_digest": "32211dae30803a843e8fd1c98fceabf31f617b5d388e9323009d36311f95d2ee"
@@ -130,7 +131,7 @@
       ],
       "build_inputs": {
         "count": 2825,
-        "digest": "9a2c76811ce77f3918a6ab07831acdc818a0874943f768ebca6bbb838627a6d6",
+        "digest": "7aa1849c1e7246d5604c7f830905a2ff8dd63d33fa7251d841df07333d7bf538",
         "selection": "The pinned release/JIEJIE_VERSION is included: the embedded version is a build input, not a display hint. Everything else follows the fail-closed selection.",
         "source_count": 2824,
         "source_digest": "32211dae30803a843e8fd1c98fceabf31f617b5d388e9323009d36311f95d2ee"

@@ -67,7 +67,13 @@ import sys
 import tempfile
 
 BINDING_PATH = "release/android-libbox-binding.json"
+# The workflow that composes each ABI's build. Both are inputs: the AAR a variant is checked against was
+# produced by one of them, and a change to the x86_64 composition is as much a change to the x86_64
+# artifact as a change to a Go file. R6 found the selector covered only the arm64 path - harmless in
+# that batch because the file had not moved, and a silent hole the moment it did.
 WORKFLOW_PATH = ".github/workflows/android-core-arm64.yml"
+ADDITIONAL_WORKFLOW_PATH = ".github/workflows/android-core-x86_64.yml"
+BUILD_WORKFLOWS = (WORKFLOW_PATH, ADDITIONAL_WORKFLOW_PATH)
 LOCK_NAME = "libbox.lock.properties"
 SOURCE_LOCK_PATH = "release/source-lock.json"
 CLIENT_PATH = "clients/android"
@@ -166,7 +172,7 @@ def is_build_input(path):
     """
     if path_is_metadata(path):
         return False
-    if path in (BINDING_PATH, WORKFLOW_PATH, "release/JIEJIE_VERSION", "go.mod", "go.sum"):
+    if path in (BINDING_PATH, *BUILD_WORKFLOWS, "release/JIEJIE_VERSION", "go.mod", "go.sum"):
         return True
     if path.endswith("_test.go"):
         return False
@@ -180,9 +186,9 @@ def is_build_input(path):
     for prefix in ("test/", "clients/", "release/", "scripts/", "docs/", "e2e/"):
         if path.startswith(prefix):
             return False
-    # Other workflows cannot change the AAR: only the one that composes the build does, and it is
+    # Other workflows cannot change the AAR: only the ones that compose a build do, and those are
     # re-included by the exact-path test above.
-    if path.startswith(".github/") and path != WORKFLOW_PATH:
+    if path.startswith(".github/") and path not in BUILD_WORKFLOWS:
         return False
     lowered = path.lower()
     if lowered.endswith(".md") or lowered.endswith(".txt"):
