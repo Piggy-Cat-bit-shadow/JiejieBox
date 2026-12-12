@@ -241,8 +241,60 @@ func TestTheRealEndpointsAcceptWhatTheManagerSends(t *testing.T) {
 	}
 }
 
-// mustOutboundManager wires an empty real outbound manager over the endpoint manager under test.
+// TestTheRealEndpointsKeepACarryingTunnelThroughAPause is the cell R6 found missing.
 //
+// The case above covers three states - initial keep, idle pause suspending, wake restoring - and R6
+// pointed out that the plan's THIRD state, "a tunnel that is carrying traffic keeps its transport
+// across a pause", was still only proven in the shared-layer model. A model cell is not the real
+// endpoint's answer, so this drives the same five real endpoints through the carrying half.
+//
+// The assertion is the absence of a verdict, and that is the point: `keep` does not change, so the
+// manager returns early and the real `SetKeepIdleConnections` is never called again. A kind that was
+// told to suspend here would appear as a second verdict - which is exactly the failure the five
+// production implementations turn into a torn-down tunnel.
+func TestTheRealEndpointsKeepACarryingTunnelThroughAPause(t *testing.T) {
+	for typeName, built := range buildRealEndpoints(t, "real-busy") {
+		typeName, built := typeName, built
+		t.Run(typeName, func(t *testing.T) {
+			onDemand := built.(adapter.OnDemandEndpoint)
+			recorder := &recordingOnDemand{OnDemandEndpoint: onDemand}
+			manager := &realEndpointManager{endpoint: recorder}
+
+			pauseManager := &fakePauseManager{}
+			inbound := &publishReferrerInbound{}
+			inbound.setReferences(recorder.Tag())
+			ctx := service.ContextWith[adapter.OutboundManager](context.Background(), mustOutboundManager(t, manager))
+			ctx = service.ContextWith[pause.Manager](ctx, pauseManager)
+			ctx = service.ContextWith[adapter.EndpointManager](ctx, manager)
+			ctx = service.ContextWith[adapter.InboundManager](ctx, &publishInboundManager{inbound: inbound})
+			ctx = service.ContextWith[adapter.ServiceManager](ctx, &reuseTestServiceManager{})
+			ctx = service.ContextWith[adapter.DNSTransportManager](ctx, &reuseTestDNSTransportManager{})
+			ctx = service.ContextWith[adapter.NetworkManager](ctx, &reuseTestNetworkManager{})
+
+			reference := NewReferenceManager(ctx, log.NewNOPFactory().NewLogger("reference"), option.Options{})
+			scope := adapter.NewScope(ctx, log.NewNOPFactory().Logger())
+			require.NoError(t, reference.Start(adapter.StartStateStarted, scope))
+			t.Cleanup(func() { require.NoError(t, scope.Close()) })
+			require.True(t, reference.waitApplied(5*time.Second))
+
+			// The flow marks the tunnel as carrying payload; that is what the pause must respect.
+			slot := reference.onDemandActivitySlot([]adapter.Outbound{recorder})
+			require.NotNil(t, slot,
+				"%s: a flow through a real on-demand endpoint must resolve an activity record", typeName)
+
+			pauseManager.DevicePause()
+			require.Eventually(t, func() bool {
+				_, armed := reference.recheckDeadline()
+				return armed
+			}, 5*time.Second, time.Millisecond,
+				"%s: the pause that kept a carrying tunnel never armed the activity deadline", typeName)
+
+			require.Equal(t, []bool{true}, recorder.recorded(),
+				"%s: a carrying real endpoint must receive no suspend at all; got %v", typeName, recorder.recorded())
+		})
+	}
+}
+
 // The endpoint manager is passed IN rather than left nil: the reference manager reaches on-demand
 // endpoints through the outbound manager's endpoint manager, so a nil one makes every endpoint look
 // unreferenced and the walk suspends a tunnel it should have kept. (The shared-layer fixture passes

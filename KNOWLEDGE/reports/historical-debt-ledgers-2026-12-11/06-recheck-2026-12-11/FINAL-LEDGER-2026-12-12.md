@@ -12,7 +12,7 @@
 | key | 12-11 | 现在 | 依据 |
 | --- | --- | --- | --- |
 | `g5-apple/AP07` | VERIFY | **CLOSED** | 三套 Swift 套件在 Mac 上真跑：screen-state 49/0、subscription-usage 66 执行 5 跳过 0 失败、quota-caption 10/0，exit 全 0；run 48832251341 |
-| `g4-llx/L06` | VERIFY | **CLOSED**（R5 的差额已补） | 共享层 15 格矩阵已复核接受；**真实端点**也补上了：五个生产端点用各自构造函数装配（真实 `NewNetworkManager` 上下文、不拨号），经真实 reference manager 驱动三态，各收到恰好一次 suspend 与一次 resume（`evidence/g4-llx/L06-real-endpoints.log`）。此刻我先前「真实构造函数需非 nil router」的说法已被自己的测试推翻 |
+| `g4-llx/L06` | VERIFY | **CLOSED**（R6 指出的 busy 格已补） | 覆盖范围按 R6 的要求写准：**每协议四条真实端点断言** —— 初始 keep、空闲暂停收到 suspend、**busy 暂停收不到 suspend**（R6 指出的缺格，现已补 `TestTheRealEndpointsKeepACarryingTunnelThroughAPause`）、唤醒恢复；端点用各自真实构造函数装配（真实 `NewNetworkManager` 上下文、不拨号），装饰器记录后**委派**给真实实现。外加共享层 15 格与五类型 conformance。证据 `evidence/g4-llx/L06-real-endpoints.log` |
 | `g7-eg/NEW-G-02` | OPEN | **CLOSED** | `_superseded` tombstone 在位；`check-round1-audit.py` 只把该路径列进「允许变更」白名单、不读真值；audit PASS |
 | `g3-dm/D09` | OPEN | **CLOSED** | naiveproxy 源修订进独立账 `release/cronet-source-revisions.txt`；`cronet-provenance.txt` 仍是 5 条归档（门禁形状不变）；audit PASS |
 | `g7-eg/NEW-E-02` | OPEN | **CLOSED** | `check-pin-runs.py --verify-tips` 做 `git ls-remote` 回读；负例（旧记录）判 FAIL、修正后只剩「无覆盖 run」一条 |
@@ -141,7 +141,7 @@ source-lock / `VERIFIED_APPLE_SHA` / 知识库四处对齐到 `b56aaf78`；`rele
 
 | key | 命令 | 退出码 | 证据路径 | 复核人 |
 | --- | --- | --- | --- | --- |
-| `g4-llx/L06` | `go test -tags $TAGS ./route/ -run 'TestTheRealEndpointsAcceptWhatTheManagerSends|TestTheOnDemandSuspendMatrix|TestEveryOnDemandKindIsOneOfTheFiveConformers'` | 0 | `evidence/g4-llx/L06-real-endpoints.log` | 待 R6 |
+| `g4-llx/L06` | `go test -tags $TAGS ./route/ -run 'TestTheRealEndpointsAcceptWhatTheManagerSends|TestTheRealEndpointsKeepACarryingTunnelThroughAPause|TestTheOnDemandSuspendMatrix|TestEveryOnDemandKindIsOneOfTheFiveConformers'` | 0 | `evidence/g4-llx/L06-real-endpoints.log` | R6 已复核三例，busy 格为补后待复审 |
 | `g5-apple/AP07` | `./scripts/ci/apple-unit-tests.sh`（run 48832251341 job macos） | 0 | `evidence/apple/AP07/AP07-three-suites.md` | 待 Codex |
 | `g7-eg/NEW-G-02` | `python scripts/ci/check-round1-audit.py` | 0 | 本页 §与 12-11 差异 | 待 Codex |
 | `g3-dm/D09` | `git -C cronet-go ls-tree 956013155a1e naiveproxy` + audit | 0 | `release/cronet-source-revisions.txt` | 待 Codex |
@@ -263,3 +263,19 @@ Codex 走接管通道回复。下个窗口按请求键先查
 `Maintenance ledger` 在 `4c9b9ad4f` 因 `docs/fork/upstream-retirement-batch2.tsv` 索引未随新增测试文件再生而失败
 （两行 regression-surface 计数 91→93、364→366）；已用 `upstream-retirement-batch2.py --write` 再生，
 `ecc56fc66` 上该门 **success**。
+
+
+### L06 按 R6 的三次纠正（写清楚，避免第四次的同样往返）
+
+R6 独立复跑了真实端点、共享层 15 格、五类型一致性，三项都通过，但指出**真实端点用例只覆盖了初始 keep、
+空闲暂停、唤醒**，而「busy 暂停仍保活」只在共享层模型里覆盖。于是：
+
+1. 上一版台账写「真实端点已补三态」——**夸大**，R6 要求改为准确覆盖范围；
+2. 补上 `TestTheRealEndpointsKeepACarryingTunnelThroughAPause`，五个真实端点各一格：流量在身时暂停，
+   管理器**不再下发**任何 verdict（`keep` 未变即提前返回），并已 armed 复查期限；
+3. 补后五格全绿，覆盖范围现在准确表述为「每协议四条真实端点断言 + 共享层 15 格 + conformance」。
+
+另记 R6 对 Android 那批的三条建议（都不影响通过结论）：生产者失效判据应从「目录 diff」改为「与冻结生产者
+记录比对真实构建输入」，且现有选择器**不含** `.github/workflows/android-core-x86_64.yml`（本批无差异，
+但后续改该流程时要单独校验并补负对照）；四个 sync 作为 pin 前移的实际范围单独留证，只有确需保留旧客户端
+行为时才做 lock-only 候选；`consumer.lock_sha256` 应改为派生生成（当前值已被 R6 独立复算一致）。
