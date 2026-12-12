@@ -171,6 +171,52 @@ NOT-A-RELEASE 不是本仓发布（例如继承来的上游 tag）
 
 ---
 
+<!-- revert-inventory:begin -->
+
+### 5A. 回滚与撤回（全量清单）
+
+口径：`git log v0.1..v0.1.60 --grep` 命中标题含 `Revert` 或以 `revert` 开头的提交，按**首次包含它的正式 tag** 归组。每行是可回查的撤销；版本页在对应条目里写清「撤回了什么、最终树里是哪一版」。
+
+| 落入版本 | 撤销提交 | 标题 |
+|---|---|---|
+| `0.1.3` | `4b75589` | Revert "fix(tun): release the auto-redirect output mark when construction fails" |
+| `0.1.3` | `eb3b090` | Revert "fix(route): read the auto-redirect output mark atomically and tolerate no fwmark support" |
+| `0.1.6` | `e661258` | Revert "fix(apple): a sleep edge begins a measurement only when the device level moves" |
+| `0.1.22` | `1c64f1a` | Revert "ci(naive): run the native self-test in the macos client verification" |
+| `0.1.39` | `73cf43e` | ﻿Revert "experiment: point this branch's Apple source at the feature branch" |
+| `0.1.60` | `e12ccfc` | Revert "fix(ci): give the Apple regression tests the pinned SHA instead of asking the network" |
+| `0.1.60` | `75be19d` | Revert "ci(apple): let a run ask for the GitHub-hosted macOS images" |
+| `0.1.60` | `51b3e51` | revert(ci): verify runs on the long-lived branch only |
+| `0.1.60` | `600429a` | Revert "fix(sniff): never let a sniffed name replace a Fake-IP flow's mapped domain" |
+| `0.1.60` | `44cd9bb` | revert: keep the Go core on the Mac; hosted macOS cannot be relied on |
+
+共 **10** 条。查法：`git log --format='%H %s' v0.1..v0.1.60 | grep -i revert`。
+<!-- revert-inventory:end -->
+
+<!-- repo-index:begin -->
+
+### 5B. 仓 → 出现过的版本（反查表）
+
+口径：从每个版本页的「跨仓核验」附录里取 `模块：旧 → 新` 行，按仓聚合成版本列表。用来回答「这个仓在哪些版本里动过、对应哪一页」。
+
+| 仓 / 模块 | 出现版本（按发布顺序） | 页数 |
+|---|---|---|
+| `clients/apple` | [0.1.3](v0.1.3.md)、[0.1.4](v0.1.4.md)、[0.1.5](v0.1.5.md)、[0.1.6](v0.1.6.md)、[0.1.8](v0.1.8.md)、[0.1.20](v0.1.20.md)、[0.1.21](v0.1.21.md)、[0.1.22](v0.1.22.md)、[0.1.26](v0.1.26.md)、[0.1.28](v0.1.28.md)、[0.1.32](v0.1.32.md)、[0.1.34](v0.1.34.md)、[0.1.35](v0.1.35.md)、[0.1.39](v0.1.39.md)、[0.1.42](v0.1.42.md)、[0.1.44](v0.1.44.md)、[0.1.45](v0.1.45.md)、[0.1.49](v0.1.49.md)、[0.1.50](v0.1.50.md)、[0.1.51](v0.1.51.md)、[0.1.55](v0.1.55.md)、[0.1.56](v0.1.56.md)、[0.1.60](v0.1.60.md) | 23 |
+| `clients/desktop` | [0.1.8](v0.1.8.md)、[0.1.16](v0.1.16.md)、[0.1.17](v0.1.17.md)、[0.1.20](v0.1.20.md)、[0.1.25](v0.1.25.md)、[0.1.34](v0.1.34.md)、[0.1.35](v0.1.35.md)、[0.1.45](v0.1.45.md)、[0.1.50](v0.1.50.md)、[0.1.55](v0.1.55.md)、[0.1.56](v0.1.56.md)、[0.1.60](v0.1.60.md) | 12 |
+| `github.com/sagernet/sing-tun` | [0.1.39](v0.1.39.md)、[0.1.45](v0.1.45.md)、[0.1.48](v0.1.48.md)、[0.1.49](v0.1.49.md)、[0.1.50](v0.1.50.md)、[0.1.52](v0.1.52.md)、[0.1.54](v0.1.54.md)、[0.1.57](v0.1.57.md)、[0.1.58](v0.1.58.md)、[0.1.60](v0.1.60.md) | 10 |
+| `clients/android` | [0.1.6](v0.1.6.md)、[0.1.30](v0.1.30.md)、[0.1.34](v0.1.34.md)、[0.1.45](v0.1.45.md)、[0.1.60](v0.1.60.md) | 5 |
+| `github.com/sagernet/quic-go` | [0.1.45](v0.1.45.md)、[0.1.50](v0.1.50.md)、[0.1.52](v0.1.52.md)、[0.1.56](v0.1.56.md)、[0.1.60](v0.1.60.md) | 5 |
+| `github.com/sagernet/sing` | [0.1.45](v0.1.45.md)、[0.1.56](v0.1.56.md)、[0.1.57](v0.1.57.md)、[0.1.58](v0.1.58.md)、[0.1.60](v0.1.60.md) | 5 |
+| `github.com/sagernet/sing-anytls` | [0.1.48](v0.1.48.md)、[0.1.52](v0.1.52.md)、[0.1.55](v0.1.55.md)、[0.1.56](v0.1.56.md)、[0.1.60](v0.1.60.md) | 5 |
+| `github.com/sagernet/sing-quic` | [0.1.45](v0.1.45.md)、[0.1.50](v0.1.50.md)、[0.1.52](v0.1.52.md)、[0.1.56](v0.1.56.md)、[0.1.60](v0.1.60.md) | 5 |
+| `github.com/enfein/mieru/v3` | [0.1.52](v0.1.52.md)、[0.1.56](v0.1.56.md)、[0.1.58](v0.1.58.md)、[0.1.60](v0.1.60.md) | 4 |
+| `github.com/metacubex/utls` | [0.1.45](v0.1.45.md)、[0.1.52](v0.1.52.md)、[0.1.57](v0.1.57.md)、[0.1.60](v0.1.60.md) | 4 |
+| `github.com/sagernet/cronet-go` | [0.1.37](v0.1.37.md)、[0.1.39](v0.1.39.md)、[0.1.52](v0.1.52.md)、[0.1.60](v0.1.60.md) | 4 |
+| `github.com/sagernet/wireguard-go` | [0.1.50](v0.1.50.md)、[0.1.52](v0.1.52.md)、[0.1.57](v0.1.57.md)、[0.1.60](v0.1.60.md) | 4 |
+
+共 **12** 个仓/模块在版本页里出现过；客户端三仓与 9 个依赖 fork 都在表内。
+<!-- repo-index:end -->
+
 ## 6. 维护约定
 
 1. **主落点唯一。** 发布身份（tag/剥离 SHA/附件/运行/发布面状态）只在 `modules/ci-release.md` 的发布事实块里维护；
