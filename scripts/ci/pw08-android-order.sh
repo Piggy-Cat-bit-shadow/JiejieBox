@@ -32,16 +32,27 @@ refuse() { printf 'REFUSE: %s\n' "$*" >&2; exit 2; }
 # does not silently empty the capture - an empty capture is reported as empty rather than as a pass.
 normalise() {
 	awk '
-		/onTrimMemory|TrimMemory|trim_level|TRIM_MEMORY/ {
-			if ($0 ~ /CRITICAL|15/) print "trim:critical";
-			else if ($0 ~ /RUNNING_LOW|BACKGROUND|MODERATE|COMPLETE|10|40|60|80/) print "trim:progressive";
+		/platform-fact/ {
+			# The client records the line itself: pid, monotonic clock, event, value. Only INVOKE rows are facts, so a
+			# callback that was dropped before reaching the core (`trim.dropped`) does not become one.
+			if ($0 !~ /\.invoke=/) next;
+			if ($0 ~ /trim\.invoke=/) {
+				level = $0
+				sub(/^.*trim\.invoke=/, "", level)
+				sub(/[^0-9].*$/, "", level)
+				if (level == "15") print "trim:critical"
+				else print "trim:progressive"
+				next
+			}
+			if ($0 ~ /screen\.on\.invoke=true/)  { print "screen:on"; next }
+			if ($0 ~ /screen\.on\.invoke=false/) { print "screen:off"; next }
+			if ($0 ~ /screen\.seed\.invoke=/)    { next }
+			if ($0 ~ /app\.foreground\.invoke=true/)  { print "app:foreground"; next }
+			if ($0 ~ /app\.foreground\.invoke=false/) { print "app:background"; next }
+			if ($0 ~ /app\.foreground\.seed\.invoke=/) { next }
+			if ($0 ~ /device\.wake\.invoke=/)    { print "device:wake"; next }
 			next;
 		}
-		/screen[ _-]?off|ACTION_SCREEN_OFF|screenOff/ { print "screen:off"; next; }
-		/screen[ _-]?on|ACTION_SCREEN_ON|screenOn/   { print "screen:on"; next; }
-		/onStart|onResume|foreground|APP_FOREGROUND/  { print "app:foreground"; next; }
-		/onStop|onPause|background|APP_BACKGROUND/    { print "app:background"; next; }
-		/USER_PRESENT/                                { print "device:user-present"; next; }
 	'
 }
 
@@ -61,9 +72,12 @@ EOF
 
 if [ "${1:-}" = "--self-test" ]; then
 	synthetic=$(cat <<'EOF'
-12-12 10:00:00.100  1234  1234 D RuntimeCoord: SetAppForeground(false) app:background
-12-12 10:00:00.200  1234  1234 D RuntimeCoord: ACTION_SCREEN_OFF screen:off
-12-12 10:00:00.300  1234  1234 D RuntimeCoord: onTrimMemory level=10 trim:progressive
+12-12 23:30:13.402  5627  5659 D BoxService: platform-fact pid=5627 t=76263540800ns app.foreground.invoke=false
+12-12 23:30:13.403  5627  5659 D BoxService: platform-fact pid=5627 t=76264749400ns app.foreground.return=true
+12-12 23:30:12.869  5627  5750 D BoxService: platform-fact pid=5627 t=75731009600ns screen.on.invoke=false
+12-12 23:30:20.755  5627  5659 D BoxService: platform-fact pid=5627 t=83616669200ns trim.invoke=10
+12-12 23:30:20.756  5627  5659 D BoxService: platform-fact pid=5627 t=83617196200ns trim.return=true
+12-12 23:30:21.000  5627  5659 D BoxService: platform-fact pid=5627 t=83620000000ns trim.callback=15
 EOF
 )
 	got=$(printf '%s\n' "$synthetic" | normalise | tr '\n' ' ' | sed 's/ $//')
@@ -102,6 +116,17 @@ adb logcat -c || fail "could not clear logcat"
 echo "== launching $package"
 adb shell monkey -p "$package" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 ||
 	fail "could not launch $package: is it installed on the device?"
+# Android 16 REFUSES a trim injection that is not lower than the process's current level, and the process may
+# already sit at RUNNING_CRITICAL after being backgrounded. So the level is read and recorded first: an injection
+# that was refused and one that was delivered must never look the same in the capture.
+process_pid="$(adb shell pidof "$package" 2>/dev/null | tr -d '\r')"
+[ -n "$process_pid" ] || fail "no process for $package: is the core running?"
+current_level="$(adb shell dumpsys activity processes 2>/dev/null |
+	awk -v pid="$process_pid" '$0 ~ "ProcessRecord.*" pid ":" {found=1} found && /trimMemoryLevel=/ {print; exit}' |
+	sed -n 's/.*trimMemoryLevel=\([0-9]*\).*/\1/p')"
+printf 'WITNESS target_pid=%s\n' "$process_pid"
+printf 'WITNESS trim_level_before=%s\n' "${current_level:-unknown}"
+
 echo "== capturing for ${seconds}s"
 deadline=$((SECONDS + seconds))
 while [ "$SECONDS" -lt "$deadline" ]; do
@@ -111,7 +136,20 @@ while [ "$SECONDS" -lt "$deadline" ]; do
 	sleep 2
 	adb shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1
 	sleep 2
-	adb shell am send-trim-memory "$package" RUNNING_LOW >/dev/null 2>&1
+	# The injection's exit code and raw output are kept: a refused injection prints an IllegalArgumentException
+	# and exits non-zero, and the row has to be able to tell that apart from a delivered fact.
+	if [ -n "${current_level:-}" ] && [ "$current_level" -ge 10 ] 2>/dev/null; then
+		# Android refuses RUNNING_LOW at this level. Saying so is better than a wall of rc=255 lines that look
+		# like a broken capture: the fact is undeliverable by INJECTION until the process is fresh (level 0).
+		printf 'WITNESS trim_injection=skipped current_level=%s reason=must-be-lower-than-current\n' \
+			"$current_level"
+		sleep 1
+		continue
+	fi
+	injection="$(adb shell "am send-trim-memory $package RUNNING_LOW; echo rc=\$?" 2>&1)"
+	injection_rc="$(printf '%s\n' "$injection" | sed -n 's/^rc=//p' | tr -d '\r')"
+	printf 'WITNESS trim_injection=RUNNING_LOW rc=%s raw=%s\n' "${injection_rc:-unknown}" \
+		"$(printf '%s' "$injection" | head -1 | tr -d '\r')"
 	sleep 1
 done
 

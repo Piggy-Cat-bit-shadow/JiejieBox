@@ -96,6 +96,15 @@ func TestTheLevelConvergesWhateverOrderThePlatformDeliversTheFacts(t *testing.T)
 		{name: "screen off, screen on, background, foreground, trim",
 			order:     []orderFact{screenOff, screenOn, background, foreground, trim},
 			wantLevel: TrimRunningLow},
+		{
+			// The order the device actually delivered, captured on an Android 16 emulator by
+			// scripts/ci/pw08-android-order.sh: screen off, app to the background, back to the foreground, screen
+			// on, and the trim after that cycle. The table covers what the platform does, not only what it could
+			// do - that is the point of reading the device at all.
+			name:      "the order the emulator delivered",
+			order:     []orderFact{screenOff, background, foreground, screenOn, trim},
+			wantLevel: TrimRunningLow,
+		},
 		{name: "critical trim, background, foreground, trim running low",
 			order:     []orderFact{critical, background, foreground, trim},
 			wantLevel: TrimRunningLow},
