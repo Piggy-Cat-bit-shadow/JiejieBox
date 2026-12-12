@@ -370,10 +370,17 @@ func TestASuccessfulPrimarySpendsOneAttempt(t *testing.T) {
 		done <- outcome{conn: conn, err: dialErr}
 	}()
 
-	// Wait for the successful attempt to be recorded, then let the recovery answer loose.
+	// The ordering this case claims, in the order the facts have to be checked:
+	//
+	//   1. the recovery lookup has ENTERED and is still held by the gate - otherwise "the original won" could
+	//      simply mean the lookup never ran;
+	//   2. the flow has returned SUCCESS - the point at which the dial's result has reached the scheduler,
+	//      which is later than the attempt counter moving;
+	//   3. only then is the gate released, and the late candidate must still not be dialled.
+	require.Eventually(t, func() bool { return router.calls.Load() >= 1 },
+		5*time.Second, time.Millisecond, "the recovery lookup never started")
 	require.Eventually(t, func() bool { return len(attempts.snapshot()) >= 1 },
 		5*time.Second, time.Millisecond, "the successful attempt never happened")
-	close(gate)
 
 	var result outcome
 	select {
@@ -386,8 +393,9 @@ func TestASuccessfulPrimarySpendsOneAttempt(t *testing.T) {
 		_ = result.conn.Close()
 	}
 
-	// Give the late candidate a moment to do anything it is going to do before counting.
-	time.Sleep(20 * time.Millisecond)
+	// Now the late candidate is allowed through; the flow is already over, so nothing may dial for it.
+	close(gate)
+	time.Sleep(30 * time.Millisecond)
 	entries := attempts.snapshot()
 	t.Logf("success path: attempts %v, lookup %d", entries, router.calls.Load())
 
