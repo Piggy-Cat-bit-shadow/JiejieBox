@@ -131,6 +131,9 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
+          # The merge entry reads this file to decide whether the approval it finds is an approval for the
+          # write it is about to make.
+          { echo "precheck-head=$HEAD_SHA"; echo "precheck-base=${BASE_SHA}"; } | tee premerge-coordinates.log
           # The merge keeps its first parent, so what lands is the PR HEAD: after the merge, HEAD is the
           # first parent's tip. So the strict gates run twice - once against the baseline merge and once
           # against the merge built from the head - and both have to pass. The second run is the one
@@ -168,6 +171,7 @@ jobs:
             guard-precheck.log
             guard-precheck-head.log
             precheck-context.log
+            premerge-coordinates.log
           if-no-files-found: warn
 
   guard:
@@ -231,22 +235,33 @@ jobs:
           approved="${INPUT_EXPECTED_TREE:-}"
           if [ -z "$approved" ]; then
             # The approval is an artifact of the precheck run, so read it from there rather than from the
-            # person dispatching this job: the tree this merge may land is the tree the precheck judged.
-            echo "expected_tree not supplied; reading the newest successful precheck on this repository"
-            run_id=$(gh run list --workflow upstream-merge-guard.yml --branch testing --status success \
-                        --limit 1 --json databaseId --jq '.[0].databaseId' 2>/dev/null || true)
-            if [ -n "$run_id" ]; then
-              gh run download "$run_id" -n upstream-merge-guard-precheck -D precheck 2>/dev/null || true
-              approved=$(grep -oE 'tree is the approved one \(([0-9a-f]{12})\)' precheck/guard-precheck-head.log \
-                           2>/dev/null | grep -oE '[0-9a-f]{12}' | head -1 || true)
-              if [ -n "$approved" ]; then
-                full=$(git rev-parse "${approved}^{tree}" 2>/dev/null || true)
-                [ -n "$full" ] && approved="$full"
-              fi
+            # person dispatching this job. `approved-tree=` carries the whole sha on one line; the prose
+            # note beside it is ten characters and was never enough for a reader to match.
+            echo "expected_tree not supplied; reading the newest successful precheck that names this candidate"
+            if [ -z "${GH_TOKEN:-}" ]; then
+              echo "::error::no token to read the precheck artifact, and expected_tree was not supplied"
+              exit 1
             fi
+            for run_id in $(gh run list --workflow upstream-merge-guard.yml --status success --limit 20 \
+                              --json databaseId --jq '.[].databaseId' 2>/dev/null); do
+              rm -rf precheck && mkdir -p precheck
+              gh run download "$run_id" -n upstream-merge-guard-precheck -D precheck 2>/dev/null || continue
+              log=$(ls precheck/guard-precheck-head.log precheck/guard-precheck*.log 2>/dev/null | head -1)
+              [ -n "$log" ] || continue
+              candidate=$(sed -n 's/^premerge-candidate=//p' "$log" | head -1)
+              tree=$(sed -n 's/^premerge-tree=//p' "$log" | head -1)
+              # The approval has to be for THIS candidate, on the same baseline this merge keeps.
+              if [ "$candidate" != "$first_parent" ]; then
+                echo "precheck run $run_id approved $candidate, not $first_parent; skipping"
+                continue
+              fi
+              approved="$tree"
+              echo "approval from precheck run $run_id for $candidate"
+              break
+            done
           fi
           [[ "$approved" =~ ^[0-9a-fA-F]{40}$ ]] \
-            || { echo "::error::no approved tree: neither expected_tree nor a successful precheck artifact names one"; exit 1; }
+            || { echo "::error::no approved tree for $first_parent: neither expected_tree nor a successful precheck names one"; exit 1; }
           echo "EXPECTED_TREE=$approved" >> "$GITHUB_ENV"
           echo "expected_tree=$approved" | tee -a guard-context.log
           echo "GUARD_SUBJECT=yes" >> "$GITHUB_ENV"

@@ -311,6 +311,9 @@ def main():
         args.first_parent = resolved_project
         print("premerge: judging %s (tree of %s, second parent %s)"
               % (prospective[:10], resolved_project[:10], args.upstream[:10]))
+        print("premerge-candidate=%s" % resolved_project)
+        print("premerge-tree=%s" % tree)
+        print("premerge-upstream=%s" % args.upstream)
     if not args.merge:
         parser.error("one of --merge or --premerge is required")
     if not args.first_parent:
@@ -348,6 +351,9 @@ def main():
                             % ((actual_tree or "?")[:10], expected_tree[:10]))
         else:
             notes.append("gate 1b: tree is the approved one (%s)" % expected_tree[:10])
+            # The approved tree, in full and in one line, so a later step can read it without parsing
+            # prose. A ten-character note cannot be matched by a reader that expects a whole sha.
+            print("approved-tree=%s" % expected_tree)
 
     # 2. the first parent must be the frozen candidate, i.e. the merge's first parent is it
     # Compare resolved SHAs: `git rev-parse <merge>^1` prints 40 characters while the caller may pass an
