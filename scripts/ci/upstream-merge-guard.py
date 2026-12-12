@@ -23,15 +23,22 @@ branches. It has to be answered by reading the tree, which is what the dispositi
 
 1. merge tree == first-parent tree, byte for byte
 2. first parent == the frozen final candidate
-3. the ledger is closed: no pending recheck, no LOST, no unreasoned rejection
+3. the ledger is closed: no pending recheck, no LOST, no unreasoned rejection; every row's
+   category is one of the frozen vocabulary; the summary counts equal the per-row counts
 4. the patch-id inventory agrees with the ledger, computed with `--first-parent` only
 5. is-ancestor(upstream, merge)
 6. rev-list --count(merge..upstream) == 0
+7. every `MATCHED-H` + `STILL-PRESENT` row still reverse-applies to the first-parent tree.
+   This is the check that makes the ledger's presence claims mechanical: history having a
+   corresponding commit is not the same as the tree still carrying it.
+8. the ledger's own `Frozen objects` section names the `--upstream` and `--range-base` this run
+   was given. A ledger written for one range cannot validate a merge that claims another.
 
 Usage:
     python scripts/ci/upstream-merge-guard.py --merge <sha> --upstream <sha>
         --first-parent <sha> --disposition <ledger.md>
     audit (not a merge gate): add --audit-only [--allow-lost] [--skip-inventory]
+    [--no-verify-tree]   (the last two are audit-only)
 
 Exit status 0 means every gate passed; non-zero means a merge commit must not be created from this
 state, and the printed reasons say which gate refused.
@@ -39,8 +46,18 @@ state, and the printed reasons say which gate refused.
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
+
+CATEGORIES = frozenset((
+    "MATCHED-H", "MATCHED-R", "RE-LANDED", "RE-LANDED-PARTIAL", "DONE-PRESENT",
+    "DEFERRED-PIN-CHAIN", "DEFERRED-DESIGN", "DEFERRED-DEVICE", "PIN-CHAIN-PRIORITY",
+    "UNVERIFIED", "SAMPLED-NOT-RECHECKED", "LOST-BY-OURS-MERGE", "FORK-FIX-LOST",
+))
+FROZEN_RANGE = re.compile(r"^\| *Range base \(F0\) *\| *`([0-9a-f]{40})` *\| *$")
+FROZEN_UPSTREAM = re.compile(r"^\| *Upstream \(U0\) *\| *`([0-9a-f]{40})` *\| *$")
 
 
 def git(*args):
@@ -111,6 +128,74 @@ def ledger_rows(path):
     return rows
 
 
+def frozen_objects(path):
+    """The F0/U0 the ledger says it was written for, read from its own Frozen objects section.
+
+    Returns (range_base, upstream) or (None, None). The guard compares these against the
+    revisions it was invoked with: a ledger for a different range must not validate a merge.
+    """
+    range_base = upstream = None
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            line = line.rstrip("\n")
+            match = FROZEN_RANGE.match(line)
+            if match:
+                range_base = match.group(1)
+            match = FROZEN_UPSTREAM.match(line)
+            if match:
+                upstream = match.group(1)
+    return range_base, upstream
+
+
+def reverse_applies(tree, patch, paths):
+    """Does `git apply --reverse` of this patch apply to `tree`?
+
+    Neither the caller's working directory nor its index takes part. `git apply --cached` implies
+    `--index`, which rejects a patch when the index and the working tree disagree, so a temporary
+    index seeded with `read-tree` is not enough on its own: the patched paths are materialised into
+    a temporary working tree as well, and only those paths. That makes the answer about the
+    committed tree object, which is the only thing this gate is entitled to judge - a checkout the
+    runner happened to dirty must not be able to change a refusal into a pass.
+    """
+    root = tempfile.mkdtemp(prefix="upstream-merge-guard-")
+    try:
+        index = os.path.join(root, "index")
+        worktree = os.path.join(root, "wt")
+        os.makedirs(worktree)
+        env = dict(os.environ, GIT_INDEX_FILE=index, GIT_WORK_TREE=worktree)
+        if subprocess.run(("git", "read-tree", tree), env=env,
+                          capture_output=True).returncode != 0:
+            return False, "cannot read tree " + tree[:10]
+        for path in paths:
+            blob = subprocess.run(("git", "cat-file", "blob", "%s:%s" % (tree, path)),
+                                  capture_output=True)
+            if blob.returncode != 0:
+                continue
+            destination = os.path.join(worktree, *path.split("/"))
+            os.makedirs(os.path.dirname(destination) or worktree, exist_ok=True)
+            with open(destination, "wb") as handle:
+                handle.write(blob.stdout)
+        result = subprocess.run(("git", "apply", "--reverse", "--check", "--cached",
+                                 "--whitespace=nowarn"), input=patch.encode(), env=env,
+                                capture_output=True)
+        return result.returncode == 0, result.stderr.decode("utf-8", "replace").strip()
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def show_patch(sha, paths):
+    """The upstream commit's diff, byte-exact.
+
+    Deliberately not routed through `git()`: that helper strips stdout, and a patch whose last
+    line lost its newline is rejected by `git apply` as "corrupt patch", which would read as a
+    real tree mismatch.
+    """
+    result = subprocess.run(["git", "show", "--no-color", "--no-ext-diff", "--format=", sha,
+                             "--"] + list(paths), capture_output=True, text=True,
+                            encoding="utf-8", errors="replace")
+    return result.stdout if result.returncode == 0 else None
+
+
 def patch_id_inventory(first_parent, upstream):
     """How many upstream commits have an identical patch on the FIRST-PARENT chain only.
 
@@ -177,6 +262,12 @@ def main():
                         help="audit only: skip gate 4 (slow); requires --audit-only")
     parser.add_argument("--audit-only", action="store_true",
                         help="audit mode: permits --allow-lost and --skip-inventory, never a merge gate")
+    parser.add_argument("--verify-tree", dest="verify_tree", action="store_true", default=True,
+                        help="gate 7: re-run the reverse-apply check on every MATCHED-H row whose "
+                             "decision says STILL-PRESENT (default)")
+    parser.add_argument("--no-verify-tree", dest="verify_tree", action="store_false",
+                        help="audit only: skip gate 7. The ledger's presence claims then rest on "
+                             "the author's word, which is what gate 7 exists to replace")
     args = parser.parse_args()
 
     failures = []
@@ -186,6 +277,9 @@ def main():
         notes.append("audit mode: --allow-lost/--skip-inventory are permitted; this run cannot gate a merge")
     elif args.allow_lost:
         failures.append("--allow-lost is audit-only; it cannot be used for a merge decision")
+    if not args.verify_tree and not args.audit_only:
+        failures.append("gate 7: --no-verify-tree is audit-only; a merge decision must re-check that "
+                        "every STILL-PRESENT row is still in the tree")
 
     # 1. the merge's tree must be the first parent's tree, byte for byte
     merge_tree = tree_of(args.merge)
@@ -218,6 +312,23 @@ def main():
         counts, owing, deferred = ledger_status(args.disposition)
         rows = ledger_rows(args.disposition)
         total_rows = sum(counts.values())
+        # 3a. the category column is part of the contract, not free text. A typo such as
+        # MATCHED-X used to fall through every branch below and pass as if it had been judged.
+        row_counts = {}
+        for upstream_sha, disposition, _decision in rows:
+            if disposition not in CATEGORIES:
+                failures.append("gate 3: %s uses category %s, which is not in the frozen vocabulary"
+                                % (upstream_sha[:10], disposition))
+            row_counts[disposition] = row_counts.get(disposition, 0) + 1
+        # 3b. the summary is a census of the rows. When the two disagree the ledger has two
+        # answers to the same question and neither can be trusted as the count.
+        for category in sorted(set(counts) | set(row_counts)):
+            if counts.get(category, 0) != row_counts.get(category, 0):
+                failures.append("gate 3: summary says %s=%d but the rows have %d"
+                                % (category, counts.get(category, 0), row_counts.get(category, 0)))
+        if total_rows != len(rows):
+            failures.append("gate 3: the summary counts sum to %d but the ledger has %d rows"
+                            % (total_rows, len(rows)))
         if args.range_base:
             expected, range_failure = frozen_range(args.range_base, args.upstream)
             if range_failure:
@@ -315,20 +426,30 @@ def main():
             # ours` that discarded 11 changes while their patch-ids stayed reachable. So neither number
             # can validate the ledger: the ledger's per-commit verdicts are the authority, and this is
             # context to explain a discrepancy rather than a pass/fail signal.
-            if total and matched_fp == 0 and matched_all == 0:
-                failures.append("gate 4: no upstream commit has a patch anywhere in the first-parent ancestry")
-            # Agreement with the ledger, at the only strength the measure allows: the inventory is a
-            # lower bound on how many upstream commits the fork has a diff for, so it must at least
-            # reach the number of rows the ledger claims are matched. An inventory that cannot reach
-            # the claim means the ledger counts commits the history has no diff for.
-            claimed = counts.get("MATCHED-H", 0) + counts.get("MATCHED-R", 0) + counts.get("SAMPLED-NOT-RECHECKED", 0)
-            if claimed and matched_all < claimed:
-                failures.append("gate 4: the ledger claims %d matched commits but the inventory finds only %d "
-                                "anywhere in the ancestry" % (claimed, matched_all))
-            notes.append("gate 4: %d of %d upstream commits match on the first-parent chain, %d across "
-                         "all ancestry (the gap is absorption via merges, which ancestry alone cannot "
-                         "distinguish from absorption via a discarded branch)"
-                         % (matched_fp, total, matched_all))
+            if total == 0:
+                # The first parent already contains the upstream tip, so `first_parent..upstream` is
+                # empty and there is no upstream commit to inventory. That is the state this gate is
+                # normally asked about - the ancestry has already been recorded - and an empty range
+                # cannot be a lower bound on anything. Gate 7 re-reads the tree, which is what still
+                # has to hold here.
+                notes.append("gate 4: %s already contains %s, so there is no upstream range left to "
+                             "inventory; the per-commit tree claims are re-checked by gate 7"
+                             % (args.first_parent[:10], args.upstream[:10]))
+            else:
+                if matched_fp == 0 and matched_all == 0:
+                    failures.append("gate 4: no upstream commit has a patch anywhere in the first-parent ancestry")
+                # Agreement with the ledger, at the only strength the measure allows: the inventory is a
+                # lower bound on how many upstream commits the fork has a diff for, so it must at least
+                # reach the number of rows the ledger claims are matched. An inventory that cannot reach
+                # the claim means the ledger counts commits the history has no diff for.
+                claimed = counts.get("MATCHED-H", 0) + counts.get("MATCHED-R", 0) + counts.get("SAMPLED-NOT-RECHECKED", 0)
+                if claimed and matched_all < claimed:
+                    failures.append("gate 4: the ledger claims %d matched commits but the inventory finds only %d "
+                                    "anywhere in the ancestry" % (claimed, matched_all))
+                notes.append("gate 4: %d of %d upstream commits match on the first-parent chain, %d across "
+                             "all ancestry (the gap is absorption via merges, which ancestry alone cannot "
+                             "distinguish from absorption via a discarded branch)"
+                             % (matched_fp, total, matched_all))
 
     # 5. ancestry
     if not is_ancestor(args.upstream, args.merge):
@@ -342,6 +463,73 @@ def main():
         failures.append("gate 6: rev-list --count merge..upstream = %d, expected 0" % behind)
     else:
         notes.append("gate 6: behind 0")
+
+    # 7. the tree still carries what the ledger says it carries. This is the whole point: a
+    # patch-id counterpart, an ancestry path and a row of prose can all survive a revert, and on
+    # 2026-11-28 they did. Only re-reading the tree can tell the difference.
+    checked_tree = 0
+    if args.verify_tree and os.path.isfile(args.disposition):
+        tree = resolved_first_parent or args.first_parent
+        for upstream_sha, disposition, decision in ledger_rows(args.disposition):
+            if disposition != "MATCHED-H" or not decision.startswith("STILL-PRESENT"):
+                continue
+            code, out, _ = git("diff-tree", "--no-commit-id", "--name-only", "-r", upstream_sha)
+            if code != 0:
+                failures.append("gate 7: %s names an upstream commit this clone does not have"
+                                % upstream_sha)
+                continue
+            paths = [path for path in out.splitlines() if path]
+            if not paths:
+                failures.append("gate 7: %s is claimed STILL-PRESENT but changes no path"
+                                % upstream_sha[:10])
+                continue
+            patch = show_patch(upstream_sha, paths)
+            if not patch or not patch.strip():
+                failures.append("gate 7: %s is claimed STILL-PRESENT but produces no patch"
+                                % upstream_sha[:10])
+                continue
+            applies, error = reverse_applies(tree, patch, paths)
+            checked_tree += 1
+            if not applies:
+                failures.append("gate 7: %s is claimed STILL-PRESENT but its patch no longer "
+                                "reverse-applies to %s (%s)"
+                                % (upstream_sha[:10], tree[:10],
+                                   (error.splitlines() or [""])[0]))
+        if checked_tree:
+            notes.append("gate 7: %d STILL-PRESENT rows re-verified against the first-parent tree %s"
+                         % (checked_tree, (resolved_first_parent or args.first_parent)[:10]))
+        else:
+            notes.append("gate 7: no MATCHED-H row claims STILL-PRESENT, so there is nothing to "
+                         "re-verify")
+    elif not args.verify_tree:
+        notes.append("gate 7: SKIPPED (audit only); the ledger's tree claims were not re-checked")
+
+    # 8. the ledger's own frozen objects are the ones this run was given
+    if os.path.isfile(args.disposition):
+        ledger_range, ledger_upstream = frozen_objects(args.disposition)
+        if ledger_range is None or ledger_upstream is None:
+            failures.append("gate 8: the ledger's Frozen objects section does not name both F0 and "
+                            "U0; a ledger that does not say which range it describes cannot "
+                            "validate a merge")
+        else:
+            _, resolved_upstream, _ = git("rev-parse", args.upstream)
+            if resolved_upstream != ledger_upstream:
+                failures.append("gate 8: --upstream %s is not the ledger's frozen U0 %s"
+                                % (resolved_upstream[:10] or args.upstream,
+                                   ledger_upstream[:10]))
+            if not args.range_base:
+                failures.append("gate 8: the ledger names F0 %s but --range-base was not given"
+                                % ledger_range[:10])
+            else:
+                _, resolved_range, _ = git("rev-parse", args.range_base)
+                if resolved_range != ledger_range:
+                    failures.append("gate 8: --range-base %s is not the ledger's frozen F0 %s"
+                                    % (resolved_range[:10] or args.range_base,
+                                       ledger_range[:10]))
+            if (resolved_upstream == ledger_upstream and args.range_base
+                    and git("rev-parse", args.range_base)[1].strip() == ledger_range):
+                notes.append("gate 8: the ledger's frozen objects are the revisions this run was "
+                             "given (%s..%s)" % (ledger_range[:10], ledger_upstream[:10]))
 
     for note in notes:
         print(note)

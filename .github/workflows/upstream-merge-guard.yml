@@ -1,108 +1,228 @@
 name: Upstream merge guard
 
-# The ancestry-only merge refusal, with a caller.
+# The ancestry-only merge refusal, with a caller - and now with a real merge coordinate.
 #
 # `scripts/ci/upstream-merge-guard.py` answers one question that neither ancestry nor patch-id can:
-# does the FIRST PARENT's tree already contain every upstream behaviour the disposition ledger claims?
-# On 2026-11-28 a merge with `-s ours` discarded eleven upstream changes and one fork fix, and
-# `git diff first-parent merge` was empty the whole time - the merge changed nothing, and that was
-# the problem.
+# does the FIRST PARENT's tree already contain every upstream behaviour the disposition ledger
+# claims? On 2026-11-28 a merge with `-s ours` discarded eleven upstream changes and one fork fix,
+# and `git diff first-parent merge` was empty the whole time - the merge changed nothing, and that
+# was the problem. The same shape reappeared on 2026-12-10 and 2026-12-11, when three merges
+# recorded SagerNet/sing-box `testing` as an ancestor with the tree unchanged and the message
+# "every behaviour in that range was adjudicated separately". This workflow is where that
+# adjudication is checked rather than asserted.
 #
-# The script was written for that incident and had no caller: it needs three explicit revisions, so it
-# cannot be a push-time gate. This workflow gives it one. It runs only on dispatch, takes the four
-# inputs the script requires, and refuses to guess any of them - a merge guard that invented the
-# first parent would be the failure mode it exists to prevent.
+# Two paths, each with its own artifact:
 #
-# It creates nothing, merges nothing and writes nothing to the repository: it reads the tree and exits
-# non-zero when the state is not safe to merge. `--audit-only` runs the same reading without demanding
-# that a merge already exists, which is what a pre-merge check wants.
+#   pull_request  -> PRECHECK. A ledger cannot be validated before it exists, so this path does not
+#                    need a merge to exist either: it synthesises the merge the PR would produce
+#                    with `git commit-tree` (tree = the baseline's tree, parents = the baseline and
+#                    the frozen upstream object) and runs the guard with `--audit-only`.
+#   push / dispatch -> FORMAL. A real two-parent merge exists, so the full guard runs: tree
+#                    equality, the frozen first parent, the ledger row by row, the patch-id
+#                    inventory, ancestry, behind-0, the tree re-verification and the frozen-object
+#                    cross-check. `--audit-only` is NOT used here.
+#
+# Inputs are never guessed. The range, the upstream object and the ledger path are constants below,
+# and the guard refuses a run whose `--range-base`/`--upstream` disagree with the ledger's own
+# Frozen objects section. Constants are the frozen values for the 2026-12 kernel round.
+
+env:
+  # ==== frozen values for this round; change them only together with a new DISPOSITION ledger ====
+  FROZEN_RANGE_BASE: fcb5e9cd7eff1c0db45843c2e446783df2f7683e
+  FROZEN_UPSTREAM: d23e153a336c860df9c918ee823b22ce1f94bc38
+  DISPOSITION: docs/fork/DISPOSITION-fcb5e9cd7e..d23e153a33.md
+  # ==============================================================================================
 
 on:
+  pull_request:
+    # Any branch whose name contains "testing": the upstream sync lands there, and that is the only
+    # path this gate is authorised to cover.
+    branches:
+      - testing
+      - '**/testing'
+    paths:
+      - 'docs/fork/DISPOSITION-*.md'
+      - 'scripts/ci/upstream-merge-guard.py'
+      - 'scripts/ci/upstream-disposition.py'
+      - 'scripts/ci/test-upstream-merge-guard.py'
+      - '.github/workflows/upstream-merge-guard.yml'
+  push:
+    branches:
+      - testing
+  merge_group:
   workflow_dispatch:
     inputs:
       merge:
-        description: 'Merge commit to judge (40-hex), or the candidate merge for --audit-only'
-        required: true
-        type: string
-      upstream:
-        description: 'Upstream revision the merge claims to have absorbed (40-hex)'
-        required: true
+        description: 'Merge commit to judge (40-hex). Empty = HEAD when HEAD is a two-parent merge'
+        required: false
         type: string
       first_parent:
-        description: 'First parent of the merge (40-hex)'
-        required: true
+        description: 'First parent of the merge (40-hex). Empty = derive from HEAD'
+        required: false
+        type: string
+      upstream:
+        description: 'Upstream revision the merge claims to have absorbed. Empty = the frozen U0'
+        required: false
+        type: string
+      range_base:
+        description: 'F0 for this round. Empty = the frozen F0'
+        required: false
         type: string
       disposition:
-        description: 'Path to the disposition ledger markdown'
-        # REQUIRED, with no default. The default used to be
-        # `docs/fork/upstream-sync-disposition-2026-11-29.md`, a path that does not exist in this
-        # repository and never has, so a dispatcher who accepted the default got "disposition ledger
-        # not found" from a file the workflow itself had invented. A gate whose default input cannot
-        # exist teaches people to ignore its first failure.
-        #
-        # There is NO `DISPOSITION-*.md` ledger in the tree today, so this workflow cannot run until
-        # one is written for a frozen F0..U0 range. That is recorded as the remaining half of
-        # NEW-E-05: the guard is wired and refuses a missing ledger, but the input it needs has to be
-        # produced before it can gate a merge or a pull request.
-        required: true
-        type: string
-      audit_only:
-        description: 'Read the state without requiring the merge to exist'
+        description: 'Path to the disposition ledger. Empty = the frozen ledger path'
         required: false
-        default: true
-        type: boolean
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: upstream-merge-guard-${{ github.ref }}
-  cancel-in-progress: true
+  group: upstream-merge-guard-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  guard:
-    name: upstream merge guard
+  precheck:
+    name: PR precheck (audit only)
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
+    steps:
+      - name: Check out the pull request head
+        uses: actions/checkout@v4
+        with:
+          # The guard reads two parents, a frozen range and a ledger, so a shallow checkout cannot
+          # answer it.
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Resolve the PR coordinates and refuse a head that does not declare the frozen upstream
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          FROZEN_UPSTREAM: ${{ env.FROZEN_UPSTREAM }}
+          DISPOSITION: ${{ env.DISPOSITION }}
+        run: |
+          set -euo pipefail
+          for pair in "base:$BASE_SHA" "frozen-upstream:$FROZEN_UPSTREAM"; do
+            name="${pair%%:*}"; value="${pair#*:}"
+            [[ "$value" =~ ^[0-9a-fA-F]{40}$ ]] || { echo "::error::${name} is not a 40-hex revision: '$value'"; exit 1; }
+          done
+          # The base may be older than this clone's default fetch of the PR head, so ask for it.
+          git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags origin "$BASE_SHA"
+          git cat-file -e "${FROZEN_UPSTREAM}^{commit}" 2>/dev/null \
+            || { echo "::error::the frozen upstream object $FROZEN_UPSTREAM is not in this clone"; exit 1; }
+          test -f "$DISPOSITION" || { echo "::error::disposition ledger not found: $DISPOSITION"; exit 1; }
+          # The head must declare the SAME frozen upstream object this workflow was written for: a
+          # PR cannot widen the range by editing the ledger's Frozen objects section.
+          declared=$(grep -E '^\| *Upstream \(U0\) *\|' "$DISPOSITION" | grep -oE '[0-9a-f]{40}' | head -1)
+          if [ "$declared" != "$FROZEN_UPSTREAM" ]; then
+            echo "::error::the ledger declares U0=$declared, this workflow is frozen at $FROZEN_UPSTREAM"
+            exit 1
+          fi
+          echo "BASE_SHA=$BASE_SHA" >> "$GITHUB_ENV"
+
+      - name: Synthesise the merge this PR would produce
+        run: |
+          set -euo pipefail
+          # The commit a merge keeps is its first parent - here the PR baseline. Its tree is the
+          # product line's tree, so a synthetic merge with that tree and the frozen upstream object
+          # as second parent is exactly the merge the guard has to judge before it is created.
+          tree=$(git rev-parse "${BASE_SHA}^{tree}")
+          synth=$(git commit-tree "$tree" -p "$BASE_SHA" -p "$FROZEN_UPSTREAM" \
+                    -m "precheck: expected merge of ${FROZEN_UPSTREAM} into ${BASE_SHA}")
+          echo "SYNTHETIC_MERGE=$synth" >> "$GITHUB_ENV"
+          echo "synthetic merge $synth (tree ${tree}, parents ${BASE_SHA} ${FROZEN_UPSTREAM})" | tee precheck-context.log
+
+      - name: Run the guard in audit mode against the synthetic merge
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/upstream-merge-guard.py \
+            --merge "$SYNTHETIC_MERGE" \
+            --upstream "$FROZEN_UPSTREAM" \
+            --first-parent "$BASE_SHA" \
+            --range-base "$FROZEN_RANGE_BASE" \
+            --disposition "$DISPOSITION" \
+            --audit-only 2>&1 | tee guard-precheck.log
+
+      - name: Upload the precheck evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upstream-merge-guard-precheck
+          path: |
+            guard-precheck.log
+            precheck-context.log
+          if-no-files-found: warn
+
+  guard:
+    name: Formal guard on a real merge
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
         with:
-          # The guard reads both parents and the upstream range, so a shallow checkout cannot answer it.
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Validate the inputs are revisions, not descriptions
+      - name: Resolve the merge coordinate
         env:
-          MERGE: ${{ inputs.merge }}
-          UPSTREAM: ${{ inputs.upstream }}
-          FIRST_PARENT: ${{ inputs.first_parent }}
-          DISPOSITION: ${{ inputs.disposition }}
+          INPUT_MERGE: ${{ inputs.merge }}
+          INPUT_FIRST_PARENT: ${{ inputs.first_parent }}
+          INPUT_UPSTREAM: ${{ inputs.upstream }}
+          INPUT_RANGE_BASE: ${{ inputs.range_base }}
+          INPUT_DISPOSITION: ${{ inputs.disposition }}
+          FROZEN_UPSTREAM: ${{ env.FROZEN_UPSTREAM }}
         run: |
           set -euo pipefail
-          for pair in "merge:$MERGE" "upstream:$UPSTREAM" "first_parent:$FIRST_PARENT"; do
-            name="${pair%%:*}"
-            value="${pair#*:}"
-            if [[ ! "$value" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
-              echo "::error::${name} is not a revision: '$value'"; exit 1
+          upstream="${INPUT_UPSTREAM:-$FROZEN_UPSTREAM}"
+          range_base="${INPUT_RANGE_BASE:-$FROZEN_RANGE_BASE}"
+          disposition="${INPUT_DISPOSITION:-$DISPOSITION}"
+          merge="${INPUT_MERGE:-$(git rev-parse HEAD)}"
+          first_parent="${INPUT_FIRST_PARENT:-$(git rev-parse "${merge}^1" 2>/dev/null || true)}"
+          test -n "$first_parent" \
+            || { echo "::error::$merge has no first parent; this gate needs a merge commit"; exit 1; }
+          if [ -z "${INPUT_MERGE:-}" ]; then
+            # A push to testing is not automatically the sync merge. Only a two-parent merge whose
+            # second parent is the frozen upstream object is judged; every other push records that
+            # it was not this gate's subject rather than failing a release for being unrelated.
+            second=$(git rev-parse "${merge}^2" 2>/dev/null || true)
+            if [ -z "$second" ]; then
+              echo "::notice::$merge is not a merge commit; nothing for this gate to judge on this push"
+              echo "GUARD_SUBJECT=no" >> "$GITHUB_ENV"
+              exit 0
             fi
-            git cat-file -e "${value}^{commit}" 2>/dev/null \
-              || { echo "::error::${name} ${value} is not in this clone"; exit 1; }
-          done
-          test -f "$DISPOSITION" \
-            || { echo "::error::disposition ledger not found: $DISPOSITION"; exit 1; }
+            echo "merge $merge second parent $second (frozen upstream $FROZEN_UPSTREAM)"
+          fi
+          {
+            echo "MERGE=$merge"
+            echo "FIRST_PARENT=$first_parent"
+            echo "UPSTREAM=$upstream"
+            echo "RANGE_BASE=$range_base"
+            echo "DISPOSITION=$disposition"
+          } >> "$GITHUB_ENV"
+          echo "GUARD_SUBJECT=yes" >> "$GITHUB_ENV"
+          { echo "merge=$merge"; echo "first_parent=$first_parent"; echo "upstream=$upstream";
+            echo "range_base=$range_base"; echo "disposition=$disposition"; } | tee guard-context.log
 
-      - name: Run the guard
-        env:
-          MERGE: ${{ inputs.merge }}
-          UPSTREAM: ${{ inputs.upstream }}
-          FIRST_PARENT: ${{ inputs.first_parent }}
-          DISPOSITION: ${{ inputs.disposition }}
-          AUDIT_ONLY: ${{ inputs.audit_only }}
+      - name: Run the formal guard (no audit mode)
+        if: env.GUARD_SUBJECT == 'yes'
         run: |
           set -euo pipefail
-          args=(--merge "$MERGE" --upstream "$UPSTREAM" --first-parent "$FIRST_PARENT" --disposition "$DISPOSITION")
-          if [[ "$AUDIT_ONLY" == "true" ]]; then
-            args+=(--audit-only)
-          fi
-          python3 scripts/ci/upstream-merge-guard.py "${args[@]}"
+          python3 scripts/ci/upstream-merge-guard.py \
+            --merge "$MERGE" \
+            --upstream "$UPSTREAM" \
+            --first-parent "$FIRST_PARENT" \
+            --range-base "$RANGE_BASE" \
+            --disposition "$DISPOSITION" 2>&1 | tee guard-merge.log
+
+      - name: Upload the merge evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upstream-merge-guard-merge
+          path: |
+            guard-merge.log
+            guard-context.log
+          if-no-files-found: warn
