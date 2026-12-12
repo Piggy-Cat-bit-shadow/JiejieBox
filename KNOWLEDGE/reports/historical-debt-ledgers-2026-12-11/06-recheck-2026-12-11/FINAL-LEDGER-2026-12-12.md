@@ -543,6 +543,25 @@ CRLF 行尾让 `$` 锚定的模式永不匹配。
 **观察到的性质**：空提交不改变树，所以仅靠树绑定不住候选与基线——绑定必须同时有 candidate、base、
 tree 三个值，且写入端的 CAS 必须作用在**远端**旧值上，而不是只作用在本地 ref。
 
+### R20–R24：NEW-E-05 落地链的收尾，与 Codex 的阶段交接判定
+
+R20 之后的五轮都只落在"审批 → 写入"这一条链上。逐轮与整改：
+
+| 轮次 | 退回项 | 整改 |
+| --- | --- | --- |
+| R20 | 严格门禁与推送是两个 SHA；lease 成功但新提交不含旧 tip 会丢历史 | 一个有序路径：**创建 → 对同一 SHA 跑门禁 → 落地同一 SHA**；写入前与提交时各做一次 `merge-base --is-ancestor` |
+| R21 | 正常落地请求被跳过（`land=true` 仍去扫已有合并 → 写 `GUARD_SUBJECT=no`）；工件按"最近一次成功"选，未绑定候选与目标 | 落地请求即主体、要求 `candidate`；预检记录 `premerge-target=<ref>`；选择按候选 + ref |
+| R22 | 选择器漏传 `--target-ref`；正式入口依赖本地目标分支 | 传 ref；读取与写入都走远端（`ls-remote` / `--force-with-lease` / **从远端读回**） |
+| R23 | Prepare 过不了 `bash -n`（`${VAR:?…}` 里的撇号）；Land 取不到 `remote_url`（另一 shell 的变量） | 去掉撇号、Prepare 补 `LAND_TOKEN`、Land 自行定义 `remote_url`；**新增 `check-workflow-shell.py` 门禁** |
+| R24 | 计数口径（摘要把总数标成 Bash 数） | 一行三个数：**359 个 shell 块 / 324 个由 bash 验证 / 35 个 PowerShell 跳过**，同一分母（324+35=359） |
+
+**Codex R24 判定（原文）**：「R23 的退回项已关闭，R24 可以进入阶段交接。」并由其独立复跑确认：从 `a3ebae07d`
+提取正式工作流的四个步骤，在独立 shell 与隔离远端（目标分支只存在于远端、同旧 SHA 的错 ref 工件排在前面）
+原样复跑，Resolve/Prepare/严格门禁/Land 全部 exit 0，远端读回的完整 SHA 与严格门禁使用的 SHA 一致。
+
+**仍单列授权差额**：生产分支的必过规则（仓库分支保护设置）。**仍单列外部差额**：T08 的 CPU/吞吐（真机）、
+Darwin、23 条 BLOCKED、3 条 VERIFY、17 条 DEFERRED、发布 pin 停位。
+
 ### 仍存差额（逐条，无一写成通过）
 
 1. **Darwin 未跑**：本机无 macOS 宿主。`go test -count=1 -run 'MemoryTun|Poller'` 在 Darwin 上需宿主窗口。

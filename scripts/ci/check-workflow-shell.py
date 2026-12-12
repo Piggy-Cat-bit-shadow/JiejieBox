@@ -89,12 +89,12 @@ def main():
         shutil.rmtree(tmp, ignore_errors=True)
 
     if failures:
-        print("FAIL: %d of %d bash blocks would not start" % (len(failures), checked))
+        print("FAIL: %d of %d shell blocks would not start" % (len(failures), checked + skipped))
         for path, line, message in failures:
             print("  %s:%d: %s" % (path, line, message))
         return 1
-    print("PASS: %d bash blocks across %d workflows parse (%d PowerShell blocks skipped)"
-          % (checked, len(paths), skipped))
+    print("PASS: %d shell blocks across %d workflows: %d verified by bash, %d skipped as PowerShell"
+          % (checked + skipped, len(paths), checked, skipped))
     return 0
 
 
