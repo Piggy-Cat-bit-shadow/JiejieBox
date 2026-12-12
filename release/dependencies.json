@@ -121,7 +121,7 @@
       "slug": "Piggy-Cat-bit-shadow/sing-box-for-apple",
       "branch": "main",
       "policy": "update",
-      "note": "Moved to 2e5b71f for 0.1.51: v0.1.50's Apple build (run 43636617538) actually resolved this branch tip and compiled iOS/macOS, while the 0.1.50 lock's 0947393 was one commit behind. Layer-4 probe at 2e5b71f: 483 files scanned, 0 violations, 3 interface methods. The 0.1.51 candidate re-compiles the same SHA."
+      "note": "Moved to 2e5b71f for 0.1.51: v0.1.50's Apple build (run 43636617538) actually resolved this branch tip and compiled iOS/macOS, while the 0.1.50 lock's 0947393 was one commit behind. Layer-4 probe at 2e5b71f: 483 files scanned, 0 violations, 3 interface methods. The 0.1.51 candidate re-compiles the same SHA. [HISTORICAL - R8/A13: this sentence describes the 0.1.51 round; the authority for the current Apple pin is the client repository's main tip frozen at build start, checked by check-libbox-abi.sh and release-freeze.py]"
     },
     {
       "path": "clients/android",

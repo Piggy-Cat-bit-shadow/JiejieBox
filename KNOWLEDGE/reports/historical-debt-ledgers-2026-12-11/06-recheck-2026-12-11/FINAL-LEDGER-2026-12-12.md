@@ -78,15 +78,15 @@ macOS-only 构建**通过**：run 48829664798 与 48832251341（`f41472c02`）�
 
 ## OPEN（7）
 
-| key | 原因 | 下一动作 |
+| key | 原因 | R8 裁定后的下一动作 |
 | --- | --- | --- |
-| `g1-tu/T02` | 需改 sing-tun 依赖仓 + re-pin | 0.1.62 窗口；现在 re-pin 会让本轮 Apple 构建证据失效 |
-| `g1-tu/T06` | 同上；且 12-07 复审推翻过它的前提，W7 标「已过时，fdbased 目标应另立行」 | 重开前先重判口径 |
-| `g1-tu/T08` | 同上；还缺 Linux 真 TUN 与稳定 CPU 基线 | 0.1.62 窗口 |
-| `g5-apple/AP01` | 需「加 ctx/timeout 重载 + ABI 升版」或「接受一次一个驻留线程」的裁决。**证据半已做**：`ServiceClose` 面对按住 1.5s 的 daemon 等满 1.51s 才成功返回（无客户端 deadline，风险复现）；同一次慢停止进行中，无关调用在 <0.75s 内返回（阻塞只在调用方内） | apple owner 书面裁决；ABI 升版属共享接口变更，未自行施工，也未自行加超时。实验：`experimental/libbox/service_close_deadline_test.go`，判据见 `evidence/ap01-sync-call.md` |
-| `g6-cam/C01` | **PAUSED**：8 份文档 ↔ 10 遗留项的对应关系在任何可核对材料中都不存在 | 见下节 |
-| `g7-eg/NEW-E-05` | 接线与非空断言成立、缺 ledger 被拦；但树里没有 `DISPOSITION-*.md`，无法接到 PR | 先为冻结 range 写 ledger |
-| `g13-obct/OB12` | 实现（`requireAPIVersion`）与三向协商测试已被 R5 接受为技术证据；缺 **daemon owner 的原裁决记录**链接 | 把既有 T3/daemon owner 决定、旧客户端兼容范围、实现与复验链接写进台账，再关闭 |
+| `g1-tu/T02` | 需改 sing-tun 依赖仓 | **继续施工**（R8 第 4 条）：取当前 pin 的真实读错误入口，用可控时钟验证调度不阻塞、关闭/恢复语义不退化；在**隔离候选**里临时消费，不动发布 pin |
+| `g1-tu/T06` | 12-07 复审曾推翻其前提 | **前提成立，继续施工**（R8 第 1 条选 a）。已在消费 pin `ba4550bc359f` 上复核：`stack_go.go:107` 选 `goMemoryIO`、`stack_go_engine.go:468` 零等待探测后 `:471` 按 `idleTimeout` 等待、`stack_go_io_memory.go:48/50` 创建/重置 timer。下一步在隔离候选加「空队列正超时」测试并证旧 arm 路径消失 |
+| `g1-tu/T08` | 缺 Linux 真 TUN 与稳定 CPU 基线 | **本机做假设备判据**（R8 第 4 条）：假设备能力、前缀与分段计数正反对照；真机性能证据单列 |
+| `g5-apple/AP01` | 需在「加 ctx/timeout + ABI 升版」与「接受一次一个驻留线程」间选 | **技术选 (a)**（R8 第 2 条）：维持现有 ABI，把「同步调用无客户端 deadline、每 profile 只保留一个 best-effort 调用、系统停止与 UI 恢复不依赖该 RPC 返回」写进决策记录；**待 Apple owner 书面确认**后闭合 |
+| `g6-cam/C01` | 原 PAUSED：8 份文档 ↔ 10 项映射不存在 | **R8 第 3 条授权立即重建**：按现存四份文档 + 五个代码锚点整理，逐项填来源提交与位置、旧编号关系、当前断言与证据、缺口；按可证数量列项，无法对应的明写未找到 |
+| `g7-eg/NEW-E-05` | 树里没有 `DISPOSITION-*.md` | **按 R8 修正方案推进**：真实冻结 range + 现有上游处置表，patch-id 等值作迁移对应、再核第一父树是否仍保有该内容；`--audit-only` 预检 + 正常 guard 跑真实合并；三条负对照再加「有历史对应但当前树已撤回」对照 |
+| `g13-obct/OB12` | 缺 daemon owner 原裁决记录 | **技术依据已由 R8 确认**，仍待 owner 签一行：`ID OB12｜owner 与日期｜API 5 按操作设闸｜低版本对新操作明确拒绝、旧操作维持兼容｜实施 SHA 与三向测试链接`；原决定与后补决定分别登记 |
 
 ### C01 为什么是 PAUSED 而不是 CLOSED
 
@@ -103,7 +103,13 @@ macOS-only 构建**通过**：run 48829664798 与 48832251341（`f41472c02`）�
 
 ## DECIDE（2）
 
-`g5-apple/A13`（pin 真值源）、`g6-cam/C04`（桌面范围）——只准备选项，未施工，等 owner 书面裁决。
+`g5-apple/A13`（pin 真值源）、`g6-cam/C04`（桌面范围）——R8 已给推荐结论，剩 owner 定稿：
+
+- **A13**：`main` 用于**选候选**，冻结 SHA 用于**正式验证与重跑**（`apple-client-source.sh` 与
+  `client-apple.yml` 已能一次解析并向各 job 传同一 SHA）；不另建 tag/SHA 清单。`release/dependencies.json:124`
+  的 0.1.51 说明按 R8 标为历史并指回当前权威入口；`release/dependency-final-shas.json:86` 保留其历史 SHA。
+- **C04**：现行发布只暂存 **Windows x64 安装器**，`report` 只记录 Desktop pin 差距。已按此写出可判定范围说明
+  （`docs/fork/desktop-scope-2026-12-12.md`）；owner 确认后补来源链接并关闭。
 A13 的现场事实：Apple pin 真值源是客户端仓 `main` 的 tip（构建开始时解析并冻结），本轮已让 gitlink /
 source-lock / `VERIFIED_APPLE_SHA` / 知识库四处对齐到 `b56aaf78`；`release/apple-client-refs.env` 只保留
 仓库/分支选择。两处过期元数据（`release/dependencies.json:124`、`release/dependency-final-shas.json`）未动。
