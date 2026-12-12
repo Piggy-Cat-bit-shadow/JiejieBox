@@ -1,0 +1,29 @@
+﻿== whoami: desktop-0f552p6\jie at 2026-12-13T02:37:37.8671723+08:00
+== this tree: C:\Deepseek\.worktrees\sing-tun-oldpin (old pin ba4550bc359f)
+== go: go version go1.27.4 windows/amd64
+== head: ba4550bc359fc1998950c2814a32751a51446cca
+== run 1 (old pin)
+--- FAIL: TestGoKernelPacketBatchIdle (80.24s)
+    --- FAIL: TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false (41.29s)
+        --- FAIL: TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false/ipv6=false/batch (5.05s)
+            stack_go_integration_packet_test.go:744: idle wait deadline reached: last native I/O 454.1361ms ago, 30 pooled buffers retained
+    --- FAIL: TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false (38.95s)
+        --- FAIL: TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false/ipv6=false/batch (5.09s)
+            stack_go_integration_packet_test.go:744: idle wait deadline reached: last native I/O 480.7681ms ago, 25 pooled buffers retained
+FAIL
+FAIL	github.com/sagernet/sing-tun	80.324s
+FAIL
+== run 1 exit=1
+== run 2 (old pin)
+--- FAIL: TestGoKernelPacketBatchIdle (79.84s)
+    --- FAIL: TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false (38.79s)
+        --- FAIL: TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false/ipv6=false/batch (5.01s)
+            stack_go_integration_packet_test.go:744: idle wait deadline reached: last native I/O 336.7499ms ago, 30 pooled buffers retained
+    --- FAIL: TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false (41.04s)
+        --- FAIL: TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false/ipv6=false/batch (5.09s)
+            stack_go_integration_packet_test.go:744: idle wait deadline reached: last native I/O 494.1382ms ago, 25 pooled buffers retained
+FAIL
+FAIL	github.com/sagernet/sing-tun	79.924s
+FAIL
+== run 2 exit=1
+== done at 2026-12-13T02:40:24.2915977+08:00
