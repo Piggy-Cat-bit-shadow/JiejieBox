@@ -82,9 +82,9 @@ macOS-only 构建**通过**：run 48829664798 与 48832251341（`f41472c02`）�
 
 | key | 现在为什么还 OPEN | 下一动作 |
 | --- | --- | --- |
-| `g1-tu/T02` | 读错误退避已在隔离候选实现（`b4192ba`）：fd poller 的 tun 在退避期间摘出 poll 集、Windows 改为读暂停；引擎不再 `sleep`。**未做**：正式消费集成、原生 Wintun 全链验收 | 消费 pin 前移后跑全链 |
-| `g1-tu/T06` | 隔离验证通过（正超时等待不再逐次建/停 timer），**未做**：Darwin 实跑、正式消费集成 | 同上；Darwin 需 macOS 宿主 |
-| `g1-tu/T08` | **隔离功能通过**：真实 TCP 输出驱动声明 offload 的假设备，实测 86 帧中 18 帧多段、最大 14542 字节；零聚合在能跑的宿主上已判失败。**未做**：真机 CPU/吞吐收益、正式消费集成 | 真机基线 |
+| `g1-tu/T02` | 读错误退避已在隔离候选实现（`b4192ba`）：fd poller 的 tun 在退避期间摘出 poll 集、Windows 改为读暂停；引擎不再 `sleep`。**本轮做了消费侧验证**：内核用 `alt.mod` 指向 fork `dev`（`fddf7d9`，比 pin 前 14 个提交）**build 通过**，`./protocol/tun/`、`./common/dialer/` 通过，fork 整包在 WSL root 下 475.9s 通过。**未做且现在不能做**：pin 前移——elevated Windows 原生跑 fork 整包时 `TestGoKernelPacketBatchIdle` **单跑三次三败**（`32 pooled buffers retained`，native I/O 仍在发生），前移会把该 Windows 行为发出去 | 先在 fork 修 Windows 的空闲释放，再用 `.github/workflows/sing-tun-crossverify.yml` 复验三平台后前移 pin |
+| `g1-tu/T06` | 隔离验证通过（正超时等待不再逐次建/停 timer）。**本轮**：内核 build + 消费包对着 `fddf7d9` 通过；**Darwin 实跑仍未完成**——fork 仓库的 Actions 被禁用（dispatch 返回 422），已补 `.github/workflows/sing-tun-crossverify.yml`（在本仓库用 self-hosted/托管 macOS 跑 fork 整包），待其跑出 Darwin 日志 | 跑该 workflow 取 Darwin 日志；pin 前移与 T02 同一个 Windows 阻塞 |
+| `g1-tu/T08` | **隔离功能通过**：真实 TCP 输出驱动声明 offload 的假设备，实测 86 帧中 18 帧多段、最大 14542 字节；零聚合在能跑的宿主上已判失败。**本轮**：功能在 `fddf7d9` 上经 WSL root 整包复验通过。**未做**：真机 CPU/吞吐收益（需手机）、pin 前移（与 T02 同一 Windows 阻塞） | 真机基线 |
 | `g6-cam/C01` | **R46：12 项全部有结论，阶段交接**。`R01`–`R10` 执行断言已验（含本轮重跑的 kotlin accessor probe 333/0/3、`.github` 树两坐标、`Application`→libbox 三项预设值、`gomobile`+`gobind` 同源自 v0.1.12）；**`R11` PASS（AOSP Android 16 模拟器）**：等级 10 原值送达 + 档位策略矩阵（`UI_HIDDEN` 忽略、critical 未授权降级）；**`R12` CLOSED（R46）**：设备侧半关闭流经隧道，`half-closed flows: 3 observed … stopped 3, pending 0`，`3 == 0 + 3`，同批 `skipped_for_tls_rewrite=3` 证明确实走 copy 路径 | **只剩 R11 的 OEM 逐档投递**（真机） |
 | `g7-eg/NEW-E-05` | 严格路径已绑真实待合并对象（`--premerge`）、改写残留与承载有 7c/7d/7e、落地走"一个 SHA：创建→门禁→推送→远端读回"；**未做**：真实 PR 事件由远端触发一遍 | 下一次真实同步合并时观察 |
 
