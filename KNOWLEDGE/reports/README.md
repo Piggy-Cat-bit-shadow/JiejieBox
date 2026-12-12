@@ -196,8 +196,8 @@
 上一节表格里 `historical-debt-ledgers-2026-12-11/` 的说明写的是 12-11 复核口径（77 已闭 / 176 待处理）。
 **当前口径在 [FINAL-LEDGER-2026-12-12](historical-debt-ledgers-2026-12-11/06-recheck-2026-12-11/FINAL-LEDGER-2026-12-12.md)**：
 
-- 176 条复核内：**102 CLOSED / 20 WAIVED_NO_HOST / 23 BLOCKED_BY_INTEGRATION / 3 VERIFY / 6 OPEN / 2 DECIDE / 17 DEFERRED_0.1.62 / 3 OTHER_WINDOW**
-- 加 77 条 12-07 原已闭 = **179/253**
+- 176 条复核内：**101 CLOSED / 20 WAIVED_NO_HOST / 23 BLOCKED_BY_INTEGRATION / 3 VERIFY / 7 OPEN / 2 DECIDE / 17 DEFERRED_0.1.62 / 3 OTHER_WINDOW**
+- 加 77 条 12-07 原已闭 = **178/253**
 - 候选：内核 `1e6441801`，Apple 客户端 pin `b56aaf78`
 
 该页同时记录：23 条 BLOCKED 的共同根因已修（客户端 `underAppStore` + 内核启动期拒绝 + TESTFLIGHT/SELFSIGN 编译条件 + pin 链），

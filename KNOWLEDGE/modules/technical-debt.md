@@ -83,11 +83,11 @@ NOT_APPLICABLE                    1
 
 | 状态 | 176 条复核内 | 说明 |
 | --- | ---: | --- |
-| CLOSED | 102 | 含本轮新增 7 条（AP07、L06、NEW-G-02、D09、NEW-E-02、G08、OB12） |
+| CLOSED | 101 | 含本轮新增 6 条（AP07、L06、NEW-G-02、D09、NEW-E-02、G08）；OB12 按 R5 结论仍 OPEN |
 | WAIVED_NO_HOST | 20 | 六件套齐备，缺宿主/对端 |
 | BLOCKED_BY_INTEGRATION | 23 | 共同根因（客户端缺 `underAppStore`）已修并进候选；逐条判定待构建证据 |
 | VERIFY | 3 | PW08（Android 顺序日志）、MH03-AppleUI（macOS）、NEW-H-03（多网卡宿主） |
-| OPEN | 6 | T02/T06/T08（需 re-pin 的时机问题）、AP01（待裁决）、C01（缺输入，PAUSED）、NEW-E-05（缺 disposition ledger） |
+| OPEN | 7 | T02/T06/T08（需 re-pin 的时机问题）、AP01（待裁决）、C01（缺输入，PAUSED）、NEW-E-05（缺 disposition ledger） |
 | DECIDE | 2 | A13 pin 真值源、C04 桌面范围 |
 | DEFERRED_0.1.62 | 17 | 已裁决延后 |
 | OTHER_WINDOW | 3 | E02/E03/E04 |

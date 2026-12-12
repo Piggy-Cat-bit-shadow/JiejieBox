@@ -131,13 +131,13 @@ JiejieBox 是在 sing-box 基础上持续开发的跨平台代理内核，配套
 | 路径 | pin |
 | --- | --- |
 | `clients/apple` | `b56aaf78fecd551308b78bc6030560e3fe24f611` |
-| `clients/android` | `860f717414d4d298ec1172c421847dcdba915df1` |
+| `clients/android` | `12ba0aef8cc3473ec52c139bd2cb8e148a02c20a（2026-12-12 刷新：此前该行仍记 860f7174，已落后 code pin 两代）` |
 | `clients/desktop` | `7b682595fa982d1393cba14fb2edf24bf04eda4b` |
 | `clients/desktop:dashboard` | `63a68d8cb2a7e18494b4022c70bbef2e5753014e` |
 
 **证据覆盖与边界**：五项内核判据（U10 / F12·F10 / H3-08 / R1-02 / F01）经独立复核通过；Android 双 ABI 的
 APK 装配与消费入口经定向复审通过（跨 run 误选已关闭、下载已绑定到已验证的 artifact）。以下**没有**被本轮
-覆盖，不得据本节推断为已验：Apple 平台行为（SFM native-TUN 在新 pin `28d68283b` 上未重建复验）、真机 arm64
+覆盖，不得据本节推断为已验：Apple 平台行为（macOS 构建已在 pin `b56aaf78` 上跑通 run 48835784789，但 SFM native-TUN 的设备行为未复验）、真机 arm64
 与 Doze、macOS 构建、官方对端互通、正式发布与 TF 上传。`SKIP` 不算 `PASS`。
 
 > **本轮整改后的最终读回（2026-12-09）：**整改提交为 `4074ff211a49`（含 KB-01 证据标签统一、KB-02 退休语义修正、KB-04 17 仓图），它之后的文档提交只动文字。坐标、锁摘要与边界未变。

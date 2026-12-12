@@ -2,25 +2,25 @@
 
 - 起点：`FINAL-LEDGER-2026-12-11`（176 条复核内 + 77 条 12-07 原已闭 = 253）
 - 本页：施工窗口按计划书 §12.1 替换的**当前口径**。旧 12-11 复核文件保留为历史入口，不覆盖原始证据。
-- 候选：内核分支 `debt/historical-debt-closeout`（本页随该分支推进；首次写入时为 `1e6441801`），Apple 客户端 pin `b56aaf78`
-- 读回：`origin/debt/historical-debt-closeout` = `d805384caba6c36ea79af6b0d091c983b8d04ead`，本文件 blob `ae6a4874e516643bc727e8d0f1e281e6e044da73`
-- 结论：176 条复核内 **100 CLOSED / 20 WAIVED_NO_HOST / 23 BLOCKED_BY_INTEGRATION / 4 VERIFY / 7 OPEN / 2 DECIDE / 17 DEFERRED_0.1.62 / 3 OTHER_WINDOW**；加 77 条 12-07 原已闭 = **177/253**。
-（R5 复核后：`L06` 由 CLOSED 退回 VERIFY——共享层矩阵被接受，真实端点行为保留差额；`OB12` 由 CLOSED 退回 OPEN——实现成立，缺 daemon owner 原裁决记录链接。）
+- 候选：内核分支 `debt/historical-debt-closeout` = `testing`（本页随分支推进；2026-12-12 收尾时 tip 为 `3971453e6`），Apple 客户端 pin `b56aaf78`、Android 客户端 pin `12ba0aef`
+- 读回（2026-12-12 收尾，本页上一版）：`origin/testing` = `3971453e6d067288921a964fa604076b947b7825`，本文件在该提交上的 blob = `ed5653226769678be39bec41eee3a00736344821`。最终 commit 与最终 blob 的读回记在交付入口 `01-执行状态-STATUS.md`
+- 结论：176 条复核内 **101 CLOSED / 20 WAIVED_NO_HOST / 23 BLOCKED_BY_INTEGRATION / 3 VERIFY / 7 OPEN / 2 DECIDE / 17 DEFERRED_0.1.62 / 3 OTHER_WINDOW**；加 77 条 12-07 原已闭 = **178/253**。
+（R5 曾把 `L06` 退回 VERIFY、`OB12` 退回 OPEN；`L06` 已按 R6 的要求补齐真实端点 busy 格并重新 CLOSED，`OB12` 仍 OPEN——实现成立，缺 daemon owner 原裁决记录链接。）
 
 ## 与 12-11 口径的差异（只有这七条状态变了）
 
 | key | 12-11 | 现在 | 依据 |
 | --- | --- | --- | --- |
 | `g5-apple/AP07` | VERIFY | **CLOSED** | 三套 Swift 套件在 Mac 上真跑：screen-state 49/0、subscription-usage 66 执行 5 跳过 0 失败、quota-caption 10/0，exit 全 0；run 48832251341 |
-| `g4-llx/L06` | VERIFY | **VERIFY**（R5 退回） | 共享层 15 格矩阵与五真实类型 conformance 已复核接受；真实端点上的 suspend/resume 行为无证据（真实构造函数需非 nil router）→ 差额保留 |
+| `g4-llx/L06` | VERIFY | **CLOSED**（R6 指出的 busy 格已补） | 覆盖范围按 R6 的要求写准：**每协议四条真实端点断言** —— 初始 keep、空闲暂停收到 suspend、**busy 暂停收不到 suspend**（R6 指出的缺格，现已补 `TestTheRealEndpointsKeepACarryingTunnelThroughAPause`）、唤醒恢复；端点用各自真实构造函数装配（真实 `NewNetworkManager` 上下文、不拨号），装饰器记录后**委派**给真实实现。外加共享层 15 格与五类型 conformance。证据 `evidence/g4-llx/L06-real-endpoints.log` |
 | `g7-eg/NEW-G-02` | OPEN | **CLOSED** | `_superseded` tombstone 在位；`check-round1-audit.py` 只把该路径列进「允许变更」白名单、不读真值；audit PASS |
 | `g3-dm/D09` | OPEN | **CLOSED** | naiveproxy 源修订进独立账 `release/cronet-source-revisions.txt`；`cronet-provenance.txt` 仍是 5 条归档（门禁形状不变）；audit PASS |
 | `g7-eg/NEW-E-02` | OPEN | **CLOSED** | `check-pin-runs.py --verify-tips` 做 `git ls-remote` 回读；负例（旧记录）判 FAIL、修正后只剩「无覆盖 run」一条 |
-| `g7-eg/G08` | OPEN | **CLOSED** | 4 条过期 observed_tip 刷新为当前远端 tip（pin 不动，relation=behind）；回读 12/13 identical、1 条 behind 已登记 |
+| `g7-eg/G08` | OPEN | **CLOSED** | 4 条过期 observed_tip 刷新为当前远端 tip（pin 不动）；当前 `release/pin-runs.json` 回读 **11/13 identical、2 条 behind（cronet-go、sing-box-for-desktop）** |
 | `g13-obct/OB12` | OPEN | **OPEN**（R5 退回） | 实现与三向测试被接受为 API 5 按操作设闸的技术证据；但未核到 daemon owner 的原裁决记录，关闭前需补该证据链接 |
 
 `g9-stqmh/MH03` **没有**变成 CLOSED，而是拆项：`MH03-FakeIP` 已闭（反例 + 红对照 + 整包 31 例绿），
-`MH03-AppleUI` 仍是 VERIFY（需 macOS）。整行仍按 VERIFY 计，所以 VERIFY 从 5 降到 3。
+`MH03-AppleUI` 仍是 VERIFY（需 macOS），整行仍按 VERIFY 计。VERIFY 从 5 降到 3 的原因是 `AP07` 与 `L06` 各由 VERIFY 转 CLOSED（5−2=3），与 MH03 的拆项无关。
 
 ## BLOCKED_BY_INTEGRATION（23）— 根因已修，逐条判定待构建证据
 
@@ -65,29 +65,28 @@ macOS-only 构建**通过**：run 48829664798 与 48832251341（`f41472c02`）�
 逐行表见 `C:\Deepseek\.tmp\debt-verify\evidence\apple\A5-A6-build-and-23-rows.md`。
 
 
-## VERIFY（4）
+## VERIFY（3）
 
 | key | 原因 | 下一动作 |
 | --- | --- | --- |
 | `g5-apple/AP07` | ↑ 已闭，本行不计 | — |
-| `g4-llx/L06` | 共享层 15 格矩阵与五真实类型 conformance 已被 R5 接受；**真实端点**上的 suspend/resume 行为无证据。差额分析见 `evidence/g4-llx/L06-real-endpoint-gap.md`：五个协议**都已有可复用构造夹具**（`wireguard/listen_port_conflict_test.go:35`、`openvpn/read_loop_exit_test.go:84`、`openconnect/read_loop_exit_test.go:115`、`tailscale/endpoint_detour_dependency_test.go:81`、`masque/constructor_integration_test.go:156`），构造不拨号，所以「实例化真实端点并驱动 SetKeepIdleConnections」本机可做；缺的是「挂起后真断、恢复后真通」那一层，需每协议一个真实对端 | ①合一个真实端点矩阵（约 150 行）；②逐协议补「未启动端点上 Suspend/Resume 幂等」用例；③第 3 层留给对端窗口按六件套 |
 | `g12-rspw/PW08` | Go 侧收敛已证；缺 Android 真实投递顺序日志 | 真机/模拟器出现后抓 `adb logcat`，落 `evidence/fix-l1/g12-rspw/PW08/android-order.log`；六件套见 `evidence/WAIVED-six-piece-2026-12-12.md` |
 | `g9-stqmh/MH03` | 已拆：FakeIP 半 CLOSED（反例 + 红对照 + 31 例绿）；Apple UI 半缺 macOS | `MH03-AppleUI` 单列，等 macOS |
 | `g15-h/NEW-H-03` | 缺 ≥2 网卡 Linux 宿主；只有源码锚点 | 六件套已登记；宿主出现后跑 wire witness。**未**用 WSL 顶替（合成网卡证明不了真机线序） |
 
-（`g5-apple/AP07` 已从这里移出；`g4-llx/L06` 按 R5 结论留在这里，共享层已验、真实端点差额未闭。）
+（`g5-apple/AP07` 与 `g4-llx/L06` 已从这里移出：`L06` 的真实端点差额已由 `route/reference_on_demand_real_test.go` 补上。）
 
 ## OPEN（7）
 
-| key | 原因 | 下一动作 |
+| key | 原因 | R8 裁定后的下一动作 |
 | --- | --- | --- |
-| `g1-tu/T02` | 需改 sing-tun 依赖仓 + re-pin | 0.1.62 窗口；现在 re-pin 会让本轮 Apple 构建证据失效 |
-| `g1-tu/T06` | 同上；且 12-07 复审推翻过它的前提，W7 标「已过时，fdbased 目标应另立行」 | 重开前先重判口径 |
-| `g1-tu/T08` | 同上；还缺 Linux 真 TUN 与稳定 CPU 基线 | 0.1.62 窗口 |
-| `g5-apple/AP01` | 需「加 ctx/timeout 重载 + ABI 升版」或「接受一次一个驻留线程」的裁决。**证据半已做**：`ServiceClose` 面对按住 1.5s 的 daemon 等满 1.51s 才成功返回（无客户端 deadline，风险复现）；同一次慢停止进行中，无关调用在 <0.75s 内返回（阻塞只在调用方内） | apple owner 书面裁决；ABI 升版属共享接口变更，未自行施工，也未自行加超时。实验：`experimental/libbox/service_close_deadline_test.go`，判据见 `evidence/ap01-sync-call.md` |
-| `g6-cam/C01` | **PAUSED**：8 份文档 ↔ 10 遗留项的对应关系在任何可核对材料中都不存在 | 见下节 |
-| `g7-eg/NEW-E-05` | 接线与非空断言成立、缺 ledger 被拦；但树里没有 `DISPOSITION-*.md`，无法接到 PR | 先为冻结 range 写 ledger |
-| `g13-obct/OB12` | 实现（`requireAPIVersion`）与三向协商测试已被 R5 接受为技术证据；缺 **daemon owner 的原裁决记录**链接 | 把既有 T3/daemon owner 决定、旧客户端兼容范围、实现与复验链接写进台账，再关闭 |
+| `g1-tu/T02` | 需改 sing-tun 依赖仓 | **继续施工**（R8 第 4 条）：取当前 pin 的真实读错误入口，用可控时钟验证调度不阻塞、关闭/恢复语义不退化；在**隔离候选**里临时消费，不动发布 pin |
+| `g1-tu/T06` | 12-07 复审曾推翻其前提 | **前提成立，继续施工**（R8 第 1 条选 a）。已在消费 pin `ba4550bc359f` 上复核：`stack_go.go:107` 选 `goMemoryIO`、`stack_go_engine.go:468` 零等待探测后 `:471` 按 `idleTimeout` 等待、`stack_go_io_memory.go:48/50` 创建/重置 timer。下一步在隔离候选加「空队列正超时」测试并证旧 arm 路径消失 |
+| `g1-tu/T08` | 缺 Linux 真 TUN 与稳定 CPU 基线 | **本机做假设备判据**（R8 第 4 条）：假设备能力、前缀与分段计数正反对照；真机性能证据单列 |
+| `g5-apple/AP01` | 需在「加 ctx/timeout + ABI 升版」与「接受一次一个驻留线程」间选 | **技术选 (a)**（R8 第 2 条）：维持现有 ABI，把「同步调用无客户端 deadline、每 profile 只保留一个 best-effort 调用、系统停止与 UI 恢复不依赖该 RPC 返回」写进决策记录；**待 Apple owner 书面确认**后闭合 |
+| `g6-cam/C01` | 原 PAUSED：8 份文档 ↔ 10 项映射不存在 | **R8 第 3 条授权立即重建**：按现存四份文档 + 五个代码锚点整理，逐项填来源提交与位置、旧编号关系、当前断言与证据、缺口；按可证数量列项，无法对应的明写未找到 |
+| `g7-eg/NEW-E-05` | 树里没有 `DISPOSITION-*.md` | **按 R8 修正方案推进**：真实冻结 range + 现有上游处置表，patch-id 等值作迁移对应、再核第一父树是否仍保有该内容；`--audit-only` 预检 + 正常 guard 跑真实合并；三条负对照再加「有历史对应但当前树已撤回」对照 |
+| `g13-obct/OB12` | 缺 daemon owner 原裁决记录 | **技术依据已由 R8 确认**，仍待 owner 签一行：`ID OB12｜owner 与日期｜API 5 按操作设闸｜低版本对新操作明确拒绝、旧操作维持兼容｜实施 SHA 与三向测试链接`；原决定与后补决定分别登记 |
 
 ### C01 为什么是 PAUSED 而不是 CLOSED
 
@@ -104,7 +103,13 @@ macOS-only 构建**通过**：run 48829664798 与 48832251341（`f41472c02`）�
 
 ## DECIDE（2）
 
-`g5-apple/A13`（pin 真值源）、`g6-cam/C04`（桌面范围）——只准备选项，未施工，等 owner 书面裁决。
+`g5-apple/A13`（pin 真值源）、`g6-cam/C04`（桌面范围）——R8 已给推荐结论，剩 owner 定稿：
+
+- **A13**：`main` 用于**选候选**，冻结 SHA 用于**正式验证与重跑**（`apple-client-source.sh` 与
+  `client-apple.yml` 已能一次解析并向各 job 传同一 SHA）；不另建 tag/SHA 清单。`release/dependencies.json:124`
+  的 0.1.51 说明按 R8 标为历史并指回当前权威入口；`release/dependency-final-shas.json:86` 保留其历史 SHA。
+- **C04**：现行发布只暂存 **Windows x64 安装器**，`report` 只记录 Desktop pin 差距。已按此写出可判定范围说明
+  （`docs/fork/desktop-scope-2026-12-12.md`）；owner 确认后补来源链接并关闭。
 A13 的现场事实：Apple pin 真值源是客户端仓 `main` 的 tip（构建开始时解析并冻结），本轮已让 gitlink /
 source-lock / `VERIFIED_APPLE_SHA` / 知识库四处对齐到 `b56aaf78`；`release/apple-client-refs.env` 只保留
 仓库/分支选择。两处过期元数据（`release/dependencies.json:124`、`release/dependency-final-shas.json`）未动。
@@ -138,10 +143,11 @@ source-lock / `VERIFIED_APPLE_SHA` / 知识库四处对齐到 `b56aaf78`；`rele
 `g9-stqmh/MH01`、`g9-stqmh/NEW-Q-01`、`g9-stqmh/NEW-Q-02`、`g11-dsrt/NEW-DS-02-R1`、
 `g13-obct/NEW-CT-03`、`g4-llx/NEW-LX-03`、`g4-llx/NEW-LX-04`
 
-本轮新增 5 条（证据见下一节）。原列的 `L06` 与 `OB12` 按 R5 结论分别退回 VERIFY 与 OPEN，不在本节：
+本轮新增 6 条（证据见下一节）。原列的 `OB12` 按 R5 结论退回 OPEN，不在本节：
 
 | key | 命令 | 退出码 | 证据路径 | 复核人 |
 | --- | --- | --- | --- | --- |
+| `g4-llx/L06` | `go test -tags $TAGS ./route/ -run 'TestTheRealEndpointsAcceptWhatTheManagerSends|TestTheRealEndpointsKeepACarryingTunnelThroughAPause|TestTheOnDemandSuspendMatrix|TestEveryOnDemandKindIsOneOfTheFiveConformers'` | 0 | `evidence/g4-llx/L06-real-endpoints.log` | R6 已复核三例，busy 格为补后待复审 |
 | `g5-apple/AP07` | `./scripts/ci/apple-unit-tests.sh`（run 48832251341 job macos） | 0 | `evidence/apple/AP07/AP07-three-suites.md` | 待 Codex |
 | `g7-eg/NEW-G-02` | `python scripts/ci/check-round1-audit.py` | 0 | 本页 §与 12-11 差异 | 待 Codex |
 | `g3-dm/D09` | `git -C cronet-go ls-tree 956013155a1e naiveproxy` + audit | 0 | `release/cronet-source-revisions.txt` | 待 Codex |
@@ -208,3 +214,74 @@ source-lock / `VERIFIED_APPLE_SHA` / 知识库四处对齐到 `b56aaf78`；`rele
 
 `dsh_collab_review` 任务 `tmxj9thcbxrnzmt` 已提交（wait 超时，仍在跑）。其结果作为**独立评审证据**并入本页；
 该任务与 R5 的 Codex 定向复核是两条不同来源，结论冲突时以能给出命令+退出码的一侧为准。
+
+### R6：R5 之后的增量复核
+
+R5 的结论只覆盖到内核 `838cd475f` / 阶段包 `12a29ba84`。之后本窗口又做了 Android 生产者重建与整链搬迁、
+retirement 索引再生、L06 差额分析，因此另开了一条**只审增量**的请求：
+
+- 请求键 `R6-ANDROID-PRODUCER-20261212`，id `ee2c6f2a-2a6e-4599-9fd1-f74c1e9fa3a1`，状态 `queued`
+- 候选 `JiejieBox@4bc5cdfb2` + `sing-box-for-apple@b56aaf78` + `sing-box-for-android@12ba0aef`
+- 请它判定三处：「编译进 AAR 即过期」的路径集合是否够严；consumer 这一跳顺带四个上游 sync 是否可接受；
+  `consumer.lock_sha256` 是否该由工具生成而不是手工维护
+
+**桥接口径提醒**：`R5-DEBT-CLOSEOUT-20261212` 在 relay 里永远是 `queued`，因为原目标聊天 `notLoaded`、
+Codex 走接管通道回复。下个窗口按请求键先查
+[`R5-复审接管与口径-2026-12-12.md`](../../../../../../.codex-collab/R5-复审接管与口径-2026-12-12.md)，
+不要重发。
+
+
+## Android producer 刷新（2026-12-12，R5 §12 的红门处置）
+
+`testing@9f5ee83dd` 的 `Android libbox binding` 失败，原因不是摘要抄错，而是**冻结生产者过期**：
+`3cae8edf` 落后候选 121 提交，而 `experimental/libbox/command_client.go`（OB12）与
+`protocol/tun/inbound.go`（A2）都编译进 AAR，旧生产者的字节不含这两处修复。
+
+重建生产者并一次搬完整条链（细节与逐值证据见
+`C:\Deepseek\.tmp\debt-verify\evidence\android-producer-refresh-2026-12-12.md`）：
+
+| ABI | run | `libbox.aar` | `libbox-legacy.aar` |
+| --- | --- | --- | --- |
+| android/arm64 | 48838373089 | `8b828145…` | `50719647…` |
+| android/x86_64 | 48841704604 | `aebbd089…` | `7fc70f39…` |
+
+| 位置 | 新值 |
+| --- | --- |
+| `sing-box-for-android:main` / `clients/android` gitlink | `12ba0aef8cc3473ec52c139bd2cb8e148a02c20a` |
+| `release/source-lock.json` / `VERIFIED_ANDROID_SHA` | 同上 |
+| `release/android-libbox-binding.json` | producer `9f5ee83dd`，含 x86_64 additional producer 与两个 build-input 摘要 |
+| `release/pin-runs.json` | android 观测行 `pin=tip=12ba0aef`；新增覆盖 run `48843878922`（AAR 构建）与 `48843879039`（binding 验证） |
+
+云端定向验收：`Android libbox binding` `48843879039` **success**（整链、第二 ABI、lock 交叉核对全过）、
+`Release contract verification` `48843878829` success。
+最终候选 `8d4e42195` 上的 `Verify`（`workflow_dispatch`，run `48850125506`）**success**，即在云端确认
+「frozen pins 由已执行 run 承载」一步转绿；覆盖 run 为 `48843878922`（AAR 构建）与 `48843879039`（binding 验证）。
+
+### 写进台账的教训
+
+**任何编译进 AAR 的改动都会让 Android producer 过期。** 判据不是「binding 摘要有没有变」，而是
+`git diff <producer>..HEAD -- experimental/libbox common adapter route protocol` 是否非空；非空即需重建生产者、
+重刷 `libbox.lock.properties`、移动 `clients/android` gitlink 与四处 pin。只改 `release/*.json` 无法绕过：
+摘要的作用正是拒绝这种绕过。
+
+### 同时修掉的维护门
+
+`Maintenance ledger` 在 `4c9b9ad4f` 因 `docs/fork/upstream-retirement-batch2.tsv` 索引未随新增测试文件再生而失败
+（两行 regression-surface 计数 91→93、364→366）；已用 `upstream-retirement-batch2.py --write` 再生，
+`ecc56fc66` 上该门 **success**。
+
+
+### L06 按 R6 的三次纠正（写清楚，避免第四次的同样往返）
+
+R6 独立复跑了真实端点、共享层 15 格、五类型一致性，三项都通过，但指出**真实端点用例只覆盖了初始 keep、
+空闲暂停、唤醒**，而「busy 暂停仍保活」只在共享层模型里覆盖。于是：
+
+1. 上一版台账写「真实端点已补三态」——**夸大**，R6 要求改为准确覆盖范围；
+2. 补上 `TestTheRealEndpointsKeepACarryingTunnelThroughAPause`，五个真实端点各一格：流量在身时暂停，
+   管理器**不再下发**任何 verdict（`keep` 未变即提前返回），并已 armed 复查期限；
+3. 补后五格全绿，覆盖范围现在准确表述为「每协议四条真实端点断言 + 共享层 15 格 + conformance」。
+
+另记 R6 对 Android 那批的三条建议（都不影响通过结论）：生产者失效判据应从「目录 diff」改为「与冻结生产者
+记录比对真实构建输入」，且现有选择器**不含** `.github/workflows/android-core-x86_64.yml`（本批无差异，
+但后续改该流程时要单独校验并补负对照）；四个 sync 作为 pin 前移的实际范围单独留证，只有确需保留旧客户端
+行为时才做 lock-only 候选；`consumer.lock_sha256` 应改为派生生成（当前值已被 R6 独立复算一致）。

@@ -80,14 +80,14 @@ Go 依赖：                sing / sing-tun / sing-quic / quic-go / utls / wireg
 | `github.com/sagernet/cronet-go` | `Piggy-Cat-bit-shadow/cronet-go` | `956013155a1e` |
 | `github.com/sagernet/cronet-go/all` | `Piggy-Cat-bit-shadow/cronet-go` | `956013155a1e` |
 | `clients/apple` | `Piggy-Cat-bit-shadow/sing-box-for-apple` | `b56aaf78fecd551308b78bc6030560e3fe24f611` |
-| `clients/android` | `Piggy-Cat-bit-shadow/sing-box-for-android` | `860f717414d4d298ec1172c421847dcdba915df1` |
+| `clients/android` | `Piggy-Cat-bit-shadow/sing-box-for-android` | `12ba0aef8cc3473ec52c139bd2cb8e148a02c20a（2026-12-12 刷新：此前该行仍记 860f7174，已落后 code pin 两代）` |
 | `clients/desktop` | `Piggy-Cat-bit-shadow/sing-box-for-desktop` | `7b682595fa982d1393cba14fb2edf24bf04eda4b` |
 | `clients/desktop:dashboard` | `Piggy-Cat-bit-shadow/sing-box-dashboard` | `63a68d8cb2a7e18494b4022c70bbef2e5753014e` |
 
 - 客户端 pin 与 `clients/*` gitlink、`scripts/ci/check-libbox-abi.sh` 的 `VERIFIED_*_SHA` 必须同时移动，
   否则门禁会拿两个版本互比；
-- Apple pin 现为 `b56aaf78f`（2026-12-12 前移：客户端补 underAppStore + 自签豁免）。这是**pin 事实**，不是平台验证：SFM native-TUN 在
-  新 SHA 上的重建与复验需要 macOS 宿主，尚未进行；
+- Apple pin 现为 `b56aaf78f`（2026-12-12 前移：客户端补 underAppStore + 自签豁免）。这是**pin 事实**，不是平台验证。该 pin 上的 macOS 构建**已跑通**
+  （run 48835784789，DMG 97 044 718 B，六个框架全部 arm64）；仍需宿主的是 SFM native-TUN 的设备行为与 iOS 真机；
 - `cronet-go/lib/*` 的平台归档属 `controlled`：只在重建归档时移动，不随 `go.mod` 自动前移。
 
 ## 2026-11-13 依赖仓库清单（Current dependency repositories）

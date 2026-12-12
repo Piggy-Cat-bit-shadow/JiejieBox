@@ -1,11 +1,11 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Judge the logs the client's Swift unit suites produced (g10-...: AP07).
 
 # The failure this exists to prevent
 
 `swift test` prints its summary on stdout and exits 0 even when the suite it was asked to run
 matched NOTHING. A runner script that only forwards the exit code therefore reports success for a
-package that silently stopped covering anything - which is exactly the "0 命中" shape this
+package that silently stopped covering anything - which is exactly the "0 鍛戒腑" shape this
 repository's evidence rules forbid treating as a pass. The earlier AP07 finding was the mirror
 image: the runner did propagate a BUILD failure, and the gate that was supposed to notice was
 missing entirely.
@@ -46,8 +46,8 @@ SUITES = (
     ("quota-caption", "run-quota-caption-tests.sh", 10),
 )
 
-EXECUTED = re.compile(r"Executed ([0-9]+) tests?, with ([0-9]+) failures?")
-SKIPPED = re.compile(r"\bskipped\b", re.IGNORECASE)
+EXECUTED = re.compile(
+    r"Executed ([0-9]+) tests?, with (?:([0-9]+) tests? skipped and )?([0-9]+) failures?")
 
 
 def read(path):
@@ -89,9 +89,26 @@ def judge(log_dir, quiet):
             rows.append((name, "0", "none", "-", "-", "FAIL"))
             continue
 
-        executed = max(int(count) for count, _ in matches)
-        failed = max(int(count) for _, count in matches)
-        skipped = len(SKIPPED.findall(log))
+        # XCTest has TWO summary shapes and the whole gate depends on reading both:
+        #
+        #   Executed 66 tests, with 0 failures (0 unexpected) ...
+        #   Executed 66 tests, with 5 tests skipped and 0 failures (0 unexpected) ...
+        #
+        # # The bug this replaced (found by R7, reproduced here)
+        #
+        # The regex only accepted the first shape. In a suite that skips anything, every summary
+        # line carries the skip clause, so NO line matched: `executed` fell back to the largest
+        # line that happened to match - a per-class `Executed 36` - and `failures` stayed 0. The
+        # gate printed `36 / 0 / 13` for a log whose total is `66 / 5 skipped / 0 failed`, and a
+        # genuine failure inside a skip-carrying summary would have been invisible. That is the
+        # exact false green this file exists to prevent, one level down from the exit code.
+        #
+        # Taking the MAX across both shapes is what makes the totals win over the per-class lines,
+        # and the skip count now comes from XCTest's own number instead of a grep of the word
+        # "skipped" (which counts the five per-test lines plus the summaries).
+        executed = max(int(count) for count, _skipped, _failed in matches)
+        failed = max(int(count) for _executed, _skipped, count in matches)
+        skipped = max(int(count or 0) for _executed, count, _failed in matches)
 
         if failed != 0:
             failures.append("%s: %d test(s) failed." % (name, failed))

@@ -11,10 +11,10 @@
 | **核验范围**（verified scope） | 五项内核判据（U10 / F12·F10 / H3-08 / R1-02 / F01）经独立复核通过；Android 双 ABI 装配与消费入口经定向复审通过 | 范围之外的一律按未验处理，见下 |
 | **生产基线**（production baseline：模块校准的历史点） | `0.1.45` 源码目标 `3032ca5199dbd151be0b2cd006fba191b87cc1e8`；`v0.1.47`–`v0.1.59` 的模块级校准（2026-12-02 窗口） | 归档性质，见本节之后的各历史窗口 |
 
-**明确未验**（不得据本知识库推断为已验）：Apple 平台在新 pin `28d68283b` 上的 SFM native-TUN 重建、
-arm64 真机与 Doze、官方服务端互通、TestFlight 的 App Store Connect 处理完成与内部测试组可用。
-`SKIP` 不算 `PASS`。`v0.1.60` 的**公开发布**本身已有回读证据（tag、12 项附件、运行），见
-[`modules/ci-release.md`](modules/ci-release.md) 的 `v0.1.60 发布事实`。
+**明确未验**（不得据本知识库推断为已验）：Apple 平台在新 pin `b56aaf78` 上的 SFM native-TUN 设备行为、
+arm64 真机与 Doze、macOS 构建、官方服务端互通、TestFlight 的 App Store Connect 处理完成与内部测试组可用。
+`SKIP` 不算 `PASS`。`v0.1.60` 的**公开发布**本身已有回读证据（tag `f57846e13` → 剥离 `a46a30cb8`、12 项附件、运行），
+见 [`modules/ci-release.md`](modules/ci-release.md) 的 `v0.1.60 发布事实`。
 
 ### 这个 fork 改了什么（按机制索引，不按版本）
 

@@ -204,7 +204,7 @@ PROJECT_GOMOBILE_VERSION="$(cd "$repo_root" && go list -m -f '{{.Version}}' gith
 # and no call site. Layers 1-4 of this contract therefore carry over unchanged; the Android
 # packaging build re-checks the digests themselves at assemble time, which is the half that would
 # catch a wrong AAR rather than a wrong abbreviation. The previous value was 3ddb2036d.
-VERIFIED_ANDROID_SHA="eb2e490acd1afd8dd21df6e7b99c590ff3d7d216"
+VERIFIED_ANDROID_SHA="12ba0aef8cc3473ec52c139bd2cb8e148a02c20a"
 # Moved from 90a0e9aef when the Apple gitlink advanced to d05249121, because the two must
 # be the same commit or this gate fails - which is exactly what it did.
 #

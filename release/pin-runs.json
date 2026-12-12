@@ -1558,6 +1558,24 @@
       "event": "workflow_dispatch",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48835784789"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
+      "run_id": 48843878922,
+      "head_sha": "4c9b9ad4f7e8b5d2cc751ecdafc094db6ea6815f",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48843878922"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android libbox binding",
+      "run_id": 48843879039,
+      "head_sha": "4c9b9ad4f7e8b5d2cc751ecdafc094db6ea6815f",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48843879039"
     }
   ],
   "child_runs": [],
@@ -1665,12 +1683,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "ec29f626a4fd88e734f9894a8d4024cfa96a6ac9",
-      "pin": "eb2e490acd1a",
-      "relation": "behind",
+      "tip": "12ba0aef8cc3473ec52c139bd2cb8e148a02c20a",
+      "pin": "12ba0aef8cc3",
+      "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-12",
-      "note": "2026-12-11 R2 final: the client lock names the producer built at 3cae8edf6."
+      "note": "2026-12-12 收口：pin 前移到 12ba0aef8cc3，该 commit 的锁记录冻结生产者 9f5ee83dd（ARM64 run 48838373089 / x86_64 run 48841704604）。前移的原因是 AAR 输入变了：experimental/libbox/command_client.go 与 protocol/tun/inbound.go 都编译进 AAR，旧生产者 3cae8edf 的字节不含这两处修复。pin 与 main tip 相同。"
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
@@ -1678,7 +1696,7 @@
       "tip": "ebb6e1cd1a9fab0436327409a0ac665645b21fe4",
       "pin": "7b682595fa982d1393cba14fb2edf24bf04eda4b",
       "relation": "behind",
-      "policy": "update",
+      "policy": "report",
       "observed_at": "2026-12-12",
       "note": "The pin now tracks main (cbd27f73d7 -> 7b682595fa, five commits: version records plus the Linux package rename to sfl and the removal of the /usr/bin/sing-box link). Windows and macOS payloads are unchanged by those five; the Linux package name and that unlink are the visible change, so the next desktop build should assert ACTUAL == 7b682595fa."
     },
