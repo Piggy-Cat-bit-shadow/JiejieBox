@@ -73,7 +73,7 @@ macOS-only 构建**通过**：run 48829664798 与 48832251341（`f41472c02`）�
 | key | 原因 | 下一动作 |
 | --- | --- | --- |
 | `g12-rspw/PW08` | **R40 裁定 CLOSED**。①Go 侧收敛表 9 种顺序（含模拟器实际投递的`关屏→转后台→回前台→开屏→trim`）；②客户端在**跨越进核心的那一刻**留证：`trim.callback`（系统送到）/`trim.invoke`（原等级交给 libbox）/`trim.return`（成功），带 pid 与单调时钟；③Android 16 x86_64 模拟器实测：`trim_level_before=0` 时 `RUNNING_LOW` 注入 `rc=0`，客户端收到 10 并原值投递；④**debug 构建限定**（`BuildConfig.DEBUG`，release 折叠掉），复跑入口为 `scripts/ci/pw08-android-order.sh` | 设备实测顺序与投递成功均在原始 logcat 中 | 无（trim 为 **shell 注入**，非系统内存压力；APK 为 x86_64 debug，未重建核心、未改发布 pin） | **CLOSED**（R40） |
-| `g9-stqmh/MH03` | 已拆：FakeIP 半 CLOSED（反例 + 红对照 + 31 例绿）；Apple UI 半缺 macOS | `MH03-AppleUI` 单列，等 macOS |
+| `g9-stqmh/MH03` | FakeIP 半已 CLOSED（反例 + 红对照 + 31 例绿）；**Apple UI 半本轮跑到了**：run `49009271083`（`testing`，`client-apple.yml`，`run_apple_tests=true`）在 macOS 上跑完三套 Swift 套件——`screen-state` 49 例 0 失败、`subscription-usage` 66 例 0 失败 5 跳过、`quota-caption` 10 例 0 失败，均 PASS；同一条 job 还建了 Libbox 与未签名 DMG | **差额**：托管 Mac 上的单元套件，不是真机 UI 手势/截图验证；macOS-only job 里 iOS 专属层仍 SKIP（run 日志明写 PARTIAL）。`MH03-AppleUI` 的"能不能跑"已答，设备级 UI 结论未作 |
 | `g15-h/NEW-H-03` | 缺 ≥2 网卡 Linux 宿主；只有源码锚点 | 六件套已登记；宿主出现后跑 wire witness。**未**用 WSL 顶替（合成网卡证明不了真机线序） |
 
 （`g5-apple/AP07` 与 `g4-llx/L06` 已从这里转 CLOSED：`L06` 的真实端点差额由 `route/reference_on_demand_real_test.go` 补上，`AP07` 由三套 Swift 套件在 Mac 上真跑通过。）
