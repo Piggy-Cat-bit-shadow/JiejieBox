@@ -10,23 +10,44 @@ The case below fails against the old selector and passes against the current one
 repository rather than mocking the selection, because the defect was in `is_build_input` and
 `input_digest` reading a real `git ls-tree`; a fixture that stubbed either would not have caught it.
 
+The second half pins the TRIG-01 push guard (`.github/workflows/android-core-arm64.yml` +
+`scripts/ci/android-core-guard.py`). The old guard compared the digest of HEAD with the producer's
+composite `build_inputs.digest`, which includes the client's NDK pin: `inputs` cannot produce that
+value without a client checkout, so the two sides were different quantities and never compared equal.
+The cases below are the negative controls for that defect and for the two neighbouring ones:
+a guard that compares the composite digest, a selector that counts KNOWLEDGE/ as an input, and a
+guard that always returns false. Each one must fail this file if it comes back.
+
 Usage:
     python scripts/ci/test-android-binding-inputs.py
 """
-import hashlib
 import importlib.util
 import os
+import re
 import subprocess
 import sys
 import tempfile
 
+ZERO_SHA = "0" * 40
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
-def load_binding_module(root):
-    path = os.path.join(root, "scripts", "ci", "android-libbox-binding.py")
-    spec = importlib.util.spec_from_file_location("android_libbox_binding", path)
+
+def load_module(root, name, filename):
+    path = os.path.join(root, "scripts", "ci", filename)
+    if not os.path.isfile(path):
+        return None
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def load_binding_module(root):
+    return load_module(root, "android_libbox_binding", "android-libbox-binding.py")
+
+
+def load_guard_module(root):
+    return load_module(root, "android_core_guard", "android-core-guard.py")
 
 
 def git(root, *args):
@@ -35,6 +56,10 @@ def git(root, *args):
     if result.returncode != 0:
         raise AssertionError("git %s: %s" % (" ".join(args), result.stderr.strip()))
     return result.stdout
+
+
+def git_sha(root):
+    return git(root, "rev-parse", "HEAD").strip()
 
 
 def write(path, text):
@@ -47,11 +72,13 @@ def commit_all(root, message):
     git(root, "add", "-A")
     subprocess.run(("git", "-C", root, "-c", "user.name=test", "-c", "user.email=test@example.com",
                     "commit", "-q", "-m", message), check=True, capture_output=True)
+    return git_sha(root)
 
 
 def main():
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     binding = load_binding_module(root)
+    guard = load_guard_module(root)
 
     failures = []
 
@@ -106,11 +133,118 @@ def main():
         check("an unrelated workflow does not change the digest", unrelated == previous,
               "digest moved to %s" % unrelated)
 
+    # ---------------------------------------------------------------------------------------------
+    # TRIG-01 push guard. The fixture is a real repository: the guard resolves digests through the
+    # same `input_digest` the workflow uses, so a stubbed selector would hide the defect it checks.
+    # ---------------------------------------------------------------------------------------------
+    workflow_path = os.path.join(root, ".github", "workflows", "android-core-arm64.yml")
+    with open(workflow_path, encoding="utf-8") as handle:
+        workflow = handle.read()
+
+    guard_source = ""
+    if guard is not None:
+        with open(os.path.join(root, "scripts", "ci", "android-core-guard.py"), encoding="utf-8") as handle:
+            guard_source = handle.read()
+
+    check("the push guard exists", guard is not None,
+          "scripts/ci/android-core-guard.py is missing")
+    check("the workflow calls the push guard", "scripts/ci/android-core-guard.py" in workflow,
+          "android-core-arm64.yml does not invoke the guard")
+    check("the guard job runs on pushes only", "github.event_name == 'push'" in workflow,
+          "the guard job has no push-only condition")
+    check("a dispatch still builds", "github.event_name != 'push'" in workflow,
+          "the build job does not exempt workflow_dispatch")
+    check("testdata is not a push trigger", "'!**/testdata/**'" in workflow,
+          "push.paths does not exclude **/testdata/**")
+    check("the guard never compares the composite digest", "build_inputs']['digest']" not in workflow,
+          "the workflow reads build_inputs.digest, which inputs cannot reproduce")
+    check("the fallback compares the source digest", "source_digest" in guard_source,
+          "the guard's fallback does not name build_inputs.source_digest")
+
+    if guard is not None:
+        with tempfile.TemporaryDirectory() as work:
+            git(work, "init", "-q")
+            write(os.path.join(work, "go.mod"), "module example\n\ngo 1.27\n")
+            write(os.path.join(work, "go.sum"), "")
+            write(os.path.join(work, "release", "JIEJIE_VERSION"), "0.0.1\n")
+            write(os.path.join(work, "protocol", "guard_fixture.go"), "package protocol\n")
+            write(os.path.join(work, "KNOWLEDGE", "page.md"), "knowledge one\n")
+            base = commit_all(work, "base")
+            base_digest = guard.digest(work, base, binding)
+
+            # Negative control 1: KNOWLEDGE/ must not be a build input. If the selector regresses,
+            # this commit moves the digest and the case fails.
+            write(os.path.join(work, "KNOWLEDGE", "page.md"), "knowledge two\n")
+            knowledge = commit_all(work, "knowledge only")
+            check("KNOWLEDGE/ does not move the build-input digest",
+                  guard.digest(work, knowledge, binding) == base_digest,
+                  "a KNOWLEDGE-only commit changed the digest")
+
+            # Negative control 2: a source change must move the digest.
+            write(os.path.join(work, "protocol", "guard_fixture.go"), "package protocol\n\nvar X = 1\n")
+            source = commit_all(work, "source change")
+            source_digest = guard.digest(work, source, binding)
+            check("a product source change moves the digest", source_digest != base_digest,
+                  "a protocol/ change did not move the digest")
+
+            # A metadata-only commit after the source change: digest must not move again.
+            write(os.path.join(work, "release", "pin-runs.json"), "{}\n")
+            metadata = commit_all(work, "metadata only")
+            metadata_digest = guard.digest(work, metadata, binding)
+            check("a metadata-only commit keeps the digest", metadata_digest == source_digest,
+                  "the release ledger moved the digest")
+
+            # A push that does not change the inputs skips: HEAD digest equals the previous tip's.
+            unchanged, reason = guard.decide(work, metadata, source, {"source_digest": metadata_digest,
+                                                                      "digest": ZERO_SHA}, binding)
+            check("a metadata-only push is unchanged", unchanged is True, reason)
+            check("the push decision names the before commit", "push" in reason, reason)
+
+            # Negative control 3: a guard that always returns false fails the previous case; this one
+            # is the complementary direction - a source-changing push must build.
+            changed, reason = guard.decide(work, source, knowledge, {"source_digest": base_digest,
+                                                                     "digest": ZERO_SHA}, binding)
+            check("a source-changing push builds", changed is False, reason)
+
+            # Fallback: no usable `before` (new branch / force push) compares HEAD with the binding's
+            # SOURCE digest. The composite digest here is deliberately different; a guard that mixed
+            # the two fields - the defect TRIG-01 shipped with - returns False and fails this case.
+            fallback_unchanged, fallback_reason = guard.decide(
+                work, metadata, ZERO_SHA, {"source_digest": metadata_digest, "digest": "1" * 64}, binding)
+            check("the fallback compares the source digest, not the composite one",
+                  fallback_unchanged is True, fallback_reason)
+            check("the fallback says it fell back", "fallback" in fallback_reason, fallback_reason)
+
+            fallback_changed, fallback_reason = guard.decide(
+                work, metadata, ZERO_SHA, {"source_digest": base_digest, "digest": metadata_digest}, binding)
+            check("the fallback still builds when the source digest moved",
+                  fallback_changed is False, fallback_reason)
+
+            # A `before` that is not in the checkout takes the same fallback path.
+            missing, missing_reason = guard.decide(
+                work, metadata, "f" * 40, {"source_digest": metadata_digest, "digest": ZERO_SHA}, binding)
+            check("an unreachable before falls back to the binding",
+                  missing is True and "fallback" in missing_reason, missing_reason)
+
+            # CLI contract: the workflow runs exactly this command and reads `unchanged=` from stdout.
+            binding_path = os.path.join(work, "release", "android-libbox-binding.json")
+            write(binding_path,
+                  '{"build_inputs": {"digest": "%s", "source_digest": "%s"}}\n'
+                  % (ZERO_SHA, metadata_digest))
+            result = subprocess.run(
+                (sys.executable, os.path.join(root, "scripts", "ci", "android-core-guard.py"),
+                 "decide", "--root", work, "--head", "HEAD", "--before", ZERO_SHA,
+                 "--binding-script", os.path.join(root, "scripts", "ci", "android-libbox-binding.py")),
+                capture_output=True, text=True, encoding="utf-8", errors="replace")
+            check("the guard CLI exits 0", result.returncode == 0, result.stderr.strip())
+            check("the guard CLI prints unchanged=true",
+                  "unchanged=true" in result.stdout, result.stdout.strip())
+
     print()
     if failures:
         print("REFUSED: %d case(s) failed" % len(failures))
         return 1
-    print("PASS: the fingerprint covers both compositions and nothing else")
+    print("PASS: the fingerprint covers both compositions and the push guard's negative controls")
     return 0
 
 

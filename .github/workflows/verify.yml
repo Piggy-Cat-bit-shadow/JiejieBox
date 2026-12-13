@@ -849,6 +849,13 @@ jobs:
           python3 scripts/ci/android_libbox_binding_abi.py \
             --binding release/android-libbox-binding.json --lock "$lock"
 
+      - name: The Android core push guard's negative controls
+        # The guard decides whether a push rebuilds the AAR. Its three known failure shapes are
+        # covered here rather than only in the workflow's prose: comparing the composite
+        # build_inputs.digest, counting KNOWLEDGE/ as an input, and always returning false. The
+        # fixture is a real repository because the defect lives in `input_digest`/`git ls-tree`.
+        run: python3 scripts/ci/test-android-binding-inputs.py
+
       - name: kTLS wait-path tests
         # The wait path is Linux + badlinkname only, so it is invisible to the Windows host
         # checks and to the untagged compile gate. Exercise the delayed-data/error contract on

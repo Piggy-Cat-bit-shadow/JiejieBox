@@ -94,9 +94,11 @@ on:
       - 'go.mod'
       - 'go.sum'
       - '.github/workflows/android-core-arm64.yml'
-      # Tests are not build inputs. This must stay last-ish in intent: GitHub applies exclusions after inclusions, and a
-      # push that touches only these files then matches nothing at all.
+      # Tests and their fixtures are not build inputs: `scripts/ci/android-libbox-binding.py`'s
+      # is_build_input excludes `_test.go` and everything under `testdata/`. GitHub applies exclusions
+      # after inclusions, so a push that touches only these files matches nothing at all.
       - '!**/*_test.go'
+      - '!**/testdata/**'
 
 permissions:
   contents: read
@@ -117,11 +119,19 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
-  # Does this push actually change the artifact's inputs? The binding records the input digest of the frozen producer;
-  # comparing it with the digest at HEAD answers the question the coarse path filter cannot. When they match, the build
-  # job is skipped and the run still reports success - a push that cannot change the AAR must not consume a producer run.
+  # Does this push actually change the artifact's inputs? The answer is a comparison of the push's own
+  # range - digest(github.event.before) vs digest(HEAD) - not of HEAD against the recorded producer.
+  # The producer comparison answered a different question ("is HEAD the frozen producer's input set"),
+  # so a test-only push on a tree that had moved since the producer still built; and the recorded value
+  # was `build_inputs.digest`, a composite that includes the client's NDK pin, which `inputs` cannot
+  # reproduce without a client checkout. When the two ends match, the build job is skipped and the run
+  # still reports success - a push that cannot change the AAR must not consume a producer run. When
+  # `before` cannot be trusted (new branch, force push, missing object) the guard falls back to the
+  # binding's `source_digest` and says so in the log.
   inputs-unchanged:
     name: Are the artifact inputs unchanged?
+    # Dispatch is how a release artifact is produced; it must never be skipped by a digest comparison.
+    if: ${{ github.event_name == 'push' && inputs.producer_run_id == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -133,34 +143,24 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
-      - name: Compare the input digest at HEAD with the producer's
+      - name: Compare the digest of the pushed range
         id: compare
         run: |
           set -euo pipefail
-          producer="$(python -c "import json;print(json.load(open('release/android-libbox-binding.json'))['producer']['commit'])")"
-          head="$(git rev-parse HEAD)"
-          if [ "$producer" = "$head" ]; then
-            echo "unchanged=false" >> "$GITHUB_OUTPUT"
-            echo "this commit IS the producer; nothing to compare"
-            exit 0
-          fi
-          current="$(python scripts/ci/android-libbox-binding.py inputs --root . --rev "$head" | awk '/^digest/{print $2}')"
-          recorded="$(python -c "import json;print(json.load(open('release/android-libbox-binding.json'))['build_inputs']['digest'])")"
-          echo "current  $current"
-          echo "recorded $recorded"
-          if [ "$current" = "$recorded" ]; then
-            echo "unchanged=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "unchanged=false" >> "$GITHUB_OUTPUT"
-          fi
+          python scripts/ci/android-core-guard.py decide \
+            --root . \
+            --head "$GITHUB_SHA" \
+            --before "${{ github.event.before }}" | tee -a "$GITHUB_OUTPUT"
 
   android-core-arm64:
     name: Android ARM64 core
     needs: inputs-unchanged
     # A frozen-producer call must never also rebuild: two paths that both upload the same artifact
     # names would race, and the one that finished last would silently decide what the release ships.
-    # And a push whose inputs are identical to the recorded producer's is not a build request at all.
-    if: ${{ inputs.producer_run_id == '' && needs.inputs-unchanged.outputs.unchanged != 'true' }}
+    # A push whose own range changed no input is not a build request. A dispatch always builds: the
+    # guard job is push-only, so the explicit event check keeps "dispatch produces" a stated rule
+    # rather than an accident of a skipped job.
+    if: ${{ inputs.producer_run_id == '' && (github.event_name != 'push' || needs.inputs-unchanged.outputs.unchanged != 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
