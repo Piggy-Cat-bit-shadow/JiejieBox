@@ -3,8 +3,10 @@ package main
 import (
 	"os"
 	"runtime"
+	"runtime/debug"
 	"time"
 
+	C "github.com/sagernet/sing-box/constant"
 	E "github.com/sagernet/sing/common/exceptions"
 	F "github.com/sagernet/sing/common/format"
 
@@ -102,14 +104,25 @@ func (s *windowsService) Execute(arguments []string, requests <-chan svc.ChangeR
 		serviceLogError(E.New("unexpected service command: ", uint32(request.Cmd)))
 	}
 	statuses <- svc.Status{State: svc.StopPending}
-	watchdog := time.AfterFunc(3*time.Second, func() {
-		serviceLogError(E.New("daemon did not close"))
-		os.Exit(1)
-	})
-	d.Close()
-	watchdog.Stop()
-	statuses <- svc.Status{State: svc.Stopped}
-	return
+	// A stop that times out has to leave something to diagnose. os.Exit(1) after one log line leaves nothing: no stacks,
+	// no version. Closing in a goroutine and panicking on expiry - with the traceback forced to "all" - is what turns a
+	// hung shutdown into a crash report (upstream f3f048172).
+	const stopTimeout = 3 * time.Second
+	done := make(chan struct{})
+	go func() {
+		d.Close()
+		close(done)
+	}()
+	select {
+	case <-done:
+		statuses <- svc.Status{State: svc.Stopped}
+		return
+	case <-time.After(stopTimeout):
+		err = E.New("daemon did not close within ", stopTimeout, " (sing-box ", C.Version, ")")
+		serviceLogError(err)
+		debug.SetTraceback("all")
+		panic(err)
+	}
 }
 
 func serviceLogError(err error) {
