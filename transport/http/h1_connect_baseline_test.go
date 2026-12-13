@@ -319,6 +319,28 @@ func isExtendedConnectHeaderRejection(err error) bool {
 	return err != nil && strings.Contains(err.Error(), `invalid header field name ":protocol"`)
 }
 
+// awaitHTTP2GoAwayObserved blocks until the client has processed an injected GOAWAY.
+//
+// The replacement dial below asserts WHICH connection carried it, so the client must already know
+// the old one is retired. Without this barrier the dial races the frame: a dial that wins
+// legitimately reuses the connection the frame has not retired yet, and the assertion reports a
+// connection choice that was never available. It waits on the client's own connection state rather
+// than sleeping, and it does not widen any timeout the product uses.
+func awaitHTTP2GoAwayObserved(t *testing.T, client *Client) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		client.http2Access.Lock()
+		defer client.http2Access.Unlock()
+		for _, pooled := range client.http2Conns {
+			if pooled.draining() {
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, time.Millisecond,
+		"the client never observed the GOAWAY, so the next dial would race the frame instead of testing the connection choice")
+}
+
 func TestTheH2ExtendedConnectGoAwayDrainsTheTunnelAndUsesANewConnection(t *testing.T) {
 	releaseTail := make(chan struct{})
 	config := testTLSConfig(t)
@@ -357,6 +379,7 @@ func TestTheH2ExtendedConnectGoAwayDrainsTheTunnelAndUsesANewConnection(t *testi
 	var goAway bytes.Buffer
 	require.NoError(t, http2.NewFramer(&goAway, nil).WriteGoAway(1, http2.ErrCodeNo, nil))
 	require.NoError(t, firstConn.writeFrame(goAway.Bytes()))
+	awaitHTTP2GoAwayObserved(t, client)
 
 	// Rebind the same address, then dial WHILE the accepted tunnel is still open: success proves the
 	// client processed the GOAWAY and did not reuse the retired connection.

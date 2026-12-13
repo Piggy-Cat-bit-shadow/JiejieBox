@@ -25,6 +25,12 @@ func (c *http2ClientConn) isClosed() bool {
 	return c.State().Closed
 }
 
+// draining reports that the peer retired this connection. New streams on it are refused, so the
+// pool must not hand it out again; the streams it already carries keep running until they finish.
+func (c *http2ClientConn) draining() bool {
+	return c.State().Closing
+}
+
 func (c *http2ClientConn) idle() bool {
 	state := c.State()
 	return state.StreamsActive == 0 && state.StreamsReserved == 0 && state.StreamsPending == 0

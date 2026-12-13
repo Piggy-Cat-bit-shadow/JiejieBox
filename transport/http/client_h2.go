@@ -163,11 +163,51 @@ func (c *Client) reserveHTTP2Conn() (*http2ClientConn, net.Conn, bool) {
 	defer c.http2Access.Unlock()
 	c.http2Conns = slices.DeleteFunc(c.http2Conns, func(it *http2ClientConn) bool { return it.isClosed() })
 	for _, clientConn := range c.http2Conns {
+		if clientConn.draining() {
+			// The peer already retired this connection, so it refuses new streams; handing it out
+			// would spend a request on it and fail. It is NOT closed here: the streams it does
+			// carry must finish, and http2 closes the physical connection when the last one ends.
+			continue
+		}
 		if clientConn.reserveNewRequest() {
 			return clientConn, nil, true
 		}
 	}
 	return nil, nil, false
+}
+
+// retireHTTP2Conn drops a connection the peer retired from the pool.
+//
+// It is deliberately not closed: the streams the peer allowed to finish still live on it, and the
+// h2 client closes the physical connection when the last stream ends. Dropping it is what stops the
+// next dial from reserving a slot on a connection that will refuse the request.
+func (c *Client) retireHTTP2Conn(clientConn *http2ClientConn) {
+	c.http2Access.Lock()
+	defer c.http2Access.Unlock()
+	c.http2Conns = slices.DeleteFunc(c.http2Conns, func(it *http2ClientConn) bool { return it == clientConn })
+}
+
+// testHookHTTP2BeforeDispatch runs after a pooled connection was reserved for a dial and before the
+// request is dispatched on it. It exists so the test can put the peer's GOAWAY exactly in that
+// window: that is the interleaving no amount of dialling reproduces reliably, and it is the only
+// way to prove the retry-once path without waiting for a race to happen.
+var testHookHTTP2BeforeDispatch func(clientConn *http2ClientConn)
+
+// isHTTP2DispatchRejection reports a GOAWAY that reached the client after a slot was reserved on a
+// pooled connection but before the peer could accept the request.
+//
+// x/net/http2 exports no sentinel for either error, so the message text is the contract here - the
+// same reason roundTripHTTP2 matches "extended connect not supported". Both mean the stream was
+// never created: the CONNECT cannot have been accepted, so re-sending it once on a fresh connection
+// cannot duplicate a tunnel. An accepted request fails differently (status, body, deadline), and a
+// second rejection is the peer's answer, so neither is retried.
+func isHTTP2DispatchRejection(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := err.Error()
+	return strings.Contains(message, "http2: client conn not usable") ||
+		strings.Contains(message, "http2: Transport received Server's graceful shutdown GOAWAY")
 }
 
 // isCurrentNetwork reports whether the network an attempt started on is still the current one.

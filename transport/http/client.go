@@ -787,7 +787,28 @@ func (c *Client) dialContext(ctx context.Context, network string, destination M.
 			return nil, err
 		}
 		if clientConn != nil {
-			return c.connectHTTP2(ctx, clientConn, destination)
+			if testHookHTTP2BeforeDispatch != nil {
+				testHookHTTP2BeforeDispatch(clientConn)
+			}
+			tunnel, connectErr := c.connectHTTP2(ctx, clientConn, destination)
+			if connectErr == nil {
+				return tunnel, nil
+			}
+			if !isHTTP2DispatchRejection(connectErr) {
+				return nil, connectErr
+			}
+			// The peer retired this connection after the slot was reserved on it and before the
+			// CONNECT could be accepted. The stream was never created, so this call may spend its
+			// remaining budget on one fresh connection; a second rejection is the peer's answer.
+			c.retireHTTP2Conn(clientConn)
+			retryConn, _, retryErr := c.acquireHTTP2(ctx)
+			if retryErr != nil {
+				return nil, connectErr
+			}
+			if retryConn == nil {
+				return nil, connectErr
+			}
+			return c.connectHTTP2(ctx, retryConn, destination)
 		}
 		if c.disableVersionFallback {
 			conn.Close()

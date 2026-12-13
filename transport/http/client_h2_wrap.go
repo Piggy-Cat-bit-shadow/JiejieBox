@@ -51,6 +51,14 @@ func (c *http2ClientConn) isClosed() bool {
 	return c.Err() != nil
 }
 
+// draining reports that the peer retired this connection. The stdlib-wrap profile exposes no
+// GOAWAY state through http.ClientConn, so it cannot answer; the product's retry-once path is what
+// keeps a dispatch on a just-retired connection from failing there, and this profile is not in any
+// shipped tag set (client_h2_legacy.go is what the product builds).
+func (c *http2ClientConn) draining() bool {
+	return false
+}
+
 // idle reports that the connection carries no stream. It is the only safe condition for the
 // ordinary HTTP/2 pool trim: this pool has no session provenance, so active work must never be
 // disturbed.
