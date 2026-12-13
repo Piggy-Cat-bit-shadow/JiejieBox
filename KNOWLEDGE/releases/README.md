@@ -319,7 +319,7 @@ git ls-tree 'v0.1.59^{}' clients/ && git ls-tree 'v0.1.60^{}' clients/
 
 ```sh
 # 1) 结构与身份：本项目每个 tag 都被分类一次、行内 SHA 与 git 一致、对比基线就是上一正式发布、行只链自己的页、链接可达
-python KNOWLEDGE/releases/check-release-pages.py
+python scripts/ci/check-release-pages.py
 ```
 
 **它怎么分「本项目的 tag」和「继承来的上游 tag」**：向 `upstream` remote 要一份 `<tag 名, 直接 ref 对象 SHA>`

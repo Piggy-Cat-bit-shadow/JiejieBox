@@ -21,7 +21,7 @@
 | `v0.1.60` 相对 `v0.1.59` 变了什么、配置与默认值影响、依赖与客户端怎么动 | [v0.1.60 版本页](releases/v0.1.60.md) |
 | 某一版发布了什么（附件、运行、Satelite、TestFlight 三面） | [`modules/ci-release.md`](modules/ci-release.md) 的 `v0.1.NN 发布事实` 块（`0.1.47`–`0.1.60`） |
 | 写一版新的版本页，或回填一个历史版本 | [`REFRESH.md`](REFRESH.md) §28A + [`releases/TEMPLATE.md`](releases/TEMPLATE.md) |
-| 版本页与索引自身的一致性怎么查（可复跑） | `python KNOWLEDGE/releases/check-release-pages.py`（只读；覆盖与不覆盖什么见脚本 docstring） |
+| 版本页与索引自身的一致性怎么查（可复跑） | `python scripts/ci/check-release-pages.py`（只读；覆盖与不覆盖什么见脚本 docstring） |
 
 
 ## 0.1.59 上游融合入口（发布身份 `42912dab3`，树 tip `574533d3`，2026-12-02）

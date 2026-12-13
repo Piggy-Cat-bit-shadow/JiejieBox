@@ -35,7 +35,7 @@ true, whether a dependency pin equals the tag's lock, or whether the overview is
 the reviewer's job (`REFRESH.md` §28A.5).
 
 Usage:
-  python KNOWLEDGE/releases/check-release-pages.py [--repo DIR]
+  python scripts/ci/check-release-pages.py [--repo DIR]
 
 Exit status: 0 pass, 1 a stated fact does not hold, 2 input or environment error, 3 structure
 passed but the verdict is incomplete because the upstream remote could not be asked.
