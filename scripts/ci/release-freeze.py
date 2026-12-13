@@ -25,11 +25,13 @@ build only proves the pin is CONSISTENT, never that it is CURRENT.
 `check`    compares that tip with the pin the tree actually builds: identical / behind / ahead /
            diverged / missing. Diverged fails for an `update` pin: a fork that is not a
            fast-forward needs a human merge in that fork, and this tool must never paper over it.
-           A `controlled` pin that diverged is REPORTED, not fatal: those pins name published
-           native bytes (the cronet publish line) whose branch is rewritten every time the next
-           generation is built, so "the tip no longer contains the pin" is the normal, reusable
-           state of that line. The pin still cannot move without a rebuild, `apply` still refuses
-           it, and `verify` still proves the tree and the lock agree.
+           A pin whose manifest entry declares `rewritten_line: true` (the cronet publish line,
+           whose branch is force-pushed every time the next native generation is built) is
+           REPORTED, not fatal when it diverged: "the tip no longer contains the pin" is the
+           normal, reusable state of that line. The declaration is per entry, not per policy,
+           because `controlled` also covers pins that are never rewritten (wireguard-go), and
+           those must still fail closed. The pin still cannot move without a rebuild, `apply`
+           still refuses it, and `verify` still proves the tree and the lock agree.
 `apply`    moves the pins that are behind, for entries whose policy allows it. It computes the
            canonical Go pseudo-version with the toolchain instead of hand-writing one, and it
            refuses to touch `controlled` and `report` entries.
@@ -480,6 +482,8 @@ def build_report(repo, data, resolution):
             "slug": entry["slug"],
             "branch": entry["branch"],
             "policy": entry.get("policy", "update"),
+            "rewritten_line": bool(entry.get("rewritten_line")),
+            "archived_ref": entry.get("archived_ref"),
             "version": pin.get("version"),
             "pinned": pin.get("sha"),
             "test_version": pin.get("test_version"),
@@ -575,19 +579,22 @@ def print_report(report):
 def failures(report, allowed_policies=("update",)):
     """Rows that must stop a release. A `report` row is recorded, never fatal.
 
-    A diverged `controlled` row is recorded, never fatal, for the same reason `apply` refuses to
-    move it: the pin names published native bytes, and its branch is a publish line that is
-    rewritten when the next generation is built, so the tip not containing the pin is the normal
-    state of a generation the release reuses. Treating it as fatal forced a choice between
-    re-running a Chromium toolchain and disabling the check; neither is what `controlled` means.
-    A controlled row that is missing or unresolvable is still fatal - that is a line that vanished.
+    A diverged row DECLARED `rewritten_line` is recorded, never fatal: its branch is a publish
+    line that is force-pushed when the next native generation is built, so the tip not containing
+    the pin is the normal state of a generation the release reuses. The declaration lives on the
+    entry rather than on the policy, because `controlled` also covers pins that are never rewritten
+    (wireguard-go) and those must fail closed. A declared row that is missing or unresolvable is
+    still fatal - that is a line that vanished.
     """
     problems = []
     for row in report["go_modules"] + report["clients"]:
         if row["relation"] in (REL_DIVERGED, REL_MISSING, REL_UNKNOWN, REL_SKIPPED):
             if row["relation"] == REL_SKIPPED and row["policy"] != "update":
                 continue
-            if row["relation"] == REL_DIVERGED and row["policy"] == "controlled":
+            # Only a pin whose own manifest entry declares the line is rewritten may report a
+            # divergence instead of failing: `controlled` alone also covers pins that never move
+            # (wireguard-go), and exempting those would hide a fork that really needs a merge.
+            if row["relation"] == REL_DIVERGED and row.get("rewritten_line"):
                 continue
             problems.append(row)
     for row in report["nested"]:

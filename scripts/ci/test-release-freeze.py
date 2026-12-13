@@ -554,14 +554,18 @@ def case_diverged_fails_closed():
 
 
 def case_controlled_divergence_is_reported_not_fatal():
-    """A `controlled` pin names published native bytes, so its branch moving away is normal.
+    """A pin whose entry DECLARES a rewritten line may diverge without failing the release.
 
     The cronet publish line (`go`) is rewritten every time the next generation is built: the
     pinned publish commit stops being an ancestor of the branch tip while the pin is still the
     generation this tree consumes. Treating that as fatal left two bad options - re-run a
     Chromium toolchain, or stop checking - and the pin is exactly the thing `controlled` says
-    preparation must not move. It is reported, `apply` still refuses it, `verify` still proves
-    the tree and the lock agree, and `snapshot` freezes the generation the tree actually builds.
+    preparation must not move.
+
+    The declaration is per ENTRY (`rewritten_line: true`), not per policy: `controlled` also
+    covers pins that are never rewritten, and the second half of this case proves such a pin
+    still fails closed. It is reported, `apply` still refuses it, `verify` still proves the tree
+    and the lock agree, and `snapshot` freezes the generation the tree actually builds.
     """
     fixture = Fixture()
     try:
@@ -572,6 +576,7 @@ def case_controlled_divergence_is_reported_not_fatal():
             if row["module"] in ("github.com/sagernet/cronet-go",
                                  "github.com/sagernet/cronet-go/all"):
                 row["policy"] = "controlled"
+                row["rewritten_line"] = True
         with open(manifest_path, "w", encoding="utf-8", newline="\n") as handle:
             json.dump(manifest, handle, indent=2)
             handle.write("\n")
@@ -602,6 +607,31 @@ def case_controlled_divergence_is_reported_not_fatal():
         check("controlled-diverged: the lock keeps the generation the tree builds",
               frozen and frozen[0]["pinned"] == "444444444444",
               str(frozen))
+
+        # The narrowing this case exists for: `controlled` ALONE is not an exemption. wireguard-go
+        # is controlled and never rewritten; a fork that diverged there needs a human merge, and
+        # the tool must still say so.
+        fixture2 = Fixture()
+        try:
+            manifest2_path = os.path.join(fixture2.repo, "release", "dependencies.json")
+            with open(manifest2_path, "r", encoding="utf-8") as handle:
+                manifest2 = json.load(handle)
+            for row in manifest2["go_modules"]:
+                if row["module"] == "github.com/metacubex/utls":
+                    row["policy"] = "controlled"
+            with open(manifest2_path, "w", encoding="utf-8", newline="\n") as handle:
+                json.dump(manifest2, handle, indent=2)
+                handle.write("\n")
+            tip2 = "8" * 11 + "c"
+            resolve2 = fixture2.write_resolution(
+                {"github.com/metacubex/utls": tip2},
+                statuses={"github.com/metacubex/utls": "diverged"})
+            result = fixture2.run("check", "--resolve", resolve2, expect=1)
+            check("controlled-without-declaration: divergence still fails closed",
+                  "DIVERGED" in result.stdout and "github.com/metacubex/utls" in result.stdout,
+                  result.stdout[-600:])
+        finally:
+            fixture2.cleanup()
     finally:
         fixture.cleanup()
 
