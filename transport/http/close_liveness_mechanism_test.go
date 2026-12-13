@@ -10,6 +10,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"errors"
 	"math/big"
 	"net"
 	"sync/atomic"
@@ -140,6 +141,16 @@ type livenessStand struct {
 //
 // serverIdle of 0 selects quic-go's DEFAULT idle timeout (30 s); it does not disable it. The client
 // value is what the experiment varies, and the effective timeout is the minimum of the two.
+// requireIdleTimeoutClose pins the CLOSE to the idle timeout. The liveness cases are about the idle timer, so a close for
+// any other reason (stream reset, handshake failure, a transport error) must not pass them.
+func requireIdleTimeoutClose(t *testing.T, err error) {
+	t.Helper()
+	var idle *quic.IdleTimeoutError
+	if !errors.As(err, &idle) {
+		t.Fatalf("the close must be the QUIC idle timeout, got %T: %v", err, err)
+	}
+}
+
 func startLivenessStand(t *testing.T, clientIdle, serverIdle time.Duration, serverKeepAlive time.Duration) *livenessStand {
 	t.Helper()
 	tlsConfig := livenessTLSConfig(t)
@@ -257,6 +268,7 @@ func TestActiveInboundStopsBecauseThePeerIsStarved(t *testing.T) {
 	}
 
 	require.Error(t, firstErr, "this configuration must still close; an unbounded wait would hang here")
+	requireIdleTimeoutClose(t, firstErr)
 	t.Logf("MEASURED active path: inbound last carried at %v after %d packets, connection died at %v (%v)",
 		lastInboundAt.Round(time.Millisecond), lastInboundCount, firstErrAt.Round(time.Millisecond), firstErr)
 
@@ -323,6 +335,8 @@ func TestForwardedInboundKeepsTheConnectionAliveAndDroppedInboundDoesNot(t *test
 
 	require.Error(t, forwardedErr, "the forwarded run must still close; an unbounded wait would hang here")
 	require.Error(t, droppedErr, "the dropped run must still close")
+	requireIdleTimeoutClose(t, forwardedErr)
+	requireIdleTimeoutClose(t, droppedErr)
 	require.Greater(t, forwardedInbound, int64(0), "the relay must have received inbound traffic in both runs")
 	require.Greater(t, droppedInbound, int64(0), "the relay must have received inbound traffic in both runs")
 
