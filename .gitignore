@@ -8,6 +8,11 @@
 /dist/
 /sing-box
 /sing-box.exe
+# The Windows daemon is built at the root by its package test; one go test ./experimental/boxdd
+# leaves a 63 MiB binary here, and git add -A once committed it (ba7153aa8 on source/phase2,
+# dropped before the branch landed). Default output name is the package directory, so the rule
+# is the name, not the pattern.
+/boxdd.exe
 # Root-level binaries from building the cmd/internal tooling and the CI artifact probe by path
 # (their default output name is the package directory).
 /build_libbox
