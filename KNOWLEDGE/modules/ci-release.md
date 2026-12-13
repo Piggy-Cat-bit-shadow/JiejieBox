@@ -1,3 +1,26 @@
+## v0.1.61 发布事实（Release facts）—— 两处只在正式构建暴露的缺陷、发布前原生门禁，与 11 项附件
+
+按 `REFRESH.md` §43.3 记录；claim status 按 §16.1，主落点仍是本模块末尾的 `Known limitations`。
+代码变化概述见 [`releases/v0.1.61.md`](../releases/v0.1.61.md)。
+
+### 发布事实（Release facts）
+
+| 字段 | 值 |
+|---|---|
+| 内核 tag → 剥离 SHA | `v0.1.61`（annotated tag `de8a292f20a9bab5b9b3660643c0b868ce0e6422`）→ `638a2d80e159afe73813382fe9cf409c82456612` |
+| 附件（11 项） | `jiejie-sing-box-linux-amd64-v0.1.61.tar.gz`、`jiejie-sing-box-windows-amd64-v0.1.61.tar.gz`、`jiejie-sing-box-macos-arm64-v0.1.61.tar.gz`、`jiejie-sing-box-android-arm64-v0.1.61.tar.gz`、`jiejie-libbox-apple-0.1.61.tar.gz`、`jiejie-ios-selfsign-unsigned-0.1.61.ipa`、`Jiejiebox-v0.1.61-windows-x64.exe`、`JiejieBox-0.1.61-arm64-v8a.apk`、`JiejieBox-0.1.61-x86_64.apk`、`JiejieBox-version-metadata.json`、`SHA256SUMS`。**无 DMG**（macOS GUI 仍在公开合同之外） |
+| `SHA256SUMS` | 存在（1,035 B）；每个附件另有 GitHub 侧 `digest`（`sha256:…`），两者互为独立来源 |
+| 正文 | 按 0.1.61 起的约定写**字面值「略」**（正文源文件为空），回读非空；tag、`SHA256SUMS`、签名与正式消费者检查一项未放宽 |
+| 批准记录 | `release-approval/v0.1.61`（annotated，tagger `github-actions[bot]`）→ 候选 `638a2d80e`；`review_source=R80-FIX-3`；证据三条：`verify.yml` `49158404678`、`release-contract-verify.yml` `49158414739`、**`native-macos.yml` `49158424493`**（本版新增的第三条必需证据） |
+| 运行 | 内核 `49161773841`（success；`freeze`/`stage`/`publish` 与 20 个构建与验证 job 全绿，ARM64 用冻结生产者、构建 job skipped）；`Verify` `49158404678`、`Release contract verification` `49158414739`、`Android libbox binding` `49158454160`、`Release approval` `49161629593` 均 success 且 `head_sha=638a2d80e`；Satelite `Release APK` `49164684131`（`head_sha=bc6efb47f`）；TestFlight `49164598431`（`mode=upload`，both） |
+| AAR | 双 ABI 来自同一冻结树 `2bd2e104a`：ARM64 run `49155485438`（`libbox.aar` `27fa55dc` / 31,908,932 B、`libbox-legacy.aar` `c2a8e285` / 26,600,726 B）、x86_64 run `49155551179`（`cbc0b66a` / 34,114,493 B、`d3c2b8b8` / 28,678,929 B）；客户端 `clients/android@65d28a235` 的锁记录同一组 run 与摘要 |
+| 输入指纹 | 源码 `93d3c142`（2827 文件）、含客户端 NDK 的复合 `d961d456`（2828 文件）；`rebind` 从树派生，与生产者记录一致 |
+| 回读方式 | `git ls-remote origin 'refs/tags/v0.1.61' 'refs/tags/v0.1.61^{}'`；`gh release view v0.1.61 --json assets,publishedAt,body`；`git cat-file -p refs/tags/release-approval/v0.1.61`；Satelite `gh api repos/Piggy-Cat-bit-shadow/satelite-one/releases/tags/v0.1.61` 与 `build-info.json`；`gh run view <id> --json jobs,conclusion,headSha` |
+
+- **本版修掉的两个发布阻断**（都只在正式构建暴露，均带红绿证）：Darwin 原生 UoT 写入契约（pin 内 sing `46da633` 改为原地前插并声明 `FrontHeadroom`，两处测试夹具用零头部 `buf.As` 触发 panic）；H2 GOAWAY 连接重选（`ReserveNewRequest` 只占槽，GOAWAY 可落在"预留后、派发前"，客户端在原始 `RoundTrip` 边界精确识别"未被接纳"并只重选一次，`GoAwayError` 不重试，严格模式同样允许同协议重选）。
+- **发布前门禁补强**：新增 `native-macos.yml`（一个 macOS runner、只跑 `protocol/naive` 两个原生用例、`-count=3`，并校验每个用例恰好 3 次 `--- PASS:`），`release-approval.yml` 的必需证据 2 → 3，`release-approval.sh check` 与写入端同清单；`Verify` 的 HTTP 步骤已整包 `-race`，H2 回归自动进入推送门禁。
+- **Satelite / TestFlight 状态**：两者均已启动，本记录只把"已派发/已打 tag"记为事实；其构建、签名、处理与可测试状态**以各自运行的回读为准**，内核绿灯不代它们背书。
+
 # CI、证据与发布（CI, evidence and release）
 
 ## v0.1.60 发布事实（Release facts）—— SFA 首次分发、macOS 原生 TUN 与 TestFlight 上传

@@ -100,6 +100,7 @@ NOT-A-RELEASE 不是本仓发布（例如继承来的上游 tag）
 | `0.1.58` | `v0.1.58` | `2174d5bc6011` | 2026-12-01T21:37:53Z | `0.1.57` | `ci-release.md` §v0.1.58 | [v0.1.58.md](v0.1.58.md) `FILLED` |
 | `0.1.59` | `v0.1.59` | `42912dab39ac` | 2026-12-02T04:27:52Z | `0.1.58` | `ci-release.md` §v0.1.59 | [v0.1.59.md](v0.1.59.md) `FILLED` |
 | `0.1.60` | `v0.1.60` | `a46a30cb83b4` | 2026-12-09T19:39:21Z | `0.1.59` | `ci-release.md` §v0.1.60 | [v0.1.60.md](v0.1.60.md) `FILLED` |
+| `0.1.61` | `v0.1.61` | `638a2d80e159` | 2026-12-13T21:08:31Z | `0.1.60` | `ci-release.md` §v0.1.61 | [v0.1.61.md](v0.1.61.md) `FILLED` |
 
 生成方式（可复跑）：`gh api repos/Piggy-Cat-bit-shadow/JiejieBox/releases?per_page=100` 取公开发布，
 `git tag --list 'v0.1*'` 取本地 tag，`git rev-parse '<tag>^{}'` 取剥离提交，`git ls-remote --tags origin`
