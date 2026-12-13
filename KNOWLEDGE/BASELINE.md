@@ -36,7 +36,7 @@
 | `github.com/sagernet/cronet-go` | `956013155a1e` | 生成线已按 Go 1.27.4 cgo/link 修复重建；29 个原生归档与根模块同一提交 |
 | `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin，`go_modules` 的第二条 |
 | `clients/apple` | `b56aaf78fecd551308b78bc6030560e3fe24f611` | 子仓 gitlink（Apple 客户端 pin） |
-| `clients/android` | `3361fbd93bf50f6d03af29b8102528aeb637d501` | 2026-12-13 阶段 7 消费更新：锁改为 0.1.61 的生产者——冻结树 `eb76ee5fe` 的 ARM64 run `49113716305` 与 x86_64 run `49114816017`，四枚 AAR 摘要 `27d2d2db`/`9b1fe089`/`0f5373f3`/`732df3b4` 逐枚对上各自 run 的 `SHA256SUMS` 与 manifest；`rebind` 从树派生，源码摘要 `11ef6c1c`（2827）、含客户端 NDK 的复合摘要 `76b810ce`（2828）与独立复算一致；`android-libbox-binding.py verify --manifest/--aar/--aar-legacy` 全链 PASS，x86_64 由 `android_libbox_binding_abi.py` 0 problem |
+| `clients/android` | `b090587a2ef572fd4b0a0f8545de7bf22c0885cd` | 2026-12-13 阶段 7 发布准备：该客户端同时记录内核生产者并对外声明本版版本——`libbox.lock.properties` 指向冻结树 `eb76ee5fe` 的 ARM64 run `49113716305` / x86_64 run `49114816017`（四枚 AAR 摘要 `27d2d2db`/`9b1fe089`/`0f5373f3`/`732df3b4`，逐枚对上各自 run 的 `SHA256SUMS` 与 manifest），`version.properties` 为 `VERSION_NAME=0.1.61` / `VERSION_CODE=749`（`sfa-apk-release.yml` 要求 APK 版本与内核版本同名）。`rebind` 报「派生字段全部是输入产出的值」，源码摘要 `11ef6c1c`（2827）、复合摘要 `76b810ce`（2828）；`verify --manifest/--aar/--aar-legacy` 全链 PASS，x86_64 由 `android_libbox_binding_abi.py` 0 problem |
 | `clients/desktop` | `7b682595fa982d1393cba14fb2edf24bf04eda4b` | `policy=report`，落后 6 个 Linux 打包文件 |
 
 `nested`：`clients/desktop/dashboard` = `63a68d8cb2a7e18494b4022c70bbef2e5753014e`（不在这 13 条内，单独列出）。
