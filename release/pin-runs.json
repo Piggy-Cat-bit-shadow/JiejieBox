@@ -1723,6 +1723,16 @@
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49141035511",
       "note": "2026-12-14 fix candidate: the pin set whose client lock names the producers rebuilt after the UoT fixture and H2 retry fixes (kernel 6e2e4cc32; ARM64 run 49139535776, x86_64 run 49139628643). It verified the client lock, the binding, both ABI pairs and the payload."
+    },
+    {
+      "workflow": "Android libbox binding",
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "run_id": 49151019917,
+      "head_sha": "e0378ad7372ab63397e4edad7663a3f0584998c7",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49151019917",
+      "note": "2026-12-14 hardened fix candidate: the pin set whose client lock names the producers rebuilt after the H2 classification and lifecycle hardening (kernel 632f896d5; ARM64 run 49149638895, x86_64 run 49149649227). It verified the client lock, the binding, both ABI pairs and the payload."
     }
   ],
   "child_runs": [],

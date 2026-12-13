@@ -36,7 +36,7 @@
 | `github.com/sagernet/cronet-go` | `956013155a1e` | 生成线已按 Go 1.27.4 cgo/link 修复重建；29 个原生归档与根模块同一提交 |
 | `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin，`go_modules` 的第二条 |
 | `clients/apple` | `b56aaf78fecd551308b78bc6030560e3fe24f611` | 子仓 gitlink（Apple 客户端 pin） |
-| `clients/android` | `461599c20fd7368bf57271045adb1adb60d61243` | 2026-12-14 修复候选：该客户端仍声明 `VERSION_NAME=0.1.61` / `VERSION_CODE=749`，并把 `libbox.lock.properties` 指向**修复后重建**的生产者——内核 `6e2e4cc32`（UoT 夹具与 H2 重试两处修复），ARM64 run `49139535776`、x86_64 run `49139628643`，四枚 AAR 摘要 `27d90f31`/`733b296f`/`cf101f26`/`801459c7` 逐枚对上各自 run 的 `SHA256SUMS`；`rebind` 从树派生源码摘要 `bcf8e105`（2827）、含 NDK 的复合摘要 `a0ec54fdd8`（2828），与生产者记录一致；`android-libbox-binding.py verify --manifest/--aar/--aar-legacy` 全链 PASS |
+| `clients/android` | `b307ca4cb41d962892c428ac472da1839a7fca9f` | 2026-12-14 加固修复候选：该客户端仍声明 `VERSION_NAME=0.1.61` / `VERSION_CODE=749`，锁指向**H2 分类与生命周期加固后重建**的生产者——内核 `632f896d5`，ARM64 run `49149638895`、x86_64 run `49149649227`，四枚 AAR 摘要 `d040c20e`/`042c0a94`/`8fa3c507`/`36917d4c` 逐枚对上各自 run 的 `SHA256SUMS`；`rebind` 从树派生源码 `93d3c142`（2827）、含 NDK 复合 `d961d456`（2828），与生产者一致；`verify --manifest/--aar/--aar-legacy` 全链 PASS |
 | `clients/desktop` | `7b682595fa982d1393cba14fb2edf24bf04eda4b` | `policy=report`，落后 6 个 Linux 打包文件 |
 
 `nested`：`clients/desktop/dashboard` = `63a68d8cb2a7e18494b4022c70bbef2e5753014e`（不在这 13 条内，单独列出）。
