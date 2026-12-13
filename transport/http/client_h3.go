@@ -51,6 +51,11 @@ type http3ClientImpl struct {
 	// congestionControl is resolved once in newHTTP3Client. nil means "keep
 	// quic-go's default sender", which is what an unset option selects.
 	congestionControl func(conn *quic.Conn) congestion.CongestionControl
+	// allowFallback is `!options.DisableVersionFallback`. When it is set, one QUIC dial is bounded to half of the
+	// caller's remaining deadline: a handshake that hangs must not consume the whole budget, or the TCP fallback the
+	// caller asked for never gets to run. Upstream made the same change in the same place (its dialConn); the fork's
+	// dial path is a different implementation, so the bound is applied around both of ITS branches below.
+	allowFallback bool
 	transport         *http3.Transport
 	access            sync.Mutex
 	conn              *http3.ClientConn
@@ -131,6 +136,7 @@ func newHTTP3Client(options ClientOptions, authorization string) (http3Client, e
 	if dialer == nil {
 		dialer = N.SystemDialer
 	}
+	allowFallback := !options.DisableVersionFallback
 	quicConfig := httpclient.NewQUICConfigWithWindows(options.HTTP3Options, options.quicWindows, options.hasQUICWindows)
 	quicConfig.EnableDatagrams = true
 	// Resolve the client congestion control ONCE, at construction, so an
@@ -161,6 +167,7 @@ func newHTTP3Client(options ClientOptions, authorization string) (http3Client, e
 		authorization:     authorization,
 		quicConfig:        quicConfig,
 		congestionControl: congestionControl,
+		allowFallback:     allowFallback,
 		connDialer:        options.HTTP3ConnDialer,
 		transport:         &http3.Transport{EnableDatagrams: true, DisableCompression: true},
 	}
@@ -283,14 +290,23 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, generation uint64) (net.
 		quicConn *quic.Conn
 		err      error
 	)
+	dialCtx := ctx
+	if deadline, hasDeadline := ctx.Deadline(); hasDeadline && c.allowFallback {
+		// Half the remaining budget, so a QUIC handshake that never completes still leaves the caller time to fall
+		// back. Cancelling here cancels only this attempt; the caller's own context is untouched, so a strict
+		// no-fallback client and a caller cancellation behave exactly as before.
+		var cancel context.CancelFunc
+		dialCtx, cancel = context.WithTimeout(ctx, time.Until(deadline)/2)
+		defer cancel()
+	}
 	if c.connDialer != nil {
 		// The caller owns candidate SELECTION and returns only a connection whose QUIC
 		// handshake has COMPLETED, so this path's winner is the racer's winner. Everything
 		// after this point is unchanged, which keeps the memoization and the wrapping
 		// identical to the default path.
-		rawConn, quicConn, err = c.connDialer(ctx, c.server, c.candidateConnector())
+		rawConn, quicConn, err = c.connDialer(dialCtx, c.server, c.candidateConnector())
 	} else {
-		rawConn, quicConn, err = c.candidateConnector()(ctx, c.server.Addr)
+		rawConn, quicConn, err = c.candidateConnector()(dialCtx, c.server.Addr)
 	}
 	if err != nil {
 		c.traceLifecycle(ctx, "http3 dial failed", c.generation.Load(), 0, nil, "error", err)

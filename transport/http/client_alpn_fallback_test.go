@@ -4,9 +4,12 @@ package http
 
 import (
 	"context"
+	"net"
+	"net/netip"
 	"testing"
 	"time"
 
+	"github.com/sagernet/quic-go"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common/logger"
 	M "github.com/sagernet/sing/common/metadata"
@@ -98,4 +101,35 @@ func TestDerivedALPNStillFallsBack(t *testing.T) {
 	require.NotContains(t, err.Error(), "TCP fallback is unavailable")
 	require.NotZero(t, outboundDialer.calls,
 		"an empty tls.alpn must still reach the TCP fallback")
+}
+
+// TestAHangingH3DialIsBoundedToHalfTheCallerBudget is the counter-example for the H3 budget, at the layer the change
+// lives in.
+//
+// The defect: a QUIC handshake that never completes consumes the caller's whole deadline, so the TCP fallback the caller
+// configured has no time left to run. The bound is inside the HTTP/3 client's own dial, so the test drives that dial with
+// a connector that never returns and a 300 ms caller deadline: the dial must come back at about half of it.
+func TestAHangingH3DialIsBoundedToHalfTheCallerBudget(t *testing.T) {
+	client := &http3ClientImpl{
+		allowFallback: true,
+		connectCandidate: func(ctx context.Context, address netip.Addr) (net.Conn, *quic.Conn, error) {
+			<-ctx.Done()
+			return nil, nil, ctx.Err()
+		},
+	}
+
+	const budget = 300 * time.Millisecond
+	deadlineContext, cancel := context.WithTimeout(context.Background(), budget)
+	defer cancel()
+
+	started := time.Now()
+	_, _, err := client.dialConn(deadlineContext, 0)
+	elapsed := time.Since(started)
+
+	require.Error(t, err)
+	require.Less(t, elapsed, budget,
+		"the H3 dial must end before the caller's deadline (elapsed %v)", elapsed.Round(time.Millisecond))
+	require.Greater(t, elapsed, budget/4,
+		"the dial must be bounded to half the budget, not cancelled immediately (elapsed %v)", elapsed.Round(time.Millisecond))
+	t.Logf("hanging H3 dial under a %v budget returned after %v", budget, elapsed.Round(time.Millisecond))
 }
