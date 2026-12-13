@@ -642,6 +642,22 @@ def case_controlled_divergence_is_reported_not_fatal():
     finally:
         fixture.cleanup()
 
+    # 2b. declared AND archived correctly, but the entry is not `controlled`: an update pin that
+    # diverged must never be silently frozen, however well documented it looks.
+    fixture = manifest_with(keep_policy=False)
+    try:
+        resolve = diverged_resolution(fixture)
+        append_archive(resolve, archive_sha)
+        report = os.path.join(fixture.dir, "update-policy.json")
+        fixture.run("check", "--resolve", resolve, "--json", report, expect=1)
+        with open(report, "r", encoding="utf-8") as handle:
+            blocked = json.load(handle)
+        reasons = " ".join(row.get("reason", "") for row in blocked.get("release_blockers", []))
+        check("rewritten-line: a non-controlled entry is not exempt",
+              "DIVERGED" in result.stdout or "human merge" in reasons, reasons or result.stdout[-400:])
+    finally:
+        fixture.cleanup()
+
     # 3. declared, but no archive row was resolved: the evidence is missing, so no exemption.
     fixture = manifest_with()
     try:

@@ -600,12 +600,14 @@ def print_report(report):
 def failures(report, allowed_policies=("update",)):
     """Rows that must stop a release. A `report` row is recorded, never fatal.
 
-    A diverged row DECLARED `rewritten_line` is recorded, never fatal: its branch is a publish
-    line that is force-pushed when the next native generation is built, so the tip not containing
-    the pin is the normal state of a generation the release reuses. The declaration lives on the
-    entry rather than on the policy, because `controlled` also covers pins that are never rewritten
-    (wireguard-go) and those must fail closed. A declared row that is missing or unresolvable is
-    still fatal - that is a line that vanished.
+    A diverged row is recorded, never fatal, only when ALL THREE of these hold: the entry is
+    `controlled` (preparation may not move it), it declares `rewritten_line` (its branch is a
+    publish line that is force-pushed when the next generation is built), and its `archived_ref`
+    resolves to the commit the tree pins (the generation the release reuses is still reachable).
+    Each half covers a different mistake: `controlled` alone also covers pins that are never
+    rewritten (wireguard-go) and those must fail closed; the declaration alone would let an
+    `update` pin be silently frozen while diverged; the archive is the evidence that the pin names
+    bytes someone can still fetch. A declared row that is missing or unresolvable is still fatal.
     """
     problems = []
     for row in report["go_modules"] + report["clients"]:
@@ -621,7 +623,8 @@ def failures(report, allowed_policies=("update",)):
             # pointing at another commit all mean the generation the release claims to reuse is
             # not actually reachable, so the exemption must not apply. The three states used to
             # be indistinguishable because the ref was only written into the report.
-            if row["relation"] == REL_DIVERGED and row.get("rewritten_line"):
+            if (row["relation"] == REL_DIVERGED and row.get("rewritten_line")
+                    and row.get("policy") == "controlled"):
                 pinned = row.get("pinned")
                 archived = row.get("archived_sha")
                 if not row.get("archived_ref"):
