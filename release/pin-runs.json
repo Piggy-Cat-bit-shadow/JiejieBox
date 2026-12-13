@@ -1820,12 +1820,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "b090587a2ef572fd4b0a0f8545de7bf22c0885cd",
-      "pin": "b090587a2ef5",
+      "tip": "461599c20fd7368bf57271045adb1adb60d61243",
+      "pin": "461599c20fd7",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-13T23:35:00+08:00",
-      "note": "2026-12-13 phase-7 release preparation: the client now ships 0.1.61 (VERSION_NAME 0.1.61, VERSION_CODE 749) and still names the frozen 0.1.61 producers (kernel eb76ee5fe; ARM64 run 49113716305, x86_64 run 49114816017). The version bump moved no Java/Kotlin call site, so the ABI contract's verified revision advances with it."
+      "observed_at": "2026-12-14T01:40:00+08:00",
+      "note": "2026-12-14 fix candidate: the client ships 0.1.61 (VERSION_NAME 0.1.61, VERSION_CODE 749) and its libbox lock now names the producers rebuilt after the two release-blocking fixes (kernel 6e2e4cc32; ARM64 run 49139535776, x86_64 run 49139628643, digests 27d90f31 / 733b296f / cf101f26 / 801459c7). The lock rotation moved no Java/Kotlin call site."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
