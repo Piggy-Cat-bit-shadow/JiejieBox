@@ -1654,6 +1654,45 @@
       "tip": "62ef698d32900aa9b4869bc8bf246d1370ca75f2",
       "lock_sha256": "105153bbfa62f8cb51a6868681c5dd5e7dd63e5c66057700fa1cdf3b184220cd",
       "note": "the client lock, the binding, both ABI pairs and the payload verified on this pin set"
+    },
+    {
+      "workflow": "Android Core ARM64",
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "run_id": 49076431349,
+      "head_sha": "75e645f110284ea7a5bef7a471c4160595ba7372",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49076431349",
+      "pin": "62ef698d3290",
+      "tip": "62ef698d32900aa9b4869bc8bf246d1370ca75f2",
+      "lock_sha256": "105153bbfa62f8cb51a6868681c5dd5e7dd63e5c66057700fa1cdf3b184220cd",
+      "note": "AAR producer built from the H3 probe-budget tree"
+    },
+    {
+      "workflow": "Android x86_64 core",
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "run_id": 49076455949,
+      "head_sha": "75e645f110284ea7a5bef7a471c4160595ba7372",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49076455949",
+      "pin": "62ef698d3290",
+      "tip": "62ef698d32900aa9b4869bc8bf246d1370ca75f2",
+      "lock_sha256": "105153bbfa62f8cb51a6868681c5dd5e7dd63e5c66057700fa1cdf3b184220cd",
+      "note": "AAR producer built from the H3 probe-budget tree"
+    },
+    {
+      "workflow": "Android libbox binding",
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "run_id": 49077831964,
+      "head_sha": "d80697bddfee9cb8c3443070002b9e2d407fcc32",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49077831964",
+      "pin": "62ef698d3290",
+      "tip": "62ef698d32900aa9b4869bc8bf246d1370ca75f2",
+      "lock_sha256": "cbef2ce1498a353df70e391aa2b6aa6f1ca102fbce9df0f3300ebe6368e11157",
+      "note": "the client lock, the binding, both ABI pairs and the payload verified on this pin set"
     }
   ],
   "child_runs": [],
@@ -1761,11 +1800,11 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "0992ed17699b9f5a2ec8799e38a2d42f151779ec",
-      "pin": "0992ed17699b",
+      "tip": "2bc6ae33abf13d219ea4b076c02e5d6d3ce2bf62",
+      "pin": "2bc6ae33abf1",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-13T13:55:00+08:00",
+      "observed_at": "2026-12-13T14:50:00+08:00",
       "note": "2026-12-12 收口：pin 前移到 12ba0aef8cc3，该 commit 的锁记录冻结生产者 9f5ee83dd（ARM64 run 48838373089 / x86_64 run 48841704604）。前移的原因是 AAR 输入变了：experimental/libbox/command_client.go 与 protocol/tun/inbound.go 都编译进 AAR，旧生产者 3cae8edf 的字节不含这两处修复。pin 与 main tip 相同。"
     },
     {
