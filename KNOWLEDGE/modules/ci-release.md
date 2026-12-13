@@ -19,7 +19,8 @@
 
 - **本版修掉的两个发布阻断**（都只在正式构建暴露，均带红绿证）：Darwin 原生 UoT 写入契约（pin 内 sing `46da633` 改为原地前插并声明 `FrontHeadroom`，两处测试夹具用零头部 `buf.As` 触发 panic）；H2 GOAWAY 连接重选（`ReserveNewRequest` 只占槽，GOAWAY 可落在"预留后、派发前"，客户端在原始 `RoundTrip` 边界精确识别"未被接纳"并只重选一次，`GoAwayError` 不重试，严格模式同样允许同协议重选）。
 - **发布前门禁补强**：新增 `native-macos.yml`（一个 macOS runner、只跑 `protocol/naive` 两个原生用例、`-count=3`，并校验每个用例恰好 3 次 `--- PASS:`），`release-approval.yml` 的必需证据 2 → 3，`release-approval.sh check` 与写入端同清单；`Verify` 的 HTTP 步骤已整包 `-race`，H2 回归自动进入推送门禁。
-- **Satelite / TestFlight 状态**：两者均已启动，本记录只把"已派发/已打 tag"记为事实；其构建、签名、处理与可测试状态**以各自运行的回读为准**，内核绿灯不代它们背书。
+- **Satelite（已回读）**：tag `v0.1.61` → 客户端提交 `b71eccacded8e22179ca5d6935fa8cb1e0ecbb86`；`Release APK` `49167309585` success（build + publish），`published_at=2026-12-13T22:05:08Z`，5 项附件（两个签名 APK、`SHA256SUMS.txt`、`build-info.json`、`apksigner-verify.txt`）。`build-info.json` 实测：`app_version=0.1.61`、`app_version_code=73`、`core_commit=638a2d80e…`、`signature_state=signed-by-user`（`apksigner verify --print-certs`）、`core_aar_sha256=70ea695e…`。**第一次尝试（`49164684131`）失败**：0.1.61 的 libbox 给 `PlatformInterface` 新增 `underAppStore(): Boolean`，Satelite 两个 Service 未实现 → `:app:compileDebugKotlin` 失败；在 `PlatformInterfaceWrapper` 补一个默认实现（返回 `false`，Satelite 不经应用商店分发）后重打 tag 通过。
+- **TestFlight（上传层已回读）**：`49164598431` success，`kernel_tag=v0.1.61`、`platform=both`、`mode=upload`，12 个步骤全 success（含 `sign, export and upload`）。按 §16.1 只把**上传这一层**记为 `IMPLEMENTED-VERIFIED`；**App Store Connect 处理完成与内部测试组可用未回读**，留在 `Known limitations`。
 
 # CI、证据与发布（CI, evidence and release）
 

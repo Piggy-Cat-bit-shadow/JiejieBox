@@ -46,10 +46,12 @@
 
 ## 五、Satelite 与 TestFlight（各自验收，内核绿灯不代背书）
 
-| 面 | 已确认事实 | 待回读 |
+| 面 | 结果 | 证据 |
 |---|---|---|
-| Satelite | tag `v0.1.61`（客户端提交 `bc6efb47f`），`versionName=0.1.61`、`versionCode=73`、`coreCommit=638a2d80e`；`Release APK` run `49164684131` 已启动 | 构建/签名/发布结果，两枚 APK、`SHA256SUMS.txt`、`build-info.json`、`apksigner-verify.txt` |
-| TestFlight | `Apple TestFlight` run `49164598431`（`kernel_tag=v0.1.61`、`confirm_tag=v0.1.61`、`both`、`upload`）已启动 | 构建号、上传结果、App Store Connect 处理与内部测试组可用状态 |
+| Satelite | **已发布**：tag `v0.1.61` → 客户端 `b71eccacded8`，`Release APK` `49167309585` success（build + publish），`published_at=2026-12-13T22:05:08Z`，5 项附件；`app_version=0.1.61`、`versionCode=73`、`core_commit=638a2d80e`、`signature_state=signed-by-user` | `gh release view v0.1.61 -R Piggy-Cat-bit-shadow/satelite-one --json assets`；`build-info.json` |
+| Satelite 第一次尝试 | **失败并已修复**：`49164684131` 在 `:app:compileDebugKotlin` 失败——0.1.61 的 libbox 给 `PlatformInterface` 新增 `underAppStore(): Boolean`，两个 Service 未实现。在 `PlatformInterfaceWrapper` 补默认实现（返回 `false`，Satelite 不经应用商店分发）后，tag 移到 `b71ecca` 重跑通过 | 失败 run 与修复提交 |
+| TestFlight | **上传成功**：`49164598431` success（`kernel_tag=v0.1.61`、`confirm_tag=v0.1.61`、`both`、`upload`），12 个步骤全 success（含 `sign, export and upload`） | `gh run view 49164598431 --json jobs` |
+| TestFlight 待回读 | App Store Connect 处理完成、内部测试组可用（与 0.1.60 相同的证据边界） | App Store Connect |
 
 ## 六、后续
 
