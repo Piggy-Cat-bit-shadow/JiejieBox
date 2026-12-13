@@ -166,9 +166,14 @@ def is_build_input(path):
 
     Excluded: tests and their fixtures, the separate `test/` module, client submodules (the NDK pin
     is hashed separately, by value), the release-chain bookkeeping under `release/`, shell helpers
-    under `scripts/`, prose under `docs/`, and markdown/licence text anywhere. Everything else is
-    hashed, so a new kind of source file is covered the day it is added rather than the day someone
-    remembers to extend a list.
+    under `scripts/`, prose under `docs/` and `KNOWLEDGE/`, and markdown/licence text anywhere.
+    Everything else is hashed, so a new kind of source file is covered the day it is added rather
+    than the day someone remembers to extend a list.
+
+    `KNOWLEDGE/` is on that list for the same reason as `docs/`, and it cost this session two
+    rebinds before it was: a page edit changes bytes no compilation reads, yet it changed the
+    digest and forced the binding to be rebuilt. Documentation must not be able to invalidate an
+    artifact.
     """
     if path_is_metadata(path):
         return False
@@ -183,7 +188,7 @@ def is_build_input(path):
         # Native sources are compiled wherever they live; a header under `scripts/` that a cgo file
         # includes changes the artifact just as much as one under `protocol/`.
         return not path.startswith("clients/")
-    for prefix in ("test/", "clients/", "release/", "scripts/", "docs/", "e2e/"):
+    for prefix in ("test/", "clients/", "release/", "scripts/", "docs/", "e2e/", "KNOWLEDGE/"):
         if path.startswith(prefix):
             return False
     # Other workflows cannot change the AAR: only the ones that compose a build do, and those are

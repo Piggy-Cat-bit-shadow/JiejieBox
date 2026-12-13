@@ -64,6 +64,12 @@ on:
   workflow_dispatch:
   push:
     branches: [testing]
+    # The filter mirrors the artifact's REAL input selector (scripts/ci/android-libbox-binding.py is_input), because a
+    # coarse directory list rebuilds the artifact for changes that cannot affect it. Two confirmed cases: a push touching
+    # only an HTTP test file (49067068376) and a push touching only the binding/ledger (49073786847). Tests are excluded
+    # from the selector and the binding is excluded from it by METADATA_EXCLUSIONS, so neither changes one byte of the AAR.
+    #
+    # The guard job below is the authoritative check; this filter only avoids queueing a runner for the obvious cases.
     paths:
       # The shared linker flags carry every artifact's -X runtime.godebugDefault, which REPLACES the
       # go.mod default and therefore decides the ClientHello this build ships. A change there must
@@ -82,10 +88,15 @@ on:
       - 'adapter/**'
       - 'option/**'
       - 'constant/**'
-      - 'release/**'
+      # release/ is mostly metadata (`release/source-lock.json`, the binding, the run ledger). Only the version file is
+      # hashed into the build inputs, so only it belongs here.
+      - 'release/JIEJIE_VERSION'
       - 'go.mod'
       - 'go.sum'
       - '.github/workflows/android-core-arm64.yml'
+      # Tests are not build inputs. This must stay last-ish in intent: GitHub applies exclusions after inclusions, and a
+      # push that touches only these files then matches nothing at all.
+      - '!**/*_test.go'
 
 permissions:
   contents: read
@@ -106,11 +117,50 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
+  # Does this push actually change the artifact's inputs? The binding records the input digest of the frozen producer;
+  # comparing it with the digest at HEAD answers the question the coarse path filter cannot. When they match, the build
+  # job is skipped and the run still reports success - a push that cannot change the AAR must not consume a producer run.
+  inputs-unchanged:
+    name: Are the artifact inputs unchanged?
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      unchanged: ${{ steps.compare.outputs.unchanged }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Compare the input digest at HEAD with the producer's
+        id: compare
+        run: |
+          set -euo pipefail
+          producer="$(python -c "import json;print(json.load(open('release/android-libbox-binding.json'))['producer']['commit'])")"
+          head="$(git rev-parse HEAD)"
+          if [ "$producer" = "$head" ]; then
+            echo "unchanged=false" >> "$GITHUB_OUTPUT"
+            echo "this commit IS the producer; nothing to compare"
+            exit 0
+          fi
+          current="$(python scripts/ci/android-libbox-binding.py inputs --root . --rev "$head" | awk '/^digest/{print $2}')"
+          recorded="$(python -c "import json;print(json.load(open('release/android-libbox-binding.json'))['build_inputs']['digest'])")"
+          echo "current  $current"
+          echo "recorded $recorded"
+          if [ "$current" = "$recorded" ]; then
+            echo "unchanged=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "unchanged=false" >> "$GITHUB_OUTPUT"
+          fi
+
   android-core-arm64:
     name: Android ARM64 core
+    needs: inputs-unchanged
     # A frozen-producer call must never also rebuild: two paths that both upload the same artifact
     # names would race, and the one that finished last would silently decide what the release ships.
-    if: ${{ inputs.producer_run_id == '' }}
+    # And a push whose inputs are identical to the recorded producer's is not a build request at all.
+    if: ${{ inputs.producer_run_id == '' && needs.inputs-unchanged.outputs.unchanged != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
