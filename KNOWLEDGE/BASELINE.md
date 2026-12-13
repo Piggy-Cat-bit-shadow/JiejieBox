@@ -7,10 +7,17 @@
 | | |
 |---|---|
 | 版本 | `release/JIEJIE_VERSION` = `0.1.60`，`release/source-lock.json` 的 `release_version` 同值 |
-| 发布身份 | **`v0.1.60` 尚未打 tag**（`git tag -l 'v0.1.60'` 无输出，`git cat-file -t v0.1.60` 报 not a valid object）。当前验收目标仍是上一发布 `v0.1.59`：tag 对象 `490ee019bdd3` 剥离到 `42912dab39acbd944642bbabfaaa5b4225353828`，那组 pin 见下一段，未重审 |
+| 发布身份 | **`v0.1.60` 已打 tag 并发布**（2026-12-12 更正：annotated tag `f57846e134f9` → 剥离 `a46a30cb83b4`，`published_at=2026-12-09T19:39:21Z`，12 项附件）。本段 2026-12-06 写作时该 tag 尚不存在，原文「尚未打 tag / `git cat-file -t` 报 not a valid object」只对当时成立；发布身份以 tag 树为准，逐条见 [`releases/v0.1.60.md`](releases/v0.1.60.md) |
 | pin 来源 | `release/source-lock.json`：`go_modules` 10 条 + `clients` 3 条 = **13 条**（`cronet-go` 与 `cronet-go/all` 同 pin，占两条）；`nested` 的 `clients/desktop/dashboard` 单列在下表之后 |
 | 校准范围 | 只换 pin 表；0.1.59 之后的模块正文、行为与平台增量**未**在本轮重审（见下一段「这一节覆盖不到的范围」） |
 | 知识库目标 | 内核 `33f5a8e563732ee6d884510168514b582f3b2a85`（本知识库当前描述的候选，由 `README.md` §开发入口声明） |
+
+> **2026-12-12 指向性更正（版本知识库专项，不改本表数值）。** 本表的 pin 逐条等于**树 tip**
+> `be9468b04`（2026-12-12）的 `release/source-lock.json`，**不等于**本段声明的「知识库目标 `33f5a8e563`」
+> 那把锁：`33f5a8e563` 的锁与已发布 `v0.1.60`（剥离 `a46a30cb8`）的锁相同
+> （`sing dd446587d3fa`、`mieru 68aa038ab582`、`clients/apple 28d68283b97b`，实测三条）。
+> 所以本表是「**当前消费**」，不是「v0.1.60 发布了什么」；发布身份以 tag 的锁为准，逐条见
+> [`releases/v0.1.60.md`](releases/v0.1.60.md) §4。「知识库目标」这一行本轮未重算，保留原值待下一轮刷新。
 
 ### 0.1.60 依赖 pin（13 条）
 
