@@ -1713,6 +1713,16 @@
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49128406544",
       "note": "2026-12-13 release preparation: the pin set that carries the client shipping 0.1.61 (clients/android b090587a2, version.properties VERSION_NAME=0.1.61 / VERSION_CODE=749) on the same frozen producers (kernel eb76ee5fe; ARM64 run 49113716305, x86_64 run 49114816017). It verified the client lock, the binding, both ABI pairs and the payload."
+    },
+    {
+      "workflow": "Android libbox binding",
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "run_id": 49141035511,
+      "head_sha": "e3289bdffb4a3a8698ad7468800444ea362d3570",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49141035511",
+      "note": "2026-12-14 fix candidate: the pin set whose client lock names the producers rebuilt after the UoT fixture and H2 retry fixes (kernel 6e2e4cc32; ARM64 run 49139535776, x86_64 run 49139628643). It verified the client lock, the binding, both ABI pairs and the payload."
     }
   ],
   "child_runs": [],
