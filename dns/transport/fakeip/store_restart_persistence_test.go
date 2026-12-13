@@ -412,3 +412,72 @@ func TestR79ARecoveredStorageRewritesTheShadowedMapping(t *testing.T) {
 	require.True(t, loaded)
 	require.Equal(t, oldDomain, owner, "the address Create returned is not the one the rewrite made current")
 }
+
+// TestR79SuccessfulRetryRecordsTheIssuedAddress is the fourth R79 counterexample: the retry that
+// finally writes a staged mapping returned the address successfully but skipped the ledger record the
+// allocation path performs. A successful Create is a successful issuance, however it got there - first
+// allocation, staged rewrite, or retry - so the cross-generation ledger must contain the address
+// exactly like it does for a first-try success.
+func TestR79SuccessfulRetryRecordsTheIssuedAddress(t *testing.T) {
+	cacheContext, closeCache := openRestartCacheFile(t, filepath.Join(t.TempDir(), "cache.db"))
+	defer closeCache()
+	ledger := &adapter.FakeIPIssuanceLedger{}
+	cacheContext = service.ContextWithPtr(cacheContext, ledger)
+	store := NewStore(cacheContext, logger.NOP(), netip.MustParsePrefix(testInet4RangeText), netip.MustParsePrefix(testInet6RangeText))
+	require.NoError(t, store.Start())
+	storage := &r79FailOnceStorage{FakeIPStorage: store.storage, failures: 1}
+	store.storage = storage
+	const retried = "retry-ledger.example"
+	_, err := store.Create(retried, false)
+	require.ErrorContains(t, err, "forced write failure")
+	address, err := store.Create(retried, false)
+	require.NoError(t, err)
+	require.Equal(t, 2, storage.attempts)
+	owner, found := store.Lookup(address)
+	require.True(t, found)
+	require.Equal(t, retried, owner)
+	require.True(t, ledger.Issued(address),
+		"a successful retry returned %v but did not record it in the cross-generation issuance ledger", address)
+}
+
+// TestR79ConcurrentRetryRecordsTheIssuedAddressOnce is the concurrency half of the ledger contract:
+// two goroutines retry the same failed write, both may report the same address, and the ledger must
+// contain it exactly once (recording is idempotent by design, but a duplicate interval would widen the
+// refusal and a missing one is the counterexample above).
+func TestR79ConcurrentRetryRecordsTheIssuedAddressOnce(t *testing.T) {
+	cacheContext, closeCache := openRestartCacheFile(t, filepath.Join(t.TempDir(), "cache.db"))
+	defer closeCache()
+	ledger := &adapter.FakeIPIssuanceLedger{}
+	cacheContext = service.ContextWithPtr(cacheContext, ledger)
+	store := NewStore(cacheContext, logger.NOP(), netip.MustParsePrefix(testInet4RangeText), netip.MustParsePrefix(testInet6RangeText))
+	require.NoError(t, store.Start())
+	storage := &r79FailOnceStorage{FakeIPStorage: store.storage, failures: 1}
+	store.storage = storage
+	const domain = "retry-ledger-concurrent.example"
+	_, err := store.Create(domain, false)
+	require.ErrorContains(t, err, "forced write failure")
+
+	addresses := make([]netip.Addr, 2)
+	errors := make([]error, 2)
+	var wait sync.WaitGroup
+	wait.Add(len(addresses))
+	for index := range addresses {
+		go func(index int) {
+			defer wait.Done()
+			addresses[index], errors[index] = store.Create(domain, false)
+		}(index)
+	}
+	wait.Wait()
+	for index := range errors {
+		require.NoError(t, errors[index], "goroutine %d lost the concurrent retry", index)
+		require.Equal(t, addresses[0], addresses[index], "the concurrent retries returned different addresses")
+	}
+	require.True(t, ledger.Issued(addresses[0]), "the concurrent retry recorded no issuance for %v", addresses[0])
+	covering := 0
+	for _, interval := range ledger.IssuedIntervals() {
+		if interval.Covers(addresses[0]) {
+			covering++
+		}
+	}
+	require.Equal(t, 1, covering, "the ledger holds %d intervals covering %v, want exactly one", covering, addresses[0])
+}

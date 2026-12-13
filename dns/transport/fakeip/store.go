@@ -50,6 +50,12 @@ type Store struct {
 	generationSequence uint64
 
 	addressAccess sync.Mutex
+	// issueAccess serialises the three things that must agree before an address is reported as
+	// issued: the durable write that is still owed (a staged retry), the ownership recheck against
+	// the storage's current view, and the cross-generation ledger record. Holding all three in one
+	// critical section is what makes "returned success" equivalent to "written and recorded", on
+	// every path: first allocation, staged rewrite and failed-then-retried write.
+	issueAccess   sync.Mutex
 	inet4Current  netip.Addr
 	inet6Current  netip.Addr
 	reservedCount int
@@ -603,22 +609,48 @@ func (s *Store) loadStagedDomain(domain string, isIPv6 bool) (netip.Addr, bool) 
 	return s.storage.FakeIPLoadDomain(domain, isIPv6)
 }
 
-// loadOrWriteDomain is the fast path of Create. A committed mapping is returned as before. A mapping
-// that is only staged is NOT success: the write is retried at the same address, and the caller gets
-// either that write's success or its error. Retrying the same address (rather than allocating a new
-// one) keeps the staged forward/reverse entries consistent with what eventually reaches the disk.
-func (s *Store) loadOrWriteDomain(domain string, isIPv6 bool) (netip.Addr, bool, error) {
-	if address, loaded := s.loadCommittedDomain(domain, isIPv6); loaded {
-		return address, true, nil
+// confirmIssued is the ONLY path that turns an address into a successful Create.
+//
+// It performs, under one critical section, the three steps that have to agree:
+//
+//  1. the durable write, when one is still owed (a staged mapping from a failed earlier write);
+//  2. the ownership recheck against the storage's current view - the address must now be attributed
+//     to the requesting domain, otherwise the write did not produce the mapping we are about to
+//     promise;
+//  3. the cross-generation ledger record, so the refusal that reads that ledger covers every
+//     address Create ever returned - including one that only reached the disk on a retry. Before
+//     this helper the retry path returned before the ledger block, so a successful retry was
+//     invisible to the ledger (the fourth R79 counterexample).
+//
+// A failure at step 1 or 2 returns an error and records nothing: the ledger must never claim an
+// address whose write or ownership check did not go through.
+func (s *Store) confirmIssued(domain string, isIPv6 bool, address netip.Addr, write bool) (netip.Addr, error) {
+	s.issueAccess.Lock()
+	defer s.issueAccess.Unlock()
+	if write {
+		if err := s.storage.FakeIPStore(address, domain); err != nil {
+			return netip.Addr{}, E.Cause(err, "store fakeip record")
+		}
 	}
-	address, staged := s.loadStagedDomain(domain, isIPv6)
-	if !staged {
-		return netip.Addr{}, false, nil
+	// Ownership recheck: a storage that can answer (the cache file, the in-memory storage) must now
+	// attribute the address to this domain. A storage that cannot answer at all - the counting double
+	// in the cursor tests only records metadata - is not a counterexample to that; the check applies
+	// where the answer exists, which includes every production storage.
+	if owner, loaded := s.storage.FakeIPLoad(address); loaded && owner != domain {
+		return netip.Addr{}, E.New("the fakeip address ", address, " is attributed to ", owner,
+			" after the write, not to ", domain)
 	}
-	if err := s.storage.FakeIPStore(address, domain); err != nil {
-		return netip.Addr{}, false, E.Cause(err, "store fakeip record")
+	if protected := protectedOf(s, isIPv6); len(protected) > 0 {
+		// The per-address set only feeds skipProtected, which only runs when there is inherited
+		// issuance to step around; recording elsewhere would add an entry nobody reads.
+		s.markIssued(address, isIPv6)
 	}
-	return address, true, nil
+	if s.ledger != nil {
+		// The exact record: this is one address the store really handed out, so the ledger narrows
+		// whatever the persisted cursor over-approximated at Start.
+		s.ledger.RecordIssued(s.generationSequence, generationLive, address)
+	}
+	return address, nil
 }
 
 func (s *Store) Create(domain string, isIPv6 bool) (netip.Addr, error) {
@@ -628,20 +660,26 @@ func (s *Store) Create(domain string, isIPv6 bool) (netip.Addr, error) {
 		// same class the batch's Xray #6442 records, where a fake-DNS store queried before Start panicked.
 		return netip.Addr{}, E.New("the fakeip store is not started")
 	}
-	if address, loaded, err := s.loadOrWriteDomain(domain, isIPv6); err != nil {
-		return netip.Addr{}, err
-	} else if loaded {
-		return address, nil
+	// Fast path: a committed mapping that the staged view does not shadow. confirmIssued rechecks
+	// ownership and records it, so even this path cannot return an address that is not in the ledger.
+	if address, loaded := s.loadCommittedDomain(domain, isIPv6); loaded {
+		return s.confirmIssued(domain, isIPv6, address, false)
+	}
+	// A mapping that is only staged is NOT success: the write is retried at the same address, and the
+	// caller gets either that write's success or its error.
+	if address, staged := s.loadStagedDomain(domain, isIPv6); staged {
+		return s.confirmIssued(domain, isIPv6, address, true)
 	}
 
 	s.addressAccess.Lock()
 	defer s.addressAccess.Unlock()
 
 	// Double-check after acquiring lock
-	if address, loaded, err := s.loadOrWriteDomain(domain, isIPv6); err != nil {
-		return netip.Addr{}, err
-	} else if loaded {
-		return address, nil
+	if address, loaded := s.loadCommittedDomain(domain, isIPv6); loaded {
+		return s.confirmIssued(domain, isIPv6, address, false)
+	}
+	if address, staged := s.loadStagedDomain(domain, isIPv6); staged {
+		return s.confirmIssued(domain, isIPv6, address, true)
 	}
 
 	if !isIPv6 && !s.inet4Current.IsValid() {
@@ -776,27 +814,9 @@ func (s *Store) Create(domain string, isIPv6 bool) (netip.Addr, error) {
 	// TestAMappingCreatedBeforeAnAbnormalExitSurvivesARestart: with the async call the restarted
 	// store finds no mapping; with this call it finds the same domain.
 	//
-	// The write is one bbolt transaction and Create already serialises on addressAccess, so the
-	// per-allocation cost is a commit, not a lost allocation.
-	err := s.storage.FakeIPStore(address, domain)
-	if err != nil {
-		return netip.Addr{}, E.Cause(err, "store fakeip record")
-	}
-	// The per-address set exists only to keep skipProtected from landing on a live mapping, and
-	// skipProtected only runs when there is inherited issuance to step around. Recording it on an
-	// unprotected store would add one hash entry per address for a lookup nobody performs - the normal
-	// first-start path - so it is recorded only where it can be consulted, and only after the address
-	// passed the issuable guard above.
-	if len(protected) > 0 {
-		s.markIssued(address, isIPv6)
-	}
-	if s.ledger != nil {
-		// The exact record: this is one address the store really handed out, so the ledger narrows
-		// whatever the persisted cursor over-approximated at Start. The address IS the advanced cursor -
-		// `nextAddress` returns the address it moved TO, not the one it moved from.
-		s.ledger.RecordIssued(s.generationSequence, generationLive, address)
-	}
-	return address, nil
+	// confirmIssued owns the write, the ownership recheck and the ledger record as one critical
+	// section, so this path cannot report an address that is not written and recorded.
+	return s.confirmIssued(domain, isIPv6, address, true)
 }
 
 // protectedOf is the inherited-issuance snapshot for one family, as Create uses it.
