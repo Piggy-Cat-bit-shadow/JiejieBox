@@ -156,6 +156,21 @@ def main():
           "the build job does not exempt workflow_dispatch")
     check("testdata is not a push trigger", "'!**/testdata/**'" in workflow,
           "push.paths does not exclude **/testdata/**")
+    # The filter was a directory whitelist twice, and both times it was wrong in the direction that
+    # matters: `box.go` (root level) and the x86_64 workflow are inputs to `is_build_input`, so a push
+    # changing only one of them changed the digest with no run to notice. The selector is fail-closed;
+    # the filter has to be too, and these three checks are what make a whitelist regression visible.
+    check("the push filter is fail-closed like the selector",
+          re.search(r"(?m)^      - '\*\*'$", workflow) is not None,
+          "push.paths is not the fail-closed '**' form")
+    check("the x86_64 workflow is a push trigger",
+          "'.github/workflows/android-core-x86_64.yml'" in workflow,
+          "a change to the second ABI's recipe does not queue the guard")
+    check("root-level sources are covered by the fail-closed filter",
+          not re.search(r"(?m)^      - '!\*\.go'$", workflow),
+          "push.paths excludes root-level *.go, which is exactly the box.go miss")
+    check("a skipped guard job cannot skip the build", "always()" in workflow,
+          "the build job needs a push-only job, so workflow_dispatch would be skipped with it")
     check("the guard never compares the composite digest", "build_inputs']['digest']" not in workflow,
           "the workflow reads build_inputs.digest, which inputs cannot reproduce")
     check("the fallback compares the source digest", "source_digest" in guard_source,

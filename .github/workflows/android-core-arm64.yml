@@ -64,41 +64,38 @@ on:
   workflow_dispatch:
   push:
     branches: [testing]
-    # The filter mirrors the artifact's REAL input selector (scripts/ci/android-libbox-binding.py is_input), because a
-    # coarse directory list rebuilds the artifact for changes that cannot affect it. Two confirmed cases: a push touching
-    # only an HTTP test file (49067068376) and a push touching only the binding/ledger (49073786847). Tests are excluded
-    # from the selector and the binding is excluded from it by METADATA_EXCLUSIONS, so neither changes one byte of the AAR.
+    # The filter mirrors the artifact's REAL input selector (scripts/ci/android-libbox-binding.py is_build_input), and
+    # that selector is FAIL-CLOSED: everything is an input unless a rule proves the file kind cannot reach the artifact.
+    # This list is therefore fail-closed in the same way - everything, minus the selector's exclusions - because the
+    # directory whitelist it replaces was wrong twice: it missed the root-level `box.go` (an input, silently not a
+    # trigger) and it missed the x86_64 workflow (which the selector hashes as an input, so a change to the second ABI's
+    # recipe changed the digest with no run to notice). A whitelist has to be right every time; this only has to be
+    # wrong about an exclusion, and every exclusion below is a file kind `is_build_input` also excludes.
     #
-    # The guard job below is the authoritative check; this filter only avoids queueing a runner for the obvious cases.
+    # The guard job below is authoritative: it compares the digest of `github.event.before` with the digest at HEAD and
+    # skips a push that changed no input. This filter only decides whether a runner is queued for the guard.
     paths:
-      # The shared linker flags carry every artifact's -X runtime.godebugDefault, which REPLACES the
-      # go.mod default and therefore decides the ClientHello this build ships. A change there must
-      # rebuild the artifact or the fingerprint change ships unbuilt.
-      - 'cmd/internal/build_shared/**'
-      - 'cmd/internal/build_libbox/**'
-      - 'cmd/internal/mobilebuildtags/**'
-      - 'cmd/internal/applebuildtags/**'
-      - 'experimental/libbox/**'
-      - 'protocol/**'
-      - 'route/**'
-      - 'dns/**'
-      - 'transport/**'
-      - 'service/**'
-      - 'common/**'
-      - 'adapter/**'
-      - 'option/**'
-      - 'constant/**'
-      # release/ is mostly metadata (`release/source-lock.json`, the binding, the run ledger). Only the version file is
-      # hashed into the build inputs, so only it belongs here.
-      - 'release/JIEJIE_VERSION'
-      - 'go.mod'
-      - 'go.sum'
-      - '.github/workflows/android-core-arm64.yml'
-      # Tests and their fixtures are not build inputs: `scripts/ci/android-libbox-binding.py`'s
-      # is_build_input excludes `_test.go` and everything under `testdata/`. GitHub applies exclusions
-      # after inclusions, so a push that touches only these files matches nothing at all.
+      - '**'
+      # Tests and their fixtures are not build inputs.
       - '!**/*_test.go'
       - '!**/testdata/**'
+      - '!test/**'
+      - '!e2e/**'
+      # Prose and shell helpers: `docs/`, `KNOWLEDGE/` and `scripts/` are excluded by the selector for the same reason
+      # (a documentation edit must not be able to invalidate an artifact - it cost this session two rebinds).
+      - '!docs/**'
+      - '!KNOWLEDGE/**'
+      - '!**/*.md'
+      - '!**/*.txt'
+      - '!**/LICENSE*'
+      - '!scripts/**'
+      # release/ is mostly metadata; ONLY the version file is hashed into the inputs.
+      - '!release/**'
+      - 'release/JIEJIE_VERSION'
+      # Only the two AAR workflows are inputs; the rest of .github/ is not.
+      - '!.github/**'
+      - '.github/workflows/android-core-arm64.yml'
+      - '.github/workflows/android-core-x86_64.yml'
 
 permissions:
   contents: read
@@ -157,10 +154,14 @@ jobs:
     needs: inputs-unchanged
     # A frozen-producer call must never also rebuild: two paths that both upload the same artifact
     # names would race, and the one that finished last would silently decide what the release ships.
-    # A push whose own range changed no input is not a build request. A dispatch always builds: the
-    # guard job is push-only, so the explicit event check keeps "dispatch produces" a stated rule
-    # rather than an accident of a skipped job.
-    if: ${{ inputs.producer_run_id == '' && (github.event_name != 'push' || needs.inputs-unchanged.outputs.unchanged != 'true') }}
+    # A push whose own range changed no input is not a build request. A dispatch always builds.
+    #
+    # `always()` is REQUIRED, not decoration: this job needs `inputs-unchanged`, and a job whose
+    # needed job was SKIPPED is skipped too. The guard is push-only, so without `always()` a
+    # workflow_dispatch would silently never build - the one entry point a release uses. The event
+    # check inside the condition then keeps "dispatch produces" a stated rule rather than an accident
+    # of GitHub's needs semantics (docs: jobs.<job_id>.needs).
+    if: ${{ always() && inputs.producer_run_id == '' && (github.event_name != 'push' || needs.inputs-unchanged.outputs.unchanged != 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
