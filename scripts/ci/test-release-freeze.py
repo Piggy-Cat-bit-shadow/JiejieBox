@@ -553,6 +553,59 @@ def case_diverged_fails_closed():
         fixture.cleanup()
 
 
+def case_controlled_divergence_is_reported_not_fatal():
+    """A `controlled` pin names published native bytes, so its branch moving away is normal.
+
+    The cronet publish line (`go`) is rewritten every time the next generation is built: the
+    pinned publish commit stops being an ancestor of the branch tip while the pin is still the
+    generation this tree consumes. Treating that as fatal left two bad options - re-run a
+    Chromium toolchain, or stop checking - and the pin is exactly the thing `controlled` says
+    preparation must not move. It is reported, `apply` still refuses it, `verify` still proves
+    the tree and the lock agree, and `snapshot` freezes the generation the tree actually builds.
+    """
+    fixture = Fixture()
+    try:
+        manifest_path = os.path.join(fixture.repo, "release", "dependencies.json")
+        with open(manifest_path, "r", encoding="utf-8") as handle:
+            manifest = json.load(handle)
+        for row in manifest["go_modules"]:
+            if row["module"] in ("github.com/sagernet/cronet-go",
+                                 "github.com/sagernet/cronet-go/all"):
+                row["policy"] = "controlled"
+        with open(manifest_path, "w", encoding="utf-8", newline="\n") as handle:
+            json.dump(manifest, handle, indent=2)
+            handle.write("\n")
+
+        tip = "7" * 11 + "d"
+        resolve = fixture.write_resolution(
+            {"github.com/sagernet/cronet-go": tip,
+             "github.com/sagernet/cronet-go/all": tip},
+            statuses={"github.com/sagernet/cronet-go": "diverged",
+                      "github.com/sagernet/cronet-go/all": "diverged"})
+        before_root = fixture.read("go.mod")
+
+        result = fixture.run("check", "--resolve", resolve, expect=0)
+        check("controlled-diverged: check passes and still reports the row",
+              "DIVERGED" in result.stdout and "github.com/sagernet/cronet-go" in result.stdout,
+              result.stdout[-600:])
+
+        result = fixture.run("apply", "--resolve", resolve, expect=1)
+        check("controlled-diverged: apply still refuses to move it",
+              fixture.read("go.mod") == before_root, result.stdout[-400:])
+
+        lock = os.path.join(fixture.dir, "lock.json")
+        fixture.run("snapshot", "--resolve", resolve, "--out", lock, expect=0)
+        with open(lock, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        frozen = [row for row in data["go_modules"]
+                  if row["module"] == "github.com/sagernet/cronet-go"]
+        check("controlled-diverged: the lock keeps the generation the tree builds",
+              frozen and frozen[0]["pinned"] == "444444444444",
+              str(frozen))
+    finally:
+        fixture.cleanup()
+
+
 def case_report_carries_the_release_verdict():
     """The JSON the release workflow reads must carry the verdict, not only the rows.
 
@@ -945,6 +998,7 @@ def main():
         case_one_client_behind,
         case_go_module_behind_moves_both_modules,
         case_diverged_fails_closed,
+        case_controlled_divergence_is_reported_not_fatal,
         case_missing_branch_fails,
         case_nested_lag_is_reported_not_fatal,
         case_verify_catches_drift,
@@ -976,3 +1030,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+

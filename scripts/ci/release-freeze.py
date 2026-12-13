@@ -23,8 +23,13 @@ build only proves the pin is CONSISTENT, never that it is CURRENT.
 
 `resolve`  reads release/dependencies.json and asks each repository for its tracked branch tip.
 `check`    compares that tip with the pin the tree actually builds: identical / behind / ahead /
-           diverged / missing. Diverged fails: a fork that is not a fast-forward needs a human
-           merge in that fork, and this tool must never paper over it.
+           diverged / missing. Diverged fails for an `update` pin: a fork that is not a
+           fast-forward needs a human merge in that fork, and this tool must never paper over it.
+           A `controlled` pin that diverged is REPORTED, not fatal: those pins name published
+           native bytes (the cronet publish line) whose branch is rewritten every time the next
+           generation is built, so "the tip no longer contains the pin" is the normal, reusable
+           state of that line. The pin still cannot move without a rebuild, `apply` still refuses
+           it, and `verify` still proves the tree and the lock agree.
 `apply`    moves the pins that are behind, for entries whose policy allows it. It computes the
            canonical Go pseudo-version with the toolchain instead of hand-writing one, and it
            refuses to touch `controlled` and `report` entries.
@@ -568,11 +573,21 @@ def print_report(report):
 
 
 def failures(report, allowed_policies=("update",)):
-    """Rows that must stop a release. A `report` row is recorded, never fatal."""
+    """Rows that must stop a release. A `report` row is recorded, never fatal.
+
+    A diverged `controlled` row is recorded, never fatal, for the same reason `apply` refuses to
+    move it: the pin names published native bytes, and its branch is a publish line that is
+    rewritten when the next generation is built, so the tip not containing the pin is the normal
+    state of a generation the release reuses. Treating it as fatal forced a choice between
+    re-running a Chromium toolchain and disabling the check; neither is what `controlled` means.
+    A controlled row that is missing or unresolvable is still fatal - that is a line that vanished.
+    """
     problems = []
     for row in report["go_modules"] + report["clients"]:
         if row["relation"] in (REL_DIVERGED, REL_MISSING, REL_UNKNOWN, REL_SKIPPED):
             if row["relation"] == REL_SKIPPED and row["policy"] != "update":
+                continue
+            if row["relation"] == REL_DIVERGED and row["policy"] == "controlled":
                 continue
             problems.append(row)
     for row in report["nested"]:
