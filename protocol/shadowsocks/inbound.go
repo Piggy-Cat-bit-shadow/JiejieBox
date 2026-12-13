@@ -132,6 +132,12 @@ func (h *Inbound) newConnection(ctx context.Context, conn net.Conn, metadata ada
 	h.logger.InfoContext(ctx, "inbound connection to ", metadata.Destination)
 	metadata.Inbound = h.Tag()
 	metadata.InboundType = h.Type()
+	// The listener's detour is part of the inbound's identity: without it a rule that matches on
+	// inbound_detour sees an empty value for this inbound while the multi-port and relay variants of
+	// the same protocol report it (they set it themselves). Upstream fixed the base inbound in
+	// fba31e568 for the same reason.
+	//nolint:staticcheck
+	metadata.InboundDetour = h.listener.ListenOptions().Detour
 	return h.router.RouteConnection(ctx, conn, metadata)
 }
 
@@ -141,6 +147,8 @@ func (h *Inbound) newPacketConnection(ctx context.Context, conn N.PacketConn, me
 	h.logger.InfoContext(ctx, "inbound packet connection to ", metadata.Destination)
 	metadata.Inbound = h.Tag()
 	metadata.InboundType = h.Type()
+	//nolint:staticcheck
+	metadata.InboundDetour = h.listener.ListenOptions().Detour
 	return h.router.RoutePacketConnection(ctx, conn, metadata)
 }
 
