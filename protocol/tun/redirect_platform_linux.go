@@ -36,7 +36,18 @@ func (r *platformAutoRedirect) Start() error {
 	// The platform redirect server only carries the TCP redirect port: the RootServer session owns
 	// the packet path, so it is built without the TUN options that would also start a UDP DNS
 	// listener here.
-	redirectServer := tun.NewRedirectServer(r.inbound.ctx, handler, r.inbound.logger, listenAddress, nil, nil)
+	// The redirect server needs the TUN options and the interface finder: with nil options it cannot engage DNS
+	// hijack mode at all (redirect_server.go gates on tunOptions != nil), and with a nil finder it cannot follow
+	// interface updates. Upstream wired both in the same place (its 589-tun version of this call), and the fork was
+	// passing nil for both.
+	redirectServer := tun.NewRedirectServer(
+		r.inbound.ctx,
+		handler,
+		r.inbound.logger,
+		listenAddress,
+		&r.inbound.tunOptions,
+		r.inbound.networkManager.InterfaceFinder(),
+	)
 	if listenAddress.Is6() {
 		redirectServer.SetExternalTransparent()
 	}
