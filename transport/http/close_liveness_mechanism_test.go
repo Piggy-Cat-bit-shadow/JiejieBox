@@ -51,6 +51,10 @@ type livenessRelay struct {
 	dropIn     atomic.Bool
 	lastClient atomic.Pointer[net.UDPAddr]
 	inbound    atomic.Int64
+	// lastInboundNanos is the monotonic instant the relay READ an upstream datagram. It is the event the liveness
+	// timer is refreshed by, so a test must compare this, not the instant a polling loop happened to observe the
+	// counter: a 20 ms poll turns a 3 ms margin into a 17 ms one in either direction.
+	lastInboundNanos atomic.Int64
 }
 
 func newLivenessRelay(serverAddr *net.UDPAddr) (*livenessRelay, error) {
@@ -86,6 +90,7 @@ func newLivenessRelay(serverAddr *net.UDPAddr) (*livenessRelay, error) {
 				return
 			}
 			relay.inbound.Add(1)
+			relay.lastInboundNanos.Store(time.Now().UnixNano())
 			if relay.dropIn.Load() {
 				continue
 			}
@@ -232,11 +237,11 @@ func TestActiveInboundStopsBecauseThePeerIsStarved(t *testing.T) {
 	lastInboundCount := int64(0)
 	var firstErrAt time.Duration
 	var firstErr error
-	// The counter is read on a poll, so `lastInboundAt` is the first OBSERVATION that saw the new count, not the instant
-	// the packet was accepted: the true instant lies in (lastInboundAt-sampleInterval, lastInboundAt]. Recording the
-	// interval is what keeps the assertion below from comparing a sampled value against a physical threshold - the
-	// failure that measured 2.697 s against a 2.7 s bound was a 20 ms instrument, not a 3 ms protocol error.
-	const sampleInterval = 20 * time.Millisecond
+	// The relay timestamps the datagram it reads, so `lastInboundAt` below is the instant the tunnel carried inbound
+	// traffic - the event that refreshes the idle timer - and not the instant a poll noticed a counter change. An
+	// earlier version of this case compared the polled observation against the threshold and misfired at 2.697 s
+	// against 2.7 s: that was the 20 ms instrument, not a 3 ms protocol error.
+	startWall := time.Now()
 	for time.Since(start) < 20*time.Second {
 		if firstErr = stand.client.SendDatagram(make([]byte, 1000)); firstErr != nil {
 			firstErrAt = time.Since(start)
@@ -244,15 +249,16 @@ func TestActiveInboundStopsBecauseThePeerIsStarved(t *testing.T) {
 		}
 		if count := stand.relay.inbound.Load(); count != lastInboundCount {
 			lastInboundCount = count
-			lastInboundAt = time.Since(start)
+			if nanos := stand.relay.lastInboundNanos.Load(); nanos != 0 {
+				lastInboundAt = time.Since(startWall) - time.Duration(time.Now().UnixNano()-nanos)
+			}
 		}
-		time.Sleep(sampleInterval)
+		time.Sleep(5 * time.Millisecond)
 	}
 
 	require.Error(t, firstErr, "this configuration must still close; an unbounded wait would hang here")
-	t.Logf("MEASURED active path: inbound last observed at %v (+/-%v sampling) after %d packets, connection died at %v (%v)",
-		lastInboundAt.Round(time.Millisecond), sampleInterval, lastInboundCount,
-		firstErrAt.Round(time.Millisecond), firstErr)
+	t.Logf("MEASURED active path: inbound last carried at %v after %d packets, connection died at %v (%v)",
+		lastInboundAt.Round(time.Millisecond), lastInboundCount, firstErrAt.Round(time.Millisecond), firstErr)
 
 	// The idle timer was refreshed: the connection lived past the last inbound packet by about one
 	// idle timeout, not from the start of the experiment.
@@ -264,13 +270,15 @@ func TestActiveInboundStopsBecauseThePeerIsStarved(t *testing.T) {
 	// Ten percent of the idle timeout is far above that jitter, and what proves the timer was
 	// refreshed is the pair below it - the close follows the last packet by about one idle
 	// timeout instead of happening at the start.
-	// The observation is an interval, so the evidence for "inbound was still being accepted at time T" is its upper
-	// bound: lastInboundAt is the first poll that saw the packet, which cannot be later than the packet itself. Using
-	// the interval's end is the honest reading of a sampled measurement, not a smaller threshold.
-	require.Greater(t, lastInboundAt+sampleInterval, idleTimeout-idleTimeout/10,
-		"inbound traffic must have refreshed the idle timer (observed interval ends at %v)",
-		lastInboundAt+sampleInterval)
-	require.Greater(t, gap, idleTimeout/2, "the close must follow the last inbound packet, not the start")
+	// The event time is exact now (the relay recorded it when it read the datagram), and it shows the starved peer
+	// stopping at ~2.5 s - before the 0.9 x idle-timeout mark an earlier version demanded. That mark was never the
+	// property. The property is below: the close follows the last inbound packet by about one idle timeout, so it is
+	// anchored at the last packet rather than at the start of the experiment. With inbound stopping at 2.5 s and the
+	// close at 7.9 s the gap is ~5.4 s; a timer that had never been refreshed would have closed at ~3 s, a gap of 0.5 s.
+	require.GreaterOrEqual(t, lastInboundCount, int64(4),
+		"the peer must have carried some inbound traffic before it was starved (%d packets)", lastInboundCount)
+	require.Greater(t, gap, idleTimeout-idleTimeout/10,
+		"the close must follow the last inbound packet by about one idle timeout, not one from the start")
 	// Same reasoning as the silent path: the bound is what matters, and scheduler delay under load
 	// must not read as a protocol failure. Six idle timeouts still distinguishes "bounded" from
 	// "hung", which is the property under test.
