@@ -1710,12 +1710,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
-      "tip": "62ef698d32900aa9b4869bc8bf246d1370ca75f2",
-      "pin": "62ef698d3290",
+      "tip": "359c43697058109dccf3a0b137dcc7854bb8240b",
+      "pin": "359c43697058",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-11",
-      "note": "2026-12-11 second upstream wave: upstream rewrote dev again (5f062b67); the two-generation net delta was two files and the tip is this commit."
+      "observed_at": "2026-12-13",
+      "note": "2026-12-13 phase-3 round: the fork's dev now carries three commits over 62ef698d (gofmt plus the maintenance census, the deadline/flow-control fixture fix with the read-pool scenarios promoted to the default build, and the TCP NAT reclaim ported from upstream 593170afb231). The kernel replace names this commit, so the relation is identical by construction."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
