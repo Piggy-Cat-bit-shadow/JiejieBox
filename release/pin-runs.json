@@ -1576,6 +1576,32 @@
       "event": "push",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48843879039"
+    },
+    {
+      "workflow": "Android libbox binding",
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "run_id": 49048116519,
+      "head_sha": "4a3ca32461af5e3dd0bded25f032c8a1e48dbf82",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49048116519",
+      "pin": "62ef698d3290",
+      "tip": "62ef698d32900aa9b4869bc8bf246d1370ca75f2",
+      "lock_sha256": "2da83b6b9ce07fac833b78189be8aeede9c8f8985b733e0e441b052386e8fca3",
+      "note": "client lock, binding and payload agree on the 62ef698 pin"
+    },
+    {
+      "workflow": "Android Core ARM64",
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "run_id": 49048116371,
+      "head_sha": "4a3ca32461af5e3dd0bded25f032c8a1e48dbf82",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49048116371",
+      "pin": "62ef698d3290",
+      "tip": "62ef698d32900aa9b4869bc8bf246d1370ca75f2",
+      "lock_sha256": "2da83b6b9ce07fac833b78189be8aeede9c8f8985b733e0e441b052386e8fca3",
+      "note": "AAR producer for the 62ef698 pin"
     }
   ],
   "child_runs": [],
@@ -1593,8 +1619,8 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
-      "tip": "ba4550bc359fc1998950c2814a32751a51446cca",
-      "pin": "ba4550bc359f",
+      "tip": "62ef698d32900aa9b4869bc8bf246d1370ca75f2",
+      "pin": "62ef698d3290",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-11",
