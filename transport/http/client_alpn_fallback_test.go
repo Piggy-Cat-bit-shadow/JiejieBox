@@ -4,12 +4,9 @@ package http
 
 import (
 	"context"
-	"net"
-	"net/netip"
 	"testing"
 	"time"
 
-	"github.com/sagernet/quic-go"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common/logger"
 	M "github.com/sagernet/sing/common/metadata"
@@ -103,91 +100,76 @@ func TestDerivedALPNStillFallsBack(t *testing.T) {
 		"an empty tls.alpn must still reach the TCP fallback")
 }
 
-// TestAHangingH3DialIsBoundedToHalfTheCallerBudget is the counter-example for the H3 budget, at the layer the change
-// lives in.
-//
-// The defect: a QUIC handshake that never completes consumes the caller's whole deadline, so the TCP fallback the caller
-// configured has no time left to run. The bound is inside the HTTP/3 client's own dial, so the test drives that dial with
-// a connector that never returns and a 300 ms caller deadline: the dial must come back at about half of it.
-func TestAHangingH3DialIsBoundedToHalfTheCallerBudget(t *testing.T) {
-	client := &http3ClientImpl{
-		fallbackAvailable: true,
-		connectCandidate: func(ctx context.Context, address netip.Addr) (net.Conn, *quic.Conn, error) {
-			<-ctx.Done()
-			return nil, nil, ctx.Err()
-		},
-	}
+// The three tiers of the H3 attempt window, tested where the rule lives: `h3ProbeBudget` decides how long one HTTP/3
+// attempt may run, given the caller's context and whether a TCP fallback exists.
 
-	const budget = 300 * time.Millisecond
-	deadlineContext, cancel := context.WithTimeout(context.Background(), budget)
-	defer cancel()
-
-	started := time.Now()
-	_, _, err := client.dialConn(deadlineContext, 0)
-	elapsed := time.Since(started)
-
-	require.Error(t, err)
-	require.Less(t, elapsed, budget,
-		"the H3 dial must end before the caller's deadline (elapsed %v)", elapsed.Round(time.Millisecond))
-	require.Greater(t, elapsed, budget/4,
-		"the dial must be bounded to half the budget, not cancelled immediately (elapsed %v)", elapsed.Round(time.Millisecond))
-	t.Logf("hanging H3 dial under a %v budget returned after %v", budget, elapsed.Round(time.Millisecond))
-}
-
-// TestALongBudgetKeepsTheExistingH3Window is R74's first boundary: halving the window itself would break a configuration
-// that was working. With a 10 s caller budget and a 3 s establish window, the attempt must end at the window (3 s), not at
-// 1.5 s.
-func TestALongBudgetKeepsTheExistingH3Window(t *testing.T) {
+func TestTheProbeGetsHalfOfAShortCallerBudget(t *testing.T) {
 	previous := http3EstablishTimeout
 	http3EstablishTimeout = 3 * time.Second
 	t.Cleanup(func() { http3EstablishTimeout = previous })
 
-	client := &http3ClientImpl{
-		fallbackAvailable: true,
-		connectCandidate: func(ctx context.Context, address netip.Addr) (net.Conn, *quic.Conn, error) {
-			<-ctx.Done()
-			return nil, nil, ctx.Err()
-		},
-	}
+	deadlineContext, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+
+	budget := h3ProbeBudget(deadlineContext, true)
+	require.Greater(t, budget, 100*time.Millisecond,
+		"a 300 ms budget must leave the probe most of half of it (got %v)", budget)
+	require.LessOrEqual(t, budget, 160*time.Millisecond,
+		"a 300 ms budget must reserve half for the fallback (got %v)", budget)
+	t.Logf("300 ms budget -> probe %v", budget)
+}
+
+func TestALongCallerBudgetDoesNotHalveTheWindow(t *testing.T) {
+	previous := http3EstablishTimeout
+	http3EstablishTimeout = 3 * time.Second
+	t.Cleanup(func() { http3EstablishTimeout = previous })
 
 	deadlineContext, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	started := time.Now()
-	_, _, err := client.dialConn(deadlineContext, 0)
-	elapsed := time.Since(started)
-	require.Error(t, err)
-	require.Greater(t, elapsed, 2*time.Second,
-		"the existing 3 s window must not be halved by the fallback reserve (elapsed %v)", elapsed.Round(time.Millisecond))
-	require.Less(t, elapsed, 5*time.Second, "the attempt must not run past its own window (elapsed %v)",
-		elapsed.Round(time.Millisecond))
-	t.Logf("10 s budget with a 3 s window returned after %v", elapsed.Round(time.Millisecond))
+	budget := h3ProbeBudget(deadlineContext, true)
+	require.Equal(t, 3*time.Second, budget,
+		"a 10 s budget must keep the 3 s window rather than halving it (got %v)", budget)
+	t.Logf("10 s budget -> probe %v", budget)
 }
 
-// TestAnH3OnlyClientReservesNothing is R74's second boundary: with `tls.alpn=["h3"]` no fallback exists, so shortening the
-// QUIC attempt only makes a working configuration fail sooner.
-func TestAnH3OnlyClientReservesNothing(t *testing.T) {
+func TestNoFallbackReservesNothing(t *testing.T) {
 	previous := http3EstablishTimeout
-	http3EstablishTimeout = time.Hour
+	http3EstablishTimeout = 3 * time.Second
 	t.Cleanup(func() { http3EstablishTimeout = previous })
 
-	client := &http3ClientImpl{
-		fallbackAvailable: false,
-		connectCandidate: func(ctx context.Context, address netip.Addr) (net.Conn, *quic.Conn, error) {
-			<-ctx.Done()
-			return nil, nil, ctx.Err()
-		},
-	}
+	deadlineContext, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
 
-	const budget = 300 * time.Millisecond
-	deadlineContext, cancel := context.WithTimeout(context.Background(), budget)
+	budget := h3ProbeBudget(deadlineContext, false)
+	require.Equal(t, 3*time.Second, budget,
+		"an h3-only client has nothing to reserve for, so the window stands (got %v)", budget)
+}
+
+// TestTheProductionConstructorStillReachesTheTCPFallback is the regression for the defect the unit tiers could not see:
+// `fallbackAvailable` used to be derived from NextProtos inside the HTTP/3 client, and for the DEFAULT configuration the
+// QUIC side is set to ["h3"] before the TLS config is built - so the default looked h3-only and the reserve was disabled
+// for every normal user, leaving the H3 attempt to consume the caller's whole budget.
+func TestTheProductionConstructorStillReachesTheTCPFallback(t *testing.T) {
+	previous := http3EstablishTimeout
+	http3EstablishTimeout = time.Hour // the caller's budget must be what ends the attempt
+	t.Cleanup(func() { http3EstablishTimeout = previous })
+
+	outboundDialer := &recordingDialer{err: errTestNoConn}
+	client := newALPNTestClient(t, nil, outboundDialer) // nil ALPN = the default, derived per version
+	client.http3 = &hangingHTTP3Client{}
+
+	deadlineContext, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 
 	started := time.Now()
-	_, _, err := client.dialConn(deadlineContext, 0)
+	_, err := client.DialContext(deadlineContext, "tcp", M.ParseSocksaddr("127.0.0.1:443"))
 	elapsed := time.Since(started)
+
 	require.Error(t, err)
-	require.Greater(t, elapsed, budget/2,
-		"an h3-only client must be allowed to use the whole budget (elapsed %v)", elapsed.Round(time.Millisecond))
-	t.Logf("h3-only client under a %v budget returned after %v", budget, elapsed.Round(time.Millisecond))
+	require.NotZero(t, outboundDialer.calls,
+		"the default ALPN must still reach the TCP fallback; no TCP dial happened within %v", elapsed)
+	require.Less(t, elapsed, 300*time.Millisecond,
+		"the H3 attempt must not consume the whole caller budget (elapsed %v)", elapsed.Round(time.Millisecond))
+	t.Logf("default ALPN under a 300 ms budget reached the TCP fallback after %v", elapsed.Round(time.Millisecond))
 }

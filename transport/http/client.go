@@ -673,7 +673,15 @@ func (c *Client) dialContext(ctx context.Context, network string, destination M.
 		// The H3 attempt gets its OWN window, not the caller's whole dial budget; see
 		// http3EstablishTimeout. context.WithTimeout resolves to the EARLIER of this window and
 		// the caller's deadline, so a caller with less time than the window is not delayed by it.
-		probeCtx, cancelProbe := context.WithTimeout(ctx, http3EstablishTimeout)
+		//
+		// When a TCP fallback exists, the window is capped at half of the caller's remaining
+		// budget: an HTTP/3 handshake that never completes must not consume the whole deadline, or
+		// the fallback the caller asked for has no time left to run. This is computed HERE because
+		// this is the only point where both the caller's deadline and the window are still visible -
+		// inside the HTTP/3 client the context has already been narrowed to the window, and halving
+		// that narrows it twice (10 s budget -> 3 s window -> 1.5 s, which was a real defect).
+		probeBudget := h3ProbeBudget(ctx, c.http3FallbackAvailable())
+		probeCtx, cancelProbe := context.WithTimeout(ctx, probeBudget)
 		conn, err := c.http3.DialContext(probeCtx, destination)
 		http3AttemptErr = err
 		probeExpired := probeCtx.Err() != nil
@@ -1002,6 +1010,40 @@ const (
 	http3BrokenBackoffInitial = httpclient.H3BackoffInitial
 	http3BrokenBackoffMax     = httpclient.H3BackoffMax
 )
+
+// h3ProbeBudget is the window ONE HTTP/3 attempt gets, given the caller's context and whether a TCP fallback exists.
+//
+//	min(window, remaining/2)   when a fallback exists and the caller has a deadline
+//	window                     otherwise
+//
+// The cap is a RESERVE, not a smaller timeout: it only binds when the caller's budget is tighter than the window, so a
+// long budget keeps the full window and a short one still leaves half of itself for the fallback. When no fallback exists
+// (explicit h3-only ALPN, or version fallback disabled) nothing is reserved - shortening the attempt there would only
+// make a working configuration fail sooner.
+func h3ProbeBudget(ctx context.Context, fallbackAvailable bool) time.Duration {
+	if !fallbackAvailable {
+		return http3EstablishTimeout
+	}
+	deadline, hasDeadline := ctx.Deadline()
+	if !hasDeadline {
+		return http3EstablishTimeout
+	}
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return http3EstablishTimeout
+	}
+	if reserve := remaining / 2; reserve < http3EstablishTimeout {
+		return reserve
+	}
+	return http3EstablishTimeout
+}
+
+// http3FallbackAvailable reports whether a TCP fallback can actually be attempted for this client. It is the same
+// judgement tcpFallbackDiagnostic makes: version fallback not disabled, and the ALPN list leaves TCP something to
+// negotiate. `tcpFallbackDiagnostic` is empty exactly when the configuration does not stand in the way.
+func (c *Client) http3FallbackAvailable() bool {
+	return !c.disableVersionFallback && c.tcpFallbackDiagnostic == ""
+}
 
 // http3EstablishTimeout is the window the HTTP/3 attempt gets inside one dial.
 //
