@@ -54,12 +54,16 @@ type Transport struct {
 	networkManager    adapter.NetworkManager
 	platformInterface adapter.PlatformInterface
 	interfaceName     string
-	updateAccess      sync.Mutex
-	updateCancel      context.CancelFunc
-	refreshAccess     sync.Mutex
-	savedState        atomic.Pointer[transportState]
-	attempts          int
-	optional          bool
+	// bindInterface is the configured interface as the LAST finder snapshot described it. A snapshot that does not
+	// change it must not refresh anything: the finder reports every interface, and an unrelated NIC coming up is not a
+	// reason to re-fetch this interface's DHCP servers. A snapshot where it DISAPPEARS is a change, and a real one.
+	bindInterface atomic.Pointer[control.Interface]
+	updateAccess  sync.Mutex
+	updateCancel  context.CancelFunc
+	refreshAccess sync.Mutex
+	savedState    atomic.Pointer[transportState]
+	attempts      int
+	optional      bool
 }
 
 type transportState struct {
@@ -128,13 +132,16 @@ func (t *Transport) Start(stage adapter.StartStage, scope *adapter.Scope) error 
 		if interfaceFinder == nil {
 			return E.New("missing interface finder for a configured DHCP interface")
 		}
+		if boundInterface, isPointer := interfaceFinder.ByName(t.interfaceName); isPointer == nil {
+			// The baseline: the state this transport is starting from, so the first snapshot is compared against what
+			// the configuration was built on rather than against nothing.
+			t.bindInterface.Store(boundInterface)
+		}
 		interfaceCallback := interfaceFinder.RegisterInterfaceUpdateCallback(func(interfaces []control.Interface) {
-			for _, updatedInterface := range interfaces {
-				if updatedInterface.Name == t.interfaceName {
-					t.interfaceUpdated(scope.Context())
-					return
-				}
+			if !t.bindInterfaceChanged(interfaces) {
+				return
 			}
+			t.interfaceUpdated(scope.Context())
 		})
 		scope.Add(func() error {
 			interfaceFinder.UnregisterInterfaceUpdateCallback(interfaceCallback)
@@ -434,6 +441,38 @@ func (t *Transport) storeFailureLocked(err error) {
 		newState.serverScope = previousState.serverScope
 	}
 	t.savedState.Store(newState)
+}
+
+// bindInterfaceChanged reports whether a finder snapshot changed the configured interface, and stores the new state.
+//
+// Three things count as a change: the interface is gone from the snapshot, it appeared, or its flags/addresses differ
+// from the bound copy. Everything else - the usual case, because the finder reports every interface on every change - is
+// left alone.
+func (t *Transport) bindInterfaceChanged(interfaces []control.Interface) bool {
+	var current *control.Interface
+	for index := range interfaces {
+		if interfaces[index].Name == t.interfaceName {
+			current = &interfaces[index]
+			break
+		}
+	}
+	previous := t.bindInterface.Swap(current)
+	switch {
+	case previous == nil && current == nil:
+		return false
+	case previous == nil || current == nil:
+		return true
+	case previous.Flags != current.Flags:
+		return true
+	case len(previous.Addresses) != len(current.Addresses):
+		return true
+	}
+	for index := range previous.Addresses {
+		if previous.Addresses[index] != current.Addresses[index] {
+			return true
+		}
+	}
+	return false
 }
 
 func (t *Transport) interfaceUpdated(ctx context.Context) {
