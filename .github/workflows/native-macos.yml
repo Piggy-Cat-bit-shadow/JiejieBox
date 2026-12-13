@@ -63,7 +63,21 @@ jobs:
           export GOOS=darwin GOARCH=arm64 CGO_ENABLED=1
           echo "target: $GOOS/$GOARCH CGO_ENABLED=$CGO_ENABLED (host: $(go env GOHOSTOS)/$(go env GOHOSTARCH))"
           echo "tags: $(cat release/DEFAULT_BUILD_TAGS)"
+          log=/tmp/native-uot-contract.log
           go test -tags "$(cat release/DEFAULT_BUILD_TAGS)" -count=3 -timeout 25m -v \
             -run 'TestUoTFirstDialStartsThePrimaryEngineOnceAndIdleReleaseTearsItDown|TestARealTCPFlowAndARealUoTSessionBothCarryBytes' \
-            ./protocol/naive/
+            ./protocol/naive/ 2>&1 | tee "$log"
+          # A `-run` that matches nothing, or a test that skips because the archive is missing, would
+          # exit 0 and look like this leg passed. Count the verdicts instead: each case must have
+          # printed PASS exactly three times.
+          for test_name in \
+            TestUoTFirstDialStartsThePrimaryEngineOnceAndIdleReleaseTearsItDown \
+            TestARealTCPFlowAndARealUoTSessionBothCarryBytes; do
+            count="$(grep -c -- "--- PASS: $test_name" "$log" || true)"
+            if [ "$count" != "3" ]; then
+              echo "::error::$test_name printed $count PASS verdict(s), expected 3 (-count=3). A zero match means the filter matched nothing; a skip means the pinned engine was not exercised. Neither is evidence."
+              exit 1
+            fi
+            echo "PASS: $test_name x3"
+          done
           echo "PASS: the native UoT write contract holds at this commit"

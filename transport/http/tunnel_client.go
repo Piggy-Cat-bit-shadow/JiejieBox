@@ -301,6 +301,21 @@ func (c *Client) openTunnel(ctx context.Context, request tunnelRequest) (net.Con
 			if connectErr == nil {
 				return streamConn, nil, TunnelTransportHTTP2, nil
 			}
+			// Same window as the CONNECT dial: the peer can retire the connection between the
+			// reservation and the request, and only a provable non-acceptance may be re-sent once.
+			if isHTTP2DispatchRejection(connectErr) && !c.disableVersionFallback {
+				c.retireHTTP2Conn(clientConn)
+				retryConn, retryRaw, retryErr := c.acquireHTTP2(ctx)
+				if retryErr == nil && retryConn != nil {
+					streamConn, connectErr = c.openTunnelHTTP2(ctx, retryConn, request)
+					if connectErr == nil {
+						return streamConn, nil, TunnelTransportHTTP2, nil
+					}
+				} else if retryErr == nil && retryRaw != nil {
+					tunnelConn, _, http1Err := c.openTunnelHTTP1AndClose(ctx, retryRaw, request)
+					return tunnelConn, nil, TunnelTransportHTTP1, http1Err
+				}
+			}
 			if !errors.Is(connectErr, errExtendedConnectUnsupported) || c.disableVersionFallback {
 				return nil, nil, TunnelTransportUnknown, connectErr
 			}

@@ -49,7 +49,7 @@ prepare_record() {
 	candidate="${CASE_CANDIDATE:-$(git -C "$dir" rev-parse HEAD)}"
 	blob="${CASE_LOCK_BLOB:-$(git -C "$dir" rev-parse "HEAD:release/source-lock.json")}"
 	verdict="${CASE_VERDICT:-pass}"
-	workflows="${CASE_WORKFLOWS:-[\"verify.yml\",\"release-contract-verify.yml\",\"kernel-release.yml\"]}"
+	workflows="${CASE_WORKFLOWS:-[\"verify.yml\",\"release-contract-verify.yml\",\"native-macos.yml\",\"kernel-release.yml\"]}"
 	evidence="${CASE_EVIDENCE:-}"
 	if [ -z "$evidence" ]; then
 		evidence="$(jq -nc --arg sha "$candidate" --argjson wf "$workflows" \
@@ -189,6 +189,13 @@ CASE_WORKFLOWS=
 #     not cover the release contract.
 CASE_EVIDENCE='[{"workflow":"verify.yml","run_id":9,"head_sha":"SELF","conclusion":"success"}]' \
 	run_case "evidence-missing-required-gate" 1 "no success evidence for: release-contract-verify.yml" prepare_record
+CASE_EVIDENCE=
+
+# 11b. The writer and the reader must require the SAME gates. A record with Verify and the release
+#      contract green but no Darwin native evidence is exactly the shape that let two formal releases
+#      fail after approval, so it must be refused by name.
+CASE_EVIDENCE='[{"workflow":"verify.yml","run_id":11,"head_sha":"SELF","conclusion":"success"},{"workflow":"release-contract-verify.yml","run_id":12,"head_sha":"SELF","conclusion":"success"}]' \
+	run_case "evidence-missing-native-gate" 1 "no success evidence for: native-macos.yml" prepare_record
 CASE_EVIDENCE=
 
 # 12. A record filed under this version that names another one is not this version's approval.

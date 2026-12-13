@@ -90,7 +90,10 @@ check() {
 	shift 5
 	local -a required=("$@")
 	if [ "${#required[@]}" -eq 0 ]; then
-		required=(verify.yml release-contract-verify.yml)
+		# The writer (release-approval.yml) and this reader must require the SAME list, or a record can
+		# be written with the native leg missing and still publish. `native-macos.yml` is here because
+		# Verify runs on ubuntu-latest and never compiles the Darwin profile.
+		required=(verify.yml release-contract-verify.yml native-macos.yml)
 	fi
 	local required_json
 	required_json="$(printf '%s\n' "${required[@]}" | jq -R . | jq -sc .)"

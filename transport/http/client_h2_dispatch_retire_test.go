@@ -14,6 +14,7 @@ package http
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"sync/atomic"
@@ -23,6 +24,32 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/net/http2"
 )
+
+// TestAReceiverGoAwayWithDiagnosticTextIsNotARetryVerdict is the negative control for the classifier:
+// a peer chooses the debug data it puts in its GOAWAY, so text that happens to match a transport
+// sentinel must not turn a possibly-accepted request into a retryable one. Only the two sentinels,
+// matched exactly and before any diagnostic prefix is added, may authorise the single re-dial.
+func TestAReceiverGoAwayWithDiagnosticTextIsNotARetryVerdict(t *testing.T) {
+	peerGoAway := http2.GoAwayError{
+		LastStreamID: 1,
+		ErrCode:      http2.ErrCodeNo,
+		DebugData:    "http2: client conn not usable",
+	}
+	require.False(t, isHTTP2DispatchRejection(classifyHTTP2RoundTripError(peerGoAway)),
+		"a peer GOAWAY with diagnostic text is not proof that the request was not accepted")
+
+	require.True(t, isHTTP2DispatchRejection(classifyHTTP2RoundTripError(errors.New("http2: client conn not usable"))))
+	require.True(t, isHTTP2DispatchRejection(classifyHTTP2RoundTripError(errors.New("http2: Transport received Server's graceful shutdown GOAWAY"))))
+
+	for _, message := range []string{
+		"http2: client conn not usable (retry later)",
+		"HTTP/2 CONNECT: http2: client conn not usable",
+		"some other failure mentioning server's graceful shutdown GOAWAY",
+	} {
+		require.False(t, isHTTP2DispatchRejection(classifyHTTP2RoundTripError(errors.New(message))),
+			"%q must not be read as a retry verdict", message)
+	}
+}
 
 func TestADialWhoseConnectionIsRetiredAfterReservationRedialsOnce(t *testing.T) {
 	config := testTLSConfig(t)

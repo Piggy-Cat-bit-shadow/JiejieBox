@@ -141,9 +141,13 @@ type Client struct {
 	// http2GateAccess protects http2DialGate, the single flight that serialises HTTP/2 dials
 	// without holding http2Access. ResetConnections takes http2Access on every network change and
 	// must not queue behind a TLS handshake belonging to the network being left; see acquireHTTP2.
-	http2GateAccess                 sync.Mutex
-	http2DialGate                   *http2DialGate
-	http2Conns                      []*http2ClientConn
+	http2GateAccess sync.Mutex
+	http2DialGate   *http2DialGate
+	http2Conns      []*http2ClientConn
+	// http2Retired holds connections the peer retired with a GOAWAY. They are out of service for new
+	// requests but may still carry streams the peer allowed to finish, so only Close, a network reset or
+	// an idle sweep may close them.
+	http2Retired                    []*http2ClientConn
 	http2Unsupported                atomic.Bool
 	http2ExtendedConnectUnsupported atomic.Bool
 	http3                           http3Client
@@ -801,14 +805,23 @@ func (c *Client) dialContext(ctx context.Context, network string, destination M.
 			// CONNECT could be accepted. The stream was never created, so this call may spend its
 			// remaining budget on one fresh connection; a second rejection is the peer's answer.
 			c.retireHTTP2Conn(clientConn)
-			retryConn, _, retryErr := c.acquireHTTP2(ctx)
+			retryConn, retryRaw, retryErr := c.acquireHTTP2(ctx)
 			if retryErr != nil {
 				return nil, connectErr
 			}
-			if retryConn == nil {
-				return nil, connectErr
+			if retryConn != nil {
+				return c.connectHTTP2(ctx, retryConn, destination)
 			}
-			return c.connectHTTP2(ctx, retryConn, destination)
+			if retryRaw != nil {
+				// The fresh connection did not negotiate HTTP/2: it is the same shape the ordinary
+				// path falls back on, so use it (or release it) rather than losing the dial.
+				if c.disableVersionFallback {
+					retryRaw.Close()
+					return nil, connectErr
+				}
+				return c.connectAndClose(ctx, retryRaw, destination)
+			}
+			return nil, connectErr
 		}
 		if c.disableVersionFallback {
 			conn.Close()
@@ -874,6 +887,9 @@ func (c *Client) CloseIdleConnections() {
 		kept = append(kept, clientConn)
 	}
 	c.http2Conns = kept
+	// Retired connections are trimmed on the same rule: idle ones go, ones still carrying a stream
+	// stay until the stream ends.
+	c.sweepRetiredHTTP2Locked()
 }
 
 func (c *Client) closeHTTP2Locked() {
@@ -881,6 +897,9 @@ func (c *Client) closeHTTP2Locked() {
 		clientConn.Close()
 	}
 	c.http2Conns = nil
+	// A retired connection is still this client's to close: retireHTTP2Conn took it out of the pool,
+	// and without this sweep nothing would ever release it.
+	c.closeRetiredHTTP2Locked()
 }
 
 func (c *Client) ResetConnections() {

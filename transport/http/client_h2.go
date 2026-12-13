@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/url"
@@ -178,37 +179,82 @@ func (c *Client) reserveHTTP2Conn() (*http2ClientConn, net.Conn, bool) {
 
 // retireHTTP2Conn drops a connection the peer retired from the pool.
 //
-// It is deliberately not closed: the streams the peer allowed to finish still live on it, and the
-// h2 client closes the physical connection when the last stream ends. Dropping it is what stops the
-// next dial from reserving a slot on a connection that will refuse the request.
+// It is not closed: the streams the peer allowed to finish still live on it, and the h2 client closes
+// the physical connection when the last stream ends. It is remembered on the retired list so a client
+// Close or a network reset still owns it - dropping it from the pool alone would leave a connection
+// nothing ever closes.
 func (c *Client) retireHTTP2Conn(clientConn *http2ClientConn) {
 	c.http2Access.Lock()
 	defer c.http2Access.Unlock()
 	c.http2Conns = slices.DeleteFunc(c.http2Conns, func(it *http2ClientConn) bool { return it == clientConn })
+	c.http2Retired = append(c.http2Retired, clientConn)
+}
+
+// sweepRetiredHTTP2Locked closes the retired connections that carry no stream. A retired connection
+// with a live stream is left alone: the peer allowed that stream to finish, and closing it here would
+// abort work the GOAWAY explicitly preserved.
+func (c *Client) sweepRetiredHTTP2Locked() {
+	kept := c.http2Retired[:0]
+	for _, clientConn := range c.http2Retired {
+		if clientConn.isClosed() || clientConn.idle() {
+			clientConn.Close()
+			continue
+		}
+		kept = append(kept, clientConn)
+	}
+	c.http2Retired = kept
+}
+
+// closeRetiredHTTP2Locked closes every retired connection, streams or not. It is the shutdown and
+// network-reset path, where the caller has decided those streams are gone.
+func (c *Client) closeRetiredHTTP2Locked() {
+	for _, clientConn := range c.http2Retired {
+		clientConn.Close()
+	}
+	c.http2Retired = nil
+}
+
+var (
+	// errHTTP2ConnUnusable and errHTTP2GotGoAway are x/net/http2's unexported sentinels. They are
+	// recognised by EXACT text, never by substring: `http2.GoAwayError` carries peer-supplied debug
+	// data, so a substring test lets a peer's diagnostic text decide that a request may be re-sent.
+	errHTTP2ConnUnusable = errors.New("http2: client conn not usable")
+	errHTTP2GotGoAway    = errors.New("http2: Transport received Server's graceful shutdown GOAWAY")
+	// errHTTP2DispatchNotAccepted is the client's own verdict: the transport refused to create the
+	// stream, so the peer cannot have accepted this request and one re-dial is safe.
+	errHTTP2DispatchNotAccepted = errors.New("http2: the request was not accepted on this connection")
+)
+
+// classifyHTTP2RoundTripError maps the ORIGINAL RoundTrip error to the client's vocabulary.
+//
+// The boundary matters: only these two sentinels prove that no stream was created. A `GoAwayError`
+// means the peer closed a connection the transport had already been using, so the request may have
+// been processed and it is never retried. The same holds for every other error, including one whose
+// text merely contains a sentinel's words.
+func classifyHTTP2RoundTripError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var goAwayError http2.GoAwayError
+	if errors.As(err, &goAwayError) {
+		return err
+	}
+	message := err.Error()
+	if message == errHTTP2ConnUnusable.Error() || message == errHTTP2GotGoAway.Error() {
+		return E.Cause(errHTTP2DispatchNotAccepted, err)
+	}
+	return err
+}
+
+// isHTTP2DispatchRejection reports whether the error is the client's own "not accepted" verdict.
+func isHTTP2DispatchRejection(err error) bool {
+	return errors.Is(err, errHTTP2DispatchNotAccepted)
 }
 
 // testHookHTTP2BeforeDispatch runs after a pooled connection was reserved for a dial and before the
-// request is dispatched on it. It exists so the test can put the peer's GOAWAY exactly in that
-// window: that is the interleaving no amount of dialling reproduces reliably, and it is the only
-// way to prove the retry-once path without waiting for a race to happen.
+// request is dispatched on it. It exists so a test can put the peer's GOAWAY exactly in that window:
+// that interleaving is the only one no amount of dialling reproduces reliably.
 var testHookHTTP2BeforeDispatch func(clientConn *http2ClientConn)
-
-// isHTTP2DispatchRejection reports a GOAWAY that reached the client after a slot was reserved on a
-// pooled connection but before the peer could accept the request.
-//
-// x/net/http2 exports no sentinel for either error, so the message text is the contract here - the
-// same reason roundTripHTTP2 matches "extended connect not supported". Both mean the stream was
-// never created: the CONNECT cannot have been accepted, so re-sending it once on a fresh connection
-// cannot duplicate a tunnel. An accepted request fails differently (status, body, deadline), and a
-// second rejection is the peer's answer, so neither is retried.
-func isHTTP2DispatchRejection(err error) bool {
-	if err == nil {
-		return false
-	}
-	message := err.Error()
-	return strings.Contains(message, "http2: client conn not usable") ||
-		strings.Contains(message, "http2: Transport received Server's graceful shutdown GOAWAY")
-}
 
 // isCurrentNetwork reports whether the network an attempt started on is still the current one.
 func (c *Client) isCurrentNetwork(networkEpoch uint64) bool {
@@ -289,6 +335,11 @@ func (c *Client) roundTripHTTP2(ctx context.Context, clientConn *http2ClientConn
 		// ("net/http: extended connect not supported by peer") from RoundTrip.
 		if strings.Contains(err.Error(), "extended connect not supported") {
 			return nil, E.Cause1(errExtendedConnectUnsupported, err)
+		}
+		// Classify at the ORIGINAL RoundTrip error, before the diagnostic context is added: the
+		// verdict "the request was never accepted" may only come from the two transport sentinels.
+		if classified := classifyHTTP2RoundTripError(err); classified != err {
+			return nil, E.Cause(classified, "HTTP/2 CONNECT")
 		}
 		return nil, E.Cause(err, "HTTP/2 CONNECT")
 	}
