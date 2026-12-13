@@ -325,6 +325,46 @@ func (c *CacheFile) FakeIPLoadDomain(domain string, isIPv6 bool) (netip.Addr, bo
 	return address, address.IsValid()
 }
 
+// FakeIPLoadCommittedDomain answers only from the database: staged and in-flight writes are not
+// visible. The FakeIP store asks this question before it reports an address as issued, because a
+// mapping whose durable write failed is retained in the pending batch for a later flush - it is not
+// something a restarted process can find yet.
+func (c *CacheFile) FakeIPLoadCommittedDomain(domain string, isIPv6 bool) (netip.Addr, bool) {
+	var address netip.Addr
+	_ = c.view(func(tx *bbolt.Tx) error {
+		var bucket *bbolt.Bucket
+		if isIPv6 {
+			bucket = tx.Bucket(bucketFakeIPDomain6)
+		} else {
+			bucket = tx.Bucket(bucketFakeIPDomain4)
+		}
+		if bucket == nil {
+			return nil
+		}
+		address = M.AddrFromIP(bucket.Get([]byte(domain)))
+		return nil
+	})
+	return address, address.IsValid()
+}
+
+// FakeIPLoadStagedDomain answers only from the batches that have not reached the database (pending,
+// and the batch a flush is currently writing). It exists so the store can distinguish "a previous
+// write failed and is waiting to be retried" from "already committed": the staged mapping must be
+// written again before Create may report success for it.
+func (c *CacheFile) FakeIPLoadStagedDomain(domain string, isIPv6 bool) (netip.Addr, bool) {
+	c.pendingAccess.RLock()
+	defer c.pendingAccess.RUnlock()
+	if address, loaded := c.pending.fakeIPAddress(domain, isIPv6); loaded {
+		return address, address.IsValid()
+	}
+	if c.writing != nil {
+		if address, loaded := c.writing.fakeIPAddress(domain, isIPv6); loaded {
+			return address, address.IsValid()
+		}
+	}
+	return netip.Addr{}, false
+}
+
 func (c *CacheFile) FakeIPReset() error {
 	c.flushAccess.Lock()
 	defer c.flushAccess.Unlock()

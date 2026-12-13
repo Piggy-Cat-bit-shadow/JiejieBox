@@ -189,3 +189,92 @@ func parseRestartChildAddress(t *testing.T, output string) netip.Addr {
 		"child output:\n%s\nother result lines: %v", output, otherResultLines)
 	return netip.Addr{}
 }
+
+// r79StagedButFailedStorage is the R79 counterexample's storage: it accepts the mapping into the
+// cache file's pending batch (FakeIPStoreAsync) and then reports the durable write as failed, which
+// leaves a mapping that Create has NOT committed but that FakeIPLoadDomain can already answer from
+// the staged batch.
+type r79StagedButFailedStorage struct {
+	adapter.FakeIPStorage
+}
+
+func (s *r79StagedButFailedStorage) FakeIPStore(address netip.Addr, domain string) error {
+	s.FakeIPStorage.FakeIPStoreAsync(address, domain, logger.NOP())
+	return fmt.Errorf("forced write failure after staging the mapping")
+}
+
+// FakeIPLoadCommittedDomain mirrors the real storage: the wrapper's committed view is what the
+// embedded cache file has on disk, not the staged batch this wrapper is injecting. Without it the
+// store would treat the wrapper as a storage with no committed/staged distinction.
+func (s *r79StagedButFailedStorage) FakeIPLoadCommittedDomain(domain string, isIPv6 bool) (netip.Addr, bool) {
+	if loader, ok := s.FakeIPStorage.(fakeIPCommittedLoader); ok {
+		return loader.FakeIPLoadCommittedDomain(domain, isIPv6)
+	}
+	return netip.Addr{}, false
+}
+
+// TestR79RetryCannotReturnAnUncommittedMapping: after FakeIPStore failed, a retry for the same domain
+// must not answer success from the staged-only state. It either retries the write (and that write may
+// succeed) or reports the failure again; a nil error here promises durability a restart cannot honour.
+func TestR79RetryCannotReturnAnUncommittedMapping(t *testing.T) {
+	cacheContext, closeCache := openRestartCacheFile(t, filepath.Join(t.TempDir(), "cache.db"))
+	defer closeCache()
+	store := NewStore(cacheContext, logger.NOP(), netip.MustParsePrefix(testInet4RangeText), netip.MustParsePrefix(testInet6RangeText))
+	require.NoError(t, store.Start())
+	store.storage = &r79StagedButFailedStorage{store.storage}
+	_, err := store.Create("r79-retry.example", false)
+	require.ErrorContains(t, err, "forced write failure")
+	address, err := store.Create("r79-retry.example", false)
+	require.Error(t, err, "Create reported success for the staged-only mapping %v after its write failed", address)
+}
+
+// r79FailOnceStorage fails the first FakeIPStore call (after staging it) and delegates the retry, so
+// the same regression also proves the fix really writes the staged mapping again instead of merely
+// failing twice.
+type r79FailOnceStorage struct {
+	adapter.FakeIPStorage
+	failures    int
+	attempts    int
+	lastAddress netip.Addr
+	lastDomain  string
+}
+
+func (s *r79FailOnceStorage) FakeIPStore(address netip.Addr, domain string) error {
+	s.attempts++
+	s.lastAddress = address
+	s.lastDomain = domain
+	if s.attempts <= s.failures {
+		s.FakeIPStorage.FakeIPStoreAsync(address, domain, logger.NOP())
+		return fmt.Errorf("forced write failure after staging the mapping")
+	}
+	return s.FakeIPStorage.FakeIPStore(address, domain)
+}
+
+func (s *r79FailOnceStorage) FakeIPLoadCommittedDomain(domain string, isIPv6 bool) (netip.Addr, bool) {
+	if loader, ok := s.FakeIPStorage.(fakeIPCommittedLoader); ok {
+		return loader.FakeIPLoadCommittedDomain(domain, isIPv6)
+	}
+	return netip.Addr{}, false
+}
+
+// TestR79ARetryWritesTheStagedMappingAgain is the successful half: when the storage recovers, the
+// second Create must re-issue the SAME staged mapping to the storage (not allocate another address
+// and not return success without writing) before it reports success.
+func TestR79ARetryWritesTheStagedMappingAgain(t *testing.T) {
+	cacheContext, closeCache := openRestartCacheFile(t, filepath.Join(t.TempDir(), "cache.db"))
+	defer closeCache()
+	store := NewStore(cacheContext, logger.NOP(), netip.MustParsePrefix(testInet4RangeText), netip.MustParsePrefix(testInet6RangeText))
+	require.NoError(t, store.Start())
+	storage := &r79FailOnceStorage{FakeIPStorage: store.storage, failures: 1}
+	store.storage = storage
+
+	_, err := store.Create("r79-recover.example", false)
+	require.ErrorContains(t, err, "forced write failure")
+	address, err := store.Create("r79-recover.example", false)
+	require.NoError(t, err, "the retry did not persist the staged mapping")
+	require.Equal(t, 2, storage.attempts,
+		"the retry returned success without asking the storage to write the staged mapping again")
+	require.Equal(t, address, storage.lastAddress,
+		"the retry wrote a different address from the one that was staged")
+	require.Equal(t, "r79-recover.example", storage.lastDomain)
+}

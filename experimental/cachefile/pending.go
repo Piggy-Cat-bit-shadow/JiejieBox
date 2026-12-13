@@ -25,26 +25,41 @@ type pendingWrites struct {
 }
 
 // merge folds a batch that could not be written back into the pending one, so the next flush retries it.
+//
+// A key the pending batch already holds is NOT replaced. The failed batch was detached before the
+// current pending batch existed (flush swaps pending for an empty batch at that point), so every
+// value the pending batch holds is newer than the one being restored. Blindly restoring the older
+// value resurrected a mapping that had since been replaced - a client of the superseded domain was
+// sent to an address that now belongs to another destination (R79 counterexample). Keys the pending
+// batch does not hold are restored, because the failed batch is then the only copy.
 func (p *pendingWrites) merge(other *pendingWrites) {
 	if other == nil || other.count == 0 {
 		return
 	}
 	for key, entry := range other.dnsCache {
-		p.dnsCache[key] = entry
+		if _, exists := p.dnsCache[key]; !exists {
+			p.dnsCache[key] = entry
+		}
 	}
 	for key := range other.rdrc {
 		p.rdrc[key] = struct{}{}
 	}
 	for address, domain := range other.fakeIPDomain {
-		p.fakeIPDomain[address] = domain
+		if _, exists := p.fakeIPDomain[address]; !exists {
+			p.fakeIPDomain[address] = domain
+		}
 	}
 	for domain, address := range other.fakeIPAddress4 {
-		p.fakeIPAddress4[domain] = address
+		if _, exists := p.fakeIPAddress4[domain]; !exists {
+			p.fakeIPAddress4[domain] = address
+		}
 	}
 	for domain, address := range other.fakeIPAddress6 {
-		p.fakeIPAddress6[domain] = address
+		if _, exists := p.fakeIPAddress6[domain]; !exists {
+			p.fakeIPAddress6[domain] = address
+		}
 	}
-	if other.fakeIPMetadata != nil {
+	if other.fakeIPMetadata != nil && p.fakeIPMetadata == nil {
 		p.fakeIPMetadata = other.fakeIPMetadata
 	}
 	p.count += other.count

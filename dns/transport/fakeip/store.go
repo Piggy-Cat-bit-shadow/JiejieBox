@@ -516,6 +516,57 @@ func (s *Store) RetiredAddresses() []adapter.FakeIPIssuanceInterval {
 	return adapter.FakeIPNormalizeRetiredIntervals(retired)
 }
 
+// The storage extensions the allocation fast path needs in order to answer the durability question
+// correctly. Both are optional: a storage that cannot separate committed from staged mappings keeps
+// the previous single-lookup behaviour.
+//
+// The separation matters because `Create` must not report success for a mapping that only exists in
+// the cache file's pending batch: after a failed `FakeIPStore` the mapping is retained for the next
+// flush, and `FakeIPLoadDomain` still answers from it. Before R79 the fast path asked that
+// pending-aware question, so the second `Create` for a domain whose write had just failed returned
+// the staged address with a nil error - a durability promise a restart cannot honour.
+type fakeIPCommittedLoader interface {
+	FakeIPLoadCommittedDomain(domain string, isIPv6 bool) (netip.Addr, bool)
+}
+
+type fakeIPStagedLoader interface {
+	FakeIPLoadStagedDomain(domain string, isIPv6 bool) (netip.Addr, bool)
+}
+
+// loadCommittedDomain answers what a process that opened the same storage now would find.
+func (s *Store) loadCommittedDomain(domain string, isIPv6 bool) (netip.Addr, bool) {
+	if loader, ok := s.storage.(fakeIPCommittedLoader); ok {
+		return loader.FakeIPLoadCommittedDomain(domain, isIPv6)
+	}
+	return s.storage.FakeIPLoadDomain(domain, isIPv6)
+}
+
+// loadStagedDomain answers what is retained but not yet durable.
+func (s *Store) loadStagedDomain(domain string, isIPv6 bool) (netip.Addr, bool) {
+	if loader, ok := s.storage.(fakeIPStagedLoader); ok {
+		return loader.FakeIPLoadStagedDomain(domain, isIPv6)
+	}
+	return s.storage.FakeIPLoadDomain(domain, isIPv6)
+}
+
+// loadOrWriteDomain is the fast path of Create. A committed mapping is returned as before. A mapping
+// that is only staged is NOT success: the write is retried at the same address, and the caller gets
+// either that write's success or its error. Retrying the same address (rather than allocating a new
+// one) keeps the staged forward/reverse entries consistent with what eventually reaches the disk.
+func (s *Store) loadOrWriteDomain(domain string, isIPv6 bool) (netip.Addr, bool, error) {
+	if address, loaded := s.loadCommittedDomain(domain, isIPv6); loaded {
+		return address, true, nil
+	}
+	address, staged := s.loadStagedDomain(domain, isIPv6)
+	if !staged {
+		return netip.Addr{}, false, nil
+	}
+	if err := s.storage.FakeIPStore(address, domain); err != nil {
+		return netip.Addr{}, false, E.Cause(err, "store fakeip record")
+	}
+	return address, true, nil
+}
+
 func (s *Store) Create(domain string, isIPv6 bool) (netip.Addr, error) {
 	if s.storage == nil {
 		// Before Start, or after a failed one, there is no storage to allocate from. A nil interface
@@ -523,7 +574,9 @@ func (s *Store) Create(domain string, isIPv6 bool) (netip.Addr, error) {
 		// same class the batch's Xray #6442 records, where a fake-DNS store queried before Start panicked.
 		return netip.Addr{}, E.New("the fakeip store is not started")
 	}
-	if address, loaded := s.storage.FakeIPLoadDomain(domain, isIPv6); loaded {
+	if address, loaded, err := s.loadOrWriteDomain(domain, isIPv6); err != nil {
+		return netip.Addr{}, err
+	} else if loaded {
 		return address, nil
 	}
 
@@ -531,7 +584,9 @@ func (s *Store) Create(domain string, isIPv6 bool) (netip.Addr, error) {
 	defer s.addressAccess.Unlock()
 
 	// Double-check after acquiring lock
-	if address, loaded := s.storage.FakeIPLoadDomain(domain, isIPv6); loaded {
+	if address, loaded, err := s.loadOrWriteDomain(domain, isIPv6); err != nil {
+		return netip.Addr{}, err
+	} else if loaded {
 		return address, nil
 	}
 

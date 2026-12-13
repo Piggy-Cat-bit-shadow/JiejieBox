@@ -163,3 +163,24 @@ func mustLoadDomain(t *testing.T, cache *CacheFile, domain string) netip.Addr {
 	require.True(t, loaded, "no reverse mapping on disk for %q", domain)
 	return address
 }
+
+// TestR79FailedBatchDoesNotReplaceANewerMapping is the merge half of the R79 counterexample: when a
+// batch that failed to reach the disk is folded back into the pending batch, a key the pending batch
+// already holds is NEWER than the batch being restored (the failed batch was detached before the
+// current pending batch existed). Restoring it must not overwrite the newer value, or an older
+// in-flight write resurrects the domain that has since been replaced.
+func TestR79FailedBatchDoesNotReplaceANewerMapping(t *testing.T) {
+	address := netip.MustParseAddr("198.18.0.2")
+	failed := newPendingWrites()
+	failed.count = 1
+	failed.fakeIPDomain[address] = "older.example"
+	failed.fakeIPAddress4["older.example"] = address
+	pending := newPendingWrites()
+	pending.count = 1
+	pending.fakeIPDomain[address] = "newer.example"
+	pending.fakeIPAddress4["older.example"] = netip.Addr{}
+	pending.fakeIPAddress4["newer.example"] = address
+	pending.merge(failed)
+	require.Equal(t, "newer.example", pending.fakeIPDomain[address], "an older in-flight batch overwrote a newer pending mapping")
+	require.False(t, pending.fakeIPAddress4["older.example"].IsValid())
+}
