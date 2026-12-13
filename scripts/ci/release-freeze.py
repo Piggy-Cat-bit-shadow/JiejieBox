@@ -250,16 +250,22 @@ def manifest(repo):
 def targets(data):
     """Every (slug, branch, kind, name) the freeze resolves, in a stable order."""
     out = []
+    archived_seen = set()
     for entry in data.get("go_modules", []):
         out.append({"kind": "go", "name": entry["module"], "slug": entry["slug"],
                     "branch": entry["branch"], "policy": entry.get("policy", "update")})
         # A declared rewrite exemption is only usable if its archive ref still points at the
         # commit the tree pins: that is what keeps a force-pushed publish line's generation
         # reachable. Resolve it in the same pass so `check` can decide, not just print it.
+        # Keyed by (slug, ref) because the cronet root and `all` entries share both, and a
+        # duplicate row would only make the resolution file disagree with itself.
         if entry.get("archived_ref"):
-            out.append({"kind": "archive", "name": entry["module"], "slug": entry["slug"],
-                        "branch": entry["archived_ref"],
-                        "policy": entry.get("policy", "update")})
+            key = (entry["slug"], entry["archived_ref"])
+            if key not in archived_seen:
+                archived_seen.add(key)
+                out.append({"kind": "archive", "name": entry["module"], "slug": entry["slug"],
+                            "branch": entry["archived_ref"],
+                            "policy": entry.get("policy", "update")})
     for entry in data.get("clients", []):
         out.append({"kind": "client", "name": entry["path"], "slug": entry["slug"],
                     "branch": entry["branch"], "policy": entry.get("policy", "update")})
