@@ -297,13 +297,22 @@ func (c *Client) openTunnel(ctx context.Context, request tunnelRequest) (net.Con
 			return nil, nil, TunnelTransportUnknown, err
 		}
 		if clientConn != nil {
+			if testHookHTTP2BeforeDispatch != nil {
+				testHookHTTP2BeforeDispatch(clientConn)
+			}
 			streamConn, connectErr := c.openTunnelHTTP2(ctx, clientConn, request)
 			if connectErr == nil {
 				return streamConn, nil, TunnelTransportHTTP2, nil
 			}
 			// Same window as the CONNECT dial: the peer can retire the connection between the
 			// reservation and the request, and only a provable non-acceptance may be re-sent once.
-			if isHTTP2DispatchRejection(connectErr) && !c.disableVersionFallback {
+			//
+			// The retry is NOT gated on the version fallback: `disable_version_fallback` says "do not
+			// fall back to another protocol", not "do not retry the protocol the caller asked for". A
+			// strict caller hitting this window must still be served by another HTTP/2 connection;
+			// what strict mode forbids is the HTTP/1 fallback, so a re-dial that comes back non-H2 is
+			// closed and reported as the original failure.
+			if isHTTP2DispatchRejection(connectErr) {
 				c.retireHTTP2Conn(clientConn)
 				retryConn, retryRaw, retryErr := c.acquireHTTP2(ctx)
 				if retryErr == nil && retryConn != nil {
@@ -312,6 +321,10 @@ func (c *Client) openTunnel(ctx context.Context, request tunnelRequest) (net.Con
 						return streamConn, nil, TunnelTransportHTTP2, nil
 					}
 				} else if retryErr == nil && retryRaw != nil {
+					if c.disableVersionFallback {
+						retryRaw.Close()
+						return nil, nil, TunnelTransportUnknown, errHTTP2DispatchNotAccepted
+					}
 					tunnelConn, _, http1Err := c.openTunnelHTTP1AndClose(ctx, retryRaw, request)
 					return tunnelConn, nil, TunnelTransportHTTP1, http1Err
 				}
