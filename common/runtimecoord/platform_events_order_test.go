@@ -35,10 +35,10 @@ import (
 // Every order ends with the same last facts, so the convergence target is the same.
 
 type orderRecorder struct {
-	trims     []TrimLevel
-	releases  []TrimLevel
-	wakes     int
-	pauses    int
+	trims      []TrimLevel
+	releases   []TrimLevel
+	wakes      int
+	pauses     int
 	lastLevel  TrimLevel
 	lastDevice string
 }
@@ -55,10 +55,10 @@ func (r *orderRecorder) ReleaseMemory(level TrimLevel) {
 	r.lastLevel = level
 }
 
-func (r *orderRecorder) DevicePause()      { r.pauses++ }
-func (r *orderRecorder) DeviceWake()       { r.wakes++ }
-func (r *orderRecorder) ResetNetwork()     {}
-func (r *orderRecorder) ReleaseNetwork()   {}
+func (r *orderRecorder) DevicePause()          { r.pauses++ }
+func (r *orderRecorder) DeviceWake()           { r.wakes++ }
+func (r *orderRecorder) ResetNetwork()         {}
+func (r *orderRecorder) ReleaseNetwork()       {}
 func (r *orderRecorder) InterruptConnections() {}
 
 // orderFact is one platform fact, applied to a PlatformEvents the way the platform would.

@@ -20,10 +20,10 @@ import (
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 
+	"github.com/sagernet/sing-box/common/urltest"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/logger"
 	"github.com/sagernet/sing/service"
-	"github.com/sagernet/sing-box/common/urltest"
 
 	"github.com/stretchr/testify/require"
 )
@@ -54,10 +54,10 @@ type barrierMember struct {
 	parkedOnce   sync.Once
 }
 
-func (m *barrierMember) Type() string                 { return "stub" }
-func (m *barrierMember) Tag() string                  { return "probe-group" }
-func (m *barrierMember) Network() []string            { return []string{N.NetworkTCP, N.NetworkUDP} }
-func (m *barrierMember) Dependencies() []string       { return nil }
+func (m *barrierMember) Type() string                                       { return "stub" }
+func (m *barrierMember) Tag() string                                        { return "probe-group" }
+func (m *barrierMember) Network() []string                                  { return []string{N.NetworkTCP, N.NetworkUDP} }
+func (m *barrierMember) Dependencies() []string                             { return nil }
 func (m *barrierMember) Start(_ adapter.StartStage, _ *adapter.Scope) error { return nil }
 
 func (m *barrierMember) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
@@ -145,7 +145,7 @@ func (m *detourTransportManager) ResolveTransport(_ context.Context, _ logger.Co
 }
 
 func (m *detourTransportManager) DefaultTransport() adapter.HTTPTransport { return nil }
-func (m *detourTransportManager) ResetNetwork()                          {}
+func (m *detourTransportManager) ResetNetwork()                           {}
 
 // TestTheRequestArrivesWhileTheFirstProbeIsStillParked is MH07's interleaving, end to end.
 func TestTheRequestArrivesWhileTheFirstProbeIsStillParked(t *testing.T) {

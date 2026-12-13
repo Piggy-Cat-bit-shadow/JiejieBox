@@ -58,8 +58,8 @@ type attemptLeaf struct {
 	// owner is the member this leaf belongs to. The attempt list is shared between members, so a reader can
 	// ask both "how many dials in total" and "did any one member dial the same candidate twice" - two
 	// questions that a single list without an owner cannot answer.
-	owner   string
-	shared  *sharedAttempts
+	owner  string
+	shared *sharedAttempts
 
 	access  sync.Mutex
 	primary []C.InterfaceType
@@ -141,7 +141,7 @@ type recoveredAddressRouter struct {
 }
 
 func (r *recoveredAddressRouter) Start(_ adapter.StartStage, _ *adapter.Scope) error { return nil }
-func (r *recoveredAddressRouter) Close() error                                      { return nil }
+func (r *recoveredAddressRouter) Close() error                                       { return nil }
 
 func (r *recoveredAddressRouter) Lookup(ctx context.Context, domain string, _ adapter.DNSQueryOptions) ([]netip.Addr, error) {
 	r.calls.Add(1)
@@ -169,10 +169,10 @@ type resolveOutbound struct {
 	parallel dialer.ParallelNetworkDialer
 }
 
-func (o *resolveOutbound) Type() string             { return "stub" }
-func (o *resolveOutbound) Tag() string              { return o.tag }
-func (o *resolveOutbound) Network() []string        { return []string{N.NetworkTCP} }
-func (o *resolveOutbound) Dependencies() []string   { return nil }
+func (o *resolveOutbound) Type() string                                       { return "stub" }
+func (o *resolveOutbound) Tag() string                                        { return o.tag }
+func (o *resolveOutbound) Network() []string                                  { return []string{N.NetworkTCP} }
+func (o *resolveOutbound) Dependencies() []string                             { return nil }
 func (o *resolveOutbound) Start(_ adapter.StartStage, _ *adapter.Scope) error { return nil }
 
 func (o *resolveOutbound) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {

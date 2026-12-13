@@ -2,8 +2,8 @@ package route
 
 import (
 	"context"
-	"testing"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -80,6 +80,5 @@ func TestClosingTwicePrintsTheSummaryOnce(t *testing.T) {
 	require.Equal(t, 1, strings.Count(captured.dump(), "half-closed flows:"),
 		"a second close must not write a second summary")
 }
-
 
 var _ = time.Second

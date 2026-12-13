@@ -19,7 +19,7 @@
 | 模块 | pin | 说明 |
 |---|---|---|
 | `github.com/sagernet/sing` | `0f5cce423b37` | 内容合并：真实合并 `de294b3b5cc2`，behind 0 |
-| `github.com/sagernet/sing-tun` | `ba4550bc359f` | 内容合并：上游第二次重写后两代净差仅 2 文件（Darwin 路由记录），再叠受守卫的祖先合并；behind 0 |
+| `github.com/sagernet/sing-tun` | `62ef698d3290` | 2026-12-13：合入读缓冲回收修复（按需求窗口定池 + 空闲回收走同一结算 + `park()` 待结算不阻塞）；T02/T06/T08 的读退避、停放等待与 offload 事实随之进入消费；behind 0 |
 | `github.com/sagernet/sing-quic` | `fc25c33986b6` | 内容合并：真实合并 `a512d1004402`，behind 0 |
 | `github.com/sagernet/quic-go` | `5dcec28705e3` | 内容合并（169 文件） |
 | `github.com/metacubex/utls` | `66ffa90de8c2` | behind 0，无需合并 |
@@ -29,7 +29,7 @@
 | `github.com/sagernet/cronet-go` | `956013155a1e` | 生成线已按 Go 1.27.4 cgo/link 修复重建；29 个原生归档与根模块同一提交 |
 | `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin，`go_modules` 的第二条 |
 | `clients/apple` | `b56aaf78fecd551308b78bc6030560e3fe24f611` | 子仓 gitlink（Apple 客户端 pin） |
-| `clients/android` | `847e62d90f80b88f8d6315cb00645b2a19b7bbd7` | 2026-12-13 收口：锁记录冻结生产者 `5df6de92e`（ARM64 run `49012397766` / x86_64 run `49012402507`），四枚 AAR 摘要与 `release/android-libbox-binding.json` 同源；生产者再前移的原因是本轮 `route/conn.go` 的关停接线（scope 关停改为跑完整 `ConnectionManager.Close`，隧道停止才会写汇总行）属于 AAR 输入，旧生产者的字节不含该修复；`verify` 已全链通过 |
+| `clients/android` | `8bcf37da0c2d8567574bcb273d5405bab1b8e59c` | 2026-12-13 收口：锁记录冻结生产者 `5d2dee955`（ARM64 run `49046015321` / x86_64 run `49046018683`），四枚 AAR 摘要与 `release/android-libbox-binding.json` 同源；生产者再前移的原因是本轮 `route/conn.go` 的关停接线（scope 关停改为跑完整 `ConnectionManager.Close`，隧道停止才会写汇总行）属于 AAR 输入，旧生产者的字节不含该修复；`verify` 已全链通过 |
 | `clients/desktop` | `7b682595fa982d1393cba14fb2edf24bf04eda4b` | `policy=report`，落后 6 个 Linux 打包文件 |
 
 `nested`：`clients/desktop/dashboard` = `63a68d8cb2a7e18494b4022c70bbef2e5753014e`（不在这 13 条内，单独列出）。

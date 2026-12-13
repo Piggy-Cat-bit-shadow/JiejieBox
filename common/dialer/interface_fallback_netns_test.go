@@ -127,12 +127,14 @@ type netnsFixtureManager struct {
 }
 
 func (m netnsFixtureManager) NetworkInterfaces() []adapter.NetworkInterface { return m.interfaces }
-func (netnsFixtureManager) InterfaceMonitor() tun.DefaultInterfaceMonitor   { return netnsFixtureMonitor{} }
+func (netnsFixtureManager) InterfaceMonitor() tun.DefaultInterfaceMonitor {
+	return netnsFixtureMonitor{}
+}
 func (netnsFixtureManager) InterfaceFinder() control.InterfaceFinder {
 	return control.NewDefaultInterfaceFinder()
 }
-func (netnsFixtureManager) DefaultOptions() adapter.NetworkOptions  { return adapter.NetworkOptions{} }
-func (netnsFixtureManager) AutoDetectInterface() bool               { return false }
+func (netnsFixtureManager) DefaultOptions() adapter.NetworkOptions   { return adapter.NetworkOptions{} }
+func (netnsFixtureManager) AutoDetectInterface() bool                { return false }
 func (netnsFixtureManager) AutoRedirectOutputMarkFunc() control.Func { return nil }
 func (netnsFixtureManager) NetworkEnvironment() uint64               { return 1 }
 

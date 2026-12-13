@@ -18,9 +18,9 @@ import (
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
 	tun "github.com/sagernet/sing-tun"
-	badoption "github.com/sagernet/sing/common/json/badoption"
 	"github.com/sagernet/sing/common/control"
 	E "github.com/sagernet/sing/common/exceptions"
+	badoption "github.com/sagernet/sing/common/json/badoption"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 	"github.com/sagernet/sing/service"
@@ -273,7 +273,7 @@ type layerManager struct {
 }
 
 func (m *layerManager) NetworkInterfaces() []adapter.NetworkInterface { return m.interfaces }
-func (m *layerManager) InterfaceMonitor() tun.DefaultInterfaceMonitor  { return layerMonitor{} }
+func (m *layerManager) InterfaceMonitor() tun.DefaultInterfaceMonitor { return layerMonitor{} }
 func (m *layerManager) InterfaceFinder() control.InterfaceFinder {
 	return control.NewDefaultInterfaceFinder()
 }
@@ -311,10 +311,10 @@ type layerOutbound struct {
 	attempt func(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error)
 }
 
-func (o *layerOutbound) Type() string                 { return "stub" }
-func (o *layerOutbound) Tag() string                  { return o.tag }
-func (o *layerOutbound) Network() []string            { return []string{N.NetworkTCP} }
-func (o *layerOutbound) Dependencies() []string       { return nil }
+func (o *layerOutbound) Type() string                                       { return "stub" }
+func (o *layerOutbound) Tag() string                                        { return o.tag }
+func (o *layerOutbound) Network() []string                                  { return []string{N.NetworkTCP} }
+func (o *layerOutbound) Dependencies() []string                             { return nil }
 func (o *layerOutbound) Start(_ adapter.StartStage, _ *adapter.Scope) error { return nil }
 
 func (o *layerOutbound) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
@@ -337,7 +337,7 @@ type layerRouter struct {
 }
 
 func (r *layerRouter) Start(_ adapter.StartStage, _ *adapter.Scope) error { return nil }
-func (r *layerRouter) Close() error                                      { return nil }
+func (r *layerRouter) Close() error                                       { return nil }
 
 func (r *layerRouter) Lookup(_ context.Context, domain string, _ adapter.DNSQueryOptions) ([]netip.Addr, error) {
 	if domain != r.domain {

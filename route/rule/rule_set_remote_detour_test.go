@@ -68,7 +68,7 @@ func (m *recordingClientManager) ResolveTransport(_ context.Context, _ logger.Co
 }
 
 func (m *recordingClientManager) DefaultTransport() adapter.HTTPTransport { return nil }
-func (m *recordingClientManager) ResetNetwork()                          {}
+func (m *recordingClientManager) ResetNetwork()                           {}
 
 func detourContext(t *testing.T, manager adapter.HTTPClientManager) context.Context {
 	t.Helper()
