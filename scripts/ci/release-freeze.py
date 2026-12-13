@@ -95,6 +95,8 @@ VERSION_FILE = "release/JIEJIE_VERSION"
 REL_IDENTICAL = "identical"
 REL_BEHIND = "behind"          # the pin is an ancestor of the branch tip: an update is available
 REL_AHEAD = "ahead"            # the tip is an ancestor of the pin: the fork already integrated it
+FULL_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+
 REL_DIVERGED = "diverged"      # neither: a human must merge, and a release must not proceed
 REL_MISSING = "missing"        # the branch does not exist
 REL_UNKNOWN = "unknown"        # could not be decided (no network, API failure)
@@ -635,6 +637,15 @@ def failures(report, allowed_policies=("update",)):
                 if archived is None:
                     problems.append(dict(row, reason="archived_ref %s does not resolve in %s"
                                                      % (row.get("archived_ref"), row.get("slug"))))
+                    continue
+                # An EMPTY resolution is not a resolution. `pinned.startswith("")` is True, so an
+                # empty archived_sha used to satisfy the comparison and grant the exemption: the
+                # ref existed in the file, resolved to nothing, and the row passed. The archived
+                # value has to be a commit before it can be compared with one.
+                if not FULL_SHA_RE.match(archived):
+                    problems.append(dict(row, reason="archived_ref %s resolved to %r, which is not "
+                                                     "a 40-hex commit"
+                                                     % (row.get("archived_ref"), archived)))
                     continue
                 if not pinned or not (archived == pinned or archived.startswith(pinned)
                                       or pinned.startswith(archived)):

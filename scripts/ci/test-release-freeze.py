@@ -658,6 +658,24 @@ def case_controlled_divergence_is_reported_not_fatal():
     finally:
         fixture.cleanup()
 
+    # 2c. the archive row exists but resolves to NOTHING (an empty sha): `pinned.startswith("")`
+    # is True, so the old comparison granted the exemption for an empty value. A resolution that
+    # names no commit cannot be evidence that a commit is reachable.
+    fixture = manifest_with()
+    try:
+        resolve = diverged_resolution(fixture)
+        with open(resolve, "a", encoding="utf-8", newline="\n") as handle:
+            handle.write("Piggy-Cat-bit-shadow/cronet-go\t%s\t\n" % archive_ref)
+        report = os.path.join(fixture.dir, "empty-archive.json")
+        fixture.run("check", "--resolve", resolve, "--json", report, expect=1)
+        with open(report, "r", encoding="utf-8") as handle:
+            blocked = json.load(handle)
+        reasons = " ".join(row.get("reason", "") for row in blocked.get("release_blockers", []))
+        check("rewritten-line: an empty archive resolution fails closed",
+              "not a 40-hex commit" in reasons, reasons)
+    finally:
+        fixture.cleanup()
+
     # 3. declared, but no archive row was resolved: the evidence is missing, so no exemption.
     fixture = manifest_with()
     try:
