@@ -1587,7 +1587,7 @@
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49052068141",
       "pin": "62ef698d3290",
       "tip": "62ef698d32900aa9b4869bc8bf246d1370ca75f2",
-      "lock_sha256": "f678682a9eec26b75d740615394c6b1f8c23e819893c82b1b76b925254d971bc",
+      "lock_sha256": "2da83b6b9ce07fac833b78189be8aeede9c8f8985b733e0e441b052386e8fca3",
       "note": "AAR producer built once from the frozen tree"
     },
     {
@@ -1600,7 +1600,7 @@
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49052071436",
       "pin": "62ef698d3290",
       "tip": "62ef698d32900aa9b4869bc8bf246d1370ca75f2",
-      "lock_sha256": "f678682a9eec26b75d740615394c6b1f8c23e819893c82b1b76b925254d971bc",
+      "lock_sha256": "2da83b6b9ce07fac833b78189be8aeede9c8f8985b733e0e441b052386e8fca3",
       "note": "AAR producer built once from the frozen tree"
     },
     {
@@ -1608,7 +1608,7 @@
       "repo": "Piggy-Cat-bit-shadow/JiejieBox",
       "run_id": 49058619375,
       "head_sha": "1286a2d478380bc2916fc7965164150c4bd8686d",
-      "event": "workflow_dispatch",
+      "event": "push",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49058619375",
       "pin": "62ef698d3290",
