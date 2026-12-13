@@ -8,6 +8,8 @@
 
 从 [调查基线](RELEASE-PLAYBOOK.md) 查旧事故和证据。每次记录本轮 Git SHA、对照基线和观察时间。检查基线到目标提交的 workflow、发布脚本、依赖声明、客户端 gitlink 与产物差异。当前构建入口见 [Kernel release](../.github/workflows/kernel-release.yml)，公开资产契约见 [release-artifacts.sh](../scripts/ci/release-artifacts.sh)。以候选源码为准。
 
+**版本占用与跳号。** 冻结前按远端正式 tag、GitHub Release（含草稿与预发布）、审批 ref、已保留候选与在途发布记录核定目标版本；目标号已被占用时**顺延到下一个未占用号**，并在交接里记录原因。原有 tag、Release 与制品一律保留，不覆盖、不复用。占用判断与冻结使用同一个读回入口（`git ls-remote --tags`、`gh release list --json tagName,isDraft,isPrerelease`、`git ls-remote 'refs/tags/release-approval/*'`），三者任一命中即视为占用。
+
 - 核对主仓 `testing` 上的 `release/JIEJIE_VERSION`，确认目标版本的远端 tag 与 Release 尚未占用。版本已正确时直接准备候选，需要改版本时才更新该文件并提交到 `testing`。Release preparation 会按实际依赖生成 `release/source-lock.json`。
 - **提前准备面向读者的版本说明。** `.github/RELEASE_NOTES.md` 按现有自动发布契约保持空文件，但这不代表公开 Release 页面应一直空白。按根目录 `CHANGELOG.md` 的既有排版起草本版内容；正式构建通过、附件公开并回读后，把同一版说明写入 `CHANGELOG.md` 和 GitHub Release 正文。发布后的文档提交不移动已冻结 tag。
 - 对照 `release/dependencies.json` 声明的消费分支和策略，核对根和 test 模块、Apple/Android/Desktop gitlink、嵌套 dashboard 及 Cronet native provenance。Cronet 的 Go 模块和原生库对照发布分支 `go`，源码分支 `main` 用于追溯上游输入。按 `update`、`controlled`、`report` 策略处理差异，记录采用或保留理由。dashboard 更新先进入 Desktop，再冻结主仓。Cronet 原生库更新走受控重建和字节校验。
@@ -66,7 +68,8 @@ gh workflow run kernel-release.yml -R $repo --ref testing -f dry_run=false
 ## 3. 内核正式版验收、恢复和交接
 
 - 确认本次 run 的必需作业、stage 和 publish 均通过。产物与摘要校验由 Actions 完成。发布者只需在 GitHub 回读公开状态、tag 对应的提交、附件清单和发布正文。无需再次下载附件或在本地复算校验和。
-- **公开页面必须有本版更新说明。** 当前 `Kernel release` 自动创建的 Release 正文为空；附件验收后，从 `CHANGELOG.md` 取当前版本的概述和各节内容，去掉日志自身的版本标题，将相对文档链接改为可在 GitHub 页面打开的绝对链接，保存为 UTF-8 正文文件，再执行 `gh release edit v<version> -R $repo --notes-file <正文文件>`。随后用 `gh release view v<version> -R $repo --json body,isDraft,isPrerelease,assets` 回读正文非空、版本与附件不变，并在交接记录中区分初次公开和正文补写的时间。不能只提交 `CHANGELOG.md` 就宣称 Release 页面已有说明。v0.1.44 曾因遗漏此步留下空白页面，现已补写。
+- **公开页面必须有本版更新说明。** 当前 `Kernel release` 自动创建的 Release 正文为空；附件验收后默认从 `CHANGELOG.md` 取当前版本的概述和各节内容，去掉日志自身的版本标题后写入 Release 正文。
+- **本轮（0.1.61 起）的例外：正文写字面值「略」。** 本版按顺序先完成发布事实与知识页，用户向日志留到全量重写；因此资产回读后把正文填成 `略` 并**读回非空**即可推进 TestFlight 与 Satelite。前置检查只要求正文**非空**，不要求它是完整日志；tag、`SHA256SUMS`、签名与正式消费者检查一项都不放宽。日后回填正文**只编辑文字**，保留已发布的 tag、资产与签名。
 - 暂时故障先检查产物与身份依赖，确认原成功产物可被新 attempt 合法消费后，才在同一 run 重跑失败 job；Apple 身份耦合按下一条处理。发布步骤中断时优先重跑 publish，使用已验证的 bundle。现有 draft 只补缺失的文件，若已有文件摘要不一致则停下调查。记录 queue、实际 job 时间和阶段间等待，按冻结至公开回读的墙钟时间衡量优化。
 - **Apple Libbox 尚未产出时，局部重跑须同时重建发布身份。** `resolve the Apple client source` 上传的 `apple-release.json` 和 Libbox manifest 都绑定 `run_attempt`。v0.1.46 在 runner 容量失败后仅重跑失败 job，沿用了 attempt 1 的身份，却构建 attempt 2 的库，因 `Libbox run_attempt differs from the frozen release` 被正确拒绝。此时不能继续只重跑 Libbox；须重跑整次 `Kernel release`，或使用已确认能把身份解析与全部 Apple 下游放在同一 attempt 的恢复入口。需要修改源码时仍按下一条重新冻结和完整构建，不改写身份文件或放宽校验。详见 [v0.1.46 交接记录](releases/RELEASE-0.1.46-HANDOFF.md)。
 - 需要改代码、pin 或工具时重新冻结并构建。若正式 tag 已指向不同提交，使用新版本。旧 tag 的历史恢复入口为 Release (tagged recovery)，按对应提交的工作流契约和产物来源恢复；该恢复入口不重新构建，要求同一提交已有成功的 self-sign 产物。缺少时先从同一 SHA 的 Apple client self-sign 入口取得产物，再运行恢复流程。这是历史恢复的前置条件，不是正常 `Kernel release` 的额外步骤。
@@ -115,6 +118,23 @@ bash scripts/ci/test-release-approval.sh          # 14 个拒绝用例，含绕�
 3. 确认 `Release APK` 是本轮 Satelite tag push 触发，run 的 `head_sha` 等于该客户端提交。等待构建、签名与发布完成。若 tag 已存在，先核对目标 SHA、已有运行和 Release 状态。相同提交的暂时故障优先在原运行重跑失败任务，已有 tag 指向其他提交时停止并查明原因。
 4. 确认本次 `Release APK` 运行的构建、产物校验、签名检查和发布均通过。回读 Satelite 的指定公开 Release，核对 tag、客户端提交和附件清单。清单应包含 `arm64-v8a` 和 `x86_64` 两个签名 APK、`SHA256SUMS.txt`、`build-info.json` 与 `apksigner-verify.txt`。版本和内核来源以本次运行记录及已核对的客户端提交为准，无需下载附件重复验包。
 5. 把 Satelite Release 链接、tag、客户端 SHA、内核 SHA、`versionCode`、run ID、APK 校验结果与内核记录汇总。内核已公开而 Satelite 尚未验收时，状态写「内核已发布，Satelite 待验收」，并单独记录两个平台的 TestFlight 状态。主仓 Android ARM64 AAR 和 Satelite 的两个 APK 分别在各自仓库验收。
+
+## 3B. 生产与消费的验证入口（按候选逐项读回）
+
+发布前把「谁生产、谁消费、怎么读回」写成一张表，每一项都指向**可执行的检查**而不是描述：
+
+| 面 | 生产者 | 消费 / 读回 |
+| --- | --- | --- |
+| 内核源码 | `testing` 上的候选 SHA | `git ls-remote origin refs/heads/testing` 与候选比对；`release/source-lock.json` 的 10 个模块 + 3 个客户端 + 嵌套项 |
+| Android AAR | `android-core-arm64` / `android-core-x86_64` 的 producer 运行 | `python scripts/ci/android-libbox-binding.py verify --client-tree clients/android`（客户端锁、gitlink、source-lock、双 ABI 摘要、构建输入全链）；`bash scripts/ci/check-libbox-abi.sh --pin-only` |
+| SFA / Satelite APK | 客户端仓自己的构建 | 双 ABI APK 的签名与 `versionCode` 回读；内核锁**不能**替独立仓背书 |
+| Windows Desktop | Desktop 仓 + 安装器 | 安装器绑定版本/源码/工具链/桌面客户端来源；`scripts/ci/check-desktop-source-identity.sh` |
+| Dashboard | 子仓冻结 → Desktop 嵌套 gitlink | 先冻子仓，再更新嵌套 gitlink 并读回 |
+| Apple Libbox / 自签 / TestFlight | `client-apple.yml` 的 Libbox 产物 | `scripts/ci/check-apple-source-selection.sh`、`apple-libbox-artifact.sh`；TestFlight 的状态用 App Store Connect 自己的记录 |
+| Cronet | 现成原生发布代次 | 先解析 `go.mod` 的 `replace` 是否能取到该版本、目标平台 `lib/*` 是否齐备、字节与摘要是否与锁一致；**一致就复用**，只有源码变化或必交平台缺制品时才重评重建。四层身份（源码 / 原生构建 / `go` 发布 / 内核消费）分开写 |
+
+原则：**内核锁只能证明内核锁了哪个 commit**。独立仓的产物、签名、上传与可测状态各用该面自己的 tag、运行与记录取证；
+缺证据时写影响与恢复条件，不用相邻面的绿灯顶替（§28A.7A.2 同一条要求）。
 
 ## 4A. 发布 iOS / macOS TestFlight
 
