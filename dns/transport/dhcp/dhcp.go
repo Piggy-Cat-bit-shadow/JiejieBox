@@ -119,6 +119,27 @@ func (t *Transport) Start(stage adapter.StartStage, scope *adapter.Scope) error 
 			interfaceMonitor.UnregisterCallback(interfaceCallback)
 			return nil
 		})
+	} else {
+		// A CONFIGURED interface is not the default interface, so the monitor above never fires for it: without this
+		// branch a pinned \interface\ never refreshes its DNS servers when that interface renews its lease or changes
+		// address. Upstream added the same registration in 2356caa84; the refresh itself is the existing
+		// interfaceUpdated path, so only the trigger is new.
+		interfaceFinder := t.networkManager.InterfaceFinder()
+		if interfaceFinder == nil {
+			return E.New("missing interface finder for a configured DHCP interface")
+		}
+		interfaceCallback := interfaceFinder.RegisterInterfaceUpdateCallback(func(interfaces []control.Interface) {
+			for _, updatedInterface := range interfaces {
+				if updatedInterface.Name == t.interfaceName {
+					t.interfaceUpdated(scope.Context())
+					return
+				}
+			}
+		})
+		scope.Add(func() error {
+			interfaceFinder.UnregisterInterfaceUpdateCallback(interfaceCallback)
+			return nil
+		})
 	}
 	go func() {
 		err := t.fetch(scope.Context())
