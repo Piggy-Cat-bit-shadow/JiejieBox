@@ -1733,6 +1733,16 @@
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49151019917",
       "note": "2026-12-14 hardened fix candidate: the pin set whose client lock names the producers rebuilt after the H2 classification and lifecycle hardening (kernel 632f896d5; ARM64 run 49149638895, x86_64 run 49149649227). It verified the client lock, the binding, both ABI pairs and the payload."
+    },
+    {
+      "workflow": "Release contract verification",
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "run_id": 49156709919,
+      "head_sha": "8cb24a57361c377e8ba756d1cc91a4b25a13e6e3",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49156709919",
+      "note": "2026-12-14 strict-mode fix candidate: the pin set whose client lock names the producers rebuilt after the CONNECT-IP strict-mode dispatch retry (kernel 2bd2e104a; ARM64 run 49155485438, x86_64 run 49155551179). The contract run executed at this commit, whose lock is this projection."
     }
   ],
   "child_runs": [],

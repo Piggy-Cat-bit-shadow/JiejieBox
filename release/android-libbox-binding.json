@@ -72,7 +72,7 @@
     "branch": "main",
     "commit": "65d28a235d7a884bc1418ada61460ba755acf2f6",
     "lock": "libbox.lock.properties",
-    "lock_sha256": "e060e9740995361b634faa2655252bafd41f9c17deac24be8bf6e8d29c5fa7c2"
+    "lock_sha256": "04f2596753dc7dfb48d408c932d625b0dcd3c6b2d4a8b37a210da425fcb8ec5f"
   },
   "build_inputs": {
     "count": 2828,
