@@ -58,6 +58,11 @@ type Transport struct {
 	// change it must not refresh anything: the finder reports every interface, and an unrelated NIC coming up is not a
 	// reason to re-fetch this interface's DHCP servers. A snapshot where it DISAPPEARS is a change, and a real one.
 	bindInterface atomic.Pointer[control.Interface]
+	// closed records that the transport has been shut down. The finder can already have queued a
+	// callback when the scope releases this transport's registration, so the callback still runs
+	// once after close(); a refresh started from it would run against a cancelled context and then
+	// publish its result over the state close() has just released.
+	closed        atomic.Bool
 	updateAccess  sync.Mutex
 	updateCancel  context.CancelFunc
 	refreshAccess sync.Mutex
@@ -138,10 +143,7 @@ func (t *Transport) Start(stage adapter.StartStage, scope *adapter.Scope) error 
 			t.bindInterface.Store(boundInterface)
 		}
 		interfaceCallback := interfaceFinder.RegisterInterfaceUpdateCallback(func(interfaces []control.Interface) {
-			if !t.bindInterfaceChanged(interfaces) {
-				return
-			}
-			t.interfaceUpdated(scope.Context())
+			t.interfaceSnapshotReceived(scope.Context(), interfaces)
 		})
 		scope.Add(func() error {
 			interfaceFinder.UnregisterInterfaceUpdateCallback(interfaceCallback)
@@ -165,6 +167,7 @@ func (t *Transport) Start(stage adapter.StartStage, scope *adapter.Scope) error 
 // distinct from Reset: Reset is what a network change asks for, and a network change does not mean the
 // DNS servers are wrong.
 func (t *Transport) close() error {
+	t.closed.Store(true)
 	t.updateAccess.Lock()
 	updateCancel := t.updateCancel
 	t.updateCancel = nil
@@ -475,7 +478,25 @@ func (t *Transport) bindInterfaceChanged(interfaces []control.Interface) bool {
 	return false
 }
 
+// interfaceSnapshotReceived is the body of the configured-interface registration. The listener side
+// of the same event is the `auto_detect_interface` branch, which the finder monitor drives; both end
+// in interfaceUpdated, so the post-close check lives there as well as here.
+func (t *Transport) interfaceSnapshotReceived(ctx context.Context, interfaces []control.Interface) {
+	if t.closed.Load() {
+		return
+	}
+	if !t.bindInterfaceChanged(interfaces) {
+		return
+	}
+	t.interfaceUpdated(ctx)
+}
+
 func (t *Transport) interfaceUpdated(ctx context.Context) {
+	if t.closed.Load() {
+		// A snapshot queued before the registration was released and delivered after it. There is
+		// nothing to refresh for a transport that has already released its state.
+		return
+	}
 	updateContext, updateCancel := context.WithCancel(ctx)
 	t.updateAccess.Lock()
 	previousCancel := t.updateCancel
