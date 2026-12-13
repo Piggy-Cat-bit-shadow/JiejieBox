@@ -8,6 +8,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"math/big"
+	"net"
 	"time"
 )
 
@@ -45,7 +46,15 @@ func GenerateCertificate(parent *x509.Certificate, parentKey any, timeFunc func(
 		Subject: pkix.Name{
 			CommonName: serverName,
 		},
-		DNSNames: []string{serverName},
+	}
+	// server_name is a certificate identity, not necessarily a DNS name. A client that connects to
+	// an IP validates the certificate's IPAddresses; writing the IP into DNSNames produced a
+	// certificate that VerifyHostname rejects for the very address it was generated for. Keep the
+	// two forms exclusive so the certificate never claims a DNS name for an address.
+	if ip := net.ParseIP(serverName); ip != nil {
+		template.IPAddresses = []net.IP{ip}
+	} else {
+		template.DNSNames = []string{serverName}
 	}
 	if parent == nil {
 		parent = template
