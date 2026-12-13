@@ -493,7 +493,9 @@ func TestUoTFirstDialStartsThePrimaryEngineOnceAndIdleReleaseTearsItDown(t *test
 	packetWriter, isPacketConn := packetConn.(N.PacketConn)
 	require.True(t, isPacketConn)
 	payload := []byte("uot-fixture-payload")
-	sendBuffer := buf.As(payload)
+	// Sized from the writer's declared headroom: the pinned UoT writer prepends the address and
+	// length in place, so a zero-headroom fixture buffer is a caller bug, not a product one.
+	sendBuffer := newPacketForWriter(packetWriter, payload)
 	require.NoError(t, packetWriter.WritePacket(sendBuffer, destination))
 	reply := buf.NewSize(len(payload))
 	defer reply.Release()

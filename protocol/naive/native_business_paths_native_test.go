@@ -42,15 +42,19 @@ func (r *udpEchoRouter) RoutePacketConnectionEx(ctx context.Context, conn N.Pack
 		if onClose != nil {
 			defer onClose(nil)
 		}
-		packet := buf.NewPacket()
-		defer packet.Release()
+		readBuffer := buf.NewPacket()
+		defer readBuffer.Release()
 		for {
-			packet.Reset()
-			destination, err := conn.ReadPacket(packet)
+			readBuffer.Reset()
+			destination, err := conn.ReadPacket(readBuffer)
 			if err != nil {
 				return
 			}
-			if err = conn.WritePacket(packet, destination); err != nil {
+			// The reply is a NEW buffer sized for this writer, and the read buffer is not handed
+			// over: WritePacket takes ownership of what it is given, so reusing the read buffer
+			// after the write both under-sizes the header and double-owns one buffer.
+			reply := newPacketForWriter(conn, readBuffer.Bytes())
+			if err = conn.WritePacket(reply, destination); err != nil {
 				return
 			}
 		}
@@ -117,7 +121,7 @@ func TestARealTCPFlowAndARealUoTSessionBothCarryBytes(t *testing.T) {
 	// WriteTo, which cannot describe a domain destination.
 	packetWriter, isPacketConn := packetConn.(N.PacketConn)
 	require.True(t, isPacketConn, "the UoT session must expose the packet interface, got %T", packetConn)
-	sendBuffer := buf.As(payload)
+	sendBuffer := newPacketForWriter(packetWriter, payload)
 	require.NoError(t, packetWriter.WritePacket(sendBuffer, destination))
 
 	reply := buf.NewSize(len(payload))
