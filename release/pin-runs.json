@@ -1830,12 +1830,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "461599c20fd7368bf57271045adb1adb60d61243",
-      "pin": "461599c20fd7",
+      "tip": "b307ca4cb41d962892c428ac472da1839a7fca9f",
+      "pin": "b307ca4cb41d",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-14T01:40:00+08:00",
-      "note": "2026-12-14 fix candidate: the client ships 0.1.61 (VERSION_NAME 0.1.61, VERSION_CODE 749) and its libbox lock now names the producers rebuilt after the two release-blocking fixes (kernel 6e2e4cc32; ARM64 run 49139535776, x86_64 run 49139628643, digests 27d90f31 / 733b296f / cf101f26 / 801459c7). The lock rotation moved no Java/Kotlin call site."
+      "observed_at": "2026-12-14T03:10:00+08:00",
+      "note": "2026-12-14 hardened fix candidate: the client ships 0.1.61 (VERSION_NAME 0.1.61, VERSION_CODE 749) and its libbox lock names the producers rebuilt after the H2 classification/lifecycle hardening (kernel 632f896d5; ARM64 run 49149638895, x86_64 run 49149649227; digests d040c20e / 042c0a94 / 8fa3c507 / 36917d4c). No Java/Kotlin call site moved."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
