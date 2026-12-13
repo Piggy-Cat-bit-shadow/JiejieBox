@@ -64,38 +64,15 @@ on:
   workflow_dispatch:
   push:
     branches: [testing]
-    # The filter mirrors the artifact's REAL input selector (scripts/ci/android-libbox-binding.py is_build_input), and
-    # that selector is FAIL-CLOSED: everything is an input unless a rule proves the file kind cannot reach the artifact.
-    # This list is therefore fail-closed in the same way - everything, minus the selector's exclusions - because the
-    # directory whitelist it replaces was wrong twice: it missed the root-level `box.go` (an input, silently not a
-    # trigger) and it missed the x86_64 workflow (which the selector hashes as an input, so a change to the second ABI's
-    # recipe changed the digest with no run to notice). A whitelist has to be right every time; this only has to be
-    # wrong about an exclusion, and every exclusion below is a file kind `is_build_input` also excludes.
-    #
-    # The guard job below is authoritative: it compares the digest of `github.event.before` with the digest at HEAD and
-    # skips a push that changed no input. This filter only decides whether a runner is queued for the guard.
+    # The filter is deliberately just `**`: the guard job below is the authority, and every
+    # exclusion list written here has disagreed with the artifact's real selector
+    # (scripts/ci/android-libbox-binding.py is_build_input) in the direction that matters.
+    # Two rounds of that already: a directory whitelist missed the root-level `box.go` and the
+    # x86_64 workflow, and the fail-closed rewrite that replaced it still excluded `scripts/**`
+    # while the selector hashes `scripts/**/*.h`. A push that cannot change the AAR now pays one
+    # cheap guard job and is skipped there, instead of a rule here being trusted to be complete.
     paths:
       - '**'
-      # Tests and their fixtures are not build inputs.
-      - '!**/*_test.go'
-      - '!**/testdata/**'
-      - '!test/**'
-      - '!e2e/**'
-      # Prose and shell helpers: `docs/`, `KNOWLEDGE/` and `scripts/` are excluded by the selector for the same reason
-      # (a documentation edit must not be able to invalidate an artifact - it cost this session two rebinds).
-      - '!docs/**'
-      - '!KNOWLEDGE/**'
-      - '!**/*.md'
-      - '!**/*.txt'
-      - '!**/LICENSE*'
-      - '!scripts/**'
-      # release/ is mostly metadata; ONLY the version file is hashed into the inputs.
-      - '!release/**'
-      - 'release/JIEJIE_VERSION'
-      # Only the two AAR workflows are inputs; the rest of .github/ is not.
-      - '!.github/**'
-      - '.github/workflows/android-core-arm64.yml'
-      - '.github/workflows/android-core-x86_64.yml'
 
 permissions:
   contents: read
@@ -158,10 +135,14 @@ jobs:
     #
     # `always()` is REQUIRED, not decoration: this job needs `inputs-unchanged`, and a job whose
     # needed job was SKIPPED is skipped too. The guard is push-only, so without `always()` a
-    # workflow_dispatch would silently never build - the one entry point a release uses. The event
-    # check inside the condition then keeps "dispatch produces" a stated rule rather than an accident
-    # of GitHub's needs semantics (docs: jobs.<job_id>.needs).
-    if: ${{ always() && inputs.producer_run_id == '' && (github.event_name != 'push' || needs.inputs-unchanged.outputs.unchanged != 'true') }}
+    # workflow_dispatch would silently never build - the one entry point a release uses.
+    #
+    # The push half is FAIL-CLOSED on the guard's verdict: the build only starts when the guard
+    # job SUCCEEDED and explicitly published `unchanged=false`. `unchanged != 'true'` looked
+    # equivalent and was not - a failed, cancelled or skipped guard publishes no output, and the
+    # comparison then read as "changed" and started a native build on the strength of an answer
+    # nobody gave. (docs: contexts#needs-context - `needs.<job>.result`.)
+    if: ${{ always() && inputs.producer_run_id == '' && (github.event_name != 'push' || (needs.inputs-unchanged.result == 'success' && needs.inputs-unchanged.outputs.unchanged == 'false')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

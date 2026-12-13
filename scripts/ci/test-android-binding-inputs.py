@@ -154,21 +154,24 @@ def main():
           "the guard job has no push-only condition")
     check("a dispatch still builds", "github.event_name != 'push'" in workflow,
           "the build job does not exempt workflow_dispatch")
-    check("testdata is not a push trigger", "'!**/testdata/**'" in workflow,
-          "push.paths does not exclude **/testdata/**")
-    # The filter was a directory whitelist twice, and both times it was wrong in the direction that
-    # matters: `box.go` (root level) and the x86_64 workflow are inputs to `is_build_input`, so a push
-    # changing only one of them changed the digest with no run to notice. The selector is fail-closed;
-    # the filter has to be too, and these three checks are what make a whitelist regression visible.
-    check("the push filter is fail-closed like the selector",
-          re.search(r"(?m)^      - '\*\*'$", workflow) is not None,
-          "push.paths is not the fail-closed '**' form")
-    check("the x86_64 workflow is a push trigger",
-          "'.github/workflows/android-core-x86_64.yml'" in workflow,
-          "a change to the second ABI's recipe does not queue the guard")
-    check("root-level sources are covered by the fail-closed filter",
-          not re.search(r"(?m)^      - '!\*\.go'$", workflow),
-          "push.paths excludes root-level *.go, which is exactly the box.go miss")
+    # The filter has now been wrong twice: a directory whitelist missed the root-level `box.go`
+    # and the x86_64 workflow, and the fail-closed rewrite that replaced it still excluded
+    # `scripts/**` while `is_build_input` hashes `scripts/**/*.h`. Any list here can drift from the
+    # selector again, so the filter is exactly `**` and the guard decides.
+    check("the push filter is exactly '**'",
+          re.search(r"(?m)^      - '\*\*'$", workflow) is not None
+          and "'!**/" not in workflow
+          and "'release/JIEJIE_VERSION'" not in workflow,
+          "push.paths carries a rule beyond '**': it can disagree with is_build_input again")
+    # The push half is fail-closed on the guard's VERDICT: a skipped, cancelled or failed guard
+    # publishes no output, and `unchanged != 'true'` used to read that silence as "changed" and
+    # start a native build on an answer nobody gave.
+    check("the push build requires the guard to have run",
+          "needs.inputs-unchanged.result == 'success'" in workflow,
+          "a failed or skipped guard still lets the push build start")
+    check("the push build requires an explicit unchanged=false",
+          "needs.inputs-unchanged.outputs.unchanged == 'false'" in workflow,
+          "the build starts on an empty guard output")
     check("a skipped guard job cannot skip the build", "always()" in workflow,
           "the build job needs a push-only job, so workflow_dispatch would be skipped with it")
     check("the guard never compares the composite digest", "build_inputs']['digest']" not in workflow,
