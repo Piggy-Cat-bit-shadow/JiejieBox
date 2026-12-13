@@ -51,11 +51,11 @@ type http3ClientImpl struct {
 	// congestionControl is resolved once in newHTTP3Client. nil means "keep
 	// quic-go's default sender", which is what an unset option selects.
 	congestionControl func(conn *quic.Conn) congestion.CongestionControl
-	// allowFallback is `!options.DisableVersionFallback`. When it is set, one QUIC dial is bounded to half of the
-	// caller's remaining deadline: a handshake that hangs must not consume the whole budget, or the TCP fallback the
-	// caller asked for never gets to run. Upstream made the same change in the same place (its dialConn); the fork's
-	// dial path is a different implementation, so the bound is applied around both of ITS branches below.
-	allowFallback bool
+	// fallbackAvailable says a TCP fallback exists for this client: version fallback is not disabled AND the configured
+	// ALPN list leaves the TCP side something it could negotiate. Only then is reserving time meaningful - with
+	// `tls.alpn=["h3"]` the fallback cannot happen, and shortening the QUIC attempt would just make a working
+	// configuration fail sooner. See reserveForFallback below for the other half of the rule.
+	fallbackAvailable bool
 	transport         *http3.Transport
 	access            sync.Mutex
 	conn              *http3.ClientConn
@@ -136,7 +136,14 @@ func newHTTP3Client(options ClientOptions, authorization string) (http3Client, e
 	if dialer == nil {
 		dialer = N.SystemDialer
 	}
-	allowFallback := !options.DisableVersionFallback
+	fallbackAvailable := !options.DisableVersionFallback
+	if tlsConfig := options.TLSConfig; tlsConfig != nil {
+		// Nothing on the TCP side can negotiate when the ONLY offered protocol is h3, so there is no fallback to
+		// reserve for.
+		if protos := tlsConfig.NextProtos(); len(protos) == 1 && protos[0] == "h3" {
+			fallbackAvailable = false
+		}
+	}
 	quicConfig := httpclient.NewQUICConfigWithWindows(options.HTTP3Options, options.quicWindows, options.hasQUICWindows)
 	quicConfig.EnableDatagrams = true
 	// Resolve the client congestion control ONCE, at construction, so an
@@ -167,7 +174,7 @@ func newHTTP3Client(options ClientOptions, authorization string) (http3Client, e
 		authorization:     authorization,
 		quicConfig:        quicConfig,
 		congestionControl: congestionControl,
-		allowFallback:     allowFallback,
+		fallbackAvailable: fallbackAvailable,
 		connDialer:        options.HTTP3ConnDialer,
 		transport:         &http3.Transport{EnableDatagrams: true, DisableCompression: true},
 	}
@@ -275,6 +282,36 @@ func (c *http3ClientImpl) acquire(ctx context.Context) (*http3.ClientConn, error
 	}
 }
 
+// reserveForFallback bounds ONE QUIC attempt when - and only when - a fallback exists to reserve time for.
+//
+// The rule is computed once, from the caller's remaining total budget:
+//
+//	attempt = min(existing H3 window, remaining - remaining/2)
+//
+// The `min` is what keeps a long budget intact: a 10 s caller budget with a 3 s H3 window stays 3 s, because halving the
+// window itself would break a configuration that was working. Reserving half of the caller's budget once is what keeps a
+// short budget usable: 300 ms leaves 150 ms for the fallback. And when no fallback exists (`tls.alpn` offers only h3, or
+// the option disabled it) nothing is reserved at all - there is nothing to reserve for.
+func (c *http3ClientImpl) reserveForFallback(ctx context.Context) (context.Context, context.CancelFunc) {
+	if !c.fallbackAvailable {
+		return ctx, func() {}
+	}
+	deadline, hasDeadline := ctx.Deadline()
+	if !hasDeadline {
+		return ctx, func() {}
+	}
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return ctx, func() {}
+	}
+	budget := remaining - remaining/2
+	if http3EstablishTimeout > 0 && http3EstablishTimeout < budget {
+		budget = http3EstablishTimeout
+	}
+	dialCtx, cancel := context.WithTimeout(ctx, budget)
+	return dialCtx, cancel
+}
+
 // dialConn performs one connection attempt. It runs WITHOUT the pool lock; see acquire.
 func (c *http3ClientImpl) dialConn(ctx context.Context, generation uint64) (net.Conn, *quic.Conn, error) {
 	// One connector, used by BOTH paths, so a raced candidate and a plain one are built the
@@ -290,15 +327,8 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, generation uint64) (net.
 		quicConn *quic.Conn
 		err      error
 	)
-	dialCtx := ctx
-	if deadline, hasDeadline := ctx.Deadline(); hasDeadline && c.allowFallback {
-		// Half the remaining budget, so a QUIC handshake that never completes still leaves the caller time to fall
-		// back. Cancelling here cancels only this attempt; the caller's own context is untouched, so a strict
-		// no-fallback client and a caller cancellation behave exactly as before.
-		var cancel context.CancelFunc
-		dialCtx, cancel = context.WithTimeout(ctx, time.Until(deadline)/2)
-		defer cancel()
-	}
+	dialCtx, releaseDial := c.reserveForFallback(ctx)
+	defer releaseDial()
 	if c.connDialer != nil {
 		// The caller owns candidate SELECTION and returns only a connection whose QUIC
 		// handshake has COMPLETED, so this path's winner is the racer's winner. Everything
