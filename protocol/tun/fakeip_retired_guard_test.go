@@ -51,7 +51,7 @@ func TestARetiredPlaceholderIsNotBypassedByTheRouteSet(t *testing.T) {
 	}
 	// What Start resolves once for the per-flow path to read without a lock.
 	inbound.fakeIPRetired = adapter.FakeIPNormalizeRetiredIntervals(inbound.fakeIPStore.RetiredAddresses())
-	inbound.routeAddressSet = []*netipx.IPSet{ipSetFrom(t, "10.0.0.0/8")}
+	inbound.storeRouteAddressSets([]*netipx.IPSet{ipSetFrom(t, "10.0.0.0/8")}, inbound.routeExcludeAddressSet)
 
 	verdict := inbound.JudgeFlow(
 		uint8(headerTCP),

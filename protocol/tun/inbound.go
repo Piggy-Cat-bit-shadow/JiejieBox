@@ -132,6 +132,14 @@ type Inbound struct {
 	routeAddressSetAccess       sync.RWMutex
 	routeAddressSet             []*netipx.IPSet
 	routeExcludeAddressSet      []*netipx.IPSet
+	// The same sets, split by address family. `judgeFlow` consults THESE rather than the flat lists: one flat include
+	// list turns "the operator configured only IPv4 route sets" into "every IPv6 destination is outside the include
+	// set", which bypasses the whole IPv6 side of the platform's routing table. A family with no configured set has no
+	// include constraint; exclude sets still apply per family and still win.
+	routeAddressSet4        []netip.Prefix
+	routeAddressSet6        []netip.Prefix
+	routeExcludeAddressSet4 []netip.Prefix
+	routeExcludeAddressSet6 []netip.Prefix
 	// routeRuleSetRefs records one entry per reference Start successfully took on a rule-set, in
 	// acquisition order. It is guarded by routeAddressSetAccess.
 	//
@@ -1745,16 +1753,63 @@ func validateDNSAddressDerivation(inet4Address []netip.Prefix, inet6Address []ne
 		"or disable dns hijack")
 }
 
+// storeRouteAddressSets records the flat lists and their per-family split under one lock, so a judgement can never see
+// the flat lists updated and the split stale.
+func (t *Inbound) storeRouteAddressSets(routeAddressSet, routeExcludeAddressSet []*netipx.IPSet) {
+	var include4, include6, exclude4, exclude6 []netip.Prefix
+	for _, set := range routeAddressSet {
+		for _, prefix := range set.Prefixes() {
+			if prefix.Addr().Is4() {
+				include4 = append(include4, prefix)
+			} else {
+				include6 = append(include6, prefix)
+			}
+		}
+	}
+	for _, set := range routeExcludeAddressSet {
+		for _, prefix := range set.Prefixes() {
+			if prefix.Addr().Is4() {
+				exclude4 = append(exclude4, prefix)
+			} else {
+				exclude6 = append(exclude6, prefix)
+			}
+		}
+	}
+	t.routeAddressSetAccess.Lock()
+	t.routeAddressSet = routeAddressSet
+	t.routeExcludeAddressSet = routeExcludeAddressSet
+	t.routeAddressSet4 = include4
+	t.routeAddressSet6 = include6
+	t.routeExcludeAddressSet4 = exclude4
+	t.routeExcludeAddressSet6 = exclude6
+	t.routeAddressSetAccess.Unlock()
+}
+
+// routeSetBypass answers the route-set half of the flow policy for one destination, by the destination's own family.
+func (t *Inbound) routeSetBypass(address netip.Addr) bool {
+	t.routeAddressSetAccess.RLock()
+	defer t.routeAddressSetAccess.RUnlock()
+	include, exclude := t.routeAddressSet4, t.routeExcludeAddressSet4
+	if !address.Is4() {
+		include, exclude = t.routeAddressSet6, t.routeExcludeAddressSet6
+	}
+	if len(include) > 0 && !slices.ContainsFunc(include, func(prefix netip.Prefix) bool {
+		return prefix.Contains(address)
+	}) {
+		return true
+	}
+	return slices.ContainsFunc(exclude, func(prefix netip.Prefix) bool {
+		return prefix.Contains(address)
+	})
+}
+
 func (t *Inbound) updateRouteAddressSet(it adapter.RuleSet) {
 	if t.closed.Load() {
 		return
 	}
 	routeAddressSet := common.FlatMap(t.routeRuleSet, adapter.RuleSet.ExtractIPSet)
 	routeExcludeAddressSet := common.FlatMap(t.routeExcludeRuleSet, adapter.RuleSet.ExtractIPSet)
-	t.routeAddressSetAccess.Lock()
-	t.routeAddressSet = routeAddressSet
-	t.routeExcludeAddressSet = routeExcludeAddressSet
-	t.routeAddressSetAccess.Unlock()
+	t.storeRouteAddressSets(routeAddressSet, routeExcludeAddressSet)
 	t.autoRedirectAccess.Lock()
 	defer t.autoRedirectAccess.Unlock()
 	if t.closed.Load() || t.autoRedirect == nil {
@@ -2152,10 +2207,6 @@ func (t *Inbound) judgeFlow(network uint8, source netip.AddrPort, destination ne
 		return tun.FlowVerdict{Action: tun.ActionAccept}
 	}
 
-	t.routeAddressSetAccess.RLock()
-	routeAddressSet := t.routeAddressSet
-	routeExcludeAddressSet := t.routeExcludeAddressSet
-	t.routeAddressSetAccess.RUnlock()
 	destinationAddress := destination.Addr()
 
 	// The route sets decide what the PLATFORM's routing table is trusted to carry, and a FakeIP
@@ -2173,14 +2224,7 @@ func (t *Inbound) judgeFlow(network uint8, source netip.AddrPort, destination ne
 	// rather than per packet, and is skipped entirely when no FakeIP transport is configured.
 	routeSetsApply := !t.fakeIPPlaceholder(destinationAddress)
 	if routeSetsApply {
-		if len(routeAddressSet) > 0 && !slices.ContainsFunc(routeAddressSet, func(it *netipx.IPSet) bool {
-			return it.Contains(destinationAddress)
-		}) {
-			return tun.FlowVerdict{Action: tun.ActionBypass}
-		}
-		if slices.ContainsFunc(routeExcludeAddressSet, func(it *netipx.IPSet) bool {
-			return it.Contains(destinationAddress)
-		}) {
+		if t.routeSetBypass(destinationAddress) {
 			return tun.FlowVerdict{Action: tun.ActionBypass}
 		}
 	}

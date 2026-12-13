@@ -161,7 +161,7 @@ func TestMappedFakeIPIsStillGuardedFromTheRouteSets(t *testing.T) {
 			inbound.fakeIPStore = &fakeIPStoreStub{inet4: netip.MustParsePrefix("198.18.0.0/15")}
 			// An include set that cannot contain the placeholder in either spelling: without the
 			// guard, "outside the set" means bypass.
-			inbound.routeAddressSet = []*netipx.IPSet{ipSetFrom(t, "10.0.0.0/8")}
+			inbound.storeRouteAddressSets([]*netipx.IPSet{ipSetFrom(t, "10.0.0.0/8")}, inbound.routeExcludeAddressSet)
 
 			harness := newTraceHandler(func(network uint8, source, destination netip.AddrPort) tun.FlowVerdict {
 				return inbound.JudgeFlow(network, source, destination, nil)
@@ -183,7 +183,7 @@ func TestMappedFakeIPIsStillGuardedFromTheRouteSets(t *testing.T) {
 // direction the set was written.
 func TestMappedDestinationReachesTheRouteSets(t *testing.T) {
 	inbound, router := hijackTestInboundFor(t, nil, false)
-	inbound.routeExcludeAddressSet = []*netipx.IPSet{ipSetFrom(t, "198.16.0.0/12")}
+	inbound.storeRouteAddressSets(inbound.routeAddressSet, []*netipx.IPSet{ipSetFrom(t, "198.16.0.0/12")})
 
 	excluded := netip.MustParseAddr("198.20.0.5")
 	for _, testCase := range []struct {

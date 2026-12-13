@@ -359,8 +359,7 @@ func TestL0AuthoritativeIPPolicyWinsBeforeReverseMapping(t *testing.T) {
 				t.Run(form.name, func(t *testing.T) {
 					fixture := newL0ConflictFixture(t, []option.Rule{blockedDomainRejectRule()},
 						reverseMapping(reverseMappedDomain))
-					fixture.inbound.routeAddressSet = shape.routeSet
-					fixture.inbound.routeExcludeAddressSet = shape.excludeSet
+					fixture.inbound.storeRouteAddressSets(shape.routeSet, shape.excludeSet)
 
 					verdict := fixture.inbound.JudgeFlow(uint8(headerTCP), source, form.destination, nil)
 
@@ -609,7 +608,7 @@ func TestDNSByPortDisabledUDP53FollowsRouteAddressSetPolicy(t *testing.T) {
 
 	// The rule is off: the query is a plain UDP packet and the route set answers it.
 	inbound, _ := hijackTestInbound(t, nil, false)
-	inbound.routeAddressSet = []*netipx.IPSet{ipSetFrom(t, "10.0.0.0/8")}
+	inbound.storeRouteAddressSets([]*netipx.IPSet{ipSetFrom(t, "10.0.0.0/8")}, inbound.routeExcludeAddressSet)
 
 	verdict := inbound.JudgeFlow(uint8(headerUDP), source, query, nil)
 	require.Equal(t, tun.ActionBypass, verdict.Action,
@@ -622,7 +621,7 @@ func TestDNSByPortDisabledUDP53FollowsRouteAddressSetPolicy(t *testing.T) {
 	// The control: the same packet with the rule on IS hijacked, so the assertion above is about
 	// the switch and not about a fixture that cannot hijack anything.
 	enabled, _ := hijackTestInbound(t, nil, true)
-	enabled.routeAddressSet = []*netipx.IPSet{ipSetFrom(t, "10.0.0.0/8")}
+	enabled.storeRouteAddressSets([]*netipx.IPSet{ipSetFrom(t, "10.0.0.0/8")}, enabled.routeExcludeAddressSet)
 
 	verdict = enabled.JudgeFlow(uint8(headerUDP), source, query, nil)
 	require.Equal(t, tun.ActionHijackDNS, verdict.Action,

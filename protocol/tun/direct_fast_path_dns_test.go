@@ -159,7 +159,7 @@ func TestDNSHijackBeatsRouteExcludeAddressSet(t *testing.T) {
 	require.NoError(t, err)
 
 	inbound, router := hijackTestInbound(t, []netip.Addr{dnsAddress}, false)
-	inbound.routeExcludeAddressSet = []*netipx.IPSet{ipSet}
+	inbound.storeRouteAddressSets(inbound.routeAddressSet, []*netipx.IPSet{ipSet})
 
 	// The address is in the exclude set, which normally bypasses immediately.
 	verdict := inbound.JudgeFlow(
@@ -349,7 +349,7 @@ func hijackByPortInbound(t *testing.T) (*Inbound, *bypassPreferringRouter) {
 func TestDNSHijackByPortBeatsRouteExclude(t *testing.T) {
 	// The exclusion case: 8.8.8.8 is in the exclude set, so ordinary traffic bypasses.
 	inbound, router := hijackByPortInbound(t)
-	inbound.routeExcludeAddressSet = []*netipx.IPSet{ipSetFrom(t, "8.8.8.8")}
+	inbound.storeRouteAddressSets(inbound.routeAddressSet, []*netipx.IPSet{ipSetFrom(t, "8.8.8.8")})
 
 	verdict := inbound.JudgeFlow(
 		uint8(headerUDP),
@@ -367,7 +367,7 @@ func TestDNSHijackByPortBeatsRouteExclude(t *testing.T) {
 func TestDNSHijackByPortTCPBeatsRouteExclude(t *testing.T) {
 	// TCP/53 must be accepted for the stream DNS path - NOT bypassed, and NOT hijacked here.
 	inbound, router := hijackByPortInbound(t)
-	inbound.routeExcludeAddressSet = []*netipx.IPSet{ipSetFrom(t, "8.8.8.8")}
+	inbound.storeRouteAddressSets(inbound.routeAddressSet, []*netipx.IPSet{ipSetFrom(t, "8.8.8.8")})
 
 	verdict := inbound.JudgeFlow(
 		uint8(headerTCP),
@@ -389,7 +389,7 @@ func TestDNSHijackByPortBeatsRouteAddressSetMiss(t *testing.T) {
 	// The include case: the set is non-empty and does not contain 8.8.8.8, so ordinary traffic
 	// bypasses.
 	inbound, router := hijackByPortInbound(t)
-	inbound.routeAddressSet = []*netipx.IPSet{ipSetFrom(t, "10.0.0.0/8")}
+	inbound.storeRouteAddressSets([]*netipx.IPSet{ipSetFrom(t, "10.0.0.0/8")}, inbound.routeExcludeAddressSet)
 
 	verdict := inbound.JudgeFlow(
 		uint8(headerUDP),
@@ -404,7 +404,7 @@ func TestDNSHijackByPortBeatsRouteAddressSetMiss(t *testing.T) {
 
 func TestDNSHijackByPortTCPBeatsRouteAddressSetMiss(t *testing.T) {
 	inbound, router := hijackByPortInbound(t)
-	inbound.routeAddressSet = []*netipx.IPSet{ipSetFrom(t, "10.0.0.0/8")}
+	inbound.storeRouteAddressSets([]*netipx.IPSet{ipSetFrom(t, "10.0.0.0/8")}, inbound.routeExcludeAddressSet)
 
 	verdict := inbound.JudgeFlow(
 		uint8(headerTCP),
@@ -421,7 +421,7 @@ func TestDNSHijackByPortTCPBeatsRouteAddressSetMiss(t *testing.T) {
 func TestDNSHijackAddressBeatsRouteAddressSetMiss(t *testing.T) {
 	dnsAddress := netip.MustParseAddr("10.0.0.53")
 	inbound, _ := hijackTestInbound(t, []netip.Addr{dnsAddress}, false)
-	inbound.routeAddressSet = []*netipx.IPSet{ipSetFrom(t, "192.168.0.0/16")}
+	inbound.storeRouteAddressSets([]*netipx.IPSet{ipSetFrom(t, "192.168.0.0/16")}, inbound.routeExcludeAddressSet)
 
 	verdict := inbound.JudgeFlow(
 		uint8(headerUDP),
@@ -448,7 +448,7 @@ func TestDNSHijackAddressBeatsRouteAddressSetMiss(t *testing.T) {
 func TestNonDNSRouteExcludeStillBypasses(t *testing.T) {
 	// The fastest native path must not be collateral damage of moving the DNS check earlier.
 	inbound, _ := hijackByPortInbound(t)
-	inbound.routeExcludeAddressSet = []*netipx.IPSet{ipSetFrom(t, "8.8.8.8")}
+	inbound.storeRouteAddressSets(inbound.routeAddressSet, []*netipx.IPSet{ipSetFrom(t, "8.8.8.8")})
 
 	verdict := inbound.JudgeFlow(
 		uint8(headerUDP),
@@ -462,7 +462,7 @@ func TestNonDNSRouteExcludeStillBypasses(t *testing.T) {
 
 func TestNonDNSRouteAddressSetMissStillBypasses(t *testing.T) {
 	inbound, _ := hijackByPortInbound(t)
-	inbound.routeAddressSet = []*netipx.IPSet{ipSetFrom(t, "10.0.0.0/8")}
+	inbound.storeRouteAddressSets([]*netipx.IPSet{ipSetFrom(t, "10.0.0.0/8")}, inbound.routeExcludeAddressSet)
 
 	verdict := inbound.JudgeFlow(
 		uint8(headerTCP),
@@ -477,7 +477,7 @@ func TestNonDNSRouteAddressSetMissStillBypasses(t *testing.T) {
 func TestDNSHijackByPortDisabledDoesNotHijack(t *testing.T) {
 	// With the by-port rule off, port 53 is ordinary traffic and the route sets decide.
 	inbound, _ := hijackTestInbound(t, nil, false)
-	inbound.routeExcludeAddressSet = []*netipx.IPSet{ipSetFrom(t, "8.8.8.8")}
+	inbound.storeRouteAddressSets(inbound.routeAddressSet, []*netipx.IPSet{ipSetFrom(t, "8.8.8.8")})
 
 	verdict := inbound.JudgeFlow(
 		uint8(headerUDP),
@@ -492,7 +492,7 @@ func TestDNSHijackByPortDisabledDoesNotHijack(t *testing.T) {
 func TestDNSHijackByPortIgnoresNonTCPAndNonUDP(t *testing.T) {
 	// ICMP carries no port, but the guard is on the network number and must stay.
 	inbound, _ := hijackByPortInbound(t)
-	inbound.routeExcludeAddressSet = []*netipx.IPSet{ipSetFrom(t, "8.8.8.8")}
+	inbound.storeRouteAddressSets(inbound.routeAddressSet, []*netipx.IPSet{ipSetFrom(t, "8.8.8.8")})
 
 	verdict := inbound.JudgeFlow(
 		uint8(headerICMP),
@@ -506,7 +506,7 @@ func TestDNSHijackByPortIgnoresNonTCPAndNonUDP(t *testing.T) {
 
 func TestDNSHijackByPortWorksForIPv6(t *testing.T) {
 	inbound, _ := hijackByPortInbound(t)
-	inbound.routeExcludeAddressSet = []*netipx.IPSet{ipSetFrom(t, "2001:4860:4860::8888")}
+	inbound.storeRouteAddressSets(inbound.routeAddressSet, []*netipx.IPSet{ipSetFrom(t, "2001:4860:4860::8888")})
 
 	verdict := inbound.JudgeFlow(
 		uint8(headerUDP),
@@ -563,7 +563,7 @@ func TestFakeIPIsNotBypassedByRouteAddressSet(t *testing.T) {
 	inbound.fakeIPStore = &fakeIPStoreStub{inet4: netip.MustParsePrefix("198.18.0.0/15")}
 	// A route set that deliberately does NOT include the FakeIP range, which is what makes the
 	// outside-the-set bypass fire.
-	inbound.routeAddressSet = []*netipx.IPSet{ipSetFrom(t, "10.0.0.0/8")}
+	inbound.storeRouteAddressSets([]*netipx.IPSet{ipSetFrom(t, "10.0.0.0/8")}, inbound.routeExcludeAddressSet)
 
 	verdict := inbound.JudgeFlow(
 		uint8(headerTCP),
@@ -610,7 +610,7 @@ func TestFakeIPIsNotBypassedByRouteExcludeAddressSet(t *testing.T) {
 	inbound.fakeIPStore = &fakeIPStoreStub{inet4: netip.MustParsePrefix("198.18.0.0/15")}
 	// Wider than the FakeIP range on purpose, so the control below has an address inside the set
 	// that is not a placeholder.
-	inbound.routeExcludeAddressSet = []*netipx.IPSet{ipSetFrom(t, "198.16.0.0/12")}
+	inbound.storeRouteAddressSets(inbound.routeAddressSet, []*netipx.IPSet{ipSetFrom(t, "198.16.0.0/12")})
 
 	verdict := inbound.JudgeFlow(
 		uint8(headerUDP),
@@ -636,9 +636,9 @@ func TestFakeIPIsNotBypassedByRouteExcludeAddressSet(t *testing.T) {
 
 	// An IPv6 FakeIP range behaves the same way.
 	inbound.fakeIPStore = &fakeIPStoreStub{inet6: netip.MustParsePrefix("fdfe:dcba:9876::/48")}
-	inbound.routeExcludeAddressSet = []*netipx.IPSet{
+	inbound.storeRouteAddressSets(inbound.routeAddressSet, []*netipx.IPSet{
 		ipSetFrom(t, "fdfe:dcba:9876::/48"),
-	}
+	})
 	router.preMatchCalls.Store(0)
 	verdict = inbound.JudgeFlow(
 		uint8(headerUDP),
@@ -656,7 +656,7 @@ func TestFakeIPIsNotBypassedByRouteExcludeAddressSet(t *testing.T) {
 func TestNoFakeIPTransportLeavesRouteSetsUnchanged(t *testing.T) {
 	inbound, router := hijackTestInbound(t, nil, false)
 	router.bypassable.Store(false)
-	inbound.routeExcludeAddressSet = []*netipx.IPSet{ipSetFrom(t, "198.18.0.0/15")}
+	inbound.storeRouteAddressSets(inbound.routeAddressSet, []*netipx.IPSet{ipSetFrom(t, "198.18.0.0/15")})
 
 	verdict := inbound.JudgeFlow(
 		uint8(headerUDP),

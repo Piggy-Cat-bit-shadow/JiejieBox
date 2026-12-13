@@ -27,16 +27,18 @@ import (
 // truthTableInbound builds an inbound with every input the table varies.
 func truthTableInbound(t *testing.T, dnsAddress []netip.Addr, byPort bool, routeSet []*netipx.IPSet, excludeSet []*netipx.IPSet) *Inbound {
 	t.Helper()
-	return &Inbound{
-		tag:                    "tun-truth",
-		ctx:                    context.Background(),
-		router:                 &neverBypassRouter{},
-		logger:                 log.NewNOPFactory().Logger(),
-		dnsHijackAddress:       dnsAddress,
-		dnsHijackByPort:        byPort,
-		routeAddressSet:        routeSet,
-		routeExcludeAddressSet: excludeSet,
+	inbound := &Inbound{
+		tag:              "tun-truth",
+		ctx:              context.Background(),
+		router:           &neverBypassRouter{},
+		logger:           log.NewNOPFactory().Logger(),
+		dnsHijackAddress: dnsAddress,
+		dnsHijackByPort:  byPort,
 	}
+	// The judgement reads the per-family split, so the fixture has to go through the store helper or it would not
+	// exercise the route-set path at all.
+	inbound.storeRouteAddressSets(routeSet, excludeSet)
+	return inbound
 }
 
 func ipSetOf(t *testing.T, prefixes ...string) *netipx.IPSet {
@@ -198,10 +200,8 @@ func TestRouteSetPairIsReadConsistentlyUnderConcurrentUpdate(t *testing.T) {
 			if index%2 == 1 {
 				include, exclude = stateBInclude, stateBExclude
 			}
-			inbound.routeAddressSetAccess.Lock()
-			inbound.routeAddressSet = []*netipx.IPSet{include}
-			inbound.routeExcludeAddressSet = []*netipx.IPSet{exclude}
-			inbound.routeAddressSetAccess.Unlock()
+			// The helper takes the lock itself; holding it here would self-deadlock (Go mutexes are not reentrant).
+			inbound.storeRouteAddressSets([]*netipx.IPSet{include}, []*netipx.IPSet{exclude})
 		}
 		close(stop)
 	}()

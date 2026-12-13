@@ -76,8 +76,7 @@ func TestL0HitReport(t *testing.T) {
 				inbound, router := hijackTestInbound(t, nil, false)
 				router.bypassable.Store(false)
 				inbound.fakeIPStore = &fakeIPStoreStub{inet4: netip.MustParsePrefix("198.18.0.0/15")}
-				inbound.routeAddressSet = configuration.routeSet
-				inbound.routeExcludeAddressSet = configuration.excludeSet
+				inbound.storeRouteAddressSets(configuration.routeSet, configuration.excludeSet)
 
 				verdict := inbound.JudgeFlow(
 					uint8(headerTCP),
@@ -117,7 +116,7 @@ func TestL0CannotExpressAnythingButAddresses(t *testing.T) {
 	router.bypassable.Store(false)
 	// An include set that does not contain the destination. The destination is a plain public
 	// address whose real routing belongs to a rule the router would have matched.
-	inbound.routeAddressSet = []*netipx.IPSet{ipSetFrom(t, "10.0.0.0/8")}
+	inbound.storeRouteAddressSets([]*netipx.IPSet{ipSetFrom(t, "10.0.0.0/8")}, inbound.routeExcludeAddressSet)
 
 	verdict := inbound.JudgeFlow(
 		uint8(headerTCP),

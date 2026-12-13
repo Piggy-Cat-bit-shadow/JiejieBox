@@ -115,7 +115,7 @@ func TestBothEntriesShareTheSameL0Policy(t *testing.T) {
 	builder.AddPrefix(netip.MustParsePrefix("10.0.0.0/8"))
 	routeSet, err := builder.IPSet()
 	require.NoError(t, err)
-	inbound.routeAddressSet = []*netipx.IPSet{routeSet}
+	inbound.storeRouteAddressSets([]*netipx.IPSet{routeSet}, inbound.routeExcludeAddressSet)
 
 	source := netip.MustParseAddrPort("192.168.1.2:40000")
 	destination := netip.MustParseAddrPort("93.184.216.34:443") // outside 10/8: an L0 miss
