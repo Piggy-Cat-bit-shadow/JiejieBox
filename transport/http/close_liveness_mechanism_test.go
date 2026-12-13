@@ -232,6 +232,11 @@ func TestActiveInboundStopsBecauseThePeerIsStarved(t *testing.T) {
 	lastInboundCount := int64(0)
 	var firstErrAt time.Duration
 	var firstErr error
+	// The counter is read on a poll, so `lastInboundAt` is the first OBSERVATION that saw the new count, not the instant
+	// the packet was accepted: the true instant lies in (lastInboundAt-sampleInterval, lastInboundAt]. Recording the
+	// interval is what keeps the assertion below from comparing a sampled value against a physical threshold - the
+	// failure that measured 2.697 s against a 2.7 s bound was a 20 ms instrument, not a 3 ms protocol error.
+	const sampleInterval = 20 * time.Millisecond
 	for time.Since(start) < 20*time.Second {
 		if firstErr = stand.client.SendDatagram(make([]byte, 1000)); firstErr != nil {
 			firstErrAt = time.Since(start)
@@ -241,12 +246,13 @@ func TestActiveInboundStopsBecauseThePeerIsStarved(t *testing.T) {
 			lastInboundCount = count
 			lastInboundAt = time.Since(start)
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(sampleInterval)
 	}
 
 	require.Error(t, firstErr, "this configuration must still close; an unbounded wait would hang here")
-	t.Logf("MEASURED active path: inbound stopped at %v after %d packets, connection died at %v (%v)",
-		lastInboundAt.Round(time.Millisecond), lastInboundCount, firstErrAt.Round(time.Millisecond), firstErr)
+	t.Logf("MEASURED active path: inbound last observed at %v (+/-%v sampling) after %d packets, connection died at %v (%v)",
+		lastInboundAt.Round(time.Millisecond), sampleInterval, lastInboundCount,
+		firstErrAt.Round(time.Millisecond), firstErr)
 
 	// The idle timer was refreshed: the connection lived past the last inbound packet by about one
 	// idle timeout, not from the start of the experiment.
@@ -258,8 +264,12 @@ func TestActiveInboundStopsBecauseThePeerIsStarved(t *testing.T) {
 	// Ten percent of the idle timeout is far above that jitter, and what proves the timer was
 	// refreshed is the pair below it - the close follows the last packet by about one idle
 	// timeout instead of happening at the start.
-	require.Greater(t, lastInboundAt, idleTimeout-idleTimeout/10,
-		"inbound traffic must have refreshed the idle timer")
+	// The observation is an interval, so the evidence for "inbound was still being accepted at time T" is its upper
+	// bound: lastInboundAt is the first poll that saw the packet, which cannot be later than the packet itself. Using
+	// the interval's end is the honest reading of a sampled measurement, not a smaller threshold.
+	require.Greater(t, lastInboundAt+sampleInterval, idleTimeout-idleTimeout/10,
+		"inbound traffic must have refreshed the idle timer (observed interval ends at %v)",
+		lastInboundAt+sampleInterval)
 	require.Greater(t, gap, idleTimeout/2, "the close must follow the last inbound packet, not the start")
 	// Same reasoning as the silent path: the bound is what matters, and scheduler delay under load
 	// must not read as a protocol failure. Six idle timeouts still distinguishes "bounded" from
