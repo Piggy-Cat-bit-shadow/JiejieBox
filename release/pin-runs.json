@@ -1578,30 +1578,30 @@
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/48843879039"
     },
     {
-      "workflow": "Android libbox binding",
-      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "run_id": 49048116519,
-      "head_sha": "4a3ca32461af5e3dd0bded25f032c8a1e48dbf82",
-      "event": "push",
-      "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49048116519",
-      "pin": "62ef698d3290",
-      "tip": "62ef698d32900aa9b4869bc8bf246d1370ca75f2",
-      "lock_sha256": "2da83b6b9ce07fac833b78189be8aeede9c8f8985b733e0e441b052386e8fca3",
-      "note": "client lock, binding and payload agree on the 62ef698 pin"
-    },
-    {
       "workflow": "Android Core ARM64",
       "repo": "Piggy-Cat-bit-shadow/JiejieBox",
-      "run_id": 49048116371,
-      "head_sha": "4a3ca32461af5e3dd0bded25f032c8a1e48dbf82",
+      "run_id": 49052068141,
+      "head_sha": "f5dbb1f1413c2e9efbd0e81a033833d872bff421",
       "event": "push",
       "conclusion": "success",
-      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49048116371",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49052068141",
       "pin": "62ef698d3290",
       "tip": "62ef698d32900aa9b4869bc8bf246d1370ca75f2",
-      "lock_sha256": "2da83b6b9ce07fac833b78189be8aeede9c8f8985b733e0e441b052386e8fca3",
-      "note": "AAR producer for the 62ef698 pin"
+      "lock_sha256": "f678682a9eec26b75d740615394c6b1f8c23e819893c82b1b76b925254d971bc",
+      "note": "AAR producer built once from the frozen tree"
+    },
+    {
+      "workflow": "Android x86_64 core",
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "run_id": 49052071436,
+      "head_sha": "f5dbb1f1413c2e9efbd0e81a033833d872bff421",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49052071436",
+      "pin": "62ef698d3290",
+      "tip": "62ef698d32900aa9b4869bc8bf246d1370ca75f2",
+      "lock_sha256": "f678682a9eec26b75d740615394c6b1f8c23e819893c82b1b76b925254d971bc",
+      "note": "AAR producer built once from the frozen tree"
     }
   ],
   "child_runs": [],
@@ -1709,8 +1709,8 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "8bcf37da0c2d8567574bcb273d5405bab1b8e59c",
-      "pin": "8bcf37da0c2d8567574bcb273d5405bab1b8e59c",
+      "tip": "3c2a7eee8b3fc3b18b15dd20bde787b7c6b2bd40",
+      "pin": "3c2a7eee8b3fc3b18b15dd20bde787b7c6b2bd40",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-12",
