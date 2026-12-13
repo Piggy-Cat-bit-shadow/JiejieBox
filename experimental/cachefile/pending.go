@@ -24,6 +24,33 @@ type pendingWrites struct {
 	size           int
 }
 
+// merge folds a batch that could not be written back into the pending one, so the next flush retries it.
+func (p *pendingWrites) merge(other *pendingWrites) {
+	if other == nil || other.count == 0 {
+		return
+	}
+	for key, entry := range other.dnsCache {
+		p.dnsCache[key] = entry
+	}
+	for key := range other.rdrc {
+		p.rdrc[key] = struct{}{}
+	}
+	for address, domain := range other.fakeIPDomain {
+		p.fakeIPDomain[address] = domain
+	}
+	for domain, address := range other.fakeIPAddress4 {
+		p.fakeIPAddress4[domain] = address
+	}
+	for domain, address := range other.fakeIPAddress6 {
+		p.fakeIPAddress6[domain] = address
+	}
+	if other.fakeIPMetadata != nil {
+		p.fakeIPMetadata = other.fakeIPMetadata
+	}
+	p.count += other.count
+	p.size += other.size
+}
+
 func newPendingWrites() *pendingWrites {
 	return &pendingWrites{
 		dnsCache:       make(map[saveCacheKey]saveDNSCacheEntry),
@@ -83,14 +110,16 @@ func (c *CacheFile) flush() error {
 	err := c.update(func(tx *bbolt.Tx) error {
 		return c.writePending(tx, writing)
 	})
+	c.pendingAccess.Lock()
 	if err != nil {
-		// The batch is gone: `pending` was replaced above and `writing` is dropped here, so a
-		// failed flush LOSES the staged writes rather than retrying them. That is why the error
-		// has to reach the caller instead of only the log - see
-		// `CacheFile.FakeIPSaveMetadata`, whose caller re-derives the batch it needs.
+		// The batch is RETAINED, not dropped. A flush that failed because the file was momentarily unwritable used to
+		// discard everything it had staged - the allocation was already handed to an application, so losing the
+		// mapping means the next process cannot recover that address (upstream made the same change in 936a7bcd2).
+		// Merging back is safe: `pending` may have received writes while this batch was being written, and a repeated
+		// key carries the same value.
+		c.pending.merge(writing)
 		c.logger.Warn("save cache: ", err)
 	}
-	c.pendingAccess.Lock()
 	c.writing = nil
 	c.pendingAccess.Unlock()
 	return err

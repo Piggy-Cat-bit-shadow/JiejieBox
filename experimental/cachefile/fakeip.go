@@ -192,8 +192,10 @@ func putFakeIPMetadata(tx *bbolt.Tx, metadata *adapter.FakeIPMetadata) error {
 
 func (c *CacheFile) FakeIPStore(address netip.Addr, domain string) error {
 	c.queueFakeIP(address, domain)
-	c.Flush()
-	return nil
+	// Report the write. The allocation has already been handed to an application by the time this runs, so a caller
+	// that is told "stored" when the mapping never reached the disk cannot recover - and the batch is retained by
+	// flush() for the next attempt either way.
+	return c.flush()
 }
 
 func (c *CacheFile) FakeIPStoreAsync(address netip.Addr, domain string, logger logger.Logger) {
