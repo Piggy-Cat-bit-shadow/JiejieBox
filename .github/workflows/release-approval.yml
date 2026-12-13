@@ -108,10 +108,15 @@ jobs:
         run: |
           set -euo pipefail
           evidence='[]'
-          # The two gates that must already be green at the exact candidate: the source gate and the
-          # release-tooling gate. A green from another commit, or from before the candidate existed,
-          # is not evidence for this candidate.
-          for workflow in verify.yml release-contract-verify.yml; do
+          # The gates that must already be green at the exact candidate: the source gate, the
+          # release-tooling gate, and the Darwin native UoT contract. A green from another commit,
+          # or from before the candidate existed, is not evidence for this candidate.
+          #
+          # native-macos.yml is here because Verify runs on ubuntu-latest and never compiles the
+          # Darwin profile: without it, the only place the pinned Cronet engine met the in-place UoT
+          # write header was the release build itself, and two formal runs died there after an
+          # approval that could not see the failure (49123177928, 49134014954).
+          for workflow in verify.yml release-contract-verify.yml native-macos.yml; do
             row="$(gh run list --workflow "$workflow" --commit "$CANDIDATE" --limit 50 \
               --json databaseId,headSha,conclusion \
               --jq '[.[] | select(.headSha == "'"$CANDIDATE"'" and .conclusion == "success")][0] | if . == null then "" else "\(.databaseId) \(.headSha)" end')"

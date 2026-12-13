@@ -1,0 +1,69 @@
+name: macOS native UoT contract
+
+# The Darwin profile's Naive UoT tests, run at a candidate BEFORE a release is approved.
+#
+# # Why this workflow exists
+#
+# `Verify` runs on ubuntu-latest. It builds the root package and `transport/http` under
+# DEFAULT_BUILD_TAGS_OTHERS, but it never compiles the Darwin profile: `with_naive_outbound` links
+# the pinned Cronet archive and needs CGO plus a macOS toolchain. So the one place where the pinned
+# engine and the in-place UoT write header meet - `protocol/naive`'s native tests - only ran inside
+# the release build itself. Two formal `Kernel release` runs (49123177928, 49134014954) reached
+# `stage`/`publish` as skipped only because those tests panicked, after an approval that had no way
+# to see them.
+#
+# This workflow closes that window cheaply: one macOS runner, one package, the two native UoT
+# cases, `-count=3` because they exercise a real engine and a timing-sensitive lifecycle. It builds
+# nothing else and publishes nothing.
+#
+# `release-approval.yml` requires a completed success of THIS workflow at the candidate, so an
+# approval record cannot be written while these tests are red or unrun.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-macos-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  select-runner:
+    name: select the macOS runner
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runner: ${{ steps.select.outputs.runner }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: select the Apple runner
+        id: select
+        env:
+          GH_TOKEN: ${{ secrets.APPLE_RUNNER_TOKEN }}
+        run: ./scripts/ci/apple-runner.sh
+
+  naive-uot:
+    name: Naive UoT native contract
+    needs: select-runner
+    runs-on: ${{ fromJSON(needs.select-runner.outputs.runner) }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: the UoT write contract under the shipped Darwin profile
+        run: |
+          set -euo pipefail
+          # The same target and tags `client-macos.yml` compiles the product with. CGO must be ON:
+          # with_naive_outbound links the pinned Cronet static library.
+          export GOOS=darwin GOARCH=arm64 CGO_ENABLED=1
+          echo "target: $GOOS/$GOARCH CGO_ENABLED=$CGO_ENABLED (host: $(go env GOHOSTOS)/$(go env GOHOSTARCH))"
+          echo "tags: $(cat release/DEFAULT_BUILD_TAGS)"
+          go test -tags "$(cat release/DEFAULT_BUILD_TAGS)" -count=3 -timeout 25m -v \
+            -run 'TestUoTFirstDialStartsThePrimaryEngineOnceAndIdleReleaseTearsItDown|TestARealTCPFlowAndARealUoTSessionBothCarryBytes' \
+            ./protocol/naive/
+          echo "PASS: the native UoT write contract holds at this commit"
