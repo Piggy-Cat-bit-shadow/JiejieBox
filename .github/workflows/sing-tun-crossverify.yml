@@ -98,6 +98,32 @@ jobs:
             tail -n 5 probe.log
           fi
 
+      - name: Native utun case with the runner's sudo (macOS hosted)
+        if: runner.os == 'macOS'
+        working-directory: sing-tun
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The self-hosted Mac refused connect() on the utun control socket as an unprivileged user. A GitHub-hosted
+          # macOS runner allows passwordless sudo, so the same subtest is built here and run privileged: it must open a
+          # real utun and carry a UDP flow, or report the exact system error it hit.
+          go test -c -o /tmp/singtun-native.test . >native-build.log 2>&1
+          if sudo -n /tmp/singtun-native.test \
+              -test.run 'TestGoKernelPacketWriteAfterClose/gso=false/memory=false/ipv6=false' \
+              -test.v -test.timeout 600s 2>&1 | tee native-privileged.log; then
+            grep -Eq '^--- PASS: TestGoKernelPacketWriteAfterClose ' native-privileged.log \
+              || { echo "FAIL: the privileged run did not report the native case as passed" >&2; exit 1; }
+            echo "PASS: a real utun opened and the UDP flow ran under sudo on the hosted Mac"
+          else
+            status=$?
+            if grep -Eq 'operation not permitted|not permitted|Permission denied' native-privileged.log; then
+              echo "EXTERNAL: the host refused the utun even privileged:" >&2
+              grep -E 'Connect|utun|not permitted|denied' native-privileged.log | tail -n 5 >&2
+              exit 2
+            fi
+            exit "$status"
+          fi
+
       - name: Run the fork's suite
         if: steps.capability.outputs.device-capable == 'true'
         working-directory: sing-tun
@@ -119,6 +145,8 @@ jobs:
           path: |
             sing-tun/suite.log
             sing-tun/probe.log
+            sing-tun/native-privileged.log
+            sing-tun/native-build.log
           if-no-files-found: warn
 
   # The Darwin arm of T06 does not need a TUN device: the park/timer work is exercised by unit tests over the
