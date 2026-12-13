@@ -289,3 +289,47 @@ func TestActiveInboundStopsBecauseThePeerIsStarved(t *testing.T) {
 	require.Less(t, lastInboundCount, int64(128),
 		"a peer that receives no ACKs must not be able to keep sending indefinitely")
 }
+
+// TestForwardedInboundKeepsTheConnectionAliveAndDroppedInboundDoesNot is the control pair for the refresh claim.
+//
+// The single-scenario assertion can only show that the close follows the last inbound packet by about one idle timeout.
+// That is consistent with two different explanations: the client's idle timer was refreshed by the traffic it received,
+// or the relay's own bookkeeping delayed the close. This pair separates them - same stand, same config, same sending
+// loop, and the only difference is whether the relay forwards the server's datagrams or drops them after counting.
+func TestForwardedInboundKeepsTheConnectionAliveAndDroppedInboundDoesNot(t *testing.T) {
+	idleTimeout := 3 * time.Second
+	measure := func(dropInbound bool) (exitAt time.Duration, inbound int64, err error) {
+		stand := startLivenessStand(t, idleTimeout, 0, 200*time.Millisecond)
+		if dropInbound {
+			stand.relay.dropIn.Store(true)
+		}
+		fillDatagramQueue(t, stand.client)
+		stand.relay.dropOut.Store(true)
+		start := time.Now()
+		for time.Since(start) < 20*time.Second {
+			if err = stand.client.SendDatagram(make([]byte, 1000)); err != nil {
+				exitAt = time.Since(start)
+				return exitAt, stand.relay.inbound.Load(), err
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		return 0, stand.relay.inbound.Load(), nil
+	}
+
+	forwardedAt, forwardedInbound, forwardedErr := measure(false)
+	droppedAt, droppedInbound, droppedErr := measure(true)
+	t.Logf("forwarded: exit=%v inbound=%d err=%v", forwardedAt.Round(time.Millisecond), forwardedInbound, forwardedErr)
+	t.Logf("dropped:   exit=%v inbound=%d err=%v", droppedAt.Round(time.Millisecond), droppedInbound, droppedErr)
+
+	require.Error(t, forwardedErr, "the forwarded run must still close; an unbounded wait would hang here")
+	require.Error(t, droppedErr, "the dropped run must still close")
+	require.Greater(t, forwardedInbound, int64(0), "the relay must have received inbound traffic in both runs")
+	require.Greater(t, droppedInbound, int64(0), "the relay must have received inbound traffic in both runs")
+
+	// The refreshed run lives about one idle timeout after its last inbound packet; the dropped run has no inbound the
+	// client can see at all, so it cannot be anchored later than the start. A quarter of an idle timeout is a wide
+	// margin that still separates the two explanations.
+	require.Greater(t, forwardedAt, droppedAt+idleTimeout/4,
+		"traffic the client received must keep it alive longer than traffic it never saw (forwarded %v vs dropped %v)",
+		forwardedAt.Round(time.Millisecond), droppedAt.Round(time.Millisecond))
+}
