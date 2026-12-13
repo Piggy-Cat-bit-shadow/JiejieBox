@@ -807,7 +807,12 @@ func (c *http3StreamConn) CloseWrite() error {
 }
 
 func (c *http3StreamConn) Close() error {
-	c.closed.Store(true)
+	// Idempotent: a second Close must not CancelRead and FIN a stream that is already gone. close is called from the
+	// caller's defer and from the error path, so a double close is the normal case, not an exceptional one - and the
+	// second one would turn an orderly FIN into a reset.
+	if c.closed.Swap(true) {
+		return nil
+	}
 	c.stream.SetWriteDeadline(time.Now())
 	c.writeAccess.Lock()
 	defer c.writeAccess.Unlock()
@@ -842,6 +847,9 @@ func (c *http3StreamConn) NeedAdditionalReadDeadline() bool {
 type http3RequestDatagramStream struct {
 	stream           *http3.RequestStream
 	datagramsEnabled bool
+	// closed makes Close idempotent, for the same reason http3StreamConn needs it: the capsule path defers Close and
+	// the error paths call it too, and a second CancelRead/Close would reset a stream that is already finished.
+	closed atomic.Bool
 	// writeAccess serializes Write against Close, for the same reason
 	// http3StreamConn.writeAccess does.
 	//
@@ -871,6 +879,9 @@ func (s *http3RequestDatagramStream) Write(p []byte) (int, error) {
 }
 
 func (s *http3RequestDatagramStream) Close() error {
+	if s.closed.Swap(true) {
+		return nil
+	}
 	s.stream.SetWriteDeadline(time.Now())
 	s.writeAccess.Lock()
 	defer s.writeAccess.Unlock()
