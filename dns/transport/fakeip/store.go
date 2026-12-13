@@ -654,7 +654,25 @@ func (s *Store) Create(domain string, isIPv6 bool) (netip.Addr, error) {
 		return netip.Addr{}, E.New("the IPv4 fakeip range ", s.inet4Range,
 			" has no issuable address; it must contain more than one address")
 	}
-	s.storage.FakeIPStoreAsync(address, domain, s.logger)
+	// The mapping MUST be durable before Create returns. The address is already being handed to the
+	// application that asked for it, and a client holds the answer for a DNS TTL that spans a daemon
+	// restart, so a mapping that only exists in the cache file's in-memory pending batch is lost by
+	// an exit before the background flush - the address then survives only as a cursor reservation
+	// that stops it being re-issued, and the domain it stood for is unrecoverable.
+	//
+	// This is the other half of upstream 936a7bcd2 ("persist FakeIP records synchronously ... retain
+	// failed cache flushes"). The fork had absorbed the retention half (CacheFile.flush merges a
+	// failed batch back) but still queued the mapping with FakeIPStoreAsync, so the retention was
+	// only reachable from Close. Measured by
+	// TestAMappingCreatedBeforeAnAbnormalExitSurvivesARestart: with the async call the restarted
+	// store finds no mapping; with this call it finds the same domain.
+	//
+	// The write is one bbolt transaction and Create already serialises on addressAccess, so the
+	// per-allocation cost is a commit, not a lost allocation.
+	err := s.storage.FakeIPStore(address, domain)
+	if err != nil {
+		return netip.Addr{}, E.Cause(err, "store fakeip record")
+	}
 	// The per-address set exists only to keep skipProtected from landing on a live mapping, and
 	// skipProtected only runs when there is inherited issuance to step around. Recording it on an
 	// unprotected store would add one hash entry per address for a lookup nobody performs - the normal
