@@ -348,21 +348,39 @@ func (c *CacheFile) FakeIPLoadCommittedDomain(domain string, isIPv6 bool) (netip
 }
 
 // FakeIPLoadStagedDomain answers only from the batches that have not reached the database (pending,
-// and the batch a flush is currently writing). It exists so the store can distinguish "a previous
-// write failed and is waiting to be retried" from "already committed": the staged mapping must be
-// written again before Create may report success for it.
+// and the batch a flush is currently writing). `loaded` is true for a staged entry even when its
+// address is invalid: an invalid address is queueFakeIP's tombstone for a domain whose mapping was
+// replaced, and the store must be able to tell that tombstone from "no staged entry at all". It
+// exists so the store can distinguish "a previous write failed and is waiting to be retried" from
+// "already committed": the staged mapping must be written again before Create may report success.
 func (c *CacheFile) FakeIPLoadStagedDomain(domain string, isIPv6 bool) (netip.Addr, bool) {
 	c.pendingAccess.RLock()
 	defer c.pendingAccess.RUnlock()
 	if address, loaded := c.pending.fakeIPAddress(domain, isIPv6); loaded {
-		return address, address.IsValid()
+		return address, true
 	}
 	if c.writing != nil {
 		if address, loaded := c.writing.fakeIPAddress(domain, isIPv6); loaded {
-			return address, address.IsValid()
+			return address, true
 		}
 	}
 	return netip.Addr{}, false
+}
+
+// FakeIPLoadStagedAddress answers the staged forward entry for an address: the domain the pending
+// batch has already reassigned it to, if any.
+func (c *CacheFile) FakeIPLoadStagedAddress(address netip.Addr) (string, bool) {
+	c.pendingAccess.RLock()
+	defer c.pendingAccess.RUnlock()
+	if domain, loaded := c.pending.fakeIPDomain[address]; loaded {
+		return domain, true
+	}
+	if c.writing != nil {
+		if domain, loaded := c.writing.fakeIPDomain[address]; loaded {
+			return domain, true
+		}
+	}
+	return "", false
 }
 
 func (c *CacheFile) FakeIPReset() error {

@@ -36,6 +36,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -213,6 +214,20 @@ func (s *r79StagedButFailedStorage) FakeIPLoadCommittedDomain(domain string, isI
 	return netip.Addr{}, false
 }
 
+func (s *r79StagedButFailedStorage) FakeIPLoadStagedDomain(domain string, isIPv6 bool) (netip.Addr, bool) {
+	if loader, ok := s.FakeIPStorage.(fakeIPStagedLoader); ok {
+		return loader.FakeIPLoadStagedDomain(domain, isIPv6)
+	}
+	return netip.Addr{}, false
+}
+
+func (s *r79StagedButFailedStorage) FakeIPLoadStagedAddress(address netip.Addr) (string, bool) {
+	if loader, ok := s.FakeIPStorage.(fakeIPStagedLoader); ok {
+		return loader.FakeIPLoadStagedAddress(address)
+	}
+	return "", false
+}
+
 // TestR79RetryCannotReturnAnUncommittedMapping: after FakeIPStore failed, a retry for the same domain
 // must not answer success from the staged-only state. It either retries the write (and that write may
 // succeed) or reports the failure again; a nil error here promises durability a restart cannot honour.
@@ -257,6 +272,20 @@ func (s *r79FailOnceStorage) FakeIPLoadCommittedDomain(domain string, isIPv6 boo
 	return netip.Addr{}, false
 }
 
+func (s *r79FailOnceStorage) FakeIPLoadStagedDomain(domain string, isIPv6 bool) (netip.Addr, bool) {
+	if loader, ok := s.FakeIPStorage.(fakeIPStagedLoader); ok {
+		return loader.FakeIPLoadStagedDomain(domain, isIPv6)
+	}
+	return netip.Addr{}, false
+}
+
+func (s *r79FailOnceStorage) FakeIPLoadStagedAddress(address netip.Addr) (string, bool) {
+	if loader, ok := s.FakeIPStorage.(fakeIPStagedLoader); ok {
+		return loader.FakeIPLoadStagedAddress(address)
+	}
+	return "", false
+}
+
 // TestR79ARetryWritesTheStagedMappingAgain is the successful half: when the storage recovers, the
 // second Create must re-issue the SAME staged mapping to the storage (not allocate another address
 // and not return success without writing) before it reports success.
@@ -277,4 +306,109 @@ func TestR79ARetryWritesTheStagedMappingAgain(t *testing.T) {
 	require.Equal(t, address, storage.lastAddress,
 		"the retry wrote a different address from the one that was staged")
 	require.Equal(t, "r79-recover.example", storage.lastDomain)
+}
+
+// TestR79AStagedTombstoneShadowsTheCommittedDomain is the third R79 counterexample: under wrap the
+// same address A is rebound from old.example to new.example, the write fails, and the staged rebind
+// already makes Lookup(A) answer new.example. A later Create(old.example) must not take the
+// committed reverse record (old.example -> A) at face value: the address no longer belongs to it, so
+// that is not a success it may report. It has to re-write (which fails here) or fail.
+func TestR79AStagedTombstoneShadowsTheCommittedDomain(t *testing.T) {
+	cacheContext, closeCache := openRestartCacheFile(t, filepath.Join(t.TempDir(), "cache.db"))
+	defer closeCache()
+	store := NewStore(cacheContext, logger.NOP(), netip.MustParsePrefix("198.18.0.0/30"), netip.Prefix{}, WithExhaustionPolicy(ExhaustionWrap))
+	require.NoError(t, store.Start())
+	const oldDomain, newDomain = "old.example", "new.example"
+	address, err := store.Create(oldDomain, false)
+	require.NoError(t, err)
+	store.storage = &r79StagedButFailedStorage{store.storage}
+	_, err = store.Create(newDomain, false)
+	require.ErrorContains(t, err, "forced write failure")
+	owner, loaded := store.Lookup(address)
+	require.True(t, loaded)
+	require.Equal(t, newDomain, owner, "the pending rebind must already shadow the old forward entry")
+	_, err = store.Create(oldDomain, false)
+	require.Error(t, err, "returning the old committed address succeeds while its forward lookup already names %s", newDomain)
+}
+
+// TestR79AStagedRemapShadowsTheCommittedAddress is the reverse-direction shadow: a staged write has
+// moved the DOMAIN to a new address B while bbolt still says old.example -> A. Create must not hand
+// out A from the committed record; it has to write B (which succeeds here) and report B.
+func TestR79AStagedRemapShadowsTheCommittedAddress(t *testing.T) {
+	cacheContext, closeCache := openRestartCacheFile(t, filepath.Join(t.TempDir(), "cache.db"))
+	defer closeCache()
+	store := NewStore(cacheContext, logger.NOP(), netip.MustParsePrefix("198.18.0.0/29"), netip.Prefix{})
+	require.NoError(t, store.Start())
+	addressA, err := store.Create("remap-old.example", false)
+	require.NoError(t, err)
+	addressB, err := store.Create("remap-other.example", false)
+	require.NoError(t, err)
+	require.NotEqual(t, addressA, addressB)
+	// Stage a remap of the old domain to B without flushing it.
+	store.storage.FakeIPStoreAsync(addressB, "remap-old.example", logger.NOP())
+
+	address, err := store.Create("remap-old.example", false)
+	require.NoError(t, err, "the staged remap could not be written")
+	require.Equal(t, addressB, address,
+		"Create returned the stale committed %v although a staged write had moved the domain to %v", addressA, addressB)
+	owner, loaded := store.Lookup(addressB)
+	require.True(t, loaded)
+	require.Equal(t, "remap-old.example", owner)
+}
+
+// TestR79AConcurrentRetryNeverReportsAFalseSuccess runs the retry of a failed write from two
+// goroutines. Both must report the failure; neither may turn the staged state into a success, and
+// -race must see no unsynchronised access. Repeated so a scheduler-dependent interleaving is not a
+// single lucky pass.
+func TestR79AConcurrentRetryNeverReportsAFalseSuccess(t *testing.T) {
+	for iteration := range 12 {
+		cacheContext, closeCache := openRestartCacheFile(t, filepath.Join(t.TempDir(), "cache.db"))
+		store := NewStore(cacheContext, logger.NOP(), netip.MustParsePrefix("198.18.0.0/30"), netip.Prefix{}, WithExhaustionPolicy(ExhaustionWrap))
+		require.NoError(t, store.Start())
+		store.storage = &r79StagedButFailedStorage{store.storage}
+		const domain = "r79-concurrent.example"
+		errors := make([]error, 2)
+		var wait sync.WaitGroup
+		wait.Add(len(errors))
+		for index := range errors {
+			go func(index int) {
+				defer wait.Done()
+				_, errors[index] = store.Create(domain, false)
+			}(index)
+		}
+		wait.Wait()
+		for index, err := range errors {
+			require.Error(t, err, "iteration %d goroutine %d: a concurrent Create reported success for a mapping whose write failed", iteration, index)
+		}
+		closeCache()
+	}
+}
+
+// TestR79ARecoveredStorageRewritesTheShadowedMapping is the recovery half of the tombstone case: the
+// storage comes back after the failed rebind, and Create must perform a real write (attempt count
+// grows) instead of returning the stale committed address; whichever address it returns is then the
+// one the forward lookup names.
+func TestR79ARecoveredStorageRewritesTheShadowedMapping(t *testing.T) {
+	cacheContext, closeCache := openRestartCacheFile(t, filepath.Join(t.TempDir(), "cache.db"))
+	defer closeCache()
+	store := NewStore(cacheContext, logger.NOP(), netip.MustParsePrefix("198.18.0.0/30"), netip.Prefix{}, WithExhaustionPolicy(ExhaustionWrap))
+	require.NoError(t, store.Start())
+	const oldDomain, newDomain = "recover-old.example", "recover-new.example"
+	address, err := store.Create(oldDomain, false)
+	require.NoError(t, err)
+	storage := &r79FailOnceStorage{FakeIPStorage: store.storage, failures: 1}
+	store.storage = storage
+	_, err = store.Create(newDomain, false)
+	require.ErrorContains(t, err, "forced write failure")
+	owner, loaded := store.Lookup(address)
+	require.True(t, loaded)
+	require.Equal(t, newDomain, owner)
+
+	rewritten, err := store.Create(oldDomain, false)
+	require.NoError(t, err, "the recovered storage could not write the shadowed mapping again")
+	require.Equal(t, 2, storage.attempts,
+		"Create returned a committed address without writing again after the staged rebind shadowed it")
+	owner, loaded = store.Lookup(rewritten)
+	require.True(t, loaded)
+	require.Equal(t, oldDomain, owner, "the address Create returned is not the one the rewrite made current")
 }

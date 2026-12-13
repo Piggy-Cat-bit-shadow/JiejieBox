@@ -530,21 +530,75 @@ type fakeIPCommittedLoader interface {
 }
 
 type fakeIPStagedLoader interface {
-	FakeIPLoadStagedDomain(domain string, isIPv6 bool) (netip.Addr, bool)
+	// FakeIPLoadStagedDomain returns the staged reverse entry for domain. loaded is true whenever a
+	// staged entry exists, including a tombstone (an invalid address) that supersedes the committed
+	// record; the caller checks IsValid itself.
+	FakeIPLoadStagedDomain(domain string, isIPv6 bool) (address netip.Addr, loaded bool)
+	// FakeIPLoadStagedAddress returns the staged forward entry for address, so the store can tell that
+	// a rebind has already assigned this address to a different domain.
+	FakeIPLoadStagedAddress(address netip.Addr) (domain string, loaded bool)
 }
 
-// loadCommittedDomain answers what a process that opened the same storage now would find.
+// loadCommittedDomain answers what a process that opened the same storage now would find - but only
+// while a staged write has not superseded that record. A committed reverse entry can be stale two
+// ways, and both make it wrong to report the address as a success for this domain:
+//
+//   - the address has been reassigned to another domain (a rebind, and the tombstone written for the
+//     old owner), so `Lookup(address)` already answers the other domain;
+//   - the domain itself has a newer staged reverse entry - another address, or a tombstone - so the
+//     bbolt record is not the current answer any more.
+//
+// In both cases the committed record is "not current", Create falls through to the retry/allocate
+// path, and no success is reported from a mapping the staged state has already replaced.
 func (s *Store) loadCommittedDomain(domain string, isIPv6 bool) (netip.Addr, bool) {
+	address, loaded := s.loadCommittedStorageDomain(domain, isIPv6)
+	if !loaded {
+		return netip.Addr{}, false
+	}
+	if s.committedIsShadowed(domain, isIPv6, address) {
+		return netip.Addr{}, false
+	}
+	return address, true
+}
+
+func (s *Store) loadCommittedStorageDomain(domain string, isIPv6 bool) (netip.Addr, bool) {
 	if loader, ok := s.storage.(fakeIPCommittedLoader); ok {
 		return loader.FakeIPLoadCommittedDomain(domain, isIPv6)
 	}
 	return s.storage.FakeIPLoadDomain(domain, isIPv6)
 }
 
-// loadStagedDomain answers what is retained but not yet durable.
+func (s *Store) committedIsShadowed(domain string, isIPv6 bool, address netip.Addr) bool {
+	if loader, ok := s.storage.(fakeIPStagedLoader); ok {
+		if owner, found := loader.FakeIPLoadStagedAddress(address); found && owner != domain {
+			return true
+		}
+		if stagedAddress, found := loader.FakeIPLoadStagedDomain(domain, isIPv6); found && stagedAddress != address {
+			return true
+		}
+		return false
+	}
+	// A storage without the split view: the pending-aware lookups still expose a rebind (forward
+	// ownership) and a newer address. A tombstone is indistinguishable from absence there, but
+	// queueFakeIP writes a tombstone only when the address is reassigned, which the forward check
+	// already sees.
+	if owner, ownerLoaded := s.storage.FakeIPLoad(address); ownerLoaded && owner != domain {
+		return true
+	}
+	if stagedAddress, stagedLoaded := s.storage.FakeIPLoadDomain(domain, isIPv6); stagedLoaded && stagedAddress != address {
+		return true
+	}
+	return false
+}
+
+// loadStagedDomain answers what is retained but not yet durable, as an address Create may retry.
 func (s *Store) loadStagedDomain(domain string, isIPv6 bool) (netip.Addr, bool) {
 	if loader, ok := s.storage.(fakeIPStagedLoader); ok {
-		return loader.FakeIPLoadStagedDomain(domain, isIPv6)
+		address, loaded := loader.FakeIPLoadStagedDomain(domain, isIPv6)
+		if !loaded || !address.IsValid() {
+			return netip.Addr{}, false
+		}
+		return address, true
 	}
 	return s.storage.FakeIPLoadDomain(domain, isIPv6)
 }
