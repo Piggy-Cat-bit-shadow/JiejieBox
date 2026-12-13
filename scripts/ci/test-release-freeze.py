@@ -554,7 +554,7 @@ def case_diverged_fails_closed():
 
 
 def case_controlled_divergence_is_reported_not_fatal():
-    """A pin whose entry DECLARES a rewritten line may diverge without failing the release.
+    """A pin whose entry DECLARES a rewritten line AND whose archive resolves may diverge.
 
     The cronet publish line (`go`) is rewritten every time the next generation is built: the
     pinned publish commit stops being an ancestor of the branch tip while the pin is still the
@@ -562,40 +562,60 @@ def case_controlled_divergence_is_reported_not_fatal():
     Chromium toolchain, or stop checking - and the pin is exactly the thing `controlled` says
     preparation must not move.
 
-    The declaration is per ENTRY (`rewritten_line: true`), not per policy: `controlled` also
-    covers pins that are never rewritten, and the second half of this case proves such a pin
-    still fails closed. It is reported, `apply` still refuses it, `verify` still proves the tree
-    and the lock agree, and `snapshot` freezes the generation the tree actually builds.
+    The exemption is narrow by construction, and each half has its own negative control:
+      * the declaration is per ENTRY (`rewritten_line: true`), not per policy, because
+        `controlled` also covers pins that are never rewritten (wireguard-go);
+      * the declaration is only usable with its evidence - the `archived_ref` must resolve to the
+        commit the tree pins. A missing declaration, a missing archive row, and an archive row
+        pointing at another commit each still fail closed.
     """
-    fixture = Fixture()
-    try:
+    archive_ref = "refs/tags/archive/pin-444444444444"
+    archive_sha = full("444444444444")
+
+    def manifest_with(declare=True, keep_policy=True):
+        fixture = Fixture()
         manifest_path = os.path.join(fixture.repo, "release", "dependencies.json")
         with open(manifest_path, "r", encoding="utf-8") as handle:
             manifest = json.load(handle)
         for row in manifest["go_modules"]:
             if row["module"] in ("github.com/sagernet/cronet-go",
                                  "github.com/sagernet/cronet-go/all"):
-                row["policy"] = "controlled"
-                row["rewritten_line"] = True
+                if keep_policy:
+                    row["policy"] = "controlled"
+                if declare:
+                    row["rewritten_line"] = True
+                    row["archived_ref"] = archive_ref
         with open(manifest_path, "w", encoding="utf-8", newline="\n") as handle:
             json.dump(manifest, handle, indent=2)
             handle.write("\n")
+        return fixture
 
+    def append_archive(resolve_path, sha):
+        with open(resolve_path, "a", encoding="utf-8", newline="\n") as handle:
+            handle.write("Piggy-Cat-bit-shadow/cronet-go\t%s\t%s\n" % (archive_ref, sha))
+
+    def diverged_resolution(fixture):
         tip = "7" * 11 + "d"
-        resolve = fixture.write_resolution(
+        return fixture.write_resolution(
             {"github.com/sagernet/cronet-go": tip,
              "github.com/sagernet/cronet-go/all": tip},
             statuses={"github.com/sagernet/cronet-go": "diverged",
                       "github.com/sagernet/cronet-go/all": "diverged"})
+
+    # 1. declared + archived correctly: reported, never fatal.
+    fixture = manifest_with()
+    try:
+        resolve = diverged_resolution(fixture)
+        append_archive(resolve, archive_sha)
         before_root = fixture.read("go.mod")
 
         result = fixture.run("check", "--resolve", resolve, expect=0)
-        check("controlled-diverged: check passes and still reports the row",
+        check("rewritten-line: check passes and still reports the row",
               "DIVERGED" in result.stdout and "github.com/sagernet/cronet-go" in result.stdout,
               result.stdout[-600:])
 
         result = fixture.run("apply", "--resolve", resolve, expect=1)
-        check("controlled-diverged: apply still refuses to move it",
+        check("rewritten-line: apply still refuses to move it",
               fixture.read("go.mod") == before_root, result.stdout[-400:])
 
         lock = os.path.join(fixture.dir, "lock.json")
@@ -604,34 +624,50 @@ def case_controlled_divergence_is_reported_not_fatal():
             data = json.load(handle)
         frozen = [row for row in data["go_modules"]
                   if row["module"] == "github.com/sagernet/cronet-go"]
-        check("controlled-diverged: the lock keeps the generation the tree builds",
+        check("rewritten-line: the lock keeps the generation the tree builds",
               frozen and frozen[0]["pinned"] == "444444444444",
               str(frozen))
+    finally:
+        fixture.cleanup()
 
-        # The narrowing this case exists for: `controlled` ALONE is not an exemption. wireguard-go
-        # is controlled and never rewritten; a fork that diverged there needs a human merge, and
-        # the tool must still say so.
-        fixture2 = Fixture()
-        try:
-            manifest2_path = os.path.join(fixture2.repo, "release", "dependencies.json")
-            with open(manifest2_path, "r", encoding="utf-8") as handle:
-                manifest2 = json.load(handle)
-            for row in manifest2["go_modules"]:
-                if row["module"] == "github.com/metacubex/utls":
-                    row["policy"] = "controlled"
-            with open(manifest2_path, "w", encoding="utf-8", newline="\n") as handle:
-                json.dump(manifest2, handle, indent=2)
-                handle.write("\n")
-            tip2 = "8" * 11 + "c"
-            resolve2 = fixture2.write_resolution(
-                {"github.com/metacubex/utls": tip2},
-                statuses={"github.com/metacubex/utls": "diverged"})
-            result = fixture2.run("check", "--resolve", resolve2, expect=1)
-            check("controlled-without-declaration: divergence still fails closed",
-                  "DIVERGED" in result.stdout and "github.com/metacubex/utls" in result.stdout,
-                  result.stdout[-600:])
-        finally:
-            fixture2.cleanup()
+    # 2. a controlled pin with NO declaration still fails closed (the wireguard-go shape).
+    fixture = manifest_with(declare=False)
+    try:
+        resolve = diverged_resolution(fixture)
+        append_archive(resolve, archive_sha)
+        result = fixture.run("check", "--resolve", resolve, expect=1)
+        check("rewritten-line: controlled without a declaration still fails closed",
+              "DIVERGED" in result.stdout and "github.com/sagernet/cronet-go" in result.stdout,
+              result.stdout[-600:])
+    finally:
+        fixture.cleanup()
+
+    # 3. declared, but no archive row was resolved: the evidence is missing, so no exemption.
+    fixture = manifest_with()
+    try:
+        resolve = diverged_resolution(fixture)
+        report = os.path.join(fixture.dir, "no-archive.json")
+        fixture.run("check", "--resolve", resolve, "--json", report, expect=1)
+        with open(report, "r", encoding="utf-8") as handle:
+            blocked = json.load(handle)
+        reasons = " ".join(row.get("reason", "") for row in blocked.get("release_blockers", []))
+        check("rewritten-line: a declaration whose archive did not resolve fails closed",
+              "archived_ref" in reasons and "does not resolve" in reasons, reasons)
+    finally:
+        fixture.cleanup()
+
+    # 4. declared, archive row present but pointing at ANOTHER commit: still fatal.
+    fixture = manifest_with()
+    try:
+        resolve = diverged_resolution(fixture)
+        append_archive(resolve, full("9" * 11 + "e"))
+        report = os.path.join(fixture.dir, "wrong-archive.json")
+        fixture.run("check", "--resolve", resolve, "--json", report, expect=1)
+        with open(report, "r", encoding="utf-8") as handle:
+            blocked = json.load(handle)
+        reasons = " ".join(row.get("reason", "") for row in blocked.get("release_blockers", []))
+        check("rewritten-line: an archive pointing at another commit fails closed",
+              "archived_ref" in reasons and "not the pinned" in reasons, reasons)
     finally:
         fixture.cleanup()
 

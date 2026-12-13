@@ -251,6 +251,13 @@ def targets(data):
     for entry in data.get("go_modules", []):
         out.append({"kind": "go", "name": entry["module"], "slug": entry["slug"],
                     "branch": entry["branch"], "policy": entry.get("policy", "update")})
+        # A declared rewrite exemption is only usable if its archive ref still points at the
+        # commit the tree pins: that is what keeps a force-pushed publish line's generation
+        # reachable. Resolve it in the same pass so `check` can decide, not just print it.
+        if entry.get("archived_ref"):
+            out.append({"kind": "archive", "name": entry["module"], "slug": entry["slug"],
+                        "branch": entry["archived_ref"],
+                        "policy": entry.get("policy", "update")})
     for entry in data.get("clients", []):
         out.append({"kind": "client", "name": entry["path"], "slug": entry["slug"],
                     "branch": entry["branch"], "policy": entry.get("policy", "update")})
@@ -265,17 +272,30 @@ def targets(data):
 
 
 def resolve_remote(slug, branch):
-    """The branch tip, via `git ls-remote`. None means the branch does not exist."""
-    result = run([GIT, "ls-remote", "https://github.com/%s.git" % slug, "refs/heads/%s" % branch],
-                 check=False)
+    """The tip of a branch or an explicit ref, via `git ls-remote`.
+
+    `branch` is normally a branch name; an entry that declares an `archived_ref` passes the full
+    `refs/tags/...` here instead, because the archived commit is what the release reuses and a tag
+    is the only thing that keeps a force-pushed publish line's commit reachable. An annotated tag
+    answers with two lines - the tag object and its peeled commit - and the peeled one is the
+    commit the pin names.
+    """
+    ref = branch if branch.startswith("refs/") else "refs/heads/%s" % branch
+    result = run([GIT, "ls-remote", "https://github.com/%s.git" % slug, ref], check=False)
     if result.returncode != 0:
         raise EnvironmentError_("ls-remote %s %s failed: %s"
-                                % (slug, branch, result.stderr.strip()))
+                                % (slug, ref, result.stderr.strip()))
+    direct = None
+    peeled = None
     for line in result.stdout.splitlines():
         fields = line.split()
-        if len(fields) == 2 and fields[1] == "refs/heads/%s" % branch:
-            return fields[0]
-    return None
+        if len(fields) != 2:
+            continue
+        if fields[1] == ref:
+            direct = fields[0]
+        elif fields[1] == ref + "^{}":
+            peeled = fields[0]
+    return peeled or direct
 
 
 def write_resolve(path, rows):
@@ -484,6 +504,7 @@ def build_report(repo, data, resolution):
             "policy": entry.get("policy", "update"),
             "rewritten_line": bool(entry.get("rewritten_line")),
             "archived_ref": entry.get("archived_ref"),
+            "archived_sha": resolution.get((entry["slug"], entry.get("archived_ref"))),
             "version": pin.get("version"),
             "pinned": pin.get("sha"),
             "test_version": pin.get("test_version"),
@@ -594,7 +615,30 @@ def failures(report, allowed_policies=("update",)):
             # Only a pin whose own manifest entry declares the line is rewritten may report a
             # divergence instead of failing: `controlled` alone also covers pins that never move
             # (wireguard-go), and exempting those would hide a fork that really needs a merge.
+            #
+            # And the declaration is only usable with its evidence: the archived ref must resolve
+            # to the commit the tree pins. A missing ref, a ref that no longer exists, or a ref
+            # pointing at another commit all mean the generation the release claims to reuse is
+            # not actually reachable, so the exemption must not apply. The three states used to
+            # be indistinguishable because the ref was only written into the report.
             if row["relation"] == REL_DIVERGED and row.get("rewritten_line"):
+                pinned = row.get("pinned")
+                archived = row.get("archived_sha")
+                if not row.get("archived_ref"):
+                    problems.append(dict(row, reason="a rewritten publish line must declare "
+                                                     "archived_ref: the pinned generation has to "
+                                                     "stay reachable"))
+                    continue
+                if archived is None:
+                    problems.append(dict(row, reason="archived_ref %s does not resolve in %s"
+                                                     % (row.get("archived_ref"), row.get("slug"))))
+                    continue
+                if not pinned or not (archived == pinned or archived.startswith(pinned)
+                                      or pinned.startswith(archived)):
+                    problems.append(dict(row, reason="archived_ref %s resolves to %s, not the "
+                                                     "pinned %s"
+                                                     % (row.get("archived_ref"), archived, pinned)))
+                    continue
                 continue
             problems.append(row)
     for row in report["nested"]:
