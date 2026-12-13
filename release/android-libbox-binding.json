@@ -57,9 +57,9 @@
       },
       {
         "abi": "android/arm64",
-        "artifact": "android-core-arm64-legacy-9ac7f13b000cb1c2d02dcd2a903717d2cedea781",
+        "artifact": "android-core-arm64-legacy-a1099e5a68977ce3649286f203b46f8af7495ffe",
         "build_profile": "android-legacy",
-        "bytes": 26638705,
+        "bytes": 26635028,
         "file": "libbox-legacy.aar",
         "sha256": "f80023d46a73c45196e85be2f140577701c1fb30ce0c97a70dddfb3d6517c4f1",
         "variant": "android-legacy"
@@ -120,9 +120,9 @@
         },
         {
           "abi": "android/amd64",
-          "artifact": "android-core-x86_64-legacy-9ac7f13b000cb1c2d02dcd2a903717d2cedea781",
+          "artifact": "android-core-x86_64-legacy-a1099e5a68977ce3649286f203b46f8af7495ffe",
           "build_profile": "android-legacy",
-          "bytes": 28673371,
+          "bytes": 28666979,
           "file": "libbox-legacy.aar",
           "sha256": "94a3628219d19a283da4d652dd4108611e3f43d30054243246d626c997191488",
           "variant": "android-legacy"

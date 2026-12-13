@@ -1615,6 +1615,32 @@
       "tip": "62ef698d32900aa9b4869bc8bf246d1370ca75f2",
       "lock_sha256": "f678682a9eec26b75d740615394c6b1f8c23e819893c82b1b76b925254d971bc",
       "note": "the client lock, the binding and both ABIs verified on this pin set"
+    },
+    {
+      "workflow": "Android Core ARM64",
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "run_id": 49069637857,
+      "head_sha": "a1099e5a68977ce3649286f203b46f8af7495ffe",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49069637857",
+      "pin": "62ef698d3290",
+      "tip": "62ef698d32900aa9b4869bc8bf246d1370ca75f2",
+      "lock_sha256": "105153bbfa62f8cb51a6868681c5dd5e7dd63e5c66057700fa1cdf3b184220cd",
+      "note": "AAR producer built from the frozen H3-budget tree"
+    },
+    {
+      "workflow": "Android x86_64 core",
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "run_id": 49069668631,
+      "head_sha": "a1099e5a68977ce3649286f203b46f8af7495ffe",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49069668631",
+      "pin": "62ef698d3290",
+      "tip": "62ef698d32900aa9b4869bc8bf246d1370ca75f2",
+      "lock_sha256": "105153bbfa62f8cb51a6868681c5dd5e7dd63e5c66057700fa1cdf3b184220cd",
+      "note": "AAR producer built from the frozen H3-budget tree"
     }
   ],
   "child_runs": [],
