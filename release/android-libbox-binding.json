@@ -92,10 +92,10 @@
       "run_attempt": 1,
       "run_url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49069668631",
       "record": {
-        "artifact": "android-core-x86_64-records-9ac7f13b000cb1c2d02dcd2a903717d2cedea781",
+        "artifact": "android-core-x86_64-records-a1099e5a68977ce3649286f203b46f8af7495ffe",
         "bytes": 220,
         "file": "BUILD-RECORD.txt",
-        "sha256": "4926fdce6bd08bce01443db48620aab0e8e3225c362cc0f1c102c93c6e331cff"
+        "sha256": "3adb665185750974f2a8889f5143ebb03898d00fc7d842cce4a8eb9fa3525b44"
       },
       "provenance": {
         "artifact": "android-core-x86_64-records-a1099e5a68977ce3649286f203b46f8af7495ffe",
