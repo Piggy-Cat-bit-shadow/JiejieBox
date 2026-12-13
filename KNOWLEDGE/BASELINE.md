@@ -26,7 +26,7 @@
 | 模块 | pin | 说明 |
 |---|---|---|
 | `github.com/sagernet/sing` | `0f5cce423b37` | 内容合并：真实合并 `de294b3b5cc2`，behind 0 |
-| `github.com/sagernet/sing-tun` | `62ef698d3290` | 2026-12-13：合入读缓冲回收修复（按需求窗口定池 + 空闲回收走同一结算 + `park()` 待结算不阻塞）；T02/T06/T08 的读退避、停放等待与 offload 事实随之进入消费；behind 0 |
+| `github.com/sagernet/sing-tun` | `359c43697058` | 2026-12-13 阶段 3 一次前移（`62ef698d3290` → 本提交）：维护普查成为真门禁（17 个周期机制，删行与移行均红）；A2 的 deadline/flow-control 写用例改为等待停放屏障（修前 3/8 红，修后 20/20 与 15/15，性质是夹具而非产品）；A3 读池场景取消 `readpool_scenarios` tag 进默认构建，两夹具 LUID 不同且零串帧，5/5 轮全绿；A6 槽表量化（24 B/槽，65536 槽 1,968 KiB）；移植上游 `593170afb231` 的 system TCP NAT 回收（+11 行，红→绿 9/9）。behind 0 |
 | `github.com/sagernet/sing-quic` | `fc25c33986b6` | 内容合并：真实合并 `a512d1004402`，behind 0 |
 | `github.com/sagernet/quic-go` | `5dcec28705e3` | 内容合并（169 文件） |
 | `github.com/metacubex/utls` | `66ffa90de8c2` | behind 0，无需合并 |
