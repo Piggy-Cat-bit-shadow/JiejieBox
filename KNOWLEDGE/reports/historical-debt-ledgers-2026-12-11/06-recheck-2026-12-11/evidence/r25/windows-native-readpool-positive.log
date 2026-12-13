@@ -1,0 +1,54 @@
+# Windows native read-pool positives
+
+Command (from the sing-tun tree):
+
+    C:\Deepseek\.tools\go1.27.4\go\bin\go.exe test -count=1 -timeout 900s -v -run TestGoKernelPacketBatchIdle|TestTheReadPoolIsReleasedWhenTheDeviceCarriesNothing .
+
+candidate: sing-tun dev (see the ledger for the commit)
+host: Windows, real Wintun adapter, synthetic 203.0.113.x frames only (readFilter)
+elapsed: 76.9 s, exit 0
+
+---
+
+=== RUN   TestTheReadPoolIsReleasedWhenTheDeviceCarriesNothing
+--- PASS: TestTheReadPoolIsReleasedWhenTheDeviceCarriesNothing (1.57s)
+=== RUN   TestGoKernelPacketBatchIdle
+=== RUN   TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false
+=== RUN   TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false/ipv6=false/batch
+=== RUN   TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false/ipv6=false/connected
+=== RUN   TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false/ipv6=false/unconnected
+=== RUN   TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false/ipv6=false/socks-fqdn
+=== RUN   TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false/ipv6=true/batch
+=== RUN   TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false/ipv6=true/connected
+=== RUN   TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false/ipv6=true/unconnected
+=== RUN   TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false/ipv6=true/socks-fqdn
+=== RUN   TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false
+=== RUN   TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false/ipv6=false/batch
+=== RUN   TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false/ipv6=false/connected
+=== RUN   TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false/ipv6=false/unconnected
+=== RUN   TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false/ipv6=false/socks-fqdn
+=== RUN   TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false/ipv6=true/batch
+=== RUN   TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false/ipv6=true/connected
+=== RUN   TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false/ipv6=true/unconnected
+=== RUN   TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false/ipv6=true/socks-fqdn
+--- PASS: TestGoKernelPacketBatchIdle (74.07s)
+    --- PASS: TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false (37.07s)
+        --- PASS: TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false/ipv6=false/batch (6.06s)
+        --- PASS: TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false/ipv6=false/connected (5.77s)
+        --- PASS: TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false/ipv6=false/unconnected (3.83s)
+        --- PASS: TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false/ipv6=false/socks-fqdn (3.04s)
+        --- PASS: TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false/ipv6=true/batch (3.18s)
+        --- PASS: TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false/ipv6=true/connected (4.70s)
+        --- PASS: TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false/ipv6=true/unconnected (3.05s)
+        --- PASS: TestGoKernelPacketBatchIdle/mtu=1500/gso=false/mq=false/ipv6=true/socks-fqdn (4.97s)
+    --- PASS: TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false (37.00s)
+        --- PASS: TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false/ipv6=false/batch (6.06s)
+        --- PASS: TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false/ipv6=false/connected (5.30s)
+        --- PASS: TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false/ipv6=false/unconnected (4.20s)
+        --- PASS: TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false/ipv6=false/socks-fqdn (4.05s)
+        --- PASS: TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false/ipv6=true/batch (5.02s)
+        --- PASS: TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false/ipv6=true/connected (4.04s)
+        --- PASS: TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false/ipv6=true/unconnected (3.07s)
+        --- PASS: TestGoKernelPacketBatchIdle/mtu=65535/gso=false/mq=false/ipv6=true/socks-fqdn (4.70s)
+PASS
+ok  	github.com/sagernet/sing-tun	75.755s
