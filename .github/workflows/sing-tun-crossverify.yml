@@ -38,6 +38,8 @@ jobs:
         # Darwin the project can reach from this repository.
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
+      - uses: actions/checkout@v5
+
       - name: Check out the fork at the requested revision
         shell: bash
         env:
@@ -66,7 +68,7 @@ jobs:
       - name: Set up Go from the module's own requirement
         uses: actions/setup-go@v5
         with:
-          go-version-file: sing-tun/go.mod
+          go-version-file: go.mod
           cache: false
 
       - name: Report the toolchain and the platform the claims are about
@@ -156,6 +158,8 @@ jobs:
     runs-on: [self-hosted, macOS]
     timeout-minutes: 20
     steps:
+      - uses: actions/checkout@v5
+
       - name: Check out the fork at the requested revision
         shell: bash
         env:
@@ -180,7 +184,7 @@ jobs:
       - name: Set up Go from the module's own requirement
         uses: actions/setup-go@v5
         with:
-          go-version-file: sing-tun/go.mod
+          go-version-file: go.mod
           cache: false
 
       - name: The park/timer and read-retry tests, on Darwin
