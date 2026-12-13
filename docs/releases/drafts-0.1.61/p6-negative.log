@@ -1,0 +1,65 @@
+﻿MUTATION (in memory): v0.1.60 date -> 1999-01-01, kept 5 block(s)
+versions with a page : 49
+changelog sections   : 49
+facts asserted       : 187
+versions with an unmeasured fact: 47 (0.1, 0.1.10, 0.1.16, 0.1.17, 0.1.18, 0.1.19, 0.1.20, 0.1.21, 0.1.22, 0.1.23, 0.1.24, 0.1.25, 0.1.26, 0.1.27, 0.1.28, 0.1.3, 0.1.30, 0.1.31, 0.1.32, 0.1.33, 0.1.34, 0.1.35, 0.1.36, 0.1.37, 0.1.39, 0.1.4, 0.1.42, 0.1.43, 0.1.44, 0.1.45, 0.1.46, 0.1.47, 0.1.48, 0.1.49, 0.1.5, 0.1.50, 0.1.51, 0.1.52, 0.1.53, 0.1.54, 0.1.55, 0.1.57, 0.1.58, 0.1.59, 0.1.6, 0.1.8, 0.1.9)
+
+0.1      OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=5,bullets=25) commit-consistency
+0.1.10   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=3,bullets=6) commit-consistency
+0.1.16   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=11,bullets=36) commit-consistency
+0.1.17   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=2,bullets=7) commit-consistency
+0.1.18   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=8,bullets=26) commit-consistency
+0.1.19   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=1,bullets=3) commit-consistency
+0.1.20   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=6,bullets=16) commit-consistency
+0.1.21   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=11,bullets=69) commit-consistency
+0.1.22   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=6,bullets=14) commit-consistency
+0.1.23   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=1,bullets=4) commit-consistency
+0.1.24   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=2,bullets=6) commit-consistency
+0.1.25   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=11,bullets=46) commit-consistency
+0.1.26   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=1,bullets=5) commit-consistency
+0.1.27   OK(UNMEASURED:asset-count,commit) tag-link date body-coverage(blocks=1,bullets=2)
+0.1.28   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=1,bullets=4) commit-consistency
+0.1.3    OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=14,bullets=39) commit-consistency
+0.1.30   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=3,bullets=8) commit-consistency
+0.1.31   OK(UNMEASURED:asset-count,commit) tag-link date body-coverage(blocks=6,bullets=21)
+0.1.32   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=1,bullets=3) commit-consistency
+0.1.33   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=1,bullets=3) commit-consistency
+0.1.34   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=4,bullets=12) commit-consistency
+0.1.35   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=4,bullets=8) commit-consistency
+0.1.36   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=1,bullets=5) commit-consistency
+0.1.37   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=4,bullets=13) commit-consistency
+0.1.39   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=6,bullets=23) commit-consistency
+0.1.4    OK(UNMEASURED:asset-count(page says 3)) tag-link date body-coverage(blocks=2,bullets=6) commit-consistency
+0.1.42   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=3,bullets=7) commit-consistency
+0.1.43   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=3,bullets=8) commit-consistency
+0.1.44   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=3,bullets=11) commit-consistency
+0.1.45   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=11,bullets=406)
+0.1.46   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=4,bullets=15)
+0.1.47   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=1,bullets=39) commit-consistency
+0.1.48   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=1,bullets=35) commit-consistency
+0.1.49   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=4,bullets=8) commit-consistency
+0.1.5    OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=3,bullets=8) commit-consistency
+0.1.50   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=7,bullets=39) commit-consistency
+0.1.51   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=7,bullets=32)
+0.1.52   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=7,bullets=24)
+0.1.53   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=8,bullets=28)
+0.1.54   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=9,bullets=36)
+0.1.55   OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=9,bullets=26) commit-consistency
+0.1.56   OK                           tag-link date asset-count=8 body-coverage(blocks=10,bullets=30) commit-consistency
+0.1.57   OK(UNMEASURED:commit)        tag-link date asset-count=8 body-coverage(blocks=10,bullets=47)
+0.1.58   OK(UNMEASURED:asset-count,commit) tag-link date body-coverage(blocks=7,bullets=25)
+0.1.59   OK(UNMEASURED:asset-count,commit) tag-link date body-coverage(blocks=7,bullets=27)
+0.1.6    OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=17,bullets=72) commit-consistency
+0.1.60   FAIL                         tag-link asset-count=12 body-coverage(blocks=5,bullets=17) commit-consistency
+0.1.8    OK(UNMEASURED:asset-count)   tag-link date body-coverage(blocks=5,bullets=12) commit-consistency
+0.1.9    OK(UNMEASURED:asset-count(page says 7)) tag-link date body-coverage(blocks=1,bullets=2) commit-consistency
+
+FAIL: v0.1.45: the section names commit(s) 3032ca5199dbd151be0b2cd006fba191b87cc1e8 that the page does not
+FAIL: v0.1.46: the section names commit(s) aa8e16aa21a7f28aefc944fac76086c144195e3b that the page does not
+FAIL: v0.1.51: the section names commit(s) 17eb94cecaa45678a93210820a4ec1e2c5a8fb69 that the page does not
+FAIL: v0.1.52: the section names commit(s) 2e5b71fa59809b17faff1e24ab2e56caee52612e, 9816e0068c82397e0ae48966cec982c0fd3dee18 that the page does not
+FAIL: v0.1.53: the section names commit(s) 1bd68313caaca2986983a93d6dae18d11af80541, 2e5b71fa59809b17faff1e24ab2e56caee52612e, 9816e0068c82397e0ae48966cec982c0fd3dee18 that the page does not
+FAIL: v0.1.54: the section names commit(s) 1bd68313caaca2986983a93d6dae18d11af80541, 2e5b71fa59809b17faff1e24ab2e56caee52612e, 9816e0068c82397e0ae48966cec982c0fd3dee18 that the page does not
+FAIL: v0.1.60: heading date 1999-01-01 is neither the UTC date 2026-12-09 nor the +08:00 date 2026-12-10 of published_at
+
+FAILED: 7 problem(s).

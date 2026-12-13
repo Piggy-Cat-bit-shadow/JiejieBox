@@ -1,0 +1,683 @@
+{
+  "rows": [
+    {
+      "version": "0.1",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=5,bullets=25)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.10",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=3,bullets=6)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.16",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=11,bullets=36)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.17",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=2,bullets=7)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.18",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=8,bullets=26)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.19",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=1,bullets=3)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.20",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=6,bullets=16)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.21",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=11,bullets=69)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.22",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=6,bullets=14)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.23",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=1,bullets=4)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.24",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=2,bullets=6)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.25",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=11,bullets=46)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.26",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=1,bullets=5)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.27",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=1,bullets=2)"
+      ],
+      "unmeasured": [
+        "asset-count",
+        "commit"
+      ],
+      "status": "OK(UNMEASURED:asset-count,commit)"
+    },
+    {
+      "version": "0.1.28",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=1,bullets=4)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.3",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=14,bullets=39)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.30",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=3,bullets=8)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.31",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=6,bullets=21)"
+      ],
+      "unmeasured": [
+        "asset-count",
+        "commit"
+      ],
+      "status": "OK(UNMEASURED:asset-count,commit)"
+    },
+    {
+      "version": "0.1.32",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=1,bullets=3)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.33",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=1,bullets=3)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.34",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=4,bullets=12)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.35",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=4,bullets=8)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.36",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=1,bullets=5)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.37",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=4,bullets=13)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.39",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=6,bullets=23)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.4",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=2,bullets=6)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count(page says 3)"
+      ],
+      "status": "OK(UNMEASURED:asset-count(page says 3))"
+    },
+    {
+      "version": "0.1.42",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=3,bullets=7)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.43",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=3,bullets=8)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.44",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=3,bullets=11)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.45",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=11,bullets=406)"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.46",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=4,bullets=15)"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.47",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=1,bullets=39)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.48",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=1,bullets=35)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.49",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=4,bullets=8)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.5",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=3,bullets=8)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.50",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=7,bullets=39)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.51",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=7,bullets=32)"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.52",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=7,bullets=24)"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.53",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=8,bullets=28)"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.54",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=9,bullets=36)"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.55",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=9,bullets=26)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.56",
+      "facts": [
+        "tag-link",
+        "date",
+        "asset-count=8",
+        "body-coverage(blocks=10,bullets=30)",
+        "commit-consistency"
+      ],
+      "unmeasured": [],
+      "status": "OK"
+    },
+    {
+      "version": "0.1.57",
+      "facts": [
+        "tag-link",
+        "date",
+        "asset-count=8",
+        "body-coverage(blocks=10,bullets=47)"
+      ],
+      "unmeasured": [
+        "commit"
+      ],
+      "status": "OK(UNMEASURED:commit)"
+    },
+    {
+      "version": "0.1.58",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=7,bullets=25)"
+      ],
+      "unmeasured": [
+        "asset-count",
+        "commit"
+      ],
+      "status": "OK(UNMEASURED:asset-count,commit)"
+    },
+    {
+      "version": "0.1.59",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=7,bullets=27)"
+      ],
+      "unmeasured": [
+        "asset-count",
+        "commit"
+      ],
+      "status": "OK(UNMEASURED:asset-count,commit)"
+    },
+    {
+      "version": "0.1.6",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=17,bullets=72)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.60",
+      "facts": [
+        "tag-link",
+        "date",
+        "asset-count=12",
+        "body-coverage(blocks=7,bullets=20)",
+        "commit-consistency"
+      ],
+      "unmeasured": [],
+      "status": "OK"
+    },
+    {
+      "version": "0.1.8",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=5,bullets=12)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count"
+      ],
+      "status": "OK(UNMEASURED:asset-count)"
+    },
+    {
+      "version": "0.1.9",
+      "facts": [
+        "tag-link",
+        "date",
+        "body-coverage(blocks=1,bullets=2)",
+        "commit-consistency"
+      ],
+      "unmeasured": [
+        "asset-count(page says 7)"
+      ],
+      "status": "OK(UNMEASURED:asset-count(page says 7))"
+    }
+  ],
+  "facts": 188,
+  "unmeasured": [
+    "0.1",
+    "0.1.10",
+    "0.1.16",
+    "0.1.17",
+    "0.1.18",
+    "0.1.19",
+    "0.1.20",
+    "0.1.21",
+    "0.1.22",
+    "0.1.23",
+    "0.1.24",
+    "0.1.25",
+    "0.1.26",
+    "0.1.27",
+    "0.1.28",
+    "0.1.3",
+    "0.1.30",
+    "0.1.31",
+    "0.1.32",
+    "0.1.33",
+    "0.1.34",
+    "0.1.35",
+    "0.1.36",
+    "0.1.37",
+    "0.1.39",
+    "0.1.4",
+    "0.1.42",
+    "0.1.43",
+    "0.1.44",
+    "0.1.45",
+    "0.1.46",
+    "0.1.47",
+    "0.1.48",
+    "0.1.49",
+    "0.1.5",
+    "0.1.50",
+    "0.1.51",
+    "0.1.52",
+    "0.1.53",
+    "0.1.54",
+    "0.1.55",
+    "0.1.57",
+    "0.1.58",
+    "0.1.59",
+    "0.1.6",
+    "0.1.8",
+    "0.1.9"
+  ]
+}

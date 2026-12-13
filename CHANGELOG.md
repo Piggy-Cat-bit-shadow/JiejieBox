@@ -4,6 +4,99 @@
 
 [正式发布与下载](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases) · [原始详细日志归档](docs/archive/2026-10-dev-cycle/CHANGELOG-DETAIL-2026-11-01.md) · [工程架构与改造评估](KNOWLEDGE/reports/core/JiejieBox_工程架构与改造最终评估报告_2026-11-01.md)
 
+## [v0.1.61](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.61) — 2026-12-14
+
+> 本文件是仓库 `CHANGELOG.md` 的本版小节；Release 正文按本轮约定写「略」，不是本节的副本。
+> 复核方法：`docs/releases/drafts-0.1.61/p6-changelog-compare.py`（49 版逐版比对结果见同目录 `p6-coverage.log`）。
+
+### 本次更新
+
+v0.1.61 是**上游融合与发布链收尾版**：内核侧吸收 13 个施工提交（HTTP 回落预算、FakeIP 刷盘保留、DHCP 接口触发、
+TUN 路由地址集按族判定、平台重定向接线、shadowsocks 监听 detour、boxdd 停止超时、构建输入选择器），
+发布侧把「版本占用 → 生产输入 → 消费绑定」三处一次性核清。**公开附件没有新增，且不再包含 macOS GUI DMG**：
+v0.1.60 是最后一个带 `jiejiebox-macos-arm64-*.dmg` 的 Release（历史附件保留，见 [0.1.60 交接](docs/releases/RELEASE-0.1.60-HANDOFF.md)）。
+
+### 一、内核行为
+
+- **HTTP 回落预算**：H3 探测窗口只从调用方预算里预留「真正存在回落时」的那一半，且只计算一次。此前同一预算被
+  探针与回落各切一刀，短预算（300 ms）下真实 H2 入口耗尽整窗。修复后默认 ALPN 两入口约 155 ms 接入真实 H2 并回包。
+- **关闭存活**：HTTP/3 的两个 stream wrapper 关闭幂等；关闭存活断言钉到 `quic.IdleTimeoutError`，不再用"任意错误"通过。
+- **FakeIP / 缓存刷盘**：`CacheFile.flush()` 写失败时保留这一批（不再静默丢），FakeIP store 上报该失败；重启后仍能找回同一映射。
+- **DHCP 与 DNS**：配置接口的刷新改为按**目标接口**的状态变化触发（同值快照、无关网卡更新不再触发并取消上一轮）。
+- **TUN 路由地址集**：静态与动态前缀按**目的地址族**分别判定并合并，纯 IPv4 include 不再排除未配置 IPv6 include 的流。
+- **平台重定向**：redirect server 拿到 TUN options 与接口 finder，UDP 监听仍受 `packetHandler` 门控。
+- **shadowsocks 入站**：上报自己的监听 detour（此前与其它入站共用的字段缺省）。
+- **boxdd**：停止超时改为产生崩溃报告，而不是静默退出。
+
+### 二、两个只在正式构建暴露的缺陷（本版修复）
+
+这两处都通过了平时的 `Verify` 与审批，却在正式 `Kernel release` 里失败两次（`49123177928`、`49134014954`），因此本版同时补齐了发布前门禁。
+
+- **UoT 在对端退役 H2 连接后能自愈**：客户端此前在"已向连接池预留、请求尚未写出"的窗口里直接调 `ClientConn.RoundTrip`，
+  对端 GOAWAY 一到就报 `client conn not usable`。现在在**原始 `RoundTrip` 错误边界**用精确 sentinel 判定"请求未被接纳"，
+  退役该连接并在同一调用预算内**只重选一次**；对端 `GoAwayError`（诊断文本可被伪造）一律不重试；重选只在 HTTP/2 内进行，
+  `disable_version_fallback` 不再连带禁止同协议重选（它禁的是换协议）。
+- **Darwin 原生 UoT 不再崩**：pin 内的 sing 把 UoT 写包改为原地前插并声明 `N.FrontHeadroom`（connected 2 字节、
+  非 connected `2 + MaxSocksaddrLength`）。产品路径本就按 writer 备包；本版修掉两处用零头部缓冲的测试夹具，
+  并新增 `native-macos.yml`（一个 macOS runner、两个原生用例各跑三次并校验 `PASS` 计数）作为**审批必需证据**，
+  同类问题不会再等到正式构建才暴露。
+
+### 三、构建与发布链
+
+- **push 只在输入真变时重建**：`android-core-arm64.yml` 新增 `inputs-unchanged` 守卫，把 HEAD 的 AAR 输入摘要与
+  `release/android-libbox-binding.json` 记录比对，相同则跳过构建；`push.paths` 的 `release/**` 收窄为
+  `release/JIEJIE_VERSION`，测试文件从触发面排除，`KNOWLEDGE/` 移出 AAR 输入集。
+- **构建产物身份**：任何出货变体都不得选中 stdlib HTTP/2 wrap（新增门禁测试）。
+- **Android 双 ABI**：仍以 `release/android-libbox-binding.json` 冻结的 producer 字节为准；客户端锁
+  `libbox.lock.properties` 记录 `coreCommit`/`coreRunId`/`coreRunAttempt` 与两个 AAR 的 SHA-256。
+- **Cronet**：制品按 `go` 发布代次复用（`main` → 原生构建 → `go` 发布 → 内核 pin 消费），pin 变更不自动解释为必须重跑生成链。
+
+### 四、配置、默认值与升级影响
+
+- **无配置格式变更**：本版不引入新的必填字段，旧配置直接可用。
+- **行为差异（可能影响观感）**：短预算下的 H3→H2 回落更早接入；FakeIP 写失败不再丢映射，而是保留批次并在下一次刷盘重试；
+  配置接口的 DNS 刷新次数会明显减少（只在目标接口变化时刷新）。
+- **平台限制不变**：Android Root `auto_redirect` 只在 SFA 派生的客户端可用，`satelite-one` 不提供该开关；
+  macOS 交付仍是 CLI 内核 + TestFlight，GUI 不再随 Release 分发。
+
+### 五、客户端与交付差异
+
+| 面 | 本版状态 |
+|---|---|
+| 内核 | `v0.1.61`（annotated `de8a292f`）→ `638a2d80e`，11 项附件、无 DMG，`published_at=2026-12-13T21:08:31Z` |
+| Android AAR（双 ABI） | 同一冻结树重建：ARM64 run `49155485438`、x86_64 run `49155551179`；客户端锁 `65d28a235` 记录同一组摘要 |
+| SFA APK（arm64-v8a / x86_64） | 由 `kernel-release.yml` 的 `sfa` job 从冻结 producer 打包；`VERSION_NAME=0.1.61`、`VERSION_CODE=749`，签名身份与 0.1.60 相同 |
+| Apple Libbox / 自签 IPA | 由本次 `Kernel release` 的 Apple 作业从 Apple gitlink `b56aaf78f` 构建；TestFlight 同 tag 上传（`both`/`upload`） |
+| Satelite APK | 独立仓 `v0.1.61`：客户端 `b71eccacded8`、`coreCommit=638a2d80e`、`versionCode=73`，5 项附件 |
+| macOS GUI DMG | **不进入本版附件**（历史 v0.1.60 的 DMG 继续留在那个 Release 上） |
+
+### 六、验证
+
+- **发布候选 `638a2d80e`**：Verify `49158404678`、Release contract `49158414739`、macOS native `49158424493`、
+  Android binding `49158454160`、Maintenance ledger `49158392781`、Upstream merge guard `49158392869` 均 success
+  （Android ARM64 由守卫判定输入未变，构建 skipped）。
+- **正式发布**：`Kernel release` `49161773841` success；`stage`/`publish` 通过后建 tag 与 11 项附件。
+- **绑定链**：`android-libbox-binding.py verify --manifest/--aar/--aar-legacy` 全链 PASS；x86_64 由
+  `android_libbox_binding_abi.py` 0 problem；`check-pin-runs` 覆盖 run `49151019917`。
+- **本地**：`release-freeze verify --strict`、`check-knowledge-facts`、`check-release-pages`、`check-libbox-abi --pin-only`
+  全 PASS；`transport/http` 整包与 `-race` 均通过。
+- **文稿方法**：`p6-changelog-compare.py` 对 49 个历史版断言 188 条事实，其中 6 条真实不一致（见覆盖日志），
+  并用一次故意失败对照（v0.1.60 日期改错 + 删 2 个区块）证明比较器真的在比较。
+
+### 七、未包含与遗留
+
+- 本版 **不包含**上游端点 `c56f922c48` 的增量（U 包范围，按阶段 4 单独评估）。
+- 两项重构级上游差异（证书 provider 统一 `89a10bd48`、QUIC codec 统一 `98b1d2a8f`）不在本版范围。
+- 版本号与发布通道：见 [Release 构建指引](docs/RELEASE-WINDOWS.md) §1、§3、§3A。
+
+### 八、附件（已回读）
+
+`jiejie-sing-box-linux-amd64-v0.1.61.tar.gz`、`jiejie-sing-box-macos-arm64-v0.1.61.tar.gz`、
+`jiejie-sing-box-windows-amd64-v0.1.61.tar.gz`、`jiejie-sing-box-android-arm64-v0.1.61.tar.gz`、
+`jiejie-libbox-apple-0.1.61.tar.gz`、`Jiejiebox-v0.1.61-windows-x64.exe`、
+`jiejie-ios-selfsign-unsigned-0.1.61.ipa`、`JiejieBox-0.1.61-arm64-v8a.apk`、`JiejieBox-0.1.61-x86_64.apk`、
+`JiejieBox-version-metadata.json`、`SHA256SUMS`（**11 项已回读**，无 `.dmg`；`SHA256SUMS` 1,035 B，每个附件另有 GitHub 侧 `sha256:` digest，两者互为独立来源）。
+
 ## [v0.1.60](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.60) — 2026-12-10
 
 ### 本次更新
