@@ -70,16 +70,16 @@
     "path": "clients/android",
     "repository": "Piggy-Cat-bit-shadow/sing-box-for-android",
     "branch": "main",
-    "commit": "0992ed17699b9f5a2ec8799e38a2d42f151779ec",
+    "commit": "2bc6ae33abf13d219ea4b076c02e5d6d3ce2bf62",
     "lock": "libbox.lock.properties",
-    "lock_sha256": "b73dd754a08ad4c62aaf7d4708dd4f88ac9d0eef704d6666d9120e0027975f26"
+    "lock_sha256": "af9180c1d7b53bcccb26d043e3bfda63408396bf2b4e3e49f7af5239380d1787"
   },
   "build_inputs": {
     "count": 2851,
-    "digest": "bb03600e26675fe0ad74f3c656f537e627610b0fec4820f5cc46bdae1607fd77",
+    "digest": "6316dfd16cb43dae909610ef4dde8a33e7cb125f2e8d4aae1e3adf669799a993",
     "selection": "The pinned release/JIEJIE_VERSION is included: the embedded version is a build input, not a display hint. Everything else follows the fail-closed selection.",
     "source_count": 2850,
-    "source_digest": "0c4eaf9853eac82bfa10d715d6ab1f24162bc2752884f14dfd04d99d2a3a6bc3"
+    "source_digest": "0f3834e24a3647a0ed1ab44da74df9a54b35f0126d9ce9328f2f4fcf19742602"
   },
   "additional_producers": [
     {
@@ -130,10 +130,10 @@
       ],
       "build_inputs": {
         "count": 2851,
-        "digest": "bb03600e26675fe0ad74f3c656f537e627610b0fec4820f5cc46bdae1607fd77",
+        "digest": "6316dfd16cb43dae909610ef4dde8a33e7cb125f2e8d4aae1e3adf669799a993",
         "selection": "The pinned release/JIEJIE_VERSION is included: the embedded version is a build input, not a display hint. Everything else follows the fail-closed selection.",
         "source_count": 2850,
-        "source_digest": "0c4eaf9853eac82bfa10d715d6ab1f24162bc2752884f14dfd04d99d2a3a6bc3"
+        "source_digest": "0f3834e24a3647a0ed1ab44da74df9a54b35f0126d9ce9328f2f4fcf19742602"
       },
       "lock_keys": {
         "coreCommit": "coreCommitX8664",
