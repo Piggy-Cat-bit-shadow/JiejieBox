@@ -1703,6 +1703,16 @@
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49116254588",
       "note": "2026-12-13 phase-7 consumption update: the first run on the pin set that carries the 0.1.61 client lock (clients/android 3361fbd93bf5, producers built at eb76ee5fe). It verified the client lock, the binding, both ABI pairs and the payload - the same claim the previous pin set recorded through run 49077831964."
+    },
+    {
+      "workflow": "Android libbox binding",
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "run_id": 49128406544,
+      "head_sha": "d85d8b2482bb53139ae6180d8a71f916b8720196",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49128406544",
+      "note": "2026-12-13 release preparation: the pin set that carries the client shipping 0.1.61 (clients/android b090587a2, version.properties VERSION_NAME=0.1.61 / VERSION_CODE=749) on the same frozen producers (kernel eb76ee5fe; ARM64 run 49113716305, x86_64 run 49114816017). It verified the client lock, the binding, both ABI pairs and the payload."
     }
   ],
   "child_runs": [],
