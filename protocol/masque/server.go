@@ -133,26 +133,33 @@ func NewServerEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 		authenticated:  len(options.Users) > 0,
 		localAddresses: options.Address,
 	}
+	userAddressPools, err := option.BuildVPNAddressPools(options.Users, options.Address)
+	if err != nil {
+		return nil, err
+	}
 	server, err := masque.NewServer(masque.ServerOptions{
-		Context:         ctx,
-		Logger:          logger,
-		Path:            options.Path,
-		Address:         options.Address,
-		AdvertiseRoutes: options.AdvertiseRoutes,
-		Resolve:         serverEndpoint.resolve,
-		Handler:         serverEndpoint,
+		Context:          ctx,
+		Logger:           logger,
+		Path:             options.Path,
+		Address:          options.Address,
+		UserAddressPools: userAddressPools,
+		AdvertiseRoutes:  options.AdvertiseRoutes,
+		Resolve:          serverEndpoint.resolve,
+		Handler:          serverEndpoint,
 	})
 	if err != nil {
 		return nil, err
 	}
 	serverEndpoint.server = server
 	serverEndpoint.httpServer = http.NewServer(http.ServerOptions{
-		Authenticator: auth.NewAuthenticator(options.Users),
-		Logger:        logger,
-		HTTP1:         serveHTTP1,
-		HTTP2:         serveHTTP2,
-		HTTP2Options:  options.HTTP2Options,
-		Tunnels:       map[string]http.TunnelHandler{"connect-ip": server},
+		Authenticator: auth.NewAuthenticator(common.Map(options.Users, func(user option.VPNServerUser) auth.User {
+			return auth.User{Username: user.Username, Password: user.Password}
+		})),
+		Logger:       logger,
+		HTTP1:        serveHTTP1,
+		HTTP2:        serveHTTP2,
+		HTTP2Options: options.HTTP2Options,
+		Tunnels:      map[string]http.TunnelHandler{"connect-ip": server},
 	})
 	if options.TLS != nil {
 		tlsConfig, tlsErr := tls.NewServerWithOptions(tls.ServerOptions{

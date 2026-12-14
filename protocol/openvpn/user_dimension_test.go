@@ -10,6 +10,7 @@ import (
 	"github.com/sagernet/sing-box/adapter/endpoint"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/log"
+	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/transport/device"
 	ovpn "github.com/sagernet/sing-openvpn"
 	"github.com/sagernet/sing-tun/gtcpip/header"
@@ -57,7 +58,7 @@ func newOpenVPNUserDimensionEndpoint(router adapter.Router) *ServerEndpoint {
 		deviceOptions: &device.Options{},
 		serverOptions: ovpn.ServerOptions{
 			Authentication: ovpn.ServerAuthenticationOptions{
-				Authenticator: authenticatorFromUsers([]auth.User{{Username: "alice", Password: "secret"}}),
+				Authenticator: authenticatorFromUsers([]option.VPNServerUser{{Username: "alice", Password: "secret"}}),
 			},
 		},
 	}
@@ -94,7 +95,7 @@ func TestOpenVPNServerWithoutAuthenticatorNeverAttributesAContextUser(t *testing
 	require.Empty(t, endpoint.userFromContext(ctx))
 
 	endpoint.NewDNSPacketWithUser("alice", []byte{0, 1}, M.SocksaddrFrom(netip.MustParseAddr("10.8.0.2"), 53000), M.SocksaddrFrom(netip.MustParseAddr("10.8.0.1"), 53), nil)
-	endpoint.serverOptions.Authentication.Authenticator = authenticatorFromUsers([]auth.User{{Username: "alice", Password: "secret"}})
+	endpoint.serverOptions.Authentication.Authenticator = authenticatorFromUsers([]option.VPNServerUser{{Username: "alice", Password: "secret"}})
 	endpoint.NewDNSPacketWithUser("alice", []byte{0, 1}, M.SocksaddrFrom(netip.MustParseAddr("10.8.0.2"), 53000), M.SocksaddrFrom(netip.MustParseAddr("10.8.0.1"), 53), nil)
 	_, dns := router.snapshot()
 	require.Len(t, dns, 2)

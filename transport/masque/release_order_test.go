@@ -26,8 +26,9 @@ func (h *releaseOrderHandler) ReleaseSession([]netip.Addr) {
 }
 
 func TestSessionReleaseRunsBeforeTheAddressReturnsToThePool(t *testing.T) {
-	pool := newAddressPool(netip.MustParsePrefix("198.18.0.0/24"))
-	address, ok := pool.allocate()
+	pool, err := newAddressPool(netip.MustParsePrefix("198.18.0.0/24"), nil, nil)
+	require.NoError(t, err)
+	address, ok := pool.allocate("")
 	require.True(t, ok)
 	handler := &releaseOrderHandler{pool: pool, address: address}
 	server := &Server{

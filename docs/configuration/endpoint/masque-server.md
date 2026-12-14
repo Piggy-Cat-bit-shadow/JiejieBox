@@ -17,7 +17,8 @@
   "users": [
     {
       "username": "",
-      "password": ""
+      "password": "",
+      "address": []
     }
   ],
   "tls": {},
@@ -58,6 +59,10 @@ TLS is required for `3`.
 HTTP users, verified by the `Authorization` header.
 
 No authentication required if empty.
+
+### users.address
+
+List of IP prefixes within [address](#address) reserved for the user.
 
 ### tls
 

@@ -26,7 +26,8 @@
   "users": [
     {
       "username": "",
-      "password": ""
+      "password": "",
+      "address": []
     }
   ],
   "client_certificate": [],
@@ -143,6 +144,10 @@ At least one of `pre_shared_key`, `users`, `client_certificate` or `client_certi
 Accept EAP-MSCHAPv2 users.
 
 Requires a server certificate.
+
+### users.address
+
+List of IP prefixes within [address](#address) reserved for the user.
 
 ### client_certificate
 

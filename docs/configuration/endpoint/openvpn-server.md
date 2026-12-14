@@ -27,7 +27,8 @@
   "users": [
     {
       "username": "",
-      "password": ""
+      "password": "",
+      "address": []
     }
   ],
   "static_key": [],
@@ -220,6 +221,12 @@ Username.
 ### users.password
 
 Password.
+
+### users.address
+
+!!! question "Since sing-box 1.15.0"
+
+List of IP prefixes within [address](#address) reserved for the user.
 
 ### static_key
 

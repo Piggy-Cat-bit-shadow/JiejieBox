@@ -31,7 +31,6 @@ import (
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common"
-	"github.com/sagernet/sing/common/auth"
 	"github.com/sagernet/sing/common/json/badoption"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
@@ -131,7 +130,7 @@ func startRoutedConnectIPServer(t *testing.T, prefix netip.Prefix, router adapte
 			Version: badoption.Listable[int]{3},
 			Address: badoption.Listable[netip.Prefix]{prefix},
 			Path:    "/",
-			Users:   []auth.User{{Username: connectIPUser, Password: connectIPPassword}},
+			Users:   []option.VPNServerUser{{Username: connectIPUser, Password: connectIPPassword}},
 			InboundTLSOptionsContainer: option.InboundTLSOptionsContainer{
 				TLS: &option.InboundTLSOptions{
 					Enabled:     true,

@@ -32,7 +32,6 @@ import (
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common"
-	"github.com/sagernet/sing/common/auth"
 	"github.com/sagernet/sing/common/json/badoption"
 	"github.com/sagernet/sing/service"
 
@@ -62,7 +61,7 @@ func startConnectIPServer(t *testing.T, prefix netip.Prefix) (*ServerEndpoint, u
 			Version: badoption.Listable[int]{3},
 			Address: badoption.Listable[netip.Prefix]{prefix},
 			Path:    "/",
-			Users:   []auth.User{{Username: connectIPUser, Password: connectIPPassword}},
+			Users:   []option.VPNServerUser{{Username: connectIPUser, Password: connectIPPassword}},
 			InboundTLSOptionsContainer: option.InboundTLSOptionsContainer{
 				TLS: &option.InboundTLSOptions{
 					Enabled:     true,

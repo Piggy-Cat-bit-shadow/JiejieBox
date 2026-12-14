@@ -482,6 +482,10 @@ icon: material/new-box
 |-------------|--------------------------------|
 | `tailscale` | 匹配 MagicDNS 域名和对端的 allowed IPs |
 | `wireguard` | 匹配对端的 allowed IPs              |
+| `openvpn-client` | 匹配隧道路由、分流 DNS 域名和搜索域名 |
+| `openconnect` | 匹配隧道路由、分流 DNS 域名和搜索域名 |
+| `masque-client` | 匹配服务器宣告的路由 |
+| `masque-server` | 匹配分配给客户端的地址和客户端宣告的路由 |
 | `ikev2-client` | 匹配协商的路由和分流 DNS 域名 |
 | `ikev2-server` | 匹配分配给客户端的地址 |
 | `bridge`    | 匹配除本机本地地址外的所有地址，仅在[预匹配](/zh/configuration/shared/pre-match/)中 |

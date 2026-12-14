@@ -26,7 +26,8 @@
   "users": [
     {
       "username": "",
-      "password": ""
+      "password": "",
+      "address": []
     }
   ],
   "client_certificate": [],
@@ -143,6 +144,10 @@ NAT 穿越使用的 UDP 端口（[RFC 3948](https://datatracker.ietf.org/doc/htm
 接受 EAP-MSCHAPv2 用户。
 
 需要服务器证书。
+
+### users.address
+
+在 [address](#address) 内保留给该用户的 IP 前缀列表。
 
 ### client_certificate
 

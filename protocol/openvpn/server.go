@@ -82,6 +82,7 @@ func NewServerEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 			Adapter: endpoint.NewAdapter(C.TypeOpenVPNServer, tag, []string{N.NetworkTCP, N.NetworkUDP, N.NetworkICMP}, nil),
 			router:  router,
 			logger:  logger,
+			system:  options.System,
 			network: service.FromContext[adapter.NetworkManager](ctx),
 		},
 		ctx:            ctx,
@@ -570,6 +571,10 @@ func buildServerTLSOptions(options option.OpenVPNInboundTLSOptions) (ovpn.Server
 }
 
 func applyServerPushOptions(serverOptions *ovpn.ServerOptions, options option.OpenVPNServerEndpointOptions) error {
+	userAddressPools, err := option.BuildVPNAddressPools(options.Users, options.Address)
+	if err != nil {
+		return err
+	}
 	topology := options.Topology
 	if topology == "" {
 		topology = "subnet"
@@ -586,9 +591,10 @@ func applyServerPushOptions(serverOptions *ovpn.ServerOptions, options option.Op
 		}
 	}
 	serverOptions.Tunnel = ovpn.ServerTunnelOptions{
-		AddressPools: slices.Clone(options.Address),
-		Topology:     topology,
-		LocalAddress: localAddresses,
+		AddressPools:     slices.Clone(options.Address),
+		UserAddressPools: userAddressPools,
+		Topology:         topology,
+		LocalAddress:     localAddresses,
 	}
 	if options.Push == nil {
 		return nil
@@ -700,7 +706,7 @@ func (s *ServerEndpoint) JudgeFlowWithUser(user string, network uint8, source ne
 	if s.serverOptions.Authentication.Authenticator == nil {
 		user = ""
 	}
-	return s.judgeFlow(s.ctx, s.deviceOptions.System, user, s, s.localAddresses, network, source, destination, firstPacket)
+	return s.judgeFlow(s.ctx, s.system, user, s, s.localAddresses, network, source, destination, firstPacket)
 }
 
 func (s *ServerEndpoint) NewDNSPacket(payload []byte, source M.Socksaddr, destination M.Socksaddr, writer N.PacketWriter) {

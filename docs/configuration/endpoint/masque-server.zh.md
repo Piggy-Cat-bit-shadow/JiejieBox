@@ -17,7 +17,8 @@
   "users": [
     {
       "username": "",
-      "password": ""
+      "password": "",
+      "address": []
     }
   ],
   "tls": {},
@@ -58,6 +59,10 @@
 HTTP 用户，通过 `Authorization` 标头验证。
 
 如果为空则不需要验证。
+
+### users.address
+
+在 [address](#address) 内保留给该用户的 IP 前缀列表。
 
 ### tls
 

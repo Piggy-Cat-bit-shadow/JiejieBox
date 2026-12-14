@@ -27,7 +27,8 @@
   "users": [
     {
       "username": "",
-      "password": ""
+      "password": "",
+      "address": []
     }
   ],
   "static_key": [],
@@ -219,6 +220,12 @@ OpenVPN 用户名/密码用户列表。
 ### users.password
 
 密码。
+
+### users.address
+
+!!! question "自 sing-box 1.15.0 起"
+
+在 [address](#address) 内保留给该用户的 IP 前缀列表。
 
 ### static_key
 

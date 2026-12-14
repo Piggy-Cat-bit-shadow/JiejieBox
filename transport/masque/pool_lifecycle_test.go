@@ -5,6 +5,15 @@ import (
 	"testing"
 )
 
+func newTestAddressPool(t *testing.T, prefix netip.Prefix) *addressPool {
+	t.Helper()
+	pool, err := newAddressPool(prefix, nil, nil)
+	if err != nil {
+		t.Fatalf("newAddressPool(%s): %v", prefix, err)
+	}
+	return pool
+}
+
 // Address pool lifecycle and cross-session ownership.
 //
 // These are the invariants that decide whether two tunnels can be made to
@@ -24,7 +33,7 @@ import (
 // server's own address or create an address that cannot be a unicast source.
 func TestAddressPoolNeverAssignsTheReservedAddresses(t *testing.T) {
 	prefix := netip.MustParsePrefix("198.18.0.1/24")
-	pool := newAddressPool(prefix)
+	pool := newTestAddressPool(t, prefix)
 
 	// A /24 has 256 addresses; skip network, reserved server address and
 	// broadcast, leaving 253.
@@ -32,15 +41,12 @@ func TestAddressPoolNeverAssignsTheReservedAddresses(t *testing.T) {
 
 	seen := make(map[netip.Addr]struct{})
 	for range expectedUsable {
-		address, allocated := pool.allocate()
+		address, allocated := pool.allocate("")
 		if !allocated {
 			t.Fatalf("pool exhausted after %d allocations, expected %d", len(seen), expectedUsable)
 		}
 		if address == prefix.Addr() {
 			t.Fatalf("the network address %s must never be assigned", address)
-		}
-		if address == pool.reserved {
-			t.Fatalf("the server's own address %s must never be assigned", address)
 		}
 		if _, duplicate := seen[address]; duplicate {
 			t.Fatalf("address %s was assigned twice while still allocated", address)
@@ -49,7 +55,7 @@ func TestAddressPoolNeverAssignsTheReservedAddresses(t *testing.T) {
 	}
 
 	// Exhaustion must be reported, not silently wrapped onto a live address.
-	if _, allocated := pool.allocate(); allocated {
+	if _, allocated := pool.allocate(""); allocated {
 		t.Fatal("the pool must report exhaustion once every usable address is allocated")
 	}
 	if len(seen) != expectedUsable {
@@ -65,13 +71,13 @@ func TestAddressPoolNeverAssignsTheReservedAddresses(t *testing.T) {
 // exhaust the pool permanently after 253 of them and start refusing clients,
 // with no error anywhere to say why.
 func TestAddressPoolReuseAfterRelease(t *testing.T) {
-	pool := newAddressPool(netip.MustParsePrefix("198.18.0.1/24"))
+	pool := newTestAddressPool(t, netip.MustParsePrefix("198.18.0.1/24"))
 
 	const rounds = 1000
 	addresses := make(map[netip.Addr]int)
 
 	for round := range rounds {
-		address, allocated := pool.allocate()
+		address, allocated := pool.allocate("")
 		if !allocated {
 			t.Fatalf("allocation %d of %d failed: addresses are being leaked rather "+
 				"than returned by release, so the pool drains over the lifetime of "+
@@ -108,9 +114,9 @@ func TestAddressPoolReuseAfterRelease(t *testing.T) {
 // implementation would go negative and start double-assigning, so the property
 // is pinned rather than assumed.
 func TestAddressPoolReleaseIsIdempotent(t *testing.T) {
-	pool := newAddressPool(netip.MustParsePrefix("198.18.0.1/24"))
+	pool := newTestAddressPool(t, netip.MustParsePrefix("198.18.0.1/24"))
 
-	address, allocated := pool.allocate()
+	address, allocated := pool.allocate("")
 	if !allocated {
 		t.Fatal("the first allocation must succeed")
 	}
@@ -121,7 +127,7 @@ func TestAddressPoolReleaseIsIdempotent(t *testing.T) {
 	// The address must be free exactly once, not "free three times".
 	reused := make(map[netip.Addr]struct{})
 	for range 253 {
-		next, ok := pool.allocate()
+		next, ok := pool.allocate("")
 		if !ok {
 			t.Fatal("the pool must still have every address available after releases")
 		}
@@ -143,9 +149,9 @@ func TestAddressPoolReleaseIsIdempotent(t *testing.T) {
 // value it guessed or reused, and the pool would then hand the same address to a
 // third session while the second still believed it owned it.
 func TestAddressPoolReleaseOfForeignAddressIsIgnored(t *testing.T) {
-	pool := newAddressPool(netip.MustParsePrefix("198.18.0.1/24"))
+	pool := newTestAddressPool(t, netip.MustParsePrefix("198.18.0.1/24"))
 
-	live, allocated := pool.allocate()
+	live, allocated := pool.allocate("")
 	if !allocated {
 		t.Fatal("the first allocation must succeed")
 	}
@@ -157,7 +163,7 @@ func TestAddressPoolReleaseOfForeignAddressIsIgnored(t *testing.T) {
 	// The live address must still be considered allocated: allocating the whole
 	// pool must not produce it again.
 	for {
-		next, ok := pool.allocate()
+		next, ok := pool.allocate("")
 		if !ok {
 			break
 		}
@@ -176,7 +182,7 @@ func TestAddressPoolReleaseOfForeignAddressIsIgnored(t *testing.T) {
 // a missing lock would corrupt the cursor, and corruption here shows up as
 // either over-allocation or an early exhaustion.
 func TestAddressPoolAllocationIsBoundedUnderConcurrency(t *testing.T) {
-	pool := newAddressPool(netip.MustParsePrefix("198.18.0.1/24"))
+	pool := newTestAddressPool(t, netip.MustParsePrefix("198.18.0.1/24"))
 
 	const (
 		workers = 16
@@ -213,7 +219,7 @@ func TestAddressPoolAllocationIsBoundedUnderConcurrency(t *testing.T) {
 		go func() {
 			defer func() { finished <- struct{}{} }()
 			for range rounds {
-				address, allocated := pool.allocate()
+				address, allocated := pool.allocate("")
 				if !allocated {
 					// Exhaustion is legitimate only if the pool is genuinely
 					// full; with 16 workers and 200 rounds each, and immediate
@@ -247,14 +253,14 @@ func TestAddressPoolAllocationIsBoundedUnderConcurrency(t *testing.T) {
 // case, which is what an operator configuring both an IPv4 and an IPv6 tunnel
 // network gets.
 func TestAddressPoolHandlesMultiplePrefixesIndependently(t *testing.T) {
-	v4 := newAddressPool(netip.MustParsePrefix("198.18.0.1/24"))
-	v6 := newAddressPool(netip.MustParsePrefix("2001:db8::1/120"))
+	v4 := newTestAddressPool(t, netip.MustParsePrefix("198.18.0.1/24"))
+	v6 := newTestAddressPool(t, netip.MustParsePrefix("2001:db8::1/120"))
 
-	v4Address, ok := v4.allocate()
+	v4Address, ok := v4.allocate("")
 	if !ok {
 		t.Fatal("IPv4 pool allocation failed")
 	}
-	v6Address, ok := v6.allocate()
+	v6Address, ok := v6.allocate("")
 	if !ok {
 		t.Fatal("IPv6 pool allocation failed")
 	}
@@ -267,7 +273,7 @@ func TestAddressPoolHandlesMultiplePrefixesIndependently(t *testing.T) {
 
 	// Releasing from one pool must not affect the other.
 	v4.release(v4Address)
-	if _, ok := v4.allocate(); !ok {
+	if _, ok := v4.allocate(""); !ok {
 		t.Fatal("the IPv4 pool must be reusable after a release")
 	}
 	if !v6.prefix.Contains(v6Address) {

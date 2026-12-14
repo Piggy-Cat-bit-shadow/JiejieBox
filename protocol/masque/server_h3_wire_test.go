@@ -32,7 +32,6 @@ import (
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common"
-	"github.com/sagernet/sing/common/auth"
 	"github.com/sagernet/sing/common/json/badoption"
 	"github.com/sagernet/sing/service"
 
@@ -89,7 +88,7 @@ func runUnauthenticatedH3Request(t *testing.T, quicOptions option.QUICOptions) {
 			Address:      badoption.Listable[netip.Prefix]{netip.MustParsePrefix("10.42.0.0/24")},
 			Path:         "/",
 			HTTP3Options: quicOptions,
-			Users:        []auth.User{{Username: "carrier", Password: "carrier-password"}},
+			Users:        []option.VPNServerUser{{Username: "carrier", Password: "carrier-password"}},
 			InboundTLSOptionsContainer: option.InboundTLSOptionsContainer{
 				TLS: &option.InboundTLSOptions{
 					Enabled:     true,

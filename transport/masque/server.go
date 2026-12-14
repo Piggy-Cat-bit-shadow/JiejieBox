@@ -39,11 +39,12 @@ type SessionReleaser interface {
 }
 
 type ServerOptions struct {
-	Context         context.Context
-	Logger          logger.ContextLogger
-	Path            string
-	Address         []netip.Prefix
-	AdvertiseRoutes []netip.Prefix
+	Context          context.Context
+	Logger           logger.ContextLogger
+	Path             string
+	Address          []netip.Prefix
+	UserAddressPools map[string][]netip.Prefix
+	AdvertiseRoutes  []netip.Prefix
 	// DNSConfigurations, when non-empty, are sent to each client as a DNS_ASSIGN
 	// capsule after the routes have been advertised.
 	//
@@ -66,6 +67,7 @@ type Server struct {
 	logger          logger.ContextLogger
 	template        *Template
 	pools           []*addressPool
+	reserved        *netipx.IPSet
 	inet4Address    netip.Addr
 	inet6Address    netip.Addr
 	advertiseRoutes *netipx.IPSet
@@ -132,6 +134,16 @@ func NewServer(options ServerOptions) (*Server, error) {
 		pref64:            options.PREF64Prefixes,
 		pref64Configured:  options.PREF64Prefixes != nil,
 	}
+	var reserved netipx.IPSetBuilder
+	for _, prefixes := range options.UserAddressPools {
+		for _, prefix := range prefixes {
+			reserved.AddPrefix(prefix)
+		}
+	}
+	server.reserved, err = reserved.IPSet()
+	if err != nil {
+		return nil, E.Cause(err, "build user address pools")
+	}
 	var builder netipx.IPSetBuilder
 	for _, address := range options.Address {
 		builder.AddPrefix(address.Masked())
@@ -146,13 +158,10 @@ func NewServer(options ServerOptions) (*Server, error) {
 			}
 			server.inet6Address = address.Addr()
 		}
-		pool := newAddressPool(address)
-		probe, allocated := pool.allocate()
-		if !allocated {
-			return nil, E.New("address ", address, " leaves no addresses to assign")
+		pool, poolErr := newAddressPool(address, options.UserAddressPools, server.reserved)
+		if poolErr != nil {
+			return nil, poolErr
 		}
-		pool.release(probe)
-		pool.next = pool.prefix.Addr()
 		server.pools = append(server.pools, pool)
 	}
 	if len(options.AdvertiseRoutes) == 0 {
@@ -206,7 +215,7 @@ func (s *Server) NewTunnelRequest(ctx context.Context, request transportHTTP.Tun
 	}
 	current.user, _ = auth.UserFromContext[string](ctx)
 	for _, pool := range s.pools {
-		address, allocated := pool.allocate()
+		address, allocated := pool.allocate(current.user)
 		if !allocated {
 			continue
 		}
@@ -350,7 +359,7 @@ func (s *Server) lookup(destination netip.Addr, protocol uint8) *serverSession {
 	if loaded {
 		return current
 	}
-	if destination == s.inet4Address || destination == s.inet6Address {
+	if destination == s.inet4Address || destination == s.inet6Address || s.isReserved(destination) {
 		return nil
 	}
 	for _, advertisement := range slices.Backward(s.advertisements) {
@@ -403,9 +412,16 @@ func (s *Server) Contains(address netip.Addr) bool {
 	if address == s.inet4Address || address == s.inet6Address {
 		return false
 	}
+	if s.isReserved(address) {
+		return false
+	}
 	return slices.ContainsFunc(s.advertisements, func(it *serverSession) bool {
 		return rangesContain(it.peerRoutes, address)
 	})
+}
+
+func (s *Server) isReserved(address netip.Addr) bool {
+	return s.reserved != nil && s.reserved.Contains(address)
 }
 
 func (s *Server) WritePacketBuffers(packetBuffers []*buf.Buffer, forwarded bool) error {
@@ -556,7 +572,7 @@ func (s *serverSession) handlePacket(buffer *buf.Buffer) {
 	s.server.access.RUnlock()
 	errorType := tun.ICMPErrorNoRoute
 	switch {
-	case !slices.Contains(s.addresses, source) && !rangesContain(peerRoutes, source):
+	case !slices.Contains(s.addresses, source) && (s.server.isReserved(source) || !rangesContain(peerRoutes, source)):
 		errorType = tun.ICMPErrorSourcePolicy
 	case destination.IsLinkLocalUnicast() || destination.IsLinkLocalMulticast() || destination.IsInterfaceLocalMulticast():
 		buffer.Release()

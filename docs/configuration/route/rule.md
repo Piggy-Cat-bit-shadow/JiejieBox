@@ -484,6 +484,10 @@ Match specified outbounds' preferred routes.
 |-------------|----------------------------------------------------|
 | `tailscale` | Match MagicDNS domains and peers' allowed IPs      |
 | `wireguard` | Match peers's allowed IPs                          |
+| `openvpn-client` | Match tunnel routes, split DNS domains and search domains |
+| `openconnect` | Match tunnel routes, split DNS domains and search domains |
+| `masque-client` | Match routes advertised by the server |
+| `masque-server` | Match addresses assigned to clients and routes advertised by clients |
 | `ikev2-client` | Match negotiated routes and split DNS domains |
 | `ikev2-server` | Match addresses assigned to clients |
 | `bridge`    | Match all addresses except local addresses of the machine, only in [pre-match](/configuration/shared/pre-match/) |

@@ -108,7 +108,7 @@ func TestServerCloseReleasesEverySessionBounded(t *testing.T) {
 	pool := server.pools[0]
 	reused := make(map[netip.Addr]struct{})
 	for range 253 {
-		address, allocated := pool.allocate()
+		address, allocated := pool.allocate("")
 		if !allocated {
 			t.Fatal("the pool was exhausted after shutdown, so Close did not return " +
 				"the addresses its sessions held; a server that is restarted in the " +
