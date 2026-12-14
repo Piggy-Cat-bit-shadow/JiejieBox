@@ -7,7 +7,7 @@
 ## [v0.1.61](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.61) — 2026-12-14
 
 > 本文件是仓库 `CHANGELOG.md` 的本版小节；Release 正文按本轮约定写「略」，不是本节的副本。
-> 复核方法：`docs/releases/drafts-0.1.61/p6-changelog-compare.py`（49 版逐版比对结果见同目录 `p6-coverage.log`）。
+> 复核方法见[更新日志改写方法](docs/releases/CHANGELOG-REWRITE.md)：比较器与逐版比对结果保存在本轮任务台账目录，不放进仓库（纯文稿不应触发构建）。
 
 ### 本次更新
 
@@ -80,7 +80,7 @@ v0.1.60 是最后一个带 `jiejiebox-macos-arm64-*.dmg` 的 Release（历史附
   `android_libbox_binding_abi.py` 0 problem；`check-pin-runs` 覆盖 run `49151019917`。
 - **本地**：`release-freeze verify --strict`、`check-knowledge-facts`、`check-release-pages`、`check-libbox-abi --pin-only`
   全 PASS；`transport/http` 整包与 `-race` 均通过。
-- **文稿方法**：`p6-changelog-compare.py` 对 50 个版本（含本版）断言 236 条事实，全部通过；20 个版本仍有
+- **文稿方法**：见[更新日志改写方法](docs/releases/CHANGELOG-REWRITE.md)；比较器对 50 个版本（含本版）断言 236 条事实，全部通过；20 个版本仍有
   `UNMEASURED` 项（多为历史上没有可核的附件数），**不计作已验证**。比较器现在把 40 位十六进制串分三类：本仓真实提交
   （必须出现在版本页）、其他仓库的身份（客户端与 Satelite，版本页无需重复）、`blob/<sha>` 链接目标——上一版把它们
   一律当成本仓提交声明，于是报出 6 条「不一致」，实为分类缺口，本次一并修掉。另有故意失败对照（v0.1.60 日期改错
