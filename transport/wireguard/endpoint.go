@@ -59,6 +59,13 @@ type Endpoint struct {
 	stateAccess        sync.Mutex
 	suspended          atomic.Bool
 	networkPaused      bool
+	// resumeErr remembers the last failed Up() or BindUpdate() recovery for the device currently
+	// published. It is protected by stateAccess, cleared by a successful Up(), by an explicit idle,
+	// by publishing a new device, by releasing the chain and by Close. While the error is remembered
+	// the existing network event, device wake and activity entry points retry the resume instead of
+	// swallowing the failure or treating a down device as healthy. It deliberately does NOT add a
+	// second recovery state: the recovery worker in recovery.go still owns stale-session rebinds.
+	resumeErr error
 	// closing is set by Close under stateAccess. Start checks it in the same critical section, so
 	// a Close that lands while the device is still being built cannot leave a live device behind
 	// a closed tun, and cannot resurrect a nil device pointer after teardown.
@@ -100,6 +107,11 @@ type Endpoint struct {
 	buildAccess sync.Mutex
 	// buildDeviceHook is the failure-injection seam for rebuild tests. Production never sets it.
 	buildDeviceHook func() error
+	// upHook and bindUpdateHook are the failure-injection seams for resume/rebind retry tests.
+	// Production never sets them. They run at the same points the real device calls would, so a
+	// test can make Up or BindUpdate fail and succeed deterministically without a real socket.
+	upHook         func(*device.Device) error
+	bindUpdateHook func(*device.Device) error
 	// recovery is the runtime-lifecycle state: which peers are stale, and the worker that acts on
 	// it. See recovery.go and docs/fork/runtime-lifecycle-phase1.5.md.
 	recovery recoveryState
@@ -651,6 +663,9 @@ func (e *Endpoint) buildDevice(bind conn.Bind) (*device.Device, []*device.Peer, 
 func (e *Endpoint) publishLocked(wgDevice *device.Device, wgPeers []*device.Peer) {
 	e.tunDevice.SetDevice(wgDevice, wgPeers)
 	e.device.Store(wgDevice)
+	// A fresh device is brought up synchronously by bindListenPort; any failure remembered for the
+	// previous device belongs to the generation that is being replaced.
+	e.resumeErr = nil
 	e.everPublished = true
 	e.deferred = false
 	e.addressingReady = true
@@ -664,6 +679,9 @@ func (e *Endpoint) detachLocked() *device.Device {
 	if wgDevice == nil {
 		return nil
 	}
+	// The released device is going away and the chain is rebuilt on demand: a failure of its last
+	// Up/BindUpdate must not be replayed against the next device.
+	e.resumeErr = nil
 	if provider, isProvider := e.tunDevice.(attachmentProvider); isProvider {
 		provider.clearDevice()
 	}
@@ -861,10 +879,12 @@ func (e *Endpoint) beginUse(ctx context.Context) (func(), error) {
 		return nil, os.ErrClosed
 	}
 	if wgDevice := e.device.Load(); wgDevice != nil {
-		if e.suspended.Load() {
-			e.suspended.Store(false)
-			if !e.networkPaused {
-				wgDevice.Up()
+		if e.suspended.Load() || e.resumeErr != nil {
+			if e.networkPaused {
+				e.suspended.Store(false)
+			} else if err := e.resumeUpLocked(wgDevice); err != nil {
+				e.stateAccess.Unlock()
+				return nil, err
 			}
 		}
 		e.activeUses++
@@ -959,14 +979,20 @@ func (e *Endpoint) acquireDevice() (*device.Device, func(), error) {
 // Real device traffic never reaches here. A flow the device asked for is handed to the endpoint's
 // own tun path, which is where demand wakes it.
 func (e *Endpoint) resumeForCaller(ctx context.Context) error {
-	if !e.suspended.Load() {
+	e.stateAccess.Lock()
+	closing := e.closing
+	needsResume := e.suspended.Load() || e.resumeErr != nil
+	e.stateAccess.Unlock()
+	if closing {
+		return os.ErrClosed
+	}
+	if !needsResume {
 		return nil
 	}
 	if adapter.IsBackgroundProbe(ctx) {
 		return adapter.ErrResourceSuspended
 	}
-	e.resume()
-	return nil
+	return e.resume()
 }
 
 func (e *Endpoint) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
@@ -1019,6 +1045,11 @@ func (e *Endpoint) suspend() {
 	e.buildAccess.Lock()
 	defer e.buildAccess.Unlock()
 	e.stateAccess.Lock()
+	// An explicit idle declaration supersedes a pending failed resume: suspended itself records
+	// that the next resume must bring the device up, while clearing the error keeps network and
+	// device wakes from bringing a deliberately idle endpoint up. A later SetIdle(false) or demand
+	// still calls Up() because suspended is set.
+	e.resumeErr = nil
 	if e.suspended.Load() {
 		e.stateAccess.Unlock()
 		return
@@ -1074,23 +1105,53 @@ func (e *Endpoint) logHeavyChainReleased() {
 	e.options.Logger.Debug("wireguard[", e.options.Tag, "] suspended: released the wireguard-go device (the stack and its flows are kept)")
 }
 
-func (e *Endpoint) resume() {
+func (e *Endpoint) resume() error {
 	e.stateAccess.Lock()
 	defer e.stateAccess.Unlock()
-	if !e.suspended.Load() {
-		return
+	if e.closing {
+		return os.ErrClosed
 	}
-	e.suspended.Store(false)
+	if !e.suspended.Load() && e.resumeErr == nil {
+		return nil
+	}
 	wgDevice := e.device.Load()
 	if wgDevice == nil {
 		// A released chain: rebuilt on demand, not here. Waking it eagerly would spend the Device's
 		// 8.4 MB for a network event that may carry no traffic. The demand that DOES justify the
 		// rebuild is a packet from a flow that stayed in the stack; see rebuildOnTrafficDemand.
-		return
+		e.suspended.Store(false)
+		e.resumeErr = nil
+		return nil
 	}
-	if !e.networkPaused {
-		wgDevice.Up()
+	if e.networkPaused {
+		// The device cannot be up while the network is paused; the network wake event retries Up
+		// and clears the remembered error. Keep the existing behaviour of clearing suspended here.
+		e.suspended.Store(false)
+		return nil
 	}
+	return e.resumeUpLocked(wgDevice)
+}
+
+// upLocked performs the device's Up transition and remembers its outcome. Caller holds stateAccess.
+func (e *Endpoint) upLocked(wgDevice *device.Device) error {
+	var err error
+	if e.upHook != nil {
+		err = e.upHook(wgDevice)
+	} else {
+		err = wgDevice.Up()
+	}
+	e.resumeErr = err
+	return err
+}
+
+// resumeUpLocked retries a pending resume and only clears the old suspended state on success: a
+// failed attempt must not discard the state that says the device is down.
+func (e *Endpoint) resumeUpLocked(wgDevice *device.Device) error {
+	err := e.upLocked(wgDevice)
+	if err == nil {
+		e.suspended.Store(false)
+	}
+	return err
 }
 
 // rebuildOnTrafficDemand restores a released heavy chain because a flow that survived the release
@@ -1173,6 +1234,7 @@ func (e *Endpoint) Close() error {
 	// still guarantees exactly-one unregister, including for a repeated Close.
 	e.stateAccess.Lock()
 	e.closing = true
+	e.resumeErr = nil
 	pauseCallback := e.pauseCallback
 	deviceWakeCallback := e.deviceWakeCallback
 	e.pauseCallback = nil
@@ -1338,7 +1400,60 @@ func (e *Endpoint) BindUpdate() error {
 		return nil
 	}
 	defer release()
-	return wgDevice.BindUpdate()
+
+	e.stateAccess.Lock()
+	if e.closing || e.suspended.Load() || e.networkPaused {
+		e.stateAccess.Unlock()
+		return nil
+	}
+	if e.resumeErr != nil {
+		// The device is down (or has a closed bind from a previous failure): a direct BindUpdate
+		// would be a no-op on a down device, so retry the up transition through the same seam.
+		err = e.resumeUpLocked(wgDevice)
+		e.stateAccess.Unlock()
+		return err
+	}
+	hook := e.bindUpdateHook
+	e.stateAccess.Unlock()
+
+	// The device call stays outside stateAccess: BindUpdate reaches the dialer's socket control
+	// and the device's own callbacks, which must not be able to deadlock against this endpoint's
+	// state lock (the same rule RebindStale follows).
+	if hook != nil {
+		err = hook(wgDevice)
+	} else {
+		err = wgDevice.BindUpdate()
+	}
+	if err == nil {
+		return nil
+	}
+	e.stateAccess.Lock()
+	// Apply the failure only to the device and lifecycle it belongs to. A device replaced by a
+	// rebuild, an explicit idle, or a Close that won the race must not be resurrected by a late
+	// result from the old operation.
+	e.recordBindFailureLocked(wgDevice, err)
+	e.stateAccess.Unlock()
+	return err
+}
+
+// recordBindFailureLocked remembers a failed bind reopen for the device that owns it. wireguard-go
+// leaves the device up when reopening its bind fails, so it is taken down as well: the next Up()
+// then actually reopens the bind instead of being a no-op changeState(up). A device replaced by a
+// rebuild, an explicit idle, or a Close that won the race is left to the new lifecycle. Caller
+// holds stateAccess.
+func (e *Endpoint) recordBindFailureLocked(wgDevice *device.Device, err error) {
+	if e.closing || e.suspended.Load() || e.device.Load() != wgDevice {
+		return
+	}
+	wgDevice.Down()
+	e.resumeErr = err
+}
+
+// recordBindFailure is recordBindFailureLocked for callers that do not hold stateAccess.
+func (e *Endpoint) recordBindFailure(wgDevice *device.Device, err error) {
+	e.stateAccess.Lock()
+	defer e.stateAccess.Unlock()
+	e.recordBindFailureLocked(wgDevice, err)
 }
 
 // onPauseUpdated applies a network pause or wake to the live device.
@@ -1367,8 +1482,10 @@ func (e *Endpoint) onPauseUpdated(event int) {
 		wgDevice.Down()
 	case pause.EventNetworkWake:
 		e.networkPaused = false
-		if !e.suspended.Load() {
-			wgDevice.Up()
+		// A failed resume keeps the old suspended state (failure does not clear state); it is a
+		// retry target, not a deliberate idle. An explicit SetIdle(true) already cleared resumeErr.
+		if !e.suspended.Load() || e.resumeErr != nil {
+			_ = e.resumeUpLocked(wgDevice)
 		}
 	}
 }

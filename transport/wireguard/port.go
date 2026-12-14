@@ -35,7 +35,9 @@ func (e *Endpoint) WritePackets(packets [][]byte) error {
 	// resident) device is brought up before the packet is injected. A RELEASED chain never reaches
 	// here - the eligible shape has no inbound demand - and fails closed above instead of rebuilding
 	// the heavy chain from a packet path.
-	e.resume()
+	if err = e.resume(); err != nil {
+		return err
+	}
 	packetRefs := make([]*device.InputPacketRef, 0, len(packets))
 	refs := make([]device.InputPacketRef, len(packets))
 	packetSlices := make([][]byte, len(packets))

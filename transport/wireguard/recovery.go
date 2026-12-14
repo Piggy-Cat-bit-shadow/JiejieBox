@@ -463,6 +463,40 @@ func (e *Endpoint) RebindStale(ctx context.Context, reason adapter.RebindReason)
 	}
 
 	oldPort := e.currentListenPort(wgDevice)
+	// A failed Up/BindUpdate leaves the device down with no socket. Reopening the bind below is a
+	// no-op while the device is down (wireguard-go's BindUpdate returns immediately when !isUp), so a
+	// rebind would report success without a socket. Retry the resume through the same remembered
+	// error first; the outcome is recorded under stateAccess so a later failure can be retried by the
+	// existing wake/activity/network entry points.
+	e.stateAccess.Lock()
+	if e.closing {
+		e.stateAccess.Unlock()
+		return errRebindNotPossible
+	}
+	if e.device.Load() == wgDevice && e.resumeErr != nil {
+		if e.suspended.Load() || e.networkPaused {
+			e.stateAccess.Unlock()
+			return errRebindNotPossible
+		}
+		if err := ctx.Err(); err != nil {
+			e.stateAccess.Unlock()
+			return err
+		}
+		upErr := e.resumeUpLocked(wgDevice)
+		e.stateAccess.Unlock()
+		if upErr != nil {
+			return rebindOutcome(ctx, E.Cause(upErr, "resume wireguard device"))
+		}
+		if err := ctx.Err(); err != nil {
+			return rebindOutcome(ctx, err)
+		}
+		newPort := e.currentListenPort(wgDevice)
+		e.options.Logger.Info("wireguard[", e.options.Tag, "] resumed after ", reason,
+			": port ", oldPort, " -> ", newPort, e.pinnedPortNote())
+		return nil
+	}
+	e.stateAccess.Unlock()
+
 	if e.options.ListenPort == 0 {
 		// The guard is the LAST instant at which this rebind can still be abandoned: the call it guards
 		// reopens the socket itself (device/uapi.go's listen_port handler calls BindUpdate).
@@ -471,6 +505,9 @@ func (e *Endpoint) RebindStale(ctx context.Context, reason adapter.RebindReason)
 		}
 		// Release the ephemeral port so the reopen picks a fresh one: this IS the new 5-tuple.
 		if err := wgDevice.IpcSet("listen_port=0\n"); err != nil {
+			// The UAPI listen_port handler reopens the bind; a failure here leaves the device up with
+			// a closed bind, so remember it for the next wake/activity/network retry.
+			e.recordBindFailure(wgDevice, err)
 			return rebindOutcome(ctx, E.Cause(err, "release listen port"))
 		}
 	} else {
@@ -480,6 +517,7 @@ func (e *Endpoint) RebindStale(ctx context.Context, reason adapter.RebindReason)
 			return err
 		}
 		if err := wgDevice.BindUpdate(); err != nil {
+			e.recordBindFailure(wgDevice, err)
 			return rebindOutcome(ctx, E.Cause(err, "rebind socket"))
 		}
 	}
@@ -566,15 +604,30 @@ func (e *Endpoint) currentListenPort(wgDevice *device.Device) uint16 {
 // skipped entirely for a suspended or not-started endpoint, which is what keeps a device wake from
 // spinning up tunnels the idle policy had released.
 func (e *Endpoint) rebindOnWake() {
-	if e.suspended.Load() {
-		return
-	}
 	e.stateAccess.Lock()
 	closing := e.closing
 	wgDevice := e.device.Load()
+	suspended := e.suspended.Load()
+	pendingResume := e.resumeErr != nil
 	e.stateAccess.Unlock()
 	if closing || wgDevice == nil {
 		return
+	}
+	if suspended && !pendingResume {
+		// Deliberate idle: a wake must not spin up a tunnel the idle policy released.
+		return
+	}
+	if pendingResume {
+		if err := e.retryPendingResumeOnWake(); err != nil {
+			return
+		}
+		e.stateAccess.Lock()
+		closing = e.closing
+		suspended = e.suspended.Load()
+		e.stateAccess.Unlock()
+		if closing || suspended {
+			return
+		}
 	}
 	if !e.hasStaleSession() {
 		return
@@ -597,6 +650,29 @@ func (e *Endpoint) rebindOnWake() {
 			e.options.Logger.Debug("wireguard[", e.options.Tag, "] wake rebind skipped: ", err)
 		}
 	}()
+}
+
+// retryPendingResumeOnWake retries a failed Up/BindUpdate remembered by the endpoint. It runs on
+// the existing device-wake goroutine and takes no lease: the resume is not a stale-session rebind
+// and must not consume the rebind window. A deliberate idle has already cleared resumeErr, so a
+// non-nil error here can only belong to a resume that failed; suspended stays set on failure so
+// the next retry still sees the old state.
+func (e *Endpoint) retryPendingResumeOnWake() error {
+	e.stateAccess.Lock()
+	defer e.stateAccess.Unlock()
+	if e.closing || e.resumeErr == nil {
+		return nil
+	}
+	wgDevice := e.device.Load()
+	if wgDevice == nil {
+		return nil
+	}
+	if e.networkPaused {
+		// The network wake event retries when the network returns; do not bring the device up
+		// while the network is paused.
+		return e.resumeErr
+	}
+	return e.resumeUpLocked(wgDevice)
 }
 
 // hasStaleSession reports whether any peer's session is provably dead.
