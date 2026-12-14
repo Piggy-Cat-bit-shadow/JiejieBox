@@ -15,8 +15,9 @@ name: Upstream merge guard
 #
 #   pull_request  -> PRECHECK. A ledger cannot be validated before it exists, so this path does not
 #                    need a merge to exist either: it synthesises the merge the PR would produce
-#                    with `git commit-tree` (tree = the baseline's tree, parents = the baseline and
-#                    the frozen upstream object) and runs the guard with `--audit-only`.
+#                    with `git commit-tree` (tree = the product ref's tree, parents = the ref and
+#                    the frozen upstream object) and runs the strict guard, twice: once against
+#                    the PR head and once against its base. `--audit-only` is NOT used here.
 #   push / dispatch -> FORMAL. A real two-parent merge exists, so the full guard runs: tree
 #                    equality, the frozen first parent, the ledger row by row, the patch-id
 #                    inventory, ancestry, behind-0, the tree re-verification and the frozen-object
@@ -29,8 +30,8 @@ name: Upstream merge guard
 env:
   # ==== frozen values for this round; change them only together with a new DISPOSITION ledger ====
   FROZEN_RANGE_BASE: fcb5e9cd7eff1c0db45843c2e446783df2f7683e
-  FROZEN_UPSTREAM: d23e153a336c860df9c918ee823b22ce1f94bc38
-  DISPOSITION: docs/fork/DISPOSITION-fcb5e9cd7e..d23e153a33.md
+  FROZEN_UPSTREAM: d1abdf6e6d0561fc3d7f78062ae9ed26a06d3a1b
+  DISPOSITION: docs/fork/DISPOSITION-fcb5e9cd7e..d1abdf6e6d.md
   # ==============================================================================================
 
 on:

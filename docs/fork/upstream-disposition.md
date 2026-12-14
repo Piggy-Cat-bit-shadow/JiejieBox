@@ -25,12 +25,14 @@ the guard cannot compute for itself.
 | Object | Value |
 | --- | --- |
 | F0 (range base) | `fcb5e9cd7eff1c0db45843c2e446783df2f7683e` — the upstream `testing` tip the last real sync `c97ae25b6` absorbed |
-| U0 (upstream) | `d23e153a336c860df9c918ee823b22ce1f94bc38` — the upstream `testing` tip at `Bump version`, 2026-12-10 |
-| Rows | `git rev-list --no-merges F0..U0` = **90**, and the range holds no merge commit |
+| U0 (upstream) | `d1abdf6e6d0561fc3d7f78062ae9ed26a06d3a1b` — the upstream `testing` tip at `Switch Windows client builds to sing-box-for-windows`, 2026-12-14 |
+| Rows | `git rev-list --no-merges F0..U0` = **168**, and the range holds no merge commit |
 
-`F0` is not an ancestor of `U0`: upstream rewrote `testing` between the two, so `F0..U0` is the set
-of commits `U0` carries that `F0` does not. The row set is derived from `rev-list`, not from
-ancestry, so the rewrite does not weaken it.
+`F0` is not an ancestor of `U0`: upstream rewrote `testing` again between the rounds, so `F0..U0` is
+the set of commits `U0` carries that `F0` does not. The row set is derived from `rev-list`, not from
+ancestry, so the rewrite does not weaken it. The previous `fcb5e9cd7e..d23e153a33` (90-row) ledger
+is archived at `docs/fork/archive/DISPOSITION-fcb5e9cd7e..d23e153a33.md`: it no longer describes
+this tree, and the maintenance glob `docs/fork/DISPOSITION-*.md` is reserved for live ledgers.
 
 The ledger file is named `docs/fork/DISPOSITION-<F0 first 10>..<U0 first 10>.md`.
 
@@ -66,7 +68,7 @@ it, and the verdict word must come first:
 
 | Category | What column four must say |
 | --- | --- |
-| `MATCHED-H` | starts with `STILL-PRESENT`, `REWRITTEN-EQUIVALENT` or `NO-IN-TREE-OBJECT` |
+| `MATCHED-H` | starts with `STILL-PRESENT`, `REWRITTEN-EQUIVALENT` or `NO-IN-TREE-OBJECT`; `REWRITTEN-EQUIVALENT` also states `added N/M present, removed N/M gone` and names a first-parent rewrite commit plus an anchor path and line, all of which the guard re-checks |
 | `MATCHED-R` | contains `NO-IN-TREE-OBJECT` (dependency/docs only, after checking the consumer) |
 | `RE-LANDED` / `RE-LANDED-PARTIAL` / `DONE-PRESENT` | cites a landing commit that is an ancestor of the first parent |
 | `DEFERRED-*` / `PIN-CHAIN-PRIORITY` | the reason and the condition that would resume it |
@@ -124,26 +126,35 @@ reverse-apply check on every `STILL-PRESENT` row and refuses the merge when one 
 # write the ledger (slow: patch-id maps over the whole first-parent chain)
 python scripts/ci/upstream-disposition.py \
     --range-base fcb5e9cd7eff1c0db45843c2e446783df2f7683e \
-    --upstream d23e153a336c860df9c918ee823b22ce1f94bc38 \
+    --upstream d1abdf6e6d0561fc3d7f78062ae9ed26a06d3a1b \
     --first-parent <product tip> \
     --absorbed-range 21ce047e1941eddc15f3bb99e77f99f3163a1f05..fcb5e9cd7eff1c0db45843c2e446783df2f7683e \
     --absorbed-via c97ae25b67e5788c4081c5f514e62e0ebc00fee2 \
-    --write docs/fork/DISPOSITION-fcb5e9cd7e..d23e153a33.md
+    --write docs/fork/DISPOSITION-fcb5e9cd7e..d1abdf6e6d.md
 
 # drift check: rows vs the frozen range, summary vs rows, and every tree claim re-derived
-python scripts/ci/upstream-disposition.py --check docs/fork/DISPOSITION-fcb5e9cd7e..d23e153a33.md
+python scripts/ci/upstream-disposition.py --check docs/fork/DISPOSITION-fcb5e9cd7e..d1abdf6e6d.md
 ```
 
 `--absorbed-range`/`--absorbed-via` name the upstream range an *earlier real* sync absorbed and the
 merge that absorbed it. They are what lets a partial row cite a landing merge instead of a bare
 upstream sha.
 
+The generator currently omits the `anchor=` token that gate 7e requires for every
+`REWRITTEN-EQUIVALENT` row, and its decision writer rejects a literal `|` even though the anchor
+grammar contains one. A freshly regenerated ledger therefore needs its anchors restored by a
+tree-verified post-pass (and a pure-deletion rewrite with no rewrite commit must be downgraded or
+adjudicated) before the strict guard can pass. The committed ledger carries such anchors; its
+added/removed counts remain the generator's measured values.
+
 ## The guard's gates
 
-`scripts/ci/upstream-merge-guard.py` runs eight gates:
+`scripts/ci/upstream-merge-guard.py` runs these gates:
 
 1. merge tree == first-parent tree, byte for byte
+   1b. when `--expect-tree` is given, the judged object's tree is the approved one
 2. first parent == the frozen final candidate
+   2b. the merge's second parent is the frozen upstream object
 3. the ledger is closed: no pending row, no LOST, every category in the vocabulary, and the summary
    counts equal the per-row counts
 4. the patch-id inventory reaches the number of rows the ledger calls matched, computed with
@@ -151,6 +162,11 @@ upstream sha.
 5. `is-ancestor(upstream, merge)`
 6. `rev-list --count merge..upstream == 0`
 7. every `MATCHED-H` + `STILL-PRESENT` row still reverse-applies to the first-parent tree
+   7b. every `REWRITTEN-EQUIVALENT` row names a `rewrite` commit on the first-parent chain and its
+   patch no longer reverse-applies
+   7c. the upstream lines it removed are no longer in the touched paths
+   7d. at least one of its added lines is still in those paths
+   7e. its `anchor=` path and line exist in the tree
    (`--no-verify-tree` is audit-only)
 8. the ledger's own `Frozen objects` section names the `--range-base` and `--upstream` this run was
    given
@@ -164,28 +180,31 @@ range from validating a merge that claims another.
 
 * **pull_request** against a `testing` branch — *precheck*. The ledger is what the PR is adding, so
   no merge exists yet: the workflow synthesises the merge the PR would produce with
-  `git commit-tree` (tree = the baseline's tree, parents = the baseline and the frozen upstream
-  object) and runs the guard with `--audit-only`. The head's ledger must declare the frozen `U0`, so
-  a PR cannot widen the range by editing the Frozen objects section.
+  `git commit-tree` (tree = the product ref's tree, parents = the ref and the frozen upstream
+  object) and runs the strict guard twice: once against the PR head and once against its base.
+  `--audit-only` is not used on this path. The head's ledger must declare the frozen `U0`, so a PR
+  cannot widen the range by editing the Frozen objects section.
 * **push to `testing`** and **workflow_dispatch** — *formal*. A real two-parent merge exists, so the
   full guard runs without `--audit-only`. A push that is not the sync merge is recorded as not being
   this gate's subject rather than failed.
 
-F0, U0 and the ledger path are workflow `env` constants next to a comment saying they are this
+`F0`, `U0` and the ledger path are workflow `env` constants next to a comment saying they are this
 round's frozen values; they are never derived from the tip at run time. Both paths `tee` their
-output and upload it as an artifact.
+output and upload it as an artifact. The precheck job's display name still says "audit only" from
+the earlier wording; its commands are the strict premerge runs described above.
 
 ## Known deltas of the 2026-12 round
 
-The ledger for `fcb5e9cd7e..d23e153a33` records, measured at `b5693be7c`:
+The active ledger for `fcb5e9cd7e..d1abdf6e6d` records, measured at `69b8b50be`:
 
-* 24 `MATCHED-H` (13 `STILL-PRESENT`, 11 `REWRITTEN-EQUIVALENT`)
-* 43 `RE-LANDED-PARTIAL` — the absorbed lineage was merged for real by `c97ae25b6`, and each row
+* 35 `MATCHED-H` (20 `STILL-PRESENT`, 15 `REWRITTEN-EQUIVALENT`)
+* 30 `RE-LANDED-PARTIAL` — the absorbed lineage was merged for real by `c97ae25b6`, and each row
   quotes the fraction of its lines that the tree carries
-* 8 `DEFERRED-PIN-CHAIN`
-* 3 `MATCHED-R`
-* 12 `UNVERIFIED` — this exact patch never landed in this fork and the tree carries part of it, so
-  there is no landing commit to cite and equivalence would need a behavioural check per commit
+* 11 `MATCHED-R`
+* 21 `DEFERRED-PIN-CHAIN`
+* 71 `UNVERIFIED` — this exact patch never landed in this fork or the tree carries only part of it,
+  so there is no landing commit to cite and equivalence would need a behavioural check per commit
 
-`CONTENT-COMPLETE = NO`. The ancestry is fixed; the content is not complete, and no release may
-claim otherwise while `UNVERIFIED` is non-zero.
+There are no `LOST-BY-OURS-MERGE` / `FORK-FIX-LOST` rows. `CONTENT-COMPLETE = NO`: the ancestry can
+be fixed without claiming the content is complete, and no release may claim otherwise while
+71 rows are `UNVERIFIED` and 21 are deferred.
