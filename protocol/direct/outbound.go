@@ -17,7 +17,6 @@ import (
 	"github.com/sagernet/sing-tun/ping"
 	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/bufio"
-	"github.com/sagernet/sing/common/control"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/logger"
 	M "github.com/sagernet/sing/common/metadata"
@@ -111,10 +110,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	if defaultDialer, isDefaultDialer := common.Cast[*dialer.DefaultDialer](outbound.surface.Attempt); isDefaultDialer {
 		// One strategy-aware control for every destination: the old per-family dialer ignored the
 		// configured network strategy and interface types (upstream 38bf6879b).
-		icmpControl := defaultDialer.ICMPControl()
-		outbound.icmpPort = ping.NewPort(ctx, logger, func(destination netip.Addr) control.Func {
-			return icmpControl
-		}, 0)
+		outbound.icmpPort = ping.NewPort(ctx, logger, defaultDialer.ICMPControl(), 0)
 	}
 	return outbound, nil
 }
