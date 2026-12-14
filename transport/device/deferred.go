@@ -92,6 +92,8 @@ var _ Deferred = (*deferredDevice)(nil)
 type rawInboundWriter interface {
 	writeRawBuffers(packetBuffers []*buf.Buffer) error
 	waitWriteRawBuffers(packetBuffers []*buf.Buffer) error
+	writeRawBuffersWithUser(packetBuffers []*buf.Buffer, user string) error
+	waitWriteRawBuffersWithUser(packetBuffers []*buf.Buffer, user string) error
 }
 
 type deferredGeneration struct {
@@ -434,11 +436,19 @@ func (d *deferredDevice) UpdateConfiguration(configuration Configuration) error 
 }
 
 func (d *deferredDevice) WriteInboundBuffers(packetBuffers []*buf.Buffer) error {
-	return d.writeInbound(packetBuffers, false)
+	return d.writeInbound(packetBuffers, "", false)
 }
 
 func (d *deferredDevice) WaitWriteInboundBuffers(packetBuffers []*buf.Buffer) error {
-	return d.writeInbound(packetBuffers, true)
+	return d.writeInbound(packetBuffers, "", true)
+}
+
+func (d *deferredDevice) WriteInboundBuffersWithUser(packetBuffers []*buf.Buffer, user string) error {
+	return d.writeInbound(packetBuffers, user, false)
+}
+
+func (d *deferredDevice) WaitWriteInboundBuffersWithUser(packetBuffers []*buf.Buffer, user string) error {
+	return d.writeInbound(packetBuffers, user, true)
 }
 
 // writeInbound delivers inbound packets to the current generation, applying this facade's return
@@ -449,7 +459,7 @@ func (d *deferredDevice) WaitWriteInboundBuffers(packetBuffers []*buf.Buffer) er
 // data the tunnel was created to carry. The build happens here, on the first such packet, and is
 // bounded to one construction. The caller keeps ownership of the buffers and releases them after the
 // call.
-func (d *deferredDevice) writeInbound(packetBuffers []*buf.Buffer, wait bool) error {
+func (d *deferredDevice) writeInbound(packetBuffers []*buf.Buffer, user string, wait bool) error {
 	if len(packetBuffers) == 0 {
 		return nil
 	}
@@ -458,14 +468,24 @@ func (d *deferredDevice) writeInbound(packetBuffers []*buf.Buffer, wait bool) er
 		return err
 	}
 	defer end()
-	write := func(packetBuffers []*buf.Buffer) error {
-		return generation.device.WriteInboundBuffers(packetBuffers)
-	}
+	var write func(packetBuffers []*buf.Buffer) error
 	if generation.raw != nil {
 		if wait {
-			write = generation.raw.waitWriteRawBuffers
+			write = func(packetBuffers []*buf.Buffer) error {
+				return generation.raw.waitWriteRawBuffersWithUser(packetBuffers, user)
+			}
 		} else {
-			write = generation.raw.writeRawBuffers
+			write = func(packetBuffers []*buf.Buffer) error {
+				return generation.raw.writeRawBuffersWithUser(packetBuffers, user)
+			}
+		}
+	} else if wait {
+		write = func(packetBuffers []*buf.Buffer) error {
+			return generation.device.WaitWriteInboundBuffersWithUser(packetBuffers, user)
+		}
+	} else {
+		write = func(packetBuffers []*buf.Buffer) error {
+			return generation.device.WriteInboundBuffersWithUser(packetBuffers, user)
 		}
 	}
 	return d.processInboundBuffers(packetBuffers, write)

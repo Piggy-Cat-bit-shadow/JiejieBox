@@ -18,7 +18,7 @@ require (
 	github.com/sagernet/quic-go v0.61.0-sing-box-mod.16
 	github.com/sagernet/sing v0.9.7-0.20261124055526-8badbba80825
 	github.com/sagernet/sing-anytls v0.0.0-20261130041010-3d7db6ab4eb1
-	github.com/sagernet/sing-openvpn v0.1.1-0.20261213020419-acb8b8263682
+	github.com/sagernet/sing-openvpn v0.1.1-0.20261213145514-8051cbc54e57
 	github.com/sagernet/sing-quic v0.7.2-0.20261109110824-5253224b67cf
 	github.com/sagernet/sing-shadowsocks v0.2.9-0.20261114055504-854fa8eed597
 	github.com/sagernet/sing-shadowsocks2 v0.2.2-0.20261130040933-46f0d2cda3d6

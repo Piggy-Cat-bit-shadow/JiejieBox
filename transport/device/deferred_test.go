@@ -44,6 +44,8 @@ type fakeDevice struct {
 	dialGate chan struct{}
 	// writeCalls records the inbound batches the facade handed to this device.
 	writeCalls atomic.Int32
+	// inboundUsers records the user carried by each user-aware inbound write.
+	inboundUsers []string
 }
 
 func (f *fakeDevice) NewOutboundQueue(func([]*buf.Buffer)) *tun.OutboundQueue {
@@ -61,6 +63,7 @@ func (f *fakeDevice) getWriter() PacketWriter {
 type fakeRawDevice struct {
 	fakeDevice
 	rawWrites atomic.Int32
+	rawUsers  []string
 }
 
 func (f *fakeRawDevice) writeRawBuffers([]*buf.Buffer) error {
@@ -70,6 +73,22 @@ func (f *fakeRawDevice) writeRawBuffers([]*buf.Buffer) error {
 
 func (f *fakeRawDevice) waitWriteRawBuffers([]*buf.Buffer) error {
 	f.rawWrites.Add(1)
+	return nil
+}
+
+func (f *fakeRawDevice) writeRawBuffersWithUser(_ []*buf.Buffer, user string) error {
+	f.rawWrites.Add(1)
+	f.access.Lock()
+	f.rawUsers = append(f.rawUsers, user)
+	f.access.Unlock()
+	return nil
+}
+
+func (f *fakeRawDevice) waitWriteRawBuffersWithUser(_ []*buf.Buffer, user string) error {
+	f.rawWrites.Add(1)
+	f.access.Lock()
+	f.rawUsers = append(f.rawUsers, user)
+	f.access.Unlock()
 	return nil
 }
 
@@ -112,6 +131,22 @@ func (f *fakeDevice) ListenPacket(context.Context, M.Socksaddr) (net.PacketConn,
 
 func (f *fakeDevice) WriteInboundBuffers([]*buf.Buffer) error {
 	f.writeCalls.Add(1)
+	return nil
+}
+
+func (f *fakeDevice) WriteInboundBuffersWithUser(_ []*buf.Buffer, user string) error {
+	f.writeCalls.Add(1)
+	f.access.Lock()
+	f.inboundUsers = append(f.inboundUsers, user)
+	f.access.Unlock()
+	return nil
+}
+
+func (f *fakeDevice) WaitWriteInboundBuffersWithUser(_ []*buf.Buffer, user string) error {
+	f.writeCalls.Add(1)
+	f.access.Lock()
+	f.inboundUsers = append(f.inboundUsers, user)
+	f.access.Unlock()
 	return nil
 }
 

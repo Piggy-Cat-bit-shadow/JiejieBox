@@ -98,10 +98,11 @@ func (e *endpointBase) SupportsFlow(network string) bool {
 	return slices.Contains(e.Network(), network)
 }
 
-func (e *endpointBase) newConnection(ctx context.Context, endpoint adapter.Endpoint, localAddresses []netip.Prefix, conn net.Conn, source M.Socksaddr, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
+func (e *endpointBase) newConnection(ctx context.Context, user string, endpoint adapter.Endpoint, localAddresses []netip.Prefix, conn net.Conn, source M.Socksaddr, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
 	var metadata adapter.InboundContext
 	metadata.Inbound = endpoint.Tag()
 	metadata.InboundType = endpoint.Type()
+	metadata.User = user
 	metadata.Source = source
 	if isLocalAddress(localAddresses, destination.Addr) {
 		metadata.OriginDestination = destination
@@ -113,10 +114,11 @@ func (e *endpointBase) newConnection(ctx context.Context, endpoint adapter.Endpo
 	e.router.RouteConnectionEx(ctx, conn, metadata, onClose)
 }
 
-func (e *endpointBase) newPacketConnection(ctx context.Context, endpoint adapter.Endpoint, localAddresses []netip.Prefix, conn N.PacketConn, source M.Socksaddr, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
+func (e *endpointBase) newPacketConnection(ctx context.Context, user string, endpoint adapter.Endpoint, localAddresses []netip.Prefix, conn N.PacketConn, source M.Socksaddr, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
 	var metadata adapter.InboundContext
 	metadata.Inbound = endpoint.Tag()
 	metadata.InboundType = endpoint.Type()
+	metadata.User = user
 	metadata.Source = source
 	if isLocalAddress(localAddresses, destination.Addr) {
 		metadata.OriginDestination = destination
@@ -129,10 +131,11 @@ func (e *endpointBase) newPacketConnection(ctx context.Context, endpoint adapter
 	e.router.RoutePacketConnectionEx(ctx, conn, metadata, onClose)
 }
 
-func (e *endpointBase) newDNSPacket(ctx context.Context, endpoint adapter.Endpoint, payload []byte, source M.Socksaddr, destination M.Socksaddr, writer N.PacketWriter) {
+func (e *endpointBase) newDNSPacket(ctx context.Context, user string, endpoint adapter.Endpoint, payload []byte, source M.Socksaddr, destination M.Socksaddr, writer N.PacketWriter) {
 	var metadata adapter.InboundContext
 	metadata.Inbound = endpoint.Tag()
 	metadata.InboundType = endpoint.Type()
+	metadata.User = user
 	metadata.Network = N.NetworkUDP
 	metadata.Source = source
 	metadata.Destination = destination
@@ -141,14 +144,14 @@ func (e *endpointBase) newDNSPacket(ctx context.Context, endpoint adapter.Endpoi
 	e.router.HijackDNSPacket(ctx, payload, writer, metadata)
 }
 
-func (e *endpointBase) judgeFlow(endpoint adapter.Endpoint, localAddresses []netip.Prefix, network uint8, source netip.AddrPort, destination netip.AddrPort, firstPacket []byte) tun.FlowVerdict {
+func (e *endpointBase) judgeFlow(user string, endpoint adapter.Endpoint, localAddresses []netip.Prefix, network uint8, source netip.AddrPort, destination netip.AddrPort, firstPacket []byte) tun.FlowVerdict {
 	if isLocalAddress(localAddresses, destination.Addr()) {
 		if e.system {
 			return tun.FlowVerdict{Action: tun.ActionAccept}
 		}
 		return adapter.JudgeHostFlow(e.ctx, e.network, e.logger, network, source, destination)
 	}
-	return adapter.JudgeFlow(e.router, adapter.InboundContext{Inbound: endpoint.Tag(), InboundType: endpoint.Type()}, network, source, destination, firstPacket)
+	return adapter.JudgeFlow(e.router, adapter.InboundContext{Inbound: endpoint.Tag(), InboundType: endpoint.Type(), User: user}, network, source, destination, firstPacket)
 }
 
 func isLocalAddress(localAddresses []netip.Prefix, address netip.Addr) bool {

@@ -40,6 +40,7 @@ var (
 	_ adapter.ConnectionHandler           = (*serverConnectionHandler)(nil)
 	_ dialer.PacketDialerWithDestination  = (*ServerEndpoint)(nil)
 	_ masque.ServerHandler                = (*ServerEndpoint)(nil)
+	_ tun.UserHandler                     = (*ServerEndpoint)(nil)
 )
 
 type ServerEndpoint struct {
@@ -57,6 +58,7 @@ type ServerEndpoint struct {
 	quicOptions    option.QUICOptions
 	http3Server    io.Closer
 	server         *masque.Server
+	authenticated  bool
 	deviceOptions  *device.Options
 	device         device.Device
 	localAddresses []netip.Prefix
@@ -128,6 +130,7 @@ func NewServerEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 		dnsRouter:      service.FromContext[adapter.DNSRouter](ctx),
 		http3:          serveHTTP3,
 		quicOptions:    options.HTTP3Options,
+		authenticated:  len(options.Users) > 0,
 		localAddresses: options.Address,
 	}
 	server, err := masque.NewServer(masque.ServerOptions{
@@ -409,7 +412,14 @@ func (h *serverConnectionHandler) NewConnection(ctx context.Context, conn net.Co
 }
 
 func (s *ServerEndpoint) WriteInboundBuffers(packetBuffers []*buf.Buffer) error {
-	err := s.device.WriteInboundBuffers(packetBuffers)
+	return s.WriteInboundBuffersWithUser(packetBuffers, "")
+}
+
+func (s *ServerEndpoint) WriteInboundBuffersWithUser(packetBuffers []*buf.Buffer, user string) error {
+	if !s.authenticated {
+		user = ""
+	}
+	err := s.device.WriteInboundBuffersWithUser(packetBuffers, user)
 	buf.ReleaseMulti(packetBuffers)
 	return err
 }
@@ -417,7 +427,14 @@ func (s *ServerEndpoint) WriteInboundBuffers(packetBuffers []*buf.Buffer) error 
 // WaitWriteInboundBuffers is the blocking variant for the memory TUN; the buffers are released
 // once whether the write is accepted or refused.
 func (s *ServerEndpoint) WaitWriteInboundBuffers(packetBuffers []*buf.Buffer) error {
-	err := s.device.WaitWriteInboundBuffers(packetBuffers)
+	return s.WaitWriteInboundBuffersWithUser(packetBuffers, "")
+}
+
+func (s *ServerEndpoint) WaitWriteInboundBuffersWithUser(packetBuffers []*buf.Buffer, user string) error {
+	if !s.authenticated {
+		user = ""
+	}
+	err := s.device.WaitWriteInboundBuffersWithUser(packetBuffers, user)
 	buf.ReleaseMulti(packetBuffers)
 	return err
 }
@@ -455,11 +472,25 @@ func (s *ServerEndpoint) DetachReturn(returnPath tun.Return) error {
 }
 
 func (s *ServerEndpoint) JudgeFlow(network uint8, source netip.AddrPort, destination netip.AddrPort, firstPacket []byte) tun.FlowVerdict {
-	return s.judgeFlow(s, s.localAddresses, network, source, destination, firstPacket)
+	return s.JudgeFlowWithUser("", network, source, destination, firstPacket)
+}
+
+func (s *ServerEndpoint) JudgeFlowWithUser(user string, network uint8, source netip.AddrPort, destination netip.AddrPort, firstPacket []byte) tun.FlowVerdict {
+	if !s.authenticated {
+		user = ""
+	}
+	return s.judgeFlow(user, s, s.localAddresses, network, source, destination, firstPacket)
 }
 
 func (s *ServerEndpoint) NewDNSPacket(payload []byte, source M.Socksaddr, destination M.Socksaddr, writer N.PacketWriter) {
-	s.newDNSPacket(log.ContextWithNewID(s.ctx), s, payload, source, destination, writer)
+	s.NewDNSPacketWithUser("", payload, source, destination, writer)
+}
+
+func (s *ServerEndpoint) NewDNSPacketWithUser(user string, payload []byte, source M.Socksaddr, destination M.Socksaddr, writer N.PacketWriter) {
+	if !s.authenticated {
+		user = ""
+	}
+	s.newDNSPacket(log.ContextWithNewID(s.ctx), user, s, payload, source, destination, writer)
 }
 
 func (s *ServerEndpoint) WritePackets(packets [][]byte) error {
@@ -478,6 +509,14 @@ func (s *ServerEndpoint) writePacketBuffers(packetBuffers []*buf.Buffer) error {
 	return s.server.WritePacketBuffers(packetBuffers, false)
 }
 
+func (s *ServerEndpoint) userFromContext(ctx context.Context) string {
+	if !s.authenticated {
+		return ""
+	}
+	user, _ := auth.UserFromContext[string](ctx)
+	return user
+}
+
 func (s *ServerEndpoint) NewConnectionEx(ctx context.Context, conn net.Conn, source M.Socksaddr, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
 	if !s.flows.add(conn, source.Addr) {
 		if onClose != nil {
@@ -485,7 +524,7 @@ func (s *ServerEndpoint) NewConnectionEx(ctx context.Context, conn net.Conn, sou
 		}
 		return
 	}
-	s.newConnection(ctx, s, s.localAddresses, conn, source, destination, func(err error) {
+	s.newConnection(ctx, s.userFromContext(ctx), s, s.localAddresses, conn, source, destination, func(err error) {
 		s.flows.remove(conn)
 		if onClose != nil {
 			onClose(err)
@@ -500,7 +539,7 @@ func (s *ServerEndpoint) NewPacketConnectionEx(ctx context.Context, conn N.Packe
 		}
 		return
 	}
-	s.newPacketConnection(ctx, s, s.localAddresses, conn, source, destination, func(err error) {
+	s.newPacketConnection(ctx, s.userFromContext(ctx), s, s.localAddresses, conn, source, destination, func(err error) {
 		s.flows.removePacket(conn)
 		if onClose != nil {
 			onClose(err)

@@ -810,12 +810,36 @@ type inboundBufferWaiter interface {
 	WaitWriteInboundBuffers(packetBuffers []*buf.Buffer) error
 }
 
+type inboundBufferWriterWithUser interface {
+	WriteInboundBuffersWithUser(packetBuffers []*buf.Buffer, user string) error
+}
+
+type inboundBufferWaiterWithUser interface {
+	WaitWriteInboundBuffersWithUser(packetBuffers []*buf.Buffer, user string) error
+}
+
 // writeInboundBuffers prefers the blocking device write when the handler provides one. Handlers
 // that only implement the non-blocking contract (tests, custom integrations) keep their old
 // behaviour, so the interface change does not break them.
 func writeInboundBuffers(handler inboundBufferWriter, packetBuffers []*buf.Buffer) error {
 	if waiter, ok := handler.(inboundBufferWaiter); ok {
 		return waiter.WaitWriteInboundBuffers(packetBuffers)
+	}
+	return handler.WriteInboundBuffers(packetBuffers)
+}
+
+// writeInboundBuffersWithUser carries an authenticated user from a CONNECT-IP session to a handler
+// that can pass it on. Handlers without the user-aware capability keep their previous anonymous
+// behaviour; the user is never dropped silently into a different identity.
+func writeInboundBuffersWithUser(handler inboundBufferWriter, packetBuffers []*buf.Buffer, user string) error {
+	if waiter, ok := handler.(inboundBufferWaiterWithUser); ok {
+		return waiter.WaitWriteInboundBuffersWithUser(packetBuffers, user)
+	}
+	if waiter, ok := handler.(inboundBufferWaiter); ok {
+		return waiter.WaitWriteInboundBuffers(packetBuffers)
+	}
+	if writer, ok := handler.(inboundBufferWriterWithUser); ok {
+		return writer.WriteInboundBuffersWithUser(packetBuffers, user)
 	}
 	return handler.WriteInboundBuffers(packetBuffers)
 }

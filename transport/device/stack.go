@@ -90,11 +90,23 @@ func (d *stackDevice) UpdateConfiguration(configuration Configuration) error {
 }
 
 func (d *stackDevice) WriteInboundBuffers(packetBuffers []*buf.Buffer) error {
-	return d.processInboundBuffers(packetBuffers, d.writeBuffers)
+	return d.WriteInboundBuffersWithUser(packetBuffers, "")
 }
 
 func (d *stackDevice) WaitWriteInboundBuffers(packetBuffers []*buf.Buffer) error {
-	return d.processInboundBuffers(packetBuffers, d.waitWriteBuffers)
+	return d.WaitWriteInboundBuffersWithUser(packetBuffers, "")
+}
+
+func (d *stackDevice) WriteInboundBuffersWithUser(packetBuffers []*buf.Buffer, user string) error {
+	return d.processInboundBuffers(packetBuffers, func(buffers []*buf.Buffer) error {
+		return d.writeBuffers(buffers, user, false)
+	})
+}
+
+func (d *stackDevice) WaitWriteInboundBuffersWithUser(packetBuffers []*buf.Buffer, user string) error {
+	return d.processInboundBuffers(packetBuffers, func(buffers []*buf.Buffer) error {
+		return d.writeBuffers(buffers, user, true)
+	})
 }
 
 // writeRawBuffers and waitWriteRawBuffers are the same writes WITHOUT this device's own return-path
@@ -105,20 +117,28 @@ func (d *stackDevice) WaitWriteInboundBuffers(packetBuffers []*buf.Buffer) error
 // apply an empty return path a second time and, once the facade forwarded an attachment, would hand
 // the same packet to the return path twice.
 func (d *stackDevice) writeRawBuffers(packetBuffers []*buf.Buffer) error {
-	return d.writeBuffers(packetBuffers)
+	return d.writeRawBuffersWithUser(packetBuffers, "")
 }
 
 func (d *stackDevice) waitWriteRawBuffers(packetBuffers []*buf.Buffer) error {
-	return d.waitWriteBuffers(packetBuffers)
+	return d.waitWriteRawBuffersWithUser(packetBuffers, "")
 }
 
-func (d *stackDevice) writeBuffers(packetBuffers []*buf.Buffer) error {
-	_, err := d.memoryTun.WritePackets(common.Map(packetBuffers, (*buf.Buffer).Bytes))
+func (d *stackDevice) writeRawBuffersWithUser(packetBuffers []*buf.Buffer, user string) error {
+	return d.writeBuffers(packetBuffers, user, false)
+}
+
+func (d *stackDevice) waitWriteRawBuffersWithUser(packetBuffers []*buf.Buffer, user string) error {
+	return d.writeBuffers(packetBuffers, user, true)
+}
+
+func (d *stackDevice) writeBuffers(packetBuffers []*buf.Buffer, user string, wait bool) error {
+	packets := common.Map(packetBuffers, (*buf.Buffer).Bytes)
+	if wait {
+		return d.memoryTun.WaitWritePacketsWithUser(packets, user)
+	}
+	_, err := d.memoryTun.WritePacketsWithUser(packets, user)
 	return err
-}
-
-func (d *stackDevice) waitWriteBuffers(packetBuffers []*buf.Buffer) error {
-	return d.memoryTun.WaitWritePackets(common.Map(packetBuffers, (*buf.Buffer).Bytes))
 }
 
 func (d *stackDevice) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {

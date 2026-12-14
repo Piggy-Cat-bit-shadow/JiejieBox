@@ -42,6 +42,7 @@ type Inbound struct {
 	http3         bool
 	quicOptions   option.QUICOptions
 	http3Server   io.Closer
+	hasUsers      bool
 }
 
 func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.HTTPInboundOptions) (adapter.Inbound, error) {
@@ -70,10 +71,11 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		return nil, err
 	}
 	inbound := &Inbound{
-		Adapter: inbound.NewAdapter(C.TypeHTTP, tag),
-		ctx:     ctx,
-		router:  uot.NewRouter(router, logger),
-		logger:  logger,
+		Adapter:  inbound.NewAdapter(C.TypeHTTP, tag),
+		ctx:      ctx,
+		router:   uot.NewRouter(router, logger),
+		logger:   logger,
+		hasUsers: len(options.Users) > 0,
 		server: http.NewServer(http.ServerOptions{
 			Authenticator:  auth.NewAuthenticator(options.Users),
 			Logger:         logger,
@@ -185,7 +187,7 @@ func (h *Inbound) newUserConnection(ctx context.Context, conn net.Conn, metadata
 	metadata.Inbound = h.Tag()
 	metadata.InboundType = h.Type()
 	user, loaded := auth.UserFromContext[string](ctx)
-	if !loaded {
+	if !h.hasUsers || !loaded {
 		h.logger.InfoContext(ctx, "inbound connection to ", metadata.Destination)
 		h.router.RouteConnectionEx(ctx, conn, metadata, onClose)
 		return
@@ -199,7 +201,7 @@ func (h *Inbound) streamUserPacketConnection(ctx context.Context, conn N.PacketC
 	metadata.Inbound = h.Tag()
 	metadata.InboundType = h.Type()
 	user, loaded := auth.UserFromContext[string](ctx)
-	if !loaded {
+	if !h.hasUsers || !loaded {
 		h.logger.InfoContext(ctx, "inbound packet connection to ", metadata.Destination)
 		h.router.RoutePacketConnectionEx(ctx, conn, metadata, onClose)
 		return
