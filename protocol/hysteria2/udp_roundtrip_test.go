@@ -17,18 +17,18 @@ import (
 	"context"
 	"errors"
 	"net"
-	"sync/atomic"
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/sagernet/sing-box/common/resourceguard"
+	"github.com/sagernet/sing-box/common/tls"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	hysteria2 "github.com/sagernet/sing-quic/hysteria2"
-	"github.com/sagernet/sing-box/common/tls"
 	"github.com/sagernet/sing/common/buf"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
@@ -112,9 +112,9 @@ func (h *echoUDPHandler) NewPacketConnectionEx(ctx context.Context, conn N.Packe
 			h.access.Unlock()
 			reply := buf.NewSize(len(marker))
 			reply.Write([]byte(marker))
-			writeErr := conn.WritePacket(reply, source)
-			reply.Release()
-			if writeErr != nil {
+			// WritePacket takes ownership of the buffer: the pinned sing-quic implementation
+			// releases it. Releasing here as well would be a double release.
+			if writeErr := conn.WritePacket(reply, source); writeErr != nil {
 				return
 			}
 		}
