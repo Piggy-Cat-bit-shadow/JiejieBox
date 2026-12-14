@@ -193,6 +193,15 @@ round's frozen values; they are never derived from the tip at run time. Both pat
 output and upload it as an artifact. The precheck job's display name still says "audit only" from
 the earlier wording; its commands are the strict premerge runs described above.
 
+Neither workflow assumes the frozen upstream objects are in the fork's full-history checkout: a
+frozen `U0` joins the fork history only when the final merge lands, and `F0` may sit on an upstream
+lineage the fork did not take. After checkout, the maintenance job reads `F0` and `U0` from the
+active ledger (the PR precheck uses its `FROZEN_UPSTREAM` constant) and, when
+`git cat-file -e <sha>^{commit}` fails, fetches that 40-hex commit from the public
+`https://github.com/SagerNet/sing-box.git` with `git fetch --no-tags --no-write-fetch-head <url>
+<sha>`. The explicit URL and absent destination refspec create no `refs/remotes/upstream/*`, so the
+retirement gate's local upstream-ref semantics are unchanged; a failed fetch fails the step.
+
 ## Known deltas of the 2026-12 round
 
 The active ledger for `fcb5e9cd7e..d1abdf6e6d` records, measured at `69b8b50be`:

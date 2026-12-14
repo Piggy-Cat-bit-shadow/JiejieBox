@@ -75,6 +75,53 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: the frozen upstream commits named by the ledger are in this clone
+        env:
+          UPSTREAM_URL: https://github.com/SagerNet/sing-box.git
+        run: |
+          set -euo pipefail
+          # A full-history checkout of the fork still fetches only the fork's refs and tags. The
+          # disposition ledger names two public upstream commits, F0 and U0; U0 is not an ancestor
+          # of the fork until the final merge lands, so it can be absent here, and F0 lives on a
+          # lineage the fork did not take. Ask the public upstream for each missing commit by full
+          # SHA. Fetching from an explicit URL with no destination refspec creates no
+          # refs/remotes/upstream/* (and --no-write-fetch-head leaves no FETCH_HEAD), so the
+          # retirement gate's local upstream-ref semantics are unchanged. If a future upstream
+          # rejects a bare-SHA want, fetch a source ref without a destination refspec, e.g.
+          # `git fetch --no-tags --no-write-fetch-head "$UPSTREAM_URL" refs/heads/testing`; never
+          # add `:refs/remotes/upstream/...`.
+          frozen_object() {
+            local ledger="$1" pattern="$2"
+            grep -E "$pattern" "$ledger" | grep -oE '[0-9a-f]{40}' | sed -n '1p'
+          }
+          found=0
+          for ledger in docs/fork/DISPOSITION-*.md; do
+            [ -f "$ledger" ] || continue
+            found=1
+            f0=$(frozen_object "$ledger" '^\| *Range base \(F0\) *\|' || true)
+            u0=$(frozen_object "$ledger" '^\| *Upstream \(U0\) *\|' || true)
+            for pair in "F0:$f0" "U0:$u0"; do
+              label="${pair%%:*}"; sha="${pair#*:}"
+              if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+                echo "::error::${ledger} does not name ${label} as a 40-hex commit: '${sha}'"
+                exit 1
+              fi
+              if git cat-file -e "${sha}^{commit}" 2>/dev/null; then
+                echo "${label} ${sha} is already in this clone"
+                continue
+              fi
+              echo "${label} ${sha} is not in this clone; fetching it from ${UPSTREAM_URL}"
+              git fetch --no-tags --no-write-fetch-head "${UPSTREAM_URL}" "${sha}" \
+                || { echo "::error::could not fetch ${label} ${sha} from ${UPSTREAM_URL}"; exit 1; }
+              git cat-file -e "${sha}^{commit}" 2>/dev/null \
+                || { echo "::error::the fetch did not provide ${label} ${sha} in this clone"; exit 1; }
+              echo "fetched ${label} ${sha}"
+            done
+          done
+          if [ "$found" -eq 0 ]; then
+            echo "::notice::no DISPOSITION ledger in this tree; nothing to fetch"
+          fi
+
       - name: the knowledge entry points describe one revision
         # One target version and commit across the two pages a reader opens first, the report index
         # covering the directories it indexes, and the 55-item matrix intact.

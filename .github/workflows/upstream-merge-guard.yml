@@ -121,6 +121,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           FROZEN_UPSTREAM: ${{ env.FROZEN_UPSTREAM }}
           DISPOSITION: ${{ env.DISPOSITION }}
+          UPSTREAM_URL: https://github.com/SagerNet/sing-box.git
         run: |
           set -euo pipefail
           for pair in "base:$BASE_SHA" "frozen-upstream:$FROZEN_UPSTREAM"; do
@@ -129,6 +130,15 @@ jobs:
           done
           # The base may be older than this clone's default fetch of the PR head, so ask for it.
           git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags origin "$BASE_SHA"
+          # The frozen upstream is a public upstream commit and is not an ancestor of the fork until
+          # the final merge lands, so the PR head checkout does not necessarily contain it. Fetch it
+          # by full SHA from the public upstream with no destination refspec: no
+          # refs/remotes/upstream/* is created, matching the maintenance workflow's fetch.
+          if ! git cat-file -e "${FROZEN_UPSTREAM}^{commit}" 2>/dev/null; then
+            echo "the frozen upstream object $FROZEN_UPSTREAM is not in this clone; fetching it from $UPSTREAM_URL"
+            git fetch --no-tags --no-write-fetch-head "$UPSTREAM_URL" "$FROZEN_UPSTREAM" \
+              || { echo "::error::could not fetch the frozen upstream object $FROZEN_UPSTREAM from $UPSTREAM_URL"; exit 1; }
+          fi
           git cat-file -e "${FROZEN_UPSTREAM}^{commit}" 2>/dev/null \
             || { echo "::error::the frozen upstream object $FROZEN_UPSTREAM is not in this clone"; exit 1; }
           test -f "$DISPOSITION" || { echo "::error::disposition ledger not found: $DISPOSITION"; exit 1; }
