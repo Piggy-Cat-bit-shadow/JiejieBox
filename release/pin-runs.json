@@ -1807,7 +1807,7 @@
       "branch": "dev",
       "tip": "2b81cca0959be4ed955a22aa08d5192475cb2a2e",
       "pin": "e988951e998a",
-      "relation": "behind: 1 test-only commit on the fork line",
+      "relation": "behind",
       "policy": "update",
       "observed_at": "2026-12-14",
       "note": "2026-12-14: the fork dev tip is 2b81cca (adds flow_nat_exhaustion_compare_test.go only). The consumed pin stays e988951; a test file does not change the module build, so no re-pin is needed for it."
