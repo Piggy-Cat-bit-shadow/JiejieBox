@@ -1244,7 +1244,7 @@ func (s *Box) preStart() error {
 		})
 	}
 	applyDebugOptions(s.debugOptions)
-	debugHTTPServer, err := startDebugHTTPServer(s.debugOptions)
+	debugHTTPServer, err := startDebugHTTPServer(s.logger, s.debugOptions)
 	if err != nil {
 		return err
 	}
