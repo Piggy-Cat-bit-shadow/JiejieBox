@@ -75,6 +75,7 @@ PID_CLAIM = re.compile(r"pid=([0-9a-f]{7,40})")
 COUNTERPART_ROW_CLAIM = re.compile(r"counterpart is row (\d+)")
 COUNTERPART_TABLE_ROW = re.compile(
     r"^\| (\d+) \| `([0-9a-f]{40})` \| `([0-9a-f]{40})` \| `([0-9a-f]{40})` \|$")
+ANCHOR_CLAIM = re.compile(r"anchor=`([^`]+)`\|`([^`]+)`")
 
 NON_OBJECT = (
     re.compile(r"^docs/"),
@@ -301,6 +302,40 @@ def is_pin(paths):
     return any(any(p.search(path) for p in PIN) for path in paths)
 
 
+def rewrite_evidence(commit, stripped, tree):
+    """Locate a real rewrite commit and a tree-verified anchor, or (None, None).
+
+    The anchor is an added line of the upstream commit that is actually present in the
+    first-parent tree at its own path, and the rewrite commit is the first-parent commit that
+    introduced that same line. Lines containing a backtick are skipped because the guard's
+    anchor grammar is `anchor=`<path>`|`<line>`` and a backtick would break it. Rows that cannot
+    name both are later downgraded to UNVERIFIED rather than emitting rewrite=none or a
+    fabricated anchor.
+    """
+    candidates = []
+    for path, part in commit["per_path"].items():
+        if "`" in path:
+            continue
+        have = stripped.get(path, set())
+        for line in part["added"]:
+            if line in have and "`" not in line:
+                candidates.append((path, line))
+    # Prefer a substantial line so the anchor says something, then deterministically by length
+    # and spelling.
+    candidates.sort(key=lambda item: (len(item[1]) < 12, -len(item[1]), item[0], item[1]))
+    for path, line in candidates:
+        rewrite = introducing_commit(line, path, tree)
+        if rewrite:
+            return rewrite, (path, line)
+    return None, None
+
+
+def missing_rewrite_evidence(row):
+    """A complete rewrite claim with no rewrite commit or in-tree anchor is not provable."""
+    return (row["complete"] and not row["applies"] and not row["non_object"]
+            and not (row.get("rewrite") and row.get("anchor")))
+
+
 def measure(commit, tree, blobs, fp_ids, all_ids, counterparts=None, absorbed_via=None):
     stripped = {}
     for path in commit["paths"]:
@@ -337,21 +372,15 @@ def measure(commit, tree, blobs, fp_ids, all_ids, counterparts=None, absorbed_vi
         only = "no-equal-patch-in-first-parent-ancestry"
     counterpart = (counterparts or {}).get(commit["patch_id"]) if commit["patch_id"] else None
     rewrite = None
+    anchor = None
     if not applies:
-        for path, part in commit["per_path"].items():
-            have = stripped.get(path, set())
-            for line in part["added"]:
-                if line in have:
-                    rewrite = introducing_commit(line, path, tree)
-                    if rewrite:
-                        break
-            if rewrite:
-                break
+        rewrite, anchor = rewrite_evidence(commit, stripped, tree)
     return {
         "sha": commit["sha"], "subject": commit["subject"], "patch_id": commit["patch_id"],
         "fork_commit": fork_commit, "ancestry_commit": ancestry_commit, "only": only,
         "counterpart": counterpart, "absorbed_via": absorbed_via,
         "paths": commit["paths"], "applies": applies, "error": error, "rewrite": rewrite,
+        "anchor": anchor,
         "added_total": added_total, "added_present": added_present,
         "removed_total": removed_total, "removed_gone": removed_gone,
         "complete": added_complete and removed_complete, "ratio": ratio, "missing": missing,
@@ -382,6 +411,8 @@ def verdict_of(row, override):
     # read does not exist at all.
     if row["non_object"]:
         return "NO-IN-TREE-OBJECT"
+    if missing_rewrite_evidence(row):
+        return "UNVERIFIED"
     if row["complete"]:
         return "REWRITTEN-EQUIVALENT"
     return "UNVERIFIED"
@@ -389,6 +420,8 @@ def verdict_of(row, override):
 
 def propose(row, verdict):
     """The mechanical category for a verdict. Human adjudication overrides this explicitly."""
+    if missing_rewrite_evidence(row):
+        return "UNVERIFIED"
     if verdict in ("STILL-PRESENT", "REWRITTEN-EQUIVALENT"):
         return "MATCHED-H"
     if verdict == "NO-IN-TREE-OBJECT":
@@ -411,12 +444,22 @@ def default_decision(row, verdict, counterpart_row=None):
     if verdict == "STILL-PRESENT":
         return ("STILL-PRESENT: reverse-apply ok on %s @%s; fork=%s; pid=%s"
                 % (paths, row["tree10"], fork, pid))
+    if missing_rewrite_evidence(row):
+        return ("UNVERIFIED: prior mechanical verdict was REWRITTEN-EQUIVALENT but no "
+                "rewrite commit and in-tree anchor could be named (rewrite=%s); carried "
+                "%d/%d added lines and %d/%d removed lines on %s @%s; needs a behavioural "
+                "check before it can be called matched"
+                % ((row.get("rewrite") or "none")[:10], row["added_present"],
+                   row["added_total"], row["removed_gone"], row["removed_total"],
+                   paths, row["tree10"]))
     if verdict == "REWRITTEN-EQUIVALENT":
+        anchor = row.get("anchor")
+        anchor_token = ("; anchor=`%s`|`%s`" % anchor) if anchor else ""
         return ("REWRITTEN-EQUIVALENT: added %d/%d present, removed %d/%d gone on %s @%s; "
-                "rewrite=%s; fork=%s; pid=%s"
+                "rewrite=%s; fork=%s; pid=%s%s"
                 % (row["added_present"], row["added_total"], row["removed_gone"],
                    row["removed_total"], paths, row["tree10"],
-                   (row["rewrite"] or "none")[:10], fork, pid))
+                   (row["rewrite"] or "none")[:10], fork, pid, anchor_token))
     if verdict == "NO-IN-TREE-OBJECT":
         return ("NO-IN-TREE-OBJECT: no executable object on %s @%s; consumption checked; pid=%s"
                 % (paths, row["tree10"], pid))
@@ -498,8 +541,9 @@ def write_ledger(path, rows, range_base, upstream, tree, overlay):
             counterpart_row = counterparts[-1][0]
         decision = (overlay.get(row["sha"]) or {}).get("decision") or default_decision(
             row, verdict, counterpart_row)
-        if "|" in decision:
-            raise SystemExit("decision for %s contains a pipe, which breaks the row grammar"
+        if "|" in ANCHOR_CLAIM.sub("", decision):
+            raise SystemExit("decision for %s contains a pipe outside the anchor grammar, which "
+                             "breaks the row grammar"
                              % row["sha"][:10])
         resolved.append((row, category, decision))
     order = [category for category in CATEGORIES if counts.get(category)]
