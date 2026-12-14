@@ -587,15 +587,7 @@ func (c *CommandClient) handleLogStream(client daemon.StartedServiceClient, ctx 
 	if !c.stillConnected(generation) {
 		return
 	}
-	defaultLogLevel, err := client.GetDefaultLogLevel(ctx, &emptypb.Empty{})
-	if err != nil {
-		c.reportDisconnected(generation, E.Cause(err, "get default log level"))
-		return
-	}
-	if !c.stillConnected(generation) {
-		return
-	}
-	c.handler.SetDefaultLogLevel(int32(defaultLogLevel.Level))
+	go c.watchDefaultLogLevel(client, ctx, generation)
 	for {
 		logMessage, err := stream.Recv()
 		if err != nil {
@@ -616,6 +608,46 @@ func (c *CommandClient) handleLogStream(client daemon.StartedServiceClient, ctx 
 			})
 		}
 		c.handler.WriteLogs(newIterator(messages))
+	}
+}
+
+// watchDefaultLogLevel waits for the service to leave IDLE before asking for its log level.
+//
+// The previous implementation called GetDefaultLogLevel immediately after subscribing, and a
+// daemon that had not started the service yet answered with an error; the log stream then reported
+// itself disconnected although the subscription itself was healthy. The service status stream tells
+// us when the level becomes available. A failed fetch is retried on the next non-idle status, and a
+// result that arrives after this connection generation was replaced is discarded.
+func (c *CommandClient) watchDefaultLogLevel(client daemon.StartedServiceClient, ctx context.Context, generation uint64) {
+	stream, err := client.SubscribeServiceStatus(ctx, &emptypb.Empty{})
+	if err != nil {
+		return
+	}
+	fetched := false
+	for {
+		serviceStatus, err := stream.Recv()
+		if err != nil {
+			return
+		}
+		if !c.stillConnected(generation) {
+			return
+		}
+		switch serviceStatus.Status {
+		case daemon.ServiceStatus_STARTING, daemon.ServiceStatus_STARTED:
+			if fetched {
+				continue
+			}
+			defaultLogLevel, err := client.GetDefaultLogLevel(ctx, &emptypb.Empty{})
+			if err == nil {
+				if !c.stillConnected(generation) {
+					return
+				}
+				fetched = true
+				c.handler.SetDefaultLogLevel(int32(defaultLogLevel.Level))
+			}
+		default:
+			fetched = false
+		}
 	}
 }
 
