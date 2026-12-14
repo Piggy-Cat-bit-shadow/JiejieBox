@@ -83,13 +83,18 @@ func TestTheFinWait2ProbeSeesAResidue(t *testing.T) {
 		"the probe did not report a socket that is genuinely in FIN-WAIT-2")
 }
 
-func TestHalfCloseLeavesNoFinWait2OnTheCarrierPort(t *testing.T) {
+func TestHalfCloseLeavesNoFinWait2OnTheTargetPort(t *testing.T) {
 	if _, err := exec.LookPath("ss"); err != nil {
 		t.Skip("ss is not available on this host, so the socket state cannot be read")
 	}
 
 	response := []byte("response written only after the request FIN")
 	target := startRespondAfterEOF(t, response)
+	_, targetPortText, err := net.SplitHostPort(target)
+	require.NoError(t, err)
+	targetPort, err := strconv.ParseUint(targetPortText, 10, 16)
+	require.NoError(t, err)
+
 	port := startCarrierServer(t, &carrierHandler{target: target})
 	outbound := newCarrierOutbound(t, port)
 
@@ -101,6 +106,9 @@ func TestHalfCloseLeavesNoFinWait2OnTheCarrierPort(t *testing.T) {
 
 	_, err = conn.Write([]byte("request"))
 	require.NoError(t, err)
+
+	// The upload direction half-closes; the target must therefore see EOF and answer, which is the
+	// condition this case needs before it may say anything about socket state.
 	destinationWriter, _ := N.UnwrapCountWriter(conn, nil)
 	duplexDestination, isDuplex := N.UnwrapWriter(destinationWriter).(N.WriteCloser)
 	require.True(t, isDuplex, "the outbound no longer hands a half-close-capable writer")
@@ -108,16 +116,16 @@ func TestHalfCloseLeavesNoFinWait2OnTheCarrierPort(t *testing.T) {
 
 	got := make([]byte, len(response))
 	_, err = io.ReadFull(conn, got)
-	require.NoError(t, err)
+	require.NoError(t, err, "the target did not answer after the half-close, so it never saw the EOF")
 	require.Equal(t, response, got)
 
 	require.NoError(t, conn.Close())
 
-	// The drain window: enough for both ends to finish their close handshakes. A socket that is still
-	// in FIN-WAIT-2 after this is a residue, not a race.
+	// Both sides are closed now. A socket on the TARGET's own port that still sits in FIN-WAIT-2 after
+	// the drain window is a residue; the carrier's port is deliberately not used here, because a reused
+	// carrier can stay ESTABLISHED and would make "no residue" pass without proving anything.
 	require.Eventually(t, func() bool {
-		return len(carrierPortInFinWait2(t, port)) == 0
-	}, 3*time.Second, 200*time.Millisecond,
-		"a socket on the carrier port stayed in FIN-WAIT-2 after the exchange closed")
-
+		return len(carrierPortInFinWait2(t, uint16(targetPort))) == 0
+	}, 5*time.Second, 100*time.Millisecond,
+		"a socket on the target port stayed in FIN-WAIT-2 after both sides closed")
 }
