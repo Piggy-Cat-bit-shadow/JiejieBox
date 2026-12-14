@@ -32,7 +32,7 @@
 | `github.com/metacubex/utls` | `66ffa90de8c2` | behind 0，无需合并 |
 | `github.com/sagernet/wireguard-go` | `6e9469b264c1` | **保持旧 pin**：新分支改了 `tun.Device.Read`，会破钉住的 tailscale |
 | `github.com/sagernet/sing-anytls` | `63e840ef247f` | 仅祖先记录（上游那条已被 `f386524` 超集覆盖） |
-| `github.com/enfein/mieru/v3` | `9b14c1f845b8` | 内容合并：真实合并 `4ebaaae1e627`（重传调优 + metrics goroutine 泄漏修复）；上游对 close/drain 状态机的结构重写未采纳，理由见该合并提交 |
+| `github.com/enfein/mieru/v3` | `94ca75505773` | 2026-12-14 L05 一次前移（`9b14c1f845b8` → 本提交）：fork 增加空闲 underlay 回收入口（`ScheduleController.TrySealIdle`、`baseUnderlay.liveSessionCount`、`Mux.CloseIdleUnderlays`、`apis/client.IdleUnderlayReleaser`），内核 `protocol/mieru` 实现 `CloseIdleConnections`，使 route 的四个回收入口从 0 个 owner 变为 1 个；不改 wire、不关活跃、不拨号。此前那条内容合并记录仍在：真实合并 `4ebaaae1e627`（重传调优 + metrics goroutine 泄漏修复）；上游对 close/drain 状态机的结构重写未采纳，理由见该合并提交 |
 | `github.com/sagernet/cronet-go` | `956013155a1e` | 生成线已按 Go 1.27.4 cgo/link 修复重建；29 个原生归档与根模块同一提交 |
 | `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin，`go_modules` 的第二条 |
 | `clients/apple` | `b56aaf78fecd551308b78bc6030560e3fe24f611` | 子仓 gitlink（Apple 客户端 pin） |

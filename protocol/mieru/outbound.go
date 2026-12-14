@@ -737,3 +737,34 @@ func (h *Outbound) acceptGeneratedConn(conn net.Conn, generation uint64) (net.Co
 	}
 	return conn, nil
 }
+
+// CloseIdleConnections is the retire-walk entry point: it asks each running SDK
+// client to drop the underlays that carry no session.
+//
+// It is the adapter half of route/reference.go's retireIdleOwners, which asserts
+// adapter.IdleConnectionReleaser. The SDK owns the underlay list, so the only
+// correct action here is to forward the request; the adapter owns no reusable
+// connection of its own (the TCP underlays belong to the SDK Mux, and the UDP
+// sockets it does track are closed by the underlay teardown).
+//
+// The clients are snapshotted under the read lock and the SDK is called after
+// it is released, so a concurrent Close/InterfaceUpdated can stop a generation
+// but cannot interleave with a half-read pair of pointers. A stop that wins the
+// race makes the SDK call a no-op, which is the same outcome as reclaiming
+// nothing.
+func (h *Outbound) CloseIdleConnections() {
+	h.access.RLock()
+	clients := make([]mieruclient.Client, 0, 2)
+	if h.primary != nil {
+		clients = append(clients, h.primary.client)
+	}
+	if h.secondary != nil {
+		clients = append(clients, h.secondary.client)
+	}
+	h.access.RUnlock()
+	for _, client := range clients {
+		if releaser, ok := client.(mieruclient.IdleUnderlayReleaser); ok {
+			_ = releaser.CloseIdleUnderlays()
+		}
+	}
+}

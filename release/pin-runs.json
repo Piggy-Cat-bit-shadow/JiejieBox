@@ -1838,12 +1838,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/mieru",
       "branch": "main",
-      "tip": "9b14c1f845b86c51787640167bb60818cc5ca4c0",
-      "pin": "9b14c1f845b8",
+      "tip": "94ca755057739220bc29448acbe4f673e756323c",
+      "pin": "94ca75505773",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-10",
-      "note": "2026-12-10 upstream-sync round: the fork's branch tip is this commit and go.mod/test/go.mod consume it through the replace, so the relation is identical by construction. "
+      "observed_at": "2026-12-14",
+      "note": "2026-12-14 L05: the fork adds the idle-underlay release entry point (main@94ca75505773) and the kernel's replace points at it, so the relation is identical by construction. The previous observation described 9b14c1f845b8."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/cronet-go",
