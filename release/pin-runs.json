@@ -36,7 +36,7 @@
     "and the gitlinks, the lock snapshots them, and `pin`/`head_sha` here only say which run or",
     "observation was about which revision."
   ],
-  "recorded_at": "2026-12-10",
+  "recorded_at": "2026-12-14",
   "parent_runs": [
     {
       "repo": "Piggy-Cat-bit-shadow/JiejieBox",
@@ -1743,6 +1743,24 @@
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49156709919",
       "note": "2026-12-14 strict-mode fix candidate: the pin set whose client lock names the producers rebuilt after the CONNECT-IP strict-mode dispatch retry (kernel 2bd2e104a; ARM64 run 49155485438, x86_64 run 49155551179). The contract run executed at this commit, whose lock is this projection."
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
+      "run_id": 49218199503,
+      "head_sha": "985a5f76de1ec5ddc9fb174fafa3ddb935c4a9fa",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49218199503"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Upstream merge guard",
+      "run_id": 49218199586,
+      "head_sha": "985a5f76de1ec5ddc9fb174fafa3ddb935c4a9fa",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49218199586"
     }
   ],
   "child_runs": [],
@@ -1760,12 +1778,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
-      "tip": "359c43697058109dccf3a0b137dcc7854bb8240b",
-      "pin": "359c43697058",
+      "tip": "7e1c908e24ca9949e2136831ce0884ace6e6413f",
+      "pin": "7e1c908e24ca",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-13",
-      "note": "2026-12-13 phase-3 round: the fork's dev now carries three commits over 62ef698d (gofmt plus the maintenance census, the deadline/flow-control fixture fix with the read-pool scenarios promoted to the default build, and the TCP NAT reclaim ported from upstream 593170afb231). The kernel replace names this commit, so the relation is identical by construction."
+      "observed_at": "2026-12-14",
+      "note": "2026-12-14 T03/T04: the fork's dev carries the upstream request-table ping port (dev@7e1c908e24ca) and the kernel consumes that commit through the replace, so the relation is identical by construction. The earlier observation described 359c43697058."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
