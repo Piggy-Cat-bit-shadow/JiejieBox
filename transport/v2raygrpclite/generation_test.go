@@ -54,9 +54,13 @@ func (l *countingListener) Accept() (net.Conn, error) {
 // writeGRPCMessage writes one gRPC message frame: the 5-byte prefix (compression flag and length),
 // the protobuf field tag the transport expects, then the uvarint length and the payload.
 func writeGRPCMessage(writer http.ResponseWriter, payload string) {
-	frame := []byte{0x00, 0, 0, 0, 0, 0x0A}
-	frame = binary.AppendUvarint(frame, uint64(len(payload)))
-	frame = append(frame, payload...)
+	varLen := binary.PutUvarint(make([]byte, binary.MaxVarintLen64), uint64(len(payload)))
+	frame := make([]byte, 6+varLen+len(payload))
+	frame[0] = 0x00
+	binary.BigEndian.PutUint32(frame[1:5], uint32(1+varLen+len(payload)))
+	frame[5] = 0x0A
+	binary.PutUvarint(frame[6:], uint64(len(payload)))
+	copy(frame[6+varLen:], payload)
 	_, _ = writer.Write(frame)
 	if flusher, isFlusher := writer.(http.Flusher); isFlusher {
 		flusher.Flush()
