@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -230,6 +231,49 @@ func TestOptimisticRefreshIsSuppressedWhileTheDeviceIsPaused(t *testing.T) {
 	scheduleRefresh(t, client, transport, "asleep.example.", key)
 	require.Equal(t, queriesAfterWake+1, transport.queries,
 		"the refresh did not resume after the wake")
+}
+
+func TestOptimisticRefreshFollowsTheProbeWindowAfterDeepIdle(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		policy := refreshGatePolicy()
+		policy.DeepIdleAfter = time.Second
+		policy.DeepIdle.NetworkProbe = true
+		policy.WakeStagger.ProviderRefresh = time.Second
+		governor := power.NewGovernor(policy)
+		t.Cleanup(governor.Close)
+
+		const domain = "deep-idle.example."
+		transport := newSettledTransport("refresh-deep-idle")
+		client := newSleepGatedClient(t, governor, transport)
+		key := primeStaleEntry(t, client, transport, domain)
+		queriesBefore := transport.queries
+
+		governor.DevicePaused()
+		time.Sleep(policy.DeepIdleAfter)
+		synctest.Wait()
+		require.Equal(t, power.StateDeepIdle, governor.State())
+		require.True(t, governor.Allow().NetworkProbe)
+		scheduleRefresh(t, client, transport, domain, key)
+		require.Equal(t, queriesBefore, transport.queries, "deep idle must suppress DNS renewal even when probes are allowed")
+
+		governor.DeviceWake()
+		require.Equal(t, power.StateWaking, governor.State())
+		require.False(t, governor.Allow().NetworkProbe)
+		scheduleRefresh(t, client, transport, domain, key)
+		require.Equal(t, queriesBefore, transport.queries, "DNS renewal must wait for the probe window")
+
+		time.Sleep(policy.WakeStagger.NetworkProbe)
+		require.Equal(t, power.StateWaking, governor.State())
+		require.True(t, governor.Allow().NetworkProbe)
+		require.False(t, governor.Allow().ProviderRefresh)
+		scheduleRefresh(t, client, transport, domain, key)
+		require.Equal(t, queriesBefore+1, transport.queries, "DNS renewal must resume as soon as probes are allowed")
+
+		governor.Close()
+		require.Equal(t, power.StateWaking, governor.State())
+		scheduleRefresh(t, client, transport, domain, key)
+		require.Equal(t, queriesBefore+1, transport.queries, "a closed governor must not authorise another DNS renewal")
+	})
 }
 
 // TestOptimisticRefreshIsSuppressedWhenTheGovernorIsClosed covers the branch the sleep case cannot.

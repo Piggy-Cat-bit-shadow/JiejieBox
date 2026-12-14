@@ -484,6 +484,14 @@ func (g *Governor) Active() bool {
 	return g.state == StateActive
 }
 
+// SpeculativeNetworkProbeAllowed reports whether optional traffic such as DNS cache renewal
+// may run. It follows the NetworkProbe stagger while waking and is disabled during pauses.
+func (g *Governor) SpeculativeNetworkProbeAllowed() bool {
+	g.access.Lock()
+	defer g.access.Unlock()
+	return !g.closed && (g.state == StateActive || g.state == StateWaking && g.allowLocked().NetworkProbe)
+}
+
 // OnDemandIdleAfter reports how long a referenced on-demand tunnel may carry no payload before a
 // device pause may suspend it.
 //

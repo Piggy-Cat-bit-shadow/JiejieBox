@@ -764,21 +764,7 @@ func (c *Client) backgroundRefreshSuppressed() bool {
 		return true
 	}
 	governor := c.powerGovernor
-	if governor == nil {
-		return false
-	}
-	switch governor.State() {
-	case power.StateQuiescent, power.StateDeepIdle:
-		// Asleep, or no path, and the idle countdown behind it. Nothing speculative runs.
-		return true
-	case power.StateWaking:
-		return !governor.Allow().NetworkProbe
-	default:
-		// ACTIVE, or a governor that has been closed and is still reporting the state it was in.
-		// `Active` is the authority for the closed case and says so: it reports false because it
-		// cannot authorise work against a lifecycle that has ended.
-		return !governor.Active()
-	}
+	return governor != nil && !governor.SpeculativeNetworkProbeAllowed()
 }
 
 func (c *Client) initializeMemoryCache() {
