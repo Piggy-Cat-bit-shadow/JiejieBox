@@ -5,9 +5,10 @@ package group
 // from the errno exactly as the synthetic table says they do.
 //
 // The synthetic table (loadbalance_failure_facts_test.go) pins each fact's policy. This case pins the
-// other end of the wire: what a real outbound actually hands over today. No protocol outbound wraps its
-// dial error with adapter.WrapFailure yet, so the unstructured fallback is the live path - and that is
-// what this asserts, rather than assuming it.
+// other end of the wire for ONE path: the Trojan outbound does not attach adapter.FailureFacts to its
+// dial errors, so for Trojan the unstructured errno fallback is what runs. That is a statement about
+// Trojan only - Mieru, Naive and TrustTunnel do attach facts in production, and the structured side is
+// covered by their own cases (transport/trusttunnel/failure_facts.go).
 
 import (
 	"context"
@@ -56,7 +57,9 @@ func TestARealProxyDialFailureFallsBackToTheErrnoPolicy(t *testing.T) {
 		"the protocol must not lose the original errno: %v", dialErr)
 
 	facts, known := adapter.FailureFactsOf(dialErr)
-	require.False(t, known, "today a real protocol dial failure carries no structured facts (src: %+v)", facts)
+	require.False(t, known,
+		"the Trojan outbound attaches no structured facts to a dial error, so this path reaches the group "+
+			"unstructured (source facts: %+v)", facts)
 
 	// The fallback answers, equal to the synthetic ECONNREFUSED row in the fact table.
 	require.True(t, RetryThisFlow(dialErr),
