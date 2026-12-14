@@ -177,6 +177,7 @@ type InboundContext struct {
 	RouteOriginalDestination  M.Socksaddr
 	UDPDisableDomainUnmapping bool
 	UDPConnect                bool
+	InboundUDPTimeout         time.Duration
 	UDPTimeout                time.Duration
 	// UoTDatagramDestinations is set when a UDP-over-TCP session carries a
 	// per-datagram destination (the non-connect forms of UoT). The session

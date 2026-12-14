@@ -355,15 +355,23 @@ func (m *ConnectionManager) splicePacketConnection(ctx context.Context, conn N.P
 }
 
 func packetTimeout(metadata *adapter.InboundContext) time.Duration {
+	var udpTimeout time.Duration
 	if metadata.UDPTimeout > 0 {
-		return metadata.UDPTimeout
+		udpTimeout = metadata.UDPTimeout
+	} else {
+		protocol := metadata.Protocol
+		if protocol == "" {
+			protocol = C.PortProtocols[metadata.Destination.Port]
+		}
+		if protocol != "" {
+			udpTimeout = C.ProtocolTimeouts[protocol]
+		}
 	}
-	protocol := metadata.Protocol
-	if protocol == "" {
-		protocol = C.PortProtocols[metadata.Destination.Port]
+	if inboundTimeout := metadata.InboundUDPTimeout; inboundTimeout > 0 && (udpTimeout == 0 || udpTimeout > inboundTimeout) {
+		udpTimeout = inboundTimeout
 	}
-	if protocol != "" {
-		return C.ProtocolTimeouts[protocol]
+	if udpTimeout == 0 && metadata.InboundType == C.TypeTailcat {
+		udpTimeout = C.UDPTimeout
 	}
-	return 0
+	return udpTimeout
 }
