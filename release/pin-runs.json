@@ -1779,6 +1779,15 @@
       "event": "push",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49230685891"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
+      "run_id": 49236437745,
+      "head_sha": "b8b00793f83d4be1ffe5ec7a4a0898fb02eb194c",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49236437745"
     }
   ],
   "child_runs": [],
