@@ -29,7 +29,10 @@ type dynamicServerService struct {
 	host *usbip.DynamicHost
 }
 
-var _ adapter.USBIPDynamicServer = (*dynamicServerService)(nil)
+var (
+	_ adapter.USBIPServer        = (*ServerService)(nil)
+	_ adapter.USBIPDynamicServer = (*dynamicServerService)(nil)
+)
 
 func NewServerService(ctx context.Context, logger log.ContextLogger, tag string, options option.USBIPServerServiceOptions) (adapter.Service, error) {
 	listenOptions := options.ListenOptions
@@ -103,6 +106,6 @@ func (s *dynamicServerService) RemoveDevice(busID string) {
 	s.host.RemoveDevice(busID)
 }
 
-func (s *dynamicServerService) SubscribeDevices(ctx context.Context, listener func([]usbip.ControlDeviceInfo)) {
+func (s *ServerService) SubscribeDevices(ctx context.Context, listener func([]usbip.ControlDeviceInfo)) {
 	s.inner.SubscribeDevices(ctx, listener)
 }

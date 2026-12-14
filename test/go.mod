@@ -167,7 +167,7 @@ require (
 	github.com/sagernet/sing-openconnect v0.1.1-0.20261212042432-a68be7bbf3dd // indirect
 	github.com/sagernet/sing-shadowtls v0.2.2-0.20261130041900-48a23e99c5db // indirect
 	github.com/sagernet/sing-snell v0.0.0-20261130040758-408285b2f496 // indirect
-	github.com/sagernet/sing-usbip v0.0.0-20261207105222-acdb2783a594 // indirect
+	github.com/sagernet/sing-usbip v0.0.0-20261213125708-20ca06a085d0 // indirect
 	github.com/sagernet/sing-vmess v0.2.9-0.20261213020719-44cfe5639813 // indirect
 	github.com/sagernet/smux v1.5.50-sing-box-mod.1 // indirect
 	github.com/sagernet/wireguard-go v0.0.8-0.20261126003404-5825d8004736 // indirect

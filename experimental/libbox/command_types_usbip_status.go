@@ -17,6 +17,7 @@ type USBIPServerStatusIterator interface {
 
 type USBIPServerStatus struct {
 	ServerTag string
+	ReadOnly  bool
 	devices   []*USBSharedDevice
 }
 
@@ -104,6 +105,7 @@ func usbipServerStatusFromGRPC(status *daemon.USBIPServerStatus) *USBIPServerSta
 	}
 	return &USBIPServerStatus{
 		ServerTag: status.GetServerTag(),
+		ReadOnly:  status.GetReadOnly(),
 		devices:   devices,
 	}
 }
