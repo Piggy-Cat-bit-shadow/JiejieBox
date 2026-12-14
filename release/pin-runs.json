@@ -1805,12 +1805,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
-      "tip": "2b81cca0959be4ed955a22aa08d5192475cb2a2e",
-      "pin": "e988951e998a",
-      "relation": "behind",
+      "tip": "a5acba8dbb23722ce938ac71b6542fbd59479e94",
+      "pin": "a5acba8dbb23",
+      "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-14",
-      "note": "2026-12-14: the fork dev tip is 2b81cca (adds flow_nat_exhaustion_compare_test.go only). The consumed pin stays e988951; a test file does not change the module build, so no re-pin is needed for it."
+      "observed_at": "2026-12-15",
+      "note": "2026-12-15: the fork dev tip is a5acba8, the merge of upstream dev 587e0212a6ed (60 conflicts resolved keeping fork behaviour; user-dimension fail-closed; DispatchParsed and reassembly-order tests). go.mod/test/go.mod consume it through the replace, so the relation is identical by construction; behind 0 / ahead 622 vs refs/remotes/upstream/dev."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
@@ -1865,12 +1865,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/mieru",
       "branch": "main",
-      "tip": "94ca755057739220bc29448acbe4f673e756323c",
-      "pin": "94ca75505773",
+      "tip": "5f60842f44d48fb24291f469c08a352cfbafa5ac",
+      "pin": "5f60842f44d4",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-14",
-      "note": "2026-12-14 L05: the fork adds the idle-underlay release entry point (main@94ca75505773) and the kernel's replace points at it, so the relation is identical by construction. The previous observation described 9b14c1f845b8."
+      "observed_at": "2026-12-15",
+      "note": "2026-12-15: the fork main tip is 5f60842, absorbing upstream main 717b4589e618 (deprecate userHintIsMandatory setting; new TCP fragment traffic pattern) with backwards-compatible config tests. go.mod/test/go.mod consume it through the replace, so the relation is identical by construction; behind 0 / ahead 30 vs refs/remotes/upstream/main. Previous observation described 94ca75505773."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/cronet-go",
