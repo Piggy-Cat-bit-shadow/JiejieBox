@@ -70,8 +70,8 @@ github.com/Piggy-Cat-bit-shadow/cronet-go/lib/windows_amd64 v0.0.0-2026120205460
 github.com/Piggy-Cat-bit-shadow/cronet-go/lib/windows_amd64 v0.0.0-20261202054604-956013155a1e/go.mod h1:OZdqWPrg9FlfaNDVVtMNum5RebPE5oFrc4bNVAyaGzw=
 github.com/Piggy-Cat-bit-shadow/cronet-go/lib/windows_arm64 v0.0.0-20261202054604-956013155a1e h1:hkhAGNbbdJgmEF4vaH/ahY3o/oSXsIlGQiLwDcmZ0gA=
 github.com/Piggy-Cat-bit-shadow/cronet-go/lib/windows_arm64 v0.0.0-20261202054604-956013155a1e/go.mod h1:tyrKpVMrq8tBUlpnuo7N8HksbpkXwsVVv5XyqvucHh0=
-github.com/Piggy-Cat-bit-shadow/mieru/v3 v3.39.1-0.20261210144953-9b14c1f845b8 h1:cDcumGxPNzaCrUM4xnMZIGwRICvwqmXR+XCwBsSQYrc=
-github.com/Piggy-Cat-bit-shadow/mieru/v3 v3.39.1-0.20261210144953-9b14c1f845b8/go.mod h1:zJBUCsi5rxyvHM8fjFf+GLaEl4OEjjBXr1s5F6Qd3hM=
+github.com/Piggy-Cat-bit-shadow/mieru/v3 v3.39.1-0.20261214062046-94ca75505773 h1:Os3GBl6ijPwoPn08Avm8DRthZrRKK3pqTqFhdAWUlJE=
+github.com/Piggy-Cat-bit-shadow/mieru/v3 v3.39.1-0.20261214062046-94ca75505773/go.mod h1:zJBUCsi5rxyvHM8fjFf+GLaEl4OEjjBXr1s5F6Qd3hM=
 github.com/Piggy-Cat-bit-shadow/quic-go v0.61.1-0.20261202051618-5dcec28705e3 h1:EVHTAtwM1yvTK/olhDWnMRpjKh9be1/lFBm5GzoVXI4=
 github.com/Piggy-Cat-bit-shadow/quic-go v0.61.1-0.20261202051618-5dcec28705e3/go.mod h1:GsXBH6ah5arLHN3DvgStVdgyDwYvFm5pLFseLsc3NeU=
 github.com/Piggy-Cat-bit-shadow/sing v0.9.6-0.20261210130635-0f5cce423b37 h1:kEmUbGzqbndiDRG6GXFChiVTExw0c9+3K6YpgXtL5EQ=
@@ -80,8 +80,6 @@ github.com/Piggy-Cat-bit-shadow/sing-anytls v0.0.0-20261204215315-63e840ef247f h
 github.com/Piggy-Cat-bit-shadow/sing-anytls v0.0.0-20261204215315-63e840ef247f/go.mod h1:ZjH8X9awKp6xdfgbJJZXH76Q0RNbDxxV/fgkXvt083o=
 github.com/Piggy-Cat-bit-shadow/sing-quic v0.7.2-0.20261210130744-fc25c33986b6 h1:+eAYow6fBS7HwYty4lwMY9qL3TdqZxaY1nMqqZCiwrs=
 github.com/Piggy-Cat-bit-shadow/sing-quic v0.7.2-0.20261210130744-fc25c33986b6/go.mod h1:+qiU6WcGt0ay08T1yAedt/VRoPXJJZMMi8sNS17DUiE=
-github.com/Piggy-Cat-bit-shadow/sing-tun v0.9.7-0.20261213101909-359c43697058 h1:OFA/gq9sEXhDdFfLbpPOWS5P+SX5JIuzQ+odfGXGM5w=
-github.com/Piggy-Cat-bit-shadow/sing-tun v0.9.7-0.20261213101909-359c43697058/go.mod h1:4zbFh2PyjeJikVCvcjdOC+wL71Jg6Kw+z5OKrLRdfOk=
 github.com/Piggy-Cat-bit-shadow/sing-tun v0.9.7-0.20261214045534-7e1c908e24ca h1:+6T0kuzOF+dXXUlVR5fQQW1Bar2dXQ0Lq464y9iKW1U=
 github.com/Piggy-Cat-bit-shadow/sing-tun v0.9.7-0.20261214045534-7e1c908e24ca/go.mod h1:4zbFh2PyjeJikVCvcjdOC+wL71Jg6Kw+z5OKrLRdfOk=
 github.com/Piggy-Cat-bit-shadow/utls v1.8.8-0.20261204074257-66ffa90de8c2 h1:szbMyaleTvpkjs4+ZnSG8gQDplUnwU20BEq9yyDyNfs=
