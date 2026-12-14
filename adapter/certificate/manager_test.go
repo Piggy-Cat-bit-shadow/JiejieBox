@@ -24,6 +24,7 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/log"
+	"github.com/sagernet/sing-box/option"
 
 	"github.com/stretchr/testify/require"
 )
@@ -39,8 +40,14 @@ type fakeProvider struct {
 func (p *fakeProvider) Type() string { return p.providerType }
 func (p *fakeProvider) Tag() string  { return p.providerTag }
 
-func (p *fakeProvider) Start(stage adapter.StartStage, _ *adapter.Scope) error {
+func (p *fakeProvider) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	p.startStages = append(p.startStages, stage)
+	if scope != nil {
+		scope.Add(func() error {
+			p.closed = true
+			return nil
+		})
+	}
 	return p.startErr
 }
 
@@ -144,5 +151,86 @@ func TestAProviderStartFailureStopsTheManager(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "certificate-provider/fake[broken]")
 	require.Contains(t, err.Error(), "solver unavailable")
+	_ = scope.Close()
+}
+
+// TestResolveReturnsTheRegisteredSharedProvider pins that a shared reference resolves by tag and
+// does not construct a second provider.
+func TestResolveReturnsTheRegisteredSharedProvider(t *testing.T) {
+	registry := &fakeRegistry{}
+	manager := NewManager(registry)
+	require.NoError(t, manager.Create(context.Background(), testLogger(), "edge", "fake", nil))
+
+	resolved, err := manager.Resolve(context.Background(), testLogger(), &option.CertificateProviderOptions{Tag: "edge"})
+	require.NoError(t, err)
+	require.Same(t, registry.built[0], resolved)
+	require.Equal(t, 1, registry.createCalls, "a shared reference must not run a constructor")
+}
+
+// TestResolveMissingSharedProviderFails pins the shared-reference error instead of a nil provider.
+func TestResolveMissingSharedProviderFails(t *testing.T) {
+	registry := &fakeRegistry{}
+	manager := NewManager(registry)
+
+	resolved, err := manager.Resolve(context.Background(), testLogger(), &option.CertificateProviderOptions{Tag: "missing"})
+	require.Nil(t, resolved)
+	require.ErrorContains(t, err, "certificate provider not found: missing")
+	require.Equal(t, 0, registry.createCalls)
+	require.Empty(t, manager.CertificateProviders())
+}
+
+// TestResolveInlineCreatesAndManagerOwnsItsLifecycle pins the unified ownership: an inline provider
+// is created with an empty tag, registered with the manager, started by every manager stage, and
+// released when the scope the manager started it in is closed.
+func TestResolveInlineCreatesAndManagerOwnsItsLifecycle(t *testing.T) {
+	registry := &fakeRegistry{}
+	manager := NewManager(registry)
+
+	resolved, err := manager.Resolve(context.Background(), testLogger(), &option.CertificateProviderOptions{
+		Type:    "fake",
+		Options: nil,
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, registry.createCalls)
+	require.Equal(t, "", resolved.Tag(), "an inline provider is not addressable by a shared tag")
+	require.Equal(t, []adapter.CertificateProviderService{resolved}, manager.CertificateProviders())
+	_, found := manager.Get("")
+	require.False(t, found, "an inline provider must not enter the shared tag index")
+
+	scope := adapter.NewScope(context.Background(), testLogger())
+	for _, stage := range adapter.ListStartStages {
+		require.NoError(t, manager.Start(stage, scope))
+	}
+	require.Equal(t, adapter.ListStartStages, registry.built[0].startStages)
+	require.False(t, registry.built[0].closed)
+	require.NoError(t, scope.Close())
+	require.True(t, registry.built[0].closed, "the manager scope must release inline provider cleanups")
+}
+
+// TestResolveInlineFailureLeavesNoProvider pins the failure half: a constructor error is wrapped
+// and leaves neither a registered provider nor a tag entry.
+func TestResolveInlineFailureLeavesNoProvider(t *testing.T) {
+	registry := &fakeRegistry{failWith: errors.New("acme account unavailable")}
+	manager := NewManager(registry)
+
+	resolved, err := manager.Resolve(context.Background(), testLogger(), &option.CertificateProviderOptions{Type: "fake"})
+	require.Nil(t, resolved)
+	require.ErrorContains(t, err, "create inline certificate provider")
+	require.ErrorContains(t, err, "acme account unavailable")
+	require.Empty(t, manager.CertificateProviders())
+}
+
+// TestInlineProviderFailureNameOmitsEmptyTag pins the diagnostic name for the tagless inline shape.
+func TestInlineProviderFailureNameOmitsEmptyTag(t *testing.T) {
+	registry := &fakeRegistry{}
+	manager := NewManager(registry)
+	_, err := manager.Resolve(context.Background(), testLogger(), &option.CertificateProviderOptions{Type: "fake"})
+	require.NoError(t, err)
+	registry.built[0].startErr = errors.New("solver unavailable")
+
+	scope := adapter.NewScope(context.Background(), testLogger())
+	err = manager.Start(adapter.StartStateInitialize, scope)
+	require.ErrorContains(t, err, "certificate-provider/fake")
+	require.NotContains(t, err.Error(), "certificate-provider/fake[]")
 	_ = scope.Close()
 }

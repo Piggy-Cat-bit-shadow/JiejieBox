@@ -2,7 +2,6 @@ package ikev2
 
 import (
 	"context"
-	"crypto/tls"
 	"net"
 	"net/netip"
 	"sync"
@@ -50,10 +49,6 @@ type ServerEndpoint struct {
 	device         device.Device
 	localAddresses []netip.Prefix
 	started        atomic.Bool
-	// certificateProvider is the provider this endpoint signs with. A shared provider is looked up
-	// from the manager on first start; an inline provider is created and owned by this endpoint.
-	certificateProvider       adapter.CertificateProviderService
-	inlineCertificateProvider bool
 }
 
 func NewServerEndpoint(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.IKEv2ServerEndpointOptions) (adapter.Endpoint, error) {
@@ -84,31 +79,15 @@ func NewServerEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 		return nil, err
 	}
 	if options.CertificateProvider != nil {
-		// The fork creates endpoints BEFORE certificate providers in box.New and has no
-		// CertificateProviderManager.Resolve (the upstream 4c0e unification is a separate G11
-		// batch). Adapt with the existing API: shared providers are resolved from the manager on
-		// first start (providers are all constructed by then), inline providers are created here
-		// from the registry and run on this endpoint's scope.
-		if options.CertificateProvider.IsShared() {
-			serverOptions.GetCertificate = func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
-				if serverEndpoint.certificateProvider == nil {
-					return nil, E.New("certificate provider not initialized: ", options.CertificateProvider.Tag)
-				}
-				return serverEndpoint.certificateProvider.GetCertificate(hello)
-			}
-		} else {
-			certificateProviderRegistry := service.FromContext[adapter.CertificateProviderRegistry](ctx)
-			if certificateProviderRegistry == nil {
-				return nil, E.New("missing certificate provider registry in context")
-			}
-			certificateProvider, providerErr := certificateProviderRegistry.Create(ctx, logger, "", options.CertificateProvider.Type, options.CertificateProvider.Options)
-			if providerErr != nil {
-				return nil, E.Cause(providerErr, "create inline certificate provider")
-			}
-			serverEndpoint.certificateProvider = certificateProvider
-			serverEndpoint.inlineCertificateProvider = true
-			serverOptions.GetCertificate = certificateProvider.GetCertificate
+		certificateProviderManager := service.FromContext[adapter.CertificateProviderManager](ctx)
+		if certificateProviderManager == nil {
+			return nil, E.New("missing certificate provider manager in context")
 		}
+		certificateProvider, providerErr := certificateProviderManager.Resolve(ctx, logger, options.CertificateProvider)
+		if providerErr != nil {
+			return nil, providerErr
+		}
+		serverOptions.GetCertificate = certificateProvider.GetCertificate
 	}
 	server, err := ikev2.NewServer(serverOptions)
 	if err != nil {
@@ -185,24 +164,6 @@ func (s *ServerEndpoint) buildServerOptions(ctx context.Context, options option.
 }
 
 func (s *ServerEndpoint) Start(stage adapter.StartStage, scope *adapter.Scope) error {
-	if s.options.CertificateProvider != nil {
-		if s.inlineCertificateProvider {
-			err := scope.Start("certificate-provider/"+s.certificateProvider.Type(), s.certificateProvider, stage)
-			if err != nil {
-				return err
-			}
-		} else if s.certificateProvider == nil {
-			certificateProviderManager := service.FromContext[adapter.CertificateProviderManager](s.ctx)
-			if certificateProviderManager == nil {
-				return E.New("missing certificate provider manager in context")
-			}
-			certificateProvider, found := certificateProviderManager.Get(s.options.CertificateProvider.Tag)
-			if !found {
-				return E.New("certificate provider not found: ", s.options.CertificateProvider.Tag)
-			}
-			s.certificateProvider = certificateProvider
-		}
-	}
 	switch stage {
 	case adapter.StartStateInitialize:
 		scope.Add(func() error {

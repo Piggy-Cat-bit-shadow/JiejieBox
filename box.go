@@ -766,6 +766,28 @@ func New(options Options) (*Box, error) {
 	if err != nil {
 		return nil, E.Cause(err, "initialize dns router")
 	}
+	// Certificate providers must exist before endpoints and inbounds are constructed: an endpoint
+	// (IKEv2) and inbound TLS share resolve their provider during construction, and inline providers
+	// are registered with the manager at that point. Their lifecycle (start stages and cleanup) is
+	// owned by the certificate provider manager, not by the TLS server or endpoint that resolved them.
+	for i, certificateProviderOptions := range options.CertificateProviders {
+		var tag string
+		if certificateProviderOptions.Tag != "" {
+			tag = certificateProviderOptions.Tag
+		} else {
+			tag = F.ToString(i)
+		}
+		err = certificateProviderManager.Create(
+			ctx,
+			logFactory.NewLogger(F.ToString("certificate-provider/", certificateProviderOptions.Type, "[", tag, "]")),
+			tag,
+			certificateProviderOptions.Type,
+			certificateProviderOptions.Options,
+		)
+		if err != nil {
+			return nil, E.Cause(err, "initialize certificate provider[", i, "] ", certificateProviderOptions.Type, "[", tag, "]")
+		}
+	}
 	for i, endpointOptions := range options.Endpoints {
 		var tag string
 		if endpointOptions.Tag != "" {
@@ -962,24 +984,6 @@ func New(options Options) (*Box, error) {
 		fastPathPolicies[tag] = *outboundOptions.FastPath
 	}
 	router.SetFastPathPolicies(fastPathPolicies)
-	for i, certificateProviderOptions := range options.CertificateProviders {
-		var tag string
-		if certificateProviderOptions.Tag != "" {
-			tag = certificateProviderOptions.Tag
-		} else {
-			tag = F.ToString(i)
-		}
-		err = certificateProviderManager.Create(
-			ctx,
-			logFactory.NewLogger(F.ToString("certificate-provider/", certificateProviderOptions.Type, "[", tag, "]")),
-			tag,
-			certificateProviderOptions.Type,
-			certificateProviderOptions.Options,
-		)
-		if err != nil {
-			return nil, E.Cause(err, "initialize certificate provider[", i, "] ", certificateProviderOptions.Type, "[", tag, "]")
-		}
-	}
 	outboundManager.Initialize(func() (adapter.Outbound, error) {
 		return direct.NewOutbound(
 			ctx,
@@ -1307,7 +1311,6 @@ func (s *Box) start() error {
 		s.scope.AddNamed("close ntp-service", s.ntpService.Close)
 	}
 	err = s.startComponents(adapter.StartStateStart,
-		boxComponent{"endpoint", s.endpoint},
 		boxComponent{"certificate-provider", s.certificateProvider},
 		boxComponent{"inbound", s.inbound},
 		boxComponent{"service", s.service},
