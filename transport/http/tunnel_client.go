@@ -16,6 +16,8 @@ import (
 	E "github.com/sagernet/sing/common/exceptions"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
+
+	"golang.org/x/net/http/httpguts"
 )
 
 // TunnelTransport identifies the protocol a CONNECT-IP tunnel was actually established over.
@@ -63,7 +65,35 @@ type tunnelRequest struct {
 	protocol            string
 	url                 *url.URL
 	destination         M.Socksaddr
+	http2PlainConnect   bool
 	originAuthorization bool
+}
+
+// ClientTunnelRequest is the prepared form of one tunnel request. It is an alias of the
+// package-internal tunnelRequest so existing callers and test fixtures keep working.
+type ClientTunnelRequest = tunnelRequest
+
+// NewClientTunnelRequest validates the protocol token, path and HTTP/2 CONNECT mode, and
+// prepares a request that can be reused for multiple tunnel setups.
+func NewClientTunnelRequest(protocol string, path string, http2ConnectMode string) (*ClientTunnelRequest, error) {
+	if !httpguts.ValidHeaderFieldName(protocol) {
+		return nil, E.New("invalid tunnel protocol: ", protocol)
+	}
+	switch http2ConnectMode {
+	case "", "extended", "plain":
+	default:
+		return nil, E.New("unknown HTTP/2 CONNECT mode: ", http2ConnectMode)
+	}
+	requestURL, err := url.ParseRequestURI(path)
+	if err != nil {
+		return nil, E.Cause(err, "parse tunnel path")
+	}
+	return &ClientTunnelRequest{
+		protocol:            protocol,
+		url:                 &url.URL{Path: requestURL.Path, RawPath: requestURL.RawPath, RawQuery: requestURL.RawQuery},
+		http2PlainConnect:   http2ConnectMode == "plain",
+		originAuthorization: true,
+	}, nil
 }
 
 func (c *Client) OpenTunnel(ctx context.Context, protocol string, path string) (io.ReadWriteCloser, error) {
@@ -75,16 +105,25 @@ func (c *Client) OpenTunnel(ctx context.Context, protocol string, path string) (
 //
 // OpenTunnel remains as a wrapper, so existing callers are unaffected.
 func (c *Client) OpenTunnelWithInfo(ctx context.Context, protocol string, path string) (io.ReadWriteCloser, TunnelTransport, error) {
-	requestURL, err := url.ParseRequestURI(path)
+	request, err := NewClientTunnelRequest(protocol, path, "")
 	if err != nil {
-		return nil, TunnelTransportUnknown, E.Cause(err, "parse tunnel path")
+		return nil, TunnelTransportUnknown, err
 	}
-	conn, stream, transport, err := c.openTunnel(ctx, tunnelRequest{
-		protocol:            protocol,
-		url:                 &url.URL{Path: requestURL.Path, RawPath: requestURL.RawPath, RawQuery: requestURL.RawQuery},
-		destination:         c.server,
-		originAuthorization: true,
-	})
+	return c.OpenTunnelWithInfoRequest(ctx, request)
+}
+
+// OpenTunnelWithInfoRequest opens a tunnel from a prepared request and reports the
+// protocol it was established over. The destination is filled from the client when the
+// request was built without one, so a request can be prepared before the client exists.
+func (c *Client) OpenTunnelWithInfoRequest(ctx context.Context, request *ClientTunnelRequest) (io.ReadWriteCloser, TunnelTransport, error) {
+	if request == nil {
+		return nil, TunnelTransportUnknown, E.New("nil tunnel request")
+	}
+	tunnelReq := *request
+	if !tunnelReq.destination.IsValid() {
+		tunnelReq.destination = c.server
+	}
+	conn, stream, transport, err := c.openTunnel(ctx, tunnelReq)
 	if err != nil {
 		return nil, TunnelTransportUnknown, err
 	}
@@ -288,10 +327,14 @@ func (c *Client) openTunnel(ctx context.Context, request tunnelRequest) (net.Con
 		// on this network. Name the configuration instead of the TLS alert it would produce.
 		return nil, nil, TunnelTransportUnknown, fallbackUnavailableError(http3AttemptErr, c.tcpFallbackDiagnostic)
 	}
-	if !extendedConnectAvailable && c.tlsDialer != nil && c.disableVersionFallback {
-		return nil, nil, TunnelTransportUnknown, errExtendedConnectUnavailable
+	http2Available := c.tlsDialer != nil && !c.http2Unsupported.Load()
+	if http2Available && !request.http2PlainConnect {
+		if !extendedConnectAvailable && c.disableVersionFallback {
+			return nil, nil, TunnelTransportUnknown, errExtendedConnectUnavailable
+		}
+		http2Available = extendedConnectAvailable && !c.http2ExtendedConnectUnsupported.Load()
 	}
-	if extendedConnectAvailable && c.tlsDialer != nil && !c.http2Unsupported.Load() && !c.http2ExtendedConnectUnsupported.Load() {
+	if http2Available {
 		clientConn, conn, err := c.acquireHTTP2(ctx)
 		if err != nil {
 			return nil, nil, TunnelTransportUnknown, err
@@ -412,17 +455,22 @@ func (c *Client) openTunnelHTTP1(ctx context.Context, conn net.Conn, request tun
 }
 
 func (c *Client) openTunnelHTTP2(ctx context.Context, clientConn *http2ClientConn, request tunnelRequest) (net.Conn, error) {
-	requestURL := *request.url
-	requestURL.Scheme = "https"
-	requestURL.Host = c.authority()
 	httpRequest := &http.Request{
 		Method: http.MethodConnect,
-		URL:    &requestURL,
 		Host:   c.authority(),
 		Header: buildRequestHeader(c.headers, c.authorization, request.originAuthorization),
 	}
-	httpRequest.Header.Set(":protocol", request.protocol)
-	httpRequest.Header.Set("Capsule-Protocol", "?1")
+	if request.http2PlainConnect {
+		httpRequest.Host = parseAuthority(httpRequest.Host, 443).String()
+		httpRequest.URL = &url.URL{Host: httpRequest.Host}
+	} else {
+		requestURL := *request.url
+		requestURL.Scheme = "https"
+		requestURL.Host = httpRequest.Host
+		httpRequest.URL = &requestURL
+		httpRequest.Header.Set(":protocol", request.protocol)
+		httpRequest.Header.Set("Capsule-Protocol", "?1")
+	}
 	streamConn, err := c.roundTripHTTP2(ctx, clientConn, httpRequest, request.destination)
 	if err != nil {
 		return nil, err

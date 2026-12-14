@@ -96,10 +96,14 @@ type session struct {
 	// the single-packet path keeps using ownedDatagrams, and when only ownedDatagrams is available
 	// the loop below is exactly what it was before batching existed.
 	batchOwnedDatagrams transportHTTP.BatchOwnedDatagramSender
-	reader              *std_bufio.Reader
-	handler             sessionHandler
-	packetHeadroom      func() int
-	writeAccess         sync.Mutex
+	// omitCapsuleContextID makes this session omit the MASQUE Context ID 0 before the IP packet
+	// in DATAGRAM capsules, for peers that frame raw IP packets there. Native HTTP/3 datagrams
+	// still carry the Context ID, because the HTTP Datagram layer requires it.
+	omitCapsuleContextID bool
+	reader               *std_bufio.Reader
+	handler              sessionHandler
+	packetHeadroom       func() int
+	writeAccess          sync.Mutex
 	// uploadBudget is the Box-scoped DATAGRAM upload budget, resolved from the construction
 	// context ONCE per session (nil when the Box has none). It bounds the aggregate payload this
 	// session's send path is holding while it waits behind the QUIC DATAGRAM queue; see
@@ -313,22 +317,28 @@ func (s *session) loopCapsule() error {
 }
 
 func (s *session) readDatagramCapsule(length int) error {
-	contextID, contextLength, err := transportHTTP.ReadVarint(s.reader)
-	if err != nil {
-		return err
+	if !s.omitCapsuleContextID {
+		contextID, contextLength, err := transportHTTP.ReadVarint(s.reader)
+		if err != nil {
+			return err
+		}
+		if contextLength > length {
+			return E.New("malformed datagram capsule")
+		}
+		length -= contextLength
+		if contextID != 0 {
+			_, err = s.reader.Discard(length)
+			return err
+		}
 	}
-	if contextLength > length {
-		return E.New("malformed datagram capsule")
-	}
-	payloadLength := length - contextLength
-	if contextID != 0 || payloadLength == 0 || payloadLength > maxPacketSize {
-		_, err = s.reader.Discard(payloadLength)
+	if length == 0 || length > maxPacketSize {
+		_, err := s.reader.Discard(length)
 		return err
 	}
 	headroom := s.packetHeadroom()
-	buffer := buf.NewSize(headroom + payloadLength)
+	buffer := buf.NewSize(headroom + length)
 	buffer.Resize(headroom, 0)
-	_, err = buffer.ReadFullFrom(s.reader, payloadLength)
+	_, err := buffer.ReadFullFrom(s.reader, length)
 	if err != nil {
 		buffer.Release()
 		return err
@@ -557,7 +567,12 @@ func (s *session) writePackets(buffers []*buf.Buffer) error {
 	}
 	capsules := buffers[:0]
 	for i, buffer := range buffers {
-		datagram := transportHTTP.PrependContextID(buffer)
+		var datagram *buf.Buffer
+		if s.datagrams == nil && s.omitCapsuleContextID {
+			datagram = buffer
+		} else {
+			datagram = transportHTTP.PrependContextID(buffer)
+		}
 		if s.datagrams != nil {
 			var err error
 			if s.ownedDatagrams != nil {
@@ -591,6 +606,9 @@ func (s *session) writePackets(buffers []*buf.Buffer) error {
 				}
 				err = E.New("QUIC connection is unable to carry ", minimumLinkMTU, " bytes packets")
 			case datagramErrorUnsupported:
+				if s.omitCapsuleContextID {
+					datagram.Advance(1)
+				}
 				capsules = append(capsules, datagram)
 				continue
 			}

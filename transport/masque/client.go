@@ -72,12 +72,16 @@ type ClientHandlerWithTunnelTransport interface {
 }
 
 type ClientOptions struct {
-	Context         context.Context
-	Logger          logger.ContextLogger
-	HTTPClient      *transportHTTP.Client
-	Path            string
-	AdvertiseRoutes []netip.Prefix
-	Handler         ClientHandler
+	Context              context.Context
+	Logger               logger.ContextLogger
+	HTTPClient           *transportHTTP.Client
+	Protocol             string
+	Path                 string
+	HTTP2ConnectMode     string
+	OmitCapsuleContextID bool
+	Address              []netip.Prefix
+	AdvertiseRoutes      []netip.Prefix
+	Handler              ClientHandler
 	// UploadBudget is the Box-scoped DATAGRAM upload budget, or nil for a Box that has none.
 	//
 	// It bounds the aggregate payload that has been dequeued from the TUN device and is waiting
@@ -89,13 +93,15 @@ type ClientOptions struct {
 }
 
 type Client struct {
-	ctx             context.Context
-	cancel          context.CancelFunc
-	logger          logger.ContextLogger
-	httpClient      *transportHTTP.Client
-	template        *Template
-	advertiseRoutes []AddressRange
-	handler         ClientHandler
+	ctx                  context.Context
+	cancel               context.CancelFunc
+	logger               logger.ContextLogger
+	httpClient           *transportHTTP.Client
+	request              *transportHTTP.ClientTunnelRequest
+	omitCapsuleContextID bool
+	staticAddresses      []netip.Prefix
+	advertiseRoutes      []AddressRange
+	handler              ClientHandler
 	// uploadBudget is the Box-scoped DATAGRAM upload budget (nil when none is installed). It is
 	// carried in ctx as well; the field exists so the wiring is inspectable and so a future
 	// caller that builds a session from another context can still be given the same ledger.
@@ -240,6 +246,13 @@ func NewClient(options ClientOptions) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	if options.Protocol == "" {
+		options.Protocol = upgradeToken
+	}
+	request, err := transportHTTP.NewClientTunnelRequest(options.Protocol, template.Expand(), options.HTTP2ConnectMode)
+	if err != nil {
+		return nil, err
+	}
 	advertiseRoutes, err := RangesFromPrefixes(options.AdvertiseRoutes, 0)
 	if err != nil {
 		return nil, E.Cause(err, "build advertised routes")
@@ -249,15 +262,17 @@ func NewClient(options ClientOptions) (*Client, error) {
 	// rather than a field each new session has to remember to copy.
 	ctx, cancel := context.WithCancel(uploadbudget.WithContext(options.Context, options.UploadBudget))
 	return &Client{
-		ctx:             ctx,
-		cancel:          cancel,
-		logger:          options.Logger,
-		httpClient:      options.HTTPClient,
-		template:        template,
-		advertiseRoutes: advertiseRoutes,
-		handler:         options.Handler,
-		uploadBudget:    options.UploadBudget,
-		stateUpdated:    make(chan struct{}),
+		ctx:                  ctx,
+		cancel:               cancel,
+		logger:               options.Logger,
+		httpClient:           options.HTTPClient,
+		request:              request,
+		omitCapsuleContextID: options.OmitCapsuleContextID,
+		staticAddresses:      options.Address,
+		advertiseRoutes:      advertiseRoutes,
+		handler:              options.Handler,
+		uploadBudget:         options.UploadBudget,
+		stateUpdated:         make(chan struct{}),
 	}, nil
 }
 
@@ -386,7 +401,7 @@ func (c *Client) loop() {
 
 func (c *Client) connect() (bool, error) {
 	dialCtx, cancelDial := context.WithTimeout(c.ctx, C.TCPTimeout)
-	stream, tunnelTransport, err := c.httpClient.OpenTunnelWithInfo(dialCtx, upgradeToken, c.template.Expand())
+	stream, tunnelTransport, err := c.httpClient.OpenTunnelWithInfoRequest(dialCtx, c.request)
 	cancelDial()
 	if err != nil {
 		return false, err
@@ -410,6 +425,7 @@ func (c *Client) connect() (bool, error) {
 		return false, nil
 	}
 	current.session = newSession(c.ctx, stream, current, c.handler.FrontHeadroom)
+	current.session.omitCapsuleContextID = c.omitCapsuleContextID
 	current.tunnelTransport = tunnelTransport
 	c.current = current
 	c.sessionsCreated.Add(1)
@@ -418,12 +434,17 @@ func (c *Client) connect() (bool, error) {
 	// current one. The handler may use it to decide whether a same-connection transport is
 	// available; it must never have to infer that from which connection objects exist.
 	c.notifyTunnelTransport(tunnelTransport)
-	err = current.writeCapsule(newAddressCapsule(capsuleTypeAddressRequest, []AssignedAddress{
-		{RequestID: 1, Prefix: netip.PrefixFrom(netip.IPv4Unspecified(), 32)},
-		{RequestID: 2, Prefix: netip.PrefixFrom(netip.IPv6Unspecified(), 128)},
-	}))
+	if len(c.staticAddresses) == 0 {
+		err = current.writeCapsule(newAddressCapsule(capsuleTypeAddressRequest, []AssignedAddress{
+			{RequestID: 1, Prefix: netip.PrefixFrom(netip.IPv4Unspecified(), 32)},
+			{RequestID: 2, Prefix: netip.PrefixFrom(netip.IPv6Unspecified(), 128)},
+		}))
+	}
 	if err == nil && len(c.advertiseRoutes) > 0 {
 		err = current.writeCapsule(newRouteCapsule(c.advertiseRoutes))
+	}
+	if err == nil && len(c.staticAddresses) > 0 {
+		err = current.setAddresses(c.staticAddresses)
 	}
 	if err != nil {
 		current.cancel(err)
@@ -659,6 +680,9 @@ func (c *Client) WritePacketBuffers(packetBuffers []*buf.Buffer, forwarded bool)
 }
 
 func (s *clientSession) handleAddressAssign(addresses []AssignedAddress) error {
+	if s.client != nil && len(s.client.staticAddresses) > 0 {
+		return nil
+	}
 	var assigned []netip.Prefix
 	for _, address := range addresses {
 		if address.RequestID != 0 && address.Prefix.Addr().IsUnspecified() && address.Prefix.IsSingleIP() {
@@ -670,12 +694,16 @@ func (s *clientSession) handleAddressAssign(addresses []AssignedAddress) error {
 		}
 		assigned = append(assigned, netip.PrefixFrom(localAddress, address.Prefix.Bits()))
 	}
+	return s.setAddresses(assigned)
+}
+
+func (s *clientSession) setAddresses(addresses []netip.Prefix) error {
 	s.access.Lock()
-	if slices.Equal(s.configuration.Address, assigned) {
+	if slices.Equal(s.configuration.Address, addresses) {
 		s.access.Unlock()
 		return nil
 	}
-	s.configuration.Address = assigned
+	s.configuration.Address = addresses
 	configuration := s.configuration
 	s.publishStateLocked()
 	s.access.Unlock()
