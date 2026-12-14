@@ -306,3 +306,31 @@ func TestMobileVariantsShipAWG(t *testing.T) {
 		})
 	}
 }
+
+// TestShippedVariantsCarryIKEv2 is the regression for the IKEv2 feature gate: the CLI profile
+// files name with_ikev2, and the mobile builders compose mobilebuildtags rather than reading
+// those files. Every shipped mobile variant must carry it too, or the same configuration the
+// server accepts would fail on Android/Apple with "IKEv2 is not included in this build".
+func TestShippedVariantsCarryIKEv2(t *testing.T) {
+	for _, variant := range []string{"android-main", "android-legacy", "apple"} {
+		t.Run(variant, func(t *testing.T) {
+			if !HasBuildTag(variant, "with_ikev2") {
+				t.Fatalf("variant %s must ship with_ikev2", variant)
+			}
+		})
+	}
+}
+
+// TestProfileTagFilesCarryIKEv2 keeps the three release profiles on the same side of the gate.
+func TestProfileTagFilesCarryIKEv2(t *testing.T) {
+	root := repoRoot(t)
+	for _, name := range []string{"DEFAULT_BUILD_TAGS", "DEFAULT_BUILD_TAGS_OTHERS", "DEFAULT_BUILD_TAGS_WINDOWS"} {
+		content, err := os.ReadFile(filepath.Join(root, "release", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(content), "with_ikev2") {
+			t.Fatalf("release/%s must name with_ikev2, or the profile and the builder disagree", name)
+		}
+	}
+}

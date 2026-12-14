@@ -62,9 +62,10 @@ require (
 	github.com/sagernet/netlink v0.0.0-20261125120807-b006b90aa077
 	github.com/sagernet/nftables v0.3.0-mod.4.0.20261114074246-0b310c3e010b
 	github.com/sagernet/quic-go v0.61.0-sing-box-mod.16
-	github.com/sagernet/sing v0.9.7-0.20261124055526-8badbba80825
+	github.com/sagernet/sing v0.9.7-0.20261130041551-abc96ebc087c
 	github.com/sagernet/sing-anytls v0.0.0-20260928104022-580984e4d8cb
 	github.com/sagernet/sing-cloudflared v0.1.4-0.20261130041832-2a193a6e353e
+	github.com/sagernet/sing-ikev2 v0.0.0-20261213144324-c5de721caf95
 	github.com/sagernet/sing-mux v0.3.10-0.20261130041448-9cdc0254e52b
 	github.com/sagernet/sing-openconnect v0.1.1-0.20261212042432-a68be7bbf3dd
 	github.com/sagernet/sing-openvpn v0.1.1-0.20261213145514-8051cbc54e57
@@ -104,6 +105,7 @@ require (
 )
 
 require (
+	filippo.io/bigmod v0.1.0 // indirect
 	filippo.io/edwards25519 v1.2.0 // indirect
 	filippo.io/hpke v0.4.0 // indirect
 	github.com/RyuaNerin/go-krypto v1.3.0 // indirect

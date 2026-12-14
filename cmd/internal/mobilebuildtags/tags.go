@@ -83,6 +83,10 @@ var sharedTags = []string{
 	"with_usbip",
 	"with_openvpn",
 	"with_openconnect",
+	// IKEv2 is a first-class endpoint and DNS transport in this tree. The CLI profiles carry
+	// with_ikev2; the mobile builders compose THIS set, so the same configuration that works in
+	// the CLI must not be rejected on Android or Apple with "not included in this build".
+	"with_ikev2",
 	"badlinkname",
 	"tfogo_checklinkname0",
 	"with_tailscale",
