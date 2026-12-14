@@ -80,8 +80,11 @@ v0.1.60 是最后一个带 `jiejiebox-macos-arm64-*.dmg` 的 Release（历史附
   `android_libbox_binding_abi.py` 0 problem；`check-pin-runs` 覆盖 run `49151019917`。
 - **本地**：`release-freeze verify --strict`、`check-knowledge-facts`、`check-release-pages`、`check-libbox-abi --pin-only`
   全 PASS；`transport/http` 整包与 `-race` 均通过。
-- **文稿方法**：`p6-changelog-compare.py` 对 49 个历史版断言 188 条事实，其中 6 条真实不一致（见覆盖日志），
-  并用一次故意失败对照（v0.1.60 日期改错 + 删 2 个区块）证明比较器真的在比较。
+- **文稿方法**：`p6-changelog-compare.py` 对 50 个版本（含本版）断言 236 条事实，全部通过；20 个版本仍有
+  `UNMEASURED` 项（多为历史上没有可核的附件数），**不计作已验证**。比较器现在把 40 位十六进制串分三类：本仓真实提交
+  （必须出现在版本页）、其他仓库的身份（客户端与 Satelite，版本页无需重复）、`blob/<sha>` 链接目标——上一版把它们
+  一律当成本仓提交声明，于是报出 6 条「不一致」，实为分类缺口，本次一并修掉。另有故意失败对照（v0.1.60 日期改错
+  + 删 2 个区块）证明比较器真的在比较。
 
 ### 七、未包含与遗留
 
@@ -90,6 +93,8 @@ v0.1.60 是最后一个带 `jiejiebox-macos-arm64-*.dmg` 的 Release（历史附
 - 版本号与发布通道：见 [Release 构建指引](docs/RELEASE-WINDOWS.md) §1、§3、§3A。
 
 ### 八、附件（已回读）
+
+本版附件 **11 项**（已回读，无 .dmg）：
 
 `jiejie-sing-box-linux-amd64-v0.1.61.tar.gz`、`jiejie-sing-box-macos-arm64-v0.1.61.tar.gz`、
 `jiejie-sing-box-windows-amd64-v0.1.61.tar.gz`、`jiejie-sing-box-android-arm64-v0.1.61.tar.gz`、

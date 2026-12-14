@@ -29,15 +29,42 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 
 VERSION_HEADING = re.compile(r"^##\s*\[?v?(\d+\.\d+(?:\.\d+)?)\]?", re.M)
 DATE_IN_HEADING = re.compile(r"—\s*(\d{4}-\d{2}-\d{2})")
 TAG_LINK = re.compile(r"releases/tag/v(\d+\.\d+(?:\.\d+)?)")
 PUBLISHED = re.compile(r"published_at\s*=\s*(\d{4}-\d{2}-\d{2})(?:T(\d{2}):(\d{2}):(\d{2})Z)?")
-ASSETS = re.compile(r"(?:附件|assets)\D{0,12}(\d+)\s*(?:项|个)")
+ASSETS = re.compile(r"(?:附件|assets)\D{0,12}(\d+)\s*\**\s*(?:项|个)")
 COMMIT40 = re.compile(r"\b([0-9a-f]{40})\b")
 BLOCK_HEADING = re.compile(r"^###\s+\S", re.M)
+
+
+
+def git_commit_exists(root, sha):
+    return subprocess.run(["git", "-C", root, "cat-file", "-e", sha + "^{commit}"],
+                          capture_output=True).returncode == 0
+
+
+def classify_tokens(root, body):
+    """Split the 40-hex tokens of a section into kernel commits, cross-repo identities and links.
+
+    A token inside a `blob/<sha>`, `commit/<sha>` or `tree/<sha>` URL is a LINK TARGET, not a claim;
+    a token naming a commit that exists in THIS repository is a kernel commit claim; every other
+    token is an identity from another repository, which the version page has no reason to repeat.
+    """
+    link_targets, kernel, cross_repo = [], [], []
+    for match in COMMIT40.finditer(body):
+        sha = match.group(1)
+        prefix = body[max(0, match.start() - 12):match.start()]
+        if any(prefix.endswith(kind) for kind in ("blob/", "commit/", "tree/")):
+            link_targets.append(sha)
+        elif git_commit_exists(root, sha):
+            kernel.append(sha)
+        else:
+            cross_repo.append(sha)
+    return kernel, cross_repo, link_targets
 
 
 def split_changelog(text):
@@ -153,14 +180,19 @@ def main():
 
         page_commit = COMMIT40.search(page)
         if page_commit:
-            stray = [c for c in COMMIT40.findall(body) if c[:9] != page_commit.group(1)[:9]]
             page_known = set(COMMIT40.findall(page))
-            stray = [c for c in stray if c not in page_known]
+            kernel, cross_repo, link_targets = classify_tokens(root, body)
+            stray = [c for c in kernel if c[:9] != page_commit.group(1)[:9] and c not in page_known]
             if stray:
                 failures.append("%s: the section names commit(s) %s that the page does not"
                                 % (page_name, ", ".join(sorted(set(stray))[:3])))
             else:
                 row["facts"].append("commit-consistency")
+            if cross_repo or link_targets:
+                # A 40-hex token is not automatically a kernel commit claim: client and Satelite
+                # identifiers live in other repositories, and `blob/<sha>` URLs are link targets.
+                row["facts"].append("identities(cross-repo=%d,link=%d)"
+                                    % (len(cross_repo), len(link_targets)))
         else:
             row["unmeasured"].append("commit")
 
