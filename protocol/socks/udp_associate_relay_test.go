@@ -82,12 +82,13 @@ func TestRelayDialerPassesThroughEverythingElse(t *testing.T) {
 	require.Equal(t, []dialRecord{{network: N.NetworkUDP, destination: "198.51.100.9:2000"}}, recorder.records())
 }
 
-// The contract the shim depends on: the upstream SOCKS5 client dials the relay at the raw
-// BND.ADDR it was given, through the dialer it was constructed with.
+// Upstream now normalises an unspecified BND.ADDR itself (sing d8ca16f), so the tripwire below has
+// fired for the case it was written for: the client dials the configured server, not "0.0.0.0".
 //
-// This is the condition-of-removal tripwire. If sing ever normalises the bind itself, this test
-// fails and the wrapper can be deleted rather than kept as dead weight.
-func TestUpstreamClientDialsBndBindAsIs(t *testing.T) {
+// The wrapper is kept for the case upstream does not cover - an empty or FQDN-shaped bind, which
+// the RFC also allows. If upstream ever normalises that too, this test and the wrapper can go
+// together.
+func TestUpstreamClientNormalisesUnspecifiedBind(t *testing.T) {
 	t.Parallel()
 
 	proxy := newFakeSocks5Proxy(t, "0.0.0.0:2000")
@@ -103,9 +104,9 @@ func TestUpstreamClientDialsBndBindAsIs(t *testing.T) {
 	require.Len(t, records, 2, "one TCP control connection and one UDP relay dial")
 	require.Equal(t, N.NetworkTCP, records[0].network)
 	require.Equal(t, N.NetworkUDP, records[1].network)
-	require.Equal(t, "0.0.0.0:2000", records[1].destination,
-		"the raw unspecified bind must reach the dialer; if it does not, sing has started "+
-			"normalising it and the relay wrapper is no longer needed")
+	require.Equal(t, "203.0.113.7:2000", records[1].destination,
+		"since sing normalises an unspecified bind, the client must dial the configured server "+
+			"itself; the wrapper is now only needed for an empty or FQDN-shaped bind")
 }
 
 // And the same handshake through the wrapper must land on the configured server.

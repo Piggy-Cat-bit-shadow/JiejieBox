@@ -1777,12 +1777,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing",
       "branch": "dev",
-      "tip": "0f5cce423b3786b28faa3c8f8026aea8f996aa43",
-      "pin": "0f5cce423b37",
+      "tip": "ba6f3196f2f80d074638ce8449c986ebe43799db",
+      "pin": "ba6f3196f2f8",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-10",
-      "note": "2026-12-10 upstream-sync round: the fork's branch tip is this commit and go.mod/test/go.mod consume it through the replace, so the relation is identical by construction. "
+      "observed_at": "2026-12-14",
+      "note": "2026-12-14: real merge of SagerNet/sing dev 703a6b8c4579 (22 upstream commits; bufio batch-allocation work kept out because the fork's fast path replaces that layer). Fork tip is the consumed commit."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
@@ -1827,12 +1827,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/wireguard-go",
       "branch": "awg3-inject",
-      "tip": "6e9469b264c1e8b6add120dcca4270f98e24f33e",
-      "pin": "6e9469b264c1",
+      "tip": "6d7af26281a17574050849da824a2db280ab0d93",
+      "pin": "6d7af26281a1",
       "relation": "identical",
       "policy": "controlled",
-      "observed_at": "2026-12-03",
-      "note": "Lifted with the tailscale v1.106.1 migration: the new Read(slab) and ReceiveFunc interfaces are adapted in transport/wireguard and protocol/tailscale, and the fork declares the message-type constants untyped so tailscale can compare a raw byte."
+      "observed_at": "2026-12-14",
+      "note": "2026-12-14: cherry-picked SagerNet/wireguard-go e688beddfd07 (preserve the configured listen port after a failed bind); behind 0."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-anytls",

@@ -234,7 +234,7 @@ require (
 // expression per pattern through a weak-reference cache, instead of BEING the compiled
 // object. Build() returns the same shallow copy the standard library's Regexp.Copy
 // returns, so a caller's Longest cannot change another holder's matching.
-replace github.com/sagernet/sing => github.com/Piggy-Cat-bit-shadow/sing v0.9.6-0.20261210130635-0f5cce423b37
+replace github.com/sagernet/sing => github.com/Piggy-Cat-bit-shadow/sing v0.9.6-0.20261214064240-ba6f3196f2f8
 
 // Adds async read/write buffer pinning (correctness: the native side retains the pointer
 // until its completion callback) and the EarlyCopyBufferGrowth capability the upload copy
@@ -424,7 +424,7 @@ replace github.com/sagernet/sing-quic => github.com/Piggy-Cat-bit-shadow/sing-qu
 // The 2026-11-14 pin (957715c) adds upstream's double-response guard in ConsumeMessageResponse and
 // the IPv6 payload-length widening in the receive path, plus the virtio header clear in the GRO
 // table; the AWG classification, padding and rebind paths are untouched.
-replace github.com/sagernet/wireguard-go => github.com/Piggy-Cat-bit-shadow/wireguard-go v0.8.0-awg.4.0.20261203090146-6e9469b264c1
+replace github.com/sagernet/wireguard-go => github.com/Piggy-Cat-bit-shadow/wireguard-go v0.8.0-awg.4.0.20261214064010-6d7af26281a1
 
 // 2026-11-28 memory-allocation round (branch mem-alloc-2026-11-28/sing-tun, pinned below):
 // two allocations that never came back down. (1) ForwardStage.table is a Go map, and a Go map

@@ -23,9 +23,9 @@
   "go_modules": [
     {
       "module": "github.com/sagernet/sing",
-      "pinned": "0f5cce423b37",
+      "pinned": "ba6f3196f2f8",
       "target": "github.com/Piggy-Cat-bit-shadow/sing",
-      "version": "v0.9.6-0.20261210130635-0f5cce423b37"
+      "version": "v0.9.6-0.20261214064240-ba6f3196f2f8"
     },
     {
       "module": "github.com/sagernet/sing-tun",
@@ -53,9 +53,9 @@
     },
     {
       "module": "github.com/sagernet/wireguard-go",
-      "pinned": "6e9469b264c1",
+      "pinned": "6d7af26281a1",
       "target": "github.com/Piggy-Cat-bit-shadow/wireguard-go",
-      "version": "v0.8.0-awg.4.0.20261203090146-6e9469b264c1"
+      "version": "v0.8.0-awg.4.0.20261214064010-6d7af26281a1"
     },
     {
       "module": "github.com/sagernet/sing-anytls",
