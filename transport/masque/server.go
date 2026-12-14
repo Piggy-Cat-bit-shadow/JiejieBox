@@ -644,7 +644,13 @@ func (s *serverSession) handlePacketTooBig(buffer *buf.Buffer, mtu int) {
 	packet := buffer.Bytes()
 	localReply, localBuilt := buildICMPError(packet, tun.ICMPErrorPacketTooBig, s.server.inet4Address, s.server.inet6Address, mtu, s.server.handler.FrontHeadroom())
 	if localBuilt {
-		err := s.server.handler.WriteInboundBuffers([]*buf.Buffer{localReply})
+		// The oversized packet was produced by the local stack on behalf of this session, whose
+		// flows are keyed by the authenticated user sing-tun received with the inbound packets.
+		// Delivering the local copy anonymously would miss the named flow (lookupTCP only falls
+		// back from a named key to the anonymous socket, never the other way round), so the
+		// stack would never lower its MSS and the full-MTU retransmissions would be refused
+		// forever - the exact TestMASQUEPacketTooBig hang this copy exists to prevent.
+		err := writeInboundBuffersWithUser(s.server.handler, []*buf.Buffer{localReply}, s.user)
 		if err != nil {
 			s.server.logger.DebugContext(s.ctx, E.Cause(err, "write packet to device"))
 		}

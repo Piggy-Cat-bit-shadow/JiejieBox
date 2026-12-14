@@ -211,6 +211,37 @@ func TestPacketTooBigIsAlsoDeliveredToTheLocalStack(t *testing.T) {
 		"the peer copy must be addressed to the owning peer")
 }
 
+// TestPacketTooBigLocalDeliveryCarriesTheSessionUser is the user-dimension guard for the local
+// copy. sing-tun keys named TCP flows by the user carried on the inbound packets that created
+// them; a local Packet Too Big delivered with the anonymous identity can never match a named
+// flow, so an authenticated CONNECT-IP session would keep retransmitting full-MTU segments
+// forever (the TestMASQUEPacketTooBig failure). The anonymous session must stay anonymous.
+func TestPacketTooBigLocalDeliveryCarriesTheSessionUser(t *testing.T) {
+	for _, testCase := range []struct {
+		name string
+		user string
+	}{
+		{name: "authenticated session", user: "alice"},
+		{name: "anonymous session", user: ""},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			server, handler := newServerAndHandlerForTest(t)
+			peer := netip.MustParseAddr("198.18.0.2")
+			session, _ := newServerSessionForTest(t, server, []netip.Addr{peer})
+			session.user = testCase.user
+
+			gateway := netip.MustParseAddr("198.18.0.1")
+			oversized := buildIPv4PacketForTest(t, gateway, peer, 1400)
+			session.handlePacketTooBig(buf.As(oversized), 1311)
+
+			require.Len(t, handler.localDeliveries(), 1)
+			require.Equal(t, []string{testCase.user}, handler.users,
+				"the local copy must carry the session's authenticated user so sing-tun's named flow lookup can find the TCP flow")
+			queuedReplies(session, 1)
+		})
+	}
+}
+
 // TestPacketTooBigIsDeliveredOnlyToTheOwningSession is the isolation assertion.
 func TestPacketTooBigIsDeliveredOnlyToTheOwningSession(t *testing.T) {
 	server := newServerForTest(t)
@@ -423,9 +454,17 @@ type ptbTestHandler struct {
 	// one call at a time from one goroutine and read the field after it returns, so no
 	// mutex is needed.
 	local [][]byte
+	// users records the authenticated user each local delivery carried, one entry per
+	// WriteInboundBuffers call ("") or WriteInboundBuffersWithUser call (that user).
+	users []string
 }
 
 func (h *ptbTestHandler) WriteInboundBuffers(packetBuffers []*buf.Buffer) error {
+	return h.WriteInboundBuffersWithUser(packetBuffers, "")
+}
+
+func (h *ptbTestHandler) WriteInboundBuffersWithUser(packetBuffers []*buf.Buffer, user string) error {
+	h.users = append(h.users, user)
 	for _, packetBuffer := range packetBuffers {
 		h.local = append(h.local, append([]byte(nil), packetBuffer.Bytes()...))
 	}
