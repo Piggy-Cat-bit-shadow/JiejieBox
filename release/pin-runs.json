@@ -1796,12 +1796,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
-      "tip": "7e1c908e24ca9949e2136831ce0884ace6e6413f",
-      "pin": "7e1c908e24ca",
+      "tip": "e988951e998ac883022cddda18d80d39fdba694e",
+      "pin": "e988951e998a",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-14",
-      "note": "2026-12-14 T03/T04: the fork's dev carries the upstream request-table ping port (dev@7e1c908e24ca) and the kernel consumes that commit through the replace, so the relation is identical by construction. The earlier observation described 359c43697058."
+      "note": "2026-12-14 batch after the disposition sample: system-stack TCP leak fix, Android tethering route fix, and the exhaustion reject-entry fix (d9a8db2 final form), all on top of the request-table port. The fork tip is the consumed commit. Upstream-only count is 76 rebase twins plus the documented residuals."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
