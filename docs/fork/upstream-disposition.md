@@ -140,12 +140,13 @@ python scripts/ci/upstream-disposition.py --check docs/fork/DISPOSITION-fcb5e9cd
 merge that absorbed it. They are what lets a partial row cite a landing merge instead of a bare
 upstream sha.
 
-The generator currently omits the `anchor=` token that gate 7e requires for every
-`REWRITTEN-EQUIVALENT` row, and its decision writer rejects a literal `|` even though the anchor
-grammar contains one. A freshly regenerated ledger therefore needs its anchors restored by a
-tree-verified post-pass (and a pure-deletion rewrite with no rewrite commit must be downgraded or
-adjudicated) before the strict guard can pass. The committed ledger carries such anchors; its
-added/removed counts remain the generator's measured values.
+The generator emits the `anchor=` token gate 7e requires for every `REWRITTEN-EQUIVALENT` row from
+an added line that exists in the first-parent tree, and chooses the first-parent commit that
+introduced that same line as the rewrite evidence. Its decision writer allows the anchor grammar's
+`|` while still rejecting any other pipe that would break the row grammar. A complete rewrite with
+no nameable rewrite commit or in-tree anchor (including a pure deletion with no added line) is
+downgraded to `UNVERIFIED` with its measured counts recorded rather than being written as
+`rewrite=none`. The committed ledger's added/removed counts remain the generator's measured values.
 
 ## The guard's gates
 
