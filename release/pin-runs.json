@@ -1805,12 +1805,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
-      "tip": "e988951e998ac883022cddda18d80d39fdba694e",
+      "tip": "2b81cca0959be4ed955a22aa08d5192475cb2a2e",
       "pin": "e988951e998a",
-      "relation": "identical",
+      "relation": "behind: 1 test-only commit on the fork line",
       "policy": "update",
       "observed_at": "2026-12-14",
-      "note": "2026-12-14 batch after the disposition sample: system-stack TCP leak fix, Android tethering route fix, and the exhaustion reject-entry fix (d9a8db2 final form), all on top of the request-table port. The fork tip is the consumed commit. Upstream-only count is 76 rebase twins plus the documented residuals."
+      "note": "2026-12-14: the fork dev tip is 2b81cca (adds flow_nat_exhaustion_compare_test.go only). The consumed pin stays e988951; a test file does not change the module build, so no re-pin is needed for it."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
