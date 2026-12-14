@@ -99,6 +99,14 @@ var sharedTags = []string{
 	"ts_omit_bird",
 	"with_dhcp",
 	"grpcnotrace",
+	// Pin the HTTP/2 implementation to the legacy x/net path, matching the three
+	// release/DEFAULT_BUILD_TAGS profiles. On Go 1.27 x/net/http2 otherwise selects its
+	// net/http stdlib wrapper by default; that path lacks the verified extended-CONNECT
+	// behavior and fails the mobile low-memory data-path gate unless http2stdlibwrap is also
+	// passed. Mobile builds carry neither http2legacy nor http2stdlibwrap today, so they
+	// were accidentally selecting the wrap. Keep this tag in the shared mobile set so Android
+	// and Apple ship the same HTTP/2 path as the desktop profiles.
+	"http2legacy",
 }
 
 // SharedTags returns a copy of the feature tags every mobile platform ships.

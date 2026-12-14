@@ -29,6 +29,20 @@ func TestSharedTagsHaveNoDuplicates(t *testing.T) {
 	}
 }
 
+// TestSharedTagsPinTheHTTP2Implementation keeps mobile builds on the same HTTP/2 transport as the
+// release profiles. Without http2legacy, Go 1.27 selects x/net/http2's stdlib wrapper, whose
+// extended-CONNECT path rejects the :protocol pseudo-header; the mobile contract gate catches it in
+// transport/http. The tag is part of every shipped profile's provenance bytes, so it belongs in the
+// shared set rather than in a single builder.
+func TestSharedTagsPinTheHTTP2Implementation(t *testing.T) {
+	if !slices.Contains(SharedTags(), "http2legacy") {
+		t.Fatal("SharedTags() must include http2legacy so Android and Apple ship the verified HTTP/2 path")
+	}
+	if slices.Contains(SharedTags(), "http2stdlibwrap") {
+		t.Fatal("SharedTags() must not include http2stdlibwrap: it requires -checklinkname=0 and a different link path")
+	}
+}
+
 // TestLowMemoryIsSeparateFromTheSharedSet is the mobile-layer statement of the invariant the Apple
 // layer also asserts: the geometry tag is in the mobile package, but never in the set that is
 // applied to every gomobile target.
