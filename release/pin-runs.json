@@ -1872,12 +1872,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/wireguard-go",
       "branch": "awg3-inject",
-      "tip": "6d7af26281a17574050849da824a2db280ab0d93",
+      "tip": "7e0ef173eeba47607404aea33de01ae647ea61e0",
       "pin": "6d7af26281a1",
-      "relation": "identical",
+      "relation": "behind",
       "policy": "controlled",
-      "observed_at": "2026-12-14",
-      "note": "2026-12-14: cherry-picked SagerNet/wireguard-go e688beddfd07 (preserve the configured listen port after a failed bind); behind 0."
+      "observed_at": "2026-12-15",
+      "note": "2026-12-15: remote awg3-inject tip is 7e0ef17, the merge of the fork's 6d7af26 cherry-pick of SagerNet/wireguard-go e688beddfd07; tree SHA ae5b79ca88c4f23e334ca60b865e116ed39b7fb5 is identical, and the controlled pin stays at 6d7af26 by policy (behind 1 commit by ancestry only)."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-anytls",
