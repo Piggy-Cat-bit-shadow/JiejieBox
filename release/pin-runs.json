@@ -41,6 +41,15 @@
     {
       "repo": "Piggy-Cat-bit-shadow/JiejieBox",
       "workflow": "Release contract verification",
+      "run_id": 49614667231,
+      "head_sha": "0bcf0f38a1e0f346028c127c4555041681dd1fd3",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49614667231"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Release contract verification",
       "run_id": 49606366679,
       "head_sha": "c7b403108c5eba84d003ab70a01c6ce0627d5249",
       "event": "push",
@@ -2232,7 +2241,7 @@
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-16",
-      "note": "2026-12-16 0.1.63 sing-ffi migration: sing-ffi SwiftPM Libbox plus fork Hako Swift/Perception compile fixes and the HakoSubscriptionUsage Perception test dependency; macOS unsigned DMG Xcode build passed in run 49612257828."
+      "note": "2026-12-16 0.1.63 sing-ffi migration: sing-ffi SwiftPM Libbox plus fork Hako Swift/Perception compile fixes and the HakoSubscriptionUsage Perception test dependency; macOS unsigned DMG Xcode build passed in run 49612257828 and the Apple unit suites passed in run 49614038141."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
