@@ -399,13 +399,6 @@ func buildApple() {
 		"OUT=" + workDir,
 		"APPLE_GODEBUG=" + appleStartupPolicy.GODEBUGDefaults(),
 	})
-	// sing-ffi's build cache does not include PATH, and the runtime overlay reaches
-	// the compiler only through the shim directory on PATH. A cached artifact from a
-	// run without the shim would otherwise satisfy a cache hit and fail the marker
-	// verification after the fact; force a rebuild whenever an overlay is planned.
-	if appleRuntimeOverlay != nil {
-		args = append(args, "--rebuild")
-	}
 	env := os.Environ()
 	if appleRuntimeOverlay != nil {
 		env = appleRuntimeOverlay.Env
