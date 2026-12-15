@@ -59,9 +59,9 @@ REQUIRED: dict[str, tuple[str, ...]] = {
 }
 
 DOCUMENTATION = {
-    "documentation": 'URL(string: String(localized: "https://sing-box.sagernet.org/"))!',
-    "changelog": 'URL(string: String(localized: "https://sing-box.sagernet.org/changelog/"))!',
-    "configuration": 'URL(string: String(localized: "https://sing-box.sagernet.org/configuration/"))!',
+    "documentation": r'URL(string: "https://sing-box.sagernet.org/\(language)/docs/")!',
+    "changelog": '.appendingPathComponent("changelog", isDirectory: true)',
+    "configuration": '.appendingPathComponent("configuration", isDirectory: true)',
 }
 
 # Attribution that must NOT appear anywhere in the About section's product links.

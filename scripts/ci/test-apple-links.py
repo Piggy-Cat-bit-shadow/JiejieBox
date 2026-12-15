@@ -102,8 +102,8 @@ def main() -> int:
 
     # Upstream technical documentation must survive - it is not attribution.
     for doc in ["https://sing-box.sagernet.org/",
-                "https://sing-box.sagernet.org/changelog/",
-                "https://sing-box.sagernet.org/configuration/"]:
+                '.appendingPathComponent("changelog", isDirectory: true)',
+                '.appendingPathComponent("configuration", isDirectory: true)']:
         check(doc in src, f"upstream documentation link disappeared: {doc}")
 
     # --- the click mechanism ------------------------------------------------------

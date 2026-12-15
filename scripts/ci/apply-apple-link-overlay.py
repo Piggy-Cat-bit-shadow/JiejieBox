@@ -100,9 +100,9 @@ def quoted(url: str) -> str:
 # Anchors that must survive untouched, asserted so that a repinning which rewrites the
 # About section is noticed rather than silently accepted.
 DOCUMENTATION_ANCHORS = [
-    'URL(string: String(localized: "https://sing-box.sagernet.org/"))!',
-    'URL(string: String(localized: "https://sing-box.sagernet.org/changelog/"))!',
-    'URL(string: String(localized: "https://sing-box.sagernet.org/configuration/"))!',
+    r'URL(string: "https://sing-box.sagernet.org/\(language)/docs/")!',
+    '.appendingPathComponent("changelog", isDirectory: true)',
+    '.appendingPathComponent("configuration", isDirectory: true)',
 ]
 
 
