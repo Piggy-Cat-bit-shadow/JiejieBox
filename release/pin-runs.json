@@ -2236,12 +2236,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
       "branch": "main",
-      "tip": "d650610cfc3a3c832ee5b05c3dd4f6adeaeabed3",
-      "pin": "d650610cfc3a3c832ee5b05c3dd4f6adeaeabed3",
+      "tip": "a81301467058ff33317c03090b39a3467e5e3bed",
+      "pin": "a81301467058ff33317c03090b39a3467e5e3bed",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-16",
-      "note": "2026-12-16 0.1.63 sing-ffi migration: sing-ffi SwiftPM Libbox plus fork Hako Swift/Perception compile fixes and the HakoSubscriptionUsage Perception test dependency; macOS unsigned DMG Xcode build passed in run 49612257828 and the Apple unit suites passed in run 49614038141."
+      "note": "2026-12-16 0.1.63 sing-ffi migration: sing-ffi SwiftPM Libbox, fork Hako Swift/Perception compile fixes, HakoSubscriptionUsage Perception test dependency and the SFI Bindable qualification; macOS unsigned DMG build and Apple unit suites passed (runs 49612257828, 49614038141); iOS compiled in run 49620032435 and the kernel artifact verifier SIGPIPE bug is fixed."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",

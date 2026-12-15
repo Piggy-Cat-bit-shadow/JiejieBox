@@ -145,7 +145,10 @@ PY
         problem "$(basename "$path") could not be listed (neither unzip nor python3 is available)"
       # `unzip -l` pads the name column with spaces, the python fallback prints one bare name per
       # line, so the entry must be matchable after whitespace, after a slash, or at line start.
-      elif printf '%s\n' "$ipa_names" | grep -Eq '(^|[[:space:]/])Payload/[^/]+\.app/'; then
+      # A here-string is deliberate: with a real IPA the listing is larger than a pipe buffer,
+      # grep -q exits on the first match, and the producer's SIGPIPE turned this match into a
+      # false "no Payload/*.app entry" failure under `set -o pipefail`.
+      elif grep -Eq '(^|[[:space:]/])Payload/[^/]+\.app/' <<< "$ipa_names"; then
         note "ZIP structure: Payload/*.app present"
       else
         problem "$(basename "$path") holds no Payload/*.app entry"
@@ -201,7 +204,7 @@ unsigned_macos_app() {
   if codesign --verify --strict "$app" >/dev/null 2>&1; then
     local detail team
     detail="$(codesign -dv --verbose=2 "$app" 2>&1 || true)"
-    if printf '%s' "$detail" | grep -q 'Signature=adhoc'; then
+    if grep -q 'Signature=adhoc' <<< "$detail"; then
       note "code signature: AD-HOC only - no Apple identity or notarization, so a copy carrying the"
       note "  quarantine attribute is refused by Gatekeeper until the user overrides it. That is a"
       note "  documented limitation of the unsigned flow, not a defect of this image."
@@ -402,7 +405,7 @@ for obj in "${objects[@]}"; do
 
   # Multicast must not appear when the switch is off.
   if [ "$APPLE_ENABLE_MULTICAST" = "false" ]; then
-    if printf '%s' "$ent" | grep -q "com.apple.developer.networking.multicast"; then
+    if grep -q "com.apple.developer.networking.multicast" <<< "$ent"; then
       problem "$rel carries the multicast entitlement while APPLE_ENABLE_MULTICAST=false"
     fi
   fi
@@ -411,9 +414,9 @@ for obj in "${objects[@]}"; do
   case "$obj" in
     *.appex)
       if [ "$artifact_kind" = "ios-ipa" ]; then
-        if ! printf '%s' "$ent" | grep -q "packet-tunnel-provider"; then
+        if ! grep -q "packet-tunnel-provider" <<< "$ent"; then
           # Only the packet tunnel extension needs it; UI extensions do not.
-          if printf '%s' "$ne" | grep -q "networkextension"; then
+          if grep -q "networkextension" <<< "$ne"; then
             problem "$rel has a network extension entitlement without packet-tunnel-provider"
           fi
         fi
@@ -492,8 +495,8 @@ for obj in "${objects[@]}"; do
   fi
 
   # The profile must list the network extension capability the binary claims.
-  if printf '%s' "$ent" | grep -q "com.apple.developer.networking.networkextension"; then
-    if ! printf '%s' "$pents" | grep -q "com.apple.developer.networking.networkextension"; then
+  if grep -q "com.apple.developer.networking.networkextension" <<< "$ent"; then
+    if ! grep -q "com.apple.developer.networking.networkextension" <<< "$pents"; then
       problem "$rel claims a network extension entitlement its profile does not authorise"
     fi
   fi

@@ -96,15 +96,27 @@ expects_fail "artifact verification refuses a missing artifact even in unsigned 
   ./scripts/ci/verify-apple-signed-artifact.sh ios-ipa /nonexistent
 unsigned_fixture_dir="$(mktemp -d)"
 unsigned_ipa="$unsigned_fixture_dir/fixture.ipa"
+unsigned_large_ipa="$unsigned_fixture_dir/large.ipa"
 not_an_ipa="$unsigned_fixture_dir/truncated.ipa"
 python3 - "$unsigned_ipa" <<'PY'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1], "w") as archive:
     archive.writestr("Payload/Fixture.app/Fixture", "fixture")
 PY
+python3 - "$unsigned_large_ipa" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as archive:
+    archive.writestr("Payload/Fixture.app/Fixture", "fixture")
+    # A listing larger than a pipe buffer: grep -q exits on the first match and
+    # the producer's SIGPIPE must not turn a valid IPA into "no Payload/*.app".
+    for index in range(6000):
+        archive.writestr("Payload/Fixture.app/Assets/%05d.txt" % index, "")
+PY
 printf 'not a zip' > "$not_an_ipa"
 check "artifact verification accepts a structurally valid unsigned IPA" \
   ./scripts/ci/verify-apple-signed-artifact.sh ios-ipa "$unsigned_ipa"
+check "artifact verification accepts a large unsigned IPA listing" \
+  ./scripts/ci/verify-apple-signed-artifact.sh ios-ipa "$unsigned_large_ipa"
 expects_fail "artifact verification refuses an IPA with no Payload/*.app" \
   ./scripts/ci/verify-apple-signed-artifact.sh ios-ipa "$not_an_ipa"
 rm -rf "$unsigned_fixture_dir"
