@@ -2202,22 +2202,22 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
       "branch": "main",
-      "tip": "53605e6cd13203bcaa1ad6b508dd9b11868452c5",
-      "pin": "53605e6cd13203bcaa1ad6b508dd9b11868452c5",
+      "tip": "27b10746eced24458814d0bd39434f1c449a8d17",
+      "pin": "27b10746eced24458814d0bd39434f1c449a8d17",
       "relation": "identical",
       "policy": "report",
       "observed_at": "2026-12-15",
-      "note": "2026-12-15: real merge of SagerNet/sing-box-for-desktop main@452d4c231 (second parent) into fork main; behind 0. Tree content is unchanged except dashboard now points at the fork merged dashboard e88f74c; fork identity/installer/release customisations and dashboard pin are preserved."
+      "note": "2026-12-15: desktop main now points dashboard at the fork merge 455285d; behind upstream/main 0."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-dashboard",
       "branch": "main",
-      "tip": "e88f74c1f62264d8ab1144e8899f993d46a48fa4",
-      "pin": "e88f74c1f62264d8ab1144e8899f993d46a48fa4",
+      "tip": "455285d09f7bd99a9e5ca8b7c1fc983a4b13cfdb",
+      "pin": "455285d09f7bd99a9e5ca8b7c1fc983a4b13cfdb",
       "relation": "identical",
       "policy": "report",
       "observed_at": "2026-12-15",
-      "note": "2026-12-15: real merge of SagerNet/sing-box-dashboard main@3a163ae (second parent) into fork main; behind 0. Keeps fork selection-request identity and urlTestResult semantics while absorbing upstream group-expansion animation/header toggling."
+      "note": "2026-12-15: second real merge of upstream/main@e994369 into fork main; behind 0; GroupsView full outbound names absorbed on top of fork selection-request semantics."
     }
   ],
   "not_covered": [

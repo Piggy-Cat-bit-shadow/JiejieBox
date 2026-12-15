@@ -30,9 +30,9 @@
 | `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin，`go_modules` 的第二条 |
 | `clients/apple` | `d6b07401fe409bdadbce2c01657832bde1576f40` | 2026-12-15 真实合并 upstream/dev@e2bc06de85（第二父），behind 0；保留 JiejieBox 身份/underAppStore/自签配置与 0.1.62 gomobile ABI；sing-ffi/value-types/libbox-search 三个上游迁移未吸收；Xcode 构建待 macOS 验证 |
 | `clients/android` | `19952246d6c52a40f802854b067005a6777e2d32` | 2026-12-15 真实合并 upstream/dev@8a3823d24 为第二父（merge `019db533`），并重命名 `AppLanguage.displayName` 避开 ABI probe 误报；保留 0.1.62/750、libbox 锁与 gomobile ABI；behind 0；本地 debug 编译与 183 单测通过 |
-| `clients/desktop` | `53605e6cd13203bcaa1ad6b508dd9b11868452c5` | 2026-12-15 真实合并 upstream/main@452d4c231 为第二父，behind 0；保留 fork 安装器/发布定制，dashboard 指针更新到 `e88f74c`；policy=report |
+| `clients/desktop` | `27b10746eced24458814d0bd39434f1c449a8d17` | 2026-12-15 真实合并 upstream/main@452d4c231 为第二父（`53605e6`），并在其上更新 dashboard 指针，behind 0；保留 fork 安装器/发布定制；policy=report |
 
-`nested`：`clients/desktop/dashboard` = `e88f74c1f62264d8ab1144e8899f993d46a48fa4`（2026-12-15 真实合并 upstream/main@3a163ae 为第二父，behind 0；保留 fork 选择请求身份/urlTest 语义）。
+`nested`：`clients/desktop/dashboard` = `455285d09f7bd99a9e5ca8b7c1fc983a4b13cfdb`（2026-12-15 二次真实合并 upstream/main@e994369，behind 0；保留 fork 选择请求身份/urlTest 语义）。
 
 > 这张表由 `scripts/ci/check-knowledge-facts.py` 门禁守着：锁里每一条 pin 都必须在本文件里与它所属的模块/子仓名出现在同一行。换锁时忘了同步这里，会被当场拦住。
 
