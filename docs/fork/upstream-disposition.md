@@ -49,7 +49,8 @@ Two tables plus a counterparts table, all in one markdown file.
 
 Categories are restricted to a frozen vocabulary: `MATCHED-H`, `MATCHED-R`, `RE-LANDED`,
 `RE-LANDED-PARTIAL`, `DONE-PRESENT`, `DEFERRED-PIN-CHAIN`, `DEFERRED-DESIGN`, `DEFERRED-DEVICE`,
-`PIN-CHAIN-PRIORITY`, `UNVERIFIED`, `SAMPLED-NOT-RECHECKED`, `LOST-BY-OURS-MERGE`, `FORK-FIX-LOST`.
+`PIN-CHAIN-PRIORITY`, `UNVERIFIED`, `SAMPLED-NOT-RECHECKED`, `LOST-BY-OURS-MERGE`, `FORK-FIX-LOST`,
+`FORK-KEPT`.
 Anything else is refused — a typo like `MATCHED-X` used to fall through every branch and pass as if
 it had been judged.
 
@@ -73,6 +74,7 @@ it, and the verdict word must come first:
 | `RE-LANDED` / `RE-LANDED-PARTIAL` / `DONE-PRESENT` | cites a landing commit that is an ancestor of the first parent |
 | `DEFERRED-*` / `PIN-CHAIN-PRIORITY` | the reason and the condition that would resume it |
 | `UNVERIFIED` | what is missing |
+| `FORK-KEPT` | the revert (or why the upstream patch is kept out) and the contract tests that protect the fork's existing behaviour; no landing claim |
 | `LOST-BY-OURS-MERGE` / `FORK-FIX-LOST` | must be **zero** in the summary, or the guard refuses |
 
 **Counterparts.** `RE-LANDED-PARTIAL` content usually came from an upstream commit on a lineage the
@@ -212,9 +214,12 @@ The active ledger for `fcb5e9cd7e..d1abdf6e6d` records, measured at `69b8b50be`:
   quotes the fraction of its lines that the tree carries
 * 11 `MATCHED-R`
 * 21 `DEFERRED-PIN-CHAIN`
-* 71 `UNVERIFIED` — this exact patch never landed in this fork or the tree carries only part of it,
+* 1 `FORK-KEPT` — upstream `83a544a40` was applied in `34371f4db` and reverted in `a2a62bc0e`; the
+  fork's existing `common/sniff/wireguard_test.go` / `bittorrent_test.go` uTP-WireGuard contract
+  tests are retained
+* 70 `UNVERIFIED` — this exact patch never landed in this fork or the tree carries only part of it,
   so there is no landing commit to cite and equivalence would need a behavioural check per commit
 
 There are no `LOST-BY-OURS-MERGE` / `FORK-FIX-LOST` rows. `CONTENT-COMPLETE = NO`: the ancestry can
 be fixed without claiming the content is complete, and no release may claim otherwise while
-71 rows are `UNVERIFIED` and 21 are deferred.
+70 rows are `UNVERIFIED`, 1 is `FORK-KEPT`, and 21 are deferred.

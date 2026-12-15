@@ -2137,42 +2137,42 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
       "branch": "main",
-      "tip": "b56aaf78fecd551308b78bc6030560e3fe24f611",
-      "pin": "b56aaf78fecd551308b78bc6030560e3fe24f611",
+      "tip": "d6b07401fe409bdadbce2c01657832bde1576f40",
+      "pin": "d6b07401fe409bdadbce2c01657832bde1576f40",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-12",
-      "note": "2026-12-12: the pin moved because the client now implements underAppStore() and exempts the self-sign Release build, which is what the kernel's PlatformInterface already required (A1/A3 of the Apple A+ repair). The product sources are the same as 50778a58; the only delta is a test-locale fix found by the new AP07 job on its first run."
+      "observed_at": "2026-12-15",
+      "note": "2026-12-15: real merge of SagerNet/sing-box-for-apple dev@e2bc06de85 (second parent) into fork main; behind 0. Preserves the 0.1.62 gomobile Libbox ABI and fork identity/underAppStore/self-sign configuration; upstream sing-ffi/value-type/libbox-search migrations (ca5794d/fa74d0e/e2bc06d) were not absorbed because the 0.1.62 kernel does not expose them. Swift probe 766 files, 0 violations; Xcode build deferred to macOS CI."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "1a88b668b3629f2c1ffa36f23279e2c79c4e3c96",
-      "pin": "1a88b668b362",
+      "tip": "19952246d6c52a40f802854b067005a6777e2d32",
+      "pin": "19952246d6c52a40f802854b067005a6777e2d32",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-15",
-      "note": "2026-12-15 0.1.62 release after the Vision/sing-vmess ABI fix: clients/android 1a88b668 changes libbox.lock.properties alone to the AAR producers rebuilt at kernel 3a2032778 (ARM64 run 49454810365, x86_64 run 49454816059; digests 320a3743/2413b542/35680944/67a2e71d). The client version stays 0.1.62 / 750; no Kotlin/ABI call-site change."
+      "note": "2026-12-15: real merge of SagerNet/sing-box-for-android dev@8a3823d24 (second parent, commit 019db5333cafa037510a9b61e4ac34a08aea59be) into fork main, plus 19952246 renaming AppLanguage.name to displayName for the ABI probe; behind 0. Preserves 0.1.62/750, libbox.lock.properties, fork identity and the 0.1.62 gomobile ABI; upstream sing-ffi/FFI migrations (220fd57/82a31d9/39ba103 and connection-query parts of 8a3823d) were not absorbed. Kotlin probe 335 files, 0 violations; local debug compiles and 183 unit tests pass."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
       "branch": "main",
-      "tip": "ebb6e1cd1a9fab0436327409a0ac665645b21fe4",
-      "pin": "7b682595fa982d1393cba14fb2edf24bf04eda4b",
-      "relation": "behind",
+      "tip": "53605e6cd13203bcaa1ad6b508dd9b11868452c5",
+      "pin": "53605e6cd13203bcaa1ad6b508dd9b11868452c5",
+      "relation": "identical",
       "policy": "report",
-      "observed_at": "2026-12-12",
-      "note": "The pin now tracks main (cbd27f73d7 -> 7b682595fa, five commits: version records plus the Linux package rename to sfl and the removal of the /usr/bin/sing-box link). Windows and macOS payloads are unchanged by those five; the Linux package name and that unlink are the visible change, so the next desktop build should assert ACTUAL == 7b682595fa."
+      "observed_at": "2026-12-15",
+      "note": "2026-12-15: real merge of SagerNet/sing-box-for-desktop main@452d4c231 (second parent) into fork main; behind 0. Tree content is unchanged except dashboard now points at the fork merged dashboard e88f74c; fork identity/installer/release customisations and dashboard pin are preserved."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-dashboard",
       "branch": "main",
-      "tip": "63a68d8cb2a7e18494b4022c70bbef2e5753014e",
-      "pin": "63a68d8cb2a7e18494b4022c70bbef2e5753014e",
+      "tip": "e88f74c1f62264d8ab1144e8899f993d46a48fa4",
+      "pin": "e88f74c1f62264d8ab1144e8899f993d46a48fa4",
       "relation": "identical",
       "policy": "report",
-      "observed_at": "2026-11-28",
-      "note": "Follows the Desktop pin; read by kernel-release's freeze with submodules checked out."
+      "observed_at": "2026-12-15",
+      "note": "2026-12-15: real merge of SagerNet/sing-box-dashboard main@3a163ae (second parent) into fork main; behind 0. Keeps fork selection-request identity and urlTestResult semantics while absorbing upstream group-expansion animation/header toggling."
     }
   ],
   "not_covered": [

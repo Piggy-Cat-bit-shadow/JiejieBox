@@ -41,7 +41,7 @@ NOT-A-RELEASE 不是本仓发布（例如继承来的上游 tag）
 
 ## 2. 正式发布索引
 
-按发布时间排序，共 **49** 项。`对比基线` 是**上一个正式发布**，版本页的差异范围就是
+按发布时间排序，共 **50** 项。`对比基线` 是**上一个正式发布**，版本页的差异范围就是
 `<基线 tag>^{}..<本版 tag>^{}`；中间若存在只有 tag 的版本（见 §3），它们的提交落在该范围内，
 **不单独成页**——没有公开发布就没有可核对的发布身份。
 
@@ -101,6 +101,7 @@ NOT-A-RELEASE 不是本仓发布（例如继承来的上游 tag）
 | `0.1.59` | `v0.1.59` | `42912dab39ac` | 2026-12-02T04:27:52Z | `0.1.58` | `ci-release.md` §v0.1.59 | [v0.1.59.md](v0.1.59.md) `FILLED` |
 | `0.1.60` | `v0.1.60` | `a46a30cb83b4` | 2026-12-09T19:39:21Z | `0.1.59` | `ci-release.md` §v0.1.60 | [v0.1.60.md](v0.1.60.md) `FILLED` |
 | `0.1.61` | `v0.1.61` | `638a2d80e159` | 2026-12-13T21:08:31Z | `0.1.60` | `ci-release.md` §v0.1.61 | [v0.1.61.md](v0.1.61.md) `FILLED` |
+| `0.1.62` | `v0.1.62` | `5bed62ead7b0` | 2026-12-15T04:28:02Z | `0.1.61` | `ci-release.md` §v0.1.62 | [v0.1.62.md](v0.1.62.md) `FILLED` |
 
 生成方式（可复跑）：`gh api repos/Piggy-Cat-bit-shadow/JiejieBox/releases?per_page=100` 取公开发布，
 `git tag --list 'v0.1*'` 取本地 tag，`git rev-parse '<tag>^{}'` 取剥离提交，`git ls-remote --tags origin`
@@ -276,7 +277,7 @@ NOT-A-RELEASE 不是本仓发布（例如继承来的上游 tag）
 | [0.1.59](v0.1.59.md) | wireguard 不再给每条被隧道的连接强加 15 秒 TCP keepalive（§5）；reality 回退 |
 | [0.1.60](v0.1.60.md) | Fake-IP 池耗尽默认改为失败；OOM 默认路径更积极回收、Android `RUNNING_CRITICAL` trim 不再默认重置网络；heavy 对象 >4 时空闲 WireGuard 可能被释放；MASQUE DATAGRAM 受 2 MiB 聚合上限；多个 XHTTP outboun…… |
 
-共 **49** 个版本有这条记录。
+共 **50** 个版本有这条记录。
 <!-- silent-index:end -->
 
 ## 6. 维护约定

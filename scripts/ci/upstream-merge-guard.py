@@ -55,7 +55,7 @@ import tempfile
 CATEGORIES = frozenset((
     "MATCHED-H", "MATCHED-R", "RE-LANDED", "RE-LANDED-PARTIAL", "DONE-PRESENT",
     "DEFERRED-PIN-CHAIN", "DEFERRED-DESIGN", "DEFERRED-DEVICE", "PIN-CHAIN-PRIORITY",
-    "UNVERIFIED", "SAMPLED-NOT-RECHECKED", "LOST-BY-OURS-MERGE", "FORK-FIX-LOST",
+    "UNVERIFIED", "SAMPLED-NOT-RECHECKED", "LOST-BY-OURS-MERGE", "FORK-FIX-LOST", "FORK-KEPT",
 ))
 FROZEN_RANGE = re.compile(r"^\| *Range base \(F0\) *\| *`([0-9a-f]{40})` *\| *$")
 FROZEN_UPSTREAM = re.compile(r"^\| *Upstream \(U0\) *\| *`([0-9a-f]{40})` *\| *$")

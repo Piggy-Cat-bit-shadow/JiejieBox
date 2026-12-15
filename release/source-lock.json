@@ -2,15 +2,15 @@
   "clients": [
     {
       "path": "clients/apple",
-      "pinned": "b56aaf78fecd551308b78bc6030560e3fe24f611"
+      "pinned": "d6b07401fe409bdadbce2c01657832bde1576f40"
     },
     {
       "path": "clients/android",
-      "pinned": "1a88b668b3629f2c1ffa36f23279e2c79c4e3c96"
+      "pinned": "19952246d6c52a40f802854b067005a6777e2d32"
     },
     {
       "path": "clients/desktop",
-      "pinned": "7b682595fa982d1393cba14fb2edf24bf04eda4b"
+      "pinned": "53605e6cd13203bcaa1ad6b508dd9b11868452c5"
     }
   ],
   "cronet_native": {
@@ -86,7 +86,7 @@
     {
       "parent": "clients/desktop",
       "path": "dashboard",
-      "pinned": "63a68d8cb2a7e18494b4022c70bbef2e5753014e"
+      "pinned": "e88f74c1f62264d8ab1144e8899f993d46a48fa4"
     }
   ],
   "release_version": "0.1.62",

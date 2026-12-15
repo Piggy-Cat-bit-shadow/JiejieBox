@@ -212,7 +212,15 @@ PROJECT_GOMOBILE_VERSION="$(cd "$repo_root" && go list -m -f '{{.Version}}' gith
 #   {"scanned": 333, "violations": [], "interface_methods": 3, "error": ""}
 # The Kotlin compile remains NOT_RUN on this host (no JDK 17 / Android SDK); the client's own preBuild
 # gate checks the AAR digests at assemble time, and the kernel's binding check verifies all four.
-VERIFIED_ANDROID_SHA="1a88b668b3629f2c1ffa36f23279e2c79c4e3c96"
+# Moved to 19952246 on 2026-12-15 after the Android client fork merged real upstream/dev@8a3823d24
+# while preserving the 0.1.62 gomobile ABI (the upstream sing-ffi/FFI migrations were not absorbed).
+# The merge adds UI/localization content and renames AppLanguage.name -> displayName so the ABI
+# accessor probe cannot confuse it with BridgeSession.name. Layer 4 was re-run against this checkout:
+#   python scripts/ci/probe-accessors.py --contract docs/fork/libbox-abi-contract.tsv \
+#     --lang kotlin --root clients/android
+#   {"scanned": 335, "violations": [], "interface_methods": 3, "error": ""}
+# The client build against the pinned 0.1.62 AARs and 183 unit tests pass locally.
+VERIFIED_ANDROID_SHA="19952246d6c52a40f802854b067005a6777e2d32"
 # Moved from 90a0e9aef when the Apple gitlink advanced to d05249121, because the two must
 # be the same commit or this gate fails - which is exactly what it did.
 #
@@ -526,6 +534,14 @@ VERIFIED_ANDROID_SHA="1a88b668b3629f2c1ffa36f23279e2c79c4e3c96"
 # test (77 total); no Libbox accessor or call-site change. Layer 4 is run against the checkout this
 # gitlink names by the Apple client run at this pin.
 VERIFIED_APPLE_SHA="b56aaf78fecd551308b78bc6030560e3fe24f611"
+# Moved to d6b07401 on 2026-12-15 after the Apple client fork merged real upstream/dev@e2bc06de85
+# while preserving the 0.1.62 gomobile Libbox ABI (the sing-ffi, FFI value-type and libbox-search
+# migrations were not absorbed). Layer 4 Swift probe was re-run against this checkout:
+#   python scripts/ci/probe-accessors.py --contract docs/fork/libbox-abi-contract.tsv \
+#     --lang swift --root clients/apple
+#   {"scanned": 766, "violations": [], "interface_methods": 3, "error": ""}
+# An Xcode build remains NOT_RUN on this host (Windows).
+VERIFIED_APPLE_SHA="d6b07401fe409bdadbce2c01657832bde1576f40"
 
 client_root=""
 skip_client=0

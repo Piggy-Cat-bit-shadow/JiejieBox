@@ -1,8 +1,44 @@
 # 基线（Baseline）
 
-## 0.1.60 依赖 pin 校准（2026-12-06）
+## 0.1.62 依赖 pin 校准（2026-12-15）
 
-本段是当前入口：它只校准**依赖 pin 表**。下一段标题仍是 0.1.59，那段记录的是 0.1.59 的发布身份、上游祖先与「覆盖不到的范围」，仍然有效，**不因本段重写**；但它的 pin 表属于 0.1.59 树 tip，已不是当前消费。
+本段是当前入口：它校准**依赖 pin 表**与客户端入口数字。上一段（0.1.60，历史）仍保留其被发布身份与范围说明，不再作为当前消费入口。
+
+| | |
+|---|---|
+| 版本 | `release/JIEJIE_VERSION` = `0.1.62`，`release/source-lock.json` 的 `release_version` 同值 |
+| 发布身份 | **`v0.1.62` 已打 tag 并发布**：annotated tag `b5ac6ad9f3e324a4691747b6dfafc7a7ca6dee89` → 剥离 `5bed62ead7b067c2683f6426fbac159eb0879689`；`published_at=2026-12-15T04:28:02Z`，11 项附件、无 DMG；Release 正文写「略」。逐条见 [`releases/v0.1.62.md`](releases/v0.1.62.md) |
+| pin 来源 | `release/source-lock.json`：`go_modules` 10 条 + `clients` 3 条 = **13 条**；`nested` 的 `clients/desktop/dashboard` 单列在下表之后 |
+| 校准范围 | 只更新 pin 表与客户端入口；0.1.62 之后的客户端上游合并保持 0.1.62 gomobile ABI，未吸收需要 sing-ffi/新 FFI API 的上游客户端提交；168 行内容完整性仍为 `CONTENT-COMPLETE=NO` |
+| 知识库目标 | 内核 `5bed62ead7b067c2683f6426fbac159eb0879689`（v0.1.62 发布快照；README 当前目标），客户端同步后的 consumption 以本表与 `release/source-lock.json` 为准 |
+
+### 0.1.62 依赖 pin（13 条）
+
+下表逐条抄自当前 `release/source-lock.json`，并与 `go.mod`/`test/go.mod` 的 replace 与客户端 gitlink 对照；客户端三项是 2026-12-15 上游真实合并后的 fork `main`。
+
+| 模块 | pin | 说明 |
+|---|---|---|
+| `github.com/sagernet/sing` | `ba6f3196f2f8` | 0.1.62 消费；真实合并 `703a6b8c4579`，behind 0（详见上一版 pin 说明与依赖处置） |
+| `github.com/sagernet/sing-tun` | `a5acba8dbb23` | 0.1.62 消费；专门合入轮次，保留 fork 的 NAT/流表/分片/内存 TUN 行为，behind 0 |
+| `github.com/sagernet/sing-quic` | `fc25c33986b6` | 内容合并 `a512d1004402`，behind 0 |
+| `github.com/sagernet/quic-go` | `5dcec28705e3` | 内容合并（169 文件） |
+| `github.com/metacubex/utls` | `66ffa90de8c2` | behind 0，无需合并 |
+| `github.com/sagernet/wireguard-go` | `6d7af26281a1` | controlled pin；维护 tip `7e0ef17` 与之树相同，本次只更新观察值 |
+| `github.com/sagernet/sing-anytls` | `63e840ef247f` | 仅祖先记录（上游那条已被 `f386524` 超集覆盖） |
+| `github.com/enfein/mieru/v3` | `5f60842f44d4` | 0.1.62 消费；吸收上游 `717b4589e618`（空闲 underlay 回收入口保留），behind 0 |
+| `github.com/sagernet/cronet-go` | `956013155a1e` | 0.1.62 继续消费（受控代次复用，29 个原生归档与根模块同一提交）；7078 是未来独立候选 |
+| `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin，`go_modules` 的第二条 |
+| `clients/apple` | `d6b07401fe409bdadbce2c01657832bde1576f40` | 2026-12-15 真实合并 upstream/dev@e2bc06de85（第二父），behind 0；保留 JiejieBox 身份/underAppStore/自签配置与 0.1.62 gomobile ABI；sing-ffi/value-types/libbox-search 三个上游迁移未吸收；Xcode 构建待 macOS 验证 |
+| `clients/android` | `19952246d6c52a40f802854b067005a6777e2d32` | 2026-12-15 真实合并 upstream/dev@8a3823d24 为第二父（merge `019db533`），并重命名 `AppLanguage.displayName` 避开 ABI probe 误报；保留 0.1.62/750、libbox 锁与 gomobile ABI；behind 0；本地 debug 编译与 183 单测通过 |
+| `clients/desktop` | `53605e6cd13203bcaa1ad6b508dd9b11868452c5` | 2026-12-15 真实合并 upstream/main@452d4c231 为第二父，behind 0；保留 fork 安装器/发布定制，dashboard 指针更新到 `e88f74c`；policy=report |
+
+`nested`：`clients/desktop/dashboard` = `e88f74c1f62264d8ab1144e8899f993d46a48fa4`（2026-12-15 真实合并 upstream/main@3a163ae 为第二父，behind 0；保留 fork 选择请求身份/urlTest 语义）。
+
+> 这张表由 `scripts/ci/check-knowledge-facts.py` 门禁守着：锁里每一条 pin 都必须在本文件里与它所属的模块/子仓名出现在同一行。换锁时忘了同步这里，会被当场拦住。
+
+## 0.1.60 依赖 pin 校准（2026-12-06，历史）
+
+本段是 0.1.60 的历史入口（当前入口见上面的 0.1.62 段）：它只校准**依赖 pin 表**。下一段标题仍是 0.1.59，那段记录的是 0.1.59 的发布身份、上游祖先与「覆盖不到的范围」，仍然有效，**不因本段重写**；但它的 pin 表属于 0.1.59 树 tip，已不是当前消费。
 
 | | |
 |---|---|

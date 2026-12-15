@@ -4,6 +4,33 @@
 
 [正式发布与下载](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases) · [原始详细日志归档](docs/archive/2026-10-dev-cycle/CHANGELOG-DETAIL-2026-11-01.md) · [工程架构与改造评估](KNOWLEDGE/reports/core/JiejieBox_工程架构与改造最终评估报告_2026-11-01.md)
 
+## [v0.1.62](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.62) — 2026-12-15
+
+### 概览
+
+本版把 2026-12-13 的上游融合与协议适配收进正式发布：内核真实合并 `SagerNet/sing-box testing@d1abdf6e6d`（祖先已纳入，内容完整性仍按账本 `CONTENT-COMPLETE=NO` 记录），并修复了一个只在正式构建暴露的 VLESS Vision/sing-vmess ABI 契约（`unsafe.Pointer`→`unsafe.Add` 桥接）。IKEv2、认证用户路由与每用户 VPN 地址池、WireGuard 恢复、MASQUE 选项、52 语言、USB/IP 等能力随本版进入公开内核与 Android 客户端。
+
+### 用户可见变化
+
+- **VLESS Vision**：适配 `sing-vmess` 44cfe56398 的 `tlsRegistry` 回调指针语义（`unsafe.Pointer` / `unsafe.Add`），修复正式 macOS 构建暴露的 Vision ABI 测试；同时消费双向 splice 修订。
+- **IKEv2**：加入 endpoint 与 DNS 支持（`sing-ikev2`、`with_ikev2` 标签与配置/CLI/libbox 入口）。
+- **VPN 用户与路由**：认证用户维度传入 JudgeFlow 和入站 detour；IKEv2/OpenVPN/MASQUE 支持每用户 VPN 地址池与认证路由。MASQUE 增加静态地址、协议选项、HTTP/2 CONNECT 模式和 Capsule 选项；本地 ICMP Packet Too Big 回注保留会话用户。
+- **WireGuard**：恢复失败时可重试且不被旧生命周期事件卡死；系统 VPN 接口保留名称并在重配后恢复。
+- **网络与 DNS**：MPTCP 同时作用于两个地址族；Tailscale/Tailcat 传播入站 UDP 超时并保留默认值；Darwin 本地 DNS 取消/旧系统语义修正；HTTP/2 代理方案转发、gRPC-lite 空消息读取、SOCKS5 UDP 中继地址与 HTTP 连接清理修正。
+- **USB/IP、本地化与日志**：USB/IP 适配取消/静态服务器状态；加入 52 语言本地化集合；libbox 默认日志级别在服务启动后再读取。
+- **Android/SFA**：SFA 版本推进到 0.1.62（versionCode 750），libbox 锁与双 ABI AAR 指向在 Vision 修复后重建的生产者；移动端共享标签固定 `http2legacy`。
+- **系统集成**：systemd-resolved 缓存刷新权限规则随 systemd 服务修正。
+
+### 升级与配置
+
+- 启用 IKEv2 的配置使用新协议入口；已有 OpenVPN/OpenConnect、WireGuard、MASQUE 配置维持原字段并新增支持的可选项。
+- 升级到本版 Android/SFA 安装包时，客户端与内核版本均为 0.1.62；公开内核与 Satelite 保持各自独立渠道。
+- macOS 图形客户端仍通过 TestFlight 分发；本版公开 Release 无 DMG，继续提供 macOS arm64 命令行包。
+
+### 下载与版本详情
+
+主仓发布有 **11 项附件**：Linux amd64、Windows amd64、macOS arm64、Android ARM64 内核包，Apple Libbox 与未签名 iOS IPA，Windows x64 安装器，`arm64-v8a` / `x86_64` 两枚 SFA APK，`JiejieBox-version-metadata.json` 和 `SHA256SUMS`。Satelite 在[独立发布页](https://github.com/Piggy-Cat-bit-shadow/satelite-one/releases/tag/v0.1.62)发布; iOS/macOS 已上传 TestFlight，App Store Connect 处理完成与内部测试组可用性尚未回读。公开 Release 正文按 0.1.61 起的约定保持字面值「略」；完整变更、依赖和证据见[版本知识页](KNOWLEDGE/releases/v0.1.62.md)。
+
 ## [v0.1.61](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.61) — 2026-12-14
 
 ### 概览

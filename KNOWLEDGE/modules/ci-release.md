@@ -1,3 +1,27 @@
+## v0.1.62 发布事实（Release facts）—— 上游真实合并、Vision ABI 修复、Android 0.1.62 绑定与 11 项附件
+
+按 `REFRESH.md` §43.3 记录；claim status 按 §16.1，主落点仍是本模块末尾的 `Known limitations`。
+代码变化概述见 [`releases/v0.1.62.md`](../releases/v0.1.62.md)。
+
+### 发布事实（Release facts）
+
+| 字段 | 值 |
+|---|---|
+| 内核 tag → 剥离 SHA | `v0.1.62`（annotated tag `b5ac6ad9f3e324a4691747b6dfafc7a7ca6dee89`）→ `5bed62ead7b067c2683f6426fbac159eb0879689` |
+| 附件（11 项） | `jiejie-sing-box-linux-amd64-v0.1.62.tar.gz`、`jiejie-sing-box-windows-amd64-v0.1.62.tar.gz`、`jiejie-sing-box-macos-arm64-v0.1.62.tar.gz`、`jiejie-sing-box-android-arm64-v0.1.62.tar.gz`、`jiejie-libbox-apple-0.1.62.tar.gz`、`jiejie-ios-selfsign-unsigned-0.1.62.ipa`、`Jiejiebox-v0.1.62-windows-x64.exe`、`JiejieBox-0.1.62-arm64-v8a.apk`、`JiejieBox-0.1.62-x86_64.apk`、`JiejieBox-version-metadata.json`、`SHA256SUMS`。**无 DMG**（macOS GUI 仍在公开合同之外） |
+| 正文 | 按 0.1.61 起的约定写**字面值「略」**，回读非空；tag、`SHA256SUMS`、签名与消费锁未移动 |
+| 发布审批 | `release-approval/v0.1.62`（annotated object `f7b750f9be37f5083361fa216931af8e90579f95`）→ 候选 `5bed62ead`；`review_source=owner explicit authorization 2026-12-15 via DSH; DSH auditgaps-20261215 REPORT; R151 pending; final candidate includes Vision sing-vmess ABI fix and rebuilt 0.1.62 AAR producers`；证据三条：`verify.yml` `49457654368`、`release-contract-verify.yml` `49457654485`、`native-macos.yml` `49457686326`，均 `head_sha=5bed62ead` success |
+| 运行 | 内核 `49460511656` success（2026-12-15T04:07:37Z–04:28:06Z；freeze/verify/contract/linux/windows/desktop/macos/apple/sfa/android/stage/publish 全 success；ARM64 使用冻结生产者，构建 job skipped）；`Verify` `49457654368`、`Release contract verification` `49457654485`、`native-macos` `49457686326`、`Maintenance ledger` `49457681283`、`Android libbox binding` `49457654437`、`Android Core ARM64` `49457654434`、`Upstream merge guard` `49457654541` 均 success 且 `head_sha=5bed62ead` |
+| AAR | 双 ABI 来自同一冻结树 `3a2032778`：ARM64 run `49454810365`（main `320a3743` / 32,693,847 B、legacy `2413b542` / 27,432,245 B）、x86_64 run `49454816059`（main `35680944` / 34,920,053 B、legacy `67a2e71d` / 29,513,382 B）；客户端 `clients/android@1a88b668b` 的锁记录同一组 run 与摘要 |
+| 输入指纹 | 源码 `61b91ad5`（2888 文件）、含客户端 NDK 的复合 `6bac57d3`（2889 文件）；`rebind` 从树派生，与生产者记录一致 |
+| 回读方式 | `git ls-remote origin 'refs/tags/v0.1.62' 'refs/tags/v0.1.62^{}'`；`gh release view v0.1.62 --json assets,publishedAt,body`；`git cat-file -p refs/tags/release-approval/v0.1.62`；Satelite `gh api repos/Piggy-Cat-bit-shadow/satelite-one/releases/tags/v0.1.62` 与 `build-info.json`；`gh run view <id> --json jobs,conclusion,headSha` |
+
+- **上游与历史**：内核真实两父合并 `0117f784d19df9cc7e0358c90f2ed692139e0bee`（第一父 `91c458ca5`，第二父 `d1abdf6e6d`），`testing..upstream` 为 0；`CONTENT-COMPLETE=NO`（70 UNVERIFIED / 30 RE-LANDED-PARTIAL / 21 DEFERRED-PIN-CHAIN / 1 FORK-KEPT / 0 LOST），159 表与 168 行账本已按完整 SHA 对账。
+- **发布前修掉的真实缺陷**：PR precheck/landing 的 `git commit-tree` 身份与冻结上游对象获取、push 事件误跑 landing prepare、KNOWLEDGE/BASELINE pin 表、ABI 验证 pin、pin-runs 覆盖链、Android 客户端 0.1.62/750 版本对齐，以及 macOS 构建暴露的 Vision/sing-vmess ABI 变化（`tlsRegistry` callback 的 `reflectPointer uintptr→unsafe.Pointer`、Vision 改 `unsafe.Add`）。
+- **Satelite（已回读）**：tag `v0.1.62` → 客户端提交 `ba77b9192bdac4287ca248140492e6f7bc5a57ca`；`Release APK` `49463391571` success；`published_at=2026-12-15T04:55:03Z`，5 项附件（两个签名 APK、`SHA256SUMS.txt`、`build-info.json`、`apksigner-verify.txt`）；versionCode 74、versionName 0.1.62、coreCommit `5bed62ead…`。
+- **TestFlight（仅上传层已回读）**：preflight `49463308788` success；upload `49463412312` success（`kernel_tag=v0.1.62`、`platform=both`、`mode=upload`）。按 §16.1 只把**上传这一层**记为 `IMPLEMENTED-VERIFIED`；**App Store Connect 处理完成与内部测试组可用未回读**，留在 `Known limitations`。
+- **公开 Release 正文与消费锁**：v0.1.62 tag/11 项附件/正文「略」、Android 客户端锁与 Satelite 0.1.62 均保持已发布状态；后续文档提交不移动它们。
+
 ## v0.1.61 发布事实（Release facts）—— 两处只在正式构建暴露的缺陷、发布前原生门禁，与 11 项附件
 
 按 `REFRESH.md` §43.3 记录；claim status 按 §16.1，主落点仍是本模块末尾的 `Known limitations`。
@@ -952,6 +976,9 @@ DEFAULT_BUILD_TAGS_OTHERS … the same list with with_naive_outbound removed
 
 ## Known limitations
 
+- **v0.1.62 客户端上游同步（发布后）**：Android/Apple/Desktop/dashboard fork `main` 已分别与上游真实合并（第二父 `8a3823d24` / `e2bc06de85` / `452d4c231` / `3a163ae`），behind 均 0；但为保持 0.1.62 的 gomobile Libbox ABI，客户端侧上游 `sing-ffi`/FFI value-type/连接查询与 Apple FII 迁移（`220fd57`、`82a31d9`、`39ba103`、`8a3823d` 的连接部分、`ca5794d`、`fa74d0e`、`e2bc06d`）没有吸收，未来内核升级到新 FFI ABI 后需要重新吸收。Android 客户端本地 `compileOtherDebugKotlin`、183 个单测和 AAR provenance gate 通过；Apple 仅完成 Swift 语法解析与仓库 Python 门禁，Xcode 构建/链接和真机测试未运行（本机 Windows，无 Xcode）。
+- **v0.1.62 TestFlight**：preflight `49463308788` success、upload `49463412312` success，只证明上传层；App Store Connect 处理完成与内部测试组可用性仍未回读，由已有 ASC 权限的人接续。
+- **v0.1.62 内容完整性**：168 行处置账本仍为 `CONTENT-COMPLETE=NO`（70 UNVERIFIED / 30 RE-LANDED-PARTIAL / 21 DEFERRED-PIN-CHAIN / 1 FORK-KEPT），历史合并已真实完成；真机安装、真实 IKEv2/Tailscale/DNS/ACME 对端接受保留为外部差额，按原 ID/宿主/接续人跟踪，不统一作为下一版前置。
 - **TestFlight 上传**：v0.1.58 当时记为 `IMPLEMENTED-BLOCKED`（下方保留当时的阻塞证据）；**v0.1.60 已把上传打通**
   （预检 `48429107139`、上传 `48429434808`，构建号 `202612092321`）。
   当前状态按面拆开写，不再用一条状态覆盖两版：

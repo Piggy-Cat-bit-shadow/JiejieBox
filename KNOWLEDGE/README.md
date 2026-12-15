@@ -1,20 +1,22 @@
-## 开发入口（Development entry, 2026-12-09）
+## 开发入口（Development entry, 2026-12-15）
 
 这是 fork 的知识库入口。**第一屏只给四种身份**：读任何结论前，先确认它属于哪一档；混用这四档是本知识库
 历史上最主要的错误来源。
 
 | 身份 | 当前值 | 说明 |
 | --- | --- | --- |
-| **公开版**（public release） | `v0.1.60` | 最新对外正式版：tag `v0.1.60`（annotated `f57846e13`）→ 剥离 `a46a30cb8`，发布于 2026-12-09T19:39:21Z。上一版 `v0.1.59`。逐版索引与版本页见 [`releases/README.md`](releases/README.md) |
-| **当前验收目标（快照）**（current acceptance target：本知识库正文描述的候选） | 版本 `0.1.60`（`release/JIEJIE_VERSION`）；内核 `testing@33f5a8e563732ee6d884510168514b582f3b2a85`、Android `main@860f717414d4d298ec1172c421847dcdba915df1`、Apple `28d68283b97b2205b607fe0d47625435fba0d634` | **这一行是一个快照坐标**，三条都取该候选树上的值（与 `v0.1.60` tag 的锁相同，三条实测一致）。`v0.1.60` 已发布：tag `f57846e13` → 剥离 `a46a30cb8`，比本坐标晚 15 个提交。版本页见 [`releases/v0.1.60.md`](releases/v0.1.60.md) |
-| **树 tip 的当前消费**（不是快照） | 开工时 `origin/testing` = `be9468b04746a539a5dbf4e4fb05241a7e022985`；其中 Apple pin 已是 `b56aaf78fecd551308b78bc6030560e3fe24f611` | 这一档随分支移动，**不属于**上面那个快照；`BASELINE.md` 的 pin 表记录的就是这一档。不要把它的 pin 读成"那一版发布了什么" |
+| **公开版**（public release） | `v0.1.62` | 最新对外正式版：tag `v0.1.62`（annotated `b5ac6ad9f`）→ 剥离 `5bed62ead`，发布于 2026-12-15T04:28:02Z，11 项附件、无 DMG；正文按约定为「略」。上一版 `v0.1.61`。Satelite 同版发布，TestFlight 仅上传层成功（ASC 处理完成/内部测试组可用性未回读）。逐版索引与版本页见 [`releases/README.md`](releases/README.md)、[`releases/v0.1.62.md`](releases/v0.1.62.md) |
+| **当前验收目标（快照）**（current acceptance target：本知识库正文描述的候选） | 版本 `0.1.62`（`release/JIEJIE_VERSION`）；内核 `testing@5bed62ead7b067c2683f6426fbac159eb0879689`、Android tag 树 `1a88b668b3629f2c1ffa36f23279e2c79c4e3c96`、Apple tag 树 `b56aaf78fecd551308b78bc6030560e3fe24f611` | **这一行是 v0.1.62 发布快照**（tag 树的坐标）。发布后在 `testing` 上客户端继续做真实上游同步（当前消费见下一行与 `BASELINE.md` 的 0.1.62 pin 表）；168 行内容完整性仍为 `CONTENT-COMPLETE=NO`。版本页见 [`releases/v0.1.62.md`](releases/v0.1.62.md) |
+| **树 tip 的当前消费**（不是快照） | 发布后客户端同步：Android `main@19952246d6c52a40f802854b067005a6777e2d32`（合入 upstream/dev@8a3823d24，behind 0）、Apple `main@d6b07401fe409bdadbce2c01657832bde1576f40`（合入 upstream/dev@e2bc06de85，behind 0）、Desktop `main@53605e6cd13203bcaa1ad6b508dd9b11868452c5`（合入 upstream/main@452d4c231，behind 0）、dashboard `main@e88f74c1f62264d8ab1144e8899f993d46a48fa4`（合入 upstream/main@3a163ae，behind 0） | 这一档随分支移动，**不属于**上面的发布快照；`BASELINE.md` 的 pin 表记录的就是这一档。客户端保留了 0.1.62 的 gomobile Libbox/JNI ABI，未吸收需要 sing-ffi/新 FFI API 的上游客户端提交（详见 `modules/ci-release.md` 与 `BASELINE.md`）。 |
 | **核验范围**（verified scope） | 五项内核判据（U10 / F12·F10 / H3-08 / R1-02 / F01）经独立复核通过；Android 双 ABI 装配与消费入口经定向复审通过 | 范围之外的一律按未验处理，见下 |
 | **生产基线**（production baseline：模块校准的历史点） | `0.1.45` 源码目标 `3032ca5199dbd151be0b2cd006fba191b87cc1e8`；`v0.1.47`–`v0.1.59` 的模块级校准（2026-12-02 窗口） | 归档性质，见本节之后的各历史窗口 |
 
-**明确未验**（不得据本知识库推断为已验）：Apple 平台在新 pin `b56aaf78` 上的 SFM native-TUN 设备行为、
-arm64 真机与 Doze、macOS 构建、官方服务端互通、TestFlight 的 App Store Connect 处理完成与内部测试组可用。
-`SKIP` 不算 `PASS`。`v0.1.60` 的**公开发布**本身已有回读证据（tag `f57846e13` → 剥离 `a46a30cb8`、12 项附件、运行），
-见 [`modules/ci-release.md`](modules/ci-release.md) 的 `v0.1.60 发布事实`。
+**明确未验**（不得据本知识库推断为已验）：Apple 客户端新 pin `d6b07401` 的 Xcode 构建/链接与真机行为、
+SFM native-TUN 设备行为、arm64 真机与 Doze、官方服务端互通、TestFlight 的 App Store Connect 处理完成与内部测试组可用；
+Android 客户端的真实设备安装/VPNService 行为，以及 Desktop/dashboard 的真机/打包运行行为。
+`SKIP` 不算 `PASS`。`v0.1.62` 的**公开发布**本身已有回读证据（tag `b5ac6ad9f` → 剥离 `5bed62ead`、11 项附件、运行
+`49460511656`、Satelite/TestFlight 上传 run），见 [`modules/ci-release.md`](modules/ci-release.md) 的 `v0.1.62 发布事实`；
+内核 168 行内容验收仍按 `CONTENT-COMPLETE=NO` 保留。
 
 ### 这个 fork 改了什么（按机制索引，不按版本）
 
