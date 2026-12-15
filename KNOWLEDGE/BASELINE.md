@@ -1,5 +1,41 @@
 # 基线（Baseline）
 
+## 0.1.63 依赖 pin 校准（2026-12-15，sing-ffi 迁移候选）
+
+本段是当前入口：它校准**依赖 pin 表**与客户端入口数字。0.1.62 段保留为已发布历史，不再作为当前消费入口。
+
+| | |
+|---|---|
+| 版本 | `release/JIEJIE_VERSION` = `0.1.63`，`release/source-lock.json` 的 `release_version` 同值 |
+| 发布身份 | **`0.1.63` 为迁移候选，尚未打 tag / 发布**；`v0.1.62` 的 tag、11 项资产与消费锁保持已发布不变 |
+| pin 来源 | `release/source-lock.json`：`go_modules` 10 条 + `clients` 3 条 = **13 条**；`nested` 的 `clients/desktop/dashboard` 单列在下表之后 |
+| 校准范围 | 将内核 libbox 与 Android/Apple/Satelite 迁移到 `sing-ffi`（value types、批量连接事件、async LocalDNS 等），替换 gomobile/gobind；保留 fork 身份/发布链；168 行内容完整性仍为 `CONTENT-COMPLETE=NO` |
+| 知识库目标 | 内核 `0.1.63` 候选树（树 tip 随提交移动）；客户端消费以本表与 `release/source-lock.json` 为准 |
+
+### 0.1.63 依赖 pin（13 条）
+
+下表逐条抄自当前 `release/source-lock.json`，并与 `go.mod`/`test/go.mod` 的 replace 与客户端 gitlink 对照。
+
+| 模块 | pin | 说明 |
+|---|---|---|
+| `github.com/sagernet/sing` | `ba6f3196f2f8` | 0.1.63 继续消费；真实合并 `703a6b8c4579`，behind 0 |
+| `github.com/sagernet/sing-tun` | `a5acba8dbb23` | 0.1.63 继续消费；保留 fork 的 NAT/流表/分片/内存 TUN 行为，behind 0 |
+| `github.com/sagernet/sing-quic` | `fc25c33986b6` | 内容合并 `a512d1004402`，behind 0 |
+| `github.com/sagernet/quic-go` | `5dcec28705e3` | 内容合并（169 文件） |
+| `github.com/metacubex/utls` | `66ffa90de8c2` | behind 0，无需合并 |
+| `github.com/sagernet/wireguard-go` | `6d7af26281a1` | controlled pin |
+| `github.com/sagernet/sing-anytls` | `63e840ef247f` | 仅祖先记录（上游那条已被 `f386524` 超集覆盖） |
+| `github.com/enfein/mieru/v3` | `5f60842f44d4` | 0.1.63 继续消费；吸收上游 `717b4589e618`（空闲 underlay 回收入口保留），behind 0 |
+| `github.com/sagernet/cronet-go` | `956013155a1e` | 0.1.63 继续消费（受控代次复用，29 个原生归档与根模块同一提交） |
+| `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin，`go_modules` 的第二条 |
+| `clients/apple` | `e4f7ea69d0be1045312b745d6e4bb9e475c13028` | 0.1.63 sing-ffi/SwiftPM 迁移提交（`Apple client: migrate Libbox gomobile bindings to sing-ffi`）；保留 JiejieBox 身份/underAppStore/自签配置；Xcode 构建验证状态见发布记录 |
+| `clients/android` | `824b9566073139abc4fbbf832644a3165f1cc534` | 0.1.63/751 sing-ffi 客户端迁移 + 双 ABI AAR 锁（ARM64 run 49550896291 / x86_64 run 49550915773）；本地 debug 编译、单测与 AAR provenance gate 通过 |
+| `clients/desktop` | `27b10746eced24458814d0bd39434f1c449a8d17` | 0.1.63 未改（fork 安装器/发布定制保留）；policy=report |
+
+`nested`：`clients/desktop/dashboard` = `455285d09f7bd99a9e5ca8b7c1fc983a4b13cfdb`。
+
+> 这张表由 `scripts/ci/check-knowledge-facts.py` 门禁守着：锁里每一条 pin 都必须在本文件里与它所属的模块/子仓名出现在同一行。
+
 ## 0.1.62 依赖 pin 校准（2026-12-15）
 
 本段是当前入口：它校准**依赖 pin 表**与客户端入口数字。上一段（0.1.60，历史）仍保留其被发布身份与范围说明，不再作为当前消费入口。
