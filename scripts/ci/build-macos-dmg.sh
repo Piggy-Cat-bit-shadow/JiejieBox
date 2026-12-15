@@ -254,7 +254,10 @@ else
   status=$?
   echo "FAIL: xcodebuild failed (exit $status). Diagnostics:" >&2
   echo "--- error and file:line lines ---" >&2
-  { grep -nE '(fatal )?error:|Failed frontend command|^[^ ]*\.swift:[0-9]+:[0-9]+:' "$build_log" | head -60 || true; } >&2
+  # Match real compiler errors, not the hundreds of "warning: ... this is an
+  # error in the Swift 6 language mode" lines that used to fill this head -60
+  # and hide the failure the run exists to report.
+  { grep -nE ': (fatal )?error:|Failed frontend command' "$build_log" | head -80 || true; } >&2
   echo "--- last 40 lines ---" >&2
   tail -40 "$build_log" >&2
   echo "FAIL: the DMG was not produced; the diagnostics above are from $build_log" >&2
