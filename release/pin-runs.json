@@ -40,6 +40,51 @@
   "parent_runs": [
     {
       "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "macOS native UoT contract",
+      "run_id": 49447513319,
+      "head_sha": "05f56b941140d9a825ac025c6cf41e3a933a2bab",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49447513319"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Release contract verification",
+      "run_id": 49447489328,
+      "head_sha": "05f56b941140d9a825ac025c6cf41e3a933a2bab",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49447489328"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Maintenance ledger",
+      "run_id": 49447489135,
+      "head_sha": "05f56b941140d9a825ac025c6cf41e3a933a2bab",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49447489135"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
+      "run_id": 49447489091,
+      "head_sha": "05f56b941140d9a825ac025c6cf41e3a933a2bab",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49447489091"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Upstream merge guard",
+      "run_id": 49447489087,
+      "head_sha": "05f56b941140d9a825ac025c6cf41e3a933a2bab",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49447489087"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
       "workflow": "Release contract verification",
       "run_id": 49436534103,
       "head_sha": "de55b7699a0c4ee44119d8366b9bc32c1763d753",
