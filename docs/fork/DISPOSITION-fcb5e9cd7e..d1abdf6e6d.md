@@ -17,6 +17,12 @@ is refused mechanically instead of being trusted.
 The guard cross-checks `--range-base` and `--upstream` against these two rows, so a
 ledger written for one range cannot validate a merge that claims another.
 
+Landing note (2026-12-15): the mechanical counts above were generated with product tip
+`69b8b50bed578b88be4c5e71462b1b6b21c74a0a`; the tree was re-verified by the strict guard
+against the later candidate commits before landing. The ledger remains `CONTENT-COMPLETE=NO`
+(71 `UNVERIFIED`, 30 `RE-LANDED-PARTIAL`, 21 `DEFERRED-PIN-CHAIN`, 0 `LOST`), so this landing
+is an ancestry/history merge only and does not claim content completeness.
+
 ## Summary
 
 | Category | Count |
