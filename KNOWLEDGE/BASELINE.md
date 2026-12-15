@@ -29,7 +29,7 @@
 | `github.com/sagernet/cronet-go` | `956013155a1e` | 0.1.63 继续消费（受控代次复用，29 个原生归档与根模块同一提交） |
 | `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin，`go_modules` 的第二条 |
 | `clients/apple` | `e4f7ea69d0be1045312b745d6e4bb9e475c13028` | 0.1.63 sing-ffi/SwiftPM 迁移提交（`Apple client: migrate Libbox gomobile bindings to sing-ffi`）；保留 JiejieBox 身份/underAppStore/自签配置；Xcode 构建验证状态见发布记录 |
-| `clients/android` | `39835b98bb79b37c4c57c1869edb011c1d3a193f` | 0.1.63/751 sing-ffi 客户端迁移 + 双 ABI AAR 锁（ARM64 run 49598545880 / x86_64 run 49598561065，overlay 修复后的重建）；本地 debug 编译、单测与 AAR provenance gate 通过 |
+| `clients/android` | `5f5ffb31572ee079e42468eb381487b559275f76` | 0.1.63/751 sing-ffi 客户端迁移 + 双 ABI AAR 锁（ARM64 run 49602896318 / x86_64 run 49602916443，最终 build_libbox 提交重建）；本地 debug 编译、单测与 AAR provenance gate 通过 |
 | `clients/desktop` | `27b10746eced24458814d0bd39434f1c449a8d17` | 0.1.63 未改（fork 安装器/发布定制保留）；policy=report |
 
 `nested`：`clients/desktop/dashboard` = `455285d09f7bd99a9e5ca8b7c1fc983a4b13cfdb`。
