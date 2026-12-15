@@ -195,18 +195,17 @@ func startIdentityServer(t *testing.T, register func(server *grpc.Server)) *grpc
 }
 
 func commandClientOn(connection *grpc.ClientConn) *CommandClient {
-	client := NewCommandClient(nil, nil)
+	client := NewCommandClient(nil, CommandClientOptions{})
 	client.grpcConn = connection
 	client.grpcClient = daemon.NewStartedServiceClient(connection)
 	client.grpcManagedClient = daemon.NewManagedServiceClient(connection)
 	return client
 }
 
-func decodeCommandDocument(t *testing.T, boxed *StringBox) map[string]any {
+func decodeCommandDocument(t *testing.T, boxed string) map[string]any {
 	t.Helper()
-	require.NotNil(t, boxed)
 	document := make(map[string]any)
-	require.NoError(t, json.Unmarshal([]byte(boxed.Value), &document))
+	require.NoError(t, json.Unmarshal([]byte(boxed), &document))
 	return document
 }
 
@@ -332,7 +331,7 @@ func TestTheSelectionClientKeepsItsOwnIdentityWhenAnswersArriveOutOfOrder(t *tes
 			return
 		}
 		document := make(map[string]any)
-		if decodeErr := json.Unmarshal([]byte(boxed.Value), &document); decodeErr != nil {
+		if decodeErr := json.Unmarshal([]byte(boxed), &document); decodeErr != nil {
 			firstAnswer <- answer{err: decodeErr}
 			return
 		}

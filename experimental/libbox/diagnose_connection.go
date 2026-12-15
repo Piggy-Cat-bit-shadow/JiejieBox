@@ -287,20 +287,20 @@ type connectionTestDNSPreview struct {
 // ConnectionTest runs one bounded active test from root over network to target and returns
 // the report as JSON. A nil server, a stopped service or a stopped box is an error before
 // any dial starts.
-func (s *CommandServer) ConnectionTest(root string, network string, target string) (*StringBox, error) {
+func (s *CommandServer) ConnectionTest(root string, network string, target string) (string, error) {
 	if s == nil || s.StartedService == nil {
-		return nil, E.New("command server is not started")
+		return "", E.New("command server is not started")
 	}
 	instance := s.Instance()
 	if instance == nil {
-		return nil, E.New("service is not running")
+		return "", E.New("service is not running")
 	}
 	boxInstance := instance.Box()
 	if boxInstance == nil {
-		return nil, E.New("box is not running")
+		return "", E.New("box is not running")
 	}
 	report := runConnectionTest(context.Background(), newBoxConnectionTestPath(boxInstance), root, network, target)
-	return wrapString(marshalConnectionTestReport(report)), nil
+	return marshalConnectionTestReport(report), nil
 }
 
 // dialOutcome is one settled dial.
@@ -1327,17 +1327,17 @@ type ConnectionTestSink interface {
 // ConnectionTestSubscribe runs one connection test and delivers its events to sink as they are
 // produced, returning the final report. The sink sees the begin first and the end last; a sink
 // that cannot keep up loses events, which the report records as a dropped finding.
-func (s *CommandServer) ConnectionTestSubscribe(root string, network string, target string, sink ConnectionTestSink) (*StringBox, error) {
+func (s *CommandServer) ConnectionTestSubscribe(root string, network string, target string, sink ConnectionTestSink) (string, error) {
 	if s == nil || s.StartedService == nil {
-		return nil, E.New("command server is not started")
+		return "", E.New("command server is not started")
 	}
 	instance := s.Instance()
 	if instance == nil {
-		return nil, E.New("service is not running")
+		return "", E.New("service is not running")
 	}
 	boxInstance := instance.Box()
 	if boxInstance == nil {
-		return nil, E.New("box is not running")
+		return "", E.New("box is not running")
 	}
 	started := time.Now()
 	emitter := newConnectionTestEmitter(defaultEmitterBounds(), started)
@@ -1372,5 +1372,5 @@ func (s *CommandServer) ConnectionTestSubscribe(root string, network string, tar
 		// A sink that never returns must not hold the result: the report is complete and the
 		// delivery is the platform's problem.
 	}
-	return wrapString(marshalConnectionTestReport(report)), nil
+	return marshalConnectionTestReport(report), nil
 }

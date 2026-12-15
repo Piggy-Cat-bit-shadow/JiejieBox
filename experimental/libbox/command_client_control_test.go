@@ -177,7 +177,7 @@ func TestAHandlerBoundClientSaysTheCoreIsNotRunningWithoutHanging(t *testing.T) 
 
 	// A handler-bound client is the one that waits out a starting extension: ten probes with a
 	// growing delay. The wait must terminate, and it must still end in the classified answer.
-	client := NewCommandClient(nil, nil)
+	client := NewCommandClient(nil, CommandClientOptions{})
 	started := time.Now()
 	err := client.SetGroupExpand("proxy", true)
 	elapsed := time.Since(started)
@@ -192,7 +192,7 @@ func TestAClientRecoversWhenTheCoreReturns(t *testing.T) {
 	server := startControlServer(t, 0, implementation)
 	useControlServerPort(t, server.port)
 
-	client := NewCommandClient(nil, nil)
+	client := NewCommandClient(nil, CommandClientOptions{})
 	require.NoError(t, client.SetGroupExpand("proxy", true), "the first call establishes and caches a connection")
 	require.EqualValues(t, 1, implementation.expandCalls.Load())
 
@@ -253,7 +253,7 @@ func TestAServerAnswerOfUnavailableKeepsTheConnection(t *testing.T) {
 	server := startControlServer(t, 0, implementation)
 	useControlServerPort(t, server.port)
 
-	client := NewCommandClient(nil, nil)
+	client := NewCommandClient(nil, CommandClientOptions{})
 	err := client.SetGroupExpand("proxy", true)
 	require.Error(t, err)
 	require.False(t, errors.Is(err, ErrCommandServerNotRunning),
@@ -273,7 +273,7 @@ func TestProbeCommandServerReportsRunningAndNotRunning(t *testing.T) {
 	server := startControlServer(t, 0, implementation)
 	useControlServerPort(t, server.port)
 
-	client := NewCommandClient(nil, nil)
+	client := NewCommandClient(nil, CommandClientOptions{})
 	require.Equal(t, "running", decodeCommandServerProbe(t, client.ProbeCommandServer()).State)
 
 	server.stop()
@@ -286,19 +286,18 @@ func TestProbeCommandServerReportsUnknownForAnXPCTransport(t *testing.T) {
 	t.Cleanup(func() { sXPCDialer = previousDialer })
 	sXPCDialer = xpcDialerStub{}
 
-	client := NewCommandClient(nil, nil)
+	client := NewCommandClient(nil, CommandClientOptions{})
 	probe := decodeCommandServerProbe(t, client.ProbeCommandServer())
 	require.Equal(t, "unknown", probe.State,
 		"a transport this process cannot probe must not be reported as down")
 }
 
 // decodeCommandServerProbe parses the document the platform receives.
-func decodeCommandServerProbe(t *testing.T, boxed *StringBox) commandServerProbe {
+func decodeCommandServerProbe(t *testing.T, boxed string) commandServerProbe {
 	t.Helper()
-	require.NotNil(t, boxed)
-	require.NotEmpty(t, boxed.Value)
+	require.NotEmpty(t, boxed)
 	var probe commandServerProbe
-	require.NoError(t, json.Unmarshal([]byte(boxed.Value), &probe))
+	require.NoError(t, json.Unmarshal([]byte(boxed), &probe))
 	return probe
 }
 

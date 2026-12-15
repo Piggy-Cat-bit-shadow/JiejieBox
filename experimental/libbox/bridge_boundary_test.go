@@ -28,7 +28,7 @@ func TestFormatConfigInvalidUTF8StaysInsideTheBridge(t *testing.T) {
 		return
 	}
 	require.NotNil(t, formatted)
-	require.True(t, utf8.ValidString(formatted.Value),
+	require.True(t, utf8.ValidString(formatted),
 		"the bridge must never return invalid UTF-8 to the caller")
 }
 
@@ -40,9 +40,9 @@ func TestAnalyzeConfigInvalidUTF8StaysInsideTheBridge(t *testing.T) {
 		return
 	}
 	require.NotNil(t, encoded)
-	require.True(t, utf8.ValidString(encoded.Value))
+	require.True(t, utf8.ValidString(encoded))
 	var document map[string]any
-	require.NoError(t, json.Unmarshal([]byte(encoded.Value), &document))
+	require.NoError(t, json.Unmarshal([]byte(encoded), &document))
 }
 
 func TestAnalyzeConfigErrorKeepsAMachineInspectableCause(t *testing.T) {

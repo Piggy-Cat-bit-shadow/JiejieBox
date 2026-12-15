@@ -73,7 +73,7 @@ func startFakeDNSHistoryClient(t *testing.T) (*CommandClient, *fakeDNSHistorySer
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = connection.Close() })
 
-	client := NewCommandClient(nil, nil)
+	client := NewCommandClient(nil, CommandClientOptions{})
 	t.Cleanup(client.closeConnection)
 	client.grpcClient = daemon.NewStartedServiceClient(connection)
 	client.grpcConn = connection
@@ -85,7 +85,7 @@ func TestTheDaemonClientCarriesTheDNSHistoryEnableOptions(t *testing.T) {
 
 	boxed, err := client.DNSHistoryEnable(`{"maxEntries":16,"maxBytes":4096,"ttlMs":60000}`)
 	require.NoError(t, err)
-	require.Contains(t, boxed.Value, `"enabled":true`)
+	require.Contains(t, boxed, `"enabled":true`)
 	require.NotNil(t, implementation.enableRequest)
 	require.EqualValues(t, 16, implementation.enableRequest.MaxEntries)
 	require.EqualValues(t, 4096, implementation.enableRequest.MaxBytes)
@@ -97,8 +97,8 @@ func TestTheDaemonClientReturnsTheQueryDocumentUnchanged(t *testing.T) {
 
 	boxed, err := client.DNSHistoryQuery(`{"since":4,"limit":8,"transport":"remote","source":"blocked","maxBytes":2048}`)
 	require.NoError(t, err)
-	require.Contains(t, boxed.Value, `"nextSequence":9`, "the pagination cursor reaches the platform")
-	require.Contains(t, boxed.Value, `"truncated":true`)
+	require.Contains(t, boxed, `"nextSequence":9`, "the pagination cursor reaches the platform")
+	require.Contains(t, boxed, `"truncated":true`)
 	require.NotNil(t, implementation.queryRequest)
 	require.EqualValues(t, 4, implementation.queryRequest.Since)
 	require.EqualValues(t, 8, implementation.queryRequest.Limit)
@@ -109,7 +109,7 @@ func TestTheDaemonClientReturnsTheQueryDocumentUnchanged(t *testing.T) {
 	// An empty body still queries with the zero values, which the daemon resolves to its defaults.
 	boxed, err = client.DNSHistoryQuery("")
 	require.NoError(t, err)
-	require.Contains(t, boxed.Value, `"records"`)
+	require.Contains(t, boxed, `"records"`)
 }
 
 func TestTheDaemonClientClearsStatsAndTopK(t *testing.T) {
@@ -117,15 +117,15 @@ func TestTheDaemonClientClearsStatsAndTopK(t *testing.T) {
 
 	boxed, err := client.DNSHistoryClear()
 	require.NoError(t, err)
-	require.Contains(t, boxed.Value, `"cleared":3`)
+	require.Contains(t, boxed, `"cleared":3`)
 
 	stats, err := client.DNSHistoryStats()
 	require.NoError(t, err)
-	require.Contains(t, stats.Value, `"dropped":2`)
+	require.Contains(t, stats, `"dropped":2`)
 
 	topK, err := client.DNSHistoryTopK("source", 4)
 	require.NoError(t, err)
-	require.Contains(t, topK.Value, `"field":"source"`)
+	require.Contains(t, topK, `"field":"source"`)
 	require.NotNil(t, implementation.topKRequest)
 	require.Equal(t, "source", implementation.topKRequest.Field)
 	require.EqualValues(t, 4, implementation.topKRequest.Limit)

@@ -116,7 +116,7 @@ func TestConnectionTestRequiresARunningService(t *testing.T) {
 	var nilServer *CommandServer
 	report, err := nilServer.ConnectionTest("proxy", "tcp", "https://example.com")
 	require.Error(t, err)
-	require.Nil(t, report, "an error must not carry a partial result")
+	require.Empty(t, report, "an error must not carry a partial result")
 
 	_, err = (&CommandServer{}).ConnectionTest("proxy", "tcp", "https://example.com")
 	require.Error(t, err)

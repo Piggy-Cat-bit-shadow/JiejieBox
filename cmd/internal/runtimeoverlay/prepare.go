@@ -3,6 +3,7 @@ package runtimeoverlay
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 )
 
@@ -84,7 +85,12 @@ func Prepare(request PrepareRequest) (*Prepared, error) {
 		_ = os.RemoveAll(dir)
 		return nil, err
 	}
-	shimDir, err := WriteGoShim(dir, request.GoBinary, overlay.JSONPath, overlay.injectedLog)
+	mergerPath, err := buildShimMerger(request.GoBinary, request.Root, request.Env, dir)
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return nil, err
+	}
+	shimDir, err := WriteGoShimWithMerger(dir, request.GoBinary, overlay.JSONPath, overlay.injectedLog, mergerPath)
 	if err != nil {
 		_ = os.RemoveAll(dir)
 		return nil, err
@@ -94,6 +100,25 @@ func Prepare(request PrepareRequest) (*Prepared, error) {
 		Overlay: overlay,
 		Env:     WithShimPath(request.Env, shimDir),
 	}, nil
+}
+
+// buildShimMerger compiles the small helper the shim delegates to. Building it
+// with the probed toolchain once per build keeps the per-invocation shim path
+// free of a JSON parser, and the helper is what merges the runtime overlay with
+// sing-ffi's own generated overlay instead of letting one replace the other.
+func buildShimMerger(goBinary, root string, env []string, dir string) (string, error) {
+	name := "go-overlay-merge"
+	if filepath.Separator == '\\' {
+		name += ".exe"
+	}
+	output := filepath.Join(dir, name)
+	command := exec.Command(goBinary, "build", "-o", output, "./cmd/internal/runtimeoverlay/overlaymerge")
+	command.Dir = root
+	command.Env = append(append([]string{}, env...), "CGO_ENABLED=0")
+	if log, err := command.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("runtime overlay: build the overlay merge helper: %w: %s", err, log)
+	}
+	return output, nil
 }
 
 // OverlayDirName is the scratch directory prefix, so an operator can find a leftover.

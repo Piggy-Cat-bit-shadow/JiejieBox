@@ -33,6 +33,15 @@ var goShimSubcommands = []string{"build", "install", "list", "test", "vet", "run
 // rode in rather than assuming it: an overlay that was prepared and never used would otherwise
 // look exactly like one that worked, until somebody read the marker out of the artifact.
 func WriteGoShim(dir, realGo, overlayJSON, injectedLog string) (string, error) {
+	return WriteGoShimWithMerger(dir, realGo, overlayJSON, injectedLog, "")
+}
+
+// WriteGoShimWithMerger writes the same shim as WriteGoShim, but routes compiling
+// subcommands through merger when it is non-empty. The merger is needed when the
+// inner go invocation already carries an overlay (sing-ffi passes one for its
+// generated bindings): two -overlay flags would otherwise fight, and the go
+// command keeps only one of them.
+func WriteGoShimWithMerger(dir, realGo, overlayJSON, injectedLog, merger string) (string, error) {
 	if realGo == "" || overlayJSON == "" {
 		return "", fmt.Errorf("runtime overlay: the go shim needs both the real go and the overlay path")
 	}
@@ -47,9 +56,13 @@ func WriteGoShim(dir, realGo, overlayJSON, injectedLog string) (string, error) {
 	script.WriteString("real=" + shellQuote(realGo) + "\n")
 	script.WriteString("overlay=" + shellQuote(overlayJSON) + "\n")
 	script.WriteString("log=" + shellQuote(injectedLog) + "\n")
+	script.WriteString("merger=" + shellQuote(merger) + "\n")
 	script.WriteString("case \"$1\" in\n")
 	script.WriteString("  " + strings.Join(goShimSubcommands, "|") + ")\n")
 	script.WriteString("    sub=\"$1\"; shift\n")
+	script.WriteString("    if [ -n \"$merger\" ]; then\n")
+	script.WriteString("      exec \"$merger\" \"$real\" \"$overlay\" \"$log\" \"$sub\" \"$@\"\n")
+	script.WriteString("    fi\n")
 	script.WriteString("    printf '%s\\n' \"$sub\" >> \"$log\"\n")
 	script.WriteString("    exec \"$real\" \"$sub\" \"-overlay=$overlay\" \"$@\"\n")
 	script.WriteString("    ;;\n")

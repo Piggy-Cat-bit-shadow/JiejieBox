@@ -3,9 +3,8 @@ package libbox
 // PP03 — the manual refresh as the Apple/Android binding sees it.
 //
 // CommandServer embeds the daemon's StartedService, so the live box's refresh entry (PP01) is
-// already reachable from here; what the platforms need is a gomobile-shaped method: a string
-// argument, a millisecond budget, and a JSON result. The JSON is returned as *StringBox
-// because the binding surface forbids a bare string result (TestGomobileMethodResultSurface).
+// already reachable from here; what the platforms need is a bound method: a string
+// argument, a millisecond budget and a JSON result, all value types under sing-ffi.
 //
 // What this wrapper does NOT do is invent state: the report is the daemon's own summary, with
 // per-provider statuses, revisions and pending tags, and an error when the box is not running.
@@ -27,19 +26,19 @@ import (
 //
 // tags is a comma-separated selection; an empty string means every provider the box serves.
 // timeoutMilliseconds bounds EACH provider; a non-positive value uses 30 seconds.
-func (s *CommandServer) RefreshProviders(tags string, timeoutMilliseconds int64) (*StringBox, error) {
+func (s *CommandServer) RefreshProviders(tags string, timeoutMilliseconds int64) (string, error) {
 	if s.StartedService == nil {
-		return nil, E.New("refresh providers: the service is not started")
+		return "", E.New("refresh providers: the service is not started")
 	}
 	summary, err := s.StartedService.RefreshProviders(context.Background(), splitRefreshSelection(tags), refreshTimeout(timeoutMilliseconds))
 	if err != nil {
-		return nil, E.Cause(err, "refresh providers")
+		return "", E.Cause(err, "refresh providers")
 	}
 	encoded, err := formatRefreshSummary(summary)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	return wrapString(encoded), nil
+	return encoded, nil
 }
 
 // splitRefreshSelection turns the binding's comma-separated argument into tags.

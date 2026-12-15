@@ -48,7 +48,7 @@ func TestConfigAnalysisDocumentsExactlyTheProjectedKeys(t *testing.T) {
 	require.NoError(t, err)
 
 	var document map[string]stdjson.RawMessage
-	require.NoError(t, stdjson.Unmarshal([]byte(boxed.Value), &document))
+	require.NoError(t, stdjson.Unmarshal([]byte(boxed), &document))
 
 	actual := make([]string, 0, len(document))
 	for key := range document {
@@ -76,7 +76,7 @@ func TestConfigAnalysisDefaultsCarryTheirSource(t *testing.T) {
 	require.NoError(t, err)
 
 	var analysis ConfigAnalysis
-	require.NoError(t, stdjson.Unmarshal([]byte(boxed.Value), &analysis))
+	require.NoError(t, stdjson.Unmarshal([]byte(boxed), &analysis))
 	require.NotEmpty(t, analysis.Defaults, "log defaults are reported for every document")
 
 	for _, value := range analysis.Defaults {
@@ -98,7 +98,7 @@ func TestConfigAnalysisKeepsRuntimeFactsPending(t *testing.T) {
 	require.NoError(t, err)
 
 	var analysis ConfigAnalysis
-	require.NoError(t, stdjson.Unmarshal([]byte(boxed.Value), &analysis))
+	require.NoError(t, stdjson.Unmarshal([]byte(boxed), &analysis))
 
 	require.True(t, analysis.Checks.Parsed)
 	require.True(t, analysis.Checks.DeclarationsChecked)

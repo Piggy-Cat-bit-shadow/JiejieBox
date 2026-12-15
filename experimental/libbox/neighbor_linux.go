@@ -3,6 +3,7 @@
 package libbox
 
 import (
+	"errors"
 	"net"
 	"net/netip"
 	"slices"
@@ -16,26 +17,35 @@ import (
 )
 
 func SubscribeNeighborTable(listener NeighborUpdateListener) (*NeighborSubscription, error) {
-	entries, err := route.ReadNeighborEntries()
+	connection, table, err := subscribeNeighborTable()
 	if err != nil {
-		return nil, E.Cause(err, "initial neighbor dump")
+		return nil, err
 	}
-	table := make(map[netip.Addr]net.HardwareAddr)
-	for _, entry := range entries {
-		table[entry.Address] = entry.MACAddress
-	}
-	listener.UpdateNeighborTable(tableToIterator(table))
-	connection, err := netlink.Dial(unix.NETLINK_ROUTE, &netlink.Config{
-		Groups: 1 << (unix.RTNLGRP_NEIGH - 1),
-	})
-	if err != nil {
-		return nil, E.Cause(err, "subscribe neighbor updates")
-	}
+	listener.UpdateNeighborTable(tableToEntries(table))
 	subscription := &NeighborSubscription{
 		done: make(chan struct{}),
 	}
 	go subscription.loop(listener, connection, table)
 	return subscription, nil
+}
+
+func subscribeNeighborTable() (*netlink.Conn, map[netip.Addr]net.HardwareAddr, error) {
+	connection, err := netlink.Dial(unix.NETLINK_ROUTE, &netlink.Config{
+		Groups: 1 << (unix.RTNLGRP_NEIGH - 1),
+	})
+	if err != nil {
+		return nil, nil, E.Cause(err, "subscribe neighbor updates")
+	}
+	entries, err := route.ReadNeighborEntries()
+	if err != nil {
+		connection.Close()
+		return nil, nil, E.Cause(err, "initial neighbor dump")
+	}
+	table := make(map[netip.Addr]net.HardwareAddr)
+	for _, entry := range entries {
+		table[entry.Address] = entry.MACAddress
+	}
+	return connection, table, nil
 }
 
 func (s *NeighborSubscription) loop(listener NeighborUpdateListener, connection *netlink.Conn, table map[netip.Addr]net.HardwareAddr) {
@@ -60,6 +70,15 @@ func (s *NeighborSubscription) loop(listener NeighborUpdateListener, connection 
 				return
 			default:
 			}
+			if errors.Is(err, unix.ENOBUFS) {
+				newConnection, newTable, err := subscribeNeighborTable()
+				if err != nil {
+					continue
+				}
+				connection.Close()
+				connection, table = newConnection, newTable
+				listener.UpdateNeighborTable(tableToEntries(table))
+			}
 			continue
 		}
 		changed := false
@@ -82,7 +101,7 @@ func (s *NeighborSubscription) loop(listener NeighborUpdateListener, connection 
 			}
 		}
 		if changed {
-			listener.UpdateNeighborTable(tableToIterator(table))
+			listener.UpdateNeighborTable(tableToEntries(table))
 		}
 	}
 }

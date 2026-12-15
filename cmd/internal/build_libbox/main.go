@@ -1,16 +1,28 @@
+// Command build_libbox is the product-side adapter around sing-ffi.
+//
+// The binding generator is `go tool sing-ffi` (pinned in go.mod and configured by
+// experimental/libbox/ffi.json), not gomobile. This command keeps the fork's build
+// contract around it:
+//
+//   - the product tag composition and its provenance record (-print-resolved-tags,
+//     libbox.provenance);
+//   - the iOS runtime overlay and its verification (-runtime-overlay,
+//     -print-runtime-overlay);
+//   - the Apple runtime startup policy (-startup-policy, -print-startup-policy);
+//   - the stable output layout the release scripts consume (_libbox_build/libbox.aar,
+//     _libbox_build/libbox-legacy.aar, _libbox_build/Libbox.xcframework).
 package main
 
 import (
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
-	_ "github.com/sagernet/gomobile"
 	"github.com/sagernet/sing-box/cmd/internal/build_shared"
 	"github.com/sagernet/sing-box/cmd/internal/mobilebuildtags"
 	"github.com/sagernet/sing-box/cmd/internal/runtimeoverlay"
@@ -21,139 +33,71 @@ import (
 )
 
 var (
-	debugEnabled bool
-	target       string
-	platform     string
-	// androidVariant selects which Android AARs buildAndroid produces; see the flag in init.
+	debugEnabled   bool
+	target         string
+	platform       string
 	androidVariant string
-	// withTailscale bool
 )
 
-// The -android-variant values. See the flag's comment in init for why the selector exists and why
-// its default is "all".
 const (
 	androidVariantAll    = "all"
 	androidVariantMain   = "main"
 	androidVariantLegacy = "legacy"
 )
 
+const (
+	libboxWorkDirName = "_libbox_build"
+	ffiConfigPath     = "experimental/libbox/ffi.json"
+)
+
+const defaultAppleTargets = "ios/arm64,macos/arm64"
+
+var (
+	// printResolvedTags names a variant to report the resolved tags for, then exit.
+	printResolvedTags string
+	// printRuntimeOverlay names a sing-ffi/apple target list to report the resolved
+	// runtime overlay mode for, then exit.
+	printRuntimeOverlay string
+	// printStartupPolicy reports the composed startup default and exits.
+	printStartupPolicy bool
+	sharedTags         []string
+	debugTags          []string
+)
+
+// buildVersion is the value baked into constant.Version, and buildCommit is the
+// source revision it was built from. Both are resolved ONCE here and then written
+// to libbox.provenance next to the artifacts.
+var (
+	buildVersion string
+	buildCommit  string
+)
+
+var rootDir string
+
 func init() {
 	flag.BoolVar(&debugEnabled, "debug", false, "enable debug")
 	flag.StringVar(&target, "target", "android", "target platform")
 	flag.StringVar(&platform, "platform", "", "specify platform")
-	// -print-resolved-tags prints the build tags a shipped variant actually compiles, one
-	// comma-separated line, and exits without building.
-	//
-	// It exists so CI can ASSERT the product decisions - that no Android variant ships gVisor and
-	// that it does ship the mobile buffer geometry - against the SAME function the builder and the
-	// provenance record use, instead of re-listing the tags in YAML. A second list is a second
-	// source of truth, and the first thing it does is drift; that is precisely how the phase-1
-	// gVisor exposure hid, when a check read the profile tag files while the builder composed its
-	// own set.
 	flag.StringVar(&printResolvedTags, "print-resolved-tags", "", "print the resolved build tags for a variant and exit")
-	// -android-variant selects which Android AARs to build: "main", "legacy", or "all".
-	//
-	// It exists because this builder used to build BOTH variants unconditionally, and CI consumes
-	// only one. Two gomobile binds means the entire core - Go code, gobind output, javac and one
-	// NDK link - is compiled TWICE per run, and `libbox-legacy.aar` was then discarded: the
-	// artifact workflow never referenced it, the release contract pins `libbox.aar` only
-	// (scripts/ci/release-artifacts.sh), and nothing under scripts/ reads the name.
-	//
-	// The default stays "all" so `make lib_android`, the client's dual-AAR needs and every local
-	// workflow are unchanged. CI passes "main" because it ships one AAR, and a build system that
-	// compiles a product nobody consumes is not telling the truth about its own cost.
 	flag.StringVar(&androidVariant, "android-variant", androidVariantAll,
 		`which Android AARs to build: "main", "legacy", or "all"`)
-	// -runtime-overlay selects which of the four local Apple build modes this build compiles.
-	//
-	// The values are base|small|cgo|both; empty means "the reviewed default for this commit, or
-	// JJ_RUNTIME_OVERLAY if it is set". It exists so an effect can be attributed to the small
-	// runtime (A) and the cgo extra-M change (B) separately, from ONE commit and one builder, and
-	// so a device run can enable a mode the host evidence does not cover. See
-	// docs/internal/ios-runtime-overlay.md and cmd/internal/runtimeoverlay.
 	flag.StringVar(&runtimeOverlayMode, "runtime-overlay", "",
 		`Apple Go runtime overlay mode: base, small, cgo or both (default: the reviewed default, or $JJ_RUNTIME_OVERLAY)`)
-	// -print-runtime-overlay reports the mode this build would resolve for a gomobile -target
-	// value, then exits without building.
-	//
-	// It exists for the same reason -print-resolved-tags does: CI has to ASSERT that the shipping
-	// Apple build actually compiles the overlay, and the honest way to ask is the same function the
-	// builder calls. A check that re-listed the modes in YAML would answer a different question and
-	// would be the first thing to drift - which is exactly how the gVisor exposure hid.
 	flag.StringVar(&printRuntimeOverlay, "print-runtime-overlay", "",
-		"print the resolved runtime overlay mode for a gomobile -target value and exit")
+		"print the resolved runtime overlay mode for a target list and exit")
 	flag.BoolVar(&printStartupPolicy, "print-startup-policy", false,
 		"print the composed -X runtime.godebugDefault value for the Apple build and exit")
-	// -startup-policy selects the runtime startup defaults the Apple framework links: which sampling
-	// rate and whether the adaptive starting stack size stays on. It is a build input, not a product
-	// switch, for the same reason -runtime-overlay is one: the value is applied by runtime.schedinit
-	// before any init() and cannot be changed afterwards, and one framework is shared by the app and
-	// the extension.
 	flag.StringVar(&startupPolicyFlag, "startup-policy", "",
-		`runtime startup defaults: memprofilerate=inherit|off|<bytes>,adaptivestackstart=inherit|on|off (default: the reviewed default, or $JJ_APPLE_STARTUP_POLICY). memprofilerate=off removes the OOM report's heap and allocs profiles outright - their history cannot be recovered by sampling later - so it is a diagnostic trade, not a free saving`)
-	// flag.BoolVar(&withTailscale, "with-tailscale", false, "build tailscale for iOS and tvOS")
-}
+		`runtime startup defaults: memprofilerate=inherit|off|<bytes>,adaptivestackstart=inherit|on|off (default: the reviewed default, or $JJ_APPLE_STARTUP_POLICY)`)
 
-// gomobileWorkDirName is the directory gomobile is run in, relative to the module root.
-//
-// # Why gomobile does not run in the module root
-//
-// `gomobile bind` writes the Go source it generates into its CURRENT WORKING DIRECTORY, and it
-// has no flag and no environment variable that moves it:
-//
-//	github.com/sagernet/gomobile cmd/gomobile/bind_iosapp.go:106
-//	    filepath.Abs(filepath.Join(".", "build", platform+"-"+arch, "Libbox"))
-//	github.com/sagernet/gomobile cmd/gomobile/bind_androidapp.go:373
-//	    filepath.Abs(filepath.Join(".", "build", arch, "lib"+libName))
-//
-// Run from the module root, as this builder used to run it, that leaves a generated Go tree under
-// <module root>/build, which the next `go test ./...` enumerates as if it were source: the package
-// count moves and the extra "packages" are not source at all. Deleting the tree and re-running
-// makes the count right and fixes nothing, because the next build recreates it.
-//
-// So the subprocess is given a working directory of its own. The name begins with an underscore,
-// which is a directory name the go tool never matches with "./...", and it is also listed in
-// cmd/internal/modlayout's GeneratedRoots, which fails the build if a generated directory is ever
-// enumerated anyway.
-//
-// Everything the subprocess is asked to produce is therefore named by ABSOLUTE path: its `-o`
-// output, the package it binds, and the destination this builder copies the artifact to. Nothing
-// depends on the working directory any more.
-const gomobileWorkDirName = "_libbox_build"
-
-// rootDir is the module root this builder was started in. It is captured once so no path below is
-// relative to the (now isolated) gomobile working directory.
-var rootDir string
-
-// gomobileWorkDir is the isolated working directory for the gomobile subprocess.
-func gomobileWorkDir(root string) string {
-	return filepath.Join(root, gomobileWorkDirName)
-}
-
-// libboxPackageDir is the package gomobile binds, named by absolute path so it resolves from the
-// isolated working directory.
-//
-// An absolute directory is used rather than the module import path so the module path is not
-// written down a second time here.
-func libboxPackageDir(root string) string {
-	return filepath.Join(root, "experimental", "libbox")
-}
-
-// newGomobileCommand builds the gomobile invocation with the isolated working directory already
-// set. The directory is created on demand, so a run that fails before reaching gomobile leaves
-// nothing behind.
-func newGomobileCommand(root string, args ...string) (*exec.Cmd, error) {
-	workDir := gomobileWorkDir(root)
-	err := os.MkdirAll(workDir, 0o755)
+	sharedTags = append(sharedTags, mobilebuildtags.SharedTags()...)
+	debugTags = append(debugTags, "debug")
+	currentTag, err := build_shared.ReadTag()
 	if err != nil {
-		return nil, E.Cause(err, "create the isolated gomobile working directory ", workDir)
+		currentTag = "unknown"
 	}
-
-	command := exec.Command(build_shared.GoBinPath+"/gomobile", args...)
-	command.Dir = workDir
-	command.Stdout = os.Stdout
-	command.Stderr = os.Stderr
-	return command, nil
+	buildVersion = currentTag
+	buildCommit = build_shared.ReadCommit()
 }
 
 func main() {
@@ -198,118 +142,21 @@ func main() {
 		log.Info("runtime startup policy: ", policy.String())
 	}
 
-	build_shared.FindMobile()
-
 	switch target {
 	case "android":
 		buildAndroid()
 	case "apple":
 		buildApple()
+	default:
+		log.Fatal("unknown -target ", target)
 	}
 
 	writeProvenance()
 }
 
-// writeProvenance records exactly which source revision and version string the
-// artifacts in this directory were built with. The Android client reads this
-// file, so "which core is in this APK" has one authoritative answer.
-// sortedTagVariants lists the variants this builder CAN produce, in a stable order, for the
-// provenance record.
-//
-// It is deliberately the full set and not the subset a given invocation built. The record answers
-// "what tags does the android-main variant carry", which the Android client asks of an APK without
-// knowing which invocation produced the AAR inside it; dropping a line because -android-variant
-// skipped that build would remove an answer a consumer depends on rather than make the file more
-// truthful. What IS variant-scoped is the artifact list, which is what the release actually ships.
-func sortedTagVariants() []string {
-	return []string{"android-main", "android-legacy", "apple"}
-}
-
-func writeProvenance() {
-	content := "commit=" + buildCommit + "\n" +
-		"version=" + buildVersion + "\n"
-	// The tags each producible variant is compiled with. A consumer can read this to know whether
-	// an artifact contains a given capability (for example with_gvisor) without parsing the build
-	// scripts, and a CI check can assert the invariant that capability implies the matching
-	// dependency pin.
-	for _, variant := range sortedTagVariants() {
-		content += "tags." + variant + "=" + strings.Join(ResolveBuildTags(variant), ",") + "\n"
-	}
-	// The runtime overlay plan this Apple build compiled, with the Go version and the digest of
-	// every file the overlay wrote. An Apple artifact records the mode even when it is base, so
-	// "no overlay" is a recorded fact rather than an absent key that an older build would also
-	// have.
-	for _, line := range runtimeOverlayProvenanceLines() {
-		content += line + "\n"
-	}
-	for _, line := range startupPolicyProvenanceLines() {
-		content += line + "\n"
-	}
-	for _, name := range []string{"libbox.provenance", filepath.Join("..", "sing-box-for-android", "app", "libs", "libbox.provenance")} {
-		if dir := filepath.Dir(name); dir != "." {
-			if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-				continue
-			}
-		}
-		if err := os.WriteFile(name, []byte(content), 0o644); err != nil {
-			log.Warn("write ", name, ": ", err)
-			continue
-		}
-		log.Info("wrote ", name, " (commit=", buildCommit, " version=", buildVersion, ")")
-	}
-}
-
-// The build tags actually compiled into each shipped variant are recorded by writeProvenance's
-// `tags.<variant>=` lines, resolved through ResolveBuildTags below. A check that reads the profile
-// tag FILES is not the same as a check on what the artifacts are built with: the libbox builder
-// composes its own tag sets. The 048 gVisor crash was found exactly through that gap - a tripwire
-// that only read the profile files reported "no profile names with_gvisor" while the Android
-// artifacts did compile it. The gap is still real even though this particular tag is gone, which is
-// why the provenance records the resolution and why the inverse invariant is asserted against
-// ResolveBuildTags - the same function the builders call - rather than against the files.
-//
-// ResolveBuildTags returns the build tags for the named shipped variant. It is the single source
-// of truth for tag composition: the builders below call it, the provenance record is written from
-// it, and a test asserts the gVisor invariant against it.
-//
-// # Why both Android variants carry the mobile geometry
-//
-// Every Android variant appends mobilebuildtags.LowMemoryTags(), so the shipped artifacts compile
-// buf.BufferSize 16 KiB and UDPBufferSize 8 KiB instead of 32 KiB and 16 KiB. The geometry is a
-// MOBILE concern in the layering - mobilebuildtags owns it, not applebuildtags - and Android is a
-// mobile platform, so it reads the same layer iOS receives through gomobile's -tags-not-macos.
-// This is not a fold into sharedTags: sharedTags is also what the Apple common set is built from,
-// and a tag there would reach macOS in the real ios,macos build where -tags-not-macos cannot
-// remove it.
-//
-// The decision was made from measurement (common/bufgeom, HOST BENCHMARK on darwin/arm64), not
-// from "phones have less memory":
-//
-//   - Live heap per flow, GC-observed: 65664 bytes at 32 KiB against 32896 at 16 KiB, two buffers
-//     per flow, identical at 32, 128 and 512 concurrent flows. At 512 flows that is 32.8 MiB
-//     against 16.4 MiB - 16.4 MiB of resident heap at a concurrency this host can hold.
-//   - Bulk TCP is NOT bounded by the geometry. copyExtended grows the read buffer past
-//     IncreaseBufferAfter (512 KiB) to 65535 bytes: for an 8 MiB transfer both geometries hand
-//     over a largest buffer of 65535 (155 WriteBuffer calls at 32 KiB against 173 at 16 KiB), so
-//     the extra work is confined to a flow's first 512 KiB rather than charged to every byte.
-//   - Short flows pay exactly that prefix: 16 reads of 16 KiB instead of 8 of 32 KiB per 256 KiB,
-//     with 15 against 22 allocations per transfer. Measured loopback throughput at 32/128/512
-//     concurrent flows and at 256 KiB and 4 MiB transfers had overlapping sample ranges in both
-//     directions, so no regression or improvement is resolvable above this host's noise; the
-//     deterministic cost is the doubled read count.
-//   - UDP is geometry-independent per datagram: a datagram is bounded by the MTU (well under
-//     8192), the packet copy loop's allocations per datagram are identical (2067 per 2048
-//     datagrams in both geometries) and only the pooled capacity differs.
-//
-// The 50 MiB NetworkExtension budget is deliberately NOT part of this reasoning. It is an Apple
-// extension limit, not a cross-platform truth, and half of the heap saving above would still not
-// be a claim about fitting inside it.
-//
-// The risk this geometry was believed to carry - the in-place framing boundary in the Shadowsocks
-// writer, which a production crash came out of - is tested at this geometry rather than argued
-// away. The default suite cannot reach the combination that panicked, which is why
-// scripts/ci/test-low-memory.sh exists; the Android variants now build the geometry that gate
-// covers.
+// ResolveBuildTags returns the build tags for the named shipped variant. It is the
+// single source of truth for tag composition: the builders call it, the provenance
+// record is written from it, and a test asserts the gVisor invariant against it.
 func ResolveBuildTags(variant string) []string {
 	switch variant {
 	case "android-main":
@@ -327,10 +174,6 @@ func ResolveBuildTags(variant string) []string {
 		}
 		return tags
 	case "apple":
-		// The Apple variant's shared set is read from the APPLE source of truth, not from the
-		// mobile shared set directly: if Apple ever gains a Darwin-only tag, the provenance record
-		// and the built artifact must both see it. That composition lives in tags.go so this file -
-		// which owns the Android composition - does not import the Apple package at all.
 		tags := appleCommonTags()
 		if debugEnabled {
 			tags = append(tags, debugTags...)
@@ -344,78 +187,6 @@ func ResolveBuildTags(variant string) []string {
 // HasBuildTag reports whether the resolved tag set for a variant includes a tag.
 func HasBuildTag(variant, tag string) bool {
 	return slices.Contains(ResolveBuildTags(variant), tag)
-}
-
-var (
-	sharedFlags []string
-	debugFlags  []string
-	// printResolvedTags names a variant to report the resolved tags for, then exit.
-	printResolvedTags string
-	// printRuntimeOverlay names a gomobile -target value to report the resolved runtime overlay
-	// mode for, then exit.
-	printRuntimeOverlay string
-	// printStartupPolicy reports the composed startup default and exits, for the same reason
-	// -print-runtime-overlay exists: CI has to assert the Apple build's linked default against the
-	// same function the builder uses, rather than re-listing the string in YAML.
-	printStartupPolicy bool
-	sharedTags         []string
-	// memcTags []string
-	debugTags []string
-)
-
-// buildVersion is the value baked into constant.Version, and buildCommit is the
-// source revision it was built from. Both are resolved ONCE here and then written
-// to libbox.provenance next to the artifacts, so a consumer (the Android client)
-// reads the version from the same record that produced the binary instead of
-// re-deriving it from a possibly-advanced checkout.
-var (
-	buildVersion string
-	buildCommit  string
-)
-
-func init() {
-	sharedFlags = append(sharedFlags, "-trimpath")
-	sharedFlags = append(sharedFlags, "-buildvcs=false")
-	currentTag, err := build_shared.ReadTag()
-	if err != nil {
-		currentTag = "unknown"
-	}
-	buildVersion = currentTag
-	buildCommit = build_shared.ReadCommit()
-	sharedFlags = append(sharedFlags, "-ldflags", build_shared.LinkerFlagsWithCommit(currentTag, buildCommit, false))
-	debugFlags = append(debugFlags, "-ldflags", build_shared.LinkerFlagsWithCommit(currentTag, buildCommit, true))
-
-	// The shared feature set lives in cmd/internal/mobilebuildtags because Android and Apple both
-	// ship it, and it is not Apple's to define. Reading it from an Apple-named package - which is
-	// what this builder did - meant the natural way to add an Apple-only tag was to append to that
-	// package's common list, and Android silently acquired it. One definition, owned by the layer
-	// both platforms share, is what makes that mistake impossible rather than merely detectable.
-	sharedTags = append(sharedTags, mobilebuildtags.SharedTags()...)
-
-	// Android no longer ships with_gvisor.
-	//
-	// It did: the Android UI asked for "stack": "mixed"/"gvisor" and sing-tun therefore had to be
-	// compiled with gVisor's netstack, so this builder appended with_gvisor to both Android
-	// variants. That product decision has been reversed - the Android UI no longer depends on
-	// mixed/gvisor - and gVisor is retired from shipped artifacts.
-	//
-	// The retirement is deliberately NOT "delete the line and move on". Going back to shipping
-	// gVisor would re-expose the 048 crash surface and re-require the patched fork, so the
-	// invariant is now inverted and asserted: no shipped variant may name with_gvisor, and
-	// TestNoShippedVariantShipsGVisor fails if one does. See docs/fork/lx-stability-audit-phase1.md
-	// for why 048 was a real risk when it shipped, and docs/fork/upstream-sync-2026-10.md for the
-	// retirement.
-	// The mobile geometry tag is NOT appended to sharedTags above. It is a mobile concern Apple
-	// delivers per platform through gomobile's -tags-not-macos flag, and it is read from
-	// mobilebuildtags by the Apple composition in tags.go. Folding it in here would enable it on
-	// macOS in gomobile's mixed -target build, where -tags-not-macos cannot remove it.
-	debugTags = append(debugTags, "debug")
-}
-
-type AndroidBuildConfig struct {
-	AndroidAPI int
-	OutputName string
-	Tags       []string
 }
 
 func filterTags(tags []string, exclude ...string) []string {
@@ -440,7 +211,6 @@ func checkJavaVersion() {
 	} else {
 		javaPath = filepath.Join(javaHome, "bin", "java")
 	}
-
 	javaVersion, err := shell.Exec(javaPath, "--version").ReadOutput()
 	if err != nil {
 		log.Fatal(E.Cause(err, "check java version"))
@@ -450,72 +220,50 @@ func checkJavaVersion() {
 	}
 }
 
-func getAndroidBindTarget() string {
-	if platform != "" {
-		return platform
-	} else if debugEnabled {
-		return "android/arm64"
-	}
-	return "android"
+func libboxWorkDir(root string) string {
+	return filepath.Join(root, libboxWorkDirName)
 }
 
-// androidBindArguments is the gomobile invocation for one Android variant.
-//
-// The output path and the bound package are both absolute, and that is the point rather than a
-// detail: gomobile runs in the isolated working directory, so a relative path here would name a
-// file inside that directory (or fail to resolve) instead of the module's artifact or package.
-// TestAndroidBindArgumentsAreAbsolute and TestAppleBindArgumentsAreAbsolute hold that.
-func androidBindArguments(config AndroidBuildConfig, bindTarget, outputPath string) []string {
-	args := []string{
-		"bind",
-		"-v",
-		"-o", outputPath,
-		"-target", bindTarget,
-		"-androidapi", strconv.Itoa(config.AndroidAPI),
-		"-javapkg=io.nekohasekai",
-		"-libname=box",
-	}
-
-	if !debugEnabled {
-		args = append(args, sharedFlags...)
+// runSingFFI invokes the module's pinned `sing-ffi` tool from the module root.
+func runSingFFI(args []string, env []string) error {
+	command := exec.Command("go", append([]string{"tool", "sing-ffi", "build"}, args...)...)
+	command.Dir = rootDir
+	command.Stdin = os.Stdin
+	command.Stdout = os.Stdout
+	command.Stderr = os.Stderr
+	if env != nil {
+		command.Env = env
 	} else {
-		args = append(args, debugFlags...)
+		command.Env = os.Environ()
 	}
-
-	args = append(args, "-tags", strings.Join(config.Tags, ","))
-	return append(args, libboxPackageDir(rootDir))
+	return command.Run()
 }
 
-func buildAndroidVariant(config AndroidBuildConfig, bindTarget string) {
-	// The artifact is named by absolute path inside the isolated working directory, so the
-	// generated tree gomobile leaves behind is never part of the module.
-	outputPath := filepath.Join(gomobileWorkDir(rootDir), config.OutputName)
+// singFFIArgs composes the arguments every build shares: the selected platform, the
+// resolved project variables and the optional target filter.
+func singFFIArgs(platformID string, targetFilter string, sets []string) []string {
+	var args []string
+	args = append(args, "--platform", platformID)
+	for _, set := range sets {
+		args = append(args, "--set", set)
+	}
+	if debugEnabled {
+		args = append(args, "--debug")
+	}
+	if targetFilter != "" {
+		args = append(args, "--target", targetFilter)
+	}
+	return append(args, filepath.Join(rootDir, ffiConfigPath))
+}
 
-	command, err := newGomobileCommand(rootDir, androidBindArguments(config, bindTarget, outputPath)...)
-	if err != nil {
-		log.Fatal(err)
+func androidTargetFilter() string {
+	if platform == "" || platform == "android" {
+		return ""
 	}
-	err = command.Run()
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	copyPath := filepath.Join(rootDir, "..", "sing-box-for-android", "app", "libs")
-	if rw.IsDir(copyPath) {
-		copyPath, _ = filepath.Abs(copyPath)
-		err = rw.CopyFile(outputPath, filepath.Join(copyPath, config.OutputName))
-		if err != nil {
-			log.Fatal(err)
-		}
-		log.Info("copied ", config.OutputName, " to ", copyPath)
-	}
+	return platform
 }
 
 func buildAndroid() {
-	// Validate the selection BEFORE provisioning anything. An unrecognised value that fell through
-	// to "build nothing" would produce a green job with no artifact, and one that fell through to
-	// "build everything" would silently restore the double compile this flag exists to remove.
-	// Both are worse than failing here, and failing here costs nothing but a flag parse.
 	switch androidVariant {
 	case androidVariantAll, androidVariantMain, androidVariantLegacy:
 	default:
@@ -526,96 +274,88 @@ func buildAndroid() {
 	build_shared.FindSDK()
 	checkJavaVersion()
 
-	bindTarget := getAndroidBindTarget()
-
-	if androidVariant == androidVariantAll || androidVariant == androidVariantMain {
-		// Build main variant (SDK 24)
-		buildAndroidVariant(AndroidBuildConfig{
-			AndroidAPI: 24,
-			OutputName: "libbox.aar",
-			Tags:       ResolveBuildTags("android-main"),
-		}, bindTarget)
+	workDir := libboxWorkDir(rootDir)
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		log.Fatal(E.Cause(err, "create build directory"))
 	}
-
+	compatGODEBUG := build_shared.StartupPolicyInherit().GODEBUGDefaults()
+	targetFilter := androidTargetFilter()
+	type androidBuild struct {
+		platformID string
+		outputName string
+	}
+	var variants []androidBuild
+	if androidVariant == androidVariantAll || androidVariant == androidVariantMain {
+		variants = append(variants, androidBuild{platformID: "android-main", outputName: "libbox.aar"})
+	}
 	if androidVariant == androidVariantAll || androidVariant == androidVariantLegacy {
-		// Build legacy variant (SDK 21, no naive outbound)
-		buildAndroidVariant(AndroidBuildConfig{
-			AndroidAPI: 21,
-			OutputName: "libbox-legacy.aar",
-			Tags:       ResolveBuildTags("android-legacy"),
-		}, bindTarget)
+		variants = append(variants, androidBuild{platformID: "android-legacy", outputName: "libbox-legacy.aar"})
+	}
+	for _, variant := range variants {
+		args := singFFIArgs(variant.platformID, targetFilter, []string{
+			"VERSION=" + buildVersion,
+			"COMMIT=" + buildCommit,
+			"OUT=" + workDir,
+			"GODEBUG=" + compatGODEBUG,
+		})
+		if err := runSingFFI(args, nil); err != nil {
+			log.Fatal(err)
+		}
+		outputPath := filepath.Join(workDir, variant.outputName)
+		if _, err := os.Stat(outputPath); err != nil {
+			log.Fatal(E.Cause(err, "sing-ffi did not produce ", outputPath))
+		}
+		copyPath := filepath.Join(rootDir, "..", "sing-box-for-android", "app", "libs")
+		if rw.IsDir(copyPath) {
+			copyPath, _ = filepath.Abs(copyPath)
+			err := rw.CopyFile(outputPath, filepath.Join(copyPath, variant.outputName))
+			if err != nil {
+				log.Fatal(err)
+			}
+			log.Info("copied ", variant.outputName, " to ", copyPath)
+		}
 	}
 }
 
-// appleBindArguments is the gomobile invocation for the Apple frameworks.
-//
-// Like the Android builder's, the output path and the bound package are absolute because gomobile
-// runs in the isolated working directory. gomobile's own default output name is relative to that
-// directory, so `-o` is passed explicitly rather than relied on.
-func appleBindArguments(bindTarget, frameworkPath string) []string {
-	args := []string{
-		"bind",
-		"-v",
-		"-o", frameworkPath,
-		"-target", bindTarget,
-		"-libname=box",
-		// The mobile-only geometry, applied per platform. The tag itself is defined in
-		// cmd/internal/mobilebuildtags and reaches gomobile through the Apple view in tags.go. This
-		// is the ONLY channel that can express "iOS gets it, macOS does not": -tags below is common
-		// to every target, so a mobile-only tag placed there would reach macOS regardless of this
-		// flag.
-		"-tags-not-macos=" + LowMemoryTagString(),
-		"-iosversion=15.0",
-		"-macosversion=13.0",
-		"-tvosversion=17.0",
+func normalizeAppleTargets(raw string) ([]string, error) {
+	if strings.TrimSpace(raw) == "" {
+		raw = defaultAppleTargets
 	}
-	//if !withTailscale {
-	//	args = append(args, "-tags-macos="+strings.Join(memcTags, ","))
-	//}
-
-	// The Apple build is the only one carrying a startup policy, so it composes its own -ldflags
-	// instead of reusing sharedFlags/debugFlags. The rest of those lists is preserved: -trimpath
-	// -buildvcs=false for a release, no -s/-w for a debug build.
-	if debugEnabled {
-		args = append(args, "-ldflags", build_shared.LinkerFlagsWithStartupPolicy(buildVersion, true, appleStartupPolicy))
-	} else {
-		args = append(args,
-			"-trimpath", "-buildvcs=false",
-			"-ldflags", build_shared.LinkerFlagsWithStartupPolicy(buildVersion, false, appleStartupPolicy))
+	var targets []string
+	for _, item := range strings.Split(raw, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if !slices.Contains([]string{"ios/arm64", "macos/arm64"}, item) {
+			return nil, E.New("unsupported Apple target ", item, ": this fork ships ", defaultAppleTargets)
+		}
+		if slices.Contains(targets, item) {
+			return nil, E.New("duplicate Apple target ", item)
+		}
+		targets = append(targets, item)
 	}
-
-	// The COMMON tag set. iOS, tvOS and their simulators additionally receive
-	// with_low_memory through -tags-not-macos above.
-	//
-	// This set is identical for every Apple target by construction, because -tags applies to
-	// all of them. Folding the mobile-only tag in here would enable it on macOS in a mixed
-	// build, and no per-platform flag could undo that.
-	tags := appleDeploymentTagsForTarget(bindTarget)
-	if debugEnabled {
-		tags = append(tags, debugTags...)
+	if len(targets) == 0 {
+		return nil, E.New("no Apple target selected")
 	}
+	return targets, nil
+}
 
-	args = append(args, "-tags", strings.Join(tags, ","))
-	return append(args, libboxPackageDir(rootDir))
+func appleTargetFilter(targets []string) string {
+	if len(targets) == 1 {
+		return targets[0]
+	}
+	return ""
 }
 
 func buildApple() {
-	var bindTarget string
-	if platform != "" {
-		bindTarget = platform
-	} else if debugEnabled {
-		bindTarget = "ios"
-	} else {
-		bindTarget = "ios,iossimulator,tvos,tvossimulator,macos"
+	targets, err := normalizeAppleTargets(platform)
+	if err != nil {
+		log.Fatal(err)
 	}
+	bindTarget := strings.Join(targets, ",")
 
-	// The framework is named explicitly by absolute path: gomobile's default output name is
-	// relative to its working directory, which is now the isolated one rather than the module
-	// root, so relying on the default would leave the artifact somewhere this builder does not
-	// look.
-	frameworkPath := filepath.Join(gomobileWorkDir(rootDir), "Libbox.xcframework")
-
-	err := prepareRuntimeOverlay(bindTarget)
+	err = prepareRuntimeOverlay(bindTarget)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -623,34 +363,129 @@ func buildApple() {
 		defer appleRuntimeOverlay.Close()
 	}
 
-	command, err := newGomobileCommand(rootDir, appleBindArguments(bindTarget, frameworkPath)...)
-	if err != nil {
-		log.Fatal(err)
+	workDir := libboxWorkDir(rootDir)
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		log.Fatal(E.Cause(err, "create build directory"))
 	}
-	// The overlay rides in through PATH and nowhere else: gomobile resolves `go` from it
-	// (cmd/gomobile/build.go, bind_iosapp.go), so the shim is the injection point and this is the
-	// only command that gets it.
+	args := singFFIArgs("apple", appleTargetFilter(targets), []string{
+		"VERSION=" + buildVersion,
+		"COMMIT=" + buildCommit,
+		"OUT=" + workDir,
+		"APPLE_GODEBUG=" + appleStartupPolicy.GODEBUGDefaults(),
+	})
+	env := os.Environ()
 	if appleRuntimeOverlay != nil {
-		command.Env = appleRuntimeOverlay.Env
+		env = appleRuntimeOverlay.Env
 	}
-	err = command.Run()
-	if err != nil {
+	if err := runSingFFI(args, env); err != nil {
 		log.Fatal(err)
 	}
 
+	// sing-ffi emits a Swift package at ${OUT}/Libbox with a C-prefixed
+	// xcframework. The fork's release scripts consume Libbox.xcframework
+	// directly, so mirror it under that name while keeping the generated
+	// package intact for incremental builds.
+	packageDir := filepath.Join(workDir, "Libbox")
+	generatedFramework := filepath.Join(packageDir, "CLibbox.xcframework")
+	if _, statErr := os.Stat(generatedFramework); statErr != nil {
+		log.Fatal(E.Cause(statErr, "sing-ffi did not produce ", generatedFramework))
+	}
+	frameworkPath := filepath.Join(workDir, "Libbox.xcframework")
+	if err := os.RemoveAll(frameworkPath); err != nil {
+		log.Fatal(err)
+	}
+	if err := copyTree(generatedFramework, frameworkPath); err != nil {
+		log.Fatal(E.Cause(err, "copy generated xcframework"))
+	}
+
 	if appleRuntimeOverlay != nil {
-		err = verifyRuntimeOverlay(appleRuntimeOverlay, frameworkPath)
-		if err != nil {
+		if err := verifyRuntimeOverlay(appleRuntimeOverlay, frameworkPath); err != nil {
 			log.Fatal(err)
 		}
 	}
 
-	copyPath := filepath.Join(rootDir, "..", "sing-box-for-apple")
-	if rw.IsDir(copyPath) {
-		targetDir := filepath.Join(copyPath, "Libbox.xcframework")
-		targetDir, _ = filepath.Abs(targetDir)
-		os.RemoveAll(targetDir)
-		os.Rename(frameworkPath, targetDir)
+	copyPath := filepath.Join(rootDir, "..", "sing-box-for-apple", "Libbox.xcframework")
+	if rw.IsDir(filepath.Join(rootDir, "..", "sing-box-for-apple")) {
+		targetDir, _ := filepath.Abs(copyPath)
+		_ = os.RemoveAll(targetDir)
+		if err := copyTree(frameworkPath, targetDir); err != nil {
+			log.Fatal(err)
+		}
 		log.Info("copied to ", targetDir)
+	}
+}
+
+func copyTree(source, destination string) error {
+	return filepath.WalkDir(source, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		relative, err := filepath.Rel(source, path)
+		if err != nil {
+			return err
+		}
+		targetPath := filepath.Join(destination, relative)
+		if entry.IsDir() {
+			return os.MkdirAll(targetPath, 0o755)
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			link, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			return os.Symlink(link, targetPath)
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		input, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer input.Close()
+		output, err := os.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
+		if err != nil {
+			return err
+		}
+		_, copyErr := io.Copy(output, input)
+		closeErr := output.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		return closeErr
+	})
+}
+
+// sortedTagVariants lists the variants this builder CAN produce, in a stable order,
+// for the provenance record. The record answers "what tags does the variant carry",
+// not only the subset a given invocation built.
+func sortedTagVariants() []string {
+	return []string{"android-main", "android-legacy", "apple"}
+}
+
+func writeProvenance() {
+	content := "commit=" + buildCommit + "\n" +
+		"version=" + buildVersion + "\n"
+	for _, variant := range sortedTagVariants() {
+		content += "tags." + variant + "=" + strings.Join(ResolveBuildTags(variant), ",") + "\n"
+	}
+	for _, line := range runtimeOverlayProvenanceLines() {
+		content += line + "\n"
+	}
+	for _, line := range startupPolicyProvenanceLines() {
+		content += line + "\n"
+	}
+	for _, name := range []string{"libbox.provenance", filepath.Join("..", "sing-box-for-android", "app", "libs", "libbox.provenance")} {
+		if dir := filepath.Dir(name); dir != "." {
+			if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+				continue
+			}
+		}
+		if err := os.WriteFile(name, []byte(content), 0o644); err != nil {
+			log.Warn("write ", name, ": ", err)
+			continue
+		}
+		log.Info("wrote ", name, " (commit=", buildCommit, " version=", buildVersion, ")")
 	}
 }

@@ -25,8 +25,8 @@ func TestAReloadReplacesTheInstanceAndTheSnapshot(t *testing.T) {
 
 	connections := NewConnections()
 	handler := &countingHandler{connections: connections}
-	clientOptions := &CommandClientOptions{}
-	clientOptions.AddCommand(CommandConnections)
+	clientOptions := CommandClientOptions{}
+	clientOptions.Commands = append(clientOptions.Commands, CommandConnections)
 	client := NewCommandClient(handler, clientOptions)
 	t.Cleanup(func() { _ = client.Disconnect() })
 	require.NoError(t, client.connect(dialTestServer(address)))

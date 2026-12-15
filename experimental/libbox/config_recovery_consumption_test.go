@@ -95,7 +95,7 @@ func TestLibboxReadsTheRecoveryOfARealFailedStart(t *testing.T) {
 	// null (not an error and not an empty string).
 	document, err := client.GetLastConfigRecovery()
 	require.NoError(t, err)
-	require.Equal(t, "null", document.Value,
+	require.Equal(t, "null", document,
 		"a daemon that never recovered must answer the literal null through the libbox entry")
 
 	// The failing start recovers to the stored last-good document, and the call succeeds because the
@@ -109,12 +109,12 @@ func TestLibboxReadsTheRecoveryOfARealFailedStart(t *testing.T) {
 	document, err = client.GetLastConfigRecovery()
 	require.NoError(t, err)
 	require.NotNil(t, document)
-	require.NotEqual(t, "null", document.Value,
+	require.NotEqual(t, "null", document,
 		"the libbox entry returned no recovery after a failed start that did recover")
 
 	var recovery daemon.ConfigRecoveryInfo
-	require.NoError(t, json.Unmarshal([]byte(document.Value), &recovery),
-		"the recovery document must be a ConfigRecoveryInfo: %s", document.Value)
+	require.NoError(t, json.Unmarshal([]byte(document), &recovery),
+		"the recovery document must be a ConfigRecoveryInfo: %s", document)
 	require.Equal(t, report.Plan.TargetRevision, recovery.FailedRevision,
 		"the recovery names a different failed revision than the report of the same event")
 	require.Equal(t, report.ActiveRevision, recovery.ActiveRevision,

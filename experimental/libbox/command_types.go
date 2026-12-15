@@ -50,16 +50,7 @@ type OutboundGroup struct {
 	Selectable bool
 	Selected   string
 	IsExpand   bool
-	itemList   []*OutboundGroupItem
-}
-
-func (g *OutboundGroup) GetItems() OutboundGroupItemIterator {
-	return newIterator(g.itemList)
-}
-
-type OutboundGroupIterator interface {
-	Next() *OutboundGroup
-	HasNext() bool
+	Items      []OutboundGroupItem
 }
 
 type OutboundGroupItem struct {
@@ -67,11 +58,6 @@ type OutboundGroupItem struct {
 	Type         string
 	URLTestTime  int64
 	URLTestDelay int32
-}
-
-type OutboundGroupItemIterator interface {
-	Next() *OutboundGroupItem
-	HasNext() bool
 }
 
 const (
@@ -150,15 +136,6 @@ func saturatingInt64(value uint64) int64 {
 		return math.MaxInt64
 	}
 	return int64(value)
-}
-
-func (c *ConnectionEvents) Iterator() ConnectionEventIterator {
-	return newIterator(c.events)
-}
-
-type ConnectionEventIterator interface {
-	Next() *ConnectionEvent
-	HasNext() bool
 }
 
 // Connections is the live connection list a platform UI renders.
@@ -420,86 +397,58 @@ func (c *Connections) SortByTrafficTotal() {
 	})
 }
 
-// Iterator walks the visible connections.
-//
-// It returns an iterator over a SNAPSHOT, not over the live slice. Handing out `c.filtered` itself
-// would be a race even for a caller that only reads: the next ApplyEvents or FilterState refills the
-// same backing array (and SortBy* reorders it), so the consumer would be walking memory that is
-// being rewritten under it - and the platform consumer is a gomobile caller on another thread, which
-// is exactly the case that made this reachable in practice.
-//
-// The copy is the correct trade: an iterator is consumed across a UI frame, and a UI frame that
-// shows a list which is one event batch stale is strictly better than one that reads torn memory.
-func (c *Connections) Iterator() ConnectionIterator {
-	c.access.Lock()
-	snapshot := append([]Connection(nil), c.filtered...)
-	c.access.Unlock()
-	return newPtrIterator(snapshot)
-}
-
 type ProcessInfo struct {
 	ProcessID    int64
 	UserID       int32
 	UserName     string
 	ProcessPath  string
-	packageNames []string
-}
-
-func (p *ProcessInfo) PackageNames() StringIterator {
-	return newIterator(p.packageNames)
+	PackageNames []string
 }
 
 type Connection struct {
-	ID            string
-	Inbound       string
-	InboundType   string
-	IPVersion     int32
-	Network       string
-	Source        string
-	Destination   string
-	Domain        string
-	Protocol      string
-	User          string
-	FromOutbound  string
-	CreatedAt     int64
-	ClosedAt      int64
-	Uplink        int64
-	Downlink      int64
-	UplinkTotal   int64
-	DownlinkTotal int64
-	Rule          string
-	Outbound      string
-	OutboundType  string
-	chainList     []string
-	ProcessInfo   *ProcessInfo
+	ID                 string
+	Inbound            string
+	InboundType        string
+	IPVersion          int32
+	Network            string
+	Source             string
+	Destination        string
+	Domain             string
+	DisplayDestination string
+	Protocol           string
+	User               string
+	FromOutbound       string
+	CreatedAt          int64
+	ClosedAt           int64
+	Uplink             int64
+	Downlink           int64
+	UplinkTotal        int64
+	DownlinkTotal      int64
+	Rule               string
+	Outbound           string
+	OutboundType       string
+	Chain              []string
+	HasProcessInfo     bool
+	ProcessInfo        ProcessInfo
 }
 
-func (c *Connection) Chain() StringIterator {
-	return newIterator(c.chainList)
-}
-
-func (c *Connection) DisplayDestination() string {
-	destination := M.ParseSocksaddr(c.Destination)
-	if destination.IsIP() && c.Domain != "" {
-		destination = M.Socksaddr{
-			Fqdn: c.Domain,
-			Port: destination.Port,
+func connectionDisplayDestination(destination string, domain string) string {
+	destinationAddr := M.ParseSocksaddr(destination)
+	if destinationAddr.IsIP() && domain != "" {
+		destinationAddr = M.Socksaddr{
+			Fqdn: domain,
+			Port: destinationAddr.Port,
 		}
-		return destination.String()
+		return destinationAddr.String()
 	}
-	return c.Destination
+	return destination
 }
 
-type ConnectionIterator interface {
-	Next() *Connection
-	HasNext() bool
-}
-
-func statusMessageFromGRPC(status *daemon.Status) *StatusMessage {
+func statusMessageFromGRPC(status *daemon.Status) StatusMessage {
 	if status == nil {
-		return nil
+		return StatusMessage{}
 	}
-	return &StatusMessage{
+	return StatusMessage{
 		Memory:           int64(status.Memory),
 		Goroutines:       status.Goroutines,
 		ConnectionsIn:    status.ConnectionsIn,
@@ -512,83 +461,85 @@ func statusMessageFromGRPC(status *daemon.Status) *StatusMessage {
 	}
 }
 
-func outboundGroupIteratorFromGRPC(groups *daemon.Groups) OutboundGroupIterator {
+func outboundGroupsFromGRPC(groups *daemon.Groups) []OutboundGroup {
 	if groups == nil || len(groups.Group) == 0 {
-		return newIterator([]*OutboundGroup{})
+		return []OutboundGroup{}
 	}
-	var libboxGroups []*OutboundGroup
+	libboxGroups := make([]OutboundGroup, 0, len(groups.Group))
 	for _, g := range groups.Group {
-		libboxGroup := &OutboundGroup{
-			Tag:        g.Tag,
-			Type:       g.Type,
-			Selectable: g.Selectable,
-			Selected:   g.Selected,
-			IsExpand:   g.IsExpand,
-		}
+		items := make([]OutboundGroupItem, 0, len(g.Items))
 		for _, item := range g.Items {
-			libboxGroup.itemList = append(libboxGroup.itemList, &OutboundGroupItem{
+			items = append(items, OutboundGroupItem{
 				Tag:          item.Tag,
 				Type:         item.Type,
 				URLTestTime:  item.UrlTestTime,
 				URLTestDelay: item.UrlTestDelay,
 			})
 		}
-		libboxGroups = append(libboxGroups, libboxGroup)
+		libboxGroups = append(libboxGroups, OutboundGroup{
+			Tag:        g.Tag,
+			Type:       g.Type,
+			Selectable: g.Selectable,
+			Selected:   g.Selected,
+			IsExpand:   g.IsExpand,
+			Items:      items,
+		})
 	}
-	return newIterator(libboxGroups)
+	return libboxGroups
 }
 
-func outboundGroupItemListFromGRPC(list *daemon.OutboundList) OutboundGroupItemIterator {
+func outboundGroupItemsFromGRPC(list *daemon.OutboundList) []OutboundGroupItem {
 	if list == nil || len(list.Outbounds) == 0 {
-		return newIterator([]*OutboundGroupItem{})
+		return []OutboundGroupItem{}
 	}
-	var items []*OutboundGroupItem
+	items := make([]OutboundGroupItem, 0, len(list.Outbounds))
 	for _, ob := range list.Outbounds {
-		items = append(items, &OutboundGroupItem{
+		items = append(items, OutboundGroupItem{
 			Tag:          ob.Tag,
 			Type:         ob.Type,
 			URLTestTime:  ob.UrlTestTime,
 			URLTestDelay: ob.UrlTestDelay,
 		})
 	}
-	return newIterator(items)
+	return items
 }
 
-func connectionFromGRPC(conn *daemon.Connection) Connection {
-	var processInfo *ProcessInfo
+func connectionFromGRPC(conn *daemon.Connection) *Connection {
+	libboxConn := &Connection{
+		ID:                 conn.Id,
+		Inbound:            conn.Inbound,
+		InboundType:        conn.InboundType,
+		IPVersion:          conn.IpVersion,
+		Network:            conn.Network,
+		Source:             conn.Source,
+		Destination:        conn.Destination,
+		Domain:             conn.Domain,
+		DisplayDestination: connectionDisplayDestination(conn.Destination, conn.Domain),
+		Protocol:           conn.Protocol,
+		User:               conn.User,
+		FromOutbound:       conn.FromOutbound,
+		CreatedAt:          conn.CreatedAt,
+		ClosedAt:           conn.ClosedAt,
+		Uplink:             conn.Uplink,
+		Downlink:           conn.Downlink,
+		UplinkTotal:        conn.UplinkTotal,
+		DownlinkTotal:      conn.DownlinkTotal,
+		Rule:               conn.Rule,
+		Outbound:           conn.Outbound,
+		OutboundType:       conn.OutboundType,
+		Chain:              conn.ChainList,
+	}
 	if conn.ProcessInfo != nil {
-		processInfo = &ProcessInfo{
+		libboxConn.HasProcessInfo = true
+		libboxConn.ProcessInfo = ProcessInfo{
 			ProcessID:    int64(conn.ProcessInfo.ProcessId),
 			UserID:       conn.ProcessInfo.UserId,
 			UserName:     conn.ProcessInfo.UserName,
 			ProcessPath:  conn.ProcessInfo.ProcessPath,
-			packageNames: conn.ProcessInfo.PackageNames,
+			PackageNames: conn.ProcessInfo.PackageNames,
 		}
 	}
-	return Connection{
-		ID:            conn.Id,
-		Inbound:       conn.Inbound,
-		InboundType:   conn.InboundType,
-		IPVersion:     conn.IpVersion,
-		Network:       conn.Network,
-		Source:        conn.Source,
-		Destination:   conn.Destination,
-		Domain:        conn.Domain,
-		Protocol:      conn.Protocol,
-		User:          conn.User,
-		FromOutbound:  conn.FromOutbound,
-		CreatedAt:     conn.CreatedAt,
-		ClosedAt:      conn.ClosedAt,
-		Uplink:        conn.Uplink,
-		Downlink:      conn.Downlink,
-		UplinkTotal:   conn.UplinkTotal,
-		DownlinkTotal: conn.DownlinkTotal,
-		Rule:          conn.Rule,
-		Outbound:      conn.Outbound,
-		OutboundType:  conn.OutboundType,
-		chainList:     conn.ChainList,
-		ProcessInfo:   processInfo,
-	}
+	return libboxConn
 }
 
 func connectionEventFromGRPC(event *daemon.ConnectionEvent) *ConnectionEvent {
@@ -604,7 +555,7 @@ func connectionEventFromGRPC(event *daemon.ConnectionEvent) *ConnectionEvent {
 	}
 	if event.Connection != nil {
 		conn := connectionFromGRPC(event.Connection)
-		libboxEvent.Connection = &conn
+		libboxEvent.Connection = conn
 	}
 	return libboxEvent
 }

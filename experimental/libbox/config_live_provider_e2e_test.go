@@ -207,8 +207,8 @@ func TestAnUnchangedProfileRefreshesProvidersWithoutRebuildingTheBox(t *testing.
 		if refreshErr != nil {
 			return false
 		}
-		return strings.Contains(summary.Value, `"tag":"p1","status":"published"`) &&
-			strings.Contains(summary.Value, `"tag":"p2","status":"published"`)
+		return strings.Contains(summary, `"tag":"p1","status":"published"`) &&
+			strings.Contains(summary, `"tag":"p2","status":"published"`)
 	}, 5*time.Second, 50*time.Millisecond, "both provider documents are published")
 	require.Eventually(t, func() bool {
 		_, selectErr := commandServer.SelectOutbound(context.Background(), &daemon.SelectOutboundRequest{

@@ -50,11 +50,10 @@ type applyReportOutcome struct {
 	} `json:"report"`
 }
 
-func decodeApplyOutcome(t *testing.T, box *StringBox) applyReportOutcome {
+func decodeApplyOutcome(t *testing.T, box string) applyReportOutcome {
 	t.Helper()
-	require.NotNil(t, box, "the receipt path must always answer with a document")
 	var outcome applyReportOutcome
-	require.NoError(t, json.Unmarshal([]byte(box.Value), &outcome), box.Value)
+	require.NoError(t, json.Unmarshal([]byte(box), &outcome), box)
 	return outcome
 }
 

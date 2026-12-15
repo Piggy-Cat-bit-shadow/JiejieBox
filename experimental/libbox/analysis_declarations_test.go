@@ -25,7 +25,7 @@ func analyse(t *testing.T, configContent string) ConfigAnalysis {
 	boxed, err := AnalyzeConfig(configContent)
 	require.NoError(t, err)
 	var analysis ConfigAnalysis
-	require.NoError(t, stdjson.Unmarshal([]byte(boxed.Value), &analysis))
+	require.NoError(t, stdjson.Unmarshal([]byte(boxed), &analysis))
 	return analysis
 }
 
@@ -103,7 +103,7 @@ func TestAnalysisNeverFetchesAProvider(t *testing.T) {
 	boxed, err := AnalyzeConfig(configContent)
 	require.NoError(t, err)
 	require.Less(t, time.Since(start), 2*time.Second, "analyze must not wait on a provider download")
-	require.Contains(t, boxed.Value, `"p1"`)
+	require.Contains(t, boxed, `"p1"`)
 }
 
 func TestAnalysisDoesNotLeakCredentials(t *testing.T) {
@@ -113,6 +113,6 @@ func TestAnalysisDoesNotLeakCredentials(t *testing.T) {
 	}`
 	boxed, err := AnalyzeConfig(configContent)
 	require.NoError(t, err)
-	require.NotContains(t, strings.ToLower(boxed.Value), "sup3rsecret",
+	require.NotContains(t, strings.ToLower(boxed), "sup3rsecret",
 		"the analysis output must never carry a credential from the document")
 }

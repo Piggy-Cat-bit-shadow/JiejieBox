@@ -197,14 +197,14 @@ func TestRealBoxProviderRecovery(t *testing.T) {
 		for {
 			summary, err := server.RefreshProviders(providerTag, 60000)
 			require.NoError(t, err, "refresh %s", providerTag)
-			if strings.Contains(summary.Value, `"status":"published"`) {
+			if strings.Contains(summary, `"status":"published"`) {
 				return
 			}
-			if strings.Contains(summary.Value, `"status":"busy"`) && time.Now().Before(deadline) {
+			if strings.Contains(summary, `"status":"busy"`) && time.Now().Before(deadline) {
 				time.Sleep(200 * time.Millisecond)
 				continue
 			}
-			t.Fatalf("refresh %s: %s", providerTag, summary.Value)
+			t.Fatalf("refresh %s: %s", providerTag, summary)
 		}
 	}
 	refreshUntilPublished("p1")

@@ -11,7 +11,7 @@ PARAMS = -v -trimpath -ldflags "-X 'github.com/sagernet/sing-box/constant.Versio
 MAIN_PARAMS = $(PARAMS) -tags "$(TAGS)"
 MAIN = ./cmd/sing-box
 PREFIX ?= $(shell go env GOPATH)
-SING_FFI ?= sing-ffi
+SING_FFI ?= go tool sing-ffi
 LIBBOX_FFI_CONFIG ?= ./experimental/libbox/ffi.json
 
 .PHONY: test release docs build schema
@@ -259,27 +259,18 @@ lib_android:
 lib_apple:
 	go run ./cmd/internal/build_libbox -target apple
 
+# This fork's Windows deliverable is the boxdd desktop daemon, and the upstream
+# Windows csharp libbox depends on the unmerged experimental/desktop package. The
+# target stays as a fail-fast compatibility wrapper instead of silently doing
+# nothing or building an artifact no client consumes.
 lib_windows:
-	$(SING_FFI) generate --config $(LIBBOX_FFI_CONFIG) --platform-type csharp
+	@echo "lib_windows: the Windows csharp libbox platform is not enabled in this fork" >&2
+	@echo "            Windows ships the boxdd daemon; see cmd/internal/build_boxdd" >&2
+	@exit 1
 
-lib_android_new:
-	$(SING_FFI) generate --config $(LIBBOX_FFI_CONFIG) --platform-type android
+lib_android_new: lib_android
 
-lib_apple_new:
-	$(SING_FFI) generate --config $(LIBBOX_FFI_CONFIG) --platform-type apple
-
-# Installs the gomobile toolchain this fork's Apple product is built with.
-#
-# The version is not written here: scripts/ci/gomobile-toolchain.sh is the one
-# declaration, and it installs both binaries and verifies each one's module and
-# version from its own `go version -m`. The Apple workflows call the same script,
-# so a local `make lib_install` and CI cannot end up on different generators.
-#
-# `apple` rather than `project` because that is what this target installed before
-# the literal was removed - it sits beside lib_apple - and root go.mod's pin is one
-# patch behind it for reasons recorded in the script's header.
-lib_install:
-	./scripts/ci/gomobile-toolchain.sh install apple
+lib_apple_new: lib_apple
 
 docs:
 	venv/bin/mkdocs serve

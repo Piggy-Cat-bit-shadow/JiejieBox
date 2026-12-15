@@ -49,6 +49,12 @@ func parseConfig(ctx context.Context, configContent string) (option.Options, err
 	return options, nil
 }
 
+// ParseConfig validates and parses configContent without building a Box.
+func ParseConfig(configContent string) error {
+	_, err := parseConfig(baseContext(nil), configContent)
+	return err
+}
+
 func CheckConfig(configContent string) error {
 	ctx := baseContext(nil)
 	options, err := parseConfig(ctx, configContent)
@@ -265,27 +271,27 @@ func (s *interfaceMonitorStub) MyInterfaces() []string {
 	return nil
 }
 
-func GenerateConfigSchema() (*StringBox, error) {
+func GenerateConfigSchema() (string, error) {
 	content, err := schema.Generate(baseContext(nil), reflect.TypeFor[option.Options]())
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	return wrapString(string(content)), nil
+	return string(content), nil
 }
 
-func FormatConfig(configContent string) (*StringBox, error) {
+func FormatConfig(configContent string) (string, error) {
 	options, err := parseConfig(baseContext(nil), configContent)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	var buffer bytes.Buffer
 	encoder := json.NewEncoder(&buffer)
 	encoder.SetIndent("", "  ")
 	err = encoder.Encode(options)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	return wrapString(buffer.String()), nil
+	return buffer.String(), nil
 }
 
 func HasTunInbound(configContent string) (bool, error) {

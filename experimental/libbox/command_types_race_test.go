@@ -81,17 +81,9 @@ func TestConnectionsConcurrentApplyAndReadIsRaceFree(t *testing.T) {
 	go func() {
 		defer waitGroup.Done()
 		for index := 0; index < batches; index++ {
-			iterator := connections.Iterator()
-			// Walk it fully: this is where a live-slice iterator reads torn memory.
-			seen := 0
-			for iterator.HasNext() {
-				connection := iterator.Next()
-				if connection != nil {
-					seen++
-				}
-			}
+			page := connections.Query(ConnectionStateAll, ConnectionSortByDate, "", 0)
 			require.NotNil(t, connections)
-			_ = seen
+			_ = page
 		}
 	}()
 
@@ -123,34 +115,29 @@ func TestConnectionsConcurrentApplyAndReadIsRaceFree(t *testing.T) {
 	waitGroup.Wait()
 }
 
-// An iterator must not observe later mutations: it is a snapshot, not a view.
+// A query result must not observe later mutations: it is a snapshot, not a view.
 //
 // This is the property that makes the gomobile surface safe, because the consumer walks the result
 // across a UI frame while the stream keeps arriving. Without the snapshot this fails - the iterator
 // would report the post-ApplyEvents length for a list it was handed before that batch existed.
-func TestConnectionIteratorIsASnapshotNotAView(t *testing.T) {
+func TestConnectionQueryIsASnapshotNotAView(t *testing.T) {
 	t.Parallel()
 	connections := NewConnections()
 	connections.ApplyEvents(raceTestEvents(0, 8))
 
-	iterator := connections.Iterator()
+	page := connections.Query(ConnectionStateAll, ConnectionSortByDate, "", 0)
 
-	// Mutate hard after the iterator was handed out, in every way that touches the backing array.
+	// Mutate hard after the query was answered, in every way that touches the backing array.
 	connections.ApplyEvents(raceTestEvents(1, 64))
 	connections.FilterState(ConnectionStateActive)
 	connections.SortByDate()
 
-	count := 0
-	for iterator.HasNext() {
-		require.NotNil(t, iterator.Next())
-		count++
-	}
-	require.Equal(t, 8, count,
-		"the iterator must walk the list as it was when it was created; if it walks the live slice, "+
+	require.Len(t, page.Items, 8,
+		"the query must return the list as it was when it was answered; if it walks the live slice, "+
 			"the consumer is reading memory the event stream is rewriting")
 
 	// And the live list really did move on, so the assertion above is not vacuous.
-	require.Equal(t, 64, countConnections(connections))
+	require.Equal(t, 64, countConnections(connections, ConnectionStateAll))
 }
 
 // The filter is honoured under concurrency, so the lock did not simply serialise the writes without
@@ -170,19 +157,13 @@ func TestConnectionsConcurrentFilterStaysCoherent(t *testing.T) {
 	connections.ApplyEvents(events)
 
 	connections.FilterState(ConnectionStateActive)
-	require.Equal(t, 10, countConnections(connections))
+	require.Equal(t, 10, countConnections(connections, ConnectionStateActive))
 	connections.FilterState(ConnectionStateClosed)
-	require.Equal(t, 10, countConnections(connections))
+	require.Equal(t, 10, countConnections(connections, ConnectionStateClosed))
 	connections.FilterState(ConnectionStateAll)
-	require.Equal(t, 20, countConnections(connections))
+	require.Equal(t, 20, countConnections(connections, ConnectionStateAll))
 }
 
-func countConnections(connections *Connections) int {
-	iterator := connections.Iterator()
-	count := 0
-	for iterator.HasNext() {
-		iterator.Next()
-		count++
-	}
-	return count
+func countConnections(connections *Connections, state int32) int {
+	return len(connections.Query(state, ConnectionSortByDate, "", 0).Items)
 }

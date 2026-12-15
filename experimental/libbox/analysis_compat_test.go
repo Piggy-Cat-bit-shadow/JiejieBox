@@ -3,7 +3,7 @@ package libbox
 // C02 — the analysis report is additive, so a client built against the previous field set keeps
 // working.
 //
-// The report crosses the bridge as JSON behind a StringBox. A client that was built before
+// The report crosses the bridge as a JSON string. A client that was built before
 // Defaults/Requirements/Reason existed decodes the same bytes into its own struct and reads the
 // same answers it read before; the new keys are simply not asked for. That is the compatibility
 // promise, and this test is what holds it: it decodes the current report with the OLD shape.
@@ -51,11 +51,11 @@ func TestAnOlderClientStillDecodesTheAnalysis(t *testing.T) {
 	require.NoError(t, err)
 
 	// The report carries the new keys: the additive part is real, not implied.
-	require.Contains(t, boxed.Value, `"requirements"`)
-	require.Contains(t, boxed.Value, `"defaults"`)
+	require.Contains(t, boxed, `"requirements"`)
+	require.Contains(t, boxed, `"defaults"`)
 
 	var legacy legacyConfigAnalysis
-	require.NoError(t, stdjson.Unmarshal([]byte(boxed.Value), &legacy),
+	require.NoError(t, stdjson.Unmarshal([]byte(boxed), &legacy),
 		"a client that does not know the new keys must still decode the report")
 
 	require.True(t, legacy.Parsed)

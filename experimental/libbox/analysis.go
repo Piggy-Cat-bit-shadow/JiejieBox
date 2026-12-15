@@ -89,20 +89,11 @@ type ConfigAnalysis struct {
 //
 // It never builds a Box. A malformed document returns the parser's error, exactly as CheckConfig
 // would report it.
-//
-// # Why the result is a *StringBox
-//
-// AnalyzeConfig is a package-level function bound by gomobile, so its result crosses cmd/cgo's
-// packed result frame. A bare string puts the string's pointer in that frame, which is the
-// `bulkBarrierPreWrite: unaligned arguments` shape gomobile_surface_test.go exists to catch (the
-// pinned toolchain does not align the frame; Go 1.26 does). StringBox keeps the pointer in a heap
-// object and leaves only a refnum in the frame, the same workaround GetDNSMode and FormatConfig
-// already use. Clients read `analyzeConfig(...)!.value`.
-func AnalyzeConfig(configContent string) (*StringBox, error) {
+func AnalyzeConfig(configContent string) (string, error) {
 	ctx := baseContext(nil)
 	options, err := parseConfig(ctx, configContent)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	analysis := ConfigAnalysis{
 		Parsed:         true,
@@ -138,7 +129,7 @@ func AnalyzeConfig(configContent string) (*StringBox, error) {
 	}
 	encoded, err := stdjson.Marshal(analysis)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	return wrapString(string(encoded)), nil
+	return string(encoded), nil
 }

@@ -80,7 +80,7 @@ func TestADuplicateDoesNotResubscribeOrRegressTheTable(t *testing.T) {
 
 	connections := NewConnections()
 	handler := &resyncRecordingHandler{connections: connections}
-	client := NewCommandClient(handler, &CommandClientOptions{commands: []int32{CommandConnections}})
+	client := NewCommandClient(handler, CommandClientOptions{Commands: []int32{CommandConnections}})
 	t.Cleanup(func() { _ = client.Disconnect() })
 	require.NoError(t, client.connect(dialTestServer(address)))
 

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/daemon"
+	"github.com/sagernet/sing-box/experimental/deprecated"
 	"github.com/sagernet/sing/common"
 	E "github.com/sagernet/sing/common/exceptions"
 
@@ -63,12 +64,8 @@ type CommandClient struct {
 var connectionSubscriptionID atomic.Uint64
 
 type CommandClientOptions struct {
-	commands       []int32
+	Commands       []int32
 	StatusInterval int64
-}
-
-func (o *CommandClientOptions) AddCommand(command int32) {
-	o.commands = append(o.commands, command)
 }
 
 type CommandClientHandler interface {
@@ -76,11 +73,11 @@ type CommandClientHandler interface {
 	Disconnected(message string)
 	SetDefaultLogLevel(level int32)
 	ClearLogs()
-	WriteLogs(messageList LogIterator)
-	WriteStatus(message *StatusMessage)
-	WriteGroups(message OutboundGroupIterator)
-	WriteOutbounds(message OutboundGroupItemIterator)
-	InitializeClashMode(modeList StringIterator, currentMode string)
+	WriteLogs(messageList []LogEntry)
+	WriteStatus(message StatusMessage)
+	WriteGroups(message []OutboundGroup)
+	WriteOutbounds(message []OutboundGroupItem)
+	InitializeClashMode(modeList []string, currentMode string)
 	UpdateClashMode(newMode string)
 	WriteConnectionEvents(events *ConnectionEvents)
 }
@@ -88,12 +85,6 @@ type CommandClientHandler interface {
 type LogEntry struct {
 	Level   int32
 	Message string
-}
-
-type LogIterator interface {
-	Len() int32
-	HasNext() bool
-	Next() *LogEntry
 }
 
 type XPCDialer interface {
@@ -115,11 +106,11 @@ func NewStandaloneCommandClient() *CommandClient {
 	}
 }
 
-func NewCommandClient(handler CommandClientHandler, options *CommandClientOptions) *CommandClient {
+func NewCommandClient(handler CommandClientHandler, options CommandClientOptions) *CommandClient {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &CommandClient{
 		handler: handler,
-		options: common.PtrValueOrDefault(options),
+		options: options,
 		ctx:     ctx,
 		cancel:  cancel,
 	}
@@ -364,7 +355,7 @@ func (c *CommandClient) connect(dial func(context.Context) (*grpc.ClientConn, da
 }
 
 func (c *CommandClient) dispatchCommands(client daemon.StartedServiceClient, ctx context.Context, generation uint64) error {
-	for _, command := range c.options.commands {
+	for _, command := range c.options.Commands {
 		switch command {
 		case CommandLog:
 			go c.handleLogStream(client, ctx, generation)
@@ -600,14 +591,14 @@ func (c *CommandClient) handleLogStream(client daemon.StartedServiceClient, ctx 
 		if logMessage.Reset_ {
 			c.handler.ClearLogs()
 		}
-		var messages []*LogEntry
+		messages := make([]LogEntry, 0, len(logMessage.Messages))
 		for _, msg := range logMessage.Messages {
-			messages = append(messages, &LogEntry{
+			messages = append(messages, LogEntry{
 				Level:   int32(msg.Level),
 				Message: msg.Message,
 			})
 		}
-		c.handler.WriteLogs(newIterator(messages))
+		c.handler.WriteLogs(messages)
 	}
 }
 
@@ -674,7 +665,9 @@ func (c *CommandClient) handleStatusStream(client daemon.StartedServiceClient, c
 		if !c.stillConnected(generation) {
 			return
 		}
-		c.handler.WriteStatus(statusMessageFromGRPC(status))
+		if status != nil {
+			c.handler.WriteStatus(statusMessageFromGRPC(status))
+		}
 	}
 }
 
@@ -697,7 +690,7 @@ func (c *CommandClient) handleGroupStream(client daemon.StartedServiceClient, ct
 		if !c.stillConnected(generation) {
 			return
 		}
-		c.handler.WriteGroups(outboundGroupIteratorFromGRPC(groups))
+		c.handler.WriteGroups(outboundGroupsFromGRPC(groups))
 	}
 }
 
@@ -715,9 +708,9 @@ func (c *CommandClient) handleClashModeStream(client daemon.StartedServiceClient
 	}
 
 	if sFixAndroidStack {
-		go c.handler.InitializeClashMode(newIterator(modeStatus.ModeList), modeStatus.CurrentMode)
+		go c.handler.InitializeClashMode(modeStatus.ModeList, modeStatus.CurrentMode)
 	} else {
-		c.handler.InitializeClashMode(newIterator(modeStatus.ModeList), modeStatus.CurrentMode)
+		c.handler.InitializeClashMode(modeStatus.ModeList, modeStatus.CurrentMode)
 	}
 
 	if len(modeStatus.ModeList) == 0 {
@@ -794,6 +787,9 @@ func (c *CommandClient) handleConnectionsStream(client daemon.StartedServiceClie
 		})
 		if err != nil {
 			cancelStream()
+			if status.Code(err) == codes.Unimplemented {
+				return
+			}
 			if stillCurrent() {
 				c.handler.Disconnected(E.Cause(err, "subscribe connections").Error())
 			}
@@ -843,6 +839,9 @@ func (c *CommandClient) consumeConnectionsStream(stream daemon.StartedService_Su
 			if !stillCurrent() {
 				// A reconnect already replaced this stream; its termination says nothing about the
 				// new state and must not clear it.
+				return false
+			}
+			if status.Code(err) == codes.Unimplemented {
 				return false
 			}
 			c.handler.Disconnected(E.Cause(err, "connections stream recv").Error())
@@ -936,7 +935,7 @@ func (c *CommandClient) handleOutboundsStream(client daemon.StartedServiceClient
 		if !c.stillConnected(generation) {
 			return
 		}
-		c.handler.WriteOutbounds(outboundGroupItemListFromGRPC(list))
+		c.handler.WriteOutbounds(outboundGroupItemsFromGRPC(list))
 	}
 }
 
@@ -977,19 +976,19 @@ type selectOutboundResult struct {
 // A daemon that predates the identity fields answers requestId 0. That is a CAPABILITY answer,
 // not a failed selection: the selection was performed, so the document says supported=false and
 // unconfirmed=true rather than inventing a revision the caller could mistake for its own.
-func (c *CommandClient) SelectOutboundWithRequest(groupTag string, outboundTag string, requestID int64, expectedRevision int64) (*StringBox, error) {
+func (c *CommandClient) SelectOutboundWithRequest(groupTag string, outboundTag string, requestID int64, expectedRevision int64) (string, error) {
 	if requestID < 0 || expectedRevision < 0 {
-		return nil, E.New("select outbound: negative request identity")
+		return "", E.New("select outbound: negative request identity")
 	}
 	result, err := c.selectOutbound(groupTag, outboundTag, uint64(requestID), uint64(expectedRevision))
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	encoded, err := std_json.Marshal(result)
 	if err != nil {
-		return nil, E.Cause(err, "encode select outbound result")
+		return "", E.Cause(err, "encode select outbound result")
 	}
-	return wrapString(string(encoded)), nil
+	return string(encoded), nil
 }
 
 func (c *CommandClient) selectOutbound(groupTag string, outboundTag string, requestID uint64, expectedRevision uint64) (*selectOutboundResult, error) {
@@ -1064,7 +1063,7 @@ func (c *CommandClient) SetClashMode(newMode string) error {
 //   - the whole call ran out of time. It is reported as an error because there is no partial
 //     document to hand back, but the batch ceiling below is what makes that bound real: without it
 //     the call waited for every provider's own timeout, in sequence, with no upper limit.
-func (c *CommandClient) RefreshRemoteProviders(tags string, timeoutMilliseconds int64) (*StringBox, error) {
+func (c *CommandClient) RefreshRemoteProviders(tags string, timeoutMilliseconds int64) (string, error) {
 	selection := make([]string, 0)
 	for _, tag := range strings.Split(tags, ",") {
 		tag = strings.TrimSpace(tag)
@@ -1080,7 +1079,7 @@ func (c *CommandClient) RefreshRemoteProviders(tags string, timeoutMilliseconds 
 	batchDeadline := refreshBatchDeadline(providerTimeout)
 	client, ctx, lease, err := c.getClientForCallWithLease()
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	if c.standalone {
 		defer c.releaseStandaloneConnection(lease)
@@ -1093,18 +1092,18 @@ func (c *CommandClient) RefreshRemoteProviders(tags string, timeoutMilliseconds 
 	})
 	if err != nil {
 		if status.Code(err) == codes.Unimplemented {
-			return wrapString(encodeUnsupportedProviderRefresh("the running kernel predates RefreshRemoteProviders")), nil
+			return encodeUnsupportedProviderRefresh("the running kernel predates RefreshRemoteProviders"), nil
 		}
 		if errors.Is(callContext.Err(), context.DeadlineExceeded) {
-			return nil, E.Cause(callContext.Err(), "refresh remote providers (batch ceiling %s)", batchDeadline)
+			return "", E.Cause(callContext.Err(), "refresh remote providers (batch ceiling %s)", batchDeadline)
 		}
-		return nil, E.Cause(err, "refresh remote providers")
+		return "", E.Cause(err, "refresh remote providers")
 	}
 	encoded, err := std_json.Marshal(result)
 	if err != nil {
-		return nil, E.Cause(err, "encode provider refresh result")
+		return "", E.Cause(err, "encode provider refresh result")
 	}
-	return wrapString(string(encoded)), nil
+	return string(encoded), nil
 }
 func (c *CommandClient) CloseConnection(connId string) error {
 	_, err := callWithResult(c, func(ctx context.Context, client daemon.StartedServiceClient) (*emptypb.Empty, error) {
@@ -1170,16 +1169,16 @@ func (c *CommandClient) ServiceReload() error {
 //
 // A daemon that predates request identity still reloads, but answers supported=false and
 // unconfirmed=true: the caller must not report that attempt as confirmed.
-func (c *CommandClient) ServiceReloadWithRequest(requestID string, expectedInstanceID string) (*StringBox, error) {
+func (c *CommandClient) ServiceReloadWithRequest(requestID string, expectedInstanceID string) (string, error) {
 	result, err := c.serviceReload(requestID, expectedInstanceID)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	encoded, err := std_json.Marshal(result)
 	if err != nil {
-		return nil, E.Cause(err, "encode reload result")
+		return "", E.Cause(err, "encode reload result")
 	}
-	return wrapString(string(encoded)), nil
+	return string(encoded), nil
 }
 
 // reloadRequestIDCounter numbers reload attempts process-wide, so two clients (or one client
@@ -1305,22 +1304,31 @@ func (c *CommandClient) TriggerOOMReport() error {
 	return nil
 }
 
-func (c *CommandClient) GetDeprecatedNotes() (DeprecatedNoteIterator, error) {
-	return callWithResult(c, func(ctx context.Context, client daemon.StartedServiceClient) (DeprecatedNoteIterator, error) {
+func (c *CommandClient) GetDeprecatedNotes() ([]DeprecatedNote, error) {
+	return callWithResult(c, func(ctx context.Context, client daemon.StartedServiceClient) ([]DeprecatedNote, error) {
 		warnings, err := client.GetDeprecatedWarnings(ctx, &emptypb.Empty{})
 		if err != nil {
 			return nil, E.Cause(err, "get deprecated warnings")
 		}
-		var notes []*DeprecatedNote
+		notes := make([]DeprecatedNote, 0, len(warnings.Warnings))
 		for _, warning := range warnings.Warnings {
-			notes = append(notes, &DeprecatedNote{
+			note := deprecated.Note{
 				Description:       warning.Description,
 				DeprecatedVersion: warning.DeprecatedVersion,
 				ScheduledVersion:  warning.ScheduledVersion,
 				MigrationLink:     warning.MigrationLink,
+			}
+			notes = append(notes, DeprecatedNote{
+				Description:       note.Description,
+				DeprecatedVersion: note.DeprecatedVersion,
+				ScheduledVersion:  note.ScheduledVersion,
+				MigrationLink:     note.MigrationLink,
+				Impending:         note.Impending(),
+				Message:           note.Message(),
+				MessageWithLink:   note.MessageWithLink(),
 			})
 		}
-		return newIterator(notes), nil
+		return notes, nil
 	})
 }
 
@@ -1337,45 +1345,45 @@ func (c *CommandClient) GetStartedAt() (int64, error) {
 // configurationJSON returns the JSON document, and an EMPTY string (no error) when the daemon
 // predates the call: a caller must be able to tell "old kernel, feature unavailable" from
 // "new kernel, no recovery yet" (which is the JSON literal null).
-func (c *CommandClient) configurationJSON(call func(context.Context, daemon.StartedServiceClient) (*daemon.JSONDocument, error)) (*StringBox, error) {
-	return callWithResult(c, func(ctx context.Context, client daemon.StartedServiceClient) (*StringBox, error) {
+func (c *CommandClient) configurationJSON(call func(context.Context, daemon.StartedServiceClient) (*daemon.JSONDocument, error)) (string, error) {
+	return callWithResult(c, func(ctx context.Context, client daemon.StartedServiceClient) (string, error) {
 		document, err := call(ctx, client)
 		if err != nil {
 			if status.Code(err) == codes.Unimplemented {
-				return wrapString(""), nil
+				return "", nil
 			}
-			return nil, err
+			return "", err
 		}
-		return wrapString(document.Json), nil
+		return document.Json, nil
 	})
 }
 
-func (c *CommandClient) PreviewServiceChange(configContent string) (*StringBox, error) {
+func (c *CommandClient) PreviewServiceChange(configContent string) (string, error) {
 	document, err := c.configurationJSON(func(ctx context.Context, client daemon.StartedServiceClient) (*daemon.JSONDocument, error) {
 		return client.PreviewServiceChange(ctx, &daemon.PreviewServiceChangeRequest{ConfigContent: configContent})
 	})
 	if err != nil {
-		return nil, E.Cause(err, "preview service change")
+		return "", E.Cause(err, "preview service change")
 	}
 	return document, nil
 }
 
-func (c *CommandClient) GetLastServiceChange() (*StringBox, error) {
+func (c *CommandClient) GetLastServiceChange() (string, error) {
 	document, err := c.configurationJSON(func(ctx context.Context, client daemon.StartedServiceClient) (*daemon.JSONDocument, error) {
 		return client.GetLastServiceChange(ctx, &emptypb.Empty{})
 	})
 	if err != nil {
-		return nil, E.Cause(err, "get last service change")
+		return "", E.Cause(err, "get last service change")
 	}
 	return document, nil
 }
 
-func (c *CommandClient) GetLastConfigRecovery() (*StringBox, error) {
+func (c *CommandClient) GetLastConfigRecovery() (string, error) {
 	document, err := c.configurationJSON(func(ctx context.Context, client daemon.StartedServiceClient) (*daemon.JSONDocument, error) {
 		return client.GetLastConfigRecovery(ctx, &emptypb.Empty{})
 	})
 	if err != nil {
-		return nil, E.Cause(err, "get last config recovery")
+		return "", E.Cause(err, "get last config recovery")
 	}
 	return document, nil
 }
@@ -1458,7 +1466,7 @@ func (c *CommandClient) StartNetworkQualityTest(configURL string, outboundTag st
 				if event.Error != "" {
 					handler.OnError(event.Error)
 				} else {
-					handler.OnResult(&NetworkQualityResult{
+					handler.OnResult(NetworkQualityResult{
 						DownloadCapacity:         event.DownloadCapacity,
 						UploadCapacity:           event.UploadCapacity,
 						DownloadRPM:              event.DownloadRPM,
@@ -1531,7 +1539,7 @@ func (c *CommandClient) StartSTUNTest(server string, outboundTag string, handler
 				if event.Error != "" {
 					handler.OnError(event.Error)
 				} else {
-					handler.OnResult(&STUNTestResult{
+					handler.OnResult(STUNTestResult{
 						ExternalAddr:     event.ExternalAddr,
 						LatencyMs:        event.LatencyMs,
 						NATMapping:       event.NatMapping,
@@ -1548,7 +1556,7 @@ func (c *CommandClient) StartSTUNTest(server string, outboundTag string, handler
 	return session, nil
 }
 
-func subscribeStatus[T any](c *CommandClient, session *streamSession, name string, start func(context.Context, daemon.StartedServiceClient) (grpc.ServerStreamingClient[T], error), onUpdate func(*T), onError func(string)) error {
+func subscribeStatus[T any](c *CommandClient, session *streamSession, name string, optional bool, start func(context.Context, daemon.StartedServiceClient) (grpc.ServerStreamingClient[T], error), onUpdate func(*T), onError func(string)) error {
 	client, parentCtx, lease, err := c.getClientForCallWithLease()
 	if err != nil {
 		return E.Cause(err, "subscribe ", name)
@@ -1584,7 +1592,7 @@ func subscribeStatus[T any](c *CommandClient, session *streamSession, name strin
 				if session.ctx.Err() != nil {
 					return
 				}
-				if status.Code(recvErr) == codes.NotFound || status.Code(recvErr) == codes.Unavailable {
+				if optional && (status.Code(recvErr) == codes.NotFound || status.Code(recvErr) == codes.Unavailable) {
 					return
 				}
 				onError(E.Cause(recvErr, name, " recv").Error())
@@ -1598,7 +1606,7 @@ func subscribeStatus[T any](c *CommandClient, session *streamSession, name strin
 
 func (c *CommandClient) SubscribeTailscaleStatus(handler TailscaleStatusHandler) (*TailscaleStatusSubscription, error) {
 	session := new(TailscaleStatusSubscription)
-	err := subscribeStatus(c, &session.streamSession, "tailscale status", func(ctx context.Context, client daemon.StartedServiceClient) (grpc.ServerStreamingClient[daemon.TailscaleStatusUpdate], error) {
+	err := subscribeStatus(c, &session.streamSession, "tailscale status", true, func(ctx context.Context, client daemon.StartedServiceClient) (grpc.ServerStreamingClient[daemon.TailscaleStatusUpdate], error) {
 		return client.SubscribeTailscaleStatus(ctx, &emptypb.Empty{})
 	}, func(update *daemon.TailscaleStatusUpdate) {
 		handler.OnStatusUpdate(tailscaleStatusUpdateFromGRPC(update))
@@ -1611,7 +1619,7 @@ func (c *CommandClient) SubscribeTailscaleStatus(handler TailscaleStatusHandler)
 
 func (c *CommandClient) SubscribeUSBIPServerStatus(handler USBIPServerStatusHandler) (*USBIPServerStatusSubscription, error) {
 	session := new(USBIPServerStatusSubscription)
-	err := subscribeStatus(c, &session.streamSession, "usbip server status", func(ctx context.Context, client daemon.StartedServiceClient) (grpc.ServerStreamingClient[daemon.USBIPServerStatusUpdate], error) {
+	err := subscribeStatus(c, &session.streamSession, "usbip server status", true, func(ctx context.Context, client daemon.StartedServiceClient) (grpc.ServerStreamingClient[daemon.USBIPServerStatusUpdate], error) {
 		return client.SubscribeUSBIPServerStatus(ctx, &emptypb.Empty{})
 	}, func(update *daemon.USBIPServerStatusUpdate) {
 		handler.OnStatusUpdate(usbipServerStatusUpdateFromGRPC(update))
@@ -1624,7 +1632,7 @@ func (c *CommandClient) SubscribeUSBIPServerStatus(handler USBIPServerStatusHand
 
 func (c *CommandClient) SubscribeOpenConnectStatus(handler OpenConnectStatusHandler) (*OpenConnectStatusSubscription, error) {
 	session := new(OpenConnectStatusSubscription)
-	err := subscribeStatus(c, &session.streamSession, "openconnect status", func(ctx context.Context, client daemon.StartedServiceClient) (grpc.ServerStreamingClient[daemon.OpenConnectStatusUpdate], error) {
+	err := subscribeStatus(c, &session.streamSession, "openconnect status", true, func(ctx context.Context, client daemon.StartedServiceClient) (grpc.ServerStreamingClient[daemon.OpenConnectStatusUpdate], error) {
 		return client.SubscribeOpenConnectStatus(ctx, &emptypb.Empty{})
 	}, func(update *daemon.OpenConnectStatusUpdate) {
 		handler.OnStatusUpdate(openConnectStatusUpdateFromGRPC(update))
@@ -1635,27 +1643,23 @@ func (c *CommandClient) SubscribeOpenConnectStatus(handler OpenConnectStatusHand
 	return session, nil
 }
 
-func (c *CommandClient) SubmitOpenConnectAuthResponse(endpointTag string, challengeID string, response *OpenConnectAuthResponse) error {
-	submission := &daemon.OpenConnectAuthResponseSubmission{
+func (c *CommandClient) SubmitOpenConnectAuthFormResponse(endpointTag string, challengeID string, values []OpenConnectFormValue) error {
+	return c.submitOpenConnectAuthResponse(&daemon.OpenConnectAuthResponseSubmission{
 		EndpointTag: endpointTag,
 		ChallengeID: challengeID,
-	}
-	if response.formValues != nil {
-		submission.Response = &daemon.OpenConnectAuthResponseSubmission_Form{Form: &daemon.OpenConnectAuthFormResponse{
-			Values: response.formValues.values,
-		}}
-	}
-	if response.browserResult != nil {
-		submission.Response = &daemon.OpenConnectAuthResponseSubmission_Browser{Browser: &daemon.OpenConnectBrowserResult{
-			FinalURL: response.browserResult.FinalURL,
-			Cookies: common.Map(response.browserResult.cookies, func(cookie openConnectBrowserCookie) *daemon.OpenConnectBrowserCookie {
-				return &daemon.OpenConnectBrowserCookie{Name: cookie.Name, Value: cookie.Value}
-			}),
-			Headers: common.Map(response.browserResult.headers, func(header openConnectBrowserHeader) *daemon.OpenConnectBrowserHeader {
-				return &daemon.OpenConnectBrowserHeader{Name: header.Name, Values: header.Values}
-			}),
-		}}
-	}
+		Response:    &daemon.OpenConnectAuthResponseSubmission_Form{Form: openConnectFormResponseToProto(values)},
+	})
+}
+
+func (c *CommandClient) SubmitOpenConnectBrowserAuthResponse(endpointTag string, challengeID string, result OpenConnectBrowserResult) error {
+	return c.submitOpenConnectAuthResponse(&daemon.OpenConnectAuthResponseSubmission{
+		EndpointTag: endpointTag,
+		ChallengeID: challengeID,
+		Response:    &daemon.OpenConnectAuthResponseSubmission_Browser{Browser: result.toProto()},
+	})
+}
+
+func (c *CommandClient) submitOpenConnectAuthResponse(submission *daemon.OpenConnectAuthResponseSubmission) error {
 	_, err := callWithResult(c, func(ctx context.Context, client daemon.StartedServiceClient) (*emptypb.Empty, error) {
 		return client.SubmitOpenConnectAuthResponse(ctx, submission)
 	})
@@ -1680,7 +1684,7 @@ func (c *CommandClient) CancelOpenConnectAuthChallenge(endpointTag string, chall
 
 func (c *CommandClient) SubscribeOpenVPNStatus(handler OpenVPNStatusHandler) (*OpenVPNStatusSubscription, error) {
 	session := new(OpenVPNStatusSubscription)
-	err := subscribeStatus(c, &session.streamSession, "openvpn status", func(ctx context.Context, client daemon.StartedServiceClient) (grpc.ServerStreamingClient[daemon.OpenVPNStatusUpdate], error) {
+	err := subscribeStatus(c, &session.streamSession, "openvpn status", true, func(ctx context.Context, client daemon.StartedServiceClient) (grpc.ServerStreamingClient[daemon.OpenVPNStatusUpdate], error) {
 		return client.SubscribeOpenVPNStatus(ctx, &emptypb.Empty{})
 	}, func(update *daemon.OpenVPNStatusUpdate) {
 		handler.OnStatusUpdate(openVPNStatusUpdateFromGRPC(update))
@@ -1693,11 +1697,11 @@ func (c *CommandClient) SubscribeOpenVPNStatus(handler OpenVPNStatusHandler) (*O
 
 func (c *CommandClient) SubscribeIKEv2Status(handler IKEv2StatusHandler) (*IKEv2StatusSubscription, error) {
 	session := new(IKEv2StatusSubscription)
-	err := subscribeStatus(c, &session.streamSession, "ikev2 status", func(ctx context.Context, client daemon.StartedServiceClient) (grpc.ServerStreamingClient[daemon.IKEv2StatusUpdate], error) {
+	err := subscribeStatus(c, &session.streamSession, "ikev2 status", true, func(ctx context.Context, client daemon.StartedServiceClient) (grpc.ServerStreamingClient[daemon.IKEv2StatusUpdate], error) {
 		return client.SubscribeIKEv2Status(ctx, &emptypb.Empty{})
 	}, func(update *daemon.IKEv2StatusUpdate) {
-		handler.OnStatusUpdate(&IKEv2StatusUpdate{
-			endpoints: common.Map(update.Endpoints, ikev2EndpointStatusFromGRPC),
+		handler.OnStatusUpdate(IKEv2StatusUpdate{
+			Endpoints: common.Map(update.Endpoints, ikev2EndpointStatusFromGRPC),
 		})
 	}, handler.OnError)
 	if err != nil {
@@ -1899,7 +1903,7 @@ func (c *CommandClient) StartTailscaleSSHSession(opts *TailscaleSSHOptions, hand
 			Rows:         opts.Rows,
 			WidthPixels:  opts.WidthPixels,
 			HeightPixels: opts.HeightPixels,
-			HostKeys:     iteratorToArray[string](opts.HostKeys),
+			HostKeys:     opts.HostKeys,
 			ForwardAgent: opts.ForwardAgent,
 		}},
 	})
@@ -2045,7 +2049,7 @@ func (c *CommandClient) ProvideUSBDevices(handler USBProviderHandler) (*USBProvi
 
 func (c *CommandClient) SubscribeTaildropInbox(endpointTag string, handler TaildropInboxHandler) (*TaildropInboxSubscription, error) {
 	session := new(TaildropInboxSubscription)
-	err := subscribeStatus(c, &session.streamSession, "taildrop inbox", func(ctx context.Context, client daemon.StartedServiceClient) (grpc.ServerStreamingClient[daemon.TaildropInbox], error) {
+	err := subscribeStatus(c, &session.streamSession, "taildrop inbox", true, func(ctx context.Context, client daemon.StartedServiceClient) (grpc.ServerStreamingClient[daemon.TaildropInbox], error) {
 		return client.SubscribeTaildropInbox(ctx, &daemon.SubscribeTaildropInboxRequest{EndpointTag: endpointTag})
 	}, func(update *daemon.TaildropInbox) {
 		handler.OnInboxUpdate(taildropInboxFromGRPC(update))
@@ -2056,7 +2060,7 @@ func (c *CommandClient) SubscribeTaildropInbox(endpointTag string, handler Taild
 	return session, nil
 }
 
-func (c *CommandClient) SendTaildropFiles(options *TaildropSendOptions, handler TaildropSendHandler) (*TaildropSendSession, error) {
+func (c *CommandClient) SendTaildropFiles(options TaildropSendOptions, handler TaildropSendHandler) (*TaildropSendSession, error) {
 	client, parentCtx, lease, err := c.getClientForCallWithLease()
 	if err != nil {
 		return nil, E.Cause(err, "send taildrop files")
@@ -2080,7 +2084,12 @@ func (c *CommandClient) SendTaildropFiles(options *TaildropSendOptions, handler 
 		Message: &daemon.TaildropSendClientMessage_Start{Start: &daemon.TaildropSendStart{
 			EndpointTag:  options.EndpointTag,
 			PeerStableID: options.PeerStableID,
-			Files:        options.files,
+			Files: common.Map(options.Files, func(file TaildropOutgoingFile) *daemon.TaildropOutgoingFile {
+				return &daemon.TaildropOutgoingFile{
+					Name: file.Name,
+					Size: file.Size,
+				}
+			}),
 		}},
 	})
 	if sendErr != nil {

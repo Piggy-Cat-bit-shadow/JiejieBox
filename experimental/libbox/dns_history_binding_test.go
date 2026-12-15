@@ -57,36 +57,36 @@ func TestTheCommandServerExposesTheDNSHistory(t *testing.T) {
 
 	enabled, err := server.DNSHistoryEnable(`{"maxEntries":16,"maxBytes":65536,"ttlMs":60000}`)
 	require.NoError(t, err)
-	require.Contains(t, enabled.Value, `"enabled":true`)
+	require.Contains(t, enabled, `"enabled":true`)
 
 	// An enabled history with no traffic answers with a well-formed empty envelope; the error
 	// above must not leak into the enabled state.
 	encoded, err := server.DNSHistoryQuery("")
 	require.NoError(t, err)
-	result := decodeDNSHistoryQuery(t, encoded.Value)
+	result := decodeDNSHistoryQuery(t, encoded)
 	require.Empty(t, result.Records)
 	require.Equal(t, 0, result.Stats.Entries)
 
 	// A paginated read is the same window with a budget.
 	encoded, err = server.DNSHistoryQuery(`{"limit":4,"maxBytes":1024}`)
 	require.NoError(t, err)
-	require.Empty(t, decodeDNSHistoryQuery(t, encoded.Value).Records)
+	require.Empty(t, decodeDNSHistoryQuery(t, encoded).Records)
 
 	stats, err := server.DNSHistoryStats()
 	require.NoError(t, err)
-	require.Contains(t, stats.Value, `"entries":0`)
-	require.Contains(t, stats.Value, `"bytes":`)
+	require.Contains(t, stats, `"entries":0`)
+	require.Contains(t, stats, `"bytes":`)
 
 	top, err := server.DNSHistoryTopK("transport", 3)
 	require.NoError(t, err)
-	require.True(t, stdjson.Valid([]byte(top.Value)), "top-k envelope is JSON: %s", top.Value)
-	require.Contains(t, top.Value, `"field":"transport"`)
+	require.True(t, stdjson.Valid([]byte(top)), "top-k envelope is JSON: %s", top)
+	require.Contains(t, top, `"field":"transport"`)
 	_, err = server.DNSHistoryTopK("bogus", 3)
 	require.Error(t, err, "an unknown aggregation field is refused")
 
 	cleared, err := server.DNSHistoryClear()
 	require.NoError(t, err)
-	require.Contains(t, cleared.Value, `"cleared":`)
+	require.Contains(t, cleared, `"cleared":`)
 
 	require.NoError(t, server.DNSHistoryDisable())
 	_, err = server.DNSHistoryQuery("")
@@ -97,7 +97,7 @@ func TestTheCommandServerExposesTheDNSHistory(t *testing.T) {
 	require.NoError(t, err)
 	encoded, err = server.DNSHistoryQuery("")
 	require.NoError(t, err)
-	require.Empty(t, decodeDNSHistoryQuery(t, encoded.Value).Records)
+	require.Empty(t, decodeDNSHistoryQuery(t, encoded).Records)
 }
 
 // TestADisabledCommandServerIsAnError keeps the binding's nil/stopped path honest.

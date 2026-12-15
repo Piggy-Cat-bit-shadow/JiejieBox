@@ -31,7 +31,7 @@ func TestARemovedFieldIsReportedWithTheCoresOwnMessage(t *testing.T) {
 
 	analysis, err := AnalyzeConfig(document)
 	require.Error(t, err, "a removed field must fail the parse, not vanish silently")
-	require.Nil(t, analysis, "a failed parse carries no partial document")
+	require.Empty(t, analysis, "a failed parse carries no partial document")
 	require.Contains(t, err.Error(), "deprecated",
 		"the message must come from the core's decoder, so a client reports the migration the core reports")
 	require.Contains(t, err.Error(), "route options",
@@ -48,7 +48,7 @@ func TestAnOrdinaryDirectOutboundStillAnalyses(t *testing.T) {
 	}`
 	analysis, err := AnalyzeConfig(document)
 	require.NoError(t, err)
-	require.NotNil(t, analysis)
-	require.Contains(t, analysis.Value, `"parsed":true`)
-	require.Contains(t, analysis.Value, `"outbounds":1`)
+	require.NotEmpty(t, analysis)
+	require.Contains(t, analysis, `"parsed":true`)
+	require.Contains(t, analysis, `"outbounds":1`)
 }

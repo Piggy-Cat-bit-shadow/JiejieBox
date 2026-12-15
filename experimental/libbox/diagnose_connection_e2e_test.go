@@ -152,7 +152,7 @@ func runDiagnoseTest(t *testing.T, server *CommandServer, root, network, target 
 	require.NoError(t, err)
 	require.NotNil(t, boxed)
 	var report connectionTestReport
-	require.NoError(t, json.Unmarshal([]byte(boxed.Value), &report), "report: %s", boxed.Value)
+	require.NoError(t, json.Unmarshal([]byte(boxed), &report), "report: %s", boxed)
 	return report
 }
 

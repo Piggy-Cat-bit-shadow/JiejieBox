@@ -62,9 +62,8 @@ func newTestConnections(events ...*ConnectionEvent) *Connections {
 // rowsByState returns the ids visible under a state and, for the closed ones, their ClosedAt.
 func rowsByState(connections *Connections, state int32) (ids []string, closedAt int64) {
 	connections.FilterState(state)
-	iterator := connections.Iterator()
-	for iterator.HasNext() {
-		connection := iterator.Next()
+	page := connections.Query(state, ConnectionSortByDate, "", 0)
+	for _, connection := range page.Items {
 		ids = append(ids, connection.ID)
 		if connection.ClosedAt != 0 {
 			closedAt = connection.ClosedAt
@@ -293,18 +292,12 @@ func TestTheBaselineRebuildsTheClientMap(t *testing.T) {
 		Reset:  true,
 		events: []*ConnectionEvent{{Type: ConnectionEventNew, ID: "stale", Connection: &Connection{ID: "stale"}}},
 	})
-	countBefore := 0
-	iterator := connections.Iterator()
-	for iterator.HasNext() {
-		iterator.Next()
-		countBefore++
-	}
-	require.Equal(t, 1, countBefore)
+	require.Len(t, connections.Query(ConnectionStateAll, ConnectionSortByDate, "", 0).Items, 1)
 
 	// A reconnect delivers an EMPTY first batch (a box with no connections), which must still be a
 	// baseline: the stale row is gone instead of being carried into the new session.
 	baseline, _ := connectionEventsForDelivery(&daemon.ConnectionEvents{}, true)
 	connections.ApplyEvents(baseline)
-	iterator = connections.Iterator()
-	require.False(t, iterator.HasNext(), "a baseline clears the rows from the previous subscription")
+	require.Empty(t, connections.Query(ConnectionStateAll, ConnectionSortByDate, "", 0).Items,
+		"a baseline clears the rows from the previous subscription")
 }

@@ -83,7 +83,7 @@ func TestAMultiPartSnapshotIsAppliedOnlyWhenComplete(t *testing.T) {
 	})
 	connections := NewConnections()
 	handler := &countingHandler{connections: connections}
-	client := NewCommandClient(handler, &CommandClientOptions{commands: []int32{CommandConnections}})
+	client := NewCommandClient(handler, CommandClientOptions{Commands: []int32{CommandConnections}})
 	t.Cleanup(func() { _ = client.Disconnect() })
 	require.NoError(t, client.connect(dialTestServer(address)))
 
@@ -115,7 +115,7 @@ func TestAnInterruptedSnapshotIsNotABaseline(t *testing.T) {
 	})
 	connections := NewConnections()
 	handler := &countingHandler{connections: connections}
-	client := NewCommandClient(handler, &CommandClientOptions{commands: []int32{CommandConnections}})
+	client := NewCommandClient(handler, CommandClientOptions{Commands: []int32{CommandConnections}})
 	t.Cleanup(func() { _ = client.Disconnect() })
 	require.NoError(t, client.connect(dialTestServer(address)))
 
@@ -145,7 +145,7 @@ func TestAMissingSnapshotPartForcesAResync(t *testing.T) {
 	})
 	connections := NewConnections()
 	handler := &countingHandler{connections: connections}
-	client := NewCommandClient(handler, &CommandClientOptions{commands: []int32{CommandConnections}})
+	client := NewCommandClient(handler, CommandClientOptions{Commands: []int32{CommandConnections}})
 	t.Cleanup(func() { _ = client.Disconnect() })
 	require.NoError(t, client.connect(dialTestServer(address)))
 
@@ -176,7 +176,7 @@ func TestAnIncrementInsideASnapshotForcesAResync(t *testing.T) {
 	})
 	connections := NewConnections()
 	handler := &countingHandler{connections: connections}
-	client := NewCommandClient(handler, &CommandClientOptions{commands: []int32{CommandConnections}})
+	client := NewCommandClient(handler, CommandClientOptions{Commands: []int32{CommandConnections}})
 	t.Cleanup(func() { _ = client.Disconnect() })
 	require.NoError(t, client.connect(dialTestServer(address)))
 

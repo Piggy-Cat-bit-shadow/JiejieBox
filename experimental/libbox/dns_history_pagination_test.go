@@ -267,9 +267,9 @@ func TestACroppedFieldIsValidUTF8(t *testing.T) {
 	for _, budget := range []int{1024, 2048, 4096} {
 		boxed, queryErr := server.DNSHistoryQuery(fmt.Sprintf(`{"maxBytes":%d}`, budget))
 		require.NoError(t, queryErr)
-		require.LessOrEqual(t, len(boxed.Value), budget)
-		require.True(t, utf8.ValidString(boxed.Value), "the binding must hand the platform valid UTF-8")
-		require.Contains(t, boxed.Value, "拒绝", "the crop keeps the head of the field")
+		require.LessOrEqual(t, len(boxed), budget)
+		require.True(t, utf8.ValidString(boxed), "the binding must hand the platform valid UTF-8")
+		require.Contains(t, boxed, "拒绝", "the crop keeps the head of the field")
 	}
 }
 
@@ -300,7 +300,7 @@ func TestRetentionOptionsKeepTheirOwnContract(t *testing.T) {
 	// Top-k over an expired window is empty and still bounded.
 	top, err := server.DNSHistoryTopK("transport", 1000)
 	require.NoError(t, err)
-	require.Contains(t, top.Value, `"entries":[]`)
+	require.Contains(t, top, `"entries":[]`)
 	_, err = server.DNSHistoryTopK("not-a-field", 3)
 	require.Error(t, err)
 

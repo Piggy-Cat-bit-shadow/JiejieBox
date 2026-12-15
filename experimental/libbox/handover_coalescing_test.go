@@ -232,7 +232,7 @@ func TestHandoverRestorationAfterTheSameInterfaceIsNotSwallowed(t *testing.T) {
 // does unless the configuration says otherwise, which is the requirement: metering may inform policy,
 // it must not silently move traffic.
 func TestNetworkInterfaceExpensiveAndConstrainedHaveAndroidSources(t *testing.T) {
-	platform := &meteredPlatformInterface{interfaces: []*NetworkInterface{
+	platform := &meteredPlatformInterface{interfaces: []NetworkInterface{
 		{Index: 3, Name: "wlan0", Type: InterfaceTypeWIFI, Metered: false},
 		{Index: 7, Name: "rmnet0", Type: InterfaceTypeCellular, Metered: true},
 	}}
@@ -289,11 +289,11 @@ func TestMeteredDefaultDoesNotChangeTheNetworkEnvironment(t *testing.T) {
 // makes any other call a visible panic rather than a silent zero value.
 type meteredPlatformInterface struct {
 	PlatformInterface
-	interfaces []*NetworkInterface
+	interfaces []NetworkInterface
 }
 
-func (p *meteredPlatformInterface) GetInterfaces() (NetworkInterfaceIterator, error) {
-	return newIterator(p.interfaces), nil
+func (p *meteredPlatformInterface) GetInterfaces() ([]NetworkInterface, error) {
+	return p.interfaces, nil
 }
 
 // interfaceTypeAssertion keeps the embedded-interface trick from silently changing if the platform

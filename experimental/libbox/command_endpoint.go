@@ -310,19 +310,19 @@ type commandServerProbe struct {
 //
 // This is a capability the Apple client needs to stop treating a dead control channel as a generic
 // error: see docs/fork/ios-command-client-state.md for the contract and the minimum UI change.
-func (c *CommandClient) ProbeCommandServer() *StringBox {
+func (c *CommandClient) ProbeCommandServer() string {
 	endpoint := currentCommandEndpoint()
 	if c != nil && c.remote != nil {
-		return wrapString(marshalCommandServerProbe(commandServerProbe{
+		return marshalCommandServerProbe(commandServerProbe{
 			State:  CommandServerStateUnknown.string(),
 			Detail: "remote daemon",
-		}))
+		})
 	}
 	if endpoint.network == "" {
-		return wrapString(marshalCommandServerProbe(commandServerProbe{
+		return marshalCommandServerProbe(commandServerProbe{
 			State:  CommandServerStateUnknown.string(),
 			Detail: "transport has no probatory address",
-		}))
+		})
 	}
 	listening, definitive := endpoint.probe()
 	state := CommandServerStateUnknown
@@ -337,10 +337,10 @@ func (c *CommandClient) ProbeCommandServer() *StringBox {
 			state = CommandServerStateNotRunning
 		}
 	}
-	return wrapString(marshalCommandServerProbe(commandServerProbe{
+	return marshalCommandServerProbe(commandServerProbe{
 		State:  state.string(),
 		Detail: detail,
-	}))
+	})
 }
 
 // marshalCommandServerProbe encodes the probe document. The struct is fixed and local, so a marshal

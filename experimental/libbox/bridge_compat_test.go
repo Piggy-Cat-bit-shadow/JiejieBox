@@ -18,8 +18,8 @@ import (
 
 // O06 — the cross-language boundary and the old/new version contract.
 //
-// The gomobile surface itself is pinned by gomobile_surface_test.go (no new
-// pointer-bearing result frames). What this file adds is the behaviour on that
+// The FFI surface itself is pinned by the generated bindings and the value-type
+// API (no StringBox/iterator wrappers). What this file adds is the behaviour on that
 // boundary and the two version directions:
 //
 //   - typed-nil: a nil *CommandServer reached through the bound type must return
@@ -60,7 +60,7 @@ func bridgeTestClient(t *testing.T, address string) *CommandClient {
 		grpc.WithUnaryInterceptor(unaryClientAuthInterceptor),
 	)
 	require.NoError(t, err)
-	client := NewCommandClient(nil, &CommandClientOptions{})
+	client := NewCommandClient(nil, CommandClientOptions{})
 	client.grpcConn = connection
 	client.grpcClient = daemon.NewStartedServiceClient(connection)
 	t.Cleanup(func() {
@@ -77,18 +77,18 @@ func TestExplainPathOnANilServerReturnsAnError(t *testing.T) {
 	var nilServer *CommandServer
 	explanation, err := nilServer.ExplainPath("proxy", "tcp")
 	require.Error(t, err)
-	require.Nil(t, explanation, "an error must not carry a result object")
+	require.Empty(t, explanation, "an error must not carry a result object")
 	require.Contains(t, err.Error(), "not started")
 
 	// The same pointer behind the interface the platform holds: still a nil
 	// receiver, not a typed-nil panic.
 	type explainer interface {
-		ExplainPath(root string, network string) (*StringBox, error)
+		ExplainPath(root string, network string) (string, error)
 	}
 	var asInterface explainer = nilServer
 	explanation, err = asInterface.ExplainPath("proxy", "tcp")
 	require.Error(t, err)
-	require.Nil(t, explanation)
+	require.Empty(t, explanation)
 }
 
 // TestAnalyzeConfigKeepsTheErrorInspectable pins nil-success plus the error
@@ -103,7 +103,7 @@ func TestExplainPathOnANilServerReturnsAnError(t *testing.T) {
 func TestAnalyzeConfigKeepsTheErrorInspectable(t *testing.T) {
 	analysis, err := AnalyzeConfig(`{"inbounds": "not-an-array"}`)
 	require.Error(t, err)
-	require.Nil(t, analysis, "an error must not carry a partial result (nil-success semantics)")
+	require.Empty(t, analysis, "an error must not carry a partial result (nil-success semantics)")
 	cause := errors.Unwrap(err)
 	require.NotNil(t, cause, "the boundary must keep the error chain (Unwrap) instead of stringifying it: %v", err)
 	require.Contains(t, cause.Error(), "inbounds", "the chain must still name the failing field: %v", cause)

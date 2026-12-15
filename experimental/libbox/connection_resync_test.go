@@ -113,17 +113,17 @@ func (h *resyncRecordingHandler) snapshotBatches() []*ConnectionEvents {
 	return append([]*ConnectionEvents(nil), h.batches...)
 }
 
-func (h *resyncRecordingHandler) Connected()                        {}
-func (h *resyncRecordingHandler) Disconnected(string)               {}
-func (h *resyncRecordingHandler) SetDefaultLogLevel(int32)          {}
-func (h *resyncRecordingHandler) ClearLogs()                        {}
-func (h *resyncRecordingHandler) WriteLogs(LogIterator)             {}
-func (h *resyncRecordingHandler) WriteStatus(*StatusMessage)        {}
-func (h *resyncRecordingHandler) WriteGroups(OutboundGroupIterator) {}
-func (h *resyncRecordingHandler) WriteOutbounds(OutboundGroupItemIterator) {
+func (h *resyncRecordingHandler) Connected()                  {}
+func (h *resyncRecordingHandler) Disconnected(string)         {}
+func (h *resyncRecordingHandler) SetDefaultLogLevel(int32)    {}
+func (h *resyncRecordingHandler) ClearLogs()                  {}
+func (h *resyncRecordingHandler) WriteLogs([]LogEntry)        {}
+func (h *resyncRecordingHandler) WriteStatus(StatusMessage)   {}
+func (h *resyncRecordingHandler) WriteGroups([]OutboundGroup) {}
+func (h *resyncRecordingHandler) WriteOutbounds([]OutboundGroupItem) {
 }
-func (h *resyncRecordingHandler) InitializeClashMode(StringIterator, string) {}
-func (h *resyncRecordingHandler) UpdateClashMode(string)                     {}
+func (h *resyncRecordingHandler) InitializeClashMode([]string, string) {}
+func (h *resyncRecordingHandler) UpdateClashMode(string)               {}
 
 func TestTheClientResubscribesWhenAnIncrementIsLost(t *testing.T) {
 	daemonServer := &resyncDaemon{}
@@ -133,7 +133,7 @@ func TestTheClientResubscribesWhenAnIncrementIsLost(t *testing.T) {
 
 	connections := NewConnections()
 	handler := &resyncRecordingHandler{connections: connections}
-	client := NewCommandClient(handler, &CommandClientOptions{commands: []int32{CommandConnections}})
+	client := NewCommandClient(handler, CommandClientOptions{Commands: []int32{CommandConnections}})
 	t.Cleanup(func() { _ = client.Disconnect() })
 	require.NoError(t, client.connect(dialTestServer(address)))
 
@@ -210,7 +210,7 @@ func TestAnOldDaemonKeepsTheExistingBehaviour(t *testing.T) {
 
 	connections := NewConnections()
 	handler := &resyncRecordingHandler{connections: connections}
-	client := NewCommandClient(handler, &CommandClientOptions{commands: []int32{CommandConnections}})
+	client := NewCommandClient(handler, CommandClientOptions{Commands: []int32{CommandConnections}})
 	t.Cleanup(func() { _ = client.Disconnect() })
 	require.NoError(t, client.connect(dialTestServer(address)))
 

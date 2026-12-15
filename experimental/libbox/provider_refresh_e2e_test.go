@@ -73,6 +73,6 @@ func TestRefreshProvidersEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, boxed)
 	require.Greater(t, requests.Load(), before, "the manual refresh must reach the provider's document server")
-	require.Contains(t, boxed.Value, `"tag":"p"`)
-	require.Contains(t, boxed.Value, `"status":"published"`, "a fetched document is reported as published")
+	require.Contains(t, boxed, `"tag":"p"`)
+	require.Contains(t, boxed, `"status":"published"`, "a fetched document is reported as published")
 }

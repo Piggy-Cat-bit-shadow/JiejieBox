@@ -31,16 +31,16 @@ func TestFormatConfigPreservesProtocolFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FormatConfig: %v", err)
 	}
-	if !strings.Contains(formatted.Value, `"server_port": 443`) {
-		t.Fatalf("format dropped the VLESS server_port:\n%s", formatted.Value)
+	if !strings.Contains(formatted, `"server_port": 443`) {
+		t.Fatalf("format dropped the VLESS server_port:\n%s", formatted)
 	}
-	if !strings.Contains(formatted.Value, `"server_port": 8443`) {
-		t.Fatalf("format dropped the VMess server_port:\n%s", formatted.Value)
+	if !strings.Contains(formatted, `"server_port": 8443`) {
+		t.Fatalf("format dropped the VMess server_port:\n%s", formatted)
 	}
-	if strings.Contains(formatted.Value, `"server_port": 0`) {
-		t.Fatalf("format wrote a zero server_port:\n%s", formatted.Value)
+	if strings.Contains(formatted, `"server_port": 0`) {
+		t.Fatalf("format wrote a zero server_port:\n%s", formatted)
 	}
-	if strings.Contains(formatted.Value, `"security"`) {
-		t.Fatalf("format wrote an empty VMess security:\n%s", formatted.Value)
+	if strings.Contains(formatted, `"security"`) {
+		t.Fatalf("format wrote an empty VMess security:\n%s", formatted)
 	}
 }

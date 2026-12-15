@@ -20,7 +20,7 @@ func startControlServerForLease(t *testing.T, implementation *controlStubStarted
 	t.Helper()
 	server := startControlServer(t, 0, implementation)
 	useControlServerPort(t, server.port)
-	return server, NewCommandClient(nil, nil)
+	return server, NewCommandClient(nil, CommandClientOptions{})
 }
 
 // requireEndpointDead waits until the endpoint is definitively unreachable, which is the state a probe
@@ -193,7 +193,7 @@ func TestAFinishedStandaloneCallCannotCloseANewerConnection(t *testing.T) {
 func TestProbeCommandServerDoesNotClaimHistory(t *testing.T) {
 	port := freePort(t)
 	useControlServerPort(t, port)
-	client := NewCommandClient(nil, nil)
+	client := NewCommandClient(nil, CommandClientOptions{})
 
 	probe := decodeCommandServerProbe(t, client.ProbeCommandServer())
 	require.Equal(t, "notRunning", probe.State)

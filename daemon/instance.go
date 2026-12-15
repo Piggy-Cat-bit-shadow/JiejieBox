@@ -347,6 +347,10 @@ func (i *Instance) Box() *box.Box {
 	return i.instance
 }
 
+func (i *Instance) Context() context.Context {
+	return i.ctx
+}
+
 func (i *Instance) PauseManager() pause.Manager {
 	return i.pauseManager
 }

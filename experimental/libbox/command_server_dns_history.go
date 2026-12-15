@@ -5,7 +5,7 @@ package libbox
 // The bounded history and its router-level entry already exist (EnableHistory/QueryHistory/
 // HistoryStats/ClearHistory). What was missing is a consumer surface, and there are two: the daemon
 // gRPC service, whose methods need proto fields and generated code (integration window), and
-// gomobile, which binds Go directly. This file is the gomobile registration: the same management
+// sing-ffi, which binds Go values directly. This file is the bound registration: the same management
 // calls, with JSON strings crossing the binding - the shape ConnectionTest and ExplainPath already
 // use - so a client can read, page, aggregate and clear the history without a wire change.
 //
@@ -169,15 +169,15 @@ func dnsHistoryStatsFields(stats dns.HistoryStats, dropped uint64) commandServer
 // optionsJSON is `{"maxEntries":N,"maxBytes":N,"ttlMs":N}`; empty or partial fields take the
 // history's defaults. A second call returns the same ring rather than replacing it, so two consumers
 // on the platform share one window.
-func (s *CommandServer) DNSHistoryEnable(optionsJSON string) (*StringBox, error) {
+func (s *CommandServer) DNSHistoryEnable(optionsJSON string) (string, error) {
 	routeRouter, err := s.dnsHistoryRouter()
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	var options commandServerDNSHistoryOptions
 	if optionsJSON != "" {
 		if err = stdjson.Unmarshal([]byte(optionsJSON), &options); err != nil {
-			return nil, E.Cause(err, "parse dns history options")
+			return "", E.Cause(err, "parse dns history options")
 		}
 	}
 	historyOptions := dns.HistoryOptions{
@@ -188,9 +188,9 @@ func (s *CommandServer) DNSHistoryEnable(optionsJSON string) (*StringBox, error)
 		historyOptions.TTL = timeMilliseconds(options.TTLMilliseconds)
 	}
 	if _, err = routeRouter.EnableDNSHistory(historyOptions); err != nil {
-		return nil, err
+		return "", err
 	}
-	return wrapString(marshalBindingJSON(commandServerDNSHistoryEnableResult{Enabled: true})), nil
+	return marshalBindingJSON(commandServerDNSHistoryEnableResult{Enabled: true}), nil
 }
 
 // DNSHistoryDisable detaches the subscription and drops the ring. Idempotent.
@@ -218,15 +218,15 @@ func (s *CommandServer) DNSHistoryDisable() error {
 // cut. `nextSequence` is always the last sequence actually carried, so passing it back as `since`
 // resumes exactly after it. A page that stopped at the limit and a page that reached the end are
 // therefore distinguishable - which they are NOT by the record count alone.
-func (s *CommandServer) DNSHistoryQuery(queryJSON string) (*StringBox, error) {
+func (s *CommandServer) DNSHistoryQuery(queryJSON string) (string, error) {
 	routeRouter, err := s.dnsHistoryRouter()
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	var query commandServerDNSHistoryQuery
 	if queryJSON != "" {
 		if err = stdjson.Unmarshal([]byte(queryJSON), &query); err != nil {
-			return nil, E.Cause(err, "parse dns history query")
+			return "", E.Cause(err, "parse dns history query")
 		}
 	}
 	page, err := routeRouter.QueryDNSHistoryPage(dns.HistoryQuery{
@@ -237,7 +237,7 @@ func (s *CommandServer) DNSHistoryQuery(queryJSON string) (*StringBox, error) {
 		MaxBytes:  int(query.MaxBytes),
 	})
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	// The bus-side drop counter is not part of the ring snapshot: it is a monotonic total reported
 	// by the subscription, so it is read separately and presented as "by the time of this read".
@@ -245,7 +245,7 @@ func (s *CommandServer) DNSHistoryQuery(queryJSON string) (*StringBox, error) {
 	// it describes the same window as the records.
 	_, dropped, err := routeRouter.DNSHistoryStats()
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	result := commandServerDNSHistoryQueryResult{
 		Records: make([]commandServerDNSHistoryRecord, 0, len(page.Records)),
@@ -289,13 +289,13 @@ func (s *CommandServer) DNSHistoryQuery(queryJSON string) (*StringBox, error) {
 		// Only reachable if even an identity-only record does not fit the floor, which would mean
 		// the floor is below the envelope. Reporting it is better than a page that claims there is
 		// more to read while carrying no cursor to read it with.
-		return nil, E.New("dns history: the response budget cannot carry one record")
+		return "", E.New("dns history: the response budget cannot carry one record")
 	}
 	result.Truncated = truncated
 	if !fitDNSHistoryEnvelope(&result, page.Records, budget) {
-		return nil, E.New("dns history: the response budget cannot carry one record")
+		return "", E.New("dns history: the response budget cannot carry one record")
 	}
-	return wrapString(marshalBindingJSON(result)), nil
+	return marshalBindingJSON(result), nil
 }
 
 // fitDNSHistoryEnvelope makes the bytes that LEAVE the server fit the budget.
@@ -501,54 +501,54 @@ func truncateJSONField(value string, budget int) (string, bool) {
 }
 
 // DNSHistoryStats reports the history's accounting plus the bus-side drop count.
-func (s *CommandServer) DNSHistoryStats() (*StringBox, error) {
+func (s *CommandServer) DNSHistoryStats() (string, error) {
 	routeRouter, err := s.dnsHistoryRouter()
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	stats, dropped, err := routeRouter.DNSHistoryStats()
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	return wrapString(marshalBindingJSON(commandServerDNSHistoryStatsResult{
+	return marshalBindingJSON(commandServerDNSHistoryStatsResult{
 		Stats: dnsHistoryStatsFields(stats, dropped),
-	})), nil
+	}), nil
 }
 
 // DNSHistoryTopK aggregates the retained records by transport or source.
-func (s *CommandServer) DNSHistoryTopK(field string, limit int32) (*StringBox, error) {
+func (s *CommandServer) DNSHistoryTopK(field string, limit int32) (string, error) {
 	routeRouter, err := s.dnsHistoryRouter()
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	topField := dns.TopField(field)
 	switch topField {
 	case dns.TopFieldTransport, dns.TopFieldSource:
 	default:
-		return nil, E.New("dns history: unknown top-k field: ", field)
+		return "", E.New("dns history: unknown top-k field: ", field)
 	}
 	entries, err := routeRouter.DNSHistoryTopK(topField, int(limit))
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	result := commandServerDNSHistoryTopKResult{Field: string(topField), Entries: make([]commandServerDNSHistoryTopKEntry, 0, len(entries))}
 	for _, entry := range entries {
 		result.Entries = append(result.Entries, commandServerDNSHistoryTopKEntry{Value: entry.Value, Count: entry.Count})
 	}
-	return wrapString(marshalBindingJSON(result)), nil
+	return marshalBindingJSON(result), nil
 }
 
 // DNSHistoryClear empties the window and reports how many records it dropped.
-func (s *CommandServer) DNSHistoryClear() (*StringBox, error) {
+func (s *CommandServer) DNSHistoryClear() (string, error) {
 	routeRouter, err := s.dnsHistoryRouter()
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	cleared, err := routeRouter.ClearDNSHistory()
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	return wrapString(marshalBindingJSON(commandServerDNSHistoryClearResult{Cleared: cleared})), nil
+	return marshalBindingJSON(commandServerDNSHistoryClearResult{Cleared: cleared}), nil
 }
 
 // marshalBindingJSON encodes a binding result. A marshal failure cannot happen for these shapes

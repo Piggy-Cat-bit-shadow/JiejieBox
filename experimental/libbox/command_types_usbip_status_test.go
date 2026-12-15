@@ -15,9 +15,9 @@ func TestUSBIPServerStatusCarriesReadOnly(t *testing.T) {
 			{ServerTag: "dynamic", ReadOnly: false},
 		},
 	})
-	require.Len(t, update.servers, 2)
-	require.Equal(t, "static", update.servers[0].ServerTag)
-	require.True(t, update.servers[0].ReadOnly)
-	require.Equal(t, "dynamic", update.servers[1].ServerTag)
-	require.False(t, update.servers[1].ReadOnly)
+	require.Len(t, update.Servers, 2)
+	require.Equal(t, "static", update.Servers[0].ServerTag)
+	require.True(t, update.Servers[0].ReadOnly)
+	require.Equal(t, "dynamic", update.Servers[1].ServerTag)
+	require.False(t, update.Servers[1].ReadOnly)
 }

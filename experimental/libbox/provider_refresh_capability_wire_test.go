@@ -35,7 +35,7 @@ func TestAnOldDaemonAnswersAProviderRefreshWithACapabilityDocument(t *testing.T)
 		Reason    string `json:"reason"`
 		Results   []any  `json:"results"`
 	}
-	require.NoError(t, json.Unmarshal([]byte(document.Value), &decoded), document.Value)
+	require.NoError(t, json.Unmarshal([]byte(document), &decoded), document)
 	require.False(t, decoded.Supported)
 	require.Contains(t, decoded.Reason, "predates")
 	require.Empty(t, decoded.Results, "the capability answer must not look like a report with no providers")
@@ -52,6 +52,6 @@ func TestTheCapabilityDocumentIsAlsoProducedByTheRealServer(t *testing.T) {
 
 	document, err := client.RefreshRemoteProviders("", 1000)
 	require.Error(t, err, "a daemon that has the RPC but no running service must say so")
-	require.Nil(t, document)
+	require.Empty(t, document)
 	require.Contains(t, err.Error(), "not started")
 }

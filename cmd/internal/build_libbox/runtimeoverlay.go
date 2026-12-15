@@ -54,14 +54,14 @@ func runtimeOverlayModeFromEnvironment() (runtimeoverlay.Mode, error) {
 //
 // A nil result with a nil error means "compile the toolchain's runtime", which is the case for
 // mode base and for a target that has no iOS-family slice. The caller must then leave the
-// gomobile environment alone: a shim on PATH with nothing to inject is not harmlessly redundant,
+// build environment alone: a shim on PATH with nothing to inject is not harmlessly redundant,
 // it is a build whose record would claim an overlay.
 func prepareRuntimeOverlay(bindTarget string) error {
 	mode, err := runtimeOverlayModeFromEnvironment()
 	if err != nil {
 		return err
 	}
-	// The runtime the inner gomobile build compiles is found through PATH, exactly as it will be
+	// The runtime the inner sing-ffi build compiles is found through PATH, exactly as it will be
 	// found there. Resolving the same binary here is what keeps the shim delegating to the
 	// toolchain that was probed.
 	goBinary, err := exec.LookPath("go")
@@ -110,7 +110,7 @@ func verifyRuntimeOverlay(prepared *runtimeoverlay.Prepared, frameworkPath strin
 	}
 	if injections == 0 {
 		return E.New("the runtime overlay was prepared but the go shim was never used, so the framework was compiled from the toolchain's runtime: ",
-			"gomobile did not resolve `go` through the PATH this build set, and the artifact would otherwise be recorded as mode ", prepared.Plan.Mode)
+			"sing-ffi did not resolve `go` through the PATH this build set, and the artifact would otherwise be recorded as mode ", prepared.Plan.Mode)
 	}
 	log.Info("runtime overlay: the go shim injected -overlay into ", injections, " go invocation(s)")
 	checks, err := runtimeoverlay.RequireVerifiedXCframework(frameworkPath, prepared.Marker)

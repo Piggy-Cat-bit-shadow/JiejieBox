@@ -24,19 +24,19 @@ import (
 func TestTunOptionsReportsTheEffectiveDNSMode(t *testing.T) {
 	// The default configuration: no dns_mode, auto_route on.
 	autoRoute := &tunOptions{Options: &tun.Options{AutoRoute: true}}
-	require.Equal(t, tun.DNSModeHijack, autoRoute.GetDNSMode().Value,
+	require.Equal(t, tun.DNSModeHijack, autoRoute.GetDNSMode(),
 		"with dns_mode unset and auto_route on, the effective mode is hijack; the raw field would "+
 			"have reported an empty string, which is not a mode")
 
 	// No dns_mode and no auto_route: nothing hijacks, so the effective mode is disabled.
 	plain := &tunOptions{Options: &tun.Options{}}
-	require.Equal(t, tun.DNSModeDisabled, plain.GetDNSMode().Value,
+	require.Equal(t, tun.DNSModeDisabled, plain.GetDNSMode(),
 		"with dns_mode unset and auto_route off, the effective mode is disabled")
 
 	// An explicit setting must still win over the derivation.
 	for _, mode := range []string{tun.DNSModeNative, tun.DNSModeHijack, tun.DNSModeDisabled} {
 		explicit := &tunOptions{Options: &tun.Options{DNSMode: mode, AutoRoute: true}}
-		require.Equal(t, mode, explicit.GetDNSMode().Value,
+		require.Equal(t, mode, explicit.GetDNSMode(),
 			"an explicit dns_mode must be reported unchanged, whatever auto_route says")
 	}
 }

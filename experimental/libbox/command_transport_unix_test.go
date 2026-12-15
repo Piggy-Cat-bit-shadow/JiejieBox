@@ -49,7 +49,7 @@ func TestTheClientReachesAServerOnAUnixSocket(t *testing.T) {
 		_ = listener.Close()
 	})
 
-	client := NewCommandClient(nil, nil)
+	client := NewCommandClient(nil, CommandClientOptions{})
 	require.NoError(t, client.SetGroupExpand("proxy", true),
 		"the production resolver and unix dialer must reach a listener on the resolved path")
 	require.EqualValues(t, 1, implementation.expandCalls.Load())

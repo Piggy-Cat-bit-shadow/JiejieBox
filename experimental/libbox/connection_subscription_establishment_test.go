@@ -100,17 +100,17 @@ func (h *recordingHandler) WriteConnectionEvents(events *ConnectionEvents) {
 	h.connections.ApplyEvents(events)
 }
 
-func (h *recordingHandler) Connected()                        {}
-func (h *recordingHandler) Disconnected(string)               { h.disconnected.Add(1) }
-func (h *recordingHandler) SetDefaultLogLevel(int32)          {}
-func (h *recordingHandler) ClearLogs()                        {}
-func (h *recordingHandler) WriteLogs(LogIterator)             {}
-func (h *recordingHandler) WriteStatus(*StatusMessage)        {}
-func (h *recordingHandler) WriteGroups(OutboundGroupIterator) {}
-func (h *recordingHandler) WriteOutbounds(OutboundGroupItemIterator) {
+func (h *recordingHandler) Connected()                  {}
+func (h *recordingHandler) Disconnected(string)         { h.disconnected.Add(1) }
+func (h *recordingHandler) SetDefaultLogLevel(int32)    {}
+func (h *recordingHandler) ClearLogs()                  {}
+func (h *recordingHandler) WriteLogs([]LogEntry)        {}
+func (h *recordingHandler) WriteStatus(StatusMessage)   {}
+func (h *recordingHandler) WriteGroups([]OutboundGroup) {}
+func (h *recordingHandler) WriteOutbounds([]OutboundGroupItem) {
 }
-func (h *recordingHandler) InitializeClashMode(StringIterator, string) {}
-func (h *recordingHandler) UpdateClashMode(string)                     {}
+func (h *recordingHandler) InitializeClashMode([]string, string) {}
+func (h *recordingHandler) UpdateClashMode(string)               {}
 
 func dialTestServer(address string) func(context.Context) (*grpc.ClientConn, daemon.StartedServiceClient, error) {
 	return func(ctx context.Context) (*grpc.ClientConn, daemon.StartedServiceClient, error) {
@@ -133,7 +133,7 @@ func TestASupersededEstablishmentFailureIsNotReportedAsTheCurrentConnection(t *t
 
 	connections := NewConnections()
 	handler := &recordingHandler{connections: connections}
-	client := NewCommandClient(handler, &CommandClientOptions{commands: []int32{CommandConnections}})
+	client := NewCommandClient(handler, CommandClientOptions{Commands: []int32{CommandConnections}})
 	t.Cleanup(func() { _ = client.Disconnect() })
 
 	gated := newGatedSubscribeClient(daemon.NewStartedServiceClient(nil), nil)
@@ -183,7 +183,7 @@ func TestASupersededEstablishmentSuccessCannotApplyItsSnapshot(t *testing.T) {
 
 	connections := NewConnections()
 	handler := &recordingHandler{connections: connections}
-	client := NewCommandClient(handler, &CommandClientOptions{commands: []int32{CommandConnections}})
+	client := NewCommandClient(handler, CommandClientOptions{Commands: []int32{CommandConnections}})
 	t.Cleanup(func() { _ = client.Disconnect() })
 
 	gated := newGatedSubscribeClient(daemon.NewStartedServiceClient(nil), nil)

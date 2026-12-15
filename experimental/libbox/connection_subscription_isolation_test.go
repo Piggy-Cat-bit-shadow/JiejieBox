@@ -78,24 +78,24 @@ func (h *gatedHandler) WriteConnectionEvents(events *ConnectionEvents) {
 
 func (h *gatedHandler) releaseFirst() { h.release.Do(func() { close(h.releaseCh) }) }
 
-func (h *gatedHandler) Connected()                        {}
-func (h *gatedHandler) Disconnected(string)               { h.disconnected.Add(1) }
-func (h *gatedHandler) SetDefaultLogLevel(int32)          {}
-func (h *gatedHandler) ClearLogs()                        {}
-func (h *gatedHandler) WriteLogs(LogIterator)             {}
-func (h *gatedHandler) WriteStatus(*StatusMessage)        {}
-func (h *gatedHandler) WriteGroups(OutboundGroupIterator) {}
-func (h *gatedHandler) WriteOutbounds(OutboundGroupItemIterator) {
+func (h *gatedHandler) Connected()                  {}
+func (h *gatedHandler) Disconnected(string)         { h.disconnected.Add(1) }
+func (h *gatedHandler) SetDefaultLogLevel(int32)    {}
+func (h *gatedHandler) ClearLogs()                  {}
+func (h *gatedHandler) WriteLogs([]LogEntry)        {}
+func (h *gatedHandler) WriteStatus(StatusMessage)   {}
+func (h *gatedHandler) WriteGroups([]OutboundGroup) {}
+func (h *gatedHandler) WriteOutbounds([]OutboundGroupItem) {
 }
-func (h *gatedHandler) InitializeClashMode(StringIterator, string) {}
-func (h *gatedHandler) UpdateClashMode(string)                     {}
+func (h *gatedHandler) InitializeClashMode([]string, string) {}
+func (h *gatedHandler) UpdateClashMode(string)               {}
 
 func connectionSnapshotIDs(t *testing.T, connections *Connections) []string {
 	t.Helper()
-	iterator := connections.Iterator()
-	ids := make([]string, 0, 2)
-	for iterator.HasNext() {
-		ids = append(ids, iterator.Next().ID)
+	page := connections.Query(ConnectionStateAll, ConnectionSortByDate, "", 0)
+	ids := make([]string, 0, len(page.Items))
+	for _, connection := range page.Items {
+		ids = append(ids, connection.ID)
 	}
 	return ids
 }
@@ -111,7 +111,7 @@ func TestAReconnectIgnoresTheOldSubscriptionsPausedBatch(t *testing.T) {
 
 	connections := NewConnections()
 	handler := newGatedHandler(connections)
-	client := NewCommandClient(handler, &CommandClientOptions{commands: []int32{CommandConnections}})
+	client := NewCommandClient(handler, CommandClientOptions{Commands: []int32{CommandConnections}})
 	t.Cleanup(func() { _ = client.Disconnect() })
 
 	dialTo := func(address string) func(context.Context) (*grpc.ClientConn, daemon.StartedServiceClient, error) {
@@ -158,7 +158,7 @@ func TestAStaleStreamsTerminationDoesNotReportDisconnected(t *testing.T) {
 	})
 	connections := NewConnections()
 	handler := newGatedHandler(connections)
-	client := NewCommandClient(handler, &CommandClientOptions{commands: []int32{CommandConnections}})
+	client := NewCommandClient(handler, CommandClientOptions{Commands: []int32{CommandConnections}})
 	t.Cleanup(func() { _ = client.Disconnect() })
 	dialTo := func(address string) func(context.Context) (*grpc.ClientConn, daemon.StartedServiceClient, error) {
 		return func(ctx context.Context) (*grpc.ClientConn, daemon.StartedServiceClient, error) {

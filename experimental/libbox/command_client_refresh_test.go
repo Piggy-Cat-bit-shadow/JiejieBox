@@ -47,7 +47,7 @@ func TestCommandClientCallsTheRefreshRPC(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = connection.Close() })
 
-	client := NewCommandClient(nil, nil)
+	client := NewCommandClient(nil, CommandClientOptions{})
 	t.Cleanup(client.closeConnection)
 	client.grpcClient = daemon.NewStartedServiceClient(connection)
 	client.grpcConn = connection
@@ -57,7 +57,7 @@ func TestCommandClientCallsTheRefreshRPC(t *testing.T) {
 	require.NotNil(t, boxed)
 	require.Equal(t, []string{"p1", "p2"}, implementation.lastTags, "the selection is parsed and carried to the daemon")
 	require.EqualValues(t, 2500, implementation.lastTimeoutMs)
-	require.Contains(t, boxed.Value, `"p1"`)
-	require.Contains(t, boxed.Value, `"published"`)
-	require.Contains(t, boxed.Value, `"p2"`)
+	require.Contains(t, boxed, `"p1"`)
+	require.Contains(t, boxed, `"published"`)
+	require.Contains(t, boxed, `"p2"`)
 }

@@ -83,17 +83,17 @@ func (h *pausingHandler) snapshot() []*ConnectionEvents {
 	return append([]*ConnectionEvents(nil), h.batches...)
 }
 
-func (h *pausingHandler) Connected()                        {}
-func (h *pausingHandler) Disconnected(string)               {}
-func (h *pausingHandler) SetDefaultLogLevel(int32)          {}
-func (h *pausingHandler) ClearLogs()                        {}
-func (h *pausingHandler) WriteLogs(LogIterator)             {}
-func (h *pausingHandler) WriteStatus(*StatusMessage)        {}
-func (h *pausingHandler) WriteGroups(OutboundGroupIterator) {}
-func (h *pausingHandler) WriteOutbounds(OutboundGroupItemIterator) {
+func (h *pausingHandler) Connected()                  {}
+func (h *pausingHandler) Disconnected(string)         {}
+func (h *pausingHandler) SetDefaultLogLevel(int32)    {}
+func (h *pausingHandler) ClearLogs()                  {}
+func (h *pausingHandler) WriteLogs([]LogEntry)        {}
+func (h *pausingHandler) WriteStatus(StatusMessage)   {}
+func (h *pausingHandler) WriteGroups([]OutboundGroup) {}
+func (h *pausingHandler) WriteOutbounds([]OutboundGroupItem) {
 }
-func (h *pausingHandler) InitializeClashMode(StringIterator, string) {}
-func (h *pausingHandler) UpdateClashMode(string)                     {}
+func (h *pausingHandler) InitializeClashMode([]string, string) {}
+func (h *pausingHandler) UpdateClashMode(string)               {}
 
 // testOutbound is only used as the chain's identity; nothing dials through it.
 type testOutbound struct{}
@@ -159,8 +159,8 @@ func TestTheFullChainRecoversFromASilentTailOverRealGRPC(t *testing.T) {
 	connections := NewConnections()
 	handler := newPausingHandler(connections)
 	startedAt := time.Now()
-	clientOptions := &CommandClientOptions{}
-	clientOptions.AddCommand(CommandConnections)
+	clientOptions := CommandClientOptions{}
+	clientOptions.Commands = append(clientOptions.Commands, CommandConnections)
 	client := NewCommandClient(handler, clientOptions)
 	t.Cleanup(func() { _ = client.Disconnect() })
 	require.NoError(t, client.connect(dialTestServer(address)))

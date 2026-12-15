@@ -67,7 +67,7 @@ func TestTheResyncBudgetIsFinite(t *testing.T) {
 
 	connections := NewConnections()
 	handler := &countingHandler{connections: connections}
-	client := NewCommandClient(handler, &CommandClientOptions{commands: []int32{CommandConnections}})
+	client := NewCommandClient(handler, CommandClientOptions{Commands: []int32{CommandConnections}})
 	t.Cleanup(func() { _ = client.Disconnect() })
 	require.NoError(t, client.connect(dialTestServer(address)))
 
@@ -126,7 +126,7 @@ func TestAResubscribeFailureIsReportedOnce(t *testing.T) {
 
 	connections := NewConnections()
 	handler := &countingHandler{connections: connections}
-	client := NewCommandClient(handler, &CommandClientOptions{commands: []int32{CommandConnections}})
+	client := NewCommandClient(handler, CommandClientOptions{Commands: []int32{CommandConnections}})
 	t.Cleanup(func() { _ = client.Disconnect() })
 	require.NoError(t, client.connect(dialTestServer(address)))
 
@@ -158,14 +158,14 @@ func (h *countingHandler) snapshot() []*ConnectionEvents {
 	defer h.access.Unlock()
 	return append([]*ConnectionEvents(nil), h.batches...)
 }
-func (h *countingHandler) Connected()                        {}
-func (h *countingHandler) Disconnected(string)               { h.disconnected.Add(1) }
-func (h *countingHandler) SetDefaultLogLevel(int32)          {}
-func (h *countingHandler) ClearLogs()                        {}
-func (h *countingHandler) WriteLogs(LogIterator)             {}
-func (h *countingHandler) WriteStatus(*StatusMessage)        {}
-func (h *countingHandler) WriteGroups(OutboundGroupIterator) {}
-func (h *countingHandler) WriteOutbounds(OutboundGroupItemIterator) {
+func (h *countingHandler) Connected()                  {}
+func (h *countingHandler) Disconnected(string)         { h.disconnected.Add(1) }
+func (h *countingHandler) SetDefaultLogLevel(int32)    {}
+func (h *countingHandler) ClearLogs()                  {}
+func (h *countingHandler) WriteLogs([]LogEntry)        {}
+func (h *countingHandler) WriteStatus(StatusMessage)   {}
+func (h *countingHandler) WriteGroups([]OutboundGroup) {}
+func (h *countingHandler) WriteOutbounds([]OutboundGroupItem) {
 }
-func (h *countingHandler) InitializeClashMode(StringIterator, string) {}
-func (h *countingHandler) UpdateClashMode(string)                     {}
+func (h *countingHandler) InitializeClashMode([]string, string) {}
+func (h *countingHandler) UpdateClashMode(string)               {}

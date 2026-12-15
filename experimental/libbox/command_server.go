@@ -19,6 +19,9 @@ import (
 	tun "github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common"
 	E "github.com/sagernet/sing/common/exceptions"
+	M "github.com/sagernet/sing/common/metadata"
+	N "github.com/sagernet/sing/common/network"
+	"github.com/sagernet/sing/common/pipe"
 	"github.com/sagernet/sing/service"
 
 	"google.golang.org/grpc"
@@ -103,18 +106,18 @@ func NewCommandServer(handler CommandServerHandler, platformInterface PlatformIn
 		powerManager: powerManager,
 	}
 	// A Go embedder that implements the optional reporter on the value it passes as the
-	// platform interface is wired here. A bound client cannot rely on this assertion: gomobile
-	// materializes one proxy type per interface the platform object is passed as, so a Swift or
-	// Kotlin conformance added later is invisible through the PlatformInterface value. Such a
-	// client attaches the reporter explicitly with SetTunFailureReporter.
+	// platform interface is wired here. A bound client cannot rely on this assertion:
+	// sing-ffi callbacks are separate objects, so a Swift or Kotlin conformance added later is
+	// invisible through the PlatformInterface value. Such a client attaches the reporter
+	// explicitly with SetTunFailureReporter.
 	if generationReporter, isReporter := platformInterface.(TunFailureGenerationReporter); isReporter {
 		platformWrapper.setTunFailureGenerationReporter(generationReporter)
 	} else if reporter, isReporter := platformInterface.(TunFailureReporter); isReporter {
 		platformWrapper.setTunFailureReporter(reporter)
 	}
 	// A Go embedder that implements the preparation on the value it passes can be wired here. A
-	// bound client cannot rely on this assertion (gomobile materializes one proxy per interface),
-	// so it attaches the preparer explicitly with SetPlatformAutoRedirectPreparer.
+	// bound client cannot rely on this assertion, so it attaches the preparer explicitly with
+	// SetPlatformAutoRedirectPreparer.
 	if preparer, isPreparer := platformInterface.(PlatformAutoRedirectPreparer); isPreparer {
 		platformWrapper.setAutoRedirectPreparer(preparer)
 	}
@@ -131,19 +134,13 @@ func NewCommandServer(handler CommandServerHandler, platformInterface PlatformIn
 		powerManager:      powerManager,
 	}
 	server.StartedService = daemon.NewStartedService(daemon.ServiceOptions{
-		Context: ctx,
-		// Platform:         platformWrapper,
+		Context:           ctx,
 		Handler:           (*platformHandler)(server),
 		Debug:             sDebug,
 		LogMaxLines:       sLogMaxLines,
 		OOMKillerEnabled:  sOOMKillerEnabled,
 		OOMKillerDisabled: sOOMKillerDisabled,
 		OOMMemoryLimit:    uint64(sOOMMemoryLimit),
-		// WorkingDirectory: sWorkingPath,
-		// TempDirectory:    sTempPath,
-		// UserID:           sUserID,
-		// GroupID:          sGroupID,
-		// SystemProxyEnabled: false,
 	})
 	oomRecorder := oomkiller.NewRecorder(OOMRecorderOptions(server.StartedService))
 	service.MustRegister[*oomkiller.Recorder](ctx, oomRecorder)
@@ -166,7 +163,74 @@ func NewCommandServer(handler CommandServerHandler, platformInterface PlatformIn
 			log.StdLogger().Error(E.Cause(err, "start power report recorder"))
 		}
 	}
+	server.grpcServer = grpc.NewServer(
+		grpc.ChainUnaryInterceptor(unaryAuthInterceptor, daemon.UnaryLocaleInterceptor),
+		grpc.ChainStreamInterceptor(streamAuthInterceptor, daemon.StreamLocaleInterceptor),
+	)
+	daemon.RegisterStartedServiceServer(server.grpcServer, server.StartedService)
+	daemon.RegisterManagedServiceServer(server.grpcServer, server.managedService)
+	healthServer := health.NewServer()
+	healthServer.SetServingStatus(daemon.StartedService_ServiceDesc.ServiceName, grpc_health_v1.HealthCheckResponse_SERVING)
+	healthServer.SetServingStatus(daemon.ManagedService_ServiceDesc.ServiceName, grpc_health_v1.HealthCheckResponse_SERVING)
+	grpc_health_v1.RegisterHealthServer(server.grpcServer, healthServer)
 	return server, nil
+}
+
+type commandHandler interface {
+	daemon.PlatformHandler
+	daemon.ManagedHandler
+}
+
+func newCommandServer(ctx context.Context, handler commandHandler, options ...grpc.ServerOption) *CommandServer {
+	powerManager := powerreport.NewManager()
+	service.MustRegister[*powerreport.Manager](ctx, powerManager)
+	server := &CommandServer{
+		ctx:             ctx,
+		platformWrapper: &platformInterfaceWrapper{powerManager: powerManager},
+		powerManager:    powerManager,
+	}
+	server.StartedService = daemon.NewStartedService(daemon.ServiceOptions{
+		Context:           ctx,
+		Handler:           handler,
+		Debug:             sDebug,
+		LogMaxLines:       sLogMaxLines,
+		OOMKillerEnabled:  sOOMKillerEnabled,
+		OOMKillerDisabled: sOOMKillerDisabled,
+		OOMMemoryLimit:    uint64(sOOMMemoryLimit),
+	})
+	oomRecorder := oomkiller.NewRecorder(OOMRecorderOptions(server.StartedService))
+	service.MustRegister[*oomkiller.Recorder](ctx, oomRecorder)
+	oomRecorder.Start()
+	server.oomRecorder = oomRecorder
+	// The published tunnel generation is tied to the Box that opened the device, not to the
+	// process. A configuration apply that keeps the running instance (unchanged / applied_live, or
+	// a failure that retained it) must keep the device's identity and its one-report entitlement;
+	// a rebuild must retire them. This reader is how the generation knows which Box is serving;
+	// see tunnelGeneration.
+	server.platformWrapper.tunGeneration.setInstanceIdentity(server.currentInstanceID)
+	server.managedService = daemon.NewManagedService(daemon.ManagedServiceOptions{
+		Handler:     handler,
+		Debug:       sDebug,
+		OOMRecorder: oomRecorder,
+	})
+	if sPowerReportEnabled {
+		err := powerManager.Start(PowerReportOptions(server.StartedService))
+		if err != nil {
+			log.StdLogger().Error(E.Cause(err, "start power report recorder"))
+		}
+	}
+	serverOptions := []grpc.ServerOption{
+		grpc.ChainUnaryInterceptor(unaryAuthInterceptor, daemon.UnaryLocaleInterceptor),
+		grpc.ChainStreamInterceptor(streamAuthInterceptor, daemon.StreamLocaleInterceptor),
+	}
+	server.grpcServer = grpc.NewServer(append(serverOptions, options...)...)
+	daemon.RegisterStartedServiceServer(server.grpcServer, server.StartedService)
+	daemon.RegisterManagedServiceServer(server.grpcServer, server.managedService)
+	healthServer := health.NewServer()
+	healthServer.SetServingStatus(daemon.StartedService_ServiceDesc.ServiceName, grpc_health_v1.HealthCheckResponse_SERVING)
+	healthServer.SetServingStatus(daemon.ManagedService_ServiceDesc.ServiceName, grpc_health_v1.HealthCheckResponse_SERVING)
+	grpc_health_v1.RegisterHealthServer(server.grpcServer, healthServer)
+	return server
 }
 
 // SetTunFailureReporter attaches the platform's voluntary tunnel-failure reporter (T03).
@@ -315,20 +379,13 @@ func (s *CommandServer) Start() error {
 			return E.Cause(err, "listen command server")
 		}
 	}
-	s.listener = listener
-	serverOptions := []grpc.ServerOption{
-		grpc.ChainUnaryInterceptor(unaryAuthInterceptor, daemon.UnaryLocaleInterceptor),
-		grpc.ChainStreamInterceptor(streamAuthInterceptor, daemon.StreamLocaleInterceptor),
-	}
-	s.grpcServer = grpc.NewServer(serverOptions...)
-	daemon.RegisterStartedServiceServer(s.grpcServer, s.StartedService)
-	daemon.RegisterManagedServiceServer(s.grpcServer, s.managedService)
-	healthServer := health.NewServer()
-	healthServer.SetServingStatus(daemon.StartedService_ServiceDesc.ServiceName, grpc_health_v1.HealthCheckResponse_SERVING)
-	healthServer.SetServingStatus(daemon.ManagedService_ServiceDesc.ServiceName, grpc_health_v1.HealthCheckResponse_SERVING)
-	grpc_health_v1.RegisterHealthServer(s.grpcServer, healthServer)
-	go s.grpcServer.Serve(listener)
+	s.serve(listener)
 	return nil
+}
+
+func (s *CommandServer) serve(listener net.Listener) {
+	s.listener = listener
+	go s.grpcServer.Serve(listener)
 }
 
 func (s *CommandServer) Close() {
@@ -354,13 +411,13 @@ func (s *CommandServer) Close() {
 
 type OverrideOptions struct {
 	AutoRedirect   bool
-	IncludePackage StringIterator
-	ExcludePackage StringIterator
+	IncludePackage []string
+	ExcludePackage []string
 	// LoopbackAddress carries the addresses the platform wants the effective TUN to answer for
 	// locally, e.g. the Apple client's "Local Signing Loopback" address. It is a list rather than
 	// a flag so the core stays generic: the platform decides which address, this only transports
 	// it. Empty (the default everywhere) leaves the parsed configuration exactly as it was.
-	LoopbackAddress StringIterator
+	LoopbackAddress []string
 }
 
 // parseLoopbackAddresses converts the platform's list into addresses the core can merge.
@@ -370,13 +427,13 @@ type OverrideOptions struct {
 // would turn a cosmetic problem into "the VPN does not work". The drop is visible to the platform
 // in that the address it asked for is simply not in the TUN, which is what it would get anyway if
 // it had not asked.
-func parseLoopbackAddresses(iterator StringIterator) []netip.Addr {
-	if iterator == nil {
+func parseLoopbackAddresses(addressList []string) []netip.Addr {
+	if len(addressList) == 0 {
 		return nil
 	}
 	var addresses []netip.Addr
-	for iterator.HasNext() {
-		address, err := netip.ParseAddr(iterator.Next())
+	for _, addressText := range addressList {
+		address, err := netip.ParseAddr(addressText)
 		if err != nil {
 			continue
 		}
@@ -409,7 +466,7 @@ func (s *CommandServer) StartOrReloadService(configContent string, options *Over
 // the outcome, including a failure, travels INSIDE the document.
 //
 // See `daemon.DescribeServiceChangeOutcome` for the shape and for why `ok` is not "no error".
-func (s *CommandServer) ApplyServiceChangeReport(configContent string, options *OverrideOptions) *StringBox {
+func (s *CommandServer) ApplyServiceChangeReport(configContent string, options *OverrideOptions) string {
 	return s.ApplyServiceChangeReportWithRequest("", configContent, options)
 }
 
@@ -424,7 +481,7 @@ func (s *CommandServer) ApplyServiceChangeReport(configContent string, options *
 // call and comes back inside the report as `requestId`, next to the instance identity the report now
 // names. That is enough for a client to answer "did MY reload produce the instance I am talking to",
 // including for the two outcomes that return no error at all.
-func (s *CommandServer) ApplyServiceChangeReportWithRequest(requestID string, configContent string, options *OverrideOptions) *StringBox {
+func (s *CommandServer) ApplyServiceChangeReportWithRequest(requestID string, configContent string, options *OverrideOptions) string {
 	ctx := s.ctx
 	cancel := func() {}
 	if requestID != "" {
@@ -457,7 +514,7 @@ func (s *CommandServer) ApplyServiceChangeReportWithRequest(requestID string, co
 		}()
 	}
 	report, applyErr := s.applyServiceChange(ctx, requestID, configContent, options)
-	return wrapString(daemon.EncodeServiceChangeOutcome(daemon.DescribeServiceChangeOutcome(report, applyErr)))
+	return daemon.EncodeServiceChangeOutcome(daemon.DescribeServiceChangeOutcome(report, applyErr))
 }
 
 // CancelServiceChange cancels the in-flight apply that owns requestID. It is safe to call when the
@@ -516,8 +573,8 @@ func (s *CommandServer) applyServiceChange(ctx context.Context, requestID string
 	}
 	report, err := s.StartedService.ApplyServiceChangeWithRequest(ctx, requestID, configContent, &daemon.OverrideOptions{
 		AutoRedirect:    options.AutoRedirect,
-		IncludePackage:  iteratorToArray(options.IncludePackage),
-		ExcludePackage:  iteratorToArray(options.ExcludePackage),
+		IncludePackage:  options.IncludePackage,
+		ExcludePackage:  options.ExcludePackage,
 		LoopbackAddress: parseLoopbackAddresses(options.LoopbackAddress),
 	})
 	s.retireTunnelGenerationAfterApply(report, previousDevice)
@@ -1087,6 +1144,88 @@ func (h *platformHandler) ServiceReloadWithRequest(ctx context.Context, requestI
 	}, nil
 }
 
+func (s *CommandServer) NewHTTPClient() HTTPClient {
+	client := NewHTTPClient().(*httpClient)
+	client.tunneled = true
+	client.transport.DialContext = s.dialContext
+	return client
+}
+
+func (s *CommandServer) dialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	instance, err := s.StartedService.WaitStartedInstance(ctx)
+	if err != nil {
+		return nil, E.Cause(err, "libbox: wait for service")
+	}
+	input, output := pipe.Pipe()
+	clientConn := &routedClientConn{Conn: input}
+	go instance.Box().Router().RouteConnectionEx(log.ContextWithNewID(instance.Context()), &routedConn{Conn: output, clientConn: clientConn}, adapter.InboundContext{
+		Network:     N.NetworkTCP,
+		Destination: M.ParseSocksaddr(addr),
+	}, func(error) {})
+	return clientConn, nil
+}
+
+type routedClientConn struct {
+	net.Conn
+	access   sync.Mutex
+	routeErr error
+}
+
+func (c *routedClientConn) closeWithError(err error) {
+	c.access.Lock()
+	defer c.access.Unlock()
+	if c.routeErr == nil {
+		c.routeErr = err
+	}
+}
+
+func (c *routedClientConn) wrapError(err error) error {
+	c.access.Lock()
+	defer c.access.Unlock()
+	if c.routeErr != nil {
+		return E.Cause(c.routeErr, "libbox: route connection")
+	}
+	return err
+}
+
+func (c *routedClientConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if err != nil {
+		err = c.wrapError(err)
+	}
+	return n, err
+}
+
+func (c *routedClientConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	if err != nil {
+		err = c.wrapError(err)
+	}
+	return n, err
+}
+
+type routedConn struct {
+	net.Conn
+	clientConn *routedClientConn
+}
+
+func (c *routedConn) HandshakeFailure(err error) error {
+	c.clientConn.closeWithError(err)
+	return nil
+}
+
+func (c *routedConn) ReaderReplaceable() bool {
+	return true
+}
+
+func (c *routedConn) WriterReplaceable() bool {
+	return true
+}
+
+func (c *routedConn) Upstream() any {
+	return c.Conn
+}
+
 func (h *platformHandler) SystemProxyStatus() (*daemon.SystemProxyStatus, error) {
 	status, err := (*CommandServer)(h).handler.GetSystemProxyStatus()
 	if err != nil {
@@ -1113,3 +1252,9 @@ func (h *platformHandler) WriteDebugMessage(message string) {
 func (h *platformHandler) ConnectSSHAgent() (int32, error) {
 	return (*CommandServer)(h).handler.ConnectSSHAgent()
 }
+
+var (
+	_ N.HandshakeFailure   = (*routedConn)(nil)
+	_ N.ReaderWithUpstream = (*routedConn)(nil)
+	_ N.WriterWithUpstream = (*routedConn)(nil)
+)

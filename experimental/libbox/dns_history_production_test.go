@@ -57,7 +57,7 @@ func TestTheRealQueryPathReachesTheHistory(t *testing.T) {
 
 	enabled, err := server.DNSHistoryEnable(`{"maxEntries":32,"maxBytes":65536,"ttlMs":60000}`)
 	require.NoError(t, err)
-	require.Contains(t, enabled.Value, `"enabled":true`)
+	require.Contains(t, enabled, `"enabled":true`)
 
 	dialThroughBox(t, server, "history.test")
 
@@ -67,7 +67,7 @@ func TestTheRealQueryPathReachesTheHistory(t *testing.T) {
 		if queryErr != nil {
 			return false
 		}
-		result := decodeDNSHistoryQuery(t, boxed.Value)
+		result := decodeDNSHistoryQuery(t, boxed)
 		for _, record := range result.Records {
 			if record.Name == "history.test." || record.Name == "history.test" {
 				found = true
@@ -80,7 +80,7 @@ func TestTheRealQueryPathReachesTheHistory(t *testing.T) {
 	// The event carries the attribution the history is for: a transport, a source and a sequence.
 	boxed, err := server.DNSHistoryQuery(`{"limit":8}`)
 	require.NoError(t, err)
-	result := decodeDNSHistoryQuery(t, boxed.Value)
+	result := decodeDNSHistoryQuery(t, boxed)
 	require.NotEmpty(t, result.Records)
 	require.GreaterOrEqual(t, result.Stats.Entries, 1)
 	var named bool
@@ -98,7 +98,7 @@ func TestTheRealQueryPathReachesTheHistory(t *testing.T) {
 	// the one that matters: a tighter budget than any earlier query must still be honoured.
 	budgeted, err := server.DNSHistoryQuery(`{"limit":8,"maxBytes":1024}`)
 	require.NoError(t, err)
-	require.LessOrEqual(t, len(budgeted.Value), 1024,
+	require.LessOrEqual(t, len(budgeted), 1024,
 		"the production path must honour the output budget too")
 
 	// Disabling detaches: the same query path keeps working but is no longer recorded.
@@ -118,7 +118,7 @@ func TestTwoBoxesKeepSeparateHistories(t *testing.T) {
 	dialThroughBox(t, first, "history.test")
 	require.Eventually(t, func() bool {
 		boxed, queryErr := first.DNSHistoryQuery(`{}`)
-		return queryErr == nil && decodeDNSHistoryQuery(t, boxed.Value).Stats.Entries >= 1
+		return queryErr == nil && decodeDNSHistoryQuery(t, boxed).Stats.Entries >= 1
 	}, 5*time.Second, 10*time.Millisecond)
 
 	second := startBoxTestCommandServer(t, realQueryDNSConfig)
@@ -126,6 +126,6 @@ func TestTwoBoxesKeepSeparateHistories(t *testing.T) {
 	require.NoError(t, err)
 	boxed, err := second.DNSHistoryQuery(`{}`)
 	require.NoError(t, err)
-	require.Empty(t, decodeDNSHistoryQuery(t, boxed.Value).Records,
+	require.Empty(t, decodeDNSHistoryQuery(t, boxed).Records,
 		"a fresh box starts with an empty window; the other instance's records are not visible")
 }

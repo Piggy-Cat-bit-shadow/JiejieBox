@@ -87,9 +87,9 @@ func queryBinding(t *testing.T, server *CommandServer, queryJSON string) (dnsHis
 	require.NoError(t, err)
 	require.NotNil(t, boxed)
 	var result dnsHistoryBindingQueryResult
-	require.NoError(t, stdjson.Unmarshal([]byte(boxed.Value), &result), "report: %s", boxed.Value)
-	require.True(t, utf8.ValidString(boxed.Value), "the binding must hand the platform valid UTF-8")
-	return result, len(boxed.Value)
+	require.NoError(t, stdjson.Unmarshal([]byte(boxed), &result), "report: %s", boxed)
+	require.True(t, utf8.ValidString(boxed), "the binding must hand the platform valid UTF-8")
+	return result, len(boxed)
 }
 
 // TestALongRuleIsRejectedByTheRetentionBudget closes the reviewed example at its source: with

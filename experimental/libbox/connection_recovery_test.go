@@ -57,10 +57,10 @@ func closedRow(id string) *ConnectionEvent {
 
 func connectionIDs(t *testing.T, connections *Connections) []string {
 	t.Helper()
-	iterator := connections.Iterator()
-	ids := make([]string, 0)
-	for iterator.HasNext() {
-		ids = append(ids, iterator.Next().ID)
+	page := connections.Query(ConnectionStateAll, ConnectionSortByDate, "", 0)
+	ids := make([]string, 0, len(page.Items))
+	for _, connection := range page.Items {
+		ids = append(ids, connection.ID)
 	}
 	return ids
 }

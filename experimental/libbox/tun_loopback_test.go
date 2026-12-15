@@ -12,12 +12,8 @@ import (
 // spelling installs a host route for an address the core does not answer, which is a silent
 // half-working feature rather than an error.
 
-func collectLoopback(t *testing.T, iterator StringIterator) []string {
+func collectLoopback(t *testing.T, values []string) []string {
 	t.Helper()
-	var values []string
-	for iterator.HasNext() {
-		values = append(values, iterator.Next())
-	}
 	return values
 }
 
@@ -80,7 +76,7 @@ func TestTunOptionsWithNoLoopbackAddressesReportNothing(t *testing.T) {
 }
 
 func TestParseLoopbackAddressesSkipsUnparseableEntries(t *testing.T) {
-	parsed := parseLoopbackAddresses(newIterator([]string{"10.7.0.1", "not-an-address", "fdfe:7::1"}))
+	parsed := parseLoopbackAddresses([]string{"10.7.0.1", "not-an-address", "fdfe:7::1"})
 	if len(parsed) != 2 || parsed[0] != netip.MustParseAddr("10.7.0.1") || parsed[1] != netip.MustParseAddr("fdfe:7::1") {
 		t.Fatalf("parsed: %v", parsed)
 	}

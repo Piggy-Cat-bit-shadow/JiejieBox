@@ -54,7 +54,7 @@ func (h *logLevelHandler) SetDefaultLogLevel(level int32) {
 
 func TestCommandClientWaitsForServiceStatusBeforeReadingLogLevel(t *testing.T) {
 	handler := &logLevelHandler{levels: make(chan int32, 4)}
-	client := NewCommandClient(handler, &CommandClientOptions{})
+	client := NewCommandClient(handler, CommandClientOptions{})
 	client.connectionGeneration.Store(1)
 	serviceClient := &logLevelServiceClient{
 		statuses: make(chan *daemon.ServiceStatus, 8),

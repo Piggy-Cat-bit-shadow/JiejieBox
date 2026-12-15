@@ -121,8 +121,8 @@ func TestALossWhileTheInitialSnapshotIsBuiltIsRecovered(t *testing.T) {
 	connections := NewConnections()
 	handler := newPausingHandler(connections)
 	handler.releaseFirst()
-	options := &CommandClientOptions{}
-	options.AddCommand(CommandConnections)
+	options := CommandClientOptions{}
+	options.Commands = append(options.Commands, CommandConnections)
 	client := NewCommandClient(handler, options)
 	t.Cleanup(func() { _ = client.Disconnect() })
 	require.NoError(t, client.connect(dialTestServer(address)))
@@ -182,8 +182,8 @@ func TestALossWhileTheRecoverySnapshotIsBuiltIsRecovered(t *testing.T) {
 	connections := NewConnections()
 	handler := newPausingHandler(connections)
 	handler.releaseFirst()
-	options := &CommandClientOptions{}
-	options.AddCommand(CommandConnections)
+	options := CommandClientOptions{}
+	options.Commands = append(options.Commands, CommandConnections)
 	client := NewCommandClient(handler, options)
 	t.Cleanup(func() { _ = client.Disconnect() })
 	require.NoError(t, client.connect(dialTestServer(address)))
@@ -261,8 +261,8 @@ func TestAThousandFiveKiBRulesArriveOverTheDefaultGRPCClient(t *testing.T) {
 
 	connections := NewConnections()
 	handler := &countingHandler{connections: connections}
-	options := &CommandClientOptions{}
-	options.AddCommand(CommandConnections)
+	options := CommandClientOptions{}
+	options.Commands = append(options.Commands, CommandConnections)
 	client := NewCommandClient(handler, options)
 	t.Cleanup(func() { _ = client.Disconnect() })
 	require.NoError(t, client.connect(dialTestServer(address)))

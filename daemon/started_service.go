@@ -533,6 +533,42 @@ func (s *StartedService) waitForStarted(ctx context.Context) error {
 	}
 }
 
+// WaitStartedInstance waits until the service has a started instance and returns it.
+// It is the public form used by in-process consumers that need a Box handle (for example
+// libbox's tunnelled HTTP client). A FATAL service returns its error; a service that is
+// idle or stopping is invalid to wait on.
+func (s *StartedService) WaitStartedInstance(ctx context.Context) (*Instance, error) {
+	subscription, done, err := s.serviceStatusObserver.Subscribe()
+	if err != nil {
+		return nil, err
+	}
+	defer s.serviceStatusObserver.UnSubscribe(subscription)
+	for {
+		s.serviceAccess.RLock()
+		currentStatus := s.serviceStatus
+		instance := s.instance
+		s.serviceAccess.RUnlock()
+		switch currentStatus.Status {
+		case ServiceStatus_STARTED:
+			return instance, nil
+		case ServiceStatus_STARTING, ServiceStatus_STOPPING:
+		case ServiceStatus_FATAL:
+			return nil, E.New(currentStatus.ErrorMessage)
+		default:
+			return nil, os.ErrInvalid
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-s.ctx.Done():
+			return nil, s.ctx.Err()
+		case <-subscription:
+		case <-done:
+			return nil, os.ErrClosed
+		}
+	}
+}
+
 func (s *StartedService) followInstance(ctx context.Context, run func(ctx context.Context, instance *Instance) error) error {
 	statusSubscription, statusDone, err := s.serviceStatusObserver.Subscribe()
 	if err != nil {

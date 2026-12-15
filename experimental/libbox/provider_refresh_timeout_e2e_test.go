@@ -79,8 +79,8 @@ func TestABudgetCutsARealProviderDownloadAndClosesTheConnection(t *testing.T) {
 	require.NoError(t, err, "a bounded refresh reports its per-provider outcomes instead of failing")
 	require.Less(t, elapsed, 5*time.Second,
 		"the refresh must end on the caller's budget, not on the provider's own default (%v)", elapsed)
-	require.Contains(t, summary.Value, `"status":"cancelled"`,
-		"a budget that expired before anything was published is a cancellation, not a failure: %s", summary.Value)
+	require.Contains(t, summary, `"status":"cancelled"`,
+		"a budget that expired before anything was published is a cancellation, not a failure: %s", summary)
 	// The peer observes the cancellation when its own read loop notices the closed connection, which
 	// is a scheduling round after the client aborted the request - so this is an eventual fact about
 	// the transport, not an instantaneous one. What must be immediate is the daemon's answer above.
@@ -95,7 +95,7 @@ func TestABudgetCutsARealProviderDownloadAndClosesTheConnection(t *testing.T) {
 		}, 5*time.Second, 10*time.Millisecond,
 			"the request's own context must be cancelled, which is what closes the connection")
 	}
-	require.Contains(t, summary.Value, `"tag":"p1"`)
-	require.False(t, strings.Contains(summary.Value, `"status":"published"`),
+	require.Contains(t, summary, `"tag":"p1"`)
+	require.False(t, strings.Contains(summary, `"status":"published"`),
 		"nothing was published by this attempt, so nothing may be reported as published")
 }

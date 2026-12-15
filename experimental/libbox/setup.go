@@ -88,15 +88,19 @@ func applySetupOptions(options *SetupOptions) {
 }
 
 func ReloadSetupOptions(options *SetupOptions) {
-	sOOMKillerEnabled = options.OomKillerEnabled
-	sOOMKillerDisabled = options.OomKillerDisabled
-	sOOMMemoryLimit = options.OomMemoryLimit
+	applyOOMOptions(options.OomKillerEnabled, options.OomKillerDisabled, options.OomMemoryLimit)
 	sPowerReportEnabled = options.PowerReportEnabled
 	if json.Valid([]byte(options.PlatformMetadata)) {
 		sPlatformMetadata = []byte(options.PlatformMetadata)
 	} else {
 		sPlatformMetadata = nil
 	}
+}
+
+func applyOOMOptions(enabled bool, disabled bool, limit int64) {
+	sOOMKillerEnabled = enabled
+	sOOMKillerDisabled = disabled
+	sOOMMemoryLimit = limit
 	if sOOMKillerEnabled {
 		// On iOS the OOM killer only ever means the PacketTunnel NetworkExtension, and that
 		// deployment has a CANONICAL policy: a 50 MiB fallback budget with a 100 GC target.
@@ -181,18 +185,15 @@ func Version() string {
 
 // CoreCommit is the producer source revision embedded by build_libbox. The Android client reads
 // this from the loaded Libbox instead of a Gradle BuildConfig that describes only the first AAR.
-//
-// It returns a bound *StringBox, not a bare string: gomobile's packed result frame cannot carry a
-// Go pointer, and a bare string in this package is exactly the crash the ABI gate exists for.
-func CoreCommit() *StringBox {
-	return wrapString(C.Commit)
+func CoreCommit() string {
+	return C.Commit
 }
 
 // CoreABI is the ABI of the loaded native library. It is the client's only unambiguous answer to
 // "which of the two packaged AARs is running", because the ABI split and the universal APK both
 // carry one native payload per process.
-func CoreABI() *StringBox {
-	return wrapString(runtime.GOARCH)
+func CoreABI() string {
+	return runtime.GOARCH
 }
 
 func GoVersion() string {
