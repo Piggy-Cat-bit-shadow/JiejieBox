@@ -533,7 +533,6 @@ VERIFIED_ANDROID_SHA="19952246d6c52a40f802854b067005a6777e2d32"
 # before the replacement latch so a report in the gap is held instead of judged live. One more host
 # test (77 total); no Libbox accessor or call-site change. Layer 4 is run against the checkout this
 # gitlink names by the Apple client run at this pin.
-VERIFIED_APPLE_SHA="b56aaf78fecd551308b78bc6030560e3fe24f611"
 # Moved to d6b07401 on 2026-12-15 after the Apple client fork merged real upstream/dev@e2bc06de85
 # while preserving the 0.1.62 gomobile Libbox ABI (the sing-ffi, FFI value-type and libbox-search
 # migrations were not absorbed). Layer 4 Swift probe was re-run against this checkout:
