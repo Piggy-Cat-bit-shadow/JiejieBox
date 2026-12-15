@@ -16,7 +16,7 @@ require (
 	github.com/miekg/dns v1.1.72
 	github.com/opencontainers/image-spec v1.1.0
 	github.com/sagernet/quic-go v0.61.0-sing-box-mod.16
-	github.com/sagernet/sing v0.9.7-0.20261130041551-abc96ebc087c
+	github.com/sagernet/sing v0.9.7-0.20261206004715-de294b3b5cc2
 	github.com/sagernet/sing-anytls v0.0.0-20261130041010-3d7db6ab4eb1
 	github.com/sagernet/sing-ikev2 v0.0.0-20261213144324-c5de721caf95
 	github.com/sagernet/sing-openvpn v0.1.1-0.20261213145514-8051cbc54e57
