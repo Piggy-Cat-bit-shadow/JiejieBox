@@ -18,10 +18,11 @@ name: Apple client
 #
 # # Why the app links THIS fork
 #
-# Before building the apps, Libbox.xcframework is generated from this repository's
-# own experimental/libbox via `make lib_apple`, and the client's copy is verified
-# to be that freshly built framework. If it were missing, the app would fail to link
-# or, worse, link whatever was already there. Nothing downloads an upstream libbox.
+# Before building the apps, the sing-ffi SwiftPM package Libbox is generated from this
+# repository's own experimental/libbox and installed into the client's Frameworks/Libbox.
+# The client's copy is verified to be that freshly built package. If it were missing, the
+# app would fail to link or, worse, link whatever was already there. Nothing downloads an
+# upstream libbox.
 #
 # # Two products, ONE Apple source, one Libbox
 #
@@ -85,7 +86,7 @@ on:
         type: boolean
         default: false
       run_abi_probe:
-        description: 'Run the libbox ABI probe in both Xcode configurations against the installed framework'
+        description: 'Run the libbox sing-ffi binding gate against the installed SwiftPM package'
         type: boolean
         default: false
       run_apple_tests:
@@ -365,8 +366,9 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-path
 
-      # gomobile is installed inside .github/actions/apple-libbox-build: the toolchain and the
-      # framework build belong together, and the macOS-only path needs both on its single runner.
+      # The sing-ffi generator is the `tool` directive in go.mod; no binary toolchain is
+      # installed here. The build lives in .github/actions/apple-libbox-build so the libbox job
+      # and the macOS-only path run the same commands.
 
       - name: reset the Apple checkout the host may have left behind
         # The self-hosted runner keeps ONE workspace between runs, and the parent's `git clean` does
@@ -898,16 +900,10 @@ jobs:
       - name: install create-dmg
         run: |
           set -euo pipefail
-          # This step USED TO ALSO install the gomobile toolchain (see the iOS/libbox job's
-          # step for the invocation). That compiled gomobile and gobind from source - two
-          # `go install`s of the pinned internal fork - for a job that never invokes either
-          # tool. See this job's own note below: "This job compiles no Go from this repository:
-          # Libbox is the shared artifact". The iOS/libbox job installs the toolchain because it
-          # builds Libbox; this job downloads the verified artifact instead and only packages it.
-          #
-          # The toolchain is NOT needed to validate that artifact: apple-libbox-artifact.sh
-          # checks the framework against the parent commit and the ABI probe, none of which
-          # shells out to gomobile or gobind.
+          # No binding toolchain is installed in this job: sing-ffi is the tool directive in
+          # go.mod and is exercised only by the Libbox producer job. This job downloads the
+          # verified SwiftPM package artifact and packages the app; apple-libbox-artifact.sh
+          # validates the package against the parent commit without shelling out to Go.
           #
           # create-dmg makes a Finder-friendly image. The script falls back to hdiutil if this
           # fails, so a brew hiccup cannot break the build.
@@ -1021,10 +1017,8 @@ jobs:
           retention-days: 30
 
       # No `go mod download all` here either - see the note in the ios job. This job
-      # compiles no Go from this repository: Libbox is the shared artifact, and the
-      # gomobile install above fetches its OWN toolchain module (`go install
-      # github.com/sagernet/gomobile/cmd/gomobile@<version>`), which does not read this
-      # module's graph or go.sum.
+      # compiles no Go from this repository: the Libbox SwiftPM package is the shared
+      # artifact produced by the libbox job or the single-runner action.
       - name: Apple signing preflight
         run: ./scripts/ci/check-apple-signing-environment.sh
 
@@ -1083,27 +1077,24 @@ jobs:
             --jj-version "$jj"
           ./scripts/ci/apple-libbox-artifact.sh install build/apple-libbox "$APPLE_CLIENT_DIR"
 
-      - name: libbox ABI probe, both configurations
-        # A10 / AP10's acceptance: `scripts/ci/apple-abi-probe.sh` must compile the migrated call sites, the
-        # interface implementer and the red check against a framework that was actually built, and must do it
-        # in BOTH Xcode configurations. The framework was installed by the step above, so this runs against the
-        # bytes the app is about to be built with - not against a rebuild.
-        #
-        # It is a separate step rather than part of the build so a probe that fails says which configuration
-        # failed, and so it can be dispatched on its own (`run_abi_probe`) without waiting for a DMG.
+      - name: libbox sing-ffi binding gate against the installed package
+        # The old StringBox/ObjC apple-abi-probe is retired with the gomobile binding. The new
+        # binding gate verifies the installed SwiftPM package (Frameworks/Libbox) and the client's
+        # new Libbox API usage (import Libbox, PlatformInterface, CommandServerHandler,
+        # SetupOptions, LocalDNSTransport) against the bytes the app is about to build with.
+        # --skip-pin is deliberate: the client source was selected by resolve-apple-source and may
+        # legitimately be ahead of the superproject gitlink; the push gate owns the gitlink pin.
         if: ${{ inputs.run_abi_probe }}
         run: |
           set -euo pipefail
-          framework="$APPLE_CLIENT_DIR/Libbox.xcframework"
-          [ -d "$framework" ] || { echo "FAIL: no Libbox.xcframework at $framework" >&2; exit 1; }
-          for configuration in debug release; do
-            echo "== apple-abi-probe: $configuration"
-            ./scripts/ci/apple-abi-probe.sh "$framework" "$configuration"
-          done | tee apple-abi-probe.log
+          package="$APPLE_CLIENT_DIR/Frameworks/Libbox"
+          [ -f "$package/Package.swift" ] || { echo "FAIL: no Frameworks/Libbox package at $package" >&2; exit 1; }
+          [ -d "$package/CLibbox.xcframework" ] || { echo "FAIL: no CLibbox.xcframework in $package" >&2; exit 1; }
+          ./scripts/ci/check-libbox-abi.sh --client-root "$APPLE_CLIENT_DIR" --skip-pin | tee apple-abi-probe.log
 
       - name: apply the build overlays
-        # Compatibility shims for the client's libbox API, plus the
-        # multicast-entitlement removal. Both are verified and fail closed.
+        # Verifies the client is on the sing-ffi Libbox API, then applies the fork's branding,
+        # link, updater and entitlement overlays. Every step is verified and fails closed.
         run: |
           set -euo pipefail
           ./scripts/ci/prepare-apple-client.sh

@@ -57,15 +57,15 @@ if [ ! -d "$client" ]; then
 fi
 
 # --- 1. The libbox the app links must come from THIS repository. ----------------
-if [ ! -d "$client/Libbox.xcframework" ]; then
-  echo "FAIL: $client/Libbox.xcframework is missing." >&2
+if [ ! -f "$client/Frameworks/Libbox/Package.swift" ] || [ ! -d "$client/Frameworks/Libbox/CLibbox.xcframework" ]; then
+  echo "FAIL: $client/Frameworks/Libbox is missing or incomplete (Package.swift + CLibbox.xcframework)." >&2
   echo "      The Apple app would link no libbox, or an upstream one." >&2
-  echo "      Build it from this repository first: make lib_apple" >&2
+  echo "      Build it from this repository first: ./scripts/ci/build-apple-libbox.sh both" >&2
   exit 1
 fi
 
-echo "libbox: built from this repository ($client/Libbox.xcframework)"
-echo "        $(find "$client/Libbox.xcframework/ios-arm64" -name Libbox -type f | head -1)"
+echo "libbox: built from this repository ($client/Frameworks/Libbox)"
+echo "        $(find "$client/Frameworks/Libbox/CLibbox.xcframework/ios-arm64" -type f | sort | head -1)"
 
 # --- 2. Build unsigned. ---------------------------------------------------------
 rm -rf "$work"

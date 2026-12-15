@@ -107,26 +107,11 @@ jobs:
           echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$NDK_DIR" >> "$GITHUB_ENV"
 
-      - name: Install the pinned gomobile toolchain
-        run: |
-          set -euo pipefail
-          GOMOBILE_VERSION="$(go list -m -f '{{.Version}}' github.com/sagernet/gomobile)"
-          if [ -z "$GOMOBILE_VERSION" ] || [ "$GOMOBILE_VERSION" = "null" ]; then
-            echo "FAIL: root go.mod does not require github.com/sagernet/gomobile" >&2
-            exit 1
-          fi
-          echo "gomobile module: github.com/sagernet/gomobile@$GOMOBILE_VERSION"
-          go install "github.com/sagernet/gomobile/cmd/gomobile@$GOMOBILE_VERSION"
-          go install "github.com/sagernet/gomobile/cmd/gobind@$GOMOBILE_VERSION"
-          gobin="$(go env GOPATH)/bin"
-          echo "$gobin" >> "$GITHUB_PATH"
-          for tool in gomobile gobind; do
-            if [ ! -x "$gobin/$tool" ]; then
-              echo "FAIL: $tool was not installed into $gobin" >&2
-              exit 1
-            fi
-          done
-          echo "PASS: gomobile and gobind installed from $GOMOBILE_VERSION"
+      # sing-ffi compiles the generated Kotlin binding with `kotlinc`; its version is a build input
+      # of every AAR byte. The Go tool comes from `tool github.com/sagernet/sing-ffi/cmd/sing-ffi`
+      # in go.mod, so there is no separate tool install and no gomobile/gobind binary.
+      - name: Install the pinned Kotlin compiler
+        run: ./scripts/ci/android-toolchain.sh install
 
       - name: Pin the explicit release version into the embedded core
         run: |
@@ -164,6 +149,18 @@ jobs:
             echo "FAIL: provenance version '$prov_version' != pinned '$SING_BOX_BUILD_VERSION'" >&2
             exit 1
           fi
+          main_prov_tags="$(sed -n 's/^tags\.android-main=//p' "$prov" | head -1)"
+          legacy_prov_tags="$(sed -n 's/^tags\.android-legacy=//p' "$prov" | head -1)"
+          expected_main_prov_tags="$(go run ./cmd/internal/build_libbox -print-resolved-tags android-main)"
+          expected_legacy_prov_tags="$(go run ./cmd/internal/build_libbox -print-resolved-tags android-legacy)"
+          [ "$main_prov_tags" = "$expected_main_prov_tags" ] || {
+            echo "FAIL: libbox.provenance tags.android-main is not the resolved android-main tag set" >&2; exit 1; }
+          [ "$legacy_prov_tags" = "$expected_legacy_prov_tags" ] || {
+            echo "FAIL: libbox.provenance tags.android-legacy is not the resolved android-legacy tag set" >&2; exit 1; }
+          for prov_key in toolchain.sing_ffi toolchain.go toolchain.kotlin toolchain.ndk toolchain.jdk; do
+            grep -q "^${prov_key}=" "$prov" || {
+              echo "FAIL: libbox.provenance does not record ${prov_key}" >&2; exit 1; }
+          done
           echo "PASS: provenance names the commit and the pinned version"
 
           for variant in libbox libbox-legacy; do
@@ -205,8 +202,11 @@ jobs:
             echo "run_attempt=$GITHUB_RUN_ATTEMPT"
             echo "platform=android/amd64"
             echo "go=$(go version)"
+            echo "sing_ffi=$(go list -m -f '{{.Path}}@{{.Version}}' github.com/sagernet/sing-ffi)"
+            echo "kotlin=$(kotlinc -version 2>&1 | head -1)"
+            echo "ndk_version=$(sed -n 's/^Pkg.Revision[[:space:]]*=[[:space:]]*//p' "$ANDROID_NDK_HOME/source.properties" 2>/dev/null | tr -d '[:space:]')"
+            echo "jdk=$(java -version 2>&1 | head -1)"
             echo "ndk=$ANDROID_NDK_HOME"
-            echo "gomobile=$(go list -m -f '{{.Version}}' github.com/sagernet/gomobile)"
           } > _libbox_build/BUILD-RECORD.txt
           cp libbox.provenance _libbox_build/libbox.provenance
           cat _libbox_build/BUILD-RECORD.txt

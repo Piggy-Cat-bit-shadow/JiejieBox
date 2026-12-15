@@ -122,6 +122,13 @@ on:
       - "scripts/ci/test-apple-libbox-asset-name.sh"
       - "scripts/ci/test-apple-dispatch-ref.sh"
       - "scripts/ci/apple-libbox-artifact.sh"
+      - "scripts/ci/android-toolchain.sh"
+      - "scripts/ci/check-libbox-abi.sh"
+      - "scripts/ci/libbox-ffi-contract.py"
+      - "scripts/ci/test-check-libbox-abi.sh"
+      - "scripts/ci/test-sing-ffi-toolchain.sh"
+      - "scripts/ci/test-android-binding-inputs.py"
+      - "experimental/libbox/ffi.json"
       - "scripts/publish-apple-beta.sh"
       - "scripts/ci/version.sh"
       - "release/JIEJIE_VERSION"
@@ -219,7 +226,7 @@ jobs:
         # `publish-apple-beta.sh` actually looks for. It does not inspect either side's text, because
         # the defect it guards was two sides that were each self-consistently wrong:
         #
-        #   release-artifacts.sh published  Libbox.xcframework.tar.gz   (the bundle's INNER member)
+        #   release-artifacts.sh published  Libbox.tar.gz   (the bundle's INNER member)
         #   publish-apple-beta.sh looked for jiejie-libbox-apple-<version>.tar.gz
         #
         # The release published seven assets that satisfied its own contract while the canonical path

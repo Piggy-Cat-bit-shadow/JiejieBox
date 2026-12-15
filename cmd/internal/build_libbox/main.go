@@ -10,7 +10,8 @@
 //     -print-runtime-overlay);
 //   - the Apple runtime startup policy (-startup-policy, -print-startup-policy);
 //   - the stable output layout the release scripts consume (_libbox_build/libbox.aar,
-//     _libbox_build/libbox-legacy.aar, _libbox_build/Libbox.xcframework).
+//     _libbox_build/libbox-legacy.aar, and the SwiftPM package _libbox_build/Libbox
+//     containing Package.swift, Sources/Libbox and CLibbox.xcframework).
 package main
 
 import (
@@ -20,6 +21,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"slices"
 	"strings"
 
@@ -215,7 +218,9 @@ func checkJavaVersion() {
 	if err != nil {
 		log.Fatal(E.Cause(err, "check java version"))
 	}
-	if !strings.Contains(javaVersion, "openjdk 17") {
+	if !strings.Contains(javaVersion, "openjdk 17") &&
+		!strings.Contains(javaVersion, `"17.`) &&
+		!strings.Contains(javaVersion, `"17"`) {
 		log.Fatal("java version should be openjdk 17")
 	}
 }
@@ -381,34 +386,26 @@ func buildApple() {
 		log.Fatal(err)
 	}
 
-	// sing-ffi emits a Swift package at ${OUT}/Libbox with a C-prefixed
-	// xcframework. The fork's release scripts consume Libbox.xcframework
-	// directly, so mirror it under that name while keeping the generated
-	// package intact for incremental builds.
+	// sing-ffi emits a Swift package at ${OUT}/Libbox containing Package.swift,
+	// Sources/Libbox/Bindings.swift and CLibbox.xcframework. The release scripts
+	// consume that package directory directly and install it into the client's
+	// Frameworks/Libbox; there is no second xcframework copy to drift from it.
 	packageDir := filepath.Join(workDir, "Libbox")
 	generatedFramework := filepath.Join(packageDir, "CLibbox.xcframework")
 	if _, statErr := os.Stat(generatedFramework); statErr != nil {
 		log.Fatal(E.Cause(statErr, "sing-ffi did not produce ", generatedFramework))
 	}
-	frameworkPath := filepath.Join(workDir, "Libbox.xcframework")
-	if err := os.RemoveAll(frameworkPath); err != nil {
-		log.Fatal(err)
-	}
-	if err := copyTree(generatedFramework, frameworkPath); err != nil {
-		log.Fatal(E.Cause(err, "copy generated xcframework"))
-	}
 
 	if appleRuntimeOverlay != nil {
-		if err := verifyRuntimeOverlay(appleRuntimeOverlay, frameworkPath); err != nil {
+		if err := verifyRuntimeOverlay(appleRuntimeOverlay, generatedFramework); err != nil {
 			log.Fatal(err)
 		}
 	}
 
-	copyPath := filepath.Join(rootDir, "..", "sing-box-for-apple", "Libbox.xcframework")
 	if rw.IsDir(filepath.Join(rootDir, "..", "sing-box-for-apple")) {
-		targetDir, _ := filepath.Abs(copyPath)
+		targetDir, _ := filepath.Abs(filepath.Join(rootDir, "..", "sing-box-for-apple", "Frameworks", "Libbox"))
 		_ = os.RemoveAll(targetDir)
-		if err := copyTree(frameworkPath, targetDir); err != nil {
+		if err := copyTree(packageDir, targetDir); err != nil {
 			log.Fatal(err)
 		}
 		log.Info("copied to ", targetDir)
@@ -470,6 +467,9 @@ func writeProvenance() {
 	for _, variant := range sortedTagVariants() {
 		content += "tags." + variant + "=" + strings.Join(ResolveBuildTags(variant), ",") + "\n"
 	}
+	for _, line := range toolchainProvenanceLines() {
+		content += line + "\n"
+	}
 	for _, line := range runtimeOverlayProvenanceLines() {
 		content += line + "\n"
 	}
@@ -488,4 +488,97 @@ func writeProvenance() {
 		}
 		log.Info("wrote ", name, " (commit=", buildCommit, " version=", buildVersion, ")")
 	}
+}
+
+// toolchainProvenanceLines records the generators and native toolchains that
+// produced the artifact, so a reader can attribute the bytes without inferring
+// versions from the workflow file that happened to run. The Android client's
+// verifyLibboxProvenance reads commit/version/tags.* only; these keys are
+// additive provenance and never matched by a consumer.
+func toolchainProvenanceLines() []string {
+	return []string{
+		"toolchain.sing_ffi=" + singFFIModuleVersion(),
+		"toolchain.go=" + runtime.Version(),
+		"toolchain.kotlin=" + firstToolVersion("kotlinc", "-version"),
+		"toolchain.ndk=" + androidNDKVersion(),
+		"toolchain.jdk=" + firstToolVersion("java", "--version"),
+	}
+}
+
+func singFFIModuleVersion() string {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, dependency := range info.Deps {
+			if dependency.Path == "github.com/sagernet/sing-ffi" {
+				if dependency.Replace != nil && dependency.Replace.Version != "" {
+					return dependency.Replace.Path + "@" + dependency.Replace.Version
+				}
+				return dependency.Path + "@" + dependency.Version
+			}
+		}
+	}
+	// The tool directive's module is not necessarily linked into this command's build info
+	// (the command shells out to `go tool sing-ffi` instead of importing the package). Read
+	// the module pin from go.mod, which is the same source `go tool` resolves.
+	directory, err := os.Getwd()
+	if err == nil {
+		if rootDir != "" {
+			directory = rootDir
+		}
+		for {
+			content, readErr := os.ReadFile(filepath.Join(directory, "go.mod"))
+			if readErr == nil {
+				for _, line := range strings.Split(string(content), "\n") {
+					fields := strings.Fields(line)
+					if len(fields) >= 2 && fields[0] == "github.com/sagernet/sing-ffi" {
+						return fields[0] + "@" + fields[1]
+					}
+				}
+				break
+			}
+			parent := filepath.Dir(directory)
+			if parent == directory {
+				break
+			}
+			directory = parent
+		}
+	}
+	return "unknown"
+}
+
+func firstToolVersion(name string, arguments ...string) string {
+	output, err := exec.Command(name, arguments...).CombinedOutput()
+	if err != nil && len(output) == 0 {
+		return "unknown"
+	}
+	line := strings.TrimSpace(strings.Split(string(output), "\n")[0])
+	line = strings.TrimSpace(strings.TrimPrefix(line, "info:"))
+	line = strings.Map(func(character rune) rune {
+		if character < 0x20 || character == 0x7f {
+			return -1
+		}
+		return character
+	}, line)
+	if line == "" {
+		return "unknown"
+	}
+	return line
+}
+
+func androidNDKVersion() string {
+	for _, root := range []string{os.Getenv("ANDROID_NDK_HOME"), os.Getenv("ANDROID_NDK_ROOT")} {
+		if root == "" {
+			continue
+		}
+		content, err := os.ReadFile(filepath.Join(root, "source.properties"))
+		if err == nil {
+			for _, line := range strings.Split(string(content), "\n") {
+				key, value, found := strings.Cut(line, "=")
+				if found && strings.TrimSpace(key) == "Pkg.Revision" {
+					return strings.TrimSpace(value)
+				}
+			}
+		}
+		return filepath.Base(root)
+	}
+	return "unknown"
 }

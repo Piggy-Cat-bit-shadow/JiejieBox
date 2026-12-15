@@ -261,6 +261,15 @@ jobs:
         # asserts the same command fails and names the missing client.
         run: ./scripts/ci/test-check-libbox-abi.sh
 
+      - name: sing-ffi binding contract and dry-run resolution
+        # The old StringBox/ObjC probe is retired. This resolves experimental/libbox/ffi.json
+        # through `go tool sing-ffi build --dry-run` for both Android profiles and the Apple
+        # SwiftPM package, checking the tags/outputs/targets the release contract consumes.
+        # --skip-pin because the gitlink pin is its own step above; --skip-client because this
+        # job does not initialise the Apple client submodule (client-apple.yml runs the client
+        # binding-point check against the resolved checkout).
+        run: ./scripts/ci/check-libbox-abi.sh --skip-client --skip-pin
+
       - name: the dependency pins are the ones the release froze
         # The release path freezes every source it consumes into release/source-lock.json and
         # builds the tag from that exact commit. This is the other half: a later commit that moves
@@ -337,19 +346,15 @@ jobs:
         # here instead of becoming a wording defect a human has to notice.
         run: python3 scripts/ci/check-knowledge-facts.py --json build/knowledge-facts.json
 
-      - name: gomobile single-source check
-        # `github.com/sagernet/gomobile/cmd/gomobile@v0.1.13` used to be written out
-        # three times: twice in the Apple workflow and once in the Makefile. Nothing
-        # breaks when copies stop agreeing - the build just uses a different
-        # generator than the reviewer read - so the check is on the TREE: no version
-        # literal outside the one declaration, and every install site going through
-        # the script that owns it.
-        #
-        # The network half (really installing and reading each binary's
-        # `go version -m`) is opt-in via GOMOBILE_TOOLCHAIN_TEST_INSTALL=1 and is not
-        # run here: it would add a module download to every push for a fact that only
-        # changes when the declaration does.
-        run: ./scripts/ci/test-gomobile-toolchain.sh
+      - name: sing-ffi toolchain single-source check
+        # The binding generator is the tool directive in go.mod
+        # (`tool github.com/sagernet/sing-ffi/cmd/sing-ffi`), not a binary installed at
+        # a version literal scattered across workflows. The Android and Apple builds
+        # both reach it through cmd/internal/build_libbox (`go tool sing-ffi build`),
+        # so the module pin and ffi.json are one source of truth. This check proves no
+        # workflow installs gomobile/gobind again and that the tool pin, the dual AAR
+        # outputs and the Apple SwiftPM package configuration still agree.
+        run: ./scripts/ci/test-sing-ffi-toolchain.sh
 
       - name: nested Go module integrity
         # A nested module inherits neither the root module's replaces nor its go.sum, and this

@@ -21,10 +21,13 @@
 # This script applies three overlays, kept separate on purpose so any one can be retired
 # without disturbing the others:
 #
-#   [compatibility]    Adapts the pinned Apple client to this fork's libbox API.
-#                      Needed because the client is pinned and its generated
-#                      bindings drifted. This is a build-time source adaptation.
-#                      Steps 1 and 1b.
+#   [compatibility]    Verifies the Apple client is on the sing-ffi binding
+#                      surface (PlatformInterface, CommandServerHandler,
+#                      SetupOptions, LocalDNSTransport) and no longer references
+#                      the retired gomobile StringBox/ObjC protocol names.
+#                      The source adaptation overlays for the old StringBox ABI
+#                      are retired; the upstream client now carries the new API
+#                      itself. Step 1.
 #
 #   [branding]         Presents each platform's app product under the fork's name.
 #                      TWO scripts, one per platform, because the platforms build
@@ -163,9 +166,9 @@ if [ -f "$submodule_path/.gitmodules" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 1. [compatibility] Adapt the pinned client to this fork's libbox API.
+# 1. [compatibility] The client must be on the sing-ffi Libbox API.
 # ---------------------------------------------------------------------------
-echo "overlay [compatibility]: libbox API"
+echo "overlay [compatibility]: sing-ffi Libbox API"
 
 for f in "$platform_swift" "$provider_swift"; do
   if [ ! -f "$f" ]; then
@@ -174,98 +177,34 @@ for f in "$platform_swift" "$provider_swift"; do
   fi
 done
 
-# Anchors: existing code this overlay attaches to. Their presence proves we are
-# patching the revision it was written for.
-if ! grep -qF "public func usePlatformAutoDetectControl() -> Bool {" "$platform_swift"; then
-  echo "FAIL: anchor 'usePlatformAutoDetectControl' not found in $platform_swift." >&2
-  echo "      The $APPLE_CLIENT_PLATFORM Apple source changed; this overlay must be reviewed." >&2
-  exit 1
-fi
-
-# The power-report-draft shim is anchored on its CALL SITE, not on the client revision.
-#
-# There is ONE Apple source, so there is no "iOS source differs from macOS source" here.
-# What differs between the two builds is which `#if os(...)` branch of that one source is
-# compiled: an earlier revision of the client called LibboxPromotePowerReportDraft() from a
-# branch only the iOS build compiles, and carried the no-op global for it there.
-#
-# Stating this as a hard "the call must exist" anchor - as an earlier version did - would
-# fail the macOS build for a symbol its branch never references, and weakening it to "never
-# check" would let the client lose the shim silently. So the invariant is stated as the
-# RELATIONSHIP between the two files, and it holds for either build:
-#
-#     if the provider calls the symbol, the platform interface must define it.
-#     Nothing may call a symbol that does not exist.
-#
-# At the frozen pin neither build calls it, so the guard is currently inert and passes
-# vacuously. That is the intended degradation, not a failure: it re-arms by itself if a
-# client revision calls the symbol again.
-promote_calls="$(grep -cF "LibboxPromotePowerReportDraft()" "$provider_swift" || true)"
-promote_defs="$(grep -cF "func LibboxPromotePowerReportDraft()" "$platform_swift" || true)"
-if [ "$promote_calls" -gt 0 ] && [ "$promote_defs" -eq 0 ]; then
-  echo "FAIL: $provider_swift calls LibboxPromotePowerReportDraft() but $platform_swift" >&2
-  echo "      defines no such symbol, and this libbox revision does not generate one." >&2
-  echo "      The compatibility shim is missing or no longer correct." >&2
-  exit 1
-fi
-if [ "$promote_calls" -eq 0 ]; then
-  echo "  [compatibility] PromotePowerReportDraft: not called by the $APPLE_CLIENT_PLATFORM source"
-else
-  echo "  [compatibility] PromotePowerReportDraft: called by the client, backed by $promote_defs definition(s)"
-fi
-
-# The overlay is for a client that predates this fork's libbox API. Once the client carries the
-# members itself - which is the case for this fork's own branch - it needs no adaptation, and
-# failing here would report a complete client as a broken one. The guard below still refuses to
-# append a *second* copy, so running this twice remains an error; running it against a client that
-# already has the members is not.
-if grep -qF "func usePlatformAutoRedirect() -> Bool" "$platform_swift"; then
-  echo "  [compatibility] already present in the client; nothing to overlay"
-  # The notification invariant holds for the client as authored, so it is still asserted.
-  send_count="$(grep -cE "func send\(_ notification: LibboxNotification\?\) throws" "$platform_swift" || true)"
-  if [ "$send_count" != "1" ]; then
-    echo "FAIL: expected exactly one send(_:) implementation, found $send_count." >&2
-    echo "      Notification delivery must keep a single implementation." >&2
+# The old compatibility shim added StringBox-era symbols that this libbox no longer
+# generates. The upstream client moved to the sing-ffi API itself, so the overlay script and
+# its StringBox-era anchors are gone; what remains is a fail-closed check that the client
+# carries the new protocol surface and nothing from the retired gomobile binding.
+required_platform=(
+  "PlatformInterface"
+  "CommandServerHandler"
+  "func usePlatformAutoRedirect() -> Bool"
+  "func localDNSTransport()"
+)
+for required in "${required_platform[@]}"; do
+  if ! grep -qF "$required" "$platform_swift"; then
+    echo "FAIL: the Apple client's platform interface does not carry '$required'." >&2
+    echo "      It is not on the sing-ffi Libbox API this kernel builds." >&2
     exit 1
   fi
-else
-  # Refuse to apply twice rather than appending a second copy.
-  python3 "$root/scripts/ci/apply-apple-compat-overlay.py" "$platform_swift"
-
-  # --- verify what was written actually says what we intend -----------------
-  checks_failed=0
-  for required in \
-    "func usePlatformAutoRedirect() -> Bool {" \
-    "func createAutoRedirect(_ options: Data?, handler: LibboxAutoRedirectHandlerProtocol?) throws -> LibboxAutoRedirectSessionProtocol {" \
-    "auto redirect is not supported on Apple platforms" \
-    "func LibboxPromotePowerReportDraft()"
-  do
-    if ! grep -qF "$required" "$platform_swift"; then
-      echo "FAIL: expected '$required' after applying the compatibility overlay" >&2
-      checks_failed=1
-    fi
-  done
-
-  # Behaviour-critical: redirect stays OFF, creation stays UNSUPPORTED. A future
-  # "fix" that turns these into stub successes is caught here.
-  if ! python3 "$root/scripts/ci/check-apple-compat-overlay.py" "$platform_swift"; then
-    checks_failed=1
-  fi
-
-  # Notification must NOT have been shimmed: exactly one implementation of send(_:).
-  send_count="$(grep -cE "func send\(_ notification: LibboxNotification\?\) throws" "$platform_swift" || true)"
-  if [ "$send_count" != "1" ]; then
-    echo "FAIL: expected exactly one send(_:) implementation, found $send_count." >&2
-    echo "      Notification delivery must keep a single implementation." >&2
-    checks_failed=1
-  fi
-
-  [ "$checks_failed" -eq 0 ] || exit 1
-  echo "  [compatibility] usePlatformAutoRedirect -> false"
-  echo "  [compatibility] createAutoRedirect      -> explicit unsupported error"
-  echo "  [compatibility] PromotePowerReportDraft -> no-op (no draft entry point in this libbox)"
-  echo "  [compatibility] notification send(_:)   -> untouched, single implementation"
+done
+if ! grep -qF "SetupOptions(" "$provider_swift"; then
+  echo "FAIL: $provider_swift does not construct SetupOptions(...) from the sing-ffi API." >&2
+  exit 1
 fi
+if grep -qE 'LibboxNotification|LibboxPlatformInterfaceProtocol|LibboxAutoRedirectHandlerProtocol|LibboxStringBox|StringBox' "$platform_swift" "$provider_swift"; then
+  echo "FAIL: the Apple client still references the retired gomobile binding surface." >&2
+  echo "      This kernel ships sing-ffi value types under the Libbox module." >&2
+  exit 1
+fi
+echo "  [compatibility] PlatformInterface + CommandServerHandler + SetupOptions + LocalDNSTransport present"
+echo "  [compatibility] no gomobile StringBox/ObjC protocol references"
 
 # ---------------------------------------------------------------------------
 # 1b. [compatibility] Fix AppConfiguration.teamID.

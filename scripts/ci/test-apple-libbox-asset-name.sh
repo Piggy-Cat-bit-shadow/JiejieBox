@@ -5,7 +5,7 @@
 #
 # The name existed in two places that were each self-consistently wrong:
 #
-#   * `release-artifacts.sh` published `Libbox.xcframework.tar.gz`;
+#   * `release-artifacts.sh` published the inner package name instead of the versioned public asset;
 #   * `publish-apple-beta.sh` looked for `jiejie-libbox-apple-<version>.tar.gz`.
 #
 # Neither side is broken in isolation. `test-apple-canonical-source.sh` passed, `check-upload` passed,

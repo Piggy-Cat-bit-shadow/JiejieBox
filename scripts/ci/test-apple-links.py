@@ -16,8 +16,9 @@ The reported symptom was "some links do nothing when tapped". A URL can be corre
 source and still be unreachable if something in the view hierarchy swallows the tap, so
 this asserts the mechanism rather than the string:
 
-    the row is a real SwiftUI Link(destination:) - not a Text or HStack styled to look
-    like a button, which would have no activation at all;
+    the row is a real SwiftUI Link(destination:) - the client may spell it through its
+    FormLink(destination:) wrapper (which is a Link with the form button style), but not
+    a Text or HStack styled to look like a button, which would have no activation at all;
 
     nothing between it and the Form disables hit testing, and no gesture or overlay is
     attached that could intercept the tap.
@@ -120,7 +121,7 @@ def main() -> int:
         are accepted - but only when they sit inside THIS Link's closure, immediately after the URL.
         """
         return (
-            r'Link\(destination: URL\(string: String\("' + re.escape(url) + r'"\)\)!\)\s*\{\s*'
+            r'(?:Form)?Link\(destination: URL\(string: String\("' + re.escape(url) + r'"\)\)!\)\s*\{\s*'
             r'(?:Label|Text)\("' + re.escape(label) + r'"'
         )
 
@@ -134,7 +135,7 @@ def main() -> int:
     # product expectation is a long-press / right-click item: if the URL appeared in the About
     # section without that relationship, the row would look present but have no context menu.
     source_row = re.search(
-        r'Link\(destination: URL\(string: String\("' + re.escape(FORK_SOURCE) + r'"\)\)!\)'
+        r'(?:Form)?Link\(destination: URL\(string: String\("' + re.escape(FORK_SOURCE) + r'"\)\)!\)'
         r'(.*?)(?:RequestReviewButton|^\s*#if)',
         src,
         re.S | re.M,

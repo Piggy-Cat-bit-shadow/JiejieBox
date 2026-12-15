@@ -19,7 +19,7 @@
 # Both Apple products take their Swift source from ONE commit of ONE Apple client
 # repository, and link ONE Libbox framework built once from this repository:
 #
-#     parent HEAD  ->  one Libbox.xcframework
+#     parent HEAD  ->  one Libbox SwiftPM package (Frameworks/Libbox)
 #                          |
 #            +-------------+-------------+
 #            v                           v

@@ -96,11 +96,11 @@ if [ ! -d "$client" ]; then
   exit 1
 fi
 
-if [ ! -d "$client/Libbox.xcframework" ]; then
-  echo "FAIL: $client/Libbox.xcframework is missing; build it with make lib_apple first." >&2
+if [ ! -f "$client/Frameworks/Libbox/Package.swift" ] || [ ! -d "$client/Frameworks/Libbox/CLibbox.xcframework" ]; then
+  echo "FAIL: $client/Frameworks/Libbox is missing; build it with ./scripts/ci/build-apple-libbox.sh both first." >&2
   exit 1
 fi
-echo "libbox: built from this repository ($client/Libbox.xcframework)"
+echo "libbox: built from this repository ($client/Frameworks/Libbox)"
 
 # --- 1. Build unsigned, arm64. --------------------------------------------------
 rm -rf "$work"

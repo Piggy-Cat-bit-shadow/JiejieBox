@@ -26,14 +26,17 @@ b="${2:?usage: check-apple-shared-libbox.sh <client-dir-a> <client-dir-b>}"
 fail() { echo "check-apple-shared-libbox: $*" >&2; exit 1; }
 
 for dir in "$a" "$b"; do
-  [ -d "$dir/Libbox.xcframework" ] || fail \
-    "$dir/Libbox.xcframework is missing.
-  Both Apple clients must have the framework installed before they are built."
+  [ -f "$dir/Frameworks/Libbox/Package.swift" ] || fail \
+    "$dir/Frameworks/Libbox/Package.swift is missing.
+  Both Apple clients must have the sing-ffi SwiftPM Libbox package installed before they are built."
+  [ -d "$dir/Frameworks/Libbox/CLibbox.xcframework" ] || fail \
+    "$dir/Frameworks/Libbox/CLibbox.xcframework is missing.
+  The installed Libbox package is incomplete."
 done
 
-# digest prints one deterministic digest for an xcframework tree.
+# digest prints one deterministic digest for the whole SwiftPM package tree.
 digest() {
-  python3 - "$1/Libbox.xcframework" <<'PY'
+  python3 - "$1/Frameworks/Libbox" <<'PY'
 import hashlib
 import os
 import sys

@@ -59,8 +59,9 @@ if [ "$flavor" = android ] || [ "$flavor" = android-legacy ]; then
   #
   # `-print-resolved-tags` is the SAME flag the artifact workflow already uses to assert its
   # product decisions, and it reaches ResolveBuildTags(<profile>) - the function the builder
-  # itself calls before handing the set to gomobile. One source, no second list, and no shell-side
-  # reconstruction. It prints and exits without needing the Android SDK or Java.
+  # itself uses when it composes the `go tool sing-ffi build` arguments. One source, no second
+  # list,
+  # and no shell-side reconstruction. It prints and exits without needing the Android SDK or Java.
   #
   # The profile is the FLAVOR: `android` records android-main (the API 24 producer of libbox.aar,
   # kept as the flavor name every existing caller passes) and `android-legacy` records
@@ -119,6 +120,18 @@ effective_dep() {
   go list -m -f '{{if .Replace}}{{.Replace.Path}}@{{.Replace.Version}} (replaces {{.Path}}@{{.Version}}){{else}}{{.Path}}@{{.Version}}{{end}}' "$1" 2>/dev/null || echo unknown
 }
 
+first_line() {
+  "$@" 2>&1 | head -1 | tr -d '\000-\037\177' || true
+}
+
+android_ndk_version() {
+  local root="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
+  [ -n "$root" ] || { echo unknown; return 0; }
+  local revision
+  revision="$(sed -n 's/^Pkg\.Revision[[:space:]]*=[[:space:]]*//p' "$root/source.properties" 2>/dev/null | tr -d '[:space:]')"
+  if [ -n "$revision" ]; then echo "$revision"; else basename "$root"; fi
+}
+
 {
   echo "Jiejie sing-box build information"
   echo "================================="
@@ -145,6 +158,15 @@ effective_dep() {
   echo "quic_go:               $(dep github.com/sagernet/quic-go)"
   echo "sing_quic:             $(dep github.com/sagernet/sing-quic)"
   echo "sing:                  $(effective_dep github.com/sagernet/sing)"
+  case "$flavor" in
+    android|android-legacy)
+      sing_ffi="$(dep github.com/sagernet/sing-ffi)"
+      echo "sing_ffi:              $sing_ffi"
+      echo "kotlin:                $(first_line kotlinc -version)"
+      echo "ndk:                   $(android_ndk_version)"
+      echo "jdk:                   $(first_line java -version)"
+      ;;
+  esac
   echo ""
   echo "This build embeds NO timestamp: its hash is determined by the source"
   echo "commit and tags alone, so it is reproducible. The build_time_utc above is"

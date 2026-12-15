@@ -272,13 +272,17 @@ fi
 # Packed once and copied per case, so each case mutates exactly one thing. Packing per case would
 # make any failure ambiguous between the mutation and a packing difference.
 SLICES="$work/slices"
-mkdir -p "$SLICES/Libbox.xcframework/ios-arm64" "$SLICES/Libbox.xcframework/macos-arm64_x86_64"
-printf 'ios\n'   > "$SLICES/Libbox.xcframework/ios-arm64/Info.plist"
-printf 'macos\n' > "$SLICES/Libbox.xcframework/macos-arm64_x86_64/Info.plist"
+mkdir -p "$SLICES/Libbox/Sources/Libbox" \
+         "$SLICES/Libbox/CLibbox.xcframework/ios-arm64" \
+         "$SLICES/Libbox/CLibbox.xcframework/macos-arm64"
+printf '// swift-tools-version: 6.0\n' > "$SLICES/Libbox/Package.swift"
+printf '// generated\n' > "$SLICES/Libbox/Sources/Libbox/Bindings.swift"
+printf 'ios\n'   > "$SLICES/Libbox/CLibbox.xcframework/ios-arm64/Info.plist"
+printf 'macos\n' > "$SLICES/Libbox/CLibbox.xcframework/macos-arm64/Info.plist"
 
 GOLDEN="$work/golden"
 mkdir -p "$GOLDEN"
-if ! LIBBOX_BUILD_TAGS="with_quic,with_trusttunnel,with_awg" "$LIBBOX" pack "$SLICES/Libbox.xcframework" "$GOLDEN" >/dev/null 2>&1; then
+if ! LIBBOX_BUILD_TAGS="with_quic,with_trusttunnel,with_awg" "$LIBBOX" pack "$SLICES/Libbox" "$GOLDEN" >/dev/null 2>&1; then
   echo "FATAL: could not pack the golden fixture - the producer's packer is not working." >&2
   exit 1
 fi
@@ -572,13 +576,13 @@ json.dump(d,open(p,\"w\"),indent=2)
 # The bundle is not a tarball at all, and the manifest honestly hashes what is there - so this
 # exercises the extraction path rather than the digest path.
 run_case corrupt_archive invalid '
-rm -f Libbox.xcframework.tar.gz
-printf "this is not a gzip stream\n" > Libbox.xcframework.tar.gz
+rm -f Libbox.tar.gz
+printf "this is not a gzip stream\n" > Libbox.tar.gz
 python3 -c "
 import hashlib,json
 p=\"manifest.json\"
 d=json.load(open(p))
-d[\"artifact_sha256\"]=hashlib.sha256(open(\"Libbox.xcframework.tar.gz\",\"rb\").read()).hexdigest()
+d[\"artifact_sha256\"]=hashlib.sha256(open(\"Libbox.tar.gz\",\"rb\").read()).hexdigest()
 json.dump(d,open(p,\"w\"),indent=2)
 "
 ' || true
@@ -586,13 +590,13 @@ json.dump(d,open(p,\"w\"),indent=2)
 # The archive carries one slice; the manifest declares two. A declaration never compared to the
 # bytes would pass this.
 run_case invalid_slices invalid '
-rm -rf Libbox.xcframework/macos-arm64_x86_64
-tar -czf Libbox.xcframework.tar.gz Libbox.xcframework
+rm -rf Libbox/CLibbox.xcframework/macos-arm64
+tar -czf Libbox.tar.gz Libbox
 python3 -c "
 import hashlib,json
 p=\"manifest.json\"
 d=json.load(open(p))
-d[\"artifact_sha256\"]=hashlib.sha256(open(\"Libbox.xcframework.tar.gz\",\"rb\").read()).hexdigest()
+d[\"artifact_sha256\"]=hashlib.sha256(open(\"Libbox.tar.gz\",\"rb\").read()).hexdigest()
 json.dump(d,open(p,\"w\"),indent=2)
 "
 ' || true
@@ -600,14 +604,14 @@ json.dump(d,open(p,\"w\"),indent=2)
 # The mirror: the archive carries a slice the manifest never declared, so the manifest is not
 # describing these bytes.
 run_case undeclared_slice invalid '
-mkdir -p Libbox.xcframework/tvos-arm64
-printf "tv\n" > Libbox.xcframework/tvos-arm64/Info.plist
-tar -czf Libbox.xcframework.tar.gz Libbox.xcframework
+mkdir -p Libbox/CLibbox.xcframework/tvos-arm64
+printf "tv\n" > Libbox/CLibbox.xcframework/tvos-arm64/Info.plist
+tar -czf Libbox.tar.gz Libbox
 python3 -c "
 import hashlib,json
 p=\"manifest.json\"
 d=json.load(open(p))
-d[\"artifact_sha256\"]=hashlib.sha256(open(\"Libbox.xcframework.tar.gz\",\"rb\").read()).hexdigest()
+d[\"artifact_sha256\"]=hashlib.sha256(open(\"Libbox.tar.gz\",\"rb\").read()).hexdigest()
 json.dump(d,open(p,\"w\"),indent=2)
 "
 ' || true

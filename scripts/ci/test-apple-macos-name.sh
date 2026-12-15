@@ -666,6 +666,16 @@ check "prepare guards the macOS overlay on the platform" \
   grep -q 'if \[ "\$APPLE_CLIENT_PLATFORM" = "macos" \]; then' "$prepare"
 
 echo "== the pre-upload name gate =="
+# The gate reads Info.plist through /usr/libexec/PlistBuddy, which exists only on macOS. On
+# another host the fixture cases are NOT_RUN, never silently PASS and never a failure: the
+# gate's own source is still checked by the static assertions above.
+if [ ! -x /usr/libexec/PlistBuddy ]; then
+  echo "  NOT_RUN: pre-upload name gate fixture cases (requires macOS /usr/libexec/PlistBuddy)"
+  skip=$((skip + 8))
+  gate_not_run=1
+else
+  gate_not_run=0
+fi
 # A gate that has never rejected a sing-box bundle is not known to catch one, so it is
 # exercised in both directions against real bundle layouts.
 make_bundle() {
@@ -685,6 +695,7 @@ make_bundle() {
   } > "$path/Contents/Info.plist"
 }
 
+if [ "$gate_not_run" = "0" ]; then
 bundles="$work/bundles"
 # The correct shape under this contract: the bundle directory and CFBundleName follow
 # PRODUCT_NAME (JiejieBox), and the display name is the brand.
@@ -741,6 +752,7 @@ expects_fail "the gate rejects a bundle with no CFBundleDisplayName" \
   "$name_gate" "$bundles/nodisplay/$product.app"
 
 expects_fail "the gate refuses a path that is not a bundle" "$name_gate" "$bundles"
+fi
 check "the TestFlight builder runs the gate before uploading" \
   grep -q 'check-macos-app-name.sh' "$root/scripts/ci/build-macos-testflight.sh"
 check "the TestFlight builder no longer repeats the name itself" \

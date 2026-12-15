@@ -1625,7 +1625,7 @@ expect_fail "an unresolvable workflow id -> FAIL" "cannot resolve workflow" -- \
 # but not a member of this list, because every field in a row describes a binary-with-sidecar
 # product: `make_artifact` writes a 4 KiB file of the platform's magic plus a `.sha256` beside it,
 # and Apple has neither. Forcing it into the row shape would mean teaching `make_artifact` to fake
-# an xcframework, and then the fixture would prove Apple works by testing a thing that is not
+# the package archive, and then the fixture would prove Apple works by testing a thing that is not
 # Apple. Its fixture is built separately below, by the PRODUCER'S OWN packer, so what the release
 # verifies is a genuine manifest and a genuine bundle.
 FULL_PRODUCTS="
@@ -1695,7 +1695,7 @@ make_full_artifacts() {
   # release must download it without letting any of it reach the payload tree.
   rm -rf "$work/fixtures/android-records"
   mkdir -p "$work/fixtures/android-records"
-  printf 'gomobile: v0.1.13\n' > "$work/fixtures/android-records/libbox.provenance"
+  printf 'commit=%s\nversion=0.1.59\nbuild_tags=with_quic,sing_ffi=v0.1.0-beta.5\n' "$SHA" > "$work/fixtures/android-records/libbox.provenance"
   printf 'deadbeef  libbox.aar\n' > "$work/fixtures/android-records/SHA256SUMS.txt"
 
   # ---- Apple: packed by the PRODUCER'S OWN PACKER ------------------------------------------
@@ -1717,8 +1717,11 @@ make_full_artifacts() {
   # the slice comparison are genuinely exercised.
   rm -rf "$work/fixtures/apple" "$work/apple-slices"
   mkdir -p "$work/fixtures/apple" \
-           "$work/apple-slices/Libbox.xcframework/ios-arm64" \
-           "$work/apple-slices/Libbox.xcframework/macos-arm64_x86_64"
+           "$work/apple-slices/Libbox/Sources/Libbox" \
+           "$work/apple-slices/Libbox/CLibbox.xcframework/ios-arm64" \
+           "$work/apple-slices/Libbox/CLibbox.xcframework/macos-arm64"
+  printf '// swift-tools-version: 6.0\n' > "$work/apple-slices/Libbox/Package.swift"
+  printf '// generated\n' > "$work/apple-slices/Libbox/Sources/Libbox/Bindings.swift"
   # `ditto -c -k` writes a ZIP payload even when its output has a .tar.gz suffix.
   # Keep a sentinel ahead of PATH while the producer packs the fixture: a macOS-only
   # ZIP branch must not come back and escape this Linux release-gate test.
@@ -1730,10 +1733,10 @@ SH
   chmod +x "$work/bin/ditto"
   # A file in each slice: tar round-trips empty directories differently across platforms, and the
   # slice LISTING would still match while the bundle carried nothing.
-  printf 'ios\n' > "$work/apple-slices/Libbox.xcframework/ios-arm64/Info.plist"
-  printf 'macos\n' > "$work/apple-slices/Libbox.xcframework/macos-arm64_x86_64/Info.plist"
+  printf 'ios\n' > "$work/apple-slices/Libbox/CLibbox.xcframework/ios-arm64/Info.plist"
+  printf 'macos\n' > "$work/apple-slices/Libbox/CLibbox.xcframework/macos-arm64/Info.plist"
   LIBBOX_BUILD_TAGS="with_quic,with_trusttunnel,with_awg" PATH="$work/bin:$PATH" ./scripts/ci/apple-libbox-artifact.sh pack \
-    "$work/apple-slices/Libbox.xcframework" "$work/fixtures/apple" >/dev/null
+    "$work/apple-slices/Libbox" "$work/fixtures/apple" >/dev/null
   python3 - "$work/fixtures/apple/manifest.json" "$SHA" "$work/fixtures/apple/BUILD-INFO-LIBBOX.txt" <<'PY'
 import json, sys
 manifest, sha, buildinfo = sys.argv[1:4]
@@ -2085,7 +2088,7 @@ full_expect_ok "full contract: check-upload -> PASS" \
 # # Why this is a derivation now, and what the copied list cost
 #
 # It used to be a literal seven-line list, and it drifted: it named the Apple asset
-# `Libbox.xcframework.tar.gz`, which is the INNER member of the published bundle and not a public
+# `Libbox.tar.gz`, which is the INNER member of the published bundle and not a public
 # asset at all, while the bundle's real public name - `jiejie-libbox-apple-<version>.tar.gz` - went
 # unnamed. On `testing@c32c210` those two cases failed CI:
 #
@@ -2109,13 +2112,13 @@ full_expected="$(run_gate_full expected-assets --tag "$FULL_TAG" --version "$FUL
 
 # The inner member of the Apple bundle must never appear as a public asset. This is the specific drift
 # that broke CI, stated so it cannot come back through a future edit of the derivation: the bundle is
-# ONE public file whose name carries the version, and the xcframework archive inside it is what the
+# ONE public file whose name carries the version, and the Libbox package archive inside it is what the
 # consumer unpacks - it is published inside the bundle, not beside it.
-full_inner_apple="Libbox.xcframework.tar.gz"
+full_inner_apple="Libbox.tar.gz"
 if ! printf '%s\n' "$full_expected" | grep -qxF -- "$full_inner_apple"; then
-  report "full contract: the inner xcframework is not a public asset" 0 0
+  report "full contract: the inner Libbox package archive is not a public asset" 0 0
 else
-  report "full contract: the inner xcframework is not a public asset" 0 1 \
+  report "full contract: the inner Libbox package archive is not a public asset" 0 1 \
     "'$full_inner_apple' is the bundle's inner member and must not be published beside it"
 fi
 

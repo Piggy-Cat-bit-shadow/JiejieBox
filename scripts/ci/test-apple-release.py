@@ -344,7 +344,7 @@ class ReleaseTests(unittest.TestCase):
             root = Path(tmp)
             lib = root / "build/apple-follow-libbox"
             lib.mkdir(parents=True)
-            (lib / "Libbox.xcframework.tar.gz").write_bytes(b"library")
+            (lib / "Libbox.tar.gz").write_bytes(b"library")
             digest = hashlib.sha256(b"library").hexdigest()
             ar.write_json(lib / "manifest.json", dict(manifest(), artifact_sha256=digest))
             context = root / "context.json"
@@ -361,7 +361,7 @@ class ReleaseTests(unittest.TestCase):
                 ar.upload_gate(argparse.Namespace(context=context, platform="ios"))
                 self.assertEqual(local.call_count, 2)
             # Tampered bytes are rejected before any CI polling or upload can happen.
-            (lib / "Libbox.xcframework.tar.gz").write_bytes(b"tampered")
+            (lib / "Libbox.tar.gz").write_bytes(b"tampered")
             with patch.object(ar.Path, "cwd", return_value=root), patch.object(ar, "verify_local"), \
                  patch.dict(os.environ, APPLE_BUILD_NUMBER="456"), self.assertRaises(ValueError):
                 ar.upload_gate(argparse.Namespace(context=context, platform="ios"))

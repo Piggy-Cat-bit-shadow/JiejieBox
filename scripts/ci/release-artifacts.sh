@@ -71,7 +71,7 @@ note() { printf '%s\n' "$*"; }
 # KINDS, and `public_asset_names` is the one place that turns them into names:
 #
 #   from a target workflow   linux-amd64, macos-arm64, windows-core-amd64, android-arm64 tarballs,
-#                            and the Apple Libbox bundle (`kind=xcframework-manifest`)
+#                            and the Apple Libbox bundle (`kind=swiftpm-manifest`)
 #   staged separately        the Windows desktop installer (see `desktop`)
 #
 # The macOS GUI DMG is NOT in this contract. It is still built and verified by the Apple
@@ -224,15 +224,15 @@ target_field() {
     .github/workflows/sfa-apk-release.yml:kind)         echo "sfa-apks" ;;
 
     # Apple is the one target whose verification is not "a binary plus a sidecar checksum", and the
-    # `kind` field is what says so. It publishes `Libbox.xcframework` - a directory - and its
+    # `kind` field is what says so. It publishes `Libbox` - a directory - and its
     # identity lives in a manifest the producer writes, not in a `.sha256` file beside a binary.
     # Generic code branches on `kind` rather than on the workflow name, so a second manifest-based
     # target would need no new special case.
-    .github/workflows/client-apple.yml:kind)            echo "xcframework-manifest" ;;
+    .github/workflows/client-apple.yml:kind)            echo "swiftpm-manifest" ;;
     # `binary` names the DIRECTORY this target's payload artifact contains, and stays the key that
     # `download` names the staging directory after - the same "named for what it must contain" rule
     # the other four follow. It is not a file, and nothing looks for it as one.
-    .github/workflows/client-apple.yml:binary)          echo "Libbox.xcframework" ;;
+    .github/workflows/client-apple.yml:binary)          echo "Libbox" ;;
     # The manifest IS the build info: it carries parent_sha, jj_version, artifact_sha256 and slices,
     # and `verify` reads it through the producer's own validator rather than re-implementing it.
     .github/workflows/client-apple.yml:buildinfo)       echo "manifest.json" ;;
@@ -1630,7 +1630,7 @@ verify_platform() {
 
 # # Why the Apple file set has exactly four names
 #
-# `Libbox.xcframework.tar.gz` is the payload; `manifest.json` is the machine-readable identity;
+# `Libbox.tar.gz` is the payload; `manifest.json` is the machine-readable identity;
 # `SHA256SUMS-LIBBOX.txt` is its checksum list; `BUILD-INFO-LIBBOX.txt` is the same facts in prose.
 #
 # The prose record is redundant for a program and is what a person reads when a release is being
@@ -1671,7 +1671,7 @@ verify_apple() {
   local dir="$1" sha="$2" wf="$3" version="$4"
   local kind
   kind="$(target_field "$wf" kind)"
-  [ "$kind" = "xcframework-manifest" ] || die "verify_apple called for a '$kind' target; this is a wiring bug"
+  [ "$kind" = "swiftpm-manifest" ] || die "verify_apple called for a '$kind' target; this is a wiring bug"
   [ -n "$version" ] || die \
     "verify: the Apple target needs the release version. It is read from the tag, because the
       artifact's own 'version' field is JJ_ARTIFACT_VERSION and is not the release version."
@@ -1679,10 +1679,10 @@ verify_apple() {
   note "--- apple/arm64 ($wf)"
 
   local tarball
-  tarball="$(find "$dir" -maxdepth 1 -type f -name 'Libbox.xcframework.tar.gz' -print -quit)"
-  [ -n "$tarball" ] || die "$dir holds no Libbox.xcframework.tar.gz"
-  [ "$(count_files "$dir" -maxdepth 1 -type f -name 'Libbox.xcframework.tar.gz')" -eq 1 ] || die \
-    "$dir holds more than one Libbox.xcframework.tar.gz. Exactly one bundle may be published."
+  tarball="$(find "$dir" -maxdepth 1 -type f -name 'Libbox.tar.gz' -print -quit)"
+  [ -n "$tarball" ] || die "$dir holds no Libbox.tar.gz"
+  [ "$(count_files "$dir" -maxdepth 1 -type f -name 'Libbox.tar.gz')" -eq 1 ] || die \
+    "$dir holds more than one Libbox.tar.gz. Exactly one bundle may be published."
 
   # The file set is pinned. `manifest.json`, the checksum list and the human-readable build record
   # are the bundle's own records and must travel with it; anything else means the producer uploaded
@@ -1695,7 +1695,7 @@ verify_apple() {
   # would have been the wrong way to make this assertion pass.
   local expected actual
   expected="$(printf '%s\n%s\n%s\n%s\n' \
-    Libbox.xcframework.tar.gz SHA256SUMS-LIBBOX.txt manifest.json BUILD-INFO-LIBBOX.txt | sort)"
+    Libbox.tar.gz SHA256SUMS-LIBBOX.txt manifest.json BUILD-INFO-LIBBOX.txt | sort)"
   actual="$(find "$dir" -maxdepth 1 -type f -exec basename {} \; | sort)"
   [ "$actual" = "$expected" ] || die \
     "the Apple artifact holds an unexpected file set.
@@ -1718,7 +1718,7 @@ $(printf '        %s\n' $actual)"
     --run-id "${RELEASE_APPLE_RUN_ID:-}" \
     --attempt "${RELEASE_APPLE_RUN_ATTEMPT:-}" \
     || die "Apple release identity does not match the TestFlight producer"
-  note "    Libbox.xcframework  $(wc -c < "$tarball" | tr -d ' ') bytes  verified by the producer's validator"
+  note "    Libbox SwiftPM package  $(wc -c < "$tarball" | tr -d ' ') bytes  verified by the producer's validator"
 }
 
 # verify_desktop <staged dir> <sha> <version>
@@ -1888,7 +1888,7 @@ cmd_verify() {
       "verify: $wf declares payload artifact '$artifact', but $dir/$binary/$artifact does not exist."
     kind="$(target_field "$wf" kind)"
     case "$kind" in
-      xcframework-manifest)
+      swiftpm-manifest)
         [ -n "$version" ] || die \
           "verify: $wf is a manifest-based target and needs --version, which comes from the release tag."
         verify_apple "$dir/$binary/$artifact" "$sha" "$wf" "$version" ;;
@@ -1939,8 +1939,8 @@ cmd_verify() {
   allowed+=( LICENSE )
   for wf in "${TARGET_WORKFLOWS[@]}"; do
     kind="$(target_field "$wf" kind)"
-    if [ "$kind" = "xcframework-manifest" ]; then
-      allowed+=( Libbox.xcframework.tar.gz SHA256SUMS-LIBBOX.txt manifest.json BUILD-INFO-LIBBOX.txt )
+    if [ "$kind" = "swiftpm-manifest" ]; then
+      allowed+=( Libbox.tar.gz SHA256SUMS-LIBBOX.txt manifest.json BUILD-INFO-LIBBOX.txt )
       continue
     fi
     if [ "$kind" = "sfa-apks" ]; then
@@ -2053,15 +2053,15 @@ cmd_flatten() {
     #
     # # The contract mismatch this replaces
     #
-    # The producer's artifact is a FOUR-file set: `Libbox.xcframework.tar.gz`, `manifest.json`,
-    # `SHA256SUMS-LIBBOX.txt`, `BUILD-INFO-LIBBOX.txt`. An earlier revision promoted only the tarball,
-    # under the name `Libbox.xcframework.tar.gz`. That broke the canonical path twice over:
+    # The producer's artifact is a FOUR-file set: `Libbox.tar.gz` (the SwiftPM package
+    # directory), `manifest.json`, `SHA256SUMS-LIBBOX.txt`, `BUILD-INFO-LIBBOX.txt`. An earlier revision promoted only the tarball,
+    # under the name `Libbox.tar.gz`. That broke the canonical path twice over:
     #
     #   1. `publish-apple-beta.sh` looks for `jiejie-libbox-apple-<version>.tar.gz`. Nothing ever
     #      published that name, so the canonical asset read as ABSENT on every release and the
     #      publisher silently fell back to the Actions artifact - the exact silent downgrade the
     #      PRESENT_INVALID rule exists to prevent, arriving through the name instead of the content.
-    #   2. Even with the right name, the promoted tarball held the xcframework and NOT the manifest.
+    #   2. Even with the right name, the promoted tarball held only Libbox and NOT the manifest.
     #      The consumer unpacks the outer asset and runs `apple-libbox-artifact.sh validate` on the
     #      result, which requires `manifest.json`. Validation would have failed on a correctly-named
     #      asset, so fixing only the name would have turned a silent fallback into a hard failure.
@@ -2070,7 +2070,7 @@ cmd_flatten() {
     # a different way. The bundle is a real tar.gz containing the four files at its root, so
     # `tar -xzf` followed by `validate` is exactly what the consumer already does.
     #
-    # The inner `Libbox.xcframework.tar.gz` is NOT repacked: its digest is what `manifest.json`
+    # The inner `Libbox.tar.gz` is NOT repacked: its digest is what `manifest.json`
     # records and what `verify` proved, so it is copied in byte-for-byte. Only the outer container is
     # new, and the outer container is not the artifact under test.
     # SFA is the one target that publishes files rather than an archive. Its two APKs and the
@@ -2100,9 +2100,9 @@ $(printf '      %s\n' $sfa_actual)"
     fi
 
     archives_expected=$((archives_expected + 1))
-    if [ "$kind" = "xcframework-manifest" ]; then
+    if [ "$kind" = "swiftpm-manifest" ]; then
       local apple_name="jiejie-libbox-apple-${version}.tar.gz"
-      local apple_inner="Libbox.xcframework.tar.gz"
+      local apple_inner="Libbox.tar.gz"
       [ -f "$src/$apple_inner" ] || die "flatten: no $apple_inner in $src"
       [ -f "$src/manifest.json" ] || die \
         "flatten: no manifest.json in $src. The canonical asset is the COMPLETE bundle, because the
@@ -2310,7 +2310,7 @@ cmd_publish_flag() {
 # # Why this function exists
 #
 # The v0.1.8 release published SIX assets where the contract requires SEVEN:
-# `Libbox.xcframework.tar.gz` was absent from the public release page. The cause was not the Apple
+# `Libbox.tar.gz` was absent from the public release page. The cause was not the Apple
 # artifact and not `check-upload` - it was that the asset list existed in THREE places:
 #
 #   * `check-upload` DERIVED it from TARGET_WORKFLOWS        -> 7, and it passed
@@ -2328,7 +2328,7 @@ cmd_publish_flag() {
 # read-back instead of passing.
 #
 # The `kind` branch is the one thing that is not mechanical, and it is where the Apple name is
-# DECLARED. A manifest-based target publishes the complete Apple bundle - the xcframework plus the
+# DECLARED. A manifest-based target publishes the complete Apple bundle - the SwiftPM package plus the
 # manifest its consumer validates against - under a versioned name shared verbatim with
 # `publish-apple-beta.sh`. It is no longer a fixed unversioned name: an unversioned name cannot say
 # which release it belongs to, and the consumer derives its expected name from the version, so the two
@@ -2362,7 +2362,7 @@ self_sign_asset_name() {
 apple_is_release_target() {
   local wf
   for wf in "${TARGET_WORKFLOWS[@]}"; do
-    [ "$(target_field "$wf" kind)" = "xcframework-manifest" ] && return 0
+    [ "$(target_field "$wf" kind)" = "swiftpm-manifest" ] && return 0
   done
   return 1
 }
@@ -2380,7 +2380,7 @@ public_asset_names() {
                     "JiejieBox-version-metadata.json"
       continue
     fi
-    if [ "$(target_field "$wf" kind)" = "xcframework-manifest" ]; then
+    if [ "$(target_field "$wf" kind)" = "swiftpm-manifest" ]; then
       # ONE public deliverable, not two: the Libbox bundle its consumers validate. The macOS GUI
       # DMG was removed from this contract deliberately (it stays a build/verify product of
       # client-apple.yml), so nothing downstream may derive a `.dmg` name from here again without
@@ -2662,7 +2662,7 @@ cmd_stage_candidate() {
   grep -Fxq 'release mode      candidate' "release-desktop.records/BUILD-INFO-WINDOWS-DESKTOP-$version.txt" ||
     die "Windows installer was not built in candidate mode"
 
-  local manifest="release-assets/Libbox.xcframework/jiejiebox-libbox-$sha/manifest.json"
+  local manifest="release-assets/Libbox/jiejiebox-libbox-$sha/manifest.json"
   apple_attempt="$(jq -er '.apple_release.run_attempt' "$manifest")"
   test "$(jq -er '.apple_release.apple_client_sha' "$manifest")" = "$(git rev-parse HEAD:clients/apple)"
   local ipa=release-selfsign/jiejiebox-selfsign-full.ipa

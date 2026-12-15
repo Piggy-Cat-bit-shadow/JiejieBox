@@ -278,8 +278,14 @@ apple_head_before="$(git -C "$apple_dir" rev-parse HEAD)"
 #     deliberately modifying the submodule is a check that can only pass by accident.
 
 
-check "the parent gitlink matches the submodule HEAD" \
-  test "$(git ls-tree HEAD clients/apple | awk '{print $3}')" = "$apple_head_before"
+# The client repository is the build authority; the superproject gitlink is the local default
+# checkout and may legitimately lag the resolved branch tip. What must hold is that the checkout
+# under test is the revision the selection resolved (recorded in the state file / override).
+check "the checkout is at the revision the source selection resolves" \
+  test "$apple_head_before" = "$(./scripts/ci/apple-client-source.sh sha ios)"
+if [ "$(git ls-tree HEAD clients/apple | awk '{print $3}')" != "$apple_head_before" ]; then
+  echo "  NOTE: clients/apple gitlink differs from the resolved checkout; the client repository is the authority."
+fi
 
 restore_client_head() {
   # Leave the client exactly as it was found. The suite is run by jobs that go on to build from
@@ -591,7 +597,9 @@ if [ "$branding_applied" = "1" ]; then
   # What actually matters is that the OVERLAY - which rewrites bundle ids, app groups and branding
   # - does not disturb the floor. That is checkable, it is the property a branding change could
   # plausibly break, and it does not depend on where the pin happens to be.
-  pinned="$(git ls-tree HEAD clients/apple | awk '{print $3}')"
+  # The pinned content is the CHECKED-OUT client commit (the resolved source authority), not the
+  # superproject gitlink: the client repository is the build authority and the gitlink may lag.
+  pinned="$(git -C clients/apple rev-parse HEAD)"
   pinned_floor="$(git -C clients/apple show "$pinned:sing-box.xcodeproj/project.pbxproj" \
     | grep -o 'IPHONEOS_DEPLOYMENT_TARGET = [0-9.]*;' | sort -u)"
   prepared_floor="$(grep -o 'IPHONEOS_DEPLOYMENT_TARGET = [0-9.]*;' "$pbx" | sort -u)"

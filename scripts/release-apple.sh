@@ -233,17 +233,17 @@ fi
   # cores that differ.
   if [ "${APPLE_USE_PREBUILT_LIBBOX:-0}" = "1" ]; then
     step "use the prebuilt Libbox"
-    libbox="$ios_client_dir/Libbox.xcframework"
-    [ "$build_ios" = "1" ] || libbox="$macos_client_dir/Libbox.xcframework"
-    if [ ! -d "$libbox" ]; then
-      echo "FAIL: APPLE_USE_PREBUILT_LIBBOX=1 but $libbox is not installed." >&2
+    libbox="$ios_client_dir/Frameworks/Libbox"
+    [ "$build_ios" = "1" ] || libbox="$macos_client_dir/Frameworks/Libbox"
+    if [ ! -f "$libbox/Package.swift" ] || [ ! -d "$libbox/CLibbox.xcframework" ]; then
+      echo "FAIL: APPLE_USE_PREBUILT_LIBBOX=1 but $libbox is not installed (Package.swift + CLibbox.xcframework)." >&2
       echo "  Install a verified artifact first, then re-run with this variable set." >&2
       echo "  Refusing to build one instead: that would publish a binary that does not match" >&2
       echo "  the artifact you verified." >&2
       exit 2
     fi
     echo "  using: $libbox"
-    echo "  slices: $(ls "$libbox" | grep -v Info.plist | tr '\n' ' ')"
+    echo "  slices: $(find "$libbox/CLibbox.xcframework" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort | tr '\n' ' ')"
     # The macOS checkout is a different source tree, so the framework is placed there
     # explicitly rather than assumed to be present - and the SOURCE is named, because an
     # artifact install unpacks into the iOS client and never writes the repository root.
@@ -253,8 +253,8 @@ fi
   else
     step "build Libbox once from this fork"
     APPLE_CLIENT_DIR="$ios_client_dir" ./scripts/ci/build-apple-libbox.sh both
-    # The build above left the framework at the repository root, which is this call's default
-    # source.
+    # The build above left the SwiftPM package at _libbox_build/Libbox, which is this call's
+    # default source.
     if [ "$build_macos" = "1" ]; then
       ./scripts/ci/build-apple-libbox.sh install "$macos_client_dir"
     fi

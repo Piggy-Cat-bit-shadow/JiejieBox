@@ -1,7 +1,8 @@
 name: Build Libbox for the Apple client
 description: >-
-  Compiles Libbox.xcframework from THIS repository, proves the client's call sites against the
-  ABI contract, and packs the artifact with the manifest that ties it to the parent commit.
+  Compiles the sing-ffi SwiftPM package Libbox from THIS repository, proves the client's
+  binding points against the generated package, and packs the artifact with the manifest that
+  ties it to the parent commit.
 
   # Why this is an action and not two step lists
 
@@ -30,39 +31,41 @@ inputs:
     required: true
   install-dir:
     description: >-
-      Where `build-apple-libbox.sh` installs the xcframework. Defaults to `client-root`, which is
-      what the dual-platform job wants; a macOS-only run points it at a scratch directory so the
-      framework is installed into the product tree by the validated `install` step instead.
+      Where `build-apple-libbox.sh` installs the SwiftPM package (Frameworks/Libbox). Defaults to
+      `client-root`, which is what the dual-platform job wants; a macOS-only run points it at a
+      scratch directory so the package is installed into the product tree by the validated
+      `install` step instead.
     required: false
     default: ''
 
 runs:
   using: composite
   steps:
-    - name: install the gomobile toolchain
-      # The version is not written here: scripts/ci/gomobile-toolchain.sh owns the single
-      # declaration, installs both binaries, and proves from each binary's own `go version -m`
-      # that it was built from the module and version it claims.
+    - name: prove the sing-ffi toolchain is pinned
+      # There is no binary to install: sing-ffi is the `tool` directive in go.mod, resolved by
+      # `go tool` from the module graph, so the generator version is the go.mod pin. This check
+      # rejects a tree that reintroduced gomobile/gobind or lost the ffi.json platforms.
       shell: bash
-      run: ./scripts/ci/gomobile-toolchain.sh install apple
+      run: ./scripts/ci/test-sing-ffi-toolchain.sh
 
     - name: warm the Go module cache
-      # gomobile prepends its own temporary GOPATH; on a cold runner the whole module graph would
-      # otherwise be fetched from inside the build step, where a slow proxy reads like a build
-      # failure. This is the same warm-up the libbox job used to do in its own step.
+      # sing-ffi resolves the kernel module graph from this module; on a cold runner a slow proxy
+      # would otherwise read like a build failure inside the build step.
       shell: bash
       run: go mod download all
 
-    - name: libbox ABI gate against the client call sites
-      # Layer 4 and 5 of the contract: every call site in the client reads the migrated
-      # StringBox through an accessor, and the client gitlinks still match the constants this
-      # contract was verified against. A missing checkout is SKIP, never PASS.
+    - name: libbox sing-ffi binding gate against the client
+      # The client must carry the SwiftPM package reference (Frameworks/Libbox) and the ffi.json
+      # contract must still resolve to the dual Android AARs and the Apple SwiftPM package.
+      # --skip-pin: this job runs the resolved client commit, which may be ahead of the
+      # superproject gitlink; the push gate (verify.yml) owns the gitlink pin.
+      # A missing checkout is SKIP, never PASS.
       shell: bash
       env:
         CLIENT_ROOT: ${{ inputs.client-root }}
       run: |
         set -euo pipefail
-        ./scripts/ci/check-libbox-abi.sh --client-root "$CLIENT_ROOT"
+        ./scripts/ci/check-libbox-abi.sh --client-root "$CLIENT_ROOT" --skip-pin
 
     - name: download the run's frozen release identity
       uses: actions/download-artifact@v4
@@ -128,7 +131,7 @@ runs:
         set -euo pipefail
         install_dir="${INSTALL_DIR:-$CLIENT_ROOT}"
         go run ./cmd/internal/verify_runtime_overlay \
-          -xcframework "$install_dir/Libbox.xcframework" \
+          -xcframework "$install_dir/Frameworks/Libbox/CLibbox.xcframework" \
           -provenance libbox.provenance
 
     - name: pack the Libbox artifact
@@ -143,7 +146,7 @@ runs:
         set -euo pipefail
         install_dir="${INSTALL_DIR:-$CLIENT_ROOT}"
         ./scripts/ci/apple-libbox-artifact.sh pack \
-          "$install_dir/Libbox.xcframework" "$OUTPUT_DIR"
+          "$install_dir/Frameworks/Libbox" "$OUTPUT_DIR"
         echo "Libbox artifact contents:"
         ls -la "$OUTPUT_DIR"
 

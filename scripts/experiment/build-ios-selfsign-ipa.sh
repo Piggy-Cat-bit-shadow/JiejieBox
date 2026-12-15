@@ -59,8 +59,8 @@ version="$(tr -d '[:space:]' <release/JIEJIE_VERSION)"
 build_number="$(printf '%s' "$version" | tr -cd '0-9' | sed -E 's/^0+//')"
 [ -n "$build_number" ] || build_number="1"
 
-if [ ! -d "$client/Libbox.xcframework" ]; then
-  echo "FAIL: $client/Libbox.xcframework is missing; build Libbox from this repository first." >&2
+if [ ! -f "$client/Frameworks/Libbox/Package.swift" ] || [ ! -d "$client/Frameworks/Libbox/CLibbox.xcframework" ]; then
+  echo "FAIL: $client/Frameworks/Libbox is missing; build Libbox from this repository first." >&2
   exit 1
 fi
 

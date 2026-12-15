@@ -90,6 +90,20 @@ def verify_additional_producers(binding, lock, record_paths=None, provenance_pat
             if not str(record.get(field, "")).isdigit():
                 problems.append("%s: %s is not numeric: %r" % (label, field, record.get(field)))
 
+        # The producer must name the sing-ffi toolchain. gomobile was retired when libbox moved to
+        # sing-ffi beta.5 value types; a record that still carries the old fields belongs to a
+        # producer built by a different generator and cannot authorise new-release bytes.
+        toolchain = record.get("toolchain") or {}
+        if not isinstance(toolchain, dict):
+            problems.append("%s: toolchain is not an object" % label)
+            toolchain = {}
+        for removed in ("gomobile_version", "gomobile_source", "gomobile"):
+            if removed in toolchain or removed in record:
+                problems.append("%s: records the removed gomobile field %r" % (label, removed))
+        for required_tool in ("sing_ffi_version", "kotlin_version", "ndk_version", "jdk_version"):
+            if not str(toolchain.get(required_tool, "")).strip():
+                problems.append("%s: toolchain.%s is missing" % (label, required_tool))
+
         # The producer's build record: `record` for the inventory workflow, `manifest` for the
         # Android release profiles. Exactly one of them has to be present and complete.
         blocks = [(name, record[name]) for name in ("record", "manifest") if record.get(name)]

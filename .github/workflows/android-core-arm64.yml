@@ -18,10 +18,12 @@ name: Android Core ARM64
 # run writes ONE `libbox.provenance` that describes both AARs, so the pair cannot silently come from
 # two different revisions.
 #
-# # Why it calls cmd/internal/build_libbox instead of running gomobile itself
+# # Why it calls cmd/internal/build_libbox instead of running sing-ffi itself
 #
-# CI build path == product build path, or the workflow is theatre. The feature tag set is NOT written
-# here: it comes from ResolveBuildTags("android-main"), the same function the release builder and the
+# CI build path == product build path, or the workflow is theatre. cmd/internal/build_libbox is the
+# fork's adapter around `go tool sing-ffi build`: it owns the product tag composition, the
+# libbox.provenance record and the stable output layout. The feature tag set is NOT written here:
+# it comes from ResolveBuildTags("android-main"), the same function the release builder and the
 # provenance record use. A workflow that re-listed the tags would be a second source of truth, and the
 # first thing it would do is drift - which is exactly how the phase-1 gVisor exposure hid, when a
 # check read the profile tag FILES while the builder composed its own set.
@@ -176,7 +178,7 @@ jobs:
             test/go.sum
 
       # Cheap structural gates first, so a failure lands near its cause instead of at the end of a
-      # 15-minute native build. They run before the JDK, the NDK download and the gomobile install
+      # 15-minute native build. They run before the JDK, the NDK download and the Kotlin install
       # below: the module graph and the tag policy answer in seconds, and the NDK is the single
       # slowest install in this job (~1 GB through sdkmanager) - a tag or module break must not wait
       # for it.
@@ -192,12 +194,10 @@ jobs:
       # What is asserted here is what only this job can assert: the resolved tag set the AAR is
       # actually compiled with. That stays.
       - name: The toolchain is at least Go 1.26
-        # The gomobile surface carries 23 grandfather declarations whose packed result frame contains a
-        # Go pointer. That shape stopped being a lifetime hazard when cmd/cgo gained the alignment fix
-        # (CL 692935, Go 1.26); the declarations are frozen, not converted, so the SAFETY of freezing
-        # rests on the toolchain and must not be inherited silently by a downgrade. `go-version-file`
+        # The sing-ffi bindings and the libbox cgo surface require the modern Go linker contract
+        # (checklinkname checks and the cgo alignment fixes that landed in Go 1.26). `go-version-file`
         # reads go.mod, which pins 1.26.11 with a 1.27.4 toolchain today - this step makes the floor
-        # explicit and fails the build instead of shipping an AAR from a toolchain without the fix.
+        # explicit and fails the build instead of shipping an AAR from an untested toolchain.
         run: |
           set -euo pipefail
           version="$(go env GOVERSION)"
@@ -280,60 +280,17 @@ jobs:
           echo "ANDROID_NDK_ROOT=$NDK_DIR" >> "$GITHUB_ENV"
           echo "PASS: NDK $NDK_VERSION at $NDK_DIR"
 
-      # The project's OWN gomobile fork, at the version root go.mod pins. NOT golang.org/x/mobile.
-      #
-      # This is a source-of-truth rule, not a convenience. root go.mod requires
-      # github.com/sagernet/gomobile, which is the toolchain this project's Android product is built
-      # with; installing upstream golang.org/x/mobile instead means CI builds with a DIFFERENT
-      # generator than the product, and the two can disagree about binding output.
-      #
-      # It also fails outright: x/mobile@latest now carries `go >= 1.26.0`, so GOTOOLCHAIN tries to
-      # fetch go1.26.9 as a module and the proxy 404s, which is how this workflow first appeared to be
-      # blocked by the environment. The pin has a go directive of 1.23 and needs no toolchain jump.
-      #
-      # The version is DERIVED, never copied: a literal here would be a second source of truth and
-      # would silently diverge the first time go.mod moves.
-      - name: Install the pinned gomobile toolchain
-        run: |
-          set -euo pipefail
-          GOMOBILE_VERSION="$(go list -m -f '{{.Version}}' github.com/sagernet/gomobile)"
-          if [ -z "$GOMOBILE_VERSION" ] || [ "$GOMOBILE_VERSION" = "null" ]; then
-            echo "FAIL: root go.mod does not require github.com/sagernet/gomobile" >&2
-            exit 1
-          fi
-          echo "gomobile module: github.com/sagernet/gomobile@$GOMOBILE_VERSION"
-          go install "github.com/sagernet/gomobile/cmd/gomobile@$GOMOBILE_VERSION"
-          go install "github.com/sagernet/gomobile/cmd/gobind@$GOMOBILE_VERSION"
-          gobin="$(go env GOPATH)/bin"
-          echo "$gobin" >> "$GITHUB_PATH"
-          for tool in gomobile gobind; do
-            if [ ! -x "$gobin/$tool" ]; then
-              echo "FAIL: $tool was not installed to $gobin" >&2
-              ls "$gobin" >&2 || true
-              exit 1
-            fi
-          done
-          # Prove WHICH MODULE the binaries came from by reading their build info, not by asking
-          # `gomobile version`.
-          #
-          # `gomobile version` prints "gomobile version unknown: binary is out of date, re-install it"
-          # for a binary installed with `go install` from a module, because it looks for a version
-          # file that only exists in its own release layout. Treating that as a version mismatch
-          # failed this step even though the install was fine. `go version -m` reads the stamped
-          # module path and version out of the binary itself, which is both reliable and a stronger
-          # statement - it names the exact module the toolchain was built from.
-          for tool in gomobile gobind; do
-            echo "--- $tool build info"
-            go version -m "$gobin/$tool" | sed -n '1,8p'
-            if ! go version -m "$gobin/$tool" | grep -q "github.com/sagernet/gomobile[[:space:]]*$GOMOBILE_VERSION"; then
-              echo "FAIL: $gobin/$tool was not built from github.com/sagernet/gomobile@$GOMOBILE_VERSION" >&2
-              exit 1
-            fi
-          done
-          echo "PASS: gomobile and gobind are built from the pinned fork at $GOMOBILE_VERSION"
+      # The Kotlin compiler is the binding compiler now: sing-ffi generates a Kotlin source file and
+      # invokes `kotlinc` to compile it into the AAR's classes.jar. Its version is a build input of
+      # every AAR byte, so it is installed from the pinned release with a checked SHA-256 rather than
+      # inherited from whatever the runner image happens to carry. The Go tool itself is the
+      # `tool github.com/sagernet/sing-ffi/cmd/sing-ffi` directive in go.mod, resolved by `go tool`
+      # for the module graph; there is no separate go install step and no gomobile/gobind binary.
+      - name: Install the pinned Kotlin compiler
+        run: ./scripts/ci/android-toolchain.sh install
 
       # The real build, through the product's own builder. -platform selects the single ARM64 target:
-      # an all-ABI AAR would not prove the ARM64 payload works, it would only prove gomobile can run.
+      # an all-ABI AAR would not prove the ARM64 payload works, it would only prove sing-ffi can run.
       #
       # -android-variant all builds BOTH AARs the Android client packages:
       #
@@ -349,7 +306,7 @@ jobs:
       # with ONE provenance record, which is also what stops the two AARs from drifting to different
       # revisions.
       #
-      # The cost is a second gomobile bind (the core is compiled twice, NDK link included). That is
+      # The cost is a second sing-ffi build (the core is compiled twice, NDK link included). That is
       # the honest price of shipping two products; the previous shape compiled neither for the legacy
       # flavor. `-android-variant` still defaults to "all" for `make lib_android`, and "main" /
       # "legacy" remain available for a one-off.
@@ -372,10 +329,9 @@ jobs:
         run: |
           set -euo pipefail
           # The builder's real output paths, and they are not the same directory. writeProvenance
-          # writes "libbox.provenance" relative to the working directory, but the AAR is written to an
-          # ABSOLUTE path inside the builder's isolated working directory - buildAndroidVariant does
-          # `outputPath := filepath.Join(gomobileWorkDir(rootDir), config.OutputName)` with
-          # gomobileWorkDirName = "_libbox_build" - so it is _libbox_build/libbox.aar and never the
+          # writes "libbox.provenance" relative to the working directory, but sing-ffi writes the AAR
+          # to an ABSOLUTE path inside the builder's isolated working directory - buildAndroid passes
+          # `OUT=<root>/_libbox_build` via --set, so it is _libbox_build/libbox.aar and never the
           # working directory. Both paths are exact rather than searched for: a `find` here would
           # accept an artifact from anywhere in the tree, including a stale one left by an earlier
           # step, which is precisely what this check exists to rule out.
@@ -396,6 +352,23 @@ jobs:
             echo "FAIL: provenance version '$prov_version' != pinned '$SING_BOX_BUILD_VERSION'" >&2
             exit 1
           fi
+          # The Android client's verifyLibboxProvenance reads commit, version and both tag sets
+          # from libbox.provenance. Assert the keys the client consumes are present and that the
+          # tag sets are the builder's own resolution (the same source build-info.sh uses).
+          main_prov_tags="$(sed -n 's/^tags\.android-main=//p' "$prov" | head -1)"
+          legacy_prov_tags="$(sed -n 's/^tags\.android-legacy=//p' "$prov" | head -1)"
+          expected_main_prov_tags="$(go run ./cmd/internal/build_libbox -print-resolved-tags android-main)"
+          expected_legacy_prov_tags="$(go run ./cmd/internal/build_libbox -print-resolved-tags android-legacy)"
+          [ "$main_prov_tags" = "$expected_main_prov_tags" ] || {
+            echo "FAIL: libbox.provenance tags.android-main is not the resolved android-main tag set" >&2; exit 1; }
+          [ "$legacy_prov_tags" = "$expected_legacy_prov_tags" ] || {
+            echo "FAIL: libbox.provenance tags.android-legacy is not the resolved android-legacy tag set" >&2; exit 1; }
+          for prov_key in toolchain.sing_ffi toolchain.go toolchain.kotlin toolchain.ndk toolchain.jdk; do
+            grep -q "^${prov_key}=" "$prov" || {
+              echo "FAIL: libbox.provenance does not record ${prov_key}" >&2; exit 1; }
+          done
+          grep -q '^toolchain.sing_ffi=github.com/sagernet/sing-ffi@' "$prov" || {
+            echo "FAIL: libbox.provenance does not name the pinned sing-ffi module" >&2; exit 1; }
           echo "PASS: provenance names the commit and the pinned version"
 
           aar="_libbox_build/libbox.aar"
@@ -446,7 +419,7 @@ jobs:
           # Two attempted shapes failed before this one, both caught by a gate rather than by
           # reasoning:
           #
-          #   * the record at the root while the AAR stayed in gomobile's `_libbox_build/` -
+          #   * the record at the root while the AAR stayed in the builder's `_libbox_build/` -
           #     "libbox.aar, libbox.aar.sha256 and BUILD-INFO-ANDROID.txt are not in the same
           #     artifact directory. They must travel together."
           #   * the AAR copied UP to the root to join them - which put it beside
@@ -456,7 +429,7 @@ jobs:
           #
           # So the three move DOWN into a staging directory of their own and the rest stays
           # where it is. A new directory is used rather than `_libbox_build/` itself: a
-          # gomobile directory that happens to also be read as a release artifact directory is
+          # sing-ffi directory that happens to also be read as a release artifact directory is
           # a coupling nobody asked for.
           #
           # `build-info.sh` cd's to the repository root before it writes, so an ABSOLUTE path
@@ -614,20 +587,23 @@ jobs:
           # the job root (never into a payload directory) and uploaded with the build records.
           # ---------------------------------------------------------------------------------
           go_version="$(go version)"
-          gomobile_version="$(go list -m -f '{{.Version}}' github.com/sagernet/gomobile)"
-          ndk_version="$(basename "${ANDROID_NDK_HOME:-unknown}")"
+          sing_ffi_version="$(go list -m -f '{{.Path}}@{{.Version}}' github.com/sagernet/sing-ffi)"
+          kotlin_version="$(kotlinc -version 2>&1 | head -1 | tr -d '\000-\037\177')"
+          jdk_version="$(java -version 2>&1 | head -1 | tr -d '\000-\037\177')"
+          ndk_version="$(sed -n 's/^Pkg.Revision[[:space:]]*=[[:space:]]*//p' "${ANDROID_NDK_HOME:-/nonexistent}/source.properties" 2>/dev/null | tr -d '[:space:]')"
+          [ -n "$ndk_version" ] || ndk_version="unknown"
           manifest="$(pwd)/android-libbox-manifest.json"
           python3 - "$manifest" \
             "$android_stage/libbox.aar" "$android_stage/BUILD-INFO-ANDROID.txt" \
             "$legacy_stage/libbox-legacy.aar" "$legacy_stage/BUILD-INFO-ANDROID-LEGACY.txt" \
-            "$go_version" "$gomobile_version" "$ndk_version" <<'PY'
+            "$go_version" "$sing_ffi_version" "$kotlin_version" "$ndk_version" "$jdk_version" <<'PY'
           import hashlib
           import json
           import os
           import sys
 
           (path, main_aar, main_info, legacy_aar, legacy_info,
-           go_version, gomobile_version, ndk_version) = sys.argv[1:9]
+           go_version, sing_ffi_version, kotlin_version, ndk_version, jdk_version) = sys.argv[1:10]
 
 
           def artifact(aar, info, variant):
@@ -661,8 +637,10 @@ jobs:
               "run_id": os.environ.get("GITHUB_RUN_ID", ""),
               "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT", ""),
               "go_version": go_version,
-              "gomobile_version": gomobile_version,
+              "sing_ffi_version": sing_ffi_version,
+              "kotlin_version": kotlin_version,
               "ndk_version": ndk_version,
+              "jdk_version": jdk_version,
               "artifacts": [
                   artifact(main_aar, main_info, "android-main"),
                   artifact(legacy_aar, legacy_info, "android-legacy"),
@@ -698,6 +676,8 @@ jobs:
             echo "| commit | \`$GITHUB_SHA\` |"
             echo "| go | \`$(go version)\` |"
             echo "| java | \`$(java -version 2>&1 | head -1)\` |"
+            echo "| kotlin | \`$(kotlinc -version 2>&1 | head -1)\` |"
+            echo "| sing-ffi | \`$(go list -m -f '{{.Path}}@{{.Version}}' github.com/sagernet/sing-ffi)\` |"
             echo "| ndk | \`${ANDROID_NDK_HOME:-unset}\` |"
             echo "| target abi | android/arm64 |"
             echo "| resolved tags | \`$(cat /tmp/android-tags.txt 2>/dev/null || echo unavailable)\` |"

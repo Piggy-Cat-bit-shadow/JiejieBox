@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Packs and validates the Libbox.xcframework artifact that CI hands to the Apple GUI builds and to
-# the local TestFlight publish.
+# Packs and validates the sing-ffi SwiftPM Libbox package that CI hands to the Apple GUI builds and
+# to the local TestFlight publish.
 #
 # # Why this exists
 #
@@ -15,7 +15,7 @@
 # manifest rather than against any string a caller supplies.
 #
 # Usage:
-#   apple-libbox-artifact.sh pack    <xcframework-dir> <output-dir>
+#   apple-libbox-artifact.sh pack    <package-dir> <output-dir>
 #   apple-libbox-artifact.sh validate <input-dir> --parent-sha <sha>
 #   apple-libbox-artifact.sh install  <input-dir> <client-dir>
 #
@@ -58,18 +58,24 @@ fail() {
 
 # --- pack --------------------------------------------------------------------
 #
-# This is a gzip tar archive on every runner.  `ditto -c -k` creates a ZIP archive even when the
+# The payload is the generated SwiftPM package directory `Libbox` (Package.swift, Sources/Libbox and
+# CLibbox.xcframework), not a bare xcframework. This is a gzip tar archive on every runner.
+# `ditto -c -k` creates a ZIP archive even when the
 # destination is named `.tar.gz`; macOS accepts that archive through its permissive tar wrapper,
 # while the Linux release gate correctly refuses it.  A release asset has to be readable by the
 # release runner and by downstream consumers, so the filename and container format must agree.
 pack() {
-  local xcframework="$1" output="$2"
-  [ -d "$xcframework" ] || fail "no xcframework at $xcframework"
+  local package="$1" output="$2"
+  [ -d "$package" ] || fail "no Libbox package at $package"
+  [ -f "$package/Package.swift" ] || fail "$package is not a SwiftPM package (no Package.swift)"
+  [ -d "$package/Sources/Libbox" ] || fail "$package has no Sources/Libbox"
+  local xcframework="$package/CLibbox.xcframework"
+  [ -d "$xcframework" ] || fail "$package has no CLibbox.xcframework"
   mkdir -p "$output"
 
-  local tarball="$output/Libbox.xcframework.tar.gz"
+  local tarball="$output/Libbox.tar.gz"
   rm -f "$tarball"
-  tar -czf "$tarball" -C "$(dirname "$xcframework")" "$(basename "$xcframework")"
+  tar -czf "$tarball" -C "$(dirname "$package")" "$(basename "$package")"
 
   local parent_sha version go_version xcode_version
   parent_sha="$(git rev-parse HEAD)"
@@ -85,11 +91,11 @@ pack() {
 
   # Provenance only - recorded so a reader can find the run, never matched by a consumer.
   # Empty when packing outside CI, which is legitimate: the local publish path packs fixtures.
-  local gomobile_version gomobile_source workflow_ref run_id run_attempt
-  gomobile_version="$(gomobile version 2>/dev/null | tr -d '\000-\037\177' | head -1 || true)"
-  [ -n "$gomobile_version" ] || gomobile_version="unknown"
-  gomobile_source="$(go list -m -f '{{.Path}}@{{.Version}}' golang.org/x/mobile 2>/dev/null || true)"
-  [ -n "$gomobile_source" ] || gomobile_source="unknown"
+  local sing_ffi_version sing_ffi_source workflow_ref run_id run_attempt
+  sing_ffi_source="$(go list -m -f '{{.Path}}@{{.Version}}' github.com/sagernet/sing-ffi 2>/dev/null || true)"
+  [ -n "$sing_ffi_source" ] || sing_ffi_source="unknown"
+  sing_ffi_version="$(go list -m -f '{{.Version}}' github.com/sagernet/sing-ffi 2>/dev/null || true)"
+  [ -n "$sing_ffi_version" ] || sing_ffi_version="unknown"
   workflow_ref="${GITHUB_WORKFLOW_REF:-}"
   run_id="${GITHUB_RUN_ID:-}"
   run_attempt="${GITHUB_RUN_ATTEMPT:-}"
@@ -97,7 +103,7 @@ pack() {
   local artifact_sha
   artifact_sha="$(sha256_of "$tarball")"
 
-  # The xcframework's own slices, DISCOVERED rather than assumed. `check-apple-shared-libbox.sh`
+  # The C xcframework's own slices, DISCOVERED rather than assumed. `check-apple-shared-libbox.sh`
   # already inspects the installed framework, but that is after the fact and per-install: a
   # manifest that declares its slices turns "does this framework carry what the clients need"
   # from something rediscovered at every install into a property of the artifact, checked once
@@ -175,8 +181,8 @@ slices:                $slices
 build_tags:            $build_tags
 runtime_overlay:       $runtime_overlay
 runtime_overlay_go:    $runtime_overlay_go
-gomobile_version:      $gomobile_version
-gomobile_source:       $gomobile_source
+sing_ffi_version:      $sing_ffi_version
+sing_ffi_source:       $sing_ffi_source
 workflow:              $workflow_ref
 run_id:                $run_id
 run_attempt:           $run_attempt
@@ -202,7 +208,7 @@ EOF
   #                       what a consumer must match to be sure these are the right bytes
   #   ARTIFACT REVISION   version  (JJ_ARTIFACT_VERSION, e.g. 0.1.7+jiejie.98b0708)
   #                       a label the artifact carries; NOT the release version
-  #   PROVENANCE          workflow, run_id, run_attempt, go_version, gomobile, xcode_version, slices
+  #   PROVENANCE          workflow, run_id, run_attempt, go_version, sing_ffi, xcode_version, slices
   #                       where and how it was built - recorded, never matched
   #
   # `jj_version` exists because `version` cannot answer the question a release asks. `version` is
@@ -216,13 +222,13 @@ EOF
   python3 - "$output/manifest.json" "$parent_sha" "$version" \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$xcode_version" "$go_version" \
     "$(basename "$tarball")" "$artifact_sha" "$jj_version" "$slices" \
-    "$gomobile_version" "$gomobile_source" "$workflow_ref" "$run_id" "$run_attempt" \
+    "$sing_ffi_version" "$sing_ffi_source" "$workflow_ref" "$run_id" "$run_attempt" \
     "$build_tags" "$runtime_overlay" "$runtime_overlay_go" <<'PY'
 import json
 import sys
 
 (path, parent, version, built, xcode, goversion, artifact, digest,
- jj_version, slices, gomobile_version, gomobile_source,
+  jj_version, slices, sing_ffi_version, sing_ffi_source,
  workflow, run_id, run_attempt, build_tags, runtime_overlay, runtime_overlay_go) = sys.argv[1:19]
 
 with open(path, "w", encoding="utf-8") as handle:
@@ -249,8 +255,9 @@ with open(path, "w", encoding="utf-8") as handle:
             # packing, against these same bytes.
             "runtime_overlay": runtime_overlay,
             "runtime_overlay_go": runtime_overlay_go,
-            "gomobile_version": gomobile_version,
-            "gomobile_source": gomobile_source,
+            "layout": "swiftpm",
+            "sing_ffi_version": sing_ffi_version,
+            "sing_ffi_source": sing_ffi_source,
             "workflow": workflow,
             "run_id": run_id,
             "run_attempt": run_attempt,
@@ -409,9 +416,11 @@ validate() {
     trap 'rm -rf "$staging"' RETURN
     tar -xzf "$tarball" -C "$staging" 2>/dev/null || fail \
       "could not extract $(basename "$tarball") to inspect its slices"
-    [ -d "$staging/Libbox.xcframework" ] || fail \
-      "the artifact did not contain Libbox.xcframework at its root"
-    actual="$(find "$staging/Libbox.xcframework" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort | tr '\n' ' ')"
+    [ -f "$staging/Libbox/Package.swift" ] || fail \
+      "the artifact did not contain the Libbox SwiftPM package at its root"
+    [ -d "$staging/Libbox/CLibbox.xcframework" ] || fail \
+      "the Libbox package did not contain CLibbox.xcframework"
+    actual="$(find "$staging/Libbox/CLibbox.xcframework" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort | tr '\n' ' ')"
     actual="${actual% }"
 
     [ "$declared" = "$actual" ] || fail \
@@ -448,7 +457,7 @@ install() {
   local tarball="$input/$(manifest_field "$manifest" artifact)"
   [ -f "$tarball" ] || fail "artifact $(manifest_field "$manifest" artifact) is missing"
 
-  local destination="$client/Libbox.xcframework"
+  local destination="$client/Frameworks/Libbox"
   local staging
   staging="$(mktemp -d)"
   trap 'rm -rf "$staging"' RETURN
@@ -459,27 +468,29 @@ install() {
     fail "could not read $tarball"
   fi
 
-  [ -d "$staging/Libbox.xcframework" ] || fail \
-    "the artifact did not contain Libbox.xcframework at its root"
+  [ -f "$staging/Libbox/Package.swift" ] || fail \
+    "the artifact did not contain the Libbox SwiftPM package at its root"
+  [ -d "$staging/Libbox/CLibbox.xcframework" ] || fail \
+    "the Libbox package did not contain CLibbox.xcframework"
 
   rm -rf "$destination"
   mkdir -p "$(dirname "$destination")"
   if command -v ditto >/dev/null 2>&1; then
-    ditto "$staging/Libbox.xcframework" "$destination"
+    ditto "$staging/Libbox" "$destination"
   else
-    cp -R "$staging/Libbox.xcframework" "$destination"
+    cp -R "$staging/Libbox" "$destination"
   fi
 
   local slices
-  slices="$(ls "$destination" | grep -v Info.plist | tr '\n' ' ')"
-  [ -n "$slices" ] || fail "the installed xcframework has no slices"
+  slices="$(find "$destination/CLibbox.xcframework" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort | tr '\n' ' ')"
+  [ -n "$slices" ] || fail "the installed Libbox package has no slices"
   echo "installed: $destination"
   echo "slices:    $slices"
 }
 
 case "$action" in
   pack)
-    pack "${2:?usage: pack <xcframework-dir> <output-dir>}" "${3:?usage: pack <xcframework-dir> <output-dir>}"
+    pack "${2:?usage: pack <package-dir> <output-dir>}" "${3:?usage: pack <package-dir> <output-dir>}"
     ;;
   validate)
     shift

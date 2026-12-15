@@ -73,6 +73,28 @@ func TestSingFFIArgumentsNamePlatformVariablesAndConfig(t *testing.T) {
 	}
 }
 
+func TestProvenanceRecordsTheSingFFIToolchain(t *testing.T) {
+	lines := toolchainProvenanceLines()
+	joined := strings.Join(lines, "\n")
+	for _, key := range []string{
+		"toolchain.sing_ffi=",
+		"toolchain.go=",
+		"toolchain.kotlin=",
+		"toolchain.ndk=",
+		"toolchain.jdk=",
+	} {
+		if !strings.Contains(joined, key) {
+			t.Errorf("toolchain provenance does not record %s:\n%s", key, joined)
+		}
+	}
+	if !strings.Contains(joined, "github.com/sagernet/sing-ffi@") {
+		t.Errorf("toolchain.sing_ffi does not name the pinned sing-ffi module:\n%s", joined)
+	}
+	if strings.Contains(joined, "gomobile") {
+		t.Errorf("toolchain provenance still mentions gomobile:\n%s", joined)
+	}
+}
+
 func TestNormalizeAppleTargetsFollowsTheForkDelivery(t *testing.T) {
 	defaults, err := normalizeAppleTargets("")
 	if err != nil {

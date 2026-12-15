@@ -65,8 +65,8 @@ echo "  team:              $APPLE_TEAM_ID"
 echo "  bundle id:         $APPLE_IOS_APP_BUNDLE_ID"
 
 # --- archive ------------------------------------------------------------------
-if [ ! -d "$client/Libbox.xcframework" ]; then
-  echo "FAIL: $client/Libbox.xcframework is missing; build it first with" >&2
+if [ ! -f "$client/Frameworks/Libbox/Package.swift" ] || [ ! -d "$client/Frameworks/Libbox/CLibbox.xcframework" ]; then
+  echo "FAIL: $client/Frameworks/Libbox (the sing-ffi SwiftPM package) is missing or incomplete; build it first with" >&2
   echo "      ./scripts/ci/build-apple-libbox.sh both" >&2
   exit 1
 fi

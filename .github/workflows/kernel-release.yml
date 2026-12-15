@@ -191,7 +191,7 @@ jobs:
             echo
             echo '### Apple handoff'
             jq -r '.apple_release | "- Apple SHA: \(.apple_client_sha)\n- Libbox build: \(.run_id), attempt \(.run_attempt)"' \
-              "release-assets/Libbox.xcframework/jiejiebox-libbox-$GITHUB_SHA/manifest.json"
+              "release-assets/Libbox/jiejiebox-libbox-$GITHUB_SHA/manifest.json"
             grep '  jiejie-libbox-apple-' upload/SHA256SUMS
           } >> "$GITHUB_STEP_SUMMARY"
       - id: hashes

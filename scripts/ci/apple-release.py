@@ -314,7 +314,7 @@ def upload_gate(args):
     lib = root / "build/apple-follow-libbox"
     m = read_json(lib / "manifest.json")
     require(m.get("apple_release") == c, "Libbox release identity changed")
-    digest = file_sha256(lib / "Libbox.xcframework.tar.gz")
+    digest = file_sha256(lib / "Libbox.tar.gz")
     require(digest == context["artifact_sha256"] == m["artifact_sha256"], "Libbox bytes changed")
 
     def ready():

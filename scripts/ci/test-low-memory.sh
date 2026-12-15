@@ -5,8 +5,8 @@
 #
 # # Why this exists
 #
-# The iOS client is not built with the default buf.BufferSize. libbox passes
-# -tags-not-macos=with_low_memory, which halves it:
+# The iOS client is not built with the default buf.BufferSize. experimental/libbox/ffi.json
+# appends with_low_memory to the iOS target, which halves it:
 #
 #   default            BufferSize 32 KiB   UDPBufferSize 16 KiB
 #   with_low_memory    BufferSize 16 KiB   UDPBufferSize  8 KiB
@@ -40,10 +40,10 @@ cd "$root"
 # ever prove a name existed, never that the resulting tags were right.
 #
 # Two separate facts are asserted, because they are genuinely separate now:
-#   - the COMMON set gomobile passes via -tags must NOT contain with_low_memory, or macOS
-#     receives mobile geometry it must never have in a mixed ios,macos build;
-#   - the mobile-only set passed via -tags-not-macos MUST contain it, or iOS silently loses
-#     the 16 KiB buffers this gate exists to test.
+#   - the COMMON set the Apple build shares must NOT contain with_low_memory, or macOS
+#     receives mobile geometry it must never have;
+#   - the iOS-only per-platform override MUST contain it, or iOS silently loses the 16 KiB
+#     buffers this gate exists to test.
 #
 # The common set is the MOBILE shared feature set: it is owned by cmd/internal/mobilebuildtags and
 # the Apple layer adds no tag of its own (with_dhcp and grpcnotrace are platform-independent and
@@ -58,8 +58,8 @@ fi
 case "$common_tags" in
   *with_low_memory*)
     echo "FAIL: the COMMON Apple tag set contains with_low_memory." >&2
-    echo "  gomobile applies -tags to every target, so this enables mobile buffer geometry" >&2
-    echo "  on macOS in a mixed ios,macos build, where -tags-not-macos cannot remove it." >&2
+    echo "  shared tags apply to every Apple target, so this enables mobile buffer geometry" >&2
+    echo "  on macOS too, where the iOS-only override cannot remove it." >&2
     exit 1
     ;;
 esac

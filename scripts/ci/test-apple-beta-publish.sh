@@ -56,22 +56,47 @@ trap 'rm -rf "$tmp"' EXIT
 
 parent_sha="$(git rev-parse HEAD)"
 
-make_xcframework() {
-  local dir="$1"
-  mkdir -p "$dir/ios-arm64" "$dir/macos-arm64_x86_64"
-  echo "ios-slice" > "$dir/ios-arm64/Libbox"
-  echo "macos-slice" > "$dir/macos-arm64_x86_64/Libbox"
+make_package() {
+  local pkg="$1"
+  mkdir -p "$pkg/Sources/Libbox" "$pkg/CLibbox.xcframework/ios-arm64" "$pkg/CLibbox.xcframework/macos-arm64"
+  printf '// swift-tools-version: 6.0\n' > "$pkg/Package.swift"
+  printf '// generated binding\n' > "$pkg/Sources/Libbox/Bindings.swift"
+  echo "ios-slice" > "$pkg/CLibbox.xcframework/ios-arm64/libCLibbox.a"
+  echo "macos-slice" > "$pkg/CLibbox.xcframework/macos-arm64/libCLibbox.a"
+  cat > "$pkg/CLibbox.xcframework/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>AvailableLibraries</key>
+  <array>
+    <dict>
+      <key>LibraryIdentifier</key><string>ios-arm64</string>
+      <key>SupportedArchitectures</key><array><string>arm64</string></array>
+      <key>LibraryPath</key><string>libCLibbox.a</string>
+      <key>HeadersPath</key><string>Headers</string>
+    </dict>
+    <dict>
+      <key>LibraryIdentifier</key><string>macos-arm64</string>
+      <key>SupportedArchitectures</key><array><string>arm64</string></array>
+      <key>LibraryPath</key><string>libCLibbox.a</string>
+      <key>HeadersPath</key><string>Headers</string>
+    </dict>
+  </array>
+</dict>
+</plist>
+PLIST
 }
 
 build_artifact() {
-  local xcframework="$1" out="$2"
-  make_xcframework "$xcframework"
-  LIBBOX_BUILD_TAGS="with_quic,with_trusttunnel,with_awg" "$artifact_tool" pack "$xcframework" "$out" >/dev/null
+  local package="$1" out="$2"
+  make_package "$package"
+  LIBBOX_BUILD_TAGS="with_quic,with_trusttunnel,with_awg" "$artifact_tool" pack "$package" "$out" >/dev/null
 }
 
 echo "== artifact attribution =="
 
-build_artifact "$tmp/x1/Libbox.xcframework" "$tmp/a1"
+build_artifact "$tmp/x1/Libbox" "$tmp/a1"
 
 # `validate` requires the release version now, and it is read from the manifest the packer just
 # wrote rather than hardcoded. The fixture must not be able to assert a version the repository does
@@ -103,12 +128,12 @@ check "a caller that still passes --submodule-sha is accepted" \
 echo "== artifact integrity =="
 
 cp -R "$tmp/a1" "$tmp/a_tampered"
-printf 'tampered' >> "$tmp/a_tampered/Libbox.xcframework.tar.gz"
+printf 'tampered' >> "$tmp/a_tampered/Libbox.tar.gz"
 expects_fail "a tampered archive is rejected" \
   "$artifact_tool" validate "$tmp/a_tampered" --parent-sha "$parent_sha"
 
 cp -R "$tmp/a1" "$tmp/a_missing"
-rm -f "$tmp/a_missing/Libbox.xcframework.tar.gz"
+rm -f "$tmp/a_missing/Libbox.tar.gz"
 expects_fail "a missing archive is rejected" \
   "$artifact_tool" validate "$tmp/a_missing" --parent-sha "$parent_sha"
 
@@ -203,24 +228,24 @@ make_client_tree() {
 make_client_tree "$tmp/ios-client"
 make_client_tree "$tmp/macos-client"
 
-check "install places the xcframework in the iOS client" \
+check "install places the SwiftPM package in the iOS client" \
   "$artifact_tool" install "$tmp/a1" "$tmp/ios-client"
 check "the iOS client framework has its iOS slice" \
-  test -d "$tmp/ios-client/Libbox.xcframework/ios-arm64"
+  test -d "$tmp/ios-client/Frameworks/Libbox/CLibbox.xcframework/ios-arm64"
 check "the iOS client framework has its macOS slice" \
-  test -d "$tmp/ios-client/Libbox.xcframework/macos-arm64_x86_64"
+  test -d "$tmp/ios-client/Frameworks/Libbox/CLibbox.xcframework/macos-arm64"
 
-check "install places the same xcframework in the macOS client" \
+check "install places the same SwiftPM package in the macOS client" \
   "$artifact_tool" install "$tmp/a1" "$tmp/macos-client"
 check "both clients link the identical Libbox" \
   ./scripts/ci/check-apple-shared-libbox.sh "$tmp/ios-client" "$tmp/macos-client"
 
 # A second install must replace the framework, not merge into it: a stale slice left behind
 # would make one platform link a framework the other does not have.
-printf 'stale' > "$tmp/ios-client/Libbox.xcframework/ios-arm64/STALE"
+printf 'stale' > "$tmp/ios-client/Frameworks/Libbox/CLibbox.xcframework/ios-arm64/STALE"
 "$artifact_tool" install "$tmp/a1" "$tmp/ios-client" >/dev/null
 check "a re-install replaces the framework rather than merging" \
-  bash -c "test ! -e '$tmp/ios-client/Libbox.xcframework/ios-arm64/STALE'"
+  bash -c "test ! -e '$tmp/ios-client/Frameworks/Libbox/CLibbox.xcframework/ios-arm64/STALE'"
 
 expects_fail "install into a directory that is not an Apple client is rejected" \
   "$artifact_tool" install "$tmp/a1" "$tmp/not-a-client"
@@ -235,24 +260,27 @@ echo "== build-apple-libbox install takes an explicit source =="
 # needs the framework. Hardcoding the root as the source made that fail with "not built at
 # the repository root" while the framework sat verified in the iOS client, so the source is a
 # parameter and this is the regression that pins it.
-mkdir -p "$tmp/src-client/Libbox.xcframework/ios-arm64" "$tmp/dst-client/sing-box.xcodeproj"
-printf 'slice' > "$tmp/src-client/Libbox.xcframework/ios-arm64/Libbox"
+mkdir -p "$tmp/src-pkg/Libbox/CLibbox.xcframework/ios-arm64" \
+         "$tmp/src-pkg/Libbox/Sources/Libbox" "$tmp/dst-client/sing-box.xcodeproj"
+printf '// swift-tools-version: 6.0\n' > "$tmp/src-pkg/Libbox/Package.swift"
+printf '// generated\n' > "$tmp/src-pkg/Libbox/Sources/Libbox/Bindings.swift"
+printf 'slice' > "$tmp/src-pkg/Libbox/CLibbox.xcframework/ios-arm64/libCLibbox.a"
 : > "$tmp/dst-client/sing-box.xcodeproj/project.pbxproj"
-python3 - "$tmp/src-client/Libbox.xcframework/Info.plist" <<'PY'
+python3 - "$tmp/src-pkg/Libbox/CLibbox.xcframework/Info.plist" <<'PY'
 import plistlib, sys
 with open(sys.argv[1], "wb") as handle:
     plistlib.dump({"AvailableLibraries": [{
         "LibraryIdentifier": "ios-arm64",
         "SupportedArchitectures": ["arm64"],
-        "LibraryPath": "Libbox.framework",
+        "LibraryPath": "libCLibbox.a",
         "HeadersPath": "Headers",
     }]}, handle)
 PY
 
-check "install copies the framework from an explicit source" \
-  ./scripts/ci/build-apple-libbox.sh install "$tmp/dst-client" "$tmp/src-client/Libbox.xcframework"
-check "the second client now carries the framework" \
-  test -f "$tmp/dst-client/Libbox.xcframework/ios-arm64/Libbox"
+check "install copies the SwiftPM package from an explicit source" \
+  ./scripts/ci/build-apple-libbox.sh install "$tmp/dst-client" "$tmp/src-pkg/Libbox"
+check "the second client now carries the SwiftPM package" \
+  test -f "$tmp/dst-client/Frameworks/Libbox/CLibbox.xcframework/ios-arm64/libCLibbox.a"
 
 # And a source that does not exist is refused rather than silently installing a stale slice.
 expects_fail "install with a source that does not exist is refused" \

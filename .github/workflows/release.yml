@@ -641,7 +641,7 @@ jobs:
           #
           # It used to be six literal filenames, while `check-upload` above derived SEVEN from the
           # target table. v0.1.8 was published with six assets for exactly that reason:
-          # `Libbox.xcframework.tar.gz` was staged, the staging check passed, and then the upload
+          # The Libbox package tarball was staged, the staging check passed, and then the upload
           # named five tarballs, one installer and SHA256SUMS - and the read-back compared six
           # against a second hand-written six, so the workflow was self-consistently wrong and went
           # green on a release that was missing a file.

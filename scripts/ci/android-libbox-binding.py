@@ -73,7 +73,13 @@ BINDING_PATH = "release/android-libbox-binding.json"
 # that batch because the file had not moved, and a silent hole the moment it did.
 WORKFLOW_PATH = ".github/workflows/android-core-arm64.yml"
 ADDITIONAL_WORKFLOW_PATH = ".github/workflows/android-core-x86_64.yml"
-BUILD_WORKFLOWS = (WORKFLOW_PATH, ADDITIONAL_WORKFLOW_PATH)
+FFI_CONFIG_PATH = "experimental/libbox/ffi.json"
+ANDROID_TOOLCHAIN_SCRIPT = "scripts/ci/android-toolchain.sh"
+# The two producer workflows, the sing-ffi project configuration and the pinned toolchain
+# installer are all inputs: a change to the Kotlin/NDK selection or to ffi.json changes the
+# AAR bytes even when no Go file moved. Everything else under scripts/ and .github/ stays
+# out of the digest (release bookkeeping cannot reach the artifact).
+BUILD_WORKFLOWS = (WORKFLOW_PATH, ADDITIONAL_WORKFLOW_PATH, FFI_CONFIG_PATH, ANDROID_TOOLCHAIN_SCRIPT)
 LOCK_NAME = "libbox.lock.properties"
 SOURCE_LOCK_PATH = "release/source-lock.json"
 CLIENT_PATH = "clients/android"
@@ -248,6 +254,25 @@ def load_binding(path):
     return binding
 
 
+REMOVED_TOOLCHAIN_FIELDS = ("gomobile_version", "gomobile_source", "gomobile")
+REQUIRED_TOOLCHAIN_FIELDS = ("sing_ffi_version", "kotlin_version", "ndk_version", "jdk_version")
+
+
+def toolchain_problems(record, label):
+    """The producer must name the sing-ffi toolchain, never the retired gomobile one."""
+    problems = []
+    toolchain = record.get("toolchain") or {}
+    if not isinstance(toolchain, dict):
+        return ["%s: toolchain is not an object" % label]
+    for field in REMOVED_TOOLCHAIN_FIELDS:
+        if field in toolchain or field in record:
+            problems.append("%s: records the removed gomobile field %r; re-produce with sing-ffi" % (label, field))
+    for field in REQUIRED_TOOLCHAIN_FIELDS:
+        if not str(toolchain.get(field, "")).strip():
+            problems.append("%s: toolchain.%s is missing; the sing-ffi producer must record it" % (label, field))
+    return problems
+
+
 def binding_shape(binding):
     """Structural checks. Returns a list of (ok, message)."""
     problems = []
@@ -313,6 +338,12 @@ def verify(root, binding_path, client_tree, manifest_path, aar_path, legacy_aar_
     check("the binding is well formed", not problems, "; ".join(problems))
     if problems:
         return failures
+
+    toolchain_record = binding["producer"].get("toolchain") or {}
+    toolchain_failures = toolchain_problems(
+        dict(toolchain_record, toolchain=toolchain_record), "producer")
+    check("the producer binding records the sing-ffi toolchain", not toolchain_failures,
+          "; ".join(toolchain_failures))
 
     producer = binding["producer"]
     manifest_paths = producer.get("manifest") or {}
@@ -402,6 +433,10 @@ def verify(root, binding_path, client_tree, manifest_path, aar_path, legacy_aar_
         check("the producer manifest names the bound version",
               str(manifest.get("core_version", "")) == binding_version,
               "manifest=%s binding=%s" % (manifest.get("core_version"), binding_version))
+        manifest_toolchain_failures = toolchain_problems(
+            dict(manifest, toolchain=manifest), "producer manifest")
+        check("the producer manifest records the sing-ffi toolchain",
+              not manifest_toolchain_failures, "; ".join(manifest_toolchain_failures))
         if manifest_paths.get("sha256"):
             check("the producer manifest is the file the binding names",
                   sha256_file(manifest_path) == manifest_paths["sha256"],
@@ -540,6 +575,9 @@ def selftest_repo(work):
     write(os.path.join(root, "protocol", "a.go"), "package protocol\n")
     write(os.path.join(root, "box.go"), "package singbox\n")
     write(os.path.join(root, "release", "JIEJIE_VERSION"), "0.1.60\n")
+    write(os.path.join(root, FFI_CONFIG_PATH),
+          json.dumps({"version": 2, "name": "Libbox", "package": "."}, indent=2) + "\n")
+    write(os.path.join(root, ANDROID_TOOLCHAIN_SCRIPT), "#!/usr/bin/env bash\n")
     binding = {
         "schema_version": 1,
         "producer": {
@@ -547,6 +585,13 @@ def selftest_repo(work):
             "version": "0.1.60",
             "run_id": SELFTEST_RUN,
             "run_attempt": 1,
+            "toolchain": {
+                "go_version": "go1.27.4 linux/amd64",
+                "sing_ffi_version": "github.com/sagernet/sing-ffi@v0.1.0-beta.5",
+                "kotlin_version": "kotlinc-jvm 2.4.10",
+                "ndk_version": "28.0.13004108",
+                "jdk_version": "openjdk 17.0.21.1",
+            },
             "manifest": {"workflow": "Piggy-Cat/x/" + WORKFLOW_PATH, "sha256": "c" * 64},
             "artifacts": [
                 {"variant": MAIN_VARIANT, "artifact": "libbox.aar", "build_profile": MAIN_VARIANT,
@@ -582,6 +627,11 @@ def selftest_repo(work):
     manifest = {
         "schema_version": 1, "core_commit": "b" * 40, "core_version": "0.1.60",
         "run_id": SELFTEST_RUN, "run_attempt": "1",
+        "go_version": "go1.27.4 linux/amd64",
+        "sing_ffi_version": "github.com/sagernet/sing-ffi@v0.1.0-beta.5",
+        "kotlin_version": "kotlinc-jvm 2.4.10",
+        "ndk_version": "28.0.13004108",
+        "jdk_version": "openjdk 17.0.21.1",
         "artifacts": [
             {"variant": MAIN_VARIANT, "sha256": SELFTEST_MAIN_DIGEST,
              "bytes": len(SELFTEST_MAIN_PAYLOAD), "build_profile": MAIN_VARIANT},
@@ -690,6 +740,15 @@ def selftest():
                 handle.write(manifest_original)
 
         case("a manifest recording another core version fails", True, m_manifest_version, r_manifest)
+
+        def m_manifest_gomobile():
+            doc = json.loads(manifest_original)
+            doc["gomobile_version"] = "v0.1.12"
+            doc["kotlin_version"] = ""
+            write(manifest, json.dumps(doc, indent=2) + "\n")
+
+        case("a manifest carrying the removed gomobile toolchain field fails", True,
+             m_manifest_gomobile, r_manifest)
 
         def m_manifest_commit():
             doc = json.loads(manifest_original)
