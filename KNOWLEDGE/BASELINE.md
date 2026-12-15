@@ -36,7 +36,7 @@
 | `github.com/sagernet/cronet-go` | `956013155a1e` | 生成线已按 Go 1.27.4 cgo/link 修复重建；29 个原生归档与根模块同一提交 |
 | `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin，`go_modules` 的第二条 |
 | `clients/apple` | `b56aaf78fecd551308b78bc6030560e3fe24f611` | 子仓 gitlink（Apple 客户端 pin） |
-| `clients/android` | `65d28a235d7a884bc1418ada61460ba755acf2f6` | 2026-12-14 严格模式修复候选：客户端仍声明 `VERSION_NAME=0.1.61` / `VERSION_CODE=749`，锁指向**CONNECT-IP 严格模式重选修复后重建**的生产者——内核 `2bd2e104a`，ARM64 run `49155485438`、x86_64 run `49155551179`，四枚 AAR 摘要 `27fa55dc`/`c2a8e285`/`cbc0b66a`/`d3c2b8b8` 逐枚对上各自 run 的 `SHA256SUMS`；`rebind` 从树派生并与生产者一致；`binding verify` 全链 PASS |
+| `clients/android` | `5c9f4e583c4f4223182194f86d3c76a363807de2` | 2026-12-15 0.1.62 发布绑定：客户端仍声明 `VERSION_NAME=0.1.61` / `VERSION_CODE=749`，`libbox.lock.properties` 指向 0.1.62 双 ABI 生产者——ARM64 run `49434616647`（main `9f00d61d` / legacy `360e3c9d`）、x86_64 run `49434622172`（main `b65a2e5d` / legacy `06f29268`）；`rebind` 从树派生并与生产者一致，`binding verify` 全链 PASS |
 | `clients/desktop` | `7b682595fa982d1393cba14fb2edf24bf04eda4b` | `policy=report`，落后 6 个 Linux 打包文件 |
 
 `nested`：`clients/desktop/dashboard` = `63a68d8cb2a7e18494b4022c70bbef2e5753014e`（不在这 13 条内，单独列出）。
