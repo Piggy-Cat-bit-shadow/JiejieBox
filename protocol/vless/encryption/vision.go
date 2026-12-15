@@ -54,20 +54,21 @@ import (
 // constant against the version go.mod requires, so a dependency bump fails CI
 // until the bridge is re-audited and this constant is deliberately updated.
 //
-// v0.2.9-0.20261110093549-d800eb57f96c is the version carried by this merge's
-// dependency sync. Re-audited: TestVisionTripwireRegistryShape,
-// TestVisionTripwireCommonConnABI, TestVisionTripwireRegistryEntryBehaviour,
-// TestVisionTripwireDependencySourceShape and TestVisionAcceptsCommonConn all
-// pass against it, so the registry, the callback signature and the CommonConn
-// offsets Vision reflects are unchanged.
-const expectedSingVMessVersion = "v0.2.9-0.20261130040717-f97239c0f17e"
+// v0.2.9-0.20261213020719-44cfe5639813 is the version carried by the 0.1.62
+// dependency sync. Re-audited: the callback now carries reflectPointer as
+// unsafe.Pointer (Vision uses unsafe.Add(reflectPointer, field.Offset)); the
+// registry still reflects CommonConn.input/rawInput by the same names and
+// offsets, and TestVisionTripwire*, TestVisionRegistryFindsCommonConn and
+// TestVisionAcceptsCommonConn all pass against it. The linkname declaration
+// and castVisionConn below are updated to that audited signature.
+const expectedSingVMessVersion = "v0.2.9-0.20261213020719-44cfe5639813"
 
 // Importing vless above runs its init first, so the entry lands after the
 // built-in crypto/tls and utls ones.
 var _ = vless.FlowVision
 
 //go:linkname visionTLSRegistry github.com/sagernet/sing-vmess/vless.tlsRegistry
-var visionTLSRegistry []func(conn net.Conn) (loaded bool, netConn net.Conn, reflectType reflect.Type, reflectPointer uintptr)
+var visionTLSRegistry []func(conn net.Conn) (loaded bool, netConn net.Conn, reflectType reflect.Type, reflectPointer unsafe.Pointer)
 
 func init() {
 	visionTLSRegistry = append(visionTLSRegistry, castVisionConn)
@@ -77,10 +78,10 @@ func init() {
 // gets the conn beneath the encryption layer for its direct copy, and the
 // struct's input/rawInput fields (the ABI pinned in common.go) for its own
 // bookkeeping.
-func castVisionConn(conn net.Conn) (loaded bool, netConn net.Conn, reflectType reflect.Type, reflectPointer uintptr) {
+func castVisionConn(conn net.Conn) (loaded bool, netConn net.Conn, reflectType reflect.Type, reflectPointer unsafe.Pointer) {
 	commonConn, loaded := N.CastReader[*CommonConn](conn)
 	if !loaded {
 		return
 	}
-	return true, commonConn.Conn, reflect.TypeOf(commonConn).Elem(), uintptr(unsafe.Pointer(commonConn))
+	return true, commonConn.Conn, reflect.TypeOf(commonConn).Elem(), unsafe.Pointer(commonConn)
 }

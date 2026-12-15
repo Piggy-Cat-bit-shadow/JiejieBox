@@ -200,7 +200,7 @@ func TestVisionTripwireDependencySourceShape(t *testing.T) {
 		return true
 	})
 	require.Equal(t,
-		normaliseSpace("[]func(conn net.Conn) (loaded bool, netConn net.Conn, reflectType reflect.Type, reflectPointer uintptr)"),
+		normaliseSpace("[]func(conn net.Conn) (loaded bool, netConn net.Conn, reflectType reflect.Type, reflectPointer unsafe.Pointer)"),
 		declaredType,
 		"sing-vmess vless.tlsRegistry's declaration changed; the go:linkname pull in vision.go must be re-declared to match; "+visionAuditInstruction)
 
@@ -236,9 +236,9 @@ func TestVisionTripwireDependencySourceShape(t *testing.T) {
 	// each cast is the field type CommonConn must keep, at the offset Vision
 	// derives from the reflect metadata.
 	normalisedSource := normaliseSpace(string(source))
-	require.Contains(t, normalisedSource, "(*bytes.Reader)(unsafe.Pointer(reflectPointer + input.Offset))",
+	require.Contains(t, normalisedSource, "(*bytes.Reader)(unsafe.Add(reflectPointer, input.Offset))",
 		"sing-vmess Vision no longer casts the input offset to *bytes.Reader; "+visionAuditInstruction)
-	require.Contains(t, normalisedSource, "(*bytes.Buffer)(unsafe.Pointer(reflectPointer + rawInput.Offset))",
+	require.Contains(t, normalisedSource, "(*bytes.Buffer)(unsafe.Add(reflectPointer, rawInput.Offset))",
 		"sing-vmess Vision no longer casts the rawInput offset to *bytes.Buffer; "+visionAuditInstruction)
 
 	// 4. The registry must still be populated by the dependency's own init and
@@ -261,7 +261,7 @@ func normaliseSpace(value string) string {
 // type: Go type identity makes two unnamed func types with identical structure
 // the same type, so this compares equal to the linkname declaration's element
 // type only while the signatures really match.
-var visionRegistrySignature = reflect.TypeOf((func(conn net.Conn) (loaded bool, netConn net.Conn, reflectType reflect.Type, reflectPointer uintptr))(nil))
+var visionRegistrySignature = reflect.TypeOf((func(conn net.Conn) (loaded bool, netConn net.Conn, reflectType reflect.Type, reflectPointer unsafe.Pointer))(nil))
 
 // TestVisionTripwireRegistryShape pins the shape of the linked registry: that it
 // exists (the go:linkname pull resolved, which is really a link-time assertion —
@@ -294,8 +294,8 @@ func TestVisionTripwireRegistryShape(t *testing.T) {
 		"vless.tlsRegistry's callback result 1 is no longer net.Conn; "+visionAuditInstruction)
 	require.Equal(t, reflect.TypeOf((*reflect.Type)(nil)).Elem(), signature.Out(2),
 		"vless.tlsRegistry's callback result 2 is no longer reflect.Type; "+visionAuditInstruction)
-	require.Equal(t, reflect.TypeOf(uintptr(0)), signature.Out(3),
-		"vless.tlsRegistry's callback result 3 is no longer uintptr; "+visionAuditInstruction)
+	require.Equal(t, reflect.TypeOf((*unsafe.Pointer)(nil)).Elem(), signature.Out(3),
+		"vless.tlsRegistry's callback result 3 is no longer unsafe.Pointer; "+visionAuditInstruction)
 
 	// The built-in crypto/tls entry is registered by the dependency's own init,
 	// and utls adds a second under with_utls. Fewer than two means the slice this
@@ -330,7 +330,7 @@ func TestVisionTripwireRegistryEntryBehaviour(t *testing.T) {
 			"the Vision registry entry no longer hands Vision the conn beneath the encryption layer; "+visionAuditInstruction)
 		require.Equal(t, reflect.TypeOf(commonConn).Elem(), reflectType,
 			"the Vision registry entry no longer hands Vision *CommonConn's reflect type; "+visionAuditInstruction)
-		require.Equal(t, uintptr(unsafe.Pointer(commonConn)), reflectPointer,
+		require.Equal(t, unsafe.Pointer(commonConn), reflectPointer,
 			"the Vision registry entry no longer hands Vision *CommonConn's address; "+visionAuditInstruction)
 	}
 	require.True(t, recognized,

@@ -21,7 +21,7 @@ import (
 //
 // The registry lookup — not the NewVisionConn wrapper — is what this port owns,
 // so it is asserted here directly. NewVisionConn itself performs
-// `unsafe.Pointer(uintptr + offset)` inside sing-vmess, which the race
+// `unsafe.Add(reflectPointer, offset)` inside sing-vmess, which the race
 // detector's checkptr rejects for every registered conn type (the built-in
 // crypto/tls entry included); the end-to-end call is therefore compile-excluded
 // under -race in vision_checkptr_test.go rather than deleted.
@@ -49,9 +49,9 @@ func TestVisionRegistryFindsCommonConn(t *testing.T) {
 	require.True(t, ok, "CommonConn.rawInput is missing")
 	require.Equal(t, reflect.TypeOf(bytes.Buffer{}), rawInput.Type, "CommonConn.rawInput must stay bytes.Buffer")
 
-	require.Equal(t, reflect.ValueOf(&commonConn.input).Pointer(), reflectPointer+input.Offset,
+	require.Equal(t, reflect.ValueOf(&commonConn.input).Pointer(), uintptr(unsafe.Add(reflectPointer, input.Offset)),
 		"input offset does not point at CommonConn.input")
-	require.Equal(t, reflect.ValueOf(&commonConn.rawInput).Pointer(), reflectPointer+rawInput.Offset,
+	require.Equal(t, reflect.ValueOf(&commonConn.rawInput).Pointer(), uintptr(unsafe.Add(reflectPointer, rawInput.Offset)),
 		"rawInput offset does not point at CommonConn.rawInput")
 
 	// The reference ABI declares rawInput before input; a reorder changes the
@@ -116,7 +116,7 @@ func TestVisionRegistryABIStillMatchesSingVMess(t *testing.T) {
 		loadedTLS = true
 		require.Equal(t, reflect.TypeOf(tlsConn).Elem(), reflectType)
 		require.Equal(t, net.Conn(inner), netConn, "the built-in entry must unwrap to the conn beneath tls.Conn")
-		require.Equal(t, uintptr(unsafe.Pointer(tlsConn)), reflectPointer)
+		require.Equal(t, unsafe.Pointer(tlsConn), reflectPointer)
 	}
 	require.True(t, loadedTLS,
 		"no tlsRegistry entry recognised *tls.Conn any more: the callback signature this package declares "+
