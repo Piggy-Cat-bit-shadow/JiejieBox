@@ -2,11 +2,11 @@
   "clients": [
     {
       "path": "clients/apple",
-      "pinned": "e8a8553c7bf11f8f28b6ad43b6f65e67761c5819"
+      "pinned": "e4f7ea69d0be1045312b745d6e4bb9e475c13028"
     },
     {
       "path": "clients/android",
-      "pinned": "d752ef1daddf23bcb4d5a148bcdc832f62a8eb8f"
+      "pinned": "824b9566073139abc4fbbf832644a3165f1cc534"
     },
     {
       "path": "clients/desktop",
@@ -89,6 +89,6 @@
       "pinned": "455285d09f7bd99a9e5ca8b7c1fc983a4b13cfdb"
     }
   ],
-  "release_version": "0.1.62",
+  "release_version": "0.1.63",
   "schema": 1
 }
