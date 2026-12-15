@@ -2057,12 +2057,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "5c9f4e583c4f4223182194f86d3c76a363807de2",
-      "pin": "5c9f4e583c4f",
+      "tip": "13add56bf22751c91c7ce83de01876ec134a43c3",
+      "pin": "13add56bf227",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-15",
-      "note": "2026-12-15 0.1.62 binding: clients/android 5c9f4e58 changes libbox.lock.properties alone (no Kotlin/ABI call-site change). The lock names kernel producers 114436a99 (ARM64 run 49434616647, x86_64 run 49434622172) and the four AAR digests 9f00d61d/360e3c9d/b65a2e5d/06f29268; probe-accessors at this revision: 333 files, 0 violations, 3 interface methods."
+      "note": "2026-12-15 0.1.62 release: VERSION_NAME 0.1.61 -> 0.1.62 and VERSION_CODE 749 -> 750 so the signed SFA APK names the same version as the kernel; the only file changed since 5c9f4e58 is version.properties (no Kotlin/ABI call-site change; probe-accessors 333 files, 0 violations, 3 interface methods). The libbox lock continues to name producers 114436a99 (ARM64 run 49434616647, x86_64 run 49434622172) and digests 9f00d61d/360e3c9d/b65a2e5d/06f29268."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
