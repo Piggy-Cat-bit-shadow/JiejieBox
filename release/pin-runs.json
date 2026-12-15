@@ -36,8 +36,143 @@
     "and the gitlinks, the lock snapshots them, and `pin`/`head_sha` here only say which run or",
     "observation was about which revision."
   ],
-  "recorded_at": "2026-12-14",
+  "recorded_at": "2026-12-15",
   "parent_runs": [
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Release contract verification",
+      "run_id": 49436534103,
+      "head_sha": "de55b7699a0c4ee44119d8366b9bc32c1763d753",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49436534103"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "macOS native UoT contract",
+      "run_id": 49436570848,
+      "head_sha": "de55b7699a0c4ee44119d8366b9bc32c1763d753",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49436570848"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
+      "run_id": 49436534086,
+      "head_sha": "de55b7699a0c4ee44119d8366b9bc32c1763d753",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49436534086"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Upstream merge guard",
+      "run_id": 49436534118,
+      "head_sha": "de55b7699a0c4ee44119d8366b9bc32c1763d753",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49436534118"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Release contract verification",
+      "run_id": 49437170484,
+      "head_sha": "7bb3493b522933ff56903c5e0316e5c19aa29df2",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49437170484"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Maintenance ledger",
+      "run_id": 49437128871,
+      "head_sha": "7bb3493b522933ff56903c5e0316e5c19aa29df2",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49437128871"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "macOS native UoT contract",
+      "run_id": 49437180557,
+      "head_sha": "7bb3493b522933ff56903c5e0316e5c19aa29df2",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49437180557"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android libbox binding",
+      "run_id": 49437175598,
+      "head_sha": "7bb3493b522933ff56903c5e0316e5c19aa29df2",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49437175598"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Upstream merge guard",
+      "run_id": 49437128999,
+      "head_sha": "7bb3493b522933ff56903c5e0316e5c19aa29df2",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49437128999"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
+      "run_id": 49437129125,
+      "head_sha": "7bb3493b522933ff56903c5e0316e5c19aa29df2",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49437129125"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Release contract verification",
+      "run_id": 49439419799,
+      "head_sha": "1b84326fabe0325660afcd552b6215999519912b",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49439419799"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Maintenance ledger",
+      "run_id": 49439425160,
+      "head_sha": "1b84326fabe0325660afcd552b6215999519912b",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49439425160"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "macOS native UoT contract",
+      "run_id": 49439407220,
+      "head_sha": "1b84326fabe0325660afcd552b6215999519912b",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49439407220"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
+      "run_id": 49439383570,
+      "head_sha": "1b84326fabe0325660afcd552b6215999519912b",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49439383570"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Upstream merge guard",
+      "run_id": 49439383409,
+      "head_sha": "1b84326fabe0325660afcd552b6215999519912b",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49439383409"
+    },
     {
       "repo": "Piggy-Cat-bit-shadow/JiejieBox",
       "workflow": "Android Core ARM64",
@@ -1922,12 +2057,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "65d28a235d7a884bc1418ada61460ba755acf2f6",
-      "pin": "65d28a235d7a",
+      "tip": "5c9f4e583c4f4223182194f86d3c76a363807de2",
+      "pin": "5c9f4e583c4f",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-14T04:20:00+08:00",
-      "note": "2026-12-14 strict-mode fix candidate: the client ships 0.1.61 and its libbox lock names the producers rebuilt after the CONNECT-IP strict-mode dispatch retry (kernel 2bd2e104a; ARM64 run 49155485438, x86_64 run 49155551179; digests 27fa55dc / c2a8e285 / cbc0b66a / d3c2b8b8). No Java/Kotlin call site moved."
+      "observed_at": "2026-12-15",
+      "note": "2026-12-15 0.1.62 binding: clients/android 5c9f4e58 changes libbox.lock.properties alone (no Kotlin/ABI call-site change). The lock names kernel producers 114436a99 (ARM64 run 49434616647, x86_64 run 49434622172) and the four AAR digests 9f00d61d/360e3c9d/b65a2e5d/06f29268; probe-accessors at this revision: 333 files, 0 violations, 3 interface methods."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
