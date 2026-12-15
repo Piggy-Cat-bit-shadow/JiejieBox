@@ -655,6 +655,13 @@ func (s *CommandServer) CloseService() error {
 	return s.StartedService.CloseService()
 }
 
+// ConfigureConfigRecovery forwards the last-good configuration transaction setting to
+// the started service. It is an explicit wrapper so native FFI bindings see the method
+// on CommandServer rather than only as a promoted method of the embedded service.
+func (s *CommandServer) ConfigureConfigRecovery(directory string, recoverToLastGood bool) {
+	s.StartedService.ConfigureConfigRecovery(directory, recoverToLastGood)
+}
+
 func (s *CommandServer) WriteMessage(level int32, message string) {
 	s.StartedService.WriteMessage(log.Level(level), message)
 }
