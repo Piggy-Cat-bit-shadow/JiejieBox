@@ -411,3 +411,20 @@ func TestSliceBinaryUnderstandsBothFrameworkLayouts(t *testing.T) {
 		t.Fatal("a directory that is not a slice must be refused")
 	}
 }
+
+func TestSliceBinaryUnderstandsTheStaticLibraryLayout(t *testing.T) {
+	root := t.TempDir()
+	archive := filepath.Join(root, "ios-arm64", "libCLibbox.a")
+	if err := os.MkdirAll(filepath.Dir(archive), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(archive, []byte("!<arch>\nmarker"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if binary, err := SliceBinary(filepath.Join(root, "ios-arm64")); err != nil || binary != archive {
+		t.Fatalf("static library layout: %q, %v", binary, err)
+	}
+	if _, err := SliceBinary(filepath.Join(root, "ios-arm64", "Headers")); err == nil {
+		t.Fatal("a headers-only directory must not be accepted as a slice")
+	}
+}

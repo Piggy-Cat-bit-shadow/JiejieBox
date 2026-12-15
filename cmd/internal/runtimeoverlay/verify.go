@@ -61,33 +61,46 @@ func (c SliceCheck) Verdict() error {
 	}
 }
 
-// SliceBinary locates the framework binary inside one xcframework slice directory.
+// SliceBinary locates the binary inside one xcframework slice directory.
 //
-// The layout is the toolchain's choice, not this repository's: iOS slices are flat
-// (Libbox.framework/Libbox) and macOS slices are versioned
-// (Libbox.framework/Versions/A/Libbox). Both are looked for by name rather than guessed.
+// Two layouts are accepted: the classic framework layout (a single *.framework
+// directory with a flat or versioned binary) and the static-library layout
+// emitted by sing-ffi (one *.a archive at the slice root). Both forms are
+// discovered by shape rather than by a hard-coded slice name.
 func SliceBinary(sliceDir string) (string, error) {
 	frameworks, err := filepath.Glob(filepath.Join(sliceDir, "*.framework"))
 	if err != nil {
 		return "", err
 	}
-	if len(frameworks) != 1 {
-		return "", fmt.Errorf("runtime overlay: %s has %d *.framework directories, want exactly one", sliceDir, len(frameworks))
+	archives, err := filepath.Glob(filepath.Join(sliceDir, "*.a"))
+	if err != nil {
+		return "", err
 	}
-	framework := frameworks[0]
-	name := strings.TrimSuffix(filepath.Base(framework), ".framework")
-	candidates := []string{
-		filepath.Join(framework, name),
-		filepath.Join(framework, "Versions", "A", name),
-	}
-	for _, candidate := range candidates {
-		info, statErr := os.Stat(candidate)
-		if statErr == nil && !info.IsDir() {
-			return candidate, nil
+	switch {
+	case len(frameworks) == 1 && len(archives) == 0:
+		framework := frameworks[0]
+		name := strings.TrimSuffix(filepath.Base(framework), ".framework")
+		candidates := []string{
+			filepath.Join(framework, name),
+			filepath.Join(framework, "Versions", "A", name),
 		}
+		for _, candidate := range candidates {
+			info, statErr := os.Stat(candidate)
+			if statErr == nil && !info.IsDir() {
+				return candidate, nil
+			}
+		}
+		return "", fmt.Errorf("runtime overlay: no framework binary named %s under %s (looked at %s)",
+			name, framework, strings.Join(candidates, ", "))
+	case len(frameworks) == 0 && len(archives) == 1:
+		info, statErr := os.Stat(archives[0])
+		if statErr != nil || info.IsDir() {
+			return "", fmt.Errorf("runtime overlay: %s is not a readable static library archive", archives[0])
+		}
+		return archives[0], nil
+	default:
+		return "", fmt.Errorf("runtime overlay: %s has %d *.framework directories and %d *.a archives, want exactly one binary", sliceDir, len(frameworks), len(archives))
 	}
-	return "", fmt.Errorf("runtime overlay: no framework binary named %s under %s (looked at %s)",
-		name, framework, strings.Join(candidates, ", "))
 }
 
 // VerifyXCframework checks every slice of one xcframework against the plan's marker.
