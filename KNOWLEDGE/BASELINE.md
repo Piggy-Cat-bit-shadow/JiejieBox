@@ -28,8 +28,8 @@
 | `github.com/enfein/mieru/v3` | `5f60842f44d4` | 0.1.62 消费；吸收上游 `717b4589e618`（空闲 underlay 回收入口保留），behind 0 |
 | `github.com/sagernet/cronet-go` | `956013155a1e` | 0.1.62 继续消费（受控代次复用，29 个原生归档与根模块同一提交）；7078 是未来独立候选 |
 | `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin，`go_modules` 的第二条 |
-| `clients/apple` | `d6b07401fe409bdadbce2c01657832bde1576f40` | 2026-12-15 真实合并 upstream/dev@e2bc06de85（第二父），behind 0；保留 JiejieBox 身份/underAppStore/自签配置与 0.1.62 gomobile ABI；sing-ffi/value-types/libbox-search 三个上游迁移未吸收；Xcode 构建待 macOS 验证 |
-| `clients/android` | `19952246d6c52a40f802854b067005a6777e2d32` | 2026-12-15 真实合并 upstream/dev@8a3823d24 为第二父（merge `019db533`），并重命名 `AppLanguage.displayName` 避开 ABI probe 误报；保留 0.1.62/750、libbox 锁与 gomobile ABI；behind 0；本地 debug 编译与 183 单测通过 |
+| `clients/apple` | `e8a8553c7bf11f8f28b6ad43b6f65e67761c5819` | 2026-12-15 二次真实合并 upstream/dev@142bbdc7605（上游 force-push 重写；第二父），behind 0；保留 JiejieBox 身份/underAppStore/自签配置与 0.1.62 gomobile ABI；吸收 APNs 路由修复；sing-ffi/value-types/libbox-query 迁移未吸收；Xcode 构建待 macOS 验证 |
+| `clients/android` | `d752ef1daddf23bcb4d5a148bcdc832f62a8eb8f` | 2026-12-15 二次真实合并 upstream/dev@c97956fb（第二父），保留 0.1.62/750、libbox 锁与 gomobile ABI；吸收日志选择模式/泄漏/Taildrop 修复；behind 0；本地 debug 编译与单测通过 |
 | `clients/desktop` | `27b10746eced24458814d0bd39434f1c449a8d17` | 2026-12-15 真实合并 upstream/main@452d4c231 为第二父（`53605e6`），并在其上更新 dashboard 指针，behind 0；保留 fork 安装器/发布定制；policy=report |
 
 `nested`：`clients/desktop/dashboard` = `455285d09f7bd99a9e5ca8b7c1fc983a4b13cfdb`（2026-12-15 二次真实合并 upstream/main@e994369，behind 0；保留 fork 选择请求身份/urlTest 语义）。

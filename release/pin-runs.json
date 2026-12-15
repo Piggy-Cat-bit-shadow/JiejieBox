@@ -2191,22 +2191,22 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
       "branch": "main",
-      "tip": "d6b07401fe409bdadbce2c01657832bde1576f40",
-      "pin": "d6b07401fe409bdadbce2c01657832bde1576f40",
+      "tip": "e8a8553c7bf11f8f28b6ad43b6f65e67761c5819",
+      "pin": "e8a8553c7bf11f8f28b6ad43b6f65e67761c5819",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-15",
-      "note": "2026-12-15: real merge of SagerNet/sing-box-for-apple dev@e2bc06de85 (second parent) into fork main; behind 0. Preserves the 0.1.62 gomobile Libbox ABI and fork identity/underAppStore/self-sign configuration; upstream sing-ffi/value-type/libbox-search migrations (ca5794d/fa74d0e/e2bc06d) were not absorbed because the 0.1.62 kernel does not expose them. Swift probe 766 files, 0 violations; Xcode build deferred to macOS CI."
+      "note": "2026-12-15 follow-up: upstream/dev was force-updated to 142bbdc7605d6b7aa438eff3316232b4dd1b768f; merged it as second parent, behind 0. Preserved 0.1.62 gomobile Libbox ABI and fork identity/underAppStore/self-sign; absorbed APNs full-tunnel routing fix; sing-ffi/value-type/libbox-query migrations remain unabsorbed."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "19952246d6c52a40f802854b067005a6777e2d32",
-      "pin": "19952246d6c52a40f802854b067005a6777e2d32",
+      "tip": "d752ef1daddf23bcb4d5a148bcdc832f62a8eb8f",
+      "pin": "d752ef1daddf23bcb4d5a148bcdc832f62a8eb8f",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-15",
-      "note": "2026-12-15: real merge of SagerNet/sing-box-for-android dev@8a3823d24 (second parent, commit 019db5333cafa037510a9b61e4ac34a08aea59be) into fork main, plus 19952246 renaming AppLanguage.name to displayName for the ABI probe; behind 0. Preserves 0.1.62/750, libbox.lock.properties, fork identity and the 0.1.62 gomobile ABI; upstream sing-ffi/FFI migrations (220fd57/82a31d9/39ba103 and connection-query parts of 8a3823d) were not absorbed. Kotlin probe 335 files, 0 violations; local debug compiles and 183 unit tests pass."
+      "note": "2026-12-15 follow-up: merged upstream/dev@c97956fba726db7b10e87110fb8f81f5134a2627 (second parent) into fork main; behind 0. Absorbed log selection/reset and leak/Taildrop/session fixes while preserving 0.1.62 gomobile ABI, 0.1.62/750, libbox.lock.properties and identity. Local compile and unit tests pass."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",

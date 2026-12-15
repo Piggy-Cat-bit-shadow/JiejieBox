@@ -220,7 +220,9 @@ PROJECT_GOMOBILE_VERSION="$(cd "$repo_root" && go list -m -f '{{.Version}}' gith
 #     --lang kotlin --root clients/android
 #   {"scanned": 335, "violations": [], "interface_methods": 3, "error": ""}
 # The client build against the pinned 0.1.62 AARs and 183 unit tests pass locally.
-VERIFIED_ANDROID_SHA="19952246d6c52a40f802854b067005a6777e2d32"
+# Moved to d752ef1 on 2026-12-15 for the second merge (upstream/dev@c97956fb, fork ABI
+# preserved; log/leak/Taildrop fixes). Layer 4 re-run: scanned 335, 0 violations.
+VERIFIED_ANDROID_SHA="d752ef1daddf23bcb4d5a148bcdc832f62a8eb8f"
 # Moved from 90a0e9aef when the Apple gitlink advanced to d05249121, because the two must
 # be the same commit or this gate fails - which is exactly what it did.
 #
@@ -540,7 +542,9 @@ VERIFIED_ANDROID_SHA="19952246d6c52a40f802854b067005a6777e2d32"
 #     --lang swift --root clients/apple
 #   {"scanned": 766, "violations": [], "interface_methods": 3, "error": ""}
 # An Xcode build remains NOT_RUN on this host (Windows).
-VERIFIED_APPLE_SHA="d6b07401fe409bdadbce2c01657832bde1576f40"
+# Moved to e8a8553 on 2026-12-15 for upstream/dev@142bbdc (force-pushed) merge; preserves
+# gomobile ABI and absorbs APNs routing; Swift probe scanned 766, 0 violations.
+VERIFIED_APPLE_SHA="e8a8553c7bf11f8f28b6ad43b6f65e67761c5819"
 
 client_root=""
 skip_client=0
