@@ -40,6 +40,15 @@
   "parent_runs": [
     {
       "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
+      "run_id": 49494305444,
+      "head_sha": "27cfbc615a9afcd0d207428a0ddb521e951eb482",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49494305444"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
       "workflow": "Release contract verification",
       "run_id": 49487582553,
       "head_sha": "4f7a86546800e2f9901e6ad8ac1dcaf42cef2310",
