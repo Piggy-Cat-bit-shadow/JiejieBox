@@ -404,6 +404,12 @@ check "testflight runs both platforms, iOS first" \
   python3 "$root/scripts/ci/test-dispatch.py" testflight
 
 echo "== CI stays unsigned and carries no signing secrets =="
+for builder in scripts/ci/build-ios-ipa.sh scripts/ci/build-macos-dmg.sh \
+               scripts/ci/build-ios-testflight.sh scripts/ci/build-macos-testflight.sh \
+               scripts/experiment/build-ios-selfsign-ipa.sh; do
+  check "$(basename "$builder") trusts the pinned Perception macro target" \
+    grep -q -- '-skipMacroValidation' "$builder"
+done
 check "the CI job still builds the unsigned IPA" \
   grep -q "build-ios-ipa.sh" .github/workflows/client-apple.yml
 check "CI never references a distribution identity or key" \

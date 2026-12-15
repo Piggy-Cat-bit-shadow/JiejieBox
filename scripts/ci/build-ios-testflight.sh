@@ -207,6 +207,7 @@ xcodebuild archive \
   SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) TESTFLIGHT' \
   -allowProvisioningUpdates \
   -skipPackagePluginValidation \
+  -skipMacroValidation \
   > "$archive_log" 2>&1
 archive_status=$?
 set -e

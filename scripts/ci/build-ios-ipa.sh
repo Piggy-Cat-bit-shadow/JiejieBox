@@ -124,6 +124,9 @@ build_settings=(
   ARCHS=arm64
   ONLY_ACTIVE_ARCH=NO
   -skipPackagePluginValidation
+  # swift-perception ships a macro target; CI has no GUI in which to click
+  # Xcode's "Trust & Enable" prompt, and the package is pinned by the project.
+  -skipMacroValidation
   MARKETING_VERSION="$marketing_version"
   CURRENT_PROJECT_VERSION="$build_number"
   # APP_GROUP_IDENTIFIER is passed for BOTH modes, because the project defines it

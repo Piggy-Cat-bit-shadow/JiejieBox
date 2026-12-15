@@ -94,6 +94,7 @@ build_settings=(
   ARCHS=arm64
   ONLY_ACTIVE_ARCH=NO
   -skipPackagePluginValidation
+  -skipMacroValidation
   # One value drives every target's identifier, because the project defines all of them as
   # $(BASE_PACKAGE_IDENTIFIER)[.suffix]. That is the property a re-signing tool needs: the
   # family stays consistent no matter what the base is.

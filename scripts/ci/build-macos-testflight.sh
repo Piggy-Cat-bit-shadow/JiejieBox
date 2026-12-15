@@ -134,6 +134,7 @@ xcodebuild archive \
   CODE_SIGN_STYLE=Automatic \
   -allowProvisioningUpdates \
   -skipPackagePluginValidation \
+  -skipMacroValidation \
   2>&1 | tail -120
 
 if [ ! -d "$archive_path" ]; then
