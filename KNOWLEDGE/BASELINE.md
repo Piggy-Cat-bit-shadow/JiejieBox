@@ -36,7 +36,7 @@
 | `github.com/sagernet/cronet-go` | `956013155a1e` | 生成线已按 Go 1.27.4 cgo/link 修复重建；29 个原生归档与根模块同一提交 |
 | `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin，`go_modules` 的第二条 |
 | `clients/apple` | `b56aaf78fecd551308b78bc6030560e3fe24f611` | 子仓 gitlink（Apple 客户端 pin） |
-| `clients/android` | `13add56bf22751c91c7ce83de01876ec134a43c3` | 2026-12-15 0.1.62 发布绑定：客户端已随内核把 `VERSION_NAME` 升到 `0.1.62`、`VERSION_CODE` 升到 `750`（`sfa-apk-release.yml` 要求 APK、内核与 Release 同一版本）；`libbox.lock.properties` 指向 0.1.62 双 ABI 生产者——ARM64 run `49434616647`（main `9f00d61d` / legacy `360e3c9d`）、x86_64 run `49434622172`（main `b65a2e5d` / legacy `06f29268`）；`rebind` 从树派生并与生产者一致，`binding verify` 全链 PASS |
+| `clients/android` | `1a88b668b3629f2c1ffa36f23279e2c79c4e3c96` | 2026-12-15 0.1.62 发布绑定（Vision ABI 修复后重建）：客户端 `VERSION_NAME=0.1.62` / `VERSION_CODE=750`，`libbox.lock.properties` 指向在 `3a2032778` 重建的 0.1.62 双 ABI 生产者——ARM64 run `49454810365`（main `320a3743` / legacy `2413b542`）、x86_64 run `49454816059`（main `35680944` / legacy `67a2e71d`）；`rebind` 从树派生并与生产者一致，`binding verify` 全链 PASS |
 | `clients/desktop` | `7b682595fa982d1393cba14fb2edf24bf04eda4b` | `policy=report`，落后 6 个 Linux 打包文件 |
 
 `nested`：`clients/desktop/dashboard` = `63a68d8cb2a7e18494b4022c70bbef2e5753014e`（不在这 13 条内，单独列出）。

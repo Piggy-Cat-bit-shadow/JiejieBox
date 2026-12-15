@@ -2102,12 +2102,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "13add56bf22751c91c7ce83de01876ec134a43c3",
-      "pin": "13add56bf227",
+      "tip": "1a88b668b3629f2c1ffa36f23279e2c79c4e3c96",
+      "pin": "1a88b668b362",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-15",
-      "note": "2026-12-15 0.1.62 release: VERSION_NAME 0.1.61 -> 0.1.62 and VERSION_CODE 749 -> 750 so the signed SFA APK names the same version as the kernel; the only file changed since 5c9f4e58 is version.properties (no Kotlin/ABI call-site change; probe-accessors 333 files, 0 violations, 3 interface methods). The libbox lock continues to name producers 114436a99 (ARM64 run 49434616647, x86_64 run 49434622172) and digests 9f00d61d/360e3c9d/b65a2e5d/06f29268."
+      "note": "2026-12-15 0.1.62 release after the Vision/sing-vmess ABI fix: clients/android 1a88b668 changes libbox.lock.properties alone to the AAR producers rebuilt at kernel 3a2032778 (ARM64 run 49454810365, x86_64 run 49454816059; digests 320a3743/2413b542/35680944/67a2e71d). The client version stays 0.1.62 / 750; no Kotlin/ABI call-site change."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
