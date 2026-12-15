@@ -60,7 +60,7 @@ func decodeApplyOutcome(t *testing.T, box string) applyReportOutcome {
 func TestTheApplyReportIsReturnedByTheCallThatProducedIt(t *testing.T) {
 	server := newApplyReportServer(t)
 
-	outcome := decodeApplyOutcome(t, server.ApplyServiceChangeReport(`{"log":{"level":"error"}}`, &OverrideOptions{}))
+	outcome := decodeApplyOutcome(t, server.ApplyServiceChangeReport(`{"log":{"level":"error"}}`, OverrideOptions{}))
 	require.Equal(t, 1, outcome.Version)
 	require.True(t, outcome.OK)
 	require.Empty(t, outcome.Error)
@@ -76,7 +76,7 @@ func TestCancelBeforeRegistrationCancelsTheApply(t *testing.T) {
 	server := newApplyReportServer(t)
 	server.CancelServiceChange("pre-register")
 	outcome := decodeApplyOutcome(t, server.ApplyServiceChangeReportWithRequest(
-		"pre-register", `{"log":{"level":"error"}}`, &OverrideOptions{}))
+		"pre-register", `{"log":{"level":"error"}}`, OverrideOptions{}))
 	require.False(t, outcome.OK)
 	require.NotEmpty(t, outcome.Error, "the cancelled apply is described in the document")
 }
@@ -86,10 +86,10 @@ func TestCancelBeforeRegistrationCancelsTheApply(t *testing.T) {
 // returning the error.
 func TestAFailedApplyStillAnswersWithADocument(t *testing.T) {
 	server := newApplyReportServer(t)
-	_, err := server.applyServiceChange(server.ctx, "", `{"log":{"level":"error"}}`, &OverrideOptions{})
+	_, err := server.applyServiceChange(server.ctx, "", `{"log":{"level":"error"}}`, OverrideOptions{})
 	require.NoError(t, err)
 
-	outcome := decodeApplyOutcome(t, server.ApplyServiceChangeReport(`{"log":`, &OverrideOptions{}))
+	outcome := decodeApplyOutcome(t, server.ApplyServiceChangeReport(`{"log":`, OverrideOptions{}))
 	require.Equal(t, 1, outcome.Version)
 	require.False(t, outcome.OK)
 	require.NotEmpty(t, outcome.Error, "the refusal is described in the document")
@@ -99,7 +99,7 @@ func TestAFailedApplyStillAnswersWithADocument(t *testing.T) {
 
 	// The error-only contract of the older method is unchanged: same attempt, same failure, and a
 	// caller that only handles errors is not forced to read the document.
-	require.Error(t, server.StartOrReloadService(`{"log":`, &OverrideOptions{}))
+	require.Error(t, server.StartOrReloadService(`{"log":`, OverrideOptions{}))
 }
 
 // TestTheApplyReceiptCarriesTheRequestItBelongsTo is Q25's half of the receipt: the document names the
@@ -109,7 +109,7 @@ func TestAFailedApplyStillAnswersWithADocument(t *testing.T) {
 func TestTheApplyReceiptCarriesTheRequestItBelongsTo(t *testing.T) {
 	server := newApplyReportServer(t)
 
-	first := decodeApplyOutcome(t, server.ApplyServiceChangeReportWithRequest("reload-1", `{"log":{"level":"error"}}`, &OverrideOptions{}))
+	first := decodeApplyOutcome(t, server.ApplyServiceChangeReportWithRequest("reload-1", `{"log":{"level":"error"}}`, OverrideOptions{}))
 	require.True(t, first.OK)
 	require.NotNil(t, first.Report)
 	require.Equal(t, "reload-1", first.Report.RequestID, "the receipt must echo the token it was called with")
@@ -117,7 +117,7 @@ func TestTheApplyReceiptCarriesTheRequestItBelongsTo(t *testing.T) {
 
 	// A second, identical request: same document, same active revision, DIFFERENT token. Only the
 	// token tells the two apart, which is exactly why the revision cannot be the request identity.
-	second := decodeApplyOutcome(t, server.ApplyServiceChangeReportWithRequest("reload-2", `{"log":{"level":"error"}}`, &OverrideOptions{}))
+	second := decodeApplyOutcome(t, server.ApplyServiceChangeReportWithRequest("reload-2", `{"log":{"level":"error"}}`, OverrideOptions{}))
 	require.True(t, second.OK)
 	require.NotNil(t, second.Report)
 	require.Equal(t, "reload-2", second.Report.RequestID)
@@ -135,14 +135,14 @@ func TestTheApplyReceiptCarriesTheRequestItBelongsTo(t *testing.T) {
 
 	// A refused request still answers with ITS token: a late failure must not be mistakable for a
 	// later request.
-	refused := decodeApplyOutcome(t, server.ApplyServiceChangeReportWithRequest("reload-3", `{"log":`, &OverrideOptions{}))
+	refused := decodeApplyOutcome(t, server.ApplyServiceChangeReportWithRequest("reload-3", `{"log":`, OverrideOptions{}))
 	require.False(t, refused.OK)
 	require.NotNil(t, refused.Report)
 	require.Equal(t, "reload-3", refused.Report.RequestID)
 	require.NotEmpty(t, refused.Report.InstanceID, "the previous instance is still running after a refusal")
 
 	// The older entry sends no token, and an empty token is not a match for anything.
-	legacy := decodeApplyOutcome(t, server.ApplyServiceChangeReport(`{"log":{"level":"error"}}`, &OverrideOptions{}))
+	legacy := decodeApplyOutcome(t, server.ApplyServiceChangeReport(`{"log":{"level":"error"}}`, OverrideOptions{}))
 	require.NotNil(t, legacy.Report)
 	require.Empty(t, legacy.Report.RequestID)
 }

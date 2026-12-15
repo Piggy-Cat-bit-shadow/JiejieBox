@@ -107,11 +107,11 @@ func TestNonIOSStillHonoursAnExplicitLimit(t *testing.T) {
 	defer debug.SetMemoryLimit(previousLimit)
 
 	const explicitLimit = 200 * 1024 * 1024
-	ReloadSetupOptions(&SetupOptions{
+	ReloadSetupOptions(SetupOptions{
 		OomKillerEnabled: true,
 		OomMemoryLimit:   explicitLimit,
 	})
-	defer ReloadSetupOptions(&SetupOptions{})
+	defer ReloadSetupOptions(SetupOptions{})
 
 	wantRuntimeLimit := oomkiller.RuntimeMemoryLimit(explicitLimit)
 	gotRuntimeLimit := uint64(debug.SetMemoryLimit(-1))

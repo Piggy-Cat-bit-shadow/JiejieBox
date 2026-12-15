@@ -63,7 +63,7 @@ func TestACancellationDuringAProviderRefreshKeepsTheBox(t *testing.T) {
   ],
   "route": {"final": "direct"}
 }`, server.URL)
-	require.NoError(t, commandServer.StartOrReloadService(profile, &OverrideOptions{}))
+	require.NoError(t, commandServer.StartOrReloadService(profile, OverrideOptions{}))
 	boxBefore := commandServer.Instance()
 	require.NotNil(t, boxBefore)
 	require.Eventually(t, func() bool { return firstServed.Load() }, 5*time.Second, 20*time.Millisecond,

@@ -29,14 +29,14 @@ func TestConfiguredMappedLoopbackReachesTheCorrectGetter(t *testing.T) {
 	inet4, inet6 := sbtun.SplitLoopbackAddresses(inbound.LoopbackAddress)
 	options := newTestTunOptions(inet4, inet6)
 
-	require.Equal(t, []string{"10.7.0.1", "10.7.0.2"}, collectLoopback(t, options.GetInet4LoopbackAddress()),
+	require.Equal(t, []string{"10.7.0.1", "10.7.0.2"}, collectLoopback(t, options.Inet4LoopbackAddress),
 		"the Apple IPv4 route builder must receive both IPv4 addresses")
-	require.Equal(t, []string{"fdfe:7::1"}, collectLoopback(t, options.GetInet6LoopbackAddress()),
+	require.Equal(t, []string{"fdfe:7::1"}, collectLoopback(t, options.Inet6LoopbackAddress),
 		"the Apple IPv6 route builder must never receive an IPv4 literal")
 
 	// Keep the spelling explicit: the getter is also what a client compares against, so a future
 	// change that "helpfully" re-adds the mapped form to the v6 list must fail here.
-	for _, address := range collectLoopback(t, options.GetInet6LoopbackAddress()) {
+	for _, address := range collectLoopback(t, options.Inet6LoopbackAddress) {
 		parsed, err := netip.ParseAddr(address)
 		require.NoError(t, err)
 		require.False(t, parsed.Unmap().Is4(), "an IPv4 address reached the IPv6 getter: %s", address)

@@ -65,7 +65,7 @@ func TestABudgetCutsARealProviderDownloadAndClosesTheConnection(t *testing.T) {
   ],
   "route": {"final": "direct"}
 }`, server.URL)
-	require.NoError(t, commandServer.StartOrReloadService(profile, &OverrideOptions{}))
+	require.NoError(t, commandServer.StartOrReloadService(profile, OverrideOptions{}))
 
 	// The provider's first fetch is what publishes the document; the manual refresh below is the
 	// one that must be cut short, so wait for the first one to have happened.

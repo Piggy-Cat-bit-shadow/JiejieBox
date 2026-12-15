@@ -114,7 +114,7 @@ func TestALiveApplyKeepsThePublishedDeviceEligible(t *testing.T) {
 	t.Cleanup(documentServer.Close)
 	profile := fmt.Sprintf(`{"log":{"level":"error"},"providers":[{"type":"remote","tag":"p","url":%q,"update_interval":"1h"}]}`, documentServer.URL)
 
-	started := decodeApplyOutcome(t, server.ApplyServiceChangeReport(profile, &OverrideOptions{}))
+	started := decodeApplyOutcome(t, server.ApplyServiceChangeReport(profile, OverrideOptions{}))
 	require.True(t, started.OK, started.Error)
 	require.Equal(t, "started", started.Status)
 	instance := server.Instance()
@@ -123,7 +123,7 @@ func TestALiveApplyKeepsThePublishedDeviceEligible(t *testing.T) {
 	generation := publishTunnel(server, device)
 	reporter, handler := attachGenerationReporter(t, server)
 
-	live := decodeApplyOutcome(t, server.ApplyServiceChangeReport(profile, &OverrideOptions{}))
+	live := decodeApplyOutcome(t, server.ApplyServiceChangeReport(profile, OverrideOptions{}))
 	require.True(t, live.OK, live.Error)
 	require.Equal(t, "applied_live", live.Status, "an unchanged document with only remote providers must be refreshed live")
 	require.Same(t, instance, server.Instance(), "a live apply must not replace the Box")
@@ -138,7 +138,7 @@ func TestALiveApplyKeepsThePublishedDeviceEligible(t *testing.T) {
 		"a live apply must keep the device generation: the TUN it names is still the running one")
 
 	// A second live apply must not turn the consumed entitlement into a fresh one.
-	again := decodeApplyOutcome(t, server.ApplyServiceChangeReport(profile, &OverrideOptions{}))
+	again := decodeApplyOutcome(t, server.ApplyServiceChangeReport(profile, OverrideOptions{}))
 	require.True(t, again.OK, again.Error)
 	require.Equal(t, "applied_live", again.Status)
 	handler(device, errors.New("second engine of the same stack"))
@@ -149,14 +149,14 @@ func TestALiveApplyKeepsThePublishedDeviceEligible(t *testing.T) {
 // an unparseable candidate never touches the Box, and the device it published must stay eligible.
 func TestAFailedApplyThatKeepsTheRunningBoxKeepsThePublishedDeviceEligible(t *testing.T) {
 	server := newTunGenerationServer(t, nil)
-	started := decodeApplyOutcome(t, server.ApplyServiceChangeReport(`{"log":{"level":"error"}}`, &OverrideOptions{}))
+	started := decodeApplyOutcome(t, server.ApplyServiceChangeReport(`{"log":{"level":"error"}}`, OverrideOptions{}))
 	require.True(t, started.OK, started.Error)
 	instance := server.Instance()
 	device := &tunFailureTestDevice{}
 	generation := publishTunnel(server, device)
 	reporter, handler := attachGenerationReporter(t, server)
 
-	refused := decodeApplyOutcome(t, server.ApplyServiceChangeReport(`{"log":`, &OverrideOptions{}))
+	refused := decodeApplyOutcome(t, server.ApplyServiceChangeReport(`{"log":`, OverrideOptions{}))
 	require.False(t, refused.OK)
 	require.Equal(t, "failed", refused.Status)
 	require.NotNil(t, refused.Report)
@@ -176,7 +176,7 @@ func TestAFailedApplyThatKeepsTheRunningBoxKeepsThePublishedDeviceEligible(t *te
 // generation owns its own one report.
 func TestARebuiltBoxRetiresThePublishedDevice(t *testing.T) {
 	server := newTunGenerationServer(t, nil)
-	started := decodeApplyOutcome(t, server.ApplyServiceChangeReport(`{"log":{"level":"error"}}`, &OverrideOptions{}))
+	started := decodeApplyOutcome(t, server.ApplyServiceChangeReport(`{"log":{"level":"error"}}`, OverrideOptions{}))
 	require.Equal(t, "started", started.Status)
 	firstInstance := server.Instance()
 	firstDevice := &tunFailureTestDevice{}
@@ -184,7 +184,7 @@ func TestARebuiltBoxRetiresThePublishedDevice(t *testing.T) {
 	reporter, handler := attachGenerationReporter(t, server)
 
 	restarted := decodeApplyOutcome(t, server.ApplyServiceChangeReport(
-		`{"log":{"level":"error"},"route":{"rules":[{"domain":["reload.example"],"action":"reject"}]}}`, &OverrideOptions{}))
+		`{"log":{"level":"error"},"route":{"rules":[{"domain":["reload.example"],"action":"reject"}]}}`, OverrideOptions{}))
 	require.True(t, restarted.OK, restarted.Error)
 	require.Equal(t, "restarted", restarted.Status)
 	require.NotSame(t, firstInstance, server.Instance(), "a routing-rule change needs a new Box")
@@ -209,7 +209,7 @@ func TestARebuiltBoxRetiresThePublishedDevice(t *testing.T) {
 // device it published must be retired and silent.
 func TestAFailedRebuildRetiresThePublishedDevice(t *testing.T) {
 	server := newTunGenerationServer(t, nil)
-	started := decodeApplyOutcome(t, server.ApplyServiceChangeReport(`{"log":{"level":"error"}}`, &OverrideOptions{}))
+	started := decodeApplyOutcome(t, server.ApplyServiceChangeReport(`{"log":{"level":"error"}}`, OverrideOptions{}))
 	require.Equal(t, "started", started.Status)
 	device := &tunFailureTestDevice{}
 	publishTunnel(server, device)
@@ -219,7 +219,7 @@ func TestAFailedRebuildRetiresThePublishedDevice(t *testing.T) {
 	// old Box has been closed. No last-good store is configured on this server, so there is no
 	// recovery and nothing is left running.
 	failed := decodeApplyOutcome(t, server.ApplyServiceChangeReport(
-		`{"log":{"level":"error"},"outbounds":[{"type":"direct","tag":"a","detour":"not-declared"}]}`, &OverrideOptions{}))
+		`{"log":{"level":"error"},"outbounds":[{"type":"direct","tag":"a","detour":"not-declared"}]}`, OverrideOptions{}))
 	require.False(t, failed.OK)
 	require.Equal(t, "failed", failed.Status)
 	require.Nil(t, server.Instance(), "a failed rebuild leaves nothing running on this server")
@@ -233,7 +233,7 @@ func TestAFailedRebuildRetiresThePublishedDevice(t *testing.T) {
 // the Box is closed, so a report racing the shutdown is a late report.
 func TestARealStopRetiresThePublishedDevice(t *testing.T) {
 	server := newTunGenerationServer(t, nil)
-	started := decodeApplyOutcome(t, server.ApplyServiceChangeReport(`{"log":{"level":"error"}}`, &OverrideOptions{}))
+	started := decodeApplyOutcome(t, server.ApplyServiceChangeReport(`{"log":{"level":"error"}}`, OverrideOptions{}))
 	require.Equal(t, "started", started.Status)
 	device := &tunFailureTestDevice{}
 	publishTunnel(server, device)
@@ -270,7 +270,7 @@ func (h *keepReloadHandler) ServiceStop() error {
 func TestAReloadThePlatformKeptDoesNotRetireThePublishedDevice(t *testing.T) {
 	platform := &keepReloadHandler{}
 	server := newTunGenerationServer(t, platform)
-	started := decodeApplyOutcome(t, server.ApplyServiceChangeReport(`{"log":{"level":"error"}}`, &OverrideOptions{}))
+	started := decodeApplyOutcome(t, server.ApplyServiceChangeReport(`{"log":{"level":"error"}}`, OverrideOptions{}))
 	require.Equal(t, "started", started.Status)
 	instance := server.Instance()
 	reporter, handler := attachGenerationReporter(t, server)
@@ -348,7 +348,7 @@ func TestTheTunnelGenerationRetirementCoversEveryApplyOutcome(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			server := newTunGenerationServer(t, nil)
 			if testCase.running {
-				started := decodeApplyOutcome(t, server.ApplyServiceChangeReport(`{"log":{"level":"error"}}`, &OverrideOptions{}))
+				started := decodeApplyOutcome(t, server.ApplyServiceChangeReport(`{"log":{"level":"error"}}`, OverrideOptions{}))
 				require.Equal(t, "started", started.Status)
 			}
 			device := &tunFailureTestDevice{}

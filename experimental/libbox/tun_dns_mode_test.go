@@ -16,27 +16,31 @@ package libbox
 import (
 	"testing"
 
-	"github.com/sagernet/sing-tun"
+	"github.com/sagernet/sing-box/option"
+	tun "github.com/sagernet/sing-tun"
 
 	"github.com/stretchr/testify/require"
 )
 
 func TestTunOptionsReportsTheEffectiveDNSMode(t *testing.T) {
 	// The default configuration: no dns_mode, auto_route on.
-	autoRoute := &tunOptions{Options: &tun.Options{AutoRoute: true}}
-	require.Equal(t, tun.DNSModeHijack, autoRoute.GetDNSMode(),
+	autoRoute, err := newTunOptions(&tun.Options{AutoRoute: true}, option.TunPlatformOptions{})
+	require.NoError(t, err)
+	require.Equal(t, tun.DNSModeHijack, autoRoute.DNSMode,
 		"with dns_mode unset and auto_route on, the effective mode is hijack; the raw field would "+
 			"have reported an empty string, which is not a mode")
 
 	// No dns_mode and no auto_route: nothing hijacks, so the effective mode is disabled.
-	plain := &tunOptions{Options: &tun.Options{}}
-	require.Equal(t, tun.DNSModeDisabled, plain.GetDNSMode(),
+	plain, err := newTunOptions(&tun.Options{}, option.TunPlatformOptions{})
+	require.NoError(t, err)
+	require.Equal(t, tun.DNSModeDisabled, plain.DNSMode,
 		"with dns_mode unset and auto_route off, the effective mode is disabled")
 
 	// An explicit setting must still win over the derivation.
 	for _, mode := range []string{tun.DNSModeNative, tun.DNSModeHijack, tun.DNSModeDisabled} {
-		explicit := &tunOptions{Options: &tun.Options{DNSMode: mode, AutoRoute: true}}
-		require.Equal(t, mode, explicit.GetDNSMode(),
+		explicit, err := newTunOptions(&tun.Options{DNSMode: mode, AutoRoute: true}, option.TunPlatformOptions{})
+		require.NoError(t, err)
+		require.Equal(t, mode, explicit.DNSMode,
 			"an explicit dns_mode must be reported unchanged, whatever auto_route says")
 	}
 }

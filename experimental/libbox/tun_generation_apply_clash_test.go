@@ -40,7 +40,7 @@ func liveModeConfig(defaultMode string) string {
 // the name the audit asked for.
 func TestRound4LiveApplyKeepsThePublishedDeviceEligible(t *testing.T) {
 	server := newTunGenerationServer(t, nil)
-	started := decodeApplyOutcome(t, server.ApplyServiceChangeReport(liveModeConfig("Global"), &OverrideOptions{}))
+	started := decodeApplyOutcome(t, server.ApplyServiceChangeReport(liveModeConfig("Global"), OverrideOptions{}))
 	require.True(t, started.OK, started.Error)
 	require.Equal(t, "started", started.Status)
 	instance := server.Instance()
@@ -50,7 +50,7 @@ func TestRound4LiveApplyKeepsThePublishedDeviceEligible(t *testing.T) {
 	generation := publishTunnel(server, device)
 	reporter, handler := attachGenerationReporter(t, server)
 
-	live := decodeApplyOutcome(t, server.ApplyServiceChangeReport(liveModeConfig("Direct"), &OverrideOptions{}))
+	live := decodeApplyOutcome(t, server.ApplyServiceChangeReport(liveModeConfig("Direct"), OverrideOptions{}))
 	require.True(t, live.OK, live.Error)
 	require.Equal(t, "applied_live", live.Status)
 	require.Same(t, instance, server.Instance(), "a mode-only change must not replace the Box")
@@ -71,7 +71,7 @@ func TestRound4LiveApplyKeepsThePublishedDeviceEligible(t *testing.T) {
 // verification: once the generation has reported, a live apply must not re-arm it.
 func TestLiveAppliesKeepTheConsumedEntitlement(t *testing.T) {
 	server := newTunGenerationServer(t, nil)
-	started := decodeApplyOutcome(t, server.ApplyServiceChangeReport(liveModeConfig("Global"), &OverrideOptions{}))
+	started := decodeApplyOutcome(t, server.ApplyServiceChangeReport(liveModeConfig("Global"), OverrideOptions{}))
 	require.Equal(t, "started", started.Status)
 	device := &tunFailureTestDevice{}
 	publishTunnel(server, device)
@@ -81,7 +81,7 @@ func TestLiveAppliesKeepTheConsumedEntitlement(t *testing.T) {
 	require.Len(t, reporter.snapshot(), 1)
 
 	for _, mode := range []string{"Direct", "Global"} {
-		live := decodeApplyOutcome(t, server.ApplyServiceChangeReport(liveModeConfig(mode), &OverrideOptions{}))
+		live := decodeApplyOutcome(t, server.ApplyServiceChangeReport(liveModeConfig(mode), OverrideOptions{}))
 		require.True(t, live.OK, live.Error)
 		require.Equal(t, "applied_live", live.Status)
 	}
@@ -95,13 +95,13 @@ func TestLiveAppliesKeepTheConsumedEntitlement(t *testing.T) {
 // retire it while the reports race them.
 func TestLiveAppliesAndConcurrentReportsDeliverTheFirstReportOnce(t *testing.T) {
 	server := newTunGenerationServer(t, nil)
-	started := decodeApplyOutcome(t, server.ApplyServiceChangeReport(liveModeConfig("Global"), &OverrideOptions{}))
+	started := decodeApplyOutcome(t, server.ApplyServiceChangeReport(liveModeConfig("Global"), OverrideOptions{}))
 	require.Equal(t, "started", started.Status)
 	instance := server.Instance()
 	device := &tunFailureTestDevice{}
 	publishTunnel(server, device)
 	reporter, handler := attachGenerationReporter(t, server)
-	live := decodeApplyOutcome(t, server.ApplyServiceChangeReport(liveModeConfig("Direct"), &OverrideOptions{}))
+	live := decodeApplyOutcome(t, server.ApplyServiceChangeReport(liveModeConfig("Direct"), OverrideOptions{}))
 	require.Equal(t, "applied_live", live.Status)
 
 	stop := make(chan struct{})
@@ -117,7 +117,7 @@ func TestLiveAppliesAndConcurrentReportsDeliverTheFirstReportOnce(t *testing.T) 
 			default:
 			}
 			document := liveModeConfig(modes[index%2])
-			_ = server.ApplyServiceChangeReport(document, &OverrideOptions{})
+			_ = server.ApplyServiceChangeReport(document, OverrideOptions{})
 			flips++
 		}
 	}()

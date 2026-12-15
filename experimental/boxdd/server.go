@@ -233,7 +233,7 @@ func (d *Daemon) configureWorkingDirectoryLocked(directory string) error {
 	if err != nil {
 		return err
 	}
-	err = libbox.Setup(&libbox.SetupOptions{
+	err = libbox.Setup(libbox.SetupOptions{
 		BasePath:          directory,
 		WorkingPath:       directory,
 		TempPath:          directory,
@@ -269,7 +269,7 @@ func (d *Daemon) startServiceLocked(ctx context.Context, ownerUserID string, con
 	// is what a crash or an OOM report needs to explain the attempt. The boot input is config.json
 	// and it is written from the document that actually started (see effectiveServiceConfig).
 	_ = os.WriteFile(filepath.Join(directory, configSnapshotFileName), []byte(configContent), 0o600)
-	libbox.ReloadSetupOptions(&libbox.SetupOptions{
+	libbox.ReloadSetupOptions(libbox.SetupOptions{
 		OomKillerEnabled:   options.OOMKillerEnabled,
 		OomKillerDisabled:  options.OOMKillerDisabled,
 		OomMemoryLimit:     options.OOMMemoryLimit,

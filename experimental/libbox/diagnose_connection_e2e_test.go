@@ -141,7 +141,7 @@ func startDiagnoseTestCommandServer(t *testing.T, configContent string) *Command
 	server, err := NewCommandServer(nil, refreshPlatform{})
 	require.NoError(t, err)
 	t.Cleanup(server.Close)
-	require.NoError(t, server.StartOrReloadService(configContent, &OverrideOptions{}))
+	require.NoError(t, server.StartOrReloadService(configContent, OverrideOptions{}))
 	return server
 }
 
@@ -223,7 +223,7 @@ func TestTheActiveDiagnosticNamesAControlledFailureAndRecovers(t *testing.T) {
 
 	// The controlled recovery: the rule no longer rewrites the request, so the same entry now
 	// reaches the real listener.
-	require.NoError(t, server.StartOrReloadService(routeConfig(""), &OverrideOptions{}))
+	require.NoError(t, server.StartOrReloadService(routeConfig(""), OverrideOptions{}))
 	recovered := runDiagnoseTest(t, server, "", "tcp", fmt.Sprintf("http://127.0.0.1:%d/path", original.port()))
 	require.Equal(t, connectionTestOutcomeOK, recovered.Outcome)
 	require.Eventually(t, func() bool { return original.count.Load() == 1 }, 5*time.Second, time.Millisecond,

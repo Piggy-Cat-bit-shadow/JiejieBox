@@ -65,7 +65,7 @@ func TestRefreshProvidersEndToEnd(t *testing.T) {
 	t.Cleanup(commandServer.Close)
 
 	configContent := fmt.Sprintf(`{"log":{"level":"error"},"providers":[{"type":"remote","tag":"p","url":%q,"update_interval":"1h"}],"outbounds":[{"type":"direct","tag":"direct"},{"type":"selector","tag":"sel","providers":["p"]}],"route":{"final":"direct"}}`, documentServer.URL)
-	require.NoError(t, commandServer.StartOrReloadService(configContent, &OverrideOptions{}),
+	require.NoError(t, commandServer.StartOrReloadService(configContent, OverrideOptions{}),
 		"the service must start with a remote provider and a selector over it")
 
 	before := requests.Load()

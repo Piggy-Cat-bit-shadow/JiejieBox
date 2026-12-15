@@ -150,7 +150,7 @@ func newPlatformEventsDeviceAxisFixture(t *testing.T) *platformEventsDeviceAxisF
 	})
 	// The production entry point, so the first Box and every later one are built by the same code a
 	// client drives.
-	require.NoError(t, server.StartOrReloadService(platformEventsConfig, &OverrideOptions{}))
+	require.NoError(t, server.StartOrReloadService(platformEventsConfig, OverrideOptions{}))
 
 	events := NewPlatformEvents(server)
 	t.Cleanup(events.Close)
@@ -179,7 +179,7 @@ func (f *platformEventsDeviceAxisFixture) enterReloadWindow(t *testing.T) func()
 	f.window.arm()
 	reloaded := make(chan error, 1)
 	go func() {
-		reloaded <- f.server.StartOrReloadService(platformEventsConfig, &OverrideOptions{})
+		reloaded <- f.server.StartOrReloadService(platformEventsConfig, OverrideOptions{})
 	}()
 	select {
 	case <-f.window.entered():

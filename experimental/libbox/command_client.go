@@ -1248,13 +1248,16 @@ func (c *CommandClient) ClearLogs() error {
 	return nil
 }
 
-func (c *CommandClient) GetSystemProxyStatus() (*SystemProxyStatus, error) {
-	return callManagedWithResult(c, func(ctx context.Context, client daemon.ManagedServiceClient) (*SystemProxyStatus, error) {
+func (c *CommandClient) GetSystemProxyStatus() (SystemProxyStatus, error) {
+	return callManagedWithResult(c, func(ctx context.Context, client daemon.ManagedServiceClient) (SystemProxyStatus, error) {
 		status, err := client.GetSystemProxyStatus(ctx, &emptypb.Empty{})
 		if err != nil {
-			return nil, E.Cause(err, "get system proxy status")
+			return SystemProxyStatus{}, E.Cause(err, "get system proxy status")
 		}
-		return systemProxyStatusFromGRPC(status), nil
+		return SystemProxyStatus{
+			Available: status.Available,
+			Enabled:   status.Enabled,
+		}, nil
 	})
 }
 
@@ -1710,7 +1713,7 @@ func (c *CommandClient) SubscribeIKEv2Status(handler IKEv2StatusHandler) (*IKEv2
 	return session, nil
 }
 
-func (c *CommandClient) SubmitOpenVPNChallengeResponse(endpointTag string, challengeID string, response *OpenVPNChallengeResponse) error {
+func (c *CommandClient) SubmitOpenVPNChallengeResponse(endpointTag string, challengeID string, response OpenVPNChallengeResponse) error {
 	_, err := callWithResult(c, func(ctx context.Context, client daemon.StartedServiceClient) (*emptypb.Empty, error) {
 		return client.SubmitOpenVPNChallengeResponse(ctx, &daemon.OpenVPNChallengeSubmission{
 			EndpointTag: endpointTag,
@@ -1873,7 +1876,7 @@ func (c *CommandClient) StartTailscalePing(endpointTag string, peerIP string, ha
 	return session, nil
 }
 
-func (c *CommandClient) StartTailscaleSSHSession(opts *TailscaleSSHOptions, handler TailscaleSSHHandler) (*TailscaleSSHSession, error) {
+func (c *CommandClient) StartTailscaleSSHSession(options TailscaleSSHOptions, handler TailscaleSSHHandler) (*TailscaleSSHSession, error) {
 	client, parentCtx, lease, err := c.getClientForCallWithLease()
 	if err != nil {
 		return nil, E.Cause(err, "start tailscale ssh session")
@@ -1895,16 +1898,16 @@ func (c *CommandClient) StartTailscaleSSHSession(opts *TailscaleSSHOptions, hand
 
 	sendErr := stream.Send(&daemon.TailscaleSSHClientMessage{
 		Message: &daemon.TailscaleSSHClientMessage_Start{Start: &daemon.TailscaleSSHStart{
-			EndpointTag:  opts.EndpointTag,
-			PeerAddress:  opts.PeerAddress,
-			Username:     opts.Username,
-			TerminalType: opts.TerminalType,
-			Columns:      opts.Columns,
-			Rows:         opts.Rows,
-			WidthPixels:  opts.WidthPixels,
-			HeightPixels: opts.HeightPixels,
-			HostKeys:     opts.HostKeys,
-			ForwardAgent: opts.ForwardAgent,
+			EndpointTag:  options.EndpointTag,
+			PeerAddress:  options.PeerAddress,
+			Username:     options.Username,
+			TerminalType: options.TerminalType,
+			Columns:      options.Columns,
+			Rows:         options.Rows,
+			WidthPixels:  options.WidthPixels,
+			HeightPixels: options.HeightPixels,
+			HostKeys:     options.HostKeys,
+			ForwardAgent: options.ForwardAgent,
 		}},
 	})
 	if sendErr != nil {

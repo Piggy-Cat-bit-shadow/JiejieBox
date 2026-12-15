@@ -63,7 +63,7 @@ func startBoxTestCommandServer(t *testing.T, configContent string) *CommandServe
 	server, err := NewCommandServer(nil, refreshPlatform{})
 	require.NoError(t, err)
 	t.Cleanup(server.Close)
-	require.NoError(t, server.StartOrReloadService(configContent, &OverrideOptions{}))
+	require.NoError(t, server.StartOrReloadService(configContent, OverrideOptions{}))
 	return server
 }
 

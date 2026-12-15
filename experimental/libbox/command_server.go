@@ -74,7 +74,7 @@ type CommandServer struct {
 type CommandServerHandler interface {
 	ServiceStop() error
 	ServiceReload() error
-	GetSystemProxyStatus() (*SystemProxyStatus, error)
+	GetSystemProxyStatus() (SystemProxyStatus, error)
 	SetSystemProxyEnabled(enabled bool) error
 	TriggerNativeCrash() error
 	WriteDebugMessage(message string)
@@ -447,7 +447,7 @@ func parseLoopbackAddresses(addressList []string) []netip.Addr {
 // The error-only contract is unchanged for every existing embedder. `ApplyServiceChangeReport` is
 // the same attempt with the report attached; keeping both means an older client cannot be affected
 // by the newer one, and the newer one cannot drift from the older one's behaviour.
-func (s *CommandServer) StartOrReloadService(configContent string, options *OverrideOptions) error {
+func (s *CommandServer) StartOrReloadService(configContent string, options OverrideOptions) error {
 	_, err := s.applyServiceChange(s.ctx, "", configContent, options)
 	return err
 }
@@ -466,7 +466,7 @@ func (s *CommandServer) StartOrReloadService(configContent string, options *Over
 // the outcome, including a failure, travels INSIDE the document.
 //
 // See `daemon.DescribeServiceChangeOutcome` for the shape and for why `ok` is not "no error".
-func (s *CommandServer) ApplyServiceChangeReport(configContent string, options *OverrideOptions) string {
+func (s *CommandServer) ApplyServiceChangeReport(configContent string, options OverrideOptions) string {
 	return s.ApplyServiceChangeReportWithRequest("", configContent, options)
 }
 
@@ -481,7 +481,7 @@ func (s *CommandServer) ApplyServiceChangeReport(configContent string, options *
 // call and comes back inside the report as `requestId`, next to the instance identity the report now
 // names. That is enough for a client to answer "did MY reload produce the instance I am talking to",
 // including for the two outcomes that return no error at all.
-func (s *CommandServer) ApplyServiceChangeReportWithRequest(requestID string, configContent string, options *OverrideOptions) string {
+func (s *CommandServer) ApplyServiceChangeReportWithRequest(requestID string, configContent string, options OverrideOptions) string {
 	ctx := s.ctx
 	cancel := func() {}
 	if requestID != "" {
@@ -555,7 +555,7 @@ func (s *CommandServer) cancelPendingApplies() {
 }
 
 // applyServiceChange is the one implementation behind the exported entry points.
-func (s *CommandServer) applyServiceChange(ctx context.Context, requestID string, configContent string, options *OverrideOptions) (*daemon.ServiceChangeReport, error) {
+func (s *CommandServer) applyServiceChange(ctx context.Context, requestID string, configContent string, options OverrideOptions) (*daemon.ServiceChangeReport, error) {
 	// A configuration apply does NOT retire the published TUN generation up front.
 	//
 	// The daemon decides, from its plan and before it touches the Box, whether this attempt applies

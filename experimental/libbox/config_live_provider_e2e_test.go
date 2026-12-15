@@ -194,7 +194,7 @@ func TestAnUnchangedProfileRefreshesProvidersWithoutRebuildingTheBox(t *testing.
 }`, proxyPort, firstServer.URL, secondURL)
 	}
 	unchanged := profile(secondServer.URL)
-	require.NoError(t, commandServer.StartOrReloadService(unchanged, &OverrideOptions{}))
+	require.NoError(t, commandServer.StartOrReloadService(unchanged, OverrideOptions{}))
 	boxBefore := commandServer.Instance()
 	require.NotNil(t, boxBefore)
 	client := liveProviderProxyClient(t, proxyPort)
@@ -226,7 +226,7 @@ func TestAnUnchangedProfileRefreshesProvidersWithoutRebuildingTheBox(t *testing.
 	// The second provider's document turns bad. The profile is unchanged: the entry must refresh
 	// the providers in place, report the partial result, and keep the old nodes serving.
 	secondHealthy.Store(false)
-	require.NoError(t, commandServer.StartOrReloadService(unchanged, &OverrideOptions{}))
+	require.NoError(t, commandServer.StartOrReloadService(unchanged, OverrideOptions{}))
 	require.Same(t, boxBefore, commandServer.Instance(), "a provider refresh must not replace the Box")
 	report := commandServer.LastServiceChange()
 	require.NotNil(t, report)
@@ -252,7 +252,7 @@ func TestAnUnchangedProfileRefreshesProvidersWithoutRebuildingTheBox(t *testing.
 
 	// A changed provider declaration is a document change: the entry rebuilds, as it must.
 	changed := profile(thirdServer.URL)
-	require.NoError(t, commandServer.StartOrReloadService(changed, &OverrideOptions{}))
+	require.NoError(t, commandServer.StartOrReloadService(changed, OverrideOptions{}))
 	require.NotSame(t, boxBefore, commandServer.Instance(), "a provider declaration change needs a new Box")
 	client.CloseIdleConnections()
 	_, err = commandServer.RefreshProviders("", 5000)
