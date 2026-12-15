@@ -33,6 +33,13 @@ env:
   FROZEN_UPSTREAM: d1abdf6e6d0561fc3d7f78062ae9ed26a06d3a1b
   DISPOSITION: docs/fork/DISPOSITION-fcb5e9cd7e..d1abdf6e6d.md
   # ==============================================================================================
+  # `git commit-tree` needs an identity even when it is only creating a prospective merge object
+  # for precheck (and the landing prepare step). Without these the runner refuses with
+  # "Author identity unknown" before any guard gate can run.
+  GIT_AUTHOR_NAME: github-actions[bot]
+  GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+  GIT_COMMITTER_NAME: github-actions[bot]
+  GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
 
 on:
   pull_request:
