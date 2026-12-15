@@ -40,6 +40,15 @@
   "parent_runs": [
     {
       "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Release contract verification",
+      "run_id": 49558255256,
+      "head_sha": "bb9ccc1a171367a9388e7e20af404b23941884bc",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49558255256"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
       "workflow": "Android Core ARM64",
       "run_id": 49499025032,
       "head_sha": "523ae35ee78e44e5f6a00dbac7778c4a3df7c4a2",
@@ -2200,22 +2209,22 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
       "branch": "main",
-      "tip": "e8a8553c7bf11f8f28b6ad43b6f65e67761c5819",
-      "pin": "e8a8553c7bf11f8f28b6ad43b6f65e67761c5819",
+      "tip": "e4f7ea69d0be1045312b745d6e4bb9e475c13028",
+      "pin": "e4f7ea69d0be1045312b745d6e4bb9e475c13028",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-15",
-      "note": "2026-12-15 follow-up: upstream/dev was force-updated to 142bbdc7605d6b7aa438eff3316232b4dd1b768f; merged it as second parent, behind 0. Preserved 0.1.62 gomobile Libbox ABI and fork identity/underAppStore/self-sign; absorbed APNs full-tunnel routing fix; sing-ffi/value-type/libbox-query migrations remain unabsorbed."
+      "note": "2026-12-15 0.1.63 sing-ffi migration: main now uses the generated SwiftPM Libbox package (Frameworks/Libbox) and the new value-type/libbox-query API; fork identity/underAppStore/self-sign behavior preserved; Xcode validation pending on macOS CI."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "d752ef1daddf23bcb4d5a148bcdc832f62a8eb8f",
-      "pin": "d752ef1daddf23bcb4d5a148bcdc832f62a8eb8f",
+      "tip": "824b9566073139abc4fbbf832644a3165f1cc534",
+      "pin": "824b9566073139abc4fbbf832644a3165f1cc534",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-15",
-      "note": "2026-12-15 follow-up: merged upstream/dev@c97956fba726db7b10e87110fb8f81f5134a2627 (second parent) into fork main; behind 0. Absorbed log selection/reset and leak/Taildrop/session fixes while preserving 0.1.62 gomobile ABI, 0.1.62/750, libbox.lock.properties and identity. Local compile and unit tests pass."
+      "note": "2026-12-15 0.1.63 sing-ffi migration: client now consumes the sing-ffi value-type API; version 0.1.63/751; libbox.lock.properties pinned to ARM64 run 49550896291 and x86_64 run 49550915773 at kernel commit 4ac66ccf; local debug compile, unit tests and AAR provenance gate pass; Android APK CI run 49552520128 success."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
