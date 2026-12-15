@@ -1,16 +1,16 @@
 # 基线（Baseline）
 
-## 0.1.63 依赖 pin 校准（2026-12-15，sing-ffi 迁移候选）
+## 0.1.63 发布与依赖 pin 校准（2026-12-16，sing-ffi 迁移）
 
-本段是当前入口：它校准**依赖 pin 表**与客户端入口数字。0.1.62 段保留为已发布历史，不再作为当前消费入口。
+本段是当前入口：它校准**已发布版本与依赖 pin 表**及客户端入口数字。0.1.62 段保留为已发布历史，不再作为当前消费入口。
 
 | | |
 |---|---|
 | 版本 | `release/JIEJIE_VERSION` = `0.1.63`，`release/source-lock.json` 的 `release_version` 同值 |
-| 发布身份 | **`0.1.63` 为迁移候选，尚未打 tag / 发布**；`v0.1.62` 的 tag、11 项资产与消费锁保持已发布不变 |
+| 发布身份 | **`v0.1.63` 已公开**：annotated tag `ba41142171b7641970f71828f31ad49aec2c7490` → 剥离 `ef649d2e35351f9ab9c9df2f4b3eade875fa3431`，发布于 2026-12-15T20:08:09Z，11 项附件、无 DMG、正文「略」；`v0.1.62` 的 tag、11 项资产与消费锁保持已发布不变 |
 | pin 来源 | `release/source-lock.json`：`go_modules` 10 条 + `clients` 3 条 = **13 条**；`nested` 的 `clients/desktop/dashboard` 单列在下表之后 |
 | 校准范围 | 将内核 libbox 与 Android/Apple/Satelite 迁移到 `sing-ffi`（value types、批量连接事件、async LocalDNS 等），替换 gomobile/gobind；保留 fork 身份/发布链；168 行内容完整性仍为 `CONTENT-COMPLETE=NO` |
-| 知识库目标 | 内核 `0.1.63` 候选树（树 tip 随提交移动）；客户端消费以本表与 `release/source-lock.json` 为准 |
+| 知识库目标 | 内核 `0.1.63` 发布树（`ef649d2e3`）与 `testing` 当前消费；客户端消费以本表与 `release/source-lock.json` 为准 |
 
 ### 0.1.63 依赖 pin（13 条）
 

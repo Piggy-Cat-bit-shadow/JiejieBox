@@ -5,17 +5,16 @@
 
 | 身份 | 当前值 | 说明 |
 | --- | --- | --- |
-| **公开版**（public release） | `v0.1.62` | 最新对外正式版：tag `v0.1.62`（annotated `b5ac6ad9f`）→ 剥离 `5bed62ead`，发布于 2026-12-15T04:28:02Z，11 项附件、无 DMG；正文按约定为「略」。上一版 `v0.1.61`。Satelite 同版发布，TestFlight 仅上传层成功（ASC 处理完成/内部测试组可用性未回读）。逐版索引与版本页见 [`releases/README.md`](releases/README.md)、[`releases/v0.1.62.md`](releases/v0.1.62.md) |
-| **当前验收目标（快照）**（current acceptance target：本知识库正文描述的候选） | 版本 `0.1.62`（`release/JIEJIE_VERSION`）；内核 `testing@5bed62ead7b067c2683f6426fbac159eb0879689`、Android tag 树 `1a88b668b3629f2c1ffa36f23279e2c79c4e3c96`、Apple tag 树 `b56aaf78fecd551308b78bc6030560e3fe24f611` | **这一行是 v0.1.62 发布快照**（tag 树的坐标）。发布后在 `testing` 上客户端继续做真实上游同步（当前消费见下一行与 `BASELINE.md` 的 0.1.62 pin 表）；168 行内容完整性仍为 `CONTENT-COMPLETE=NO`。版本页见 [`releases/v0.1.62.md`](releases/v0.1.62.md) |
-| **树 tip 的当前消费**（不是快照） | **0.1.63 sing-ffi 迁移候选**：Android `main@5f5ffb31572ee079e42468eb381487b559275f76`（0.1.63/751，value-type/连接查询 API，双 ABI AAR 锁指向内核 run `49602896318`/`49602916443`）、Apple `main@a81301467058ff33317c03090b39a3467e5e3bed`（sing-ffi SwiftPM `Frameworks/Libbox` 迁移 + Perception/Swift 编译修复 + iOS SFI 修复；macOS 无签名 DMG Xcode 构建 run `49612257828` 通过、单测 run `49614038141` 通过；iOS 编译 run `49620032435` 通过）、Satelite `main@2aae6fe7c7fd28a9c0507e4f1ec80e81fcc598cf`（0.1.63/75，sing-ffi 双 ABI 合并 AAR 构建链）、Desktop `main@27b10746eced24458814d0bd39434f1c449a8d17`、dashboard `main@455285d09f7bd99a9e5ca8b7c1fc983a4b13cfdb` | 这一档随分支移动，**不属于**上面的发布快照；`BASELINE.md` 的 pin 表记录的就是这一档。内核与 Android/Apple/Satelite 已迁移到 sing-ffi（value types、批量连接事件、async LocalDNS）；Android/Satelite debug 编译、单测与 AAR provenance gate 通过；Apple macOS 无签名 DMG Xcode 构建与单测通过；iOS Xcode 编译通过，最终 IPA 校验由发布链复验；真机行为未验。 |
+| **公开版**（public release） | `v0.1.63` | 最新对外正式版：tag `v0.1.63`（annotated `ba41142171b7641970f71828f31ad49aec2c7490`）→ 剥离 `ef649d2e35351f9ab9c9df2f4b3eade875fa3431`，发布于 2026-12-15T20:08:09Z，11 项附件、无 DMG；正文按约定为「略」。上一版 `v0.1.62`。Satelite 同版发布、双 ABI 已回读；TestFlight 仅上传层成功（ASC 处理完成/内部测试组可用性未回读）。逐版索引与版本页见 [`releases/README.md`](releases/README.md)、[`releases/v0.1.63.md`](releases/v0.1.63.md) |
+| **当前验收目标（快照）**（current acceptance target：本知识库正文描述的候选） | 版本 `0.1.63`（`release/JIEJIE_VERSION`）；内核 `testing@ef649d2e35351f9ab9c9df2f4b3eade875fa3431`、Android tag 树 `5f5ffb31572ee079e42468eb381487b559275f76`、Apple tag 树 `a81301467058ff33317c03090b39a3467e5e3bed` | **这一行是 v0.1.63 发布快照**（tag 树的坐标）。发布后在 `testing` 上继续维护提交（当前消费见下一行与 `BASELINE.md` 的 0.1.63 pin 表）；168 行内容完整性仍为 `CONTENT-COMPLETE=NO`。版本页见 [`releases/v0.1.63.md`](releases/v0.1.63.md) |
+| **树 tip 的当前消费**（不是快照） | **0.1.63 已发布**：Android `main@5f5ffb31572ee079e42468eb381487b559275f76`（0.1.63/751，value-type/连接查询 API，双 ABI AAR 锁指向内核 run `49602896318`/`49602916443`）、Apple `main@a81301467058ff33317c03090b39a3467e5e3bed`（sing-ffi SwiftPM `Frameworks/Libbox` + Perception/Swift 编译修复 + iOS SFI 修复；macOS build run `49612257828`、单测 `49614038141`、iOS 验证 `49622342608` 均通过）、Satelite `main@f316f164af87b26b6a8cfd337fd4b9f9a5a555bf`（0.1.63/75，coreCommit `ef649d2e3`，Release APK run `49636063993`）、Desktop `main@27b10746eced24458814d0bd39434f1c449a8d17`、dashboard `main@455285d09f7bd99a9e5ca8b7c1fc983a4b13cfdb` | 这一档随分支移动，**不属于**上面的发布快照；`BASELINE.md` 的 pin 表记录的就是这一档。内核与 Android/Apple/Satelite 已迁移到 sing-ffi（value types、批量连接事件、async LocalDNS）；Android/Satelite AAR provenance gate、Apple macOS/iOS Xcode 构建与单测、Satelite 发布 APK 与 TestFlight 上传（both，`202612152016`）已通过；真机行为未验。 |
 | **核验范围**（verified scope） | 五项内核判据（U10 / F12·F10 / H3-08 / R1-02 / F01）经独立复核通过；Android 双 ABI 装配与消费入口经定向复审通过 | 范围之外的一律按未验处理，见下 |
 | **生产基线**（production baseline：模块校准的历史点） | `0.1.45` 源码目标 `3032ca5199dbd151be0b2cd006fba191b87cc1e8`；`v0.1.47`–`v0.1.59` 的模块级校准（2026-12-02 窗口） | 归档性质，见本节之后的各历史窗口 |
 
-**明确未验**（不得据本知识库推断为已验）：Apple 客户端 0.1.63 迁移 pin `a813014` 的真机行为、
-SFM native-TUN 设备行为、arm64 真机与 Doze、官方服务端互通、TestFlight 的 App Store Connect 处理完成与内部测试组可用；
+**明确未验**（不得据本知识库推断为已验）：Apple 客户端 0.1.63 pin `a813014` 的真机行为、macOS native-TUN 设备行为、arm64 真机与 Doze、官方服务端互通、TestFlight 的 App Store Connect 处理完成与内部测试组可用；
 Android 客户端的真实设备安装/VPNService 行为，以及 Desktop/dashboard 的真机/打包运行行为。
-`SKIP` 不算 `PASS`。`v0.1.62` 的**公开发布**本身已有回读证据（tag `b5ac6ad9f` → 剥离 `5bed62ead`、11 项附件、运行
-`49460511656`、Satelite/TestFlight 上传 run），见 [`modules/ci-release.md`](modules/ci-release.md) 的 `v0.1.62 发布事实`；
+`SKIP` 不算 `PASS`。`v0.1.63` 的**公开发布**本身已有回读证据（tag `ba4114217` → 剥离 `ef649d2e3`、11 项附件、运行
+`49630299194`、Satelite run `49636063993` 与 TestFlight upload run `49637140751`），见 [`modules/ci-release.md`](modules/ci-release.md) 的 `v0.1.63 发布事实`；
 内核 168 行内容验收仍按 `CONTENT-COMPLETE=NO` 保留。
 
 ### 这个 fork 改了什么（按机制索引，不按版本）

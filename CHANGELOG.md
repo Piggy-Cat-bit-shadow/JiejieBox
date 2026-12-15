@@ -4,6 +4,29 @@
 
 [正式发布与下载](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases) · [原始详细日志归档](docs/archive/2026-10-dev-cycle/CHANGELOG-DETAIL-2026-11-01.md) · [工程架构与改造评估](KNOWLEDGE/reports/core/JiejieBox_工程架构与改造最终评估报告_2026-11-01.md)
 
+## [v0.1.63](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.63) — 2026-12-15
+
+### 概览
+
+本版完成 libbox FFI 架构迁移：内核与 Android/Apple/Satelite 客户端从 gomobile/gobind 切换到 `sing-ffi`，采用值类型、Get/Query/Events 连接查询与批量事件、async LocalDNS，并保留 JiejieBox 身份、underAppStore/自签配置和既有发布链。本版不包含新的上游合并，168 行内容完整性仍按 `CONTENT-COMPLETE=NO` 记录。
+
+### 用户可见变化
+
+- **libbox / FFI**：`experimental/libbox` 改用 `sing-ffi` tool（`v0.1.0-beta.5`）生成绑定；libbox 值类型、`TunOptions`（含 fork loopback 字段）、Get/Query/Events、批量连接事件、async LocalDNS、JudgeFlow fd 协议和 `ConfigureConfigRecovery` 随迁移进入内核。旧 gomobile 生成绑定的调用方必须随本版客户端升级。
+- **Android**：客户端迁移到 sing-ffi value-type/连接查询 API，版本 `0.1.63`/`751`；双 ABI AAR 在 producer 树 `22fc9ae3f` 重建并重新绑定客户端锁。
+- **Apple**：客户端迁移到 sing-ffi SwiftPM `Frameworks/Libbox`；修复 fork Hako 文件在上游 Swift/Perception 版本下的编译与测试问题（Perception import、Hako 测试依赖、SFI `@Perception.Bindable` 等）；macOS 与 iOS 编译、Apple 单测、Libbox runtime-overlay 校验和自签 IPA/unsigned DMG 打包均已验证。
+- **Satelite**：客户端构建链迁移到 sing-ffi；本版 `0.1.63/75`，`coreCommit` 固定 `ef649d2e3`，双 ABI 签名 APK 已发布。
+- **构建与发布链**：修复 Apple runtime-overlay go shim 调用、static-library xcframework 校验、Xcode macro 信任、Swift 错误诊断、IPA 验证脚本大目录 SIGPIPE 误报和 `oomprofile` 差分测试 GC 周期抖动；完成内核、Android AAR、Apple Libbox/自签 IPA、Satelite 与 TestFlight 上传的整轮发布。
+
+### 升级与配置
+
+- Android/SFA 安装包升级到 `0.1.63`（versionCode 751），与内核版本一致；Apple 客户端继续通过 TestFlight 分发，公开 Release 提供 Libbox、自签 IPA 与 macOS/Windows/Linux/Android 内核包，无 DMG。
+- 配置文件格式未因 FFI 迁移改变；Go 模块 pin 与上一版相同，客户端 pin 随迁移更新，未消费新上游合并。
+
+### 下载与版本详情
+
+主仓发布有 **11 项附件**：Linux amd64、Windows amd64、macOS arm64、Android ARM64 内核包，Apple Libbox 与未签名 iOS IPA，Windows x64 安装器，`arm64-v8a` / `x86_64` 两枚 SFA APK，`JiejieBox-version-metadata.json` 与 `SHA256SUMS`。Satelite 在[独立发布页](https://github.com/Piggy-Cat-bit-shadow/satelite-one/releases/tag/v0.1.63)发布（versionCode 75）；iOS/macOS 已上传 TestFlight（构建号 `202612152016`），App Store Connect 处理完成与内部测试组可用性尚未回读。公开 Release 正文按约定保持字面值「略」；完整变更、依赖和证据见[版本知识页](KNOWLEDGE/releases/v0.1.63.md)与[发布交接](docs/releases/RELEASE-0.1.63-HANDOFF.md)。
+
 ## [v0.1.62](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.62) — 2026-12-15
 
 ### 概览
