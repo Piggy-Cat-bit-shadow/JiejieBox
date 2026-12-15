@@ -1,7 +1,7 @@
 // Command build_libbox is the product-side adapter around sing-ffi.
 //
-// The binding generator is `go tool sing-ffi` (pinned in go.mod and configured by
-// experimental/libbox/ffi.json), not gomobile. This command keeps the fork's build
+// The binding generator is the pinned sing-ffi tool (go.mod's tool directive,
+// configured by experimental/libbox/ffi.json), not gomobile. This command keeps the fork's build
 // contract around it:
 //
 //   - the product tag composition and its provenance record (-print-resolved-tags,
@@ -230,8 +230,25 @@ func libboxWorkDir(root string) string {
 }
 
 // runSingFFI invokes the module's pinned `sing-ffi` tool from the module root.
+//
+// It builds the tool package into the work directory and executes that binary
+// directly instead of going through `go tool sing-ffi`. The go command puts
+// $GOROOT/bin first on PATH for commands run via a tool directive, which would
+// bypass the Apple runtime-overlay shim and leave the artifact silently
+// unprefixed (the `go` calls inside sing-ffi are what the shim intercepts).
 func runSingFFI(args []string, env []string) error {
-	command := exec.Command("go", append([]string{"tool", "sing-ffi", "build"}, args...)...)
+	workDir := libboxWorkDir(rootDir)
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		return E.Cause(err, "create build directory")
+	}
+	toolPath := filepath.Join(workDir, "sing-ffi")
+	buildCommand := exec.Command("go", "build", "-o", toolPath, "github.com/sagernet/sing-ffi/cmd/sing-ffi")
+	buildCommand.Dir = rootDir
+	buildCommand.Env = os.Environ()
+	if output, err := buildCommand.CombinedOutput(); err != nil {
+		return E.Cause(err, "build the pinned sing-ffi tool: ", string(output))
+	}
+	command := exec.Command(toolPath, append([]string{"build"}, args...)...)
 	command.Dir = rootDir
 	command.Stdin = os.Stdin
 	command.Stdout = os.Stdout
@@ -517,7 +534,7 @@ func singFFIModuleVersion() string {
 		}
 	}
 	// The tool directive's module is not necessarily linked into this command's build info
-	// (the command shells out to `go tool sing-ffi` instead of importing the package). Read
+	// (the command builds and runs the sing-ffi package instead of importing it). Read
 	// the module pin from go.mod, which is the same source `go tool` resolves.
 	directory, err := os.Getwd()
 	if err == nil {

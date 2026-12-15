@@ -110,7 +110,7 @@ func verifyRuntimeOverlay(prepared *runtimeoverlay.Prepared, frameworkPath strin
 	}
 	if injections == 0 {
 		return E.New("the runtime overlay was prepared but the go shim was never used, so the framework was compiled from the toolchain's runtime: ",
-			"sing-ffi did not resolve `go` through the PATH this build set, and the artifact would otherwise be recorded as mode ", prepared.Plan.Mode)
+			"sing-ffi did not resolve `go` through the PATH this build set, and the artifact would otherwise be recorded as mode ", string(prepared.Plan.Mode))
 	}
 	log.Info("runtime overlay: the go shim injected -overlay into ", injections, " go invocation(s)")
 	checks, err := runtimeoverlay.RequireVerifiedXCframework(frameworkPath, prepared.Marker)
