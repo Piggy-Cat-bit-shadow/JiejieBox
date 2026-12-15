@@ -34,6 +34,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"runtime/debug"
 	"runtime/pprof"
 	"testing"
 )
@@ -348,6 +349,15 @@ func TestMirrorAgreesWithStandardLibrary(t *testing.T) {
 	previousRate := runtime.MemProfileRate
 	runtime.MemProfileRate = 1
 	defer func() { runtime.MemProfileRate = previousRate }()
+	// The runtime's memory profile reports only the active cycle (it may be up
+	// to two garbage collections old). A GC between the mirror write and the
+	// runtime/pprof write rotates the cycles and exposes allocations made by
+	// the first write, which can make the standard snapshot thousands of
+	// objects larger than the mirror snapshot even though both writers read the
+	// same layout. Pause automatic GC across the two observations so this gate
+	// compares the writers instead of the collector's timing.
+	previousGCPercent := debug.SetGCPercent(-1)
+	defer debug.SetGCPercent(previousGCPercent)
 
 	payload := make([][]byte, 512)
 	for i := range payload {
@@ -355,6 +365,12 @@ func TestMirrorAgreesWithStandardLibrary(t *testing.T) {
 		payload[i][0] = 1
 	}
 	runtime.KeepAlive(payload)
+	// The profile reports up to two collections behind, so two explicit
+	// collections put the payload allocations into the active cycle before
+	// both writers read it. Automatic GC stays paused above, so nothing can
+	// rotate the cycles between the two writes.
+	runtime.GC()
+	runtime.GC()
 
 	directory := t.TempDir()
 	for _, name := range []string{"heap", "allocs"} {
