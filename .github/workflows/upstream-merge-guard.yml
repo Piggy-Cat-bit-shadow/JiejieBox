@@ -222,6 +222,20 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Fetch the frozen upstream object if this clone lacks it
+        env:
+          UPSTREAM_URL: https://github.com/SagerNet/sing-box.git
+          FROZEN_UPSTREAM: ${{ env.FROZEN_UPSTREAM }}
+        run: |
+          set -euo pipefail
+          if ! git cat-file -e "${FROZEN_UPSTREAM}^{commit}" 2>/dev/null; then
+            echo "the frozen upstream object $FROZEN_UPSTREAM is not in this clone; fetching it from $UPSTREAM_URL"
+            git fetch --no-tags --no-write-fetch-head "$UPSTREAM_URL" "$FROZEN_UPSTREAM" \
+              || { echo "::error::could not fetch the frozen upstream object $FROZEN_UPSTREAM from $UPSTREAM_URL"; exit 1; }
+          fi
+          git cat-file -e "${FROZEN_UPSTREAM}^{commit}" 2>/dev/null \
+            || { echo "::error::the frozen upstream object $FROZEN_UPSTREAM is not in this clone"; exit 1; }
+
       - name: Resolve the merge coordinate
         env:
           INPUT_LAND: ${{ inputs.land }}
