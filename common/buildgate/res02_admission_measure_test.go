@@ -38,7 +38,7 @@ import (
 )
 
 // res02Sink keeps the busy-loop work observable to the compiler.
-var res02Sink uint64
+var res02Sink atomic.Uint64
 
 // res02Work burns a fixed amount of CPU per admitted unit, so a granted permit has a cost to queue
 // behind. The iteration count is the payload: identical in both arms.
@@ -47,7 +47,7 @@ func res02Work(iterations int) {
 	for index := 0; index < iterations; index++ {
 		accumulator += uint64(index) * 3
 	}
-	res02Sink += accumulator
+	res02Sink.Add(accumulator)
 }
 
 func res02Percentile(sorted []time.Duration, fraction float64) time.Duration {
