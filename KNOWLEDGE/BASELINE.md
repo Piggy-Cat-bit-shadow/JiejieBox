@@ -28,7 +28,7 @@
 | `github.com/enfein/mieru/v3` | `5f60842f44d4` | 0.1.63 继续消费；吸收上游 `717b4589e618`（空闲 underlay 回收入口保留），behind 0 |
 | `github.com/sagernet/cronet-go` | `956013155a1e` | 0.1.63 继续消费（受控代次复用，29 个原生归档与根模块同一提交） |
 | `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin，`go_modules` 的第二条 |
-| `clients/apple` | `e4f7ea69d0be1045312b745d6e4bb9e475c13028` | 0.1.63 sing-ffi/SwiftPM 迁移提交（`Apple client: migrate Libbox gomobile bindings to sing-ffi`）；保留 JiejieBox 身份/underAppStore/自签配置；Xcode 构建验证状态见发布记录 |
+| `clients/apple` | `d650610cfc3a3c832ee5b05c3dd4f6adeaeabed3` | 0.1.63 sing-ffi/SwiftPM 迁移（e4f7ea6）+ 上游 Perception/Swift 编译修复与 Hako 测试依赖修复（d650610）；保留 JiejieBox 身份/underAppStore/自签配置；macOS 无签名 DMG Xcode 构建 run 49612257828 通过；iOS 尚未 Xcode 验证 |
 | `clients/android` | `5f5ffb31572ee079e42468eb381487b559275f76` | 0.1.63/751 sing-ffi 客户端迁移 + 双 ABI AAR 锁（ARM64 run 49602896318 / x86_64 run 49602916443，最终 build_libbox 提交重建）；本地 debug 编译、单测与 AAR provenance gate 通过 |
 | `clients/desktop` | `27b10746eced24458814d0bd39434f1c449a8d17` | 0.1.63 未改（fork 安装器/发布定制保留）；policy=report |
 
