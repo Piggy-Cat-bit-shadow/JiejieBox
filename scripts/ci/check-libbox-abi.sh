@@ -204,7 +204,16 @@ PROJECT_GOMOBILE_VERSION="$(cd "$repo_root" && go list -m -f '{{.Version}}' gith
 # and no call site. Layers 1-4 of this contract therefore carry over unchanged; the Android
 # packaging build re-checks the digests themselves at assemble time, which is the half that would
 # catch a wrong AAR rather than a wrong abbreviation. The previous value was 3ddb2036d.
-VERIFIED_ANDROID_SHA="65d28a235d7a884bc1418ada61460ba755acf2f6"
+# Moved to 5c9f4e58 on 2026-12-15 for the 0.1.62 Android binding. The range
+# 65d28a23..5c9f4e58 is `libbox.lock.properties` alone: it records the four 0.1.62 AAR digests and
+# their two producer runs, and changes no Kotlin, JNI declaration, or call site. Layer 4 was
+# re-run against the checkout at the new revision:
+#   python scripts/ci/probe-accessors.py --contract docs/fork/libbox-abi-contract.tsv \
+#     --lang kotlin --root clients/android
+#   {"scanned": 333, "violations": [], "interface_methods": 3, "error": ""}
+# The Kotlin compile remains NOT_RUN on this host (no JDK 17 / Android SDK); the client's own preBuild
+# gate checks the AAR digests at assemble time, and the kernel's binding check verifies all four.
+VERIFIED_ANDROID_SHA="5c9f4e583c4f4223182194f86d3c76a363807de2"
 # Moved from 90a0e9aef when the Apple gitlink advanced to d05249121, because the two must
 # be the same commit or this gate fails - which is exactly what it did.
 #
