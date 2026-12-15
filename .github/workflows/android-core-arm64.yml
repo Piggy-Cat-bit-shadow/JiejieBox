@@ -603,7 +603,7 @@ jobs:
           import sys
 
           (path, main_aar, main_info, legacy_aar, legacy_info,
-           go_version, sing_ffi_version, kotlin_version, ndk_version, jdk_version) = sys.argv[1:10]
+           go_version, sing_ffi_version, kotlin_version, ndk_version, jdk_version) = sys.argv[1:]
 
 
           def artifact(aar, info, variant):
