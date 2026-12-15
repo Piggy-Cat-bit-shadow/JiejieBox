@@ -306,7 +306,7 @@ jobs:
             echo "range_base=$range_base"; echo "disposition=$disposition"; } | tee guard-context.log
 
       - name: Prepare the merge this landing would create
-        if: env.GUARD_SUBJECT == 'yes'
+        if: env.GUARD_SUBJECT == 'yes' && github.event_name == 'workflow_dispatch' && inputs.land == true
         env:
           GH_TOKEN: ${{ github.token }}
           TARGET_REF: ${{ inputs.target_ref }}
