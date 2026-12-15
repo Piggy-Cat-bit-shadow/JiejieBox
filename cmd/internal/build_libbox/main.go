@@ -241,7 +241,11 @@ func runSingFFI(args []string, env []string) error {
 	if err := os.MkdirAll(workDir, 0o755); err != nil {
 		return E.Cause(err, "create build directory")
 	}
-	toolPath := filepath.Join(workDir, "sing-ffi")
+	toolName := "sing-ffi"
+	if runtime.GOOS == "windows" {
+		toolName += ".exe"
+	}
+	toolPath := filepath.Join(workDir, toolName)
 	buildCommand := exec.Command("go", "build", "-o", toolPath, "github.com/sagernet/sing-ffi/cmd/sing-ffi")
 	buildCommand.Dir = rootDir
 	buildCommand.Env = os.Environ()
