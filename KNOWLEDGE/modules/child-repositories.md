@@ -19,7 +19,7 @@ v0.1.64 最终 pin 以 `v0.1.64^{}` 的锁回读为准。
 | `github.com/enfein/mieru/v3` | `Piggy-Cat-bit-shadow/mieru` | `5f60842f44d4`（未动） |
 | `github.com/sagernet/cronet-go` | `Piggy-Cat-bit-shadow/cronet-go` | `956013155a1e`（controlled，未动） |
 | `github.com/sagernet/cronet-go/all` | `Piggy-Cat-bit-shadow/cronet-go` | `956013155a1e`（未动） |
-| `clients/apple` | `Piggy-Cat-bit-shadow/sing-box-for-apple` | `1ed649ec063370f570e13a3189913fe603b2b6df` |
+| `clients/apple` | `Piggy-Cat-bit-shadow/sing-box-for-apple` | `13fd0dc51c4d58a0c4cb20b776249e30c5961415` |
 | `clients/android` | `Piggy-Cat-bit-shadow/sing-box-for-android` | `368b651032445216d7258f48e69d2cd132d9882a` |
 | `clients/desktop` | `Piggy-Cat-bit-shadow/sing-box-for-desktop` | `27b10746eced24458814d0bd39434f1c449a8d17`（未动） |
 
@@ -35,7 +35,8 @@ v0.1.64 最终 pin 以 `v0.1.64^{}` 的锁回读为准。
   Ghostty 符号栏、Taildrop 单弹窗、On Demand 移动/删除/校验、Activity/Proxies 断连与乐观状态回滚、
   Hang 报告元数据、只读 USB/IP 页脚），`4a7dc8e` 处理 Codex 复审（测速连接代次、展开操作身份、
   暂存退出/迟到清理与 GroupActionStateTests），`1ed649e` 同步 Apple 任务范围知识、把导入机制写为
-  待真机验证假设并记录共享代理/连接模型兼容说明（无源码变化）；静态门禁、负例、Swift 解析检查通过，
+  待真机验证假设并记录共享代理/连接模型兼容说明（无源码变化）；第二轮复审 `72bf368` 修复确认展开值
+  双失败回退与保存/退出暂存清理时序，`13fd0dc` 同步知识（无源码变化）；静态门禁、负例、Swift 解析检查通过，
   编译/真机证据以本专项台账为准。
 - **Android**：`5f5ffb3` → `368b651`，核心修复是 `d34824b` 按 core `Identity()` 维护监听者
   注册表（租约保护发布、已存/临时 wrapper 各释放一次，纯 JVM 回归）；随后 0.1.64 版本提交

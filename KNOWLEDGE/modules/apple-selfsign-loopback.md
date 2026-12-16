@@ -1,13 +1,14 @@
 # Apple 自签、命令通道与本地回环（Apple self-signing, command channel and loopback）
 
-## 2026-12-16 发布后：iPhone 自签配置导入与 Hako UI 审计修复（Apple pin `1ed649e`）
+## 2026-12-16 发布后：iPhone 自签配置导入与 Hako UI 审计修复（Apple pin `13fd0dc`）
 
-Apple `main@1ed649ec063370f570e13a3189913fe603b2b6df`（父仓当前消费 pin）在
+Apple `main@13fd0dc51c4d58a0c4cb20b776249e30c5961415`（父仓当前消费 pin）在
 `b341b088` 之上包含修复、复审修复和任务范围知识更新。**源码目标**：`2285d4f`
 （`fix(ios): use copy-mode picker for profile import`）、`05a423d`（`fix(ios-hako): restore dropped UI wiring`）、
 `cf9453d`（`fix(ios-hako): repair audited UI state and action wiring`）、`4a7dc8e`
-（`fix(ios-hako): isolate group actions and clean staged imports`）；`422af46`/`1ed649e` 只更新
-Apple `KNOWLEDGE/` 的任务范围证据索引与复审订正，不改变运行行为。
+（`fix(ios-hako): isolate group actions and clean staged imports`）、`72bf368`
+（`fix(ios-hako): restore confirmed expansion and defer staged cleanup during save`）；
+`422af46`/`1ed649e`/`13fd0dc` 只更新 Apple `KNOWLEDGE/` 的任务范围证据索引与复审订正，不改变运行行为。
 
 - **iPhone 自签配置文件导入（`2285d4f`）。** 用户报告自签安装后在文件选择器点选文件无可见响应。
   源码显示 Hako 两个配置入口曾使用 SwiftUI `.fileImporter`，其底层
@@ -40,10 +41,15 @@ Apple `KNOWLEDGE/` 的任务范围证据索引与复审订正，不改变运行�
   **兼容说明**：共享 `GroupListViewModel`/`ConnectionListViewModel`/`SelectionOrdering`/
   `ExtensionEnvironments`/`TaildropView` 的运行时行为变化影响共享组件消费者（含 iPad/macOS 使用处），
   但不改 JSON 字段/默认值、ABI 或持久化格式，旧配置兼容。
+- **第二轮 Codex 复审修复（`72bf368`）。** 最新展开请求失败时恢复服务端最后确认值（双失败
+  「展开→折叠均失败」回到确认状态），流快照更新确认值并保留不同待处理操作覆盖；保存进行中退出编辑页时
+  清理任务等待 `viewModel.isSaving` 变为 false，避免删除与保存的异步读取争用同一 JSON 副本；
+  Hako 门禁扩到 25 个负例，`GroupActionStateTests` 共 5 项。
 - **证据与边界。** Apple 证据索引见其任务范围知识更新及本专项台账：profile-import 门禁 6 项 PASS、
-  负例 6 项；activity 门禁与负例 3 项；Hako UI repair 门禁 14 项 PASS、负例 23 项；selected
+  负例 6 项；activity 门禁与负例 3 项；Hako UI repair 门禁 14 项 PASS、负例 25 项；selected
   `audit_apple_ui_boundary.py` 检查和 Hako iOS/macOS parse `56/0/0` 通过；Host Swift 6.3.3 的
-  `test_imported_file_staging.swift` PASS 6；新增 `GroupActionStateTests` 覆盖测速旧代次与展开操作身份。
+  `test_imported_file_staging.swift` PASS 6；新增 `GroupActionStateTests` 覆盖测速旧代次、
+  展开操作身份、双失败确认回退与流快照覆盖/确认。
   **尚不是真机或真机编译证据**：本机无 iPhone/iPad/Apple 工具链，真机重签安装、Files/iCloud 提供方回调、
   系统“文件”打开 BPF、保存后重启加载仍为 `NEEDS_DEVICE`/`IOS-FI-01`/`IOS-FI-04`；CI 编译结果与产物
   以本专项台账记录为准（不以静态门禁代替）。

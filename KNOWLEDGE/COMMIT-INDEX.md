@@ -8,7 +8,8 @@
 | Hako 连接页 `observe()` 与设置 `pendingSettingsPage` 路由恢复 | 子仓 `05a423d4a844`；[Apple 自签与回环](modules/apple-selfsign-loopback.md) / [子仓库](modules/child-repositories.md) |
 | 全面 Hako UI 审计修复与共享模型状态收敛 | 子仓 `cf9453dbfea9`；[Apple 自签与回环](modules/apple-selfsign-loopback.md) / [子仓库](modules/child-repositories.md) |
 | Codex 复审修复：测速连接代次、展开操作身份、暂存退出/迟到清理 | 子仓 `4a7dc8e9978b`；[Apple 自签与回环](modules/apple-selfsign-loopback.md) / [子仓库](modules/child-repositories.md) |
-| Apple 任务范围知识证据索引与复审订正（无源码变化） | 子仓 `422af464094c`、`1ed649ec0633`；Apple `KNOWLEDGE/` |
+| 第二轮 Codex 复审：双失败回到确认值、保存/退出暂存时序 | 子仓 `72bf3685b808`；[Apple 自签与回环](modules/apple-selfsign-loopback.md) |
+| Apple 任务范围知识证据索引与复审订正（无源码变化） | 子仓 `422af464094c`、`1ed649ec0633`、`13fd0dc51c4d`；Apple `KNOWLEDGE/` |
 | 父仓消费 pin / 锁 / 验证记录同步 | 父仓 `903a5783a465`、`6e1c123e5321` 及后续 pin 提交；`release/source-lock.json`、`scripts/ci/check-libbox-abi.sh`、`release/pin-runs.json` |
 
 ## v0.1.64 本版增量（Candidate/Thematic navigation）
