@@ -1,5 +1,13 @@
 # 提交导航（Commit navigation）
 
+## v0.1.65 本版增量（Released 2026-12-16）
+
+| 主题 | 关键提交 / 模块 |
+|---|---|
+| 发布版本冻结、AAR 重绑与 pin-runs | 父仓 `1a144579c`、`e857183c4`、`d2f7b2673b`、`569dcc2f1873`；Android 客户端 `f58052134250`（0.1.65/753）；[发布事实](modules/ci-release.md) / [版本页](releases/v0.1.65.md) |
+| 验证链与发布批准 | 证据运行 `49861490304`（Verify attempt 2）、`49861490239`、`49861545057`、`49861490158`、`49861490303`、`49861490440`；`release-approval/v0.1.65`；`Kernel release` `49871963508` attempt 2 |
+| 客户端与知识 | Apple `7931887`、Satelite `80cf7deb`（0.1.65/77）；[Apple 自签与回环](modules/apple-selfsign-loopback.md) / [子仓库](modules/child-repositories.md) |
+
 ## 2026-12-16 发布后 Apple 修复增量（Post-v0.1.64 Apple fixes）
 
 | 主题 | 关键提交 / 模块 |

@@ -4,6 +4,33 @@
 
 [当前配置](docs/FORK-CONFIGURATION.md) · [版本索引与未发布标签](KNOWLEDGE/releases/README.md) · [早期详细记录](docs/archive/2026-10-dev-cycle/CHANGELOG-DETAIL-2026-11-01.md)
 
+## [v0.1.65](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.65) — 2026-12-16
+
+本次更新涉及 **3 个仓库、37 个新增提交**，其中主仓与 Apple 客户端合计 36 个，Android 客户端 1 个。
+
+### iPhone 自签配置导入
+
+- 针对自签安装后在文件选择器中点选无响应的问题，「添加配置 → 从文件导入」和「手动新建 → 选 JSON」改用系统文件选择器的副本模式。添加配置支持 JSON 与 BPF，手动新建支持 JSON。选中的 JSON 副本会暂存在应用内，供编辑与保存使用。
+
+### Hako 配置与首页
+
+- 恢复较早版 iOS 配置列表中的添加配置和批量更新入口。确认远程配置链接后可进入配置编辑页。配置列表加载失败时显示错误，修改配置的 iCloud 路径或自动更新间隔后可保存。
+- 远程控制模式的首页显示远程设备面板。「客户端设置 → 管理服务器」可进入远程控制设置。关闭首页卡片设置后会刷新卡片，系统 HTTP 代理卡片按连接状态和卡片设置显示。
+
+### 连接、工具与按需连接
+
+- 恢复连接列表更新。活动与代理页面在控制连接断开时清理旧数据。搜索时可展开筛选结果，退出搜索后恢复原来的代理组展开状态。
+- 重新连接后，当前测速的加载提示会保留到本次测速结束，上一条连接的迟到结果不会提前清掉提示。
+- 日志「到文件」可打开导出界面，关闭日志搜索时会清除筛选。终端在启动阶段显示加载状态并沿用终端主题。iOS 恢复「始终显示符号栏」选项。
+- Taildrop 依次呈现发送失败提示。按需连接规则可移动和删除，保存前会检查 DNS 与 URL 条件。挂起报告保留 Hang 标记。
+
+### 配置兼容
+
+- 沿用现有 JSON 配置字段和默认值。iPad 和 macOS 继续使用各自的文件导入入口。
+- SFA 更新至 0.1.65（构建号 753），并绑定同版的 ARM64 与 x86_64 libbox AAR。
+
+[本版下载](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.65) · [配置参考](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/tree/v0.1.65/docs/configuration) · [扩展配置](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/v0.1.65/docs/FORK-CONFIGURATION.md)
+
 ## [v0.1.64](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.64) — 2026-12-16
 
 本次更新涉及 **4 个仓库，共 43 个新增提交**。

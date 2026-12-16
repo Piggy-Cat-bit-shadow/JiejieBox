@@ -1,18 +1,18 @@
 # 基线（Baseline）
 
-## 0.1.64 发布与依赖 pin 校准（2026-12-16，HTTP 回退关闭 / libbox 监听生命周期）
+## 0.1.65 发布与依赖 pin 校准（2026-12-16，iPhone 自签配置导入与 Hako UI 审计修复）
 
 本段是当前入口；下方 0.1.63 及更早段落保留为历史，不再作为当前消费入口。
 
 | | |
 |---|---|
-| 版本 | `release/JIEJIE_VERSION` = `0.1.64`，`release/source-lock.json` 的 `release_version` 同值 |
-| 发布身份 | **`v0.1.64` 已公开**：annotated tag `5dd9ee14f96f76eb8e5b4048942338ca01554a26` → 剥离 `5f545dc7f06db0684d2637cfcd7c65edf7976d73`；发布时间 2026-12-16T11:30:25Z，11 项附件、无 DMG、`SHA256SUMS` 1,035 B；正文由用户委派 GPT 撰写并回填；回读 `gh release view v0.1.64 --json assets,publishedAt,body` |
+| 版本 | `release/JIEJIE_VERSION` = `0.1.65`，`release/source-lock.json` 的 `release_version` 同值 |
+| 发布身份 | **`v0.1.65` 已公开**：annotated tag `7e1732791e8f7c649a5fbb6aeba5f8e4640b9856` → 剥离 `569dcc2f187355c4b4672907f7267d04d65b7020`；发布时间 2026-12-16T19:08:19Z，11 项附件、无 DMG、`SHA256SUMS` 1,035 B；正文由 Codex 依据知识库撰写并回填；回读 `gh release view v0.1.65 --json assets,publishedAt,body` |
 | pin 来源 | `release/source-lock.json`：`go_modules` 10 条 + `clients` 3 条 = **13 条**；`nested` 的 `clients/desktop/dashboard` 单列在下表之后 |
-| 校准范围 | HTTP 回退关闭/body 所有权、libbox 监听器 fence/identity/one-shot、TUN DNS 不依赖 auto_route、desktop standalone lease、MASQUE user-aware writer、auto_redirect 诊断、route-set 纯测试；10 个 Go pin 与 0.1.63 相同；Apple pin `7931887adec1`（2026-12-16 发布后 iPhone 自签配置文件导入修复、Hako UI 接线/全面审计修复、三轮 Codex 复审修复及 Apple 任务范围知识库证据索引/订正），Android pin `f58052134250`（0.1.65/753，新 AAR 绑定）；168 行内容完整性仍为 `CONTENT-COMPLETE=NO` |
-| 知识库目标 | 内核 `0.1.64` 发布树与 `testing` 当前消费；客户端消费以本表与 `release/source-lock.json` 为准 |
+| 校准范围 | 2026-12-16 任务范围：iPhone 自签配置导入（副本模式/沙盒暂存/安全读取）、Hako UI 接线与全面审计修复、三轮 Codex 复审修复（测速连接代次、展开身份与确认回退、暂存退出/保存/换选清理）、Android 客户端 0.1.65/753 锁与双 ABI AAR 绑定；10 个 Go pin 与 0.1.64 相同；Apple pin `7931887adec1`，Android pin `f58052134250`（0.1.65/753）；168 行内容完整性仍为 `CONTENT-COMPLETE=NO` |
+| 知识库目标 | 内核 `0.1.65` 发布树与 `testing` 当前消费；客户端消费以本表与 `release/source-lock.json` 为准；真机 `IOS-FI-01`/`IOS-FI-04` 保持 `NEEDS_DEVICE` |
 
-### 0.1.64 依赖 pin（13 条）
+### 0.1.65 依赖 pin（13 条）
 
 | 模块 | pin | 说明 |
 |---|---|---|

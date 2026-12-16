@@ -1,5 +1,22 @@
 # 验收索引（Acceptance index）
 
+## 2026-12-16 v0.1.65 正式发布验收（发布范围）
+
+目标：`v0.1.65` tag 剥离提交 `569dcc2f187355c4b4672907f7267d04d65b7020`（tag annotated `7e1732791e8f7c649a5fbb6aeba5f8e4640b9856`）；
+Apple `7931887`、Android `f580521`（0.1.65/753）、Satelite `80cf7deb`（0.1.65/77）。本节聚焦发布结果，代码变化见
+[`releases/v0.1.65.md`](releases/v0.1.65.md)，发布身份见 [`modules/ci-release.md`](modules/ci-release.md) `v0.1.65 发布事实`。
+
+| 面 | 证据/结果 | 边界 |
+| --- | --- | --- |
+| 内核 Release | `Kernel release` `49871963508` attempt 2 success；`v0.1.65` 非 draft/prerelease，11 项附件、无 DMG、`SHA256SUMS` 1,035 B，正文非空，`published_at=2026-12-16T19:08:19Z` | 不把设备行为写成通过 |
+| 发布批准 | `release-approval/v0.1.65`（`3551c9dd…`）→ `569dcc2f`；证据 Verify `49861490304`（attempt 2）、Release contract `49861490239`、native-macos `49861545057`；Codex `IOS-FI-20261216-06` 技术签收，用户明确批准 | 真机项单独列边界 |
+| Android/AAR | ARM64 producer `49855689375`、x86_64 `49855699262`；binding/client lock 全链 PASS；SFA APK 两个 ABI 在 Release 中公开 | 真机 VPNService/Doze 未验 |
+| Satelite | `Release APK` `49880813613` success；tag `v0.1.65`→`80cf7deb`；公开 Release 5 项附件，`signature_state=signed-by-user` | 真机安装未验 |
+| TestFlight | preflight `49880830645`、upload `49881149445` success；构建号 `202612161912`（iOS/macOS） | ASC 处理完成与内部测试组可用性未回读；仍只记上传层 |
+| 真机与文件提供方 | `IOS-FI-01`/`IOS-FI-04` 的重签安装、Files/iCloud 回调、系统“文件”打开 BPF、保存后重启加载 | `NEEDS_DEVICE`；用户已明确批准按此边界发布，不写成真机 PASS |
+
+发布后文档提交前本地检查：`check-knowledge-facts.py`、`check-release-pages.py`、`git diff --check`（结果记入交接与任务台账）。
+
 ## 2026-12-16 Apple 自签导入与 Hako UI 审计（发布后修复，任务范围）
 
 目标为 Apple pin `7931887adec1e801a60a683a81c2e164f1cdf874`（代码 `4a7dc8e`/`72bf368`/`9ed67b2`，任务范围
