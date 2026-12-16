@@ -13,10 +13,33 @@ JiejieBox 是基于 [sing-box](https://github.com/SagerNet/sing-box) 开发的�
 | Windows x64 | [安装器与 amd64 命令行包](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) |
 | Android | [SFA](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) 与 [Satelite](https://github.com/Piggy-Cat-bit-shadow/satelite-one/releases/latest) 均提供 arm64-v8a、x86_64 APK。仅 SFA 提供 Root `auto_redirect` 开关。 |
 | macOS 命令行 | [Apple 芯片 arm64](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) |
-| macOS 图形客户端 | 通过 [TestFlight](https://testflight.apple.com/) 受邀安装，可用性以测试组为准。 |
-| iPhone / iPad | 受邀使用 TestFlight，或下载[未签名 IPA](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest)，参阅[自签指南](docs/IOS-SELFSIGN-AND-LOOPBACK.md)。使用 SideStore 续签可开启[自动回环](#ios-本地回环)。 |
+| macOS 图形客户端 | [自行构建并通过 TestFlight 安装](#自行分发-testflight) |
+| iPhone / iPad | 下载[未签名 IPA](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest)，按[自签指南](docs/IOS-SELFSIGN-AND-LOOPBACK.md)安装，或[自行分发 TestFlight](#自行分发-testflight)。使用 SideStore 续签可开启[自动回环](#ios-本地回环)。 |
 | Linux amd64 | [服务端命令行包](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) · [部署指南](docs/JIEJIE-SERVER.md) |
 | 开发集成 | [Android arm64 内核包与 Apple Libbox](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) · [构建档位](docs/BUILD-PROFILES.md) |
+
+### 自行分发 TestFlight
+
+项目不提供 TestFlight 邀请。你可以用自己的 Apple Developer Program 账号和 Mac 构建客户端，上传到自己的 App Store Connect，再通过 TestFlight 安装到自己的设备。
+
+<details>
+<summary><strong>个人分发步骤</strong> · 准备签名、上传构建、添加自己为内部测试员</summary>
+
+1. 在 Mac 上安装 Xcode 并登录开发者账号。按[标识符说明](docs/APPLE-DEVELOPMENT-SIGNING.md#step-2--identifiers)为主应用和扩展注册自己的 App ID、App Group 及所需权限。在 App Store Connect 创建与主应用 Bundle ID 匹配的 App 记录。
+2. 选择带 Apple Libbox 的[正式版本](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases)，按 [Mac 构建指南](docs/TESTFLIGHT-MAC.md)检出对应标签。个人构建时可从[版本索引](KNOWLEDGE/releases/README.md)和对应版本页核对提交，无需向维护者索取交接记录。
+3. 在仓库根目录执行以下命令，先把三个占位值换成自己团队的信息。只构建 Mac 版时将 `ios` 改成 `macos`，两个平台都需要时改成 `both`。
+
+```bash
+export APPLE_SIGNING_MODE=testflight
+export APPLE_TEAM_ID="你的团队 ID"
+export APPLE_BASE_BUNDLE_ID="你的基础 Bundle ID"
+export APPLE_APP_GROUP_ID="你的 App Group ID"
+./scripts/publish-apple-beta.sh --libbox-source release --platform ios
+```
+
+4. 等 Apple 处理完构建，在 App Store Connect 的 **TestFlight → 内部测试** 中创建测试组，添加对应构建和自己的测试账号，再在设备上用 TestFlight 接受邀请并安装。详见 [Apple 内部测试指南](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/)。
+
+</details>
 
 ### 构建档位
 
