@@ -1,5 +1,24 @@
 # MASQUE 与 CONNECT-IP（MASQUE / CONNECT-IP）
 
+## 0.1.64 增量：用户感知写回与本地 ICMP 身份（2026-12-16）
+
+固定证据：`a028b82f1`、`54fe4594a`。旧有 0.1.45 结论只适用于其固定目标，本节只补本版变化。
+
+`transport/masque/client.go` 的 `writeInboundBuffersWithUser` 选择顺序为：
+`WaitWriteInboundBuffersWithUser` → `WriteInboundBuffersWithUser` → `WaitWriteInboundBuffers` →
+`WriteInboundBuffers`。此前匿名 `WaitWriteInboundBuffers` 排在 user-aware writer 之前，已认证的
+CONNECT-IP 会话可能静默降级成匿名写回；现在只有在 handler 不具备 user-aware 能力时才回退匿名
+（`a028b82f1`）。测试：
+`TestWriteInboundBuffersWithUserPrefersAUserAwareWriterOverAnAnonymousWaiter`
+（`transport/masque/user_dimension_test.go`）；旧 handler 匿名回退仍由既有用例守护。
+
+本地生成的 ICMP 错误（`Server.WritePacketBuffers` 的 NoRoute/HopLimitExceeded）没有可信 packet user，
+不得用匹配 session 或其地址猜一个用户身份；两条路径保持匿名投递（`54fe4594a` 新增回归
+`TestServerLocalICMPStaysAnonymousWithoutPacketUser`，`transport/masque/local_icmp_identity_test.go`；
+生产代码未改）。`Server.WritePacketBuffers` 的两个调用方
+`ServerEndpoint.WritePackets` / `writePacketBuffers` 来自本地 device 的 `PacketWriter`，没有 user
+参数。上述为 Go 单测/源码事实，未做 MASQUE 对端互通或设备验证。
+
 ## 0.1.45 包与请求边界（2026-11-13 scoped delta）
 
 固定源码目标：`3032ca5199dbd151be0b2cd006fba191b87cc1e8`。以下为本轮源码锚点与既有定向回归层级；设备、性能和发布结论另见验收索引。

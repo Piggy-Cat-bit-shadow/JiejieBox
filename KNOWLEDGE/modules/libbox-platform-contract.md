@@ -1,5 +1,89 @@
 # libbox 与平台契约（libbox and the platform contract）
 
+## 0.1.64 平台契约增量（sing-ffi 后）
+
+固定证据提交：主仓 `591fa1f32`、`49c41b62c`、`5635a64d2`、`a028b82f1`、`c587befc4`、`54fe4594a`；
+客户端 `clients/android@d34824b`。下方 0.1.45 及更早的 gomobile/旧 ABI 描述仍只适用于其固定目标；
+本节只落本版增量，不重审全篇。
+
+### 默认接口监听器：迟到回调闸门、跨 FFI 注册身份与一次性生命周期
+
+- **关闭栅栏覆盖共享状态。** `platformDefaultInterfaceMonitor.UpdateNetworkPath` 与
+  `UpdateDefaultInterface` 在 `defaultInterfaceAccess` 下检查 `closed` 后才更新共享
+  `powerreport.Recorder`（NetworkPath/NetworkType）、`lastNetworkPath`、`defaultInterface`
+  与 `isExpensive`/`isConstrained`。关闭后的迟到回调不能覆盖当前监视器状态，也不能与
+  `NetworkInterfaces()` 读写竞态（`591fa1f32`）。测试：
+  `TestAClosedMonitorCannotOverwriteThePowerReportNetworkPath`、
+  `TestPlatformMonitorFlagsRaceFreeWithNetworkInterfaces`。
+- **注册身份跨 FFI 包装稳定。** sing-ffi 每次 Go→宿主调用生成新包装，
+  `StartDefaultInterfaceMonitor` 与匹配的 `CloseDefaultInterfaceMonitor` 不再共享对象身份。
+  `InterfaceUpdateListener` 新增 `Identity() int64`；`interfaceUpdateListenerRegistration`
+  用 `atomic.Int64` 为每次有效 `Start` 分配进程内唯一值，匹配 `Close` 时传回同一冻结注册对象
+  （`49c41b62c`、`54fe4594a`）。平台必须按 `Identity()` 建索引，不得按包装对象身份；旧客户端与
+  新内核不满足这一 ABI/平台契约。Android 客户端 `clients/android@d34824b` 已按 core identity
+  建 `InterfaceListenerRegistry`，以租约保护发布，并分别释放已存/临时 wrapper 一次。v0.1.64
+  发布的 Android 客户端为 `0.1.64/752`（最终 pin 与 AAR 生产者以 `v0.1.64^{}` 回读为准）。
+- **一次性生命周期。** `Start()` 对已关闭或已启动的监视器返回错误（关闭后同一实例不可重开）；
+  `Close` 在从未 `Start` 时仍产生非 nil 注册对象以保持旧调用形状；关闭后
+  `UpdateNetworkPath`/`UpdateDefaultInterface` 被拒绝（`54fe4594a`）。测试：
+  `monitor_identity_test.go` 的注册身份、one-shot 与迟到回调用例。
+- **边界：** Go 单测与 Android 纯 JVM 测试只证明这些源码路径；真实 Android/Apple 网络切换、
+  VPNService 与监视器生命周期未验证。
+
+### TUN DNS server address 不再依赖 auto_route
+
+`experimental/libbox/tun.go` 的 `newTunOptions` 以后只要有效
+`tunOptions.DNSMode != tun.DNSModeDisabled` 就调用 `options.DNSServerAddress()` 填充
+`TunOptions.DNSServerAddress`，不再要求 `AutoRoute`（`591fa1f32`）。因此 Apple split-route
+（`auto_route: false`）显式设置非 disabled `dns_mode` 时，客户端能拿到 `NEDNSSettings` 所需服务器；
+`auto_route: false` 且默认/显式 disabled 仍返回空；`auto_route: true` 默认行为不变。测试：
+`experimental/libbox/tun_dns_address_test.go`。所有 libbox 宿主适用，收益主要在 Apple
+split-route；真机未验。
+
+### auto_redirect 决策诊断与平台 override 合同
+
+- **有效值合同未变。** 有平台 override 时 `applyTUNOverrides` 仍执行
+  `tunInboundOptions.AutoRedirect = overrideOptions.AutoRedirect && tunInboundOptions.AutoRoute`；
+  无 override 时 profile TUN 字段即生效值；`auto_redirect=true` 而 `auto_route=false` 的 profile
+  会被 TUN 构造拒绝。v0.1.64 只把该决策做成可观察诊断：
+  - `daemon/instance.go` 的 `tunAutoRedirectDecision`/`message()`、
+    `parseEffectiveOptionsWithAutoRedirect` 返回解析期决策；无 override 也记录 profile 值。
+  - `daemon/started_service.go` 的 `applyServiceChange` 以 Info 写出
+    `auto_redirect decision: effective=.../invalid.../ignored...`（`a028b82f1`、`c587befc4`）。
+  - `protocol/tun/inbound.go` 的 `Start` 在 auto-redirect 成功启动后以 Info 写出
+    `auto_redirect started (platform-root|process-internal)`（`a028b82f1`）。
+- 测试：`daemon/instance_override_test.go` 的决策矩阵、无 override/`auto_route=false` 与
+  真实 JSON profile 用例。
+- **不要把日志写成机制开关或启动成功证明**：`decision.message()` 是解析期决策文案；真正启动
+  mode 由 TUN 的 `auto_redirect started (...)` 另行记录。`docs/fork/maintenance-loop-census.md`
+  的 ticker 行号变更只是文档维护。
+
+### desktop standalone 清理只释放本次调用的连接
+
+`CommandClient.desktopClient` 改为返回 `commandCallLease`（经 `getClientForCallWithLease`）；
+`callDesktopWithResult` 与 Windows `NewUSBLocalProvider`（创建失败路径与后台 goroutine）在
+`standalone` 模式下改为 `releaseStandaloneConnection(lease)`，不再无条件 `closeConnection()`
+（`5635a64d2`）。这补齐 v0.1.53 `callWithResult` 的同类缺口：旧的一次性 desktop/USBIP 调用返回时
+不能关闭期间新建的当前连接。回归：`TestAFinishedDesktopCallCannotCloseANewerConnection`
+（`experimental/libbox/command_desktop_cleanup_test.go`）。未在桌面真机/USBIP 设备验证。
+
+### 平台自动重定向 route-set 描述符契约（纯测试，不改生产/ABI）
+
+`protocol/tun/route_address_set_contract_test.go` 的 `TestRouteAddressSetDescriptorContract`
+（`54fe4594a`）钉住 `Inbound.storeRouteAddressSets`/`routeAddressSetPrefixes` 到
+`srs.WriteRouteAddressSet` → pipe → `srs.ReadRouteAddressSet` 的 Go 生产/消费接口：无 include
+规则、显式空 IP 集（发送 `0.0.0.0/32` + `::/128` 哨兵）、仅 IPv4、仅 IPv6、双栈 include/exclude
+五态。描述符跨 Android AIDL/Java 抵达 root 侧 Go 进程由
+`AutoRedirectHandler.RouteAddressSetFileDescriptor` 承载；本版只添加测试，没有改生产代码、
+route-set 判定或 ABI。测试通过不能写成 Android root 设备验证。
+
+### 仅测试的 FFI 边界守卫（不改生产代码）
+
+`591fa1f32` 另新增 `experimental/libbox/dns_platform_transport_test.go`（LocalDNS `Exchange`/
+A/AAAA/取消与恢复）与 `experimental/libbox/redirect_linux_fd_test.go`（Linux build tag；
+JudgeFlow fd 并发乱序 verdict、Close 幂等并释放等待者、拒绝超大帧）。它们固定现有 LocalDNS 平台
+传输与 JudgeFlow fd 协议边界，不改变运行时行为或 ABI，未在设备上运行。
+
 ## 0.1.45 控制面到客户端的完整链路
 
 配置入口先经 `experimental/libbox/analysis.go` 的轻量分析及 `daemon/service_change.go` 的内容级 ChangePlan；Provider 逐项更新与 configtx 的引用提交在各自 owner 上完成。`route/route_preview.go`、`dns/preview.go` 提供只读解释，主动诊断通过 `experimental/libbox/diagnose_connection.go` 走实际规则和拨号阶段，不能把预览结果当作实际网络成功。

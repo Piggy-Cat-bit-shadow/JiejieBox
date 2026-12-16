@@ -1,5 +1,16 @@
 # 提交导航（Commit navigation）
 
+## v0.1.64 本版增量（Candidate/Thematic navigation）
+
+| 主题 | 关键提交 / 模块 |
+|---|---|
+| HTTP/2 fallback 关闭闸门、拨号器闸门与 body 恰好一次 | `a028b82f1`、`c587befc4`、`54fe4594a`；[HTTP 客户端回退](modules/http-client-fallback.md) |
+| 监听器迟到回调 fence、跨 FFI 注册身份、one-shot、TUN DNS、auto_redirect 诊断、desktop standalone lease | `591fa1f32`、`49c41b62c`、`5635a64d2`、`a028b82f1`、`c587befc4`、`54fe4594a`；[平台契约](modules/libbox-platform-contract.md) |
+| MASQUE user-aware writer 优先 / 本地 ICMP 匿名测试 | `a028b82f1`、`54fe4594a`；[MASQUE](modules/masque-connectip.md) |
+| route-set 描述符契约测试（纯测试） | `54fe4594a`；[数据路径](modules/data-path-optimization.md) / [平台契约](modules/libbox-platform-contract.md) |
+| Android 监听器注册按核心身份 | 子仓 `d34824b`；最终客户端 `368b65103244`（0.1.64/752 + AAR 重绑）；[子仓库](modules/child-repositories.md) |
+| Apple 客户端 Hako 主页卡片 surface 修复 | 子仓 `b341b088e214`；[子仓库](modules/child-repositories.md) |
+| 发版前依赖冻结与 ABI 常量同步 | `c08c451f1`（Apple pin/source-lock `release_version=0.1.64`）、`571f4a1e5`（`VERIFIED_APPLE_SHA`）；[子仓库](modules/child-repositories.md) / `modules/ci-release.md` |
 
 ## 0.1.45 专题关键提交（目标 3032ca5）
 

@@ -2,6 +2,29 @@
 
 `common/httpclient`：H3→H2→HTTP/1.1 的选择与回退、Cordone、`Close` 之后不得再开 TCP 腿。
 
+## 0.1.64 增量：关闭闸门与恰好一次 body 释放（2026-12-16）
+
+固定证据：主仓 `a028b82f1`、`c587befc4`、`54fe4594a`。下方 0.1.45 及以前关于 `!sent`
+bounded race 的记录只适用于其固定目标；本节记录 v0.1.64 新增的关闭/所有权边界，不重写旧段。
+
+- **H3→H2 choke 点释放未读 body**：`http3_transport.go` 的 `h2FallbackRoundTrip` 在
+  `closed` 分支调用 `closeRequestBody(request)`，覆盖此前“调用方检查后 Close 落到 choke 点”
+  窗口内未被任何 transport 读取的请求体（`a028b82f1`）。
+- **HTTP/2 fallback 停止接单**：`http2FallbackTransport.Close` 只置原子 `closed` 并关闭空闲连接，
+  不持锁等待 TCP/TLS；`roundTrip` 在入口、H1 fallback 分支和降级入口重新检查关闭；新增
+  `closeAwareDialer` 拒绝关闭后的新拨号（`54fe4594a`）。
+- **未交接 body 恰好一次 Close**：`closeOnceRequestBody` 让 fallback 自身错误路径与
+  `http2.Transport` 的错误路径对底层 body 至多一次释放；关闭/降级/重建路径不再出现双重 Close
+  （`54fe4594a`）。测试：
+  `TestHTTP2FallbackClosedTransportDoesNotDialAndReleasesBody`、
+  `TestHTTP2FallbackDoesNotDowngradeAfterClose`。
+- **证据级别**：本地 `go test -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS)" ./common/httpclient/`
+  与 `-race`、无 `with_quic` 构建均通过；没有真实网络并发关闭/Cordone 设备验证。**未闭合边界**
+  （独立复验已记录，不写成已修复）：H3 `RoundTrip` 的非 HTTPS/HTTP1 早退分支仍直接进入 fallback；
+  H2 子 transport 的“检查后到分发”极窄窗口仍在；`cloneRequestForRetry` 的 `GetBody` 失败路径
+  未释放原始 body；H3 race 的 H2→H1 降级存在既有 body 遗漏。这些属于回归项而非 v0.1.64 宣称的
+  关闭屏障已覆盖范围。
+
 ## Scope
 
 `common/httpclient` 是 HTTP 系 outbound 共用的客户端构造层：它按配置在 HTTP/1.1、HTTP/2、HTTP/3 之间选择，

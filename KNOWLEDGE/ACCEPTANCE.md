@@ -1,5 +1,24 @@
 # 验收索引（Acceptance index）
 
+## 0.1.64 定向复检（Scoped acceptance）
+
+目标：`v0.1.64` tag 剥离提交 `<待公开发布>`；代码及候选树 `c08c451f1` / `6380c92eeb` /
+`4c7a83abc`，文档候选 `5f545dc7f`。本节是复验入口；单元/竞态验证见发布事实块，设备与互通未验。
+
+| 范围 | 定向复验命令或检查 |
+| --- | --- |
+| HTTP 回退关闭与 body 所有权 | `go test -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS)" -run 'TestHTTP2Fallback\|TestTheFallbackChokePoint\|TestClosingTheTransport\|TestACordoned' ./common/httpclient/` |
+| libbox 监听器 fence/身份/one-shot 与 TUN DNS | `go test -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS)" -run 'TestMonitorRegistration\|TestClosedMonitorRegistration\|TestAClosedMonitor\|TestPlatformMonitor\|TestTunOptions' ./experimental/libbox/` |
+| auto_redirect 决策 | `go test -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS)" -run 'TestAutoRedirectDecision\|TestEffectiveOptions' ./daemon/` |
+| MASQUE 用户维度与本地 ICMP | `go test -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS)" -run 'TestWriteInboundBuffersWithUser\|TestServerLocalICMP' ./transport/masque/` |
+| route-set 描述符契约 | `go test -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS)" -run 'TestRouteAddressSetDescriptorContract' ./protocol/tun/` |
+| Android 客户端注册表 | 在 `clients/android@368b65103244` 上运行纯 JVM 测试 `InterfaceListenerRegistryTest`（本轮本地 Gradle 编译/测试通过） |
+| 发布门禁 | `python scripts/ci/check-knowledge-facts.py`；`python scripts/ci/check-release-pages.py`；`git diff --check`；结果与未执行项写入交接 |
+
+未执行/未验证项：真机 Apple split-route/macOS native-TUN、Android VPNService/Doze、桌面/USBIP、
+MASQUE 互通、HTTP 真实网络并发关闭；`GetBody` 失败路径与 H3 race×H2→H1 body 释放见
+`modules/http-client-fallback.md` 0.1.64 节，不写成已关闭。
+
 ## 0.1.46 定向复检（Scoped acceptance）
 
 目标 `c795bb5cbbcd9b6a4d2d2f18e854b629915335f5`；证据与范围见 [专题刷新](CALIBRATION-0.1.46.md)。

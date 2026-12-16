@@ -19,6 +19,7 @@
 | 有哪些正式发布、每版的 tag 与剥离 SHA、上一版是谁 | [版本索引](releases/README.md) 的「正式发布索引」与「有 tag 但未有公开发布」 |
 | 某个版本号到底发布过没有（含 `0.1.1`、`0.1.29`、`0.1.38`、`0.1.41` 这类空档） | [版本索引](releases/README.md) §3：每个空档都给当时的依据（提交正文、Release 运行、交接文档） |
 | `v0.1.60` 相对 `v0.1.59` 变了什么、配置与默认值影响、依赖与客户端怎么动 | [v0.1.60 版本页](releases/v0.1.60.md) |
+| `v0.1.64` 相对 `v0.1.63` 变了什么（HTTP 回退关闭、libbox 监听生命周期、TUN DNS / auto-redirect 诊断） | [v0.1.64 版本页](releases/v0.1.64.md) |
 | 某一版发布了什么（附件、运行、Satelite、TestFlight 三面） | [`modules/ci-release.md`](modules/ci-release.md) 的 `v0.1.NN 发布事实` 块（各版链接见正式发布索引） |
 | 执行正式发布时需要更新哪些知识 | [发布指引](../docs/RELEASE-WINDOWS.md) §5 与[本版刷新流程](REFRESH.md#正式发布必做) |
 | 写一版新的版本页，或回填一个历史版本 | [`REFRESH.md`](REFRESH.md) §28A + [`releases/TEMPLATE.md`](releases/TEMPLATE.md) |

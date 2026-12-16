@@ -1,5 +1,40 @@
 # 子仓库与分叉依赖（Child repositories and forked dependencies）
 
+## 当前 pin（v0.1.64 候选核对，2026-12-16）
+
+**这一节是当前事实**；下方「17 仓关系图（2026-12-09）」「当前 pin（2026-12-09 实测）」
+「历史（2026-11-13）清单」保留为历史，不据此追当前差异。机器可读权威仍是
+`release/dependencies.json`（仓库/分支/策略）与 `release/source-lock.json`（pin）；
+v0.1.64 最终 pin 以 `v0.1.64^{}` 的锁回读为准。
+
+| 模块 / 路径 | 仓库 | v0.1.64 候选 pin |
+|---|---|---|
+| `github.com/sagernet/sing` | `Piggy-Cat-bit-shadow/sing` | `ba6f3196f2f8`（未动） |
+| `github.com/sagernet/sing-tun` | `Piggy-Cat-bit-shadow/sing-tun` | `a5acba8dbb23`（未动） |
+| `github.com/sagernet/sing-quic` | `Piggy-Cat-bit-shadow/sing-quic` | `fc25c33986b6`（未动） |
+| `github.com/sagernet/quic-go` | `Piggy-Cat-bit-shadow/quic-go` | `5dcec28705e3`（未动） |
+| `github.com/metacubex/utls` | `Piggy-Cat-bit-shadow/utls` | `66ffa90de8c2`（未动） |
+| `github.com/sagernet/wireguard-go` | `Piggy-Cat-bit-shadow/wireguard-go` | `6d7af26281a1`（controlled，未动） |
+| `github.com/sagernet/sing-anytls` | `Piggy-Cat-bit-shadow/sing-anytls` | `63e840ef247f`（未动） |
+| `github.com/enfein/mieru/v3` | `Piggy-Cat-bit-shadow/mieru` | `5f60842f44d4`（未动） |
+| `github.com/sagernet/cronet-go` | `Piggy-Cat-bit-shadow/cronet-go` | `956013155a1e`（controlled，未动） |
+| `github.com/sagernet/cronet-go/all` | `Piggy-Cat-bit-shadow/cronet-go` | `956013155a1e`（未动） |
+| `clients/apple` | `Piggy-Cat-bit-shadow/sing-box-for-apple` | `b341b088e214d84232d605982c09bf453ce3fc3c` |
+| `clients/android` | `Piggy-Cat-bit-shadow/sing-box-for-android` | `368b651032445216d7258f48e69d2cd132d9882a` |
+| `clients/desktop` | `Piggy-Cat-bit-shadow/sing-box-for-desktop` | `27b10746eced24458814d0bd39434f1c449a8d17`（未动） |
+
+`nested`：`clients/desktop/dashboard` = `455285d09f7bd99a9e5ca8b7c1fc983a4b13cfdb`（未动）。
+
+- **Apple**：0.1.63 的 `a813014` 之上 `b341b08` 只改 `HakoHomeView.swift`（恢复 Hako 首页
+  配对口令卡表面）；`scripts/ci/check-libbox-abi.sh --client-root clients/apple --skip-pin` 通过，
+  client-apple 编译/ABI 验证 run `49770283469` success（macOS + iOS unsigned 构建，ABI probe；
+  Apple 单测未跑）。该 run 在 release-prep 候选 `c08c451f1` 上执行，pin 与最终候选相同。
+- **Android**：`5f5ffb3` → `368b651`，核心修复是 `d34824b` 按 core `Identity()` 维护监听者
+  注册表（租约保护发布、已存/临时 wrapper 各释放一次，纯 JVM 回归）；随后 0.1.64 版本提交
+  `368b651` 将 `VERSION_NAME=0.1.64`/`VERSION_CODE=752` 与 AAR 锁绑定到内核 `c08c451f1`
+  重建的双 ABI（ARM64 run `49770170442` / x86_64 run `49770178172`）。平台与新内核必须同版；
+  旧客户端不能满足 `Identity()` ABI 契约。
+
 ## 17 仓关系图（2026-12-09）
 
 这个项目的仓库不是一个平面清单：**内核消费 Go 依赖，客户端消费内核产物，`cronet-go` 消费 Chromium 源码**。

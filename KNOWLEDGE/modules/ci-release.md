@@ -1,3 +1,27 @@
+## v0.1.64 发布事实（Release facts）—— HTTP 回退关闭、libbox 监听生命周期与 TUN DNS / auto-redirect 诊断
+
+按 `REFRESH.md` §43.3 记录；claim status 按 §16.1，主落点仍是本模块末尾的 `Known limitations`。
+代码变化概述见 [`releases/v0.1.64.md`](../releases/v0.1.64.md)。
+
+### 发布事实（Release facts）
+
+| 字段 | 值 |
+|---|---|
+| 内核 tag → 剥离 SHA | `v0.1.64`（annotated `5dd9ee14f96f76eb8e5b4048942338ca01554a26`）→ `5f545dc7f06db0684d2637cfcd7c65edf7976d73` |
+| 附件（11 项） | `jiejie-sing-box-linux-amd64-v0.1.64.tar.gz`、`jiejie-sing-box-windows-amd64-v0.1.64.tar.gz`、`jiejie-sing-box-macos-arm64-v0.1.64.tar.gz`、`jiejie-sing-box-android-arm64-v0.1.64.tar.gz`、`jiejie-libbox-apple-0.1.64.tar.gz`、`jiejie-ios-selfsign-unsigned-0.1.64.ipa`、`Jiejiebox-v0.1.64-windows-x64.exe`、`JiejieBox-0.1.64-arm64-v8a.apk`、`JiejieBox-0.1.64-x86_64.apk`、`JiejieBox-version-metadata.json`、`SHA256SUMS`。**无 DMG**；`SHA256SUMS` 1,035 B；`published_at=2026-12-16T11:30:25Z` |
+| 正文 | 由 Codex 依据本版知识库撰写；公开后回读逐段核对（不使用「略」占位） |
+| 发布审批 | `release-approval/v0.1.64`（annotated object `ced78813d1cd7952be8b32c1785a74644ae52394`）→ 候选 `5f545dc7f06db0684d2637cfcd7c65edf7976d73`；证据：`verify.yml` `49777628103`、`release-contract-verify.yml` `49777634591`、`native-macos.yml` `49777641006`，均 `head_sha=5f545dc7f` success |
+| 运行 | 内核 `49782524991`（`Kernel release`，success；`freeze`/`stage`/`publish` 全绿）；`Verify` `49777628103`、`Release contract verification` `49777634591`、`native-macos` `49777641006`、`Release preparation` `49777648297`、`Release approval` `49781885747` 均 success 且 `head_sha=5f545dc7f`；Android libbox binding `49773145816`、Android Core ARM64 `49773145643`、Upstream merge guard `49773145690` 在 `4c7a83abc` success；Maintenance ledger `49772359984` 在 `6380c92ee` success（同一 pin 集） |
+| AAR | 双 ABI 来自 producer 树 `c08c451f1f6ca11d3ffc6d1ac6f5cf6cc80b86c1`：ARM64 run `49770170442`（main `7ee2fedb` / 31,839,249 B、legacy `5e7456ad` / 27,256,165 B）、x86_64 run `49770178172`（main `9fc846f4` / 34,046,324 B、legacy `2d26294f` / 29,356,171 B）；客户端 `clients/android@368b651032445216d7258f48e69d2cd132d9882a` 的锁记录同一组 run、0.1.64/752 与摘要；binding `build_inputs` 源码 `5438b67d4371`、含 NDK `021507c162f5` |
+| 输入指纹 | `release/android-libbox-binding.json` 的 `build_inputs`：源码 `5438b67d4371`、含客户端 NDK 的复合 `021507c162f5`；`rebind` 从树派生，与生产者记录一致 |
+| Satelite | `<待公开发布>` |
+| TestFlight | `<待公开发布>`（iOS 与 macOS 分开记录 preflight/upload 与 ASC 状态） |
+| 回读方式 | `git ls-remote origin 'refs/tags/v0.1.64' 'refs/tags/v0.1.64^{}'`；`gh release view v0.1.64 --json assets,publishedAt,body`；`git cat-file -p refs/tags/release-approval/v0.1.64`；`gh run view <id> --json jobs,conclusion,headSha` |
+
+- **代码范围**：`v0.1.63^{}` 到 tag 树的 35 个提交（第一父链 35、合并 0），52 文件 / +3858 −771；无上游合并，`CONTENT-COMPLETE=NO` 168 行口径不变；无新增 / 删除配置字段或默认值，10 个 Go 依赖 pin 与 v0.1.63 相同；Apple pin 从 `a813014` 前移到 `b341b088`（仅 `HakoHomeView.swift`），Android pin 从 `5f5ffb3` 前移到 `368b651`（监听器 identity 注册 + 0.1.64/752 AAR 锁），Desktop/dashboard 未动。
+- **本版机制变化**：HTTP/2 fallback 关闭闸门/非阻塞 Close/拨号器闸门/`closeOnceRequestBody` 恰好一次释放，H3→H2 choke 点释放未读 body；libbox 默认接口监听器 closed fence、`InterfaceUpdateListener.Identity()` 跨 FFI 稳定注册、一次性生命周期；TUN DNS server address 不再依赖 `auto_route`；desktop standalone 清理按 connecting lease；MASQUE user-aware writer 优先于匿名 waiter；`auto_redirect` 只增加诊断日志，override 合同未变；route-set descriptor 为纯测试（未改 ABI/生产）。
+- **测试/证据**：本地 httpclient 全包+race、transport/masque、protocol/tun、experimental/libbox 全包+定向 race、无 `with_quic` 构建、Android `compileOtherDebugKotlin` / `InterfaceListenerRegistryTest` / `verifyLibboxProvenance` 全 PASS；Apple pin 编译/ABI run `49770283469`（macOS + iOS unsigned，ABI probe，单测未跑）success；真机 Apple split-route/native-TUN、Android VPNService/Doze、桌面/USBIP、MASQUE 互通、HTTP 真实网络并发关闭均未验证。独立复核 `verify-r156-batch` 对 R156 代码通过，保留 GetBody 失败路径与 H3 race×H2→H1 既有 body 残余。
+
 ## v0.1.63 发布事实（Release facts）—— sing-ffi 迁移、值类型/连接查询与全平台客户端
 
 按 `REFRESH.md` §43.3 记录；claim status 按 §16.1，主落点仍是本模块末尾的 `Known limitations`。

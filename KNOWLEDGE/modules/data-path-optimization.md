@@ -109,6 +109,13 @@ SEMANTIC EQUIVALENCE, NOT CONFIG EMPTINESS
 
 **DNS 始终优先。** `JudgeFlow` 的顺序是：已配置的 DNS 地址 → 按端口识别 DNS → 路由集 → 路由器。正是这个顺序让基于 DNS 的广告过滤继续生效。它**不**声称能检测 DoH/DoT/DoQ，也不会拦下 UDP/443 去拦 QUIC。
 
+**L0 route-set 描述符（v0.1.64 测试固定，不是新机制）。** Android auto-redirect 的 Go 生产/消费通过
+`srs.WriteRouteAddressSet`/`ReadRouteAddressSet` 传输描述符；
+`protocol/tun/route_address_set_contract_test.go` 的 `TestRouteAddressSetDescriptorContract`
+（`54fe4594a`）钉住无 include、显式空集哨兵（`0.0.0.0/32` + `::/128`）、仅 IPv4、仅 IPv6、
+双栈 include/exclude 五态。生产 L0 判定、route-set 行为与 ABI 未变；测试不是设备验证。
+跨平台描述符落点见 [`libbox-platform-contract.md`](libbox-platform-contract.md) 的 0.1.64 节。
+
 ### A.6 两个已修复的静默空操作——陷阱素材（Two silent no-ops that were fixed — trap material）
 
 * 携带 direct 出站 **ICMP `Port`** 的旁路，会被 pinned sing-tun 的 `ForwardStage.judge`（`flow_dispatch.go:432-434`）改写成 `ActionFlow`。结论很明确：带 `Port` 的 `ActionBypass` 会被改写为 `ActionFlow`；旁路悄悄变成用户态流，正是这个 bug 混进生产的方式。由 `TestBypassWithAPortBecomesAFlow`（`protocol/tun`）与 `fast_bypass_verdict_test.go`（`route`）守护。

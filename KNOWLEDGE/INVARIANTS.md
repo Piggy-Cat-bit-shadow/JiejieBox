@@ -446,6 +446,40 @@ DNS 客户端的 `Start` 尚未完成时，就通过同一个 client 解析自�
 
 ---
 
+### A23 — libbox 默认接口监听器注册必须带跨 FFI 包装稳定的身份，关闭栅栏先于共享状态写入（A libbox monitor registration must carry a stable identity across FFI wrappers, with the closed fence before shared writes）
+
+`InterfaceUpdateListener` 公开 `Identity() int64`；每次有效 `Start` 产生进程内唯一的注册身份，匹配
+`Close` 传回同一冻结注册对象；平台必须按 `Identity()` 建索引而不是包装对象身份。`Start` 是 one-shot：
+已关闭/已启动实例返回错误；`UpdateNetworkPath`/`UpdateDefaultInterface` 必须在
+`defaultInterfaceAccess` 下检查 `closed` 后才写共享 `powerreport.Recorder`、`lastNetworkPath`、
+`defaultInterface` 与 `isExpensive`/`isConstrained` 标志。
+
+* **原因：** sing-ffi 每次 Go→宿主调用创建新包装；用包装身份或可复用 monitor 会让关闭/重载后的
+  迟到回调覆盖新监视器状态，或注销错另一核心的注册。
+* **违反后果：** 新核心的网络状态被旧监视器覆盖，或旧核心 close 移除新核心监听；共享状态读写产生数据竞争。
+* **证明：** `591fa1f32`、`49c41b62c`、`54fe4594a`；
+  `experimental/libbox/monitor_identity_test.go`、
+  `experimental/libbox/monitor_network_path_fence_test.go`；Android
+  `clients/android@d34824b` 的 `InterfaceListenerRegistryTest.kt`。
+* **复检：** `go test -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS)" -run 'TestMonitorRegistration|TestClosedMonitorRegistration|TestAClosedMonitor|TestPlatformMonitor' ./experimental/libbox/`。
+* **类型：** ABI/client 契约与生命周期。**归属：** `modules/libbox-platform-contract.md`
+
+### A24 — HTTP 客户端回退在 Close 后不得再开新腿，未交给 transport 的 body 恰好释放一次（HTTP client fallback must not open a leg after Close, and an unhanded request body is released exactly once）
+
+`http3FallbackTransport`/`http2FallbackTransport` 的 `Close` 之后，任一入口（含早退分支、Cordone、
+retry、H2 fallback 与权限降级）不得再开新的 TCP/QUIC 腿；`Close` 不等待已进入的拨号，但之后观察到的
+路径被 `closed`/`closeAwareDialer` 拒绝。`h2FallbackRoundTrip` 的 closed 分支释放未读 body；
+`closeOnceRequestBody` 保证 fallback 错误路径与 HTTP/2 transport 错误路径对底层 body 至多一次 Close。
+（严格口径的既有残余见 `modules/http-client-fallback.md` 0.1.64 节。）
+
+* **原因：** 关闭/重载后新开腿会留下无处回收的连接；HTTP/2 transport 会先关闭请求 body 再返回错误，
+  无 `sync.Once` 会双重 Close；未读 body 泄漏违反 body 所有权。
+* **违反后果：** 关闭后仍有连接建立/资源泄漏，或池化 body 重复释放/池化损坏。
+* **证明：** `a028b82f1`、`54fe4594a`；`common/httpclient/http2_fallback_transport_test.go`、
+  `common/httpclient/h3_close_cordoned_test.go`。
+* **复检：** `go test -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS)" -run 'TestHTTP2Fallback|TestTheFallbackChokePoint|TestClosingTheTransport|TestACordoned' ./common/httpclient/`。
+* **类型：** 协议/生命周期与内存所有权。**归属：** `modules/http-client-fallback.md`
+
 ## B. 当前约定（Current conventions）
 
 成熟实践，不是不可更改的架构。偏离时须说明理由。

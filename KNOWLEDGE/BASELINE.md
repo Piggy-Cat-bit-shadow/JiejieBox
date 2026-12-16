@@ -1,5 +1,39 @@
 # 基线（Baseline）
 
+## 0.1.64 发布与依赖 pin 校准（2026-12-16，HTTP 回退关闭 / libbox 监听生命周期）
+
+本段是当前入口；下方 0.1.63 及更早段落保留为历史，不再作为当前消费入口。
+
+| | |
+|---|---|
+| 版本 | `release/JIEJIE_VERSION` = `0.1.64`，`release/source-lock.json` 的 `release_version` 同值 |
+| 发布身份 | **`v0.1.64` 已公开**：annotated tag `5dd9ee14f96f76eb8e5b4048942338ca01554a26` → 剥离 `5f545dc7f06db0684d2637cfcd7c65edf7976d73`；发布时间 2026-12-16T11:30:25Z，11 项附件、无 DMG、`SHA256SUMS` 1,035 B；正文待 Codex 日志回填；回读 `gh release view v0.1.64 --json assets,publishedAt,body` |
+| pin 来源 | `release/source-lock.json`：`go_modules` 10 条 + `clients` 3 条 = **13 条**；`nested` 的 `clients/desktop/dashboard` 单列在下表之后 |
+| 校准范围 | HTTP 回退关闭/body 所有权、libbox 监听器 fence/identity/one-shot、TUN DNS 不依赖 auto_route、desktop standalone lease、MASQUE user-aware writer、auto_redirect 诊断、route-set 纯测试；10 个 Go pin 与 0.1.63 相同；Apple pin `b341b088e214d`，Android pin `368b65103244`（0.1.64/752，新 AAR 绑定）；168 行内容完整性仍为 `CONTENT-COMPLETE=NO` |
+| 知识库目标 | 内核 `0.1.64` 发布树与 `testing` 当前消费；客户端消费以本表与 `release/source-lock.json` 为准 |
+
+### 0.1.64 依赖 pin（13 条）
+
+| 模块 | pin | 说明 |
+|---|---|---|
+| `github.com/sagernet/sing` | `ba6f3196f2f8` | 与 0.1.63 相同；behind 0 |
+| `github.com/sagernet/sing-tun` | `a5acba8dbb23` | 与 0.1.63 相同；behind 0 |
+| `github.com/sagernet/sing-quic` | `fc25c33986b6` | 与 0.1.63 相同；behind 0 |
+| `github.com/sagernet/quic-go` | `5dcec28705e3` | 与 0.1.63 相同 |
+| `github.com/metacubex/utls` | `66ffa90de8c2` | 与 0.1.63 相同 |
+| `github.com/sagernet/wireguard-go` | `6d7af26281a1` | controlled pin，未动 |
+| `github.com/sagernet/sing-anytls` | `63e840ef247f` | 与 0.1.63 相同 |
+| `github.com/enfein/mieru/v3` | `5f60842f44d4` | 与 0.1.63 相同 |
+| `github.com/sagernet/cronet-go` | `956013155a1e` | controlled，未动 |
+| `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin |
+| `clients/apple` | `b341b088e214d84232d605982c09bf453ce3fc3c` | 0.1.64：`a813014` 之上仅 `HakoHomeView.swift` 布局修复；`check-libbox-abi.sh --client-root` 通过，编译/ABI run `49770283469` success |
+| `clients/android` | `368b651032445216d7258f48e69d2cd132d9882a` | 0.1.64/752：按核心 `Identity()` 的监听者注册表 + AAR 锁指向内核 `c08c451f1` 重建的 ARM64 run `49770170442` / x86_64 run `49770178172` |
+| `clients/desktop` | `27b10746eced24458814d0bd39434f1c449a8d17` | 未动；policy=report |
+
+`nested`：`clients/desktop/dashboard` = `455285d09f7bd99a9e5ca8b7c1fc983a4b13cfdb`（未动）。
+
+> 本表由 `scripts/ci/check-knowledge-facts.py` 门禁守着：锁里每一条 pin 都必须在本文件里与它所属的模块/子仓名出现在同一行。
+
 ## 0.1.63 发布与依赖 pin 校准（2026-12-16，sing-ffi 迁移）
 
 本段是当前入口：它校准**已发布版本与依赖 pin 表**及客户端入口数字。0.1.62 段保留为已发布历史，不再作为当前消费入口。
