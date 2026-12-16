@@ -2407,12 +2407,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
       "branch": "main",
-      "tip": "b341b088e214d84232d605982c09bf453ce3fc3c",
-      "pin": "b341b088e214d84232d605982c09bf453ce3fc3c",
+      "tip": "2285d4f7b9bb29e6bcb9065db615017afc897e46",
+      "pin": "2285d4f7b9bb29e6bcb9065db615017afc897e46",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-16",
-      "note": "2026-12-16 v0.1.64: release preparation moved Apple main to b341b08 (one HakoHomeView.swift layout fix after a813014); check-libbox-abi --client-root passed."
+      "note": "2026-12-16 iPhone profile import fix: Apple main is 2285d4f (copy-mode UIDocumentPickerViewController for both Hako profile import entries, app-owned staging copy and sandbox-safe read helper; static profile-import gate and staging executable checks pass). This pin is consumed by the parent candidate after de1926eeb."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
