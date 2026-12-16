@@ -47,10 +47,10 @@ func (r *Router) findProcessInfoCached(ctx context.Context, network string, sour
 		err    error
 	)
 	if paths {
-		result, err = process.FindProcessInfo(r.processSearcher, ctx, network, source, destination)
+		result, err = process.FindProcessInfo(r.processSearcher, ctx, network, source, destination, process.FindLevelPath)
 	} else {
-		// Every process rule matches user/user_id alone, so the uid from the
-		// socket diag table is enough; do not pay for a /proc walk.
+		// Every process rule that does not ask for a path matches user/user_id alone, so the uid
+		// from the socket diag table is enough; do not pay for a /proc walk.
 		result, err = process.FindProcessOwner(r.processSearcher, ctx, network, source, destination)
 	}
 	// The COMPARISON and the WRITE are one commit step.

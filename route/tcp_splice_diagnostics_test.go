@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/log"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
@@ -111,7 +112,7 @@ func TestTCPSpliceDiagnostics_ProxiedStreamIsSourceNotGoConn(t *testing.T) {
 // TestTCPSpliceDiagnostics_SkippedForTLSRewrite covers the one outcome the caller records,
 // because spliceConnection is not called at all when the stream has to be rewritten.
 func TestTCPSpliceDiagnostics_SkippedForTLSRewrite(t *testing.T) {
-	manager, inboundPeer, _ := driveConnection(t, adapter.InboundContext{TLSFragment: true})
+	manager, inboundPeer, _ := driveConnection(t, adapter.InboundContext{TLSFragment: C.TLSFragmentSegment})
 
 	// The connection is live - the copy path owns it - so closing the client end is enough to
 	// finish the flow; no assertion on byte flow is made here because the fragmentation wrapper

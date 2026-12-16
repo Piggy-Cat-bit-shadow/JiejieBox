@@ -192,6 +192,7 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 		NamePrefix:          "oc",
 		MTU:                 openconnecttransport.DefaultMTU,
 		PacketFrontHeadroom: openconnect.PacketHeadroom,
+		PacketRearHeadroom:  openconnect.PacketRearHeadroom,
 		Configuration: device.Configuration{
 			MTU: openconnecttransport.DefaultMTU,
 		},

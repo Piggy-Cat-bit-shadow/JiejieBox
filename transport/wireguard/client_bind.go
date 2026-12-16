@@ -230,7 +230,6 @@ func (c *ClientBind) receive(slab []byte, packets []conn.ReceivedPacket) (int, e
 	// the caller owns the slab and only needs to know where this packet lives inside it.
 	n, addr, err := udpConn.ReadFrom(slab)
 	if err != nil {
-		udpConn.Close()
 		select {
 		case <-c.done:
 			// Same reason as the connect failure above: a closed bind must end the loop with an
@@ -306,12 +305,14 @@ func (c *ClientBind) Send(bufs [][]byte, ep conn.Endpoint, offset int) error {
 		}
 		if len(buf) > 3 && !c.awgTransparent {
 			c.reservedAccess.RLock()
-			reserved, loaded := c.reservedForEndpoint[destination]
+			reserved, loaded := c.reservedForEndpoint[netip.AddrPortFrom(destination.Addr().Unmap(), destination.Port())]
 			c.reservedAccess.RUnlock()
 			if !loaded {
 				reserved = c.reserved
 			}
-			copy(buf[1:4], reserved[:])
+			if reserved != [3]uint8{} {
+				copy(buf[1:4], reserved[:])
+			}
 		}
 		_, err = udpConn.WriteToUDPAddrPort(buf, destination)
 		if err != nil {
@@ -343,7 +344,7 @@ func (c *ClientBind) SetAWGTransparent(enabled bool) {
 
 func (c *ClientBind) SetReservedForEndpoint(destination netip.AddrPort, reserved [3]byte) {
 	c.reservedAccess.Lock()
-	c.reservedForEndpoint[destination] = reserved
+	c.reservedForEndpoint[netip.AddrPortFrom(destination.Addr().Unmap(), destination.Port())] = reserved
 	c.reservedAccess.Unlock()
 }
 

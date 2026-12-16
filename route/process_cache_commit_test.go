@@ -16,6 +16,7 @@ package route
 import (
 	"context"
 	"errors"
+	"github.com/sagernet/sing-box/common/process"
 	"net/netip"
 	"sync"
 	"sync/atomic"
@@ -33,7 +34,7 @@ type commitRecordingSearcher struct {
 	err   error
 }
 
-func (s *commitRecordingSearcher) FindProcessInfo(context.Context, string, netip.AddrPort, netip.AddrPort) (*adapter.ConnectionOwner, error) {
+func (s *commitRecordingSearcher) FindProcessInfo(context.Context, string, netip.AddrPort, netip.AddrPort, process.FindLevel) (*adapter.ConnectionOwner, error) {
 	s.calls.Add(1)
 	if s.err != nil {
 		return nil, s.err
@@ -145,7 +146,7 @@ func newGatedCommitSearcher() *gatedCommitSearcher {
 	return &gatedCommitSearcher{entered: make(chan struct{}), release: make(chan struct{})}
 }
 
-func (s *gatedCommitSearcher) FindProcessInfo(context.Context, string, netip.AddrPort, netip.AddrPort) (*adapter.ConnectionOwner, error) {
+func (s *gatedCommitSearcher) FindProcessInfo(context.Context, string, netip.AddrPort, netip.AddrPort, process.FindLevel) (*adapter.ConnectionOwner, error) {
 	s.calls.Add(1)
 	s.once.Do(func() { close(s.entered) })
 	<-s.release

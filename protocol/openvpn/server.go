@@ -654,23 +654,14 @@ func (s *ServerEndpoint) readLoop(ctx context.Context) {
 		for i, packetBuffer := range serverPacketBuffers {
 			packetBuffers[i] = packetBuffer.Buffer
 		}
-		for start := 0; start < len(serverPacketBuffers); {
-			user := serverPacketBuffers[start].Username
-			end := start + 1
-			for end < len(serverPacketBuffers) && serverPacketBuffers[end].Username == user {
-				end++
-			}
-			err = s.device.WriteInboundBuffersWithUser(packetBuffers[start:end], user)
-			if err != nil {
-				if E.IsCanceled(err) || ctx.Err() != nil {
-					buf.ReleaseMulti(packetBuffers)
-					return
-				}
-				s.logger.Debug(E.Cause(err, "write packet to device"))
-			}
-			start = end
-		}
+		err = s.device.WriteInboundBuffers(packetBuffers)
 		buf.ReleaseMulti(packetBuffers)
+		if err != nil {
+			if E.IsCanceled(err) || ctx.Err() != nil {
+				return
+			}
+			s.logger.Debug(E.Cause(err, "write packet to device"))
+		}
 	}
 }
 
@@ -797,20 +788,10 @@ func (s *ServerEndpoint) writeRouteMisses(routeMisses []*ovpn.RouteMissError) {
 	if len(replies) == 0 {
 		return
 	}
-	// Written back through the device rather than routed via a ReturnPath: the shared device
-	// abstraction exposes WriteInboundBuffers, and the ICMP error is addressed to the tunnel peer.
 	err := s.device.WriteInboundBuffers(replies)
 	if err != nil {
 		s.logger.Debug(E.Cause(err, "write ICMP error"))
 	}
-}
-
-func (s *ServerEndpoint) userFromContext(ctx context.Context) string {
-	if s.serverOptions.Authentication.Authenticator == nil {
-		return ""
-	}
-	user, _ := auth.UserFromContext[string](ctx)
-	return user
 }
 
 func (s *ServerEndpoint) NewConnectionEx(ctx context.Context, conn net.Conn, source M.Socksaddr, destination M.Socksaddr, onClose N.CloseHandlerFunc) {

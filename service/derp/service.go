@@ -21,6 +21,7 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	boxService "github.com/sagernet/sing-box/adapter/service"
+	"github.com/sagernet/sing-box/common/badhttp"
 	"github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-box/common/listener"
 	"github.com/sagernet/sing-box/common/tls"
@@ -271,9 +272,9 @@ func (d *Service) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		}
 		scope.Add(d.listener.Close)
 		if len(d.tlsConfig.NextProtos()) == 0 {
-			d.tlsConfig.SetNextProtos([]string{http2.NextProtoTLS, "http/1.1"})
-		} else if !common.Contains(d.tlsConfig.NextProtos(), http2.NextProtoTLS) {
-			d.tlsConfig.SetNextProtos(append([]string{http2.NextProtoTLS}, d.tlsConfig.NextProtos()...))
+			d.tlsConfig.SetNextProtos([]string{"h2", "http/1.1"})
+		} else if !slices.Contains(d.tlsConfig.NextProtos(), "h2") {
+			d.tlsConfig.SetNextProtos(append([]string{"h2"}, d.tlsConfig.NextProtos()...))
 		}
 		// The lazy TLS listener is wrapped so the service closes the accepted transport
 		// instead of the dependency's swap-prone embedded conn; see tls_listener.go.

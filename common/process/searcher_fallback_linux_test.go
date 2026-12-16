@@ -103,6 +103,7 @@ func TestARefusedProcessScanLeavesTheOwnerWithoutAPath(t *testing.T) {
 		N.NetworkTCP,
 		M.AddrPortFromNet(conn.LocalAddr()),
 		M.AddrPortFromNet(listenerAddr),
+		FindLevelPath,
 	)
 	require.NoError(t, err, "a refused walk is an unknown path, not a failed lookup")
 	require.EqualValues(t, os.Getuid(), info.UserId, "the verified owner is still reported")

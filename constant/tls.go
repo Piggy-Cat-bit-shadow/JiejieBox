@@ -30,3 +30,9 @@ const (
 	// indistinguishable from a wrong public key at the server.
 	RealityKeyShareHybrid = "hybrid"
 )
+
+const (
+	TLSFragmentSegment  = "segment"
+	TLSFragmentDisorder = "disorder"
+	TLSFragmentRecord   = "record"
+)

@@ -240,7 +240,7 @@ func lazyShapeCorpus() map[string]*option.TrojanOutboundOptions {
 	corpus["tls-version-or-ciphers"] = versions
 
 	fragment := newShape()
-	fragment.TLS.Fragment = true
+	fragment.TLS.Fragment = C.TLSFragmentSegment
 	corpus["tls-fragment-or-spoof"] = fragment
 
 	bindInterface := newShape()

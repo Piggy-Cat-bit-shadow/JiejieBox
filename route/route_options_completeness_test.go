@@ -144,11 +144,11 @@ func routeOptionCases() []routeOptionCase {
 		{
 			field: "TLSFragment",
 			apply: func(options *R.RuleActionRouteOptions) {
-				options.TLSFragment = true
+				options.TLSFragment = C.TLSFragmentSegment
 				options.TLSFragmentFallbackDelay = 40 * time.Millisecond
 			},
 			assert: func(t *testing.T, metadata *adapter.InboundContext) {
-				require.True(t, metadata.TLSFragment)
+				require.Equal(t, C.TLSFragmentSegment, string(metadata.TLSFragment))
 				require.Equal(t, 40*time.Millisecond, metadata.TLSFragmentFallbackDelay,
 					"the fallback delay travels with the flag that gives it meaning")
 			},
@@ -156,20 +156,11 @@ func routeOptionCases() []routeOptionCase {
 		{
 			field: "TLSFragmentFallbackDelay",
 			apply: func(options *R.RuleActionRouteOptions) {
-				options.TLSFragment = true
+				options.TLSFragment = C.TLSFragmentSegment
 				options.TLSFragmentFallbackDelay = 40 * time.Millisecond
 			},
 			assert: func(t *testing.T, metadata *adapter.InboundContext) {
 				require.Equal(t, 40*time.Millisecond, metadata.TLSFragmentFallbackDelay)
-			},
-		},
-		{
-			field: "TLSRecordFragment",
-			apply: func(options *R.RuleActionRouteOptions) {
-				options.TLSRecordFragment = true
-			},
-			assert: func(t *testing.T, metadata *adapter.InboundContext) {
-				require.True(t, metadata.TLSRecordFragment)
 			},
 		},
 		{
@@ -288,8 +279,7 @@ func TestRouteOptionApplicationIsIdempotent(t *testing.T) {
 	options.OverrideAddress = M.ParseSocksaddr("203.0.113.9")
 	options.OverridePort = 8443
 	options.UDPTimeout = 90 * time.Second
-	options.TLSFragment = true
-	options.TLSRecordFragment = true
+	options.TLSFragment = C.TLSFragmentRecord
 	options.UDPConnect = true
 
 	metadata := adapter.InboundContext{Destination: M.ParseSocksaddr("93.184.216.34:443")}

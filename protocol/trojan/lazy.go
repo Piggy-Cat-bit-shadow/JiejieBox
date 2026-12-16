@@ -269,7 +269,7 @@ func newLazyRecipe(ctx context.Context, options *option.TrojanOutboundOptions) (
 		tlsOptions.CipherSuites != nil || tlsOptions.CurvePreferences != nil {
 		return nil, "tls-version-or-ciphers"
 	}
-	if tlsOptions.Fragment || tlsOptions.FragmentFallbackDelay != 0 || tlsOptions.RecordFragment ||
+	if tlsOptions.Fragment != "" || tlsOptions.FragmentFallbackDelay != 0 ||
 		tlsOptions.Spoof != "" || tlsOptions.SpoofMethod != "" {
 		return nil, "tls-fragment-or-spoof"
 	}

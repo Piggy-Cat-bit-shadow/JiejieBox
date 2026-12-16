@@ -72,10 +72,7 @@ func (a *tunDeviceAdapter) Read(slab []byte, packets []wgTun.ReadPacket) (int, e
 		return 0, err
 	}
 	defer release()
-	packets[0] = wgTun.ReadPacket{
-		Offset: wgTun.ReadPacketSpacing,
-		Size:   copy(slab[wgTun.ReadPacketSpacing:len(slab)-wgTun.ReadPacketSpacing], packet),
-	}
+	packets[0] = wgTun.ReadPacket{Offset: wgTun.ReadPacketSpacing, Size: copy(slab[wgTun.ReadPacketSpacing:len(slab)-wgTun.ReadPacketSpacing], packet)}
 	return 1, nil
 }
 

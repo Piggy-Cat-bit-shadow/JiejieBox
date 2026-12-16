@@ -40,7 +40,7 @@ func newGatedProcessSearcher() *gatedProcessSearcher {
 	return &gatedProcessSearcher{entered: make(chan struct{}), release: make(chan struct{})}
 }
 
-func (s *gatedProcessSearcher) FindProcessInfo(ctx context.Context, network string, source netip.AddrPort, destination netip.AddrPort) (*adapter.ConnectionOwner, error) {
+func (s *gatedProcessSearcher) FindProcessInfo(ctx context.Context, network string, source netip.AddrPort, destination netip.AddrPort, _ process.FindLevel) (*adapter.ConnectionOwner, error) {
 	walk := s.walks.Add(1)
 	if walk == 1 {
 		s.once.Do(func() { close(s.entered) })
@@ -128,7 +128,7 @@ type countingProcessSearcher struct {
 	calls atomic.Int32
 }
 
-func (s *countingProcessSearcher) FindProcessInfo(context.Context, string, netip.AddrPort, netip.AddrPort) (*adapter.ConnectionOwner, error) {
+func (s *countingProcessSearcher) FindProcessInfo(context.Context, string, netip.AddrPort, netip.AddrPort, process.FindLevel) (*adapter.ConnectionOwner, error) {
 	s.calls.Add(1)
 	return &adapter.ConnectionOwner{ProcessPaths: []string{"/usr/bin/curl"}}, nil
 }

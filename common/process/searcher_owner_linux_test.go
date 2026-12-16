@@ -71,6 +71,7 @@ func TestFindProcessInfoReturnsEveryOwnerPath(t *testing.T) {
 		N.NetworkTCP,
 		M.AddrPortFromNet(conn.LocalAddr()),
 		M.AddrPortFromNet(listener.Addr()),
+		FindLevelPath,
 	)
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{"/usr/bin/one", "/usr/bin/two"}, info.ProcessPaths)

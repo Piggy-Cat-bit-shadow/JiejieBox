@@ -142,12 +142,12 @@ func TestEveryBypassConditionRefusesWithItsOwnVerdict(t *testing.T) {
 		},
 		{
 			name:   "TLS fragmentation is configured",
-			mutate: func(m *adapter.InboundContext) { m.TLSFragment = true },
+			mutate: func(m *adapter.InboundContext) { m.TLSFragment = C.TLSFragmentSegment },
 			want:   BypassRefusedTLSOptions,
 		},
 		{
 			name:   "TLS record fragmentation is configured",
-			mutate: func(m *adapter.InboundContext) { m.TLSRecordFragment = true },
+			mutate: func(m *adapter.InboundContext) { m.TLSFragment = C.TLSFragmentRecord },
 			want:   BypassRefusedTLSOptions,
 		},
 		{
@@ -255,7 +255,7 @@ func TestTheBypassConditionsAreOrdered(t *testing.T) {
 				m.Network = N.NetworkICMP
 				m.FakeIP = true
 				m.Domain = "example.com"
-				m.TLSFragment = true
+				m.TLSFragment = C.TLSFragmentSegment
 			},
 			want: BypassRefusedInboundType,
 		},
@@ -287,7 +287,7 @@ func TestTheBypassConditionsAreOrdered(t *testing.T) {
 		{
 			name: "TLS rewrite precedes the tracker",
 			mutate: func(m *adapter.InboundContext) {
-				m.TLSFragment = true
+				m.TLSFragment = C.TLSFragmentSegment
 			},
 			configure: func(t *testing.T, router *Router) {
 				router.trackers = []adapter.ConnectionTracker{noopTracker{}}

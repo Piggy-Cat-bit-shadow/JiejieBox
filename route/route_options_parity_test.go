@@ -63,10 +63,10 @@ func TestRouteOptionsDisableTheFastPath(t *testing.T) {
 
 	cases := map[string]*R.RuleActionRouteOptions{
 		"tls_fragment": func() *R.RuleActionRouteOptions {
-			return &R.RuleActionRouteOptions{TLSFragment: true}
+			return &R.RuleActionRouteOptions{TLSFragment: C.TLSFragmentSegment}
 		}(),
 		"tls_record_fragment": func() *R.RuleActionRouteOptions {
-			return &R.RuleActionRouteOptions{TLSRecordFragment: true}
+			return &R.RuleActionRouteOptions{TLSFragment: C.TLSFragmentRecord}
 		}(),
 		"tls_spoof": func() *R.RuleActionRouteOptions {
 			return &R.RuleActionRouteOptions{TLSSpoof: "example.com"}

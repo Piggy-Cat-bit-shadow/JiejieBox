@@ -26,6 +26,11 @@ import (
 
 var errInsecureUnused = E.New("tls: insecure unused")
 
+type managedCertificateProvider interface {
+	adapter.ACMECertificateProvider
+	adapter.SimpleLifecycle
+}
+
 type STDServerConfig struct {
 	ctx    context.Context
 	access sync.RWMutex
@@ -492,6 +497,14 @@ func NewSTDServer(ctx context.Context, logger log.ContextLogger, options option.
 	serverConfig.config.GetConfigForClient = func(info *tls.ClientHelloInfo) (*tls.Config, error) {
 		serverConfig.access.RLock()
 		defer serverConfig.access.RUnlock()
+		if acmeProvider, isACME := serverConfig.certificateProvider.(adapter.ACMECertificateProvider); isACME && info.ServerName != "" {
+			acmeNextProtos := acmeProvider.GetACMENextProtos()
+			if len(acmeNextProtos) > 0 && slices.Equal(info.SupportedProtos, acmeNextProtos) {
+				config := serverConfig.config.Clone()
+				config.NextProtos = acmeNextProtos
+				return config, nil
+			}
+		}
 		return serverConfig.config, nil
 	}
 	var config ServerConfig = serverConfig

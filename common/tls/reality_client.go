@@ -38,7 +38,6 @@ import (
 
 	utls "github.com/metacubex/utls"
 	"golang.org/x/crypto/hkdf"
-	"golang.org/x/net/http2"
 )
 
 var _ ConfigCompat = (*RealityClientConfig)(nil)
@@ -189,7 +188,7 @@ func (e *RealityClientConfig) newClientUConn(conn net.Conn, uConfig *utls.Config
 	// so without this the configured fragmentation - and the automatic record-fragment default for a
 	// detoured dial - were accepted and then silently ignored on exactly the path where the
 	// oversized hybrid greeting makes them matter most.
-	wrapped, err := e.uClient.wrapClientConn(conn)
+	wrapped, err := e.uClient.clientHello.wrapConn(e.uClient.ctx, conn)
 	if err != nil {
 		return nil, err
 	}
@@ -419,19 +418,7 @@ func realityClientFallback(ctx context.Context, timeout time.Duration, uConn net
 		_ = uConn.Close()
 	})
 	defer stopCancelWatch()
-	client := &http.Client{
-		// DialTLSContext hands the already-handshaked connection to the transport; when it is
-		// set, x/net/http2 ignores TLSClientConfig entirely (it never verifies and never reads
-		// NextProtos on this path), so a TLS config here would be dead configuration that looks
-		// like it participates in the camouflage request. Server certificate verification
-		// belongs to the uTLS handshake that already happened.
-		Transport: &http2.Transport{
-			DialTLSContext: func(ctx context.Context, network, addr string, config *tls.Config) (net.Conn, error) {
-				return uConn, nil
-			},
-		},
-	}
-	serverAddress := M.ParseSocksaddrHostPort(serverName, 0)
+	serverAddress := M.ParseSocksaddrHostPort(serverName, 443)
 	host := serverAddress.AddrString()
 	if serverAddress.IsIPv6() {
 		host = "[" + host + "]"
@@ -443,7 +430,29 @@ func realityClientFallback(ctx context.Context, timeout time.Duration, uConn net
 	request = request.WithContext(ctx)
 	request.Header.Set("User-Agent", fingerprint.Client)
 	request.AddCookie(&http.Cookie{Name: "padding", Value: strings.Repeat("0", mRand.Intn(32)+30)})
-	response, err := client.Do(request)
+	var protocols http.Protocols
+	negotiatedProtocol := ""
+	if stateConn, ok := uConn.(interface{ ConnectionState() tls.ConnectionState }); ok {
+		negotiatedProtocol = stateConn.ConnectionState().NegotiatedProtocol
+	}
+	if negotiatedProtocol == "h2" {
+		protocols.SetHTTP2(true)
+		protocols.SetUnencryptedHTTP2(true)
+	} else {
+		protocols.SetHTTP1(true)
+	}
+	transport := http.Transport{
+		Protocols: &protocols,
+		DialTLSContext: func(context.Context, string, string) (net.Conn, error) {
+			return uConn, nil
+		},
+	}
+	clientConn, err := transport.NewClientConn(ctx, "https", serverAddress.String())
+	if err != nil {
+		return
+	}
+	defer clientConn.Close()
+	response, err := clientConn.RoundTrip(request)
 	if err != nil {
 		return
 	}

@@ -14,6 +14,7 @@ package route
 
 import (
 	"context"
+	"github.com/sagernet/sing-box/common/process"
 	"io"
 	"net"
 	"net/netip"
@@ -43,7 +44,7 @@ type tupleRecordingSearcher struct {
 	lastDestination atomic.Pointer[netip.AddrPort]
 }
 
-func (s *tupleRecordingSearcher) FindProcessInfo(_ context.Context, _ string, _ netip.AddrPort, destination netip.AddrPort) (*adapter.ConnectionOwner, error) {
+func (s *tupleRecordingSearcher) FindProcessInfo(_ context.Context, _ string, _ netip.AddrPort, destination netip.AddrPort, _ process.FindLevel) (*adapter.ConnectionOwner, error) {
 	recorded := destination
 	s.lastDestination.Store(&recorded)
 	return &adapter.ConnectionOwner{UserId: 1000, ProcessPaths: []string{"/usr/bin/curl"}}, nil

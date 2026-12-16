@@ -1003,7 +1003,6 @@ func (t *Endpoint) NewPacketConnectionEx(_ context.Context, conn N.PacketConn, s
 	var metadata adapter.InboundContext
 	metadata.Inbound = t.Tag()
 	metadata.InboundType = t.Type()
-	metadata.InboundUDPTimeout = t.udpTimeout
 	metadata.Source = source
 	originDestination := destination
 	destinationAddress := tsaddr.UnmapVia(destination.Addr)
@@ -1025,6 +1024,7 @@ func (t *Endpoint) NewPacketConnectionEx(_ context.Context, conn N.PacketConn, s
 	metadata.Destination = destination
 	t.logger.InfoContext(ctx, "inbound packet connection from ", source)
 	t.logger.InfoContext(ctx, "inbound packet connection to ", metadata.Destination)
+	ctx, conn = canceler.NewPacketConn(ctx, conn, t.udpTimeout)
 	t.router.RoutePacketConnectionEx(ctx, conn, metadata, onClose)
 }
 

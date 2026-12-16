@@ -333,10 +333,13 @@ func (c *CacheFile) resetDB(failedDB *bbolt.DB, reason any) {
 	failedDB.Close()
 	filemanager.Remove(c.ctx, c.path)
 	db, err := bbolt.Open(c.path, 0o666, &databaseOptions)
-	if err == nil {
-		_ = filemanager.Chown(c.ctx, c.path)
-		c.DB = db
+	if err != nil {
+		c.logger.Error(E.Cause(err, "reset database"))
+		c.DB = nil
+		return
 	}
+	_ = filemanager.Chown(c.ctx, c.path)
+	c.DB = db
 }
 
 func (c *CacheFile) StoreFakeIP() bool {

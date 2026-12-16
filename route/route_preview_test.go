@@ -47,7 +47,7 @@ type countingPreviewSearcher struct {
 	calls atomic.Int32
 }
 
-func (s *countingPreviewSearcher) FindProcessInfo(context.Context, string, netip.AddrPort, netip.AddrPort) (*adapter.ConnectionOwner, error) {
+func (s *countingPreviewSearcher) FindProcessInfo(context.Context, string, netip.AddrPort, netip.AddrPort, process.FindLevel) (*adapter.ConnectionOwner, error) {
 	s.calls.Add(1)
 	return &adapter.ConnectionOwner{UserId: 1000, ProcessPaths: []string{"/usr/bin/curl"}}, nil
 }

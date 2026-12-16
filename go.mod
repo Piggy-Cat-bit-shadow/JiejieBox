@@ -27,7 +27,7 @@ require (
 	github.com/coder/websocket v1.8.15
 	github.com/creack/pty v1.1.24
 	github.com/cretz/bine v0.2.0
-	github.com/database64128/tfo-go/v2 v2.3.2
+	github.com/database64128/tfo-go/v2 v2.4.2
 	github.com/dblohm7/wingoes v0.0.0-20260526185140-fb298caac7ca
 	github.com/enfein/mieru/v3 v3.39.0
 	github.com/go-chi/chi/v5 v5.2.5
@@ -52,7 +52,7 @@ require (
 	github.com/oschwald/maxminddb-golang v1.13.1
 	github.com/pkg/sftp v1.13.10
 	github.com/sagernet/asc-go v0.0.0-20260914163356-9e3d45a797c1
-	github.com/sagernet/bbolt v0.0.0-20260915102804-500ee1e84832
+	github.com/sagernet/bbolt v0.0.0-20261124060517-2ab7bd6d2bff
 	github.com/sagernet/cors v1.2.1
 	github.com/sagernet/cronet-go v0.0.1-143.0.7499.109-2.0.20261202054604-956013155a1e
 	github.com/sagernet/cronet-go/all v0.0.0-20261202054604-956013155a1e
@@ -63,19 +63,19 @@ require (
 	github.com/sagernet/quic-go v0.61.0-sing-box-mod.16
 	github.com/sagernet/sing v0.9.7-0.20261206004715-de294b3b5cc2
 	github.com/sagernet/sing-anytls v0.0.0-20260928104022-580984e4d8cb
-	github.com/sagernet/sing-cloudflared v0.1.4-0.20261130041832-2a193a6e353e
-	github.com/sagernet/sing-ikev2 v0.0.0-20261213144324-c5de721caf95
+	github.com/sagernet/sing-cloudflared v0.1.4-0.20261215151234-52a3a5dde868
+	github.com/sagernet/sing-ikev2 v0.0.0-20261215040758-3ccc2fd0e583
 	github.com/sagernet/sing-mux v0.3.10-0.20261130041448-9cdc0254e52b
 	github.com/sagernet/sing-openconnect v0.1.1-0.20261212042432-a68be7bbf3dd
-	github.com/sagernet/sing-openvpn v0.1.1-0.20261213145514-8051cbc54e57
+	github.com/sagernet/sing-openvpn v0.1.1-0.20261215040731-74f4ff0a0eea
 	github.com/sagernet/sing-quic v0.7.2-0.20261109110824-5253224b67cf
-	github.com/sagernet/sing-shadowsocks v0.2.9-0.20261114055504-854fa8eed597
+	github.com/sagernet/sing-shadowsocks v0.2.9-0.20261213145502-4f499931b16e
 	github.com/sagernet/sing-shadowsocks2 v0.2.2-0.20261130040933-46f0d2cda3d6
 	github.com/sagernet/sing-shadowtls v0.2.2-0.20261130041900-48a23e99c5db
 	github.com/sagernet/sing-snell v0.0.0-20261130040758-408285b2f496
 	github.com/sagernet/sing-tun v0.9.7-0.20261214122249-a5acba8dbb23
-	github.com/sagernet/sing-usbip v0.0.0-20261213125708-20ca06a085d0
-	github.com/sagernet/sing-vmess v0.2.9-0.20261213020719-44cfe5639813
+	github.com/sagernet/sing-usbip v0.0.0-20261215065319-9b98aa2e5327
+	github.com/sagernet/sing-vmess v0.2.9-0.20261215040148-b26a184b5b73
 	github.com/sagernet/smux v1.5.50-sing-box-mod.1
 	github.com/sagernet/tailscale v1.106.3-sing-box-1.15-mod.1
 	github.com/sagernet/wireguard-go v0.0.8-0.20261126003404-5825d8004736

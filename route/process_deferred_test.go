@@ -46,7 +46,7 @@ type recordingProcessSearcher struct {
 	full  *adapter.ConnectionOwner
 }
 
-func (s *recordingProcessSearcher) FindProcessInfo(context.Context, string, netip.AddrPort, netip.AddrPort) (*adapter.ConnectionOwner, error) {
+func (s *recordingProcessSearcher) FindProcessInfo(context.Context, string, netip.AddrPort, netip.AddrPort, process.FindLevel) (*adapter.ConnectionOwner, error) {
 	s.fullCalls.Add(1)
 	return s.full, nil
 }
@@ -205,7 +205,7 @@ type failingCompletionSearcher struct {
 	owner *adapter.ConnectionOwner
 }
 
-func (s *failingCompletionSearcher) FindProcessInfo(context.Context, string, netip.AddrPort, netip.AddrPort) (*adapter.ConnectionOwner, error) {
+func (s *failingCompletionSearcher) FindProcessInfo(context.Context, string, netip.AddrPort, netip.AddrPort, process.FindLevel) (*adapter.ConnectionOwner, error) {
 	return nil, errProcessLookupUnavailable
 }
 
@@ -229,7 +229,7 @@ type ownerOnlySearcher struct {
 	fullCalls  atomic.Int32
 }
 
-func (s *ownerOnlySearcher) FindProcessInfo(context.Context, string, netip.AddrPort, netip.AddrPort) (*adapter.ConnectionOwner, error) {
+func (s *ownerOnlySearcher) FindProcessInfo(context.Context, string, netip.AddrPort, netip.AddrPort, process.FindLevel) (*adapter.ConnectionOwner, error) {
 	s.fullCalls.Add(1)
 	return s.full, nil
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/sagernet/sing-box/common/resourceguard"
 	"github.com/sagernet/sing-box/common/trafficclass"
 	"github.com/sagernet/sing-box/common/trafficsched"
+	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/log"
 
 	"github.com/sagernet/sing/common/buf"
@@ -239,7 +240,7 @@ func TestGrowthWeightWithProductionTLSFragmentWrapper(t *testing.T) {
 	manager.NewConnection(context.Background(), &growthProbeDialer{pending: pending}, inbound,
 		adapter.InboundContext{
 			Destination: M.ParseSocksaddrHostPort("tls-fragment.example", 443),
-			TLSFragment: true,
+			TLSFragment: C.TLSFragmentSegment,
 		}, nil)
 
 	transferAtoB(t, app, peer, 2<<20)

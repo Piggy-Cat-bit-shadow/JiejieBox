@@ -324,6 +324,10 @@ func (t *DNSTransport) CloseIdleConnections() {
 	}
 }
 
+func (t *DNSTransport) References() ([]string, []string) {
+	return []string{t.endpointTag}, nil
+}
+
 func (t *DNSTransport) Reset() {
 	t.access.RLock()
 	resolvers := t.collectResolversLocked()

@@ -165,7 +165,7 @@ func TestFastPathTruthTable(t *testing.T) {
 		},
 		{
 			name: "authorised + TLS rewrite", tag: aiTag, policy: fastPathPtr(true), bypassCapable: true,
-			mutate:   func(m *adapter.InboundContext) { m.TLSFragment = true },
+			mutate:   func(m *adapter.InboundContext) { m.TLSFragment = C.TLSFragmentSegment },
 			wantAuth: true, wantBypass: false,
 			explanation: "the TLS-options blocker still applies",
 		},
@@ -226,7 +226,7 @@ func TestFastPathAuthorizedButRefusedFallsBackToTheNormalPath(t *testing.T) {
 	for name, mutate := range map[string]func(*adapter.InboundContext){
 		"FakeIP":         func(m *adapter.InboundContext) { m.FakeIP = true },
 		"sniffed domain": func(m *adapter.InboundContext) { m.Domain = "example.com" },
-		"TLS fragment":   func(m *adapter.InboundContext) { m.TLSFragment = true },
+		"TLS fragment":   func(m *adapter.InboundContext) { m.TLSFragment = C.TLSFragmentSegment },
 		"UDP connect":    func(m *adapter.InboundContext) { m.UDPConnect = true },
 		// A POPULATED candidate list. An earlier version of this fixture set an EMPTY slice, and
 		// the blocker tests len(...) > 0, so the flow was still bypassed and the case failed - a

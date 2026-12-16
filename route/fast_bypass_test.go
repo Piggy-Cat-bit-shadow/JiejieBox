@@ -370,8 +370,8 @@ func TestFastBypassNetworkOptionsAreIneligible(t *testing.T) {
 
 func TestFastBypassTLSOptionsAreIneligible(t *testing.T) {
 	cases := map[string]func(*adapter.InboundContext){
-		"tls fragment":        func(m *adapter.InboundContext) { m.TLSFragment = true },
-		"tls record fragment": func(m *adapter.InboundContext) { m.TLSRecordFragment = true },
+		"tls fragment":        func(m *adapter.InboundContext) { m.TLSFragment = C.TLSFragmentSegment },
+		"tls record fragment": func(m *adapter.InboundContext) { m.TLSFragment = C.TLSFragmentRecord },
 		"tls spoof":           func(m *adapter.InboundContext) { m.TLSSpoof = "example.com" },
 	}
 	for name, mutate := range cases {

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	C "github.com/sagernet/sing-box/constant"
+	"github.com/sagernet/sing-box/option"
+	E "github.com/sagernet/sing/common/exceptions"
 	N "github.com/sagernet/sing/common/network"
 
 	"golang.org/x/net/publicsuffix"
@@ -22,25 +24,28 @@ type Conn struct {
 	firstClientHelloWritten bool
 	dummyCCSWritten         bool
 	handshakeFinished       bool
-	splitPacket             bool
-	splitRecord             bool
+	method                  option.TLSFragment
 	fallbackDelay           time.Duration
 	lx                      ackWaitLx // lx: SPEC 163: the wait ends on Close and within a budget
 }
 
-func NewConn(conn net.Conn, ctx context.Context, splitPacket bool, splitRecord bool, fallbackDelay time.Duration) *Conn {
-	if fallbackDelay == 0 {
-		fallbackDelay = C.TLSFragmentFallbackDelay
+func NewConn(conn net.Conn, ctx context.Context, method option.TLSFragment, fallbackDelay time.Duration) (*Conn, error) {
+	c := &Conn{Conn: conn, ctx: ctx, method: method}
+	switch method {
+	case C.TLSFragmentSegment:
+		c.tcpConn, _ = N.CastWriter[*net.TCPConn](conn)
+		if fallbackDelay == 0 {
+			fallbackDelay = C.TLSFragmentFallbackDelay
+		}
+		c.fallbackDelay = fallbackDelay
+	case C.TLSFragmentDisorder:
+		writer, _ := N.UnwrapCountWriter(conn, nil)
+		c.tcpConn, _ = N.CastWriter[*net.TCPConn](writer)
+		if c.tcpConn == nil {
+			return nil, E.New("TLS disorder requires a direct TCP connection")
+		}
 	}
-	tcpConn, _ := N.UnwrapReader(conn).(*net.TCPConn)
-	return &Conn{
-		Conn:          conn,
-		tcpConn:       tcpConn,
-		ctx:           ctx,
-		splitPacket:   splitPacket,
-		splitRecord:   splitRecord,
-		fallbackDelay: fallbackDelay,
-	}
+	return c, nil
 }
 
 // Write fragments the ClientHello, and the second ClientHello a HelloRetryRequest
@@ -70,17 +75,20 @@ func (c *Conn) Write(b []byte) (n int, err error) {
 	if c.handshakeFinished || len(b) == 0 {
 		return c.Conn.Write(b)
 	}
-	if !c.splitPacket && !c.splitRecord {
-		// The identity configuration. Every call site in the tree already refuses to construct
-		// the wrapper without at least one switch, so this is not a live path - but the honest
-		// behaviour has to be a pass-through rather than a silent drop: without it the function
-		// would fall through both write branches of writeClientHello and return len(b) for a
-		// first flight that never left the process.
+	if c.method == "" {
 		c.handshakeFinished = true
 		return c.Conn.Write(b)
 	}
 	var prefixLen int
 	if !c.firstClientHelloWritten {
+		if c.method == C.TLSFragmentDisorder {
+			if len(b) <= recordLayerHeaderLen || b[0] != contentType || b[1] != 3 || b[recordLayerHeaderLen] != handshakeType {
+				c.handshakeFinished = true
+				return c.Conn.Write(b)
+			}
+			c.firstClientHelloWritten = true
+			return c.writeDisorder(b, 0)
+		}
 		serverName := IndexTLSServerName(b)
 		if serverName == nil {
 			c.handshakeFinished = true
@@ -100,6 +108,14 @@ func (c *Conn) Write(b []byte) (n int, err error) {
 		}
 		prefixLen = dummyCCSRecordLen
 	}
+	if c.method == C.TLSFragmentDisorder {
+		c.handshakeFinished = true
+		hello := b[prefixLen:]
+		if len(hello) <= recordLayerHeaderLen || hello[0] != contentType || hello[1] != 3 || hello[recordLayerHeaderLen] != handshakeType {
+			return c.Conn.Write(b)
+		}
+		return c.writeDisorder(b, prefixLen)
+	}
 	c.handshakeFinished = true
 	serverName := IndexTLSServerName(b[prefixLen:])
 	if serverName == nil {
@@ -117,7 +133,9 @@ func (c *Conn) Write(b []byte) (n int, err error) {
 // ChangeCipherSpec) and anything after its first record are carried through
 // unchanged; the handshake body between them is what gets cut.
 func (c *Conn) writeClientHello(b []byte, prefixLen int, serverName *MyServerName) error {
-	if c.splitPacket && c.tcpConn != nil {
+	splitPacket := c.method == C.TLSFragmentSegment
+	splitRecord := c.method == C.TLSFragmentRecord
+	if splitPacket && c.tcpConn != nil {
 		err := c.tcpConn.SetNoDelay(true)
 		if err != nil {
 			return err
@@ -146,13 +164,13 @@ func (c *Conn) writeClientHello(b []byte, prefixLen int, serverName *MyServerNam
 		}
 	}
 	var buffer bytes.Buffer
-	if c.splitRecord && !c.splitPacket && prefixLen > 0 {
+	if splitRecord && !splitPacket && prefixLen > 0 {
 		buffer.Write(b[:prefixLen])
 	}
 	for i := 0; i <= len(splitIndexes); i++ {
 		var payload []byte
-		if c.splitRecord {
-			if c.splitPacket {
+		if splitRecord {
+			if splitPacket {
 				buffer.Reset()
 				if i == 0 && prefixLen > 0 {
 					buffer.Write(b[:prefixLen])
@@ -172,7 +190,7 @@ func (c *Conn) writeClientHello(b []byte, prefixLen int, serverName *MyServerNam
 			if i == len(splitIndexes) && len(trailing) > 0 {
 				buffer.Write(trailing)
 			}
-			if c.splitPacket {
+			if splitPacket {
 				payload = buffer.Bytes()
 			}
 		} else {
@@ -184,7 +202,7 @@ func (c *Conn) writeClientHello(b []byte, prefixLen int, serverName *MyServerNam
 				payload = record[splitIndexes[i-1]:splitIndexes[i]]
 			}
 		}
-		if c.splitPacket {
+		if splitPacket {
 			if c.tcpConn != nil && i != len(splitIndexes) {
 				err := c.writeAndWaitAckLx(payload) // lx: SPEC 163: the wait ends on Close and within a budget
 				if err != nil {
@@ -205,7 +223,7 @@ func (c *Conn) writeClientHello(b []byte, prefixLen int, serverName *MyServerNam
 			}
 		}
 	}
-	if c.splitRecord && !c.splitPacket {
+	if splitRecord && !splitPacket {
 		_, err := c.Conn.Write(buffer.Bytes())
 		if err != nil {
 			return err

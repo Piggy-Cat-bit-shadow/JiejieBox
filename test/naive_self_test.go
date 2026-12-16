@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -234,7 +235,7 @@ func TestNaiveSelfECH(t *testing.T) {
 	logStr := string(logContent)
 
 	require.True(t, strings.Contains(logStr, `"encrypted_client_hello":true`),
-		"ECH should be accepted in TLS handshake. NetLog saved to: %s", netLogPath)
+		"ECH should be accepted in TLS handshake")
 }
 
 func TestNaiveSelfInsecureConcurrency(t *testing.T) {
@@ -347,8 +348,6 @@ func TestNaiveSelfInsecureConcurrency(t *testing.T) {
 	stopNetLog := sync.OnceFunc(func() { engine.StopNetLog() })
 	defer stopNetLog()
 
-	// Send multiple sequential connections to trigger round-robin
-	// With insecure_concurrency=3, connections will be distributed to 3 pools
 	for i := 0; i < 6; i++ {
 		testTCP(t, clientPort, testPort)
 	}
@@ -455,13 +454,14 @@ func TestNaiveSelfQUIC(t *testing.T) {
 
 func TestNaiveSelfQUICCongestionControl(t *testing.T) {
 	testCases := []struct {
-		name              string
-		congestionControl string
+		name                      string
+		inboundCongestionControl  string
+		outboundCongestionControl string
 	}{
-		{"BBR", "bbr"},
-		{"BBR2", "bbr2"},
-		{"Cubic", "cubic"},
-		{"Reno", "reno"},
+		{"BBR", "bbr", "bbr"},
+		{"BBR2", "", "bbr2"},
+		{"Cubic", "cubic", "cubic"},
+		{"Reno", "reno", "reno"},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -495,7 +495,7 @@ func TestNaiveSelfQUICCongestionControl(t *testing.T) {
 								},
 							},
 							Network:               network.NetworkUDP,
-							QUICCongestionControl: tc.congestionControl,
+							QUICCongestionControl: tc.inboundCongestionControl,
 							InboundTLSOptionsContainer: option.InboundTLSOptionsContainer{
 								TLS: &option.InboundTLSOptions{
 									Enabled:         true,
@@ -522,7 +522,7 @@ func TestNaiveSelfQUICCongestionControl(t *testing.T) {
 							Username:              "sekai",
 							Password:              "password",
 							QUIC:                  true,
-							QUICCongestionControl: tc.congestionControl,
+							QUICCongestionControl: tc.outboundCongestionControl,
 							OutboundTLSOptionsContainer: option.OutboundTLSOptionsContainer{
 								TLS: &option.OutboundTLSOptions{
 									Enabled:     true,

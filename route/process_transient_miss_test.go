@@ -43,7 +43,7 @@ type flakyProcessSearcher struct {
 	result  *adapter.ConnectionOwner
 }
 
-func (s *flakyProcessSearcher) FindProcessInfo(ctx context.Context, network string, source netip.AddrPort, destination netip.AddrPort) (*adapter.ConnectionOwner, error) {
+func (s *flakyProcessSearcher) FindProcessInfo(ctx context.Context, network string, source netip.AddrPort, destination netip.AddrPort, _ process.FindLevel) (*adapter.ConnectionOwner, error) {
 	if s.calls.Add(1) <= s.failFor {
 		return nil, errProcessLookupUnavailable
 	}

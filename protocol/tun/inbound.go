@@ -1061,7 +1061,14 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 	}
 	//nolint:staticcheck
 	if options.InboundOptions != (option.InboundOptions{}) {
-		return nil, E.New("legacy inbound fields are deprecated in sing-box 1.11.0 and removed in sing-box 1.13.0, checkout migration: https://sing-box.sagernet.org/migration/#migrate-legacy-inbound-fields-to-rule-actions")
+		return nil, E.New("legacy inbound fields are deprecated in sing-box 1.11.0 and removed in sing-box 1.13.0, checkout migration: https://sing-box.sagernet.org/en/docs/migration/#migrate-legacy-inbound-fields-to-rule-actions")
+	}
+	if options.Stack != "" {
+		deprecated.Report(ctx, deprecated.OptionTunStack)
+	}
+	stack := options.Stack
+	if !tun.WithGVisor && (stack == "gvisor" || stack == "mixed") {
+		stack = ""
 	}
 	if options.Stack != "" {
 		deprecated.Report(ctx, deprecated.OptionTunStack)
@@ -1266,7 +1273,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		udpMapping:           tun.NATMapping(options.UDPMapping),
 		udpFiltering:         tun.NATFiltering(options.UDPFiltering),
 		udpNATMax:            options.UDPNATMax,
-		stack:                options.Stack,
+		stack:                stack,
 		platformInterface:    platformInterface,
 		usePlatformInterface: usePlatformInterface,
 		platformOptions:      common.PtrValueOrDefault(options.Platform),
@@ -1574,6 +1581,12 @@ func (t *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 			// applied here or a route_address_set would hand the platform the IPv6 routes the
 			// decision just removed. See appendRouteSetPrefixes.
 			appendRouteSetPrefixes(&tunOptions, routeAddressSet, routeExcludeAddressSet, t.entryIPv4Only)
+		}
+		if t.usePlatformAutoRedirect {
+			tunOptions.Inet4RouteAddress = nil
+			tunOptions.Inet6RouteAddress = nil
+			tunOptions.Inet4RouteExcludeAddress = nil
+			tunOptions.Inet6RouteExcludeAddress = nil
 		}
 		if t.usePlatformAutoRedirect {
 			tunOptions.Inet4RouteAddress = nil

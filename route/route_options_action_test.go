@@ -59,9 +59,8 @@ type routePolicySnapshot struct {
 	FallbackDelay             time.Duration
 	UDPDisableDomainUnmapping bool
 	UDPConnect                bool
-	TLSFragment               bool
+	TLSFragment               string
 	TLSFragmentFallbackDelay  time.Duration
-	TLSRecordFragment         bool
 	TLSSpoof                  string
 	TLSSpoofMethod            int
 	OriginDestinationIsSet    bool
@@ -80,9 +79,8 @@ func snapshotRoutePolicy(metadata *adapter.InboundContext) routePolicySnapshot {
 		FallbackDelay:             metadata.FallbackDelay,
 		UDPDisableDomainUnmapping: metadata.UDPDisableDomainUnmapping,
 		UDPConnect:                metadata.UDPConnect,
-		TLSFragment:               metadata.TLSFragment,
+		TLSFragment:               string(metadata.TLSFragment),
 		TLSFragmentFallbackDelay:  metadata.TLSFragmentFallbackDelay,
-		TLSRecordFragment:         metadata.TLSRecordFragment,
 		TLSSpoof:                  metadata.TLSSpoof,
 		TLSSpoofMethod:            int(metadata.TLSSpoofMethod),
 		OriginDestinationIsSet:    metadata.OriginDestination.IsValid(),
@@ -323,22 +321,16 @@ func TestPreMatchAndFullMatchAgreeOnEveryOption(t *testing.T) {
 			},
 		},
 		"TLSFragment": {
-			options: R.RuleActionRouteOptions{TLSFragment: true},
+			options: R.RuleActionRouteOptions{TLSFragment: C.TLSFragmentRecord},
 			verify: func(t *testing.T, snapshot routePolicySnapshot) {
-				require.True(t, snapshot.TLSFragment)
+				require.Equal(t, C.TLSFragmentRecord, snapshot.TLSFragment)
 			},
 		},
 		"TLSFragmentFallbackDelay": {
-			options: R.RuleActionRouteOptions{TLSFragment: true, TLSFragmentFallbackDelay: 100 * time.Millisecond},
+			options: R.RuleActionRouteOptions{TLSFragment: C.TLSFragmentSegment, TLSFragmentFallbackDelay: 100 * time.Millisecond},
 			verify: func(t *testing.T, snapshot routePolicySnapshot) {
 				require.Equal(t, 100*time.Millisecond, snapshot.TLSFragmentFallbackDelay,
 					"the delay only means anything alongside the fragment it follows")
-			},
-		},
-		"TLSRecordFragment": {
-			options: R.RuleActionRouteOptions{TLSRecordFragment: true},
-			verify: func(t *testing.T, snapshot routePolicySnapshot) {
-				require.True(t, snapshot.TLSRecordFragment)
 			},
 		},
 		"TLSSpoof": {
@@ -399,7 +391,7 @@ func TestPreMatchAndFullMatchAgreeOnCombinedOptions(t *testing.T) {
 		&R.RuleActionRouteOptions{OverridePort: 8443},
 		&R.RuleActionRouteOptions{
 			NetworkStrategy:     &networkStrategy,
-			TLSFragment:         true,
+			TLSFragment:         C.TLSFragmentSegment,
 			UDPConnect:          true,
 			FallbackNetworkType: []C.InterfaceType{C.InterfaceTypeCellular},
 		},
@@ -411,7 +403,7 @@ func TestPreMatchAndFullMatchAgreeOnCombinedOptions(t *testing.T) {
 	require.Equal(t, fullMatch, preMatch)
 	require.Equal(t, "10.0.0.1:8443", preMatch.Destination,
 		"the address from the first rule and the port from the second")
-	require.True(t, preMatch.TLSFragment)
+	require.Equal(t, C.TLSFragmentSegment, preMatch.TLSFragment)
 	require.True(t, preMatch.UDPConnect)
 }
 

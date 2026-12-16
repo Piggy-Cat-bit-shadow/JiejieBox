@@ -123,6 +123,17 @@ func collectRulePreferredBy(rule option.Rule, outbounds *[]string) {
 	}
 }
 
+func collectDNSRulePreferredBy(rule option.DNSRule, outbounds *[]string) {
+	switch rule.Type {
+	case C.RuleTypeDefault:
+		*outbounds = append(*outbounds, rule.DefaultOptions.PreferredBy...)
+	case C.RuleTypeLogical:
+		for _, subRule := range rule.LogicalOptions.Rules {
+			collectDNSRulePreferredBy(subRule, outbounds)
+		}
+	}
+}
+
 func collectRuleReferences(rules []option.Rule, mode string, outbounds *[]string, transports *[]string) (shadowed bool) {
 	for _, rule := range rules {
 		match := evaluateRule(rule, mode)
@@ -166,6 +177,7 @@ func collectDNSRuleReferences(rules []option.DNSRule, mode string, transports *[
 		if match == staticMatchNever {
 			continue
 		}
+		collectDNSRulePreferredBy(rule, outbounds)
 		*transports = appendDNSRuleTransports(*transports, rule)
 		var action option.DNSRuleAction
 		switch rule.Type {

@@ -15,7 +15,7 @@ type fakeProcessSearcher struct {
 	ownerCalls int
 }
 
-func (s *fakeProcessSearcher) FindProcessInfo(context.Context, string, netip.AddrPort, netip.AddrPort) (*adapter.ConnectionOwner, error) {
+func (s *fakeProcessSearcher) FindProcessInfo(context.Context, string, netip.AddrPort, netip.AddrPort, FindLevel) (*adapter.ConnectionOwner, error) {
 	s.fullCalls++
 	return &adapter.ConnectionOwner{UserId: 7}, nil
 }

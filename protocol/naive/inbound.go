@@ -200,6 +200,7 @@ func (n *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 			// Unset (0) means no timeout, preserving the previous behaviour.
 			ReadHeaderTimeout: n.limits.HeaderTimeout,
 		}
+		badhttp.ConfigureHTTP2(n.httpServer)
 		listener := net.Listener(tcpListener)
 		if n.tlsConfig != nil {
 			// The TCP listener gets its OWN ALPN view.
@@ -545,6 +546,10 @@ func (n *Inbound) http2Server() *http2.Server {
 }
 
 func (n *Inbound) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	if request.Method == http.MethodGet || request.Method == http.MethodHead {
+		http.NotFound(writer, request)
+		return
+	}
 	ctx := log.ContextWithNewID(request.Context())
 
 	// A Naive proxy request is, by definition, an authenticated HTTP CONNECT.

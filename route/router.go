@@ -61,11 +61,14 @@ type Router struct {
 	// reason: an active recorder counts every connection the userspace path opens, and a bypassed flow
 	// would never be counted - the same argument the connection-tracker refusal already makes, applied
 	// to the other accounting consumer. A bypass that silently loses statistics is not an optimisation.
-	powerReport       *powerreport.Manager
-	httpClientManager adapter.HTTPClientManager
-	rules             []adapter.Rule
-	needFindProcess   bool
-	needProcessPaths  bool
+	powerReport                   *powerreport.Manager
+	httpClientManager             adapter.HTTPClientManager
+	rules                         []adapter.Rule
+	staticFindProcessLevel        process.FindLevel
+	ruleSetFindProcessLevel       atomic.Uint32
+	ruleSetFindProcessLevelAccess sync.Mutex
+	needFindProcess               bool
+	needProcessPaths              bool
 	// deferredProcessPaths marks the configuration whose path rules may be completed on demand:
 	// the owner is resolved up front (cheap, from the socket table) and the /proc walk happens only
 	// when a rule that reads a path is actually reached. A rule-set reference cannot be deferred,
@@ -144,6 +147,13 @@ type dnsProcessPathCompleter interface {
 }
 
 func NewRouter(ctx context.Context, logFactory log.Factory, options option.RouteOptions, dnsOptions option.DNSOptions) *Router {
+	platformInterface := service.FromContext[adapter.PlatformInterface](ctx)
+	var findProcessLevel process.FindLevel
+	if options.FindProcess || hasRule(options.Rules, isProcessPathRule) || hasDNSRule(dnsOptions.Rules, isProcessPathDNSRule) {
+		findProcessLevel = process.FindLevelPath
+	} else if hasRule(options.Rules, isProcessOwnerRule) || hasDNSRule(dnsOptions.Rules, isProcessOwnerDNSRule) || C.IsAndroid && platformInterface != nil {
+		findProcessLevel = process.FindLevelOwner
+	}
 	// A rule-set document is remote and mutable, so it can carry process conditions this
 	// configuration never mentions; and the explicit find_process option asks for the process of
 	// every flow. Both keep the up-front full lookup. Everything else - a plain
@@ -165,29 +175,30 @@ func NewRouter(ctx context.Context, logFactory log.Factory, options option.Route
 		upfrontProcessNeed = processNeedPath
 	}
 	router := &Router{
-		ctx:                ctx,
-		logger:             logFactory.NewLogger("router"),
-		logFactory:         logFactory,
-		inbound:            service.FromContext[adapter.InboundManager](ctx),
-		outbound:           service.FromContext[adapter.OutboundManager](ctx),
-		dns:                service.FromContext[adapter.DNSRouter](ctx),
-		dnsTransport:       service.FromContext[adapter.DNSTransportManager](ctx),
-		connection:         service.FromContext[adapter.ConnectionManager](ctx),
-		powerGovernor:      service.FromContext[*power.Governor](ctx),
-		powerReport:        service.FromContext[*powerreport.Manager](ctx),
-		network:            service.FromContext[adapter.NetworkManager](ctx),
-		httpClientManager:  service.FromContext[adapter.HTTPClientManager](ctx),
-		rules:              make([]adapter.Rule, 0, len(options.Rules)),
-		ruleSetMap:         make(map[string]adapter.RuleSet),
-		needFindProcess:    hasRule(options.Rules, isProcessRule) || hasDNSRule(dnsOptions.Rules, isProcessDNSRule) || options.FindProcess,
-		needProcessPaths:   needProcessPaths,
-		upfrontProcessNeed: upfrontProcessNeed,
+		ctx:                    ctx,
+		logger:                 logFactory.NewLogger("router"),
+		logFactory:             logFactory,
+		inbound:                service.FromContext[adapter.InboundManager](ctx),
+		outbound:               service.FromContext[adapter.OutboundManager](ctx),
+		dns:                    service.FromContext[adapter.DNSRouter](ctx),
+		dnsTransport:           service.FromContext[adapter.DNSTransportManager](ctx),
+		connection:             service.FromContext[adapter.ConnectionManager](ctx),
+		powerGovernor:          service.FromContext[*power.Governor](ctx),
+		powerReport:            service.FromContext[*powerreport.Manager](ctx),
+		network:                service.FromContext[adapter.NetworkManager](ctx),
+		httpClientManager:      service.FromContext[adapter.HTTPClientManager](ctx),
+		rules:                  make([]adapter.Rule, 0, len(options.Rules)),
+		ruleSetMap:             make(map[string]adapter.RuleSet),
+		staticFindProcessLevel: findProcessLevel,
+		needFindProcess:        findProcessLevel != process.FindLevelNone,
+		needProcessPaths:       needProcessPaths,
+		upfrontProcessNeed:     upfrontProcessNeed,
 
 		deferredProcessPaths: deferredProcessPaths,
 		needFindNeighbor:     hasRule(options.Rules, isNeighborRule) || hasDNSRule(dnsOptions.Rules, isNeighborDNSRule) || hasLocalNeighborDNSServer(dnsOptions.Servers) || options.FindNeighbor,
 		leaseFiles:           options.DHCPLeaseFiles,
 		pauseManager:         service.FromContext[pause.Manager](ctx),
-		platformInterface:    service.FromContext[adapter.PlatformInterface](ctx),
+		platformInterface:    platformInterface,
 	}
 	// The DNS rule walk defers its path need to this layer, which owns the lookup and its cache.
 	// Installing the completer is what turns the deferral on; a DNS router without it keeps
@@ -318,18 +329,13 @@ func (r *Router) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 			scope.Add(r.ruleSetUpdater.Close)
 		}
 		r.network.Initialize(r.ruleSets)
-		needFindProcess := r.needFindProcess
 		for _, ruleSet := range r.ruleSets {
-			metadata := ruleSet.Metadata()
-			if metadata.ContainsProcessRule {
-				needFindProcess = true
-			}
+			ruleSet.RegisterCallback(func(adapter.RuleSet) {
+				r.updateRuleSetFindProcessLevel()
+			})
 		}
-		if C.IsAndroid && r.platformInterface != nil {
-			needFindProcess = true
-		}
-		r.needFindProcess = needFindProcess
-		if needFindProcess {
+		r.updateRuleSetFindProcessLevel()
+		if r.NeedFindProcess() {
 			if r.platformInterface != nil && r.platformInterface.UsePlatformConnectionOwnerFinder() {
 				r.processSearcher = newPlatformSearcher(r.platformInterface)
 			} else {
@@ -409,7 +415,28 @@ func (r *Router) SetFastPathPolicies(policies FastPathPolicies) {
 }
 
 func (r *Router) NeedFindProcess() bool {
-	return r.needFindProcess
+	return r.findProcessLevel() != process.FindLevelNone
+}
+
+func (r *Router) findProcessLevel() process.FindLevel {
+	return max(r.staticFindProcessLevel, process.FindLevel(r.ruleSetFindProcessLevel.Load()))
+}
+
+func (r *Router) updateRuleSetFindProcessLevel() {
+	r.ruleSetFindProcessLevelAccess.Lock()
+	defer r.ruleSetFindProcessLevelAccess.Unlock()
+	level := process.FindLevelNone
+	for _, ruleSet := range r.ruleSets {
+		metadata := ruleSet.Metadata()
+		if metadata.ContainsProcessPathRule {
+			level = process.FindLevelPath
+			break
+		}
+		if metadata.ContainsProcessOwnerRule {
+			level = process.FindLevelOwner
+		}
+	}
+	r.ruleSetFindProcessLevel.Store(uint32(level))
 }
 
 func (r *Router) NeedFindNeighbor() bool {

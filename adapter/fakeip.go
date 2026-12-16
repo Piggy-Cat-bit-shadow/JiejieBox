@@ -1,10 +1,6 @@
 package adapter
 
-import (
-	"net/netip"
-
-	"github.com/sagernet/sing/common/logger"
-)
+import "net/netip"
 
 type FakeIPStore interface {
 	SimpleLifecycle
@@ -49,7 +45,6 @@ type FakeIPStorage interface {
 	// hold mappings for.
 	FakeIPSaveMetadata(metadata *FakeIPMetadata) error
 	FakeIPStore(address netip.Addr, domain string) error
-	FakeIPStoreAsync(address netip.Addr, domain string, logger logger.Logger)
 	FakeIPLoad(address netip.Addr) (string, bool)
 	FakeIPLoadDomain(domain string, isIPv6 bool) (netip.Addr, bool)
 	// FakeIPRetireInterval records an interval this installation issued from and is now retiring, so a

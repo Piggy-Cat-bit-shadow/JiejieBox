@@ -77,6 +77,7 @@ func TestARealPassedFileDescriptorReportsEveryOwner(t *testing.T) {
 		N.NetworkTCP,
 		M.AddrPortFromNet(conn.LocalAddr()),
 		M.AddrPortFromNet(listener.Addr()),
+		FindLevelPath,
 	)
 	require.NoError(t, err, "the real /proc walk must resolve this socket")
 	require.EqualValues(t, os.Getuid(), info.UserId)

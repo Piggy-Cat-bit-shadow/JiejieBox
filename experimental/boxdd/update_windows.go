@@ -59,30 +59,10 @@ func isAcceptedInstallerProduct(productName string) bool {
 }
 
 func (d *Daemon) installUpdate(identity peerIdentity, installerPath string) (*InstallUpdateResponse, error) {
-	if installerPath == "" {
-		return nil, status.Error(codes.InvalidArgument, "missing update installer path")
-	}
 	platform := d.platform.(*windowsPlatformInterface)
-	platform.updateAccess.Lock()
-	if platform.updateInProgress {
-		platform.updateAccess.Unlock()
-		return nil, status.Error(codes.Aborted, "update installation is already in progress")
-	}
-	platform.updateInProgress = true
-	platform.updateAccess.Unlock()
-	started := false
-	defer func() {
-		if started {
-			return
-		}
-		platform.updateAccess.Lock()
-		platform.updateInProgress = false
-		platform.updateAccess.Unlock()
-	}()
-
-	installer, err := openLockedExecutable(installerPath)
+	result, err := platform.InstallUpdate(installerPath, identity.SessionID, platform.daemonSigner)
 	if err != nil {
-		return nil, E.Cause(err, "open update installer")
+		return nil, err
 	}
 	defer windows.CloseHandle(installer)
 	installerFinalPath, err := finalWindowsPath(installer)

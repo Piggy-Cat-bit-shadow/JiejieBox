@@ -704,6 +704,7 @@ func (s *Store) Create(domain string, isIPv6 bool) (netip.Addr, error) {
 		}
 		err := s.storage.FakeIPSaveMetadata(metadata)
 		if err != nil {
+			s.addressAccess.Unlock()
 			return netip.Addr{}, E.Cause(err, "save fakeip metadata")
 		}
 		s.reservedCount = reservedAddressCount

@@ -572,6 +572,17 @@ func (m *ConnectionManager) NewConnection(ctx context.Context, this N.Dialer, co
 		m.recordSetupFailure(ctx, metadata, err)
 		return
 	}
+	if metadata.TLSFragment != "" {
+		fragmentConn, fragmentErr := tlsfragment.NewConn(remoteConn, ctx, metadata.TLSFragment, metadata.TLSFragmentFallbackDelay)
+		if fragmentErr != nil {
+			fragmentErr = E.Cause(fragmentErr, "tls_fragment setup")
+			remoteConn.Close()
+			N.CloseOnHandshakeFailure(conn, onClose, fragmentErr)
+			m.logger.ErrorContext(ctx, fragmentErr)
+			return
+		}
+		remoteConn = fragmentConn
+	}
 	err = N.ReportConnHandshakeSuccess(conn, remoteConn)
 	if err != nil {
 		err = E.Cause(err, "report handshake success")
@@ -581,7 +592,7 @@ func (m *ConnectionManager) NewConnection(ctx context.Context, this N.Dialer, co
 		m.logger.ErrorContext(ctx, err)
 		return
 	}
-	if !metadata.TLSFragment && !metadata.TLSRecordFragment && metadata.TLSSpoof == "" {
+	if metadata.TLSFragment == "" && metadata.TLSSpoof == "" {
 		var spliced bool
 		spliced, err = m.spliceConnection(ctx, conn, remoteConn, onClose)
 		if err != nil {
@@ -600,9 +611,6 @@ func (m *ConnectionManager) NewConnection(ctx context.Context, this N.Dialer, co
 		// spliceConnection. It is recorded here so that every connection that reached the
 		// decision contributes exactly one outcome, whether or not the attempt was made.
 		m.tcpSpliceDiagnostics.recordOutcome(spliceReasonSkippedForTLSRewrite)
-	}
-	if metadata.TLSFragment || metadata.TLSRecordFragment {
-		remoteConn = tf.NewConn(remoteConn, ctx, metadata.TLSFragment, metadata.TLSRecordFragment, metadata.TLSFragmentFallbackDelay)
 	}
 	if metadata.TLSSpoof != "" {
 		spoofConn, spoofErr := tlsspoof.NewConn(remoteConn, metadata.TLSSpoofMethod, metadata.TLSSpoof)
@@ -1706,6 +1714,20 @@ func (c *trackedConn) Detach() {
 	}
 }
 
+func (c *trackedConn) SyscallConn() (syscall.RawConn, error) {
+	syscallConn, isSyscallConn := c.Conn.(syscall.Conn)
+	if !isSyscallConn {
+		return nil, os.ErrInvalid
+	}
+	return syscallConn.SyscallConn()
+}
+
+func (c *trackedConn) Detach() {
+	if c.socketOwner.detach() {
+		c.Conn.Close()
+	}
+}
+
 func (c *trackedConn) Close() error {
 	c.manager.access.Lock()
 	c.manager.connections.Remove(c.element)
@@ -1734,6 +1756,20 @@ type trackedPacketConn struct {
 	managedConnState
 	manager *ConnectionManager
 	element *list.Element[managedConn]
+}
+
+func (c *trackedPacketConn) SyscallConn() (syscall.RawConn, error) {
+	syscallConn, isSyscallConn := c.NetPacketConn.(syscall.Conn)
+	if !isSyscallConn {
+		return nil, os.ErrInvalid
+	}
+	return syscallConn.SyscallConn()
+}
+
+func (c *trackedPacketConn) Detach() {
+	if c.socketOwner.detach() {
+		c.NetPacketConn.Close()
+	}
 }
 
 func (c *trackedPacketConn) SyscallConn() (syscall.RawConn, error) {

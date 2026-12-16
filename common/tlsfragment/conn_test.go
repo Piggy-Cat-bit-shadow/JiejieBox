@@ -12,12 +12,16 @@ import (
 	"encoding/binary"
 	"math/big"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	tf "github.com/sagernet/sing-box/common/tlsfragment"
+	C "github.com/sagernet/sing-box/constant"
+	"github.com/sagernet/sing-box/option"
 
 	"github.com/stretchr/testify/require"
 )
@@ -77,9 +81,8 @@ const (
 // fragmentMode is one configuration of the wrapper's two switches, together with the shape the
 // ClientHello must leave in for it.
 type fragmentMode struct {
-	name        string
-	splitPacket bool
-	splitRecord bool
+	name   string
+	method option.TLSFragment
 
 	// writes is how many times the wrapper may call Write on the connection below it.
 	//
@@ -98,10 +101,9 @@ type fragmentMode struct {
 }
 
 var allFragmentModes = []fragmentMode{
-	{name: "off", splitPacket: false, splitRecord: false, writes: 1, pieces: 1, fragments: false},
-	{name: "packet", splitPacket: true, splitRecord: false, writes: 2, pieces: 2, fragments: true},
-	{name: "record", splitPacket: false, splitRecord: true, writes: 1, pieces: 2, fragments: true},
-	{name: "packet+record", splitPacket: true, splitRecord: true, writes: 2, pieces: 2, fragments: true},
+	{name: "off", method: "", writes: 1, pieces: 1, fragments: false},
+	{name: "segment", method: C.TLSFragmentSegment, writes: 2, pieces: 2, fragments: true},
+	{name: "record", method: C.TLSFragmentRecord, writes: 1, pieces: 2, fragments: true},
 }
 
 // observation is what one handshake left behind: the raw writes the wrapper issued, and the logical
@@ -198,8 +200,10 @@ func fragmentedClientHello(t *testing.T, mode fragmentMode) observation {
 		serverDone <- tls.Server(serverSide, serverConfig).Handshake()
 	}()
 
+	fragmentConn, err := tf.NewConn(recorder, context.Background(), mode.method, time.Millisecond)
+	require.NoError(t, err)
 	clientConn := tls.Client(
-		tf.NewConn(recorder, context.Background(), mode.splitPacket, mode.splitRecord, time.Millisecond),
+		fragmentConn,
 		clientConfig,
 	)
 	require.NoError(t, clientConn.Handshake())
@@ -248,7 +252,7 @@ func prefixWrites(writes [][]byte, n int) (prefix [][]byte, exact bool) {
 func observe(t *testing.T, mode fragmentMode, writes [][]byte) observation {
 	t.Helper()
 	require.NotEmpty(t, writes, "the handshake must have written the ClientHello")
-	if !mode.splitRecord {
+	if mode.method != C.TLSFragmentRecord {
 		require.GreaterOrEqual(t, len(writes[0]), recordHeaderLen, "the first write must carry a record header")
 		require.Equal(t, byte(handshakeContentType), writes[0][0], "the first flight must start with a handshake record")
 		flightLen := recordHeaderLen + int(binary.BigEndian.Uint16(writes[0][3:5]))
@@ -295,7 +299,7 @@ func observe(t *testing.T, mode fragmentMode, writes [][]byte) observation {
 // the length of the concatenated bodies. Without record mode the pieces already are the ClientHello.
 func reassembled(mode fragmentMode, seen observation) []byte {
 	stream := bytes.Join(seen.pieces, nil)
-	if !mode.splitRecord {
+	if mode.method != C.TLSFragmentRecord {
 		return stream
 	}
 	header := append([]byte(nil), seen.headers[0]...)
@@ -336,7 +340,7 @@ func assertFragmentBoundary(t *testing.T, mode fragmentMode, seen observation) {
 		firstLabel = testServerName[:dot]
 	}
 	offset := serverName.Index
-	if mode.splitRecord {
+	if mode.method == C.TLSFragmentRecord {
 		// Piece positions are handshake-body positions; the SNI index is a ClientHello position.
 		offset -= recordHeaderLen
 	}
@@ -436,10 +440,35 @@ func handshakeOverLoopbackTCP(t *testing.T, mode fragmentMode) {
 	require.True(t, isTCP, "the loopback dial must hand back a *net.TCPConn for the production branch")
 	require.NoError(t, tcpConn.SetDeadline(time.Now().Add(30*time.Second)))
 
+	fragmentConn, err := tf.NewConn(tcpConn, context.Background(), mode.method, 10*time.Millisecond)
+	require.NoError(t, err)
 	clientConn := tls.Client(
-		tf.NewConn(tcpConn, context.Background(), mode.splitPacket, mode.splitRecord, 10*time.Millisecond),
+		fragmentConn,
 		clientConfig,
 	)
 	require.NoError(t, clientConn.Handshake())
 	require.NoError(t, <-serverDone, "the loopback TLS server must accept the fragmented ClientHello")
+}
+
+func TestTLSFragment(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewUnstartedServer(http.NotFoundHandler())
+	server.TLS = &tls.Config{CurvePreferences: []tls.CurveID{tls.CurveP384}}
+	server.StartTLS()
+	defer server.Close()
+	config := server.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	config.ServerName = "example.com"
+	for _, method := range []option.TLSFragment{C.TLSFragmentSegment, C.TLSFragmentDisorder, C.TLSFragmentRecord} {
+		t.Run(string(method), func(t *testing.T) {
+			conn, err := net.Dial("tcp", server.Listener.Addr().String())
+			require.NoError(t, err)
+			defer conn.Close()
+			require.NoError(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
+			fragmentConn, err := tf.NewConn(conn, t.Context(), method, time.Millisecond)
+			require.NoError(t, err)
+			client := tls.Client(fragmentConn, config)
+			require.NoError(t, client.HandshakeContext(t.Context()))
+			require.NoError(t, client.Close())
+		})
+	}
 }

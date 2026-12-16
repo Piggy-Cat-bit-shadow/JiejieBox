@@ -359,6 +359,7 @@ func (s *StartedService) newInstance(ctx context.Context, options option.Options
 	i.endpointManager = service.FromContext[adapter.EndpointManager](ctx)
 	i.providerManager = service.FromContext[adapter.ProviderManager](ctx)
 	i.logFactory = boxInstance.LogFactory()
+	s.updateDefaultLogLevel(i.logFactory.Level())
 	return i, nil
 }
 

@@ -37,7 +37,6 @@ import (
 
 	mDNS "github.com/miekg/dns"
 	"go4.org/netipx"
-	"golang.org/x/net/http2"
 )
 
 func RegistryTransport(registry *dns.TransportRegistry) {
@@ -252,7 +251,7 @@ func (t *DNSTransport) createResolver(resolverScope *adapter.Scope, directDialer
 			}
 			tlsConfig, err := tls.NewClient(t.ctx, t.logger, serverAddr.AddrString(), option.OutboundTLSOptions{
 				Enabled: true,
-				ALPN:    []string{http2.NextProtoTLS, "http/1.1"},
+				ALPN:    []string{"h2", "http/1.1"},
 			})
 			if err != nil {
 				return nil, E.Cause(err, "create TLS config for resolver ", resolver.Addr)
@@ -316,6 +315,18 @@ func buildRoutePrefixes(routeConfig *router.Config) []netip.Prefix {
 
 func (t *DNSTransport) Raw() bool {
 	return true
+}
+
+func (t *DNSTransport) ServerAddresses() []netip.Addr {
+	t.access.RLock()
+	defer t.access.RUnlock()
+	return t.serverAddresses
+}
+
+func (t *DNSTransport) SearchDomains() []string {
+	t.access.RLock()
+	defer t.access.RUnlock()
+	return t.domains.searchDomains
 }
 
 func (t *DNSTransport) PreferredDomain(domain string) bool {
@@ -635,4 +646,7 @@ func (t *DNSTransport) routePrefixesSnapshot() []netip.Prefix {
 	return append([]netip.Prefix(nil), t.routePrefixes...)
 }
 
-var _ adapter.DNSTransport = (*DNSTransport)(nil)
+var (
+	_ adapter.DNSTransportWithPreferredDomain = (*DNSTransport)(nil)
+	_ adapter.DNSTransportWithConfiguration   = (*DNSTransport)(nil)
+)

@@ -24,6 +24,8 @@ import (
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/contrab/freelru"
 	"github.com/sagernet/sing/contrab/maphash"
+
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -52,6 +54,8 @@ type linuxSearcher struct {
 	logger           log.ContextLogger
 	packageManager   tun.PackageManager
 	diagConns        [4]*socketDiagConn
+	euid             uint32
+	crossUserAccess  bool
 	processPathCache *freelru.Cache[uint32, *uidProcessPaths]
 	// processMissCache holds (scanUID, inode) tuples a walk did not find, with a
 	// shorter lifetime than the snapshot it was derived from.
@@ -107,6 +111,8 @@ func NewSearcher(config Config) (Searcher, error) {
 	searcher := &linuxSearcher{
 		logger:           config.Logger,
 		packageManager:   config.PackageManager,
+		euid:             uint32(os.Geteuid()),
+		crossUserAccess:  hasCrossUserProcessAccess(),
 		processPathCache: processPathCache,
 		processMissCache: processMissCache,
 		scans:            make(map[uint32]*processPathsScan),
@@ -122,6 +128,15 @@ func NewSearcher(config Config) (Searcher, error) {
 		}
 	}
 	return searcher, nil
+}
+
+func hasCrossUserProcessAccess() bool {
+	header := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
+	var data [2]unix.CapUserData
+	if unix.Capget(&header, &data[0]) != nil {
+		return false
+	}
+	return data[0].Effective&(1<<unix.CAP_SYS_PTRACE) != 0
 }
 
 func (s *linuxSearcher) ResetCache() {
@@ -152,7 +167,7 @@ func (s *linuxSearcher) Close() error {
 	return E.Errors(errs...)
 }
 
-func (s *linuxSearcher) FindProcessInfo(ctx context.Context, network string, source netip.AddrPort, destination netip.AddrPort) (*adapter.ConnectionOwner, error) {
+func (s *linuxSearcher) FindProcessInfo(ctx context.Context, network string, source netip.AddrPort, destination netip.AddrPort, level FindLevel) (*adapter.ConnectionOwner, error) {
 	inode, uid, err := s.resolveSocketByNetlink(network, source, destination)
 	if err != nil {
 		return nil, err
@@ -160,21 +175,23 @@ func (s *linuxSearcher) FindProcessInfo(ctx context.Context, network string, sou
 	processInfo := &adapter.ConnectionOwner{
 		UserId: int32(uid),
 	}
-	processPaths, err := s.findProcessPaths(inode, uid)
-	if err != nil {
-		s.logger.DebugContext(ctx, "find process path: ", err)
-	} else if C.IsAndroid {
-		// netd chowns the DNS sockets it opens for an app to the app's uid, so the owner is
-		// resolvable without the app_process wrapper. Reporting the wrapper as the process path
-		// made the Android client look for a package that does not exist.
-		processPaths = common.Filter(processPaths, func(path string) bool {
-			return !strings.HasPrefix(path, "/system/bin/app_process")
-		})
-		if len(processPaths) > 0 {
+	if level >= FindLevelPath {
+		processPaths, err := s.findProcessPaths(inode, uid)
+		if err != nil {
+			s.logger.DebugContext(ctx, "find process path: ", err)
+		} else if C.IsAndroid {
+			// netd chowns the DNS sockets it opens for an app to the app's uid, so the owner is
+			// resolvable without the app_process wrapper. Reporting the wrapper as the process path
+			// made the Android client look for a package that does not exist.
+			processPaths = common.Filter(processPaths, func(path string) bool {
+				return !strings.HasPrefix(path, "/system/bin/app_process")
+			})
+			if len(processPaths) > 0 {
+				processInfo.ProcessPaths = processPaths
+			}
+		} else {
 			processInfo.ProcessPaths = processPaths
 		}
-	} else {
-		processInfo.ProcessPaths = processPaths
 	}
 	if s.packageManager != nil {
 		appID := uid % 100000
@@ -239,6 +256,9 @@ func (s *linuxSearcher) resolveSocketByNetlink(network string, source netip.Addr
 // only appears under a scan of all users. On Android, netd chowns the DNS
 // sockets it opens on behalf of an app to the app's uid.
 func (s *linuxSearcher) findProcessPaths(targetInode, uid uint32) ([]string, error) {
+	if !s.crossUserAccess && uid != s.euid {
+		return nil, E.New("missing CAP_SYS_PTRACE to inspect processes of uid ", uid)
+	}
 	scanUIDs := []uint32{uid}
 	if !C.IsAndroid {
 		scanUIDs = append(scanUIDs, processPathsAllUsers)

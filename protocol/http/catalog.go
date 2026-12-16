@@ -204,7 +204,7 @@ func catalogEligible(ctx context.Context, options *option.HTTPOutboundOptions) b
 			tlsOptions.CipherSuites != nil || tlsOptions.CurvePreferences != nil {
 			return false
 		}
-		if tlsOptions.Fragment || tlsOptions.FragmentFallbackDelay != 0 || tlsOptions.RecordFragment ||
+		if tlsOptions.Fragment != "" || tlsOptions.FragmentFallbackDelay != 0 ||
 			tlsOptions.Spoof != "" || tlsOptions.SpoofMethod != "" {
 			return false
 		}

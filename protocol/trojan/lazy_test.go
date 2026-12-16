@@ -446,7 +446,7 @@ func TestLazyFallsBackForUnsupportedShapes(t *testing.T) {
 		"ech":              func(o *option.TrojanOutboundOptions) { o.TLS.ECH = &option.OutboundECHOptions{Enabled: true} },
 		"certificate-path": func(o *option.TrojanOutboundOptions) { o.TLS.CertificatePath = "ca.pem" },
 		"min-version":      func(o *option.TrojanOutboundOptions) { o.TLS.MinVersion = "1.3" },
-		"fragment":         func(o *option.TrojanOutboundOptions) { o.TLS.Fragment = true },
+		"fragment":         func(o *option.TrojanOutboundOptions) { o.TLS.Fragment = C.TLSFragmentSegment },
 		"ktls":             func(o *option.TrojanOutboundOptions) { o.TLS.KernelTx = true },
 		"tls-disabled":     func(o *option.TrojanOutboundOptions) { o.TLS.Enabled = false },
 		"detour":           func(o *option.TrojanOutboundOptions) { o.Detour = "proxy" },
