@@ -466,11 +466,13 @@ DNS 客户端的 `Start` 尚未完成时，就通过同一个 client 解析自�
 
 ### A24 — HTTP 客户端回退在 Close 后不得再开新腿，未交给 transport 的 body 恰好释放一次（HTTP client fallback must not open a leg after Close, and an unhanded request body is released exactly once）
 
-`http3FallbackTransport`/`http2FallbackTransport` 的 `Close` 之后，任一入口（含早退分支、Cordone、
-retry、H2 fallback 与权限降级）不得再开新的 TCP/QUIC 腿；`Close` 不等待已进入的拨号，但之后观察到的
-路径被 `closed`/`closeAwareDialer` 拒绝。`h2FallbackRoundTrip` 的 closed 分支释放未读 body；
-`closeOnceRequestBody` 保证 fallback 错误路径与 HTTP/2 transport 错误路径对底层 body 至多一次 Close。
-（严格口径的既有残余见 `modules/http-client-fallback.md` 0.1.64 节。）
+目标是 `http3FallbackTransport`/`http2FallbackTransport` 的 `Close` 之后，任一入口（含早退分支、
+Cordone、retry、H2 fallback 与权限降级）不再开新的 TCP/QUIC 腿，且未交给 transport 的 body 恰好释放
+一次。已验证的实现范围：回退入口和拨号入口观察到 `closed` 后拒绝新工作，`Close` 不等待关闭前已进入的
+拨号（它仍可完成）；`h2FallbackRoundTrip` 的 closed 分支释放未读 body；`closeOnceRequestBody` 让
+fallback 错误路径与 HTTP/2 transport 错误路径对底层 body 至多一次 Close。**已知残余**：
+`cloneRequestForRetry` 的 `GetBody` 失败路径仍不释放原始 body；H3 并行尝试期间 H2 再降级到 HTTP/1.1
+的请求体释放仍是既有遗漏（见 `modules/http-client-fallback.md` 0.1.64 节与版本页 §7）。
 
 * **原因：** 关闭/重载后新开腿会留下无处回收的连接；HTTP/2 transport 会先关闭请求 body 再返回错误，
   无 `sync.Once` 会双重 Close；未读 body 泄漏违反 body 所有权。

@@ -4,6 +4,31 @@
 
 [当前配置](docs/FORK-CONFIGURATION.md) · [版本索引与未发布标签](KNOWLEDGE/releases/README.md) · [早期详细记录](docs/archive/2026-10-dev-cycle/CHANGELOG-DETAIL-2026-11-01.md)
 
+## [v0.1.64](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.64) — 2026-12-16
+
+### 概览
+
+0.1.64 主要修复了服务关闭和重载时的资源清理，也补齐了 TUN 分流配置下的 DNS 地址传递。
+
+### 用户可见变化
+
+- HTTP 回退链在关闭后拒绝新请求，并阻止已观察到关闭的 HTTP/2 请求继续降到 HTTP/1.1。请求尚未交给传输层就因关闭被拒绝时，已覆盖的路径会归还请求体，避免泄漏或重复关闭。关闭前已经进入的拨号仍可结束。
+- libbox 为默认接口监听器的每次注册分配稳定身份。Android 注销时能找到正确的注册并释放引用。已关闭的监听器会拒绝迟到的网络回调，同一个实例只能启动一次。
+- TUN 使用 `auto_route: false` 且显式设置了非 `disabled` 的 `dns_mode` 时，libbox 现在也会向平台提供 DNS 服务器地址。桌面独立调用结束时只清理自己持有的连接，避免误关后来建立的连接。
+- MASQUE CONNECT-IP 写回时优先使用能保留认证用户身份的接口，避免有此能力的宿主仍把流量当作匿名流量写回。iOS Hako 首页也恢复了上传、下载、状态与连接卡片的样式。
+
+### 升级与配置
+
+没有新增配置字段或变更默认值，Go 依赖版本也没有变化。SFA 新增 `auto_redirect` 决策和启动日志，原优先级照旧。App 提供覆盖设置时，以 app 开关为准，实际启用仍要求 `auto_route: true`。
+
+Android 客户端与内核 AAR 需要配套升级。本版客户端为 0.1.64，构建号 752。自行集成时请使用同版 AAR 和生成绑定。
+
+### 下载与验证
+
+本版公开发布包含 11 项附件，含 Android 双 ABI APK、Apple Libbox 和 iOS 自签包，无 macOS DMG。Satelite 与 TestFlight 的 0.1.64 分发待回读。
+
+本版已有构建和回归测试证据。真机网络切换、安装运行、协议对端互通和 HTTP 真实网络并发关闭仍待验证。`GetBody` 失败时的请求体清理，以及 H3 并行尝试期间转 H2 再降到 HTTP/1.1 的请求体释放，仍是已知余项。
+
 ## [v0.1.63](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.63) — 2026-12-15
 
 本次更新涉及 **5 个仓库，共 155 个新增提交**。

@@ -25,8 +25,8 @@ v0.1.64 最终 pin 以 `v0.1.64^{}` 的锁回读为准。
 
 `nested`：`clients/desktop/dashboard` = `455285d09f7bd99a9e5ca8b7c1fc983a4b13cfdb`（未动）。
 
-- **Apple**：0.1.63 的 `a813014` 之上 `b341b08` 只改 `HakoHomeView.swift`（恢复 Hako 首页
-  配对口令卡表面）；`scripts/ci/check-libbox-abi.sh --client-root clients/apple --skip-pin` 通过，
+- **Apple**：0.1.63 的 `a813014` 之上 `b341b08` 只改 `HakoHomeView.swift`（恢复 iOS Hako 首页
+  上传、下载、状态与连接卡片的 `DashboardCardView` 样式）；`scripts/ci/check-libbox-abi.sh --client-root clients/apple --skip-pin` 通过，
   client-apple 编译/ABI 验证 run `49770283469` success（macOS + iOS unsigned 构建，ABI probe；
   Apple 单测未跑）。该 run 在 release-prep 候选 `c08c451f1` 上执行，pin 与最终候选相同。
 - **Android**：`5f5ffb3` → `368b651`，核心修复是 `d34824b` 按 core `Identity()` 维护监听者
