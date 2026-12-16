@@ -29,7 +29,7 @@
 | `github.com/sagernet/cronet-go` | `956013155a1e` | 0.1.63 继续消费（受控代次复用，29 个原生归档与根模块同一提交） |
 | `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin，`go_modules` 的第二条 |
 | `clients/apple` | `a81301467058ff33317c03090b39a3467e5e3bed` | 0.1.63 sing-ffi/SwiftPM 迁移（e4f7ea6）+ 上游 Perception/Swift 编译修复、Hako 测试依赖修复（d650610）及 iOS SFI Bindable 包装修复（a813014）；保留 JiejieBox 身份/underAppStore/自签配置；macOS 无签名 DMG Xcode 构建 run 49612257828 通过，Apple 单测套件 run 49614038141 通过，iOS 编译在 run 49620032435 通过（artifact 校验脚本 SIGPIPE 修复后由发布链复验） |
-| `clients/android` | `d34824bc388417e5865d052b37f6e0ed4e2ed162` | 0.1.63 候选：sing-ffi 稳定注册身份（Go `InterfaceUpdateListener.Identity` + Android ID-keyed 注册/所有权回归）；新双 ABI AAR 锁（ARM64 run 49729580694 / x86_64 run 49729608881，内核 `49c41b62c`）；本地 debug 编译、6 项监听者单测与 AAR provenance gate 通过 |
+| `clients/android` | `94dfc439e39414cca78f17fa3d4d8cbf2bb3bdff` | 0.1.63 候选：客户端锁指向内核 `a028b82f1d` 重建的双 ABI AAR（ARM64 run 49742258759 / x86_64 run 49742270278），保留 sing-ffi 稳定注册身份；本轮新增 SFA auto_redirect 诊断日志与 H3→H2/MASQUE 所有权修复 |
 | `clients/desktop` | `27b10746eced24458814d0bd39434f1c449a8d17` | 0.1.63 未改（fork 安装器/发布定制保留）；policy=report |
 
 `nested`：`clients/desktop/dashboard` = `455285d09f7bd99a9e5ca8b7c1fc983a4b13cfdb`。
