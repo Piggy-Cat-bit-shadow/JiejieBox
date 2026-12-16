@@ -7,7 +7,7 @@
 | | |
 |---|---|
 | 版本 | `release/JIEJIE_VERSION` = `0.1.65`，`release/source-lock.json` 的 `release_version` 同值 |
-| 发布身份 | **`v0.1.65` 已公开**：annotated tag `7e1732791e8f7c649a5fbb6aeba5f8e4640b9856` → 剥离 `569dcc2f187355c4b4672907f7267d04d65b7020`；发布时间 2026-12-16T19:08:19Z，11 项附件、无 DMG、`SHA256SUMS` 1,035 B；正文由 Codex 依据知识库撰写并回填；回读 `gh release view v0.1.65 --json assets,publishedAt,body` |
+| 发布身份 | **`v0.1.65` 已公开**：annotated tag `7e1732791e8f7c649a5fbb6aeba5f8e4640b9856` → 剥离 `569dcc2f187355c4b4672907f7267d04d65b7020`；发布时间 2026-12-16T19:08:19Z，11 项附件、无 DMG、`SHA256SUMS` 1,035 B；正文经 Codex 起草后由用户重写并回填（4 仓 38 口径）；回读 `gh release view v0.1.65 --json assets,publishedAt,body` |
 | pin 来源 | `release/source-lock.json`：`go_modules` 10 条 + `clients` 3 条 = **13 条**；`nested` 的 `clients/desktop/dashboard` 单列在下表之后 |
 | 校准范围 | 2026-12-16 任务范围：iPhone 自签配置导入（副本模式/沙盒暂存/安全读取）、Hako UI 接线与全面审计修复、三轮 Codex 复审修复（测速连接代次、展开身份与确认回退、暂存退出/保存/换选清理）、Android 客户端 0.1.65/753 锁与双 ABI AAR 绑定；10 个 Go pin 与 0.1.64 相同；Apple pin `7931887adec1`，Android pin `f58052134250`（0.1.65/753）；168 行内容完整性仍为 `CONTENT-COMPLETE=NO` |
 | 知识库目标 | 内核 `0.1.65` 发布树与 `testing` 当前消费；客户端消费以本表与 `release/source-lock.json` 为准；真机 `IOS-FI-01`/`IOS-FI-04` 保持 `NEEDS_DEVICE` |

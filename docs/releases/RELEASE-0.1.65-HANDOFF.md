@@ -17,7 +17,7 @@
 | 公开状态 | 非 draft、非 prerelease，`published_at=2026-12-16T19:08:19Z`，11 项附件、无 DMG |
 | `Kernel release` 运行 | **`49871963508` attempt 2**（`head_sha=569dcc2f`，success；成功 job 复用，仅重试失败 job；`freeze`→`stage`→`publish` 全绿） |
 | 公开附件 | 4 个 sing-box tarball、Apple Libbox、iOS 自签 IPA、Windows x64 安装器、两个 SFA APK、version metadata、`SHA256SUMS`（1,035 B） |
-| Release 正文 | Codex 依据完成任务范围知识库撰写更新日志草案，DSH 填入 Release 正文并写入 `CHANGELOG.md`（UTC 日期 2026-12-16，非空 1,167 字符已回读，两份同文） |
+| Release 正文 | Codex 起草后由用户重写（UTC 日期 2026-12-16，4 仓 38 个新增提交口径，非空 1,797 字符已回读），并同步写入 `CHANGELOG.md`；两份同文，本窗口不再改动更新日志 |
 | 批准记录 | `release-approval/v0.1.65` annotated object `3551c9ddb460e8acc253478667cc5a3267c287c4` → `569dcc2f`；`source_lock_blob=68e988cb8c99715496077ea8b2c273eee849ac8f`；review_source 记录 Codex `IOS-FI-20261216-06` 通过（turn `01a28016-9cb5-7cf2-8f1e-74dfb2a63f18`）与用户明确批准在 `IOS-FI-01`/`IOS-FI-04` 保持 `NEEDS_DEVICE` 边界下发布；证据 `verify.yml` `49861490304`、`release-contract-verify.yml` `49861490239`、`native-macos.yml` `49861545057` 均 success |
 
 发布前置与证据链：
@@ -61,7 +61,7 @@
 
 ## 五、知识库刷新与发布稿
 
-- 更新日志正文由 Codex 撰写（3 仓 37 个新增提交口径，UTC 日期 2026-12-16），已同步写入公开 Release 正文与根 `CHANGELOG.md`；旧日志/旧版本页未改。
+- 更新日志先由 Codex 起草，最终由用户重写为 4 仓 38 个新增提交口径并同步写入公开 Release 正文与根 `CHANGELOG.md`（UTC 日期 2026-12-16）；旧日志/旧版本页未改，本窗口未再改写更新日志。
 - 版本页 `KNOWLEDGE/releases/v0.1.65.md`、`KNOWLEDGE/modules/ci-release.md` 的 `v0.1.65 发布事实` 块、`KNOWLEDGE/releases/README.md` 索引行、`KNOWLEDGE/README.md` 公开版/验收快照、`KNOWLEDGE/BASELINE.md` 的 0.1.65 入口、本交接均已更新；Apple 与父仓任务范围知识在此前已随修复/复审提交更新。
-- 修复与发布输入由 Codex 多轮审核通过（最终 `IOS-FI-20261216-06` 技术签收）；用户明确批准设备项范围与正式发布；待本轮文档提交后运行 `check-knowledge-facts.py`、`check-release-pages.py`、`git diff --check` 自检。
-- 发布结果：内核公开、SFA APK 公开、Satelite 公开、iOS/macOS TestFlight 上传层成功（ASC 处理与测试组未回读）；真机项 `IOS-FI-01`/`IOS-FI-04` 保持 `NEEDS_DEVICE`，`IOS-FI-05` 正式发布链完成，仅留上述外部回读/真机缺口。
+- 修复与发布输入由 Codex 多轮审核通过（`IOS-FI-20261216-06` 技术签收、`-07` 发布结果审核）；用户明确批准设备项范围与正式发布；文档提交前本地 `check-knowledge-facts.py`、`check-release-pages.py`、`git diff --check` 均 PASS。
+- 发布结果：内核、SFA、Satelite 已公开，iOS/macOS TestFlight 双平台已上传，**待 App Store Connect 回读处理完成与内部测试组可用性**；真机项 `IOS-FI-01`/`IOS-FI-04` 保持 `NEEDS_DEVICE`（用户已批准该边界发布）；`IOS-FI-05` 暂不结案，等待上述 ASC 两项回读后归档。
