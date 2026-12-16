@@ -1,12 +1,12 @@
 # JiejieBox 更新日志
 
-按 GitHub 正式发布时间倒序排列，日期采用 UTC。每版与上一公开正式版比较。主仓统计包含合并带入的历史，Go 依赖统计覆盖[项目跟踪的仓库](FORK_REPOSITORIES.md)，各模块按实际消费版本比较，同仓新增提交取并集，Cronet 包括根模块、聚合包和原生库。客户端与内嵌 Dashboard 分列，均统计新端独有提交。
+按正式发布时间倒序排列，日期采用 UTC。统计与上一正式版相比有新增提交的仓库，包含主仓、依赖和客户端，同仓提交去重。
 
 [当前配置](docs/FORK-CONFIGURATION.md) · [版本索引与未发布标签](KNOWLEDGE/releases/README.md) · [早期详细记录](docs/archive/2026-10-dev-cycle/CHANGELOG-DETAIL-2026-11-01.md)
 
 ## [v0.1.63](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.63) — 2026-12-15
 
-> 主仓 39 个提交 · Go 依赖无 pin 变化 · Android 53 · Apple 50 · Desktop 8 · Dashboard 5
+本次更新涉及 **5 个仓库，共 155 个新增提交**。
 
 ### libbox 与客户端升级
 
@@ -23,7 +23,7 @@
 
 ## [v0.1.62](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.62) — 2026-12-15
 
-> 主仓 244 个提交 · Go 依赖 4 仓，新增侧共 134 个独有提交 · Android 4
+本次更新涉及 **6 个仓库，共 382 个新增提交**。
 
 ### VPN、认证与路由
 
@@ -39,7 +39,7 @@
 
 ## [v0.1.61](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.61) — 2026-12-13
 
-> 主仓 588 个提交 · Go 依赖 4 仓，新增侧共 302 个独有提交 · Android 32 · Apple 3
+本次更新涉及 **7 个仓库，共 925 个新增提交**。
 
 ### 连接与转发
 
@@ -55,7 +55,7 @@
 
 ## [v0.1.60](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.60) — 2026-12-09
 
-> 主仓 706 个提交 · Go 依赖 9 仓，新增侧共 635 个独有提交 · Android 33 · Apple 26 · Desktop 5
+本次更新涉及 **13 个仓库，共 1405 个新增提交**。
 
 ### 上传与隧道
 
@@ -81,7 +81,7 @@
 
 ## [v0.1.59](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.59) — 2026-12-02
 
-> 主仓 149 个提交 · Go 依赖无 pin 变化
+本次更新涉及 **1 个仓库，共 149 个新增提交**。
 
 ### 配置兼容
 
@@ -100,7 +100,7 @@
 
 ## [v0.1.58](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.58) — 2026-12-01
 
-> 主仓 51 个提交 · Go 依赖 3 仓，新增侧共 15 个独有提交
+本次更新涉及 **4 个仓库，共 66 个新增提交**。
 
 ### DNS 启动与服务停止
 
@@ -111,7 +111,7 @@
 
 ## [v0.1.57](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.57) — 2026-11-29
 
-> 主仓 270 个提交 · Go 依赖 4 仓，新增侧共 19 个独有提交
+本次更新涉及 **5 个仓库，共 289 个新增提交**。
 
 ### 路由与 FakeIP
 
@@ -126,7 +126,7 @@
 
 ## [v0.1.56](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.56) — 2026-11-28
 
-> 主仓 198 个提交 · Go 依赖 5 仓，新增侧共 70 个独有提交 · Apple 2 · Desktop 3 · Dashboard 2
+本次更新涉及 **9 个仓库，共 275 个新增提交**。
 
 ### 内存回收与隧道恢复
 
@@ -140,7 +140,7 @@
 
 ## [v0.1.55](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.55) — 2026-11-20
 
-> 主仓 52 个提交 · Go 依赖 1 仓，新增侧共 3 个独有提交 · Apple 1 · Desktop 1
+本次更新涉及 **4 个仓库，共 57 个新增提交**。
 
 ### 连接复用与证书更新
 
@@ -151,7 +151,7 @@
 
 ## [v0.1.54](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.54) — 2026-11-19
 
-> 主仓 70 个提交 · Go 依赖 1 仓，新增侧共 2 个独有提交
+本次更新涉及 **2 个仓库，共 72 个新增提交**。
 
 ### FakeIP 地址安全
 
@@ -169,7 +169,7 @@
 
 ## [v0.1.53](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.53) — 2026-11-18
 
-> 主仓 29 个提交 · Go 依赖无 pin 变化
+本次更新涉及 **1 个仓库，共 29 个新增提交**。
 
 ### iOS 稳定性
 
@@ -188,7 +188,7 @@
 
 ## [v0.1.52](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.52) — 2026-11-17
 
-> 主仓 19 个提交 · Go 依赖 8 仓，新增侧共 27 个独有提交
+本次更新涉及 **9 个仓库，共 46 个新增提交**。
 
 ### 自行构建与传输兼容
 
@@ -200,7 +200,7 @@
 
 ## [v0.1.51](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.51) — 2026-11-15
 
-> 主仓 21 个提交 · Go 依赖无 pin 变化 · Apple 1
+本次更新涉及 **2 个仓库，共 22 个新增提交**。
 
 ### TrustTunnel 断流恢复
 
@@ -215,7 +215,7 @@
 
 ## [v0.1.50](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.50) — 2026-11-14
 
-> 主仓 89 个提交 · Go 依赖 4 仓，新增侧共 8 个独有提交 · Apple 27 · Desktop 1 · Dashboard 1
+本次更新涉及 **8 个仓库，共 126 个新增提交**。
 
 ### 日志默认值
 
@@ -225,7 +225,7 @@
 
 ## [v0.1.49](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.49) — 2026-11-14
 
-> 主仓 6 个提交 · Go 依赖 1 仓，新增侧共 3 个独有提交 · Apple 2
+本次更新涉及 **3 个仓库，共 11 个新增提交**。
 
 ### Apple 远程配置
 
@@ -235,7 +235,7 @@
 
 ## [v0.1.48](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.48) — 2026-11-14
 
-> 主仓 56 个提交 · Go 依赖 2 仓，新增侧共 7 个独有提交
+本次更新涉及 **3 个仓库，共 63 个新增提交**。
 
 ### 并发建连与 QUIC
 
@@ -248,7 +248,7 @@
 
 ## [v0.1.47](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.47) — 2026-11-13
 
-> 主仓 24 个提交 · Go 依赖无 pin 变化
+本次更新涉及 **1 个仓库，共 24 个新增提交**。
 
 ### 移动端协议支持
 
@@ -262,7 +262,7 @@
 
 ## [v0.1.46](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.46) — 2026-11-13
 
-> 主仓 14 个提交 · Go 依赖无 pin 变化
+本次更新涉及 **1 个仓库，共 14 个新增提交**。
 
 ### TrustTunnel 回退
 
@@ -273,7 +273,7 @@
 
 ## [v0.1.45](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.45) — 2026-11-13
 
-> 主仓 818 个提交 · Go 依赖 8 仓，新增侧共 152 个独有提交 · Android 7 · Apple 45 · Desktop 13 · Dashboard 11
+本次更新涉及 **13 个仓库，共 1046 个新增提交**。
 
 ### 新协议与传输
 
@@ -301,7 +301,7 @@
 
 ## [v0.1.44](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.44) — 2026-11-07
 
-> 主仓 17 个提交 · Go 依赖无 pin 变化 · Apple 1
+本次更新涉及 **2 个仓库，共 18 个新增提交**。
 
 ### 订阅更新与链式代理
 
@@ -312,7 +312,7 @@
 
 ## [v0.1.43](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.43) — 2026-11-07
 
-> 主仓 8 个提交 · Go 依赖无 pin 变化
+本次更新涉及 **1 个仓库，共 8 个新增提交**。
 
 ### 外部订阅
 
@@ -323,7 +323,7 @@
 
 ## [v0.1.42](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.42) — 2026-11-07
 
-> 主仓 18 个提交 · Go 依赖无 pin 变化 · Apple 17
+本次更新涉及 **2 个仓库，共 35 个新增提交**。
 
 ### Apple 配置与版本识别
 
@@ -333,7 +333,7 @@
 
 ## [v0.1.39](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.39) — 2026-11-05
 
-> 主仓 157 个提交 · Go 依赖 2 仓，新增侧共 63 个独有提交 · Apple 17
+本次更新涉及 **4 个仓库，共 237 个新增提交**。
 
 ### iOS 安装与本地回环
 
@@ -351,7 +351,7 @@
 
 ## [v0.1.37](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.37) — 2026-11-02
 
-> 主仓 44 个提交 · Go 依赖 2 仓，新增侧共 9 个独有提交
+本次更新涉及 **3 个仓库，共 53 个新增提交**。
 
 ### Linux 默认值
 
@@ -366,7 +366,7 @@
 
 ## [v0.1.36](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.36) — 2026-11-01
 
-> 主仓 2 个提交 · Go 依赖无 pin 变化
+本次更新涉及 **1 个仓库，共 2 个新增提交**。
 
 ### Apple 打包
 
@@ -376,7 +376,7 @@
 
 ## [v0.1.35](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.35) — 2026-10-31
 
-> 主仓 72 个提交 · Go 依赖无 pin 变化 · Apple 2 · Desktop 1 · Dashboard 1
+本次更新涉及 **4 个仓库，共 76 个新增提交**。
 
 ### 客户端源码入口
 
@@ -386,7 +386,7 @@
 
 ## [v0.1.34](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.34) — 2026-10-29
 
-> 主仓 41 个提交 · Go 依赖 1 仓，新增侧共 6 个独有提交 · Android 29 · Apple 17 · Desktop 2 · Dashboard 2
+本次更新涉及 **6 个仓库，共 97 个新增提交**。
 
 ### 构建与客户端配套
 
@@ -396,7 +396,7 @@
 
 ## [v0.1.33](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.33) — 2026-10-28
 
-> 主仓 1 个提交 · Go 依赖无 pin 变化
+本次更新涉及 **1 个仓库，共 1 个新增提交**。
 
 ### 版本标识
 
@@ -406,7 +406,7 @@
 
 ## [v0.1.32](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.32) — 2026-10-28
 
-> 主仓 95 个提交 · Go 依赖 1 仓，新增侧共 3 个独有提交 · Apple 1
+本次更新涉及 **3 个仓库，共 99 个新增提交**。
 
 ### 隧道本机地址
 
@@ -416,7 +416,7 @@
 
 ## [v0.1.31](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.31) — 2026-10-28
 
-> 主仓 15 个提交 · Go 依赖 4 仓，新增侧共 4 个独有提交
+本次更新涉及 **5 个仓库，共 19 个新增提交**。
 
 ### TUN 与 kTLS
 
@@ -427,7 +427,7 @@
 
 ## [v0.1.30](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.30) — 2026-10-27
 
-> 主仓 27 个提交 · Go 依赖无 pin 变化 · Android 1
+本次更新涉及 **2 个仓库，共 28 个新增提交**。
 
 ### 双栈选择与 macOS
 
@@ -438,7 +438,7 @@
 
 ## [v0.1.28](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.28) — 2026-10-27
 
-> 主仓 5 个提交 · Go 依赖无 pin 变化 · Apple 1
+本次更新涉及 **2 个仓库，共 6 个新增提交**。
 
 ### Wi-Fi 与蜂窝网络交接
 
@@ -449,7 +449,7 @@
 
 ## [v0.1.27](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.27) — 2026-10-25
 
-> 主仓 3 个提交 · Go 依赖无 pin 变化
+本次更新涉及 **1 个仓库，共 3 个新增提交**。
 
 ### 双栈探测
 
@@ -459,7 +459,7 @@
 
 ## [v0.1.26](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.26) — 2026-10-25
 
-> 主仓 2 个提交 · Go 依赖 2 仓，新增侧共 4 个独有提交 · Apple 1
+本次更新涉及 **4 个仓库，共 7 个新增提交**。
 
 ### 默认仪表板
 
@@ -469,7 +469,7 @@
 
 ## [v0.1.25](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.25) — 2026-10-25
 
-> 主仓 253 个提交 · Go 依赖 6 仓，新增侧共 328 个独有提交 · Desktop 13
+本次更新涉及 **8 个仓库，共 594 个新增提交**。
 
 ### 旧配置迁移
 
@@ -490,7 +490,7 @@
 
 ## [v0.1.24](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.24) — 2026-10-22
 
-> 主仓 19 个提交 · Go 依赖无 pin 变化
+本次更新涉及 **1 个仓库，共 19 个新增提交**。
 
 ### TCP 半关闭
 
@@ -500,7 +500,7 @@
 
 ## [v0.1.23](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.23) — 2026-10-21
 
-> 主仓 7 个提交 · Go 依赖无 pin 变化
+本次更新涉及 **1 个仓库，共 7 个新增提交**。
 
 ### ShadowTLS 入站
 
@@ -510,7 +510,7 @@
 
 ## [v0.1.22](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.22) — 2026-10-20
 
-> 主仓 85 个提交 · Go 依赖 2 仓，新增侧共 6 个独有提交 · Apple 5
+本次更新涉及 **4 个仓库，共 96 个新增提交**。
 
 ### 启动检查与隧道
 
@@ -525,7 +525,7 @@
 
 ## [v0.1.21](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.21) — 2026-10-19
 
-> 主仓 116 个提交 · Go 依赖 4 仓，新增侧共 10 个独有提交 · 首次引入 Mieru，无旧端可比 · Apple 1
+本次更新涉及 **6 个仓库，共 127 个新增提交**。
 
 ### Mieru 与双栈
 
@@ -544,7 +544,7 @@
 
 ## [v0.1.20](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.20) — 2026-10-17
 
-> 主仓 36 个提交 · Go 依赖无 pin 变化 · Apple 6 · Desktop 1
+本次更新涉及 **3 个仓库，共 43 个新增提交**。
 
 ### 逐流拨号与客户端
 
@@ -555,7 +555,7 @@
 
 ## [v0.1.19](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.19) — 2026-10-17
 
-> 主仓 12 个提交 · Go 依赖无 pin 变化
+本次更新涉及 **1 个仓库，共 12 个新增提交**。
 
 ### 设备休眠
 
@@ -565,7 +565,7 @@
 
 ## [v0.1.18](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.18) — 2026-10-17
 
-> 主仓 54 个提交 · Go 依赖无 pin 变化
+本次更新涉及 **1 个仓库，共 54 个新增提交**。
 
 ### 双栈与路由报告
 
@@ -575,7 +575,7 @@
 
 ## [v0.1.17](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.17) — 2026-10-17
 
-> 主仓 26 个提交 · Go 依赖无 pin 变化 · Desktop 13
+本次更新涉及 **2 个仓库，共 39 个新增提交**。
 
 ### FakeIP 与桌面升级
 
@@ -586,7 +586,7 @@
 
 ## [v0.1.16](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.16) — 2026-10-16
 
-> 主仓 118 个提交 · Go 依赖 1 仓，新增侧共 2 个独有提交 · Desktop 17 · Dashboard 1
+本次更新涉及 **4 个仓库，共 138 个新增提交**。
 
 ### 双栈与 DNS
 
@@ -605,7 +605,7 @@
 
 ## [v0.1.10](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.10) — 2026-10-14
 
-> 主仓 17 个提交 · Go 依赖无 pin 变化
+本次更新涉及 **1 个仓库，共 17 个新增提交**。
 
 ### 直连与 Windows
 
@@ -616,7 +616,7 @@
 
 ## [v0.1.9](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.9) — 2026-10-14
 
-> 主仓 4 个提交 · Go 依赖无 pin 变化
+本次更新涉及 **1 个仓库，共 4 个新增提交**。
 
 ### 发布与下载
 
@@ -626,7 +626,7 @@
 
 ## [v0.1.8](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.8) — 2026-10-14
 
-> 主仓 177 个提交 · Go 依赖 1 仓，新增侧共 30 个独有提交 · Apple 11 · Desktop 2 · Dashboard 4
+本次更新涉及 **5 个仓库，共 224 个新增提交**。
 
 ### 直连与桌面服务
 
@@ -637,7 +637,7 @@
 
 ## [v0.1.6](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.6) — 2026-10-12
 
-> 主仓 602 个提交 · Go 依赖 5 仓，新增侧共 45 个独有提交 · Android 2 · Apple 201
+本次更新涉及 **8 个仓库，共 850 个新增提交**。
 
 ### XHTTP、REALITY 与 VLESS
 
@@ -658,7 +658,7 @@
 
 ## [v0.1.5](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.5) — 2026-10-07
 
-> 主仓 21 个提交 · Go 依赖无 pin 变化 · Apple 4
+本次更新涉及 **2 个仓库，共 25 个新增提交**。
 
 ### 移动端耗电
 
@@ -672,7 +672,7 @@
 
 ## [v0.1.4](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.4) — 2026-10-07
 
-> 主仓 33 个提交 · Go 依赖 1 仓，新增侧共 1 个独有提交 · Apple 7
+本次更新涉及 **3 个仓库，共 41 个新增提交**。
 
 ### 网络切换
 
@@ -683,7 +683,7 @@
 
 ## [v0.1.3](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.3) — 2026-10-06
 
-> 主仓 406 个提交 · Go 依赖 3 仓，新增侧共 20 个独有提交 · Apple 68
+本次更新涉及 **5 个仓库，共 494 个新增提交**。
 
 ### 上传与负载均衡
 
