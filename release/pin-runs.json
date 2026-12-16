@@ -40,6 +40,24 @@
   "parent_runs": [
     {
       "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Upstream merge guard",
+      "run_id": 49749370761,
+      "head_sha": "693ec1a7da51879313c1ae4a19b9653bfa3cdbc9",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49749370761"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
+      "run_id": 49749370854,
+      "head_sha": "693ec1a7da51879313c1ae4a19b9653bfa3cdbc9",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49749370854"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
       "workflow": "Maintenance ledger",
       "run_id": 49744091078,
       "head_sha": "2fd4b854f818054e8a3ab986a62bb32e55b02c91",
