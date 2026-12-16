@@ -47,27 +47,25 @@ func TestMonitorRegistrationIdentityIsStableAcrossStartAndClose(t *testing.T) {
 		"the host must receive the same stable identity on the close crossing")
 }
 
-func TestMonitorRegistrationIdentityChangesOnRestartAndAcrossMonitors(t *testing.T) {
+func TestMonitorRegistrationIdentityIsOneShotAndUniqueAcrossMonitors(t *testing.T) {
 	platform := new(identityRecordingPlatform)
 	firstMonitor := newIdentityMonitor(platform)
 	secondMonitor := newIdentityMonitor(platform)
 
 	require.NoError(t, firstMonitor.Start())
 	require.NoError(t, firstMonitor.Close())
-	require.NoError(t, firstMonitor.Start())
+	require.Error(t, firstMonitor.Start(),
+		"a closed monitor is one-shot; a second Start must not create a registration whose callbacks the closed fence rejects")
 	require.NoError(t, secondMonitor.Start())
 
-	require.Len(t, platform.starts, 3)
+	require.Len(t, platform.starts, 2)
 	firstID := platform.starts[0].Identity()
-	firstAgainID := platform.starts[1].Identity()
-	secondID := platform.starts[2].Identity()
+	secondID := platform.starts[1].Identity()
 	require.NotZero(t, firstID)
-	require.NotEqual(t, firstID, firstAgainID,
-		"a new registration on the same monitor must get a fresh identity so a late close of the old one cannot remove it")
 	require.NotEqual(t, firstID, secondID,
 		"concurrent monitors in one process must not share a registration identity")
 	require.Equal(t, firstID, platform.starts[0].Identity(),
-		"the first registration's identity must be frozen after the monitor restarts")
+		"the first registration's identity must stay frozen after the monitor closes")
 }
 
 func TestMonitorRegistrationIdentityIsVisibleAfterClose(t *testing.T) {
@@ -75,11 +73,34 @@ func TestMonitorRegistrationIdentityIsVisibleAfterClose(t *testing.T) {
 	monitor := newIdentityMonitor(platform)
 	require.NoError(t, monitor.Start())
 	require.NoError(t, monitor.Close())
-	require.NoError(t, monitor.Start())
+	require.Error(t, monitor.Start())
 
 	startListener := platform.starts[0]
 	closeListener := platform.closes[0]
 	require.Equal(t, startListener.Identity(), closeListener.Identity())
-	require.NotEqual(t, startListener.Identity(), platform.starts[1].Identity(),
-		"the old registration's identity stays readable and distinct after a restart")
+	require.Len(t, platform.starts, 1, "the rejected second Start must not reach the platform")
+}
+
+func TestMonitorRegistrationRejectsASecondStartBeforeClose(t *testing.T) {
+	platform := new(identityRecordingPlatform)
+	monitor := newIdentityMonitor(platform)
+	require.NoError(t, monitor.Start())
+	require.Error(t, monitor.Start())
+	require.Len(t, platform.starts, 1)
+	require.NoError(t, monitor.Close())
+	require.Len(t, platform.closes, 1)
+	require.Equal(t, platform.starts[0].Identity(), platform.closes[0].Identity())
+}
+
+func TestClosedMonitorRegistrationRejectsLateCallbacks(t *testing.T) {
+	platform := new(identityRecordingPlatform)
+	monitor := newIdentityMonitor(platform)
+	require.NoError(t, monitor.Start())
+	listener := platform.starts[0]
+	require.NoError(t, monitor.Close())
+
+	listener.UpdateNetworkPath("stale")
+	listener.UpdateDefaultInterface("stale0", 7, true, true)
+	require.Empty(t, monitor.lastNetworkPath)
+	require.False(t, monitor.defaultInterfaceInitialized)
 }

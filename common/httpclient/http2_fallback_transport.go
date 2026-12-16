@@ -4,9 +4,11 @@ import (
 	"context"
 	stdTLS "crypto/tls"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sagernet/sing-box/common/tls"
@@ -34,24 +36,72 @@ type http2FallbackTransport struct {
 	h2Transport    *http2.Transport
 	h1Transport    *http1Transport
 	fallbackAccess sync.RWMutex
+	// closed fences new work without holding a lock across a dial. Close only sets the
+	// flag and closes idle connections; an in-flight dial may finish, but no RoundTrip or
+	// HTTP/1 downgrade that observes the flag may start another leg.
+	closed atomic.Bool
 	// fallbackAuthority records WHICH authorities fell back and WHEN, so the marking can expire.
 	fallbackAuthority map[string]time.Time
 }
 
+// closeOnceRequestBody makes the fallback's own release path and a transport's error-path
+// release idempotent at the underlying body. The HTTP/2 transport can close a request body while
+// returning an error (notably for a rejected dial), so ownership here is "exactly one Close",
+// not "exactly one caller".
+type closeOnceRequestBody struct {
+	io.ReadCloser
+	once sync.Once
+	err  error
+}
+
+func (b *closeOnceRequestBody) Close() error {
+	b.once.Do(func() {
+		b.err = b.ReadCloser.Close()
+	})
+	return b.err
+}
+
+func wrapCloseOnceBody(request *http.Request) {
+	if request.Body == nil || request.Body == http.NoBody {
+		return
+	}
+	if _, wrapped := request.Body.(*closeOnceRequestBody); wrapped {
+		return
+	}
+	request.Body = &closeOnceRequestBody{ReadCloser: request.Body}
+}
+
 func newHTTP2FallbackTransport(rawDialer N.Dialer, baseTLSConfig tls.Config, options option.HTTP2Options) (*http2FallbackTransport, error) {
-	h1 := newHTTP1Transport(rawDialer, baseTLSConfig)
+	result := &http2FallbackTransport{
+		fallbackAuthority: make(map[string]time.Time),
+	}
+	gatedDialer := closeAwareDialer{Dialer: rawDialer, closed: &result.closed}
+	h1 := newHTTP1Transport(gatedDialer, baseTLSConfig)
 	h2Transport, err := ConfigureHTTP2Transport(options)
 	if err != nil {
 		return nil, err
 	}
 	h2Transport.DialTLSContext = func(ctx context.Context, network, addr string, _ *stdTLS.Config) (net.Conn, error) {
-		return dialTLS(ctx, rawDialer, baseTLSConfig, M.ParseSocksaddr(addr), []string{http2.NextProtoTLS, "http/1.1"}, http2.NextProtoTLS)
+		return dialTLS(ctx, gatedDialer, baseTLSConfig, M.ParseSocksaddr(addr), []string{http2.NextProtoTLS, "http/1.1"}, http2.NextProtoTLS)
 	}
-	return &http2FallbackTransport{
-		h2Transport:       h2Transport,
-		h1Transport:       h1,
-		fallbackAuthority: make(map[string]time.Time),
-	}, nil
+	result.h2Transport = h2Transport
+	result.h1Transport = h1
+	return result, nil
+}
+
+// closeAwareDialer refuses a new local leg once its owner transport has been closed. Close never
+// waits for this dialer: an already-entered DialContext may finish, while every later call observes
+// the flag and returns without opening a socket.
+type closeAwareDialer struct {
+	N.Dialer
+	closed *atomic.Bool
+}
+
+func (d closeAwareDialer) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
+	if d.closed.Load() {
+		return nil, errTransportClosed
+	}
+	return d.Dialer.DialContext(ctx, network, destination)
 }
 
 func (t *http2FallbackTransport) isH2Fallback(authority string) bool {
@@ -92,11 +142,24 @@ func (t *http2FallbackTransport) RoundTrip(request *http.Request) (*http.Respons
 }
 
 func (t *http2FallbackTransport) roundTrip(request *http.Request, allowHTTP1Fallback bool) (*http.Response, error) {
+	wrapCloseOnceBody(request)
+	if t.closed.Load() {
+		closeRequestBody(request)
+		return nil, errTransportClosed
+	}
 	if request.URL.Scheme != "https" || requestRequiresHTTP1(request) {
+		if t.closed.Load() {
+			closeRequestBody(request)
+			return nil, errTransportClosed
+		}
 		return t.h1Transport.RoundTrip(request)
 	}
 	authority := requestAuthority(request)
 	if t.isH2Fallback(authority) {
+		if t.closed.Load() {
+			closeRequestBody(request)
+			return nil, errTransportClosed
+		}
 		if !allowHTTP1Fallback {
 			return nil, errHTTP2Fallback
 		}
@@ -107,21 +170,30 @@ func (t *http2FallbackTransport) roundTrip(request *http.Request, allowHTTP1Fall
 		return response, nil
 	}
 	if !errors.Is(err, errHTTP2Fallback) || !allowHTTP1Fallback {
+		closeRequestBody(request)
 		return nil, err
 	}
+	if t.closed.Load() {
+		// RoundTrip may or may not have reached its body release yet; the close-once wrapper makes
+		// this release exactly one underlying Close.
+		closeRequestBody(request)
+		return nil, E.Errors(err, errTransportClosed)
+	}
 	t.markH2Fallback(authority)
-	// errHTTP2Fallback is produced by this file's own dialer when the ALPN did not become h2, so
-	// the request was never written and the body is still intact. GetBody may still fail - it is
-	// caller code - and that must be an error rather than a panic.
+	// errHTTP2Fallback is produced by this file's own dialer when the ALPN did not become h2;
+	// RoundTrip has already released the original body on its error path. Rebuilding through
+	// GetBody gives HTTP/1 its own body; GetBody is caller code, so a failure is an error rather
+	// than a panic.
 	cloned, cloneErr := cloneRequestForRetry(request)
 	if cloneErr != nil {
 		return nil, E.Errors(err, cloneErr)
 	}
 	if cloned.Body != request.Body {
-		// A fresh body was built, so the original one has no reader left. It was never read (the
-		// ALPN mismatch happens before the request is written), and closing it is the transport's
-		// normal duty.
 		closeRequestBody(request)
+	}
+	if t.closed.Load() {
+		closeRequestBody(cloned)
+		return nil, E.Errors(err, errTransportClosed)
 	}
 	return t.h1Transport.RoundTrip(cloned)
 }
@@ -132,6 +204,7 @@ func (t *http2FallbackTransport) CloseIdleConnections() {
 }
 
 func (t *http2FallbackTransport) Close() error {
+	t.closed.Store(true)
 	t.CloseIdleConnections()
 	return nil
 }

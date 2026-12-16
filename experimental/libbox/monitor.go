@@ -84,11 +84,19 @@ type platformDefaultInterfaceMonitor struct {
 }
 
 func (m *platformDefaultInterfaceMonitor) Start() error {
+	m.defaultInterfaceAccess.Lock()
+	if m.closed {
+		m.defaultInterfaceAccess.Unlock()
+		return E.New("default interface monitor is closed; this monitor instance is one-shot")
+	}
+	if m.registration != nil {
+		m.defaultInterfaceAccess.Unlock()
+		return E.New("default interface monitor is already started")
+	}
 	registration := &interfaceUpdateListenerRegistration{
 		platformDefaultInterfaceMonitor: m,
 		identity:                        interfaceUpdateListenerIdentity.Add(1),
 	}
-	m.defaultInterfaceAccess.Lock()
 	m.registration = registration
 	m.defaultInterfaceAccess.Unlock()
 	return m.iif.StartDefaultInterfaceMonitor(registration)

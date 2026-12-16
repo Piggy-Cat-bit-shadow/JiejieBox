@@ -15,6 +15,10 @@ import (
 	"golang.org/x/net/idna"
 )
 
+// errTransportClosed is the shutdown cause of an attempt that was interrupted by Close. It is a
+// local sentinel because the caller-visible contract is "this transport is gone", not a path verdict.
+var errTransportClosed = E.New("common/httpclient: the transport was closed")
+
 func dialTLS(ctx context.Context, rawDialer N.Dialer, baseTLSConfig tls.Config, destination M.Socksaddr, nextProtos []string, expectProto string) (net.Conn, error) {
 	if baseTLSConfig == nil {
 		return nil, E.New("TLS transport unavailable")

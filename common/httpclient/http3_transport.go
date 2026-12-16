@@ -171,10 +171,6 @@ type http3FallbackTransport struct {
 	closed atomic.Bool
 }
 
-// errTransportClosed is the shutdown cause of an attempt that was interrupted by Close. It is a
-// local sentinel because the caller-visible contract is "this transport is gone", not a path verdict.
-var errTransportClosed = E.New("common/httpclient: the transport was closed")
-
 func newHTTP3RoundTripper(
 	rawDialer N.Dialer,
 	baseTLSConfig tls.Config,
