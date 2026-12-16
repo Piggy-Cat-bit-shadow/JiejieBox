@@ -9,17 +9,17 @@ v0.1.64 最终 pin 以 `v0.1.64^{}` 的锁回读为准。
 
 | 模块 / 路径 | 仓库 | v0.1.64 候选 pin |
 |---|---|---|
-| `github.com/sagernet/sing` | `Piggy-Cat-bit-shadow/sing` | `ba6f3196f2f8`（未动） |
+| `github.com/sagernet/sing` | `Piggy-Cat-bit-shadow/sing` | `b896a90fdd7c` |
 | `github.com/sagernet/sing-tun` | `Piggy-Cat-bit-shadow/sing-tun` | `a5acba8dbb23`（未动） |
 | `github.com/sagernet/sing-quic` | `Piggy-Cat-bit-shadow/sing-quic` | `fc25c33986b6`（未动） |
 | `github.com/sagernet/quic-go` | `Piggy-Cat-bit-shadow/quic-go` | `5dcec28705e3`（未动） |
 | `github.com/metacubex/utls` | `Piggy-Cat-bit-shadow/utls` | `66ffa90de8c2`（未动） |
 | `github.com/sagernet/wireguard-go` | `Piggy-Cat-bit-shadow/wireguard-go` | `6d7af26281a1`（controlled，未动） |
 | `github.com/sagernet/sing-anytls` | `Piggy-Cat-bit-shadow/sing-anytls` | `63e840ef247f`（未动） |
-| `github.com/enfein/mieru/v3` | `Piggy-Cat-bit-shadow/mieru` | `5f60842f44d4`（未动） |
+| `github.com/enfein/mieru/v3` | `Piggy-Cat-bit-shadow/mieru` | `f6372e00d6f7` |
 | `github.com/sagernet/cronet-go` | `Piggy-Cat-bit-shadow/cronet-go` | `956013155a1e`（controlled，未动） |
 | `github.com/sagernet/cronet-go/all` | `Piggy-Cat-bit-shadow/cronet-go` | `956013155a1e`（未动） |
-| `clients/apple` | `Piggy-Cat-bit-shadow/sing-box-for-apple` | `7931887adec1e801a60a683a81c2e164f1cdf874` |
+| `clients/apple` | `Piggy-Cat-bit-shadow/sing-box-for-apple` | `200b036573effdae59787d5a78878bf4d7bfad4a` |
 | `clients/android` | `Piggy-Cat-bit-shadow/sing-box-for-android` | `368b651032445216d7258f48e69d2cd132d9882a` |
 | `clients/desktop` | `Piggy-Cat-bit-shadow/sing-box-for-desktop` | `27b10746eced24458814d0bd39434f1c449a8d17`（未动） |
 
