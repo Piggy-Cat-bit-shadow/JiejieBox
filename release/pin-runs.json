@@ -2443,12 +2443,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
       "branch": "main",
-      "tip": "2285d4f7b9bb29e6bcb9065db615017afc897e46",
-      "pin": "2285d4f7b9bb29e6bcb9065db615017afc897e46",
+      "tip": "05a423d4a8442f4c884d17b0ea7490f040f8b3bd",
+      "pin": "05a423d4a8442f4c884d17b0ea7490f040f8b3bd",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-16",
-      "note": "2026-12-16 iPhone profile import fix: Apple main is 2285d4f (copy-mode UIDocumentPickerViewController for both Hako profile import entries, app-owned staging copy and sandbox-safe read helper; static profile-import gate and staging executable checks pass). This pin is consumed by the parent candidate after de1926eeb."
+      "note": "2026-12-16 Apple main is 05a423d: 2285d4f fixes iPhone profile import (copy-mode UIDocumentPickerViewController, app-owned staging copy, sandbox-safe read helper); 05a423d restores dropped Hako UI wiring (ConnectionDataModel.observe task on the Activity sheet and pendingSettingsPage routing from Client Settings to Remote Control). Static profile-import/activity gates, negative suites and staging executable checks pass."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
