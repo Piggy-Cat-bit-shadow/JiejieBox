@@ -115,20 +115,44 @@ jobs:
           # native-macos.yml is here because Verify runs on ubuntu-latest and never compiles the
           # Darwin profile: without it, the only place the pinned Cronet engine met the in-place UoT
           # write header was the release build itself, and two formal runs died there after an
-          # approval that could not see the failure (49123177928, 49134014954).
+          # approval that could not see the failure (49123177928, 49134014954). It now also runs
+          # the full release Darwin unit suite, so approval reads back the exact run attempt's
+          # macOS job and both required steps instead of trusting the workflow-level success alone.
           for workflow in verify.yml release-contract-verify.yml native-macos.yml; do
             row="$(gh run list --workflow "$workflow" --commit "$CANDIDATE" --limit 50 \
-              --json databaseId,headSha,conclusion \
-              --jq '[.[] | select(.headSha == "'"$CANDIDATE"'" and .conclusion == "success")][0] | if . == null then "" else "\(.databaseId) \(.headSha)" end')"
+              --json databaseId,headSha,conclusion,attempt \
+              --jq '[.[] | select(.headSha == "'"$CANDIDATE"'" and .conclusion == "success")][0] | if . == null then "" else "\(.databaseId) \(.headSha) \(.attempt)" end')"
             if [ -z "$row" ]; then
               echo "::error::$workflow has no completed success at $CANDIDATE. Run it at this commit first: a release cannot be approved on evidence from another tree."
               exit 1
             fi
             run_id="${row%% *}"
-            head_sha="${row##* }"
-            evidence="$(jq -c --arg wf "$workflow" --argjson id "$run_id" --arg sha "$head_sha" \
-              '. + [{workflow: $wf, run_id: $id, head_sha: $sha, conclusion: "success"}]' <<<"$evidence")"
-            echo "evidence: $workflow run $run_id at $head_sha"
+            rest="${row#* }"
+            head_sha="${rest%% *}"
+            attempt="${rest##* }"
+            if [ "$workflow" = "native-macos.yml" ]; then
+              jobs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/attempts/$attempt/jobs?per_page=100")"
+              summary="$(jq -c '
+                [.jobs[]
+                 | select(.status == "completed" and .conclusion == "success")
+                 | select(([.steps[]?.name] | index("release macOS unit suite (Darwin tags)") != null)
+                       and ([.steps[]?.name] | index("the UoT write contract under the shipped Darwin profile") != null))
+                 | select([.steps[]? | select(.name == "release macOS unit suite (Darwin tags)" or .name == "the UoT write contract under the shipped Darwin profile") | .conclusion] | all(. == "success"))]
+                | if length == 0 then empty else .[0]
+                  | {job_id: .id, job_name: .name, job_conclusion: .conclusion, job_status: .status,
+                     steps: [.steps[] | select(.name == "release macOS unit suite (Darwin tags)" or .name == "the UoT write contract under the shipped Darwin profile") | {name: .name, conclusion: .conclusion, status: .status}]}
+                  end' <<<"$jobs")" || true
+              if [ -z "$summary" ]; then
+                echo "::error::native-macos.yml run $run_id attempt $attempt has no completed successful macOS release job with both required steps (skipped/failed steps are not approval evidence); re-run the pre-approval macOS workflow."
+                exit 1
+              fi
+              evidence="$(jq -c --arg wf "$workflow" --argjson id "$run_id" --argjson attempt "$attempt" --arg sha "$head_sha" --argjson summary "$summary" \
+                '. + [{workflow: $wf, run_id: $id, run_attempt: $attempt, head_sha: $sha, conclusion: "success"} + $summary]' <<<"$evidence")"
+            else
+              evidence="$(jq -c --arg wf "$workflow" --argjson id "$run_id" --argjson attempt "$attempt" --arg sha "$head_sha" \
+                '. + [{workflow: $wf, run_id: $id, run_attempt: $attempt, head_sha: $sha, conclusion: "success"}]' <<<"$evidence")"
+            fi
+            echo "evidence: $workflow run $run_id attempt $attempt at $head_sha"
           done
           echo "APPROVAL_EVIDENCE=$evidence" >> "$GITHUB_ENV"
 

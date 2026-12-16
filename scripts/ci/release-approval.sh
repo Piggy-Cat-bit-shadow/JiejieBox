@@ -171,6 +171,24 @@ check() {
 		die "the approval has no success evidence for: $(printf '%s\n' "$record" | jq -r --argjson required "$required_json" '([.evidence[] | .workflow] | unique) as $have | $required - $have | join(", ")')"
 	fi
 
+	# native-macos.yml is not just another workflow success: the approval must bind the exact run
+	# attempt's completed macOS job and both required steps. A skipped job, a disabled step or a
+	# zero-match filter can make the workflow green while proving nothing; those shapes are refused
+	# here even if a record was hand-written.
+	if ! printf '%s\n' "$record" | jq -e '
+		(.evidence // []) as $ev
+		| ($ev | map(select(.workflow == "native-macos.yml")) | length) > 0
+		and ($ev | map(select(.workflow == "native-macos.yml")) | all(
+			(.run_attempt // 0) > 0
+			and (.job_conclusion // "") == "success"
+			and (.job_status // "") == "completed"
+			and ([.steps[]? | select(.name == "release macOS unit suite (Darwin tags)" or .name == "the UoT write contract under the shipped Darwin profile") | .name] | unique | length) == 2
+			and ([.steps[]? | select(.name == "release macOS unit suite (Darwin tags)" or .name == "the UoT write contract under the shipped Darwin profile") | .conclusion] | all(. == "success"))
+		))
+	' >/dev/null; then
+		die "the native-macos.yml approval evidence lacks a completed macOS release job with both required steps at the approved attempt (skipped/failed steps are not evidence)"
+	fi
+
 	local reviewer source
 	reviewer="$(printf '%s\n' "$record" | jq -r '.reviewer // ""')"
 	source="$(printf '%s\n' "$record" | jq -r '.review_source // ""')"

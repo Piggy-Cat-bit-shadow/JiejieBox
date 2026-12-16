@@ -28,6 +28,12 @@ on:
 permissions:
   contents: read
 
+env:
+  # Match client-macos.yml: the self-hosted Mac can route fork modules through a proxy that
+  # returns 5xx for paths Go does not fall back to direct for. GOPRIVATE sends them straight to git
+  # for this pre-approval macOS leg too.
+  GOPRIVATE: github.com/Piggy-Cat-bit-shadow/*
+
 concurrency:
   group: native-macos-${{ github.ref }}
   cancel-in-progress: false

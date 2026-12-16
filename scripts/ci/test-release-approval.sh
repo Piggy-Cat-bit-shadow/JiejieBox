@@ -53,7 +53,16 @@ prepare_record() {
 	evidence="${CASE_EVIDENCE:-}"
 	if [ -z "$evidence" ]; then
 		evidence="$(jq -nc --arg sha "$candidate" --argjson wf "$workflows" \
-			'[$wf[] | {workflow: ., run_id: 123456, head_sha: $sha, conclusion: "success"}]')"
+			'[$wf[]
+			  | {workflow: ., run_id: 123456, head_sha: $sha, conclusion: "success"}
+			  | if .workflow == "native-macos.yml" then
+			      . + {run_attempt: 1, job_id: 789, job_name: "Release macOS unit suite and Naive UoT contract",
+			           job_conclusion: "success", job_status: "completed",
+			           steps: [
+			             {name: "release macOS unit suite (Darwin tags)", conclusion: "success", status: "completed"},
+			             {name: "the UoT write contract under the shipped Darwin profile", conclusion: "success", status: "completed"}
+			           ]}
+			    else . end]')"
 	fi
 	# A literal SELF lets a case name the candidate it is running against without knowing its id.
 	evidence="${evidence//SELF/$candidate}"
@@ -212,6 +221,16 @@ unset CASE_REVIEWER
 CASE_CLIENT_PLAN='{}' \
 	run_case "no-client-plan" 1 "carries no client plan" prepare_record
 CASE_CLIENT_PLAN=
+
+# 15. native-macos.yml approval evidence must bind the exact attempt's completed job and both
+#     required steps; workflow-level success alone is not evidence for the macOS release suite.
+CASE_EVIDENCE='[{"workflow":"verify.yml","run_id":1,"run_attempt":1,"head_sha":"SELF","conclusion":"success"},{"workflow":"release-contract-verify.yml","run_id":2,"run_attempt":1,"head_sha":"SELF","conclusion":"success"},{"workflow":"native-macos.yml","run_id":3,"run_attempt":1,"head_sha":"SELF","conclusion":"success"}]' \
+	run_case "native-evidence-without-job" 1 "lacks a completed macOS release job with both required steps" prepare_record
+CASE_EVIDENCE='[{"workflow":"verify.yml","run_id":1,"run_attempt":1,"head_sha":"SELF","conclusion":"success"},{"workflow":"release-contract-verify.yml","run_id":2,"run_attempt":1,"head_sha":"SELF","conclusion":"success"},{"workflow":"native-macos.yml","run_id":3,"run_attempt":1,"head_sha":"SELF","conclusion":"success","job_id":3,"job_name":"Release macOS unit suite and Naive UoT contract","job_conclusion":"skipped","job_status":"completed","steps":[{"name":"release macOS unit suite (Darwin tags)","conclusion":"success","status":"completed"},{"name":"the UoT write contract under the shipped Darwin profile","conclusion":"success","status":"completed"}]}]' \
+	run_case "native-job-skipped" 1 "lacks a completed macOS release job with both required steps" prepare_record
+CASE_EVIDENCE='[{"workflow":"verify.yml","run_id":1,"run_attempt":1,"head_sha":"SELF","conclusion":"success"},{"workflow":"release-contract-verify.yml","run_id":2,"run_attempt":1,"head_sha":"SELF","conclusion":"success"},{"workflow":"native-macos.yml","run_id":3,"run_attempt":1,"head_sha":"SELF","conclusion":"success","job_id":3,"job_name":"Release macOS unit suite and Naive UoT contract","job_conclusion":"success","job_status":"completed","steps":[{"name":"release macOS unit suite (Darwin tags)","conclusion":"skipped","status":"completed"},{"name":"the UoT write contract under the shipped Darwin profile","conclusion":"success","status":"completed"}]}]' \
+	run_case "native-required-step-skipped" 1 "lacks a completed macOS release job with both required steps" prepare_record
+CASE_EVIDENCE=
 
 echo
 printf 'passed %d, failed %d\n' "$pass" "$fail"

@@ -160,7 +160,8 @@ func TestTheH2ConnectTwoTunnelsShareOneConnectionAndSurviveACancel(t *testing.T)
 
 func TestTheH2ConnectGoAwayDrainsTheTunnelAndANewTunnelGetsANewConnection(t *testing.T) {
 	releaseTail := make(chan struct{})
-	oldHandler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+	config := testTLSConfig(t)
+	server, address := startXnetTunnelServer(t, "127.0.0.1:0", config, func(writer http.ResponseWriter, request *http.Request) {
 		writer.WriteHeader(http.StatusOK)
 		writer.(http.Flusher).Flush()
 		_, _ = writer.Write([]byte("old"))
@@ -169,8 +170,6 @@ func TestTheH2ConnectGoAwayDrainsTheTunnelAndANewTunnelGetsANewConnection(t *tes
 		_, _ = writer.Write([]byte("tail"))
 		writer.(http.Flusher).Flush()
 	})
-	server, address, _ := tunnelServerCounted(t, oldHandler)
-	certificate := server.TLS.Certificates[0]
 	client := newConnectClientTo(t, address, nil)
 
 	tunnel, err := client.DialContext(context.Background(), "tcp", testDestination())
@@ -180,35 +179,22 @@ func TestTheH2ConnectGoAwayDrainsTheTunnelAndANewTunnelGetsANewConnection(t *tes
 	require.NoError(t, readErr)
 	require.Equal(t, "old", string(buffer))
 
-	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancelShutdown()
-	shutdownDone := make(chan error, 1)
-	go func() { shutdownDone <- server.Config.Shutdown(shutdownCtx) }()
+	// A real GOAWAY on the accepted connection. Waiting for the client's draining state below makes
+	// the second dial test connection choice instead of racing the frame.
+	firstConn := server.first(t)
+	var goAway bytes.Buffer
+	require.NoError(t, http2.NewFramer(&goAway, nil).WriteGoAway(1, http2.ErrCodeNo, nil))
+	require.NoError(t, firstConn.writeFrame(goAway.Bytes()))
+	awaitHTTP2GoAwayObserved(t, client)
 
-	var listener net.Listener
-	require.Eventually(t, func() bool {
-		var listenErr error
-		listener, listenErr = net.Listen("tcp", address)
-		return listenErr == nil
-	}, 20*time.Second, 20*time.Millisecond, "the fixture must be able to rebind the address")
-	replacementCounter := newInt32Counter()
-	replacement := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+	require.NoError(t, server.listener.Close())
+	replacement, replacementAddress := startXnetTunnelServer(t, address, config, func(writer http.ResponseWriter, request *http.Request) {
 		writer.WriteHeader(http.StatusOK)
 		writer.(http.Flusher).Flush()
 		_, _ = writer.Write([]byte("new"))
 		writer.(http.Flusher).Flush()
-	}))
-	replacement.EnableHTTP2 = true
-	replacement.TLS = &tls.Config{Certificates: []tls.Certificate{certificate}}
-	replacement.Listener = countingListenerFor{Listener: listener, accepted: replacementCounter}
-	replacement.StartTLS()
-	t.Cleanup(replacement.Close)
-
-	// Shutdown closes the old listener and starts GOAWAY; rebinding the address only proves the
-	// listener was released. Wait until the client has actually observed the draining state before
-	// the second dial, otherwise reusing the old connection is a legal timing outcome rather than
-	// an assertion about which connection carries the new tunnel.
-	awaitHTTP2GoAwayObserved(t, client)
+	})
+	_ = replacementAddress
 
 	// The new tunnel is dialled while the accepted one is STILL OPEN. Its old listener is closed, so
 	// success here means the client did not reuse the GOAWAY'd connection: that is the observation.
@@ -219,7 +205,7 @@ func TestTheH2ConnectGoAwayDrainsTheTunnelAndANewTunnelGetsANewConnection(t *tes
 	require.NoError(t, readErr)
 	require.Equal(t, "new", string(buffer),
 		"the new CONNECT must be carried by the replacement connection, not the GOAWAY'd one")
-	require.Equal(t, int32(1), replacementCounter.value(), "the new tunnel must use a new connection")
+	require.Equal(t, int32(1), replacement.accepted.value(), "the new tunnel must use a new connection")
 
 	close(releaseTail)
 	buffer = make([]byte, 4)
@@ -228,11 +214,6 @@ func TestTheH2ConnectGoAwayDrainsTheTunnelAndANewTunnelGetsANewConnection(t *tes
 	require.Equal(t, "tail", string(buffer))
 	_ = fresh.Close()
 	_ = tunnel.Close()
-	select {
-	case <-shutdownDone:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the first server never finished shutting down")
-	}
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -16,6 +16,8 @@ import pathlib
 import re
 import sys
 
+import yaml
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CLIENT = ROOT / ".github/workflows/client-macos.yml"
 NATIVE = ROOT / ".github/workflows/native-macos.yml"
@@ -77,6 +79,27 @@ def validate(client_text: str, native_text: str, approval_text: str) -> list[str
         errors.append("native-macos.yml lost the Naive UoT contract step")
     if "continue-on-error" in native_text:
         errors.append("native-macos.yml must not suppress a failing macOS gate")
+    if re.search(r"(?:^|\s)-(?:run|skip)(?:\s|=)", native_step, re.MULTILINE):
+        errors.append("native-macos.yml release unit step must not filter tests with -run or -skip")
+    try:
+        workflow = yaml.safe_load(native_text)
+    except yaml.YAMLError as exc:
+        errors.append(f"native-macos.yml is not valid YAML: {exc}")
+    else:
+        env = workflow.get("env") or {}
+        if env.get("GOPRIVATE") != "github.com/Piggy-Cat-bit-shadow/*":
+            errors.append("native-macos.yml must carry client-macos.yml's GOPRIVATE for fork modules")
+        job = (workflow.get("jobs") or {}).get("naive-uot")
+        if not isinstance(job, dict):
+            errors.append("native-macos.yml lost the naive-uot job")
+        else:
+            if "if" in job:
+                errors.append("native-macos.yml release job must not be conditional")
+            for step in job.get("steps") or []:
+                if "if" in step:
+                    errors.append(f"native-macos.yml required step {step.get('name')!r} must not be conditional")
+                if step.get("continue-on-error"):
+                    errors.append(f"native-macos.yml required step {step.get('name')!r} must not continue on error")
     required_match = re.search(r"^\s*required=\(([^)]*)\)", approval_text, re.MULTILINE)
     if not required_match or "native-macos.yml" not in required_match.group(1).split():
         errors.append("release-approval.sh no longer requires native-macos.yml in its default evidence list")
@@ -118,6 +141,31 @@ def main() -> int:
             "suppressed-gate",
             client,
             native.replace("      - name: release macOS unit suite (Darwin tags)", "      - name: release macOS unit suite (Darwin tags)\n        continue-on-error: true"),
+            approval,
+        ),
+        (
+            "disabled-job",
+            client,
+            native.replace("  naive-uot:\n", "  naive-uot:\n    if: false\n"),
+            approval,
+        ),
+        (
+            "disabled-required-step",
+            client,
+            native.replace("      - name: release macOS unit suite (Darwin tags)\n", "      - name: release macOS unit suite (Darwin tags)\n        if: false\n"),
+            approval,
+        ),
+        (
+            "zero-match-filter",
+            client,
+            native.replace('go test -tags "$(cat release/DEFAULT_BUILD_TAGS)" -count=1 -timeout 25m \\',
+                           'go test -tags "$(cat release/DEFAULT_BUILD_TAGS)" -count=1 -timeout 25m -run \'^$\' \\'),
+            approval,
+        ),
+        (
+            "missing-goprivate",
+            client,
+            native.replace("  GOPRIVATE: github.com/Piggy-Cat-bit-shadow/*\n", ""),
             approval,
         ),
         (
