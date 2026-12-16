@@ -1,5 +1,15 @@
 # 提交导航（Commit navigation）
 
+## 2026-12-16 发布后 Apple 修复增量（Post-v0.1.64 Apple fixes）
+
+| 主题 | 关键提交 / 模块 |
+|---|---|
+| iPhone 自签配置导入（副本模式选择器、沙盒暂存、App 自有目录直读、外部 URL 安全作用域） | 子仓 `2285d4f7b9bb`；[Apple 自签与回环](modules/apple-selfsign-loopback.md) / [子仓库](modules/child-repositories.md) |
+| Hako 连接页 `observe()` 与设置 `pendingSettingsPage` 路由恢复 | 子仓 `05a423d4a844`；[Apple 自签与回环](modules/apple-selfsign-loopback.md) / [子仓库](modules/child-repositories.md) |
+| 全面 Hako UI 审计修复与共享模型状态收敛 | 子仓 `cf9453dbfea9`；[Apple 自签与回环](modules/apple-selfsign-loopback.md) / [子仓库](modules/child-repositories.md) |
+| Apple 任务范围知识证据索引（无源码变化） | 子仓 `422af464094c`；Apple `KNOWLEDGE/` |
+| 父仓消费 pin / 锁 / 验证记录同步 | 父仓 `903a5783a465`、`6e1c123e5321` 及后续 pin 提交；`release/source-lock.json`、`scripts/ci/check-libbox-abi.sh`、`release/pin-runs.json` |
+
 ## v0.1.64 本版增量（Candidate/Thematic navigation）
 
 | 主题 | 关键提交 / 模块 |

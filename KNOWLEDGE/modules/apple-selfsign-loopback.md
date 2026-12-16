@@ -1,5 +1,42 @@
 # Apple 自签、命令通道与本地回环（Apple self-signing, command channel and loopback）
 
+## 2026-12-16 发布后：iPhone 自签配置导入与 Hako UI 审计修复（Apple pin `422af46`）
+
+Apple `main@422af464094c5e053831f79b0ed71693f1959b35`（父仓当前消费 pin）在
+`b341b088` 之上包含三次修复和一次任务范围知识更新。**源码目标**：`2285d4f`
+（`fix(ios): use copy-mode picker for profile import`）、`05a423d`（`fix(ios-hako): restore dropped UI wiring`）、
+`cf9453d`（`fix(ios-hako): repair audited UI state and action wiring`）；`422af46` 只更新
+Apple `KNOWLEDGE/` 的任务范围证据索引，不改变运行行为。
+
+- **iPhone 自签配置文件导入（`2285d4f`）。** Hako 两个配置入口曾使用 SwiftUI `.fileImporter`，
+  其底层 `UIDocumentPickerViewController` 以 `asCopy: false` 打开原文件；自签重签包不能完成该
+  打开原文件选择，表现为点选无反应。修复改为 `UIDocumentPickerViewController(... asCopy: true)`
+  （`ApplicationLibrary/Views/Abstract/CopyDocumentPicker.swift`），单选、显式 delegate、取消不报错
+  并可重新打开。JSON 选中后先复制到 App 自有 `tmp/ProfileImports/<UUID>/<原文件名>` 的沙盒副本
+  （`Library/Shared/ImportedFileStaging.swift`）再交给编辑器；BPF 通过 `readDataWithRequiredAccess`
+  读取。`Library/Shared/URL+SecurityScopedAccess.swift` 对 App 自有容器/tmp/App Group 直接读取，
+  对外部 URL 保留所需 security-scoped access 与平衡的 stop；`NewProfileViewModel` 读取后仍先
+  `checkConfig` 再写入，失败提示且不留下半成品。**边界**：未改文档类型注册、
+  `LSSupportsOpeningDocumentsInPlace`、Share Extension、签名权限、Bundle ID 或 App Group；
+  iPad/macOS 的 `NewProfileView`/`NewProfileMenuView` 仍使用原有 `.fileImporter`，扫码、订阅、
+  远程配置和手动输入保持。
+- **修复后的 Hako UI 接线（`05a423d`）。** 恢复 `HakoConnectionListView` 的
+  `ConnectionDataModel.observe()` `.task`，连接页不再永久显示加载；`HakoPhoneRootView` 记录并注入
+  `pendingSettingsPage`，Client Settings 的 Manage Servers 能进入 Remote Control。
+- **全面 Hako UI 审计修复（`cf9453d`）。** 六个只读审计覆盖后修复：远程配置导入的确认 sheet、
+  Remote Control 模式的 Home 分支、iOS 15–25 配置中心添加/批量更新、Home Cards 关闭后刷新、
+  系统代理卡片门禁与冷启动重载、Logs To File 导出和搜索清除、终端加载/空会话/主题、Ghostty
+  “Always Show Symbol Bar”、Taildrop 单弹窗与失败队列、On Demand 规则移动/删除/校验、Activity 与
+  Proxies 断连清空和乐观状态回滚、搜索状态与测速引用计数、Hang 报告标识、只读 USB/IP 页脚等。
+  共享层修改（Taildrop、GroupListViewModel、ConnectionListViewModel、SelectionOrdering、
+  ExtensionEnvironments）已在 Apple 审计 reviewed list 记录原因；没有把 Hako 符号带入 iPad/macOS 页面。
+- **证据与边界。** Apple 证据索引见其任务范围知识更新及本专项台账：profile-import 门禁 6 项 PASS、
+  负例 6 项；activity 门禁与负例 3 项；新 Hako UI repair 门禁 13 项 PASS、负例 20 项；selected
+  `audit_apple_ui_boundary.py` 检查和 Hako iOS/macOS parse `56/0/0` 通过；Host Swift 6.3.3 的
+  `test_imported_file_staging.swift` PASS 6。**尚不是真机或真机编译证据**：本机无 iPhone/iPad/Apple
+  工具链，真机重签安装、Files/iCloud 提供方回调、系统“文件”打开 BPF、保存后重启加载仍为
+  `NEEDS_DEVICE`/`IOS-FI-01`/`IOS-FI-04`；CI 编译结果与产物以本专项台账记录为准（不以静态门禁代替）。
+
 ## 0.1.45 客户端消费定位（固定源码 3032ca5）
 
 当前父仓 `git ls-tree HEAD clients/apple` 为 `9330d9018c95231ac9b5d8abb6244dcc33c95830`；窗口 03 的更新候选 `15a4ab6e` 属于另一分支，不能在未合并时写作当前 pin。内核的新配置/请求合同要另核 App 与 NE 的实际调用及 ABI 常量；本文下方 v0.1.44 设备边界是历史固定消费记录，不自动证明 0.1.45 真机。

@@ -2,7 +2,7 @@
   "clients": [
     {
       "path": "clients/apple",
-      "pinned": "cf9453dbfea9aea6386857141a94978040b28fd7"
+      "pinned": "422af464094c5e053831f79b0ed71693f1959b35"
     },
     {
       "path": "clients/android",

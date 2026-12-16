@@ -2506,12 +2506,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
       "branch": "main",
-      "tip": "cf9453dbfea9aea6386857141a94978040b28fd7",
-      "pin": "cf9453dbfea9aea6386857141a94978040b28fd7",
+      "tip": "422af464094c5e053831f79b0ed71693f1959b35",
+      "pin": "422af464094c5e053831f79b0ed71693f1959b35",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-16",
-      "note": "2026-12-16 Apple main is cf9453d: 2285d4f fixes iPhone profile import (copy-mode UIDocumentPickerViewController, app-owned staging copy, sandbox-safe read helper); 05a423d restores dropped Hako UI wiring (ConnectionDataModel.observe task on the Activity sheet and pendingSettingsPage routing from Client Settings to Remote Control); cf9453d absorbs the full Hako UI audit repairs (remote import presentation, remote-control Home branch, iOS 15-25 picker add action, Home card reload, proxy gating/cold-start reload, logs export/search, terminal loading/theme, Ghostty symbol bar, single-alert Taildrop, On Demand move/delete/validation, Activity/Proxies disconnect and optimistic-state cleanup, hang report metadata, read-only USB/IP footer). Profile-import, activity and Hako UI repair gates, negative suites, Swift structure/parse checks and staging executable checks pass."
+      "note": "2026-12-16 Apple main is 422af46: code commits 2285d4f (copy-mode iPhone profile import, app-owned staging copy, sandbox-safe read helper), 05a423d (ConnectionDataModel.observe task and pendingSettingsPage routing) and cf9453d (full Hako UI audit repairs: remote import presentation, remote-control Home branch, iOS 15-25 picker add action, Home card reload, proxy gating/cold-start reload, logs export/search, terminal loading/theme, Ghostty symbol bar, single-alert Taildrop, On Demand move/delete/validation, Activity/Proxies disconnect and optimistic-state cleanup, hang report metadata, read-only USB/IP footer); 422af46 is the task-scoped Apple KNOWLEDGE evidence indexing for those changes (no source change). Profile-import, activity and Hako UI repair gates, negative suites, Swift structure/parse checks and staging executable checks pass."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
