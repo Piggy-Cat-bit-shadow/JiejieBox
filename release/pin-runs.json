@@ -2255,12 +2255,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "5f5ffb31572ee079e42468eb381487b559275f76",
-      "pin": "5f5ffb31572ee079e42468eb381487b559275f76",
+      "tip": "d34824bc388417e5865d052b37f6e0ed4e2ed162",
+      "pin": "d34824bc388417e5865d052b37f6e0ed4e2ed162",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-16",
-      "note": "2026-12-16: client 0.1.63/751; libbox.lock.properties pinned to the AARs rebuilt at kernel 22fc9ae3f (ARM64 run 49602896318, x86_64 run 49602916443) after the build_libbox overlay fixes; Android provenance gate and binding verification pass."
+      "note": "2026-12-16: client listener-registration identity fix; libbox.lock.properties pinned to candidate AARs built at kernel 49c41b62c (ARM64 run 49729580694, x86_64 run 49729608881); compiler/6 listener JVM tests and Android provenance gate pass."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
