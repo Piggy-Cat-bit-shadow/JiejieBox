@@ -285,7 +285,9 @@ AWG 字段写在 `type: "wireguard"` endpoint 的根层，原有私钥、接口�
 }
 ```
 
-替换示例 SOCKS 节点。strategy 还可选 `consistent_hashing` / `sticky_sessions`；failover 默认关闭，全流最多一次备用重试。
+将示例 SOCKS 节点替换为实际节点。`strategy` 还可选 `consistent_hashing` 或 `sticky_sessions`。
+
+`failover` 默认关闭。开启后，普通组在符合切换条件的故障发生时最多尝试一次备用节点。嵌套组共享同一条流的重试额度。内层组用过备用机会仍失败时，外层可再整体替换一次该组，连同首次拨号最多三次尝试。增加嵌套层数不会继续增加次数。参见[嵌套组重试规则](../KNOWLEDGE/releases/v0.1.60.md)。
 
 ## URLTest 状态码限制
 

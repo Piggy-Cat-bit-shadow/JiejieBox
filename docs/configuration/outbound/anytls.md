@@ -68,13 +68,14 @@ Check [AnyTLS client metadata](/manual/misc/anytls-client-metadata/).
 
 TLS configuration, see [TLS](/configuration/shared/tls/#outbound).
 
-### Known limitation
+### TCP half-close
 
-The AnyTLS protocol has no half-close: a `FIN` frame ends the whole stream. When the sending side of
-a proxied connection finishes while the receiving side is still expected to deliver data - for
-example a client that shuts down its write side and then waits for the response - the stream is
-closed and the remaining response is lost. Fixing this needs a protocol-level half-close extension
-in the AnyTLS library, and it works fully only when both peers implement it.
+Peers negotiate half-close support through the session settings. When both peers support the extension,
+`CloseWrite` ends the sending direction and leaves the response readable. The first `FIN` closes one
+direction. A repeated `FIN` signals that the stream is fully closed.
+
+If the peer does not advertise support, `CloseWrite` closes the entire stream. Applications that finish
+sending before reading a response need compatible peers at both ends.
 
 ### Dial Fields
 

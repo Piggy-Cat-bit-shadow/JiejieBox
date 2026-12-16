@@ -1,8 +1,10 @@
 # JiejieBox
 
-JiejieBox 是基于 [sing-box](https://github.com/SagerNet/sing-box) 开发的跨平台代理内核，扩展了代理传输、订阅分组、DNS 分流和设备隧道。各协议共用解析、双栈拨号和路径判断，运行时统一协调建连、换网、休眠与回收。开发重点是复用已有连接和缓冲区，减少重复查询与内存拷贝，并分别控制并发峰值和移动端空闲时的常驻内存。
+JiejieBox 是基于 [sing-box](https://github.com/SagerNet/sing-box) 开发的跨平台代理内核，面向桌面、移动设备和 Linux 服务端。项目把协议实现、DNS、策略组、链式拨号、TUN 和客户端接入同一套运行时，让一条连接从选路、握手到换网、排空和关闭都有明确的生命周期。多协议共享解析、探测与连接资源，转发时尽量移交已有缓冲区，并分别控制突发建连的峰值和设备空闲时的常驻内存。
 
-[下载](#客户端与命令行内核) · [配置](#使用与配置) · [订阅与测速](#订阅与测速) · [iOS 本地回环](#ios-本地回环) · [更新日志](CHANGELOG.md) · [上游对照](FORK_REPOSITORIES.md)
+[下载](#客户端与命令行内核) · [协议实现](#协议如何共用一条网络路径) · [使用与配置](#使用与配置) · [订阅与测速](#订阅与测速) · [iOS 本地回环](#ios-本地回环) · [更新日志](CHANGELOG.md)
+
+[统一生命周期](#统一生命周期与逐流选路) · [开发历程](#内核如何演进) · [转发与内存](#转发与内存) · [移动端低功耗](#移动端内存与低功耗) · [连接诊断](#配置恢复与连接诊断) · [上游对照](FORK_REPOSITORIES.md)
 
 AI 与维护者请先读 [AGENTS.md](AGENTS.md) 和[知识库入口](KNOWLEDGE/README.md)，再按[索引](KNOWLEDGE/INDEX.md)定位模块。
 
@@ -12,54 +14,239 @@ AI 与维护者请先读 [AGENTS.md](AGENTS.md) 和[知识库入口](KNOWLEDGE/R
 
 | 协议 | 角色与适用场景 |
 | --- | --- |
-| VLESS、VMess、Trojan、Shadowsocks | 支持入站和出站。VLESS 可配 REALITY、Vision 和应用层加密。[XHTTP](KNOWLEDGE/modules/xhttp-client-transport.md) 是客户端传输，支持 HTTP/1.1、H2、H3。 |
+| VLESS、VMess、Trojan、Shadowsocks | 支持入站和出站。VLESS 出站可配 REALITY、Vision 或应用层加密，组合限制见下文。[XHTTP](KNOWLEDGE/modules/xhttp-client-transport.md) 是客户端传输，支持 HTTP/1.1、H2、H3。 |
 | [Mieru](KNOWLEDGE/modules/mieru.md) | 入站和出站支持 TCP、UDP。出站可为新会话启用 TCP → UDP 回退，服务端需开放对应端口。 |
 | [Native Naive](KNOWLEDGE/modules/naive-http-transport.md) | Linux 服务端可用 TCP 提供 H2、UDP 提供 H3，未通过认证的请求可交给伪装站点。Cronet 出站可选 H3 建连失败后回退 H2，Linux 服务端档和 Android legacy 档不含该出站。 |
 | [TrustTunnel](KNOWLEDGE/modules/trusttunnel-transport.md) | H2/H3 双向角色，隧道内承载 TCP、UDP。同一节点有两种入口时，出站可为新会话开启 H3 → H2 回退，已建立的流不会重放。 |
-| [AnyTLS](docs/configuration/inbound/anytls.md)、Hysteria2、TUIC | 均支持入站和出站。AnyTLS 入站可把未通过认证的流量交给指定后端。后两者使用 QUIC。 |
+| [AnyTLS](#anytls) | 入站和出站。支持按 ALPN 选择回退后端、合并并发建连、会话排空与协商式半关闭。 |
+| [Hysteria2、TUIC](#hysteria2-与-tuic) | QUIC 入站和出站。双栈出站可让两个地址族竞争首个可用会话，嵌套代理时按底层路径限制包长。 |
 | [WireGuard、AmneziaWG](KNOWLEDGE/modules/protocols-0145.md)、[MASQUE](KNOWLEDGE/modules/masque-connectip.md)、IKEv2 | 按 endpoint 配置。AmneziaWG 复用 WireGuard 设备和路由，MASQUE 支持 CONNECT-IP，IKEv2 可配套使用隧道 DNS。 |
+
+## 统一生命周期与逐流选路
+
+假设一台手机正在用订阅里的自动选择组下载文件。此时订阅刷新，同名节点换了服务器，手机又从 Wi-Fi 切到蜂窝网络。内核要同时解决三个问题：正在下载的流能不能继续，新请求应该用哪个节点，旧网络上迟到的 DNS 和测速结果还能不能用。JiejieBox 把这三个判断分别交给连接、节点和网络状态的管理者。
+
+### 从读取配置到第一次拨号
+
+1. **先检查路径。** 启动时沿 `detour`、策略组和端点展开依赖，检查循环引用、所需网络类型与传输能力。远程订阅尚未返回时，能确定的结构错误立即报告，需要动态节点才能判断的部分留到节点就绪后再检查。[路径预检](KNOWLEDGE/modules/path-selection-validation.md)
+2. **按流决定出口。** 嗅探出的域名可以参与规则匹配，原始目标仍保留。路由预览不会推进轮询游标，只有真正交付给该流的选择才会提交。因此查看一次诊断不会改变下一次负载均衡的结果。[逐流选择与提交](KNOWLEDGE/ARCHITECTURE.md)
+3. **把策略落实到套接字。** 规则选中的可能是一个组，真正连接服务器的可能是多跳代理链最外层的节点。内核沿链检查谁解析目标、哪个接口出网、绑定和路由标记在哪里生效，以及每层封装还剩多少空间。[双栈与物理路径](KNOWLEDGE/reports/core/DUAL_STACK_CROSS_COMPONENT_ARCHITECTURE_AUDIT_2026-10-20.md)
+4. **把结果交还给正确的节点。** 底层拨号器在错误被协议库转换成文本前记录故障来源。用户取消、本地排队、代理服务器不可达、目标站拒绝连接会影响不同的决策。测速与故障切换据此判断是否要换节点。[候选选择与故障归因](KNOWLEDGE/modules/path-selection-validation.md)
+
+### 运行中如何替换和关闭资源
+
+| 时机 | 内核如何处理 |
+| --- | --- |
+| 启动失败或服务关闭 | 组件把已取得的资源登记到 `Scope`，退出时按登记的逆序清理。启动只完成一半，也能释放已经打开的监听器、传输和会话。 |
+| 订阅替换同名节点 | 新节点先准备好，再交给策略组。已取得拨号租约的请求可以完成交接，旧节点等使用者释放后再退出。订阅只改排序时复用原有对象。 |
+| 默认网络改变 | 运行时推进网络代次，撤销旧的重建租约。多个恢复请求可合并，旧任务即使更晚完成，也不能确认新网络已就绪或关闭新连接。 |
+| 连接池停止复用 | HTTP/2、gRPC-lite、XHTTP 等在借出连接和交付结果时检查代次。仍可工作的旧连接不再接新流，已有流可以排空。确认链路中断时再走对应的重建路径。 |
+| 服务重载或停止 | 对需要等待的路由和协议任务，关闭方发出取消后还会等待任务退出。连接池停止接收请求、最后一条流结束、底层资源释放分别记录。 |
+
+这套协调覆盖**出站、端点、DNS 传输和共享 HTTP 客户端**。例如切换网络后，前台代理连接、后台订阅下载与规则集更新都需要检查旧连接能否复用。`ReferenceManager` 按组件提供的能力调用清理方法，协议仍负责自己的连接池和会话。
+
+[启动、重建与关闭](KNOWLEDGE/modules/core-lifecycle-runtime.md) · [动态节点与租约](KNOWLEDGE/modules/outbound-provider.md) · [平台事件与恢复](KNOWLEDGE/modules/power-mobile-lifecycle.md) · [关闭时的等待规则](KNOWLEDGE/releases/v0.1.58.md)
 
 ## 协议如何共用一条网络路径
 
-以手机上的链式代理为例，节点地址可能需要在本地解析，目标域名则要交给下一跳。JiejieBox 沿代理链找到真正建立连接的出口，在那里选择地址族、绑定接口并计算封装后可用的包长。协议负责自己的握手和会话，内核负责协调实际拨号、连接复用与换网后的清理。[路径选择与校验](KNOWLEDGE/modules/path-selection-validation.md) · [嵌套 MTU](KNOWLEDGE/modules/mtu-and-geometry.md)
+打开一个网页时，浏览器可能同时发起几十条请求。用 AnyTLS 时，这些请求可以共同等待一次 TLS 握手，再各自开流。换成 Hysteria2 或 TUIC，首批请求还要判断走 IPv4 还是 IPv6。如果外面再套一层 WireGuard，内核还要算出隧道里能放下多大的 QUIC 包。
 
-### XHTTP、REALITY 与 VLESS
+JiejieBox 把这些决策放在实际发生的位置。**路由决定经过哪些节点，拨号器找到实际出口，协议决定如何复用会话。** 运行时把换网、休眠和内存压力通知到持有连接的组件，各协议按自己的传输特性处理。
 
-XHTTP 客户端支持 `auto`、`packet-up`、`stream-up` 和 `stream-one`。在 `packet-up` 下，连续的小块写入可以合并成一次 POST。高延迟链路上，可将 `sc_max_inflight_posts` 从默认的 1 调高到 2–8，让 H2/H3 在等待上一批响应时发送下一批。HTTP/1.1 始终串行。
+| 共同机制 | 接入方式与使用效果 |
+| --- | --- |
+| [解析与实际拨号](KNOWLEDGE/modules/path-selection-validation.md) | AnyTLS、Mieru、VLESS、VMess、Trojan、Shadowsocks、SOCKS、HTTP 和 SSH 等通过内核拨号器连接服务器。Naive 将 Cronet 的原生套接字创建接回这条路径。节点域名的解析与最终目标的解析可以分开。 |
+| [并发建连](KNOWLEDGE/modules/resource-admission.md) | AnyTLS、Mieru、Naive、TrustTunnel、Hysteria2 和 TUIC 在实际创建底层连接、引擎或会话时检查可用额度。已有会话上再开一条流，无需重复支付整次握手的资源成本。 |
+| [换网与复用](KNOWLEDGE/modules/core-lifecycle-runtime.md) | AnyTLS、Hysteria2、TUIC、TrustTunnel、MASQUE，以及 VLESS、VMess、Trojan 的传输或复用层，会在拨号时核对网络是否已变化。即使切网通知尚未送达连接池，新请求也能识别旧路径。 |
+| [链式代理与 MTU](KNOWLEDGE/modules/mtu-and-geometry.md) | Hysteria、Hysteria2、TUIC、MASQUE 和 WireGuard 可以沿 `detour` 查询下层容量。已知封装开销时，内层协议据此限制包长，避免握手首包就超过隧道容量。 |
 
-XMUX 可分别限制连接数、每条连接的请求次数和复用时长。多个上传流共用字节预算，换网时由内核协调旧连接退出。REALITY 的 `key_share` 可选择传统或混合密钥份额，VLESS 的 `encryption` 则控制应用层加密，两项都需要与服务端配置匹配。
+[AnyTLS](#anytls) · [Native Naive](#native-naive-与-caddy-参考行为) · [Hysteria2 / TUIC](#hysteria2-与-tuic) · [XHTTP](#xhttp-与-xmux) · [VLESS / REALITY](#vlessreality-与-vision) · [Mieru](#mieru-与双栈拨号) · [TrustTunnel](#trusttunnel-与-http-回退) · [MASQUE](#masque-的两条数据路径) · [WireGuard / AWG](#wireguard-与-amneziawg) · [其他传输](#其他代理与传输) · [VPN 与组网](#vpn-与组网端点)
 
-[XHTTP 与 XMUX 示例](docs/FORK-CONFIGURATION.md#xhttp-与-xmux) · [会话布局与填充](docs/FORK-CONFIGURATION.md#xhttp-会话布局与-padding) · [REALITY](docs/FORK-CONFIGURATION.md#reality-混合密钥份额) · [VLESS 加密](docs/FORK-CONFIGURATION.md#vless-加密) · [上传调度实现](KNOWLEDGE/modules/xhttp-client-transport.md)
+### AnyTLS
+
+**认证和站点回退。** 入站在 TLS 握手完成后，用固定时限收齐 32 字节认证前缀。合法前缀分成几次到达也能识别。若认证失败且配置了回退，后端会收到已读的开头字节和后续数据。认证通过的代理会话不会转给网站。
+
+可以用 `fallback_for_alpn` 为不同的协商结果指定后端。若协商出 `h2`，后端需要能接收解密后的 HTTP/2 数据。配置了映射却没有匹配项时，连接会被拒绝。只有未协商 ALPN 时才使用默认 `fallback`。
+
+**并发、复用与休眠。** 一条 TLS 连接承载多条逻辑流，单条流失败时需要区分目标错误与会话故障，避免误关其他正在传输的流。 连接池为空时，并发首流共享一次会话创建，创建操作仍受发起者的截止时间约束。内存紧张时可清理空闲会话。设备从休眠恢复时，即使旧会话上还有流，也可以停止向它分配新请求，让现有流结束后再关闭。换网时，旧网络上仍在进行的创建也会被取消。
+
+**减少帧复制。** 转发缓冲区头部留有足够空间时，AnyTLS 可以直接在原缓冲区写入帧头。多条流共用一条会话时，写入仍按会话排序，避免不同流的帧在底层连接上交错。
+
+**解析与故障定位。** 本地解析策略为 `AsIS` 时，拨号器优先尝试代理服务器的 IPv4 地址。这个偏好只针对服务器名，显式策略优先，最终目标仍按自己的规则解析。TCP 和 UoT 拨号错误会附带出站标签、服务器名和底层原因。
+
+**让响应读完。** 例如客户端上传完请求后关闭写方向，服务端这时才开始返回结果。双方都支持半关闭扩展时，AnyTLS 通过现有会话设置协商能力，首次 FIN 只结束一个方向，另一方向仍可传完响应。对端未声明支持时沿用旧版行为，关闭整条流。UDP 业务则通过 UoT 承载。
+
+[入站与站点回退](docs/configuration/inbound/anytls.md#fallback) · [出站与空闲会话](docs/configuration/outbound/anytls.zh.md) · [服务器解析与错误归因](KNOWLEDGE/modules/path-selection-validation.md) · [并发与会话控制](KNOWLEDGE/modules/protocols-0145.md) · [半关闭与旧版兼容](KNOWLEDGE/releases/v0.1.60.md)
+
+### Native Naive 与 Caddy 参考行为
+
+**服务端以 Caddy + klzgrad/forwardproxy 为行为参考。** Linux 入站直接在 Go 内核中处理 CONNECT、认证和转发，无需额外运行 Caddy。项目把客户端能观察到的响应细节写进了对照测试。
+
+| 场景 | 服务端行为 |
+| --- | --- |
+| 没带凭据或密码错误 | 未配置伪装站点时，认证失败返回 HTTP 407、`Basic realm="Caddy Secure Web Proxy"` 和空响应体，客户端可以区分凭据错误与连接中断。 |
+| 浏览器访问同一个端口 | 配置 `masquerade` 后，普通网页请求与未通过认证的代理请求可由站点处理。代理凭据不会转交网站，只有认证成功的 CONNECT 才能进入代理路径。 |
+| H2/H3 的 Padding | 成功响应携带 Padding 头，是否对数据分帧由请求头决定。启用时，两个方向各自只填充前 8 帧。普通 CONNECT 仍可按原始字节传输。 |
+| HTTP/3 握手 | 对照 Caddy 的配置支持 QUIC v1/v2，默认不接受 0-RTT，保留 QUIC 库的路径管理。服务端可以单独限制认证前占用的连接与读取资源。 |
+
+**Padding 和缓冲区。** HTTP/1 CONNECT 直接传输原始字节。H2/H3 启用填充时，先确定填充长度，再计算这一帧还能装多少数据。头尾空间足够时就地封装，遇到只有填充、没有载荷的帧会继续读取，避免把它误当成传输结束。
+
+**UDP 有两层含义。** H3 使用 UDP 连接代理服务器。应用要通过 Naive 访问 UDP 目标时，入站还支持 UoT v1/v2，按认证后的 CONNECT 目标选择解码方式，并处理隧道内的地址与数据报边界。允许一条关联访问多个目的地时，服务端仍逐个数据报检查目标。
+
+**客户端使用 Cronet。** 引擎按需启动，服务器解析、双栈拨号和实际套接字创建接入内核。只有 CONNECT 握手完成才交付连接。开启 `quic_fallback_to_h2` 后，符合条件的 H3 建连故障可交给独立的 H2 引擎。冷却期间新连接直接走 H2，避免每次请求都先等待一次 QUIC 超时。
+
+Go 与 Chromium 之间的异步读写也有独立的回收规则。发起取消后，仍由原生回调读取的首包缓冲区要等回调结束才能归还。内核负责接入的拨号与引擎生命周期，Chromium 内部仍维护自己的连接状态。
+
+[Naive 机制与边界](docs/naive.md) · [出站回退与并发](docs/FORK-CONFIGURATION.md#naive-h3-回退与单引擎并发) · [服务端限制](docs/FORK-CONFIGURATION.md#naive-服务端资源限制) · [服务端与 Cronet](KNOWLEDGE/modules/naive-http-transport.md) · [Caddy 对照与验证范围](KNOWLEDGE/reports/core/NAIVEPROXY_DEEP_AUDIT_2026-10-20.md)
+
+### Hysteria2 与 TUIC
+
+当节点域名同时有 A 和 AAAA 记录时，能解析出 IPv6 地址并不代表 IPv6 的 UDP 路径可用。两种协议都能在首个 QUIC 会话建立时让两个地址族竞争。首选路径一直没有响应时，另一族仍有机会完成握手。并发请求共享这轮尝试，换网后迟到的旧结果不能替换新会话。
+
+在 WireGuard 等隧道内使用时，已知的下层容量会限制 QUIC 首包，避免后续探测又把包长抬高。发送 UDP 数据报时，支持缓冲区移交的路径把载荷直接交给发送端，减少一次复制。Hysteria2 还支持单独结束写方向，TUIC 则处理了凭据热更新与并发认证交错时的握手失败。
+
+[双栈与首会话](KNOWLEDGE/releases/v0.1.45.md) · [包长与封装](KNOWLEDGE/modules/mtu-and-geometry.md) · [QUIC 与协议更新](KNOWLEDGE/releases/v0.1.60.md)
+
+### XHTTP 与 XMUX
+
+XHTTP 客户端支持 `auto`、`packet-up`、`stream-up` 和 `stream-one`。在 `packet-up` 下，前两次写入跳过聚合等待，让握手和首包尽早发出。后续连续的小块写入可合并成一次 POST。高延迟链路上，可将 `sc_max_inflight_posts` 从默认的 1 调高到 2–8，让 H2/H3 在等待上一批响应时发送下一批。HTTP/1.1 始终串行。
+
+XMUX 可分别限制连接数、每条连接的请求次数和复用时长。同一内核实例下的多个 XHTTP 出站共用上传预算，同时跟踪队列里的有效字节与实际分配的缓冲区容量。换网后新请求改用新连接，旧连接留给正在传输的流排空。拨号阶段和长连接分别管理超时，避免建立连接的请求结束时连带切断正在下载的流。某次 POST 失败时，内核停止后续批次并取消关联请求，避免重发已送达的业务数据。
+
+[XHTTP 与 XMUX 示例](docs/FORK-CONFIGURATION.md#xhttp-与-xmux) · [会话布局与填充](docs/FORK-CONFIGURATION.md#xhttp-会话布局与-padding) · [上传调度实现](KNOWLEDGE/modules/xhttp-client-transport.md)
+
+### VLESS、REALITY 与 Vision
+
+REALITY 的 `key_share` 可选择传统或混合密钥份额，VLESS 出站的 `encryption` 则控制应用层加密，两项都需要与服务端配置匹配。
+
+**从配置到握手。** TLS 首包分片可以作用于 REALITY 握手，配置的 ALPN 会写入实际发出的 ClientHello。显式要求 ECH 时，若所选 uTLS 指纹无法提供该能力，配置会被拒绝。REALITY 还修正了最大 TLS 记录的读取边界，避免证书记录过大时把已认证连接误送到伪装站点。
+
+**从握手到转发。** Vision 需要直接访问底层 TLS 连接。配置时应将 Vision 与 XHTTP 分开选择，不能把 XHTTP 流当作 Vision 所需的原始 TLS 连接。转入直写后，连接包装仍要保留正确的关闭对象，并在条件允许时使用双向 splice。
+
+[REALITY](docs/FORK-CONFIGURATION.md#reality-混合密钥份额) · [VLESS 加密](docs/FORK-CONFIGURATION.md#vless-加密) · [握手兼容](KNOWLEDGE/releases/v0.1.60.md) · [Vision 与转发](KNOWLEDGE/releases/v0.1.62.md)
 
 ### Mieru 与双栈拨号
 
 Mieru SDK 管理协议和会话，底层 TCP、UDP 套接字接入内核的 DNS、双栈拨号与路由。比如节点同时提供两种传输时，出站可配置 TCP 为主、UDP 为备用。符合回退条件的故障会改变新会话的选择，冷却后由实际请求试探恢复。切换 Wi-Fi 后，上一张网络上的失败记录不会继续决定新连接的传输。
 
+**SDK 与真实出口。** UDP 传输要求 SDK 预先获得服务器地址。内核通过 DNS 桥接满足这一步，实际建连时仍沿用接口绑定、路由标记和网络命名空间。会话挂接与底层连接关闭按顺序处理，避免新会话刚分配就落到已关闭的连接上。
+
+**主备传输独立运行。** 开启回退后，TCP 和 UDP 分别持有自己的客户端和会话。拨号器记录原始错误类型，供回退、负载均衡和测速使用。调用方取消、本地额度不足和远端路径故障可以分别处理，不必从 SDK 返回的错误文字猜测节点是否失效。
+
 [Mieru 回退配置](docs/FORK-CONFIGURATION.md#mieru-tcp--udp-回退) · [会话与底层连接](KNOWLEDGE/modules/mieru.md)
 
-### Naive、TrustTunnel 与 HTTP 回退
+### TrustTunnel 与 HTTP 回退
 
-- **Native Naive** 的 Cronet 出站把服务器解析和拨号交给内核。开启 H3 回退后，符合条件的建连故障可由独立的 H2 引擎承接。Linux 入站可分别限制认证前资源和并发连接。[出站设置](docs/FORK-CONFIGURATION.md#naive-h3-回退与单引擎并发) · [服务端限制](docs/FORK-CONFIGURATION.md#naive-服务端资源限制) · [实现](KNOWLEDGE/modules/naive-http-transport.md)
-- **TrustTunnel** 将外层传输和隧道内业务分开。例如外层用 H2，隧道里仍可传 UDP。出站同时开启 `quic` 和 `quic_fallback_to_h2` 时，H3 建连失败或超过预算可改走 H2。应用结束发送后仍可继续接收响应。[入站和出站示例](docs/FORK-CONFIGURATION.md#trusttunnel-入站与出站) · [会话管理](KNOWLEDGE/modules/trusttunnel-transport.md)
-- **共享 HTTP 客户端**可用于订阅与规则集下载。收到 GOAWAY 后，旧连接停止接收新请求，已接受的流继续完成。只有满足重试条件的请求才会重新选择连接。本地排队超时和证书验证失败也不会被简单归为 H3 路径故障。[HTTP 客户端配置](docs/FORK-CONFIGURATION.md#共享-http-client-与规则集下载) · [回退条件](KNOWLEDGE/modules/http-client-fallback.md)
+TrustTunnel 将外层传输和隧道内业务分开。例如外层用 H2，隧道里仍可传 UDP。多个请求可以共同等待一次会话建立，其中一个请求取消时，其他等待者仍能继续。TCP 代理支持双向半关闭，发送结束后仍能读取剩余响应。
 
-### MASQUE、WireGuard 与 AmneziaWG
+**识别静默断流。** QUIC 连接看似存活、实际却不再响应 CONNECT 时，内核会限制等待时间并停止复用该会话。若出站同时开启 `quic` 和 `quic_fallback_to_h2`，新会话可以改用同节点的 H2 入口。冷却到期后由新请求试探 H3。证书拒绝、认证失败或目标拒绝不会触发这类传输回退，已有业务数据也不会被重放。
 
-**MASQUE** 支持 CONNECT-IP 和 CONNECT-UDP。`masque-client` 可用 `domain_resolver` 解析隧道服务器，再用 `inner_domain_resolver` 解析目标域名。这样即使隧道尚未建立，也能先找到服务器。内层 DNS 查询是否经过隧道仍取决于 DNS 路由。多个会话发送数据报时共享上传预算。[双 DNS 示例](docs/FORK-CONFIGURATION.md#masque-内外两套-dns) · [数据报与端点](KNOWLEDGE/modules/masque-connectip.md)
+[TrustTunnel 配置](docs/FORK-CONFIGURATION.md#trusttunnel-入站与出站) · [回退条件](KNOWLEDGE/modules/protocols-0145.md) · [静默断流处理](KNOWLEDGE/releases/v0.1.51.md)
 
-**AmneziaWG** 在 WireGuard endpoint 上扩展握手、填充和保活参数，复用已有设备、对端和路由。换网后重新绑定接口，用户态设备在空闲和内存紧张时可释放占用较大的组件，出现新流量再恢复。[AWG 字段表](docs/configuration/endpoint/wireguard.zh.md#amneziawg-扩展) · [协议实现](KNOWLEDGE/modules/protocols-0145.md)
+**共享 HTTP 客户端**可用于订阅与规则集下载。收到 GOAWAY 后，旧连接停止接收新请求，已接受的流继续完成。只有满足重试条件的请求才会重新选择连接。本地排队超时和证书验证失败也不会被简单归为 H3 路径故障。[HTTP 客户端配置](docs/FORK-CONFIGURATION.md#共享-http-client-与规则集下载) · [回退条件](KNOWLEDGE/modules/http-client-fallback.md)
+
+### MASQUE 的两条数据路径
+
+**按连接代理。** HTTP 入站通过 H2/H3 承载 TCP CONNECT 或 CONNECT-UDP。CONNECT-UDP 会先建立目标套接字再返回成功，避免客户端看到成功响应后才发现目标解析或拨号失败。
+
+**按 IP 建隧道。** CONNECT-IP endpoint 管理隧道地址、路由通告和 DNS_ASSIGN。收到的 PREF64 前缀只记录，不会自动开启 DNS64 或 NAT64。
+
+**内外两套解析。** `masque-client` 可用 `domain_resolver` 解析隧道服务器，再用 `inner_domain_resolver` 解析目标域名。这样即使隧道尚未建立，也能先找到服务器。内层 DNS 查询是否经过隧道仍取决于 DNS 路由。
+
+**减少数据报复制。** 发送端可在包头预留区写入 HTTP/3 数据报前缀，直接把缓冲区交给 QUIC 队列。批量提交只成功一部分时，调用方仅处理尚未交出的包。多个会话还共享上传字节预算，避免各自积压一整份队列。
+
+[双 DNS 示例](docs/FORK-CONFIGURATION.md#masque-内外两套-dns) · [数据报与端点](KNOWLEDGE/modules/masque-connectip.md)
+
+### WireGuard 与 AmneziaWG
+
+AmneziaWG 3.x/3.1 直接扩展 `type: "wireguard"` 的 endpoint，客户端和 Linux 响应端复用同一套设备、对端和路由。支持握手头、填充、头部保护及保活区间。构建缺少 `with_awg` 时会拒绝 AWG 字段，避免误用普通 WireGuard 建连。
+
+**并发发送与恢复。** 项目修复了多条上行流同时发送时，队列腾出空间却没有唤醒等待者的问题。换网后重新绑定接口，用户态设备在空闲和内存紧张时可释放占用较大的组件，出现新流量再恢复。[AWG 字段表](docs/configuration/endpoint/wireguard.zh.md#amneziawg-扩展) · [协议实现](KNOWLEDGE/modules/protocols-0145.md)
+
+### 其他代理与传输
+
+SOCKS5 可以预先完成代理认证，等目标确定后再发送 TCP CONNECT。UDP ASSOCIATE 和 UoT 使用各自的建连流程。Mixed、HTTP 和 SOCKS 入口会把识别协议时已经读到的业务数据交给转发层，避免首包被丢弃或重复发送。
+
+Shadowsocks 入站会把监听器的 `detour` 信息交给后续路由。转发时还要按封装开销和缓冲区空间判断能否就地加密，避免把普通 TCP 的复制策略直接套到加密数据报上。
+
+[SOCKS 配置](docs/FORK-CONFIGURATION.md#socks-目标解析预连接与复制调优) · [首包与转发](KNOWLEDGE/modules/data-path-optimization.md) · [协议架构评估](KNOWLEDGE/reports/core/JiejieBox_工程架构与改造最终评估报告_2026-11-01.md) · [跨协议组件接入审计](KNOWLEDGE/reports/core/SIX_PROTOCOL_UNIFICATION_EFFICIENCY_AUDIT_2026-10-20.md)
+
+| 协议或入口 | 接入和改造 |
+| --- | --- |
+| **VMess、Trojan、VLESS** | 通过 QUIC 传输时，建立 UDP 套接字、TLS 握手和底层连接受创建额度控制，复用现有连接开流时无需重新申请。网络更换后，旧拨号只能确认自己开始时的网络状态。[创建准入](KNOWLEDGE/releases/v0.1.48.md) · [换网处理](KNOWLEDGE/releases/v0.1.51.md) |
+| **Snell** | 流被截断时清理对应的服务端会话，隔离关闭后才到达的写入，避免旧请求的数据进入下一次复用。[会话修复](KNOWLEDGE/releases/v0.1.45.md) |
+| **ShadowTLS** | 限制认证前读取量，握手目标超时后释放连接。将目标连接故障与普通探测分开处理，便于服务端排查握手失败。[入站处理](KNOWLEDGE/releases/v0.1.23.md) |
+| **Hysteria v1** | 混淆层保留底层套接字的缓冲区设置能力。通过其他端点出网时也查询下层路径容量，避免嵌套 QUIC 包过大。[套接字与混淆](KNOWLEDGE/releases/v0.1.50.md) · [嵌套传输](KNOWLEDGE/releases/v0.1.60.md) |
+| **HTTP/2、gRPC-lite、QUIC 传输** | H2 在预留请求后、实际发出前遇到 GOAWAY 时可按条件重选。gRPC-lite 能处理空消息。V2Ray QUIC 借出前剔除失效连接，尚未发送应用数据的开流失败可换连接再试一次。[传输复用](KNOWLEDGE/releases/v0.1.60.md) · [H2](KNOWLEDGE/releases/v0.1.61.md) · [gRPC-lite](KNOWLEDGE/releases/v0.1.62.md) |
+| **SOCKS UDP 与 UoT** | UDP 关联检查数据报来源，避免接收其他主机发来的包。UoT 在写入前为协议头预留空间，异常退出时归还载荷缓冲。[UDP 处理](KNOWLEDGE/releases/v0.1.45.md) · [UoT 写入](KNOWLEDGE/releases/v0.1.61.md) |
+| **SSH、Tor** | SSH 在接口更新时同步退役旧会话。Tor 连接本机 SOCKS 端口时保留回环路径，避免把本地交接当作外网拨号来绑定接口。[SSH 会话](KNOWLEDGE/releases/v0.1.22.md) · [拨号边界](KNOWLEDGE/reports/core/DUAL_STACK_CROSS_COMPONENT_ARCHITECTURE_AUDIT_2026-10-20.md) |
+| **Direct、Redirect、TProxy、Mixed** | 各入口保留原始目标和必要的进程信息，再交给共享连接管理器。Linux 上符合条件的流还可以按实际套接字策略决定能否直接交给系统转发。[入口与直连](KNOWLEDGE/modules/data-path-optimization.md) |
+
+### VPN 与组网端点
+
+- **WireGuard 与 AmneziaWG** 在接口变化时协调设备重绑定和会话恢复。系统 VPN 重配后保留接口名称，握手恢复失败时可再次尝试。隧道内 TCP 连接沿用平台或出站的保活设置，避免所有连接都固定每 15 秒唤醒一次。[保活策略](KNOWLEDGE/releases/v0.1.59.md) · [接口恢复](KNOWLEDGE/releases/v0.1.62.md)
+- **Tailscale 与 tailcat** 共用组网传输，tailcat 提供入站和出站。恢复过程中再次收到空闲请求时，恢复完成后会重新判断是否暂停。入站 UDP 超时可传递给实际处理流量的组件。[按需休眠](KNOWLEDGE/releases/v0.1.59.md) · [UDP 超时](KNOWLEDGE/releases/v0.1.62.md)
+- **OpenVPN 与 OpenConnect** 将发往隧道自身地址的流量交给端点本地处理。两者和 Tailscale 的私有 DNS 解析器也能释放空闲连接。OpenVPN 另有重协商和密钥交换互通修复。[端点本地流量](KNOWLEDGE/modules/core-lifecycle-runtime.md) · [私有解析器](KNOWLEDGE/modules/dns-demand.md) · [OpenVPN 互通](KNOWLEDGE/releases/v0.1.45.md)
+- **IKEv2、OpenVPN 与 MASQUE** 可以按认证用户分配 VPN 地址池并匹配路由。用户身份随入站转交和流量判断传递。IKEv2 同时提供 endpoint 和 DNS 入口，适合需要按用户区分隧道地址与访问路径的部署。[认证与路由](KNOWLEDGE/releases/v0.1.62.md) · [端点配置](docs/configuration/endpoint)
 
 ## 内核如何演进
 
-**0.1–0.1.6 · 从协议到实际出口。** [首版](KNOWLEDGE/releases/v0.1.md)交付 Native Naive、MASQUE 和 Go TUN。上传调度、逐流负载均衡、DNS 与双栈随后开始共享网络状态，切网和低功耗决定何时复用连接。[0.1.6](KNOWLEDGE/releases/v0.1.6.md) 加入 XHTTP 和 REALITY 混合密钥支持。为判断握手最终从哪里发出、嵌套隧道能装下多大的包，内核开始沿代理链追踪实际拨号点，形成后续路径校验和 MTU 计算的基础。
+[逐版更新日志](CHANGELOG.md)记录具体配置和升级要求。下面按架构变化分为七个阶段，追踪同一条连接如何从早期的协议转发，逐渐纳入跨设备、跨客户端的统一管理。
 
-**0.1.8–0.1.42 · 把路径判断用到设备上。** 直连快路由组授权，候选按流筛选。[Mieru 与双栈探测](KNOWLEDGE/releases/v0.1.21.md)让传输回退和地址选择考虑本机网络。首版默认已有 Go 路径，[0.1.3](KNOWLEDGE/releases/v0.1.3.md) 的默认构建已去掉 `with_gvisor`。[0.1.25](KNOWLEDGE/releases/v0.1.25.md) 统一使用 sing-tun 自研 TCP/IP 栈并弃用 `stack`，模块图仍保留 gVisor 间接依赖。随后修复[换网](KNOWLEDGE/releases/v0.1.28.md)、唤醒和[接口复位](KNOWLEDGE/releases/v0.1.31.md)，引入[高成本建连准入](KNOWLEDGE/releases/v0.1.39.md)，用[源码锁](KNOWLEDGE/releases/v0.1.34.md)固定跨端依赖。
+### 0.1–0.1.6　把入站、选路和真实拨号连起来
 
-**0.1.43–0.1.58 · 让配置和连接同步更新。** [Provider](KNOWLEDGE/releases/v0.1.43.md) 把订阅节点带进策略组，[拨号租约](KNOWLEDGE/releases/v0.1.44.md)让节点替换时正在建立的连接仍能使用旧节点。[0.1.45](KNOWLEDGE/releases/v0.1.45.md) 将 TrustTunnel 和 AmneziaWG 接入共享路径，DNS、双栈候选、规则、测速与诊断能解释同一次选择，客户端按请求接收配置更新结果。后续补上 [H3 回退](KNOWLEDGE/releases/v0.1.46.md)、连接代次和[内存预算](KNOWLEDGE/releases/v0.1.56.md)，限制同时创建的会话数，旧资源排空后再回收。
+[首版](KNOWLEDGE/releases/v0.1.md)从 Linux 和 macOS 内核起步，交付 Native Naive 服务端、MASQUE/CONNECT-IP 和默认的 Go TUN 路径。很快遇到的共同问题是：同时上传、查 DNS 和切换网络时，哪条流该先走，哪些结果还可信？
 
-**0.1.59–0.1.60 · 跨仓调整数据路径。** [0.1.59](KNOWLEDGE/releases/v0.1.59.md) 补齐上游历史并兼容时长配置。[0.1.60](KNOWLEDGE/releases/v0.1.60.md) 在已有 XHTTP 共享预算上开放 H2/H3 可选并发上传，为 MASQUE 数据报新增共享预算。HTTP 收到 GOAWAY 后退役旧连接并按条件重选，嵌套 QUIC 限制包长，TUN 减少空闲缓冲，FakeIP 池耗尽默认返回失败。SFA 同期进入正式分发。
+[0.1.3](KNOWLEDGE/releases/v0.1.3.md) 把上传分类、逐流负载均衡和双栈候选带到同一条连接路径，DNS 缓存和地址族判断开始区分网络代次。[0.1.4](KNOWLEDGE/releases/v0.1.4.md) 区分默认路径变化和网络中断，旧流可以按状态排空。[0.1.5](KNOWLEDGE/releases/v0.1.5.md) 再把熄屏、休眠、后台探测与唤醒交给统一的电源状态机。
 
-**0.1.61–0.1.63 · 上游能力与客户端接口。** [0.1.61](KNOWLEDGE/releases/v0.1.61.md) 修正 H2 重选、UoT 写入和 FakeIP 持久化。[0.1.62](KNOWLEDGE/releases/v0.1.62.md) 让 IKEv2、按认证用户分配 VPN 地址和 MASQUE 静态地址等能力实际可用。[0.1.63](KNOWLEDGE/releases/v0.1.63.md) 将 libbox、Android、Apple 和 Satelite 迁到 sing-ffi，统一连接查询、批量事件与异步本地 DNS。
+**[0.1.6](KNOWLEDGE/releases/v0.1.6.md) 确立了实际路径模型。** XHTTP、REALITY 混合密钥和 VLESS 加密接入后，一条规则选中的节点、负责解析目标的代理和最终创建套接字的出口可能各不相同。内核开始沿链检查传输要求、解析归属和嵌套 MTU，把 TUN 收包、嗅探、DNS 分组、双栈拨号、握手和恢复串起来。后来的策略组预检和连接诊断由此能沿真实路径解释问题。
+
+### 0.1.8–0.1.24　让网络判断跟着设备变化
+
+[0.1.8](KNOWLEDGE/releases/v0.1.8.md) 把直连快路的授权交给策略组，[0.1.10](KNOWLEDGE/releases/v0.1.10.md) 补上透明组后面的直连。[0.1.16](KNOWLEDGE/releases/v0.1.16.md) 到 [0.1.20](KNOWLEDGE/releases/v0.1.20.md) 又解决了三个容易混淆的问题：只有链路本地地址时能否访问公网 IPv6，应用缓存中的旧 FakeIP 还能否直接拨号，同一条流的候选策略会不会在建连途中改变。
+
+[0.1.21](KNOWLEDGE/releases/v0.1.21.md) 将 Mieru 的 TCP/UDP 主备传输、SDK 解析和实际套接字接入内核，并用本机网络事实决定向应用呈现的 IPv6 能力。接下来的 [Naive 回退与启动检查](KNOWLEDGE/releases/v0.1.22.md)、[ShadowTLS 认证前限制](KNOWLEDGE/releases/v0.1.23.md)和[半关闭流回收](KNOWLEDGE/releases/v0.1.24.md)把配置错误、路径故障和正常的单向结束分开处理。
+
+### 0.1.25–0.1.42　统一设备数据面与跨端交付
+
+**[0.1.25](KNOWLEDGE/releases/v0.1.25.md) 把设备转发统一到 sing-tun 的 TCP/IP 栈。** 首版已默认走 Go 路径，0.1.3 的默认构建已去掉 `with_gvisor`。这一阶段弃用旧 `stack` 选择，模块图仍有 gVisor 间接依赖。同期重做 Forward NAT、UDP 映射和分片，扩展 MASQUE 端点与 tailcat，路由和 DNS 开始按服务器地址及搜索域识别网络。
+
+接下来从设备侧修正[跨接口交接](KNOWLEDGE/releases/v0.1.28.md)、[macOS 唤醒和双栈偏好](KNOWLEDGE/releases/v0.1.30.md)、[TUN 复位与 kTLS 尾部交付](KNOWLEDGE/releases/v0.1.31.md)，并让[端点自己的隧道地址](KNOWLEDGE/releases/v0.1.32.md)能由本地网络栈处理。这样，切网后的数据包才会真正走到新接口。
+
+[0.1.34](KNOWLEDGE/releases/v0.1.34.md) 引入发布源码锁，固定内核、依赖、客户端与内嵌仪表板的组合。[0.1.39](KNOWLEDGE/releases/v0.1.39.md) 交付 iOS 自签与本地回环，并将 TLS 握手和 AnyTLS 新会话纳入进程级建连限制。[0.1.42](KNOWLEDGE/releases/v0.1.42.md) 补齐 Apple 配置切换、隧道设置和版本识别。
+
+### 0.1.43–0.1.45　让订阅、协议和客户端看到同一次选择
+
+[0.1.43](KNOWLEDGE/releases/v0.1.43.md) 让外部 Provider 节点直接进入策略组。节点可以随订阅变化后，启动时还没有节点、拨号中途替换同名节点都成了正常情况。[0.1.44](KNOWLEDGE/releases/v0.1.44.md) 引入动态出站关系和拨号租约，给正在使用旧节点的请求留出交接时间。
+
+**[0.1.45](KNOWLEDGE/releases/v0.1.45.md) 把动态配置与正在运行的连接统一起来。** 这轮整合沿三条路径同时推进。
+
+- **选路与解释。** TrustTunnel 和 AmneziaWG 接入公共拨号与设备管理。DNS 历史、双栈候选、`resolve.match_only`、关键词匹配和主动诊断可以追踪同一个目标从解析到握手的过程。
+- **策略与客户端。** 隐藏辅助组、共享测速和故障扩大探测减少列表干扰与重复任务。配置分析、最近可用版本恢复、重载和选组回执让客户端能够核对当前实际运行的配置。
+- **资源与寿命。** 新建会话和复用连接分开计费。XHTTP 上传共享实例预算，TUN 与 UDP 队列按字节限额，转发缓冲扩容、对象驻留和内存回收开始分别记录。
+
+### 0.1.46–0.1.58　把连接管理延伸到异常和退出路径
+
+[TrustTunnel 回退](KNOWLEDGE/releases/v0.1.46.md)与[移动端构建补齐](KNOWLEDGE/releases/v0.1.47.md)后，[0.1.48](KNOWLEDGE/releases/v0.1.48.md) 将 H3、QUIC、AnyTLS 和 DNS 的实际创建或查询纳入限制，并将本地拥塞与远端故障分开。[0.1.51](KNOWLEDGE/releases/v0.1.51.md) 处理静默断流，切换节点时还可以取消尚未完成的旧拨号。
+
+Go 工具链升级后，[0.1.53](KNOWLEDGE/releases/v0.1.53.md) 修复 iOS 内存压力回调中的崩溃。[0.1.54](KNOWLEDGE/releases/v0.1.54.md) 到 [0.1.56](KNOWLEDGE/releases/v0.1.56.md) 进一步保护旧 FakeIP、正在借出的会话和热更新证书，按实际扩容核算内存，并让 AWG 释放后能按需重建。[0.1.57](KNOWLEDGE/releases/v0.1.57.md) 和 [0.1.58](KNOWLEDGE/releases/v0.1.58.md) 则把启动与退出顺序补齐：解析前先发布缓存和网络状态，停止时等待相关任务退出，Naive 引擎按需启动。
+
+### 0.1.59–0.1.60　跨仓重构上传、隧道与内存路径
+
+[0.1.59](KNOWLEDGE/releases/v0.1.59.md) 在整理上游历史的同时修正 DHCP DNS、REALITY 超时、WireGuard 保活和 Tailscale 按需暂停。**[0.1.60](KNOWLEDGE/releases/v0.1.60.md) 的重点是让主仓和依赖对同一批数据采用一致的处理规则。**
+
+- XHTTP 在已有共享上传预算上增加 H2/H3 可选重叠 POST。MASQUE 数据报在这一版新增独立的共享预算。HTTP/3 收到 GOAWAY 后停止分配新流，只在满足条件时重选连接。
+- 下层隧道提供的容量限制传到 QUIC 首包。AnyTLS 与兼容对端协商半关闭，Mieru 可限制服务端空闲 TCP 连接，TUN 读任务改为有数据时再取缓冲。
+- FakeIP 地址池耗尽默认拒绝新分配。内存压力下先清缓存，Android 默认不因一次严重内存通知重置网络。配置提交记录先落盘，隧道失败按代次上报。
+- SFA 的两个 ABI 首次进入正式下载，macOS 原生 TUN 同期交付，Satelite 和 Apple 客户端配套更新。
+
+### 0.1.61–0.1.63　上游功能落地与客户端接口迁移
+
+[0.1.61](KNOWLEDGE/releases/v0.1.61.md) 处理 H2 请求派发前的 GOAWAY、UoT 写入空间、分地址族路由与 FakeIP 写盘重试。[0.1.62](KNOWLEDGE/releases/v0.1.62.md) 接入 IKEv2、按用户分配 VPN 地址与路由、MASQUE 静态地址和 H2 CONNECT，并适配 Vision 的依赖接口、系统 VPN 恢复与 Darwin 本地 DNS。
+
+[0.1.63](KNOWLEDGE/releases/v0.1.63.md) 将 libbox、Android、Apple 和 Satelite 迁移到 sing-ffi。连接管理拆成单条获取、条件查询和批量事件订阅，本地 DNS 改用异步回调。代理配置可继续使用，嵌入 libbox 的应用需要同步更新绑定。
+
+[完整更新日志](CHANGELOG.md) · [逐版证据与发布范围](KNOWLEDGE/releases/README.md) · [架构评估与历史实验](KNOWLEDGE/reports/core/JiejieBox_工程架构与改造最终评估报告_2026-11-01.md)
 
 ## 使用与配置
 
@@ -86,9 +273,11 @@ Mieru SDK 管理协议和会话，底层 TCP、UDP 套接字接入内核的 DNS�
 
 ## DNS 与 FakeIP
 
-- **多上游与双栈。** DNS 分组可以优先沿用稳定成员、选择响应最快的成员或并行查询。相同查询可共享结果，较快返回的地址族先参与拨号，另一族随后加入。Tailscale 等端点也能回收私有解析器的空闲连接。[DNS 分组](docs/FORK-CONFIGURATION.md#dns-分组) · [请求共享](KNOWLEDGE/modules/dns-demand.md) · [端点回收](protocol/tailscale/dns_transport.go)
+- **多上游与双栈。** DNS 分组可以优先沿用稳定成员、选择响应最快的成员或并行查询。相同查询可共享结果，较快返回的地址族先参与拨号，另一族随后加入。搜索域候选返回 SERVFAIL 时仍可继续尝试，超时也不会被误存为域名不存在。[DNS 分组](docs/FORK-CONFIGURATION.md#dns-分组) · [请求共享](KNOWLEDGE/modules/dns-demand.md) · [搜索域与缓存](KNOWLEDGE/releases/v0.1.60.md)
 - **本地广告拦截。** `dns.rules` 的 `adblock` 动作可以匹配域名或本地规则集，命中后直接返回带 SOA 的 NXDOMAIN，不向上游查询。对于上游确认不存在的域名，负缓存还可减少 A、AAAA 之间的重复查询。[本地规则集](docs/FORK-CONFIGURATION.md#使用本地广告规则集) · [拦截实现](KNOWLEDGE/modules/dns-adblock-action.md) · [负缓存条件](docs/DNS-NXDOMAIN.md)
 - **FakeIP 地址保护。** 应用可能在服务重启或地址池变更后继续使用旧地址。内核保留退役地址记录，避免把旧地址当普通 IP 直连。地址池耗尽时默认拒绝新分配，显式选择 `wrap` 才会循环复用，此时仍持有旧地址的应用可能连到其他域名。[地址池与耗尽策略](docs/configuration/dns/server/fakeip.zh.md#exhaustion) · [映射与持久化](KNOWLEDGE/releases/v0.1.61.md)
+
+动态 ECH 配置按查询名缓存，同名并发查询只发起一次。服务端返回的重试配置绑定到当前这次拨号，避免把一次连接中的协商结果误用到其他请求。[ECH、TTL 与 DNS 预览](KNOWLEDGE/releases/v0.1.60.md)
 
 ## 订阅与测速
 
@@ -106,7 +295,7 @@ Mieru SDK 管理协议和会话，底层 TCP、UDP 套接字接入内核的 DNS�
 | --- | --- |
 | 节点很多，希望减少后台探测 | URLTest 默认测全组。启用 `failover` 后平时探测稳定成员，连续失败再扩大范围。相同的测量任务可共享结果。 |
 | 测速网址应该返回 204，却经常被跳转到登录页 | 给 URLTest 或 loadbalance 设置 `"expected_status": "204"`，避免把 200 登录页当成测速成功。省略时不限制响应码。 |
-| 多个节点共同承担连接 | `loadbalance` 按流选择成员，支持轮询、一致性哈希和粘性会话。可选的故障重试默认关闭，开启后每条流最多尝试一次备用节点。 |
+| 多个节点共同承担连接 | `loadbalance` 按流选择成员，支持轮询、一致性哈希和粘性会话。`failover` 默认关闭。普通组可尝试一次备用节点，嵌套组共享重试额度，包含首次拨号最多尝试三次。 |
 
 [URLTest 探测策略](docs/configuration/outbound/urltest.zh.md#failover) · [状态码示例](docs/FORK-CONFIGURATION.md#urltest-状态码限制) · [负载均衡](docs/FORK-CONFIGURATION.md#负载均衡与故障重试) · [策略组实现](KNOWLEDGE/modules/rules-and-groups-0145.md)
 
@@ -116,32 +305,88 @@ Mieru SDK 管理协议和会话，底层 TCP、UDP 套接字接入内核的 DNS�
 
 ## 转发与内存
 
-**转发零拷贝。** Mixed 入口把握手时已读的首包交给后续转发。符合条件的 Linux TCP 路径可以使用 splice，支持缓冲区移交的数据报路径直接转交已有载荷。其他路径保留常规复制。[转发路径](KNOWLEDGE/modules/data-path-optimization.md) · [缓冲区所有权](KNOWLEDGE/modules/buffer-ownership.md)
+### 首包只交付一次，尾包也要读完
 
-**并发峰值。** 优先复用连接，只有实际新建昂贵会话时才申请额度。双向转发缓冲按预算增长，TUN、NAT 和协议队列按字节限制积压，避免少量大包占满内存。[创建准入](KNOWLEDGE/modules/resource-admission.md) · [接收预算](KNOWLEDGE/modules/receive-budget-and-memory-gate.md)
+从 Mixed 端口读取 SOCKS 或 HTTP 握手时，应用的第一段数据可能已经到达。TUN 嗅探也可能先读到几个分片。JiejieBox 把这些已读字节连同连接一起交给下一层。无法保证读取期限的报文传输会停止继续探测，把已有首包交还转发路径，避免为识别协议一直等下去。
 
-**大规则集更新。** 无本地缓存时，二进制规则集可边下载边读取，限制解压工作量并校验数据是否完整。新规则通过校验后才替换旧规则，避免一次中断的下载影响正在使用的分流策略。[规则集下载](docs/FORK-CONFIGURATION.md#共享-http-client-与规则集下载) · [规则更新](KNOWLEDGE/modules/rules-and-groups-0145.md) · [性能测量条件](docs/PERFORMANCE-COMPARISONS.md)
+转发结束时，TCP 的发送方向和接收方向可以在不同时间结束。支持半关闭的路径会继续读取剩余响应。Linux kTLS 同一次读取既得到数据又遇到关闭通知或错误时，先交付数据，再报告结束。对端已经消失的半关闭连接则有界回收，避免长期占用套接字。
+
+[首包与分片嗅探](KNOWLEDGE/modules/sniff.md) · [kTLS 尾部交付](KNOWLEDGE/modules/buffer-ownership.md) · [半关闭流回收](KNOWLEDGE/releases/v0.1.24.md)
+
+### 哪些路径可以少复制一次
+
+| 数据路径 | 处理方式 |
+| --- | --- |
+| Linux TCP 转发 | 两端连接和包装层都支持时使用 `splice`，让数据留在内核中移动。握手阶段缓存的首包仍需先交付，不能跨过加密、限速或必须观察载荷的处理步骤。 |
+| AnyTLS、Naive、UoT | 有足够预留空间时直接写入帧头或填充。Naive 还要满足完整帧的长度限制，空间不足时改用合适的缓冲区。 |
+| MASQUE、Hysteria2、TUIC | 支持移交的数据报由发送队列接管，调用方不再复制或提前释放。批量发送只接受一部分时，剩余数据包仍由原持有者处理。 |
+| Shadowsocks | 在特定读取路径保留一次可复用缓冲区之间的复制。跨过池容量边界反而可能让每次读取都申请新数组。 |
+| TUN 与 NAT | 单包回写可复用调用方提供的切片。批读、分片、队列取消和设备关闭都要归还各自占用的缓冲区与字节额度。 |
+
+**直连卸载和零拷贝解决的是两个问题。** 前者检查路由结果、真实套接字选项、目标改写、FakeIP 和流量观察要求是否允许系统直接转发。后者优化仍由代理转发的数据。普通 TUN 命中 direct 不代表已经绕过用户态，Linux 的透明代理卸载也有独立的入口要求。
+
+[直连卸载与转发](KNOWLEDGE/modules/data-path-optimization.md) · [缓冲区所有权](KNOWLEDGE/modules/buffer-ownership.md) · [包长与池容量](KNOWLEDGE/modules/mtu-and-geometry.md)
+
+### 并发峰值从哪里来
+
+一次订阅刷新可能同时保留新旧规则集，自动测速开始建立大量 TLS 会话，后台下载又在扩大转发缓冲。只限制连接数，管不到这些同时发生的分配。内核分别处理六个阶段。
+
+| 阶段 | 限制与回收方式 |
+| --- | --- |
+| 创建 | `resourceguard` 使用已有的压力信息，限制高成本握手与会话创建。允许复用的请求优先走现有连接，交互流量有预留额度。连续快速失败时还会限制重试速率。 |
+| 排队 | TUN、UDP NAT、XHTTP 和 MASQUE 分别按字节限制积压。TCP 能等待时向上游施加背压，UDP 超限按数据报处理。取消、出队和关闭都要归还额度。 |
+| 扩容 | 双向转发按实际增长的缓冲区计费。没有扩容空间时继续用小缓冲传输。XHTTP 还区分有效载荷、底层数组容量和扩容时新旧数组重叠的峰值。 |
+| 驻留 | 按连接、会话、流、设备和网络代次记录仍然存活的对象。停止接收新请求的旧连接，只要仍有流在使用，就仍计入占用。 |
+| 构建与替换 | 大规则集可流式下载、校验和解析。根据压力限制新旧版本并存期间的构建工作，保留未变化的订阅节点，待新版本可用再切换。 |
+| 回收 | 记录每轮清理的对象、前后内存占用与收益。短期内反复清理却收益很低时进入冷却，避免持续消耗 CPU。 |
+
+以 UDP NAT 为例，默认队列预算为单会话 **256 KiB**、NAT 合计 **8 MiB**。内存型 TUN 另有独立的设备队列预算。它们限制的是各处尚未处理的数据，不能相加当作整个进程的内存上限。原生引擎、系统套接字和 Go 堆仍需结合平台实际占用判断。
+
+[创建准入](KNOWLEDGE/modules/resource-admission.md) · [排队、扩容与驻留](KNOWLEDGE/modules/buffer-ownership.md) · [规则集下载](docs/FORK-CONFIGURATION.md#共享-http-client-与规则集下载) · [性能测量条件](docs/PERFORMANCE-COMPARISONS.md)
 
 ## 移动端内存与低功耗
 
-**控制常驻内存。** 低内存档位收紧缓冲预算，TUN 读缓冲按需分配，DNS 缓存同时限制记录数和字节数。压力上升时先清理可再生缓存，再回收空闲连接和可重建的隧道组件。Apple Network Extension 使用平台预算，配置内存管理服务前应确认客户端是否已经注入该服务。[内存管理配置](docs/FORK-CONFIGURATION.md#内存管理服务) · [平台与内存压力](KNOWLEDGE/modules/power-mobile-lifecycle.md)
+### 熄屏、锁定和休眠分别处理
 
-**从 Wi-Fi 切到蜂窝网络。** 默认接口变化后，旧接口上的 UDP 流会及时关闭，避免应用持续向失效路径重发。新请求重新判断双栈能力，旧网络迟到的解析或测速结果不能覆盖当前判断。仍能完成传输的连接按状态排空。[换网处理](KNOWLEDGE/releases/v0.1.28.md) · [连接生命周期](KNOWLEDGE/modules/core-lifecycle-runtime.md)
+客户端上报屏幕、锁定、前后台和网络状态，内核统一决定哪些任务可以运行。屏幕亮起不等于设备已经解锁，熄屏也不意味着现有隧道应该断开。对按需启停的隧道，实际载荷活动会延后暂停判断，让仍在传输的业务继续运行。
 
-**熄屏与唤醒。** 熄屏时保留可复用的连接，进入休眠后推迟 DNS 后台刷新和仪表板下载。设备唤醒时分批恢复任务，减少多个协议同时重连带来的瞬时负载。[电源状态与任务调度](KNOWLEDGE/modules/power-mobile-lifecycle.md)
+| 设备状态 | 内核动作 |
+| --- | --- |
+| 活跃 | 按需创建连接和隧道，复用已有会话。测速、解析和订阅刷新可共享相同工作。 |
+| 熄屏或短暂静默 | 保留可用连接。后台任务按各自时机延后，避免因一次屏幕变化清空所有连接池。 |
+| 深度休眠 | 推迟允许延后的 DNS 乐观刷新和仪表板下载。必要的超时、资源清理与内存监测仍有运行机会。 |
+| 唤醒 | 按休眠时长判断哪些连接可继续使用，哪些需要停止复用，哪些空闲资源应当释放。按需求分批恢复，清理动作本身不主动拨号。 |
+
+[电源状态机与定时器](KNOWLEDGE/modules/power-mobile-lifecycle.md) · [低功耗设计起点](KNOWLEDGE/releases/v0.1.5.md)
+
+### 切网时避免所有连接一起重建
+
+手机离开 Wi-Fi 后，应用可能持续向旧 UDP 映射重发。默认接口变化时，内核先发布新接口，再通知组件恢复。旧数据报流不会仅因应用不断上行重试就一直续期。新连接重新获取 DHCP DNS 和地址族能力，旧查询的迟到结果不能覆盖新网络。
+
+旧连接集中排空后，拨号调速器会在短窗口内限制并发重建。等待中的请求在有空位、到期、取消或窗口结束时被唤醒，减少轮询。对于支持路径迁移的 QUIC 连接，运行时可以尝试验证新路径，避免无条件重做整次握手。
+
+[换网交接](KNOWLEDGE/releases/v0.1.28.md) · [恢复与拨号调速](KNOWLEDGE/modules/data-path-optimization.md) · [QUIC 迁移](KNOWLEDGE/releases/v0.1.45.md)
+
+### 降低常驻占用，保留正在使用的资源
+
+- **移动端缓冲档位。** 启用低内存构建后，通用缓冲与 UDP 缓冲的基准尺寸分别从 32 KiB、16 KiB 降到 16 KiB、8 KiB。具体协议仍须为帧头、填充和最大包长留足空间。Go TUN 的空闲读任务等数据到达再申请缓冲。[缓冲区档位](KNOWLEDGE/modules/mtu-and-geometry.md) · [TUN 按需分配](KNOWLEDGE/releases/v0.1.60.md)
+- **限制未读数据。** 对启用了接收预算的 Mieru 独占流，应用读取较慢时可以暂停继续积压。多个会话共享底层连接时，不能因为一条慢流堵住整个读取循环。iOS Network Extension 还有单独的 QUIC 接收窗口策略，macOS 扩展保留桌面策略。[接收预算与平台边界](KNOWLEDGE/modules/receive-budget-and-memory-gate.md)
+- **分层回收。** 优先释放可再生成的缓存，再按压力清理空闲连接与未使用的解析器。空闲 WireGuard 等较重的设备可暂停并在下次使用时重建。流量进入安静期且运行时有足够可归还内存时，还可以向系统归还 Go 堆空间，无需断开连接。[延迟回收与安静期处理](KNOWLEDGE/releases/v0.1.60.md)
+- **平台压力通知。** Android 收到 `RUNNING_CRITICAL` 时，默认执行渐进回收，未获断连授权不会因此重置网络。iOS 隧道扩展按平台预算管理压力。仅报告模式也会先清理缓存，再记录危机状态。配置 `oom-killer` 前请确认客户端是否已自动注入该服务。[内存管理配置](docs/FORK-CONFIGURATION.md#内存管理服务) · [压力反馈](KNOWLEDGE/modules/power-mobile-lifecycle.md) · [默认行为变更](KNOWLEDGE/releases/v0.1.60.md)
 
 ## 配置恢复与连接诊断
 
-配套客户端可以通过 libbox 分析配置、预览规则和查询运行状态。具体入口取决于客户端版本。
+配套客户端可以通过 libbox 分析配置、预览规则和查询运行状态。配置更新时，内核先保存提交记录，再原子替换正在使用的文档。遇到进程退出或断电时，恢复功能可以据此区分已生效配置和未完成的候选版本。具体入口取决于客户端版本。
 
 | 遇到的问题 | 可以检查什么 |
 | --- | --- |
 | 更新配置后无法启动 | 应用前检查节点引用、编译能力和需要重启的配置项。启用配置恢复后可回到最近一次成功应用的版本。 |
-| 同一域名在两张网络上走了不同出口 | 先用只读预览查看 DNS 和路由命中规则，再查 DNS 历史中的实际应答端点。 |
+| 同一域名在两张网络上走了不同出口 | 先用只读预览查看 DNS 和路由命中规则，再查实际应答端点、缓存是否命中、缓存年龄和 TTL。 |
 | 规则命中了预期节点，连接仍然失败 | 主动诊断会沿真实路由发起连接，分别展示解析、拨号和协议握手进度，帮助定位失败阶段。 |
 | 切换节点后界面状态没有跟上 | 切组、应用和重载都有对应的请求标识。客户端可以核对操作回执，断线后重新获取连接快照，再接收批量事件。 |
+| VPN 显示已连接但没有流量 | 配套 Apple 客户端可报告隧道尚未接管流量的状态。libbox 按隧道代次接收失败报告，避免把旧隧道错误显示为本次启动失败。 |
 
-[客户端接口与诊断](KNOWLEDGE/modules/libbox-platform-contract.md) · [配置生命周期](KNOWLEDGE/modules/core-lifecycle-runtime.md) · [DNS 查询历史](KNOWLEDGE/modules/dns-demand.md)
+[配置事务与隧道上报](KNOWLEDGE/releases/v0.1.60.md) · [客户端接口与诊断](KNOWLEDGE/modules/libbox-platform-contract.md) · [配置生命周期](KNOWLEDGE/modules/core-lifecycle-runtime.md) · [DNS 查询历史](KNOWLEDGE/modules/dns-demand.md)
 
 ## iOS 本地回环
 
