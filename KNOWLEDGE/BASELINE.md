@@ -16,14 +16,14 @@
 
 | 模块 | pin | 说明 |
 |---|---|---|
-| `github.com/sagernet/sing` | `ba6f3196f2f8` | 与 0.1.63 相同；behind 0 |
+| `github.com/sagernet/sing` | `b896a90fdd7c` | 2026-12-17 真合并 SagerNet/sing dev `5380e42`（behind 0，ahead 176）：保留 fork 的 `common/bufio` batchScratch/长度防线与 `common/network/multi.go` 防御实现，fork 批量 waiter 适配上游 `handleReadTimeout`；pin `v0.9.6-0.20261216212610-b896a90fdd7c` |
 | `github.com/sagernet/sing-tun` | `a5acba8dbb23` | 与 0.1.63 相同；behind 0 |
 | `github.com/sagernet/sing-quic` | `fc25c33986b6` | 与 0.1.63 相同；behind 0 |
 | `github.com/sagernet/quic-go` | `5dcec28705e3` | 与 0.1.63 相同 |
 | `github.com/metacubex/utls` | `66ffa90de8c2` | 与 0.1.63 相同 |
 | `github.com/sagernet/wireguard-go` | `6d7af26281a1` | controlled pin，未动 |
 | `github.com/sagernet/sing-anytls` | `63e840ef247f` | 与 0.1.63 相同 |
-| `github.com/enfein/mieru/v3` | `5f60842f44d4` | 与 0.1.63 相同 |
+| `github.com/enfein/mieru/v3` | `f6372e00d6f7` | 2026-12-17 真合并 enfein/mieru main `adc9a97`（v3.41.0，behind 0，ahead 31）：仅版本/打包元数据，fork 行为保留；pin `v3.39.1-0.20261216212648-f6372e00d6f7` |
 | `github.com/sagernet/cronet-go` | `956013155a1e` | controlled，未动 |
 | `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin |
 | `clients/apple` | `7931887adec1e801a60a683a81c2e164f1cdf874` | 0.1.64 发布后：`b341b088` 之上 `2285d4f` 修复 iPhone 自签 IPA 配置导入（副本模式、沙盒暂存与安全作用域分流；自签点选无反应的机制明确为待真机验证假设），`05a423d` 恢复 Hako 连接页观察与设置路由，`cf9453d` 修复全面 Hako UI 审计缺陷，`4a7dc8e`/`72bf368`/`9ed67b2` 处理三轮 Codex 复审（测速连接代次隔离、展开操作身份与双失败回退到服务端确认值、暂存退出/保存等待/换选期间禁用创建与保存中延迟清理旧副本、GroupActionStateTests 5 项与 staging 7 项宿主反例），`1ed649e`/`13fd0dc`/`7931887` 同步 Apple 任务范围知识证据并收敛假设/共享模型兼容说明；静态门禁 15 项/27 负例、解析检查见台账，CI 与真机证据见本专项台账 |
