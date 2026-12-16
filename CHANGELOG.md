@@ -19,6 +19,11 @@
 - 桌面端内嵌 Dashboard 的分组页显示完整出站名，可从组标题或折叠网格展开和收起成员。
 - [Satelite 同版 APK](https://github.com/Piggy-Cat-bit-shadow/satelite-one/releases/tag/v0.1.63) 已独立发布，提供 arm64-v8a 和 x86_64。
 
+### 自行集成 libbox
+
+- 连接列表可先按条件查询，再订阅后续批量变化。迁移时需一并调整事件回调和可空参数，避免沿用旧绑定逐条读取连接的方式。
+- 实现本地 DNS 的客户端需要改为异步返回结果。使用自签回环的 Apple 客户端要通过新版 `TunOptions` 传递回环选项，配置恢复接入点为 `ConfigureConfigRecovery`。
+
 [本版下载](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.63) · [配置参考](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/tree/v0.1.63/docs/configuration) · [扩展配置](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/v0.1.63/docs/FORK-CONFIGURATION.md) · [版本知识页](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/KNOWLEDGE/releases/v0.1.63.md)
 
 ## [v0.1.62](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.62) — 2026-12-15
@@ -32,8 +37,13 @@
 
 ### 传输与客户端
 
-- 修复 VLESS Vision 与新版 sing-vmess 的回调接口不兼容问题，并接入双向 splice 修订。同步调整 HTTP/2、gRPC-lite 和 SOCKS5 UDP 中继。
+- 修复 VLESS Vision 与新版 sing-vmess 的回调接口不兼容问题，并接入双向 splice 修订。修正 HTTP/2 代理转发的请求协议方案。
 - Darwin 更新本地 DNS 处理，libbox 补充多语言日志。Android 配套更新内核绑定，集成时应使用同版库。
+
+### 系统 VPN 与本地服务
+
+- 系统 VPN 接口在重新配置后恢复原有名称，减少依赖接口名称的规则失效。Tailscale 和 tailcat 接收配置的入站 UDP 超时，未指定时沿用默认值。
+- 修复 gRPC-lite 读取空消息时的处理，以及 SOCKS5 UDP 中继地址的选择。USB/IP 客户端取消操作和静态服务器状态查询也得到修正。
 
 [本版下载](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.62) · [配置参考](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/tree/v0.1.62/docs/configuration) · [扩展配置](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/v0.1.62/docs/FORK-CONFIGURATION.md) · [Satelite](https://github.com/Piggy-Cat-bit-shadow/satelite-one/releases/tag/v0.1.62) · [版本知识页](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/KNOWLEDGE/releases/v0.1.62.md)
 
@@ -51,11 +61,35 @@
 - 持久化失败会报告错误并保留重试，旧批次不能覆盖较新的映射。重启后重新加载已提交记录，降低地址复用时解析到错误目标的风险。
 - macOS 图形客户端移至 TestFlight，正式附件保留 arm64 命令行包，取消 GUI DMG。
 
+### 多网卡与入站分流
+
+- 指定接口的 DHCP DNS 会在该接口状态变化时刷新。其他网卡更新不再反复触发同一组 DNS 服务器重载。
+- 普通 Shadowsocks 入站补齐监听器的 `detour` 信息。TCP 和 UDP 流量都会向后续路由传递转交来源。
+
+### Windows 服务诊断
+
+- Windows 后台服务停止超时时会留下包含版本与协程调用栈的崩溃报告，便于排查关停卡在哪一步。
+
 [本版下载](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.61) · [配置参考](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/tree/v0.1.61/docs/configuration) · [扩展配置](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/v0.1.61/docs/FORK-CONFIGURATION.md) · [Satelite](https://github.com/Piggy-Cat-bit-shadow/satelite-one/releases/tag/v0.1.61) · [版本知识页](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/KNOWLEDGE/releases/v0.1.61.md)
 
 ## [v0.1.60](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.60) — 2026-12-09
 
 本次更新涉及 **13 个仓库，共 1405 个新增提交**。
+
+### 升级前检查
+
+- AnyTLS 入站必须配置 TLS，缺失时会在启动阶段报错。认证前的短读会继续等待完整前缀，超时后已读数据可交给配置的回退后端。
+- QUIC 的 `initial_packet_size` 和 `initial_packet_size_ceiling` 可用 0 表示未设置。显式设置时至少为 1200 字节，上限字段不能超过 65535。`route-options` 和 `reject` 动作中的未知字段也会导致加载失败。
+
+### 会话与保活
+
+- Mieru 入站新增 `tcp_idle_timeout`，默认关闭，启用时最短为 `1m`。收到超大 UDP over TCP 帧时只丢弃对应数据报，保留其余 UDP 会话。
+- WireGuard peer 的 `persistent_keepalive_interval` 仍可填写固定秒数。带 `with_awg` 的构建还支持 `min-max` 区间，未编入该能力时会拒绝区间写法。
+
+### DNS 缓存与移动端内存
+
+- DoH 临时回退到 HTTP/1.1 后，换网可重新尝试 H2。混合 DNS 应答中存在 TTL 为零的记录时，不再沿用其他记录的较长有效期。
+- Android 收到严重内存压力通知时，默认优先回收资源，避免直接重置网络。空闲 WireGuard 设备可在压力下释放，出现新流量时再恢复。
 
 ### 上传与隧道
 
@@ -75,7 +109,7 @@
 
 ### 客户端交付
 
-- 首次在主发布页提供 SFA 的 arm64-v8a 和 x86_64 APK，可与原版 SFA 并装。本版另有 macOS GUI DMG。iOS 与 macOS 已上传 TestFlight，处理结果以测试平台为准。
+- 首次在主发布页提供 SFA 的 arm64-v8a 和 x86_64 APK，可与原版 SFA 并装。本版另有未签名、未经公证的 macOS GUI DMG。iOS 与 macOS 已上传 TestFlight，处理结果以测试平台为准。
 
 [本版下载](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.60) · [配置参考](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/tree/v0.1.60/docs/configuration) · [扩展配置](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/v0.1.60/docs/FORK-CONFIGURATION.md) · [Satelite](https://github.com/Piggy-Cat-bit-shadow/satelite-one/releases/tag/v0.1.60) · [版本知识页](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/KNOWLEDGE/releases/v0.1.60.md)
 
@@ -94,7 +128,11 @@
 
 ### Apple 分发
 
-- 签名与 TestFlight 上传纳入发布流程。本轮 iOS 流程受阻，macOS 尚未开始，未确认测试组可用。上游历史的补齐没有带来同等数量的新功能。
+- 签名与 TestFlight 上传纳入发布流程。本轮 iOS 流程受阻，macOS 尚未开始，未确认测试组可用。
+
+### Tailscale 按需休眠
+
+- 如果端点仍在恢复时又收到空闲通知，会先记下请求，恢复完成后重新检查是否仍需暂停，避免没有流量时长期保持活跃。
 
 [本版下载](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.59) · [配置参考](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/tree/v0.1.59/docs/configuration) · [扩展配置](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/v0.1.59/docs/FORK-CONFIGURATION.md) · [Satelite](https://github.com/Piggy-Cat-bit-shadow/satelite-one/releases/tag/v0.1.59) · [版本知识页](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/KNOWLEDGE/releases/v0.1.59.md)
 
@@ -122,6 +160,12 @@
 
 - 调整 H3 探测的时间预算与失败归属，区分调用方取消和路径故障。TLS 分片与握手资源随请求结束释放。
 
+### DNS 内存与协议恢复
+
+- DNS 内存缓存同时限制记录条数和总字节数，减少少量大型应答占满缓存的风险。内存紧张时优先回收可重新生成的缓存。
+- 只有允许重发的请求才会用于探测 H3 是否恢复。证书或身份校验失败单独报告，避免误判为 UDP 路径故障。
+- HTTP 和 SOCKS 代理在 TCP 接通后仍会限制代理握手等待时间。关闭连接会中止 TLS 分片等待，TLS 1.3 握手完成后及时释放 uTLS 握手状态。
+
 [本版下载](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.57) · [配置参考](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/tree/v0.1.57/docs/configuration) · [扩展配置](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/v0.1.57/docs/FORK-CONFIGURATION.md) · [Satelite](https://github.com/Piggy-Cat-bit-shadow/satelite-one/releases/tag/v0.1.57) · [版本知识页](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/KNOWLEDGE/releases/v0.1.57.md)
 
 ## [v0.1.56](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.56) — 2026-11-28
@@ -135,6 +179,12 @@
 ### 测速显示
 
 - URLTest 将失败的探测明确显示为超时，避免沿用上次成功的延迟值。
+
+### 隧道关闭与规则更新
+
+- Hysteria2 可以在请求发送完毕后单独关闭写方向，继续接收服务端回复。Mieru 中继也能把发送结束的信号传递到入站会话。
+- MASQUE 在会话真正退役时释放内部虚拟设备，避免反复重连后仍保留旧设备。
+- 本地规则集的派生缓存会核对实际文件内容。远程地址改变后，不再用旧地址对应的 HTTP 304 结果确认新规则有效。
 
 [本版下载](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.56) · [配置参考](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/tree/v0.1.56/docs/configuration) · [扩展配置](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/v0.1.56/docs/FORK-CONFIGURATION.md) · [Satelite](https://github.com/Piggy-Cat-bit-shadow/satelite-one/releases/tag/v0.1.56) · [版本知识页](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/KNOWLEDGE/releases/v0.1.56.md)
 
@@ -219,7 +269,17 @@
 
 ### 日志默认值
 
-- 未指定日志级别时使用 `info`。若需继续查看调试细节，请显式设置 `log.level`。本轮记录的上游审阅历史没有整体替换当前实现。
+- 未指定日志级别时，默认值从 `trace` 改为 `info`。若需继续查看调试细节，请显式设置 `log.level`。
+
+### 配置校验与平台日志
+
+- `sing-box check` 会先校验实际填写的日志级别，拼写错误可在启动前发现。检查期间的构造警告写入标准错误，Naive 未指定拥塞控制时也会提示默认使用 CUBIC。
+- 该设置只控制内核日志，客户端平台日志仍可独立筛选 debug 和 trace 消息。
+
+### 隧道与 Apple 客户端
+
+- WireGuard 修复重复握手响应的并发处理和较大 IPv6 载荷的长度计算。QUIC 套接字经过混淆层包装后也能设置底层缓冲区大小。
+- Apple 客户端修复隧道扩展恢复时遗漏解锁的问题，并减少调试诊断对界面刷新的影响。
 
 [本版下载](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.50) · [配置参考](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/tree/v0.1.50/docs/configuration) · [扩展配置](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/v0.1.50/docs/FORK-CONFIGURATION.md) · [版本知识页](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/KNOWLEDGE/releases/v0.1.50.md)
 
@@ -274,6 +334,16 @@
 ## [v0.1.45](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.45) — 2026-11-13
 
 本次更新涉及 **13 个仓库，共 1046 个新增提交**。
+
+### 升级前检查
+
+- `hidden` 只适用于策略组。希望隐藏某个订阅分组时，应把它写在组上，写到普通协议节点会导致配置解析失败。
+- WireGuard endpoint 一旦填写 AWG 参数，缺少 `with_awg` 的程序会拒绝启动，避免按普通 WireGuard 参数发起连接。
+
+### 规则预览与重载
+
+- 客户端可以在启动内核前检查配置引用、默认值和当前构建支持的能力。更新时会比较具体字段值，说明哪些修改需要重启，即使只改了原有字段的内容也能识别。
+- 只想判断某个域名会命中哪条规则时，可以预览 DNS 和路由决策，无需实际发起连接。需要验证目标是否可达时，再运行主动诊断。
 
 ### 新协议与传输
 
@@ -346,6 +416,14 @@
 ### 连接与诊断
 
 - 设备地址变化时中断旧 UDP 套接字，DNS 冷启动建连移出收包路径。Apple 容器目录过深时，控制通道可以改用更短的临时路径。
+
+### 交互请求与后台任务
+
+- TLS 握手会区分交互请求和后台任务。后台批量建连不能借走为交互流量保留的额度，减少网页请求排在大批后台任务之后的情况。
+
+### Apple 隧道诊断
+
+- 配套客户端可以报告隧道已连接但尚未接管流量的状态。所选网络栈无法处理本地回环时，也会明确提示，便于区分签名、隧道和路由问题。
 
 [本版下载](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.39) · [配置参考](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/tree/v0.1.39/docs/configuration) · [扩展配置](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/v0.1.39/docs/FORK-CONFIGURATION.md) · [版本知识页](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/KNOWLEDGE/releases/v0.1.39.md)
 
@@ -475,6 +553,7 @@
 
 - 规则动作不再接受 `action: "direct"`。请改用 `route` 动作并指定 direct 类型的出站标签。重复的出站标签也会被拒绝。
 - TUN 的 `stack` 已弃用，旧值会触发提示，建议删除。默认数据面使用 sing-tun 自研 TCP/IP 栈，不能再靠该字段切回旧栈。
+- `multi_queue` 仅支持 Linux 的 Go 栈。开启多队列时请移除旧的 `stack` 设置，保留非空值时仅接受 `go`。
 
 ### TUN 与协议
 
@@ -485,6 +564,15 @@
 
 - 路由和 DNS 规则可以按 `dns_server_address`、`dns_search_domain` 判断当前网络。命中缓存的答案也执行 DNS 地址过滤。
 - 并行拨号按解析顺序错开尝试。重载后重新判断内存压力，关闭不再被引用的出站和 DNS 服务器的空闲连接。
+
+### 设备与进程规则
+
+- Linux 可以报告共享同一个套接字的多个进程，redirect 入站也可查询进程信息。Windows 查询 TCP 连接所属进程时减少了全表扫描。
+- 接入 systemd-resolved 时，配置未变就保留已下发的服务器，DNS 设置发生变化时再刷新缓存。
+
+### 配置工具
+
+- 修正 `config format` 的列表输出，要求数组的选项会保留数组结构。配置校验也会检查 IP 地址和网络前缀的格式。
 
 [本版下载](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.25) · [配置参考](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/tree/v0.1.25/docs/configuration) · [版本知识页](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/KNOWLEDGE/releases/v0.1.25.md)
 
@@ -539,6 +627,11 @@
 ### 规则集
 
 - 远程规则集在读取过程中检查校验和，能识别末尾被截断的下载，避免启用不完整的规则。
+
+### 节点健康与规则下载
+
+- 用户主动取消连接或关闭服务时，不把中断算作节点故障。URLTest 会区分目标站点失败与代理节点不可用，避免因单个站点异常切走正常节点。
+- 没有本地缓存时，二进制规则集可边下载边解析。解压工作量设有上限，完整性检查仍覆盖下载末尾。
 
 [本版下载](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.21) · [配置参考](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/tree/v0.1.21/docs/configuration) · [版本知识页](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/KNOWLEDGE/releases/v0.1.21.md)
 
@@ -601,6 +694,11 @@
 - 修复 IPv6-only 环境下系统栈停止接受连接的问题。Windows 对可恢复的读取错误继续收包。
 - Naive 结束发送后可以继续读取响应，避免半关闭意外中断整条连接。
 
+### 升级与缓存
+
+- `adblock` 仅用于 DNS 规则。动作本身不接受 `ttl`、`method` 等附加选项，写入路由规则或附加不支持的参数都会导致配置加载失败。
+- 读取损坏的 FakeIP 元数据时返回错误，避免单条坏记录导致整个缓存文件被删除。嗅探得到的 SNI 会先规范化，再参与域名匹配。
+
 [本版下载](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.16) · [配置参考](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/tree/v0.1.16/docs/configuration) · [版本知识页](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/KNOWLEDGE/releases/v0.1.16.md)
 
 ## [v0.1.10](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.10) — 2026-10-14
@@ -633,6 +731,11 @@
 - `selector` 和 `urltest` 可用 `fast_path` 控制直连快路。同一个 direct 出站通过不同组时，可以分别允许或禁止绕过常规转发。
 - Windows 后台服务调整证书有效期错误处理，减少因时间校验导致的启动失败。
 
+### 嵌套策略组
+
+- 多层组从外向内查找，第一处显式设置生效。例如外层设为 `false`，内层即使允许快路也不会启用。
+- 本版只允许在 `selector` 和 `urltest` 上设置 `fast_path`，写到普通出站会导致加载失败。即使组允许快路，指定了绑定地址、路由标记等约束的直连仍需走常规路径。
+
 [本版下载](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.8) · [配置参考](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/tree/v0.1.8/docs/configuration) · [版本知识页](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/KNOWLEDGE/releases/v0.1.8.md)
 
 ## [v0.1.6](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.6) — 2026-10-12
@@ -653,6 +756,11 @@
 
 - 启动前请检查负载均衡标签是否重复、传输依赖是否齐全。WireGuard 指定监听端口却无法绑定时会报告错误。
 - 新增 Android arm64 内核包。Windows 安装器沿用 v0.1.5 内核，需要本版传输功能时请选 v0.1.6 的 Windows 命令行包。
+
+### 换网与资源回收
+
+- 网络变化后，各协议共用同一份网络状态来安排重建和后台探测，避免多个组件同时恢复同一条路径。内存压力升高时可提前回收空闲资源。
+- WireGuard 重绑定被取消后，迟到的结果不能覆盖新接口。失效握手按需恢复，空闲 peer 无需跟着唤醒。
 
 [本版下载](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.6) · [配置参考](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/tree/v0.1.6/docs/configuration) · [版本知识页](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/KNOWLEDGE/releases/v0.1.6.md)
 
@@ -694,6 +802,15 @@
 - 解析和双栈拨号按网络代次记录结果，换网前返回的旧答案不会继续主导新连接。默认构建移除 `with_gvisor`，模块图仍保留间接依赖。
 - 出站可用 `traffic_class` 区分交互与批量流量。URLTest 将历史显示与当前健康状态分开，避免把旧延迟当成本次可用的依据。
 - DNS 可以先交付较快返回的地址族，另一族随后加入竞争。确认域名不存在时，不同查询类型可以共用这条否定答案。
+
+### TUN 分流与缓存保护
+
+- TUN 先处理 DNS 劫持，再检查路由地址集。IPv4 映射地址先还原再匹配，FakeIP 占位地址也不会被当成真实目的地址送去分流。
+- 同一台 DNS 服务器的 TCP 连接可连续处理多次查询，减少重复握手。读取用量或缓存文件失败时保留原文件，避免用空数据覆盖已有记录。
+
+### 配置检查
+
+- 上传限速只作用于经过调度器的流量。`upload_rate` 为负、单位无法识别或 `traffic_class` 未知时，内核会拒绝启动。
 
 [本版下载](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.3) · [配置参考](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/tree/v0.1.3/docs/configuration) · [版本知识页](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/KNOWLEDGE/releases/v0.1.3.md)
 
