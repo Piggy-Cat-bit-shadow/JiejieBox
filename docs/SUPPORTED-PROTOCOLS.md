@@ -1,34 +1,28 @@
 # 协议与能力矩阵
 
-本页是 README「支持的能力」的展开：一行一个协议或能力，写清入站、出站、传输边界与**构建开关**。
-某个下载包包含什么，由它的构建档位决定（见 [构建档位](BUILD-PROFILES.md)），不要按本表推断。
+按[注册入口](../include/registry.go)和[构建档位](BUILD-PROFILES.md)区分角色。表中「默认」指常规注册，带标签的能力还取决于平台和构建配方。endpoint 在 `endpoints` 配置，不能直接放进 `outbounds`。
 
-| 协议 / 能力 | 入站 | 出站 | 传输与边界 | 构建开关 |
-| --- | --- | --- | --- | --- |
-| VLESS（含 REALITY、加密） | ✓ | ✓ | TCP / XHTTP / gRPC；REALITY 握手超时与 ClientHello 预设衔接 | 默认档 |
-| VMess / Trojan / Shadowsocks | ✓ | ✓ | TCP / WS / HTTP2；shadowsocks 入站按自身监听上报 detour | 默认档 |
-| Hysteria2 / TUIC | — | ✓ | QUIC；ACK-only pacing、空闲超时与 `quic.IdleTimeoutError` 判据 | `with_quic` |
-| AnyTLS | ✓ | ✓ | TLS；会话创建与复用分开计费 | `with_utls` |
-| Mieru | ✓ | ✓ | TCP / UDP；underlay 附着与关闭协调 | 默认档 |
-| Native Naive | ✓ | ✓ | HTTP/2 / HTTP/3；Chromium 154.0.8037.49 + NaiveProxy patch5 | `with_naive_outbound`（Android legacy 档**不含**） |
-| TrustTunnel | ✓ | ✓ | HTTP/2 隧道；并发需求下的预算归还与物理尝试计数 | `with_trusttunnel` |
-| MASQUE / CONNECT-IP | — | ✓ | HTTP/3 datagram | `with_quic` |
-| WireGuard / AmneziaWG | — | ✓（endpoint） | UDP；WG/AWG 并发唤醒与批量读写 | `with_wireguard` / `with_awg` |
-| OpenVPN / OpenConnect | — | ✓ | TCP / UDP | `with_openvpn` / `with_openconnect` |
-| Tailscale | — | ✓（endpoint） | `net/udprelay` 监听 socket hook | `with_tailscale` |
-| SSH / HTTP / SOCKS / DNS | ✓ | ✓ | TCP / UDP | 默认档 |
-
-## 客户端与服务端的代表实现
-
-客户端侧以 Windows 安装器 + 桌面 GUI、JiejieBox SFA、satelite-one、Apple 原生 TUN 为代表；服务端侧以
-[JIEJIE-SERVER](JIEJIE-SERVER.md) 的 Linux CLI 部署为代表，两者共用同一份配置解析、路由与出站实现。
+| 协议 | 角色 | 传输或配置要点 | 构建条件 |
+| --- | --- | --- | --- |
+| VLESS | 入站、出站 | REALITY、Vision、VLESS 加密，XHTTP 仅作客户端传输 | 默认，XHTTP 用 `with_xhttp` |
+| VMess、Trojan、Shadowsocks | 入站、出站 | 按协议选择 TCP、UDP 或额外传输 | 默认 |
+| Snell、ShadowTLS、AnyTLS | 入站、出站 | [AnyTLS 入站](configuration/inbound/anytls.md)可配置认证失败后的后端 | 默认 |
+| Mieru | 入站、出站 | TCP、UDP，出站可给新会话配置主备传输 | 默认 |
+| Naive | 入站、出站 | H2 走 TCP，H3 走 UDP。Cronet 出站可为新建连接选择 H3 → H2 回退 | 入站 H3 需 `with_quic`，出站需 `with_naive_outbound` |
+| TrustTunnel | 入站、出站 | H2/H3 隧道承载 TCP、UDP。出站回退只作用于新会话 | `with_trusttunnel` |
+| Hysteria、Hysteria2、TUIC | 入站、出站 | [QUIC 注册](../include/quic.go) | `with_quic` |
+| HTTP、SOCKS、Direct | 入站、出站 | Mixed 入站可共用 HTTP 和 SOCKS 监听 | 默认 |
+| SSH、Tor | 出站 | 按出站类型配置 | 默认 |
+| TUN、Redirect、TProxy | 入站 | 虚拟接口或系统透明代理 | 受平台与权限限制 |
+| MASQUE | 客户端、服务端 endpoint | `masque-client`、`masque-server`，支持 CONNECT-IP | [端点注册](../protocol/masque/endpoint.go)，H3 需 QUIC |
+| WireGuard、AmneziaWG | endpoint | AWG 在 WireGuard 上扩展 | `with_wireguard`，AWG 另需 `with_awg` |
+| Tailscale、tailcat | Tailscale endpoint，tailcat 入站和出站 | 共享 Tailscale 传输 | `with_tailscale` |
+| OpenVPN、OpenConnect、IKEv2 | endpoint、DNS 传输 | OpenVPN 可分客户端与服务端 | 分别为 `with_openvpn`、`with_openconnect`、`with_ikev2` |
 
 ## 档位与边界
 
-- **协议矩阵随档位变化**：`release/DEFAULT_BUILD_TAGS*` 是各档的标签来源，Windows 档额外含 `with_purego`；
-  `DEFAULT_BUILD_TAGS` 名为默认实为 Darwin 档，不是 Windows 配方。
-- **平台限制**：Android Root `auto_redirect` 只在 SFA 派生的客户端可用，`satelite-one` 不提供该开关；
-  macOS 交付是命令行内核 + TestFlight，GUI 不随 Release 分发。
-- **H3/H2 选择与回退**走共享预算（`common/httpclient`），短预算下会更早接入真实 H2。
+- Linux 服务端档与 Android legacy 档不包含 Cronet Naive 出站。Darwin、Windows 各有自己的构建配方，移动端另见[共享标签](../cmd/internal/mobilebuildtags/tags.go)。
+- 使用 H3 → H2 回退时，先确认同一节点提供两种入口。Mieru 的 TCP → UDP 回退独立配置，已有会话不会随新偏好迁移。
+- Android Root `auto_redirect` 开关由 SFA 提供。各平台下载见[客户端与命令行内核](../README.md#客户端与命令行内核)。
 
-字段级用法见[配置文档](configuration)与[扩展配置示例](FORK-CONFIGURATION.md)。
+[入站](configuration/inbound) · [出站](configuration/outbound) · [端点](configuration/endpoint) · [DNS](configuration/dns) · [扩展配置](FORK-CONFIGURATION.md) · [Linux 部署](JIEJIE-SERVER.md)
