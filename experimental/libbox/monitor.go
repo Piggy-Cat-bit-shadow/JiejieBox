@@ -1,7 +1,6 @@
 package libbox
 
 import (
-	"github.com/sagernet/sing-box/service/powerreport"
 	tun "github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common/control"
 	E "github.com/sagernet/sing/common/exceptions"
@@ -100,18 +99,28 @@ func (m *platformDefaultInterfaceMonitor) UnregisterCallback(element *list.Eleme
 }
 
 func (m *platformDefaultInterfaceMonitor) UpdateNetworkPath(networkPath string) {
-	if networkPath != m.lastNetworkPath {
+	// This delivery can arrive from a platform callback that was already in flight when Close ran.
+	// The recorder is shared with the monitor that replaced this one (it belongs to the
+	// CommandServer, not to a Box), so a closed monitor must not write its stale path into it.
+	// Check and publish under the same lock Close uses for its fence.
+	m.defaultInterfaceAccess.Lock()
+	if m.closed {
+		m.defaultInterfaceAccess.Unlock()
+		return
+	}
+	changed := networkPath != m.lastNetworkPath
+	if changed {
 		m.lastNetworkPath = networkPath
+	}
+	if m.powerManager != nil {
+		if recorder := m.powerManager.Recorder(); recorder != nil {
+			recorder.UpdateNetworkPath(networkPath)
+		}
+	}
+	m.defaultInterfaceAccess.Unlock()
+	if changed {
 		m.logger.Debug("updated network path: ", networkPath)
 	}
-	if m.powerManager == nil {
-		return
-	}
-	recorder := m.powerManager.Recorder()
-	if recorder == nil {
-		return
-	}
-	recorder.UpdateNetworkPath(networkPath)
 }
 
 func (m *platformDefaultInterfaceMonitor) UpdateDefaultInterface(interfaceName string, interfaceIndex32 int32, isExpensive bool, isConstrained bool) {
@@ -131,32 +140,32 @@ func (m *platformDefaultInterfaceMonitor) updateDefaultInterface(interfaceName s
 	// The fence, before anything observable happens. This monitor's owner is gone, so `defaultInterface`
 	// - which belongs to the wrapper shared by every Box - now belongs to whoever replaced it, and a
 	// delivery from here would overwrite that monitor's state with an interface the device has left.
+	// The shared recorder and the wrapper's expensive/constrained flags are published under the same
+	// lock, so a Close cannot land between the check and those writes either.
 	m.defaultInterfaceAccess.Lock()
 	if m.closed {
 		m.defaultInterfaceAccess.Unlock()
 		return
 	}
-	m.defaultInterfaceAccess.Unlock()
-	var recorder *powerreport.Recorder
 	if m.powerManager != nil {
-		recorder = m.powerManager.Recorder()
-	}
-	if recorder != nil {
-		networkType := interfaceName
-		if interfaceIndex32 == -1 {
-			networkType = "none"
-		} else {
-			if isExpensive {
-				networkType += ",expensive"
+		if recorder := m.powerManager.Recorder(); recorder != nil {
+			networkType := interfaceName
+			if interfaceIndex32 == -1 {
+				networkType = "none"
+			} else {
+				if isExpensive {
+					networkType += ",expensive"
+				}
+				if isConstrained {
+					networkType += ",constrained"
+				}
 			}
-			if isConstrained {
-				networkType += ",constrained"
-			}
+			recorder.UpdateNetworkType(networkType)
 		}
-		recorder.UpdateNetworkType(networkType)
 	}
 	m.isExpensive = isExpensive
 	m.isConstrained = isConstrained
+	m.defaultInterfaceAccess.Unlock()
 	// The refresh and the environment boundary are deliberately two steps here.
 	//
 	// UpdateInterfaces does the boundary as part of the refresh, and the boundary reads the default
