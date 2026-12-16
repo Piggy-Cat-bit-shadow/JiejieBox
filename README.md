@@ -34,7 +34,7 @@ JiejieBox 是基于 [sing-box](https://github.com/SagerNet/sing-box) 开发的�
 
 | 协议 | 角色与适用场景 |
 | --- | --- |
-| VLESS、VMess、Trojan、Shadowsocks | 支持入站和出站。VLESS 出站可配 REALITY、Vision 或应用层加密，组合限制见下文。[XHTTP](KNOWLEDGE/modules/xhttp-client-transport.md) 是客户端传输，支持 HTTP/1.1、H2、H3。 |
+| VLESS、VMess、Trojan、Shadowsocks | 支持入站和出站。VLESS 出站支持 [VLESS Encryption 后量子混合加密、REALITY 与 Vision](#vlessreality-与-vision)。[XHTTP](KNOWLEDGE/modules/xhttp-client-transport.md) 是客户端传输，支持 HTTP/1.1、H2、H3。 |
 | [Mieru](KNOWLEDGE/modules/mieru.md) | 入站和出站支持 TCP、UDP。出站可为新会话启用 TCP → UDP 回退，服务端需开放对应端口。 |
 | [Native Naive](KNOWLEDGE/modules/naive-http-transport.md) | Linux 服务端可用 TCP 提供 H2、UDP 提供 H3，未通过认证的请求可交给伪装站点。Cronet 出站可选 H3 建连失败后回退 H2，Linux 服务端档和 Android legacy 档不含该出站。 |
 | [TrustTunnel](KNOWLEDGE/modules/trusttunnel-transport.md) | H2/H3 双向角色，隧道内承载 TCP、UDP。同一节点有两种入口时，出站可为新会话开启 H3 → H2 回退，已建立的流不会重放。 |
@@ -127,15 +127,30 @@ Go 与 Chromium 之间的异步读写也有独立的回收规则。发起取消�
 
 ### XHTTP 与 XMUX
 
-XHTTP 客户端支持 `auto`、`packet-up`、`stream-up` 和 `stream-one`。在 `packet-up` 下，前两次写入跳过聚合等待，让握手和首包尽早发出。后续连续的小块写入可合并成一次 POST。高延迟链路上，H2/H3 可重叠发送，HTTP/1.1 始终串行。
+**一条代理连接如何映射到 HTTP 请求。** XHTTP 客户端支持 HTTP/1.1、H2 和 H3。遇到会缓冲整个请求体的反向代理，分批上传能让服务端逐批收到数据。采用流式上传时，中间节点需要及时转发尚未结束的请求体。
 
-XMUX 可分别限制连接数、每条连接的请求次数和复用时长。同一内核实例下的多个 XHTTP 出站共用上传预算，同时跟踪队列里的有效字节与实际分配的缓冲区容量。换网后新请求改用新连接，旧连接留给正在传输的流排空。拨号阶段和长连接分别管理超时，避免建立连接的请求结束时连带切断正在下载的流。某次 POST 失败时，内核停止后续批次并取消关联请求，避免重发已送达的业务数据。
+| 模式 | 上传与下载如何配对 |
+| --- | --- |
+| `packet-up` | 一条 GET 持续接收下行，多个上传请求通过会话标识和序号关联。 |
+| `stream-up` | 一条流式请求持续上传，另开一条 GET 下载。上传被拒绝时，内核会把错误传给调用方并取消等待中的下载。 |
+| `stream-one` | 同一请求的请求体上传、响应体下载，要求整条路径能双向流式转发。 |
+| `auto` | 默认模式。启用 REALITY 时选择 `stream-one`，其余情况选择 `packet-up`。 |
+
+**从首包到持续上传。** `packet-up` 的前两次写入跳过聚合等待，让握手和首包尽早发出。后续小块写入可以合并，H2/H3 还可在上一批响应返回前发送下一批。HTTP/1.1 始终串行。某次上传失败时会取消关联请求，避免重复提交已经送达的数据。
+
+**多个出站共用上传预算。** 同一内核实例会一起计算各出站排队和发送中的数据量，同时跟踪有效载荷、缓冲区实际容量，以及扩容时新旧数组同时占用的内存。拨号与长连接分别管理超时，建连请求结束后，正在下载的流仍可继续。
+
+**XMUX 何时更换连接。** 一条 `packet-up` 流可能发送数百个 POST，因此连接池分别计算借出次数和 HTTP 请求数。连接达到复用上限或网络发生变化后，池中旧连接停止接收新流，已有流可继续完成。同一连接连续三次开流失败会触发退役，重拨退避从 100 毫秒逐步增加到最多 3 秒。
+
+本项目提供 XHTTP 客户端。与 Xray 对接时要注意，目前不支持用 `downloadSettings` 为下载方向单独指定另一套传输。
 
 [上传调度实现](KNOWLEDGE/modules/xhttp-client-transport.md)
 
 ### VLESS、REALITY 与 Vision
 
-REALITY 在 TLS 握手中协商密钥，VLESS 的加密则作用于应用层。
+**VLESS Encryption 后量子混合加密。** 出站先建立底层传输，再在这条连接上执行 `mlkem768x25519plus` 握手，结合 ML-KEM-768 和 X25519 协商会话密钥。REALITY 的密钥份额属于外层 TLS 握手，单独开启混合密钥份额不会自动启用 VLESS 加密。
+
+**首次连接与重连。** 首次连接需要完成密钥交换。选择 `0rtt` 后，客户端可在后续连接中使用服务端签发的有效票据，票据缺失或过期时仍要完整握手。拨号取消或超时会中止等待中的加密握手。本项目只实现了客户端加密，部署时需要支持相应解密方式的服务端。
 
 **从配置到握手。** TLS 首包分片可以作用于 REALITY 握手，配置的 ALPN 会写入实际发出的 ClientHello。显式要求 ECH 时，若所选 uTLS 指纹无法提供该能力，配置会被拒绝。REALITY 还修正了最大 TLS 记录的读取边界，避免证书记录过大时把已认证连接误送到伪装站点。
 
@@ -275,37 +290,93 @@ Go 工具链升级后，[0.1.53](KNOWLEDGE/releases/v0.1.53.md) 修复 iOS 内�
 以下 JSON 只列需要合并的字段。示例中的标签、端口、证书和节点参数请换成实际值。合并后用对应平台的 `sing-box check -c config.json` 检查。
 
 <details>
-<summary><strong>XHTTP 与 XMUX</strong> · 选择上传模式、并发 POST 和连接复用范围</summary>
+<summary><strong>XHTTP</strong> · 上传节奏、会话标识、请求头和填充</summary>
 
-客户端出站的 `transport` 可选 `auto`、`packet-up`、`stream-up`、`stream-one`。以下片段使用分批上传。
+将以下 `transport` 合入出站。模式选择见[四种模式对照](#xhttp-与-xmux)。示例将会话标识和序号放入查询参数，服务端必须按相同布局读取。
 
 ```json
-{"transport":{
-  "type":"xhttp", "path":"/xhttp", "mode":"packet-up",
-  "sc_max_inflight_posts":2, "sc_min_posts_interval_ms":"30",
-  "xmux":{"max_connections":"3","h_max_request_times":"600-900"}
-}}
+{
+  "transport": {
+    "type": "xhttp",
+    "path": "/xhttp",
+    "mode": "packet-up",
+    "session_placement": "query",
+    "session_key": "x_session",
+    "seq_placement": "query",
+    "seq_key": "x_seq",
+    "uplink_data_placement": "body",
+    "uplink_http_method": "POST",
+    "sc_max_each_post_bytes": "1000000",
+    "sc_min_posts_interval_ms": "30",
+    "sc_max_inflight_posts": 2,
+    "x_padding_bytes": "100-1000"
+  }
+}
 ```
 
-`sc_max_inflight_posts` 默认 1，H2/H3 可调至 2–8，HTTP/1.1 始终串行。`session_placement`、`seq_placement` 和 `x_padding_bytes` 须与服务端布局兼容。Vision 需要直接访问底层 TLS，不能叠加 XHTTP。
+| 用途 | 默认值与约束 |
+| --- | --- |
+| 分批上传 | 默认单次最多 1,000,000 字节，最小发送间隔 30 毫秒。`sc_max_inflight_posts` 默认 1，H2/H3 可设为 2–8。 |
+| 会话与序号 | 两者默认放在 `path`，也可选 `query`、`header` 或 `cookie`。默认会话标识为带连字符的 UUID，自定义字符表与长度时成对设置 `session_table` 和 `session_length`。 |
+| 上行数据 | 默认使用 `POST`，`uplink_data_placement` 默认 `auto`。只有 `packet-up` 支持把载荷放入 `header` 或 `cookie`，可配合 `uplink_data_key` 和 `uplink_chunk_size`。 |
+| 填充 | `x_padding_bytes` 默认 `100-1000`。`x_padding_obfs_mode` 默认关闭。启用后可用 `x_padding_placement` 选择 `queryInHeader`、`query`、`header` 或 `cookie`，`x_padding_method` 支持 `repeat-x` 和 `tokenish`。 |
+| 请求头 | 内核按识别到的 User-Agent 补齐相应请求头。流式模式默认发送 gRPC 内容类型，设置 `no_grpc_header: true` 前请确认反向代理不会缓冲请求体。 |
 
 [复用示例](docs/FORK-CONFIGURATION.md#xhttp-与-xmux) · [会话与填充](docs/FORK-CONFIGURATION.md#xhttp-会话布局与-padding)
 
 </details>
 
 <details>
-<summary><strong>REALITY 与 VLESS</strong> · 分别设置 TLS 密钥份额与应用层加密</summary>
+<summary><strong>XMUX</strong> · 连接池规模、复用次数、轮换与保活</summary>
 
-VLESS 出站中，`encryption` 与 `uuid` 同级。下例只展示字段位置。
+以下是省略 `transport.xmux` 或传入空对象时采用的整组默认值。片段放在 XHTTP 的 `transport` 内。
 
 ```json
 {
-  "tls":{"enabled":true,"reality":{"enabled":true,"key_share":"hybrid"}},
-  "encryption":"替换为服务端生成的完整客户端参数串"
+  "xmux": {
+    "max_connections": "3",
+    "h_max_request_times": "600-900",
+    "h_max_reusable_secs": "1800-3000"
+  }
 }
 ```
 
-两项可分别配置。省略 `key_share` 时沿用指纹，可选 `classical` 或 `hybrid`。另需补齐公钥、short ID、SNI 和匹配的指纹。应用层加密仅用于出站。
+**显式设置任一字段后，其余范围字段按零值处理。** 例如只写 `max_connections` 时，连接不再按上述默认的请求次数和时长轮换。希望保留这两项限制时请一并填写。
+
+- `max_connections` 限制池内连接数，`max_concurrency` 限制单连接并发流数，两者不能同时设为正值。
+- `c_max_reuse_times` 限制连接借出次数，`h_max_request_times` 统计 HTTP 请求，`h_max_reusable_secs` 限制可复用秒数。范围值在相应对象创建时抽取。
+- `h_keep_alive_period` 是整数秒，控制 H2 读空闲探测。0 沿用默认值，负数关闭探测。
+
+</details>
+
+<details>
+<summary><strong>VLESS Encryption、REALITY 与 Vision</strong> · 加密参数串、票据和传输组合</summary>
+
+VLESS 出站的 `encryption` 与 `uuid` 同级，省略、空字符串或 `none` 均关闭应用层加密。请使用服务端生成的完整客户端参数串。以下尖括号内容为占位符。
+
+```json
+{
+  "encryption": "mlkem768x25519plus.native.1rtt.<服务端提供的公钥>"
+}
+```
+
+```text
+mlkem768x25519plus.<native|xorpub|random>.<0rtt|1rtt>[.<padding>…].<key>[.<key>…]
+```
+
+| 参数段 | 选择与约束 |
+| --- | --- |
+| 外观 | `native` 保留原生外观，`xorpub` 对传递的公钥部分做异或处理，`random` 让数据呈随机字节外观。 |
+| 握手 | `1rtt` 执行完整握手，`0rtt` 允许用有效票据恢复。自定义填充段只能用于 `1rtt`，且必须位于所有公钥之前。 |
+| 公钥 | 至少一个，多个按服务端提供的顺序以点分隔。使用无填充的 Base64URL 编码，解码后为 32 字节的 X25519 或 1184 字节的 ML-KEM-768 公钥。 |
+
+若还要指定 REALITY 的密钥份额，将以下字段合入已有 TLS 配置，保留服务端要求的公钥、short ID、SNI 和 uTLS 指纹。
+
+```json
+{"tls":{"enabled":true,"reality":{"enabled":true,"key_share":"hybrid"}}}
+```
+
+省略 `key_share` 沿用指纹，也可指定 `classical` 或 `hybrid`。`flow: "xtls-rprx-vision"` 需要直接访问 TLS 连接，不能与 XHTTP 等 V2Ray 传输叠加。
 
 [REALITY](docs/FORK-CONFIGURATION.md#reality-混合密钥份额) · [VLESS](docs/FORK-CONFIGURATION.md#vless-加密)
 
@@ -578,7 +649,7 @@ Linux 的 `multi_queue` 需要 Go 栈。Android 仅 SFA 提供需要 Root 的 `a
 
 以 UDP NAT 为例，默认队列预算为单会话 **256 KiB**、NAT 合计 **8 MiB**。内存型 TUN 另有独立的设备队列预算。它们限制的是各处尚未处理的数据，不能相加当作整个进程的内存上限。原生引擎、系统套接字和 Go 堆仍需结合平台实际占用判断。
 
-[创建准入](KNOWLEDGE/modules/resource-admission.md) · [排队、扩容与驻留](KNOWLEDGE/modules/buffer-ownership.md) · [规则集下载](docs/FORK-CONFIGURATION.md#共享-http-client-与规则集下载) · [性能测量条件](docs/PERFORMANCE-COMPARISONS.md)
+[创建准入](KNOWLEDGE/modules/resource-admission.md) · [排队、扩容与驻留](KNOWLEDGE/modules/buffer-ownership.md) · [规则集下载](docs/FORK-CONFIGURATION.md#共享-http-client-与规则集下载)
 
 ## 移动端内存与低功耗
 
@@ -666,6 +737,7 @@ AI 与维护者请先读 [AGENTS.md](AGENTS.md) 和[知识库入口](KNOWLEDGE/R
 
 ### 协议参考实现
 
+- VLESS Encryption 客户端经 [Leadaxe/sing-box-lx](https://github.com/Leadaxe/sing-box-lx) 从 [starifly/sing-box](https://github.com/starifly/sing-box) 适配而来，详见[实现署名](protocol/vless/encryption/client.go)。XHTTP 的模式选择与 XMUX 默认值参考 [Xray-core](https://github.com/XTLS/Xray-core)。
 - [anytls/anytls-go](https://github.com/anytls/anytls-go)、[SagerNet/sing-anytls](https://github.com/SagerNet/sing-anytls) 与 [enfein/mieru](https://github.com/enfein/mieru) 提供协议实现和会话管理基础。[TrustTunnel/TrustTunnel](https://github.com/TrustTunnel/TrustTunnel)、[HyNetworks/hysteria](https://github.com/HyNetworks/hysteria) 与 [tuic-protocol/tuic](https://github.com/tuic-protocol/tuic) 提供隧道协议和互通参考。
 - [WireGuard/wireguard-go](https://github.com/WireGuard/wireguard-go)、[amnezia-vpn/amneziawg-go](https://github.com/amnezia-vpn/amneziawg-go) 和 [tailscale/tailscale](https://github.com/tailscale/tailscale) 分别提供用户态隧道、扩展握手与组网实现参考。
 
