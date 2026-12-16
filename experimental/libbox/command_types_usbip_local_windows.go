@@ -23,7 +23,7 @@ type USBLocalProviderManager struct {
 }
 
 func (c *CommandClient) NewUSBLocalProvider(handler USBLocalProviderHandler) (*USBLocalProviderManager, error) {
-	client, ctx, err := c.desktopClient()
+	client, ctx, lease, err := c.desktopClient()
 	if err != nil {
 		return nil, err
 	}
@@ -32,7 +32,7 @@ func (c *CommandClient) NewUSBLocalProvider(handler USBLocalProviderHandler) (*U
 	if err != nil {
 		cancel()
 		if c.standalone {
-			c.closeConnection()
+			c.releaseStandaloneConnection(lease)
 		}
 		return nil, err
 	}
@@ -40,7 +40,7 @@ func (c *CommandClient) NewUSBLocalProvider(handler USBLocalProviderHandler) (*U
 	go func() {
 		defer cancel()
 		if c.standalone {
-			defer c.closeConnection()
+			defer c.releaseStandaloneConnection(lease)
 		}
 		defer close(manager.replies)
 		for {

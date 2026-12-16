@@ -15,30 +15,30 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
-func (c *CommandClient) desktopClient() (rpc.DesktopClient, context.Context, error) {
+func (c *CommandClient) desktopClient() (rpc.DesktopClient, context.Context, commandCallLease, error) {
 	if c.remote != nil {
-		return nil, nil, E.New("a local service connection is required")
+		return nil, nil, commandCallLease{}, E.New("a local service connection is required")
 	}
-	_, ctx, err := c.getClientForCall()
+	_, ctx, lease, err := c.getClientForCallWithLease()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, lease, err
 	}
 	c.clientAccess.RLock()
 	defer c.clientAccess.RUnlock()
 	if c.grpcConn == nil {
-		return nil, nil, os.ErrClosed
+		return nil, nil, lease, os.ErrClosed
 	}
-	return rpc.NewDesktopClient(c.grpcConn), ctx, nil
+	return rpc.NewDesktopClient(c.grpcConn), ctx, lease, nil
 }
 
 func callDesktopWithResult[T any](c *CommandClient, call func(context.Context, rpc.DesktopClient) (T, error)) (T, error) {
-	client, ctx, err := c.desktopClient()
+	client, ctx, lease, err := c.desktopClient()
 	if err != nil {
 		var zero T
 		return zero, err
 	}
 	if c.standalone {
-		defer c.closeConnection()
+		defer c.releaseStandaloneConnection(lease)
 	}
 	return call(ctx, client)
 }
