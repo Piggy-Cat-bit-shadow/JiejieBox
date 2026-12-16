@@ -2371,22 +2371,22 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
       "branch": "main",
-      "tip": "a81301467058ff33317c03090b39a3467e5e3bed",
-      "pin": "a81301467058ff33317c03090b39a3467e5e3bed",
+      "tip": "b341b088e214d84232d605982c09bf453ce3fc3c",
+      "pin": "b341b088e214d84232d605982c09bf453ce3fc3c",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-16",
-      "note": "2026-12-16 0.1.63 sing-ffi migration: sing-ffi SwiftPM Libbox, fork Hako Swift/Perception compile fixes, HakoSubscriptionUsage Perception test dependency and the SFI Bindable qualification; macOS unsigned DMG build and Apple unit suites passed (runs 49612257828, 49614038141); iOS compiled in run 49620032435 and the kernel artifact verifier SIGPIPE bug is fixed."
+      "note": "2026-12-16 v0.1.64: release preparation moved Apple main to b341b08 (one HakoHomeView.swift layout fix after a813014); check-libbox-abi --client-root passed."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "3d7e19abdf6c32b1745c940c52270e8124f76720",
-      "pin": "3d7e19abdf6c32b1745c940c52270e8124f76720",
+      "tip": "368b651032445216d7258f48e69d2cd132d9882a",
+      "pin": "368b651032445216d7258f48e69d2cd132d9882a",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-16",
-      "note": "2026-12-16 R156 batch: client lock follows the AARs rebuilt at kernel 54fe4594ab (ARM64 run 49755079081, x86_64 run 49755092584); HTTP fallback close fence and one-shot monitor lifecycle fixes."
+      "note": "2026-12-16 v0.1.64: client version 0.1.64/752 and lock follow the AARs rebuilt at kernel c08c451f1 (ARM64 run 49770170442, x86_64 run 49770178172)."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",

@@ -28,8 +28,8 @@
 | `github.com/enfein/mieru/v3` | `5f60842f44d4` | 0.1.63 继续消费；吸收上游 `717b4589e618`（空闲 underlay 回收入口保留），behind 0 |
 | `github.com/sagernet/cronet-go` | `956013155a1e` | 0.1.63 继续消费（受控代次复用，29 个原生归档与根模块同一提交） |
 | `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin，`go_modules` 的第二条 |
-| `clients/apple` | `a81301467058ff33317c03090b39a3467e5e3bed` | 0.1.63 sing-ffi/SwiftPM 迁移（e4f7ea6）+ 上游 Perception/Swift 编译修复、Hako 测试依赖修复（d650610）及 iOS SFI Bindable 包装修复（a813014）；保留 JiejieBox 身份/underAppStore/自签配置；macOS 无签名 DMG Xcode 构建 run 49612257828 通过，Apple 单测套件 run 49614038141 通过，iOS 编译在 run 49620032435 通过（artifact 校验脚本 SIGPIPE 修复后由发布链复验） |
-| `clients/android` | `3d7e19abdf6c32b1745c940c52270e8124f76720` | 0.1.63 候选：客户端锁指向内核 `54fe4594ab` 重建的双 ABI AAR（ARM64 run 49755079081 / x86_64 run 49755092584）；含 HTTP/2 回退关闭语义、R155 monitor 一次性生命周期、MASQUE local ICMP 匿名与 route-set 五态契约测试 |
+| `clients/apple` | `b341b088e214d84232d605982c09bf453ce3fc3c` | 0.1.64 候选：0.1.63（a813014）之上的 `b341b08` 只改 `HakoHomeView.swift`（恢复 Hako 首页配对口令卡表面），保留 sing-ffi SwiftPM Libbox 与 fork 身份；`check-libbox-abi.sh --client-root clients/apple --skip-pin` 通过 |
+| `clients/android` | `368b651032445216d7258f48e69d2cd132d9882a` | 0.1.64 发布候选：客户端 `VERSION_NAME=0.1.64` / `VERSION_CODE=752`，`libbox.lock.properties` 指向内核 `c08c451f1` 重建的双 ABI AAR（ARM64 run `49770170442` / x86_64 run `49770178172`）；含按核心 `Identity()` 的监听者注册表迁移 |
 | `clients/desktop` | `27b10746eced24458814d0bd39434f1c449a8d17` | 0.1.63 未改（fork 安装器/发布定制保留）；policy=report |
 
 `nested`：`clients/desktop/dashboard` = `455285d09f7bd99a9e5ca8b7c1fc983a4b13cfdb`。
