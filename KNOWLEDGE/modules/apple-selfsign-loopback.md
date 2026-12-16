@@ -1,14 +1,15 @@
 # Apple 自签、命令通道与本地回环（Apple self-signing, command channel and loopback）
 
-## 2026-12-16 发布后：iPhone 自签配置导入与 Hako UI 审计修复（Apple pin `13fd0dc`）
+## 2026-12-16 发布后：iPhone 自签配置导入与 Hako UI 审计修复（Apple pin `7931887`）
 
-Apple `main@13fd0dc51c4d58a0c4cb20b776249e30c5961415`（父仓当前消费 pin）在
+Apple `main@7931887adec1e801a60a683a81c2e164f1cdf874`（父仓当前消费 pin）在
 `b341b088` 之上包含修复、复审修复和任务范围知识更新。**源码目标**：`2285d4f`
 （`fix(ios): use copy-mode picker for profile import`）、`05a423d`（`fix(ios-hako): restore dropped UI wiring`）、
 `cf9453d`（`fix(ios-hako): repair audited UI state and action wiring`）、`4a7dc8e`
 （`fix(ios-hako): isolate group actions and clean staged imports`）、`72bf368`
-（`fix(ios-hako): restore confirmed expansion and defer staged cleanup during save`）；
-`422af46`/`1ed649e`/`13fd0dc` 只更新 Apple `KNOWLEDGE/` 的任务范围证据索引与复审订正，不改变运行行为。
+（`fix(ios-hako): restore confirmed expansion and defer staged cleanup during save`）、`9ed67b2`
+（`fix(ios-hako): gate create during staging and defer replaced-file cleanup`）；
+`422af46`/`1ed649e`/`13fd0dc`/`7931887` 只更新 Apple `KNOWLEDGE/` 的任务范围证据索引与复审订正，不改变运行行为。
 
 - **iPhone 自签配置文件导入（`2285d4f`）。** 用户报告自签安装后在文件选择器点选文件无可见响应。
   源码显示 Hako 两个配置入口曾使用 SwiftUI `.fileImporter`，其底层
@@ -45,10 +46,13 @@ Apple `main@13fd0dc51c4d58a0c4cb20b776249e30c5961415`（父仓当前消费 pin�
   「展开→折叠均失败」回到确认状态），流快照更新确认值并保留不同待处理操作覆盖；保存进行中退出编辑页时
   清理任务等待 `viewModel.isSaving` 变为 false，避免删除与保存的异步读取争用同一 JSON 副本；
   Hako 门禁扩到 25 个负例，`GroupActionStateTests` 共 5 项。
+- **第三轮 Codex 复审修复（`9ed67b2`）。** 换选文件暂存期间禁用「创建」，保存进行中换选完成时旧副本
+  延迟到保存结束后清理，新增宿主 staging 反例「保存已取得 A、换选 B 随后完成」（7 checks）；Hako 门禁
+  扩到 15 项/27 个负例。
 - **证据与边界。** Apple 证据索引见其任务范围知识更新及本专项台账：profile-import 门禁 6 项 PASS、
-  负例 6 项；activity 门禁与负例 3 项；Hako UI repair 门禁 14 项 PASS、负例 25 项；selected
+  负例 6 项；activity 门禁与负例 3 项；Hako UI repair 门禁 15 项 PASS、负例 27 项；selected
   `audit_apple_ui_boundary.py` 检查和 Hako iOS/macOS parse `56/0/0` 通过；Host Swift 6.3.3 的
-  `test_imported_file_staging.swift` PASS 6；新增 `GroupActionStateTests` 覆盖测速旧代次、
+  `test_imported_file_staging.swift` PASS 7；新增 `GroupActionStateTests` 覆盖测速旧代次、
   展开操作身份、双失败确认回退与流快照覆盖/确认。
   **尚不是真机或真机编译证据**：本机无 iPhone/iPad/Apple 工具链，真机重签安装、Files/iCloud 提供方回调、
   系统“文件”打开 BPF、保存后重启加载仍为 `NEEDS_DEVICE`/`IOS-FI-01`/`IOS-FI-04`；CI 编译结果与产物

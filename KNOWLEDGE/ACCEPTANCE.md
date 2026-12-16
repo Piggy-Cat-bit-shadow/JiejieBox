@@ -2,15 +2,16 @@
 
 ## 2026-12-16 Apple 自签导入与 Hako UI 审计（发布后修复，任务范围）
 
-目标为 Apple pin `13fd0dc51c4d58a0c4cb20b776249e30c5961415`（代码 `4a7dc8e`/`72bf368`，任务范围
-Apple `KNOWLEDGE` 索引/订正 `422af46`、`1ed649e`、`13fd0dc`）；当前父仓消费 pin 与锁见 `release/source-lock.json` 与
+目标为 Apple pin `7931887adec1e801a60a683a81c2e164f1cdf874`（代码 `4a7dc8e`/`72bf368`/`9ed67b2`，任务范围
+Apple `KNOWLEDGE` 索引/订正 `422af46`、`1ed649e`、`13fd0dc`、`7931887`）；当前父仓消费 pin 与锁见 `release/source-lock.json` 与
 `KNOWLEDGE/BASELINE.md`。本节只是任务范围复验入口，不改变 `v0.1.64` 的正式发布验收。
 
 | 范围 | 复验命令或检查 | 结果/边界 |
 | --- | --- | --- |
 | iPhone 自签配置导入门禁 | Apple 仓 `python scripts/dev/check_apple_profile_import.py` 与 `test_check_apple_profile_import.py` | 6 项 PASS + 正例/6 负例按设计；静态/负例 |
 | Hako 活动页接线门禁 | `check_apple_hako_activity.py` 与负例 | PASS + 正例/3 负例按设计；静态 |
-| 全面 Hako UI 审计门禁 | `check_apple_hako_ui_repairs.py` 与负例 | 14 项 PASS + 正例/25 负例按设计；静态 |
+| 全面 Hako UI 审计门禁 | `check_apple_hako_ui_repairs.py` 与负例 | 15 项 PASS + 正例/27 负例按设计；静态 |
+| 换选/保存时序定向反例 | Host `test_imported_file_staging.swift` | 7 checks PASS，含保存已取得 A、换选 B 随后完成时 A 仍可读；宿主 |
 | Codex 复审定向回归 | `GroupActionStateTests`（HakoSubscriptionUsage CoreTests）与宿主 Swift smoke | 旧测速/重连、三次展开失败归属、双失败确认回退、流快照覆盖/确认（5 项）；宿主 smoke PASS；Apple 单测 CI 重跑后回读 |
 | 既有 UI 边界与解析 | Apple 仓 `audit_apple_ui_boundary.py --only ...`、`check_swift_structure.py`、`check_hako_macos_parse.py` | 选定边界检查 PASS、结构平衡、iOS/macOS parse `56/0/0`；不是 Swift 类型检查 |
 | 宿主 Swift 暂存检查 | Apple 仓 `swiftc` 运行 `scripts/dev/test_imported_file_staging.swift` | 6 项 PASS（Swift 6.3.3/Windows，仅暂存逻辑） |

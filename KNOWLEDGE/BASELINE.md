@@ -9,7 +9,7 @@
 | 版本 | `release/JIEJIE_VERSION` = `0.1.64`，`release/source-lock.json` 的 `release_version` 同值 |
 | 发布身份 | **`v0.1.64` 已公开**：annotated tag `5dd9ee14f96f76eb8e5b4048942338ca01554a26` → 剥离 `5f545dc7f06db0684d2637cfcd7c65edf7976d73`；发布时间 2026-12-16T11:30:25Z，11 项附件、无 DMG、`SHA256SUMS` 1,035 B；正文由用户委派 GPT 撰写并回填；回读 `gh release view v0.1.64 --json assets,publishedAt,body` |
 | pin 来源 | `release/source-lock.json`：`go_modules` 10 条 + `clients` 3 条 = **13 条**；`nested` 的 `clients/desktop/dashboard` 单列在下表之后 |
-| 校准范围 | HTTP 回退关闭/body 所有权、libbox 监听器 fence/identity/one-shot、TUN DNS 不依赖 auto_route、desktop standalone lease、MASQUE user-aware writer、auto_redirect 诊断、route-set 纯测试；10 个 Go pin 与 0.1.63 相同；Apple pin `13fd0dc51c4d`（2026-12-16 发布后 iPhone 自签配置文件导入修复、Hako UI 接线/全面审计修复、两轮 Codex 复审修复及 Apple 任务范围知识库证据索引/订正），Android pin `368b65103244`（0.1.64/752，新 AAR 绑定）；168 行内容完整性仍为 `CONTENT-COMPLETE=NO` |
+| 校准范围 | HTTP 回退关闭/body 所有权、libbox 监听器 fence/identity/one-shot、TUN DNS 不依赖 auto_route、desktop standalone lease、MASQUE user-aware writer、auto_redirect 诊断、route-set 纯测试；10 个 Go pin 与 0.1.63 相同；Apple pin `7931887adec1`（2026-12-16 发布后 iPhone 自签配置文件导入修复、Hako UI 接线/全面审计修复、三轮 Codex 复审修复及 Apple 任务范围知识库证据索引/订正），Android pin `368b65103244`（0.1.64/752，新 AAR 绑定）；168 行内容完整性仍为 `CONTENT-COMPLETE=NO` |
 | 知识库目标 | 内核 `0.1.64` 发布树与 `testing` 当前消费；客户端消费以本表与 `release/source-lock.json` 为准 |
 
 ### 0.1.64 依赖 pin（13 条）
@@ -26,7 +26,7 @@
 | `github.com/enfein/mieru/v3` | `5f60842f44d4` | 与 0.1.63 相同 |
 | `github.com/sagernet/cronet-go` | `956013155a1e` | controlled，未动 |
 | `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin |
-| `clients/apple` | `13fd0dc51c4d58a0c4cb20b776249e30c5961415` | 0.1.64 发布后：`b341b088` 之上 `2285d4f` 修复 iPhone 自签 IPA 配置导入（副本模式、沙盒暂存与安全作用域分流；自签点选无反应的机制明确为待真机验证假设），`05a423d` 恢复 Hako 连接页观察与设置路由，`cf9453d` 修复全面 Hako UI 审计缺陷，`4a7dc8e`/`72bf368` 处理两轮 Codex 复审（测速连接代次隔离、展开操作身份与双失败回退到服务端确认值、暂存退出/保存中等待/迟到清理、GroupActionStateTests 5 项），`1ed649e`/`13fd0dc` 同步 Apple 任务范围知识证据并收敛假设/共享模型兼容说明；静态门禁、负例与解析检查见台账，CI 与真机证据见本专项台账 |
+| `clients/apple` | `7931887adec1e801a60a683a81c2e164f1cdf874` | 0.1.64 发布后：`b341b088` 之上 `2285d4f` 修复 iPhone 自签 IPA 配置导入（副本模式、沙盒暂存与安全作用域分流；自签点选无反应的机制明确为待真机验证假设），`05a423d` 恢复 Hako 连接页观察与设置路由，`cf9453d` 修复全面 Hako UI 审计缺陷，`4a7dc8e`/`72bf368`/`9ed67b2` 处理三轮 Codex 复审（测速连接代次隔离、展开操作身份与双失败回退到服务端确认值、暂存退出/保存等待/换选期间禁用创建与保存中延迟清理旧副本、GroupActionStateTests 5 项与 staging 7 项宿主反例），`1ed649e`/`13fd0dc`/`7931887` 同步 Apple 任务范围知识证据并收敛假设/共享模型兼容说明；静态门禁 15 项/27 负例、解析检查见台账，CI 与真机证据见本专项台账 |
 | `clients/android` | `368b651032445216d7258f48e69d2cd132d9882a` | 0.1.64/752：按核心 `Identity()` 的监听者注册表 + AAR 锁指向内核 `c08c451f1` 重建的 ARM64 run `49770170442` / x86_64 run `49770178172` |
 | `clients/desktop` | `27b10746eced24458814d0bd39434f1c449a8d17` | 未动；policy=report |
 
