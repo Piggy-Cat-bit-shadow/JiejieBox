@@ -6,6 +6,8 @@ JiejieBox 是基于 [sing-box](https://github.com/SagerNet/sing-box) 开发的�
 
 [统一生命周期](#统一生命周期与逐流选路) · [双栈优选](#双栈优选与路径恢复) · [DNS 与分流](#dns-查询与域名恢复) · [开发历程](#内核如何演进) · [转发与内存](#转发与内存) · [移动端低功耗](#移动端内存与低功耗) · [连接诊断](#配置恢复与连接诊断) · [上游对照](FORK_REPOSITORIES.md) · [开发与维护](#开发与维护) · [致谢](#致谢) · [许可证](#许可证)
 
+[代理链预检](#代理链预检与动态选路) · [流量接入](#流量接入与规则匹配) · [HTTP 回退](#http-版本回退与请求重试) · [隧道包长](#嵌套隧道与包长) · [规则集与订阅更新](#规则集与订阅更新) · [平台集成](#平台集成与后台服务)
+
 ## 客户端与命令行内核
 
 | 平台 | 下载与选择 |
@@ -14,7 +16,7 @@ JiejieBox 是基于 [sing-box](https://github.com/SagerNet/sing-box) 开发的�
 | Android | [SFA](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) 与 [Satelite](https://github.com/Piggy-Cat-bit-shadow/satelite-one/releases/latest) 均提供 arm64-v8a、x86_64 APK。仅 SFA 提供 Root `auto_redirect` 开关。 |
 | macOS 命令行 | [Apple 芯片 arm64](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) |
 | macOS 图形客户端 | [自行构建并通过 TestFlight 安装](#自行分发-testflight) |
-| iPhone / iPad | 下载[未签名 IPA](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest)，按[自签指南](docs/IOS-SELFSIGN-AND-LOOPBACK.md)安装，或[自行分发 TestFlight](#自行分发-testflight)。使用 SideStore 续签可开启[自动回环](#ios-本地回环)。 |
+| iPhone / iPad | 下载[未签名 IPA](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest)，按[自签指南](docs/IOS-SELFSIGN-AND-LOOPBACK.md)安装，或[自行分发 TestFlight](#自行分发-testflight)。可一键开启[本地回环](#ios-本地回环)，让开发工具和签名工具在代理连接期间访问本机。 |
 | Linux amd64 | [服务端命令行包](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) · [部署指南](docs/JIEJIE-SERVER.md) |
 | 开发集成 | [Android arm64 内核包与 Apple Libbox](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) · [构建档位](docs/BUILD-PROFILES.md) |
 
@@ -90,6 +92,19 @@ export APPLE_APP_GROUP_ID="你的 App Group ID"
 
 [启动、重建与关闭](KNOWLEDGE/modules/core-lifecycle-runtime.md) · [动态节点与租约](KNOWLEDGE/modules/outbound-provider.md) · [平台事件与恢复](KNOWLEDGE/modules/power-mobile-lifecycle.md) · [关闭时的等待规则](KNOWLEDGE/releases/v0.1.58.md)
 
+## 代理链预检与动态选路
+
+一条连接可能先经过策略组，由组选择代理节点，再由另一个代理承载前一跳的连接。排查这类链路时需要分别看**选择了谁、实际拨了几跳、每一跳要承载哪种流量**。例如策略组选择了一个 QUIC 节点，即便应用发起的是 TCP 请求，该节点向服务器建立的外层连接仍需要 UDP。
+
+| 时机 | 内核检查什么 | 对运行状态的影响 |
+| --- | --- | --- |
+| 加载配置 | 名称冲突、引用缺失、循环依赖，以及已知的传输能力冲突 | 结构错误在启动前暴露。能力检查区分明确无法兑现的要求和依赖运行时选择的风险 |
+| 预览路径 | 展开逻辑组、当前候选和实际代理跳，检查中间节点能否承载下一段 | 不发起网络请求，也不消耗轮询组的下一次选择 |
+| 订阅尚未就绪 | 分清等待动态成员的空组和指向不存在目标的引用 | 可以保留等待订阅的状态，避免把暂时没有节点误报为配置拼写错误 |
+| 节点更新 | 先校验新成员及其引用，再替换当前集合 | 避免把半更新的链路交给新连接 |
+
+[路径预检与能力校验](KNOWLEDGE/modules/path-selection-validation.md) · [动态节点来源](KNOWLEDGE/modules/outbound-provider.md)
+
 ## 双栈优选与路径恢复
 
 手机连上 Wi-Fi 后，DNS 很快返回了 IPv6 地址，但连接一直没有响应。即使这个域名有多条 IPv6 记录，内核也能让稍后返回的 IPv4 地址尽早参与建连，无需逐个等完 IPv6 超时。切到蜂窝网络后，内核会重新判断两条路径。
@@ -125,6 +140,34 @@ export APPLE_APP_GROUP_ID="你的 App Group ID"
 
 [负缓存条件与过期规则](docs/DNS-NXDOMAIN.md) · [FakeIP 与分片嗅探](KNOWLEDGE/modules/sniff.md) · [候选与路由匹配](KNOWLEDGE/releases/v0.1.57.md)
 
+### 查询预算、缓存与本地拦截
+
+- **分组查询共用截止时间。** 并发请求取得可用结果后取消剩余查询。重试和切换服务器都受本轮总预算限制，慢上游不会为每一次尝试重新取得完整的等待时间。
+- **本地拦截和上游否定应答分开。** 广告拦截可以直接返回带 SOA 的 NXDOMAIN，客户端可以缓存该结果。请求无需离开设备，内核也不会把本地策略产生的结果写成上游的否定记录。
+- **缓存命中仍需通过地址筛选。** 同一域名在不同规则下可能允许不同的应答地址。命中已有记录时仍应用当前筛选条件。缓存同时限制记录数和占用字节，避免少数大应答挤占全部空间。
+- **按接口发现 DNS。** 指定接口的 DHCP 查询只在该接口上进行。系统解析服务报告的配置未变化时跳过重复写入，带接口作用域的链路本地 DNS 地址在进入通用路由前单独处理。
+
+### FakeIP 地址池变更与持久化
+
+缩小或移除地址池后，应用可能继续使用之前缓存的合成地址。内核仍会识别旧地址范围，有映射时恢复域名，缺失映射时拒绝连接，避免把合成地址当成真实公网目标拨出。持久化过程中，尚未提交的批次不能遮住已提交的有效映射。旧批次写入失败后重试，也不能覆盖后来建立的新映射。
+
+[DNS 查询链路](KNOWLEDGE/modules/dns-demand.md) · [FakeIP 持久化](KNOWLEDGE/releases/v0.1.54.md) · [地址池与系统解析](KNOWLEDGE/releases/v0.1.61.md)
+
+## 流量接入与规则匹配
+
+| 入口 | 首包和回程如何处理 |
+| --- | --- |
+| Mixed | HTTP 与 SOCKS 的协议判断和后续握手共用读取缓冲，已经读到的业务数据继续交给下一层。显式代理请求不重复执行 TUN 的预匹配 |
+| 系统栈 TUN | TCP NAT 映射按空闲时间维护，UDP 的回包也能刷新会话，持续接收数据的单向流不会仅因没有上行而过期 |
+| Linux 自动重定向 | 桥接流量需要处理 NAT 后的回程和 UDP 分片。退出时先停止引入新流量，再撤销相关规则 |
+| WireGuard、Tailscale、MASQUE 用户态端点 | 本机访问端点所在协议栈的本地服务时，选择同地址族的栈内地址并保留目标端口。端点不支持该路径时走常规接入流程 |
+
+**协议嗅探按需要读取。** HTTP 只在有限范围内查找头部，TLS 取得 ClientHello 后即可停止。QUIC 首包分片时，只有解析器明确要求更多数据才继续收包。无法设置有效的等待期限时结束探测，把已经读到的包交还转发路径。
+
+**规则匹配按需要取信息。** 只有规则需要进程路径时才补查路径。Linux 对共享套接字考虑多个持有进程，Windows 的 TCP 查询尽量避免全表扫描。大型域名关键词集合使用 Aho–Corasick 一次扫描匹配多个关键词，小集合或索引超过资源限制时保留普通匹配路径。
+
+[入口与数据路径](KNOWLEDGE/modules/data-path-optimization.md) · [嗅探](KNOWLEDGE/modules/sniff.md) · [规则与策略组](KNOWLEDGE/modules/rules-and-groups-0145.md)
+
 ## 协议如何共用一条网络路径
 
 打开一个网页时，浏览器可能同时发起几十条请求。用 AnyTLS 时，这些请求可以共同等待一次 TLS 握手，再各自开流。换成 Hysteria2 或 TUIC，首批请求还要判断走 IPv4 还是 IPv6。如果外面再套一层 WireGuard，内核还要算出隧道里能放下多大的 QUIC 包。
@@ -139,6 +182,33 @@ JiejieBox 把这些决策放在实际发生的位置。**路由决定经过哪�
 | [链式代理与 MTU](KNOWLEDGE/modules/mtu-and-geometry.md) | Hysteria、Hysteria2、TUIC、MASQUE 和 WireGuard 可以沿 `detour` 查询下层容量。已知封装开销时，内层协议据此限制包长，避免握手首包就超过隧道容量。 |
 
 [AnyTLS](#anytls) · [Native Naive](#native-naive-与-caddy-参考行为) · [Hysteria2 / TUIC](#hysteria2-与-tuic) · [XHTTP](#xhttp-与-xmux) · [VLESS / REALITY](#vlessreality-与-vision) · [Mieru](#mieru-与双栈拨号) · [TrustTunnel](#trusttunnel-与-http-回退) · [MASQUE](#masque-的两条数据路径) · [WireGuard / AWG](#wireguard-与-amneziawg) · [其他传输](#其他代理与传输) · [VPN 与组网](#vpn-与组网端点)
+
+### HTTP 版本回退与请求重试
+
+共享 HTTP 客户端在启用相应传输时可以从 HTTP/3 回退到 HTTP/2，再到 HTTP/1.1。它分别记录目标站点和网络路径上的失败，避免一个站点的兼容性问题影响全部请求。
+
+- **只记录路径故障。** 本地资源不足导致请求未发出，或调用方提前取消，都不能据此判定目标不支持 HTTP/3。
+- **降级有期限。** 对目标站点临时使用 HTTP/1.1 的标记有效期为 10 分钟。恢复探测只使用可重放的请求，同一路径限制并发探测，排队和重试都沿用调用方的截止时间。
+- **重选连接有边界。** HTTP/2 连接收到 GOAWAY 时，如果请求只预留了流、尚未发出，可以在原预算内重新选择一次连接。已经发出的请求不能仅凭 GOAWAY 就认定服务端没有执行。
+- **退出覆盖备用连接。** HTTP/3 连接进入排空状态后不再接收新请求。关闭客户端时连同下层回退传输一起关闭，等待中的请求也不能在关闭后另起连接。
+
+[HTTP 客户端回退](KNOWLEDGE/modules/http-client-fallback.md) · [请求重选与恢复](KNOWLEDGE/releases/v0.1.61.md)
+
+### TLS 握手与证书轮换
+
+服务端对握手阶段单独计时，避免客户端只建立 TCP 连接就长期占用握手资源。客户端使用随机 uTLS 指纹时按连接生成握手参数，同时协调混合密钥交换与 ALPN。TLS 分片等待对端确认时也响应取消，切网或停止不必等到原超时结束。
+
+证书文件重载与自动续期需要协调，避免两个更新同时替换正在使用的证书。校验证书时还要区分整张证书的指纹和公钥指纹，换发证书即使沿用原密钥，整张证书的指纹也会改变。
+
+[握手与证书更新](KNOWLEDGE/releases/v0.1.57.md) · [TLS 资源释放](KNOWLEDGE/releases/v0.1.60.md)
+
+### 嵌套隧道与包长
+
+以通过 VPN 再建立 QUIC 连接为例，虚拟网卡允许的 IP 包长、扣除 IP 和 UDP 头后可用的载荷、外层隧道封装后的可用空间并不相同。内核逐层计算这些限制，给 Hysteria、Hysteria2、TUIC 等传输使用。QUIC Initial 数据报至少需要 1200 字节，路径不足时，单纯调小初始包长无法解决问题。
+
+MASQUE 收到过大的内层包时，可通过 Packet Too Big 反馈可用包长。收到不支持的 Context ID 时只丢弃相应数据报，其他数据报可以继续传输。WireGuard 还要同时限制单个 peer 和整个设备的排队量，并根据可用 CPU 配额安排工作线程，避免单个繁忙对端占满设备队列。
+
+[MTU 与封装开销](KNOWLEDGE/modules/mtu-and-geometry.md) · [协议资源限制](KNOWLEDGE/releases/v0.1.60.md)
 
 ### AnyTLS
 
@@ -265,6 +335,7 @@ Shadowsocks 入站会把监听器的 `detour` 信息交给后续路由。转发�
 | 协议或入口 | 接入和改造 |
 | --- | --- |
 | **VMess、Trojan、VLESS** | 通过 QUIC 传输时，建立 UDP 套接字、TLS 握手和底层连接受创建额度控制，复用现有连接开流时无需重新申请。网络更换后，旧拨号只能确认自己开始时的网络状态。[创建准入](KNOWLEDGE/releases/v0.1.48.md) · [换网处理](KNOWLEDGE/releases/v0.1.51.md) |
+| **Shadowsocks 2022** | 可由 ShadowTLS v3 承载外层连接。AEAD 写入前检查缓冲区预留空间和下层写入 MTU，满足条件时原地封装，空间不足时走复制路径。[开发记录](CHANGELOG.md) |
 | **Snell** | 流被截断时清理对应的服务端会话，隔离关闭后才到达的写入，避免旧请求的数据进入下一次复用。[会话修复](KNOWLEDGE/releases/v0.1.45.md) |
 | **ShadowTLS** | 限制认证前读取量，握手目标超时后释放连接。将目标连接故障与普通探测分开处理，便于服务端排查握手失败。[入站处理](KNOWLEDGE/releases/v0.1.23.md) |
 | **Hysteria v1** | 混淆层保留底层套接字的缓冲区设置能力。通过其他端点出网时也查询下层路径容量，避免嵌套 QUIC 包过大。[套接字与混淆](KNOWLEDGE/releases/v0.1.50.md) · [嵌套传输](KNOWLEDGE/releases/v0.1.60.md) |
@@ -279,6 +350,25 @@ Shadowsocks 入站会把监听器的 `detour` 信息交给后续路由。转发�
 - **Tailscale 与 tailcat** 共用组网传输，tailcat 提供入站和出站。恢复过程中再次收到空闲请求时，恢复完成后会重新判断是否暂停。入站 UDP 超时可传递给实际处理流量的组件。[按需休眠](KNOWLEDGE/releases/v0.1.59.md) · [UDP 超时](KNOWLEDGE/releases/v0.1.62.md)
 - **OpenVPN 与 OpenConnect** 将发往隧道自身地址的流量交给端点本地处理。两者和 Tailscale 的私有 DNS 解析器也能释放空闲连接。OpenVPN 另有重协商和密钥交换互通修复。[端点本地流量](KNOWLEDGE/modules/core-lifecycle-runtime.md) · [私有解析器](KNOWLEDGE/modules/dns-demand.md) · [OpenVPN 互通](KNOWLEDGE/releases/v0.1.45.md)
 - **IKEv2、OpenVPN 与 MASQUE** 可以按认证用户分配 VPN 地址池并匹配路由。用户身份随入站转交和流量判断传递。IKEv2 同时提供 endpoint 和 DNS 入口，适合需要按用户区分隧道地址与访问路径的部署。[认证与路由](KNOWLEDGE/releases/v0.1.62.md)
+
+## 规则集与订阅更新
+
+### 规则文件如何替换
+
+远程规则集边下载边计算摘要，先写入临时文件。新内容通过校验后才交给使用者。变更下载地址时，旧地址留下的缓存验证信息不能直接用于新来源，避免一次 HTTP 304 让新规则继续沿用旧文件。
+
+对正在使用的规则文件，内核跟踪仍持有它的配置和读取者。重载期间新旧配置可以短暂共存，启动失败时仍能回到旧配置。对于内存映射的规则集，尤其是 iOS 扩展中的大文件，必须等最后一个使用者退出后才能释放旧映射。
+
+[规则集缓存](KNOWLEDGE/releases/v0.1.25.md) · [更新与文件生命周期](KNOWLEDGE/releases/v0.1.56.md)
+
+### 从订阅内容到可用节点
+
+1. **识别输入。** Provider 可以读取 Clash / Mihomo YAML、明文或 Base64 编码的节点链接、sing-box JSON 和 SIP008。导入完整配置时提取节点，不递归加载其中的其他 Provider，也不会用订阅里的 DNS 替换当前解析策略。
+2. **更新本地副本。** 远端可以通过 ETag 告知内容是否变化。写入新副本时先使用临时文件，再通过重命名替换。日志中的订阅地址去掉用户信息、查询串和片段，减少凭据泄露。
+3. **同步策略组。** 同名节点更换服务器后，旧实例的测速结果不能直接证明新实例可用。组成员变化时重新核对当前选择，取消已退役成员的探测，迟到的结果不能写回新实例。
+4. **按需复测。** 多个使用者可以共享同一轮测量。探测超时与历史成功分开记录，故障恢复时结合连续观测决定是否切回，避免短暂抖动造成频繁换线。
+
+[Provider 格式与配置](docs/configuration/provider/index.zh.md) · [订阅生命周期](KNOWLEDGE/modules/outbound-provider.md) · [测速与选择](KNOWLEDGE/releases/v0.1.43.md)
 
 ## 内核如何演进
 
@@ -346,6 +436,26 @@ Go 工具链升级后，[0.1.53](KNOWLEDGE/releases/v0.1.53.md) 修复 iOS 内�
 配置沿用 sing-box **1.15.0 开发线**。已合入的预发布标签可对照 [v1.15.0-alpha.18 配置快照](https://github.com/SagerNet/sing-box/tree/v1.15.0-alpha.18/docs/configuration)，此后又[分批接入上游变化](KNOWLEDGE/releases/v0.1.62.md)。当前分支未完整合入 `v1.15.0-beta.1`。未改动的字段按[上游配置文档](https://sing-box.sagernet.org/configuration/)使用，遇到版本差异以本仓文档和所用构建为准。
 
 以下 JSON 只列需要合并的字段。示例中的标签、端口、证书和节点参数请换成实际值。合并后用对应平台的 `sing-box check -c config.json` 检查。
+
+<details>
+<summary><strong>QUIC 包长</strong> · 初始包大小与路径硬上限</summary>
+
+以下为支持这些选项的 QUIC 配置片段。初始包长适用于 HTTP/3 入站、HTTP 出站、HTTP 客户端和 MASQUE 等使用相应选项的路径。
+
+```json
+{
+  "initial_packet_size": 1200,
+  "initial_packet_size_ceiling": 1300
+}
+```
+
+- `initial_packet_size` 默认为 `0`，沿用库默认值。示例让连接从 1200 字节开始。
+- `initial_packet_size_ceiling` 默认为 `0`，不额外指定上限。示例将上限设为 1300 字节。MASQUE 设置该硬上限时还会关闭路径 MTU 探测。
+- 两项非零时均须在 `1200–65535` 范围内，越界会导致启动校验失败。示例用来说明两个值的区别，实际可用载荷还取决于[外层隧道开销](#嵌套隧道与包长)。
+
+[配置边界及兼容性](KNOWLEDGE/releases/v0.1.60.md)
+
+</details>
 
 <details>
 <summary><strong>XHTTP</strong> · 上传节奏、会话标识、请求头和填充</summary>
@@ -683,7 +793,7 @@ IKEv2 需编入 `with_ikev2`。MASQUE 客户端另支持静态 `address`、`prot
 </details>
 
 <details>
-<summary><strong>平台与 TUN</strong> · Android Root、Linux 多队列及 iOS 签名回环</summary>
+<summary><strong>平台与 TUN</strong> · Android Root、Linux 多队列及 iOS 本地回环</summary>
 
 Linux 的 `multi_queue` 需要 Go 栈。Android 仅 SFA 提供需要 Root 的 `auto_redirect` 开关。
 
@@ -766,6 +876,23 @@ Linux 的 `multi_queue` 需要 Go 栈。Android 仅 SFA 提供需要 Root 的 `a
 - **分层回收。** 优先释放可再生成的缓存，再按压力清理空闲连接与未使用的解析器。空闲 WireGuard 等较重的设备可暂停并在下次使用时重建。流量进入安静期且运行时有足够可归还内存时，还可以向系统归还 Go 堆空间，无需断开连接。[延迟回收与安静期处理](KNOWLEDGE/releases/v0.1.60.md)
 - **平台压力通知。** Android 收到 `RUNNING_CRITICAL` 时，默认执行渐进回收，未获断连授权不会因此重置网络。iOS 隧道扩展按平台预算管理压力。仅报告模式也会先清理缓存，再记录危机状态。配置 `oom-killer` 前请确认客户端是否已自动注入该服务。[内存管理配置](docs/FORK-CONFIGURATION.md#内存管理服务) · [压力反馈](KNOWLEDGE/modules/power-mobile-lifecycle.md) · [默认行为变更](KNOWLEDGE/releases/v0.1.60.md)
 
+### 内存紧张时哪些工作可以等待
+
+内核区分用户正在等待的操作与自动维护任务。自动测速可以延后，手动操作保留单独的执行机会。DNS 则是恢复连接的必要环节，规则解析、嗅探、订阅和双栈探测发起的同步与异步查询共用并发限制，不随内存压力等级进一步收紧。回收空闲资源时还要检查是否有请求正在创建或使用对象。发出了关闭请求的对象可能仍有引用，不能立即把预计回收量当作已经释放的内存。
+
+[内存压力与后台任务](KNOWLEDGE/releases/v0.1.48.md) · [按需加载与回收](KNOWLEDGE/releases/v0.1.45.md)
+
+## 平台集成与后台服务
+
+| 平台 | 客户端与内核如何协作 |
+| --- | --- |
+| Windows | `jiejiebox-daemon` 在服务进程内托管内核，按用户会话管理工作进程。命名管道区分调用者，结合 Authenticode 校验程序身份。退出超时或异常终止时保留版本和运行栈等诊断线索 |
+| iOS / iPadOS | 隧道扩展在可直接使用 utun 时走文件描述符路径，否则通过 PacketFlow 收发。自签时根据实际授权发现共享应用组，命令通道还要适配 Unix 套接字路径长度限制 |
+| Android | 客户端把前后台、屏幕状态与系统内存压力分别传给内核。新安装的默认内存限制和升级时保留用户原有选择分开处理 |
+| 跨端接口 | `sing-ffi` 将当前状态读取、按需查询和持续事件订阅分开。平台本地 DNS 通过异步回调返回，客户端无需为等待一次系统解析阻塞整个控制通道 |
+
+[Windows 后台服务](KNOWLEDGE/modules/windows-daemon-security.md) · [Apple 签名与命令通道](KNOWLEDGE/modules/apple-selfsign-loopback.md) · [跨端接口约定](KNOWLEDGE/modules/libbox-platform-contract.md) · [客户端迁移](KNOWLEDGE/releases/v0.1.63.md)
+
 ## 配置恢复与连接诊断
 
 配套客户端可以通过 libbox 分析配置、预览规则和查询运行状态。配置更新时，内核先保存提交记录，再原子替换正在使用的文档。遇到进程退出或断电时，恢复功能可以据此区分已生效配置和未完成的候选版本。具体入口取决于客户端版本。
@@ -784,24 +911,40 @@ Linux 的 `multi_queue` 需要 Go 栈。Android 仅 SFA 提供需要 Root 的 `a
 
 ## iOS 本地回环
 
-**用 SideStore 续签时，可以保持 JiejieBox 连接，无需来回切换 VPN，也不用在配置文件里写任何回环参数。** 在已验证的续签场景中，JiejieBox 可以替代 LocalDevVPN 提供本机连接。开启一次后，每次启动或重载隧道，客户端都会自动应用回环设置，订阅和原始配置文件保持不变。
+**让需要本机连接的工具和日常代理共用一条 VPN 隧道。** 如果一个工具需要借助 LocalDevVPN 或 StosVPN 把发往 `10.7.0.1` 的流量送回本机，JiejieBox 可以承担这部分工作。其他目的地址继续按原有规则分流，使用工具时可以保持代理在线。**无需往配置文件或订阅里写任何内容。**
 
-### 如何开启和续签
+### 开启一次，随隧道生效
 
-1. 在 iPhone 或 iPad 上打开 JiejieBox，进入 **更多 → 连接行为 → 配置覆盖**，打开默认关闭的 **本地签名回环**。
-2. 等待隧道重载完成。如果尚未连接，启动 JiejieBox 后设置就会生效。
-3. 纯 IPv4 的 TUN 可直接进行下一步。使用 IPv4/IPv6 双栈时，在 SideStore 的 **Developer Options → Connection Config** 中启用 **Accept IPv6 Config**，可以保留 JiejieBox 的 IPv6。
-4. 打开 SideStore 的 **My Apps**，点击应用右侧的剩余天数。刷新后检查有效期是否已经更新。
+在 iPhone 或 iPad 上进入 **更多 → 连接行为 → 配置覆盖**，打开 **本地签名回环**（默认关闭）。已连接时等隧道重载，未连接时在下次启动生效。此后每次启动或重载都会自动应用，换订阅也不用逐份修改。关闭并重载后，手动设置的回环地址仍然保留。
+
+### 哪些工具可以用
+
+| 场景 | 回环在其中做什么 | 还需要什么 |
+| --- | --- | --- |
+| WLOC 开发者模式虚拟定位 | 让 WLOC 通过本地隧道与设备通信，已有真机成功反馈 | 开发者模式和定位操作由系统与 WLOC 负责 |
+| SideStore 安装后的应用刷新 | 续签期间保持设备本地连接，已有真机成功反馈 | 配对、签名和刷新由 SideStore 完成 |
+| 其他开发、调试工具或自建服务 | 如果工具通过同一虚拟地址访问设备上的服务，可以用这条路径测试连通性 | 设备上要有对应的服务或协议处理程序，工具所需的配对和授权仍需完成，兼容性需逐项验证 |
+
+### 一个包如何回到设备
+
+假设本机工具连接 `10.7.0.1:端口`。iOS 根据 `10.7.0.1/32` 主机路由把包交给 TUN。默认 Go 栈匹配回环地址后，交换源、目的 IP，保留端口，再把包交回系统。这样，原先指向虚拟地址的连接就能到达原发送设备的相应端口。这个过程不经过远端代理，也不会自动创建监听服务或开放局域网端口。
+
+- **按地址匹配。** 自动开关只加入这一个 IPv4 地址。发往 `10.7.0.2` 的包不会因为打开开关而回环。显式设置的其他回环地址仍独立匹配。
+- **按协议处理。** 默认 Go 栈支持 TCP、UDP、ICMPv4 和 ICMPv6 回环。IPv6 回环需要匹配的 IPv6 地址。双栈隧道中的普通 IPv6 流量照常分流。其他栈的覆盖范围见[协议栈限制](docs/IOS-SELFSIGN-AND-LOOPBACK.md#当前兼容性与续签方式)。
+- **区分客户端和网关。** iOS 开关只影响本机。另一个用法是在支持自动重定向的网关上为局域网设备提供回环，让匹配流量返回各自的来源设备，详见 [TUN 回环地址](docs/configuration/inbound/tun.zh.md#loopback_address)。
+
+<details>
+<summary>SideStore 续签示例与双栈排障</summary>
+
+1. 确认 JiejieBox 已连接且回环开关生效。
+2. 纯 IPv4 的 TUN 可直接进行下一步。使用 IPv4/IPv6 双栈时，在 SideStore 的 **Developer Options → Connection Config** 中启用 **Accept IPv6 Config**，可以保留 JiejieBox 的 IPv6。
+3. 打开 SideStore 的 **My Apps**，点击应用右侧的剩余天数。刷新后检查有效期是否已经更新。
 
 如果 SideStore 提示 `DeviceEndpointNotInitialized`，先确认隧道已完成重载，再检查双栈设置。已有真机反馈在开启 **Accept IPv6 Config** 后解决了这个问题。若当前 SideStore 版本没有该选项，或仍然无法刷新，可临时切换到 LocalDevVPN 完成续签。
 
-### 哪些流量会回到本机
+</details>
 
-iOS 将发往 `10.7.0.1` 的请求交给 JiejieBox，TUN 再把匹配的流量送回设备。其他目的地址仍按原有规则分流。除了 SideStore 续签，也有用户反馈在真机上通过这条路径使用了 WLOC 的开发者模式虚拟定位。
-
-回环开关只负责本机通信。应用签名和刷新仍由签名工具完成，自签安装 JiejieBox 仍需有效签名及 VPN 权限。
-
-[自签、续签与排障](docs/IOS-SELFSIGN-AND-LOOPBACK.md) · [回环实现说明](docs/LOCAL_SIGNING_LOOPBACK_IMPLEMENTATION_REPORT.md)
+[本机连接与工具兼容性](docs/IOS-SELFSIGN-AND-LOOPBACK.md) · [回环实现说明](docs/LOCAL_SIGNING_LOOPBACK_IMPLEMENTATION_REPORT.md) · [地址与路由审计](docs/LOCAL_SIGNING_LOOPBACK_DEBUG_REPORT.md)
 
 ## 开发与维护
 
