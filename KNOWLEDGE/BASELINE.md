@@ -9,7 +9,7 @@
 | 版本 | `release/JIEJIE_VERSION` = `0.1.64`，`release/source-lock.json` 的 `release_version` 同值 |
 | 发布身份 | **`v0.1.64` 已公开**：annotated tag `5dd9ee14f96f76eb8e5b4048942338ca01554a26` → 剥离 `5f545dc7f06db0684d2637cfcd7c65edf7976d73`；发布时间 2026-12-16T11:30:25Z，11 项附件、无 DMG、`SHA256SUMS` 1,035 B；正文由用户委派 GPT 撰写并回填；回读 `gh release view v0.1.64 --json assets,publishedAt,body` |
 | pin 来源 | `release/source-lock.json`：`go_modules` 10 条 + `clients` 3 条 = **13 条**；`nested` 的 `clients/desktop/dashboard` 单列在下表之后 |
-| 校准范围 | HTTP 回退关闭/body 所有权、libbox 监听器 fence/identity/one-shot、TUN DNS 不依赖 auto_route、desktop standalone lease、MASQUE user-aware writer、auto_redirect 诊断、route-set 纯测试；10 个 Go pin 与 0.1.63 相同；Apple pin `b341b088e214d`，Android pin `368b65103244`（0.1.64/752，新 AAR 绑定）；168 行内容完整性仍为 `CONTENT-COMPLETE=NO` |
+| 校准范围 | HTTP 回退关闭/body 所有权、libbox 监听器 fence/identity/one-shot、TUN DNS 不依赖 auto_route、desktop standalone lease、MASQUE user-aware writer、auto_redirect 诊断、route-set 纯测试；10 个 Go pin 与 0.1.63 相同；Apple pin `2285d4f7b9bb`（2026-12-16 发布后 iPhone 自签配置文件导入修复），Android pin `368b65103244`（0.1.64/752，新 AAR 绑定）；168 行内容完整性仍为 `CONTENT-COMPLETE=NO` |
 | 知识库目标 | 内核 `0.1.64` 发布树与 `testing` 当前消费；客户端消费以本表与 `release/source-lock.json` 为准 |
 
 ### 0.1.64 依赖 pin（13 条）
@@ -26,7 +26,7 @@
 | `github.com/enfein/mieru/v3` | `5f60842f44d4` | 与 0.1.63 相同 |
 | `github.com/sagernet/cronet-go` | `956013155a1e` | controlled，未动 |
 | `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin |
-| `clients/apple` | `b341b088e214d84232d605982c09bf453ce3fc3c` | 0.1.64：`a813014` 之上仅 `HakoHomeView.swift` 布局修复；`check-libbox-abi.sh --client-root` 通过，编译/ABI run `49770283469` success |
+| `clients/apple` | `2285d4f7b9bb29e6bcb9065db615017afc897e46` | 0.1.64 发布后：`b341b088` 之上 `2285d4f` 为 iPhone 自签 IPA 配置导入修复（两个 Hako 配置入口改用副本模式 `UIDocumentPickerViewController(asCopy: true)`，沙盒副本直接读、外部 URL 保留安全作用域）；静态门禁/暂存 Swift 检查/CI 编译见本专项证据，真机与重签安装待验 |
 | `clients/android` | `368b651032445216d7258f48e69d2cd132d9882a` | 0.1.64/752：按核心 `Identity()` 的监听者注册表 + AAR 锁指向内核 `c08c451f1` 重建的 ARM64 run `49770170442` / x86_64 run `49770178172` |
 | `clients/desktop` | `27b10746eced24458814d0bd39434f1c449a8d17` | 未动；policy=report |
 

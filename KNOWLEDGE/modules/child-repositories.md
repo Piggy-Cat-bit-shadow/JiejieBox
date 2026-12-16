@@ -19,16 +19,17 @@ v0.1.64 最终 pin 以 `v0.1.64^{}` 的锁回读为准。
 | `github.com/enfein/mieru/v3` | `Piggy-Cat-bit-shadow/mieru` | `5f60842f44d4`（未动） |
 | `github.com/sagernet/cronet-go` | `Piggy-Cat-bit-shadow/cronet-go` | `956013155a1e`（controlled，未动） |
 | `github.com/sagernet/cronet-go/all` | `Piggy-Cat-bit-shadow/cronet-go` | `956013155a1e`（未动） |
-| `clients/apple` | `Piggy-Cat-bit-shadow/sing-box-for-apple` | `b341b088e214d84232d605982c09bf453ce3fc3c` |
+| `clients/apple` | `Piggy-Cat-bit-shadow/sing-box-for-apple` | `2285d4f7b9bb29e6bcb9065db615017afc897e46` |
 | `clients/android` | `Piggy-Cat-bit-shadow/sing-box-for-android` | `368b651032445216d7258f48e69d2cd132d9882a` |
 | `clients/desktop` | `Piggy-Cat-bit-shadow/sing-box-for-desktop` | `27b10746eced24458814d0bd39434f1c449a8d17`（未动） |
 
 `nested`：`clients/desktop/dashboard` = `455285d09f7bd99a9e5ca8b7c1fc983a4b13cfdb`（未动）。
 
 - **Apple**：0.1.63 的 `a813014` 之上 `b341b08` 只改 `HakoHomeView.swift`（恢复 iOS Hako 首页
-  上传、下载、状态与连接卡片的 `DashboardCardView` 样式）；`scripts/ci/check-libbox-abi.sh --client-root clients/apple --skip-pin` 通过，
-  client-apple 编译/ABI 验证 run `49770283469` success（macOS + iOS unsigned 构建，ABI probe；
-  Apple 单测未跑）。该 run 在 release-prep 候选 `c08c451f1` 上执行，pin 与最终候选相同。
+  上传、下载、状态与连接卡片的 `DashboardCardView` 样式）；2026-12-16 发布后 `2285d4f` 修复 iPhone 自签 IPA
+  配置导入（`HakoNewProfileMenuView`/`HakoNewProfileView` 改用 `UIDocumentPickerViewController(asCopy: true)`，
+  暂存沙盒副本并按沙盒/外部 URL 分流读取）；`check-libbox-abi.sh --pin-only` 与
+  `release-freeze.py verify` 已在本专项候选上通过，编译/真机证据以本专项台账为准。
 - **Android**：`5f5ffb3` → `368b651`，核心修复是 `d34824b` 按 core `Identity()` 维护监听者
   注册表（租约保护发布、已存/临时 wrapper 各释放一次，纯 JVM 回归）；随后 0.1.64 版本提交
   `368b651` 将 `VERSION_NAME=0.1.64`/`VERSION_CODE=752` 与 AAR 锁绑定到内核 `c08c451f1`
