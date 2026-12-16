@@ -320,25 +320,22 @@ func TestRealityDeclaresTheCurrentMinimumClientVersion(t *testing.T) {
 func TestRealityAppliesFirstFlightTransforms(t *testing.T) {
 	t.Parallel()
 	for _, testCase := range []struct {
-		name           string
-		fragment       bool
-		recordFragment bool
-		wrapped        bool
+		name     string
+		fragment option.TLSFragment
+		wrapped  bool
 	}{
 		{name: "neither", wrapped: false},
-		{name: "fragment", fragment: true, wrapped: true},
-		{name: "record_fragment", recordFragment: true, wrapped: true},
-		{name: "both", fragment: true, recordFragment: true, wrapped: true},
+		{name: "segment", fragment: C.TLSFragmentSegment, wrapped: true},
+		{name: "record", fragment: C.TLSFragmentRecord, wrapped: true},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 			publicKey, _ := newRealityTestKeyPair(t)
 			created, err := NewRealityClient(context.Background(), log.NewNOPFactory().NewLogger("tls"), "www.example.com", option.OutboundTLSOptions{
-				Enabled:        true,
-				ServerName:     "www.example.com",
-				Fragment:       testCase.fragment,
-				RecordFragment: testCase.recordFragment,
-				UTLS:           &option.OutboundUTLSOptions{Enabled: true, Fingerprint: "chrome"},
+				Enabled:    true,
+				ServerName: "www.example.com",
+				Fragment:   testCase.fragment,
+				UTLS:       &option.OutboundUTLSOptions{Enabled: true, Fingerprint: "chrome"},
 				Reality: &option.OutboundRealityOptions{
 					Enabled:   true,
 					PublicKey: publicKey,

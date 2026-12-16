@@ -48,8 +48,9 @@ func routeReferenceRule(server string, domainSuffixes ...string) option.DNSRule 
 func TestAdblockRuleAddsNoTransportReference(t *testing.T) {
 	t.Parallel()
 
+	var outbounds []string
 	var transports []string
-	collectDNSRuleReferences([]option.DNSRule{adblockReferenceRule("ads.example")}, "", &transports)
+	collectDNSRuleReferences([]option.DNSRule{adblockReferenceRule("ads.example")}, "", &outbounds, &transports)
 	require.Empty(t, transports, "adblock resolves no server and must reference none")
 }
 
@@ -84,8 +85,9 @@ func TestAdblockRuleDoesNotStopTheReferenceWalk(t *testing.T) {
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
+			var outbounds []string
 			var transports []string
-			shadowed := collectDNSRuleReferences(testCase.rules, "", &transports)
+			shadowed := collectDNSRuleReferences(testCase.rules, "", &outbounds, &transports)
 			require.False(t, shadowed,
 				"a conditional adblock rule must not shadow the rules around it")
 			require.Len(t, transports, 1,

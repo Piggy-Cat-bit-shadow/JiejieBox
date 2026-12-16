@@ -35,7 +35,11 @@ func ackWaitTestConn(t *testing.T, wait func(ctx context.Context, conn *net.TCPC
 	previous := ackWaitFn
 	ackWaitFn = wait
 	t.Cleanup(func() { ackWaitFn = previous })
-	return NewConn(client, context.Background(), true, true, time.Millisecond)
+	conn, err := NewConn(client, context.Background(), legacyCombinedFragmentMethod, time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return conn
 }
 
 // TestAWriteErrorIsNotSwallowedWhenTheBudgetExpires is the regression for the swallowed half.

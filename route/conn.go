@@ -573,7 +573,7 @@ func (m *ConnectionManager) NewConnection(ctx context.Context, this N.Dialer, co
 		return
 	}
 	if metadata.TLSFragment != "" {
-		fragmentConn, fragmentErr := tlsfragment.NewConn(remoteConn, ctx, metadata.TLSFragment, metadata.TLSFragmentFallbackDelay)
+		fragmentConn, fragmentErr := tf.NewConn(remoteConn, ctx, metadata.TLSFragment, metadata.TLSFragmentFallbackDelay)
 		if fragmentErr != nil {
 			fragmentErr = E.Cause(fragmentErr, "tls_fragment setup")
 			remoteConn.Close()
@@ -1714,20 +1714,6 @@ func (c *trackedConn) Detach() {
 	}
 }
 
-func (c *trackedConn) SyscallConn() (syscall.RawConn, error) {
-	syscallConn, isSyscallConn := c.Conn.(syscall.Conn)
-	if !isSyscallConn {
-		return nil, os.ErrInvalid
-	}
-	return syscallConn.SyscallConn()
-}
-
-func (c *trackedConn) Detach() {
-	if c.socketOwner.detach() {
-		c.Conn.Close()
-	}
-}
-
 func (c *trackedConn) Close() error {
 	c.manager.access.Lock()
 	c.manager.connections.Remove(c.element)
@@ -1756,20 +1742,6 @@ type trackedPacketConn struct {
 	managedConnState
 	manager *ConnectionManager
 	element *list.Element[managedConn]
-}
-
-func (c *trackedPacketConn) SyscallConn() (syscall.RawConn, error) {
-	syscallConn, isSyscallConn := c.NetPacketConn.(syscall.Conn)
-	if !isSyscallConn {
-		return nil, os.ErrInvalid
-	}
-	return syscallConn.SyscallConn()
-}
-
-func (c *trackedPacketConn) Detach() {
-	if c.socketOwner.detach() {
-		c.NetPacketConn.Close()
-	}
 }
 
 func (c *trackedPacketConn) SyscallConn() (syscall.RawConn, error) {

@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	C "github.com/sagernet/sing-box/constant"
+
 	"github.com/stretchr/testify/require"
 )
 
@@ -86,7 +88,9 @@ func lx15Conn(t *testing.T, wait func(ctx context.Context, conn *net.TCPConn, pa
 		ackWaitFn = wait
 	}
 	t.Cleanup(func() { ackWaitFn = previous })
-	return NewConn(clientSide, context.Background(), true, false, time.Millisecond)
+	conn, err := NewConn(clientSide, context.Background(), C.TLSFragmentSegment, time.Millisecond)
+	require.NoError(t, err)
+	return conn
 }
 
 // TestLX15CloseEndsPendingAckWait is the defect guard: the ACK wait must end
@@ -181,7 +185,8 @@ func TestLX15CallerCancellationIsReported(t *testing.T) {
 	defer serverSide.Close()
 
 	boxContext, cancelBox := context.WithCancel(context.Background())
-	conn := NewConn(clientSide, boxContext, true, false, time.Millisecond)
+	conn, err := NewConn(clientSide, boxContext, C.TLSFragmentSegment, time.Millisecond)
+	require.NoError(t, err)
 	previous := ackWaitFn
 	ackWaitFn = func(ctx context.Context, _ *net.TCPConn, _ []byte, _ time.Duration) (bool, error) {
 		<-ctx.Done()

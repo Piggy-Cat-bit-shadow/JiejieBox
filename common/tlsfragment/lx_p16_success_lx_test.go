@@ -97,7 +97,8 @@ func TestP16ASuccessfulFragmentedHandshakeOutlivesTheACKBudget(t *testing.T) {
 	raw, err := net.Dial("tcp", listener.Addr().String())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = raw.Close() })
-	fragmented := NewConn(raw, context.Background(), true, true, time.Millisecond)
+	fragmented, err := NewConn(raw, context.Background(), legacyCombinedFragmentMethod, time.Millisecond)
+	require.NoError(t, err)
 	t.Cleanup(func() { _ = fragmented.Close() })
 
 	client := tls.Client(fragmented, &tls.Config{
@@ -147,7 +148,8 @@ func TestP16AClosedFragmentWrapperReportsClosed(t *testing.T) {
 	}()
 	raw, err := net.Dial("tcp", listener.Addr().String())
 	require.NoError(t, err)
-	fragmented := NewConn(raw, context.Background(), true, true, time.Millisecond)
+	fragmented, err := NewConn(raw, context.Background(), legacyCombinedFragmentMethod, time.Millisecond)
+	require.NoError(t, err)
 	require.NoError(t, fragmented.Close())
 	<-accepted
 	_, writeErr := fragmented.Write([]byte("after-close"))

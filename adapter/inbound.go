@@ -178,6 +178,7 @@ type InboundContext struct {
 	UDPDisableDomainUnmapping bool
 	UDPConnect                bool
 	UDPTimeout                time.Duration
+	InboundUDPTimeout         time.Duration
 	// UoTDatagramDestinations is set when a UDP-over-TCP session carries a
 	// per-datagram destination (the non-connect forms of UoT). The session
 	// destination authorises only the session itself in that case, so each

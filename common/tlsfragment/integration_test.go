@@ -33,6 +33,8 @@ import (
 	"time"
 
 	tf "github.com/sagernet/sing-box/common/tlsfragment"
+	C "github.com/sagernet/sing-box/constant"
+	"github.com/sagernet/sing-box/option"
 
 	"github.com/stretchr/testify/require"
 )
@@ -63,8 +65,19 @@ func integrationHandshake(t *testing.T, splitPacket, splitRecord bool) {
 	tcpConn, err := net.DialTimeout("tcp", integrationServer, integrationDialWait)
 	require.NoError(t, err)
 	defer tcpConn.Close()
+	var method option.TLSFragment
+	switch {
+	case splitPacket && splitRecord:
+		method = option.TLSFragment("segment+record")
+	case splitPacket:
+		method = C.TLSFragmentSegment
+	case splitRecord:
+		method = C.TLSFragmentRecord
+	}
+	fragmentConn, err := tf.NewConn(tcpConn, context.Background(), method, 0)
+	require.NoError(t, err)
 	tlsConn := tls.Client(
-		tf.NewConn(tcpConn, context.Background(), splitPacket, splitRecord, 0),
+		fragmentConn,
 		&tls.Config{ServerName: integrationServerName},
 	)
 	require.NoError(t, tlsConn.Handshake())

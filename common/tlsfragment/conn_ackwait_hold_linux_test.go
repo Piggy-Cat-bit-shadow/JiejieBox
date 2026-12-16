@@ -167,7 +167,11 @@ func heldPeer(t *testing.T, ctx context.Context) (*Conn, *net.TCPConn, int) {
 	}
 	t.Cleanup(func() { _ = peer.Close() })
 
-	return NewConn(tcpConn, ctx, true, true, time.Millisecond), tcpConn, port
+	conn, err := NewConn(tcpConn, ctx, legacyCombinedFragmentMethod, time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return conn, tcpConn, port
 }
 
 func queryTCPInfo(conn *net.TCPConn) (unix.TCPInfo, error) {

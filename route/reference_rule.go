@@ -171,7 +171,7 @@ func collectRuleReferences(rules []option.Rule, mode string, outbounds *[]string
 	return false
 }
 
-func collectDNSRuleReferences(rules []option.DNSRule, mode string, transports *[]string) (shadowed bool) {
+func collectDNSRuleReferences(rules []option.DNSRule, mode string, outbounds *[]string, transports *[]string) (shadowed bool) {
 	for _, rule := range rules {
 		match := evaluateDNSRule(rule, mode)
 		if match == staticMatchNever {

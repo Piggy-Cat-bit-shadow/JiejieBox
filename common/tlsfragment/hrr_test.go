@@ -28,6 +28,7 @@ import (
 	"time"
 
 	tf "github.com/sagernet/sing-box/common/tlsfragment"
+	C "github.com/sagernet/sing-box/constant"
 
 	"github.com/stretchr/testify/require"
 )
@@ -139,7 +140,8 @@ func TestTLSFragmentAfterHelloRetryRequest(t *testing.T) {
 	require.NoError(t, rawConn.SetDeadline(time.Now().Add(30*time.Second)))
 	recorder := &recordingConn{Conn: rawConn}
 
-	fragmentConn := tf.NewConn(recorder, context.Background(), true, false, 10*time.Millisecond)
+	fragmentConn, err := tf.NewConn(recorder, context.Background(), C.TLSFragmentSegment, 10*time.Millisecond)
+	require.NoError(t, err)
 	client := tls.Client(fragmentConn, clientConfig)
 	require.NoError(t, client.Handshake())
 	require.NoError(t, <-serverDone, "the local TLS server must accept the fragmented flight")
@@ -181,8 +183,9 @@ func TestTLSFragmentSecondClientHelloWithCoalescedDummyCCS(t *testing.T) {
 	dummyCCS := []byte{0x14, 0x03, 0x03, 0x00, 0x01, 0x01}
 
 	recorder := &recordingConn{Conn: discardConn{}}
-	fragmentConn := tf.NewConn(recorder, context.Background(), false, true, time.Millisecond)
-	_, err := fragmentConn.Write(clientHello)
+	fragmentConn, err := tf.NewConn(recorder, context.Background(), C.TLSFragmentRecord, time.Millisecond)
+	require.NoError(t, err)
+	_, err = fragmentConn.Write(clientHello)
 	require.NoError(t, err)
 	require.False(t, fragmentConn.WriterReplaceable(), "the first flight is not the end of the handshake")
 
@@ -224,8 +227,9 @@ func TestTLSFragmentSecondClientHelloAfterStandaloneDummyCCS(t *testing.T) {
 	dummyCCS := []byte{0x14, 0x03, 0x03, 0x00, 0x01, 0x01}
 
 	recorder := &recordingConn{Conn: discardConn{}}
-	fragmentConn := tf.NewConn(recorder, context.Background(), false, true, time.Millisecond)
-	_, err := fragmentConn.Write(clientHello)
+	fragmentConn, err := tf.NewConn(recorder, context.Background(), C.TLSFragmentRecord, time.Millisecond)
+	require.NoError(t, err)
+	_, err = fragmentConn.Write(clientHello)
 	require.NoError(t, err)
 	_, err = fragmentConn.Write(dummyCCS)
 	require.NoError(t, err)

@@ -39,7 +39,11 @@ func platformResultConn(t *testing.T, wrote bool, waitErr error) *Conn {
 		return wrote, waitErr
 	}
 	t.Cleanup(func() { ackWaitFn = previous })
-	return NewConn(client, context.Background(), true, true, time.Millisecond)
+	conn, err := NewConn(client, context.Background(), legacyCombinedFragmentMethod, time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return conn
 }
 
 func TestAFailedWriteIsReportedEvenWhenACloseIsInFlight(t *testing.T) {
@@ -121,7 +125,11 @@ func platformSentinelConn(t *testing.T, parent context.Context) *Conn {
 		return true, errAckWaitBudget
 	}
 	t.Cleanup(func() { ackWaitFn = previous })
-	return NewConn(client, parent, true, true, time.Millisecond)
+	conn, err := NewConn(client, parent, legacyCombinedFragmentMethod, time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return conn
 }
 
 // TestTheSentinelAfterAParentCancellationIsTheParentsError: the sentinel proves the write happened, not that

@@ -794,6 +794,14 @@ func (s *ServerEndpoint) writeRouteMisses(routeMisses []*ovpn.RouteMissError) {
 	}
 }
 
+func (s *ServerEndpoint) userFromContext(ctx context.Context) string {
+	if s.serverOptions.Authentication.Authenticator == nil {
+		return ""
+	}
+	user, _ := auth.UserFromContext[string](ctx)
+	return user
+}
+
 func (s *ServerEndpoint) NewConnectionEx(ctx context.Context, conn net.Conn, source M.Socksaddr, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
 	s.newConnection(ctx, s.userFromContext(ctx), s, s.localAddresses, conn, source, destination, onClose)
 }

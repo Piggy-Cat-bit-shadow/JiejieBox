@@ -55,7 +55,10 @@ func ackWaitLoopback(t *testing.T) (*Conn, *net.TCPConn) {
 	tcpConn := client.(*net.TCPConn)
 	t.Cleanup(func() { client.Close() })
 
-	conn := NewConn(tcpConn, context.Background(), true, true, time.Millisecond)
+	conn, err := NewConn(tcpConn, context.Background(), legacyCombinedFragmentMethod, time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { _ = conn.Close() })
 	return conn, tcpConn
 }

@@ -96,7 +96,8 @@ func TestP16AHandshakeDeadlineEndsTheFragmentPacingDelay(t *testing.T) {
 	t.Cleanup(func() { _ = raw.Close() })
 	// The opaque wrapper is what makes this the no-ACK-wait branch; both split modes are on so the
 	// peer can see the fragments as records.
-	fragmented := NewConn(&lxP16OpaqueConn{Conn: raw}, context.Background(), true, true, fallbackDelay)
+	fragmented, err := NewConn(&lxP16OpaqueConn{Conn: raw}, context.Background(), legacyCombinedFragmentMethod, fallbackDelay)
+	require.NoError(t, err)
 	require.Nil(t, fragmented.tcpConn,
 		"precondition: this test is about the branch used when the TCP socket cannot be reached")
 
@@ -162,7 +163,8 @@ func TestP16AHealthyHandshakeStillPaysThePacingDelay(t *testing.T) {
 	raw, err := net.Dial("tcp", listener.Addr().String())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = raw.Close() })
-	fragmented := NewConn(&lxP16OpaqueConn{Conn: raw}, context.Background(), true, true, fallbackDelay)
+	fragmented, err := NewConn(&lxP16OpaqueConn{Conn: raw}, context.Background(), legacyCombinedFragmentMethod, fallbackDelay)
+	require.NoError(t, err)
 	t.Cleanup(func() { _ = fragmented.Close() })
 	client := tls.Client(fragmented, &tls.Config{
 		ServerName:         "a.b.example.com",

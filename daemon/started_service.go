@@ -399,7 +399,7 @@ func NewStartedService(options ServiceOptions) *StartedService {
 		// groupID:          options.GroupID,
 		// systemProxyEnabled:      options.SystemProxyEnabled,
 		serviceStatus:             &ServiceStatus{Status: ServiceStatus_IDLE},
-		serviceStatusSubscriber:   observable.NewSubscriber[struct{}](1),
+		serviceStatusSubscriber:   observable.NewSubscriber[*ServiceStatus](4),
 		logSubscriber:             observable.NewSubscriber[*log.Entry](128),
 		defaultLogLevel:           log.LevelInfo,
 		defaultLogLevelSubscriber: observable.NewSubscriber[struct{}](1),
@@ -479,13 +479,15 @@ func (s *StartedService) resetLogs() {
 }
 
 func (s *StartedService) updateStatus(newStatus ServiceStatus_Type) {
-	s.serviceStatus = &ServiceStatus{Status: newStatus}
-	s.serviceStatusSubscriber.Emit(struct{}{})
+	statusObject := &ServiceStatus{Status: newStatus}
+	s.serviceStatusSubscriber.Emit(statusObject)
+	s.serviceStatus = statusObject
 }
 
 func (s *StartedService) updateStatusError(err error) {
-	s.serviceStatus = &ServiceStatus{Status: ServiceStatus_FATAL, ErrorMessage: err.Error()}
-	s.serviceStatusSubscriber.Emit(struct{}{})
+	statusObject := &ServiceStatus{Status: ServiceStatus_FATAL, ErrorMessage: err.Error()}
+	s.serviceStatusSubscriber.Emit(statusObject)
+	s.serviceStatus = statusObject
 }
 
 func (s *StartedService) updateDefaultLogLevel(level log.Level) {
@@ -506,7 +508,7 @@ func (s *StartedService) interruptStart() {
 
 func (s *StartedService) waitForTransition(ctx context.Context) (*Instance, *ServiceStatus, error) {
 	var (
-		subscription observable.Subscription[struct{}]
+		subscription observable.Subscription[*ServiceStatus]
 		done         <-chan struct{}
 	)
 	for {

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/sagernet/sing-box/daemon"
 	M "github.com/sagernet/sing/common/metadata"
@@ -19,7 +20,9 @@ type streamSession struct {
 }
 
 func (s *streamSession) Close() error {
-	s.closeOnce.Do(s.cancel)
+	s.closeOnce.Do(func() {
+		s.cancel()
+	})
 	<-s.closeDone
 	return nil
 }

@@ -29,10 +29,15 @@ type Conn struct {
 	lx                      ackWaitLx // lx: SPEC 163: the wait ends on Close and within a budget
 }
 
+// legacyCombinedFragmentMethod is the pre-enum spelling that split both TCP segments and TLS
+// records. The configured API uses the three upstream methods; keeping the combined behaviour
+// reachable under an internal name preserves the existing fork tests of the record+segment path.
+const legacyCombinedFragmentMethod option.TLSFragment = "segment+record"
+
 func NewConn(conn net.Conn, ctx context.Context, method option.TLSFragment, fallbackDelay time.Duration) (*Conn, error) {
 	c := &Conn{Conn: conn, ctx: ctx, method: method}
 	switch method {
-	case C.TLSFragmentSegment:
+	case C.TLSFragmentSegment, legacyCombinedFragmentMethod:
 		c.tcpConn, _ = N.CastWriter[*net.TCPConn](conn)
 		if fallbackDelay == 0 {
 			fallbackDelay = C.TLSFragmentFallbackDelay
@@ -133,8 +138,8 @@ func (c *Conn) Write(b []byte) (n int, err error) {
 // ChangeCipherSpec) and anything after its first record are carried through
 // unchanged; the handshake body between them is what gets cut.
 func (c *Conn) writeClientHello(b []byte, prefixLen int, serverName *MyServerName) error {
-	splitPacket := c.method == C.TLSFragmentSegment
-	splitRecord := c.method == C.TLSFragmentRecord
+	splitPacket := c.method == C.TLSFragmentSegment || c.method == legacyCombinedFragmentMethod
+	splitRecord := c.method == C.TLSFragmentRecord || c.method == legacyCombinedFragmentMethod
 	if splitPacket && c.tcpConn != nil {
 		err := c.tcpConn.SetNoDelay(true)
 		if err != nil {
