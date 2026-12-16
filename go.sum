@@ -80,6 +80,8 @@ github.com/Piggy-Cat-bit-shadow/quic-go v0.61.1-0.20261202051618-5dcec28705e3 h1
 github.com/Piggy-Cat-bit-shadow/quic-go v0.61.1-0.20261202051618-5dcec28705e3/go.mod h1:GsXBH6ah5arLHN3DvgStVdgyDwYvFm5pLFseLsc3NeU=
 github.com/Piggy-Cat-bit-shadow/sing v0.9.6-0.20261214064240-ba6f3196f2f8 h1:Qsr2hH87tBS2RDE0rAXgMcN6jdsqT9KhDYEyLp9HFv8=
 github.com/Piggy-Cat-bit-shadow/sing v0.9.6-0.20261214064240-ba6f3196f2f8/go.mod h1:K3Owt3xPhHugvlnlPPxZJ/exXdaJfEPOTNorGk4AXjo=
+github.com/Piggy-Cat-bit-shadow/sing v0.9.6-0.20261216212610-b896a90fdd7c h1:Lx42fEHU27fydsj3q/5f5KxPy1RRJbQB4reh757GZys=
+github.com/Piggy-Cat-bit-shadow/sing v0.9.6-0.20261216212610-b896a90fdd7c/go.mod h1:K3Owt3xPhHugvlnlPPxZJ/exXdaJfEPOTNorGk4AXjo=
 github.com/Piggy-Cat-bit-shadow/sing-anytls v0.0.0-20261204215315-63e840ef247f h1:DK3A/3d7mhL+4mx1RzPDyqFtgn9CtvPDf9csiZg4p2A=
 github.com/Piggy-Cat-bit-shadow/sing-anytls v0.0.0-20261204215315-63e840ef247f/go.mod h1:ZjH8X9awKp6xdfgbJJZXH76Q0RNbDxxV/fgkXvt083o=
 github.com/Piggy-Cat-bit-shadow/sing-quic v0.7.2-0.20261210130744-fc25c33986b6 h1:+eAYow6fBS7HwYty4lwMY9qL3TdqZxaY1nMqqZCiwrs=
