@@ -114,6 +114,53 @@ type OverrideOptions struct {
 	LoopbackAddress []netip.Addr
 }
 
+// tunAutoRedirectDecision records what the profile asked for and what the platform override made
+// effective. It is diagnostic input only: the document and the apply path still use the effective
+// option, but an operator can now tell why auto_redirect did not appear in the log.
+type tunAutoRedirectDecision struct {
+	TUNFound              bool
+	ProfileAutoRedirect   bool
+	AutoRoute             bool
+	OverrideProvided      bool
+	OverrideAutoRedirect  bool
+	EffectiveAutoRedirect bool
+}
+
+func (d tunAutoRedirectDecision) message() string {
+	if !d.TUNFound {
+		if d.OverrideProvided && d.OverrideAutoRedirect {
+			return "auto_redirect: ignored (platform override auto_redirect=true, but the profile has no TUN inbound)"
+		}
+		return ""
+	}
+	if d.EffectiveAutoRedirect {
+		if d.OverrideProvided && d.OverrideAutoRedirect {
+			if d.ProfileAutoRedirect {
+				return "auto_redirect: enabled (profile and platform override agree: auto_redirect=true, auto_route=true)"
+			}
+			return "auto_redirect: enabled (platform override auto_redirect=true, auto_route=true)"
+		}
+		return "auto_redirect: enabled by profile (profile auto_redirect=true, auto_route=true)"
+	}
+	if !d.ProfileAutoRedirect && !(d.OverrideProvided && d.OverrideAutoRedirect) {
+		return ""
+	}
+	if d.OverrideProvided {
+		return "auto_redirect: disabled (profile auto_redirect=" + boolText(d.ProfileAutoRedirect) +
+			", auto_route=" + boolText(d.AutoRoute) +
+			", platform override auto_redirect=" + boolText(d.OverrideAutoRedirect) + ")"
+	}
+	return "auto_redirect: disabled (profile auto_redirect=" + boolText(d.ProfileAutoRedirect) +
+		", auto_route=" + boolText(d.AutoRoute) + ", no platform override)"
+}
+
+func boolText(value bool) string {
+	if value {
+		return "true"
+	}
+	return "false"
+}
+
 // applyTUNOverrides applies the platform's overrides to the ONE TUN inbound this service drives.
 //
 // # Why the first TUN, and only the first
@@ -133,18 +180,29 @@ type OverrideOptions struct {
 // normalisation the core uses when it matches a packet destination (IPv4-mapped IPv6 unmapped,
 // zone stripped), so "::ffff:10.7.0.1" and "10.7.0.1" are one address and a duplicate entry
 // cannot exist.
-func applyTUNOverrides(options *option.Options, overrideOptions *OverrideOptions) {
+func applyTUNOverrides(options *option.Options, overrideOptions *OverrideOptions) tunAutoRedirectDecision {
+	var decision tunAutoRedirectDecision
+	if overrideOptions == nil {
+		overrideOptions = new(OverrideOptions)
+	}
+	decision.OverrideProvided = true
+	decision.OverrideAutoRedirect = overrideOptions.AutoRedirect
 	for _, inbound := range options.Inbounds {
 		tunInboundOptions, isTUN := inbound.Options.(*option.TunInboundOptions)
 		if !isTUN {
 			continue
 		}
+		decision.TUNFound = true
+		decision.ProfileAutoRedirect = tunInboundOptions.AutoRedirect
+		decision.AutoRoute = tunInboundOptions.AutoRoute
 		tunInboundOptions.AutoRedirect = overrideOptions.AutoRedirect && tunInboundOptions.AutoRoute
+		decision.EffectiveAutoRedirect = tunInboundOptions.AutoRedirect
 		tunInboundOptions.IncludePackage = append(tunInboundOptions.IncludePackage, overrideOptions.IncludePackage...)
 		tunInboundOptions.ExcludePackage = append(tunInboundOptions.ExcludePackage, overrideOptions.ExcludePackage...)
 		tunInboundOptions.LoopbackAddress = mergeLoopbackAddresses(tunInboundOptions.LoopbackAddress, overrideOptions.LoopbackAddress)
 		break
 	}
+	return decision
 }
 
 // mergeLoopbackAddresses returns the configuration's own addresses followed by the ones the
@@ -185,16 +243,34 @@ func mergeLoopbackAddresses(existing badoption.Listable[netip.Addr], addition []
 // change plan compares exactly the documents a start would build rather than a second reading of
 // the same text.
 func (s *StartedService) parseEffectiveOptions(ctx context.Context, profileContent string, overrideOptions *OverrideOptions) (option.Options, error) {
+	options, _, err := s.parseEffectiveOptionsWithAutoRedirect(ctx, profileContent, overrideOptions)
+	return options, err
+}
+
+func (s *StartedService) parseEffectiveOptionsWithAutoRedirect(ctx context.Context, profileContent string, overrideOptions *OverrideOptions) (option.Options, tunAutoRedirectDecision, error) {
 	selectedLocale := locale.FromContext(ctx)
 	ctx, _ = locale.ContextWithLocale(s.ctx, selectedLocale.Locale)
 	ctx = service.ExtendContext(ctx)
 	service.MustRegister[deprecated.Manager](ctx, new(deprecatedManager))
 	options, err := parseConfig(ctx, profileContent)
 	if err != nil {
-		return option.Options{}, err
+		return option.Options{}, tunAutoRedirectDecision{}, err
 	}
+	var autoRedirectDecision tunAutoRedirectDecision
 	if overrideOptions != nil {
-		applyTUNOverrides(&options, overrideOptions)
+		autoRedirectDecision = applyTUNOverrides(&options, overrideOptions)
+	} else {
+		for _, inbound := range options.Inbounds {
+			tunInboundOptions, isTUN := inbound.Options.(*option.TunInboundOptions)
+			if !isTUN {
+				continue
+			}
+			autoRedirectDecision.TUNFound = true
+			autoRedirectDecision.ProfileAutoRedirect = tunInboundOptions.AutoRedirect
+			autoRedirectDecision.AutoRoute = tunInboundOptions.AutoRoute
+			autoRedirectDecision.EffectiveAutoRedirect = tunInboundOptions.AutoRedirect
+			break
+		}
 	}
 	if s.oomKillerEnabled {
 		configured := false
@@ -227,7 +303,7 @@ func (s *StartedService) parseEffectiveOptions(ctx context.Context, profileConte
 			})
 		}
 	}
-	return options, nil
+	return options, autoRedirectDecision, nil
 }
 
 func (s *StartedService) newInstance(ctx context.Context, options option.Options, revision string, reloading bool, pinnedReferences map[string]string, retainedReferences map[string]string, overrideOptions *OverrideOptions) (*Instance, error) {

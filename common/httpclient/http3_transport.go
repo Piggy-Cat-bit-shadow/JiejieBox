@@ -1039,13 +1039,12 @@ func (t *http3FallbackTransport) h2FallbackRoundTrip(request *http.Request) (*ht
 	// inherit the old behaviour. Body ownership stays with the callers, which know whether the
 	// attempt reached a transport at all.
 	//
-	// KNOWN, RECORDED BOUNDED RACE: a Close that lands after a caller's own `closed` check and before
-	// this one leaves that caller's untouched body unreleased, because this function has no body
-	// argument and cannot know whether the attempt reached a transport. The window is a couple of
-	// instructions wide and cannot be driven deterministically; it is recorded as a bounded race
-	// rather than closed by threading body ownership through every call site, which would be a larger
-	// refactor of the fallback signature for a leak that only a shutdown can produce.
 	if t.closed.Load() {
+		// A Close can land after the caller's own closed check. Every caller reaches this choke
+		// point with a body that no transport has read: the live-verdict and attempt-miss branches
+		// leave the caller's body untouched, and the retry branch passes a freshly cloned body.
+		// Release it here so the narrowed window cannot leak a one-shot body.
+		closeRequestBody(request)
 		return nil, errTransportClosed
 	}
 	if fallback, isFallback := t.h2Fallback.(*http2FallbackTransport); isFallback {

@@ -700,7 +700,7 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 	// closed first, the parse failed after it, and the daemon was left with nothing (or with a
 	// recovered last-good that the caller never asked for). A candidate that cannot be parsed was
 	// never going to replace the running one, so it is refused here and the old Box keeps running.
-	targetOptions, err := s.parseEffectiveOptions(ctx, profileContent, options)
+	targetOptions, autoRedirectDecision, err := s.parseEffectiveOptionsWithAutoRedirect(ctx, profileContent, options)
 	if err != nil {
 		_, runningRevision, running := s.runningDocumentSnapshot()
 		report := &ServiceChangeReport{
@@ -712,6 +712,9 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 		}
 		s.recordServiceChange(report)
 		return report, err
+	}
+	if message := autoRedirectDecision.message(); message != "" {
+		s.WriteMessage(log.LevelInfo, message)
 	}
 	targetRevision := configRevisionOf(profileContent)
 	plan := s.planServiceChange(&targetOptions, targetRevision, options)

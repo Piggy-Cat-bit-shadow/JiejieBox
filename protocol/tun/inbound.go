@@ -1676,6 +1676,11 @@ func (t *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 			if err != nil {
 				return E.Cause(err, "auto-redirect")
 			}
+			autoRedirectMode := "process-internal"
+			if t.usePlatformAutoRedirect {
+				autoRedirectMode = "platform-root"
+			}
+			t.logger.Info("auto_redirect started (", autoRedirectMode, ")")
 		}
 	}
 	return nil

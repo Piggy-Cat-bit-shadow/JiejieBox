@@ -863,11 +863,11 @@ func writeInboundBuffersWithUser(handler inboundBufferWriter, packetBuffers []*b
 	if waiter, ok := handler.(inboundBufferWaiterWithUser); ok {
 		return waiter.WaitWriteInboundBuffersWithUser(packetBuffers, user)
 	}
-	if waiter, ok := handler.(inboundBufferWaiter); ok {
-		return waiter.WaitWriteInboundBuffers(packetBuffers)
-	}
 	if writer, ok := handler.(inboundBufferWriterWithUser); ok {
 		return writer.WriteInboundBuffersWithUser(packetBuffers, user)
+	}
+	if waiter, ok := handler.(inboundBufferWaiter); ok {
+		return waiter.WaitWriteInboundBuffers(packetBuffers)
 	}
 	return handler.WriteInboundBuffers(packetBuffers)
 }

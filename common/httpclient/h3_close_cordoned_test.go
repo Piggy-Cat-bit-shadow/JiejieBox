@@ -79,3 +79,25 @@ func TestTheFallbackChokePointRefusesAfterClose(t *testing.T) {
 	require.ErrorIs(t, err, errTransportClosed)
 	require.Zero(t, calls)
 }
+
+// The recorded bounded race was the half of the choke point that had no body argument: Close could
+// land after the caller's own closed check and before this check, leaving a one-shot body neither
+// read nor released. The choke point now releases that body itself; no HTTP/2 leg may run.
+func TestTheFallbackChokePointReleasesATouchedBodyAfterClose(t *testing.T) {
+	calls := 0
+	transport := &http3FallbackTransport{
+		broken:     make(map[string]http3BrokenEntry),
+		h2Fallback: countingTransport{count: &calls},
+	}
+	transport.closed.Store(true)
+
+	request, err := http.NewRequest(http.MethodPost, "https://any.example/upload", nil)
+	require.NoError(t, err)
+	body := &countingBody{}
+	request.Body = body
+
+	_, err = transport.h2FallbackRoundTrip(request)
+	require.ErrorIs(t, err, errTransportClosed)
+	require.Zero(t, calls, "the fallback must not be dispatched after Close")
+	require.EqualValues(t, 1, body.closes.Load(), "the untouched request body must be released once")
+}
