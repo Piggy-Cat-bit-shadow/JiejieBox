@@ -2,11 +2,31 @@
 
 JiejieBox 是基于 [sing-box](https://github.com/SagerNet/sing-box) 开发的跨平台代理内核，面向桌面、移动设备和 Linux 服务端。项目把协议实现、DNS、策略组、链式拨号、TUN 和客户端接入同一套运行时，让一条连接从选路、握手到换网、排空和关闭都有明确的生命周期。多协议共享解析、探测与连接资源，转发时尽量移交已有缓冲区，并分别控制突发建连的峰值和设备空闲时的常驻内存。
 
-[下载](#客户端与命令行内核) · [协议实现](#协议如何共用一条网络路径) · [使用与配置](#使用与配置) · [订阅与测速](#订阅与测速) · [iOS 本地回环](#ios-本地回环) · [更新日志](CHANGELOG.md)
+[平台与下载](#客户端与命令行内核) · [构建档位](#构建档位) · [协议一览](#支持的协议与传输) · [协议实现](#协议如何共用一条网络路径) · [使用与配置](#使用与配置) · [订阅与测速](#订阅与测速) · [iOS 本地回环](#ios-本地回环) · [更新日志](CHANGELOG.md)
 
-[统一生命周期](#统一生命周期与逐流选路) · [开发历程](#内核如何演进) · [转发与内存](#转发与内存) · [移动端低功耗](#移动端内存与低功耗) · [连接诊断](#配置恢复与连接诊断) · [上游对照](FORK_REPOSITORIES.md)
+[统一生命周期](#统一生命周期与逐流选路) · [开发历程](#内核如何演进) · [转发与内存](#转发与内存) · [移动端低功耗](#移动端内存与低功耗) · [连接诊断](#配置恢复与连接诊断) · [上游对照](FORK_REPOSITORIES.md) · [开发与维护](#开发与维护) · [致谢](#致谢) · [许可证](#许可证)
 
-AI 与维护者请先读 [AGENTS.md](AGENTS.md) 和[知识库入口](KNOWLEDGE/README.md)，再按[索引](KNOWLEDGE/INDEX.md)定位模块。
+## 客户端与命令行内核
+
+| 平台 | 下载与选择 |
+| --- | --- |
+| Windows x64 | [安装器与 amd64 命令行包](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) |
+| Android | [SFA](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) 与 [Satelite](https://github.com/Piggy-Cat-bit-shadow/satelite-one/releases/latest) 均提供 arm64-v8a、x86_64 APK。仅 SFA 提供 Root `auto_redirect` 开关。 |
+| macOS 命令行 | [Apple 芯片 arm64](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) |
+| macOS 图形客户端 | 通过 [TestFlight](https://testflight.apple.com/) 受邀安装，可用性以测试组为准。 |
+| iPhone / iPad | 受邀使用 TestFlight，或下载[未签名 IPA](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest)，参阅[自签、续签与本地回环](docs/IOS-SELFSIGN-AND-LOOPBACK.md)。 |
+| Linux amd64 | [服务端命令行包](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) · [部署指南](docs/JIEJIE-SERVER.md) |
+| 开发集成 | [Android arm64 内核包与 Apple Libbox](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) · [构建档位](docs/BUILD-PROFILES.md) |
+
+### 构建档位
+
+| 档位 | 选择依据 |
+| --- | --- |
+| Linux 服务端 | 关闭 CGO，可部署 Native Naive 入站，不含 Cronet 出站。 |
+| macOS 与 Windows 客户端 | macOS 使用 CGO 接入 Cronet，Windows 使用独立标签和 purego。 |
+| Android 与 Apple Libbox | 共享构建包含 TrustTunnel、AWG 和 XHTTP。Android legacy 档不含 Naive 出站。 |
+
+[构建档位与验证方法](docs/BUILD-PROFILES.md) · [正式版附件](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) · [升级变化](CHANGELOG.md)
 
 ## 支持的协议与传输
 
@@ -66,8 +86,6 @@ JiejieBox 把这些决策放在实际发生的位置。**路由决定经过哪�
 
 **认证和站点回退。** 入站在 TLS 握手完成后，用固定时限收齐 32 字节认证前缀。合法前缀分成几次到达也能识别。若认证失败且配置了回退，后端会收到已读的开头字节和后续数据。认证通过的代理会话不会转给网站。
 
-可以用 `fallback_for_alpn` 为不同的协商结果指定后端。若协商出 `h2`，后端需要能接收解密后的 HTTP/2 数据。配置了映射却没有匹配项时，连接会被拒绝。只有未协商 ALPN 时才使用默认 `fallback`。
-
 **并发、复用与休眠。** 一条 TLS 连接承载多条逻辑流，单条流失败时需要区分目标错误与会话故障，避免误关其他正在传输的流。 连接池为空时，并发首流共享一次会话创建，创建操作仍受发起者的截止时间约束。内存紧张时可清理空闲会话。设备从休眠恢复时，即使旧会话上还有流，也可以停止向它分配新请求，让现有流结束后再关闭。换网时，旧网络上仍在进行的创建也会被取消。
 
 **减少帧复制。** 转发缓冲区头部留有足够空间时，AnyTLS 可以直接在原缓冲区写入帧头。多条流共用一条会话时，写入仍按会话排序，避免不同流的帧在底层连接上交错。
@@ -76,7 +94,7 @@ JiejieBox 把这些决策放在实际发生的位置。**路由决定经过哪�
 
 **让响应读完。** 例如客户端上传完请求后关闭写方向，服务端这时才开始返回结果。双方都支持半关闭扩展时，AnyTLS 通过现有会话设置协商能力，首次 FIN 只结束一个方向，另一方向仍可传完响应。对端未声明支持时沿用旧版行为，关闭整条流。UDP 业务则通过 UoT 承载。
 
-[入站与站点回退](docs/configuration/inbound/anytls.md#fallback) · [出站与空闲会话](docs/configuration/outbound/anytls.zh.md) · [服务器解析与错误归因](KNOWLEDGE/modules/path-selection-validation.md) · [并发与会话控制](KNOWLEDGE/modules/protocols-0145.md) · [半关闭与旧版兼容](KNOWLEDGE/releases/v0.1.60.md)
+[服务器解析与错误归因](KNOWLEDGE/modules/path-selection-validation.md) · [并发与会话控制](KNOWLEDGE/modules/protocols-0145.md) · [半关闭与旧版兼容](KNOWLEDGE/releases/v0.1.60.md)
 
 ### Native Naive 与 Caddy 参考行为
 
@@ -93,11 +111,11 @@ JiejieBox 把这些决策放在实际发生的位置。**路由决定经过哪�
 
 **UDP 有两层含义。** H3 使用 UDP 连接代理服务器。应用要通过 Naive 访问 UDP 目标时，入站还支持 UoT v1/v2，按认证后的 CONNECT 目标选择解码方式，并处理隧道内的地址与数据报边界。允许一条关联访问多个目的地时，服务端仍逐个数据报检查目标。
 
-**客户端使用 Cronet。** 引擎按需启动，服务器解析、双栈拨号和实际套接字创建接入内核。只有 CONNECT 握手完成才交付连接。开启 `quic_fallback_to_h2` 后，符合条件的 H3 建连故障可交给独立的 H2 引擎。冷却期间新连接直接走 H2，避免每次请求都先等待一次 QUIC 超时。
+**客户端使用 Cronet。** 引擎按需启动，服务器解析、双栈拨号和实际套接字创建接入内核。只有 CONNECT 握手完成才交付连接。开启回退后，符合条件的 H3 建连故障可交给独立的 H2 引擎。冷却期间新连接直接走 H2，避免每次请求都先等待一次 QUIC 超时。
 
 Go 与 Chromium 之间的异步读写也有独立的回收规则。发起取消后，仍由原生回调读取的首包缓冲区要等回调结束才能归还。内核负责接入的拨号与引擎生命周期，Chromium 内部仍维护自己的连接状态。
 
-[Naive 机制与边界](docs/naive.md) · [出站回退与并发](docs/FORK-CONFIGURATION.md#naive-h3-回退与单引擎并发) · [服务端限制](docs/FORK-CONFIGURATION.md#naive-服务端资源限制) · [服务端与 Cronet](KNOWLEDGE/modules/naive-http-transport.md) · [Caddy 对照与验证范围](KNOWLEDGE/reports/core/NAIVEPROXY_DEEP_AUDIT_2026-10-20.md)
+[Naive 机制与边界](docs/naive.md) · [服务端与 Cronet](KNOWLEDGE/modules/naive-http-transport.md) · [Caddy 对照与验证范围](KNOWLEDGE/reports/core/NAIVEPROXY_DEEP_AUDIT_2026-10-20.md)
 
 ### Hysteria2 与 TUIC
 
@@ -109,21 +127,21 @@ Go 与 Chromium 之间的异步读写也有独立的回收规则。发起取消�
 
 ### XHTTP 与 XMUX
 
-XHTTP 客户端支持 `auto`、`packet-up`、`stream-up` 和 `stream-one`。在 `packet-up` 下，前两次写入跳过聚合等待，让握手和首包尽早发出。后续连续的小块写入可合并成一次 POST。高延迟链路上，可将 `sc_max_inflight_posts` 从默认的 1 调高到 2–8，让 H2/H3 在等待上一批响应时发送下一批。HTTP/1.1 始终串行。
+XHTTP 客户端支持 `auto`、`packet-up`、`stream-up` 和 `stream-one`。在 `packet-up` 下，前两次写入跳过聚合等待，让握手和首包尽早发出。后续连续的小块写入可合并成一次 POST。高延迟链路上，H2/H3 可重叠发送，HTTP/1.1 始终串行。
 
 XMUX 可分别限制连接数、每条连接的请求次数和复用时长。同一内核实例下的多个 XHTTP 出站共用上传预算，同时跟踪队列里的有效字节与实际分配的缓冲区容量。换网后新请求改用新连接，旧连接留给正在传输的流排空。拨号阶段和长连接分别管理超时，避免建立连接的请求结束时连带切断正在下载的流。某次 POST 失败时，内核停止后续批次并取消关联请求，避免重发已送达的业务数据。
 
-[XHTTP 与 XMUX 示例](docs/FORK-CONFIGURATION.md#xhttp-与-xmux) · [会话布局与填充](docs/FORK-CONFIGURATION.md#xhttp-会话布局与-padding) · [上传调度实现](KNOWLEDGE/modules/xhttp-client-transport.md)
+[上传调度实现](KNOWLEDGE/modules/xhttp-client-transport.md)
 
 ### VLESS、REALITY 与 Vision
 
-REALITY 的 `key_share` 可选择传统或混合密钥份额，VLESS 出站的 `encryption` 则控制应用层加密，两项都需要与服务端配置匹配。
+REALITY 在 TLS 握手中协商密钥，VLESS 的加密则作用于应用层。
 
 **从配置到握手。** TLS 首包分片可以作用于 REALITY 握手，配置的 ALPN 会写入实际发出的 ClientHello。显式要求 ECH 时，若所选 uTLS 指纹无法提供该能力，配置会被拒绝。REALITY 还修正了最大 TLS 记录的读取边界，避免证书记录过大时把已认证连接误送到伪装站点。
 
 **从握手到转发。** Vision 需要直接访问底层 TLS 连接。配置时应将 Vision 与 XHTTP 分开选择，不能把 XHTTP 流当作 Vision 所需的原始 TLS 连接。转入直写后，连接包装仍要保留正确的关闭对象，并在条件允许时使用双向 splice。
 
-[REALITY](docs/FORK-CONFIGURATION.md#reality-混合密钥份额) · [VLESS 加密](docs/FORK-CONFIGURATION.md#vless-加密) · [握手兼容](KNOWLEDGE/releases/v0.1.60.md) · [Vision 与转发](KNOWLEDGE/releases/v0.1.62.md)
+[握手兼容](KNOWLEDGE/releases/v0.1.60.md) · [Vision 与转发](KNOWLEDGE/releases/v0.1.62.md)
 
 ### Mieru 与双栈拨号
 
@@ -133,17 +151,17 @@ Mieru SDK 管理协议和会话，底层 TCP、UDP 套接字接入内核的 DNS�
 
 **主备传输独立运行。** 开启回退后，TCP 和 UDP 分别持有自己的客户端和会话。拨号器记录原始错误类型，供回退、负载均衡和测速使用。调用方取消、本地额度不足和远端路径故障可以分别处理，不必从 SDK 返回的错误文字猜测节点是否失效。
 
-[Mieru 回退配置](docs/FORK-CONFIGURATION.md#mieru-tcp--udp-回退) · [会话与底层连接](KNOWLEDGE/modules/mieru.md)
+[会话与底层连接](KNOWLEDGE/modules/mieru.md)
 
 ### TrustTunnel 与 HTTP 回退
 
 TrustTunnel 将外层传输和隧道内业务分开。例如外层用 H2，隧道里仍可传 UDP。多个请求可以共同等待一次会话建立，其中一个请求取消时，其他等待者仍能继续。TCP 代理支持双向半关闭，发送结束后仍能读取剩余响应。
 
-**识别静默断流。** QUIC 连接看似存活、实际却不再响应 CONNECT 时，内核会限制等待时间并停止复用该会话。若出站同时开启 `quic` 和 `quic_fallback_to_h2`，新会话可以改用同节点的 H2 入口。冷却到期后由新请求试探 H3。证书拒绝、认证失败或目标拒绝不会触发这类传输回退，已有业务数据也不会被重放。
+**识别静默断流。** QUIC 连接看似存活、实际却不再响应 CONNECT 时，内核会限制等待时间并停止复用该会话。若出站启用了 QUIC 和回退，新会话可以改用同节点的 H2 入口。冷却到期后由新请求试探 H3。证书拒绝、认证失败或目标拒绝不会触发这类传输回退，已有业务数据也不会被重放。
 
-[TrustTunnel 配置](docs/FORK-CONFIGURATION.md#trusttunnel-入站与出站) · [回退条件](KNOWLEDGE/modules/protocols-0145.md) · [静默断流处理](KNOWLEDGE/releases/v0.1.51.md)
+[回退条件](KNOWLEDGE/modules/protocols-0145.md) · [静默断流处理](KNOWLEDGE/releases/v0.1.51.md)
 
-**共享 HTTP 客户端**可用于订阅与规则集下载。收到 GOAWAY 后，旧连接停止接收新请求，已接受的流继续完成。只有满足重试条件的请求才会重新选择连接。本地排队超时和证书验证失败也不会被简单归为 H3 路径故障。[HTTP 客户端配置](docs/FORK-CONFIGURATION.md#共享-http-client-与规则集下载) · [回退条件](KNOWLEDGE/modules/http-client-fallback.md)
+**共享 HTTP 客户端**可用于订阅与规则集下载。收到 GOAWAY 后，旧连接停止接收新请求，已接受的流继续完成。只有满足重试条件的请求才会重新选择连接。本地排队超时和证书验证失败也不会被简单归为 H3 路径故障。[回退条件](KNOWLEDGE/modules/http-client-fallback.md)
 
 ### MASQUE 的两条数据路径
 
@@ -151,17 +169,17 @@ TrustTunnel 将外层传输和隧道内业务分开。例如外层用 H2，隧�
 
 **按 IP 建隧道。** CONNECT-IP endpoint 管理隧道地址、路由通告和 DNS_ASSIGN。收到的 PREF64 前缀只记录，不会自动开启 DNS64 或 NAT64。
 
-**内外两套解析。** `masque-client` 可用 `domain_resolver` 解析隧道服务器，再用 `inner_domain_resolver` 解析目标域名。这样即使隧道尚未建立，也能先找到服务器。内层 DNS 查询是否经过隧道仍取决于 DNS 路由。
+**内外两套解析。** MASQUE 在隧道建立前先解析服务器地址，建立后再解析目标。内层 DNS 查询是否经过隧道仍取决于 DNS 路由。
 
 **减少数据报复制。** 发送端可在包头预留区写入 HTTP/3 数据报前缀，直接把缓冲区交给 QUIC 队列。批量提交只成功一部分时，调用方仅处理尚未交出的包。多个会话还共享上传字节预算，避免各自积压一整份队列。
 
-[双 DNS 示例](docs/FORK-CONFIGURATION.md#masque-内外两套-dns) · [数据报与端点](KNOWLEDGE/modules/masque-connectip.md)
+[数据报与端点](KNOWLEDGE/modules/masque-connectip.md)
 
 ### WireGuard 与 AmneziaWG
 
 AmneziaWG 3.x/3.1 直接扩展 `type: "wireguard"` 的 endpoint，客户端和 Linux 响应端复用同一套设备、对端和路由。支持握手头、填充、头部保护及保活区间。构建缺少 `with_awg` 时会拒绝 AWG 字段，避免误用普通 WireGuard 建连。
 
-**并发发送与恢复。** 项目修复了多条上行流同时发送时，队列腾出空间却没有唤醒等待者的问题。换网后重新绑定接口，用户态设备在空闲和内存紧张时可释放占用较大的组件，出现新流量再恢复。[AWG 字段表](docs/configuration/endpoint/wireguard.zh.md#amneziawg-扩展) · [协议实现](KNOWLEDGE/modules/protocols-0145.md)
+**并发发送与恢复。** 项目修复了多条上行流同时发送时，队列腾出空间却没有唤醒等待者的问题。换网后重新绑定接口，用户态设备在空闲和内存紧张时可释放占用较大的组件，出现新流量再恢复。[协议实现](KNOWLEDGE/modules/protocols-0145.md)
 
 ### 其他代理与传输
 
@@ -169,7 +187,7 @@ SOCKS5 可以预先完成代理认证，等目标确定后再发送 TCP CONNECT�
 
 Shadowsocks 入站会把监听器的 `detour` 信息交给后续路由。转发时还要按封装开销和缓冲区空间判断能否就地加密，避免把普通 TCP 的复制策略直接套到加密数据报上。
 
-[SOCKS 配置](docs/FORK-CONFIGURATION.md#socks-目标解析预连接与复制调优) · [首包与转发](KNOWLEDGE/modules/data-path-optimization.md) · [协议架构评估](KNOWLEDGE/reports/core/JiejieBox_工程架构与改造最终评估报告_2026-11-01.md) · [跨协议组件接入审计](KNOWLEDGE/reports/core/SIX_PROTOCOL_UNIFICATION_EFFICIENCY_AUDIT_2026-10-20.md)
+[首包与转发](KNOWLEDGE/modules/data-path-optimization.md) · [协议架构评估](KNOWLEDGE/reports/core/JiejieBox_工程架构与改造最终评估报告_2026-11-01.md) · [跨协议组件接入审计](KNOWLEDGE/reports/core/SIX_PROTOCOL_UNIFICATION_EFFICIENCY_AUDIT_2026-10-20.md)
 
 | 协议或入口 | 接入和改造 |
 | --- | --- |
@@ -187,7 +205,7 @@ Shadowsocks 入站会把监听器的 `detour` 信息交给后续路由。转发�
 - **WireGuard 与 AmneziaWG** 在接口变化时协调设备重绑定和会话恢复。系统 VPN 重配后保留接口名称，握手恢复失败时可再次尝试。隧道内 TCP 连接沿用平台或出站的保活设置，避免所有连接都固定每 15 秒唤醒一次。[保活策略](KNOWLEDGE/releases/v0.1.59.md) · [接口恢复](KNOWLEDGE/releases/v0.1.62.md)
 - **Tailscale 与 tailcat** 共用组网传输，tailcat 提供入站和出站。恢复过程中再次收到空闲请求时，恢复完成后会重新判断是否暂停。入站 UDP 超时可传递给实际处理流量的组件。[按需休眠](KNOWLEDGE/releases/v0.1.59.md) · [UDP 超时](KNOWLEDGE/releases/v0.1.62.md)
 - **OpenVPN 与 OpenConnect** 将发往隧道自身地址的流量交给端点本地处理。两者和 Tailscale 的私有 DNS 解析器也能释放空闲连接。OpenVPN 另有重协商和密钥交换互通修复。[端点本地流量](KNOWLEDGE/modules/core-lifecycle-runtime.md) · [私有解析器](KNOWLEDGE/modules/dns-demand.md) · [OpenVPN 互通](KNOWLEDGE/releases/v0.1.45.md)
-- **IKEv2、OpenVPN 与 MASQUE** 可以按认证用户分配 VPN 地址池并匹配路由。用户身份随入站转交和流量判断传递。IKEv2 同时提供 endpoint 和 DNS 入口，适合需要按用户区分隧道地址与访问路径的部署。[认证与路由](KNOWLEDGE/releases/v0.1.62.md) · [端点配置](docs/configuration/endpoint)
+- **IKEv2、OpenVPN 与 MASQUE** 可以按认证用户分配 VPN 地址池并匹配路由。用户身份随入站转交和流量判断传递。IKEv2 同时提供 endpoint 和 DNS 入口，适合需要按用户区分隧道地址与访问路径的部署。[认证与路由](KNOWLEDGE/releases/v0.1.62.md)
 
 ## 内核如何演进
 
@@ -250,7 +268,166 @@ Go 工具链升级后，[0.1.53](KNOWLEDGE/releases/v0.1.53.md) 修复 iOS 内�
 
 ## 使用与配置
 
-[配置参考](docs/configuration)覆盖 sing-box 1.15.0 的相关字段与迁移说明。旧配置请核对[迁移指南](docs/migration.md)，本项目增加的选项见[扩展配置与示例](docs/FORK-CONFIGURATION.md)。可用字段还取决于平台与编译标签。
+**[JiejieBox 扩展配置总览与完整示例](docs/FORK-CONFIGURATION.md)** · [当前字段参考](docs/configuration) · [旧配置迁移](docs/migration.md)
+
+配置沿用 sing-box **1.15.0 开发线**。已合入的预发布标签可对照 [v1.15.0-alpha.18 配置快照](https://github.com/SagerNet/sing-box/tree/v1.15.0-alpha.18/docs/configuration)，此后又[分批接入上游变化](KNOWLEDGE/releases/v0.1.62.md)。当前分支未完整合入 `v1.15.0-beta.1`。未改动的字段按[上游配置文档](https://sing-box.sagernet.org/configuration/)使用，遇到版本差异以本仓文档和所用构建为准。
+
+以下 JSON 只列需要合并的字段。示例中的标签、端口、证书和节点参数请换成实际值。合并后用对应平台的 `sing-box check -c config.json` 检查。
+
+<details>
+<summary><strong>XHTTP 与 XMUX</strong> · 选择上传模式、并发 POST 和连接复用范围</summary>
+
+客户端出站的 `transport` 可选 `auto`、`packet-up`、`stream-up`、`stream-one`。以下片段使用分批上传。
+
+```json
+{"transport":{
+  "type":"xhttp", "path":"/xhttp", "mode":"packet-up",
+  "sc_max_inflight_posts":2, "sc_min_posts_interval_ms":"30",
+  "xmux":{"max_connections":"3","h_max_request_times":"600-900"}
+}}
+```
+
+`sc_max_inflight_posts` 默认 1，H2/H3 可调至 2–8，HTTP/1.1 始终串行。`session_placement`、`seq_placement` 和 `x_padding_bytes` 须与服务端布局兼容。Vision 需要直接访问底层 TLS，不能叠加 XHTTP。
+
+[复用示例](docs/FORK-CONFIGURATION.md#xhttp-与-xmux) · [会话与填充](docs/FORK-CONFIGURATION.md#xhttp-会话布局与-padding)
+
+</details>
+
+<details>
+<summary><strong>REALITY 与 VLESS</strong> · 分别设置 TLS 密钥份额与应用层加密</summary>
+
+VLESS 出站中，`encryption` 与 `uuid` 同级。下例只展示字段位置。
+
+```json
+{
+  "tls":{"enabled":true,"reality":{"enabled":true,"key_share":"hybrid"}},
+  "encryption":"替换为服务端生成的完整客户端参数串"
+}
+```
+
+两项可分别配置。省略 `key_share` 时沿用指纹，可选 `classical` 或 `hybrid`。另需补齐公钥、short ID、SNI 和匹配的指纹。应用层加密仅用于出站。
+
+[REALITY](docs/FORK-CONFIGURATION.md#reality-混合密钥份额) · [VLESS](docs/FORK-CONFIGURATION.md#vless-加密)
+
+</details>
+
+<details>
+<summary><strong>Native Naive、TrustTunnel 与 HTTP</strong> · 区分出站回退、入站监听和认证前限额</summary>
+
+Naive 与 TrustTunnel 出站可为新会话启用 H3 → H2 回退。默认关闭，要求同一节点同时提供 QUIC 和 TCP/H2。
+
+```json
+{"quic":true,"quic_fallback_to_h2":true}
+```
+
+TrustTunnel 回退后冷却 30 秒，由新请求重试。认证或证书失败不触发降级。入站 `network` 选择外层监听。Naive 出站另有 `insecure_concurrency` 与 `insecure_concurrency_single_engine`，仅适用于带 Cronet 的档位。
+
+Native Naive 入站可按来源限制连接并限制读头时间。
+
+```json
+{
+  "max_concurrent_streams":128,
+  "server_limits":{"max_connections":512,"max_connections_per_ip":16,"header_timeout":"10s"}
+}
+```
+
+HTTP 入站另外用 `unauthenticated_limits` 限制认证前并发与请求速率。HTTP、MASQUE 入站的 `quic_congestion_control` 和 `bbr_profile` 不能同时指定。
+
+[Naive 出站](docs/FORK-CONFIGURATION.md#naive-h3-回退与单引擎并发) · [服务端限制](docs/FORK-CONFIGURATION.md#naive-服务端资源限制) · [HTTP](docs/FORK-CONFIGURATION.md#http-h2h3-服务端与认证前限制) · [TrustTunnel](docs/FORK-CONFIGURATION.md#trusttunnel-入站与出站)
+
+</details>
+
+<details>
+<summary><strong>AnyTLS 与 Mieru</strong> · 认证回退、传输切换和空闲回收</summary>
+
+AnyTLS 入站必须启用 TLS。可以用 `fallback_for_alpn` 为不同的协商结果指定后端。若协商出 `h2`，后端需要能接收解密后的 HTTP/2 数据。配置了映射却没有匹配项时，连接会被拒绝。只有未协商 ALPN 时才使用默认 `fallback`。
+
+```json
+{"fallback":{"server":"127.0.0.1","server_port":8080},
+ "fallback_for_alpn":{"h2":{"server":"127.0.0.1","server_port":8081}}}
+```
+
+AnyTLS 出站的 `idle_session_check_interval` 与 `idle_session_timeout` 默认均为 30 秒，`min_idle_session` 默认 0。
+
+Mieru 出站的备用 UDP 端口必须由服务端开放。主备不能使用 `both` 或 `no_wait`，切换只影响新会话。
+
+```json
+{"transport":"tcp","server_port":8443,"fallback":{"enabled":true,"transport":"udp","server_port":8444}}
+```
+
+Mieru 入站 `tcp_idle_timeout` 默认关闭，开启时至少 `1m`。
+
+[AnyTLS 入站](docs/configuration/inbound/anytls.md#fallback) · [空闲会话](docs/configuration/outbound/anytls.zh.md) · [Mieru](docs/FORK-CONFIGURATION.md#mieru-tcp--udp-回退)
+
+</details>
+
+<details>
+<summary><strong>MASQUE 与 AmneziaWG</strong> · 区分内外层 DNS、设备参数和 peer 保活</summary>
+
+`masque-client` 端点分别引用两个已定义的 DNS 服务器。外层解析器应能在隧道建立前工作。
+
+```json
+{"domain_resolver":"bootstrap","inner_domain_resolver":"inner-dns","version":3,"disable_version_fallback":false}
+```
+
+AWG 参数直接放在 WireGuard 端点，握手参数应与对端一致。
+
+```json
+{"jc":4,"jmin":40,"jmax":80}
+```
+
+`persistent_keepalive_interval` 放在单个 peer 内。普通构建使用固定秒数，区间值如 `"20-30"` 和 AWG 扩展需要 `with_awg`。
+
+[MASQUE](docs/FORK-CONFIGURATION.md#masque-内外两套-dns) · [AWG](docs/configuration/endpoint/wireguard.zh.md#amneziawg-扩展)
+
+</details>
+
+<details>
+<summary><strong>VPN 用户与认证路由</strong> · 为 IKEv2、OpenVPN 和 MASQUE 划分地址池</summary>
+
+服务端的 `users[].address` 必须是所属地址池内的网络前缀。同一用户名不能配置冲突的范围。以下假设服务端地址池包含 `10.8.0.0/16`。
+
+```json
+{"users":[{"username":"team","password":"替换为密码","address":["10.8.1.0/24"]}]}
+```
+
+在 `route.rules` 中匹配认证身份。DNS 规则也支持 `auth_user`。
+
+```json
+{"auth_user":["team"],"action":"route","outbound":"office"}
+```
+
+IKEv2 需编入 `with_ikev2`。MASQUE 客户端另支持静态 `address`、`protocol` 和 `capsule_include_context_id`，应与对端协商方式匹配。
+
+[端点字段](docs/configuration/endpoint) · [认证身份传递](KNOWLEDGE/releases/v0.1.62.md)
+
+</details>
+
+<details>
+<summary><strong>DNS 与 FakeIP</strong> · 多上游、广告拦截、负缓存与地址池保护</summary>
+
+以下为 `dns` 内的片段，`dns-a`、`dns-b` 另行定义。
+
+```json
+{
+  "servers":[
+    {"type":"group","tag":"pool","servers":["dns-a","dns-b"],"mode":"fastest","win_ttl":"5m","error_ttl":"2m"},
+    {"type":"fakeip","tag":"virtual","inet4_range":"198.18.0.0/15","exhaustion":"refuse"}
+  ],
+  "rules":[{"domain_suffix":["ads.example.org"],"action":"adblock"}]
+}
+```
+
+- **多上游与双栈。** DNS 分组可以优先沿用稳定成员、选择响应最快的成员或并行查询。相同查询可共享结果，较快返回的地址族先参与拨号，另一族随后加入。搜索域候选返回 SERVFAIL 时仍可继续尝试，超时也不会被误存为域名不存在。[DNS 分组](docs/FORK-CONFIGURATION.md#dns-分组) · [请求共享](KNOWLEDGE/modules/dns-demand.md) · [搜索域与缓存](KNOWLEDGE/releases/v0.1.60.md)
+- **本地广告拦截。** `dns.rules` 的 `adblock` 动作可以匹配域名或本地规则集，命中后直接返回带 SOA 的 NXDOMAIN，不向上游查询。对于上游确认不存在的域名，负缓存还可减少 A、AAAA 之间的重复查询。[本地规则集](docs/FORK-CONFIGURATION.md#使用本地广告规则集) · [拦截实现](KNOWLEDGE/modules/dns-adblock-action.md) · [负缓存条件](docs/DNS-NXDOMAIN.md)
+- **FakeIP 地址保护。** 应用可能在服务重启或地址池变更后继续使用旧地址。内核保留退役地址记录，避免把旧地址当普通 IP 直连。地址池耗尽时默认拒绝新分配，显式选择 `wrap` 才会循环复用，此时仍持有旧地址的应用可能连到其他域名。[地址池与耗尽策略](docs/configuration/dns/server/fakeip.zh.md#exhaustion) · [映射与持久化](KNOWLEDGE/releases/v0.1.61.md)
+
+动态 ECH 配置按查询名缓存，同名并发查询只发起一次。服务端返回的重试配置绑定到当前这次拨号，避免把一次连接中的协商结果误用到其他请求。[ECH、TTL 与 DNS 预览](KNOWLEDGE/releases/v0.1.60.md)
+
+</details>
+
+<details>
+<summary><strong>路由与流量接入</strong> · 按 IP 匹配、保留域名、串联代理与控制直连快路</summary>
 
 ### 入口、嗅探与分流
 
@@ -271,23 +448,43 @@ Go 工具链升级后，[0.1.53](KNOWLEDGE/releases/v0.1.53.md) 修复 iOS 内�
 - **SOCKS 出站**可以分别指定代理服务器的解析器和最终目标的解析方式。`tcp_preconnect` 只用于 SOCKS5 TCP CONNECT，适合频繁建立短连接的场景。[SOCKS 出站示例](docs/FORK-CONFIGURATION.md#socks-目标解析预连接与复制调优) · [地址族策略](docs/FORK-CONFIGURATION.md#指定地址族策略)
 - **直连快路**由 `selector` 或 `urltest` 上的 `fast_path` 控制。两个组可以引用同一个 direct 节点，一个允许快路，另一个保留常规转发。嵌套组从外向内取第一处显式设置，最终仍要检查绑定地址和路由标记等约束。[配置示例](docs/FORK-CONFIGURATION.md#fast-path-组策略) · [快路判定](KNOWLEDGE/modules/fast-path-group-policy.md)
 
-## DNS 与 FakeIP
+将以下字段合入下游 SOCKS5 出站。`detour` 指向前一跳，`domain_resolver` 解析代理地址，`destination_dns_ownership` 开启后由本地解析目标并向代理交付 IP。
 
-- **多上游与双栈。** DNS 分组可以优先沿用稳定成员、选择响应最快的成员或并行查询。相同查询可共享结果，较快返回的地址族先参与拨号，另一族随后加入。搜索域候选返回 SERVFAIL 时仍可继续尝试，超时也不会被误存为域名不存在。[DNS 分组](docs/FORK-CONFIGURATION.md#dns-分组) · [请求共享](KNOWLEDGE/modules/dns-demand.md) · [搜索域与缓存](KNOWLEDGE/releases/v0.1.60.md)
-- **本地广告拦截。** `dns.rules` 的 `adblock` 动作可以匹配域名或本地规则集，命中后直接返回带 SOA 的 NXDOMAIN，不向上游查询。对于上游确认不存在的域名，负缓存还可减少 A、AAAA 之间的重复查询。[本地规则集](docs/FORK-CONFIGURATION.md#使用本地广告规则集) · [拦截实现](KNOWLEDGE/modules/dns-adblock-action.md) · [负缓存条件](docs/DNS-NXDOMAIN.md)
-- **FakeIP 地址保护。** 应用可能在服务重启或地址池变更后继续使用旧地址。内核保留退役地址记录，避免把旧地址当普通 IP 直连。地址池耗尽时默认拒绝新分配，显式选择 `wrap` 才会循环复用，此时仍持有旧地址的应用可能连到其他域名。[地址池与耗尽策略](docs/configuration/dns/server/fakeip.zh.md#exhaustion) · [映射与持久化](KNOWLEDGE/releases/v0.1.61.md)
+```json
+{"detour":"first-hop","domain_resolver":"dns-a","destination_dns_ownership":true,
+ "tcp_preconnect":{"enabled":true,"min_idle":2,"max_idle":4,"idle_timeout":"20s"}}
+```
 
-动态 ECH 配置按查询名缓存，同名并发查询只发起一次。服务端返回的重试配置绑定到当前这次拨号，避免把一次连接中的协商结果误用到其他请求。[ECH、TTL 与 DNS 预览](KNOWLEDGE/releases/v0.1.60.md)
+链路必须提供下一跳需要的传输能力。要保留域名给远端解析，请勿同时开启目标本地解析。地址族可在解析器策略中限定，`fallback_delay` 建议写成 `"300ms"`。
 
-## 订阅与测速
+</details>
 
-### 订阅更新时保留可用节点
+<details>
+<summary><strong>订阅与测速</strong> · 筛选 Provider 节点、隐藏辅助组、按需测速与故障切换</summary>
+
+### 订阅与测速
+
+**订阅更新时保留可用节点**
 
 出站 Provider 支持远程订阅、本地文件和内联节点。比如从两份订阅里筛出香港节点，交给同一个自动选择组，再用 `hidden` 在支持的客户端里隐藏辅助组。隐藏后仍能被路由和其他策略组引用。
 
 刷新时只替换发生变化的节点。订阅仅调整排序或格式时，已有连接继续使用原对象。如果酒店 Wi-Fi 把订阅下载重定向到登录页，解析失败后仍保留上一次有效节点。首次加载前可用静态节点兜底。
 
 [Provider 配置](docs/configuration/provider/index.zh.md) · [远程订阅与链式代理](docs/FORK-CONFIGURATION.md#远程订阅与链式代理) · [节点替换与拨号租约](KNOWLEDGE/modules/outbound-provider.md)
+
+```json
+{
+  "providers":[{"type":"remote","tag":"airport","url":"https://example.org/sub","update_interval":"6h"}],
+  "outbounds":[{"type":"urltest","tag":"auto","outbounds":[],"providers":["airport"],
+    "include":"香港|HK","exclude":"expired","hidden":true,"expected_status":"204","failover":true}]
+}
+```
+
+`use_all_providers` 可纳入全部来源。`hidden` 只适用于策略组。需要多节点分流时，可单独添加以下出站。
+
+```json
+{"type":"loadbalance","tag":"pool","outbounds":["a","b"],"strategy":"round_robin","failover":true}
+```
 
 ### 测速与负载均衡怎么选
 
@@ -299,9 +496,48 @@ Go 工具链升级后，[0.1.53](KNOWLEDGE/releases/v0.1.53.md) 修复 iOS 内�
 
 [URLTest 探测策略](docs/configuration/outbound/urltest.zh.md#failover) · [状态码示例](docs/FORK-CONFIGURATION.md#urltest-状态码限制) · [负载均衡](docs/FORK-CONFIGURATION.md#负载均衡与故障重试) · [策略组实现](KNOWLEDGE/modules/rules-and-groups-0145.md)
 
+</details>
+
+<details>
+<summary><strong>性能与资源管理</strong> · 上传调度、下载连接复用与内存压力</summary>
+
 ### 上传限速与流量分类
 
 云盘备份和网页请求共用一条上行链路时，可用 `route.traffic_scheduler.upload_rate` 设置总上传速率，再给不同出站设置 `traffic_class`。例如把总速率设为 `8 MiB/s`，把备份标为 `bulk`，网页请求标为 `interactive`，让调度器区分批量传输和交互流量。限速只覆盖受管理的用户态上传，下载流量不受影响。[完整示例](docs/FORK-CONFIGURATION.md#上传限速与流量分类) · [调度与转发](KNOWLEDGE/modules/data-path-optimization.md)
+
+```json
+{
+  "route":{"traffic_scheduler":{"upload_rate":"8 MiB/s"}},
+  "outbounds":[{"type":"direct","tag":"backup","traffic_class":"bulk"}],
+  "http_clients":[{"tag":"downloads","engine":"go","version":2}],
+  "services":[{"type":"oom-killer","tag":"guard","memory_limit":"128 MiB","safety_margin":"8 MiB"}]
+}
+```
+
+未指定上传速率时不建立整形队列。远程订阅和规则集可用 `http_client` 引用同一个下载客户端。`memory_limit` 与 `safety_margin` 是示例预算，不代表各平台的系统上限。内存服务可用 `min_interval`、`max_interval` 调整采样间隔，自动建连限额由运行时按压力调整。
+
+[下载与窗口](docs/FORK-CONFIGURATION.md#共享-http-client-与规则集下载) · [内存管理](docs/FORK-CONFIGURATION.md#内存管理服务) · [并发准入](KNOWLEDGE/modules/resource-admission.md)
+
+</details>
+
+<details>
+<summary><strong>平台与 TUN</strong> · Android Root、Linux 多队列及 iOS 签名回环</summary>
+
+Linux 的 `multi_queue` 需要 Go 栈。Android 仅 SFA 提供需要 Root 的 `auto_redirect` 开关。以下为 iOS 回环涉及的 TUN 地址字段，单独添加地址并不代替主机路由。
+
+```json
+{"loopback_address":["10.7.0.1"]}
+```
+
+1. 在 iPhone 或 iPad 上打开 JiejieBox，进入 **更多 → 连接行为 → 配置覆盖 → 本地签名回环**。
+2. 打开默认关闭的开关，等待隧道重载。客户端会为 `10.7.0.1` 添加本地回环地址和主机路由。若服务尚未启动，设置会在下次启动时生效。
+3. 使用双栈 TUN 时，可在 SideStore 的 **Developer Options → Connection Config** 中开启 **Accept IPv6 Config**，然后到 **My Apps** 刷新签名。
+
+开关只修改运行时配置，订阅文件和原有 `loopback_address` 都会保留。自签仍需有效的签名和隧道权限。不同工具和系统版本的兼容性可能不同，遇到连接错误可按下方指南排查。
+
+[自签、续签与排障](docs/IOS-SELFSIGN-AND-LOOPBACK.md#打开本地签名回环) · [TUN 回环字段](docs/configuration/inbound/tun.zh.md#loopback_address) · [Apple 客户端与隧道实现](KNOWLEDGE/modules/apple-selfsign-loopback.md)
+
+</details>
 
 ## 转发与内存
 
@@ -392,28 +628,55 @@ Go 工具链升级后，[0.1.53](KNOWLEDGE/releases/v0.1.53.md) 修复 iOS 内�
 
 使用 SideStore 续签时，JiejieBox 的 TUN 可以把签名工具发往指定地址的请求送回本机。已有真机反馈通过这条路径完成了续签，无需临时切换到另一个本地 VPN。
 
-1. 在 iPhone 或 iPad 上打开 JiejieBox，进入 **更多 → 连接行为 → 配置覆盖 → 本地签名回环**。
-2. 打开默认关闭的开关，等待隧道重载。客户端会为 `10.7.0.1` 添加本地回环地址和主机路由。若服务尚未启动，设置会在下次启动时生效。
-3. 使用双栈 TUN 时，可在 SideStore 的 **Developer Options → Connection Config** 中开启 **Accept IPv6 Config**，然后到 **My Apps** 刷新签名。
-
-开关只修改运行时配置，订阅文件和原有 `loopback_address` 都会保留。自签仍需有效的签名和隧道权限。不同工具和系统版本的兼容性可能不同，遇到连接错误可按下方指南排查。
-
-[自签、续签与排障](docs/IOS-SELFSIGN-AND-LOOPBACK.md#打开本地签名回环) · [TUN 回环字段](docs/configuration/inbound/tun.zh.md#loopback_address) · [Apple 客户端与隧道实现](KNOWLEDGE/modules/apple-selfsign-loopback.md)
-
-## 客户端与命令行内核
-
-| 平台 | 下载与选择 |
-| --- | --- |
-| Windows x64 | [安装器与 amd64 命令行包](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) |
-| Android | [SFA](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) 与 [Satelite](https://github.com/Piggy-Cat-bit-shadow/satelite-one/releases/latest) 均提供 arm64-v8a、x86_64 APK。仅 SFA 提供 Root `auto_redirect` 开关。 |
-| macOS 命令行 | [Apple 芯片 arm64](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) |
-| macOS 图形客户端 | 通过 [TestFlight](https://testflight.apple.com/) 受邀安装，可用性以测试组为准。 |
-| iPhone / iPad | 受邀使用 TestFlight，或下载[未签名 IPA](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest)，参阅[自签、续签与本地回环](docs/IOS-SELFSIGN-AND-LOOPBACK.md)。 |
-| Linux amd64 | [服务端命令行包](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) · [部署指南](docs/JIEJIE-SERVER.md) |
-| 开发集成 | [Android arm64 内核包与 Apple Libbox](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) · [构建档位](docs/BUILD-PROFILES.md) |
+[配置步骤](#使用与配置)见「平台与 TUN」，也可直接查看[自签与续签指南](docs/IOS-SELFSIGN-AND-LOOPBACK.md)。
 
 ## 开发与维护
+
+本分支由 [Piggy-Cat-bit-shadow](https://github.com/Piggy-Cat-bit-shadow) 维护。感谢[项目贡献者](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/graphs/contributors)及各客户端、依赖库的维护者。提交问题时请附平台、内核版本、构建档位、脱敏配置和复现步骤。
+
+AI 与维护者请先读 [AGENTS.md](AGENTS.md) 和[知识库入口](KNOWLEDGE/README.md)，再按[索引](KNOWLEDGE/INDEX.md)定位模块。
 
 自行构建时先核对[平台构建档位](docs/BUILD-PROFILES.md)与[源码锁](release/source-lock.json)。集成 Android 或 Apple 客户端时，libbox 和调用端需使用配套的 sing-ffi 绑定。旧版 gomobile 绑定迁移见[接口变更说明](KNOWLEDGE/releases/v0.1.63.md)。
 
 [主仓与依赖的上游对照](FORK_REPOSITORIES.md) · [架构与网络路径](docs/ARCHITECTURE-AND-NETWORK-PATH.md) · [版本知识页](KNOWLEDGE/releases/README.md) · [发布指引](docs/RELEASE-WINDOWS.md) · [问题反馈](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/issues)
+
+[Android](https://github.com/Piggy-Cat-bit-shadow/sing-box-for-android) · [Apple](https://github.com/Piggy-Cat-bit-shadow/sing-box-for-apple) · [桌面端](https://github.com/Piggy-Cat-bit-shadow/sing-box-for-desktop) · [Dashboard](https://github.com/Piggy-Cat-bit-shadow/sing-box-dashboard) · [Satelite](https://github.com/Piggy-Cat-bit-shadow/satelite-one) · [TestFlight 构建](docs/TESTFLIGHT-MAC.md)
+
+## 致谢
+
+### 直接上游与基础库
+
+感谢 [nekohasekai](https://github.com/nekohasekai)、[SagerNet](https://github.com/SagerNet) 和 [sing-box](https://github.com/SagerNet/sing-box) 的贡献者。JiejieBox 延续了上游的配置、路由、协议与平台接口。下表列出主要项目的来源，实际使用的分支与版本见 [Go 模块替换](go.mod)、[源码锁](release/source-lock.json)及[分支对照](FORK_REPOSITORIES.md)。
+
+| 项目 | 关联部分 |
+| --- | --- |
+| [SagerNet/sing](https://github.com/SagerNet/sing)、[SagerNet/sing-tun](https://github.com/SagerNet/sing-tun)、[SagerNet/sing-ffi](https://github.com/SagerNet/sing-ffi) | 网络与缓冲抽象、虚拟网卡及跨语言绑定 |
+| [SagerNet/sing-quic](https://github.com/SagerNet/sing-quic)、[SagerNet/quic-go](https://github.com/SagerNet/quic-go)、[quic-go/quic-go](https://github.com/quic-go/quic-go) | QUIC 协议接入、传输及 HTTP/3 实现的上游链路 |
+| [MetaCubeX/utls](https://github.com/MetaCubeX/utls)、[refraction-networking/utls](https://github.com/refraction-networking/utls)、[SagerNet/sing-vmess](https://github.com/SagerNet/sing-vmess) | TLS 指纹与握手实现来源，以及 VMess、VLESS 和 Vision 支持 |
+| [SagerNet/cronet-go](https://github.com/SagerNet/cronet-go)、[chromium/chromium](https://github.com/chromium/chromium) | Cronet 绑定与原生浏览器网络栈 |
+
+### 实现与机制参考
+
+以下研究分别用于比较行为、审查边界或设计接口。可从[研究来源档案](KNOWLEDGE/reports/other-project-learning-and-integration/SOURCES.md)和[专题索引](KNOWLEDGE/reports/other-project-learning-and-integration/MASTER_PLAN.md)追溯各项工作。
+
+- [NodePassProject/Anywhere](https://github.com/NodePassProject/Anywhere) 的 Swift 数据路径为移动端资源与生命周期研究提供了对照。[ghostlane-project/ghostlane](https://github.com/ghostlane-project/ghostlane) 提供单 Go 运行时的设计案例。
+- [reF1nd/sing-box](https://github.com/reF1nd/sing-box) 及其 [sing](https://github.com/reF1nd/sing)、[sing-tun](https://github.com/reF1nd/sing-tun) 分支，以及 [Leadaxe/sing-box-lx](https://github.com/Leadaxe/sing-box-lx) 和其 WireGuard/AWG、sing-tun、gVisor、uTLS 分支，提供了分支扩展与依赖协同的比较样本。
+- [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo) 与 [XTLS/Xray-core](https://github.com/XTLS/Xray-core) 用于对照代理协议行为与传输兼容性。[pickrui/oixCloud-docs](https://github.com/pickrui/oixCloud-docs) 提供外部代理产品的公开说明。
+- [caddyserver/caddy](https://github.com/caddyserver/caddy)、[klzgrad/forwardproxy](https://github.com/klzgrad/forwardproxy) 与 [klzgrad/naiveproxy](https://github.com/klzgrad/naiveproxy) 为 Native Naive 的 HTTP 服务端、认证、站点回退和客户端行为提供[对照依据](KNOWLEDGE/reports/core/NAIVEPROXY_DEEP_AUDIT_2026-10-20.md)。
+
+### 协议参考实现
+
+- [anytls/anytls-go](https://github.com/anytls/anytls-go)、[SagerNet/sing-anytls](https://github.com/SagerNet/sing-anytls) 与 [enfein/mieru](https://github.com/enfein/mieru) 提供协议实现和会话管理基础。[TrustTunnel/TrustTunnel](https://github.com/TrustTunnel/TrustTunnel)、[HyNetworks/hysteria](https://github.com/HyNetworks/hysteria) 与 [tuic-protocol/tuic](https://github.com/tuic-protocol/tuic) 提供隧道协议和互通参考。
+- [WireGuard/wireguard-go](https://github.com/WireGuard/wireguard-go)、[amnezia-vpn/amneziawg-go](https://github.com/amnezia-vpn/amneziawg-go) 和 [tailscale/tailscale](https://github.com/tailscale/tailscale) 分别提供用户态隧道、扩展握手与组网实现参考。
+
+### 客户端与界面
+
+- 感谢 SagerNet 的 [SagerNet/sing-box-for-android](https://github.com/SagerNet/sing-box-for-android)、[SagerNet/sing-box-for-apple](https://github.com/SagerNet/sing-box-for-apple)、[SagerNet/sing-box-for-desktop](https://github.com/SagerNet/sing-box-for-desktop) 与 [SagerNet/sing-box-dashboard](https://github.com/SagerNet/sing-box-dashboard)。对应客户端及内嵌面板的分支关系见[仓库对照](FORK_REPOSITORIES.md)。
+- [ProjectClash/Clash](https://github.com/ProjectClash/Clash) 与 Hako 历史线 [Clash-Legacy](https://github.com/ProjectClash/Clash-Legacy) 提供内核演进对照。[ProjectClash/Clash-Client](https://github.com/ProjectClash/Clash-Client)、[ProjectClash/Clash-Adapter](https://github.com/ProjectClash/Clash-Adapter) 用于研究客户端、适配层与内核的分工。
+- [Hako iOS 界面研究](docs/fork/HAKO-UI-PHASE2-REPORT.md)记录了页面导航和深层链接行为。其中涉及 [FlClash](https://github.com/concord-net/FlClash) 的 `flclash` 链接兼容性，现有记录不足以认定其为界面代码来源。
+
+## 许可证
+
+Copyright (C) 2022 by nekohasekai <contact-sagernet@sekai.icu>
+
+本项目采用 [GNU GPL v3.0 或更新版本](LICENSE)（`GPL-3.0-or-later`），不提供任何担保。未经事先同意，衍生作品不得使用原应用名称或暗示与其有关联。修改和再分发时请保留原作者版权声明，并遵守各第三方组件的许可及署名要求。
