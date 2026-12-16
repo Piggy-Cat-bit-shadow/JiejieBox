@@ -1204,25 +1204,61 @@
 
 ## [v0.1](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1) — 2026-09-30
 
-> 首次发布
+> 首次发布 · 发布页显示为 v0.1.0，下载和查阅源码请使用标签 `v0.1`。
 
-### 首次交付
+首版同时交付 **Linux amd64 服务端**和 **macOS arm64 命令行客户端**。两端共用一套内核。服务端可以让多种代理共用 443 端口，客户端可以用 TUN 接管系统流量，也可以只让指定应用通过 Mixed 端口接入。
 
-- 提供 Linux amd64 和 macOS arm64 命令行包及 SHA256SUMS 校验文件。
+### 平台与部署
 
-### 协议与网络
+- Linux 包关闭 CGO，内置 Native Naive 入站。macOS 包面向 Apple 芯片，启用 CGO 和 Cronet Naive 出站，可由 launchd 托管，通过浏览器访问 Native API 提供的控制面板。首版没有捆绑桌面 GUI。
+- 两个构建保留上游协议注册表和命令行工具。除下文的定制协议外，也可使用 Hysteria2、TUIC、VMess、VLESS、Trojan、WireGuard 和 Tailscale 等能力。
+- [服务端部署示例](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/v0.1/docs/JIEJIE-SERVER.md)中，Nginx 在 TCP 443 上按 SNI 和 ALPN 把连接分给本机不同监听端口。UDP 443 由内核直接接收 MASQUE H3 流量，无需经过 Nginx。
 
-- Native Naive 服务端进入正式构建，可设置 HTTP/2 服务端参数。HTTP/3 遇到无状态重置或版本协商失败时会报告具体原因。
-- TUN 默认采用 sing-tun 的 Go 数据路径。默认构建仍含 `with_gvisor`，模块图也保留 gVisor 间接依赖。
+### MASQUE 与 CONNECT-IP
 
-### 服务端与认证
+- HTTP 入站在 H2 和 H3 上都能处理经过认证的 CONNECT 和 CONNECT-UDP，分别转发 TCP 和 UDP。普通网站请求可交给配置的伪装站点。各入口可以独立限制请求头大小、接收窗口及认证前的资源占用。
+- HTTP/3 隧道与 DoH 可以复用同一条底层连接。CONNECT 成功后仍保留双向数据流，后续 DNS 请求可在同一连接上单独完成。
+- 需要承载完整 IP 包时，客户端使用 `masque-client` 端点建立 CONNECT-IP 会话，接收地址分配和路由通告。服务端通过 DNS_ASSIGN 下发的解析器接入已有 DNS 系统。PREF64 只记录前缀，首版不会据此自动合成 DNS64 答案。
+- H3 可通过 DATAGRAM 传送数据包，另有 Capsule 回退路径。发送队列能批量接收数据报，减少逐包复制、加锁和唤醒。遇到超过路径容量的报文时，隧道可向发送端反馈 Packet Too Big。
+- CONNECT-UDP 和 CONNECT-IP 遇到不支持的上下文编号时，只丢弃相关数据报，同一隧道中的正常流量仍可继续收发。
 
-- Native Naive 支持认证 CONNECT、可选的 Padding 和网页伪装。普通访问或认证失败可交给网站处理，建立代理隧道仍须通过认证。
-- TLS 可按整张证书的 SHA-256 摘要校验对端，适合需要把信任范围限定到指定证书的部署。
+### Native Naive 与 Cronet
 
-### 隧道、缓存与连接池
+- 服务端支持 CONNECT 认证、可选填充、UDP over TCP、目标访问控制和网页伪装。可限制认证前的连接占用，并为 HTTP/2 设置流和连接接收窗口。
+- 分别处理 HTTP/1 与 H2、H3 的分帧差异。底层一次只写出部分数据时，按实际写入长度继续发送，避免填充边界错位。
+- macOS 客户端可将已缓存的首包直接交给 Cronet。异步读写完成前，内核会保留对应缓冲区，遇到取消、超时或关闭也会协调回收，避免回调仍在使用的数据被提前复用。
 
-- CONNECT-IP 会话接收地址分配、路由通告和 DNS 信息。PREF64 用于记录收到的前缀，不代表内核会自动合成 DNS64 答案。
-- 不同目标分别控制待发送数据。缓存采用缓冲写入，FakeIP 映射与缓存文件协调保存。未被引用的出站和 DNS 服务器可以释放空闲连接。
+### AnyTLS、ShadowTLS 与 Shadowsocks 2022
+
+- AnyTLS 入站在 TLS 握手完成后识别代理会话。未通过协议认证的连接可交给默认后端，也可按协商出的 ALPN 分发给不同站点。后端接收的是已经解密的数据。
+- 在首版的组合部署中，ShadowTLS v3 负责外层握手，再把通过验证的连接转交 Shadowsocks 2022 入站。两个协议可分别管理外层连接和代理认证。
+- Shadowsocks 按写入端可接收的包长和加密所需的额外空间安排缓冲。空间足够时直接在原缓冲区内完成加密封装，首包或预留空间不足时使用兼容路径。
+
+### SOCKS5 链式出口与 DNS
+
+- SOCKS5 出站提供默认关闭的 TCP 预连接池。空闲时可以提前完成 TCP 建连、SOCKS5 协商和认证，有请求时只需发送目标 CONNECT。池内没有可用连接时，直接按常规流程拨号。
+- 多级转发可分别判断上传和下载方向是否需要扩大复制缓冲。一个方向持续传输大块数据时，另一方向可以继续使用小缓冲。
+- 代理服务器地址和最终访问目标分别解析。例如首版的住宅出口配置由 Linux 服务端先解析目标 IPv4，再把地址交给下游 SOCKS5。SOCKS4 的目标解析也遵循出站自己的解析策略。
+- 同一查询可以共享解析任务。共享任务失败后，等待者重新协调下一次尝试。缓存文件采用缓冲写入，FakeIP 映射与缓存文件协调保存。
+
+### 网络规则与策略组
+
+- 路由与 DNS 规则可通过 `dns_server_address` 和 `dns_search_domain` 匹配网络接口的 DNS 服务器与搜索域。例如接入办公网络后，可把内部域名交给办公网的解析器。
+- 策略组嵌套时，内核沿选择链找到实际负责拨号的节点。切换成员需要中断旧连接时，操作也能传递到内层节点。
+- Linux 支持识别共享同一套接字的多个进程，便于排查按进程分流时流量归属不明确的问题。
+
+### TUN、连接回收与故障诊断
+
+- TUN 默认使用 sing-tun 的 Go 协议栈。macOS 构建仍包含 `with_gvisor`，Linux 服务端构建未包含该标签。
+- 不同目标分别限制待发送的数据，慢目标不会占满其他目标的发送额度。出站或 DNS 服务器不再被引用时，内核可关闭其空闲连接。
+- HTTP/3 区分无状态重置、版本协商失败和正常关闭。排查连接中断时，可以从日志判断故障发生在 QUIC 建连阶段还是已建立的连接上。
+- TLS 可按整张证书的 SHA-256 摘要校验对端。使用该方式的部署在更换证书时需要同步更新摘要。
+
+### 管理接口与下载校验
+
+- 两个平台均可同时开启 Clash API 和 Native API。通过其中一个接口切换路由模式，另一个接口也能读到新状态。两者共享连接、流量和日志信息。
+- 发布页提供两个命令行归档和 `SHA256SUMS`。归档内的 `BUILD-INFO` 记录源码提交、构建标签和依赖版本，便于核对实际安装的二进制文件。
+
+[macOS 使用指南](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/v0.1/docs/JIEJIE-MACOS-CLIENT.md) · [首版构建档位](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/v0.1/docs/BUILD-PROFILES.md) · [协议专题记录](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/tree/v0.1/docs/commits) · [当版工程笔记](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/v0.1/docs/ENGINEERING-NOTES.md)
 
 [本版下载](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1) · [配置参考](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/tree/v0.1/docs/configuration) · [版本知识页](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/KNOWLEDGE/releases/v0.1.md)
