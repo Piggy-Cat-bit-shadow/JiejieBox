@@ -201,7 +201,7 @@ export APPLE_APP_GROUP_ID="你的 App Group ID"
 | 入口 | 首包和回程如何处理 |
 | --- | --- |
 | Mixed | HTTP 与 SOCKS 的协议判断和后续握手共用读取缓冲，已经读到的业务数据继续交给下一层。显式代理请求不重复执行 TUN 的预匹配 |
-| 系统栈 TUN | TCP NAT 映射按 2 小时空闲超时维护，UDP 的回包也能刷新会话，持续接收数据的单向流不会仅因没有上行而过期 |
+| 系统栈 TUN | 本分支将 TCP NAT 空闲超时设为 2 小时。上游已有的 UDP 回包续期也会刷新会话，持续接收数据的单向流不会仅因没有上行而过期 |
 | Linux 自动重定向 | 桥接流量需要处理 NAT 后的回程和 UDP 分片。退出时先停止引入新流量，再撤销相关规则 |
 | WireGuard、Tailscale、MASQUE 用户态端点 | 本机访问端点所在协议栈的本地服务时，选择同地址族的栈内地址并保留目标端口。端点不支持该路径时走常规接入流程 |
 
@@ -213,87 +213,61 @@ export APPLE_APP_GROUP_ID="你的 App Group ID"
 
 ## TUN 数据面与跨平台接管
 
-应用打开网页时，系统先决定哪些 IP 包送进虚拟网卡。进入 TUN 后，内核要从报文认出一条连接，判断它该由谁转发，再把回包送回正确的应用。这条路径横跨三个部分。
+JiejieBox 在 [SagerNet/sing-tun](https://github.com/SagerNet/sing-tun/tree/587e0212a6ed4d386a37111e37b86a5af5195fe7) 的 Go 栈上，重点改动了**空闲连接的缓冲分配、突发流量的队列限额、回包的用户归属、异常监听恢复和本地回环**。主仓还负责协调 TUN 启动与切网，Apple 客户端则把设备接管和回环设置交给隧道扩展。
 
-| 谁负责 | 负责什么 |
-| --- | --- |
-| 客户端与操作系统 | 创建或交接虚拟网卡，设置地址、路由和 DNS，报告接口变化 |
-| JiejieBox 主仓 | 协调设备启停和网络复位，把 DNS、FakeIP、路由预匹配与实际出站连接起来 |
-| [sing-tun 分支](https://github.com/Piggy-Cat-bit-shadow/sing-tun/tree/a5acba8dbb23) | 驱动设备收发，维护 TCP/IP 状态、流表、NAT 映射和排队中的报文 |
+这里的分支差异以[主仓固定的 sing-tun 版本](https://github.com/Piggy-Cat-bit-shadow/sing-tun/tree/a5acba8dbb23722ce938ac71b6542fbd59479e94)与[该分支合入的上游版本](https://github.com/Piggy-Cat-bit-shadow/sing-tun/commit/207498fd17462c4cb80c9dd57142546d03c5cabf)为准。Go TCP/IP 栈、Forward NAT、UDP 映射与回包续期、分片重组、Linux 多队列和基础 splice 路径均有上游实现。
 
-默认构建使用 sing-tun 的 Go TCP/IP 栈。系统栈的监听和 NAT 有独立的实现。默认构建已移除 `with_gvisor`，依赖图中仍有 gVisor 兼容代码。下文按实际路径区分这些行为，涵盖[上游 sing-tun](https://github.com/SagerNet/sing-tun) 的演进和本项目分支的改造。
+### 空闲连接等到可读再申请缓冲
 
-### 从系统路由到第一份报文
+上游 Go 栈的一条 TCP 读取路径会先准备接收缓冲，再挂起等待数据。许多连接同时空闲时，每个等待读取的任务都可能一直持有这块空间。
 
-1. **决定哪些流量进入隧道。** 系统路由可以直接排除一部分目的地址。IPv4、IPv6 的地址集分别处理，只限定其中一族时，另一族仍按自己的规则判断。
-2. **先识别需要接管的 DNS。** 对已到达入口的报文，先检查是否应劫持 DNS，再判断路由地址集。这样，即使 DNS 服务器位于普通流量的排除范围，入口仍有机会把查询送给内置解析器。
-3. **恢复目标，再决定能否直连。** FakeIP 需要先找回域名。必须改写目标、绑定接口、应用路由标记或观察流量时，内核核对后续路径能否兑现这些要求。嗅探期间读到的首包随连接继续交付。
+[JiejieBox 调整了分配时机](https://github.com/Piggy-Cat-bit-shadow/sing-tun/blob/a5acba8dbb23722ce938ac71b6542fbd59479e94/stack_go_conn.go)。没有数据时先等待可读，收到数据后再申请缓冲。这样减少了空闲连接长期持有的内存，代价是唤醒后需要再完成分配和数据交付。
 
-[DNS 查询与域名恢复](#dns-查询与域名恢复) · [接入与分流配置](#入口嗅探与分流) · [数据路径专题](KNOWLEDGE/modules/data-path-optimization.md)
+设备侧也按真实需求分配。Go 栈依据一段时间内实际收到的帧数调整下一轮批读规模，按读缓冲最近一次使用的时间安排回收。Darwin 上的 Go 栈通常直接用 `kqueue` 和 `recvmsg_x` 收包，分支把 NativeTun 的批读写数组推迟到首次调用批量接口时创建，避免为没有走到的路径预留空间。
 
-### NAT、流表与回程
+[Go 栈读缓冲管理](https://github.com/Piggy-Cat-bit-shadow/sing-tun/blob/a5acba8dbb23/stack_go_engine.go) · [Darwin 按需分配](https://github.com/Piggy-Cat-bit-shadow/sing-tun/blob/a5acba8dbb23/tun_darwin.go)
 
-**多个连接访问同一个目标时，回包必须能唯一找到原来的流。** Forward NAT 为正向转发建立映射，并保存反向查找所需的键。可用端口范围耗尽时，保留已有流的映射，拒绝新建映射，也不把这次临时耗尽缓存为长期拒绝。端口释放后，后续流仍有机会建立。
+### UDP 与内存设备如何限制积压
 
-- **分片可能乱序到达。** 后续 IP 分片通常没有传输层端口，不能把每片都当作一条新连接。重组后的数据报再交给对应的转发路径，避免同一数据报的不同部分得到不同去向。
-- **TCP 接受连接后要交接所有权。** 连接交给处理方后，流表需要释放已经移交的引用。系统栈接受连接时如果对应的 NAT 会话已消失，就关闭这条失去映射的连接。
-- **UDP 回程也算活跃。** 应用只发出一次请求、服务器持续下发数据时，回包也会刷新 NAT 会话。这样，仍在接收的流不会仅因上行沉默而过期。
+[上游 UDP NAT](https://github.com/SagerNet/sing-tun/blob/9b1f375535b15a1bd2923d008a2e48a7c3084e36/udp_nat.go) 也有队列限制。JiejieBox 分支的具体做法是**在入队前把本包的有效载荷算进去，依次申请会话和整个 NAT 实例的额度**。如果第二步失败，立即退还第一步的额度。多个会话同时争用最后一点空间时，被拒绝的数据报不会留下占用。
 
-[Forward NAT 与分片](KNOWLEDGE/releases/v0.1.25.md) · [端口耗尽处理](https://github.com/Piggy-Cat-bit-shadow/sing-tun/commit/e988951e998ac883022cddda18d80d39fdba694e) · [系统栈连接清理](https://github.com/Piggy-Cat-bit-shadow/sing-tun/commit/74c436d673b1b5d833961bf1b387fdb7d2fb8659)
-
-### 哪些流量能绕过用户态转发
-
-| 路径 | 生效条件与实际效果 |
-| --- | --- |
-| 系统路由排除 | 系统按路由表把目标交给其他接口，报文从一开始就不进入 TUN |
-| Linux 自动重定向 | 在启用 NFQueue 且直连条件满足时，内核可用标记让系统重新处理报文，后续流量由系统转发 |
-| 普通 TUN 直连 | 即使路由允许绕行，TCP、UDP 仍可能进入用户态协议栈。策略组可以禁止尝试卸载，允许尝试并不保证设备支持 |
-| 设备辅助转发 | TCP 和 UDP 可按各自路径尝试 splice。设备或连接包装层不支持时，TCP 继续使用缓冲复制，UDP 回到用户态 NAT |
-| 常规收发 | 单包回写可复用调用方提供的切片。批量收发时，已交付和未交付的报文分别由各自的持有者释放 |
-
-例如两个策略组都选中同一个直连出口，在 Linux 透明接管下，组策略可能改变这条流是否交回系统。在普通 TUN 下，两组最终可能经过相同的收发路径。判断优化是否生效，需要看实际搬运数据的路径。
-
-[快路价值审查](KNOWLEDGE/reports/tun-fast-path/tun-fast-path-value-review.md) · [组策略](KNOWLEDGE/modules/fast-path-group-policy.md) · [转发与内存](#转发与内存)
-
-### 空闲等待、突发排队与峰值回收
-
-**空闲时推迟分配。** Go 栈的读任务等到数据可读才申请相应缓冲。Apple 平台上，默认 Go 栈通过 `kqueue` 和 `recvmsg_x` 收包，通常用不到 NativeTun 的另一套批读写数组。只有真正调用批量接口时才创建这些数组。
-
-**繁忙时限制积压。** Linux 多队列允许多个队列并行处理报文。内存型 TUN 则需要控制各队列合计占用的字节，避免每增加一个队列就多出一整份设备额度。
-
-| 默认排队预算 | 限制的对象 | 解决的问题 |
+| 分支默认额度 | 作用范围 | 如何归还 |
 | --- | --- | --- |
-| [256 KiB](https://github.com/Piggy-Cat-bit-shadow/sing-tun/blob/a5acba8dbb23/udp_nat.go) | 单个 UDP NAT 会话 | 限制一条慢会话能够积压的有效载荷 |
-| [8 MiB](https://github.com/Piggy-Cat-bit-shadow/sing-tun/blob/a5acba8dbb23/udp_nat.go) | 同一 UDP NAT 实例的全部会话 | 限制大量会话各自少量积压形成的总量 |
-| [8 MiB](https://github.com/Piggy-Cat-bit-shadow/sing-tun/blob/a5acba8dbb23/tun_memory.go) | 单个 Memory TUN 设备 | 多个设备队列共享一份额度 |
+| [256 KiB](https://github.com/Piggy-Cat-bit-shadow/sing-tun/blob/a5acba8dbb23/udp_nat.go) | 单个 UDP NAT 会话 | 数据报出队或会话清理时归还 |
+| [8 MiB](https://github.com/Piggy-Cat-bit-shadow/sing-tun/blob/a5acba8dbb23/udp_nat.go) | 同一 NAT 实例的全部会话 | 同一份载荷同时占用两级额度，释放时分别归还 |
+| [8 MiB](https://github.com/Piggy-Cat-bit-shadow/sing-tun/blob/a5acba8dbb23/tun_memory.go) | 单个 Memory TUN 设备的所有队列 | 批读、移交和队列关闭时按实际取走的字节归还 |
 
-UDP 入队要同时满足会话和 NAT 总额限制。支持等待的 TCP 路径可以暂停写入，UDP 超额时按数据报丢弃。设备按连接记录等待发送的报文大小，腾出的空间足以容纳待发包时再唤醒写入方。出队、取消和关闭都要归还相应额度。
+内存设备还记录每条连接正在等待发送的报文大小。释放空间后，按真正能放下的报文唤醒写入方。单帧已经超过设备总预算时，阻塞写会直接返回错误，避免等待一个永远无法满足的条件。
 
-**峰值过后缩回流表。** 删除短连接后，Go 的映射表仍可能保留峰值时分配的空间。ForwardStage 流表的高水位达到 1024 项后，若清扫时存活项已降到高水位的四分之一或更少，就用仍然有效的记录重建表。现有流继续工作，旧表空间可以被回收。
+[缓冲区所有权与唤醒](KNOWLEDGE/modules/buffer-ownership.md) · [资源预算按什么计算](#资源预算按什么计算)
 
-[流表回收](https://github.com/Piggy-Cat-bit-shadow/sing-tun/blob/a5acba8dbb23/flow_dispatch.go) · [Darwin 批量收发](https://github.com/Piggy-Cat-bit-shadow/sing-tun/blob/a5acba8dbb23/tun_darwin.go) · [缓冲区所有权](KNOWLEDGE/modules/buffer-ownership.md)
+### 突发连接结束后怎样缩回流表
 
-### 启动、切网与监听恢复
+分支对 ForwardStage 流表采用高水位策略。峰值达到 1024 项后，如果清扫时存活项降到峰值的四分之一或更少，就用仍然有效的记录重建表，释放峰值留下的空间。[分支实现](https://github.com/Piggy-Cat-bit-shadow/sing-tun/blob/a5acba8dbb23/flow_dispatch.go)与[后续上游版本](https://github.com/SagerNet/sing-tun/blob/9b1f375535b15a1bd2923d008a2e48a7c3084e36/flow_dispatch.go)都处理了峰值后的内存滞留。
 
-**接口变化可能比协议栈启动更早。** TUN 对象已经交给网络管理器时，Go 栈的报文分发器可能还没建好。此时先登记待复位状态，等协议栈启动后再执行。启动方和接口回调都检查这次交接，确保待处理的复位只执行一次。进入正常运行后，每次有效的接口更新都会触发相应复位。
+### 带用户身份的流如何安全返回
 
-**监听异常和主动关闭要分开处理。** 系统栈的 TCP 监听发生意外错误时，先判断错误类型，需要重绑时按退避策略重试。监听参数在绑定任何地址族之前保存，纯 IPv6 环境也能重建监听。服务已关闭时，恢复任务不能把监听器重新挂回去。
+上游已经支持在内存 TUN 流中传递认证用户。当正向报文带有用户身份，反向 NAT 表却只能按地址和端口查找时，分支会进一步检查回包归属。
 
-**回报故障时要认准隧道。** 客户端重载后，旧隧道可能才报告断开。libbox 按隧道代次核对报告，避免把旧实例的错误记到新连接上。这与[协议连接池检查网络代次](#切网时让旧工作有序退出)分别处理设备和协议两层的变化。
+分支在进入流表前统一报文元数据和解析结果中的用户身份。如果端口 NAT 的反向查找无法可靠区分用户，就拒绝在这条路径上建立具名映射。带身份的回包也不能套用匿名表里的记录。这个限制只针对无法确认归属的路径，支持携带用户身份的写回接口仍可正常使用。
 
-[启动与复位交接](KNOWLEDGE/releases/v0.1.31.md) · [系统栈监听恢复](https://github.com/Piggy-Cat-bit-shadow/sing-tun/blob/a5acba8dbb23/stack_system.go) · [隧道状态上报](KNOWLEDGE/releases/v0.1.60.md)
+[上游用户身份传递](https://github.com/SagerNet/sing-tun/commit/d1d574ab66c4f85a14c24921bb0976764fd6c050) · [分支回程校验](https://github.com/Piggy-Cat-bit-shadow/sing-tun/commit/a5acba8dbb23722ce938ac71b6542fbd59479e94)
 
-### 各平台如何接管流量
+### 启动期间切网与系统栈监听恢复
 
-| 平台 | 设备接入与平台差异 |
-| --- | --- |
-| iOS / iPadOS | 隧道扩展优先获取 utun 文件描述符。两种探测都失败时，通过本地数据报套接字对桥接 PacketFlow，保留每个包的边界和地址族。自签时按实际授权查找共享组，另可开启[本地回环](#ios-本地回环) |
-| macOS | 原生 TUN 版本由后台服务管理设备并交接文件描述符。使用 Network Extension 的版本还需处理系统隧道设置。具体可用方式取决于客户端构建 |
-| Android | VpnService 提供虚拟网卡，平台监听器跟踪默认网络。SFA 还可以在 Root 环境启用自动重定向，日志分别报告最终选择与实际启动结果 |
-| Linux | 原生 TUN 可用 `IFF_MULTI_QUEUE` 分摊收发工作。透明接管还涉及防火墙规则、路由标记和 NFQueue，退出时需要撤销接管规则 |
-| Windows | 处理弱主机发送模式下报文重新进入隧道的循环，并在严格路由下保留 IPv6 邻居发现所需的通信。后台服务负责内核与用户会话的交接 |
+- **主仓负责衔接启动和切网。** TUN 对象已发布、Go 栈分发器尚未建好时，接口更新先登记待复位状态。启动方和接口回调都检查交接结果，同一次待处理复位只执行一次。正常运行后，每次有效接口更新都单独触发复位。[复位交接](KNOWLEDGE/releases/v0.1.31.md)
+- **sing-tun 分支负责系统栈监听恢复。** TCP 监听意外失败时先分类，再按需退避重绑。分支在绑定任何地址族之前保存监听参数，纯 IPv6 环境也能恢复。关闭与重绑并发时，已关闭的设备不会重新挂上监听器。[监听恢复实现](https://github.com/Piggy-Cat-bit-shadow/sing-tun/blob/a5acba8dbb23/stack_system.go)
+- **客户端和 libbox 区分新旧隧道。** 重载后旧隧道可能才报告断开。libbox 按隧道代次核对故障报告，避免把旧实例的错误记到新连接上。[隧道上报与恢复](KNOWLEDGE/releases/v0.1.60.md)
 
-[Apple 隧道与自签](KNOWLEDGE/modules/apple-selfsign-loopback.md) · [平台与路由修复](KNOWLEDGE/releases/v0.1.25.md) · [Android 与 TUN DNS](KNOWLEDGE/releases/v0.1.64.md) · [平台配置速查](#使用与配置)
+### 从 TCP 回环扩展到 UDP 和 ICMP
+
+[上游 Go 栈的回环入口](https://github.com/SagerNet/sing-tun/blob/9b1f375535b15a1bd2923d008a2e48a7c3084e36/stack_go_engine.go)处理 TCP。[本项目分支](https://github.com/Piggy-Cat-bit-shadow/sing-tun/blob/a5acba8dbb23/stack_go_engine.go)把同一套地址匹配和反射处理扩展到 UDP、ICMPv4 和 ICMPv6。iOS 客户端再将虚拟地址、TUN 回环列表和系统主机路由一起应用，用户打开开关即可使用，无需修改订阅。详见 [iOS 本地回环](#ios-本地回环)。
+
+### 本项目接入的设备路径
+
+Apple 隧道扩展优先使用 utun 文件描述符。两种探测都失败时，配套客户端通过本地数据报套接字对桥接 PacketFlow，保留报文边界和地址族。主仓在关闭自动路由且显式启用 DNS 时仍向平台提供服务器地址。Android SFA 则补充了自动重定向的决策和启动日志，便于核对应用开关、配置文件和实际启动结果。
+
+[Apple 设备接管](KNOWLEDGE/releases/v0.1.60.md) · [分流 DNS 与 SFA 日志](KNOWLEDGE/releases/v0.1.64.md) · [平台配置](#使用与配置) · [直连卸载与转发边界](#哪些路径可以少复制一次)
 
 ## 协议如何共用一条网络路径
 
@@ -517,7 +491,7 @@ Shadowsocks 入站会把监听器的 `detour` 信息交给后续路由。转发�
 
 ### 0.1.25–0.1.42　统一设备数据面与跨端交付
 
-**[0.1.25](KNOWLEDGE/releases/v0.1.25.md) 把设备转发统一到 sing-tun 的 TCP/IP 栈。** 首版已默认走 Go 路径，0.1.3 的默认构建已去掉 `with_gvisor`。这一阶段弃用旧 `stack` 选择，模块图仍有 gVisor 间接依赖。同期重做 Forward NAT、UDP 映射和分片，扩展 MASQUE 端点与 tailcat，路由和 DNS 开始按服务器地址及搜索域识别网络。
+**[0.1.25](KNOWLEDGE/releases/v0.1.25.md) 把设备转发统一到 sing-tun 的 TCP/IP 栈。** 首版已默认走 Go 路径，0.1.3 的默认构建已去掉 `with_gvisor`。这一阶段弃用旧 `stack` 选择，模块图仍有 gVisor 间接依赖。同期接入上游 Forward NAT、UDP 映射和分片改动，扩展 MASQUE 端点与 tailcat，路由和 DNS 开始按服务器地址及搜索域识别网络。
 
 接下来从设备侧修正[跨接口交接](KNOWLEDGE/releases/v0.1.28.md)、[macOS 唤醒和双栈偏好](KNOWLEDGE/releases/v0.1.30.md)、[TUN 复位与 kTLS 尾部交付](KNOWLEDGE/releases/v0.1.31.md)，并让[端点自己的隧道地址](KNOWLEDGE/releases/v0.1.32.md)能由本地网络栈处理。这样，切网后的数据包才会真正走到新接口。
 
@@ -922,7 +896,7 @@ IKEv2 需编入 `with_ikev2`。MASQUE 客户端另支持静态 `address`、`prot
 <details>
 <summary><strong>平台与 TUN</strong> · Android Root、Linux 多队列及 iOS 本地回环</summary>
 
-**Linux 多队列**使用 `multi_queue`，需要 Linux 原生 TUN 和默认 Go 栈。使用平台接口或传入现成的 `file_descriptor` 时不能开启多队列。现成文件描述符也不能与 `auto_redirect` 一起使用。
+**Linux 多队列**沿用上游的 `multi_queue`，需要 Linux 原生 TUN 和默认 Go 栈。使用平台接口或传入现成的 `file_descriptor` 时不能开启多队列。现成文件描述符也不能与 `auto_redirect` 一起使用。
 
 **Android 自动重定向**由 SFA 提供 Root 开关。应用提供覆盖值时以开关为准，启用还要求 `auto_route: true`。在 Info 日志中查找 `auto_redirect decision` 可核对覆盖前后的值，`auto_redirect started` 则说明重定向已经启动。
 
@@ -988,7 +962,7 @@ IKEv2 需编入 `with_ikev2`。MASQUE 客户端另支持静态 `address`、`prot
 
 - **协议看未读数据。** 例如 Mieru 独占底层连接时，接收预算统计还没交给应用的明文有效载荷。这个数字不包含底层数组尚未使用的容量。
 - **转发看实际持有的缓冲。** 上行和下行分别计算。普通复制可能只持有一个增长后的缓冲，批量读取则可能要等写入方交付整批才能归还。扩容前要把这一方向同时持有的缓冲都算进去。
-- **设备看排队字节。** [UDP NAT 和内存型 TUN 的队列预算](#空闲等待突发排队与峰值回收)分别约束会话、NAT 实例和设备。单会话的积压已经计入 NAT 总额，不能把这些上限相加当作进程内存上限。
+- **设备看排队字节。** [UDP NAT 和内存型 TUN 的队列预算](#udp-与内存设备如何限制积压)分别约束会话、NAT 实例和设备。单会话的积压已经计入 NAT 总额，不能把这些上限相加当作进程内存上限。
 - **进程还要看实际驻留。** 空队列仍可能保留数组，已停止接收新请求的连接也可能还在排空。判断回收效果时需要结合 Go 堆、原生引擎、系统套接字与平台报告的实际占用。
 
 [接收与扩容预算](KNOWLEDGE/modules/receive-budget-and-memory-gate.md) · [创建准入](KNOWLEDGE/modules/resource-admission.md) · [排队、扩容与驻留](KNOWLEDGE/modules/buffer-ownership.md) · [规则集下载](docs/FORK-CONFIGURATION.md#共享-http-client-与规则集下载)
