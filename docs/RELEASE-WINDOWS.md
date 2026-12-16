@@ -4,6 +4,8 @@
 
 发布前先核对远端 `testing`、目标版本和本轮候选，再按第 3A 节取得该候选的发布批准。历史交接见[版本记录](releases/)，例如 [0.1.59 交接](releases/RELEASE-0.1.59-HANDOFF.md)。知识库基线用于查证过去的发布和验收范围，正式发布以本轮 preparation 确认的候选 SHA 为准。
 
+**正式发布包含本版知识刷新。** 发布执行人按[知识库刷新指引](../KNOWLEDGE/REFRESH.md#正式发布必做)从准备阶段持续记录到第 5 节交接，无需另行发起刷新任务。发布批准、构建和分发仍按本文执行。
+
 ## 1. 锁定本轮候选
 
 从 [调查基线](RELEASE-PLAYBOOK.md) 查旧事故和证据。每次记录本轮 Git SHA、对照基线和观察时间。检查基线到目标提交的 workflow、发布脚本、依赖声明、客户端 gitlink 与产物差异。当前构建入口见 [Kernel release](../.github/workflows/kernel-release.yml)，公开资产契约见 [release-artifacts.sh](../scripts/ci/release-artifacts.sh)。以候选源码为准。
@@ -11,6 +13,7 @@
 **版本占用与跳号。** 冻结前按远端正式 tag、GitHub Release（含草稿与预发布）、审批 ref、已保留候选与在途发布记录核定目标版本；目标号已被占用时**顺延到下一个未占用号**，并在交接里记录原因。原有 tag、Release 与制品一律保留，不覆盖、不复用。占用判断与冻结使用同一个读回入口，三条命令都要写全参数：`git -C <主仓> ls-remote --tags origin`、`gh release list -R Piggy-Cat-bit-shadow/JiejieBox --json tagName,isDraft,isPrerelease`、`git -C <主仓> ls-remote --tags origin 'refs/tags/release-approval/*'`。最后一条**不能省 `origin`**：`git ls-remote 'refs/tags/release-approval/*'` 会把 pattern 当成仓库路径，直接 `fatal: ... does not appear to be a git repository`（退出 128），看起来像"没有记录"。三者任一命中即视为占用。
 
 - 核对主仓 `testing` 上的 `release/JIEJIE_VERSION`，确认目标版本的远端 tag 与 Release 尚未占用。版本已正确时直接准备候选，需要改版本时才更新该文件并提交到 `testing`。Release preparation 会按实际依赖生成 `release/source-lock.json`。
+- **准备版本知识页。** 按[版本页模板](../KNOWLEDGE/releases/TEMPLATE.md)从上一正式版对比到候选，冻结后固定 SHA。逐仓核对主仓、实际消费的依赖和客户端，列出受影响模块、默认值和升级风险。草稿与正式索引分开，换候选时重新核对。
 - **提前准备面向读者的版本说明。** `.github/RELEASE_NOTES.md` 按现有自动发布契约保持空文件，但这不代表公开 Release 页面应一直空白。按根目录 `CHANGELOG.md` 的既有排版起草本版内容；正式构建通过、附件公开并回读后，把同一版说明写入 `CHANGELOG.md` 和 GitHub Release 正文。发布后的文档提交不移动已冻结 tag。
 - 对照 `release/dependencies.json` 声明的消费分支和策略，核对根和 test 模块、Apple/Android/Desktop gitlink、嵌套 dashboard 及 Cronet native provenance。Cronet 的 Go 模块和原生库对照发布分支 `go`，源码分支 `main` 用于追溯上游输入。按 `update`、`controlled`、`report` 策略处理差异，记录采用或保留理由。dashboard 更新先进入 Desktop，再冻结主仓。Cronet 原生库更新走受控重建和字节校验。
 - **核对 pin 的执行证据。** `release/source-lock.json` 证明冻结版本与源码一致；`release/pin-runs.json` 记录真实成功运行所覆盖的 pin 集合、分支头观察和未覆盖项。在候选上运行 `python scripts/ci/check-pin-runs.py`，核对 run ID、`head_sha`、结果与该 run 提交内的 source lock。浅克隆可按脚本说明使用 `--fetch-missing`。若 preparation 前移 pin，旧 run 不自动覆盖新集合：先让新 pin 的构建和验证真实运行，按结果更新记录，再取得新候选的 Verify 和 Release contract 证据。不能借用旧 SHA 的绿色运行。
@@ -78,7 +81,8 @@ gh workflow run kernel-release.yml -R $repo --ref testing -f dry_run=false
 
 - 确认本次 run 的必需作业、stage 和 publish 均通过。产物与摘要校验由 Actions 完成。发布者只需在 GitHub 回读公开状态、tag 对应的提交、附件清单和发布正文。无需再次下载附件或在本地复算校验和。
 - **公开页面必须有本版更新说明。** 当前 `Kernel release` 自动创建的 Release 正文为空；附件验收后默认从 `CHANGELOG.md` 取当前版本的概述和各节内容，去掉日志自身的版本标题后写入 Release 正文。
-- **本轮（0.1.61 起）的例外：正文写字面值「略」。** 本版按顺序先完成发布事实与知识页，用户向日志留到全量重写；因此资产回读后把正文填成 `略` 并**读回非空**即可推进 TestFlight 与 Satelite。前置检查只要求正文**非空**，不要求它是完整日志；tag、`SHA256SUMS`、签名与正式消费者检查一项都不放宽。日后回填正文**只编辑文字**，保留已发布的 tag、资产与签名。
+- 回读正文与本版日志草稿逐段核对，不能仅检查非空或用「略」占位。按 [REFRESH §43.3](../KNOWLEDGE/REFRESH.md) 建立[发布事实块](../KNOWLEDGE/modules/ci-release.md)，用正式 tag 校准版本页和索引。下游待回读项标明状态，按第 4、4A 节继续分发，无需等待整份知识页定稿。
+
 - 暂时故障先检查产物与身份依赖，确认原成功产物可被新 attempt 合法消费后，才在同一 run 重跑失败 job；Apple 身份耦合按下一条处理。发布步骤中断时优先重跑 publish，使用已验证的 bundle。现有 draft 只补缺失的文件，若已有文件摘要不一致则停下调查。记录 queue、实际 job 时间和阶段间等待，按冻结至公开回读的墙钟时间衡量优化。
 - **Apple Libbox 尚未产出时，局部重跑须同时重建发布身份。** `resolve the Apple client source` 上传的 `apple-release.json` 和 Libbox manifest 都绑定 `run_attempt`。v0.1.46 在 runner 容量失败后仅重跑失败 job，沿用了 attempt 1 的身份，却构建 attempt 2 的库，因 `Libbox run_attempt differs from the frozen release` 被正确拒绝。此时不能继续只重跑 Libbox；须重跑整次 `Kernel release`，或使用已确认能把身份解析与全部 Apple 下游放在同一 attempt 的恢复入口。需要修改源码时仍按下一条重新冻结和完整构建，不改写身份文件或放宽校验。详见 [v0.1.46 交接记录](releases/RELEASE-0.1.46-HANDOFF.md)。
 - 需要改代码、pin 或工具时重新冻结并构建。若正式 tag 已指向不同提交，使用新版本。旧 tag 的历史恢复入口为 Release (tagged recovery)，按对应提交的工作流契约和产物来源恢复；该恢复入口不重新构建，要求同一提交已有成功的 self-sign 产物。缺少时先从同一 SHA 的 Apple client self-sign 入口取得产物，再运行恢复流程。这是历史恢复的前置条件，不是正常 `Kernel release` 的额外步骤。
@@ -171,6 +175,19 @@ bash scripts/ci/test-release-approval.sh          # 14 个拒绝用例，含绕�
 
 ## 5. 发布后文档收尾与耗时复盘
 
-内核公开后按第 3 节补写并回读本版 Release 正文，以便 TestFlight 开始。随后在产品分支补齐 `CHANGELOG.md`、交接记录和受影响的配置或知识库入口。交接按第 3、4、4A 节分别记录内核、Satelite 和两个平台的 TestFlight 状态、固定源码与证据。专题刷新沿用已审阅模块的基线范围。
+把以下结果写入 `docs/releases/RELEASE-<版本号>-HANDOFF.md`，在 `testing` 完成文档提交。即使某一发布面受阻，也先记录已经核实的部分。
+
+- [ ] 按第 3、4、4A 节核对内核、Satelite、iOS 和 macOS 的各自状态、固定源码、运行链接与回读时间。在[发布事实块](../KNOWLEDGE/modules/ci-release.md)记录证据，交接链接到本版小节。
+- [ ] 补齐[版本页与索引](../KNOWLEDGE/releases/README.md)，核对上一正式版、各仓覆盖、回退项、兼容性和状态统计。按[模块更新表](../KNOWLEDGE/REFRESH.md#本版变化应写到哪里)更新相关模块与入口，列出实际修改的文档和未核实项。无机制变化时记录核对依据。
+- [ ] 核对 `CHANGELOG.md` 与公开 Release 正文，分发进展变化时同步修订并回读。保留原有 tag、附件和签名。
+- [ ] 在有完整历史和本版 tag 的产品分支运行下列检查，记录结果、上游查询降级及 §28A.7 的人工复核结果。第一项检查知识入口和报告，第二项检查 tag 分类、前后版与页面身份。仍须人工核对发布资产、模块覆盖和实际消费的依赖。
+
+```powershell
+python scripts/ci/check-knowledge-facts.py
+python scripts/ci/check-release-pages.py
+git diff --check
+```
+
+交接分别报告发布结果和知识刷新结果。缺项写清证据缺口、复查命令和恢复步骤，补证后更新原记录。仅当已审阅范围满足刷新协议时才推进相应基线。
 
 每轮交接记录分别统计：开始准备至整轮验收的总墙钟时间、最终成功编排时间、失败构建与排队时间、人工排障与补证时间、内核完成后的 Satelite 时间。没有起点记录就写未知，不把最终成功 run 的时长当作整轮耗时。0.1.45 最终成功内核运行 28 分 17 秒，0.1.46 为 28 分 38 秒；用户经历的数小时还包含此前失败与重建，必须把可前置发现的缺陷转成上面的检查项。一次正式运行中途需要修代码时，先收集已暴露的其它独立失败，集中修复、复检、重冻，避免修一个就立刻重开整轮。

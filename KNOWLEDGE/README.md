@@ -1,11 +1,11 @@
 ## 开发入口（Development entry, 2026-12-15）
 
-这是 fork 的知识库入口。**第一屏只给四种身份**：读任何结论前，先确认它属于哪一档；混用这四档是本知识库
+这是 fork 的知识库入口。**先区分以下五项**：读任何结论前，先确认它属于哪一档；混用这四档是本知识库
 历史上最主要的错误来源。
 
 | 身份 | 当前值 | 说明 |
 | --- | --- | --- |
-| **公开版**（public release） | `v0.1.63` | 最新对外正式版：tag `v0.1.63`（annotated `ba41142171b7641970f71828f31ad49aec2c7490`）→ 剥离 `ef649d2e35351f9ab9c9df2f4b3eade875fa3431`，发布于 2026-12-15T20:08:09Z，11 项附件、无 DMG；正文按约定为「略」。上一版 `v0.1.62`。Satelite 同版发布、双 ABI 已回读；TestFlight 仅上传层成功（ASC 处理完成/内部测试组可用性未回读）。逐版索引与版本页见 [`releases/README.md`](releases/README.md)、[`releases/v0.1.63.md`](releases/v0.1.63.md) |
+| **公开版**（public release） | `v0.1.63` | 最新对外正式版：tag `v0.1.63`（annotated `ba41142171b7641970f71828f31ad49aec2c7490`）→ 剥离 `ef649d2e35351f9ab9c9df2f4b3eade875fa3431`，发布于 2026-12-15T20:08:09Z，11 项附件、无 DMG；初发时使用的占位正文已补为[完整日志](../CHANGELOG.md)。上一版 `v0.1.62`。Satelite 同版发布、双 ABI 已回读；TestFlight 仅上传层成功（ASC 处理完成/内部测试组可用性未回读）。逐版索引与版本页见 [`releases/README.md`](releases/README.md)、[`releases/v0.1.63.md`](releases/v0.1.63.md) |
 | **当前验收目标（快照）**（current acceptance target：本知识库正文描述的候选） | 版本 `0.1.63`（`release/JIEJIE_VERSION`）；内核 `testing@ef649d2e35351f9ab9c9df2f4b3eade875fa3431`、Android tag 树 `5f5ffb31572ee079e42468eb381487b559275f76`、Apple tag 树 `a81301467058ff33317c03090b39a3467e5e3bed` | **这一行是 v0.1.63 发布快照**（tag 树的坐标）。发布后在 `testing` 上继续维护提交（当前消费见下一行与 `BASELINE.md` 的 0.1.63 pin 表）；168 行内容完整性仍为 `CONTENT-COMPLETE=NO`。版本页见 [`releases/v0.1.63.md`](releases/v0.1.63.md) |
 | **树 tip 的当前消费**（不是快照） | **0.1.63 已发布**：Android `main@5f5ffb31572ee079e42468eb381487b559275f76`（0.1.63/751，value-type/连接查询 API，双 ABI AAR 锁指向内核 run `49602896318`/`49602916443`）、Apple `main@a81301467058ff33317c03090b39a3467e5e3bed`（sing-ffi SwiftPM `Frameworks/Libbox` + Perception/Swift 编译修复 + iOS SFI 修复；macOS build run `49612257828`、单测 `49614038141`、iOS 验证 `49622342608` 均通过）、Satelite `main@f316f164af87b26b6a8cfd337fd4b9f9a5a555bf`（0.1.63/75，coreCommit `ef649d2e3`，Release APK run `49636063993`）、Desktop `main@27b10746eced24458814d0bd39434f1c449a8d17`、dashboard `main@455285d09f7bd99a9e5ca8b7c1fc983a4b13cfdb` | 这一档随分支移动，**不属于**上面的发布快照；`BASELINE.md` 的 pin 表记录的就是这一档。内核与 Android/Apple/Satelite 已迁移到 sing-ffi（value types、批量连接事件、async LocalDNS）；Android/Satelite AAR provenance gate、Apple macOS/iOS Xcode 构建与单测、Satelite 发布 APK 与 TestFlight 上传（both，`202612152016`）已通过；真机行为未验。 |
 | **核验范围**（verified scope） | 五项内核判据（U10 / F12·F10 / H3-08 / R1-02 / F01）经独立复核通过；Android 双 ABI 装配与消费入口经定向复审通过 | 范围之外的一律按未验处理，见下 |
@@ -90,7 +90,7 @@ git grep -n -E '^## v0\.1\.(4[7-9]|5[0-9]) 发布事实' -- KNOWLEDGE/
 
 - 事实与规则：[ACCEPTANCE.md](ACCEPTANCE.md)、[INVARIANTS.md](INVARIANTS.md) —— 这两个文件在 2026-12-02 被修正过，
   但它们的**正文主体仍是 0.1.46 范围**，引用时注意其固定目标
-- 刷新流程：[REFRESH.md](REFRESH.md) —— 2026-12-02 更新，是「怎么做一次不撒谎的刷新」的操作指引
+- 刷新流程：[REFRESH.md](REFRESH.md)，正式发布见[本版刷新流程](REFRESH.md#正式发布必做)
 - 模块级结论：[modules/](modules/) 下的各模块，按各自固定目标计算增量
 - **未随 0.1.59 刷新**：[PROJECT.md](PROJECT.md)、[ARCHITECTURE.md](ARCHITECTURE.md)、[modules/README.md](modules/README.md) 仍固定在 **0.1.45 / `3032ca5` / 2026-11-13**；PROJECT/ARCHITECTURE 顶部已加 2026-12-02 的范围说明（0.1.48–0.1.59 生产增量未逐模块重审）。`modules/README.md` 是 `AGENTS.md` 规定的必读入口，读它时要记得它描述的是 0.1.45。
 
@@ -212,7 +212,7 @@ git grep -n -E '^## v0\.1\.(4[7-9]|5[0-9]) 发布事实' -- KNOWLEDGE/
 
 知识刷新是明确发起的维护工作：检查源码、Git、测试和 CI，更新受影响的知识，并在满足条件时
 推进基线。普通开发提交不要求同步修改知识库；使用者应根据 `BASELINE.md` 计算基线后的增量。
-需要刷新时，按 `REFRESH.md` 执行。
+每次[正式发布](../docs/RELEASE-WINDOWS.md)均按[本版刷新流程](REFRESH.md#正式发布必做)补齐版本页、发布事实、相关模块和入口。单独发起的全面刷新按 `REFRESH.md` 执行。
 
 **语言约定：** 正文使用简体中文；`file:line`、符号、测试名、命令、JSON 字段、SHA 和
 `VERIFIED_*` 等证据标签保持英文。标题写成“中文（English original）”，既方便中文阅读，也保留

@@ -11,6 +11,10 @@ same kernel tag without waiting for a separate request. Follow section 4A and th
 Use [TF 构建指引](docs/TESTFLIGHT-MAC.md) for local recovery.
 Use [release investigation](docs/RELEASE-PLAYBOOK.md) for dated evidence and past failures.
 Recheck the target's workflows and asset contract each time.
+Every formal release includes a [release-scoped knowledge refresh](KNOWLEDGE/REFRESH.md#正式发布必做).
+Draft the delta at freeze, reconcile it against the published tag, and complete the guide's
+section 5 checklist with the affected modules, release page, index, evidence and remaining gaps.
+Report release and knowledge coverage separately. Advance only baselines supported by review.
 
 ## Read this in order
 
@@ -78,14 +82,14 @@ convention?) and the relevant rows of `KNOWLEDGE/ACCEPTANCE.md` (how do I re-che
    refresh, including changes on a child branch that the parent has not yet consumed. Never confuse
    a local checkout or a moving child head with the parent-pinned revision.
 5. **Do not refresh the knowledge base as part of normal development.** A refresh is an explicit
-   maintenance operation: re-audit source, Git, tests and CI, update module provenance, then move the
-   baseline. A development commit needs no documentation edit.
+   maintenance operation: re-audit source, Git, tests and CI, update module provenance, then advance only
+   the baselines covered by that review. A development commit needs no documentation edit.
 6. **Do not cite a finding from `KNOWLEDGE/` as if it were a fresh measurement.** Every claim carries
    its evidence level. If you need a higher level, run the re-check command the module gives you.
 7. **Anything you cannot run is `BLOCKED_BY_ENVIRONMENT`, not `PASS`.** Say which command you could not
    run and what it would have proved.
 8. **`KNOWLEDGE/REFRESH.md` is the refresh protocol, not a task mode.** Normal development does not
-   update `KNOWLEDGE/` — rule 5 above. When a refresh has been explicitly requested, that document is
+   update `KNOWLEDGE/` — rule 5 above. For a formal release or an explicit refresh, that document is
    the procedure: baseline and delta, then provenance, invariants, evidence levels, the cross-file
    consistency pass, and the refresh report. Its §§36-38 give the large- and small-delta workflows, and
    a small delta should not be escalated into the full multi-agent one.
