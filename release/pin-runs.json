@@ -2587,12 +2587,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
       "branch": "main",
-      "tip": "1ed649ec063370f570e13a3189913fe603b2b6df",
-      "pin": "1ed649ec063370f570e13a3189913fe603b2b6df",
+      "tip": "7931887adec1e801a60a683a81c2e164f1cdf874",
+      "pin": "7931887adec1e801a60a683a81c2e164f1cdf874",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-16",
-      "note": "2026-12-16 Apple main is 1ed649e: 2285d4f fixes iPhone profile import (copy-mode picker, app-owned staging copy, sandbox-safe read helper), 05a423d restores Hako observe()/pendingSettingsPage, cf9453d repairs the audited Hako UI wiring; 4a7dc8e addresses Codex review findings (connection-generation latency tokens, expansion operation identity, staged import cleanup on exit/late staging; GroupActionStateTests); 1ed649e indexes task-scoped Apple KNOWLEDGE evidence and narrows the import mechanism to a device-pending hypothesis, with shared proxy/connection model compatibility recorded (no source change)."
+      "note": "2026-12-16 Apple main is 7931887: 2285d4f fixes iPhone profile import (copy-mode picker, app-owned staging copy, sandbox-safe read helper), 05a423d restores Hako observe()/pendingSettingsPage, cf9453d repairs audited Hako UI wiring; 4a7dc8e/72bf368/9ed67b2 address three Codex review rounds (latency-test connection generations, expansion operation identity and server-confirmed double-failure rollback, staged-import exit/save/swap cleanup and Create gating, GroupActionStateTests 5 tests, host staging 7 checks, gate 15/27); knowledge commits 422af46, 1ed649e, 13fd0dc and 7931887 record task-scoped evidence, the device-pending import hypothesis and shared model compatibility. Pushed and approved for final Actions."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
