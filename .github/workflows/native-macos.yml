@@ -1,6 +1,7 @@
 name: macOS native UoT contract
 
-# The Darwin profile's Naive UoT tests, run at a candidate BEFORE a release is approved.
+# The Darwin profile's release unit suite and Naive UoT native tests, run at a candidate BEFORE a
+# release is approved.
 #
 # # Why this workflow exists
 #
@@ -12,8 +13,10 @@ name: macOS native UoT contract
 # `stage`/`publish` as skipped only because those tests panicked, after an approval that had no way
 # to see them.
 #
-# This workflow closes that window cheaply: one macOS runner, one package, the two native UoT
-# cases, `-count=3` because they exercise a real engine and a timing-sensitive lifecycle. It builds
+# This workflow originally covered only `protocol/naive`'s two native UoT cases. The release build
+# also ran the full Darwin-tags unit package list (including `protocol/hysteria2`) inside
+# `client-macos.yml`, so a timing-sensitive unit test could first fail only after approval. The same
+# Mac job now runs that full release unit suite alongside the Naive UoT contract; it still builds
 # nothing else and publishes nothing.
 #
 # `release-approval.yml` requires a completed success of THIS workflow at the candidate, so an
@@ -45,16 +48,30 @@ jobs:
         run: ./scripts/ci/apple-runner.sh
 
   naive-uot:
-    name: Naive UoT native contract
+    name: Release macOS unit suite and Naive UoT contract
     needs: select-runner
     runs-on: ${{ fromJSON(needs.select-runner.outputs.runner) }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache: false
+      - name: release macOS unit suite (Darwin tags)
+        # Keep this package list in step with client-macos.yml's `unit tests (macOS tags)` step;
+        # scripts/ci/test-native-macos-release-gate.py compares the two lists and fails when they
+        # drift. This is the suite the formal release runs, so it must pass before approval.
+        run: |
+          set -euo pipefail
+          export GOOS=darwin GOARCH=arm64 CGO_ENABLED=1
+          echo "unit test target: $GOOS/$GOARCH CGO_ENABLED=$CGO_ENABLED (host: $(go env GOHOSTOS)/$(go env GOHOSTARCH))"
+          echo "tags: $(cat release/DEFAULT_BUILD_TAGS)"
+          go test -tags "$(cat release/DEFAULT_BUILD_TAGS)" -count=1 -timeout 25m \
+            ./option ./transport/... ./protocol/... ./common/httpclient ./common/tls \
+            ./common/trafficclass ./common/trafficsched \
+            ./include ./route ./adapter/... ./dns/... ./service/... ./experimental/clashmode
+          echo "PASS: release macOS unit suite under the Darwin tags"
       - name: the UoT write contract under the shipped Darwin profile
         run: |
           set -euo pipefail

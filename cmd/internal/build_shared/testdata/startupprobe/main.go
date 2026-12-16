@@ -291,6 +291,9 @@ type phaseReading struct {
 	Created       uint64  `json:"goroutines_created"`
 	CPUSeconds    float64 `json:"cpu_seconds_used"`
 	WallMicros    int64   `json:"wall_micros"`
+	// StackDump is filled only when the bounded retirement wait gives up, so a failing run
+	// carries the stacks that explain which workers are still parked.
+	StackDump string `json:"goroutine_stacks,omitempty"`
 }
 
 type stackReport struct {
@@ -371,7 +374,14 @@ func runStack(header reportHeader, primeCount, waveCount, depth int, deepWave bo
 				}()
 			}
 			group.Wait()
-			report.ChurnReadings = append(report.ChurnReadings, readPhase(time.Since(waveStart).Microseconds()))
+			// WaitGroup.Wait returns after Done is called, but the worker goroutines can still be
+			// finishing their exit path. Give them a bounded window to retire before taking the
+			// wave's post-run snapshot so the snapshot measures steady state, not the scheduling
+			// tail. Creation counts and the progress checks remain exact.
+			retireStacks := waitForChurnRetirement(16, 2*time.Second)
+			phase := readPhase(time.Since(waveStart).Microseconds())
+			phase.StackDump = retireStacks
+			report.ChurnReadings = append(report.ChurnReadings, phase)
 		}
 	} else {
 		release := make(chan struct{})
@@ -400,11 +410,32 @@ func runStack(header reportHeader, primeCount, waveCount, depth int, deepWave bo
 		afterWave := readPhase(0)
 		report.AfterWave = &afterWave
 	}
+	var afterGCStacks string
+	if churnWaves > 0 {
+		afterGCStacks = waitForChurnRetirement(16, 2*time.Second)
+	}
 	gcStart := time.Now()
 	runtime.GC()
 	report.AfterGC = readPhase(time.Since(gcStart).Microseconds())
+	report.AfterGC.StackDump = afterGCStacks
 	report.HeapProfileSamples = heapProfileSampleCount()
 	emit(report)
+}
+
+// waitForChurnRetirement lets workers finish their exit path after WaitGroup.Wait before a churn
+// snapshot. It returns a goroutine stack dump only when the bounded wait expires with the count
+// still above the caller's limit, so a persistent worker remains a failure with diagnostic data.
+func waitForChurnRetirement(limit int, timeout time.Duration) string {
+	deadline := time.Now().Add(timeout)
+	for runtime.NumGoroutine() > limit && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if runtime.NumGoroutine() <= limit {
+		return ""
+	}
+	buffer := make([]byte, 1<<20)
+	n := runtime.Stack(buffer, true)
+	return string(buffer[:n])
 }
 
 func readPhase(wallMicros int64) phaseReading {

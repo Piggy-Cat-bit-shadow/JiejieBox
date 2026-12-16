@@ -48,6 +48,7 @@ type probePhase struct {
 	Created       uint64  `json:"goroutines_created"`
 	CPUSeconds    float64 `json:"cpu_seconds_used"`
 	WallMicros    int64   `json:"wall_micros"`
+	StackDump     string  `json:"goroutine_stacks,omitempty"`
 }
 
 type rateProbeReport struct {
@@ -451,12 +452,13 @@ func TestLowGOMAXPROCSChurnCompletes(t *testing.T) {
 				}
 				previousCreated = reading.Created
 				if reading.NumGoroutines > 16 {
-					t.Fatalf("P=%d wave %d: %d goroutines are still alive after the wave exited; a goroutine could not retire",
-						procs, waveIndex, reading.NumGoroutines)
+					t.Fatalf("P=%d wave %d: %d goroutines are still alive after the wave exited and the bounded retirement wait;\n%s",
+						procs, waveIndex, reading.NumGoroutines, reading.StackDump)
 				}
 			}
 			if report.AfterGC.NumGoroutines > 16 {
-				t.Fatalf("P=%d: %d goroutines survived the final GC", procs, report.AfterGC.NumGoroutines)
+				t.Fatalf("P=%d: %d goroutines survived the final GC and the bounded retirement wait;\n%s",
+					procs, report.AfterGC.NumGoroutines, report.AfterGC.StackDump)
 			}
 			walls = append(walls, report.AfterGC.WallMicros)
 		}

@@ -204,6 +204,12 @@ func TestTheH2ConnectGoAwayDrainsTheTunnelAndANewTunnelGetsANewConnection(t *tes
 	replacement.StartTLS()
 	t.Cleanup(replacement.Close)
 
+	// Shutdown closes the old listener and starts GOAWAY; rebinding the address only proves the
+	// listener was released. Wait until the client has actually observed the draining state before
+	// the second dial, otherwise reusing the old connection is a legal timing outcome rather than
+	// an assertion about which connection carries the new tunnel.
+	awaitHTTP2GoAwayObserved(t, client)
+
 	// The new tunnel is dialled while the accepted one is STILL OPEN. Its old listener is closed, so
 	// success here means the client did not reuse the GOAWAY'd connection: that is the observation.
 	fresh, err := client.DialContext(context.Background(), "tcp", testDestination())

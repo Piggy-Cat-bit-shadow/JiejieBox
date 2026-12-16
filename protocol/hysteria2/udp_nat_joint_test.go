@@ -156,6 +156,10 @@ func TestNATFirstDatagramFollowsTheAdmissionVerdict(t *testing.T) {
 	require.Eventually(t, func() bool { return len(handler.records()) == 1 }, 5*time.Second, 20*time.Millisecond,
 		"the NAT did not deliver a first datagram on the admitted path")
 	require.Equal(t, []string{"marker-normal"}, handler.records())
+	// The NAT records the marker when WriteTo returns; the echo server records it on its own
+	// receive path. Wait for the server-side observation before comparing it.
+	require.Eventually(t, func() bool { return len(echoHandler.records()) == 1 }, 5*time.Second, 20*time.Millisecond,
+		"the admitted flow's first datagram never reached the server")
 	require.Equal(t, []string{"marker-normal"}, echoHandler.records(),
 		"the first datagram must reach the server from the NAT entry, not only be read locally")
 
@@ -195,6 +199,8 @@ func TestNATFirstDatagramFollowsTheAdmissionVerdict(t *testing.T) {
 	require.Eventually(t, func() bool { return len(handler.records()) == 2 }, 5*time.Second, 20*time.Millisecond,
 		"the recovered flow's first datagram never reached the handler")
 	require.Equal(t, []string{"marker-normal", "marker-recovered"}, handler.records())
+	require.Eventually(t, func() bool { return len(echoHandler.records()) == 2 }, 5*time.Second, 20*time.Millisecond,
+		"the recovered flow's first datagram never reached the server")
 	require.Equal(t, []string{"marker-normal", "marker-recovered"}, echoHandler.records(),
 		"the refused flow's marker must never reach the server, and the recovered flow's must")
 
