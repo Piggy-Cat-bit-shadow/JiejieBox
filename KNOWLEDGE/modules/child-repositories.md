@@ -19,7 +19,7 @@ v0.1.64 最终 pin 以 `v0.1.64^{}` 的锁回读为准。
 | `github.com/enfein/mieru/v3` | `Piggy-Cat-bit-shadow/mieru` | `5f60842f44d4`（未动） |
 | `github.com/sagernet/cronet-go` | `Piggy-Cat-bit-shadow/cronet-go` | `956013155a1e`（controlled，未动） |
 | `github.com/sagernet/cronet-go/all` | `Piggy-Cat-bit-shadow/cronet-go` | `956013155a1e`（未动） |
-| `clients/apple` | `Piggy-Cat-bit-shadow/sing-box-for-apple` | `05a423d4a8442f4c884d17b0ea7490f040f8b3bd` |
+| `clients/apple` | `Piggy-Cat-bit-shadow/sing-box-for-apple` | `cf9453dbfea9aea6386857141a94978040b28fd7` |
 | `clients/android` | `Piggy-Cat-bit-shadow/sing-box-for-android` | `368b651032445216d7258f48e69d2cd132d9882a` |
 | `clients/desktop` | `Piggy-Cat-bit-shadow/sing-box-for-desktop` | `27b10746eced24458814d0bd39434f1c449a8d17`（未动） |
 
@@ -30,7 +30,10 @@ v0.1.64 最终 pin 以 `v0.1.64^{}` 的锁回读为准。
   配置导入（`HakoNewProfileMenuView`/`HakoNewProfileView` 改用 `UIDocumentPickerViewController(asCopy: true)`，
   暂存沙盒副本并按沙盒/外部 URL 分流读取），`05a423d` 恢复 `HakoConnectionListView` 的
   `ConnectionDataModel.observe()` `.task`（连接页不再永久加载）以及 `HakoPhoneRootView` 的
-  `pendingSettingsPage` 路由环境；编译/真机证据以本专项台账为准。
+  `pendingSettingsPage` 路由环境，`cf9453d` 吸收全面 Hako UI 审计修复（远程导入呈现、远程控制首页、
+  iOS 15–25 配置添加、Home 卡片刷新、代理门禁与冷启动重载、日志导出/搜索、终端加载与主题、
+  Ghostty 符号栏、Taildrop 单弹窗、On Demand 移动/删除/校验、Activity/Proxies 断连与乐观状态回滚、
+  Hang 报告元数据、只读 USB/IP 页脚）；编译/真机证据以本专项台账为准。
 - **Android**：`5f5ffb3` → `368b651`，核心修复是 `d34824b` 按 core `Identity()` 维护监听者
   注册表（租约保护发布、已存/临时 wrapper 各释放一次，纯 JVM 回归）；随后 0.1.64 版本提交
   `368b651` 将 `VERSION_NAME=0.1.64`/`VERSION_CODE=752` 与 AAR 锁绑定到内核 `c08c451f1`
