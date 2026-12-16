@@ -176,6 +176,11 @@ type ConnectionOwner struct {
 }
 
 type InterfaceUpdateListener interface {
+	// Identity is the stable identity of this registration, not of the callback receiver.
+	// StartDefaultInterfaceMonitor and the matching CloseDefaultInterfaceMonitor receive the same
+	// value even though the host gets a fresh object wrapper on each FFI crossing. A platform can
+	// therefore key registrations by this value instead of by wrapper identity.
+	Identity() int64
 	UpdateDefaultInterface(interfaceName string, interfaceIndex int32, isExpensive bool, isConstrained bool)
 	UpdateNetworkPath(networkPath string)
 }

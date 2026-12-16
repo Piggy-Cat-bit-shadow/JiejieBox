@@ -1,6 +1,8 @@
 package libbox
 
 import (
+	"sync/atomic"
+
 	tun "github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common/control"
 	E "github.com/sagernet/sing/common/exceptions"
@@ -10,8 +12,26 @@ import (
 
 var (
 	_ tun.DefaultInterfaceMonitor = (*platformDefaultInterfaceMonitor)(nil)
-	_ InterfaceUpdateListener     = (*platformDefaultInterfaceMonitor)(nil)
+	_ InterfaceUpdateListener     = (*interfaceUpdateListenerRegistration)(nil)
 )
+
+// interfaceUpdateListenerIdentity numbers every effective registration. A process can host more
+// than one Box at once, so the number must be unique across monitors, not only within one monitor.
+var interfaceUpdateListenerIdentity atomic.Int64
+
+// interfaceUpdateListenerRegistration is the object handed to the host for one Start and its
+// matching Close. The host creates a new object wrapper for each FFI crossing, so the registration
+// itself carries the value both wrappers can return. Embedding the monitor keeps callback dispatch
+// on the monitor's existing closed fences, while the explicit identity stays frozen even if the
+// same monitor is later started again.
+type interfaceUpdateListenerRegistration struct {
+	*platformDefaultInterfaceMonitor
+	identity int64
+}
+
+func (r *interfaceUpdateListenerRegistration) Identity() int64 {
+	return r.identity
+}
 
 // interfaceRefresher is the list-only half of NetworkManager.UpdateInterfaces.
 //
@@ -56,10 +76,22 @@ type platformDefaultInterfaceMonitor struct {
 	//
 	// Guarded by `defaultInterfaceAccess`, which already guards the field this protects.
 	closed bool
+
+	// registration is the listener object handed to the host by the latest Start. Close passes the
+	// object back so the host can release exactly the wrapper it registered. Guarded by
+	// defaultInterfaceAccess.
+	registration *interfaceUpdateListenerRegistration
 }
 
 func (m *platformDefaultInterfaceMonitor) Start() error {
-	return m.iif.StartDefaultInterfaceMonitor(m)
+	registration := &interfaceUpdateListenerRegistration{
+		platformDefaultInterfaceMonitor: m,
+		identity:                        interfaceUpdateListenerIdentity.Add(1),
+	}
+	m.defaultInterfaceAccess.Lock()
+	m.registration = registration
+	m.defaultInterfaceAccess.Unlock()
+	return m.iif.StartDefaultInterfaceMonitor(registration)
 }
 
 func (m *platformDefaultInterfaceMonitor) Close() error {
@@ -68,8 +100,19 @@ func (m *platformDefaultInterfaceMonitor) Close() error {
 	// `closed` field for what the missing fence cost.
 	m.defaultInterfaceAccess.Lock()
 	m.closed = true
+	registration := m.registration
 	m.defaultInterfaceAccess.Unlock()
-	return m.iif.CloseDefaultInterfaceMonitor(m)
+	if registration == nil {
+		// A monitor that was closed without Start still preserves the old non-nil listener shape.
+		registration = &interfaceUpdateListenerRegistration{
+			platformDefaultInterfaceMonitor: m,
+			identity:                        interfaceUpdateListenerIdentity.Add(1),
+		}
+		m.defaultInterfaceAccess.Lock()
+		m.registration = registration
+		m.defaultInterfaceAccess.Unlock()
+	}
+	return m.iif.CloseDefaultInterfaceMonitor(registration)
 }
 
 func (m *platformDefaultInterfaceMonitor) DefaultInterface() *control.Interface {
