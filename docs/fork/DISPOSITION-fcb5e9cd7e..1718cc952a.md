@@ -29,8 +29,9 @@ ledger written for one range cannot validate a merge that claims another.
 >
 > **2026-12-17 re-measure at the merged candidate tree `2613abef4b0de8b3ab0735d444090b3044c6cb50`**:
 > after resolving the 290-path merge and converging `go build ./...`, the bounded
-> measurement was repeated on the merged tree: MATCHED-H 21, MATCHED-R 10,
-> DEFERRED-PIN-CHAIN 26, UNVERIFIED 128. **CONTENT-COMPLETE is NO.** Rows marked
+> measurement was repeated on the merged tree: MATCHED-H 20, MATCHED-R 10,
+> FORK-KEPT 1, DEFERRED-PIN-CHAIN 26, UNVERIFIED 128 (after ABSORB-20261217-02:
+> ffc0b27608 restored the fork's dedicated-user systemd policy). **CONTENT-COMPLETE is NO.** Rows marked
 > UNVERIFIED are exactly that: the upstream text is carried but the behavioural
 > reconciliation has not been proven; upstream behaviours deliberately not absorbed
 > (fork-architecture choices) are tracked in the live ledger, not claimed here.
@@ -40,8 +41,9 @@ ledger written for one range cannot validate a merge that claims another.
 
 | Category | Count |
 | --- | --- |
-| `MATCHED-H` | 21 |
+| `MATCHED-H` | 20 |
 | `MATCHED-R` | 10 |
+| `FORK-KEPT` | 1 |
 | `DEFERRED-PIN-CHAIN` | 26 |
 | `UNVERIFIED` | 128 |
 
@@ -142,7 +144,7 @@ the summary is a census of categories, and an extra row would be read as a categ
 | `8925f00d1a3c3a81cc1913951d52868ee11fed76` | Rework forward NAT with UDP mapping and fragment support | `UNVERIFIED` | UNVERIFIED: carried 543/558 lines on `common/kernelports/pool.go`, `common/kernelports/pool_darwin.go`, `common/kernelports/pool_linux.go` @2613abef4b; no absorbed-lineage counterpart for this patch, so there is no landing commit to cite; needs a behavioural check against the fork's own implementation before this row can be called matched |
 | `ac6bdb21646d49ce0670b2b71d7191bfb8479cc0` | Remove unused DNS search expansion | `UNVERIFIED` | UNVERIFIED: carried 158/203 lines on `dns/transport/dhcp/dhcp_shared.go`, `dns/transport/exchange_strategy.go`, `dns/transport/local/local.go` @2613abef4b; no absorbed-lineage counterpart for this patch, so there is no landing commit to cite; needs a behavioural check against the fork's own implementation before this row can be called matched |
 | `2b53fcbb4341b945b0cebd935f6d9f81f5c9fc9f` | Apply backpressure to masque inbound packets | `UNVERIFIED` | UNVERIFIED: carried 30/42 lines on `protocol/masque/client.go`, `protocol/masque/server.go`, `transport/device/device.go` @2613abef4b; no absorbed-lineage counterpart for this patch, so there is no landing commit to cite; needs a behavioural check against the fork's own implementation before this row can be called matched |
-| `ffc0b27608e1ec8dd16fad5c4dd743c9f7974af9` | Run systemd service as root | `MATCHED-H` | STILL-PRESENT: reverse-apply ok on `.fpm_pacman`, `.fpm_systemd`, `release/config/sing-box-split-dns.xml` @2613abef4b; fork=none; pid=ca7a14521795 |
+| `ffc0b27608e1ec8dd16fad5c4dd743c9f7974af9` | Run systemd service as root | `FORK-KEPT` | FORK-KEPT (ABSORB-20261217-02): upstream removes the dedicated sing-box user, CapabilityBoundingSet/AmbientCapabilities, sysusers account, scoped polkit rule and scoped split-DNS policy. Restored all 9 fork files from `0ddee1af69` (release/config/sing-box.service, sing-box@.service, sing-box.sysusers, sing-box.rules, sing-box-split-dns.xml, sing-box.postinst, release/local/sing-box.service, .fpm_systemd, .fpm_pacman). Evidence: `go test ./release/config` PASS (TestPackagedServiceKeepsLeastPrivilege) on the restored tree; dedicated-user design retained per ABSORB-20261217-01/02. |
 | `3ca02dd2b6c37233de44933f250ac5ae773d6fad` | Remove local replace from test module | `UNVERIFIED` | UNVERIFIED: prior mechanical verdict was REWRITTEN-EQUIVALENT but no rewrite commit and in-tree anchor could be named (rewrite=none); carried 2/2 added lines and 1/1 removed lines on `test/go.mod`, `test/go.sum` @2613abef4b; needs a behavioural check before it can be called matched |
 | `9632dafd699bf01216d19268ed3d611770d1c2d7` | Remove stale workflow | `MATCHED-H` | STILL-PRESENT: reverse-apply ok on `.github/workflows/stale.yml` @2613abef4b; fork=none; pid=e48ec8577c1e |
 | `5641404654b4c9469a16d98a4679dc9d94646357` | Forward endpoint local flows to tun | `UNVERIFIED` | UNVERIFIED: carried 175/235 lines on `adapter/host.go`, `adapter/network.go`, `adapter/router.go` @2613abef4b; no absorbed-lineage counterpart for this patch, so there is no landing commit to cite; needs a behavioural check against the fork's own implementation before this row can be called matched |
