@@ -1032,12 +1032,11 @@ func (b *responseBodyWithOwner) Close() error {
 }
 
 func (t *http3FallbackTransport) h2FallbackRoundTrip(request *http.Request) (*http.Response, error) {
-	// Every HTTP/2 leg passes through here, including the ones that are reached without an HTTP/3
-	// attempt having failed (a live verdict sends the request straight here, and a retry after a sent
-	// attempt clones and calls this). A shutdown therefore has to be refused at THIS point: the
-	// per-branch guards cover the branches they sit in, and a new branch added later would silently
-	// inherit the old behaviour. Body ownership stays with the callers, which know whether the
-	// attempt reached a transport at all.
+	// Every HTTP/2 leg from the HTTP/3 decision, attempt, retry and race paths passes through here,
+	// including a live verdict and a retry after a sent attempt; the non-HTTPS/HTTP1 early branch
+	// keeps its own guard. A shutdown must be refused at THIS point so a new branch cannot inherit
+	// the old behaviour. Body ownership stays with callers except the closed branch below, which
+	// releases a body that no transport has read.
 	//
 	if t.closed.Load() {
 		// A Close can land after the caller's own closed check. Every caller reaches this choke

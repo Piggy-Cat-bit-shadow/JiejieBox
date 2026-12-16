@@ -188,7 +188,7 @@ func TestAutoRedirectDecisionReportsWhyTheModeIsOff(t *testing.T) {
 			autoRoute:       true,
 			override:        false,
 			wantEffective:   false,
-			wantMessage:     "auto_redirect: disabled (profile auto_redirect=true, auto_route=true, platform override auto_redirect=false)",
+			wantMessage:     "auto_redirect decision: effective=false (profile auto_redirect=true, auto_route=true, platform override auto_redirect=false)",
 		},
 		{
 			name:            "both request it",
@@ -196,7 +196,7 @@ func TestAutoRedirectDecisionReportsWhyTheModeIsOff(t *testing.T) {
 			autoRoute:       true,
 			override:        true,
 			wantEffective:   true,
-			wantMessage:     "auto_redirect: enabled (profile and platform override agree: auto_redirect=true, auto_route=true)",
+			wantMessage:     "auto_redirect decision: effective=true (profile auto_redirect=true, auto_route=true, platform override auto_redirect=true)",
 		},
 		{
 			name:            "platform override enables it without the profile field",
@@ -204,7 +204,7 @@ func TestAutoRedirectDecisionReportsWhyTheModeIsOff(t *testing.T) {
 			autoRoute:       true,
 			override:        true,
 			wantEffective:   true,
-			wantMessage:     "auto_redirect: enabled (platform override auto_redirect=true, auto_route=true)",
+			wantMessage:     "auto_redirect decision: effective=true (profile auto_redirect=false, auto_route=true, platform override auto_redirect=true)",
 		},
 		{
 			name:            "override requests it but auto_route is false",
@@ -212,7 +212,7 @@ func TestAutoRedirectDecisionReportsWhyTheModeIsOff(t *testing.T) {
 			autoRoute:       false,
 			override:        true,
 			wantEffective:   false,
-			wantMessage:     "auto_redirect: disabled (profile auto_redirect=true, auto_route=false, platform override auto_redirect=true)",
+			wantMessage:     "auto_redirect decision: effective=false (profile auto_redirect=true, auto_route=false, platform override auto_redirect=true)",
 		},
 		{
 			name:            "neither asks for it",
@@ -255,15 +255,37 @@ func TestAutoRedirectDecisionReportsWhyTheModeIsOff(t *testing.T) {
 func TestAutoRedirectDecisionWithoutOverridesReportsProfileState(t *testing.T) {
 	t.Parallel()
 	// No override set: the profile's own field is the effective answer. This is the shape an
-	// embedder that does not drive the Android switch (or a preview) sees.
-	decision := tunAutoRedirectDecision{
-		TUNFound:              true,
-		ProfileAutoRedirect:   true,
-		AutoRoute:             true,
-		EffectiveAutoRedirect: true,
-	}
-	if message := decision.message(); message != "auto_redirect: enabled by profile (profile auto_redirect=true, auto_route=true)" {
-		t.Fatalf("unexpected message: %q", message)
+	// embedder that does not drive the Android switch (or a preview) sees. Auto_route is part of
+	// the answer: with auto_route=false the TUN constructor rejects auto_redirect, and the message
+	// must not claim the opposite.
+	for _, testCase := range []struct {
+		name        string
+		autoRoute   bool
+		wantMessage string
+	}{
+		{
+			name:        "auto_route true",
+			autoRoute:   true,
+			wantMessage: "auto_redirect decision: effective=true (profile auto_redirect=true, auto_route=true, no platform override)",
+		},
+		{
+			name:        "auto_route false",
+			autoRoute:   false,
+			wantMessage: "auto_redirect decision: invalid (profile auto_redirect=true, auto_route=false, no platform override; TUN construction rejects auto_redirect without auto_route)",
+		},
+	} {
+		testCase := testCase
+		t.Run(testCase.name, func(t *testing.T) {
+			decision := tunAutoRedirectDecision{
+				TUNFound:              true,
+				ProfileAutoRedirect:   true,
+				AutoRoute:             testCase.autoRoute,
+				EffectiveAutoRedirect: true,
+			}
+			if message := decision.message(); message != testCase.wantMessage {
+				t.Fatalf("unexpected message: %q", message)
+			}
+		})
 	}
 }
 
@@ -274,7 +296,7 @@ func TestAutoRedirectDecisionReportsAnOverrideWithoutATUN(t *testing.T) {
 	if decision.TUNFound {
 		t.Fatal("an override without a TUN must not claim to have patched one")
 	}
-	if message := decision.message(); message != "auto_redirect: ignored (platform override auto_redirect=true, but the profile has no TUN inbound)" {
+	if message := decision.message(); message != "auto_redirect decision: ignored (platform override auto_redirect=true, but the profile has no TUN inbound)" {
 		t.Fatalf("unexpected message: %q", message)
 	}
 }
@@ -305,7 +327,33 @@ func TestEffectiveOptionsReportTheProfileAndOverrideDecision(t *testing.T) {
 		!decision.OverrideAutoRedirect || !decision.EffectiveAutoRedirect {
 		t.Fatalf("effective auto_redirect decision did not preserve both inputs: %+v", decision)
 	}
-	if message := decision.message(); message != "auto_redirect: enabled (profile and platform override agree: auto_redirect=true, auto_route=true)" {
+	if message := decision.message(); message != "auto_redirect decision: effective=true (profile auto_redirect=true, auto_route=true, platform override auto_redirect=true)" {
+		t.Fatalf("unexpected message: %q", message)
+	}
+}
+
+func TestEffectiveOptionsWithoutOverrideDoNotClaimAutoRoute(t *testing.T) {
+	ctx := crossSystemContext(t, t.TempDir(), nil)
+	started := &StartedService{ctx: ctx}
+	profile := `{
+	  "inbounds": [{
+	    "type": "tun",
+	    "tag": "tun",
+	    "auto_route": false,
+	    "auto_redirect": true,
+	    "address": ["172.19.0.1/30"]
+	  }],
+	  "outbounds": [{"type": "direct", "tag": "direct"}]
+	}`
+
+	_, decision, err := started.parseEffectiveOptionsWithAutoRedirect(ctx, profile, nil)
+	if err != nil {
+		t.Fatalf("parse effective options: %v", err)
+	}
+	if decision.AutoRoute || !decision.ProfileAutoRedirect {
+		t.Fatalf("decision did not preserve profile fields: %+v", decision)
+	}
+	if message := decision.message(); message != "auto_redirect decision: invalid (profile auto_redirect=true, auto_route=false, no platform override; TUN construction rejects auto_redirect without auto_route)" {
 		t.Fatalf("unexpected message: %q", message)
 	}
 }

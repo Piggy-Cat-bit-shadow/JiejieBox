@@ -129,28 +129,31 @@ type tunAutoRedirectDecision struct {
 func (d tunAutoRedirectDecision) message() string {
 	if !d.TUNFound {
 		if d.OverrideProvided && d.OverrideAutoRedirect {
-			return "auto_redirect: ignored (platform override auto_redirect=true, but the profile has no TUN inbound)"
+			return "auto_redirect decision: ignored (platform override auto_redirect=true, but the profile has no TUN inbound)"
 		}
 		return ""
 	}
 	if d.EffectiveAutoRedirect {
 		if d.OverrideProvided && d.OverrideAutoRedirect {
 			if d.ProfileAutoRedirect {
-				return "auto_redirect: enabled (profile and platform override agree: auto_redirect=true, auto_route=true)"
+				return "auto_redirect decision: effective=true (profile auto_redirect=true, auto_route=true, platform override auto_redirect=true)"
 			}
-			return "auto_redirect: enabled (platform override auto_redirect=true, auto_route=true)"
+			return "auto_redirect decision: effective=true (profile auto_redirect=false, auto_route=true, platform override auto_redirect=true)"
 		}
-		return "auto_redirect: enabled by profile (profile auto_redirect=true, auto_route=true)"
+		if d.AutoRoute {
+			return "auto_redirect decision: effective=true (profile auto_redirect=true, auto_route=true, no platform override)"
+		}
+		return "auto_redirect decision: invalid (profile auto_redirect=true, auto_route=false, no platform override; TUN construction rejects auto_redirect without auto_route)"
 	}
 	if !d.ProfileAutoRedirect && !(d.OverrideProvided && d.OverrideAutoRedirect) {
 		return ""
 	}
 	if d.OverrideProvided {
-		return "auto_redirect: disabled (profile auto_redirect=" + boolText(d.ProfileAutoRedirect) +
+		return "auto_redirect decision: effective=false (profile auto_redirect=" + boolText(d.ProfileAutoRedirect) +
 			", auto_route=" + boolText(d.AutoRoute) +
 			", platform override auto_redirect=" + boolText(d.OverrideAutoRedirect) + ")"
 	}
-	return "auto_redirect: disabled (profile auto_redirect=" + boolText(d.ProfileAutoRedirect) +
+	return "auto_redirect decision: effective=false (profile auto_redirect=" + boolText(d.ProfileAutoRedirect) +
 		", auto_route=" + boolText(d.AutoRoute) + ", no platform override)"
 }
 
