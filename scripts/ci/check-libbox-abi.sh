@@ -58,7 +58,7 @@ CONTRACT_CHECK="$script_dir/libbox-ffi-contract.py"
 # these. A checkout of either client at another revision has not been shown to carry the sing-ffi
 # bindings (Frameworks/Libbox on Apple, the new Kotlin API on Android).
 VERIFIED_ANDROID_SHA="368b651032445216d7258f48e69d2cd132d9882a"
-VERIFIED_APPLE_SHA="422af464094c5e053831f79b0ed71693f1959b35"
+VERIFIED_APPLE_SHA="1ed649ec063370f570e13a3189913fe603b2b6df"
 
 client_root=""
 skip_client=0

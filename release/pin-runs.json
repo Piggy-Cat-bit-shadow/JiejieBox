@@ -2533,12 +2533,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
       "branch": "main",
-      "tip": "422af464094c5e053831f79b0ed71693f1959b35",
-      "pin": "422af464094c5e053831f79b0ed71693f1959b35",
+      "tip": "1ed649ec063370f570e13a3189913fe603b2b6df",
+      "pin": "1ed649ec063370f570e13a3189913fe603b2b6df",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-16",
-      "note": "2026-12-16 Apple main is 422af46: code commits 2285d4f (copy-mode iPhone profile import, app-owned staging copy, sandbox-safe read helper), 05a423d (ConnectionDataModel.observe task and pendingSettingsPage routing) and cf9453d (full Hako UI audit repairs: remote import presentation, remote-control Home branch, iOS 15-25 picker add action, Home card reload, proxy gating/cold-start reload, logs export/search, terminal loading/theme, Ghostty symbol bar, single-alert Taildrop, On Demand move/delete/validation, Activity/Proxies disconnect and optimistic-state cleanup, hang report metadata, read-only USB/IP footer); 422af46 is the task-scoped Apple KNOWLEDGE evidence indexing for those changes (no source change). Profile-import, activity and Hako UI repair gates, negative suites, Swift structure/parse checks and staging executable checks pass."
+      "note": "2026-12-16 Apple main is 1ed649e: 2285d4f fixes iPhone profile import (copy-mode picker, app-owned staging copy, sandbox-safe read helper), 05a423d restores Hako observe()/pendingSettingsPage, cf9453d repairs the audited Hako UI wiring; 4a7dc8e addresses Codex review findings (connection-generation latency tokens, expansion operation identity, staged import cleanup on exit/late staging; GroupActionStateTests); 1ed649e indexes task-scoped Apple KNOWLEDGE evidence and narrows the import mechanism to a device-pending hypothesis, with shared proxy/connection model compatibility recorded (no source change)."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",

@@ -1,22 +1,26 @@
 # Apple 自签、命令通道与本地回环（Apple self-signing, command channel and loopback）
 
-## 2026-12-16 发布后：iPhone 自签配置导入与 Hako UI 审计修复（Apple pin `422af46`）
+## 2026-12-16 发布后：iPhone 自签配置导入与 Hako UI 审计修复（Apple pin `1ed649e`）
 
-Apple `main@422af464094c5e053831f79b0ed71693f1959b35`（父仓当前消费 pin）在
-`b341b088` 之上包含三次修复和一次任务范围知识更新。**源码目标**：`2285d4f`
+Apple `main@1ed649ec063370f570e13a3189913fe603b2b6df`（父仓当前消费 pin）在
+`b341b088` 之上包含修复、复审修复和任务范围知识更新。**源码目标**：`2285d4f`
 （`fix(ios): use copy-mode picker for profile import`）、`05a423d`（`fix(ios-hako): restore dropped UI wiring`）、
-`cf9453d`（`fix(ios-hako): repair audited UI state and action wiring`）；`422af46` 只更新
-Apple `KNOWLEDGE/` 的任务范围证据索引，不改变运行行为。
+`cf9453d`（`fix(ios-hako): repair audited UI state and action wiring`）、`4a7dc8e`
+（`fix(ios-hako): isolate group actions and clean staged imports`）；`422af46`/`1ed649e` 只更新
+Apple `KNOWLEDGE/` 的任务范围证据索引与复审订正，不改变运行行为。
 
-- **iPhone 自签配置文件导入（`2285d4f`）。** Hako 两个配置入口曾使用 SwiftUI `.fileImporter`，
-  其底层 `UIDocumentPickerViewController` 以 `asCopy: false` 打开原文件；自签重签包不能完成该
-  打开原文件选择，表现为点选无反应。修复改为 `UIDocumentPickerViewController(... asCopy: true)`
+- **iPhone 自签配置文件导入（`2285d4f`）。** 用户报告自签安装后在文件选择器点选文件无可见响应。
+  源码显示 Hako 两个配置入口曾使用 SwiftUI `.fileImporter`，其底层
+  `UIDocumentPickerViewController` 以 `asCopy: false` 打开原文件；**与用户报告吻合、尚待真机验证的假设**
+  是自签重签包无法完成该打开原文件选择/回调（本机无 iPhone，不能把该机制写成已证事实）。
+  已实施修复改为 `UIDocumentPickerViewController(... asCopy: true)`
   （`ApplicationLibrary/Views/Abstract/CopyDocumentPicker.swift`），单选、显式 delegate、取消不报错
   并可重新打开。JSON 选中后先复制到 App 自有 `tmp/ProfileImports/<UUID>/<原文件名>` 的沙盒副本
   （`Library/Shared/ImportedFileStaging.swift`）再交给编辑器；BPF 通过 `readDataWithRequiredAccess`
   读取。`Library/Shared/URL+SecurityScopedAccess.swift` 对 App 自有容器/tmp/App Group 直接读取，
   对外部 URL 保留所需 security-scoped access 与平衡的 stop；`NewProfileViewModel` 读取后仍先
-  `checkConfig` 再写入，失败提示且不留下半成品。**边界**：未改文档类型注册、
+  `checkConfig` 再写入，失败提示且不留下半成品；手动新建选完 JSON 后退出编辑器，或异步暂存
+  在退出后才完成，都会清理对应暂存副本（`HakoNewProfileView`，`4a7dc8e`）。**边界**：未改文档类型注册、
   `LSSupportsOpeningDocumentsInPlace`、Share Extension、签名权限、Bundle ID 或 App Group；
   iPad/macOS 的 `NewProfileView`/`NewProfileMenuView` 仍使用原有 `.fileImporter`，扫码、订阅、
   远程配置和手动输入保持。
@@ -30,12 +34,19 @@ Apple `KNOWLEDGE/` 的任务范围证据索引，不改变运行行为。
   Proxies 断连清空和乐观状态回滚、搜索状态与测速引用计数、Hang 报告标识、只读 USB/IP 页脚等。
   共享层修改（Taildrop、GroupListViewModel、ConnectionListViewModel、SelectionOrdering、
   ExtensionEnvironments）已在 Apple 审计 reviewed list 记录原因；没有把 Hako 符号带入 iPad/macOS 页面。
+- **Codex 复审修复（`4a7dc8e`）。** 测速状态改为按连接代次隔离（旧任务迟到完成不能清掉重连后新测速），
+  展开请求按操作身份判断失败归属（快速展开/折叠/展开时旧失败不能清掉第三次操作），并补
+  `GroupActionStateTests` 到 macOS CI 运行的 HakoSubscriptionUsage CoreTests；暂存副本增加退出/迟到清理。
+  **兼容说明**：共享 `GroupListViewModel`/`ConnectionListViewModel`/`SelectionOrdering`/
+  `ExtensionEnvironments`/`TaildropView` 的运行时行为变化影响共享组件消费者（含 iPad/macOS 使用处），
+  但不改 JSON 字段/默认值、ABI 或持久化格式，旧配置兼容。
 - **证据与边界。** Apple 证据索引见其任务范围知识更新及本专项台账：profile-import 门禁 6 项 PASS、
-  负例 6 项；activity 门禁与负例 3 项；新 Hako UI repair 门禁 13 项 PASS、负例 20 项；selected
+  负例 6 项；activity 门禁与负例 3 项；Hako UI repair 门禁 14 项 PASS、负例 23 项；selected
   `audit_apple_ui_boundary.py` 检查和 Hako iOS/macOS parse `56/0/0` 通过；Host Swift 6.3.3 的
-  `test_imported_file_staging.swift` PASS 6。**尚不是真机或真机编译证据**：本机无 iPhone/iPad/Apple
-  工具链，真机重签安装、Files/iCloud 提供方回调、系统“文件”打开 BPF、保存后重启加载仍为
-  `NEEDS_DEVICE`/`IOS-FI-01`/`IOS-FI-04`；CI 编译结果与产物以本专项台账记录为准（不以静态门禁代替）。
+  `test_imported_file_staging.swift` PASS 6；新增 `GroupActionStateTests` 覆盖测速旧代次与展开操作身份。
+  **尚不是真机或真机编译证据**：本机无 iPhone/iPad/Apple 工具链，真机重签安装、Files/iCloud 提供方回调、
+  系统“文件”打开 BPF、保存后重启加载仍为 `NEEDS_DEVICE`/`IOS-FI-01`/`IOS-FI-04`；CI 编译结果与产物
+  以本专项台账记录为准（不以静态门禁代替）。
 
 ## 0.1.45 客户端消费定位（固定源码 3032ca5）
 
