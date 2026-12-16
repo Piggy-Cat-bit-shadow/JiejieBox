@@ -6,7 +6,7 @@ JiejieBox 是基于 [sing-box](https://github.com/SagerNet/sing-box) 开发的�
 
 [统一生命周期](#统一生命周期与逐流选路) · [双栈优选](#双栈优选与路径恢复) · [DNS 与分流](#dns-查询与域名恢复) · [开发历程](#内核如何演进) · [转发与内存](#转发与内存) · [移动端低功耗](#移动端内存与低功耗) · [连接诊断](#配置恢复与连接诊断) · [上游对照](FORK_REPOSITORIES.md) · [开发与维护](#开发与维护) · [致谢](#致谢) · [许可证](#许可证)
 
-[代理链预检](#代理链预检与动态选路) · [流量接入](#流量接入与规则匹配) · [TUN 数据面](#tun-数据面与跨平台接管) · [资源预算](#资源预算按什么计算) · [HTTP 回退](#http-版本回退与请求重试) · [隧道包长](#嵌套隧道与包长) · [规则集与订阅更新](#规则集与订阅更新) · [平台集成](#平台集成与后台服务)
+[代理链预检](#代理链预检与动态选路) · [流量接入](#流量接入与规则匹配) · [规则匹配](#规则匹配与规则集优化) · [测速与健康](#测速与节点健康管理) · [策略组与负载均衡](#策略组与逐流负载均衡) · [TUN 数据面](#tun-数据面与跨平台接管) · [资源预算](#资源预算按什么计算) · [HTTP 回退](#http-版本回退与请求重试) · [隧道包长](#嵌套隧道与包长) · [规则集与订阅更新](#规则集与订阅更新) · [平台集成](#平台集成与后台服务)
 
 ## 客户端与命令行内核
 
@@ -207,9 +207,43 @@ export APPLE_APP_GROUP_ID="你的 App Group ID"
 
 **协议嗅探按需要读取。** HTTP 只在有限范围内查找头部，TLS 取得 ClientHello 后即可停止。QUIC 首包分片时，只有解析器明确要求更多数据才继续收包。无法设置有效的等待期限时结束探测，把已经读到的包交还转发路径。
 
-**规则匹配按需要取信息。** 只有规则需要进程路径时才补查路径。Linux 对共享套接字考虑多个持有进程，Windows 的 TCP 查询尽量避免全表扫描。大型域名关键词集合使用 Aho–Corasick 一次扫描匹配多个关键词，小集合或索引超过资源限制时保留普通匹配路径。
+**规则匹配按需要取信息。** 只有规则需要进程路径时才补查路径。Linux 对共享套接字考虑多个持有进程，Windows 的 TCP 查询尽量避免全表扫描。
 
 [入口与数据路径](KNOWLEDGE/modules/data-path-optimization.md) · [嗅探](KNOWLEDGE/modules/sniff.md) · [规则与策略组](KNOWLEDGE/modules/rules-and-groups-0145.md)
+
+## 规则匹配与规则集优化
+
+### IP 条件从哪里取得地址
+
+假设应用访问 `example.com`，希望用本地解析结果匹配 IP 网段，同时把域名留给远端代理解析。JiejieBox 的[仅匹配解析](docs/configuration/route/rule_action.zh.md#match_only)把匹配结果与拨号候选分开保存。目标网段和私有地址条件共用同一套取址顺序。
+
+1. 目标已经是明确的 IP 时，以这个地址为准。后续为匹配而做的解析不能覆盖它。
+2. 目标是域名且存在专供匹配的地址时，先检查这些地址。规则可以据此分流，原来的拨号目标仍是域名。
+3. 没有专用地址时，检查正常拨号候选。后续普通解析发布新候选时会清除旧的匹配地址，避免下一条规则沿用过期结果。
+
+[匹配地址来源与优先级](route/rule/rule_match_addresses.go)
+
+### 大型域名关键词集合如何减少重复扫描
+
+逐项搜索时，如果域名没有命中，通常要把所有关键词都试过一遍。JiejieBox 对符合条件的集合预先构建不可变的 Aho–Corasick 自动机。规则加载时建立索引，每次匹配只需顺序扫描域名，多个关键词可共享相同的前缀。
+
+| 单个关键词集合 | 处理方式 |
+| --- | --- |
+| 少于 64 个关键词 | 保留逐项匹配，省去小集合建索引的成本 |
+| 64 至 4096 个关键词 | 总字节数不超过 1 MiB、自动机节点数不超过 65536 时使用编译索引 |
+| 超过任一上限 | 回到逐项匹配，保留完整关键词集合和原有匹配语义 |
+
+这些上限约束索引构建成本，超限不会截掉规则。该优化针对域名关键词，域名后缀、正则表达式和 IP 网段各自使用对应的匹配逻辑。
+
+[关键词匹配器](route/rule/domain_keyword_matcher.go) · [编译边界测试](route/rule/domain_keyword_limits_test.go)
+
+### 规则文件换了，旧索引还能用吗
+
+本地规则文件可以在原路径被覆盖，文件名和规则数量都可能保持不变。项目在复用预编译结果前核对实际解析内容的 SHA-256、大小和转换格式等信息。计算摘要与解析使用同一份输入，避免读取期间文件被替换，导致新内容错误地沿用旧索引。
+
+大型规则集重新构建时，还要为正在使用的旧版本留出空间。内核在开始构建前检查资源压力，新版本完成校验后再发布，旧读者可以继续使用原来的数据。下载、替换和失败恢复见[规则集与订阅更新](#规则集与订阅更新)。
+
+[派生缓存的内容校验](route/rule/rule_set_derived.go) · [文件替换场景](route/rule/rule_set_derived_identity_test.go) · [构建准入](KNOWLEDGE/modules/rules-and-groups-0145.md)
 
 ## TUN 数据面与跨平台接管
 
@@ -451,6 +485,76 @@ Shadowsocks 入站会把监听器的 `detour` 信息交给后续路由。转发�
 - **Tailscale 与 tailcat** 共用组网传输，tailcat 提供入站和出站。恢复过程中再次收到空闲请求时，恢复完成后会重新判断是否暂停。入站 UDP 超时可传递给实际处理流量的组件。[按需休眠](KNOWLEDGE/releases/v0.1.59.md) · [UDP 超时](KNOWLEDGE/releases/v0.1.62.md)
 - **OpenVPN 与 OpenConnect** 将发往隧道自身地址的流量交给端点本地处理。两者和 Tailscale 的私有 DNS 解析器也能释放空闲连接。OpenVPN 另有重协商和密钥交换互通修复。[端点本地流量](KNOWLEDGE/modules/core-lifecycle-runtime.md) · [私有解析器](KNOWLEDGE/modules/dns-demand.md) · [OpenVPN 互通](KNOWLEDGE/releases/v0.1.45.md)
 - **IKEv2、OpenVPN 与 MASQUE** 可以按认证用户分配 VPN 地址池并匹配路由。用户身份随入站转交和流量判断传递。IKEv2 同时提供 endpoint 和 DNS 入口，适合需要按用户区分隧道地址与访问路径的部署。[认证与路由](KNOWLEDGE/releases/v0.1.62.md)
+
+## 测速与节点健康管理
+
+同一个节点，列表里显示 30 ms，自动选择组却仍然使用另一个节点，可能是因为两次测量访问的目标不同。JiejieBox 把**用户看到的延迟、策略组选路的依据、真实连接的失败反馈**分开处理。
+
+### 统一延迟怎样测量
+
+Clash API、客户端单节点测速和策略组自动检查共用测量实现。项目参考 Mihomo 的统一延迟做法，每次测量最多建立一条出站连接，在这条连接上依次尝试两次 HTTP HEAD 请求。
+
+1. **第一次请求预热。** 先让代理链、TLS 和 HTTP 连接完成建立。预热失败时没有可供比较的第二次测量。
+2. **第二次请求计时。** 正常情况下记录复用连接后这次请求的耗时。这个值适合比较已建链后的响应速度，首次打开网页还要承担建连成本。
+3. **复用失败时区分原因。** 如果服务端在第一次响应后关掉连接，第二次请求可能失败。符合回退条件时，保留节点可用状态并报告整次尝试的耗时。调用方主动取消或截止时间已到时，不能把这次中断记成成功。
+
+[统一延迟说明](docs/configuration/outbound/urltest.zh.md#统一延迟unified-delay) · [测量与回退实现](common/urltest/measure.go)
+
+### 手动测速为什么不会改掉自动选路
+
+| 记录 | 按什么区分 | 谁会用到 |
+| --- | --- | --- |
+| 显示延迟 | 每个节点最近一次成功的测量 | 节点列表与 Clash 代理条目，手动测速可以更新 |
+| 健康记录 | 实际节点、测速 URL 和允许的响应状态集合 | 自动选择、候选过滤、延迟容差判断和是否跳过本轮重复检查 |
+| 真实拨号反馈 | 当前请求的实际路径与失败位置 | 启用故障重试的负载均衡组据此判断能否换节点、是否应降低原节点优先级 |
+
+例如两个组使用同一出口，分别检查网页和视频服务。视频检查失败会使对应的健康记录失效，网页组仍保留自己的依据。此时再手动测试第三个网址，即使列表显示更低的延迟，也不会替视频组证明服务已经恢复。
+
+### 多组同时测速时如何控制开销
+
+- **共享等价测量。** 多个组向同一实际节点发起条件相同的检查时，可以共用正在执行的测量。测速目标或允许的状态码不同，就不能只因节点同名而合并。
+- **分别限制轮次与单次测量。** 同一个 Box 协调同时展开的测速轮次和实际在途的测量。轮内再限制工作任务和待处理队列，避免多个大组定时刷新时同时为所有成员建连。
+- **前台优先，后台仍能推进。** 手动测速可以优先于后台排队任务。连续处理一批前台请求后，也会给已等待的后台任务机会。取消发生在排队或刚取得名额时，都要归还相应资源。
+
+[测速调度](common/urltest/coordinator.go) · [测量共享](common/urltest/measurement_share.go) · [历史记录与任务边界](KNOWLEDGE/modules/rules-and-groups-0145.md)
+
+## 策略组与逐流负载均衡
+
+上游 sing-box 已提供 Selector 和 URLTest。JiejieBox 在这两类组上扩展了订阅成员管理和组级策略，并增加 LoadBalance 出站。选组时先看希望谁来决定下一条连接的出口。
+
+| 组 | 谁决定出口 | 适合的场景 |
+| --- | --- | --- |
+| Selector 手动选择 | 用户或控制接口指定成员 | 固定地区、指定出口，或在多个自动组之间手动切换 |
+| URLTest 自动选择 | 根据组自己的健康记录与延迟容差选出成员 | 平时维持一个稳定出口，在成员失效或持续落后时调整 |
+| LoadBalance 负载均衡 | 从能承载当前网络的候选中，按分配策略为每条新流选择成员 | 让不同连接分担负载，或让相关请求尽量保持同一出口 |
+
+例如把自动组和均衡组放进一个手动组，就可以在“固定使用当前优选节点”和“分散新连接”之间切换。支持隐藏分组的客户端可以只展示外层入口，内部组仍然参与选路和健康检查。
+
+### URLTest 怎样减少探测和频繁切换
+
+默认每轮检查全部成员。可选的稳定探测策略只改变每轮要测谁，继续使用原有测速调度器。稳定成员健康时，周期检查只测它。连续失败或缺失后扩大探测范围，让其他成员参与比较。
+
+扩大探测之后有两种收敛方式。挑战节点需要连续多轮领先且差距超过容差，才会接替稳定成员。原成员如果连续恢复健康，也可以收窄探测范围。一次偶然的低延迟不会立刻改变长期探测对象。
+
+### LoadBalance 如何分配新连接
+
+| 策略 | 分配依据 | 例子 |
+| --- | --- | --- |
+| 轮询（默认） | 依次选择候选成员 | 大量连接集中访问同一网站时，新连接仍可分散到不同节点 |
+| 一致性哈希 | 优先使用可注册域名，其次使用规范化后的目标 IP，缺少两者时再用首个解析地址 | `img.example.com` 和 `api.example.com` 都按 `example.com` 计算，DNS 在 A 与 AAAA 之间切换也能保持映射 |
+| 粘性会话 | 记住来源与目标组合上次使用的节点 | 同一设备再次访问同一目标时优先沿用原出口，其他设备仍可分到不同节点 |
+
+一致性哈希使用 Jump Consistent Hash，按完整成员列表计算位置。某个成员暂时不健康时，不会因为把全部健康节点重新编号而打乱无关目标的映射。粘性记录默认保留 10 分钟，最多 1000 条，超限优先淘汰旧记录。查找时判断过期，写入时顺便清扫，无需单独启动清理定时器。原成员已不可用时可以更新绑定。
+
+**分配单位是一条流。** 同一次双栈拨号共用一次组选择，路由预览也不会推进轮询位置。连接建立后沿用选定的出口，单条下载不会跨多个节点拼接带宽。
+
+### 节点能否参与、失败能否重试、是否需要降级
+
+负载均衡可以只按分配策略运行，也可以先按健康记录筛选。启用健康检查后，如果首轮还没完成，或测速站点不可达导致全组都没有有效记录，本次选择会暂时放宽健康过滤，仍然检查成员能否承载所需的 TCP 或 UDP 流量。
+
+实际拨号失败后，重试和降低成员优先级分别判断。已确认目标网站拒绝连接时，不把故障算在代理节点上。代理服务器自身的监听端口拒绝连接时，启用故障切换的组可以尝试另一成员，并记录原节点的故障。多层组会沿路径追踪实际拨号节点，共享同一条流的尝试次数，避免每层各自重试。
+
+[策略组配置速查](#测速与负载均衡怎么选) · [稳定探测](common/urltest/failover_policy.go) · [负载均衡设计](docs/fork/load-balance.md) · [嵌套重试与故障归因](KNOWLEDGE/releases/v0.1.60.md)
 
 ## 规则集与订阅更新
 
@@ -847,7 +951,8 @@ IKEv2 需编入 `with_ikev2`。MASQUE 客户端另支持静态 `address`、`prot
 {
   "providers":[{"type":"remote","tag":"airport","url":"https://example.org/sub","update_interval":"6h"}],
   "outbounds":[{"type":"urltest","tag":"auto","outbounds":[],"providers":["airport"],
-    "include":"香港|HK","exclude":"expired","hidden":true,"expected_status":"204","failover":true}]
+    "include":"香港|HK","exclude":"expired","hidden":true,"expected_status":"204",
+    "failover":{"widen_after":2,"settle_after":3,"recover_after":2,"tolerance":50}}]
 }
 ```
 
@@ -859,15 +964,35 @@ IKEv2 需编入 `with_ikev2`。MASQUE 客户端另支持静态 `address`、`prot
 
 ### 测速与负载均衡怎么选
 
-**一个网站访问失败，什么时候需要换节点？** URLTest 会区分调用方取消、本地解析或绑定失败、目标站点拒绝和代理节点故障。已确认属于前三类的错误不会让整组换掉当前成员。多层策略组还会追踪实际拨号的节点，避免同一次故障在内外两层重复计数。[失败归因与嵌套重试](KNOWLEDGE/releases/v0.1.60.md)
+**两个组的 `failover` 类型不同。** URLTest 使用对象，省略时每轮探测全组，写成 `{}` 即启用稳定探测。上面的示例列出了默认阈值。
 
-| 使用场景 | 设置与效果 |
-| --- | --- |
-| 节点很多，希望减少后台探测 | URLTest 默认测全组。启用 `failover` 后平时探测稳定成员，连续失败再扩大范围。相同的测量任务可共享结果。 |
-| 测速网址应该返回 204，却经常被跳转到登录页 | 给 URLTest 或 loadbalance 设置 `"expected_status": "204"`，避免把 200 登录页当成测速成功。省略时不限制响应码。 |
-| 多个节点共同承担连接 | `loadbalance` 按流选择成员，支持轮询、一致性哈希和粘性会话。`failover` 默认关闭。普通组可尝试一次备用节点，嵌套组共享重试额度，包含首次拨号最多尝试三次。 |
+| URLTest 的 `failover` 子字段 | 默认值 | 生效条件 |
+| --- | --- | --- |
+| `widen_after` | 2 轮 | 稳定成员连续失败或缺失后扩大探测范围 |
+| `settle_after` | 3 轮 | 挑战节点连续领先且每轮优势超过容差后接替稳定成员 |
+| `recover_after` | 2 轮 | 扩大探测期间，稳定成员连续健康后收窄范围 |
+| `tolerance` | 50 ms | 判断挑战节点领先幅度的阈值，位于 `failover` 对象内 |
 
-[URLTest 探测策略](docs/configuration/outbound/urltest.zh.md#failover) · [状态码示例](docs/FORK-CONFIGURATION.md#urltest-状态码限制) · [负载均衡](docs/FORK-CONFIGURATION.md#负载均衡与故障重试) · [策略组实现](KNOWLEDGE/modules/rules-and-groups-0145.md)
+**LoadBalance** 使用布尔值 `failover`，默认关闭。普通组开启后最多重试一个备用成员，嵌套组共享重试预算，包含首次拨号最多三次尝试。下面的片段使用一致性哈希，并让健康检查只接受 HTTP 204。
+
+```json
+{
+  "type": "loadbalance",
+  "tag": "site-pool",
+  "outbounds": ["a", "b"],
+  "strategy": "consistent_hashing",
+  "url": "https://www.gstatic.com/generate_204",
+  "expected_status": "204",
+  "interval": "3m",
+  "failover": true
+}
+```
+
+- `strategy` 可选 `round_robin`（默认）、`consistent_hashing` 或 `sticky_sessions`。负载均衡组不按延迟排名，`tolerance` 不参与成员分配。
+- 负载均衡组省略 `url` 时关闭主动健康筛选，启用后默认每 3 分钟检查一次。`failover` 单独控制真实拨号失败后的重试与故障记录。
+- 两类组都支持 `expected_status`。留空时不限制 HTTP 状态码，也可以填写 `200-299` 或 `200/204/301-399`。若测速地址应返回 204，限定为 `204` 可以排除返回 200 的门户登录页。
+
+[测速记录如何使用](#测速与节点健康管理) · [分组与分配算法](#策略组与逐流负载均衡) · [URLTest 探测策略](docs/configuration/outbound/urltest.zh.md#failover) · [状态码示例](docs/FORK-CONFIGURATION.md#urltest-状态码限制) · [负载均衡](docs/FORK-CONFIGURATION.md#负载均衡与故障重试) · [策略组实现](KNOWLEDGE/modules/rules-and-groups-0145.md)
 
 </details>
 
@@ -1100,7 +1225,8 @@ AI 与维护者请先读 [AGENTS.md](AGENTS.md) 和[知识库入口](KNOWLEDGE/R
 
 - [NodePassProject/Anywhere](https://github.com/NodePassProject/Anywhere) 的 Swift 数据路径为移动端资源与生命周期研究提供了对照。[ghostlane-project/ghostlane](https://github.com/ghostlane-project/ghostlane) 提供单 Go 运行时的设计案例。
 - [reF1nd/sing-box](https://github.com/reF1nd/sing-box) 及其 [sing](https://github.com/reF1nd/sing)、[sing-tun](https://github.com/reF1nd/sing-tun) 分支，以及 [Leadaxe/sing-box-lx](https://github.com/Leadaxe/sing-box-lx) 和其 WireGuard/AWG、sing-tun、gVisor、uTLS 分支，提供了分支扩展与依赖协同的比较样本。
-- [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo) 与 [XTLS/Xray-core](https://github.com/XTLS/Xray-core) 用于对照代理协议行为与传输兼容性。[pickrui/oixCloud-docs](https://github.com/pickrui/oixCloud-docs) 提供外部代理产品的公开说明。
+- 感谢 [MetaCubeX/Mihomo](https://github.com/MetaCubeX/mihomo) 及其贡献者。JiejieBox 的[统一延迟测速](common/urltest/measure.go)参考了 Mihomo 的预热、二次请求计时和复用失败回退机制。[负载均衡策略](protocol/group/loadbalance_strategy.go)与测速状态码表达式也参考了 Mihomo 的行为，项目默认采用轮询分配新连接。
+- [XTLS/Xray-core](https://github.com/XTLS/Xray-core) 用于对照代理协议行为与传输兼容性。[pickrui/oixCloud-docs](https://github.com/pickrui/oixCloud-docs) 提供外部代理产品的公开说明。
 - [caddyserver/caddy](https://github.com/caddyserver/caddy)、[klzgrad/forwardproxy](https://github.com/klzgrad/forwardproxy) 与 [klzgrad/naiveproxy](https://github.com/klzgrad/naiveproxy) 为 Native Naive 的 HTTP 服务端、认证、站点回退和客户端行为提供[对照依据](KNOWLEDGE/reports/core/NAIVEPROXY_DEEP_AUDIT_2026-10-20.md)。
 
 ### 协议参考实现
@@ -1113,6 +1239,7 @@ AI 与维护者请先读 [AGENTS.md](AGENTS.md) 和[知识库入口](KNOWLEDGE/R
 
 - 感谢 SagerNet 的 [SagerNet/sing-box-for-android](https://github.com/SagerNet/sing-box-for-android)、[SagerNet/sing-box-for-apple](https://github.com/SagerNet/sing-box-for-apple)、[SagerNet/sing-box-for-desktop](https://github.com/SagerNet/sing-box-for-desktop) 与 [SagerNet/sing-box-dashboard](https://github.com/SagerNet/sing-box-dashboard)。对应客户端及内嵌面板的分支关系见[仓库对照](FORK_REPOSITORIES.md)。
 - [ProjectClash/Clash](https://github.com/ProjectClash/Clash) 与 Hako 历史线 [Clash-Legacy](https://github.com/ProjectClash/Clash-Legacy) 提供内核演进对照。[ProjectClash/Clash-Client](https://github.com/ProjectClash/Clash-Client)、[ProjectClash/Clash-Adapter](https://github.com/ProjectClash/Clash-Adapter) 用于研究客户端、适配层与内核的分工。
+- 感谢 [huami1314](https://github.com/huami1314) 的 [FileImportFix](https://github.com/huami1314/FileImportFix)。JiejieBox 在修复 iOS 自签版配置文件导入问题时参考了该项目的思路，改用系统文件选择器将文件副本导入应用沙盒后读取。
 - [Hako iOS 界面研究](docs/fork/HAKO-UI-PHASE2-REPORT.md)记录了页面导航和深层链接行为。其中涉及 [FlClash](https://github.com/concord-net/FlClash) 的 `flclash` 链接兼容性，现有记录不足以认定其为界面代码来源。
 
 一路走来，许多项目和开发者都给过 JiejieBox 启发与帮助。若有项目或贡献者未能在此列出，我们深感抱歉，也欢迎通过 [Issues](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/issues) 提醒我们补上这份感谢。

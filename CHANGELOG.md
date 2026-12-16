@@ -6,30 +6,38 @@
 
 ## [v0.1.65](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.65) — 2026-12-16
 
-本次更新涉及 **3 个仓库、37 个新增提交**，其中主仓与 Apple 客户端合计 36 个，Android 客户端 1 个。
+本次更新涉及 **4 个仓库，共 38 个新增提交**。
 
-### iPhone 自签配置导入
+### iPhone 自签版配置导入
 
-- 针对自签安装后在文件选择器中点选无响应的问题，「添加配置 → 从文件导入」和「手动新建 → 选 JSON」改用系统文件选择器的副本模式。添加配置支持 JSON 与 BPF，手动新建支持 JSON。选中的 JSON 副本会暂存在应用内，供编辑与保存使用。
+- 修复自签安装后在文件选择器中点选文件却没有响应的问题。「添加配置 → 从文件导入」支持 JSON 和 BPF，「手动新建 → 选 JSON」支持 JSON。两个入口都改用系统文件选择器的副本模式，取消后可以重新选择。
+- 编辑器从应用内的临时副本读取 JSON，创建配置成功后清理副本。读取失败时会显示错误提示。感谢 [huami1314/FileImportFix](https://github.com/huami1314/FileImportFix) 提供的修复思路。
+- iPad 和 macOS 继续使用原有文件导入入口。扫码、订阅和手动输入方式保持不变。
 
-### Hako 配置与首页
+### Hako 首页与配置管理
 
-- 恢复较早版 iOS 配置列表中的添加配置和批量更新入口。确认远程配置链接后可进入配置编辑页。配置列表加载失败时显示错误，修改配置的 iCloud 路径或自动更新间隔后可保存。
-- 远程控制模式的首页显示远程设备面板。「客户端设置 → 管理服务器」可进入远程控制设置。关闭首页卡片设置后会刷新卡片，系统 HTTP 代理卡片按连接状态和卡片设置显示。
+- 恢复 iOS 15 至 25 配置列表中的「添加配置」和「全部更新」入口。确认远程配置链接后直接打开编辑页。修改 iCloud 路径或自动更新间隔后可以保存，列表加载失败时会显示具体错误。
+- 从「客户端设置 → 管理服务器」可进入远程控制设置。远程控制模式下，首页显示远程设备面板，隐藏本机隧道和配置开关，避免误操作本机。
+- 关闭首页卡片设置页后立即刷新首页。系统 HTTP 代理卡片在应用冷启动时也会根据连接状态和卡片设置决定是否显示。
 
-### 连接、工具与按需连接
+### 连接列表、代理分组与测速
 
-- 恢复连接列表更新。活动与代理页面在控制连接断开时清理旧数据。搜索时可展开筛选结果，退出搜索后恢复原来的代理组展开状态。
-- 重新连接后，当前测速的加载提示会保留到本次测速结束，上一条连接的迟到结果不会提前清掉提示。
-- 日志「到文件」可打开导出界面，关闭日志搜索时会清除筛选。终端在启动阶段显示加载状态并沿用终端主题。iOS 恢复「始终显示符号栏」选项。
-- Taildrop 依次呈现发送失败提示。按需连接规则可移动和删除，保存前会检查 DNS 与 URL 条件。挂起报告保留 Hang 标记。
+- 修复连接页可能一直显示「加载中」的问题。控制连接断开时，活动页和代理页会清除旧数据及加载状态。即使当前筛选没有匹配结果，仍可使用「关闭全部」。
+- 搜索代理时可临时展开匹配的分组，退出搜索后恢复原来的展开状态。切换节点或展开分组失败时，界面回到上一次已确认的状态。
+- 并发测速时分别跟踪尚未完成的任务，防止重复发起同一测试。重新连接后，旧连接迟到的测速结果不会提前清除当前测速的加载提示。
 
-### 配置兼容
+### 日志、终端与按需连接
 
-- 沿用现有 JSON 配置字段和默认值。iPad 和 macOS 继续使用各自的文件导入入口。
-- SFA 更新至 0.1.65（构建号 753），并绑定同版的 ARM64 与 x86_64 libbox AAR。
+- 日志页的「到文件」可打开导出界面，关闭搜索时同步清除筛选。终端启动期间显示加载状态，背景和对比度跟随终端主题，iOS 恢复「始终显示符号栏」选项。
+- 按需连接规则可通过菜单上下移动，也可在编辑页删除。保存前会校验 DNS 和 URL 条件并统一格式。尚未创建隧道配置时也会保留开关偏好。
+- Taildrop 连续发送失败时依次显示提示，避免弹窗互相覆盖。应用无响应报告保留 Hang 标记，方便与崩溃报告区分。
 
-[本版下载](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.65) · [配置参考](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/tree/v0.1.65/docs/configuration) · [扩展配置](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/v0.1.65/docs/FORK-CONFIGURATION.md)
+### 客户端与配置兼容
+
+- SFA 更新至 0.1.65（构建号 753），配套更新 ARM64 和 x86_64 的 libbox AAR。[Satelite 同版 APK](https://github.com/Piggy-Cat-bit-shadow/satelite-one/releases/tag/v0.1.65)（构建号 77）已独立发布，提供 arm64-v8a 和 x86_64。
+- iOS 和 macOS 构建已上传 TestFlight，测试组可用性尚未确认。本版沿用现有 JSON 配置字段和默认值。
+
+[本版下载](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.65) · [配置参考](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/tree/v0.1.65/docs/configuration) · [扩展配置](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/v0.1.65/docs/FORK-CONFIGURATION.md) · [版本知识页](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/KNOWLEDGE/releases/v0.1.65.md)
 
 ## [v0.1.64](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.64) — 2026-12-16
 
