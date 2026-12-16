@@ -28,9 +28,9 @@
 | `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin |
 | `clients/apple` | `200b036573effdae59787d5a78878bf4d7bfad4a` | 0.1.64 发布后：`b341b088` 之上 `2285d4f` 修复 iPhone 自签 IPA 配置导入（副本模式、沙盒暂存与安全作用域分流；自签点选无反应的机制明确为待真机验证假设），`05a423d` 恢复 Hako 连接页观察与设置路由，`cf9453d` 修复全面 Hako UI 审计缺陷，`4a7dc8e`/`72bf368`/`9ed67b2` 处理三轮 Codex 复审（测速连接代次隔离、展开操作身份与双失败回退到服务端确认值、暂存退出/保存等待/换选期间禁用创建与保存中延迟清理旧副本、GroupActionStateTests 5 项与 staging 7 项宿主反例），`1ed649e`/`13fd0dc`/`7931887` 同步 Apple 任务范围知识证据并收敛假设/共享模型兼容说明；静态门禁 15 项/27 负例、解析检查见台账，CI 与真机证据见本专项台账；2026-12-17 Apple main 前进到 `200b036573ef`（仅 README：v0.1.65 Hako 同步回归约束与入口；父仓已消费 pin，行为验收仍按 v0.1.65 证据与 NEEDS_DEVICE 边界） |
 | `clients/android` | `f58052134250a1d95ccdaf68be17254bf37f0083` | 0.1.65/753：按核心 `Identity()` 的监听者注册表 + AAR 锁指向内核 `e857183c` 重建的 ARM64 run `49855689375` / x86_64 run `49855699262` |
-| `clients/desktop` | `27b10746eced24458814d0bd39434f1c449a8d17` | 未动；policy=report |
+| `clients/desktop` | `6f36651864b6a24bd587763ecfb2e52a1f6cb656` | 2026-12-17 真合并 upstream/main `770cde6`（behind 0，ahead 60）；dashboard gitlink→`c66bde290eb8`；保留 fork 的安装器/版本 0.1.5/go1.27.4；pnpm-lock 以合并后 package.json 用 pnpm 12.28 重新生成；policy=report |
 
-`nested`：`clients/desktop/dashboard` = `455285d09f7bd99a9e5ca8b7c1fc983a4b13cfdb`（未动）。
+`nested`：`clients/desktop/dashboard` = `c66bde290eb8960d1ff33b53442bcff70977615f`。 2026-12-17（behind 0）
 
 > 本表由 `scripts/ci/check-knowledge-facts.py` 门禁守着：锁里每一条 pin 都必须在本文件里与它所属的模块/子仓名出现在同一行。
 
@@ -66,7 +66,7 @@
 | `clients/android` | `368b651032445216d7258f48e69d2cd132d9882a` | 0.1.64 发布候选：客户端 `VERSION_NAME=0.1.64` / `VERSION_CODE=752`，`libbox.lock.properties` 指向内核 `c08c451f1` 重建的双 ABI AAR（ARM64 run `49770170442` / x86_64 run `49770178172`）；含按核心 `Identity()` 的监听者注册表迁移 |
 | `clients/desktop` | `27b10746eced24458814d0bd39434f1c449a8d17` | 0.1.63 未改（fork 安装器/发布定制保留）；policy=report |
 
-`nested`：`clients/desktop/dashboard` = `455285d09f7bd99a9e5ca8b7c1fc983a4b13cfdb`。
+`nested`：`clients/desktop/dashboard` = `c66bde290eb8960d1ff33b53442bcff70977615f`。 2026-12-17（behind 0）
 
 > 这张表由 `scripts/ci/check-knowledge-facts.py` 门禁守着：锁里每一条 pin 都必须在本文件里与它所属的模块/子仓名出现在同一行。
 
@@ -102,7 +102,7 @@
 | `clients/android` | `d752ef1daddf23bcb4d5a148bcdc832f62a8eb8f` | 2026-12-15 二次真实合并 upstream/dev@c97956fb（第二父），保留 0.1.62/750、libbox 锁与 gomobile ABI；吸收日志选择模式/泄漏/Taildrop 修复；behind 0；本地 debug 编译与单测通过 |
 | `clients/desktop` | `27b10746eced24458814d0bd39434f1c449a8d17` | 2026-12-15 真实合并 upstream/main@452d4c231 为第二父（`53605e6`），并在其上更新 dashboard 指针，behind 0；保留 fork 安装器/发布定制；policy=report |
 
-`nested`：`clients/desktop/dashboard` = `455285d09f7bd99a9e5ca8b7c1fc983a4b13cfdb`（2026-12-15 二次真实合并 upstream/main@e994369，behind 0；保留 fork 选择请求身份/urlTest 语义）。
+`nested`：`clients/desktop/dashboard` = `c66bde290eb8960d1ff33b53442bcff70977615f`（2026-12-15 二次真实合并 upstream/main@e994369，behind 0；保留 fork 选择请求身份/urlTest 语义）。 2026-12-17（behind 0）
 
 > 这张表由 `scripts/ci/check-knowledge-facts.py` 门禁守着：锁里每一条 pin 都必须在本文件里与它所属的模块/子仓名出现在同一行。换锁时忘了同步这里，会被当场拦住。
 

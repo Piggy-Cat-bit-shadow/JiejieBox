@@ -10,7 +10,7 @@
     },
     {
       "path": "clients/desktop",
-      "pinned": "27b10746eced24458814d0bd39434f1c449a8d17"
+      "pinned": "6f36651864b6a24bd587763ecfb2e52a1f6cb656"
     }
   ],
   "cronet_native": {
@@ -86,7 +86,7 @@
     {
       "parent": "clients/desktop",
       "path": "dashboard",
-      "pinned": "455285d09f7bd99a9e5ca8b7c1fc983a4b13cfdb"
+      "pinned": "c66bde290eb8960d1ff33b53442bcff70977615f"
     }
   ],
   "release_version": "0.1.65",

@@ -21,9 +21,9 @@ v0.1.64 最终 pin 以 `v0.1.64^{}` 的锁回读为准。
 | `github.com/sagernet/cronet-go/all` | `Piggy-Cat-bit-shadow/cronet-go` | `956013155a1e`（未动） |
 | `clients/apple` | `Piggy-Cat-bit-shadow/sing-box-for-apple` | `200b036573effdae59787d5a78878bf4d7bfad4a` |
 | `clients/android` | `Piggy-Cat-bit-shadow/sing-box-for-android` | `368b651032445216d7258f48e69d2cd132d9882a` |
-| `clients/desktop` | `Piggy-Cat-bit-shadow/sing-box-for-desktop` | `27b10746eced24458814d0bd39434f1c449a8d17`（未动） |
+| `clients/desktop` | `Piggy-Cat-bit-shadow/sing-box-for-desktop` | `6f36651864b6a24bd587763ecfb2e52a1f6cb656` |
 
-`nested`：`clients/desktop/dashboard` = `455285d09f7bd99a9e5ca8b7c1fc983a4b13cfdb`（未动）。
+`nested`：`clients/desktop/dashboard` = `c66bde290eb8960d1ff33b53442bcff70977615f`。
 
 - **Apple**：0.1.63 的 `a813014` 之上 `b341b08` 只改 `HakoHomeView.swift`（恢复 iOS Hako 首页
   上传、下载、状态与连接卡片的 `DashboardCardView` 样式）；2026-12-16 发布后 `2285d4f` 修复 iPhone 自签 IPA
