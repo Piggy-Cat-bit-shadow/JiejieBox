@@ -2,7 +2,7 @@
 
 JiejieBox 是基于 [sing-box](https://github.com/SagerNet/sing-box) 开发的跨平台代理内核，面向桌面、移动设备和 Linux 服务端。项目把协议实现、DNS、策略组、链式拨号、TUN 和客户端接入同一套运行时，让一条连接从选路、握手到换网、排空和关闭都有明确的生命周期。多协议共享解析、探测与连接资源，转发时尽量移交已有缓冲区，并分别控制突发建连的峰值和设备空闲时的常驻内存。
 
-[平台与下载](#客户端与命令行内核) · [构建档位](#构建档位) · [协议一览](#支持的协议与传输) · [协议实现](#协议如何共用一条网络路径) · [使用与配置](#使用与配置) · [订阅与测速](#订阅与测速) · [iOS 本地回环](#ios-本地回环) · [更新日志](CHANGELOG.md)
+[平台与下载](#客户端与命令行内核) · [构建档位](#构建档位) · [协议一览](#支持的协议与传输) · [协议实现](#协议如何共用一条网络路径) · [使用与配置](#使用与配置) · [订阅与测速](#订阅与测速) · [iOS 自动回环](#ios-本地回环) · [更新日志](CHANGELOG.md)
 
 [统一生命周期](#统一生命周期与逐流选路) · [开发历程](#内核如何演进) · [转发与内存](#转发与内存) · [移动端低功耗](#移动端内存与低功耗) · [连接诊断](#配置恢复与连接诊断) · [上游对照](FORK_REPOSITORIES.md) · [开发与维护](#开发与维护) · [致谢](#致谢) · [许可证](#许可证)
 
@@ -14,7 +14,7 @@ JiejieBox 是基于 [sing-box](https://github.com/SagerNet/sing-box) 开发的�
 | Android | [SFA](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) 与 [Satelite](https://github.com/Piggy-Cat-bit-shadow/satelite-one/releases/latest) 均提供 arm64-v8a、x86_64 APK。仅 SFA 提供 Root `auto_redirect` 开关。 |
 | macOS 命令行 | [Apple 芯片 arm64](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) |
 | macOS 图形客户端 | 通过 [TestFlight](https://testflight.apple.com/) 受邀安装，可用性以测试组为准。 |
-| iPhone / iPad | 受邀使用 TestFlight，或下载[未签名 IPA](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest)，参阅[自签、续签与本地回环](docs/IOS-SELFSIGN-AND-LOOPBACK.md)。 |
+| iPhone / iPad | 受邀使用 TestFlight，或下载[未签名 IPA](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest)，参阅[自签指南](docs/IOS-SELFSIGN-AND-LOOPBACK.md)。使用 SideStore 续签可开启[自动回环](#ios-本地回环)。 |
 | Linux amd64 | [服务端命令行包](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) · [部署指南](docs/JIEJIE-SERVER.md) |
 | 开发集成 | [Android arm64 内核包与 Apple Libbox](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) · [构建档位](docs/BUILD-PROFILES.md) |
 
@@ -594,19 +594,13 @@ IKEv2 需编入 `with_ikev2`。MASQUE 客户端另支持静态 `address`、`prot
 <details>
 <summary><strong>平台与 TUN</strong> · Android Root、Linux 多队列及 iOS 签名回环</summary>
 
-Linux 的 `multi_queue` 需要 Go 栈。Android 仅 SFA 提供需要 Root 的 `auto_redirect` 开关。以下为 iOS 回环涉及的 TUN 地址字段，单独添加地址并不代替主机路由。
+Linux 的 `multi_queue` 需要 Go 栈。Android 仅 SFA 提供需要 Root 的 `auto_redirect` 开关。
 
-```json
-{"loopback_address":["10.7.0.1"]}
-```
+**iPhone / iPad** 可在客户端开启[本地签名回环](#ios-本地回环)，无需编辑 JSON。客户端在启动或重载时将 `10.7.0.1` 合并到第一个 TUN 的 `loopback_address`，并为这个地址添加 iOS 主机路由。原有回环地址会保留。关闭开关后，客户端停止自动添加该地址，手动配置的地址仍然有效。
 
-1. 在 iPhone 或 iPad 上打开 JiejieBox，进入 **更多 → 连接行为 → 配置覆盖 → 本地签名回环**。
-2. 打开默认关闭的开关，等待隧道重载。客户端会为 `10.7.0.1` 添加本地回环地址和主机路由。若服务尚未启动，设置会在下次启动时生效。
-3. 使用双栈 TUN 时，可在 SideStore 的 **Developer Options → Connection Config** 中开启 **Accept IPv6 Config**，然后到 **My Apps** 刷新签名。
+完整回环支持使用默认 Go 栈。无需添加已弃用的 `stack` 字段。旧配置若显式指定了 `system`、`mixed` 或 `gvisor`，请先核对[协议栈限制](docs/IOS-SELFSIGN-AND-LOOPBACK.md#当前兼容性与续签方式)。
 
-开关只修改运行时配置，订阅文件和原有 `loopback_address` 都会保留。自签仍需有效的签名和隧道权限。不同工具和系统版本的兼容性可能不同，遇到连接错误可按下方指南排查。
-
-[自签、续签与排障](docs/IOS-SELFSIGN-AND-LOOPBACK.md#打开本地签名回环) · [TUN 回环字段](docs/configuration/inbound/tun.zh.md#loopback_address) · [Apple 客户端与隧道实现](KNOWLEDGE/modules/apple-selfsign-loopback.md)
+[TUN 回环字段](docs/configuration/inbound/tun.zh.md#loopback_address) · [Apple 客户端与隧道实现](KNOWLEDGE/modules/apple-selfsign-loopback.md)
 
 </details>
 
@@ -697,9 +691,24 @@ Linux 的 `multi_queue` 需要 Go 栈。Android 仅 SFA 提供需要 Root 的 `a
 
 ## iOS 本地回环
 
-使用 SideStore 续签时，JiejieBox 的 TUN 可以把签名工具发往指定地址的请求送回本机。已有真机反馈通过这条路径完成了续签，无需临时切换到另一个本地 VPN。
+**用 SideStore 续签时，可以保持 JiejieBox 连接，无需来回切换 VPN，也不用在配置文件里写任何回环参数。** 在已验证的续签场景中，JiejieBox 可以替代 LocalDevVPN 提供本机连接。开启一次后，每次启动或重载隧道，客户端都会自动应用回环设置，订阅和原始配置文件保持不变。
 
-[配置步骤](#使用与配置)见「平台与 TUN」，也可直接查看[自签与续签指南](docs/IOS-SELFSIGN-AND-LOOPBACK.md)。
+### 如何开启和续签
+
+1. 在 iPhone 或 iPad 上打开 JiejieBox，进入 **更多 → 连接行为 → 配置覆盖**，打开默认关闭的 **本地签名回环**。
+2. 等待隧道重载完成。如果尚未连接，启动 JiejieBox 后设置就会生效。
+3. 纯 IPv4 的 TUN 可直接进行下一步。使用 IPv4/IPv6 双栈时，在 SideStore 的 **Developer Options → Connection Config** 中启用 **Accept IPv6 Config**，可以保留 JiejieBox 的 IPv6。
+4. 打开 SideStore 的 **My Apps**，点击应用右侧的剩余天数。刷新后检查有效期是否已经更新。
+
+如果 SideStore 提示 `DeviceEndpointNotInitialized`，先确认隧道已完成重载，再检查双栈设置。已有真机反馈在开启 **Accept IPv6 Config** 后解决了这个问题。若当前 SideStore 版本没有该选项，或仍然无法刷新，可临时切换到 LocalDevVPN 完成续签。
+
+### 哪些流量会回到本机
+
+iOS 将发往 `10.7.0.1` 的请求交给 JiejieBox，TUN 再把匹配的流量送回设备。其他目的地址仍按原有规则分流。除了 SideStore 续签，也有用户反馈在真机上通过这条路径使用了 WLOC 的开发者模式虚拟定位。
+
+回环开关只负责本机通信。应用签名和刷新仍由签名工具完成，自签安装 JiejieBox 仍需有效签名及 VPN 权限。
+
+[自签、续签与排障](docs/IOS-SELFSIGN-AND-LOOPBACK.md) · [回环实现说明](docs/LOCAL_SIGNING_LOOPBACK_IMPLEMENTATION_REPORT.md)
 
 ## 开发与维护
 
@@ -746,6 +755,8 @@ AI 与维护者请先读 [AGENTS.md](AGENTS.md) 和[知识库入口](KNOWLEDGE/R
 - 感谢 SagerNet 的 [SagerNet/sing-box-for-android](https://github.com/SagerNet/sing-box-for-android)、[SagerNet/sing-box-for-apple](https://github.com/SagerNet/sing-box-for-apple)、[SagerNet/sing-box-for-desktop](https://github.com/SagerNet/sing-box-for-desktop) 与 [SagerNet/sing-box-dashboard](https://github.com/SagerNet/sing-box-dashboard)。对应客户端及内嵌面板的分支关系见[仓库对照](FORK_REPOSITORIES.md)。
 - [ProjectClash/Clash](https://github.com/ProjectClash/Clash) 与 Hako 历史线 [Clash-Legacy](https://github.com/ProjectClash/Clash-Legacy) 提供内核演进对照。[ProjectClash/Clash-Client](https://github.com/ProjectClash/Clash-Client)、[ProjectClash/Clash-Adapter](https://github.com/ProjectClash/Clash-Adapter) 用于研究客户端、适配层与内核的分工。
 - [Hako iOS 界面研究](docs/fork/HAKO-UI-PHASE2-REPORT.md)记录了页面导航和深层链接行为。其中涉及 [FlClash](https://github.com/concord-net/FlClash) 的 `flclash` 链接兼容性，现有记录不足以认定其为界面代码来源。
+
+一路走来，许多项目和开发者都给过 JiejieBox 启发与帮助。若有项目或贡献者未能在此列出，我们深感抱歉，也欢迎通过 [Issues](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/issues) 提醒我们补上这份感谢。
 
 ## 许可证
 
