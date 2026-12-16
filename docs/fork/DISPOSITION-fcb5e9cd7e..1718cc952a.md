@@ -29,9 +29,10 @@ ledger written for one range cannot validate a merge that claims another.
 >
 > **2026-12-17 re-measure at the merged candidate tree `2613abef4b0de8b3ab0735d444090b3044c6cb50`**:
 > after resolving the 290-path merge and converging `go build ./...`, the bounded
-> measurement was repeated on the merged tree: MATCHED-H 20, MATCHED-R 10,
-> FORK-KEPT 1, DEFERRED-PIN-CHAIN 26, UNVERIFIED 128 (after ABSORB-20261217-02:
-> ffc0b27608 restored the fork's dedicated-user systemd policy). **CONTENT-COMPLETE is NO.** Rows marked
+> measurement was repeated on the merged tree: MATCHED-H 20, MATCHED-R 11,
+> FORK-KEPT 1, DEFERRED-PIN-CHAIN 26, UNVERIFIED 127 (after ABSORB-20261217-02:
+> ffc0b27608 restored the fork's dedicated-user systemd policy; and after the
+> behavioral review promoted 08d57c1500 from UNVERIFIED to MATCHED-R). **CONTENT-COMPLETE is NO.** Rows marked
 > UNVERIFIED are exactly that: the upstream text is carried but the behavioural
 > reconciliation has not been proven; upstream behaviours deliberately not absorbed
 > (fork-architecture choices) are tracked in the live ledger, not claimed here.
@@ -42,10 +43,10 @@ ledger written for one range cannot validate a merge that claims another.
 | Category | Count |
 | --- | --- |
 | `MATCHED-H` | 20 |
-| `MATCHED-R` | 10 |
+| `MATCHED-R` | 11 |
 | `FORK-KEPT` | 1 |
 | `DEFERRED-PIN-CHAIN` | 26 |
-| `UNVERIFIED` | 128 |
+| `UNVERIFIED` | 127 |
 
 The counts sum to 185, which is the number of per-commit rows below and the number the
 guard derives from `rev-list --no-merges F0..U0`. There is no `TOTAL` row on purpose:
@@ -58,7 +59,7 @@ the summary is a census of categories, and an extra row would be read as a categ
 | `74c1391da7558423be847d546caaf1a7c4fe1181` | Fix remote API client timeouts from gRPC service config lookups | `MATCHED-H` | STILL-PRESENT: reverse-apply ok on `daemon/client.go`, `experimental/libbox/command_client_remote.go` @2613abef4b; fork=none; pid=fe1a8cc20157 |
 | `e001d60a5b8aa71f5ea55d258a26c79ba29cf4fa` | Fix external UI ZIP extraction path traversal and root-file panic | `MATCHED-H` | STILL-PRESENT: reverse-apply ok on `experimental/clashapi/server_resources.go` @2613abef4b; fork=none; pid=9cd0542df914 |
 | `b56c82600ab85e01c06b658f2a0c25345999d1f3` | Fix inbound TLS client authentication bypass and certificate hot-reload race | `UNVERIFIED` | UNVERIFIED: carried 21/24 lines on `common/tls/reality_server.go`, `common/tls/std_server.go` @2613abef4b; no absorbed-lineage counterpart for this patch, so there is no landing commit to cite; needs a behavioural check against the fork's own implementation before this row can be called matched |
-| `08d57c150038046592b933c50d5201185d9c7210` | Fix UDP/QUIC sniffing resource exhaustion and multi-record TLS sniffing | `UNVERIFIED` | UNVERIFIED: carried 37/49 lines on `common/sniff/quic.go`, `common/sniff/tls.go`, `route/route.go` @2613abef4b; no absorbed-lineage counterpart for this patch, so there is no landing commit to cite; needs a behavioural check against the fork's own implementation before this row can be called matched |
+| `08d57c150038046592b933c50d5201185d9c7210` | Fix UDP/QUIC sniffing resource exhaustion and multi-record TLS sniffing | `MATCHED-R` | REWRITTEN-EQUIVALENT (behavioral review, candidate 901055431c): QUIC Length overflow bounds, offset-sorted/overlap-merged CRYPTO fragments, io.EOF -> NeedMoreData, maxSniffPacketBuffers=16, SniffContext defer cleanup and one fixed sniffDeadline verified by `go test ./common/sniff` 158 PASS, route sniff targeted 36 PASS, and overlay behavior probes; evidence 证据\09-候选默认与消费复核\02-高影响TLS-QUIC行为复核-20261217.md. |
 | `8c1ccdcbf110c1e104a6bd9a10832497a09739d5` | Fix QUIC stream close error wrapping, external Linux TUN descriptor handling and macOS USB/IP endpoint interval in dependencies | `DEFERRED-PIN-CHAIN` | DEFERRED-PIN-CHAIN: dependency manifests `go.mod`, `go.sum`, `test/go.mod` @2613abef4b; the pinned revision this commit asks for is not what the tree resolves; moving the pin chain is a separate authorised round; resume when the fork's dependency forks are released at that revision |
 | `62d6fd375b2533dbb398c7bc6d200150708af62b` | Disable loopback address in App Store builds | `UNVERIFIED` | UNVERIFIED: carried 17/20 lines on `.github/workflows/build.yml`, `adapter/platform.go`, `experimental/boxdd/platform_linux.go` @2613abef4b; no absorbed-lineage counterpart for this patch, so there is no landing commit to cite; needs a behavioural check against the fork's own implementation before this row can be called matched |
 | `61c43376218ec7cb200bdc097c69d3e08e6384b2` | Fix goroutine leak on failed dials in v2ray HTTP/2 and gRPC lite transports | `UNVERIFIED` | UNVERIFIED: prior mechanical verdict was REWRITTEN-EQUIVALENT but no rewrite commit and in-tree anchor could be named (rewrite=none); carried 9/9 added lines and 2/2 removed lines on `transport/v2raygrpclite/client.go`, `transport/v2raygrpclite/conn.go`, `transport/v2rayhttp/client.go` @2613abef4b; needs a behavioural check before it can be called matched |

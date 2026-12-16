@@ -317,18 +317,6 @@ func (t *DNSTransport) Raw() bool {
 	return true
 }
 
-func (t *DNSTransport) ServerAddresses() []netip.Addr {
-	t.access.RLock()
-	defer t.access.RUnlock()
-	return t.serverAddresses
-}
-
-func (t *DNSTransport) SearchDomains() []string {
-	t.access.RLock()
-	defer t.access.RUnlock()
-	return t.domains.searchDomains
-}
-
 func (t *DNSTransport) PreferredDomain(domain string) bool {
 	t.access.RLock()
 	domains := t.domains

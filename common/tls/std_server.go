@@ -143,8 +143,8 @@ func (c *STDServerConfig) Server(conn net.Conn) (Conn, error) {
 
 func (c *STDServerConfig) Clone() Config {
 	c.access.RLock()
+	defer c.access.RUnlock()
 	config := c.config.Clone()
-	c.access.RUnlock()
 	return &STDServerConfig{
 		config:           config,
 		handshakeTimeout: c.handshakeTimeout,
