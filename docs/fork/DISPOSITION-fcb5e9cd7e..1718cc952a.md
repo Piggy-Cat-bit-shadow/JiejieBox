@@ -29,10 +29,10 @@ ledger written for one range cannot validate a merge that claims another.
 >
 > **2026-12-17 re-measure at the merged candidate tree `2613abef4b0de8b3ab0735d444090b3044c6cb50`**:
 > after resolving the 290-path merge and converging `go build ./...`, the bounded
-> measurement was repeated on the merged tree: MATCHED-H 20, MATCHED-R 11,
-> FORK-KEPT 1, DEFERRED-PIN-CHAIN 26, UNVERIFIED 127 (after ABSORB-20261217-02:
-> ffc0b27608 restored the fork's dedicated-user systemd policy; and after the
-> behavioral review promoted 08d57c1500 from UNVERIFIED to MATCHED-R). **CONTENT-COMPLETE is NO.** Rows marked
+> measurement was repeated on the merged tree: MATCHED-H 20, MATCHED-R 12,
+> FORK-KEPT 1, DEFERRED-PIN-CHAIN 26, UNVERIFIED 126 (after ABSORB-20261217-02:
+> ffc0b27608 restored the fork's dedicated-user systemd policy; behavioral review
+> promoted 08d57c1500 and, after the libbox receiveStream port, 5064134b7f to MATCHED-R). **CONTENT-COMPLETE is NO.** Rows marked
 > UNVERIFIED are exactly that: the upstream text is carried but the behavioural
 > reconciliation has not been proven; upstream behaviours deliberately not absorbed
 > (fork-architecture choices) are tracked in the live ledger, not claimed here.
@@ -43,10 +43,10 @@ ledger written for one range cannot validate a merge that claims another.
 | Category | Count |
 | --- | --- |
 | `MATCHED-H` | 20 |
-| `MATCHED-R` | 11 |
+| `MATCHED-R` | 12 |
 | `FORK-KEPT` | 1 |
 | `DEFERRED-PIN-CHAIN` | 26 |
-| `UNVERIFIED` | 127 |
+| `UNVERIFIED` | 126 |
 
 The counts sum to 185, which is the number of per-commit rows below and the number the
 guard derives from `rev-list --no-merges F0..U0`. There is no `TOTAL` row on purpose:
@@ -238,7 +238,7 @@ the summary is a census of categories, and an extra row would be read as a categ
 | `e202dece8ae493e99f36959cb335cc14b7f8773d` | Fix local USB sharing sessions breaking on service reload and shared connections | `UNVERIFIED` | UNVERIFIED: carried 321/373 lines on `experimental/libbox/command_client.go`, `experimental/libbox/command_types_usbip_local_windows.go`, `experimental/libbox/command_usbip_windows.go` @2613abef4b; no absorbed-lineage counterpart for this patch, so there is no landing commit to cite; needs a behavioural check against the fork's own implementation before this row can be called matched |
 | `030a186529618e51fe3a95ebc1bda6db26d62830` | Pass libbox data types by value and limit F-Droid exports to Android | `UNVERIFIED` | UNVERIFIED: carried 392/461 lines on `experimental/boxdd/application_service.go`, `experimental/boxdd/cmd_run.go`, `experimental/boxdd/server.go` @2613abef4b; no absorbed-lineage counterpart for this patch, so there is no landing commit to cite; needs a behavioural check against the fork's own implementation before this row can be called matched |
 | `2e5bf3094388decdd9fb859038d434145ec38d4d` | Fix MASQUE server losing authenticated users for client advertised routes | `UNVERIFIED` | UNVERIFIED: carried 7/12 lines on `transport/masque/server.go` @2613abef4b; no absorbed-lineage counterpart for this patch, so there is no landing commit to cite; needs a behavioural check against the fork's own implementation before this row can be called matched |
-| `5064134b7fda6f3418d3cc01f7783d60e1bef4b1` | Fix libbox stream sessions deadlocking on close and missing connection loss, Windows legacy settings migration, WireGuard wake packet loss and slow HTTP/3 fallback | `UNVERIFIED` | UNVERIFIED: carried 91/303 lines on `experimental/libbox/command_client.go`, `experimental/libbox/command_server_windows.go`, `experimental/libbox/command_types.go` @2613abef4b; no absorbed-lineage counterpart for this patch, so there is no landing commit to cite; needs a behavioural check against the fork's own implementation before this row can be called matched |
+| `5064134b7fda6f3418d3cc01f7783d60e1bef4b1` | Fix libbox stream sessions deadlocking on close and missing connection loss, Windows legacy settings migration, WireGuard wake packet loss and slow HTTP/3 fallback | `MATCHED-R` | REWRITTEN-EQUIVALENT (behavioral review, candidate 3e01733708 + libbox port): libbox stream sessions now use receiveStream (cancel+closeDone before terminal onEnd; standalone lease preserved) — OnResult->Close deadlock and Disconnect->no OnError probes fixed, 5 new TestStreamSession PASS and -race PASS; Windows legacy settings migration behavior PASS; WireGuard wake/first packet covered by fork resume invariant + 9 UT PASS; slow HTTP/3 fallback fork-equivalent probes PASS; evidence 证据\09-候选默认与消费复核\02-…md and 03-…md. |
 | `e53e24c33447b10d59e5daf16f72d28a5aa9c83f` | documentation: Recommend empty HTTPS and SVCB responses for FakeIP | `MATCHED-H` | STILL-PRESENT: reverse-apply ok on `docs/content/docs/manual/proxy/client.mdx` @2613abef4b; fork=none; pid=ee65e87064ac |
 | `1718cc952a3e5c5194f76040db22bdd61fd57e07` | Add out-of-order TCP segmentation for TLS ClientHello | `UNVERIFIED` | UNVERIFIED: carried 6999/7300 lines on `adapter/inbound.go`, `common/httpclient/apple_transport_darwin_test.go`, `common/tls/client.go` @2613abef4b; no absorbed-lineage counterpart for this patch, so there is no landing commit to cite; needs a behavioural check against the fork's own implementation before this row can be called matched |
 
