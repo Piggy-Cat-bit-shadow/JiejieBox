@@ -29,10 +29,11 @@ ledger written for one range cannot validate a merge that claims another.
 >
 > **2026-12-17 re-measure at the merged candidate tree `2613abef4b0de8b3ab0735d444090b3044c6cb50`**:
 > after resolving the 290-path merge and converging `go build ./...`, the bounded
-> measurement was repeated on the merged tree: MATCHED-H 20, MATCHED-R 12,
-> FORK-KEPT 1, DEFERRED-PIN-CHAIN 26, UNVERIFIED 126 (after ABSORB-20261217-02:
-> ffc0b27608 restored the fork's dedicated-user systemd policy; behavioral review
-> promoted 08d57c1500 and, after the libbox receiveStream port, 5064134b7f to MATCHED-R). **CONTENT-COMPLETE is NO.** Rows marked
+> measurement was repeated on the merged tree: MATCHED-H 21, MATCHED-R 12,
+> FORK-KEPT 1, DEFERRED-PIN-CHAIN 26, UNVERIFIED 125 (after ABSORB-20261217-02:
+> ffc0b27608 restored the fork's dedicated-user systemd policy (and with it
+> 4c612add7f reverse-applies again -> MATCHED-H); behavioral review promoted
+> 08d57c1500 and, after the libbox receiveStream port, 5064134b7f to MATCHED-R). **CONTENT-COMPLETE is NO.** Rows marked
 > UNVERIFIED are exactly that: the upstream text is carried but the behavioural
 > reconciliation has not been proven; upstream behaviours deliberately not absorbed
 > (fork-architecture choices) are tracked in the live ledger, not claimed here.
@@ -42,11 +43,11 @@ ledger written for one range cannot validate a merge that claims another.
 
 | Category | Count |
 | --- | --- |
-| `MATCHED-H` | 20 |
+| `MATCHED-H` | 21 |
 | `MATCHED-R` | 12 |
 | `FORK-KEPT` | 1 |
 | `DEFERRED-PIN-CHAIN` | 26 |
-| `UNVERIFIED` | 126 |
+| `UNVERIFIED` | 125 |
 
 The counts sum to 185, which is the number of per-commit rows below and the number the
 guard derives from `rev-list --no-merges F0..U0`. There is no `TOTAL` row on purpose:
@@ -71,7 +72,7 @@ the summary is a census of categories, and an extra row would be read as a categ
 | `36e3f16fb60d9bde8dc52682c7260f49c6ffcd50` | Fix Go 1.26 modernize lint errors | `UNVERIFIED` | UNVERIFIED: carried 63/71 lines on `.golangci.yml`, `cmd/internal/app_store_connect/main.go`, `cmd/sing-box/cmd_api_tailscale_ssh_windows.go` @2613abef4b; no absorbed-lineage counterpart for this patch, so there is no landing commit to cite; needs a behavioural check against the fork's own implementation before this row can be called matched |
 | `b2dc806b0d9879a1764b53e6c61b78dbfe85cf7f` | Fix IP address SANs in generated TLS certificates | `UNVERIFIED` | UNVERIFIED: prior mechanical verdict was REWRITTEN-EQUIVALENT but no rewrite commit and in-tree anchor could be named (rewrite=none); carried 6/6 added lines and 1/1 removed lines on `common/tls/mkcert.go` @2613abef4b; needs a behavioural check before it can be called matched |
 | `00bebf4426c522c2ecb71ea78fe6c946b6668aa1` | Fix interactive OpenVPN username and password authentication | `DEFERRED-PIN-CHAIN` | DEFERRED-PIN-CHAIN: dependency manifests `go.mod`, `go.sum`, `test/go.mod` @2613abef4b; the pinned revision this commit asks for is not what the tree resolves; moving the pin chain is a separate authorised round; resume when the fork's dependency forks are released at that revision |
-| `4c612add7fa99c6b2635d22ac42e5de06e206a00` | Fix systemd-resolved cache flush permission for systemd service | `UNVERIFIED` | UNVERIFIED: carried 1/3 lines on `release/config/sing-box.rules` @2613abef4b; no absorbed-lineage counterpart for this patch, so there is no landing commit to cite; needs a behavioural check against the fork's own implementation before this row can be called matched |
+| `4c612add7fa99c6b2635d22ac42e5de06e206a00` | Fix systemd-resolved cache flush permission for systemd service | `MATCHED-H` | STILL-PRESENT: reverse-apply ok on `release/config/sing-box.rules` @3e01733708; fork=3f5a542122; pid=13e4cb94662a (restored with ABSORB-20261217-02 systemd policy; go test ./release/config PASS) |
 | `f7e82588103029b352565f979fec6429d5a48484` | Fix system stack TCP NAT retaining memory after sessions expire | `DEFERRED-PIN-CHAIN` | DEFERRED-PIN-CHAIN: dependency manifests `go.mod`, `go.sum`, `test/go.mod` @2613abef4b; the pinned revision this commit asks for is not what the tree resolves; moving the pin chain is a separate authorised round; resume when the fork's dependency forks are released at that revision |
 | `ff7715f071b5e8dd5c2bfecc8bf3219ff121b546` | Remove CCM and OCM services | `UNVERIFIED` | UNVERIFIED: carried 39/4004 lines on `.golangci.yml`, `docs/configuration/service/ccm.md`, `docs/configuration/service/ccm.zh.md` @2613abef4b; no absorbed-lineage counterpart for this patch, so there is no landing commit to cite; needs a behavioural check against the fork's own implementation before this row can be called matched |
 | `6e6b3e977f0ad62dd17e9381eb9e8a1bcfed48ef` | Fix local DNS on older Apple systems | `UNVERIFIED` | UNVERIFIED: carried 127/147 lines on `dns/transport/local/local_darwin.go` @2613abef4b; no absorbed-lineage counterpart for this patch, so there is no landing commit to cite; needs a behavioural check against the fork's own implementation before this row can be called matched |
