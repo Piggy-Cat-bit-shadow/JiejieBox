@@ -10,7 +10,7 @@ v0.1.64 最终 pin 以 `v0.1.64^{}` 的锁回读为准。
 | 模块 / 路径 | 仓库 | v0.1.64 候选 pin |
 |---|---|---|
 | `github.com/sagernet/sing` | `Piggy-Cat-bit-shadow/sing` | `b896a90fdd7c` |
-| `github.com/sagernet/sing-tun` | `Piggy-Cat-bit-shadow/sing-tun` | `a5acba8dbb23`（未动） |
+| `github.com/sagernet/sing-tun` | `Piggy-Cat-bit-shadow/sing-tun` | `1b52be1b22cc`（2026-12-18 合入 upstream dev 9b1f375，behind 0） |
 | `github.com/sagernet/sing-quic` | `Piggy-Cat-bit-shadow/sing-quic` | `fc25c33986b6`（未动） |
 | `github.com/sagernet/quic-go` | `Piggy-Cat-bit-shadow/quic-go` | `5dcec28705e3`（未动） |
 | `github.com/metacubex/utls` | `Piggy-Cat-bit-shadow/utls` | `66ffa90de8c2`（未动） |

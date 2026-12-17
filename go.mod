@@ -73,7 +73,7 @@ require (
 	github.com/sagernet/sing-shadowsocks2 v0.2.2-0.20261130040933-46f0d2cda3d6
 	github.com/sagernet/sing-shadowtls v0.2.2-0.20261130041900-48a23e99c5db
 	github.com/sagernet/sing-snell v0.0.0-20261130040758-408285b2f496
-	github.com/sagernet/sing-tun v0.9.7-0.20261214122249-a5acba8dbb23
+	github.com/sagernet/sing-tun v0.9.7-0.20261217031831-1b52be1b22cc
 	github.com/sagernet/sing-usbip v0.0.0-20261213125708-20ca06a085d0
 	github.com/sagernet/sing-vmess v0.2.9-0.20261213020719-44cfe5639813
 	github.com/sagernet/smux v1.5.50-sing-box-mod.1
@@ -442,7 +442,7 @@ replace github.com/sagernet/wireguard-go => github.com/Piggy-Cat-bit-shadow/wire
 // through its own kqueue + recvmsg_x loop and never calls BatchRead/BatchWrite; those four arrays
 // are now built on first use (33,280 B at the NE MTU of 4064). The system and mixed stacks still
 // call them, so the machinery stays - only the eager allocation goes.
-replace github.com/sagernet/sing-tun => github.com/Piggy-Cat-bit-shadow/sing-tun v0.9.7-0.20261214122249-a5acba8dbb23
+replace github.com/sagernet/sing-tun => github.com/Piggy-Cat-bit-shadow/sing-tun v0.9.7-0.20261217031831-1b52be1b22cc
 
 // gVisor is RETIRED, and this is deliberately a comment rather than a replace directive.
 //

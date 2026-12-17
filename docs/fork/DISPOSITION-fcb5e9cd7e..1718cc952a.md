@@ -284,3 +284,4 @@ python scripts/ci/upstream-merge-guard.py --merge <merge> --upstream 1718cc952a3
 
 > Post-land pin consumption note (2026-12-18): kernel consumes Apple main `5cf26cd94952ba4097f84598b5bb010eac94e2e6` (merged upstream dev ce0f6475, Hako contracts kept). Rows and counts above are unchanged; this note exists so the PR precheck path filter runs for the pin-consumption candidate.
 > Post-land pin consumption note (2026-12-18): kernel consumes Android main `54dea84b4f891a2ddbc7d0732a8df32d86b93127` (merged upstream dev 9fbe9ed, 0.1.65/753/go1.27.4 kept). Rows and counts above are unchanged.
+> Post-land pin consumption note (2026-12-18): kernel consumes sing-tun dev `1b52be1b22cc00dc99615d9f30c0deaba5e21243` (merged upstream dev 9b1f375, 81 commits; gVisor named-user contracts kept). Rows and counts above are unchanged.

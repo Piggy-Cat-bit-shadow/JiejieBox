@@ -2552,12 +2552,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
-      "tip": "a5acba8dbb23722ce938ac71b6542fbd59479e94",
-      "pin": "a5acba8dbb23",
+      "tip": "1b52be1b22cc00dc99615d9f30c0deaba5e21243",
+      "pin": "1b52be1b22cc",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-15",
-      "note": "2026-12-15: the fork dev tip is a5acba8, the merge of upstream dev 587e0212a6ed (60 conflicts resolved keeping fork behaviour; user-dimension fail-closed; DispatchParsed and reassembly-order tests). go.mod/test/go.mod consume it through the replace, so the relation is identical by construction; behind 0 / ahead 622 vs refs/remotes/upstream/dev."
+      "observed_at": "2026-12-18",
+      "note": "2026-12-18: sing-tun dev advanced to 1b52be1b22cc (merged upstream dev 9b1f375 81 commits; peak reclaim NAT/selector/UDP mapping tables; gVisor named-user contracts kept; behind 0); kernel go.mod replace and lock consume it."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",

@@ -17,7 +17,7 @@
 | 模块 | pin | 说明 |
 |---|---|---|
 | `github.com/sagernet/sing` | `b896a90fdd7c` | 2026-12-17 真合并 SagerNet/sing dev `5380e42`（behind 0，ahead 176）：保留 fork 的 `common/bufio` batchScratch/长度防线与 `common/network/multi.go` 防御实现，fork 批量 waiter 适配上游 `handleReadTimeout`；pin `v0.9.6-0.20261216212610-b896a90fdd7c` |
-| `github.com/sagernet/sing-tun` | `a5acba8dbb23` | 与 0.1.63 相同；behind 0 |
+| `github.com/sagernet/sing-tun` | `1b52be1b22cc` | 2026-12-18 合入 upstream dev 9b1f375（behind 0）：吸收 NAT/selector/UDP mapping 峰值回收；保 gVisor 具名用户契约与 fork 行为 |
 | `github.com/sagernet/sing-quic` | `fc25c33986b6` | 与 0.1.63 相同；behind 0 |
 | `github.com/sagernet/quic-go` | `5dcec28705e3` | 与 0.1.63 相同 |
 | `github.com/metacubex/utls` | `66ffa90de8c2` | 与 0.1.63 相同 |
