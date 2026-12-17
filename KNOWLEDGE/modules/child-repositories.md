@@ -19,7 +19,7 @@ v0.1.64 最终 pin 以 `v0.1.64^{}` 的锁回读为准。
 | `github.com/enfein/mieru/v3` | `Piggy-Cat-bit-shadow/mieru` | `f6372e00d6f7` |
 | `github.com/sagernet/cronet-go` | `Piggy-Cat-bit-shadow/cronet-go` | `956013155a1e`（controlled，未动） |
 | `github.com/sagernet/cronet-go/all` | `Piggy-Cat-bit-shadow/cronet-go` | `956013155a1e`（未动） |
-| `clients/apple` | `Piggy-Cat-bit-shadow/sing-box-for-apple` | `200b036573effdae59787d5a78878bf4d7bfad4a` |
+| `clients/apple` | `Piggy-Cat-bit-shadow/sing-box-for-apple` | `5cf26cd94952ba4097f84598b5bb010eac94e2e6` |
 | `clients/android` | `Piggy-Cat-bit-shadow/sing-box-for-android` | `368b651032445216d7258f48e69d2cd132d9882a` |
 | `clients/desktop` | `Piggy-Cat-bit-shadow/sing-box-for-desktop` | `6f36651864b6a24bd587763ecfb2e52a1f6cb656` |
 

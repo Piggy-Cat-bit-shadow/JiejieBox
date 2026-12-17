@@ -2632,12 +2632,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
       "branch": "main",
-      "tip": "200b036573effdae59787d5a78878bf4d7bfad4a",
-      "pin": "200b036573ef",
+      "tip": "5cf26cd94952ba4097f84598b5bb010eac94e2e6",
+      "pin": "5cf26cd94952",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-17",
-      "note": "2026-12-17: Apple main advanced to 200b036 (README-only Hako sync regression constraint on top of 7931887); kernel clients/apple gitlink and lock consume it."
+      "note": "2026-12-18: Apple main advanced to 5cf26cd94952 (merged upstream dev ce0f6475 13 commits with Hako contracts kept); kernel clients/apple gitlink and lock consume it."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
