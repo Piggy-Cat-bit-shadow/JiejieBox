@@ -45,6 +45,7 @@ state, and the printed reasons say which gate refused.
 """
 import argparse
 import atexit
+import hashlib
 import os
 import re
 import shutil
@@ -245,6 +246,125 @@ def patch_id_inventory(first_parent, upstream):
     return matched_fp, matched_all, len(theirs_commits)
 
 
+def baseline_check(args):
+    """Check the PR's OLD base without asking it to satisfy the new round's ledger.
+
+    The old baseline is the target branch's tip before this round's absorption. It cannot pass the new
+    round's tree gates - by construction it predates the patches the candidate adds - so running the
+    strict content gate on it refutes the wrong object. What has to be true of the baseline is:
+
+      * it is still the actual remote tip of the target ref and the PR's base (an approval for a
+        target that has since moved, or for another ref, is not an approval for this write);
+      * the candidate retains it (the baseline is an ancestor of the candidate); and
+      * its new-upstream difference set is computed FROM THAT OLD BASELINE, not from this round's F0.
+
+    This mode emits no approval fields and reads no disposition ledger: it is deliberately not a
+    content gate. The strict candidate gate is the only --premerge run that can produce an approval.
+    """
+    failures = []
+
+    baseline = (args.check_baseline or "").strip()
+    if not re.match(r"^[0-9a-fA-F]{40}$", baseline):
+        failures.append("--check-baseline is not a 40-hex revision: %r" % baseline)
+        baseline = ""
+    else:
+        code, resolved, _ = git("rev-parse", "--verify", "--quiet", baseline + "^{commit}")
+        if code != 0:
+            failures.append("the old baseline %s is not a commit in this clone" % baseline)
+            baseline = ""
+        else:
+            baseline = resolved
+
+    target_ref = (args.premerge_target_name or args.premerge_target or "").strip()
+    if not target_ref:
+        failures.append("no target ref: pass --premerge-target-name refs/heads/<branch>")
+    elif not target_ref.startswith("refs/heads/"):
+        failures.append("the target ref %r is not a branch ref (refs/heads/<branch>)" % target_ref)
+
+    remote_sha = ""
+    if target_ref.startswith("refs/heads/"):
+        code, out, err = git("ls-remote", "--exit-code", "origin", target_ref)
+        if code != 0:
+            failures.append("cannot read %s from origin: %s" % (target_ref, err or "no such ref"))
+        else:
+            for line in out.splitlines():
+                fields = line.split()
+                if len(fields) == 2 and fields[1] == target_ref:
+                    remote_sha = fields[0]
+                    break
+            if not remote_sha:
+                failures.append("origin did not report %s" % target_ref)
+    if baseline and remote_sha and remote_sha != baseline:
+        failures.append("the baseline has moved: the PR base is %s but origin %s is now %s"
+                        % (baseline[:10], target_ref, remote_sha[:10]))
+
+    candidate_input = (args.candidate or "").strip()
+    candidate = ""
+    if not candidate_input:
+        failures.append("no candidate: pass --candidate <commit> so the baseline can be checked as its ancestor")
+    else:
+        code, resolved, _ = git("rev-parse", "--verify", "--quiet", candidate_input + "^{commit}")
+        if code != 0:
+            failures.append("the candidate %s is not a commit in this clone" % candidate_input)
+        else:
+            candidate = resolved
+    if baseline and candidate and not is_ancestor(baseline, candidate):
+        failures.append("the candidate does not retain the baseline: %s is not an ancestor of %s"
+                        % (baseline[:10], candidate[:10]))
+
+    upstream = ""
+    code, resolved, _ = git("rev-parse", "--verify", "--quiet", args.upstream + "^{commit}")
+    if code != 0:
+        failures.append("the upstream %s is not a commit in this clone" % args.upstream)
+    else:
+        upstream = resolved
+
+    new_count = None
+    new_nonmerge = None
+    new_set_digest = ""
+    if baseline and upstream:
+        rev_range = "%s..%s" % (baseline, upstream)
+        code, out, _ = git("rev-list", "--count", rev_range)
+        if code == 0 and out.isdigit():
+            new_count = int(out)
+        else:
+            failures.append("cannot count the new upstream set %s" % rev_range)
+        code, out, _ = git("rev-list", "--no-merges", "--count", rev_range)
+        if code == 0 and out.isdigit():
+            new_nonmerge = int(out)
+        else:
+            failures.append("cannot count the new non-merge upstream set %s" % rev_range)
+        code, out, _ = git("rev-list", rev_range)
+        if code == 0:
+            listed = sorted(line for line in out.splitlines() if line)
+            new_set_digest = hashlib.sha256("\n".join(listed).encode("utf-8")).hexdigest()
+
+    print("baseline-check: target ref %s" % (target_ref or "<missing>"))
+    print("baseline-check: recorded PR base %s" % (baseline or args.check_baseline or "<missing>"))
+    print("baseline-check: remote tip %s" % (remote_sha or "<unreadable>"))
+    print("baseline-check: candidate %s" % (candidate or candidate_input or "<missing>"))
+    print("baseline-check: upstream %s" % (upstream or args.upstream or "<missing>"))
+    print("baseline-check-pr-base=%s" % (baseline or args.check_baseline or "<missing>"))
+    print("baseline-check-target=%s" % (target_ref or "<missing>"))
+    print("baseline-check-remote=%s" % (remote_sha or "<missing>"))
+    print("baseline-check-candidate=%s" % (candidate or candidate_input or "<missing>"))
+    print("baseline-check-upstream=%s" % (upstream or args.upstream or "<missing>"))
+    print("baseline-check-upstream-count=%s"
+          % (new_count if new_count is not None else "<unknown>"))
+    print("baseline-check-upstream-nonmerge-count=%s"
+          % (new_nonmerge if new_nonmerge is not None else "<unknown>"))
+    print("baseline-check-upstream-set-sha256=%s" % (new_set_digest or "<unknown>"))
+    print("baseline-check: no old-tree content audit is run; this round's ledger judges only the candidate")
+    if failures:
+        print("REFUSED: baseline check failed")
+        for failure in failures:
+            print("  -", failure)
+        print("baseline-check=REFUSED")
+        return 1
+    print("baseline-check=PASS")
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--merge", help="the two-parent merge commit to validate")
@@ -259,6 +379,12 @@ def main():
                         help="the branch the landing will move. When given, the premerge output records its "
                              "tip as the baseline this approval was issued against, so a landing can refuse "
                              "an approval for a branch that has moved since.")
+    parser.add_argument("--check-baseline", metavar="OLD_BASE",
+                        help="PR precheck only: verify the OLD baseline is the remote tip of the target ref, "
+                             "is an ancestor of --candidate, and report the upstream set since that old "
+                             "baseline. This is not a content gate and emits no approval fields.")
+    parser.add_argument("--candidate",
+                        help="with --check-baseline: the candidate commit that must retain the old baseline")
     parser.add_argument("--premerge", metavar="PROJECT_REF",
                         help="build the prospective merge from this real product ref and judge it: the "
                              "tree is the ref's tree, the first parent is the ref, and the second parent "
@@ -268,7 +394,7 @@ def main():
     parser.add_argument("--upstream", required=True, help="the upstream commit that must become an ancestor")
     parser.add_argument("--first-parent", help="the product tip the merge keeps; with --premerge it is "
                                                "derived from the product ref")
-    parser.add_argument("--disposition", required=True, help="DISPOSITION-*.md")
+    parser.add_argument("--disposition", help="DISPOSITION-*.md")
     parser.add_argument("--range-base",
                         help="F0: the frozen lower bound of this round's upstream range. When given, "
                              "gate 3 derives the expected row set from `rev-list --no-merges F0..U0` "
@@ -293,6 +419,12 @@ def main():
                         help="audit only: skip gate 7. The ledger's presence claims then rest on "
                              "the author's word, which is what gate 7 exists to replace")
     args = parser.parse_args()
+    if args.check_baseline:
+        if args.premerge:
+            parser.error("--check-baseline and --premerge are separate runs; choose one")
+        return baseline_check(args)
+    if not args.disposition:
+        parser.error("--disposition is required unless --check-baseline is used")
     if args.premerge:
         # Resolve the product ref and synthesise the merge object it would produce. Nothing is written to
         # a ref: `commit-tree` returns an id, and every gate then reads that object like any other.
@@ -769,6 +901,11 @@ def main():
         return 1
     print()
     print("PASS: every gate satisfied; an ancestry merge may be created from this state")
+    if args.premerge and not args.audit_only:
+        # Only a strict --premerge run that reached the end of every gate emits this. The approval
+        # reader requires it, so a failed, truncated or audit-only precheck record is never an approval
+        # even if its coordinate fields were printed before the gates ran.
+        print("precheck-verdict=PASS")
     return 0
 
 

@@ -6,12 +6,17 @@ answer in a shell pipeline made the seam untestable, and it is the seam that fai
 nothing wrote, then a reader that matched twelve characters of a ten-character note. So the reader is a
 script with an exit code and a test.
 
-Input is the directory a precheck artifact was downloaded into. The files it reads are the ones the guard
-writes: `premerge-candidate=`, `premerge-tree=`, `premerge-upstream=` and `approved-tree=`.
+Input is the directory a precheck artifact was downloaded into. An approval is ONE complete record, the
+strict candidate run's `guard-precheck-head.log`. Fields are read from that single file and nowhere else:
+an artifact also carries the separate baseline log and other evidence, and concatenating files let fields
+from one record complete another. A record must name all five coordinates - candidate, tree, baseline,
+target ref and upstream - carry the strict run's `precheck-verdict=PASS`, and agree with every coordinate
+the caller is about to write. Nothing is filled in from a second file, and a missing or contradictory
+field is refused rather than tolerated.
 
 Exit 0 with `approved-tree=<40-hex>` on stdout when an approval names exactly this candidate; exit 1 with
 the reason on stderr otherwise. An approval for another candidate, an approval for another upstream, and
-no approval at all are three different refusals, and they are told apart in the message.
+no approval at all are different refusals, and they are told apart in the message.
 """
 
 import argparse
@@ -20,122 +25,143 @@ import re
 import subprocess
 import sys
 
-CANDIDATE = re.compile(r"^premerge-candidate=([0-9a-f]{40})$", re.MULTILINE)
-TREE = re.compile(r"^premerge-tree=([0-9a-f]{40})$", re.MULTILINE)
+# The one record a successful strict precheck writes. The baseline check and every other log in the
+# artifact are deliberately NOT read here.
+APPROVAL_RECORD = "guard-precheck-head.log"
+# Printed by upstream-merge-guard.py only after a strict --premerge run returned from every gate clean.
+VERDICT = re.compile(r"^precheck-verdict=PASS$", re.MULTILINE)
 APPROVED = re.compile(r"^approved-tree=([0-9a-f]{40})$", re.MULTILINE)
-BASELINE = re.compile(r"^premerge-base=([0-9a-f]{40})$", re.MULTILINE)
-TARGET_REF = re.compile(r"^premerge-target=(.+)$", re.MULTILINE)
-UPSTREAM = re.compile(r"^premerge-upstream=([0-9a-f]{40})$", re.MULTILINE)
+FIELDS = (
+    ("candidate", "premerge-candidate", re.compile(r"^premerge-candidate=([0-9a-f]{40})$", re.MULTILINE)),
+    ("tree", "premerge-tree", re.compile(r"^premerge-tree=([0-9a-f]{40})$", re.MULTILINE)),
+    ("baseline", "premerge-base", re.compile(r"^premerge-base=([0-9a-f]{40})$", re.MULTILINE)),
+    ("target_ref", "premerge-target", re.compile(r"^premerge-target=(.+)$", re.MULTILINE)),
+    ("upstream", "premerge-upstream", re.compile(r"^premerge-upstream=([0-9a-f]{40})$", re.MULTILINE)),
+)
 
 
-def read_logs(directory):
-    """Every text file under the artifact directory, concatenated. An artifact unpacks into whatever
-    shape the upload used, so the reader does not assume a file name."""
-    chunks = []
-    for root, _, files in os.walk(directory):
-        for name in sorted(files):
-            path = os.path.join(root, name)
-            try:
-                with open(path, "rb") as handle:
-                    raw = handle.read()
-            except OSError:
-                continue
-            # An artifact carries whatever the runner wrote. Windows shells default to UTF-16LE, and a
-            # reader that assumes UTF-8 sees NUL bytes between every character and no fields at all -
-            # which is how a missing field and an unreadable file look identical from the outside.
-            if raw.startswith(b"\xff\xfe") or raw.startswith(b"\xfe\xff"):
-                chunks.append(raw.decode("utf-16", "replace"))
-            else:
-                chunks.append(raw.decode("utf-8", "replace"))
+def decode(raw):
+    # An artifact carries whatever the runner wrote. Windows shells default to UTF-16LE, and a reader that
+    # assumes UTF-8 sees NUL bytes between every character and no fields at all - which is how a missing
+    # field and an unreadable file look identical from the outside.
+    if raw.startswith(b"\xff\xfe") or raw.startswith(b"\xfe\xff"):
+        text = raw.decode("utf-16", "replace")
+    else:
+        text = raw.decode("utf-8", "replace")
     # CRLF is the normal line ending on a Windows runner, and the backslash-r sits between the value and
     # the line end, so a pattern anchored with a dollar sign never matches. Normalise the endings here
     # rather than loosening every pattern.
-    return "\n".join(chunks).replace("\r\n", "\n").replace("\r", "\n")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def read_approval(directory):
+    """Return ({candidate, tree, baseline, target_ref, upstream}, None), or (None, reason).
+
+    The record file is selected by name, never by directory order. Other artifact files - the baseline
+    log in particular - are ignored: mixing their fields into this one is exactly the seam this reader
+    exists to close.
+    """
+    if not os.path.isdir(directory):
+        return None, "%s is not a directory" % directory
+    paths = []
+    for root, _, files in os.walk(directory):
+        for name in files:
+            if name == APPROVAL_RECORD:
+                paths.append(os.path.join(root, name))
+    if not paths:
+        return None, ("the precheck artifact has no %s: an approval is the one strict candidate record, "
+                      "not an agreement assembled from other logs" % APPROVAL_RECORD)
+    if len(paths) != 1:
+        return None, ("the precheck artifact has %d %s files; which record is the approval is ambiguous"
+                      % (len(paths), APPROVAL_RECORD))
+    try:
+        with open(paths[0], "rb") as handle:
+            text = decode(handle.read())
+    except OSError as exc:
+        return None, "cannot read %s: %s" % (paths[0], exc)
+    if not text.strip():
+        return None, "%s is empty" % APPROVAL_RECORD
+
+    record = {}
+    for key, field, pattern in FIELDS:
+        values = [value.strip() for value in pattern.findall(text)]
+        distinct = sorted(set(values))
+        if not distinct:
+            return None, ("%s does not contain %s=..., so the record is incomplete"
+                          % (APPROVAL_RECORD, field))
+        if len(distinct) > 1:
+            return None, ("%s has conflicting %s values (%s), so the record does not name one candidate"
+                          % (APPROVAL_RECORD, field, ", ".join(value[:60] for value in distinct[:3])))
+        if not distinct[0]:
+            return None, "%s has an empty %s value" % (APPROVAL_RECORD, field)
+        record[key] = distinct[0]
+
+    verdicts = VERDICT.findall(text)
+    if not verdicts:
+        return None, ("%s has no precheck-verdict=PASS: only a strict precheck that completed every "
+                      "gate is an approval" % APPROVAL_RECORD)
+    if len(verdicts) != 1:
+        return None, ("%s has %d precheck-verdict=PASS lines; an approval is one completed run"
+                      % (APPROVAL_RECORD, len(verdicts)))
+    for approved in APPROVED.findall(text):
+        if approved != record["tree"]:
+            return None, ("%s names approved-tree %s but premerge-tree %s"
+                          % (APPROVAL_RECORD, approved[:10], record["tree"][:10]))
+    return record, None
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--precheck-dir", required=True, help="directory the precheck artifact was unpacked into")
     parser.add_argument("--candidate", required=True, help="the commit this merge will keep as its first parent")
-    parser.add_argument("--upstream", help="when given, the approval must name this upstream too")
-    parser.add_argument("--target-ref", help="the ref this landing moves. When given, the approval must "
-                                             "name that same ref: two branches with the same tip are not "
-                                             "the same branch")
+    parser.add_argument("--upstream", required=True, help="the approval must name this upstream too")
+    parser.add_argument("--target-ref", required=True, help="the ref this landing moves. The approval must "
+                                                            "name that same ref: two branches with the same "
+                                                            "tip are not the same branch")
     parser.add_argument("--target-sha", help="the target's current tip, when the caller already read it from "
                                              "the remote and there is no local ref to resolve")
     parser.add_argument("--target", help="the target branch's CURRENT tip. When given, the approval must "
                                          "have been issued against that same baseline: an approval for a "
                                          "branch that has moved since is not an approval for this write")
     args = parser.parse_args()
+    if not args.target_sha and not args.target:
+        parser.error("one of --target-sha or --target is required: an approval is bound to a baseline")
 
-    if not os.path.isdir(args.precheck_dir):
-        print("no approval: %s is not a directory" % args.precheck_dir, file=sys.stderr)
+    record, reason = read_approval(args.precheck_dir)
+    if record is None:
+        print("no approval: %s" % reason, file=sys.stderr)
         return 1
-    text = read_logs(args.precheck_dir)
-    if not text.strip():
-        print("no approval: the precheck artifact is empty", file=sys.stderr)
+    if record["candidate"] != args.candidate:
+        print("no approval for this candidate: the record approved %s, this merge keeps %s"
+              % (record["candidate"][:10], args.candidate[:10]), file=sys.stderr)
+        return 1
+    if record["upstream"] != args.upstream:
+        print("no approval for this upstream: the record approved %s, the merge records %s"
+              % (record["upstream"][:10], args.upstream[:10]), file=sys.stderr)
+        return 1
+    if record["target_ref"] != args.target_ref:
+        print("no approval for this ref: the record approved %s, this landing moves %s"
+              % (record["target_ref"], args.target_ref), file=sys.stderr)
         return 1
 
-    candidates = CANDIDATE.findall(text)
-    trees = TREE.findall(text)
-    approved = APPROVED.findall(text)
-    upstreams = UPSTREAM.findall(text)
-    if not trees and not approved:
-        print("no approval: the artifact names no tree (looked for premerge-tree= and approved-tree=)",
-              file=sys.stderr)
-        return 1
-    tree = (trees or approved)[0]
-    if not candidates:
-        print("no approval: the artifact does not say which candidate it judged", file=sys.stderr)
-        return 1
-    if args.candidate not in candidates:
-        print("no approval for this candidate: the artifact approved %s, this merge keeps %s"
-              % (", ".join(candidate[:10] for candidate in candidates), args.candidate[:10]), file=sys.stderr)
-        return 1
-    if args.upstream and upstreams and args.upstream not in upstreams:
-        print("no approval for this upstream: the artifact approved %s, the merge records %s"
-              % (", ".join(upstream[:10] for upstream in upstreams), args.upstream[:10]), file=sys.stderr)
-        return 1
-    baselines = BASELINE.findall(text)
-    if args.target_sha:
-        # A fresh checkout has no local branch to resolve, so the caller may pass the tip it read from the
-        # remote. That is the value the artifact's premerge-base has to match either way.
-        args.target = args.target_sha
-    elif args.target and not re.match(r"^[0-9a-f]{40}$", args.target):
+    target = args.target_sha or args.target
+    if not args.target_sha and not re.match(r"^[0-9a-f]{40}$", target):
         # A ref is a legitimate argument: resolve it here rather than making every caller do it, because
         # the caller that forgot is the one that compared "refs/heads/testing" against a sha and refused.
-        resolved = subprocess.run(("git", "rev-parse", "--verify", "--quiet", args.target + "^{commit}"),
+        resolved = subprocess.run(("git", "rev-parse", "--verify", "--quiet", target + "^{commit}"),
                                   capture_output=True, text=True, encoding="utf-8")
         if resolved.returncode != 0:
-            print("no approval: --target %s is neither a sha nor a resolvable ref" % args.target,
+            print("no approval: --target %s is neither a sha nor a resolvable ref" % target,
                   file=sys.stderr)
             return 1
-        args.target = resolved.stdout.strip()
-    target_refs = [name.strip() for name in TARGET_REF.findall(text)]
-    if args.target_ref and target_refs and args.target_ref not in target_refs:
-        print("no approval for this ref: the artifact approved %s, this landing moves %s"
-              % (", ".join(target_refs), args.target_ref), file=sys.stderr)
+        target = resolved.stdout.strip()
+    if record["baseline"] != target:
+        print("no approval for this baseline: the record approved on %s, the target is now %s"
+              % (record["baseline"][:10], target[:10]), file=sys.stderr)
         return 1
-    if args.target_ref and not target_refs:
-        print("no approval for this ref: the artifact does not say which ref it was issued for",
-              file=sys.stderr)
-        return 1
-    if args.target:
-        if not baselines:
-            print("no approval for this baseline: the artifact does not say which target tip it was issued "
-                  "against, so it cannot be an approval for %s" % args.target[:10], file=sys.stderr)
-            return 1
-        if args.target not in baselines:
-            print("no approval for this baseline: the artifact approved on %s, the target is now %s"
-                  % (baselines[0][:10], args.target[:10]), file=sys.stderr)
-            return 1
-    if approved and approved[0] != tree:
-        print("no approval: the artifact names two different trees (%s and %s)"
-              % (tree[:10], approved[0][:10]), file=sys.stderr)
-        return 1
-    print("approved-tree=%s" % tree)
-    if baselines:
-        print("approved-base=%s" % baselines[0])
+
+    print("approved-tree=%s" % record["tree"])
+    print("approved-base=%s" % record["baseline"])
     return 0
 
 

@@ -20,17 +20,12 @@ the prepare output, because the ref could have moved between the two steps.
 """
 
 import argparse
+import importlib.util
 import os
-import re
 import subprocess
 import sys
 
 HOLD = "refs/jiejiebox/land-candidate"
-CANDIDATE = re.compile(r"^premerge-candidate=([0-9a-f]{40})$", re.MULTILINE)
-TREE = re.compile(r"^premerge-tree=([0-9a-f]{40})$", re.MULTILINE)
-BASELINE = re.compile(r"^premerge-base=([0-9a-f]{40})$", re.MULTILINE)
-UPSTREAM = re.compile(r"^premerge-upstream=([0-9a-f]{40})$", re.MULTILINE)
-TARGET_REF = re.compile(r"^premerge-target=(.+)$", re.MULTILINE)
 
 
 def git(*args, check=True):
@@ -41,41 +36,27 @@ def git(*args, check=True):
     return result
 
 
-def read_logs(directory):
-    chunks = []
-    for root, _, files in os.walk(directory):
-        for name in sorted(files):
-            try:
-                with open(os.path.join(root, name), "rb") as handle:
-                    raw = handle.read()
-            except OSError:
-                continue
-            if raw.startswith(b"\xff\xfe") or raw.startswith(b"\xfe\xff"):
-                chunks.append(raw.decode("utf-16", "replace"))
-            else:
-                chunks.append(raw.decode("utf-8", "replace"))
-    return "\n".join(chunks).replace("\r\n", "\n").replace("\r", "\n")
+def read_approval(directory):
+    """The same single-record reader the workflow's approval selection uses.
+
+    Reading the artifact a second time with a second parser is how fields from different logs get
+    stitched together. The formal landing path therefore imports read-approved-tree.py rather than
+    keeping its own concatenating copy of the regexes.
+    """
+    reader = os.path.join(os.path.dirname(os.path.abspath(__file__)), "read-approved-tree.py")
+    spec = importlib.util.spec_from_file_location("jiejiebox_read_approved_tree", reader)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.read_approval(directory)
 
 
 def approved(path):
     """The approved triple, or the reason there is none."""
-    if not os.path.isdir(path):
-        return None, "%s is not a directory" % path
-    text = read_logs(path)
-    if not text.strip():
-        return None, "the precheck artifact is empty"
-    candidates = CANDIDATE.findall(text)
-    trees = TREE.findall(text)
-    baselines = BASELINE.findall(text)
-    upstreams = UPSTREAM.findall(text)
-    if not candidates:
-        return None, "the artifact does not say which candidate it judged"
-    if not trees:
-        return None, "the artifact names no tree"
-    if not baselines:
-        return None, "the artifact does not say which target tip it was issued against"
-    return {"candidate": candidates[0], "tree": trees[0], "baseline": baselines[0],
-            "upstreams": upstreams, "targets": [name.strip() for name in TARGET_REF.findall(text)]}, None
+    record, reason = read_approval(path)
+    if record is None:
+        return None, reason
+    return {"candidate": record["candidate"], "tree": record["tree"], "baseline": record["baseline"],
+            "upstreams": [record["upstream"]], "targets": [record["target_ref"]]}, None
 
 
 def remote_tip(remote, ref):
@@ -98,7 +79,7 @@ def check_approval(values, target, upstream, remote=None, target_required=True):
         return None, ("the approved tree is %s, but %s has tree %s"
                       % (values["tree"][:10], values["candidate"][:10],
                          candidate_tree.stdout.strip()[:10]))
-    if values["upstreams"] and upstream not in values["upstreams"]:
+    if upstream not in values["upstreams"]:
         return None, ("the artifact approved upstream %s, this records %s"
                       % (values["upstreams"][0][:10], upstream[:10]))
     # The ref itself is part of the approval: two branches can share a tip, and landing on the other one is

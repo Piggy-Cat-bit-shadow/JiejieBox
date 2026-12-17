@@ -16,8 +16,14 @@ name: Upstream merge guard
 #   pull_request  -> PRECHECK. A ledger cannot be validated before it exists, so this path does not
 #                    need a merge to exist either: it synthesises the merge the PR would produce
 #                    with `git commit-tree` (tree = the product ref's tree, parents = the ref and
-#                    the frozen upstream object) and runs the strict guard, twice: once against
-#                    the PR head and once against its base. `--audit-only` is NOT used here.
+#                    the frozen upstream object). It first checks the OLD PR base in
+#                    guard-precheck-baseline.log: it must still be the target ref's actual remote tip
+#                    and an ancestor of the candidate, and its new-upstream set is counted from that
+#                    old baseline. The old tree is NOT judged against this round's ledger - it predates
+#                    the absorption it cannot carry. Only after that does it run the strict guard
+#                    ONCE, against the PR head; only that strict run writes the approval record
+#                    (guard-precheck-head.log, ending in precheck-verdict=PASS). `--audit-only` is NOT
+#                    used here.
 #   push / dispatch -> FORMAL. A real two-parent merge exists, so the full guard runs: tree
 #                    equality, the frozen first parent, the ledger row by row, the patch-id
 #                    inventory, ancestry, behind-0, the tree re-verification and the frozen-object
@@ -54,6 +60,8 @@ on:
       - 'docs/fork/DISPOSITION-*.md'
       - 'scripts/ci/upstream-merge-guard.py'
       - 'scripts/ci/upstream-disposition.py'
+      - 'scripts/ci/read-approved-tree.py'
+      - 'scripts/ci/land-approved-merge.py'
       - 'scripts/ci/test-upstream-merge-guard.py'
       - '.github/workflows/upstream-merge-guard.yml'
   push:
@@ -128,6 +136,7 @@ jobs:
       - name: Resolve the PR coordinates and refuse a head that does not declare the frozen upstream
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
           FROZEN_UPSTREAM: ${{ env.FROZEN_UPSTREAM }}
           DISPOSITION: ${{ env.DISPOSITION }}
           UPSTREAM_URL: https://github.com/SagerNet/sing-box.git
@@ -159,46 +168,61 @@ jobs:
             exit 1
           fi
           echo "BASE_SHA=$BASE_SHA" >> "$GITHUB_ENV"
+          echo "TARGET_REF=refs/heads/$BASE_REF" >> "$GITHUB_ENV"
 
-      - name: Judge the object that would land
+      - name: Check the old baseline identity, inheritance and new-upstream difference
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          # The merge entry reads this file to decide whether the approval it finds is an approval for the
-          # write it is about to make.
-          { echo "precheck-head=$HEAD_SHA"; echo "precheck-base=${BASE_SHA}"; } | tee premerge-coordinates.log
+          # The baseline is the OLD target tip (the PR base), not a candidate. It predates this round's
+          # absorption, so running the new ledger's strict content gates against it demands that the old
+          # tree already contain the patches this round adds - the wrong question, and a guaranteed
+          # refusal. What IS asked here is mechanical and can fail:
+          #
+          #   * origin's actual refs/heads/<base> tip equals this PR's BASE_SHA (a branch that has moved
+          #     since the event, and a target ref other than the PR's base, are not this approval's base);
+          #   * BASE_SHA is an ancestor of HEAD_SHA (the candidate still preserves the baseline);
+          #   * the new-upstream difference set is computed from BASE_SHA..UPSTREAM (counts and a digest
+          #     of the exact commit set are written to guard-precheck-baseline.log).
+          #
+          # The baseline log is a separate file and is NOT an approval record: read-approved-tree.py
+          # reads only guard-precheck-head.log. No old-tree content audit is run: the old round's own
+          # frozen range and ledger are not this round's, and this step never reads a disposition ledger.
+          # Keep `set -o pipefail` coupled with tee so a refusal fails the job after still leaving its log.
+          python3 scripts/ci/upstream-merge-guard.py \
+            --check-baseline "$BASE_SHA" \
+            --candidate "$HEAD_SHA" \
+            --premerge-target-name "$TARGET_REF" \
+            --upstream "$FROZEN_UPSTREAM" \
+            2>&1 | tee guard-precheck-baseline.log
+
+      - name: Judge the candidate object that would land (strict, new triple)
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # This step runs only after the old baseline check passed. These coordinates are recorded for
+          # inspection only. The merge entry reads one record, guard-precheck-head.log, and requires all
+          # five of its bound fields plus the verdict.
           # The merge keeps its first parent, so what lands is the PR HEAD: after the merge, HEAD is the
-          # first parent's tip. So the strict gates run twice - once against the baseline merge and once
-          # against the merge built from the head - and both have to pass. The second run is the one
-          # that answers "does the tree we are about to land really hold the ledger's claims".
+          # first parent's tip. The strict gates run ONCE, against the merge built from the head, with
+          # this round's new triple and ledger. That single successful run is what answers "does the tree
+          # we are about to land really hold the ledger's claims", and it is the only producer of the
+          # approval record (guard-precheck-head.log ends in precheck-verdict=PASS only after every gate
+          # has passed). The old baseline was checked above without being asked to pass these content
+          # gates.
           # The baseline the landing will move from is the PR's base: recording it here is what lets the
           # landing refuse an approval issued against a branch that has since moved.
+          { echo "precheck-head=$HEAD_SHA"; echo "precheck-base=${BASE_SHA}";
+            echo "precheck-target=$TARGET_REF"; } | tee premerge-coordinates.log
           python3 scripts/ci/upstream-merge-guard.py \
             --premerge "$HEAD_SHA" \
             --premerge-baseline "$BASE_SHA" \
-            --premerge-target-name "refs/heads/${{ github.event.pull_request.base.ref }}" \
+            --premerge-target-name "$TARGET_REF" \
             --upstream "$FROZEN_UPSTREAM" \
             --range-base "$FROZEN_RANGE_BASE" \
             --disposition "$DISPOSITION" 2>&1 | tee guard-precheck-head.log
-
-      - name: Run the strict guard against the merge this PR would produce
-        run: |
-          set -euo pipefail
-          # `--premerge` builds the object the merge would create - the product ref's tree, the ref as
-          # first parent, the frozen upstream as second parent - and judges THAT object with the strict
-          # gates. This is pre-merge enforcement rather than a post-hoc check: gates 2b, 7, 7b, 7c, 7d
-          # and 8 all run, so a PR cannot merge a ledger whose tree claims the first parent does not
-          # hold, or whose second parent is not the frozen upstream object.
-          #
-          # What this still cannot do is make itself required: that is a branch-protection setting, and
-          # until the rule exists the gate reports rather than blocks. The strict run is the evidence
-          # the rule would consume.
-          python3 scripts/ci/upstream-merge-guard.py \
-            --premerge "$BASE_SHA" \
-            --upstream "$FROZEN_UPSTREAM" \
-            --range-base "$FROZEN_RANGE_BASE" \
-            --disposition "$DISPOSITION" 2>&1 | tee guard-precheck.log
 
       - name: Upload the precheck evidence
         if: always()
@@ -206,8 +230,8 @@ jobs:
         with:
           name: upstream-merge-guard-precheck
           path: |
-            guard-precheck.log
             guard-precheck-head.log
+            guard-precheck-baseline.log
             precheck-context.log
             premerge-coordinates.log
           if-no-files-found: warn

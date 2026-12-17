@@ -33,8 +33,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import importlib.util
 
 GUARD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "upstream-merge-guard.py")
+READER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "read-approved-tree.py")
+LAND = os.path.join(os.path.dirname(os.path.abspath(__file__)), "land-approved-merge.py")
 
 SUMMARY = """## Summary
 
@@ -182,6 +185,184 @@ class Case(object):
             print("FAIL  %s%s" % (name, ("\n      " + detail) if detail else ""))
         else:
             print("ok    %s" % name)
+
+
+def precheck_controls(case):
+    """The PR-precheck split: strict candidate gate + separate old-baseline check + one-record reader.
+
+    The old baseline here is genuinely behind: the new absorption patches exist in the candidate's tree
+    and not in the base's tree. Running the new round's strict gate on the old tree is the wrong
+    question (it refuses), so the workflow must ask it only of the candidate and check the old baseline's
+    identity/inheritance separately. Each case below is a refusal (or a pass) that must be mechanical.
+    """
+    with tempfile.TemporaryDirectory(prefix="upstream-merge-precheck-test-") as work:
+        repo = os.path.join(work, "repo")
+        os.makedirs(repo)
+        fixture = build_fixture(repo)
+        base = fixture["base"]
+        upstream = fixture["upstream"]
+        candidate = fixture["first_parent"]
+        tree = git(repo, "rev-parse", candidate + "^{tree}")
+
+        origin = os.path.join(work, "origin.git")
+        git(work, "init", "--bare", "-q", origin)
+        git(repo, "remote", "add", "origin", origin)
+        git(repo, "push", "-q", "origin", "%s:refs/heads/testing" % base)
+
+        good = ledger(os.path.join(work, "DISPOSITION-precheck-good.md"), base, upstream,
+                      still_present_rows(fixture))
+        target = ["--premerge-target-name", "refs/heads/testing"]
+
+        # --- candidate has the new absorption, old baseline naturally does not ---------------------
+        head_result = run(["--premerge", candidate, "--premerge-baseline", base] + target + [
+            "--upstream", upstream, "--range-base", base, "--disposition", good], repo)
+        head_output = head_result.stdout
+        case.expect("precheck: candidate that newly absorbs patches the old baseline lacks passes "
+                    "the strict new-triple gate", head_result.returncode == 0,
+                    head_result.stdout + head_result.stderr)
+        case.expect("precheck: the successful strict record binds candidate, tree, baseline, target ref, "
+                    "upstream and carries the completion verdict",
+                    ("premerge-candidate=%s" % candidate in head_output)
+                    and ("premerge-tree=%s" % tree in head_output)
+                    and ("premerge-base=%s" % base in head_output)
+                    and "premerge-target=refs/heads/testing" in head_output
+                    and ("premerge-upstream=%s" % upstream in head_output)
+                    and "precheck-verdict=PASS" in head_output, head_output)
+        old_result = run(["--premerge", base, "--premerge-baseline", base] + target + [
+            "--upstream", upstream, "--range-base", base, "--disposition", good], repo)
+        case.expect("precheck: the same new ledger against the old baseline refuses (the old tree lacks "
+                    "the patches), which is why it is not the content gate",
+                    old_result.returncode != 0 and "gate 7" in old_result.stdout, old_result.stdout)
+
+        # --- old baseline is checked for identity, ancestry and its own upstream delta -------------
+        baseline_args = ["--check-baseline", base, "--candidate", candidate] + target + [
+            "--upstream", upstream]
+        baseline_result = run(baseline_args, repo)
+        case.expect("baseline: actual remote tip + ancestor candidate + old-baseline delta passes",
+                    baseline_result.returncode == 0
+                    and "baseline-check=PASS" in baseline_result.stdout,
+                    baseline_result.stdout + baseline_result.stderr)
+        case.expect("baseline: records the remote tip, candidate and new-upstream set computed from "
+                    "the old baseline (2 commits, 2 non-merge), not from the round F0",
+                    "baseline-check-upstream-count=2" in baseline_result.stdout
+                    and "baseline-check-upstream-nonmerge-count=2" in baseline_result.stdout
+                    and ("baseline-check-remote=%s" % base) in baseline_result.stdout
+                    and ("baseline-check-candidate=%s" % candidate) in baseline_result.stdout,
+                    baseline_result.stdout)
+        case.expect("baseline: its separate log is not an approval record",
+                    "precheck-verdict" not in baseline_result.stdout
+                    and "premerge-candidate=" not in baseline_result.stdout,
+                    baseline_result.stdout)
+
+        # --- a candidate that itself misses a patch is refused -------------------------------------
+        git(repo, "checkout", "-q", "-b", "missing-patch", candidate)
+        git(repo, "rm", "-q", "b.go")
+        git(repo, "commit", "-q", "-m", "P3 drops b.go")
+        missing_candidate = git(repo, "rev-parse", "HEAD")
+        missing_result = run(["--premerge", missing_candidate, "--premerge-baseline", base] + target + [
+            "--upstream", upstream, "--range-base", base, "--disposition", good], repo)
+        case.expect("candidate missing a patch: the strict gate refuses", missing_result.returncode != 0,
+                    missing_result.stdout)
+        case.expect("candidate missing a patch: gate 7 names the missing row and no verdict is emitted",
+                    "gate 7:" in missing_result.stdout
+                    and fixture["u2"][:10] in missing_result.stdout
+                    and "precheck-verdict=PASS" not in missing_result.stdout, missing_result.stdout)
+
+        # --- a candidate that does not retain the old baseline is refused --------------------------
+        orphan = git(repo, "commit-tree", git(repo, "rev-parse", base + "^{tree}"), "-m", "orphan")
+        orphan_result = run(["--check-baseline", base, "--candidate", orphan] + target + [
+            "--upstream", upstream], repo)
+        case.expect("baseline: a candidate that does not retain the baseline is refused",
+                    orphan_result.returncode != 0 and "does not retain" in orphan_result.stdout
+                    and "baseline-check=PASS" not in orphan_result.stdout, orphan_result.stdout)
+
+        # --- the remote target has moved since BASE_SHA: refused -----------------------------------
+        git(repo, "push", "-q", "origin", "%s:refs/heads/testing" % fixture["u1"])
+        moved_result = run(baseline_args, repo)
+        case.expect("baseline moved: the old baseline check refuses",
+                    moved_result.returncode != 0 and "baseline has moved" in moved_result.stdout,
+                    moved_result.stdout)
+        case.expect("baseline moved: the log shows the recorded base and the actual remote tip, and "
+                    "never says PASS",
+                    ("baseline-check-remote=%s" % fixture["u1"]) in moved_result.stdout
+                    and ("baseline-check-pr-base=%s" % base) in moved_result.stdout
+                    and "baseline-check=PASS" not in moved_result.stdout, moved_result.stdout)
+
+        # --- reader: one complete record only ------------------------------------------------------
+        def make_artifact(name, text, extras=None):
+            directory = os.path.join(work, name)
+            os.makedirs(directory, exist_ok=True)
+            with open(os.path.join(directory, "guard-precheck-head.log"), "w", encoding="utf-8",
+                      newline="\n") as handle:
+                handle.write(text)
+            for extra_name, extra_text in (extras or {}).items():
+                with open(os.path.join(directory, extra_name), "w", encoding="utf-8",
+                          newline="\n") as handle:
+                    handle.write(extra_text)
+            return directory
+
+        def read(directory, candidate_arg):
+            return subprocess.run(
+                [sys.executable, READER, "--precheck-dir", directory, "--candidate", candidate_arg,
+                 "--target-ref", "refs/heads/testing", "--target-sha", base,
+                 "--upstream", upstream],
+                cwd=repo, capture_output=True, text=True)
+
+        complete_dir = make_artifact("artifact-complete", head_output)
+        complete_result = read(complete_dir, candidate)
+        case.expect("approval reader: one complete strict candidate record is accepted",
+                    complete_result.returncode == 0
+                    and ("approved-tree=%s" % tree) in complete_result.stdout,
+                    complete_result.stdout + complete_result.stderr)
+
+        split_target_dir = make_artifact(
+            "artifact-split-target",
+            "\n".join(line for line in head_output.splitlines()
+                      if not line.startswith("premerge-target=")) + "\n",
+            {"guard-precheck-baseline.log": "premerge-target=refs/heads/testing\n"})
+        split_target_result = read(split_target_dir, candidate)
+        case.expect("approval reader: a target ref found only in another log is refused as incomplete",
+                    split_target_result.returncode != 0
+                    and "premerge-target" in split_target_result.stderr,
+                    split_target_result.stdout + split_target_result.stderr)
+
+        stitched_candidate_dir = make_artifact(
+            "artifact-stitched-candidate", head_output,
+            {"guard-precheck.log": "premerge-candidate=%s\n" % base})
+        stitched_result = read(stitched_candidate_dir, base)
+        case.expect("approval reader: a candidate named only by a second log is refused",
+                    stitched_result.returncode != 0 and "candidate" in stitched_result.stderr,
+                    stitched_result.stdout + stitched_result.stderr)
+
+        conflicting_dir = make_artifact(
+            "artifact-conflicting", head_output + "premerge-base=%s\n" % fixture["u1"])
+        conflicting_result = read(conflicting_dir, candidate)
+        case.expect("approval reader: two different baselines in one record are refused",
+                    conflicting_result.returncode != 0
+                    and "conflicting premerge-base" in conflicting_result.stderr,
+                    conflicting_result.stdout + conflicting_result.stderr)
+
+        no_verdict_dir = make_artifact(
+            "artifact-no-verdict",
+            "\n".join(line for line in head_output.splitlines()
+                      if line != "precheck-verdict=PASS") + "\n")
+        no_verdict_result = read(no_verdict_dir, candidate)
+        case.expect("approval reader: coordinate fields without the completed-gate verdict are refused",
+                    no_verdict_result.returncode != 0
+                    and "precheck-verdict=PASS" in no_verdict_result.stderr,
+                    no_verdict_result.stdout + no_verdict_result.stderr)
+
+        # The formal landing parser imports the same reader rather than keeping a second concatenating one.
+        spec = importlib.util.spec_from_file_location("guard_test_land_approved_merge", LAND)
+        land = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(land)
+        values, reason = land.approved(complete_dir)
+        case.expect("landing reader: accepts the same complete record",
+                    values is not None and values["tree"] == tree
+                    and values["candidate"] == candidate, reason or "")
+        values, reason = land.approved(split_target_dir)
+        case.expect("landing reader: refuses a record whose fields were split across logs",
+                    values is None and "premerge-target" in (reason or ""), reason or "")
 
 
 def main():
@@ -349,6 +530,8 @@ def main():
             case.expect("a reverted rewrite: non-zero", result.returncode != 0, result.stdout)
             case.expect("a reverted rewrite: gate 7c refuses",
                         "gate 7c" in result.stdout, result.stdout)
+
+        precheck_controls(case)
 
         print()
         if case.failures:
