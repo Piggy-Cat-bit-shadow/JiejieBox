@@ -281,3 +281,5 @@ python scripts/ci/upstream-disposition.py --range-base fcb5e9cd7eff1c0db45843c2e
 python scripts/ci/upstream-merge-guard.py --merge <merge> --upstream 1718cc952a3e5c5194f76040db22bdd61fd57e07 \
     --first-parent <tip> --range-base fcb5e9cd7eff1c0db45843c2e446783df2f7683e --disposition docs/fork/DISPOSITION-fcb5e9cd7e..1718cc952a.md
 ```
+
+> Post-land pin consumption note (2026-12-18): kernel consumes Apple main `5cf26cd94952ba4097f84598b5bb010eac94e2e6` (merged upstream dev ce0f6475, Hako contracts kept). Rows and counts above are unchanged; this note exists so the PR precheck path filter runs for the pin-consumption candidate.
