@@ -138,12 +138,12 @@ type VPNStatusSubscription struct {
 }
 
 func (c *CommandClient) callVPN(call func(context.Context, vpnclient.Client) error) error {
-	client, ctx, err := c.getClientForCall()
+	client, ctx, lease, err := c.getClientForCallWithLease()
 	if err != nil {
 		return err
 	}
 	if c.standalone {
-		defer c.closeConnection()
+		defer c.releaseStandaloneConnection(lease)
 	}
 	api, err := client.api(ctx)
 	if err != nil {

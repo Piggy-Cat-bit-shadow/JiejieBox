@@ -1015,7 +1015,16 @@ func (t *adaptiveTimer) enqueueReclaimLocked(request *reclaimRequest) {
 			// re-arm the flag so the post-close pass still runs after that action, which is what
 			// makes "cooldown/busy does not consume it" true even when the executor was occupied
 			// at the moment the poll tried to submit.
+			//
+			// submitPostCloseLocked already moved the operation identity off the timer and onto
+			// the pending request (and cleared the timer field). Re-arming only the boolean lost
+			// that identity: the later pass then recorded an empty operationId, so the close-all
+			// request could not be linked to the reclaim it caused. Put the pending identity back
+			// with the intent it belongs to.
 			t.postCloseRequested = true
+			if pending.operationID != "" {
+				t.postCloseRequestedOperationID = pending.operationID
+			}
 		case reclaimPressure:
 			t.pressureInFlight = false
 		}

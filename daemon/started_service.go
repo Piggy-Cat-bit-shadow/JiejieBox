@@ -879,9 +879,14 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 	s.serviceAccess.Unlock()
 	instance, err := s.buildAndStart(ctx, targetOptions, targetRevision, oldInstance != nil, nil, s.persistedReferenceSnapshot(), options)
 	if err == nil && instance == nil {
-		// The start was interrupted; buildAndStart has already cleaned up, and the original
-		// path returned nil without touching the status, which this preserves. Nothing is left
-		// running, so no revision may be named as active.
+		// The start was interrupted; buildAndStart has already cleaned up. Nothing is left
+		// running, so no revision may be named as active AND the status must not stay STARTING:
+		// a later cancelled or invalid apply that interrupted this one returns before publishing
+		// another status, so STARTING would never end and WaitStartedInstance would block until
+		// its context deadline. No instance exists now: IDLE is the truthful state.
+		s.serviceAccess.Lock()
+		s.updateStatus(ServiceStatus_IDLE)
+		s.serviceAccess.Unlock()
 		report := &ServiceChangeReport{
 			Plan: plan, Status: ServiceChangeStatusInterrupted,
 			RestartRequired: plan.RestartRequired,

@@ -39,6 +39,12 @@ type CommandClient struct {
 	clientAccess      sync.RWMutex
 	connectAccess     sync.Mutex
 	standalone        bool
+	// standaloneCalls counts in-flight holders of a shared standalone connection. A standalone
+	// client auto-connects on the first call, shares that connection across concurrent calls and
+	// closes it only when the last holder has finished. Closing on every caller's return (the
+	// lease-only version) killed sibling streams and unary calls that were sharing the connection.
+	// Guarded by clientAccess.
+	standaloneCalls int
 
 	// connectionGeneration identifies the client's CURRENT connection. A stream delivers events
 	// through a handler the platform may block in, so a cancellation alone cannot stop a batch that
@@ -437,41 +443,44 @@ func (c *CommandClient) Disconnect() error {
 	return common.Close(common.PtrOrNil(connection))
 }
 
-// getClientForCall keeps the historical signature for the stream/one-shot callers that only need a
-// client and a context.
-func (c *CommandClient) getClientForCall() (*commandServiceClient, context.Context, error) {
-	client, ctx, _, err := c.getClientForCallWithLease()
-	return client, ctx, err
-}
-
-// getClientForCallWithLease also returns the lease the call must carry into
-// classifyCommandFailure: the epoch of the connection it is about to use and the endpoint that
-// connection points at.
+// getClientForCallWithLease returns the client to use AND the lease the call must carry into
+// classifyCommandFailure / releaseStandaloneConnection: the epoch of the connection it is about to
+// use and the endpoint that connection points at. On a standalone client every successful lease
+// holds one reference until its release; the connection is closed only when the last holder is gone.
 func (c *CommandClient) getClientForCallWithLease() (*commandServiceClient, context.Context, commandCallLease, error) {
-	c.clientAccess.RLock()
+	c.clientAccess.Lock()
 	if c.grpcClient != nil {
 		lease := commandCallLease{epoch: c.connectionEpoch, endpoint: c.serverEndpoint}
-		defer c.clientAccess.RUnlock()
-		return c.grpcClient, c.ctx, lease, nil
+		if c.standalone {
+			c.standaloneCalls++
+		}
+		ctx := c.ctx
+		client := c.grpcClient
+		c.clientAccess.Unlock()
+		return client, ctx, lease, nil
 	}
 	ctx := c.ctx
 	epochBefore := c.connectionEpoch
-	c.clientAccess.RUnlock()
+	c.clientAccess.Unlock()
 
 	c.connectAccess.Lock()
 	defer c.connectAccess.Unlock()
 
-	c.clientAccess.RLock()
+	c.clientAccess.Lock()
 	if ctx.Err() != nil {
-		c.clientAccess.RUnlock()
+		c.clientAccess.Unlock()
 		return nil, nil, commandCallLease{}, ctx.Err()
 	}
 	if c.grpcClient != nil {
 		lease := commandCallLease{epoch: c.connectionEpoch, endpoint: c.serverEndpoint}
-		defer c.clientAccess.RUnlock()
-		return c.grpcClient, ctx, lease, nil
+		if c.standalone {
+			c.standaloneCalls++
+		}
+		client := c.grpcClient
+		c.clientAccess.Unlock()
+		return client, ctx, lease, nil
 	}
-	c.clientAccess.RUnlock()
+	c.clientAccess.Unlock()
 
 	endpoint := currentCommandEndpoint()
 	connection, client, err := c.establishConnection(ctx)
@@ -496,6 +505,9 @@ func (c *CommandClient) getClientForCallWithLease() (*commandServiceClient, cont
 	c.serverEndpoint = endpoint
 	c.connectionEpoch++
 	lease := commandCallLease{epoch: c.connectionEpoch, endpoint: c.serverEndpoint}
+	if c.standalone {
+		c.standaloneCalls++
+	}
 	c.clientAccess.Unlock()
 	return serviceClient, ctx, lease, nil
 }
@@ -530,21 +542,37 @@ func (c *CommandClient) closeConnection() {
 	common.Close(common.PtrOrNil(connection))
 }
 
-// releaseStandaloneConnection closes the connection THIS call ran on, if this client is one-shot.
+// releaseStandaloneConnection drops one reference acquired by getClientForCallWithLease. A
+// standalone client shares its auto-created connection and epoch across concurrent calls, so a
+// finished unary call must not close the connection a sibling stream is still using. The last
+// holder closes the connection (only if it is still the one its lease names).
 //
-// # Why closeConnection() was wrong here
-//
-// `closeConnection` closes "the client's connection", which by the time a call returns may be a NEWER
-// connection that another goroutine established after this one started. On a shared standalone client
-// that turned a finished call into a teardown of somebody else's live session - the same defect the
-// per-call lease fixed for the failure path, still present in every cleanup branch. A review found it in
-// callWithResult; the same `if c.standalone` block existed in every stream and session teardown, which is
-// why this is a helper rather than a fix at one site.
-//
-// The comparison is the connection's epoch, under the same lock that installs connections, so "still
-// mine" and "close it" cannot be separated by a concurrent install.
+// This restores the upstream standaloneCalls reference count that the first-phase merge lost when
+// the fork's per-call epoch lease replaced upstream's getClientForCall/closeConnection pair.
 func (c *CommandClient) releaseStandaloneConnection(lease commandCallLease) {
-	c.invalidateConnection(lease.epoch)
+	if !c.standalone {
+		return
+	}
+	c.clientAccess.Lock()
+	if c.standaloneCalls > 0 {
+		c.standaloneCalls--
+	}
+	if c.standaloneCalls > 0 {
+		c.clientAccess.Unlock()
+		return
+	}
+	if c.connectionEpoch != lease.epoch {
+		// A newer connection replaced the one this lease names; its own holders (if any) own its
+		// lifetime. Never close a connection this release did not hold.
+		c.clientAccess.Unlock()
+		return
+	}
+	connection := c.grpcConn
+	c.grpcConn = nil
+	c.grpcClient = nil
+	c.grpcManagedClient = nil
+	c.clientAccess.Unlock()
+	common.Close(common.PtrOrNil(connection))
 }
 
 func callWithResult[T any](c *CommandClient, call func(ctx context.Context, client daemon.StartedServiceClient) (T, error)) (T, error) {
@@ -1421,12 +1449,12 @@ func (c *CommandClient) GetLastConfigRecovery() (string, error) {
 }
 
 func (c *CommandClient) GetAPIVersion() (int32, error) {
-	client, ctx, err := c.getClientForCall()
+	client, ctx, lease, err := c.getClientForCallWithLease()
 	if err != nil {
 		return 0, err
 	}
 	if c.standalone {
-		defer c.closeConnection()
+		defer c.releaseStandaloneConnection(lease)
 	}
 	api, err := client.api(ctx)
 	if err != nil {

@@ -319,6 +319,13 @@ type deferredReclaimState struct {
 	pressure  func(context.Context) resourceguard.Level
 	lastSweep time.Time
 	sweeping  bool
+	// rerun records a trigger that arrived while a sweep was already in flight. The sweep
+	// snapshots the published namespace when it starts, so a node published after that snapshot
+	// is invisible to it; dropping the request left the namespace above its budget until an
+	// unrelated event happened to walk again. One coalesced re-sweep after the current one closes
+	// the window without allowing more than one sweep in flight.
+	rerun      bool
+	rerunCause ReclaimCause
 	// pending is the number of expansions the objects have reported and not yet reported releasing.
 	// It is a TRIGGER only - the sweep counts the published objects itself - but it is kept exact by
 	// construction (one increment per publish, one decrement per release), so the demand trigger fires
@@ -517,16 +524,24 @@ func (m *Manager) NoteExpansionReleased() {
 	m.deferredReclaim.pending.Add(-1)
 }
 
-// RequestDeferredReclaim asks for one sweep without waiting for it. Single-flight: a request that
-// arrives while a sweep is running is dropped, because the running sweep is already reading the same
-// namespace and its result is newer than any decision this request could make.
+// RequestDeferredReclaim asks for one sweep without waiting for it. Single-flight: one sweep is in
+// the air at a time. A request that arrives while a sweep is running is coalesced into ONE follow-up
+// sweep, not dropped: the running sweep snapshots the namespace when it began, so a node published
+// after that snapshot is invisible to it and would otherwise leave the namespace above its budget
+// until some unrelated event walked again.
 func (m *Manager) RequestDeferredReclaim(ctx context.Context, cause ReclaimCause) {
 	if m == nil {
 		return
 	}
 	state := &m.deferredReclaim
 	state.access.Lock()
-	if !state.enabled || state.sweeping {
+	if !state.enabled {
+		state.access.Unlock()
+		return
+	}
+	if state.sweeping {
+		state.rerun = true
+		state.rerunCause = cause
 		state.access.Unlock()
 		return
 	}
@@ -537,13 +552,22 @@ func (m *Manager) RequestDeferredReclaim(ctx context.Context, cause ReclaimCause
 	state.sweeping = true
 	state.access.Unlock()
 	go func() {
-		defer func() {
+		currentCause := cause
+		for {
+			m.ReclaimDeferredExpansions(ctx, currentCause)
 			state.access.Lock()
-			state.sweeping = false
 			state.lastSweep = time.Now()
+			if state.rerun && state.enabled {
+				state.rerun = false
+				currentCause = state.rerunCause
+				state.access.Unlock()
+				continue
+			}
+			state.rerun = false
+			state.sweeping = false
 			state.access.Unlock()
-		}()
-		m.ReclaimDeferredExpansions(ctx, cause)
+			return
+		}
 	}()
 }
 

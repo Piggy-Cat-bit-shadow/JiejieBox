@@ -1058,6 +1058,13 @@ func (s *CommandServer) ReconcileScreenState(on bool) {
 	if !C.IsIos || C.IsTvOS {
 		return
 	}
+	// A current-state read that pauses the device axis must also move the reload mirror. Otherwise
+	// restoreDeviceLevel sees the old "unpaused" mirror against a paused manager and releases a
+	// pause the device is actually in. A read that found the display on is refused by the core as
+	// an unlock edge and must not change the mirror.
+	if !on {
+		s.rememberDeviceLevel(true)
+	}
 	instance := s.StartedService.Instance()
 	if instance == nil || instance.Box() == nil {
 		return
@@ -1077,6 +1084,11 @@ func (s *CommandServer) ReconcileLockState(locked bool) {
 	}
 	if !C.IsIos || C.IsTvOS {
 		return
+	}
+	// Locked is a level-only pause; keep the reload mirror in step with the level it just moved.
+	// Unlocked is refused by the core as a resume edge, so it must not release the mirror either.
+	if locked {
+		s.rememberDeviceLevel(true)
 	}
 	instance := s.StartedService.Instance()
 	if instance == nil || instance.Box() == nil {

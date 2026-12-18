@@ -1,7 +1,9 @@
 package oomkiller
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -55,4 +57,34 @@ func TestPostCloseReclaimMergedEmptyRequestKeepsTheNamedOperation(t *testing.T) 
 
 	snapshot := waitForReclaimActions(t, fixture.adaptiveTimer, observer, clock, 1)
 	require.Equal(t, "op-close-1", snapshot.Recent[0].OperationID)
+}
+
+// A crisis that supersedes a post-close request already queued on the executor must not consume
+// the explicit intent or its operation identity. The rearmed post-close pass must still run and
+// its record must name the close-all that originally asked for it.
+func TestPostCloseReclaimCrisisSupersessionKeepsOperationID(t *testing.T) {
+	fixture, observer, clock := newPostCloseTimer(t, 46)
+	fixture.adaptiveTimer.releaseNetwork = func(context.Context) {}
+
+	fixture.adaptiveTimer.access.Lock()
+	fixture.adaptiveTimer.postCloseRequested = true
+	fixture.adaptiveTimer.postCloseRequestedOperationID = "op-close-1"
+	fixture.adaptiveTimer.postCloseEligibleAt = time.Time{}
+	require.True(t, fixture.adaptiveTimer.submitPostCloseLocked(idleSample(46), 10))
+	require.Equal(t, reclaimPostClose, fixture.adaptiveTimer.pendingReclaim.kind)
+	require.True(t, fixture.adaptiveTimer.submitCrisisLocked(idleSample(46), 10, false))
+	require.Equal(t, reclaimCrisis, fixture.adaptiveTimer.pendingReclaim.kind)
+	require.True(t, fixture.adaptiveTimer.postCloseRequested)
+	fixture.adaptiveTimer.access.Unlock()
+
+	first := waitForReclaimActions(t, fixture.adaptiveTimer, observer, clock, 1)
+	require.Equal(t, reclaimActionKindCrisis, first.Recent[0].Kind)
+
+	fixture.adaptiveTimer.sampleFunc = func() memorySample { return idleSample(33) }
+	fixture.setUsage(33)
+	fixture.adaptiveTimer.poll()
+	second := waitForReclaimActions(t, fixture.adaptiveTimer, observer, clock, 2)
+	require.Equal(t, reclaimActionKindPostClose, second.Recent[1].Kind)
+	require.Equal(t, "op-close-1", second.Recent[1].OperationID,
+		"the rearmed pass must retain the operation identity it was armed with")
 }

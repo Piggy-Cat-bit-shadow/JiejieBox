@@ -71,3 +71,31 @@ func TestTheDeviceLevelSurvivesAReloadAndBothDirectionsOfTheWindow(t *testing.T)
 	fixture.reload(t)
 	require.True(t, manager.IsDevicePaused(), "a display-off pause did not survive a reload")
 }
+
+// A pause established by a current-state reconcile read must survive the reload window exactly
+// like one established by a transition: restoreDeviceLevel must never release it because its
+// mirror cache still says "unpaused".
+func TestADevicePauseEstablishedByAReconcileReadSurvivesAReload(t *testing.T) {
+	fixture := newDeviceAxisFixture(t)
+	manager := fixture.started.Instance().PauseManager()
+	require.NotNil(t, manager)
+	require.False(t, manager.IsDevicePaused())
+
+	// Seed the touched/unpaused mirror with an ordinary unlock, then let the only source of the
+	// pause be a current-state read (the lock state observed right after a reload or NE resume).
+	fixture.server.RecordLockState(false)
+	fixture.server.ReconcileLockState(true)
+	require.True(t, manager.IsDevicePaused(), "a locked reconcile read must pause the device axis")
+	fixture.server.restoreDeviceLevel()
+	require.True(t, manager.IsDevicePaused(),
+		"restoreDeviceLevel released a pause established by a reconcile read")
+
+	// The display reconcile path has the same level-only semantics.
+	fixture.server.RecordLockState(false)
+	require.False(t, manager.IsDevicePaused())
+	fixture.server.ReconcileScreenState(false)
+	require.True(t, manager.IsDevicePaused(), "a display-off reconcile read must pause the device axis")
+	fixture.server.restoreDeviceLevel()
+	require.True(t, manager.IsDevicePaused(),
+		"restoreDeviceLevel released a display-off pause established by a reconcile read")
+}
