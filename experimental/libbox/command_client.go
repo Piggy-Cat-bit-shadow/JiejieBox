@@ -648,6 +648,14 @@ func (c *CommandClient) handleLogStream(client daemon.StartedServiceClient, ctx 
 		if logMessage.Reset_ {
 			c.handler.ClearLogs()
 		}
+		// Upstream c050da8254 moved the current default level onto the Log message (the
+		// GetDefaultLogLevel/status-stream watcher is for older daemons). The fork merge kept the
+		// watcher but dropped this half, so a current daemon's DEBUG default never reached the
+		// handler. Handle both: a present field updates immediately and the watcher still
+		// serves an older server.
+		if logMessage.DefaultLevel != nil {
+			c.handler.SetDefaultLogLevel(int32(*logMessage.DefaultLevel))
+		}
 		messages := make([]LogEntry, 0, len(logMessage.Messages))
 		for _, msg := range logMessage.Messages {
 			messages = append(messages, LogEntry{
@@ -845,6 +853,12 @@ func (c *CommandClient) handleConnectionsStream(client daemon.StartedServiceClie
 		if err != nil {
 			cancelStream()
 			if status.Code(err) == codes.Unimplemented {
+				// An older daemon has no connection-event RPC. Deliver an explicit empty Reset so
+				// the platform drops any snapshot left from a previous daemon instead of keeping
+				// stale connections. This is the upstream c050da8254 half the merge dropped.
+				if stillCurrent() {
+					c.handler.WriteConnectionEvents(&ConnectionEvents{Reset: true})
+				}
 				return
 			}
 			if stillCurrent() {
@@ -899,6 +913,7 @@ func (c *CommandClient) consumeConnectionsStream(stream daemon.StartedService_Su
 				return false
 			}
 			if status.Code(err) == codes.Unimplemented {
+				c.handler.WriteConnectionEvents(&ConnectionEvents{Reset: true})
 				return false
 			}
 			c.handler.Disconnected(E.Cause(err, "connections stream recv").Error())

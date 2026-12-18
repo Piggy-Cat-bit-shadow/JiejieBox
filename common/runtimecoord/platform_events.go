@@ -36,7 +36,12 @@ import (
 type PlatformEvents struct {
 	access sync.Mutex
 	closed bool
-	target PlatformTarget
+	// closeDone is created by the first Close and closed after its in-flight wait completes.
+	// A concurrent Close must wait for the same drain barrier instead of seeing closed=true and
+	// returning while target calls are still inside an owner (Codex R3 probe: second Close returned
+	// while TrimMemory was blocked in the target). Zero-value events only create it on first Close.
+	closeDone chan struct{}
+	target    PlatformTarget
 	// destructiveReleaseAuthorizer answers whether the USER has authorized the reset-shaped pass
 	// (the OOM killer's "Kill Connections"). It is deliberately a query rather than a copied bool:
 	// the authorization can change between a trim callback and the next one (a setting change
@@ -539,12 +544,19 @@ func (p *PlatformEvents) applyDeviceAction(action deviceAction) {
 func (p *PlatformEvents) Close() {
 	p.access.Lock()
 	if p.closed {
+		done := p.closeDone
 		p.access.Unlock()
+		if done != nil {
+			<-done
+		}
 		return
 	}
 	p.closed = true
+	done := make(chan struct{})
+	p.closeDone = done
 	p.access.Unlock()
 	p.inFlight.Wait()
+	close(done)
 }
 
 // Stats returns a snapshot of what the policy did.
