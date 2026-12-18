@@ -2718,12 +2718,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "1be31fb032fbab4c26717da2ce036c3aa9fb86e1",
-      "pin": "1be31fb032fbab4c26717da2ce036c3aa9fb86e1",
+      "tip": "ca8a21b171a9bb9a7d36199884728fc8ef991f48",
+      "pin": "ca8a21b171a9bb9a7d36199884728fc8ef991f48",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-18",
-      "note": "2026-12-19 phase2-2: client main 1be31fb0 packages kernel 374f1558 producers (arm64 run 50349969893, x86_64 run 50349995107); libbox.lock.properties updated to phase2-2 source digest; kernel binding/source-lock/gitlink consume it."
+      "note": "2026-12-19 phase2-3: client main ca8a21b1 packages kernel 569fa505 producers (arm64 run 50365014417, x86_64 run 50365039620); libbox.lock.properties updated to R4 close/disconnect contract source digest; kernel binding/source-lock/gitlink consume it."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
