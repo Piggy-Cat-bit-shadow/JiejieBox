@@ -344,8 +344,11 @@ func (c *CommandClient) connect(dial func(context.Context) (*grpc.ClientConn, da
 	// starts. Reading the current generation later, inside a handler, is not equivalent: a handler
 	// whose Subscribe call blocked across the next connect would read the NEW generation and claim
 	// the old subscription as current.
-	generation := c.connectionGeneration.Add(1)
 	c.clientAccess.Lock()
+	// generation, context and connection publication share this lock boundary. Incrementing
+	// before taking it let a Disconnect interleave between the increment and the new context,
+	// leaving a newly installed connection with an already-stale generation.
+	generation := c.connectionGeneration.Add(1)
 	c.cancel()
 	previousConnection := c.grpcConn
 	c.grpcConn = nil
@@ -384,6 +387,11 @@ func (c *CommandClient) connect(dial func(context.Context) (*grpc.ClientConn, da
 	c.clientAccess.Unlock()
 	c.connectAccess.Unlock()
 
+	if !c.stillConnected(generation) {
+		// A newer connect/disconnect won while the dial was completing. Do not report this dead
+		// connection as the current one (the new owner will report its own Connected).
+		return nil
+	}
 	c.handler.Connected()
 	return c.dispatchCommands(client, ctx, generation)
 }
@@ -1664,7 +1672,9 @@ func subscribeStatus[T any](c *CommandClient, session *streamSession, name strin
 					onError(E.Cause(recvErr, name, " recv").Error())
 				}
 			}
-			onUpdate(event)
+			if !session.deliver(func() { onUpdate(event) }) {
+				return nil
+			}
 		}
 	})
 	return nil
@@ -1691,6 +1701,7 @@ func (c *CommandClient) receiveStream(session *streamSession, lease commandCallL
 		var ended bool
 		session.closeOnce.Do(func() {
 			ended = true
+			session.markClosed()
 			session.cancel()
 		})
 		if standalone {

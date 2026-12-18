@@ -17,6 +17,33 @@ type streamSession struct {
 	cancel    context.CancelFunc
 	closeOnce sync.Once
 	closeDone chan struct{}
+
+	// callbackAccess guards callbacksClosed. A callback is admitted while the flag is false;
+	// Close sets the flag before cancelling. A callback that was already admitted may run to
+	// completion (and can safely call Close itself), but no new callback is admitted afterwards.
+	// The gate is deliberately not held while invoking a callback: Close inside that callback
+	// must be able to take the lock and return immediately.
+	callbackAccess  sync.Mutex
+	callbacksClosed bool
+}
+
+func (s *streamSession) markClosed() {
+	s.callbackAccess.Lock()
+	s.callbacksClosed = true
+	s.callbackAccess.Unlock()
+}
+
+// deliver admits fn only while this session has not been closed. It returns false when the
+// session is closed and the caller's receive loop should end without delivering another update.
+func (s *streamSession) deliver(fn func()) bool {
+	s.callbackAccess.Lock()
+	closed := s.callbacksClosed
+	s.callbackAccess.Unlock()
+	if closed {
+		return false
+	}
+	fn()
+	return true
 }
 
 // Close announces cancellation idempotently and returns immediately. Waiting for the receive
@@ -25,14 +52,20 @@ type streamSession struct {
 // until the callback returns. The receive goroutine, standalone lease and other resources still
 // have exactly one owner release path (closeDone is the internal drain boundary for that owner).
 func (s *streamSession) Close() error {
-	s.closeOnce.Do(s.cancel)
+	s.closeOnce.Do(func() {
+		s.markClosed()
+		s.cancel()
+	})
 	return nil
 }
 
 // closeAndWait is the internal drain boundary for callers that genuinely need the receive
 // goroutine to have finished. Public Close must not wait on it from a callback.
 func (s *streamSession) closeAndWait() error {
-	s.closeOnce.Do(s.cancel)
+	s.closeOnce.Do(func() {
+		s.markClosed()
+		s.cancel()
+	})
 	<-s.closeDone
 	return nil
 }

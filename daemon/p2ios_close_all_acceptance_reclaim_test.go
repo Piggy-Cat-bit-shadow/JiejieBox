@@ -103,7 +103,7 @@ func TestCloseAllOnNetworkExtensionAcceptsAndExecutesPostCloseReclaim(t *testing
 	for {
 		select {
 		case action := <-sink.actions:
-			if action.kind == "post-close" || action.operation == operationID {
+			if action.kind == "post-close" && action.operation == operationID {
 				require.Equal(t, operationID, action.operation, "post-close action must carry the CloseAll operationID")
 				t.Logf("accepted/%s executed kind=%s stage=%s gain=%d", operationID, action.kind, action.stage, action.gainBytes)
 				return
