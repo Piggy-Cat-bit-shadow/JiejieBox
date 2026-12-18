@@ -30,7 +30,7 @@
 | `RES-01/R1-R2` | idle/pool/explicit reclaim × deferred expansion/rebuild 的 acquire 前后/build 窗口 | PARTIAL（仅上表单点） |
 | `FLOW-02/R2-provider` | selector/provider publish × dial/ListenPacket/probe/并发 eviction；旧对象排队/拨号/持有流时发布新对象，lease 归属、最后退出清理、不套错代 | **PARTIAL**：Batch1 outbound 的 provider replace/build discard、old provider object drains、evict refusal、budget sweep PASS；尚无 ListenPacket/probe/并发全部组合 |
 | `NET-02/R2-tun` | TUN TCP FIN/RST/UDP idle × pressure/reload/network handover；actual packet/flow、NAT map 水位、pool/selector/mapping 归还、旧代退出、后续报文 | NOT_EXECUTED / 需真实数据面入口 |
-| `LIFE-01/R3-device-network` | device sleep/resume/unlock/snapshot × network pause/wake/interface switch；重复乱序、后台短醒、显式 idle、旧回调无副作用 | NOT_EXECUTED（仅 p2ios reconcile 单点可复用） |
+| `LIFE-01/R3-device-network` | device sleep/resume/unlock/snapshot × network pause/wake/interface switch；重复乱序、后台短醒、显式 idle、旧回调无副作用 | **PARTIAL**：`-overlay p2ios-current-overlay.json -tags p2ios ./experimental/libbox` 全包 PASS（20.5s，`pairwise-r3-device.log`；device lock/screen/reconcile/reload 轴），仍未覆盖 network pause/wake/interface switch 组合 |
 | `RES-02/R1-R4` | 真 FFI client × CloseAll/post-close reclaim，connection snapshot/callback 期间关闭，UI/Go/native refs、自然 footprint 与再入 | NOT_EXECUTED / BLOCKED_DEVICE（仅有主机 p2ios overlay witness，不是真 FFI 设备） |
 | `FLOW-03/R2-budget` | receive budget/growth permit × ReadWaiter/close/cancel/half-close；迟到 stream/packet、共享 underlay 不被慢会话阻塞、首尾包/buffer 所有权 | **PARTIAL**：`route` 的 TUN half-close/close-all/admission generation 10 条测试 PASS；`protocol/tun` `TestTUNFlowBudgetBurstBeyondCapacityReturnsToZero` PASS（`pairwise-batch2.log`）；未覆盖完整 receive-window/迟到 packet 因子 |
 | `RES-01/R2-shared` | shared carrier × 最后 holder 释放/pressure；短/长流、重连、池回收/协议 endpoint idle/wake，实际 WireGuard/Naive/H3/H2/Mieru 消费者 | **PARTIAL**：WireGuard residency 单点 PASS；在官方 Windows build tags 下 `transport/v2rayquic` 6 条 shared-offer/late-success/close controls PASS（`pairwise-batch2-quic.log`）。仍未覆盖 H3/H2/Mieru 长流混合、idle/wake 全组合 |
@@ -49,3 +49,5 @@
 - Batch2（2026-12-19）：日志 `C:\Deepseek\.tools\absorb-20261218\pairwise-batch2.log`；`route` (11.779s)、`protocol/tun` (0.510s)、`protocol/wireguard` (0.090s) 退出 0；`transport/v2rayquic` 默认 tags 无测试（需 with_quic，记为未执行）。属于相关单点 PARTIAL。
 
 - 追加：官方 `release/DEFAULT_BUILD_TAGS_WINDOWS` 下 `transport/v2rayquic` 6 条 shared offer 测试 PASS（0.102s，`pairwise-batch2-quic.log`）。
+
+- 追加：p2ios device-axis 全包在 2026-12-19 当前树 PASS（20.512s，`pairwise-r3-device.log`），标记 R3-device-network PARTIAL（缺 interface switch/真实设备）。
