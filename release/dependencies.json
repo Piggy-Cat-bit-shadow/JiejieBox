@@ -98,18 +98,18 @@
       "slug": "Piggy-Cat-bit-shadow/cronet-go",
       "branch": "go",
       "policy": "controlled",
-      "note": "Root module: Go bindings for the native engine. Moves with `all`. The release now consumes the publish line `go`: the pin 956013155a1e is the rebuilt go line carrying the Go 1.27.4 cgo/link fixes, and its native archive bytes are the ones release/cronet-provenance.txt records. `branch` names `go` so check compares like with like; `policy` stays `controlled` so release preparation still cannot move a native publish pin on its own - a move needs the rebuilt archives and a recorded pin run.",
+      "note": "Root module: Go bindings for the native engine. 2026-12-18 five-target generation (publication run 50274238793; go head 9f98d57488da): root c5cd0eeab427, built from the reduced consumer set; five rebuilt lib modules (android_arm64, android_amd64, windows_amd64, darwin_arm64, ios_arm64) carry v0.0.0-20261218101850-c5cd0eeab427, while the 24 non-consumer lib modules keep 956013155a1e (see source-lock cronet_native.module_shas). Old pins remain reachable via archive/pin-956013155a1e and the new pins via archive/pin-c5cd0eeab427. `policy` stays controlled.",
       "rewritten_line": true,
-      "archived_ref": "refs/tags/archive/pin-956013155a1e"
+      "archived_ref": "refs/tags/archive/pin-c5cd0eeab427"
     },
     {
       "module": "github.com/sagernet/cronet-go/all",
       "slug": "Piggy-Cat-bit-shadow/cronet-go",
       "branch": "go",
       "policy": "controlled",
-      "note": "The aggregate module. After the cgo-archive fix its publish commit is the same `go`-line commit as the root (956013155a1e), replacing the earlier split (362e63b14ce2 natives, 7ce9c49b464a aggregate). `branch` names `go` and `policy` is `controlled` for the same reason as the root entry.",
+      "note": "Aggregate module: 2026-12-18 generation is commit 9f98d57488da (v0.0.0-20261218102635-9f98d57488da), the child of the build commit c5cd0eeab427. Its go.mod points root at c5cd, the five rebuilt lib targets at c5cd0eeab427 and the 24 old lib modules at 05d39c3f300a; the kernel keeps those 24 replaced at 956013155a1e to preserve their tested bytes. Published in run 50274238793 from main c24db5d3. `policy` stays controlled. Archive: archive/pin-9f98d57488da.",
       "rewritten_line": true,
-      "archived_ref": "refs/tags/archive/pin-956013155a1e"
+      "archived_ref": "refs/tags/archive/pin-9f98d57488da"
     }
   ],
   "cronet_native": {
@@ -117,7 +117,7 @@
     "slug": "Piggy-Cat-bit-shadow/cronet-go",
     "expected_modules": 29,
     "policy": "controlled",
-    "note": "The 29 platform archives. They and the root module resolve to the SAME publish commit (the go-line tip) after the Go 1.27.4 cgo-archive fix; the earlier split (362e63b14ce2 natives, 7ce9c49b464a aggregate) is gone. They stay controlled: the range is never moved by a release preparation or by a branch tip. See go.mod's comment and release/cronet-provenance.txt."
+    "note": "2026-12-18 reduced-consumer generation: the five shipped targets android_arm64, android_amd64, windows_amd64, darwin_arm64 and ios_arm64 were rebuilt at c5cd0eeab427 and consumed from the five artifacts of run 49972137134 (verified byte-for-byte via publication run 50274238793). The other 24 native modules are NOT relabelled: their tested bytes remain pinned at 956013155a1e (archive/pin-956013155a1e), and the kernel replaces them at that old commit even though all/go.mod requires them at 05d39c3f300a (go list -m -json readback confirms the replace is 956013155a1e). source-lock records both shas plus the exact module_shas map; release-freeze requires that map for any multi-SHA set. Controlled: never moved by release preparation."
   },
   "clients": [
     {

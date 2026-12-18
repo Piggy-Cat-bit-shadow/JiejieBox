@@ -125,8 +125,13 @@ def projection(lock):
                     key=lambda row: (row["parent"] or "", row["path"] or ""))
     return {
         "go_modules": go,
+        # module_shas belongs in the projection: a reduced-generation lock can keep the same
+        # unordered SHA set while assigning one module to another already-recorded generation.
+        # Without the exact module->SHA map, that swap would leave the digest unchanged and an
+        # old run would wrongly keep covering the changed pin set.
         "cronet_native": {"modules": native.get("modules"),
-                          "shas": sorted(native.get("shas") or [])},
+                          "shas": sorted(native.get("shas") or []),
+                          "module_shas": dict(sorted((native.get("module_shas") or {}).items()))},
         "clients": clients,
         "nested": nested,
     }
@@ -183,13 +188,26 @@ def pin_ids(lock, manifest):
 
 
 def pin_sha(lock, pin, manifest):
-    """The pinned SHA a pin identity names (the cronet-native aggregate is one SHA for 29 modules)."""
+    """The pinned SHA a pin identity names.
+
+    A single-generation cronet-native aggregate has one SHA. A mixed-generation reduced consumer
+    set has no single representative SHA: report the actual recorded mapping (SHA x module count)
+    instead of arbitrarily picking shas[0].
+    """
     for row in lock.get("go_modules", []):
         if "module:%s" % row.get("module") == pin:
             return row.get("pinned")
     if pin == native_id(manifest):
-        shas = (lock.get("cronet_native") or {}).get("shas") or []
-        return shas[0] if shas else None
+        native = lock.get("cronet_native") or {}
+        shas = native.get("shas") or []
+        if len(shas) <= 1:
+            return shas[0] if shas else None
+        counts = {}
+        for sha in (native.get("module_shas") or {}).values():
+            counts[sha] = counts.get(sha, 0) + 1
+        if counts:
+            return "mixed(" + ",".join("%s x%d" % (sha, counts[sha]) for sha in sorted(counts)) + ")"
+        return "mixed(" + ",".join(sorted(shas)) + ")"
     for row in lock.get("clients", []):
         if "client:%s" % row.get("path") == pin:
             return row.get("pinned")
@@ -484,7 +502,8 @@ def report_rows(result, lock, record, manifest):
                 entry.get("why", "?"), checked_by.get("workflow", "?"), checked_by.get("job", "?"))
         else:
             coverage = covered_by
-        rows.append((pin, (sha or "?")[:12], coverage))
+        shown = (sha or "?")[:12] if not (sha or "").startswith("mixed(") else sha
+        rows.append((pin, shown, coverage))
     return rows
 
 

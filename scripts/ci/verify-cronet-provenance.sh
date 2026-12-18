@@ -59,8 +59,10 @@ arch="${2:-}"
 #   apple    five Apple-family modules; the two shipped products (iOS arm64 IPA, macOS arm64 DMG)
 #            link ios_arm64 and darwin_arm64, the other three are dependency inventory.
 #   windows  both Windows modules; only windows_amd64 is a shipped product (sing-box.exe).
-#   android  android_arm64 only: the main AAR is built with a single ARM64 platform, and the
-#            other Android ABIs are inventory. The legacy AAR carries no with_naive_outbound.
+#   android  android_arm64 + android_amd64: the 2026-12-18 formal consumer matrix includes both
+#            Android ABI families (main AAR, SFA, Satelite); both rebuilt targets are verified
+#            against their real bytes. The other Android ABIs are inventory only. The legacy AAR
+#            carries no with_naive_outbound.
 #   linux    linux_amd64 only: there is no Linux cronet product; the one build profile that links
 #            the archive is verify.yml's artifact probe on ubuntu-latest.
 #
@@ -78,7 +80,7 @@ arch="${2:-}"
 # valid; the others are named after their platform.
 case "$platform" in
     apple)   globs=('lib/darwin_*' 'lib/ios_*'); goos="darwin";  manifest="release/cronet-provenance.txt" ;;
-    android) globs=('lib/android_arm64');        goos="android"; manifest="release/cronet-provenance-android.txt" ;;
+    android) globs=('lib/android_arm64' 'lib/android_amd64'); goos="android"; manifest="release/cronet-provenance-android.txt" ;;
     linux)   globs=('lib/linux_amd64');          goos="linux";   manifest="release/cronet-provenance-linux.txt" ;;
     windows) globs=('lib/windows_*');            goos="windows"; manifest="release/cronet-provenance-windows.txt" ;;
     *) echo "unknown platform '$platform' (apple|android|linux|windows)" >&2; exit 2 ;;

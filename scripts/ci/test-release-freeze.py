@@ -916,7 +916,7 @@ def case_verify_accepts_recorded_mixed_cronet_native():
             original = fixture.read(path)
             fixture.write(path, original.replace(
                 "v0.0.0-20260929202119-%s" % Fixture.LIB_PIN,
-                "v0.0.0-20260929202119-%s" % ("c" * 12), 1))
+                "v0.0.0-20260929202119-%s" % ("b" * 12), 1))
         result = fixture.run("verify", "--lock", lock, expect=1)
         check("cronet-mixed: verify fails when the module-level mapping changes",
               "per-module pins disagree with the tree" in result.stdout, result.stdout[-800:])

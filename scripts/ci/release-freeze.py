@@ -207,6 +207,7 @@ def read_go_pins(repo):
             "sha": sha_of_version(version),
             "test_version": test_pins.get(module, (None, None))[1],
             "test_sha": sha_of_version(test_pins.get(module, (None, None))[1]),
+            "test_target": test_pins.get(module, (None, None))[0],
             "in_test": module in test_pins,
         }
     return pins
@@ -982,6 +983,9 @@ def cmd_verify(repo, args):
         if not pin.get("in_test"):
             problems.append("%s: test/go.mod does not replace it at all; the nested module would "
                             "build upstream" % module)
+        elif pin.get("test_target") != pin.get("target"):
+            problems.append("%s: go.mod replaces with %s but test/go.mod replaces with %s"
+                            % (module, pin.get("target"), pin.get("test_target")))
     for module in pins:
         if module.startswith((data.get("cronet_native") or {}).get("module_prefix") or ""):
             continue
@@ -1006,6 +1010,22 @@ def cmd_verify(repo, args):
         if native_lock.get("shas") and shas and shas != native_lock["shas"]:
             problems.append("cronet-go native: lock says %s, the tree pins %s"
                             % (",".join(native_lock["shas"]), ",".join(shas)))
+        # Both Go modules must pin the same per-module generation and the same replace target.
+        # read_go_pins() reads the versions from go.mod and the parallel test fields from
+        # test/go.mod; a native module that is absent there, uses another commit/version, or
+        # replaces to another module is drift the lock check cannot see from the root alone.
+        for module, pin in sorted(lib_pins.items()):
+            if not pin.get("in_test"):
+                problems.append("cronet-go native: %s is not replaced in test/go.mod (the nested "
+                                "module would resolve a different generation)" % module)
+                continue
+            if pin.get("test_sha") != pin["sha"] or pin.get("test_version") != pin["version"]:
+                problems.append("cronet-go native: %s root go.mod uses %s (%s) but test/go.mod "
+                                "uses %s (%s)" % (module, pin["sha"], pin["version"],
+                                                  pin.get("test_sha"), pin.get("test_version")))
+            if pin.get("test_target") != pin["target"]:
+                problems.append("cronet-go native: %s go.mod replaces with %s but test/go.mod "
+                                "replaces with %s" % (module, pin["target"], pin.get("test_target")))
         actual_module_shas = {module: pin["sha"] for module, pin in lib_pins.items()}
         recorded_module_shas = native_lock.get("module_shas")
         if recorded_module_shas:

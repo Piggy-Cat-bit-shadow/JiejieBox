@@ -10,3 +10,4 @@
 #
 # Format: <module-path> <archive> <size-bytes> <sha256>
 github.com/sagernet/cronet-go/lib/android_arm64 libcronet.a 71307414 a91df0812e1c8a760b69a121c1a4d1872c0b89fc20a8ee64e6ba4a43bc48e270
+github.com/sagernet/cronet-go/lib/android_amd64 libcronet.a 67396944 46261b7a46253c461b95a71acf5a96a03c58dc9a9aa218d8c62b6d21a337a273

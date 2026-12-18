@@ -480,6 +480,33 @@ def case_moved_gitlink_and_stale_observation_fails():
         fixture.cleanup()
 
 
+
+
+def case_projection_includes_module_shas():
+    """Two locks with the same unordered SHA set but a flipped module->generation map must not
+    share a digest: otherwise a run made before the swap would keep covering the changed pins."""
+    import copy
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("check_pin_runs_under_test", TOOL)
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    before = {
+        "go_modules": [], "clients": [], "nested": [],
+        "cronet_native": {"modules": 2, "shas": ["a" * 12, "b" * 12],
+                          "module_shas": {"owner/native/lib/one": "a" * 12,
+                                          "owner/native/lib/two": "b" * 12}},
+    }
+    after = copy.deepcopy(before)
+    after["cronet_native"]["module_shas"] = {
+        "owner/native/lib/one": "b" * 12, "owner/native/lib/two": "a" * 12}
+    check("projection: the same shas set with a flipped module mapping changes the digest",
+          tool.digest(tool.projection(before)) != tool.digest(tool.projection(after)),
+          json.dumps(tool.projection(before), sort_keys=True))
+    check("projection: module_shas is part of the canonical pin projection",
+          "module_shas" in tool.projection(before)["cronet_native"])
+
+
 def main():
     cases = [
         case_shallow_checkout_fetches_only_the_recorded_commit,
@@ -497,6 +524,7 @@ def main():
         case_gap_must_name_a_real_pin_and_a_reason,
         case_undeclared_pin_fails,
         case_moved_gitlink_and_stale_observation_fails,
+        case_projection_includes_module_shas,
     ]
     for case in cases:
         print("--- %s" % case.__name__)
