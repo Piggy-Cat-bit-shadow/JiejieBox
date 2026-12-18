@@ -57,7 +57,7 @@ CONTRACT_CHECK="$script_dir/libbox-ffi-contract.py"
 # The client revisions this gate was verified against. The superproject gitlinks must resolve to
 # these. A checkout of either client at another revision has not been shown to carry the sing-ffi
 # bindings (Frameworks/Libbox on Apple, the new Kotlin API on Android).
-VERIFIED_ANDROID_SHA="dedf30de7b7b0975d4731a1458c2b409763e0027"
+VERIFIED_ANDROID_SHA="28dd6d33a52c3b5b3a0e7120c7f153cda7f32227"
 VERIFIED_APPLE_SHA="5cf26cd94952ba4097f84598b5bb010eac94e2e6"
 
 client_root=""
