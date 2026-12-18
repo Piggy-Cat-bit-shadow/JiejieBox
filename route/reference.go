@@ -28,10 +28,14 @@ type ReferenceManager struct {
 	dnsRules         []option.DNSRule
 	staticOutbounds  []string
 	staticTransports []string
-	subscriber       *observable.Subscriber[struct{}]
-	pauseManager     pause.Manager
-	devicePaused     atomic.Bool
-	keepIdle         map[any]bool
+	// domainResolvers maps an outbound/endpoint tag to the DNS transport its dialer uses. These are
+	// associated references of that outbound, not global roots: keeping every declared resolver as a
+	// static root made an unreferenced outbound's resolver survive reset/reclaim forever.
+	domainResolvers map[string]string
+	subscriber      *observable.Subscriber[struct{}]
+	pauseManager    pause.Manager
+	devicePaused    atomic.Bool
+	keepIdle        map[any]bool
 	// applyPending is the desired keep-idle state of every owner whose keeper call has not been
 	// delivered yet. Writing it is cheap; draining it is what may block on an owner's own lock.
 	applyPending struct {
@@ -92,11 +96,18 @@ func NewReferenceManager(ctx context.Context, logger log.ContextLogger, options 
 	if options.NTP != nil && options.NTP.Enabled && options.NTP.Detour != "" {
 		staticOutbounds = append(staticOutbounds, options.NTP.Detour)
 	}
+	domainResolvers := make(map[string]string)
 	for _, outboundOptions := range options.Outbounds {
-		staticTransports = appendDomainResolver(staticTransports, outboundOptions.Options)
+		dialerOptionsWrapper, isDialerOptionsWrapper := outboundOptions.Options.(option.DialerOptionsWrapper)
+		if isDialerOptionsWrapper {
+			domainResolvers[outboundOptions.Tag] = domainResolverServer(dialerOptionsWrapper.TakeDialerOptions())
+		}
 	}
 	for _, endpointOptions := range options.Endpoints {
-		staticTransports = appendDomainResolver(staticTransports, endpointOptions.Options)
+		dialerOptionsWrapper, isDialerOptionsWrapper := endpointOptions.Options.(option.DialerOptionsWrapper)
+		if isDialerOptionsWrapper {
+			domainResolvers[endpointOptions.Tag] = domainResolverServer(dialerOptionsWrapper.TakeDialerOptions())
+		}
 	}
 	// A hysteria2 inbound's realm STUN resolver is its own dialer target: it is resolved before any
 	// rule matches, so nothing else would reference the DNS server it names and the reference pass
@@ -130,6 +141,7 @@ func NewReferenceManager(ctx context.Context, logger log.ContextLogger, options 
 		dnsRules:         dnsRules,
 		staticOutbounds:  staticOutbounds,
 		staticTransports: staticTransports,
+		domainResolvers:  domainResolvers,
 		pauseManager:     service.FromContext[pause.Manager](ctx),
 		// The governor is a service so that a component asks it instead of inventing a second epoch;
 		// the router does the same for traffic observation.
@@ -158,16 +170,11 @@ func (m *ReferenceManager) clock() time.Time {
 	return time.Now()
 }
 
-func appendDomainResolver(transports []string, rawOptions any) []string {
-	dialerOptionsWrapper, isDialerOptionsWrapper := rawOptions.(option.DialerOptionsWrapper)
-	if !isDialerOptionsWrapper {
-		return transports
+func domainResolverServer(dialerOptions option.DialerOptions) string {
+	if dialerOptions.DomainResolver == nil {
+		return ""
 	}
-	dialerOptions := dialerOptionsWrapper.TakeDialerOptions()
-	if dialerOptions.DomainResolver == nil || dialerOptions.DomainResolver.Server == "" {
-		return transports
-	}
-	return append(transports, dialerOptions.DomainResolver.Server)
+	return dialerOptions.DomainResolver.Server
 }
 
 func (m *ReferenceManager) Name() string {
@@ -372,6 +379,13 @@ func (m *ReferenceManager) update() {
 		outboundQueue = append(outboundQueue, outbounds...)
 		transportQueue = append(transportQueue, dnsServers...)
 	}
+	if certificateProviderManager := service.FromContext[adapter.CertificateProviderManager](m.ctx); certificateProviderManager != nil {
+		for _, provider := range certificateProviderManager.CertificateProviders() {
+			outbounds, dnsServers := adapter.ReferencesOf(provider)
+			outboundQueue = append(outboundQueue, outbounds...)
+			transportQueue = append(transportQueue, dnsServers...)
+		}
+	}
 	httpOutbounds, httpDNSServers := adapter.ReferencesOf(httpClientManager)
 	outboundQueue = append(outboundQueue, httpOutbounds...)
 	transportQueue = append(transportQueue, httpDNSServers...)
@@ -408,6 +422,7 @@ func (m *ReferenceManager) update() {
 			continue
 		}
 		referencedOutbounds[tag] = true
+		transportQueue = append(transportQueue, m.domainResolvers[tag])
 		_, splitReferrer := outbound.(adapter.SplitReferrer)
 		_, legacyReferrer := outbound.(adapter.Referrer)
 		outbounds, dnsServers := adapter.ReferencesOf(outbound)
