@@ -1,0 +1,42 @@
+# JiejieBox 第二阶段 §5 两两组合覆盖表（开工/执行记录）
+
+来源：`C:\Deepseek\.codex-collab\JiejieBox-02-资源回收与生命周期协同-深度Debug指引.md` §5。
+基线 worktree：`C:\Deepseek\.worktrees\absorb-20261217`（分支 `phase2/reclaim-lifecycle-20261218`）。
+本表只认实际运行过的命令和断言；**单机制回归不等于该组合已经完成覆盖**。未运行的明确写 `NOT_EXECUTED`，不能写成 PASS。
+
+## 覆盖原则
+
+- 以 §5 的 11 个 mandatory pair 为行；每行至少一个正负对照/反例，必要时补双机制三机制实验。
+- 因子：触发（CloseAll/idle/pressure/trim）、生命周期（start/reload/stop/restart/sleep/wake/network change）、所有权（单/多 holder、旧+新代、排队/创建中）、数据面（TCP/UDP/shared carrier/TUN）、调用边界（Go/daemon/FFI/真实产品）、失败性（取消/超时/回调延迟/错误）。
+- 当前先做与第一阶段已改代码直接相关的 Batch 1（4 行），剩余行保留待执行。
+
+## Batch 1（2026-12-19 已运行第一轮相关回归）
+
+命令日志：`C:\Deepseek\.tools\absorb-20261218\pairwise-batch1.log`（全部 exit=0）。
+
+| 组合 ID | 本批实际运行的断言 | 当前结果 |
+|---|---|---|
+| `RES-01/R1-pressure`（部分） | `service/oomkiller`: `TestPostCloseReclaimCrisisSupersessionKeepsOperationID`, `TestReportOnlyCrisisCollectsOnceAfterTheOwedPoolLayer`, `TestReportOnlyCrisisWithoutAnOwedPassCollectsOnce`, `TestStopDuringContinuationHandoffDropsTheLateWriteBack` | **相关单点回归 PASS**；尚未完成 CloseAll × idle/cooldown × pressure 的全因子矩阵，也未覆盖 resourceguard shed 与 crisis executor 的真实重叠，标记 PARTIAL。 |
+| `RES-01/R1-R2`（部分） | `adapter/outbound`: `TestADeferredReclaimRequestDuringSweepIsNotLost`, `TestAttackProviderReplaceDuringFirstBuildDiscardsTheLateResult`, `TestAttackEvictRefusedWhileAnOldProviderObjectDrains`, `TestAttackSweepReachesTheConfiguredTargetUnderPressure` | **相关单点回归 PASS**；尚未把 explicit reclaim 与 acquire/build/rebuild 窗口全部组合，标记 PARTIAL。 |
+| `LIFE-01/R3-failure`（部分） | `daemon`: `TestAnInterruptedStartDoesNotLeaveServiceStarting`, `TestAnInterruptedStartIsNotSuccessAndNamesNoActiveRevision`, `TestAnInterruptedStartReportsThatNothingRuns`, `TestPlatformHandoffPinIsReturnedWhenTheStartIsInterrupted` | **相关 interruption 回归 PASS**；尚未覆盖 cleanup failure、回调重入、初始化半完成注入等完整 R3-failure 因子，标记 PARTIAL。 |
+| `LIFE-01/R3-R4`（部分） | `experimental/libbox`: `TestClosedSessionDoesNotAdmitBufferedUpdatesAlreadyInTransport`, `TestStreamSessionCloseInsideOnResultDoesNotDeadlock`, `TestStreamSessionReportsConnectionLossOnDisconnect`, `TestStreamSessionCloseInsideOnErrorDoesNotDeadlock`, `TestDisconnectRetiresGenerationAndSuppressesOldDispatchDisconnected`, `TestStreamSessionCloseInsideOnProgressReturnsImmediately`, `TestNetworkQualityBufferedProgressIsNotDeliveredAfterClose` | **stream close/disconnect 相关回归 PASS**；尚未完成 service reload × 新旧订阅并存、taildrop 等全入口组合，标记 PARTIAL。 |
+
+## 尚未执行（必须保留为缺口）
+
+| 组合 ID | 计划攻击的交互/断言 | 状态 |
+|---|---|---|
+| `LIFE-01/R1-R3` | CloseAll × reload/stop/start：卡住 close traversal，替换 instance；request/opID 留捕获旧代，旧代资源完全退出，新代真实流量正常 | NOT_EXECUTED |
+| `RES-01/R1-pressure` | 完整 CloseAll × idle/cooldown × memory pressure；resourceguard shed / crisis executor 抢占，执行权/欠账/层真实命中/有界重复 | PARTIAL（仅上表单点） |
+| `RES-01/R1-R2` | idle/pool/explicit reclaim × deferred expansion/rebuild 的 acquire 前后/build 窗口 | PARTIAL（仅上表单点） |
+| `FLOW-02/R2-provider` | selector/provider publish × dial/ListenPacket/probe/并发 eviction；旧对象排队/拨号/持有流时发布新对象，lease 归属、最后退出清理、不套错代 | NOT_EXECUTED（既有 lazy_attack 相关单点待映射） |
+| `NET-02/R2-tun` | TUN TCP FIN/RST/UDP idle × pressure/reload/network handover；actual packet/flow、NAT map 水位、pool/selector/mapping 归还、旧代退出、后续报文 | NOT_EXECUTED / 需真实数据面入口 |
+| `LIFE-01/R3-device-network` | device sleep/resume/unlock/snapshot × network pause/wake/interface switch；重复乱序、后台短醒、显式 idle、旧回调无副作用 | NOT_EXECUTED（仅 p2ios reconcile 单点可复用） |
+| `RES-02/R1-R4` | 真 FFI client × CloseAll/post-close reclaim，connection snapshot/callback 期间关闭，UI/Go/native refs、自然 footprint 与再入 | NOT_EXECUTED / BLOCKED_DEVICE（仅有主机 p2ios overlay witness，不是真 FFI 设备） |
+| `FLOW-03/R2-budget` | receive budget/growth permit × ReadWaiter/close/cancel/half-close；迟到 stream/packet、共享 underlay 不被慢会话阻塞、首尾包/buffer 所有权 | NOT_EXECUTED |
+| `RES-01/R2-shared` | shared carrier × 最后 holder 释放/pressure；短/长流、重连、池回收/协议 endpoint idle/wake，实际 WireGuard/Naive/H3/H2/Mieru 消费者 | NOT_EXECUTED |
+
+## 说明
+
+- 本表是**执行记录**，不是完成证明；Batch 1 的命中也只是相关单点，不得把 PARTIAL 写成 PASS。
+- 下一批：把上述 NOT_EXECUTED 逐行补为实际可复跑入口；需要真实 FFI/设备/外部服务且环境不具备的写 `BLOCKED_DEVICE`/`BLOCKED_ENV`，不能以主机 overlay 代替。
+- 关联台账第 129–130 轮及后续；相关 source fix 已落 `testing=7ac17c4922…`（CI 状态见台账）。
