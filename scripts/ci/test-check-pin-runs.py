@@ -505,6 +505,14 @@ def case_projection_includes_module_shas():
           json.dumps(tool.projection(before), sort_keys=True))
     check("projection: module_shas is part of the canonical pin projection",
           "module_shas" in tool.projection(before)["cronet_native"])
+    legacy = {"go_modules": [], "clients": [], "nested": [],
+              "cronet_native": {"modules": 2, "shas": ["a" * 12]}}
+    modern = copy.deepcopy(legacy)
+    modern["cronet_native"]["module_shas"] = {"owner/native/lib/one": "a" * 12,
+                                               "owner/native/lib/two": "a" * 12}
+    check("projection: a legacy single-generation lock equals the same lock with an all-equal map",
+          tool.digest(tool.projection(legacy)) == tool.digest(tool.projection(modern)),
+          json.dumps(tool.projection(modern), sort_keys=True))
 
 
 def main():

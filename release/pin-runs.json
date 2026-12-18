@@ -2562,6 +2562,46 @@
       "event": "push",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50334265759"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
+      "run_id": 50295359841,
+      "head_sha": "95ff4a52bfff95b1e0cab49a6f63f535bf97230e",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50295359841",
+      "note": "real ARM64 producer build for phase1 source 95ff4a52 (inputs 2d115.../f8dc...); producer is 95ff, consumption/binding candidate d7c4e45a"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android core x86_64",
+      "run_id": 50295410528,
+      "head_sha": "95ff4a52bfff95b1e0cab49a6f63f535bf97230e",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50295410528",
+      "note": "real x86_64 producer build for phase1 source 95ff4a52 (inputs 2d115.../f8dc...); producer is 95ff, consumption/binding candidate d7c4e45a"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Verify",
+      "run_id": 50312879702,
+      "head_sha": "d163ceec2966d4d4b0abdc4b426d75bb5f8f4b80",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50312879702",
+      "note": "phase1 final candidate Verify success; consumption evidence separate from producer 95ff run 50295359841/50295410528"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android libbox binding",
+      "run_id": 50312879747,
+      "head_sha": "d163ceec2966d4d4b0abdc4b426d75bb5f8f4b80",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50312879747",
+      "note": "phase1 final candidate Android binding success; consumption evidence separate from producer 95ff runs"
     }
   ],
   "child_runs": [],

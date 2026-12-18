@@ -123,6 +123,7 @@ def projection(lock):
     nested = sorted(({"parent": row.get("parent"), "path": row.get("path"),
                       "pinned": row.get("pinned")} for row in lock.get("nested", [])),
                     key=lambda row: (row["parent"] or "", row["path"] or ""))
+    shas = sorted(native.get("shas") or [])
     return {
         "go_modules": go,
         # module_shas belongs in the projection: a reduced-generation lock can keep the same
@@ -130,8 +131,15 @@ def projection(lock):
         # Without the exact module->SHA map, that swap would leave the digest unchanged and an
         # old run would wrongly keep covering the changed pin set.
         "cronet_native": {"modules": native.get("modules"),
-                          "shas": sorted(native.get("shas") or []),
-                          "module_shas": dict(sorted((native.get("module_shas") or {}).items()))},
+                          "shas": shas,
+                          # Only a mixed generation needs its per-module map in the digest. A
+                          # single-generation lock may predate module_shas; omitting the
+                          # all-equal map keeps that legacy lock's projection equal to the new
+                          # lock describing the same single generation (Codex recheck
+                          # compatibility follow-up). Mixed-generation locks still carry the
+                          # exact map, so swapping two recorded SHAs changes the digest.
+                          "module_shas": (dict(sorted((native.get("module_shas") or {}).items()))
+                                          if len(shas) > 1 else {})},
         "clients": clients,
         "nested": nested,
     }
