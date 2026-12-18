@@ -577,6 +577,10 @@ func (m *ConnectionManager) NewConnection(ctx context.Context, this N.Dialer, co
 		if fragmentErr != nil {
 			fragmentErr = E.Cause(fragmentErr, "tls_fragment setup")
 			remoteConn.Close()
+			// This connection failed before handshake success; a URLTest attempt that produced
+			// this metadata must not keep a stale success history for the same outbound chain.
+			// The sibling failure paths below already clear it.
+			m.deleteURLTestHistory(metadata.OutboundChain)
 			N.CloseOnHandshakeFailure(conn, onClose, fragmentErr)
 			m.logger.ErrorContext(ctx, fragmentErr)
 			return
