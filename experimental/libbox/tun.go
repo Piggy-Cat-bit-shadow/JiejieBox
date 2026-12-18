@@ -99,7 +99,7 @@ func newTunOptions(options *tun.Options, platformOptions option.TunPlatformOptio
 		Inet4LoopbackAddress: mapLoopbackAddress(options.Inet4LoopbackAddress),
 		Inet6LoopbackAddress: mapLoopbackAddress(options.Inet6LoopbackAddress),
 	}
-	if options.AutoRoute && tunOptions.DNSMode != tun.DNSModeDisabled {
+	if tunOptions.DNSMode != tun.DNSModeDisabled {
 		dnsServers, err := options.DNSServerAddress()
 		if err != nil {
 			return TunOptions{}, err

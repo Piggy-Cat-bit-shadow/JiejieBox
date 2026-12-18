@@ -29,8 +29,8 @@ longer owns a timer.
 | 4 | `common/networkquality/networkquality.go:989` | network-quality stability | stability window | `stabilityInterval` | measurement context done | keep: stability is a moving-window summary, not a probe |
 | 5 | `common/networkquality/networkquality.go:991` | network-quality progress | progress reporting | `progressInterval` | measurement context done | keep: request-scoped reporting |
 | 6 | `common/suspendwatch/watcher.go:95` | suspend watcher | wall-clock gap detection after wake | `w.interval` | stop channel and `done` | keep: it is the mechanism that detects a suspend gap |
-| 7 | `daemon/started_service.go:1263` | daemon status stream | gRPC subscriber asked for updates | subscriber `Interval` (default 1 s) | stream end (`defer ticker.Stop`) | keep, request-scoped: it exists only while a client streams |
-| 8 | `daemon/started_service.go:1813` | daemon connections stream | gRPC subscriber asked for connections | subscriber `Interval` (default 1 s) | stream end | keep, request-scoped |
+| 7 | `daemon/started_service.go:1306` | daemon status stream | gRPC subscriber asked for updates | subscriber `Interval` (default 1 s) | stream end (`defer ticker.Stop`) | keep, request-scoped: it exists only while a client streams |
+| 8 | `daemon/started_service.go:1857` | daemon connections stream | gRPC subscriber asked for connections | subscriber `Interval` (default 1 s) | stream end | keep, request-scoped |
 | 9 | `daemon/started_service_tailscale_ssh.go:265` | Tailscale SSH pump | session output polling | 30 s | SSH session context | keep: Tailscale's API is poll-only here |
 | 10 | `experimental/cachefile/dns_cache.go:99` | DNS cache file | cleanup sweep | configured cleanup `interval` | context cancellation | keep: cache expiry is storage-owned |
 | 11 | `experimental/clashapi/api_meta.go:78` | Clash API meta stream | one streaming HTTP response | 1 s | request end | keep, request-scoped |
@@ -40,7 +40,7 @@ longer owns a timer.
 | 15 | `protocol/group/urltest.go:1115` | URL-test group | group check schedule; may register with the pause gate | group `interval` | group close; pause registration stops the ticker | keep: pause-aware by construction; no second scheduler needed |
 | 16 | `protocol/tailscale/ping.go:24` | Tailscale ping | one ping operation | 1 s while the operation runs | operation context | keep, operation-scoped |
 | 17 | `provider/remote/remote.go:409` | remote provider | provider update schedule | `updateInterval` | provider close/workers | keep: config-driven, same owner as #1 |
-| 18 | `service/api/web_bridge_websocket.go:97` | web bridge | WebSocket keepalive | `webSocketPingInterval` | connection context | keep, connection-scoped |
+| 18 | `service/api/web_bridge_websocket.go:96` | web bridge | WebSocket keepalive | `webSocketPingInterval` | connection context | keep, connection-scoped |
 | 19 | `service/ssmapi/server.go:109` | SSM API | persist traffic counters | 1 min | service scope `Add` stops it and saves once | keep: disk durability cadence |
 | 20 | `transport/trusttunnel/client.go:1752` | TrustTunnel client | session idle teardown | `max(idleTimeout/4, 1 s)` | session context | keep: TRIM path, never dials |
 | 21 | `transport/trusttunnel/service_udp.go:235` | TrustTunnel UDP service | association expiry sweep | `timeout/4`, clamped 10 ms..15 s | service `done` | keep: the only path returning an association slot |
