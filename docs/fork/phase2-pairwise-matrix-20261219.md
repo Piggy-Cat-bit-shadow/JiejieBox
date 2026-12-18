@@ -25,7 +25,7 @@
 
 | 组合 ID | 计划攻击的交互/断言 | 状态 |
 |---|---|---|
-| `LIFE-01/R1-R3` | CloseAll × reload/stop/start：卡住 close traversal，替换 instance；request/opID 留捕获旧代，旧代资源完全退出，新代真实流量正常 | NOT_EXECUTED |
+| `LIFE-01/R1-R3` | CloseAll × reload/stop/start：卡住 close traversal，替换 instance；request/opID 留捕获旧代，旧代资源完全退出，新代真实流量正常 | **PARTIAL（2026-12-19 新增运行）**：`daemon` 的 `TestCloseAllConnectionsDeliversToTheCapturedInstanceAcrossAReload`, `TestCloseAllConnectionsDoesNotRedirectAStoppedInstanceToTheReplacement`, `TestCloseAllConnectionsKeepsDeliveriesOnAStartedInstanceAcrossStopAndRestart` PASS（`pairwise-r1-r3.log`）；只验证 request/opID 留捕获旧代与别重定向，尚缺旧代资源完全退出、新代真实流量的全链路断言 |
 | `RES-01/R1-pressure` | 完整 CloseAll × idle/cooldown × memory pressure；resourceguard shed / crisis executor 抢占，执行权/欠账/层真实命中/有界重复 | PARTIAL（仅上表单点） |
 | `RES-01/R1-R2` | idle/pool/explicit reclaim × deferred expansion/rebuild 的 acquire 前后/build 窗口 | PARTIAL（仅上表单点） |
 | `FLOW-02/R2-provider` | selector/provider publish × dial/ListenPacket/probe/并发 eviction；旧对象排队/拨号/持有流时发布新对象，lease 归属、最后退出清理、不套错代 | NOT_EXECUTED（既有 lazy_attack 相关单点待映射） |
@@ -40,3 +40,8 @@
 - 本表是**执行记录**，不是完成证明；Batch 1 的命中也只是相关单点，不得把 PARTIAL 写成 PASS。
 - 下一批：把上述 NOT_EXECUTED 逐行补为实际可复跑入口；需要真实 FFI/设备/外部服务且环境不具备的写 `BLOCKED_DEVICE`/`BLOCKED_ENV`，不能以主机 overlay 代替。
 - 关联台账第 129–130 轮及后续；相关 source fix 已落 `testing=7ac17c4922…`（CI 状态见台账）。
+
+
+## 追加执行记录
+
+- `LIFE-01/R1-R3`（PARTIAL）：上述 3 个 daemon close-all × reload/stop 测试 2026-12-19 运行 PASS，日志 `C:\Deepseek\.tools\absorb-20261218\pairwise-r1-r3.log`。未把缺少旧代退出/新代流量部分写成完成。
