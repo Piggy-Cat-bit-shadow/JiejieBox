@@ -165,35 +165,35 @@ require (
 	github.com/pires/go-proxyproto v0.15.0 // indirect
 	github.com/quic-go/qpack v0.6.0 // indirect
 	github.com/safchain/ethtool v0.7.0 // indirect
-	github.com/sagernet/cronet-go/lib/android_386 v0.0.0-20261202054604-956013155a1e // indirect
+	github.com/sagernet/cronet-go/lib/android_386 v0.0.0-20261210181843-05d39c3f300a // indirect
 	github.com/sagernet/cronet-go/lib/android_amd64 v0.0.0-20261218101850-c5cd0eeab427 // indirect
-	github.com/sagernet/cronet-go/lib/android_arm v0.0.0-20261202054604-956013155a1e // indirect
+	github.com/sagernet/cronet-go/lib/android_arm v0.0.0-20261210181843-05d39c3f300a // indirect
 	github.com/sagernet/cronet-go/lib/android_arm64 v0.0.0-20261218101850-c5cd0eeab427 // indirect
-	github.com/sagernet/cronet-go/lib/darwin_amd64 v0.0.0-20261202054604-956013155a1e // indirect
+	github.com/sagernet/cronet-go/lib/darwin_amd64 v0.0.0-20261210181843-05d39c3f300a // indirect
 	github.com/sagernet/cronet-go/lib/darwin_arm64 v0.0.0-20261218101850-c5cd0eeab427 // indirect
-	github.com/sagernet/cronet-go/lib/ios_amd64_simulator v0.0.0-20261202054604-956013155a1e // indirect
+	github.com/sagernet/cronet-go/lib/ios_amd64_simulator v0.0.0-20261210181843-05d39c3f300a // indirect
 	github.com/sagernet/cronet-go/lib/ios_arm64 v0.0.0-20261218101850-c5cd0eeab427 // indirect
-	github.com/sagernet/cronet-go/lib/ios_arm64_simulator v0.0.0-20261202054604-956013155a1e // indirect
-	github.com/sagernet/cronet-go/lib/linux_386 v0.0.0-20261202054604-956013155a1e // indirect
-	github.com/sagernet/cronet-go/lib/linux_386_musl v0.0.0-20261202054604-956013155a1e // indirect
-	github.com/sagernet/cronet-go/lib/linux_amd64 v0.0.0-20261202054604-956013155a1e // indirect
-	github.com/sagernet/cronet-go/lib/linux_amd64_musl v0.0.0-20261202054604-956013155a1e // indirect
-	github.com/sagernet/cronet-go/lib/linux_arm v0.0.0-20261202054604-956013155a1e // indirect
-	github.com/sagernet/cronet-go/lib/linux_arm64 v0.0.0-20261202054604-956013155a1e // indirect
-	github.com/sagernet/cronet-go/lib/linux_arm64_musl v0.0.0-20261202054604-956013155a1e // indirect
-	github.com/sagernet/cronet-go/lib/linux_arm_musl v0.0.0-20261202054604-956013155a1e // indirect
-	github.com/sagernet/cronet-go/lib/linux_loong64 v0.0.0-20261202054604-956013155a1e // indirect
-	github.com/sagernet/cronet-go/lib/linux_loong64_musl v0.0.0-20261202054604-956013155a1e // indirect
-	github.com/sagernet/cronet-go/lib/linux_mips64le v0.0.0-20261202054604-956013155a1e // indirect
-	github.com/sagernet/cronet-go/lib/linux_mipsle v0.0.0-20261202054604-956013155a1e // indirect
-	github.com/sagernet/cronet-go/lib/linux_mipsle_musl v0.0.0-20261202054604-956013155a1e // indirect
-	github.com/sagernet/cronet-go/lib/linux_riscv64 v0.0.0-20261202054604-956013155a1e // indirect
-	github.com/sagernet/cronet-go/lib/linux_riscv64_musl v0.0.0-20261202054604-956013155a1e // indirect
-	github.com/sagernet/cronet-go/lib/tvos_amd64_simulator v0.0.0-20261202054604-956013155a1e // indirect
-	github.com/sagernet/cronet-go/lib/tvos_arm64 v0.0.0-20261202054604-956013155a1e // indirect
-	github.com/sagernet/cronet-go/lib/tvos_arm64_simulator v0.0.0-20261202054604-956013155a1e // indirect
+	github.com/sagernet/cronet-go/lib/ios_arm64_simulator v0.0.0-20261210181843-05d39c3f300a // indirect
+	github.com/sagernet/cronet-go/lib/linux_386 v0.0.0-20261210181843-05d39c3f300a // indirect
+	github.com/sagernet/cronet-go/lib/linux_386_musl v0.0.0-20261210181843-05d39c3f300a // indirect
+	github.com/sagernet/cronet-go/lib/linux_amd64 v0.0.0-20261210181843-05d39c3f300a // indirect
+	github.com/sagernet/cronet-go/lib/linux_amd64_musl v0.0.0-20261210181843-05d39c3f300a // indirect
+	github.com/sagernet/cronet-go/lib/linux_arm v0.0.0-20261210181843-05d39c3f300a // indirect
+	github.com/sagernet/cronet-go/lib/linux_arm64 v0.0.0-20261210181843-05d39c3f300a // indirect
+	github.com/sagernet/cronet-go/lib/linux_arm64_musl v0.0.0-20261210181843-05d39c3f300a // indirect
+	github.com/sagernet/cronet-go/lib/linux_arm_musl v0.0.0-20261210181843-05d39c3f300a // indirect
+	github.com/sagernet/cronet-go/lib/linux_loong64 v0.0.0-20261210181843-05d39c3f300a // indirect
+	github.com/sagernet/cronet-go/lib/linux_loong64_musl v0.0.0-20261210181843-05d39c3f300a // indirect
+	github.com/sagernet/cronet-go/lib/linux_mips64le v0.0.0-20261210181843-05d39c3f300a // indirect
+	github.com/sagernet/cronet-go/lib/linux_mipsle v0.0.0-20261210181843-05d39c3f300a // indirect
+	github.com/sagernet/cronet-go/lib/linux_mipsle_musl v0.0.0-20261210181843-05d39c3f300a // indirect
+	github.com/sagernet/cronet-go/lib/linux_riscv64 v0.0.0-20261210181843-05d39c3f300a // indirect
+	github.com/sagernet/cronet-go/lib/linux_riscv64_musl v0.0.0-20261210181843-05d39c3f300a // indirect
+	github.com/sagernet/cronet-go/lib/tvos_amd64_simulator v0.0.0-20261210181843-05d39c3f300a // indirect
+	github.com/sagernet/cronet-go/lib/tvos_arm64 v0.0.0-20261210181843-05d39c3f300a // indirect
+	github.com/sagernet/cronet-go/lib/tvos_arm64_simulator v0.0.0-20261210181843-05d39c3f300a // indirect
 	github.com/sagernet/cronet-go/lib/windows_amd64 v0.0.0-20261218101850-c5cd0eeab427 // indirect
-	github.com/sagernet/cronet-go/lib/windows_arm64 v0.0.0-20261202054604-956013155a1e // indirect
+	github.com/sagernet/cronet-go/lib/windows_arm64 v0.0.0-20261210181843-05d39c3f300a // indirect
 	github.com/sagernet/gvisor v0.0.0-20260727.0-sing-box-mod.1 // indirect
 	github.com/sagernet/sing-ffi v0.1.0-beta.5 // indirect
 	github.com/smallstep/pkcs7 v0.1.1 // indirect
