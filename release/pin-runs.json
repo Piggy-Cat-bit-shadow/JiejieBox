@@ -2651,12 +2651,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "54dea84b4f891a2ddbc7d0732a8df32d86b93127",
-      "pin": "54dea84b4f891a2ddbc7d0732a8df32d86b93127",
+      "tip": "acd950efc1fc19e40fb6951367f057ae77858f64",
+      "pin": "acd950efc1fc19e40fb6951367f057ae77858f64",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-18",
-      "note": "2026-12-18: Android main advanced to 54dea84b4f89 (merged upstream dev 9fbe9ed 17 commits; version 0.1.65/753/go1.27.4 kept; AAR lock unchanged); kernel clients/android gitlink and lock consume it."
+      "note": "2026-12-18: client main acd950efc1fc packages kernel 95ff4a52 producers (arm64 run 50295359841, x86_64 run 50295410528); libbox.lock.properties digests updated, kernel binding/source-lock/gitlink consume the new commit. Version 0.1.65/753 unchanged."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
