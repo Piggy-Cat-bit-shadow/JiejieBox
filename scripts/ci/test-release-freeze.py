@@ -879,7 +879,47 @@ def case_verify_catches_cronet_native_split():
             "v0.0.0-20260929202119-%s" % ("b" * 12), 1))
         result = fixture.run("verify", "--lock", lock, expect=1)
         check("cronet: verify fails when one native module moves alone",
-              "disagree on their SHA" in result.stdout, result.stdout[-600:])
+              "per-module pins disagree with the tree" in result.stdout, result.stdout[-600:])
+    finally:
+        fixture.cleanup()
+
+
+def case_verify_accepts_recorded_mixed_cronet_native():
+    """A reduced-set generation can rebuild one consumer slice while the other lib modules keep
+    their old pin. The lock records the module -> SHA mapping (not just the unordered SHA set), so
+    snapshot accepts it, verify passes while the mapping is exact, and a further single-module
+    move without a new snapshot still fails."""
+    fixture = Fixture()
+    try:
+        resolve = fixture.write_resolution()
+        lock = os.path.join(fixture.dir, "lock.json")
+        old_pin = "v0.0.0-20260929202119-%s" % Fixture.LIB_PIN
+        rebuilt_pin = "v0.0.0-20260929202119-%s" % ("b" * 12)
+        for path in ("go.mod", "test/go.mod"):
+            original = fixture.read(path)
+            first = original.replace(old_pin, rebuilt_pin, 1)
+            check("cronet-mixed: fixture actually changed %s" % path, first != original,
+                  "the expected lib pin was not present")
+            fixture.write(path, first)
+        fixture.run("snapshot", "--resolve", resolve, "--out", lock, expect=0)
+        with open(lock, encoding="utf-8") as handle:
+            frozen = json.load(handle)
+        recorded = frozen["cronet_native"].get("module_shas") or {}
+        check("cronet-mixed: lock records a per-module mapping with two generations",
+              len(set(recorded.values())) == 2 and len(recorded) == len(Fixture.LIB_MODULES),
+              json.dumps(frozen["cronet_native"], sort_keys=True))
+        fixture.run("verify", "--lock", lock, expect=0)
+
+        # The next move is not in the lock: the mapping must catch it, even when both its old and
+        # new SHA already appear in the aggregate set.
+        for path in ("go.mod", "test/go.mod"):
+            original = fixture.read(path)
+            fixture.write(path, original.replace(
+                "v0.0.0-20260929202119-%s" % Fixture.LIB_PIN,
+                "v0.0.0-20260929202119-%s" % ("c" * 12), 1))
+        result = fixture.run("verify", "--lock", lock, expect=1)
+        check("cronet-mixed: verify fails when the module-level mapping changes",
+              "per-module pins disagree with the tree" in result.stdout, result.stdout[-800:])
     finally:
         fixture.cleanup()
 
@@ -1106,6 +1146,7 @@ def main():
         case_verify_catches_client_drift,
         case_verify_catches_root_test_mismatch,
         case_verify_catches_cronet_native_split,
+        case_verify_accepts_recorded_mixed_cronet_native,
         case_verify_catches_missing_fork_pin,
         case_apply_never_moves_controlled_pins,
         case_verify_skips_nested_without_submodule,
@@ -1130,4 +1171,3 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
-

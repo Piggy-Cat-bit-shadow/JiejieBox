@@ -32,7 +32,9 @@
 #
 #   git -C <cronet-go checkout> ls-tree <the cronet-go pin> <submodule-path>
 #
-# The cronet-go pin the rows below were read at: 956013155a1e (release/source-lock.json,
-# cronet_native.shas).
+# The cronet-go generation the rows below were read at: the 2026-12-18 go generation
+# (root/lib build c5cd0eeab427 for android_arm64, android_amd64, windows_amd64, darwin_arm64,
+# ios_arm64; the other 24 libs remain 956013155a1e). See release/source-lock.json
+# cronet_native.shas / module_shas and the five-target publication run 50274238793.
 
-naiveproxy 0ca66a00765564593eb4d2e6d061fe950ac7cce2
+naiveproxy d3363fbedc6bd472a4aac1762eb2175e80d6455e

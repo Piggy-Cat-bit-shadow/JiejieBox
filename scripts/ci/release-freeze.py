@@ -443,6 +443,12 @@ def effective_state(repo, data):
             "versions": versions,
             "test_shas": test_shas,
             "expected_modules": native.get("expected_modules"),
+            # 2026-12-18: the reduced consumer set is published as its own generation while the
+            # 24 non-consumer lib modules keep their previous pinned version. A single unordered
+            # `shas` set cannot prove which module carries which generation (and moving one
+            # module between two already-recorded SHAs would not change the set), so the lock
+            # records the exact module -> SHA mapping too.
+            "module_shas": {module: pin["sha"] for module, pin in sorted(lib_pins.items())},
         }
 
     for entry in data.get("clients", []):
@@ -670,9 +676,10 @@ def failures(report, allowed_policies=("update",)):
         problems.append({"module": "cronet-go native", "relation": "module-count-mismatch",
                          "reason": "%d modules pinned, %d expected"
                                    % (native.get("modules"), expected)})
-    if expected and len(native.get("shas") or []) > 1:
+    if expected and len(native.get("shas") or []) > 1 and not native.get("module_shas"):
         problems.append({"module": "cronet-go native", "relation": "split-pin",
-                         "reason": "the platform modules disagree on their SHA: %s"
+                         "reason": "the platform modules disagree on their SHA and there is "
+                                   "no recorded per-module mapping: %s"
                                    % ", ".join(native.get("shas") or [])})
     return problems
 
@@ -835,6 +842,7 @@ def lock_projection(report):
         "cronet_native": {
             "modules": (report.get("cronet_native") or {}).get("modules"),
             "shas": (report.get("cronet_native") or {}).get("shas"),
+            "module_shas": (report.get("cronet_native") or {}).get("module_shas"),
             "policy": "controlled",
         },
         "clients": [
@@ -995,12 +1003,27 @@ def cmd_verify(repo, args):
         if expected_count and len(lib_pins) != expected_count:
             problems.append("cronet-go native: %d modules pinned, the lock records %d"
                             % (len(lib_pins), expected_count))
-        if len(shas) > 1:
-            problems.append("cronet-go native: the platform modules disagree on their SHA: %s"
-                            % ", ".join(shas))
         if native_lock.get("shas") and shas and shas != native_lock["shas"]:
             problems.append("cronet-go native: lock says %s, the tree pins %s"
                             % (",".join(native_lock["shas"]), ",".join(shas)))
+        actual_module_shas = {module: pin["sha"] for module, pin in lib_pins.items()}
+        recorded_module_shas = native_lock.get("module_shas")
+        if recorded_module_shas:
+            if recorded_module_shas != actual_module_shas:
+                differences = []
+                for module in sorted(set(actual_module_shas) | set(recorded_module_shas)):
+                    actual = actual_module_shas.get(module)
+                    recorded = recorded_module_shas.get(module)
+                    if actual != recorded:
+                        differences.append("%s: lock=%s tree=%s"
+                                           % (module.rsplit("/", 1)[-1], recorded, actual))
+                problems.append("cronet-go native: the recorded per-module pins disagree with "
+                                "the tree: %s" % "; ".join(differences[:8]))
+        elif len(shas) > 1:
+            # Old locks carry only one aggregate SHA. A split generation needs the explicit
+            # per-module record: the set alone cannot say which module uses which generation.
+            problems.append("cronet-go native: the platform modules disagree on their SHA and "
+                            "the lock records no per-module mapping: %s" % ", ".join(shas))
 
     for row in lock.get("clients", []):
         actual = gitlink(repo, row["path"])
