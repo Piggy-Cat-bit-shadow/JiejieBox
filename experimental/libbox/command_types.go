@@ -19,7 +19,19 @@ type streamSession struct {
 	closeDone chan struct{}
 }
 
+// Close announces cancellation idempotently and returns immediately. Waiting for the receive
+// goroutine here self-deadlocked when a synchronous OnProgress/OnUpdate callback called Close: the
+// callback cannot return until Close returns, and the receive goroutine cannot reach closeDone
+// until the callback returns. The receive goroutine, standalone lease and other resources still
+// have exactly one owner release path (closeDone is the internal drain boundary for that owner).
 func (s *streamSession) Close() error {
+	s.closeOnce.Do(s.cancel)
+	return nil
+}
+
+// closeAndWait is the internal drain boundary for callers that genuinely need the receive
+// goroutine to have finished. Public Close must not wait on it from a callback.
+func (s *streamSession) closeAndWait() error {
 	s.closeOnce.Do(s.cancel)
 	<-s.closeDone
 	return nil

@@ -434,6 +434,11 @@ func (c *CommandClient) Disconnect() error {
 		return nil
 	}
 	c.clientAccess.Lock()
+	// Retire the generation under the same clientAccess boundary that clears the connection and
+	// cancels its context. A dispatch stream from the connection just disconnected can then no
+	// longer report a global Disconnected against a nonexistent current connection. Independent
+	// sessions still report their own terminal OnError from their own close state.
+	c.connectionGeneration.Add(1)
 	c.cancel()
 	connection := c.grpcConn
 	c.grpcConn = nil
