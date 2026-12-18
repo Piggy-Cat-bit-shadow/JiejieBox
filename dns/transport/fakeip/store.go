@@ -704,7 +704,8 @@ func (s *Store) Create(domain string, isIPv6 bool) (netip.Addr, error) {
 		}
 		err := s.storage.FakeIPSaveMetadata(metadata)
 		if err != nil {
-			s.addressAccess.Unlock()
+			// addressAccess is unlocked by the defer at the top of Create. Do not unlock it
+			// again here: sync.Mutex.Unlock on an unlocked mutex is a fatal runtime error.
 			return netip.Addr{}, E.Cause(err, "save fakeip metadata")
 		}
 		s.reservedCount = reservedAddressCount
