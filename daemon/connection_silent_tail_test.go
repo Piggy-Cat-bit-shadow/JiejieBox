@@ -25,6 +25,7 @@ import (
 	"github.com/sagernet/sing-box/common/trafficcontrol"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
+	"github.com/sagernet/sing/common/observable"
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/metadata"
@@ -133,6 +134,10 @@ func (s *collectingStream) RecvMsg(any) error            { return nil }
 func newSilentTailService(t *testing.T, manager *trafficcontrol.Manager, ctx context.Context) *StartedService {
 	t.Helper()
 	service := &StartedService{ctx: ctx}
+	// SubscribeConnections waits through the status observer; a literal StartedService in this
+	// test has to bring that observer with it (NewStartedService wires it in production).
+	service.serviceStatusSubscriber = observable.NewSubscriber[*ServiceStatus](4)
+	service.serviceStatusObserver = observable.NewObserver(service.serviceStatusSubscriber, 2)
 	service.serviceStatus = &ServiceStatus{Status: ServiceStatus_STARTED}
 	service.serviceAccess.Lock()
 	service.instance = &Instance{trafficManager: manager}
