@@ -740,11 +740,8 @@ func (a *Adapter) CheckDownloadResolver(resolverTag string) error {
 				queue = append(queue, next)
 			}
 		}
-		referrer, isReferrer := current.(adapter.Referrer)
-		if !isReferrer {
-			continue
-		}
-		for _, reference := range referrer.References() {
+		references, _ := adapter.ReferencesOf(current)
+		for _, reference := range references {
 			object, isOutbound := a.outbound.Outbound(reference)
 			if !isOutbound {
 				continue
@@ -796,10 +793,7 @@ func (a *Adapter) checkDownloadChain(start adapter.Outbound, path string, verb s
 		// selection for a selector/urltest; a group that reports none (a balancing group, or one
 		// before its first publish) is walked across its members, which over-approximates the dial
 		// path rather than missing it.
-		references := []string(nil)
-		if referrer, isReferrer := object.(adapter.Referrer); isReferrer {
-			references = referrer.References()
-		}
+		references, _ := adapter.ReferencesOf(object)
 		members := references
 		if len(members) != 1 {
 			members = group.All()

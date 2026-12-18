@@ -417,3 +417,22 @@ type OutboundGraphPublisher interface {
 type Referrer interface {
 	References() []string
 }
+
+// SplitReferrer is the newer reference contract used by the VPN DNS transports: it keeps outbound
+// references separate from DNS-transport references. It cannot share the Referrer method name
+// because both return values differ; callers use ReferencesOf to accept either published form.
+type SplitReferrer interface {
+	References() (outbounds []string, dnsServers []string)
+}
+
+// ReferencesOf extracts both reference queues from either published Referrer shape. A legacy
+// single-valued Referrer has no DNS-transport references by construction.
+func ReferencesOf(value any) (outbounds []string, dnsServers []string) {
+	if split, ok := value.(SplitReferrer); ok {
+		return split.References()
+	}
+	if referrer, ok := value.(Referrer); ok {
+		return referrer.References(), nil
+	}
+	return nil, nil
+}

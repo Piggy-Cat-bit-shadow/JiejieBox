@@ -240,9 +240,7 @@ func outboundGraphEdges(object adapter.Outbound, override []string) []string {
 		if group, isGroup := object.(adapter.OutboundGroup); isGroup {
 			members = group.All()
 		}
-		if referrer, isReferrer := object.(adapter.Referrer); isReferrer {
-			references = referrer.References()
-		}
+		references, _ = adapter.ReferencesOf(object)
 	}
 	count := len(dependencies) + len(members) + len(references)
 	if count == 0 {

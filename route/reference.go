@@ -363,21 +363,18 @@ func (m *ReferenceManager) update() {
 		outboundQueue = append(outboundQueue, endpoint.Tag())
 	}
 	for _, inbound := range inboundManager.Inbounds() {
-		referrer, isReferrer := inbound.(adapter.Referrer)
-		if isReferrer {
-			outboundQueue = append(outboundQueue, referrer.References()...)
-		}
+		outbounds, dnsServers := adapter.ReferencesOf(inbound)
+		outboundQueue = append(outboundQueue, outbounds...)
+		transportQueue = append(transportQueue, dnsServers...)
 	}
 	for _, boxService := range serviceManager.Services() {
-		referrer, isReferrer := boxService.(adapter.Referrer)
-		if isReferrer {
-			outboundQueue = append(outboundQueue, referrer.References()...)
-		}
+		outbounds, dnsServers := adapter.ReferencesOf(boxService)
+		outboundQueue = append(outboundQueue, outbounds...)
+		transportQueue = append(transportQueue, dnsServers...)
 	}
-	referrer, isReferrer := httpClientManager.(adapter.Referrer)
-	if isReferrer {
-		outboundQueue = append(outboundQueue, referrer.References()...)
-	}
+	httpOutbounds, httpDNSServers := adapter.ReferencesOf(httpClientManager)
+	outboundQueue = append(outboundQueue, httpOutbounds...)
+	transportQueue = append(transportQueue, httpDNSServers...)
 
 	referencedTransports := make(map[string]bool)
 	for len(transportQueue) > 0 {
@@ -392,10 +389,12 @@ func (m *ReferenceManager) update() {
 		}
 		referencedTransports[tag] = true
 		transportQueue = append(transportQueue, transport.Dependencies()...)
-		transportReferrer, isTransportReferrer := transport.(adapter.Referrer)
-		if isTransportReferrer {
-			outboundQueue = append(outboundQueue, transportReferrer.References()...)
-		}
+		// VPN DNS transports publish the newer two-valued References contract; the single-valued
+		// assertion used to miss their endpoint tags entirely and under-retain the referenced
+		// outbound. Accept both shapes and keep the two queues typed.
+		outbounds, dnsServers := adapter.ReferencesOf(transport)
+		outboundQueue = append(outboundQueue, outbounds...)
+		transportQueue = append(transportQueue, dnsServers...)
 	}
 	referencedOutbounds := make(map[string]bool)
 	for len(outboundQueue) > 0 {
@@ -409,9 +408,12 @@ func (m *ReferenceManager) update() {
 			continue
 		}
 		referencedOutbounds[tag] = true
-		outboundReferrer, isOutboundReferrer := outbound.(adapter.Referrer)
-		if isOutboundReferrer {
-			outboundQueue = append(outboundQueue, outboundReferrer.References()...)
+		_, splitReferrer := outbound.(adapter.SplitReferrer)
+		_, legacyReferrer := outbound.(adapter.Referrer)
+		outbounds, dnsServers := adapter.ReferencesOf(outbound)
+		if splitReferrer || legacyReferrer {
+			outboundQueue = append(outboundQueue, outbounds...)
+			transportQueue = append(transportQueue, dnsServers...)
 		} else {
 			outboundQueue = append(outboundQueue, outbound.Dependencies()...)
 		}

@@ -255,10 +255,12 @@ func (g *crossKindGraph) edges(node crossKindNode) []crossKindNode {
 			edges = append(edges, crossKindNode{kind: crossKindDNS, tag: dependency})
 		}
 		// The detour is an OUTBOUND, which is the edge no manager's sort reads.
-		if referrer, isReferrer := transport.(adapter.Referrer); isReferrer {
-			for _, reference := range referrer.References() {
-				edges = append(edges, crossKindNode{kind: crossKindOutbound, tag: reference})
-			}
+		outboundReferences, dnsReferences := adapter.ReferencesOf(transport)
+		for _, reference := range outboundReferences {
+			edges = append(edges, crossKindNode{kind: crossKindOutbound, tag: reference})
+		}
+		for _, reference := range dnsReferences {
+			edges = append(edges, crossKindNode{kind: crossKindDNS, tag: reference})
 		}
 		return edges
 	default:
@@ -286,10 +288,12 @@ func (g *crossKindGraph) edges(node crossKindNode) []crossKindNode {
 			for _, member := range group.All() {
 				edges = append(edges, crossKindNode{kind: crossKindOutbound, tag: member})
 			}
-			if referrer, isReferrer := outbound.(adapter.Referrer); isReferrer {
-				for _, reference := range referrer.References() {
-					edges = append(edges, crossKindNode{kind: crossKindOutbound, tag: reference})
-				}
+			outboundReferences, dnsReferences := adapter.ReferencesOf(outbound)
+			for _, reference := range outboundReferences {
+				edges = append(edges, crossKindNode{kind: crossKindOutbound, tag: reference})
+			}
+			for _, reference := range dnsReferences {
+				edges = append(edges, crossKindNode{kind: crossKindDNS, tag: reference})
 			}
 		}
 		// The object's OWN resolver, read from the ADAPTER it is.

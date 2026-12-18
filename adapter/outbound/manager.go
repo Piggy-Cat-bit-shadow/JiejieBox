@@ -1445,10 +1445,9 @@ func transportReferencesTag(transport adapter.DNSTransport, tag string) bool {
 	if common.Contains(transport.Dependencies(), tag) {
 		return true
 	}
-	if referrer, isReferrer := transport.(adapter.Referrer); isReferrer {
-		if common.Contains(referrer.References(), tag) {
-			return true
-		}
+	references, _ := adapter.ReferencesOf(transport)
+	if common.Contains(references, tag) {
+		return true
 	}
 	return false
 }
@@ -1470,10 +1469,9 @@ func objectReferencesTag(object adapter.Outbound, tag string) bool {
 			return true
 		}
 	}
-	if referrer, isReferrer := object.(adapter.Referrer); isReferrer {
-		if common.Contains(referrer.References(), tag) {
-			return true
-		}
+	references, _ := adapter.ReferencesOf(object)
+	if common.Contains(references, tag) {
+		return true
 	}
 	return false
 }
