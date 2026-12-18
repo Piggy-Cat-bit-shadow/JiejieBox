@@ -27,7 +27,6 @@
       "with_openvpn",
       "with_openconnect",
       "with_ikev2",
-      "with_sstp",
       "badlinkname",
       "tfogo_checklinkname0",
       "with_tailscale",
