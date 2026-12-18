@@ -16,16 +16,16 @@
 
 | 模块 | pin | 说明 |
 |---|---|---|
-| `github.com/sagernet/sing` | `b896a90fdd7c` | 2026-12-17 真合并 SagerNet/sing dev `5380e42`（behind 0，ahead 176）：保留 fork 的 `common/bufio` batchScratch/长度防线与 `common/network/multi.go` 防御实现，fork 批量 waiter 适配上游 `handleReadTimeout`；pin `v0.9.6-0.20261216212610-b896a90fdd7c` |
-| `github.com/sagernet/sing-tun` | `1b52be1b22cc` | 2026-12-18 合入 upstream dev 9b1f375（behind 0）：吸收 NAT/selector/UDP mapping 峰值回收；保 gVisor 具名用户契约与 fork 行为 |
+| `github.com/sagernet/sing` | `0a183d390a0b` | 2026-12-18 修 fork `common/bufio/deadline` PacketReader：pipeReadFrom 改 `ReadPacket`，保留 UoT FQDN 每数据报目的地（kernel UoT match-only e2e 由红转绿）；pin `v0.9.6-0.20261218104359-0a183d390a0b`，behind 0 |
+| `github.com/sagernet/sing-tun` | `f2de80020885` | 2026-12-18 合入 upstream dev 1f4fbb5（behind 0，双父 merge）：per-peer path MTU、in-place TUN UpdateOptions、Go stack TCP dispatch loop 修复；保 gVisor 具名用户 / queue / PacketBufferPort / flow fragment 契约；pin `v0.9.7-0.20261218103015-f2de80020885` |
 | `github.com/sagernet/sing-quic` | `fc25c33986b6` | 与 0.1.63 相同；behind 0 |
 | `github.com/sagernet/quic-go` | `5dcec28705e3` | 与 0.1.63 相同 |
 | `github.com/metacubex/utls` | `66ffa90de8c2` | 与 0.1.63 相同 |
 | `github.com/sagernet/wireguard-go` | `6d7af26281a1` | controlled pin，未动 |
 | `github.com/sagernet/sing-anytls` | `63e840ef247f` | 与 0.1.63 相同 |
 | `github.com/enfein/mieru/v3` | `f6372e00d6f7` | 2026-12-17 真合并 enfein/mieru main `adc9a97`（v3.41.0，behind 0，ahead 31）：仅版本/打包元数据，fork 行为保留；pin `v3.39.1-0.20261216212648-f6372e00d6f7` |
-| `github.com/sagernet/cronet-go` | `956013155a1e` | controlled，未动 |
-| `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin |
+| `github.com/sagernet/cronet-go` | `c5cd0eeab427` | 2026-12-18 五目标新代（run 50274238793，publish success）：root `v0.0.1-143.0.7499.109-2.0.20261218101850-c5cd0eeab427`；android_arm64/android_amd64/windows_amd64/darwin_arm64/ios_arm64 五个 lib 同代 `v0.0.0-20261218101850-c5cd0eeab427`；其余 24 lib 保旧代 956013155a1e（source-lock module_shas 记录） |
+| `github.com/sagernet/cronet-go/all` | `9f98d57488da` | 新代 aggregate：生成提交 9f98d57488da（go head，父 c5cd0eeab427）`v0.0.0-20261218102635-9f98d57488da`；all/go.mod 指 root c5cd0ee + 5 新 lib + 24 旧 lib |
 | `clients/apple` | `5cf26cd94952ba4097f84598b5bb010eac94e2e6` | 0.1.64 发布后：`b341b088` 之上 `2285d4f` 修复 iPhone 自签 IPA 配置导入（副本模式、沙盒暂存与安全作用域分流；自签点选无反应的机制明确为待真机验证假设），`05a423d` 恢复 Hako 连接页观察与设置路由，`cf9453d` 修复全面 Hako UI 审计缺陷，`4a7dc8e`/`72bf368`/`9ed67b2` 处理三轮 Codex 复审（测速连接代次隔离、展开操作身份与双失败回退到服务端确认值、暂存退出/保存等待/换选期间禁用创建与保存中延迟清理旧副本、GroupActionStateTests 5 项与 staging 7 项宿主反例），`1ed649e`/`13fd0dc`/`7931887` 同步 Apple 任务范围知识证据并收敛假设/共享模型兼容说明；静态门禁 15 项/27 负例、解析检查见台账，CI 与真机证据见本专项台账；2026-12-17 Apple main 前进到 `5cf26cd94952`（仅 README：v0.1.65 Hako 同步回归约束与入口；父仓已消费 pin，行为验收仍按 v0.1.65 证据与 NEEDS_DEVICE 边界） |
 | `clients/android` | `54dea84b4f891a2ddbc7d0732a8df32d86b93127` | 0.1.65/753：按核心 `Identity()` 的监听者注册表 + AAR 锁指向内核 `e857183c` 重建的 ARM64 run `49855689375` / x86_64 run `49855699262` |
 | `clients/desktop` | `6f36651864b6a24bd587763ecfb2e52a1f6cb656` | 2026-12-17 真合并 upstream/main `770cde6`（behind 0，ahead 60）；dashboard gitlink→`c66bde290eb8`；保留 fork 的安装器/版本 0.1.5/go1.27.4；pnpm-lock 以合并后 package.json 用 pnpm 12.28 重新生成；policy=report |
