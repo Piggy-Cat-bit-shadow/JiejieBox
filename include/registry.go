@@ -135,6 +135,7 @@ func EndpointRegistry() *endpoint.Registry {
 
 	registerWireGuardEndpoint(registry)
 	registerIKEv2Endpoints(registry)
+	registerSSTPEndpoints(registry)
 	registerOpenConnectEndpoint(registry)
 	registerOpenVPNEndpoints(registry)
 	masque.RegisterEndpoint(registry)
@@ -161,6 +162,7 @@ func DNSTransportRegistry() *dns.TransportRegistry {
 	registerDHCPTransport(registry)
 	registerTailscaleTransport(registry)
 	registerIKEv2DNSTransport(registry)
+	registerSSTPDNSTransport(registry)
 	registerOpenConnectDNSTransport(registry)
 	registerOpenVPNDNSTransport(registry)
 

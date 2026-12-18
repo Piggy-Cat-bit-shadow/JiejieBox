@@ -17,6 +17,7 @@ import (
 	"github.com/sagernet/sing-box/common/netcap"
 	"github.com/sagernet/sing-box/common/runtimecoord"
 	"github.com/sagernet/sing-box/common/settings"
+	"github.com/sagernet/sing-box/common/sourceaddr"
 	"github.com/sagernet/sing-box/common/suspendwatch"
 	"github.com/sagernet/sing-box/common/taskmonitor"
 	C "github.com/sagernet/sing-box/constant"
@@ -91,6 +92,7 @@ type NetworkManager struct {
 	entryDeliveryRemovesIPv6 func() bool
 	routeObservation         func() netcap.RouteObservation
 	networkInterfaces        common.TypedValue[[]adapter.NetworkInterface]
+	sourceAddresses          sourceaddr.Table
 	autoDetectInterface      bool
 	defaultOptions           adapter.NetworkOptions
 	// autoRedirectOutputMark is the routing mark sing-box puts on its own egress while a TUN redirects
@@ -168,6 +170,7 @@ type NetworkManager struct {
 	wifiMonitor              settings.WIFIMonitor
 	wifiState                adapter.WIFIState
 	networkEnvironment       uint64
+	gatewayMACAddresses      []string
 	stateAccess              sync.RWMutex
 	environmentUpdateAccess  sync.Mutex
 	// startedCtx is the run's context, published ATOMICALLY.
@@ -604,6 +607,11 @@ func (r *NetworkManager) Start(stage adapter.StartStage, scope *adapter.Scope) e
 			}
 		}
 		if r.interfaceMonitor != nil {
+			sourceAddressUpdate := r.interfaceFinder.RegisterInterfaceUpdateCallback(r.sourceAddresses.Update)
+			scope.Add(func() error {
+				r.interfaceFinder.UnregisterInterfaceUpdateCallback(sourceAddressUpdate)
+				return nil
+			})
 			monitor.Start("initialize interface monitor")
 			err := r.interfaceMonitor.Start()
 			monitor.Finish()
@@ -768,6 +776,10 @@ func (r *NetworkManager) Initialize(ruleSets []adapter.RuleSet) {
 
 func (r *NetworkManager) InterfaceFinder() control.InterfaceFinder {
 	return r.interfaceFinder
+}
+
+func (r *NetworkManager) SourceAddresses() *sourceaddr.Table {
+	return &r.sourceAddresses
 }
 
 // UpdateInterfaces refreshes the interface list and, when that observation succeeded, republishes the

@@ -1067,12 +1067,6 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		deprecated.Report(ctx, deprecated.OptionTunStack)
 	}
 	stack := options.Stack
-	if !tun.WithGVisor && (stack == "gvisor" || stack == "mixed") {
-		stack = ""
-	}
-	if options.Stack != "" {
-		deprecated.Report(ctx, deprecated.OptionTunStack)
-	}
 	if warning := loopbackStackWarning(options.Stack, len(options.LoopbackAddress), C.IsIos); warning != "" {
 		logger.Warn(warning)
 	}
@@ -1603,9 +1597,15 @@ func (t *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 			tunInterface, err = tun.New(tunOptions)
 		}
 		monitor.Finish()
-		t.tunOptions.Name = tunOptions.Name
 		if err != nil {
 			return E.Cause(err, "configure tun interface")
+		}
+		t.tunOptions.Name = tunOptions.Name
+		if t.tunOptions.Name == "" {
+			t.tunOptions.Name, err = tunInterface.Name()
+			if err != nil {
+				return E.Cause(err, "query tun interface name")
+			}
 		}
 		t.interfaceStartup.acquire(tunInterface.Close)
 		scope.Add(t.interfaceStartup.releaseByScope)

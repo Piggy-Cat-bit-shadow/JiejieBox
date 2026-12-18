@@ -253,8 +253,7 @@ func (s *StartedService) parseEffectiveOptions(ctx context.Context, profileConte
 func (s *StartedService) parseEffectiveOptionsWithAutoRedirect(ctx context.Context, profileContent string, overrideOptions *OverrideOptions) (option.Options, tunAutoRedirectDecision, error) {
 	selectedLocale := locale.FromContext(ctx)
 	ctx, _ = locale.ContextWithLocale(s.ctx, selectedLocale.Locale)
-	ctx = service.ExtendContext(ctx)
-	service.MustRegister[deprecated.Manager](ctx, new(deprecatedManager))
+	ctx = deprecated.ContextWithCollector(service.ExtendContext(ctx))
 	options, err := parseConfig(ctx, profileContent)
 	if err != nil {
 		return option.Options{}, tunAutoRedirectDecision{}, err
@@ -316,7 +315,7 @@ func (s *StartedService) newInstance(ctx context.Context, options option.Options
 	if prepareToken := s.pendingPlatformAutoRedirectToken; prepareToken != "" {
 		ctx = tun.ContextWithPlatformAutoRedirectToken(ctx, prepareToken)
 	}
-	service.MustRegister[deprecated.Manager](ctx, new(deprecatedManager))
+	ctx = deprecated.ContextWithCollector(ctx)
 	ctx, cancel := context.WithCancel(ctx)
 	artifactReferences := artifact.NewReferenceSet(pinnedReferences, retainedReferences)
 	service.MustRegister[*artifact.ReferenceSet](ctx, artifactReferences)

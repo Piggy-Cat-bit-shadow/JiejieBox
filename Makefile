@@ -14,7 +14,7 @@ PREFIX ?= $(shell go env GOPATH)
 SING_FFI ?= go tool sing-ffi
 LIBBOX_FFI_CONFIG ?= ./experimental/libbox/ffi.json
 
-.PHONY: test release docs docs_install publish_docs fmt_docs build schema lib_android lib_apple lib_windows
+.PHONY: test release build schema lib_android lib_apple lib_windows
 
 build:
 	export GOTOOLCHAIN=local && \
@@ -40,9 +40,6 @@ install:
 
 fmt:
 	@golangci-lint fmt
-
-fmt_docs:
-	cd docs && bun run format
 
 lint:
 	GOOS=linux golangci-lint run ./...
@@ -280,15 +277,6 @@ lib_windows:
 lib_android_new: lib_android
 
 lib_apple_new: lib_apple
-
-docs:
-	cd docs && bun run dev
-
-publish_docs:
-	cd docs && bun run build && bun run deploy
-
-docs_install:
-	cd docs && bun install --frozen-lockfile
 
 clean:
 	rm -rf bin dist sing-box

@@ -20,6 +20,7 @@ import (
 	"github.com/sagernet/sing-box/transport/device"
 	"github.com/sagernet/sing-ikev2"
 	"github.com/sagernet/sing-tun"
+	"github.com/sagernet/sing-tun/gtcpip/header"
 	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/auth"
 	"github.com/sagernet/sing/common/buf"
@@ -282,7 +283,7 @@ func (s *ServerEndpoint) listenUDP(scope *adapter.Scope, port uint16) (net.Packe
 
 func (s *ServerEndpoint) readLoop(ctx context.Context) {
 	for {
-		packets, err := s.server.ReadDataPacketsWithUsers(ctx)
+		packetBuffers, err := s.server.ReadDataPackets(ctx)
 		if err != nil {
 			if E.IsClosedOrCanceled(err) || E.IsMulti(err, ikev2.ErrServerClosed) || ctx.Err() != nil {
 				return
@@ -290,13 +291,14 @@ func (s *ServerEndpoint) readLoop(ctx context.Context) {
 			s.logger.Error(E.Cause(err, "server terminated"))
 			return
 		}
-		packetBuffers := common.Map(packets, func(packet ikev2.ServerDataBuffer) *buf.Buffer {
-			return packet.Buffer
-		})
-		for start := 0; start < len(packets); {
-			user := packets[start].Username
+		// sing-ikev2 10b5bf0 dropped ReadDataPacketsWithUsers / ServerDataBuffer in favour of
+		// ReadDataPackets + AuthenticatedUsername(source). Keep the fork's per-user delivery by
+		// deriving each packet's source address from its IP header and looking the username up
+		// through the library's own route table.
+		for start := 0; start < len(packetBuffers); {
+			user := s.server.AuthenticatedUsername(ikev2PacketSourceAddress(packetBuffers[start].Bytes()))
 			end := start + 1
-			for end < len(packets) && packets[end].Username == user {
+			for end < len(packetBuffers) && s.server.AuthenticatedUsername(ikev2PacketSourceAddress(packetBuffers[end].Bytes())) == user {
 				end++
 			}
 			err = s.device.WriteInboundBuffersWithUser(packetBuffers[start:end], user)
@@ -311,6 +313,32 @@ func (s *ServerEndpoint) readLoop(ctx context.Context) {
 		}
 		buf.ReleaseMulti(packetBuffers)
 	}
+}
+
+// ikev2PacketSourceAddress reads the source address from an inbound IP packet produced by
+// sing-ikev2. The library no longer returns the username with each buffer; the source address is
+// the key its AuthenticatedUsername lookup uses.
+func ikev2PacketSourceAddress(packet []byte) netip.Addr {
+	if len(packet) == 0 {
+		return netip.Addr{}
+	}
+	switch packet[0] >> 4 {
+	case 4:
+		if len(packet) >= header.IPv4MinimumSize {
+			ip := header.IPv4(packet)
+			if ip.IsValid(len(packet)) {
+				return ip.SourceAddr()
+			}
+		}
+	case 6:
+		if len(packet) >= header.IPv6MinimumSize {
+			ip := header.IPv6(packet)
+			if ip.IsValid(len(packet)) {
+				return ip.SourceAddr()
+			}
+		}
+	}
+	return netip.Addr{}
 }
 
 func (s *ServerEndpoint) PreMatchFlow(network string, destination netip.Addr) adapter.PreMatchAction {

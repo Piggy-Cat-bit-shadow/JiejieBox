@@ -6726,7 +6726,7 @@ func (x *OpenConnectAuthChallenge) GetChallenge() isOpenConnectAuthChallenge_Cha
 	return nil
 }
 
-func (x *OpenConnectAuthChallenge) GetForm() *OpenConnectAuthForm {
+func (x *OpenConnectAuthChallenge) GetForm() *VPNAuthForm {
 	if x != nil {
 		if x, ok := x.Challenge.(*OpenConnectAuthChallenge_Form); ok {
 			return x.Form
@@ -6749,7 +6749,7 @@ type isOpenConnectAuthChallenge_Challenge interface {
 }
 
 type OpenConnectAuthChallenge_Form struct {
-	Form *OpenConnectAuthForm `protobuf:"bytes,5,opt,name=form,proto3,oneof"`
+	Form *VPNAuthForm `protobuf:"bytes,5,opt,name=form,proto3,oneof"`
 }
 
 type OpenConnectAuthChallenge_Browser struct {
@@ -6759,186 +6759,6 @@ type OpenConnectAuthChallenge_Browser struct {
 func (*OpenConnectAuthChallenge_Form) isOpenConnectAuthChallenge_Challenge() {}
 
 func (*OpenConnectAuthChallenge_Browser) isOpenConnectAuthChallenge_Challenge() {}
-
-type OpenConnectAuthForm struct {
-	state         protoimpl.MessageState      `protogen:"open.v1"`
-	Fields        []*OpenConnectAuthFormField `protobuf:"bytes,1,rep,name=fields,proto3" json:"fields,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *OpenConnectAuthForm) Reset() {
-	*x = OpenConnectAuthForm{}
-	mi := &file_started_service_proto_msgTypes[94]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *OpenConnectAuthForm) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*OpenConnectAuthForm) ProtoMessage() {}
-
-func (x *OpenConnectAuthForm) ProtoReflect() protoreflect.Message {
-	mi := &file_started_service_proto_msgTypes[94]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use OpenConnectAuthForm.ProtoReflect.Descriptor instead.
-func (*OpenConnectAuthForm) Descriptor() ([]byte, []int) {
-	return file_started_service_proto_rawDescGZIP(), []int{94}
-}
-
-func (x *OpenConnectAuthForm) GetFields() []*OpenConnectAuthFormField {
-	if x != nil {
-		return x.Fields
-	}
-	return nil
-}
-
-type OpenConnectAuthFormField struct {
-	state         protoimpl.MessageState       `protogen:"open.v1"`
-	SubmissionKey string                       `protobuf:"bytes,1,opt,name=submissionKey,proto3" json:"submissionKey,omitempty"`
-	Name          string                       `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Label         string                       `protobuf:"bytes,3,opt,name=label,proto3" json:"label,omitempty"`
-	Kind          string                       `protobuf:"bytes,4,opt,name=kind,proto3" json:"kind,omitempty"`
-	Value         string                       `protobuf:"bytes,5,opt,name=value,proto3" json:"value,omitempty"`
-	Options       []*OpenConnectAuthFormChoice `protobuf:"bytes,6,rep,name=options,proto3" json:"options,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *OpenConnectAuthFormField) Reset() {
-	*x = OpenConnectAuthFormField{}
-	mi := &file_started_service_proto_msgTypes[95]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *OpenConnectAuthFormField) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*OpenConnectAuthFormField) ProtoMessage() {}
-
-func (x *OpenConnectAuthFormField) ProtoReflect() protoreflect.Message {
-	mi := &file_started_service_proto_msgTypes[95]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use OpenConnectAuthFormField.ProtoReflect.Descriptor instead.
-func (*OpenConnectAuthFormField) Descriptor() ([]byte, []int) {
-	return file_started_service_proto_rawDescGZIP(), []int{95}
-}
-
-func (x *OpenConnectAuthFormField) GetSubmissionKey() string {
-	if x != nil {
-		return x.SubmissionKey
-	}
-	return ""
-}
-
-func (x *OpenConnectAuthFormField) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-func (x *OpenConnectAuthFormField) GetLabel() string {
-	if x != nil {
-		return x.Label
-	}
-	return ""
-}
-
-func (x *OpenConnectAuthFormField) GetKind() string {
-	if x != nil {
-		return x.Kind
-	}
-	return ""
-}
-
-func (x *OpenConnectAuthFormField) GetValue() string {
-	if x != nil {
-		return x.Value
-	}
-	return ""
-}
-
-func (x *OpenConnectAuthFormField) GetOptions() []*OpenConnectAuthFormChoice {
-	if x != nil {
-		return x.Options
-	}
-	return nil
-}
-
-type OpenConnectAuthFormChoice struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Value         string                 `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
-	Label         string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *OpenConnectAuthFormChoice) Reset() {
-	*x = OpenConnectAuthFormChoice{}
-	mi := &file_started_service_proto_msgTypes[96]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *OpenConnectAuthFormChoice) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*OpenConnectAuthFormChoice) ProtoMessage() {}
-
-func (x *OpenConnectAuthFormChoice) ProtoReflect() protoreflect.Message {
-	mi := &file_started_service_proto_msgTypes[96]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use OpenConnectAuthFormChoice.ProtoReflect.Descriptor instead.
-func (*OpenConnectAuthFormChoice) Descriptor() ([]byte, []int) {
-	return file_started_service_proto_rawDescGZIP(), []int{96}
-}
-
-func (x *OpenConnectAuthFormChoice) GetValue() string {
-	if x != nil {
-		return x.Value
-	}
-	return ""
-}
-
-func (x *OpenConnectAuthFormChoice) GetLabel() string {
-	if x != nil {
-		return x.Label
-	}
-	return ""
-}
 
 type OpenConnectBrowserRequest struct {
 	state               protoimpl.MessageState `protogen:"open.v1"`
@@ -6955,7 +6775,7 @@ type OpenConnectBrowserRequest struct {
 
 func (x *OpenConnectBrowserRequest) Reset() {
 	*x = OpenConnectBrowserRequest{}
-	mi := &file_started_service_proto_msgTypes[97]
+	mi := &file_started_service_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6967,7 +6787,7 @@ func (x *OpenConnectBrowserRequest) String() string {
 func (*OpenConnectBrowserRequest) ProtoMessage() {}
 
 func (x *OpenConnectBrowserRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_started_service_proto_msgTypes[97]
+	mi := &file_started_service_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6980,7 +6800,7 @@ func (x *OpenConnectBrowserRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenConnectBrowserRequest.ProtoReflect.Descriptor instead.
 func (*OpenConnectBrowserRequest) Descriptor() ([]byte, []int) {
-	return file_started_service_proto_rawDescGZIP(), []int{97}
+	return file_started_service_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *OpenConnectBrowserRequest) GetUrl() string {
@@ -7032,364 +6852,6 @@ func (x *OpenConnectBrowserRequest) GetCacheID() string {
 	return ""
 }
 
-type OpenConnectBrowserCookie struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Value         string                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *OpenConnectBrowserCookie) Reset() {
-	*x = OpenConnectBrowserCookie{}
-	mi := &file_started_service_proto_msgTypes[98]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *OpenConnectBrowserCookie) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*OpenConnectBrowserCookie) ProtoMessage() {}
-
-func (x *OpenConnectBrowserCookie) ProtoReflect() protoreflect.Message {
-	mi := &file_started_service_proto_msgTypes[98]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use OpenConnectBrowserCookie.ProtoReflect.Descriptor instead.
-func (*OpenConnectBrowserCookie) Descriptor() ([]byte, []int) {
-	return file_started_service_proto_rawDescGZIP(), []int{98}
-}
-
-func (x *OpenConnectBrowserCookie) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-func (x *OpenConnectBrowserCookie) GetValue() string {
-	if x != nil {
-		return x.Value
-	}
-	return ""
-}
-
-type OpenConnectBrowserHeader struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Values        []string               `protobuf:"bytes,2,rep,name=values,proto3" json:"values,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *OpenConnectBrowserHeader) Reset() {
-	*x = OpenConnectBrowserHeader{}
-	mi := &file_started_service_proto_msgTypes[99]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *OpenConnectBrowserHeader) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*OpenConnectBrowserHeader) ProtoMessage() {}
-
-func (x *OpenConnectBrowserHeader) ProtoReflect() protoreflect.Message {
-	mi := &file_started_service_proto_msgTypes[99]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use OpenConnectBrowserHeader.ProtoReflect.Descriptor instead.
-func (*OpenConnectBrowserHeader) Descriptor() ([]byte, []int) {
-	return file_started_service_proto_rawDescGZIP(), []int{99}
-}
-
-func (x *OpenConnectBrowserHeader) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-func (x *OpenConnectBrowserHeader) GetValues() []string {
-	if x != nil {
-		return x.Values
-	}
-	return nil
-}
-
-type OpenConnectAuthFormResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Values        map[string]string      `protobuf:"bytes,1,rep,name=values,proto3" json:"values,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *OpenConnectAuthFormResponse) Reset() {
-	*x = OpenConnectAuthFormResponse{}
-	mi := &file_started_service_proto_msgTypes[100]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *OpenConnectAuthFormResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*OpenConnectAuthFormResponse) ProtoMessage() {}
-
-func (x *OpenConnectAuthFormResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_started_service_proto_msgTypes[100]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use OpenConnectAuthFormResponse.ProtoReflect.Descriptor instead.
-func (*OpenConnectAuthFormResponse) Descriptor() ([]byte, []int) {
-	return file_started_service_proto_rawDescGZIP(), []int{100}
-}
-
-func (x *OpenConnectAuthFormResponse) GetValues() map[string]string {
-	if x != nil {
-		return x.Values
-	}
-	return nil
-}
-
-type OpenConnectBrowserResult struct {
-	state         protoimpl.MessageState      `protogen:"open.v1"`
-	FinalURL      string                      `protobuf:"bytes,1,opt,name=finalURL,proto3" json:"finalURL,omitempty"`
-	Cookies       []*OpenConnectBrowserCookie `protobuf:"bytes,2,rep,name=cookies,proto3" json:"cookies,omitempty"`
-	Headers       []*OpenConnectBrowserHeader `protobuf:"bytes,3,rep,name=headers,proto3" json:"headers,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *OpenConnectBrowserResult) Reset() {
-	*x = OpenConnectBrowserResult{}
-	mi := &file_started_service_proto_msgTypes[101]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *OpenConnectBrowserResult) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*OpenConnectBrowserResult) ProtoMessage() {}
-
-func (x *OpenConnectBrowserResult) ProtoReflect() protoreflect.Message {
-	mi := &file_started_service_proto_msgTypes[101]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use OpenConnectBrowserResult.ProtoReflect.Descriptor instead.
-func (*OpenConnectBrowserResult) Descriptor() ([]byte, []int) {
-	return file_started_service_proto_rawDescGZIP(), []int{101}
-}
-
-func (x *OpenConnectBrowserResult) GetFinalURL() string {
-	if x != nil {
-		return x.FinalURL
-	}
-	return ""
-}
-
-func (x *OpenConnectBrowserResult) GetCookies() []*OpenConnectBrowserCookie {
-	if x != nil {
-		return x.Cookies
-	}
-	return nil
-}
-
-func (x *OpenConnectBrowserResult) GetHeaders() []*OpenConnectBrowserHeader {
-	if x != nil {
-		return x.Headers
-	}
-	return nil
-}
-
-type OpenConnectAuthResponseSubmission struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	EndpointTag string                 `protobuf:"bytes,1,opt,name=endpointTag,proto3" json:"endpointTag,omitempty"`
-	ChallengeID string                 `protobuf:"bytes,2,opt,name=challengeID,proto3" json:"challengeID,omitempty"`
-	// Types that are valid to be assigned to Response:
-	//
-	//	*OpenConnectAuthResponseSubmission_Form
-	//	*OpenConnectAuthResponseSubmission_Browser
-	Response      isOpenConnectAuthResponseSubmission_Response `protobuf_oneof:"response"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *OpenConnectAuthResponseSubmission) Reset() {
-	*x = OpenConnectAuthResponseSubmission{}
-	mi := &file_started_service_proto_msgTypes[102]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *OpenConnectAuthResponseSubmission) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*OpenConnectAuthResponseSubmission) ProtoMessage() {}
-
-func (x *OpenConnectAuthResponseSubmission) ProtoReflect() protoreflect.Message {
-	mi := &file_started_service_proto_msgTypes[102]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use OpenConnectAuthResponseSubmission.ProtoReflect.Descriptor instead.
-func (*OpenConnectAuthResponseSubmission) Descriptor() ([]byte, []int) {
-	return file_started_service_proto_rawDescGZIP(), []int{102}
-}
-
-func (x *OpenConnectAuthResponseSubmission) GetEndpointTag() string {
-	if x != nil {
-		return x.EndpointTag
-	}
-	return ""
-}
-
-func (x *OpenConnectAuthResponseSubmission) GetChallengeID() string {
-	if x != nil {
-		return x.ChallengeID
-	}
-	return ""
-}
-
-func (x *OpenConnectAuthResponseSubmission) GetResponse() isOpenConnectAuthResponseSubmission_Response {
-	if x != nil {
-		return x.Response
-	}
-	return nil
-}
-
-func (x *OpenConnectAuthResponseSubmission) GetForm() *OpenConnectAuthFormResponse {
-	if x != nil {
-		if x, ok := x.Response.(*OpenConnectAuthResponseSubmission_Form); ok {
-			return x.Form
-		}
-	}
-	return nil
-}
-
-func (x *OpenConnectAuthResponseSubmission) GetBrowser() *OpenConnectBrowserResult {
-	if x != nil {
-		if x, ok := x.Response.(*OpenConnectAuthResponseSubmission_Browser); ok {
-			return x.Browser
-		}
-	}
-	return nil
-}
-
-type isOpenConnectAuthResponseSubmission_Response interface {
-	isOpenConnectAuthResponseSubmission_Response()
-}
-
-type OpenConnectAuthResponseSubmission_Form struct {
-	Form *OpenConnectAuthFormResponse `protobuf:"bytes,3,opt,name=form,proto3,oneof"`
-}
-
-type OpenConnectAuthResponseSubmission_Browser struct {
-	Browser *OpenConnectBrowserResult `protobuf:"bytes,4,opt,name=browser,proto3,oneof"`
-}
-
-func (*OpenConnectAuthResponseSubmission_Form) isOpenConnectAuthResponseSubmission_Response() {}
-
-func (*OpenConnectAuthResponseSubmission_Browser) isOpenConnectAuthResponseSubmission_Response() {}
-
-type OpenConnectAuthChallengeCancel struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	EndpointTag   string                 `protobuf:"bytes,1,opt,name=endpointTag,proto3" json:"endpointTag,omitempty"`
-	ChallengeID   string                 `protobuf:"bytes,2,opt,name=challengeID,proto3" json:"challengeID,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *OpenConnectAuthChallengeCancel) Reset() {
-	*x = OpenConnectAuthChallengeCancel{}
-	mi := &file_started_service_proto_msgTypes[103]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *OpenConnectAuthChallengeCancel) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*OpenConnectAuthChallengeCancel) ProtoMessage() {}
-
-func (x *OpenConnectAuthChallengeCancel) ProtoReflect() protoreflect.Message {
-	mi := &file_started_service_proto_msgTypes[103]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use OpenConnectAuthChallengeCancel.ProtoReflect.Descriptor instead.
-func (*OpenConnectAuthChallengeCancel) Descriptor() ([]byte, []int) {
-	return file_started_service_proto_rawDescGZIP(), []int{103}
-}
-
-func (x *OpenConnectAuthChallengeCancel) GetEndpointTag() string {
-	if x != nil {
-		return x.EndpointTag
-	}
-	return ""
-}
-
-func (x *OpenConnectAuthChallengeCancel) GetChallengeID() string {
-	if x != nil {
-		return x.ChallengeID
-	}
-	return ""
-}
-
 type OpenVPNStatusUpdate struct {
 	state         protoimpl.MessageState   `protogen:"open.v1"`
 	Endpoints     []*OpenVPNEndpointStatus `protobuf:"bytes,1,rep,name=endpoints,proto3" json:"endpoints,omitempty"`
@@ -7399,7 +6861,7 @@ type OpenVPNStatusUpdate struct {
 
 func (x *OpenVPNStatusUpdate) Reset() {
 	*x = OpenVPNStatusUpdate{}
-	mi := &file_started_service_proto_msgTypes[104]
+	mi := &file_started_service_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7411,7 +6873,7 @@ func (x *OpenVPNStatusUpdate) String() string {
 func (*OpenVPNStatusUpdate) ProtoMessage() {}
 
 func (x *OpenVPNStatusUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_started_service_proto_msgTypes[104]
+	mi := &file_started_service_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7424,7 +6886,7 @@ func (x *OpenVPNStatusUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenVPNStatusUpdate.ProtoReflect.Descriptor instead.
 func (*OpenVPNStatusUpdate) Descriptor() ([]byte, []int) {
-	return file_started_service_proto_rawDescGZIP(), []int{104}
+	return file_started_service_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *OpenVPNStatusUpdate) GetEndpoints() []*OpenVPNEndpointStatus {
@@ -7448,7 +6910,7 @@ type OpenVPNEndpointStatus struct {
 
 func (x *OpenVPNEndpointStatus) Reset() {
 	*x = OpenVPNEndpointStatus{}
-	mi := &file_started_service_proto_msgTypes[105]
+	mi := &file_started_service_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7460,7 +6922,7 @@ func (x *OpenVPNEndpointStatus) String() string {
 func (*OpenVPNEndpointStatus) ProtoMessage() {}
 
 func (x *OpenVPNEndpointStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_started_service_proto_msgTypes[105]
+	mi := &file_started_service_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7473,7 +6935,7 @@ func (x *OpenVPNEndpointStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenVPNEndpointStatus.ProtoReflect.Descriptor instead.
 func (*OpenVPNEndpointStatus) Descriptor() ([]byte, []int) {
-	return file_started_service_proto_rawDescGZIP(), []int{105}
+	return file_started_service_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *OpenVPNEndpointStatus) GetEndpointTag() string {
@@ -7534,7 +6996,7 @@ type OpenVPNTunnelInfo struct {
 
 func (x *OpenVPNTunnelInfo) Reset() {
 	*x = OpenVPNTunnelInfo{}
-	mi := &file_started_service_proto_msgTypes[106]
+	mi := &file_started_service_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7546,7 +7008,7 @@ func (x *OpenVPNTunnelInfo) String() string {
 func (*OpenVPNTunnelInfo) ProtoMessage() {}
 
 func (x *OpenVPNTunnelInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_started_service_proto_msgTypes[106]
+	mi := &file_started_service_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7559,7 +7021,7 @@ func (x *OpenVPNTunnelInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenVPNTunnelInfo.ProtoReflect.Descriptor instead.
 func (*OpenVPNTunnelInfo) Descriptor() ([]byte, []int) {
-	return file_started_service_proto_rawDescGZIP(), []int{106}
+	return file_started_service_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *OpenVPNTunnelInfo) GetServer() string {
@@ -7635,7 +7097,7 @@ type OpenVPNChallenge struct {
 
 func (x *OpenVPNChallenge) Reset() {
 	*x = OpenVPNChallenge{}
-	mi := &file_started_service_proto_msgTypes[107]
+	mi := &file_started_service_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7647,7 +7109,7 @@ func (x *OpenVPNChallenge) String() string {
 func (*OpenVPNChallenge) ProtoMessage() {}
 
 func (x *OpenVPNChallenge) ProtoReflect() protoreflect.Message {
-	mi := &file_started_service_proto_msgTypes[107]
+	mi := &file_started_service_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7660,7 +7122,7 @@ func (x *OpenVPNChallenge) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenVPNChallenge.ProtoReflect.Descriptor instead.
 func (*OpenVPNChallenge) Descriptor() ([]byte, []int) {
-	return file_started_service_proto_rawDescGZIP(), []int{107}
+	return file_started_service_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *OpenVPNChallenge) GetId() string {
@@ -7739,7 +7201,7 @@ type OpenVPNChallengeSubmission struct {
 
 func (x *OpenVPNChallengeSubmission) Reset() {
 	*x = OpenVPNChallengeSubmission{}
-	mi := &file_started_service_proto_msgTypes[108]
+	mi := &file_started_service_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7751,7 +7213,7 @@ func (x *OpenVPNChallengeSubmission) String() string {
 func (*OpenVPNChallengeSubmission) ProtoMessage() {}
 
 func (x *OpenVPNChallengeSubmission) ProtoReflect() protoreflect.Message {
-	mi := &file_started_service_proto_msgTypes[108]
+	mi := &file_started_service_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7764,7 +7226,7 @@ func (x *OpenVPNChallengeSubmission) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenVPNChallengeSubmission.ProtoReflect.Descriptor instead.
 func (*OpenVPNChallengeSubmission) Descriptor() ([]byte, []int) {
-	return file_started_service_proto_rawDescGZIP(), []int{108}
+	return file_started_service_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *OpenVPNChallengeSubmission) GetEndpointTag() string {
@@ -7802,7 +7264,1201 @@ func (x *OpenVPNChallengeSubmission) GetSecret() string {
 	return ""
 }
 
-type OpenVPNChallengeCancel struct {
+type VPNStatusUpdate struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Endpoints     []*VPNEndpointStatus   `protobuf:"bytes,1,rep,name=endpoints,proto3" json:"endpoints,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VPNStatusUpdate) Reset() {
+	*x = VPNStatusUpdate{}
+	mi := &file_started_service_proto_msgTypes[100]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VPNStatusUpdate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VPNStatusUpdate) ProtoMessage() {}
+
+func (x *VPNStatusUpdate) ProtoReflect() protoreflect.Message {
+	mi := &file_started_service_proto_msgTypes[100]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VPNStatusUpdate.ProtoReflect.Descriptor instead.
+func (*VPNStatusUpdate) Descriptor() ([]byte, []int) {
+	return file_started_service_proto_rawDescGZIP(), []int{100}
+}
+
+func (x *VPNStatusUpdate) GetEndpoints() []*VPNEndpointStatus {
+	if x != nil {
+		return x.Endpoints
+	}
+	return nil
+}
+
+type VPNEndpointStatus struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EndpointTag   string                 `protobuf:"bytes,1,opt,name=endpointTag,proto3" json:"endpointTag,omitempty"`
+	EndpointType  string                 `protobuf:"bytes,2,opt,name=endpointType,proto3" json:"endpointType,omitempty"`
+	ProtocolName  string                 `protobuf:"bytes,3,opt,name=protocolName,proto3" json:"protocolName,omitempty"`
+	State         string                 `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
+	StateText     string                 `protobuf:"bytes,5,opt,name=stateText,proto3" json:"stateText,omitempty"`
+	Error         string                 `protobuf:"bytes,6,opt,name=error,proto3" json:"error,omitempty"`
+	LastError     string                 `protobuf:"bytes,7,opt,name=lastError,proto3" json:"lastError,omitempty"`
+	TunnelInfo    *VPNTunnelInfo         `protobuf:"bytes,8,opt,name=tunnelInfo,proto3" json:"tunnelInfo,omitempty"`
+	AuthChallenge *VPNAuthChallenge      `protobuf:"bytes,9,opt,name=authChallenge,proto3" json:"authChallenge,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VPNEndpointStatus) Reset() {
+	*x = VPNEndpointStatus{}
+	mi := &file_started_service_proto_msgTypes[101]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VPNEndpointStatus) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VPNEndpointStatus) ProtoMessage() {}
+
+func (x *VPNEndpointStatus) ProtoReflect() protoreflect.Message {
+	mi := &file_started_service_proto_msgTypes[101]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VPNEndpointStatus.ProtoReflect.Descriptor instead.
+func (*VPNEndpointStatus) Descriptor() ([]byte, []int) {
+	return file_started_service_proto_rawDescGZIP(), []int{101}
+}
+
+func (x *VPNEndpointStatus) GetEndpointTag() string {
+	if x != nil {
+		return x.EndpointTag
+	}
+	return ""
+}
+
+func (x *VPNEndpointStatus) GetEndpointType() string {
+	if x != nil {
+		return x.EndpointType
+	}
+	return ""
+}
+
+func (x *VPNEndpointStatus) GetProtocolName() string {
+	if x != nil {
+		return x.ProtocolName
+	}
+	return ""
+}
+
+func (x *VPNEndpointStatus) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *VPNEndpointStatus) GetStateText() string {
+	if x != nil {
+		return x.StateText
+	}
+	return ""
+}
+
+func (x *VPNEndpointStatus) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+func (x *VPNEndpointStatus) GetLastError() string {
+	if x != nil {
+		return x.LastError
+	}
+	return ""
+}
+
+func (x *VPNEndpointStatus) GetTunnelInfo() *VPNTunnelInfo {
+	if x != nil {
+		return x.TunnelInfo
+	}
+	return nil
+}
+
+func (x *VPNEndpointStatus) GetAuthChallenge() *VPNAuthChallenge {
+	if x != nil {
+		return x.AuthChallenge
+	}
+	return nil
+}
+
+type VPNTunnelInfo struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Server         string                 `protobuf:"bytes,1,opt,name=server,proto3" json:"server,omitempty"`
+	Transport      string                 `protobuf:"bytes,2,opt,name=transport,proto3" json:"transport,omitempty"`
+	Network        string                 `protobuf:"bytes,3,opt,name=network,proto3" json:"network,omitempty"`
+	Flavor         string                 `protobuf:"bytes,4,opt,name=flavor,proto3" json:"flavor,omitempty"`
+	Cipher         string                 `protobuf:"bytes,5,opt,name=cipher,proto3" json:"cipher,omitempty"`
+	AuthMethod     string                 `protobuf:"bytes,6,opt,name=authMethod,proto3" json:"authMethod,omitempty"`
+	LocalAddress   string                 `protobuf:"bytes,7,opt,name=localAddress,proto3" json:"localAddress,omitempty"`
+	RemoteAddress  string                 `protobuf:"bytes,8,opt,name=remoteAddress,proto3" json:"remoteAddress,omitempty"`
+	Ipv4           []string               `protobuf:"bytes,9,rep,name=ipv4,proto3" json:"ipv4,omitempty"`
+	Ipv6           []string               `protobuf:"bytes,10,rep,name=ipv6,proto3" json:"ipv6,omitempty"`
+	Dns            []string               `protobuf:"bytes,11,rep,name=dns,proto3" json:"dns,omitempty"`
+	Mtu            uint32                 `protobuf:"varint,12,opt,name=mtu,proto3" json:"mtu,omitempty"`
+	ConnectedSince int64                  `protobuf:"varint,13,opt,name=connectedSince,proto3" json:"connectedSince,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *VPNTunnelInfo) Reset() {
+	*x = VPNTunnelInfo{}
+	mi := &file_started_service_proto_msgTypes[102]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VPNTunnelInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VPNTunnelInfo) ProtoMessage() {}
+
+func (x *VPNTunnelInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_started_service_proto_msgTypes[102]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VPNTunnelInfo.ProtoReflect.Descriptor instead.
+func (*VPNTunnelInfo) Descriptor() ([]byte, []int) {
+	return file_started_service_proto_rawDescGZIP(), []int{102}
+}
+
+func (x *VPNTunnelInfo) GetServer() string {
+	if x != nil {
+		return x.Server
+	}
+	return ""
+}
+
+func (x *VPNTunnelInfo) GetTransport() string {
+	if x != nil {
+		return x.Transport
+	}
+	return ""
+}
+
+func (x *VPNTunnelInfo) GetNetwork() string {
+	if x != nil {
+		return x.Network
+	}
+	return ""
+}
+
+func (x *VPNTunnelInfo) GetFlavor() string {
+	if x != nil {
+		return x.Flavor
+	}
+	return ""
+}
+
+func (x *VPNTunnelInfo) GetCipher() string {
+	if x != nil {
+		return x.Cipher
+	}
+	return ""
+}
+
+func (x *VPNTunnelInfo) GetAuthMethod() string {
+	if x != nil {
+		return x.AuthMethod
+	}
+	return ""
+}
+
+func (x *VPNTunnelInfo) GetLocalAddress() string {
+	if x != nil {
+		return x.LocalAddress
+	}
+	return ""
+}
+
+func (x *VPNTunnelInfo) GetRemoteAddress() string {
+	if x != nil {
+		return x.RemoteAddress
+	}
+	return ""
+}
+
+func (x *VPNTunnelInfo) GetIpv4() []string {
+	if x != nil {
+		return x.Ipv4
+	}
+	return nil
+}
+
+func (x *VPNTunnelInfo) GetIpv6() []string {
+	if x != nil {
+		return x.Ipv6
+	}
+	return nil
+}
+
+func (x *VPNTunnelInfo) GetDns() []string {
+	if x != nil {
+		return x.Dns
+	}
+	return nil
+}
+
+func (x *VPNTunnelInfo) GetMtu() uint32 {
+	if x != nil {
+		return x.Mtu
+	}
+	return 0
+}
+
+func (x *VPNTunnelInfo) GetConnectedSince() int64 {
+	if x != nil {
+		return x.ConnectedSince
+	}
+	return 0
+}
+
+type VPNAuthChallenge struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Id      string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Banner  string                 `protobuf:"bytes,2,opt,name=banner,proto3" json:"banner,omitempty"`
+	Message string                 `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
+	Error   string                 `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
+	// Types that are valid to be assigned to Challenge:
+	//
+	//	*VPNAuthChallenge_Form
+	//	*VPNAuthChallenge_Browser
+	//	*VPNAuthChallenge_OpenURL
+	Challenge     isVPNAuthChallenge_Challenge `protobuf_oneof:"challenge"`
+	Deadline      int64                        `protobuf:"varint,8,opt,name=deadline,proto3" json:"deadline,omitempty"`
+	Username      string                       `protobuf:"bytes,9,opt,name=username,proto3" json:"username,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VPNAuthChallenge) Reset() {
+	*x = VPNAuthChallenge{}
+	mi := &file_started_service_proto_msgTypes[103]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VPNAuthChallenge) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VPNAuthChallenge) ProtoMessage() {}
+
+func (x *VPNAuthChallenge) ProtoReflect() protoreflect.Message {
+	mi := &file_started_service_proto_msgTypes[103]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VPNAuthChallenge.ProtoReflect.Descriptor instead.
+func (*VPNAuthChallenge) Descriptor() ([]byte, []int) {
+	return file_started_service_proto_rawDescGZIP(), []int{103}
+}
+
+func (x *VPNAuthChallenge) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *VPNAuthChallenge) GetBanner() string {
+	if x != nil {
+		return x.Banner
+	}
+	return ""
+}
+
+func (x *VPNAuthChallenge) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *VPNAuthChallenge) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+func (x *VPNAuthChallenge) GetChallenge() isVPNAuthChallenge_Challenge {
+	if x != nil {
+		return x.Challenge
+	}
+	return nil
+}
+
+func (x *VPNAuthChallenge) GetForm() *VPNAuthForm {
+	if x != nil {
+		if x, ok := x.Challenge.(*VPNAuthChallenge_Form); ok {
+			return x.Form
+		}
+	}
+	return nil
+}
+
+func (x *VPNAuthChallenge) GetBrowser() *VPNBrowserRequest {
+	if x != nil {
+		if x, ok := x.Challenge.(*VPNAuthChallenge_Browser); ok {
+			return x.Browser
+		}
+	}
+	return nil
+}
+
+func (x *VPNAuthChallenge) GetOpenURL() string {
+	if x != nil {
+		if x, ok := x.Challenge.(*VPNAuthChallenge_OpenURL); ok {
+			return x.OpenURL
+		}
+	}
+	return ""
+}
+
+func (x *VPNAuthChallenge) GetDeadline() int64 {
+	if x != nil {
+		return x.Deadline
+	}
+	return 0
+}
+
+func (x *VPNAuthChallenge) GetUsername() string {
+	if x != nil {
+		return x.Username
+	}
+	return ""
+}
+
+type isVPNAuthChallenge_Challenge interface {
+	isVPNAuthChallenge_Challenge()
+}
+
+type VPNAuthChallenge_Form struct {
+	Form *VPNAuthForm `protobuf:"bytes,5,opt,name=form,proto3,oneof"`
+}
+
+type VPNAuthChallenge_Browser struct {
+	Browser *VPNBrowserRequest `protobuf:"bytes,6,opt,name=browser,proto3,oneof"`
+}
+
+type VPNAuthChallenge_OpenURL struct {
+	OpenURL string `protobuf:"bytes,7,opt,name=openURL,proto3,oneof"`
+}
+
+func (*VPNAuthChallenge_Form) isVPNAuthChallenge_Challenge() {}
+
+func (*VPNAuthChallenge_Browser) isVPNAuthChallenge_Challenge() {}
+
+func (*VPNAuthChallenge_OpenURL) isVPNAuthChallenge_Challenge() {}
+
+type VPNAuthForm struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Fields        []*VPNAuthFormField    `protobuf:"bytes,1,rep,name=fields,proto3" json:"fields,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VPNAuthForm) Reset() {
+	*x = VPNAuthForm{}
+	mi := &file_started_service_proto_msgTypes[104]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VPNAuthForm) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VPNAuthForm) ProtoMessage() {}
+
+func (x *VPNAuthForm) ProtoReflect() protoreflect.Message {
+	mi := &file_started_service_proto_msgTypes[104]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VPNAuthForm.ProtoReflect.Descriptor instead.
+func (*VPNAuthForm) Descriptor() ([]byte, []int) {
+	return file_started_service_proto_rawDescGZIP(), []int{104}
+}
+
+func (x *VPNAuthForm) GetFields() []*VPNAuthFormField {
+	if x != nil {
+		return x.Fields
+	}
+	return nil
+}
+
+type VPNAuthFormField struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SubmissionKey string                 `protobuf:"bytes,1,opt,name=submissionKey,proto3" json:"submissionKey,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Label         string                 `protobuf:"bytes,3,opt,name=label,proto3" json:"label,omitempty"`
+	Kind          string                 `protobuf:"bytes,4,opt,name=kind,proto3" json:"kind,omitempty"`
+	Value         string                 `protobuf:"bytes,5,opt,name=value,proto3" json:"value,omitempty"`
+	Options       []*VPNAuthFormChoice   `protobuf:"bytes,6,rep,name=options,proto3" json:"options,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VPNAuthFormField) Reset() {
+	*x = VPNAuthFormField{}
+	mi := &file_started_service_proto_msgTypes[105]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VPNAuthFormField) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VPNAuthFormField) ProtoMessage() {}
+
+func (x *VPNAuthFormField) ProtoReflect() protoreflect.Message {
+	mi := &file_started_service_proto_msgTypes[105]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VPNAuthFormField.ProtoReflect.Descriptor instead.
+func (*VPNAuthFormField) Descriptor() ([]byte, []int) {
+	return file_started_service_proto_rawDescGZIP(), []int{105}
+}
+
+func (x *VPNAuthFormField) GetSubmissionKey() string {
+	if x != nil {
+		return x.SubmissionKey
+	}
+	return ""
+}
+
+func (x *VPNAuthFormField) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *VPNAuthFormField) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *VPNAuthFormField) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *VPNAuthFormField) GetValue() string {
+	if x != nil {
+		return x.Value
+	}
+	return ""
+}
+
+func (x *VPNAuthFormField) GetOptions() []*VPNAuthFormChoice {
+	if x != nil {
+		return x.Options
+	}
+	return nil
+}
+
+type VPNAuthFormChoice struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Value         string                 `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
+	Label         string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VPNAuthFormChoice) Reset() {
+	*x = VPNAuthFormChoice{}
+	mi := &file_started_service_proto_msgTypes[106]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VPNAuthFormChoice) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VPNAuthFormChoice) ProtoMessage() {}
+
+func (x *VPNAuthFormChoice) ProtoReflect() protoreflect.Message {
+	mi := &file_started_service_proto_msgTypes[106]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VPNAuthFormChoice.ProtoReflect.Descriptor instead.
+func (*VPNAuthFormChoice) Descriptor() ([]byte, []int) {
+	return file_started_service_proto_rawDescGZIP(), []int{106}
+}
+
+func (x *VPNAuthFormChoice) GetValue() string {
+	if x != nil {
+		return x.Value
+	}
+	return ""
+}
+
+func (x *VPNAuthFormChoice) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+type VPNBrowserRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Url       string                 `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
+	StorageID string                 `protobuf:"bytes,2,opt,name=storageID,proto3" json:"storageID,omitempty"`
+	// Types that are valid to be assigned to Mode:
+	//
+	//	*VPNBrowserRequest_Callback
+	//	*VPNBrowserRequest_Cookies
+	//	*VPNBrowserRequest_Headers
+	Mode          isVPNBrowserRequest_Mode `protobuf_oneof:"mode"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VPNBrowserRequest) Reset() {
+	*x = VPNBrowserRequest{}
+	mi := &file_started_service_proto_msgTypes[107]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VPNBrowserRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VPNBrowserRequest) ProtoMessage() {}
+
+func (x *VPNBrowserRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_started_service_proto_msgTypes[107]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VPNBrowserRequest.ProtoReflect.Descriptor instead.
+func (*VPNBrowserRequest) Descriptor() ([]byte, []int) {
+	return file_started_service_proto_rawDescGZIP(), []int{107}
+}
+
+func (x *VPNBrowserRequest) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+func (x *VPNBrowserRequest) GetStorageID() string {
+	if x != nil {
+		return x.StorageID
+	}
+	return ""
+}
+
+func (x *VPNBrowserRequest) GetMode() isVPNBrowserRequest_Mode {
+	if x != nil {
+		return x.Mode
+	}
+	return nil
+}
+
+func (x *VPNBrowserRequest) GetCallback() *VPNBrowserCallback {
+	if x != nil {
+		if x, ok := x.Mode.(*VPNBrowserRequest_Callback); ok {
+			return x.Callback
+		}
+	}
+	return nil
+}
+
+func (x *VPNBrowserRequest) GetCookies() *VPNBrowserCookies {
+	if x != nil {
+		if x, ok := x.Mode.(*VPNBrowserRequest_Cookies); ok {
+			return x.Cookies
+		}
+	}
+	return nil
+}
+
+func (x *VPNBrowserRequest) GetHeaders() *VPNBrowserHeaders {
+	if x != nil {
+		if x, ok := x.Mode.(*VPNBrowserRequest_Headers); ok {
+			return x.Headers
+		}
+	}
+	return nil
+}
+
+type isVPNBrowserRequest_Mode interface {
+	isVPNBrowserRequest_Mode()
+}
+
+type VPNBrowserRequest_Callback struct {
+	Callback *VPNBrowserCallback `protobuf:"bytes,3,opt,name=callback,proto3,oneof"`
+}
+
+type VPNBrowserRequest_Cookies struct {
+	Cookies *VPNBrowserCookies `protobuf:"bytes,4,opt,name=cookies,proto3,oneof"`
+}
+
+type VPNBrowserRequest_Headers struct {
+	Headers *VPNBrowserHeaders `protobuf:"bytes,5,opt,name=headers,proto3,oneof"`
+}
+
+func (*VPNBrowserRequest_Callback) isVPNBrowserRequest_Mode() {}
+
+func (*VPNBrowserRequest_Cookies) isVPNBrowserRequest_Mode() {}
+
+func (*VPNBrowserRequest_Headers) isVPNBrowserRequest_Mode() {}
+
+type VPNBrowserCallback struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Prefixes      []string               `protobuf:"bytes,1,rep,name=prefixes,proto3" json:"prefixes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VPNBrowserCallback) Reset() {
+	*x = VPNBrowserCallback{}
+	mi := &file_started_service_proto_msgTypes[108]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VPNBrowserCallback) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VPNBrowserCallback) ProtoMessage() {}
+
+func (x *VPNBrowserCallback) ProtoReflect() protoreflect.Message {
+	mi := &file_started_service_proto_msgTypes[108]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VPNBrowserCallback.ProtoReflect.Descriptor instead.
+func (*VPNBrowserCallback) Descriptor() ([]byte, []int) {
+	return file_started_service_proto_rawDescGZIP(), []int{108}
+}
+
+func (x *VPNBrowserCallback) GetPrefixes() []string {
+	if x != nil {
+		return x.Prefixes
+	}
+	return nil
+}
+
+type VPNBrowserCookies struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	FinalURL      string                 `protobuf:"bytes,1,opt,name=finalURL,proto3" json:"finalURL,omitempty"`
+	Names         []string               `protobuf:"bytes,2,rep,name=names,proto3" json:"names,omitempty"`
+	EarlyNames    []string               `protobuf:"bytes,3,rep,name=earlyNames,proto3" json:"earlyNames,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VPNBrowserCookies) Reset() {
+	*x = VPNBrowserCookies{}
+	mi := &file_started_service_proto_msgTypes[109]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VPNBrowserCookies) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VPNBrowserCookies) ProtoMessage() {}
+
+func (x *VPNBrowserCookies) ProtoReflect() protoreflect.Message {
+	mi := &file_started_service_proto_msgTypes[109]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VPNBrowserCookies.ProtoReflect.Descriptor instead.
+func (*VPNBrowserCookies) Descriptor() ([]byte, []int) {
+	return file_started_service_proto_rawDescGZIP(), []int{109}
+}
+
+func (x *VPNBrowserCookies) GetFinalURL() string {
+	if x != nil {
+		return x.FinalURL
+	}
+	return ""
+}
+
+func (x *VPNBrowserCookies) GetNames() []string {
+	if x != nil {
+		return x.Names
+	}
+	return nil
+}
+
+func (x *VPNBrowserCookies) GetEarlyNames() []string {
+	if x != nil {
+		return x.EarlyNames
+	}
+	return nil
+}
+
+type VPNBrowserHeaders struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Required      []string               `protobuf:"bytes,1,rep,name=required,proto3" json:"required,omitempty"`
+	Alternatives  []string               `protobuf:"bytes,2,rep,name=alternatives,proto3" json:"alternatives,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VPNBrowserHeaders) Reset() {
+	*x = VPNBrowserHeaders{}
+	mi := &file_started_service_proto_msgTypes[110]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VPNBrowserHeaders) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VPNBrowserHeaders) ProtoMessage() {}
+
+func (x *VPNBrowserHeaders) ProtoReflect() protoreflect.Message {
+	mi := &file_started_service_proto_msgTypes[110]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VPNBrowserHeaders.ProtoReflect.Descriptor instead.
+func (*VPNBrowserHeaders) Descriptor() ([]byte, []int) {
+	return file_started_service_proto_rawDescGZIP(), []int{110}
+}
+
+func (x *VPNBrowserHeaders) GetRequired() []string {
+	if x != nil {
+		return x.Required
+	}
+	return nil
+}
+
+func (x *VPNBrowserHeaders) GetAlternatives() []string {
+	if x != nil {
+		return x.Alternatives
+	}
+	return nil
+}
+
+type VPNBrowserCookie struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Value         string                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VPNBrowserCookie) Reset() {
+	*x = VPNBrowserCookie{}
+	mi := &file_started_service_proto_msgTypes[111]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VPNBrowserCookie) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VPNBrowserCookie) ProtoMessage() {}
+
+func (x *VPNBrowserCookie) ProtoReflect() protoreflect.Message {
+	mi := &file_started_service_proto_msgTypes[111]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VPNBrowserCookie.ProtoReflect.Descriptor instead.
+func (*VPNBrowserCookie) Descriptor() ([]byte, []int) {
+	return file_started_service_proto_rawDescGZIP(), []int{111}
+}
+
+func (x *VPNBrowserCookie) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *VPNBrowserCookie) GetValue() string {
+	if x != nil {
+		return x.Value
+	}
+	return ""
+}
+
+type VPNBrowserHeader struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Values        []string               `protobuf:"bytes,2,rep,name=values,proto3" json:"values,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VPNBrowserHeader) Reset() {
+	*x = VPNBrowserHeader{}
+	mi := &file_started_service_proto_msgTypes[112]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VPNBrowserHeader) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VPNBrowserHeader) ProtoMessage() {}
+
+func (x *VPNBrowserHeader) ProtoReflect() protoreflect.Message {
+	mi := &file_started_service_proto_msgTypes[112]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VPNBrowserHeader.ProtoReflect.Descriptor instead.
+func (*VPNBrowserHeader) Descriptor() ([]byte, []int) {
+	return file_started_service_proto_rawDescGZIP(), []int{112}
+}
+
+func (x *VPNBrowserHeader) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *VPNBrowserHeader) GetValues() []string {
+	if x != nil {
+		return x.Values
+	}
+	return nil
+}
+
+type VPNAuthFormResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Values        map[string]string      `protobuf:"bytes,1,rep,name=values,proto3" json:"values,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VPNAuthFormResponse) Reset() {
+	*x = VPNAuthFormResponse{}
+	mi := &file_started_service_proto_msgTypes[113]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VPNAuthFormResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VPNAuthFormResponse) ProtoMessage() {}
+
+func (x *VPNAuthFormResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_started_service_proto_msgTypes[113]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VPNAuthFormResponse.ProtoReflect.Descriptor instead.
+func (*VPNAuthFormResponse) Descriptor() ([]byte, []int) {
+	return file_started_service_proto_rawDescGZIP(), []int{113}
+}
+
+func (x *VPNAuthFormResponse) GetValues() map[string]string {
+	if x != nil {
+		return x.Values
+	}
+	return nil
+}
+
+type VPNBrowserResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	FinalURL      string                 `protobuf:"bytes,1,opt,name=finalURL,proto3" json:"finalURL,omitempty"`
+	Cookies       []*VPNBrowserCookie    `protobuf:"bytes,2,rep,name=cookies,proto3" json:"cookies,omitempty"`
+	Headers       []*VPNBrowserHeader    `protobuf:"bytes,3,rep,name=headers,proto3" json:"headers,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VPNBrowserResult) Reset() {
+	*x = VPNBrowserResult{}
+	mi := &file_started_service_proto_msgTypes[114]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VPNBrowserResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VPNBrowserResult) ProtoMessage() {}
+
+func (x *VPNBrowserResult) ProtoReflect() protoreflect.Message {
+	mi := &file_started_service_proto_msgTypes[114]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VPNBrowserResult.ProtoReflect.Descriptor instead.
+func (*VPNBrowserResult) Descriptor() ([]byte, []int) {
+	return file_started_service_proto_rawDescGZIP(), []int{114}
+}
+
+func (x *VPNBrowserResult) GetFinalURL() string {
+	if x != nil {
+		return x.FinalURL
+	}
+	return ""
+}
+
+func (x *VPNBrowserResult) GetCookies() []*VPNBrowserCookie {
+	if x != nil {
+		return x.Cookies
+	}
+	return nil
+}
+
+func (x *VPNBrowserResult) GetHeaders() []*VPNBrowserHeader {
+	if x != nil {
+		return x.Headers
+	}
+	return nil
+}
+
+type VPNAuthResponseSubmission struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	EndpointTag string                 `protobuf:"bytes,1,opt,name=endpointTag,proto3" json:"endpointTag,omitempty"`
+	ChallengeID string                 `protobuf:"bytes,2,opt,name=challengeID,proto3" json:"challengeID,omitempty"`
+	// Types that are valid to be assigned to Response:
+	//
+	//	*VPNAuthResponseSubmission_Form
+	//	*VPNAuthResponseSubmission_Browser
+	Response      isVPNAuthResponseSubmission_Response `protobuf_oneof:"response"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VPNAuthResponseSubmission) Reset() {
+	*x = VPNAuthResponseSubmission{}
+	mi := &file_started_service_proto_msgTypes[115]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VPNAuthResponseSubmission) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VPNAuthResponseSubmission) ProtoMessage() {}
+
+func (x *VPNAuthResponseSubmission) ProtoReflect() protoreflect.Message {
+	mi := &file_started_service_proto_msgTypes[115]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VPNAuthResponseSubmission.ProtoReflect.Descriptor instead.
+func (*VPNAuthResponseSubmission) Descriptor() ([]byte, []int) {
+	return file_started_service_proto_rawDescGZIP(), []int{115}
+}
+
+func (x *VPNAuthResponseSubmission) GetEndpointTag() string {
+	if x != nil {
+		return x.EndpointTag
+	}
+	return ""
+}
+
+func (x *VPNAuthResponseSubmission) GetChallengeID() string {
+	if x != nil {
+		return x.ChallengeID
+	}
+	return ""
+}
+
+func (x *VPNAuthResponseSubmission) GetResponse() isVPNAuthResponseSubmission_Response {
+	if x != nil {
+		return x.Response
+	}
+	return nil
+}
+
+func (x *VPNAuthResponseSubmission) GetForm() *VPNAuthFormResponse {
+	if x != nil {
+		if x, ok := x.Response.(*VPNAuthResponseSubmission_Form); ok {
+			return x.Form
+		}
+	}
+	return nil
+}
+
+func (x *VPNAuthResponseSubmission) GetBrowser() *VPNBrowserResult {
+	if x != nil {
+		if x, ok := x.Response.(*VPNAuthResponseSubmission_Browser); ok {
+			return x.Browser
+		}
+	}
+	return nil
+}
+
+type isVPNAuthResponseSubmission_Response interface {
+	isVPNAuthResponseSubmission_Response()
+}
+
+type VPNAuthResponseSubmission_Form struct {
+	Form *VPNAuthFormResponse `protobuf:"bytes,3,opt,name=form,proto3,oneof"`
+}
+
+type VPNAuthResponseSubmission_Browser struct {
+	Browser *VPNBrowserResult `protobuf:"bytes,4,opt,name=browser,proto3,oneof"`
+}
+
+func (*VPNAuthResponseSubmission_Form) isVPNAuthResponseSubmission_Response() {}
+
+func (*VPNAuthResponseSubmission_Browser) isVPNAuthResponseSubmission_Response() {}
+
+type VPNAuthChallengeCancel struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	EndpointTag   string                 `protobuf:"bytes,1,opt,name=endpointTag,proto3" json:"endpointTag,omitempty"`
 	ChallengeID   string                 `protobuf:"bytes,2,opt,name=challengeID,proto3" json:"challengeID,omitempty"`
@@ -7810,21 +8466,21 @@ type OpenVPNChallengeCancel struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *OpenVPNChallengeCancel) Reset() {
-	*x = OpenVPNChallengeCancel{}
-	mi := &file_started_service_proto_msgTypes[109]
+func (x *VPNAuthChallengeCancel) Reset() {
+	*x = VPNAuthChallengeCancel{}
+	mi := &file_started_service_proto_msgTypes[116]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *OpenVPNChallengeCancel) String() string {
+func (x *VPNAuthChallengeCancel) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*OpenVPNChallengeCancel) ProtoMessage() {}
+func (*VPNAuthChallengeCancel) ProtoMessage() {}
 
-func (x *OpenVPNChallengeCancel) ProtoReflect() protoreflect.Message {
-	mi := &file_started_service_proto_msgTypes[109]
+func (x *VPNAuthChallengeCancel) ProtoReflect() protoreflect.Message {
+	mi := &file_started_service_proto_msgTypes[116]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7835,259 +8491,23 @@ func (x *OpenVPNChallengeCancel) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use OpenVPNChallengeCancel.ProtoReflect.Descriptor instead.
-func (*OpenVPNChallengeCancel) Descriptor() ([]byte, []int) {
-	return file_started_service_proto_rawDescGZIP(), []int{109}
+// Deprecated: Use VPNAuthChallengeCancel.ProtoReflect.Descriptor instead.
+func (*VPNAuthChallengeCancel) Descriptor() ([]byte, []int) {
+	return file_started_service_proto_rawDescGZIP(), []int{116}
 }
 
-func (x *OpenVPNChallengeCancel) GetEndpointTag() string {
+func (x *VPNAuthChallengeCancel) GetEndpointTag() string {
 	if x != nil {
 		return x.EndpointTag
 	}
 	return ""
 }
 
-func (x *OpenVPNChallengeCancel) GetChallengeID() string {
+func (x *VPNAuthChallengeCancel) GetChallengeID() string {
 	if x != nil {
 		return x.ChallengeID
 	}
 	return ""
-}
-
-type IKEv2StatusUpdate struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Endpoints     []*IKEv2EndpointStatus `protobuf:"bytes,1,rep,name=endpoints,proto3" json:"endpoints,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *IKEv2StatusUpdate) Reset() {
-	*x = IKEv2StatusUpdate{}
-	mi := &file_started_service_proto_msgTypes[110]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *IKEv2StatusUpdate) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*IKEv2StatusUpdate) ProtoMessage() {}
-
-func (x *IKEv2StatusUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_started_service_proto_msgTypes[110]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use IKEv2StatusUpdate.ProtoReflect.Descriptor instead.
-func (*IKEv2StatusUpdate) Descriptor() ([]byte, []int) {
-	return file_started_service_proto_rawDescGZIP(), []int{110}
-}
-
-func (x *IKEv2StatusUpdate) GetEndpoints() []*IKEv2EndpointStatus {
-	if x != nil {
-		return x.Endpoints
-	}
-	return nil
-}
-
-type IKEv2EndpointStatus struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	EndpointTag   string                 `protobuf:"bytes,1,opt,name=endpointTag,proto3" json:"endpointTag,omitempty"`
-	State         string                 `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
-	StateText     string                 `protobuf:"bytes,3,opt,name=stateText,proto3" json:"stateText,omitempty"`
-	Error         string                 `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
-	LastError     string                 `protobuf:"bytes,5,opt,name=lastError,proto3" json:"lastError,omitempty"`
-	TunnelInfo    *IKEv2TunnelInfo       `protobuf:"bytes,6,opt,name=tunnelInfo,proto3" json:"tunnelInfo,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *IKEv2EndpointStatus) Reset() {
-	*x = IKEv2EndpointStatus{}
-	mi := &file_started_service_proto_msgTypes[111]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *IKEv2EndpointStatus) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*IKEv2EndpointStatus) ProtoMessage() {}
-
-func (x *IKEv2EndpointStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_started_service_proto_msgTypes[111]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use IKEv2EndpointStatus.ProtoReflect.Descriptor instead.
-func (*IKEv2EndpointStatus) Descriptor() ([]byte, []int) {
-	return file_started_service_proto_rawDescGZIP(), []int{111}
-}
-
-func (x *IKEv2EndpointStatus) GetEndpointTag() string {
-	if x != nil {
-		return x.EndpointTag
-	}
-	return ""
-}
-
-func (x *IKEv2EndpointStatus) GetState() string {
-	if x != nil {
-		return x.State
-	}
-	return ""
-}
-
-func (x *IKEv2EndpointStatus) GetStateText() string {
-	if x != nil {
-		return x.StateText
-	}
-	return ""
-}
-
-func (x *IKEv2EndpointStatus) GetError() string {
-	if x != nil {
-		return x.Error
-	}
-	return ""
-}
-
-func (x *IKEv2EndpointStatus) GetLastError() string {
-	if x != nil {
-		return x.LastError
-	}
-	return ""
-}
-
-func (x *IKEv2EndpointStatus) GetTunnelInfo() *IKEv2TunnelInfo {
-	if x != nil {
-		return x.TunnelInfo
-	}
-	return nil
-}
-
-type IKEv2TunnelInfo struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	Server         string                 `protobuf:"bytes,1,opt,name=server,proto3" json:"server,omitempty"`
-	Transport      string                 `protobuf:"bytes,2,opt,name=transport,proto3" json:"transport,omitempty"`
-	LocalAddress   string                 `protobuf:"bytes,3,opt,name=localAddress,proto3" json:"localAddress,omitempty"`
-	RemoteAddress  string                 `protobuf:"bytes,4,opt,name=remoteAddress,proto3" json:"remoteAddress,omitempty"`
-	Ipv4           []string               `protobuf:"bytes,5,rep,name=ipv4,proto3" json:"ipv4,omitempty"`
-	Ipv6           []string               `protobuf:"bytes,6,rep,name=ipv6,proto3" json:"ipv6,omitempty"`
-	Dns            []string               `protobuf:"bytes,7,rep,name=dns,proto3" json:"dns,omitempty"`
-	Mtu            uint32                 `protobuf:"varint,8,opt,name=mtu,proto3" json:"mtu,omitempty"`
-	ConnectedSince int64                  `protobuf:"varint,9,opt,name=connectedSince,proto3" json:"connectedSince,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
-}
-
-func (x *IKEv2TunnelInfo) Reset() {
-	*x = IKEv2TunnelInfo{}
-	mi := &file_started_service_proto_msgTypes[112]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *IKEv2TunnelInfo) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*IKEv2TunnelInfo) ProtoMessage() {}
-
-func (x *IKEv2TunnelInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_started_service_proto_msgTypes[112]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use IKEv2TunnelInfo.ProtoReflect.Descriptor instead.
-func (*IKEv2TunnelInfo) Descriptor() ([]byte, []int) {
-	return file_started_service_proto_rawDescGZIP(), []int{112}
-}
-
-func (x *IKEv2TunnelInfo) GetServer() string {
-	if x != nil {
-		return x.Server
-	}
-	return ""
-}
-
-func (x *IKEv2TunnelInfo) GetTransport() string {
-	if x != nil {
-		return x.Transport
-	}
-	return ""
-}
-
-func (x *IKEv2TunnelInfo) GetLocalAddress() string {
-	if x != nil {
-		return x.LocalAddress
-	}
-	return ""
-}
-
-func (x *IKEv2TunnelInfo) GetRemoteAddress() string {
-	if x != nil {
-		return x.RemoteAddress
-	}
-	return ""
-}
-
-func (x *IKEv2TunnelInfo) GetIpv4() []string {
-	if x != nil {
-		return x.Ipv4
-	}
-	return nil
-}
-
-func (x *IKEv2TunnelInfo) GetIpv6() []string {
-	if x != nil {
-		return x.Ipv6
-	}
-	return nil
-}
-
-func (x *IKEv2TunnelInfo) GetDns() []string {
-	if x != nil {
-		return x.Dns
-	}
-	return nil
-}
-
-func (x *IKEv2TunnelInfo) GetMtu() uint32 {
-	if x != nil {
-		return x.Mtu
-	}
-	return 0
-}
-
-func (x *IKEv2TunnelInfo) GetConnectedSince() int64 {
-	if x != nil {
-		return x.ConnectedSince
-	}
-	return 0
 }
 
 type NotificationEvent struct {
@@ -8103,7 +8523,7 @@ type NotificationEvent struct {
 
 func (x *NotificationEvent) Reset() {
 	*x = NotificationEvent{}
-	mi := &file_started_service_proto_msgTypes[113]
+	mi := &file_started_service_proto_msgTypes[117]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8115,7 +8535,7 @@ func (x *NotificationEvent) String() string {
 func (*NotificationEvent) ProtoMessage() {}
 
 func (x *NotificationEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_started_service_proto_msgTypes[113]
+	mi := &file_started_service_proto_msgTypes[117]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8128,7 +8548,7 @@ func (x *NotificationEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NotificationEvent.ProtoReflect.Descriptor instead.
 func (*NotificationEvent) Descriptor() ([]byte, []int) {
-	return file_started_service_proto_rawDescGZIP(), []int{113}
+	return file_started_service_proto_rawDescGZIP(), []int{117}
 }
 
 func (x *NotificationEvent) GetEvent() isNotificationEvent_Event {
@@ -8187,7 +8607,7 @@ type Notification struct {
 
 func (x *Notification) Reset() {
 	*x = Notification{}
-	mi := &file_started_service_proto_msgTypes[114]
+	mi := &file_started_service_proto_msgTypes[118]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8199,7 +8619,7 @@ func (x *Notification) String() string {
 func (*Notification) ProtoMessage() {}
 
 func (x *Notification) ProtoReflect() protoreflect.Message {
-	mi := &file_started_service_proto_msgTypes[114]
+	mi := &file_started_service_proto_msgTypes[118]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8212,7 +8632,7 @@ func (x *Notification) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Notification.ProtoReflect.Descriptor instead.
 func (*Notification) Descriptor() ([]byte, []int) {
-	return file_started_service_proto_rawDescGZIP(), []int{114}
+	return file_started_service_proto_rawDescGZIP(), []int{118}
 }
 
 func (x *Notification) GetIdentifier() string {
@@ -8274,7 +8694,7 @@ type NotificationCancel struct {
 
 func (x *NotificationCancel) Reset() {
 	*x = NotificationCancel{}
-	mi := &file_started_service_proto_msgTypes[115]
+	mi := &file_started_service_proto_msgTypes[119]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8286,7 +8706,7 @@ func (x *NotificationCancel) String() string {
 func (*NotificationCancel) ProtoMessage() {}
 
 func (x *NotificationCancel) ProtoReflect() protoreflect.Message {
-	mi := &file_started_service_proto_msgTypes[115]
+	mi := &file_started_service_proto_msgTypes[119]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8299,7 +8719,7 @@ func (x *NotificationCancel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NotificationCancel.ProtoReflect.Descriptor instead.
 func (*NotificationCancel) Descriptor() ([]byte, []int) {
-	return file_started_service_proto_rawDescGZIP(), []int{115}
+	return file_started_service_proto_rawDescGZIP(), []int{119}
 }
 
 func (x *NotificationCancel) GetIdentifier() string {
@@ -8328,7 +8748,7 @@ type RefreshRemoteProvidersRequest struct {
 
 func (x *RefreshRemoteProvidersRequest) Reset() {
 	*x = RefreshRemoteProvidersRequest{}
-	mi := &file_started_service_proto_msgTypes[116]
+	mi := &file_started_service_proto_msgTypes[120]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8340,7 +8760,7 @@ func (x *RefreshRemoteProvidersRequest) String() string {
 func (*RefreshRemoteProvidersRequest) ProtoMessage() {}
 
 func (x *RefreshRemoteProvidersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_started_service_proto_msgTypes[116]
+	mi := &file_started_service_proto_msgTypes[120]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8353,7 +8773,7 @@ func (x *RefreshRemoteProvidersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RefreshRemoteProvidersRequest.ProtoReflect.Descriptor instead.
 func (*RefreshRemoteProvidersRequest) Descriptor() ([]byte, []int) {
-	return file_started_service_proto_rawDescGZIP(), []int{116}
+	return file_started_service_proto_rawDescGZIP(), []int{120}
 }
 
 func (x *RefreshRemoteProvidersRequest) GetTags() []string {
@@ -8386,7 +8806,7 @@ type RemoteProviderRefreshResult struct {
 
 func (x *RemoteProviderRefreshResult) Reset() {
 	*x = RemoteProviderRefreshResult{}
-	mi := &file_started_service_proto_msgTypes[117]
+	mi := &file_started_service_proto_msgTypes[121]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8398,7 +8818,7 @@ func (x *RemoteProviderRefreshResult) String() string {
 func (*RemoteProviderRefreshResult) ProtoMessage() {}
 
 func (x *RemoteProviderRefreshResult) ProtoReflect() protoreflect.Message {
-	mi := &file_started_service_proto_msgTypes[117]
+	mi := &file_started_service_proto_msgTypes[121]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8411,7 +8831,7 @@ func (x *RemoteProviderRefreshResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoteProviderRefreshResult.ProtoReflect.Descriptor instead.
 func (*RemoteProviderRefreshResult) Descriptor() ([]byte, []int) {
-	return file_started_service_proto_rawDescGZIP(), []int{117}
+	return file_started_service_proto_rawDescGZIP(), []int{121}
 }
 
 func (x *RemoteProviderRefreshResult) GetTag() string {
@@ -8474,7 +8894,7 @@ type RemoteProviderRefreshResponse struct {
 
 func (x *RemoteProviderRefreshResponse) Reset() {
 	*x = RemoteProviderRefreshResponse{}
-	mi := &file_started_service_proto_msgTypes[118]
+	mi := &file_started_service_proto_msgTypes[122]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8486,7 +8906,7 @@ func (x *RemoteProviderRefreshResponse) String() string {
 func (*RemoteProviderRefreshResponse) ProtoMessage() {}
 
 func (x *RemoteProviderRefreshResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_started_service_proto_msgTypes[118]
+	mi := &file_started_service_proto_msgTypes[122]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8499,7 +8919,7 @@ func (x *RemoteProviderRefreshResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoteProviderRefreshResponse.ProtoReflect.Descriptor instead.
 func (*RemoteProviderRefreshResponse) Descriptor() ([]byte, []int) {
-	return file_started_service_proto_rawDescGZIP(), []int{118}
+	return file_started_service_proto_rawDescGZIP(), []int{122}
 }
 
 func (x *RemoteProviderRefreshResponse) GetResults() []*RemoteProviderRefreshResult {
@@ -8533,7 +8953,7 @@ type Log_Message struct {
 
 func (x *Log_Message) Reset() {
 	*x = Log_Message{}
-	mi := &file_started_service_proto_msgTypes[119]
+	mi := &file_started_service_proto_msgTypes[123]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8545,7 +8965,7 @@ func (x *Log_Message) String() string {
 func (*Log_Message) ProtoMessage() {}
 
 func (x *Log_Message) ProtoReflect() protoreflect.Message {
-	mi := &file_started_service_proto_msgTypes[119]
+	mi := &file_started_service_proto_msgTypes[123]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9079,27 +9499,15 @@ const file_started_service_proto_rawDesc = "" +
 	"\x04ipv6\x18\x05 \x03(\tR\x04ipv6\x12\x10\n" +
 	"\x03dns\x18\x06 \x03(\tR\x03dns\x12\x10\n" +
 	"\x03mtu\x18\a \x01(\rR\x03mtu\x12&\n" +
-	"\x0econnectedSince\x18\b \x01(\x03R\x0econnectedSince\"\xf1\x01\n" +
+	"\x0econnectedSince\x18\b \x01(\x03R\x0econnectedSince\"\xe9\x01\n" +
 	"\x18OpenConnectAuthChallenge\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06banner\x18\x02 \x01(\tR\x06banner\x12\x18\n" +
 	"\amessage\x18\x03 \x01(\tR\amessage\x12\x14\n" +
-	"\x05error\x18\x04 \x01(\tR\x05error\x121\n" +
-	"\x04form\x18\x05 \x01(\v2\x1b.daemon.OpenConnectAuthFormH\x00R\x04form\x12=\n" +
+	"\x05error\x18\x04 \x01(\tR\x05error\x12)\n" +
+	"\x04form\x18\x05 \x01(\v2\x13.daemon.VPNAuthFormH\x00R\x04form\x12=\n" +
 	"\abrowser\x18\x06 \x01(\v2!.daemon.OpenConnectBrowserRequestH\x00R\abrowserB\v\n" +
-	"\tchallenge\"O\n" +
-	"\x13OpenConnectAuthForm\x128\n" +
-	"\x06fields\x18\x01 \x03(\v2 .daemon.OpenConnectAuthFormFieldR\x06fields\"\xd1\x01\n" +
-	"\x18OpenConnectAuthFormField\x12$\n" +
-	"\rsubmissionKey\x18\x01 \x01(\tR\rsubmissionKey\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
-	"\x05label\x18\x03 \x01(\tR\x05label\x12\x12\n" +
-	"\x04kind\x18\x04 \x01(\tR\x04kind\x12\x14\n" +
-	"\x05value\x18\x05 \x01(\tR\x05value\x12;\n" +
-	"\aoptions\x18\x06 \x03(\v2!.daemon.OpenConnectAuthFormChoiceR\aoptions\"G\n" +
-	"\x19OpenConnectAuthFormChoice\x12\x14\n" +
-	"\x05value\x18\x01 \x01(\tR\x05value\x12\x14\n" +
-	"\x05label\x18\x02 \x01(\tR\x05label\"\x85\x02\n" +
+	"\tchallenge\"\x85\x02\n" +
 	"\x19OpenConnectBrowserRequest\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12\x1a\n" +
 	"\bfinalURL\x18\x02 \x01(\tR\bfinalURL\x12 \n" +
@@ -9107,32 +9515,7 @@ const file_started_service_proto_rawDesc = "" +
 	"\vheaderNames\x18\x04 \x03(\tR\vheaderNames\x120\n" +
 	"\x13callbackURLPrefixes\x18\x05 \x03(\tR\x13callbackURLPrefixes\x12*\n" +
 	"\x10earlyCookieNames\x18\x06 \x03(\tR\x10earlyCookieNames\x12\x18\n" +
-	"\acacheID\x18\a \x01(\tR\acacheID\"D\n" +
-	"\x18OpenConnectBrowserCookie\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value\"F\n" +
-	"\x18OpenConnectBrowserHeader\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
-	"\x06values\x18\x02 \x03(\tR\x06values\"\xa1\x01\n" +
-	"\x1bOpenConnectAuthFormResponse\x12G\n" +
-	"\x06values\x18\x01 \x03(\v2/.daemon.OpenConnectAuthFormResponse.ValuesEntryR\x06values\x1a9\n" +
-	"\vValuesEntry\x12\x10\n" +
-	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xae\x01\n" +
-	"\x18OpenConnectBrowserResult\x12\x1a\n" +
-	"\bfinalURL\x18\x01 \x01(\tR\bfinalURL\x12:\n" +
-	"\acookies\x18\x02 \x03(\v2 .daemon.OpenConnectBrowserCookieR\acookies\x12:\n" +
-	"\aheaders\x18\x03 \x03(\v2 .daemon.OpenConnectBrowserHeaderR\aheaders\"\xec\x01\n" +
-	"!OpenConnectAuthResponseSubmission\x12 \n" +
-	"\vendpointTag\x18\x01 \x01(\tR\vendpointTag\x12 \n" +
-	"\vchallengeID\x18\x02 \x01(\tR\vchallengeID\x129\n" +
-	"\x04form\x18\x03 \x01(\v2#.daemon.OpenConnectAuthFormResponseH\x00R\x04form\x12<\n" +
-	"\abrowser\x18\x04 \x01(\v2 .daemon.OpenConnectBrowserResultH\x00R\abrowserB\n" +
-	"\n" +
-	"\bresponse\"d\n" +
-	"\x1eOpenConnectAuthChallengeCancel\x12 \n" +
-	"\vendpointTag\x18\x01 \x01(\tR\vendpointTag\x12 \n" +
-	"\vchallengeID\x18\x02 \x01(\tR\vchallengeID\"R\n" +
+	"\acacheID\x18\a \x01(\tR\acacheID\"R\n" +
 	"\x13OpenVPNStatusUpdate\x12;\n" +
 	"\tendpoints\x18\x01 \x03(\v2\x1d.daemon.OpenVPNEndpointStatusR\tendpoints\"\xf6\x01\n" +
 	"\x15OpenVPNEndpointStatus\x12 \n" +
@@ -9168,31 +9551,104 @@ const file_started_service_proto_rawDesc = "" +
 	"\vchallengeID\x18\x02 \x01(\tR\vchallengeID\x12\x1a\n" +
 	"\busername\x18\x03 \x01(\tR\busername\x12\x1a\n" +
 	"\bpassword\x18\x04 \x01(\tR\bpassword\x12\x16\n" +
-	"\x06secret\x18\x05 \x01(\tR\x06secret\"\\\n" +
-	"\x16OpenVPNChallengeCancel\x12 \n" +
-	"\vendpointTag\x18\x01 \x01(\tR\vendpointTag\x12 \n" +
-	"\vchallengeID\x18\x02 \x01(\tR\vchallengeID\"N\n" +
-	"\x11IKEv2StatusUpdate\x129\n" +
-	"\tendpoints\x18\x01 \x03(\v2\x1b.daemon.IKEv2EndpointStatusR\tendpoints\"\xd8\x01\n" +
-	"\x13IKEv2EndpointStatus\x12 \n" +
-	"\vendpointTag\x18\x01 \x01(\tR\vendpointTag\x12\x14\n" +
-	"\x05state\x18\x02 \x01(\tR\x05state\x12\x1c\n" +
-	"\tstateText\x18\x03 \x01(\tR\tstateText\x12\x14\n" +
-	"\x05error\x18\x04 \x01(\tR\x05error\x12\x1c\n" +
-	"\tlastError\x18\x05 \x01(\tR\tlastError\x127\n" +
+	"\x06secret\x18\x05 \x01(\tR\x06secret\"J\n" +
+	"\x0fVPNStatusUpdate\x127\n" +
+	"\tendpoints\x18\x01 \x03(\v2\x19.daemon.VPNEndpointStatusR\tendpoints\"\xdc\x02\n" +
+	"\x11VPNEndpointStatus\x12 \n" +
+	"\vendpointTag\x18\x01 \x01(\tR\vendpointTag\x12\"\n" +
+	"\fendpointType\x18\x02 \x01(\tR\fendpointType\x12\"\n" +
+	"\fprotocolName\x18\x03 \x01(\tR\fprotocolName\x12\x14\n" +
+	"\x05state\x18\x04 \x01(\tR\x05state\x12\x1c\n" +
+	"\tstateText\x18\x05 \x01(\tR\tstateText\x12\x14\n" +
+	"\x05error\x18\x06 \x01(\tR\x05error\x12\x1c\n" +
+	"\tlastError\x18\a \x01(\tR\tlastError\x125\n" +
 	"\n" +
-	"tunnelInfo\x18\x06 \x01(\v2\x17.daemon.IKEv2TunnelInfoR\n" +
-	"tunnelInfo\"\x85\x02\n" +
-	"\x0fIKEv2TunnelInfo\x12\x16\n" +
+	"tunnelInfo\x18\b \x01(\v2\x15.daemon.VPNTunnelInfoR\n" +
+	"tunnelInfo\x12>\n" +
+	"\rauthChallenge\x18\t \x01(\v2\x18.daemon.VPNAuthChallengeR\rauthChallenge\"\xed\x02\n" +
+	"\rVPNTunnelInfo\x12\x16\n" +
 	"\x06server\x18\x01 \x01(\tR\x06server\x12\x1c\n" +
-	"\ttransport\x18\x02 \x01(\tR\ttransport\x12\"\n" +
-	"\flocalAddress\x18\x03 \x01(\tR\flocalAddress\x12$\n" +
-	"\rremoteAddress\x18\x04 \x01(\tR\rremoteAddress\x12\x12\n" +
-	"\x04ipv4\x18\x05 \x03(\tR\x04ipv4\x12\x12\n" +
-	"\x04ipv6\x18\x06 \x03(\tR\x04ipv6\x12\x10\n" +
-	"\x03dns\x18\a \x03(\tR\x03dns\x12\x10\n" +
-	"\x03mtu\x18\b \x01(\rR\x03mtu\x12&\n" +
-	"\x0econnectedSince\x18\t \x01(\x03R\x0econnectedSince\"~\n" +
+	"\ttransport\x18\x02 \x01(\tR\ttransport\x12\x18\n" +
+	"\anetwork\x18\x03 \x01(\tR\anetwork\x12\x16\n" +
+	"\x06flavor\x18\x04 \x01(\tR\x06flavor\x12\x16\n" +
+	"\x06cipher\x18\x05 \x01(\tR\x06cipher\x12\x1e\n" +
+	"\n" +
+	"authMethod\x18\x06 \x01(\tR\n" +
+	"authMethod\x12\"\n" +
+	"\flocalAddress\x18\a \x01(\tR\flocalAddress\x12$\n" +
+	"\rremoteAddress\x18\b \x01(\tR\rremoteAddress\x12\x12\n" +
+	"\x04ipv4\x18\t \x03(\tR\x04ipv4\x12\x12\n" +
+	"\x04ipv6\x18\n" +
+	" \x03(\tR\x04ipv6\x12\x10\n" +
+	"\x03dns\x18\v \x03(\tR\x03dns\x12\x10\n" +
+	"\x03mtu\x18\f \x01(\rR\x03mtu\x12&\n" +
+	"\x0econnectedSince\x18\r \x01(\x03R\x0econnectedSince\"\xad\x02\n" +
+	"\x10VPNAuthChallenge\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
+	"\x06banner\x18\x02 \x01(\tR\x06banner\x12\x18\n" +
+	"\amessage\x18\x03 \x01(\tR\amessage\x12\x14\n" +
+	"\x05error\x18\x04 \x01(\tR\x05error\x12)\n" +
+	"\x04form\x18\x05 \x01(\v2\x13.daemon.VPNAuthFormH\x00R\x04form\x125\n" +
+	"\abrowser\x18\x06 \x01(\v2\x19.daemon.VPNBrowserRequestH\x00R\abrowser\x12\x1a\n" +
+	"\aopenURL\x18\a \x01(\tH\x00R\aopenURL\x12\x1a\n" +
+	"\bdeadline\x18\b \x01(\x03R\bdeadline\x12\x1a\n" +
+	"\busername\x18\t \x01(\tR\busernameB\v\n" +
+	"\tchallenge\"?\n" +
+	"\vVPNAuthForm\x120\n" +
+	"\x06fields\x18\x01 \x03(\v2\x18.daemon.VPNAuthFormFieldR\x06fields\"\xc1\x01\n" +
+	"\x10VPNAuthFormField\x12$\n" +
+	"\rsubmissionKey\x18\x01 \x01(\tR\rsubmissionKey\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
+	"\x05label\x18\x03 \x01(\tR\x05label\x12\x12\n" +
+	"\x04kind\x18\x04 \x01(\tR\x04kind\x12\x14\n" +
+	"\x05value\x18\x05 \x01(\tR\x05value\x123\n" +
+	"\aoptions\x18\x06 \x03(\v2\x19.daemon.VPNAuthFormChoiceR\aoptions\"?\n" +
+	"\x11VPNAuthFormChoice\x12\x14\n" +
+	"\x05value\x18\x01 \x01(\tR\x05value\x12\x14\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\"\xf3\x01\n" +
+	"\x11VPNBrowserRequest\x12\x10\n" +
+	"\x03url\x18\x01 \x01(\tR\x03url\x12\x1c\n" +
+	"\tstorageID\x18\x02 \x01(\tR\tstorageID\x128\n" +
+	"\bcallback\x18\x03 \x01(\v2\x1a.daemon.VPNBrowserCallbackH\x00R\bcallback\x125\n" +
+	"\acookies\x18\x04 \x01(\v2\x19.daemon.VPNBrowserCookiesH\x00R\acookies\x125\n" +
+	"\aheaders\x18\x05 \x01(\v2\x19.daemon.VPNBrowserHeadersH\x00R\aheadersB\x06\n" +
+	"\x04mode\"0\n" +
+	"\x12VPNBrowserCallback\x12\x1a\n" +
+	"\bprefixes\x18\x01 \x03(\tR\bprefixes\"e\n" +
+	"\x11VPNBrowserCookies\x12\x1a\n" +
+	"\bfinalURL\x18\x01 \x01(\tR\bfinalURL\x12\x14\n" +
+	"\x05names\x18\x02 \x03(\tR\x05names\x12\x1e\n" +
+	"\n" +
+	"earlyNames\x18\x03 \x03(\tR\n" +
+	"earlyNames\"S\n" +
+	"\x11VPNBrowserHeaders\x12\x1a\n" +
+	"\brequired\x18\x01 \x03(\tR\brequired\x12\"\n" +
+	"\falternatives\x18\x02 \x03(\tR\falternatives\"<\n" +
+	"\x10VPNBrowserCookie\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value\">\n" +
+	"\x10VPNBrowserHeader\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
+	"\x06values\x18\x02 \x03(\tR\x06values\"\x91\x01\n" +
+	"\x13VPNAuthFormResponse\x12?\n" +
+	"\x06values\x18\x01 \x03(\v2'.daemon.VPNAuthFormResponse.ValuesEntryR\x06values\x1a9\n" +
+	"\vValuesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x96\x01\n" +
+	"\x10VPNBrowserResult\x12\x1a\n" +
+	"\bfinalURL\x18\x01 \x01(\tR\bfinalURL\x122\n" +
+	"\acookies\x18\x02 \x03(\v2\x18.daemon.VPNBrowserCookieR\acookies\x122\n" +
+	"\aheaders\x18\x03 \x03(\v2\x18.daemon.VPNBrowserHeaderR\aheaders\"\xd4\x01\n" +
+	"\x19VPNAuthResponseSubmission\x12 \n" +
+	"\vendpointTag\x18\x01 \x01(\tR\vendpointTag\x12 \n" +
+	"\vchallengeID\x18\x02 \x01(\tR\vchallengeID\x121\n" +
+	"\x04form\x18\x03 \x01(\v2\x1b.daemon.VPNAuthFormResponseH\x00R\x04form\x124\n" +
+	"\abrowser\x18\x04 \x01(\v2\x18.daemon.VPNBrowserResultH\x00R\abrowserB\n" +
+	"\n" +
+	"\bresponse\"\\\n" +
+	"\x16VPNAuthChallengeCancel\x12 \n" +
+	"\vendpointTag\x18\x01 \x01(\tR\vendpointTag\x12 \n" +
+	"\vchallengeID\x18\x02 \x01(\tR\vchallengeID\"~\n" +
 	"\x11NotificationEvent\x12*\n" +
 	"\x04send\x18\x01 \x01(\v2\x14.daemon.NotificationH\x00R\x04send\x124\n" +
 	"\x06cancel\x18\x02 \x01(\v2\x1a.daemon.NotificationCancelH\x00R\x06cancelB\a\n" +
@@ -9251,7 +9707,7 @@ const file_started_service_proto_rawDesc = "" +
 	"\x17USB_BACKEND_LINUX_SYSFS\x10\x01\x12\x17\n" +
 	"\x13USB_BACKEND_DYNAMIC\x10\x02\x12\x1c\n" +
 	"\x18USB_BACKEND_DARWIN_IOKIT\x10\x03\x12\x1f\n" +
-	"\x1bUSB_BACKEND_WINDOWS_VBOXUSB\x10\x042\xff\"\n" +
+	"\x1bUSB_BACKEND_WINDOWS_VBOXUSB\x10\x042\x95$\n" +
 	"\x0eStartedService\x127\n" +
 	"\n" +
 	"GetVersion\x12\x16.google.protobuf.Empty\x1a\x0f.daemon.Version\"\x00\x12K\n" +
@@ -9295,13 +9751,15 @@ const file_started_service_proto_rawDesc = "" +
 	"\x17CancelTaildropReceiving\x12&.daemon.CancelTaildropReceivingRequest\x1a\x16.google.protobuf.Empty\"\x00\x12O\n" +
 	"\x11ProvideUSBDevices\x12\x1a.daemon.USBProviderMessage\x1a\x18.daemon.USBServerMessage\"\x00(\x010\x01\x12Y\n" +
 	"\x1aSubscribeUSBIPServerStatus\x12\x16.google.protobuf.Empty\x1a\x1f.daemon.USBIPServerStatusUpdate\"\x000\x01\x12Y\n" +
-	"\x1aSubscribeOpenConnectStatus\x12\x16.google.protobuf.Empty\x1a\x1f.daemon.OpenConnectStatusUpdate\"\x000\x01\x12d\n" +
-	"\x1dSubmitOpenConnectAuthResponse\x12).daemon.OpenConnectAuthResponseSubmission\x1a\x16.google.protobuf.Empty\"\x00\x12b\n" +
-	"\x1eCancelOpenConnectAuthChallenge\x12&.daemon.OpenConnectAuthChallengeCancel\x1a\x16.google.protobuf.Empty\"\x00\x12Q\n" +
+	"\x1aSubscribeOpenConnectStatus\x12\x16.google.protobuf.Empty\x1a\x1f.daemon.OpenConnectStatusUpdate\"\x000\x01\x12\\\n" +
+	"\x1dSubmitOpenConnectAuthResponse\x12!.daemon.VPNAuthResponseSubmission\x1a\x16.google.protobuf.Empty\"\x00\x12Z\n" +
+	"\x1eCancelOpenConnectAuthChallenge\x12\x1e.daemon.VPNAuthChallengeCancel\x1a\x16.google.protobuf.Empty\"\x00\x12Q\n" +
 	"\x16SubscribeOpenVPNStatus\x12\x16.google.protobuf.Empty\x1a\x1b.daemon.OpenVPNStatusUpdate\"\x000\x01\x12^\n" +
 	"\x1eSubmitOpenVPNChallengeResponse\x12\".daemon.OpenVPNChallengeSubmission\x1a\x16.google.protobuf.Empty\"\x00\x12R\n" +
-	"\x16CancelOpenVPNChallenge\x12\x1e.daemon.OpenVPNChallengeCancel\x1a\x16.google.protobuf.Empty\"\x00\x12M\n" +
-	"\x14SubscribeIKEv2Status\x12\x16.google.protobuf.Empty\x1a\x19.daemon.IKEv2StatusUpdate\"\x000\x01\x12O\n" +
+	"\x16CancelOpenVPNChallenge\x12\x1e.daemon.VPNAuthChallengeCancel\x1a\x16.google.protobuf.Empty\"\x00\x12I\n" +
+	"\x12SubscribeVPNStatus\x12\x16.google.protobuf.Empty\x1a\x17.daemon.VPNStatusUpdate\"\x000\x01\x12T\n" +
+	"\x15SubmitVPNAuthResponse\x12!.daemon.VPNAuthResponseSubmission\x1a\x16.google.protobuf.Empty\"\x00\x12R\n" +
+	"\x16CancelVPNAuthChallenge\x12\x1e.daemon.VPNAuthChallengeCancel\x1a\x16.google.protobuf.Empty\"\x00\x12O\n" +
 	"\x16SubscribeNotifications\x12\x16.google.protobuf.Empty\x1a\x19.daemon.NotificationEvent\"\x000\x01\x12M\n" +
 	"\x10DNSHistoryEnable\x12\x1f.daemon.DNSHistoryEnableRequest\x1a\x16.google.protobuf.Empty\"\x00\x12E\n" +
 	"\x11DNSHistoryDisable\x12\x16.google.protobuf.Empty\x1a\x16.google.protobuf.Empty\"\x00\x12T\n" +
@@ -9323,139 +9781,143 @@ func file_started_service_proto_rawDescGZIP() []byte {
 }
 
 var file_started_service_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_started_service_proto_msgTypes = make([]protoimpl.MessageInfo, 121)
+var file_started_service_proto_msgTypes = make([]protoimpl.MessageInfo, 125)
 var file_started_service_proto_goTypes = []any{
-	(LogLevel)(0),                             // 0: daemon.LogLevel
-	(ConnectionEventType)(0),                  // 1: daemon.ConnectionEventType
-	(USBDeviceState)(0),                       // 2: daemon.USBDeviceState
-	(USBBackend)(0),                           // 3: daemon.USBBackend
-	(ServiceStatus_Type)(0),                   // 4: daemon.ServiceStatus.Type
-	(*Version)(nil),                           // 5: daemon.Version
-	(*JSONDocument)(nil),                      // 6: daemon.JSONDocument
-	(*PreviewServiceChangeRequest)(nil),       // 7: daemon.PreviewServiceChangeRequest
-	(*ServiceStatus)(nil),                     // 8: daemon.ServiceStatus
-	(*SubscribeStatusRequest)(nil),            // 9: daemon.SubscribeStatusRequest
-	(*Log)(nil),                               // 10: daemon.Log
-	(*DefaultLogLevel)(nil),                   // 11: daemon.DefaultLogLevel
-	(*Status)(nil),                            // 12: daemon.Status
-	(*Groups)(nil),                            // 13: daemon.Groups
-	(*Group)(nil),                             // 14: daemon.Group
-	(*GroupItem)(nil),                         // 15: daemon.GroupItem
-	(*URLTestRequest)(nil),                    // 16: daemon.URLTestRequest
-	(*SelectOutboundRequest)(nil),             // 17: daemon.SelectOutboundRequest
-	(*SelectOutboundResponse)(nil),            // 18: daemon.SelectOutboundResponse
-	(*SetGroupExpandRequest)(nil),             // 19: daemon.SetGroupExpandRequest
-	(*ClashMode)(nil),                         // 20: daemon.ClashMode
-	(*ClashModeStatus)(nil),                   // 21: daemon.ClashModeStatus
-	(*SubscribeConnectionsRequest)(nil),       // 22: daemon.SubscribeConnectionsRequest
-	(*DNSHistoryEnableRequest)(nil),           // 23: daemon.DNSHistoryEnableRequest
-	(*DNSHistoryQueryRequest)(nil),            // 24: daemon.DNSHistoryQueryRequest
-	(*DNSHistoryQueryResponse)(nil),           // 25: daemon.DNSHistoryQueryResponse
-	(*DNSHistoryStatsResponse)(nil),           // 26: daemon.DNSHistoryStatsResponse
-	(*DNSHistoryTopKRequest)(nil),             // 27: daemon.DNSHistoryTopKRequest
-	(*DNSHistoryTopKResponse)(nil),            // 28: daemon.DNSHistoryTopKResponse
-	(*DNSHistoryClearResponse)(nil),           // 29: daemon.DNSHistoryClearResponse
-	(*ConnectionEvent)(nil),                   // 30: daemon.ConnectionEvent
-	(*ConnectionEvents)(nil),                  // 31: daemon.ConnectionEvents
-	(*Connection)(nil),                        // 32: daemon.Connection
-	(*ProcessInfo)(nil),                       // 33: daemon.ProcessInfo
-	(*CloseConnectionRequest)(nil),            // 34: daemon.CloseConnectionRequest
-	(*DeprecatedWarnings)(nil),                // 35: daemon.DeprecatedWarnings
-	(*DeprecatedWarning)(nil),                 // 36: daemon.DeprecatedWarning
-	(*StartedAt)(nil),                         // 37: daemon.StartedAt
-	(*OutboundList)(nil),                      // 38: daemon.OutboundList
-	(*NetworkQualityTestRequest)(nil),         // 39: daemon.NetworkQualityTestRequest
-	(*NetworkQualityTestProgress)(nil),        // 40: daemon.NetworkQualityTestProgress
-	(*STUNTestRequest)(nil),                   // 41: daemon.STUNTestRequest
-	(*STUNTestProgress)(nil),                  // 42: daemon.STUNTestProgress
-	(*TailscaleStatusUpdate)(nil),             // 43: daemon.TailscaleStatusUpdate
-	(*TailscaleEndpointStatus)(nil),           // 44: daemon.TailscaleEndpointStatus
-	(*TailscaleUserGroup)(nil),                // 45: daemon.TailscaleUserGroup
-	(*TailscalePeer)(nil),                     // 46: daemon.TailscalePeer
-	(*TailscalePingRequest)(nil),              // 47: daemon.TailscalePingRequest
-	(*TailscalePingResponse)(nil),             // 48: daemon.TailscalePingResponse
-	(*SetTailscaleExitNodeRequest)(nil),       // 49: daemon.SetTailscaleExitNodeRequest
-	(*TailscaleLogoutRequest)(nil),            // 50: daemon.TailscaleLogoutRequest
-	(*TailscaleReauthenticateRequest)(nil),    // 51: daemon.TailscaleReauthenticateRequest
-	(*TailscaleCertificateRequest)(nil),       // 52: daemon.TailscaleCertificateRequest
-	(*TailscaleCertificate)(nil),              // 53: daemon.TailscaleCertificate
-	(*TailscaleSSHClientMessage)(nil),         // 54: daemon.TailscaleSSHClientMessage
-	(*TailscaleSSHStart)(nil),                 // 55: daemon.TailscaleSSHStart
-	(*TailscaleSSHInput)(nil),                 // 56: daemon.TailscaleSSHInput
-	(*TailscaleSSHResize)(nil),                // 57: daemon.TailscaleSSHResize
-	(*TailscaleSSHServerMessage)(nil),         // 58: daemon.TailscaleSSHServerMessage
-	(*TailscaleSSHAuthBanner)(nil),            // 59: daemon.TailscaleSSHAuthBanner
-	(*TailscaleSSHReady)(nil),                 // 60: daemon.TailscaleSSHReady
-	(*TailscaleSSHOutput)(nil),                // 61: daemon.TailscaleSSHOutput
-	(*TailscaleSSHExit)(nil),                  // 62: daemon.TailscaleSSHExit
-	(*TailscaleSSHError)(nil),                 // 63: daemon.TailscaleSSHError
-	(*SubscribeTaildropInboxRequest)(nil),     // 64: daemon.SubscribeTaildropInboxRequest
-	(*MarkTaildropInboxReadRequest)(nil),      // 65: daemon.MarkTaildropInboxReadRequest
-	(*TaildropInbox)(nil),                     // 66: daemon.TaildropInbox
-	(*TaildropFile)(nil),                      // 67: daemon.TaildropFile
-	(*TaildropReceivingFile)(nil),             // 68: daemon.TaildropReceivingFile
-	(*TaildropSendClientMessage)(nil),         // 69: daemon.TaildropSendClientMessage
-	(*TaildropSendStart)(nil),                 // 70: daemon.TaildropSendStart
-	(*TaildropOutgoingFile)(nil),              // 71: daemon.TaildropOutgoingFile
-	(*TaildropFileChunk)(nil),                 // 72: daemon.TaildropFileChunk
-	(*TaildropFileDone)(nil),                  // 73: daemon.TaildropFileDone
-	(*TaildropSendServerMessage)(nil),         // 74: daemon.TaildropSendServerMessage
-	(*TaildropSendProgress)(nil),              // 75: daemon.TaildropSendProgress
-	(*DownloadTaildropFileRequest)(nil),       // 76: daemon.DownloadTaildropFileRequest
-	(*DownloadTaildropFileChunk)(nil),         // 77: daemon.DownloadTaildropFileChunk
-	(*DeleteTaildropFileRequest)(nil),         // 78: daemon.DeleteTaildropFileRequest
-	(*CancelTaildropReceivingRequest)(nil),    // 79: daemon.CancelTaildropReceivingRequest
-	(*USBProviderMessage)(nil),                // 80: daemon.USBProviderMessage
-	(*USBServerMessage)(nil),                  // 81: daemon.USBServerMessage
-	(*USBDeviceDescriptor)(nil),               // 82: daemon.USBDeviceDescriptor
-	(*USBDeviceAttach)(nil),                   // 83: daemon.USBDeviceAttach
-	(*USBInterface)(nil),                      // 84: daemon.USBInterface
-	(*USBDeviceDetach)(nil),                   // 85: daemon.USBDeviceDetach
-	(*USBDeviceReady)(nil),                    // 86: daemon.USBDeviceReady
-	(*USBURBRequest)(nil),                     // 87: daemon.USBURBRequest
-	(*USBURBResponse)(nil),                    // 88: daemon.USBURBResponse
-	(*USBIsoPacket)(nil),                      // 89: daemon.USBIsoPacket
-	(*USBEndpointAbort)(nil),                  // 90: daemon.USBEndpointAbort
-	(*USBError)(nil),                          // 91: daemon.USBError
-	(*USBIPServerStatusUpdate)(nil),           // 92: daemon.USBIPServerStatusUpdate
-	(*USBIPServerStatus)(nil),                 // 93: daemon.USBIPServerStatus
-	(*USBSharedDevice)(nil),                   // 94: daemon.USBSharedDevice
-	(*OpenConnectStatusUpdate)(nil),           // 95: daemon.OpenConnectStatusUpdate
-	(*OpenConnectEndpointStatus)(nil),         // 96: daemon.OpenConnectEndpointStatus
-	(*OpenConnectTunnelInfo)(nil),             // 97: daemon.OpenConnectTunnelInfo
-	(*OpenConnectAuthChallenge)(nil),          // 98: daemon.OpenConnectAuthChallenge
-	(*OpenConnectAuthForm)(nil),               // 99: daemon.OpenConnectAuthForm
-	(*OpenConnectAuthFormField)(nil),          // 100: daemon.OpenConnectAuthFormField
-	(*OpenConnectAuthFormChoice)(nil),         // 101: daemon.OpenConnectAuthFormChoice
-	(*OpenConnectBrowserRequest)(nil),         // 102: daemon.OpenConnectBrowserRequest
-	(*OpenConnectBrowserCookie)(nil),          // 103: daemon.OpenConnectBrowserCookie
-	(*OpenConnectBrowserHeader)(nil),          // 104: daemon.OpenConnectBrowserHeader
-	(*OpenConnectAuthFormResponse)(nil),       // 105: daemon.OpenConnectAuthFormResponse
-	(*OpenConnectBrowserResult)(nil),          // 106: daemon.OpenConnectBrowserResult
-	(*OpenConnectAuthResponseSubmission)(nil), // 107: daemon.OpenConnectAuthResponseSubmission
-	(*OpenConnectAuthChallengeCancel)(nil),    // 108: daemon.OpenConnectAuthChallengeCancel
-	(*OpenVPNStatusUpdate)(nil),               // 109: daemon.OpenVPNStatusUpdate
-	(*OpenVPNEndpointStatus)(nil),             // 110: daemon.OpenVPNEndpointStatus
-	(*OpenVPNTunnelInfo)(nil),                 // 111: daemon.OpenVPNTunnelInfo
-	(*OpenVPNChallenge)(nil),                  // 112: daemon.OpenVPNChallenge
-	(*OpenVPNChallengeSubmission)(nil),        // 113: daemon.OpenVPNChallengeSubmission
-	(*OpenVPNChallengeCancel)(nil),            // 114: daemon.OpenVPNChallengeCancel
-	(*IKEv2StatusUpdate)(nil),                 // 115: daemon.IKEv2StatusUpdate
-	(*IKEv2EndpointStatus)(nil),               // 116: daemon.IKEv2EndpointStatus
-	(*IKEv2TunnelInfo)(nil),                   // 117: daemon.IKEv2TunnelInfo
-	(*NotificationEvent)(nil),                 // 118: daemon.NotificationEvent
-	(*Notification)(nil),                      // 119: daemon.Notification
-	(*NotificationCancel)(nil),                // 120: daemon.NotificationCancel
-	(*RefreshRemoteProvidersRequest)(nil),     // 121: daemon.RefreshRemoteProvidersRequest
-	(*RemoteProviderRefreshResult)(nil),       // 122: daemon.RemoteProviderRefreshResult
-	(*RemoteProviderRefreshResponse)(nil),     // 123: daemon.RemoteProviderRefreshResponse
-	(*Log_Message)(nil),                       // 124: daemon.Log.Message
-	nil,                                       // 125: daemon.OpenConnectAuthFormResponse.ValuesEntry
-	(*emptypb.Empty)(nil),                     // 126: google.protobuf.Empty
+	(LogLevel)(0),                          // 0: daemon.LogLevel
+	(ConnectionEventType)(0),               // 1: daemon.ConnectionEventType
+	(USBDeviceState)(0),                    // 2: daemon.USBDeviceState
+	(USBBackend)(0),                        // 3: daemon.USBBackend
+	(ServiceStatus_Type)(0),                // 4: daemon.ServiceStatus.Type
+	(*Version)(nil),                        // 5: daemon.Version
+	(*JSONDocument)(nil),                   // 6: daemon.JSONDocument
+	(*PreviewServiceChangeRequest)(nil),    // 7: daemon.PreviewServiceChangeRequest
+	(*ServiceStatus)(nil),                  // 8: daemon.ServiceStatus
+	(*SubscribeStatusRequest)(nil),         // 9: daemon.SubscribeStatusRequest
+	(*Log)(nil),                            // 10: daemon.Log
+	(*DefaultLogLevel)(nil),                // 11: daemon.DefaultLogLevel
+	(*Status)(nil),                         // 12: daemon.Status
+	(*Groups)(nil),                         // 13: daemon.Groups
+	(*Group)(nil),                          // 14: daemon.Group
+	(*GroupItem)(nil),                      // 15: daemon.GroupItem
+	(*URLTestRequest)(nil),                 // 16: daemon.URLTestRequest
+	(*SelectOutboundRequest)(nil),          // 17: daemon.SelectOutboundRequest
+	(*SelectOutboundResponse)(nil),         // 18: daemon.SelectOutboundResponse
+	(*SetGroupExpandRequest)(nil),          // 19: daemon.SetGroupExpandRequest
+	(*ClashMode)(nil),                      // 20: daemon.ClashMode
+	(*ClashModeStatus)(nil),                // 21: daemon.ClashModeStatus
+	(*SubscribeConnectionsRequest)(nil),    // 22: daemon.SubscribeConnectionsRequest
+	(*DNSHistoryEnableRequest)(nil),        // 23: daemon.DNSHistoryEnableRequest
+	(*DNSHistoryQueryRequest)(nil),         // 24: daemon.DNSHistoryQueryRequest
+	(*DNSHistoryQueryResponse)(nil),        // 25: daemon.DNSHistoryQueryResponse
+	(*DNSHistoryStatsResponse)(nil),        // 26: daemon.DNSHistoryStatsResponse
+	(*DNSHistoryTopKRequest)(nil),          // 27: daemon.DNSHistoryTopKRequest
+	(*DNSHistoryTopKResponse)(nil),         // 28: daemon.DNSHistoryTopKResponse
+	(*DNSHistoryClearResponse)(nil),        // 29: daemon.DNSHistoryClearResponse
+	(*ConnectionEvent)(nil),                // 30: daemon.ConnectionEvent
+	(*ConnectionEvents)(nil),               // 31: daemon.ConnectionEvents
+	(*Connection)(nil),                     // 32: daemon.Connection
+	(*ProcessInfo)(nil),                    // 33: daemon.ProcessInfo
+	(*CloseConnectionRequest)(nil),         // 34: daemon.CloseConnectionRequest
+	(*DeprecatedWarnings)(nil),             // 35: daemon.DeprecatedWarnings
+	(*DeprecatedWarning)(nil),              // 36: daemon.DeprecatedWarning
+	(*StartedAt)(nil),                      // 37: daemon.StartedAt
+	(*OutboundList)(nil),                   // 38: daemon.OutboundList
+	(*NetworkQualityTestRequest)(nil),      // 39: daemon.NetworkQualityTestRequest
+	(*NetworkQualityTestProgress)(nil),     // 40: daemon.NetworkQualityTestProgress
+	(*STUNTestRequest)(nil),                // 41: daemon.STUNTestRequest
+	(*STUNTestProgress)(nil),               // 42: daemon.STUNTestProgress
+	(*TailscaleStatusUpdate)(nil),          // 43: daemon.TailscaleStatusUpdate
+	(*TailscaleEndpointStatus)(nil),        // 44: daemon.TailscaleEndpointStatus
+	(*TailscaleUserGroup)(nil),             // 45: daemon.TailscaleUserGroup
+	(*TailscalePeer)(nil),                  // 46: daemon.TailscalePeer
+	(*TailscalePingRequest)(nil),           // 47: daemon.TailscalePingRequest
+	(*TailscalePingResponse)(nil),          // 48: daemon.TailscalePingResponse
+	(*SetTailscaleExitNodeRequest)(nil),    // 49: daemon.SetTailscaleExitNodeRequest
+	(*TailscaleLogoutRequest)(nil),         // 50: daemon.TailscaleLogoutRequest
+	(*TailscaleReauthenticateRequest)(nil), // 51: daemon.TailscaleReauthenticateRequest
+	(*TailscaleCertificateRequest)(nil),    // 52: daemon.TailscaleCertificateRequest
+	(*TailscaleCertificate)(nil),           // 53: daemon.TailscaleCertificate
+	(*TailscaleSSHClientMessage)(nil),      // 54: daemon.TailscaleSSHClientMessage
+	(*TailscaleSSHStart)(nil),              // 55: daemon.TailscaleSSHStart
+	(*TailscaleSSHInput)(nil),              // 56: daemon.TailscaleSSHInput
+	(*TailscaleSSHResize)(nil),             // 57: daemon.TailscaleSSHResize
+	(*TailscaleSSHServerMessage)(nil),      // 58: daemon.TailscaleSSHServerMessage
+	(*TailscaleSSHAuthBanner)(nil),         // 59: daemon.TailscaleSSHAuthBanner
+	(*TailscaleSSHReady)(nil),              // 60: daemon.TailscaleSSHReady
+	(*TailscaleSSHOutput)(nil),             // 61: daemon.TailscaleSSHOutput
+	(*TailscaleSSHExit)(nil),               // 62: daemon.TailscaleSSHExit
+	(*TailscaleSSHError)(nil),              // 63: daemon.TailscaleSSHError
+	(*SubscribeTaildropInboxRequest)(nil),  // 64: daemon.SubscribeTaildropInboxRequest
+	(*MarkTaildropInboxReadRequest)(nil),   // 65: daemon.MarkTaildropInboxReadRequest
+	(*TaildropInbox)(nil),                  // 66: daemon.TaildropInbox
+	(*TaildropFile)(nil),                   // 67: daemon.TaildropFile
+	(*TaildropReceivingFile)(nil),          // 68: daemon.TaildropReceivingFile
+	(*TaildropSendClientMessage)(nil),      // 69: daemon.TaildropSendClientMessage
+	(*TaildropSendStart)(nil),              // 70: daemon.TaildropSendStart
+	(*TaildropOutgoingFile)(nil),           // 71: daemon.TaildropOutgoingFile
+	(*TaildropFileChunk)(nil),              // 72: daemon.TaildropFileChunk
+	(*TaildropFileDone)(nil),               // 73: daemon.TaildropFileDone
+	(*TaildropSendServerMessage)(nil),      // 74: daemon.TaildropSendServerMessage
+	(*TaildropSendProgress)(nil),           // 75: daemon.TaildropSendProgress
+	(*DownloadTaildropFileRequest)(nil),    // 76: daemon.DownloadTaildropFileRequest
+	(*DownloadTaildropFileChunk)(nil),      // 77: daemon.DownloadTaildropFileChunk
+	(*DeleteTaildropFileRequest)(nil),      // 78: daemon.DeleteTaildropFileRequest
+	(*CancelTaildropReceivingRequest)(nil), // 79: daemon.CancelTaildropReceivingRequest
+	(*USBProviderMessage)(nil),             // 80: daemon.USBProviderMessage
+	(*USBServerMessage)(nil),               // 81: daemon.USBServerMessage
+	(*USBDeviceDescriptor)(nil),            // 82: daemon.USBDeviceDescriptor
+	(*USBDeviceAttach)(nil),                // 83: daemon.USBDeviceAttach
+	(*USBInterface)(nil),                   // 84: daemon.USBInterface
+	(*USBDeviceDetach)(nil),                // 85: daemon.USBDeviceDetach
+	(*USBDeviceReady)(nil),                 // 86: daemon.USBDeviceReady
+	(*USBURBRequest)(nil),                  // 87: daemon.USBURBRequest
+	(*USBURBResponse)(nil),                 // 88: daemon.USBURBResponse
+	(*USBIsoPacket)(nil),                   // 89: daemon.USBIsoPacket
+	(*USBEndpointAbort)(nil),               // 90: daemon.USBEndpointAbort
+	(*USBError)(nil),                       // 91: daemon.USBError
+	(*USBIPServerStatusUpdate)(nil),        // 92: daemon.USBIPServerStatusUpdate
+	(*USBIPServerStatus)(nil),              // 93: daemon.USBIPServerStatus
+	(*USBSharedDevice)(nil),                // 94: daemon.USBSharedDevice
+	(*OpenConnectStatusUpdate)(nil),        // 95: daemon.OpenConnectStatusUpdate
+	(*OpenConnectEndpointStatus)(nil),      // 96: daemon.OpenConnectEndpointStatus
+	(*OpenConnectTunnelInfo)(nil),          // 97: daemon.OpenConnectTunnelInfo
+	(*OpenConnectAuthChallenge)(nil),       // 98: daemon.OpenConnectAuthChallenge
+	(*OpenConnectBrowserRequest)(nil),      // 99: daemon.OpenConnectBrowserRequest
+	(*OpenVPNStatusUpdate)(nil),            // 100: daemon.OpenVPNStatusUpdate
+	(*OpenVPNEndpointStatus)(nil),          // 101: daemon.OpenVPNEndpointStatus
+	(*OpenVPNTunnelInfo)(nil),              // 102: daemon.OpenVPNTunnelInfo
+	(*OpenVPNChallenge)(nil),               // 103: daemon.OpenVPNChallenge
+	(*OpenVPNChallengeSubmission)(nil),     // 104: daemon.OpenVPNChallengeSubmission
+	(*VPNStatusUpdate)(nil),                // 105: daemon.VPNStatusUpdate
+	(*VPNEndpointStatus)(nil),              // 106: daemon.VPNEndpointStatus
+	(*VPNTunnelInfo)(nil),                  // 107: daemon.VPNTunnelInfo
+	(*VPNAuthChallenge)(nil),               // 108: daemon.VPNAuthChallenge
+	(*VPNAuthForm)(nil),                    // 109: daemon.VPNAuthForm
+	(*VPNAuthFormField)(nil),               // 110: daemon.VPNAuthFormField
+	(*VPNAuthFormChoice)(nil),              // 111: daemon.VPNAuthFormChoice
+	(*VPNBrowserRequest)(nil),              // 112: daemon.VPNBrowserRequest
+	(*VPNBrowserCallback)(nil),             // 113: daemon.VPNBrowserCallback
+	(*VPNBrowserCookies)(nil),              // 114: daemon.VPNBrowserCookies
+	(*VPNBrowserHeaders)(nil),              // 115: daemon.VPNBrowserHeaders
+	(*VPNBrowserCookie)(nil),               // 116: daemon.VPNBrowserCookie
+	(*VPNBrowserHeader)(nil),               // 117: daemon.VPNBrowserHeader
+	(*VPNAuthFormResponse)(nil),            // 118: daemon.VPNAuthFormResponse
+	(*VPNBrowserResult)(nil),               // 119: daemon.VPNBrowserResult
+	(*VPNAuthResponseSubmission)(nil),      // 120: daemon.VPNAuthResponseSubmission
+	(*VPNAuthChallengeCancel)(nil),         // 121: daemon.VPNAuthChallengeCancel
+	(*NotificationEvent)(nil),              // 122: daemon.NotificationEvent
+	(*Notification)(nil),                   // 123: daemon.Notification
+	(*NotificationCancel)(nil),             // 124: daemon.NotificationCancel
+	(*RefreshRemoteProvidersRequest)(nil),  // 125: daemon.RefreshRemoteProvidersRequest
+	(*RemoteProviderRefreshResult)(nil),    // 126: daemon.RemoteProviderRefreshResult
+	(*RemoteProviderRefreshResponse)(nil),  // 127: daemon.RemoteProviderRefreshResponse
+	(*Log_Message)(nil),                    // 128: daemon.Log.Message
+	nil,                                    // 129: daemon.VPNAuthFormResponse.ValuesEntry
+	(*emptypb.Empty)(nil),                  // 130: google.protobuf.Empty
 }
 var file_started_service_proto_depIdxs = []int32{
 	4,   // 0: daemon.ServiceStatus.status:type_name -> daemon.ServiceStatus.Type
-	124, // 1: daemon.Log.messages:type_name -> daemon.Log.Message
+	128, // 1: daemon.Log.messages:type_name -> daemon.Log.Message
 	0,   // 2: daemon.Log.defaultLevel:type_name -> daemon.LogLevel
 	0,   // 3: daemon.DefaultLogLevel.level:type_name -> daemon.LogLevel
 	14,  // 4: daemon.Groups.group:type_name -> daemon.Group
@@ -9505,139 +9967,149 @@ var file_started_service_proto_depIdxs = []int32{
 	96,  // 48: daemon.OpenConnectStatusUpdate.endpoints:type_name -> daemon.OpenConnectEndpointStatus
 	98,  // 49: daemon.OpenConnectEndpointStatus.authChallenge:type_name -> daemon.OpenConnectAuthChallenge
 	97,  // 50: daemon.OpenConnectEndpointStatus.tunnelInfo:type_name -> daemon.OpenConnectTunnelInfo
-	99,  // 51: daemon.OpenConnectAuthChallenge.form:type_name -> daemon.OpenConnectAuthForm
-	102, // 52: daemon.OpenConnectAuthChallenge.browser:type_name -> daemon.OpenConnectBrowserRequest
-	100, // 53: daemon.OpenConnectAuthForm.fields:type_name -> daemon.OpenConnectAuthFormField
-	101, // 54: daemon.OpenConnectAuthFormField.options:type_name -> daemon.OpenConnectAuthFormChoice
-	125, // 55: daemon.OpenConnectAuthFormResponse.values:type_name -> daemon.OpenConnectAuthFormResponse.ValuesEntry
-	103, // 56: daemon.OpenConnectBrowserResult.cookies:type_name -> daemon.OpenConnectBrowserCookie
-	104, // 57: daemon.OpenConnectBrowserResult.headers:type_name -> daemon.OpenConnectBrowserHeader
-	105, // 58: daemon.OpenConnectAuthResponseSubmission.form:type_name -> daemon.OpenConnectAuthFormResponse
-	106, // 59: daemon.OpenConnectAuthResponseSubmission.browser:type_name -> daemon.OpenConnectBrowserResult
-	110, // 60: daemon.OpenVPNStatusUpdate.endpoints:type_name -> daemon.OpenVPNEndpointStatus
-	112, // 61: daemon.OpenVPNEndpointStatus.challenge:type_name -> daemon.OpenVPNChallenge
-	111, // 62: daemon.OpenVPNEndpointStatus.tunnelInfo:type_name -> daemon.OpenVPNTunnelInfo
-	116, // 63: daemon.IKEv2StatusUpdate.endpoints:type_name -> daemon.IKEv2EndpointStatus
-	117, // 64: daemon.IKEv2EndpointStatus.tunnelInfo:type_name -> daemon.IKEv2TunnelInfo
-	119, // 65: daemon.NotificationEvent.send:type_name -> daemon.Notification
-	120, // 66: daemon.NotificationEvent.cancel:type_name -> daemon.NotificationCancel
-	122, // 67: daemon.RemoteProviderRefreshResponse.results:type_name -> daemon.RemoteProviderRefreshResult
-	0,   // 68: daemon.Log.Message.level:type_name -> daemon.LogLevel
-	126, // 69: daemon.StartedService.GetVersion:input_type -> google.protobuf.Empty
-	126, // 70: daemon.StartedService.SubscribeServiceStatus:input_type -> google.protobuf.Empty
-	126, // 71: daemon.StartedService.SubscribeLog:input_type -> google.protobuf.Empty
-	126, // 72: daemon.StartedService.GetDefaultLogLevel:input_type -> google.protobuf.Empty
-	126, // 73: daemon.StartedService.ClearLogs:input_type -> google.protobuf.Empty
-	9,   // 74: daemon.StartedService.SubscribeStatus:input_type -> daemon.SubscribeStatusRequest
-	126, // 75: daemon.StartedService.SubscribeGroups:input_type -> google.protobuf.Empty
-	126, // 76: daemon.StartedService.GetClashModeStatus:input_type -> google.protobuf.Empty
-	126, // 77: daemon.StartedService.SubscribeClashMode:input_type -> google.protobuf.Empty
-	20,  // 78: daemon.StartedService.SetClashMode:input_type -> daemon.ClashMode
-	121, // 79: daemon.StartedService.RefreshRemoteProviders:input_type -> daemon.RefreshRemoteProvidersRequest
-	16,  // 80: daemon.StartedService.URLTest:input_type -> daemon.URLTestRequest
-	17,  // 81: daemon.StartedService.SelectOutbound:input_type -> daemon.SelectOutboundRequest
-	19,  // 82: daemon.StartedService.SetGroupExpand:input_type -> daemon.SetGroupExpandRequest
-	22,  // 83: daemon.StartedService.SubscribeConnections:input_type -> daemon.SubscribeConnectionsRequest
-	34,  // 84: daemon.StartedService.CloseConnection:input_type -> daemon.CloseConnectionRequest
-	126, // 85: daemon.StartedService.CloseAllConnections:input_type -> google.protobuf.Empty
-	126, // 86: daemon.StartedService.StopPowerReport:input_type -> google.protobuf.Empty
-	126, // 87: daemon.StartedService.GetDeprecatedWarnings:input_type -> google.protobuf.Empty
-	126, // 88: daemon.StartedService.GetStartedAt:input_type -> google.protobuf.Empty
-	7,   // 89: daemon.StartedService.PreviewServiceChange:input_type -> daemon.PreviewServiceChangeRequest
-	126, // 90: daemon.StartedService.GetLastServiceChange:input_type -> google.protobuf.Empty
-	126, // 91: daemon.StartedService.GetLastConfigRecovery:input_type -> google.protobuf.Empty
-	126, // 92: daemon.StartedService.SubscribeOutbounds:input_type -> google.protobuf.Empty
-	39,  // 93: daemon.StartedService.StartNetworkQualityTest:input_type -> daemon.NetworkQualityTestRequest
-	41,  // 94: daemon.StartedService.StartSTUNTest:input_type -> daemon.STUNTestRequest
-	126, // 95: daemon.StartedService.SubscribeTailscaleStatus:input_type -> google.protobuf.Empty
-	47,  // 96: daemon.StartedService.StartTailscalePing:input_type -> daemon.TailscalePingRequest
-	49,  // 97: daemon.StartedService.SetTailscaleExitNode:input_type -> daemon.SetTailscaleExitNodeRequest
-	50,  // 98: daemon.StartedService.TailscaleLogout:input_type -> daemon.TailscaleLogoutRequest
-	51,  // 99: daemon.StartedService.TailscaleReauthenticate:input_type -> daemon.TailscaleReauthenticateRequest
-	52,  // 100: daemon.StartedService.GetTailscaleCertificate:input_type -> daemon.TailscaleCertificateRequest
-	54,  // 101: daemon.StartedService.StartTailscaleSSHSession:input_type -> daemon.TailscaleSSHClientMessage
-	64,  // 102: daemon.StartedService.SubscribeTaildropInbox:input_type -> daemon.SubscribeTaildropInboxRequest
-	65,  // 103: daemon.StartedService.MarkTaildropInboxRead:input_type -> daemon.MarkTaildropInboxReadRequest
-	69,  // 104: daemon.StartedService.SendTaildropFiles:input_type -> daemon.TaildropSendClientMessage
-	76,  // 105: daemon.StartedService.DownloadTaildropFile:input_type -> daemon.DownloadTaildropFileRequest
-	78,  // 106: daemon.StartedService.DeleteTaildropFile:input_type -> daemon.DeleteTaildropFileRequest
-	79,  // 107: daemon.StartedService.CancelTaildropReceiving:input_type -> daemon.CancelTaildropReceivingRequest
-	80,  // 108: daemon.StartedService.ProvideUSBDevices:input_type -> daemon.USBProviderMessage
-	126, // 109: daemon.StartedService.SubscribeUSBIPServerStatus:input_type -> google.protobuf.Empty
-	126, // 110: daemon.StartedService.SubscribeOpenConnectStatus:input_type -> google.protobuf.Empty
-	107, // 111: daemon.StartedService.SubmitOpenConnectAuthResponse:input_type -> daemon.OpenConnectAuthResponseSubmission
-	108, // 112: daemon.StartedService.CancelOpenConnectAuthChallenge:input_type -> daemon.OpenConnectAuthChallengeCancel
-	126, // 113: daemon.StartedService.SubscribeOpenVPNStatus:input_type -> google.protobuf.Empty
-	113, // 114: daemon.StartedService.SubmitOpenVPNChallengeResponse:input_type -> daemon.OpenVPNChallengeSubmission
-	114, // 115: daemon.StartedService.CancelOpenVPNChallenge:input_type -> daemon.OpenVPNChallengeCancel
-	126, // 116: daemon.StartedService.SubscribeIKEv2Status:input_type -> google.protobuf.Empty
-	126, // 117: daemon.StartedService.SubscribeNotifications:input_type -> google.protobuf.Empty
-	23,  // 118: daemon.StartedService.DNSHistoryEnable:input_type -> daemon.DNSHistoryEnableRequest
-	126, // 119: daemon.StartedService.DNSHistoryDisable:input_type -> google.protobuf.Empty
-	24,  // 120: daemon.StartedService.DNSHistoryQuery:input_type -> daemon.DNSHistoryQueryRequest
-	126, // 121: daemon.StartedService.DNSHistoryStats:input_type -> google.protobuf.Empty
-	27,  // 122: daemon.StartedService.DNSHistoryTopK:input_type -> daemon.DNSHistoryTopKRequest
-	126, // 123: daemon.StartedService.DNSHistoryClear:input_type -> google.protobuf.Empty
-	5,   // 124: daemon.StartedService.GetVersion:output_type -> daemon.Version
-	8,   // 125: daemon.StartedService.SubscribeServiceStatus:output_type -> daemon.ServiceStatus
-	10,  // 126: daemon.StartedService.SubscribeLog:output_type -> daemon.Log
-	11,  // 127: daemon.StartedService.GetDefaultLogLevel:output_type -> daemon.DefaultLogLevel
-	126, // 128: daemon.StartedService.ClearLogs:output_type -> google.protobuf.Empty
-	12,  // 129: daemon.StartedService.SubscribeStatus:output_type -> daemon.Status
-	13,  // 130: daemon.StartedService.SubscribeGroups:output_type -> daemon.Groups
-	21,  // 131: daemon.StartedService.GetClashModeStatus:output_type -> daemon.ClashModeStatus
-	20,  // 132: daemon.StartedService.SubscribeClashMode:output_type -> daemon.ClashMode
-	126, // 133: daemon.StartedService.SetClashMode:output_type -> google.protobuf.Empty
-	123, // 134: daemon.StartedService.RefreshRemoteProviders:output_type -> daemon.RemoteProviderRefreshResponse
-	126, // 135: daemon.StartedService.URLTest:output_type -> google.protobuf.Empty
-	18,  // 136: daemon.StartedService.SelectOutbound:output_type -> daemon.SelectOutboundResponse
-	126, // 137: daemon.StartedService.SetGroupExpand:output_type -> google.protobuf.Empty
-	31,  // 138: daemon.StartedService.SubscribeConnections:output_type -> daemon.ConnectionEvents
-	126, // 139: daemon.StartedService.CloseConnection:output_type -> google.protobuf.Empty
-	126, // 140: daemon.StartedService.CloseAllConnections:output_type -> google.protobuf.Empty
-	126, // 141: daemon.StartedService.StopPowerReport:output_type -> google.protobuf.Empty
-	35,  // 142: daemon.StartedService.GetDeprecatedWarnings:output_type -> daemon.DeprecatedWarnings
-	37,  // 143: daemon.StartedService.GetStartedAt:output_type -> daemon.StartedAt
-	6,   // 144: daemon.StartedService.PreviewServiceChange:output_type -> daemon.JSONDocument
-	6,   // 145: daemon.StartedService.GetLastServiceChange:output_type -> daemon.JSONDocument
-	6,   // 146: daemon.StartedService.GetLastConfigRecovery:output_type -> daemon.JSONDocument
-	38,  // 147: daemon.StartedService.SubscribeOutbounds:output_type -> daemon.OutboundList
-	40,  // 148: daemon.StartedService.StartNetworkQualityTest:output_type -> daemon.NetworkQualityTestProgress
-	42,  // 149: daemon.StartedService.StartSTUNTest:output_type -> daemon.STUNTestProgress
-	43,  // 150: daemon.StartedService.SubscribeTailscaleStatus:output_type -> daemon.TailscaleStatusUpdate
-	48,  // 151: daemon.StartedService.StartTailscalePing:output_type -> daemon.TailscalePingResponse
-	126, // 152: daemon.StartedService.SetTailscaleExitNode:output_type -> google.protobuf.Empty
-	126, // 153: daemon.StartedService.TailscaleLogout:output_type -> google.protobuf.Empty
-	126, // 154: daemon.StartedService.TailscaleReauthenticate:output_type -> google.protobuf.Empty
-	53,  // 155: daemon.StartedService.GetTailscaleCertificate:output_type -> daemon.TailscaleCertificate
-	58,  // 156: daemon.StartedService.StartTailscaleSSHSession:output_type -> daemon.TailscaleSSHServerMessage
-	66,  // 157: daemon.StartedService.SubscribeTaildropInbox:output_type -> daemon.TaildropInbox
-	126, // 158: daemon.StartedService.MarkTaildropInboxRead:output_type -> google.protobuf.Empty
-	74,  // 159: daemon.StartedService.SendTaildropFiles:output_type -> daemon.TaildropSendServerMessage
-	77,  // 160: daemon.StartedService.DownloadTaildropFile:output_type -> daemon.DownloadTaildropFileChunk
-	126, // 161: daemon.StartedService.DeleteTaildropFile:output_type -> google.protobuf.Empty
-	126, // 162: daemon.StartedService.CancelTaildropReceiving:output_type -> google.protobuf.Empty
-	81,  // 163: daemon.StartedService.ProvideUSBDevices:output_type -> daemon.USBServerMessage
-	92,  // 164: daemon.StartedService.SubscribeUSBIPServerStatus:output_type -> daemon.USBIPServerStatusUpdate
-	95,  // 165: daemon.StartedService.SubscribeOpenConnectStatus:output_type -> daemon.OpenConnectStatusUpdate
-	126, // 166: daemon.StartedService.SubmitOpenConnectAuthResponse:output_type -> google.protobuf.Empty
-	126, // 167: daemon.StartedService.CancelOpenConnectAuthChallenge:output_type -> google.protobuf.Empty
-	109, // 168: daemon.StartedService.SubscribeOpenVPNStatus:output_type -> daemon.OpenVPNStatusUpdate
-	126, // 169: daemon.StartedService.SubmitOpenVPNChallengeResponse:output_type -> google.protobuf.Empty
-	126, // 170: daemon.StartedService.CancelOpenVPNChallenge:output_type -> google.protobuf.Empty
-	115, // 171: daemon.StartedService.SubscribeIKEv2Status:output_type -> daemon.IKEv2StatusUpdate
-	118, // 172: daemon.StartedService.SubscribeNotifications:output_type -> daemon.NotificationEvent
-	126, // 173: daemon.StartedService.DNSHistoryEnable:output_type -> google.protobuf.Empty
-	126, // 174: daemon.StartedService.DNSHistoryDisable:output_type -> google.protobuf.Empty
-	25,  // 175: daemon.StartedService.DNSHistoryQuery:output_type -> daemon.DNSHistoryQueryResponse
-	26,  // 176: daemon.StartedService.DNSHistoryStats:output_type -> daemon.DNSHistoryStatsResponse
-	28,  // 177: daemon.StartedService.DNSHistoryTopK:output_type -> daemon.DNSHistoryTopKResponse
-	29,  // 178: daemon.StartedService.DNSHistoryClear:output_type -> daemon.DNSHistoryClearResponse
-	124, // [124:179] is the sub-list for method output_type
-	69,  // [69:124] is the sub-list for method input_type
-	69,  // [69:69] is the sub-list for extension type_name
-	69,  // [69:69] is the sub-list for extension extendee
-	0,   // [0:69] is the sub-list for field type_name
+	109, // 51: daemon.OpenConnectAuthChallenge.form:type_name -> daemon.VPNAuthForm
+	99,  // 52: daemon.OpenConnectAuthChallenge.browser:type_name -> daemon.OpenConnectBrowserRequest
+	101, // 53: daemon.OpenVPNStatusUpdate.endpoints:type_name -> daemon.OpenVPNEndpointStatus
+	103, // 54: daemon.OpenVPNEndpointStatus.challenge:type_name -> daemon.OpenVPNChallenge
+	102, // 55: daemon.OpenVPNEndpointStatus.tunnelInfo:type_name -> daemon.OpenVPNTunnelInfo
+	106, // 56: daemon.VPNStatusUpdate.endpoints:type_name -> daemon.VPNEndpointStatus
+	107, // 57: daemon.VPNEndpointStatus.tunnelInfo:type_name -> daemon.VPNTunnelInfo
+	108, // 58: daemon.VPNEndpointStatus.authChallenge:type_name -> daemon.VPNAuthChallenge
+	109, // 59: daemon.VPNAuthChallenge.form:type_name -> daemon.VPNAuthForm
+	112, // 60: daemon.VPNAuthChallenge.browser:type_name -> daemon.VPNBrowserRequest
+	110, // 61: daemon.VPNAuthForm.fields:type_name -> daemon.VPNAuthFormField
+	111, // 62: daemon.VPNAuthFormField.options:type_name -> daemon.VPNAuthFormChoice
+	113, // 63: daemon.VPNBrowserRequest.callback:type_name -> daemon.VPNBrowserCallback
+	114, // 64: daemon.VPNBrowserRequest.cookies:type_name -> daemon.VPNBrowserCookies
+	115, // 65: daemon.VPNBrowserRequest.headers:type_name -> daemon.VPNBrowserHeaders
+	129, // 66: daemon.VPNAuthFormResponse.values:type_name -> daemon.VPNAuthFormResponse.ValuesEntry
+	116, // 67: daemon.VPNBrowserResult.cookies:type_name -> daemon.VPNBrowserCookie
+	117, // 68: daemon.VPNBrowserResult.headers:type_name -> daemon.VPNBrowserHeader
+	118, // 69: daemon.VPNAuthResponseSubmission.form:type_name -> daemon.VPNAuthFormResponse
+	119, // 70: daemon.VPNAuthResponseSubmission.browser:type_name -> daemon.VPNBrowserResult
+	123, // 71: daemon.NotificationEvent.send:type_name -> daemon.Notification
+	124, // 72: daemon.NotificationEvent.cancel:type_name -> daemon.NotificationCancel
+	126, // 73: daemon.RemoteProviderRefreshResponse.results:type_name -> daemon.RemoteProviderRefreshResult
+	0,   // 74: daemon.Log.Message.level:type_name -> daemon.LogLevel
+	130, // 75: daemon.StartedService.GetVersion:input_type -> google.protobuf.Empty
+	130, // 76: daemon.StartedService.SubscribeServiceStatus:input_type -> google.protobuf.Empty
+	130, // 77: daemon.StartedService.SubscribeLog:input_type -> google.protobuf.Empty
+	130, // 78: daemon.StartedService.GetDefaultLogLevel:input_type -> google.protobuf.Empty
+	130, // 79: daemon.StartedService.ClearLogs:input_type -> google.protobuf.Empty
+	9,   // 80: daemon.StartedService.SubscribeStatus:input_type -> daemon.SubscribeStatusRequest
+	130, // 81: daemon.StartedService.SubscribeGroups:input_type -> google.protobuf.Empty
+	130, // 82: daemon.StartedService.GetClashModeStatus:input_type -> google.protobuf.Empty
+	130, // 83: daemon.StartedService.SubscribeClashMode:input_type -> google.protobuf.Empty
+	20,  // 84: daemon.StartedService.SetClashMode:input_type -> daemon.ClashMode
+	125, // 85: daemon.StartedService.RefreshRemoteProviders:input_type -> daemon.RefreshRemoteProvidersRequest
+	16,  // 86: daemon.StartedService.URLTest:input_type -> daemon.URLTestRequest
+	17,  // 87: daemon.StartedService.SelectOutbound:input_type -> daemon.SelectOutboundRequest
+	19,  // 88: daemon.StartedService.SetGroupExpand:input_type -> daemon.SetGroupExpandRequest
+	22,  // 89: daemon.StartedService.SubscribeConnections:input_type -> daemon.SubscribeConnectionsRequest
+	34,  // 90: daemon.StartedService.CloseConnection:input_type -> daemon.CloseConnectionRequest
+	130, // 91: daemon.StartedService.CloseAllConnections:input_type -> google.protobuf.Empty
+	130, // 92: daemon.StartedService.StopPowerReport:input_type -> google.protobuf.Empty
+	130, // 93: daemon.StartedService.GetDeprecatedWarnings:input_type -> google.protobuf.Empty
+	130, // 94: daemon.StartedService.GetStartedAt:input_type -> google.protobuf.Empty
+	7,   // 95: daemon.StartedService.PreviewServiceChange:input_type -> daemon.PreviewServiceChangeRequest
+	130, // 96: daemon.StartedService.GetLastServiceChange:input_type -> google.protobuf.Empty
+	130, // 97: daemon.StartedService.GetLastConfigRecovery:input_type -> google.protobuf.Empty
+	130, // 98: daemon.StartedService.SubscribeOutbounds:input_type -> google.protobuf.Empty
+	39,  // 99: daemon.StartedService.StartNetworkQualityTest:input_type -> daemon.NetworkQualityTestRequest
+	41,  // 100: daemon.StartedService.StartSTUNTest:input_type -> daemon.STUNTestRequest
+	130, // 101: daemon.StartedService.SubscribeTailscaleStatus:input_type -> google.protobuf.Empty
+	47,  // 102: daemon.StartedService.StartTailscalePing:input_type -> daemon.TailscalePingRequest
+	49,  // 103: daemon.StartedService.SetTailscaleExitNode:input_type -> daemon.SetTailscaleExitNodeRequest
+	50,  // 104: daemon.StartedService.TailscaleLogout:input_type -> daemon.TailscaleLogoutRequest
+	51,  // 105: daemon.StartedService.TailscaleReauthenticate:input_type -> daemon.TailscaleReauthenticateRequest
+	52,  // 106: daemon.StartedService.GetTailscaleCertificate:input_type -> daemon.TailscaleCertificateRequest
+	54,  // 107: daemon.StartedService.StartTailscaleSSHSession:input_type -> daemon.TailscaleSSHClientMessage
+	64,  // 108: daemon.StartedService.SubscribeTaildropInbox:input_type -> daemon.SubscribeTaildropInboxRequest
+	65,  // 109: daemon.StartedService.MarkTaildropInboxRead:input_type -> daemon.MarkTaildropInboxReadRequest
+	69,  // 110: daemon.StartedService.SendTaildropFiles:input_type -> daemon.TaildropSendClientMessage
+	76,  // 111: daemon.StartedService.DownloadTaildropFile:input_type -> daemon.DownloadTaildropFileRequest
+	78,  // 112: daemon.StartedService.DeleteTaildropFile:input_type -> daemon.DeleteTaildropFileRequest
+	79,  // 113: daemon.StartedService.CancelTaildropReceiving:input_type -> daemon.CancelTaildropReceivingRequest
+	80,  // 114: daemon.StartedService.ProvideUSBDevices:input_type -> daemon.USBProviderMessage
+	130, // 115: daemon.StartedService.SubscribeUSBIPServerStatus:input_type -> google.protobuf.Empty
+	130, // 116: daemon.StartedService.SubscribeOpenConnectStatus:input_type -> google.protobuf.Empty
+	120, // 117: daemon.StartedService.SubmitOpenConnectAuthResponse:input_type -> daemon.VPNAuthResponseSubmission
+	121, // 118: daemon.StartedService.CancelOpenConnectAuthChallenge:input_type -> daemon.VPNAuthChallengeCancel
+	130, // 119: daemon.StartedService.SubscribeOpenVPNStatus:input_type -> google.protobuf.Empty
+	104, // 120: daemon.StartedService.SubmitOpenVPNChallengeResponse:input_type -> daemon.OpenVPNChallengeSubmission
+	121, // 121: daemon.StartedService.CancelOpenVPNChallenge:input_type -> daemon.VPNAuthChallengeCancel
+	130, // 122: daemon.StartedService.SubscribeVPNStatus:input_type -> google.protobuf.Empty
+	120, // 123: daemon.StartedService.SubmitVPNAuthResponse:input_type -> daemon.VPNAuthResponseSubmission
+	121, // 124: daemon.StartedService.CancelVPNAuthChallenge:input_type -> daemon.VPNAuthChallengeCancel
+	130, // 125: daemon.StartedService.SubscribeNotifications:input_type -> google.protobuf.Empty
+	23,  // 126: daemon.StartedService.DNSHistoryEnable:input_type -> daemon.DNSHistoryEnableRequest
+	130, // 127: daemon.StartedService.DNSHistoryDisable:input_type -> google.protobuf.Empty
+	24,  // 128: daemon.StartedService.DNSHistoryQuery:input_type -> daemon.DNSHistoryQueryRequest
+	130, // 129: daemon.StartedService.DNSHistoryStats:input_type -> google.protobuf.Empty
+	27,  // 130: daemon.StartedService.DNSHistoryTopK:input_type -> daemon.DNSHistoryTopKRequest
+	130, // 131: daemon.StartedService.DNSHistoryClear:input_type -> google.protobuf.Empty
+	5,   // 132: daemon.StartedService.GetVersion:output_type -> daemon.Version
+	8,   // 133: daemon.StartedService.SubscribeServiceStatus:output_type -> daemon.ServiceStatus
+	10,  // 134: daemon.StartedService.SubscribeLog:output_type -> daemon.Log
+	11,  // 135: daemon.StartedService.GetDefaultLogLevel:output_type -> daemon.DefaultLogLevel
+	130, // 136: daemon.StartedService.ClearLogs:output_type -> google.protobuf.Empty
+	12,  // 137: daemon.StartedService.SubscribeStatus:output_type -> daemon.Status
+	13,  // 138: daemon.StartedService.SubscribeGroups:output_type -> daemon.Groups
+	21,  // 139: daemon.StartedService.GetClashModeStatus:output_type -> daemon.ClashModeStatus
+	20,  // 140: daemon.StartedService.SubscribeClashMode:output_type -> daemon.ClashMode
+	130, // 141: daemon.StartedService.SetClashMode:output_type -> google.protobuf.Empty
+	127, // 142: daemon.StartedService.RefreshRemoteProviders:output_type -> daemon.RemoteProviderRefreshResponse
+	130, // 143: daemon.StartedService.URLTest:output_type -> google.protobuf.Empty
+	18,  // 144: daemon.StartedService.SelectOutbound:output_type -> daemon.SelectOutboundResponse
+	130, // 145: daemon.StartedService.SetGroupExpand:output_type -> google.protobuf.Empty
+	31,  // 146: daemon.StartedService.SubscribeConnections:output_type -> daemon.ConnectionEvents
+	130, // 147: daemon.StartedService.CloseConnection:output_type -> google.protobuf.Empty
+	130, // 148: daemon.StartedService.CloseAllConnections:output_type -> google.protobuf.Empty
+	130, // 149: daemon.StartedService.StopPowerReport:output_type -> google.protobuf.Empty
+	35,  // 150: daemon.StartedService.GetDeprecatedWarnings:output_type -> daemon.DeprecatedWarnings
+	37,  // 151: daemon.StartedService.GetStartedAt:output_type -> daemon.StartedAt
+	6,   // 152: daemon.StartedService.PreviewServiceChange:output_type -> daemon.JSONDocument
+	6,   // 153: daemon.StartedService.GetLastServiceChange:output_type -> daemon.JSONDocument
+	6,   // 154: daemon.StartedService.GetLastConfigRecovery:output_type -> daemon.JSONDocument
+	38,  // 155: daemon.StartedService.SubscribeOutbounds:output_type -> daemon.OutboundList
+	40,  // 156: daemon.StartedService.StartNetworkQualityTest:output_type -> daemon.NetworkQualityTestProgress
+	42,  // 157: daemon.StartedService.StartSTUNTest:output_type -> daemon.STUNTestProgress
+	43,  // 158: daemon.StartedService.SubscribeTailscaleStatus:output_type -> daemon.TailscaleStatusUpdate
+	48,  // 159: daemon.StartedService.StartTailscalePing:output_type -> daemon.TailscalePingResponse
+	130, // 160: daemon.StartedService.SetTailscaleExitNode:output_type -> google.protobuf.Empty
+	130, // 161: daemon.StartedService.TailscaleLogout:output_type -> google.protobuf.Empty
+	130, // 162: daemon.StartedService.TailscaleReauthenticate:output_type -> google.protobuf.Empty
+	53,  // 163: daemon.StartedService.GetTailscaleCertificate:output_type -> daemon.TailscaleCertificate
+	58,  // 164: daemon.StartedService.StartTailscaleSSHSession:output_type -> daemon.TailscaleSSHServerMessage
+	66,  // 165: daemon.StartedService.SubscribeTaildropInbox:output_type -> daemon.TaildropInbox
+	130, // 166: daemon.StartedService.MarkTaildropInboxRead:output_type -> google.protobuf.Empty
+	74,  // 167: daemon.StartedService.SendTaildropFiles:output_type -> daemon.TaildropSendServerMessage
+	77,  // 168: daemon.StartedService.DownloadTaildropFile:output_type -> daemon.DownloadTaildropFileChunk
+	130, // 169: daemon.StartedService.DeleteTaildropFile:output_type -> google.protobuf.Empty
+	130, // 170: daemon.StartedService.CancelTaildropReceiving:output_type -> google.protobuf.Empty
+	81,  // 171: daemon.StartedService.ProvideUSBDevices:output_type -> daemon.USBServerMessage
+	92,  // 172: daemon.StartedService.SubscribeUSBIPServerStatus:output_type -> daemon.USBIPServerStatusUpdate
+	95,  // 173: daemon.StartedService.SubscribeOpenConnectStatus:output_type -> daemon.OpenConnectStatusUpdate
+	130, // 174: daemon.StartedService.SubmitOpenConnectAuthResponse:output_type -> google.protobuf.Empty
+	130, // 175: daemon.StartedService.CancelOpenConnectAuthChallenge:output_type -> google.protobuf.Empty
+	100, // 176: daemon.StartedService.SubscribeOpenVPNStatus:output_type -> daemon.OpenVPNStatusUpdate
+	130, // 177: daemon.StartedService.SubmitOpenVPNChallengeResponse:output_type -> google.protobuf.Empty
+	130, // 178: daemon.StartedService.CancelOpenVPNChallenge:output_type -> google.protobuf.Empty
+	105, // 179: daemon.StartedService.SubscribeVPNStatus:output_type -> daemon.VPNStatusUpdate
+	130, // 180: daemon.StartedService.SubmitVPNAuthResponse:output_type -> google.protobuf.Empty
+	130, // 181: daemon.StartedService.CancelVPNAuthChallenge:output_type -> google.protobuf.Empty
+	122, // 182: daemon.StartedService.SubscribeNotifications:output_type -> daemon.NotificationEvent
+	130, // 183: daemon.StartedService.DNSHistoryEnable:output_type -> google.protobuf.Empty
+	130, // 184: daemon.StartedService.DNSHistoryDisable:output_type -> google.protobuf.Empty
+	25,  // 185: daemon.StartedService.DNSHistoryQuery:output_type -> daemon.DNSHistoryQueryResponse
+	26,  // 186: daemon.StartedService.DNSHistoryStats:output_type -> daemon.DNSHistoryStatsResponse
+	28,  // 187: daemon.StartedService.DNSHistoryTopK:output_type -> daemon.DNSHistoryTopKResponse
+	29,  // 188: daemon.StartedService.DNSHistoryClear:output_type -> daemon.DNSHistoryClearResponse
+	132, // [132:189] is the sub-list for method output_type
+	75,  // [75:132] is the sub-list for method input_type
+	75,  // [75:75] is the sub-list for extension type_name
+	75,  // [75:75] is the sub-list for extension extendee
+	0,   // [0:75] is the sub-list for field type_name
 }
 
 func init() { file_started_service_proto_init() }
@@ -9682,11 +10154,21 @@ func file_started_service_proto_init() {
 		(*OpenConnectAuthChallenge_Form)(nil),
 		(*OpenConnectAuthChallenge_Browser)(nil),
 	}
-	file_started_service_proto_msgTypes[102].OneofWrappers = []any{
-		(*OpenConnectAuthResponseSubmission_Form)(nil),
-		(*OpenConnectAuthResponseSubmission_Browser)(nil),
+	file_started_service_proto_msgTypes[103].OneofWrappers = []any{
+		(*VPNAuthChallenge_Form)(nil),
+		(*VPNAuthChallenge_Browser)(nil),
+		(*VPNAuthChallenge_OpenURL)(nil),
 	}
-	file_started_service_proto_msgTypes[113].OneofWrappers = []any{
+	file_started_service_proto_msgTypes[107].OneofWrappers = []any{
+		(*VPNBrowserRequest_Callback)(nil),
+		(*VPNBrowserRequest_Cookies)(nil),
+		(*VPNBrowserRequest_Headers)(nil),
+	}
+	file_started_service_proto_msgTypes[115].OneofWrappers = []any{
+		(*VPNAuthResponseSubmission_Form)(nil),
+		(*VPNAuthResponseSubmission_Browser)(nil),
+	}
+	file_started_service_proto_msgTypes[117].OneofWrappers = []any{
 		(*NotificationEvent_Send)(nil),
 		(*NotificationEvent_Cancel)(nil),
 	}
@@ -9696,7 +10178,7 @@ func file_started_service_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_started_service_proto_rawDesc), len(file_started_service_proto_rawDesc)),
 			NumEnums:      5,
-			NumMessages:   121,
+			NumMessages:   125,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -521,6 +521,19 @@ func (d *deferredDevice) PortMTU() uint32 {
 	return d.mtu
 }
 
+// IsLocalAddress reports whether the address belongs to the configuration this facade holds.
+// Same predicate as stackDevice.IsLocalAddress (address prefix base equals the queried address).
+func (d *deferredDevice) IsLocalAddress(address netip.Addr) bool {
+	d.access.Lock()
+	defer d.access.Unlock()
+	for _, prefix := range d.configuration.Address {
+		if prefix.Addr() == address {
+			return true
+		}
+	}
+	return false
+}
+
 // UpstreamPort reports the inner stack, or nil before one has been built.
 //
 // nil is the honest answer: there is no stack to hand out, and returning the facade itself would make

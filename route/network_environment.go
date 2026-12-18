@@ -42,6 +42,12 @@ func (r *NetworkManager) NetworkEnvironment() uint64 {
 // reset is the correct form here. updateInterface, which DOES hold the lock, does not come through
 // this function: it recomputes and establishes the boundary itself, inline, under the lock it
 // already has.
+func (r *NetworkManager) GatewayMACAddresses() []string {
+	r.stateAccess.RLock()
+	defer r.stateAccess.RUnlock()
+	return r.gatewayMACAddresses
+}
+
 func (r *NetworkManager) postUpdateNetworkEnvironment() {
 	// `closed` is armed FIRST during teardown, before the monitor's callback is unregistered (see
 	// StartStatePostStart), because unregistering is not a delivery barrier: sing-tun's emit
@@ -237,10 +243,8 @@ func (r *NetworkManager) recomputeNetworkEnvironmentAdopting(claimed transitionT
 		gateways = common.Uniq(gateways)
 		slices.SortFunc(gateways, netip.Addr.Compare)
 		gatewayStrings = common.Map(gateways, netip.Addr.String)
-		wifiState := r.WIFIState()
-		if wifiState.SSID != "" {
-			wifiSSID = wifiState.SSID
-		} else if len(gateways) > 0 {
+		wifiSSID = r.WIFIState().SSID
+		if len(gateways) > 0 {
 			hardwareAddresses := systemNeighborHardwareAddresses(defaultInterface.Interface.Index, gateways)
 			for _, gateway := range gateways {
 				hardwareAddress := hardwareAddresses[gateway]
@@ -256,8 +260,7 @@ func (r *NetworkManager) recomputeNetworkEnvironmentAdopting(claimed transitionT
 	}
 	if wifiSSID != "" {
 		options = append(options, "ssid "+wifiSSID)
-	}
-	if len(hardwareStrings) > 0 {
+	} else if len(hardwareStrings) > 0 {
 		options = append(options, "gateway_mac "+formatEnvironmentValues(hardwareStrings))
 	}
 	var environmentHash uint64
@@ -291,6 +294,7 @@ func (r *NetworkManager) recomputeNetworkEnvironmentAdopting(claimed transitionT
 	// for as long as the network lasted.
 	capability := r.localFamilyCapability()
 	changed := environmentHash != r.networkEnvironment
+	r.gatewayMACAddresses = hardwareStrings
 	if !changed {
 		// Same network, possibly different addressing. The epoch does not move, so the capability may
 		// be stored directly: there is no claim for it to be ordered against.

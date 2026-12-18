@@ -12,6 +12,7 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/listener"
+	"github.com/sagernet/sing-box/common/sourceaddr"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/service/powerreport"
@@ -257,13 +258,42 @@ func NewDefault(ctx context.Context, options option.DialerOptions) (*DefaultDial
 		dialer.Control = control.Append(dialer.Control, control.DisableUDPFragment())
 		listenConfig.Control = control.Append(listenConfig.Control, control.DisableUDPFragment())
 	}
+	bind4 := option.BindAddress{}
+	if options.Inet4BindAddress != nil {
+		bind4 = *options.Inet4BindAddress
+	}
+	bind6 := option.BindAddress{}
+	if options.Inet6BindAddress != nil {
+		bind6 = *options.Inet6BindAddress
+	}
+	if bind4.Addr.Is6() || bind4.Prefix.Addr().Is6() {
+		return nil, E.New("inet4_bind_address requires an IPv4 address or prefix")
+	}
+	if bind6.Addr.Unmap().Is4() || bind6.Prefix.Addr().Unmap().Is4() {
+		return nil, E.New("inet6_bind_address requires an IPv6 address or prefix")
+	}
+	var sourceAddresses *sourceaddr.Table
+	if bind4.Prefix.IsValid() || bind6.Prefix.IsValid() {
+		if networkManager != nil && options.NetNs == "" {
+			sourceAddresses = networkManager.SourceAddresses()
+		} else {
+			sourceAddresses = new(sourceaddr.Table)
+		}
+	}
 	var (
 		dialer4    = dialer
 		udpDialer4 = dialer
 		udpAddr4   string
 	)
-	if options.Inet4BindAddress != nil {
-		bindAddr := options.Inet4BindAddress.Build(netip.IPv4Unspecified())
+	if bind4.Addr.IsValid() || bind4.Prefix.IsValid() {
+		bindAddr := bind4.Addr
+		if bind4.Prefix.IsValid() {
+			var err error
+			bindAddr, err = sourceAddresses.Lookup(bind4.Prefix, bindInterface)
+			if err != nil {
+				return nil, E.Cause(err, "lookup inet4_bind_address")
+			}
+		}
 		dialer4.LocalAddr = &net.TCPAddr{IP: bindAddr.AsSlice()}
 		udpDialer4.LocalAddr = &net.UDPAddr{IP: bindAddr.AsSlice(), Port: int(options.UDPBindPort)}
 		udpAddr4 = M.SocksaddrFrom(bindAddr, options.UDPBindPort).String()
@@ -276,8 +306,15 @@ func NewDefault(ctx context.Context, options option.DialerOptions) (*DefaultDial
 		udpDialer6 = dialer
 		udpAddr6   string
 	)
-	if options.Inet6BindAddress != nil {
-		bindAddr := options.Inet6BindAddress.Build(netip.IPv6Unspecified())
+	if bind6.Addr.IsValid() || bind6.Prefix.IsValid() {
+		bindAddr := bind6.Addr
+		if bind6.Prefix.IsValid() {
+			var err error
+			bindAddr, err = sourceAddresses.Lookup(bind6.Prefix, bindInterface)
+			if err != nil {
+				return nil, E.Cause(err, "lookup inet6_bind_address")
+			}
+		}
 		dialer6.LocalAddr = &net.TCPAddr{IP: bindAddr.AsSlice()}
 		udpDialer6.LocalAddr = &net.UDPAddr{IP: bindAddr.AsSlice(), Port: int(options.UDPBindPort)}
 		udpAddr6 = M.SocksaddrFrom(bindAddr, options.UDPBindPort).String()
