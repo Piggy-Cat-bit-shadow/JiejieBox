@@ -607,11 +607,13 @@ func (r *NetworkManager) Start(stage adapter.StartStage, scope *adapter.Scope) e
 			}
 		}
 		if r.interfaceMonitor != nil {
-			sourceAddressUpdate := r.interfaceFinder.RegisterInterfaceUpdateCallback(r.sourceAddresses.Update)
-			scope.Add(func() error {
-				r.interfaceFinder.UnregisterInterfaceUpdateCallback(sourceAddressUpdate)
-				return nil
-			})
+			if r.interfaceFinder != nil {
+				sourceAddressUpdate := r.interfaceFinder.RegisterInterfaceUpdateCallback(r.sourceAddresses.Update)
+				scope.Add(func() error {
+					r.interfaceFinder.UnregisterInterfaceUpdateCallback(sourceAddressUpdate)
+					return nil
+				})
+			}
 			monitor.Start("initialize interface monitor")
 			err := r.interfaceMonitor.Start()
 			monitor.Finish()

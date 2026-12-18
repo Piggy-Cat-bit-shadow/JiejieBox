@@ -55,6 +55,9 @@ type systemReadFakeTun struct {
 
 	readAttempts chan struct{}
 	release      chan struct{}
+
+	updateCalls       int
+	lastUpdateOptions tun.Options
 }
 
 func newSystemReadFakeTun(packet []byte, failures ...error) *systemReadFakeTun {
@@ -108,7 +111,13 @@ func (f *systemReadFakeTun) Name() (string, error) { return "faketun0", nil }
 
 func (f *systemReadFakeTun) Start() error { return nil }
 
-func (f *systemReadFakeTun) UpdateOptions(tun.Options) error { return nil }
+func (f *systemReadFakeTun) UpdateOptions(options tun.Options) error {
+	f.access.Lock()
+	defer f.access.Unlock()
+	f.updateCalls++
+	f.lastUpdateOptions = options
+	return nil
+}
 
 func (f *systemReadFakeTun) Close() error {
 	select {

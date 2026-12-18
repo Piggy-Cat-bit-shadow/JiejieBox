@@ -108,8 +108,21 @@ func TestSystemDeviceReconfigurationClosesWaitsAndKeepsNameOnRestartFailure(t *t
 		interfaceName: "oc0",
 		closed:        true,
 	}
+	// A same-MTU address change is the in-place path now (sing-tun 1f4fbb5): the device receives
+	// UpdateOptions and is NOT closed or restarted.
 	err := instance.UpdateConfiguration(Configuration{
 		MTU:     1500,
+		Address: newAddresses,
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, fakeTun.updateCalls, "an address change must go through UpdateOptions")
+	require.Equal(t, newAddresses, fakeTun.lastUpdateOptions.Inet4Address)
+	require.Same(t, fakeTun, instance.device)
+	require.Equal(t, "oc0", instance.interfaceName)
+	// An MTU change still takes the restart path: the previous TUN is closed first, and a failed
+	// start keeps the previous name while reporting the failure.
+	err = instance.UpdateConfiguration(Configuration{
+		MTU:     1400,
 		Address: newAddresses,
 	})
 	require.ErrorIs(t, err, net.ErrClosed, "the failed restart is reported to the caller")

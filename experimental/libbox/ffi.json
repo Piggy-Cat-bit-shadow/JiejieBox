@@ -139,31 +139,6 @@
       ],
       "ldflags_append": "-X runtime.godebugDefault=${APPLE_GODEBUG}",
       "output": "${OUT}/Libbox"
-    },
-    {
-      "id": "windows",
-      "type": "csharp",
-      "targets": [
-        "windows/amd64",
-        "windows/arm64"
-      ],
-      "namespace": "SagerNet",
-      "entrypoint": "Libbox",
-      "tags_append": [
-        "with_purego",
-        "with_dhcp",
-        "with_acme",
-        "with_ccm",
-        "with_ocm",
-        "with_cloudflared",
-        "with_external_windivert",
-        "with_external_usbip_drivers"
-      ],
-      "format": "nuget",
-      "package_id": "SagerNet.Libbox",
-      "version": "0.0.0-local",
-      "output": "${OUT}/nuget",
-      "ldflags_append": "-X runtime.godebugDefault=${GODEBUG}"
     }
   ]
 }

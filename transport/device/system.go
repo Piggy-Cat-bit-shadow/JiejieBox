@@ -75,10 +75,12 @@ func (d *systemDevice) startLocked() error {
 	if err != nil {
 		return err
 	}
-	err = tunOptions.InterfaceFinder.Update()
-	if err != nil {
-		tunInterface.Close()
-		return E.Cause(err, "update network interfaces")
+	if tunOptions.InterfaceFinder != nil {
+		err = tunOptions.InterfaceFinder.Update()
+		if err != nil {
+			tunInterface.Close()
+			return E.Cause(err, "update network interfaces")
+		}
 	}
 	interfaceDialer, err := dialer.NewDefault(d.options.Context, option.DialerOptions{
 		AbstractDialerOptions: option.AbstractDialerOptions{
@@ -110,9 +112,8 @@ func (d *systemDevice) startLocked() error {
 }
 
 func (d *systemDevice) buildTunOptions() tun.Options {
-	networkManager := service.FromContext[adapter.NetworkManager](d.options.Context)
 	inet4Addresses, inet6Addresses := splitPrefixes(d.options.Configuration.Address)
-	return tun.Options{
+	tunOptions := tun.Options{
 		Name:                 d.options.Name,
 		Inet4Address:         inet4Addresses,
 		Inet6Address:         inet6Addresses,
@@ -120,11 +121,19 @@ func (d *systemDevice) buildTunOptions() tun.Options {
 		GSO:                  true,
 		InterfaceScope:       true,
 		DNSMode:              tun.DNSModeDisabled,
-		InterfaceMonitor:     networkManager.InterfaceMonitor(),
-		InterfaceFinder:      networkManager.InterfaceFinder(),
 		Logger:               d.options.Logger,
 		EXP_DisableDNSHijack: true,
 	}
+	// A unit test constructs a systemDevice without a service context (and therefore without a
+	// NetworkManager). The manager only enriches the TUN options; the device still has to build
+	// them without panicking in that shape.
+	if d.options.Context != nil {
+		if networkManager := service.FromContext[adapter.NetworkManager](d.options.Context); networkManager != nil {
+			tunOptions.InterfaceMonitor = networkManager.InterfaceMonitor()
+			tunOptions.InterfaceFinder = networkManager.InterfaceFinder()
+		}
+	}
+	return tunOptions
 }
 
 func (d *systemDevice) readLoop(tunInterface tun.Tun, mtu int) {

@@ -8,7 +8,7 @@
     "goarch": "amd64",
     "go_version": "go1.27.4",
     "tags": [
-      "with_quic,with_dhcp,with_wireguard,with_utls,with_acme,with_clash_api,with_tailscale,with_ccm,with_ocm,with_cloudflared,with_usbip,with_openvpn,with_openconnect,with_xhttp,with_trusttunnel,with_awg,badlinkname,http2legacy,with_purego,with_ikev2"
+      "with_quic,with_dhcp,with_wireguard,with_utls,with_acme,with_clash_api,with_tailscale,with_ccm,with_ocm,with_cloudflared,with_usbip,with_openvpn,with_openconnect,with_xhttp,with_trusttunnel,with_awg,badlinkname,http2legacy,with_purego,with_ikev2,with_sstp"
     ],
     "fixture_version": "memorystudy-fixture/1",
     "runs": [
@@ -45,9 +45,10 @@
     ],
     "notes": [
       "thresholds are derived from the runs listed in baseline.runs; they are not copied from another project and they are not a device footprint",
-      "re-derive with: memorystudy -write-budget \u003cpath\u003e -from \u003cbaseline.jsonl\u003e -runs \u003cn\u003e (a reference budget additionally needs -reference-manifest)",
+      "re-derive with: memorystudy -write-budget <path> -from <baseline.jsonl> -runs <n> (a reference budget additionally needs -reference-manifest)",
       "provenance: kind=reference, ledger_sha256=1e168759ed387795d78497fb3bf3dc8bf67806b675f11cf744d09ec6e03bd1d9, 5 repetitions x 6 specs",
-      "2026-12-15: G05 added with_ikev2 to release/DEFAULT_BUILD_TAGS_OTHERS; the tag list above was extended accordingly. Thresholds and run ids remain the 2026-11-22 reference capture; a Windows/amd64 re-measurement of the 2026-12-15 candidate with the extended tag set passed all 17 rules (0 failed, 3 runs)."
+      "2026-12-15: G05 added with_ikev2 to release/DEFAULT_BUILD_TAGS_OTHERS; the tag list above was extended accordingly. Thresholds and run ids remain the 2026-11-22 reference capture; a Windows/amd64 re-measurement of the 2026-12-15 candidate with the extended tag set passed all 17 rules (0 failed, 3 runs).",
+      "2026-12-18: upstream merge 0f8a77f3 added with_sstp and this candidate carries it in release/DEFAULT_BUILD_TAGS_OTHERS; the tag list above was extended accordingly. Thresholds and run ids remain the 2026-11-22 reference capture; a Windows/amd64 re-measurement of this candidate with the extended tag set is recorded in the live ledger."
     ]
   },
   "provenance": {
