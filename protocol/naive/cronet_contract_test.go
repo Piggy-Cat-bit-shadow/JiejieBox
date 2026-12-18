@@ -49,6 +49,11 @@ type sourceLock struct {
 		Modules int      `json:"modules"`
 		Policy  string   `json:"policy"`
 		SHAs    []string `json:"shas"`
+		// ModuleSHAs is the per-module generation map required for a mixed-generation
+		// reduced consumer set: only the five rebuilt targets move to the new commit while
+		// the other 24 lib modules keep their old bytes and old pin. `shas` alone cannot
+		// say which module carries which generation.
+		ModuleSHAs map[string]string `json:"module_shas"`
 	} `json:"cronet_native"`
 	GoModules []struct {
 		Module  string `json:"module"`
@@ -78,8 +83,11 @@ func commitSuffix(version string) string {
 
 var replaceLine = regexp.MustCompile(`^replace\s+(github\.com/sagernet/cronet-go[^\s]*)\s+=>\s+(\S+)\s+(\S+)\s*$`)
 
-// TestCronetModuleGraphHasNoSplitPin is the go.mod half of the contract.
+// TestCronetModuleGraphHasNoSplitPin is the go.mod half of the contract. A reduced consumer
+// set may carry more than one generation, but every native module must resolve to the exact
+// generation recorded for it in the lock, and every recorded SHA must (still) be in use.
 func TestCronetModuleGraphHasNoSplitPin(t *testing.T) {
+	lock := readSourceLock(t)
 	content, err := os.ReadFile(repoPath(t, "go.mod"))
 	require.NoError(t, err)
 
@@ -111,15 +119,24 @@ func TestCronetModuleGraphHasNoSplitPin(t *testing.T) {
 			"without the lock and the provenance manifest being updated", len(nativeVersions))
 	require.NotEmpty(t, rootVersion, "the cronet-go root module must have a replace")
 	require.NotEmpty(t, allVersion, "the cronet-go/all module must have a replace")
+	require.Len(t, lock.CronetNative.ModuleSHAs, len(nativeVersions),
+		"the lock must record the exact generation for each of the 29 native modules")
 
 	distinct := make(map[string]struct{})
 	for module, version := range nativeVersions {
-		distinct[version] = struct{}{}
-		require.Equal(t, commitSuffix(rootVersion), commitSuffix(version),
-			"%s resolves to %s while the root resolves to %s: a native module inherits nothing "+
-				"from the root's replace, so this is a split pin", module, version, rootVersion)
+		sha := commitSuffix(version)
+		distinct[sha] = struct{}{}
+		require.Equal(t, lock.CronetNative.ModuleSHAs[module], sha,
+			"%s resolves to %s while the lock records %s: an unrecorded native generation is a split pin",
+			module, version, lock.CronetNative.ModuleSHAs[module])
 	}
-	require.Len(t, distinct, 1, "every native module must resolve to the same generation, got %v", distinct)
+	require.Len(t, distinct, len(lock.CronetNative.SHAs),
+		"go.mod uses %v while the lock records %v", distinct, lock.CronetNative.SHAs)
+	for sha := range distinct {
+		require.Contains(t, lock.CronetNative.SHAs, sha, "the lock's shas omit a generation go.mod uses")
+	}
+	require.Contains(t, distinct, commitSuffix(rootVersion),
+		"the root replace (%s) must name a recorded native generation; the lock has %v", rootVersion, lock.CronetNative.SHAs)
 }
 
 // TestSourceLockAgreesWithTheModuleGraph ties the recorded lock to go.mod.
@@ -127,14 +144,15 @@ func TestSourceLockAgreesWithTheModuleGraph(t *testing.T) {
 	lock := readSourceLock(t)
 	require.Equal(t, "controlled", lock.CronetNative.Policy,
 		"the native archives are controlled: changing their pin requires a rebuild and a re-record")
-	require.Len(t, lock.CronetNative.SHAs, 1,
-		"the lock records one native generation; more than one means a split pin was recorded")
-	recordedCommit := lock.CronetNative.SHAs[0]
+	require.NotEmpty(t, lock.CronetNative.SHAs, "the lock must record at least one native generation")
+	for _, sha := range lock.CronetNative.SHAs {
+		require.Len(t, sha, 12, "a recorded native generation is a 12-character commit prefix: %q", sha)
+	}
 
 	content, err := os.ReadFile(repoPath(t, "go.mod"))
 	require.NoError(t, err)
 	var rootVersion, allVersion string
-	nativeModules := 0
+	nativeVersions := make(map[string]string)
 	for _, line := range strings.Split(string(content), "\n") {
 		match := replaceLine.FindStringSubmatch(strings.TrimSpace(line))
 		if match == nil {
@@ -146,13 +164,21 @@ func TestSourceLockAgreesWithTheModuleGraph(t *testing.T) {
 		case match[1] == cronetGoModulePath+"/all":
 			allVersion = match[3]
 		case strings.HasPrefix(match[1], cronetGoModulePath+"/lib/"):
-			nativeModules++
+			nativeVersions[match[1]] = match[3]
 		}
 	}
-	require.Equal(t, recordedCommit, commitSuffix(rootVersion),
-		"the lock's native generation and go.mod's root replace disagree")
-	require.Equal(t, lock.CronetNative.Modules, nativeModules,
-		"the lock records %d native modules, go.mod has %d", lock.CronetNative.Modules, nativeModules)
+	require.Equal(t, lock.CronetNative.Modules, len(nativeVersions),
+		"the lock records %d native modules, go.mod has %d", lock.CronetNative.Modules, len(nativeVersions))
+	require.Contains(t, lock.CronetNative.SHAs, commitSuffix(rootVersion),
+		"the root replace (%s) is not one of the lock's native generations %v", rootVersion, lock.CronetNative.SHAs)
+	require.Len(t, lock.CronetNative.ModuleSHAs, len(nativeVersions),
+		"the lock records %d module->sha entries for %d native modules", len(lock.CronetNative.ModuleSHAs), len(nativeVersions))
+	for module, version := range nativeVersions {
+		sha := commitSuffix(version)
+		require.Equal(t, lock.CronetNative.ModuleSHAs[module], sha,
+			"the source-lock's per-module generation for %s disagrees with go.mod", module)
+		require.Contains(t, lock.CronetNative.SHAs, sha)
+	}
 
 	lockedVersions := make(map[string]string)
 	for _, module := range lock.GoModules {
