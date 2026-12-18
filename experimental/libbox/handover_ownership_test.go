@@ -32,11 +32,11 @@ type ownershipFakeDevice struct {
 	closes int
 }
 
-func (d *ownershipFakeDevice) Read([]byte) (int, error)             { return 0, io.EOF }
-func (d *ownershipFakeDevice) Write([]byte) (int, error)            { return 0, io.EOF }
-func (d *ownershipFakeDevice) Name() (string, error)                { return "fake-tun", nil }
-func (d *ownershipFakeDevice) Start() error                         { return nil }
-func (d *ownershipFakeDevice) UpdateRouteOptions(tun.Options) error { return nil }
+func (d *ownershipFakeDevice) Read([]byte) (int, error)        { return 0, io.EOF }
+func (d *ownershipFakeDevice) Write([]byte) (int, error)       { return 0, io.EOF }
+func (d *ownershipFakeDevice) Name() (string, error)           { return "fake-tun", nil }
+func (d *ownershipFakeDevice) Start() error                    { return nil }
+func (d *ownershipFakeDevice) UpdateOptions(tun.Options) error { return nil }
 
 func (d *ownershipFakeDevice) Close() error {
 	d.access.Lock()

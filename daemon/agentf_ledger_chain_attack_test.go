@@ -67,8 +67,7 @@ func TestAgentFLedgerSurvivesEveryHopANewInstancePerforms(t *testing.T) {
 
 	ctx = check("service.ExtendContext", service.ExtendContext(ctx))
 
-	service.MustRegister[deprecated.Manager](ctx, new(deprecatedManager))
-	ctx = check("service.MustRegister[deprecated.Manager]", ctx)
+	ctx = check("deprecated.ContextWithCollector", deprecated.ContextWithCollector(ctx))
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

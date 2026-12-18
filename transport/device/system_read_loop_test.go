@@ -108,7 +108,7 @@ func (f *systemReadFakeTun) Name() (string, error) { return "faketun0", nil }
 
 func (f *systemReadFakeTun) Start() error { return nil }
 
-func (f *systemReadFakeTun) UpdateRouteOptions(tun.Options) error { return nil }
+func (f *systemReadFakeTun) UpdateOptions(tun.Options) error { return nil }
 
 func (f *systemReadFakeTun) Close() error {
 	select {

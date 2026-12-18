@@ -197,7 +197,7 @@ func startIdentityServer(t *testing.T, register func(server *grpc.Server)) *grpc
 func commandClientOn(connection *grpc.ClientConn) *CommandClient {
 	client := NewCommandClient(nil, CommandClientOptions{})
 	client.grpcConn = connection
-	client.grpcClient = daemon.NewStartedServiceClient(connection)
+	client.grpcClient = &commandServiceClient{StartedServiceClient: daemon.NewStartedServiceClient(connection)}
 	client.grpcManagedClient = daemon.NewManagedServiceClient(connection)
 	return client
 }

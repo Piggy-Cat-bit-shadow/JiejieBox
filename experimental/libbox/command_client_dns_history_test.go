@@ -75,7 +75,7 @@ func startFakeDNSHistoryClient(t *testing.T) (*CommandClient, *fakeDNSHistorySer
 
 	client := NewCommandClient(nil, CommandClientOptions{})
 	t.Cleanup(client.closeConnection)
-	client.grpcClient = daemon.NewStartedServiceClient(connection)
+	client.grpcClient = &commandServiceClient{StartedServiceClient: daemon.NewStartedServiceClient(connection)}
 	client.grpcConn = connection
 	return client, implementation
 }

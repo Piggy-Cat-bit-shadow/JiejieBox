@@ -97,7 +97,7 @@ func (f *b31TailscaleSlabTun) Start() error { return nil }
 
 func (f *b31TailscaleSlabTun) Close() error { return nil }
 
-func (f *b31TailscaleSlabTun) UpdateRouteOptions(singTun.Options) error { return nil }
+func (f *b31TailscaleSlabTun) UpdateOptions(singTun.Options) error { return nil }
 
 func (f *b31TailscaleSlabTun) TXChecksumOffload() bool { return false }
 

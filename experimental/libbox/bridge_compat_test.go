@@ -62,7 +62,7 @@ func bridgeTestClient(t *testing.T, address string) *CommandClient {
 	require.NoError(t, err)
 	client := NewCommandClient(nil, CommandClientOptions{})
 	client.grpcConn = connection
-	client.grpcClient = daemon.NewStartedServiceClient(connection)
+	client.grpcClient = &commandServiceClient{StartedServiceClient: daemon.NewStartedServiceClient(connection)}
 	t.Cleanup(func() {
 		client.cancel()
 		_ = connection.Close()

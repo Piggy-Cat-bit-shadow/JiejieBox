@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/sourceaddr"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common/control"
@@ -102,6 +103,8 @@ func (m *stubNetworkManager) AutoRedirectOutputMark() uint32                   {
 func (m *stubNetworkManager) AutoRedirectOutputMarkFunc() control.Func         { return nil }
 func (m *stubNetworkManager) RegisterBridgeInterface(interfaceName string)     {}
 func (m *stubNetworkManager) BridgeInterfaces() []string                       { return nil }
+func (m *stubNetworkManager) GatewayMACAddresses() []string                    { return nil }
+func (m *stubNetworkManager) SourceAddresses() *sourceaddr.Table               { return nil }
 func (m *stubNetworkManager) NetworkMonitor() tun.NetworkUpdateMonitor         { return nil }
 func (m *stubNetworkManager) InterfaceMonitor() tun.DefaultInterfaceMonitor    { return nil }
 func (m *stubNetworkManager) PackageManager() tun.PackageManager               { return nil }

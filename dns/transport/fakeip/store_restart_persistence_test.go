@@ -191,6 +191,21 @@ func parseRestartChildAddress(t *testing.T, output string) netip.Addr {
 	return netip.Addr{}
 }
 
+// fakeIPStoreAsync reaches the legacy staging entry point where the storage still has it. It was
+// removed from adapter.FakeIPStorage when the store moved to the synchronous FakeIPStore; the
+// wrappers in this file keep exercising the staged-versus-committed distinction through a type
+// assertion so the regression remains meaningful for storages that implement the optional method.
+func fakeIPStoreAsync(storage adapter.FakeIPStorage, address netip.Addr, domain string) {
+	type asyncFakeIPStorage interface {
+		FakeIPStoreAsync(address netip.Addr, domain string, logger logger.Logger)
+	}
+	if asyncStorage, ok := storage.(asyncFakeIPStorage); ok {
+		asyncStorage.FakeIPStoreAsync(address, domain, logger.NOP())
+		return
+	}
+	_ = storage.FakeIPStore(address, domain)
+}
+
 // r79StagedButFailedStorage is the R79 counterexample's storage: it accepts the mapping into the
 // cache file's pending batch (FakeIPStoreAsync) and then reports the durable write as failed, which
 // leaves a mapping that Create has NOT committed but that FakeIPLoadDomain can already answer from
@@ -200,7 +215,7 @@ type r79StagedButFailedStorage struct {
 }
 
 func (s *r79StagedButFailedStorage) FakeIPStore(address netip.Addr, domain string) error {
-	s.FakeIPStorage.FakeIPStoreAsync(address, domain, logger.NOP())
+	fakeIPStoreAsync(s.FakeIPStorage, address, domain)
 	return fmt.Errorf("forced write failure after staging the mapping")
 }
 
@@ -259,7 +274,7 @@ func (s *r79FailOnceStorage) FakeIPStore(address netip.Addr, domain string) erro
 	s.lastAddress = address
 	s.lastDomain = domain
 	if s.attempts <= s.failures {
-		s.FakeIPStorage.FakeIPStoreAsync(address, domain, logger.NOP())
+		fakeIPStoreAsync(s.FakeIPStorage, address, domain)
 		return fmt.Errorf("forced write failure after staging the mapping")
 	}
 	return s.FakeIPStorage.FakeIPStore(address, domain)
@@ -345,7 +360,7 @@ func TestR79AStagedRemapShadowsTheCommittedAddress(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEqual(t, addressA, addressB)
 	// Stage a remap of the old domain to B without flushing it.
-	store.storage.FakeIPStoreAsync(addressB, "remap-old.example", logger.NOP())
+	fakeIPStoreAsync(store.storage, addressB, "remap-old.example")
 
 	address, err := store.Create("remap-old.example", false)
 	require.NoError(t, err, "the staged remap could not be written")

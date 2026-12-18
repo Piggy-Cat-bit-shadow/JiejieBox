@@ -49,7 +49,7 @@ func TestCommandClientCallsTheRefreshRPC(t *testing.T) {
 
 	client := NewCommandClient(nil, CommandClientOptions{})
 	t.Cleanup(client.closeConnection)
-	client.grpcClient = daemon.NewStartedServiceClient(connection)
+	client.grpcClient = &commandServiceClient{StartedServiceClient: daemon.NewStartedServiceClient(connection)}
 	client.grpcConn = connection
 
 	boxed, err := client.RefreshRemoteProviders(" p1 , p2 ", 2500)
