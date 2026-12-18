@@ -113,3 +113,65 @@ func TestDisconnectRetiresGenerationAndSuppressesOldDispatchDisconnected(t *test
 	require.Zero(t, handler.disconnected.Load(),
 		"an old dispatch stream must not report Disconnected after the owner explicitly disconnected")
 }
+
+type closeContractBufferedProgressServer struct {
+	daemon.UnimplementedStartedServiceServer
+}
+
+func (s *closeContractBufferedProgressServer) GetStartedAt(context.Context, *emptypb.Empty) (*daemon.StartedAt, error) {
+	return &daemon.StartedAt{StartedAt: time.Now().Unix()}, nil
+}
+
+func (s *closeContractBufferedProgressServer) StartNetworkQualityTest(_ *daemon.NetworkQualityTestRequest, stream grpc.ServerStreamingServer[daemon.NetworkQualityTestProgress]) error {
+	if err := stream.Send(&daemon.NetworkQualityTestProgress{DownloadCapacity: 1}); err != nil {
+		return err
+	}
+	if err := stream.Send(&daemon.NetworkQualityTestProgress{DownloadCapacity: 2}); err != nil {
+		return err
+	}
+	<-stream.Context().Done()
+	return nil
+}
+
+type closeContractBufferedProgressHandler struct {
+	session  *NetworkQualityTestSession
+	progress atomic.Int32
+	closed   chan struct{}
+}
+
+func (h *closeContractBufferedProgressHandler) OnProgress(NetworkQualityProgress) {
+	if h.progress.Add(1) == 1 {
+		_ = h.session.Close()
+		close(h.closed)
+	}
+}
+func (h *closeContractBufferedProgressHandler) OnResult(NetworkQualityResult) {}
+func (h *closeContractBufferedProgressHandler) OnError(string)                {}
+
+// NetworkQuality has its own non-terminal callback closure, separate from subscribeStatus. A
+// second progress already buffered in the transport must not be admitted after the first
+// callback closes the session.
+func TestNetworkQualityBufferedProgressIsNotDeliveredAfterClose(t *testing.T) {
+	startStreamSessionTestServer(t, &closeContractBufferedProgressServer{})
+	client := NewCommandClient(nil, CommandClientOptions{})
+	t.Cleanup(func() { _ = client.Disconnect() })
+	handler := &closeContractBufferedProgressHandler{closed: make(chan struct{})}
+	session, err := client.StartNetworkQualityTest("https://stream-session.invalid/", "", false, 1, false, handler)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	handler.session = session
+	select {
+	case <-handler.closed:
+	case <-time.After(1500 * time.Millisecond):
+		t.Fatal("first NetworkQuality progress never reached the handler")
+	}
+	require.Eventually(t, func() bool {
+		select {
+		case <-session.closeDone:
+			return true
+		default:
+			return false
+		}
+	}, time.Second, time.Millisecond)
+	require.Equal(t, int32(1), handler.progress.Load(), "no NetworkQuality progress may be admitted after Close")
+}

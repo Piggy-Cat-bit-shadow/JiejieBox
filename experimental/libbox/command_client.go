@@ -1566,7 +1566,9 @@ func (c *CommandClient) StartNetworkQualityTest(configURL string, outboundTag st
 					})
 				}
 			}
-			handler.OnProgress(networkQualityProgressFromGRPC(event))
+			if !session.deliver(func() { handler.OnProgress(networkQualityProgressFromGRPC(event)) }) {
+				return nil
+			}
 		}
 	})
 
@@ -1628,7 +1630,9 @@ func (c *CommandClient) StartSTUNTest(server string, outboundTag string, handler
 					})
 				}
 			}
-			handler.OnProgress(stunTestProgressFromGRPC(event))
+			if !session.deliver(func() { handler.OnProgress(stunTestProgressFromGRPC(event)) }) {
+				return nil
+			}
 		}
 	})
 
