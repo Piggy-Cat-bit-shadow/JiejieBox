@@ -175,3 +175,76 @@ func TestNetworkQualityBufferedProgressIsNotDeliveredAfterClose(t *testing.T) {
 	}, time.Second, time.Millisecond)
 	require.Equal(t, int32(1), handler.progress.Load(), "no NetworkQuality progress may be admitted after Close")
 }
+
+type connectRaceHandler struct {
+	closeContractStatusHandler
+	connected atomic.Int32
+}
+
+func (h *connectRaceHandler) Connected() { h.connected.Add(1) }
+
+// Connect × Connect: the first dial is still blocked when a second Connect replaces its generation.
+// The first must fail without reporting Connected, and the superseding connect must install a live
+// generation whose status subscription delivers events.
+func TestSupersedingConnectRetiresTheDialingGeneration(t *testing.T) {
+	startStreamSessionTestServer(t, &closeContractStatusServer{})
+	handler := &connectRaceHandler{}
+	client := NewCommandClient(handler, CommandClientOptions{Commands: []int32{CommandStatus}})
+	t.Cleanup(func() { _ = client.Disconnect() })
+	firstDialEntered := make(chan struct{})
+	firstDone := make(chan error, 1)
+	go func() {
+		firstDone <- client.connect(func(ctx context.Context) (*grpc.ClientConn, daemon.StartedServiceClient, error) {
+			close(firstDialEntered)
+			<-ctx.Done()
+			return nil, nil, ctx.Err()
+		})
+	}()
+	select {
+	case <-firstDialEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first connect never entered its dial")
+	}
+	require.NoError(t, client.Connect())
+	select {
+	case err := <-firstDone:
+		require.Error(t, err, "the superseded dial must not succeed")
+	case <-time.After(2 * time.Second):
+		t.Fatal("superseded connect did not return")
+	}
+	require.Eventually(t, func() bool { return handler.statuses.Load() > 0 }, time.Second, time.Millisecond,
+		"the winning generation must deliver status events")
+	require.Equal(t, int32(1), handler.connected.Load(), "only the winning connection reports Connected")
+}
+
+// Connect × Disconnect: an explicit Disconnect while the dial is still in flight retires that
+// generation. The dial must not report Connected after the owner has disconnected.
+func TestDisconnectRetiresAnInFlightConnect(t *testing.T) {
+	startStreamSessionTestServer(t, &closeContractStatusServer{})
+	handler := &connectRaceHandler{}
+	client := NewCommandClient(handler, CommandClientOptions{Commands: []int32{CommandStatus}})
+	t.Cleanup(func() { _ = client.Disconnect() })
+	dialEntered := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- client.connect(func(ctx context.Context) (*grpc.ClientConn, daemon.StartedServiceClient, error) {
+			close(dialEntered)
+			<-ctx.Done()
+			return nil, nil, ctx.Err()
+		})
+	}()
+	select {
+	case <-dialEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("connect never entered its dial")
+	}
+	require.NoError(t, client.Disconnect())
+	select {
+	case err := <-done:
+		require.Error(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("disconnected in-flight connect did not return")
+	}
+	time.Sleep(100 * time.Millisecond)
+	require.Zero(t, handler.connected.Load(), "a Dial completed after Disconnect must not report Connected")
+}
