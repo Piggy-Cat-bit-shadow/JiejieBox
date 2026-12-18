@@ -33,7 +33,7 @@
 | `LIFE-01/R3-device-network` | device sleep/resume/unlock/snapshot × network pause/wake/interface switch；重复乱序、后台短醒、显式 idle、旧回调无副作用 | NOT_EXECUTED（仅 p2ios reconcile 单点可复用） |
 | `RES-02/R1-R4` | 真 FFI client × CloseAll/post-close reclaim，connection snapshot/callback 期间关闭，UI/Go/native refs、自然 footprint 与再入 | NOT_EXECUTED / BLOCKED_DEVICE（仅有主机 p2ios overlay witness，不是真 FFI 设备） |
 | `FLOW-03/R2-budget` | receive budget/growth permit × ReadWaiter/close/cancel/half-close；迟到 stream/packet、共享 underlay 不被慢会话阻塞、首尾包/buffer 所有权 | **PARTIAL**：`route` 的 TUN half-close/close-all/admission generation 10 条测试 PASS；`protocol/tun` `TestTUNFlowBudgetBurstBeyondCapacityReturnsToZero` PASS（`pairwise-batch2.log`）；未覆盖完整 receive-window/迟到 packet 因子 |
-| `RES-01/R2-shared` | shared carrier × 最后 holder 释放/pressure；短/长流、重连、池回收/协议 endpoint idle/wake，实际 WireGuard/Naive/H3/H2/Mieru 消费者 | **PARTIAL（仅单点）**：`protocol/wireguard` `TestTheWireGuardEndpointIsAHeavyResidencyCandidate` PASS（`pairwise-batch2.log`）；`transport/v2rayquic` 默认标签下 `[no test files]`，shared offer 需 with_quic 构建，仍未按矩阵执行 |
+| `RES-01/R2-shared` | shared carrier × 最后 holder 释放/pressure；短/长流、重连、池回收/协议 endpoint idle/wake，实际 WireGuard/Naive/H3/H2/Mieru 消费者 | **PARTIAL**：WireGuard residency 单点 PASS；在官方 Windows build tags 下 `transport/v2rayquic` 6 条 shared-offer/late-success/close controls PASS（`pairwise-batch2-quic.log`）。仍未覆盖 H3/H2/Mieru 长流混合、idle/wake 全组合 |
 
 ## 说明
 
@@ -47,3 +47,5 @@
 - `LIFE-01/R1-R3`（PARTIAL）：上述 3 个 daemon close-all × reload/stop 测试 2026-12-19 运行 PASS，日志 `C:\Deepseek\.tools\absorb-20261218\pairwise-r1-r3.log`。未把缺少旧代退出/新代流量部分写成完成。
 
 - Batch2（2026-12-19）：日志 `C:\Deepseek\.tools\absorb-20261218\pairwise-batch2.log`；`route` (11.779s)、`protocol/tun` (0.510s)、`protocol/wireguard` (0.090s) 退出 0；`transport/v2rayquic` 默认 tags 无测试（需 with_quic，记为未执行）。属于相关单点 PARTIAL。
+
+- 追加：官方 `release/DEFAULT_BUILD_TAGS_WINDOWS` 下 `transport/v2rayquic` 6 条 shared offer 测试 PASS（0.102s，`pairwise-batch2-quic.log`）。
