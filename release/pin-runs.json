@@ -2602,6 +2602,15 @@
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50312879747",
       "note": "phase1 final candidate Android binding success; consumption evidence separate from producer 95ff runs"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Upstream merge guard",
+      "run_id": 50353101128,
+      "head_sha": "cbaffc13696d351cc73f6160f7a832266c23c4c0",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50353101128"
     }
   ],
   "child_runs": [],
