@@ -33,13 +33,15 @@ name: Upstream merge guard
 # and the guard refuses a run whose `--range-base`/`--upstream` disagree with the ledger's own
 # Frozen objects section. Constants are the frozen values for the 2026-12-17 kernel round
 # (adjudicated in ABSORB-20261217-01: after the upstream rewrite, F0 is the rev-list set base,
-# not an ancestor of the new tip; 185 non-merge rows = 45 same-SHA shared + 140 new-only).
+# not an ancestor of the new tip. Round 2026-12-18: F0=1718cc952a is the previous absorbed
+# snapshot and U0=0f8a77f3c8; the 136 non-merge rows cover that range; the content merge used
+# the logical base 1718cc952a (literal merge-base dd137b2c yields 452 conflicts).
 
 env:
   # ==== frozen values for this round; change them only together with a new DISPOSITION ledger ====
-  FROZEN_RANGE_BASE: fcb5e9cd7eff1c0db45843c2e446783df2f7683e
-  FROZEN_UPSTREAM: 1718cc952a3e5c5194f76040db22bdd61fd57e07
-  DISPOSITION: docs/fork/DISPOSITION-fcb5e9cd7e..1718cc952a.md
+  FROZEN_RANGE_BASE: 1718cc952a3e5c5194f76040db22bdd61fd57e07
+  FROZEN_UPSTREAM: 0f8a77f3c850c222e5297dddfe83885eb15cc354
+  DISPOSITION: docs/fork/DISPOSITION-1718cc952a..0f8a77f3.md
   # ==============================================================================================
   # `git commit-tree` needs an identity even when it is only creating a prospective merge object
   # for precheck (and the landing prepare step). Without these the runner refuses with
