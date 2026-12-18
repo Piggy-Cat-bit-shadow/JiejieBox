@@ -36,7 +36,7 @@
     "and the gitlinks, the lock snapshots them, and `pin`/`head_sha` here only say which run or",
     "observation was about which revision."
   ],
-  "recorded_at": "2026-12-16",
+  "recorded_at": "2026-12-18",
   "parent_runs": [
     {
       "repo": "Piggy-Cat-bit-shadow/JiejieBox",
@@ -2535,6 +2535,15 @@
       "event": "push",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/49308473983"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Upstream merge guard",
+      "run_id": 50285549813,
+      "head_sha": "53eb0b220e401eff6de5d9c66783af69cba20570",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50285549813"
     }
   ],
   "child_runs": [],
@@ -2542,22 +2551,22 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing",
       "branch": "dev",
-      "tip": "b896a90fdd7cdf29d2121fe36e3d6e426cb50fbe",
-      "pin": "b896a90fdd7c",
+      "tip": "0a183d390a0b9dff7209be52f5f1bcbdaa81a22b",
+      "pin": "0a183d390a0b",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-17",
-      "note": "2026-12-17: fork dev merged SagerNet/sing dev 5380e42 (behind 0, ahead 176); conflicts resolved keeping fork bufio batch scratch/length guards and adapting fork batch waiters to upstream handleReadTimeout; kernel pin consumed."
+      "observed_at": "2026-12-18",
+      "note": "2026-12-18: fork sing dev fix(bufio/deadline) preserves FQDN packet destinations through the deadline PacketReader (kernel UoT match-only e2e red->green); kernel go.mod replace and lock consume it."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
-      "tip": "1b52be1b22cc00dc99615d9f30c0deaba5e21243",
-      "pin": "1b52be1b22cc",
+      "tip": "f2de80020885b6245b7a1302cd200720593552fd",
+      "pin": "f2de80020885",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-18",
-      "note": "2026-12-18: sing-tun dev advanced to 1b52be1b22cc (merged upstream dev 9b1f375 81 commits; peak reclaim NAT/selector/UDP mapping tables; gVisor named-user contracts kept; behind 0); kernel go.mod replace and lock consume it."
+      "note": "2026-12-18: fork sing-tun dev merge absorbs upstream 1f4fbb5 (per-peer path MTU, in-place TUN options UpdateOptions, Go stack TCP dispatch loop fix), keeping PacketBufferPort/queue/gVisor named-user/flow-fragment contracts; kernel consumes it."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
@@ -2622,12 +2631,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/cronet-go",
       "branch": "go",
-      "tip": "3c63a22296c14fe182039c05d7b7e77d9a6f3710",
-      "pin": "956013155a1e",
+      "tip": "9f98d57488da49f06801dd1bc48e46a27647f578",
+      "pin": "c5cd0eeab427",
       "relation": "behind",
       "policy": "controlled",
-      "observed_at": "2026-12-12",
-      "note": "The generated line was rebuilt after 2026-11-28; the 0.1.60 candidate adopts it (owner decision) instead of merging two generated lines. run 47031277593 is the Android Core ARM64 workflow (job Android ARM64 core, head b67eb99bb, success): it built the Android arm64 core only, not the 29 native archives. This pin 956013155a1e changes module metadata only (31 go.mod/go.sum files, zero archives); the five product slices remain those rebuilt at 4c96192, with windows_amd64 rebuilt at 0a08bed."
+      "observed_at": "2026-12-18",
+      "note": "2026-12-18 five-target publication run 50274238793 (main c24db5d, reuse seed 49972137134): go head 9f98d57488da (aggregate all module, parent Build c5cd0eeab427 carries the root module and five rebuilt lib modules android_arm64/android_amd64/windows_amd64/darwin_arm64/ios_arm64); 24 non-consumer lib modules keep 956013155a1e. source-lock cronet_native records both shas plus the exact per-module map; root pin is one parent behind the aggregate commit (which changes only generated all/lib go.mod metadata)."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
