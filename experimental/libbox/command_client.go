@@ -1881,7 +1881,9 @@ func (c *CommandClient) StartTailscalePing(endpointTag string, peerIP string, ha
 					handler.OnError(E.Cause(recvErr, "tailscale ping recv").Error())
 				}
 			}
-			handler.OnPingResult(tailscalePingResultFromGRPC(event))
+			if !session.deliver(func() { handler.OnPingResult(tailscalePingResultFromGRPC(event)) }) {
+				return nil
+			}
 		}
 	})
 
@@ -1984,17 +1986,25 @@ func (c *CommandClient) StartTailscaleSSHSession(options TailscaleSSHOptions, ha
 			}
 			switch payload := msg.GetMessage().(type) {
 			case *daemon.TailscaleSSHServerMessage_AuthBanner:
-				handler.OnAuthBanner(payload.AuthBanner.Message)
+				if !session.deliver(func() { handler.OnAuthBanner(payload.AuthBanner.Message) }) {
+					return nil
+				}
 			case *daemon.TailscaleSSHServerMessage_Ready:
-				handler.OnReady()
+				if !session.deliver(func() { handler.OnReady() }) {
+					return nil
+				}
 			case *daemon.TailscaleSSHServerMessage_Output:
-				handler.OnOutput(payload.Output.Data)
+				if !session.deliver(func() { handler.OnOutput(payload.Output.Data) }) {
+					return nil
+				}
 			case *daemon.TailscaleSSHServerMessage_Exit:
 				return func() {
 					handler.OnExit(payload.Exit.ExitCode, payload.Exit.Signal, payload.Exit.ErrorMessage)
 				}
 			case *daemon.TailscaleSSHServerMessage_Error:
-				handler.OnError(payload.Error.Message)
+				if !session.deliver(func() { handler.OnError(payload.Error.Message) }) {
+					return nil
+				}
 			}
 		}
 	})
@@ -2037,13 +2047,21 @@ func (c *CommandClient) ProvideUSBDevices(handler USBProviderHandler) (*USBProvi
 			}
 			switch payload := message.GetMessage().(type) {
 			case *daemon.USBServerMessage_Ready:
-				handler.OnReady(payload.Ready.GetDeviceId(), payload.Ready.GetBusId())
+				if !session.deliver(func() { handler.OnReady(payload.Ready.GetDeviceId(), payload.Ready.GetBusId()) }) {
+					return nil
+				}
 			case *daemon.USBServerMessage_UrbRequest:
-				handler.OnURBRequest(usbURBRequestFromGRPC(payload.UrbRequest))
+				if !session.deliver(func() { handler.OnURBRequest(usbURBRequestFromGRPC(payload.UrbRequest)) }) {
+					return nil
+				}
 			case *daemon.USBServerMessage_Abort:
-				handler.OnAbort(payload.Abort.GetDeviceId(), int32(payload.Abort.GetEndpoint()))
+				if !session.deliver(func() { handler.OnAbort(payload.Abort.GetDeviceId(), int32(payload.Abort.GetEndpoint())) }) {
+					return nil
+				}
 			case *daemon.USBServerMessage_Error:
-				handler.OnError(payload.Error.GetDeviceId(), payload.Error.GetMessage())
+				if !session.deliver(func() { handler.OnError(payload.Error.GetDeviceId(), payload.Error.GetMessage()) }) {
+					return nil
+				}
 			}
 		}
 	})
@@ -2125,10 +2143,14 @@ func (c *CommandClient) SendTaildropFiles(options TaildropSendOptions, handler T
 			if progress == nil {
 				continue
 			}
-			if progress.FileCompleted {
-				handler.OnFileCompleted(progress.FileIndex, progress.SentBytes)
-			} else {
-				handler.OnProgress(progress.FileIndex, progress.SentBytes)
+			if !session.deliver(func() {
+				if progress.FileCompleted {
+					handler.OnFileCompleted(progress.FileIndex, progress.SentBytes)
+				} else {
+					handler.OnProgress(progress.FileIndex, progress.SentBytes)
+				}
+			}) {
+				return nil
 			}
 		}
 	})
@@ -2193,7 +2215,9 @@ func (c *CommandClient) DownloadTaildropFile(endpointTag string, name string, de
 			now := time.Now()
 			if downloaded == totalSize || now.Sub(lastProgress) >= daemon.TaildropProgressMinInterval {
 				lastProgress = now
-				handler.OnProgress(downloaded, totalSize)
+				if !session.deliver(func() { handler.OnProgress(downloaded, totalSize) }) {
+					return context.Canceled
+				}
 			}
 			return nil
 		}
