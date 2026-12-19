@@ -93,6 +93,10 @@ type Outbound struct {
 	// zero disables the cap, which is what a single-transport outbound (and the
 	// unit tests that exercise classify/report directly) keep.
 	attemptTimeout time.Duration
+	// now is the clock used to compute the per-attempt deadline and the time
+	// the attempt error returned. nil means time.Now; tests set it to exercise
+	// the absolute-deadline attribution window without waiting for the timer.
+	now func() time.Time
 
 	closeOnce sync.Once
 	closeErr  error
@@ -584,13 +588,14 @@ func (h *Outbound) dialAttempt(caller context.Context, runtime *transportRuntime
 	}
 	attemptCtx := caller
 	cancel := func() {}
+	var attemptDeadline time.Time
 	if h.attemptTimeout > 0 {
-		attemptCtx, cancel = context.WithTimeout(caller, h.attemptTimeout)
+		attemptDeadline = h.clockNow().Add(h.attemptTimeout)
+		attemptCtx, cancel = context.WithDeadline(caller, attemptDeadline)
 	}
-	start := time.Now()
 	conn, class, err := runtime.dial(attemptCtx, caller, destination)
+	returnedAt := h.clockNow()
 	attemptErr := attemptCtx.Err()
-	elapsed := time.Since(start)
 	cancel()
 	if err == nil {
 		if caller != nil {
@@ -624,20 +629,18 @@ func (h *Outbound) dialAttempt(caller context.Context, runtime *transportRuntime
 		}
 	}
 	// Did THIS ATTEMPT use up its whole budget? `attemptCtx.Err()` alone is a coin flip: the standard
-	// library arms it from a timer goroutine, so an I/O timeout that returns a few hundred
-	// microseconds after the deadline can arrive while Err() is still nil, and the class then belongs
-	// to the I/O error (transport) instead of to our own bound (attempt budget). The two outcomes
-	// disagree about who stopped the attempt, and the aggregate-failure rule reads exactly that.
+	// library arms it from a timer goroutine, so an I/O timeout that returns after the absolute
+	// deadline can arrive while Err() is still nil, and the class then belongs to the I/O error
+	// (or, after the SDK joins its deadline sentinel, to the caller) instead of to our own bound.
+	// Compare the actual per-attempt deadline with the instant the error returned; elapsed time
+	// measured after creating the context can be shorter than the budget in that window.
 	// Measured on TestFallbackBothTransportsFailingReturnsAnUnprovenAggregate: 7/10 on the baseline,
 	// 8/10 here, with the failing runs reporting {Stage:handshake Origin:path} where the test requires
 	// "two self-imposed timeouts prove nothing".
 	//
 	// The clock cannot be raced: if the attempt consumed its budget, our own bound is the reason,
 	// whatever the I/O error says. A target failure is excluded - that is an answer FROM the server.
-	budgetExpired := attemptErr != nil
-	if !budgetExpired && h.attemptTimeout > 0 {
-		budgetExpired = attemptBudgetOwnsOutcome(h.attemptTimeout, elapsed, class, caller, attemptCtx)
-	}
+	budgetExpired := h.attemptTimeout > 0 && attemptBudgetOwnsOutcome(class, attemptDeadline, returnedAt, caller, attemptErr != nil)
 	if budgetExpired && h.attemptTimeout > 0 {
 		// Deliberately NOT reattributed to the caller when its deadline has also passed. The attempt
 		// budget is this adapter's own bound and it is designed to expire BEFORE the caller's deadline
@@ -650,40 +653,43 @@ func (h *Outbound) dialAttempt(caller context.Context, runtime *transportRuntime
 	return nil, class, err
 }
 
-// attemptBudgetOwnsOutcome reports whether an attempt that consumed its whole
-// budget must be attributed to that per-attempt budget rather than to the
-// error's raw class.
+// attemptBudgetOwnsOutcome reports whether an attempt that reached its whole
+// budget by returnedAt must be attributed to that per-attempt budget rather
+// than to the error's raw class.
 //
 // PostDialHandshake joins context.DeadlineExceeded into its error whenever the
 // socket deadline it installed from the context has passed, even while the
 // standard library timer goroutine has not set ctx.Err() yet. classifyDialError
 // only receives the caller context, so it cannot tell that the sentinel came
-// from attemptCtx's earlier deadline and returns dialCallerDeadline. The deadline
-// comparison below restores the owning reason: the attempt budget owns an
+// from attemptCtx's earlier deadline and returns dialCallerDeadline. Comparing
+// the actual attempt deadline with returnedAt (not elapsed time recorded after
+// context creation) restores the owning reason: the attempt budget owns an
 // equal or earlier deadline, while a strictly earlier caller deadline keeps its
-// caller classification. The other timeout classes were already attributed to
-// the attempt budget once elapsed >= attemptTimeout, whatever the I/O said.
-func attemptBudgetOwnsOutcome(attemptTimeout, elapsed time.Duration, class dialFailureClass, caller, attemptCtx context.Context) bool {
-	if attemptTimeout <= 0 || elapsed < attemptTimeout {
+// caller classification. A target answer stays a target answer even after the
+// deadline. attemptErrSet is attemptCtx.Err()!=nil, the timer-already-fired fast
+// path.
+func attemptBudgetOwnsOutcome(class dialFailureClass, attemptDeadline, returnedAt time.Time, caller context.Context, attemptErrSet bool) bool {
+	if attemptDeadline.IsZero() {
 		return false
 	}
-	switch class {
-	case dialTransportFailure, dialSocketTimeout, dialSocketFailure, dialAmbiguousFailure:
-		return true
-	case dialCallerDeadline:
-		attemptDeadline, ok := attemptCtx.Deadline()
-		if !ok {
+	if caller != nil {
+		if callerDeadline, ok := caller.Deadline(); ok && callerDeadline.Before(attemptDeadline) {
 			return false
 		}
-		if caller != nil {
-			if callerDeadline, ok := caller.Deadline(); ok && callerDeadline.Before(attemptDeadline) {
-				return false
-			}
-		}
-		return true
+	}
+	switch class {
+	case dialTransportFailure, dialSocketTimeout, dialSocketFailure, dialAmbiguousFailure, dialCallerDeadline:
+		return attemptErrSet || !returnedAt.Before(attemptDeadline)
 	default:
 		return false
 	}
+}
+
+func (h *Outbound) clockNow() time.Time {
+	if h.now != nil {
+		return h.now()
+	}
+	return time.Now()
 }
 
 func (h *Outbound) dialWithFallback(ctx context.Context, destination mierumodel.NetAddrSpec, primary *transportRuntime, secondary *transportRuntime, selector *fallbackSelector, generation uint64) (net.Conn, error) {

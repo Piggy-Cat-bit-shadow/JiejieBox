@@ -298,44 +298,159 @@ func TestTheCallerWrapKeepsDeadlineExceededInTheChain(t *testing.T) {
 // goroutine has not set Err yet. classifyDialError receives only the caller
 // context, sees that sentinel and calls it dialCallerDeadline. The owning
 // deadline comparison must attribute it to the per-attempt budget when the
-// attempt deadline is equal or earlier; a strictly earlier caller deadline
-// keeps the caller classification.
+// attempt deadline is equal or earlier and has actually been reached by the
+// time the error returned; a strictly earlier caller deadline keeps the caller
+// classification, and an answer (target) is never re-labelled as a budget.
 func TestAttemptBudgetOwnsSDKDeadlineSentinel(t *testing.T) {
 	base := time.Now()
 	callerLater, cancelCallerLater := context.WithDeadline(context.Background(), base.Add(time.Hour))
 	defer cancelCallerLater()
 	callerEarlier, cancelCallerEarlier := context.WithDeadline(context.Background(), base.Add(10*time.Second))
 	defer cancelCallerEarlier()
-	attemptEarlier, cancelAttemptEarlier := context.WithDeadline(context.Background(), base.Add(30*time.Second))
-	defer cancelAttemptEarlier()
-	attemptLater, cancelAttemptLater := context.WithDeadline(context.Background(), base.Add(2*time.Hour))
-	defer cancelAttemptLater()
 	sameDeadline := base.Add(45 * time.Second)
 	callerSame, cancelCallerSame := context.WithDeadline(context.Background(), sameDeadline)
 	defer cancelCallerSame()
-	attemptSame, cancelAttemptSame := context.WithDeadline(context.Background(), sameDeadline)
-	defer cancelAttemptSame()
+	attemptEarlier := base.Add(30 * time.Second)
+	attemptLater := base.Add(2 * time.Hour)
+	attemptSame := sameDeadline
 
 	testCases := []struct {
-		name    string
-		class   dialFailureClass
-		elapsed time.Duration
-		caller  context.Context
-		attempt context.Context
-		want    bool
+		name          string
+		class         dialFailureClass
+		deadline      time.Time
+		returnedAt    time.Time
+		caller        context.Context
+		attemptErrSet bool
+		want          bool
 	}{
-		{"attempt deadline earlier than caller", dialCallerDeadline, 5 * time.Second, callerLater, attemptEarlier, true},
-		{"equal deadline goes to the attempt budget", dialCallerDeadline, 5 * time.Second, callerSame, attemptSame, true},
-		{"no caller deadline", dialCallerDeadline, 5 * time.Second, context.Background(), attemptEarlier, true},
-		{"caller deadline strictly earlier stays caller", dialCallerDeadline, 5 * time.Second, callerEarlier, attemptLater, false},
-		{"target failure is an answer not a budget", dialTargetFailure, 5 * time.Second, callerLater, attemptEarlier, false},
-		{"budget not consumed", dialCallerDeadline, 4 * time.Second, callerLater, attemptEarlier, false},
-		{"transport timeout still consumes budget", dialTransportFailure, 5 * time.Second, callerLater, attemptEarlier, true},
+		{"attempt deadline earlier and reached", dialCallerDeadline, attemptEarlier, attemptEarlier, callerLater, false, true},
+		{"returned after attempt deadline", dialCallerDeadline, attemptEarlier, attemptEarlier.Add(time.Millisecond), callerLater, false, true},
+		{"equal deadline goes to the attempt budget", dialCallerDeadline, attemptSame, attemptSame, callerSame, false, true},
+		{"no caller deadline", dialCallerDeadline, attemptEarlier, attemptEarlier, context.Background(), false, true},
+		{"caller deadline strictly earlier stays caller", dialCallerDeadline, attemptLater, attemptLater, callerEarlier, false, false},
+		{"target failure is an answer not a budget", dialTargetFailure, attemptEarlier, attemptLater, callerLater, true, false},
+		{"returned before deadline is not consumed", dialCallerDeadline, attemptEarlier, attemptEarlier.Add(-time.Nanosecond), callerLater, false, false},
+		{"timer-fired fast path", dialCallerDeadline, attemptEarlier, attemptEarlier.Add(-time.Second), callerLater, true, true},
+		{"transport timeout at deadline consumes budget", dialTransportFailure, attemptEarlier, attemptEarlier, callerLater, false, true},
+		{"transport timeout before deadline is not consumed", dialTransportFailure, attemptEarlier, attemptEarlier.Add(-time.Millisecond), callerLater, false, false},
+		{"caller cancel is never a budget", dialCallerCancel, attemptEarlier, attemptLater, callerLater, true, false},
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			require.Equal(t, testCase.want, attemptBudgetOwnsOutcome(
-				5*time.Second, testCase.elapsed, testCase.class, testCase.caller, testCase.attempt))
+				testCase.class, testCase.deadline, testCase.returnedAt, testCase.caller, testCase.attemptErrSet))
 		})
 	}
+}
+
+// dialAttempt must use the absolute context deadline and the instant the
+// attempt error returned, not an elapsed measurement whose start was recorded
+// after the context was created. Here the real timer is one hour away (so
+// attemptCtx.Err() is still nil), but the injected clock reports the error at
+// the absolute attempt deadline: the class is our attempt budget, not the
+// caller's withdrawal.
+func TestDialAttemptUsesAbsoluteDeadlineWhenContextTimerLags(t *testing.T) {
+	clock := time.Now()
+	outboundInstance := &Outbound{
+		logger:         nopLogger(),
+		generation:     1,
+		attemptTimeout: time.Hour,
+		now:            func() time.Time { return clock },
+	}
+	primary := &fakeClient{dialFunc: func(ctx context.Context, _ net.Addr) (net.Conn, error) {
+		deadline, ok := ctx.Deadline()
+		if !ok {
+			return nil, errors.New("attempt context has no deadline")
+		}
+		// The SDK returned exactly at the absolute deadline, before the
+		// standard library timer goroutine set attemptCtx.Err().
+		clock = deadline
+		return nil, fmt.Errorf("failed to read socks5 connection response from the server: TIMEOUT: %w", context.DeadlineExceeded)
+	}}
+
+	start := time.Now()
+	conn, class, err := outboundInstance.dialAttempt(context.Background(), fakeRuntimeForTest("primary", primary), attemptTestDestination(t))
+	require.Less(t, time.Since(start), time.Second, "the test must not wait for the real one-hour timer")
+	require.Nil(t, conn)
+	require.Error(t, err)
+	require.Equal(t, dialAttemptTimeout, class)
+	require.Contains(t, err.Error(), "attempt budget")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
+// The same absolute-deadline window, but with a caller deadline strictly
+// earlier than the attempt budget: the caller owns the outcome and the attempt
+// budget must not claim it.
+func TestDialAttemptKeepsStrictlyEarlierCallerDeadlineBeforeTimerErr(t *testing.T) {
+	clock := time.Now()
+	caller, cancel := context.WithDeadline(context.Background(), clock.Add(30*time.Minute))
+	defer cancel()
+	outboundInstance := &Outbound{
+		logger:         nopLogger(),
+		generation:     1,
+		attemptTimeout: time.Hour,
+		now:            func() time.Time { return clock },
+	}
+	primary := &fakeClient{dialFunc: func(ctx context.Context, _ net.Addr) (net.Conn, error) {
+		deadline, ok := ctx.Deadline()
+		if !ok {
+			return nil, errors.New("attempt context has no deadline")
+		}
+		// WithDeadline chose the caller's earlier deadline for attemptCtx.
+		clock = deadline
+		return nil, fmt.Errorf("failed to read socks5 connection response from the server: TIMEOUT: %w", context.DeadlineExceeded)
+	}}
+
+	start := time.Now()
+	conn, class, err := outboundInstance.dialAttempt(caller, fakeRuntimeForTest("primary", primary), attemptTestDestination(t))
+	require.Less(t, time.Since(start), time.Second, "the test must not wait for the real caller timer")
+	require.Nil(t, conn)
+	require.Error(t, err)
+	require.Equal(t, dialCallerDeadline, class)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.NotContains(t, err.Error(), "attempt budget")
+}
+
+// A DeadlineExceeded-shaped error observed before the absolute attempt
+// deadline is not evidence that this attempt consumed its budget.
+func TestDialAttemptDoesNotAttributeBeforeAbsoluteDeadline(t *testing.T) {
+	clock := time.Now()
+	outboundInstance := &Outbound{
+		logger:         nopLogger(),
+		generation:     1,
+		attemptTimeout: time.Hour,
+		now:            func() time.Time { return clock },
+	}
+	primary := &fakeClient{dialFunc: func(ctx context.Context, _ net.Addr) (net.Conn, error) {
+		deadline, ok := ctx.Deadline()
+		if !ok {
+			return nil, errors.New("attempt context has no deadline")
+		}
+		clock = deadline.Add(-time.Nanosecond)
+		return nil, fmt.Errorf("failed to read socks5 connection response from the server: TIMEOUT: %w", context.DeadlineExceeded)
+	}}
+
+	conn, class, err := outboundInstance.dialAttempt(context.Background(), fakeRuntimeForTest("primary", primary), attemptTestDestination(t))
+	require.Nil(t, conn)
+	require.Error(t, err)
+	require.Equal(t, dialCallerDeadline, class)
+	require.NotContains(t, err.Error(), "attempt budget")
+}
+
+// A SOCKS target refusal is an answer from the server, even if it arrives
+// after the attempt timer has fired. It must stay dialTargetFailure rather
+// than becoming a budget timeout.
+func TestDialAttemptDoesNotReattributeTargetAnswerToBudget(t *testing.T) {
+	outboundInstance := &Outbound{logger: nopLogger(), generation: 1, attemptTimeout: 20 * time.Millisecond}
+	primary := &fakeClient{dialFunc: func(ctx context.Context, _ net.Addr) (net.Conn, error) {
+		<-ctx.Done()
+		return nil, errors.New("server returned socks5 error code 1")
+	}}
+
+	conn, class, err := outboundInstance.dialAttempt(context.Background(), fakeRuntimeForTest("primary", primary), attemptTestDestination(t))
+	require.Nil(t, conn)
+	require.Error(t, err)
+	require.Equal(t, dialTargetFailure, class)
+	require.Contains(t, err.Error(), "socks5 error code 1")
+	require.NotContains(t, err.Error(), "attempt budget")
 }
