@@ -343,3 +343,29 @@ func (c *activityTestPacketConn) SetReadDeadline(time.Time) error  { return nil 
 func (c *activityTestPacketConn) SetWriteDeadline(time.Time) error { return nil }
 
 var _ N.PacketConn = (*activityTestPacketConn)(nil)
+
+// TestOnDemandReassertsSuspendAfterUnobservedSelfResume covers the upstream hunk this fork had
+// deferred. A tunnel suspended at the pause may resume itself without an observed-flow callback;
+// a later pass still reads the same keep=false wish, so dropping that unchanged decision left the
+// resumed tunnel up for the rest of the sleep. Re-issuing is allowed only while the pause is still
+// in force and no observed activity would be cut.
+func TestOnDemandReassertsSuspendAfterUnobservedSelfResume(t *testing.T) {
+	fixture := newPauseFixture(t)
+	fixture.pause.DevicePause()
+	require.Eventually(t, func() bool {
+		keep, _, _, _ := fixture.endpoint.snapshot()
+		return !keep
+	}, 5*time.Second, time.Millisecond)
+	_, verdicts, _, _ := fixture.endpoint.snapshot()
+	require.Equal(t, []bool{true, false}, verdicts)
+
+	// The endpoint resumes itself without an observeOnDemandFlow call: no callback reaches the
+	// manager. The next ordinary eligibility pass must still reassert its still-valid suspend wish.
+	fixture.endpoint.openStream()
+	fixture.pass()
+	require.Eventually(t, func() bool {
+		_, currentVerdicts, streams, kills := fixture.endpoint.snapshot()
+		return len(currentVerdicts) == 3 && !currentVerdicts[2] && streams == 0 && kills == 1
+	}, 5*time.Second, time.Millisecond,
+		"a kept false verdict must be reasserted after an unobserved self-resume")
+}
