@@ -965,7 +965,7 @@ func (s *clientSession) handleAddressAssign(addresses []AssignedAddress) error {
 	}
 	var assigned []netip.Prefix
 	for _, address := range addresses {
-		if address.RequestID != 0 && address.Prefix.Addr().IsUnspecified() && address.Prefix.IsSingleIP() {
+		if address.Rejected() {
 			continue
 		}
 		localAddress := address.Prefix.Addr()
@@ -1109,6 +1109,28 @@ func (s *clientSession) updateConfiguration(configuration Configuration) error {
 		return cause
 	}
 	if len(configuration.Address) == 0 {
+		// Withdrawing the last assigned address must also withdraw it from the handler's device.
+		// Without this the handler keeps the old local address (and any socket bound to it)
+		// configured while the session stops being ready, so the next Ready change would run
+		// against stale device state. Apply the complete configuration the session just
+		// published rather than clearing a field: routes, DNS and PREF64 remain because their
+		// capsules were not withdrawn, and UpdateConfiguration is the owning single entry point.
+		// The nil check keeps synthetic client sessions (handler-less unit fixtures) working.
+		// Release the session lock while the synchronous handler runs, then revalidate the
+		// generation exactly as the non-empty branch does: a setup-deadline/cancel during this
+		// call must not publish readiness or leave applied device state behind.
+		s.access.Unlock()
+		if s.client.handler != nil {
+			if err := s.client.handler.UpdateConfiguration(configuration); err != nil {
+				return E.Cause(err, "update configuration")
+			}
+		}
+		s.access.Lock()
+		if cause := s.inactiveCauseLocked(); cause != nil {
+			s.access.Unlock()
+			s.compensateRejectedConfiguration()
+			return cause
+		}
 		s.ready = false
 		s.readySince.Store(0)
 		s.publishStateLocked()

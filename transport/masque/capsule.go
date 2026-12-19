@@ -32,6 +32,17 @@ type AssignedAddress struct {
 	Prefix    netip.Prefix
 }
 
+// Rejected reports whether this entry is an RFC 9484 "no address was assigned" answer:
+// 0.0.0.0/32 or ::/128 (§4.7.2). It is a refusal, not an address, so it must never be applied as
+// an assigned prefix.
+//
+// The Request ID is deliberately not consulted. Request ID 0 means only that an assignment was
+// unsolicited (§4.7.1); Request ID is request-correlation metadata, not an address-validity flag.
+// The reference connect-ip-go's AssignedAddress.Rejected() likewise ignores the Request ID.
+func (a AssignedAddress) Rejected() bool {
+	return a.Prefix.IsSingleIP() && a.Prefix.Addr().IsUnspecified()
+}
+
 type AddressRange struct {
 	Start    netip.Addr
 	End      netip.Addr
