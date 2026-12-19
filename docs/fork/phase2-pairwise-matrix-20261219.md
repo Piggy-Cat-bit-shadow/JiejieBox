@@ -63,3 +63,5 @@
   - `service/oomkiller/reclaim_claim_wiring_test.go`：`TestCrisisExecutorOwnsSharedGuardClaimDuringReset`、`TestGuardShedClaimFirstDefersExplicitCloseAllUntilClaimReturn`、`TestGuardShedClaimFirstDoesNotDropCrisis`（双向竞逐、请求保留、一次动作、claim归还；-race PASS）。
   - `service/oomkiller/postclose_pressure_matrix_test.go::TestExplicitCloseAllArrivingDuringIdleTrimIsNotMergedAway`：ordinary idle trim 执行中收到显式 CloseAll，idle action 后 explicit postclose 独立全层并保 operationID（PASS）。
   - 加上之前 `TestPostClosePassPressureNotificationKeepsExplicitIntentBounded`，本行新增实际组合证据增加；仍标 PARTIAL 待 Codex 复核整行。
+
+- 2026-12-19 RES-01/R1-pressure 复核返修：`ReclaimClaim.TryClaimWait(stop)` 以 holder 归还通知等待（不再 1ms 轮询/累计 Skipped）；oomkiller 仅 idle 自动推断在 guard claim 占用时 fail-fast，pressure（缓存清理+GC未被 guard 的池 shed 覆盖）/actual CloseAll/crisis 都等待并在释放后执行。新增 `TestGuardShedClaimFirstDoesNotConsumePressureCollection`、`TestStopWhileGuardHoldsClaimDiscardsWaitingCloseAll`、`TestStartTimerAttachesSharedGuardClaim`；原双向 claim 测试+停止测试+race PASS。
