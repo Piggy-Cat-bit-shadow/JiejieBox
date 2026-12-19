@@ -1485,8 +1485,12 @@ func (c *Client) openStreamAttempt(ctx context.Context, trace *ClientTrace, auth
 					return session, nil, err, false
 				default:
 					// The candidate failed a real CONNECT without an explicit carrier verdict. It
-					// has not proven usable; close it, but do not cordon HTTP/3 or touch HTTP/2.
+					// has not proven usable: close it and arm the existing bounded HTTP/3 verdict so
+					// every new demand does not pay another handshake for the same unexplained
+					// failure. This only applies to an unproven trial; an already established
+					// HTTP/3 carrier never reaches this branch and is not cordoned by it.
 					c.discardTrial(trial, session, "CONNECT failed on recovery candidate")
+					c.cordonSessionFailure(session, "recovery candidate CONNECT failed: "+err.Error())
 					return session, nil, err, false
 				}
 			}

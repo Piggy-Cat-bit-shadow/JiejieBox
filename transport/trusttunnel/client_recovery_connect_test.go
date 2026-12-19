@@ -531,19 +531,26 @@ func TestRecoveryCandidateStreamErrorKeepsBothCarriers(t *testing.T) {
 
 // TestRecoveryCandidatePartialResponseKeepsHealthyHTTP2 pins the cut-off response case: a reply
 // that stops before it is a complete CONNECT answer is not a carrier for business work. It closes
-// the candidate but leaves the healthy HTTP/2 carrier serving.
+// the candidate and arms the bounded HTTP/3 verdict so the next independent demand is served by
+// the healthy HTTP/2 carrier without another H3 handshake; only after the cooldown expires may a
+// new candidate be tried again.
 func TestRecoveryCandidatePartialResponseKeepsHealthyHTTP2(t *testing.T) {
 	candidate := &scriptedSession{respond: func(context.Context, int32, string) (*rawStream, error) {
 		return nil, io.ErrUnexpectedEOF
 	}}
+	freshH3 := newFakeSession()
 	h2First := newFakeSession()
 	var h3Calls, h2Calls atomic.Int32
 	client, clock := newFallbackTestClient(t,
 		func(context.Context) (sessionConn, error) {
-			if h3Calls.Add(1) == 1 {
+			switch h3Calls.Add(1) {
+			case 1:
 				return nil, errors.New("quic handshake: udp unreachable")
+			case 2:
+				return candidate, nil
+			default:
+				return freshH3, nil
 			}
-			return candidate, nil
 		},
 		func(context.Context) (sessionConn, error) {
 			h2Calls.Add(1)
@@ -568,9 +575,101 @@ func TestRecoveryCandidatePartialResponseKeepsHealthyHTTP2(t *testing.T) {
 	require.EqualValues(t, 1, h2Calls.Load(), "the partial response paid for a second HTTP/2 session")
 	require.EqualValues(t, 2, h3Calls.Load())
 	require.EqualValues(t, 1, candidate.roundTrips.Load())
+	require.True(t, client.h3Cordoned(),
+		"an unclassified trial CONNECT failure left no bounded verdict; every new demand would handshake again")
+
+	// Four independent demands inside the window must all ride the same healthy HTTP/2 session,
+	// not open another H3 handshake for the same unexplained failure.
+	for demand := int32(0); demand < 4; demand++ {
+		served, dialErr := client.DialContext(testContext(t), fallbackDestination)
+		require.NoError(t, dialErr, "independent demand %d failed after the bounded trial verdict", demand+1)
+		require.EqualValues(t, 2, h3Calls.Load(),
+			"independent demand %d repeated the failed H3 handshake instead of using H2", demand+1)
+		require.EqualValues(t, 1, h2Calls.Load(), "independent demand %d paid for a second HTTP/2 session", demand+1)
+		require.EqualValues(t, demand+2, h2First.roundTrips.Load(),
+			"independent demand %d was not carried by the kept HTTP/2 session", demand+1)
+		require.Same(t, carrier, carrierOf(t, client))
+		require.False(t, carrier.retiring.Load())
+		require.Equal(t, ProtocolHTTP2, carrier.carrier)
+		require.NoError(t, served.Close())
+	}
+
+	// After the short cooldown a fresh candidate may try again (bounded retry, not a permanent
+	// verdict) and, when it actually works, promotes and drains the old H2.
+	clock.Add(int64(2 * time.Second))
+	recovered, err := client.DialContext(testContext(t), fallbackDestination)
+	require.NoError(t, err)
+	afterPromotion := carrierOf(t, client)
+	require.NotSame(t, carrier, afterPromotion)
+	require.Equal(t, ProtocolHTTP3, afterPromotion.carrier)
+	require.True(t, carrier.retiring.Load())
+	require.EqualValues(t, 3, h3Calls.Load(), "the expired cooldown did not allow one bounded new HTTP/3 attempt")
+	require.EqualValues(t, 1, h2Calls.Load())
+	require.EqualValues(t, 1, freshH3.roundTrips.Load())
+	require.False(t, client.h3Cordoned())
 	_, err = first.Write([]byte("old-h2-after-partial-response"))
 	require.NoError(t, err)
 	require.NoError(t, first.Close())
+	require.NoError(t, recovered.Close())
+	require.Eventually(t, func() bool { return carrier.ctx.Err() != nil }, 2*time.Second, 5*time.Millisecond)
+}
+
+// TestEstablishedHTTP3UnclassifiedFailureDoesNotCordon guards the other side of the new bounded
+// trial verdict: once HTTP/3 was positively proven and is the current carrier, an unclassified
+// CONNECT failure follows the existing ordinary-session rules (retire that session) and must not
+// arm the HTTP/3 cooldown or divert the retry to HTTP/2. Only an unproven trial arms the verdict.
+func TestEstablishedHTTP3UnclassifiedFailureDoesNotCordon(t *testing.T) {
+	carrierConn := &scriptedSession{}
+	carrierConn.respond = func(_ context.Context, call int32, _ string) (*rawStream, error) {
+		if call == 1 {
+			return okRawStream(), nil
+		}
+		return nil, io.ErrUnexpectedEOF
+	}
+	freshH3 := newFakeSession()
+	var h3Calls, h2Calls atomic.Int32
+	client, _ := newFallbackTestClient(t,
+		func(context.Context) (sessionConn, error) {
+			if h3Calls.Add(1) == 1 {
+				return carrierConn, nil
+			}
+			return freshH3, nil
+		},
+		func(context.Context) (sessionConn, error) {
+			h2Calls.Add(1)
+			return newFakeSession(), nil
+		},
+	)
+	client.h3Budget = 10 * time.Second
+	client.connectBudget = 2 * time.Second
+	client.creationBudget = 2 * time.Second
+	client.h3Cooldown = time.Minute
+	ctx := testContext(t)
+
+	first, err := client.DialContext(ctx, fallbackDestination)
+	require.NoError(t, err)
+	carrier := carrierOf(t, client)
+	require.NotNil(t, carrier)
+	require.Equal(t, ProtocolHTTP3, carrier.carrier)
+	require.False(t, carrier.fallbackH2)
+	require.EqualValues(t, 1, h3Calls.Load())
+	require.Zero(t, h2Calls.Load())
+
+	second, err := client.DialContext(ctx, fallbackDestination)
+	require.NoError(t, err, "an established HTTP/3 carrier must recover on a fresh HTTP/3 session, not be cordoned")
+	require.False(t, client.h3Cordoned(), "an unclassified failure on proven HTTP/3 armed the cooldown")
+	require.EqualValues(t, 2, h3Calls.Load(), "the retry was diverted to HTTP/2 by a wrong cooldown")
+	require.Zero(t, h2Calls.Load(), "proven HTTP/3 was treated as an unproven trial")
+	after := carrierOf(t, client)
+	require.NotSame(t, carrier, after)
+	require.Equal(t, ProtocolHTTP3, after.carrier)
+	require.True(t, carrier.retiring.Load())
+	require.EqualValues(t, 1, freshH3.roundTrips.Load())
+	_, err = first.Write([]byte("old-h3-stream-after-generic-failure"))
+	require.NoError(t, err)
+	require.NoError(t, first.Close())
+	require.NoError(t, second.Close())
+	require.Eventually(t, func() bool { return carrier.ctx.Err() != nil }, 2*time.Second, 5*time.Millisecond)
 }
 
 // TestRecoveryCandidatePartialBusinessResponseDoesNotRetireCarrier pins the layer after a 200:
