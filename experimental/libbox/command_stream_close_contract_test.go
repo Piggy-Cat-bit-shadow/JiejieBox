@@ -134,14 +134,17 @@ func (s *closeContractBufferedProgressServer) StartNetworkQualityTest(_ *daemon.
 }
 
 type closeContractBufferedProgressHandler struct {
-	session  *NetworkQualityTestSession
+	session  chan *NetworkQualityTestSession
 	progress atomic.Int32
 	closed   chan struct{}
 }
 
 func (h *closeContractBufferedProgressHandler) OnProgress(NetworkQualityProgress) {
 	if h.progress.Add(1) == 1 {
-		_ = h.session.Close()
+		// The channel establishes happens-before from the test's assignment before the first
+		// OnProgress touches the session; the earlier plain field raced under -race.
+		session := <-h.session
+		_ = session.Close()
 		close(h.closed)
 	}
 }
@@ -155,11 +158,11 @@ func TestNetworkQualityBufferedProgressIsNotDeliveredAfterClose(t *testing.T) {
 	startStreamSessionTestServer(t, &closeContractBufferedProgressServer{})
 	client := NewCommandClient(nil, CommandClientOptions{})
 	t.Cleanup(func() { _ = client.Disconnect() })
-	handler := &closeContractBufferedProgressHandler{closed: make(chan struct{})}
+	handler := &closeContractBufferedProgressHandler{session: make(chan *NetworkQualityTestSession, 1), closed: make(chan struct{})}
 	session, err := client.StartNetworkQualityTest("https://stream-session.invalid/", "", false, 1, false, handler)
 	require.NoError(t, err)
 	require.NotNil(t, session)
-	handler.session = session
+	handler.session <- session
 	select {
 	case <-handler.closed:
 	case <-time.After(1500 * time.Millisecond):
