@@ -2879,12 +2879,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
       "branch": "main",
-      "tip": "5cf26cd94952ba4097f84598b5bb010eac94e2e6",
-      "pin": "5cf26cd94952",
+      "tip": "2dd5958132529d2f0b3cd7dc5cab1387a0c4e049",
+      "pin": "2dd595813252",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-17",
-      "note": "2026-12-18: Apple main advanced to 5cf26cd94952 (merged upstream dev ce0f6475 13 commits with Hako contracts kept); kernel clients/apple gitlink and lock consume it."
+      "note": "2026-12-20 phase2 Taildrop-fix Apple client 2dd5958 signed by Codex 6ffc02f7/b8879faa; manager race guards + first-terminal guard tests."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
