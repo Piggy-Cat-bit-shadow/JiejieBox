@@ -2701,6 +2701,15 @@
       "event": "push",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50433548371"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Upstream merge guard",
+      "run_id": 50450301071,
+      "head_sha": "6cda98b7b0ee9b7cb0f17f4e70eff04b85c367dd",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50450301071"
     }
   ],
   "child_runs": [],
