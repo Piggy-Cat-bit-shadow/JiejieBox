@@ -1119,18 +1119,6 @@ func (s *clientSession) updateConfiguration(configuration Configuration) error {
 		// Release the session lock while the synchronous handler runs, then revalidate the
 		// generation exactly as the non-empty branch does: a setup-deadline/cancel during this
 		// call must not publish readiness or leave applied device state behind.
-		s.access.Unlock()
-		if s.client.handler != nil {
-			if err := s.client.handler.UpdateConfiguration(configuration); err != nil {
-				return E.Cause(err, "update configuration")
-			}
-		}
-		s.access.Lock()
-		if cause := s.inactiveCauseLocked(); cause != nil {
-			s.access.Unlock()
-			s.compensateRejectedConfiguration()
-			return cause
-		}
 		s.ready = false
 		s.readySince.Store(0)
 		s.publishStateLocked()
@@ -1142,6 +1130,23 @@ func (s *clientSession) updateConfiguration(configuration Configuration) error {
 		s.client.access.Lock()
 		s.client.notifyStateLocked()
 		s.client.access.Unlock()
+		var err error
+		if s.client.handler != nil {
+			err = s.client.handler.UpdateConfiguration(configuration)
+		}
+		s.access.Lock()
+		if cause := s.inactiveCauseLocked(); cause != nil {
+			s.access.Unlock()
+			s.compensateRejectedConfiguration()
+			if err != nil {
+				return E.Cause(err, "update configuration")
+			}
+			return cause
+		}
+		s.access.Unlock()
+		if err != nil {
+			return E.Cause(err, "update configuration")
+		}
 		return nil
 	}
 	s.access.Unlock()
