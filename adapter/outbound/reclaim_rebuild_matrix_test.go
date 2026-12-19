@@ -48,7 +48,9 @@ func TestExplicitSweepDuringEvictionKeepsWaitingDemandAndRebuilds(t *testing.T) 
 
 	// Demand the exact node whose cleanup is still parked. It must wait for the eviction-owned
 	// retirement, not fail with os.ErrClosed as a Close-owned terminal state would.
-	result := dialAsync(n0, ctx)
+	waiter := newWaiterProbe(ctx)
+	result := dialAsync(n0, waiter)
+	waiter.waitForWait(t)
 	select {
 	case outcome := <-result:
 		if outcome.conn != nil {
@@ -101,7 +103,7 @@ func TestExplicitSweepDuringEvictionKeepsWaitingDemandAndRebuilds(t *testing.T) 
 	fixture.manager.SetDeferredReclaimPolicy(zeroPolicy)
 	fixture.manager.RequestDeferredReclaim(ctx, ReclaimCauseExplicit)
 	require.Eventually(t, func() bool {
-		return fixture.manager.DeferredExpansionCount() == 0
+		return fixture.manager.DeferredExpansionCount() == 0 && n0.State() == LazyStateNeverBuilt && fixture.runtimesSnapshot()[2].cleanupRuns.Load() == 1
 	}, 5*time.Second, time.Millisecond, "idle rebuilt expansion was not reclaimable after use ended")
 	require.Equal(t, LazyStateNeverBuilt, n0.State())
 	require.EqualValues(t, 1, fixture.runtimesSnapshot()[2].cleanupRuns.Load(),

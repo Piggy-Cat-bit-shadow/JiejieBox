@@ -593,7 +593,16 @@ func (lz *LazyOutbound[T]) acquireRuntime(ctx context.Context) (adapter.Outbound
 				lz.access.Lock()
 				state := lz.state
 				buildErr := lz.buildErr
+				// The first build may have completed, published, served its first demand and then been
+				// evicted before this waiter reacquired the lock. That Retiring state belongs to the
+				// eviction and is NOT terminal: fall back to the top of the loop, whose Retiring branch
+				// waits for the eviction-owned settle and then rebuilds. Only a Close-owned retirement
+				// (closing, or no eviction settle channel) is terminal for this waiter.
+				evictionOwnedRetirement := state == LazyStateRetiring && !lz.closing && lz.settled != nil
 				lz.access.Unlock()
+				if evictionOwnedRetirement {
+					continue
+				}
 				switch state {
 				case LazyStateReady:
 					continue
