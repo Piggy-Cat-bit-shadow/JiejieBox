@@ -144,6 +144,9 @@ type ConnectionManager struct {
 	copyOwnersAccess sync.Mutex
 	copyOwners       map[*copyOwner]struct{}
 	lastCopyBatch    *copyOwnerBatch
+	// copyLaunchHook lets a test park immediately after an owner was registered and before
+	// the production goroutine starts, proving that registration is at the launch boundary.
+	copyLaunchHook func()
 	// halfClose carries the liveness-observation timings for a stream that has half-closed.
 	//
 	// Zero means "use the constants", and it exists so a test can exercise the observation without
@@ -693,12 +696,8 @@ func (m *ConnectionManager) NewConnection(ctx context.Context, this N.Dialer, co
 	// left the connection alone, the second got true and tore it down. That is correct for exactly
 	// two participants, and the observer is a third. See conn_halfclose.go.
 	teardown := newFlowTeardown(ctx, onClose, conn, remoteConn)
-	go func() {
-		m.connectionCopy(ctx, conn, remoteConn, false, uploadIncreaseBufferAfter, &done, onClose, uploadWriter, uploadFlow, teardown, uploadGrowthPlan)
-	}()
-	go func() {
-		m.connectionCopy(ctx, remoteConn, conn, true, downloadIncreaseBufferAfter, &done, onClose, nil, nil, teardown, downloadGrowthPlan)
-	}()
+	m.launchConnectionCopy(ctx, conn, remoteConn, false, uploadIncreaseBufferAfter, &done, onClose, uploadWriter, uploadFlow, teardown, uploadGrowthPlan)
+	m.launchConnectionCopy(ctx, remoteConn, conn, true, downloadIncreaseBufferAfter, &done, onClose, nil, nil, teardown, downloadGrowthPlan)
 }
 
 // growthThreshold resolves the copy-buffer threshold for one direction and returns the
@@ -1073,8 +1072,8 @@ func (m *ConnectionManager) NewPacketConnection(ctx context.Context, this N.Dial
 	// Nil when the dial did not go through this manager's dialer, in which case there is nothing to
 	// record and the copy behaves exactly as before.
 	activity := managedConnStateOf(remoteConn)
-	go m.packetConnectionCopy(ctx, conn, destination, false, &done, onClose, uploadPacketWriter, uploadPacketFlow, activity, idleTimer)
-	go m.packetConnectionCopy(ctx, destination, conn, true, &done, onClose, nil, nil, activity, idleTimer)
+	m.launchPacketConnectionCopy(ctx, conn, destination, false, &done, onClose, uploadPacketWriter, uploadPacketFlow, activity, idleTimer)
+	m.launchPacketConnectionCopy(ctx, destination, conn, true, &done, onClose, nil, nil, activity, idleTimer)
 }
 
 // uploadPacketGate installs the scheduler gate on the UDP upload direction.
@@ -1294,6 +1293,24 @@ func (s *packetBatchLengths) int64s(n int) []int64 {
 func (m *ConnectionManager) connectionCopy(ctx context.Context, source net.Conn, destination net.Conn, direction bool, increaseBufferAfter int64, done *atomic.Bool, onClose N.CloseHandlerFunc, copyWriter io.Writer, flow *trafficsched.Flow, teardown *flowTeardown, growth ...growthPlan) {
 	owner := m.copyStarted()
 	defer m.copyFinished(owner)
+	m.connectionCopyOwned(owner, ctx, source, destination, direction, increaseBufferAfter, done, onClose, copyWriter, flow, teardown, growth...)
+}
+
+// launchConnectionCopy registers the owner BEFORE the production goroutine is started. A CloseAll
+// that races between go and the goroutine's first instruction therefore still sees this owner in
+// its detached batch; registration cannot be skipped by scheduling.
+func (m *ConnectionManager) launchConnectionCopy(ctx context.Context, source net.Conn, destination net.Conn, direction bool, increaseBufferAfter int64, done *atomic.Bool, onClose N.CloseHandlerFunc, copyWriter io.Writer, flow *trafficsched.Flow, teardown *flowTeardown, growth ...growthPlan) {
+	owner := m.copyStarted()
+	if hook := m.copyLaunchHook; hook != nil {
+		hook()
+	}
+	go func() {
+		defer m.copyFinished(owner)
+		m.connectionCopyOwned(owner, ctx, source, destination, direction, increaseBufferAfter, done, onClose, copyWriter, flow, teardown, growth...)
+	}()
+}
+
+func (m *ConnectionManager) connectionCopyOwned(owner *copyOwner, ctx context.Context, source net.Conn, destination net.Conn, direction bool, increaseBufferAfter int64, done *atomic.Bool, onClose N.CloseHandlerFunc, copyWriter io.Writer, flow *trafficsched.Flow, teardown *flowTeardown, growth ...growthPlan) {
 	if flow != nil {
 		// Releasing the flow is what lets a close unblock this goroutine, and what removes it from
 		// the scheduler's queues so a torn-down connection cannot hold a lane.
@@ -1590,6 +1607,21 @@ func (t *flowIdleTimer) stop() {
 func (m *ConnectionManager) packetConnectionCopy(ctx context.Context, source N.PacketReader, destination N.PacketWriter, direction bool, done *atomic.Bool, onClose N.CloseHandlerFunc, copyWriter N.PacketWriter, flow *trafficsched.Flow, activity *managedConnState, idleTimer *flowIdleTimer) {
 	owner := m.copyStarted()
 	defer m.copyFinished(owner)
+	m.packetConnectionCopyOwned(owner, ctx, source, destination, direction, done, onClose, copyWriter, flow, activity, idleTimer)
+}
+
+func (m *ConnectionManager) launchPacketConnectionCopy(ctx context.Context, source N.PacketReader, destination N.PacketWriter, direction bool, done *atomic.Bool, onClose N.CloseHandlerFunc, copyWriter N.PacketWriter, flow *trafficsched.Flow, activity *managedConnState, idleTimer *flowIdleTimer) {
+	owner := m.copyStarted()
+	if hook := m.copyLaunchHook; hook != nil {
+		hook()
+	}
+	go func() {
+		defer m.copyFinished(owner)
+		m.packetConnectionCopyOwned(owner, ctx, source, destination, direction, done, onClose, copyWriter, flow, activity, idleTimer)
+	}()
+}
+
+func (m *ConnectionManager) packetConnectionCopyOwned(owner *copyOwner, ctx context.Context, source N.PacketReader, destination N.PacketWriter, direction bool, done *atomic.Bool, onClose N.CloseHandlerFunc, copyWriter N.PacketWriter, flow *trafficsched.Flow, activity *managedConnState, idleTimer *flowIdleTimer) {
 	if flow != nil {
 		defer flow.Close()
 	}

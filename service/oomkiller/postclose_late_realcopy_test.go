@@ -80,8 +80,8 @@ func TestPostCloseReclaimFollowsTheCapturedRealCopyBatch(t *testing.T) {
 	first := waitForReclaimActions(t, timer, observer, clock, 1)
 	require.Equal(t, "op-real-copy", first.Recent[0].OperationID)
 	require.Equal(t, []string{"cache", "pools", "runtime"}, fixture.recordedOrder())
-	require.True(t, timer.postCloseLatePending)
-	require.Equal(t, batch.Total(), timer.postCloseLateBatch.Remaining())
+	require.NotEmpty(t, timer.postCloseLateObservations)
+	require.Equal(t, batch.Total(), timer.postCloseLateObservations[0].batch.Remaining())
 
 	// Let the actual owner return: the peer read unblocks the write, the real connectionCopy
 	// returns and only then does this captured batch's Remaining become zero.

@@ -268,6 +268,12 @@ type timerState struct {
 	pressureBaselineTime    time.Time
 }
 
+type postCloseLateObservation struct {
+	batch       adapter.CopyOwnerBatch
+	operationID string
+	windowUntil time.Time
+}
+
 type adaptiveTimer struct {
 	timerConfig
 	logger          log.ContextLogger
@@ -379,16 +385,18 @@ type adaptiveTimer struct {
 	postCloseRequestedFollowUp bool
 	// postCloseRequestedBatch is the lightweight owner credential captured by the CloseAll that
 	// this request belongs to. It holds only owner tokens/counts, never a connection or buffer.
-	postCloseRequestedBatch  adapter.CopyOwnerBatch
-	postCloseDrainDeadline   time.Time
-	postCloseFollowUpUsedFor string
-	// postCloseLatePending holds the batch of a first pass that started while owners were still
-	// active. Polls wait (up to postCloseLateWindow) for this exact batch to converge before using
-	// the one follow-up. It is cleared by stop and by a newer direct CloseAll request.
-	postCloseLatePending     bool
-	postCloseLateBatch       adapter.CopyOwnerBatch
-	postCloseLateOperationID string
-	postCloseLateWindowUntil time.Time
+	postCloseRequestedBatch adapter.CopyOwnerBatch
+	postCloseDrainDeadline  time.Time
+	// postCloseFollowUpUsed stores operationIDs that already spent their one late-return
+	// follow-up. It is a set, not one last name: overlapping CloseAll operations have their
+	// own independent at-most-once debt and may resolve out of order.
+	postCloseFollowUpUsed map[string]struct{}
+	// postCloseLateObservations holds the outstanding batches of FIRST passes that started
+	// while owners were still active. A newer CloseAll request must not erase an older entry:
+	// an empty second CloseAll has no new owners but the first close can still be owed its one
+	// follow-up when its captured batch converges within that entry's own window. stop clears
+	// the whole list; expiry drops only the expired entry.
+	postCloseLateObservations []postCloseLateObservation
 	// postCloseObservedBatch is written at the final completion of the explicit layer runner
 	// (including a continuation resumed inside a crisis pass) and consumed just after the
 	// executor clears its inFlight flag. The pass cannot arm while it itself is still inFlight.
@@ -589,10 +597,7 @@ func (t *adaptiveTimer) stop() timerState {
 	t.postCloseRequestedFollowUp = false
 	t.postCloseRequestedBatch = nil
 	t.postCloseDrainDeadline = time.Time{}
-	t.postCloseLatePending = false
-	t.postCloseLateBatch = nil
-	t.postCloseLateOperationID = ""
-	t.postCloseLateWindowUntil = time.Time{}
+	t.postCloseLateObservations = nil
 	t.postCloseObservedBatch = nil
 	t.postCloseObservedOperation = ""
 	t.postCloseObservedCovered = false
@@ -668,26 +673,33 @@ func (t *adaptiveTimer) poll() {
 	// From here on this poll is visible to stop(), including its telemetry below.
 	t.pressureCallbacks.Add(1)
 
-	if t.postCloseLatePending {
-		remaining := -1
-		if t.postCloseLateBatch != nil {
-			remaining = t.postCloseLateBatch.Remaining()
-		}
-		converged := remaining == 0
-		windowExpired := !t.clockNow().Before(t.postCloseLateWindowUntil)
-		// Use the one follow-up only after ALL owners of THIS captured batch converged. A partial
-		// return is not sprayed into an early recheck; if the window expires without convergence,
-		// the stuck owners are not chased forever and the credential is simply dropped.
-		if converged || windowExpired || remaining < 0 {
-			op := t.postCloseLateOperationID
-			t.postCloseLatePending = false
-			t.postCloseLateBatch = nil
-			t.postCloseLateOperationID = ""
-			t.postCloseLateWindowUntil = time.Time{}
-			if converged && !windowExpired && remaining == 0 && !t.postCloseRequested && !t.postCloseInFlight {
-				t.armPostCloseFollowUpLocked(op)
+	if len(t.postCloseLateObservations) > 0 {
+		now := t.clockNow()
+		kept := t.postCloseLateObservations[:0]
+		for _, observation := range t.postCloseLateObservations {
+			if observation.batch == nil {
+				continue
 			}
+			remaining := observation.batch.Remaining()
+			expired := !now.Before(observation.windowUntil)
+			if expired {
+				// A batch that converges only after its own window is not admitted, and a stuck
+				// batch is dropped; neither may keep the timer in a chase loop.
+				continue
+			}
+			if remaining == 0 {
+				if !t.postCloseRequested && !t.postCloseInFlight && !t.followUpUsedLocked(observation.operationID) {
+					t.armPostCloseFollowUpLocked(observation.operationID)
+					continue
+				}
+				// Stay owed while another pass owns the executor or a follow-up for this op could
+				// not arm yet. It will be reconsidered on the next poll.
+				kept = append(kept, observation)
+				continue
+			}
+			kept = append(kept, observation)
 		}
+		t.postCloseLateObservations = kept
 	}
 
 	if t.pendingPressureBaseline {
@@ -754,7 +766,7 @@ func (t *adaptiveTimer) poll() {
 	// urgent action owns the executor), keep observing at the sampling floor instead of letting the
 	// normal ramp carry the retry out to maxInterval. The retry is bounded by the next poll and the
 	// lifecycle: stop() clears the flag, so no work is scheduled for a torn-down instance.
-	if (t.postCloseRequested || t.postCloseLatePending) && t.timer != nil {
+	if (t.postCloseRequested || len(t.postCloseLateObservations) > 0) && t.timer != nil {
 		t.timer.Reset(t.minInterval)
 	}
 	t.access.Unlock()
@@ -839,10 +851,6 @@ func (t *adaptiveTimer) requestPostCloseReclaimForOperationWithCopyBatch(operati
 	t.postCloseRequestedFollowUp = false
 	// A newer click supersedes any late observation of a previous close. Its CloseAll batch (if
 	// the manager exposes the capability) is the only owner set that may justify a later recheck.
-	t.postCloseLatePending = false
-	t.postCloseLateBatch = nil
-	t.postCloseLateOperationID = ""
-	t.postCloseLateWindowUntil = time.Time{}
 	if batch != nil && batch.Total() > 0 {
 		t.postCloseRequestedBatch = batch
 		// Original grace is still the first floor. This additional deadline only waits for
@@ -1273,23 +1281,37 @@ func (t *adaptiveTimer) resolvePostCloseDrainCompletionLocked() {
 		t.armPostCloseFollowUpLocked(operationID)
 		return
 	}
-	t.postCloseLatePending = true
-	t.postCloseLateBatch = batch
-	t.postCloseLateOperationID = operationID
-	t.postCloseLateWindowUntil = t.clockNow().Add(postCloseLateWindow)
+	for index := range t.postCloseLateObservations {
+		if t.postCloseLateObservations[index].operationID == operationID {
+			t.postCloseLateObservations[index] = postCloseLateObservation{batch: batch, operationID: operationID, windowUntil: t.clockNow().Add(postCloseLateWindow)}
+			if t.timer != nil {
+				t.timer.Reset(t.minInterval)
+			}
+			return
+		}
+	}
+	t.postCloseLateObservations = append(t.postCloseLateObservations, postCloseLateObservation{batch: batch, operationID: operationID, windowUntil: t.clockNow().Add(postCloseLateWindow)})
 	if t.timer != nil {
 		t.timer.Reset(t.minInterval)
 	}
+}
+
+func (t *adaptiveTimer) followUpUsedLocked(operationID string) bool {
+	_, used := t.postCloseFollowUpUsed[operationID]
+	return used
 }
 
 // armPostCloseFollowUpLocked queues the at-most-one recheck for the same operation and instance.
 // It reuses postCloseRequested/submitPostCloseLocked, the existing executor, merge logic and
 // postCloseLastPassAt throttle; no GC, reset or cache walk happens here. The caller holds access.
 func (t *adaptiveTimer) armPostCloseFollowUpLocked(operationID string) bool {
-	if operationID == "" || t.reclaimStopped || t.postCloseFollowUpUsedFor == operationID || t.postCloseRequested || t.postCloseInFlight {
+	if operationID == "" || t.reclaimStopped || t.followUpUsedLocked(operationID) || t.postCloseRequested || t.postCloseInFlight {
 		return false
 	}
-	t.postCloseFollowUpUsedFor = operationID
+	if t.postCloseFollowUpUsed == nil {
+		t.postCloseFollowUpUsed = make(map[string]struct{})
+	}
+	t.postCloseFollowUpUsed[operationID] = struct{}{}
 	t.postCloseRequested = true
 	t.postCloseRequestedOperationID = operationID
 	t.postCloseRequestedFollowUp = true

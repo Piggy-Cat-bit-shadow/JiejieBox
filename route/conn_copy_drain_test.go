@@ -70,3 +70,42 @@ func TestCloseAllEmptyTraversalDoesNotRecaptureDetachedCopyOwners(t *testing.T) 
 	require.Len(t, owner.batches, 1, "an owner that already belongs to one batch must not accumulate more")
 	require.Equal(t, 1, batch.Remaining(), "the detached owner is still held until its real copy finishes")
 }
+
+// TestCopyOwnerIsRegisteredBeforeGoroutineLaunch pins the race boundary: after a production copy
+// is launched but before its goroutine body is allowed to run, CloseAll must already see that
+// owner in its detached credential. Owners registered inside the goroutine would be missed.
+func TestCopyOwnerIsRegisteredBeforeGoroutineLaunch(t *testing.T) {
+	m := NewConnectionManager(log.NewNOPFactory().Logger())
+	app, source := net.Pipe()
+	defer app.Close()
+	destination, peer := net.Pipe()
+	defer peer.Close()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	m.copyLaunchHook = func() {
+		close(entered)
+		<-release
+	}
+	done := new(atomic.Bool)
+	launched := make(chan struct{})
+	go func() {
+		defer close(launched)
+		m.launchConnectionCopy(context.Background(), source, destination, false, 0, done, nil, nil, nil, nil)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("launch did not reach the pre-goroutine registration hook")
+	}
+	// The goroutine body has not started (the hook holds it); only prior registration can make
+	// these counters and the CloseAll batch contain this owner.
+	require.Equal(t, 1, m.CopyDrainStats().ActiveCopies)
+	batch := m.CloseAllAndCaptureCopyOwners()
+	require.Equal(t, 1, batch.Total(), "CloseAll must capture the owner registered before go")
+	require.Equal(t, 1, batch.Remaining())
+	close(release)
+	require.NoError(t, app.Close())
+	require.Eventually(t, func() bool { return batch.Remaining() == 0 }, 5*time.Second, time.Millisecond,
+		"the launched real copy must eventually return and complete its already-captured owner")
+	<-launched
+}

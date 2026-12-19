@@ -285,9 +285,9 @@ func TestBothDirectionsResolveSeparately(t *testing.T) {
 			"destination writer")
 
 	// And the two results must reach their own copy call, not a shared variable.
-	require.Contains(t, window, "m.connectionCopy(ctx, conn, remoteConn, false, uploadIncreaseBufferAfter",
+	require.Contains(t, window, "m.launchConnectionCopy(ctx, conn, remoteConn, false, uploadIncreaseBufferAfter",
 		"the upload copy must use the upload threshold")
-	require.Contains(t, window, "m.connectionCopy(ctx, remoteConn, conn, true, downloadIncreaseBufferAfter",
+	require.Contains(t, window, "m.launchConnectionCopy(ctx, remoteConn, conn, true, downloadIncreaseBufferAfter",
 		"the download copy must use the download threshold")
 }
 
