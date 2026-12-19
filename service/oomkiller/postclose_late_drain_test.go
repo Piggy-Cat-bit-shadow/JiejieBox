@@ -1,6 +1,8 @@
 package oomkiller
 
 import (
+	"context"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -9,14 +11,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// postCloseDrainTestConnections supplies the optional CopyDrainObserver capability the reclaim
-// timer reads from the production route.ConnectionManager. finishOne models the exact owner
-// completion that matters: the copy goroutine has returned, so the completed counter advances
-// and the active count falls. It is the only way these tests make a follow-up eligible.
+type postCloseTestBatch struct {
+	total     int
+	remaining atomic.Int32
+}
+
+func (b *postCloseTestBatch) Total() int     { return b.total }
+func (b *postCloseTestBatch) Remaining() int { return int(b.remaining.Load()) }
+
+type postCloseTestOwner struct {
+	batches []*postCloseTestBatch
+}
+
+// postCloseDrainTestConnections models the optional credentials exposed by the production
+// route.ConnectionManager: each owner is a real copy-like participant; CloseAll captures the
+// owners active at that instant (captureCloseAll) into a batch; finishing an owner decrements
+// only batches that captured it. A copy that starts after the capture is unrelated to that batch.
 type postCloseDrainTestConnections struct {
 	adapter.ConnectionManager
 	active    atomic.Int64
 	completed atomic.Uint64
+	mu        sync.Mutex
+	owners    []*postCloseTestOwner
+	lastBatch *postCloseTestBatch
 }
 
 func (m *postCloseDrainTestConnections) Count() int { return int(m.active.Load()) }
@@ -25,58 +42,106 @@ func (m *postCloseDrainTestConnections) CopyDrainStats() adapter.CopyDrainStats 
 	return adapter.CopyDrainStats{ActiveCopies: int(m.active.Load()), CompletedCopies: m.completed.Load()}
 }
 
-func (m *postCloseDrainTestConnections) finishOne() {
-	m.completed.Add(1)
-	m.active.Add(-1)
+func (m *postCloseDrainTestConnections) startOwner() {
+	m.mu.Lock()
+	m.owners = append(m.owners, &postCloseTestOwner{})
+	m.mu.Unlock()
+	m.active.Add(1)
 }
 
-func lateDrainTimer(t *testing.T) (*layeredTimer, *reclaimObserver, *time.Time, *postCloseDrainTestConnections) {
+func (m *postCloseDrainTestConnections) captureCloseAll() {
+	m.mu.Lock()
+	batch := &postCloseTestBatch{total: len(m.owners)}
+	batch.remaining.Store(int32(batch.total))
+	for _, owner := range m.owners {
+		owner.batches = append(owner.batches, batch)
+	}
+	m.lastBatch = batch
+	m.mu.Unlock()
+}
+
+func (m *postCloseDrainTestConnections) finishOne() {
+	m.mu.Lock()
+	last := len(m.owners) - 1
+	owner := m.owners[last]
+	m.owners = m.owners[:last]
+	for _, batch := range owner.batches {
+		batch.remaining.Add(-1)
+	}
+	owner.batches = nil
+	m.mu.Unlock()
+	m.active.Add(-1)
+	m.completed.Add(1)
+}
+
+func (m *postCloseDrainTestConnections) LastCloseAllCopyBatch() adapter.CopyOwnerBatch {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.lastBatch == nil {
+		return nil
+	}
+	return m.lastBatch
+}
+
+func lateDrainTimerN(t *testing.T, owners int) (*layeredTimer, *reclaimObserver, *time.Time, *postCloseDrainTestConnections) {
 	t.Helper()
 	fixture, observer, clock := newPostCloseTimer(t, 27)
 	connections := &postCloseDrainTestConnections{}
-	connections.active.Store(1)
+	for range owners {
+		connections.startOwner()
+	}
+	connections.captureCloseAll()
 	fixture.adaptiveTimer.connections = connections
 	return fixture, observer, clock, connections
 }
 
-// TestPostCloseReclaimFollowsOneActualLateCopyReturn is the positive late-return case. A real
-// copy owner is still active when CloseAll called; the first explicit pass is held only to its
-// bounded deadline and then runs while that owner still holds its buffer. When the owner later
-// actually returns, ONE follow-up for the same operation is armed through the existing scheduler.
+func lateDrainTimer(t *testing.T) (*layeredTimer, *reclaimObserver, *time.Time, *postCloseDrainTestConnections) {
+	return lateDrainTimerN(t, 1)
+}
+
+func firstLateDrainPass(t *testing.T, fixture *layeredTimer, observer *reclaimObserver, clock *time.Time) {
+	t.Helper()
+	timer := fixture.adaptiveTimer
+	require.True(t, timer.requestPostCloseReclaimForOperation("op-close-late"))
+	*clock = clock.Add(postCloseDrainBudget)
+	timer.poll()
+	require.EqualValues(t, 1, waitForReclaimActions(t, timer, observer, clock, 1).Actions)
+	require.True(t, timer.postCloseLatePending)
+}
+
+// TestPostCloseReclaimFollowsOneActualLateCopyReturn is the positive late-return case. The
+// captured owner is still active when CloseAll called; the first explicit pass is held only to
+// its bounded deadline and runs while that owner still holds its buffer. When it actually returns,
+// ONE follow-up for the same operation is armed through the existing scheduler.
 func TestPostCloseReclaimFollowsOneActualLateCopyReturn(t *testing.T) {
 	fixture, observer, clock, connections := lateDrainTimer(t)
 	timer := fixture.adaptiveTimer
 	const operation = "op-close-late"
 	require.True(t, timer.requestPostCloseReclaimForOperation(operation))
 
-	// At the old fixed 100 ms grace point the copy owner is still active, so the bounded wait
-	// keeps the request armed rather than running a pass that cannot see the returned buffer.
 	acknowledgeGrace(t, timer, clock)
 	require.True(t, timer.postCloseRequested)
 	require.Empty(t, fixture.recordedOrder())
 	require.Zero(t, observer.snapshot(*clock).Actions)
 
-	// The bounded deadline expires with the owner still active: the first pass runs and records
-	// the snapshot that makes a later actual return observable.
 	*clock = clock.Add(postCloseDrainBudget - defaultMinInterval)
 	timer.poll()
 	first := waitForReclaimActions(t, timer, observer, clock, 1)
-	require.Equal(t, uint64(1), first.Actions)
-	require.Equal(t, reclaimActionKindPostClose, first.Recent[0].Kind)
 	require.Equal(t, operation, first.Recent[0].OperationID)
 	require.Equal(t, []string{"cache", "pools", "runtime"}, fixture.recordedOrder(),
 		"all three explicit layers already ran while the copy owner still held its buffers")
-	require.True(t, timer.postCloseLatePending,
-		"a pass that started with active copies must remember the actual-return baseline")
+	require.True(t, timer.postCloseLatePending)
+	require.Equal(t, 1, timer.postCloseLateBatch.Total())
+	require.Equal(t, 1, timer.postCloseLateBatch.Remaining())
 
-	// The owner now actually returns its buffers. The next observation arms the single follow-up;
-	// the postCloseLastPassAt throttle still applies, so a poll inside the interval runs no GC.
+	// The captured owner now actually returns. The next observation arms the follow-up; the
+	// postCloseLastPassAt throttle still stops a GC inside its interval.
 	connections.finishOne()
 	*clock = clock.Add(defaultMinInterval)
 	timer.poll()
 	require.True(t, timer.postCloseRequested)
 	require.True(t, timer.postCloseRequestedFollowUp)
-	require.Equal(t, uint64(1), observer.snapshot(*clock).Actions, "the throttle must still hold the follow-up")
+	require.Equal(t, uint64(1), observer.snapshot(*clock).Actions, "the throttle must hold the follow-up")
 
 	*clock = clock.Add(defaultReleaseInterval)
 	timer.poll()
@@ -87,19 +152,17 @@ func TestPostCloseReclaimFollowsOneActualLateCopyReturn(t *testing.T) {
 	require.Equal(t, operation, second.Recent[1].OperationID)
 	require.Equal(t, reclaimActionKindPostClose, second.Recent[1].Kind)
 
-	// A late return is bounded to one recheck: further polls observe no new completion and arm
-	// no further pass, even after the throttle and cooldown have elapsed.
 	*clock = clock.Add(defaultReleaseInterval)
 	timer.poll()
 	*clock = clock.Add(defaultReleaseInterval)
 	timer.poll()
 	require.Equal(t, uint64(2), observer.snapshot(*clock).Actions,
-		"the late-return follow-up must be at most once for this operation")
+		"the late-return follow-up is at most once for this operation")
 }
 
-// TestPostCloseReclaimDoesNotFollowAnOwnerThatReturnedBeforeThePass covers the timely-return
-// control. A copy that finishes inside the bounded wait is observed as already completed when
-// the first pass snapshots the drain state; that pass covers it and no follow-up is armed.
+// TestPostCloseReclaimDoesNotFollowAnOwnerThatReturnedBeforeThePass: if the captured batch has
+// converged before the first pass is submitted (and the original grace has elapsed), the pass
+// may start early and no follow-up is needed.
 func TestPostCloseReclaimDoesNotFollowAnOwnerThatReturnedBeforeThePass(t *testing.T) {
 	fixture, observer, clock, connections := lateDrainTimer(t)
 	timer := fixture.adaptiveTimer
@@ -107,10 +170,7 @@ func TestPostCloseReclaimDoesNotFollowAnOwnerThatReturnedBeforeThePass(t *testin
 
 	*clock = clock.Add(defaultMinInterval)
 	connections.finishOne()
-	timer.poll() // completion is visible, but eligibility still holds the pass
-	require.Zero(t, observer.snapshot(*clock).Actions)
-	*clock = clock.Add(postCloseDrainBudget - defaultMinInterval)
-	timer.poll()
+	timer.poll() // batch is drained, and eligibility has now elapsed: release early
 	first := waitForReclaimActions(t, timer, observer, clock, 1)
 	require.Equal(t, uint64(1), first.Actions)
 	require.False(t, timer.postCloseLatePending)
@@ -122,12 +182,12 @@ func TestPostCloseReclaimDoesNotFollowAnOwnerThatReturnedBeforeThePass(t *testin
 	*clock = clock.Add(defaultReleaseInterval)
 	timer.poll()
 	require.Equal(t, uint64(1), observer.snapshot(*clock).Actions,
-		"a timely return was already covered by the first pass and must not cause a follow-up")
+		"a timely return was covered by the first pass and must not cause a follow-up")
 }
 
-// TestPostCloseReclaimDoesNotChaseAnOwnerThatNeverReturns and the failed/lost completion path:
-// the bounded first pass still runs at its deadline, but completed never advances. Polls must not
-// re-arm the timer's pass, repeat GC, or turn a stuck owner into a collector loop.
+// TestPostCloseReclaimDoesNotChaseAnOwnerThatNeverReturns: the bounded first pass runs at its
+// deadline, but the captured owner never returns. Once the observation window expires without
+// convergence, the pending credential is dropped and polls do not repeat or extend the work.
 func TestPostCloseReclaimDoesNotChaseAnOwnerThatNeverReturns(t *testing.T) {
 	fixture, observer, clock, _ := lateDrainTimer(t)
 	timer := fixture.adaptiveTimer
@@ -139,17 +199,132 @@ func TestPostCloseReclaimDoesNotChaseAnOwnerThatNeverReturns(t *testing.T) {
 	first := waitForReclaimActions(t, timer, observer, clock, 1)
 	require.Equal(t, uint64(1), first.Actions)
 
-	for range 4 {
-		*clock = clock.Add(defaultReleaseInterval)
-		timer.poll()
-	}
+	*clock = clock.Add(defaultReleaseInterval)
+	timer.poll()
+	require.Equal(t, uint64(1), observer.snapshot(*clock).Actions)
+	require.True(t, timer.postCloseLatePending)
+	*clock = clock.Add(postCloseLateWindow)
+	timer.poll()
+	require.False(t, timer.postCloseLatePending)
 	require.Equal(t, uint64(1), observer.snapshot(*clock).Actions,
 		"an owner that never returned must not cause repeated post-close GC")
 }
 
+// TestPostCloseReclaimIgnoresAnUnrelatedCopyCompletion: a copy that began after CloseAll
+// captured its batch is not part of that credential. Its completion cannot justify a recheck for
+// the old operation while the captured owner is still held.
+func TestPostCloseReclaimIgnoresAnUnrelatedCopyCompletion(t *testing.T) {
+	fixture, observer, clock, connections := lateDrainTimer(t)
+	timer := fixture.adaptiveTimer
+	firstLateDrainPass(t, fixture, observer, clock)
+	require.Equal(t, int64(1), connections.active.Load())
+
+	connections.startOwner() // unrelated, started after the CloseAll capture
+	connections.finishOne()  // it finishes; A's captured owner is still held
+	require.Equal(t, int64(1), connections.active.Load())
+	require.Equal(t, uint64(1), connections.completed.Load())
+	*clock = clock.Add(defaultReleaseInterval)
+	timer.poll()
+	require.True(t, timer.postCloseLatePending)
+	require.Equal(t, 1, timer.postCloseLateBatch.Remaining())
+	require.Equal(t, uint64(1), observer.snapshot(*clock).Actions,
+		"an unrelated copy return must not rearm CloseAll A")
+}
+
+// TestPostCloseReclaimWaitsForEveryCapturedOwnerBeforeUsingFollowUp: with two owners belonging
+// to A, the first return alone cannot spend the one follow-up. Only after the complete captured
+// batch converges does the same-operation recheck become eligible.
+func TestPostCloseReclaimWaitsForEveryCapturedOwnerBeforeUsingFollowUp(t *testing.T) {
+	fixture, observer, clock, connections := lateDrainTimerN(t, 2)
+	timer := fixture.adaptiveTimer
+	firstLateDrainPass(t, fixture, observer, clock)
+
+	connections.finishOne()
+	*clock = clock.Add(defaultReleaseInterval)
+	timer.poll()
+	require.True(t, timer.postCloseLatePending)
+	require.Equal(t, 1, timer.postCloseLateBatch.Remaining())
+	require.Equal(t, uint64(1), observer.snapshot(*clock).Actions,
+		"one of two captured owners returning must not consume the follow-up")
+
+	connections.finishOne()
+	*clock = clock.Add(defaultReleaseInterval)
+	timer.poll()
+	second := waitForReclaimActions(t, timer, observer, clock, 2)
+	require.Equal(t, uint64(2), second.Actions)
+	require.Equal(t, "op-close-late", second.Recent[1].OperationID)
+	require.False(t, timer.postCloseLatePending)
+}
+
+// TestPostCloseLateStopDuringPassCannotWriteBack: stop may begin while the first pass is
+// blocked inside a layer. The finishing executor's write-back must check the stopped state in
+// the same critical section that publishes postCloseLatePending; otherwise stop's clear races
+// with the executor and a late credential is resurrected.
+func TestPostCloseLateStopDuringPassCannotWriteBack(t *testing.T) {
+	fixture, _, clock, _ := lateDrainTimer(t)
+	timer := fixture.adaptiveTimer
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	defer releaseOnce()
+	originalTrim := timer.trimCaches
+	timer.trimCaches = func(ctx context.Context) int {
+		close(entered)
+		<-release
+		return originalTrim(ctx)
+	}
+	require.True(t, timer.requestPostCloseReclaimForOperation("stop-during-pass"))
+	*clock = clock.Add(postCloseDrainBudget)
+	timer.poll()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("first pass did not reach cache")
+	}
+	stopped := make(chan struct{})
+	go func() {
+		timer.stop()
+		close(stopped)
+	}()
+	require.Eventually(t, func() bool {
+		timer.access.Lock()
+		defer timer.access.Unlock()
+		return timer.reclaimStopped
+	}, time.Second, time.Millisecond)
+	releaseOnce()
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stop did not join the pass")
+	}
+	require.False(t, timer.postCloseLatePending, "executor published late state after stop cleared it")
+	require.Nil(t, timer.postCloseLateBatch)
+	require.Empty(t, timer.postCloseLateOperationID)
+}
+
+// TestPostCloseOldFollowUpDoesNotOverwriteNewerClickUnderCrisis: a follow-up A already queued,
+// user click B arrives, then crisis supersedes the queued post-close pass. Re-arming after
+// supersession must keep the newer B identity and must not mark it as A's follow-up.
+func TestPostCloseOldFollowUpDoesNotOverwriteNewerClickUnderCrisis(t *testing.T) {
+	fixture, _, _, _ := lateDrainTimer(t)
+	timer := fixture.adaptiveTimer
+	timer.access.Lock()
+	timer.pendingReclaim = &reclaimRequest{kind: reclaimPostClose, operationID: "close-A", followUp: true}
+	timer.pressureCallbacks.Add(1)
+	timer.access.Unlock()
+	require.True(t, timer.requestPostCloseReclaimForOperation("close-B"))
+	timer.access.Lock()
+	queued := timer.submitCrisisLocked(idleSample(46), 1, false)
+	operation := timer.postCloseRequestedOperationID
+	markedAsFollowUp := timer.postCloseRequestedFollowUp
+	timer.access.Unlock()
+	require.True(t, queued)
+	require.Equal(t, "close-B", operation)
+	require.False(t, markedAsFollowUp)
+}
+
 // TestPostCloseLateFollowUpIsDroppedOnStop: a pending late-return observation belongs to this
-// timer/instance. Stopping the instance clears it, and a completion after stop cannot arm a pass
-// against a new owner. The stop barrier also guarantees the old executor is gone.
+// timer/instance. Stopping clears it; an owner completion after stop cannot arm a pass.
 func TestPostCloseLateFollowUpIsDroppedOnStop(t *testing.T) {
 	fixture, observer, clock, connections := lateDrainTimer(t)
 	timer := fixture.adaptiveTimer
@@ -161,10 +336,9 @@ func TestPostCloseLateFollowUpIsDroppedOnStop(t *testing.T) {
 	require.True(t, timer.postCloseLatePending)
 
 	require.NotNil(t, timer.stop())
-	connections.finishOne() // late completion after the old lifecycle ended
+	connections.finishOne()
 	require.False(t, timer.postCloseLatePending)
 	require.False(t, timer.postCloseRequested)
 	require.False(t, timer.postCloseRequestedFollowUp)
-	require.Equal(t, uint64(1), observer.snapshot(*clock).Actions,
-		"stop must drop the pending old-instance follow-up rather than writing to a new instance")
+	require.Equal(t, uint64(1), observer.snapshot(*clock).Actions)
 }

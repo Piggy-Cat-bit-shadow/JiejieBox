@@ -60,6 +60,11 @@ const (
 	// at minInterval, so this is a ceiling on the real owner signal, not a fixed sleep. If the
 	// deadline expires the first pass runs; a later actual return can justify ONE recheck.
 	postCloseDrainBudget = 250 * time.Millisecond
+	// postCloseLateWindow bounds the post-pass observation of the exact captured owner batch.
+	// Once every owner in that batch has returned (or a partial return was observed when the
+	// window closes), the one-shot follow-up may be armed. An owner that never returns does not
+	// buy another pass for a later unrelated completion.
+	postCloseLateWindow = 30 * time.Second
 )
 
 type pressureState uint8
@@ -149,10 +154,9 @@ type reclaimRequest struct {
 	// A merged request set carries the last NON-EMPTY identity: a plain request that merges into an\r
 	// already-named one does not erase it. The field says "one of the operations that asked", not\r
 	// "the only one".
-	operationID          string
-	copyActiveAtStart    int
-	copyCompletedAtStart uint64
-	followUp             bool
+	operationID string
+	copyBatch   adapter.CopyOwnerBatch
+	followUp    bool
 }
 
 type memorySample struct {
@@ -373,10 +377,18 @@ type adaptiveTimer struct {
 	postCloseRequested         bool
 	postCloseInFlight          bool
 	postCloseRequestedFollowUp bool
-	postCloseFollowUpUsedFor   string
-	postCloseLatePending       bool
-	postCloseLateCompleted     uint64
-	postCloseLateOperationID   string
+	// postCloseRequestedBatch is the lightweight owner credential captured by the CloseAll that
+	// this request belongs to. It holds only owner tokens/counts, never a connection or buffer.
+	postCloseRequestedBatch  adapter.CopyOwnerBatch
+	postCloseDrainDeadline   time.Time
+	postCloseFollowUpUsedFor string
+	// postCloseLatePending holds the batch of a first pass that started while owners were still
+	// active. Polls wait (up to postCloseLateWindow) for this exact batch to converge before using
+	// the one follow-up. It is cleared by stop and by a newer direct CloseAll request.
+	postCloseLatePending     bool
+	postCloseLateBatch       adapter.CopyOwnerBatch
+	postCloseLateOperationID string
+	postCloseLateWindowUntil time.Time
 	// postCloseRequestedOperationID is the latest NON-EMPTY operation identity among merged clicks.\r
 	// It is written under access with postCloseRequested and cleared by the pass that consumes it.
 	postCloseRequestedOperationID string
@@ -569,8 +581,12 @@ func (t *adaptiveTimer) stop() timerState {
 	// them to, and no owner may be touched after this point.
 	t.postCloseRequested = false
 	t.postCloseRequestedFollowUp = false
+	t.postCloseRequestedBatch = nil
+	t.postCloseDrainDeadline = time.Time{}
 	t.postCloseLatePending = false
+	t.postCloseLateBatch = nil
 	t.postCloseLateOperationID = ""
+	t.postCloseLateWindowUntil = time.Time{}
 	t.postCloseResume = nil
 	// Anything still queued is discarded before the wait: the service is closing, so starting a
 	// trim or a reset now would be work for a lifecycle that has ended. In-flight work is joined
@@ -644,10 +660,23 @@ func (t *adaptiveTimer) poll() {
 	t.pressureCallbacks.Add(1)
 
 	if t.postCloseLatePending {
-		if stats, ok := t.copyDrainStats(); ok && stats.CompletedCopies > t.postCloseLateCompleted {
+		remaining := -1
+		if t.postCloseLateBatch != nil {
+			remaining = t.postCloseLateBatch.Remaining()
+		}
+		converged := remaining == 0
+		windowExpired := remaining > 0 && !t.clockNow().Before(t.postCloseLateWindowUntil)
+		// Use the one follow-up only after ALL owners of THIS captured batch converged. A partial
+		// return is not sprayed into an early recheck; if the window expires without convergence,
+		// the stuck owners are not chased forever and the credential is simply dropped.
+		if converged || windowExpired || remaining < 0 {
+			op := t.postCloseLateOperationID
 			t.postCloseLatePending = false
-			if !t.postCloseRequested && !t.postCloseInFlight {
-				t.armPostCloseFollowUpLocked(t.postCloseLateOperationID)
+			t.postCloseLateBatch = nil
+			t.postCloseLateOperationID = ""
+			t.postCloseLateWindowUntil = time.Time{}
+			if converged && remaining == 0 && !t.postCloseRequested && !t.postCloseInFlight {
+				t.armPostCloseFollowUpLocked(op)
 			}
 		}
 	}
@@ -716,7 +745,7 @@ func (t *adaptiveTimer) poll() {
 	// urgent action owns the executor), keep observing at the sampling floor instead of letting the
 	// normal ramp carry the retry out to maxInterval. The retry is bounded by the next poll and the
 	// lifecycle: stop() clears the flag, so no work is scheduled for a torn-down instance.
-	if t.postCloseRequested && t.timer != nil {
+	if (t.postCloseRequested || t.postCloseLatePending) && t.timer != nil {
 		t.timer.Reset(t.minInterval)
 	}
 	t.access.Unlock()
@@ -792,13 +821,26 @@ func (t *adaptiveTimer) requestPostCloseReclaimForOperation(operationID string) 
 	}
 	// A direct click is not a late-return follow-up; the internal one-shot path is separate.
 	t.postCloseRequestedFollowUp = false
-	// If copy goroutines are still active after CloseAll, give their actual owner completion a
-	// bounded head start on the existing poll. This is a deadline, not a sleep or a bigger fixed
-	// grace; managers without the optional observation keep exactly the old schedule.
-	if stats, ok := t.copyDrainStats(); ok && stats.ActiveCopies > 0 {
-		if drainEligibleAt := now.Add(postCloseDrainBudget); drainEligibleAt.After(t.postCloseEligibleAt) {
-			t.postCloseEligibleAt = drainEligibleAt
+	// A newer click supersedes any late observation of a previous close. Its CloseAll batch (if
+	// the manager exposes the capability) is the only owner set that may justify a later recheck.
+	t.postCloseLatePending = false
+	t.postCloseLateBatch = nil
+	t.postCloseLateOperationID = ""
+	t.postCloseLateWindowUntil = time.Time{}
+	batch, hasBatch := t.lastCloseAllCopyBatch()
+	if hasBatch && batch != nil && batch.Total() > 0 {
+		t.postCloseRequestedBatch = batch
+		// Original grace is still the first floor. This additional deadline only waits for
+		// admitted copy owners of THIS CloseAll, and is capped at 250 ms; a manager without the
+		// capability keeps the old schedule unchanged.
+		if batch.Remaining() > 0 {
+			t.postCloseDrainDeadline = now.Add(postCloseDrainBudget)
+		} else {
+			t.postCloseDrainDeadline = time.Time{}
 		}
+	} else {
+		t.postCloseRequestedBatch = nil
+		t.postCloseDrainDeadline = time.Time{}
 	}
 	// The grace is the re-arm, so a timer that was at maxInterval observes the request one sampling
 	// floor from now rather than up to ten seconds later.
@@ -806,17 +848,21 @@ func (t *adaptiveTimer) requestPostCloseReclaimForOperation(operationID string) 
 	return true
 }
 
-// copyDrainStats reads the optional actual copy-owner counters. A manager without the capability
-// (tests, alternate implementations) keeps the previous close/reclaim schedule unchanged.
-func (t *adaptiveTimer) copyDrainStats() (adapter.CopyDrainStats, bool) {
+// lastCloseAllCopyBatch reads the optional per-CloseAll owner credential. A manager without the
+// capability (tests, alternate implementations) keeps the previous close/reclaim schedule.
+func (t *adaptiveTimer) lastCloseAllCopyBatch() (adapter.CopyOwnerBatch, bool) {
 	if t.connections == nil {
-		return adapter.CopyDrainStats{}, false
+		return nil, false
 	}
-	observer, ok := t.connections.(adapter.CopyDrainObserver)
+	observer, ok := t.connections.(adapter.CopyOwnerBatchObserver)
 	if !ok {
-		return adapter.CopyDrainStats{}, false
+		return nil, false
 	}
-	return observer.CopyDrainStats(), true
+	batch := observer.LastCloseAllCopyBatch()
+	if batch == nil {
+		return nil, false
+	}
+	return batch, true
 }
 
 // submitPostCloseLocked moves the armed intent onto the executor. It is called under access from
@@ -833,6 +879,13 @@ func (t *adaptiveTimer) submitPostCloseLocked(sample memorySample, connections i
 	if now.Before(t.postCloseEligibleAt) {
 		return false
 	}
+	// Wait only for the exact owner batch captured by the CloseAll that armed this request. The
+	// original grace is already satisfied above; this can release as soon as the batch drains and
+	// is capped by postCloseDrainDeadline (250 ms). A missing capability leaves the deadline zero.
+	if t.postCloseRequestedBatch != nil && t.postCloseRequestedBatch.Total() > 0 &&
+		t.postCloseRequestedBatch.Remaining() > 0 && now.Before(t.postCloseDrainDeadline) {
+		return false
+	}
 	// The cost interval is measured from the previous pass's START, not from a request timestamp:
 	// a click that arrived during or after that pass is delayed to here instead of dropped. Two
 	// batches inside one interval therefore produce at most two passes, never a chain.
@@ -845,23 +898,26 @@ func (t *adaptiveTimer) submitPostCloseLocked(sample memorySample, connections i
 	if pending := t.pendingReclaim; pending != nil && pending.kind != reclaimIdle {
 		return false
 	}
-	drain, hasDrain := t.copyDrainStats()
-	if !hasDrain {
-		drain = adapter.CopyDrainStats{}
+	batch := t.postCloseRequestedBatch
+	if batch != nil && (batch.Total() == 0 || batch.Remaining() == 0) {
+		// The whole captured batch returned before the first pass starts; that pass covers it,
+		// so there is no outstanding owner credential for a follow-up.
+		batch = nil
 	}
 	followUp := t.postCloseRequestedFollowUp
 	t.postCloseRequested = false
 	t.postCloseRequestedFollowUp = false
+	t.postCloseRequestedBatch = nil
+	t.postCloseDrainDeadline = time.Time{}
 	operationID := t.postCloseRequestedOperationID
 	t.postCloseRequestedOperationID = ""
 	t.enqueueReclaimLocked(&reclaimRequest{
-		kind:                 reclaimPostClose,
-		sample:               sample,
-		connections:          connections,
-		operationID:          operationID,
-		copyActiveAtStart:    drain.ActiveCopies,
-		copyCompletedAtStart: drain.CompletedCopies,
-		followUp:             followUp,
+		kind:        reclaimPostClose,
+		sample:      sample,
+		connections: connections,
+		operationID: operationID,
+		copyBatch:   batch,
+		followUp:    followUp,
 	})
 	return true
 }
@@ -1079,10 +1135,17 @@ func (t *adaptiveTimer) enqueueReclaimLocked(request *reclaimRequest) {
 			// that identity: the later pass then recorded an empty operationId, so the close-all
 			// request could not be linked to the reclaim it caused. Put the pending identity back
 			// with the intent it belongs to.
-			t.postCloseRequested = true
-			t.postCloseRequestedFollowUp = pending.followUp
-			if pending.operationID != "" {
-				t.postCloseRequestedOperationID = pending.operationID
+			// A direct click that arrived while this old follow-up was queued has already armed
+			// its own intent. Do not overwrite that newer operation with the superseded pending
+			// request (the old bug made a crisis turn B back into A and mark it follow-up).
+			if !t.postCloseRequested {
+				t.postCloseRequested = true
+				t.postCloseRequestedFollowUp = pending.followUp
+				t.postCloseRequestedBatch = pending.copyBatch
+				t.postCloseDrainDeadline = time.Time{}
+				if pending.operationID != "" {
+					t.postCloseRequestedOperationID = pending.operationID
+				}
 			}
 		case reclaimPressure:
 			t.pressureInFlight = false
@@ -1183,24 +1246,27 @@ func (t *adaptiveTimer) reclaimLoop(wake <-chan struct{}, stopChannel <-chan str
 // (arm the single follow-up) or stores the completion baseline for a later poll. The follow-up
 // itself is marked followUp and never arms another one.
 func (t *adaptiveTimer) observePostCloseDrainCompletionLocked(request *reclaimRequest) {
-	if request.followUp || request.copyActiveAtStart == 0 || request.operationID == "" {
+	if t.reclaimStopped || request.followUp || request.copyBatch == nil || request.operationID == "" {
 		return
 	}
-	stats, ok := t.copyDrainStats()
-	if !ok {
+	batch := request.copyBatch
+	if batch.Total() == 0 {
 		return
 	}
-	if stats.CompletedCopies > request.copyCompletedAtStart {
+	if batch.Remaining() == 0 {
+		// The first pass started with this captured batch still outstanding. Its owners have
+		// now all actually returned, so the one same-operation follow-up is justified.
 		t.armPostCloseFollowUpLocked(request.operationID)
 		return
 	}
-	if stats.ActiveCopies > 0 {
-		t.postCloseLatePending = true
-		t.postCloseLateCompleted = stats.CompletedCopies
-		t.postCloseLateOperationID = request.operationID
-		if t.timer != nil {
-			t.timer.Reset(t.minInterval)
-		}
+	// Still held: wait within a bounded window for this exact batch to converge. The pending
+	// record holds the lightweight owner batch only, never a connection or a buffer.
+	t.postCloseLatePending = true
+	t.postCloseLateBatch = batch
+	t.postCloseLateOperationID = request.operationID
+	t.postCloseLateWindowUntil = t.clockNow().Add(postCloseLateWindow)
+	if t.timer != nil {
+		t.timer.Reset(t.minInterval)
 	}
 }
 
@@ -1215,6 +1281,8 @@ func (t *adaptiveTimer) armPostCloseFollowUpLocked(operationID string) bool {
 	t.postCloseRequested = true
 	t.postCloseRequestedOperationID = operationID
 	t.postCloseRequestedFollowUp = true
+	t.postCloseRequestedBatch = nil
+	t.postCloseDrainDeadline = time.Time{}
 	t.postCloseEligibleAt = time.Time{}
 	if t.timer != nil {
 		t.timer.Reset(t.minInterval)

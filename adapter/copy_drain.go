@@ -20,3 +20,19 @@ type CopyDrainStats struct {
 type CopyDrainObserver interface {
 	CopyDrainStats() CopyDrainStats
 }
+
+// CopyOwnerBatch is the lightweight completion credential for the copy goroutines that were
+// active when one CloseAll detached its tracked connections. It deliberately exposes only counts:
+// a pending reclaim may retain this credential, never the connections or their buffers.
+// Remaining reaches zero only after every captured copy owner has really returned.
+type CopyOwnerBatch interface {
+	Total() int
+	Remaining() int
+}
+
+// CopyOwnerBatchObserver is the optional ConnectionManager capability that publishes the
+// credential captured by the most recent CloseAll. A manager that does not implement it keeps the
+// pre-existing fixed-grace reclaim schedule.
+type CopyOwnerBatchObserver interface {
+	LastCloseAllCopyBatch() CopyOwnerBatch
+}

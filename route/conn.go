@@ -137,6 +137,13 @@ type ConnectionManager struct {
 	// (bounded) for real completion and to justify at most one follow-up for that operation.
 	copyActive    atomic.Int64
 	copyCompleted atomic.Uint64
+	// copyOwnersAccess guards the live copy-owner set and each CloseAll's captured batch. A
+	// batch is only counts/owner tokens: it does not hold a connection or a buffer. CloseAll
+	// captures the active owners at the same detachment point as its tracked connections, so a
+	// later reclaim can wait for and follow exactly that batch, not an unrelated completion.
+	copyOwnersAccess sync.Mutex
+	copyOwners       map[*copyOwner]struct{}
+	lastCopyBatch    *copyOwnerBatch
 	// halfClose carries the liveness-observation timings for a stream that has half-closed.
 	//
 	// Zero means "use the constants", and it exists so a test can exercise the observation without
@@ -256,6 +263,10 @@ func (m *ConnectionManager) CloseAll() {
 	if len(closers) > 0 {
 		m.beginSynchronousCloses(len(closers))
 	}
+	// This is the detachment point: from here on the closers run outside the list. Capture the
+	// copy owners that belong to this close in the same window; the timer follows this exact
+	// batch. The credential is only an owner token and counts, never a connection or buffer.
+	m.captureCopyBatch()
 	m.access.Unlock()
 	if len(closers) > 0 {
 		for _, closer := range closers {
@@ -1273,8 +1284,8 @@ func (s *packetBatchLengths) int64s(n int) []int64 {
 // variadic form keeps a nil seam (no budget) and every test call site working without a
 // conditional at the data path.
 func (m *ConnectionManager) connectionCopy(ctx context.Context, source net.Conn, destination net.Conn, direction bool, increaseBufferAfter int64, done *atomic.Bool, onClose N.CloseHandlerFunc, copyWriter io.Writer, flow *trafficsched.Flow, teardown *flowTeardown, growth ...growthPlan) {
-	m.copyActive.Add(1)
-	defer m.copyFinished()
+	owner := m.copyStarted()
+	defer m.copyFinished(owner)
 	if flow != nil {
 		// Releasing the flow is what lets a close unblock this goroutine, and what removes it from
 		// the scheduler's queues so a torn-down connection cannot hold a lane.
@@ -1569,8 +1580,8 @@ func (t *flowIdleTimer) stop() {
 }
 
 func (m *ConnectionManager) packetConnectionCopy(ctx context.Context, source N.PacketReader, destination N.PacketWriter, direction bool, done *atomic.Bool, onClose N.CloseHandlerFunc, copyWriter N.PacketWriter, flow *trafficsched.Flow, activity *managedConnState, idleTimer *flowIdleTimer) {
-	m.copyActive.Add(1)
-	defer m.copyFinished()
+	owner := m.copyStarted()
+	defer m.copyFinished(owner)
 	if flow != nil {
 		defer flow.Close()
 	}
@@ -1645,15 +1656,69 @@ func (m *ConnectionManager) packetConnectionCopy(ctx context.Context, source N.P
 	common.Close(source, destination)
 }
 
-func (m *ConnectionManager) copyFinished() {
+type copyOwner struct {
+	batches []*copyOwnerBatch
+}
+
+type copyOwnerBatch struct {
+	total     int
+	remaining atomic.Int32
+}
+
+func (b *copyOwnerBatch) Total() int     { return b.total }
+func (b *copyOwnerBatch) Remaining() int { return int(b.remaining.Load()) }
+
+func (m *ConnectionManager) copyStarted() *copyOwner {
+	m.copyOwnersAccess.Lock()
+	if m.copyOwners == nil {
+		m.copyOwners = make(map[*copyOwner]struct{})
+	}
+	owner := &copyOwner{}
+	m.copyOwners[owner] = struct{}{}
+	m.copyOwnersAccess.Unlock()
+	m.copyActive.Add(1)
+	return owner
+}
+
+func (m *ConnectionManager) copyFinished(owner *copyOwner) {
+	m.copyOwnersAccess.Lock()
+	for _, batch := range owner.batches {
+		batch.remaining.Add(-1)
+	}
+	owner.batches = nil
+	delete(m.copyOwners, owner)
+	m.copyOwnersAccess.Unlock()
 	m.copyCompleted.Add(1)
 	m.copyActive.Add(-1)
 }
 
-// CopyDrainStats implements adapter.CopyDrainObserver. CompletedCopies is incremented at the end
-// of each copy goroutine (after the copy engine and its buffers have unloaded); ActiveCopies is
-// the number still inside a copy. CloseAll does not wait for these owners: the post-close timer
-// reads them so a slow legitimate unwinding can be covered without an unbounded close wait.
+// captureCopyBatch is called while CloseAll is at the point where its tracked connections have
+// been detached. It records the owners that are active then. Owners that began or ended outside
+// that instant cannot affect this credential, and the credential retains no connection/buffer.
+func (m *ConnectionManager) captureCopyBatch() {
+	m.copyOwnersAccess.Lock()
+	batch := &copyOwnerBatch{total: len(m.copyOwners)}
+	batch.remaining.Store(int32(batch.total))
+	for owner := range m.copyOwners {
+		owner.batches = append(owner.batches, batch)
+	}
+	m.lastCopyBatch = batch
+	m.copyOwnersAccess.Unlock()
+}
+
+// LastCloseAllCopyBatch implements adapter.CopyOwnerBatchObserver.
+func (m *ConnectionManager) LastCloseAllCopyBatch() adapter.CopyOwnerBatch {
+	m.copyOwnersAccess.Lock()
+	defer m.copyOwnersAccess.Unlock()
+	if m.lastCopyBatch == nil {
+		return nil
+	}
+	return m.lastCopyBatch
+}
+
+// CopyDrainStats implements adapter.CopyDrainObserver. CompletedCopies is incremented only after
+// a real copy goroutine has returned and unloaded the copy engine and its buffers. It is kept for
+// diagnostics; the post-close scheduler uses the per-CloseAll CopyOwnerBatch above.
 func (m *ConnectionManager) CopyDrainStats() adapter.CopyDrainStats {
 	return adapter.CopyDrainStats{ActiveCopies: int(m.copyActive.Load()), CompletedCopies: m.copyCompleted.Load()}
 }
