@@ -2,6 +2,8 @@ package route
 
 import (
 	"context"
+	M "github.com/sagernet/sing/common/metadata"
+	N "github.com/sagernet/sing/common/network"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/log"
+	B "github.com/sagernet/sing/common/bufio"
 	"github.com/stretchr/testify/require"
 )
 
@@ -171,4 +174,95 @@ func TestCopyCompletionDuringBatchCaptureIsNotLost(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("CloseAll did not finish")
 	}
+}
+
+type r1ReviewFixedDialer struct {
+	N.Dialer
+	remote net.Conn
+}
+
+func (d r1ReviewFixedDialer) DialContext(context.Context, string, M.Socksaddr) (net.Conn, error) {
+	return d.remote, nil
+}
+
+// TestCloseAllBetweenCopyLaunchesStillCallsOnCloseOnce: CloseAll lands after the first copy
+// direction registered/launched and before the second. The second direction is refused by the
+// detached tracked state, but it still meets the same teardown: onClose fires exactly once.
+func TestCloseAllBetweenCopyLaunchesStillCallsOnCloseOnce(t *testing.T) {
+	manager := NewConnectionManager(log.NewNOPFactory().Logger())
+	app, inbound := net.Pipe()
+	defer app.Close()
+	defer inbound.Close()
+	remote, peer := net.Pipe()
+	defer remote.Close()
+	defer peer.Close()
+	tracked := manager.TrackConn(inbound)
+	firstRegistered := make(chan struct{})
+	allowFirstLaunch := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(allowFirstLaunch) })
+	defer unblock()
+	var once sync.Once
+	manager.copyLaunchHook = func() {
+		once.Do(func() {
+			close(firstRegistered)
+			<-allowFirstLaunch
+		})
+	}
+	onClose := make(chan error, 2)
+	setupDone := make(chan struct{})
+	go func() {
+		defer close(setupDone)
+		manager.NewConnection(context.Background(), r1ReviewFixedDialer{remote: remote}, tracked,
+			adapter.InboundContext{Network: N.NetworkTCP, Destination: M.ParseSocksaddrHostPort("example.test", 443)},
+			func(err error) { onClose <- err })
+	}()
+	select {
+	case <-firstRegistered:
+	case <-time.After(time.Second):
+		t.Fatal("did not reach first launch")
+	}
+	batch := manager.CloseAllAndCaptureCopyOwners()
+	require.Equal(t, 1, batch.Total(), "close lands between registration of the two directions")
+	unblock()
+	select {
+	case <-setupDone:
+	case <-time.After(time.Second):
+		t.Fatal("setup did not return")
+	}
+	require.Eventually(t, func() bool { return batch.Remaining() == 0 && manager.CopyDrainStats().ActiveCopies == 0 }, time.Second, time.Millisecond)
+	select {
+	case <-onClose:
+		select {
+		case <-onClose:
+			t.Fatal("onClose was called more than once")
+		case <-time.After(50 * time.Millisecond):
+		}
+	case <-time.After(time.Second):
+		t.Fatalf("both launch attempts resolved but onClose was never called (copies=%+v)", manager.CopyDrainStats())
+	}
+}
+
+// TestRejectedPacketCopyDirectionStillCallsOnCloseOnce: the UDP launch's rejection path uses
+// the existing done flag and onClose (and closes its endpoints) exactly as a normal first
+// completion would; the second rejected direction cannot call it again.
+func TestRejectedPacketCopyDirectionStillCallsOnCloseOnce(t *testing.T) {
+	manager := NewConnectionManager(log.NewNOPFactory().Logger())
+	source, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4zero, Port: 0})
+	require.NoError(t, err)
+	sourceTracked := manager.TrackPacketConn(source)
+	destination, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4zero, Port: 0})
+	require.NoError(t, err)
+	defer destination.Close()
+	state := managedConnStateOf(sourceTracked)
+	require.NotNil(t, state)
+	state.detachCopyOwners()
+	calls := atomic.Int32{}
+	done := new(atomic.Bool)
+	packetSource := B.NewPacketConn(sourceTracked)
+	packetDestination := B.NewPacketConn(destination)
+	manager.launchPacketConnectionCopy(context.Background(), packetSource, packetDestination, false, done, func(error) { calls.Add(1) }, nil, nil, state, nil)
+	manager.launchPacketConnectionCopy(context.Background(), packetSource, packetDestination, true, done, func(error) { calls.Add(1) }, nil, nil, state, nil)
+	require.Equal(t, int32(1), calls.Load(), "the rejected UDP direction still calls the one teardown")
+	require.True(t, done.Load())
+	require.Zero(t, manager.CopyDrainStats().ActiveCopies)
 }

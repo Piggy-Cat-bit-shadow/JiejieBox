@@ -1303,6 +1303,11 @@ func (m *ConnectionManager) launchConnectionCopy(ctx context.Context, source net
 	owner, attachable := m.copyStartedFor(managedConnStateFrom(source, destination))
 	if !attachable {
 		m.copyFinished(owner)
+		// CloseAll detached this tracked connection between the two direction launches. This
+		// direction was refused, but the one teardown must still run: it closes both sockets and
+		// calls onClose exactly once. The already-running direction converges through the same
+		// flowTeardown.once when it returns.
+		teardown.close(nil)
 		return
 	}
 	if hook := m.copyLaunchHook; hook != nil {
@@ -1618,6 +1623,17 @@ func (m *ConnectionManager) launchPacketConnectionCopy(ctx context.Context, sour
 	owner, attachable := m.copyStartedFor(managedConnStateFrom(source, destination))
 	if !attachable {
 		m.copyFinished(owner)
+		// Same rejection path as a stream copy: a refused direction still completes the one
+		// existing teardown contract and calls onClose exactly once.
+		if !done.Swap(true) {
+			if idleTimer != nil {
+				idleTimer.stop()
+			}
+			if onClose != nil {
+				onClose(nil)
+			}
+		}
+		common.Close(source, destination)
 		return
 	}
 	if hook := m.copyLaunchHook; hook != nil {

@@ -155,7 +155,7 @@ type reclaimRequest struct {
 	// already-named one does not erase it. The field says "one of the operations that asked", not\r
 	// "the only one".
 	operationID string
-	copyBatch   adapter.CopyOwnerBatch
+	copyBatches []*postCloseBatchParty
 	followUp    bool
 }
 
@@ -274,6 +274,16 @@ type postCloseLateObservation struct {
 	windowUntil time.Time
 }
 
+// postCloseBatchParty is one CloseAll operation's own copy-owner credential as it travels through
+// request coalescing, the shared first pass, and any crisis continuation. Multiple operations can
+// share one pass; each party keeps its own operationID and covered verdict.
+type postCloseBatchParty struct {
+	operationID string
+	batch       adapter.CopyOwnerBatch
+	deadline    time.Time
+	covered     bool
+}
+
 type adaptiveTimer struct {
 	timerConfig
 	logger          log.ContextLogger
@@ -383,10 +393,9 @@ type adaptiveTimer struct {
 	postCloseRequested         bool
 	postCloseInFlight          bool
 	postCloseRequestedFollowUp bool
-	// postCloseRequestedBatch is the lightweight owner credential captured by the CloseAll that
-	// this request belongs to. It holds only owner tokens/counts, never a connection or buffer.
-	postCloseRequestedBatch adapter.CopyOwnerBatch
-	postCloseDrainDeadline  time.Time
+	// postCloseRequestedParties holds every CloseAll operation whose request has been merged into
+	// the next shared pass. A later empty click must not erase an earlier operation's own batch.
+	postCloseRequestedParties []*postCloseBatchParty
 	// postCloseFollowUpUsed stores operationIDs that already spent their one late-return
 	// follow-up. It is a set, not one last name: overlapping CloseAll operations have their
 	// own independent at-most-once debt and may resolve out of order.
@@ -397,12 +406,10 @@ type adaptiveTimer struct {
 	// follow-up when its captured batch converges within that entry's own window. stop clears
 	// the whole list; expiry drops only the expired entry.
 	postCloseLateObservations []postCloseLateObservation
-	// postCloseObservedBatch is written at the final completion of the explicit layer runner
+	// postCloseObservedParties is written at the final completion of the explicit layer runner
 	// (including a continuation resumed inside a crisis pass) and consumed just after the
 	// executor clears its inFlight flag. The pass cannot arm while it itself is still inFlight.
-	postCloseObservedBatch     adapter.CopyOwnerBatch
-	postCloseObservedOperation string
-	postCloseObservedCovered   bool
+	postCloseObservedParties []*postCloseBatchParty
 	// postCloseRequestedOperationID is the latest NON-EMPTY operation identity among merged clicks.\r
 	// It is written under access with postCloseRequested and cleared by the pass that consumes it.
 	postCloseRequestedOperationID string
@@ -595,12 +602,9 @@ func (t *adaptiveTimer) stop() timerState {
 	// them to, and no owner may be touched after this point.
 	t.postCloseRequested = false
 	t.postCloseRequestedFollowUp = false
-	t.postCloseRequestedBatch = nil
-	t.postCloseDrainDeadline = time.Time{}
+	t.postCloseRequestedParties = nil
 	t.postCloseLateObservations = nil
-	t.postCloseObservedBatch = nil
-	t.postCloseObservedOperation = ""
-	t.postCloseObservedCovered = false
+	t.postCloseObservedParties = nil
 	t.postCloseResume = nil
 	// Anything still queued is discarded before the wait: the service is closing, so starting a
 	// trim or a reset now would be work for a lifecycle that has ended. In-flight work is joined
@@ -849,21 +853,15 @@ func (t *adaptiveTimer) requestPostCloseReclaimForOperationWithCopyBatch(operati
 	}
 	// A direct click is not a late-return follow-up; the internal one-shot path is separate.
 	t.postCloseRequestedFollowUp = false
-	// A newer click supersedes any late observation of a previous close. Its CloseAll batch (if
-	// the manager exposes the capability) is the only owner set that may justify a later recheck.
+	// Each request carries its own captured owner batch. A newer empty click merges into the same
+	// pass but must NOT erase an older outstanding batch: every party keeps its own operationID
+	// and its own bounded wait/observation window.
 	if batch != nil && batch.Total() > 0 {
-		t.postCloseRequestedBatch = batch
-		// Original grace is still the first floor. This additional deadline only waits for
-		// admitted copy owners of THIS CloseAll, and is capped at 250 ms; a manager without the
-		// capability keeps the old schedule unchanged.
+		party := &postCloseBatchParty{operationID: operationID, batch: batch}
 		if batch.Remaining() > 0 {
-			t.postCloseDrainDeadline = now.Add(postCloseDrainBudget)
-		} else {
-			t.postCloseDrainDeadline = time.Time{}
+			party.deadline = now.Add(postCloseDrainBudget)
 		}
-	} else {
-		t.postCloseRequestedBatch = nil
-		t.postCloseDrainDeadline = time.Time{}
+		t.postCloseRequestedParties = append(t.postCloseRequestedParties, party)
 	}
 	// The grace is the re-arm, so a timer that was at maxInterval observes the request one sampling
 	// floor from now rather than up to ten seconds later.
@@ -885,12 +883,13 @@ func (t *adaptiveTimer) submitPostCloseLocked(sample memorySample, connections i
 	if now.Before(t.postCloseEligibleAt) {
 		return false
 	}
-	// Wait only for the exact owner batch captured by the CloseAll that armed this request. The
-	// original grace is already satisfied above; this can release as soon as the batch drains and
-	// is capped by postCloseDrainDeadline (250 ms). A missing capability leaves the deadline zero.
-	if t.postCloseRequestedBatch != nil && t.postCloseRequestedBatch.Total() > 0 &&
-		t.postCloseRequestedBatch.Remaining() > 0 && now.Before(t.postCloseDrainDeadline) {
-		return false
+	// Wait only for the owner batches captured by the CloseAlls merged into this request. The
+	// original grace is already satisfied above; each still-held party can release as soon as
+	// its batch drains, bounded by that party's 250 ms deadline.
+	for _, party := range t.postCloseRequestedParties {
+		if party.batch != nil && party.batch.Total() > 0 && party.batch.Remaining() > 0 && now.Before(party.deadline) {
+			return false
+		}
 	}
 	// The cost interval is measured from the previous pass's START, not from a request timestamp:
 	// a click that arrived during or after that pass is delayed to here instead of dropped. Two
@@ -904,17 +903,21 @@ func (t *adaptiveTimer) submitPostCloseLocked(sample memorySample, connections i
 	if pending := t.pendingReclaim; pending != nil && pending.kind != reclaimIdle {
 		return false
 	}
-	batch := t.postCloseRequestedBatch
-	if batch != nil && (batch.Total() == 0 || batch.Remaining() == 0) {
-		// The whole captured batch returned before the first pass starts; that pass covers it,
-		// so there is no outstanding owner credential for a follow-up.
-		batch = nil
+	parties := make([]*postCloseBatchParty, 0, len(t.postCloseRequestedParties))
+	for _, party := range t.postCloseRequestedParties {
+		if party.batch == nil || party.batch.Total() == 0 || party.batch.Remaining() == 0 {
+			// Already returned before this first pass starts: that GC covers this party, so it
+			// has no outstanding owner credential to observe afterward.
+			continue
+		}
+		copyParty := *party
+		copyParty.covered = false
+		parties = append(parties, &copyParty)
 	}
 	followUp := t.postCloseRequestedFollowUp
 	t.postCloseRequested = false
 	t.postCloseRequestedFollowUp = false
-	t.postCloseRequestedBatch = nil
-	t.postCloseDrainDeadline = time.Time{}
+	t.postCloseRequestedParties = nil
 	operationID := t.postCloseRequestedOperationID
 	t.postCloseRequestedOperationID = ""
 	t.enqueueReclaimLocked(&reclaimRequest{
@@ -922,7 +925,7 @@ func (t *adaptiveTimer) submitPostCloseLocked(sample memorySample, connections i
 		sample:      sample,
 		connections: connections,
 		operationID: operationID,
-		copyBatch:   batch,
+		copyBatches: parties,
 		followUp:    followUp,
 	})
 	return true
@@ -1147,8 +1150,7 @@ func (t *adaptiveTimer) enqueueReclaimLocked(request *reclaimRequest) {
 			if !t.postCloseRequested {
 				t.postCloseRequested = true
 				t.postCloseRequestedFollowUp = pending.followUp
-				t.postCloseRequestedBatch = pending.copyBatch
-				t.postCloseDrainDeadline = time.Time{}
+				t.postCloseRequestedParties = append([]*postCloseBatchParty(nil), pending.copyBatches...)
 				if pending.operationID != "" {
 					t.postCloseRequestedOperationID = pending.operationID
 				}
@@ -1249,46 +1251,53 @@ func (t *adaptiveTimer) reclaimLoop(wake <-chan struct{}, stopChannel <-chan str
 // finished. A first pass that started while copies were active either sees an actual return now
 // (arm the single follow-up) or stores the completion baseline for a later poll. The follow-up
 // itself is marked followUp and never arms another one.
-func (t *adaptiveTimer) observePostCloseDrainCompletion(operationID string, batch adapter.CopyOwnerBatch, runtimeCovered bool) {
+func (t *adaptiveTimer) observePostCloseDrainCompletion(parties []*postCloseBatchParty) {
 	t.access.Lock()
 	defer t.access.Unlock()
-	if t.reclaimStopped || runtimeCovered || batch == nil || operationID == "" || batch.Total() == 0 {
+	if t.reclaimStopped {
 		return
 	}
-	t.postCloseObservedBatch = batch
-	t.postCloseObservedOperation = operationID
-	t.postCloseObservedCovered = runtimeCovered
+	observed := make([]*postCloseBatchParty, 0, len(parties))
+	for _, party := range parties {
+		if party == nil || party.covered || party.batch == nil || party.batch.Total() == 0 {
+			continue
+		}
+		copyParty := *party
+		observed = append(observed, &copyParty)
+	}
+	t.postCloseObservedParties = observed
 }
 
-// resolvePostCloseDrainCompletionLocked consumes the observation after the executor has cleared
-// postCloseInFlight. Only now can a first pass that still holds a not-yet-returned batch either
-// arm the one follow-up (if it already converged before L3) or wait for convergence in the
-// bounded late window. A newer explicit click/request retains ownership and is not overwritten.
+// resolvePostCloseDrainCompletionLocked consumes observations after the executor has cleared
+// postCloseInFlight. Every party that did not converge before its actual GC stays owed in the
+// late list with its own operationID and deadline, even if another click is already waiting to
+// use the executor. A later poll arms each operation's one follow-up when it can.
 func (t *adaptiveTimer) resolvePostCloseDrainCompletionLocked() {
-	batch := t.postCloseObservedBatch
-	operationID := t.postCloseObservedOperation
-	covered := t.postCloseObservedCovered
-	t.postCloseObservedBatch = nil
-	t.postCloseObservedOperation = ""
-	t.postCloseObservedCovered = false
-	if t.reclaimStopped || covered || batch == nil || operationID == "" || batch.Total() == 0 {
+	parties := t.postCloseObservedParties
+	t.postCloseObservedParties = nil
+	if t.reclaimStopped || len(parties) == 0 {
 		return
 	}
-	if batch.Remaining() == 0 && !t.postCloseRequested && !t.postCloseInFlight {
-		t.armPostCloseFollowUpLocked(operationID)
-		return
-	}
-	for index := range t.postCloseLateObservations {
-		if t.postCloseLateObservations[index].operationID == operationID {
-			t.postCloseLateObservations[index] = postCloseLateObservation{batch: batch, operationID: operationID, windowUntil: t.clockNow().Add(postCloseLateWindow)}
-			if t.timer != nil {
-				t.timer.Reset(t.minInterval)
-			}
-			return
+	changed := false
+	for _, party := range parties {
+		if party == nil || party.covered || party.batch == nil || party.batch.Total() == 0 || party.operationID == "" || t.followUpUsedLocked(party.operationID) {
+			continue
 		}
+		windowUntil := t.clockNow().Add(postCloseLateWindow)
+		found := false
+		for index := range t.postCloseLateObservations {
+			if t.postCloseLateObservations[index].operationID == party.operationID {
+				t.postCloseLateObservations[index] = postCloseLateObservation{batch: party.batch, operationID: party.operationID, windowUntil: windowUntil}
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.postCloseLateObservations = append(t.postCloseLateObservations, postCloseLateObservation{batch: party.batch, operationID: party.operationID, windowUntil: windowUntil})
+		}
+		changed = true
 	}
-	t.postCloseLateObservations = append(t.postCloseLateObservations, postCloseLateObservation{batch: batch, operationID: operationID, windowUntil: t.clockNow().Add(postCloseLateWindow)})
-	if t.timer != nil {
+	if changed && t.timer != nil {
 		t.timer.Reset(t.minInterval)
 	}
 }
@@ -1339,8 +1348,7 @@ func (t *adaptiveTimer) armPostCloseFollowUpLocked(operationID string) bool {
 	t.postCloseRequested = true
 	t.postCloseRequestedOperationID = operationID
 	t.postCloseRequestedFollowUp = true
-	t.postCloseRequestedBatch = nil
-	t.postCloseDrainDeadline = time.Time{}
+	t.postCloseRequestedParties = nil
 	t.postCloseEligibleAt = time.Time{}
 	if t.timer != nil {
 		t.timer.Reset(t.minInterval)
@@ -1381,7 +1389,7 @@ func (t *adaptiveTimer) runReclaim(request *reclaimRequest) {
 		// The continuation needs the operation identity when a crisis preempts the pass and the
 		// remainder is resumed later, so it is published on the executor for the duration.
 		t.operationID = request.operationID
-		t.runPostCloseReclaim(request.copyBatch)
+		t.runPostCloseReclaim(request.copyBatches)
 		t.operationID = ""
 	case reclaimPressure:
 		t.runPressureReclaim()
@@ -1507,13 +1515,13 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 // It never resets the network, never dials, never publishes Critical and never touches the health
 // flow ownership: it reuses exactly the two non-destructive capabilities the idle ladder already
 // uses.
-func (t *adaptiveTimer) runPostCloseReclaim(copyBatch adapter.CopyOwnerBatch) {
+func (t *adaptiveTimer) runPostCloseReclaim(copyBatches []*postCloseBatchParty) {
 	t.releaseAccess.Lock()
 	defer t.releaseAccess.Unlock()
-	t.runPostCloseReclaimLocked(copyBatch)
+	t.runPostCloseReclaimLocked(copyBatches)
 }
 
-func (t *adaptiveTimer) runPostCloseReclaimLocked(copyBatch adapter.CopyOwnerBatch) {
+func (t *adaptiveTimer) runPostCloseReclaimLocked(copyBatches []*postCloseBatchParty) {
 	continuation := t.takePostCloseContinuation()
 	if continuation == nil {
 		// A crisis queued before this pass starts outranks it, and a stopped lifecycle must not touch
@@ -1523,7 +1531,7 @@ func (t *adaptiveTimer) runPostCloseReclaimLocked(copyBatch adapter.CopyOwnerBat
 		continuation = &postCloseContinuation{
 			before:       t.readFootprint(),
 			operationID:  t.operationID,
-			copyBatch:    copyBatch,
+			copyBatches:  copyBatches,
 			cacheEntries: -1,
 			layers:       make([]string, 0, 3),
 		}
@@ -1549,12 +1557,10 @@ type postCloseContinuation struct {
 	// operationID is the control-plane operation that asked for this pass, carried across a
 	// preemption so the completion record names the same operation as the request.
 	operationID string
-	// copyBatch is this close-all operation's captured owner credential; it travels with the
-	// continuation through crisis preemption so the eventual actual L3 can decide coverage.
-	copyBatch adapter.CopyOwnerBatch
-	// runtimeCovered is set when the pass reaches L3 with the whole captured batch already
-	// returned. That GC covers them, so no late follow-up is owed for this batch.
-	runtimeCovered bool
+	// copyBatches are the owner credentials of every operation merged into this pass. They travel
+	// with the continuation through crisis preemption; each party has its own covered verdict set
+	// at the actual GC boundary.
+	copyBatches []*postCloseBatchParty
 	// cacheEntries is the L1 count for THIS SEGMENT, or -1 when this segment did not run L1. A
 	// handoff starts a new segment: the count of the part that already ran stays on that record and
 	// is not copied here, which is what keeps "one trim, one count" true across a preemption.
@@ -1710,8 +1716,10 @@ func (t *adaptiveTimer) runPostCloseLayersLocked(continuation *postCloseContinua
 		case postCloseLayerRuntime:
 			// This is the actual reclaim boundary: owners already returned BEFORE this GC are
 			// covered by it (including a runtime layer reached after crisis took over).
-			if continuation.copyBatch != nil && continuation.copyBatch.Remaining() == 0 {
-				continuation.runtimeCovered = true
+			for _, party := range continuation.copyBatches {
+				if party != nil && !party.covered && party.batch != nil && party.batch.Remaining() == 0 {
+					party.covered = true
+				}
 			}
 			t.freeOSMemoryNow()
 			continuation.layers = append(continuation.layers, reclaimLayerRuntime)
@@ -1720,7 +1728,7 @@ func (t *adaptiveTimer) runPostCloseLayersLocked(continuation *postCloseContinua
 	}
 	after := t.readFootprint()
 	t.finishLayeredReclaim(reclaimActionKindPostClose, continuation.before, after, layeredStage(continuation.layers, ""), continuation.cacheEntries)
-	t.observePostCloseDrainCompletion(continuation.operationID, continuation.copyBatch, continuation.runtimeCovered)
+	t.observePostCloseDrainCompletion(continuation.copyBatches)
 }
 
 // resumePostCloseContinuationLocked completes the layers an interrupted explicit pass still owes.
@@ -1756,8 +1764,10 @@ func (t *adaptiveTimer) discardPostCloseContinuation() {
 		layeredStage(continuation.layers, ""))
 	// The reset's GC covered the layers but not necessarily this captured owner batch: if its
 	// copies were still held when that GC ran, keep the same operation's unfinished obligation.
-	if continuation.copyBatch != nil && !continuation.runtimeCovered {
-		t.addPostCloseLateObservation(continuation.operationID, continuation.copyBatch)
+	for _, party := range continuation.copyBatches {
+		if party != nil && !party.covered && party.batch != nil {
+			t.addPostCloseLateObservation(party.operationID, party.batch)
+		}
 	}
 }
 
@@ -1881,8 +1891,12 @@ func (t *adaptiveTimer) notePostCloseCoverageBeforeGC() {
 	if t.reclaimStopped {
 		return
 	}
-	if continuation := t.postCloseResume; continuation != nil && continuation.copyBatch != nil && continuation.copyBatch.Remaining() == 0 {
-		continuation.runtimeCovered = true
+	if continuation := t.postCloseResume; continuation != nil {
+		for _, party := range continuation.copyBatches {
+			if party != nil && !party.covered && party.batch != nil && party.batch.Remaining() == 0 {
+				party.covered = true
+			}
+		}
 	}
 	if len(t.postCloseLateObservations) > 0 {
 		kept := t.postCloseLateObservations[:0]
@@ -2020,8 +2034,10 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) {
 			} else {
 				t.logger.Trace("post-close reclaim: remaining layers covered by the crisis' cheap collection, after ",
 					layeredStage(continuation.layers, ""))
-				if continuation.copyBatch != nil && !continuation.runtimeCovered {
-					t.addPostCloseLateObservation(continuation.operationID, continuation.copyBatch)
+				for _, party := range continuation.copyBatches {
+					if party != nil && !party.covered && party.batch != nil {
+						t.addPostCloseLateObservation(party.operationID, party.batch)
+					}
 				}
 			}
 		}

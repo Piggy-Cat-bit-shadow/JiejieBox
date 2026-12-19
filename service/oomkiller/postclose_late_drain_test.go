@@ -360,7 +360,8 @@ func TestPostCloseRequestCarriesItsOwnCloseAllBatch(t *testing.T) {
 	batchB := connections.LastCloseAllCopyBatch()
 	require.NotSame(t, batchA, batchB)
 	require.True(t, timer.requestPostCloseReclaimForOperationWithCopyBatch("op-A", batchA))
-	require.True(t, batchA == timer.postCloseRequestedBatch,
+	require.Len(t, timer.postCloseRequestedParties, 1)
+	require.True(t, batchA == timer.postCloseRequestedParties[0].batch,
 		"the request must hold the credential returned by its own CloseAll, not the latest global batch")
 	require.True(t, batchA != batchB)
 }
@@ -547,4 +548,28 @@ func TestEmptyClickDuringFirstPassDoesNotDiscardEarlierLateBatch(t *testing.T) {
 	snapshot := observer.snapshot(*clock)
 	require.EqualValues(t, 3, snapshot.Actions)
 	require.Equal(t, "A-original", snapshot.Recent[len(snapshot.Recent)-1].OperationID)
+}
+
+// TestMergedEmptyClickBeforeSubmitKeepsOriginalLateBatch: B-empty arrives while A's request is
+// still armed for the shared first pass. B contributes no owner batch, but must not erase the
+// credential carried by A; after the merged first GC and A's later owner return, A still gets
+// its own one-shot follow-up under its original operationID.
+func TestMergedEmptyClickBeforeSubmitKeepsOriginalLateBatch(t *testing.T) {
+	fixture, observer, clock, connections := lateDrainTimer(t)
+	timer := fixture.adaptiveTimer
+	batch := connections.LastCloseAllCopyBatch()
+	require.True(t, timer.requestPostCloseReclaimForOperationWithCopyBatch("A-with-owner", batch))
+	require.True(t, timer.requestPostCloseReclaimForOperationWithCopyBatch("B-empty-before-submit", nil))
+	require.Len(t, timer.postCloseRequestedParties, 1, "empty B must not erase A's queued batch while coalescing")
+	*clock = clock.Add(postCloseDrainBudget)
+	timer.poll()
+	waitForReclaimActions(t, timer, observer, clock, 1)
+	require.Positive(t, batch.Remaining(), "A's owner was still retained when the merged first pass collected")
+	connections.finishOne()
+	*clock = clock.Add(defaultReleaseInterval)
+	timer.poll()
+	require.Eventually(t, timer.executorIdle, time.Second, time.Millisecond)
+	snapshot := observer.snapshot(*clock)
+	require.EqualValues(t, 2, snapshot.Actions, "A must keep its one-shot obligation through request coalescing")
+	require.Equal(t, "A-with-owner", snapshot.Recent[len(snapshot.Recent)-1].OperationID)
 }
