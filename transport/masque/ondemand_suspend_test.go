@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sagernet/sing-box/adapter"
 	"github.com/stretchr/testify/require"
 )
 
@@ -103,4 +104,34 @@ func TestSuspendedClientReturnsUntypedNilSnapshot(t *testing.T) {
 	client.suspended = true
 	require.True(t, client.OnDemandSuspendSnapshot() == nil,
 		"an already suspended endpoint must give the proposal producer an untyped nil, so it ends the retry chain")
+}
+
+func TestOnDemandSuspendStateReportsReadyConnectingInactive(t *testing.T) {
+	client, session := newSafeSuspendTestClient()
+	snapshot, disposition := client.OnDemandSuspendState()
+	require.Equal(t, adapter.OnDemandSuspendReady, disposition)
+	require.Same(t, session, snapshot)
+
+	client.current = nil
+	snapshot, disposition = client.OnDemandSuspendState()
+	require.Equal(t, adapter.OnDemandSuspendConnecting, disposition)
+	require.Nil(t, snapshot)
+
+	client.current = session
+	client.suspended = true
+	snapshot, disposition = client.OnDemandSuspendState()
+	require.Equal(t, adapter.OnDemandSuspendInactive, disposition)
+	require.Nil(t, snapshot)
+}
+
+func TestReadySessionWithNoActivityUsesReadyTimeAsIdleAnchor(t *testing.T) {
+	client, session := newSafeSuspendTestClient()
+	session.readySince.Store(time.Now().Add(-2 * time.Minute).UnixNano())
+	require.True(t, client.TrySuspendOnDemandIdle(session, time.Minute, func() bool { return true }),
+		"a ready generation that never carried activity or a demand is idle after its ready window")
+
+	fresh, freshSession := newSafeSuspendTestClient()
+	freshSession.readySince.Store(time.Now().UnixNano())
+	require.False(t, fresh.TrySuspendOnDemandIdle(freshSession, time.Minute, func() bool { return true }),
+		"a just-ready generation must not be suspended inside the same window")
 }

@@ -113,3 +113,40 @@ func TestPauseBeforeSessionPublicationRetainsEligibility(t *testing.T) {
 	}
 	require.True(t, armed, "a session published after the pause pass must still become eligible without unrelated route activity")
 }
+
+func TestPreviouslySuspendedEndpointCanRearmWhileReconnecting(t *testing.T) {
+	for _, rePause := range []bool{false, true} {
+		name := "same-pause"
+		if rePause {
+			name = "wake-then-pause"
+		}
+		t.Run(name, func(t *testing.T) {
+			m, _ := armOwnedRetryProbe(t)
+			endpoint := &connectingOwnedSuspendEndpoint{ownedSuspendRetryEndpoint: ownedSuspendRetryEndpoint{
+				onDemandTestEndpoint: onDemandTestEndpoint{tag: "reconnecting-endpoint"},
+				results:              make(chan bool, 2),
+			}, published: true}
+			m.keepIdle[endpoint] = true
+			pass := func() {
+				level, epoch := m.pauseState()
+				keepIdle := make(map[any]bool)
+				m.applyKeepIdle(keepIdle, idleTarget{value: endpoint, keeper: endpoint, tag: endpoint.Tag(), devicePaused: level, pauseEpoch: epoch})
+				m.keepIdle = keepIdle
+				m.drainApply()
+			}
+			pass()
+			require.True(t, <-endpoint.results)
+			// A new detour demand wakes the client outside the route activity ledger. Its
+			// replacement session is not published when the next ordinary pass observes it.
+			endpoint.published = false
+			if rePause {
+				m.handlePauseEvent(pause.EventDeviceWake)
+				m.handlePauseEvent(pause.EventDevicePaused)
+			}
+			pass()
+			endpoint.published = true
+			_, armed := m.recheckDeadline()
+			require.True(t, armed, "previous success cannot retire the obligation to recheck a later connection attempt")
+		})
+	}
+}

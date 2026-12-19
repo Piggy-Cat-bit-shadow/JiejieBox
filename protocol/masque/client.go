@@ -746,6 +746,13 @@ func (c *ClientEndpoint) OnDemandSuspendSnapshot() any {
 	return c.client.OnDemandSuspendSnapshot()
 }
 
+// OnDemandSuspendState reports terminal / connecting / exact-ready from one transport access
+// observation. ReferenceManager uses this to decide between ending and retrying its per-endpoint
+// pause recheck without caching a stale "previous suspend succeeded" flag.
+func (c *ClientEndpoint) OnDemandSuspendState() (any, adapter.OnDemandSuspendDisposition) {
+	return c.client.OnDemandSuspendState()
+}
+
 func (c *ClientEndpoint) TrySuspendOnDemandIdle(snapshot any, window time.Duration, pauseStillValid func() bool) bool {
 	return c.client.TrySuspendOnDemandIdle(snapshot, window, pauseStillValid)
 }

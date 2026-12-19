@@ -196,6 +196,10 @@ type clientSession struct {
 	// lastActivity is the last time a packet moved in either direction on this session. It is
 	// the Active/Idle distinction in the residency ledger; it is not a billing or QoS counter.
 	lastActivity atomic.Int64
+	// readySince is the wall-clock instant this generation first became ready. A tunnel that a
+	// speculatively started client established before any business demand has zero activity and
+	// zero lastDemand; this generation-local instant is its idle-window anchor.
+	readySince atomic.Int64
 	// retiring is set under Client.access when a safe suspend wins this captured generation. Ready,
 	// WaitReady and both data admissions treat it as unusable; the session still owns its cleanup.
 	retiring bool
@@ -478,6 +482,7 @@ func (c *Client) connect() (bool, error) {
 	current.access.Lock()
 	established := current.ready
 	current.ready = false
+	current.readySince.Store(0)
 	current.publishStateLocked()
 	current.access.Unlock()
 	return established, err
@@ -646,14 +651,26 @@ func (c *Client) Suspend() {
 // OnDemandSuspendSnapshot captures the exact session identity a later safe suspend proposal must
 // still match. It is deliberately opaque to ReferenceManager.
 func (c *Client) OnDemandSuspendSnapshot() any {
-	current := c.activeSession()
-	if current == nil {
-		// Returning a typed nil pointer as any makes the proposal producer's interface == nil check
-		// fail and keeps re-proposing a session that is already suspended/retiring. Return the
-		// untyped nil interface instead: no active session means no snapshot.
-		return nil
+	snapshot, _ := c.OnDemandSuspendState()
+	return snapshot
+}
+
+// OnDemandSuspendState reports the whole endpoint state from ONE Client.access observation:
+// suspended/closed is terminal (stop scheduling), connecting/not-yet-ready is retryable under the
+// current pause, and only a ready non-retiring current session is an evaluable snapshot. Route no
+// longer needs a cached "last success" flag: a later demand that starts a replacement generation
+// is seen as connecting even if the previous one was suspended in this same pause.
+func (c *Client) OnDemandSuspendState() (any, adapter.OnDemandSuspendDisposition) {
+	c.access.Lock()
+	defer c.access.Unlock()
+	if c.ctx.Err() != nil || c.suspended {
+		return nil, adapter.OnDemandSuspendInactive
 	}
-	return current
+	current := c.current
+	if c.restarting || current == nil || current.retiring || !current.loadState().ready {
+		return nil, adapter.OnDemandSuspendConnecting
+	}
+	return current, adapter.OnDemandSuspendReady
 }
 
 // TrySuspendOnDemandIdle is the endpoint-owned commit point. It captures no "current" at commit
@@ -685,8 +702,15 @@ func (c *Client) TrySuspendOnDemandIdle(snapshot any, window time.Duration, paus
 	lastDemand := c.lastDemand.Load()
 	recentActivity := lastActivity != 0 && now.Sub(time.Unix(0, lastActivity)) < window
 	recentDemand := lastDemand != 0 && now.Sub(time.Unix(0, lastDemand)) < window
-	noActivityAnchor := lastActivity == 0 && lastDemand == 0
-	if recentActivity || recentDemand || noActivityAnchor || expected.inFlight != 0 || c.demandInFlight != 0 {
+	idleAnchor := lastActivity
+	if idleAnchor == 0 {
+		idleAnchor = lastDemand
+	}
+	if idleAnchor == 0 {
+		idleAnchor = expected.readySince.Load()
+	}
+	noElapsedIdleWindow := idleAnchor == 0 || now.Sub(time.Unix(0, idleAnchor)) < window
+	if recentActivity || recentDemand || noElapsedIdleWindow || expected.inFlight != 0 || c.demandInFlight != 0 {
 		c.access.Unlock()
 		return false
 	}
@@ -927,6 +951,7 @@ func (s *clientSession) updateConfiguration(configuration Configuration) error {
 	if len(configuration.Address) == 0 {
 		s.access.Lock()
 		s.ready = false
+		s.readySince.Store(0)
 		s.publishStateLocked()
 		s.access.Unlock()
 		s.client.access.Lock()
@@ -940,6 +965,9 @@ func (s *clientSession) updateConfiguration(configuration Configuration) error {
 	}
 	s.access.Lock()
 	s.ready = true
+	if s.readySince.Load() == 0 {
+		s.readySince.Store(time.Now().UnixNano())
+	}
 	s.publishStateLocked()
 	s.access.Unlock()
 	s.client.access.Lock()

@@ -32,6 +32,26 @@ type OnDemandIdleSuspender interface {
 	TrySuspendOnDemandIdle(snapshot any, window time.Duration, pauseStillValid func() bool) bool
 }
 
+// OnDemandSuspendDisposition is the endpoint's single current answer when ReferenceManager asks
+// whether a pause may propose a suspend. A bare nil snapshot used to mean both "already
+// suspended/closed" and "still connecting"; those need opposite scheduling: terminal vs retry.
+type OnDemandSuspendDisposition uint8
+
+const (
+	OnDemandSuspendInactive OnDemandSuspendDisposition = iota
+	OnDemandSuspendConnecting
+	OnDemandSuspendReady
+)
+
+// OnDemandIdleSuspenderState is the optional stronger report. OnDemandSuspendState returns the
+// disposition and, only for OnDemandSuspendReady, the exact captured session snapshot from one
+// synchronized observation. Older implementations keep the two-method contract and their nil
+// snapshot is treated as a still-connecting retry by ReferenceManager.
+type OnDemandIdleSuspenderState interface {
+	OnDemandIdleSuspender
+	OnDemandSuspendState() (any, OnDemandSuspendDisposition)
+}
+
 type EndpointRegistry interface {
 	option.EndpointOptionsRegistry
 	Create(ctx context.Context, router Router, logger log.ContextLogger, tag string, endpointType string, options any) (Endpoint, error)

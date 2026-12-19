@@ -89,9 +89,6 @@ type ReferenceManager struct {
 	suspendRetryAt    time.Time
 	suspendRetries    map[any]suspendRetryDeadline
 	recheckGeneration uint64
-	// suspendSatisfied remembers an endpoint-owned commit already accepted in this pause. A nil
-	// OnDemandSuspendSnapshot is then terminal instead of a still-connecting recheck request.
-	suspendSatisfied map[any]bool
 	// pausedAtLastPass is the device level the previous pass saw, and it exists for one log line: the
 	// exemption is granted without changing any verdict, so "the tunnel was kept" has no transition
 	// to hang the evidence on. It is only touched from the pass itself.
@@ -742,7 +739,6 @@ func (m *ReferenceManager) drainApply() {
 			stillPaused := stillValid()
 			if stillPaused {
 				if accepted {
-					m.markSuspendSatisfied(decision.target.value, true)
 					m.clearSuspendRetry(decision.target.value, now)
 				} else if isSuspender && window > 0 {
 					// The endpoint may refuse because only ITS OWN packet-activity observation is still
@@ -750,7 +746,6 @@ func (m *ReferenceManager) drainApply() {
 					// endpoint retry is per owner in its own lane, so the enclosing pass's later
 					// armRecheck(route deadline) cannot clear it, and another endpoint's success removes
 					// only that endpoint's entry. A wake invalidates the old generation on this lane.
-					m.markSuspendSatisfied(decision.target.value, false)
 					m.armEndpointRetry(decision.target.value, epoch, now.Add(window), now)
 				}
 			}
@@ -839,9 +834,6 @@ type idleTarget struct {
 
 func (m *ReferenceManager) applyKeepIdle(keepIdle map[any]bool, target idleTarget) {
 	keepIdle[target.value] = target.keep
-	if target.keep {
-		m.markSuspendSatisfied(target.value, false)
-	}
 	previous, tracked := m.keepIdle[target.value]
 	if tracked && previous == target.keep {
 		if target.devicePaused && !target.keep {
@@ -875,13 +867,34 @@ func (m *ReferenceManager) proposeOnDemandIdleSuspension(target idleTarget) {
 	if !isSuspender || m.activity.active(target.tag, m.clock()) {
 		return
 	}
-	snapshot := suspender.OnDemandSuspendSnapshot()
-	if snapshot == nil {
-		// A nil snapshot from an endpoint that has NOT already committed a suspend means the
-		// endpoint is still connecting/publishing its session. Keep eligibility under the same
-		// pause, without bypassing demand protection: retry after the idle window, and the next
-		// pass will take a fresh exact snapshot when the session exists.
-		if m.suspendWasSatisfied(target.value) || m.activity.window <= 0 {
+	var snapshot any
+	connecting := false
+	if reporter, isReporter := target.value.(adapter.OnDemandIdleSuspenderState); isReporter {
+		var disposition adapter.OnDemandSuspendDisposition
+		snapshot, disposition = reporter.OnDemandSuspendState()
+		switch disposition {
+		case adapter.OnDemandSuspendInactive:
+			return
+		case adapter.OnDemandSuspendConnecting:
+			connecting = true
+		case adapter.OnDemandSuspendReady:
+			if snapshot == nil {
+				return
+			}
+		default:
+			return
+		}
+	} else {
+		// Compatibility for endpoints implementing only the older two-method contract: nil was
+		// always ambiguous there, so keep the pause-bound retry (no cached success flag).
+		snapshot = suspender.OnDemandSuspendSnapshot()
+		connecting = snapshot == nil
+	}
+	if connecting {
+		// The endpoint has a connecting (or shortly-to-retire) generation but no evaluable
+		// session yet. Keep eligibility under the same pause without bypassing demand protection:
+		// retry after the idle window and take a fresh exact snapshot on the next pass.
+		if m.activity.window <= 0 {
 			return
 		}
 		now := m.clock()
@@ -1032,25 +1045,6 @@ func (m *ReferenceManager) clearSuspendRetry(owner any, now time.Time) {
 	m.recheckAccess.Unlock()
 }
 
-func (m *ReferenceManager) markSuspendSatisfied(owner any, satisfied bool) {
-	m.recheckAccess.Lock()
-	if satisfied {
-		if m.suspendSatisfied == nil {
-			m.suspendSatisfied = make(map[any]bool)
-		}
-		m.suspendSatisfied[owner] = true
-	} else {
-		delete(m.suspendSatisfied, owner)
-	}
-	m.recheckAccess.Unlock()
-}
-
-func (m *ReferenceManager) suspendWasSatisfied(owner any) bool {
-	m.recheckAccess.Lock()
-	defer m.recheckAccess.Unlock()
-	return m.suspendSatisfied[owner]
-}
-
 func earliestRecheckLocked(route, endpoint time.Time) time.Time {
 	if route.IsZero() || (!endpoint.IsZero() && endpoint.Before(route)) {
 		return endpoint
@@ -1139,7 +1133,6 @@ func (m *ReferenceManager) cancelRecheck() {
 	m.routeRecheckAt = time.Time{}
 	m.suspendRetryAt = time.Time{}
 	m.suspendRetries = nil
-	m.suspendSatisfied = nil
 	m.recheckAt = time.Time{}
 	m.recheckTimerAt = time.Time{}
 	m.recheckAccess.Unlock()

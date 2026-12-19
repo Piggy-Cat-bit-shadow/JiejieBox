@@ -141,3 +141,20 @@ func TestSafeSuspendRealPeerRecentTrafficRefusesAndSameGenerationKeepsServing(t 
 	require.Equal(t, generation, facade.Generation())
 	roundTrip("still-same-generation")
 }
+
+func TestSpeculativelyStartedIdlePeerCanSuspendWithoutBusinessDemand(t *testing.T) {
+	requireHTTP3Client(t)
+	_, port := startRoutedConnectIPServer(t, netip.MustParsePrefix(connectIPPrefix), &udpEchoRouter{})
+	endpoint := startOnDemandConnectIPClient(t, port)
+	// The endpoint starts connecting in PostStart even without a business dial. A Box starting
+	// while already paused can see this ready generation without ever issuing keep=true.
+	waitForSessionReady(t, endpoint, 20*time.Second)
+	before := endpoint.client.ResidencyLedger().Terminated
+	require.Eventually(t, func() bool {
+		snapshot := endpoint.OnDemandSuspendSnapshot()
+		return snapshot != nil && endpoint.TrySuspendOnDemandIdle(snapshot, 10*time.Millisecond, func() bool { return true })
+	}, 300*time.Millisecond, 5*time.Millisecond,
+		"ready idle tunnel with no prior business traffic or demand must not be permanently exempt")
+	require.Eventually(t, func() bool { return endpoint.client.ResidencyLedger().Terminated == before+1 },
+		time.Second, time.Millisecond)
+}
