@@ -12,8 +12,9 @@ package trusttunnel
 //   - a candidate CONNECT that stalls, hits a connection-level QUIC error or a stream-level error
 //     never retires the healthy HTTP/2 session; only a corroborated carrier failure arms the
 //     HTTP/3 cooldown and closes the candidate;
-//   - a server answer on the candidate (200, or a target-side status) is evidence the candidate
-//     carried a CONNECT and promotes it; the superseded HTTP/2 session then drains its streams;
+//   - a 200/_check 200, or a CONNECT answer positively attributable to the target (the proven
+//     X-Warning 301/310/311 rows), promotes the candidate; bare/unclassified statuses do not.
+//     The superseded HTTP/2 session then drains its streams;
 //   - authentication refusal keeps the existing session-dropping semantics without arming the
 //     HTTP/3 cooldown, and a transport/stream failure never does the opposite;
 //   - a late candidate result after Reset is closed, never published or promoted;
@@ -30,10 +31,12 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/sagernet/quic-go"
+	"github.com/sagernet/quic-go/http3"
 	"github.com/sagernet/sing/common/auth"
 	M "github.com/sagernet/sing/common/metadata"
 
@@ -100,14 +103,21 @@ func openFallbackCarrier(t *testing.T, client *Client, clock *atomic.Int64) (*cl
 // paying for another session creation.
 func TestRecoveryCandidateStalledCONNECTKeepsHealthyHTTP2(t *testing.T) {
 	stalled := &stalledSession{}
+	recovered := newFakeSession()
 	h2First := newFakeSession()
 	var h3Calls, h2Calls atomic.Int32
 	client, clock := newFallbackTestClient(t,
 		func(context.Context) (sessionConn, error) {
-			if h3Calls.Add(1) == 1 {
+			switch h3Calls.Add(1) {
+			case 1:
 				return nil, errors.New("quic handshake: udp unreachable")
+			case 2:
+				return stalled, nil
+			default:
+				// The stalled session was still alive() while its target was slow; after the short
+				// cooldown a later candidate must be able to prove HTTP/3 again.
+				return recovered, nil
 			}
-			return stalled, nil
 		},
 		func(context.Context) (sessionConn, error) {
 			h2Calls.Add(1)
@@ -149,6 +159,25 @@ func TestRecoveryCandidateStalledCONNECTKeepsHealthyHTTP2(t *testing.T) {
 	require.EqualValues(t, 2, h3Calls.Load(), "a demand inside the re-armed window opened another candidate")
 	require.EqualValues(t, 1, h2Calls.Load(), "a demand inside the re-armed window opened another HTTP/2 session")
 	require.GreaterOrEqual(t, h2First.roundTrips.Load(), int32(3))
+
+	// Once the short cooldown expires again, HTTP/3 really usable must be able to take over. The
+	// previously stalled candidate was alive() before its discard, so this is the positive contrast
+	// to "H3 still alive, only the target slow": a later trial may promote and the kept H2 drains,
+	// with still only one H2 creation and one extra H3 candidate.
+	clock.Add(int64(2 * time.Second))
+	recoveredConn, err := client.DialContext(ctx, fallbackDestination)
+	require.NoError(t, err)
+	afterPromotion := carrierOf(t, client)
+	require.NotSame(t, carrier, afterPromotion)
+	require.Equal(t, ProtocolHTTP3, afterPromotion.carrier)
+	require.True(t, carrier.retiring.Load(), "the kept HTTP/2 session did not retire after the later H3 promotion")
+	require.EqualValues(t, 3, h3Calls.Load())
+	require.EqualValues(t, 1, h2Calls.Load(), "the later H3 promotion paid for another HTTP/2 creation")
+	require.EqualValues(t, 1, recovered.roundTrips.Load())
+	require.False(t, client.h3Cordoned(), "the succeeded later candidate left the HTTP/3 cooldown armed")
+	require.NoError(t, recoveredConn.Close())
+	require.Eventually(t, func() bool { return carrier.ctx.Err() != nil }, 2*time.Second, 5*time.Millisecond,
+		"the superseded HTTP/2 session did not drain after the later H3 promotion")
 }
 
 // TestRecoveryCandidateConnectionErrorKeepsHealthyHTTP2 is the same boundary for an explicit
@@ -200,6 +229,230 @@ func TestRecoveryCandidateConnectionErrorKeepsHealthyHTTP2(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, first.Close())
 	require.NoError(t, second.Close())
+}
+
+// refusingTargetHandler is a real node handler whose target refusal for one destination is the
+// official wire shape: ServerConn.Fail(syscall.EHOSTUNREACH) answers 502 with X-Warning 301. Other
+// destinations keep the normal echo behavior.
+type refusingTargetHandler struct {
+	*testHandler
+	target string
+	refuse atomic.Bool
+}
+
+func (h *refusingTargetHandler) NewConnection(ctx context.Context, conn *ServerConn, metadata Metadata) {
+	if h.refuse.Load() && metadata.Destination.String() == h.target {
+		_ = conn.Fail(syscall.EHOSTUNREACH)
+		return
+	}
+	h.testHandler.NewConnection(ctx, conn, metadata)
+}
+
+// startStatusHTTP3Peer starts a real HTTP/3 peer with the node's certificate and its own handler.
+// It is used where the real TrustTunnel Service cannot emit the exact negative wire answer this
+// test needs (a bare status with no X-Warning).
+func startStatusHTTP3Peer(t *testing.T, serverTLS *testTLSConfig, handler http.Handler) *quic.Listener {
+	t.Helper()
+	config := serverTLS.config.Clone()
+	config.NextProtos = []string{http3.NextProtoH3}
+	listener, err := quic.ListenAddr("127.0.0.1:0", config, &quic.Config{
+		HandshakeIdleTimeout: 5 * time.Second,
+		MaxIdleTimeout:       10 * time.Second,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, acceptErr := listener.Accept(context.Background())
+			if acceptErr != nil {
+				return
+			}
+			go func() {
+				server := &http3.Server{Handler: handler}
+				_ = server.ServeQUICConn(conn)
+			}()
+		}
+	}()
+	return listener
+}
+
+// TestRealHTTP3CandidateTargetRefusalPromotesWithoutCordoning is the real-peer positive half of
+// the narrowed promotion criterion: the candidate carries a CONNECT and the real node answers with
+// 502 + X-Warning 301 for the destination. That answer is positively target-attributable, so the
+// candidate is promoted, the error is returned unchanged, HTTP/3 is not cordoned, the old HTTP/2
+// stream continues, and subsequent real payload moves over the promoted HTTP/3 session.
+func TestRealHTTP3CandidateTargetRefusalPromotesWithoutCordoning(t *testing.T) {
+	echo := startEchoServer(t)
+	refuse := &refusingTargetHandler{testHandler: &testHandler{}, target: echo.String()}
+	server := startDualProtocolTestServerWithHandler(t, refuse)
+
+	logger := newRecordingContextLogger()
+	client, err := NewClient(ClientOptions{
+		Context:      context.Background(),
+		Logger:       logger,
+		Dialer:       &testDialer{},
+		Server:       server.address,
+		TLSConfig:    server.client.Clone(),
+		Protocol:     ProtocolHTTP3,
+		QUICFallback: true,
+		Username:     testUsername,
+		Password:     testPassword,
+		AppName:      "real-target-refusal",
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+
+	realConnectH3 := client.connectH3
+	realConnectH2 := client.connectH2
+	var h3Calls, h2Calls atomic.Int32
+	client.connectH3 = func(ctx context.Context) (sessionConn, error) {
+		if h3Calls.Add(1) == 1 {
+			return nil, errors.New("quic handshake: udp unreachable (test)")
+		}
+		return realConnectH3(ctx)
+	}
+	client.connectH2 = func(ctx context.Context) (sessionConn, error) {
+		h2Calls.Add(1)
+		return realConnectH2(ctx)
+	}
+	client.connectBudget = 2 * time.Second
+	client.creationBudget = 5 * time.Second
+	client.h3Budget = 3 * time.Second
+	client.h3Cooldown = time.Minute
+	ctx := testContext(t)
+
+	first, err := client.DialContext(ctx, echo)
+	require.NoError(t, err)
+	echoRoundTrip(t, first, 48*1024)
+	carrier := carrierOf(t, client)
+	require.NotNil(t, carrier)
+	require.True(t, carrier.fallbackH2)
+	require.EqualValues(t, 1, h3Calls.Load())
+	require.EqualValues(t, 1, h2Calls.Load())
+	require.True(t, client.h3Cordoned())
+
+	client.h3CordonUntil.Store(0)
+	refuse.refuse.Store(true)
+	_, err = client.DialContext(ctx, echo)
+	var statusError *StatusError
+	require.ErrorAs(t, err, &statusError)
+	require.Equal(t, http.StatusBadGateway, statusError.StatusCode)
+	require.Equal(t, WarningHostUnreachable, statusError.Warning)
+	require.Contains(t, err.Error(), "Remote host is unreachable", "the target error must reach the caller unchanged")
+	require.True(t, isTargetSideStatus(err))
+	require.False(t, client.h3Cordoned(), "a positively target-attributable refusal must not cordon HTTP/3")
+
+	after := carrierOf(t, client)
+	require.NotSame(t, carrier, after, "the real target refusal did not promote the candidate")
+	require.Equal(t, ProtocolHTTP3, after.carrier)
+	require.True(t, carrier.retiring.Load(), "the superseded real HTTP/2 session was not retired")
+	require.NoError(t, carrier.ctx.Err(), "promotion cut the stream the real HTTP/2 session still carried")
+	require.EqualValues(t, 2, h3Calls.Load())
+	require.EqualValues(t, 1, h2Calls.Load(), "the real target refusal paid for a second HTTP/2 session")
+	h3Published, h2Published := publishedCarriers(logger)
+	require.EqualValues(t, 1, h3Published, "the promoted real candidate was not logged as opened: %v", logger.debugMessages())
+	require.GreaterOrEqual(t, h2Published, 1)
+	require.EqualValues(t, 1, client.ResidencyLedger().Draining)
+
+	echoRoundTrip(t, first, 16*1024)
+	refuse.refuse.Store(false)
+	second, err := client.DialContext(ctx, echo)
+	require.NoError(t, err)
+	echoRoundTrip(t, second, 32*1024)
+	require.Same(t, after, carrierOf(t, client))
+	require.EqualValues(t, 2, h3Calls.Load())
+	require.EqualValues(t, 1, h2Calls.Load(), "a new demand after promotion re-dialled HTTP/2")
+	require.NoError(t, first.Close())
+	require.NoError(t, second.Close())
+	require.Eventually(t, func() bool { return carrier.ctx.Err() != nil }, 2*time.Second, 5*time.Millisecond)
+}
+
+// TestRealHTTP3CandidateBareUnknownStatusDoesNotPromoteOrKillHTTP2 is the real-peer negative half:
+// the TCP leg is the real node (HTTP/2 fallback), the UDP leg is a real HTTP/3 peer with the node's
+// certificate that answers a bare 503 with no X-Warning. The candidate is established (real QUIC +
+// SETTINGS) and carries the CONNECT at the wire level, but the status is not attributable, so it
+// must not be promoted: the same healthy HTTP/2 session remains current/not retiring, its existing
+// stream keeps echoing, the trial stays alive/unclaimed for a later demand, and HTTP/3 is not
+// cordoned.
+func TestRealHTTP3CandidateBareUnknownStatusDoesNotPromoteOrKillHTTP2(t *testing.T) {
+	node := startDualProtocolTestServer(t)
+	echo := startEchoServer(t)
+	bare := startStatusHTTP3Peer(t, node.serverTLS, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	relay := startTestRelayWith(t, node.address, M.SocksaddrFromNet(bare.Addr()))
+
+	logger := newRecordingContextLogger()
+	client, err := NewClient(ClientOptions{
+		Context:      context.Background(),
+		Logger:       logger,
+		Dialer:       relay,
+		Server:       relay.addr,
+		TLSConfig:    node.client.Clone(),
+		Protocol:     ProtocolHTTP3,
+		QUICFallback: true,
+		Username:     testUsername,
+		Password:     testPassword,
+		AppName:      "real-bare-unknown-status",
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+
+	realConnectH3 := client.connectH3
+	realConnectH2 := client.connectH2
+	var h3Calls, h2Calls atomic.Int32
+	client.connectH3 = func(ctx context.Context) (sessionConn, error) {
+		if h3Calls.Add(1) == 1 {
+			return nil, errors.New("quic handshake: udp unreachable (test)")
+		}
+		return realConnectH3(ctx)
+	}
+	client.connectH2 = func(ctx context.Context) (sessionConn, error) {
+		h2Calls.Add(1)
+		return realConnectH2(ctx)
+	}
+	client.connectBudget = 2 * time.Second
+	client.creationBudget = 5 * time.Second
+	client.h3Budget = 3 * time.Second
+	client.h3Cooldown = time.Minute
+	ctx := testContext(t)
+
+	first, err := client.DialContext(ctx, echo)
+	require.NoError(t, err)
+	echoRoundTrip(t, first, 48*1024)
+	carrier := carrierOf(t, client)
+	require.NotNil(t, carrier)
+	require.True(t, carrier.fallbackH2)
+	require.EqualValues(t, 1, h3Calls.Load())
+	require.EqualValues(t, 1, h2Calls.Load())
+	require.True(t, client.h3Cordoned())
+
+	client.h3CordonUntil.Store(0)
+	_, err = client.DialContext(ctx, echo)
+	var statusError *StatusError
+	require.ErrorAs(t, err, &statusError)
+	require.Equal(t, http.StatusServiceUnavailable, statusError.StatusCode)
+	require.Zero(t, statusError.Warning)
+	require.False(t, isTargetSideStatus(err))
+	require.False(t, client.h3Cordoned(), "a bare real HTTP/3 status was treated as a carrier failure")
+
+	after := carrierOf(t, client)
+	require.Same(t, carrier, after, "a bare 503 from the real HTTP/3 peer promoted the candidate")
+	require.False(t, carrier.retiring.Load(), "a bare 503 retired the healthy real HTTP/2 session")
+	require.NoError(t, carrier.ctx.Err())
+	require.EqualValues(t, 1, h2Calls.Load(), "the unknown status paid for a second HTTP/2 session")
+	require.EqualValues(t, 2, h3Calls.Load())
+	client.access.Lock()
+	trial := client.trial
+	client.access.Unlock()
+	require.NotNil(t, trial, "the real candidate that answered a bare status was discarded")
+	require.False(t, trial.claimed)
+	require.True(t, trial.session.conn.alive(), "the real HTTP/3 candidate connection was closed after a bare status")
+	h3Published, _ := publishedCarriers(logger)
+	require.Zero(t, h3Published, "a bare-status candidate was announced as a published HTTP/3 session")
+
+	echoRoundTrip(t, first, 16*1024)
+	require.NoError(t, first.Close())
 }
 
 // TestRecoveryCandidateStreamErrorKeepsBothCarriers pins the stream-level boundary: one failed
@@ -1036,6 +1289,449 @@ func TestRecoveryCandidateCheckPromotesThroughProtocolProbe(t *testing.T) {
 		require.NoError(t, first.Close())
 		require.NoError(t, second.Close())
 	})
+}
+
+// TestRecoveryCandidateUnknownStatusDoesNotPromoteOrKillHTTP2 pins the narrowed promotion
+// criterion: a bare 502/503, or a 502 carrying only an unproven advisory warning (302), proves
+// only that something answered. It must not retire the healthy HTTP/2 carrier, must not cordon
+// HTTP/3, and must leave the one trial available for a later answer that is actually positive. A
+// later 200 on the same candidate promotes it without another handshake.
+func TestRecoveryCandidateUnknownStatusDoesNotPromoteOrKillHTTP2(t *testing.T) {
+	cases := []struct {
+		name        string
+		status      int
+		header      http.Header
+		wantWarning int
+	}{
+		{name: "bare 502", status: http.StatusBadGateway},
+		{name: "bare 503", status: http.StatusServiceUnavailable},
+		{name: "502 unproven warning 302", status: http.StatusBadGateway,
+			header: http.Header{headerWarning: []string{"302 - Connection timed out"}}, wantWarning: WarningTimeout},
+	}
+	for _, testCase := range cases {
+		testCase := testCase
+		t.Run(testCase.name, func(t *testing.T) {
+			candidate := &scriptedSession{}
+			candidate.respond = func(_ context.Context, call int32, _ string) (*rawStream, error) {
+				if call == 1 {
+					return statusConnectStream(testCase.status, testCase.header), nil
+				}
+				return okRawStream(), nil
+			}
+			h2First := newFakeSession()
+			var h3Calls, h2Calls atomic.Int32
+			client, clock := newFallbackTestClient(t,
+				func(context.Context) (sessionConn, error) {
+					if h3Calls.Add(1) == 1 {
+						return nil, errors.New("quic handshake: udp unreachable")
+					}
+					return candidate, nil
+				},
+				func(context.Context) (sessionConn, error) {
+					h2Calls.Add(1)
+					return h2First, nil
+				},
+			)
+			client.h3Budget = 10 * time.Second
+			client.connectBudget = 2 * time.Second
+			client.creationBudget = 2 * time.Second
+
+			carrier, first := openFallbackCarrier(t, client, clock)
+			_, err := client.DialContext(testContext(t), fallbackDestination)
+			var statusError *StatusError
+			require.ErrorAs(t, err, &statusError)
+			require.Equal(t, testCase.status, statusError.StatusCode)
+			require.Equal(t, testCase.wantWarning, statusError.Warning)
+			require.False(t, isTargetSideStatus(err), "an unproven status must not be classified as target-attributable")
+
+			client.access.Lock()
+			after := client.session
+			trial := client.trial
+			client.access.Unlock()
+			require.Same(t, carrier, after, "an unknown status promoted the candidate / retired the healthy HTTP/2")
+			require.False(t, carrier.retiring.Load())
+			require.NotNil(t, trial, "an unknown status discarded the one still-valid trial")
+			require.False(t, trial.claimed)
+			require.False(t, candidate.closed.Load(), "an unknown status closed the candidate connection")
+			require.False(t, client.h3Cordoned(), "an unknown status was treated as an HTTP/3 carrier failure")
+			require.EqualValues(t, 1, h2Calls.Load())
+			require.EqualValues(t, 2, h3Calls.Load())
+			require.EqualValues(t, 1, candidate.roundTrips.Load())
+			require.EqualValues(t, 1, h2First.roundTrips.Load(), "the StatusError was retried on HTTP/2")
+
+			// The same candidate is still usable: a later clear 200 proves it and promotes normally.
+			second, err := client.DialContext(testContext(t), fallbackDestination)
+			require.NoError(t, err)
+			afterPromotion := carrierOf(t, client)
+			require.NotSame(t, carrier, afterPromotion)
+			require.Equal(t, ProtocolHTTP3, afterPromotion.carrier)
+			require.True(t, carrier.retiring.Load())
+			require.EqualValues(t, 2, candidate.roundTrips.Load(), "the later demand opened another candidate")
+			require.EqualValues(t, 2, h3Calls.Load())
+			require.EqualValues(t, 1, h2Calls.Load())
+			require.False(t, client.h3Cordoned())
+			_, err = first.Write([]byte("old-h2-after-unknown-status"))
+			require.NoError(t, err)
+			require.NoError(t, first.Close())
+			require.NoError(t, second.Close())
+			require.Eventually(t, func() bool { return carrier.ctx.Err() != nil }, 2*time.Second, 5*time.Millisecond)
+		})
+	}
+}
+
+// TestRecoveryCandidateCheck503KeepsHealthyHTTP2 pins the refusal-receipt ownership rule for the
+// controlled _check path: a bare 503 answer is not a credential/session refusal. check drops the
+// candidate it probed (check's own teardown), finishCheckTrial must clear the trial and MUST NOT
+// close the healthy fallback HTTP/2 session. A following demand still gets served by that same H2.
+func TestRecoveryCandidateCheck503KeepsHealthyHTTP2(t *testing.T) {
+	candidate := &scriptedSession{respond: func(context.Context, int32, string) (*rawStream, error) {
+		return statusConnectStream(http.StatusServiceUnavailable, http.Header{}), nil
+	}}
+	h2First := newFakeSession()
+	var h3Calls, h2Calls atomic.Int32
+	client, clock := newFallbackTestClient(t,
+		func(context.Context) (sessionConn, error) {
+			switch h3Calls.Add(1) {
+			case 1:
+				return nil, errors.New("quic handshake: udp unreachable")
+			case 2:
+				return candidate, nil
+			default:
+				return nil, errors.New("quic handshake: udp unreachable again")
+			}
+		},
+		func(context.Context) (sessionConn, error) {
+			h2Calls.Add(1)
+			return h2First, nil
+		},
+	)
+	client.h3Budget = 10 * time.Second
+	client.connectBudget = 2 * time.Second
+	client.creationBudget = 2 * time.Second
+
+	carrier, first := openFallbackCarrier(t, client, clock)
+	err := client.Check(testContext(t))
+	var statusError *StatusError
+	require.ErrorAs(t, err, &statusError)
+	require.Equal(t, http.StatusServiceUnavailable, statusError.StatusCode)
+
+	client.access.Lock()
+	after := client.session
+	trial := client.trial
+	client.access.Unlock()
+	require.Same(t, carrier, after, "a candidate _check=503 closed the healthy HTTP/2 carrier")
+	require.False(t, carrier.retiring.Load())
+	require.NoError(t, carrier.ctx.Err())
+	require.Nil(t, trial)
+	require.True(t, candidate.closed.Load(), "the candidate that answered 503 was not released")
+	require.False(t, client.h3Cordoned(), "a bare _check status was treated as an HTTP/3 carrier failure")
+	require.EqualValues(t, 1, h2Calls.Load())
+	require.EqualValues(t, 2, h3Calls.Load())
+	_, err = first.Write([]byte("old-h2-after-check-503"))
+	require.NoError(t, err)
+
+	// A subsequent demand still ends up on the same healthy HTTP/2 session after the next H3
+	// attempt fails at the transport layer.
+	second, err := client.DialContext(testContext(t), fallbackDestination)
+	require.NoError(t, err)
+	require.Same(t, carrier, carrierOf(t, client))
+	require.False(t, carrier.retiring.Load())
+	require.EqualValues(t, 3, h3Calls.Load())
+	require.EqualValues(t, 1, h2Calls.Load(), "the healthy HTTP/2 carrier was re-dialled")
+	require.EqualValues(t, 2, h2First.roundTrips.Load())
+	require.NoError(t, first.Close())
+	require.NoError(t, second.Close())
+}
+
+// TestRecoveryCandidateLateRefusalAfterResetDoesNotCloseNewGeneration pins the interleaving where
+// a 407 refusal reaches the cleanup after Reset already replaced the world: the refusal receipt
+// belongs to the old trial/candidate/fallback sessions only. Reset + a new-generation H3 session
+// are interleaved before refuseTrial takes access; the new session must survive and keep serving.
+func TestRecoveryCandidateLateRefusalAfterResetDoesNotCloseNewGeneration(t *testing.T) {
+	candidate := &scriptedSession{respond: func(context.Context, int32, string) (*rawStream, error) {
+		return statusConnectStream(http.StatusProxyAuthRequired, http.Header{}), nil
+	}}
+	freshH3 := newFakeSession()
+	h2First := newFakeSession()
+	var h3Calls, h2Calls atomic.Int32
+	client, clock := newFallbackTestClient(t,
+		func(context.Context) (sessionConn, error) {
+			switch h3Calls.Add(1) {
+			case 1:
+				return nil, errors.New("quic handshake: udp unreachable")
+			case 2:
+				return candidate, nil
+			default:
+				return freshH3, nil
+			}
+		},
+		func(context.Context) (sessionConn, error) {
+			h2Calls.Add(1)
+			return h2First, nil
+		},
+	)
+	client.h3Budget = 10 * time.Second
+	client.connectBudget = 2 * time.Second
+	client.creationBudget = 5 * time.Second
+
+	carrier, first := openFallbackCarrier(t, client, clock)
+	var hookConn net.Conn
+	var hookErr error
+	client.trialRefuseHook = func() {
+		client.trialRefuseHook = nil
+		client.Reset()
+		hookConn, hookErr = client.DialContext(testContext(t), fallbackDestination)
+	}
+	defer func() { client.trialRefuseHook = nil }()
+	err := client.Check(testContext(t))
+	require.ErrorIs(t, err, ErrAuthenticationRequired)
+	require.NoError(t, hookErr)
+	require.NotNil(t, hookConn)
+
+	after := carrierOf(t, client)
+	require.NotNil(t, after)
+	require.NotSame(t, carrier, after)
+	require.Equal(t, ProtocolHTTP3, after.carrier)
+	require.False(t, after.retiring.Load(), "the late old-generation refusal closed the new-generation session")
+	require.NoError(t, after.ctx.Err(), "the late old-generation refusal closed the new-generation session")
+	require.True(t, carrier.ctx.Err() != nil, "Reset did not close the old HTTP/2 carrier")
+	require.True(t, candidate.closed.Load())
+	require.False(t, client.h3Cordoned())
+	require.EqualValues(t, 3, h3Calls.Load())
+	require.EqualValues(t, 1, h2Calls.Load())
+
+	second, err := client.DialContext(testContext(t), fallbackDestination)
+	require.NoError(t, err, "the new-generation session was closed by the old refusal")
+	require.Same(t, after, carrierOf(t, client))
+	require.Equal(t, ProtocolHTTP3, carrierOf(t, client).carrier)
+	require.EqualValues(t, 2, freshH3.roundTrips.Load())
+	require.EqualValues(t, 3, h3Calls.Load())
+	require.EqualValues(t, 1, h2Calls.Load())
+	require.NoError(t, hookConn.Close())
+	require.NoError(t, second.Close())
+	require.NoError(t, first.Close())
+}
+
+// TestRecoveryCandidateSlowTargetWhileCarrierReceivesKeepsTrial pins the uncorroborated-timeout
+// branch for a trial: the candidate connection is still live and keeps receiving while this
+// target's CONNECT expires. That is a slow target, not carrier silence: HTTP/2 stays, H3 is not
+// cordoned, the candidate stays alive/unclaimed, and the next demand reuses it and promotes.
+func TestRecoveryCandidateSlowTargetWhileCarrierReceivesKeepsTrial(t *testing.T) {
+	entered := make(chan struct{})
+	var enterOnce sync.Once
+	candidate := &scriptedSession{}
+	candidate.respond = func(ctx context.Context, call int32, _ string) (*rawStream, error) {
+		if call == 1 {
+			enterOnce.Do(func() { close(entered) })
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		return okRawStream(), nil
+	}
+	h2First := newFakeSession()
+	var h3Calls, h2Calls atomic.Int32
+	client, clock := newFallbackTestClient(t,
+		func(context.Context) (sessionConn, error) {
+			if h3Calls.Add(1) == 1 {
+				return nil, errors.New("quic handshake: udp unreachable")
+			}
+			return candidate, nil
+		},
+		func(context.Context) (sessionConn, error) {
+			h2Calls.Add(1)
+			return h2First, nil
+		},
+	)
+	client.h3Budget = 10 * time.Second
+	client.connectBudget = 80 * time.Millisecond
+	client.creationBudget = 5 * time.Second
+
+	carrier, first := openFallbackCarrier(t, client, clock)
+	result := make(chan error, 1)
+	go func() {
+		conn, err := client.DialContext(testContext(t), fallbackDestination)
+		if conn != nil {
+			_ = conn.Close()
+		}
+		result <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the trial candidate never sent its CONNECT")
+	}
+	client.access.Lock()
+	trial := client.trial
+	client.access.Unlock()
+	require.NotNil(t, trial)
+	require.True(t, trial.claimed)
+	require.True(t, trial.session.conn.alive())
+
+	// The carrier keeps receiving while this target is slow (the shape of another stream
+	// delivering on the same session).
+	stopHeartbeat := make(chan struct{})
+	heartbeatDone := make(chan struct{})
+	go func() {
+		defer close(heartbeatDone)
+		ticker := time.NewTicker(2 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopHeartbeat:
+				return
+			case <-ticker.C:
+				trial.session.markReceived()
+			}
+		}
+	}()
+	err := <-result
+	close(stopHeartbeat)
+	<-heartbeatDone
+	require.ErrorIs(t, err, errConnectEstablishTimeout)
+	require.NotErrorIs(t, err, errCarrierRetired, "a receiving candidate was misclassified as carrier silence")
+
+	client.access.Lock()
+	after := client.session
+	stillTrial := client.trial
+	client.access.Unlock()
+	require.Same(t, carrier, after)
+	require.False(t, carrier.retiring.Load())
+	require.NotNil(t, stillTrial)
+	require.False(t, stillTrial.claimed)
+	require.False(t, candidate.closed.Load(), "a slow-target timeout closed the still-receiving candidate")
+	require.False(t, client.h3Cordoned(), "a slow-target timeout cordoned HTTP/3")
+	require.EqualValues(t, 2, h3Calls.Load())
+	require.EqualValues(t, 1, h2Calls.Load())
+	require.EqualValues(t, 1, candidate.roundTrips.Load())
+	require.EqualValues(t, 1, h2First.roundTrips.Load(), "the slow-target timeout was retried on HTTP/2")
+
+	// The next demand reuses the same live candidate and promotes it on a clear 200.
+	second, err := client.DialContext(testContext(t), fallbackDestination)
+	require.NoError(t, err)
+	afterPromotion := carrierOf(t, client)
+	require.NotSame(t, carrier, afterPromotion)
+	require.Equal(t, ProtocolHTTP3, afterPromotion.carrier)
+	require.True(t, carrier.retiring.Load())
+	require.EqualValues(t, 2, candidate.roundTrips.Load())
+	require.EqualValues(t, 2, h3Calls.Load())
+	require.EqualValues(t, 1, h2Calls.Load())
+	_, err = first.Write([]byte("old-h2-after-slow-target"))
+	require.NoError(t, err)
+	require.NoError(t, first.Close())
+	require.NoError(t, second.Close())
+	require.Eventually(t, func() bool { return carrier.ctx.Err() != nil }, 2*time.Second, 5*time.Millisecond)
+}
+
+// TestRecoveryCandidateIdleTimeoutZeroTrimResetCloseReclaims pins the explicit IdleTimeout=0
+// resource contract: no time-based watcher runs, but the explicit lifecycle actions must still
+// reclaim an unclaimed trial. Trim closes only the idle trial while the HTTP/2 carrier keeps its
+// stream; Reset and Close close the trial, old carrier and pending state; new generation/closed
+// behavior remains intact.
+func TestRecoveryCandidateIdleTimeoutZeroTrimResetCloseReclaims(t *testing.T) {
+	for _, action := range []string{"trim", "reset", "close"} {
+		action := action
+		t.Run(action, func(t *testing.T) {
+			entered := make(chan struct{})
+			var enterOnce sync.Once
+			candidate := &scriptedSession{}
+			candidate.respond = func(ctx context.Context, call int32, _ string) (*rawStream, error) {
+				if call == 1 {
+					enterOnce.Do(func() { close(entered) })
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}
+				return okRawStream(), nil
+			}
+			h2First := newFakeSession()
+			freshH3 := newFakeSession()
+			var h3Calls, h2Calls atomic.Int32
+			client, clock := newFallbackTestClient(t,
+				func(context.Context) (sessionConn, error) {
+					switch h3Calls.Add(1) {
+					case 1:
+						return nil, errors.New("quic handshake: udp unreachable")
+					case 2:
+						return candidate, nil
+					default:
+						return freshH3, nil
+					}
+				},
+				func(context.Context) (sessionConn, error) {
+					h2Calls.Add(1)
+					return h2First, nil
+				},
+			)
+			client.h3Budget = 10 * time.Second
+			client.connectBudget = 10 * time.Second
+			client.creationBudget = 5 * time.Second
+			client.idleTimeout = 0
+
+			carrier, first := openFallbackCarrier(t, client, clock)
+			ctxA, cancelA := context.WithCancel(testContext(t))
+			result := make(chan error, 1)
+			go func() {
+				conn, err := client.DialContext(ctxA, fallbackDestination)
+				if conn != nil {
+					_ = conn.Close()
+				}
+				result <- err
+			}()
+			select {
+			case <-entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the trial candidate never sent its CONNECT")
+			}
+			cancelA()
+			require.ErrorIs(t, <-result, context.Canceled)
+			client.access.Lock()
+			trial := client.trial
+			client.access.Unlock()
+			require.NotNil(t, trial)
+			require.False(t, trial.claimed)
+			require.False(t, candidate.closed.Load())
+
+			switch action {
+			case "trim":
+				client.CloseIdleConnections()
+				require.True(t, candidate.closed.Load(), "Trim did not reclaim the unclaimed trial with IdleTimeout=0")
+				client.access.Lock()
+				require.Nil(t, client.trial)
+				after := client.session
+				client.access.Unlock()
+				require.Same(t, carrier, after, "Trim closed the healthy HTTP/2 carrier with an open stream")
+				require.False(t, carrier.retiring.Load())
+				_, err := first.Write([]byte("old-h2-after-trial-trim"))
+				require.NoError(t, err)
+			case "reset":
+				client.Reset()
+				require.True(t, candidate.closed.Load(), "Reset did not reclaim the trial with IdleTimeout=0")
+				require.True(t, carrier.ctx.Err() != nil)
+				client.access.Lock()
+				require.Nil(t, client.trial)
+				require.Nil(t, client.session)
+				client.access.Unlock()
+				next, err := client.DialContext(testContext(t), fallbackDestination)
+				require.NoError(t, err, "the client did not recover after Reset reclaimed the trial")
+				after := carrierOf(t, client)
+				require.NotNil(t, after)
+				require.Equal(t, ProtocolHTTP3, after.carrier)
+				require.EqualValues(t, 3, h3Calls.Load())
+				require.EqualValues(t, 1, h2Calls.Load())
+				require.NoError(t, next.Close())
+			case "close":
+				require.NoError(t, client.Close())
+				require.True(t, candidate.closed.Load(), "Close did not reclaim the trial with IdleTimeout=0")
+				require.True(t, carrier.ctx.Err() != nil)
+				client.access.Lock()
+				require.Nil(t, client.trial)
+				require.Nil(t, client.session)
+				client.access.Unlock()
+				_, err := client.DialContext(testContext(t), fallbackDestination)
+				require.ErrorIs(t, err, net.ErrClosed)
+			}
+			require.NoError(t, first.Close())
+		})
+	}
 }
 
 // stallFirstConnectHandler wraps testHandler: while stallEnabled is set, the first CONNECT to the

@@ -197,6 +197,10 @@ type Client struct {
 	// cordonHook, when non-nil, runs at the start of cordonForGeneration. Tests use it to pause the
 	// old failure between its ctx.Err() check and the generation check; production leaves it nil.
 	cordonHook func()
+	// trialRefuseHook, when non-nil, runs at the start of refuseTrial before it takes access. Tests
+	// use it to interleave Reset and a new-generation session between a refusal result and its
+	// cleanup; production leaves it nil.
+	trialRefuseHook func()
 	// connectH3 and connectH2 are the two legs of one creation; tests replace them to hold an attempt
 	// open or fail it without a handshake. Production always points them at connectQUIC/connectHTTP2.
 	connectH3 func(ctx context.Context) (sessionConn, error)
@@ -941,22 +945,30 @@ func (c *Client) discardTrial(trial *clientTrial, session *clientSession, reason
 }
 
 // refuseTrial applies the protocol's authentication-refusal semantics to a candidate: the
-// credentials were refused, so both the candidate and the fallback session the same credentials
-// could not use are dropped. It is not a carrier verdict: no HTTP/3 cooldown is armed.
+// credentials were refused, so the candidate and the fallback session it was keeping are dropped.
+// It is not a carrier verdict: no HTTP/3 cooldown is armed. Ownership is checked under access: a
+// Reset may have replaced the old carrier with a new-generation session while a refusal was in
+// flight, and that unrelated session must never be cleared or closed by this old receipt.
 func (c *Client) refuseTrial(trial *clientTrial, session *clientSession) {
+	if c.trialRefuseHook != nil {
+		c.trialRefuseHook()
+	}
 	c.access.Lock()
 	if c.trial == trial {
 		c.trial = nil
 		trial.claimed = false
 	}
-	previous := c.session
-	if previous == trial.previous || previous == session {
+	var carriers []*clientSession
+	if previous := c.session; previous != nil && (previous == trial.previous || previous == session) {
 		c.session = nil
+		carriers = append(carriers, previous)
 	}
 	c.access.Unlock()
 	session.close()
-	if previous != nil && previous != session {
-		previous.close()
+	for _, carrier := range carriers {
+		if carrier != session {
+			carrier.close()
+		}
 	}
 }
 
@@ -1012,9 +1024,10 @@ func (c *Client) finishCheckTrial(ctx context.Context, trial *clientTrial, sessi
 		return
 	}
 	var statusError *StatusError
-	if IsAuthenticationRequired(err) || errors.As(err, &statusError) {
-		// _check answered with a status: check tore the session down, matching the existing
-		// authentication/status semantics for the whole session.
+	if IsAuthenticationRequired(err) || (errors.As(err, &statusError) && statusError.refusesSession()) {
+		// A credential/session refusal keeps its existing meaning: drop the candidate and the
+		// fallback session it was keeping. Any other non-200 status (e.g. a bare 503) is not an
+		// authentication verdict and must not close the healthy HTTP/2 carrier.
 		c.refuseTrial(trial, session)
 		return
 	}
@@ -1382,9 +1395,18 @@ func (c *Client) openStreamAttempt(ctx context.Context, trace *ClientTrace, auth
 					c.refuseTrial(trial, session)
 					return session, nil, err, false
 				case errors.As(err, &statusError):
-					// The server answered this CONNECT: a target-side status is a verdict about the
-					// destination, not about HTTP/3. The candidate proved it carries CONNECTs.
-					c.promoteTrial(trial, session)
+					if isTargetSideStatus(err) {
+						// A response positively attributed to the destination (the proven
+						// X-Warning 301/310/311 rows) proves the candidate carried a real CONNECT.
+						// The target verdict is returned unchanged; it is not an HTTP/3 failure.
+						c.promoteTrial(trial, session)
+						return session, nil, err, false
+					}
+					// A bare/unknown status (502 without a proven warning, 503, ...) does not prove
+					// the candidate may replace HTTP/2. It also does not prove the carrier failed:
+					// leave the one trial unclaimed for a later demand, return the status unchanged,
+					// and never retire/cordon the healthy HTTP/2 carrier.
+					c.unclaimTrial(trial)
 					return session, nil, err, false
 				case errors.Is(err, errCarrierRetired):
 					// Corroborated carrier failure (establishment timeout, connection-level QUIC
