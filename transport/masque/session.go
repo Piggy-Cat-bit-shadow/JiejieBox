@@ -286,6 +286,9 @@ func (s *session) handleIngressDatagram(payload []byte) {
 
 func (s *session) loopCapsule() error {
 	for {
+		if cause := context.Cause(s.ctx); cause != nil {
+			return cause
+		}
 		capsuleType, _, err := transportHTTP.ReadVarint(s.reader)
 		if err != nil {
 			return err

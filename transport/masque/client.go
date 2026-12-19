@@ -23,6 +23,17 @@ const (
 	reconnectBackoffMax     = time.Minute
 )
 
+// masqueSetupTimeout bounds the post-CONNECT setup phase: the session must receive a usable
+// address configuration and apply it through the handler before this deadline. It is a variable
+// so deterministic tests can shrink the window.
+var masqueSetupTimeout = C.TCPTimeout
+
+// errMASQUESetupTimeout is the session owner's setup verdict. It wraps
+// context.DeadlineExceeded for classification, while retaining its own identity so a caller's
+// WaitReady deadline cannot be mistaken for an owner-driven generation abort.
+var errMASQUESetupTimeout = E.Cause(context.DeadlineExceeded,
+	"masque: setup timed out before a valid address assignment")
+
 type Configuration struct {
 	Address          []netip.Prefix
 	Routes           []AddressRange
@@ -206,6 +217,10 @@ type clientSession struct {
 	// inFlight counts admitted packet operations on this session. Client.access protects it, and
 	// TrySuspendOnDemandIdle refuses to retire the session while an admitted packet is in progress.
 	inFlight int
+	// setupTimer, guarded by access, bounds the current not-ready phase of this generation. A
+	// generation that starts ready (static addresses) never arms it; a later configuration
+	// withdrawal arms it again so losing the only usable address also has a bounded recovery.
+	setupTimer *time.Timer
 }
 
 // sessionState is the immutable snapshot the packet hot path reads.
@@ -257,6 +272,20 @@ func (s *clientSession) loadState() sessionState {
 		return sessionState{}
 	}
 	return *current
+}
+
+// inactiveCauseLocked reports why this generation can no longer publish configuration. The caller
+// must hold s.access; the session context is cancelled by the owner (setup timeout, suspend,
+// restart, close) and by the terminal session error. An unpublished test session has no session
+// context and is treated as active, matching the pre-existing direct state tests.
+func (s *clientSession) inactiveCauseLocked() error {
+	if s.session == nil || s.ctx == nil || s.ctx.Err() == nil {
+		return nil
+	}
+	if cause := context.Cause(s.ctx); cause != nil {
+		return cause
+	}
+	return s.ctx.Err()
 }
 
 func NewClient(options ClientOptions) (*Client, error) {
@@ -360,6 +389,54 @@ func (c *Client) notifyStateLocked() {
 	c.stateUpdated = make(chan struct{})
 }
 
+// newSetupTimer starts one owner-side setup deadline for a published generation.
+func (c *Client) newSetupTimer(current *clientSession) *time.Timer {
+	timeout := masqueSetupTimeout
+	if timeout <= 0 {
+		return nil
+	}
+	return time.AfterFunc(timeout, func() {
+		c.expireSessionSetup(current)
+	})
+}
+
+// armSetupDeadlineLocked starts the setup deadline unless a timer is already pending. The caller
+// holds s.access. The timer itself only signals: connect() still owns current, its stream close
+// and the retirement of the run loop.
+func (s *clientSession) armSetupDeadlineLocked() {
+	if s.client == nil || s.setupTimer != nil || s.session == nil || s.ctx == nil || s.ctx.Err() != nil {
+		return
+	}
+	s.setupTimer = s.client.newSetupTimer(s)
+}
+
+// expireSessionSetup is the deadline callback. It revalidates the exact captured generation under
+// both access locks: a later current must not be cancelled by an old generation's timer, and a
+// ready generation (or one already cancelled by suspend/restart/close) is left alone. On a real
+// expiry the captured session is cancelled with a distinct owner timeout cause, which closes the
+// stream, clears c.current in connect(), and lets the single loop enter its controlled retry.
+func (c *Client) expireSessionSetup(current *clientSession) {
+	c.access.Lock()
+	if c.current != current || c.suspended || c.restarting || (c.ctx != nil && c.ctx.Err() != nil) {
+		c.access.Unlock()
+		return
+	}
+	current.access.Lock()
+	current.setupTimer = nil
+	if current.ready || current.session == nil || current.ctx == nil || current.ctx.Err() != nil {
+		current.access.Unlock()
+		c.access.Unlock()
+		return
+	}
+	current.ready = false
+	current.readySince.Store(0)
+	current.publishStateLocked()
+	current.cancel(errMASQUESetupTimeout)
+	current.access.Unlock()
+	c.notifyStateLocked()
+	c.access.Unlock()
+}
+
 func (c *Client) loop() {
 	c.activeLoops.Add(1)
 	defer c.activeLoops.Add(-1)
@@ -445,9 +522,16 @@ func (c *Client) connect() (bool, error) {
 	current.session = newSession(c.ctx, stream, current, c.handler.FrontHeadroom)
 	current.session.omitCapsuleContextID = c.omitCapsuleContextID
 	current.tunnelTransport = tunnelTransport
+	current.access.Lock()
+	current.armSetupDeadlineLocked()
+	setupTimer := current.setupTimer
+	current.access.Unlock()
 	c.current = current
 	c.sessionsCreated.Add(1)
 	c.access.Unlock()
+	if setupTimer != nil {
+		defer setupTimer.Stop()
+	}
 	// Report the transport the session was actually established over, now that it is the
 	// current one. The handler may use it to decide whether a same-connection transport is
 	// available; it must never have to infer that from which connection objects exist.
@@ -468,6 +552,12 @@ func (c *Client) connect() (bool, error) {
 		current.cancel(err)
 	}
 	err = current.run()
+	current.access.Lock()
+	if current.setupTimer != nil {
+		current.setupTimer.Stop()
+		current.setupTimer = nil
+	}
+	current.access.Unlock()
 	c.access.Lock()
 	c.current = nil
 	c.access.Unlock()
@@ -504,6 +594,9 @@ func (c *Client) admitInboundPacket(s *clientSession) bool {
 	c.access.Lock()
 	defer c.access.Unlock()
 	if c.suspended || s == nil || s.retiring || c.current != s {
+		return false
+	}
+	if s.session != nil && s.ctx != nil && s.ctx.Err() != nil {
 		return false
 	}
 	s.lastActivity.Store(time.Now().UnixNano())
@@ -858,6 +951,10 @@ func (s *clientSession) handleAddressAssign(addresses []AssignedAddress) error {
 
 func (s *clientSession) setAddresses(addresses []netip.Prefix) error {
 	s.access.Lock()
+	if cause := s.inactiveCauseLocked(); cause != nil {
+		s.access.Unlock()
+		return cause
+	}
 	if slices.Equal(s.configuration.Address, addresses) {
 		s.access.Unlock()
 		return nil
@@ -883,6 +980,10 @@ func (s *clientSession) setAddresses(addresses []netip.Prefix) error {
 // with an explicit Unlock is a double-unlock.
 func (s *clientSession) handleDNSAssign(configurations []DNSConfiguration) error {
 	s.access.Lock()
+	if cause := s.inactiveCauseLocked(); cause != nil {
+		s.access.Unlock()
+		return cause
+	}
 	if len(configurations) == 0 {
 		if s.configuration.DNS == nil {
 			s.access.Unlock()
@@ -914,6 +1015,10 @@ func (s *clientSession) handleDNSAssign(configurations []DNSConfiguration) error
 // inference. Same locking discipline as handleDNSAssign.
 func (s *clientSession) handlePREF64(prefixes []netip.Prefix) error {
 	s.access.Lock()
+	if cause := s.inactiveCauseLocked(); cause != nil {
+		s.access.Unlock()
+		return cause
+	}
 	if len(prefixes) == 0 {
 		if s.configuration.PREF64 == nil {
 			s.access.Unlock()
@@ -936,6 +1041,10 @@ func (s *clientSession) handlePREF64(prefixes []netip.Prefix) error {
 
 func (s *clientSession) handleRouteAdvertisement(routes []AddressRange) error {
 	s.access.Lock()
+	if cause := s.inactiveCauseLocked(); cause != nil {
+		s.access.Unlock()
+		return cause
+	}
 	if s.configuration.RoutesAdvertised && slices.Equal(s.configuration.Routes, routes) {
 		s.access.Unlock()
 		return nil
@@ -952,25 +1061,42 @@ func (s *clientSession) handleRouteAdvertisement(routes []AddressRange) error {
 }
 
 func (s *clientSession) updateConfiguration(configuration Configuration) error {
+	s.access.Lock()
+	if cause := s.inactiveCauseLocked(); cause != nil {
+		s.access.Unlock()
+		return cause
+	}
 	if len(configuration.Address) == 0 {
-		s.access.Lock()
 		s.ready = false
 		s.readySince.Store(0)
 		s.publishStateLocked()
+		// Withdrawing the last usable address invalidates this generation just as surely as a
+		// server that never assigns one. Re-arm the setup deadline if the first one had already
+		// been disarmed by an earlier Ready.
+		s.armSetupDeadlineLocked()
 		s.access.Unlock()
 		s.client.access.Lock()
 		s.client.notifyStateLocked()
 		s.client.access.Unlock()
 		return nil
 	}
+	s.access.Unlock()
 	err := s.client.handler.UpdateConfiguration(configuration)
 	if err != nil {
 		return E.Cause(err, "update configuration")
 	}
 	s.access.Lock()
+	if cause := s.inactiveCauseLocked(); cause != nil {
+		s.access.Unlock()
+		return cause
+	}
 	s.ready = true
 	if s.readySince.Load() == 0 {
 		s.readySince.Store(time.Now().UnixNano())
+	}
+	if s.setupTimer != nil {
+		s.setupTimer.Stop()
+		s.setupTimer = nil
 	}
 	s.publishStateLocked()
 	s.access.Unlock()
