@@ -878,6 +878,14 @@ func (s *http3RequestDatagramStream) Write(p []byte) (int, error) {
 	return s.stream.Write(p)
 }
 
+// SetWriteDeadline arms the QUIC stream deadline so an owner cancellation can release a Write
+// parked on flow-control credit before Close waits for that Write. Without it, the MASQUE
+// session's abortStreamWrite type assertion silently skips this wrapper and the cancellation
+// close is stuck behind the blocked write.
+func (s *http3RequestDatagramStream) SetWriteDeadline(t time.Time) error {
+	return s.stream.SetWriteDeadline(t)
+}
+
 func (s *http3RequestDatagramStream) Close() error {
 	if s.closed.Swap(true) {
 		return nil

@@ -221,6 +221,10 @@ type clientSession struct {
 	// generation that starts ready (static addresses) never arms it; a later configuration
 	// withdrawal arms it again so losing the only usable address also has a bounded recovery.
 	setupTimer *time.Timer
+	// setupDeadlineToken identifies the one armed deadline that may expire this generation. A
+	// callback whose Stop already queued it can arrive after a later Ready/withdraw re-arm; it must
+	// not clear that new timer or cancel the generation early.
+	setupDeadlineToken uint64
 }
 
 // sessionState is the immutable snapshot the packet hot path reads.
@@ -390,13 +394,13 @@ func (c *Client) notifyStateLocked() {
 }
 
 // newSetupTimer starts one owner-side setup deadline for a published generation.
-func (c *Client) newSetupTimer(current *clientSession) *time.Timer {
+func (c *Client) newSetupTimer(current *clientSession, token uint64) *time.Timer {
 	timeout := masqueSetupTimeout
 	if timeout <= 0 {
 		return nil
 	}
 	return time.AfterFunc(timeout, func() {
-		c.expireSessionSetup(current)
+		c.expireSessionSetup(current, token)
 	})
 }
 
@@ -407,7 +411,8 @@ func (s *clientSession) armSetupDeadlineLocked() {
 	if s.client == nil || s.setupTimer != nil || s.session == nil || s.ctx == nil || s.ctx.Err() != nil {
 		return
 	}
-	s.setupTimer = s.client.newSetupTimer(s)
+	s.setupDeadlineToken++
+	s.setupTimer = s.client.newSetupTimer(s, s.setupDeadlineToken)
 }
 
 // expireSessionSetup is the deadline callback. It revalidates the exact captured generation under
@@ -415,13 +420,20 @@ func (s *clientSession) armSetupDeadlineLocked() {
 // ready generation (or one already cancelled by suspend/restart/close) is left alone. On a real
 // expiry the captured session is cancelled with a distinct owner timeout cause, which closes the
 // stream, clears c.current in connect(), and lets the single loop enter its controlled retry.
-func (c *Client) expireSessionSetup(current *clientSession) {
+func (c *Client) expireSessionSetup(current *clientSession, token uint64) {
 	c.access.Lock()
 	if c.current != current || c.suspended || c.restarting || (c.ctx != nil && c.ctx.Err() != nil) {
 		c.access.Unlock()
 		return
 	}
 	current.access.Lock()
+	if current.setupDeadlineToken != token {
+		// The callback belongs to a deadline that was stopped and replaced on this same session
+		// (Ready followed by a withdrawal re-arm). It must leave the live timer and generation alone.
+		current.access.Unlock()
+		c.access.Unlock()
+		return
+	}
 	current.setupTimer = nil
 	if current.ready || current.session == nil || current.ctx == nil || current.ctx.Err() != nil {
 		current.access.Unlock()
@@ -522,6 +534,7 @@ func (c *Client) connect() (bool, error) {
 	current.session = newSession(c.ctx, stream, current, c.handler.FrontHeadroom)
 	current.session.omitCapsuleContextID = c.omitCapsuleContextID
 	current.tunnelTransport = tunnelTransport
+	current.armCancelClose()
 	current.access.Lock()
 	current.armSetupDeadlineLocked()
 	setupTimer := current.setupTimer
@@ -556,6 +569,7 @@ func (c *Client) connect() (bool, error) {
 	if current.setupTimer != nil {
 		current.setupTimer.Stop()
 		current.setupTimer = nil
+		current.setupDeadlineToken++
 	}
 	current.access.Unlock()
 	c.access.Lock()
@@ -1060,6 +1074,20 @@ func (s *clientSession) handleRouteAdvertisement(routes []AddressRange) error {
 	return s.updateConfiguration(configuration)
 }
 
+// compensateRejectedConfiguration reverses device state that a synchronous handler applied while
+// this generation crossed its deadline (or was cancelled by suspend/restart/close). It runs on
+// the old session loop before connect can retire that generation and start a replacement, so an
+// older completion cannot overwrite the new generation's configuration. No Client/session lock is
+// held while calling the handler.
+func (s *clientSession) compensateRejectedConfiguration() {
+	if s.client == nil || s.client.handler == nil {
+		return
+	}
+	if err := s.client.handler.UpdateConfiguration(Configuration{}); err != nil && s.client.logger != nil {
+		s.client.logger.Error(E.Cause(err, "roll back configuration applied by a cancelled MASQUE session"))
+	}
+}
+
 func (s *clientSession) updateConfiguration(configuration Configuration) error {
 	s.access.Lock()
 	if cause := s.inactiveCauseLocked(); cause != nil {
@@ -1082,13 +1110,18 @@ func (s *clientSession) updateConfiguration(configuration Configuration) error {
 	}
 	s.access.Unlock()
 	err := s.client.handler.UpdateConfiguration(configuration)
-	if err != nil {
-		return E.Cause(err, "update configuration")
-	}
 	s.access.Lock()
 	if cause := s.inactiveCauseLocked(); cause != nil {
 		s.access.Unlock()
+		s.compensateRejectedConfiguration()
+		if err != nil {
+			return E.Cause(err, "update configuration")
+		}
 		return cause
+	}
+	if err != nil {
+		s.access.Unlock()
+		return E.Cause(err, "update configuration")
 	}
 	s.ready = true
 	if s.readySince.Load() == 0 {
@@ -1097,6 +1130,7 @@ func (s *clientSession) updateConfiguration(configuration Configuration) error {
 	if s.setupTimer != nil {
 		s.setupTimer.Stop()
 		s.setupTimer = nil
+		s.setupDeadlineToken++
 	}
 	s.publishStateLocked()
 	s.access.Unlock()

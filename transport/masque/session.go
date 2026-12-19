@@ -104,6 +104,8 @@ type session struct {
 	handler              sessionHandler
 	packetHeadroom       func() int
 	writeAccess          sync.Mutex
+	cancelCloseOnce      sync.Once
+	cancelCloseStop      func() bool
 	// uploadBudget is the Box-scoped DATAGRAM upload budget, resolved from the construction
 	// context ONCE per session (nil when the Box has none). It bounds the aggregate payload this
 	// session's send path is holding while it waits behind the QUIC DATAGRAM queue; see
@@ -143,34 +145,50 @@ func newSession(ctx context.Context, stream io.ReadWriteCloser, handler sessionH
 }
 
 func (s *session) run() error {
-	stop := context.AfterFunc(s.ctx, func() {
-		// The context can be cancelled from any goroutine - a datagram error, the server closing -
-		// while the capsule loop is inside a capsule write. The HTTP/3 stream keeps its partial
-		// DATA-frame state unguarded, so Close must not run concurrently with Write: abort the
-		// in-flight write first (its deadline makes it return), then take the same lock the write
-		// paths use and close.
-		//
-		// Measured by verify.yml's masque race leg: Close reading bytesUnwrittenInFrame while a
-		// capsule Write was updating it in continueDataFrame.
-		s.abortStreamWrite()
-		s.writeAccess.Lock()
-		defer s.writeAccess.Unlock()
-		_ = s.stream.Close()
-	})
-	defer stop()
+	s.armCancelClose()
+	defer s.stopCancelClose()
 	var loops sync.WaitGroup
 	if s.datagrams != nil {
 		loops.Go(s.loopDatagram)
 	}
 	err := s.loopCapsule()
 	s.cancel(err)
-	// Serialized for the same reason as the AfterFunc above. loopCapsule has returned, so this
-	// close cannot wait behind a write that the capsule loop itself would have to finish.
+	// Serialized for the same reason as the cancellation close path. loopCapsule has returned,
+	// so this close cannot wait behind a write that the capsule loop itself would have to finish.
 	s.writeAccess.Lock()
 	_ = s.stream.Close()
 	s.writeAccess.Unlock()
 	loops.Wait()
 	return context.Cause(s.ctx)
+}
+
+// armCancelClose installs the one cancellation-driven stream close. connect calls it before the
+// initial ADDRESS_REQUEST/route writes, and run calls it again as an idempotent fallback for
+// sessions constructed directly by tests; changing the stream under a blocked initial write is
+// therefore already possible when the setup deadline cancels the session.
+func (s *session) armCancelClose() {
+	s.cancelCloseOnce.Do(func() {
+		s.cancelCloseStop = context.AfterFunc(s.ctx, func() {
+			// The context can be cancelled from any goroutine - a datagram error, the server closing -
+			// while the capsule loop is inside a capsule write. The HTTP/3 stream keeps its partial
+			// DATA-frame state unguarded, so Close must not run concurrently with Write: abort the
+			// in-flight write first (its deadline makes it return), then take the same lock the write
+			// paths use and close.
+			//
+			// Measured by verify.yml's masque race leg: Close reading bytesUnwrittenInFrame while a
+			// capsule Write was updating it in continueDataFrame.
+			s.abortStreamWrite()
+			s.writeAccess.Lock()
+			defer s.writeAccess.Unlock()
+			_ = s.stream.Close()
+		})
+	})
+}
+
+func (s *session) stopCancelClose() {
+	if s.cancelCloseStop != nil {
+		s.cancelCloseStop()
+	}
 }
 
 // abortStreamWrite makes an in-flight stream write return instead of waiting for the peer.
