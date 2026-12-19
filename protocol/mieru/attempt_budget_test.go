@@ -292,3 +292,50 @@ func TestTheCallerWrapKeepsDeadlineExceededInTheChain(t *testing.T) {
 		"the caller's own reason must survive in the chain")
 	require.ErrorIs(t, wrapped, ioErr, "the transport detail must survive too")
 }
+
+// The SDK now joins context.DeadlineExceeded into its timeout error whenever the
+// deadline it installed from attemptCtx has passed, even if the context timer
+// goroutine has not set Err yet. classifyDialError receives only the caller
+// context, sees that sentinel and calls it dialCallerDeadline. The owning
+// deadline comparison must attribute it to the per-attempt budget when the
+// attempt deadline is equal or earlier; a strictly earlier caller deadline
+// keeps the caller classification.
+func TestAttemptBudgetOwnsSDKDeadlineSentinel(t *testing.T) {
+	base := time.Now()
+	callerLater, cancelCallerLater := context.WithDeadline(context.Background(), base.Add(time.Hour))
+	defer cancelCallerLater()
+	callerEarlier, cancelCallerEarlier := context.WithDeadline(context.Background(), base.Add(10*time.Second))
+	defer cancelCallerEarlier()
+	attemptEarlier, cancelAttemptEarlier := context.WithDeadline(context.Background(), base.Add(30*time.Second))
+	defer cancelAttemptEarlier()
+	attemptLater, cancelAttemptLater := context.WithDeadline(context.Background(), base.Add(2*time.Hour))
+	defer cancelAttemptLater()
+	sameDeadline := base.Add(45 * time.Second)
+	callerSame, cancelCallerSame := context.WithDeadline(context.Background(), sameDeadline)
+	defer cancelCallerSame()
+	attemptSame, cancelAttemptSame := context.WithDeadline(context.Background(), sameDeadline)
+	defer cancelAttemptSame()
+
+	testCases := []struct {
+		name    string
+		class   dialFailureClass
+		elapsed time.Duration
+		caller  context.Context
+		attempt context.Context
+		want    bool
+	}{
+		{"attempt deadline earlier than caller", dialCallerDeadline, 5 * time.Second, callerLater, attemptEarlier, true},
+		{"equal deadline goes to the attempt budget", dialCallerDeadline, 5 * time.Second, callerSame, attemptSame, true},
+		{"no caller deadline", dialCallerDeadline, 5 * time.Second, context.Background(), attemptEarlier, true},
+		{"caller deadline strictly earlier stays caller", dialCallerDeadline, 5 * time.Second, callerEarlier, attemptLater, false},
+		{"target failure is an answer not a budget", dialTargetFailure, 5 * time.Second, callerLater, attemptEarlier, false},
+		{"budget not consumed", dialCallerDeadline, 4 * time.Second, callerLater, attemptEarlier, false},
+		{"transport timeout still consumes budget", dialTransportFailure, 5 * time.Second, callerLater, attemptEarlier, true},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			require.Equal(t, testCase.want, attemptBudgetOwnsOutcome(
+				5*time.Second, testCase.elapsed, testCase.class, testCase.caller, testCase.attempt))
+		})
+	}
+}

@@ -635,11 +635,8 @@ func (h *Outbound) dialAttempt(caller context.Context, runtime *transportRuntime
 	// The clock cannot be raced: if the attempt consumed its budget, our own bound is the reason,
 	// whatever the I/O error says. A target failure is excluded - that is an answer FROM the server.
 	budgetExpired := attemptErr != nil
-	if !budgetExpired && h.attemptTimeout > 0 && elapsed >= h.attemptTimeout {
-		switch class {
-		case dialTransportFailure, dialSocketTimeout, dialSocketFailure, dialAmbiguousFailure:
-			budgetExpired = true
-		}
+	if !budgetExpired && h.attemptTimeout > 0 {
+		budgetExpired = attemptBudgetOwnsOutcome(h.attemptTimeout, elapsed, class, caller, attemptCtx)
 	}
 	if budgetExpired && h.attemptTimeout > 0 {
 		// Deliberately NOT reattributed to the caller when its deadline has also passed. The attempt
@@ -651,6 +648,42 @@ func (h *Outbound) dialAttempt(caller context.Context, runtime *transportRuntime
 			E.Cause(err, "mieru: ", runtime.label, " attempt budget of ", h.attemptTimeout, " expired")
 	}
 	return nil, class, err
+}
+
+// attemptBudgetOwnsOutcome reports whether an attempt that consumed its whole
+// budget must be attributed to that per-attempt budget rather than to the
+// error's raw class.
+//
+// PostDialHandshake joins context.DeadlineExceeded into its error whenever the
+// socket deadline it installed from the context has passed, even while the
+// standard library timer goroutine has not set ctx.Err() yet. classifyDialError
+// only receives the caller context, so it cannot tell that the sentinel came
+// from attemptCtx's earlier deadline and returns dialCallerDeadline. The deadline
+// comparison below restores the owning reason: the attempt budget owns an
+// equal or earlier deadline, while a strictly earlier caller deadline keeps its
+// caller classification. The other timeout classes were already attributed to
+// the attempt budget once elapsed >= attemptTimeout, whatever the I/O said.
+func attemptBudgetOwnsOutcome(attemptTimeout, elapsed time.Duration, class dialFailureClass, caller, attemptCtx context.Context) bool {
+	if attemptTimeout <= 0 || elapsed < attemptTimeout {
+		return false
+	}
+	switch class {
+	case dialTransportFailure, dialSocketTimeout, dialSocketFailure, dialAmbiguousFailure:
+		return true
+	case dialCallerDeadline:
+		attemptDeadline, ok := attemptCtx.Deadline()
+		if !ok {
+			return false
+		}
+		if caller != nil {
+			if callerDeadline, ok := caller.Deadline(); ok && callerDeadline.Before(attemptDeadline) {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
 }
 
 func (h *Outbound) dialWithFallback(ctx context.Context, destination mierumodel.NetAddrSpec, primary *transportRuntime, secondary *transportRuntime, selector *fallbackSelector, generation uint64) (net.Conn, error) {
