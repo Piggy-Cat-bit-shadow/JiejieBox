@@ -67,3 +67,67 @@ func TestCommandClientCloseConnectionsDrainsLiveTrafficAndSameBoxAcceptsAgain(t 
 	_ = newApp.Close()
 	_ = newProxy.Close()
 }
+
+// TestCommandClientCloseConnectionsWhileSubscriberCallbackBlockedConverges holds the real
+// connection-event subscriber inside its first callback. While it is blocked, a real tracked flow
+// is closed by CommandClient.CloseConnections over gRPC. Only after the RPC and server registry have
+// drained is the old callback released: the consumer must then converge to no Active row and one
+// Closed row, and the same Box must still accept a new flow. (No claim about UI-native refs.)
+func TestCommandClientCloseConnectionsWhileSubscriberCallbackBlockedConverges(t *testing.T) {
+	service, manager := startSilentTailDaemon(t)
+	address := bridgeTestServer(t, func(server *grpc.Server) { daemon.RegisterStartedServiceServer(server, service) })
+	connections := NewConnections()
+	handler := newPausingHandler(connections)
+	options := CommandClientOptions{Commands: []int32{CommandConnections}}
+	client := NewCommandClient(handler, options)
+	t.Cleanup(func() { _ = client.Disconnect() })
+	require.NoError(t, client.connect(dialTestServer(address)))
+	select {
+	case <-handler.firstBatch:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the client never received the baseline")
+	}
+
+	appConn, proxyConn := net.Pipe()
+	outbound := testOutbound{}
+	tracked := manager.RoutedConnection(context.Background(), proxyConn, adapter.InboundContext{OutboundChain: []adapter.Outbound{outbound}, Domain: "blocked-callback.example"}, nil, outbound)
+	require.NotNil(t, tracked)
+	require.Equal(t, 1, manager.ConnectionsLen())
+	before := manager.Connections()
+	require.Len(t, before, 1)
+	oldID := before[0].ID.String()
+
+	rpcDone := make(chan error, 1)
+	go func() { rpcDone <- client.CloseConnections() }()
+	select {
+	case rpcErr := <-rpcDone:
+		require.NoError(t, rpcErr, "CloseConnections RPC must complete while the event callback is blocked")
+	case <-time.After(10 * time.Second):
+		t.Fatal("CloseConnections RPC waited behind the blocked event callback")
+	}
+	require.Eventually(t, func() bool { return manager.ConnectionsLen() == 0 }, 5*time.Second, time.Millisecond)
+	require.NotNil(t, service.Instance(), "the Box must remain running while its subscriber callback is held")
+
+	// Release the pre-close delivery. The old Active batch is applied before the Closed update;
+	// the production convergence path must end with no active row and a closed row for the same ID.
+	handler.releaseFirst()
+	require.Eventually(t, func() bool {
+		activeIDs, _ := rowsByState(connections, ConnectionStateActive)
+		closedIDs, _ := rowsByState(connections, ConnectionStateClosed)
+		return len(activeIDs) == 0 && len(closedIDs) == 1 && closedIDs[0] == oldID
+	}, 15*time.Second, 10*time.Millisecond, "connection table did not converge after releasing the blocked callback")
+	_ = appConn.Close()
+	_ = tracked.Close()
+	_ = proxyConn.Close()
+
+	newApp, newProxy := net.Pipe()
+	newTracked := manager.RoutedConnection(context.Background(), newProxy, adapter.InboundContext{OutboundChain: []adapter.Outbound{outbound}, Domain: "same-box-after-blocked-callback.example"}, nil, outbound)
+	require.NotNil(t, newTracked)
+	require.Equal(t, 1, manager.ConnectionsLen())
+	newMeta := manager.Connections()
+	require.Len(t, newMeta, 1)
+	require.NotEqual(t, oldID, newMeta[0].ID.String())
+	_ = newTracked.Close()
+	_ = newApp.Close()
+	_ = newProxy.Close()
+}
