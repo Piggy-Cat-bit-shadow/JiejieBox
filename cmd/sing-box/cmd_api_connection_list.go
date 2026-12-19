@@ -176,16 +176,10 @@ func fetchConnectionsAndRates(client daemon.StartedServiceClient) ([]*daemon.Con
 	if err != nil {
 		return nil, nil, err
 	}
-	initialEvents, err := stream.Recv()
+	connections, err := recvConnectionBaseline(stream)
 	if err != nil {
 		return nil, nil, err
 	}
-	connections := common.FilterNotNil(common.Map(initialEvents.GetEvents(), func(it *daemon.ConnectionEvent) *daemon.Connection {
-		return it.GetConnection()
-	}))
-	common.SortBy(connections, func(it *daemon.Connection) int64 {
-		return it.GetCreatedAt()
-	})
 	updateEvents, err := stream.Recv()
 	if err != nil {
 		return nil, nil, err

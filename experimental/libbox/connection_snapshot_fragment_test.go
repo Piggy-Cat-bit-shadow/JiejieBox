@@ -204,3 +204,68 @@ func TestAnOldConsumerSeesFragmentsAsResetThenIncrements(t *testing.T) {
 	activeIDs, _ := rowsByState(connections, ConnectionStateActive)
 	require.Len(t, activeIDs, 4)
 }
+
+// A group that announces every part but carries no rows is a malformed baseline (the daemon only
+// splits a non-empty snapshot). It must be refused as soon as the last part arrives: waiting for a
+// further message leaves a live stream stuck on an unusable group forever.
+func TestAnEmptyCompletedSnapshotGroupIsRefusedInsteadOfWaitingForever(t *testing.T) {
+	daemonServer := &fragmentScriptDaemon{scripts: [][]*daemon.ConnectionEvents{
+		{
+			fragmentBatch("i1", 1, 1, 2, true),
+			fragmentBatch("i1", 2, 2, 2, false),
+		},
+		{{
+			InstanceId: "i1", Sequence: 1, Reset_: true,
+			Events: []*daemon.ConnectionEvent{newEvent("current")},
+		}},
+	}}
+	address := bridgeTestServer(t, func(server *grpc.Server) {
+		daemon.RegisterStartedServiceServer(server, daemonServer)
+	})
+	connections := NewConnections()
+	handler := &countingHandler{connections: connections}
+	client := NewCommandClient(handler, CommandClientOptions{Commands: []int32{CommandConnections}})
+	t.Cleanup(func() { _ = client.Disconnect() })
+	require.NoError(t, client.connect(dialTestServer(address)))
+
+	require.Eventually(t, func() bool { return daemonServer.made() >= 2 }, 3*time.Second, 5*time.Millisecond,
+		"a completed empty snapshot group must trigger a resubscribe, not wait for another message")
+	require.Eventually(t, func() bool {
+		activeIDs, _ := rowsByState(connections, ConnectionStateActive)
+		return len(activeIDs) == 1 && activeIDs[0] == "current"
+	}, 10*time.Second, 5*time.Millisecond, "the healthy replacement snapshot must be applied")
+	require.Equal(t, 2, daemonServer.made())
+}
+
+// Every snapshot part is a batch of the same subscription and the envelope sequence advances by
+// one per sent batch. A group whose parts skip a sequence has lost a batch between them; accepting
+// it would apply a baseline while silently ignoring that loss, so it is refused like any other gap.
+func TestASnapshotGroupWithASequenceGapIsRefused(t *testing.T) {
+	daemonServer := &fragmentScriptDaemon{scripts: [][]*daemon.ConnectionEvents{
+		{
+			fragmentBatch("i1", 1, 1, 2, true, "a"),
+			// Sequence 2 is missing: the next part cannot be joined to this group.
+			fragmentBatch("i1", 3, 2, 2, false, "b"),
+		},
+		{{
+			InstanceId: "i1", Sequence: 1, Reset_: true,
+			Events: []*daemon.ConnectionEvent{newEvent("current")},
+		}},
+	}}
+	address := bridgeTestServer(t, func(server *grpc.Server) {
+		daemon.RegisterStartedServiceServer(server, daemonServer)
+	})
+	connections := NewConnections()
+	handler := &countingHandler{connections: connections}
+	client := NewCommandClient(handler, CommandClientOptions{Commands: []int32{CommandConnections}})
+	t.Cleanup(func() { _ = client.Disconnect() })
+	require.NoError(t, client.connect(dialTestServer(address)))
+
+	require.Eventually(t, func() bool { return daemonServer.made() >= 2 }, 3*time.Second, 5*time.Millisecond,
+		"a snapshot group spanning a sequence gap must trigger a resubscribe")
+	require.Eventually(t, func() bool {
+		activeIDs, _ := rowsByState(connections, ConnectionStateActive)
+		return len(activeIDs) == 1 && activeIDs[0] == "current"
+	}, 10*time.Second, 5*time.Millisecond, "only the replacement baseline may be applied")
+	require.Equal(t, 2, daemonServer.made())
+}

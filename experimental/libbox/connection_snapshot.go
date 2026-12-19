@@ -47,15 +47,23 @@ func (a *connectionSnapshotAssembly) add(batch *ConnectionEvents, subscription u
 	if batch.InstanceId != a.instanceID || subscription != a.subscription {
 		return false
 	}
+	// The envelope sequence advances by one per sent batch of this subscription, and a snapshot
+	// group is sent in-order by one stream. A step that skips a sequence means a batch was lost
+	// between the parts; the assembled view cannot claim to be a complete baseline across it.
+	if batch.sequence != 0 && a.lastSequence != 0 && batch.sequence != a.lastSequence+1 {
+		return false
+	}
 	a.events = append(a.events, batch.events...)
 	a.lastSequence = batch.sequence
 	a.nextPart++
 	return true
 }
 
-// complete reports whether every part has arrived.
+// complete reports whether every announced part has arrived. An empty complete group is still
+// "complete": the caller decides that it is not a usable baseline and refuses it immediately
+// instead of waiting for another message that may never come.
 func (a *connectionSnapshotAssembly) complete() bool {
-	return a != nil && a.nextPart == a.parts+1 && len(a.events) > 0
+	return a != nil && a.nextPart == a.parts+1
 }
 
 // finish builds the single logical baseline the consumer sees. Its sequence is the LAST fragment's,

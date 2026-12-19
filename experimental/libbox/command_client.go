@@ -954,6 +954,12 @@ func (c *CommandClient) consumeConnectionsStream(stream daemon.StartedService_Su
 			}
 			libboxEvents = assembly.finish()
 			assembly = nil
+			if len(libboxEvents.events) == 0 {
+				// The daemon only splits a non-empty snapshot. A group that delivered every part
+				// but no rows is malformed; refuse it now so the subscription resynchronises
+				// instead of waiting forever for a message that cannot complete a usable baseline.
+				return true
+			}
 		} else if assembly != nil {
 			// A non-fragment arrived in the middle of a group: the stream cannot be ordered.
 			return true
