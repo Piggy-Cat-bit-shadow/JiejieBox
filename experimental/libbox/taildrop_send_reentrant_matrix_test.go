@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/daemon"
+	"github.com/stretchr/testify/require"
 )
 
 type taildropSendCanceledStream struct {
@@ -35,11 +36,13 @@ func TestTaildropSendProgressWriteDoesNotWaitForOwnReceiveLoop(t *testing.T) {
 	defer cancel()
 	stream := &taildropSendEOFStream{called: make(chan struct{})}
 	session := &TaildropSendSession{streamSession: streamSession{ctx: ctx, cancel: cancel, closeDone: make(chan struct{})}, stream: stream}
-	client := new(CommandClient)
+	client := &CommandClient{standalone: true, standaloneCalls: 1, connectionEpoch: 5}
+	lease := commandCallLease{epoch: 5}
 	done := make(chan error, 1)
-	client.receiveStream(&session.streamSession, commandCallLease{}, func() func() {
+	terminal := make(chan struct{}, 1)
+	client.receiveStream(&session.streamSession, lease, func() func() {
 		session.deliver(func() { done <- session.WriteChunk([]byte("next chunk")) })
-		return nil
+		return func() { terminal <- struct{}{} }
 	})
 	select {
 	case <-stream.called:
@@ -59,6 +62,23 @@ func TestTaildropSendProgressWriteDoesNotWaitForOwnReceiveLoop(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("receive loop did not settle")
 	}
+	select {
+	case <-terminal:
+	case <-time.After(time.Second):
+		t.Fatal("the receive loop did not publish its terminal callback")
+	}
+	select {
+	case <-terminal:
+		t.Fatal("the receive loop published its terminal callback more than once")
+	default:
+	}
+	client.clientAccess.Lock()
+	remaining := client.standaloneCalls
+	client.clientAccess.Unlock()
+	if remaining != 0 {
+		t.Fatalf("standalone lease was not released exactly once, remaining=%d", remaining)
+	}
+	require.NoError(t, session.Close()) // explicit Close after settlement stays silent and must not add another terminal
 }
 
 func TestTaildropSendFinishFileDoesNotWaitForOwnReceiveLoop(t *testing.T) {
