@@ -246,9 +246,20 @@ func (m *ReferenceManager) Start(stage adapter.StartStage, scope *adapter.Scope)
 		clashMode.AddUpdateHook(m.subscriber)
 	}
 	if m.pauseManager != nil {
+		// Subscribe BEFORE reading the initial level or running the first pass. A pause event can
+		// arrive while that pass is in flight; it sets the state and advances the epoch itself.
+		// Only seed when no event has been observed (epoch==0), otherwise the initial read would
+		// overwrite a newer callback state with a stale level.
+		pauseCallback := m.pauseManager.RegisterCallback(m.handlePauseEvent)
+		scope.Add(func() error {
+			m.pauseManager.UnregisterCallback(pauseCallback)
+			return nil
+		})
 		initialPaused := m.pauseManager.IsDevicePaused()
 		m.pauseStateAccess.Lock()
-		m.devicePaused.Store(initialPaused)
+		if m.pauseEpoch.Load() == 0 {
+			m.devicePaused.Store(initialPaused)
+		}
 		m.pauseStateAccess.Unlock()
 	}
 	// The graph itself is an input, not only the selection. A provider replacing a node under the
@@ -271,13 +282,6 @@ func (m *ReferenceManager) Start(stage adapter.StartStage, scope *adapter.Scope)
 	go m.applyLoop()
 	m.update()
 	go m.loop()
-	if m.pauseManager != nil {
-		pauseCallback := m.pauseManager.RegisterCallback(m.handlePauseEvent)
-		scope.Add(func() error {
-			m.pauseManager.UnregisterCallback(pauseCallback)
-			return nil
-		})
-	}
 	// Teardown of the apply loop, registered before anything that might enqueue into it. A keeper call in
 	// flight is waited for, so a closing owner is never touched by a late one.
 	scope.Add(func() error {
@@ -710,10 +714,21 @@ func (m *ReferenceManager) drainApply() {
 				continue
 			}
 			suspender, isSuspender := decision.target.value.(adapter.OnDemandIdleSuspender)
+			accepted := false
 			if isSuspender {
-				suspender.TrySuspendOnDemandIdle(decision.target.reassertSnapshot, decision.target.reassertWindow, stillValid)
+				accepted = suspender.TrySuspendOnDemandIdle(decision.target.reassertSnapshot, decision.target.reassertWindow, stillValid)
 			}
+			stillPaused := m.devicePaused.Load() && m.pauseEpoch.Load() == epoch
 			m.pauseStateAccess.Unlock()
+			if isSuspender && !accepted && stillPaused && decision.target.reassertWindow > 0 {
+				// The endpoint may refuse because only ITS OWN packet-activity observation is still
+				// recent; the route ledger can therefore schedule no deadline for this tunnel. Reuse
+				// the same coalescing recheck timer: after one OnDemandIdleAfter window the next
+				// eligibility pass re-proposes under the same still-valid pause. A wake cancels this
+				// naturally (its pass sees the invalid epoch); a session replacement produces a new
+				// snapshot/candidate; Close disarms cancelRecheck.
+				m.armRecheck(m.clock().Add(decision.target.reassertWindow))
+			}
 			m.applyApplied.Add(1)
 			continue
 		}

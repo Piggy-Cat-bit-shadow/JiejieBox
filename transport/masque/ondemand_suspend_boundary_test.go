@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestCodexDemandAfterSafeSuspendCannotUseRetiringReadySession(t *testing.T) {
+func TestDemandAfterSafeSuspendCannotUseRetiringReadySession(t *testing.T) {
 	client, session := newSafeSuspendTestClient()
 	session.lastActivity.Store(time.Now().Add(-2 * time.Minute).UnixNano())
 	require.True(t, client.TrySuspendOnDemandIdle(session, time.Minute, func() bool { return true }))
@@ -21,7 +21,7 @@ func TestCodexDemandAfterSafeSuspendCannotUseRetiringReadySession(t *testing.T) 
 	require.ErrorIs(t, client.WaitReady(ctx), context.DeadlineExceeded, "only the next ready session can satisfy the demand")
 }
 
-func TestCodexRejectedSuspendDoesNotDropInboundDatagram(t *testing.T) {
+func TestRejectedSafeSuspendDoesNotDropInboundDatagram(t *testing.T) {
 	client, session := newSafeSuspendTestClient()
 	handler := &benchHandler{}
 	client.handler = handler
@@ -42,7 +42,7 @@ func TestCodexRejectedSuspendDoesNotDropInboundDatagram(t *testing.T) {
 	require.Equal(t, 1, handler.packetCount(), "a proposal which never commits must not drop admitted payload")
 }
 
-func TestCodexReadyUnusedSessionCanSuspendAfterDemandGrace(t *testing.T) {
+func TestReadyUnusedSessionCanSuspendAfterDemandGrace(t *testing.T) {
 	client, session := newSafeSuspendTestClient()
 	client.lastDemand.Store(time.Now().Add(-2 * time.Minute).UnixNano())
 	require.True(t, client.TrySuspendOnDemandIdle(session, time.Minute, func() bool { return true }),

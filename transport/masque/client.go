@@ -589,12 +589,14 @@ func (c *Client) WaitReady(ctx context.Context) error {
 		current := c.current
 		lastError := c.lastError
 		stateUpdated := c.stateUpdated
-		c.access.Unlock()
-		if current != nil {
-			if !current.retiring && current.loadState().ready {
-				return nil
-			}
-		} else if lastError != nil {
+		// retiring and ready are read under the same access that TrySuspend uses to publish
+		// retiring. Checking the field after releasing the lock races with that write.
+		ready := current != nil && !current.retiring && current.loadState().ready
+		if ready {
+			c.access.Unlock()
+			return nil
+		}
+		if current == nil && lastError != nil {
 			// A failed attempt leaves its error here while the loop sleeps in the reconnect
 			// backoff: loop() clears lastError at the START of every attempt and sets it again
 			// only after connect() returned. So this value is a verdict on a generation whose
@@ -605,7 +607,6 @@ func (c *Client) WaitReady(ctx context.Context) error {
 			// exact value observed here - re-checked under the same lock that guards the write -
 			// and keep waiting for the retry to publish its own state. Only a suspended client
 			// has no retry pending, and only there is the old error still the current answer.
-			c.access.Lock()
 			retryPending := !c.suspended && !c.restarting
 			if retryPending {
 				c.lastError = nil
@@ -614,6 +615,8 @@ func (c *Client) WaitReady(ctx context.Context) error {
 			if !retryPending {
 				return lastError
 			}
+		} else {
+			c.access.Unlock()
 		}
 		select {
 		case <-stateUpdated:
