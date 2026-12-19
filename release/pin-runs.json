@@ -2808,12 +2808,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "50672cec153fcf20551089e0d2a0d2582e963ce4",
-      "pin": "50672cec153fcf20551089e0d2a0d2582e963ce4",
+      "tip": "69a991808c861f3512c00babb9d59dce0c0d2c6c",
+      "pin": "69a991808c861f3512c00babb9d59dce0c0d2c6c",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-18",
-      "note": "2026-12-19 phase2-revert: client main 50672cec restores the 66bdb91f lock after reverting generic on-demand reassert due fifth recheck finding; kernel binding/source-lock/gitlink consume it."
+      "observed_at": "2026-12-19",
+      "note": "2026-12-19 phase2-12: client main 69a9918 packages MASQUE endpoint-owned safe idle-suspend source 2de23dba (ARM64 run 50448665892 / x86_64 50448677314); kernel binding/source-lock/gitlink consume it."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
