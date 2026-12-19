@@ -28,7 +28,10 @@ package tls
 // aTLS.ClientHandshake and ECHClientConfig - call HandshakeContext directly.
 // A completed handshake sets the atomic fast path below: steady-state Read and
 // Write then only load one atomic.Bool and delegate to UConn, without taking
-// the handshake mutex or re-running the idempotent release.
+// the handshake mutex or re-running the idempotent release. The explicit
+// HandshakeContext fast path is limited to TLS 1.3: TLS 1.2 can renegotiate and
+// must keep synchronizing on UConn's handshake mutex and returning its cached
+// handshake error.
 
 import (
 	"context"
@@ -40,10 +43,11 @@ import (
 
 type lxUTLSConn struct {
 	utlsALPNWrapper
-	nextProtos    []string
-	alpnApplied   bool
-	access        sync.Mutex
-	handshakeDone atomic.Bool
+	nextProtos         []string
+	alpnApplied        bool
+	access             sync.Mutex
+	handshakeDone      atomic.Bool
+	handshakeDoneTLS13 atomic.Bool
 }
 
 func newLXUTLSConn(uConn *utls.UConn, nextProtos []string) *lxUTLSConn {
@@ -61,12 +65,12 @@ func newLXUTLSConn(uConn *utls.UConn, nextProtos []string) *lxUTLSConn {
 // handshake succeeded but whose authentication did not - that path is handled in
 // reality_client.go, not here.
 func (c *lxUTLSConn) HandshakeContext(ctx context.Context) error {
-	if c.handshakeDone.Load() {
+	if c.handshakeDoneTLS13.Load() {
 		return nil
 	}
 	c.access.Lock()
 	defer c.access.Unlock()
-	if c.handshakeDone.Load() {
+	if c.handshakeDoneTLS13.Load() {
 		return nil
 	}
 	if !c.alpnApplied && len(c.nextProtos) > 0 {
@@ -84,7 +88,11 @@ func (c *lxUTLSConn) HandshakeContext(ctx context.Context) error {
 	releaseHandshakeState(c.UConn)
 	// Publish only after the release completed so a Read/Write that observes
 	// true can safely delegate without serializing on the handshake lock.
+	tls13 := c.UConn.ConnectionState().Version == utls.VersionTLS13
 	c.handshakeDone.Store(true)
+	if tls13 {
+		c.handshakeDoneTLS13.Store(true)
+	}
 	return nil
 }
 
