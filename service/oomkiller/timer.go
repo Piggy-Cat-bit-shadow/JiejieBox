@@ -1420,6 +1420,16 @@ func (t *adaptiveTimer) runReclaim(request *reclaimRequest) {
 		return
 	}
 	defer release()
+	// A cancellation can race the claim handoff: stop() sets reclaimStopped under access before it
+	// closes reclaimStop. Once the claim is ours, this lock orders "start the destructive pass"
+	// against "stop the instance"; if stop went first, no owner is touched and the claim is returned
+	// by the defer above.
+	t.access.Lock()
+	stopped := t.reclaimStopped
+	t.access.Unlock()
+	if stopped {
+		return
+	}
 	switch request.kind {
 	case reclaimIdle:
 		t.runIdleReclaim(request)

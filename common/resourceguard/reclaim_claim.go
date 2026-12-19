@@ -79,21 +79,28 @@ func (c *ReclaimClaim) TryClaimWait(stop <-chan struct{}) (func(), bool) {
 		return func() {}, true
 	}
 	for {
-		if stop != nil {
-			select {
-			case <-stop:
-				return nil, false
-			default:
-			}
+		if claimStopped(stop) {
+			return nil, false
 		}
 		release, claimed := c.TryClaim()
 		if claimed {
+			if claimStopped(stop) {
+				// Cancellation won the race while we were parked fetching/checking the notification
+				// channel. Taking ownership after stop would let a dead instance touch the owners;
+				// hand the claim straight back instead.
+				release()
+				return nil, false
+			}
 			return release, true
 		}
 		signal := c.waitSignal()
 		// Close the release-before-wait race: recheck after obtaining the notification channel.
 		release, claimed = c.TryClaim()
 		if claimed {
+			if claimStopped(stop) {
+				release()
+				return nil, false
+			}
 			return release, true
 		}
 		select {
@@ -101,6 +108,18 @@ func (c *ReclaimClaim) TryClaimWait(stop <-chan struct{}) (func(), bool) {
 		case <-stop:
 			return nil, false
 		}
+	}
+}
+
+func claimStopped(stop <-chan struct{}) bool {
+	if stop == nil {
+		return false
+	}
+	select {
+	case <-stop:
+		return true
+	default:
+		return false
 	}
 }
 

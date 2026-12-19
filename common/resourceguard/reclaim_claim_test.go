@@ -94,3 +94,42 @@ func TestOnlyOneConcurrentReclaimRuns(t *testing.T) {
 	require.EqualValues(t, 2, stats.Wins)
 	require.EqualValues(t, 8, stats.Skipped)
 }
+
+func TestClaimWaitDoesNotTakeOwnershipAfterCancellation(t *testing.T) {
+	var claim ReclaimClaim
+	holderRelease, ok := claim.TryClaim()
+	require.True(t, ok)
+	stop := make(chan struct{})
+	result := make(chan bool, 1)
+	// Park the waiter after its first failed CAS and before it can fetch the wait signal.
+	claim.waitMu.Lock()
+	unlocked := false
+	defer func() {
+		if !unlocked {
+			claim.waitMu.Unlock()
+		}
+	}()
+	go func() {
+		release, claimed := claim.TryClaimWait(stop)
+		if claimed {
+			release()
+		}
+		result <- claimed
+	}()
+	require.Eventually(t, func() bool { return claim.Stats().Skipped == 1 }, time.Second, time.Millisecond)
+	close(stop)
+	holderDone := make(chan struct{})
+	go func() { holderRelease(); close(holderDone) }()
+	require.Eventually(t, func() bool { return !claim.Running() }, time.Second, time.Millisecond)
+	// The stop channel is closed before the claim can be acquired by the waiter.
+	claim.waitMu.Unlock()
+	unlocked = true
+	select {
+	case claimed := <-result:
+		require.False(t, claimed, "a canceled obligation cannot claim after the current owner returns")
+	case <-time.After(time.Second):
+		t.Fatal("the wait never resolved")
+	}
+	<-holderDone
+	require.False(t, claim.Running())
+}
