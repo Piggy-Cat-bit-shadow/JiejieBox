@@ -1154,6 +1154,11 @@ func (t *adaptiveTimer) enqueueReclaimLocked(request *reclaimRequest) {
 				if pending.operationID != "" {
 					t.postCloseRequestedOperationID = pending.operationID
 				}
+			} else {
+				// B is already armed, so keep B's request identity and let the next pass record it.
+				// The superseded A's captured batches must survive too: each party carries its own
+				// original operationID and deadline into that shared pass/observation.
+				t.postCloseRequestedParties = append(t.postCloseRequestedParties, pending.copyBatches...)
 			}
 		case reclaimPressure:
 			t.pressureInFlight = false

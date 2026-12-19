@@ -573,3 +573,69 @@ func TestMergedEmptyClickBeforeSubmitKeepsOriginalLateBatch(t *testing.T) {
 	require.EqualValues(t, 2, snapshot.Actions, "A must keep its one-shot obligation through request coalescing")
 	require.Equal(t, "A-with-owner", snapshot.Recent[len(snapshot.Recent)-1].OperationID)
 }
+
+// TestQueuedFirstBatchSurvivesCrisisWithNewEmptyClick: A is already in the executor's pending
+// slot when empty B is requested, then a crisis supersedes that pending pass. B keeps its own
+// request identity, while A's captured batch must be carried into the next shared pass and its
+// own late observation (otherwise A's return after B's GC would only have one GC).
+func TestQueuedFirstBatchSurvivesCrisisWithNewEmptyClick(t *testing.T) {
+	fixture, observer, clock, connections := lateDrainTimer(t)
+	timer := fixture.adaptiveTimer
+	batch := connections.LastCloseAllCopyBatch()
+	timer.access.Lock()
+	timer.pendingReclaim = &reclaimRequest{
+		kind: reclaimPostClose, operationID: "close-A-queued",
+		copyBatches: []*postCloseBatchParty{{operationID: "close-A-queued", batch: batch}},
+	}
+	timer.pressureCallbacks.Add(1)
+	timer.access.Unlock()
+	require.True(t, timer.requestPostCloseReclaimForOperationWithCopyBatch("close-B-empty", nil))
+	timer.access.Lock()
+	queued := timer.submitCrisisLocked(idleSample(46), 1, false)
+	stillCarried := len(timer.postCloseRequestedParties)
+	timer.ensureReclaimExecutorLocked()
+	timer.signalReclaimLocked()
+	timer.access.Unlock()
+	require.True(t, queued)
+	require.Eventually(t, timer.executorIdle, time.Second, time.Millisecond)
+	*clock = clock.Add(postCloseDrainBudget)
+	timer.poll()
+	waitForReclaimActions(t, timer, observer, clock, 1)
+	require.Positive(t, batch.Remaining())
+	connections.finishOne()
+	*clock = clock.Add(defaultReleaseInterval)
+	timer.poll()
+	require.Eventually(t, timer.executorIdle, time.Second, time.Millisecond)
+	snapshot := observer.snapshot(*clock)
+	t.Logf("A batches carried after crisis=%d; A returned after B GC; actions=%d layers=%v", stillCarried, snapshot.Actions, fixture.recordedOrder())
+	require.EqualValues(t, 2, snapshot.Actions, "queued A's owner must survive crisis supersession even when B is already armed")
+	require.Equal(t, "close-A-queued", snapshot.Recent[len(snapshot.Recent)-1].OperationID)
+}
+
+// TestTwoNonEmptyClicksKeepDistinctLateObligations: two non-empty requests merged into one
+// shared first pass each retain their own batch/operationID and become independent one-shot
+// follow-ups as their owners return.
+func TestTwoNonEmptyClicksKeepDistinctLateObligations(t *testing.T) {
+	fixture, observer, clock := newPostCloseTimer(t, 27)
+	timer := fixture.adaptiveTimer
+	first := &postCloseTestBatch{total: 1}
+	first.remaining.Store(1)
+	second := &postCloseTestBatch{total: 1}
+	second.remaining.Store(1)
+	require.True(t, timer.requestPostCloseReclaimForOperationWithCopyBatch("A", first))
+	require.True(t, timer.requestPostCloseReclaimForOperationWithCopyBatch("B", second))
+	*clock = clock.Add(postCloseDrainBudget)
+	timer.poll()
+	waitForReclaimActions(t, timer, observer, clock, 1)
+	require.Len(t, timer.postCloseLateObservations, 2)
+
+	first.remaining.Store(0)
+	*clock = clock.Add(defaultReleaseInterval)
+	timer.poll()
+	require.Equal(t, "A", waitForReclaimActions(t, timer, observer, clock, 2).Recent[1].OperationID)
+	require.Equal(t, 1, second.Remaining())
+	second.remaining.Store(0)
+	*clock = clock.Add(defaultReleaseInterval)
+	timer.poll()
+	require.Equal(t, "B", waitForReclaimActions(t, timer, observer, clock, 3).Recent[2].OperationID)
+}
