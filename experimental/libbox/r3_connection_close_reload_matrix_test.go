@@ -5,6 +5,8 @@ package libbox
 import (
 	"context"
 	"net"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -127,6 +129,103 @@ func TestCommandClientCloseConnectionsWhileSubscriberCallbackBlockedConverges(t 
 	newMeta := manager.Connections()
 	require.Len(t, newMeta, 1)
 	require.NotEqual(t, oldID, newMeta[0].ID.String())
+	_ = newTracked.Close()
+	_ = newApp.Close()
+	_ = newProxy.Close()
+}
+
+type reloadBatchGateHandler struct {
+	*pausingHandler
+	calls        atomic.Int32
+	entered      chan struct{}
+	releaseOnce  sync.Once
+	releaseCh    chan struct{}
+	instanceMu   sync.Mutex
+	lastInstance string
+	disconnected atomic.Int32
+}
+
+func newReloadBatchGateHandler(connections *Connections) *reloadBatchGateHandler {
+	return &reloadBatchGateHandler{pausingHandler: newPausingHandler(connections), entered: make(chan struct{}), releaseCh: make(chan struct{})}
+}
+func (h *reloadBatchGateHandler) WriteConnectionEvents(events *ConnectionEvents) {
+	h.instanceMu.Lock()
+	h.lastInstance = events.InstanceId
+	h.instanceMu.Unlock()
+	if h.calls.Add(1) == 2 {
+		close(h.entered)
+		<-h.releaseCh
+	}
+	h.connections.ApplyEvents(events)
+}
+func (h *reloadBatchGateHandler) releaseOld() { h.releaseOnce.Do(func() { close(h.releaseCh) }) }
+func (h *reloadBatchGateHandler) instance() string {
+	h.instanceMu.Lock()
+	defer h.instanceMu.Unlock()
+	return h.lastInstance
+}
+func (h *reloadBatchGateHandler) Disconnected(string) { h.disconnected.Add(1) }
+
+// TestBlockedOldSubscriptionAfterRealReloadCannotRollbackNewSnapshot pins the remaining real
+// combination over a real StartedService/Box/gRPC/CommandClient. The old subscription's active
+// batch is parked inside the consumer; a real reload creates a new instance/traffic manager and a
+// fresh subscription delivers its Reset snapshot. Only then is the old batch released; it must not
+// roll the connection table back and the stale stream termination must not be attributed as a
+// failure of the current subscription.
+func TestBlockedOldSubscriptionAfterRealReloadCannotRollbackNewSnapshot(t *testing.T) {
+	service, manager := startSilentTailDaemon(t)
+	address := bridgeTestServer(t, func(server *grpc.Server) { daemon.RegisterStartedServiceServer(server, service) })
+	connections := NewConnections()
+	handler := newReloadBatchGateHandler(connections)
+	t.Cleanup(handler.releaseOld)
+	client := NewCommandClient(handler, CommandClientOptions{Commands: []int32{CommandConnections}})
+	t.Cleanup(func() { _ = client.Disconnect() })
+	require.NoError(t, client.connect(dialTestServer(address)))
+	require.Eventually(t, func() bool { return handler.instance() != "" }, 5*time.Second, time.Millisecond)
+	oldInstance := handler.instance()
+
+	appConn, proxyConn := net.Pipe()
+	outbound := testOutbound{}
+	tracked := manager.RoutedConnection(context.Background(), proxyConn, adapter.InboundContext{OutboundChain: []adapter.Outbound{outbound}, Domain: "old-generation.example"}, nil, outbound)
+	require.NotNil(t, tracked)
+	select {
+	case <-handler.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("old subscription active batch never reached blocked consumer")
+	}
+	oldMeta := manager.Connections()
+	require.Len(t, oldMeta, 1)
+	oldID := oldMeta[0].ID.String()
+
+	// Real reload while the old active callback is parked.
+	require.NoError(t, service.StartOrReloadService(context.Background(), `{"log":{"level":"error"},"experimental":{"clash_api":{}}}`, nil))
+	require.NoError(t, client.connect(dialTestServer(address)))
+	require.Eventually(t, func() bool {
+		return handler.instance() != "" && handler.instance() != oldInstance && handler.calls.Load() >= 3
+	},
+		10*time.Second, time.Millisecond, "new subscription's Reset snapshot was not delivered")
+	newInstance := handler.instance()
+	require.NotEqual(t, oldInstance, newInstance)
+
+	// The new Reset snapshot has already been applied. Release the pre-reload Active batch now.
+	handler.releaseOld()
+	time.Sleep(150 * time.Millisecond)
+	for _, id := range connectionSnapshotIDs(t, connections) {
+		require.NotEqual(t, oldID, id, "old subscription batch rolled the table back after reload")
+	}
+	require.Equal(t, newInstance, handler.instance(), "the new subscription's snapshot must remain current after old callback resumes")
+	require.NotNil(t, service.Instance(), "the new Box remains running")
+	newManager := service.Instance().TrafficManager()
+	require.NotNil(t, newManager)
+	require.NotSame(t, manager, newManager, "reload must install a new generation traffic manager")
+	_ = tracked.Close()
+	_ = proxyConn.Close()
+	_ = appConn.Close()
+
+	newApp, newProxy := net.Pipe()
+	newTracked := manager.RoutedConnection(context.Background(), newProxy, adapter.InboundContext{OutboundChain: []adapter.Outbound{outbound}, Domain: "new-generation.example"}, nil, outbound)
+	require.NotNil(t, newTracked)
+	require.Equal(t, 1, len(manager.Connections()))
 	_ = newTracked.Close()
 	_ = newApp.Close()
 	_ = newProxy.Close()
