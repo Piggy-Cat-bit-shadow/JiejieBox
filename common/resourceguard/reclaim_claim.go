@@ -34,6 +34,11 @@ type ReclaimClaim struct {
 	attempts atomic.Uint64
 	wins     atomic.Uint64
 	skipped  atomic.Uint64
+	// waitMu guards a lazily created broadcast channel so a mandatory pass (pressure/post-close/
+	// crisis) can wait for the current holder to return the claim without polling or burning CPU.
+	// Automatic redundant passes still use the fail-fast TryClaim.
+	waitMu sync.Mutex
+	waitCh chan struct{}
 }
 
 // TryClaim takes ownership of one reclaim pass.
@@ -59,8 +64,63 @@ func (c *ReclaimClaim) TryClaim() (release func(), claimed bool) {
 	return func() {
 		once.Do(func() {
 			c.running.Store(false)
+			c.notifyWaiters()
 		})
 	}, true
+}
+
+// TryClaimWait is the cancellable blocking form for mandatory reclaim obligations that are not
+// redundant with the current holder (pressure's cache flush + GC after a guard shed, an explicit
+// close-all, or a crisis reset). It first tries the claim and returns immediately when free;
+// otherwise it sleeps on the holder's release notification until the claim is won or stop closes.
+// Automatic redundant passes keep using fail-fast TryClaim and do not call this.
+func (c *ReclaimClaim) TryClaimWait(stop <-chan struct{}) (func(), bool) {
+	if c == nil {
+		return func() {}, true
+	}
+	for {
+		if stop != nil {
+			select {
+			case <-stop:
+				return nil, false
+			default:
+			}
+		}
+		release, claimed := c.TryClaim()
+		if claimed {
+			return release, true
+		}
+		signal := c.waitSignal()
+		// Close the release-before-wait race: recheck after obtaining the notification channel.
+		release, claimed = c.TryClaim()
+		if claimed {
+			return release, true
+		}
+		select {
+		case <-signal:
+		case <-stop:
+			return nil, false
+		}
+	}
+}
+
+func (c *ReclaimClaim) waitSignal() <-chan struct{} {
+	c.waitMu.Lock()
+	if c.waitCh == nil {
+		c.waitCh = make(chan struct{})
+	}
+	ch := c.waitCh
+	c.waitMu.Unlock()
+	return ch
+}
+
+func (c *ReclaimClaim) notifyWaiters() {
+	c.waitMu.Lock()
+	if c.waitCh != nil {
+		close(c.waitCh)
+		c.waitCh = nil
+	}
+	c.waitMu.Unlock()
 }
 
 // Running reports whether a reclaim pass currently owns the claim. Diagnostics and tests only; no

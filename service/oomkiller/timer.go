@@ -1400,24 +1400,17 @@ func (t *adaptiveTimer) claimReclaimPass(kind reclaimKind) (func(), bool) {
 	if claim == nil {
 		return func() {}, true
 	}
-	release, claimed := claim.TryClaim()
-	if claimed {
-		return release, true
-	}
-	if kind != reclaimPostClose && kind != reclaimCrisis {
-		return nil, false
-	}
-	for {
-		select {
-		case <-t.reclaimStop:
-			return nil, false
-		default:
-		}
-		time.Sleep(time.Millisecond)
-		release, claimed = claim.TryClaim()
-		if claimed {
-			return release, true
-		}
+	switch kind {
+	case reclaimIdle:
+		// An idle inference is retried by later normal polling; it is redundant while the guard
+		// already owns the claim, so fail-fast here (no waiting, no extra shed).
+		release, claimed := claim.TryClaim()
+		return release, claimed
+	default:
+		// Pressure's cache flush + forced GC, an explicit CloseAll, and a crisis network reset are
+		// obligations the guard's pool-only shed cannot cover. Wait on its release notification
+		// (cancellable by stop) instead of dropping the accepted request or spinning every ms.
+		return claim.TryClaimWait(t.reclaimStop)
 	}
 }
 

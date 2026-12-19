@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/common/resourceguard"
+	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-tun"
 	"github.com/stretchr/testify/require"
 )
@@ -131,4 +132,78 @@ func TestGuardShedClaimFirstDoesNotDropCrisis(t *testing.T) {
 	require.Equal(t, reclaimActionKindCrisis, snapshot.Recent[len(snapshot.Recent)-1].Kind)
 	require.False(t, blocked.guard.ReclaimClaim().Running(), "the crisis executor leaked the shared claim")
 	require.Eventually(t, timer.executorIdle, 5*time.Second, time.Millisecond)
+}
+
+// TestGuardShedClaimFirstDoesNotConsumePressureCollection: guard's real shed hooks only close idle
+// pools; they cannot replace the pressure executor's cache flush + forced GC. A pressure callback
+// accepted while the guard holds the shared claim must remain owed and run after the claim returns.
+func TestGuardShedClaimFirstDoesNotConsumePressureCollection(t *testing.T) {
+	fixture, observer, clock := newPostCloseTimer(t, 33)
+	timer := fixture.adaptiveTimer
+	blocked := startBlockedGuardClaim(t, fixture)
+	released := false
+	defer func() {
+		if !released {
+			blocked.letGo(t)
+		}
+	}()
+	timer.notifyPressure()
+	require.Eventually(t, func() bool { return blocked.guard.ReclaimClaim().Stats().Skipped >= 1 },
+		time.Second, time.Millisecond)
+	require.Zero(t, observer.snapshot(*clock).Actions)
+	blocked.letGo(t)
+	released = true
+	require.Eventually(t, func() bool {
+		return timer.executorIdle() && observer.snapshot(*clock).Actions == 1
+	}, time.Second, time.Millisecond, "the accepted pressure notification still owes its forced collection")
+	snapshot := observer.snapshot(*clock)
+	require.Equal(t, reclaimActionKindPressure, snapshot.Recent[0].Kind)
+	require.Equal(t, []string{"runtime"}, fixture.recordedOrder())
+}
+
+// TestStopWhileGuardHoldsClaimDiscardsWaitingCloseAll: the cancellable claim wait must not make
+// timer.stop wait for an unrelated guard hook. Stopping cancels the wait and leaves no action.
+func TestStopWhileGuardHoldsClaimDiscardsWaitingCloseAll(t *testing.T) {
+	fixture, observer, clock := newPostCloseTimer(t, 33)
+	timer := fixture.adaptiveTimer
+	blocked := startBlockedGuardClaim(t, fixture)
+	defer blocked.letGo(t)
+	require.True(t, timer.requestPostCloseReclaimForOperation("stop-while-waiting"))
+	acknowledgeGrace(t, timer, clock)
+	require.Eventually(t, func() bool { return blocked.guard.ReclaimClaim().Stats().Skipped >= 1 },
+		time.Second, time.Millisecond)
+	stopped := make(chan struct{})
+	go func() { timer.stop(); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("stop waited for the unrelated guard hook")
+	}
+	require.Zero(t, observer.snapshot(*clock).Actions)
+	require.True(t, timer.executorIdle())
+}
+
+// TestStartTimerAttachesSharedGuardClaim exercises the real Service.startTimer path: the timer
+// that becomes visible through adaptiveTimer must already reference the guard's one claim.
+func TestStartTimerAttachesSharedGuardClaim(t *testing.T) {
+	service := &Service{
+		ctx:    context.Background(),
+		logger: log.NewNOPFactory().Logger(),
+		timerConfig: timerConfig{
+			policyMode:      policyModeMemoryLimit,
+			memoryLimit:     50 * 1024 * 1024,
+			minInterval:     time.Hour,
+			maxInterval:     2 * time.Hour,
+			safetyMargin:    5 * 1024 * 1024,
+			hasSafetyMargin: true,
+		},
+		reclaim: newReclaimObserver(),
+	}
+	service.guard = resourceguard.NewGuard(resourceguard.DefaultNetworkExtensionConfig(), service.guardLevel)
+	require.NoError(t, service.startTimer())
+	t.Cleanup(service.stopTimer)
+	timer := service.adaptiveTimer.Load()
+	require.NotNil(t, timer)
+	require.Same(t, service.guard.ReclaimClaim(), timer.reclaimClaim.Load(),
+		"startTimer must publish the timer with the guard's shared reclaim claim already attached")
 }
