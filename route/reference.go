@@ -190,6 +190,25 @@ func domainResolverServer(dialerOptions option.DialerOptions) string {
 	return dialerOptions.DomainResolver.Server
 }
 
+// handlePauseEvent is the pause manager's synchronous device-state callback. The reuse generation
+// advances HERE, at the event, not on a later eligibility pass: Pause -> Wake -> Pause can all be
+// delivered between two passes, and each state change must invalidate requests that captured the
+// previous generation even when the coalesced update cannot observe the intermediate level.
+func (m *ReferenceManager) handlePauseEvent(event int) {
+	switch event {
+	case pause.EventDevicePaused:
+		m.devicePaused.Store(true)
+	case pause.EventDeviceWake:
+		m.devicePaused.Store(false)
+	default:
+		return
+	}
+	m.pauseEpoch.Add(1)
+	if m.subscriber != nil {
+		m.subscriber.Emit(struct{}{})
+	}
+}
+
 func (m *ReferenceManager) Name() string {
 	return "reference manager"
 }
@@ -232,17 +251,7 @@ func (m *ReferenceManager) Start(stage adapter.StartStage, scope *adapter.Scope)
 	m.update()
 	go m.loop()
 	if m.pauseManager != nil {
-		pauseCallback := m.pauseManager.RegisterCallback(func(event int) {
-			switch event {
-			case pause.EventDevicePaused:
-				m.devicePaused.Store(true)
-			case pause.EventDeviceWake:
-				m.devicePaused.Store(false)
-			default:
-				return
-			}
-			m.subscriber.Emit(struct{}{})
-		})
+		pauseCallback := m.pauseManager.RegisterCallback(m.handlePauseEvent)
 		scope.Add(func() error {
 			m.pauseManager.UnregisterCallback(pauseCallback)
 			return nil
@@ -449,9 +458,6 @@ func (m *ReferenceManager) update() {
 		}
 	}
 	devicePaused := m.devicePaused.Load()
-	if devicePaused != m.pausedAtLastPass {
-		m.pauseEpoch.Add(1)
-	}
 	now := m.clock()
 	keepIdle := make(map[any]bool)
 	for _, outbound := range outboundManager.Outbounds() {
