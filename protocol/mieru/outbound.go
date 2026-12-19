@@ -692,7 +692,36 @@ func (h *Outbound) dialWithFallback(ctx context.Context, destination mierumodel.
 		return nil, wrapFailureFacts(err, class)
 	}
 	if choice == fallbackSecondary {
-		return nil, wrapFailureFacts(err, class)
+		// The preferred secondary failed with transport-class evidence. Its
+		// report stays inert (only primary evidence may move the preference),
+		// but the primary may have recovered while it was in cooldown. Spend
+		// the bounded single-flight primary recovery probe in this request so
+		// a recovered primary can carry the dial immediately. Target
+		// refusals, ambiguous EOFs, caller withdrawals and local failures
+		// never reach this branch, so an unsafe request is not duplicated.
+		if ctx.Err() != nil || !selector.chooseRecoveryProbeAfterSecondaryFailure(generation) {
+			return nil, wrapFailureFacts(err, class)
+		}
+		primaryConn, primaryClass, primaryErr := h.dialAttempt(ctx, primary, destination)
+		selector.report(generation, fallbackPrimary, true, primaryClass)
+		if primaryErr == nil {
+			return h.acceptGeneratedConn(primaryConn, generation)
+		}
+		if !isTransportClass(primaryClass) {
+			// The primary answered the dial (target refusal) or failed for a
+			// caller/local/ambiguous reason. Its own class is the answer; do
+			// not mix it with the secondary's transport error and weaken it.
+			return nil, wrapFailureFacts(E.Cause(primaryErr, "mieru: primary transport recovery probe"), primaryClass)
+		}
+		selector.reportBothFailed(generation, primaryClass, class)
+		aggregate := E.Errors(
+			E.Cause(err, "mieru: fallback transport"),
+			E.Cause(primaryErr, "mieru: primary transport recovery probe"),
+		)
+		if aggregateClass, ok := aggregateFailureClass(primaryClass, class); ok {
+			return nil, wrapFailureFacts(aggregate, aggregateClass)
+		}
+		return nil, aggregate
 	}
 	// The primary failed in a class that may be a transport failure. Preserve
 	// the caller's deadline and try the other transport exactly once; the

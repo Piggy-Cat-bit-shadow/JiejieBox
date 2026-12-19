@@ -594,6 +594,17 @@ type fallbackSelector struct {
 	preferred    fallbackPreference
 	primaryUntil time.Time
 	probing      bool
+	// probingEarly is true when the in-flight probe was claimed after the
+	// preferred secondary failed, instead of by choose() once the cooldown
+	// elapsed. earlyProbeSpent bounds that demand-driven re-probe to one per
+	// cooldown window: a failed early probe is evidence from the primary and
+	// must not turn every later secondary failure into another probe.
+	probingEarly    bool
+	earlyProbeSpent bool
+	// bothDefinite records the existing stable-outage state: both transports
+	// failed with definite setup evidence and the next probes wait for the
+	// cooldown instead of re-dialling the primary on every request.
+	bothDefinite bool
 	closed       bool
 
 	probes         uint64
@@ -633,8 +644,29 @@ func (s *fallbackSelector) choose(generation uint64) (fallbackPreference, bool, 
 		return fallbackSecondary, false, true
 	}
 	s.probing = true
+	s.probingEarly = false
 	s.probes++
 	return fallbackPrimary, true, true
+}
+
+// chooseRecoveryProbeAfterSecondaryFailure claims the bounded primary recovery
+// probe after a dial sent to the preferred secondary failed with a
+// transport-class error. The secondary report itself stays inert: only the
+// primary probe's report below can move the preference. The probe uses the
+// same single-flight latch as the scheduled probe and is spent at most once per
+// cooldown window, so a still-dead primary is not retried by every later
+// secondary failure.
+func (s *fallbackSelector) chooseRecoveryProbeAfterSecondaryFailure(generation uint64) bool {
+	s.access.Lock()
+	defer s.access.Unlock()
+	if s.closed || generation != s.generation || s.preferred != fallbackSecondary || s.probing || s.earlyProbeSpent || s.bothDefinite {
+		return false
+	}
+	s.probing = true
+	s.probingEarly = true
+	s.earlyProbeSpent = true
+	s.probes++
+	return true
 }
 
 // report publishes the outcome of one attempt. A target reply or a successful
@@ -652,6 +684,7 @@ func (s *fallbackSelector) report(generation uint64, choice fallbackPreference, 
 		}
 		return
 	}
+	wasEarlyProbe := probe && s.probingEarly
 	switch class {
 	case dialSuccess, dialTargetFailure:
 		s.preferred = fallbackPrimary
@@ -703,6 +736,11 @@ func (s *fallbackSelector) report(generation uint64, choice fallbackPreference, 
 			s.probing = false
 		}
 	}
+	s.probingEarly = false
+	s.bothDefinite = false
+	if !wasEarlyProbe || class == dialSuccess || class == dialTargetFailure {
+		s.earlyProbeSpent = false
+	}
 }
 
 // reportBothFailed handles the case where the primary was classified as a
@@ -735,6 +773,7 @@ func (s *fallbackSelector) reportBothFailed(generation uint64, primaryClass, sec
 		return
 	}
 	if isDefiniteSetupClass(primaryClass) && isDefiniteSetupClass(secondaryClass) {
+		s.bothDefinite = true
 		return
 	}
 	if !isSilentHandshakeClass(primaryClass) && !isDefiniteSetupClass(primaryClass) {
@@ -744,6 +783,7 @@ func (s *fallbackSelector) reportBothFailed(generation uint64, primaryClass, sec
 	s.primaryUntil = time.Time{}
 	s.cooldown = s.baseCooldown
 	s.probing = false
+	s.bothDefinite = false
 }
 
 func isSilentHandshakeClass(class dialFailureClass) bool {
@@ -757,6 +797,9 @@ func (s *fallbackSelector) reset(generation uint64) {
 	s.primaryUntil = time.Time{}
 	s.cooldown = s.baseCooldown
 	s.probing = false
+	s.probingEarly = false
+	s.earlyProbeSpent = false
+	s.bothDefinite = false
 	s.closed = false
 	s.access.Unlock()
 }
@@ -765,6 +808,7 @@ func (s *fallbackSelector) close() {
 	s.access.Lock()
 	s.closed = true
 	s.probing = false
+	s.probingEarly = false
 	s.access.Unlock()
 }
 
