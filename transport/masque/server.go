@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	transportHTTP "github.com/sagernet/sing-box/transport/http"
 	"github.com/sagernet/sing-tun"
@@ -47,6 +48,26 @@ type SessionReleaser interface {
 // ADDRESS_ASSIGN list. The token is stable for the lifetime of the session and is never reused.
 type SessionOwner struct {
 	session *serverSession
+	// retired is set before releaseSession removes the session's addresses/advertisements and
+	// before the handler's owner-aware release scan. A flow registration checks it under the
+	// flow-registry lock: a registration that already holds that lock is seen by the scan, and
+	// one that arrives after the scan sees retired and is refused. Without this gate the lookup
+	// (OwnerForSource) and the registration are two separate lock acquisitions and a flow can
+	// be added after closeOwner has already scanned the registry.
+	retired atomic.Bool
+}
+
+// Retired reports whether the owning session has started retirement. A handler must not register
+// new state (flows) against a retired owner: its owner-aware release has run or is running, so
+// anything registered afterwards would never be closed by it.
+func (o *SessionOwner) Retired() bool {
+	return o != nil && o.retired.Load()
+}
+
+func (o *SessionOwner) retire() {
+	if o != nil {
+		o.retired.Store(true)
+	}
 }
 
 // SessionOwnerReleaser is the optional capability a handler implements when it keeps state keyed
@@ -371,6 +392,11 @@ func (s *Server) NewTunnelRequest(ctx context.Context, request transportHTTP.Tun
 }
 
 func (s *Server) releaseSession(current *serverSession) {
+	// Publish the retirement decision before removing the session's addresses/advertisements.
+	// OwnerForSource and flow registration are separate lock acquisitions; a flow that already
+	// looked up this owner must be refused at registration time once this is set, and a flow
+	// already in the registry is covered by the handler's release scan below.
+	current.owner.retire()
 	s.access.Lock()
 	for _, address := range current.addresses {
 		if s.addresses[address] == current {

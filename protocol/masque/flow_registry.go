@@ -53,6 +53,14 @@ func (r *flowRegistry) addOwned(conn net.Conn, source netip.Addr, owner *masque.
 		_ = conn.Close()
 		return false
 	}
+	if owner.Retired() {
+		// The owner lookup and this registration take separate locks. If the session retired in
+		// between, closeOwner has already scanned (or is about to scan) the registry under this
+		// same lock; registering now would leave a flow that no future release would close.
+		r.access.Unlock()
+		_ = conn.Close()
+		return false
+	}
 	if r.flows == nil {
 		r.flows = make(map[net.Conn]flowEntry)
 	}
@@ -74,6 +82,11 @@ func (r *flowRegistry) addPacket(conn N.PacketConn, source netip.Addr) bool {
 func (r *flowRegistry) addPacketOwned(conn N.PacketConn, source netip.Addr, owner *masque.SessionOwner) bool {
 	r.access.Lock()
 	if r.closed {
+		r.access.Unlock()
+		_ = conn.Close()
+		return false
+	}
+	if owner.Retired() {
 		r.access.Unlock()
 		_ = conn.Close()
 		return false

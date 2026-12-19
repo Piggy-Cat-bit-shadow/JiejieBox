@@ -83,6 +83,17 @@ type ServerEndpoint struct {
 	// and run Close to completion from the other side, which turns "the store used to happen outside
 	// the lock" from an argument into an observation. It is nil in production.
 	testPublishStartedHook func()
+	// testAfterOwnerLookupHook, when set, runs after the transport Server returned the owner token
+	// for a new inner flow and before that flow is registered in the flow registry. It exists so a
+	// test can hold that exact lookup/registration window open while the session retires; nil in
+	// production.
+	testAfterOwnerLookupHook func(source netip.Addr, owner *masque.SessionOwner)
+	// testAfterFlowRegistrationHook, when set, runs after the flow registry accepted or refused a
+	// flow. It is the deterministic completion signal for the interleaving test; nil in production.
+	testAfterFlowRegistrationHook func(source netip.Addr, accepted bool)
+	// testReleaseSessionOwnerDoneHook, when set, runs after ReleaseSessionOwner closed the owner's
+	// flows and completed its registry scan; nil in production.
+	testReleaseSessionOwnerDoneHook func(owner *masque.SessionOwner)
 }
 
 func NewServerEndpoint(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.MASQUEServerEndpointOptions) (adapter.Endpoint, error) {
@@ -527,7 +538,15 @@ func (s *ServerEndpoint) userFromContext(ctx context.Context) string {
 }
 
 func (s *ServerEndpoint) NewConnectionEx(ctx context.Context, conn net.Conn, source M.Socksaddr, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
-	if !s.flows.addOwned(conn, source.Addr, s.server.OwnerForSource(source.Addr)) {
+	owner := s.server.OwnerForSource(source.Addr)
+	if hook := s.testAfterOwnerLookupHook; hook != nil {
+		hook(source.Addr, owner)
+	}
+	registered := s.flows.addOwned(conn, source.Addr, owner)
+	if hook := s.testAfterFlowRegistrationHook; hook != nil {
+		hook(source.Addr, registered)
+	}
+	if !registered {
 		if onClose != nil {
 			onClose(net.ErrClosed)
 		}
@@ -542,7 +561,15 @@ func (s *ServerEndpoint) NewConnectionEx(ctx context.Context, conn net.Conn, sou
 }
 
 func (s *ServerEndpoint) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn, source M.Socksaddr, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
-	if !s.flows.addPacketOwned(conn, source.Addr, s.server.OwnerForSource(source.Addr)) {
+	owner := s.server.OwnerForSource(source.Addr)
+	if hook := s.testAfterOwnerLookupHook; hook != nil {
+		hook(source.Addr, owner)
+	}
+	registered := s.flows.addPacketOwned(conn, source.Addr, owner)
+	if hook := s.testAfterFlowRegistrationHook; hook != nil {
+		hook(source.Addr, registered)
+	}
+	if !registered {
 		if onClose != nil {
 			onClose(net.ErrClosed)
 		}
@@ -574,6 +601,9 @@ func (s *ServerEndpoint) ReleaseSession(addresses []netip.Addr) {
 func (s *ServerEndpoint) ReleaseSessionOwner(owner *masque.SessionOwner) {
 	if closed := s.flows.closeOwner(owner); closed > 0 {
 		s.logger.Debug("masque: released ", closed, " advertised-route inner flow(s) of a retired session")
+	}
+	if hook := s.testReleaseSessionOwnerDoneHook; hook != nil {
+		hook(owner)
 	}
 }
 
