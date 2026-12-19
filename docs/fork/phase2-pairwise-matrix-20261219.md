@@ -55,3 +55,5 @@
 - 追加：`NET-02/R2-tun` 记 PARTIAL（route TUN 单点）；`RES-02/R1-R4` 记 PARTIAL / BLOCKED_DEVICE（仅主机 p2ios witness，不是真 FFI）。
 
 - 2026-12-19 R1-R3 补测证据（Codex overlay）：`codex-g08-closeall-reload-132567.go.txt/.log`；强断言已并入永久 `daemon/g08_closeall_reload_interleave_test.go`，并采用 atomic.Bool 一次性认领 gate、失败路径 release（overlay 建议已落实）。
+
+- 2026-12-19 新组合证据（本地 test-only，based on signed `838848a1`）：`RES-01/R1-pressure` — `service/oomkiller/postclose_pressure_matrix_test.go::TestPostClosePassPressureNotificationKeepsExplicitIntentBounded`：普通 idle 在 cooldown 内被抑制；显式 CloseAll 请求在 L1 执行中连续收到两次 `notifyPressure`（Darwin critical callback）→ 显式 pass 保持全部 cache/pools/runtime 层，重复压力合并为恰好一次 pressure action（cache+gc），resets=0、结束后 flags/executor 清；`go test -short ./service/oomkiller` PASS。该行有真实组合回归，但未覆盖全部 idle/pressure/crisis 因子，仍标 PARTIAL。
