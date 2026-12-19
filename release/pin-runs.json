@@ -2835,12 +2835,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "394652ff2044aba2ed7aa311bc0eb076d4c5eb5e",
-      "pin": "394652ff2044aba2ed7aa311bc0eb076d4c5eb5e",
+      "tip": "33e2afae878cd489b0b22368a2009db577105d36",
+      "pin": "33e2afae878cd489b0b22368a2009db577105d36",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-19",
-      "note": "2026-12-19 phase2-14: client main 394652ff packages R1 owner-batch late copy-return reclaim source 5e873481 (ARM64 run 50457626779 / x86_64 50457627099); kernel binding/source-lock/gitlink consume it."
+      "note": "2026-12-19 phase2-15: client main 33e2afae packages R1 explicit CloseAll batch handoff and runtime-boundary coverage source f4d61bd7 (ARM64 run 50462384459 / x86_64 50462384695); kernel binding/source-lock/gitlink consume it."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
