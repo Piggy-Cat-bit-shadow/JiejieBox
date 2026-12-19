@@ -1,3 +1,5 @@
+
+> **历史快照声明（2026-12-20 首审后）**：本文是 2026-12-19 第一轮发现，不再代表当前状态；文中“仍未修/未覆盖”保留为当时事实。后续修复、最终候选与签收范围见 `docs/fork/phase2-pairwise-matrix-20261219.md`、`docs/fork/phase2-acceptance-reconciliation-20261220.md` 和唯一实时台账。正式首审退回的 Taildrop 发送重入死锁及本轮整改见台账 233 轮以后；HIST/MAP/ORG 缺项另在该 reconciliation 中逐键登记。
 # 第二阶段 · 资源回收与生命周期协同首轮发现与回归（2026-12-19）
 
 基线：第一阶段最终 `d163ceec2966d4d4b0abdc4b426d75bb5f8f4b80`；当前已落主线见 `git log` / 台账 109–116 轮（首轮最终工程 head `8e169f4170…` 与后续 pin-runs/workflow 文档）。
