@@ -156,6 +156,11 @@ type measureRequest struct {
 	// is executed from the connection run loop, and DialEarly cannot return
 	// while that run loop is inside WriteTo.
 	holdFirstWrite bool
+
+	// quicConfig, when set, is the exact config to dial with. The operator
+	// ceiling tests build it through the production option builder and
+	// qtls.ApplyQUICOptions instead of re-deriving the fields by hand.
+	quicConfig *quic.Config
 }
 
 // recordingPacketConn is a net.PacketConn decorator around a real UDP socket.
@@ -298,18 +303,21 @@ func startObservedDial(t *testing.T, req measureRequest) *observedDial {
 		InsecureSkipVerify: true, // no peer certificate exists to verify
 		NextProtos:         []string{"h3"},
 	}
-	conf := &quic.Config{
-		HandshakeIdleTimeout: 500 * time.Millisecond,
-		InitialPacketSize:    uint16(req.configuredInitialPacketSize),
-		ChromeParrot:         req.chromeParrot,
-	}
-	// The two fields under test, applied the way sing-quic's ApplyQUICOptions
-	// applies them: a zero ceiling and a false flag both mean "leave it unset".
-	if req.hardCeiling > 0 {
-		conf.InitialPacketSizeCeiling = uint16(req.hardCeiling)
-	}
-	if req.disablePMTUD {
-		conf.DisablePathMTUDiscovery = true
+	conf := req.quicConfig
+	if conf == nil {
+		conf = &quic.Config{
+			HandshakeIdleTimeout: 500 * time.Millisecond,
+			InitialPacketSize:    uint16(req.configuredInitialPacketSize),
+			ChromeParrot:         req.chromeParrot,
+		}
+		// The two fields under test, applied the way sing-quic's ApplyQUICOptions
+		// applies them: a zero ceiling and a false flag both mean "leave it unset".
+		if req.hardCeiling > 0 {
+			conf.InitialPacketSizeCeiling = uint16(req.hardCeiling)
+		}
+		if req.disablePMTUD {
+			conf.DisablePathMTUDiscovery = true
+		}
 	}
 
 	go func() {

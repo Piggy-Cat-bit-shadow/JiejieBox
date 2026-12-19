@@ -27,7 +27,14 @@ func TestTUICOutboundReadsTheBoxReceiveWindowPolicy(t *testing.T) {
 	windows := quicpolicy.DefaultNetworkExtensionReceiveWindows()
 	ctx := quicpolicy.NewContext(context.Background(), windows)
 
-	quicOptions := outboundQUICOptions(ctx, option.TUICOutboundOptions{}, 1232, 1232, true)
+	quicOptions, err := buildOutboundQUICOptions(ctx, nil, option.TUICOutboundOptions{
+		QUICOptions: option.QUICOptions{
+			InitialPacketSize:        1232,
+			InitialPacketSizeCeiling: 1232,
+			DisablePathMTUDiscovery:  true,
+		},
+	})
+	require.NoError(t, err)
 
 	require.Equal(t, windows.InitialStream, quicOptions.InitialStreamReceiveWindow,
 		"the advertised stream grant must come from the policy; TUIC has no fingerprint that could "+
@@ -46,7 +53,8 @@ func TestTUICOutboundReadsTheBoxReceiveWindowPolicy(t *testing.T) {
 // platform budget leaves all four windows at zero, which is how the pinned client's own defaults
 // apply.
 func TestTUICOutboundKeepsTheLibraryWindowsWithNoPolicy(t *testing.T) {
-	quicOptions := outboundQUICOptions(context.Background(), option.TUICOutboundOptions{}, 0, 0, false)
+	quicOptions, err := buildOutboundQUICOptions(context.Background(), nil, option.TUICOutboundOptions{})
+	require.NoError(t, err)
 	require.Zero(t, quicOptions.InitialStreamReceiveWindow)
 	require.Zero(t, quicOptions.MaxStreamReceiveWindow)
 	require.Zero(t, quicOptions.InitialConnectionReceiveWindow)
@@ -58,8 +66,9 @@ func TestTUICOutboundKeepsTheLibraryWindowsWithNoPolicy(t *testing.T) {
 // numbers above are the numbers that reach quic.Config.
 func TestTheTUICPolicyReachesTheQUICConfig(t *testing.T) {
 	windows := quicpolicy.DefaultNetworkExtensionReceiveWindows()
-	quicOptions := outboundQUICOptions(quicpolicy.NewContext(context.Background(), windows),
-		option.TUICOutboundOptions{}, 0, 0, false)
+	quicOptions, err := buildOutboundQUICOptions(quicpolicy.NewContext(context.Background(), windows),
+		nil, option.TUICOutboundOptions{})
+	require.NoError(t, err)
 
 	quicConfig := &quic.Config{EnableDatagrams: true}
 	qtls.ApplyQUICOptions(quicConfig, quicOptions)

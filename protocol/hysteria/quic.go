@@ -13,13 +13,14 @@ import (
 
 func buildBaseQUICOptions(options option.QUICOptions) qtls.QUICOptions {
 	return qtls.QUICOptions{
-		IdleTimeout:             options.IdleTimeout.Build(),
-		KeepAlivePeriod:         options.KeepAlivePeriod.Build(),
-		StreamReceiveWindow:     options.StreamReceiveWindow.Value(),
-		ConnectionReceiveWindow: options.ConnectionReceiveWindow.Value(),
-		MaxConcurrentStreams:    options.MaxConcurrentStreams,
-		InitialPacketSize:       options.InitialPacketSize,
-		DisablePathMTUDiscovery: options.DisablePathMTUDiscovery,
+		IdleTimeout:              options.IdleTimeout.Build(),
+		KeepAlivePeriod:          options.KeepAlivePeriod.Build(),
+		StreamReceiveWindow:      options.StreamReceiveWindow.Value(),
+		ConnectionReceiveWindow:  options.ConnectionReceiveWindow.Value(),
+		MaxConcurrentStreams:     options.MaxConcurrentStreams,
+		InitialPacketSize:        options.InitialPacketSize,
+		InitialPacketSizeCeiling: options.InitialPacketSizeCeiling,
+		DisablePathMTUDiscovery:  options.DisablePathMTUDiscovery,
 	}
 }
 
@@ -58,6 +59,14 @@ func buildInboundQUICOptions(options option.HysteriaInboundOptions) (qtls.QUICOp
 	if !quicOptions.DisablePathMTUDiscovery {
 		quicOptions.DisablePathMTUDiscovery = options.DisableMTUDiscovery //nolint:staticcheck
 	}
+	// The inbound is a server, so there is no detour capacity to merge: its operator
+	// ceiling is the whole ceiling. Clamp the preference here exactly as the outbound
+	// does, so the QUICOptions handed to the service already state the final numbers.
+	sizing := dialer.ResolveQUICPacketSizing(quicOptions.InitialPacketSize,
+		quicOptions.InitialPacketSizeCeiling, dialer.PathCapacity{}, quicOptions.DisablePathMTUDiscovery)
+	quicOptions.InitialPacketSize = sizing.Initial
+	quicOptions.InitialPacketSizeCeiling = sizing.Ceiling
+	quicOptions.DisablePathMTUDiscovery = sizing.DisablePMTUD
 	return quicOptions, nil
 }
 
@@ -97,23 +106,13 @@ type outboundPacketSizing struct {
 // lower tunnel's own encapsulation framing are one fact for every protocol that puts a UDP
 // datagram inside a tunnel, and a second derivation here would be a second source of truth.
 //
-// ok=false (unknown path) preserves the previous behaviour exactly: the operator's values are
-// returned unchanged. A proven ceiling below QUIC's 1200-byte minimum is refused rather than
-// clamped, because no conforming Initial can be sent over such a path.
+// ok=false (unknown path) still applies the operator's own ceiling and clamps the preference to
+// it; with neither a path nor an operator ceiling the configured values are returned unchanged.
+// A proven ceiling below QUIC's 1200-byte minimum is refused rather than clamped, because no
+// conforming Initial can be sent over such a path.
 func outboundPathCapacity(ctx context.Context, detour string, configuredInitial, configuredCeiling int, userDisablePMTUD bool) (outboundPacketSizing, error) {
-	sizing := outboundPacketSizing{
-		Initial:           configuredInitial,
-		Ceiling:           configuredCeiling,
-		DisablePMTUD:      userDisablePMTUD,
-		ConfiguredInitial: configuredInitial,
-	}
 	capacity := dialer.DetourPathCapacity(ctx, detour)
 	quicPayloadCeiling, hasCeiling := capacity.QuicPayloadCeiling()
-	if !hasCeiling {
-		return sizing, nil
-	}
-	sizing.Capacity = capacity
-	sizing.Proven = true
 	// The PATH is judged, not the operator's preference:
 	//
 	//	ceiling < 1200   no conforming QUIC Initial fits, whatever was configured
@@ -125,7 +124,7 @@ func outboundPathCapacity(ctx context.Context, detour string, configuredInitial,
 	// rejection that was neither about the path nor about the value that caused it. ValidateQUICOptions
 	// now refuses a below-minimum initial where it is declared, so this branch can attribute what it
 	// actually observes.
-	if quicPayloadCeiling < dialer.MinimumQUICInitialPacketSize {
+	if hasCeiling && quicPayloadCeiling < dialer.MinimumQUICInitialPacketSize {
 		return outboundPacketSizing{}, E.New("hysteria: the lower tunnel (inner MTU ", capacity.InnerMTU,
 			", ", capacity.Family.String(),
 			") leaves ", quicPayloadCeiling, " bytes of UDP payload, which cannot carry a QUIC Initial ",
@@ -133,16 +132,17 @@ func outboundPathCapacity(ctx context.Context, detour string, configuredInitial,
 			"). This path cannot carry a standard QUIC handshake; configure a larger tunnel MTU or ",
 			"reach this server without this detour")
 	}
-	effectiveInitial := dialer.ClampToCeiling(configuredInitial, quicPayloadCeiling, true)
-	// The operator's own ceiling is the STRICTER statement when it is lower; a proven path capacity
-	// must never relax a bound the operator declared.
-	effectiveCeiling := int(quicPayloadCeiling)
-	if configuredCeiling != 0 && configuredCeiling < effectiveCeiling {
-		effectiveCeiling = configuredCeiling
+	resolved := dialer.ResolveQUICPacketSizing(configuredInitial, configuredCeiling, capacity, userDisablePMTUD)
+	sizing := outboundPacketSizing{
+		Initial:           resolved.Initial,
+		Ceiling:           resolved.Ceiling,
+		DisablePMTUD:      resolved.DisablePMTUD,
+		ConfiguredInitial: configuredInitial,
+		Proven:            resolved.Proven,
 	}
-	sizing.Initial = min(effectiveInitial, effectiveCeiling)
-	sizing.Ceiling = effectiveCeiling
-	sizing.DisablePMTUD = true
+	if resolved.Proven {
+		sizing.Capacity = capacity
+	}
 	return sizing, nil
 }
 

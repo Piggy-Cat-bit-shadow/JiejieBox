@@ -295,7 +295,14 @@ func measureTUICFirstDatagram(t *testing.T, initialPacketSize int) int {
 	qtls.ApplyQUICOptions(quicConfig, qtls.QUICOptions{InitialPacketSize: initialPacketSize})
 	require.False(t, quicConfig.ChromeParrot,
 		"the TUIC client never sets ChromeParrot; a config that has it would measure the wrong branch")
+	return measureTUICConfigFirstDatagram(t, quicConfig)
+}
 
+// measureTUICConfigFirstDatagram dials with an already built quic.Config and
+// returns the length of the first datagram that reached WriteTo. The config
+// must already have gone through qtls.ApplyQUICOptions.
+func measureTUICConfigFirstDatagram(t *testing.T, quicConfig *quic.Config) int {
+	t.Helper()
 	udpConn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	require.NoError(t, err)
 	defer udpConn.Close()
@@ -319,19 +326,21 @@ func measureTUICFirstDatagram(t *testing.T, initialPacketSize int) int {
 	select {
 	case <-recording.first:
 	case <-time.After(10 * time.Second):
-		t.Fatalf("no datagram reached Write within 10s (initial_packet_size=%d)", initialPacketSize)
+		t.Fatalf("no datagram reached Write within 10s (initial_packet_size=%d)",
+			quicConfig.InitialPacketSize)
 	}
 	cancel()
 	select {
 	case <-dialDone:
 	case <-time.After(10 * time.Second):
-		t.Fatalf("the dial goroutine did not exit after cancellation (initial_packet_size=%d)", initialPacketSize)
+		t.Fatalf("the dial goroutine did not exit after cancellation (initial_packet_size=%d)",
+			quicConfig.InitialPacketSize)
 	}
 
 	sizes := recording.snapshot()
 	require.NotEmpty(t, sizes)
 	t.Logf("measurement: initial_packet_size=%d -> first datagram = %d bytes; every datagram before "+
-		"the dial ended: %v", initialPacketSize, sizes[0], sizes)
+		"the dial ended: %v", quicConfig.InitialPacketSize, sizes[0], sizes)
 	return sizes[0]
 }
 

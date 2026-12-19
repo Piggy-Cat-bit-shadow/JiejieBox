@@ -302,3 +302,74 @@ func ClampToCeiling(configured int, ceiling uint32, hasCeiling bool) int {
 	}
 	return configured
 }
+
+// QUICPacketSizing is the resolved outer-QUIC packet sizing of a sing-quic
+// protocol outbound: the operator's preference and ceiling combined with any
+// proven detour path capacity.
+//
+// It exists so hysteria, hysteria2 and TUIC share ONE composition rule. The
+// operator's `initial_packet_size_ceiling` used to be omitted on the direct
+// path of hysteria2/TUIC (only the detour-derived value was forwarded), and a
+// detour plus an operator ceiling let whichever layer wrote last win. Both are
+// statements about the same connection and both must hold at once.
+type QUICPacketSizing struct {
+	// Initial is the first-flight preference handed to quic-go. It never
+	// exceeds Ceiling when a ceiling applies; the library may still replace it
+	// (ChromeParrot pins 1250 and the ceiling is applied afterwards).
+	Initial int
+	// Ceiling is the hard cap: the smaller non-zero value of the operator's
+	// ceiling and a proven detour path ceiling. Zero means no ceiling.
+	Ceiling int
+	// DisablePMTUD is the operator's policy OR-ed with "a detour proved a
+	// ceiling". An operator ceiling alone does not change the PMTUD policy:
+	// quic-go caps growth at the ceiling in any case, and the operator may
+	// legitimately want probing below it.
+	DisablePMTUD bool
+	// PathCapacity is the detour capacity that was consulted (zero when none).
+	PathCapacity PathCapacity
+	// Proven reports that a detour supplied a path ceiling.
+	Proven bool
+	// ConfiguredInitial is the operator's value before any clamp, for logging.
+	ConfiguredInitial int
+}
+
+// ResolveQUICPacketSizing combines the operator's packet options with a
+// detour's proven capacity. The numeric bounds of configuredInitial and
+// configuredCeiling are owned by the option layer (option.ValidateQUICOptions
+// in sing-box, qtls.ValidateQUICOptions in sing-quic) and must have been
+// checked before this function is called; this function only composes valid
+// statements.
+//
+// Semantics, stated once because the three protocols must not disagree:
+//
+//   - Ceiling is the smaller NON-ZERO of the operator's configured ceiling and
+//     the proven path ceiling. Zero means "unset"; an unknown path imposes no
+//     ceiling, and a configured ceiling is still honoured on a direct dial.
+//   - Initial is the operator's preference, clamped DOWN to the final ceiling;
+//     a preference of zero means "no preference", so the ceiling becomes the
+//     preference. With no ceiling at all the configured value is unchanged
+//     (zero lets quic-go pick its default / ChromeParrot's fingerprint size).
+//   - DisablePMTUD is the operator's flag OR "a path ceiling was proven". A
+//     configured ceiling is not itself a measurement and does not invent that
+//     flag.
+func ResolveQUICPacketSizing(configuredInitial, configuredCeiling int, pathCapacity PathCapacity, userDisablePMTUD bool) QUICPacketSizing {
+	sizing := QUICPacketSizing{
+		Initial:           configuredInitial,
+		Ceiling:           configuredCeiling,
+		DisablePMTUD:      userDisablePMTUD,
+		PathCapacity:      pathCapacity,
+		ConfiguredInitial: configuredInitial,
+	}
+	pathCeiling, hasPathCeiling := pathCapacity.QuicPayloadCeiling()
+	if hasPathCeiling {
+		sizing.Proven = true
+		if sizing.Ceiling == 0 || int(pathCeiling) < sizing.Ceiling {
+			sizing.Ceiling = int(pathCeiling)
+		}
+		sizing.DisablePMTUD = true
+	}
+	if sizing.Ceiling != 0 && (sizing.Initial <= 0 || sizing.Initial > sizing.Ceiling) {
+		sizing.Initial = sizing.Ceiling
+	}
+	return sizing
+}

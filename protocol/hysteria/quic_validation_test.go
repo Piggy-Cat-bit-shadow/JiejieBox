@@ -32,8 +32,10 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/sagernet/quic-go"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/option"
+	qtls "github.com/sagernet/sing-quic"
 
 	"github.com/stretchr/testify/require"
 )
@@ -186,6 +188,51 @@ func TestTheHysteriaConstructorsAcceptRepresentableQUICBounds(t *testing.T) {
 	inboundQUICOptions, err := buildInboundQUICOptions(inboundOptions)
 	require.NoError(t, err)
 	require.Equal(t, 1400, inboundQUICOptions.InitialPacketSize)
+	require.Equal(t, 1452, inboundQUICOptions.InitialPacketSizeCeiling)
 	require.EqualValues(t, 1024*1024, inboundQUICOptions.StreamReceiveWindow)
 	require.Equal(t, 256, inboundQUICOptions.MaxConcurrentStreams)
+}
+
+// The inbound had no detour to merge, but it was dropping the operator's
+// initial_packet_size_ceiling when it copied the base option set. Its ceiling
+// is now forwarded and the preference is clamped to it just like the outbound.
+func TestTheHysteriaInboundHonoursOperatorCeiling(t *testing.T) {
+	cases := []struct {
+		name         string
+		initial      int
+		ceiling      int
+		disablePMTUD bool
+		wantInitial  int
+		wantCeiling  int
+		wantPMTUD    bool
+	}{
+		{name: "zero keeps library defaults"},
+		{name: "ceiling supplies preference", ceiling: 1232, wantInitial: 1232, wantCeiling: 1232},
+		{name: "ceiling clamps higher preference", initial: 1400, ceiling: 1232, wantInitial: 1232, wantCeiling: 1232},
+		{name: "ceiling keeps lower preference", initial: 1200, ceiling: 1232, wantInitial: 1200, wantCeiling: 1232},
+		{name: "explicit higher ceiling", initial: 1232, ceiling: 1300, wantInitial: 1232, wantCeiling: 1300},
+		{name: "PMTUD policy is independent", initial: 1400, disablePMTUD: true, wantInitial: 1400, wantPMTUD: true},
+		{name: "ceiling and PMTUD policy coexist", initial: 1400, ceiling: 1232, disablePMTUD: true, wantInitial: 1232, wantCeiling: 1232, wantPMTUD: true},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			quicOptions, err := buildInboundQUICOptions(option.HysteriaInboundOptions{
+				QUICOptions: option.QUICOptions{
+					InitialPacketSize:        testCase.initial,
+					InitialPacketSizeCeiling: testCase.ceiling,
+					DisablePathMTUDiscovery:  testCase.disablePMTUD,
+				},
+			})
+			require.NoError(t, err)
+			require.Equal(t, testCase.wantInitial, quicOptions.InitialPacketSize)
+			require.Equal(t, testCase.wantCeiling, quicOptions.InitialPacketSizeCeiling)
+			require.Equal(t, testCase.wantPMTUD, quicOptions.DisablePathMTUDiscovery)
+
+			config := &quic.Config{}
+			qtls.ApplyQUICOptions(config, quicOptions)
+			require.EqualValues(t, testCase.wantInitial, config.InitialPacketSize)
+			require.EqualValues(t, testCase.wantCeiling, config.InitialPacketSizeCeiling)
+			require.Equal(t, testCase.wantPMTUD, config.DisablePathMTUDiscovery)
+		})
+	}
 }

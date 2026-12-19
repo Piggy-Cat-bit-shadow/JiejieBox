@@ -140,7 +140,13 @@ func TestTheHysteriaPathCeilingFollowsTheDetour(t *testing.T) {
 			name:              "the operator's ceiling now takes effect without a detour",
 			configuredInitial: 1400,
 			configuredCeiling: 1300,
-			wantInitial:       1400,
+			wantInitial:       1300,
+			wantCeiling:       1300,
+		},
+		{
+			name:              "the operator's ceiling supplies the preference without a detour",
+			configuredCeiling: 1300,
+			wantInitial:       1300,
 			wantCeiling:       1300,
 		},
 		{
