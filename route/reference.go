@@ -77,11 +77,21 @@ type ReferenceManager struct {
 	recheckTimer  *time.Timer
 	// recheckAt is the earliest of the two independent lanes below. Keeping them separate is what
 	// stops a pass's route deadline update from erasing the endpoint retry that pass just caused.
-	recheckAt         time.Time
-	routeRecheckAt    time.Time
+	recheckAt time.Time
+	// recheckTimerAt is the deadline this physical timer token was actually installed for. A pause
+	// event can invalidate an endpoint deadline without taking a clock-dependent reschedule path;
+	// the timer callback then sees timerAt != current recheckAt and re-arms instead of emitting.
+	recheckTimerAt time.Time
+	routeRecheckAt time.Time
+	// suspendRetryAt is the earliest valid per-endpoint retry (a compatibility summary for tests and
+	// logs). suspendRetries keeps every endpoint's own deadline so one endpoint succeeding cannot
+	// clear a different endpoint's still-outstanding retry.
 	suspendRetryAt    time.Time
-	suspendRetryEpoch uint64
+	suspendRetries    map[any]suspendRetryDeadline
 	recheckGeneration uint64
+	// suspendSatisfied remembers an endpoint-owned commit already accepted in this pause. A nil
+	// OnDemandSuspendSnapshot is then terminal instead of a still-connecting recheck request.
+	suspendSatisfied map[any]bool
 	// pausedAtLastPass is the device level the previous pass saw, and it exists for one log line: the
 	// exemption is granted without changing any verdict, so "the tunnel was kept" has no transition
 	// to hang the evidence on. It is only touched from the pass itself.
@@ -732,14 +742,16 @@ func (m *ReferenceManager) drainApply() {
 			stillPaused := stillValid()
 			if stillPaused {
 				if accepted {
-					m.clearSuspendRetry(now)
+					m.markSuspendSatisfied(decision.target.value, true)
+					m.clearSuspendRetry(decision.target.value, now)
 				} else if isSuspender && window > 0 {
 					// The endpoint may refuse because only ITS OWN packet-activity observation is still
 					// recent; the route ledger can therefore schedule no deadline for this tunnel. The
-					// endpoint retry is a separate lane under one physical timer, so the enclosing pass's
-					// later armRecheck(route deadline) cannot clear it. A wake clears this old-generation
-					// lane; a new pass takes a new epoch/snapshot; Close cancels both lanes.
-					m.armSuspendRetry(epoch, now.Add(window), now)
+					// endpoint retry is per owner in its own lane, so the enclosing pass's later
+					// armRecheck(route deadline) cannot clear it, and another endpoint's success removes
+					// only that endpoint's entry. A wake invalidates the old generation on this lane.
+					m.markSuspendSatisfied(decision.target.value, false)
+					m.armEndpointRetry(decision.target.value, epoch, now.Add(window), now)
 				}
 			}
 			m.pauseStateAccess.Unlock()
@@ -827,6 +839,9 @@ type idleTarget struct {
 
 func (m *ReferenceManager) applyKeepIdle(keepIdle map[any]bool, target idleTarget) {
 	keepIdle[target.value] = target.keep
+	if target.keep {
+		m.markSuspendSatisfied(target.value, false)
+	}
 	previous, tracked := m.keepIdle[target.value]
 	if tracked && previous == target.keep {
 		if target.devicePaused && !target.keep {
@@ -862,6 +877,19 @@ func (m *ReferenceManager) proposeOnDemandIdleSuspension(target idleTarget) {
 	}
 	snapshot := suspender.OnDemandSuspendSnapshot()
 	if snapshot == nil {
+		// A nil snapshot from an endpoint that has NOT already committed a suspend means the
+		// endpoint is still connecting/publishing its session. Keep eligibility under the same
+		// pause, without bypassing demand protection: retry after the idle window, and the next
+		// pass will take a fresh exact snapshot when the session exists.
+		if m.suspendWasSatisfied(target.value) || m.activity.window <= 0 {
+			return
+		}
+		now := m.clock()
+		m.pauseStateAccess.Lock()
+		if m.devicePaused.Load() && m.pauseEpoch.Load() == target.pauseEpoch {
+			m.armEndpointRetry(target.value, target.pauseEpoch, now.Add(m.activity.window), now)
+		}
+		m.pauseStateAccess.Unlock()
 		return
 	}
 	target.reassert = true
@@ -927,26 +955,51 @@ const recheckSlack = time.Millisecond
 // one. Without a deadline the exemption would become permanent, which is the battery regression the
 // audit's D-4 warning is about. So the exemption carries its own expiry, computed from the last
 // payload that earned it.
+type suspendRetryDeadline struct {
+	deadline time.Time
+	epoch    uint64
+}
+
+// refreshSuspendRetryLocked invalidates endpoint retry entries from a previous pause generation
+// and republishes the earliest still-valid one. The caller holds recheckAccess.
+func (m *ReferenceManager) refreshSuspendRetryLocked() {
+	currentEpoch := m.pauseEpoch.Load()
+	paused := m.devicePaused.Load()
+	var earliest time.Time
+	for owner, retry := range m.suspendRetries {
+		if !paused || retry.epoch != currentEpoch {
+			delete(m.suspendRetries, owner)
+			continue
+		}
+		if earliest.IsZero() || retry.deadline.Before(earliest) {
+			earliest = retry.deadline
+		}
+	}
+	m.suspendRetryAt = earliest
+}
+
 func (m *ReferenceManager) armRecheck(deadline time.Time) {
 	now := m.clock()
 	m.recheckAccess.Lock()
-	if !m.suspendRetryAt.IsZero() && (!m.devicePaused.Load() || m.suspendRetryEpoch != m.pauseEpoch.Load()) {
-		// The event that invalidated this lane has already emitted this update. Clearing here
-		// (instead of inside the synchronous pause callback) keeps that callback free of clock
-		// re-entry while still dropping the old generation's endpoint retry before its timer can win.
-		m.suspendRetryAt = time.Time{}
-		m.suspendRetryEpoch = 0
-	}
 	m.routeRecheckAt = deadline
 	m.rescheduleRecheckLocked(now)
 	m.recheckAccess.Unlock()
 }
 
-// armSuspendRetry records the recheck for an endpoint-owned proposal that refused while the pause
-// was still valid. The caller holds pauseStateAccess and has just validated epoch against that
-// boundary. The endpoint deadline is a separate lane: the route pass ending afterwards only
-// updates routeRecheckAt and cannot erase this retry.
+// armSuspendRetry records the recheck for one endpoint whose owned proposal refused while the
+// pause was still valid. The caller holds pauseStateAccess and has just validated epoch against
+// that boundary. Endpoint deadlines form their own lane: the route pass ending afterwards only
+// updates routeRecheckAt, and another endpoint's successful commit only removes its own entry.
+// armSuspendRetry is the ownership-free form kept for the timer-lane probes: it records a
+// retry for a synthetic pseudo-owner. Real endpoint proposals use armEndpointRetry so one
+// endpoint's successful commit cannot remove a peer's retry.
 func (m *ReferenceManager) armSuspendRetry(epoch uint64, deadline time.Time, now time.Time) {
+	m.armEndpointRetry(globalSuspendRetryOwner{}, epoch, deadline, now)
+}
+
+type globalSuspendRetryOwner struct{}
+
+func (m *ReferenceManager) armEndpointRetry(owner any, epoch uint64, deadline time.Time, now time.Time) {
 	if deadline.IsZero() {
 		return
 	}
@@ -955,26 +1008,47 @@ func (m *ReferenceManager) armSuspendRetry(epoch uint64, deadline time.Time, now
 		m.recheckAccess.Unlock()
 		return
 	}
-	if m.suspendRetryEpoch != epoch || m.suspendRetryAt.IsZero() || deadline.Before(m.suspendRetryAt) {
-		m.suspendRetryEpoch = epoch
-		m.suspendRetryAt = deadline
+	if m.suspendRetries == nil {
+		m.suspendRetries = make(map[any]suspendRetryDeadline)
 	}
+	if previous, exists := m.suspendRetries[owner]; !exists || previous.epoch != epoch || deadline.Before(previous.deadline) {
+		m.suspendRetries[owner] = suspendRetryDeadline{deadline: deadline, epoch: epoch}
+	}
+	m.refreshSuspendRetryLocked()
 	m.rescheduleRecheckLocked(now)
 	m.recheckAccess.Unlock()
 }
 
-// clearSuspendRetry drops an endpoint retry from an old pause generation. now is supplied by the
-// pause callback so the republished physical timer does not re-enter a test clock hook.
-func (m *ReferenceManager) clearSuspendRetry(now time.Time) {
+// clearSuspendRetry drops only this endpoint's retry. Another endpoint that refused in the same
+// pass retains its own deadline. A nil/zero owner clears no peer's obligation.
+func (m *ReferenceManager) clearSuspendRetry(owner any, now time.Time) {
 	m.recheckAccess.Lock()
-	if m.suspendRetryAt.IsZero() && m.suspendRetryEpoch == 0 {
-		m.recheckAccess.Unlock()
-		return
+	if previous, exists := m.suspendRetries[owner]; exists {
+		_ = previous
+		delete(m.suspendRetries, owner)
+		m.refreshSuspendRetryLocked()
+		m.rescheduleRecheckLocked(now)
 	}
-	m.suspendRetryAt = time.Time{}
-	m.suspendRetryEpoch = 0
-	m.rescheduleRecheckLocked(now)
 	m.recheckAccess.Unlock()
+}
+
+func (m *ReferenceManager) markSuspendSatisfied(owner any, satisfied bool) {
+	m.recheckAccess.Lock()
+	if satisfied {
+		if m.suspendSatisfied == nil {
+			m.suspendSatisfied = make(map[any]bool)
+		}
+		m.suspendSatisfied[owner] = true
+	} else {
+		delete(m.suspendSatisfied, owner)
+	}
+	m.recheckAccess.Unlock()
+}
+
+func (m *ReferenceManager) suspendWasSatisfied(owner any) bool {
+	m.recheckAccess.Lock()
+	defer m.recheckAccess.Unlock()
+	return m.suspendSatisfied[owner]
 }
 
 func earliestRecheckLocked(route, endpoint time.Time) time.Time {
@@ -994,6 +1068,8 @@ func (m *ReferenceManager) rescheduleRecheckLocked(now time.Time) {
 	}
 	m.recheckGeneration++
 	m.recheckTimer = nil
+	m.recheckTimerAt = time.Time{}
+	m.refreshSuspendRetryLocked()
 	m.recheckAt = earliestRecheckLocked(m.routeRecheckAt, m.suspendRetryAt)
 	if m.recheckAt.IsZero() || m.closed.Load() {
 		return
@@ -1003,29 +1079,46 @@ func (m *ReferenceManager) rescheduleRecheckLocked(now time.Time) {
 		delay = recheckSlack
 	}
 	generation := m.recheckGeneration
+	m.recheckTimerAt = m.recheckAt
 	m.recheckTimer = time.AfterFunc(delay, func() { m.onRecheck(generation) })
 }
 
-// onRecheck wakes the eligibility pass when its corresponding generation is still current. An
-// old timer that was replaced by an endpoint retry or a wake must not emit for the newer schedule.
+// onRecheck wakes the eligibility pass only when its generation is current and the physical
+// deadline it was installed for is still the earliest valid deadline. A pause event can invalidate
+// an endpoint lane without a clock-dependent reschedule: if the timer callback was already running
+// it notices the stale deadline here, re-arms for what remains, and emits nothing.
 func (m *ReferenceManager) onRecheck(generation uint64) {
 	if m.closed.Load() {
 		return
 	}
+	now := m.clock()
 	m.recheckAccess.Lock()
 	if generation != m.recheckGeneration {
 		m.recheckAccess.Unlock()
 		return
 	}
-	fired := m.recheckAt
+	scheduled := m.recheckTimerAt
 	m.recheckTimer = nil
-	if m.routeRecheckAt.Equal(fired) {
+	m.recheckTimerAt = time.Time{}
+	m.refreshSuspendRetryLocked()
+	next := earliestRecheckLocked(m.routeRecheckAt, m.suspendRetryAt)
+	if scheduled.IsZero() || !scheduled.Equal(next) {
+		m.recheckAt = next
+		if !next.IsZero() {
+			m.rescheduleRecheckLocked(now)
+		}
+		m.recheckAccess.Unlock()
+		return
+	}
+	if m.routeRecheckAt.Equal(scheduled) {
 		m.routeRecheckAt = time.Time{}
 	}
-	if !m.suspendRetryAt.IsZero() && m.suspendRetryAt.Equal(fired) {
-		m.suspendRetryAt = time.Time{}
-		m.suspendRetryEpoch = 0
+	for owner, retry := range m.suspendRetries {
+		if retry.deadline.Equal(scheduled) {
+			delete(m.suspendRetries, owner)
+		}
 	}
+	m.refreshSuspendRetryLocked()
 	m.recheckAt = earliestRecheckLocked(m.routeRecheckAt, m.suspendRetryAt)
 	m.recheckAccess.Unlock()
 	if m.subscriber == nil {
@@ -1045,8 +1138,10 @@ func (m *ReferenceManager) cancelRecheck() {
 	m.recheckGeneration++
 	m.routeRecheckAt = time.Time{}
 	m.suspendRetryAt = time.Time{}
-	m.suspendRetryEpoch = 0
+	m.suspendRetries = nil
+	m.suspendSatisfied = nil
 	m.recheckAt = time.Time{}
+	m.recheckTimerAt = time.Time{}
 	m.recheckAccess.Unlock()
 }
 
