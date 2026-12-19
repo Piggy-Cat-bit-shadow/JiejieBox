@@ -874,6 +874,9 @@ func (m *ReferenceManager) proposeOnDemandIdleSuspension(target idleTarget) {
 		snapshot, disposition = reporter.OnDemandSuspendState()
 		switch disposition {
 		case adapter.OnDemandSuspendInactive:
+			// Terminal for this endpoint's current generation. Drop only its own outstanding
+			// Connecting retry; a peer endpoint's retry in the same pause must remain.
+			m.clearSuspendRetry(target.value, m.clock())
 			return
 		case adapter.OnDemandSuspendConnecting:
 			connecting = true

@@ -693,7 +693,11 @@ func (c *Client) TrySuspendOnDemandIdle(snapshot any, window time.Duration, paus
 		return false
 	}
 	c.access.Lock()
-	if c.suspended || c.current != expected || expected.retiring {
+	if c.suspended || c.current != expected || expected.retiring || c.restarting || c.ctx.Err() != nil || !expected.loadState().ready {
+		// The captured pointer is not enough: configuration can be withdrawn (ready flips false),
+		// a network change can set restarting, or the client context can close before the queued
+		// proposal is committed. Revalidate the same state that made OnDemandSuspendState return
+		// Ready, inside this access boundary, or refuse without touching retirement.
 		c.access.Unlock()
 		return false
 	}
