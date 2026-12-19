@@ -25,7 +25,7 @@
 
 | 组合 ID | 计划攻击的交互/断言 | 状态 |
 |---|---|---|
-| `LIFE-01/R1-R3` | CloseAll × reload/stop/start：卡住 close traversal，替换 instance；request/opID 留捕获旧代，旧代资源完全退出，新代真实流量正常 | **PARTIAL（2026-12-19 新增运行）**：`daemon` 的 `TestCloseAllConnectionsDeliversToTheCapturedInstanceAcrossAReload`, `TestCloseAllConnectionsDoesNotRedirectAStoppedInstanceToTheReplacement`, `TestCloseAllConnectionsKeepsDeliveriesOnAStartedInstanceAcrossStopAndRestart` PASS（`pairwise-r1-r3.log`）；只验证 request/opID 留捕获旧代与别重定向，尚缺旧代资源完全退出、新代真实流量的全链路断言 |
+| `LIFE-01/R1-R3` | CloseAll × reload/stop/start：卡住 close traversal，替换 instance；request/opID 留捕获旧代，旧代资源完全退出，新代真实流量正常 | **PASS（主机范围）**：既有 3 条归属控制 PASS；新增 `TestG08CloseAllCapturedBeforeReloadStaysOnOldGenerationAndNewTrafficWorks`（`daemon/g08_closeall_reload_interleave_test.go`）同一次执行：A 有真实 TCP+UDP 流，捕获 A 后在其 connectionManager.CloseAll 处 block，changed profile reload 发布 B（A flows closed、B TCP/UDP 成功），再释放旧 CloseAll；断言 A 的 oomkiller requests=1、B=0、B 结束后继续 TCP。`-count=3` PASS（6.789s）。未跑 p2ios overlay accepted/executed 对照。 |
 | `RES-01/R1-pressure` | 完整 CloseAll × idle/cooldown × memory pressure；resourceguard shed / crisis executor 抢占，执行权/欠账/层真实命中/有界重复 | PARTIAL（仅上表单点） |
 | `RES-01/R1-R2` | idle/pool/explicit reclaim × deferred expansion/rebuild 的 acquire 前后/build 窗口 | PARTIAL（仅上表单点） |
 | `FLOW-02/R2-provider` | selector/provider publish × dial/ListenPacket/probe/并发 eviction；旧对象排队/拨号/持有流时发布新对象，lease 归属、最后退出清理、不套错代 | **PARTIAL**：Batch1 outbound 的 provider replace/build discard、old provider object drains、evict refusal、budget sweep PASS；尚无 ListenPacket/probe/并发全部组合 |
