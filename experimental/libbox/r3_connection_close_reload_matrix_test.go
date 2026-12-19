@@ -4,7 +4,11 @@ package libbox
 
 import (
 	"context"
+	"encoding/binary"
+	"fmt"
+	"io"
 	"net"
+	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -12,6 +16,8 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/daemon"
+	"github.com/sagernet/sing-box/include"
+	"github.com/sagernet/sing/service/filemanager"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 )
@@ -250,4 +256,64 @@ func TestBlockedOldSubscriptionAfterRealReloadCannotRollbackNewSnapshot(t *testi
 	_ = newTracked.Close()
 	_ = newApp.Close()
 	_ = newProxy.Close()
+}
+
+func TestSameBoxAfterCloseConnectionsCarriesBytesThroughRealSocksEntry(t *testing.T) {
+	echoListener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer echoListener.Close()
+	go func() {
+		for {
+			c, e := echoListener.Accept()
+			if e != nil {
+				return
+			}
+			go func(conn net.Conn) { defer conn.Close(); _, _ = io.Copy(conn, conn) }(c)
+		}
+	}()
+	reserve, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	socksPort := reserve.Addr().(*net.TCPAddr).Port
+	reserve.Close()
+	dir, err := os.MkdirTemp("", "libbox-socks-e2e-")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	ctx := filemanager.WithDefault(include.Context(context.Background()), dir, dir, -1, -1)
+	service := daemon.NewStartedService(daemon.ServiceOptions{Context: ctx})
+	t.Cleanup(service.Close)
+	config := fmt.Sprintf(`{"log":{"level":"error"},"inbounds":[{"type":"socks","tag":"socks-in","listen":"127.0.0.1","listen_port":%d}],"outbounds":[{"type":"direct","tag":"direct"}],"route":{"final":"direct"},"experimental":{"clash_api":{}}}`, socksPort)
+	require.NoError(t, service.StartOrReloadService(context.Background(), config, nil))
+	address := bridgeTestServer(t, func(server *grpc.Server) { daemon.RegisterStartedServiceServer(server, service) })
+	client := NewCommandClient(newPausingHandler(NewConnections()), CommandClientOptions{})
+	t.Cleanup(func() { _ = client.Disconnect() })
+	require.NoError(t, client.connect(dialTestServer(address)))
+	require.NoError(t, client.CloseConnections())
+
+	conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", socksPort))
+	require.NoError(t, err)
+	defer conn.Close()
+	_, err = conn.Write([]byte{5, 1, 0})
+	require.NoError(t, err)
+	greeting := make([]byte, 2)
+	_, err = io.ReadFull(conn, greeting)
+	require.NoError(t, err)
+	require.Equal(t, []byte{5, 0}, greeting)
+	echoPort := echoListener.Addr().(*net.TCPAddr).Port
+	request := []byte{5, 1, 0, 1, 127, 0, 0, 1, 0, 0}
+	binary.BigEndian.PutUint16(request[8:], uint16(echoPort))
+	_, err = conn.Write(request)
+	require.NoError(t, err)
+	response := make([]byte, 10)
+	_, err = io.ReadFull(conn, response)
+	require.NoError(t, err)
+	require.Equal(t, byte(0), response[1])
+	payload := []byte("real-byte-roundtrip-after-close")
+	_, err = conn.Write(payload)
+	require.NoError(t, err)
+	echoed := make([]byte, len(payload))
+	_, err = io.ReadFull(conn, echoed)
+	require.NoError(t, err)
+	require.Equal(t, payload, echoed)
+	require.GreaterOrEqual(t, service.Instance().TrafficManager().ConnectionsLen(), 1)
+	require.NotNil(t, service.Instance())
 }
