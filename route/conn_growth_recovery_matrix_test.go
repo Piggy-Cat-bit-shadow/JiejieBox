@@ -3,6 +3,7 @@ package route
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -30,7 +31,10 @@ func TestGrowthRefusedUnderPressureRecoveryInsideTheSameCopy(t *testing.T) {
 	payload := bytes.Repeat([]byte{0x4A}, payloadSize)
 	written := make(chan error, 1)
 	go func() {
-		_, err := conn.app.Write(payload)
+		n, err := conn.app.Write(payload)
+		if err == nil && n != len(payload) {
+			err = io.ErrShortWrite
+		}
 		written <- err
 	}()
 	drained := make(chan error, 1)
@@ -39,6 +43,10 @@ func TestGrowthRefusedUnderPressureRecoveryInsideTheSameCopy(t *testing.T) {
 		total := 0
 		for total < payloadSize {
 			n, err := conn.peer.Read(buffer)
+			if !bytes.Equal(buffer[:n], payload[total:total+n]) {
+				drained <- fmt.Errorf("payload mismatch at %d", total)
+				return
+			}
 			total += n
 			if err != nil {
 				drained <- fmt.Errorf("after %d bytes: %w", total, err)
@@ -71,6 +79,7 @@ func TestGrowthRefusedUnderPressureRecoveryInsideTheSameCopy(t *testing.T) {
 	}
 	require.True(t, conn.inbound.grownReads(),
 		"the same direction must grow after pressure returns and it re-asks at the next milestone")
+	require.Equal(t, 1, budget.Stats().InUse, "grown direction owns its permit before EOF")
 	// The upload copy is still waiting for more input. Give it EOF through the real TCP
 	// half-close so it returns and executes its normal growth-permit release path.
 	require.NoError(t, conn.app.(interface{ CloseWrite() error }).CloseWrite())
@@ -80,4 +89,8 @@ func TestGrowthRefusedUnderPressureRecoveryInsideTheSameCopy(t *testing.T) {
 	require.GreaterOrEqual(t, stats.Refused, uint64(1))
 	require.GreaterOrEqual(t, stats.Granted, uint64(1))
 	require.Zero(t, stats.DoubleReleases)
+	require.Equal(t, stats.Granted, stats.Released)
+	require.NoError(t, conn.peer.SetReadDeadline(time.Now().Add(time.Second)))
+	_, err := conn.peer.Read(make([]byte, 1))
+	require.ErrorIs(t, err, io.EOF)
 }
