@@ -209,7 +209,14 @@ type Client struct {
 	// under the same lock, so the client is the one that accepts a late success
 	// or closes it exactly once.
 	pending *clientOffer
-	closed  bool
+	// trial is the one established HTTP/3 recovery candidate that has not yet carried a real
+	// CONNECT. A completed QUIC handshake and the peer's HTTP/3 SETTINGS are preconditions, not
+	// proof that the candidate can replace the healthy fallback HTTP/2 session: c.session stays
+	// the carrier and keeps serving new demands until a CONNECT on this candidate is answered
+	// (promoteTrial). At most one candidate exists; its failure is returned/closed without
+	// touching the healthy HTTP/2 session.
+	trial  *clientTrial
+	closed bool
 	// dialSession is the constructor a pending offer runs. NewClient points it
 	// at connectSession; tests replace it to hold a dial open and decide its
 	// result without a real handshake. Production never reads it from outside
@@ -234,14 +241,26 @@ type clientOffer struct {
 	trace     *ClientTrace
 	traceCtx  context.Context
 	// previous is the healthy HTTP/2 session an HTTP/3 verification candidate is keeping. It stays
-	// the client's session while the candidate runs and keeps serving; only a candidate that is
-	// actually published retires it (publishOffer), so a failed candidate leaves the fallback
-	// carrier untouched. Nil for every ordinary creation.
+	// the client's session while the candidate runs and keeps serving; the candidate is installed
+	// only as an unverified trial, and only a real answered CONNECT promotes it and retires this
+	// session (promoteTrial). A failed candidate leaves the fallback carrier untouched. Nil for
+	// every ordinary creation.
 	previous *clientSession
 	// waiters counts the demands currently waiting on this creation. The count is maintained under
 	// the client lock that publishes/clears `pending`, so "the last waiter left" and "a new demand
 	// joined" cannot both win: see abandonOffer.
 	waiters atomic.Int32
+}
+
+// clientTrial is the single unverified HTTP/3 recovery candidate. session is a real established
+// session (QUIC handshake + HTTP/3 SETTINGS) that is NOT the carrier yet; previous is the healthy
+// fallback HTTP/2 session it is competing with. claimed is guarded by Client.access and says one
+// demand is currently proving the candidate with a real CONNECT; other demands keep riding
+// previous meanwhile.
+type clientTrial struct {
+	session  *clientSession
+	previous *clientSession
+	claimed  bool
 }
 
 // wait waits for the shared result or for THIS waiter's own cancellation. Both
@@ -453,7 +472,7 @@ func (c *Client) connectSession(ctx context.Context) (sessionConn, error) {
 	}
 	// keeping reports whether this creation is the HTTP/3 verification candidate that keeps a healthy
 	// HTTP/2 session. It decides the log line and the fallback below; the session itself is retired
-	// only if this candidate is actually published.
+	// only if a real CONNECT on this candidate is answered.
 	keeping := c.keptHTTP2Session() != nil
 	if c.cordonForGeneration(generation) {
 		// The first failure inside a cooldown window is a statement about the node and the network, not
@@ -799,9 +818,9 @@ func (c *Client) clearCordonLocked() {
 // recoverableFallbackSession reports whether a live session should open the demand's HTTP/3
 // verification candidate: the session came from the fallback, its carrier is healthy, and the
 // cooldown has expired. Retiring is NOT part of this decision: the session keeps serving while the
-// candidate runs, and a failed candidate hands it back to its demand. The candidate that is actually
-// published retires it at that point (publishOffer), which is the same boundary RetireSuspect uses:
-// no new stream attaches and the streams already on it finish.
+// candidate runs, and a failed candidate hands it back to its demand. Only a candidate that carries
+// an answered CONNECT is promoted and retires this session (promoteTrial), which is the same
+// boundary RetireSuspect uses: no new stream attaches and the streams already on it finish.
 func (c *Client) recoverableFallbackSession(session *clientSession) bool {
 	return c.quicFallback && session.fallbackH2 && !c.h3Cordoned()
 }
@@ -837,6 +856,169 @@ func (c *Client) handOffKeptHTTP2(ctx context.Context, trace *ClientTrace) (*cli
 	trace.sessionReused(ctx, session.carrier, c.server, session.opened)
 	callSessionHandedOffHook(session)
 	return session, true
+}
+
+// claimPublishedTrial turns an established recovery candidate into the reservation of this demand:
+// it marks the candidate claimed (one demand at a time proves it) and reserves the caller's stream
+// slot. It reports false when another demand already claimed the candidate, or when the candidate
+// stopped being usable (dead, old generation, or the HTTP/3 verdict was armed): every caller then
+// re-reads the client, which either reuses the healthy HTTP/2 carrier or discards the candidate.
+func (c *Client) claimPublishedTrial(session *clientSession) (*clientTrial, bool) {
+	c.access.Lock()
+	defer c.access.Unlock()
+	trial := c.trial
+	if trial == nil || trial.session != session || trial.claimed ||
+		session.generation != c.generation || !session.conn.alive() || c.h3Cordoned() {
+		return nil, false
+	}
+	trial.claimed = true
+	session.markActivity()
+	session.streams.Add(1)
+	return trial, true
+}
+
+// sessionIsTrialCandidate reports whether session is the client's current unverified recovery
+// candidate. A waiter that wakes on the candidate but cannot claim it (another demand is already
+// proving it, or it was rejected) re-examines the client instead of treating it as a carrier.
+func (c *Client) sessionIsTrialCandidate(session *clientSession) bool {
+	c.access.Lock()
+	defer c.access.Unlock()
+	return c.trial != nil && c.trial.session == session
+}
+
+// trialIs reports whether trial is still the client's unverified recovery candidate. It is false
+// once the candidate was promoted, adopted after the old carrier died, or discarded.
+func (c *Client) trialIs(trial *clientTrial) bool {
+	c.access.Lock()
+	defer c.access.Unlock()
+	return c.trial == trial
+}
+
+// sessionIs reports whether session is the client's current carrier.
+func (c *Client) sessionIs(session *clientSession) bool {
+	c.access.Lock()
+	defer c.access.Unlock()
+	return c.session == session
+}
+
+// unclaimTrial releases a claim without discarding the candidate: an outcome that says nothing
+// about the carrier (caller cancellation, a stream-level failure, a refused-before-processing
+// CONNECT) keeps the one established candidate for a later demand instead of paying for another
+// handshake.
+func (c *Client) unclaimTrial(trial *clientTrial) {
+	c.access.Lock()
+	if c.trial == trial {
+		trial.claimed = false
+	}
+	c.access.Unlock()
+}
+
+// discardTrial retires a candidate that failed at the carrier boundary. The healthy fallback
+// HTTP/2 session is untouched: it never stops taking new streams for a candidate that has not
+// carried a CONNECT. If the fallback HTTP/2 died meanwhile and the candidate was adopted as the
+// current carrier, the same failure retires that session from reuse instead. The candidate is
+// closed exactly once (clientSession.close is once-guarded).
+func (c *Client) discardTrial(trial *clientTrial, session *clientSession, reason string) {
+	c.access.Lock()
+	if c.trial == trial {
+		c.trial = nil
+		trial.claimed = false
+	}
+	// The fallback HTTP/2 may have died while the candidate was claimed; getSession then adopted
+	// the candidate as the current carrier. A carrier failure observed by the claimed CONNECT is
+	// still that session's failure, so retire it from reuse (its other streams, if any, drain).
+	if c.session == session && c.detachLocked(session) {
+		c.access.Unlock()
+		c.logger.DebugContext(c.ctx, "trusttunnel: retiring ", session.carrier, " session ", session.id,
+			" to ", c.server, " after its candidate CONNECT failed (", reason, ")")
+		session.drainIfUnused()
+		return
+	}
+	c.access.Unlock()
+	c.logger.DebugContext(c.ctx, "trusttunnel: discarding ", session.carrier, " recovery candidate ",
+		session.id, " to ", c.server, " (", reason, ")")
+	session.close()
+}
+
+// refuseTrial applies the protocol's authentication-refusal semantics to a candidate: the
+// credentials were refused, so both the candidate and the fallback session the same credentials
+// could not use are dropped. It is not a carrier verdict: no HTTP/3 cooldown is armed.
+func (c *Client) refuseTrial(trial *clientTrial, session *clientSession) {
+	c.access.Lock()
+	if c.trial == trial {
+		c.trial = nil
+		trial.claimed = false
+	}
+	previous := c.session
+	if previous == trial.previous || previous == session {
+		c.session = nil
+	}
+	c.access.Unlock()
+	session.close()
+	if previous != nil && previous != session {
+		previous.close()
+	}
+}
+
+// promoteTrial makes a recovery candidate the carrier after it actually carried a CONNECT (or an
+// answered _check). The healthy fallback HTTP/2 session it kept is detached at this point, not
+// earlier: its existing streams keep their owner and it closes when the last one returns.
+func (c *Client) promoteTrial(trial *clientTrial, session *clientSession) {
+	var retired *clientSession
+	promoted := false
+	c.access.Lock()
+	if c.trial == trial && trial.session == session && c.generation == session.generation &&
+		session.conn.alive() {
+		c.trial = nil
+		if previous := trial.previous; previous != nil && c.session == previous {
+			if c.detachLocked(previous) {
+				retired = previous
+			}
+		}
+		c.session = session
+		promoted = true
+	}
+	c.access.Unlock()
+	if retired != nil {
+		c.logger.DebugContext(c.ctx, "trusttunnel: retiring HTTP/2 session ", retired.id,
+			" to ", c.server, " after the HTTP/3 recovery candidate carried a CONNECT (streams=",
+			retired.streams.Load(), ")")
+		retired.drainIfUnused()
+	}
+	if promoted {
+		c.logger.DebugContext(c.ctx, "trusttunnel: ", session.carrier, " session to ", c.server,
+			" opened (id ", session.id, ", generation ", session.generation,
+			", after its recovery CONNECT was answered)")
+		c.watchIdle(session)
+	}
+}
+
+// finishCheckTrial classifies an explicit _check probe on the recovery candidate. A successful
+// _check is a real protocol answer and promotes the candidate; an authentication/status refusal
+// keeps its existing session-dropping meaning; any other probe failure discards only the candidate
+// (check itself armed the HTTP/3 cooldown) and the healthy HTTP/2 carrier keeps serving.
+func (c *Client) finishCheckTrial(ctx context.Context, trial *clientTrial, session *clientSession, err error) {
+	if err == nil {
+		c.promoteTrial(trial, session)
+		return
+	}
+	if ctx.Err() != nil {
+		c.unclaimTrial(trial)
+		return
+	}
+	if !c.trialIs(trial) {
+		// The candidate was adopted as the carrier while the probe ran; check applied the ordinary
+		// session-failure rules already.
+		return
+	}
+	var statusError *StatusError
+	if IsAuthenticationRequired(err) || errors.As(err, &statusError) {
+		// _check answered with a status: check tore the session down, matching the existing
+		// authentication/status semantics for the whole session.
+		c.refuseTrial(trial, session)
+		return
+	}
+	c.discardTrial(trial, session, "health check failed")
 }
 
 // detachLocked removes session from reuse and counts the retirement. The caller holds access; it is
@@ -904,7 +1086,7 @@ var errSessionCreationBudget = E.New("trusttunnel: session creation exceeded its
 var errOfferAbandoned = E.New("trusttunnel: session creation abandoned by its last waiter")
 
 // fallbackHTTP2Session marks a session that the HTTP/2 leg of a fallback produced. The marker is what
-// lets a later demand retire that session to retry HTTP/3 once the cooldown has expired; a plain
+// lets a later demand open the HTTP/3 verification trial while this session keeps serving; a plain
 // HTTP/2 configuration must never be treated that way.
 type fallbackHTTP2Session struct {
 	conn sessionConn
@@ -952,7 +1134,7 @@ func (c *Client) ListenPacket(ctx context.Context) (*PacketConn, error) {
 func (c *Client) Check(ctx context.Context) error {
 	trace := ContextClientTrace(ctx)
 	for attempt := 0; ; attempt++ {
-		session, _, err := c.getSession(ctx, trace)
+		session, _, trial, err := c.getSession(ctx, trace)
 		if err != nil {
 			return err
 		}
@@ -960,6 +1142,9 @@ func (c *Client) Check(ctx context.Context) error {
 		// _check carries no stream, so the slot getSession reserved for it goes back as soon as the
 		// probe has its answer: the carrier must be trimmable again after a check.
 		releaseSessionReservation(session)
+		if trial != nil {
+			c.finishCheckTrial(ctx, trial, session, err)
+		}
 		if errors.Is(err, errSessionRetired) && attempt < 3 {
 			continue
 		}
@@ -975,6 +1160,8 @@ func (c *Client) Reset() {
 	c.access.Lock()
 	session := c.session
 	c.session = nil
+	trial := c.trial
+	c.trial = nil
 	pending := c.discardPendingLocked()
 	// The verdict belongs to the network it was observed on, and the outbound calls Reset on a network
 	// change. Bumping the generation and clearing under this lock is what makes a late write from the
@@ -987,6 +1174,9 @@ func (c *Client) Reset() {
 	}
 	if session != nil {
 		session.close()
+	}
+	if trial != nil {
+		trial.session.close()
 	}
 }
 
@@ -1002,6 +1192,8 @@ func (c *Client) Close() error {
 	c.closed = true
 	session := c.session
 	c.session = nil
+	trial := c.trial
+	c.trial = nil
 	pending := c.discardPendingLocked()
 	c.access.Unlock()
 	if pending != nil && pending.cancel != nil {
@@ -1009,6 +1201,9 @@ func (c *Client) Close() error {
 	}
 	if session != nil {
 		session.close()
+	}
+	if trial != nil {
+		trial.session.close()
 	}
 	return nil
 }
@@ -1038,13 +1233,23 @@ func (c *Client) discardPendingLocked() *clientOffer {
 func (c *Client) CloseIdleConnections() {
 	c.access.Lock()
 	session := c.session
-	if session == nil || session.streams.Load() > 0 {
-		c.access.Unlock()
-		return
+	var toClose *clientSession
+	if session != nil && session.streams.Load() == 0 {
+		c.session = nil
+		toClose = session
 	}
-	c.session = nil
+	var trial *clientSession
+	if c.trial != nil && !c.trial.claimed && c.trial.session.streams.Load() == 0 {
+		trial = c.trial.session
+		c.trial = nil
+	}
 	c.access.Unlock()
-	session.close()
+	if trial != nil {
+		trial.close()
+	}
+	if toClose != nil {
+		toClose.close()
+	}
 }
 
 // RetireSuspect is the reuse boundary: no new stream attaches to the session
@@ -1124,61 +1329,161 @@ func (c *Client) openStream(ctx context.Context, trace *ClientTrace, authority s
 // releases it before returning. That single rule is what keeps a session that has been lent to a
 // caller from being judged idle and closed underneath it.
 func (c *Client) openStreamAttempt(ctx context.Context, trace *ClientTrace, authority string, userAgent string, withBody bool, attempt int) (session *clientSession, stream *rawStream, err error, retry bool) {
-	session, fresh, err := c.getSession(ctx, trace)
-	if err != nil {
-		return nil, nil, err, false
-	}
-	reservation := &streamReservation{session: session}
-	defer reservation.release()
-	if session.retiring.Load() {
-		// RetireSuspect removed the session between getSession and here;
-		// the next demand must open a fresh one.
-		if attempt < 3 {
-			return nil, nil, errSessionRetired, true
+	retriesLeft := 1
+	for {
+		var fresh bool
+		var trial *clientTrial
+		session, fresh, trial, err = c.getSession(ctx, trace)
+		if err != nil {
+			return nil, nil, err, false
 		}
-		return nil, nil, errSessionRetired, false
-	}
-	if !fresh && c.healthCheck && session.checkDue() {
-		err = c.check(ctx, trace, session)
-		if err != nil && errors.Is(err, errSessionRetired) && attempt < 3 {
+		reservation := &streamReservation{session: session}
+		if trial != nil {
+			// A trial candidate is a freshly created session, but it is NOT the carrier yet: the
+			// answer to this real CONNECT decides whether it may replace the healthy fallback
+			// HTTP/2 session it is keeping. The caller's slot is held on the candidate meanwhile.
+			stream, err = c.roundTrip(ctx, trace, reservation.consume(), authority, userAgent, withBody, false)
+			if err == nil {
+				c.promoteTrial(trial, session)
+				return session, stream, nil, false
+			}
+			if ctx.Err() != nil {
+				// The caller stopped waiting; that says nothing about the candidate. Leave the one
+				// established candidate available to a later demand instead of handshaking again.
+				c.unclaimTrial(trial)
+				return session, nil, err, false
+			}
+			if !c.trialIs(trial) {
+				// The fallback HTTP/2 died while this CONNECT ran and the candidate was adopted as
+				// the current carrier, or a lifecycle action discarded the candidate. In the
+				// adopted case roundTrip already applied the ordinary session-failure rules.
+				switch {
+				case c.sessionIs(session):
+					fresh = true
+				case errors.Is(err, errCarrierRetired):
+					// A concurrent liveness check or Reset discarded the candidate; the error is
+					// still a carrier-level one, so retry through the current state.
+					fresh = true
+				case ctx.Err() == nil && retryable(err) && c.keptHTTP2Session() != nil:
+					// The candidate disappeared while the CONNECT ran (a concurrent failure armed the
+					// cooldown, or Trim discarded it). The kept HTTP/2 carrier is still healthy and
+					// can carry the retry.
+					fresh = false
+				default:
+					return session, nil, err, false
+				}
+			} else {
+				var statusError *StatusError
+				switch {
+				case IsAuthenticationRequired(err) || (errors.As(err, &statusError) && statusError.refusesSession()):
+					// Credentials were refused: the protocol drops the session. The verdict is the
+					// credentials, not the UDP path, so HTTP/3 is not cordoned; the candidate and the
+					// HTTP/2 session the same credentials cannot use are both dropped.
+					c.refuseTrial(trial, session)
+					return session, nil, err, false
+				case errors.As(err, &statusError):
+					// The server answered this CONNECT: a target-side status is a verdict about the
+					// destination, not about HTTP/3. The candidate proved it carries CONNECTs.
+					c.promoteTrial(trial, session)
+					return session, nil, err, false
+				case errors.Is(err, errCarrierRetired):
+					// Corroborated carrier failure (establishment timeout, connection-level QUIC
+					// error): the cooldown was armed by the path that observed it. Close the failed
+					// candidate and retry on the untouched HTTP/2 carrier.
+					c.discardTrial(trial, session, "CONNECT failed on recovery candidate")
+					fresh = true
+				case errors.Is(err, errConnectEstablishTimeout):
+					// Uncorroborated timeout: the candidate is still alive, this demand simply got
+					// no answer. Keep it for another demand and report the timeout.
+					c.unclaimTrial(trial)
+					return session, nil, err, false
+				case quicStreamError != nil && quicStreamError(err):
+					// Stream-level failure: one CONNECT failed, the connection did not. Keep the
+					// candidate for a later demand instead of retiring healthy HTTP/2 or cordoning.
+					c.unclaimTrial(trial)
+					return session, nil, err, false
+				case refusedStreamError(err) || errors.Is(err, errSessionRetired):
+					// The peer guaranteed the CONNECT was not processed: retry it on the same
+					// candidate by handing the trial back to the next attempt.
+					c.unclaimTrial(trial)
+					if attempt < 3 {
+						return nil, nil, err, true
+					}
+					return session, nil, err, false
+				default:
+					// The candidate failed a real CONNECT without an explicit carrier verdict. It
+					// has not proven usable; close it, but do not cordon HTTP/3 or touch HTTP/2.
+					c.discardTrial(trial, session, "CONNECT failed on recovery candidate")
+					return session, nil, err, false
+				}
+			}
+		} else {
+			if session.retiring.Load() {
+				// RetireSuspect removed the session between getSession and here;
+				// the next demand must open a fresh one.
+				reservation.release()
+				if attempt < 3 {
+					return nil, nil, errSessionRetired, true
+				}
+				return nil, nil, errSessionRetired, false
+			}
+			if !fresh && c.healthCheck && session.checkDue() {
+				checkErr := c.check(ctx, trace, session)
+				if checkErr != nil && errors.Is(checkErr, errSessionRetired) && attempt < 3 {
+					reservation.release()
+					return nil, nil, checkErr, true
+				}
+				if checkErr != nil {
+					if ctx.Err() != nil || !retryable(checkErr) {
+						reservation.release()
+						return nil, nil, checkErr, false
+					}
+					c.logger.DebugContext(ctx, "trusttunnel: health check of session to ", c.server, " failed, reconnecting: ", checkErr)
+					reservation.release()
+					var nextTrial *clientTrial
+					session, fresh, nextTrial, err = c.getSession(ctx, trace)
+					if err != nil {
+						return nil, nil, err, false
+					}
+					reservation.session = session
+					if nextTrial != nil {
+						// The check removed the old carrier and getSession handed out the recovery
+						// candidate. Re-run this attempt through the trial path rather than sending
+						// its CONNECT without the trial verdict.
+						reservation.release()
+						if attempt < 3 {
+							return nil, nil, checkErr, true
+						}
+						return nil, nil, checkErr, false
+					}
+				}
+			}
+			stream, err = c.roundTrip(ctx, trace, reservation.consume(), authority, userAgent, withBody, !fresh)
+		}
+		if errors.Is(err, errSessionRetired) && attempt < 3 {
+			reservation.release()
 			return nil, nil, err, true
 		}
-		if err != nil {
-			if ctx.Err() != nil || !retryable(err) {
-				return nil, nil, err, false
-			}
-			c.logger.DebugContext(ctx, "trusttunnel: health check of session to ", c.server, " failed, reconnecting: ", err)
-			reservation.release()
-			session, fresh, err = c.getSession(ctx, trace)
-			if err != nil {
-				return nil, nil, err, false
-			}
-			reservation.session = session
+		// A fresh session whose CONNECT expired on the establishment budget is retried only when the
+		// timeout was corroborated and the session was retired: the retry then goes to a DIFFERENT
+		// carrier (HTTP/2 or a fresh session), and no business byte has been sent yet - only the
+		// CONNECT, which the caller has not received. An uncorroborated timeout is one slow target
+		// and is reported as such instead of paying the budget a second time.
+		if errors.Is(err, errConnectEstablishTimeout) && !errors.Is(err, errCarrierRetired) {
+			return session, stream, err, false
 		}
+		if err == nil || (fresh && !errors.Is(err, errCarrierRetired)) || ctx.Err() != nil || !retryable(err) {
+			return session, stream, err, false
+		}
+		if retriesLeft == 0 {
+			return session, stream, err, false
+		}
+		retriesLeft--
+		c.logger.DebugContext(ctx, "trusttunnel: CONNECT on session to ", c.server, " failed, reconnecting: ", err)
+		// The next iteration re-reads the client: it may hand the retry to the healthy kept HTTP/2
+		// session or to the remaining recovery candidate, without repeating the failed CONNECT on a
+		// carrier that was just retired.
 	}
-	stream, err = c.roundTrip(ctx, trace, reservation.consume(), authority, userAgent, withBody, !fresh)
-	if errors.Is(err, errSessionRetired) && attempt < 3 {
-		return nil, nil, err, true
-	}
-	// A fresh session whose CONNECT expired on the establishment budget is retried only when the
-	// timeout was corroborated and the session was retired: the retry then goes to a DIFFERENT
-	// carrier (HTTP/2 or a fresh session), and no business byte has been sent yet - only the
-	// CONNECT, which the caller has not received. An uncorroborated timeout is one slow target
-	// and is reported as such instead of paying the budget a second time.
-	if errors.Is(err, errConnectEstablishTimeout) && !errors.Is(err, errCarrierRetired) {
-		return session, stream, err, false
-	}
-	if err == nil || (fresh && !errors.Is(err, errCarrierRetired)) || ctx.Err() != nil || !retryable(err) {
-		return session, stream, err, false
-	}
-	c.logger.DebugContext(ctx, "trusttunnel: CONNECT on session to ", c.server, " failed, reconnecting: ", err)
-	session, _, err = c.getSession(ctx, trace)
-	if err != nil {
-		return nil, nil, err, false
-	}
-	reservation.session = session
-	stream, err = c.roundTrip(ctx, trace, reservation.consume(), authority, userAgent, withBody, false)
-	return session, stream, err, false
 }
 
 // errSessionRetired reports a CONNECT that lost the race with RetireSuspect: the
@@ -1413,7 +1718,9 @@ func retryable(err error) bool {
 
 // getSession returns the live session, joining the shared creation in flight or
 // starting one when there is none. fresh reports that this call started the
-// creation that produced the session.
+// creation that produced the session. trial is non-nil when the returned session is the
+// established-but-unproven HTTP/3 recovery candidate that this demand has claimed: the caller
+// must send its real CONNECT on it and report the outcome through promoteTrial/discardTrial.
 //
 // The waiter's ctx only ever bounds this caller's wait: it cannot cancel a dial
 // that other callers (or a later demand) can still use. The creation itself is
@@ -1421,12 +1728,59 @@ func retryable(err error) bool {
 // waiter leaves: a creation nobody is waiting for has no consumer, and holding
 // its socket and admission permit until the budget expires would be a leak with
 // no owner. Close and Reset cancel it explicitly.
-func (c *Client) getSession(ctx context.Context, trace *ClientTrace) (*clientSession, bool, error) {
+func (c *Client) getSession(ctx context.Context, trace *ClientTrace) (*clientSession, bool, *clientTrial, error) {
 	for {
 		c.access.Lock()
 		if c.closed {
 			c.access.Unlock()
-			return nil, false, net.ErrClosed
+			return nil, false, nil, net.ErrClosed
+		}
+		// Reconcile the one unverified recovery candidate. It never replaces a healthy fallback
+		// HTTP/2 session by itself: only an answered CONNECT promotes it (promoteTrial), or the
+		// loss of the old carrier makes it the only session this client still has (adopt below).
+		if trial := c.trial; trial != nil {
+			discard := trial.session.generation != c.generation || !trial.session.conn.alive() || c.h3Cordoned()
+			var lostPrevious *clientSession
+			if !discard {
+				healthyPrevious := trial.previous != nil && c.session == trial.previous &&
+					!trial.previous.retiring.Load() && trial.previous.conn.alive()
+				if !healthyPrevious {
+					switch c.session {
+					case nil:
+						// No carrier exists to protect: the candidate is the only live session.
+					case trial.previous:
+						// The old fallback carrier died while the candidate waited. Release it and
+						// adopt the candidate as the only live carrier; there is nothing healthy left
+						// for the trial to displace.
+						lostPrevious = c.session
+						c.session = nil
+					default:
+						// A different session is already the current carrier; this candidate is obsolete.
+						discard = true
+					}
+					if !discard {
+						c.trial = nil
+						c.session = trial.session
+						c.access.Unlock()
+						if lostPrevious != nil {
+							lostPrevious.close()
+						}
+						c.logger.DebugContext(ctx, "trusttunnel: ", trial.session.carrier, " recovery candidate ",
+							trial.session.id, " to ", c.server, " adopted as the carrier after the HTTP/2 session ended")
+						c.watchIdle(trial.session)
+						continue
+					}
+				}
+			}
+			if discard {
+				c.trial = nil
+				candidate := trial.session
+				c.access.Unlock()
+				c.logger.DebugContext(ctx, "trusttunnel: discarding ", candidate.carrier,
+					" recovery candidate ", candidate.id, " to ", c.server)
+				candidate.close()
+				continue
+			}
 		}
 		// kept is the healthy HTTP/2 session this demand's HTTP/3 verification candidate keeps. A
 		// candidate is opened only when nothing else is creating; every other demand reuses the
@@ -1446,14 +1800,27 @@ func (c *Client) getSession(ctx context.Context, trace *ClientTrace) (*clientSes
 					session.drainIfUnused()
 					continue
 				}
-				if c.recoverableFallbackSession(session) && c.pending == nil {
+				if trial := c.trial; trial != nil {
+					// A candidate is already established over this healthy carrier. One demand at a
+					// time proves it with a real CONNECT; every other demand rides the kept session.
+					if trial.previous == session && !trial.claimed {
+						trial.claimed = true
+						trial.session.markActivity()
+						trial.session.streams.Add(1)
+						c.access.Unlock()
+						trace.sessionReused(ctx, trial.session.carrier, c.server, trial.session.opened)
+						callSessionHandedOffHook(trial.session)
+						return trial.session, true, trial, nil
+					}
+				} else if c.recoverableFallbackSession(session) && c.pending == nil {
 					// The HTTP/3 cooldown is over on a session the fallback produced. THIS demand
 					// opens the one bounded HTTP/3 verification candidate, and the healthy HTTP/2
-					// session stays the carrier: it is retired only when the candidate is actually
-					// published, and a failed candidate leaves this demand on it. Demand-driven: no
-					// timer and no probe traffic of its own.
+					// session stays the carrier: the candidate is only a trial until it carries a
+					// real CONNECT, and a failed candidate leaves this demand on it. Demand-driven:
+					// no timer and no probe traffic of its own.
 					kept = session
-				} else {
+				}
+				if kept == nil {
 					session.markActivity()
 					// Reserve the caller's stream slot while the client lock is still held. Everything that
 					// decides "this carrier is unused" - CloseIdleConnections, retireSession's drainIfUnused,
@@ -1466,7 +1833,7 @@ func (c *Client) getSession(ctx context.Context, trace *ClientTrace) (*clientSes
 					// quic_fallback_to_h2 client that fell back is carrying this request on HTTP/2.
 					trace.sessionReused(ctx, session.carrier, c.server, session.opened)
 					callSessionHandedOffHook(session)
-					return session, false, nil
+					return session, false, nil, nil
 				}
 			} else {
 				c.session = nil
@@ -1488,11 +1855,21 @@ func (c *Client) getSession(ctx context.Context, trace *ClientTrace) (*clientSes
 					// armed the cooldown, so a creation now goes straight to HTTP/2.
 					continue
 				}
-				return nil, false, err
+				return nil, false, nil, err
 			}
 			pending.waiters.Add(-1)
 			if testHookAfterPendingSessionWait != nil {
 				testHookAfterPendingSessionWait(session)
+			}
+			if claimed, ok := c.claimPublishedTrial(session); ok {
+				trace.sessionReused(ctx, session.carrier, c.server, session.opened)
+				callSessionHandedOffHook(session)
+				return session, true, claimed, nil
+			}
+			if c.sessionIsTrialCandidate(session) {
+				// Another demand claimed the candidate or it was rejected; re-read the client,
+				// which either reuses the healthy HTTP/2 carrier or discards the candidate.
+				continue
 			}
 			if c.rejectPublishedSession(session) {
 				continue
@@ -1504,7 +1881,7 @@ func (c *Client) getSession(ctx context.Context, trace *ClientTrace) (*clientSes
 			}
 			trace.sessionReused(ctx, session.carrier, c.server, session.opened)
 			callSessionHandedOffHook(session)
-			return session, false, nil
+			return session, false, nil, nil
 		}
 		// The offer keeps the caller's context VALUES but not its cancellation:
 		// an acquisition marker (resourceguard.HeldPermit) or a traffic class
@@ -1532,7 +1909,7 @@ func (c *Client) getSession(ctx context.Context, trace *ClientTrace) (*clientSes
 				// The candidate failed. The HTTP/2 session it kept was never detached, so this demand
 				// continues on the same carrier instead of paying for a second session or failing.
 				if handedOff, ok := c.handOffKeptHTTP2(ctx, trace); ok {
-					return handedOff, false, nil
+					return handedOff, false, nil, nil
 				}
 			}
 			if errors.Is(err, errKeepHTTP2Session) {
@@ -1540,11 +1917,18 @@ func (c *Client) getSession(ctx context.Context, trace *ClientTrace) (*clientSes
 				// armed, so it goes straight to HTTP/2.
 				continue
 			}
-			return nil, false, err
+			return nil, false, nil, err
 		}
 		pending.waiters.Add(-1)
 		if testHookAfterPendingSessionWait != nil {
 			testHookAfterPendingSessionWait(session)
+		}
+		if claimed, ok := c.claimPublishedTrial(session); ok {
+			callSessionHandedOffHook(session)
+			return session, true, claimed, nil
+		}
+		if c.sessionIsTrialCandidate(session) {
+			continue
 		}
 		if c.rejectPublishedSession(session) {
 			continue
@@ -1553,7 +1937,7 @@ func (c *Client) getSession(ctx context.Context, trace *ClientTrace) (*clientSes
 			continue
 		}
 		callSessionHandedOffHook(session)
-		return session, true, nil
+		return session, true, nil, nil
 	}
 }
 
@@ -1651,6 +2035,7 @@ func (c *Client) publishOffer(pending *clientOffer, conn sessionConn, err error)
 	}
 	var session *clientSession
 	var retired *clientSession
+	var trial *clientTrial
 	if err == nil {
 		session = newClientSession(c.ctx, conn)
 		session.id = c.nextSessionID.Add(1)
@@ -1671,18 +2056,27 @@ func (c *Client) publishOffer(pending *clientOffer, conn sessionConn, err error)
 	case err != nil:
 		pending.err = E.Cause(err, "trusttunnel: open session to ", c.server)
 	default:
-		// A verification candidate was published: the healthy HTTP/2 session it kept stops taking new
-		// streams NOW, after the candidate proved HTTP/3 works. Its streams keep their owner and it
-		// closes when the last one returns - the same boundary RetireSuspect uses. A failed candidate
-		// never reaches this branch, so it leaves the fallback carrier untouched.
-		if previous := pending.previous; previous != nil && c.session == previous {
-			if c.detachLocked(previous) {
-				retired = previous
-			}
-		}
 		session.generation = c.generation
 		pending.session = session
-		c.session = session
+		previous := pending.previous
+		if previous != nil && c.session == previous && !previous.retiring.Load() && previous.conn.alive() &&
+			c.trial == nil {
+			// QUIC handshake + HTTP/3 SETTINGS established a candidate, not a proven carrier. Keep
+			// the healthy fallback HTTP/2 session as c.session and let the candidate be tried by
+			// one real CONNECT. Only an answered CONNECT promotes it (promoteTrial); a failed
+			// candidate is closed without ever retiring the HTTP/2 session it was keeping.
+			trial = &clientTrial{session: session, previous: previous}
+			c.trial = trial
+		} else {
+			// An ordinary creation, or a candidate whose kept HTTP/2 session is already gone or
+			// replaced: there is no healthy carrier left to protect, so publish normally.
+			if previous != nil && c.session == previous {
+				if c.detachLocked(previous) {
+					retired = previous
+				}
+			}
+			c.session = session
+		}
 	}
 	if c.pending == pending {
 		c.pending = nil
@@ -1691,7 +2085,7 @@ func (c *Client) publishOffer(pending *clientOffer, conn sessionConn, err error)
 	c.access.Unlock()
 	if retired != nil {
 		c.logger.DebugContext(pending.traceCtx, "trusttunnel: retiring HTTP/2 session ", retired.id,
-			" to ", c.server, " after the HTTP/3 verification candidate was published (streams=",
+			" to ", c.server, " after the recovery candidate replaced it (streams=",
 			retired.streams.Load(), ")")
 		retired.drainIfUnused()
 	}
@@ -1709,6 +2103,13 @@ func (c *Client) publishOffer(pending *clientOffer, conn sessionConn, err error)
 		return
 	}
 	if session == nil {
+		return
+	}
+	if trial != nil {
+		c.logger.DebugContext(pending.traceCtx, "trusttunnel: ", session.carrier, " recovery candidate to ", c.server,
+			" established (id ", session.id, ", generation ", session.generation,
+			"); keeping HTTP/2 session ", trial.previous.id, " until a CONNECT is answered")
+		c.watchIdle(session)
 		return
 	}
 	if session.fallbackH2 {
@@ -1731,9 +2132,7 @@ func (c *Client) publishOffer(pending *clientOffer, conn sessionConn, err error)
 		c.logger.DebugContext(pending.traceCtx, "trusttunnel: ", carrier, " session to ", c.server,
 			" opened (id ", session.id, ", generation ", session.generation, ")")
 	}
-	if c.idleTimeout > 0 {
-		go c.idleWatcher(session)
-	}
+	c.watchIdle(session)
 }
 
 func (c *Client) teardown(session *clientSession) {
@@ -1743,6 +2142,16 @@ func (c *Client) teardown(session *clientSession) {
 	}
 	c.access.Unlock()
 	session.close()
+}
+
+// watchIdle starts the one idle watcher of a session. A recovery candidate gets its watcher at
+// establishment (so an unclaimed candidate cannot outlive IdleTimeout) and keeps that same watcher
+// across adoption/promotion.
+func (c *Client) watchIdle(session *clientSession) {
+	if c.idleTimeout <= 0 {
+		return
+	}
+	session.watchOnce.Do(func() { go c.idleWatcher(session) })
 }
 
 // idleWatcher closes the session after idleTimeout without activity and without
@@ -1762,6 +2171,11 @@ func (c *Client) idleWatcher(session *clientSession) {
 			idleFor := time.Duration(time.Now().UnixNano() - session.activity.Load())
 			if idleFor >= c.idleTimeout {
 				c.logger.DebugContext(c.ctx, "trusttunnel: closing session to ", c.server, " after ", idleFor.Round(time.Second), " idle")
+				c.access.Lock()
+				if c.trial != nil && c.trial.session == session {
+					c.trial = nil
+				}
+				c.access.Unlock()
 				c.teardown(session)
 				return
 			}
@@ -1836,10 +2250,13 @@ type clientSession struct {
 	// retiring marks a session removed by RetireSuspect: no new stream attaches
 	// to it, and it closes when its last stream returns.
 	retiring atomic.Bool
-	// fallbackH2 marks a session the HTTP/2 leg of a fallback produced. A later demand retires it
-	// once the HTTP/3 cooldown has expired, so the recovery probe is driven by real traffic.
+	// fallbackH2 marks a session the HTTP/2 leg of a fallback produced. Once the HTTP/3 cooldown has
+	// expired a later demand opens the recovery trial while this session keeps serving, so the probe
+	// is driven by real traffic.
 	fallbackH2 bool
 	drainOnce  sync.Once
+	// watchOnce guards the session's single idle watcher across trial -> carrier transitions.
+	watchOnce sync.Once
 	// onClose reports the completed release to the client's residency ledger.
 	onClose func(wasDraining bool)
 }

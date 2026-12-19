@@ -49,6 +49,7 @@ func (c *Client) ResidencyLedger() adapter.ResidencyLedger {
 	c.access.Lock()
 	pending := c.pending != nil
 	session := c.session
+	trial := c.trial
 	c.access.Unlock()
 
 	var ledger adapter.ResidencyLedger
@@ -61,6 +62,15 @@ func (c *Client) ResidencyLedger() adapter.ResidencyLedger {
 			ledger.Active = 1
 		} else {
 			ledger.Idle = 1
+		}
+	}
+	if trial != nil {
+		// The unverified recovery candidate is a real, live session with its own socket until it is
+		// promoted or closed; the ledger is exact, so it is counted alongside the carrier it keeps.
+		if trial.session.streams.Load() > 0 {
+			ledger.Active++
+		} else {
+			ledger.Idle++
 		}
 	}
 	if draining := c.residency.draining.Load(); draining > 0 {
