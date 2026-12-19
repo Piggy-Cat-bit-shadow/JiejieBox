@@ -233,6 +233,52 @@ func fakeRuntimeForTest(label string, client *fakeClient) *transportRuntime {
 	return &transportRuntime{label: label, transport: mieruTransport{tcp: true}, client: client}
 }
 
+// earlyHandshakeTestConn models the SDK EarlyConn returned by handshake_mode
+// no_wait: DialContext has succeeded, but the SOCKS5 exchange has not run.
+type earlyHandshakeTestConn struct {
+	*closeTrackingConn
+}
+
+func (c *earlyHandshakeTestConn) NeedHandshake() bool { return true }
+
+// TestFallbackRejectsUnverifiedEarlyConnection covers the state-machine
+// backstop for handshake_mode no_wait. Configuration validation rejects that
+// combination, but a runtime handed an EarlyConn must still never let the
+// selector record a transport success before the handshake completed: the
+// connection is closed and classified as a local configuration failure, and
+// the primary preference/cooldown state stays untouched.
+func TestFallbackRejectsUnverifiedEarlyConnection(t *testing.T) {
+	clientConn, serverConn := net.Pipe()
+	defer serverConn.Close()
+	var closed atomic.Int32
+	primary := &fakeClient{dialFunc: func(context.Context, net.Addr) (net.Conn, error) {
+		return &earlyHandshakeTestConn{closeTrackingConn: &closeTrackingConn{Conn: clientConn, closed: &closed}}, nil
+	}}
+	secondary := &fakeClient{dialFunc: func(context.Context, net.Addr) (net.Conn, error) {
+		t.Fatal("an unverified early connection must not trigger a fallback attempt")
+		return nil, nil
+	}}
+	selector := newFallbackSelector(1)
+	outboundInstance := &Outbound{logger: nopLogger(), generation: 1}
+	spec, err := toNetAddrSpec(M.ParseSocksaddr("192.0.2.64:80"), N.NetworkTCP)
+	require.NoError(t, err)
+
+	conn, err := outboundInstance.dialWithFallback(context.Background(), spec,
+		fakeRuntimeForTest("primary", primary), fakeRuntimeForTest("secondary", secondary), selector, 1)
+	require.Nil(t, conn)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "early connection before its handshake completed")
+	require.Equal(t, int32(1), closed.Load(), "the unverified early connection must be closed")
+	require.Equal(t, 1, primary.dials)
+	require.Zero(t, secondary.dials)
+
+	snapshot := selector.snapshot()
+	require.Equal(t, fallbackPrimary, snapshot.Preferred)
+	require.Zero(t, snapshot.PrimaryFailure)
+	require.Zero(t, snapshot.SecondaryWins)
+	require.False(t, snapshot.Probing)
+}
+
 func TestFallbackTargetRefusalDoesNotTrySecondary(t *testing.T) {
 	primary := &fakeClient{dialFunc: func(context.Context, net.Addr) (net.Conn, error) {
 		return nil, errors.New("server returned socks5 error code 1")

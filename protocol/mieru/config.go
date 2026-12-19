@@ -104,9 +104,8 @@ func resolveFallbackOptions(options option.MieruOutboundOptions) (option.MieruOu
 	if secondaryTransport.tcp == primaryTransport.tcp && secondaryTransport.udp == primaryTransport.udp {
 		return option.MieruOutboundOptions{}, false, fmt.Errorf("mieru: fallback.transport must differ from the primary transport %q", primaryTransport.String())
 	}
-	switch normalizeEnum(options.HandshakeMode) {
-	case "NO_WAIT", "NOWAIT":
-		return option.MieruOutboundOptions{}, false, fmt.Errorf("mieru: fallback is not supported with handshake_mode \"no_wait\"; use default or standard")
+	if _, err := resolveHandshakeMode(options); err != nil {
+		return option.MieruOutboundOptions{}, false, err
 	}
 
 	secondary := options
@@ -196,6 +195,25 @@ func parseHandshakeMode(value string) (*mierupb.HandshakeMode, error) {
 		return nil, fmt.Errorf("mieru: handshake_mode must be default, standard or no_wait, got %q", value)
 	}
 	return mode.Enum(), nil
+}
+
+// resolveHandshakeMode parses the handshake mode and enforces the fields that
+// depend on other options. Fallback requires a connection whose SOCKS5
+// handshake is complete when DialContext returns; no_wait returns an EarlyConn
+// whose handshake only runs on the first write, so recording that dial as a
+// successful fallback attempt would publish unproven transport health.
+// Parsing through parseHandshakeMode is what makes every accepted spelling
+// (case and hyphen/underscore aliases included) follow the same rule.
+func resolveHandshakeMode(options option.MieruOutboundOptions) (*mierupb.HandshakeMode, error) {
+	mode, err := parseHandshakeMode(options.HandshakeMode)
+	if err != nil {
+		return nil, err
+	}
+	if mode != nil && *mode == mierupb.HandshakeMode_HANDSHAKE_NO_WAIT &&
+		options.Fallback != nil && options.Fallback.Enabled {
+		return nil, fmt.Errorf("mieru: fallback is not supported with handshake_mode \"no_wait\"; use default or standard")
+	}
+	return mode, nil
 }
 
 func normalizeEnum(value string) string {
@@ -303,7 +321,7 @@ func buildClientConfig(options option.MieruOutboundOptions, dialer apicommon.Dia
 	if err != nil {
 		return nil, err
 	}
-	handshakeMode, err := parseHandshakeMode(options.HandshakeMode)
+	handshakeMode, err := resolveHandshakeMode(options)
 	if err != nil {
 		return nil, err
 	}

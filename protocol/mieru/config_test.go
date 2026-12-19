@@ -1,8 +1,10 @@
 package mieru
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -147,6 +149,116 @@ func TestResolveFallbackOptionsRangeOnlyWithExplicitPort(t *testing.T) {
 	require.True(t, enabled)
 	require.Equal(t, uint16(9000), secondary.ServerPort)
 	require.Nil(t, secondary.ServerPortRanges, "the fallback endpoint is one port, not a second range")
+}
+
+func TestResolveFallbackOptionsRejectsAllNoWaitSpellings(t *testing.T) {
+	aliases := []string{
+		"no_wait", "NO_WAIT", "No_Wait",
+		"no-wait", "NO-WAIT", "No-Wait",
+		"nowait", "NOWAIT", "NoWait",
+		"HANDSHAKE_NO_WAIT", "handshake_no_wait", "Handshake-No-Wait",
+		" handshake_no_wait ",
+	}
+	for _, alias := range aliases {
+		t.Run(alias, func(t *testing.T) {
+			options := validOutboundOptions()
+			options.HandshakeMode = alias
+			options.Fallback = &option.MieruFallbackOptions{Enabled: true, Transport: "udp"}
+			secondary, enabled, err := resolveFallbackOptions(options)
+			require.Error(t, err)
+			require.False(t, enabled)
+			require.Equal(t, option.MieruOutboundOptions{}, secondary)
+			require.Contains(t, err.Error(), "fallback is not supported with handshake_mode")
+		})
+	}
+}
+
+func TestResolveFallbackOptionsRejectsUnknownHandshakeMode(t *testing.T) {
+	options := validOutboundOptions()
+	options.HandshakeMode = "not-a-mode"
+	options.Fallback = &option.MieruFallbackOptions{Enabled: true, Transport: "udp"}
+	_, enabled, err := resolveFallbackOptions(options)
+	require.Error(t, err)
+	require.False(t, enabled)
+	require.Contains(t, err.Error(), "handshake_mode must be")
+}
+
+func TestResolveFallbackOptionsAcceptsStandardHandshake(t *testing.T) {
+	testCases := map[string]*mierupb.HandshakeMode{
+		"":                   nil,
+		"default":            nil,
+		"DEFAULT":            nil,
+		"standard":           mierupb.HandshakeMode_HANDSHAKE_STANDARD.Enum(),
+		"STANDARD":           mierupb.HandshakeMode_HANDSHAKE_STANDARD.Enum(),
+		"handshake_standard": mierupb.HandshakeMode_HANDSHAKE_STANDARD.Enum(),
+		"handshake-standard": mierupb.HandshakeMode_HANDSHAKE_STANDARD.Enum(),
+	}
+	for alias, wantMode := range testCases {
+		t.Run(alias, func(t *testing.T) {
+			options := validOutboundOptions()
+			options.HandshakeMode = alias
+			options.Fallback = &option.MieruFallbackOptions{Enabled: true, Transport: "udp"}
+			secondary, enabled, err := resolveFallbackOptions(options)
+			require.NoError(t, err)
+			require.True(t, enabled)
+			require.Equal(t, alias, secondary.HandshakeMode)
+
+			config, err := buildClientConfig(secondary, nil, nil, nil)
+			require.NoError(t, err)
+			if wantMode == nil {
+				require.Nil(t, config.Profile.HandshakeMode)
+			} else {
+				require.Equal(t, *wantMode, config.Profile.GetHandshakeMode())
+			}
+		})
+	}
+}
+
+func TestSingleTransportNoWaitStillAccepted(t *testing.T) {
+	for _, alias := range []string{"no_wait", "no-wait", "HANDSHAKE_NO_WAIT", "handshake-no-wait"} {
+		t.Run(alias, func(t *testing.T) {
+			options := validOutboundOptions()
+			options.HandshakeMode = alias
+			secondary, enabled, err := resolveFallbackOptions(options)
+			require.NoError(t, err)
+			require.False(t, enabled)
+			require.Equal(t, option.MieruOutboundOptions{}, secondary)
+
+			config, err := buildClientConfig(options, nil, nil, nil)
+			require.NoError(t, err)
+			require.Equal(t, mierupb.HandshakeMode_HANDSHAKE_NO_WAIT, config.Profile.GetHandshakeMode())
+		})
+	}
+}
+
+func TestMieruFallbackJSONNoWaitRejected(t *testing.T) {
+	for _, alias := range []string{"no_wait", "NO_WAIT", "NO-WAIT", "NOWAIT", "HANDSHAKE_NO_WAIT", "handshake-no-wait"} {
+		t.Run(alias, func(t *testing.T) {
+			raw := fmt.Sprintf(`{
+				"type": "mieru",
+				"tag": "mieru-out",
+				"server": "example.com",
+				"server_port": 8964,
+				"transport": "tcp",
+				"username": "alice",
+				"password": "password",
+				"handshake_mode": %q,
+				"fallback": {"enabled": true, "transport": "udp"}
+			}`, alias)
+			var options option.MieruOutboundOptions
+			require.NoError(t, json.Unmarshal([]byte(raw), &options))
+			require.Equal(t, alias, options.HandshakeMode)
+
+			_, enabled, err := resolveFallbackOptions(options)
+			require.Error(t, err)
+			require.False(t, enabled)
+			require.Contains(t, err.Error(), "fallback is not supported with handshake_mode")
+
+			_, err = NewOutbound(context.Background(), nil, nopLogger(), "mieru-out", options)
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "fallback is not supported with handshake_mode")
+		})
+	}
 }
 
 func TestBuildClientConfigDefaults(t *testing.T) {

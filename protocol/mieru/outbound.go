@@ -602,6 +602,18 @@ func (h *Outbound) dialAttempt(caller context.Context, runtime *transportRuntime
 					E.Cause(callerErr, "mieru: the ", runtime.label, " handshake completed after the caller withdrew")
 			}
 		}
+		// The SDK's EarlyConn (handshake_mode no_wait) returns before the
+		// SOCKS5 exchange runs: its handshake happens on the first Write. A
+		// fallback attempt must only report dialSuccess once the transport
+		// has actually answered, so refuse an unverified early connection
+		// even if configuration validation was bypassed somewhere.
+		if conn != nil {
+			if early, ok := conn.(interface{ NeedHandshake() bool }); ok && early.NeedHandshake() {
+				_ = conn.Close()
+				return nil, dialLocalFailure,
+					E.New("mieru: the ", runtime.label, " transport returned an early connection before its handshake completed; handshake_mode no_wait is not supported with fallback")
+			}
+		}
 		return conn, dialSuccess, nil
 	}
 	if caller != nil {
