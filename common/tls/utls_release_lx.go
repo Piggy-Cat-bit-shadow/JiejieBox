@@ -21,10 +21,11 @@ package tls
 //     the core compiling and working if the fork is ever replaced by
 //     metacubex/utls, at the cost of the ~3 KiB the private holders add.
 //
-// Not covered: an implicit handshake from UConn.Read/Write bypasses this
-// wrapper (as it does upstream: no ALPN override, and no release). Both in-tree
-// entries into Client - aTLS.ClientHandshake and ECHClientConfig - call
-// HandshakeContext directly.
+// An implicit handshake from Read/Write also goes through HandshakeContext:
+// lxUTLSConn overrides the promoted UConn.Read/Write so a caller that uses the
+// CONN returned by Config.Client without calling HandshakeContext first still
+// gets the ALPN override and the release. Both in-tree entries into Client -
+// aTLS.ClientHandshake and ECHClientConfig - call HandshakeContext directly.
 
 import (
 	"context"
@@ -71,6 +72,24 @@ func (c *lxUTLSConn) HandshakeContext(ctx context.Context) error {
 	}
 	releaseHandshakeState(c.UConn)
 	return nil
+}
+
+// Read and Write preserve UConn's implicit-handshake contract (a non-empty Read
+// or Write before HandshakeContext runs the handshake first) while routing it
+// through this wrapper's one-shot ALPN override and post-handshake release.
+// Without these overrides the promoted UConn methods bypassed both.
+func (c *lxUTLSConn) Read(buffer []byte) (int, error) {
+	if err := c.HandshakeContext(context.Background()); err != nil {
+		return 0, err
+	}
+	return c.UConn.Read(buffer)
+}
+
+func (c *lxUTLSConn) Write(buffer []byte) (int, error) {
+	if err := c.HandshakeContext(context.Background()); err != nil {
+		return 0, err
+	}
+	return c.UConn.Write(buffer)
 }
 
 // lxApplyALPN builds the ClientHello and rewrites every extension that names

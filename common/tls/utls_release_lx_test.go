@@ -53,6 +53,39 @@ func startLX01EchoServer(t *testing.T, maxVersion uint16, nextProtos []string) s
 	return listener.Addr().String()
 }
 
+func startLX01GreetingServer(t *testing.T, nextProtos []string) string {
+	t.Helper()
+	certificate, err := GenerateKeyPair(nil, nil, time.Now, "example.com")
+	require.NoError(t, err)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	serverConfig := &tls.Config{
+		Certificates: []tls.Certificate{*certificate},
+		MinVersion:   tls.VersionTLS13,
+		MaxVersion:   tls.VersionTLS13,
+		NextProtos:   nextProtos,
+	}
+	go func() {
+		for {
+			conn, acceptErr := listener.Accept()
+			if acceptErr != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				tlsConn := tls.Server(conn, serverConfig)
+				if tlsConn.HandshakeContext(context.Background()) != nil {
+					return
+				}
+				_, _ = tlsConn.Write([]byte("greeting"))
+				_, _ = io.Copy(tlsConn, tlsConn)
+			}()
+		}
+	}()
+	return listener.Addr().String()
+}
+
 func lx01Client(t *testing.T, address string, maxVersion string) Conn {
 	t.Helper()
 	clientConfig, err := newUTLSClient(context.Background(), log.NewNOPFactory().Logger(), address, option.OutboundTLSOptions{
@@ -153,6 +186,71 @@ func TestLX01ALPNReleaseAfterHandshake(t *testing.T) {
 
 	require.NoError(t, conn.HandshakeContext(context.Background()),
 		"a second HandshakeContext after the release must be the fast path, not a rebuild")
+}
+
+func newLX01ImplicitConfig(t *testing.T, address string) Config {
+	t.Helper()
+	clientConfig, err := newUTLSClient(context.Background(), log.NewNOPFactory().Logger(), address, option.OutboundTLSOptions{
+		Enabled:    true,
+		ServerName: "example.com",
+		Insecure:   true,
+		ALPN:       []string{"http/1.1"},
+		UTLS: &option.OutboundUTLSOptions{
+			Enabled:     true,
+			Fingerprint: "chrome",
+		},
+	}, false)
+	require.NoError(t, err)
+	return clientConfig
+}
+
+// TestLX01ImplicitWriteUsesWrapper covers the net.Conn contract of the wrapper
+// returned by Config.Client: a Write before HandshakeContext must still apply the
+// configured ALPN list and release the handshake state. The promoted UConn.Write
+// used to run the raw preset handshake (h2,http/1.1) with no release.
+func TestLX01ImplicitWriteUsesWrapper(t *testing.T) {
+	address := startLX01EchoServer(t, tls.VersionTLS13, []string{"h2", "http/1.1"})
+	raw, err := net.Dial("tcp", address)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = raw.Close() })
+	conn, err := newLX01ImplicitConfig(t, address).Client(raw)
+	require.NoError(t, err)
+
+	message := []byte("lx01-implicit-write")
+	_, err = conn.Write(message)
+	require.NoError(t, err)
+	require.Equal(t, "http/1.1", conn.ConnectionState().NegotiatedProtocol,
+		"implicit Write bypassed the configured ALPN override")
+	uConn := lx01UConn(t, conn)
+	require.Nil(t, uConn.HandshakeState.Hello, "implicit Write handshake did not release the greeting")
+	require.Nil(t, uConn.HandshakeState.State13.KeyShareKeys,
+		"implicit Write handshake did not release the key shares")
+
+	echo := make([]byte, len(message))
+	_, err = io.ReadFull(conn, echo)
+	require.NoError(t, err)
+	require.Equal(t, message, echo)
+}
+
+// TestLX01ImplicitReadUsesWrapper is the Read half of the same contract.
+func TestLX01ImplicitReadUsesWrapper(t *testing.T) {
+	address := startLX01GreetingServer(t, []string{"h2", "http/1.1"})
+	raw, err := net.Dial("tcp", address)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = raw.Close() })
+	conn, err := newLX01ImplicitConfig(t, address).Client(raw)
+	require.NoError(t, err)
+
+	greeting := make([]byte, len("greeting"))
+	_, err = io.ReadFull(conn, greeting)
+	require.NoError(t, err)
+	require.Equal(t, "greeting", string(greeting))
+	require.Equal(t, "http/1.1", conn.ConnectionState().NegotiatedProtocol,
+		"implicit Read bypassed the configured ALPN override")
+	uConn := lx01UConn(t, conn)
+	require.Nil(t, uConn.HandshakeState.Hello, "implicit Read handshake did not release the greeting")
+	require.Nil(t, uConn.HandshakeState.State13.KeyShareKeys,
+		"implicit Read handshake did not release the key shares")
 }
 
 // TestLX01ReleaseUsesTheForkMethod pins the wiring: the release has to go
