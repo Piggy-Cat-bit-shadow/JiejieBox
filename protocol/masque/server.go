@@ -40,6 +40,8 @@ var (
 	_ adapter.ConnectionHandler           = (*serverConnectionHandler)(nil)
 	_ dialer.PacketDialerWithDestination  = (*ServerEndpoint)(nil)
 	_ masque.ServerHandler                = (*ServerEndpoint)(nil)
+	_ masque.SessionReleaser              = (*ServerEndpoint)(nil)
+	_ masque.SessionOwnerReleaser         = (*ServerEndpoint)(nil)
 	_ tun.UserHandler                     = (*ServerEndpoint)(nil)
 )
 
@@ -525,7 +527,7 @@ func (s *ServerEndpoint) userFromContext(ctx context.Context) string {
 }
 
 func (s *ServerEndpoint) NewConnectionEx(ctx context.Context, conn net.Conn, source M.Socksaddr, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
-	if !s.flows.add(conn, source.Addr) {
+	if !s.flows.addOwned(conn, source.Addr, s.server.OwnerForSource(source.Addr)) {
 		if onClose != nil {
 			onClose(net.ErrClosed)
 		}
@@ -540,7 +542,7 @@ func (s *ServerEndpoint) NewConnectionEx(ctx context.Context, conn net.Conn, sou
 }
 
 func (s *ServerEndpoint) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn, source M.Socksaddr, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
-	if !s.flows.addPacket(conn, source.Addr) {
+	if !s.flows.addPacketOwned(conn, source.Addr, s.server.OwnerForSource(source.Addr)) {
 		if onClose != nil {
 			onClose(net.ErrClosed)
 		}
@@ -562,6 +564,16 @@ func (s *ServerEndpoint) NewPacketConnectionEx(ctx context.Context, conn N.Packe
 func (s *ServerEndpoint) ReleaseSession(addresses []netip.Addr) {
 	if closed := s.flows.closeFor(addresses); closed > 0 {
 		s.logger.Debug("masque: released ", closed, " inner flow(s) of a retired session")
+	}
+}
+
+// ReleaseSessionOwner closes the inner flows whose source lies in a route the retiring session
+// advertised (or that were otherwise created under its ownership), which the assigned-address
+// set in ReleaseSession cannot identify. Without this, a flow from a client-advertised-route
+// source outlives the tunnel that carried it and keeps its server-side socket and router state.
+func (s *ServerEndpoint) ReleaseSessionOwner(owner *masque.SessionOwner) {
+	if closed := s.flows.closeOwner(owner); closed > 0 {
+		s.logger.Debug("masque: released ", closed, " advertised-route inner flow(s) of a retired session")
 	}
 }
 

@@ -16,22 +16,37 @@ import (
 	"net/netip"
 	"sync"
 
+	"github.com/sagernet/sing-box/transport/masque"
 	N "github.com/sagernet/sing/common/network"
 )
+
+// flowEntry records which session owns a flow as well as the inner source address it arrived
+// from. The address alone is not a complete identity: a client may send from an address inside a
+// route it advertised (site-to-network routing or a static local address), which is not one of
+// the addresses the server assigned to it. The session token is captured when the flow is created.
+type flowEntry struct {
+	source netip.Addr
+	owner  *masque.SessionOwner
+}
 
 type flowRegistry struct {
 	access sync.Mutex
 	// closed is set by closeAll. A flow that arrives after the endpoint began teardown must not be
 	// registered: no later closeAll will run, so it would keep its socket past the endpoint.
 	closed bool
-	// flows maps each live inner connection to the inner source address it arrived from.
-	flows map[net.Conn]netip.Addr
+	// flows maps each live inner connection to the inner source address it arrived from and the
+	// session that owned that source when the flow was created.
+	flows map[net.Conn]flowEntry
 	// packets is the datagram half, kept separately because the two connection types do not share a
 	// concrete type beyond net.Conn.
-	packets map[N.PacketConn]netip.Addr
+	packets map[N.PacketConn]flowEntry
 }
 
 func (r *flowRegistry) add(conn net.Conn, source netip.Addr) bool {
+	return r.addOwned(conn, source, nil)
+}
+
+func (r *flowRegistry) addOwned(conn net.Conn, source netip.Addr, owner *masque.SessionOwner) bool {
 	r.access.Lock()
 	if r.closed {
 		r.access.Unlock()
@@ -39,9 +54,9 @@ func (r *flowRegistry) add(conn net.Conn, source netip.Addr) bool {
 		return false
 	}
 	if r.flows == nil {
-		r.flows = make(map[net.Conn]netip.Addr)
+		r.flows = make(map[net.Conn]flowEntry)
 	}
-	r.flows[conn] = source
+	r.flows[conn] = flowEntry{source: source, owner: owner}
 	r.access.Unlock()
 	return true
 }
@@ -53,6 +68,10 @@ func (r *flowRegistry) remove(conn net.Conn) {
 }
 
 func (r *flowRegistry) addPacket(conn N.PacketConn, source netip.Addr) bool {
+	return r.addPacketOwned(conn, source, nil)
+}
+
+func (r *flowRegistry) addPacketOwned(conn N.PacketConn, source netip.Addr, owner *masque.SessionOwner) bool {
 	r.access.Lock()
 	if r.closed {
 		r.access.Unlock()
@@ -60,9 +79,9 @@ func (r *flowRegistry) addPacket(conn N.PacketConn, source netip.Addr) bool {
 		return false
 	}
 	if r.packets == nil {
-		r.packets = make(map[N.PacketConn]netip.Addr)
+		r.packets = make(map[N.PacketConn]flowEntry)
 	}
-	r.packets[conn] = source
+	r.packets[conn] = flowEntry{source: source, owner: owner}
 	r.access.Unlock()
 	return true
 }
@@ -83,17 +102,38 @@ func (r *flowRegistry) closeFor(addresses []netip.Addr) int {
 	for _, address := range addresses {
 		owned[address] = struct{}{}
 	}
+	return r.closeMatching(func(entry flowEntry) bool {
+		_, isOwned := owned[entry.source]
+		return isOwned
+	})
+}
+
+// closeOwner closes every flow tagged with this exact session and removes it from the registry.
+//
+// This is the half that reaches flows whose source address is not in the session's ADDRESS_ASSIGN
+// list: a client-originated flow from a client-advertised route address carries the session token
+// captured by addOwned/addPacketOwned when it was created.
+func (r *flowRegistry) closeOwner(owner *masque.SessionOwner) int {
+	if owner == nil {
+		return 0
+	}
+	return r.closeMatching(func(entry flowEntry) bool {
+		return entry.owner == owner
+	})
+}
+
+func (r *flowRegistry) closeMatching(matches func(flowEntry) bool) int {
 	r.access.Lock()
 	var connections []net.Conn
-	for conn, source := range r.flows {
-		if _, isOwned := owned[source]; isOwned {
+	for conn, entry := range r.flows {
+		if matches(entry) {
 			connections = append(connections, conn)
 			delete(r.flows, conn)
 		}
 	}
 	var packetConnections []N.PacketConn
-	for conn, source := range r.packets {
-		if _, isOwned := owned[source]; isOwned {
+	for conn, entry := range r.packets {
+		if matches(entry) {
 			packetConnections = append(packetConnections, conn)
 			delete(r.packets, conn)
 		}

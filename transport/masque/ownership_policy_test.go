@@ -10,6 +10,7 @@ import (
 	"github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing-tun/gtcpip/header"
 	"github.com/sagernet/sing/common/buf"
+	"github.com/stretchr/testify/require"
 )
 
 // Cross-session ownership and route policy.
@@ -1100,4 +1101,40 @@ func TestTheOwnershipScanIsLinearOverAdvertisedRanges(t *testing.T) {
 		t.Fatal("the scan visit counter could not be installed, so the deterministic gate " +
 			"in ownership_scan_count_test.go cannot run either")
 	}
+}
+
+// TestOwnerForSourceUsesSessionOwnership pins the token the flow registry stores at creation.
+//
+// The owner lookup must follow the same precedence as lookup(): an assigned address belongs to the
+// session that holds it, the server's own address belongs to no session, an unassigned reserved
+// user-pool address belongs to no one, and an address inside a client-advertised route belongs to
+// the session that advertised it (which is what lets session retirement reach those flows).
+func TestOwnerForSourceUsesSessionOwnership(t *testing.T) {
+	server := newTestServer(t, ServerOptions{
+		Address: []netip.Prefix{netip.MustParsePrefix("198.18.0.1/24")},
+		UserAddressPools: map[string][]netip.Prefix{
+			"alice": {netip.MustParsePrefix("198.18.0.64/26")},
+		},
+	})
+	assigned := netip.MustParseAddr("198.18.0.2")
+	advertised := netip.MustParseAddr("203.0.113.9")
+	current := tunnelSession(t, server, []netip.Addr{assigned}, []AddressRange{{
+		Start:    netip.MustParseAddr("203.0.113.0"),
+		End:      netip.MustParseAddr("203.0.113.255"),
+		Protocol: 0,
+	}})
+	current.owner = &SessionOwner{session: current}
+	registerSession(server, current)
+	defer server.releaseSession(current)
+
+	require.Same(t, current.owner, server.OwnerForSource(assigned),
+		"a server-assigned address must identify its owning session")
+	require.Same(t, current.owner, server.OwnerForSource(advertised),
+		"a client-advertised route source must identify the advertising session")
+	require.Nil(t, server.OwnerForSource(server.inet4Address),
+		"the server's own address belongs to no session")
+	require.Nil(t, server.OwnerForSource(netip.MustParseAddr("198.18.0.80")),
+		"an unassigned reserved user-pool address belongs to no session")
+	require.Nil(t, server.OwnerForSource(netip.MustParseAddr("203.0.114.1")),
+		"an address outside every assigned address and advertisement belongs to no session")
 }

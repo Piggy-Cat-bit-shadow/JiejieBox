@@ -38,6 +38,53 @@ type SessionReleaser interface {
 	ReleaseSession(addresses []netip.Addr)
 }
 
+// SessionOwner is an opaque identity for one established CONNECT-IP session.
+//
+// A handler uses it to associate an inner flow with the session that carried it. An address set
+// is not a sufficient identity: a client may also send packets whose source address lies in a
+// route it advertised (site-to-network routing, or a static local address configured on the
+// client), and those sources are neither in the server's address pool nor in the session's
+// ADDRESS_ASSIGN list. The token is stable for the lifetime of the session and is never reused.
+type SessionOwner struct {
+	session *serverSession
+}
+
+// SessionOwnerReleaser is the optional capability a handler implements when it keeps state keyed
+// by the exact session identity rather than by assigned addresses alone.
+type SessionOwnerReleaser interface {
+	ReleaseSessionOwner(owner *SessionOwner)
+}
+
+// OwnerForSource reports the session whose inner source address scope contains source.
+//
+// It follows the same ownership precedence as lookup(): an assigned address belongs to the
+// session that owns it, the server's own addresses never belong to a session, an unassigned
+// reserved user-pool address is not owned by anyone, and a client-advertised route is owned by
+// the session that advertised it. The caller uses the returned token to tag an inner flow at the
+// moment the flow is created, which is what lets session retirement close flows whose source is
+// an advertised-route address (see SessionOwnerReleaser).
+func (s *Server) OwnerForSource(source netip.Addr) *SessionOwner {
+	s.access.RLock()
+	defer s.access.RUnlock()
+	current, loaded := s.addresses[source]
+	if !loaded {
+		if source == s.inet4Address || source == s.inet6Address || s.isReserved(source) {
+			return nil
+		}
+		for _, advertisement := range slices.Backward(s.advertisements) {
+			if rangesContain(advertisement.peerRoutes, source) {
+				current = advertisement
+				loaded = true
+				break
+			}
+		}
+	}
+	if !loaded {
+		return nil
+	}
+	return current.owner
+}
+
 type ServerOptions struct {
 	Context          context.Context
 	Logger           logger.ContextLogger
@@ -89,6 +136,7 @@ type serverSession struct {
 	queue            *tun.OutboundQueue
 	server           *Server
 	ctx              context.Context
+	owner            *SessionOwner
 	user             string
 	addresses        []netip.Addr
 	advertisedRoutes []AddressRange
@@ -213,6 +261,7 @@ func (s *Server) NewTunnelRequest(ctx context.Context, request transportHTTP.Tun
 		server: s,
 		ctx:    ctx,
 	}
+	current.owner = &SessionOwner{session: current}
 	current.user, _ = auth.UserFromContext[string](ctx)
 	for _, pool := range s.pools {
 		address, allocated := pool.allocate(current.user)
@@ -342,6 +391,14 @@ func (s *Server) releaseSession(current *serverSession) {
 	// that impossible.
 	if releaser, isReleaser := s.handler.(SessionReleaser); isReleaser {
 		releaser.ReleaseSession(current.addresses)
+	}
+	// The address set is enough for flows whose source is a server-assigned address, but a client
+	// may also send from a source inside a route it advertised (or a static local address). Those
+	// flows were tagged with this exact session token at creation time, so the owner-aware half
+	// closes them as well. It runs before the addresses return to their pools for the same reason
+	// as the address-based release above.
+	if ownerReleaser, isOwnerReleaser := s.handler.(SessionOwnerReleaser); isOwnerReleaser && current.owner != nil {
+		ownerReleaser.ReleaseSessionOwner(current.owner)
 	}
 	for _, address := range current.addresses {
 		for _, pool := range s.pools {
