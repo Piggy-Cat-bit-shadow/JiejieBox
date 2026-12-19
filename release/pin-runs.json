@@ -2782,6 +2782,15 @@
       "event": "push",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50511996322"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Upstream merge guard",
+      "run_id": 50524259896,
+      "head_sha": "75b719f85cb8cc44c1616b5f3360f992b5c08369",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50524259896"
     }
   ],
   "child_runs": [],
@@ -2889,12 +2898,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "26d33827361543ddbebe222977ab4671bcda6e81",
-      "pin": "26d33827361543ddbebe222977ab4671bcda6e81",
+      "tip": "969adce5725a36f278556f44cdb12a72ee57437b",
+      "pin": "969adce5725a",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-20",
-      "note": "2026-12-20 phase2 final: client main 26d33827 packages all-11-host-signed source d3eb28210f (ARM64 50510208918 / x86_64 50510242305); kernel binding/source-lock/gitlink consume it."
+      "note": "2026-12-20 phase2 final Taildrop-fix client 969adce5 consumes core 8f3b040d00 dual ABI producer runs 50519888581/50519922547."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
