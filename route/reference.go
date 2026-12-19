@@ -14,6 +14,7 @@ import (
 	"github.com/sagernet/sing-box/experimental/clashmode"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
+	F "github.com/sagernet/sing/common/format"
 	"github.com/sagernet/sing/common/observable"
 	"github.com/sagernet/sing/service"
 	"github.com/sagernet/sing/service/pause"
@@ -97,16 +98,27 @@ func NewReferenceManager(ctx context.Context, logger log.ContextLogger, options 
 		staticOutbounds = append(staticOutbounds, options.NTP.Detour)
 	}
 	domainResolvers := make(map[string]string)
-	for _, outboundOptions := range options.Outbounds {
+	for i, outboundOptions := range options.Outbounds {
+		tag := outboundOptions.Tag
+		if tag == "" {
+			// Box registers an untagged outbound under its index string. Keying this table by the
+			// empty literal would miss every runtime lookup and let multiple unnamed declarations
+			// overwrite each other.
+			tag = F.ToString(i)
+		}
 		dialerOptionsWrapper, isDialerOptionsWrapper := outboundOptions.Options.(option.DialerOptionsWrapper)
 		if isDialerOptionsWrapper {
-			domainResolvers[outboundOptions.Tag] = domainResolverServer(dialerOptionsWrapper.TakeDialerOptions())
+			domainResolvers[tag] = domainResolverServer(dialerOptionsWrapper.TakeDialerOptions())
 		}
 	}
-	for _, endpointOptions := range options.Endpoints {
+	for i, endpointOptions := range options.Endpoints {
+		tag := endpointOptions.Tag
+		if tag == "" {
+			tag = F.ToString(i)
+		}
 		dialerOptionsWrapper, isDialerOptionsWrapper := endpointOptions.Options.(option.DialerOptionsWrapper)
 		if isDialerOptionsWrapper {
-			domainResolvers[endpointOptions.Tag] = domainResolverServer(dialerOptionsWrapper.TakeDialerOptions())
+			domainResolvers[tag] = domainResolverServer(dialerOptionsWrapper.TakeDialerOptions())
 		}
 	}
 	// A hysteria2 inbound's realm STUN resolver is its own dialer target: it is resolved before any
@@ -391,27 +403,29 @@ func (m *ReferenceManager) update() {
 	transportQueue = append(transportQueue, httpDNSServers...)
 
 	referencedTransports := make(map[string]bool)
-	for len(transportQueue) > 0 {
-		tag := transportQueue[0]
-		transportQueue = transportQueue[1:]
-		if tag == "" || referencedTransports[tag] {
-			continue
-		}
-		transport, loaded := transportManager.Transport(tag)
-		if !loaded {
-			continue
-		}
-		referencedTransports[tag] = true
-		transportQueue = append(transportQueue, transport.Dependencies()...)
-		// VPN DNS transports publish the newer two-valued References contract; the single-valued
-		// assertion used to miss their endpoint tags entirely and under-retain the referenced
-		// outbound. Accept both shapes and keep the two queues typed.
-		outbounds, dnsServers := adapter.ReferencesOf(transport)
-		outboundQueue = append(outboundQueue, outbounds...)
-		transportQueue = append(transportQueue, dnsServers...)
-	}
 	referencedOutbounds := make(map[string]bool)
-	for len(outboundQueue) > 0 {
+	// One fixed-point walk. Exhausting the DNS queue first and only then walking outbounds used to
+	// leave every DNS edge published by an outbound unprocessed: its domain_resolver and
+	// SplitReferrer dnsServers joined a queue nobody read again. Alternate the two typed queues
+	// until both are empty.
+	for len(transportQueue) > 0 || len(outboundQueue) > 0 {
+		if len(transportQueue) > 0 {
+			tag := transportQueue[0]
+			transportQueue = transportQueue[1:]
+			if tag == "" || referencedTransports[tag] {
+				continue
+			}
+			transport, loaded := transportManager.Transport(tag)
+			if !loaded {
+				continue
+			}
+			referencedTransports[tag] = true
+			transportQueue = append(transportQueue, transport.Dependencies()...)
+			outbounds, dnsServers := adapter.ReferencesOf(transport)
+			outboundQueue = append(outboundQueue, outbounds...)
+			transportQueue = append(transportQueue, dnsServers...)
+			continue
+		}
 		tag := outboundQueue[0]
 		outboundQueue = outboundQueue[1:]
 		if tag == "" || referencedOutbounds[tag] {
@@ -433,7 +447,6 @@ func (m *ReferenceManager) update() {
 			outboundQueue = append(outboundQueue, outbound.Dependencies()...)
 		}
 	}
-
 	devicePaused := m.devicePaused.Load()
 	now := m.clock()
 	keepIdle := make(map[any]bool)

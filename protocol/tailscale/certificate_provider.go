@@ -55,6 +55,13 @@ func NewCertificateProvider(ctx context.Context, _ log.ContextLogger, tag string
 	}, nil
 }
 
+// References publishes the Tailscale endpoint this certificate provider depends on. The endpoint
+// manager walk reads the newer two-valued shape; without this method the provider never got the
+// endpoint's keep/reset decision because no edge existed from the certificate provider.
+func (p *CertificateProvider) References() ([]string, []string) {
+	return []string{p.endpointTag}, nil
+}
+
 func (p *CertificateProvider) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	switch stage {
 	case adapter.StartStateInitialize:
