@@ -9,12 +9,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestProviderReplacementKeepsAnOpenPacketListenerOnPreviousGeneration covers the packet half
+// TestProviderReplacementKeepsPacketListenerAccountingAndCloseIsolationAcrossGenerations covers the packet half
 // of a provider publication. The previous object has an open packet listener (its conns count
 // pins it against a deferred sweep), then the provider publishes a replacement for the same tag.
 // The old listener is still usable, its generation is closed/cleaned only once by the provider
 // contract, and the next ListenPacket goes through the replacement, never back to the old object.
-func TestProviderReplacementKeepsAnOpenPacketListenerOnPreviousGeneration(t *testing.T) {
+func TestProviderReplacementKeepsPacketListenerAccountingAndCloseIsolationAcrossGenerations(t *testing.T) {
 	fixture := newAttackFixture(t)
 	fixture.startAll(t)
 	logger := log.NewNOPFactory().NewLogger("provider-packet")
@@ -40,8 +40,9 @@ func TestProviderReplacementKeepsAnOpenPacketListenerOnPreviousGeneration(t *tes
 	require.Equal(t, LazyStateClosed, old.State(),
 		"the provider publication retires the old object exactly as it does for an open stream")
 
-	// The old packet listener was already returned to its caller and must remain usable after
-	// that retirement. Provider replacement closes the generation, not the caller's listener.
+	// Exercise the old wrapper after retirement to prove it still forwards to its own stub.
+	// The stub's WriteTo always succeeds, so this is not a claim about real wire transfer after
+	// retirement; it only checks that the wrapper was not nil-ed or swapped to the new generation.
 	require.EqualValues(t, 0, firstConn.closed.Load())
 	_, err = oldListener.WriteTo([]byte{1}, nil)
 	require.NoError(t, err)
@@ -72,7 +73,7 @@ func TestProviderReplacementKeepsAnOpenPacketListenerOnPreviousGeneration(t *tes
 	require.EqualValues(t, 0, secondConn.closed.Load())
 
 	// Closing the old listener releases only the old generation's tracking. The new generation
-	// must remain pinned and usable; its own close reaches only its own delegated packet conn.
+	// must remain pinned (Conns=1); its own close reaches only its own delegated packet conn.
 	require.NoError(t, oldListener.Close())
 	require.EqualValues(t, 1, firstConn.closed.Load())
 	require.Equal(t, 1, newLazy.ExpansionObservation().Conns)
