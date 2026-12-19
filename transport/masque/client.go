@@ -192,6 +192,11 @@ type clientSession struct {
 	// lastActivity is the last time a packet moved in either direction on this session. It is
 	// the Active/Idle distinction in the residency ledger; it is not a billing or QoS counter.
 	lastActivity atomic.Int64
+	// suspendGate is 1 while a safe suspend is committing on this captured session. Receive
+	// admission checks it before and after markActivity: if suspend won the gate first, the packet
+	// is dropped; if a packet recorded activity before the gate CAS, suspend sees it and aborts.
+	// This keeps the inbound hot path lock-free instead of taking Client.access per packet.
+	suspendGate atomic.Uint32
 }
 
 // sessionState is the immutable snapshot the packet hot path reads.
@@ -476,6 +481,9 @@ func (c *Client) connect() (bool, error) {
 func (c *Client) activeSession() *clientSession {
 	c.access.Lock()
 	defer c.access.Unlock()
+	if c.suspended {
+		return nil
+	}
 	return c.current
 }
 
@@ -624,17 +632,24 @@ func (c *Client) TrySuspendOnDemandIdle(snapshot any, window time.Duration, paus
 		return false
 	}
 	c.access.Lock()
-	if c.suspended || c.current != expected || !pauseStillValid() || expected.activeWithin(window) {
+	if c.suspended || c.current != expected || !pauseStillValid() {
 		c.access.Unlock()
 		return false
 	}
-	if expected.lastActivity.Load() == 0 {
-		// No packet has ever been observed on this generation. Its ready/demand grace has not
-		// expired in a way this conservative first version can prove, so do not suspend it.
+	if !expected.suspendGate.CompareAndSwap(0, 1) {
 		c.access.Unlock()
 		return false
 	}
-	if lastDemand := c.lastDemand.Load(); lastDemand != 0 && time.Since(time.Unix(0, lastDemand)) < window {
+	recentActivity := expected.activeWithin(window)
+	recentDemand := false
+	if lastDemand := c.lastDemand.Load(); lastDemand != 0 {
+		recentDemand = time.Since(time.Unix(0, lastDemand)) < window
+	}
+	stillPaused := pauseStillValid()
+	if expected.lastActivity.Load() == 0 || recentActivity || recentDemand || !stillPaused {
+		// No packet has ever been observed on this generation, or a packet/demand/pause change
+		// won the gate. Release the gate and let the caller's normal pass decide.
+		expected.suspendGate.Store(0)
 		c.access.Unlock()
 		return false
 	}
@@ -676,24 +691,37 @@ func (c *Client) WritePacketBuffers(packetBuffers []*buf.Buffer, forwarded bool)
 	// Reads of current/ready and the activity registration share c.access with
 	// TrySuspendOnDemandIdle: a batch admitted before the suspend keeps the session active, and a
 	// batch that arrives after the commit drops before it can mark a retiring session.
-	c.access.Lock()
-	current := c.current
-	if c.suspended || current == nil {
-		c.access.Unlock()
+	current := c.activeSession()
+	if current == nil {
 		c.datagramsDroppedNoSession.Add(uint64(len(packetBuffers)))
 		buf.ReleaseMulti(packetBuffers)
 		return nil
 	}
+	// One lock-free snapshot read for both fields; the suspend gate below replaces the need to
+	// hold Client.access across state/activity on the outbound hot path.
 	state := current.loadState()
 	if !state.ready {
-		c.access.Unlock()
 		c.datagramsDroppedNotReady.Add(uint64(len(packetBuffers)))
 		buf.ReleaseMulti(packetBuffers)
 		return nil
 	}
 	configuration := state.configuration
-	current.markActivity()
-	c.access.Unlock()
+	admitted := false
+	for {
+		if current.suspendGate.Load() != 0 {
+			break
+		}
+		current.markActivity()
+		if current.suspendGate.Load() == 0 {
+			admitted = true
+			break
+		}
+	}
+	if !admitted {
+		c.datagramsDroppedNoSession.Add(uint64(len(packetBuffers)))
+		buf.ReleaseMulti(packetBuffers)
+		return nil
+	}
 	inet4Address, inet6Address := firstAddresses(configuration.Address)
 	var replies []*buf.Buffer
 	routedBuffers := packetBuffers[:0]
@@ -926,16 +954,21 @@ func writeInboundBuffersWithUser(handler inboundBufferWriter, packetBuffers []*b
 
 func (s *clientSession) handlePacket(buffer *buf.Buffer) {
 	if s.client != nil {
-		// Register activity only when this is still the admitted current session under the same
-		// access lock TrySuspendOnDemandIdle uses. A packet from a retired generation cannot renew
-		// a new generation (activity is per session), and a session already marked suspended
-		// cannot accept more packets.
-		s.client.access.Lock()
-		admitted := !s.client.suspended && s.client.current == s
-		if admitted {
+		// Register activity through the same gate TrySuspendOnDemandIdle closes. Check before and
+		// after markActivity: suspend-first drops this packet, activity-first makes suspend observe
+		// the mark and abort. The hot path stays lock-free. Activity is per session, so a retired
+		// generation cannot renew a new one.
+		admitted := false
+		for {
+			if s.suspendGate.Load() != 0 {
+				break
+			}
 			s.markActivity()
+			if s.suspendGate.Load() == 0 {
+				admitted = true
+				break
+			}
 		}
-		s.client.access.Unlock()
 		s.client.datagramsToDevice.Add(1)
 		if !admitted {
 			buffer.Release()
