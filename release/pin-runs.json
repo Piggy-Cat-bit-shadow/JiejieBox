@@ -2871,12 +2871,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "7356d5a14fdb3545228af43f96daacb8b7e18bec",
-      "pin": "7356d5a14fdb3545228af43f96daacb8b7e18bec",
+      "tip": "e4a5e39621dfb50709f34df9cf11acc93354493e",
+      "pin": "e4a5e39621dfb50709f34df9cf11acc93354493e",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-19",
-      "note": "2026-12-19 phase2-18: client main 7356d5a1 packages final R1 signed source dabfec4e (ARM64 run 50478129525 / x86_64 50478130372); kernel binding/source-lock/gitlink consume it."
+      "note": "2026-12-19 phase2-19: client main e4a5e396 packages final signed R2+MASQUE source 1e398eff (ARM64 50492194073 / x86_64 50492194082); kernel binding/source-lock/gitlink consume it."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
