@@ -609,10 +609,39 @@ func (c *Client) connect() (bool, error) {
 func (c *Client) activeSession() *clientSession {
 	c.access.Lock()
 	defer c.access.Unlock()
-	if c.suspended || (c.current != nil && c.current.retiring) {
+	return c.carrierSessionLocked()
+}
+
+// carrierSessionLocked is the one admission view of "the current session can still carry a newly
+// admitted operation". The caller holds c.access. Cancelling a generation is synchronous (the
+// session's CancelCauseFunc runs before Suspend/RestartSession returns), but clearing c.current and
+// republishing the session snapshot as not-ready happen asynchronously when its run() unwinds.
+// Checking only state.ready therefore lets WaitReady/Ready/business writes keep using a generation
+// that the owner already revoked. The revocation flags and the session context are part of the
+// same decision as retiring, and are read under the same Client.access that publishes them.
+func (c *Client) carrierSessionLocked() *clientSession {
+	if c.suspended || c.restarting || (c.ctx != nil && c.ctx.Err() != nil) {
 		return nil
 	}
-	return c.current
+	current := c.current
+	if current == nil || current.retiring {
+		return nil
+	}
+	if current.session != nil && current.ctx != nil && current.ctx.Err() != nil {
+		return nil
+	}
+	return current
+}
+
+// sessionStillAdmissible reports whether a session that was admitted earlier is still the carrier
+// that may deliver a new side effect to the shared handler. A packet batch can span a cancellation:
+// its network write returns after the owner has already revoked the generation, and only then does
+// the reply path hand an ICMP error back through the endpoint. That reply belongs to the old
+// configuration and must not enter whatever device/new generation exists by the time it is ready.
+func (c *Client) sessionStillAdmissible(s *clientSession) bool {
+	c.access.Lock()
+	defer c.access.Unlock()
+	return s != nil && c.carrierSessionLocked() == s
 }
 
 // admitInboundPacket takes the shared packet admission for one received datagram. A rejected
@@ -621,10 +650,7 @@ func (c *Client) activeSession() *clientSession {
 func (c *Client) admitInboundPacket(s *clientSession) bool {
 	c.access.Lock()
 	defer c.access.Unlock()
-	if c.suspended || s == nil || s.retiring || c.current != s {
-		return false
-	}
-	if s.session != nil && s.ctx != nil && s.ctx.Err() != nil {
+	if s == nil || c.carrierSessionLocked() != s {
 		return false
 	}
 	s.lastActivity.Store(time.Now().UnixNano())
@@ -716,8 +742,11 @@ func (c *Client) WaitReady(ctx context.Context) error {
 		lastError := c.lastError
 		stateUpdated := c.stateUpdated
 		// retiring and ready are read under the same access that TrySuspend uses to publish
-		// retiring. Checking the field after releasing the lock races with that write.
-		ready := current != nil && !current.retiring && current.loadState().ready
+		// retiring. Checking the field after releasing the lock races with that write. The same
+		// boundary also carries the owner-level revocation (Suspend/RestartSession) and the
+		// session context cancellation that those paths perform synchronously; the loop's
+		// clearing of c.current happens later and cannot be the only fence.
+		ready := c.carrierSessionLocked() != nil && current.loadState().ready
 		if ready {
 			c.access.Unlock()
 			return nil
@@ -787,8 +816,8 @@ func (c *Client) OnDemandSuspendState() (any, adapter.OnDemandSuspendDisposition
 	if c.ctx.Err() != nil || c.suspended {
 		return nil, adapter.OnDemandSuspendInactive
 	}
-	current := c.current
-	if c.restarting || current == nil || current.retiring || !current.loadState().ready {
+	current := c.carrierSessionLocked()
+	if c.restarting || current == nil || !current.loadState().ready {
 		return nil, adapter.OnDemandSuspendConnecting
 	}
 	return current, adapter.OnDemandSuspendReady
@@ -814,7 +843,8 @@ func (c *Client) TrySuspendOnDemandIdle(snapshot any, window time.Duration, paus
 		return false
 	}
 	c.access.Lock()
-	if c.suspended || c.current != expected || expected.retiring || c.restarting || c.ctx.Err() != nil || !expected.loadState().ready {
+	if c.suspended || c.current != expected || expected.retiring || c.restarting || c.ctx.Err() != nil ||
+		expected.inactiveCauseLocked() != nil || !expected.loadState().ready {
 		// The captured pointer is not enough: configuration can be withdrawn (ready flips false),
 		// a network change can set restarting, or the client context can close before the queued
 		// proposal is committed. Revalidate the same state that made OnDemandSuspendState return
@@ -903,8 +933,8 @@ func (c *Client) WritePacketBuffers(packetBuffers []*buf.Buffer, forwarded bool)
 	// the actual parsing and network write below stay outside the lock. A rejected suspend changes
 	// no admission state, and a committed suspend has set retiring before this lock can be taken.
 	c.access.Lock()
-	current := c.current
-	if c.suspended || current == nil || current.retiring {
+	current := c.carrierSessionLocked()
+	if current == nil {
 		c.access.Unlock()
 		c.datagramsDroppedNoSession.Add(uint64(len(packetBuffers)))
 		buf.ReleaseMulti(packetBuffers)
@@ -954,6 +984,10 @@ func (c *Client) WritePacketBuffers(packetBuffers []*buf.Buffer, forwarded bool)
 		current.cancel(err)
 	}
 	if len(replies) > 0 {
+		if !c.sessionStillAdmissible(current) {
+			buf.ReleaseMulti(replies)
+			return nil
+		}
 		return c.handler.WriteInboundBuffers(replies)
 	}
 	return nil
@@ -1275,6 +1309,10 @@ func (s *clientSession) handlePacket(buffer *buf.Buffer) {
 }
 
 func (s *clientSession) handlePacketTooBig(buffer *buf.Buffer, mtu int) {
+	if s.client != nil && !s.client.sessionStillAdmissible(s) {
+		buffer.Release()
+		return
+	}
 	inet4Address, inet6Address := firstAddresses(s.loadState().configuration.Address)
 	reply, built := buildICMPError(buffer.Bytes(), tun.ICMPErrorPacketTooBig, inet4Address, inet6Address, mtu, s.client.handler.FrontHeadroom())
 	buffer.Release()
