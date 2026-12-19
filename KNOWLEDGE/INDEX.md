@@ -10,6 +10,14 @@
 | 哪些历史文档还能当当前事实读 | [历史文档分类 2026-12-09](ARCHIVE-CLASSIFICATION-2026-12-09.md)：KEEP / ABSORB / ARCHIVE / DELETE 逐类给路径与理由 |
 | 2026-12-16 发布后 Apple 修复：iPhone 自签配置导入、Hako UI 审计修复与证据边界 | [Apple 自签与回环](modules/apple-selfsign-loopback.md) 的 2026-12-16 节 / [子仓库](modules/child-repositories.md) / [提交导航](COMMIT-INDEX.md) 的同日增量 |
 
+## 第二阶段资源回收与生命周期协同（2026-12-20 最终交接归档）
+
+| 你想查 | 入口 |
+| --- | --- |
+| 最终交接身份/候选/消费绑定/主机与设备边界 | [第二阶段归档入口](reports/reclaim-lifecycle-phase2-2026-12-20/README.md) |
+| 11 组主机组合逐项证据与复跑入口 | [p2 组合矩阵](reports/reclaim-lifecycle-phase2-2026-12-20/03-phase2-pairwise-matrix.md) · [HIST/MAP 对账](reports/reclaim-lifecycle-phase2-2026-12-20/02-final-HIST-MAP-reconciliation.md) |
+| 长期机制结论 | [资源准入](modules/resource-admission.md)、[Provider](modules/outbound-provider.md)、[MASQUE](modules/masque-connectip.md)、[核心生命周期](modules/core-lifecycle-runtime.md)、[libbox 契约](modules/libbox-platform-contract.md) 的 2026-12-20 补充 |
+
 ## 版本知识库入口（2026-12-12：逐版变化与证据）
 
 版本页回答「这一版代码上变了什么」，与发布事实块（发布了什么）、模块知识（机制现状）分开。模板与流程见
