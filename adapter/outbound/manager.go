@@ -1436,20 +1436,17 @@ func (m *Manager) dependentsLocked(outbound adapter.Outbound, tag string) []stri
 	return dependents
 }
 
-// transportReferencesTag reports whether a DNS transport would still resolve tag at request time:
-// its own resolver chain `Dependencies()`, or the outbound its `detour` names through References().
+// transportReferencesTag reports whether a DNS transport names tag in the OUTBOUND namespace at
+// request time: only the first group returned by ReferencesOf is its detour. Its Dependencies() are
+// DNS-to-DNS domain_resolver references and live in another namespace: a DNS server named p/n is not
+// a reference to outbound p/n, so it must neither pin a retired generation nor block its removal.
+// DNS dependencies still take part in DNS startup ordering and cross-kind cycle validation.
 func transportReferencesTag(transport adapter.DNSTransport, tag string) bool {
 	if transport == nil {
 		return false
 	}
-	if common.Contains(transport.Dependencies(), tag) {
-		return true
-	}
 	references, _ := adapter.ReferencesOf(transport)
-	if common.Contains(references, tag) {
-		return true
-	}
-	return false
+	return common.Contains(references, tag)
 }
 
 // objectReferencesTag reports whether an object would still resolve tag at dial time.
