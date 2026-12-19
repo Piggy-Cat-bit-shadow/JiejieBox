@@ -9,11 +9,14 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/service/oomkiller"
+	"github.com/sagernet/sing-box/service/powerreport"
 	"github.com/sagernet/sing/service"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -26,25 +29,37 @@ type gatedConnectionManager struct {
 	adapter.ConnectionManager
 	entered chan struct{}
 	release chan struct{}
-	once    sync.Once
+	first   atomic.Bool
 }
 
 func (m *gatedConnectionManager) CloseAll() {
-	m.once.Do(func() {
+	if m.first.CompareAndSwap(false, true) {
 		close(m.entered)
 		<-m.release
-	})
+	}
 	m.ConnectionManager.CloseAll()
 }
 
-// TestG08CloseAllCapturedBeforeReloadStaysOnOldGenerationAndNewTrafficWorks composes the
+// TestReviewG08CloseAllReloadKeepsExistingNewGenerationFlowsAndCorrelatesReports composes the
 // CloseAll × whole-Box reload pair in one execution. A real TCP flow and a real UDP association
 // exist on generation A. CloseAll captures A and is parked inside its connection CloseAll; a
 // changed document then reloads, publishing B. After B is serving, the old CloseAll is released.
 // The request must stay on A's own oom-killer service, A's live flows must end, and B must serve
 // fresh TCP and UDP traffic on the same ports with no delivery redirected from A to B.
-func TestG08CloseAllCapturedBeforeReloadStaysOnOldGenerationAndNewTrafficWorks(t *testing.T) {
+func TestReviewG08CloseAllReloadKeepsExistingNewGenerationFlowsAndCorrelatesReports(t *testing.T) {
+	releaseSecondPayload := make(chan struct{})
 	target := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/hold-b" {
+			flusher := writer.(http.Flusher)
+			_, _ = writer.Write([]byte("b-first\n"))
+			flusher.Flush()
+			select {
+			case <-releaseSecondPayload:
+				_, _ = writer.Write([]byte("b-second\n"))
+			case <-request.Context().Done():
+			}
+			return
+		}
 		if request.URL.Path == "/hold" {
 			flusher, _ := writer.(http.Flusher)
 			_, _ = writer.Write([]byte("held-first\n"))
@@ -62,6 +77,14 @@ func TestG08CloseAllCapturedBeforeReloadStaysOnOldGenerationAndNewTrafficWorks(t
 	httpPort := freeLoopbackPort(t)
 	socksPort := freeLoopbackPort(t)
 	started := productStartedService(t)
+	reportPath := t.TempDir()
+	powerReport := powerreport.NewManager()
+	require.NoError(t, powerReport.Start(powerreport.Options{
+		BasePath: reportPath, Logger: log.NewNOPFactory().Logger(),
+		GateInterval: time.Hour, SampleInterval: time.Hour, FlushInterval: time.Hour, FallbackInterval: time.Hour,
+	}))
+	t.Cleanup(func() { _ = powerReport.Close() })
+	service.MustRegister[*powerreport.Manager](started.ctx, powerReport)
 	require.NoError(t, started.StartOrReloadService(context.Background(),
 		g08Profile(httpPort, socksPort, library.server.URL), nil))
 	first := started.Instance()
@@ -73,6 +96,7 @@ func TestG08CloseAllCapturedBeforeReloadStaysOnOldGenerationAndNewTrafficWorks(t
 	tcpClient := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}, Timeout: 30 * time.Second}
 	tcpResponse, err := tcpClient.Get(target.URL + "/hold")
 	require.NoError(t, err)
+	defer tcpResponse.Body.Close()
 	tcpReader := bufio.NewReader(tcpResponse.Body)
 	firstLine, err := tcpReader.ReadString('\n')
 	require.NoError(t, err)
@@ -85,12 +109,17 @@ func TestG08CloseAllCapturedBeforeReloadStaysOnOldGenerationAndNewTrafficWorks(t
 	require.NoError(t, err)
 	require.Equal(t, "udp-before-reload", string(reply))
 
+	_, err = started.RefreshProviders(context.Background(), []string{"lib"}, 30*time.Second)
+	require.NoError(t, err)
+	require.Positive(t, first.Box().CatalogStats().Records)
 	gate := &gatedConnectionManager{
 		ConnectionManager: first.connectionManager,
 		entered:           make(chan struct{}),
 		release:           make(chan struct{}),
 	}
 	first.connectionManager = gate
+	releaseOld := sync.OnceFunc(func() { close(gate.release) })
+	defer releaseOld()
 
 	closeAllDone := make(chan error, 1)
 	go func() {
@@ -146,7 +175,15 @@ func TestG08CloseAllCapturedBeforeReloadStaysOnOldGenerationAndNewTrafficWorks(t
 	require.NoError(t, err)
 	require.Equal(t, "udp-after-reload", string(newReply))
 
-	close(gate.release)
+	newHeld, err := tcpClient.Get(target.URL + "/hold-b")
+	require.NoError(t, err)
+	defer newHeld.Body.Close()
+	newReader := bufio.NewReader(newHeld.Body)
+	firstB, err := newReader.ReadString('\n')
+	require.NoError(t, err)
+	require.Equal(t, "b-first\n", firstB)
+
+	releaseOld()
 	select {
 	case closeErr := <-closeAllDone:
 		require.NoError(t, closeErr)
@@ -158,6 +195,39 @@ func TestG08CloseAllCapturedBeforeReloadStaysOnOldGenerationAndNewTrafficWorks(t
 		"the close that captured A must deliver its explicit reclaim request to A")
 	require.Zero(t, secondReclaim.PostCloseReclaimRequests(),
 		"B must not be charged for the CloseAll that captured A")
+
+	closed := first.Box().CatalogStats()
+	require.True(t, closed.Closed)
+	require.Zero(t, closed.Records)
+	require.Zero(t, closed.Refs)
+	require.Zero(t, first.trafficManager.ConnectionsLen())
+
+	close(releaseSecondPayload)
+	secondB, err := newReader.ReadString('\n')
+	require.NoError(t, err)
+	require.Equal(t, "b-second\n", secondB)
+	newAssociation.send(t, udpEcho, []byte("same-association-after-old-traversal"))
+	finalUDP, err := newAssociation.receive(t, 5*time.Second)
+	require.NoError(t, err)
+	require.Equal(t, "same-association-after-old-traversal", string(finalUDP))
+
+	require.NoError(t, powerReport.Close())
+	var requests, traversals []map[string]any
+	for _, event := range readPowerEvents(t, newestPowerEventsPath(t, reportPath)) {
+		switch event["t"] {
+		case "close-all-requested":
+			requests = append(requests, event)
+		case "close-all-traversal":
+			traversals = append(traversals, event)
+		}
+	}
+	require.Len(t, requests, 1)
+	require.Len(t, traversals, 1)
+	require.NotEmpty(t, requests[0]["operationId"])
+	require.Equal(t, requests[0]["operationId"], traversals[0]["operationId"])
+	require.Equal(t, float64(0), traversals[0]["connectionsAfter"])
+	require.Equal(t, false, traversals[0]["reclaimAccepted"])
+	t.Logf("operationId=%v A: active=0 catalog closed/records=0/refs=0, B: same TCP and UDP still carry payload", requests[0]["operationId"])
 
 	// B is still usable after the old traversal completes; the old request did not poison it.
 	finalTCP, err := tcpClient.Get(target.URL + "/plain")

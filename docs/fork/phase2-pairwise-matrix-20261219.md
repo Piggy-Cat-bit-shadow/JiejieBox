@@ -25,7 +25,7 @@
 
 | 组合 ID | 计划攻击的交互/断言 | 状态 |
 |---|---|---|
-| `LIFE-01/R1-R3` | CloseAll × reload/stop/start：卡住 close traversal，替换 instance；request/opID 留捕获旧代，旧代资源完全退出，新代真实流量正常 | **PASS（主机范围）**：既有 3 条归属控制 PASS；新增 `TestG08CloseAllCapturedBeforeReloadStaysOnOldGenerationAndNewTrafficWorks`（`daemon/g08_closeall_reload_interleave_test.go`）同一次执行：A 有真实 TCP+UDP 流，捕获 A 后在其 connectionManager.CloseAll 处 block，changed profile reload 发布 B（A flows closed、B TCP/UDP 成功），再释放旧 CloseAll；断言 A 的 oomkiller requests=1、B=0、B 结束后继续 TCP。`-count=3` PASS（6.789s）。未跑 p2ios overlay accepted/executed 对照。 |
+| `LIFE-01/R1-R3` | CloseAll × reload/stop/start：卡住 close traversal，替换 instance；request/opID 留捕获旧代，旧代资源完全退出，新代真实流量正常 | **PASS，仅限 changed-profile reload 的主机子场景**：`TestReviewG08CloseAllReloadKeepsExistingNewGenerationFlowsAndCorrelatesReports`（`daemon/g08_closeall_reload_interleave_test.go`，采纳 Codex 补测的强断言）同一次执行：A 有真实 TCP+UDP 流；捕获 A 后阻塞 connectionManager.CloseAll；reload 关闭 A 并发布 B；B 在旧操作释放前建立同一 TCP flow/UDP association，释放后继续传输；A 的 oomkiller requests=1、B=0；A active connections=0、catalog Closed/records=0/refs=0；powerreport requested/traversal 同 operationID、connectionsAfter=0、reclaimAccepted=false。既有 3 条 stop/start/归属控制另作覆盖说明。未跑 p2ios accepted/executed。 |
 | `RES-01/R1-pressure` | 完整 CloseAll × idle/cooldown × memory pressure；resourceguard shed / crisis executor 抢占，执行权/欠账/层真实命中/有界重复 | PARTIAL（仅上表单点） |
 | `RES-01/R1-R2` | idle/pool/explicit reclaim × deferred expansion/rebuild 的 acquire 前后/build 窗口 | PARTIAL（仅上表单点） |
 | `FLOW-02/R2-provider` | selector/provider publish × dial/ListenPacket/probe/并发 eviction；旧对象排队/拨号/持有流时发布新对象，lease 归属、最后退出清理、不套错代 | **PARTIAL**：Batch1 outbound 的 provider replace/build discard、old provider object drains、evict refusal、budget sweep PASS；尚无 ListenPacket/probe/并发全部组合 |
@@ -44,7 +44,7 @@
 
 ## 追加执行记录
 
-- `LIFE-01/R1-R3`（PARTIAL）：上述 3 个 daemon close-all × reload/stop 测试 2026-12-19 运行 PASS，日志 `C:\Deepseek\.tools\absorb-20261218\pairwise-r1-r3.log`。未把缺少旧代退出/新代流量部分写成完成。
+- `LIFE-01/R1-R3`（**历史 PARTIAL，2026-12-19 之前**）：3 个 daemon close-all × reload/stop 测试当时只验证 request/opID 留捕获旧代与不重定向，日志 `pairwise-r1-r3.log`；后续同执行 reload 子场景见上表 PASS（限定范围）。
 
 - Batch2（2026-12-19）：日志 `C:\Deepseek\.tools\absorb-20261218\pairwise-batch2.log`；`route` (11.779s)、`protocol/tun` (0.510s)、`protocol/wireguard` (0.090s) 退出 0；`transport/v2rayquic` 默认 tags 无测试（需 with_quic，记为未执行）。属于相关单点 PARTIAL。
 
@@ -53,3 +53,5 @@
 - 追加：p2ios device-axis 全包在 2026-12-19 当前树 PASS（20.512s，`pairwise-r3-device.log`），标记 R3-device-network PARTIAL（缺 interface switch/真实设备）。
 
 - 追加：`NET-02/R2-tun` 记 PARTIAL（route TUN 单点）；`RES-02/R1-R4` 记 PARTIAL / BLOCKED_DEVICE（仅主机 p2ios witness，不是真 FFI）。
+
+- 2026-12-19 R1-R3 补测证据（Codex overlay）：`codex-g08-closeall-reload-132567.go.txt/.log`；强断言已并入永久 `daemon/g08_closeall_reload_interleave_test.go`，并采用 atomic.Bool 一次性认领 gate、失败路径 release（overlay 建议已落实）。
