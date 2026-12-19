@@ -3,6 +3,7 @@ package route
 import (
 	"context"
 	"net"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -132,4 +133,42 @@ func TestOrdinaryTrackedCloseDoesNotLeaveItsOwnersForALaterCloseAll(t *testing.T
 	require.Positive(t, m.CopyDrainStats().ActiveCopies)
 	batch := m.CloseAllAndCaptureCopyOwners()
 	require.Zero(t, batch.Total(), "an empty CloseAll must not recapture owners of a connection detached by ordinary Close")
+}
+
+// TestCopyCompletionDuringBatchCaptureIsNotLost: CloseAll is parked on the second tracked
+// connection's state after it has already linked the first owner to the new batch. That first
+// copy finishes now, before capture continues. Its decrement must survive; the batch must not
+// publish a final whole count that resurrects it as still-held.
+func TestCopyCompletionDuringBatchCaptureIsNotLost(t *testing.T) {
+	manager := NewConnectionManager(log.NewNOPFactory().Logger())
+	t.Cleanup(func() { _ = manager.Close() })
+	firstSocket, firstPeer := net.Pipe()
+	defer firstPeer.Close()
+	secondSocket, secondPeer := net.Pipe()
+	defer secondPeer.Close()
+	first := manager.TrackConn(firstSocket).(*trackedConn)
+	second := manager.TrackConn(secondSocket).(*trackedConn)
+	owner, ok := manager.copyStartedFor(&first.managedConnState)
+	require.True(t, ok)
+	second.copyAccess.Lock()
+	unlockSecond := sync.OnceFunc(second.copyAccess.Unlock)
+	defer unlockSecond()
+	closed := make(chan adapter.CopyOwnerBatch, 1)
+	go func() { closed <- manager.CloseAllAndCaptureCopyOwners() }()
+	require.Eventually(t, func() bool {
+		first.copyAccess.Lock()
+		defer first.copyAccess.Unlock()
+		return len(owner.batches) == 1
+	}, time.Second, time.Millisecond)
+
+	manager.copyFinished(owner)
+	unlockSecond()
+	select {
+	case batch := <-closed:
+		require.Equal(t, 1, batch.Total())
+		require.Zero(t, manager.CopyDrainStats().ActiveCopies)
+		require.Zero(t, batch.Remaining(), "close capture must not overwrite the owner's already recorded decrement")
+	case <-time.After(time.Second):
+		t.Fatal("CloseAll did not finish")
+	}
 }

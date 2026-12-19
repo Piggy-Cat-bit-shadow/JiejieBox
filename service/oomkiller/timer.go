@@ -1274,10 +1274,7 @@ func (t *adaptiveTimer) resolvePostCloseDrainCompletionLocked() {
 	if t.reclaimStopped || covered || batch == nil || operationID == "" || batch.Total() == 0 {
 		return
 	}
-	if t.postCloseRequested || t.postCloseInFlight {
-		return
-	}
-	if batch.Remaining() == 0 {
+	if batch.Remaining() == 0 && !t.postCloseRequested && !t.postCloseInFlight {
 		t.armPostCloseFollowUpLocked(operationID)
 		return
 	}
@@ -1310,7 +1307,7 @@ func (t *adaptiveTimer) addPostCloseLateObservation(operationID string, batch ad
 	}
 	t.access.Lock()
 	defer t.access.Unlock()
-	if t.reclaimStopped || batch.Remaining() == 0 {
+	if t.reclaimStopped {
 		return
 	}
 	for index := range t.postCloseLateObservations {
@@ -1759,7 +1756,7 @@ func (t *adaptiveTimer) discardPostCloseContinuation() {
 		layeredStage(continuation.layers, ""))
 	// The reset's GC covered the layers but not necessarily this captured owner batch: if its
 	// copies were still held when that GC ran, keep the same operation's unfinished obligation.
-	if continuation.copyBatch != nil {
+	if continuation.copyBatch != nil && !continuation.runtimeCovered {
 		t.addPostCloseLateObservation(continuation.operationID, continuation.copyBatch)
 	}
 }
@@ -1874,7 +1871,33 @@ func layeredStage(layers []string, suffix string) string {
 }
 
 // freeOSMemoryNow runs the one forced collection, through the test seam when present.
+// notePostCloseCoverageBeforeGC snapshots, at the instant a real GC is about to start, which
+// pending copy batches are already back to zero. Such a batch is covered by this GC and needs no
+// follow-up; a batch that was still outstanding here stays uncovered even if it returns after the
+// GC but before settlement. That distinction must use the GC-start snapshot, never a later read.
+func (t *adaptiveTimer) notePostCloseCoverageBeforeGC() {
+	t.access.Lock()
+	defer t.access.Unlock()
+	if t.reclaimStopped {
+		return
+	}
+	if continuation := t.postCloseResume; continuation != nil && continuation.copyBatch != nil && continuation.copyBatch.Remaining() == 0 {
+		continuation.runtimeCovered = true
+	}
+	if len(t.postCloseLateObservations) > 0 {
+		kept := t.postCloseLateObservations[:0]
+		for _, observation := range t.postCloseLateObservations {
+			if observation.batch != nil && observation.batch.Remaining() == 0 {
+				continue // this GC covers the already-returned batch
+			}
+			kept = append(kept, observation)
+		}
+		t.postCloseLateObservations = kept
+	}
+}
+
 func (t *adaptiveTimer) freeOSMemoryNow() {
+	t.notePostCloseCoverageBeforeGC()
 	if t.freeOSMemory != nil {
 		t.freeOSMemory()
 		return
@@ -1997,7 +2020,7 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) {
 			} else {
 				t.logger.Trace("post-close reclaim: remaining layers covered by the crisis' cheap collection, after ",
 					layeredStage(continuation.layers, ""))
-				if continuation.copyBatch != nil {
+				if continuation.copyBatch != nil && !continuation.runtimeCovered {
 					t.addPostCloseLateObservation(continuation.operationID, continuation.copyBatch)
 				}
 			}

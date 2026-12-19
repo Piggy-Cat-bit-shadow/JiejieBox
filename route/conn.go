@@ -1733,6 +1733,13 @@ func (m *ConnectionManager) copyStarted() *copyOwner {
 }
 
 func (m *ConnectionManager) copyFinished(owner *copyOwner) {
+	state := owner.state
+	if state != nil {
+		// The same lock that capture uses while it appends owner.batches and adds the owner's
+		// unit protects this decrement. A copy finishing while capture is still walking later
+		// connections therefore cannot lose its decrement to a final whole-count store.
+		state.copyAccess.Lock()
+	}
 	m.copyOwnersAccess.Lock()
 	for _, batch := range owner.batches {
 		batch.remaining.Add(-1)
@@ -1740,9 +1747,7 @@ func (m *ConnectionManager) copyFinished(owner *copyOwner) {
 	owner.batches = nil
 	delete(m.copyOwners, owner)
 	m.copyOwnersAccess.Unlock()
-	if owner.state != nil {
-		state := owner.state
-		state.copyAccess.Lock()
+	if state != nil {
 		for index, candidate := range state.copyOwners {
 			if candidate == owner {
 				state.copyOwners = append(state.copyOwners[:index], state.copyOwners[index+1:]...)
@@ -1800,13 +1805,16 @@ func (m *ConnectionManager) captureCopyBatch(closers []managedConn) adapter.Copy
 				continue
 			}
 			owner.captured = true
-			owner.batches = append(owner.batches, batch)
+			// Account the owner before exposing the batch association and never overwrite the
+			// shared remaining counter with a whole-count Store: a concurrent copyFinished may
+			// already have decremented this same batch while capture is walking later connections.
 			batch.total++
+			batch.remaining.Add(1)
+			owner.batches = append(owner.batches, batch)
 		}
 		state.copyOwners = nil
 		state.copyAccess.Unlock()
 	}
-	batch.remaining.Store(int32(batch.total))
 	m.copyOwnersAccess.Lock()
 	m.lastCopyBatch = batch
 	m.copyOwnersAccess.Unlock()

@@ -478,3 +478,73 @@ func TestDestructiveCrisisResetRetainsLateCopyObligation(t *testing.T) {
 	require.EqualValues(t, before.Actions+1, after.Actions, "the destructive collection ran before the captured copy returned")
 	require.Equal(t, "A-crisis", after.Recent[len(after.Recent)-1].OperationID)
 }
+
+// TestCopyReturnAfterCrisisGCBeforeFinalAccountingIsStillOwed: the batch was still outstanding
+// when the destructive GC began. Its owner returns during the after-GC sample, before the
+// continuation is disposed. Settlement must use the GC-start state, not the now-zero Remaining,
+// so this remains an uncovered obligation and the same operation gets its one follow-up.
+func TestCopyReturnAfterCrisisGCBeforeFinalAccountingIsStillOwed(t *testing.T) {
+	fixture, observer, clock, connections := lateDrainTimer(t)
+	timer := fixture.adaptiveTimer
+	timer.killerDisabled = false
+	var gcRuns atomic.Int32
+	var returned atomic.Bool
+	var resets atomic.Int32
+	timer.releaseNetwork = func(context.Context) { resets.Add(1) }
+	timer.freeOSMemory = func() { gcRuns.Add(1); fixture.note("runtime") }
+	queued := make(chan struct{})
+	queueCrisisDuringCacheTrim(fixture, func() memorySample {
+		if gcRuns.Load() == 1 && returned.CompareAndSwap(false, true) {
+			connections.finishOne()
+		}
+		return idleSample(55)
+	}, queued)
+	batch := connections.LastCloseAllCopyBatch()
+	require.True(t, timer.requestPostCloseReclaimForOperationWithCopyBatch("crisis-late-at-accounting", batch))
+	*clock = clock.Add(postCloseDrainBudget)
+	timer.poll()
+	require.Eventually(t, timer.executorIdle, 2*time.Second, time.Millisecond)
+	require.EqualValues(t, 1, resets.Load())
+	require.EqualValues(t, 1, gcRuns.Load())
+	require.True(t, returned.Load())
+	batchRemaining := batch.Remaining()
+	require.Zero(t, batchRemaining)
+	before := observer.snapshot(*clock)
+	require.EqualValues(t, 2, before.Actions)
+	timer.sampleFunc = func() memorySample { return idleSample(27) }
+	*clock = clock.Add(defaultReleaseInterval)
+	timer.poll()
+	require.Eventually(t, timer.executorIdle, time.Second, time.Millisecond)
+	require.EqualValues(t, 2, gcRuns.Load(), "post-GC owner return was incorrectly classified as already covered")
+}
+
+// TestEmptyClickDuringFirstPassDoesNotDiscardEarlierLateBatch: B arrives from inside A's L1
+// while A's first pass is in flight. B may use the executor, but A's captured batch is still
+// unresolved: after both A and B's GC, its actual return must still earn A's one follow-up.
+func TestEmptyClickDuringFirstPassDoesNotDiscardEarlierLateBatch(t *testing.T) {
+	fixture, observer, clock, connections := lateDrainTimer(t)
+	timer := fixture.adaptiveTimer
+	var once sync.Once
+	trim := timer.trimCaches
+	timer.trimCaches = func(ctx context.Context) int {
+		once.Do(func() { timer.requestPostCloseReclaimForOperationWithCopyBatch("empty-B-during-first-pass", nil) })
+		return trim(ctx)
+	}
+	batch := connections.LastCloseAllCopyBatch()
+	require.True(t, timer.requestPostCloseReclaimForOperationWithCopyBatch("A-original", batch))
+	*clock = clock.Add(postCloseDrainBudget)
+	timer.poll()
+	waitForReclaimActions(t, timer, observer, clock, 1)
+	require.True(t, timer.postCloseRequested)
+	*clock = clock.Add(defaultReleaseInterval)
+	timer.poll()
+	waitForReclaimActions(t, timer, observer, clock, 2)
+	require.Positive(t, batch.Remaining())
+	connections.finishOne()
+	*clock = clock.Add(defaultReleaseInterval)
+	timer.poll()
+	require.Eventually(t, timer.executorIdle, time.Second, time.Millisecond)
+	snapshot := observer.snapshot(*clock)
+	require.EqualValues(t, 3, snapshot.Actions)
+	require.Equal(t, "A-original", snapshot.Recent[len(snapshot.Recent)-1].OperationID)
+}
