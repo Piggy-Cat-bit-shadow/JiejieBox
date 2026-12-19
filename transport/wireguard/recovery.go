@@ -231,8 +231,13 @@ func (e *Endpoint) recoveryLoop() {
 		}
 		if e.stateAccess.TryLock() {
 			closing := e.closing
+			suspended := e.suspended.Load()
+			networkPaused := e.networkPaused
 			e.stateAccess.Unlock()
-			if closing {
+			// A suspended or network-paused endpoint has deliberately taken the device down. Do not
+			// spend the coordinator's lease/window on a rebind that cannot reopen a socket; the
+			// wake/resume path owns bringing it back up.
+			if closing || suspended || networkPaused {
 				return
 			}
 		}
@@ -433,6 +438,12 @@ func (e *Endpoint) RebindStale(ctx context.Context, reason adapter.RebindReason)
 	if e.suspended.Load() {
 		return errRebindNotPossible
 	}
+	e.stateAccess.Lock()
+	networkPaused := e.networkPaused
+	e.stateAccess.Unlock()
+	if networkPaused {
+		return errRebindNotPossible
+	}
 	// Hold a use lease for the rebind itself. A rebind reopens the bind's socket through the Device,
 	// so it is a reader of the same object a suspend wants to close: with the lease held, a suspend
 	// that lands mid-rebind sees activeUses > 0 and keeps the previous Down-only behaviour for that
@@ -470,6 +481,10 @@ func (e *Endpoint) RebindStale(ctx context.Context, reason adapter.RebindReason)
 	// existing wake/activity/network entry points.
 	e.stateAccess.Lock()
 	if e.closing {
+		e.stateAccess.Unlock()
+		return errRebindNotPossible
+	}
+	if e.networkPaused {
 		e.stateAccess.Unlock()
 		return errRebindNotPossible
 	}
@@ -609,12 +624,18 @@ func (e *Endpoint) rebindOnWake() {
 	wgDevice := e.device.Load()
 	suspended := e.suspended.Load()
 	pendingResume := e.resumeErr != nil
+	paused := e.networkPaused
 	e.stateAccess.Unlock()
 	if closing || wgDevice == nil {
 		return
 	}
 	if suspended && !pendingResume {
 		// Deliberate idle: a wake must not spin up a tunnel the idle policy released.
+		return
+	}
+	if paused && !pendingResume {
+		// Network-paused: the network wake event owns bring-up; a device wake must not spend a
+		// recovery lease on a device that cannot open a socket.
 		return
 	}
 	if pendingResume {
@@ -624,8 +645,9 @@ func (e *Endpoint) rebindOnWake() {
 		e.stateAccess.Lock()
 		closing = e.closing
 		suspended = e.suspended.Load()
+		paused = e.networkPaused
 		e.stateAccess.Unlock()
-		if closing || suspended {
+		if closing || suspended || paused {
 			return
 		}
 	}

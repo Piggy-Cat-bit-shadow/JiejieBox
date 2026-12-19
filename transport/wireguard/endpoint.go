@@ -419,12 +419,6 @@ func (e *Endpoint) Start(postStart bool) error {
 	}
 	e.stateAccess.Unlock()
 
-	// Observe session transitions. Set AFTER the initial IpcSet, so the configuration's own
-	// handshake start is already accounted for, and before any traffic can drive a retry.
-	//
-	// The callback contract is strict (see sessionStateChanged): cheap, serialized per peer, and it
-	// must not call back into Device. It records state and nudges the recovery worker; nothing else.
-	wgDevice.SetSessionStateFunc(e.sessionStateChanged)
 	return nil
 }
 
@@ -579,6 +573,20 @@ func (e *Endpoint) buildDevice(bind conn.Bind) (*device.Device, []*device.Peer, 
 		},
 	}
 	wgDevice := device.NewDevice(e.options.Context, &returnDeviceWrapper{Device: e.newTunTarget(), endpoint: e}, bind, logger, e.options.Workers)
+	// The endpoint's coordinator-leased recovery (sessionStateChanged -> recoveryLoop -> RebindStale)
+	// is the single rebind owner for this consumer. The pinned fork's own give-up/early/nudge
+	// self-heal is enabled by default and calls Device.BindUpdate directly, outside the
+	// generation/lease window and without this endpoint's failure bookkeeping: with both enabled one
+	// stale handshake series reopened the real socket twice. Disable the fork mechanism at
+	// construction, before IpcSet/Up can start a handshake, and keep this endpoint's path.
+	wgDevice.SetGiveUpRebind(false, false)
+	// Observe session transitions from the moment a peer can start one. SetSessionStateFunc does
+	// not replay current state, and Up() (inside bindListenPort below) starts peers and sends the
+	// initial persistent-keepalive handshake synchronously; registering after Up lost that
+	// Handshake transition, so the early trigger could never arm. The callback only records state
+	// and nudges the recovery worker (cheap, serialized per peer, never calls back into Device);
+	// publication and the worker's settle window are handled by the caller.
+	wgDevice.SetSessionStateFunc(e.sessionStateChanged)
 	domainPeers := make(map[device.NoisePublicKey]*peerConfig)
 	for peerIndex, peer := range e.peers {
 		if peer.destination.IsDomain() {
@@ -934,8 +942,6 @@ func (e *Endpoint) beginUse(ctx context.Context) (func(), error) {
 	}
 	e.activeUses++
 	e.stateAccess.Unlock()
-	// Same ordering as Start: after the initial IpcSet, before any traffic drives a retry.
-	wgDevice.SetSessionStateFunc(e.sessionStateChanged)
 	e.options.Logger.Debug("wireguard[", e.options.Tag, "] rebuilt the wireguard-go device on demand")
 	return e.releaseUse, nil
 }
@@ -1212,7 +1218,6 @@ func (e *Endpoint) rebuildOnTrafficDemand() {
 		wgDevice.Down()
 	}
 	e.stateAccess.Unlock()
-	wgDevice.SetSessionStateFunc(e.sessionStateChanged)
 	e.options.Logger.Debug("wireguard[", e.options.Tag, "] rebuilt the release wireguard-go device for a retained flow")
 }
 
