@@ -235,6 +235,13 @@ func (m *ConnectionManager) Count() int {
 }
 
 func (m *ConnectionManager) CloseAll() {
+	_ = m.CloseAllAndCaptureCopyOwners()
+}
+
+// CloseAllAndCaptureCopyOwners is CloseAll returning the exact copy-owner credential captured at
+// this traversal's detachment point. A concurrent close can never substitute another batch: the
+// caller passes this returned value with its operationID to the reclaim request.
+func (m *ConnectionManager) CloseAllAndCaptureCopyOwners() adapter.CopyOwnerBatch {
 	// Cancel in-flight dials first. "Close all" has to include a connection that does not exist
 	// yet: a blackholed dial is owned by this manager from the moment it starts, and leaving it
 	// running would let it install a connection after every socket this manager owned was closed -
@@ -266,7 +273,7 @@ func (m *ConnectionManager) CloseAll() {
 	// This is the detachment point: from here on the closers run outside the list. Capture the
 	// copy owners that belong to this close in the same window; the timer follows this exact
 	// batch. The credential is only an owner token and counts, never a connection or buffer.
-	m.captureCopyBatch()
+	batch := m.captureCopyBatch()
 	m.access.Unlock()
 	if len(closers) > 0 {
 		for _, closer := range closers {
@@ -287,6 +294,7 @@ func (m *ConnectionManager) CloseAll() {
 	}
 	m.endSynchronousCloses(len(condemned))
 	m.waitForTrackedCloses()
+	return batch
 }
 
 // SetUploadRate installs the managed upload shaping rate from the configuration.
@@ -1658,6 +1666,9 @@ func (m *ConnectionManager) packetConnectionCopy(ctx context.Context, source N.P
 
 type copyOwner struct {
 	batches []*copyOwnerBatch
+	// captured is set by the one CloseAll that first detaches this owner. Already-detached
+	// owners are never recaptured by later empty closes; their batch record stays bounded.
+	captured bool
 }
 
 type copyOwnerBatch struct {
@@ -1695,15 +1706,21 @@ func (m *ConnectionManager) copyFinished(owner *copyOwner) {
 // captureCopyBatch is called while CloseAll is at the point where its tracked connections have
 // been detached. It records the owners that are active then. Owners that began or ended outside
 // that instant cannot affect this credential, and the credential retains no connection/buffer.
-func (m *ConnectionManager) captureCopyBatch() {
+func (m *ConnectionManager) captureCopyBatch() adapter.CopyOwnerBatch {
 	m.copyOwnersAccess.Lock()
-	batch := &copyOwnerBatch{total: len(m.copyOwners)}
-	batch.remaining.Store(int32(batch.total))
+	batch := &copyOwnerBatch{}
 	for owner := range m.copyOwners {
+		if owner.captured {
+			continue
+		}
+		owner.captured = true
 		owner.batches = append(owner.batches, batch)
+		batch.total++
 	}
+	batch.remaining.Store(int32(batch.total))
 	m.lastCopyBatch = batch
 	m.copyOwnersAccess.Unlock()
+	return batch
 }
 
 // LastCloseAllCopyBatch implements adapter.CopyOwnerBatchObserver.

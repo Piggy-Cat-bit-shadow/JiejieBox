@@ -46,3 +46,27 @@ func TestConnectionCopyDrainStatsFollowTheRealGoroutineReturn(t *testing.T) {
 	require.Equal(t, uint64(1), stats.CompletedCopies)
 	require.IsType(t, adapter.CopyDrainStats{}, stats)
 }
+
+// TestCloseAllEmptyTraversalDoesNotRecaptureDetachedCopyOwners pins bounded credential ownership:
+// a copy owner already captured by the CloseAll that detached its connection must not be captured
+// into the batch of later empty close traversals (repeated clicks or network closes).
+func TestCloseAllEmptyTraversalDoesNotRecaptureDetachedCopyOwners(t *testing.T) {
+	m := NewConnectionManager(log.NewNOPFactory().Logger())
+	defer m.Close()
+	peer, source := net.Pipe()
+	defer peer.Close()
+	_ = m.TrackConn(source)
+	owner := m.copyStarted()
+	defer m.copyFinished(owner)
+	batch := m.CloseAllAndCaptureCopyOwners()
+	require.Equal(t, 1, batch.Total())
+	require.Equal(t, batch.Total(), batch.Remaining())
+	for range 64 {
+		m.CloseAll()
+	}
+	latest := m.LastCloseAllCopyBatch()
+	require.NotNil(t, latest)
+	require.Zero(t, latest.Total(), "an empty traversal must not capture a previously detached owner")
+	require.Len(t, owner.batches, 1, "an owner that already belongs to one batch must not accumulate more")
+	require.Equal(t, 1, batch.Remaining(), "the detached owner is still held until its real copy finishes")
+}

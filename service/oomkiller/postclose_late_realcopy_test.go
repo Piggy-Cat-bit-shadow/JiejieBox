@@ -69,7 +69,7 @@ func TestPostCloseReclaimFollowsTheCapturedRealCopyBatch(t *testing.T) {
 	require.NotNil(t, batch)
 	require.NotZero(t, batch.Total())
 	require.Equal(t, batch.Total(), batch.Remaining(), "captured copies are active while peer is blocked")
-	require.True(t, timer.requestPostCloseReclaimForOperation("op-real-copy"))
+	require.True(t, timer.requestPostCloseReclaimForOperationWithCopyBatch("op-real-copy", batch))
 
 	*clock = clock.Add(defaultMinInterval)
 	timer.poll()

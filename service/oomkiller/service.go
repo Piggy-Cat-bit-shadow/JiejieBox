@@ -504,6 +504,13 @@ func (s *Service) RequestPostCloseReclaim() bool {
 // RequestPostCloseReclaimForOperation is RequestPostCloseReclaim with the control-plane operation
 // that asked. The identity is carried into the action record; it does not change scheduling.
 func (s *Service) RequestPostCloseReclaimForOperation(operationID string) bool {
+	return s.RequestPostCloseReclaimForOperationWithCopyBatch(operationID, nil)
+}
+
+// RequestPostCloseReclaimForOperationWithCopyBatch carries the credential captured by THIS
+// CloseAll traversal. The daemon passes the return of CloseAllAndCaptureCopyOwners explicitly, so
+// a later concurrent close can never substitute its batch for the operation's own owners.
+func (s *Service) RequestPostCloseReclaimForOperationWithCopyBatch(operationID string, copyBatch adapter.CopyOwnerBatch) bool {
 	if s == nil {
 		return false
 	}
@@ -513,7 +520,7 @@ func (s *Service) RequestPostCloseReclaimForOperation(operationID string) bool {
 		s.logger.Trace("post-close reclaim not scheduled: the timer is not running")
 		return false
 	}
-	if !timer.requestPostCloseReclaimForOperation(operationID) {
+	if !timer.requestPostCloseReclaimForOperationWithCopyBatch(operationID, copyBatch) {
 		s.logger.Trace("post-close reclaim not scheduled: policy, lifecycle, throttle or an armed pass")
 		return false
 	}

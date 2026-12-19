@@ -2210,8 +2210,15 @@ func (s *StartedService) CloseAllConnections(ctx context.Context, empty *emptypb
 		// replacement be charged for a close it never ran. Selecting it here makes the ownership a
 		// fact of the capture, not a second lookup at a later instant.
 		reclaimCtx := nowService.ctx
+		var copyBatch adapter.CopyOwnerBatch
 		if nowService.connectionManager != nil {
-			nowService.connectionManager.CloseAll()
+			if capturer, ok := nowService.connectionManager.(adapter.CopyOwnerBatchCloser); ok {
+				// Take THIS traversal's credential here and carry it explicitly below. A concurrent
+				// close must not rewrite which owner batch this operation waits for.
+				copyBatch = capturer.CloseAllAndCaptureCopyOwners()
+			} else {
+				nowService.connectionManager.CloseAll()
+			}
 		}
 		if nowService.trafficManager != nil {
 			nowService.trafficManager.CloseAllConnections()
@@ -2228,7 +2235,7 @@ func (s *StartedService) CloseAllConnections(ctx context.Context, empty *emptypb
 		// discarded by that instance's own stopped flag).
 		if reclaimCtx != nil {
 			if reclaimService := service.FromContext[*oomkiller.Service](reclaimCtx); reclaimService != nil {
-				accepted := reclaimService.RequestPostCloseReclaimForOperation(operationID)
+				accepted := reclaimService.RequestPostCloseReclaimForOperationWithCopyBatch(operationID, copyBatch)
 				reclaimAccepted = &accepted
 			}
 		}

@@ -36,3 +36,10 @@ type CopyOwnerBatch interface {
 type CopyOwnerBatchObserver interface {
 	LastCloseAllCopyBatch() CopyOwnerBatch
 }
+
+// CopyOwnerBatchCloser lets a caller receive the exact credential captured by the CloseAll it
+// invoked. It must be passed together with the operationID to the post-close request; reading a
+// manager-global "last batch" later can be overwritten by a concurrent traversal.
+type CopyOwnerBatchCloser interface {
+	CloseAllAndCaptureCopyOwners() CopyOwnerBatch
+}
