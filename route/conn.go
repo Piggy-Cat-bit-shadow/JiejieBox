@@ -276,7 +276,7 @@ func (m *ConnectionManager) CloseAllAndCaptureCopyOwners() adapter.CopyOwnerBatc
 	// This is the detachment point: from here on the closers run outside the list. Capture the
 	// copy owners that belong to this close in the same window; the timer follows this exact
 	// batch. The credential is only an owner token and counts, never a connection or buffer.
-	batch := m.captureCopyBatch()
+	batch := m.captureCopyBatch(closers)
 	m.access.Unlock()
 	if len(closers) > 0 {
 		for _, closer := range closers {
@@ -1300,7 +1300,11 @@ func (m *ConnectionManager) connectionCopy(ctx context.Context, source net.Conn,
 // that races between go and the goroutine's first instruction therefore still sees this owner in
 // its detached batch; registration cannot be skipped by scheduling.
 func (m *ConnectionManager) launchConnectionCopy(ctx context.Context, source net.Conn, destination net.Conn, direction bool, increaseBufferAfter int64, done *atomic.Bool, onClose N.CloseHandlerFunc, copyWriter io.Writer, flow *trafficsched.Flow, teardown *flowTeardown, growth ...growthPlan) {
-	owner := m.copyStarted()
+	owner, attachable := m.copyStartedFor(managedConnStateFrom(source, destination))
+	if !attachable {
+		m.copyFinished(owner)
+		return
+	}
 	if hook := m.copyLaunchHook; hook != nil {
 		hook()
 	}
@@ -1611,7 +1615,11 @@ func (m *ConnectionManager) packetConnectionCopy(ctx context.Context, source N.P
 }
 
 func (m *ConnectionManager) launchPacketConnectionCopy(ctx context.Context, source N.PacketReader, destination N.PacketWriter, direction bool, done *atomic.Bool, onClose N.CloseHandlerFunc, copyWriter N.PacketWriter, flow *trafficsched.Flow, activity *managedConnState, idleTimer *flowIdleTimer) {
-	owner := m.copyStarted()
+	owner, attachable := m.copyStartedFor(managedConnStateFrom(source, destination))
+	if !attachable {
+		m.copyFinished(owner)
+		return
+	}
 	if hook := m.copyLaunchHook; hook != nil {
 		hook()
 	}
@@ -1701,6 +1709,7 @@ type copyOwner struct {
 	// captured is set by the one CloseAll that first detaches this owner. Already-detached
 	// owners are never recaptured by later empty closes; their batch record stays bounded.
 	captured bool
+	state    *managedConnState
 }
 
 type copyOwnerBatch struct {
@@ -1731,25 +1740,74 @@ func (m *ConnectionManager) copyFinished(owner *copyOwner) {
 	owner.batches = nil
 	delete(m.copyOwners, owner)
 	m.copyOwnersAccess.Unlock()
+	if owner.state != nil {
+		state := owner.state
+		state.copyAccess.Lock()
+		for index, candidate := range state.copyOwners {
+			if candidate == owner {
+				state.copyOwners = append(state.copyOwners[:index], state.copyOwners[index+1:]...)
+				break
+			}
+		}
+		state.copyAccess.Unlock()
+	}
 	m.copyCompleted.Add(1)
 	m.copyActive.Add(-1)
+}
+
+// copyStartedFor attaches owner to the actual tracked connection state before the copy goroutine
+// is launched. If that connection was already detached, no copy is launched and false is returned.
+func (m *ConnectionManager) copyStartedFor(state *managedConnState) (*copyOwner, bool) {
+	owner := m.copyStarted()
+	if state == nil {
+		return owner, true
+	}
+	state.copyAccess.Lock()
+	if state.detached {
+		state.copyAccess.Unlock()
+		return owner, false
+	}
+	state.copyOwners = append(state.copyOwners, owner)
+	owner.state = state
+	state.copyAccess.Unlock()
+	return owner, true
+}
+
+// managedConnStateFrom finds the tracked connection record through either endpoint of a copy.
+func managedConnStateFrom(values ...any) *managedConnState {
+	for _, value := range values {
+		if state := managedConnStateOf(value); state != nil {
+			return state
+		}
+	}
+	return nil
 }
 
 // captureCopyBatch is called while CloseAll is at the point where its tracked connections have
 // been detached. It records the owners that are active then. Owners that began or ended outside
 // that instant cannot affect this credential, and the credential retains no connection/buffer.
-func (m *ConnectionManager) captureCopyBatch() adapter.CopyOwnerBatch {
-	m.copyOwnersAccess.Lock()
+func (m *ConnectionManager) captureCopyBatch(closers []managedConn) adapter.CopyOwnerBatch {
 	batch := &copyOwnerBatch{}
-	for owner := range m.copyOwners {
-		if owner.captured {
+	for _, closer := range closers {
+		state := closer.reclaimState()
+		if state == nil {
 			continue
 		}
-		owner.captured = true
-		owner.batches = append(owner.batches, batch)
-		batch.total++
+		state.copyAccess.Lock()
+		state.detached = true
+		for _, owner := range state.copyOwners {
+			if owner.captured {
+				continue
+			}
+			owner.captured = true
+			owner.batches = append(owner.batches, batch)
+			batch.total++
+		}
+		state.copyOwners = nil
+		state.copyAccess.Unlock()
 	}
 	batch.remaining.Store(int32(batch.total))
+	m.copyOwnersAccess.Lock()
 	m.lastCopyBatch = batch
 	m.copyOwnersAccess.Unlock()
 	return batch
@@ -1857,6 +1915,7 @@ func (c *trackedConn) Detach() {
 }
 
 func (c *trackedConn) Close() error {
+	c.managedConnState.detachCopyOwners()
 	c.manager.access.Lock()
 	c.manager.connections.Remove(c.element)
 	c.manager.access.Unlock()
@@ -1901,6 +1960,7 @@ func (c *trackedPacketConn) Detach() {
 }
 
 func (c *trackedPacketConn) Close() error {
+	c.managedConnState.detachCopyOwners()
 	c.manager.access.Lock()
 	c.manager.connections.Remove(c.element)
 	c.manager.access.Unlock()

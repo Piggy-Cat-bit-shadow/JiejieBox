@@ -1301,6 +1301,33 @@ func (t *adaptiveTimer) followUpUsedLocked(operationID string) bool {
 	return used
 }
 
+// addPostCloseLateObservation records an unresolved captured batch after some other actual GC
+// (e.g. a destructive crisis reset) took over the explicit layers. The operation keeps its own
+// identity and one bounded window; a later actual return can still arm its one follow-up.
+func (t *adaptiveTimer) addPostCloseLateObservation(operationID string, batch adapter.CopyOwnerBatch) {
+	if batch == nil || operationID == "" || batch.Total() == 0 {
+		return
+	}
+	t.access.Lock()
+	defer t.access.Unlock()
+	if t.reclaimStopped || batch.Remaining() == 0 {
+		return
+	}
+	for index := range t.postCloseLateObservations {
+		if t.postCloseLateObservations[index].operationID == operationID {
+			t.postCloseLateObservations[index] = postCloseLateObservation{batch: batch, operationID: operationID, windowUntil: t.clockNow().Add(postCloseLateWindow)}
+			if t.timer != nil {
+				t.timer.Reset(t.minInterval)
+			}
+			return
+		}
+	}
+	t.postCloseLateObservations = append(t.postCloseLateObservations, postCloseLateObservation{batch: batch, operationID: operationID, windowUntil: t.clockNow().Add(postCloseLateWindow)})
+	if t.timer != nil {
+		t.timer.Reset(t.minInterval)
+	}
+}
+
 // armPostCloseFollowUpLocked queues the at-most-one recheck for the same operation and instance.
 // It reuses postCloseRequested/submitPostCloseLocked, the existing executor, merge logic and
 // postCloseLastPassAt throttle; no GC, reset or cache walk happens here. The caller holds access.
@@ -1730,6 +1757,11 @@ func (t *adaptiveTimer) discardPostCloseContinuation() {
 	}
 	t.logger.Trace("post-close reclaim: remaining layers covered by the crisis reset, after ",
 		layeredStage(continuation.layers, ""))
+	// The reset's GC covered the layers but not necessarily this captured owner batch: if its
+	// copies were still held when that GC ran, keep the same operation's unfinished obligation.
+	if continuation.copyBatch != nil {
+		t.addPostCloseLateObservation(continuation.operationID, continuation.copyBatch)
+	}
 }
 
 // finishLayeredReclaim applies the low-yield rule and records the action.
@@ -1965,6 +1997,9 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) {
 			} else {
 				t.logger.Trace("post-close reclaim: remaining layers covered by the crisis' cheap collection, after ",
 					layeredStage(continuation.layers, ""))
+				if continuation.copyBatch != nil {
+					t.addPostCloseLateObservation(continuation.operationID, continuation.copyBatch)
+				}
 			}
 		}
 		return

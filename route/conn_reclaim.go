@@ -142,6 +142,13 @@ type managedConnState struct {
 	// Conflating them protected every never-used UDP flow for the life of the tunnel, which turned
 	// the drain into a leak.
 	activityObservable atomic.Bool
+	// copyAccess guards the copy owners launched for this tracked connection. They are attached
+	// before the production goroutine starts; CloseAll captures them only from the tracked
+	// connections it is detaching. Ordinary Close detaches this flag so a later empty CloseAll
+	// cannot recapture this connection's copy.
+	copyAccess sync.Mutex
+	copyOwners []*copyOwner
+	detached   bool
 	// packet marks a datagram flow.
 	//
 	// A packet flow has no migration and no acknowledgement: its local address and port ARE the
@@ -214,6 +221,13 @@ func managedConnStateOf(conn any) *managedConnState {
 		conn = next
 	}
 	return nil
+}
+
+func (s *managedConnState) detachCopyOwners() {
+	s.copyAccess.Lock()
+	s.detached = true
+	s.copyOwners = nil
+	s.copyAccess.Unlock()
 }
 
 // idleFor reports how long the connection has been silent, and whether that is knowable at all.

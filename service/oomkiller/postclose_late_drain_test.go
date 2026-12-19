@@ -445,3 +445,36 @@ func TestAnotherCloseAllDoesNotEraseAnEarlierLateObservation(t *testing.T) {
 		"the old CloseAll still gets its one follow-up after the newer empty close")
 	require.Empty(t, timer.postCloseLateObservations)
 }
+
+// TestDestructiveCrisisResetRetainsLateCopyObligation: a crisis reset takes over and runs its GC
+// before the captured copy returns. Discarding the old layer continuation must still preserve
+// this operation's captured owner batch; the later actual return earns its one follow-up.
+func TestDestructiveCrisisResetRetainsLateCopyObligation(t *testing.T) {
+	fixture, observer, clock, connections := lateDrainTimer(t)
+	timer := fixture.adaptiveTimer
+	timer.killerDisabled = false
+	var resets atomic.Int32
+	timer.releaseNetwork = func(context.Context) { resets.Add(1) }
+	queued := make(chan struct{})
+	queueCrisisDuringCacheTrim(fixture, func() memorySample { return idleSample(55) }, queued)
+	batch := connections.LastCloseAllCopyBatch()
+	require.True(t, timer.requestPostCloseReclaimForOperationWithCopyBatch("A-crisis", batch))
+	*clock = clock.Add(postCloseDrainBudget)
+	timer.poll()
+	require.Eventually(t, timer.executorIdle, 5*time.Second, time.Millisecond)
+	require.EqualValues(t, 1, resets.Load())
+	before := observer.snapshot(*clock)
+	require.EqualValues(t, 2, before.Actions)
+	require.Equal(t, reclaimActionKindCrisis, before.Recent[1].Kind)
+	require.Positive(t, batch.Remaining(), "owner must still hold resources at the crisis GC")
+
+	timer.sampleFunc = func() memorySample { return idleSample(27) }
+	connections.finishOne()
+	*clock = clock.Add(defaultReleaseInterval)
+	timer.poll()
+	require.Eventually(t, timer.executorIdle, time.Second, time.Millisecond)
+	after := observer.snapshot(*clock)
+	t.Logf("before=%d after=%d lateObservations=%d layers=%v", before.Actions, after.Actions, len(timer.postCloseLateObservations), fixture.recordedOrder())
+	require.EqualValues(t, before.Actions+1, after.Actions, "the destructive collection ran before the captured copy returned")
+	require.Equal(t, "A-crisis", after.Recent[len(after.Recent)-1].OperationID)
+}

@@ -55,8 +55,11 @@ func TestCloseAllEmptyTraversalDoesNotRecaptureDetachedCopyOwners(t *testing.T) 
 	defer m.Close()
 	peer, source := net.Pipe()
 	defer peer.Close()
-	_ = m.TrackConn(source)
-	owner := m.copyStarted()
+	tracked := m.TrackConn(source)
+	state := managedConnStateOf(tracked)
+	require.NotNil(t, state)
+	owner, attached := m.copyStartedFor(state)
+	require.True(t, attached)
 	defer m.copyFinished(owner)
 	batch := m.CloseAllAndCaptureCopyOwners()
 	require.Equal(t, 1, batch.Total())
@@ -78,6 +81,7 @@ func TestCopyOwnerIsRegisteredBeforeGoroutineLaunch(t *testing.T) {
 	m := NewConnectionManager(log.NewNOPFactory().Logger())
 	app, source := net.Pipe()
 	defer app.Close()
+	tracked := m.TrackConn(source)
 	destination, peer := net.Pipe()
 	defer peer.Close()
 	entered := make(chan struct{})
@@ -90,7 +94,7 @@ func TestCopyOwnerIsRegisteredBeforeGoroutineLaunch(t *testing.T) {
 	launched := make(chan struct{})
 	go func() {
 		defer close(launched)
-		m.launchConnectionCopy(context.Background(), source, destination, false, 0, done, nil, nil, nil, nil)
+		m.launchConnectionCopy(context.Background(), tracked, destination, false, 0, done, nil, nil, nil, nil)
 	}()
 	select {
 	case <-entered:
@@ -108,4 +112,24 @@ func TestCopyOwnerIsRegisteredBeforeGoroutineLaunch(t *testing.T) {
 	require.Eventually(t, func() bool { return batch.Remaining() == 0 }, 5*time.Second, time.Millisecond,
 		"the launched real copy must eventually return and complete its already-captured owner")
 	<-launched
+}
+
+// TestOrdinaryTrackedCloseDoesNotLeaveItsOwnersForALaterCloseAll: detaching one tracked connection
+// through its ordinary Close is not a CloseAll. A later CloseAll with an empty tracked set must not
+// harvest that already-detached connection's copy owners into a batch.
+func TestOrdinaryTrackedCloseDoesNotLeaveItsOwnersForALaterCloseAll(t *testing.T) {
+	m := NewConnectionManager(log.NewNOPFactory().Logger())
+	app, source := net.Pipe()
+	defer app.Close()
+	tracked := m.TrackConn(source)
+	state := managedConnStateOf(tracked)
+	require.NotNil(t, state)
+	owner, attached := m.copyStartedFor(state)
+	require.True(t, attached)
+	defer m.copyFinished(owner)
+	require.NoError(t, tracked.Close())
+	require.Zero(t, m.Count())
+	require.Positive(t, m.CopyDrainStats().ActiveCopies)
+	batch := m.CloseAllAndCaptureCopyOwners()
+	require.Zero(t, batch.Total(), "an empty CloseAll must not recapture owners of a connection detached by ordinary Close")
 }
