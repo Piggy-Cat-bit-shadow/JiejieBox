@@ -81,6 +81,9 @@ type http3ClientImpl struct {
 	// section that protects the connection.
 	loggerAccess    sync.Mutex
 	lifecycleLogger logger.ContextLogger
+	// onTunnelGeometryFailure is the outer Client's hook into the same H3 failure verdict used
+	// for handshake/CONNECT failures. Guarded by access.
+	onTunnelGeometryFailure func()
 }
 
 // QUICConfig reports the configuration this client hands to quic-go for its one shared
@@ -715,7 +718,43 @@ func (c *http3ClientImpl) OpenTunnel(ctx context.Context, request tunnelRequest)
 	if err != nil {
 		return nil, err
 	}
-	return &http3RequestDatagramStream{stream: stream, datagramsEnabled: clientConn.Settings().EnableDatagrams}, nil
+	return &http3RequestDatagramStream{
+		stream:                 stream,
+		datagramsEnabled:       clientConn.Settings().EnableDatagrams,
+		reportDataPlaneFailure: func() { c.reportTunnelGeometryFailure(clientConn) },
+	}, nil
+}
+
+// reportTunnelGeometryFailure forwards a data-plane geometry failure only while conn is still the
+// current, live H3 connection. A late report from a stream on a connection that ResetConnection (or
+// a replacement dial) has already retired must not arm the verdict for the network the client has
+// moved to.
+func (c *http3ClientImpl) reportTunnelGeometryFailure(conn *http3.ClientConn) {
+	c.access.Lock()
+	current := c.conn == conn && !c.closed.Load() && conn != nil && conn.Context().Err() == nil
+	handler := c.onTunnelGeometryFailure
+	c.access.Unlock()
+	if current && handler != nil {
+		handler()
+	}
+}
+
+// setTunnelGeometryFailureHandler installs the outer Client's verdict callback. It is called once,
+// before the client is returned to its owner and before any tunnel stream can exist.
+func (c *http3ClientImpl) setTunnelGeometryFailureHandler(handler func()) {
+	c.access.Lock()
+	c.onTunnelGeometryFailure = handler
+	c.access.Unlock()
+}
+
+// ReportDatagramGeometryFailure reports that this stream's DATAGRAM carrier cannot carry the
+// CONNECT-IP minimum link MTU after a successful CONNECT. Callers that need it use an interface
+// assertion; streams without ownership of an H3 carrier verdict (H2, H1, capsules) do not implement
+// this method.
+func (s *http3RequestDatagramStream) ReportDatagramGeometryFailure() {
+	if s.reportDataPlaneFailure != nil {
+		s.reportDataPlaneFailure()
+	}
 }
 
 func (c *http3ClientImpl) ResetConnection() {
@@ -847,6 +886,10 @@ func (c *http3StreamConn) NeedAdditionalReadDeadline() bool {
 type http3RequestDatagramStream struct {
 	stream           *http3.RequestStream
 	datagramsEnabled bool
+	// reportDataPlaneFailure, when set, feeds a post-CONNECT geometry failure of THIS stream
+	// back to the H3 carrier verdict. It is bound to the exact ClientConn the stream was opened
+	// on, so a report from an old connection cannot poison a replacement connection's verdict.
+	reportDataPlaneFailure func()
 	// closed makes Close idempotent, for the same reason http3StreamConn needs it: the capsule path defers Close and
 	// the error paths call it too, and a second CancelRead/Close would reset a stream that is already finished.
 	closed atomic.Bool

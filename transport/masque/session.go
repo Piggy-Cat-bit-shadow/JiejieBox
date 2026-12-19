@@ -494,6 +494,23 @@ func classifyWrappedDatagramError(err error) (datagramErrorKind, int) {
 	return datagramErrorOther, 0
 }
 
+// datagramMTUFailure records a DATAGRAM ceiling that cannot carry the minimum CONNECT-IP link
+// MTU. It is a typed condition, not a formatted string, so the carrier owner can tell a data-plane
+// geometry failure apart from an ordinary session error and stop selecting the same
+// geometry-incapable HTTP/3 path on every reconnect.
+type datagramMTUFailure struct {
+	// maxPayloadSize is the transport's HTTP datagram payload budget, including the Context ID
+	// and any transport framing the HTTP layer subtracted before reporting it.
+	maxPayloadSize int
+	// maxInnerMTU is the largest inner IP packet the connection can currently carry after the
+	// 1-byte MASQUE Context ID. It is below minimumLinkMTU when this error is returned.
+	maxInnerMTU int
+}
+
+func (e *datagramMTUFailure) Error() string {
+	return E.New("QUIC connection is unable to carry ", minimumLinkMTU, " bytes packets").Error()
+}
+
 // writePackets sends a batch of inner IP packets over the established session.
 //
 // # Two send paths, one ownership rule
@@ -625,7 +642,7 @@ func (s *session) writePackets(buffers []*buf.Buffer) error {
 					s.handler.handlePacketTooBig(datagram, mtu)
 					continue
 				}
-				err = E.New("QUIC connection is unable to carry ", minimumLinkMTU, " bytes packets")
+				err = &datagramMTUFailure{maxPayloadSize: maxPayloadSize, maxInnerMTU: mtu}
 			case datagramErrorUnsupported:
 				if s.omitCapsuleContextID {
 					datagram.Advance(1)

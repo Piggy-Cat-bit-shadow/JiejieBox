@@ -2,6 +2,7 @@ package masque
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"slices"
 	"sync"
@@ -572,6 +573,19 @@ func (c *Client) connect() (bool, error) {
 		current.setupDeadlineToken++
 	}
 	current.access.Unlock()
+	if err != nil && tunnelTransport == transportHTTP.TunnelTransportHTTP3 {
+		var mtuFailure *datagramMTUFailure
+		if errors.As(err, &mtuFailure) {
+			// The H3 handshake and CONNECT succeeded, so the H3 failure verdict was cleared at
+			// setup. A DATAGRAM ceiling below the CONNECT-IP minimum link MTU is a data-plane
+			// geometry failure of that same carrier: report it against this exact stream so the
+			// next setup can take the existing HTTP/2 fallback instead of reopening the same
+			// geometry-incapable H3 path on every reconnect.
+			if reporter, isReporter := current.session.stream.(interface{ ReportDatagramGeometryFailure() }); isReporter {
+				reporter.ReportDatagramGeometryFailure()
+			}
+		}
+	}
 	c.access.Lock()
 	c.current = nil
 	c.access.Unlock()

@@ -387,6 +387,16 @@ func NewClient(options ClientOptions) (*Client, error) {
 		if tracer, isTracer := http3.(http3LifecycleTracer); isTracer {
 			tracer.SetLifecycleLogger(options.lifecycleLogger)
 		}
+		// A tunnel that completed CONNECT over H3 can still turn out to be unable to carry the
+		// CONNECT-IP minimum link MTU in its DATAGRAM frames. That is evidence about the H3
+		// carrier after its setup already succeeded; feed it into the same remembered verdict so
+		// the next setup can use HTTP/2 capsules instead of reopening a geometry-incapable H3
+		// session forever. The concrete client forwards this only for its CURRENT connection.
+		if observer, isObserver := http3.(interface{ setTunnelGeometryFailureHandler(func()) }); isObserver {
+			observer.setTunnelGeometryFailureHandler(func() {
+				client.markHTTP3Broken(client.beginHTTP3Attempt())
+			})
+		}
 		// Record the authority this connection is authenticated for. The generic request
 		// path validates against it, so an authenticated connection cannot be used to
 		// reach an origin its certificate does not cover.
