@@ -731,11 +731,20 @@ func (c *http3ClientImpl) OpenTunnel(ctx context.Context, request tunnelRequest)
 // moved to.
 func (c *http3ClientImpl) reportTunnelGeometryFailure(conn *http3.ClientConn) {
 	c.access.Lock()
-	current := c.conn == conn && !c.closed.Load() && conn != nil && conn.Context().Err() == nil
-	handler := c.onTunnelGeometryFailure
-	c.access.Unlock()
-	if current && handler != nil {
-		handler()
+	defer c.access.Unlock()
+	if c.conn != conn || c.closed.Load() || conn == nil || conn.Context().Err() != nil {
+		return
+	}
+	// The verdict callback must run INSIDE this critical section. ResetConnections takes this
+	// same lock for the old connection before it clears the H3 verdict for the new network epoch;
+	// releasing the lock first would let a late report from the retired connection wake up after
+	// the reset, take a fresh attempt number, and arm broken/backoff on the new epoch (a real
+	// interleaving covered by review_q02 geometry-generation tests). Holding the lock makes
+	// "current connection" and "record the failure against its verdict" one transaction. The
+	// callback only takes the outer Client's verdict mutex; ResetConnections releases this lock
+	// before it takes that mutex, so the order is acyclic.
+	if c.onTunnelGeometryFailure != nil {
+		c.onTunnelGeometryFailure()
 	}
 }
 
