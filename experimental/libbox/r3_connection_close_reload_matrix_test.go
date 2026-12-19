@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -143,7 +144,7 @@ func TestCommandClientCloseConnectionsWhileSubscriberCallbackBlockedConverges(t 
 type reloadBatchGateHandler struct {
 	*pausingHandler
 	calls         atomic.Int32
-	applied       atomic.Int32
+	parkedBatch   *ConnectionEvents
 	entered       chan struct{}
 	secondApplied chan struct{}
 	secondOnce    sync.Once
@@ -163,11 +164,11 @@ func (h *reloadBatchGateHandler) WriteConnectionEvents(events *ConnectionEvents)
 	h.instanceMu.Unlock()
 	call := h.calls.Add(1)
 	if call == 2 {
+		h.parkedBatch = events
 		close(h.entered)
 		<-h.releaseCh
 	}
 	h.connections.ApplyEvents(events)
-	h.applied.Add(1)
 	if call == 2 {
 		h.secondOnce.Do(func() { close(h.secondApplied) })
 	}
@@ -210,15 +211,22 @@ func TestBlockedOldSubscriptionAfterRealReloadCannotRollbackNewSnapshot(t *testi
 	oldMeta := manager.Connections()
 	require.Len(t, oldMeta, 1)
 	oldID := oldMeta[0].ID.String()
+	require.Equal(t, oldInstance, handler.parkedBatch.InstanceId)
+	require.True(t, slices.ContainsFunc(handler.parkedBatch.events, func(event *ConnectionEvent) bool {
+		return event.ID == oldID && event.Type == ConnectionEventNew
+	}), "the held batch must introduce the actual old flow")
 
 	// Real reload while the old active callback is parked.
 	require.NoError(t, service.StartOrReloadService(context.Background(), `{"log":{"level":"error"},"experimental":{"clash_api":{}}}`, nil))
+	newInstance := service.ServiceIdentity().InstanceID
+	require.NotEmpty(t, newInstance)
 	require.NoError(t, client.connect(dialTestServer(address)))
 	require.Eventually(t, func() bool {
-		return handler.instance() != "" && handler.instance() != oldInstance && handler.calls.Load() >= 3
+		connections.access.Lock()
+		defer connections.access.Unlock()
+		return connections.activeInstanceID == newInstance
 	},
 		10*time.Second, time.Millisecond, "new subscription's Reset snapshot was not delivered")
-	newInstance := handler.instance()
 	require.NotEqual(t, oldInstance, newInstance)
 
 	// The new Reset snapshot has already been applied. Release the pre-reload Active batch now.
@@ -231,7 +239,10 @@ func TestBlockedOldSubscriptionAfterRealReloadCannotRollbackNewSnapshot(t *testi
 	for _, id := range connectionSnapshotIDs(t, connections) {
 		require.NotEqual(t, oldID, id, "old subscription batch rolled the table back after reload")
 	}
-	require.Equal(t, newInstance, handler.instance(), "the new subscription's snapshot must remain current after old callback resumes")
+	connections.access.Lock()
+	appliedInstance := connections.activeInstanceID
+	connections.access.Unlock()
+	require.Equal(t, newInstance, appliedInstance, "the applied snapshot must remain current after old callback resumes")
 	require.NotNil(t, service.Instance(), "the new Box remains running")
 	newManager := service.Instance().TrafficManager()
 	require.NotNil(t, newManager)
