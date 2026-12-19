@@ -620,3 +620,10 @@ External repositories
 
 **AI 注意事项**：不要以"没人调用"为由删除 `gomobileResultDebt` 里的条目——先 `git grep` 两个客户端仓；
 不要在没有客户端改版计划时批量迁移返回值形状。
+
+## 第二阶段追加（2026-12-20，最终主机范围签收 173ab6e44f）
+
+- **gRPC 发送失败是异步的本地写入结论。** grpc-go 的最终 RPC 状态只通过 `Recv`/接收循环获得；`WriteChunk`/`FinishFile` 的 Send 返回 EOF/取消不得等待自身 `closeDone`（同一接收 goroutine 的进度回调会自死锁，外部 goroutine 也可能在终止状态未结算前抢先报错）。Go 端 `21223968…` 让失败立即返回 `os.ErrClosed`，由接收循环独占最终 RPC 状态/`OnFinish`/standalone lease 一次结算，显式 Close 保持静默。
+- **跨语言消费者：** Android `f4ff71da…` 以 `TaildropSendPump` 在发送失败后保留 session 等异步 `OnFinish`，本地文件读取失败/主动取消独立结束；Apple `7c378ba3…`/`2dd59581…` 同样区分 read failure 与 send failure，并修补 cancel/terminal 先到时的迟到 session 发布竞态：已取消关闭迟到 session，已 finished 不登记 active，首条服务端错误不可被后续不同错误覆盖。
+- **验证入口：** Go `TestTaildropSend*` 四测与全包 `go test -race -tags with_clash_api ./experimental/libbox`；Android `TaildropSendTerminalTest` JVM 三测（独立Kotlin compiler+JUnit，完整Gradle仍受基线生成绑定缺口）；Apple `swift test --package-path Tests/HakoScreenState`（52 tests）与 `Tests/TaildropSendManager`（3 tests）。最终 Android消费 `173ab6e44f` digest68df… producer runs50519888581/50519922547，绑定Codex ae9fb91b已签。
+- **设备差额：** 实际 Swift/Kotlin FFI 绑定运行、UI/native 引用释放和自然生命周期未证，不用 Go/gRPC 测试冒充。

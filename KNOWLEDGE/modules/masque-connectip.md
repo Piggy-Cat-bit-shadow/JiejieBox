@@ -313,3 +313,9 @@ socket。`common/listener` 没有“关闭之后再启动”的防护，因此 `
 14. **不要引用已删除的 `assigned_dns_*` 测试文件。** 该模型已被 `e93e297aa` 取代。
 15. **不要在未加标签的情况下运行本包的测试并据此下结论。** 它们需要
     `DEFAULT_BUILD_TAGS_OTHERS`；未加标签会得到 19 个标签缺失失败。
+
+## 第二阶段追加（2026-12-20，最终主机范围签收 173ab6e44f）
+
+- **安全挂起不是停止所有工作。** 旧代清理、在途回归和活动保护必须按 pause epoch/ownership 隔离；一次唤醒或恢复事件只能推进当前代。已签 `745fa0c9…`（shared transport trim）、`f9f32121…`（MemoryTun UDP trim/Reset 旧代延迟响应隔离）与 `e2?` 等主机回归索引见 `phase2-pairwise-matrix-20261219.md`。
+- 恢复网络/设备时，旧回调必须由代际/身份 fence 拒绝；重复事件不能推进重置代号或重复解除属于另一轴的暂停。p2ios `TestRealDeviceNetworkAxesStayIndependentThroughWakeAndSnapshotAndUnlock` 用真实 Box/NetworkManager 接口监听器验证 device/network 两轴独立，显式 `WakeNow` 才完成解锁。
+- 设备侧未证仍留原 ID：真实系统通知/TUN/Wi‑Fi↔蜂窝切换及切换后第一笔业务；单接口宿主异接口子场景记环境缺口。

@@ -316,3 +316,9 @@ TLS 记录设定时限，随后把该截止时间清掉；`handshake_target_clea
     来读，正好颠倒它们的目的。
 12. **不要为上述任何内容引用 `verify-evidence/`。** 那些日志指向 `cfc77dc5`，比发布基线落后
     101 个提交，按它自己 `README.md` 的规则已经过期。参见 `ci-release.md`。
+
+## 第二阶段追加（2026-12-20，最终主机范围签收 173ab6e44f）
+
+- **CloseAll 后内存回收的边界：** 连接列表归零、CloseIdle/timer 和 post-close reclaim 被接受是三件不同事实。无 owner 的 goroutine/临时大对象仍可被根持有；测试需区分 accepted/executed、确认最后 holder 归还并允许下一轮业务重建，不能以 `runtime.GC` 立即回收作为完成条件。用户报告自然 footprint 目前主机不能证明。
+- **生命周期轴代际隔离：** 真实 `CommandServer` 的设备锁屏/后台 `Wake()`/快照/解锁与真实接口监视器的 network pause/wake 已组合同测；后台唤醒/读快照不越过设备锁，网络恢复只推进网络轴，重复通知不推进代号，明确解锁后两轴归位。R3 清理失败必须通过 structured `CleanupFailures` 保留并 join，报告发布要原子，最后一次 good instance 不能被半完成启动污染。
+- **可复跑入口：** `go test -race -tags with_clash_api ./experimental/libbox`；p2ios overlay `-tags p2ios` 两轴测试；矩阵逐项命令/签收 SHA 见 `docs/fork/phase2-pairwise-matrix-20261219.md`。

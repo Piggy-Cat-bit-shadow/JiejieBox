@@ -132,3 +132,9 @@ Provider 逐节点 ApplyReport 区分提交、保留旧节点与部分成功；�
 - Clash API 的普通 `/proxies` 可列出 Provider 节点并选择。独立 `/providers/proxies` 仍无 Provider 管理能力，不能用其当作手动刷新入口。
 - Provider 健康检查调用兼容的 `StoreURLTestHistory`，把自定义 URL 的结果也记进默认目标的健康历史。失败使用按标签清理的兼容接口，范围包括该标签的其他探测目标。不能把普通 URLTest 的目标隔离结论套给 Provider，后续若修应测自定义 URL 和失败后的历史隔离。
 - Provider 的添加没有改变所选提交的客户端 gitlink 或 native pin。客户端配置 UI 支持、跨平台运行与竞态检查需要独立证据。
+
+## 第二阶段追加（2026-12-20，最终主机范围签收 173ab6e44f）
+
+- Provider 的旧 generation 不能仅因替换而从 retired 表中永久堆积。固定/动态引用、外部命名空间租约与 in-flight 替换要分开记账；无使用者且无外部引用时才可回收，待归还者要阻止释放。`provider_replacement_sweep_matrix_test.go` 与 `provider_packet_matrix_test.go` 保存了同名替换×sweep×旧租约×重建的反例；修复提交见 `0dd36fe2…` 等矩阵签收。
+- 一次 deferred reclaim 请求若在 sweep 进行中到达，必须在 sweep 后自动合并重跑一次，不能仅发布 snapshot 后丢失；reclaim claim 与共享资源 guard 是同一生产义务账本。已不能用“没有积压”覆盖旧代 observer/reference 仍存活的事实。
+- 验证：主机 provider lease/replacement、shared underlay 与 growth permit 回归已签；实际 iPhone footprint/重建仍待设备同 operationID 证据。

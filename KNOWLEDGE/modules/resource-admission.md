@@ -92,3 +92,9 @@ go test -race ./common/resourceguard ./common/trafficclass ./protocol/anytls -co
 - `Stats` 是观察入口，不能悄悄成为额外回收循环。不要用 sleep 修复 observe/apply 的因果次序。
 
 历史材料：[初次设计](../../docs/fork/ios-resource-guard.md)、[协议覆盖矩阵](../../docs/fork/resourceguard-protocol-coverage.md)、[红队及版本发布修复](../../docs/fork/resourceguard-adversarial-debug.md)。这些报告中的“当时未覆盖”须结合本模块与现有依赖测试核对，不应机械重做已合入修复。
+
+## 第二阶段追加（2026-12-20，最终主机范围签收 173ab6e44f）
+
+- **CloseAll→post-close reclaim 是两条协作而可分别观测的路径。** CloseAll 同步关闭/解除引用后，晚归还的资源仍可能尚未被 GC 覆盖；不能把一次同步 trim 或 `runtime.GC` 当作全部回收。`service/oomkiller` 必须把请求（request）与真正进入执行队列（accepted/executed）分开计量，并保留 `operationID`；`common/resourceguard` 的共享 `ReclaimClaim` 让 pressure/post-close/crisis 共用同一执行权，等待者要能被取消通知，领取、释放、定时器取消之间不能遗留待通知。相关修复与反例见矩阵 R1=`db89bb63…`、R1-R2=`f34d94de…`、R2共享=`745fa0c9…`。
+- **共享承载与预算的责任不可只按“最后一个连接”判断。** 长/短会话共用 underlay 时，CloseIdle 要扣除仅存的 live holder；grant/permit 在复制、half-close、EOF 前后必须有明确所有者并在取消后归还。Mieru 共享 TCP、XHTTP H3 连接池、route GrowthPermit 的回归入口在 `phase2-pairwise-matrix-20261219.md`。
+- **验证边界：** 主机已经验证晚归还回收、共享 claim、抢占后义务保留和 accepted→executed；同配置 iPhone 的 24–25 MB→30 MB 自然 footprint 仍未证，不得以主机内存 gate 代替。
