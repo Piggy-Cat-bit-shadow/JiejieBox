@@ -126,7 +126,14 @@ func TestTUNUDPOldGenerationLateReplyCannotReachNewGeneration(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = server.Close() })
 	oldReceived := make(chan struct{}, 1)
-	oldReplied := make(chan struct{}, 1)
+	oldReplied := make(chan error, 1)
+	releaseOld := make(chan struct{}, 1)
+	defer func() {
+		select {
+		case releaseOld <- struct{}{}:
+		default:
+		}
+	}()
 	go func() {
 		buffer := make([]byte, 2048)
 		for {
@@ -141,10 +148,10 @@ func TestTUNUDPOldGenerationLateReplyCannotReachNewGeneration(t *testing.T) {
 				default:
 				}
 				go func() {
-					time.Sleep(450 * time.Millisecond)
-					_, _ = server.WriteToUDP(payload, addr)
+					<-releaseOld
+					_, writeErr := server.WriteToUDP(payload, addr)
 					select {
-					case oldReplied <- struct{}{}:
+					case oldReplied <- writeErr:
 					default:
 					}
 				}()
@@ -188,9 +195,11 @@ func TestTUNUDPOldGenerationLateReplyCannotReachNewGeneration(t *testing.T) {
 	freshFixture.emit(t, udpFrame(netip.MustParseAddr(tunDeviceAddress), sourcePort, destination, echoPort, []byte("new2")))
 	reply := waitForNewUDPPayload(t, freshFixture, sourcePort, echoPort, freshFrom, 5*time.Second)
 	require.Equal(t, "new2", string(reply), "new generation same-tuple reply was polluted by old generation")
+	releaseOld <- struct{}{}
 
 	select {
-	case <-oldReplied:
+	case writeErr := <-oldReplied:
+		require.NoError(t, writeErr)
 	case <-time.After(5 * time.Second):
 		t.Fatal("delayed old response was never emitted")
 	}
@@ -199,7 +208,7 @@ func TestTUNUDPOldGenerationLateReplyCannotReachNewGeneration(t *testing.T) {
 	frames := append([][]byte(nil), freshFixture.frames...)
 	freshFixture.access.Unlock()
 	for _, frame := range frames {
-		if _, transport, ok := parseFrame(frame); ok && string(transport[header.UDPMinimumSize:]) == "old1" {
+		if ip, transport, ok := parseFrame(frame); ok && ip.TransportProtocol() == header.UDPProtocolNumber && len(transport) >= header.UDPMinimumSize && string(transport[header.UDPMinimumSize:]) == "old1" {
 			t.Fatalf("late old-generation UDP response leaked onto the new device generation")
 		}
 	}
