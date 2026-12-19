@@ -2,15 +2,15 @@
   "clients": [
     {
       "path": "clients/apple",
-      "pinned": "2dd5958132529d2f0b3cd7dc5cab1387a0c4e049"
+      "pinned": "c36c4cba59af3de9f8b724ac3449854a79a5cdfc"
     },
     {
       "path": "clients/android",
-      "pinned": "969adce5725a36f278556f44cdb12a72ee57437b"
+      "pinned": "d4a3e4f62760ff7d035f1fd36c6416dbd304ffc6"
     },
     {
       "path": "clients/desktop",
-      "pinned": "6f36651864b6a24bd587763ecfb2e52a1f6cb656"
+      "pinned": "55e2f960a625945a1c5a18793e1347059665547e"
     }
   ],
   "cronet_native": {
@@ -55,51 +55,51 @@
   "go_modules": [
     {
       "module": "github.com/sagernet/sing",
-      "pinned": "0a183d390a0b",
+      "pinned": "c11a010d408f",
       "target": "github.com/Piggy-Cat-bit-shadow/sing",
-      "version": "v0.9.6-0.20261218104359-0a183d390a0b"
+      "version": "v0.9.6-0.20261219214818-c11a010d408f"
     },
     {
       "module": "github.com/sagernet/sing-tun",
-      "pinned": "f2de80020885",
+      "pinned": "0812db5f7401",
       "target": "github.com/Piggy-Cat-bit-shadow/sing-tun",
-      "version": "v0.9.7-0.20261218103015-f2de80020885"
+      "version": "v0.9.7-0.20261219232303-0812db5f7401"
     },
     {
       "module": "github.com/sagernet/sing-quic",
-      "pinned": "fc25c33986b6",
+      "pinned": "d7e6ee9cdf37",
       "target": "github.com/Piggy-Cat-bit-shadow/sing-quic",
-      "version": "v0.7.2-0.20261210130744-fc25c33986b6"
+      "version": "v0.7.2-0.20261219220633-d7e6ee9cdf37"
     },
     {
       "module": "github.com/sagernet/quic-go",
-      "pinned": "5dcec28705e3",
+      "pinned": "448d08904f03",
       "target": "github.com/Piggy-Cat-bit-shadow/quic-go",
-      "version": "v0.61.1-0.20261202051618-5dcec28705e3"
+      "version": "v0.61.1-0.20261219221156-448d08904f03"
     },
     {
       "module": "github.com/metacubex/utls",
-      "pinned": "66ffa90de8c2",
+      "pinned": "e07986e753aa",
       "target": "github.com/Piggy-Cat-bit-shadow/utls",
-      "version": "v1.8.8-0.20261204074257-66ffa90de8c2"
+      "version": "v1.8.8-0.20261219222629-e07986e753aa"
     },
     {
       "module": "github.com/sagernet/wireguard-go",
-      "pinned": "6d7af26281a1",
+      "pinned": "70543005602d",
       "target": "github.com/Piggy-Cat-bit-shadow/wireguard-go",
-      "version": "v0.8.0-awg.4.0.20261214064010-6d7af26281a1"
+      "version": "v0.8.0-awg.4.0.20261219221841-70543005602d"
     },
     {
       "module": "github.com/sagernet/sing-anytls",
-      "pinned": "63e840ef247f",
+      "pinned": "41c2692af4b7",
       "target": "github.com/Piggy-Cat-bit-shadow/sing-anytls",
-      "version": "v0.0.0-20261204215315-63e840ef247f"
+      "version": "v0.0.0-20261219215022-41c2692af4b7"
     },
     {
       "module": "github.com/enfein/mieru/v3",
-      "pinned": "f6372e00d6f7",
+      "pinned": "576fa80c8f27",
       "target": "github.com/Piggy-Cat-bit-shadow/mieru/v3",
-      "version": "v3.39.1-0.20261216212648-f6372e00d6f7"
+      "version": "v3.39.1-0.20261219224015-576fa80c8f27"
     },
     {
       "module": "github.com/sagernet/cronet-go",
@@ -118,7 +118,7 @@
     {
       "parent": "clients/desktop",
       "path": "dashboard",
-      "pinned": "c66bde290eb8960d1ff33b53442bcff70977615f"
+      "pinned": "3b6d4eea410bd21edf619fdf0a6a6db79ae8de49"
     }
   ],
   "release_version": "0.1.65",
