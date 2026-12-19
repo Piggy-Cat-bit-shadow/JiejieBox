@@ -73,21 +73,19 @@ func (c *lxUTLSConn) HandshakeContext(ctx context.Context) error {
 	return nil
 }
 
-// lxApplyALPN builds the ClientHello and replaces the preset's ALPN list (uTLS
-// ignores Config.NextProtos for presets). This is the upstream wrapper's body,
-// kept identical apart from being reachable once.
+// lxApplyALPN builds the ClientHello and rewrites every extension that names
+// the offered protocols: ALPN itself and the ALPS application_settings
+// extensions. uTLS ignores Config.NextProtos for presets, and a narrowed ALPN
+// list that leaves ALPS naming h2 would give the server two contradictory
+// statements in the same ClientHello. This mirrors the upstream
+// utlsALPNWrapper path, reachable once before the one-shot state is released.
 func lxApplyALPN(uConn *utls.UConn, nextProtos []string) error {
 	err := uConn.BuildHandshakeState()
 	if err != nil {
 		return err
 	}
-	for _, extension := range uConn.Extensions {
-		if alpnExtension, isALPN := extension.(*utls.ALPNExtension); isALPN {
-			alpnExtension.AlpnProtocols = nextProtos
-			return uConn.BuildHandshakeState()
-		}
-	}
-	return nil
+	uConn.Extensions = filterALPSAwareExtensions(uConn.Extensions, nextProtos)
+	return uConn.BuildHandshakeState()
 }
 
 // releaseHandshakeState drops the state of a completed TLS 1.3 connection.
