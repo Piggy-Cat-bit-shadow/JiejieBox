@@ -686,6 +686,17 @@ func (s *StartedService) ApplyServiceChangeWithRequest(ctx context.Context, requ
 // report without its identity - the exact class of defect this token exists to remove. Stamping at
 // the boundary makes that impossible by construction.
 func (s *StartedService) applyServiceChange(ctx context.Context, requestID string, profileContent string, options *OverrideOptions) (report *ServiceChangeReport, returnErr error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.interruptStart()
+	s.lifecycleAccess.Lock()
+	defer s.lifecycleAccess.Unlock()
+	// Publish exactly once, while the lifecycle lock is still held and before any caller can
+	// observe the pointer. Every earlier return path used to call recordServiceChange before this
+	// deferred identity stamp ran (and after the lock was released), so a concurrent reader could
+	// observe a mutable report with a missing RequestID/InstanceID. No path may publish a report
+	// itself now: the final values are filled here, then one complete pointer becomes visible.
 	defer func() {
 		if report == nil {
 			return
@@ -694,13 +705,8 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 		// The identity is read AFTER the attempt, which is what the caller needs: this is the
 		// instance that is serving now, so a stream batch carrying the same id belongs to it.
 		report.InstanceID = s.currentInstanceID()
+		s.recordServiceChange(report)
 	}()
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	s.interruptStart()
-	s.lifecycleAccess.Lock()
-	defer s.lifecycleAccess.Unlock()
 	// A caller that is already gone decides nothing - and in particular nothing is CLOSED for it.
 	// The restart path below tears down a healthy Box before it builds a replacement, so answering a
 	// cancelled request by "applying" it would destroy a working service on behalf of nobody, with a
@@ -715,7 +721,6 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 			ActiveRevision: runningRevision,
 			Reason:         "the request was cancelled before anything was applied; the running configuration was left in place: " + ctxErr.Error(),
 		}
-		s.recordServiceChange(report)
 		return report, ctxErr
 	}
 	// C04: the candidate is parsed and planned BEFORE the running Box is touched.
@@ -734,7 +739,6 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 			ActiveRevision: runningRevision,
 			Reason:         err.Error(),
 		}
-		s.recordServiceChange(report)
 		return report, err
 	}
 	if message := autoRedirectDecision.message(); message != "" {
@@ -767,7 +771,6 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 			// caller's text as the running profile so the boot input is derived from the same bytes.
 			s.setRunningProfile(profileContent)
 			report.Persistence, report.PersistenceWarning = s.persistRunningConfig(profileContent)
-			s.recordServiceChange(report)
 			return report, nil
 		default:
 			liveFallbackReason = "provider refresh: " + providerReport.Reason
@@ -785,7 +788,6 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 				ActiveRevision: plan.CurrentRevision,
 				Reason:         "the caller was cancelled during the provider refresh; the running configuration was left in place: " + ctxErr.Error(),
 			}
-			s.recordServiceChange(report)
 			return report, ctxErr
 		}
 		plan.RestartRequired = true
@@ -799,7 +801,6 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 			if report.Status == ServiceChangeStatusAppliedLive {
 				report.Persistence, report.PersistenceWarning = s.persistRunningConfig(profileContent)
 			}
-			s.recordServiceChange(&report)
 			return &report, nil
 		}
 		// The live path could not be taken after all. Fall through to the restart path rather than
@@ -821,7 +822,6 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 			ActiveRevision: runningRevision,
 			Reason:         prepareErr.Error(),
 		}
-		s.recordServiceChange(report)
 		return report, prepareErr
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
@@ -834,7 +834,6 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 			ActiveRevision: runningRevision,
 			Reason:         "the request was cancelled after the Root capability was prepared; the running configuration was left in place: " + ctxErr.Error(),
 		}
-		s.recordServiceChange(report)
 		return report, ctxErr
 	}
 	s.pendingPlatformAutoRedirectToken = prepareToken
@@ -904,7 +903,6 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 			RestartRequired: plan.RestartRequired,
 		}
 		attachServiceCleanupFailures(report, cleanupFailures)
-		s.recordServiceChange(report)
 		return report, nil
 	}
 	if err != nil {
@@ -931,7 +929,6 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 				Persistence: persistenceSaved,
 			}
 			attachServiceCleanupFailures(report, cleanupFailures)
-			s.recordServiceChange(report)
 			return report, nil
 		}
 		s.discardPendingCandidate()
@@ -946,7 +943,6 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 			RestartRequired: plan.RestartRequired, Reason: err.Error(),
 		}
 		attachServiceCleanupFailures(report, cleanupFailures)
-		s.recordServiceChange(report)
 		return report, err
 	}
 	s.serviceAccess.Lock()
@@ -968,7 +964,6 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 	// disk accepted it. A committed-but-unsaved configuration is reported as such.
 	report.Persistence, report.PersistenceWarning = s.persistRunningConfig(profileContent)
 	attachServiceCleanupFailures(report, cleanupFailures)
-	s.recordServiceChange(report)
 	return report, nil
 }
 
