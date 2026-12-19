@@ -659,12 +659,6 @@ func (m *ReferenceManager) drainApply() {
 			m.applyApplied.Add(1)
 			continue
 		}
-		if decision.target.reassert {
-			if !m.devicePaused.Load() || m.activity.active(decision.target.tag, m.clock()) {
-				m.applyApplied.Add(1)
-				continue
-			}
-		}
 		decision.target.keeper.SetKeepIdleConnections(decision.target.keep)
 		m.applyApplied.Add(1)
 	}
@@ -726,24 +720,18 @@ type idleTarget struct {
 	tag          string
 	keep         bool
 	devicePaused bool
-	// reassert marks an unchanged on-demand suspend wish that is queued only to catch an endpoint
-	// which resumed itself without an observed flow. drainApply rechecks that the tunnel is still
-	// idle and the device still paused before delivering it.
-	reassert bool
 }
 
 func (m *ReferenceManager) applyKeepIdle(keepIdle map[any]bool, target idleTarget) {
 	keepIdle[target.value] = target.keep
 	previous, tracked := m.keepIdle[target.value]
 	if tracked && previous == target.keep {
-		if _, isOnDemand := target.value.(adapter.OnDemandEndpoint); isOnDemand && !target.keep && target.devicePaused &&
-			!m.activity.active(target.tag, m.clock()) {
-			// An on-demand endpoint can resume itself after an earlier suspend without an observed
-			// flow. Re-issue the unchanged suspend wish, but only while there is no activity to cut;
-			// drainApply checks again at delivery because a flow may arrive while this is queued.
-			target.reassert = true
-			m.enqueueApply(target)
-		}
+		// Upstream also re-issues SetKeepIdleConnections(false) here for on-demand endpoints, so that a
+		// tunnel which resumed on its own is told to go idle again. That is NOT taken yet: this fork's
+		// on-demand contract (route/reference_activity_test.go, and the five production kinds modelled
+		// in reference_pause_test.go) treats keep=false as "cut the flows this tunnel carries", and
+		// re-asserting it on an unchanged wish can cut a flow that opened between two passes. Whether a
+		// repeat is safe depends on each endpoint kind's idempotency, which is its own review.
 		return
 	}
 	if !target.keep {
