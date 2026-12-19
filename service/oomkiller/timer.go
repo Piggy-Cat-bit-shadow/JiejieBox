@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/resourceguard"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-tun"
@@ -330,6 +331,10 @@ type adaptiveTimer struct {
 	// reclaim is the observation sink for completed actions. It is nil in fixtures that do not
 	// care, and nil-safe on the recording side, so no production path branches on it.
 	reclaim *reclaimObserver
+	// reclaimClaim is the shared resourceguard claim between this executor and the guard's
+	// synchronous shed hooks. It is set by Service.startTimer (and ensured by Service's explicit
+	// close-all request entry for manually wired fixtures); nil keeps old/no-guard behaviour.
+	reclaimClaim atomic.Pointer[resourceguard.ReclaimClaim]
 	// now is the clock the idle cadence and the recorded timestamps read. Nil means time.Now. It is
 	// the same seam guard.useClock provides for admission, and it exists for the same reason: a
 	// cooldown of 30 s must be provable over a simulated minute rather than slept through. Tests
@@ -1386,7 +1391,42 @@ func (t *adaptiveTimer) finishReclaimLocked(kind reclaimKind) {
 	}
 }
 
+// claimReclaimPass serialises the real OOM-killer executor with resourceguard's synchronous shed
+// hooks. Automatic idle/pressure passes are redundant while another executor holds the claim and
+// are skipped. An explicit post-close or crisis pass is an obligation and must not be dropped when
+// the guard grabbed the claim first: wait until the guard's hooks return (or this lifecycle stops).
+func (t *adaptiveTimer) claimReclaimPass(kind reclaimKind) (func(), bool) {
+	claim := t.reclaimClaim.Load()
+	if claim == nil {
+		return func() {}, true
+	}
+	release, claimed := claim.TryClaim()
+	if claimed {
+		return release, true
+	}
+	if kind != reclaimPostClose && kind != reclaimCrisis {
+		return nil, false
+	}
+	for {
+		select {
+		case <-t.reclaimStop:
+			return nil, false
+		default:
+		}
+		time.Sleep(time.Millisecond)
+		release, claimed = claim.TryClaim()
+		if claimed {
+			return release, true
+		}
+	}
+}
+
 func (t *adaptiveTimer) runReclaim(request *reclaimRequest) {
+	release, claimed := t.claimReclaimPass(request.kind)
+	if !claimed {
+		return
+	}
+	defer release()
 	switch request.kind {
 	case reclaimIdle:
 		t.runIdleReclaim(request)

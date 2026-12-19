@@ -452,6 +452,9 @@ func (s *Service) startTimer() error {
 		return E.New("memory pressure monitoring is not available on this platform without memory_limit")
 	}
 	timer := newAdaptiveTimer(s.logger, s.network, s.connections, service.FromContext[adapter.CacheFile](s.ctx), s.recorder, &s.pressure, s.timerConfig)
+	// The observer and shared reclaim claim are attached before the timer is started: start() may
+	// schedule a poll immediately, and the guard's shed hooks must already race the same claim.
+	timer.reclaimClaim.Store(s.guard.ReclaimClaim())
 	// The observer is attached before the timer is started: start() may schedule a poll immediately,
 	// and a pass that ran before the field was set would be missing from the report.
 	timer.reclaim = s.reclaim
@@ -519,6 +522,11 @@ func (s *Service) RequestPostCloseReclaimForOperationWithCopyBatch(operationID s
 	if timer == nil {
 		s.logger.Trace("post-close reclaim not scheduled: the timer is not running")
 		return false
+	}
+	// Production startTimer already attached the claim; ensure the same binding on a manually
+	// constructed service/timer pair (used by the focused guard-claim regressions).
+	if claim := s.guard.ReclaimClaim(); claim != nil {
+		timer.reclaimClaim.CompareAndSwap(nil, claim)
 	}
 	if !timer.requestPostCloseReclaimForOperationWithCopyBatch(operationID, copyBatch) {
 		s.logger.Trace("post-close reclaim not scheduled: policy, lifecycle, throttle or an armed pass")

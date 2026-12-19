@@ -58,3 +58,42 @@ func TestPostClosePassPressureNotificationKeepsExplicitIntentBounded(t *testing.
 	require.False(t, timer.crisisInFlight)
 	require.False(t, timer.pressureInFlight)
 }
+
+// TestExplicitCloseAllArrivingDuringIdleTrimIsNotMergedAway: an ordinary idle pass is already in
+// its cache layer when a CloseAll request arrives. It must not be treated as covered by the idle
+// pass: after the idle action completes, the explicit request runs its own full ladder with its
+// operationID exactly once. Ordering is [idle action, post-close action].
+func TestExplicitCloseAllArrivingDuringIdleTrimIsNotMergedAway(t *testing.T) {
+	fixture, observer, clock := newPostCloseTimer(t, 33)
+	timer := fixture.adaptiveTimer
+	timer.lastUsage = 35 * 1024 * 1024
+	*clock = clock.Add(time.Minute)
+	timer.lastRelease = clock.Add(-defaultReleaseInterval)
+	var once sync.Once
+	baseTrim := timer.trimCaches
+	timer.trimCaches = func(ctx context.Context) int {
+		once.Do(func() {
+			require.True(t, timer.requestPostCloseReclaimForOperation("closeall-during-idle-trim"))
+		})
+		return baseTrim(ctx)
+	}
+	timer.releaseIdleMemory(idleSample(33), 10)
+	idleSnapshot := observer.snapshot(*clock)
+	require.EqualValues(t, 1, idleSnapshot.Actions)
+	require.Equal(t, reclaimActionKindIdle, idleSnapshot.Recent[0].Kind,
+		"sanity: the ordinary idle pass was already executing before the CloseAll request")
+	idleOrder := fixture.recordedOrder()
+	require.NotEmpty(t, idleOrder)
+
+	acknowledgeGrace(t, timer, clock)
+	snapshot := waitForReclaimActions(t, timer, observer, clock, 2)
+	require.EqualValues(t, 2, snapshot.Actions,
+		"the in-flight ordinary trim must not consume or merge away the explicit CloseAll obligation")
+	require.Equal(t, reclaimActionKindPostClose, snapshot.Recent[1].Kind)
+	require.Equal(t, "closeall-during-idle-trim", snapshot.Recent[1].OperationID)
+	require.Equal(t, "runtime", snapshot.Recent[1].Stage)
+	finalOrder := fixture.recordedOrder()
+	require.Greater(t, len(finalOrder), len(idleOrder), "the explicit pass must add its own layers after idle finished")
+	require.Equal(t, []string{"cache", "pools", "runtime"}, finalOrder[len(finalOrder)-3:],
+		"the explicit pass ran its whole ladder after the idle trim completed")
+}
