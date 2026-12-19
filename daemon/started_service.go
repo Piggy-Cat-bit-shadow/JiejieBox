@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	logger "github.com/sagernet/sing/common/logger"
 	"os"
 	"runtime"
@@ -841,6 +842,7 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 		s.pendingPlatformAutoRedirectToken = ""
 		releaseAutoRedirect()
 	}()
+	var cleanupFailures []ServiceCleanupFailure
 	s.serviceAccess.Lock()
 	if s.closed {
 		s.serviceAccess.Unlock()
@@ -849,6 +851,8 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 	oldInstance := s.instance
 	s.startedAt = time.Time{}
 	if oldInstance != nil {
+		oldInstanceID := s.instanceID
+		oldRevision := oldInstance.revision
 		s.setInstanceLocked(nil)
 		s.updateStatus(ServiceStatus_STOPPING)
 		s.serviceAccess.Unlock()
@@ -867,7 +871,12 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 		platformInterface := service.FromContext[adapter.PlatformInterface](s.ctx)
 		tun.PinPlatformAutoRedirect(platformInterface)
 		defer tun.UnpinPlatformAutoRedirect(platformInterface)
-		_ = oldInstance.Close()
+		// This is the old generation's one teardown. If it fails, the replacement may still start:
+		// retain the error as an identified warning in the report instead of discarding it.
+		if teardownErr := s.closeInstanceForTeardown(oldInstance); teardownErr != nil {
+			cleanupFailures = append(cleanupFailures, newServiceCleanupFailure(ServiceCleanupStagePreviousGeneration, oldInstanceID, oldRevision, teardownErr))
+			s.logCleanupFailure(cleanupFailures[len(cleanupFailures)-1])
+		}
 		runtimeDebug.FreeOSMemory()
 		s.serviceAccess.Lock()
 	}
@@ -877,7 +886,10 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 		s.resetLogs()
 	}
 	s.serviceAccess.Unlock()
-	instance, err := s.buildAndStart(ctx, targetOptions, targetRevision, oldInstance != nil, nil, s.persistedReferenceSnapshot(), options)
+	instance, err, candidateCleanup := s.buildAndStart(ctx, targetOptions, targetRevision, oldInstance != nil, nil, s.persistedReferenceSnapshot(), options)
+	if candidateCleanup != nil {
+		cleanupFailures = append(cleanupFailures, *candidateCleanup)
+	}
 	if err == nil && instance == nil {
 		// The start was interrupted; buildAndStart has already cleaned up. Nothing is left
 		// running, so no revision may be named as active AND the status must not stay STARTING:
@@ -891,13 +903,18 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 			Plan: plan, Status: ServiceChangeStatusInterrupted,
 			RestartRequired: plan.RestartRequired,
 		}
+		attachServiceCleanupFailures(report, cleanupFailures)
 		s.recordServiceChange(report)
 		return report, nil
 	}
 	if err != nil {
 		// C05: with a store configured, a failed start recovers to the last-good profile and
 		// reports it; without one, nothing about the failure changes.
-		if recoveredRevision, recovered := s.tryRecoverToLastGood(ctx, oldInstance != nil, profileContent, options, err); recovered {
+		recoveredRevision, recovered, recoveryCleanup := s.tryRecoverToLastGood(ctx, oldInstance != nil, profileContent, options, err)
+		if recoveryCleanup != nil {
+			cleanupFailures = append(cleanupFailures, *recoveryCleanup)
+		}
+		if recovered {
 			// `Retained` is about the document that was RUNNING before the attempt, not about
 			// the one the store kept. When B ran but was never saved, the recovery starts the
 			// saved A: A is running now, B is not, and the previous configuration was not
@@ -913,6 +930,7 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 				// the one state where the store is the reason anything is running at all.
 				Persistence: persistenceSaved,
 			}
+			attachServiceCleanupFailures(report, cleanupFailures)
 			s.recordServiceChange(report)
 			return report, nil
 		}
@@ -927,6 +945,7 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 			Plan: plan, Status: ServiceChangeStatusFailed,
 			RestartRequired: plan.RestartRequired, Reason: err.Error(),
 		}
+		attachServiceCleanupFailures(report, cleanupFailures)
 		s.recordServiceChange(report)
 		return report, err
 	}
@@ -948,6 +967,7 @@ func (s *StartedService) applyServiceChange(ctx context.Context, requestID strin
 	// The profile is running: it becomes the document a later failed start can return to - when the
 	// disk accepted it. A committed-but-unsaved configuration is reported as such.
 	report.Persistence, report.PersistenceWarning = s.persistRunningConfig(profileContent)
+	attachServiceCleanupFailures(report, cleanupFailures)
 	s.recordServiceChange(report)
 	return report, nil
 }
@@ -1029,10 +1049,10 @@ func (s *StartedService) preparePlatformAutoRedirect(ctx context.Context, option
 //
 // It returns (nil, nil) when the start was interrupted and (nil, err) when it failed, having
 // closed the failed Box and cleared s.instance in both cases. The caller owns the status.
-func (s *StartedService) buildAndStart(ctx context.Context, targetOptions option.Options, targetRevision string, reloading bool, pinnedReferences map[string]string, retainedReferences map[string]string, overrideOptions *OverrideOptions) (*Instance, error) {
+func (s *StartedService) buildAndStart(ctx context.Context, targetOptions option.Options, targetRevision string, reloading bool, pinnedReferences map[string]string, retainedReferences map[string]string, overrideOptions *OverrideOptions) (*Instance, error, *ServiceCleanupFailure) {
 	instance, err := s.newInstance(ctx, targetOptions, targetRevision, reloading, pinnedReferences, retainedReferences, overrideOptions)
 	if err != nil {
-		return nil, err
+		return nil, err, nil
 	}
 	instance.urlTestHistoryStorage.AddUpdateHook(s.urlTestSubscriber)
 	if instance.clashMode != nil {
@@ -1048,47 +1068,62 @@ func (s *StartedService) buildAndStart(ctx context.Context, targetOptions option
 	s.serviceAccess.Lock()
 	if s.startInterrupted {
 		s.startInterrupted = false
+		instanceID := s.instanceID
 		s.setInstanceLocked(nil)
 		s.serviceAccess.Unlock()
-		_ = instance.Close()
+		teardownErr := s.closeInstanceForTeardown(instance)
 		runtimeDebug.FreeOSMemory()
-		return nil, nil
+		var cleanup *ServiceCleanupFailure
+		if teardownErr != nil {
+			failed := newServiceCleanupFailure(ServiceCleanupStageCandidateStartInterrupted, instanceID, instance.revision, teardownErr)
+			cleanup = &failed
+			s.logCleanupFailure(failed)
+		}
+		return nil, nil, cleanup
 	}
 	if err != nil {
+		instanceID := s.instanceID
 		s.setInstanceLocked(nil)
 		s.serviceAccess.Unlock()
-		_ = instance.Close()
+		teardownErr := s.closeInstanceForTeardown(instance)
 		runtimeDebug.FreeOSMemory()
-		return nil, err
+		var cleanup *ServiceCleanupFailure
+		if teardownErr != nil {
+			failed := newServiceCleanupFailure(ServiceCleanupStageCandidateStartFailed, instanceID, instance.revision, teardownErr)
+			cleanup = &failed
+			s.logCleanupFailure(failed)
+			err = errors.Join(err, teardownErr)
+		}
+		return nil, err, cleanup
 	}
 	s.serviceAccess.Unlock()
-	return instance, nil
+	return instance, nil, nil
 }
 
 // tryRecoverToLastGood starts the stored last-good profile after a failure and records it.
 // It returns the revision that is actually running afterwards and whether a Box is running again,
 // so the caller's report names the recovered document instead of the one that failed.
-func (s *StartedService) tryRecoverToLastGood(ctx context.Context, reloading bool, failedProfile string, options *OverrideOptions, failure error) (string, bool) {
+func (s *StartedService) tryRecoverToLastGood(ctx context.Context, reloading bool, failedProfile string, options *OverrideOptions, failure error) (string, bool, *ServiceCleanupFailure) {
 	lastGood, lastGoodRevision, pinnedReferences, usable := s.recoverLastGood(failedProfile)
 	if !usable {
-		return "", false
+		return "", false, nil
 	}
 	lastGoodOptions, err := s.parseEffectiveOptions(ctx, lastGood, options)
 	if err != nil {
-		return "", false
+		return "", false, nil
 	}
 	prepareToken, releaseAutoRedirect, prepareErr := s.preparePlatformAutoRedirect(ctx, lastGoodOptions)
 	if prepareErr != nil {
-		return "", false
+		return "", false, nil
 	}
 	s.pendingPlatformAutoRedirectToken = prepareToken
 	defer func() {
 		s.pendingPlatformAutoRedirectToken = ""
 		releaseAutoRedirect()
 	}()
-	instance, err := s.buildAndStart(ctx, lastGoodOptions, lastGoodRevision, reloading, pinnedReferences, s.persistedReferenceSnapshot(), options)
+	instance, err, cleanup := s.buildAndStart(ctx, lastGoodOptions, lastGoodRevision, reloading, pinnedReferences, s.persistedReferenceSnapshot(), options)
 	if err != nil || instance == nil {
-		return "", false
+		return "", false, cleanup
 	}
 	s.recordConfigRecovery(failedProfile, lastGood, failure)
 	s.serviceAccess.Lock()
@@ -1099,7 +1134,7 @@ func (s *StartedService) tryRecoverToLastGood(ctx context.Context, reloading boo
 	s.updateStatus(ServiceStatus_STARTED)
 	s.serviceAccess.Unlock()
 	runtimeDebug.FreeOSMemory()
-	return lastGoodRevision, true
+	return lastGoodRevision, true, nil
 }
 
 // Close releases the service's subscribers. It is idempotent and safe to call concurrently.
@@ -1133,6 +1168,30 @@ func (s *StartedService) Close() {
 	})
 }
 
+func attachServiceCleanupFailures(report *ServiceChangeReport, failures []ServiceCleanupFailure) {
+	if report != nil && len(failures) > 0 {
+		report.CleanupFailures = append([]ServiceCleanupFailure(nil), failures...)
+	}
+}
+
+// closeInstanceForTeardown is the ONE teardown dispatch used by explicit stop, reload replacement
+// and failed/interrupted candidate cleanup. The seam is the existing supported fault injection.
+func (s *StartedService) closeInstanceForTeardown(instance *Instance) error {
+	if instance == nil {
+		return nil
+	}
+	closeInstance := s.closeInstance
+	if closeInstance == nil {
+		closeInstance = (*Instance).Close
+	}
+	return closeInstance(instance)
+}
+
+func (s *StartedService) logCleanupFailure(failure ServiceCleanupFailure) {
+	s.WriteMessage(log.LevelWarn, "instance cleanup failed [stage="+failure.Stage+
+		", instanceId="+failure.InstanceID+", revision="+failure.Revision+"]: "+failure.Error)
+}
+
 func (s *StartedService) CloseService() error {
 	s.interruptStart()
 	s.lifecycleAccess.Lock()
@@ -1158,11 +1217,7 @@ func (s *StartedService) CloseService() error {
 	// error is what distinguishes "stopped" from "stopped with a fault".
 	var closeErr error
 	if instance != nil {
-		closeInstance := s.closeInstance
-		if closeInstance == nil {
-			closeInstance = (*Instance).Close
-		}
-		closeErr = closeInstance(instance)
+		closeErr = s.closeInstanceForTeardown(instance)
 	}
 	s.serviceAccess.Lock()
 	s.startedAt = time.Time{}

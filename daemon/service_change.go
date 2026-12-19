@@ -151,6 +151,30 @@ type ServiceChangeReport struct {
 	// Provider is the provider-refresh report when an unchanged document was satisfied live by
 	// refreshing the running box's remote providers.
 	Provider *ProviderDomainReport `json:"provider,omitempty"`
+	// CleanupFailures retains teardown errors that were previously discarded after ownership of
+	// an instance had already been released (old generation on reload, failed/interrupted start).
+	// A successful replacement may carry a warning here while Apply still returns nil: reporting
+	// the old teardown fault must not make the callers roll back a healthy new generation.
+	CleanupFailures []ServiceCleanupFailure `json:"cleanupFailures,omitempty"`
+}
+
+// ServiceCleanupFailure identifies one teardown error by the instance it belonged to. It is
+// additive and optional in ServiceChangeReport so old JSON consumers keep their status/error view.
+type ServiceCleanupFailure struct {
+	Stage      string `json:"stage"`
+	InstanceID string `json:"instanceId,omitempty"`
+	Revision   string `json:"revision,omitempty"`
+	Error      string `json:"error"`
+}
+
+const (
+	ServiceCleanupStagePreviousGeneration        = "previous_generation"
+	ServiceCleanupStageCandidateStartFailed      = "candidate_start_failed"
+	ServiceCleanupStageCandidateStartInterrupted = "candidate_start_interrupted"
+)
+
+func newServiceCleanupFailure(stage, instanceID, revision string, err error) ServiceCleanupFailure {
+	return ServiceCleanupFailure{Stage: stage, InstanceID: instanceID, Revision: revision, Error: err.Error()}
 }
 
 // recordServiceChange stores the outcome of the last apply attempt.
