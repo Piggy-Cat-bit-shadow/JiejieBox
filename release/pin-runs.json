@@ -2826,12 +2826,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "210bd48229c6a8d66a76d0ae3d23ba9e2986f49b",
-      "pin": "210bd48229c6a8d66a76d0ae3d23ba9e2986f49b",
+      "tip": "394652ff2044aba2ed7aa311bc0eb076d4c5eb5e",
+      "pin": "394652ff2044aba2ed7aa311bc0eb076d4c5eb5e",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-19",
-      "note": "2026-12-19 phase2-13: client main 210bd48 packages R1 late copy-return reclaim source a122b706 (ARM64 run 50452097496 / x86_64 50452102227); kernel binding/source-lock/gitlink consume it."
+      "note": "2026-12-19 phase2-14: client main 394652ff packages R1 owner-batch late copy-return reclaim source 5e873481 (ARM64 run 50457626779 / x86_64 50457627099); kernel binding/source-lock/gitlink consume it."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
