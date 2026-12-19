@@ -97,3 +97,10 @@ func TestBeginDemandAfterSafeSuspendWaitsForANewGeneration(t *testing.T) {
 	require.ErrorIs(t, client.WaitReady(ctx), context.DeadlineExceeded,
 		"only a newly ready generation may satisfy the demand")
 }
+
+func TestSuspendedClientReturnsUntypedNilSnapshot(t *testing.T) {
+	client, _ := newSafeSuspendTestClient()
+	client.suspended = true
+	require.True(t, client.OnDemandSuspendSnapshot() == nil,
+		"an already suspended endpoint must give the proposal producer an untyped nil, so it ends the retry chain")
+}

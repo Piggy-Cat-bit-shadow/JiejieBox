@@ -75,7 +75,13 @@ type ReferenceManager struct {
 	// would be kept for the rest of the sleep. See armRecheck.
 	recheckAccess sync.Mutex
 	recheckTimer  *time.Timer
-	recheckAt     time.Time
+	// recheckAt is the earliest of the two independent lanes below. Keeping them separate is what
+	// stops a pass's route deadline update from erasing the endpoint retry that pass just caused.
+	recheckAt         time.Time
+	routeRecheckAt    time.Time
+	suspendRetryAt    time.Time
+	suspendRetryEpoch uint64
+	recheckGeneration uint64
 	// pausedAtLastPass is the device level the previous pass saw, and it exists for one log line: the
 	// exemption is granted without changing any verdict, so "the tunnel was kept" has no transition
 	// to hang the evidence on. It is only touched from the pass itself.
@@ -196,18 +202,21 @@ func domainResolverServer(dialerOptions option.DialerOptions) string {
 // delivered between two passes, and each state change must invalidate requests that captured the
 // previous generation even when the coalesced update cannot observe the intermediate level.
 func (m *ReferenceManager) handlePauseEvent(event int) {
+	if event != pause.EventDevicePaused && event != pause.EventDeviceWake {
+		return
+	}
 	m.pauseStateAccess.Lock()
 	switch event {
 	case pause.EventDevicePaused:
 		m.devicePaused.Store(true)
 	case pause.EventDeviceWake:
 		m.devicePaused.Store(false)
-	default:
-		m.pauseStateAccess.Unlock()
-		return
 	}
 	m.pauseEpoch.Add(1)
 	m.pauseStateAccess.Unlock()
+	// This callback is synchronous inside the platform pause manager and must not re-enter the
+	// injectable clock or an endpoint. The emitted pass reconciles and clears any endpoint retry
+	// lane belonging to the old generation (armRecheck checks the epoch); no old timer survives.
 	if m.subscriber != nil {
 		m.subscriber.Emit(struct{}{})
 	}
@@ -701,6 +710,11 @@ func (m *ReferenceManager) drainApply() {
 				m.applyApplied.Add(1)
 				continue
 			}
+			// Read the retry clock BEFORE the pause permit. The wait path uses the injectable
+			// clock; any pause transition it causes must be seen by stillValid below and make this
+			// old proposal refuse rather than install a timer after the wake pass completed.
+			now := m.clock()
+			window := decision.target.reassertWindow
 			// Hold the pause-state permit across the endpoint's final validation and commit. A wake
 			// callback cannot slip between them; it either ran first (epoch check fails below) or
 			// waits until the suspend has atomically marked its captured session retiring.
@@ -708,27 +722,27 @@ func (m *ReferenceManager) drainApply() {
 			stillValid := func() bool {
 				return m.devicePaused.Load() && m.pauseEpoch.Load() == epoch
 			}
-			if !stillValid() {
-				m.pauseStateAccess.Unlock()
-				m.applyApplied.Add(1)
-				continue
-			}
 			suspender, isSuspender := decision.target.value.(adapter.OnDemandIdleSuspender)
 			accepted := false
 			if isSuspender {
-				accepted = suspender.TrySuspendOnDemandIdle(decision.target.reassertSnapshot, decision.target.reassertWindow, stillValid)
+				// Deliver the invalidated proposal too: the endpoint must be the one to refuse it
+				// through the stillValid closure, and a refused proposal leaves no state behind.
+				accepted = suspender.TrySuspendOnDemandIdle(decision.target.reassertSnapshot, window, stillValid)
 			}
-			stillPaused := m.devicePaused.Load() && m.pauseEpoch.Load() == epoch
+			stillPaused := stillValid()
+			if stillPaused {
+				if accepted {
+					m.clearSuspendRetry(now)
+				} else if isSuspender && window > 0 {
+					// The endpoint may refuse because only ITS OWN packet-activity observation is still
+					// recent; the route ledger can therefore schedule no deadline for this tunnel. The
+					// endpoint retry is a separate lane under one physical timer, so the enclosing pass's
+					// later armRecheck(route deadline) cannot clear it. A wake clears this old-generation
+					// lane; a new pass takes a new epoch/snapshot; Close cancels both lanes.
+					m.armSuspendRetry(epoch, now.Add(window), now)
+				}
+			}
 			m.pauseStateAccess.Unlock()
-			if isSuspender && !accepted && stillPaused && decision.target.reassertWindow > 0 {
-				// The endpoint may refuse because only ITS OWN packet-activity observation is still
-				// recent; the route ledger can therefore schedule no deadline for this tunnel. Reuse
-				// the same coalescing recheck timer: after one OnDemandIdleAfter window the next
-				// eligibility pass re-proposes under the same still-valid pause. A wake cancels this
-				// naturally (its pass sees the invalid epoch); a session replacement produces a new
-				// snapshot/candidate; Close disarms cancelRecheck.
-				m.armRecheck(m.clock().Add(decision.target.reassertWindow))
-			}
 			m.applyApplied.Add(1)
 			continue
 		}
@@ -914,30 +928,105 @@ const recheckSlack = time.Millisecond
 // audit's D-4 warning is about. So the exemption carries its own expiry, computed from the last
 // payload that earned it.
 func (m *ReferenceManager) armRecheck(deadline time.Time) {
+	now := m.clock()
 	m.recheckAccess.Lock()
-	defer m.recheckAccess.Unlock()
+	if !m.suspendRetryAt.IsZero() && (!m.devicePaused.Load() || m.suspendRetryEpoch != m.pauseEpoch.Load()) {
+		// The event that invalidated this lane has already emitted this update. Clearing here
+		// (instead of inside the synchronous pause callback) keeps that callback free of clock
+		// re-entry while still dropping the old generation's endpoint retry before its timer can win.
+		m.suspendRetryAt = time.Time{}
+		m.suspendRetryEpoch = 0
+	}
+	m.routeRecheckAt = deadline
+	m.rescheduleRecheckLocked(now)
+	m.recheckAccess.Unlock()
+}
+
+// armSuspendRetry records the recheck for an endpoint-owned proposal that refused while the pause
+// was still valid. The caller holds pauseStateAccess and has just validated epoch against that
+// boundary. The endpoint deadline is a separate lane: the route pass ending afterwards only
+// updates routeRecheckAt and cannot erase this retry.
+func (m *ReferenceManager) armSuspendRetry(epoch uint64, deadline time.Time, now time.Time) {
+	if deadline.IsZero() {
+		return
+	}
+	m.recheckAccess.Lock()
+	if m.closed.Load() {
+		m.recheckAccess.Unlock()
+		return
+	}
+	if m.suspendRetryEpoch != epoch || m.suspendRetryAt.IsZero() || deadline.Before(m.suspendRetryAt) {
+		m.suspendRetryEpoch = epoch
+		m.suspendRetryAt = deadline
+	}
+	m.rescheduleRecheckLocked(now)
+	m.recheckAccess.Unlock()
+}
+
+// clearSuspendRetry drops an endpoint retry from an old pause generation. now is supplied by the
+// pause callback so the republished physical timer does not re-enter a test clock hook.
+func (m *ReferenceManager) clearSuspendRetry(now time.Time) {
+	m.recheckAccess.Lock()
+	if m.suspendRetryAt.IsZero() && m.suspendRetryEpoch == 0 {
+		m.recheckAccess.Unlock()
+		return
+	}
+	m.suspendRetryAt = time.Time{}
+	m.suspendRetryEpoch = 0
+	m.rescheduleRecheckLocked(now)
+	m.recheckAccess.Unlock()
+}
+
+func earliestRecheckLocked(route, endpoint time.Time) time.Time {
+	if route.IsZero() || (!endpoint.IsZero() && endpoint.Before(route)) {
+		return endpoint
+	}
+	return route
+}
+
+// rescheduleRecheckLocked publishes ONE physical timer at the earliest of the route and endpoint
+// lanes. It never calls the injectable clock itself: callers pass the time they already captured,
+// which matters while pauseStateAccess is held (the wake path must not re-enter that boundary).
+func (m *ReferenceManager) rescheduleRecheckLocked(now time.Time) {
 	if m.recheckTimer != nil {
 		m.recheckTimer.Stop()
 		m.recheckTimer = nil
 	}
-	m.recheckAt = deadline
-	if deadline.IsZero() || m.closed.Load() {
+	m.recheckGeneration++
+	m.recheckTimer = nil
+	m.recheckAt = earliestRecheckLocked(m.routeRecheckAt, m.suspendRetryAt)
+	if m.recheckAt.IsZero() || m.closed.Load() {
 		return
 	}
-	delay := deadline.Sub(m.clock()) + recheckSlack
+	delay := m.recheckAt.Sub(now) + recheckSlack
 	if delay < recheckSlack {
 		delay = recheckSlack
 	}
-	m.recheckTimer = time.AfterFunc(delay, m.onRecheck)
+	generation := m.recheckGeneration
+	m.recheckTimer = time.AfterFunc(delay, func() { m.onRecheck(generation) })
 }
 
-// onRecheck wakes the eligibility pass when the activity window of a kept tunnel has run out.
-func (m *ReferenceManager) onRecheck() {
+// onRecheck wakes the eligibility pass when its corresponding generation is still current. An
+// old timer that was replaced by an endpoint retry or a wake must not emit for the newer schedule.
+func (m *ReferenceManager) onRecheck(generation uint64) {
 	if m.closed.Load() {
 		return
 	}
 	m.recheckAccess.Lock()
+	if generation != m.recheckGeneration {
+		m.recheckAccess.Unlock()
+		return
+	}
+	fired := m.recheckAt
 	m.recheckTimer = nil
+	if m.routeRecheckAt.Equal(fired) {
+		m.routeRecheckAt = time.Time{}
+	}
+	if !m.suspendRetryAt.IsZero() && m.suspendRetryAt.Equal(fired) {
+		m.suspendRetryAt = time.Time{}
+		m.suspendRetryEpoch = 0
+	}
+	m.recheckAt = earliestRecheckLocked(m.routeRecheckAt, m.suspendRetryAt)
 	m.recheckAccess.Unlock()
 	if m.subscriber == nil {
 		return
@@ -945,14 +1034,24 @@ func (m *ReferenceManager) onRecheck() {
 	m.subscriber.Emit(struct{}{})
 }
 
-// cancelRecheck disarms the deadline. It runs on teardown, where a late wake-up would reach a manager
-// whose pools and managers are being closed.
+// cancelRecheck disarms both lanes. It runs on teardown, where a late wake-up would reach a
+// manager whose pools and managers are being closed.
 func (m *ReferenceManager) cancelRecheck() {
-	m.armRecheck(time.Time{})
+	m.recheckAccess.Lock()
+	if m.recheckTimer != nil {
+		m.recheckTimer.Stop()
+		m.recheckTimer = nil
+	}
+	m.recheckGeneration++
+	m.routeRecheckAt = time.Time{}
+	m.suspendRetryAt = time.Time{}
+	m.suspendRetryEpoch = 0
+	m.recheckAt = time.Time{}
+	m.recheckAccess.Unlock()
 }
 
-// recheckDeadline reports the armed deadline and whether one is armed. It is read by tests, and by
-// nothing on a data path.
+// recheckDeadline reports the armed earliest deadline and whether one is armed. It is read by
+// tests, and by nothing on a data path.
 func (m *ReferenceManager) recheckDeadline() (time.Time, bool) {
 	m.recheckAccess.Lock()
 	defer m.recheckAccess.Unlock()

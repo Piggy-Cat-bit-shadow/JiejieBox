@@ -646,7 +646,14 @@ func (c *Client) Suspend() {
 // OnDemandSuspendSnapshot captures the exact session identity a later safe suspend proposal must
 // still match. It is deliberately opaque to ReferenceManager.
 func (c *Client) OnDemandSuspendSnapshot() any {
-	return c.activeSession()
+	current := c.activeSession()
+	if current == nil {
+		// Returning a typed nil pointer as any makes the proposal producer's interface == nil check
+		// fail and keeps re-proposing a session that is already suspended/retiring. Return the
+		// untyped nil interface instead: no active session means no snapshot.
+		return nil
+	}
+	return current
 }
 
 // TrySuspendOnDemandIdle is the endpoint-owned commit point. It captures no "current" at commit

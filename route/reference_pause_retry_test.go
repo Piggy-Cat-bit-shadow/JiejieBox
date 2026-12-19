@@ -122,3 +122,97 @@ func TestPauseDuringInitialPassIsNotLost(t *testing.T) {
 	require.True(t, level, "the reference manager must reconcile a pause during startup")
 	require.NotZero(t, epoch)
 }
+
+type parkDrainDNSTransportManager struct {
+	reuseTestDNSTransportManager
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (d *parkDrainDNSTransportManager) Transports() []adapter.DNSTransport {
+	close(d.entered)
+	<-d.release
+	return nil
+}
+
+func armOwnedRetryProbe(t *testing.T) (*ReferenceManager, *ownedSuspendRetryEndpoint) {
+	t.Helper()
+	m, e, _ := newOwnedRetryReference(t, &fakePauseManager{})
+	m.applySignal = make(chan struct{}, 1)
+	m.applyStop = make(chan struct{})
+	m.applyDone = make(chan struct{})
+	m.keepIdle = map[any]bool{e: true}
+	m.activity.window = time.Minute
+	e.activeUntil = time.Now().Add(time.Hour)
+	m.handlePauseEvent(pause.EventDevicePaused)
+	t.Cleanup(m.cancelRecheck)
+	return m, e
+}
+
+func TestOwnedSuspendRetrySurvivesItsEnqueueingPass(t *testing.T) {
+	m, e := armOwnedRetryProbe(t)
+	gated := &parkDrainDNSTransportManager{entered: make(chan struct{}), release: make(chan struct{})}
+	m.ctx = service.ContextWith[adapter.DNSTransportManager](m.ctx, gated)
+	go m.applyLoop()
+	t.Cleanup(m.stopApply)
+	passed := make(chan struct{})
+	go func() { m.update(); close(passed) }()
+	released := false
+	defer func() {
+		if !released {
+			close(gated.release)
+			<-passed
+		}
+	}()
+	select {
+	case <-gated.entered:
+	case <-time.After(time.Second):
+		t.Fatal("pass did not reach the post-enqueue barrier")
+	}
+	select {
+	case accepted := <-e.results:
+		require.False(t, accepted)
+	case <-time.After(time.Second):
+		t.Fatal("owned endpoint did not receive the first proposal")
+	}
+	require.True(t, m.waitApplied(time.Second))
+	_, armed := m.recheckDeadline()
+	require.True(t, armed, "the refusal armed the endpoint retry while update was parked")
+	close(gated.release)
+	released = true
+	<-passed
+	_, armed = m.recheckDeadline()
+	require.True(t, armed, "finishing the same pass must preserve the endpoint retry")
+}
+
+func TestOwnedSuspendRetryDoesNotPostponeEarlierRouteDeadline(t *testing.T) {
+	m, e := armOwnedRetryProbe(t)
+	early := time.Now().Add(5 * time.Second)
+	m.armRecheck(early)
+	paused, epoch := m.pauseState()
+	m.applyKeepIdle(make(map[any]bool), idleTarget{value: e, keeper: e, tag: e.Tag(), devicePaused: paused, pauseEpoch: epoch})
+	m.drainApply()
+	require.False(t, <-e.results)
+	actual, armed := m.recheckDeadline()
+	require.True(t, armed)
+	require.Equal(t, early, actual)
+}
+
+func TestOldPauseRefusalCannotRearmAfterWakePass(t *testing.T) {
+	m, e := armOwnedRetryProbe(t)
+	paused, epoch := m.pauseState()
+	m.applyKeepIdle(make(map[any]bool), idleTarget{value: e, keeper: e, tag: e.Tag(), devicePaused: paused, pauseEpoch: epoch})
+	reads := 0
+	m.now = func() time.Time {
+		reads++
+		if reads == 2 {
+			m.handlePauseEvent(pause.EventDeviceWake)
+			m.update()
+		}
+		return time.Now()
+	}
+	m.drainApply()
+	require.False(t, <-e.results)
+	_, armed := m.recheckDeadline()
+	require.False(t, armed, "a refusal from the old pause must not install a timer after the wake pass")
+}
