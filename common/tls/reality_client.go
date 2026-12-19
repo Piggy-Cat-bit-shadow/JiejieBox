@@ -527,6 +527,7 @@ func (c *realityClientConnWrapper) ConnectionState() tls.ConnectionState {
 		HandshakeComplete:           state.HandshakeComplete,
 		DidResume:                   state.DidResume,
 		CipherSuite:                 state.CipherSuite,
+		CurveID:                     tls.CurveID(state.CurveID),
 		NegotiatedProtocol:          state.NegotiatedProtocol,
 		NegotiatedProtocolIsMutual:  state.NegotiatedProtocolIsMutual,
 		ServerName:                  state.ServerName,
@@ -535,6 +536,8 @@ func (c *realityClientConnWrapper) ConnectionState() tls.ConnectionState {
 		SignedCertificateTimestamps: state.SignedCertificateTimestamps,
 		OCSPResponse:                state.OCSPResponse,
 		TLSUnique:                   state.TLSUnique,
+		ECHAccepted:                 state.ECHAccepted,
+		HelloRetryRequest:           state.HelloRetryRequest,
 	}
 }
 

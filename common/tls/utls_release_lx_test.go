@@ -223,6 +223,10 @@ func TestLX01RealityReleaseAfterHandshake(t *testing.T) {
 	wrapper, isWrapper := conn.(*realityClientConnWrapper)
 	require.True(t, isWrapper, "REALITY must return its own wrapper, got %T", conn)
 	require.EqualValues(t, utls.VersionTLS13, wrapper.ConnectionState().Version)
+	require.Equal(t, tls.CurveID(wrapper.UConn.ConnectionState().CurveID), wrapper.ConnectionState().CurveID,
+		"the REALITY wrapper must not drop CurveID from the connection state")
+	require.Equal(t, wrapper.UConn.ConnectionState().HelloRetryRequest, wrapper.ConnectionState().HelloRetryRequest,
+		"the REALITY wrapper must not drop HelloRetryRequest from the connection state")
 	require.Nil(t, wrapper.UConn.HandshakeState.Hello, "REALITY greeting survived the release")
 	require.Nil(t, wrapper.UConn.HandshakeState.State13.KeyShareKeys,
 		"REALITY key-share private keys survived the release")
