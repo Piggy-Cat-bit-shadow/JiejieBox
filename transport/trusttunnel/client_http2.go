@@ -197,6 +197,14 @@ func (s *http2Session) alive() bool {
 	return !state.Closed && !state.Closing
 }
 
+// gracefullyClosing reports an HTTP/2 connection that received GOAWAY: it refuses new streams but
+// the streams it already accepted may still complete (RFC 9113 §6.8). alive() answers "can take a
+// new CONNECT"; this answers "may the streams still attached finish".
+func (s *http2Session) gracefullyClosing() bool {
+	state := s.conn.State()
+	return state.Closing && !state.Closed
+}
+
 func (s *http2Session) close() error {
 	return s.conn.Close()
 }

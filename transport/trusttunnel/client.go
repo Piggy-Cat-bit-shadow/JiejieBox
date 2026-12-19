@@ -555,6 +555,9 @@ func (s echHTTP2Session) roundTrip(ctx context.Context, authority string, header
 
 func (s echHTTP2Session) alive() bool  { return s.conn.alive() }
 func (s echHTTP2Session) close() error { return s.conn.close() }
+func (s echHTTP2Session) gracefullyClosing() bool {
+	return gracefullyClosingSession(s.conn)
+}
 
 // carrierOfConn is the one place a session's carrier is decided.
 func (c *Client) carrierOfConn(conn sessionConn) string {
@@ -1071,11 +1074,55 @@ func (c *Client) retireSession(session *clientSession, reason string) bool {
 // cancellation and an authentication refusal keep their existing meanings and are decided by the
 // caller.
 func (c *Client) retireOnFailure(session *clientSession, reason string) {
-	if !session.conn.alive() {
+	if !session.conn.alive() && !gracefullyClosingSession(session.conn) {
 		c.teardown(session)
 		return
 	}
 	c.retireSession(session, reason)
+}
+
+// gracefullyClosingSession reports whether conn has stopped accepting new streams but can still
+// carry the streams it already accepted: an HTTP/2 GOAWAY without a connection error (RFC 9113
+// §6.8) sets ClientConnState.Closing while leaving established streams running. Such a carrier
+// must be taken out of reuse, never closed underneath its live streams. A dead connection (its
+// state Closed, or an HTTP/3 connection whose context ended) is not a graceful close.
+func gracefullyClosingSession(conn sessionConn) bool {
+	graceful, ok := conn.(interface{ gracefullyClosing() bool })
+	return ok && graceful.gracefullyClosing()
+}
+
+// noteEstablishedFailure carries a failure observed on an already accepted CONNECT stream back to
+// the client that owns the session. A CONNECTION-level QUIC failure is a verdict about the
+// carrier: the connection is gone, so the session is torn down and the HTTP/3 recovery verdict is
+// armed for its network generation. Everything else - a stream-level reset, a target's clean EOF,
+// a caller's deadline, a local close - says nothing about the carrier and leaves it untouched.
+//
+// The session must still be the client's current carrier. A late error from a session that was
+// already retired or replaced (by RetireSuspect, Reset, a recovery switch, ...) says nothing about
+// the carrier that replaced it, and may not arm a verdict for the generation now in use.
+func (c *Client) noteEstablishedFailure(session *clientSession, err error) {
+	if err == nil || session.ctx.Err() != nil {
+		// The client closed this session (Close, Reset, teardown): the error is its own doing.
+		return
+	}
+	if !c.quicFallback || session.carrier != ProtocolHTTP3 {
+		return
+	}
+	if quicStreamError != nil && quicStreamError(err) {
+		// Stream-level cancellation: the connection is still expected to carry its other streams.
+		return
+	}
+	if quicConnectionError == nil || !quicConnectionError(err) {
+		return
+	}
+	c.access.Lock()
+	owned := c.session == session && c.generation == session.generation
+	c.access.Unlock()
+	if !owned {
+		return
+	}
+	c.teardown(session)
+	c.cordonSessionFailure(session, "HTTP/3 stream failed: "+err.Error())
 }
 
 // errConnectEstablishTimeout reports a CONNECT that the carrier accepted but did not answer inside
@@ -1112,6 +1159,10 @@ func (s fallbackHTTP2Session) roundTrip(ctx context.Context, authority string, h
 func (s fallbackHTTP2Session) alive() bool { return s.conn.alive() }
 
 func (s fallbackHTTP2Session) close() error { return s.conn.close() }
+
+func (s fallbackHTTP2Session) gracefullyClosing() bool {
+	return gracefullyClosingSession(s.conn)
+}
 
 func usedFallback(conn sessionConn) bool {
 	_, isFallback := conn.(fallbackHTTP2Session)
@@ -1785,7 +1836,16 @@ func (c *Client) getSession(ctx context.Context, trace *ClientTrace) (*clientSes
 						c.session = trial.session
 						c.access.Unlock()
 						if lostPrevious != nil {
-							lostPrevious.close()
+							if gracefullyClosingSession(lostPrevious.conn) {
+								// The old HTTP/2 carrier only closed itself to new streams (GOAWAY).
+								// Its established streams are still alive: retire it so they drain
+								// instead of closing the connection underneath them.
+								lostPrevious.retiring.Store(true)
+								c.residency.noteRetired()
+								lostPrevious.drainIfUnused()
+							} else {
+								lostPrevious.close()
+							}
 						}
 						c.logger.DebugContext(ctx, "trusttunnel: ", trial.session.carrier, " recovery candidate ",
 							trial.session.id, " to ", c.server, " adopted as the carrier after the HTTP/2 session ended")
@@ -1857,9 +1917,29 @@ func (c *Client) getSession(ctx context.Context, trace *ClientTrace) (*clientSes
 					callSessionHandedOffHook(session)
 					return session, false, nil, nil
 				}
+			} else if gracefullyClosingSession(session.conn) {
+				// HTTP/2 GOAWAY: the server will not accept new streams on this connection but
+				// streams already accepted may still finish. Stop lending it and let it drain;
+				// closing it here would cut those streams (the new demand must not do that).
+				detached := c.detachLocked(session)
+				c.access.Unlock()
+				if detached {
+					c.logger.DebugContext(ctx, "trusttunnel: retiring ", session.carrier, " session ", session.id,
+						" to ", c.server, " (connection stopped accepting new streams)")
+					session.drainIfUnused()
+				}
+				continue
 			} else {
+				spontaneous := session.ctx.Err() == nil
 				c.session = nil
 				c.access.Unlock()
+				if spontaneous {
+					// The connection ended without this client closing it (the peer closed it, it
+					// timed out, or it was reset). That is carrier evidence for the generation the
+					// session belongs to; without it the next creation would dial HTTP/3 again and
+					// pay the same timeout a second time.
+					c.cordonSessionFailure(session, "HTTP/3 connection ended")
+				}
 				session.close()
 				c.logger.DebugContext(ctx, "trusttunnel: session to ", c.server, " is closed")
 				continue
@@ -2060,6 +2140,7 @@ func (c *Client) publishOffer(pending *clientOffer, conn sessionConn, err error)
 	var trial *clientTrial
 	if err == nil {
 		session = newClientSession(c.ctx, conn)
+		session.client = c
 		session.id = c.nextSessionID.Add(1)
 		// The carrier is decided by what the session runs on, not only by the fallback marker:
 		// the ECH branch hands back an HTTP/2 session that must stay non-recoverable.
@@ -2249,6 +2330,7 @@ type deadlineSetter interface {
 
 type clientSession struct {
 	conn      sessionConn
+	client    *Client
 	ctx       context.Context
 	cancel    context.CancelFunc
 	activity  atomic.Int64
@@ -2316,6 +2398,14 @@ func (s *clientSession) markReceived() {
 	s.received.Store(now)
 }
 
+// noteStreamError reports an error returned by an established stream's Read or Write to the client
+// that owns this session. A session built without a client (unit fixtures) has no owner to tell.
+func (s *clientSession) noteStreamError(err error) {
+	if s.client != nil {
+		s.client.noteEstablishedFailure(s, err)
+	}
+}
+
 // silentFor is the time since the server last proved the session alive: data
 // received or a request answered.
 func (s *clientSession) silentFor() time.Duration {
@@ -2363,13 +2453,21 @@ func (c *streamConn) Read(p []byte) (int, error) {
 	if n > 0 {
 		c.session.markReceived()
 	}
-	return n, c.stream.wrapError(err)
+	err = c.stream.wrapError(err)
+	if err != nil {
+		c.session.noteStreamError(err)
+	}
+	return n, err
 }
 
 func (c *streamConn) Write(p []byte) (int, error) {
 	n, err := c.stream.writer.Write(p)
 	c.session.markActivity()
-	return n, c.stream.wrapError(err)
+	err = c.stream.wrapError(err)
+	if err != nil {
+		c.session.noteStreamError(err)
+	}
+	return n, err
 }
 
 func (c *streamConn) Close() error {

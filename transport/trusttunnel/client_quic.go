@@ -123,6 +123,12 @@ func isQUICConnectionError(err error) bool {
 	if errors.As(err, &versionError) {
 		return true
 	}
+	var statelessReset *quic.StatelessResetError
+	if errors.As(err, &statelessReset) {
+		// The peer has forgotten this connection (reboot, or a middlebox misrouted its packets):
+		// the connection is gone just as surely as an explicit CONNECTION_CLOSE.
+		return true
+	}
 	return false
 }
 
