@@ -65,3 +65,5 @@
   - 加上之前 `TestPostClosePassPressureNotificationKeepsExplicitIntentBounded`，本行新增实际组合证据增加；仍标 PARTIAL 待 Codex 复核整行。
 
 - 2026-12-19 RES-01/R1-pressure 复核返修：`ReclaimClaim.TryClaimWait(stop)` 以 holder 归还通知等待（不再 1ms 轮询/累计 Skipped）；oomkiller 仅 idle 自动推断在 guard claim 占用时 fail-fast，pressure（缓存清理+GC未被 guard 的池 shed 覆盖）/actual CloseAll/crisis 都等待并在释放后执行。新增 `TestGuardShedClaimFirstDoesNotConsumePressureCollection`、`TestStopWhileGuardHoldsClaimDiscardsWaitingCloseAll`、`TestStartTimerAttachesSharedGuardClaim`；原双向 claim 测试+停止测试+race PASS。
+
+- 2026-12-19 RES-01/R1-R2 新组合证据（本地 test-only，based on signed host 838848 + RES-01/R1-pressure claim fixes）：`adapter/outbound/reclaim_rebuild_matrix_test.go::TestExplicitSweepDuringEvictionKeepsWaitingDemandAndRebuilds`。显式 sweep 正在 Evict LRU cleanup（gate）时：该节点 demand 进入 retirement wait 不报 os.ErrClosed；第二个 explicit request 合并 follow-up；释放后 demand 经由普通 lazy rebuild 成功（Builds=2）、保持 conn 使 follow-up 选择另一 idle generation；关连接后 per-unit zero cap 显式回收重建代，旧代/新代 cleanup 各恰一次、count归位0、无第三次 build。单跑20次通过、-race count3通过、adapter/outbound -short全包PASS。仍标 PARTIAL，待复核其余因子。
