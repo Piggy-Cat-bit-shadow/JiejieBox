@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"testing"
 	"time"
 
@@ -140,5 +141,70 @@ func TestTaildropSendCanceledWriteDoesNotWaitForOwnReceiveLoop(t *testing.T) {
 	case <-session.closeDone:
 	case <-time.After(time.Second):
 		t.Fatal("receive loop did not settle")
+	}
+}
+
+func TestTaildropSendExternalFailureDoesNotWaitForBlockedCallbackOrCloseDone(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stream := &taildropSendEOFStream{called: make(chan struct{})}
+	session := &TaildropSendSession{streamSession: streamSession{ctx: ctx, cancel: cancel, closeDone: make(chan struct{})}, stream: stream}
+	entered, release := make(chan struct{}), make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	terminal := make(chan int, 2)
+	client := new(CommandClient)
+	client.receiveStream(&session.streamSession, commandCallLease{}, func() func() {
+		session.deliver(func() { close(entered); <-release })
+		return func() { terminal <- 1 }
+	})
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("receive loop failed to enter callback")
+	}
+	done := make(chan error, 1)
+	go func() { done <- session.WriteChunk([]byte("outside the callback")) }()
+	select {
+	case <-stream.called:
+	case <-time.After(time.Second):
+		t.Fatal("sender never hit failing Send")
+	}
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, os.ErrClosed, "a failed Send/Yield closes only this write, not the session terminal")
+	case <-time.After(time.Second):
+		t.Fatal("external sender waited for the receive callback or closeDone instead of returning its local failure")
+	}
+	select {
+	case <-session.closeDone:
+		t.Fatal("closeDone settled before callback release")
+	default:
+	}
+	select {
+	case <-terminal:
+		t.Fatal("terminal callback ran before callback release")
+	default:
+	}
+	close(release)
+	select {
+	case <-session.closeDone:
+	case <-time.After(time.Second):
+		t.Fatal("receive loop did not settle after callback release")
+	}
+	select {
+	case <-terminal:
+	case <-time.After(time.Second):
+		t.Fatal("receive loop did not publish terminal callback")
+	}
+	select {
+	case <-terminal:
+		t.Fatal("terminal callback published more than once")
+	case <-time.After(50 * time.Millisecond):
 	}
 }

@@ -2,7 +2,6 @@ package libbox
 
 import (
 	"os"
-	"sync/atomic"
 
 	"github.com/sagernet/sing-box/daemon"
 )
@@ -94,18 +93,6 @@ type TaildropSendHandler interface {
 type TaildropSendSession struct {
 	streamSession
 	stream daemon.StartedService_SendTaildropFilesClient
-	// callbackActive marks the synchronous progress/completion callback running on the receive
-	// goroutine. A send failure from this callback must not wait for closeDone: only this callback
-	// returning lets that same receive loop close it. Other goroutines keep the join semantics.
-	callbackActive atomic.Bool
-}
-
-func (s *TaildropSendSession) deliver(fn func()) bool {
-	return s.streamSession.deliver(func() {
-		s.callbackActive.Store(true)
-		defer s.callbackActive.Store(false)
-		fn()
-	})
 }
 
 func (s *TaildropSendSession) WriteChunk(data []byte) error {
@@ -134,15 +121,12 @@ func (s *TaildropSendSession) FinishFile() error {
 	return nil
 }
 
-// grpc-go reports the RPC status only through RecvMsg; a Send on a stream
-// terminated by the server returns bare io.EOF.
+// grpc-go reports the RPC status only through RecvMsg; a Send on a stream terminated by the
+// server returns bare io.EOF. Send failure is therefore a local write verdict only: return it
+// promptly from any goroutine (including a callback running on the receive goroutine, which
+// cannot wait for itself) and leave the final RPC status, OnFinish, closeDone and standalone lease
+// exclusively to the receive loop. Callers may keep the session and wait for that terminal
+// callback; explicit Close stays silent under the stream-session contract.
 func (s *TaildropSendSession) finishSend() error {
-	if s.callbackActive.Load() {
-		// The receive goroutine is inside our OnProgress/OnFileCompleted callback. Waiting for it
-		// to close closeDone would wait for our own return: the EOF/cancel verdict remains owned by
-		// the receive loop, which still settles closeDone, terminal callback and lease exactly once.
-		return os.ErrClosed
-	}
-	<-s.closeDone
 	return os.ErrClosed
 }
