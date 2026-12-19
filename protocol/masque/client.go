@@ -816,7 +816,8 @@ func (c *ClientEndpoint) NewDNSPacket(payload []byte, source M.Socksaddr, destin
 
 func (c *ClientEndpoint) WritePackets(packets [][]byte) error {
 	if c.onDemand {
-		c.client.Resume()
+		finishDemand := c.client.BeginDemand()
+		defer finishDemand()
 	}
 	if !c.client.Ready() {
 		return E.New("endpoint is not ready yet")
@@ -831,7 +832,8 @@ func (c *ClientEndpoint) WritePackets(packets [][]byte) error {
 
 func (c *ClientEndpoint) writePacketBuffers(packetBuffers []*buf.Buffer) error {
 	if c.onDemand {
-		c.client.Resume()
+		finishDemand := c.client.BeginDemand()
+		defer finishDemand()
 	}
 	return c.client.WritePacketBuffers(packetBuffers, false)
 }
@@ -850,7 +852,8 @@ func (c *ClientEndpoint) PacketHeadroom() int {
 // therefore must not release them after this returns, whatever the return value.
 func (c *ClientEndpoint) WritePacketBuffers(packetBuffers []*buf.Buffer) error {
 	if c.onDemand {
-		c.client.Resume()
+		finishDemand := c.client.BeginDemand()
+		defer finishDemand()
 	}
 	return c.client.WritePacketBuffers(packetBuffers, true)
 }
@@ -864,6 +867,10 @@ func (c *ClientEndpoint) NewPacketConnectionEx(ctx context.Context, conn N.Packe
 }
 
 func (c *ClientEndpoint) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
+	if c.onDemand {
+		finishDemand := c.client.BeginDemand()
+		defer finishDemand()
+	}
 	var gateEpoch uint64
 	if c.generation != nil {
 		gateEpoch = c.generation.BeforeDial(ctx)
@@ -1093,6 +1100,10 @@ func preferIPv6(strategy C.DomainStrategy, addresses []netip.Addr) bool {
 const DefaultInnerFallbackDelay = N.DefaultFallbackDelay
 
 func (c *ClientEndpoint) ListenPacketWithDestination(ctx context.Context, destination M.Socksaddr) (net.PacketConn, netip.Addr, error) {
+	if c.onDemand {
+		finishDemand := c.client.BeginDemand()
+		defer finishDemand()
+	}
 	var gateEpoch uint64
 	if c.generation != nil {
 		gateEpoch = c.generation.BeforeDial(ctx)

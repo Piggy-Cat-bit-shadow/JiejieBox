@@ -59,3 +59,41 @@ func TestTrySuspendOnDemandIdleRequiresAnElapsedWindowForZeroActivity(t *testing
 	require.False(t, client.TrySuspendOnDemandIdle(client.OnDemandSuspendSnapshot(), time.Minute, func() bool { return true }))
 	require.False(t, client.suspended)
 }
+
+func TestInFlightDemandBlocksSafeSuspendUntilReleased(t *testing.T) {
+	client, session := newSafeSuspendTestClient()
+	old := time.Now().Add(-2 * time.Minute).UnixNano()
+	session.lastActivity.Store(old)
+	finish := client.BeginDemand()
+	client.lastDemand.Store(old)
+	require.False(t, client.TrySuspendOnDemandIdle(session, time.Minute, func() bool { return true }),
+		"an operation that began a dial/send must keep the current session admissible until it finishes")
+	finish()
+	finish() // the returned release is idempotent
+	require.True(t, client.TrySuspendOnDemandIdle(session, time.Minute, func() bool { return true }))
+}
+
+func TestInFlightInboundAdmissionBlocksSafeSuspendUntilHandoff(t *testing.T) {
+	client, session := newSafeSuspendTestClient()
+	old := time.Now().Add(-2 * time.Minute).UnixNano()
+	session.lastActivity.Store(old)
+	require.True(t, client.admitInboundPacket(session))
+	session.lastActivity.Store(old) // isolate the operation counter from the activity timestamp
+	require.False(t, client.TrySuspendOnDemandIdle(session, time.Minute, func() bool { return true }),
+		"a packet being handed to the handler is an in-flight operation")
+	client.endSessionAdmission(session)
+	require.True(t, client.TrySuspendOnDemandIdle(session, time.Minute, func() bool { return true }))
+}
+
+func TestBeginDemandAfterSafeSuspendWaitsForANewGeneration(t *testing.T) {
+	client, session := newSafeSuspendTestClient()
+	session.lastActivity.Store(time.Now().Add(-2 * time.Minute).UnixNano())
+	require.True(t, client.TrySuspendOnDemandIdle(session, time.Minute, func() bool { return true }))
+	finish := client.BeginDemand()
+	defer finish()
+	require.False(t, client.Ready(), "the retiring generation must not become current again on demand")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	require.ErrorIs(t, client.WaitReady(ctx), context.DeadlineExceeded,
+		"only a newly ready generation may satisfy the demand")
+}

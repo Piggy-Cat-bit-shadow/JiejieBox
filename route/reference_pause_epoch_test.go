@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing/common/observable"
 	"github.com/sagernet/sing/service/pause"
 	"github.com/stretchr/testify/require"
@@ -78,4 +80,90 @@ func TestPauseEventAdvancesEpochWhileEligibilityPassIsParked(t *testing.T) {
 	released = true
 	require.Greater(t, after, before,
 		"the pause event must advance the epoch before a parked pass is allowed to resume")
+}
+
+var _ adapter.OnDemandIdleSuspender = (*pauseEpochKeeper)(nil)
+
+type pauseEpochKeeper struct {
+	adapter.Endpoint
+	capture func()
+	commits int
+	forced  int
+}
+
+func (e *pauseEpochKeeper) OnDemand() bool { return true }
+
+func (e *pauseEpochKeeper) SetKeepIdleConnections(keep bool) {
+	if !keep {
+		e.forced++
+	}
+}
+
+func (e *pauseEpochKeeper) OnDemandSuspendSnapshot() any {
+	if e.capture != nil {
+		e.capture()
+	}
+	return e
+}
+
+func (e *pauseEpochKeeper) TrySuspendOnDemandIdle(snapshot any, window time.Duration, valid func() bool) bool {
+	if snapshot != e || !valid() {
+		return false
+	}
+	e.commits++
+	return true
+}
+
+// TestOldPausePassCannotBorrowNewPauseEpoch: the pass captured pause A's epoch before its snapshot
+// callback. During that snapshot capture the device wakes and pauses again (B). The old decision
+// must fail because it still carries epoch A instead of re-reading the current epoch after capture.
+func TestOldPausePassCannotBorrowNewPauseEpoch(t *testing.T) {
+	keeper := &pauseEpochKeeper{}
+	m := &ReferenceManager{
+		keepIdle: map[any]bool{keeper: false}, applySignal: make(chan struct{}, 1),
+		activity: newTunnelActivity(time.Minute, time.Now),
+	}
+	m.handlePauseEvent(pause.EventDevicePaused)
+	_, passEpoch := m.pauseState()
+	keeper.capture = func() {
+		m.handlePauseEvent(pause.EventDeviceWake)
+		m.handlePauseEvent(pause.EventDevicePaused)
+	}
+	m.applyKeepIdle(make(map[any]bool), idleTarget{value: keeper, keeper: keeper, tag: "tunnel", devicePaused: true, pauseEpoch: passEpoch})
+	m.drainApply()
+	require.Zero(t, keeper.commits, "a pass belonging to pause A must not act under epoch B")
+}
+
+// TestQueuedFirstPauseDecisionDoesNotSuspendAfterWake: a first keep=true -> false decision queued
+// while paused must not fall through to the generic SetKeepIdleConnections(false) after a wake.
+func TestQueuedFirstPauseDecisionDoesNotSuspendAfterWake(t *testing.T) {
+	keeper := &pauseEpochKeeper{}
+	m := &ReferenceManager{
+		keepIdle: map[any]bool{keeper: true}, applySignal: make(chan struct{}, 1),
+		activity: newTunnelActivity(time.Minute, time.Now), logger: log.NewNOPFactory().Logger(),
+	}
+	m.handlePauseEvent(pause.EventDevicePaused)
+	_, passEpoch := m.pauseState()
+	m.applyKeepIdle(make(map[any]bool), idleTarget{value: keeper, keeper: keeper, tag: "tunnel", devicePaused: true, pauseEpoch: passEpoch})
+	m.handlePauseEvent(pause.EventDeviceWake)
+	m.drainApply()
+	require.Zero(t, keeper.forced, "a false queued while paused must not force suspend after wake")
+	require.Zero(t, keeper.commits, "the endpoint must not accept a paused proposal after wake")
+}
+
+// TestQueuedFirstPauseUsesOwnedSuspensionWhenStillValid is the positive control for the first
+// keep=true -> false path: a capable endpoint is asked through its session-bound commit, never
+// through the generic SetKeepIdleConnections(false) keeper.
+func TestQueuedFirstPauseUsesOwnedSuspensionWhenStillValid(t *testing.T) {
+	keeper := &pauseEpochKeeper{}
+	m := &ReferenceManager{
+		keepIdle: map[any]bool{keeper: true}, applySignal: make(chan struct{}, 1),
+		activity: newTunnelActivity(time.Minute, time.Now), logger: log.NewNOPFactory().Logger(),
+	}
+	m.handlePauseEvent(pause.EventDevicePaused)
+	_, passEpoch := m.pauseState()
+	m.applyKeepIdle(make(map[any]bool), idleTarget{value: keeper, keeper: keeper, tag: "tunnel", devicePaused: true, pauseEpoch: passEpoch})
+	m.drainApply()
+	require.Equal(t, 1, keeper.commits)
+	require.Zero(t, keeper.forced, "the generic keeper must never force-suspend a capable endpoint")
 }

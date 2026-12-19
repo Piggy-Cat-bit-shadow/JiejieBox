@@ -113,10 +113,14 @@ type Client struct {
 	// lastDemand is updated under access when Resume is called for a new business demand
 	// (DialContext/ListenPacket/WritePacketBuffers). It covers the interval from demand to the
 	// first packet, while lastActivity lives per session and cannot name the not-yet-built one.
-	lastDemand   atomic.Int64
-	lastError    error
-	stateUpdated chan struct{}
-	loopDone     chan struct{}
+	lastDemand atomic.Int64
+	// demandInFlight counts whole DialContext/ListenPacket/send operations that began after this
+	// client was on-demand. Suspend must wait for them to finish or fail, not merely for the
+	// timestamp window; a slow dial may outlive OnDemandIdleAfter.
+	demandInFlight int
+	lastError      error
+	stateUpdated   chan struct{}
+	loopDone       chan struct{}
 	// activeLoops counts running event loops. It exists so the single-loop invariant is assertable
 	// rather than merely intended: Suspend, Resume and RestartSession must all influence the one
 	// loop, and a second Start (or a restart path that spawned a worker) must be visible as a
@@ -192,11 +196,12 @@ type clientSession struct {
 	// lastActivity is the last time a packet moved in either direction on this session. It is
 	// the Active/Idle distinction in the residency ledger; it is not a billing or QoS counter.
 	lastActivity atomic.Int64
-	// suspendGate is 1 while a safe suspend is committing on this captured session. Receive
-	// admission checks it before and after markActivity: if suspend won the gate first, the packet
-	// is dropped; if a packet recorded activity before the gate CAS, suspend sees it and aborts.
-	// This keeps the inbound hot path lock-free instead of taking Client.access per packet.
-	suspendGate atomic.Uint32
+	// retiring is set under Client.access when a safe suspend wins this captured generation. Ready,
+	// WaitReady and both data admissions treat it as unusable; the session still owns its cleanup.
+	retiring bool
+	// inFlight counts admitted packet operations on this session. Client.access protects it, and
+	// TrySuspendOnDemandIdle refuses to retire the session while an admitted packet is in progress.
+	inFlight int
 }
 
 // sessionState is the immutable snapshot the packet hot path reads.
@@ -481,10 +486,32 @@ func (c *Client) connect() (bool, error) {
 func (c *Client) activeSession() *clientSession {
 	c.access.Lock()
 	defer c.access.Unlock()
-	if c.suspended {
+	if c.suspended || (c.current != nil && c.current.retiring) {
 		return nil
 	}
 	return c.current
+}
+
+// admitInboundPacket takes the shared packet admission for one received datagram. A rejected
+// (retiring, suspended or no-longer-current) generation drops the packet without changing activity
+// or admission state. The caller releases the in-flight count after handing the packet onward.
+func (c *Client) admitInboundPacket(s *clientSession) bool {
+	c.access.Lock()
+	defer c.access.Unlock()
+	if c.suspended || s == nil || s.retiring || c.current != s {
+		return false
+	}
+	s.lastActivity.Store(time.Now().UnixNano())
+	s.inFlight++
+	return true
+}
+
+func (c *Client) endSessionAdmission(s *clientSession) {
+	c.access.Lock()
+	if s.inFlight > 0 {
+		s.inFlight--
+	}
+	c.access.Unlock()
 }
 
 // markActivity records that a packet moved in either direction on this session.
@@ -564,7 +591,7 @@ func (c *Client) WaitReady(ctx context.Context) error {
 		stateUpdated := c.stateUpdated
 		c.access.Unlock()
 		if current != nil {
-			if current.loadState().ready {
+			if !current.retiring && current.loadState().ready {
 				return nil
 			}
 		} else if lastError != nil {
@@ -621,50 +648,48 @@ func (c *Client) OnDemandSuspendSnapshot() any {
 
 // TrySuspendOnDemandIdle is the endpoint-owned commit point. It captures no "current" at commit
 // time: the caller's expected session identity must still be the published current one. Under the
-// same access lock that publishes current, activity admission records marks are read, the pause
-// callback is evaluated, and the session is marked suspended before releasing the lock. Only the
-// captured session is cancelled; the HTTP carrier pool is not reset (a new demand may already own
-// a fresh carrier). All release/cleanup work happens after unlock through the normal session
-// loop. A future demand goes through Resume and waits for the next generation.
+// same access lock that admits every receive/send operation, it verifies the pause generation and
+// idle window, then marks ONLY the captured session retiring before releasing it. A rejected
+// proposal changes no admission state. Only that session is cancelled; the HTTP carrier pool is not
+// reset. All cleanup happens after unlock through the normal session loop; a future demand goes
+// through Resume and waits for the next generation.
 func (c *Client) TrySuspendOnDemandIdle(snapshot any, window time.Duration, pauseStillValid func() bool) bool {
 	expected, ok := snapshot.(*clientSession)
 	if !ok || expected == nil || pauseStillValid == nil {
 		return false
 	}
+	// The pause callback must run OUTSIDE c.access: the route's permit is the lock that keeps the
+	// pause pair stable across this commit, and callbacks/tests may also observe packet arrivals.
+	// Two observations bracket the pre-commit admission snapshot. The ReferenceManager apply loop
+	// holds its pause-state permit across this entire call, so a wake cannot interleave here.
+	if !pauseStillValid() || !pauseStillValid() {
+		return false
+	}
 	c.access.Lock()
-	if c.suspended || c.current != expected || !pauseStillValid() {
+	if c.suspended || c.current != expected || expected.retiring {
 		c.access.Unlock()
 		return false
 	}
-	if !expected.suspendGate.CompareAndSwap(0, 1) {
+	now := time.Now()
+	lastActivity := expected.lastActivity.Load()
+	lastDemand := c.lastDemand.Load()
+	recentActivity := lastActivity != 0 && now.Sub(time.Unix(0, lastActivity)) < window
+	recentDemand := lastDemand != 0 && now.Sub(time.Unix(0, lastDemand)) < window
+	noActivityAnchor := lastActivity == 0 && lastDemand == 0
+	if recentActivity || recentDemand || noActivityAnchor || expected.inFlight != 0 || c.demandInFlight != 0 {
 		c.access.Unlock()
 		return false
 	}
-	recentActivity := expected.activeWithin(window)
-	recentDemand := false
-	if lastDemand := c.lastDemand.Load(); lastDemand != 0 {
-		recentDemand = time.Since(time.Unix(0, lastDemand)) < window
-	}
-	stillPaused := pauseStillValid()
-	if expected.lastActivity.Load() == 0 || recentActivity || recentDemand || !stillPaused {
-		// No packet has ever been observed on this generation, or a packet/demand/pause change
-		// won the gate. Release the gate and let the caller's normal pass decide.
-		expected.suspendGate.Store(0)
-		c.access.Unlock()
-		return false
-	}
+	expected.retiring = true
 	c.suspended = true
-	c.current.cancel(E.New("suspended"))
+	expected.cancel(E.New("suspended"))
 	c.notifyStateLocked()
 	c.access.Unlock()
 	return true
 }
 
-func (c *Client) Resume() {
-	c.access.Lock()
-	defer c.access.Unlock()
-	// Every on-demand dial path calls Resume before WaitReady; recording the demand here closes the
-	// Resume → WaitReady → first packet gap in which no session activity existed yet.
+// resumeLocked wakes the one loop and records the demand timestamp. The caller holds c.access.
+func (c *Client) resumeLocked() {
 	c.lastDemand.Store(time.Now().UnixNano())
 	if !c.suspended {
 		return
@@ -672,6 +697,32 @@ func (c *Client) Resume() {
 	c.suspended = false
 	c.lastError = nil
 	c.notifyStateLocked()
+}
+
+func (c *Client) Resume() {
+	c.access.Lock()
+	defer c.access.Unlock()
+	c.resumeLocked()
+}
+
+// BeginDemand opens one operation-scoped demand admission for a dial, listen or send. It also
+// wakes a suspended client exactly like Resume. The returned function must be called when the
+// operation has handed off its packets or failed: until then TrySuspend cannot retire the current
+// session, even if the fixed OnDemandIdleAfter timestamp has already elapsed while a slow dial or
+// packet batch is still in progress. The lease is independent of session identity, so it also
+// protects a newly created generation from a stale proposal for its predecessor.
+func (c *Client) BeginDemand() func() {
+	c.access.Lock()
+	c.resumeLocked()
+	c.demandInFlight++
+	c.access.Unlock()
+	return sync.OnceFunc(func() {
+		c.access.Lock()
+		if c.demandInFlight > 0 {
+			c.demandInFlight--
+		}
+		c.access.Unlock()
+	})
 }
 
 func (c *Client) RestartSession() {
@@ -688,40 +739,30 @@ func (c *Client) RestartSession() {
 
 func (c *Client) WritePacketBuffers(packetBuffers []*buf.Buffer, forwarded bool) error {
 	c.datagramsFromDevice.Add(uint64(len(packetBuffers)))
-	// Reads of current/ready and the activity registration share c.access with
-	// TrySuspendOnDemandIdle: a batch admitted before the suspend keeps the session active, and a
-	// batch that arrives after the commit drops before it can mark a retiring session.
-	current := c.activeSession()
-	if current == nil {
+	// Admission is one short c.access critical section shared with TrySuspendOnDemandIdle and the
+	// receive path. It reads current/ready, registers activity and counts this admitted operation;
+	// the actual parsing and network write below stay outside the lock. A rejected suspend changes
+	// no admission state, and a committed suspend has set retiring before this lock can be taken.
+	c.access.Lock()
+	current := c.current
+	if c.suspended || current == nil || current.retiring {
+		c.access.Unlock()
 		c.datagramsDroppedNoSession.Add(uint64(len(packetBuffers)))
 		buf.ReleaseMulti(packetBuffers)
 		return nil
 	}
-	// One lock-free snapshot read for both fields; the suspend gate below replaces the need to
-	// hold Client.access across state/activity on the outbound hot path.
 	state := current.loadState()
 	if !state.ready {
+		c.access.Unlock()
 		c.datagramsDroppedNotReady.Add(uint64(len(packetBuffers)))
 		buf.ReleaseMulti(packetBuffers)
 		return nil
 	}
+	current.lastActivity.Store(time.Now().UnixNano())
+	current.inFlight++
+	c.access.Unlock()
+	defer c.endSessionAdmission(current)
 	configuration := state.configuration
-	admitted := false
-	for {
-		if current.suspendGate.Load() != 0 {
-			break
-		}
-		current.markActivity()
-		if current.suspendGate.Load() == 0 {
-			admitted = true
-			break
-		}
-	}
-	if !admitted {
-		c.datagramsDroppedNoSession.Add(uint64(len(packetBuffers)))
-		buf.ReleaseMulti(packetBuffers)
-		return nil
-	}
 	inet4Address, inet6Address := firstAddresses(configuration.Address)
 	var replies []*buf.Buffer
 	routedBuffers := packetBuffers[:0]
@@ -954,26 +995,16 @@ func writeInboundBuffersWithUser(handler inboundBufferWriter, packetBuffers []*b
 
 func (s *clientSession) handlePacket(buffer *buf.Buffer) {
 	if s.client != nil {
-		// Register activity through the same gate TrySuspendOnDemandIdle closes. Check before and
-		// after markActivity: suspend-first drops this packet, activity-first makes suspend observe
-		// the mark and abort. The hot path stays lock-free. Activity is per session, so a retired
-		// generation cannot renew a new one.
-		admitted := false
-		for {
-			if s.suspendGate.Load() != 0 {
-				break
-			}
-			s.markActivity()
-			if s.suspendGate.Load() == 0 {
-				admitted = true
-				break
-			}
-		}
-		s.client.datagramsToDevice.Add(1)
-		if !admitted {
+		// Receive admission shares Client.access with TrySuspendOnDemandIdle. The session must be
+		// current and not retiring; activity and in-flight count are registered under that same
+		// boundary. A rejected proposal leaves the policy untouched and cannot drop this packet.
+		if !s.client.admitInboundPacket(s) {
+			s.client.datagramsToDevice.Add(1)
 			buffer.Release()
 			return
 		}
+		s.client.datagramsToDevice.Add(1)
+		defer s.client.endSessionAdmission(s)
 	} else {
 		s.markActivity()
 	}

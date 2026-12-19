@@ -32,12 +32,13 @@ type ReferenceManager struct {
 	// domainResolvers maps an outbound/endpoint tag to the DNS transport its dialer uses. These are
 	// associated references of that outbound, not global roots: keeping every declared resolver as a
 	// static root made an unreferenced outbound's resolver survive reset/reclaim forever.
-	domainResolvers map[string]string
-	subscriber      *observable.Subscriber[struct{}]
-	pauseManager    pause.Manager
-	devicePaused    atomic.Bool
-	pauseEpoch      atomic.Uint64
-	keepIdle        map[any]bool
+	domainResolvers  map[string]string
+	subscriber       *observable.Subscriber[struct{}]
+	pauseManager     pause.Manager
+	devicePaused     atomic.Bool
+	pauseEpoch       atomic.Uint64
+	pauseStateAccess sync.Mutex
+	keepIdle         map[any]bool
 	// applyPending is the desired keep-idle state of every owner whose keeper call has not been
 	// delivered yet. Writing it is cheap; draining it is what may block on an owner's own lock.
 	applyPending struct {
@@ -195,18 +196,35 @@ func domainResolverServer(dialerOptions option.DialerOptions) string {
 // delivered between two passes, and each state change must invalidate requests that captured the
 // previous generation even when the coalesced update cannot observe the intermediate level.
 func (m *ReferenceManager) handlePauseEvent(event int) {
+	m.pauseStateAccess.Lock()
 	switch event {
 	case pause.EventDevicePaused:
 		m.devicePaused.Store(true)
 	case pause.EventDeviceWake:
 		m.devicePaused.Store(false)
 	default:
+		m.pauseStateAccess.Unlock()
 		return
 	}
 	m.pauseEpoch.Add(1)
+	m.pauseStateAccess.Unlock()
 	if m.subscriber != nil {
 		m.subscriber.Emit(struct{}{})
 	}
+}
+
+// pauseState returns the level and its generation as one pair. A pass must keep this pair for its
+// whole lifetime; a wake/re-pause after the pair was read changes the generation so that all
+// decisions derived from the old pair refuse themselves at commit time.
+func (m *ReferenceManager) pauseState() (bool, uint64) {
+	m.pauseStateAccess.Lock()
+	defer m.pauseStateAccess.Unlock()
+	return m.devicePaused.Load(), m.pauseEpoch.Load()
+}
+
+func (m *ReferenceManager) pauseStillValid(epoch uint64) bool {
+	paused, current := m.pauseState()
+	return paused && current == epoch
 }
 
 func (m *ReferenceManager) Name() string {
@@ -228,7 +246,10 @@ func (m *ReferenceManager) Start(stage adapter.StartStage, scope *adapter.Scope)
 		clashMode.AddUpdateHook(m.subscriber)
 	}
 	if m.pauseManager != nil {
-		m.devicePaused.Store(m.pauseManager.IsDevicePaused())
+		initialPaused := m.pauseManager.IsDevicePaused()
+		m.pauseStateAccess.Lock()
+		m.devicePaused.Store(initialPaused)
+		m.pauseStateAccess.Unlock()
 	}
 	// The graph itself is an input, not only the selection. A provider replacing a node under the
 	// same tag, or a group publishing a member list whose selection did not move, changes which
@@ -457,7 +478,7 @@ func (m *ReferenceManager) update() {
 			outboundQueue = append(outboundQueue, outbound.Dependencies()...)
 		}
 	}
-	devicePaused := m.devicePaused.Load()
+	devicePaused, passPauseEpoch := m.pauseState()
 	now := m.clock()
 	keepIdle := make(map[any]bool)
 	for _, outbound := range outboundManager.Outbounds() {
@@ -498,6 +519,7 @@ func (m *ReferenceManager) update() {
 			tag:          tag,
 			keep:         keep,
 			devicePaused: devicePaused,
+			pauseEpoch:   passPauseEpoch,
 		})
 		// The exemption is logged where it is granted, once: at the pause that found the tunnel
 		// carrying traffic, or when a tunnel a demand resumed during the pause gets the verdict back.
@@ -671,16 +693,33 @@ func (m *ReferenceManager) drainApply() {
 		}
 		if decision.target.reassert {
 			epoch := decision.target.reassertPauseEpoch
-			if !m.devicePaused.Load() || m.pauseEpoch.Load() != epoch || m.activity.active(decision.target.tag, m.clock()) {
+			if m.activity.active(decision.target.tag, m.clock()) {
+				m.applyApplied.Add(1)
+				continue
+			}
+			// Hold the pause-state permit across the endpoint's final validation and commit. A wake
+			// callback cannot slip between them; it either ran first (epoch check fails below) or
+			// waits until the suspend has atomically marked its captured session retiring.
+			m.pauseStateAccess.Lock()
+			stillValid := func() bool {
+				return m.devicePaused.Load() && m.pauseEpoch.Load() == epoch
+			}
+			if !stillValid() {
+				m.pauseStateAccess.Unlock()
 				m.applyApplied.Add(1)
 				continue
 			}
 			suspender, isSuspender := decision.target.value.(adapter.OnDemandIdleSuspender)
 			if isSuspender {
-				suspender.TrySuspendOnDemandIdle(decision.target.reassertSnapshot, decision.target.reassertWindow, func() bool {
-					return m.devicePaused.Load() && m.pauseEpoch.Load() == epoch
-				})
+				suspender.TrySuspendOnDemandIdle(decision.target.reassertSnapshot, decision.target.reassertWindow, stillValid)
 			}
+			m.pauseStateAccess.Unlock()
+			m.applyApplied.Add(1)
+			continue
+		}
+		if decision.target.devicePaused && !decision.target.keep && !m.pauseStillValid(decision.target.pauseEpoch) {
+			// This pause decision is stale (wake/re-pause happened before it was delivered). Do not
+			// let a queued SetKeepIdleConnections(false) cut a tunnel under a later pause state.
 			m.applyApplied.Add(1)
 			continue
 		}
@@ -745,6 +784,9 @@ type idleTarget struct {
 	tag          string
 	keep         bool
 	devicePaused bool
+	// pauseEpoch is the generation paired with devicePaused at the start of the pass that made this
+	// decision. Commit must validate this captured pair, not whatever generation is current later.
+	pauseEpoch uint64
 	// reassert marks an unchanged on-demand suspend wish queued to catch an endpoint that
 	// resumed itself without an observed flow. Only adapter.OnDemandIdleSuspender endpoints
 	// are eligible; they validate the captured session under their own admission lock.
@@ -758,18 +800,8 @@ func (m *ReferenceManager) applyKeepIdle(keepIdle map[any]bool, target idleTarge
 	keepIdle[target.value] = target.keep
 	previous, tracked := m.keepIdle[target.value]
 	if tracked && previous == target.keep {
-		if suspender, isSuspender := target.value.(adapter.OnDemandIdleSuspender); isSuspender && !target.keep && target.devicePaused &&
-			!m.activity.active(target.tag, m.clock()) {
-			// Only an endpoint implementing the owned interface receives a proposal. Capture the
-			// expected session and pause epoch now; the endpoint revalidates both at commit time
-			// under its own access lock, so an old queued request cannot suspend a newer session.
-			if snapshot := suspender.OnDemandSuspendSnapshot(); snapshot != nil {
-				target.reassert = true
-				target.reassertSnapshot = snapshot
-				target.reassertWindow = m.activity.window
-				target.reassertPauseEpoch = m.pauseEpoch.Load()
-				m.enqueueApply(target)
-			}
+		if target.devicePaused && !target.keep {
+			m.proposeOnDemandIdleSuspension(target)
 		}
 		return
 	}
@@ -780,6 +812,33 @@ func (m *ReferenceManager) applyKeepIdle(keepIdle map[any]bool, target idleTarge
 			m.logger.Debug(target.kind, target.typeName, "[", target.tag, "] is unreferenced, ", target.action)
 		}
 	}
+	if target.devicePaused && !target.keep {
+		if _, isSuspender := target.value.(adapter.OnDemandIdleSuspender); isSuspender {
+			// Device-pause suspension of a capable endpoint is endpoint-owned even on the first
+			// keep=true -> false transition. It must never fall through to the generic keeper.
+			m.proposeOnDemandIdleSuspension(target)
+			return
+		}
+	}
+	m.enqueueApply(target)
+}
+
+// proposeOnDemandIdleSuspension queues an endpoint-owned proposal. The pass captured the exact
+// pause pair (devicePaused + epoch) at its start, and the snapshot captures the exact session now.
+// Both are validated again at commit: a wake/re-pause or a session replacement refuses this item.
+func (m *ReferenceManager) proposeOnDemandIdleSuspension(target idleTarget) {
+	suspender, isSuspender := target.value.(adapter.OnDemandIdleSuspender)
+	if !isSuspender || m.activity.active(target.tag, m.clock()) {
+		return
+	}
+	snapshot := suspender.OnDemandSuspendSnapshot()
+	if snapshot == nil {
+		return
+	}
+	target.reassert = true
+	target.reassertSnapshot = snapshot
+	target.reassertWindow = m.activity.window
+	target.reassertPauseEpoch = target.pauseEpoch
 	m.enqueueApply(target)
 }
 
