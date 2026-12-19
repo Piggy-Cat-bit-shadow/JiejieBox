@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net"
 	"testing"
@@ -251,6 +252,135 @@ func TestLX01ImplicitReadUsesWrapper(t *testing.T) {
 	require.Nil(t, uConn.HandshakeState.Hello, "implicit Read handshake did not release the greeting")
 	require.Nil(t, uConn.HandshakeState.State13.KeyShareKeys,
 		"implicit Read handshake did not release the key shares")
+}
+
+// TestLX01SteadyStateReadWriteSkipsHandshakeLock proves the steady-state path
+// no longer calls HandshakeContext: holding the wrapper's handshake mutex must
+// not block Read, Write, or the fast-path HandshakeContext.
+func TestLX01SteadyStateReadWriteSkipsHandshakeLock(t *testing.T) {
+	address := startLX01EchoServer(t, tls.VersionTLS13, []string{"h2"})
+	raw, err := net.Dial("tcp", address)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = raw.Close() })
+	require.NoError(t, raw.SetDeadline(time.Now().Add(10*time.Second)))
+	conn, err := newLX01ImplicitConfig(t, address).Client(raw)
+	require.NoError(t, err)
+	lx, ok := conn.(*lxUTLSConn)
+	require.True(t, ok, "Config.Client must return *lxUTLSConn, got %T", conn)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	require.NoError(t, lx.HandshakeContext(ctx))
+	require.True(t, lx.handshakeDone.Load(), "successful handshake did not arm the steady-state fast path")
+
+	lx.access.Lock()
+	defer lx.access.Unlock()
+	require.NoError(t, lx.HandshakeContext(context.Background()),
+		"completed HandshakeContext fast path must not wait for the handshake lock")
+
+	message := []byte("lx01-steady-state")
+	done := make(chan error, 1)
+	go func() {
+		if _, writeErr := lx.Write(message); writeErr != nil {
+			done <- writeErr
+			return
+		}
+		echo := make([]byte, len(message))
+		if _, readErr := io.ReadFull(lx, echo); readErr != nil {
+			done <- readErr
+			return
+		}
+		if string(echo) != string(message) {
+			done <- errors.New("steady-state echo mismatch")
+			return
+		}
+		done <- nil
+	}()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("steady-state Read/Write still waits for the handshake lock")
+	}
+}
+
+// TestLX01ConcurrentFirstImplicitReadWrite races several first Write calls
+// before any handshake. The handshake lock must serialize the ALPN override and
+// release, and every caller must then use the completed connection.
+func TestLX01ConcurrentFirstImplicitReadWrite(t *testing.T) {
+	address := startLX01EchoServer(t, tls.VersionTLS13, []string{"h2", "http/1.1"})
+	raw, err := net.Dial("tcp", address)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = raw.Close() })
+	require.NoError(t, raw.SetDeadline(time.Now().Add(10*time.Second)))
+	conn, err := newLX01ImplicitConfig(t, address).Client(raw)
+	require.NoError(t, err)
+	lx, ok := conn.(*lxUTLSConn)
+	require.True(t, ok, "Config.Client must return *lxUTLSConn, got %T", conn)
+
+	const writers = 4
+	writeErrors := make(chan error, writers)
+	for index := 0; index < writers; index++ {
+		go func(b byte) {
+			_, writeErr := lx.Write([]byte{b})
+			writeErrors <- writeErr
+		}(byte('a' + index))
+	}
+	for index := 0; index < writers; index++ {
+		select {
+		case err := <-writeErrors:
+			require.NoError(t, err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("concurrent first Write did not complete")
+		}
+	}
+	echo := make([]byte, writers)
+	_, err = io.ReadFull(lx, echo)
+	require.NoError(t, err)
+	seen := make(map[byte]bool, writers)
+	for _, value := range echo {
+		seen[value] = true
+	}
+	require.Len(t, seen, writers, "echoed bytes = %q", echo)
+	require.Equal(t, "http/1.1", lx.ConnectionState().NegotiatedProtocol,
+		"concurrent first Write bypassed the configured ALPN override")
+	require.True(t, lx.handshakeDone.Load())
+	uConn := lx01UConn(t, lx)
+	require.Nil(t, uConn.HandshakeState.Hello)
+	require.Nil(t, uConn.HandshakeState.State13.KeyShareKeys)
+}
+
+// TestLX01ImplicitHandshakeFailureKeepsRetryState pins the failure half of the
+// fast path: a failed handshake must not mark the connection done, and a retry
+// must still return an error rather than treating it as completed.
+func TestLX01ImplicitHandshakeFailureKeepsRetryState(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		conn, acceptErr := listener.Accept()
+		if acceptErr != nil {
+			return
+		}
+		_ = conn.Close()
+	}()
+	address := listener.Addr().String()
+	raw, err := net.Dial("tcp", address)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = raw.Close() })
+	require.NoError(t, raw.SetDeadline(time.Now().Add(5*time.Second)))
+	conn, err := newLX01ImplicitConfig(t, address).Client(raw)
+	require.NoError(t, err)
+	lx, ok := conn.(*lxUTLSConn)
+	require.True(t, ok, "Config.Client must return *lxUTLSConn, got %T", conn)
+
+	_, err = lx.Write([]byte("first"))
+	require.Error(t, err)
+	require.False(t, lx.handshakeDone.Load(), "a failed handshake armed the steady-state fast path")
+	_, err = lx.Write([]byte("retry"))
+	require.Error(t, err, "retry after a failed handshake must keep returning the failure")
+	require.False(t, lx.handshakeDone.Load())
+	require.Error(t, lx.HandshakeContext(context.Background()))
+	require.False(t, lx.handshakeDone.Load())
 }
 
 // TestLX01ReleaseUsesTheForkMethod pins the wiring: the release has to go

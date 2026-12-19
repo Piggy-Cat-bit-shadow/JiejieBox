@@ -26,19 +26,24 @@ package tls
 // CONN returned by Config.Client without calling HandshakeContext first still
 // gets the ALPN override and the release. Both in-tree entries into Client -
 // aTLS.ClientHandshake and ECHClientConfig - call HandshakeContext directly.
+// A completed handshake sets the atomic fast path below: steady-state Read and
+// Write then only load one atomic.Bool and delegate to UConn, without taking
+// the handshake mutex or re-running the idempotent release.
 
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 
 	utls "github.com/metacubex/utls"
 )
 
 type lxUTLSConn struct {
 	utlsALPNWrapper
-	nextProtos  []string
-	alpnApplied bool
-	access      sync.Mutex
+	nextProtos    []string
+	alpnApplied   bool
+	access        sync.Mutex
+	handshakeDone atomic.Bool
 }
 
 func newLXUTLSConn(uConn *utls.UConn, nextProtos []string) *lxUTLSConn {
@@ -56,8 +61,14 @@ func newLXUTLSConn(uConn *utls.UConn, nextProtos []string) *lxUTLSConn {
 // handshake succeeded but whose authentication did not - that path is handled in
 // reality_client.go, not here.
 func (c *lxUTLSConn) HandshakeContext(ctx context.Context) error {
+	if c.handshakeDone.Load() {
+		return nil
+	}
 	c.access.Lock()
 	defer c.access.Unlock()
+	if c.handshakeDone.Load() {
+		return nil
+	}
 	if !c.alpnApplied && len(c.nextProtos) > 0 {
 		// A failed build leaves the flag unset, so a retry rebuilds as upstream.
 		err := lxApplyALPN(c.UConn, c.nextProtos)
@@ -71,6 +82,9 @@ func (c *lxUTLSConn) HandshakeContext(ctx context.Context) error {
 		return err
 	}
 	releaseHandshakeState(c.UConn)
+	// Publish only after the release completed so a Read/Write that observes
+	// true can safely delegate without serializing on the handshake lock.
+	c.handshakeDone.Store(true)
 	return nil
 }
 
@@ -79,15 +93,19 @@ func (c *lxUTLSConn) HandshakeContext(ctx context.Context) error {
 // through this wrapper's one-shot ALPN override and post-handshake release.
 // Without these overrides the promoted UConn methods bypassed both.
 func (c *lxUTLSConn) Read(buffer []byte) (int, error) {
-	if err := c.HandshakeContext(context.Background()); err != nil {
-		return 0, err
+	if !c.handshakeDone.Load() {
+		if err := c.HandshakeContext(context.Background()); err != nil {
+			return 0, err
+		}
 	}
 	return c.UConn.Read(buffer)
 }
 
 func (c *lxUTLSConn) Write(buffer []byte) (int, error) {
-	if err := c.HandshakeContext(context.Background()); err != nil {
-		return 0, err
+	if !c.handshakeDone.Load() {
+		if err := c.HandshakeContext(context.Background()); err != nil {
+			return 0, err
+		}
 	}
 	return c.UConn.Write(buffer)
 }
