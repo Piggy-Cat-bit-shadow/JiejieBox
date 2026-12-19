@@ -136,27 +136,35 @@ func TestCommandClientCloseConnectionsWhileSubscriberCallbackBlockedConverges(t 
 
 type reloadBatchGateHandler struct {
 	*pausingHandler
-	calls        atomic.Int32
-	entered      chan struct{}
-	releaseOnce  sync.Once
-	releaseCh    chan struct{}
-	instanceMu   sync.Mutex
-	lastInstance string
-	disconnected atomic.Int32
+	calls         atomic.Int32
+	applied       atomic.Int32
+	entered       chan struct{}
+	secondApplied chan struct{}
+	secondOnce    sync.Once
+	releaseOnce   sync.Once
+	releaseCh     chan struct{}
+	instanceMu    sync.Mutex
+	lastInstance  string
+	disconnected  atomic.Int32
 }
 
 func newReloadBatchGateHandler(connections *Connections) *reloadBatchGateHandler {
-	return &reloadBatchGateHandler{pausingHandler: newPausingHandler(connections), entered: make(chan struct{}), releaseCh: make(chan struct{})}
+	return &reloadBatchGateHandler{pausingHandler: newPausingHandler(connections), entered: make(chan struct{}), secondApplied: make(chan struct{}), releaseCh: make(chan struct{})}
 }
 func (h *reloadBatchGateHandler) WriteConnectionEvents(events *ConnectionEvents) {
 	h.instanceMu.Lock()
 	h.lastInstance = events.InstanceId
 	h.instanceMu.Unlock()
-	if h.calls.Add(1) == 2 {
+	call := h.calls.Add(1)
+	if call == 2 {
 		close(h.entered)
 		<-h.releaseCh
 	}
 	h.connections.ApplyEvents(events)
+	h.applied.Add(1)
+	if call == 2 {
+		h.secondOnce.Do(func() { close(h.secondApplied) })
+	}
 }
 func (h *reloadBatchGateHandler) releaseOld() { h.releaseOnce.Do(func() { close(h.releaseCh) }) }
 func (h *reloadBatchGateHandler) instance() string {
@@ -209,7 +217,11 @@ func TestBlockedOldSubscriptionAfterRealReloadCannotRollbackNewSnapshot(t *testi
 
 	// The new Reset snapshot has already been applied. Release the pre-reload Active batch now.
 	handler.releaseOld()
-	time.Sleep(150 * time.Millisecond)
+	select {
+	case <-handler.secondApplied:
+	case <-time.After(5 * time.Second):
+		t.Fatal("released old callback never returned from ApplyEvents")
+	}
 	for _, id := range connectionSnapshotIDs(t, connections) {
 		require.NotEqual(t, oldID, id, "old subscription batch rolled the table back after reload")
 	}
@@ -223,9 +235,18 @@ func TestBlockedOldSubscriptionAfterRealReloadCannotRollbackNewSnapshot(t *testi
 	_ = appConn.Close()
 
 	newApp, newProxy := net.Pipe()
-	newTracked := manager.RoutedConnection(context.Background(), newProxy, adapter.InboundContext{OutboundChain: []adapter.Outbound{outbound}, Domain: "new-generation.example"}, nil, outbound)
+	newTracked := newManager.RoutedConnection(context.Background(), newProxy, adapter.InboundContext{OutboundChain: []adapter.Outbound{outbound}, Domain: "new-generation.example"}, nil, outbound)
 	require.NotNil(t, newTracked)
-	require.Equal(t, 1, len(manager.Connections()))
+	require.Equal(t, 1, len(newManager.Connections()))
+	newID := newManager.Connections()[0].ID.String()
+	require.Eventually(t, func() bool {
+		for _, id := range connectionSnapshotIDs(t, connections) {
+			if id == newID {
+				return true
+			}
+		}
+		return false
+	}, 10*time.Second, 5*time.Millisecond, "new subscription did not receive the new-generation flow")
 	_ = newTracked.Close()
 	_ = newApp.Close()
 	_ = newProxy.Close()
