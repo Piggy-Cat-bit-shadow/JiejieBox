@@ -54,6 +54,12 @@ const (
 	// that evidence because every failed or still-high reading keeps the original crisis decision,
 	// and the only cost of the look is a bounded delay before a reset that was already owed.
 	collectionSettleCap = 100 * time.Millisecond
+
+	// postCloseDrainBudget bounds how long the explicit close-all pass will wait for copy
+	// goroutines that were already admitted when CloseAll returned. The poll is already woken
+	// at minInterval, so this is a ceiling on the real owner signal, not a fixed sleep. If the
+	// deadline expires the first pass runs; a later actual return can justify ONE recheck.
+	postCloseDrainBudget = 250 * time.Millisecond
 )
 
 type pressureState uint8
@@ -143,7 +149,10 @@ type reclaimRequest struct {
 	// A merged request set carries the last NON-EMPTY identity: a plain request that merges into an\r
 	// already-named one does not erase it. The field says "one of the operations that asked", not\r
 	// "the only one".
-	operationID string
+	operationID          string
+	copyActiveAtStart    int
+	copyCompletedAtStart uint64
+	followUp             bool
 }
 
 type memorySample struct {
@@ -361,8 +370,13 @@ type adaptiveTimer struct {
 	// NOT what absorbs a click: a pass that is already running may have walked L1/L2 before the
 	// click's connections finished their teardown, so the click must still arm a recheck (see
 	// requestPostCloseReclaim). It only tells submitPostCloseLocked that the executor is busy.
-	postCloseRequested bool
-	postCloseInFlight  bool
+	postCloseRequested         bool
+	postCloseInFlight          bool
+	postCloseRequestedFollowUp bool
+	postCloseFollowUpUsedFor   string
+	postCloseLatePending       bool
+	postCloseLateCompleted     uint64
+	postCloseLateOperationID   string
 	// postCloseRequestedOperationID is the latest NON-EMPTY operation identity among merged clicks.\r
 	// It is written under access with postCloseRequested and cleared by the pass that consumes it.
 	postCloseRequestedOperationID string
@@ -554,6 +568,9 @@ func (t *adaptiveTimer) stop() timerState {
 	// same goes for the layers a preempted pass handed to a crisis: there is no later pass to give
 	// them to, and no owner may be touched after this point.
 	t.postCloseRequested = false
+	t.postCloseRequestedFollowUp = false
+	t.postCloseLatePending = false
+	t.postCloseLateOperationID = ""
 	t.postCloseResume = nil
 	// Anything still queued is discarded before the wait: the service is closing, so starting a
 	// trim or a reset now would be work for a lifecycle that has ended. In-flight work is joined
@@ -625,6 +642,15 @@ func (t *adaptiveTimer) poll() {
 	t.lastAppliedObservation = observation
 	// From here on this poll is visible to stop(), including its telemetry below.
 	t.pressureCallbacks.Add(1)
+
+	if t.postCloseLatePending {
+		if stats, ok := t.copyDrainStats(); ok && stats.CompletedCopies > t.postCloseLateCompleted {
+			t.postCloseLatePending = false
+			if !t.postCloseRequested && !t.postCloseInFlight {
+				t.armPostCloseFollowUpLocked(t.postCloseLateOperationID)
+			}
+		}
+	}
 
 	if t.pendingPressureBaseline {
 		t.pressureBaseline = sample
@@ -764,10 +790,33 @@ func (t *adaptiveTimer) requestPostCloseReclaimForOperation(operationID string) 
 		t.postCloseRequestedOperationID = operationID
 		t.postCloseEligibleAt = now.Add(t.minInterval)
 	}
+	// A direct click is not a late-return follow-up; the internal one-shot path is separate.
+	t.postCloseRequestedFollowUp = false
+	// If copy goroutines are still active after CloseAll, give their actual owner completion a
+	// bounded head start on the existing poll. This is a deadline, not a sleep or a bigger fixed
+	// grace; managers without the optional observation keep exactly the old schedule.
+	if stats, ok := t.copyDrainStats(); ok && stats.ActiveCopies > 0 {
+		if drainEligibleAt := now.Add(postCloseDrainBudget); drainEligibleAt.After(t.postCloseEligibleAt) {
+			t.postCloseEligibleAt = drainEligibleAt
+		}
+	}
 	// The grace is the re-arm, so a timer that was at maxInterval observes the request one sampling
 	// floor from now rather than up to ten seconds later.
 	t.timer.Reset(t.minInterval)
 	return true
+}
+
+// copyDrainStats reads the optional actual copy-owner counters. A manager without the capability
+// (tests, alternate implementations) keeps the previous close/reclaim schedule unchanged.
+func (t *adaptiveTimer) copyDrainStats() (adapter.CopyDrainStats, bool) {
+	if t.connections == nil {
+		return adapter.CopyDrainStats{}, false
+	}
+	observer, ok := t.connections.(adapter.CopyDrainObserver)
+	if !ok {
+		return adapter.CopyDrainStats{}, false
+	}
+	return observer.CopyDrainStats(), true
 }
 
 // submitPostCloseLocked moves the armed intent onto the executor. It is called under access from
@@ -796,14 +845,23 @@ func (t *adaptiveTimer) submitPostCloseLocked(sample memorySample, connections i
 	if pending := t.pendingReclaim; pending != nil && pending.kind != reclaimIdle {
 		return false
 	}
+	drain, hasDrain := t.copyDrainStats()
+	if !hasDrain {
+		drain = adapter.CopyDrainStats{}
+	}
+	followUp := t.postCloseRequestedFollowUp
 	t.postCloseRequested = false
+	t.postCloseRequestedFollowUp = false
 	operationID := t.postCloseRequestedOperationID
 	t.postCloseRequestedOperationID = ""
 	t.enqueueReclaimLocked(&reclaimRequest{
-		kind:        reclaimPostClose,
-		sample:      sample,
-		connections: connections,
-		operationID: operationID,
+		kind:                 reclaimPostClose,
+		sample:               sample,
+		connections:          connections,
+		operationID:          operationID,
+		copyActiveAtStart:    drain.ActiveCopies,
+		copyCompletedAtStart: drain.CompletedCopies,
+		followUp:             followUp,
 	})
 	return true
 }
@@ -1022,6 +1080,7 @@ func (t *adaptiveTimer) enqueueReclaimLocked(request *reclaimRequest) {
 			// request could not be linked to the reclaim it caused. Put the pending identity back
 			// with the intent it belongs to.
 			t.postCloseRequested = true
+			t.postCloseRequestedFollowUp = pending.followUp
 			if pending.operationID != "" {
 				t.postCloseRequestedOperationID = pending.operationID
 			}
@@ -1071,6 +1130,7 @@ func (t *adaptiveTimer) dropPendingReclaimLocked() {
 		// Dropped by stop: the service is closing, so the intent dies with it. Unlike a
 		// supersession by a more urgent action, there is no later pass to hand it to.
 		t.postCloseRequested = false
+		t.postCloseRequestedFollowUp = false
 	case reclaimPressure:
 		t.pressureInFlight = false
 	case reclaimCrisis:
@@ -1110,9 +1170,56 @@ func (t *adaptiveTimer) reclaimLoop(wake <-chan struct{}, stopChannel <-chan str
 
 		t.access.Lock()
 		t.finishReclaimLocked(request.kind)
+		if request.kind == reclaimPostClose {
+			t.observePostCloseDrainCompletionLocked(request)
+		}
 		t.access.Unlock()
 		t.pressureCallbacks.Done()
 	}
+}
+
+// observePostCloseDrainCompletionLocked is called with t.access held just after a post-close pass
+// finished. A first pass that started while copies were active either sees an actual return now
+// (arm the single follow-up) or stores the completion baseline for a later poll. The follow-up
+// itself is marked followUp and never arms another one.
+func (t *adaptiveTimer) observePostCloseDrainCompletionLocked(request *reclaimRequest) {
+	if request.followUp || request.copyActiveAtStart == 0 || request.operationID == "" {
+		return
+	}
+	stats, ok := t.copyDrainStats()
+	if !ok {
+		return
+	}
+	if stats.CompletedCopies > request.copyCompletedAtStart {
+		t.armPostCloseFollowUpLocked(request.operationID)
+		return
+	}
+	if stats.ActiveCopies > 0 {
+		t.postCloseLatePending = true
+		t.postCloseLateCompleted = stats.CompletedCopies
+		t.postCloseLateOperationID = request.operationID
+		if t.timer != nil {
+			t.timer.Reset(t.minInterval)
+		}
+	}
+}
+
+// armPostCloseFollowUpLocked queues the at-most-one recheck for the same operation and instance.
+// It reuses postCloseRequested/submitPostCloseLocked, the existing executor, merge logic and
+// postCloseLastPassAt throttle; no GC, reset or cache walk happens here. The caller holds access.
+func (t *adaptiveTimer) armPostCloseFollowUpLocked(operationID string) bool {
+	if operationID == "" || t.reclaimStopped || t.postCloseFollowUpUsedFor == operationID || t.postCloseRequested || t.postCloseInFlight {
+		return false
+	}
+	t.postCloseFollowUpUsedFor = operationID
+	t.postCloseRequested = true
+	t.postCloseRequestedOperationID = operationID
+	t.postCloseRequestedFollowUp = true
+	t.postCloseEligibleAt = time.Time{}
+	if t.timer != nil {
+		t.timer.Reset(t.minInterval)
+	}
+	return true
 }
 
 // finishReclaimLocked clears the flags of the action that just finished and applies the post-crisis

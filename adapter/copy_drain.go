@@ -1,0 +1,22 @@
+package adapter
+
+// CopyDrainStats reports the actual owners of proxied stream and packet copies. ActiveCopies
+// counts copy goroutines that have not returned yet. CompletedCopies increments only after such a
+// goroutine has unloaded its copy buffers and is about to leave its defer stack. The counter is
+// monotonic for the lifetime of a ConnectionManager and is meant to be differenced, never used as
+// a boolean.
+//
+// A CloseAll can return after the sockets were closed while copy goroutines are still unwinding.
+// The post-close reclaim timer uses this optional observation to align its first pass with actual
+// owner completion and to decide whether a later one-shot recheck is justified. Manager
+// implementations without this capability keep the pre-existing close/reclaim schedule.
+type CopyDrainStats struct {
+	ActiveCopies    int
+	CompletedCopies uint64
+}
+
+// CopyDrainObserver is an optional capability of a ConnectionManager. It is deliberately not
+// part of ConnectionManager so unrelated implementations do not need a fabricated zero.
+type CopyDrainObserver interface {
+	CopyDrainStats() CopyDrainStats
+}

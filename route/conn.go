@@ -130,6 +130,13 @@ type ConnectionManager struct {
 	// per-flow thresholds, no sum", so the wiring cannot change behaviour for a
 	// caller that did not start a Box. See common/resourceguard/growth.go.
 	growth *resourceguard.GrowthBudget
+	// copyActive/copyCompleted count the actual stream and packet copy goroutines. CloseAll can
+	// return after sockets are closed while these owners are still unwinding with their copy
+	// buffers. Completed increments after the copy engine has returned and its buffers are
+	// released; the post-close reclaim timer reads this optional drain observation to wait
+	// (bounded) for real completion and to justify at most one follow-up for that operation.
+	copyActive    atomic.Int64
+	copyCompleted atomic.Uint64
 	// halfClose carries the liveness-observation timings for a stream that has half-closed.
 	//
 	// Zero means "use the constants", and it exists so a test can exercise the observation without
@@ -1266,6 +1273,8 @@ func (s *packetBatchLengths) int64s(n int) []int64 {
 // variadic form keeps a nil seam (no budget) and every test call site working without a
 // conditional at the data path.
 func (m *ConnectionManager) connectionCopy(ctx context.Context, source net.Conn, destination net.Conn, direction bool, increaseBufferAfter int64, done *atomic.Bool, onClose N.CloseHandlerFunc, copyWriter io.Writer, flow *trafficsched.Flow, teardown *flowTeardown, growth ...growthPlan) {
+	m.copyActive.Add(1)
+	defer m.copyFinished()
 	if flow != nil {
 		// Releasing the flow is what lets a close unblock this goroutine, and what removes it from
 		// the scheduler's queues so a torn-down connection cannot hold a lane.
@@ -1560,6 +1569,8 @@ func (t *flowIdleTimer) stop() {
 }
 
 func (m *ConnectionManager) packetConnectionCopy(ctx context.Context, source N.PacketReader, destination N.PacketWriter, direction bool, done *atomic.Bool, onClose N.CloseHandlerFunc, copyWriter N.PacketWriter, flow *trafficsched.Flow, activity *managedConnState, idleTimer *flowIdleTimer) {
+	m.copyActive.Add(1)
+	defer m.copyFinished()
 	if flow != nil {
 		defer flow.Close()
 	}
@@ -1632,6 +1643,19 @@ func (m *ConnectionManager) packetConnectionCopy(ctx context.Context, source N.P
 		}
 	}
 	common.Close(source, destination)
+}
+
+func (m *ConnectionManager) copyFinished() {
+	m.copyCompleted.Add(1)
+	m.copyActive.Add(-1)
+}
+
+// CopyDrainStats implements adapter.CopyDrainObserver. CompletedCopies is incremented at the end
+// of each copy goroutine (after the copy engine and its buffers have unloaded); ActiveCopies is
+// the number still inside a copy. CloseAll does not wait for these owners: the post-close timer
+// reads them so a slow legitimate unwinding can be covered without an unbounded close wait.
+func (m *ConnectionManager) CopyDrainStats() adapter.CopyDrainStats {
+	return adapter.CopyDrainStats{ActiveCopies: int(m.copyActive.Load()), CompletedCopies: m.copyCompleted.Load()}
 }
 
 type socketOwner struct {
