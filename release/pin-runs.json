@@ -2799,12 +2799,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "b94f9bc38b8e8595559656a8f4dc6aa598e13f49",
-      "pin": "b94f9bc38b8e8595559656a8f4dc6aa598e13f49",
+      "tip": "50672cec153fcf20551089e0d2a0d2582e963ce4",
+      "pin": "50672cec153fcf20551089e0d2a0d2582e963ce4",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-18",
-      "note": "2026-12-19 phase2-11: client main b94f9bc3 packages kernel e447ed98 producers (arm64 run 50428625031, x86_64 run 50428636454); libbox.lock.properties updated to on-demand reassert keep=false only while idle+paused fix."
+      "note": "2026-12-19 phase2-revert: client main 50672cec restores the 66bdb91f lock after reverting generic on-demand reassert due fifth recheck finding; kernel binding/source-lock/gitlink consume it."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
