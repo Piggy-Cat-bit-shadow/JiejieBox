@@ -2,6 +2,7 @@ package adapter
 
 import (
 	"context"
+	"time"
 
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
@@ -18,6 +19,17 @@ type OnDemandEndpoint interface {
 	Endpoint
 	OnDemand() bool
 	SetKeepIdleConnections(keep bool)
+}
+
+// OnDemandIdleSuspender is the optional endpoint-owned contract for re-issuing an unchanged
+// suspend wish. The endpoint captures the exact session at proposal time and commits only if
+// that same session is still current, no activity arrived inside window, and the pause callback
+// is still true under the endpoint's own admission lock. ReferenceManager never calls the generic
+// keep=false keeper for a reassert; it lets the endpoint validate and commit atomically.
+type OnDemandIdleSuspender interface {
+	OnDemandEndpoint
+	OnDemandSuspendSnapshot() any
+	TrySuspendOnDemandIdle(snapshot any, window time.Duration, pauseStillValid func() bool) bool
 }
 
 type EndpointRegistry interface {

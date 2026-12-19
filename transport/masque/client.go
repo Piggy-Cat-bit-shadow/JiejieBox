@@ -110,6 +110,10 @@ type Client struct {
 	current      *clientSession
 	suspended    bool
 	restarting   bool
+	// lastDemand is updated under access when Resume is called for a new business demand
+	// (DialContext/ListenPacket/WritePacketBuffers). It covers the interval from demand to the
+	// first packet, while lastActivity lives per session and cannot name the not-yet-built one.
+	lastDemand   atomic.Int64
 	lastError    error
 	stateUpdated chan struct{}
 	loopDone     chan struct{}
@@ -601,9 +605,52 @@ func (c *Client) Suspend() {
 	c.httpClient.ResetConnections()
 }
 
+// OnDemandSuspendSnapshot captures the exact session identity a later safe suspend proposal must
+// still match. It is deliberately opaque to ReferenceManager.
+func (c *Client) OnDemandSuspendSnapshot() any {
+	return c.activeSession()
+}
+
+// TrySuspendOnDemandIdle is the endpoint-owned commit point. It captures no "current" at commit
+// time: the caller's expected session identity must still be the published current one. Under the
+// same access lock that publishes current, activity admission records marks are read, the pause
+// callback is evaluated, and the session is marked suspended before releasing the lock. Only the
+// captured session is cancelled; the HTTP carrier pool is not reset (a new demand may already own
+// a fresh carrier). All release/cleanup work happens after unlock through the normal session
+// loop. A future demand goes through Resume and waits for the next generation.
+func (c *Client) TrySuspendOnDemandIdle(snapshot any, window time.Duration, pauseStillValid func() bool) bool {
+	expected, ok := snapshot.(*clientSession)
+	if !ok || expected == nil || pauseStillValid == nil {
+		return false
+	}
+	c.access.Lock()
+	if c.suspended || c.current != expected || !pauseStillValid() || expected.activeWithin(window) {
+		c.access.Unlock()
+		return false
+	}
+	if expected.lastActivity.Load() == 0 {
+		// No packet has ever been observed on this generation. Its ready/demand grace has not
+		// expired in a way this conservative first version can prove, so do not suspend it.
+		c.access.Unlock()
+		return false
+	}
+	if lastDemand := c.lastDemand.Load(); lastDemand != 0 && time.Since(time.Unix(0, lastDemand)) < window {
+		c.access.Unlock()
+		return false
+	}
+	c.suspended = true
+	c.current.cancel(E.New("suspended"))
+	c.notifyStateLocked()
+	c.access.Unlock()
+	return true
+}
+
 func (c *Client) Resume() {
 	c.access.Lock()
 	defer c.access.Unlock()
+	// Every on-demand dial path calls Resume before WaitReady; recording the demand here closes the
+	// Resume → WaitReady → first packet gap in which no session activity existed yet.
+	c.lastDemand.Store(time.Now().UnixNano())
 	if !c.suspended {
 		return
 	}
@@ -626,22 +673,27 @@ func (c *Client) RestartSession() {
 
 func (c *Client) WritePacketBuffers(packetBuffers []*buf.Buffer, forwarded bool) error {
 	c.datagramsFromDevice.Add(uint64(len(packetBuffers)))
-	current := c.activeSession()
-	if current == nil {
+	// Reads of current/ready and the activity registration share c.access with
+	// TrySuspendOnDemandIdle: a batch admitted before the suspend keeps the session active, and a
+	// batch that arrives after the commit drops before it can mark a retiring session.
+	c.access.Lock()
+	current := c.current
+	if c.suspended || current == nil {
+		c.access.Unlock()
 		c.datagramsDroppedNoSession.Add(uint64(len(packetBuffers)))
 		buf.ReleaseMulti(packetBuffers)
 		return nil
 	}
-	// One lock-free snapshot read for both fields, instead of a mutex acquisition
-	// on every packet batch. See clientSession's doc comment for the measurement.
 	state := current.loadState()
 	if !state.ready {
+		c.access.Unlock()
 		c.datagramsDroppedNotReady.Add(uint64(len(packetBuffers)))
 		buf.ReleaseMulti(packetBuffers)
 		return nil
 	}
 	configuration := state.configuration
 	current.markActivity()
+	c.access.Unlock()
 	inet4Address, inet6Address := firstAddresses(configuration.Address)
 	var replies []*buf.Buffer
 	routedBuffers := packetBuffers[:0]
@@ -873,9 +925,24 @@ func writeInboundBuffersWithUser(handler inboundBufferWriter, packetBuffers []*b
 }
 
 func (s *clientSession) handlePacket(buffer *buf.Buffer) {
-	s.markActivity()
 	if s.client != nil {
+		// Register activity only when this is still the admitted current session under the same
+		// access lock TrySuspendOnDemandIdle uses. A packet from a retired generation cannot renew
+		// a new generation (activity is per session), and a session already marked suspended
+		// cannot accept more packets.
+		s.client.access.Lock()
+		admitted := !s.client.suspended && s.client.current == s
+		if admitted {
+			s.markActivity()
+		}
+		s.client.access.Unlock()
 		s.client.datagramsToDevice.Add(1)
+		if !admitted {
+			buffer.Release()
+			return
+		}
+	} else {
+		s.markActivity()
 	}
 	_, destination, _, valid := packetAddresses(buffer.Bytes())
 	if !valid {

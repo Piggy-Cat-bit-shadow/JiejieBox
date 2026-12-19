@@ -36,6 +36,7 @@ type ReferenceManager struct {
 	subscriber      *observable.Subscriber[struct{}]
 	pauseManager    pause.Manager
 	devicePaused    atomic.Bool
+	pauseEpoch      atomic.Uint64
 	keepIdle        map[any]bool
 	// applyPending is the desired keep-idle state of every owner whose keeper call has not been
 	// delivered yet. Writing it is cheap; draining it is what may block on an owner's own lock.
@@ -448,6 +449,9 @@ func (m *ReferenceManager) update() {
 		}
 	}
 	devicePaused := m.devicePaused.Load()
+	if devicePaused != m.pausedAtLastPass {
+		m.pauseEpoch.Add(1)
+	}
 	now := m.clock()
 	keepIdle := make(map[any]bool)
 	for _, outbound := range outboundManager.Outbounds() {
@@ -659,6 +663,21 @@ func (m *ReferenceManager) drainApply() {
 			m.applyApplied.Add(1)
 			continue
 		}
+		if decision.target.reassert {
+			epoch := decision.target.reassertPauseEpoch
+			if !m.devicePaused.Load() || m.pauseEpoch.Load() != epoch || m.activity.active(decision.target.tag, m.clock()) {
+				m.applyApplied.Add(1)
+				continue
+			}
+			suspender, isSuspender := decision.target.value.(adapter.OnDemandIdleSuspender)
+			if isSuspender {
+				suspender.TrySuspendOnDemandIdle(decision.target.reassertSnapshot, decision.target.reassertWindow, func() bool {
+					return m.devicePaused.Load() && m.pauseEpoch.Load() == epoch
+				})
+			}
+			m.applyApplied.Add(1)
+			continue
+		}
 		decision.target.keeper.SetKeepIdleConnections(decision.target.keep)
 		m.applyApplied.Add(1)
 	}
@@ -720,18 +739,32 @@ type idleTarget struct {
 	tag          string
 	keep         bool
 	devicePaused bool
+	// reassert marks an unchanged on-demand suspend wish queued to catch an endpoint that
+	// resumed itself without an observed flow. Only adapter.OnDemandIdleSuspender endpoints
+	// are eligible; they validate the captured session under their own admission lock.
+	reassert           bool
+	reassertSnapshot   any
+	reassertWindow     time.Duration
+	reassertPauseEpoch uint64
 }
 
 func (m *ReferenceManager) applyKeepIdle(keepIdle map[any]bool, target idleTarget) {
 	keepIdle[target.value] = target.keep
 	previous, tracked := m.keepIdle[target.value]
 	if tracked && previous == target.keep {
-		// Upstream also re-issues SetKeepIdleConnections(false) here for on-demand endpoints, so that a
-		// tunnel which resumed on its own is told to go idle again. That is NOT taken yet: this fork's
-		// on-demand contract (route/reference_activity_test.go, and the five production kinds modelled
-		// in reference_pause_test.go) treats keep=false as "cut the flows this tunnel carries", and
-		// re-asserting it on an unchanged wish can cut a flow that opened between two passes. Whether a
-		// repeat is safe depends on each endpoint kind's idempotency, which is its own review.
+		if suspender, isSuspender := target.value.(adapter.OnDemandIdleSuspender); isSuspender && !target.keep && target.devicePaused &&
+			!m.activity.active(target.tag, m.clock()) {
+			// Only an endpoint implementing the owned interface receives a proposal. Capture the
+			// expected session and pause epoch now; the endpoint revalidates both at commit time
+			// under its own access lock, so an old queued request cannot suspend a newer session.
+			if snapshot := suspender.OnDemandSuspendSnapshot(); snapshot != nil {
+				target.reassert = true
+				target.reassertSnapshot = snapshot
+				target.reassertWindow = m.activity.window
+				target.reassertPauseEpoch = m.pauseEpoch.Load()
+				m.enqueueApply(target)
+			}
+		}
 		return
 	}
 	if !target.keep {

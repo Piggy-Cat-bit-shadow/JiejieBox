@@ -1,0 +1,61 @@
+package masque
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+func newSafeSuspendTestClient() (*Client, *clientSession) {
+	client := &Client{ctx: context.Background(), stateUpdated: make(chan struct{})}
+	session := &clientSession{
+		session: &session{cancel: func(error) {}},
+		client:  client,
+		ready:   true,
+	}
+	session.publishStateLocked()
+	client.current = session
+	return client, session
+}
+
+func TestTrySuspendOnDemandIdleRefusesActivityAndStaleDecisions(t *testing.T) {
+	client, currentSession := newSafeSuspendTestClient()
+	snapshot := client.OnDemandSuspendSnapshot()
+	now := time.Now()
+	currentSession.lastActivity.Store(now.UnixNano())
+	require.False(t, client.TrySuspendOnDemandIdle(snapshot, time.Minute, func() bool { return true }),
+		"recent session activity must refuse the safe suspend")
+	require.False(t, client.suspended)
+
+	// A later session identity must not be suspended by an old proposal.
+	currentSession.lastActivity.Store(0)
+	replacement := &clientSession{session: &session{cancel: func(error) {}}, client: client, ready: true}
+	replacement.publishStateLocked()
+	replacement.lastActivity.Store(now.Add(-2 * time.Minute).UnixNano())
+	client.current = replacement
+	require.False(t, client.TrySuspendOnDemandIdle(snapshot, time.Minute, func() bool { return true }),
+		"a queued proposal captured before the session replacement must refuse itself")
+	require.False(t, client.suspended)
+
+	require.False(t, client.TrySuspendOnDemandIdle(client.OnDemandSuspendSnapshot(), time.Minute, func() bool { return false }),
+		"an invalidated pause generation must refuse the safe suspend")
+	require.False(t, client.suspended)
+
+	require.True(t, client.TrySuspendOnDemandIdle(client.OnDemandSuspendSnapshot(), time.Minute, func() bool { return true }))
+	require.True(t, client.suspended)
+	require.False(t, client.TrySuspendOnDemandIdle(client.OnDemandSuspendSnapshot(), time.Minute, func() bool { return true }),
+		"suspend is committed at most once for this captured session")
+}
+
+func TestTrySuspendOnDemandIdleRequiresAnElapsedWindowForZeroActivity(t *testing.T) {
+	client, _ := newSafeSuspendTestClient()
+	require.False(t, client.TrySuspendOnDemandIdle(client.OnDemandSuspendSnapshot(), time.Minute, func() bool { return true }),
+		"a ready session with no activity must not be suspended inside the activity window")
+	require.False(t, client.suspended)
+	// A demand recorded by Resume is not old enough either.
+	client.Resume()
+	require.False(t, client.TrySuspendOnDemandIdle(client.OnDemandSuspendSnapshot(), time.Minute, func() bool { return true }))
+	require.False(t, client.suspended)
+}

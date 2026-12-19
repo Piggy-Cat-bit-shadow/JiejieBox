@@ -739,6 +739,17 @@ func (c *ClientEndpoint) SetKeepIdleConnections(keep bool) {
 	}
 }
 
+// OnDemandSuspendSnapshot and TrySuspendOnDemandIdle implement adapter.OnDemandIdleSuspender.
+// The protocol endpoint delegates to the MASQUE transport Client, where the same access lock
+// admits packet activity and decides whether the captured session may still be suspended.
+func (c *ClientEndpoint) OnDemandSuspendSnapshot() any {
+	return c.client.OnDemandSuspendSnapshot()
+}
+
+func (c *ClientEndpoint) TrySuspendOnDemandIdle(snapshot any, window time.Duration, pauseStillValid func() bool) bool {
+	return c.client.TrySuspendOnDemandIdle(snapshot, window, pauseStillValid)
+}
+
 func (c *ClientEndpoint) waitReady(ctx context.Context) error {
 	if !c.onDemand {
 		if !c.client.Ready() {
