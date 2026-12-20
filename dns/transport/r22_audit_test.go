@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -84,4 +85,79 @@ func TestR22ResetDuringDialForgetsTheRejectedDialPath(t *testing.T) {
 	pool.access.Unlock()
 	require.Equal(t, 1, retained)
 	pool.Release(accepted, true)
+}
+
+type r22OwnedConn struct {
+	closed atomic.Int32
+}
+
+func (c *r22OwnedConn) Close() error {
+	c.closed.Add(1)
+	return nil
+}
+
+// Round 22 audit: a dial function that returns a non-nil connection together with an error still
+// hands pool ownership a live socket. Acquire/Ordered, AcquireShared and AcquireFresh all used to
+// drop that connection without closing it. The pool never tracked it (trackingDial records only
+// successful dials), so no later eviction/Reset/Close could ever release it.
+func TestR22PoolClosesAConnectionReturnedAlongsideADialError(t *testing.T) {
+	partialDial := func() (*r22OwnedConn, error) {
+		return &r22OwnedConn{}, errors.New("dial failed after opening the socket")
+	}
+	newPool := func(t *testing.T) (*ConnPool[*r22OwnedConn], *atomic.Int32) {
+		t.Helper()
+		var closes atomic.Int32
+		pool := NewConnPool(ConnPoolOptions[*r22OwnedConn]{
+			Mode:    ConnPoolOrdered,
+			IsAlive: func(conn *r22OwnedConn) bool { return conn != nil },
+			Close: func(conn *r22OwnedConn, _ error) {
+				if conn != nil {
+					closes.Add(1)
+				}
+			},
+		})
+		t.Cleanup(func() { _ = pool.Close() })
+		return pool, &closes
+	}
+
+	t.Run("ordered", func(t *testing.T) {
+		pool, closes := newPool(t)
+		conn, created, err := pool.Acquire(context.Background(), func(context.Context) (*r22OwnedConn, error) {
+			return partialDial()
+		})
+		require.Error(t, err)
+		require.Nil(t, conn)
+		require.False(t, created)
+		require.EqualValues(t, 1, closes.Load(), "the partial connection must be closed exactly once")
+	})
+
+	t.Run("shared", func(t *testing.T) {
+		var closes atomic.Int32
+		pool := NewConnPool(ConnPoolOptions[*r22OwnedConn]{
+			Mode:    ConnPoolSingle,
+			IsAlive: func(conn *r22OwnedConn) bool { return conn != nil },
+			Close: func(conn *r22OwnedConn, _ error) {
+				if conn != nil {
+					closes.Add(1)
+				}
+			},
+		})
+		t.Cleanup(func() { _ = pool.Close() })
+		conn, _, _, err := pool.AcquireShared(context.Background(), func(context.Context) (*r22OwnedConn, error) {
+			return partialDial()
+		})
+		require.Error(t, err)
+		require.Nil(t, conn)
+		require.EqualValues(t, 1, closes.Load(), "the shared dial's partial connection must be closed exactly once")
+	})
+
+	t.Run("fresh", func(t *testing.T) {
+		pool, closes := newPool(t)
+		conn, err := pool.AcquireFresh(context.Background(), func(context.Context) (*r22OwnedConn, error) {
+			return partialDial()
+		})
+		require.Error(t, err)
+		require.Nil(t, conn)
+		require.EqualValues(t, 1, closes.Load(), "AcquireFresh must close the partial connection it cannot return")
+	})
 }

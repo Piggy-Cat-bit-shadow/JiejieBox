@@ -288,7 +288,11 @@ func (p *ConnPool[T]) AcquireFresh(ctx context.Context, dial func(context.Contex
 	// receives the dial's steps from the context; only the pool's reuse bookkeeping is skipped.
 	conn, err := dial(ctx)
 	if err != nil {
-		return conn, err
+		var zero T
+		if conn != zero {
+			p.options.Close(conn, err)
+		}
+		return zero, err
 	}
 	p.access.Lock()
 	closed := p.closed
@@ -539,7 +543,13 @@ func (p *ConnPool[T]) dialAndInstall(ctx context.Context, current *connPoolState
 	dialCancel(nil)
 	if err != nil {
 		if dialErr != nil {
+			if conn != zero {
+				p.options.Close(conn, dialErr)
+			}
 			return zero, false, dialErr
+		}
+		if conn != zero {
+			p.options.Close(conn, err)
 		}
 		return zero, false, err
 	}
@@ -642,11 +652,17 @@ func (p *ConnPool[T]) connectSingle(current *connPoolState[T], state *connPoolCo
 		dialErr = context.Cause(current.ctx)
 	}
 	dialCancel(nil)
+	var zero T
+	partialClosed := false
 	if dialErr != nil {
-		if err == nil {
+		if conn != zero {
 			p.options.Close(conn, dialErr)
+			partialClosed = true
 		}
 		err = dialErr
+	}
+	if err != nil && !partialClosed && conn != zero {
+		p.options.Close(conn, err)
 	}
 
 	var closeErr error
