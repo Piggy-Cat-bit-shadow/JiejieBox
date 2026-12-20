@@ -238,3 +238,54 @@ func TestR22SerialDNSDoesNotAcceptAStaleResponseForTheNextQuery(t *testing.T) {
 		"the next query must not accept the previous query's late DNS response")
 	require.Equal(t, "192.0.2.2", secondResponse.Answer[0].(*mDNS.A).A.String())
 }
+
+// Round 22 audit: the stale-connection retry uses AcquireFresh. It checked p.closed after dial but
+// not whether Reset replaced the pool state while the dial was in flight. A dial that completes
+// after Reset is then returned to exchangeOnFreshConn and carries the retry over the old network's
+// socket, bypassing the state fence that Acquire/dialAndInstall enforces for normal reuse. The dial
+// here ignores cancellation (like a dial that completed in the reset window) so the post-dial
+// state check is the only guard.
+func TestR22AcquireFreshDoesNotReturnAConnectionDialledAcrossReset(t *testing.T) {
+	var closes atomic.Int32
+	pool := NewConnPool(ConnPoolOptions[*r22OwnedConn]{
+		Mode:    ConnPoolOrdered,
+		IsAlive: func(conn *r22OwnedConn) bool { return conn != nil },
+		Close: func(conn *r22OwnedConn, _ error) {
+			if conn != nil {
+				closes.Add(1)
+			}
+		},
+	})
+	t.Cleanup(func() { _ = pool.Close() })
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	type result struct {
+		conn *r22OwnedConn
+		err  error
+	}
+	acquired := make(chan result, 1)
+	go func() {
+		conn, err := pool.AcquireFresh(context.Background(), func(context.Context) (*r22OwnedConn, error) {
+			close(entered)
+			<-release
+			return &r22OwnedConn{}, nil
+		})
+		acquired <- result{conn, err}
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("dial never started")
+	}
+	pool.Reset()
+	close(release)
+	select {
+	case got := <-acquired:
+		require.Error(t, got.err, "a fresh retry dialled across Reset must be rejected")
+		require.Nil(t, got.conn)
+	case <-time.After(5 * time.Second):
+		t.Fatal("AcquireFresh did not return")
+	}
+	require.EqualValues(t, 1, closes.Load(), "the rejected fresh connection must be closed")
+}

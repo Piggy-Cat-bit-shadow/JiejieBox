@@ -270,6 +270,7 @@ func (p *ConnPool[T]) AcquireFresh(ctx context.Context, dial func(context.Contex
 		var zero T
 		return zero, net.ErrClosed
 	}
+	state := p.state
 	p.access.Unlock()
 
 	if err := ctx.Err(); err != nil {
@@ -295,7 +296,7 @@ func (p *ConnPool[T]) AcquireFresh(ctx context.Context, dial func(context.Contex
 		return zero, err
 	}
 	p.access.Lock()
-	closed := p.closed
+	closed := p.closed || p.state != state
 	p.access.Unlock()
 	if closed {
 		p.options.Close(conn, net.ErrClosed)
