@@ -108,10 +108,15 @@ type Router struct {
 	// taken, which is the exact instant a reset used to be able to slip between the check and the
 	// write. Production leaves it nil.
 	processCacheAboutToPublish func()
-	neighborResolver           adapter.NeighborResolver
-	pauseManager               pause.Manager
-	trackers                   []adapter.ConnectionTracker
-	platformInterface          adapter.PlatformInterface
+	// packetGuardEpoch advances when routing evidence changes outside a DNS
+	// cache clear (notably a rule-set publication) and on a network reset. The
+	// per-datagram packet guard stamps its bounded memo with this value and
+	// re-evaluates instead of serving a decision from the previous generation.
+	packetGuardEpoch  atomic.Uint64
+	neighborResolver  adapter.NeighborResolver
+	pauseManager      pause.Manager
+	trackers          []adapter.ConnectionTracker
+	platformInterface adapter.PlatformInterface
 
 	// trafficClassPolicies holds the per-outbound explicit traffic class from the configuration.
 	// It is set once during box setup and only read at flow setup.
@@ -423,6 +428,7 @@ func (r *Router) findProcessLevel() process.FindLevel {
 }
 
 func (r *Router) updateRuleSetFindProcessLevel() {
+	r.packetGuardEpoch.Add(1)
 	r.ruleSetFindProcessLevelAccess.Lock()
 	defer r.ruleSetFindProcessLevelAccess.Unlock()
 	level := process.FindLevelNone
@@ -512,6 +518,7 @@ func (r *Router) ResetNetwork() {
 	r.httpClientManager.ResetNetwork()
 	r.dns.ResetNetwork()
 	r.resetProcessCaches()
+	r.packetGuardEpoch.Add(1)
 }
 
 // resetProcessCaches is the process-cache half of a network reset, separate so the interleaving can

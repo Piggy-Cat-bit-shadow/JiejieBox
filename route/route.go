@@ -528,13 +528,15 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
 	// a session approved for one address cannot be used to reach another -
 	// which would otherwise expose loopback and internal services.
 	if metadata.UoTDatagramDestinations {
-		conn = newPacketDestinationGuard(ctx, r, conn, metadata, func(destination M.Socksaddr, reason error) {
+		guard := newPacketDestinationGuard(ctx, r, conn, metadata, func(destination M.Socksaddr, reason error) {
 			// The reason distinguishes "the rules refused this" from "this could not be judged",
 			// which are different investigations. Before it was passed through, a resolver failure
 			// on a domain destination was reported as a rule rejection, and the reader would go
 			// looking at rules that had never been consulted.
 			r.logger.DebugContext(ctx, "drop datagram to ", destination, ": ", reason)
 		})
+		guard.bindSessionOutbound(selectedOutbound, chain)
+		conn = guard
 	}
 	if selectedRule != nil {
 		metadata.RouteRule = selectedRule.String()
@@ -1417,7 +1419,7 @@ func (r *Router) prepareMatchMetadata(ctx context.Context, metadata *adapter.Inb
 	if destinationAddress.Is4In6() {
 		destinationAddress = destinationAddress.Unmap()
 	}
-	if destinationAddress.IsValid() && r.dnsTransport.FakeIP() != nil && r.dnsTransport.FakeIP().Store().Contains(destinationAddress) {
+	if destinationAddress.IsValid() && r.dnsTransport != nil && r.dnsTransport.FakeIP() != nil && r.dnsTransport.FakeIP().Store().Contains(destinationAddress) {
 		domain, loaded := r.dnsTransport.FakeIP().Store().Lookup(destinationAddress)
 		if !loaded {
 			return E.New("missing fakeip record, try enable `experimental.cache_file`")
@@ -1464,7 +1466,7 @@ func (r *Router) prepareMatchMetadata(ctx context.Context, metadata *adapter.Inb
 			": this instance issued fakeip placeholders from ", retiredRange,
 			" in an earlier generation and has no record of this address. Forwarding it would ask the ",
 			"peer to reach a synthetic address that exists only inside this process")
-	} else if metadata.Domain == "" {
+	} else if destinationAddress.IsValid() && metadata.Domain == "" && r.dns != nil {
 		// A name the reverse cache remembers for this address is a HINT, not target identity.
 		//
 		// # What was wrong
