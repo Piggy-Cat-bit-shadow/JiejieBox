@@ -84,9 +84,16 @@ func ownershipScanServer(t *testing.T, routes []AddressRange) *Server {
 	t.Helper()
 	server := newTestServer(t, ServerOptions{
 		Address: []netip.Prefix{netip.MustParsePrefix(ownershipTestPrefix)},
+		SourceGrants: map[string][]netip.Prefix{
+			"scan": {netip.MustParsePrefix("10.0.0.0/8")},
+		},
 	})
-	current := noopSession(server, []netip.Addr{netip.MustParseAddr("198.18.0.2")}, routes)
+	current := noopSession(server, []netip.Addr{netip.MustParseAddr("198.18.0.2")}, nil)
+	current.user = "scan"
 	registerSession(server, current)
+	if err := current.handleRouteAdvertisement(routes); err != nil {
+		t.Fatalf("granted scan fixture advertisement failed: %v", err)
+	}
 	t.Cleanup(func() { server.releaseSession(current) })
 	return server
 }

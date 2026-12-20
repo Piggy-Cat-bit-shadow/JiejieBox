@@ -21,6 +21,7 @@
       "address": []
     }
   ],
+  "source_grants": {},
   "tls": {},
   "path": "",
   "address": [],
@@ -63,6 +64,12 @@ No authentication required if empty.
 ### users.address
 
 List of IP prefixes within [address](#address) reserved for the user.
+
+### source_grants
+
+Map of authenticated usernames to site-to-site source and route prefixes granted by the server operator.
+
+A client normally may use only the addresses assigned to its tunnel. A prefix listed here authorizes that user (and only that user) to originate packets from the prefix and to advertise routes inside it. Client advertisements are filtered to the grant and never create authorization by themselves. Prefixes must be network prefixes, must not overlap the tunnel [address](#address) pools, and must not overlap another user's grant. IPv4-mapped IPv6 prefixes are rejected.
 
 ### tls
 

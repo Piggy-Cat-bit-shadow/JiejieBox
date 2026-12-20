@@ -254,11 +254,16 @@ func (h *countingSessionHandler) handlePacketTooBig(buffer *buf.Buffer, mtu int)
 // Every request ID is nonzero, because readControlCapsule rejects a request with a
 // zero ID before the handler ever sees it. A fixture with zero IDs would measure the
 // rejection path while claiming to measure the burst path.
+var nextBurstRequestID atomic.Uint64
+
 func requestCapsule(count int) []byte {
 	var payload []byte
 	address := netip.MustParseAddr("192.0.2.0")
+	firstID := nextBurstRequestID.Add(uint64(count)) - uint64(count) + 1
 	for index := range count {
-		payload = append(payload, byte(index+1)) // request ID, nonzero
+		// RFC 9484 section 4.7.2 forbids reusing an ID on the same session, so burst
+		// fixtures must allocate distinct IDs across capsules too, not just entries.
+		payload = appendVarint(payload, firstID+uint64(index))
 		payload = appendAddress(payload, address)
 		payload = append(payload, 32)
 	}
@@ -467,8 +472,12 @@ func TestRouteAdvertisementBurstDoesNotGrowStateWithoutBound(t *testing.T) {
 func TestRouteAdvertisementReplacementDoesNotRetainPreviousCapsules(t *testing.T) {
 	server := newTestServer(t, ServerOptions{
 		Address: []netip.Prefix{netip.MustParsePrefix(ownershipTestPrefix)},
+		SourceGrants: map[string][]netip.Prefix{
+			"burst": {netip.MustParsePrefix("10.1.0.0/16")},
+		},
 	})
 	current := tunnelSession(t, server, []netip.Addr{netip.MustParseAddr("198.18.0.2")}, nil)
+	current.user = "burst"
 	registerSession(server, current)
 	defer server.releaseSession(current)
 

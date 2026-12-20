@@ -54,3 +54,41 @@ func BuildVPNAddressPools(users []VPNServerUser, addresses []netip.Prefix) (map[
 	}
 	return pools, nil
 }
+
+// BuildMASQUESourceGrants validates the operator-owned site-to-site grant map
+// before it reaches the transport. Every grant must name an authenticated user
+// configured for this endpoint; the transport additionally enforces masked,
+// non-overlapping prefixes outside the tunnel address pools.
+func BuildMASQUESourceGrants(users []VPNServerUser, sourceGrants map[string][]netip.Prefix) (map[string][]netip.Prefix, error) {
+	if len(sourceGrants) == 0 {
+		return nil, nil
+	}
+	if len(users) == 0 {
+		return nil, E.New("source_grants requires an authenticated users entry")
+	}
+	result := make(map[string][]netip.Prefix, len(sourceGrants))
+	for username, prefixes := range sourceGrants {
+		if username == "" {
+			return nil, E.New("source_grants requires a username")
+		}
+		if !slices.ContainsFunc(users, func(user VPNServerUser) bool {
+			return user.Username == username
+		}) {
+			return nil, E.New("source_grants refers to unknown user ", username)
+		}
+		for index, prefix := range prefixes {
+			if !prefix.IsValid() || prefix != prefix.Masked() {
+				return nil, E.New("source_grants[", username, "][", index,
+					"]: expected a network prefix, got ", prefix)
+			}
+		}
+		if len(prefixes) == 0 {
+			continue
+		}
+		result[username] = prefixes
+	}
+	if len(result) == 0 {
+		return nil, nil
+	}
+	return result, nil
+}

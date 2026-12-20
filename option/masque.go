@@ -98,6 +98,10 @@ type _MASQUEServerEndpointOptions struct {
 	MASQUEEndpointOptions
 	Users   []VPNServerUser         `json:"users,omitempty"`
 	Version badoption.Listable[int] `json:"version,omitempty" enum:"1,2,3"`
+	// SourceGrants is the operator-owned site-to-site source policy, keyed by
+	// authenticated username. A client route advertisement can only narrow one
+	// of these prefixes; it never creates source or routing authorization.
+	SourceGrants map[string][]netip.Prefix `json:"source_grants,omitempty"`
 	InboundTLSOptionsContainer
 	Path            string                           `json:"path,omitempty"`
 	Address         badoption.Listable[netip.Prefix] `json:"address"`

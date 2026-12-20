@@ -58,6 +58,11 @@ func startQ04TwoUserServer(t *testing.T, router adapter.Router, withPools bool) 
 			Address: badoption.Listable[netip.Prefix]{netip.MustParsePrefix("10.42.0.1/24")},
 			Path:    "/",
 			Users:   users,
+			// Static/site-to-site source use is an explicit operator grant now.
+			// Alice's fixture address and route both live inside this prefix.
+			SourceGrants: map[string][]netip.Prefix{
+				"alice": {netip.MustParsePrefix("192.168.50.0/24")},
+			},
 			InboundTLSOptionsContainer: option.InboundTLSOptionsContainer{
 				TLS: &option.InboundTLSOptions{
 					Enabled:     true,

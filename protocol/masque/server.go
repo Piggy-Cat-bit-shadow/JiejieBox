@@ -150,6 +150,10 @@ func NewServerEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 	if err != nil {
 		return nil, err
 	}
+	sourceGrants, err := option.BuildMASQUESourceGrants(options.Users, options.SourceGrants)
+	if err != nil {
+		return nil, err
+	}
 	server, err := masque.NewServer(masque.ServerOptions{
 		Context:          ctx,
 		Logger:           logger,
@@ -157,6 +161,7 @@ func NewServerEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 		Address:          options.Address,
 		UserAddressPools: userAddressPools,
 		AdvertiseRoutes:  options.AdvertiseRoutes,
+		SourceGrants:     sourceGrants,
 		Resolve:          serverEndpoint.resolve,
 		Handler:          serverEndpoint,
 	})

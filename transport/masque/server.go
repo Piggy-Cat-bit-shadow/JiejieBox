@@ -42,10 +42,11 @@ type SessionReleaser interface {
 // SessionOwner is an opaque identity for one established CONNECT-IP session.
 //
 // A handler uses it to associate an inner flow with the session that carried it. An address set
-// is not a sufficient identity: a client may also send packets whose source address lies in a
-// route it advertised (site-to-network routing, or a static local address configured on the
-// client), and those sources are neither in the server's address pool nor in the session's
-// ADDRESS_ASSIGN list. The token is stable for the lifetime of the session and is never reused.
+// is not a sufficient identity: a configured site-to-site client may also send packets whose
+// source lies in a prefix the server locally granted to that identity and which the client
+// advertised inside that grant. Those sources are neither in the server's address pool nor in
+// the session's ADDRESS_ASSIGN list. The token is stable for the lifetime of the session and is
+// never reused.
 type SessionOwner struct {
 	session *serverSession
 	// retired is set before releaseSession removes the session's addresses/advertisements and
@@ -76,34 +77,56 @@ type SessionOwnerReleaser interface {
 	ReleaseSessionOwner(owner *SessionOwner)
 }
 
-// OwnerForSource reports the session whose inner source address scope contains source.
+// OwnerForSource reports the session whose inner source scope contains source.
 //
-// It follows the same ownership precedence as lookup(): an assigned address belongs to the
-// session that owns it, the server's own addresses never belong to a session, an unassigned
-// reserved user-pool address is not owned by anyone, and a client-advertised route is owned by
-// the session that advertised it. The caller uses the returned token to tag an inner flow at the
-// moment the flow is created, which is what lets session retirement close flows whose source is
-// an advertised-route address (see SessionOwnerReleaser).
+// It follows the same ownership precedence as lookup() and ingress source validation: an assigned
+// address belongs to the session that owns it; the server's own addresses and reserved pool
+// addresses belong to no session; a source beyond those is owned only by the session whose
+// locally granted site-to-site scope and effective, grant-filtered advertisement both cover it.
+// The caller uses the returned token to tag an inner flow at the moment the flow is created,
+// which is what lets session retirement close granted-site-to-site flows (see SessionOwnerReleaser).
 func (s *Server) OwnerForSource(source netip.Addr) *SessionOwner {
 	s.access.RLock()
 	defer s.access.RUnlock()
-	current, loaded := s.addresses[source]
-	if !loaded {
-		if source == s.inet4Address || source == s.inet6Address || s.isReserved(source) {
-			return nil
-		}
-		for _, advertisement := range slices.Backward(s.advertisements) {
-			if rangesContain(advertisement.peerRoutes, source) {
-				current = advertisement
-				loaded = true
-				break
-			}
-		}
-	}
-	if !loaded {
+	current := s.sourceOwnerLocked(source)
+	if current == nil {
 		return nil
 	}
 	return current.owner
+}
+
+// sourceOwnerLocked is the single ownership resolver shared by source validation,
+// OwnerForSource, lookup and Contains. Callers hold s.access.
+func (s *Server) sourceOwnerLocked(source netip.Addr) *serverSession {
+	source = canonicalOwnershipAddr(source)
+	if current, loaded := s.addresses[source]; loaded {
+		return current
+	}
+	if source == s.inet4Address || source == s.inet6Address || s.isReserved(source) {
+		return nil
+	}
+	// Address-level precedence is intentional and protocol-independent: the most recent
+	// effective advertisement covering the address is its owner. lookup() then checks that
+	// this owner's routes permit the requested protocol instead of falling through to an
+	// older overlapping session, which could split source, return route and SessionOwner.
+	for _, advertisement := range slices.Backward(s.advertisements) {
+		if rangesContain(advertisement.peerRoutes, source) {
+			return advertisement
+		}
+	}
+	return nil
+}
+
+// canonicalOwnershipAddr makes IPv4-mapped IPv6 addresses compare as the IPv4
+// identity they denote. Without this, ::ffff:198.18.0.3 misses the assigned
+// map entry for 198.18.0.3 and could be treated as an unrelated IPv6 source by
+// an overlapping IPv6 advertisement. Canonicalizing both local grants and all
+// ownership lookups closes every alternate textual/wire representation.
+func canonicalOwnershipAddr(address netip.Addr) netip.Addr {
+	if address.Is4In6() {
+		return address.Unmap()
+	}
+	return address
 }
 
 type ServerOptions struct {
@@ -113,6 +136,12 @@ type ServerOptions struct {
 	Address          []netip.Prefix
 	UserAddressPools map[string][]netip.Prefix
 	AdvertiseRoutes  []netip.Prefix
+	// SourceGrants authorizes site-to-site source prefixes to authenticated identities.
+	// The map key is the authenticated username. Without an entry here, a client has no
+	// source permission beyond its assigned addresses and its ROUTE_ADVERTISEMENT is not
+	// accepted as a routing or source statement. Grants are server-local policy; a client
+	// advertisement can only narrow an existing grant and never create one.
+	SourceGrants map[string][]netip.Prefix
 	// DNSConfigurations, when non-empty, are sent to each client as a DNS_ASSIGN
 	// capsule after the routes have been advertised.
 	//
@@ -139,6 +168,7 @@ type Server struct {
 	inet4Address    netip.Addr
 	inet6Address    netip.Addr
 	advertiseRoutes *netipx.IPSet
+	sourceGrants    map[string]*netipx.IPSet
 	// dnsConfigurations and pref64 are the assignment this server pushes to every
 	// client, validated once at construction so a bad configuration fails at startup
 	// rather than per-connection.
@@ -244,7 +274,84 @@ func NewServer(options ServerOptions) (*Server, error) {
 	if err != nil {
 		return nil, E.Cause(err, "build advertised routes")
 	}
+	server.sourceGrants, err = buildSourceGrants(options.SourceGrants, options.Address)
+	if err != nil {
+		return nil, err
+	}
 	return server, nil
+}
+
+// buildSourceGrants validates the operator-owned site-to-site source scopes. Grants
+// are exclusive between identities and may not overlap server tunnel pools: otherwise
+// the same source could simultaneously name an assigned address, a server gateway,
+// or a different site, and OwnerForSource/lookup could not agree on one owner.
+func buildSourceGrants(grants map[string][]netip.Prefix, tunnelAddresses []netip.Prefix) (map[string]*netipx.IPSet, error) {
+	if len(grants) == 0 {
+		return nil, nil
+	}
+	type sourceGrantEntry struct {
+		user   string
+		prefix netip.Prefix
+	}
+	users := make([]string, 0, len(grants))
+	for user := range grants {
+		users = append(users, user)
+	}
+	slices.Sort(users)
+	var entries []sourceGrantEntry
+	for _, user := range users {
+		if user == "" {
+			return nil, E.New("source_grants requires an authenticated identity")
+		}
+		for index, prefix := range grants[user] {
+			if !prefix.IsValid() || prefix != prefix.Masked() {
+				return nil, E.New("source_grants[", user, "][", index, "]: expected a network prefix, got ", prefix)
+			}
+			if prefix.Addr().Is4In6() || (prefix.Addr().Is6() &&
+				prefix.Overlaps(netip.MustParsePrefix("::ffff:0:0/96"))) {
+				return nil, E.New("source_grants[", user, "][", index,
+					"]: IPv4-mapped IPv6 prefixes are not allowed: ", prefix)
+			}
+			for _, tunnelPrefix := range tunnelAddresses {
+				if prefix.Overlaps(tunnelPrefix.Masked()) {
+					return nil, E.New("source_grants[", user, "][", index, "]: ", prefix,
+						" overlaps the server tunnel prefix ", tunnelPrefix.Masked())
+				}
+			}
+			entries = append(entries, sourceGrantEntry{user: user, prefix: prefix})
+		}
+	}
+	for index := range entries {
+		for earlier := 0; earlier < index; earlier++ {
+			if entries[index].user == entries[earlier].user {
+				continue
+			}
+			if entries[index].prefix.Overlaps(entries[earlier].prefix) {
+				return nil, E.New("source_grants overlap between identities ",
+					entries[earlier].user, " (", entries[earlier].prefix, ") and ",
+					entries[index].user, " (", entries[index].prefix, ")")
+			}
+		}
+	}
+	result := make(map[string]*netipx.IPSet, len(users))
+	for _, user := range users {
+		if len(grants[user]) == 0 {
+			continue
+		}
+		var builder netipx.IPSetBuilder
+		for _, prefix := range grants[user] {
+			builder.AddPrefix(prefix)
+		}
+		set, err := builder.IPSet()
+		if err != nil {
+			return nil, E.Cause(err, "build source_grants[", user, "]")
+		}
+		result[user] = set
+	}
+	if len(result) == 0 {
+		return nil, nil
+	}
+	return result, nil
 }
 
 func (s *Server) NewTunnelRequest(ctx context.Context, request transportHTTP.TunnelRequest) {
@@ -436,6 +543,7 @@ func (s *Server) releaseSession(current *serverSession) {
 }
 
 func (s *Server) lookup(destination netip.Addr, protocol uint8) *serverSession {
+	destination = canonicalOwnershipAddr(destination)
 	s.access.RLock()
 	defer s.access.RUnlock()
 	current, loaded := s.addresses[destination]
@@ -445,9 +553,28 @@ func (s *Server) lookup(destination netip.Addr, protocol uint8) *serverSession {
 	if destination == s.inet4Address || destination == s.inet6Address || s.isReserved(destination) {
 		return nil
 	}
+	// Select the owning session by address first, then check whether that SAME
+	// session's effective routes permit this protocol. Falling through to an
+	// older overlapping advertisement on a protocol miss would let source
+	// validation, OwnerForSource and this return lookup disagree on the owner.
 	for _, advertisement := range slices.Backward(s.advertisements) {
-		if RoutesContain(advertisement.peerRoutes, destination, protocol) {
-			return advertisement
+		covered := false
+		for _, route := range advertisement.peerRoutes {
+			if testRoutesContainCounter != nil {
+				testRoutesContainCounter()
+			}
+			if !route.Contains(destination) {
+				continue
+			}
+			covered = true
+			if route.Protocol == 0 || route.Protocol == protocol || isControlProtocol(protocol) {
+				return advertisement
+			}
+		}
+		if covered {
+			// This is the address owner, but it did not authorize this protocol.
+			// An older advertisement cannot take over a known owner's address.
+			return nil
 		}
 	}
 	return nil
@@ -476,11 +603,10 @@ func (s *Server) RouteOutbound(packet []byte) *tun.OutboundQueue {
 // Contains reports whether this server would route traffic for an address into one of its
 // tunnels.
 //
-// It must agree with lookup(). lookup() refuses the server's own address inside the tunnel
-// prefix before it consults any route advertisement, because that address is the server's,
-// not a client's. Without the same guard here, Contains() reports the server's own address
-// as tunnel-owned as soon as any session advertises a route covering it - which is the
-// normal case, since a client advertises the tunnel network.
+// It must agree with lookup() and OwnerForSource(). It uses the same sourceOwnerLocked
+// resolver, so assignments, the server's own/reserved addresses, and only locally granted,
+// effective advertisements follow one precedence. Unauthorized client advertisements never
+// enter server.advertisements and therefore cannot extend Contains or PreferredAddress.
 //
 // The consequence is a routing decision, not a misdelivery: Contains() backs
 // PreferredAddress, which lets a `preferred_by` rule select this outbound for a
@@ -489,18 +615,7 @@ func (s *Server) RouteOutbound(packet []byte) *tun.OutboundQueue {
 func (s *Server) Contains(address netip.Addr) bool {
 	s.access.RLock()
 	defer s.access.RUnlock()
-	if _, loaded := s.addresses[address]; loaded {
-		return true
-	}
-	if address == s.inet4Address || address == s.inet6Address {
-		return false
-	}
-	if s.isReserved(address) {
-		return false
-	}
-	return slices.ContainsFunc(s.advertisements, func(it *serverSession) bool {
-		return rangesContain(it.peerRoutes, address)
-	})
+	return s.sourceOwnerLocked(address) != nil
 }
 
 func (s *Server) isReserved(address netip.Addr) bool {
@@ -567,31 +682,30 @@ func (s *Server) Close() error {
 }
 
 func (s *serverSession) accepts(source netip.Addr, protocol uint8) bool {
+	source = canonicalOwnershipAddr(source)
 	return isControlProtocol(protocol) || RoutesContain(s.advertisedRoutes, source, protocol)
 }
 
-// allowsIngressSource applies the ingress source policy. A client may originate
-// traffic from an address the server assigned to it, or from an otherwise
-// unowned static/site-to-site prefix covered by its ROUTE_ADVERTISEMENT. The
-// latter allowance is local site-to-site policy and must not override identities
-// the server already knows: the server's own gateway addresses and addresses
-// assigned to another live session are never made acceptable merely because an
-// advertised range covers them, including an all-addresses advertisement.
-func (s *serverSession) allowsIngressSource(source netip.Addr) bool {
-	if slices.Contains(s.addresses, source) {
-		return true
-	}
-	if source == s.server.inet4Address || source == s.server.inet6Address || s.server.isReserved(source) {
+// allowsIngressSource applies the ingress source policy through the same resolver
+// as OwnerForSource, lookup and Contains. Only an assigned address or an address in
+// this session's locally granted, currently effective route scope is allowed. Source
+// and return-route ownership therefore cannot be split across overlapping clients.
+func (s *serverSession) allowsIngressSource(source netip.Addr, protocol uint8) bool {
+	if source.Is4In6() {
+		// Ownership lookups canonicalize mapped forms for identity comparison,
+		// but a mapped IPv6 packet is not an acceptable alternate wire spelling
+		// of an authorized source on ingress.
 		return false
 	}
 	s.server.access.RLock()
-	_, assignedToAnotherSession := s.server.addresses[source]
-	peerRoutes := s.peerRoutes
-	s.server.access.RUnlock()
-	if assignedToAnotherSession {
+	defer s.server.access.RUnlock()
+	if s.server.sourceOwnerLocked(source) != s {
 		return false
 	}
-	return rangesContain(peerRoutes, source)
+	if slices.Contains(s.addresses, source) {
+		return true
+	}
+	return RoutesContain(s.peerRoutes, source, protocol)
 }
 
 func (s *serverSession) assignedAddresses(requests []AssignedAddress) []AssignedAddress {
@@ -655,17 +769,57 @@ func (s *serverSession) handleAddressRequest(addresses []AssignedAddress) error 
 }
 
 func (s *serverSession) handleRouteAdvertisement(routes []AddressRange) error {
+	effectiveRoutes := s.server.filterAdvertisedRoutes(s.user, routes)
 	s.server.access.Lock()
-	s.peerRoutes = routes
+	s.peerRoutes = effectiveRoutes
 	s.server.advertisements = slices.DeleteFunc(s.server.advertisements, func(it *serverSession) bool {
 		return it == s
 	})
-	if len(routes) > 0 {
+	if len(effectiveRoutes) > 0 {
 		s.server.advertisements = append(s.server.advertisements, s)
 	}
 	s.server.access.Unlock()
-	s.server.logger.InfoContext(s.ctx, "peer advertised ", len(routes), " routes")
+	s.server.logger.InfoContext(s.ctx, "peer advertised ", len(routes), " routes (",
+		len(effectiveRoutes), " locally authorized)")
 	return nil
+}
+
+// filterAdvertisedRoutes limits a client ROUTE_ADVERTISEMENT to the source
+// prefixes the server locally granted to this authenticated identity. A client
+// advertisement is a claim about destinations, not a source authorization: with
+// no matching grant the effective result is empty. Intersecting a broader claim
+// with the grant lets a site advertise a whole network while never extending its
+// routing or source scope beyond the operator's policy.
+func (s *Server) filterAdvertisedRoutes(user string, routes []AddressRange) []AddressRange {
+	grants := s.sourceGrants[user]
+	if grants == nil {
+		return nil
+	}
+	var effective []AddressRange
+	for _, route := range routes {
+		var builder netipx.IPSetBuilder
+		builder.AddRange(netipx.IPRangeFrom(route.Start, route.End))
+		routeSet, err := builder.IPSet()
+		if err != nil {
+			// parseRoutes already checked each range; IPSet cannot fail for them.
+			continue
+		}
+		var allowedBuilder netipx.IPSetBuilder
+		allowedBuilder.AddSet(routeSet)
+		allowedBuilder.Intersect(grants)
+		allowedSet, err := allowedBuilder.IPSet()
+		if err != nil {
+			continue
+		}
+		for _, allowedRange := range allowedSet.Ranges() {
+			effective = append(effective, AddressRange{
+				Start:    allowedRange.From(),
+				End:      allowedRange.To(),
+				Protocol: route.Protocol,
+			})
+		}
+	}
+	return effective
 }
 
 func (s *serverSession) handlePacket(buffer *buf.Buffer) {
@@ -676,7 +830,7 @@ func (s *serverSession) handlePacket(buffer *buf.Buffer) {
 	}
 	errorType := tun.ICMPErrorNoRoute
 	switch {
-	case !s.allowsIngressSource(source):
+	case !s.allowsIngressSource(source, protocol):
 		errorType = tun.ICMPErrorSourcePolicy
 	case destination.IsLinkLocalUnicast() || destination.IsLinkLocalMulticast() || destination.IsInterfaceLocalMulticast():
 		buffer.Release()
