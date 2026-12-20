@@ -103,6 +103,15 @@ func round26Wait(t *testing.T, what string, condition func() bool) {
 }
 
 func round26DialPacket(t *testing.T, config xmuxConfig, factory *round26ScriptFactory, session string) (*Client, *packetConn, *xmuxClient, *xmuxManager) {
+	return round26DialPacketWithSetup(t, config, factory, session, nil)
+}
+
+// round26DialPacketWithSetup runs setup after the Client is fully constructed
+// and BEFORE dialPacketUp starts its download goroutine. Tests that attach a
+// runtimecoord coordinator or registration must use this hook: assigning those
+// fields after the dial has started races with dialPacketUp.func1's
+// currentGeneration read (the production NewClient initializes them first).
+func round26DialPacketWithSetup(t *testing.T, config xmuxConfig, factory *round26ScriptFactory, session string, setup func(*Client)) (*Client, *packetConn, *xmuxClient, *xmuxManager) {
 	t.Helper()
 	meta, err := normalizeMeta(metaOptions{ScMinPostsIntervalMs: "0"}, modePacketUp)
 	if err != nil {
@@ -119,6 +128,9 @@ func round26DialPacket(t *testing.T, config xmuxConfig, factory *round26ScriptFa
 		headers:    make(http.Header),
 		meta:       meta,
 		xmux:       manager,
+	}
+	if setup != nil {
+		setup(client)
 	}
 	first, _ := manager.get()
 	if first == nil || !first.acquireUsage() {
@@ -416,12 +428,13 @@ func TestRound26UploadGenerationIsConfirmedOnlyByReplacementPOST(t *testing.T) {
 		}
 		return round26OKResponse(""), nil
 	}}
-	client, conn, _, _ := round26DialPacket(t, xmuxConfig{hMaxRequestTimes: intRange{1, 1}}, factory, "generation-session")
-	client.coordinator = coordinator
-	client.registration, client.removeRegistration = generationRegistration(coordinator, "v2rayxhttp/round26-upload-test")
-	if !client.acknowledgeGenerationIfCurrent(0) {
-		t.Fatal("could not acknowledge the initial generation")
-	}
+	client, conn, _, _ := round26DialPacketWithSetup(t, xmuxConfig{hMaxRequestTimes: intRange{1, 1}}, factory, "generation-session", func(client *Client) {
+		client.coordinator = coordinator
+		client.registration, client.removeRegistration = generationRegistration(coordinator, "v2rayxhttp/round26-upload-test")
+		if !client.acknowledgeGenerationIfCurrent(0) {
+			t.Fatal("could not acknowledge the initial generation")
+		}
+	})
 	round26Wait(t, "the original download GET", func() bool { return len(factory.calls()) == 1 })
 	select {
 	case <-conn.created:
