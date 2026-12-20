@@ -570,6 +570,30 @@ func (s *serverSession) accepts(source netip.Addr, protocol uint8) bool {
 	return isControlProtocol(protocol) || RoutesContain(s.advertisedRoutes, source, protocol)
 }
 
+// allowsIngressSource applies the ingress source policy. A client may originate
+// traffic from an address the server assigned to it, or from an otherwise
+// unowned static/site-to-site prefix covered by its ROUTE_ADVERTISEMENT. The
+// latter allowance is local site-to-site policy and must not override identities
+// the server already knows: the server's own gateway addresses and addresses
+// assigned to another live session are never made acceptable merely because an
+// advertised range covers them, including an all-addresses advertisement.
+func (s *serverSession) allowsIngressSource(source netip.Addr) bool {
+	if slices.Contains(s.addresses, source) {
+		return true
+	}
+	if source == s.server.inet4Address || source == s.server.inet6Address || s.server.isReserved(source) {
+		return false
+	}
+	s.server.access.RLock()
+	_, assignedToAnotherSession := s.server.addresses[source]
+	peerRoutes := s.peerRoutes
+	s.server.access.RUnlock()
+	if assignedToAnotherSession {
+		return false
+	}
+	return rangesContain(peerRoutes, source)
+}
+
 func (s *serverSession) assignedAddresses(requests []AssignedAddress) []AssignedAddress {
 	assigned := make([]AssignedAddress, 0, len(s.addresses)+len(requests))
 	answered := make(map[netip.Addr]bool)
@@ -650,12 +674,9 @@ func (s *serverSession) handlePacket(buffer *buf.Buffer) {
 		buffer.Release()
 		return
 	}
-	s.server.access.RLock()
-	peerRoutes := s.peerRoutes
-	s.server.access.RUnlock()
 	errorType := tun.ICMPErrorNoRoute
 	switch {
-	case !slices.Contains(s.addresses, source) && (s.server.isReserved(source) || !rangesContain(peerRoutes, source)):
+	case !s.allowsIngressSource(source):
 		errorType = tun.ICMPErrorSourcePolicy
 	case destination.IsLinkLocalUnicast() || destination.IsLinkLocalMulticast() || destination.IsInterfaceLocalMulticast():
 		buffer.Release()
