@@ -9,5 +9,5 @@
 # Platform: android (one manifest per product; see the script's case statement).
 #
 # Format: <module-path> <archive> <size-bytes> <sha256>
-github.com/sagernet/cronet-go/lib/android_arm64 libcronet.a 71307422 1f82ae7ffce187f360be84e00fd11c3f40769f242ce2ef25698c5c278658b9b6
-github.com/sagernet/cronet-go/lib/android_amd64 libcronet.a 67396960 6767e763836d844b8b95d5f61580ef8546d9e6d89996225dce256ab956b2fda0
+github.com/sagernet/cronet-go/lib/android_arm64 libcronet.a 71347984 97005f729cfa464941a7bbf4e9241a50268e19a660136e9ce44084d1612ffbd2
+github.com/sagernet/cronet-go/lib/android_amd64 libcronet.a 67435706 ae270793104e61e7ce919ad60fbfd032879ccfe593aada2242bef4b686c9d7d2
