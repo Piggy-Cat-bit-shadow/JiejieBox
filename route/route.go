@@ -1913,6 +1913,13 @@ func (r *Router) actionSniff(
 			case <-done:
 			case <-ctx.Done():
 				inputPacketConn.Close()
+				// This read still owns the packet buffer it was filling. Release it
+				// once Close lets ReadPacket return; returning here without waiting
+				// must not drop that buffer on the floor.
+				go func() {
+					<-done
+					sniffBuffer.Release()
+				}()
 				fatalErr = ctx.Err()
 				return
 			}
