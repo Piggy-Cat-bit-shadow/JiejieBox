@@ -273,6 +273,17 @@ type OutboundLeaseManager interface {
 	AcquireOutbound(object Outbound) (release func(), ok bool)
 }
 
+// OutboundReferenceLeaseManager is the long-lived-cache counterpart of OutboundLeaseManager.
+//
+// A cache such as DetourDialer pins the IDENTITY of the object it resolved so a publication barrier
+// cannot close it. It must not hold the object's ExpansionLease: that is a short hand-off lease
+// which deliberately makes an idle lazy runtime unevictable. AcquireOutboundReference therefore
+// increments only the manager's identity count. Dial calls still take AcquireOutbound, so their
+// in-flight expansion remains protected for the duration of the hand-off.
+type OutboundReferenceLeaseManager interface {
+	AcquireOutboundReference(object Outbound) (release func(), ok bool)
+}
+
 // GroupMembershipPublisher is the OPTIONAL capability a dynamic outbound manager provides so a
 // group can publish a new member list through the SAME graph validation as every other mutation.
 //

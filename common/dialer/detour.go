@@ -24,7 +24,8 @@ type DetourDialer struct {
 	defaultOutbound         bool
 	disableEmptyDirectCheck bool
 	dialer                  N.Dialer
-	initOnce                sync.Once
+	initAccess              sync.Mutex
+	initialized             bool
 	access                  sync.RWMutex
 	closed                  bool
 	initErr                 error
@@ -66,7 +67,45 @@ func (d *DetourDialer) DetourName() string {
 }
 
 func (d *DetourDialer) Dialer() (N.Dialer, error) {
-	d.initOnce.Do(d.init)
+	d.access.RLock()
+	if d.closed {
+		d.access.RUnlock()
+		return nil, os.ErrClosed
+	}
+	initialized := d.initialized
+	d.access.RUnlock()
+	if !initialized {
+		d.initAccess.Lock()
+		d.access.RLock()
+		if d.closed {
+			d.access.RUnlock()
+			d.initAccess.Unlock()
+			return nil, os.ErrClosed
+		}
+		initialized = d.initialized
+		d.access.RUnlock()
+		if !initialized {
+			dialer, err, release := d.resolve()
+			d.access.Lock()
+			if d.closed {
+				d.access.Unlock()
+				d.initAccess.Unlock()
+				if release != nil {
+					release()
+				}
+				return nil, os.ErrClosed
+			}
+			d.dialer = dialer
+			d.initErr = err
+			d.releaseReference = release
+			d.initialized = true
+			d.access.Unlock()
+			if release != nil {
+				runtime.SetFinalizer(d, func(d *DetourDialer) { d.Release() })
+			}
+		}
+		d.initAccess.Unlock()
+	}
 	d.access.RLock()
 	defer d.access.RUnlock()
 	if d.closed {
@@ -75,28 +114,25 @@ func (d *DetourDialer) Dialer() (N.Dialer, error) {
 	return d.dialer, d.initErr
 }
 
-func (d *DetourDialer) init() {
+func (d *DetourDialer) resolve() (N.Dialer, error, func()) {
 	for attempt := 0; attempt < 16; attempt++ {
 		var dialer adapter.Outbound
 		if d.detour != "" {
 			var loaded bool
 			dialer, loaded = d.outboundManager.Outbound(d.detour)
 			if !loaded {
-				d.setInitError(E.New("outbound detour not found: ", d.detour, adapter.ProviderNodeReferenceHint(d.detour)))
-				return
+				return nil, E.New("outbound detour not found: ", d.detour, adapter.ProviderNodeReferenceHint(d.detour)), nil
 			}
 		} else {
 			dialer = d.outboundManager.Default()
 			if dialer == nil {
-				d.setInitError(E.New("default outbound is not available"))
-				return
+				return nil, E.New("default outbound is not available"), nil
 			}
 		}
 		if !d.defaultOutbound && !d.disableEmptyDirectCheck {
 			if directDialer, isDirect := dialer.(DirectDialer); isDirect {
 				if directDialer.IsEmpty() {
-					d.setInitError(E.New("detour to an empty direct outbound makes no sense", adapter.ProviderNodeEmptyDirectHint(d.detour)))
-					return
+					return nil, E.New("detour to an empty direct outbound makes no sense", adapter.ProviderNodeEmptyDirectHint(d.detour)), nil
 				}
 			}
 		}
@@ -110,32 +146,23 @@ func (d *DetourDialer) init() {
 		// A real manager may observe a provider publication between the lookup
 		// above and AcquireOutbound; a refusal means that generation is already
 		// retired, so look the tag up again for its current object.
+		if referenceManager, isReferenceManager := d.outboundManager.(adapter.OutboundReferenceLeaseManager); isReferenceManager {
+			release, ok := referenceManager.AcquireOutboundReference(dialer)
+			if !ok {
+				continue
+			}
+			return dialer, nil, release
+		}
 		if leaseManager, isLeaseManager := d.outboundManager.(adapter.OutboundLeaseManager); isLeaseManager {
 			release, ok := leaseManager.AcquireOutbound(dialer)
 			if !ok {
 				continue
 			}
-			d.access.Lock()
-			d.dialer = dialer
-			d.releaseReference = release
-			d.access.Unlock()
-			if release != nil {
-				runtime.SetFinalizer(d, func(d *DetourDialer) { d.Release() })
-			}
-			return
+			return dialer, nil, release
 		}
-		d.access.Lock()
-		d.dialer = dialer
-		d.access.Unlock()
-		return
+		return dialer, nil, nil
 	}
-	d.setInitError(E.New("outbound detour changed while acquiring a reference: ", d.detour))
-}
-
-func (d *DetourDialer) setInitError(err error) {
-	d.access.Lock()
-	d.initErr = err
-	d.access.Unlock()
+	return nil, E.New("outbound detour changed while acquiring a reference: ", d.detour), nil
 }
 
 // Release closes this detour to new use, drops the long-lived lease this DetourDialer took when it
@@ -143,10 +170,13 @@ func (d *DetourDialer) setInitError(err error) {
 // afterwards. Dial calls already in flight hold their own hand-off lease, so the cached object stays
 // usable for those calls until they return; Release itself never waits for network I/O.
 func (d *DetourDialer) Release() {
-	d.initOnce.Do(d.init)
+	// Never resolve an unused detour here: an endpoint duplicate loser may be cleaned up while the
+	// endpoint manager lock is held, and resolving through Get would re-enter that same lock.
+	d.initAccess.Lock()
 	d.access.Lock()
 	if d.closed {
 		d.access.Unlock()
+		d.initAccess.Unlock()
 		return
 	}
 	d.closed = true
@@ -154,6 +184,7 @@ func (d *DetourDialer) Release() {
 	d.releaseReference = nil
 	d.dialer = nil
 	d.access.Unlock()
+	d.initAccess.Unlock()
 	runtime.SetFinalizer(d, nil)
 	d.releaseOnce.Do(func() {
 		if release != nil {
@@ -214,13 +245,11 @@ func (d *DetourDialer) ListenPacket(ctx context.Context, destination M.Socksaddr
 }
 
 func (d *DetourDialer) Upstream() any {
-	d.initOnce.Do(d.init)
-	d.access.RLock()
-	defer d.access.RUnlock()
-	if d.closed || d.initErr != nil {
+	detour, err := d.Dialer()
+	if err != nil {
 		return nil
 	}
-	return d.dialer
+	return detour
 }
 
 // ReleaseDetour finds the DetourDialer in a possibly wrapped dialer chain and releases its cached

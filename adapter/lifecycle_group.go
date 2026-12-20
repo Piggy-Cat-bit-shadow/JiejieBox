@@ -61,6 +61,13 @@ func NewLifecycleGroup(parent *Scope) *LifecycleGroup {
 }
 
 func (g *LifecycleGroup) Start(name string, component Lifecycle, stage StartStage) error {
+	return g.StartWithCleanup(name, component, stage, nil)
+}
+
+// StartWithCleanup registers cleanup on the component's OWN Scope when that Scope is created. It is
+// used by owners that keep references outside the component's own Close method: the cleanup must run
+// during both LifecycleGroup.Remove and a parent Scope.Close, not only during manager.release.
+func (g *LifecycleGroup) StartWithCleanup(name string, component Lifecycle, stage StartStage, cleanup func() error) error {
 	g.access.Lock()
 	defer g.access.Unlock()
 	if g.closed {
@@ -74,6 +81,9 @@ func (g *LifecycleGroup) Start(name string, component Lifecycle, stage StartStag
 		scope = NewScope(g.parent.Context(), g.parent.logger)
 		g.scopes[component] = scope
 		g.order = append(g.order, groupMember{component: component, name: name})
+		if cleanup != nil {
+			scope.Add(cleanup)
+		}
 	}
 	// The group's Scope for this component IS the component's Scope: no nested child is created, and
 	// a re-entered stage reuses the same one exactly as before.

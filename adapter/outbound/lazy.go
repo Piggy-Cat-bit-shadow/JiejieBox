@@ -1105,6 +1105,25 @@ func (m *Manager) releaseDialerReferences(outbound adapter.Outbound) {
 	}
 }
 
+// dialerReferenceCleanup returns the owner-scope cleanup for one component. Registering it on the
+// component's own Scope is what releases the cached detour lease when LifecycleGroup.Close tears the
+// component down without going through Manager.release (for example a normal Box Scope.Close).
+func (m *Manager) dialerReferenceCleanup(outbound adapter.Outbound) func() error {
+	if outbound == nil {
+		return nil
+	}
+	m.dialerAccess.Lock()
+	references := m.dialerReferences[outbound]
+	m.dialerAccess.Unlock()
+	if references == nil {
+		return nil
+	}
+	return func() error {
+		m.releaseDialerReferences(outbound)
+		return nil
+	}
+}
+
 // attachDeferredOwner is the seam's other half: the object has to be able to tell this manager that an
 // expansion appeared or that the idle walk reached it, and only the manager knows it is the policy
 // owner. It is a type assertion on an object the seam just returned, so it costs nothing for an eager

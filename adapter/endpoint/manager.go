@@ -93,12 +93,14 @@ func (m *Manager) Create(ctx context.Context, router adapter.Router, logger log.
 		return err
 	}
 	m.access.Lock()
-	defer m.access.Unlock()
 	// Re-check under the lock: the constructor runs outside it, so another goroutine may have
 	// installed this tag meanwhile. The loser releases what it built rather than leaking it.
 	if _, loaded := m.endpointByTag[tag]; loaded {
-		_ = common.Close(endpoint)
+		m.access.Unlock()
+		// Cleanup can call back into the detour/endpoint graph; it must run outside the namespace
+		// lock or a losing constructor that resolved an endpoint detour would deadlock on Get().
 		dialerReferences.Release()
+		_ = common.Close(endpoint)
 		return E.New("endpoint ", tag, " already exists")
 	}
 	m.endpoints = append(m.endpoints, endpoint)
@@ -106,5 +108,6 @@ func (m *Manager) Create(ctx context.Context, router adapter.Router, logger log.
 	if dialerReferences.HasReferences() {
 		m.dialerReferences[endpoint] = dialerReferences
 	}
+	m.access.Unlock()
 	return nil
 }

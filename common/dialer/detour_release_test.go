@@ -89,6 +89,10 @@ func (m *releaseLeaseManager) AcquireOutbound(object adapter.Outbound) (func(), 
 	}, true
 }
 
+func (m *releaseLeaseManager) AcquireOutboundReference(object adapter.Outbound) (func(), bool) {
+	return m.AcquireOutbound(object)
+}
+
 func (m *releaseLeaseManager) state() (refs int, closed bool) {
 	m.access.Lock()
 	defer m.access.Unlock()
@@ -196,9 +200,15 @@ func TestReleaseRacesWithFirstResolutionWithoutUseAfterRelease(t *testing.T) {
 		_, err := detour.Dialer()
 		require.ErrorIs(t, err, os.ErrClosed)
 		require.Nil(t, detour.Upstream())
-		_, closed := manager.state()
-		require.True(t, closed)
-		require.EqualValues(t, 1, object.closes.Load())
+		refs, closed := manager.state()
+		require.Zero(t, refs)
+		if closed {
+			// Dialer won the race and acquired/released the cache lease.
+			require.EqualValues(t, 1, object.closes.Load())
+		} else {
+			// Release won and, as required for an unused detour, never initialized the manager lookup.
+			require.Zero(t, object.closes.Load())
+		}
 	}
 }
 

@@ -55,8 +55,10 @@ type Manager struct {
 	// no new dial can obtain them and all exact-object references (in-flight hand-offs and resolved
 	// DetourDialer caches) have released their leases. See CompletePublication.
 	retired []*retiredOutbound
-	// users counts in-flight hand-offs per object, including objects that are still published. It is
-	// keyed by identity because a tag can move to a replacement while a dial still holds the old object.
+	// users counts exact-object references, including objects that are still published: in-flight
+	// hand-offs (which also hold the object's short ExpansionLease) and long-lived DetourDialer cache
+	// identity references (which deliberately do not). It is keyed by identity because a tag can move
+	// to a replacement while a dial or cache still holds the old object.
 	users map[adapter.Outbound]int
 	// dialerReferences binds each constructed outbound to the DetourDialer caches created during its
 	// construction. Closing or retiring that owner deterministically releases those exact-object leases.
@@ -392,7 +394,7 @@ func (m *Manager) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 			continue
 		}
 		name := "outbound/" + outbound.Type() + "[" + outbound.Tag() + "]"
-		err := m.lifecycle.Start(name, lifecycle, stage)
+		err := m.lifecycle.StartWithCleanup(name, lifecycle, stage, m.dialerReferenceCleanup(outbound))
 		if err != nil {
 			return err
 		}
@@ -705,7 +707,7 @@ func (m *Manager) startOutbounds(outbounds []adapter.Outbound, order []adapter.O
 			continue
 		}
 		name := "outbound/" + outboundToStart.Type() + "[" + outboundTag + "]"
-		err := m.lifecycle.Start(name, lifecycle, adapter.StartStateStart)
+		err := m.lifecycle.StartWithCleanup(name, lifecycle, adapter.StartStateStart, m.dialerReferenceCleanup(outboundToStart))
 		if err != nil {
 			return err
 		}
@@ -814,7 +816,7 @@ func (m *Manager) Create(ctx context.Context, router adapter.Router, logger log.
 				if stage > m.stage {
 					break
 				}
-				if err = m.lifecycle.Start(name, lifecycle, stage); err != nil {
+				if err = m.lifecycle.StartWithCleanup(name, lifecycle, stage, m.dialerReferenceCleanup(outbound)); err != nil {
 					// The partial start must not leak; the object was never published. Remove drains
 					// the scope it registered and closes what had started.
 					return E.Errors(err, m.lifecycle.Remove(lifecycle))
@@ -933,7 +935,7 @@ func (m *Manager) startReplacement(outbound adapter.Outbound, tag string) error 
 		if stage > m.stage {
 			break
 		}
-		if err := m.lifecycle.Start(name, lifecycle, stage); err != nil {
+		if err := m.lifecycle.StartWithCleanup(name, lifecycle, stage, m.dialerReferenceCleanup(outbound)); err != nil {
 			// Release the partial start, then leave the old object untouched.
 			return E.Errors(err, m.lifecycle.Remove(lifecycle))
 		}
@@ -1117,6 +1119,57 @@ func (m *Manager) AcquireOutbound(object adapter.Outbound) (release func(), ok b
 	if objectRelease != nil {
 		objectRelease()
 	}
+	return func() {}, false
+}
+
+// AcquireOutboundReference pins only an object's identity for a long-lived cache (DetourDialer).
+//
+// It deliberately does NOT take the object's ExpansionLease. Resolving a descriptor is not a dial:
+// holding an expansion lease here made an idle, disconnected lazy provider runtime unevictable
+// (Dialing=0, Conns=0, Leased=1). A later dial through the cached descriptor takes the ordinary
+// AcquireOutbound hand-off lease, which re-expands as needed and keeps that exact runtime alive
+// only while the dial is in flight.
+func (m *Manager) AcquireOutboundReference(object adapter.Outbound) (release func(), ok bool) {
+	if m == nil || object == nil {
+		return func() {}, false
+	}
+	tag := object.Tag()
+	if endpointObject, isEndpoint := object.(adapter.Endpoint); isEndpoint {
+		m.access.RLock()
+		endpointManager := m.endpoint
+		m.access.RUnlock()
+		if endpointManager != nil {
+			publishedEndpoint, found := endpointManager.Get(tag)
+			if found && publishedEndpoint == endpointObject {
+				return func() {}, true
+			}
+		}
+	}
+	m.access.RLock()
+	current, published := m.outboundByTag[tag]
+	_, owned := m.ownedTags[tag]
+	m.access.RUnlock()
+	if published && current == object && !owned {
+		return func() {}, true
+	}
+	m.access.Lock()
+	current, published = m.outboundByTag[tag]
+	if published && current == object {
+		if _, stillOwned := m.ownedTags[tag]; !stillOwned {
+			m.access.Unlock()
+			return func() {}, true
+		}
+		m.users[object]++
+		m.access.Unlock()
+		return m.leaseRelease(object), true
+	}
+	entry := m.retiredEntryLocked(object)
+	if entry != nil && !entry.released {
+		m.users[object]++
+		m.access.Unlock()
+		return m.leaseRelease(object), true
+	}
+	m.access.Unlock()
 	return func() {}, false
 }
 
