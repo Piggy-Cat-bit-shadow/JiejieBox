@@ -23,7 +23,7 @@
 | `github.com/metacubex/utls` | `e07986e753aa` | P3-TUN 源码复核消费：F08 REALITY/release/QUIC TP 修复；pin `v1.8.8-0.20261219222629-e07986e753aa` |
 | `github.com/sagernet/wireguard-go` | `36fe54daf8e2` | P3-TUN 源码复核消费：F05 recovery 单 owner 与 AWG batch layout 修复；pin `v0.8.0-awg.4.0.20261219234311-36fe54daf8e2`；Linux GSO/native 特权分面开放 |
 | `github.com/sagernet/sing-anytls` | `41c2692af4b7` | P3-TUN 源码复核消费：F06 pending/publication 与 FIN 后 CloseWrite 修复；pin `v0.0.0-20261219215022-41c2692af4b7` |
-| `github.com/enfein/mieru/v3` | `576fa80c8f27` | P3-TUN 源码复核消费：M01–M05 lifecycle/共享 underlay/fallback/deadline 修复；pin `v3.39.1-0.20261219224015-576fa80c8f27`；主仓期限归属修已在候选 |
+| `github.com/enfein/mieru/v3` | `5a6c27ece497` | P3-TUN源码复核消费：M01–M05 lifecycle/共享underlay/fallback/deadline修复；SDK 5a6c27e限定ErrClientIsNotRunning仅真实Stop/换代，保留运行中旧underlay closed-pipe可重试错误；pin `v3.39.1-0.20261220025853-5a6c27ece497` |
 | `github.com/sagernet/cronet-go` | `c5cd0eeab427` | 2026-12-18 五目标新代（run 50274238793，publish success）：root `v0.0.1-143.0.7499.109-2.0.20261218101850-c5cd0eeab427`；android_arm64/android_amd64/windows_amd64/darwin_arm64/ios_arm64 五个 lib 同代 `v0.0.0-20261218101850-c5cd0eeab427`；其余 24 lib 保旧代 956013155a1e（source-lock module_shas 记录） |
 | `github.com/sagernet/cronet-go/all` | `9f98d57488da` | 新代 aggregate：生成提交 9f98d57488da（go head，父 c5cd0eeab427）`v0.0.0-20261218102635-9f98d57488da`；all/go.mod 指 root c5cd0ee + 5 新 lib + 24 旧 lib |
 | `clients/apple` | `c36c4cba59af3de9f8b724ac3449854a79a5cdfc` | P3-TUN 候选消费：断开连接列表权威清空/代际泄漏修复（C03）；源复核已过，Xcode/真机分面未验 |
