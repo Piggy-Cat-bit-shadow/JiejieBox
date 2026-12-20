@@ -2836,6 +2836,15 @@
       "event": "push",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50576310224"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Release contract verification",
+      "run_id": 50587576838,
+      "head_sha": "f4401f3380def335664bd8075230e0988c65e2b0",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50587576838"
     }
   ],
   "child_runs": [],
@@ -2943,12 +2952,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "816f1bc8c40d76f095ad0482af90ffe1135c2d77",
-      "pin": "816f1bc8c40d",
+      "tip": "cbc3d71be840261c51fd5aef95442ef54fce6643",
+      "pin": "cbc3d71be840",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-20",
-      "note": "2026-12-20 Android client816f1bc8 rebinds libbox.lock to final candidate 2aa6a8d537 producers ARM6450574818426 / x86_6450574822222; verified source-lock+gitlink+binding+payload locally."
+      "note": "2026-12-20 Android client cbc3d71b binds libbox.lock to final residual-fix candidate 26ec1c10f5 producers ARM6450586132122/x86_6450586134988; verified full chain locally."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
