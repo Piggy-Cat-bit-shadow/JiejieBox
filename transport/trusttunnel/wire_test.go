@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"io"
+	"strings"
 	"testing"
 
 	"github.com/sagernet/sing/common/buf"
@@ -78,7 +79,7 @@ func TestClientFrameRoundTrip(t *testing.T) {
 		{"ipv4", M.ParseSocksaddr("192.168.1.2:4000"), M.ParseSocksaddr("8.8.8.8:53"), "sing-box-lx", 100},
 		{"ipv6", M.ParseSocksaddr("[fe80::2]:4000"), M.ParseSocksaddr("[2001:4860:4860::8888]:53"), "", 1},
 		{"zero-source", M.Socksaddr{}, M.ParseSocksaddr("1.1.1.1:443"), "x", 0},
-		{"max", M.ParseSocksaddr("1.1.1.1:1"), M.ParseSocksaddr("2.2.2.2:2"), string(bytes.Repeat([]byte{'a'}, MaxAppNameSize)), MaxPayloadSize},
+		{"max", M.ParseSocksaddr("1.1.1.1:1"), M.ParseSocksaddr("2.2.2.2:2"), string(bytes.Repeat([]byte{'a'}, MaxAppNameSize)), MaxClientPayloadSize(string(bytes.Repeat([]byte{'a'}, MaxAppNameSize)))},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			payload := bytes.Repeat([]byte{0x5a}, testCase.payloadLen)
@@ -186,6 +187,50 @@ func TestFrameBounds(t *testing.T) {
 	if _, _, err := reader.ReadServerFrame(buf.NewSize(16)); err != errFrameTooLarge {
 		t.Fatalf("oversized server frame: %v", err)
 	}
+}
+
+// The official endpoint's client-frame decoder (http_udp_codec.rs, v1.3.1 and current HEAD)
+// accepts total_length <= (65536-20-8 - clientFrameHeaderSize) - app_name_length. Its real
+// v1.3.1 process echoed a 65416-byte payload for a nine-byte app name and dropped 65417; the
+// dropped frame also left the decoder reading the following app-name bytes as lengths. Our
+// client must reject that payload locally so one large datagram cannot silently poison the rest
+// of the _udp2 stream.
+func TestClientPayloadBoundMatchesOfficialEndpoint(t *testing.T) {
+	for _, testCase := range []struct {
+		appName string
+		want    int
+	}{
+		{"", 65434},
+		{"r26-audit", 65416},
+		{"sing-box-lx", 65412},
+		{strings.Repeat("a", MaxAppNameSize), 64924},
+	} {
+		if got := MaxClientPayloadSize(testCase.appName); got != testCase.want {
+			t.Errorf("MaxClientPayloadSize(%q) = %d, want %d", testCase.appName, got, testCase.want)
+		}
+	}
+
+	appName := "r26-audit"
+	limit := MaxClientPayloadSize(appName)
+	payload := bytes.Repeat([]byte{0x5a}, limit)
+	frame := encodeClient(t, M.ParseSocksaddr("1.1.1.1:1"), M.ParseSocksaddr("2.2.2.2:2"), appName, payload)
+	reader := frameReader{reader: bytes.NewReader(frame)}
+	_, _, decoded, err := reader.ReadClientFrame()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Len() != limit {
+		t.Fatalf("limit payload decoded to %d bytes", decoded.Len())
+	}
+	decoded.Release()
+
+	buffer := buf.NewSize(ClientFrameHeadroom(appName) + limit + 1)
+	buffer.Advance(ClientFrameHeadroom(appName))
+	buffer.Extend(limit + 1)
+	if err = EncodeClientFrame(buffer, M.Socksaddr{}, M.ParseSocksaddr("1.1.1.1:1"), appName); err != errFrameTooLarge {
+		t.Fatalf("payload above the official endpoint bound: %v", err)
+	}
+	buffer.Release()
 }
 
 // The wire format marks IPv4 by 12 leading zero bytes, so an IPv6 address in

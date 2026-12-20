@@ -329,13 +329,13 @@ func TestUDPSessionQueuedBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	destination := udpDestinations(1)[0]
-	payload := make([]byte, MaxPayloadSize)
+	payload := make([]byte, MaxClientPayloadSize("sing-box-test"))
 	for i := 0; i < 8; i++ {
 		writeDatagram(t, packetConn, payload, destination)
 	}
 	// Three datagrams fit the 200000-byte stream limit; the fourth would cross
 	// it and is dropped.
-	wantQueued := 3 * MaxPayloadSize
+	wantQueued := 3 * len(payload)
 	stats := waitForUDPStats(t, server.service, "the stream byte limit", func(stats UDPStats) bool {
 		return stats.QueuedBytes == wantQueued && stats.DroppedDatagrams > 0
 	})
@@ -379,7 +379,7 @@ func TestUDPServiceQueuedBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload := make([]byte, MaxPayloadSize)
+	payload := make([]byte, MaxClientPayloadSize("sing-box-test"))
 	for i := 0; i < 3; i++ {
 		writeDatagram(t, firstConn, payload, udpDestinations(1)[0])
 	}
@@ -387,7 +387,7 @@ func TestUDPServiceQueuedBytes(t *testing.T) {
 		writeDatagram(t, secondConn, payload, M.SocksaddrFrom(netip.MustParseAddr("127.0.0.2"), 20000))
 	}
 	// At most four 64 KiB datagrams fit the 300000-byte service budget.
-	wantQueued := 4 * MaxPayloadSize
+	wantQueued := 4 * len(payload)
 	waitForUDPStats(t, server.service, "the service byte limit", func(stats UDPStats) bool {
 		return stats.QueuedBytes == wantQueued && stats.DroppedDatagrams > 0
 	})
