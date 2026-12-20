@@ -2939,22 +2939,22 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-anytls",
       "branch": "main",
-      "tip": "f4dbfa2de5bce1dd20839e74a8148e157c74749e",
-      "pin": "f4dbfa2de5bc",
+      "tip": "71fe2dcbcf16722ac7a30ee0e2001ef948ac6259",
+      "pin": "71fe2dcbcf16",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-21",
-      "note": "2026-12-21 round23 follow-up independently re-reviewed PASS consume: sing-anytls main tip f4dbfa2de5bc, pin v0.0.0-20261220165648-f4dbfa2de5bc (no-reuse stream IDs, directional deadlines, explicit padding errors)."
+      "note": "2026-12-21 round25b independently reviewed PASS consume: sing-anytls main tip 71fe2dcbcf16, pin v0.0.0-20261220192832-71fe2dcbcf16 (idleExpiryState single-RLock atomic snapshot removes stale-T0 cleanup window)."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/mieru",
       "branch": "main",
-      "tip": "77a082fe931bfaa18899ab7ba70f618aff7ef4d1",
-      "pin": "77a082fe931b",
+      "tip": "9259d249a060cb808451c25c0fcbbb2f8f58c1ae",
+      "pin": "9259d249a060",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-21",
-      "note": "2026-12-21 round24 independently reviewed PASS consume: mieru main tip 77a082fe931b, pin v3.39.1-0.20261220173108-77a082fe931b (int32 serial arithmetic and sequence-window boundaries across ARQ send/receive/ACK/remote-close wrap)."
+      "note": "2026-12-21 round25b consume: mieru main tip 9259d249a060, pin v3.39.1-0.20261220191619-9259d249a060 (parent 77a082fe; test-only M05 closure, production unchanged)."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/cronet-go",

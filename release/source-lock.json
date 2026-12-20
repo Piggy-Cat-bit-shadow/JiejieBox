@@ -91,15 +91,15 @@
     },
     {
       "module": "github.com/sagernet/sing-anytls",
-      "pinned": "f4dbfa2de5bc",
+      "pinned": "71fe2dcbcf16",
       "target": "github.com/Piggy-Cat-bit-shadow/sing-anytls",
-      "version": "v0.0.0-20261220165648-f4dbfa2de5bc"
+      "version": "v0.0.0-20261220192832-71fe2dcbcf16"
     },
     {
       "module": "github.com/enfein/mieru/v3",
-      "pinned": "77a082fe931b",
+      "pinned": "9259d249a060",
       "target": "github.com/Piggy-Cat-bit-shadow/mieru/v3",
-      "version": "v3.39.1-0.20261220173108-77a082fe931b"
+      "version": "v3.39.1-0.20261220191619-9259d249a060"
     },
     {
       "module": "github.com/sagernet/cronet-go",
