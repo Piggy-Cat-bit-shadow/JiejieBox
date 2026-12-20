@@ -16,6 +16,12 @@ import (
 )
 
 // newCronetDNSResolver bridges Chromium's host resolver into this process's DNS policy.
+// Its router is required: NewOutbound rejects a context without the real Box
+// adapter.DNSRouter before calling it. That prerequisite is not a bare-build
+// compatibility option. Pinned cronet-go's NewNaiveClient also rejects a nil
+// DNSResolver, so returning nil here would merely move the failure to a generic
+// downstream error. If some future caller reaches this helper without a router,
+// it gets a fail-closed SERVFAIL callback rather than nil or a host resolver.
 //
 // # Why the exchange, and not Chromium's own resolver
 //
@@ -39,9 +45,14 @@ import (
 // with a timeout invented here.
 func newCronetDNSResolver(dnsRouter adapter.DNSRouter, resolveDialer dialer.ResolveDialer, logger logger.ContextLogger) cronet.DNSResolverFunc {
 	if dnsRouter == nil {
-		// No DNS router in the box context (a bare test build): Chromium's resolver keeps its
-		// previous behaviour rather than this bridge inventing a policy.
-		return nil
+		// Defensive only: NewOutbound has already returned a construction error.
+		// Keep the native boundary total and policy-safe for any other caller.
+		return func(_ context.Context, request *mDNS.Msg) *mDNS.Msg {
+			if request == nil {
+				return nil
+			}
+			return dns.FixedResponseStatus(request, mDNS.RcodeServerFailure)
+		}
 	}
 	return func(dnsContext context.Context, request *mDNS.Msg) *mDNS.Msg {
 		if request == nil {

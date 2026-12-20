@@ -141,6 +141,17 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		serverName = serverAddress.AddrString()
 	}
 
+	// A Naive outbound's Chromium DNS callback must route every query through
+	// this process's policy. The pinned cronet-go constructor requires a
+	// non-nil DNSResolver, so there is no working bare-construction path:
+	// fail here, before any dialer or native client is built, and name the
+	// prerequisite instead of exposing cronet-go's generic error later.
+	dnsRouter := service.FromContext[adapter.DNSRouter](ctx)
+	if dnsRouter == nil {
+		return nil, E.New("naive outbound requires the DNS router of a running Box; ",
+			"adapter.DNSRouter is absent from the constructor context")
+	}
+
 	outboundDialer, err := dialer.NewWithOptions(dialer.Options{
 		Context:          ctx,
 		Options:          options.DialerOptions,
@@ -198,7 +209,6 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	// The ResolveDialer capability is captured above, before the wrap: the wrapper is a plain
 	// N.Dialer and would hide it.
 	creationDialer := newNativeCreationDialer(outboundDialer, resourceguard.FromContext(ctx), serverAddress.String())
-	dnsRouter := service.FromContext[adapter.DNSRouter](ctx)
 	dnsResolver := newCronetDNSResolver(dnsRouter, resolveDialerForQueryOptions, logger)
 
 	var echEnabled bool

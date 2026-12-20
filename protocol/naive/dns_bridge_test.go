@@ -86,10 +86,19 @@ func bridgeTestQuery(t *testing.T) *mDNS.Msg {
 	return message
 }
 
-// TestDNSBridgeWithoutARouterIsAbsent pins the bare-build behaviour: no policy, no bridge.
-func TestDNSBridgeWithoutARouterIsAbsent(t *testing.T) {
+// TestDNSBridgeWithoutARouterFailsClosed pins the defensive callback contract.
+// The construction prerequisite itself is enforced (and diagnosed) by
+// NewOutbound; this helper must still never hand pinned cronet a nil resolver
+// or fall through to the host's DNS policy.
+func TestDNSBridgeWithoutARouterFailsClosed(t *testing.T) {
 	resolver := newCronetDNSResolver(nil, &bridgeTestDialer{}, logger.NOP())
-	require.Nil(t, resolver, "a build without a DNS router must not install a bridge")
+	require.NotNil(t, resolver, "a missing router must never produce a nil native callback")
+	query := bridgeTestQuery(t)
+	response := resolver(context.Background(), query)
+	require.NotNil(t, response)
+	require.Equal(t, mDNS.RcodeServerFailure, response.Rcode)
+	require.Equal(t, query.Id, response.Id)
+	require.Nil(t, resolver(context.Background(), nil), "the native boundary still ignores a nil question")
 }
 
 // TestDNSBridgeAnswersFailuresWithSERVFAIL is the failing/slow exchange contract: the native

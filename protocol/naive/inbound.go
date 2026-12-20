@@ -43,6 +43,13 @@ var (
 	// sets this flag in its init; the stub leaves it false.
 	HTTP3ListenerAvailable bool
 	WrapError              func(error) error
+	// takeOverHTTP3Conn is installed by the with_quic build. HTTP/3's
+	// ResponseWriter exposes the underlying stream only through http3.HTTPStreamer,
+	// so the adapter lives in a build-tagged file and keeps quic-go out of the
+	// TCP-only build. It takes ownership of the stream's two directions, which
+	// is what lets the route layer send a response FIN without cancelling the
+	// still-active request direction.
+	takeOverHTTP3Conn func(writer http.ResponseWriter, remoteAddress net.Addr, paddingEnabled bool) (net.Conn, bool)
 )
 
 func RegisterInbound(registry *inbound.Registry) {
@@ -715,6 +722,13 @@ func (n *Inbound) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	// the helper is unsafe here.
 	source := M.ParseSocksaddr(request.RemoteAddr).Unwrap()
 
+	if takeOverHTTP3Conn != nil {
+		if conn, isHTTP3 := takeOverHTTP3Conn(writer, source, usePadding); isHTTP3 {
+			n.newConnection(ctx, true, false, conn, userName, source, destination)
+			return
+		}
+	}
+
 	if hijacker, isHijacker := writer.(http.Hijacker); isHijacker {
 		conn, bufferedReadWriter, err := hijacker.Hijack()
 		if err != nil {
@@ -764,12 +778,15 @@ func (n *Inbound) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		// header. A plain HTTP CONNECT client that happened to send Padding (or a
 		// proxy that forwards headers verbatim) would be desynchronised from its
 		// first byte.
-		n.newConnection(ctx, false, &naiveConn{
+		n.newConnection(ctx, false, false, &naiveConn{
 			Conn:        conn,
 			paddingConn: paddingConn{enabled: false},
 		}, userName, source, destination)
 	} else {
-		n.newConnection(ctx, true, &naiveH2Conn{
+		// net/http's HTTP/2 ResponseWriter has no supported response-only FIN
+		// before the handler returns. This path deliberately retains the
+		// known full-close limitation; HTTP/3 takes the stream above instead.
+		n.newConnection(ctx, true, true, &naiveH2Conn{
 			reader: request.Body,
 			writer: writer,
 			// A ResponseController, not the http.Flusher interface: Flush must
@@ -855,7 +872,7 @@ func (n *Inbound) serveMasquerade(ctx context.Context, writer http.ResponseWrite
 	n.masquerade.ServeHTTP(writer, request)
 }
 
-func (n *Inbound) newConnection(ctx context.Context, waitForClose bool, conn net.Conn, userName string, source M.Socksaddr, destination M.Socksaddr) {
+func (n *Inbound) newConnection(ctx context.Context, waitForClose bool, wrapHTTP2 bool, conn net.Conn, userName string, source M.Socksaddr, destination M.Socksaddr) {
 	if userName != "" {
 		n.logger.InfoContext(ctx, "[", userName, "] inbound connection from ", source)
 		n.logger.InfoContext(ctx, "[", userName, "] inbound connection to ", destination)
@@ -877,12 +894,19 @@ func (n *Inbound) newConnection(ctx context.Context, waitForClose bool, conn net
 		n.router.RouteConnectionEx(ctx, conn, metadata, nil)
 	} else {
 		done := make(chan struct{})
-		wrapper := v2rayhttp.NewHTTP2Wrapper(conn)
-		n.router.RouteConnectionEx(ctx, wrapper, metadata, N.OnceClose(func(it error) {
+		routeConn := conn
+		var wrapper *v2rayhttp.HTTP2ConnWrapper
+		if wrapHTTP2 {
+			wrapper = v2rayhttp.NewHTTP2Wrapper(conn)
+			routeConn = wrapper
+		}
+		n.router.RouteConnectionEx(ctx, routeConn, metadata, N.OnceClose(func(it error) {
 			close(done)
 		}))
 		<-done
-		wrapper.CloseWrapper()
+		if wrapper != nil {
+			wrapper.CloseWrapper()
+		}
 	}
 }
 
