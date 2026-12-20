@@ -8,22 +8,23 @@
 |---|---|
 | 版本 | `release/JIEJIE_VERSION` = `0.1.65`，`release/source-lock.json` 的 `release_version` 同值 |
 | 发布身份 | **`v0.1.65` 已公开**：annotated tag `7e1732791e8f7c649a5fbb6aeba5f8e4640b9856` → 剥离 `569dcc2f187355c4b4672907f7267d04d65b7020`；发布时间 2026-12-16T19:08:19Z，11 项附件、无 DMG、`SHA256SUMS` 1,035 B；正文经 Codex 起草后由用户重写并回填（4 仓 38 口径）；回读 `gh release view v0.1.65 --json assets,publishedAt,body` |
-| pin 来源 | `release/source-lock.json`：`go_modules` 12 条 + `clients` 3 条 = **15 条**；`nested` 的 `clients/desktop/dashboard` 单列在下表之后 |
+| pin 来源 | `release/source-lock.json`：`go_modules` 13 条 + `clients` 3 条 = **16 条**；`nested` 的 `clients/desktop/dashboard` 单列在下表之后 |
 | 校准范围 | 2026-12-16 任务范围：iPhone 自签配置导入（副本模式/沙盒暂存/安全读取）、Hako UI 接线与全面审计修复、三轮 Codex 复审修复（测速连接代次、展开身份与确认回退、暂存退出/保存/换选清理）、Android 客户端 0.1.65/753 锁与双 ABI AAR 绑定；10 个 Go pin 与 0.1.64 相同；Apple pin `7931887adec1`，Android pin `f58052134250`（0.1.65/753）；168 行内容完整性仍为 `CONTENT-COMPLETE=NO` |
 | 知识库目标 | 内核 `0.1.65` 发布树与 `testing` 当前消费；客户端消费以本表与 `release/source-lock.json` 为准；真机 `IOS-FI-01`/`IOS-FI-04` 保持 `NEEDS_DEVICE` |
 
-### 0.1.65 依赖 pin（15 条）
+### 0.1.65 依赖 pin（16 条）
 
 | 模块 | pin | 说明 |
 |---|---|---|
 | `github.com/sagernet/sing` | `c9c5041cf36b` | 2026-12-21 round26 消费：pin `v0.9.6-0.20261220203235-c9c5041cf36b`（Windows/POSIX zero-length UDP datagram 交付、syscall read-waiter ownership/deadline/Close 修复） |
 | `github.com/sagernet/sing-tun` | `712e493bd4f2` | 2026-12-21 round25 final TUN audit：pin `v0.9.7-0.20261220192208-712e493bd4f2`（f5b9 + four merged fix groups + nft wrapper + shrink-test fix；Windows/WSL target、race、netns、vet/build 全通过） |
-| `github.com/sagernet/sing-quic` | `1de6b458bc73` | 2026-12-21 round26 消费：pin `v0.7.2-0.20261220200540-1de6b458bc73`（TUIC 0-RTT/exporter、三协议 half-close、乱序 fragment 路由、Gecko buffering、Brutal cwnd 修复） |
+| `github.com/sagernet/sing-quic` | `aded273aa220` | 2026-12-21 round27 独立复核 PASS：pin `v0.7.2-0.20261220220550-aded273aa220`（per-session/per-QUIC-conn udpDefragger fragment capacity、10s TTL、TUIC pending orphan 预算与 release/eviction） |
 | `github.com/sagernet/quic-go` | `f3bd87da0d70` | 2026-12-21 round26 消费：pin `v0.61.1-0.20261220191656-f3bd87da0d70`（DialAddrEarly/session 0-RTT token store、expiry/cleanup/per-origin 边界） |
 | `github.com/metacubex/utls` | `c6684e030883` | 2026-12-21 round23 独立复核 PASS：pin `v1.8.8-0.20261220160810-c6684e030883`（LRU nil guard、cookie-only HRR coverage；实际消费的 uTLS module path） |
 | `github.com/sagernet/wireguard-go` | `20c14314dacf` | 2026-12-21 round26 消费：pin `v0.8.0-awg.4.0.20261220201525-20c14314dacf`（AWG3.1 random_trailers/hybrid handshake 候选先全 unmask 再按 MAC1 边界判定；policy controlled） |
 | `github.com/sagernet/sing-anytls` | `71fe2dcbcf16` | 2026-12-21 round25b 独立复核 PASS：pin `v0.0.0-20261220192832-71fe2dcbcf16`（idleExpiryState 单 RLock 原子 snapshot，消除 stale-T0 cleanup window；保留 no-reuse/deadline/padding 语义） |
 | `github.com/sagernet/sing-shadowsocks` | `22b76cd75792` | 2026-12-21 round26 新 fork 消费（dev）：pin `v0.2.9-0.20261220201244-22b76cd75792`（replayFilter check-add 移至完整头部认证之后，阻止未认证 salt 污染） |
+| `github.com/sagernet/sing-shadowsocks2` | `0683bfcbab71` | 2026-12-21 round27 新 fork 消费（branch `r27-fix`）：pin `v0.0.0-20261220220941-0683bfcbab71`（基于实际上游 46f0d2 的干净发布分支；ShadowStream plaintext 拷贝、shadowio 锁、2022 server-session/readResponse 修复） |
 | `github.com/sagernet/sing-vmess` | `0fd6b4954fb2` | 2026-12-21 round26 新 fork 消费（dev）：pin `v0.2.9-0.20261220202826-0fd6b4954fb2`（VLESS Vision 短分片头缓存、VMess AEAD/legacy 短读、AEAD nonce 65537 耗尽拒绝） |
 | `github.com/enfein/mieru/v3` | `834596bf16f7` | 2026-12-21 round26 消费：pin `v3.39.1-0.20261220203228-834596bf16f7`（默认禁用 UDP，显式 AllowInsecureLegacyPacketNonce opt-in + capability gate，kernel SDK 所需） |
 | `github.com/sagernet/cronet-go` | `42b76a07535c` | 2026-12-20 受控五目标新代 Round13（workflow_dispatch run 50623688057，publish success；go head 01801c0821fb，build/lib commit 42b76a07535c）：root `v0.0.1-143.0.7499.109-2.0.20261220124337-42b76a07535c`；android_arm64/android_amd64/windows_amd64/darwin_arm64/ios_arm64 五个 lib 同代 `v0.0.0-20261220124337-42b76a07535c`；其余 24 lib 仍 956013155a1e（source-lock module_shas 记录；require 仍为 all 所点 05d39c3f300a，内核 replace 保持 956013155a1e） |

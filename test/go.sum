@@ -80,10 +80,12 @@ github.com/Piggy-Cat-bit-shadow/sing v0.9.6-0.20261220203235-c9c5041cf36b h1:KcI
 github.com/Piggy-Cat-bit-shadow/sing v0.9.6-0.20261220203235-c9c5041cf36b/go.mod h1:K3Owt3xPhHugvlnlPPxZJ/exXdaJfEPOTNorGk4AXjo=
 github.com/Piggy-Cat-bit-shadow/sing-anytls v0.0.0-20261220192832-71fe2dcbcf16 h1:mb3TWQm8GrJowSfP0vP9Ll4AxlBSqGGFoKpATByT7BM=
 github.com/Piggy-Cat-bit-shadow/sing-anytls v0.0.0-20261220192832-71fe2dcbcf16/go.mod h1:ZjH8X9awKp6xdfgbJJZXH76Q0RNbDxxV/fgkXvt083o=
-github.com/Piggy-Cat-bit-shadow/sing-quic v0.7.2-0.20261220200540-1de6b458bc73 h1:QV3h6W2K4vz0W17Lrj0bVsIT+yZq5yfxEuO7MZohxTQ=
-github.com/Piggy-Cat-bit-shadow/sing-quic v0.7.2-0.20261220200540-1de6b458bc73/go.mod h1:+qiU6WcGt0ay08T1yAedt/VRoPXJJZMMi8sNS17DUiE=
+github.com/Piggy-Cat-bit-shadow/sing-quic v0.7.2-0.20261220220550-aded273aa220 h1:o5OziXTnDtJZfPEnfWzzUi5Xq99Pz9HpCn98k9P2Oqk=
+github.com/Piggy-Cat-bit-shadow/sing-quic v0.7.2-0.20261220220550-aded273aa220/go.mod h1:+qiU6WcGt0ay08T1yAedt/VRoPXJJZMMi8sNS17DUiE=
 github.com/Piggy-Cat-bit-shadow/sing-shadowsocks v0.2.9-0.20261220201244-22b76cd75792 h1:fLmXDrDuzlgr59PjLQXLxiFEytrXiDSODHjXAz7tF5E=
 github.com/Piggy-Cat-bit-shadow/sing-shadowsocks v0.2.9-0.20261220201244-22b76cd75792/go.mod h1:lo7TWEMDcN5/h5B8S0ew+r78ZODn6SwVaFhvB6H+PTI=
+github.com/Piggy-Cat-bit-shadow/sing-shadowsocks2 v0.0.0-20261220220941-0683bfcbab71 h1:748v+9X6TEF+0MDEGPHIBYtPfTDPte61zN4AWTwI5Y4=
+github.com/Piggy-Cat-bit-shadow/sing-shadowsocks2 v0.0.0-20261220220941-0683bfcbab71/go.mod h1:RnXS0lExcDAovvDeniJ4IKa2IuChrdipolPYWBv9hWQ=
 github.com/Piggy-Cat-bit-shadow/sing-tun v0.9.7-0.20261220192208-712e493bd4f2 h1:cSL8jVhr4vERzEsmKHBwYO1+mdPOVWdo95xFbrfe7DY=
 github.com/Piggy-Cat-bit-shadow/sing-tun v0.9.7-0.20261220192208-712e493bd4f2/go.mod h1:4zbFh2PyjeJikVCvcjdOC+wL71Jg6Kw+z5OKrLRdfOk=
 github.com/Piggy-Cat-bit-shadow/sing-vmess v0.2.9-0.20261220202826-0fd6b4954fb2 h1:SVkDOMfhefUIA3TUVzGGk9I+m2sCiR2eoHfWhk22YaQ=
@@ -362,8 +364,6 @@ github.com/sagernet/sing-openconnect v0.1.1-0.20261217090410-af1e0fb9e9c7 h1:piB
 github.com/sagernet/sing-openconnect v0.1.1-0.20261217090410-af1e0fb9e9c7/go.mod h1:ReTIMbOo8OZs50vtemGpY/nh0K/77YAoHJVqHWC9Fbc=
 github.com/sagernet/sing-openvpn v0.1.1-0.20261217042010-ab47cee6201b h1:S6yhat9RqbOV7oWQyq22BpRbmlLMc4WyeMu1fKwK+Eo=
 github.com/sagernet/sing-openvpn v0.1.1-0.20261217042010-ab47cee6201b/go.mod h1:fFI1S197VpSyYCjdjzrOv2JT3j3tLfUGEabYrHKzd1U=
-github.com/sagernet/sing-shadowsocks2 v0.2.2-0.20261130040933-46f0d2cda3d6 h1:tsAY2wJFtiHSz43b/xomPtZ1C0EIRWPyz40ihbVkBts=
-github.com/sagernet/sing-shadowsocks2 v0.2.2-0.20261130040933-46f0d2cda3d6/go.mod h1:RnXS0lExcDAovvDeniJ4IKa2IuChrdipolPYWBv9hWQ=
 github.com/sagernet/sing-shadowtls v0.2.2-0.20261130041900-48a23e99c5db h1:dnRMVU7O6mcCe+NG7mQ2qefFfGrJ6XPkALBgKZpGcKg=
 github.com/sagernet/sing-shadowtls v0.2.2-0.20261130041900-48a23e99c5db/go.mod h1:WyztWlXzZUKSu8uXVRfXTo4vgK2Jvpe5X6+sWRmUZrI=
 github.com/sagernet/sing-snell v0.0.0-20261130040758-408285b2f496 h1:ZUGbEh1Kvhsv9rwc7usnGFClhcyn3irbP7/13yJa1k4=

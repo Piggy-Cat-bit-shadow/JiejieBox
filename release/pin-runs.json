@@ -2899,12 +2899,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
       "branch": "main",
-      "tip": "1de6b458bc739cb0a6c9ee360b371950c362926b",
-      "pin": "1de6b458bc73",
+      "tip": "aded273aa22074e8da978535795d9a235b8343b8",
+      "pin": "aded273aa220",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-21",
-      "note": "2026-12-21 round26 consume: sing-quic main tip 1de6b458bc73, pin v0.7.2-0.20261220200540-1de6b458bc73 (TUIC 0-RTT/half-close, fragment routing, Gecko buffering, Brutal cwnd fixes)."
+      "note": "2026-12-21 round27 independently reviewed PASS consume: sing-quic main tip aded273aa220, pin v0.7.2-0.20261220220550-aded273aa220 (fragment capacity/orphan TTL budgets: session 256KiB/1024 fragments/64 entries, per-QUIC-conn 2MiB/4096/512, TUIC pending orphan budgets)."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/quic-go",
@@ -2955,6 +2955,16 @@
       "policy": "update",
       "observed_at": "2026-12-21",
       "note": "2026-12-21 round26 new fork consume: sing-shadowsocks dev tip 22b76cd75792, pin v0.2.9-0.20261220201244-22b76cd75792 (replayFilter check-add after full header authentication to prevent salt poisoning)."
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/sing-shadowsocks2",
+      "branch": "r27-fix",
+      "tip": "0683bfcbab713ebe537c1ddb25d931ab952e6aef",
+      "pin": "0683bfcbab71",
+      "relation": "identical",
+      "policy": "update",
+      "observed_at": "2026-12-21",
+      "note": "2026-12-21 round27 new fork consume: sing-shadowsocks2 r27-fix tip 0683bfcbab71, pin v0.0.0-20261220220941-0683bfcbab71 (clean patch vs actual upstream 46f0d2cda3d6; ShadowStream/ shadowio lock and 2022 server-session/readResponse fixes)."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-vmess",

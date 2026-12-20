@@ -67,9 +67,9 @@
     },
     {
       "module": "github.com/sagernet/sing-quic",
-      "pinned": "1de6b458bc73",
+      "pinned": "aded273aa220",
       "target": "github.com/Piggy-Cat-bit-shadow/sing-quic",
-      "version": "v0.7.2-0.20261220200540-1de6b458bc73"
+      "version": "v0.7.2-0.20261220220550-aded273aa220"
     },
     {
       "module": "github.com/sagernet/quic-go",
@@ -100,6 +100,12 @@
       "pinned": "22b76cd75792",
       "target": "github.com/Piggy-Cat-bit-shadow/sing-shadowsocks",
       "version": "v0.2.9-0.20261220201244-22b76cd75792"
+    },
+    {
+      "module": "github.com/sagernet/sing-shadowsocks2",
+      "pinned": "0683bfcbab71",
+      "target": "github.com/Piggy-Cat-bit-shadow/sing-shadowsocks2",
+      "version": "v0.0.0-20261220220941-0683bfcbab71"
     },
     {
       "module": "github.com/sagernet/sing-vmess",
