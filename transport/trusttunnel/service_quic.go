@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"sync/atomic"
 
 	"github.com/sagernet/quic-go"
 	"github.com/sagernet/quic-go/http3"
@@ -30,6 +31,16 @@ type http3HalfCloseWriter struct {
 
 	access sync.Mutex
 	stream *http3.Stream
+	// halfClosed is the request-scoped signal set before the response FIN. quic-go cancels the
+	// HTTP/3 request context as a side effect of closing this stream's send side; the tunnel's
+	// context must not treat that expected cancellation as a peer reset.
+	halfClosed *atomic.Bool
+}
+
+func (w *http3HalfCloseWriter) setTunnelHalfClosed(halfClosed *atomic.Bool) {
+	w.access.Lock()
+	w.halfClosed = halfClosed
+	w.access.Unlock()
 }
 
 // ensureStreamLocked flushes the response headers and takes over the stream. HTTPStream panics once
@@ -83,6 +94,9 @@ func (w *http3HalfCloseWriter) CloseWrite() error {
 	w.ensureStreamLocked()
 	if w.stream == nil {
 		return net.ErrClosed
+	}
+	if w.halfClosed != nil {
+		w.halfClosed.Store(true)
 	}
 	return w.stream.Close()
 }

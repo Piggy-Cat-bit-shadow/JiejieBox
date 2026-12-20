@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sagernet/sing/common"
@@ -279,7 +280,8 @@ func writeErrorResponse(writer http.ResponseWriter, statusCode int) {
 
 // ServeHTTP handles one request of an HTTP/2 or HTTP/3 session.
 func (s *Service) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
-	ctx := tunnelContext(request)
+	ctx, halfClosed, releaseTunnelContext := tunnelContext(request)
+	defer releaseTunnelContext()
 	source := M.ParseSocksaddr(request.RemoteAddr).Unwrap()
 	if request.Method != http.MethodConnect {
 		// A browser or a scanner sees a web server with nothing on it.
@@ -321,6 +323,11 @@ func (s *Service) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		source:      source,
 		destination: destination,
 		done:        make(chan struct{}),
+	}
+	if halfClosed != nil {
+		if signaler, isSignaler := conn.writer.(interface{ setTunnelHalfClosed(*atomic.Bool) }); isSignaler {
+			signaler.setTunnelHalfClosed(halfClosed)
+		}
 	}
 	if localAddr, loaded := ctx.Value(http.LocalAddrContextKey).(net.Addr); loaded {
 		conn.local = M.SocksaddrFromNet(localAddr).Unwrap()
@@ -374,16 +381,31 @@ var wrapResponseWriter = func(writer http.ResponseWriter) http.ResponseWriter {
 // HTTP/2's request context already has the right lifetime (it is canceled by the stream's reset or
 // the connection's close, not by a response FIN). A QUIC stream's context is canceled when its
 // write side closes, which the response half-close does on purpose, so the HTTP/3 carrier stores
-// the connection-lifetime context here and the tunnel keeps reading after its own FIN.
+// the connection-lifetime context here. The returned context is derived from that connection
+// context, with a cancellation copied from the request context until the response half-closes:
+// before the half-close a request-context cancellation is a peer reset; after it the cancellation is
+// our own FIN and must not end the tunnel. A reset after the half-close is observed by the body read.
 type tunnelContextKey struct{}
 
-// tunnelContext returns the context that bounds the CONNECT tunnel. The stream's own reset must
-// still end it; the response half-close must not.
-func tunnelContext(request *http.Request) context.Context {
-	if carrierContext, loaded := request.Context().Value(tunnelContextKey{}).(context.Context); loaded {
-		return carrierContext
+// tunnelContext returns the context that bounds the CONNECT tunnel, the per-request flag the HTTP/3
+// response half-close sets, and the cleanup. The stream's own reset must end it; the response
+// half-close must not.
+func tunnelContext(request *http.Request) (context.Context, *atomic.Bool, func()) {
+	carrierContext, loaded := request.Context().Value(tunnelContextKey{}).(context.Context)
+	if !loaded {
+		return request.Context(), nil, func() {}
 	}
-	return request.Context()
+	ctx, cancel := context.WithCancel(carrierContext)
+	halfClosed := new(atomic.Bool)
+	stop := context.AfterFunc(request.Context(), func() {
+		if !halfClosed.Load() {
+			cancel()
+		}
+	})
+	return ctx, halfClosed, func() {
+		stop()
+		cancel()
+	}
 }
 
 // ServerConn is a TCP CONNECT stream on the server side. The answer to the
