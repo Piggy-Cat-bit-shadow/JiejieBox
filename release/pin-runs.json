@@ -2889,12 +2889,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
-      "tip": "f5b9c5aaee9e6747a420e90dae436d96b79eb054",
-      "pin": "f5b9c5aaee9e",
+      "tip": "712e493bd4f2bef22dbb0e553908df48134d0809",
+      "pin": "712e493bd4f2",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-20",
-      "note": "2026-12-20 round9/10 audited core dependency consume: sing-tun dev tip f5b9c5aaee9e, pin v0.9.7-0.20261220104754-f5b9c5aaee9e."
+      "observed_at": "2026-12-21",
+      "note": "2026-12-21 round25 final TUN audit independently validated consume: sing-tun dev tip 712e493bd4f2, pin v0.9.7-0.20261220192208-712e493bd4f2 (merged four fix groups + nft wrapper + shrink-test fix)."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",

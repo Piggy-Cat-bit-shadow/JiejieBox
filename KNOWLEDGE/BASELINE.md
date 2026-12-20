@@ -17,7 +17,7 @@
 | 模块 | pin | 说明 |
 |---|---|---|
 | `github.com/sagernet/sing` | `e7217e0efd33` | 2026-12-21 round25 最终复核 PASS 消费：pin `v0.9.6-0.20261220192524-e7217e0efd33`（atop 50bb；common/rw、HTTP Upgrade defer、canonical packet_reader short-buffer 整包重试、ChunkReader n==0 guard） |
-| `github.com/sagernet/sing-tun` | `f5b9c5aaee9e` | 2026-12-20 round9/10 审计依赖消费：pin `v0.9.7-0.20261220104754-f5b9c5aaee9e`（含 A01–A10 及 B01–B07 scoped 修复；B08/物理平台分面开放） |
+| `github.com/sagernet/sing-tun` | `712e493bd4f2` | 2026-12-21 round25 final TUN audit：pin `v0.9.7-0.20261220192208-712e493bd4f2`（f5b9 + four merged fix groups + nft wrapper + shrink-test fix；Windows/WSL target、race、netns、vet/build 全通过） |
 | `github.com/sagernet/sing-quic` | `a3d8bd34599c` | 2026-12-21 round23 独立复核 PASS：pin `v0.7.2-0.20261220161008-a3d8bd34599c`（UDP session cleanup、closed-state drain/release、defrag cleanup、read-deadline reset 修复） |
 | `github.com/sagernet/quic-go` | `e86383017d0b` | 2026-12-21 round24 独立复核 PASS：pin `v0.61.1-0.20261220173226-e86383017d0b`（currentFrameIsLast/terminal error 复位、重复 RESET_STREAM_AT lowering 的 pooled frame 释放修正） |
 | `github.com/metacubex/utls` | `c6684e030883` | 2026-12-21 round23 独立复核 PASS：pin `v1.8.8-0.20261220160810-c6684e030883`（LRU nil guard、cookie-only HRR coverage；实际消费的 uTLS module path） |
