@@ -23,7 +23,6 @@ type cancelBlockedPacketConn struct {
 	readDone    chan struct{}
 	closed      chan struct{}
 	closeOnce   sync.Once
-	observed    atomic.Pointer[buf.Buffer]
 }
 
 func newCancelBlockedPacketConn() *cancelBlockedPacketConn {
@@ -35,7 +34,6 @@ func newCancelBlockedPacketConn() *cancelBlockedPacketConn {
 }
 
 func (c *cancelBlockedPacketConn) ReadPacket(buffer *buf.Buffer) (M.Socksaddr, error) {
-	c.observed.Store(buffer)
 	close(c.readStarted)
 	<-c.closed
 	close(c.readDone)
@@ -54,6 +52,20 @@ func (c *cancelBlockedPacketConn) SetWriteDeadline(time.Time) error {
 	return nil
 }
 
+// countingBufAllocator observes a buffer genuinely returned to the pool without
+// reading the released Buffer's fields from another goroutine (which would be a
+// test-side race).
+type countingBufAllocator struct {
+	base buf.Allocator
+	puts atomic.Int32
+}
+
+func (a *countingBufAllocator) Get(size int) []byte { return a.base.Get(size) }
+func (a *countingBufAllocator) Put(data []byte) error {
+	a.puts.Add(1)
+	return a.base.Put(data)
+}
+
 // A cancel arriving while the sniff's extra datagram read is blocked used to
 // return without releasing the packet buffer that read was filling. The buffer
 // was returned to no pool and stayed retained for as long as the read outlived
@@ -70,6 +82,10 @@ func TestPacketSniffCancellationReleasesBlockedReadBuffer(t *testing.T) {
 	defer N.PutPacketBuffer(staged)
 	*staged = N.PacketBuffer{Buffer: first, Destination: M.ParseSocksaddrHostPort("203.0.113.9", 443)}
 
+	allocator := &countingBufAllocator{base: buf.DefaultAllocator}
+	before := allocator.puts.Load()
+	buf.DefaultAllocator = allocator
+	defer func() { buf.DefaultAllocator = allocator.base }()
 	conn := newCancelBlockedPacketConn()
 	metadata := adapter.InboundContext{Destination: M.ParseSocksaddrHostPort("203.0.113.9", 443)}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -103,14 +119,10 @@ func TestPacketSniffCancellationReleasesBlockedReadBuffer(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("closing the cancelled sniff did not release the blocked read")
 	}
-	readBuffer := conn.observed.Load()
-	if readBuffer == nil {
-		t.Fatal("the blocking read received no buffer")
-	}
 	deadline := time.Now().Add(2 * time.Second)
-	for readBuffer.Cap() != 0 {
+	for allocator.puts.Load() == before {
 		if time.Now().After(deadline) {
-			t.Fatalf("the cancelled sniff's read buffer was not released: capacity=%d", readBuffer.Cap())
+			t.Fatal("the cancelled sniff's read buffer was not returned to the buffer allocator")
 		}
 		time.Sleep(time.Millisecond)
 	}
