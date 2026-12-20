@@ -74,14 +74,14 @@
     "branch": "main",
     "commit": "0e5cb6ba01ee9b786448cf6201a75b98db9cef7f",
     "lock": "libbox.lock.properties",
-    "lock_sha256": "aca2bc4744563c9e9c34edd3521fd758fae83eb2fba622cf21edd0ef40bd18e5"
+    "lock_sha256": "713eecf684348cfb880ed9cc2ce83b419cf4a96a060ccb9b2fe1c46faf09e236"
   },
   "build_inputs": {
-    "count": 2926,
-    "digest": "2219d27a4771d1a4418fb04bbd47af18865a0146537fc9aa4d4d19ee8a6e106e",
+    "count": 2931,
+    "digest": "e516b9751e4fab1712c935da8283ba947b475f4b4aa6c7891a635b342d448512",
     "selection": "The pinned release/JIEJIE_VERSION is included: the embedded version is a build input, not a display hint. Everything else follows the fail-closed selection.",
-    "source_count": 2925,
-    "source_digest": "2c267cb8b5b1450e42f3060a21637fb1a7abe5a848963dafef8dec6f428dfb7c"
+    "source_count": 2930,
+    "source_digest": "62ed334c26c8cf53565c760b20e2ef087e16dc8e0d3883ef02bd4fdea1c87ef7"
   },
   "additional_producers": [
     {
@@ -133,11 +133,11 @@
         }
       ],
       "build_inputs": {
-        "count": 2926,
-        "digest": "2219d27a4771d1a4418fb04bbd47af18865a0146537fc9aa4d4d19ee8a6e106e",
+        "count": 2931,
+        "digest": "e516b9751e4fab1712c935da8283ba947b475f4b4aa6c7891a635b342d448512",
         "selection": "The pinned release/JIEJIE_VERSION is included: the embedded version is a build input, not a display hint. Everything else follows the fail-closed selection.",
-        "source_count": 2925,
-        "source_digest": "2c267cb8b5b1450e42f3060a21637fb1a7abe5a848963dafef8dec6f428dfb7c"
+        "source_count": 2930,
+        "source_digest": "62ed334c26c8cf53565c760b20e2ef087e16dc8e0d3883ef02bd4fdea1c87ef7"
       },
       "lock_keys": {
         "coreCommit": "coreCommitX8664",
