@@ -15,9 +15,9 @@ import (
 // TestSharedUnderlayReclaimKeepsLongFlowAndReleasesLastHolder is the real-consumer
 // RES-01/R2-shared connection: two sessions share one physical TCP underlay. After the short
 // session closes, the production Outbound.CloseIdleConnections walk must not disturb the long
-// session on the still-held underlay. After the last session closes the same walk releases the
-// underlay completely (relay live connections zero), and the next demand builds a new underlay
-// that carries bytes again.
+// session on the still-held underlay. After the last client Session finalizes its close, the same
+// walk releases the underlay completely (relay live connections zero), and the next demand builds
+// a new underlay that carries bytes again.
 func TestSharedUnderlayReclaimKeepsLongFlowAndReleasesLastHolder(t *testing.T) {
 	serverPort := freePortForBothTransports(t)
 	inboundInstance, _, _ := startTestInbound(t, inboundOptionsForPort(serverPort, "tcp"))
@@ -41,6 +41,20 @@ func TestSharedUnderlayReclaimKeepsLongFlowAndReleasesLastHolder(t *testing.T) {
 			conn, dialErr := outboundInstance.DialContext(ctx, N.NetworkTCP, destination)
 			require.NoError(t, dialErr)
 			return conn
+		}
+		// The server registry dropping a session is not the same event as the
+		// client Session finalizing its close. A stream client queues the close
+		// request, the output loop writes it and only then calls finalizeClose;
+		// while that is in flight liveSessionCount still calls the session live,
+		// so CloseIdleUnderlays correctly leaves the underlay alone. Keep
+		// asking the production trim walk until the client has finalized and
+		// the SDK can actually seal and close the last-holder underlay.
+		reclaimLastHolder := func() {
+			require.Eventually(t, func() bool {
+				outboundInstance.CloseIdleConnections()
+				return proxy.liveConnections() == 0
+			}, 5*time.Second, 20*time.Millisecond,
+				"CloseIdleConnections did not release the last-holder TCP underlay")
 		}
 		long := dial()
 		readAndWriteEcho(t, long, "long-before")
@@ -76,10 +90,7 @@ func TestSharedUnderlayReclaimKeepsLongFlowAndReleasesLastHolder(t *testing.T) {
 		require.NoError(t, long.Close())
 		require.Eventually(t, func() bool { return inboundInstance.active.count() == 0 },
 			5*time.Second, 20*time.Millisecond, "the last session did not retire")
-		outboundInstance.CloseIdleConnections()
-		require.Eventually(t, func() bool { return proxy.liveConnections() == 0 },
-			5*time.Second, 20*time.Millisecond,
-			"CloseIdleConnections left the last-holder TCP underlay alive: %d live", proxy.liveConnections())
+		reclaimLastHolder()
 
 		// Next demand after the empty-pool release must establish a fresh underlay and carry data.
 		next := dial()
@@ -89,9 +100,7 @@ func TestSharedUnderlayReclaimKeepsLongFlowAndReleasesLastHolder(t *testing.T) {
 		require.NoError(t, next.Close())
 		require.Eventually(t, func() bool { return inboundInstance.active.count() == 0 },
 			5*time.Second, 20*time.Millisecond)
-		outboundInstance.CloseIdleConnections()
-		require.Eventually(t, func() bool { return proxy.liveConnections() == 0 },
-			5*time.Second, 20*time.Millisecond)
+		reclaimLastHolder()
 		require.NoError(t, scope.Close())
 	}
 	require.True(t, shared, "no attempt in %d scenarios placed both sessions on one physical underlay", scenarios)
