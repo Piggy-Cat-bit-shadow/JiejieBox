@@ -69,6 +69,18 @@ type tunnelRequest struct {
 	originAuthorization bool
 }
 
+// successfulTunnelStatus recognizes the successful response range for HTTP/2
+// and HTTP/3 MASQUE requests. RFC 9484 section 4.5 and RFC 9298 section 3.5
+// accept the 2xx range, not only 200. RFC 9297 section 3.2 removes the three
+// 2xx codes that cannot carry a Capsule Protocol response (204/205/206); HTTP
+// status 101 and all non-2xx responses remain the HTTP/1 and refusal forms.
+func successfulTunnelStatus(status int) bool {
+	return status >= 200 && status <= 299 &&
+		status != http.StatusNoContent &&
+		status != http.StatusResetContent &&
+		status != http.StatusPartialContent
+}
+
 // ClientTunnelRequest is the prepared form of one tunnel request. It is an alias of the
 // package-internal tunnelRequest so existing callers and test fixtures keep working.
 type ClientTunnelRequest = tunnelRequest

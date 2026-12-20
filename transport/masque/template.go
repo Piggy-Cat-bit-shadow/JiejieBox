@@ -133,7 +133,11 @@ func (t *Template) Expand() string {
 				result.WriteByte('=')
 				separator = '&'
 			}
-			result.WriteByte('*')
+			// RFC 9484 section 4.6 as corrected by verified erratum 8444: a wildcard
+			// target or ipproto value MUST be percent-encoded. The URI Template
+			// library would encode it because '*' is not a literal in a simple
+			// string expansion; this package writes the expansion directly.
+			result.WriteString("%2A")
 		}
 	}
 	result.WriteString(t.literals[len(t.literals)-1])

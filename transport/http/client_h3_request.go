@@ -526,7 +526,7 @@ func (c *http3ClientImpl) openConnectStreamAttempt(ctx context.Context, request 
 	if err != nil {
 		return fail(E.Cause(err, "read CONNECT response"), true)
 	}
-	if response.StatusCode != http.StatusOK {
+	if !successfulTunnelStatus(response.StatusCode) {
 		// The tunnel was refused. The response body is not a tunnel and is not read: the caller
 		// receives the status error, and the stream is released.
 		return fail(statusError(response), true)
