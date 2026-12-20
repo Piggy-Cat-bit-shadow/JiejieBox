@@ -349,6 +349,17 @@ func (c *chanConnWrapper) Close() error {
 	return err
 }
 
+// CloseWrite forwards the SSH channel's half-close. ssh.Client.Dial returns a *ssh.chanConn whose
+// embedded Channel has CloseWrite, but this wrapper embeds the net.Conn INTERFACE, so without
+// this method the capability disappears behind the wrapper and route.NewConnection can no longer
+// half-close an SSH flow (the peer never receives EOF on its read side).
+func (c *chanConnWrapper) CloseWrite() error {
+	if closeWriter, isCloseWriter := c.Conn.(interface{ CloseWrite() error }); isCloseWriter {
+		return closeWriter.CloseWrite()
+	}
+	return nil
+}
+
 func (c *chanConnWrapper) SetDeadline(t time.Time) error {
 	return os.ErrInvalid
 }
