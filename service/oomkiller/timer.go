@@ -403,7 +403,9 @@ type adaptiveTimer struct {
 	postCloseRequestedParties []*postCloseBatchParty
 	// postCloseFollowUpUsed stores operationIDs that already spent their one late-return
 	// follow-up. It is a set, not one last name: overlapping CloseAll operations have their
-	// own independent at-most-once debt and may resolve out of order.
+	// own independent at-most-once debt and may resolve out of order. A tombstone is kept only
+	// while another live field still names the operation (requested/observed/continuation party
+	// or its bounded late observation); when the last obligation is gone, the ID is forgotten.
 	postCloseFollowUpUsed map[string]struct{}
 	// postCloseLateObservations holds the outstanding batches of FIRST passes that started
 	// while owners were still active. A newer CloseAll request must not erase an older entry:
@@ -611,6 +613,7 @@ func (t *adaptiveTimer) stop() timerState {
 	t.postCloseLateObservations = nil
 	t.postCloseObservedParties = nil
 	t.postCloseResume = nil
+	t.postCloseFollowUpUsed = nil
 	// Anything still queued is discarded before the wait: the service is closing, so starting a
 	// trim or a reset now would be work for a lifecycle that has ended. In-flight work is joined
 	// below.
@@ -709,6 +712,7 @@ func (t *adaptiveTimer) poll() {
 			kept = append(kept, observation)
 		}
 		t.postCloseLateObservations = kept
+		t.prunePostCloseFollowUpUsedLocked()
 	}
 
 	if t.pendingPressureBaseline {
@@ -1252,6 +1256,7 @@ func (t *adaptiveTimer) reclaimLoop(wake <-chan struct{}, stopChannel <-chan str
 		t.access.Lock()
 		t.finishReclaimLocked(request.kind)
 		t.resolvePostCloseDrainCompletionLocked()
+		t.prunePostCloseFollowUpUsedLocked()
 		t.access.Unlock()
 		t.pressureCallbacks.Done()
 	}
@@ -1315,6 +1320,54 @@ func (t *adaptiveTimer) resolvePostCloseDrainCompletionLocked() {
 func (t *adaptiveTimer) followUpUsedLocked(operationID string) bool {
 	_, used := t.postCloseFollowUpUsed[operationID]
 	return used
+}
+
+// prunePostCloseFollowUpUsedLocked forgets tombstones whose operation no longer has a
+// live late-return obligation. The used set is an at-most-once guard, not a permanent
+// operation registry: an ID is needed only while a request, continuation, observed
+// party or bounded late observation can still try to arm its follow-up.
+//
+// Call this only while the executor is settled. While a pass runs, its continuation
+// can still be on that goroutine's stack rather than in a timer field; deleting its
+// tombstone there could permit a second late-return follow-up.
+func (t *adaptiveTimer) prunePostCloseFollowUpUsedLocked() {
+	if len(t.postCloseFollowUpUsed) == 0 || t.postCloseInFlight || t.inFlightReclaim != reclaimNone {
+		return
+	}
+	referenced := make(map[string]struct{})
+	add := func(operationID string) {
+		if operationID != "" {
+			referenced[operationID] = struct{}{}
+		}
+	}
+	addParties := func(parties []*postCloseBatchParty) {
+		for _, party := range parties {
+			if party != nil {
+				add(party.operationID)
+			}
+		}
+	}
+	if t.postCloseRequested {
+		add(t.postCloseRequestedOperationID)
+	}
+	addParties(t.postCloseRequestedParties)
+	addParties(t.postCloseObservedParties)
+	for _, observation := range t.postCloseLateObservations {
+		add(observation.operationID)
+	}
+	if pending := t.pendingReclaim; pending != nil && pending.kind == reclaimPostClose {
+		add(pending.operationID)
+		addParties(pending.copyBatches)
+	}
+	if continuation := t.postCloseResume; continuation != nil {
+		add(continuation.operationID)
+		addParties(continuation.copyBatches)
+	}
+	for operationID := range t.postCloseFollowUpUsed {
+		if _, stillOwed := referenced[operationID]; !stillOwed {
+			delete(t.postCloseFollowUpUsed, operationID)
+		}
+	}
 }
 
 // addPostCloseLateObservation records an unresolved captured batch after some other actual GC
