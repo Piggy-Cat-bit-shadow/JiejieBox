@@ -186,6 +186,10 @@ func (t *http2FallbackTransport) roundTrip(request *http.Request, allowHTTP1Fall
 	// than a panic.
 	cloned, cloneErr := cloneRequestForRetry(request)
 	if cloneErr != nil {
+		// No transport received a request for the HTTP/1.1 leg. The HTTP/2 dial
+		// rejected the ALPN before opening a stream, so the original body was
+		// neither consumed nor closed; RoundTripper still owns it on this error.
+		closeRequestBody(request)
 		return nil, E.Errors(err, cloneErr)
 	}
 	if cloned.Body != request.Body {
