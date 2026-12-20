@@ -72,7 +72,7 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 	loopContext, cancelLoop := context.WithCancel(ctx)
 	clientEndpoint := &ClientEndpoint{
 		endpointBase: endpointBase{
-			Adapter: endpoint.NewAdapterWithDialerOptions(C.TypeIKEv2Client, tag, []string{N.NetworkTCP, N.NetworkUDP, N.NetworkICMP}, options.DialerOptions),
+			Adapter: endpoint.NewAdapterWithDialerOptions(C.TypeIKEv2Client, tag, []string{N.NetworkTCP, N.NetworkUDP, N.NetworkICMP}, options.DialerOptions, options.ServerIsDomain()),
 			router:  router,
 			logger:  logger,
 			system:  options.System,

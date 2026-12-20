@@ -240,7 +240,7 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 		// Declaring it here, where the edge is created, is what re-enables the check that already
 		// exists for every other node: the sort now refuses such a configuration with `circular
 		// outbound dependency`, exactly as it does for a proxy whose `detour` loops.
-		Adapter:           endpoint.NewAdapterWithDialerOptions(C.TypeTailscale, tag, []string{N.NetworkTCP, N.NetworkUDP, N.NetworkICMP}, options.DialerOptions),
+		Adapter:           endpoint.NewAdapterWithDialerOptions(C.TypeTailscale, tag, []string{N.NetworkTCP, N.NetworkUDP, N.NetworkICMP}, options.DialerOptions, true),
 		ctx:               ctx,
 		router:            router,
 		logger:            logger,

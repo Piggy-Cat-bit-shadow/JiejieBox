@@ -279,7 +279,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		return nil, err
 	}
 	naiveOutbound := &Outbound{
-		Adapter:        outbound.NewAdapterWithDialerOptions(C.TypeNaive, tag, nil, options.DialerOptions),
+		Adapter:        outbound.NewAdapterWithDialerOptions(C.TypeNaive, tag, nil, options.DialerOptions, true),
 		ctx:            ctx,
 		logger:         logger,
 		primary:        newEngineHolder(newPrimaryEngineFactory(seedClient, clientOptions)),
@@ -319,7 +319,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	} else {
 		networks = []string{N.NetworkTCP}
 	}
-	naiveOutbound.Adapter = outbound.NewAdapterWithDialerOptions(C.TypeNaive, tag, networks, options.DialerOptions)
+	naiveOutbound.Adapter = outbound.NewAdapterWithDialerOptions(C.TypeNaive, tag, networks, options.DialerOptions, true)
 	return naiveOutbound, nil
 }
 

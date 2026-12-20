@@ -310,7 +310,7 @@ func (s *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		return nil
 	}
 	scope.Add(func() error {
-		return common.Close(s.clientConn)
+		return common.Close(s.takeClientConn())
 	})
 	return nil
 }
@@ -320,12 +320,11 @@ func (s *Outbound) DialContext(ctx context.Context, network string, destination 
 	if err != nil {
 		return nil, err
 	}
-	s.clientAccess.Lock()
-	if s.client == client {
-		s.streams++
-	}
-	s.clientAccess.Unlock()
-	conn, err := client.Dial(network, destination.String())
+	// connect already reserved this stream under clientAccess: it increments the count when it
+	// hands out a live session and seeds it with 1 when it installs a new one. Counting here as
+	// well made every Dial add two and every close release one, so the count could never settle
+	// at zero and an idle session was never retired.
+	conn, err := client.DialContext(ctx, network, destination.String())
 	if err != nil {
 		s.releaseStream(client, false)
 		return nil, err
@@ -348,6 +347,17 @@ func (c *chanConnWrapper) Close() error {
 	err := c.Conn.Close()
 	c.closeOnce.Do(c.onClose)
 	return err
+}
+
+// CloseWrite forwards the SSH channel's half-close. ssh.Client.Dial returns a *ssh.chanConn whose
+// embedded Channel has CloseWrite, but this wrapper embeds the net.Conn INTERFACE, so without
+// this method the capability disappears behind the wrapper and route.NewConnection can no longer
+// half-close an SSH flow (the peer never receives EOF on its read side).
+func (c *chanConnWrapper) CloseWrite() error {
+	if closeWriter, isCloseWriter := c.Conn.(interface{ CloseWrite() error }); isCloseWriter {
+		return closeWriter.CloseWrite()
+	}
+	return nil
 }
 
 func (c *chanConnWrapper) SetDeadline(t time.Time) error {
