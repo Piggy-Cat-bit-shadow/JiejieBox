@@ -29,3 +29,27 @@ func TestR23WriteMessageLengthPrefixMatchesCompressedFrame(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "framed.example.", decoded.Question[0].Name)
 }
+
+// Round 23 review follow-up: a caller may already have Compress=true on the source message.
+// miekg/dns Msg.Len() returns the COMPRESSED size when Compress is true, so using
+// message.Len() to size the fixed buffer makes PackBuffer allocate a fresh slice; the original
+// buffer's body stays zero and the receiver gets an all-zero DNS message. The buffer size must
+// be computed from the uncompressed form regardless of the source message's Compress flag, then
+// the actual packed (possibly compressed) frame length must be written into the prefix.
+func TestR23WriteMessagePrefixMatchesAlreadyCompressedMessage(t *testing.T) {
+	request := new(mDNS.Msg)
+	request.SetQuestion("already-compressed.example.", mDNS.TypeA)
+	response := r23AnswerResponse(request, "192.0.2.10")
+	response.Compress = true
+	var buffer bytes.Buffer
+	require.NoError(t, WriteMessage(&buffer, request.Id, response))
+	frame := buffer.Bytes()
+	require.GreaterOrEqual(t, len(frame), 2)
+	require.Equal(t, len(frame)-2, int(binary.BigEndian.Uint16(frame[:2])))
+	decoded, err := ReadMessage(&buffer)
+	require.NoError(t, err)
+	require.NotEmpty(t, decoded.Question, "the response body must not be zeroes")
+	require.Equal(t, "already-compressed.example.", decoded.Question[0].Name)
+	require.NotEmpty(t, decoded.Answer)
+	require.Equal(t, "192.0.2.10", decoded.Answer[0].(*mDNS.A).A.String())
+}

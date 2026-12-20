@@ -174,7 +174,13 @@ func WriteMessage(writer io.Writer, messageId uint16, message *mDNS.Msg) error {
 	// leave this buffer zeroed. Reserve for the uncompressed length, pack, then write the ACTUAL
 	// compressed length into the prefix. Using the uncompressed length as the prefix made the
 	// receiver wait for bytes a compressed response never writes.
-	buffer := buf.NewSize(3 + message.Len())
+	// Msg.Len() returns the COMPRESSED length when Compress is true, but PackBuffer sizes its
+	// first pass from the UNCOMPRESSED form plus one. Size from a non-compress copy so a caller
+	// whose source message already has Compress=true cannot make PackBuffer allocate elsewhere and
+	// leave this buffer's body zeroed.
+	sizeMessage := message.Copy()
+	sizeMessage.Compress = false
+	buffer := buf.NewSize(3 + sizeMessage.Len())
 	defer buffer.Release()
 	common.Must(binary.Write(buffer, binary.BigEndian, uint16(0)))
 	rawMessage, err := exMessage.PackBuffer(buffer.FreeBytes())
