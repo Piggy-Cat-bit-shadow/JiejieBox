@@ -21,9 +21,12 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/sagernet/sing-box/log"
+	"github.com/sagernet/sing-box/option"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 
@@ -184,4 +187,104 @@ func TestRound22SSHConnectionPreservesHalfClose(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("the SSH reverse direction never reached EOF after CloseWrite")
 	}
+}
+
+func newRound22SSHOutbound(t *testing.T, port uint16, password string) *Outbound {
+	t.Helper()
+	created, err := NewOutbound(context.Background(), nil, log.NewNOPFactory().NewLogger("ssh-round22"), "ssh-round22", option.SSHOutboundOptions{
+		ServerOptions: option.ServerOptions{Server: "127.0.0.1", ServerPort: port},
+		User:          carrierUser,
+		Password:      password,
+	})
+	require.NoError(t, err)
+	outbound := created.(*Outbound)
+	t.Cleanup(func() {
+		outbound.clientAccess.Lock()
+		if outbound.client != nil {
+			_ = outbound.client.Close()
+		}
+		outbound.clientAccess.Unlock()
+	})
+	return outbound
+}
+
+func TestRound22SSHAuthenticationFailureAndMalformedPeers(t *testing.T) {
+	echo := startCarrierEcho(t)
+	server := startCarrierSSHServer(t)
+	good := newCarrierOutbound(t, server.port())
+	require.NoError(t, round22SSHEcho(good, echo, "before-attack"))
+
+	bad := newRound22SSHOutbound(t, server.port(), "wrong-password")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	badConn, badErr := bad.DialContext(ctx, N.NetworkTCP, M.SocksaddrFromNet(echo))
+	if badErr == nil {
+		_ = badConn.Close()
+		t.Fatal("a wrong SSH password was accepted")
+	}
+	require.Error(t, badErr)
+
+	// Short, garbage and oversized first bytes hit the real SSH server directly. None may wedge
+	// the listener or change the good client's next session.
+	rawPeers := [][]byte{nil, {0x00}, []byte("SSH-2.0-evil\r\n"), make([]byte, 64<<10)}
+	for _, payload := range rawPeers {
+		rawConn, rawErr := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", server.port()), time.Second)
+		require.NoError(t, rawErr)
+		_ = rawConn.SetDeadline(time.Now().Add(time.Second))
+		if len(payload) > 0 {
+			_, _ = rawConn.Write(payload)
+		}
+		_ = rawConn.Close()
+	}
+	require.NoError(t, round22SSHEcho(good, echo, "after-malformed"))
+}
+
+func round22SSHEcho(outbound *Outbound, destination net.Addr, payload string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), carrierSettle)
+	defer cancel()
+	conn, err := outbound.DialContext(ctx, N.NetworkTCP, M.SocksaddrFromNet(destination))
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	_ = conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
+	if _, err = conn.Write([]byte(payload)); err != nil {
+		return err
+	}
+	echo := make([]byte, len(payload))
+	if _, err = io.ReadFull(conn, echo); err != nil {
+		return err
+	}
+	if string(echo) != payload {
+		return fmt.Errorf("ssh echo mismatch")
+	}
+	return nil
+}
+
+func TestRound22SSHConcurrentStreamsStayIsolated(t *testing.T) {
+	echo := startCarrierEcho(t)
+	server := startCarrierSSHServer(t)
+	outbound := newCarrierOutbound(t, server.port())
+
+	const workers = 8
+	var waitGroup sync.WaitGroup
+	errs := make(chan error, workers)
+	for worker := 0; worker < workers; worker++ {
+		worker := worker
+		waitGroup.Add(1)
+		go func() {
+			defer waitGroup.Done()
+			payload := fmt.Sprintf("ssh-concurrent-%02d-%v", worker, make([]byte, worker+1))
+			errs <- round22SSHEcho(outbound, echo, payload)
+		}()
+	}
+	waitGroup.Wait()
+	close(errs)
+	for workerErr := range errs {
+		require.NoError(t, workerErr)
+	}
+	outbound.clientAccess.Lock()
+	streams := outbound.streams
+	outbound.clientAccess.Unlock()
+	require.Zero(t, streams, "every concurrent stream must release its count exactly once")
 }
