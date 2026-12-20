@@ -76,6 +76,10 @@ func (c *r22BlockingRuleSetCache) snapshot() (adapter.SavedBinary, int) {
 // rules stay new, but a restart that relies on the legacy cache (or repairs a pinned digest from
 // it) sees the superseded generation.
 func TestR22ALateLegacyCacheSaveCannotOverwriteANewerRefresh(t *testing.T) {
+	runR22LateLegacyCacheSave(t)
+}
+
+func runR22LateLegacyCacheSave(t *testing.T) {
 	ctx := ruleSetArtifactContext(t)
 	oldPayload := writeRuleSetPayload(t, "10.0.0.0/8")
 	newPayload := writeRuleSetPayload(t, "192.168.0.0/16")
