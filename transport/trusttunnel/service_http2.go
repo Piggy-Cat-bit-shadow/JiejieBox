@@ -55,9 +55,9 @@ const (
 	// WINDOW_UPDATE per Read would put two frames on the wire for every 16 KiB of upload.
 	h2WindowUpdateThreshold = 16 << 10
 
-	// h2MaxHeaderListSize bounds a request header block. net/http's server default is 1 MiB; the
-	// tunnel request is a CONNECT with a handful of fields.
-	h2MaxHeaderListSize = 1 << 20
+	// h2MaxHeaderListSize bounds a request header block. Match the official endpoint's 64 KiB
+	// limit (header_table_size) rather than net/http's 1 MiB default.
+	h2MaxHeaderListSize = serverMaxHeaderListSize
 )
 
 // h2ServerConn serves CONNECT streams on one TLS connection that negotiated h2.
@@ -178,6 +178,7 @@ func (c *h2ServerConn) writeServerSettings() error {
 		http2.Setting{ID: http2.SettingMaxConcurrentStreams, Val: serverMaxConcurrentStreams},
 		http2.Setting{ID: http2.SettingInitialWindowSize, Val: serverStreamReceiveWindow},
 		http2.Setting{ID: http2.SettingMaxFrameSize, Val: serverMaxFrameSize},
+		http2.Setting{ID: http2.SettingMaxHeaderListSize, Val: serverMaxHeaderListSize},
 	)
 	if err == nil {
 		err = c.framer.WriteWindowUpdate(0, serverConnectionReceiveWindow-h2DefaultWindowSize)

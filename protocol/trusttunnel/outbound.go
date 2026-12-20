@@ -273,8 +273,10 @@ func (h *Outbound) dialContext(ctx context.Context, network string, destination 
 	}
 }
 
-// ListenPacket opens a _udp2 stream. Frames carry IP addresses only, so a
-// domain destination is resolved here and mapped back on the way in.
+// ListenPacket opens one _udp2 stream per PacketConn. Frames carry IP addresses only, so a
+// domain destination is resolved here and mapped back on the way in. Separate UDP flows therefore
+// use separate HTTP streams (bounded by the session stream limit), not one global UDP stream;
+// closing the PacketConn closes its _udp2 stream and its server-side associations.
 func (h *Outbound) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
 	var gateEpoch uint64
 	if h.generation != nil {

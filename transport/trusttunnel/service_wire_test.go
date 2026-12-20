@@ -180,6 +180,8 @@ func basicProxyAuthorization() hpack.HeaderField {
 //   - MAX_FRAME_SIZE 16384: the official `max_frame_size` (Firefox's constant), and the HTTP/2
 //     spec minimum - the toolchain's 1 MiB default is not a TrustTunnel value;
 //   - HEADER_TABLE_SIZE 65536: the official `header_table_size`;
+//   - MAX_HEADER_LIST_SIZE 65536: the official endpoint uses `header_table_size` as its header
+//     list bound (`http2_codec.rs`: max_header_list_size(header_table_size));
 //   - MAX_CONCURRENT_STREAMS 1000: the official `max_concurrent_streams` and the existing constant;
 //   - connection WINDOW_UPDATE = 8 MiB - 65535: the official `initial_connection_window_size`.
 //
@@ -196,6 +198,8 @@ func TestServerHTTP2SettingsArePinned(t *testing.T) {
 		"MAX_FRAME_SIZE must be 16384; a toolchain default is not a TrustTunnel value")
 	require.EqualValues(t, 65536, client.settings[http2.SettingHeaderTableSize],
 		"HEADER_TABLE_SIZE must be the official endpoint's 65536")
+	require.EqualValues(t, 65536, client.settings[http2.SettingMaxHeaderListSize],
+		"MAX_HEADER_LIST_SIZE must be the official endpoint's 64 KiB header bound")
 	require.EqualValues(t, serverMaxConcurrentStreams, client.settings[http2.SettingMaxConcurrentStreams])
 	require.EqualValues(t, (8<<20)-65535, client.connectionWindow,
 		"the connection flow-control window must be the official endpoint's 8 MiB")

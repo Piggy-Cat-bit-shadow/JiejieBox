@@ -241,6 +241,34 @@ func TestDialFailureFactsTable(t *testing.T) {
 	}
 }
 
+// 403/404/405 are configurable endpoint authentication-failure statuses: the client must refuse
+// and drop the session exactly as it does for 407 (refusesSession), but they are NOT the explicit
+// authentication verdict used for failure attribution. That stays reserved for 407 and the
+// protocol's auth error code; a bare configurable status remains an unknown refusal (no fact).
+func TestConfigurableAuthStatusStrategy(t *testing.T) {
+	proxyHandshake := adapter.FailureFacts{
+		Stage:  adapter.FailureStageHandshake,
+		Origin: adapter.FailureOriginProxy,
+	}
+	for _, code := range []int{http.StatusForbidden, http.StatusNotFound, http.StatusMethodNotAllowed} {
+		statusError := NewStatusError(code, http.Header{})
+		require.True(t, statusError.refusesSession(), "%d must drop the session", code)
+		require.False(t, errors.Is(statusError, ErrAuthenticationRequired),
+			"%d is a configurable refusal, not the explicit authentication verdict", code)
+		wrapped := E.Cause(statusError, "dial")
+		require.False(t, IsAuthenticationRequired(wrapped))
+		require.False(t, retryable(wrapped), "%d is a terminal answer for this flow", code)
+		require.False(t, dialFailureFacts(wrapped).Known(),
+			"%d is an unknown refusal strategy, not a credential fact", code)
+	}
+
+	explicit := NewStatusError(http.StatusProxyAuthRequired, http.Header{})
+	require.True(t, explicit.refusesSession())
+	require.True(t, errors.Is(explicit, ErrAuthenticationRequired))
+	require.True(t, IsAuthenticationRequired(E.Cause(explicit, "dial")))
+	require.Equal(t, proxyHandshake, dialFailureFacts(explicit))
+}
+
 // TestAttachDialFailureFactsKeepsTheErrorChain proves the fact never replaces what the caller and the
 // existing errno policy read.
 func TestAttachDialFailureFactsKeepsTheErrorChain(t *testing.T) {

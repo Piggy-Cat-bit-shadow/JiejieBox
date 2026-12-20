@@ -233,6 +233,32 @@ func TestClientPayloadBoundMatchesOfficialEndpoint(t *testing.T) {
 	buffer.Release()
 }
 
+// The server keeps the wide protocol decoder: official C++ clients may send a frame larger than
+// the official Rust endpoint's stricter acceptance bound, and our server must accept the protocol
+// payload up to MaxPayloadSize. A malformed/oversized frame still terminates only that stream;
+// TestUDPBadFrameReleasesAssociations and TestUDPAssociationLimit cover the reclaim path.
+func TestServerDecoderKeepsWideBound(t *testing.T) {
+	const appName = "r26-audit"
+	payload := bytes.Repeat([]byte{0xab}, MaxPayloadSize)
+	if MaxPayloadSize <= MaxClientPayloadSize(appName) {
+		t.Fatal("the server wide bound must exceed the client compatibility bound")
+	}
+	frame := make([]byte, 4+clientFrameHeaderSize+len(appName)+len(payload))
+	binary.BigEndian.PutUint32(frame, uint32(len(frame)-4))
+	frame[4+2*frameEndpointSize] = byte(len(appName))
+	copy(frame[4+clientFrameHeaderSize:], appName)
+	copy(frame[4+clientFrameHeaderSize+len(appName):], payload)
+	reader := frameReader{reader: bytes.NewReader(frame)}
+	_, _, decoded, err := reader.ReadClientFrame()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Len() != MaxPayloadSize {
+		t.Fatalf("server decoder returned %d payload bytes, want %d", decoded.Len(), MaxPayloadSize)
+	}
+	decoded.Release()
+}
+
 // The wire format marks IPv4 by 12 leading zero bytes, so an IPv6 address in
 // ::/96 (::1 included) cannot be carried: it decodes as IPv4, on the official
 // endpoint as here.

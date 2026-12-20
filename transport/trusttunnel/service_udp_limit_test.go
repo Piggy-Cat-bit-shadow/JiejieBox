@@ -402,6 +402,88 @@ func TestUDPServiceQueuedBytes(t *testing.T) {
 	})
 }
 
+// The client opens one _udp2 stream per PacketConn (the documented per-PacketConn multiplexing
+// architecture, not one global stream). Two PacketConns therefore consume two service
+// associations even when they use the same destination; a third stream is refused at the service
+// association bound without hurting the first two; closing a PacketConn closes its stream and
+// returns its association, after which the same third stream can be admitted.
+func TestUDPPerPacketConnStreamsShareCapacityAndReclaimOnClose(t *testing.T) {
+	limits := UDPLimits{
+		SessionAssociations: 2,
+		ServiceAssociations: 2,
+		SessionQueuedBytes:  1 << 20,
+		ServiceQueuedBytes:  2 << 20,
+		IdleTimeout:         time.Minute,
+	}
+	handler := &testHandler{}
+	server := startTestService(t, ProtocolHTTP2, handler, limits)
+	server.handler = handler
+	client := server.newClient(t, ProtocolHTTP2, testPassword, &testDialer{}, nil)
+	ctx := testContext(t)
+	first, err := client.ListenPacket(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := client.ListenPacket(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	third, err := client.ListenPacket(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	destination := udpDestinations(1)[0]
+	payload := []byte("per-stream")
+	for _, conn := range []*PacketConn{first, second} {
+		writeDatagram(t, conn, payload, destination)
+		reply := readDatagram(t, conn, 5*time.Second)
+		if reply.err != nil || string(reply.payload) != string(payload) {
+			t.Fatalf("echo on admitted stream: %v %q", reply.err, reply.payload)
+		}
+	}
+	if got := len(handler.udpMetadata()); got != 2 {
+		t.Fatalf("%d flows for two _udp2 streams to the same destination, want 2", got)
+	}
+	waitForUDPStats(t, server.service, "two admitted associations", func(stats UDPStats) bool {
+		return stats.Associations == 2
+	})
+
+	// The third PacketConn owns its own stream. Its first datagram needs a third service
+	// association and is refused; neither existing stream is torn down.
+	writeDatagram(t, third, payload, destination)
+	waitForUDPStats(t, server.service, "the service association refusal", func(stats UDPStats) bool {
+		return stats.RefusedAssociations > 0 && stats.Associations == 2
+	})
+	if got := len(handler.udpMetadata()); got != 2 {
+		t.Fatalf("refused third stream created a flow: %d", got)
+	}
+
+	// Closing one PacketConn closes its _udp2 stream and returns its association.
+	first.Close()
+	waitForUDPStats(t, server.service, "the first stream close reclaim", func(stats UDPStats) bool {
+		return stats.Associations == 1
+	})
+
+	// The still-open third stream retries on a later datagram and is admitted now.
+	writeDatagram(t, third, payload, destination)
+	reply := readDatagram(t, third, 5*time.Second)
+	if reply.err != nil || string(reply.payload) != string(payload) {
+		t.Fatalf("third stream after reclaim: %v %q", reply.err, reply.payload)
+	}
+	waitForUDPStats(t, server.service, "the third stream admission", func(stats UDPStats) bool {
+		return stats.Associations == 2
+	})
+	if got := len(handler.udpMetadata()); got != 3 {
+		t.Fatalf("%d flows after the third stream was admitted, want 3", got)
+	}
+
+	second.Close()
+	third.Close()
+	waitForUDPStats(t, server.service, "all flows reclaimed after close", func(stats UDPStats) bool {
+		return stats.Associations == 0 && stats.QueuedBytes == 0
+	})
+}
+
 // TestUDPBadFrameReleasesAssociations sends a frame whose length is shorter
 // than its own header: the stream cannot be resynchronised, so the session ends
 // and every association and queued byte returns.

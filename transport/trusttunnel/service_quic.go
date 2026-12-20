@@ -4,11 +4,14 @@ package trusttunnel
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net"
 	"net/http"
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/sagernet/quic-go"
 	"github.com/sagernet/quic-go/http3"
@@ -31,15 +34,23 @@ type http3HalfCloseWriter struct {
 
 	access sync.Mutex
 	stream *http3.Stream
-	// halfClosed is the request-scoped signal set before the response FIN. quic-go cancels the
-	// HTTP/3 request context as a side effect of closing this stream's send side; the tunnel's
-	// context must not treat that expected cancellation as a peer reset.
-	halfClosed *atomic.Bool
+	// signal is the request-scoped one-way cancel shared with the tunnel context. It is set before
+	// the handler runs; closing our send side marks the local half-close before quic-go cancels the
+	// send-stream context with ErrStreamClosed. A reset cause is forwarded regardless of whether a
+	// local FIN was sent first.
+	signal *tunnelSignal
+	// observedOnce guards the per-stream observers (send-stream context and receive final size).
+	observedOnce sync.Once
 }
 
-func (w *http3HalfCloseWriter) setTunnelHalfClosed(halfClosed *atomic.Bool) {
+// testHookH3SendStreamDone blocks at the start of the send-stream completion callback. Tests use
+// it to hold the quic-go notification until after a local CloseWrite and prove the cause check is
+// not dependent on that goroutine winning a race.
+var testHookH3SendStreamDone atomic.Pointer[func(*http3HalfCloseWriter)]
+
+func (w *http3HalfCloseWriter) bindTunnelSignal(signal *tunnelSignal) {
 	w.access.Lock()
-	w.halfClosed = halfClosed
+	w.signal = signal
 	w.access.Unlock()
 }
 
@@ -56,6 +67,115 @@ func (w *http3HalfCloseWriter) ensureStreamLocked() {
 		flusher.Flush()
 	}
 	w.stream = w.streamer.HTTPStream()
+	w.observeStreamLocked()
+}
+
+// observeStreamLocked installs the two observers quic-go exposes for a stream's terminal events.
+// SendStream.Context is canceled once, with ErrStreamClosed for our own FIN or with a
+// *quic.StreamError for a reset/STOP_SENDING. Reset after our FIN therefore has to come from the
+// receive side: SetReceiveFinalSizeCallback fires for FIN or RESET_STREAM, and TryWriteAll(nil)
+// exposes the STOP_SENDING error even after the one-shot send context is already ErrStreamClosed.
+func (w *http3HalfCloseWriter) observeStreamLocked() {
+	if w.stream == nil {
+		return
+	}
+	w.observedOnce.Do(func() {
+		if w.isPeerResetLocked() {
+			w.signalPeerResetLocked()
+		}
+		context.AfterFunc(w.stream.Context(), w.sendStreamDone)
+		quicStream := w.stream.QUICStream()
+		if quicStream != nil {
+			quicStream.SetReceiveFinalSizeCallback(func(int64) {
+				go w.receiveTerminal()
+			})
+		}
+	})
+}
+
+func (w *http3HalfCloseWriter) signalPeerResetLocked() {
+	if w.signal != nil {
+		w.signal.peerReset()
+	}
+}
+
+// isPeerResetLocked reports a reset already visible without waiting for the AfterFunc scheduling.
+// context.Cause keeps quic-go's original cause; TryWriteAll(nil) is a state probe that also sees a
+// STOP_SENDING recorded after the send context's first cancellation.
+func (w *http3HalfCloseWriter) isPeerResetLocked() bool {
+	if w.stream == nil {
+		return false
+	}
+	if cause := context.Cause(w.stream.Context()); cause != nil && !errors.Is(cause, quic.ErrStreamClosed) {
+		return true
+	}
+	quicStream := w.stream.QUICStream()
+	if quicStream == nil {
+		return false
+	}
+	err := quicStream.TryWriteAll(nil)
+	return err != nil && !errors.Is(err, quic.ErrStreamClosed)
+}
+
+func (w *http3HalfCloseWriter) sendStreamDone() {
+	if hook := testHookH3SendStreamDone.Load(); hook != nil {
+		(*hook)(w)
+	}
+	w.access.Lock()
+	defer w.access.Unlock()
+	if w.stream == nil {
+		return
+	}
+	if cause := context.Cause(w.stream.Context()); cause != nil && !errors.Is(cause, quic.ErrStreamClosed) {
+		w.signalPeerResetLocked()
+	}
+}
+
+// receiveTerminal runs after the receive side's final size is known. That happens on a normal
+// request FIN as well as on RESET_STREAM. After a peer reset, the STOP_SENDING error is quic-go's
+// durable signal (the send context's cause stays ErrStreamClosed once our own FIN ran first), so
+// probe it briefly: RESET_STREAM and STOP_SENDING are commonly written back-to-back, and the
+// callback can run between them. A normal FIN yields ErrStreamClosed/nil and cancels nothing.
+func (w *http3HalfCloseWriter) receiveTerminal() {
+	w.access.Lock()
+	stream := w.stream
+	signal := w.signal
+	w.access.Unlock()
+	if stream == nil {
+		return
+	}
+	quicStream := stream.QUICStream()
+	if quicStream == nil {
+		return
+	}
+	halfClosed := signal != nil && signal.halfClosed.Load()
+	attempts := 1
+	if halfClosed {
+		attempts = 20
+	}
+	for attempt := 0; attempt < attempts; attempt++ {
+		err := quicStream.TryWriteAll(nil)
+		if err != nil && !errors.Is(err, quic.ErrStreamClosed) {
+			if signal != nil {
+				signal.peerReset()
+			}
+			return
+		}
+		if halfClosed && attempt+1 < attempts {
+			time.Sleep(time.Millisecond)
+		}
+	}
+	// The receive final-size callback fires for FIN and RESET_STREAM alike. With no unread data
+	// the raw receive side returns EOF for the former and *quic.StreamError for the latter; Peek
+	// observes that without consuming bytes. If unread data is still buffered it returns that data
+	// instead, and ServerConn.Read forwards the reset error to the same signal once it drains.
+	var probe [1]byte
+	_, err := quicStream.Peek(probe[:])
+	if err != nil && !errors.Is(err, io.EOF) {
+		if signal != nil {
+			signal.peerReset()
+		}
+	}
 }
 
 func (w *http3HalfCloseWriter) Write(p []byte) (int, error) {
@@ -95,10 +215,20 @@ func (w *http3HalfCloseWriter) CloseWrite() error {
 	if w.stream == nil {
 		return net.ErrClosed
 	}
-	if w.halfClosed != nil {
-		w.halfClosed.Store(true)
+	if w.isPeerResetLocked() {
+		// A peer reset may have arrived before the AfterFunc that forwards quic-go's original
+		// StreamError ran. Check the cause synchronously before claiming this is our own FIN.
+		w.signalPeerResetLocked()
+		return w.stream.Close()
 	}
-	return w.stream.Close()
+	if w.signal != nil {
+		w.signal.halfClosed.Store(true)
+	}
+	err := w.stream.Close()
+	if w.isPeerResetLocked() {
+		w.signalPeerResetLocked()
+	}
+	return err
 }
 
 // CloseResponse is the full-close hook: it only ends a response that the writer already took over.
@@ -155,8 +285,9 @@ func (s *Service) ServeQUIC(conn net.PacketConn, tlsConfig aTLS.ServerConfig) er
 		return err
 	}
 	server := &http3.Server{
-		Handler:     s,
-		IdleTimeout: serverIdleTimeout,
+		Handler:        s,
+		IdleTimeout:    serverIdleTimeout,
+		MaxHeaderBytes: serverMaxHeaderListSize,
 		ConnContext: func(ctx context.Context, conn *quic.Conn) context.Context {
 			conn.SetCongestionControl(congestionControl(conn))
 			if negotiated := conn.ConnectionState().TLS.NegotiatedProtocol; negotiated != http3.NextProtoH3 {
