@@ -35,10 +35,20 @@ func newHTTP2Transport(rawDialer N.Dialer, baseTLSConfig tls.Config, options opt
 }
 
 func (t *http2Transport) RoundTrip(request *http.Request) (*http.Response, error) {
+	wrapCloseOnceBody(request)
 	if request.URL.Scheme != "https" || requestRequiresHTTP1(request) {
 		return t.h1Transport.RoundTrip(request)
 	}
-	return t.h2Transport.RoundTrip(request)
+	response, err := t.h2Transport.RoundTrip(request)
+	if err != nil {
+		// x/net/http2 does not close the request body when its dial fails
+		// before a stream exists. RoundTripper still owns that body on every
+		// error path; the wrapper makes the close safe if a later failure
+		// already released it.
+		closeRequestBody(request)
+		return response, err
+	}
+	return response, nil
 }
 
 func (t *http2Transport) CloseIdleConnections() {
