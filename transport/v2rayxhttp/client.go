@@ -142,6 +142,13 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
 	if err != nil {
 		return nil, err
 	}
+	// Xray's GetNormalizedXPaddingBytes treats a range whose upper bound is
+	// zero (for example the literal "0") as unset and applies the default.
+	// Keeping {0,0} here disabled the padding entirely and a default reference
+	// server answered every request with 400 (invalid padding).
+	if paddingRange.max == 0 {
+		paddingRange = intRange{100, 1000}
+	}
 
 	meta, err := normalizeMeta(metaOptions{
 		SessionPlacement:     options.SessionPlacement,

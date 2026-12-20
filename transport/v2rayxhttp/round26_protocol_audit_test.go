@@ -3,6 +3,7 @@ package v2rayxhttp
 import (
 	"context"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -10,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sagernet/sing-box/option"
 	M "github.com/sagernet/sing/common/metadata"
+	N "github.com/sagernet/sing/common/network"
 	"golang.org/x/net/http2/hpack"
 )
 
@@ -319,4 +322,32 @@ func FuzzRound26NormalizeMetaNeverPanics(f *testing.F) {
 			UplinkChunkSize:      sessionLength,
 		}, mode)
 	})
+}
+
+// Xray's GetNormalizedXPaddingBytes treats a configured range whose upper
+// bound is zero (e.g. the literal "0") as absent and uses 100-1000. Local
+// parsing kept {0,0}, which emitted no padding at all: a default Xray server
+// then rejects every request with 400 because the padding is invalid. The
+// zero boundary must take the same documented default, not disable padding.
+func TestRound26ZeroPaddingRangeUsesTheReferenceDefault(t *testing.T) {
+	for _, raw := range []string{"0", "0-0"} {
+		t.Run(raw, func(t *testing.T) {
+			transport, err := NewClient(context.Background(), N.SystemDialer, M.ParseSocksaddr("127.0.0.1:443"),
+				option.V2RayXHTTPOptions{Mode: modePacketUp, Path: "/xhttp", XPaddingBytes: raw}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := transport.(*Client)
+			if client.paddingRange != (intRange{100, 1000}) {
+				t.Fatalf("x_padding_bytes=%q produced range %+v, want the Xray default {100 1000}", raw, client.paddingRange)
+			}
+			request, err := client.newRequest(context.Background(), http.MethodPost, "sid", "0", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if referer := request.Header.Get("Referer"); !strings.Contains(referer, "x_padding=") {
+				t.Fatalf("x_padding_bytes=%q produced no legacy padding: Referer=%q", raw, referer)
+			}
+		})
+	}
 }
