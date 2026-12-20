@@ -239,7 +239,7 @@ tool github.com/sagernet/sing-ffi/cmd/sing-ffi
 // expression per pattern through a weak-reference cache, instead of BEING the compiled
 // object. Build() returns the same shallow copy the standard library's Regexp.Copy
 // returns, so a caller's Longest cannot change another holder's matching.
-replace github.com/sagernet/sing => github.com/Piggy-Cat-bit-shadow/sing v0.9.6-0.20261219214818-c11a010d408f
+replace github.com/sagernet/sing => github.com/Piggy-Cat-bit-shadow/sing v0.9.6-0.20261220104919-4a7cce884031
 
 // Adds async read/write buffer pinning (correctness: the native side retains the pointer
 // until its completion callback) and the EarlyCopyBufferGrowth capability the upload copy
@@ -344,7 +344,7 @@ replace github.com/sagernet/cronet-go/lib/windows_arm64 => github.com/Piggy-Cat-
 // sing-quic calls for a socket hidden behind an obfuscation wrapper. It checks SO_TYPE first, so
 // the TCP socket under a UDP-over-TCP detour is never sized as a datagram socket, and it keeps
 // the library's SO_RCVBUFFORCE/SO_SNDBUFFORCE fallback instead of a hardcoded size.
-replace github.com/sagernet/quic-go => github.com/Piggy-Cat-bit-shadow/quic-go v0.61.1-0.20261219221156-448d08904f03
+replace github.com/sagernet/quic-go => github.com/Piggy-Cat-bit-shadow/quic-go v0.61.1-0.20261220105006-633c24c9b1ee
 
 // Carries InitialPacketSizeCeiling through qtls.QUICOptions and ApplyQUICOptions, and the
 // owned-DATAGRAM send path for Hysteria2 and TUIC.
@@ -364,7 +364,7 @@ replace github.com/sagernet/quic-go => github.com/Piggy-Cat-bit-shadow/quic-go v
 // ConnectionReceiveWindow keep their "one value for both" meaning and still win when set; 6c2f947
 // adds the real-loopback matrix that proves 1/10/40 streams still deliver byte-exact payloads under
 // the lowered grant with immediate, throttled and paused readers.
-replace github.com/sagernet/sing-quic => github.com/Piggy-Cat-bit-shadow/sing-quic v0.7.2-0.20261219220633-d7e6ee9cdf37
+replace github.com/sagernet/sing-quic => github.com/Piggy-Cat-bit-shadow/sing-quic v0.7.2-0.20261220103902-605c03fbda61
 
 // The system stack's TCP accept loop used to die permanently on one unexpected listener error:
 // the listener is bound to the stack's own address and its port is what every new SYN is rewritten
@@ -429,7 +429,7 @@ replace github.com/sagernet/sing-quic => github.com/Piggy-Cat-bit-shadow/sing-qu
 // The 2026-11-14 pin (957715c) adds upstream's double-response guard in ConsumeMessageResponse and
 // the IPv6 payload-length widening in the receive path, plus the virtio header clear in the GRO
 // table; the AWG classification, padding and rebind paths are untouched.
-replace github.com/sagernet/wireguard-go => github.com/Piggy-Cat-bit-shadow/wireguard-go v0.8.0-awg.4.0.20261219234311-36fe54daf8e2
+replace github.com/sagernet/wireguard-go => github.com/Piggy-Cat-bit-shadow/wireguard-go v0.8.0-awg.4.0.20261220105712-18371ae4aaea
 
 // 2026-11-28 memory-allocation round (branch mem-alloc-2026-11-28/sing-tun, pinned below):
 // two allocations that never came back down. (1) ForwardStage.table is a Go map, and a Go map
@@ -443,7 +443,7 @@ replace github.com/sagernet/wireguard-go => github.com/Piggy-Cat-bit-shadow/wire
 // through its own kqueue + recvmsg_x loop and never calls BatchRead/BatchWrite; those four arrays
 // are now built on first use (33,280 B at the NE MTU of 4064). The system and mixed stacks still
 // call them, so the machinery stays - only the eager allocation goes.
-replace github.com/sagernet/sing-tun => github.com/Piggy-Cat-bit-shadow/sing-tun v0.9.7-0.20261220010554-d4ee024a9f61
+replace github.com/sagernet/sing-tun => github.com/Piggy-Cat-bit-shadow/sing-tun v0.9.7-0.20261220104754-f5b9c5aaee9e
 
 // gVisor is RETIRED, and this is deliberately a comment rather than a replace directive.
 //
@@ -479,3 +479,5 @@ replace github.com/sagernet/sing-anytls => github.com/Piggy-Cat-bit-shadow/sing-
 // EXCLUSIVE stream underlay's reader instead of allocating more. Library default stays disabled;
 // common/receivebudget is what turns it on, per Box.
 replace github.com/enfein/mieru/v3 => github.com/Piggy-Cat-bit-shadow/mieru/v3 v3.39.1-0.20261220025853-5a6c27ece497
+
+replace github.com/refraction-networking/utls => github.com/Piggy-Cat-bit-shadow/utls v1.8.8-0.20261220102404-acd05e07fe41
