@@ -51,6 +51,16 @@ func parseTransport(value string) (mieruTransport, error) {
 	}
 }
 
+// validateUDPTransportAllowed rejects the legacy packet carrier unless the
+// operator explicitly accepted its AEAD nonce-reuse weakness. TCP remains
+// available without any opt-in.
+func validateUDPTransportAllowed(transport mieruTransport, allow bool) error {
+	if transport.udp && !allow {
+		return fmt.Errorf("mieru: UDP transport is disabled by default because the legacy packet AEAD reuses a metadata/payload nonce; use TCP or explicitly set allow_insecure_legacy_udp=true to opt in to the insecure legacy UDP carrier")
+	}
+	return nil
+}
+
 func (t mieruTransport) protocols() []mierupb.TransportProtocol {
 	protocols := make([]mierupb.TransportProtocol, 0, 2)
 	if t.tcp {
@@ -305,6 +315,9 @@ func buildClientConfig(options option.MieruOutboundOptions, dialer apicommon.Dia
 	if err != nil {
 		return nil, err
 	}
+	if err = validateUDPTransportAllowed(transport, options.AllowInsecureLegacyUDP); err != nil {
+		return nil, err
+	}
 	bindings, err := buildPortBindings(options.ServerPort, options.ServerPortRanges, transport)
 	if err != nil {
 		return nil, err
@@ -347,10 +360,11 @@ func buildClientConfig(options option.MieruOutboundOptions, dialer apicommon.Dia
 		return nil, E.Cause(err, "mieru: invalid client profile")
 	}
 	config := &mieruclient.ClientConfig{
-		Profile:      profile,
-		Dialer:       dialer,
-		PacketDialer: packetDialer,
-		Resolver:     resolver,
+		Profile:                        profile,
+		Dialer:                         dialer,
+		PacketDialer:                   packetDialer,
+		Resolver:                       resolver,
+		AllowInsecureLegacyPacketNonce: options.AllowInsecureLegacyUDP,
 		DNSConfig: &apicommon.ClientDNSConfig{
 			// The fork's dialer resolves the server name through the
 			// configured DNS plane. Resolving it a second time inside the SDK
@@ -437,6 +451,9 @@ func buildServerConfig(options option.MieruInboundOptions) (*mieruserver.ServerC
 	if err != nil {
 		return nil, err
 	}
+	if err = validateUDPTransportAllowed(transport, options.AllowInsecureLegacyUDP); err != nil {
+		return nil, err
+	}
 	bindings, err := buildPortBindings(options.ListenPort, options.ListenPortRanges, transport)
 	if err != nil {
 		return nil, err
@@ -509,5 +526,5 @@ func buildServerConfig(options option.MieruInboundOptions) (*mieruserver.ServerC
 		advancedSettings.TcpIdleTimeout = proto.String(options.TCPIdleTimeout)
 	}
 	serverConfig.AdvancedSettings = advancedSettings
-	return &mieruserver.ServerConfig{Config: serverConfig}, nil
+	return &mieruserver.ServerConfig{Config: serverConfig, AllowInsecureLegacyPacketNonce: options.AllowInsecureLegacyUDP}, nil
 }

@@ -151,6 +151,9 @@ func (g *inflightGroup) wait(timeout time.Duration) bool {
 }
 
 func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.MieruOutboundOptions) (adapter.Outbound, error) {
+	if options.AllowInsecureLegacyUDP {
+		logger.Warn("mieru: INSECURE legacy UDP carrier explicitly enabled via allow_insecure_legacy_udp; UDP payload AEAD nonce reuse is exposed")
+	}
 	secondaryOptions, fallbackEnabled, err := resolveFallbackOptions(options)
 	if err != nil {
 		return nil, err

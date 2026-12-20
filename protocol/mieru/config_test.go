@@ -25,8 +25,9 @@ func validOutboundOptions() option.MieruOutboundOptions {
 			Server:     "203.0.113.10",
 			ServerPort: 8964,
 		},
-		UserName: "alice",
-		Password: "correct horse battery staple",
+		UserName:               "alice",
+		Password:               "correct horse battery staple",
+		AllowInsecureLegacyUDP: true,
 	}
 }
 
@@ -394,6 +395,7 @@ func validInboundOptions() option.MieruInboundOptions {
 			{Name: "alice", Password: "alice-password"},
 			{Name: "bob", Password: "bob-password"},
 		},
+		AllowInsecureLegacyUDP: true,
 	}
 }
 

@@ -73,6 +73,9 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 	if err != nil {
 		return nil, err
 	}
+	if options.AllowInsecureLegacyUDP {
+		logger.Warn("mieru: INSECURE legacy UDP carrier explicitly enabled via allow_insecure_legacy_udp; UDP payload AEAD nonce reuse is exposed")
+	}
 	inboundContext, cancel := context.WithCancel(ctx)
 	h := &Inbound{
 		Adapter:       inbound.NewAdapter(C.TypeMieru, tag),

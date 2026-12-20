@@ -20,9 +20,17 @@ type MieruOutboundOptions struct {
 	ServerPortRanges badoption.Listable[string] `json:"server_ports,omitempty"`
 	// Transport selects the underlay: "tcp" (default), "udp", or "both".
 	// "both" registers every configured port twice, one endpoint per
-	// transport, and lets Mieru's scheduler choose.
+	// transport, and lets Mieru's scheduler choose. "udp" and "both" are
+	// rejected unless AllowInsecureLegacyUDP is also true.
 	Transport string `json:"transport,omitempty" enum:"tcp,udp,both"`
-	UserName  string `json:"username,omitempty"`
+	// AllowInsecureLegacyUDP re-enables the legacy Mieru UDP carrier.
+	//
+	// UDP is disabled by default because the legacy UDP packet AEAD reuses
+	// one key/nonce for metadata and payload. This flag is only for explicit
+	// compatibility with an unupgraded peer; using it loses the AEAD
+	// confidentiality/integrity guarantees for UDP payloads. TCP is unaffected.
+	AllowInsecureLegacyUDP bool   `json:"allow_insecure_legacy_udp,omitempty"`
+	UserName               string `json:"username,omitempty"`
 	// Password and HashedPassword are mutually exclusive. HashedPassword is
 	// the hex-encoded form stored by mita/mieru, which lets an existing
 	// deployment be migrated without putting the plaintext back on disk.
@@ -74,8 +82,14 @@ type MieruInboundOptions struct {
 	ListenOptions
 	Users []MieruUser `json:"users,omitempty"`
 	// Transport selects the listener protocols: "tcp" (default), "udp", or
-	// "both".
+	// "both". "udp" and "both" are rejected unless AllowInsecureLegacyUDP is
+	// also true.
 	Transport string `json:"transport,omitempty" enum:"tcp,udp,both"`
+	// AllowInsecureLegacyUDP re-enables the legacy Mieru UDP carrier for
+	// explicitly opted-in compatibility with unupgraded clients. The default
+	// is false and UDP/both configurations are rejected. See the outbound
+	// field of the same name for the security rationale.
+	AllowInsecureLegacyUDP bool `json:"allow_insecure_legacy_udp,omitempty"`
 	// ListenPortRanges are additional ports/ranges to bind. listen_port stays
 	// the primary port and the one shown in logs.
 	ListenPortRanges badoption.Listable[string] `json:"listen_port_ranges,omitempty"`

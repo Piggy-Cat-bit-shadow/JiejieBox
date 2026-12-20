@@ -193,9 +193,10 @@ func outboundOptionsForPort(port uint16, transport string, user string, password
 			Server:     "127.0.0.1",
 			ServerPort: port,
 		},
-		Transport: transport,
-		UserName:  user,
-		Password:  password,
+		Transport:              transport,
+		UserName:               user,
+		Password:               password,
+		AllowInsecureLegacyUDP: true,
 	}
 }
 
