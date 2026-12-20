@@ -152,6 +152,9 @@ func (t *Transport) Exchange(ctx context.Context, message *mDNS.Msg) (*mDNS.Msg,
 		conn, _, err = t.connection.Acquire(ctx, func(ctx context.Context) (*quic.Conn, error) {
 			rawConn, err := t.dialer.DialContext(ctx, N.NetworkUDP, t.serverAddr)
 			if err != nil {
+				if rawConn != nil {
+					_ = rawConn.Close()
+				}
 				return nil, E.Cause(err, "dial UDP connection")
 			}
 			earlyConnection, err := sQUIC.DialEarly(

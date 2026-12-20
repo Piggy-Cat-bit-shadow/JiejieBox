@@ -805,7 +805,7 @@ func (s *RemoteRuleSet) fetch(ctx context.Context, isStart bool) (fetchErr error
 		func() {
 			s.tailAccess.Lock()
 			defer s.tailAccess.Unlock()
-			if s.generation.Load() != generation {
+			if s.closed.Load() || s.generation.Load() != generation {
 				return
 			}
 			updated := time.Now()
@@ -873,7 +873,7 @@ func (s *RemoteRuleSet) fetch(ctx context.Context, isStart bool) (fetchErr error
 	func() {
 		s.tailAccess.Lock()
 		defer s.tailAccess.Unlock()
-		if s.generation.Load() != generation {
+		if s.closed.Load() || s.generation.Load() != generation {
 			return
 		}
 		eTagHeader := response.Header.Get("Etag")
@@ -1133,6 +1133,13 @@ func (s *RemoteRuleSet) resolveTransport() (adapter.HTTPTransport, error) {
 }
 
 func (s *RemoteRuleSet) Close() error {
+	// Close is part of the same tail boundary as a refresh's metadata/cache commit. Acquiring the
+	// tail lock first waits for an in-flight SaveRuleSet and holds the boundary while closed is
+	// set, so no old same-tag instance can write its cache entry after Close returns and a new
+	// owner takes the tag. A tail that starts while Close holds this lock sees closed and skips
+	// its write.
+	s.tailAccess.Lock()
+	defer s.tailAccess.Unlock()
 	if !s.closed.CompareAndSwap(false, true) {
 		return nil
 	}
