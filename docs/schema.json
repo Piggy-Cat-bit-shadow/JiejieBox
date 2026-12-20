@@ -4846,6 +4846,15 @@
                 }
               ]
             },
+            "source_grants": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/IPPrefix"
+                }
+              }
+            },
             "tls": {
               "$ref": "#/$defs/InboundTLSOptions"
             },
@@ -9040,6 +9049,9 @@
                 "udp",
                 "both"
               ]
+            },
+            "allow_insecure_legacy_udp": {
+              "type": "boolean"
             },
             "listen_port_ranges": {
               "anyOf": [
@@ -15398,6 +15410,9 @@
                 "udp",
                 "both"
               ]
+            },
+            "allow_insecure_legacy_udp": {
+              "type": "boolean"
             },
             "username": {
               "type": "string"

@@ -27,8 +27,10 @@ type MieruOutboundOptions struct {
 	//
 	// UDP is disabled by default because the legacy UDP packet AEAD reuses
 	// one key/nonce for metadata and payload. This flag is only for explicit
-	// compatibility with an unupgraded peer; using it loses the AEAD
-	// confidentiality/integrity guarantees for UDP payloads. TCP is unaffected.
+	// compatibility with an unupgraded peer and must be set on both the
+	// outbound and the inbound; using it re-enables the old protocol with its
+	// known cryptographic risk. TCP is unaffected, and the replacement safe
+	// UDP protocol is not complete.
 	AllowInsecureLegacyUDP bool   `json:"allow_insecure_legacy_udp,omitempty"`
 	UserName               string `json:"username,omitempty"`
 	// Password and HashedPassword are mutually exclusive. HashedPassword is
@@ -50,8 +52,9 @@ type MieruOutboundOptions struct {
 	// TrafficPattern is the base64 protobuf form accepted by mita/mieru.
 	TrafficPattern string `json:"traffic_pattern,omitempty"`
 	// Fallback optionally declares the other Mieru transport as a backup for
-	// NEW sessions of this same outbound. It is disabled by default and must
-	// not change the legacy single-transport or `both` paths.
+	// NEW sessions of this same outbound. It is disabled by default. A primary
+	// or backup that uses UDP also requires AllowInsecureLegacyUDP true; the
+	// default TCP-only configuration cannot enable it.
 	Fallback *MieruFallbackOptions `json:"fallback,omitempty"`
 }
 
@@ -87,7 +90,9 @@ type MieruInboundOptions struct {
 	Transport string `json:"transport,omitempty" enum:"tcp,udp,both"`
 	// AllowInsecureLegacyUDP re-enables the legacy Mieru UDP carrier for
 	// explicitly opted-in compatibility with unupgraded clients. The default
-	// is false and UDP/both configurations are rejected. See the outbound
+	// is false and UDP/both configurations are rejected. Both ends must set
+	// it; the old protocol still has the known nonce-reuse cryptographic risk
+	// and the replacement safe UDP protocol is not complete. See the outbound
 	// field of the same name for the security rationale.
 	AllowInsecureLegacyUDP bool `json:"allow_insecure_legacy_udp,omitempty"`
 	// ListenPortRanges are additional ports/ranges to bind. listen_port stays

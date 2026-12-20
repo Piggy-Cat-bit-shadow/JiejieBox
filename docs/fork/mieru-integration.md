@@ -3,6 +3,14 @@
 Status: integration complete and interop-tested on Windows; this document is the
 stable fact sheet for the next round (architecture/performance and deep debug).
 
+> **Round26 safety default:** the legacy Mieru UDP carrier is disabled by
+> default. TCP remains supported. `transport: "udp"`, `"both"`, and UDP
+> fallback are rejected unless `allow_insecure_legacy_udp: true` is set on the
+> relevant outbound and inbound; that opt-in enables the old protocol and its
+> known AEAD nonce-reuse risk. Default-safe isolation is complete; a new safe
+> UDP protocol is not complete. See
+> [Mieru UDP carrier safety](mieru-udp-carrier-safety.md).
+
 Baseline: `testing` at `42a7b58c26f` when the work started. The commits that follow
 on `testing` are the integration itself.
 
@@ -260,6 +268,14 @@ The Mieru outbound can optionally keep one TCP and one UDP SDK generation for
 the same `tag`. It is disabled by default; the legacy single-client path is
 still selected when `fallback` is absent or `enabled: false`.
 
+The UDP carrier is disabled by default by a separate security gate:
+`transport: "udp"`, `transport: "both"`, and fallback configurations whose
+primary or backup uses UDP are rejected unless `allow_insecure_legacy_udp` is
+explicitly true on both sides. The opt-in re-enables the legacy Mieru UDP
+protocol with its known cryptographic risk; it is not a safe UDP protocol.
+See [Mieru UDP carrier safety](mieru-udp-carrier-safety.md). TCP remains
+available without any opt-in.
+
 ```json
 {
   "type": "mieru",
@@ -269,6 +285,7 @@ still selected when `fallback` is absent or `enabled: false`.
   "transport": "tcp",
   "username": "alice",
   "password": "password",
+  "allow_insecure_legacy_udp": true,
   "fallback": {"enabled": true, "transport": "udp"}
 }
 ```
@@ -277,8 +294,13 @@ still selected when `fallback` is absent or `enabled: false`.
 `fallback.transport` must be the opposite of the primary. `both` and
 `handshake_mode: "no_wait"` are rejected when fallback is enabled; the server
 only needs corresponding TCP/UDP listeners and does not understand `fallback`.
-The docs page is `docs/configuration/outbound/mieru.md`, and the generated schema
-contains `MieruFallbackOptions`. Implementation and evidence: [`verify-evidence/mieru/2026-10-18-fallback`](../../verify-evidence/mieru/2026-10-18-fallback/README.md).
+The example above is an explicitly opted-in compatibility configuration
+(insecure); the corresponding inbound must also set
+`allow_insecure_legacy_udp: true`.
+The public safety documentation is
+[Mieru UDP carrier safety](mieru-udp-carrier-safety.md), and the generated
+schema contains `MieruFallbackOptions` and both Mieru `allow_insecure_legacy_udp`
+fields. Implementation and evidence: [`verify-evidence/mieru/2026-10-18-fallback`](../../verify-evidence/mieru/2026-10-18-fallback/README.md).
 
 Ownership is deliberately literal: `primarySpec`/`secondarySpec` hold the raw
 fork dialer and DNS bridge; each generation creates its own official

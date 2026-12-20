@@ -60,7 +60,7 @@ export APPLE_APP_GROUP_ID="你的 App Group ID"
 | 协议 | 角色与适用场景 |
 | --- | --- |
 | VLESS、VMess、Trojan、Shadowsocks | 支持入站和出站。VLESS 出站支持 [VLESS Encryption 后量子混合加密、REALITY 与 Vision](#vlessreality-与-vision)。[XHTTP](KNOWLEDGE/modules/xhttp-client-transport.md) 是客户端传输，支持 HTTP/1.1、H2、H3。 |
-| [Mieru](KNOWLEDGE/modules/mieru.md) | 入站和出站支持 TCP、UDP。出站可为新会话启用 TCP → UDP 回退，服务端需开放对应端口。 |
+| [Mieru](docs/fork/mieru-udp-carrier-safety.zh.md) | 入站和出站默认支持 TCP。旧 UDP 传输及包含 UDP 的 fallback 默认被拒绝，只有显式 `allow_insecure_legacy_udp` 才启用仍有已知密码学风险的旧协议；安全 UDP 协议尚未完成。 |
 | [Native Naive](KNOWLEDGE/modules/naive-http-transport.md) | Linux 服务端可用 TCP 提供 H2、UDP 提供 H3，未通过认证的请求可交给伪装站点。Cronet 出站可选 H3 建连失败后回退 H2，Linux 服务端档和 Android legacy 档不含该出站。 |
 | [TrustTunnel](KNOWLEDGE/modules/trusttunnel-transport.md) | H2/H3 双向角色，隧道内承载 TCP、UDP。同一节点有两种入口时，出站可为新会话开启 H3 → H2 回退，已建立的流不会重放。 |
 | [AnyTLS](#anytls) | 入站和出站。支持按 ALPN 选择回退后端、合并并发建连、会话排空与协商式半关闭。 |
@@ -423,11 +423,13 @@ Go 与 Chromium 之间的异步读写也有独立的回收规则。发起取消�
 
 ### Mieru 与双栈拨号
 
-Mieru SDK 管理协议和会话，底层 TCP、UDP 套接字接入内核的 DNS、双栈拨号与路由。比如节点同时提供两种传输时，出站可配置 TCP 为主、UDP 为备用。符合回退条件的故障会改变新会话的选择，冷却后由实际请求试探恢复。切换 Wi-Fi 后，上一张网络上的失败记录不会继续决定新连接的传输。
+Mieru SDK 管理协议和会话，已验证的 TCP 传输保持可用；旧 UDP 传输默认禁用，`transport: "udp"` / `"both"` 及包含 UDP 的 fallback 默认被拒绝，SDK 层同样默认禁用。只有显式设置 `allow_insecure_legacy_udp: true` 才会重新启用仍有已知密码学风险的旧 UDP 协议，且不能当作安全 UDP 使用；新的安全 UDP 协议尚未完成。详见 [Mieru UDP 传输安全合同](docs/fork/mieru-udp-carrier-safety.zh.md)。
 
-**SDK 与真实出口。** UDP 传输要求 SDK 预先获得服务器地址。内核通过 DNS 桥接满足这一步，实际建连时仍沿用接口绑定、路由标记和网络命名空间。会话挂接与底层连接关闭按顺序处理，避免新会话刚分配就落到已关闭的连接上。
+Mieru SDK 的 TCP、UDP 套接字接入内核的 DNS、双栈拨号与路由。显式启用兼容开关后，节点同时提供两种传输时，出站可配置 TCP 为主、UDP 为备用。符合回退条件的故障会改变新会话的选择，冷却后由实际请求试探恢复。切换 Wi-Fi 后，上一张网络上的失败记录不会继续决定新连接的传输。
 
-**主备传输独立运行。** 开启回退后，TCP 和 UDP 分别持有自己的客户端和会话。拨号器记录原始错误类型，供回退、负载均衡和测速使用。调用方取消、本地额度不足和远端路径故障可以分别处理，不必从 SDK 返回的错误文字猜测节点是否失效。
+**SDK 与真实出口。** 显式启用旧 UDP 时，传输要求 SDK 预先获得服务器地址。内核通过 DNS 桥接满足这一步，实际建连时仍沿用接口绑定、路由标记和网络命名空间。会话挂接与底层连接关闭按顺序处理，避免新会话刚分配就落到已关闭的连接上。
+
+**主备传输独立运行。** 显式启用 UDP 兼容回退后，TCP 和 UDP 分别持有自己的客户端和会话。拨号器记录原始错误类型，供回退、负载均衡和测速使用。调用方取消、本地额度不足和远端路径故障可以分别处理，不必从 SDK 返回的错误文字猜测节点是否失效。
 
 [会话与底层连接](KNOWLEDGE/modules/mieru.md)
 
@@ -793,15 +795,15 @@ AnyTLS 入站必须启用 TLS。可以用 `fallback_for_alpn` 为不同的协商
 
 AnyTLS 出站的 `idle_session_check_interval` 与 `idle_session_timeout` 默认均为 30 秒，`min_idle_session` 默认 0。
 
-Mieru 出站的备用 UDP 端口必须由服务端开放。主备不能使用 `both` 或 `no_wait`，切换只影响新会话。
+Mieru 的旧 UDP 传输及包含 UDP 的 fallback 默认被禁用；只有出站与入站都显式设置 `allow_insecure_legacy_udp: true` 才可启用，且这是仍有已知密码学风险的旧协议，详见 [Mieru UDP 传输安全合同](docs/fork/mieru-udp-carrier-safety.zh.md)。启用后，备用 UDP 端口必须由服务端开放。主备不能使用 `both` 或 `no_wait`，切换只影响新会话。
 
 ```json
-{"transport":"tcp","server_port":8443,"fallback":{"enabled":true,"transport":"udp","server_port":8444}}
+{"transport":"tcp","server_port":8443,"allow_insecure_legacy_udp":true,"fallback":{"enabled":true,"transport":"udp","server_port":8444}}
 ```
 
 Mieru 入站 `tcp_idle_timeout` 默认关闭，开启时至少 `1m`。
 
-[AnyTLS 入站](docs/configuration/inbound/anytls.md#fallback) · [空闲会话](docs/configuration/outbound/anytls.zh.md) · [Mieru](docs/FORK-CONFIGURATION.md#mieru-tcp--udp-回退)
+[AnyTLS 入站](docs/configuration/inbound/anytls.md#fallback) · [空闲会话](docs/configuration/outbound/anytls.zh.md) · [Mieru 传输安全合同](docs/fork/mieru-udp-carrier-safety.zh.md) · [Mieru 配置](docs/FORK-CONFIGURATION.md#mieru-tcp--udp-回退)
 
 </details>
 

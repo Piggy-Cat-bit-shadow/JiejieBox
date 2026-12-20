@@ -541,7 +541,7 @@ XHTTP 放在 VLESS 节点的 `transport`。
 
 ## Mieru TCP → UDP 回退
 
-`fallback` 放在 Mieru 出站内。
+`fallback` 放在 Mieru 出站内。**Mieru 的旧 UDP 传输默认禁用，`transport: "udp"`、`"both"` 以及包含 UDP 的 fallback 默认会被拒绝；TCP 不需要新增字段即可使用。** 只有出站和入站都显式设置 `allow_insecure_legacy_udp: true`，才会重新启用仍有已知 AEAD nonce 复用密码学风险的旧 UDP 协议。该 opt-in 不是安全 UDP 协议，新的安全 UDP 协议尚未完成；详见 [Mieru UDP 传输安全合同](fork/mieru-udp-carrier-safety.zh.md)。
 
 ```json
 {
@@ -556,6 +556,7 @@ XHTTP 放在 VLESS 节点的 `transport`。
       "transport": "tcp",
       "multiplexing": "middle",
       "handshake_mode": "standard",
+      "allow_insecure_legacy_udp": true,
       "fallback": {
         "enabled": true,
         "transport": "udp",
@@ -566,7 +567,7 @@ XHTTP 放在 VLESS 节点的 `transport`。
 }
 ```
 
-服务端须监听对应 TCP / UDP 端口；主备不能使用 both 或 no_wait，切换偏好只影响新会话。
+以上示例为显式启用旧 UDP 兼容路径的迁移写法（不安全）。服务端对应入站也须设置 `allow_insecure_legacy_udp: true` 并监听 UDP 端口；主备不能使用 both 或 no_wait，切换偏好只影响新会话。
 
 ## Naive H3 回退与单引擎并发
 
