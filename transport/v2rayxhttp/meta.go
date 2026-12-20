@@ -240,10 +240,16 @@ func resolveSessionID(table, length string) (string, intRange, error) {
 	if predefined, ok := predefinedSessionTables[table]; ok {
 		table = predefined
 	}
+	var seen [unicode.MaxASCII + 1]bool
 	for i := 0; i < len(table); i++ {
 		if table[i] > unicode.MaxASCII {
 			return "", intRange{}, E.New("v2ray-xhttp: session_table must be ASCII")
 		}
+		if seen[table[i]] {
+			return "", intRange{}, E.New("v2ray-xhttp: session_table contains duplicate character ", fmt.Sprintf("%q", table[i]),
+				"; duplicates make the collision-space check use more symbols than the table can draw")
+		}
+		seen[table[i]] = true
 	}
 	r, err := parseRange(length, "session_length")
 	if err != nil {

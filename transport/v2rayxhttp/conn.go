@@ -681,6 +681,12 @@ func (c *streamConn) Read(b []byte) (int, error) {
 	case <-c.readDeadline.dead:
 		return 0, os.ErrDeadlineExceeded
 	}
+	// When both channels are already closed, select chooses either case at
+	// random. A body that arrived after the deadline was declared expired must
+	// not turn that coin flip into a successful (or blocking) read past it.
+	if c.readDeadline.isExpired() {
+		return 0, os.ErrDeadlineExceeded
+	}
 	if c.readerErr != nil {
 		return 0, c.readerErr
 	}
@@ -825,6 +831,9 @@ func (c *splitConn) Read(b []byte) (int, error) {
 	select {
 	case <-c.created:
 	case <-c.readDeadline.dead:
+		return 0, os.ErrDeadlineExceeded
+	}
+	if c.readDeadline.isExpired() {
 		return 0, os.ErrDeadlineExceeded
 	}
 	if c.readerErr != nil {
@@ -981,6 +990,9 @@ func (c *packetConn) Read(b []byte) (int, error) {
 	case <-c.readDeadline.dead:
 		return 0, os.ErrDeadlineExceeded
 	}
+	if c.readDeadline.isExpired() {
+		return 0, os.ErrDeadlineExceeded
+	}
 	if c.readerErr != nil {
 		return 0, c.readerErr
 	}
@@ -1095,6 +1107,17 @@ type packetUplink struct {
 	// of each running out its 15 s bound.
 	postCtx     context.Context
 	cancelPosts context.CancelFunc
+
+	// Packet-up uploads can outlive the pooled client chosen for the dial by
+	// its request budget or reusable window. uploadCurrent is the client whose
+	// request slot the next POST will try to reserve; old non-original clients
+	// stay alive until their last in-flight POST settles. Guarded by uploadMu,
+	// never by access (reserveUploadRequest can wait in the pool while holding
+	// only uploadMu).
+	uploadMu      sync.Mutex
+	uploadCurrent *packetUploadClient
+	uploadClients map[*packetUploadClient]struct{}
+	uploadStopped bool
 
 	// seq and lastPost are properties of the POST stream, not of one write.
 	seq      uint64
@@ -1277,6 +1300,8 @@ func newPacketUplink(conn *packetConn) *packetUplink {
 	uplink.work = sync.NewCond(&uplink.access)
 	uplink.maxPending = packetUpPendingBound(conn.client.meta)
 	uplink.inflightLimit = conn.client.meta.scMaxInflightPosts
+	uplink.uploadCurrent = &packetUploadClient{release: conn.xmux, original: true}
+	uplink.uploadClients = map[*packetUploadClient]struct{}{uplink.uploadCurrent: {}}
 	// TP-P1-03 (X04): sc_max_inflight_posts is a window over MULTIPLEXED streams. HTTP/1.1 has
 	// no multiplexing: http.Transport opens a separate TCP connection for every concurrent
 	// exchange, so a window above 1 would not overlap POSTs on one connection - it would open
@@ -1571,6 +1596,11 @@ func shouldGatherUpload(nextSeq uint64, pendingBytes int) bool {
 // server never saw cannot be followed by higher seqs.
 func (u *packetUplink) run() {
 	defer close(u.done)
+	// Every POST launched below has settled when the loop returns. Retire the
+	// upload-side pooled clients here so a rotation's old client is not kept
+	// open by this stream forever. The original client is shared with the
+	// download half and is released by packetConn.Close/fail instead.
+	defer u.stopUploadRotation()
 	// The flusher's exit is when this stream stops existing for the pool: every
 	// charge is now either settled (posted/abandoned) or a defect the pool counts.
 	defer u.finishBudget()
@@ -1775,9 +1805,15 @@ func (u *packetUplink) post(seq uint64, payload []byte) error {
 	}
 	u.conn.client.applyUplinkData(request, payload)
 
-	// lx: 059 — every upload POST rides this stream's pooled connection and counts
-	// against its h_max_request_times.
-	response, err := u.conn.xmux.roundTrip(request)
+	// lx: 059 — every upload POST counts against its pooled client's
+	// h_max_request_times. Reserve the slot before selecting the exchange so an
+	// exhausted client is replaced instead of being charged below zero.
+	uploadClient, release, err := u.reserveUploadRequest(request)
+	if err != nil {
+		return err
+	}
+	defer u.finishUploadRequest(uploadClient)
+	response, err := release.roundTripUpload(request)
 	if err != nil {
 		return err
 	}

@@ -170,6 +170,24 @@ func (c *xmuxClient) takeRequest() {
 	atomic.AddInt32(&c.leftRequests, -1)
 }
 
+// tryTakeRequest reserves one request from the per-connection budget without
+// taking it below zero. Packet-up uploads use this before every POST: once the
+// last request has been reserved, the stream must move to a fresh pooled client
+// (as the reference upload loop does) rather than keep charging the exhausted
+// one. Other callers keep takeRequest's unconditional accounting, including a
+// stream-up pair that is dispatched together.
+func (c *xmuxClient) tryTakeRequest() bool {
+	for {
+		left := atomic.LoadInt32(&c.leftRequests)
+		if left <= 0 {
+			return false
+		}
+		if atomic.CompareAndSwapInt32(&c.leftRequests, left, left-1) {
+			return true
+		}
+	}
+}
+
 // http2XmuxConn adapts an *http2.Transport to the pool's resource interface.
 //
 // http2.Transport has no "is it dead" signal of its own — it silently redials
@@ -252,6 +270,14 @@ func (c *xmuxClient) noteSuccess() {
 // connection is exactly the half-dead peer the breaker exists for.
 func (c *xmuxClient) roundTrip(request *http.Request) (*http.Response, error) {
 	c.takeRequest()
+	return c.roundTripReserved(request)
+}
+
+// roundTripReserved is roundTrip for a POST whose request-budget slot was
+// already reserved atomically by the packet-up upload loop. Keeping the
+// reservation and the rotation decision together is what lets overlapping
+// uploads rotate at exactly the budget boundary.
+func (c *xmuxClient) roundTripReserved(request *http.Request) (*http.Response, error) {
 	response, err := c.conn.roundTripper().RoundTrip(request)
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
@@ -293,6 +319,25 @@ func (r *xmuxRelease) release() {
 // through it, so uploads are accounted like any other request.
 func (r *xmuxRelease) roundTrip(request *http.Request) (*http.Response, error) {
 	return r.client.roundTrip(request)
+}
+
+// reserveUploadRequest atomically spends one request from this pooled client
+// for a packet-up POST. Refusing when the reusable window has expired leaves
+// the reservation for the replacement client that the caller is about to take.
+func (r *xmuxRelease) reserveUploadRequest(now time.Time) bool {
+	if r == nil || r.client == nil {
+		return false
+	}
+	if !r.client.unreusableAt.IsZero() && now.After(r.client.unreusableAt) {
+		return false
+	}
+	return r.client.tryTakeRequest()
+}
+
+// roundTripUpload completes an upload whose budget slot was reserved by
+// reserveUploadRequest, without charging the client a second time.
+func (r *xmuxRelease) roundTripUpload(request *http.Request) (*http.Response, error) {
+	return r.client.roundTripReserved(request)
 }
 
 // noteSuccess/noteFailure forward stream-health observations from the conns
