@@ -8,8 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing/service"
 )
 
 // TestNewOutboundWarnsOnlyWhenQUICUsesUnsetCongestionControl pins both halves of the
@@ -20,6 +22,11 @@ import (
 // test environment. The warning is emitted before the native client is created, so the
 // assertion does not depend on that library: a test that required a successful native
 // construction would be `BLOCKED_BY_ENVIRONMENT` on most machines.
+//
+// A bare context stops at the DNS-router prerequisite before the warning point: NewOutbound
+// requires the Box adapter.DNSRouter (pinned by TestNaiveOutboundRequiresRealBoxDNSRouter).
+// Supply the same numeric-address stub the other outbound fixtures use so this test reaches
+// the warning rather than failing on the constructor boundary.
 func TestNewOutboundWarnsOnlyWhenQUICUsesUnsetCongestionControl(t *testing.T) {
 	for _, testCase := range []struct {
 		name string
@@ -44,7 +51,9 @@ func TestNewOutboundWarnsOnlyWhenQUICUsesUnsetCongestionControl(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = logFactory.Close() })
 
-			_, err = NewOutbound(context.Background(), nil, logFactory.Logger(), "naive-out",
+			ctx := service.ContextWithDefaultRegistry(context.Background())
+			ctx = service.ContextWith[adapter.DNSRouter](ctx, &carrierDNSRouter{})
+			_, err = NewOutbound(ctx, nil, logFactory.Logger(), "naive-out",
 				option.NaiveOutboundOptions{
 					ServerOptions: option.ServerOptions{Server: "127.0.0.1", ServerPort: 443},
 					Username:      "user",
