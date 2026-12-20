@@ -1,5 +1,30 @@
 # 缓冲区所有权与内存（Buffer ownership and memory）
 
+## 2026-12-21 P3-TUN 候选的缓冲区/读路径边界（testing 候选 0ae0895083；非发布）
+
+固定证据：`0ae08950830ec0a978758b6b6b98a02ac0cb49eb`；下列实现为 **VERIFIED_SOURCE**；作者/独立
+复核的定向/race 结果属 **VERIFIED_UNIT / VERIFIED_INTEGRATION**（外部台账，本知识提交未重跑）。
+完整记录见 [报告 04](../reports/p3-tun-integration-2026-12-21/04-protocol-audits-and-dependency-fixes.md)。
+
+- **零长度 connected UDP datagram 所有权（sing `c9c5041cf36b`；主仓 `20cdf525b0`→`01e4f5341b`）**：
+  Windows `recv(0,nil)` 对 UDP 是合法空 datagram，不是 EOF；`syscallReadWaiter` /
+  `vectorisedSyscallReadWaiter` 在正容量 buffer 且 `IsEmptyDatagram` 时 `Truncate(0)` + `PostReturn`
+  保留该 buffer（交付 true），只有未交付的 TCP FIN 才 `io.EOF`；释放未用 batch 槽后刚好一个空
+  buffer 被交付一次，`zero capacity` recv 不算 datagram。POSIX 同步修 `0,nil` 不再被循环跳过
+  （WSL 红：丢两个空包→绿）。主仓原先的 Windows 专用 wrapper（`common/dialer/udp_conn_wait_windows.go`、
+  `route/tracked_conn_wait_windows.go`）在消费新 pin 后已删除，不再靠主仓重复兜底；真实 MASQUE
+  zero-length native/Capsule 在 loopback 复核记录 PASS。
+- **guard 下的 CopyPacket / read-waiter / batch**：`route.packetDestinationGuard` 只嵌入
+  `N.PacketConn`，不实现 waiter 接口，所以 `N.CopyPacket`/`CopyPacketWithCounters` 只能回落到
+  它的 `ReadPacket`；允许目的地交付、禁止目的地丢弃（`packet_destination_guard_copy_paths_test.go`）。
+  谁若给 guard 添加直通内层 waiter，就是绕过所有权/许可检查。
+- **XHTTP packet-up 上传池轮换（`725d4fd4`、`16a306d7`）**：`packetup_pool_rotation.go` 的 CAS
+  预留、drain 期间持 `client ref` 与最后 `release` 只执行一次，防止 upload body/response 还被
+  引用时缓冲/连接被池回收（细节见 [XHTTP 模块](xhttp-client-transport.md)）。
+- **边界**：`udpConn`/trackedConn 通用 waiter 修复只在 Windows amd64 与 WSL/POSIX 的测试范围有
+  记录，无 Darwin/BSD 实跑；零长度 datagram 的所有权计数是测试断言，不是进程级内存统计；
+  旧 `pkg` 侧向量化所有权的未列平台未验。
+
 ## 0.1.45 内存控制的完整账本
 
 内存治理沿创建、排队、实际分配、驻留、构建和回收六种不同成本展开，不存在一个能精确覆盖 Go 堆、原生库和系统 socket 的单一字节计数。`resourceguard` 管并发创建，XHTTP/TUN 管队列字节，GrowthBudget 管 relay 大缓冲方向，buildgate 管新旧版本构建重叠，residency 记录已创建对象，oomkiller 观察压力与回收收益。

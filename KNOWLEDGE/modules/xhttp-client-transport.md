@@ -1,5 +1,39 @@
 # XHTTP 客户端传输（XHTTP client transport）
 
+## 2026-12-21 P3-TUN Round26 协议深审（testing 候选 0ae0895083；非发布）
+
+固定证据：`0ae08950830ec0a978758b6b6b98a02ac0cb49eb`。下列为 **VERIFIED_SOURCE** 最终树变化；
+红绿、官方 Xray 矩阵与独立复核结果来自外部台账（**VERIFIED_UNIT / VERIFIED_INTEROP**，仅其所列环境），
+本知识提交没有重跑。完整矩阵见
+[报告 04](../reports/p3-tun-integration-2026-12-21/04-protocol-audits-and-dependency-fixes.md)。
+
+- **提交链**：`9bd765b80f`（首批四修）→ `16a306d7dd`（会诊后整改）→ `e884fe7e0b`（仅测试 race 修；
+  生产代码与 16a 相同）。最终复核只对 `e884fe7e`（或生产代码等同的 16a）有效；旧 `9bd765b8`
+  的 PASS 不覆盖后续会诊项。
+- **过期读/迟到 body（`readDeadline.isExpired`、deadline generation）**：`Read` 的 timer 竞态下
+  过期后不再随机返回数据/阻塞；过期期限不可逆地 teardown stream/split/upload，先在本地关闭
+  before 误记远端 breaker；晚到的 body 在 setupReader 发布后只关闭/释放一次（三模式测试、
+  期限延后/清除旧 timer 不误杀新期限、旧代回调 no-op）。
+- **session 标识**：`newSessionID` 改用 crypto/rand 生成 UUIDv4（保留 version/variant 位）或
+  对自定义 ASCII `session_table` 无偏采样（并拒绝重复字符/不足空间）；`session_table` 重复字符
+  骗熵的旧缺陷已修。测试覆盖 path/query/header/cookie placement 的身份唯一性；低熵自定义
+  配置仍由显式配置/其空间约束。
+- **packet-up 上传轮换**：`packetup_pool_rotation.go`/`xmux.go` 用 CAS 预留额度、按实际完成
+  exchange 的 client 记 `noteSuccess`/失败归属（不再错误记到旧 client）、持有 body 直到
+  POST+响应 drain 完成、引用计数释放只一次、取消不泄漏 lease、旧/新 breaker 各自准确；
+  `prepareGeneration` 只在首个 POST `RoundTrip` 成功后确认 ack，确认丢失不盲目重放已发出的
+  POST，session ID/序连续。测试覆盖 quota race、blocked body holds、旧/新失败、reset 于
+  acquire 与首 POST 之间不确认旧代。
+- **零 padding 与 `awaitRaise`（`9bd765b8`、`16a306d7`）**：`max_padding=0` 归一为 Xray 默认
+  100–1000（旧本地 `{0,0}` 让官方服务器 400），显式 0-0/正数回归保留；`awaitRaise` 先读
+  `uploadRefused`，adopted+created 同时就绪按拒绝>错误>建立优先级，GET 早 200 raise 后迟到
+  403/400 仍传回读写双方且只释放一次。
+- **证据**：作者/复核记录官方 Xray v26.9.30 b26a91d 的 TLS H1/H2/H3 × 四模式矩阵 12 环境 24 次
+  0 fail/0 mismatch，以及 h2 packet-up+xmux rotate 2 次 0 fail；`with_xhttp,with_quic` full/race/vet、
+  `noquic`、跨编译与 meta fuzz（63863/64287 execs）在台账记 PASS。**边界**：未证明真实丢包/乱序/
+  REALITY 重跑/CDN/真实网卡切换/长时/恶意 server/移动；O1「stream-one/up 上传 adopt 才 raise」
+  与真实 Xray GET 立即 200 仍有兼容取舍，严格修会失败既有测试，**留待产品裁决**（当前不修）。
+
 ## 0.1.45 Box 上传预算与池代次（2026-11-13 scoped delta）
 
 固定源码目标：`3032ca5199dbd151be0b2cd006fba191b87cc1e8`。以下为本轮源码锚点与既有定向回归层级；设备、性能和发布结论另见验收索引。

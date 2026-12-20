@@ -1,5 +1,17 @@
 # 出站 Provider（Outbound provider）
 
+## 2026-12-21 P3-TUN 候选的 Provider 换代与 packet session（testing 候选 0ae0895083；非发布）
+
+短指针（主落点：[packet-destination-guard](packet-destination-guard.md)、
+[path-selection-validation](path-selection-validation.md)）：
+
+同 tag 的 Provider 成员经 `ReplaceOwned` 换成新对象时，`packetDestinationGuard` 的
+`outboundTopologyStamp` 以**实际 outbound 指针与 chain 对象**（而非仅 tag）失效缓存并重新求值；
+旧 packet session 对后续数据报被拒，已分派数据报仍由旧对象完成，新会话使用新对象。Provider
+同 tag 换代不再被旧 tag 缓存继续放行（b332→633b；a71ed→cf167 的对象链复核 PASS；
+Codex `9a0d21be` generation 契约通过）。这改变的是 guard 的会话授权，不是 Provider 订阅/Apply
+恢复语义；最终 FakeIP 生命周期与 final 门禁见报告 06。
+
 ## 0.1.45 更新与版本恢复（2026-11-13 scoped delta）
 
 固定源码目标：`3032ca5199dbd151be0b2cd006fba191b87cc1e8`。以下为本轮源码锚点与既有定向回归层级；设备、性能和发布结论另见验收索引。

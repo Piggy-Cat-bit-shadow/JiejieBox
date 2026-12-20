@@ -1,5 +1,34 @@
 # 验收索引（Acceptance index）
 
+## 2026-12-21 P3-TUN testing 候选验收（`0ae0895083`；未发布，非最终 CI）
+
+目标：`0ae08950830ec0a978758b6b6b98a02ac0cb49eb`；**不是 tag/发布身份**，最终 SHA、整审、
+CI、Cronet 与发布回读待定。下表的“台账记录”是作者/独立复核写入
+`C:\Deepseek\.codex-collab\JiejieBox-全仓上游吸收与正式消费-2026-12-17\执行状态与验收台账.md`
+的 **VERIFIED_UNIT / VERIFIED_INTEGRATION** 事实（仅其所列 SHA/环境），本知识提交**未**重跑；
+未给出的平台/长时/设备一律是未验。完整证据路径与限制见
+[报告 05](reports/p3-tun-integration-2026-12-21/05-verification-and-ci-evidence.md)。
+
+| 范围 | 复验入口（示例/实际日志见报告 05） | 台账记录的结果 / 边界 |
+|---|---|---|
+| 逐数据报 guard 反例 | `go test ./route -run 'TestR33Guard' -count=1`；文件 `route/packet_destination_guard_adversarial_test.go` | `ab65c849` 被 3 HIGH 红 → `605f7410` 复绿；§18 三个反例永久进树；focused/race 记录 PASS |
+| FakeIP 归属/生成对象链 | `go test ./route -run 'TestPacketDestinationGuardGenerationPinnedToOldOutboundReceiver|TestFakeIPNATReturnMapBoundedTTLAndCloseReclaims|TestFakeIPNATUpdateDestinationRekeysOriginAndRejectsEndpointAlias|TestPacketDestinationGuardFakeIPReplyNATBidirectional' -count=1` | `a71ed326` 红绿见报告，独立 focused PASS；**9a0d21be 又报 2 个 FakeIP 生命周期 HIGH，当前 FAIL 未修**（不能写整项通过） |
+| 授权缓存/性能 | `go test ./route -run 'PacketDestinationGuard.*(Memo|Reason|Receiver|Review)'`（以最终树实际测试名为准）+ `bench` 文件 | 512 LRU/1 s TTL/代际；作者微基准约 222–230 ns/包；不是生产吞吐或真实 NAT 压测 |
+| 路由全包与定向回归 | 最终树 `go test ./route` 全包；报告 05 记录作者 a71ed 全包 471.394 s EXIT0、focused 2.630 s/race 7.533 s | 仅作者/复核日志、Windows/WSL loopback；最终 SHA 的 CI 未定 |
+| MASQUE 来源/协议 | `transport/masque`、`transport/http`、`option` 的定向测试与 reference loopback（报告 04） | `c3b670b`/`a67cf838`/`79234513` 修复 PASS（独立复核）；F05 zero-length 由 `c9c5041c`/`6a89bc12` 记录 PASS；真实外网/物理 TUN 未验 |
+| Naive / XHTTP | `protocol/naive`、`transport/v2rayxhttp` 定向/race；XHTTP 官方 Xray 12 环境/24 次 | `c55a695` 与 XHTTP `e884fe7e` PASS；Xray 0 fail/0 mismatch 记录；Cronet f05d **未消费**，真实 CDN/REALITY/长期未验 |
+| TrustTunnel | `transport/trusttunnel` 定向/官方 endpoint loopback（报告 04） | `a30758fb` 最终 PASS；官方 H3 halfclose 等响应 EOF 5 s 超时未闭；真实外网/长时未验 |
+| 协议/依赖审计 | Trojan 846187、sing-vmess 0fd6b495、sing-shadowsocks 22b76cd、SS2 0683bfc、WG 20c14314、sing-quic 616b6cc0 的 fork 测试 | 各自复核记录 PASS；H1/H2/TUIC fragment 容量/TTL 复核 PASS；H1 长时攻击/真实 H1 互通未验 |
+| 零长度 UDP / 缓冲区 | sing c9c5041 通用 waiter；`route` CopyPacket/waiter/batch；`buffered` 相关测试（报告 04/05） | Windows/WSL loopback 记录 PASS；取消临时 wrapper 独立复核 PASS；无 Darwin/BSD/设备证据 |
+| Mieru 安全默认 | 默认/显式 opt-in、TCP E2E、mixed/hot update 拒绝；`protocol/mieru`、`option/mieru.go` | 独立复核 PASS；仅产品入口/Mux 保证，`NewPacketUnderlay` 绕过；新安全 UDP 未完成 |
+| CI（**不作最终**） | `gh run view <id>` 读回；候选 0ae 的 run ID 见报告 05（Verify 50696549239 等） | 截至台账快照只记录“已提交/观察”，**未写 PASS**；b7fd 的 Verify 仅因 check-pin-runs 无覆盖运行 fail，维护/内核 verify/upstream guard pass，Android binding fail 预期；不得借用旧 SHA 绿 |
+| 发布页/发布事实 | 仅 actual tag/Release 回读后写 | 当前 `release/JIEJIE_VERSION=0.1.65`；无下一版正式页面、无新发布事实块 |
+
+**明确未验**：Apple/Android 真机、macOS native-TUN、arm64/Doze、真实外网/官方服务端全矩阵、
+物理网卡/移动切换、长时压力/真实丢包乱序、恶意 server、TUN 真实多目标路由、平台设备行为；
+`SKIP` 不等于 `PASS`。**结论边界**：上述局部记录不是 `VERIFIED_CI` 或 `VERIFIED_DEVICE`，最终
+结论只能由 lead 的 final SHA + 重审 + 真实 CI/发布证据另行更新。
+
 ## 2026-12-16 v0.1.65 正式发布验收（发布范围）
 
 目标：`v0.1.65` tag 剥离提交 `569dcc2f187355c4b4672907f7267d04d65b7020`（tag annotated `7e1732791e8f7c649a5fbb6aeba5f8e4640b9856`）；

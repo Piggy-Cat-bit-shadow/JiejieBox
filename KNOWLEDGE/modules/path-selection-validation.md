@@ -1,5 +1,28 @@
 # 路径选择与启动期校验（Path selection and start-time validation）
 
+## 2026-12-21 P3-TUN 候选的 outbound 代际与逐数据报许可（testing 候选 0ae0895083；非发布）
+
+固定证据：`0ae08950830ec0a978758b6b6b98a02ac0cb49eb`。与
+[packet-destination-guard](packet-destination-guard.md) 配套；以下为 **VERIFIED_SOURCE**；红绿与
+独立复核记录属 **VERIFIED_UNIT / VERIFIED_INTEGRATION**（外部台账，未重跑）。
+
+- **固定 outbound 的逐数据报许可是当前边界**：packet session 创建时选定 outbound 后，guard 对后续
+  每个目的地重新走规则；只有选出的**同一 outbound chain** 才放行，不同 outbound 一律拒绝
+  （`rejectErr`/`onReject` 记录），不做 live reroute。混合多候选 DNS 集合采用 all-or-nothing
+  保守策略；`MatchAddresses` 只是规则证据而非拨号候选。`dialCandidatePermitted` 复用生产
+  `checkSelectedAction` 全链，不能只看 action 类型或 aggregate 结果。
+- **对象链身份而非 tag**：`packetDestinationGuard` 同时保存 session chain 的 tags 与实际
+  `[]adapter.Outbound` 对象；`outboundTopologyStamp` 还纳入 `Selector.DialPathRevision`、
+  manager 当前 Outbound 指针、默认 outbound 指针等。`ReplaceOwned` 同 tag 换代会使缓存失效并
+  重算；旧 packet session 对新目的地被拒，不会把新实例授权扩给旧会话；已分派包仍由旧对象完成，
+  新会话用新对象。Codex `9a0d21be` 已通过该 generation 契约；FakeIP 生命周期另有两 HIGH（不属
+  本段结论）。
+- **代价/边界**：每条允许路径的规则 stamp 与代际比较是逐包成本；作者微基准从 O(rules) 降到约
+  222–230 ns/包（100/1000/5000 规则），但不是端到端吞吐或真实规则复杂度证明。无回调的原位规则
+  修改最多靠 1 s TTL，不是强一致；仅覆盖已接线入口（见 guard 模块），TUN/TProxy 等部分只是
+  静态/回归，未做每入口真实 route-shape。不能在 selector/urltest/Provider 改代后假设旧会话可以
+  自动切换。
+
 ## 0.1.45 匹配解析与组展示（2026-11-13 scoped delta）
 
 固定源码目标：`3032ca5199dbd151be0b2cd006fba191b87cc1e8`。以下为本轮源码锚点与既有定向回归层级；设备、性能和发布结论另见验收索引。

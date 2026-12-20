@@ -1,5 +1,41 @@
 # MASQUE 与 CONNECT-IP（MASQUE / CONNECT-IP）
 
+## 2026-12-21 P3-TUN Round26 协议深审（testing 候选 0ae0895083；非发布）
+
+固定证据：`0ae08950830ec0a978758b6b6b98a02ac0cb49eb`（候选树）。本节是 0.1.45/0.1.64 之后的新
+增量，同主题旧说法以本节及其链接的 [guard 模块](packet-destination-guard.md) 为准；旧节保留为历史。
+证据级别：下列修复是 **VERIFIED_SOURCE**（最终树符号/路径）；红绿与 loopback 结果由作者/独立复核
+写入外部台账，属 **VERIFIED_UNIT / VERIFIED_INTEGRATION**，本知识提交未重跑。完整证据见
+[报告 04](../reports/p3-tun-integration-2026-12-21/04-protocol-audits-and-dependency-fixes.md)。
+
+- **来源授权与 route ownership（`c3b670bde1`）**：`option/masque.go`、`option/vpn.go` 与
+  `transport/masque/server.go` 默认只允许 `server.addresses` 中本会话已分配的源地址；
+  `ROUTE_ADVERTISEMENT` 不再单独授权，必须与操作者的 `source_grants[username]` 求交；未授权广告、
+  其他会话/服务器/保留池/未使用前缀不扩 `Contains`/`PreferredAddress`。`allowsIngressSource`、
+  `OwnerForSource` 与 lookup 使用同一最新 owner；撤广告、重广告、退休、重连分别清理/恢复；
+  `BuildMASQUESourceGrants`/`buildSourceGrants` 拒绝 masked、IPv4-mapped、无身份、跨身份重叠或与
+  tunnel 地址重叠的 grant。**边界**：操作者显式 grant `0/0` 是明确策略；默认没有 grant 时
+  `ROUTE_ADVERTISEMENT` 永不产生授权。`protocol/masque/server.go` 的 `SourceGrants` 接线与
+  `option/masque.go` 的 JSON 字段一并变更。
+- **请求/应答规范**：`792345132b` 接受符合规范的握手并正确编码 CONNECT-IP wildcard（旧实现
+  把 `*` 编成 `%2A`；`template.go`）；`a67cf838d6` 在 `transport/masque/session.go` 强制
+  `ADDRESS_REQUEST` 的 request ID 每 session 非零且不复用（同/跨 capsule/framing 重复在交付
+  handler 前 abort，`maxAddressRequestIDs` 上限 65536）；`0ea82f0637` 将普通 CONNECT 的 2xx 与
+  Capsule 应答分开——Capsule 成功只接受非 204/205/206（RFC 9297 §3.2 / RFC 9110 §9.3.6），
+  普通 CONNECT 的 2xx 不变（`transport/http` 共享 helper）。**边界**：H2 plain/no-protocol 204
+  是文档边界；F02 的 204/205/206 排除是严格兼容方向，不是 RFC 对普通 CONNECT 的统一要求。
+- **Windows 零长度 connected UDP（F05）**：pinned sing `c9c5041cf36b` 的通用
+  syscall/vectorised read waiter 仅在 TCP FIN 报 EOF，UDP `recv(0,nil)` 交付零长度 buffer
+  （见 [buffer 模块](buffer-ownership.md)）；主仓临时 `common/dialer/udp_conn_wait_windows.go` 与
+  `route/tracked_conn_wait_windows.go` wrapper 已在 `01e4f5341b`/`6a89bc12` 消费新 pin 后删除。
+  真实 reference（masque-go/connect-ip-go）native DATAGRAM 与 Capsule 零长均在 Windows amd64
+  loopback 通过（作者/独立复核日志，不是外网或设备证据）。
+- **不变的上限/范围**：`_udp2` 每 PacketConn 一条 stream 的容量/回收/拒绝语义、H2/H3 1 MiB
+  头上限、H3 无 keepalive 600 s，ICMP/HTTP1.1 范围缺口、403/404/405 归因、PREF64 draft06、
+  任意 URI 模板、真实外网/VPS/物理 TUN/切换/丢包乱序/新 fuzz 均**未关闭**；详见报告 04/06。
+  本节不把 `ROUTE_ADVERTISEMENT` 的默认只允许本会话 assigned 源写成「所有 site-to-site 都拒」，
+  也不把它写成「广告即授权」。
+
 ## 0.1.64 增量：用户感知写回与本地 ICMP 身份（2026-12-16）
 
 固定证据：`a028b82f1`、`54fe4594a`。旧有 0.1.45 结论只适用于其固定目标，本节只补本版变化。

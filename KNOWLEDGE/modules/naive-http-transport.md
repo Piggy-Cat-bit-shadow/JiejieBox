@@ -1,5 +1,35 @@
 # 原生 Naive 与 HTTP 传输栈（Native Naive and the HTTP transport stack）
 
+## 2026-12-21 P3-TUN Round26 协议深审（testing 候选 0ae0895083；非发布）
+
+固定证据：`0ae08950830ec0a978758b6b6b98a02ac0cb49eb`。下列为 **VERIFIED_SOURCE** 的最终树变化；
+红绿/race 与独立复核结果来自外部台账、属 **VERIFIED_UNIT / VERIFIED_INTEGRATION**，未在本知识提交重跑。
+同主题旧说法的继任以本节为准。完整矩阵见
+[报告 04](../reports/p3-tun-integration-2026-12-21/04-protocol-audits-and-dependency-fixes.md)。
+
+- **Naive 服务端 `c55a695565d465dc270f31f697027bb18baa5c71`**（`protocol/naive/inbound.go`）：
+  Go 1.27 的 `Protocols.SetHTTP2(true)` 启用内置 h2 时会绕过 `h2c.NewHandler` 的
+  `http2Server()`，使 `HTTP2Options`（max streams/initial window/conn window 等）没有进入实际 TLS
+  h2/h2c 服务；修复为 `http2.ConfigureServer(n.httpServer, n.http2Server())`。配置值 7/65536/4194304
+  生效，未设置仍保持默认 250/1048576/1048576。另修复配置 masquerade 后普通 `GET`/`HEAD` 被
+  early-404 拦截：有 masquerade 走 `serveMasquerade`、无配置仍 404（`round26_http2_settings_wire_test.go`、
+  `round26_masquerade_get_test.go`）。
+- **`transport/http` 的 CONNECT 状态分离 `0ea82f0637`**：普通 HTTP CONNECT 的所有 2xx 仍算成功；
+  MASQUE/Capsule 用途只把 204/205/206 之外的成功状态当 tunnel accepted。共享 `tunnel_client.go`
+  helper 的两类语义分开，不能用一个布尔成功码混判；见 [MASQUE 模块](masque-connectip.md)。
+- **Cronet Go 侧 f05d02f81684c3cd970c9deeb5f75f5ad47f4301（源码批已签收，未消费）**：
+  client 只在 CONNECT 应答确实包含 Padding 响应头时应用 padding 帧；普通不带 Padding 的 H2
+  CONNECT 代理不再卡在 raw read WELCOME 超时。独立复核对 Go-only 变更 PASS，明确 `paddingDisabled`
+  只在 `Handshake` 设置，直接 `DialEarly` 不调用 Handshake 仍是旧行为；生产入口
+  `prepareNaiveTunnel`/`DialContext` 都先 `HandshakeContext`，所以范围仅限该生产链。
+  **截至 0ae0895083 它没有发布/消费**：kernel pin 仍为 `42b76a07535c`/`01801c0821fb`；需单独受控
+  Go-only 发布（复用 DF04 native 产物，不重编 Chromium/native）、更新 pin 并重跑 Padding
+  negotiation 与 consumer 后，才有资格写最终生产证据/四层 Cronet 表。
+- **未关闭/未证**：padding-type-request 被 Go 服务端忽略（既有）、client padding 字母表/fingerprint、
+  畸形 CONNECT authority 判 valid、H2 response-only halfclose、旧 `0(nil)` 观察、官方 Naive/Caddy
+  binary 运行时、H3 runtime、真实外网/fuzz soak。`c55a695` 的复核 PASS 只证明正文列出的红绿与
+  tags/race/vet，不证明全协议原生 Naive parity；Cronet f05d 的 PASS 也不等于已发布。
+
 ## 0.1.45 Cronet 消费边界（2026-11-13 scoped delta）
 
 固定源码目标：`3032ca5199dbd151be0b2cd006fba191b87cc1e8`。以下为本轮源码锚点与既有定向回归层级；设备、性能和发布结论另见验收索引。

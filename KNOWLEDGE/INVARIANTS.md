@@ -1,5 +1,49 @@
 # 不变量（Invariants）
 
+## 2026-12-21 P3-TUN testing 候选硬不变量（`0ae0895083`；未发布）
+
+以下由 Round26–36 的已证实故障与定向测试引出；固定目标为候选 `0ae0895083`，本知识提交只读源码，
+作者/独立复核的红绿记录见 [报告 03/04/05](reports/p3-tun-integration-2026-12-21/README.md)。
+当前候选的 FakeIP 生命周期仍有两个 HIGH（见第 5 条），**在 final 重审前不得宣称该项已满足**。
+
+1. **逐数据报授权，不继承首包授权**（依据协议正确性/已证实绕过，`cadf151d34`）：只要一个 packet
+   session 能携带不同目的地，每个目的地都必须单独走完整规则求值，且仅当它选择与 session
+   **同一 outbound chain** 才交付；否则 fail-closed。必须逐 DNS/dial 候选用生产
+   `dialCandidatePermitted`/`checkSelectedAction`，`MatchAddresses` 只是匹配证据；放行返回具体
+   获准 IP，不得把可在下游重新解析的名字交出去。混合候选 all-or-nothing 是当前安全选择。
+2. **代际/规则变化必须失效许可或拒绝**：guard 决策缓存有界（512 共享 LRU、1 s TTL），stamp
+   包含规则/DNS/outbound 代际与拓扑；瞬时 resolver 错误和 payload 相关结论不缓存；一次求值内
+   两次代次变化 fail-closed。无回调的原位规则突变只由 1 s TTL 兜底，属已披露边界而非强一致。
+3. **outbound 身份是对象链，不是 tag**：同 tag 的 Provider/Manager 对象替换必须使旧 packet
+   session 的后续新目的地被拒（不扩旧授权、不静默重定向）；已分派包可由旧对象完成，新会话用
+   新对象。`Selector.DialPathRevision`、manager/默认 outbound 指针与 session chain 均纳入 stamp。
+   不把会话级对象身份泛化为全局网络 epoch。
+4. **guard 不得被快速读路径绕过**：guard 只嵌入 `N.PacketConn`，不提供直通内层的 read waiter
+   /batch fast path；`CopyPacket`/`CopyPacketWithCounters` 必须回落到 guard 的 `ReadPacket`，
+   放行/丢弃计数与所有权按测试保持。零长度 connected UDP datagram 是合法交付（仅 TCP FIN
+   是 EOF），read waiter 不得把它丢成循环或伪 EOF。
+5. **FakeIP 回程必须绑定真实 endpoint 与原始请求身份**：`fakeIPNATPacketConn` 的映射按
+   `实际远端 addr:port → 应用原始目的地`（有界 512、空闲 TTL 2 min、Close 清空）而不是 session
+   初始 origin 或仅按 IP；同 endpoint 冲突在出 outbound 前失败，`UpdateDestination` 重 key/
+   tombstone。**必须遵守（当前候选未满足，fix pending）**：淘汰/过期后 endpoint 身份不得被另一
+   FakeIP/直连重新认领；多目标模式 unknown/expired/evicted 严禁回退 single-target；Close 与迟到
+   读交错后不得重建映射。不能满足时拒绝新增 endpoint 或退役会话/重建独立传输。
+6. **H3 reset 的判据与竞争分开**（已证实误取消，`a30758fbd2`）：只有 `*quic.StreamError` 是 peer
+   reset；`quic.ErrWouldBlock` 是正常 Write 持有锁的瞬时竞争，必须有界重试/继续，不能取消健康
+   ctx；`ErrStreamClosed`/nil 也不冒充 reset。reset 必须取消 tunnel ctx，正常半关闭/同连接
+   sibling 流必须继续。
+7. **依赖容量预算覆盖每个变体**（已证实内存放大，`aded273a`→`616b6cc0`）：Hysteria1/H2/TUIC 的
+   defrag 状态都有 session/conn 字节、fragment/entry 上限与主动 TTL；TUIC orphan pending 单列
+   预算；发送端 >255 分片不得回绕。数值是当前实现参数，不是可随意放大的协议承诺，也不能相加
+   成进程 footprint/全局内存保证。
+8. **旧 Mieru UDP 默认不可用、不是安全 UDP**（已证实 nonce 复用 HIGH）：`transport: udp/both`
+   及含 UDP fallback 默认拒绝；仅出站与入站均显式 `allow_insecure_legacy_udp=true` 才启用带
+   `INSECURE` 警告的旧协议；低层 `NewPacketUnderlay` 直接调用不在默认安全保证内。新的安全 UDP
+   尚未完成，不要把 opt-in 或 `nonce+1` 说成安全修复。
+9. **协议/构建通过具有范围**：仅对所列 fork commit、命令、标签与主机有效；单测不是 interop，
+   root 全包不是设备，CI 未回读不是 `VERIFIED_CI`。每个正式版本与发布事实只能在实际 tag、
+   附件与三面回读后写；候选不得冒充 `FILLED` 版本页或最终 CI。
+
 ## 0.1.46 TrustTunnel 回退边界（Scoped invariants）
 
 在 `c795bb5cbbcd9b6a4d2d2f18e854b629915335f5` 核对：回退只在会话建立阶段进行，不能重放业务字节或绕过认证、TLS/目标拒绝；跨网络代次的迟到成功与失败都不能修改新代判断。默认关闭是兼容约定，3 秒预算/30 秒冷却是当前实现参数，不把数值升级为不可调整的协议不变量。来源与复检见[协议模块](modules/protocols-0145.md)和[验收索引](ACCEPTANCE.md)。

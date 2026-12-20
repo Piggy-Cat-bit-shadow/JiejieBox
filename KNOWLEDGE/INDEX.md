@@ -1,4 +1,25 @@
 # 知识索引：按任务查找文档（Knowledge index — route first, read narrowly）
+
+## 2026-12-21 P3-TUN testing 候选入口（`0ae0895083`；未发布，final SHA 待定）
+
+| 你的问题 | 去哪 |
+|---|---|
+| 候选范围、当前 pin、final 未决与发布页状态 | [BASELINE](BASELINE.md) 顶部暂定节 · [报告目录](reports/p3-tun-integration-2026-12-21/README.md) · [06 开放门禁](reports/p3-tun-integration-2026-12-21/06-open-items-and-release-gates.md) |
+| 逐数据报目的地 guard、OPEN-26、FakeIP 回程、outbound 对象链 | [packet-destination-guard.md](modules/packet-destination-guard.md)（主落点） |
+| 同一主题的 DNS / 路由 / 生命周期 / Provider 接点 | [dns-demand](modules/dns-demand.md) · [path-selection-validation](modules/path-selection-validation.md) · [core-lifecycle-runtime](modules/core-lifecycle-runtime.md) · [outbound-provider](modules/outbound-provider.md) 的 2026-12-21 节 |
+| MASQUE 来源授权/route ownership、ADDRESS_REQUEST、Capsule 2xx、Windows 零长 UDP | [masque-connectip.md](modules/masque-connectip.md) 的 2026-12-21 节 |
+| Naive HTTP/2 options、masquerade、Cronet f05d Go-only 未消费 | [naive-http-transport.md](modules/naive-http-transport.md) 的 2026-12-21 节 |
+| TrustTunnel H3 reset/ErrWouldBlock、UDP payload 上限、头限制 | [trusttunnel-transport.md](modules/trusttunnel-transport.md) 的 2026-12-21 节 |
+| XHTTP 过期读、上传轮换/确认、session 熵、零 padding | [xhttp-client-transport.md](modules/xhttp-client-transport.md) 的 2026-12-21 节 |
+| Mieru 旧 UDP 默认禁用、`allow_insecure_legacy_udp`、`NewPacketUnderlay` 边界 | [mieru.md](modules/mieru.md) 顶部 + [安全合同](../docs/fork/mieru-udp-carrier-safety.zh.md) |
+| Trojan 前缀 oracle、VMess/VLESS、SS/SS2、AWG trailers、TUIC 0-RTT | [classic-protocol-audits.md](modules/classic-protocol-audits.md) |
+| Hysteria1/H2/TUIC fragment 字节/对象预算与 TTL | [receive-budget-and-memory-gate.md](modules/receive-budget-and-memory-gate.md) 的 2026-12-21 节 |
+| 零长度 UDP datagram、waiter/batch 不绕 guard、XHTTP 池轮换 | [buffer-ownership.md](modules/buffer-ownership.md) 的 2026-12-21 节 |
+| 当前候选 pin、3 个新 fork、Cronet 四层 | [child-repositories.md](modules/child-repositories.md) 顶部 · [BASELINE](BASELINE.md) |
+| 候选 CI/测试证据与未决，不冒充最终 CI | [05 验证与 CI 证据](reports/p3-tun-integration-2026-12-21/05-verification-and-ci-evidence.md) · [ci-release.md](modules/ci-release.md) 顶部 |
+| 本会话 Debug 思路与方式、实时台账、逐轮 delta | [01 debug playbook](reports/p3-tun-integration-2026-12-21/01-session-debug-playbook.md) · [02 delta/coverage](reports/p3-tun-integration-2026-12-21/02-r24-to-0ae-delta-and-coverage.md) · [04 协议/依赖](reports/p3-tun-integration-2026-12-21/04-protocol-audits-and-dependency-fixes.md) |
+| 哪些是硬门禁/验收命令、哪些仍未验 | [INVARIANTS](INVARIANTS.md) 顶部 · [ACCEPTANCE](ACCEPTANCE.md) 顶部 · [COMMIT-INDEX](COMMIT-INDEX.md) 顶部 |
+
 ## 2026-12-07 接手入口（先读这两页，再决定要不要重做）
 
 | 你的问题 | 去哪 |

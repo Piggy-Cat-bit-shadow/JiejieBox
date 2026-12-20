@@ -1,3 +1,17 @@
+> **2026-12-21 P3-TUN testing 候选 `0ae08950830ec0a978758b6b6b98a02ac0cb49eb` 尚未发布。**
+> 本节只提醒读者不要把候选当作正式版：`release/JIEJIE_VERSION` 仍为 `0.1.65`，尚无下一版 tag、
+> 附件、版本页或 §43.3 发布事实。候选的 CI 运行/失败、test-only 修复、协议与依赖审查（含
+> `9a0d21be` 的 FakeIP 生命周期仍退回）只在
+> [报告 05](../reports/p3-tun-integration-2026-12-21/05-verification-and-ci-evidence.md) /
+> [报告 06](../reports/p3-tun-integration-2026-12-21/06-open-items-and-release-gates.md)；
+> 正式发布并回读 tag/Release/附件/三面运行后，才在本文件顶部新增对应 §43.3 发布事实块。
+>
+> 候选期已落地的 CI/测试改动（**只限对应 SHA，不是最终 CI 通过**）：`04368758e2` 将
+> `./common/redir` 加入 Verify 的 Linux pure-logic 步骤；`eb2b915e3f` 修正 `common/process`
+> miss-cache 测试用当前 euid；`a6b475ffa4` 让 TrustTunnel GOAWAY 测试同时识别 stdlib wrapper
+> 与 legacy state；`acb934e44a` 修 H3 reset-order 测试的观察器时序（均为 test-only，生产代码不变）。
+> 这些失败的根因、边界与未决以报告为准，不把调试记录混入下文的已发布 v0.1.65 事实。
+
 ## v0.1.65 发布事实（Release facts）—— iPhone 自签配置导入与 Hako UI 审计修复
 
 按 `REFRESH.md` §43.3 记录；claim status 按 §16.1，主落点仍是本模块末尾的 `Known limitations`。

@@ -8,6 +8,34 @@
 > `VERIFIED_CI` / `VERIFIED_UNIT` = 有具体 run / 用例；`UNKNOWN` = 我**没有**读，不得当结论用。
 > 行号一律避免；引用写「路径 + 符号」，需要钉版本时写「截至 `<sha>`」。
 
+## 2026-12-21 P3-TUN 依赖 fragment 容量（testing 候选 0ae0895083；非发布）
+
+固定证据：`release/source-lock.json` 的 `sing-quic` pin `616b6cc04f0a`
+（`v0.7.2-0.20261220222508-616b6cc04f0a`）；主仓 `0ae08950830ec0a978758b6b6b98a02ac0cb49eb` 消费。
+以下容量是 **VERIFIED_SOURCE**（依赖审计/代码记录）与作者/独立复核 **VERIFIED_UNIT / VERIFIED_INTEGRATION**
+（外部台账），本知识提交未重读依赖源码或重跑。它补的是接收内存预算，不是 `memorystudy` 新门禁。
+
+- **Hysteria2 / TUIC（`aded273a`，之后由 pin 消费；后由 `616b6cc0` 扩展 H1）**：
+  `udpDefragger` 无 wire 改动，显式加预算：每 session **256 KiB / 1024 fragments / 64 entries**；
+  每个已认证 QUIC connection 跨其 udpConn **2 MiB / 4096 fragments / 512 entries**；TTL 10 s
+  滑动 + active timer 主动清理；超额淘汰最早到期的 incomplete entry 并释放新/旧 fragment；
+  `complete`/invalid/mismatch/overlimit/Close 准确释放 budget/message；合法乱序保留。
+  TUIC 的 orphan pending：**session 255 fragments + 256 KiB、每 connection 2048 fragments + 1 MiB**，
+  independent budget/TTL 10 s 主动清理、Close 全清；真实单 QUIC 连接 3000 个不同 session ID
+  的 non-first 注入从「保留 3000」降到平台约 1024 frag/1,048,576 B，停止后定时清 0；随后合法
+  tail→head 仍重组，close 后 late orphan 清空且不触 handler（测试记录）。
+- **Hysteria1（`616b6cc0`，Round28 独立复核 PASS）**：此前 `newUDPDefragger` 只按访问清过期，
+  无累计 bytes、无主动 TTL、发送端 fragment 数转 uint8 >255 可回绕。现在 H1 对齐显式预算
+  （session 256 KiB/1024/64，connection 2 MiB/4096/512，TLS 10 s 主动过期，active max 65535）；
+  H1 发送端已有 >255 片 guard（MTU<=0 或 data>MTU*255 报错；mtu 256 拒 256 片、mtu 257 允 255 片
+  且 lastID=254）。红基线 72 个 incomplete 被保留 → 绿测试 budget/wire + 真 peer UDP echo；
+  H1 的 full/race/vet/count3 与 H1/H2/TUIC 组合由复核记录 PASS。
+- **未证/边界**：没有真实 H1 长时攻击压力；每个连接的空 UDP session 计数没有额外 hard cap
+  （`udpConnMap` empty-session 无新增 cap）；TUIC pending+defrag 的峰值约 1+2 MiB 再加 object
+  caps；`fragmentTotal<=1` 的既有 bypass 未改；不同平台/真实物理网卡/移动切换未验。
+  不要把这些 per-session/per-conn 数值相加成全局内存承诺；它们与 TUN 队列预算、Go 堆 footprint
+  是不同 owner。详见 [报告 04](../reports/p3-tun-integration-2026-12-21/04-protocol-audits-and-dependency-fixes.md)。
+
 ## Scope
 
 这一块里有两件**必须分开**的事，混起来就会得出错误的全局内存承诺：

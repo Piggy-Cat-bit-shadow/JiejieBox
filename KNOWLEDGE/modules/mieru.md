@@ -1,5 +1,27 @@
 # Mieru 协议集成（Mieru protocol integration）
 
+## 2026-12-21 P3-TUN Round26 安全默认（testing 候选 0ae0895083；非发布）
+
+固定证据：`0ae08950830ec0a978758b6b6b98a02ac0cb49eb` 与 SDK pin `834596bf16f7`
+（`v3.39.1-0.20261220203228-834596bf16f7`）。正文下方「Round26 安全默认」段是机制主文；
+本节记录候选边界与证据，**不是**新的安全 UDP 协议。证据：**VERIFIED_SOURCE** 最终树
+`option/mieru.go` / `protocol/mieru/{config,inbound,outbound}.go` 与
+[安全合同](../../docs/fork/mieru-udp-carrier-safety.zh.md)；作者/独立复核的红绿为
+**VERIFIED_UNIT / VERIFIED_INTEGRATION**（外部台账），本知识提交未重跑。
+
+- **默认行为**：旧 UDP carrier 默认禁用；`transport: "udp"` / `"both"` 以及含 UDP 的 fallback
+  默认被拒绝（`validateUDPTransportAllowed`）。只有出站与入站都显式
+  `allow_insecure_legacy_udp: true` 才可启用，并打 `INSECURE` 警告；TCP 无需新字段仍可用。
+  低层 `NewPacketUnderlay` 直接调用绕过 Mux/product gating，**不属于**默认安全保证范围
+  （`docs/fork/mieru-udp-carrier-safety.zh.md` 的 Scope boundary；`d0fb4c51` 文档补齐）。
+- **原因与边界**：旧协议被证实 metadata 与 payload 复用同一 AEAD nonce（HIGH F1）；显式 opt-in
+  路径的 `nonce+1` capability 只是实验性兼容，不是经认可的 purpose-separated subkey 安全 UDP
+  修复。新的安全 UDP 协议尚未完成；不要把本项读成「Mieru 安全 UDP 已实现」。
+- **证据范围**：默认 UDP 禁用/TCP E2E、mixed 仅 TCP、热更新新增 UDP 被拒、显式 opt-in 的
+  capability gate 测试由作者/独立复核记录 PASS；不证明真实外部 mita 互通。完整 SDUI/fork
+  修复列表（F2 RTO、F3 Karn 与遗留未修 ARQ 项）见报告 04；旧 `9259d249a060` 默认仍开放 UDP
+  且存在 HIGH，**不是**可发布 pin。当前 SDK pin 的审计/发布结论以最终重审为准。
+
 ## 0.1.45 underlay 生命周期（2026-11-13 scoped delta）
 
 固定源码目标：`3032ca5199dbd151be0b2cd006fba191b87cc1e8`。以下为本轮源码锚点与既有定向回归层级；设备、性能和发布结论另见验收索引。

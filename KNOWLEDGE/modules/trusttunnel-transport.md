@@ -1,5 +1,38 @@
 # TrustTunnel 传输（transport/trusttunnel）
 
+## 2026-12-21 P3-TUN Round26 协议深审（testing 候选 0ae0895083；非发布）
+
+固定证据：`0ae08950830ec0a978758b6b6b98a02ac0cb49eb`。以下为 **VERIFIED_SOURCE** 的最终树规则；
+红绿、race、官方 endpoint 测试均是作者/独立复核写入外部台账的 **VERIFIED_UNIT / VERIFIED_INTEROP**
+（具体网络仅 loopback/WSL，非真实外网），本知识提交未重跑。完整记录见
+[报告 04](../reports/p3-tun-integration-2026-12-21/04-protocol-audits-and-dependency-fixes.md)。
+
+- **HTTP/3 流 reset 与 tunnel context**：`991e22cb2e` 让 H3 的隧道 ctx 从连接/请求上下文派生，
+  流正常半关闭仍保留，流被 reset 时取消 handler/等待；`e5950cf043` 继续处理「reset 先到、回调
+  晚到」「本端 FIN 后 peer reset」「A reset 后同连接 B 流继续」等时序。最终 `a30758fbd2`
+  （父 `e5950cf`）把探测错误分类收紧在 `transport/trusttunnel/service_quic.go`：
+  `isQUICStreamResetError` 只认 `*quic.StreamError`；`TryWriteAll(nil)` / `isPeerResetLocked` /
+  `sendStreamDone` / `receiveTerminal` 中 `quic.ErrWouldBlock` 只是正常 Write 持有写锁时的
+  瞬时竞争（有界 40×1 ms 重试 + raw state peek），**不得当 peer reset**；`ErrStreamClosed`、
+  nil/其他错误也不冒充 reset。此前 `e5950cf` 因此被复核 REJECT，旧结论不可作为最终。
+- **客户端 UDP payload 官方兼容上限**：`320cb6827c` 的 `MaxClientPayloadSize(appName)` 为
+  `65434 - 2*len(appName)`；`EncodeClientFrame`/`PacketConn.WriteTo` 超过时本地报 `errFrameTooLarge`
+  而不让官方 endpoint 解码失步（实测官方 v1.3.1 Linux binary 9 B appName 的 65417 边界）。这是
+  **客户端对官方 endpoint 的兼容上限**，不是全协议最大定义；服务端 decoder/encoder 保持宽容
+  有界。`appName` 必须是字节长度，>255 等构造/编码拒绝、空/多字节/非法 UTF-8 均有边界测试。
+- **头部上限与拒绝语义**：`e5950cf` 末尾把 H2 `SETTINGS_MAX_HEADER_LIST_SIZE` 与 H3
+  `MaxHeaderBytes` 统一为 65536（24×60 KiB 接受、66 KiB 拒绝，H3 过大只影响该流/连接继续；
+  原 1 MiB 上限不同）。H3 QUIC `MaxIdleTimeout` 600 s 且 client 无 keepalive：H2 在 stream
+  活跃时清读 deadline，H3 静默活跃流超过超时会失去 carrier（测试把 `serverIdleTimeout` 缩至
+  500 ms 验证，生产默认 600 s）；活跃收发流两者均保持（`h3_idle_timeout_test.go`）。
+  403/404/405 是未知/非重试认证语义，407 是显式认证策略，不能混。`a30758fb` 之前的
+  `e5950cf` 旧探测逻辑已被取代。
+- **边界**：官方 endpoint H2/H3 `_check200`、TCP 64 KiB echo、4 并发、UDP 4096、半关闭、错密码
+  407 等由作者记录大多通过，**唯一未通过**是官方 H3 client 半关闭后等响应 EOF 5 s 超时
+  （官方 C++ FIXME，不证明 Rust server 根因，仍列为产品限制）；ICMP/HTTP1.1、`_udp2` 一
+  PacketConn 一条流与规范单流差异、真实外网/VPS、物理 TUN/切换、长时压力未验。不要把这些
+  工作台结果提升为 `VERIFIED_DEVICE`。
+
 会话代际与流槽位生命周期：截断/丢响应后的归还、排空的可观察性。
 
 ## Scope

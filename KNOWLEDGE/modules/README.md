@@ -1,5 +1,25 @@
 # 模块地图 —— 哪个任务该读哪个文件（Module map — which file to read for which task）
 
+## 2026-12-21 P3-TUN testing 候选模块（`0ae0895083`；未发布）
+
+| 如果你正在修改…… | 阅读 |
+|---|---|
+| 逐数据报目的地、OPEN-26、FakeIP 回程归属、outbound 对象链授权、waiter/batch 绕过 | [packet-destination-guard.md](packet-destination-guard.md)（主落点）；[DNS](dns-demand.md)、[路径选择](path-selection-validation.md)、[核心生命周期](core-lifecycle-runtime.md) |
+| 经典协议审计：Trojan fallback、VMess/VLESS、Shadowsocks/Shadowsocks2、AWG trailers、sing-quic 协议语义 | [classic-protocol-audits.md](classic-protocol-audits.md) |
+| MASQUE Round26 来源授权、ADDRESS_REQUEST、Capsule 状态、Windows 零长 UDP | [masque-connectip.md](masque-connectip.md) |
+| TrustTunnel H3 reset/竞争判定、UDP payload 上限与头限制 | [trusttunnel-transport.md](trusttunnel-transport.md) |
+| XHTTP Round26 过期读/上传轮换/session 熵/padding | [xhttp-client-transport.md](xhttp-client-transport.md) |
+| Naive HTTP/2 options、masquerade、Cronet f05d Go-only | [naive-http-transport.md](naive-http-transport.md) |
+| Mieru 旧 UDP 默认禁用、`allow_insecure_legacy_udp`、低层绕过范围 | [mieru.md](mieru.md) |
+| Hysteria1/H2/TUIC fragment 预算与 TTL | [receive-budget-and-memory-gate.md](receive-budget-and-memory-gate.md) |
+| 零长度 UDP waiter、guard copy/waiter/batch 所有权、XHTTP 池轮换 | [buffer-ownership.md](buffer-ownership.md) |
+| 当前候选 pin、新 fork、Cronet 四层身份 | [child-repositories.md](child-repositories.md) |
+| 候选 CI/测试状态（无发布事实） | [ci-release.md](ci-release.md) 顶部提示与 [报告 05](../reports/p3-tun-integration-2026-12-21/05-verification-and-ci-evidence.md) |
+| 本会话 Debug 方法、时间线、证据与开放门禁 | [P3-TUN 报告目录](../reports/p3-tun-integration-2026-12-21/README.md) |
+
+上述模块的固定目标均为 `testing` 候选 `0ae0895083`；最终 final SHA、最终 CI、Cronet 发布与
+正式版本页尚未定稿（见报告 06）。更早的 0.1.45/0.1.64 模块章节保留为历史坐标。
+
 ## 0.1.45 专题模块与跨域接点
 
 [协议扩展](protocols-0145.md)记录 TrustTunnel 与 AWG 的 fork 边界；[规则与组](rules-and-groups-0145.md)记录 match_only、hidden、URLTest、关键词编译匹配与产物发布。旧模块在其首页的 2026-11-13 专题段记录资源、DNS、生命周期、客户端与依赖的新增接点。所有专题段固定到 `3032ca5`，旧基线章节仍按各自固定版本读取。

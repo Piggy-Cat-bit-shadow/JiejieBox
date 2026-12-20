@@ -1,5 +1,31 @@
 # DNS（域名系统）
 
+## 2026-12-21 P3-TUN 候选的 DNS 授权与 FakeIP 回程（testing 候选 0ae0895083；非发布）
+
+固定证据：`0ae08950830ec0a978758b6b6b98a02ac0cb49eb`。本节机制与逐数据报目的地 guard 强相关，
+主落点是 [packet-destination-guard](packet-destination-guard.md)；下列为 **VERIFIED_SOURCE**，
+作者/独立复核的红绿/loopback 属 **VERIFIED_UNIT / VERIFIED_INTEGRATION**（外部台账，未重跑）。
+
+- **授权地址与实际发送地址绑定**：`route/packet_destination_guard.go` 对规则解析得到的每个候选
+  做 `dialCandidatePermitted`（候选局部 metadata、实际 outbound chain），只把获准的**具体 IP**
+  交下游；原域名不会在授权后被 outbound 再次解析（DNS rebinding 反例见台账）。`MatchAddresses`
+  仅作规则匹配证据、不作拨号候选，缺 `DestinationAddresses` 时由默认 DNS 供给候选。
+  `dns/router.go` 新增/暴露 policy 代次（`DNSPolicyGeneration`），guard 的 512 LRU/1 s TTL 缓存
+  以 DNS 网络代次、policy 代次等 stamp 失效；瞬时 resolver 错误不缓存；求值中代际变化两次
+  fail-closed。**边界**：远端解析型 outbound 拿到本地 pinned IP 的产品边界已在报告 03 披露，
+  不是对任意远端解析结果的承诺。
+- **FakeIP 回程归属（当前仍开放）**：`route/fakeip_conn.go` 的 `fakeIPNATPacketConn` 用
+  `实际远端 endpoint(addr:port) → 原始应用目的地(FakeIP 或直连 IP)` 的有界 LRU，容量 512、
+  空闲 TTL 2 min、Close 清空；guard 暴露 `LastReadOriginalDestination` 供其按每次已授权读
+  归属，而不是旧的 session 初始 origin/仅按 IP 的直连表。`UpdateDestination` 重 key，同 endpoint
+  冲突在出 outbound 前拒绝、tombstone；waiter/batch 与 Write 路径也翻译回写目的。
+  **2 个已知 HIGH（2026-12-21 复交 `9a0d21be`，待修）**：① TTL/LRU 淘汰后旧 endpoint 身份可
+  被另一 FakeIP/直连重新认领，旧目标迟到响应误写成新目标；② 多目标模式 unknown/expired/evicted
+  时 `rewriteWriteDestination` 仍可按初始解析 endpoint 回退 single-target，误改写到初始 FakeIP。
+  最终修复须保持身份不可重认领、多目标禁用 single-target fallback、Close 后迟到读不得重建映射。
+- **未验**：真实 FakeIP/TUN 物理设备、移动切换、长期攻击/压力、DNS 响应 TTL 变更与无回调原位
+  规则突变（只有 1 s TTL 上限）之外的行为；以上不能用 loopback 红绿替代。完整未决见报告 06。
+
 ## 0.1.45 查询共享与历史（2026-11-13 scoped delta）
 
 固定源码目标：`3032ca5199dbd151be0b2cd006fba191b87cc1e8`。以下为本轮源码锚点与既有定向回归层级；设备、性能和发布结论另见验收索引。
