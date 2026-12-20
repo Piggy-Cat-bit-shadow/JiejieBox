@@ -192,13 +192,15 @@ jobs:
         # packages below are pure logic (no device, no privilege, no network), each a second or two,
         # and they were run green on Windows before being mounted here. The device- and
         # privilege-bound ones stay in scripts/ci/uncovered-packages.txt with the reason next to them.
+        # `./common/redir` is Linux-only (`//go:build linux`): its tproxy OOB decoder tests are pure
+        # message parsing and need no root, device or IP_TRANSPARENT socket.
         run: |
           set -euo pipefail
           go test -count=1 \
             ./common/artifact ./common/badh2 ./common/badversion ./common/bufgeom \
             ./common/buildgate ./common/certificate ./common/configtx \
             ./common/convertor/adguard ./common/geosite ./common/interrupt ./common/ipset \
-            ./common/quicpolicy ./common/receivebudget \
+            ./common/quicpolicy ./common/receivebudget ./common/redir \
             ./common/runtimecoord ./common/sniff ./common/srs ./common/tlsfragment \
             ./common/trafficcontrol ./common/urltest \
             ./experimental/cachefile ./experimental/clashapi ./experimental/deprecated ./experimental/locale \
