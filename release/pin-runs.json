@@ -2879,12 +2879,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing",
       "branch": "dev",
-      "tip": "0b4022f6d57fa881021066271d723948906ef12b",
-      "pin": "0b4022f6d57f",
+      "tip": "e7217e0efd337831a98d3af245a09f7fb36062fa",
+      "pin": "e7217e0efd33",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-21",
-      "note": "2026-12-21 round23: sing dev merge head 0b4022f6d57f (v0.9.6-0.20261220165743-0b4022f6d57f) combines the three independently reviewed PASS branches (buf 6e12102c, protocol 1529ffd6, control 16e3910); remote dev reads back identical."
+      "note": "2026-12-21 round25 final independently reviewed PASS consume: sing dev tip e7217e0efd33 (v0.9.6-0.20261220192524-e7217e0efd33, atop 50bb): common/rw fix and tests + HTTP Upgrade defer retained; canonical packet_reader short-buffer requeue/consume-0 whole-datagram retry; ChunkReader n==0 guard and HTTP upgrade cleanup tests."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
