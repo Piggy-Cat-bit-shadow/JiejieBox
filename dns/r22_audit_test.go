@@ -174,3 +174,19 @@ func TestR22DNSConcurrentGenerationAndCancellationStorm(t *testing.T) {
 		require.Fail(t, failure)
 	}
 }
+
+// Round 22 attack test: a malformed (zero-question) message must be answered locally with
+// FORMERR and never consume upstream work or panic in any question-indexing path.
+func TestR22EmptyQuestionIsAnsweredLocally(t *testing.T) {
+	transport := &negativeTransport{respond: func(request *mDNS.Msg) *mDNS.Msg {
+		return nxdomainResponse(request, 300, 300)
+	}}
+	client := newNegativeClient(t, transport)
+	response, err := client.Exchange(context.Background(), transport, &mDNS.Msg{MsgHdr: mDNS.MsgHdr{Id: 9}},
+		adapter.DNSQueryOptions{}, nil)
+	require.NoError(t, err)
+	require.NotNil(t, response)
+	require.Equal(t, mDNS.RcodeFormatError, response.Rcode)
+	require.Empty(t, response.Question)
+	require.EqualValues(t, 0, transport.count(), "a malformed question must not reach upstream")
+}
