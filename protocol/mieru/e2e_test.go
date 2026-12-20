@@ -69,12 +69,11 @@ func (r *echoRouter) RoutePacketConnectionEx(ctx context.Context, conn N.PacketC
 	default:
 	}
 	defer conn.Close()
-	packet := buf.NewPacket()
-	defer packet.Release()
 	for {
-		packet.Reset()
+		packet := buf.NewPacket()
 		destination, err := conn.ReadPacket(packet)
 		if err != nil {
+			packet.Release()
 			return
 		}
 		if err = conn.WritePacket(packet, destination); err != nil {

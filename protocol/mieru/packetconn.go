@@ -39,6 +39,7 @@ func (c *inboundPacketConn) ReadPacket(buffer *buf.Buffer) (M.Socksaddr, error) 
 }
 
 func (c *inboundPacketConn) WritePacket(buffer *buf.Buffer, destination M.Socksaddr) error {
+	defer buffer.Release()
 	return writeUOTFrame(c.conn, buffer.Bytes(), destination)
 }
 
@@ -96,6 +97,7 @@ func (c *uotPacketConn) ReadPacket(buffer *buf.Buffer) (M.Socksaddr, error) {
 }
 
 func (c *uotPacketConn) WritePacket(buffer *buf.Buffer, destination M.Socksaddr) error {
+	defer buffer.Release()
 	return writeUOTFrame(c.Conn, buffer.Bytes(), destination)
 }
 
@@ -218,6 +220,7 @@ func (c *connectedPacketConn) ReadPacket(buffer *buf.Buffer) (M.Socksaddr, error
 }
 
 func (c *connectedPacketConn) WritePacket(buffer *buf.Buffer, _ M.Socksaddr) error {
+	defer buffer.Release()
 	return writeAll(c.Conn, buffer.Bytes())
 }
 
