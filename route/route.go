@@ -567,7 +567,19 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
 	outbound := chain[len(chain)-1]
 	releaseOutbound, leased := r.acquireOutbound(outbound)
 	if !leased {
-		return E.New("outbound ", outbound.Tag(), " was replaced while the packet session was being set up; refusing to dial a closed object")
+		// Same transient as the stream hand-off above: the tag still routes,
+		// while the object the chain captured has been retired and closed.
+		// Resolve the tag once more and dial that live object; a second miss
+		// still refuses.
+		replacement, found := r.outbound.Outbound(outbound.Tag())
+		if !found {
+			return E.New("outbound ", outbound.Tag(), " was replaced while the packet session was being set up; refusing to dial a closed object")
+		}
+		outbound = replacement
+		releaseOutbound, leased = r.acquireOutbound(outbound)
+		if !leased {
+			return E.New("outbound ", outbound.Tag(), " was replaced while the packet session was being set up; refusing to dial a closed object")
+		}
 	}
 	defer releaseOutbound()
 	if outboundHandler, isHandler := outbound.(adapter.PacketConnectionHandler); isHandler {
