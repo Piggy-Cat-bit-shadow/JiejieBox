@@ -227,6 +227,18 @@ func (h *Outbound) EarlyConnectionBufferGrowth() bool {
 	return h.earlyBufferGrowth
 }
 
+// Start registers the outbound's Close with its own lifecycle scope. Without this method the
+// outbound is not an adapter.Lifecycle component: the manager never hands it a scope and the
+// preconnect pool (its refill goroutine and parked authenticated sockets) is not closed when the
+// Box closes or the node is replaced. The HTTP outbound registers its client the same way.
+func (h *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
+	if stage != adapter.StartStateInitialize {
+		return nil
+	}
+	scope.Add(h.Close)
+	return nil
+}
+
 // Close releases the preconnect pool, so a reload or a removed outbound leaves no
 // goroutine and no socket behind.
 func (h *Outbound) Close() error {
