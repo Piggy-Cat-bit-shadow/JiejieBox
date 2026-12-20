@@ -36,7 +36,7 @@
     "and the gitlinks, the lock snapshots them, and `pin`/`head_sha` here only say which run or",
     "observation was about which revision."
   ],
-  "recorded_at": "2026-12-18",
+  "recorded_at": "2026-12-20",
   "parent_runs": [
     {
       "repo": "Piggy-Cat-bit-shadow/JiejieBox",
@@ -2791,6 +2791,24 @@
       "event": "push",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50524259896"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Release contract verification",
+      "run_id": 50563449488,
+      "head_sha": "8ef4c4491d6e1080a7f24d891342d308734d5c89",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50563449488"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "iOS resource guard",
+      "run_id": 50563449522,
+      "head_sha": "8ef4c4491d6e1080a7f24d891342d308734d5c89",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50563449522"
     }
   ],
   "child_runs": [],
@@ -2798,82 +2816,82 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing",
       "branch": "dev",
-      "tip": "0a183d390a0b9dff7209be52f5f1bcbdaa81a22b",
-      "pin": "0a183d390a0b",
+      "tip": "c11a010d408f6744a7489ecf4c3e3718291f24d1",
+      "pin": "c11a010d408f",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-18",
-      "note": "2026-12-18: fork sing dev fix(bufio/deadline) preserves FQDN packet destinations through the deadline PacketReader (kernel UoT match-only e2e red->green); kernel go.mod replace and lock consume it."
+      "observed_at": "2026-12-20",
+      "note": "2026-12-20 P3-TUN 源码复核消费 sing dev c11a010d (F01修复)."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
-      "tip": "f2de80020885b6245b7a1302cd200720593552fd",
-      "pin": "f2de80020885",
+      "tip": "d4ee024a9f617ba05604667190e9d02ba511e42e",
+      "pin": "d4ee024a9f61",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-18",
-      "note": "2026-12-18: fork sing-tun dev merge absorbs upstream 1f4fbb5 (per-peer path MTU, in-place TUN options UpdateOptions, Go stack TCP dispatch loop fix), keeping PacketBufferPort/queue/gVisor named-user/flow-fragment contracts; kernel consumes it."
+      "observed_at": "2026-12-20",
+      "note": "2026-12-20 P3-TUN 源码复核消费 sing-tun dev d4ee024a (A01-A10/B01-B07 scoped修复；B08等开放)."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
       "branch": "main",
-      "tip": "fc25c33986b63c93884ebbee93cfcf90335f9119",
-      "pin": "fc25c33986b6",
+      "tip": "d7e6ee9cdf37f8b7cddb293c8c98c9a5f842bc92",
+      "pin": "d7e6ee9cdf37",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-10",
-      "note": "2026-12-10 upstream-sync round: the fork's branch tip is this commit and go.mod/test/go.mod consume it through the replace, so the relation is identical by construction. "
+      "observed_at": "2026-12-20",
+      "note": "2026-12-20 P3-TUN源码复核消费 sing-quic main d7e6ee9 (F04)."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/quic-go",
       "branch": "sagernet",
-      "tip": "5dcec28705e3ad88b3cb66c27d9f4b5f2214eea5",
-      "pin": "5dcec28705e3",
+      "tip": "448d08904f03457d952b7ba75b87db6c919565cf",
+      "pin": "448d08904f03",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-02",
-      "note": "0.1.59 candidate: b400 plus the stale msgx-stub deletion that fixes the linux/arm64 build."
+      "observed_at": "2026-12-20",
+      "note": "2026-12-20 P3-TUN源码复核消费 quic-go sagernet 448d0890 (F03)."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/utls",
       "branch": "main",
-      "tip": "66ffa90de8c2a77142b372d0cb021d61d9e582bd",
-      "pin": "66ffa90de8c2",
+      "tip": "e07986e753aa802cca3786233466f93d37b4555f",
+      "pin": "e07986e753aa",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-04",
-      "note": "Debt round pin chain: the one commit the pin was behind by edits UPSTREAM.md only (documentation), so the freeze gate stops reading behind without changing a single built byte. Consumed by go.mod, test/go.mod and the source lock at 66ffa90de8c2. Coverage of this pin set still needs a Verify run at the commit that carries this file."
+      "observed_at": "2026-12-20",
+      "note": "2026-12-20 P3-TUN源码复核消费 utls main e07986e7 (F08)."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/wireguard-go",
       "branch": "awg3-inject",
-      "tip": "7e0ef173eeba47607404aea33de01ae647ea61e0",
-      "pin": "6d7af26281a1",
-      "relation": "behind",
+      "tip": "36fe54daf8e27381c04f6648b907238aee48ff46",
+      "pin": "36fe54daf8e2",
+      "relation": "identical",
       "policy": "controlled",
-      "observed_at": "2026-12-15",
-      "note": "2026-12-15: remote awg3-inject tip is 7e0ef17, the merge of the fork's 6d7af26 cherry-pick of SagerNet/wireguard-go e688beddfd07; tree SHA ae5b79ca88c4f23e334ca60b865e116ed39b7fb5 is identical, and the controlled pin stays at 6d7af26 by policy (behind 1 commit by ancestry only)."
+      "observed_at": "2026-12-20",
+      "note": "2026-12-20 awg3-inject 36fe54da F05 recovery + AWG batch layout fixes consumed; policy controlled."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-anytls",
       "branch": "main",
-      "tip": "63e840ef247fd5a40914152883427bd13a76c821",
-      "pin": "63e840ef247f",
+      "tip": "41c2692af4b74048a6d857d2c02452ab41098a76",
+      "pin": "41c2692af4b7",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-05",
-      "note": "0.1.59 candidate: ancestry-only merge; no tree change."
+      "observed_at": "2026-12-20",
+      "note": "2026-12-20 P3-TUN源码复核消费 sing-anytls main 41c2692a (F06)."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/mieru",
       "branch": "main",
-      "tip": "f6372e00d6f73ea511eeef4bfe69b6fa6750bf24",
-      "pin": "f6372e00d6f7",
+      "tip": "576fa80c8f27ff7c7d38f921459954c3e424c00b",
+      "pin": "576fa80c8f27",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-17",
-      "note": "2026-12-17: fork main merged upstream v3.41.0 adc9a97 (behind 0, ahead 31); only version/packaging metadata; fork CloseIdleUnderlays retained; kernel pin consumed."
+      "observed_at": "2026-12-20",
+      "note": "2026-12-20 P3-TUN源码复核消费 mieru main576fa80c (M01-M05) plus kernel0783 deadline归属消费."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/cronet-go",
@@ -2882,48 +2900,48 @@
       "pin": "c5cd0eeab427",
       "relation": "behind",
       "policy": "controlled",
-      "observed_at": "2026-12-18",
-      "note": "2026-12-18 five-target publication run 50274238793 (main c24db5d, reuse seed 49972137134): go head 9f98d57488da (aggregate all module, parent Build c5cd0eeab427 carries the root module and five rebuilt lib modules android_arm64/android_amd64/windows_amd64/darwin_arm64/ios_arm64); 24 non-consumer lib modules keep 956013155a1e. source-lock cronet_native records both shas plus the exact per-module map; root pin is one parent behind the aggregate commit (which changes only generated all/lib go.mod metadata)."
+      "observed_at": "2026-12-20",
+      "note": "2026-12-20 native build pin unchanged controlled旧代；源码 main已推并含naive gitlink521，新native产物未重建/未消费。"
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
       "branch": "main",
-      "tip": "2dd5958132529d2f0b3cd7dc5cab1387a0c4e049",
-      "pin": "2dd595813252",
+      "tip": "c36c4cba59af3de9f8b724ac3449854a79a5cdfc",
+      "pin": "c36c4cba59af",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-17",
-      "note": "2026-12-20 phase2 Taildrop-fix Apple client 2dd5958 signed by Codex 6ffc02f7/b8879faa; manager race guards + first-terminal guard tests."
+      "observed_at": "2026-12-20",
+      "note": "2026-12-20 P3-TUN候选消费 Apple main c36c4cba (C03)；源码复核，Xcode/真机开放."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "969adce5725a36f278556f44cdb12a72ee57437b",
-      "pin": "969adce5725a",
+      "tip": "d4a3e4f62760ff7d035f1fd36c6416dbd304ffc6",
+      "pin": "d4a3e4f62760",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-20",
-      "note": "2026-12-20 phase2 final Taildrop-fix client 969adce5 consumes core 8f3b040d00 dual ABI producer runs 50519888581/50519922547."
+      "note": "2026-12-20 P3-TUN候选消费 Android main d4a3e4f6 (C02)；JVM证据，新AAR/真机待生产."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
       "branch": "main",
-      "tip": "6f36651864b6a24bd587763ecfb2e52a1f6cb656",
-      "pin": "6f36651864b6",
+      "tip": "55e2f960a625945a1c5a18793e1347059665547e",
+      "pin": "55e2f960a625",
       "relation": "identical",
       "policy": "report",
-      "observed_at": "2026-12-17",
-      "note": "2026-12-17: fork main merged upstream main 770cde6 (behind 0, ahead 60); dashboard gitlink c66bde2; version 0.1.5/go1.27.4 kept; app-builder patch upstream regen; pnpm-lock regenerated with pnpm 12.28."
+      "observed_at": "2026-12-20",
+      "note": "2026-12-20 Desktop main55e2f960消费 Dashboard3b6d4eea，tsc+build PASS；Electron实际运行未验."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-dashboard",
       "branch": "main",
-      "tip": "c66bde290eb8960d1ff33b53442bcff70977615f",
-      "pin": "c66bde290eb8",
+      "tip": "3b6d4eea410bd21edf619fdf0a6a6db79ae8de49",
+      "pin": "3b6d4eea410b",
       "relation": "identical",
       "policy": "report",
-      "observed_at": "2026-12-17",
-      "note": "2026-12-17: fork main merged upstream 8dc3deb (behind 0, ahead 22); resolved workflow conflicts keeping fork's desktop-shell materialise step and upstream pnpm action v6.1.1."
+      "observed_at": "2026-12-20",
+      "note": "2026-12-20 Dashboard main3b6d4eea已推，Desktop gitlink消费，140 tests/tsc/build PASS."
     }
   ],
   "not_covered": [
