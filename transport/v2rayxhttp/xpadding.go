@@ -10,10 +10,9 @@ import (
 )
 
 // randIntn returns a non-negative pseudo-random int in [0,n). It wraps math/rand so
-// the transport has a single, easily-auditable randomness entry point. Padding
-// length jitter and session ids are not security-sensitive (they only blur on-wire
-// size signatures), so math/rand is appropriate; tokenish padding CONTENT uses
-// crypto/rand below.
+// padding length jitter, random range draws and pool selection share one auditable
+// source. Session ids do NOT use this source: they are generated with crypto/rand
+// in client.go. Tokenish padding CONTENT also uses crypto/rand below.
 func randIntn(n int) int {
 	if n <= 0 {
 		return 0
