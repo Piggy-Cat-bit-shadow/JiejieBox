@@ -3,12 +3,15 @@ package transport
 import (
 	"context"
 	"errors"
+	"net"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
 
+	mDNS "github.com/miekg/dns"
 	"github.com/stretchr/testify/require"
 )
 
@@ -160,4 +163,78 @@ func TestR22PoolClosesAConnectionReturnedAlongsideADialError(t *testing.T) {
 		require.Nil(t, conn)
 		require.EqualValues(t, 1, closes.Load(), "AcquireFresh must close the partial connection it cannot return")
 	})
+}
+
+type r22ScriptedConn struct{}
+
+func (c *r22ScriptedConn) Read([]byte) (int, error)         { return 0, net.ErrClosed }
+func (c *r22ScriptedConn) Write(p []byte) (int, error)      { return len(p), nil }
+func (c *r22ScriptedConn) Close() error                     { return nil }
+func (c *r22ScriptedConn) LocalAddr() net.Addr              { return nil }
+func (c *r22ScriptedConn) RemoteAddr() net.Addr             { return nil }
+func (c *r22ScriptedConn) SetDeadline(time.Time) error      { return nil }
+func (c *r22ScriptedConn) SetReadDeadline(time.Time) error  { return nil }
+func (c *r22ScriptedConn) SetWriteDeadline(time.Time) error { return nil }
+
+// Round 22 audit: the serial UDP/TCP multiplexer sends each query with message.Id and accepts the
+// next DNS message read from the socket without comparing its transaction id or question. Lookup
+// constructs messages with Id == 0, and the serial pool deliberately keeps one socket for reuse.
+// A duplicated or late response for the previous question is therefore accepted as the answer to
+// the next question (and sets response.Id = message.Id), poisoning the result for a different
+// QNAME. A spoofed packet from the connected resolver tuple has the same problem for every UDP
+// exchange. This scripted transport is the production serial multiplexer, with a real socket
+// replaced by a channel of DNS messages.
+func TestR22SerialDNSDoesNotAcceptAStaleResponseForTheNextQuery(t *testing.T) {
+	responses := make(chan *mDNS.Msg, 8)
+	reply := func(message *mDNS.Msg, address string) *mDNS.Msg {
+		response := new(mDNS.Msg)
+		response.SetReply(message)
+		response.Answer = []mDNS.RR{&mDNS.A{
+			Hdr: mDNS.RR_Header{
+				Name:   message.Question[0].Name,
+				Rrtype: mDNS.TypeA,
+				Class:  mDNS.ClassINET,
+				Ttl:    60,
+			},
+			A: net.ParseIP(address).To4(),
+		}}
+		return response
+	}
+	multiplexer := newQueryMultiplexer(queryMultiplexerOptions{
+		dial: func(context.Context) (net.Conn, error) { return &r22ScriptedConn{}, nil },
+		write: func(_ net.Conn, message *mDNS.Msg, queryId uint16) error {
+			response := reply(message, "192.0.2.1")
+			if strings.HasPrefix(message.Question[0].Name, "second.") {
+				response.Answer[0].(*mDNS.A).A = net.ParseIP("192.0.2.2").To4()
+			}
+			response.Id = queryId
+			responses <- response
+			return nil
+		},
+		readNext: func(net.Conn) (*mDNS.Msg, error) { return <-responses, nil },
+	})
+	t.Cleanup(func() { _ = multiplexer.Close() })
+
+	first := &mDNS.Msg{
+		MsgHdr:   mDNS.MsgHdr{Id: 0x1111, RecursionDesired: true},
+		Question: []mDNS.Question{{Name: "first.example.", Qtype: mDNS.TypeA, Qclass: mDNS.ClassINET}},
+	}
+	firstResponse, err := multiplexer.Exchange(context.Background(), first)
+	require.NoError(t, err)
+	require.Equal(t, "first.example.", firstResponse.Question[0].Name)
+	require.Equal(t, 0x1111, int(firstResponse.Id))
+
+	// A duplicate/late datagram from the first exchange is still queued on the reused socket.
+	responses <- firstResponse.Copy()
+
+	second := &mDNS.Msg{
+		MsgHdr:   mDNS.MsgHdr{Id: 0x2222, RecursionDesired: true},
+		Question: []mDNS.Question{{Name: "second.example.", Qtype: mDNS.TypeA, Qclass: mDNS.ClassINET}},
+	}
+	secondResponse, err := multiplexer.Exchange(context.Background(), second)
+	require.NoError(t, err)
+	require.Equal(t, 0x2222, int(secondResponse.Id))
+	require.Equal(t, "second.example.", secondResponse.Question[0].Name,
+		"the next query must not accept the previous query's late DNS response")
+	require.Equal(t, "192.0.2.2", secondResponse.Answer[0].(*mDNS.A).A.String())
 }

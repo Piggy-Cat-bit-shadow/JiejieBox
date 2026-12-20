@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -80,6 +81,7 @@ type pendingQuery struct {
 func newQueryMultiplexer(options queryMultiplexerOptions) *queryMultiplexer {
 	multiplexer := &queryMultiplexer{
 		options: options,
+		queryId: mDNS.Id(),
 		queries: make(map[uint16]*pendingQuery),
 		connection: NewConnPool(ConnPoolOptions[*multiplexConn]{
 			Mode: ConnPoolSingle,
@@ -298,7 +300,15 @@ func (m *queryMultiplexer) exchangeSingle(ctx context.Context, message *mDNS.Msg
 		interruptConn.Close()
 	})
 
-	err = m.options.write(conn, message, message.Id)
+	queryId, queryIdErr := m.nextQueryID()
+	if queryIdErr != nil {
+		stopCancel()
+		releaseReusable()
+		callback(nil, queryIdErr)
+		return
+	}
+
+	err = m.options.write(conn, message, queryId)
 	if err != nil {
 		interruptStopped := stopCancel()
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -342,6 +352,13 @@ func (m *queryMultiplexer) exchangeSingle(ctx context.Context, message *mDNS.Msg
 			return
 		}
 		if response == nil {
+			continue
+		}
+		if !dnsResponseMatchesQuery(response, message, queryId) {
+			// The serial socket is reused. A duplicate/late datagram from an earlier exchange
+			// carries that exchange's transaction id and question; accepting it as this query's
+			// answer would poison a different QNAME. Keep reading until the matching response
+			// arrives or the context (and therefore the socket) is cancelled.
 			continue
 		}
 
@@ -433,7 +450,12 @@ func (m *queryMultiplexer) exchangeOnFreshConn(ctx context.Context, message *mDN
 	})
 	defer stopCancel()
 
-	if err := m.options.write(conn, message, message.Id); err != nil {
+	queryId, queryIdErr := m.nextQueryID()
+	if queryIdErr != nil {
+		callback(nil, queryIdErr)
+		return
+	}
+	if err := m.options.write(conn, message, queryId); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			callback(nil, ctxErr)
 			return
@@ -455,6 +477,9 @@ func (m *queryMultiplexer) exchangeOnFreshConn(ctx context.Context, message *mDN
 			return
 		}
 		if response == nil {
+			continue
+		}
+		if !dnsResponseMatchesQuery(response, message, queryId) {
 			continue
 		}
 		response.Id = message.Id
@@ -532,17 +557,10 @@ func (m *queryMultiplexer) dialConn(ctx context.Context) (*multiplexConn, error)
 func (m *queryMultiplexer) register(ctx context.Context, connCtx context.Context, conn *multiplexConn, message *mDNS.Msg, callback func(response *mDNS.Msg, err error), retryReadError bool) (uint16, error) {
 	m.queryAccess.Lock()
 	defer m.queryAccess.Unlock()
-	start := m.queryId
-	for {
-		m.queryId++
-		if _, exists := m.queries[m.queryId]; !exists {
-			break
-		}
-		if m.queryId == start {
-			return 0, E.New("no available query ID")
-		}
+	queryId, err := m.nextQueryIDLocked()
+	if err != nil {
+		return 0, err
 	}
-	queryId := m.queryId
 	pending := &pendingQuery{
 		conn:      conn,
 		message:   message,
@@ -560,6 +578,54 @@ func (m *queryMultiplexer) register(ctx context.Context, connCtx context.Context
 		m.completeConnDone(queryId, connCtx)
 	})
 	return queryId, nil
+}
+
+// nextQueryID returns a transaction id that no shared-path query currently has outstanding. The
+// serial path uses it for every wire write so a late response from a reused socket is
+// distinguishable from the current exchange (the caller's message.Id is preserved only on the
+// returned message, as before).
+func (m *queryMultiplexer) nextQueryID() (uint16, error) {
+	m.queryAccess.Lock()
+	defer m.queryAccess.Unlock()
+	return m.nextQueryIDLocked()
+}
+
+func (m *queryMultiplexer) nextQueryIDLocked() (uint16, error) {
+	start := m.queryId
+	for {
+		m.queryId++
+		if _, exists := m.queries[m.queryId]; !exists {
+			return m.queryId, nil
+		}
+		if m.queryId == start {
+			return 0, E.New("no available query ID")
+		}
+	}
+}
+
+// dnsResponseMatchesQuery rejects a response that does not belong to the question just sent. The
+// transaction id is alone enough to reject a stale serial-socket datagram when ids change per
+// exchange; the question check also rejects an id collision or a late duplicate of a retried
+// question.
+func dnsResponseMatchesQuery(response *mDNS.Msg, message *mDNS.Msg, queryId uint16) bool {
+	if response.Id != queryId {
+		return false
+	}
+	if len(response.Question) == 0 {
+		// A few servers omit the question section; the transaction id still binds the answer.
+		return true
+	}
+	if len(response.Question) != len(message.Question) {
+		return false
+	}
+	for index, question := range response.Question {
+		expected := message.Question[index]
+		if question.Qtype != expected.Qtype || question.Qclass != expected.Qclass ||
+			!strings.EqualFold(question.Name, expected.Name) {
+			return false
+		}
+	}
+	return true
 }
 
 func (m *queryMultiplexer) completeConnDone(queryId uint16, connCtx context.Context) {
