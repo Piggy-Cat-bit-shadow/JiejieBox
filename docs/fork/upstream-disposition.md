@@ -208,13 +208,13 @@ retirement gate's local upstream-ref semantics are unchanged; a failed fetch fai
 ## Known deltas of the 2026-12 round
 
 The live 168-row ledger for `fcb5e9cd7e..d1abdf6e6d` records, re-measured at the
-Round23 candidate `e940d8b44` (the landing measurement at `69b8b50be` was 35 `MATCHED-H`):
+Round25 candidate `633b8efd29` (the landing measurement at `69b8b50be` was 35 `MATCHED-H`):
 
-* 26 `MATCHED-H` (13 `STILL-PRESENT`, 13 `REWRITTEN-EQUIVALENT`)
+* 25 `MATCHED-H` (13 `STILL-PRESENT`, 12 `REWRITTEN-EQUIVALENT`)
 * 30 `RE-LANDED-PARTIAL` — the absorbed lineage was merged for real by `c97ae25b6`, and each row
   quotes the fraction of its lines that the tree carries
 * 13 `MATCHED-R`
-* 25 `DEFERRED-PIN-CHAIN`
+* 26 `DEFERRED-PIN-CHAIN`
 * 1 `FORK-KEPT` — upstream `83a544a40` was applied in `34371f4db` and reverted in `a2a62bc0e`; the
   fork's existing `common/sniff/wireguard_test.go` / `bittorrent_test.go` uTP-WireGuard contract
   tests are retained
@@ -223,4 +223,4 @@ Round23 candidate `e940d8b44` (the landing measurement at `69b8b50be` was 35 `MA
 
 There are no `LOST-BY-OURS-MERGE` / `FORK-FIX-LOST` rows. `CONTENT-COMPLETE = NO`: the ancestry can
 be fixed without claiming the content is complete, and no release may claim otherwise while
-73 rows are `UNVERIFIED`, 1 is `FORK-KEPT`, and 25 are deferred.
+73 rows are `UNVERIFIED`, 1 is `FORK-KEPT`, and 26 are deferred.
