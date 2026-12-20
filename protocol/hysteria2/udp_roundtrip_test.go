@@ -85,12 +85,21 @@ type echoUDPHandler struct {
 
 	access   sync.Mutex
 	received []string
+	// destinations records the destination of every datagram the packet conn
+	// returned, proving that one server-side session carries several targets.
+	destinations []M.Socksaddr
 }
 
 func (h *echoUDPHandler) records() []string {
 	h.access.Lock()
 	defer h.access.Unlock()
 	return append([]string(nil), h.received...)
+}
+
+func (h *echoUDPHandler) destinationRecords() []M.Socksaddr {
+	h.access.Lock()
+	defer h.access.Unlock()
+	return append([]M.Socksaddr(nil), h.destinations...)
 }
 
 func (h *echoUDPHandler) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn, source, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
@@ -101,7 +110,8 @@ func (h *echoUDPHandler) NewPacketConnectionEx(ctx context.Context, conn N.Packe
 		}
 		for {
 			payload := buf.NewSize(2048)
-			if _, readErr := conn.ReadPacket(payload); readErr != nil {
+			destination, readErr := conn.ReadPacket(payload)
+			if readErr != nil {
 				payload.Release()
 				return
 			}
@@ -109,6 +119,7 @@ func (h *echoUDPHandler) NewPacketConnectionEx(ctx context.Context, conn N.Packe
 			payload.Release()
 			h.access.Lock()
 			h.received = append(h.received, marker)
+			h.destinations = append(h.destinations, destination)
 			h.access.Unlock()
 			reply := buf.NewSize(len(marker))
 			reply.Write([]byte(marker))
