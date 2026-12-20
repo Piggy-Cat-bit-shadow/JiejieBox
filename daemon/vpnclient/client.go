@@ -22,7 +22,11 @@ type Client interface {
 
 func New(client daemon.StartedServiceClient, apiVersion int32) Client {
 	if apiVersion < unifiedAPIVersion {
-		return &legacyClient{client}
+		return &legacyClient{
+			client:     client,
+			conn:       daemon.StartedServiceClientConn(client),
+			apiVersion: apiVersion,
+		}
 	}
 	return &unifiedClient{client}
 }

@@ -11,19 +11,24 @@ import (
 	"github.com/sagernet/sing/common"
 	E "github.com/sagernet/sing/common/exceptions"
 
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
 )
 
 type legacyClient struct {
-	client daemon.StartedServiceClient
+	client     daemon.StartedServiceClient
+	conn       grpc.ClientConnInterface
+	apiVersion int32
 }
 
 type legacyStream struct {
-	ctx       context.Context
-	updates   chan legacyUpdate
-	endpoints map[string][]*daemon.VPNEndpointStatus
+	ctx         context.Context
+	updates     chan legacyUpdate
+	endpoints   map[string][]*daemon.VPNEndpointStatus
+	ready       map[string]bool
+	initialized bool
 }
 
 type legacyUpdate struct {
@@ -32,37 +37,88 @@ type legacyUpdate struct {
 	err          error
 }
 
+type legacyStatusReceive func() ([]*daemon.VPNEndpointStatus, error)
+
 func (c *legacyClient) Subscribe(ctx context.Context) (Stream, error) {
-	openConnect, err := c.client.SubscribeOpenConnectStatus(ctx, &emptypb.Empty{})
-	if err != nil {
+	selectedLocale := locale.FromContext(ctx)
+	openConnect, err := c.openConnectReceive(ctx, selectedLocale)
+	if err != nil && status.Code(err) != codes.NotFound {
 		return nil, err
 	}
-	openVPN, err := c.client.SubscribeOpenVPNStatus(ctx, &emptypb.Empty{})
-	if err != nil {
+	openVPN, err := c.openVPNReceive(ctx, selectedLocale)
+	if err != nil && status.Code(err) != codes.NotFound {
 		return nil, err
 	}
 	s := &legacyStream{
 		ctx:       ctx,
 		updates:   make(chan legacyUpdate),
 		endpoints: make(map[string][]*daemon.VPNEndpointStatus),
+		ready:     make(map[string]bool),
 	}
-	selectedLocale := locale.FromContext(ctx)
-	go s.receive(C.TypeOpenConnect, func() ([]*daemon.VPNEndpointStatus, error) {
-		update, err := openConnect.Recv()
-		return common.Map(update.GetEndpoints(), func(endpoint *daemon.OpenConnectEndpointStatus) *daemon.VPNEndpointStatus {
-			return fromOpenConnect(endpoint, selectedLocale)
-		}), err
-	})
-	go s.receive(C.TypeOpenVPNClient, func() ([]*daemon.VPNEndpointStatus, error) {
-		update, err := openVPN.Recv()
-		return common.Map(update.GetEndpoints(), func(endpoint *daemon.OpenVPNEndpointStatus) *daemon.VPNEndpointStatus {
-			return fromOpenVPN(endpoint, selectedLocale)
-		}), err
-	})
+	if openConnect == nil {
+		// API 3 returns NotFound when the daemon has no endpoint of a protocol. The other
+		// protocol's stream is still a valid subscription and must keep working.
+		s.ready[C.TypeOpenConnect] = true
+	} else {
+		go s.receive(C.TypeOpenConnect, openConnect)
+	}
+	if openVPN == nil {
+		s.ready[C.TypeOpenVPNClient] = true
+	} else {
+		go s.receive(C.TypeOpenVPNClient, openVPN)
+	}
 	return s, nil
 }
 
-func (s *legacyStream) receive(endpointType string, recv func() ([]*daemon.VPNEndpointStatus, error)) {
+func (c *legacyClient) openConnectReceive(ctx context.Context, selectedLocale *locale.Locale) (legacyStatusReceive, error) {
+	if c.apiVersion < 4 {
+		if c.conn == nil {
+			return nil, E.New("legacy OpenConnect status requires the raw gRPC connection")
+		}
+		return newRawLegacyStatusReceive(ctx, c.conn, daemon.StartedService_SubscribeOpenConnectStatus_FullMethodName, func(raw []byte) ([]*daemon.VPNEndpointStatus, error) {
+			return decodeLegacyOpenConnectStatus(raw, selectedLocale)
+		})
+	}
+	openConnect, err := c.client.SubscribeOpenConnectStatus(ctx, &emptypb.Empty{})
+	if err != nil {
+		return nil, err
+	}
+	return func() ([]*daemon.VPNEndpointStatus, error) {
+		update, err := openConnect.Recv()
+		if err != nil {
+			return nil, err
+		}
+		return common.Map(update.GetEndpoints(), func(endpoint *daemon.OpenConnectEndpointStatus) *daemon.VPNEndpointStatus {
+			return fromOpenConnect(endpoint, selectedLocale)
+		}), nil
+	}, nil
+}
+
+func (c *legacyClient) openVPNReceive(ctx context.Context, selectedLocale *locale.Locale) (legacyStatusReceive, error) {
+	if c.apiVersion < 4 {
+		if c.conn == nil {
+			return nil, E.New("legacy OpenVPN status requires the raw gRPC connection")
+		}
+		return newRawLegacyStatusReceive(ctx, c.conn, daemon.StartedService_SubscribeOpenVPNStatus_FullMethodName, func(raw []byte) ([]*daemon.VPNEndpointStatus, error) {
+			return decodeLegacyOpenVPNStatus(raw, selectedLocale)
+		})
+	}
+	openVPN, err := c.client.SubscribeOpenVPNStatus(ctx, &emptypb.Empty{})
+	if err != nil {
+		return nil, err
+	}
+	return func() ([]*daemon.VPNEndpointStatus, error) {
+		update, err := openVPN.Recv()
+		if err != nil {
+			return nil, err
+		}
+		return common.Map(update.GetEndpoints(), func(endpoint *daemon.OpenVPNEndpointStatus) *daemon.VPNEndpointStatus {
+			return fromOpenVPN(endpoint, selectedLocale)
+		}), nil
+	}, nil
+}
+
+func (s *legacyStream) receive(endpointType string, recv legacyStatusReceive) {
 	for {
 		endpoints, err := recv()
 		select {
@@ -83,16 +139,32 @@ func (s *legacyStream) Recv() (*daemon.VPNStatusUpdate, error) {
 			return nil, s.ctx.Err()
 		case update := <-s.updates:
 			if update.err != nil {
-				return nil, update.err
+				if status.Code(update.err) != codes.NotFound {
+					return nil, update.err
+				}
+				delete(s.endpoints, update.endpointType)
+				s.ready[update.endpointType] = true
+				if !s.initialized && !(s.ready[C.TypeOpenConnect] && s.ready[C.TypeOpenVPNClient]) {
+					continue
+				}
+				s.initialized = true
+				return s.snapshot(), nil
 			}
 			s.endpoints[update.endpointType] = update.endpoints
-			openConnect, haveOpenConnect := s.endpoints[C.TypeOpenConnect]
-			openVPN, haveOpenVPN := s.endpoints[C.TypeOpenVPNClient]
-			if haveOpenConnect && haveOpenVPN {
-				return &daemon.VPNStatusUpdate{Endpoints: slices.Concat(openConnect, openVPN)}, nil
+			s.ready[update.endpointType] = true
+			if !s.ready[C.TypeOpenConnect] || !s.ready[C.TypeOpenVPNClient] {
+				continue
 			}
+			s.initialized = true
+			return s.snapshot(), nil
 		}
 	}
+}
+
+func (s *legacyStream) snapshot() *daemon.VPNStatusUpdate {
+	openConnect := s.endpoints[C.TypeOpenConnect]
+	openVPN := s.endpoints[C.TypeOpenVPNClient]
+	return &daemon.VPNStatusUpdate{Endpoints: slices.Concat(openConnect, openVPN)}
 }
 
 func (c *legacyClient) Submit(ctx context.Context, endpointType string, request *daemon.VPNAuthResponseSubmission) error {
@@ -100,6 +172,9 @@ func (c *legacyClient) Submit(ctx context.Context, endpointType string, request 
 	switch endpointType {
 	case C.TypeOpenConnect:
 		_, err = c.client.SubmitOpenConnectAuthResponse(ctx, request)
+		if err != nil && c.apiVersion < 4 && status.Code(err) == codes.Unimplemented && request.GetForm() != nil && c.conn != nil {
+			err = invokeRawLegacyUnary(ctx, c.conn, legacySubmitOpenConnectAuthFormMethod, encodeLegacyOpenConnectAuthFormSubmission(request))
+		}
 	case C.TypeOpenVPNClient:
 		values := request.GetForm().GetValues()
 		_, err = c.client.SubmitOpenVPNChallengeResponse(ctx, &daemon.OpenVPNChallengeSubmission{
@@ -117,6 +192,9 @@ func (c *legacyClient) Cancel(ctx context.Context, endpointType string, request 
 	switch endpointType {
 	case C.TypeOpenConnect:
 		_, err = c.client.CancelOpenConnectAuthChallenge(ctx, request)
+		if err != nil && c.apiVersion < 4 && status.Code(err) == codes.Unimplemented && c.conn != nil {
+			err = invokeRawLegacyUnary(ctx, c.conn, legacyCancelOpenConnectAuthFormMethod, encodeLegacyOpenConnectAuthFormCancel(request))
+		}
 	case C.TypeOpenVPNClient:
 		_, err = c.client.CancelOpenVPNChallenge(ctx, request)
 	default:

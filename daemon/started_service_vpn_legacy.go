@@ -14,6 +14,17 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 )
 
+// StartedServiceClientConn returns the raw gRPC connection behind a generated StartedServiceClient.
+// The unified VPN client needs it only for the API 3 wire shapes whose messages and OpenConnect
+// authentication method names predate the generated legacy bindings.
+func StartedServiceClientConn(client StartedServiceClient) grpc.ClientConnInterface {
+	generated, loaded := client.(*startedServiceClient)
+	if !loaded {
+		return nil
+	}
+	return generated.cc
+}
+
 func (s *StartedService) SubscribeOpenConnectStatus(_ *emptypb.Empty, server grpc.ServerStreamingServer[OpenConnectStatusUpdate]) error {
 	return subscribeVPNStatus(s, server.Context(), C.TypeOpenConnect, legacyOpenConnectStatus, func(endpoints []*OpenConnectEndpointStatus) error {
 		return server.Send(&OpenConnectStatusUpdate{Endpoints: endpoints})
