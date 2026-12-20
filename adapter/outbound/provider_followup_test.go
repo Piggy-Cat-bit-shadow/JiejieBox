@@ -143,6 +143,47 @@ func TestFailedLifecycleStartStillReturnsCachedLeaseOnScopeClose(t *testing.T) {
 	require.EqualValues(t, 1, old.(*graphNode).closed.Load(), "closing the parent Scope must release a failed starter's cache lease")
 }
 
+func TestGroupCloseRetiresCachedLifecycleProviderWithoutDeadlock(t *testing.T) {
+	fixture := newAttackFixture(t)
+	registry := &lifecycleScopeDetourRegistry{&graphRegistry{manager: fixture.manager}}
+	fixture.manager.registry = registry
+	logger := log.NewNOPFactory().NewLogger("group-close-review")
+	scope := adapter.NewScope(context.Background(), logger)
+	t.Cleanup(func() { _ = scope.Close() })
+	tag := "p/review-retired-lifecycle"
+	require.NoError(t, fixture.manager.ReplaceOwned(context.Background(), nil, logger, tag, "attack", nil, "p"))
+	before, ok := fixture.manager.Outbound(tag)
+	require.True(t, ok)
+	old := before.(*LazyOutbound[string])
+	require.NoError(t, fixture.manager.Create(context.Background(), nil, logger, "anchor-lifecycle", "cached-detour", &graphNodeOptions{Dependencies: []string{tag}}))
+	object, ok := fixture.manager.Outbound("anchor-lifecycle")
+	require.True(t, ok)
+	anchor := object.(*lifecycleScopeDetourAnchor)
+	for _, stage := range adapter.ListStartStages {
+		require.NoError(t, fixture.manager.Start(stage, scope))
+	}
+	expandAttack(t, old)
+	resolved, err := anchor.detour.Dialer()
+	require.NoError(t, err)
+	require.Same(t, old, resolved)
+	require.NoError(t, fixture.manager.ReplaceOwned(context.Background(), nil, logger, tag, "attack", nil, "p"))
+	require.NoError(t, fixture.manager.CompletePublication("p", []string{tag}))
+	require.Len(t, fixture.manager.retired, 1)
+
+	done := make(chan error, 1)
+	go func() { done <- scope.Close() }()
+	select {
+	case err = <-done:
+		require.NoError(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("parent Scope.Close deadlocked while a cached retired provider lifecycle left the same group")
+	}
+	require.Equal(t, LazyStateClosed, old.State(), "the retired provider lifecycle must also be closed")
+	require.EqualValues(t, 1, anchor.closed.Load(), "the detour owner must be closed exactly once")
+	require.NoError(t, scope.Close())
+	require.EqualValues(t, 1, anchor.closed.Load(), "a repeated Scope.Close must not clean the owner twice")
+}
+
 type duplicateEndpointDetourRegistry struct {
 	outboundManager *Manager
 	entered         chan struct{}

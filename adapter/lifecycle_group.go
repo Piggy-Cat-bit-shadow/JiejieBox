@@ -47,11 +47,13 @@ type groupMember struct {
 // by the component, and closing those from a cleanup is the supported direction), and it is the rule
 // the lifecycle module already states: never register a cleanup that closes the Scope it runs in.
 type LifecycleGroup struct {
-	closed bool
-	access sync.Mutex
-	parent *Scope
-	scopes map[Lifecycle]*Scope
-	order  []groupMember
+	closed    bool
+	access    sync.Mutex
+	parent    *Scope
+	scopes    map[Lifecycle]*Scope
+	order     []groupMember
+	closeDone chan struct{}
+	closeErr  error
 }
 
 func NewLifecycleGroup(parent *Scope) *LifecycleGroup {
@@ -126,17 +128,36 @@ func (g *LifecycleGroup) Remove(component Lifecycle) error {
 
 func (g *LifecycleGroup) Close() error {
 	g.access.Lock()
-	defer g.access.Unlock()
+	if g.closeDone != nil {
+		// A concurrent Close is already draining the ownership snapshot. Wait for that exact drain
+		// and return its aggregate result rather than reporting success before cleanup finished.
+		done := g.closeDone
+		g.access.Unlock()
+		<-done
+		g.access.Lock()
+		err := g.closeErr
+		g.access.Unlock()
+		return err
+	}
 	g.closed = true
+	g.closeDone = make(chan struct{})
+	order := append([]groupMember(nil), g.order...)
+	scopes := g.scopes
+	g.scopes = nil
+	g.order = nil
+	g.access.Unlock()
+
 	var err error
-	for i := len(g.order) - 1; i >= 0; i-- {
-		member := g.order[i]
+	for i := len(order) - 1; i >= 0; i-- {
+		member := order[i]
 		// The per-component close keeps the trace, the close monitor and the "close <name>" error
 		// context that the nested child's close cleanup used to provide; only the nested Scope is
 		// gone.
-		err = E.Errors(err, closeComponentScope(g.parent.logger, member.name, g.scopes[member.component]))
+		err = E.Errors(err, closeComponentScope(g.parent.logger, member.name, scopes[member.component]))
 	}
-	g.scopes = nil
-	g.order = nil
+	g.access.Lock()
+	g.closeErr = err
+	close(g.closeDone)
+	g.access.Unlock()
 	return err
 }
