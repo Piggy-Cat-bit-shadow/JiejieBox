@@ -2,7 +2,6 @@ package http
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -26,7 +25,7 @@ func mustCapsule(payload string) *buf.Buffer {
 	return capsule
 }
 
-// QP2-08: the Capsule-Protocol response header must be VALIDATED, not only sent.
+// QP2-08: the Capsule-Protocol response header must be INTERPRETED, not only sent.
 //
 // The client writes `Capsule-Protocol: ?1` on every MASQUE tunnel request and puts
 // capsule frames on the stream afterwards. It never read the peer's answer back, so a
@@ -35,12 +34,10 @@ func mustCapsule(payload string) *buf.Buffer {
 // Boolean: false is the same as absent, non-Boolean values (including a repeated field,
 // which becomes a List) must be handled as absent, and parameters are ignored. RFC 9298
 // §3.3/§3.5 and RFC 9484 §4.3/§4.5 require a successful response to satisfy the Capsule
-// Protocol requirements and require the client to fail the attempt otherwise.
-//
-// The client's contract: on a carrier without HTTP Datagrams (HTTP/1.1 and HTTP/2, and
-// HTTP/3 without SETTINGS_H3_DATAGRAM), a successful response that does not declare
-// capsules fails closed; the only exception is CONNECT-UDP over negotiated HTTP/3
-// Datagrams, where the payload path does not need capsules.
+// Protocol requirements. The field itself is only a SHOULD on responses and can be
+// identified by the upgrade token, so the deployed-compatible client accepts its
+// absence. RFC 9297 section 3.4 gives ?0 the same semantics as absence and requires
+// every non-Boolean type to be handled as absent as well.
 
 // TestCapsuleProtocolHeaderSemantics pins the RFC 9297 §3.4 interpretation the tunnel
 // validation is built on.
@@ -74,32 +71,20 @@ func TestCapsuleProtocolHeaderSemantics(t *testing.T) {
 			}
 			require.Equal(t, testCase.declared, capsuleProtocolDeclared(header))
 
-			err := requireCapsuleProtocol(header, false)
-			if testCase.declared || len(testCase.values) == 0 {
-				// An omitted field is silence, not a false declaration (see the call site).
-				require.NoError(t, err)
-			} else {
-				require.ErrorIs(t, err, errCapsuleProtocolNotDeclared)
-				require.True(t, peerResponded(err),
-					"a successful status without the declaration is a peer ANSWER, not a "+
-						"transport failure, and must not be charged to a fallback ladder")
-			}
-			// The DATAGRAM exception excuses SILENCE only: a peer that leaves the field out
-			// is accepted because its payloads may travel as HTTP Datagrams, but a peer that
-			// answers with a field denying capsules is still refused (QP2-08).
-			if len(testCase.values) == 0 {
-				require.NoError(t, requireCapsuleProtocol(header, true))
-			} else if !testCase.declared {
-				require.ErrorIs(t, requireCapsuleProtocol(header, true), errCapsuleProtocolNotDeclared)
-			}
+			// Whether the field is an effective true declaration or is treated as
+			// absent, a successful response carrying it opens the tunnel. The
+			// parser result remains pinned by the assertion above.
+			require.NoError(t, requireCapsuleProtocol(header, false))
+			require.NoError(t, requireCapsuleProtocol(header, true))
 		})
 	}
 }
 
-// TestConnectUDPOverHTTP1RequiresACapsuleDeclaration is the wire-level red evidence:
-// the proxy answers a well-formed 101 for every other requirement but describes the
-// capsule declaration differently, and the client must refuse the tunnel.
-func TestConnectUDPOverHTTP1RequiresACapsuleDeclaration(t *testing.T) {
+// TestConnectUDPOverHTTP1TreatsNonTrueCapsuleDeclarationAsAbsent is the wire
+// counterpart: a 101 for connect-udp identifies the Capsule Protocol even when
+// Capsule-Protocol is ?0, malformed, or repeated. All three are absent semantics
+// under RFC 9297 section 3.4, and absence is accepted.
+func TestConnectUDPOverHTTP1TreatsNonTrueCapsuleDeclarationAsAbsent(t *testing.T) {
 	for _, testCase := range []struct {
 		name   string
 		header []string
@@ -125,20 +110,17 @@ func TestConnectUDPOverHTTP1RequiresACapsuleDeclaration(t *testing.T) {
 			go func() { proxy.awaitRequest(t) }()
 
 			conn, stream, err := client.openTunnelHTTP1AndClose(context.Background(), mustDialProxy(t, proxy), request)
-			if stream != nil {
-				_ = stream.Close()
-			}
-			if conn != nil {
-				_ = conn.Close()
-			}
-			require.Error(t, err,
-				"a successful upgrade that does not declare the Capsule Protocol must be "+
-					"refused: the client would otherwise write capsule framing the peer never agreed to")
-			require.Nil(t, conn, "no tunnel may be exposed when the declaration is missing")
+			require.NoError(t, err,
+				"a non-true declaration is handled as absent; the 101 upgrade token still selects the protocol")
 			require.Nil(t, stream)
-			require.True(t, errors.Is(err, errCapsuleProtocolNotDeclared))
-			require.Empty(t, proxy.observedBytes(),
-				"no payload may be sent into a tunnel the client rejected")
+			require.NotNil(t, conn)
+			defer conn.Close()
+
+			require.NoError(t, WriteDatagramCapsule(conn, mustCapsule("capsule-after-non-true")))
+			require.Eventually(t, func() bool {
+				return len(proxy.observedBytes()) > 0
+			}, eventuallyTimeout, eventuallyTick,
+				"the accepted tunnel must carry the capsule frame")
 		})
 	}
 }
@@ -180,8 +162,8 @@ func TestConnectUDPOverHTTP1AcceptsAParameterizedDeclaration(t *testing.T) {
 // HTTP/2 shares its successful-response path (roundTripHTTP2) with ordinary TCP CONNECT
 // tunnels, which do not use the Capsule Protocol at all. The validation is therefore gated
 // on the extended-CONNECT marker (`:protocol`), and that gate is what this test pins: a
-// tunnel that does not declare capsules is refused, while the same bare 200 on a plain
-// CONNECT still opens a TCP tunnel.
+// tunnel without an effective declaration is accepted as absent, while the same bare
+// 200 on a plain CONNECT still opens a TCP tunnel.
 //
 // The wire path needs x/net/http2 to send `:protocol`; the tree's product profiles build
 // `client_h2_legacy.go`, whose raw ClientConn.RoundTrip rejects that pseudo-header before any
@@ -203,8 +185,6 @@ func TestHTTP2TunnelCapsuleDeclarationGate(t *testing.T) {
 	require.NoError(t, requireHTTP2TunnelCapsuleProtocol(tunnelConnect, undeclared),
 		"an omitted field is silence; the request already declared capsules")
 	falseDeclaration := http.Header{"Capsule-Protocol": []string{"?0"}}
-	err := requireHTTP2TunnelCapsuleProtocol(tunnelConnect, falseDeclaration)
-	require.ErrorIs(t, err, errCapsuleProtocolNotDeclared,
-		"a present field that denies capsules is still refused")
-	require.True(t, peerResponded(err))
+	require.NoError(t, requireHTTP2TunnelCapsuleProtocol(tunnelConnect, falseDeclaration),
+		"?0 has the same semantics as an absent field")
 }

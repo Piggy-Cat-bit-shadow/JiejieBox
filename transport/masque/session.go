@@ -20,6 +20,11 @@ const (
 	DefaultMTU         = 1280
 	QUICPacketOverhead = 51
 	minimumLinkMTU     = 1280
+	// maxAddressRequestIDs bounds the RFC 9484 section 4.7.2 no-reuse set a
+	// single session retains. IDs are unique for the lifetime of the request
+	// stream; the bound turns an otherwise unbounded authenticated-peer map into
+	// a deliberate local protocol limit.
+	maxAddressRequestIDs = 1 << 16
 
 	// masqueContextIDMaxLength is the largest MASQUE Context ID this client can frame.
 	//
@@ -111,6 +116,11 @@ type session struct {
 	// session's send path is holding while it waits behind the QUIC DATAGRAM queue; see
 	// common/uploadbudget and writePackets.
 	uploadBudget *uploadbudget.Budget
+	// addressRequestIDs records every ADDRESS_REQUEST identifier received from
+	// this peer. RFC 9484 section 4.7.2 says each request carries a different
+	// identifier and IDs MUST NOT be reused; a duplicate is malformed control
+	// input, not an idempotent retry. Only loopCapsule touches this map.
+	addressRequestIDs map[uint64]struct{}
 }
 
 func newSession(ctx context.Context, stream io.ReadWriteCloser, handler sessionHandler, packetHeadroom func() int) *session {
@@ -401,10 +411,28 @@ func (s *session) readControlCapsule(capsuleType uint64, length int) error {
 		if len(addresses) == 0 {
 			return E.New("empty ADDRESS_REQUEST capsule")
 		}
+		pending := make(map[uint64]struct{}, len(addresses))
 		for _, address := range addresses {
 			if address.RequestID == 0 {
 				return E.New("ADDRESS_REQUEST capsule with zero request ID")
 			}
+			if _, seen := s.addressRequestIDs[address.RequestID]; seen {
+				return E.New("ADDRESS_REQUEST capsule reused request ID ", address.RequestID)
+			}
+			if _, duplicate := pending[address.RequestID]; duplicate {
+				return E.New("ADDRESS_REQUEST capsule reused request ID ", address.RequestID)
+			}
+			pending[address.RequestID] = struct{}{}
+		}
+		if len(s.addressRequestIDs)+len(pending) > maxAddressRequestIDs {
+			return E.New("too many distinct ADDRESS_REQUEST IDs in one session (maximum ",
+				maxAddressRequestIDs, ")")
+		}
+		if s.addressRequestIDs == nil {
+			s.addressRequestIDs = make(map[uint64]struct{}, len(pending))
+		}
+		for requestID := range pending {
+			s.addressRequestIDs[requestID] = struct{}{}
 		}
 		return s.handler.handleAddressRequest(addresses)
 	default:

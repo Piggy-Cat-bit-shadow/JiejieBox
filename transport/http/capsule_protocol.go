@@ -3,11 +3,9 @@ package http
 import (
 	"net/http"
 	"strings"
-
-	E "github.com/sagernet/sing/common/exceptions"
 )
 
-// The Capsule-Protocol response header, and why this client checks it (QP2-08).
+// The Capsule-Protocol response header, and how this client interprets it (QP2-08).
 //
 // # What the RFCs require
 //
@@ -19,33 +17,15 @@ import (
 // `;` MUST be ignored.
 //
 // RFC 9298 §3.3/§3.5 and RFC 9484 §4.3/§4.5 require a successful CONNECT-UDP/CONNECT-IP
-// response to satisfy the Capsule Protocol requirements, and require the client to
-// treat the proxying attempt as failed when they are not met. Sending the header
-// itself is a SHOULD (§3.4), but this client has no way to discover a peer that speaks
-// capsules without declaring them, and it frames every non-DATAGRAM MASQUE stream with
-// capsules. `Capsule-Protocol` is the peer's only statement that those frames are
-// expected, so a successful response that does not make it fails closed instead of
-// writing capsule bytes onto a stream the peer may parse as opaque data.
-//
-// # The one exception: HTTP Datagrams
-//
-// On HTTP/3, when SETTINGS_H3_DATAGRAM was negotiated, CONNECT-UDP payloads travel in
-// QUIC DATAGRAM frames and the capsule framing is optional (RFC 9297 §3.5 note: an
-// extension can use HTTP Datagrams without the Capsule Protocol). Refusing such a peer
-// would reject a working datagram-only tunnel, so absence is tolerated there. CONNECT-IP
-// is NOT covered by that exception: ADDRESS_ASSIGN, ADDRESS_REQUEST and
-// ROUTE_ADVERTISEMENT are capsules by definition (RFC 9484 §4.7), so a peer that has
-// not declared the capsule protocol cannot configure the tunnel even when packets use
-// DATAGRAM frames.
+// response to satisfy the Capsule Protocol requirements. Sending the declaration
+// itself is only a SHOULD (§3.4), and the protocol is selected by the successful
+// Upgrade or Extended CONNECT token rather than by this optional reply field. This
+// client therefore accepts an omitted declaration as well as every spelling that
+// §3.4 says to handle as absent. It does not turn ?0 or a malformed field into a
+// tunnel verdict; the Boolean parser below remains available for diagnostics and
+// regression tests, which separately pin that only an effective ?1 is "declared".
 
 const capsuleProtocolHeader = "Capsule-Protocol"
-
-// errCapsuleProtocolNotDeclared is returned when a successful MASQUE tunnel response
-// carries no effective `Capsule-Protocol: ?1` and the carrier has no DATAGRAM fallback.
-// It is a peer ANSWER (the status was successful), so it is reported through
-// peerRespondedError and never charged to a transport-failure ladder.
-var errCapsuleProtocolNotDeclared = E.New(
-	"the proxy's successful tunnel response did not declare `Capsule-Protocol: ?1`")
 
 // capsuleProtocolDeclared reports whether the header carries an effective true Boolean
 // value, following RFC 9297 §3.4's treatment of absent, false, non-Boolean and repeated
@@ -113,25 +93,21 @@ func structuredItemBeforeParameters(value string) (string, bool) {
 	return value, false
 }
 
-// requireCapsuleProtocol validates a successful (101/2xx) MASQUE tunnel response.
+// requireCapsuleProtocol applies the response-header rule of RFC 9297 §3.4.
 //
-// datagramsAvailable reports whether this carrier can carry the tunnel's payloads as
-// HTTP Datagrams independently of the capsule framing (HTTP/3 with SETTINGS_H3_DATAGRAM,
-// CONNECT-UDP only). When it is true a peer that did not declare capsules is accepted;
-// when it is false the tunnel fails closed.
-func requireCapsuleProtocol(header http.Header, datagramsAvailable bool) error {
-	if capsuleProtocolDeclared(header) {
-		return nil
-	}
-	// A present field is a statement, and a statement that denies capsules is refused on every
-	// carrier - including one where the payloads could travel as HTTP Datagrams, because the
-	// caller still opens the tunnel through the capsule framing this field is about.
-	if len(header.Values(capsuleProtocolHeader)) > 0 {
-		return &peerRespondedError{err: errCapsuleProtocolNotDeclared}
-	}
-	if datagramsAvailable {
-		return nil
-	}
+// The two parameters are retained because both carriers and both payload paths use
+// this one call site. The negotiated carrier does not change the result: ?0 and
+// non-Boolean values have absent semantics, and an absent declaration is tolerated
+// because the successful HTTP token already selected this protocol.
+func requireCapsuleProtocol(http.Header, bool) error {
+	// RFC 9297 section 3.4 defines ?0 as having the same semantics as an absent
+	// field, and requires every other non-Boolean type to be handled as absent.
+	// An absent Capsule-Protocol declaration does not fail the tunnel: the
+	// successful Extended CONNECT/Upgrade token already selected this protocol,
+	// and the field is only a SHOULD on responses. Every non-true spelling is
+	// therefore accepted for the same reason as an omitted field. The Boolean
+	// parser above remains the one place tests and diagnostics decide whether a
+	// declaration was effectively present.
 	return nil
 
 }
@@ -141,8 +117,9 @@ func requireCapsuleProtocol(header http.Header, datagramsAvailable bool) error {
 //
 // The `:protocol` pseudo-header is this package's own extended-CONNECT marker
 // (client_h2_wrap.go selects the extended-CONNECT round trip with the same test). A plain
-// CONNECT for a TCP tunnel carries none, and must not be held to a capsule requirement it
-// does not have; a MASQUE tunnel does, because HTTP/2 has no HTTP Datagrams.
+// CONNECT for a TCP tunnel carries none and returns without examining a
+// Capsule-Protocol response. A MASQUE tunnel goes through the common RFC 9297
+// interpretation above.
 func requireHTTP2TunnelCapsuleProtocol(request *http.Request, header http.Header) error {
 	if request.Header.Get(":protocol") == "" {
 		return nil

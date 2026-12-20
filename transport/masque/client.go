@@ -1389,7 +1389,13 @@ func RoutesContain(routes []AddressRange, address netip.Addr, protocol uint8) bo
 }
 
 func rangesContain(routes []AddressRange, address netip.Addr) bool {
-	return slices.ContainsFunc(routes, func(route AddressRange) bool {
-		return route.Contains(address)
-	})
+	for _, route := range routes {
+		if testRoutesContainCounter != nil {
+			testRoutesContainCounter()
+		}
+		if route.Contains(address) {
+			return true
+		}
+	}
+	return false
 }

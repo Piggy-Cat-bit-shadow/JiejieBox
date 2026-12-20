@@ -672,6 +672,9 @@ func TestPeerAdvertisementCannotClaimTheGateways(t *testing.T) {
 func TestAssignedAddressSurvivesAnAdvertisedOverlapCapsule(t *testing.T) {
 	server := newTestServer(t, ServerOptions{
 		Address: []netip.Prefix{netip.MustParsePrefix(ownershipTestPrefix)},
+		SourceGrants: map[string][]netip.Prefix{
+			"alice": {netip.MustParsePrefix("203.0.113.0/24")},
+		},
 	})
 
 	gateway := netip.MustParseAddr("198.18.0.1")
@@ -682,6 +685,7 @@ func TestAssignedAddressSurvivesAnAdvertisedOverlapCapsule(t *testing.T) {
 	defer server.releaseSession(owner)
 
 	advertiser := tunnelSession(t, server, []netip.Addr{netip.MustParseAddr("198.18.0.6")}, nil)
+	advertiser.user = "alice"
 	registerSession(server, advertiser)
 	defer server.releaseSession(advertiser)
 
@@ -704,11 +708,11 @@ func TestAssignedAddressSurvivesAnAdvertisedOverlapCapsule(t *testing.T) {
 			"elsewhere (%p vs %p)", got, owner)
 	}
 
-	// A well-formed advertisement that still covers both protected addresses: the
-	// parser accepts it (one range, so nothing overlaps within it), and the routing
-	// table must still refuse to hand over either address.
+	// A well-formed advertisement that covers the protected tunnel addresses and a
+	// locally granted site-to-site prefix: the parser accepts it, source-grant
+	// filtering removes the tunnel portion, and only the granted prefix can route.
 	if err := advertiser.handleRouteAdvertisement([]AddressRange{
-		mustRange(t, "198.18.0.0", "198.18.0.255", 0),
+		mustRange(t, "198.18.0.0", "203.0.113.255", 0),
 	}); err != nil {
 		t.Fatalf("applying a well-formed advertisement failed: %v", err)
 	}
@@ -722,9 +726,12 @@ func TestAssignedAddressSurvivesAnAdvertisedOverlapCapsule(t *testing.T) {
 		t.Fatalf("another client's assigned address %s was claimed by a peer "+
 			"advertisement (%p vs %p)", otherClientsAddress, got, owner)
 	}
-	// Control: the advertisement must still work for addresses nobody owns.
-	if got := server.lookup(netip.MustParseAddr("198.18.0.200"), 0); got != advertiser {
-		t.Fatalf("a genuinely unowned address covered by the advertisement was not "+
+	if got := server.lookup(netip.MustParseAddr("198.18.0.200"), 0); got != nil {
+		t.Fatalf("an ungranted address covered only by the client advertisement was routed to %p", got)
+	}
+	// Control: the advertisement still works inside the operator's local grant.
+	if got := server.lookup(netip.MustParseAddr("203.0.113.200"), 0); got != advertiser {
+		t.Fatalf("a locally granted address covered by the advertisement was not "+
 			"routed to the advertiser (%p)", got)
 	}
 }

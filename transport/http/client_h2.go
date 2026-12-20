@@ -343,7 +343,7 @@ func (c *Client) roundTripHTTP2(ctx context.Context, clientConn *http2ClientConn
 		}
 		return nil, E.Cause(err, "HTTP/2 CONNECT")
 	}
-	if response.StatusCode != http.StatusOK {
+	if !successfulHTTP2ResponseStatus(request, response.StatusCode) {
 		response.Body.Close()
 		cancel()
 		pipeWriter.Close()

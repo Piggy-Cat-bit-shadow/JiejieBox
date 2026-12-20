@@ -92,7 +92,7 @@ Required for HTTP/3.
 
 List of IP prefixes to advertise to the server.
 
-The server will route traffic for these prefixes into this endpoint, where it is handled as inbound traffic.
+The server will route traffic for these prefixes into this endpoint only when its local `source_grants` configuration authorizes them for this authenticated user. An advertisement by itself grants neither routing nor source-address permission.
 
 ### system
 

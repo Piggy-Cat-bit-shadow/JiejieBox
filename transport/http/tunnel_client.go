@@ -69,6 +69,36 @@ type tunnelRequest struct {
 	originAuthorization bool
 }
 
+// successfulConnectStatus is the successful response range for an ordinary
+// HTTP CONNECT tunnel. RFC 9110 section 9.3.6: every 2xx switches to tunnel
+// mode, with no status-specific exception.
+func successfulConnectStatus(status int) bool {
+	return status >= 200 && status <= 299
+}
+
+// successfulCapsuleTunnelStatus is the response range for a MASQUE/Capsule
+// Protocol tunnel. RFC 9484 section 4.5 and RFC 9298 section 3.5 accept 2xx,
+// while RFC 9297 section 3.2 says 204/205/206 MUST NOT be sent on responses
+// that use the Capsule Protocol and a receiver observing that violation MUST
+// treat the HTTP message as malformed. The reference clients accept the whole
+// 2xx range, so this stricter rejection is a deliberate RFC conformance boundary
+// rather than a universal client convention.
+func successfulCapsuleTunnelStatus(status int) bool {
+	return successfulConnectStatus(status) &&
+		status != http.StatusNoContent &&
+		status != http.StatusResetContent &&
+		status != http.StatusPartialContent
+}
+
+// successfulHTTP2ResponseStatus distinguishes ordinary CONNECT from an
+// extended-CONNECT MASQUE request on the shared roundTripHTTP2 path.
+func successfulHTTP2ResponseStatus(request *http.Request, status int) bool {
+	if request.Header.Get(":protocol") != "" {
+		return successfulCapsuleTunnelStatus(status)
+	}
+	return successfulConnectStatus(status)
+}
+
 // ClientTunnelRequest is the prepared form of one tunnel request. It is an alias of the
 // package-internal tunnelRequest so existing callers and test fixtures keep working.
 type ClientTunnelRequest = tunnelRequest
