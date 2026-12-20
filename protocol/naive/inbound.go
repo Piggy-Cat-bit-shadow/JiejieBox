@@ -208,6 +208,15 @@ func (n *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 			ReadHeaderTimeout: n.limits.HeaderTimeout,
 		}
 		badhttp.ConfigureHTTP2(n.httpServer)
+		// Go's built-in HTTP/2 server (installed by Protocols.SetHTTP2(true))
+		// uses a fresh internal http2.Server and never looks at the value
+		// passed to h2c.NewHandler. Register the configured x/net/http2 server
+		// through the documented hook so HTTP2Options reach the live TLS and
+		// h2c connections; without this the hooks in http2Server() are dead.
+		//nolint:staticcheck // Protocols' built-in h2 ignores http2Server(); this hook is what installs it.
+		if err := http2.ConfigureServer(n.httpServer, n.http2Server()); err != nil {
+			return E.Cause(err, "configure naive HTTP/2 server")
+		}
 		listener := net.Listener(tcpListener)
 		if n.tlsConfig != nil {
 			// The TCP listener gets its OWN ALPN view.
@@ -554,7 +563,14 @@ func (n *Inbound) http2Server() *http2.Server {
 
 func (n *Inbound) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	if request.Method == http.MethodGet || request.Method == http.MethodHead {
-		http.NotFound(writer, request)
+		// The upstream GET/HEAD 404 must not bypass this fork's masquerade:
+		// an ordinary browser visit is exactly the traffic the decoy site is
+		// configured for. Without a masquerade the upstream response is kept.
+		if n.masquerade != nil {
+			n.serveMasquerade(request.Context(), writer, request)
+		} else {
+			http.NotFound(writer, request)
+		}
 		return
 	}
 	ctx := log.ContextWithNewID(request.Context())
