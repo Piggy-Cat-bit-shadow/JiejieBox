@@ -54,14 +54,15 @@ import (
 // constant against the version go.mod requires, so a dependency bump fails CI
 // until the bridge is re-audited and this constant is deliberately updated.
 //
-// v0.2.9-0.20261213020719-44cfe5639813 is the version carried by the 0.1.62
-// dependency sync. Re-audited: the callback now carries reflectPointer as
-// unsafe.Pointer (Vision uses unsafe.Add(reflectPointer, field.Offset)); the
-// registry still reflects CommonConn.input/rawInput by the same names and
-// offsets, and TestVisionTripwire*, TestVisionRegistryFindsCommonConn and
-// TestVisionAcceptsCommonConn all pass against it. The linkname declaration
-// and castVisionConn below are updated to that audited signature.
-const expectedSingVMessVersion = "v0.2.9-0.20261213020719-44cfe5639813"
+// v0.2.9-0.20261215040148-b26a184b5b73 is the version go.mod now requires (the
+// 44cfe5639813 pin was re-audited in 3a2032778c, then the dependency moved to
+// this revision for the Vision splice change). Re-audited against b26a184b5b73:
+// the only difference in its vless directory is vless/vision.go removing the
+// private VisionConn.closed field and its checks. The tlsRegistry callback
+// signature (reflectPointer unsafe.Pointer) is unchanged, CommonConn.input and
+// rawInput keep the same names/offsets, and the source-shape and runtime
+// tripwires pass against this revision.
+const expectedSingVMessVersion = "v0.2.9-0.20261215040148-b26a184b5b73"
 
 // Importing vless above runs its init first, so the entry lands after the
 // built-in crypto/tls and utls ones.
