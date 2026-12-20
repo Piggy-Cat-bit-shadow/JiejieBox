@@ -2827,6 +2827,15 @@
       "event": "push",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50573279426"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Release contract verification",
+      "run_id": 50576310224,
+      "head_sha": "94b23c33237b5a7958986d3ed1e33d9a0c7b6d1f",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50576310224"
     }
   ],
   "child_runs": [],
@@ -2934,12 +2943,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "667ccd0df11c72591157492ad4a810877847524d",
-      "pin": "667ccd0df11c",
+      "tip": "816f1bc8c40d76f095ad0482af90ffe1135c2d77",
+      "pin": "816f1bc8c40d",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-20",
-      "note": "2026-12-20 Android client667ccd0d rebinds libbox.lock to final-candidate dual-ABI producers arm64 50567764096/x86_64 50567767391; kernel gitlink + source-lock consume it."
+      "note": "2026-12-20 Android client816f1bc8 rebinds libbox.lock to final candidate 2aa6a8d537 producers ARM6450574818426 / x86_6450574822222; verified source-lock+gitlink+binding+payload locally."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
