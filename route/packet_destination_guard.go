@@ -68,8 +68,9 @@ type packetDestinationGuard struct {
 
 	// The session decision. A later datagram may only use a destination whose
 	// own rule walk selects this same outbound chain.
-	sessionOutboundTag string
-	sessionChainTags   []string
+	sessionOutboundTag  string
+	sessionChainTags    []string
+	sessionChainObjects []adapter.Outbound
 
 	// Bounded LRU of definite permit/reject decisions for the original
 	// datagram destination. The value's destination is the concrete address
@@ -80,21 +81,30 @@ type packetDestinationGuard struct {
 
 	onReject  func(M.Socksaddr, error)
 	rejectErr error
+
+	// lastFakeIPOrigin is the original FakeIP placeholder behind the datagram
+	// most recently authorised by ReadPacket, when prepareMatchMetadata mapped
+	// that placeholder to a domain and the guard pinned a concrete address.
+	// The outer FakeIP reply NAT asks for it so that a reply from the pinned
+	// address is mapped back to the placeholder the app actually addressed.
+	lastFakeIPOrigin netip.Addr
 }
 
 type packetDestinationGuardStamp struct {
 	ruleStamp           uint64
 	dnsGeneration       uint64
 	dnsPolicyGeneration uint64
+	outboundStamp       uint64
 }
 
 type packetDestinationGuardEntry struct {
-	key         string
-	permitted   bool
-	destination M.Socksaddr
-	reason      string
-	expiresAt   time.Time
-	stamp       packetDestinationGuardStamp
+	key          string
+	permitted    bool
+	destination  M.Socksaddr
+	reason       string
+	expiresAt    time.Time
+	stamp        packetDestinationGuardStamp
+	fakeIPOrigin netip.Addr
 }
 
 type packetDestinationGuardAssessment struct {
@@ -104,6 +114,9 @@ type packetDestinationGuardAssessment struct {
 	// cacheable is false for payload-dependent (sniffed) decisions and for
 	// transient failures. A denied or allowed rule decision is cacheable.
 	cacheable bool
+	// fakeIPOrigin is non-zero only for an authorised datagram whose original
+	// destination was a FakeIP placeholder mapped to a domain.
+	fakeIPOrigin netip.Addr
 }
 
 func newPacketDestinationGuard(
@@ -128,6 +141,7 @@ func (g *packetDestinationGuard) bindSessionOutbound(selected adapter.Outbound, 
 	}
 	if len(chain) > 0 {
 		g.sessionChainTags = make([]string, len(chain))
+		g.sessionChainObjects = append([]adapter.Outbound(nil), chain...)
 		for index, outbound := range chain {
 			g.sessionChainTags[index] = outbound.Tag()
 		}
@@ -164,11 +178,41 @@ func mixPacketGuardStamp(value uint64) uint64 {
 	return value ^ (value >> 31)
 }
 
-// packetGuardRuleStamp detects both explicit invalidations (rule-set callbacks,
-// ResetNetwork) and a direct replacement of r.rules. The latter exists in tests
-// and in code paths that publish a new rule slice without a manager callback.
+type packetGuardRuleStampCache struct {
+	epoch        uint64
+	slicePointer uintptr
+	length       int
+	expiresAt    time.Time
+	stamp        uint64
+	valid        bool
+}
+
+func (r *Router) packetGuardRuleSlicePointer() uintptr {
+	if len(r.rules) == 0 {
+		return 0
+	}
+	return reflect.ValueOf(r.rules).Pointer()
+}
+
+// packetGuardRuleStamp detects explicit invalidations (rule-set callbacks,
+// ResetNetwork), a direct replacement of r.rules, and keeps the O(rules)
+// fingerprint out of the steady-state per-datagram path. The cached identity is
+// the epoch + slice data pointer + length. A 1s expiry gives in-place mutation
+// with no callback the same bounded convergence as the decision memo itself.
 func (r *Router) packetGuardRuleStamp() uint64 {
-	stamp := mixPacketGuardStamp(r.packetGuardEpoch.Load())
+	now := time.Now()
+	epoch := r.packetGuardEpoch.Load()
+	slicePointer := r.packetGuardRuleSlicePointer()
+	length := len(r.rules)
+
+	r.packetGuardRuleStampAccess.Lock()
+	cached := r.packetGuardRuleStampCache
+	if cached.valid && cached.epoch == epoch && cached.slicePointer == slicePointer &&
+		cached.length == length && now.Before(cached.expiresAt) {
+		r.packetGuardRuleStampAccess.Unlock()
+		return cached.stamp
+	}
+	stamp := mixPacketGuardStamp(epoch)
 	stamp = mixPacketGuardStamp(stamp ^ uint64(len(r.rules)))
 	for _, rule := range r.rules {
 		var rulePointer uint64
@@ -187,6 +231,15 @@ func (r *Router) packetGuardRuleStamp() uint64 {
 		}
 		stamp = mixPacketGuardStamp(stamp ^ rulePointer)
 	}
+	r.packetGuardRuleStampCache = packetGuardRuleStampCache{
+		epoch:        epoch,
+		slicePointer: slicePointer,
+		length:       length,
+		expiresAt:    now.Add(packetDestinationGuardCacheTTL),
+		stamp:        stamp,
+		valid:        true,
+	}
+	r.packetGuardRuleStampAccess.Unlock()
 	return stamp
 }
 
@@ -194,11 +247,61 @@ func (g *packetDestinationGuard) stamp() packetDestinationGuardStamp {
 	stamp := packetDestinationGuardStamp{}
 	if g.router != nil {
 		stamp.ruleStamp = g.router.packetGuardRuleStamp()
+		stamp.outboundStamp = g.outboundTopologyStamp()
 		if reporter, ok := g.router.dns.(adapter.DNSGenerationReporter); ok {
 			stamp.dnsGeneration = reporter.DNSGeneration()
 		}
 		if reporter, ok := g.router.dns.(adapter.DNSPolicyGenerationReporter); ok {
 			stamp.dnsPolicyGeneration = reporter.DNSPolicyGeneration()
+		}
+	}
+	return stamp
+}
+
+func packetGuardObjectPointer(value any) uint64 {
+	if value == nil {
+		return 0
+	}
+	reflected := reflect.ValueOf(value)
+	if reflected.Kind() == reflect.Ptr {
+		return uint64(reflected.Pointer())
+	}
+	return 0
+}
+
+// outboundTopologyStamp invalidates a memoised decision when the outbound
+// topology behind the session changes while the rule/DNS generations did not.
+// Two distinct events matter:
+//   - a selector/group moves its selected member: its DialPathRevision advances;
+//   - a provider replaces the outbound object behind the same tag, or the
+//     default outbound changes: the published object pointer moves.
+//
+// On invalidation the next datagram performs the real rule/chain comparison
+// again. A selector switch to a different member is rejected (the session is
+// fixed to its original chain), while a same-tag provider refresh whose chain
+// remains valid is re-authorised rather than served from the old stamp.
+func (g *packetDestinationGuard) outboundTopologyStamp() uint64 {
+	stamp := mixPacketGuardStamp(uint64(len(g.sessionChainObjects)))
+	for _, outbound := range g.sessionChainObjects {
+		if outbound == nil {
+			continue
+		}
+		stamp = mixPacketGuardStamp(stamp ^ packetGuardObjectPointer(outbound))
+		if revisionReporter, isReporter := outbound.(interface{ DialPathRevision() uint64 }); isReporter {
+			stamp = mixPacketGuardStamp(stamp ^ revisionReporter.DialPathRevision())
+		}
+		if g.router != nil && g.router.outbound != nil {
+			current, loaded := g.router.outbound.Outbound(outbound.Tag())
+			if !loaded {
+				stamp = mixPacketGuardStamp(stamp ^ 0xffffffffffffffff)
+			} else {
+				stamp = mixPacketGuardStamp(stamp ^ packetGuardObjectPointer(current))
+			}
+		}
+	}
+	if g.router != nil && g.router.outbound != nil {
+		if defaultOutbound := g.router.outbound.Default(); defaultOutbound != nil {
+			stamp = mixPacketGuardStamp(stamp ^ packetGuardObjectPointer(defaultOutbound))
 		}
 	}
 	return stamp
@@ -243,11 +346,12 @@ func (g *packetDestinationGuard) cacheStore(key string, assessment packetDestina
 		g.cache = make(map[string]*list.Element)
 	}
 	entry := &packetDestinationGuardEntry{
-		key:         key,
-		permitted:   assessment.permitted,
-		destination: assessment.destination,
-		expiresAt:   now.Add(packetDestinationGuardCacheTTL),
-		stamp:       stamp,
+		key:          key,
+		permitted:    assessment.permitted,
+		destination:  assessment.destination,
+		expiresAt:    now.Add(packetDestinationGuardCacheTTL),
+		stamp:        stamp,
+		fakeIPOrigin: assessment.fakeIPOrigin,
 	}
 	if assessment.err != nil {
 		entry.reason = assessment.err.Error()
@@ -273,8 +377,21 @@ func (g *packetDestinationGuard) permits(destination M.Socksaddr, payload ...[]b
 	return permitted
 }
 
+// LastReadFakeIPOrigin reports the placeholder address behind the most recent
+// successful ReadPacket, when that datagram entered through the FakeIP store
+// and was authorised as a domain with a concrete pinned address. The outer
+// FakeIP reply NAT uses this to keep the app-visible source address equal to
+// the placeholder the app sent to.
+func (g *packetDestinationGuard) LastReadFakeIPOrigin() (netip.Addr, bool) {
+	if g.lastFakeIPOrigin.IsValid() {
+		return g.lastFakeIPOrigin, true
+	}
+	return netip.Addr{}, false
+}
+
 func (g *packetDestinationGuard) authorize(destination M.Socksaddr, payload ...[]byte) (M.Socksaddr, bool) {
 	g.rejectErr = nil
+	g.lastFakeIPOrigin = netip.Addr{}
 	if g.router == nil {
 		g.rejectErr = E.New("packet destination guard has no router")
 		return M.Socksaddr{}, false
@@ -288,6 +405,7 @@ func (g *packetDestinationGuard) authorize(destination M.Socksaddr, payload ...[
 	key := cacheKey(destination)
 	if entry, cached := g.cacheLookup(key, now, stamp); cached {
 		if entry.permitted {
+			g.lastFakeIPOrigin = entry.fakeIPOrigin
 			return entry.destination, true
 		}
 		if entry.reason != "" {
@@ -343,6 +461,7 @@ func (g *packetDestinationGuard) authorize(destination M.Socksaddr, payload ...[
 	if cacheable {
 		g.cacheStore(key, assessed, now, stamp)
 	}
+	g.lastFakeIPOrigin = assessed.fakeIPOrigin
 	return assessed.destination, true
 }
 
@@ -378,11 +497,11 @@ func (g *packetDestinationGuard) childMetadata(destination M.Socksaddr) adapter.
 }
 
 func (g *packetDestinationGuard) evaluate(destination M.Socksaddr, payload []byte) packetDestinationGuardAssessment {
-	return g.evaluateWithEvidence(destination, payload, nil, 0)
+	return g.evaluateWithEvidence(destination, payload, nil, 0, netip.Addr{})
 }
 
 func (g *packetDestinationGuard) evaluateWithEvidence(
-	destination M.Socksaddr, payload []byte, initialAddresses []netip.Addr, depth int,
+	destination M.Socksaddr, payload []byte, initialAddresses []netip.Addr, depth int, fakeIPOrigin netip.Addr,
 ) packetDestinationGuardAssessment {
 	child := g.childMetadata(destination)
 	if len(initialAddresses) > 0 {
@@ -391,11 +510,14 @@ func (g *packetDestinationGuard) evaluateWithEvidence(
 	if err := g.router.prepareMatchMetadata(g.ctx, &child); err != nil {
 		return packetDestinationGuardAssessment{err: err}
 	}
+	if child.FakeIP && child.OriginDestination.Addr.IsValid() {
+		fakeIPOrigin = child.OriginDestination.Addr.Unmap()
+	}
 	selectedRule, sniffed, err := g.router.walkPacketDestinationRules(g.ctx, &child, payload)
 	if err != nil {
 		return packetDestinationGuardAssessment{err: err}
 	}
-	assessment := packetDestinationGuardAssessment{cacheable: !sniffed}
+	assessment := packetDestinationGuardAssessment{cacheable: !sniffed, fakeIPOrigin: fakeIPOrigin}
 	if err = g.checkSelectedOutbound(&child, selectedRule); err != nil {
 		assessment.err = err
 		return assessment
@@ -469,7 +591,7 @@ func (g *packetDestinationGuard) evaluateWithEvidence(
 		assessment.cacheable = false
 		return assessment
 	}
-	retried := g.evaluateWithEvidence(finalDestination, payload, addresses, depth+1)
+	retried := g.evaluateWithEvidence(finalDestination, payload, addresses, depth+1, fakeIPOrigin)
 	retried.cacheable = retried.cacheable && assessment.cacheable
 	return retried
 }

@@ -18,6 +18,11 @@ type fakeIPNATPacketConn struct {
 	destination        M.Socksaddr
 	directAccess       sync.RWMutex
 	directDestinations map[netip.Addr]struct{}
+	// readFakeIPOrigin asks the inner packet-destination guard whether the
+	// datagram just read was originally a FakeIP placeholder that the guard
+	// authorised as a concrete address. Such a read must not enter the
+	// direct-access set: its replies still belong to the placeholder.
+	readFakeIPOrigin func() (netip.Addr, bool)
 }
 
 func newFakeIPNATPacketConn(conn N.NetPacketConn, origin M.Socksaddr, destination M.Socksaddr) *fakeIPNATPacketConn {
@@ -29,13 +34,37 @@ func newFakeIPNATPacketConn(conn N.NetPacketConn, origin M.Socksaddr, destinatio
 	}
 }
 
+func (c *fakeIPNATPacketConn) setFakeIPReadOriginObserver(observer func() (netip.Addr, bool)) {
+	c.readFakeIPOrigin = observer
+}
+
+func (c *fakeIPNATPacketConn) guardPinnedFakeIPRead() bool {
+	if c.readFakeIPOrigin == nil {
+		return false
+	}
+	origin, loaded := c.readFakeIPOrigin()
+	return loaded && origin == c.origin.Addr
+}
+
 func (c *fakeIPNATPacketConn) rewriteReadDestination(destination M.Socksaddr) M.Socksaddr {
+	return c.rewriteReadDestinationObserved(destination, false)
+}
+
+func (c *fakeIPNATPacketConn) rewriteReadDestinationObserved(destination M.Socksaddr, fakeIPPinned bool) M.Socksaddr {
 	if destination.Addr == c.origin.Addr {
 		return M.Socksaddr{
 			Addr: c.destination.Addr,
 			Fqdn: c.destination.Fqdn,
 			Port: destination.Port,
 		}
+	}
+	if fakeIPPinned {
+		// The destination is the concrete address chosen by the guard for the
+		// FakeIP's domain. It is not a direct destination the app addressed:
+		// replies from it must still be written back as c.origin. Passing the
+		// pinned address through without recording directAccess gives both the
+		// outbound dial address and the reply mapping.
+		return destination
 	}
 	if destination.Addr.IsValid() {
 		c.directAccess.RLock()
@@ -70,7 +99,7 @@ func (c *fakeIPNATPacketConn) ReadFrom(p []byte) (n int, addr net.Addr, err erro
 	if err != nil {
 		return
 	}
-	addr = c.rewriteReadDestination(M.SocksaddrFromNet(addr)).UDPAddr()
+	addr = c.rewriteReadDestinationObserved(M.SocksaddrFromNet(addr), c.guardPinnedFakeIPRead()).UDPAddr()
 	return
 }
 
@@ -83,7 +112,7 @@ func (c *fakeIPNATPacketConn) ReadPacket(buffer *buf.Buffer) (destination M.Sock
 	if err != nil {
 		return
 	}
-	destination = c.rewriteReadDestination(destination)
+	destination = c.rewriteReadDestinationObserved(destination, c.guardPinnedFakeIPRead())
 	return
 }
 

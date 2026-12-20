@@ -527,6 +527,7 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
 	// cover them. Guard those per-datagram destinations with the same rules, so
 	// a session approved for one address cannot be used to reach another -
 	// which would otherwise expose loopback and internal services.
+	var packetGuard *packetDestinationGuard
 	if metadata.UoTDatagramDestinations {
 		guard := newPacketDestinationGuard(ctx, r, conn, metadata, func(destination M.Socksaddr, reason error) {
 			// The reason distinguishes "the rules refused this" from "this could not be judged",
@@ -536,6 +537,7 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
 			r.logger.DebugContext(ctx, "drop datagram to ", destination, ": ", reason)
 		})
 		guard.bindSessionOutbound(selectedOutbound, chain)
+		packetGuard = guard
 		conn = guard
 	}
 	if selectedRule != nil {
@@ -562,7 +564,11 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
 		conn = tracker.RoutedPacketConnection(ctx, conn, metadata, selectedRule, selectedOutbound)
 	}
 	if metadata.FakeIP {
-		conn = newFakeIPNATPacketConn(bufio.NewNetPacketConn(conn), metadata.OriginDestination, metadata.Destination)
+		fakeIPConn := newFakeIPNATPacketConn(bufio.NewNetPacketConn(conn), metadata.OriginDestination, metadata.Destination)
+		if packetGuard != nil {
+			fakeIPConn.setFakeIPReadOriginObserver(packetGuard.LastReadFakeIPOrigin)
+		}
+		conn = fakeIPConn
 	}
 	ctx = interrupt.ContextWithIsExternalConnection(ctx, true)
 	onClose = registerInterrupt(chain, conn, onClose)

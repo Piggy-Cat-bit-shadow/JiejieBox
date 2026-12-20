@@ -112,11 +112,17 @@ type Router struct {
 	// cache clear (notably a rule-set publication) and on a network reset. The
 	// per-datagram packet guard stamps its bounded memo with this value and
 	// re-evaluates instead of serving a decision from the previous generation.
-	packetGuardEpoch  atomic.Uint64
-	neighborResolver  adapter.NeighborResolver
-	pauseManager      pause.Manager
-	trackers          []adapter.ConnectionTracker
-	platformInterface adapter.PlatformInterface
+	packetGuardEpoch atomic.Uint64
+	// packetGuardRuleStampCache keeps the O(rules) rule/action fingerprint out
+	// of the per-datagram hot path. Its identity covers the epoch, slice data
+	// pointer and length; expiry bounds an otherwise un-signalled in-place
+	// mutation to the same 1s decision TTL.
+	packetGuardRuleStampAccess sync.Mutex
+	packetGuardRuleStampCache  packetGuardRuleStampCache
+	neighborResolver           adapter.NeighborResolver
+	pauseManager               pause.Manager
+	trackers                   []adapter.ConnectionTracker
+	platformInterface          adapter.PlatformInterface
 
 	// trafficClassPolicies holds the per-outbound explicit traffic class from the configuration.
 	// It is set once during box setup and only read at flow setup.
