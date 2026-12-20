@@ -157,7 +157,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		guard.RegisterShed(client.CloseIdleConnections)
 	}
 	created := &Outbound{
-		Adapter:      outbound.NewAdapterWithDialerOptions(C.TypeTrustTunnel, tag, networkList, options.DialerOptions),
+		Adapter:      outbound.NewAdapterWithDialerOptions(C.TypeTrustTunnel, tag, networkList, options.DialerOptions, options.ServerIsDomain()),
 		logger:       logger,
 		client:       client,
 		dnsRouter:    service.FromContext[adapter.DNSRouter](ctx),
