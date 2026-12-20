@@ -49,6 +49,13 @@ type ObfsLocal struct {
 	port       string
 }
 
+// Close lets the outbound's lifecycle scope own this plugin even though the plugin has no
+// resources of its own today. The optional Close capability is what protocol/shadowsocks
+// registers for stateful plugin transports (for example v2ray-plugin in QUIC mode).
+func (o *ObfsLocal) Close() error {
+	return nil
+}
+
 func (o *ObfsLocal) DialContext(ctx context.Context) (net.Conn, error) {
 	conn, err := o.dialer.DialContext(ctx, N.NetworkTCP, o.serverAddr)
 	if err != nil {

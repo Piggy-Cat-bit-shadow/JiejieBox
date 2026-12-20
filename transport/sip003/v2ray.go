@@ -110,6 +110,16 @@ type v2rayMuxWrapper struct {
 	adapter.V2RayClientTransport
 }
 
+// Reset forwards the physical-network-change action to the wrapped transport when it has one.
+// v2ray-plugin's QUIC mode is the stateful case: its client can rebuild on the new network, and
+// hiding that capability behind this wrapper would leave it bound to the old one.
+func (w *v2rayMuxWrapper) Reset() error {
+	if resetter, isResetter := w.V2RayClientTransport.(interface{ Reset() error }); isResetter {
+		return resetter.Reset()
+	}
+	return nil
+}
+
 func (w *v2rayMuxWrapper) DialContext(ctx context.Context) (net.Conn, error) {
 	conn, err := w.V2RayClientTransport.DialContext(ctx)
 	if err != nil {

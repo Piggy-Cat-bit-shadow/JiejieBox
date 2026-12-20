@@ -71,6 +71,9 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	if !uotOptions.Enabled {
 		outbound.multiplexDialer, err = mux.NewClientWithOptions((*shadowsocksDialer)(outbound), logger, common.PtrValueOrDefault(options.Multiplex))
 		if err != nil {
+			if closer, isCloser := outbound.plugin.(interface{ Close() error }); isCloser {
+				_ = closer.Close()
+			}
 			return nil, err
 		}
 	}
@@ -138,6 +141,9 @@ func (h *Outbound) InterfaceUpdated(ctx context.Context) {
 	if h.multiplexDialer != nil {
 		h.multiplexDialer.Reset()
 	}
+	if resetter, isResetter := h.plugin.(interface{ Reset() error }); isResetter {
+		_ = resetter.Reset()
+	}
 }
 
 func (h *Outbound) SetKeepIdleConnections(keep bool) {
@@ -158,6 +164,9 @@ func (h *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	}
 	if h.multiplexDialer != nil {
 		scope.Add(h.multiplexDialer.Close)
+	}
+	if closer, isCloser := h.plugin.(interface{ Close() error }); isCloser {
+		scope.Add(closer.Close)
 	}
 	return nil
 }
