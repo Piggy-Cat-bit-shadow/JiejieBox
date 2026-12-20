@@ -273,6 +273,13 @@ func (c *Client) dialStreamUp(ctx context.Context, sessionID string, xmuxClient 
 		if err != nil {
 			conn.uploadFailed(err)
 			uploadFailed <- err
+			// Breaking the upload pipe releases a blocked writer, but a Read
+			// waiting for the download response has no reader yet to observe
+			// that error. Cancel the conn-scoped context so the pending
+			// download RoundTrip fails and publishes the error to Read too.
+			if conn.cancel != nil {
+				conn.cancel()
+			}
 			return
 		}
 		if upResp.StatusCode != http.StatusOK {
