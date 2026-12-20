@@ -273,6 +273,13 @@ func (c *Client) dialStreamUp(ctx context.Context, sessionID string, xmuxClient 
 		if err != nil {
 			conn.uploadFailed(err)
 			uploadFailed <- err
+			// Breaking the upload pipe releases a blocked writer, but a Read
+			// waiting for the download response has no reader yet to observe
+			// that error. Cancel the conn-scoped context so the pending
+			// download RoundTrip fails and publishes the error to Read too.
+			if conn.cancel != nil {
+				conn.cancel()
+			}
 			return
 		}
 		if upResp.StatusCode != http.StatusOK {
@@ -686,6 +693,14 @@ func (c *streamConn) Write(b []byte) (int, error) {
 	return c.writer.Write(b)
 }
 
+// CloseWrite ends the upload half (the request body reaches EOF) while the
+// response body remains readable. Closing the whole conn here would drop the
+// server's answer that the peer is still entitled to send after our FIN.
+func (c *streamConn) CloseWrite() error {
+	c.writeDeadline.stop()
+	return c.writer.Close()
+}
+
 func (c *streamConn) Close() error {
 	c.closeOnce.Do(func() {
 		c.breaker.localClosed.Store(true) // lx: SPEC 076 — before closing the reader
@@ -820,6 +835,13 @@ func (c *splitConn) Read(b []byte) (int, error) {
 	return n, c.breaker.outboundErr(hideTransportError(err), c.readDeadline) // lx: SPEC 082, 094, 104 — after noteRead: the breaker classifies the raw error
 }
 func (c *splitConn) Write(b []byte) (int, error) { return c.writer.Write(b) }
+
+// CloseWrite ends the streamed upload POST body so the server sees upload EOF,
+// without cancelling the separate download GET or closing its response body.
+func (c *splitConn) CloseWrite() error {
+	c.writeDeadline.stop()
+	return c.writer.Close()
+}
 
 func (c *splitConn) Close() error {
 	c.closeOnce.Do(func() {

@@ -137,7 +137,15 @@ func (t *ManagedTransport) RoundTrip(request *http.Request) (*http.Response, err
 	} else if len(t.headers) > 0 || t.host != "" {
 		request = request.Clone(request.Context())
 	}
-	applyHeaders(request, t.headers, t.host)
+	if request.Response != nil {
+		// A redirect is constructed by net/http, which applies its own
+		// cross-host policy to credentials. Re-applying every configured header
+		// here would put Authorization/Cookie (and a virtual Host) back onto a
+		// target from which the standard client deliberately stripped them.
+		applyRedirectHeaders(request, t.headers, t.host)
+	} else {
+		applyHeaders(request, t.headers, t.host)
+	}
 	response, roundTripErr := epoch.transport.RoundTrip(request)
 	if roundTripErr != nil || response == nil || response.Body == nil {
 		t.releaseEpoch(epoch)
@@ -148,6 +156,23 @@ func (t *ManagedTransport) RoundTrip(request *http.Request) (*http.Response, err
 		release: func() { t.releaseEpoch(epoch) },
 	}
 	return response, roundTripErr
+}
+
+// applyRedirectHeaders applies the static headers to a redirect request without
+// undoing net/http's sensitive-header stripping at a cross-host boundary. A
+// same-site (same host or subdomain) redirect keeps the configured values.
+func applyRedirectHeaders(request *http.Request, headers http.Header, host string) {
+	initial := initialRedirectURL(request)
+	allowed := redirectHostAllowed(initial, request.URL)
+	for header, values := range headers {
+		if !allowed && isSensitiveRedirectHeader(header) {
+			continue
+		}
+		request.Header[header] = append([]string(nil), values...)
+	}
+	if host != "" && allowed {
+		request.Host = host
+	}
 }
 
 // CloseIdleConnections releases the epoch's idle connections and keeps the epoch itself.

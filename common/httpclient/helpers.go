@@ -5,6 +5,7 @@ import (
 	stdTLS "crypto/tls"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/sagernet/sing-box/common/tls"
@@ -48,6 +49,60 @@ func applyHeaders(request *http.Request, headers http.Header, host string) {
 	if host != "" {
 		request.Host = host
 	}
+}
+
+// initialRedirectURL walks the redirect response chain back to the URL of the
+// request the caller originally issued. A redirect request carries the
+// response that caused it, and that response's Request carries the previous
+// hop (and, recursively, its own redirect response).
+func initialRedirectURL(request *http.Request) *url.URL {
+	current := request
+	for current.Response != nil && current.Response.Request != nil {
+		current = current.Response.Request
+	}
+	return current.URL
+}
+
+// isSensitiveRedirectHeader mirrors net/http's set of headers that are not
+// copied across a distrust boundary by Client redirects.
+func isSensitiveRedirectHeader(name string) bool {
+	switch http.CanonicalHeaderKey(name) {
+	case "Authorization", "Www-Authenticate", "Cookie", "Cookie2",
+		"Proxy-Authorization", "Proxy-Authenticate":
+		return true
+	default:
+		return false
+	}
+}
+
+// redirectHostAllowed mirrors net/http's shouldCopyHeaderOnRedirect: a host
+// may receive the initial request's credentials when it is the same host or a
+// subdomain of it (IDNA-normalized, port ignored).
+func redirectHostAllowed(initial, destination *url.URL) bool {
+	if initial == nil || destination == nil {
+		return false
+	}
+	initialHost := canonicalRedirectHost(initial.Hostname())
+	destinationHost := canonicalRedirectHost(destination.Hostname())
+	if initialHost == "" || destinationHost == "" {
+		return false
+	}
+	if initialHost == destinationHost {
+		return true
+	}
+	if strings.ContainsAny(destinationHost, ":%") {
+		return false
+	}
+	return strings.HasSuffix(destinationHost, "."+initialHost)
+}
+
+func canonicalRedirectHost(host string) string {
+	host = strings.TrimSuffix(host, ".")
+	ascii, err := idna.Lookup.ToASCII(host)
+	if err == nil {
+		return strings.ToLower(ascii)
+	}
+	return strings.ToLower(host)
 }
 
 func requestRequiresHTTP1(request *http.Request) bool {

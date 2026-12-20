@@ -205,3 +205,46 @@ func TestHTTP2FallbackDoesNotDowngradeAfterClose(t *testing.T) {
 		t.Fatalf("untouched body closes=%d, want 1", body.closes.Load())
 	}
 }
+
+// If the ALPN downgrade cannot rebuild the request body, RoundTrip returns the
+// GetBody error without giving that body to either transport. RoundTripper owns
+// the body on every error path, so the original must still be closed exactly
+// once instead of leaking a one-shot pipe or file.
+func TestHTTP2FallbackReplayFailureClosesOriginalBody(t *testing.T) {
+	var h2Calls, h1Calls atomic.Int64
+	transport := &http2FallbackTransport{
+		h2Transport: &http2.Transport{
+			DialTLSContext: func(context.Context, string, string, *stdTLS.Config) (net.Conn, error) {
+				h2Calls.Add(1)
+				return nil, errHTTP2Fallback
+			},
+		},
+		h1Transport: &http1Transport{transport: &http.Transport{
+			DialContext: func(context.Context, string, string) (net.Conn, error) {
+				h1Calls.Add(1)
+				return nil, errors.New("h1 dial must not run")
+			},
+		}},
+		fallbackAuthority: make(map[string]time.Time),
+	}
+
+	body := &fallbackCountingBody{}
+	request, err := http.NewRequest(http.MethodPost, "https://fallback.example/upload", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Body = body
+	replayErr := errors.New("body replay unavailable")
+	request.GetBody = func() (io.ReadCloser, error) { return nil, replayErr }
+
+	_, err = transport.RoundTrip(request)
+	if !errors.Is(err, errHTTP2Fallback) || !errors.Is(err, replayErr) {
+		t.Fatalf("error=%v, want ALPN fallback carrying the GetBody error", err)
+	}
+	if h2Calls.Load() != 1 || h1Calls.Load() != 0 {
+		t.Fatalf("dial calls h2=%d h1=%d, want h2=1 h1=0", h2Calls.Load(), h1Calls.Load())
+	}
+	if body.closes.Load() != 1 {
+		t.Fatalf("unreplayed body closes=%d, want 1", body.closes.Load())
+	}
+}
