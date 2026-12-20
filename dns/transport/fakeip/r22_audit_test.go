@@ -2,6 +2,7 @@ package fakeip
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"sync"
 	"sync/atomic"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing/common/logger"
+	"github.com/sagernet/sing/service"
 
 	"github.com/stretchr/testify/require"
 )
@@ -140,4 +142,119 @@ func TestR22CloseAndCreateDoNotRegressThePersistedCursor(t *testing.T) {
 	require.True(t, loaded)
 	require.Equal(t, "first.example", domain,
 		"the first generation's mapping must not be replaced by the restarted one")
+}
+
+// r22StartFailureStorage is a real in-memory FakeIP storage with scripted Reset/retire failures.
+// It models a storage that still serves its old mapping/retirement state after a failed write;
+// the CacheFile is represented by the small adapter below because Store.Start only asks the
+// context for the CacheFile capability and StoreFakeIP.
+type r22StartFailureStorage struct {
+	*MemoryStorage
+	metadata  *adapter.FakeIPMetadata
+	resetErr  error
+	retireErr error
+}
+
+func (s *r22StartFailureStorage) FakeIPMetadata() *adapter.FakeIPMetadata {
+	if s.metadata == nil {
+		return nil
+	}
+	copied := *s.metadata
+	return &copied
+}
+
+func (s *r22StartFailureStorage) FakeIPSaveMetadata(*adapter.FakeIPMetadata) error { return nil }
+
+func (s *r22StartFailureStorage) FakeIPRetireInterval(interval adapter.FakeIPIssuanceInterval) error {
+	if s.retireErr != nil {
+		return s.retireErr
+	}
+	return s.MemoryStorage.FakeIPRetireInterval(interval)
+}
+
+func (s *r22StartFailureStorage) FakeIPReset() error {
+	if s.resetErr != nil {
+		return s.resetErr
+	}
+	return s.MemoryStorage.FakeIPReset()
+}
+
+type r22StartFailureCacheFile struct {
+	adapter.CacheFile
+	storage *r22StartFailureStorage
+}
+
+func (c *r22StartFailureCacheFile) StoreFakeIP() bool { return true }
+func (c *r22StartFailureCacheFile) FakeIPMetadata() *adapter.FakeIPMetadata {
+	return c.storage.FakeIPMetadata()
+}
+func (c *r22StartFailureCacheFile) FakeIPSaveMetadata(metadata *adapter.FakeIPMetadata) error {
+	return c.storage.FakeIPSaveMetadata(metadata)
+}
+func (c *r22StartFailureCacheFile) FakeIPStore(address netip.Addr, domain string) error {
+	return c.storage.FakeIPStore(address, domain)
+}
+func (c *r22StartFailureCacheFile) FakeIPLoad(address netip.Addr) (string, bool) {
+	return c.storage.FakeIPLoad(address)
+}
+func (c *r22StartFailureCacheFile) FakeIPLoadDomain(domain string, isIPv6 bool) (netip.Addr, bool) {
+	return c.storage.FakeIPLoadDomain(domain, isIPv6)
+}
+func (c *r22StartFailureCacheFile) FakeIPRetireInterval(interval adapter.FakeIPIssuanceInterval) error {
+	return c.storage.FakeIPRetireInterval(interval)
+}
+func (c *r22StartFailureCacheFile) FakeIPRetired() []adapter.FakeIPIssuanceInterval {
+	return c.storage.FakeIPRetired()
+}
+func (c *r22StartFailureCacheFile) FakeIPReset() error { return c.storage.FakeIPReset() }
+
+// Round 22 audit: Store.Start discarded both FakeIPRetireInterval errors and the FakeIPReset
+// error. A failed reset leaves the previous generation's mappings and cursor alive while the new
+// Store has already chosen its new ranges/cursors. With overlapping ranges Lookup then rewrites an
+// old address to the previous domain, and Create can even return the old mapping's address outside
+// the new range. A failed retirement write loses the only cross-process proof of old issuance.
+// These failures must stop Start instead of serving a half-migrated store.
+func TestR22StartDoesNotIgnoreResetOrRetireFailures(t *testing.T) {
+	oldRange := netip.MustParsePrefix("198.18.0.0/24")
+	oldAddress := netip.MustParseAddr("198.18.0.5")
+
+	t.Run("reset", func(t *testing.T) {
+		storage := &r22StartFailureStorage{
+			MemoryStorage: NewMemoryStorage(),
+			metadata: &adapter.FakeIPMetadata{
+				Inet4Range:   oldRange,
+				Inet4Current: oldAddress,
+			},
+			resetErr: errors.New("injected reset failure"),
+		}
+		require.NoError(t, storage.FakeIPStore(oldAddress, "old.example"))
+		ctx := service.ContextWith[adapter.CacheFile](context.Background(), &r22StartFailureCacheFile{storage: storage})
+		store := NewStore(ctx, logger.NOP(), netip.MustParsePrefix("198.18.0.0/25"), netip.Prefix{})
+
+		err := store.Start()
+		require.Error(t, err, "a failed FakeIPReset must not be ignored")
+		require.Contains(t, err.Error(), "reset")
+		if err == nil {
+			domain, loaded := store.Lookup(oldAddress)
+			require.True(t, loaded, "unfixed path: old mapping survives the failed reset")
+			require.Equal(t, "old.example", domain)
+		}
+	})
+
+	t.Run("retire", func(t *testing.T) {
+		storage := &r22StartFailureStorage{
+			MemoryStorage: NewMemoryStorage(),
+			metadata: &adapter.FakeIPMetadata{
+				Inet4Range:   oldRange,
+				Inet4Current: oldAddress,
+			},
+			retireErr: errors.New("injected retire failure"),
+		}
+		ctx := service.ContextWith[adapter.CacheFile](context.Background(), &r22StartFailureCacheFile{storage: storage})
+		store := NewStore(ctx, logger.NOP(), netip.MustParsePrefix("198.19.0.0/24"), netip.Prefix{})
+
+		err := store.Start()
+		require.Error(t, err, "a failed FakeIPRetireInterval must not be ignored")
+		require.Contains(t, err.Error(), "retire")
+	})
 }

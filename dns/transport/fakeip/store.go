@@ -198,7 +198,9 @@ func (s *Store) Start() error {
 		// at all remembers it, and an address the previous process issued is dialled as an ordinary
 		// literal. MEASURED on the reported machine: four such addresses (198.18.0.6/.8/.9/.20), each
 		// burning a five-second connect timeout, 94 log lines in total.
-		s.recordRetiredRanges(storage, metadata)
+		if err := s.recordRetiredRanges(storage, metadata); err != nil {
+			return E.Cause(err, "record retired fakeip ranges")
+		}
 		if s.inet4Range.IsValid() {
 			s.inet4Current = s.inet4Range.Addr().Next()
 			// Resume past what THIS PROCESS already handed out, when there is no durable cursor to
@@ -225,7 +227,9 @@ func (s *Store) Start() error {
 				s.inet6Current = resumed
 			}
 		}
-		_ = storage.FakeIPReset()
+		if err := storage.FakeIPReset(); err != nil {
+			return E.Cause(err, "reset fakeip storage")
+		}
 	}
 	s.storage = storage
 	// Seed this generation at the point it starts from, which is either what the metadata restored or
@@ -320,12 +324,18 @@ func (s *Store) Close() error {
 // `s.storage` is assigned AFTER this call, because that assignment is the last statement of the branch
 // this runs in. Reading the field here returned nil and recorded nothing - which the cross-process
 // end-to-end row caught as a plain "the address still crossed", with no hint as to why.
-func (s *Store) recordRetiredRanges(storage adapter.FakeIPStorage, metadata *adapter.FakeIPMetadata) {
+func (s *Store) recordRetiredRanges(storage adapter.FakeIPStorage, metadata *adapter.FakeIPMetadata) error {
 	if storage == nil || metadata == nil {
-		return
+		return nil
 	}
-	_ = storage.FakeIPRetireInterval(issuedInterval(metadata.Inet4Range, metadata.Inet4Current))
-	_ = storage.FakeIPRetireInterval(issuedInterval(metadata.Inet6Range, metadata.Inet6Current))
+	var errs []error
+	if err := storage.FakeIPRetireInterval(issuedInterval(metadata.Inet4Range, metadata.Inet4Current)); err != nil {
+		errs = append(errs, E.Cause(err, "retire IPv4 fakeip range"))
+	}
+	if err := storage.FakeIPRetireInterval(issuedInterval(metadata.Inet6Range, metadata.Inet6Current)); err != nil {
+		errs = append(errs, E.Cause(err, "retire IPv6 fakeip range"))
+	}
+	return E.Errors(errs...)
 }
 
 // resumeAfterLedger answers where a NEW generation may start issuing without handing out an address
