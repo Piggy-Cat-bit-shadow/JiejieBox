@@ -3,6 +3,8 @@ package route
 import (
 	"net"
 	"net/netip"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestFakeIPNATReturnMapBoundedTTLAndCloseReclaims(t *testing.T) {
+func TestFakeIPNATReturnMapBoundedOwnershipTTLAndClose(t *testing.T) {
 	const origin = "198.18.0.5:443"
 	newPeerWrapper := func(t *testing.T) (*fakeIPNATPacketConn, *fakePacketPeer) {
 		peer := &fakePacketPeer{}
@@ -22,33 +24,37 @@ func TestFakeIPNATReturnMapBoundedTTLAndCloseReclaims(t *testing.T) {
 		return wrapper, peer
 	}
 
-	t.Run("capacity evicts oldest and rejects its now-unknown reply", func(t *testing.T) {
+	t.Run("capacity refuses new endpoints and never evicts an owner", func(t *testing.T) {
 		wrapper, peer := newPeerWrapper(t)
 		const count = fakeIPNATReturnMappingCapacity + 64
-		destinations := make([]M.Socksaddr, count)
+		destinations := make([]M.Socksaddr, fakeIPNATReturnMappingCapacity)
 		for index := 0; index < count; index++ {
 			destination := M.SocksaddrFrom(
 				netip.AddrFrom4([4]byte{203, 0, byte(index >> 8), byte(index)}),
 				uint16(2000+index%1000),
 			)
-			destinations[index] = destination
 			peer.reads = append(peer.reads, fakeRead{payload: []byte("x"), destination: destination})
 			buffer := buf.NewSize(4)
 			_, err := wrapper.ReadPacket(buffer)
-			require.NoError(t, err)
+			if index < fakeIPNATReturnMappingCapacity {
+				destinations[index] = destination
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err, "a full ownership table must refuse a new endpoint, not evict")
+			}
 			buffer.Release()
 		}
 		require.LessOrEqual(t, wrapper.returnMappingCount(), fakeIPNATReturnMappingCapacity)
 		require.Equal(t, fakeIPNATReturnMappingCapacity, wrapper.returnMappingCount())
-		require.Error(t, wrapper.WritePacket(buf.As([]byte("late")), destinations[0]),
-			"an evicted direct endpoint must not be guessed back to the FakeIP origin")
-		require.Empty(t, peer.writes)
-		require.NoError(t, wrapper.WritePacket(buf.As([]byte("recent")), destinations[count-1]))
+		require.NoError(t, wrapper.WritePacket(buf.As([]byte("still-owned")), destinations[0]),
+			"the first owner must survive capacity exhaustion")
 		require.Len(t, peer.writes, 1)
-		require.Equal(t, destinations[count-1], peer.writes[0].destination)
+		require.Equal(t, destinations[0], peer.writes[0].destination)
+		require.NoError(t, wrapper.Close())
+		require.Zero(t, wrapper.returnMappingCount())
 	})
 
-	t.Run("expiry and Close reclaim mappings", func(t *testing.T) {
+	t.Run("TTL expires only the active reply window; ownership survives until Close", func(t *testing.T) {
 		wrapper, peer := newPeerWrapper(t)
 		clock := time.Unix(1700000000, 0)
 		wrapper.now = func() time.Time { return clock }
@@ -62,8 +68,11 @@ func TestFakeIPNATReturnMapBoundedTTLAndCloseReclaims(t *testing.T) {
 		require.Equal(t, 1, wrapper.returnMappingCount())
 		clock = clock.Add(wrapper.returnTTL + time.Second)
 		require.Error(t, wrapper.WritePacket(buf.As([]byte("expired")), endpoint))
-		require.Zero(t, wrapper.returnMappingCount())
+		require.Equal(t, 1, wrapper.returnMappingCount(),
+			"expiry must not delete endpoint ownership")
 
+		// The same original identity may re-open its active window even after
+		// TTL expiry; ownership did not move.
 		peer.reads = []fakeRead{{payload: []byte("q2"), destination: endpoint}}
 		buffer = buf.NewSize(3)
 		_, err = wrapper.ReadPacket(buffer)
@@ -72,7 +81,147 @@ func TestFakeIPNATReturnMapBoundedTTLAndCloseReclaims(t *testing.T) {
 		require.Equal(t, 1, wrapper.returnMappingCount())
 		require.NoError(t, wrapper.Close())
 		require.Zero(t, wrapper.returnMappingCount())
+		require.Error(t, wrapper.WritePacket(buf.As([]byte("after-close")), endpoint),
+			"a closed wrapper must not fall back or revive attribution")
 	})
+}
+
+func TestFakeIPNATOwnershipCannotBeReclaimedAfterTTLOrCapacity(t *testing.T) {
+	const originText = "198.18.0.5:443"
+	ownerA := M.ParseSocksaddr("198.18.0.8:5300")
+	ownerB := M.ParseSocksaddr("198.18.0.9:5300")
+	remote := M.ParseSocksaddr("203.0.113.50:3478")
+
+	t.Run("capacity exhaustion cannot reclaim an earlier owner", func(t *testing.T) {
+		wrapper := newFakeIPNATPacketConn(bufio.NewNetPacketConn(&fakePacketPeer{}),
+			M.ParseSocksaddr(originText), M.ParseSocksaddr("capacity-owner.example:443"))
+		wrapper.returnCapacity = 1
+		require.NoError(t, wrapper.recordReturnMapping(remote, ownerA))
+		other := M.ParseSocksaddr("203.0.113.51:3478")
+		require.Error(t, wrapper.recordReturnMapping(other, ownerB))
+		require.Error(t, wrapper.recordReturnMapping(remote, ownerB),
+			"an owner from before capacity exhaustion must never be re-claimable by B")
+		reply, err := wrapper.rewriteWriteDestination(remote)
+		require.NoError(t, err)
+		require.Equal(t, ownerA, reply)
+	})
+
+	t.Run("TTL expiry cannot be re-claimed by another identity", func(t *testing.T) {
+		wrapper := newFakeIPNATPacketConn(bufio.NewNetPacketConn(&fakePacketPeer{}),
+			M.ParseSocksaddr(originText), M.ParseSocksaddr("ttl-owner.example:443"))
+		clock := time.Unix(1700000000, 0)
+		wrapper.now = func() time.Time { return clock }
+		wrapper.returnTTL = 30 * time.Second
+		require.NoError(t, wrapper.recordReturnMapping(remote, ownerA))
+		clock = clock.Add(wrapper.returnTTL + time.Second)
+		require.Error(t, wrapper.recordReturnMapping(remote, ownerB),
+			"a late B upload must not take over A's expired endpoint")
+		_, err := wrapper.rewriteWriteDestination(remote)
+		require.Error(t, err, "A's late response must not be rewritten to B")
+		require.NoError(t, wrapper.recordReturnMapping(remote, ownerA),
+			"the original owner may reopen its own active window")
+		reply, err := wrapper.rewriteWriteDestination(remote)
+		require.NoError(t, err)
+		require.Equal(t, ownerA, reply)
+	})
+}
+
+func TestFakeIPNATMultiTargetNeverFallsBackToOriginForUnknownOrExpiredEndpoint(t *testing.T) {
+	origin := M.ParseSocksaddr("198.18.0.5:443")
+	resolved := M.ParseSocksaddr("127.0.0.1:443")
+	other := M.ParseSocksaddr("203.0.113.9:3478")
+	peer := &fakePacketPeer{}
+	wrapper := newFakeIPNATPacketConn(bufio.NewNetPacketConn(peer), origin,
+		M.ParseSocksaddr("multi-target.example:443"))
+	clock := time.Unix(1700000000, 0)
+	wrapper.now = func() time.Time { return clock }
+	wrapper.returnTTL = 30 * time.Second
+	wrapper.UpdateDestination(resolved.Addr)
+
+	// One direct upload to a different endpoint moves this session into
+	// multi-target mode. A completely unknown reply from the old initial
+	// resolved endpoint must now be rejected, not guessed as the FakeIP origin.
+	peer.reads = []fakeRead{{payload: []byte("other"), destination: other}}
+	buffer := buf.NewSize(8)
+	_, err := wrapper.ReadPacket(buffer)
+	require.NoError(t, err)
+	buffer.Release()
+	require.Error(t, wrapper.WritePacket(buf.As([]byte("unknown")), resolved),
+		"multi-target mode must never use the single-target origin fallback for the resolved endpoint")
+
+	// A direct request to the resolved endpoint itself is legitimate and gets
+	// its own direct identity; after its active window expires, the late reply
+	// must still be refused rather than falling back to the FakeIP origin.
+	peer.reads = []fakeRead{{payload: []byte("direct"), destination: resolved}}
+	buffer = buf.NewSize(8)
+	_, err = wrapper.ReadPacket(buffer)
+	require.NoError(t, err)
+	buffer.Release()
+	clock = clock.Add(wrapper.returnTTL + time.Second)
+	require.Error(t, wrapper.WritePacket(buf.As([]byte("expired-direct")), resolved))
+}
+
+type fakeIPNATBlockingReadPeer struct {
+	start      chan struct{}
+	release    chan struct{}
+	startOnce  sync.Once
+	closeCalls atomic.Int32
+	writeCalls atomic.Int32
+}
+
+func (p *fakeIPNATBlockingReadPeer) ReadPacket(buffer *buf.Buffer) (M.Socksaddr, error) {
+	p.startOnce.Do(func() { close(p.start) })
+	<-p.release
+	_, _ = buffer.WriteString("late-read-after-close")
+	return M.ParseSocksaddr("198.18.0.5:443"), nil
+}
+func (p *fakeIPNATBlockingReadPeer) WritePacket(buffer *buf.Buffer, _ M.Socksaddr) error {
+	p.writeCalls.Add(1)
+	buffer.Release()
+	return nil
+}
+func (p *fakeIPNATBlockingReadPeer) Close() error {
+	p.closeCalls.Add(1)
+	return nil
+}
+func (p *fakeIPNATBlockingReadPeer) LocalAddr() net.Addr              { return &net.UDPAddr{} }
+func (p *fakeIPNATBlockingReadPeer) SetDeadline(time.Time) error      { return nil }
+func (p *fakeIPNATBlockingReadPeer) SetReadDeadline(time.Time) error  { return nil }
+func (p *fakeIPNATBlockingReadPeer) SetWriteDeadline(time.Time) error { return nil }
+
+func TestFakeIPNATClosePreventsLateReadFromRebuildingAttribution(t *testing.T) {
+	peer := &fakeIPNATBlockingReadPeer{
+		start:   make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	wrapper := newFakeIPNATPacketConn(bufio.NewNetPacketConn(peer),
+		M.ParseSocksaddr("198.18.0.5:443"), M.ParseSocksaddr("late-close.example:443"))
+	result := make(chan error, 1)
+	go func() {
+		buffer := buf.NewSize(64)
+		_, err := wrapper.ReadPacket(buffer)
+		buffer.Release()
+		result <- err
+	}()
+	<-peer.start
+	require.NoError(t, wrapper.Close())
+	require.Zero(t, wrapper.returnMappingCount())
+	close(peer.release)
+	select {
+	case err := <-result:
+		require.Error(t, err, "an in-flight read completing after Close must be refused")
+	case <-time.After(5 * time.Second):
+		t.Fatal("blocked late read did not return")
+	}
+	require.Zero(t, wrapper.returnMappingCount(),
+		"the late read after Close must not rebuild the ownership table")
+	require.Equal(t, int32(1), peer.closeCalls.Load())
+	require.NoError(t, wrapper.Close(), "Close must be idempotent")
+	require.Equal(t, int32(1), peer.closeCalls.Load(),
+		"a repeated Close must not close the underlying conn twice")
+	require.Error(t, wrapper.WritePacket(buf.As([]byte("late-write")),
+		M.ParseSocksaddr("127.0.0.1:443")))
+	require.Zero(t, peer.writeCalls.Load())
 }
 
 func TestFakeIPNATUpdateDestinationRekeysOriginAndRejectsEndpointAlias(t *testing.T) {

@@ -1,7 +1,6 @@
 package route
 
 import (
-	"container/list"
 	"net"
 	"net/netip"
 	"os"
@@ -21,16 +20,18 @@ const (
 	// FakeIP-origin and direct-IP requests consume entries; the two share the
 	// same bounded LRU.
 	fakeIPNATReturnMappingCapacity = 512
-	// An idle attribution expires well after a normal request/reply exchange
-	// but short enough that long-lived UDP sessions do not retain every peer
-	// they ever touched. Expired entries are never guessed: the reply is
-	// refused unless the safe single-target fallback applies.
+	// An idle attribution's ACTIVE reply window expires well after a normal
+	// request/reply exchange. Expiry never deletes ownership: the endpoint
+	// stays owned by the original identity for the life of the session, so a
+	// late reply can be refused but can never be re-attributed to a new owner.
 	fakeIPNATReturnMappingTTL = 2 * time.Minute
 )
 
-// fakeIPNATReturnMapping is the inverse NAT entry for one ACTUAL remote
-// endpoint. original is the destination the application actually addressed:
-// its FakeIP placeholder, or the direct IP endpoint it chose itself.
+// fakeIPNATReturnMapping is the permanent (session-lifetime) ownership record
+// for one ACTUAL remote endpoint. original is the destination the application
+// actually addressed: its FakeIP placeholder, or the direct IP endpoint it
+// chose itself. expiresAt bounds only the active reply window; the ownership
+// entry itself is never removed by time or capacity.
 type fakeIPNATReturnMapping struct {
 	key        string
 	remote     M.Socksaddr
@@ -44,15 +45,15 @@ type fakeIPNATPacketConn struct {
 	origin      M.Socksaddr
 	destination M.Socksaddr
 
-	// returnAccess guards only the bounded return-attribution table. Read and
-	// write data paths call the inner packet conn outside this lock.
+	// returnAccess guards only the bounded return-attribution ownership table.
+	// Read and write data paths call the inner packet conn outside this lock.
 	returnAccess            sync.Mutex
-	returnMappings          map[string]*list.Element
-	returnOrder             list.List
+	returnMappings          map[string]*fakeIPNATReturnMapping
 	returnCapacity          int
 	returnTTL               time.Duration
 	now                     func() time.Time
 	hasNonOriginRequest     bool
+	closed                  bool
 	readOriginalDestination func() (M.Socksaddr, bool)
 }
 
@@ -61,7 +62,7 @@ func newFakeIPNATPacketConn(conn N.NetPacketConn, origin M.Socksaddr, destinatio
 		NetPacketConn:  conn,
 		origin:         origin,
 		destination:    destination,
-		returnMappings: make(map[string]*list.Element),
+		returnMappings: make(map[string]*fakeIPNATReturnMapping),
 		returnCapacity: fakeIPNATReturnMappingCapacity,
 		returnTTL:      fakeIPNATReturnMappingTTL,
 	}
@@ -84,7 +85,7 @@ func (c *fakeIPNATPacketConn) timeNow() time.Time {
 
 func (c *fakeIPNATPacketConn) ensureReturnMapLocked() {
 	if c.returnMappings == nil {
-		c.returnMappings = make(map[string]*list.Element)
+		c.returnMappings = make(map[string]*fakeIPNATReturnMapping)
 	}
 	if c.returnCapacity <= 0 {
 		c.returnCapacity = fakeIPNATReturnMappingCapacity
@@ -94,29 +95,9 @@ func (c *fakeIPNATPacketConn) ensureReturnMapLocked() {
 	}
 }
 
-func (c *fakeIPNATPacketConn) pruneReturnMappingsLocked(now time.Time) {
-	for element := c.returnOrder.Back(); element != nil; {
-		previous := element.Prev()
-		entry := element.Value.(*fakeIPNATReturnMapping)
-		if now.Before(entry.expiresAt) {
-			break
-		}
-		c.returnOrder.Remove(element)
-		delete(c.returnMappings, entry.key)
-		element = previous
-	}
-}
-
-func (c *fakeIPNATPacketConn) removeReturnElementLocked(element *list.Element) {
-	entry := element.Value.(*fakeIPNATReturnMapping)
-	if c.returnMappings[entry.key] == element {
-		delete(c.returnMappings, entry.key)
-	}
-	c.returnOrder.Remove(element)
-}
-
-// returnMappingCount is a test/telemetry seam: the number of retained return
-// attributions is always <= returnCapacity and drops to zero on Close.
+// returnMappingCount is a test/telemetry seam: the number of retained ownership
+// records is always <= returnCapacity and drops to zero only on Close. TTL
+// expiry and capacity exhaustion never reduce it.
 func (c *fakeIPNATPacketConn) returnMappingCount() int {
 	c.returnAccess.Lock()
 	defer c.returnAccess.Unlock()
@@ -124,9 +105,12 @@ func (c *fakeIPNATPacketConn) returnMappingCount() int {
 }
 
 // recordReturnMapping records how a reply from remote must be presented to the
-// application. An exact endpoint may have only one original request identity:
-// reusing it for another app destination would make the reply ambiguous, so
-// the conflicting upload is refused instead of overwriting the first entry.
+// application. An exact endpoint may have only one original request identity
+// for the entire lifetime of this packet session: reusing it for another app
+// destination would make a late reply ambiguous, so the conflicting upload is
+// refused instead of overwriting the first owner. Entries are never evicted or
+// expired into a reusable state. A full table refuses new endpoints (the caller
+// fails the upload/session) rather than dropping old ownership.
 func (c *fakeIPNATPacketConn) recordReturnMapping(remote M.Socksaddr, original M.Socksaddr) error {
 	if !remote.IsValid() || !original.IsValid() {
 		return E.New("fakeip return attribution requires a valid remote endpoint and original destination")
@@ -135,27 +119,27 @@ func (c *fakeIPNATPacketConn) recordReturnMapping(remote M.Socksaddr, original M
 	key := cacheKey(remote)
 	c.returnAccess.Lock()
 	defer c.returnAccess.Unlock()
+	if c.closed {
+		return E.New("fakeip return attribution is closed")
+	}
 	c.ensureReturnMapLocked()
-	c.pruneReturnMappingsLocked(now)
 	if existing, loaded := c.returnMappings[key]; loaded {
-		entry := existing.Value.(*fakeIPNATReturnMapping)
+		entry := existing
 		if entry.conflicted || entry.original != original {
 			return E.New("fakeip return attribution conflict for remote endpoint ", remote,
 				": already belongs to ", entry.original, ", refusing ", original)
 		}
+		// The same original identity may re-open its active reply window.
+		// This never changes ownership and works even after TTL expiry.
 		entry.expiresAt = now.Add(c.returnTTL)
-		c.returnOrder.MoveToFront(existing)
 		return nil
 	}
 	if original != c.origin {
 		c.hasNonOriginRequest = true
 	}
-	for len(c.returnMappings) >= c.returnCapacity {
-		oldest := c.returnOrder.Back()
-		if oldest == nil {
-			break
-		}
-		c.removeReturnElementLocked(oldest)
+	if len(c.returnMappings) >= c.returnCapacity {
+		return E.New("fakeip return attribution table is full for ", remote,
+			": refusing a new remote endpoint rather than evicting an existing owner")
 	}
 	entry := &fakeIPNATReturnMapping{
 		key:       key,
@@ -163,7 +147,7 @@ func (c *fakeIPNATPacketConn) recordReturnMapping(remote M.Socksaddr, original M
 		original:  original,
 		expiresAt: now.Add(c.returnTTL),
 	}
-	c.returnMappings[key] = c.returnOrder.PushFront(entry)
+	c.returnMappings[key] = entry
 	return nil
 }
 
@@ -209,31 +193,32 @@ func (c *fakeIPNATPacketConn) processReadDestination(destination M.Socksaddr) (M
 
 // rewriteWriteDestination maps a reply from the actual remote endpoint back to
 // the exact original request identity. It never guesses around a known
-// conflict. The only legacy fallback is for a session with no non-origin
-// request: an unsolicited reply (for example a STUN alternate source) still
-// appears from the single FakeIP origin, as the pre-existing wrapper contract
-// requires. Once the app has used a second identity, an unknown endpoint is
-// refused rather than attributed to the wrong source.
+// conflict, an expired active window, or a full/closed table. The only legacy
+// fallback is for a strictly single-target session that has never used any
+// non-origin identity: an unsolicited reply (for example a STUN alternate
+// source) still appears from the single FakeIP origin. Once the app has used a
+// second identity (multi-target mode), every unknown/expired/refused endpoint
+// is rejected - including the initial resolved endpoint.
 func (c *fakeIPNATPacketConn) rewriteWriteDestination(destination M.Socksaddr) (M.Socksaddr, error) {
 	now := c.timeNow()
 	key := cacheKey(destination)
 	c.returnAccess.Lock()
 	defer c.returnAccess.Unlock()
+	if c.closed {
+		return M.Socksaddr{}, E.New("fakeip return attribution is closed")
+	}
 	c.ensureReturnMapLocked()
-	c.pruneReturnMappingsLocked(now)
-	if element, loaded := c.returnMappings[key]; loaded {
-		entry := element.Value.(*fakeIPNATReturnMapping)
+	if entry, loaded := c.returnMappings[key]; loaded {
 		if entry.conflicted {
 			return M.Socksaddr{}, E.New("fakeip return attribution is ambiguous for remote endpoint ", destination)
 		}
+		if !now.Before(entry.expiresAt) {
+			return M.Socksaddr{}, E.New("fakeip return attribution active window expired for remote endpoint ", destination)
+		}
 		entry.expiresAt = now.Add(c.returnTTL)
-		c.returnOrder.MoveToFront(element)
 		return entry.original, nil
 	}
-	fallback := c.origin.Addr.IsValid() && (!c.hasNonOriginRequest ||
-		(c.destination.Addr.IsValid() && destination.Addr == c.destination.Addr &&
-			destination.Port == c.destination.Port))
-	if fallback {
+	if c.origin.Addr.IsValid() && !c.hasNonOriginRequest {
 		return M.Socksaddr{Addr: c.origin.Addr, Port: destination.Port}, nil
 	}
 	return M.Socksaddr{}, E.New("no fakeip return attribution for remote endpoint ", destination)
@@ -284,8 +269,12 @@ func (c *fakeIPNATPacketConn) WritePacket(buffer *buf.Buffer, destination M.Sock
 
 func (c *fakeIPNATPacketConn) Close() error {
 	c.returnAccess.Lock()
-	c.returnMappings = make(map[string]*list.Element)
-	c.returnOrder.Init()
+	if c.closed {
+		c.returnAccess.Unlock()
+		return nil
+	}
+	c.closed = true
+	c.returnMappings = make(map[string]*fakeIPNATReturnMapping)
 	c.returnAccess.Unlock()
 	return c.NetPacketConn.Close()
 }
@@ -331,24 +320,24 @@ func (c *fakeIPNATPacketConn) CreateConnectedPacketBatchWriter() (N.ConnectedPac
 // later direct request to that exact endpoint is seen as a conflict rather
 // than as a separate, non-overlapping key.
 func (c *fakeIPNATPacketConn) UpdateDestination(destinationAddress netip.Addr) {
-	now := c.timeNow()
 	c.returnAccess.Lock()
 	defer c.returnAccess.Unlock()
+	if c.closed {
+		return
+	}
 	oldDestination := c.destination
 	c.destination = M.SocksaddrFrom(destinationAddress, c.destination.Port)
 	if !oldDestination.IsDomain() {
 		return
 	}
 	c.ensureReturnMapLocked()
-	c.pruneReturnMappingsLocked(now)
-	var elements []*list.Element
-	for element := c.returnOrder.Front(); element != nil; element = element.Next() {
-		elements = append(elements, element)
+	entries := make([]*fakeIPNATReturnMapping, 0, len(c.returnMappings))
+	for _, entry := range c.returnMappings {
+		entries = append(entries, entry)
 	}
-	for _, element := range elements {
-		entry := element.Value.(*fakeIPNATReturnMapping)
-		if c.returnMappings[entry.key] != element {
-			// An earlier re-key in this same pass removed/merged this entry.
+	for _, entry := range entries {
+		// An earlier re-key in this same pass removed/merged this entry.
+		if c.returnMappings[entry.key] != entry {
 			continue
 		}
 		if entry.conflicted || entry.original != c.origin || !entry.remote.IsDomain() ||
@@ -363,27 +352,25 @@ func (c *fakeIPNATPacketConn) UpdateDestination(destinationAddress netip.Addr) {
 			continue
 		}
 		delete(c.returnMappings, oldKey)
-		if existing, loaded := c.returnMappings[newKey]; loaded && existing != element {
-			existingEntry := existing.Value.(*fakeIPNATReturnMapping)
+		if existing, loaded := c.returnMappings[newKey]; loaded && existing != entry {
+			existingEntry := existing
 			if existingEntry.original == entry.original && !existingEntry.conflicted {
 				// The same identity was already recorded for the concrete
 				// endpoint; merge the lifetimes and keep one entry.
 				if existingEntry.expiresAt.Before(entry.expiresAt) {
 					existingEntry.expiresAt = entry.expiresAt
 				}
-				c.returnOrder.Remove(element)
 				continue
 			}
 			// The resolved endpoint already belongs to another identity. Keep
 			// an explicit conflicted tombstone instead of guessing on replies.
-			c.returnOrder.Remove(existing)
 			delete(c.returnMappings, newKey)
 			entry.conflicted = true
 			entry.original = M.Socksaddr{}
 		}
 		entry.remote = newRemote
 		entry.key = newKey
-		c.returnMappings[newKey] = element
+		c.returnMappings[newKey] = entry
 	}
 }
 
