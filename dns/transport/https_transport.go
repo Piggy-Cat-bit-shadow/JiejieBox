@@ -75,6 +75,9 @@ func newHTTPSTransportWrapper(dialer N.Dialer, http1Dialer N.Dialer, serverAddr 
 		DialTLSContext: func(ctx context.Context, _, _ string, _ *tls.STDConfig) (net.Conn, error) {
 			resultConn, err := dialer.DialContext(ctx, N.NetworkTCP, serverAddr)
 			if err != nil {
+				if resultConn != nil {
+					_ = resultConn.Close()
+				}
 				return nil, err
 			}
 			if tlsConn, isTLSConn := resultConn.(tls.Conn); isTLSConn {
@@ -92,6 +95,9 @@ func newHTTPSTransportWrapper(dialer N.Dialer, http1Dialer N.Dialer, serverAddr 
 		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
 			resultConn, err := wrapper.http1Dialer.DialContext(ctx, N.NetworkTCP, serverAddr)
 			if err != nil {
+				if resultConn != nil {
+					_ = resultConn.Close()
+				}
 				return nil, err
 			}
 			return wrapper.trackConn(ctx, resultConn)
@@ -99,6 +105,9 @@ func newHTTPSTransportWrapper(dialer N.Dialer, http1Dialer N.Dialer, serverAddr 
 		DialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			resultConn, err := wrapper.http1Dialer.DialContext(ctx, N.NetworkTCP, serverAddr)
 			if err != nil {
+				if resultConn != nil {
+					_ = resultConn.Close()
+				}
 				return nil, err
 			}
 			// The HTTP/1.1 client writes an HTTP/1.1 request. A connection that negotiated h2

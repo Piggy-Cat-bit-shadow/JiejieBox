@@ -69,6 +69,9 @@ func NewTCPRaw(adapter dns.TransportAdapter, dialer N.Dialer, serverAddr M.Socks
 		dial: func(ctx context.Context) (net.Conn, error) {
 			conn, err := t.dialer.DialContext(ctx, N.NetworkTCP, t.serverAddr)
 			if err != nil {
+				if conn != nil {
+					_ = conn.Close()
+				}
 				return nil, E.Cause(err, "dial TCP connection")
 			}
 			return conn, nil

@@ -114,6 +114,9 @@ func (t *HTTP3Transport) newTransport() *http3.Transport {
 		Dial: func(ctx context.Context, _ string, _ *tls.STDConfig, cfg *quic.Config) (*quic.Conn, error) {
 			conn, dialErr := t.dialer.DialContext(ctx, N.NetworkUDP, t.serverAddr)
 			if dialErr != nil {
+				if conn != nil {
+					_ = conn.Close()
+				}
 				return nil, dialErr
 			}
 			quicConn, dialErr := quic.DialEarlyConn(ctx, conn, t.tlsConfig, cfg)

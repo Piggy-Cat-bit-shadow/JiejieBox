@@ -293,6 +293,9 @@ func handshakeWithECHRetry(ctx context.Context, config Config, dial func(ctx con
 	for attempt := 0; ; attempt++ {
 		conn, err := dial(ctx)
 		if err != nil {
+			if conn != nil {
+				_ = conn.Close()
+			}
 			return nil, err
 		}
 		tlsConn, handshakeErr := handshake(ctx, conn, config)

@@ -69,6 +69,9 @@ func NewTLSRaw(logger logger.ContextLogger, adapter dns.TransportAdapter, dialer
 		dial: func(ctx context.Context) (net.Conn, error) {
 			conn, err := t.dialer.DialTLSContext(ctx, t.serverAddr)
 			if err != nil {
+				if conn != nil {
+					_ = conn.Close()
+				}
 				return nil, E.Cause(err, "dial TLS connection")
 			}
 			return conn, nil
