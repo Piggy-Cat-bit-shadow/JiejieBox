@@ -241,6 +241,21 @@ func TestPacketDestinationGuardTransientResolverErrorRecovers(t *testing.T) {
 	require.True(t, guard.permits(destination), "the guard must recover after the resolver returns")
 }
 
+func TestPacketDestinationGuardAdmitsFirstWhenEveryCandidateIsAllowed(t *testing.T) {
+	ctx := context.Background()
+	dns := &guardMutableDNS{answers: map[string][]netip.Addr{
+		"all-allowed.example": {
+			netip.MustParseAddr("203.0.113.10"),
+			netip.MustParseAddr("203.0.113.11"),
+		},
+	}}
+	router := &Router{ctx: ctx, logger: log.NewNOPFactory().Logger(), dns: dns}
+	guard := newPacketDestinationGuard(ctx, router, nil, adapter.InboundContext{Network: N.NetworkUDP}, nil)
+	authorized, permitted := guard.authorize(M.Socksaddr{Fqdn: "all-allowed.example", Port: 443})
+	require.True(t, permitted)
+	require.Equal(t, netip.MustParseAddr("203.0.113.10"), authorized.Addr)
+}
+
 func TestPacketDestinationGuardRuleChangeConverges(t *testing.T) {
 	ctx := context.Background()
 	dns := &guardMutableDNS{answers: map[string][]netip.Addr{

@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -302,18 +303,21 @@ func (g *packetDestinationGuard) authorize(destination M.Socksaddr, payload ...[
 		payloadBytes = payload[0]
 	}
 	var assessed packetDestinationGuardAssessment
+	stable := false
 	for attempt := 0; attempt < 2; attempt++ {
 		assessed = g.evaluate(destination, payloadBytes)
 		current := g.stamp()
-		if current != stamp {
-			// A DNS/rule generation moved while this decision was being formed.
-			// Do not use or memoise an answer that belongs to the old policy.
-			stamp = current
-			continue
+		if current == stamp {
+			stable = true
+			break
 		}
-		break
+		// A DNS/rule generation moved while this decision was being formed.
+		// Never accept this assessment: retry once under the observed
+		// generation, and if that evaluation also moves, fall through to the
+		// explicit refusal below rather than accepting the second answer.
+		stamp = current
 	}
-	if g.stamp() != stamp {
+	if !stable || g.stamp() != stamp {
 		g.rejectErr = E.New("route policy changed while authorising packet destination ", destination)
 		return M.Socksaddr{}, false
 	}
@@ -406,20 +410,37 @@ func (g *packetDestinationGuard) evaluateWithEvidence(
 		assessment.destination = finalDestination
 		return assessment
 	}
-	candidates := child.MatchAddresses
-	if len(candidates) == 0 {
-		candidates = child.DestinationAddresses
-	}
+	// MatchAddresses is match_only evidence: it may decide the rule walk above
+	// (domain/IP conditions consult it), but it is NOT a dial input and must
+	// never become the packet destination handed to the outbound. Only the
+	// actual dial-candidate list is eligible here. If no dial resolve action
+	// produced one, the default DNS path below supplies candidates and is then
+	// re-judged with the same per-candidate admission.
+	candidates := child.DestinationAddresses
 	if len(candidates) > 0 {
+		permittedCandidates := make([]netip.Addr, 0, len(candidates))
+		refused := make([]string, 0)
 		for _, candidate := range candidates {
-			if !candidate.IsValid() {
-				continue
+			if allowed, reason := g.dialCandidatePermitted(&child, candidate, finalDestination); allowed {
+				permittedCandidates = append(permittedCandidates, candidate)
+			} else {
+				refused = append(refused, candidate.String()+" ("+reason+")")
 			}
-			assessment.permitted = true
-			assessment.destination = M.SocksaddrFrom(candidate.Unmap(), finalDestination.Port)
+		}
+		// The aggregate walk matches a candidate condition if ANY candidate
+		// matches. That is not admission of each address. Treat a candidate set
+		// with any refused member as one decision: a mixed permit/reject set is
+		// not silently narrowed to a later address the resolver did not put
+		// first. This is deliberately stricter than the stream candidate
+		// filter (fail closed on an ambiguous aggregate), and every candidate
+		// must pass its own rule/outbound-chain decision.
+		if len(refused) > 0 || len(permittedCandidates) == 0 {
+			assessment.err = E.New("resolved destination ", finalDestination.Fqdn,
+				" has dial candidate(s) refused by route policy: ", strings.Join(refused, "; "))
 			return assessment
 		}
-		assessment.err = E.New("route decision produced no valid address candidate for ", finalDestination.Fqdn)
+		assessment.permitted = true
+		assessment.destination = M.SocksaddrFrom(permittedCandidates[0].Unmap(), finalDestination.Port)
 		return assessment
 	}
 	// The rule walk reached an outbound decision for a domain without an
@@ -454,7 +475,15 @@ func (g *packetDestinationGuard) evaluateWithEvidence(
 }
 
 func (g *packetDestinationGuard) checkSelectedOutbound(metadata *adapter.InboundContext, selectedRule adapter.Rule) error {
-	if selectedRule == nil {
+	var action adapter.RuleAction
+	if selectedRule != nil {
+		action = selectedRule.Action()
+	}
+	return g.checkSelectedAction(metadata, action)
+}
+
+func (g *packetDestinationGuard) checkSelectedAction(metadata *adapter.InboundContext, action adapter.RuleAction) error {
+	if action == nil {
 		if g.router.outbound == nil {
 			return nil
 		}
@@ -464,7 +493,7 @@ func (g *packetDestinationGuard) checkSelectedOutbound(metadata *adapter.Inbound
 		}
 		return g.compareSessionOutbound(selected, metadata)
 	}
-	switch action := selectedRule.Action().(type) {
+	switch action := action.(type) {
 	case *R.RuleActionReject:
 		return E.New("destination rejected by route rule: ", action.RejectionDetail(N.NetworkUDP))
 	case *R.RuleActionHijackDNS:
@@ -500,6 +529,52 @@ func (g *packetDestinationGuard) checkSelectedOutbound(metadata *adapter.Inbound
 	default:
 		return nil
 	}
+}
+
+// dialCandidatePermitted is the per-address half of the packet guard's
+// admission. A domain resolved to several addresses is not authorised by an
+// aggregate rule walk that merely found SOME matching candidate: every address
+// the outbound might be handed must answer the route question for itself.
+//
+// The candidate decision keeps the target-name evidence (metadata.Domain and,
+// for an FQDN Destination, the name itself) so a domain rule that decided the
+// flow still applies to its candidate. Candidate lists are cleared before the
+// walk: the candidate set is the thing being judged and must not be an input to
+// its own match. IPVersion is the candidate's family, not the flow's original
+// family. MatchAddresses is cleared as match_only evidence and is never
+// eligible as a dial target.
+//
+// The production stream helper dialCandidatePermitted supplies the tag-level
+// action check; checkSelectedAction then applies the packet guard's stronger
+// full outbound-chain comparison against the session's actual chain.
+func (g *packetDestinationGuard) dialCandidatePermitted(parent *adapter.InboundContext, candidate netip.Addr, finalDestination M.Socksaddr) (bool, string) {
+	if !candidate.IsValid() {
+		return false, "not a usable address"
+	}
+	candidateMetadata := *parent
+	candidateMetadata.Destination = M.SocksaddrFrom(candidate, finalDestination.Port)
+	if candidateMetadata.Domain == "" && finalDestination.IsDomain() {
+		candidateMetadata.Domain = finalDestination.Fqdn
+	}
+	if candidate.Is4() || candidate.Is4In6() {
+		candidateMetadata.IPVersion = 4
+	} else {
+		candidateMetadata.IPVersion = 6
+	}
+	candidateMetadata.DestinationAddresses = nil
+	candidateMetadata.MatchAddresses = nil
+	candidateMetadata.RouteRule = ""
+	candidateMetadata.RouteOutbound = ""
+	candidateMetadata.OutboundChain = nil
+	if allowed, reason := g.router.dialCandidatePermitted(&candidateMetadata, candidate, g.sessionOutboundTag); !allowed {
+		return false, reason
+	}
+	chainMetadata := candidateMetadata
+	action := g.router.decidingAction(&chainMetadata)
+	if err := g.checkSelectedAction(&chainMetadata, action); err != nil {
+		return false, err.Error()
+	}
+	return true, ""
 }
 
 func (g *packetDestinationGuard) compareSessionOutbound(selected adapter.Outbound, metadata *adapter.InboundContext) error {
