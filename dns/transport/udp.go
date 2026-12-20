@@ -210,9 +210,18 @@ func (t *UDPTransport) exchangeTCP(ctx context.Context, message *mDNS.Msg) (*mDN
 	if err != nil {
 		return nil, E.Cause(err, "write request")
 	}
-	response, err := ReadMessage(conn)
-	if err != nil {
-		return nil, E.Cause(err, "read response")
+	for {
+		response, err := ReadMessage(conn)
+		if err != nil {
+			return nil, E.Cause(err, "read response")
+		}
+		if response == nil || !dnsResponseMatchesQuery(response, message, message.Id) {
+			// The UDP TC answer only starts the fallback; the TCP response must still belong to
+			// this question and transaction id. A wrong id/question response (a replay or a
+			// spoofed first frame) is discarded and the connection is read until the correct
+			// answer arrives or the request deadline/cancellation closes it.
+			continue
+		}
+		return response, nil
 	}
-	return response, nil
 }
