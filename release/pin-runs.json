@@ -2899,12 +2899,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
       "branch": "main",
-      "tip": "aded273aa22074e8da978535795d9a235b8343b8",
-      "pin": "aded273aa220",
+      "tip": "616b6cc04f0a9cfce5af3808abadf3bfefc614e7",
+      "pin": "616b6cc04f0a",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-21",
-      "note": "2026-12-21 round27 independently reviewed PASS consume: sing-quic main tip aded273aa220, pin v0.7.2-0.20261220220550-aded273aa220 (fragment capacity/orphan TTL budgets: session 256KiB/1024 fragments/64 entries, per-QUIC-conn 2MiB/4096/512, TUIC pending orphan budgets)."
+      "note": "2026-12-21 round28 independently reviewed PASS consume: sing-quic main tip 616b6cc04f0a, pin v0.7.2-0.20261220222508-616b6cc04f0a (Hysteria1 udpDefragger extended with explicit session/conn fragment and byte budgets, TTL 10s and active max 65535)."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/quic-go",

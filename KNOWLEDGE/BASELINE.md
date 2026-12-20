@@ -18,7 +18,7 @@
 |---|---|---|
 | `github.com/sagernet/sing` | `c9c5041cf36b` | 2026-12-21 round26 消费：pin `v0.9.6-0.20261220203235-c9c5041cf36b`（Windows/POSIX zero-length UDP datagram 交付、syscall read-waiter ownership/deadline/Close 修复） |
 | `github.com/sagernet/sing-tun` | `712e493bd4f2` | 2026-12-21 round25 final TUN audit：pin `v0.9.7-0.20261220192208-712e493bd4f2`（f5b9 + four merged fix groups + nft wrapper + shrink-test fix；Windows/WSL target、race、netns、vet/build 全通过） |
-| `github.com/sagernet/sing-quic` | `aded273aa220` | 2026-12-21 round27 独立复核 PASS：pin `v0.7.2-0.20261220220550-aded273aa220`（per-session/per-QUIC-conn udpDefragger fragment capacity、10s TTL、TUIC pending orphan 预算与 release/eviction） |
+| `github.com/sagernet/sing-quic` | `616b6cc04f0a` | 2026-12-21 round28 独立复核 PASS：pin `v0.7.2-0.20261220222508-616b6cc04f0a`（Hysteria1 udpDefragger 对齐显式 session/conn fragment+byte budget、10s TTL 与 active max 65535，发送端 >255 分片 guard） |
 | `github.com/sagernet/quic-go` | `f3bd87da0d70` | 2026-12-21 round26 消费：pin `v0.61.1-0.20261220191656-f3bd87da0d70`（DialAddrEarly/session 0-RTT token store、expiry/cleanup/per-origin 边界） |
 | `github.com/metacubex/utls` | `c6684e030883` | 2026-12-21 round23 独立复核 PASS：pin `v1.8.8-0.20261220160810-c6684e030883`（LRU nil guard、cookie-only HRR coverage；实际消费的 uTLS module path） |
 | `github.com/sagernet/wireguard-go` | `20c14314dacf` | 2026-12-21 round26 消费：pin `v0.8.0-awg.4.0.20261220201525-20c14314dacf`（AWG3.1 random_trailers/hybrid handshake 候选先全 unmask 再按 MAC1 边界判定；policy controlled） |
