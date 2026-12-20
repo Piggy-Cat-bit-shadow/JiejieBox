@@ -5,7 +5,6 @@ package trusttunnel
 import (
 	"context"
 	"errors"
-	"io"
 	"net"
 	"net/http"
 	"strconv"
@@ -47,6 +46,11 @@ type http3HalfCloseWriter struct {
 // it to hold the quic-go notification until after a local CloseWrite and prove the cause check is
 // not dependent on that goroutine winning a race.
 var testHookH3SendStreamDone atomic.Pointer[func(*http3HalfCloseWriter)]
+
+// testHookH3ReceiveTerminalBeforeProbe pauses the receive-side callback after it released
+// w.access and before its TryWriteAll state probe. Tests use it to put a concurrent streaming
+// Write (which holds the QUIC stream's writeOnce) under the probe deterministically.
+var testHookH3ReceiveTerminalBeforeProbe atomic.Pointer[func(*http3HalfCloseWriter)]
 
 func (w *http3HalfCloseWriter) bindTunnelSignal(signal *tunnelSignal) {
 	w.access.Lock()
@@ -99,6 +103,15 @@ func (w *http3HalfCloseWriter) signalPeerResetLocked() {
 	}
 }
 
+// isQUICStreamResetError reports the one error class that proves a peer reset: the
+// *quic.StreamError recorded by quic-go for STOP_SENDING / RESET_STREAM. ErrWouldBlock is a
+// transient lock-contention answer from TryWriteAll (another Write holds the send stream's
+// writeOnce); ErrStreamClosed is our own FIN; neither is a reset.
+func isQUICStreamResetError(err error) bool {
+	var streamError *quic.StreamError
+	return errors.As(err, &streamError)
+}
+
 // isPeerResetLocked reports a reset already visible without waiting for the AfterFunc scheduling.
 // context.Cause keeps quic-go's original cause; TryWriteAll(nil) is a state probe that also sees a
 // STOP_SENDING recorded after the send context's first cancellation.
@@ -106,15 +119,14 @@ func (w *http3HalfCloseWriter) isPeerResetLocked() bool {
 	if w.stream == nil {
 		return false
 	}
-	if cause := context.Cause(w.stream.Context()); cause != nil && !errors.Is(cause, quic.ErrStreamClosed) {
+	if isQUICStreamResetError(context.Cause(w.stream.Context())) {
 		return true
 	}
 	quicStream := w.stream.QUICStream()
 	if quicStream == nil {
 		return false
 	}
-	err := quicStream.TryWriteAll(nil)
-	return err != nil && !errors.Is(err, quic.ErrStreamClosed)
+	return isQUICStreamResetError(quicStream.TryWriteAll(nil))
 }
 
 func (w *http3HalfCloseWriter) sendStreamDone() {
@@ -126,7 +138,7 @@ func (w *http3HalfCloseWriter) sendStreamDone() {
 	if w.stream == nil {
 		return
 	}
-	if cause := context.Cause(w.stream.Context()); cause != nil && !errors.Is(cause, quic.ErrStreamClosed) {
+	if isQUICStreamResetError(context.Cause(w.stream.Context())) {
 		w.signalPeerResetLocked()
 	}
 }
@@ -148,22 +160,26 @@ func (w *http3HalfCloseWriter) receiveTerminal() {
 	if quicStream == nil {
 		return
 	}
-	halfClosed := signal != nil && signal.halfClosed.Load()
-	attempts := 1
-	if halfClosed {
-		attempts = 20
+	if hook := testHookH3ReceiveTerminalBeforeProbe.Load(); hook != nil {
+		(*hook)(w)
 	}
-	for attempt := 0; attempt < attempts; attempt++ {
+	// TryWriteAll(nil) returns quic.ErrWouldBlock whenever another normal Write currently holds
+	// the send stream's writeOnce lock. That is lock contention, not a reset. Retry briefly while
+	// the writer makes progress; a true reset recorded by quic-go is a *quic.StreamError once the
+	// probe gets the lock (and the blocked Write also fails with that StreamError).
+	const probeAttempts = 40
+	for attempt := 0; attempt < probeAttempts; attempt++ {
 		err := quicStream.TryWriteAll(nil)
-		if err != nil && !errors.Is(err, quic.ErrStreamClosed) {
+		if isQUICStreamResetError(err) {
 			if signal != nil {
 				signal.peerReset()
 			}
 			return
 		}
-		if halfClosed && attempt+1 < attempts {
-			time.Sleep(time.Millisecond)
+		if !errors.Is(err, quic.ErrWouldBlock) {
+			break
 		}
+		time.Sleep(time.Millisecond)
 	}
 	// The receive final-size callback fires for FIN and RESET_STREAM alike. With no unread data
 	// the raw receive side returns EOF for the former and *quic.StreamError for the latter; Peek
@@ -171,7 +187,7 @@ func (w *http3HalfCloseWriter) receiveTerminal() {
 	// instead, and ServerConn.Read forwards the reset error to the same signal once it drains.
 	var probe [1]byte
 	_, err := quicStream.Peek(probe[:])
-	if err != nil && !errors.Is(err, io.EOF) {
+	if isQUICStreamResetError(err) {
 		if signal != nil {
 			signal.peerReset()
 		}

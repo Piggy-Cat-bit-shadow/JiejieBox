@@ -551,7 +551,14 @@ func (c *ServerConn) Write(p []byte) (int, error) {
 	if err == nil {
 		err = flush(c.writer)
 	}
-	return n, wrapWriteError(err)
+	mappedErr := wrapWriteError(err)
+	if mappedErr != nil && c.onPeerReset != nil {
+		// The streaming Write failed; for HTTP/3 this is the durable place where a peer reset is
+		// observed when the receive-side TryWriteAll probe could only see ErrWouldBlock (another
+		// Write was holding writeOnce) and the receive final-size callback had no reset text.
+		c.onPeerReset()
+	}
+	return n, mappedErr
 }
 
 // CloseWrite ends the response direction only: the target has no more bytes to send, but the request
