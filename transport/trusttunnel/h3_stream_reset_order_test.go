@@ -198,6 +198,7 @@ type delayedResetCallbackHandler struct {
 	halfCloseDone  chan error
 	canceled       chan struct{}
 	release        chan struct{}
+	writeDone      chan struct{}
 }
 
 func newDelayedResetCallbackHandler() *delayedResetCallbackHandler {
@@ -206,12 +207,14 @@ func newDelayedResetCallbackHandler() *delayedResetCallbackHandler {
 		halfCloseDone:  make(chan error, 1),
 		canceled:       make(chan struct{}),
 		release:        make(chan struct{}),
+		writeDone:      make(chan struct{}),
 	}
 }
 
 func (h *delayedResetCallbackHandler) NewConnection(ctx context.Context, conn *ServerConn, _ Metadata) {
 	go func() {
 		_, _ = conn.Write([]byte("ready"))
+		close(h.writeDone)
 		<-h.allowHalfClose
 		h.halfCloseDone <- conn.CloseWrite()
 		select {
@@ -257,6 +260,16 @@ func TestPeerResetBeforeLocalHalfCloseIsNotSwallowed(t *testing.T) {
 	} else {
 		t.Cleanup(func() { testHookTunnelRequestContextDone.Store(nil) })
 	}
+	// The receive-final-size observer is a third path to peerReset. If it runs before the delayed
+	// request-context callback, it cancels the tunnel, ServeHTTP returns and releaseTunnelContext
+	// stops that callback before this test's hook can run. Hold it as well so the callback being
+	// tested has no competing reset path.
+	receiveTerminalHook := func(*http3HalfCloseWriter) { <-releaseCallback }
+	if previous := testHookH3ReceiveTerminalBeforeProbe.Swap(&receiveTerminalHook); previous != nil {
+		t.Cleanup(func() { testHookH3ReceiveTerminalBeforeProbe.Store(previous) })
+	} else {
+		t.Cleanup(func() { testHookH3ReceiveTerminalBeforeProbe.Store(nil) })
+	}
 	t.Cleanup(func() { close(releaseCallback) })
 
 	server := startTestService(t, ProtocolHTTP3, handler, UDPLimits{})
@@ -269,6 +282,13 @@ func TestPeerResetBeforeLocalHalfCloseIsNotSwallowed(t *testing.T) {
 	ready := make([]byte, len("ready"))
 	_, err = io.ReadFull(conn, ready)
 	require.NoError(t, err)
+	// The initial Write must have returned before the reset: otherwise ServerConn.Write can observe
+	// the reset on its own and cancel the tunnel through onPeerReset before the held callback runs.
+	select {
+	case <-handler.writeDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("server Write(ready) did not return")
+	}
 
 	require.NoError(t, conn.Close())
 
