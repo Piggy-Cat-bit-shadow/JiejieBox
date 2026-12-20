@@ -56,6 +56,7 @@ type Endpoint struct {
 	deviceOptions      *device.Options
 	device             device.Device
 	onDemand           bool
+	system             bool
 	server             string
 	flavor             string
 	stateAccess        sync.Mutex
@@ -126,6 +127,7 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 		detour:          options.Detour,
 		statusUpdated:   make(chan struct{}),
 		onDemand:        options.OnDemand,
+		system:          options.System,
 	}
 	openConnectEndpoint.state.Store(new(clientState))
 	success := false
@@ -593,7 +595,9 @@ func (e *Endpoint) DetachReturn(returnPath tun.Return) error {
 }
 
 func (e *Endpoint) JudgeFlow(network uint8, source netip.AddrPort, destination netip.AddrPort, firstPacket []byte) tun.FlowVerdict {
-	return e.judgeFlow(e.loopContext, e.deviceOptions.System, e, e.state.Load().localAddresses, network, source, destination, firstPacket)
+	// deviceOptions is cleared by Start's Initialize stage after the device is built, while the
+	// device keeps calling this handler for every new flow. Keep the system flag in its own field.
+	return e.judgeFlow(e.loopContext, e.system, e, e.state.Load().localAddresses, network, source, destination, firstPacket)
 }
 
 func (e *Endpoint) NewDNSPacket(payload []byte, source M.Socksaddr, destination M.Socksaddr, writer N.PacketWriter) {
