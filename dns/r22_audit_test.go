@@ -2,10 +2,15 @@ package dns
 
 import (
 	"context"
+	"fmt"
 	"net"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/log"
 
 	mDNS "github.com/miekg/dns"
 	"github.com/stretchr/testify/require"
@@ -76,4 +81,96 @@ func TestR22FixedResponseTXTAndMXCarryTheirOwnType(t *testing.T) {
 	var decodedMX mDNS.Msg
 	require.NoError(t, decodedMX.Unpack(packed))
 	require.IsType(t, &mDNS.MX{}, decodedMX.Answer[0], "a packed MX helper response must unpack as MX")
+}
+
+// Round 22 attack test: concurrent callers, cancellations, policy/generation invalidation and
+// cache clearing in one harness. Every delivered answer must still be the response to the
+// question that caller asked; cancellation must return rather than wedge, and generation/cache
+// churn must not panic or race. This broadens the concurrency check beyond the author's fixed
+// single-interleaving fixtures; it is expected to stay green and is not a new defect report.
+func TestR22DNSConcurrentGenerationAndCancellationStorm(t *testing.T) {
+	var generation atomic.Uint64
+	transport := &negativeTransport{respond: func(request *mDNS.Msg) *mDNS.Msg {
+		response := new(mDNS.Msg)
+		response.SetReply(request)
+		question := request.Question[0]
+		if question.Qtype == mDNS.TypeA {
+			response.Answer = []mDNS.RR{&mDNS.A{
+				Hdr: mDNS.RR_Header{Name: question.Name, Rrtype: mDNS.TypeA, Class: mDNS.ClassINET, Ttl: 60},
+				A:   net.ParseIP("192.0.2.1").To4(),
+			}}
+		} else {
+			response.Answer = []mDNS.RR{&mDNS.AAAA{
+				Hdr:  mDNS.RR_Header{Name: question.Name, Rrtype: mDNS.TypeAAAA, Class: mDNS.ClassINET, Ttl: 60},
+				AAAA: net.ParseIP("2001:db8::1").To16(),
+			}}
+		}
+		return response
+	}}
+	client := NewClient(ClientOptions{
+		Context:           context.Background(),
+		Logger:            log.NewNOPFactory().Logger(),
+		NetworkGeneration: generation.Load,
+	})
+	client.Start()
+
+	failures := make(chan string, 16)
+	stop := make(chan struct{})
+	var waitGroup sync.WaitGroup
+	for worker := range 12 {
+		waitGroup.Add(1)
+		go func() {
+			defer waitGroup.Done()
+			for iteration := range 150 {
+				name := fmt.Sprintf("storm-%d-%d.example.", worker, iteration%19)
+				qtype := mDNS.TypeA
+				if iteration%2 == 1 {
+					qtype = mDNS.TypeAAAA
+				}
+				message := &mDNS.Msg{
+					MsgHdr:   mDNS.MsgHdr{Id: uint16(worker + iteration), RecursionDesired: true},
+					Question: []mDNS.Question{{Name: name, Qtype: qtype, Qclass: mDNS.ClassINET}},
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+				response, err := client.Exchange(ctx, transport, message, adapter.DNSQueryOptions{}, nil)
+				ctxErr := ctx.Err()
+				cancel()
+				if err != nil {
+					if ctxErr == nil {
+						select {
+						case failures <- fmt.Sprintf("worker %d iteration %d: %v", worker, iteration, err):
+						default:
+						}
+					}
+					continue
+				}
+				if response == nil || len(response.Question) != 1 ||
+					response.Question[0].Name != name || response.Question[0].Qtype != qtype {
+					select {
+					case failures <- fmt.Sprintf("worker %d iteration %d: wrong question in response", worker, iteration):
+					default:
+					}
+				}
+			}
+		}()
+	}
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				generation.Add(1)
+				client.ClearCache()
+				client.TrimExpiredCaches()
+				time.Sleep(time.Millisecond)
+			}
+		}
+	}()
+	waitGroup.Wait()
+	close(stop)
+	close(failures)
+	for failure := range failures {
+		require.Fail(t, failure)
+	}
 }
