@@ -131,17 +131,25 @@ func NewClientWithOptions(options ClientOptions) (Config, error) {
 }
 
 func ClientHandshake(ctx context.Context, conn net.Conn, config Config) (Conn, error) {
-	tlsConn, err := clientHandshakeWithDiagnostic(ctx, conn, config)
-	if err != nil {
-		return nil, err
-	}
-	readWaitConn, err := badtls.NewReadWaitConn(tlsConn)
-	if err == nil {
-		return readWaitConn, nil
-	} else if err != os.ErrInvalid {
-		return nil, err
-	}
-	return tlsConn, nil
+	// This is also the handshake seam for protocols that already dialed their own
+	// connection (ShadowTLS, the gRPC credential fallback, TrustTunnel's HTTP/2 leg).
+	// Those callers never go through defaultDialer.DialTLSContext, where the shared
+	// admission gate lived, so a direct call could create a TLS connection while the
+	// process budget was saturated. Admit here as well; a nested seam sees the
+	// HeldPermit marker and reuses its caller's one permit instead of charging twice.
+	return handshakeWithAdmissionFor(ctx, "", func(adoptedCtx context.Context) (Conn, error) {
+		tlsConn, err := clientHandshakeWithDiagnostic(adoptedCtx, conn, config)
+		if err != nil {
+			return nil, err
+		}
+		readWaitConn, err := badtls.NewReadWaitConn(tlsConn)
+		if err == nil {
+			return readWaitConn, nil
+		} else if err != os.ErrInvalid {
+			return nil, err
+		}
+		return tlsConn, nil
+	})
 }
 
 type Dialer interface {
@@ -320,7 +328,15 @@ func handshakeWithECHRetry(ctx context.Context, config Config, dial func(ctx con
 // Use it at a seam that owns its dial; a seam that is only handed a connection
 // cannot retry and must use ClientHandshake.
 func ClientHandshakeWithRetry(ctx context.Context, config Config, dial func(ctx context.Context) (net.Conn, error)) (Conn, error) {
-	return handshakeWithECHRetry(ctx, config, dial, ClientHandshake)
+	// common/httpclient's HTTP/1.1 and HTTP/2 transports perform their TLS handshake
+	// here (its H3 path has its own admission hook). Without this outer permit the raw
+	// dial came before any admission, and the ClientHandshake call below did not hold
+	// one either. Admit the whole attempt before the dial: the permit also survives
+	// the one ECH re-dial, because handshakeWithECHRetry derives the retry context
+	// from the one it is given.
+	return handshakeWithAdmissionFor(ctx, "", func(adoptedCtx context.Context) (Conn, error) {
+		return handshakeWithECHRetry(adoptedCtx, config, dial, ClientHandshake)
+	})
 }
 
 func (d *defaultDialer) Upstream() any {

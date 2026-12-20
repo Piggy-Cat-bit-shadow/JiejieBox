@@ -530,11 +530,34 @@ func storeCertificateResource(ctx context.Context, storage certmagic.Storage, is
 			value: metaBytes,
 		},
 	}
+	// A renewal overwrites the last-good private key, certificate and metadata in place.
+	// Deleting what was written so far is not a rollback: those paths held the previous
+	// valid pair, so one failed write (a full disk, a transient permission error) would
+	// erase the only cached certificate and force a network renewal on the next start.
+	// Remember each previous value first, then put it back if a later write fails.
+	type previousCertificateFile struct {
+		value  []byte
+		exists bool
+	}
+	previous := make([]previousCertificateFile, len(keyValueList))
+	for i, item := range keyValueList {
+		value, loadErr := storage.Load(ctx, item.key)
+		if loadErr == nil {
+			previous[i] = previousCertificateFile{value: value, exists: true}
+		} else if !errors.Is(loadErr, fs.ErrNotExist) {
+			return E.Cause(loadErr, "read previous certificate cache entry ", item.key)
+		}
+	}
 	for i, item := range keyValueList {
 		err = storage.Store(ctx, item.key, item.value)
 		if err != nil {
-			for j := i - 1; j >= 0; j-- {
-				storage.Delete(ctx, keyValueList[j].key)
+			rollbackCtx := context.WithoutCancel(ctx)
+			for j := i; j >= 0; j-- {
+				if previous[j].exists {
+					_ = storage.Store(rollbackCtx, keyValueList[j].key, previous[j].value)
+				} else {
+					_ = storage.Delete(rollbackCtx, keyValueList[j].key)
+				}
 			}
 			return err
 		}
