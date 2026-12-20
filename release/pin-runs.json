@@ -2854,6 +2854,15 @@
       "event": "push",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50597060413"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Release contract verification",
+      "run_id": 50598846201,
+      "head_sha": "01e441f2041d6163f90bd9ac3fc48cbcf8ee90ce",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50598846201"
     }
   ],
   "child_runs": [],
@@ -2961,12 +2970,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "cbc3d71be840261c51fd5aef95442ef54fce6643",
-      "pin": "cbc3d71be840",
+      "tip": "2f210366822b4766d21b4af4aaf58cf81739e6ae",
+      "pin": "2f210366822b",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-20",
-      "note": "2026-12-20 Android client cbc3d71b binds libbox.lock to final residual-fix candidate 26ec1c10f5 producers ARM6450586132122/x86_6450586134988; verified full chain locally."
+      "note": "2026-12-20 Android client 2f21036682 binds libbox.lock to final Cronet-consumed candidate b3d2ee8be9 producers ARM6450597458437/x86_6450597461462; verified primary+ABI+cross checks."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
