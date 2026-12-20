@@ -319,8 +319,11 @@ func (d *systemDevice) readErrorIsFatal(err error) bool {
 func (d *systemDevice) UpdateConfiguration(configuration Configuration) error {
 	d.stateAccess.Lock()
 	defer d.stateAccess.Unlock()
+	previousConfiguration := d.options.Configuration
 	previousAddresses := d.options.Configuration.Address
 	previousMTU := d.options.MTU
+	previousInet4Address := d.inet4Address
+	previousInet6Address := d.inet6Address
 	if configuration.MTU != 0 {
 		d.options.MTU = configuration.MTU
 	}
@@ -343,7 +346,15 @@ func (d *systemDevice) UpdateConfiguration(configuration Configuration) error {
 	tunOptions.Name = d.interfaceName
 	err := d.device.UpdateOptions(tunOptions)
 	if err != nil {
-		return E.Cause(E.Errors(err, d.stopLocked()), "update tunnel configuration")
+		// sing-tun's UpdateOptions is transactional: an error means the previous address,
+		// route and rule state was restored. Keep the live device and restore our cached
+		// view too, so a same-value retry replays the update and established flows survive
+		// a failed update instead of being torn down by a compensating Close.
+		d.options.Configuration = previousConfiguration
+		d.options.MTU = previousMTU
+		d.inet4Address = previousInet4Address
+		d.inet6Address = previousInet6Address
+		return E.Cause(err, "update tunnel configuration")
 	}
 	return nil
 }
