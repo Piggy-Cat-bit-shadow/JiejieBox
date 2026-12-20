@@ -16,21 +16,21 @@
 
 | 模块 | pin | 说明 |
 |---|---|---|
-| `github.com/sagernet/sing` | `0a183d390a0b` | 2026-12-18 修 fork `common/bufio/deadline` PacketReader：pipeReadFrom 改 `ReadPacket`，保留 UoT FQDN 每数据报目的地（kernel UoT match-only e2e 由红转绿）；pin `v0.9.6-0.20261218104359-0a183d390a0b`，behind 0 |
-| `github.com/sagernet/sing-tun` | `f2de80020885` | 2026-12-18 合入 upstream dev 1f4fbb5（behind 0，双父 merge）：per-peer path MTU、in-place TUN UpdateOptions、Go stack TCP dispatch loop 修复；保 gVisor 具名用户 / queue / PacketBufferPort / flow fragment 契约；pin `v0.9.7-0.20261218103015-f2de80020885` |
-| `github.com/sagernet/sing-quic` | `fc25c33986b6` | 与 0.1.63 相同；behind 0 |
-| `github.com/sagernet/quic-go` | `5dcec28705e3` | 与 0.1.63 相同 |
-| `github.com/metacubex/utls` | `66ffa90de8c2` | 与 0.1.63 相同 |
-| `github.com/sagernet/wireguard-go` | `6d7af26281a1` | controlled pin，未动 |
-| `github.com/sagernet/sing-anytls` | `63e840ef247f` | 与 0.1.63 相同 |
-| `github.com/enfein/mieru/v3` | `f6372e00d6f7` | 2026-12-17 真合并 enfein/mieru main `adc9a97`（v3.41.0，behind 0，ahead 31）：仅版本/打包元数据，fork 行为保留；pin `v3.39.1-0.20261216212648-f6372e00d6f7` |
+| `github.com/sagernet/sing` | `c11a010d408f` | 2026-12-20 P3-TUN 源码复核消费：F01 FQDN/preconnect/CopySession 代际与预算修复；pin `v0.9.6-0.20261219214818-c11a010d408f`；正式CI/设备分面另见专项台账 |
+| `github.com/sagernet/sing-tun` | `d4ee024a9f61` | 2026-12-20 P3-TUN 源码复核消费：A01–A10 及 B01–B07 scoped 修复（含 TUN 生命周期/所有权/回滚和 System UDP 长度）；pin `v0.9.7-0.20261220010554-d4ee024a9f61`；B08/物理平台分面开放 |
+| `github.com/sagernet/sing-quic` | `d7e6ee9cdf37` | P3-TUN 源码复核消费：F04 QUIC sizing/校验修复；pin `v0.7.2-0.20261219220633-d7e6ee9cdf37` |
+| `github.com/sagernet/quic-go` | `448d08904f03` | P3-TUN 源码复核消费：F03 owned DATAGRAM/HTTP3 batch/server ceiling 修复；pin `v0.61.1-0.20261219221156-448d08904f03` |
+| `github.com/metacubex/utls` | `e07986e753aa` | P3-TUN 源码复核消费：F08 REALITY/release/QUIC TP 修复；pin `v1.8.8-0.20261219222629-e07986e753aa` |
+| `github.com/sagernet/wireguard-go` | `36fe54daf8e2` | P3-TUN 源码复核消费：F05 recovery 单 owner 与 AWG batch layout 修复；pin `v0.8.0-awg.4.0.20261219234311-36fe54daf8e2`；Linux GSO/native 特权分面开放 |
+| `github.com/sagernet/sing-anytls` | `41c2692af4b7` | P3-TUN 源码复核消费：F06 pending/publication 与 FIN 后 CloseWrite 修复；pin `v0.0.0-20261219215022-41c2692af4b7` |
+| `github.com/enfein/mieru/v3` | `576fa80c8f27` | P3-TUN 源码复核消费：M01–M05 lifecycle/共享 underlay/fallback/deadline 修复；pin `v3.39.1-0.20261219224015-576fa80c8f27`；主仓期限归属修已在候选 |
 | `github.com/sagernet/cronet-go` | `c5cd0eeab427` | 2026-12-18 五目标新代（run 50274238793，publish success）：root `v0.0.1-143.0.7499.109-2.0.20261218101850-c5cd0eeab427`；android_arm64/android_amd64/windows_amd64/darwin_arm64/ios_arm64 五个 lib 同代 `v0.0.0-20261218101850-c5cd0eeab427`；其余 24 lib 保旧代 956013155a1e（source-lock module_shas 记录） |
 | `github.com/sagernet/cronet-go/all` | `9f98d57488da` | 新代 aggregate：生成提交 9f98d57488da（go head，父 c5cd0eeab427）`v0.0.0-20261218102635-9f98d57488da`；all/go.mod 指 root c5cd0ee + 5 新 lib + 24 旧 lib |
-| `clients/apple` | `2dd5958132529d2f0b3cd7dc5cab1387a0c4e049` | 2026-12-20 phase2 Taildrop客户端消费整改（7c378ba3 publication race +2dd59581 first-terminal guard/测试）；先前说明： 0.1.64 发布后：`b341b088` 之上 `2285d4f` 修复 iPhone 自签 IPA 配置导入（副本模式、沙盒暂存与安全作用域分流；自签点选无反应的机制明确为待真机验证假设），`05a423d` 恢复 Hako 连接页观察与设置路由，`cf9453d` 修复全面 Hako UI 审计缺陷，`4a7dc8e`/`72bf368`/`9ed67b2` 处理三轮 Codex 复审（测速连接代次隔离、展开操作身份与双失败回退到服务端确认值、暂存退出/保存等待/换选期间禁用创建与保存中延迟清理旧副本、GroupActionStateTests 5 项与 staging 7 项宿主反例），`1ed649e`/`13fd0dc`/`7931887` 同步 Apple 任务范围知识证据并收敛假设/共享模型兼容说明；静态门禁 15 项/27 负例、解析检查见台账，CI 与真机证据见本专项台账；2026-12-17 Apple main 前进到 `5cf26cd94952`（仅 README：v0.1.65 Hako 同步回归约束与入口；父仓已消费 pin，行为验收仍按 v0.1.65 证据与 NEEDS_DEVICE 边界） |
-| `clients/android` | `969adce5725a36f278556f44cdb12a72ee57437b` | 2026-12-20 phase2 final Taildrop修复：源码 `8f3b040d00`；双 ABI producer ARM64 `50519888581` / x86_64 `50519922547` 消费锁 |
-| `clients/desktop` | `6f36651864b6a24bd587763ecfb2e52a1f6cb656` | 2026-12-17 真合并 upstream/main `770cde6`（behind 0，ahead 60）；dashboard gitlink→`c66bde290eb8`；保留 fork 的安装器/版本 0.1.5/go1.27.4；pnpm-lock 以合并后 package.json 用 pnpm 12.28 重新生成；policy=report |
+| `clients/apple` | `c36c4cba59af3de9f8b724ac3449854a79a5cdfc` | P3-TUN 候选消费：断开连接列表权威清空/代际泄漏修复（C03）；源复核已过，Xcode/真机分面未验 |
+| `clients/android` | `d4a3e4f62760ff7d035f1fd36c6416dbd304ffc6` | P3-TUN 候选消费：CommandGeneration/ConnectionStoreOwner/Groups代际状态修复；JVM/源码编译证据，新 AAR 与真机待生产 |
+| `clients/desktop` | `55e2f960a625945a1c5a18793e1347059665547e` | P3-TUN 候选消费：DaemonScope/TraySelection 作用域与 startedAt 修复，dashboard gitlink→`3b6d4eea410b`；对齐后 tsc+build PASS，Electron 实际运行未验 |
 
-`nested`：`clients/desktop/dashboard` = `c66bde290eb8960d1ff33b53442bcff70977615f`。 2026-12-17（behind 0）
+`nested`：`clients/desktop/dashboard` = `3b6d4eea410bd21edf619fdf0a6a6db79ae8de49`。 2026-12-20（behind 0；Dashboard 连接事件恢复/选择 ledger 修复已由 Desktop 消费）
 
 > 本表由 `scripts/ci/check-knowledge-facts.py` 门禁守着：锁里每一条 pin 都必须在本文件里与它所属的模块/子仓名出现在同一行。
 
