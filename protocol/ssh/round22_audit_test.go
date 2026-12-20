@@ -19,6 +19,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"fmt"
+	"io"
 	"net"
 	"testing"
 	"time"
@@ -136,5 +137,51 @@ func TestRound22SSHDialHonoursTheContextWhileOpeningAChannel(t *testing.T) {
 		}
 		outbound.clientAccess.Unlock()
 		t.Fatal("DialContext did not return after its context deadline while the SSH channel open was unanswered")
+	}
+}
+
+// TestRound22SSHConnectionPreservesHalfClose pins the CloseWrite capability of the SSH channel.
+//
+// ssh.Client.Dial returns *ssh.chanConn, whose embedded Channel promotes CloseWrite (the SSH
+// channel EOF). chanConnWrapper embeds net.Conn as an INTERFACE, so it only promoted the net.Conn
+// methods and silently dropped CloseWrite. The route layer detects half-close by type assertion:
+// an SSH flow that wrote its request and then CloseWrite'd would instead never deliver EOF to the
+// remote application, leaving the reverse direction waiting forever. The real SSH server's echo
+// handler closes its peer only on channel EOF, so both the capability and the wire effect are
+// asserted here.
+func TestRound22SSHConnectionPreservesHalfClose(t *testing.T) {
+	echo := startCarrierEcho(t)
+	server := startCarrierSSHServer(t)
+	outbound := newCarrierOutbound(t, server.port())
+
+	ctx, cancel := context.WithTimeout(context.Background(), carrierSettle)
+	defer cancel()
+	conn, err := outbound.DialContext(ctx, N.NetworkTCP, M.SocksaddrFromNet(echo))
+	require.NoError(t, err)
+	defer conn.Close()
+	closeWriter, supportsHalfClose := conn.(interface{ CloseWrite() error })
+	require.True(t, supportsHalfClose,
+		"the SSH conn wrapper hid the ssh channel's CloseWrite; half-closed flows can never deliver EOF")
+
+	_, err = conn.Write([]byte("half-close"))
+	require.NoError(t, err)
+	require.NoError(t, closeWriter.CloseWrite())
+
+	type readResult struct {
+		data []byte
+		err  error
+	}
+	readDone := make(chan readResult, 1)
+	go func() {
+		data, readErr := io.ReadAll(conn)
+		readDone <- readResult{data, readErr}
+	}()
+	select {
+	case result := <-readDone:
+		require.NoError(t, result.err)
+		require.Equal(t, "half-close", string(result.data),
+			"the echo must come back after CloseWrite and the channel must then end")
+	case <-time.After(3 * time.Second):
+		t.Fatal("the SSH reverse direction never reached EOF after CloseWrite")
 	}
 }
