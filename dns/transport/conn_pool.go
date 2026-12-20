@@ -270,6 +270,7 @@ func (p *ConnPool[T]) AcquireFresh(ctx context.Context, dial func(context.Contex
 		var zero T
 		return zero, net.ErrClosed
 	}
+	state := p.state
 	p.access.Unlock()
 
 	if err := ctx.Err(); err != nil {
@@ -288,10 +289,14 @@ func (p *ConnPool[T]) AcquireFresh(ctx context.Context, dial func(context.Contex
 	// receives the dial's steps from the context; only the pool's reuse bookkeeping is skipped.
 	conn, err := dial(ctx)
 	if err != nil {
-		return conn, err
+		var zero T
+		if conn != zero {
+			p.options.Close(conn, err)
+		}
+		return zero, err
 	}
 	p.access.Lock()
-	closed := p.closed
+	closed := p.closed || p.state != state
 	p.access.Unlock()
 	if closed {
 		p.options.Close(conn, net.ErrClosed)
@@ -539,22 +544,33 @@ func (p *ConnPool[T]) dialAndInstall(ctx context.Context, current *connPoolState
 	dialCancel(nil)
 	if err != nil {
 		if dialErr != nil {
+			if conn != zero {
+				p.options.Close(conn, dialErr)
+			}
 			return zero, false, dialErr
+		}
+		if conn != zero {
+			p.options.Close(conn, err)
 		}
 		return zero, false, err
 	}
 	if dialErr != nil {
+		p.access.Lock()
+		p.forgetDialPath(conn)
+		p.access.Unlock()
 		p.options.Close(conn, dialErr)
 		return zero, false, dialErr
 	}
 
 	p.access.Lock()
 	if p.closed {
+		p.forgetDialPath(conn)
 		p.access.Unlock()
 		p.options.Close(conn, net.ErrClosed)
 		return zero, false, net.ErrClosed
 	}
 	if p.state != current {
+		p.forgetDialPath(conn)
 		p.access.Unlock()
 		p.options.Close(conn, net.ErrClosed)
 		return zero, false, net.ErrClosed
@@ -637,22 +653,31 @@ func (p *ConnPool[T]) connectSingle(current *connPoolState[T], state *connPoolCo
 		dialErr = context.Cause(current.ctx)
 	}
 	dialCancel(nil)
+	var zero T
+	partialClosed := false
 	if dialErr != nil {
-		if err == nil {
+		if conn != zero {
 			p.options.Close(conn, dialErr)
+			partialClosed = true
 		}
 		err = dialErr
+	}
+	if err != nil && !partialClosed && conn != zero {
+		p.options.Close(conn, err)
 	}
 
 	var closeErr error
 	p.access.Lock()
 	current.connecting = nil
 	if err != nil {
+		p.forgetDialPath(conn)
 		state.err = err
 	} else if p.closed {
+		p.forgetDialPath(conn)
 		closeErr = net.ErrClosed
 		state.err = closeErr
 	} else if p.state != current {
+		p.forgetDialPath(conn)
 		closeErr = net.ErrClosed
 		state.err = closeErr
 	} else {

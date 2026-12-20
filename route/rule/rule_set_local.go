@@ -43,6 +43,10 @@ type LocalRuleSet struct {
 	path      string
 	callbacks list.List[adapter.RuleSetUpdateCallback]
 	refs      atomic.Int32
+	// closed makes Close final against a watcher callback that was already in flight when Close
+	// ran. The remote implementation has the same guard in commitGeneration; without it a late
+	// local reload repopulated the rules after Close had released them.
+	closed atomic.Bool
 	// derivedCache reuses the compiled form of this file across reloads on platforms that serve
 	// rule-sets from a mapping. It is nil where the platform does not, and every use is guarded:
 	// the cache can only make a load cheaper, never make it fail.
@@ -113,6 +117,9 @@ func (s *LocalRuleSet) StartContext(ctx context.Context, startContext *adapter.H
 // logged rather than returned because a reload runs on the watcher's goroutine and a stale set is
 // still better than a stopped watcher: the next write to the file tries again.
 func (s *LocalRuleSet) updateOnce() {
+	if s.closed.Load() {
+		return
+	}
 	err := s.reloadFile(s.path)
 	if err != nil {
 		s.logger.Error(E.Cause(err, "reload rule-set ", s.tag))
@@ -331,6 +338,10 @@ func (s *LocalRuleSet) reloadRules(headlessRules []option.HeadlessRule) error {
 		return err
 	}
 	s.access.Lock()
+	if s.closed.Load() {
+		s.access.Unlock()
+		return E.New("rule-set is closed")
+	}
 	s.rules = rules
 	s.metadata = metadata
 	callbacks := s.callbacks.Array()
@@ -385,6 +396,7 @@ func (s *LocalRuleSet) UnregisterCallback(element *list.Element[adapter.RuleSetU
 
 func (s *LocalRuleSet) Close() error {
 	s.access.Lock()
+	s.closed.Store(true)
 	s.rules = nil
 	s.access.Unlock()
 	// Nothing owned here is closed: the watcher belongs to the RuleSetUpdater, which closes it once

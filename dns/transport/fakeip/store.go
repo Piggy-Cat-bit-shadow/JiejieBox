@@ -198,7 +198,9 @@ func (s *Store) Start() error {
 		// at all remembers it, and an address the previous process issued is dialled as an ordinary
 		// literal. MEASURED on the reported machine: four such addresses (198.18.0.6/.8/.9/.20), each
 		// burning a five-second connect timeout, 94 log lines in total.
-		s.recordRetiredRanges(storage, metadata)
+		if err := s.recordRetiredRanges(storage, metadata); err != nil {
+			return E.Cause(err, "record retired fakeip ranges")
+		}
 		if s.inet4Range.IsValid() {
 			s.inet4Current = s.inet4Range.Addr().Next()
 			// Resume past what THIS PROCESS already handed out, when there is no durable cursor to
@@ -225,7 +227,9 @@ func (s *Store) Start() error {
 				s.inet6Current = resumed
 			}
 		}
-		_ = storage.FakeIPReset()
+		if err := storage.FakeIPReset(); err != nil {
+			return E.Cause(err, "reset fakeip storage")
+		}
 	}
 	s.storage = storage
 	// Seed this generation at the point it starts from, which is either what the metadata restored or
@@ -265,13 +269,18 @@ func (s *Store) Close() error {
 		return nil
 	}
 	s.addressAccess.Lock()
+	defer s.addressAccess.Unlock()
 	metadata := &adapter.FakeIPMetadata{
 		Inet4Range:   s.inet4Range,
 		Inet6Range:   s.inet6Range,
 		Inet4Current: s.inet4Current,
 		Inet6Current: s.inet6Current,
 	}
-	s.addressAccess.Unlock()
+	// Keep addressAccess across the save: a Create that slips in after the snapshot can advance
+	// and persist a newer cursor, and the old snapshot written afterwards would roll that cursor
+	// back. A restart would then re-issue an address this generation already handed out. The
+	// lock is the same one Create holds for its reserve/write sequence, so snapshot and save are
+	// one step relative to every allocation and metadata update.
 	return s.storage.FakeIPSaveMetadata(metadata)
 }
 
@@ -315,12 +324,18 @@ func (s *Store) Close() error {
 // `s.storage` is assigned AFTER this call, because that assignment is the last statement of the branch
 // this runs in. Reading the field here returned nil and recorded nothing - which the cross-process
 // end-to-end row caught as a plain "the address still crossed", with no hint as to why.
-func (s *Store) recordRetiredRanges(storage adapter.FakeIPStorage, metadata *adapter.FakeIPMetadata) {
+func (s *Store) recordRetiredRanges(storage adapter.FakeIPStorage, metadata *adapter.FakeIPMetadata) error {
 	if storage == nil || metadata == nil {
-		return
+		return nil
 	}
-	_ = storage.FakeIPRetireInterval(issuedInterval(metadata.Inet4Range, metadata.Inet4Current))
-	_ = storage.FakeIPRetireInterval(issuedInterval(metadata.Inet6Range, metadata.Inet6Current))
+	var errs []error
+	if err := storage.FakeIPRetireInterval(issuedInterval(metadata.Inet4Range, metadata.Inet4Current)); err != nil {
+		errs = append(errs, E.Cause(err, "retire IPv4 fakeip range"))
+	}
+	if err := storage.FakeIPRetireInterval(issuedInterval(metadata.Inet6Range, metadata.Inet6Current)); err != nil {
+		errs = append(errs, E.Cause(err, "retire IPv6 fakeip range"))
+	}
+	return E.Errors(errs...)
 }
 
 // resumeAfterLedger answers where a NEW generation may start issuing without handing out an address
@@ -710,17 +725,14 @@ func (s *Store) Create(domain string, isIPv6 bool) (netip.Addr, error) {
 		}
 		s.reservedCount = reservedAddressCount
 	}
-	s.reservedCount--
 	var address netip.Addr
 	var previous netip.Addr
 	if !isIPv6 {
 		previous = s.inet4Current
-		s.inet4Current = nextAddress(s.inet4Range, s.inet4Last, s.inet4Current)
-		address = s.inet4Current
+		address = nextAddress(s.inet4Range, s.inet4Last, s.inet4Current)
 	} else {
 		previous = s.inet6Current
-		s.inet6Current = nextAddress(s.inet6Range, s.inet6Last, s.inet6Current)
-		address = s.inet6Current
+		address = nextAddress(s.inet6Range, s.inet6Last, s.inet6Current)
 	}
 	// The wrap is the exhaustion event: the cursor moved BACKWARDS or came back to the address it was
 	// on, so every address in the pool has been issued at least once in this generation. The `<=` is
@@ -772,11 +784,6 @@ func (s *Store) Create(domain string, isIPv6 bool) (netip.Addr, error) {
 					"one of them to a new domain")
 		}
 		address = safeAddress
-		if isIPv6 {
-			s.inet6Current = address
-		} else {
-			s.inet4Current = address
-		}
 	}
 	// An issued address MUST be inside the configured range, and must not be the range's network or
 	// broadcast address: `Contains` is what route/route.go uses to decide "this is a placeholder" and
@@ -795,6 +802,16 @@ func (s *Store) Create(domain string, isIPv6 bool) (netip.Addr, error) {
 		}
 		return netip.Addr{}, E.New("the IPv4 fakeip range ", s.inet4Range,
 			" has no issuable address; it must contain more than one address")
+	}
+	// Only an admitted allocation advances the cursor or consumes a slot of the reservation window.
+	// The refusal paths above must leave both untouched: advancing the cursor to the wrapped
+	// candidate before the exhaustion check made the first refusal leave it at the pool head, so
+	// the very next call saw a forward move and handed the same exhausted addresses out again.
+	s.reservedCount--
+	if isIPv6 {
+		s.inet6Current = address
+	} else {
+		s.inet4Current = address
 	}
 	// The mapping MUST be durable before Create returns. The address is already being handed to the
 	// application that asked for it, and a client holds the answer for a DNS TTL that spans a daemon
