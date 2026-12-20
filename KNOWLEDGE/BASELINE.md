@@ -27,7 +27,7 @@
 | `github.com/sagernet/cronet-go` | `eb06bef712f7` | 2026-12-20 受控五目标新代（workflow_dispatch run 50591852456，publish success；go head 49294af8d9d7，build/lib commit eb06bef712f7）：root `v0.0.1-143.0.7499.109-2.0.20261220070552-eb06bef712f7`；android_arm64/android_amd64/windows_amd64/darwin_arm64/ios_arm64 五个 lib 同代 `v0.0.0-20261220070552-eb06bef712f7`；其余 24 lib 仍 956013155a1e（source-lock module_shas 记录；require 仍为 all 所点 05d39c3f300a，内核 replace 保持 956013155a1e） |
 | `github.com/sagernet/cronet-go/all` | `49294af8d9d7` | 新代 aggregate：生成提交 49294af8d9d7（go head，父 eb06bef712f7）`v0.0.0-20261220071504-49294af8d9d7`；all/go.mod 指 root eb06bef712f7 + 5 新 lib eb06bef712f7 + 24 旧 lib 05d39c3f300a |
 | `clients/apple` | `c36c4cba59af3de9f8b724ac3449854a79a5cdfc` | P3-TUN 候选消费：断开连接列表权威清空/代际泄漏修复（C03）；源复核已过，Xcode/真机分面未验 |
-| `clients/android` | `cbc3d71be840261c51fd5aef95442ef54fce6643` | P3-TUN最终候选消费：CommandGeneration/ConnectionStoreOwner/Groups修复 + libbox.lock绑定26ec1候选双ABI新AAR（ARM64 run50586132122 / x86_64 run50586134988），加入Provider/OOM源码遗留修复后重绑；本地全链verify待跑 |
+| `clients/android` | `2f210366822b4766d21b4af4aaf58cf81739e6ae` | P3-TUN最终消费：CommandGeneration/ConnectionStoreOwner/Groups修复 + libbox.lock绑定受控Cronet新代消费后主仓b3d2ee8be9双ABI新AAR（ARM64 run50597458437 / x86_64 run50597461462）；Provider/OOM遗留已入主仓；本地全链verify待跑 |
 | `clients/desktop` | `55e2f960a625945a1c5a18793e1347059665547e` | P3-TUN 候选消费：DaemonScope/TraySelection 作用域与 startedAt 修复，dashboard gitlink→`3b6d4eea410b`；对齐后 tsc+build PASS，Electron 实际运行未验 |
 
 `nested`：`clients/desktop/dashboard` = `3b6d4eea410bd21edf619fdf0a6a6db79ae8de49`。 2026-12-20（behind 0；Dashboard 连接事件恢复/选择 ledger 修复已由 Desktop 消费）
