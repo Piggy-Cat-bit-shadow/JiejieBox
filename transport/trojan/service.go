@@ -1,7 +1,6 @@
 package trojan
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"io"
@@ -71,7 +70,7 @@ func (s *Service[K]) NewConnection(ctx context.Context, conn net.Conn, source M.
 		return err
 	}
 	if n < KeyLength {
-		if !s.hasKeyPrefix(key[:n]) {
+		if !hasPossibleKeyPrefix(key[:n]) {
 			return s.fallback(ctx, conn, source, key[:n], E.New("bad request size"), onClose)
 		}
 		read, readErr := io.ReadFull(conn, key[n:])
@@ -127,13 +126,22 @@ func (s *Service[K]) NewConnection(ctx context.Context, conn net.Conn, source M.
 	return nil
 }
 
-func (s *Service[K]) hasKeyPrefix(prefix []byte) bool {
-	for key := range s.keys {
-		if bytes.HasPrefix(key[:], prefix) {
-			return true
+// hasPossibleKeyPrefix reports whether prefix consists only of bytes a Trojan key
+// (lowercase hex of SHA224) can start with. Looking up the CONFIGURED keys here
+// would make waiting for the rest of the hash depend on a secret prefix match - a
+// connection-level oracle that reveals the credential hash. The key alphabet is
+// public, so waiting only for hex-looking prefixes preserves immediate fallback for
+// ordinary short HTTP/TLS probes without leaking anything about a credential.
+func hasPossibleKeyPrefix(prefix []byte) bool {
+	if len(prefix) == 0 {
+		return false
+	}
+	for _, character := range prefix {
+		if !((character >= '0' && character <= '9') || (character >= 'a' && character <= 'f')) {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 func (s *Service[K]) fallback(ctx context.Context, conn net.Conn, source M.Socksaddr, header []byte, err error, onClose N.CloseHandlerFunc) error {
