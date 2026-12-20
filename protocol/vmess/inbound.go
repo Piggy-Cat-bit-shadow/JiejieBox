@@ -202,6 +202,11 @@ func (h *Inbound) newPacketConnectionEx(ctx context.Context, conn N.PacketConn, 
 	} else {
 		metadata.User = user
 	}
+	// A direct VMess UDP stream has a fixed request destination, but a
+	// packetaddr stream and a sing-vmess XUDP mux stream return a destination
+	// from every ReadPacket. Mark all packet connections; the fixed form only
+	// takes the guard's same-destination fast path.
+	metadata.UoTDatagramDestinations = true
 	if metadata.Destination.Fqdn == packetaddr.SeqPacketMagicAddress {
 		metadata.Destination = M.Socksaddr{}
 		conn = packetaddr.NewConn(bufio.NewNetPacketConn(conn), metadata.Destination)

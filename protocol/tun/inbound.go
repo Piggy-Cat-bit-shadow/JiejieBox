@@ -2345,6 +2345,9 @@ func (t *Inbound) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn, 
 	metadata.InboundType = C.TypeTun
 	metadata.Source = source
 	metadata.Destination = destination
+	// The tun UDP NAT hands one packet connection per source; each datagram
+	// carries its own destination and must still be checked against the rules.
+	metadata.UoTDatagramDestinations = true
 	if t.isDNSHijackDestination(destination) {
 		metadata.Protocol = C.ProtocolDNS
 	}

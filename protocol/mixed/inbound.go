@@ -157,9 +157,14 @@ func (h *Inbound) NewConnection(ctx context.Context, conn net.Conn, metadata ada
 		}
 		return
 	}
-	handler := adapter.NewUpstreamHandler(metadata, h.newUserConnection, h.streamUserPacketConnection)
 	switch headerBytes[0] {
 	case socks4.Version, socks5.Version:
+		// The SOCKS branch can produce UDP ASSOCIATE sessions carrying a
+		// destination on every datagram. The HTTP branch's CONNECT-UDP target is
+		// fixed in the request path and must not get this declaration.
+		socksMetadata := metadata
+		socksMetadata.UoTDatagramDestinations = true
+		handler := adapter.NewUpstreamHandler(socksMetadata, h.newUserConnection, h.streamUserPacketConnection)
 		// The SOCKS handshake reads through `reader`, so tunnel payload that
 		// arrived in the same segment as the handshake is sitting in the reader's
 		// buffer, not in `conn`. Handing the bare `conn` to socks strands those
@@ -194,6 +199,7 @@ func (h *Inbound) NewConnection(ctx context.Context, conn net.Conn, metadata ada
 			}
 		}
 	default:
+		handler := adapter.NewUpstreamHandler(metadata, h.newUserConnection, h.streamUserPacketConnection)
 		h.server.ServeConnection(ctx, conn, reader, handler, metadata.Source, onClose)
 	}
 }

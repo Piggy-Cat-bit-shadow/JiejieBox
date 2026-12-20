@@ -67,6 +67,9 @@ func (e *endpointBase) newPacketConnection(ctx context.Context, user string, end
 		conn = bufio.NewNATPacketConn(bufio.NewNetPacketConn(conn), metadata.OriginDestination, destination)
 	}
 	metadata.Destination = destination
+	// sing-tun UDP NAT returns each datagram's own destination on this packet
+	// connection, even when its session was opened by a different first target.
+	metadata.UoTDatagramDestinations = true
 	e.logger.InfoContext(ctx, "inbound packet connection from ", source)
 	e.logger.InfoContext(ctx, "inbound packet connection to ", metadata.Destination)
 	e.router.RoutePacketConnectionEx(ctx, conn, metadata, onClose)

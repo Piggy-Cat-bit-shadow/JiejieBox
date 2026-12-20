@@ -1022,6 +1022,8 @@ func (t *Endpoint) NewPacketConnectionEx(_ context.Context, conn N.PacketConn, s
 	metadata.Destination = destination
 	t.logger.InfoContext(ctx, "inbound packet connection from ", source)
 	t.logger.InfoContext(ctx, "inbound packet connection to ", metadata.Destination)
+	// Each packet read from the tailscale stack carries its own destination.
+	metadata.UoTDatagramDestinations = true
 	ctx, conn = canceler.NewPacketConn(ctx, conn, t.udpTimeout)
 	t.router.RoutePacketConnectionEx(ctx, conn, metadata, onClose)
 }

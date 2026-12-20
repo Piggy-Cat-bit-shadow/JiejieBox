@@ -311,6 +311,8 @@ func TestMieruUDPOverStreamLoopback(t *testing.T) {
 	require.Equal(t, "mieru", metadata.InboundType)
 	require.Equal(t, "alice", metadata.User)
 	require.Equal(t, destination, metadata.Destination)
+	require.True(t, metadata.UoTDatagramDestinations,
+		"a Mieru UDP association carries a destination on every datagram")
 }
 
 func TestMieruUDPTransportLoopback(t *testing.T) {
@@ -338,6 +340,8 @@ func TestMieruUDPTransportLoopback(t *testing.T) {
 	require.Equal(t, "mieru", metadata.InboundType)
 	require.Equal(t, "alice", metadata.User)
 	require.Equal(t, destination, metadata.Destination)
+	require.True(t, metadata.UoTDatagramDestinations,
+		"a Mieru UDP transport session carries a destination on every datagram")
 }
 
 func TestMieruFQDDestinationRoundTrip(t *testing.T) {

@@ -55,6 +55,11 @@ func NewRouterWithOptions(router adapter.ConnectionRouterEx, logger logger.Conte
 // Deprecated: Use RouteConnectionEx instead.
 func (r *Router) RouteConnection(ctx context.Context, conn net.Conn, metadata adapter.InboundContext) error {
 	if metadata.Destination == mux.Destination {
+		// sing-mux server packet streams (both fixed-destination and PacketAddr)
+		// reach the router through an adapter handler that cannot observe the
+		// stream request. PacketAddr returns a destination per datagram, so mark
+		// the whole mux session here; the fixed form only pays a fast-path compare.
+		metadata.UoTDatagramDestinations = true
 		// TODO: check if WithContext is necessary
 		return r.service.NewConnection(adapter.WithContext(ctx, &metadata), conn, adapter.UpstreamMetadata(metadata))
 	} else {
@@ -69,6 +74,8 @@ func (r *Router) RoutePacketConnection(ctx context.Context, conn N.PacketConn, m
 
 func (r *Router) RouteConnectionEx(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
 	if metadata.Destination == mux.Destination {
+		// See RouteConnection: PacketAddr streams carry per-datagram destinations.
+		metadata.UoTDatagramDestinations = true
 		r.service.NewConnectionEx(adapter.WithContext(ctx, &metadata), conn, metadata.Source, metadata.Destination, onClose)
 		return
 	}

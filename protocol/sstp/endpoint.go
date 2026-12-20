@@ -199,6 +199,9 @@ func (e *endpointBase) NewPacketConnectionEx(ctx context.Context, conn N.PacketC
 	}
 	e.logger.InfoContext(ctx, "inbound packet connection from ", source)
 	e.logger.InfoContext(ctx, "inbound packet connection to ", metadata.Destination)
+	// The SSTP UDP NAT returns the destination of every datagram, not a fixed
+	// destination inherited from the session's first packet.
+	metadata.UoTDatagramDestinations = true
 	e.router.RoutePacketConnectionEx(ctx, conn, metadata, onClose)
 }
 

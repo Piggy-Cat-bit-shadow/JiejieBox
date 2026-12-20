@@ -518,6 +518,9 @@ func (w *Endpoint) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn,
 	}
 	w.logger.InfoContext(ctx, "inbound packet connection from ", source)
 	w.logger.InfoContext(ctx, "inbound packet connection to ", destination)
+	// The WireGuard stack's UDP NAT returns a destination for every datagram;
+	// the first packet alone does not authorise later destinations.
+	metadata.UoTDatagramDestinations = true
 	w.router.RoutePacketConnectionEx(ctx, conn, metadata, onClose)
 }
 
