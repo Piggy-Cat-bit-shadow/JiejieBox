@@ -725,17 +725,14 @@ func (s *Store) Create(domain string, isIPv6 bool) (netip.Addr, error) {
 		}
 		s.reservedCount = reservedAddressCount
 	}
-	s.reservedCount--
 	var address netip.Addr
 	var previous netip.Addr
 	if !isIPv6 {
 		previous = s.inet4Current
-		s.inet4Current = nextAddress(s.inet4Range, s.inet4Last, s.inet4Current)
-		address = s.inet4Current
+		address = nextAddress(s.inet4Range, s.inet4Last, s.inet4Current)
 	} else {
 		previous = s.inet6Current
-		s.inet6Current = nextAddress(s.inet6Range, s.inet6Last, s.inet6Current)
-		address = s.inet6Current
+		address = nextAddress(s.inet6Range, s.inet6Last, s.inet6Current)
 	}
 	// The wrap is the exhaustion event: the cursor moved BACKWARDS or came back to the address it was
 	// on, so every address in the pool has been issued at least once in this generation. The `<=` is
@@ -787,11 +784,6 @@ func (s *Store) Create(domain string, isIPv6 bool) (netip.Addr, error) {
 					"one of them to a new domain")
 		}
 		address = safeAddress
-		if isIPv6 {
-			s.inet6Current = address
-		} else {
-			s.inet4Current = address
-		}
 	}
 	// An issued address MUST be inside the configured range, and must not be the range's network or
 	// broadcast address: `Contains` is what route/route.go uses to decide "this is a placeholder" and
@@ -810,6 +802,16 @@ func (s *Store) Create(domain string, isIPv6 bool) (netip.Addr, error) {
 		}
 		return netip.Addr{}, E.New("the IPv4 fakeip range ", s.inet4Range,
 			" has no issuable address; it must contain more than one address")
+	}
+	// Only an admitted allocation advances the cursor or consumes a slot of the reservation window.
+	// The refusal paths above must leave both untouched: advancing the cursor to the wrapped
+	// candidate before the exhaustion check made the first refusal leave it at the pool head, so
+	// the very next call saw a forward move and handed the same exhausted addresses out again.
+	s.reservedCount--
+	if isIPv6 {
+		s.inet6Current = address
+	} else {
+		s.inet4Current = address
 	}
 	// The mapping MUST be durable before Create returns. The address is already being handed to the
 	// application that asked for it, and a client holds the answer for a DNS TTL that spans a daemon

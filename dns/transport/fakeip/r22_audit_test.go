@@ -3,6 +3,7 @@ package fakeip
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"sync"
 	"sync/atomic"
@@ -257,4 +258,61 @@ func TestR22StartDoesNotIgnoreResetOrRetireFailures(t *testing.T) {
 		require.Error(t, err, "a failed FakeIPRetireInterval must not be ignored")
 		require.Contains(t, err.Error(), "retire")
 	})
+}
+
+// Round 22 attack test: a burst of distinct names against one small pool must not alias two live
+// names to one address, must stop at the pool's issuable capacity under the default refuse policy,
+// and every successful address must still reverse-map to the name that received it. The allocation
+// lock is the only thing making the check-then-allocate sequence atomic; this drives it with many
+// goroutines instead of the author's serial cases.
+func TestR22FakeIPConcurrentBurstCannotAliasPastCapacity(t *testing.T) {
+	prefix := netip.MustParsePrefix("198.18.0.0/24")
+	store := NewStore(context.Background(), logger.NOP(), prefix, netip.Prefix{})
+	require.NoError(t, store.Start())
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	type result struct {
+		address netip.Addr
+		domain  string
+		err     error
+	}
+	const callers = 600
+	results := make(chan result, callers)
+	start := make(chan struct{})
+	var waitGroup sync.WaitGroup
+	for index := range callers {
+		waitGroup.Add(1)
+		go func() {
+			defer waitGroup.Done()
+			<-start
+			domain := fmt.Sprintf("burst-%d.example", index)
+			address, err := store.Create(domain, false)
+			results <- result{address: address, domain: domain, err: err}
+		}()
+	}
+	close(start)
+	waitGroup.Wait()
+	close(results)
+
+	owners := make(map[netip.Addr]string)
+	failures := 0
+	for result := range results {
+		if result.err != nil {
+			failures++
+			continue
+		}
+		require.True(t, prefix.Contains(result.address))
+		require.NotEqual(t, prefix.Addr(), result.address)
+		require.NotEqual(t, netip.MustParseAddr("198.18.0.255"), result.address)
+		previous, aliased := owners[result.address]
+		require.False(t, aliased, "two live names were issued the same address: %s vs %s", previous, result.domain)
+		owners[result.address] = result.domain
+		domain, loaded := store.Lookup(result.address)
+		require.True(t, loaded)
+		require.Equal(t, result.domain, domain)
+	}
+	// A /24 excludes its network and broadcast addresses, and the first-issuable walk starts at .2.
+	require.Len(t, owners, 253, "the default refuse policy must stop at the issuable pool capacity")
+	require.Equal(t, callers-253, failures,
+		"every allocation after the pool is exhausted must be refused, not only the first wrap")
 }
