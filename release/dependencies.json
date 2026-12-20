@@ -56,42 +56,42 @@
       "slug": "Piggy-Cat-bit-shadow/sing-quic",
       "branch": "main",
       "policy": "update",
-      "note": "The option-to-Config pass-through for QUIC; carries the owned-datagram ceiling. The Q09 fix (per-creation admission across the three shared QUIC clients, TUIC authentication inside the creation) is main's own tip. Moved on 2026-12-03 to 072b3a8abeab: the TUIC service now authenticates against one immutable user table behind an atomic pointer - it used to replace the user map and the password map field by field, so a handshake arriving between the two assignments read a user from the new map beside a password from the old one and failed authentication intermittently while credentials were reloaded. The same pin resolves a quic-go that has quic.PacketInfo, so the module finally builds outside a consumer replace; before that every standalone check of this repository was impossible."
+      "note": "The option-to-Config pass-through for QUIC; carries the owned-datagram ceiling. The Q09 fix (per-creation admission across the three shared QUIC clients, TUIC authentication inside the creation) is main's own tip. Moved on 2026-12-03 to 072b3a8abeab: the TUIC service now authenticates against one immutable user table behind an atomic pointer - it used to replace the user map and the password map field by field, so a handshake arriving between the two assignments read a user from the new map beside a password from the old one and failed authentication intermittently while credentials were reloaded. The same pin resolves a quic-go that has quic.PacketInfo, so the module finally builds outside a consumer replace; before that every standalone check of this repository was impossible. 2026-12-21 round23: pin advanced to main tip a3d8bd34599c (v0.7.2-0.20261220161008-a3d8bd34599c), independently re-reviewed PASS after UDP session cleanup, closed-state drain/release, defrag cleanup and read-deadline reset fixes."
     },
     {
       "module": "github.com/sagernet/quic-go",
       "slug": "Piggy-Cat-bit-shadow/quic-go",
       "branch": "sagernet",
       "policy": "update",
-      "note": "The SagerNet module line only. Never the MetaCubeX line; integration/0.1.45 was merged into sagernet on 2026-11-11."
+      "note": "The SagerNet module line only. Never the MetaCubeX line; integration/0.1.45 was merged into sagernet on 2026-11-11. 2026-12-21 round23: pin advanced to sagernet tip f77466c599e8 (v0.61.1-0.20261220164225-f77466c599e8), independently re-reviewed PASS after the frameSorter gap-limit/pooled StreamFrame ownership correction."
     },
     {
       "module": "github.com/metacubex/utls",
       "slug": "Piggy-Cat-bit-shadow/utls",
       "branch": "main",
       "policy": "update",
-      "note": "Tracks MetaCubeX/utls v1.9.0-mod-meta; UPSTREAM.md in that repository is the authority. 2026-12-20 round9/10 audited dependency consumption updates this module path's fork replace to main tip acd05e07fe41 (v1.8.8-0.20261220102404-acd05e07fe41); this is the uTLS module path actually consumed by the kernel."
+      "note": "Tracks MetaCubeX/utls v1.9.0-mod-meta; UPSTREAM.md in that repository is the authority. 2026-12-20 round9/10 audited dependency consumption updates this module path's fork replace to main tip acd05e07fe41 (v1.8.8-0.20261220102404-acd05e07fe41); this is the uTLS module path actually consumed by the kernel. 2026-12-21 round23: pin advanced to main tip c6684e030883 (v1.8.8-0.20261220160810-c6684e030883), independently re-reviewed PASS (LRU nil guard and cookie-only HRR coverage)."
     },
     {
       "module": "github.com/sagernet/wireguard-go",
       "slug": "Piggy-Cat-bit-shadow/wireguard-go",
       "branch": "awg3-inject",
       "policy": "controlled",
-      "note": "The AmneziaWG injection line (awg3-inject) consumed through the fork replace; awg-base/awg-graft were archived and deleted on 2026-11-11 after supersession evidence. CONTROLLED: the fork tip 245e85678483 changed the tun reader ABI (ReadPacket to Read([]byte)), which is why lifting the pin needed code, not a preparation step; that lift landed on 2026-12-03 at 6e9469b264c1 together with the tailscale v1.106.1 migration, adapting the new slab Reader/ReceiveFunc in transport/wireguard and protocol/tailscale. Any further tip move is the same ABI change and needs the same code work plus its own tests."
+      "note": "The AmneziaWG injection line (awg3-inject) consumed through the fork replace; awg-base/awg-graft were archived and deleted on 2026-11-11 after supersession evidence. CONTROLLED: the fork tip 245e85678483 changed the tun reader ABI (ReadPacket to Read([]byte)), which is why lifting the pin needed code, not a preparation step; that lift landed on 2026-12-03 at 6e9469b264c1 together with the tailscale v1.106.1 migration, adapting the new slab Reader/ReceiveFunc in transport/wireguard and protocol/tailscale. Any further tip move is the same ABI change and needs the same code work plus its own tests. 2026-12-21 round23: policy stays controlled; pin advanced to awg3-inject tip 6908cf07406c (v0.8.0-awg.4.0.20261220161544-6908cf07406c), independently re-reviewed PASS after the receiveIP partial-read/packet preservation fix."
     },
     {
       "module": "github.com/sagernet/sing-anytls",
       "slug": "Piggy-Cat-bit-shadow/sing-anytls",
       "branch": "main",
       "policy": "update",
-      "note": "The AnyTLS session pool. Consumed for audit Q10: the client asks AdmitCreation only on a real session creation, so reusing an idle session is neither charged nor blocked by the creation budget. Main now carries the creation-coalescing work merged from work/creation-coalescing-2026-11-14: one shared session creation for concurrent first flows, the caller deadline preserved, and a PendingCreationWaiters gauge (8473492 is main's tip). The residual boundary - the external API still cannot answer would-this-dial-reuse before the attempt - stays documented in docs/coupling/ISSUES.md F-06."
+      "note": "The AnyTLS session pool. Consumed for audit Q10: the client asks AdmitCreation only on a real session creation, so reusing an idle session is neither charged nor blocked by the creation budget. Main now carries the creation-coalescing work merged from work/creation-coalescing-2026-11-14: one shared session creation for concurrent first flows, the caller deadline preserved, and a PendingCreationWaiters gauge (8473492 is main's tip). The residual boundary - the external API still cannot answer would-this-dial-reuse before the attempt - stays documented in docs/coupling/ISSUES.md F-06. 2026-12-21 round23: pin advanced to main tip f4dbfa2de5bc (v0.0.0-20261220165648-f4dbfa2de5bc), follow-up independently re-reviewed PASS accepting no-reuse stream IDs, directional deadlines and explicit padding errors."
     },
     {
       "module": "github.com/enfein/mieru/v3",
       "slug": "Piggy-Cat-bit-shadow/mieru",
       "branch": "main",
       "policy": "update",
-      "note": "The Mieru client SDK. Consumed for audit Q04: a session attach is refused on a closed underlay, and the stream/packet wrappers hold the lifecycle mutex across attach so a teardown cannot observe a half-attached session. The fix was cherry-picked onto main (b5934f7, patch-id identical to 153d0ac) so main's six newer commits are kept; main's tip is now the pin and the temporary fix branch is retired."
+      "note": "The Mieru client SDK. Consumed for audit Q04: a session attach is refused on a closed underlay, and the stream/packet wrappers hold the lifecycle mutex across attach so a teardown cannot observe a half-attached session. The fix was cherry-picked onto main (b5934f7, patch-id identical to 153d0ac) so main's six newer commits are kept; main's tip is now the pin and the temporary fix branch is retired. 2026-12-21 round23: pin advanced to main tip c03c5000ec7e (v3.39.1-0.20261220161214-c03c5000ec7e), independently re-reviewed PASS after TrafficPattern nonce bounds and Start/Store lifecycle fixes."
     },
     {
       "module": "github.com/sagernet/cronet-go",

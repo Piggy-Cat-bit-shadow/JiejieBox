@@ -18,12 +18,12 @@
 |---|---|---|
 | `github.com/sagernet/sing` | `4a7cce884031` | 2026-12-20 round9/10 审计依赖消费：pin `v0.9.6-0.20261220104919-4a7cce884031`（含 F01 FQDN/preconnect/CopySession 代际与预算修复）；正式CI/设备分面另见专项台账 |
 | `github.com/sagernet/sing-tun` | `f5b9c5aaee9e` | 2026-12-20 round9/10 审计依赖消费：pin `v0.9.7-0.20261220104754-f5b9c5aaee9e`（含 A01–A10 及 B01–B07 scoped 修复；B08/物理平台分面开放） |
-| `github.com/sagernet/sing-quic` | `605c03fbda61` | 2026-12-20 round9/10 审计依赖消费：pin `v0.7.2-0.20261220103902-605c03fbda61`（含 F04 QUIC sizing/校验修复） |
-| `github.com/sagernet/quic-go` | `633c24c9b1ee` | 2026-12-20 round9/10 审计依赖消费：pin `v0.61.1-0.20261220105006-633c24c9b1ee`（含 F03 owned DATAGRAM/HTTP3 batch/server ceiling 修复） |
-| `github.com/metacubex/utls` | `acd05e07fe41` | 2026-12-20 round9/10 审计依赖消费：pin `v1.8.8-0.20261220102404-acd05e07fe41`；实际消费的 uTLS module path |
-| `github.com/sagernet/wireguard-go` | `18371ae4aaea` | 2026-12-20 round9/10 审计依赖消费：pin `v0.8.0-awg.4.0.20261220105712-18371ae4aaea`（含 F05 recovery 单 owner 与 AWG batch layout 修复；policy controlled）；Linux GSO/native 特权分面开放 |
-| `github.com/sagernet/sing-anytls` | `41c2692af4b7` | P3-TUN 源码复核消费：F06 pending/publication 与 FIN 后 CloseWrite 修复；pin `v0.0.0-20261219215022-41c2692af4b7` |
-| `github.com/enfein/mieru/v3` | `5a6c27ece497` | P3-TUN源码复核消费：M01–M05 lifecycle/共享underlay/fallback/deadline修复；SDK 5a6c27e限定ErrClientIsNotRunning仅真实Stop/换代，保留运行中旧underlay closed-pipe可重试错误；pin `v3.39.1-0.20261220025853-5a6c27ece497` |
+| `github.com/sagernet/sing-quic` | `a3d8bd34599c` | 2026-12-21 round23 独立复核 PASS：pin `v0.7.2-0.20261220161008-a3d8bd34599c`（UDP session cleanup、closed-state drain/release、defrag cleanup、read-deadline reset 修复） |
+| `github.com/sagernet/quic-go` | `f77466c599e8` | 2026-12-21 round23 独立复核 PASS：pin `v0.61.1-0.20261220164225-f77466c599e8`（frameSorter gap-limit/pooled StreamFrame ownership 修正） |
+| `github.com/metacubex/utls` | `c6684e030883` | 2026-12-21 round23 独立复核 PASS：pin `v1.8.8-0.20261220160810-c6684e030883`（LRU nil guard、cookie-only HRR coverage；实际消费的 uTLS module path） |
+| `github.com/sagernet/wireguard-go` | `6908cf07406c` | 2026-12-21 round23 独立复核 PASS：pin `v0.8.0-awg.4.0.20261220161544-6908cf07406c`（receiveIP partial-read/packet preservation 修复；policy controlled） |
+| `github.com/sagernet/sing-anytls` | `f4dbfa2de5bc` | 2026-12-21 round23 追补复核 PASS：pin `v0.0.0-20261220165648-f4dbfa2de5bc`（no-reuse stream IDs、directional deadlines、explicit padding errors） |
+| `github.com/enfein/mieru/v3` | `c03c5000ec7e` | 2026-12-21 round23 独立复核 PASS：pin `v3.39.1-0.20261220161214-c03c5000ec7e`（TrafficPattern nonce bounds、Start/Store lifecycle 修复） |
 | `github.com/sagernet/cronet-go` | `42b76a07535c` | 2026-12-20 受控五目标新代 Round13（workflow_dispatch run 50623688057，publish success；go head 01801c0821fb，build/lib commit 42b76a07535c）：root `v0.0.1-143.0.7499.109-2.0.20261220124337-42b76a07535c`；android_arm64/android_amd64/windows_amd64/darwin_arm64/ios_arm64 五个 lib 同代 `v0.0.0-20261220124337-42b76a07535c`；其余 24 lib 仍 956013155a1e（source-lock module_shas 记录；require 仍为 all 所点 05d39c3f300a，内核 replace 保持 956013155a1e） |
 | `github.com/sagernet/cronet-go/all` | `01801c0821fb` | 新代 aggregate：生成提交 01801c0821fb（go head，父 42b76a07535c）`v0.0.0-20261220125256-01801c0821fb`；all/go.mod 指 root 42b76a07535c + 5 新 lib 42b76a07535c + 24 旧 lib 05d39c3f300a |
 | `clients/apple` | `c36c4cba59af3de9f8b724ac3449854a79a5cdfc` | P3-TUN 候选消费：断开连接列表权威清空/代际泄漏修复（C03）；源复核已过，Xcode/真机分面未验 |
