@@ -83,6 +83,11 @@ type RemoteRuleSet struct {
 	// publish after the newer one committed. It is compared immediately before the live rules are
 	// swapped in.
 	generation atomic.Uint64
+	// tailAccess makes the post-fetch bookkeeping (generation recheck, update metadata and the
+	// legacy cache write) one step across overlapping refreshes. Without it the older refresh can
+	// pass its generation check, pause before SaveRuleSet while a newer refresh completes, and
+	// then write its superseded bytes and ETag over the newer cache entry.
+	tailAccess sync.Mutex
 }
 
 func NewRemoteRuleSet(ctx context.Context, logger logger.ContextLogger, tag string, options option.RuleSet) (*RemoteRuleSet, error) {
@@ -794,25 +799,35 @@ func (s *RemoteRuleSet) fetch(ctx context.Context, isStart bool) (fetchErr error
 	case http.StatusOK:
 	case http.StatusNotModified:
 		// A 304 from a refresh that has already been superseded says nothing about the newer one.
-		if s.generation.Load() != generation {
-			return nil
-		}
-		updated := time.Now()
-		s.setUpdateMetadata(updated, lastEtag)
-		if s.cacheFile != nil {
-			savedRuleSet := s.cacheFile.LoadRuleSet(s.tag)
-			if savedRuleSet != nil {
-				savedRuleSet.LastUpdated = updated
-				savedRuleSet.URLHash = s.urlHash[:]
-				err = s.cacheFile.SaveRuleSet(s.tag, savedRuleSet)
-				if err != nil {
-					s.logger.Error("save rule-set updated time: ", err)
-					return nil
+		// The check and the bookkeeping it protects run under tailAccess: a newer refresh can
+		// otherwise finish between them and have its cache entry and ETag overwritten here.
+		committed := false
+		func() {
+			s.tailAccess.Lock()
+			defer s.tailAccess.Unlock()
+			if s.generation.Load() != generation {
+				return
+			}
+			updated := time.Now()
+			s.setUpdateMetadata(updated, lastEtag)
+			if s.cacheFile != nil {
+				savedRuleSet := s.cacheFile.LoadRuleSet(s.tag)
+				if savedRuleSet != nil {
+					savedRuleSet.LastUpdated = updated
+					savedRuleSet.URLHash = s.urlHash[:]
+					err = s.cacheFile.SaveRuleSet(s.tag, savedRuleSet)
+					if err != nil {
+						s.logger.Error("save rule-set updated time: ", err)
+						return
+					}
 				}
 			}
+			s.logger.Info("update rule-set ", s.tag, ": not modified")
+			committed = true
+		}()
+		if committed {
+			buildSucceeded = true
 		}
-		s.logger.Info("update rule-set ", s.tag, ": not modified")
-		buildSucceeded = true
 		return nil
 	default:
 		return E.New("unexpected status: ", response.Status)
@@ -851,27 +866,38 @@ func (s *RemoteRuleSet) fetch(ctx context.Context, isStart bool) (fetchErr error
 		return err
 	}
 	// A refresh that was superseded while it worked must not write its ETag, its update time or
-	// its cache entry over the newer generation's.
-	if s.generation.Load() != generation {
-		return nil
-	}
-	eTagHeader := response.Header.Get("Etag")
-	finalEtag := lastEtag
-	if eTagHeader != "" {
-		finalEtag = eTagHeader
-	}
-	updated := time.Now()
-	s.setUpdateMetadata(updated, finalEtag)
-	if s.cacheFile != nil {
-		err = s.cacheFile.SaveRuleSet(s.tag, &adapter.SavedBinary{
-			LastUpdated: updated,
-			Content:     content,
-			LastEtag:    finalEtag,
-			URLHash:     s.urlHash[:],
-		})
-		if err != nil {
-			s.logger.Error("save rule-set cache: ", err)
+	// its cache entry over the newer generation's. The recheck, metadata update and cache write
+	// are one guarded step: checking before SaveRuleSet without a lock lets an older refresh
+	// pass the check, wait until a newer refresh finishes, and write its superseded entry last.
+	committed := false
+	func() {
+		s.tailAccess.Lock()
+		defer s.tailAccess.Unlock()
+		if s.generation.Load() != generation {
+			return
 		}
+		eTagHeader := response.Header.Get("Etag")
+		finalEtag := lastEtag
+		if eTagHeader != "" {
+			finalEtag = eTagHeader
+		}
+		updated := time.Now()
+		s.setUpdateMetadata(updated, finalEtag)
+		if s.cacheFile != nil {
+			err = s.cacheFile.SaveRuleSet(s.tag, &adapter.SavedBinary{
+				LastUpdated: updated,
+				Content:     content,
+				LastEtag:    finalEtag,
+				URLHash:     s.urlHash[:],
+			})
+			if err != nil {
+				s.logger.Error("save rule-set cache: ", err)
+			}
+		}
+		committed = true
+	}()
+	if !committed {
+		return nil
 	}
 	s.logger.Info("updated rule-set ", s.tag)
 	buildSucceeded = true
