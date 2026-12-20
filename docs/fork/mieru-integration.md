@@ -8,7 +8,10 @@ stable fact sheet for the next round (architecture/performance and deep debug).
 > fallback are rejected unless `allow_insecure_legacy_udp: true` is set on the
 > relevant outbound and inbound; that opt-in enables the old protocol and its
 > known AEAD nonce-reuse risk. Default-safe isolation is complete; a new safe
-> UDP protocol is not complete. See
+> UDP protocol is not complete. The guarantee covers the product config and
+> the SDK `apis/client` / `apis/server` / `protocol.Mux` entrypoints; the raw
+> exported `NewPacketUnderlay` constructor bypasses the Mux gate and is not a
+> supported default-safe entrypoint. See
 > [Mieru UDP carrier safety](mieru-udp-carrier-safety.md).
 
 Baseline: `testing` at `42a7b58c26f` when the work started. The commits that follow

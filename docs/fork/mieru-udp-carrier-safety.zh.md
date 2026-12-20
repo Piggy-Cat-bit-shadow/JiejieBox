@@ -10,10 +10,16 @@
 - Mieru UDP 传输在出站与入站均默认禁用。
 - 出站配置 `transport: "udp"`、`transport: "both"`，或启用主传输/备用传输包含 UDP 的 fallback，会在构建客户端配置时被拒绝，早于套接字或 SDK 运行时的创建。
 - 入站配置 `transport: "udp"`、`transport: "both"`，会在构建服务端配置时被拒绝，早于任何监听的创建。
-- SDK 层采用同一默认值：新建的 `protocol.Mux` 不会创建或接受 packet underlay，也不会启动 UDP 监听，除非显式设置 SDK 的兼容开关。混合 endpoint 列表只使用 TCP；仅含 UDP endpoint 时会返回禁用错误。
+- SDK 层受验证的入口是 `apis/client`、`apis/server` 与 `protocol.Mux`：新建的 `protocol.Mux` 不会创建或接受 packet underlay，也不会启动 UDP 监听，除非显式设置 SDK 的兼容开关。混合 endpoint 列表只使用 TCP；仅含 UDP endpoint 时会返回禁用错误。
 - 这些检查同样覆盖客户端实际拨号/回退选择、运行中服务端新增 endpoint，以及接口或配置重载后的重建。重载或新建的默认对象不能进入旧 UDP 路径。
 
 未显式 opt-in 却请求 UDP 时，配置会失败并返回包含 `allow_insecure_legacy_udp` 的错误。默认的 TCP 配置不需要新增字段。
+
+## 适用范围边界：低层构造函数
+
+默认禁用保证覆盖产品配置（`protocol/mieru`）以及 SDK 产品入口（`apis/client`、`apis/server` 和 `protocol.Mux`）。
+
+`pkg/protocol` 还导出低层 underlay 构造函数，尤其是 `NewPacketUnderlay`。它是 `Mux` 调用的实现积木（受上述检查约束）；其注释也说明它只由代理客户端使用。它不是 SDK 客户端 API，没有作为支持的产品入口被文档化或测试，在本仓库中也没有直接消费者。**直接调用它会绕过 Mux 的 opt-in，创建使用旧共享 nonce 包路径的 UDP 套接字。** 不要用它提供默认安全的 UDP，也不要认为直接调用受本保证覆盖。受支持的嵌入应使用 `apis/client` / `apis/server`，或在文档化 opt-in 下使用 `protocol.Mux`；后续清理应把这个原始构造函数改为未导出，或在新的 SDK 版本中要求显式 opt-in 参数。
 
 ## 显式启用不安全的旧协议
 

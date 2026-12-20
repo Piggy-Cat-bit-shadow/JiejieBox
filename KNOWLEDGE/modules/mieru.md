@@ -26,7 +26,7 @@ Mieru 入站和出站；`protocol/mieru` 将 `github.com/enfein/mieru/v3` SDK �
 ## 配置与数据路径（Configuration and data path）
 
 `option/mieru.go` 与 `protocol/mieru/config.go` 描述 **Mieru underlay** 配置；省略 transport 时默认使用 TCP。
-**Round26 安全默认：旧 Mieru UDP carrier 默认禁用，`transport: "udp"` / `"both"` 及包含 UDP 的 fallback 默认被拒绝；只有出站与入站都显式 `allow_insecure_legacy_udp: true` 才启用仍有已知密码学风险的旧协议（[安全合同](../../docs/fork/mieru-udp-carrier-safety.zh.md)）。默认安全隔离已完成，新的安全 UDP 协议尚未完成。** 主端口可以附带端口范围。密码与哈希后的密码二选一；
+**Round26 安全默认：旧 Mieru UDP carrier 默认禁用，`transport: "udp"` / `"both"` 及包含 UDP 的 fallback 默认被拒绝；只有出站与入站都显式 `allow_insecure_legacy_udp: true` 才启用仍有已知密码学风险的旧协议（[安全合同](../../docs/fork/mieru-udp-carrier-safety.zh.md)）。默认安全隔离已完成，新的安全 UDP 协议尚未完成；保证仅覆盖产品配置与 SDK 的 `apis/client` / `apis/server` / `protocol.Mux` 入口，低层导出的 `NewPacketUnderlay` 直接调用绕过门控，见合同“适用范围边界”。** 主端口可以附带端口范围。密码与哈希后的密码二选一；
 Mieru 的多路复用由 SDK 自身提供。省略 UDP MTU 时取
 SDK 默认值；校验规则与确切范围在 `config.go` 中，不属于外层 TUN 的 MTU。
 

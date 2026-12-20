@@ -10,10 +10,16 @@ The legacy Mieru UDP carrier reuses one AEAD key and nonce for the metadata and 
 - The Mieru UDP carrier is disabled by default on both outbound and inbound.
 - For an outbound, `transport: "udp"`, `transport: "both"`, and an enabled fallback whose primary or backup transport uses UDP are rejected while the client config is built, before any socket or SDK runtime is created.
 - For an inbound, `transport: "udp"` and `transport: "both"` are rejected while the server config is built, before any listener is created.
-- The same default applies at the SDK layer: a new `protocol.Mux` does not create or accept packet underlays and does not start a UDP listener unless the SDK's explicit opt-in is set. A mixed SDK endpoint list continues to use TCP only; a UDP-only endpoint reports a disabled error.
+- At the SDK layer, the validated entrypoints are `apis/client`, `apis/server`, and `protocol.Mux`: a new `protocol.Mux` does not create or accept packet underlays and does not start a UDP listener unless the SDK's explicit opt-in is set. A mixed SDK endpoint list continues to use TCP only; a UDP-only endpoint reports a disabled error.
 - These guards also apply to an active client select/fallback path, an input added to a running server, and configuration rebuilt after an interface or configuration reload. A reloaded or newly created default object cannot reach the old UDP path.
 
 If UDP is requested without the opt-in, configuration fails with an error that names `allow_insecure_legacy_udp`. The default TCP configuration needs no new field.
+
+## Scope boundary: low-level constructors
+
+The default-disable guarantee covers the product configuration (`protocol/mieru`) and the SDK product entrypoints (`apis/client`, `apis/server`, and `protocol.Mux`).
+
+`pkg/protocol` also exports low-level underlay constructors, notably `NewPacketUnderlay`. It is an implementation building block called by `Mux` (which applies the gate above); its own comment says it is only used by the proxy client. It is not an SDK client API, is not documented or tested as a supported product entrypoint, and has no direct consumer in this repository. **If called directly it bypasses the Mux opt-in and creates a UDP socket that uses the legacy shared-nonce packet path.** Do not use it for default-safe UDP and do not treat direct calls as covered by this guarantee. A supported embedding must use `apis/client` / `apis/server` or `protocol.Mux` with the documented opt-in; a future cleanup should make this raw constructor unexported or require an explicit opt-in parameter in a new SDK revision.
 
 ## Explicit insecure legacy opt-in
 

@@ -423,7 +423,7 @@ Go 与 Chromium 之间的异步读写也有独立的回收规则。发起取消�
 
 ### Mieru 与双栈拨号
 
-Mieru SDK 管理协议和会话，已验证的 TCP 传输保持可用；旧 UDP 传输默认禁用，`transport: "udp"` / `"both"` 及包含 UDP 的 fallback 默认被拒绝，SDK 层同样默认禁用。只有显式设置 `allow_insecure_legacy_udp: true` 才会重新启用仍有已知密码学风险的旧 UDP 协议，且不能当作安全 UDP 使用；新的安全 UDP 协议尚未完成。详见 [Mieru UDP 传输安全合同](docs/fork/mieru-udp-carrier-safety.zh.md)。
+Mieru SDK 管理协议和会话，已验证的 TCP 传输保持可用；旧 UDP 传输默认禁用，`transport: "udp"` / `"both"` 及包含 UDP 的 fallback 默认被拒绝，SDK 的 `apis/client` / `apis/server` / `protocol.Mux` 入口同样默认禁用（低层导出的 `NewPacketUnderlay` 直接调用绕过门控，不属于此保证）。只有显式设置 `allow_insecure_legacy_udp: true` 才会重新启用仍有已知密码学风险的旧 UDP 协议，且不能当作安全 UDP 使用；新的安全 UDP 协议尚未完成。详见 [Mieru UDP 传输安全合同](docs/fork/mieru-udp-carrier-safety.zh.md)。
 
 Mieru SDK 的 TCP、UDP 套接字接入内核的 DNS、双栈拨号与路由。显式启用兼容开关后，节点同时提供两种传输时，出站可配置 TCP 为主、UDP 为备用。符合回退条件的故障会改变新会话的选择，冷却后由实际请求试探恢复。切换 Wi-Fi 后，上一张网络上的失败记录不会继续决定新连接的传输。
 
