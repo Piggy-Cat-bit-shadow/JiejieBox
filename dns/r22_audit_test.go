@@ -1,0 +1,52 @@
+package dns
+
+import (
+	"context"
+	"testing"
+
+	"github.com/sagernet/sing-box/adapter"
+
+	mDNS "github.com/miekg/dns"
+	"github.com/stretchr/testify/require"
+)
+
+// Round 22 audit: the name-wide NXDOMAIN cache is a second cache read path. An exact-cache hit
+// must pass the caller's response checker (the legacy address-limit policy), and a cached
+// NXDOMAIN that answers another QTYPE is still a cache hit. It used to return before the checker,
+// so a rule-set/address-limit policy change could be bypassed for the negative TTL by asking a
+// different record type for the same name.
+func TestR22CachedNXDomainRunsTheResponseChecker(t *testing.T) {
+	transport := &negativeTransport{respond: func(request *mDNS.Msg) *mDNS.Msg {
+		return nxdomainResponse(request, 300, 300)
+	}}
+	client := newNegativeClient(t, transport)
+
+	first, err := client.Exchange(context.Background(), transport, negativeQuery("ads.example.", mDNS.TypeA),
+		adapter.DNSQueryOptions{}, func(*mDNS.Msg) bool { return true })
+	require.NoError(t, err)
+	require.NotNil(t, first)
+	require.Equal(t, mDNS.RcodeNameError, first.Rcode)
+	require.EqualValues(t, 1, transport.count())
+
+	checked := 0
+	rejected, err := client.Exchange(context.Background(), transport, negativeQuery("ads.example.", mDNS.TypeAAAA),
+		adapter.DNSQueryOptions{}, func(*mDNS.Msg) bool {
+			checked++
+			return false
+		})
+	require.ErrorIs(t, err, ErrResponseRejectedCached,
+		"a name-wide NXDOMAIN hit is a cache hit and must obey the response checker")
+	require.Nil(t, rejected)
+	require.Equal(t, 1, checked, "the checker must actually run on the NXDOMAIN cache hit")
+	require.EqualValues(t, 1, transport.count(), "a rejected cache hit must not query upstream")
+
+	// The rejection is not an eviction: a caller whose checker accepts the same verdict still gets
+	// it locally, and without a second upstream query.
+	accepted, err := client.Exchange(context.Background(), transport, negativeQuery("ads.example.", mDNS.TypeAAAA),
+		adapter.DNSQueryOptions{}, func(*mDNS.Msg) bool { return true })
+	require.NoError(t, err)
+	require.NotNil(t, accepted)
+	require.Equal(t, mDNS.RcodeNameError, accepted.Rcode)
+	require.Equal(t, mDNS.TypeAAAA, accepted.Question[0].Qtype)
+	require.EqualValues(t, 1, transport.count())
+}

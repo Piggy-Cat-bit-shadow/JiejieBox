@@ -1020,8 +1020,17 @@ func (c *Client) beginExchange(ctx context.Context, transport adapter.DNSTranspo
 			// query rather than one per type. This sits after the exact lookup so a
 			// still-valid positive answer always wins.
 			if negative, hit := c.loadNXDomain(cacheKey, question, message.Id); hit {
-				logCachedResponse(c.logger, ctx, negative, int(computeTimeToLive(negative)))
 				operation.release()
+				// This is a cache hit even though the entry was written for another QTYPE.
+				// It must pass the same response checker as the exact cache: the checker
+				// carries the caller's address-limit policy and a rule set can change while
+				// the name-wide verdict is still live. A rejected hit is not an eviction;
+				// a caller whose checker accepts the verdict still finds it locally.
+				if responseChecker != nil && !responseChecker(negative) {
+					logRejectedResponse(c.logger, ctx, negative)
+					return nil, nil, exchangeDone, QuerySourceBlocked, false, ErrResponseRejectedCached
+				}
+				logCachedResponse(c.logger, ctx, negative, int(computeTimeToLive(negative)))
 				return operation, negative, exchangeDone, QuerySourceCacheNXDomain, waitedForShared, nil
 			}
 			if !loaded {
