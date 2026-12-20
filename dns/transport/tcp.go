@@ -163,17 +163,22 @@ func ReadMessage(reader io.Reader) (*mDNS.Msg, error) {
 }
 
 func WriteMessage(writer io.Writer, messageId uint16, message *mDNS.Msg) error {
-	requestLen := message.Len()
-	buffer := buf.NewSize(3 + requestLen)
-	defer buffer.Release()
-	common.Must(binary.Write(buffer, binary.BigEndian, uint16(requestLen)))
 	exMessage := message.Copy()
 	exMessage.Id = messageId
 	exMessage.Compress = true
+	// PackBuffer needs room for the UNCOMPRESSED form plus one byte even when compression makes
+	// the result shorter; it allocates a different slice if that room is missing, which would
+	// leave this buffer zeroed. Reserve for the uncompressed length, pack, then write the ACTUAL
+	// compressed length into the prefix. Using the uncompressed length as the prefix made the
+	// receiver wait for bytes a compressed response never writes.
+	buffer := buf.NewSize(3 + message.Len())
+	defer buffer.Release()
+	common.Must(binary.Write(buffer, binary.BigEndian, uint16(0)))
 	rawMessage, err := exMessage.PackBuffer(buffer.FreeBytes())
 	if err != nil {
 		return err
 	}
+	binary.BigEndian.PutUint16(buffer.Bytes()[:2], uint16(len(rawMessage)))
 	buffer.Truncate(2 + len(rawMessage))
 	return common.Error(writer.Write(buffer.Bytes()))
 }
