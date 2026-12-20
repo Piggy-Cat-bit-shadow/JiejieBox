@@ -132,7 +132,7 @@
       "slug": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
       "policy": "update",
-      "note": "Single product branch since the 2026-10-28 convergence. 2026-12-20 r11 consumes the audited client commit 173e36a7d8b560a6f3542993d35df22485bacb7f: unified VPNStatus/VPNEndpointStatus/VPNAuthChallenge FFI bindings for the pinned libbox AAR, legacy OpenConnect/OpenVPN view-model compatibility, and six focused JVM contract tests. libbox.lock and the pinned AAR bytes are unchanged from 2f21036682."
+      "note": "Single product branch since the 2026-10-28 convergence. 2026-12-20 r11 consumes audited Android client main d92f7f7f98b1d3c03201b72860d2ad502031f953 (API3 and subscription-generation parity candidate): unified VPNStatus/VPNEndpointStatus/VPNAuthChallenge FFI bindings, generation-fenced VPN status subscriptions, and status publication under the subscription generation lock with constructor closeSession cleanup. libbox.lock and the pinned AAR bytes are unchanged from 2f21036682."
     },
     {
       "path": "clients/desktop",

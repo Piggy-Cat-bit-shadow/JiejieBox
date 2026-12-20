@@ -2970,12 +2970,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "2f210366822b4766d21b4af4aaf58cf81739e6ae",
-      "pin": "173e36a7d8b5",
-      "relation": "ahead",
+      "tip": "d92f7f7f98b1d3c03201b72860d2ad502031f953",
+      "pin": "d92f7f7f98b1",
+      "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-20",
-      "note": "2026-12-20 r11 consumes audited Android client commit 173e36a7d8b560a6f3542993d35df22485bacb7f (unified VPN status FFI bindings, libbox.lock/AAR unchanged from 2f21036682). The observed remote main tip remains 2f210366822b4766d21b4af4aaf58cf81739e6ae, so the locked pin is one commit ahead until the client commit is pushed."
+      "note": "2026-12-20 r11 consumes audited Android client main d92f7f7f98b1d3c03201b72860d2ad502031f953 (API3/subscription-generation parity: generation-fenced VPN status subscriptions, atomic publication under the generation lock, constructor closeSession cleanup; libbox.lock/AAR unchanged from 2f21036682). Remote main reads back d92f7f7f98b1d3c03201b72860d2ad502031f953: identical."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
