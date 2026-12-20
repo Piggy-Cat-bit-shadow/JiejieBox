@@ -240,13 +240,29 @@ func (c *CacheFile) start() error {
 	err = db.Batch(func(tx *bbolt.Tx) error {
 		return tx.ForEach(func(name []byte, b *bbolt.Bucket) error {
 			if name[0] == 0 {
-				return b.ForEachBucket(func(k []byte) error {
-					bucketName := string(k)
-					if !common.Contains(bucketNameList, bucketName) {
-						_ = b.DeleteBucket(name)
+				// This is a cache_id namespace (\x00 + id): its known buckets live one
+				// level down. Delete a stale INNER bucket by its own key, and collect the
+				// names first because deleting through the cursor being iterated can skip
+				// the next entry. The old b.DeleteBucket(name) passed the outer namespace
+				// key, which matches nothing here and silently left every stale bucket
+				// (and all its rows) in the file forever.
+				var staleBuckets [][]byte
+				err := b.ForEachBucket(func(k []byte) error {
+					if !common.Contains(bucketNameList, string(k)) {
+						staleBuckets = append(staleBuckets, append([]byte(nil), k...))
 					}
 					return nil
 				})
+				if err != nil {
+					return err
+				}
+				for _, bucketName := range staleBuckets {
+					err = b.DeleteBucket(bucketName)
+					if err != nil {
+						return err
+					}
+				}
+				return nil
 			} else {
 				bucketName := string(name)
 				if !(common.Contains(bucketNameList, bucketName) || strings.HasPrefix(bucketName, fakeipBucketPrefix)) {
