@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+﻿#!/usr/bin/env bash
 #
 # libbox binding gate for the sing-ffi era.
 #
@@ -57,7 +57,7 @@ CONTRACT_CHECK="$script_dir/libbox-ffi-contract.py"
 # The client revisions this gate was verified against. The superproject gitlinks must resolve to
 # these. A checkout of either client at another revision has not been shown to carry the sing-ffi
 # bindings (Frameworks/Libbox on Apple, the new Kotlin API on Android).
-VERIFIED_ANDROID_SHA="d4a3e4f62760ff7d035f1fd36c6416dbd304ffc6"
+VERIFIED_ANDROID_SHA="667ccd0df11c72591157492ad4a810877847524d"
 VERIFIED_APPLE_SHA="c36c4cba59af3de9f8b724ac3449854a79a5cdfc"
 
 client_root=""
