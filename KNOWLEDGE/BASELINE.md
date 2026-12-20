@@ -16,7 +16,7 @@
 
 | 模块 | pin | 说明 |
 |---|---|---|
-| `github.com/sagernet/sing` | `4a7cce884031` | 2026-12-20 round9/10 审计依赖消费：pin `v0.9.6-0.20261220104919-4a7cce884031`（含 F01 FQDN/preconnect/CopySession 代际与预算修复）；正式CI/设备分面另见专项台账 |
+| `github.com/sagernet/sing` | `0b4022f6d57f` | 2026-12-21 round23 三支合并后消费：pin `v0.9.6-0.20261220165743-0b4022f6d57f`（buf/protocol/control 三支独立 PASS，merge head；含 short-buffer 释放、dialer conn+err 归属、IPv6 zone 归一修复）；正式CI/设备分面另见专项台账 |
 | `github.com/sagernet/sing-tun` | `f5b9c5aaee9e` | 2026-12-20 round9/10 审计依赖消费：pin `v0.9.7-0.20261220104754-f5b9c5aaee9e`（含 A01–A10 及 B01–B07 scoped 修复；B08/物理平台分面开放） |
 | `github.com/sagernet/sing-quic` | `a3d8bd34599c` | 2026-12-21 round23 独立复核 PASS：pin `v0.7.2-0.20261220161008-a3d8bd34599c`（UDP session cleanup、closed-state drain/release、defrag cleanup、read-deadline reset 修复） |
 | `github.com/sagernet/quic-go` | `f77466c599e8` | 2026-12-21 round23 独立复核 PASS：pin `v0.61.1-0.20261220164225-f77466c599e8`（frameSorter gap-limit/pooled StreamFrame ownership 修正） |
