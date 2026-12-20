@@ -187,7 +187,7 @@ func (d *DefaultDialer) listenSerialInterfacePacket(ctx context.Context, listene
 	for _, primaryInterface := range primaryInterfaces {
 		perNetListener := listener
 		if defaultInterface == nil || primaryInterface.Index != defaultInterface.Index {
-			perNetListener.Control = control.Append(perNetListener.Control, control.BindToInterface(nil, primaryInterface.Name, primaryInterface.Index))
+			perNetListener.Control = control.Append(perNetListener.Control, dialBindToInterface(nil, primaryInterface.Name, primaryInterface.Index))
 		}
 		conn, err := perNetListener.ListenPacket(ctx, network, addr)
 		if err == nil {
@@ -198,7 +198,7 @@ func (d *DefaultDialer) listenSerialInterfacePacket(ctx context.Context, listene
 	for _, fallbackInterface := range fallbackInterfaces {
 		perNetListener := listener
 		if defaultInterface == nil || fallbackInterface.Index != defaultInterface.Index {
-			perNetListener.Control = control.Append(perNetListener.Control, control.BindToInterface(nil, fallbackInterface.Name, fallbackInterface.Index))
+			perNetListener.Control = control.Append(perNetListener.Control, dialBindToInterface(nil, fallbackInterface.Name, fallbackInterface.Index))
 		}
 		conn, err := perNetListener.ListenPacket(ctx, network, addr)
 		if err == nil {
@@ -214,6 +214,11 @@ func (d *DefaultDialer) listenSerialInterfacePacket(ctx context.Context, listene
 // implementation.
 var icmpBindToInterface = control.BindToInterface0
 
+// dialBindToInterface is the TCP/UDP attempt's socket-control step. Like
+// icmpBindToInterface it is a variable so a test can inject a bind failure
+// without depending on the host's interface names or privileges.
+var dialBindToInterface = control.BindToInterface
+
 // dialInterface dials one interface-bound attempt.
 //
 // It carries upstream's link-local fix (758708747aa): a link-scoped destination with no zone is
@@ -222,7 +227,7 @@ var icmpBindToInterface = control.BindToInterface0
 // function knows which interface the attempt is bound to.
 func dialInterface(ctx context.Context, dialer net.Dialer, network string, destination M.Socksaddr, iif adapter.NetworkInterface, defaultInterface *control.Interface) (net.Conn, error) {
 	if defaultInterface == nil || iif.Index != defaultInterface.Index {
-		dialer.Control = control.Append(dialer.Control, control.BindToInterface(nil, iif.Name, iif.Index))
+		dialer.Control = control.Append(dialer.Control, dialBindToInterface(nil, iif.Name, iif.Index))
 	}
 	if destination.Addr.Zone() == "" && isLinkScoped(destination.Addr) {
 		destination.Addr = destination.Addr.WithZone(strconv.Itoa(iif.Index))

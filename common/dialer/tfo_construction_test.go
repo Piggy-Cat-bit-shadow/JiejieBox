@@ -47,6 +47,9 @@ var productionTFOConstructors = []string{
 // fixtureTFOConstructors are the test files allowed to build a tfo.Dialer.
 var fixtureTFOConstructors = []string{
 	"common/dialer/netns_device_linux_test.go",
+	// Disables TFO so the strategy-publication race test only exercises the
+	// socket-control EPERM fallback, not TFO's own dial path.
+	"common/dialer/round23_strategy_race_test.go",
 }
 
 // moduleRootFromThisFile walks up from this source file to the directory holding go.mod. It uses the
