@@ -106,15 +106,20 @@ func TestAuditR26HTTP3TunnelAcceptsAnyValid2xxStatus(t *testing.T) {
 	_ = tunnel.Close()
 }
 
-func TestAuditR26HTTP3TunnelStillRejectsCapsuleForbidden204(t *testing.T) {
-	address := startAuditR26H3StatusServer(t, http.StatusNoContent)
-	client := auditR26H3Client(t, address)
+func TestAuditR26HTTP3TunnelRejectsCapsuleForbiddenStatuses(t *testing.T) {
+	for _, status := range []int{http.StatusNoContent, http.StatusResetContent, http.StatusPartialContent} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			address := startAuditR26H3StatusServer(t, status)
+			client := auditR26H3Client(t, address)
 
-	tunnel, _, err := client.OpenTunnelWithInfo(context.Background(), "connect-ip", "/")
-	if tunnel != nil {
-		_ = tunnel.Close()
+			tunnel, _, err := client.OpenTunnelWithInfo(context.Background(), "connect-ip", "/")
+			if tunnel != nil {
+				_ = tunnel.Close()
+			}
+			require.Error(t, err,
+				"RFC 9297 section 3.2: 204/205/206 MUST NOT be sent with Capsule Protocol and the receiver MUST treat it as malformed")
+		})
 	}
-	require.Error(t, err, "RFC 9297 section 3.2 forbids 204 on a Capsule Protocol response")
 }
 
 func TestAuditR26HTTP2TunnelAcceptsNon200SuccessfulStatus(t *testing.T) {
@@ -137,4 +142,92 @@ func TestAuditR26HTTP2TunnelAcceptsNon200SuccessfulStatus(t *testing.T) {
 	require.Equal(t, TunnelTransportHTTP2, transport)
 	require.NotNil(t, tunnel)
 	_ = tunnel.Close()
+}
+
+// TestAuditR26HTTP2OrdinaryConnectAcceptsAll2xx separates the ordinary HTTP
+// CONNECT contract from a Capsule Protocol response. RFC 9110 section 9.3.6 makes
+// every 2xx a tunnel-establishing response. The same roundTripHTTP2 function is
+// used for both; 204/205/206 must not be rejected there before an extended
+// CONNECT selects the stricter Capsule rule.
+func TestAuditR26HTTP2OrdinaryConnectAcceptsAll2xx(t *testing.T) {
+	for _, status := range []int{http.StatusNonAuthoritativeInfo, http.StatusNoContent, http.StatusResetContent, http.StatusPartialContent, http.StatusIMUsed} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			config := testTLSConfig(t)
+			sawProtocol := make(chan bool, 1)
+			_, address := startXnetTunnelServer(t, "127.0.0.1:0", config,
+				func(writer http.ResponseWriter, request *http.Request) {
+					sawProtocol <- request.Header.Get(":protocol") != ""
+					writer.WriteHeader(status)
+					if flusher, ok := writer.(http.Flusher); ok {
+						flusher.Flush()
+					}
+					<-request.Context().Done()
+				})
+			client := newConnectClientTo(t, address, nil)
+
+			tunnel, err := client.DialContext(context.Background(), "tcp", testDestination())
+			require.NoError(t, err,
+				"RFC 9110 section 9.3.6 accepts every 2xx for ordinary CONNECT; the Capsule restriction is not universal")
+			require.NotNil(t, tunnel)
+			_ = tunnel.Close()
+			require.False(t, <-sawProtocol, "this is an ordinary TCP CONNECT without :protocol")
+		})
+	}
+}
+
+func TestAuditR26HTTP2TunnelRejectsCapsuleForbiddenStatuses(t *testing.T) {
+	for _, status := range []int{http.StatusNoContent, http.StatusResetContent, http.StatusPartialContent} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			config := testTLSConfig(t)
+			_, address := startXnetTunnelServer(t, "127.0.0.1:0", config,
+				func(writer http.ResponseWriter, request *http.Request) {
+					writer.Header().Set("Capsule-Protocol", "?1")
+					writer.WriteHeader(status)
+					if flusher, ok := writer.(http.Flusher); ok {
+						flusher.Flush()
+					}
+					<-request.Context().Done()
+				})
+			client := newConnectClientTo(t, address, http.Header{":protocol": []string{"connect-ip"}})
+
+			tunnel, _, err := client.OpenTunnelWithInfo(context.Background(), "connect-ip", "/")
+			if tunnel != nil {
+				_ = tunnel.Close()
+			}
+			require.Error(t, err,
+				"extended-CONNECT MASQUE uses the Capsule Protocol, whose RFC 9297 section 3.2 receiver rule rejects 204/205/206")
+		})
+	}
+}
+
+// TestAuditR26HTTP3RawTransportObservesCapsuleForbiddenStatuses records a
+// compatibility boundary, not an RFC universal: quic-go's real HTTP/3 transport
+// can return 204/206/205 responses for an extended CONNECT. Our MASQUE wrapper
+// rejects them only after receiving that response, because RFC 9297 section 3.2
+// makes them malformed for Capsule Protocol. Reference clients commonly accept
+// the whole 2xx range, so a peer relying on those statuses is outside this
+// client's strict RFC boundary rather than evidence that the HTTP/3 transport
+// could not establish the response.
+func TestAuditR26HTTP3RawTransportObservesCapsuleForbiddenStatuses(t *testing.T) {
+	for _, status := range []int{http.StatusNoContent, http.StatusResetContent, http.StatusPartialContent} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			address := startAuditR26H3StatusServer(t, status)
+			// This probe only needs the extended-CONNECT response; datagram
+			// negotiation is orthogonal and the dial helper's QUIC config does
+			// not enable it.
+			clientTransport := &http3.Transport{}
+			defer clientTransport.Close()
+			clientConn := dialH3ClientWithTransport(t, clientTransport, address)
+			request, err := http.NewRequestWithContext(context.Background(), http.MethodConnect, "https://example.test/", nil)
+			require.NoError(t, err)
+			request.Host = "example.test"
+			request.Proto = "connect-ip"
+			request.Header.Set("Capsule-Protocol", "?1")
+
+			response, err := clientConn.RoundTrip(request)
+			require.NoError(t, err, "the raw HTTP/3 transport received the successfully established response")
+			require.Equal(t, status, response.StatusCode)
+			_ = response.Body.Close()
+		})
+	}
 }
