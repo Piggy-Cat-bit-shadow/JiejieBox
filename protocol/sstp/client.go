@@ -84,7 +84,7 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 	if err != nil {
 		return nil, E.Cause(err, "eap_tls")
 	}
-	identity := endpoint.NewAdapterWithDialerOptions(C.TypeSSTPClient, tag, []string{N.NetworkTCP, N.NetworkUDP, N.NetworkICMP}, options.DialerOptions)
+	identity := endpoint.NewAdapterWithDialerOptions(C.TypeSSTPClient, tag, []string{N.NetworkTCP, N.NetworkUDP, N.NetworkICMP}, options.DialerOptions, options.ServerIsDomain())
 	c := &ClientEndpoint{
 		server:   options.Server,
 		onDemand: options.OnDemand,
