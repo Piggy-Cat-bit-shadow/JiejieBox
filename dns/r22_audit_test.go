@@ -2,6 +2,7 @@ package dns
 
 import (
 	"context"
+	"net"
 	"testing"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -49,4 +50,30 @@ func TestR22CachedNXDomainRunsTheResponseChecker(t *testing.T) {
 	require.Equal(t, mDNS.RcodeNameError, accepted.Rcode)
 	require.Equal(t, mDNS.TypeAAAA, accepted.Question[0].Qtype)
 	require.EqualValues(t, 1, transport.count())
+}
+
+// Round 22 audit: the exported FixedResponseTXT/FixedResponseMX helpers set TypeA in the RR header.
+// Packing then writes a TXT/MX RDATA under an A type, so a caller that uses this public helper
+// cannot send the record it asked for (and unpacking interprets it as the wrong RR). There is no
+// production caller in this repository today, but the exported helper contract is still wrong.
+func TestR22FixedResponseTXTAndMXCarryTheirOwnType(t *testing.T) {
+	txtQuestion := mDNS.Question{Name: "txt.example.", Qtype: mDNS.TypeTXT, Qclass: mDNS.ClassINET}
+	txt := FixedResponseTXT(7, txtQuestion, []string{"hello"}, 60)
+	require.Len(t, txt.Answer, 1)
+	require.Equal(t, mDNS.TypeTXT, txt.Answer[0].Header().Rrtype)
+	packed, err := txt.Pack()
+	require.NoError(t, err)
+	var decodedTXT mDNS.Msg
+	require.NoError(t, decodedTXT.Unpack(packed))
+	require.IsType(t, &mDNS.TXT{}, decodedTXT.Answer[0], "a packed TXT helper response must unpack as TXT")
+
+	mxQuestion := mDNS.Question{Name: "mx.example.", Qtype: mDNS.TypeMX, Qclass: mDNS.ClassINET}
+	mx := FixedResponseMX(9, mxQuestion, []*net.MX{{Pref: 10, Host: "mail.example."}}, 60)
+	require.Len(t, mx.Answer, 1)
+	require.Equal(t, mDNS.TypeMX, mx.Answer[0].Header().Rrtype)
+	packed, err = mx.Pack()
+	require.NoError(t, err)
+	var decodedMX mDNS.Msg
+	require.NoError(t, decodedMX.Unpack(packed))
+	require.IsType(t, &mDNS.MX{}, decodedMX.Answer[0], "a packed MX helper response must unpack as MX")
 }

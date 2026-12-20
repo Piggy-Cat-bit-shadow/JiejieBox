@@ -2228,7 +2228,7 @@ func FixedResponseTXT(id uint16, question dns.Question, records []string, timeTo
 			&dns.TXT{
 				Hdr: dns.RR_Header{
 					Name:   question.Name,
-					Rrtype: dns.TypeA,
+					Rrtype: dns.TypeTXT,
 					Class:  dns.ClassINET,
 					Ttl:    timeToLive,
 				},
@@ -2255,7 +2255,7 @@ func FixedResponseMX(id uint16, question dns.Question, records []*net.MX, timeTo
 		response.Answer = append(response.Answer, &dns.MX{
 			Hdr: dns.RR_Header{
 				Name:   question.Name,
-				Rrtype: dns.TypeA,
+				Rrtype: dns.TypeMX,
 				Class:  dns.ClassINET,
 				Ttl:    timeToLive,
 			},
