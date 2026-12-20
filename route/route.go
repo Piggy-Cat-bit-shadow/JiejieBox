@@ -566,7 +566,7 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
 	if metadata.FakeIP {
 		fakeIPConn := newFakeIPNATPacketConn(bufio.NewNetPacketConn(conn), metadata.OriginDestination, metadata.Destination)
 		if packetGuard != nil {
-			fakeIPConn.setFakeIPReadOriginObserver(packetGuard.LastReadFakeIPOrigin)
+			fakeIPConn.setReadOriginalDestinationObserver(packetGuard.LastReadOriginalDestination)
 		}
 		conn = fakeIPConn
 	}

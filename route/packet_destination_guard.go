@@ -88,6 +88,12 @@ type packetDestinationGuard struct {
 	// The outer FakeIP reply NAT asks for it so that a reply from the pinned
 	// address is mapped back to the placeholder the app actually addressed.
 	lastFakeIPOrigin netip.Addr
+	// lastReadOriginalDestination is the app-facing destination of the most
+	// recent successful ReadPacket, before the guard translated it (for
+	// example FakeIP A -> pinned concrete X, or a literal IP unchanged). The
+	// outer FakeIP NAT builds its per-endpoint return attribution from this
+	// exact original request identity.
+	lastReadOriginalDestination M.Socksaddr
 }
 
 type packetDestinationGuardStamp struct {
@@ -387,6 +393,17 @@ func (g *packetDestinationGuard) LastReadFakeIPOrigin() (netip.Addr, bool) {
 		return g.lastFakeIPOrigin, true
 	}
 	return netip.Addr{}, false
+}
+
+// LastReadOriginalDestination reports the destination the application actually
+// addressed for the most recent successful ReadPacket. The FakeIP NAT uses the
+// pair (actual authorised endpoint returned by ReadPacket, this original) to
+// attribute replies per endpoint instead of guessing from the session origin.
+func (g *packetDestinationGuard) LastReadOriginalDestination() (M.Socksaddr, bool) {
+	if g.lastReadOriginalDestination.IsValid() {
+		return g.lastReadOriginalDestination, true
+	}
+	return M.Socksaddr{}, false
 }
 
 func (g *packetDestinationGuard) authorize(destination M.Socksaddr, payload ...[]byte) (M.Socksaddr, bool) {
@@ -722,10 +739,27 @@ func (g *packetDestinationGuard) compareSessionOutbound(selected adapter.Outboun
 		return E.New("packet destination ", metadata.Destination,
 			" resolves to a different outbound chain than the session")
 	}
+	if len(g.sessionChainObjects) != len(chain) {
+		return E.New("packet destination ", metadata.Destination,
+			" has no recorded outbound generation identity for the session chain")
+	}
 	for index, outbound := range chain {
 		if outbound.Tag() != g.sessionChainTags[index] {
 			return E.New("packet destination ", metadata.Destination,
 				" resolves to a different outbound chain member than the session")
+		}
+		// A live packet session is pinned to the outbound GENERATION that
+		// created its handler, not just to tag strings. A provider may publish
+		// a new object under the same tag; that object is a different
+		// generation and cannot serve this session. Refusing it keeps a new
+		// per-datagram destination from expanding the authority of the old
+		// already-established outbound. New sessions resolve and use the new
+		// generation; an existing session does not silently retarget.
+		if g.sessionChainObjects[index] != outbound {
+			return E.New("packet destination ", metadata.Destination,
+				" resolves to outbound ", outbound.Tag(), " generation ",
+				packetGuardObjectPointer(outbound), " but the session is fixed to generation ",
+				packetGuardObjectPointer(g.sessionChainObjects[index]))
 		}
 	}
 	return nil
@@ -821,6 +855,7 @@ func (g *packetDestinationGuard) ReadPacket(buffer *buf.Buffer) (M.Socksaddr, er
 		}
 		authorizedDestination, permitted := g.authorize(destination, buffer.Bytes())
 		if permitted {
+			g.lastReadOriginalDestination = destination
 			return authorizedDestination, nil
 		}
 		// The datagram is dropped: reset the buffer so the next read starts

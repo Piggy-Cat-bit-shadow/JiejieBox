@@ -102,7 +102,18 @@ func (o *guardEchoUDPOutbound) NewPacketConnection(_ context.Context, conn N.Pac
 			packet.Release()
 			return
 		}
-		socket, dialErr := net.DialUDP("udp4", nil, o.wireTarget)
+		target := o.wireTarget
+		if destination.IsIP() {
+			target = &net.UDPAddr{
+				IP:   net.IP(destination.Addr.AsSlice()),
+				Port: int(destination.Port),
+			}
+		}
+		if target == nil {
+			packet.Release()
+			continue
+		}
+		socket, dialErr := net.DialUDP("udp4", nil, target)
 		if dialErr != nil {
 			packet.Release()
 			continue
