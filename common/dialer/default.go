@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"slices"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -71,10 +72,15 @@ type DefaultDialer struct {
 	network networkObserver
 	// powerManager, outboundManager and dnsTransportManager are attribution sources for the power
 	// report; none of them is consulted for a decision.
-	powerManager           *powerreport.Manager
-	outboundManager        adapter.OutboundManager
-	dnsTransportManager    adapter.DNSTransportManager
-	networkStrategy        *C.NetworkStrategy
+	powerManager        *powerreport.Manager
+	outboundManager     adapter.OutboundManager
+	dnsTransportManager adapter.DNSTransportManager
+	networkStrategy     *C.NetworkStrategy
+	// strategyAccess publishes the legacy-xiaomi EPERM degradation
+	// (networkStrategy=nil) to every dial entry. The write replaces the
+	// pointer while TCP/UDP/ICMP paths read it during dispatch; the mutex is
+	// the happens-before edge, not just a race-detector silencer.
+	strategyAccess         sync.RWMutex
 	defaultNetworkStrategy bool
 	networkType            []C.InterfaceType
 	fallbackNetworkType    []C.InterfaceType
@@ -366,6 +372,18 @@ func setMarkWrapper(networkManager adapter.NetworkManager, mark uint32, isDefaul
 	}
 }
 
+func (d *DefaultDialer) currentNetworkStrategy() *C.NetworkStrategy {
+	d.strategyAccess.RLock()
+	defer d.strategyAccess.RUnlock()
+	return d.networkStrategy
+}
+
+func (d *DefaultDialer) degradeNetworkStrategy() {
+	d.strategyAccess.Lock()
+	d.networkStrategy = nil
+	d.strategyAccess.Unlock()
+}
+
 func (d *DefaultDialer) DialContext(ctx context.Context, network string, address M.Socksaddr) (net.Conn, error) {
 	address = canonicalDialSocksaddr(address)
 	if !address.IsValid() {
@@ -427,7 +445,8 @@ func (d *DefaultDialer) DialContext(ctx context.Context, network string, address
 	if refusal := localFamily.hardUndialableError(address.Addr); refusal != nil {
 		return nil, refusal
 	}
-	if d.networkStrategy == nil {
+	strategy := d.currentNetworkStrategy()
+	if strategy == nil {
 		if d.netns == "" && address.Addr.Zone() == "" && isLinkScoped(address.Addr) {
 			if d.bindInterface != "" {
 				address.Addr = address.Addr.WithZone(d.bindInterface)
@@ -462,7 +481,7 @@ func (d *DefaultDialer) DialContext(ctx context.Context, network string, address
 		}
 		return d.stillCurrentEpoch(epochCurrent, tracked)
 	} else {
-		return d.dialParallelInterfaceEpoch(ctx, network, address, d.networkStrategy, d.networkType, d.fallbackNetworkType, d.networkFallbackDelay, epochCurrent)
+		return d.dialParallelInterfaceEpoch(ctx, network, address, strategy, d.networkType, d.fallbackNetworkType, d.networkFallbackDelay, epochCurrent)
 	}
 }
 
@@ -478,13 +497,16 @@ func isLinkScoped(addr netip.Addr) bool {
 // production dial through a network strategy arrives directly, and a connection it produced belongs
 // to the network it was dialled for just as much as one from DialContext.
 func (d *DefaultDialer) DialParallelInterface(ctx context.Context, network string, address M.Socksaddr, strategy *C.NetworkStrategy, interfaceType []C.InterfaceType, fallbackInterfaceType []C.InterfaceType, fallbackDelay time.Duration) (net.Conn, error) {
+	if strategy == nil {
+		strategy = d.currentNetworkStrategy()
+	}
 	return d.dialParallelInterfaceEpoch(ctx, network, address, strategy, interfaceType, fallbackInterfaceType, fallbackDelay, d.captureEpoch())
 }
 
 func (d *DefaultDialer) dialParallelInterfaceEpoch(ctx context.Context, network string, address M.Socksaddr, strategy *C.NetworkStrategy, interfaceType []C.InterfaceType, fallbackInterfaceType []C.InterfaceType, fallbackDelay time.Duration, epochCurrent func() bool) (net.Conn, error) {
 	address = canonicalDialSocksaddr(address)
 	if strategy == nil {
-		strategy = d.networkStrategy
+		strategy = d.currentNetworkStrategy()
 	}
 	if strategy == nil {
 		return d.DialContext(ctx, network, address)
@@ -518,7 +540,7 @@ func (d *DefaultDialer) dialParallelInterfaceEpoch(ctx context.Context, network 
 	if err != nil {
 		// bind interface failed on legacy xiaomi systems
 		if d.defaultNetworkStrategy && errors.Is(err, syscall.EPERM) {
-			d.networkStrategy = nil
+			d.degradeNetworkStrategy()
 			return d.DialContext(ctx, network, address)
 		} else {
 			return nil, err
@@ -556,7 +578,8 @@ func (d *DefaultDialer) ListenPacket(ctx context.Context, destination M.Socksadd
 			return nil, refusal
 		}
 	}
-	if d.networkStrategy == nil {
+	strategy := d.currentNetworkStrategy()
+	if strategy == nil {
 		packetConn, err := listener.ListenNetworkNamespace[net.PacketConn](ctx, d.netns, func() (net.PacketConn, error) {
 			listenConfig := d.udpListener
 			if d.autoDetectBindFunc != nil {
@@ -584,7 +607,7 @@ func (d *DefaultDialer) ListenPacket(ctx context.Context, destination M.Socksadd
 		// The SAME capture is threaded through, so the interface path gates and validates on one
 		// observation rather than taking a second one inside - which is what this call used to do, and
 		// what let the gate decide on a generation this operation never claimed.
-		return d.listenSerialInterfacePacketEpoch(ctx, destination, d.networkStrategy, d.networkType, d.fallbackNetworkType, d.networkFallbackDelay, localFamily)
+		return d.listenSerialInterfacePacketEpoch(ctx, destination, strategy, d.networkType, d.fallbackNetworkType, d.networkFallbackDelay, localFamily)
 	}
 }
 
@@ -641,10 +664,11 @@ func (d *DefaultDialer) DialerForICMPDestination(destination netip.Addr) net.Dia
 // system whose bind-interface syscall is denied, refusing every ICMP probe is worse than letting the
 // kernel choose. An explicitly configured strategy keeps the error.
 func (d *DefaultDialer) ICMPControl() control.Func {
-	if d.networkStrategy == nil || d.defaultNetworkStrategy && len(d.networkType) == 0 {
+	strategy := d.currentNetworkStrategy()
+	if strategy == nil || d.defaultNetworkStrategy && len(d.networkType) == 0 {
 		return d.dialer4.Control
 	}
-	interfaceControl := d.serialInterfaceControl(*d.networkStrategy, d.networkType, d.fallbackNetworkType)
+	interfaceControl := d.serialInterfaceControl(*strategy, d.networkType, d.fallbackNetworkType)
 	return control.Append(d.dialer4.Control, func(network, address string, conn syscall.RawConn) error {
 		err := interfaceControl(network, address, conn)
 		if d.defaultNetworkStrategy && errors.Is(err, syscall.EPERM) {
@@ -677,7 +701,7 @@ func (d *DefaultDialer) ListenSerialInterfacePacket(ctx context.Context, destina
 func (d *DefaultDialer) listenSerialInterfacePacketEpoch(ctx context.Context, destination M.Socksaddr, strategy *C.NetworkStrategy, interfaceType []C.InterfaceType, fallbackInterfaceType []C.InterfaceType, fallbackDelay time.Duration, localFamily localFamilyPolicy) (net.PacketConn, error) {
 	destination = canonicalDialSocksaddr(destination)
 	if strategy == nil {
-		strategy = d.networkStrategy
+		strategy = d.currentNetworkStrategy()
 	}
 	if strategy == nil {
 		return d.ListenPacket(ctx, destination)
@@ -740,7 +764,7 @@ func (d *DefaultDialer) listenSerialInterfacePacketEpoch(ctx context.Context, de
 	if err != nil {
 		// bind interface failed on legacy xiaomi systems
 		if d.defaultNetworkStrategy && errors.Is(err, syscall.EPERM) {
-			d.networkStrategy = nil
+			d.degradeNetworkStrategy()
 			return d.ListenPacket(ctx, destination)
 		} else {
 			return nil, err
