@@ -6,7 +6,7 @@
     },
     {
       "path": "clients/android",
-      "pinned": "d92f7f7f98b1d3c03201b72860d2ad502031f953"
+      "pinned": "0e5cb6ba01ee9b786448cf6201a75b98db9cef7f"
     },
     {
       "path": "clients/desktop",
@@ -118,7 +118,7 @@
     {
       "parent": "clients/desktop",
       "path": "dashboard",
-      "pinned": "3b6d4eea410bd21edf619fdf0a6a6db79ae8de49"
+      "pinned": null
     }
   ],
   "release_version": "0.1.65",
