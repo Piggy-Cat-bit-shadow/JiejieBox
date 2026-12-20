@@ -15,10 +15,10 @@ import (
 // race already retried by routeConnection.
 type packetHandoffLeaseManager struct {
 	*stubOutboundManager
-	old       *f2Outbound
+	old         *f2Outbound
 	replacement *f2Outbound
-	mu        sync.Mutex
-	refused   bool
+	mu          sync.Mutex
+	refused     bool
 }
 
 func (m *packetHandoffLeaseManager) AcquireOutbound(object adapter.Outbound) (func(), bool) {
