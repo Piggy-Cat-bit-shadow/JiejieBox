@@ -14,10 +14,12 @@ import (
 // released when it is retired and its last exchange (including draining the
 // POST response body) has finished.
 type packetUploadClient struct {
-	release  *xmuxRelease
-	original bool
-	inflight int
-	retired  bool
+	release           *xmuxRelease
+	original          bool
+	inflight          int
+	retired           bool
+	generationStart   uint64
+	generationPending bool
 }
 
 // reserveUploadRequest selects the pooled client for one POST and reserves its
@@ -41,7 +43,7 @@ func (u *packetUplink) reserveUploadRequest(request *http.Request) (*packetUploa
 		u.uploadClients[u.uploadCurrent] = struct{}{}
 	}
 	state := u.uploadCurrent
-	if state.release.reserveUploadRequest(timeNow()) {
+	if !state.retired && state.release.reserveUploadRequest(timeNow()) {
 		state.inflight++
 		release := state.release
 		u.uploadMu.Unlock()
@@ -78,34 +80,54 @@ func (u *packetUplink) reserveUploadRequest(request *http.Request) (*packetUploa
 // built on an old pool merely because no new logical dial has arrived yet.
 func (u *packetUplink) acquireUploadClientLocked(ctx context.Context) (*packetUploadClient, error) {
 	client := u.conn.client
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// preparedGeneration is deliberately NOT acknowledged here. Merely taking a
+	// pooled client is not evidence that the new path carried a request; an
+	// Advance/Reset between this acquire and the first POST must leave the pool
+	// stale. confirmUploadGeneration records it only after that POST receives
+	// an HTTP response, and compares against this token so a moved epoch fails.
+	startGeneration := client.prepareGeneration()
 	for {
-		if err := ctx.Err(); err != nil {
+		selected, err := client.xmux.getContext(ctx)
+		if err != nil {
 			return nil, err
 		}
-		startGeneration := client.prepareGeneration()
-		var release *xmuxRelease
-		for {
-			selected, err := client.xmux.getContext(ctx)
-			if err != nil {
+		if selected.acquireUsage() {
+			release := newXmuxRelease(selected)
+			if err = ctx.Err(); err != nil {
+				// The wait ended at the same edge as cancellation. Return the
+				// usage slot before surfacing the context error: a canceled
+				// rotation must not leave a lease behind or start a POST.
+				release.release()
 				return nil, err
 			}
-			if selected.acquireUsage() {
-				release = newXmuxRelease(selected)
-				break
+			state := &packetUploadClient{
+				release:           release,
+				generationStart:   startGeneration,
+				generationPending: true,
 			}
-			client.xmux.discardRetired(selected)
+			u.uploadClients[state] = struct{}{}
+			return state, nil
 		}
-		if !client.acknowledgeGenerationIfCurrent(startGeneration) {
-			release.release()
-			// The network moved while the replacement was being acquired. Retry
-			// from prepareGeneration so the next one is opened on the current
-			// path rather than published as current with old-generation evidence.
-			continue
-		}
-		state := &packetUploadClient{release: release}
-		u.uploadClients[state] = struct{}{}
-		return state, nil
+		client.xmux.discardRetired(selected)
 	}
+}
+
+// confirmUploadGeneration acknowledges the epoch a replacement client was
+// acquired for only after an HTTP response proves a request traversed it. If
+// the network moved in the meantime the token no longer matches: the state is
+// retired so the next POST selects again from the current generation.
+func (u *packetUplink) confirmUploadGeneration(state *packetUploadClient) {
+	u.uploadMu.Lock()
+	if state != nil && state.generationPending {
+		state.generationPending = false
+		if !u.conn.client.acknowledgeGenerationIfCurrent(state.generationStart) {
+			u.retireUploadStateLocked(state)
+		}
+	}
+	u.uploadMu.Unlock()
 }
 
 // finishUploadRequest releases one POST's hold on its upload client. The hold

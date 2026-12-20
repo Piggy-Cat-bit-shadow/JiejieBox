@@ -55,10 +55,11 @@ func (r *failingBodyReader) Close() error { return nil }
 // # Why the assertion is on the breaker and not on the returned error alone
 //
 // The error surfacing is only half the contract. The consequence that made this worth fixing is
-// that the connection stopped being backed off, and a test that only checked "Write eventually
-// failed" would pass against the defect as long as the post failure was reported some other way.
-// So this asserts BOTH: the write path reports the drain failure, and the failure streak is NOT
-// reset.
+// that a body dying after its 200 headers was not counted as a failure of the connection that
+// carried the POST; a test that only checked "Write eventually failed" would pass against the
+// defect as long as the post failure was reported some other way. So this asserts BOTH: the write
+// path reports the drain failure, and the actual client's failure streak advances instead of being
+// reset (the latter was the original "recorded as genuine data flow" defect).
 func TestUplinkStalledResponseBodyIsNotGenuineDataFlow(t *testing.T) {
 	t.Parallel()
 
@@ -106,10 +107,10 @@ func TestUplinkStalledResponseBodyIsNotGenuineDataFlow(t *testing.T) {
 		t.Fatalf("the write path reported %v, want the upload-response-body failure", surfaced)
 	}
 
-	if got := packet.xmux.client.consecFails.Load(); got != streakBefore {
-		t.Fatalf("a post whose response body died was recorded as genuine data flow: the failure "+
-			"streak moved from %d to %d, so the pooled connection stopped being backed off for a "+
-			"wedged upload path (SPEC 076)", streakBefore, got)
+	if got := packet.xmux.client.consecFails.Load(); got != streakBefore+1 {
+		t.Fatalf("a post whose response body died did not count as a failure of the client that "+
+			"carried it: streak moved from %d to %d, want %d (SPEC 076; the old defect reset it to zero)",
+			streakBefore, got, streakBefore+1)
 	}
 
 	// And the queue did not keep posting behind a failure: a hole in the sequence is exactly

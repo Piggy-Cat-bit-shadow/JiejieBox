@@ -23,9 +23,10 @@ package v2rayxhttp
 
 import (
 	"context"
+	cryptorand "crypto/rand"
 	"fmt"
 	"io"
-	"math/rand"
+	"math/big"
 	"net"
 	"net/http"
 	"net/url"
@@ -639,19 +640,78 @@ func (c *Client) newRequest(ctx context.Context, method, sessionID, seqStr strin
 	return request.WithContext(ctx), nil
 }
 
-// newSessionID returns a random session id for one dial. With session_table and
-// session_length configured it draws length.rand() characters from the alphabet,
-// mirroring Xray's GenerateSessionID; otherwise it falls back to the dashed-UUID
-// form. The server treats the id as an opaque grouping key and never needs to know
-// which form was used, so this is a client-only obfuscation knob.
+// newSessionID returns a cryptographically random session id for one dial. With
+// session_table and session_length configured it draws a crypto-random number of characters
+// from the alphabet; otherwise it falls back to the dashed v4 UUID form. Session
+// IDs group an unauthenticated server-side stream and must not be guessable, so
+// both the default UUID and custom alphabets use crypto/rand (unlike the old
+// math/rand source, which is not a security primitive).
 func (c *Client) newSessionID() string {
 	if c.meta.sessionTable == "" {
 		return newUUIDSessionID()
 	}
-	table := c.meta.sessionTable
-	id := make([]byte, c.meta.sessionLength.rand())
-	for i := range id {
-		id[i] = table[randIntn(len(table))]
+	return newRandomSessionID(c.meta.sessionTable, secureSessionLength(c.meta.sessionLength))
+}
+
+func newRandomSessionID(table string, length int) string {
+	return randomStringFromTable(cryptorand.Reader, table, length)
+}
+
+// secureSessionLength draws the configured inclusive length range with
+// crypto/rand too, so neither the alphabet characters nor the per-dial length
+// use a non-cryptographic source.
+func secureSessionLength(r intRange) int {
+	if r.max <= r.min {
+		return r.min
+	}
+	span := int64(r.max) - int64(r.min) + 1
+	if span <= 0 {
+		return r.min
+	}
+	value, err := cryptorand.Int(cryptorand.Reader, big.NewInt(span))
+	if err != nil {
+		panic("v2ray-xhttp: crypto/rand: " + err.Error())
+	}
+	return r.min + int(value.Int64())
+}
+
+// randomStringFromTable is the unbiased sampler used for custom alphabets.
+// Bytes >= 256-(256%len(table)) are rejected and the rest map by modulo, so
+// every alphabet symbol has the same probability (unlike a plain byte%len).
+// Sampling is chunked to amortise syscalls, and reader errors fail closed. The
+// production source is crypto/rand;
+// reader is a parameter so a deterministic reader can test exact boundaries.
+func randomStringFromTable(reader io.Reader, table string, length int) string {
+	if length <= 0 {
+		return ""
+	}
+	alphabetLen := len(table)
+	if alphabetLen == 0 {
+		return ""
+	}
+	limit := 256 - (256 % alphabetLen)
+	id := make([]byte, length)
+	var random [256]byte
+	for written := 0; written < length; {
+		n, err := reader.Read(random[:])
+		if n == 0 && err == nil {
+			panic("v2ray-xhttp: crypto/rand: reader made no progress")
+		}
+		if n > 0 {
+			for _, value := range random[:n] {
+				if int(value) >= limit {
+					continue
+				}
+				id[written] = table[int(value)%alphabetLen]
+				written++
+				if written == length {
+					break
+				}
+			}
+		}
+		if written < length && err != nil {
+			panic("v2ray-xhttp: crypto/rand: " + err.Error())
+		}
 	}
 	return string(id)
 }
@@ -667,9 +727,7 @@ func (c *Client) newSessionID() string {
 // dashes look the same to a human and are a different value to a validator.
 func newUUIDSessionID() string {
 	var b [16]byte
-	for i := range b {
-		b[i] = byte(rand.Intn(256))
-	}
+	_, _ = cryptorand.Read(b[:])
 	b[6] = b[6]&0x0f | 0x40 // version 4
 	b[8] = b[8]&0x3f | 0x80 // RFC 4122 variant
 	const hexdigits = "0123456789abcdef"

@@ -1,6 +1,7 @@
 package v2rayxhttp
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -78,6 +79,95 @@ func TestRound26SessionIDEntropyCountsDistinctAlphabetCharacters(t *testing.T) {
 	}, modePacketUp)
 	if err == nil {
 		t.Fatal("a 32-character table with one distinct character and length 7 was accepted: it has one possible session id, not 32^7")
+	}
+	if _, err := normalizeMeta(metaOptions{SessionTable: "number", SessionLength: "10"}, modePacketUp); err != nil {
+		t.Fatalf("legal low-entropy boundary 10^10 was rejected: %v", err)
+	}
+	if _, err := normalizeMeta(metaOptions{SessionTable: "number", SessionLength: "9"}, modePacketUp); err == nil {
+		t.Fatal("1e9 identifiers was accepted, want rejection below the 2^31 boundary")
+	}
+}
+
+// The custom alphabet sampler is crypto/rand-backed and uses rejection, not a
+// biased byte%len: accept 0..254 and reject 255 for alphabet length 3. A full
+// 256-byte draw gives exactly 85 occurrences of each mapped symbol.
+func TestRound26CustomAlphabetSamplingIsUnbiasedRejection(t *testing.T) {
+	source := make([]byte, 256)
+	for i := range source {
+		source[i] = byte(i)
+	}
+	got := randomStringFromTable(bytes.NewReader(source), "abc", 255)
+	if len(got) != 255 {
+		t.Fatalf("sample length = %d, want 255 accepted values (255 rejected)", len(got))
+	}
+	counts := map[byte]int{}
+	for i := range got {
+		counts[got[i]]++
+		if want := "abc"[i%3]; got[i] != want {
+			t.Fatalf("sample[%d] = %q, want %q (modulo of accepted value %d)", i, got[i], want, i)
+		}
+	}
+	for _, symbol := range []byte("abc") {
+		if counts[symbol] != 85 {
+			t.Fatalf("symbol %q count = %d, want 85", symbol, counts[symbol])
+		}
+	}
+}
+
+// Generated ids stay unique and travel only through their configured carrier:
+// path, query, header and cookie are all exercised against the real request
+// builder with the crypto-backed hex alphabet.
+func TestRound26CryptoSessionIDsStayUniqueAcrossAllPlacements(t *testing.T) {
+	global := map[string]bool{}
+	for _, placement := range []string{placementPath, placementQuery, placementHeader, placementCookie} {
+		t.Run(placement, func(t *testing.T) {
+			client := clientWith(t, modePacketUp, intRange{0, 0}, metaOptions{
+				SessionPlacement: placement,
+				SessionTable:     "hex",
+				SessionLength:    "16",
+			})
+			seen := map[string]bool{}
+			for iteration := 0; iteration < 128; iteration++ {
+				id := client.newSessionID()
+				if len(id) != 16 || strings.Trim(id, "0123456789abcdef") != "" {
+					t.Fatalf("session id %q is not 16 lowercase hex characters", id)
+				}
+				if seen[id] || global[id] {
+					t.Fatalf("duplicate session id %q at iteration %d", id, iteration)
+				}
+				seen[id] = true
+				global[id] = true
+				request := mustRequest(t, client, http.MethodGet, id, "")
+				switch placement {
+				case placementPath:
+					if request.URL.Path != "/xhttp/"+id {
+						t.Fatalf("path placement URL.Path = %q, want /xhttp/%s", request.URL.Path, id)
+					}
+				case placementQuery:
+					if got := request.URL.Query().Get("x_session"); got != id {
+						t.Fatalf("query placement x_session = %q, want %q", got, id)
+					}
+					if request.URL.Path != "/xhttp" {
+						t.Fatalf("query placement leaked into path %q", request.URL.Path)
+					}
+				case placementHeader:
+					if got := request.Header.Get("X-Session"); got != id {
+						t.Fatalf("header placement X-Session = %q, want %q", got, id)
+					}
+					if request.URL.Path != "/xhttp" {
+						t.Fatalf("header placement leaked into path %q", request.URL.Path)
+					}
+				case placementCookie:
+					cookie, err := request.Cookie("x_session")
+					if err != nil || cookie.Value != id {
+						t.Fatalf("cookie placement x_session = %v, %v; want %q", cookie, err, id)
+					}
+					if request.URL.Path != "/xhttp" {
+						t.Fatalf("cookie placement leaked into path %q", request.URL.Path)
+					}
+				}
+			}
+		})
 	}
 }
 
