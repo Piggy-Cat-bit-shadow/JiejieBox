@@ -160,19 +160,22 @@ func TestMissIsCachedAndExpires(t *testing.T) {
 		scans.Add(1)
 		return map[uint32][]string{}, nil
 	})
+	// A non-root searcher may only inspect its own uid; use the current euid so the miss-cache
+	// contract is exercised in an unprivileged CI run as well as under root.
+	uid := searcher.euid
 
-	_, err := searcher.findProcessPaths(42, 7)
+	_, err := searcher.findProcessPaths(42, uid)
 	require.Error(t, err)
 	// One walk for the UID and one for all users.
 	require.EqualValues(t, 2, scans.Load())
 
-	_, err = searcher.findProcessPaths(42, 7)
+	_, err = searcher.findProcessPaths(42, uid)
 	require.Error(t, err)
 	require.EqualValues(t, 2, scans.Load(),
 		"a tuple the last walk missed must not be walked again inside the miss window")
 
 	time.Sleep(processMissLifetime + 100*time.Millisecond)
-	_, err = searcher.findProcessPaths(42, 7)
+	_, err = searcher.findProcessPaths(42, uid)
 	require.Error(t, err)
 	require.EqualValues(t, 4, scans.Load(),
 		"the miss must expire faster than the snapshot so a new socket is seen")
@@ -184,13 +187,14 @@ func TestResetPurgesTheMissCache(t *testing.T) {
 		scans.Add(1)
 		return map[uint32][]string{}, nil
 	})
+	uid := searcher.euid
 
-	_, err := searcher.findProcessPaths(42, 7)
+	_, err := searcher.findProcessPaths(42, uid)
 	require.Error(t, err)
 	require.EqualValues(t, 2, scans.Load())
 
 	searcher.ResetCache()
-	_, err = searcher.findProcessPaths(42, 7)
+	_, err = searcher.findProcessPaths(42, uid)
 	require.Error(t, err)
 	require.EqualValues(t, 4, scans.Load(),
 		"ResetCache must drop cached misses as well as snapshots")
