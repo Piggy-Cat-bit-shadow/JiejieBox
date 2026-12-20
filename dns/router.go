@@ -1637,6 +1637,14 @@ func (r *Router) DNSGeneration() uint64 {
 	return r.networkGeneration.Load() + r.dnsEnvironmentGeneration.Load()
 }
 
+// DNSPolicyGeneration reports the routing-policy epoch that namespaces the DNS
+// caches. ClearCache advances it on every mode switch or explicit flush, so a
+// consumer that memoises decisions derived from DNS answers can drop them even
+// though the network generation has not moved.
+func (r *Router) DNSPolicyGeneration() uint64 {
+	return r.policyGeneration.Load()
+}
+
 // dnsGenerationLocked is dnsGeneration for a caller that already holds dnsEnvironmentAccess.
 //
 // The lock is NOT reentrant, so the two-phase commit in commitReverseMappingAnswers - the one place

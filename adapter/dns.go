@@ -123,6 +123,15 @@ type DNSGenerationReporter interface {
 	DNSGeneration() uint64
 }
 
+// DNSPolicyGenerationReporter is implemented by DNS routers that expose the
+// routing-policy epoch carried by the DNS caches. ClearCache advances it (for
+// example on a clash_mode switch or an explicit flush), distinct from the
+// network-environment generation above. Consumers that memoise a decision
+// derived from resolved addresses use it to drop that decision eagerly.
+type DNSPolicyGenerationReporter interface {
+	DNSPolicyGeneration() uint64
+}
+
 type DNSClient interface {
 	Start()
 	Exchange(ctx context.Context, transport DNSTransport, message *dns.Msg, options DNSQueryOptions, responseChecker func(response *dns.Msg) bool) (*dns.Msg, error)

@@ -93,8 +93,6 @@ func TestPacketGuardReportsTheReasonNotJustTheRefusal(t *testing.T) {
 		},
 		ctx:      context.Background(),
 		metadata: adapter.InboundContext{},
-		allowed:  make(map[string]struct{}),
-		rejected: make(map[string]struct{}),
 		onReject: func(destination M.Socksaddr, reason error) {
 			reported = append(reported, destination)
 			reasons = append(reasons, reason)
