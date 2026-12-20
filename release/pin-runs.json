@@ -2932,12 +2932,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/cronet-go",
       "branch": "go",
-      "tip": "9f98d57488da49f06801dd1bc48e46a27647f578",
-      "pin": "c5cd0eeab427",
+      "tip": "49294af8d9d7a95af5fdeb4d853fc42de6accf35",
+      "pin": "eb06bef712f7",
       "relation": "behind",
       "policy": "controlled",
       "observed_at": "2026-12-20",
-      "note": "2026-12-20 native build pin unchanged controlled旧代；源码 main已推并含naive gitlink521，新native产物未重建/未消费。"
+      "note": "2026-12-20 controlled new generation consumed after workflow_dispatch run 50591852456 success (publish job 156114658604): go tip 49294af8d9d7, build/lib/root pin eb06bef712f7, five rebuilt libs eb06bef712f7, 24 old libs remain 956013155a1e; policy controlled."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
