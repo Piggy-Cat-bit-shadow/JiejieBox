@@ -205,6 +205,9 @@ func (t *UDPTransport) readResponse(conn net.Conn) (*mDNS.Msg, error) {
 func (t *UDPTransport) exchangeTCP(ctx context.Context, message *mDNS.Msg) (*mDNS.Msg, error) {
 	conn, err := t.dialer.DialContext(ctx, N.NetworkTCP, t.serverAddr)
 	if err != nil {
+		if conn != nil {
+			_ = conn.Close()
+		}
 		return nil, E.Cause(err, "dial TCP connection")
 	}
 	defer conn.Close()
@@ -222,7 +225,9 @@ func (t *UDPTransport) exchangeTCP(ctx context.Context, message *mDNS.Msg) (*mDN
 			// The UDP TC answer only starts the fallback; the TCP response must still belong to
 			// this question and transaction id. A wrong id/question response (a replay or a
 			// spoofed first frame) is discarded and the connection is read until the correct
-			// answer arrives or the request deadline/cancellation closes it.
+			// answer arrives or the request deadline/cancellation closes it. The loop has no
+			// independent frame cap: normal callers go through dns.Client with its timeout, while
+			// a direct caller passing context.Background() relies on the server/connection closing.
 			continue
 		}
 		return response, nil

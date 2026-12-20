@@ -115,6 +115,54 @@ func r23ServeUDPDNS(t *testing.T) net.PacketConn {
 	return conn
 }
 
+func r23ServeTruncatedUDPDNS(t *testing.T) net.PacketConn {
+	t.Helper()
+	conn, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	go func() {
+		buffer := make([]byte, 4096)
+		for {
+			n, remote, readErr := conn.ReadFrom(buffer)
+			if readErr != nil {
+				return
+			}
+			request := new(mDNS.Msg)
+			if request.Unpack(buffer[:n]) != nil {
+				continue
+			}
+			response := new(mDNS.Msg)
+			response.SetReply(request)
+			response.Truncated = true
+			raw, packErr := response.Pack()
+			if packErr != nil {
+				continue
+			}
+			_, _ = conn.WriteTo(raw, remote)
+		}
+	}()
+	return conn
+}
+
+// r23UDPThenPartialDialer lets the first UDP dial succeed (so the transport receives a TC
+// response and enters exchangeTCP), then returns a partial TCP connection together with an
+// error on the direct fallback dial. Calls after that fall through to the real system dialer.
+type r23UDPThenPartialDialer struct {
+	partial *r23CountingConn
+	calls   atomic.Int32
+}
+
+func (d *r23UDPThenPartialDialer) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
+	if d.calls.Add(1) == 2 {
+		return d.partial, errors.New("fallback TCP dial failed after producing a partial connection")
+	}
+	return N.SystemDialer.DialContext(ctx, network, destination)
+}
+
+func (d *r23UDPThenPartialDialer) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
+	return N.SystemDialer.ListenPacket(ctx, destination)
+}
+
 func r23TLSTestServer(t *testing.T) net.Listener {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -270,6 +318,51 @@ func TestR23PartialDialClosedInDoHWrapperDialers(t *testing.T) {
 			require.Error(t, testCase.dial(wrapper))
 			require.EqualValues(t, 1, plan.partial.closed.Load(),
 				"the DoH wrapper dial closure must close a partial-success connection")
+		})
+	}
+}
+
+// Round 23 review follow-up A: UDPTransport.exchangeTCP has its own direct
+// t.dialer.DialContext(TCP) call, separate from the NewUDPRaw UDP dial closure fixed above.
+// A real UDP TC response followed by a partial-success fallback TCP dial must close that
+// fallback connection on the public Exchange and ExchangeAsync entries too.
+func TestR23UDPTruncationFallbackClosesPartialTCPDial(t *testing.T) {
+	for _, async := range []bool{false, true} {
+		name := "exchange"
+		if async {
+			name = "exchange-async"
+		}
+		t.Run(name, func(t *testing.T) {
+			packetConn := r23ServeTruncatedUDPDNS(t)
+			dialerInstance := &r23UDPThenPartialDialer{partial: &r23CountingConn{}}
+			transport := NewUDPRaw(
+				log.NewNOPFactory().Logger(),
+				boxDNS.NewTransportAdapter(C.DNSTypeUDP, "r23-fallback-partial-"+name, nil),
+				dialerInstance,
+				M.SocksaddrFromNet(packetConn.LocalAddr()),
+			)
+			t.Cleanup(func() { _ = transport.Close() })
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			message := r23Message("fallback-partial." + name + ".example.")
+			if !async {
+				_, err := transport.Exchange(ctx, message)
+				require.Error(t, err)
+			} else {
+				result := make(chan error, 1)
+				transport.ExchangeAsync(ctx, message, func(_ *mDNS.Msg, err error) {
+					result <- err
+				})
+				select {
+				case err := <-result:
+					require.Error(t, err)
+				case <-time.After(5 * time.Second):
+					t.Fatal("ExchangeAsync callback did not run")
+				}
+			}
+			require.EqualValues(t, 2, dialerInstance.calls.Load(), "UDP first, then the TCP fallback dial")
+			require.EqualValues(t, 1, dialerInstance.partial.closed.Load(),
+				"the direct TCP fallback dial must close a partial-success connection")
 		})
 	}
 }
