@@ -544,17 +544,22 @@ func (p *ConnPool[T]) dialAndInstall(ctx context.Context, current *connPoolState
 		return zero, false, err
 	}
 	if dialErr != nil {
+		p.access.Lock()
+		p.forgetDialPath(conn)
+		p.access.Unlock()
 		p.options.Close(conn, dialErr)
 		return zero, false, dialErr
 	}
 
 	p.access.Lock()
 	if p.closed {
+		p.forgetDialPath(conn)
 		p.access.Unlock()
 		p.options.Close(conn, net.ErrClosed)
 		return zero, false, net.ErrClosed
 	}
 	if p.state != current {
+		p.forgetDialPath(conn)
 		p.access.Unlock()
 		p.options.Close(conn, net.ErrClosed)
 		return zero, false, net.ErrClosed
@@ -648,11 +653,14 @@ func (p *ConnPool[T]) connectSingle(current *connPoolState[T], state *connPoolCo
 	p.access.Lock()
 	current.connecting = nil
 	if err != nil {
+		p.forgetDialPath(conn)
 		state.err = err
 	} else if p.closed {
+		p.forgetDialPath(conn)
 		closeErr = net.ErrClosed
 		state.err = closeErr
 	} else if p.state != current {
+		p.forgetDialPath(conn)
 		closeErr = net.ErrClosed
 		state.err = closeErr
 	} else {
