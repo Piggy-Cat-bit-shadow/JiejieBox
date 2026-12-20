@@ -2909,12 +2909,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/quic-go",
       "branch": "sagernet",
-      "tip": "f77466c599e83f920c628daff5110e7097d6a8cb",
-      "pin": "f77466c599e8",
+      "tip": "e86383017d0b82557a7240f159c6ddbfdc583f47",
+      "pin": "e86383017d0b",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-21",
-      "note": "2026-12-21 round23 independently re-reviewed PASS consume: quic-go sagernet tip f77466c599e8, pin v0.61.1-0.20261220164225-f77466c599e8 (frameSorter gap-limit/pooled StreamFrame ownership correction)."
+      "note": "2026-12-21 round24 independently reviewed PASS consume: quic-go sagernet tip e86383017d0b, pin v0.61.1-0.20261220173226-e86383017d0b (currentFrameIsLast/terminal error reset; unconsumed pooled frames released once on repeated RESET_STREAM_AT lowering)."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/utls",
@@ -2929,12 +2929,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/wireguard-go",
       "branch": "awg3-inject",
-      "tip": "6908cf07406cb1f9cacb8c687c917e1e8c654a69",
-      "pin": "6908cf07406c",
+      "tip": "520bd60b721d9aeca82bc0c8fecf0f940284d23d",
+      "pin": "520bd60b721d",
       "relation": "identical",
       "policy": "controlled",
       "observed_at": "2026-12-21",
-      "note": "2026-12-21 round23 independently re-reviewed PASS consume: wireguard-go awg3-inject tip 6908cf07406c, pin v0.8.0-awg.4.0.20261220161544-6908cf07406c (receiveIP partial-read/packet preservation); policy controlled."
+      "note": "2026-12-21 round24 independently reviewed PASS consume: wireguard-go awg3-inject tip 520bd60b721d, pin v0.8.0-awg.4.0.20261220174549-520bd60b721d (srcMu around all StdNetEndpoint sticky-src access fixes Send/BindUpdate race); policy controlled."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-anytls",
@@ -2949,12 +2949,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/mieru",
       "branch": "main",
-      "tip": "c03c5000ec7e105be60c43abe34cf48627313fb3",
-      "pin": "c03c5000ec7e",
+      "tip": "77a082fe931bfaa18899ab7ba70f618aff7ef4d1",
+      "pin": "77a082fe931b",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-21",
-      "note": "2026-12-21 round23 independently re-reviewed PASS consume: mieru main tip c03c5000ec7e, pin v3.39.1-0.20261220161214-c03c5000ec7e (TrafficPattern nonce bounds, Start/Store lifecycle)."
+      "note": "2026-12-21 round24 independently reviewed PASS consume: mieru main tip 77a082fe931b, pin v3.39.1-0.20261220173108-77a082fe931b (int32 serial arithmetic and sequence-window boundaries across ARQ send/receive/ACK/remote-close wrap)."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/cronet-go",

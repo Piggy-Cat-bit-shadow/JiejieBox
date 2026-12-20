@@ -72,10 +72,10 @@ github.com/Piggy-Cat-bit-shadow/cronet-go/lib/windows_amd64 v0.0.0-2026122012433
 github.com/Piggy-Cat-bit-shadow/cronet-go/lib/windows_amd64 v0.0.0-20261220124337-42b76a07535c/go.mod h1:lm9w/oCCRyBiUa3G8lDQTT8x/ONUvgVR2iV9fVzUZB8=
 github.com/Piggy-Cat-bit-shadow/cronet-go/lib/windows_arm64 v0.0.0-20261202054604-956013155a1e h1:hkhAGNbbdJgmEF4vaH/ahY3o/oSXsIlGQiLwDcmZ0gA=
 github.com/Piggy-Cat-bit-shadow/cronet-go/lib/windows_arm64 v0.0.0-20261202054604-956013155a1e/go.mod h1:tyrKpVMrq8tBUlpnuo7N8HksbpkXwsVVv5XyqvucHh0=
-github.com/Piggy-Cat-bit-shadow/mieru/v3 v3.39.1-0.20261220161214-c03c5000ec7e h1:h+VwNbmQKC4rXDGWTxBAIQDMJvqZVWlwkyazoz04yd8=
-github.com/Piggy-Cat-bit-shadow/mieru/v3 v3.39.1-0.20261220161214-c03c5000ec7e/go.mod h1:zJBUCsi5rxyvHM8fjFf+GLaEl4OEjjBXr1s5F6Qd3hM=
-github.com/Piggy-Cat-bit-shadow/quic-go v0.61.1-0.20261220164225-f77466c599e8 h1:5E+vgxaH7R19T+ePbo5wJu6i5HO62qMxU5TOnHgxD00=
-github.com/Piggy-Cat-bit-shadow/quic-go v0.61.1-0.20261220164225-f77466c599e8/go.mod h1:GsXBH6ah5arLHN3DvgStVdgyDwYvFm5pLFseLsc3NeU=
+github.com/Piggy-Cat-bit-shadow/mieru/v3 v3.39.1-0.20261220173108-77a082fe931b h1:/c7cvSQ/67rlRa7pHsr5Agd8M3NoRYqXoRuuMupILfc=
+github.com/Piggy-Cat-bit-shadow/mieru/v3 v3.39.1-0.20261220173108-77a082fe931b/go.mod h1:zJBUCsi5rxyvHM8fjFf+GLaEl4OEjjBXr1s5F6Qd3hM=
+github.com/Piggy-Cat-bit-shadow/quic-go v0.61.1-0.20261220173226-e86383017d0b h1:Z6lRsmKTbjrLHkoBqnog4S22ZtBiytKPqZ9XmLhE+Ho=
+github.com/Piggy-Cat-bit-shadow/quic-go v0.61.1-0.20261220173226-e86383017d0b/go.mod h1:GsXBH6ah5arLHN3DvgStVdgyDwYvFm5pLFseLsc3NeU=
 github.com/Piggy-Cat-bit-shadow/sing v0.9.6-0.20261220165743-0b4022f6d57f h1:DIEX3M26Sfwkf73CCjCAr5yEamOPuStvnf7d9xj0Vo0=
 github.com/Piggy-Cat-bit-shadow/sing v0.9.6-0.20261220165743-0b4022f6d57f/go.mod h1:K3Owt3xPhHugvlnlPPxZJ/exXdaJfEPOTNorGk4AXjo=
 github.com/Piggy-Cat-bit-shadow/sing-anytls v0.0.0-20261220165648-f4dbfa2de5bc h1:J+dmRG9aY7P4mIkgU0Azhz3ISoD9SwqL899WgTGl+MQ=
@@ -86,8 +86,8 @@ github.com/Piggy-Cat-bit-shadow/sing-tun v0.9.7-0.20261220104754-f5b9c5aaee9e h1
 github.com/Piggy-Cat-bit-shadow/sing-tun v0.9.7-0.20261220104754-f5b9c5aaee9e/go.mod h1:4zbFh2PyjeJikVCvcjdOC+wL71Jg6Kw+z5OKrLRdfOk=
 github.com/Piggy-Cat-bit-shadow/utls v1.8.8-0.20261220160810-c6684e030883 h1:gs1sK2gvaNgOmlVULq5XZ5NFwz3tPLG3qsQFZ49lJls=
 github.com/Piggy-Cat-bit-shadow/utls v1.8.8-0.20261220160810-c6684e030883/go.mod h1:kncGGVhFaoGn5M3pFe3SXhZCzsbCJayNOH4UEqTKTko=
-github.com/Piggy-Cat-bit-shadow/wireguard-go v0.8.0-awg.4.0.20261220161544-6908cf07406c h1:yPqIlGuGXKX1Y5mBNHusfqWPygdlEh5T8FK2m6DyRMo=
-github.com/Piggy-Cat-bit-shadow/wireguard-go v0.8.0-awg.4.0.20261220161544-6908cf07406c/go.mod h1:gOFOrD9QDRsBcKNdRFlc8EwNr6l3SguzCHzVA9xUUA8=
+github.com/Piggy-Cat-bit-shadow/wireguard-go v0.8.0-awg.4.0.20261220174549-520bd60b721d h1:biGnrV6uIxW1nz+dDoIKtEDg4WCYTY2fR9RlVwjO7LA=
+github.com/Piggy-Cat-bit-shadow/wireguard-go v0.8.0-awg.4.0.20261220174549-520bd60b721d/go.mod h1:gOFOrD9QDRsBcKNdRFlc8EwNr6l3SguzCHzVA9xUUA8=
 github.com/RyuaNerin/go-krypto v1.3.0 h1:smavTzSMAx8iuVlGb4pEwl9MD2qicqMzuXR2QWp2/Pg=
 github.com/RyuaNerin/go-krypto v1.3.0/go.mod h1:9R9TU936laAIqAmjcHo/LsaXYOZlymudOAxjaBf62UM=
 github.com/RyuaNerin/testingutil v0.1.0 h1:IYT6JL57RV3U2ml3dLHZsVtPOP6yNK7WUVdzzlpNrss=

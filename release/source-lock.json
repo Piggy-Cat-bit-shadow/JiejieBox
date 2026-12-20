@@ -73,9 +73,9 @@
     },
     {
       "module": "github.com/sagernet/quic-go",
-      "pinned": "f77466c599e8",
+      "pinned": "e86383017d0b",
       "target": "github.com/Piggy-Cat-bit-shadow/quic-go",
-      "version": "v0.61.1-0.20261220164225-f77466c599e8"
+      "version": "v0.61.1-0.20261220173226-e86383017d0b"
     },
     {
       "module": "github.com/metacubex/utls",
@@ -85,9 +85,9 @@
     },
     {
       "module": "github.com/sagernet/wireguard-go",
-      "pinned": "6908cf07406c",
+      "pinned": "520bd60b721d",
       "target": "github.com/Piggy-Cat-bit-shadow/wireguard-go",
-      "version": "v0.8.0-awg.4.0.20261220161544-6908cf07406c"
+      "version": "v0.8.0-awg.4.0.20261220174549-520bd60b721d"
     },
     {
       "module": "github.com/sagernet/sing-anytls",
@@ -97,9 +97,9 @@
     },
     {
       "module": "github.com/enfein/mieru/v3",
-      "pinned": "c03c5000ec7e",
+      "pinned": "77a082fe931b",
       "target": "github.com/Piggy-Cat-bit-shadow/mieru/v3",
-      "version": "v3.39.1-0.20261220161214-c03c5000ec7e"
+      "version": "v3.39.1-0.20261220173108-77a082fe931b"
     },
     {
       "module": "github.com/sagernet/cronet-go",
