@@ -55,6 +55,13 @@ func TestR22CachedNXDomainRunsTheResponseChecker(t *testing.T) {
 	require.Equal(t, mDNS.RcodeNameError, accepted.Rcode)
 	require.Equal(t, mDNS.TypeAAAA, accepted.Question[0].Qtype)
 	require.EqualValues(t, 1, transport.count())
+
+	lookedUp, err := client.Lookup(context.Background(), transport, "ads.example.", adapter.DNSQueryOptions{},
+		func(*mDNS.Msg) bool { return false })
+	require.ErrorIs(t, err, ErrResponseRejectedCached,
+		"the dialer's Lookup entry must hit the same checked NXDOMAIN branch")
+	require.Nil(t, lookedUp)
+	require.EqualValues(t, 1, transport.count())
 }
 
 // Round 22 audit: the exported FixedResponseTXT/FixedResponseMX helpers set TypeA in the RR header.
