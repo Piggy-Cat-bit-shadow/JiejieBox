@@ -633,6 +633,15 @@ jobs:
           fi
           echo "PASS: recovery, provider snapshots, reload identity, hidden-group republication and the pinned-artifact repairs still hold"
 
+      - name: API 3/4/5/6 VPN legacy adapters accept the historical wire fixtures
+        # The API-3 compatibility fixes added real grpc fixtures under daemon/vpnclient.
+        # Run the package in this portable Linux gate so the package-execution ratchet
+        # observes real test execution rather than adding it to the uncovered baseline.
+        run: |
+          set -o pipefail
+          mkdir -p build
+          go test -count=1 -v -timeout 5m ./daemon/vpnclient/ 2>&1 | tee build/vpnclient-gate.log
+
       - name: the configuration entry points stay inside their budget
         # CT08/NEW-OB-01: `experimental/libbox` had no benchmark of any kind, so the entries the
         # debt measured BY HAND (AnalyzeConfig, CheckConfig, the ServiceChange preview and the
