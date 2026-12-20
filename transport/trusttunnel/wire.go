@@ -49,14 +49,37 @@ const (
 	clientFrameHeaderSize = 2*frameEndpointSize + 1
 	serverFrameHeaderSize = 2 * frameEndpointSize
 
-	// MaxPayloadSize is the largest UDP payload a frame may carry.
+	// MaxPayloadSize is the largest UDP payload a server frame or the frame decoders may carry.
+	// Client frames have a tighter official-endpoint bound; see MaxClientPayloadSize.
 	MaxPayloadSize = 65535
 	// MaxAppNameSize is the largest application name a client frame may carry.
 	MaxAppNameSize = 255
 
+	// officialUDPPacketBudget is the official endpoint's UDP packet budget: a full IPv4 packet
+	// (65536) minus its IP and UDP headers (20 + 8). Its client-frame decoder compares the frame
+	// length against this budget minus the application-name length, an acceptance limit smaller
+	// than MaxPayloadSize: for a nine-byte name it accepts at most a 65416-byte payload. Sending
+	// more is not just a dropped datagram on the official endpoint: its v1.3.1 decoder leaves the
+	// frame stream out of sync, so every later frame on that _udp2 stream is discarded too. Keep
+	// this local bound so a caller gets an error instead of a silent loss of the rest of the
+	// multiplexer stream.
+	officialUDPPacketBudget = 65536 - 20 - 8
+
 	maxClientFrameSize = clientFrameHeaderSize + MaxAppNameSize + MaxPayloadSize
 	maxServerFrameSize = serverFrameHeaderSize + MaxPayloadSize
 )
+
+// MaxClientPayloadSize returns the largest UDP payload a client frame to the official endpoint
+// may carry for appName. The official endpoint's http_udp_codec.rs accepts total_length <=
+// (officialUDPPacketBudget - clientFrameHeaderSize) - app_name_length, where total_length is
+// clientFrameHeaderSize + app_name_length + payload. An app name longer than MaxAppNameSize is
+// rejected by EncodeClientFrame and has no valid payload bound here.
+func MaxClientPayloadSize(appName string) int {
+	if len(appName) > MaxAppNameSize {
+		return 0
+	}
+	return officialUDPPacketBudget - 2*clientFrameHeaderSize - 2*len(appName)
+}
 
 // ClientFrameHeadroom is the room a client frame needs in front of the payload.
 func ClientFrameHeadroom(appName string) int {
@@ -120,7 +143,7 @@ func EncodeClientFrame(buffer *buf.Buffer, source M.Socksaddr, destination M.Soc
 		return E.New("trusttunnel: UDP destination is not an IP address: ", destination)
 	}
 	payloadLen := buffer.Len()
-	if payloadLen > MaxPayloadSize {
+	if payloadLen > MaxClientPayloadSize(appName) {
 		return errFrameTooLarge
 	}
 	header := buffer.ExtendHeader(ClientFrameHeadroom(appName))

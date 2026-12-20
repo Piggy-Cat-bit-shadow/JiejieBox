@@ -21,6 +21,9 @@ package trusttunnel
 //	credentials refused (407, or the protocol's auth code)   Handshake / Proxy
 //	    The endpoint answered and rejected the credentials. Not the path, and emphatically not the
 //	    target. Retryable on another member; never a reason to demote this one.
+//	    The configurable auth_failure_status_code values 403/404/405 are refused for this flow
+//	    (refusesSession) but deliberately stay in the unproven row below: a bare 403/404/405 is
+//	    ambiguous with a non-auth policy answer. Only 407 and the auth error code are explicit.
 //
 //	certificate / name verdict                             Handshake / Proxy
 //	    The endpoint was reached and its identity failed. The same verdict is what fallbackEligible

@@ -398,9 +398,10 @@ func testUDP(t *testing.T, protocol string) {
 		}
 	}
 	// A large datagram goes through the buffer API.
-	buffer := buf.NewSize(packetConn.FrontHeadroom() + MaxPayloadSize)
+	maxPayload := MaxClientPayloadSize("sing-box-test")
+	buffer := buf.NewSize(packetConn.FrontHeadroom() + maxPayload)
 	buffer.Advance(packetConn.FrontHeadroom())
-	buffer.Extend(MaxPayloadSize)
+	buffer.Extend(maxPayload)
 	err = packetConn.WritePacket(buffer, destinations[0])
 	if err != nil {
 		t.Fatal(err)
@@ -408,8 +409,19 @@ func testUDP(t *testing.T, protocol string) {
 	reply := buf.NewSize(MaxPayloadSize)
 	defer reply.Release()
 	source, err := packetConn.ReadPacket(reply)
-	if err != nil || source != destinations[0] || reply.Len() != MaxPayloadSize {
+	if err != nil || source != destinations[0] || reply.Len() != maxPayload {
 		t.Fatalf("large datagram: %v %s %d", err, source, reply.Len())
+	}
+	if _, err = packetConn.WriteTo(make([]byte, maxPayload+1), destinations[0].UDPAddr()); err != errFrameTooLarge {
+		t.Fatalf("payload above the official endpoint bound: %v", err)
+	}
+	if _, err = packetConn.WriteTo([]byte("still-usable"), destinations[0].UDPAddr()); err != nil {
+		t.Fatalf("stream unusable after the refused payload: %v", err)
+	}
+	small := buf.NewSize(64)
+	defer small.Release()
+	if source, err = packetConn.ReadPacket(small); err != nil || source != destinations[0] || string(small.Bytes()) != "still-usable" {
+		t.Fatalf("small datagram after refusal: %v %s %q", err, source, small.Bytes())
 	}
 	if err = packetConn.WritePacket(buf.NewSize(64), M.ParseSocksaddrHostPort("example.com", 53)); err == nil {
 		t.Fatal("domain destination accepted")

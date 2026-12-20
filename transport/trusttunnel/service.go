@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sagernet/sing/common"
@@ -23,14 +24,18 @@ import (
 )
 
 const (
-	// serverMaxConcurrentStreams and serverIdleTimeout mirror the official
-	// endpoint's defaults (max_concurrent_streams, client_listener_timeout_secs).
+	// serverMaxConcurrentStreams mirrors the official endpoint's max_concurrent_streams.
 	serverMaxConcurrentStreams = 1000
-	serverIdleTimeout          = 600 * time.Second
 	// serverMaxIncomingStreams mirrors the endpoint's initial_max_streams_bidi.
 	serverMaxIncomingStreams = 4096
 
 	serverHandshakeTimeout = 15 * time.Second
+
+	// serverMaxHeaderListSize is the official endpoint's HTTP/2 max_header_list_size
+	// (http2_codec.rs sets it from header_table_size, default 65536). HTTP/3 applies the same
+	// bound through quic-go's MaxHeaderBytes so both carriers refuse oversized concurrent header
+	// lists instead of letting 1000 streams pin 1MiB each.
+	serverMaxHeaderListSize = 64 << 10
 
 	// The HTTP/2 receive parameters are the official endpoint's defaults
 	// (lib/src/settings.rs:801-818, applied in http2_codec.rs:60-77). They are
@@ -55,6 +60,11 @@ const (
 	serverMaxFrameSize            = 16384
 	serverHeaderTableSize         = 65536
 )
+
+// serverIdleTimeout mirrors the official endpoint's client_listener_timeout_secs. It is a
+// variable only so the shortened-timeout active-idle experiment can set it; production never
+// changes the 600s default.
+var serverIdleTimeout = 600 * time.Second
 
 // Metadata describes one tunnelled connection or UDP flow.
 type Metadata struct {
@@ -279,7 +289,8 @@ func writeErrorResponse(writer http.ResponseWriter, statusCode int) {
 
 // ServeHTTP handles one request of an HTTP/2 or HTTP/3 session.
 func (s *Service) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
-	ctx := tunnelContext(request)
+	ctx, signal, releaseTunnelContext := tunnelContext(request)
+	defer releaseTunnelContext()
 	source := M.ParseSocksaddr(request.RemoteAddr).Unwrap()
 	if request.Method != http.MethodConnect {
 		// A browser or a scanner sees a web server with nothing on it.
@@ -321,6 +332,12 @@ func (s *Service) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		source:      source,
 		destination: destination,
 		done:        make(chan struct{}),
+	}
+	if signal != nil {
+		if binder, isBinder := conn.writer.(interface{ bindTunnelSignal(*tunnelSignal) }); isBinder {
+			binder.bindTunnelSignal(signal)
+		}
+		conn.onPeerReset = signal.peerReset
 	}
 	if localAddr, loaded := ctx.Value(http.LocalAddrContextKey).(net.Addr); loaded {
 		conn.local = M.SocksaddrFromNet(localAddr).Unwrap()
@@ -374,16 +391,57 @@ var wrapResponseWriter = func(writer http.ResponseWriter) http.ResponseWriter {
 // HTTP/2's request context already has the right lifetime (it is canceled by the stream's reset or
 // the connection's close, not by a response FIN). A QUIC stream's context is canceled when its
 // write side closes, which the response half-close does on purpose, so the HTTP/3 carrier stores
-// the connection-lifetime context here and the tunnel keeps reading after its own FIN.
+// the connection-lifetime context here. The returned context is derived from that connection
+// context, with a cancellation copied from the request context until the response half-closes:
+// before the half-close a request-context cancellation is a peer reset; after it the cancellation is
+// our own FIN and must not end the tunnel. A reset after the half-close is observed from the
+// receive final-size callback (or the body read) and cancels the signal.
 type tunnelContextKey struct{}
 
-// tunnelContext returns the context that bounds the CONNECT tunnel. The stream's own reset must
-// still end it; the response half-close must not.
-func tunnelContext(request *http.Request) context.Context {
-	if carrierContext, loaded := request.Context().Value(tunnelContextKey{}).(context.Context); loaded {
-		return carrierContext
+// tunnelSignal carries the one-way cancel of a CONNECT tunnel's derived context. The HTTP/3 carrier
+// resolves the two terminal events that quic-go exposes through the same stream context: a local
+// SendStream.Close cancels it with ErrStreamClosed, a peer reset cancels it with a *quic.StreamError
+// (or reaches the receive side through the stream's final-size callback). The signal separates
+// "we intentionally half-closed the response" from "the peer reset this stream" so a late callback
+// cannot turn the former into a reset verdict, and a reset arriving after the local FIN still
+// cancels the handler.
+type tunnelSignal struct {
+	cancel     context.CancelFunc
+	cancelOnce sync.Once
+	halfClosed atomic.Bool
+}
+
+// testHookTunnelRequestContextDone delays the request-context cancellation callback. Tests use it
+// to hold that callback until after a local response FIN and prove the synchronous stream-cause
+// check does not depend on callback scheduling.
+var testHookTunnelRequestContextDone atomic.Pointer[func()]
+
+func (s *tunnelSignal) peerReset() {
+	s.cancelOnce.Do(s.cancel)
+}
+
+// tunnelContext returns the context that bounds the CONNECT tunnel, the per-request signal the
+// HTTP/3 carrier uses, and the cleanup. The stream's own reset must end it; the response half-close
+// must not.
+func tunnelContext(request *http.Request) (context.Context, *tunnelSignal, func()) {
+	carrierContext, loaded := request.Context().Value(tunnelContextKey{}).(context.Context)
+	if !loaded {
+		return request.Context(), nil, func() {}
 	}
-	return request.Context()
+	ctx, cancel := context.WithCancel(carrierContext)
+	signal := &tunnelSignal{cancel: cancel}
+	stop := context.AfterFunc(request.Context(), func() {
+		if hook := testHookTunnelRequestContextDone.Load(); hook != nil {
+			(*hook)()
+		}
+		if !signal.halfClosed.Load() {
+			signal.peerReset()
+		}
+	})
+	return ctx, signal, func() {
+		stop()
+		cancel()
+	}
 }
 
 // ServerConn is a TCP CONNECT stream on the server side. The answer to the
@@ -407,6 +465,7 @@ type ServerConn struct {
 	readEOF     bool
 	finished    bool
 	done        chan struct{}
+	onPeerReset func()
 }
 
 func (c *ServerConn) respondLocked() error {
@@ -451,6 +510,12 @@ func (c *ServerConn) Read(p []byte) (int, error) {
 		return 0, wrapWriteError(err)
 	}
 	n, err := c.reader.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) && c.onPeerReset != nil {
+		// A request-body read error that is not the graceful FIN is the receive-side reset
+		// notification for a handler that was actually reading the body. H3_REQUEST_CANCELLED is
+		// also a peer reset here; the later streamClosedError mapping only decides the I/O error.
+		c.onPeerReset()
+	}
 	mappedErr := baderror.WrapH2(err)
 	if closedErr := streamClosedError(err); closedErr != nil {
 		mappedErr = closedErr
@@ -486,7 +551,14 @@ func (c *ServerConn) Write(p []byte) (int, error) {
 	if err == nil {
 		err = flush(c.writer)
 	}
-	return n, wrapWriteError(err)
+	mappedErr := wrapWriteError(err)
+	if mappedErr != nil && c.onPeerReset != nil {
+		// The streaming Write failed; for HTTP/3 this is the durable place where a peer reset is
+		// observed when the receive-side TryWriteAll probe could only see ErrWouldBlock (another
+		// Write was holding writeOnce) and the receive final-size callback had no reset text.
+		c.onPeerReset()
+	}
+	return n, mappedErr
 }
 
 // CloseWrite ends the response direction only: the target has no more bytes to send, but the request

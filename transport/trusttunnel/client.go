@@ -1183,8 +1183,12 @@ func (c *Client) DialContext(ctx context.Context, destination M.Socksaddr) (net.
 	return newStreamConn(session, stream, c.server, destination), nil
 }
 
-// ListenPacket opens one _udp2 stream. Datagrams on it carry IP addresses only;
-// the caller resolves domains.
+// ListenPacket opens one _udp2 stream for this PacketConn. Datagrams on it may target any IP
+// destination and are multiplexed by the frame 4-tuple, but a second PacketConn (a second
+// ListenPacket call) opens its own _udp2 stream: this client multiplexes per PacketConn, not one
+// process-wide UDP stream. All those streams share the session's stream limit (1000 on HTTP/2,
+// 4096 on QUIC) and the server's service-wide UDP association budget; closing a PacketConn
+// closes its stream and returns that stream's associations. The caller resolves domains.
 func (c *Client) ListenPacket(ctx context.Context) (*PacketConn, error) {
 	session, stream, err := c.openStream(ctx, ContextClientTrace(ctx), AuthorityUDP, c.userAgentUDP, true)
 	if err != nil {

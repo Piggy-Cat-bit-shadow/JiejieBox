@@ -97,7 +97,7 @@ func (c *PacketConn) readError(err error) error {
 }
 
 func (c *PacketConn) WriteTo(p []byte, addr net.Addr) (n int, err error) {
-	if len(p) > MaxPayloadSize {
+	if len(p) > MaxClientPayloadSize(c.appName) {
 		return 0, errFrameTooLarge
 	}
 	buffer := buf.NewSize(c.headroom + len(p))
