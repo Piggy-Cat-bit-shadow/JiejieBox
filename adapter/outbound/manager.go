@@ -58,6 +58,10 @@ type Manager struct {
 	// users counts in-flight hand-offs per object, including objects that are still published. It is
 	// keyed by identity because a tag can move to a replacement while a dial still holds the old object.
 	users map[adapter.Outbound]int
+	// dialerReferences binds each constructed outbound to the DetourDialer caches created during its
+	// construction. Closing or retiring that owner deterministically releases those exact-object leases.
+	dialerAccess     sync.Mutex
+	dialerReferences map[adapter.Outbound]*adapter.DialerReferenceCollector
 	// graphHooks are the consumers of adapter.OutboundGraphPublisher: they are told after a node
 	// replacement, a removal or a group membership publication was committed, and they re-read the
 	// published table. graphHookAccess is separate from access because emitting must not run under
@@ -275,12 +279,13 @@ func (m *Manager) EnablePhysicalPathDelivery(delivered map[string][]string) {
 
 func NewManager(registry adapter.OutboundRegistry, endpoint adapter.EndpointManager, defaultTag string) *Manager {
 	return &Manager{
-		registry:      registry,
-		endpoint:      endpoint,
-		defaultTag:    defaultTag,
-		outboundByTag: make(map[string]adapter.Outbound),
-		ownedTags:     make(map[string]string),
-		users:         make(map[adapter.Outbound]int),
+		registry:         registry,
+		endpoint:         endpoint,
+		defaultTag:       defaultTag,
+		outboundByTag:    make(map[string]adapter.Outbound),
+		ownedTags:        make(map[string]string),
+		users:            make(map[adapter.Outbound]int),
+		dialerReferences: make(map[adapter.Outbound]*adapter.DialerReferenceCollector),
 	}
 }
 
@@ -1504,6 +1509,7 @@ func (m *Manager) defaultAfterRemovalLocked(wasDefault bool) adapter.Outbound {
 // LifecycleGroup is released through its own scope, which is what keeps the parent's cleanup list
 // from retaining a component that has already gone.
 func (m *Manager) release(outbound adapter.Outbound) {
+	m.releaseDialerReferences(outbound)
 	if m.lifecycle != nil {
 		if lifecycle, isLifecycle := outbound.(adapter.Lifecycle); isLifecycle {
 			if err := m.lifecycle.Remove(lifecycle); err != nil && m.logger != nil {

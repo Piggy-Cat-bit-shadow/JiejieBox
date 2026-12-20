@@ -3,6 +3,7 @@ package dialer
 import (
 	"context"
 	"net"
+	"os"
 	"runtime"
 	"sync"
 
@@ -24,6 +25,8 @@ type DetourDialer struct {
 	disableEmptyDirectCheck bool
 	dialer                  N.Dialer
 	initOnce                sync.Once
+	access                  sync.RWMutex
+	closed                  bool
 	initErr                 error
 	releaseOnce             sync.Once
 	releaseReference        func()
@@ -64,6 +67,11 @@ func (d *DetourDialer) DetourName() string {
 
 func (d *DetourDialer) Dialer() (N.Dialer, error) {
 	d.initOnce.Do(d.init)
+	d.access.RLock()
+	defer d.access.RUnlock()
+	if d.closed {
+		return nil, os.ErrClosed
+	}
 	return d.dialer, d.initErr
 }
 
@@ -74,20 +82,20 @@ func (d *DetourDialer) init() {
 			var loaded bool
 			dialer, loaded = d.outboundManager.Outbound(d.detour)
 			if !loaded {
-				d.initErr = E.New("outbound detour not found: ", d.detour, adapter.ProviderNodeReferenceHint(d.detour))
+				d.setInitError(E.New("outbound detour not found: ", d.detour, adapter.ProviderNodeReferenceHint(d.detour)))
 				return
 			}
 		} else {
 			dialer = d.outboundManager.Default()
 			if dialer == nil {
-				d.initErr = E.New("default outbound is not available")
+				d.setInitError(E.New("default outbound is not available"))
 				return
 			}
 		}
 		if !d.defaultOutbound && !d.disableEmptyDirectCheck {
 			if directDialer, isDirect := dialer.(DirectDialer); isDirect {
 				if directDialer.IsEmpty() {
-					d.initErr = E.New("detour to an empty direct outbound makes no sense", adapter.ProviderNodeEmptyDirectHint(d.detour))
+					d.setInitError(E.New("detour to an empty direct outbound makes no sense", adapter.ProviderNodeEmptyDirectHint(d.detour)))
 					return
 				}
 			}
@@ -107,43 +115,80 @@ func (d *DetourDialer) init() {
 			if !ok {
 				continue
 			}
+			d.access.Lock()
 			d.dialer = dialer
 			d.releaseReference = release
+			d.access.Unlock()
 			if release != nil {
-				runtime.SetFinalizer(d, func(d *DetourDialer) { d.releaseResolved() })
+				runtime.SetFinalizer(d, func(d *DetourDialer) { d.Release() })
 			}
 			return
 		}
+		d.access.Lock()
 		d.dialer = dialer
+		d.access.Unlock()
 		return
 	}
-	d.initErr = E.New("outbound detour changed while acquiring a reference: ", d.detour)
+	d.setInitError(E.New("outbound detour changed while acquiring a reference: ", d.detour))
 }
 
-// Release drops the long-lived reference this DetourDialer took when it
-// resolved an outbound object. The owner calls it when the dialer itself is
-// being discarded; the dialer must not be used after Release. A finalizer also
-// releases an otherwise unreachable dialer, so a removed owner does not keep a
-// retired provider generation alive forever.
+func (d *DetourDialer) setInitError(err error) {
+	d.access.Lock()
+	d.initErr = err
+	d.access.Unlock()
+}
+
+// Release closes this detour to new use, drops the long-lived lease this DetourDialer took when it
+// resolved an outbound object, and clears its cached pointer. Every entry point returns os.ErrClosed
+// afterwards. Dial calls already in flight hold their own hand-off lease, so the cached object stays
+// usable for those calls until they return; Release itself never waits for network I/O.
 func (d *DetourDialer) Release() {
 	d.initOnce.Do(d.init)
-	d.releaseResolved()
+	d.access.Lock()
+	if d.closed {
+		d.access.Unlock()
+		return
+	}
+	d.closed = true
+	release := d.releaseReference
+	d.releaseReference = nil
+	d.dialer = nil
+	d.access.Unlock()
 	runtime.SetFinalizer(d, nil)
-}
-
-func (d *DetourDialer) releaseResolved() {
 	d.releaseOnce.Do(func() {
-		if d.releaseReference != nil {
-			d.releaseReference()
+		if release != nil {
+			release()
 		}
 	})
 }
 
-func (d *DetourDialer) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
+// dialerForCall takes a short hand-off lease on the cached object before a dial enters it. Release
+// may retire the cache concurrently; the hand-off keeps this already-started call safe until it
+// returns, while every call that observes the closed fence fails with os.ErrClosed.
+func (d *DetourDialer) dialerForCall() (N.Dialer, func(), error) {
 	dialer, err := d.Dialer()
+	if err != nil {
+		return nil, nil, err
+	}
+	release := func() {}
+	if object, isObject := dialer.(adapter.Outbound); isObject {
+		if leaseManager, isLeaseManager := d.outboundManager.(adapter.OutboundLeaseManager); isLeaseManager {
+			var ok bool
+			release, ok = leaseManager.AcquireOutbound(object)
+			if !ok {
+				return nil, nil, os.ErrClosed
+			}
+		}
+	}
+	return dialer, release, nil
+}
+
+func (d *DetourDialer) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
+	dialer, release, err := d.dialerForCall()
 	if err != nil {
 		return nil, err
 	}
+	defer release()
 	// This hop is the object the outbound's own dialer goes through, and it happens INSIDE the
 	// outbound's dial - beyond the boundary the DNS transport records. Without this the projection
 	// stopped at the outbound and never named the object that actually carried the connection.
@@ -159,15 +204,43 @@ func recordDetourHop(ctx context.Context, dialer N.Dialer) {
 }
 
 func (d *DetourDialer) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
-	dialer, err := d.Dialer()
+	dialer, release, err := d.dialerForCall()
 	if err != nil {
 		return nil, err
 	}
+	defer release()
 	recordDetourHop(ctx, dialer)
 	return dialer.ListenPacket(ctx, destination)
 }
 
 func (d *DetourDialer) Upstream() any {
-	detour, _ := d.Dialer()
-	return detour
+	d.initOnce.Do(d.init)
+	d.access.RLock()
+	defer d.access.RUnlock()
+	if d.closed || d.initErr != nil {
+		return nil
+	}
+	return d.dialer
+}
+
+// ReleaseDetour finds the DetourDialer in a possibly wrapped dialer chain and releases its cached
+// object reference. It is idempotent and safe on wrappers that contain no detour.
+func ReleaseDetour(wrapped N.Dialer) error {
+	for current := wrapped; current != nil; {
+		detourDialer, isDetour := current.(*DetourDialer)
+		if isDetour {
+			detourDialer.Release()
+			return nil
+		}
+		upstream, isUpstream := current.(interface{ Upstream() any })
+		if !isUpstream {
+			return nil
+		}
+		next, isDialer := upstream.Upstream().(N.Dialer)
+		if !isDialer {
+			return nil
+		}
+		current = next
+	}
+	return nil
 }

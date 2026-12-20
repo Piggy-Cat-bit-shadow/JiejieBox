@@ -5,13 +5,17 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
 
 	"github.com/sagernet/sing-box/adapter"
+	commondialer "github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-box/log"
+	"github.com/sagernet/sing-box/option"
 	M "github.com/sagernet/sing/common/metadata"
+	"github.com/sagernet/sing/service"
 
 	"github.com/stretchr/testify/require"
 )
@@ -105,24 +109,44 @@ type graphRegistry struct {
 	// created records every object the registry builds, so a test can assert that a refused batch
 	// released its candidates instead of publishing or leaking them.
 	created []*graphNode
+	// manager is installed by newGraphManager so the cached-detour fixture can reach its real
+	// OutboundManager while the outbound is being constructed.
+	manager *Manager
 }
 
 func (r *graphRegistry) CreateOptions(string) (any, bool) { return &graphNodeOptions{}, true }
-func (r *graphRegistry) OptionTypes() []string            { return []string{"test"} }
+func (r *graphRegistry) OptionTypes() []string            { return []string{"test", "cached-detour"} }
 
-func (r *graphRegistry) CreateOutbound(_ context.Context, _ adapter.Router, _ log.ContextLogger, tag string, _ string, options any) (adapter.Outbound, error) {
+func (r *graphRegistry) CreateOutbound(ctx context.Context, _ adapter.Router, _ log.ContextLogger, tag string, outboundType string, options any) (adapter.Outbound, error) {
 	var dependencies []string
 	if value, isValue := options.(*graphNodeOptions); isValue {
 		dependencies = value.Dependencies
 	}
 	node := &graphNode{tag: tag, dependencies: dependencies}
+	if outboundType == "cached-detour" {
+		if r.manager == nil || len(dependencies) != 1 {
+			return nil, errors.New("cached-detour fixture requires a manager and one detour dependency")
+		}
+		ctx = service.ContextWith(ctx, adapter.OutboundManager(r.manager))
+		outboundDialer, err := commondialer.NewWithOptions(commondialer.Options{
+			Context: ctx,
+			Options: option.DialerOptions{Detour: dependencies[0]},
+		})
+		if err != nil {
+			return nil, err
+		}
+		detour := outboundDialer.(*commondialer.DetourDialer)
+		return &detourAnchor{graphNode: node, detour: detour}, nil
+	}
 	r.created = append(r.created, node)
 	return node, nil
 }
 
 func newGraphManager(t *testing.T) *Manager {
 	t.Helper()
-	manager := NewManager(&graphRegistry{}, nil, "")
+	registry := &graphRegistry{}
+	manager := NewManager(registry, nil, "")
+	registry.manager = manager
 	manager.Initialize(func() (adapter.Outbound, error) {
 		return &graphNode{tag: "direct"}, nil
 	})
@@ -345,7 +369,6 @@ func TestRetiredObjectSurvivesACachedDirectDetourUntilTheReferenceGoes(t *testin
 	resolved, err := anchor.detour.Dialer()
 	require.NoError(t, err)
 	require.Same(t, first, resolved)
-	t.Cleanup(anchor.detour.Release)
 
 	require.NoError(t, replaceOwnedNode(t, manager, "p/X", "p"))
 	require.NoError(t, manager.CompletePublication("p", []string{"p/X"}))
@@ -353,11 +376,10 @@ func TestRetiredObjectSurvivesACachedDirectDetourUntilTheReferenceGoes(t *testin
 		"a direct detour whose cache holds the retired object must keep it open")
 
 	require.NoError(t, manager.Remove("anchor"))
-	require.Zero(t, first.(*graphNode).closed.Load(),
-		"unlinking the owner does not end the explicit lease its DetourDialer still holds")
-	anchor.detour.Release()
 	require.EqualValues(t, 1, first.(*graphNode).closed.Load(),
-		"releasing the cached reference closes the retired object")
+		"removing the owner deterministically releases its DetourDialer cache lease and closes the retired object")
+	_, err = anchor.detour.Dialer()
+	require.ErrorIs(t, err, os.ErrClosed, "the released DetourDialer must refuse new use")
 }
 
 // TestDNSTransportTagWithoutResolvedCacheDoesNotRetain: a DNS transport's declared detour is a

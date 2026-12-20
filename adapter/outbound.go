@@ -265,9 +265,10 @@ type OwnedDynamicOutboundManager interface {
 //
 // A long-lived cache is a lease holder too, but it pins the object identity it cached, not the tag's
 // later generations. A DetourDialer takes such a lease when it resolves an object and releases it
-// through Release (or its finalizer when the owning dialer becomes unreachable). Tag-level dependency
-// scans are deliberately not used as a proxy for this fact: an unresolved detour or a merely
-// declared edge has not cached any object and must not keep an unbounded history of retired objects.
+// through Release when its owning outbound/endpoint/DNS transport is closed or removed (with a
+// finalizer only as a last-resort fallback). Tag-level dependency scans are deliberately not used as
+// a proxy for this fact: an unresolved detour or a merely declared edge has not cached any object
+// and must not keep an unbounded history of retired objects.
 type OutboundLeaseManager interface {
 	AcquireOutbound(object Outbound) (release func(), ok bool)
 }

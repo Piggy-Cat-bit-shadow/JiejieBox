@@ -1064,14 +1064,45 @@ func (m *Manager) constructOutbound(ctx context.Context, router adapter.Router, 
 	m.access.RLock()
 	constructor := m.deferredOutbound
 	m.access.RUnlock()
+	ctx, dialerReferences := adapter.WithDialerReferenceCollector(ctx)
 	if constructor != nil {
 		deferred, handled, err := constructor(ctx, router, logger, tag, outboundType, options, owner)
 		if handled {
+			if err != nil || deferred == nil {
+				dialerReferences.Release()
+				return deferred, err
+			}
 			m.attachDeferredOwner(deferred)
+			m.adoptDialerReferences(deferred, dialerReferences)
 			return deferred, err
 		}
 	}
-	return m.registry.CreateOutbound(ctx, router, logger, tag, outboundType, options)
+	outbound, err := m.registry.CreateOutbound(ctx, router, logger, tag, outboundType, options)
+	if err != nil || outbound == nil {
+		dialerReferences.Release()
+		return outbound, err
+	}
+	m.adoptDialerReferences(outbound, dialerReferences)
+	return outbound, nil
+}
+
+func (m *Manager) adoptDialerReferences(outbound adapter.Outbound, references *adapter.DialerReferenceCollector) {
+	if outbound == nil || references == nil || !references.HasReferences() {
+		return
+	}
+	m.dialerAccess.Lock()
+	m.dialerReferences[outbound] = references
+	m.dialerAccess.Unlock()
+}
+
+func (m *Manager) releaseDialerReferences(outbound adapter.Outbound) {
+	m.dialerAccess.Lock()
+	references := m.dialerReferences[outbound]
+	delete(m.dialerReferences, outbound)
+	m.dialerAccess.Unlock()
+	if references != nil {
+		references.Release()
+	}
 }
 
 // attachDeferredOwner is the seam's other half: the object has to be able to tell this manager that an

@@ -13,17 +13,19 @@ import (
 var _ adapter.EndpointManager = (*Manager)(nil)
 
 type Manager struct {
-	registry      adapter.EndpointRegistry
-	access        sync.Mutex
-	scope         *adapter.Scope
-	endpoints     []adapter.Endpoint
-	endpointByTag map[string]adapter.Endpoint
+	registry         adapter.EndpointRegistry
+	access           sync.Mutex
+	scope            *adapter.Scope
+	endpoints        []adapter.Endpoint
+	endpointByTag    map[string]adapter.Endpoint
+	dialerReferences map[adapter.Endpoint]*adapter.DialerReferenceCollector
 }
 
 func NewManager(registry adapter.EndpointRegistry) *Manager {
 	return &Manager{
-		registry:      registry,
-		endpointByTag: make(map[string]adapter.Endpoint),
+		registry:         registry,
+		endpointByTag:    make(map[string]adapter.Endpoint),
+		dialerReferences: make(map[adapter.Endpoint]*adapter.DialerReferenceCollector),
 	}
 }
 
@@ -32,6 +34,14 @@ func (m *Manager) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	defer m.access.Unlock()
 	if stage == adapter.StartStateInitialize {
 		m.scope = scope
+		for _, endpoint := range m.endpoints {
+			if references := m.dialerReferences[endpoint]; references != nil {
+				scope.Add(func() error {
+					references.Release()
+					return nil
+				})
+			}
+		}
 	}
 	if stage == adapter.StartStateStart {
 		return nil
@@ -76,8 +86,10 @@ func (m *Manager) Create(ctx context.Context, router adapter.Router, logger log.
 	}
 	m.access.Unlock()
 
+	ctx, dialerReferences := adapter.WithDialerReferenceCollector(ctx)
 	endpoint, err := m.registry.Create(ctx, router, logger, tag, outboundType, options)
 	if err != nil {
+		dialerReferences.Release()
 		return err
 	}
 	m.access.Lock()
@@ -86,9 +98,13 @@ func (m *Manager) Create(ctx context.Context, router adapter.Router, logger log.
 	// installed this tag meanwhile. The loser releases what it built rather than leaking it.
 	if _, loaded := m.endpointByTag[tag]; loaded {
 		_ = common.Close(endpoint)
+		dialerReferences.Release()
 		return E.New("endpoint ", tag, " already exists")
 	}
 	m.endpoints = append(m.endpoints, endpoint)
 	m.endpointByTag[tag] = endpoint
+	if dialerReferences.HasReferences() {
+		m.dialerReferences[endpoint] = dialerReferences
+	}
 	return nil
 }

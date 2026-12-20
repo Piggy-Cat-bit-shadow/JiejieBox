@@ -144,6 +144,7 @@ func (t *HTTP3Transport) Start(stage adapter.StartStage, scope *adapter.Scope) e
 	if initErr := dialer.InitializeDetour(t.dialer); initErr != nil {
 		return initErr
 	}
+	scope.Add(func() error { return dialer.ReleaseDetour(t.dialer) })
 	// The reference EXISTS; now ask whether it can carry this transport's queries. DoQ and DoH3 are
 	// QUIC, so they need UDP and nothing else.
 	detourObject, hasDetour := dialer.DetourOf(t.dialer)

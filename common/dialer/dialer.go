@@ -62,13 +62,17 @@ func NewWithOptions(options Options) (N.Dialer, error) {
 		if outboundManager == nil {
 			return nil, E.New("missing outbound manager")
 		}
-		dialer = NewDetour(outboundManager, dialOptions.Detour, options.DisableEmptyDirectCheck)
+		detourDialer := NewDetour(outboundManager, dialOptions.Detour, options.DisableEmptyDirectCheck).(*DetourDialer)
+		dialer = detourDialer
+		adapter.TrackDialerReference(options.Context, detourDialer.Release)
 	} else if options.DefaultOutbound {
 		outboundManager := service.FromContext[adapter.OutboundManager](options.Context)
 		if outboundManager == nil {
 			return nil, E.New("missing outbound manager")
 		}
-		dialer = NewDefaultOutboundDetour(outboundManager)
+		detourDialer := NewDefaultOutboundDetour(outboundManager).(*DetourDialer)
+		dialer = detourDialer
+		adapter.TrackDialerReference(options.Context, detourDialer.Release)
 	} else {
 		dialer, err = NewDefault(options.Context, dialOptions)
 		if err != nil {

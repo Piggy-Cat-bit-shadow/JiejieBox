@@ -1,9 +1,11 @@
 package outbound
 
 import (
+	"context"
 	"testing"
 
 	commondialer "github.com/sagernet/sing-box/common/dialer"
+	"github.com/sagernet/sing-box/log"
 	"github.com/stretchr/testify/require"
 )
 
@@ -16,11 +18,12 @@ type detourAnchor struct {
 
 func installDetourAnchor(t *testing.T, manager *Manager, tag string, providerTag string) *detourAnchor {
 	t.Helper()
-	anchor := &detourAnchor{
-		graphNode: &graphNode{tag: tag, dependencies: []string{providerTag}},
-		detour:    commondialer.NewDetour(manager, providerTag, false).(*commondialer.DetourDialer),
-	}
-	installOutbound(t, manager, anchor)
+	require.NoError(t, manager.Replace(context.Background(), nil, log.NewNOPFactory().NewLogger("test"),
+		tag, "cached-detour", &graphNodeOptions{Dependencies: []string{providerTag}}))
+	object, loaded := manager.Outbound(tag)
+	require.True(t, loaded)
+	anchor, isAnchor := object.(*detourAnchor)
+	require.True(t, isAnchor)
 	return anchor
 }
 
@@ -57,8 +60,6 @@ func TestResolvedDetourPinsOnlyItsCachedProviderGenerationUntilReleased(t *testi
 	resolved, err := anchor.detour.Dialer()
 	require.NoError(t, err)
 	require.Same(t, first, resolved)
-	t.Cleanup(anchor.detour.Release)
-
 	var generations []*graphNode
 	generations = append(generations, first)
 	for i := 0; i < 3; i++ {
@@ -75,7 +76,7 @@ func TestResolvedDetourPinsOnlyItsCachedProviderGenerationUntilReleased(t *testi
 	require.Len(t, manager.retired, 1)
 	require.Same(t, generations[0], manager.retired[0].outbound)
 
-	anchor.detour.Release()
+	require.NoError(t, manager.Remove("anchor"))
 	require.EqualValues(t, 1, generations[0].closed.Load(),
 		"releasing the owner's cache reference must release the pinned generation")
 	require.Zero(t, generations[3].closed.Load(), "releasing a reference must never close the published generation")

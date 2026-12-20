@@ -243,6 +243,7 @@ func (t *HTTPSTransport) Start(stage adapter.StartStage, scope *adapter.Scope) e
 	if initErr := dialer.InitializeDetour(t.dialer); initErr != nil {
 		return initErr
 	}
+	scope.Add(func() error { return dialer.ReleaseDetour(t.dialer) })
 	// The reference EXISTS; now ask whether it can carry this transport's queries. See
 	// dialer.CheckDetourCapability for why the demand is read from the type's implementation rather
 	// than from its name - udp needs TCP as well, because a truncated response is retried.
