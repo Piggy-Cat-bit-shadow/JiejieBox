@@ -1154,6 +1154,8 @@ type dnsResponder struct {
 	answer map[string]netip.Addr
 	// delay is applied before every answer so a test can exercise the timeout path.
 	delay time.Duration
+	// ttl is the answer TTL in seconds; zero keeps the historical 60 second default.
+	ttl uint32
 }
 
 func startDNSResponder(t *testing.T, tag string, answers map[string]netip.Addr) *dnsResponder {
@@ -1186,6 +1188,14 @@ func (d *dnsResponder) asked() []string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return append([]string(nil), d.question...)
+}
+
+// setAnswer replaces one name's answer while the responder goroutines may be reading
+// the map (used by Round22's TTL/renumbering combination).
+func (d *dnsResponder) setAnswer(name string, address netip.Addr) {
+	d.mu.Lock()
+	d.answer[name] = address
+	d.mu.Unlock()
 }
 
 func (d *dnsResponder) waitForQuestions(t *testing.T, n int, timeout time.Duration) []string {
@@ -1273,7 +1283,9 @@ func (d *dnsResponder) buildResponse(query []byte) []byte {
 		response = append(response, 0x81, 0x83) // NXDOMAIN for anything else
 	}
 	response = append(response, 0x00, 0x01) // question count
+	d.mu.Lock()
 	address, found := d.answer[name]
+	d.mu.Unlock()
 	if !found || (queryType != 1 && queryType != 28) {
 		response = append(response, 0x00, 0x00) // answer count
 		response = append(response, 0x00, 0x00)
@@ -1299,7 +1311,11 @@ func (d *dnsResponder) buildResponse(query []byte) []byte {
 		response = append(response, 0x00, 0x1C)
 	}
 	response = append(response, 0x00, 0x01) // class IN
-	response = append(response, 0x00, 0x00, 0x00, 0x3C)
+	ttl := d.ttl
+	if ttl == 0 {
+		ttl = 60
+	}
+	response = binary.BigEndian.AppendUint32(response, ttl)
 	rawLength := 4
 	if queryType == 28 {
 		rawLength = 16
