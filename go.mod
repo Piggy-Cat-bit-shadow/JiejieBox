@@ -469,7 +469,7 @@ replace github.com/sagernet/sing-tun => github.com/Piggy-Cat-bit-shadow/sing-tun
 //
 // See docs/fork/lx-stability-audit-phase1.md (048) and docs/fork/upstream-sync-2026-10.md.
 
-replace github.com/metacubex/utls => github.com/Piggy-Cat-bit-shadow/utls v1.8.8-0.20261219222629-e07986e753aa
+replace github.com/metacubex/utls => github.com/Piggy-Cat-bit-shadow/utls v1.8.8-0.20261220102404-acd05e07fe41
 
 replace github.com/sagernet/sing-anytls => github.com/Piggy-Cat-bit-shadow/sing-anytls v0.0.0-20261219215022-41c2692af4b7
 
@@ -479,5 +479,3 @@ replace github.com/sagernet/sing-anytls => github.com/Piggy-Cat-bit-shadow/sing-
 // EXCLUSIVE stream underlay's reader instead of allocating more. Library default stays disabled;
 // common/receivebudget is what turns it on, per Box.
 replace github.com/enfein/mieru/v3 => github.com/Piggy-Cat-bit-shadow/mieru/v3 v3.39.1-0.20261220025853-5a6c27ece497
-
-replace github.com/refraction-networking/utls => github.com/Piggy-Cat-bit-shadow/utls v1.8.8-0.20261220102404-acd05e07fe41

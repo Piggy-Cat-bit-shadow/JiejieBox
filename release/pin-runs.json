@@ -2915,7 +2915,7 @@
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-20",
-      "note": "2026-12-20 round9/10 audited core dependency consume: utls main tip acd05e07fe41; standard github.com/refraction-networking/utls module path is pinned at acd05e07fe41; legacy github.com/metacubex/utls remains e07986e753aa."
+      "note": "2026-12-20 round9/10 audited core dependency consume: utls main tip acd05e07fe41; consumed github.com/metacubex/utls module path is pinned at acd05e07fe41 (v1.8.8-0.20261220102404-acd05e07fe41)."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/wireguard-go",

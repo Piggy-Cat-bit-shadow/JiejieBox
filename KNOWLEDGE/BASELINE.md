@@ -8,11 +8,11 @@
 |---|---|
 | 版本 | `release/JIEJIE_VERSION` = `0.1.65`，`release/source-lock.json` 的 `release_version` 同值 |
 | 发布身份 | **`v0.1.65` 已公开**：annotated tag `7e1732791e8f7c649a5fbb6aeba5f8e4640b9856` → 剥离 `569dcc2f187355c4b4672907f7267d04d65b7020`；发布时间 2026-12-16T19:08:19Z，11 项附件、无 DMG、`SHA256SUMS` 1,035 B；正文经 Codex 起草后由用户重写并回填（4 仓 38 口径）；回读 `gh release view v0.1.65 --json assets,publishedAt,body` |
-| pin 来源 | `release/source-lock.json`：`go_modules` 11 条 + `clients` 3 条 = **14 条**；`nested` 的 `clients/desktop/dashboard` 单列在下表之后 |
+| pin 来源 | `release/source-lock.json`：`go_modules` 10 条 + `clients` 3 条 = **13 条**；`nested` 的 `clients/desktop/dashboard` 单列在下表之后 |
 | 校准范围 | 2026-12-16 任务范围：iPhone 自签配置导入（副本模式/沙盒暂存/安全读取）、Hako UI 接线与全面审计修复、三轮 Codex 复审修复（测速连接代次、展开身份与确认回退、暂存退出/保存/换选清理）、Android 客户端 0.1.65/753 锁与双 ABI AAR 绑定；10 个 Go pin 与 0.1.64 相同；Apple pin `7931887adec1`，Android pin `f58052134250`（0.1.65/753）；168 行内容完整性仍为 `CONTENT-COMPLETE=NO` |
 | 知识库目标 | 内核 `0.1.65` 发布树与 `testing` 当前消费；客户端消费以本表与 `release/source-lock.json` 为准；真机 `IOS-FI-01`/`IOS-FI-04` 保持 `NEEDS_DEVICE` |
 
-### 0.1.65 依赖 pin（14 条）
+### 0.1.65 依赖 pin（13 条）
 
 | 模块 | pin | 说明 |
 |---|---|---|
@@ -20,8 +20,7 @@
 | `github.com/sagernet/sing-tun` | `f5b9c5aaee9e` | 2026-12-20 round9/10 审计依赖消费：pin `v0.9.7-0.20261220104754-f5b9c5aaee9e`（含 A01–A10 及 B01–B07 scoped 修复；B08/物理平台分面开放） |
 | `github.com/sagernet/sing-quic` | `605c03fbda61` | 2026-12-20 round9/10 审计依赖消费：pin `v0.7.2-0.20261220103902-605c03fbda61`（含 F04 QUIC sizing/校验修复） |
 | `github.com/sagernet/quic-go` | `633c24c9b1ee` | 2026-12-20 round9/10 审计依赖消费：pin `v0.61.1-0.20261220105006-633c24c9b1ee`（含 F03 owned DATAGRAM/HTTP3 batch/server ceiling 修复） |
-| `github.com/refraction-networking/utls` | `acd05e07fe41` | 2026-12-20 round9/10 审计依赖消费：标准 uTLS module path 的 fork replace，pin `v1.8.8-0.20261220102404-acd05e07fe41`；go list -m all 当前未选用该路径，replace 由 release-freeze 跟踪 |
-| `github.com/metacubex/utls` | `e07986e753aa` | legacy uTLS module path：pin `v1.8.8-0.20261219222629-e07986e753aa`；独立保持旧 pin（标准 refraction-networking 路径另列一行） |
+| `github.com/metacubex/utls` | `acd05e07fe41` | 2026-12-20 round9/10 审计依赖消费：pin `v1.8.8-0.20261220102404-acd05e07fe41`；实际消费的 uTLS module path |
 | `github.com/sagernet/wireguard-go` | `18371ae4aaea` | 2026-12-20 round9/10 审计依赖消费：pin `v0.8.0-awg.4.0.20261220105712-18371ae4aaea`（含 F05 recovery 单 owner 与 AWG batch layout 修复；policy controlled）；Linux GSO/native 特权分面开放 |
 | `github.com/sagernet/sing-anytls` | `41c2692af4b7` | P3-TUN 源码复核消费：F06 pending/publication 与 FIN 后 CloseWrite 修复；pin `v0.0.0-20261219215022-41c2692af4b7` |
 | `github.com/enfein/mieru/v3` | `5a6c27ece497` | P3-TUN源码复核消费：M01–M05 lifecycle/共享underlay/fallback/deadline修复；SDK 5a6c27e限定ErrClientIsNotRunning仅真实Stop/换代，保留运行中旧underlay closed-pipe可重试错误；pin `v3.39.1-0.20261220025853-5a6c27ece497` |

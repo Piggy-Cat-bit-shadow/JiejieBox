@@ -78,16 +78,10 @@
       "version": "v0.61.1-0.20261220105006-633c24c9b1ee"
     },
     {
-      "module": "github.com/refraction-networking/utls",
+      "module": "github.com/metacubex/utls",
       "pinned": "acd05e07fe41",
       "target": "github.com/Piggy-Cat-bit-shadow/utls",
       "version": "v1.8.8-0.20261220102404-acd05e07fe41"
-    },
-    {
-      "module": "github.com/metacubex/utls",
-      "pinned": "e07986e753aa",
-      "target": "github.com/Piggy-Cat-bit-shadow/utls",
-      "version": "v1.8.8-0.20261219222629-e07986e753aa"
     },
     {
       "module": "github.com/sagernet/wireguard-go",
