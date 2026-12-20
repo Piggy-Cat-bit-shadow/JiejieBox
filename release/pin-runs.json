@@ -2971,11 +2971,11 @@
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
       "tip": "2f210366822b4766d21b4af4aaf58cf81739e6ae",
-      "pin": "2f210366822b",
-      "relation": "identical",
+      "pin": "173e36a7d8b5",
+      "relation": "ahead",
       "policy": "update",
       "observed_at": "2026-12-20",
-      "note": "2026-12-20 Android client 2f21036682 binds libbox.lock to final Cronet-consumed candidate b3d2ee8be9 producers ARM6450597458437/x86_6450597461462; verified primary+ABI+cross checks."
+      "note": "2026-12-20 r11 consumes audited Android client commit 173e36a7d8b560a6f3542993d35df22485bacb7f (unified VPN status FFI bindings, libbox.lock/AAR unchanged from 2f21036682). The observed remote main tip remains 2f210366822b4766d21b4af4aaf58cf81739e6ae, so the locked pin is one commit ahead until the client commit is pushed."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",

@@ -27,7 +27,7 @@
 | `github.com/sagernet/cronet-go` | `42b76a07535c` | 2026-12-20 受控五目标新代 Round13（workflow_dispatch run 50623688057，publish success；go head 01801c0821fb，build/lib commit 42b76a07535c）：root `v0.0.1-143.0.7499.109-2.0.20261220124337-42b76a07535c`；android_arm64/android_amd64/windows_amd64/darwin_arm64/ios_arm64 五个 lib 同代 `v0.0.0-20261220124337-42b76a07535c`；其余 24 lib 仍 956013155a1e（source-lock module_shas 记录；require 仍为 all 所点 05d39c3f300a，内核 replace 保持 956013155a1e） |
 | `github.com/sagernet/cronet-go/all` | `01801c0821fb` | 新代 aggregate：生成提交 01801c0821fb（go head，父 42b76a07535c）`v0.0.0-20261220125256-01801c0821fb`；all/go.mod 指 root 42b76a07535c + 5 新 lib 42b76a07535c + 24 旧 lib 05d39c3f300a |
 | `clients/apple` | `c36c4cba59af3de9f8b724ac3449854a79a5cdfc` | P3-TUN 候选消费：断开连接列表权威清空/代际泄漏修复（C03）；源复核已过，Xcode/真机分面未验 |
-| `clients/android` | `2f210366822b4766d21b4af4aaf58cf81739e6ae` | P3-TUN最终消费：CommandGeneration/ConnectionStoreOwner/Groups修复 + libbox.lock绑定受控Cronet新代消费后主仓b3d2ee8be9双ABI新AAR（ARM64 run50597458437 / x86_64 run50597461462）；Provider/OOM遗留已入主仓；本地全链verify待跑 |
+| `clients/android` | `173e36a7d8b560a6f3542993d35df22485bacb7f` | 2026-12-20 r11 消费审核通过的客户端提交：unified VPNStatus/VPNEndpointStatus/VPNAuthChallenge FFI bindings、旧 OpenConnect/OpenVPN view model 兼容、6 个 JVM contract tests；libbox.lock 与双 ABI AAR 绑定未变（ARM64 run50597458437 / x86_64 run50597461462） |
 | `clients/desktop` | `55e2f960a625945a1c5a18793e1347059665547e` | P3-TUN 候选消费：DaemonScope/TraySelection 作用域与 startedAt 修复，dashboard gitlink→`3b6d4eea410b`；对齐后 tsc+build PASS，Electron 实际运行未验 |
 
 `nested`：`clients/desktop/dashboard` = `3b6d4eea410bd21edf619fdf0a6a6db79ae8de49`。 2026-12-20（behind 0；Dashboard 连接事件恢复/选择 ledger 修复已由 Desktop 消费）
