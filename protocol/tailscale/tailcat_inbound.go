@@ -250,5 +250,7 @@ func (i *TailcatInbound) NewPacketConnectionEx(ctx context.Context, conn N.Packe
 	metadata.Destination = destination
 	i.logger.InfoContext(ctx, "inbound packet connection from ", source)
 	i.logger.InfoContext(ctx, "inbound packet connection to ", metadata.Destination)
+	// Each packet read from the tailscale stack carries its own destination.
+	metadata.UoTDatagramDestinations = true
 	i.router.RoutePacketConnectionEx(ctx, conn, metadata, onClose)
 }

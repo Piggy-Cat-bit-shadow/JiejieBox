@@ -179,12 +179,14 @@ type InboundContext struct {
 	UDPConnect                bool
 	UDPTimeout                time.Duration
 	InboundUDPTimeout         time.Duration
-	// UoTDatagramDestinations is set when a packet session carries a per-datagram
-	// destination: the non-connect forms of UoT and server-side QUIC packet
-	// sessions (Hysteria, Hysteria2, TUIC) whose packet conn returns each
-	// datagram's destination. The session destination authorises only the
-	// session itself in that case, so each datagram's own destination still has
-	// to be checked against the rules.
+	// UoTDatagramDestinations is set when a packet session carries a
+	// per-datagram destination: the non-connect forms of UoT, proxy protocol
+	// associations (SOCKS, Shadowsocks, Trojan, Snell, Mieru, VMess/VLESS
+	// packetaddr/XUDP, sing-mux, QUIC server sessions), and packet connections
+	// whose transport NAT returns each packet's own destination (TUN, TProxy,
+	// WireGuard and the other tunnel endpoints). The session destination
+	// authorises only the session itself in that case, so each datagram's own
+	// destination still has to be checked against the rules.
 	UoTDatagramDestinations  bool
 	TLSFragment              option.TLSFragment
 	TLSFragmentFallbackDelay time.Duration

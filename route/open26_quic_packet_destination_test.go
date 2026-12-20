@@ -65,7 +65,8 @@ func (c *open26PacketSource) SetWriteDeadline(time.Time) error { return nil }
 
 type open26Outbound struct {
 	adapter.Outbound
-	tag string
+	tag  string
+	done chan struct{}
 
 	mu           sync.Mutex
 	destinations []M.Socksaddr
@@ -78,6 +79,9 @@ func (o *open26Outbound) String() string    { return o.tag }
 func (o *open26Outbound) Network() []string { return []string{N.NetworkTCP, N.NetworkUDP} }
 
 func (o *open26Outbound) NewPacketConnection(_ context.Context, conn N.PacketConn, _ adapter.InboundContext, onClose N.CloseHandlerFunc) {
+	if o.done != nil {
+		defer close(o.done)
+	}
 	for {
 		buffer := buf.NewSize(256)
 		destination, err := conn.ReadPacket(buffer)

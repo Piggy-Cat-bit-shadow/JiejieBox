@@ -112,6 +112,9 @@ func (t *TProxy) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn, s
 	metadata.Source = source
 	metadata.Destination = destination
 	metadata.OriginDestination = t.listener.UDPAddr()
+	// UDP NAT is keyed by source by default; a later packet from this session
+	// can carry another original destination read from its OOB message.
+	metadata.UoTDatagramDestinations = true
 	t.router.RoutePacketConnectionEx(ctx, conn, metadata, onClose)
 }
 

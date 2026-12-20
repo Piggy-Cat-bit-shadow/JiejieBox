@@ -331,6 +331,8 @@ func (h *Inbound) handleConnection(conn net.Conn, request *mierumodel.Request) {
 		h.router.RouteConnectionEx(ctx, tracked, metadata, nil)
 	case mieruconstant.Socks5UDPAssociateCmd:
 		handedOff = true
+		// inboundPacketConn decodes a new destination from every UOT frame.
+		metadata.UoTDatagramDestinations = true
 		h.router.RoutePacketConnectionEx(ctx, newInboundPacketConn(tracked), metadata, nil)
 	}
 }

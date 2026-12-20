@@ -137,6 +137,10 @@ func (h *Inbound) streamUserPacketConnection(ctx context.Context, conn N.PacketC
 	metadata.Inbound = h.Tag()
 	metadata.InboundType = h.Type()
 	metadata.OriginDestination = M.SocksaddrFromNet(conn.LocalAddr()).Unwrap()
+	// SOCKS5 UDP ASSOCIATE keeps its per-datagram destination framing in the
+	// packet connection. The first datagram opened the session, but every later
+	// datagram may target another address and still needs the route policy check.
+	metadata.UoTDatagramDestinations = true
 	user, loaded := h.lookupUser(ctx)
 	if !loaded {
 		if !metadata.Destination.IsValid() {

@@ -150,6 +150,9 @@ func (h *Inbound) newPacketConnection(ctx context.Context, conn N.PacketConn, me
 	h.logger.InfoContext(ctx, "inbound packet connection to ", metadata.Destination)
 	metadata.Inbound = h.Tag()
 	metadata.InboundType = h.Type()
+	// udpNat sessions are keyed by source; each packet from the same source may
+	// still carry a different SOCKS-style destination.
+	metadata.UoTDatagramDestinations = true
 	//nolint:staticcheck
 	metadata.InboundDetour = h.listener.ListenOptions().Detour
 	return h.router.RoutePacketConnection(ctx, conn, metadata)
