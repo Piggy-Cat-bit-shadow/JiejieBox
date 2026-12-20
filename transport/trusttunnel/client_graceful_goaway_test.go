@@ -3,11 +3,13 @@ package trusttunnel
 // P3-T03: an HTTP/2 GOAWAY is a graceful boundary, not a dead connection.
 //
 // RFC 9113 §6.8: after GOAWAY the receiver must stop opening new streams, but the streams it
-// already accepted (ids up to Last-Stream-ID) continue normally. x/net/http2 reports exactly that
-// as ClientConnState{Closing:true, Closed:false}. The client used to read State().Closing through
-// alive() only, and the next demand then called session.close() (ClientConn.Close, which "closes
-// the connection immediately, interrupting in-flight requests"): a server-side graceful shutdown
-// cut every established tunnel the moment any new demand arrived.
+// already accepted (ids up to Last-Stream-ID) continue normally. x/net/http2's legacy ClientConn
+// reports exactly that as ClientConnState{Closing:true, Closed:false}; the Go 1.27 stdlib wrapper
+// only reports a closed connection, so there the client learns about the GOAWAY from the next
+// CONNECT failing. In both implementations the client must retire the session instead of reading
+// it as dead and calling session.close() (ClientConn.Close, which "closes the connection
+// immediately, interrupting in-flight requests"): a server-side graceful shutdown used to cut
+// every established tunnel the moment any new demand arrived.
 //
 // The real peer below is a loopback net/http HTTP/2 server: it answers CONNECT 200, echoes the
 // tunnel bytes, and is gracefully shut down through http.Server.Shutdown (which sends GOAWAY). The
@@ -137,6 +139,7 @@ func TestGracefulHTTP2GoawayRetiresWithoutCuttingEstablishedStream(t *testing.T)
 	require.NotNil(t, oldSession)
 	oldH2, isHTTP2 := oldSession.conn.(*http2Session)
 	require.True(t, isHTTP2, "the loopback peer must have produced a real HTTP/2 session")
+	require.True(t, oldH2.conn.CanTakeNewRequest(), "the fresh HTTP/2 connection cannot take a new request")
 
 	// Graceful shutdown: net/http sends GOAWAY and closes only the listener. The active CONNECT is
 	// left running and keeps carrying data.
@@ -145,12 +148,23 @@ func TestGracefulHTTP2GoawayRetiresWithoutCuttingEstablishedStream(t *testing.T)
 		defer cancel()
 		_ = server.Shutdown(shutdownCtx)
 	}()
-	require.Eventually(t, func() bool { return !oldH2.alive() }, 5*time.Second, 5*time.Millisecond,
+	// CanTakeNewRequest turns false when the client sees the graceful GOAWAY in both HTTP/2
+	// implementations; the legacy ClientConn also reports Closing through State().
+	require.Eventually(t, func() bool { return !oldH2.conn.CanTakeNewRequest() }, 5*time.Second, 5*time.Millisecond,
 		"the client never observed the server's graceful GOAWAY")
-	state := oldH2.conn.State()
-	require.True(t, state.Closing, "GOAWAY should leave the HTTP/2 ClientConn Closing")
-	require.False(t, state.Closed, "GOAWAY is not a closed connection")
-	require.EqualValues(t, 1, state.StreamsActive)
+	if http2StateReportsGracefulClosing {
+		require.False(t, oldH2.alive(), "the legacy ClientConn must stop lending a GOAWAY session")
+		state := oldH2.conn.State()
+		require.True(t, state.Closing, "GOAWAY should leave the HTTP/2 ClientConn Closing")
+		require.False(t, state.Closed, "GOAWAY is not a closed connection")
+		require.EqualValues(t, 1, state.StreamsActive)
+	} else {
+		// The Go 1.27 wrapper keeps State().Closing false until net/http reports Err()!=nil. alive()
+		// therefore stays true, the next demand borrows this session, its CONNECT fails, and the
+		// client must retire the session on that failure instead of closing the live stream.
+		require.True(t, oldH2.alive(), "the wrapper does not expose a graceful GOAWAY as dead")
+		require.False(t, oldH2.gracefullyClosing())
+	}
 
 	// The established stream is still alive on the GOAWAY connection.
 	echoOverEstablishedStream(t, first, "after-goaway-before-new-demand")
