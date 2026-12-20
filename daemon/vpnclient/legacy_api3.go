@@ -251,6 +251,50 @@ func legacyOpenConnectFormToChallenge(form *legacyOpenConnectForm) *daemon.OpenC
 	return challenge
 }
 
+func legacyOpenConnectChallengeValid(data []byte) bool {
+	fields, err := parseLegacyWireFields(data)
+	if err != nil || len(fields) == 0 {
+		return false
+	}
+	for _, field := range fields {
+		if field.typ != protowire.BytesType || field.number < 1 || field.number > 6 {
+			return false
+		}
+	}
+	if form, loaded := parseLegacyOpenConnectFormV3(data); loaded && legacyOpenConnectFormNonEmpty(form) {
+		return true
+	}
+	var challenge daemon.OpenConnectAuthChallenge
+	if err = proto.Unmarshal(data, &challenge); err == nil &&
+		(challenge.Id != "" || challenge.Banner != "" || challenge.Message != "" || challenge.Error != "" || challenge.Challenge != nil) {
+		return true
+	}
+	return false
+}
+
+func legacyOpenConnectUsesOldLayout(fields []legacyWireField) bool {
+	field3, hasField3 := legacyFieldBytes(fields, 3)
+	if hasField3 {
+		if form, loaded := parseLegacyOpenConnectFormV3(field3); loaded && legacyOpenConnectFormNonEmpty(form) {
+			return true
+		}
+		return false
+	}
+	if _, hasField6 := legacyFieldBytes(fields, 6); hasField6 {
+		return false
+	}
+	if field5, hasField5 := legacyFieldBytes(fields, 5); hasField5 {
+		if legacyTunnelInfoValid(field5) {
+			return true
+		}
+		return false
+	}
+	if field4, hasField4 := legacyFieldBytes(fields, 4); hasField4 {
+		return !legacyOpenConnectChallengeValid(field4)
+	}
+	return false
+}
+
 func legacyBrowserURLLooksReal(url string) bool {
 	return len(url) > 7 && (url[:7] == "http://" || (len(url) > 8 && url[:8] == "https://"))
 }
@@ -389,22 +433,23 @@ func decodeLegacyOpenConnectEndpoint(raw []byte, selectedLocale *locale.Locale) 
 	var tunnelInfo *daemon.OpenConnectTunnelInfo
 	var challenge *daemon.OpenConnectAuthChallenge
 	var legacyURL string
-	legacyLayout := false
-	if field3, loaded := legacyFieldBytes(fields, 3); loaded {
-		if form, formLoaded := parseLegacyOpenConnectFormV3(field3); formLoaded && legacyOpenConnectFormNonEmpty(form) {
-			legacyLayout = true
-			errorText, _ = legacyStringField(fields, 4)
-			if field5, loaded := legacyFieldBytes(fields, 5); loaded {
-				tunnelInfo = &daemon.OpenConnectTunnelInfo{}
-				if err = proto.Unmarshal(field5, tunnelInfo); err != nil {
-					return nil, E.Cause(err, "decode API 3 OpenConnect tunnel")
-				}
+	if legacyOpenConnectUsesOldLayout(fields) {
+		if field3, loaded := legacyFieldBytes(fields, 3); loaded {
+			form, formLoaded := parseLegacyOpenConnectFormV3(field3)
+			if !formLoaded {
+				return nil, E.New("invalid API 3 OpenConnect auth form")
 			}
 			challenge = legacyOpenConnectFormToChallenge(form)
 			legacyURL = form.url
 		}
-	}
-	if !legacyLayout {
+		errorText, _ = legacyStringField(fields, 4)
+		if field5, loaded := legacyFieldBytes(fields, 5); loaded {
+			tunnelInfo = &daemon.OpenConnectTunnelInfo{}
+			if err = proto.Unmarshal(field5, tunnelInfo); err != nil {
+				return nil, E.Cause(err, "decode API 3 OpenConnect tunnel")
+			}
+		}
+	} else {
 		stateText, _ = legacyStringField(fields, 3)
 		if field4, loaded := legacyFieldBytes(fields, 4); loaded && len(field4) > 0 {
 			challenge, legacyURL, err = decodeLegacyOpenConnectAuthChallenge(field4)

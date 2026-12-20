@@ -428,6 +428,29 @@ func TestLegacyAPI3OpenConnectOldWireAndAuthRPC(t *testing.T) {
 					Url:     "https://sso.example/login",
 				},
 			},
+			{
+				EndpointTag: "oc-connecting",
+				State:       "connecting",
+			},
+			{
+				EndpointTag: "oc-connected",
+				State:       "connected",
+				TunnelInfo: &vpna3.OpenConnectTunnelInfo{
+					Server:         "connected.example",
+					Flavor:         "anyconnect",
+					Transport:      "https",
+					Ipv4:           []string{"10.0.0.4/32"},
+					Ipv6:           []string{"fd00::4/128"},
+					Dns:            []string{"8.8.8.8"},
+					Mtu:            1350,
+					ConnectedSince: 99,
+				},
+			},
+			{
+				EndpointTag: "oc-failed",
+				State:       "error",
+				Error:       "old terminal failure",
+			},
 		}},
 		openVPN: &vpna3.OpenVPNStatusUpdate{Endpoints: []*vpna3.OpenVPNEndpointStatus{{
 			EndpointTag: "ov",
@@ -444,8 +467,8 @@ func TestLegacyAPI3OpenConnectOldWireAndAuthRPC(t *testing.T) {
 	if err != nil {
 		t.Fatalf("receive API3 OpenConnect update: %v", err)
 	}
-	if len(update.Endpoints) != 3 {
-		t.Fatalf("expected both old OpenConnect endpoints and the old OpenVPN endpoint, got %d", len(update.Endpoints))
+	if len(update.Endpoints) != 6 {
+		t.Fatalf("expected all five old OpenConnect endpoints and the old OpenVPN endpoint, got %d", len(update.Endpoints))
 	}
 	byTag := map[string]*daemon.VPNEndpointStatus{}
 	for _, endpoint := range update.Endpoints {
@@ -475,6 +498,25 @@ func TestLegacyAPI3OpenConnectOldWireAndAuthRPC(t *testing.T) {
 	urlEndpoint := byTag["oc-url"]
 	if urlEndpoint == nil || urlEndpoint.AuthChallenge == nil || urlEndpoint.AuthChallenge.GetOpenURL() != "https://sso.example/login" {
 		t.Fatalf("old OpenConnect URL challenge was not preserved: %+v", urlEndpoint)
+	}
+	connectingEndpoint := byTag["oc-connecting"]
+	if connectingEndpoint == nil || connectingEndpoint.State != "connecting" || connectingEndpoint.StateText == "" ||
+		connectingEndpoint.AuthChallenge != nil || connectingEndpoint.Error != "" || connectingEndpoint.TunnelInfo != nil {
+		t.Fatalf("old OpenConnect no-auth-form snapshot was not decoded: %+v", connectingEndpoint)
+	}
+	connectedEndpoint := byTag["oc-connected"]
+	if connectedEndpoint == nil || connectedEndpoint.State != "connected" || connectedEndpoint.AuthChallenge != nil ||
+		connectedEndpoint.Error != "" || connectedEndpoint.TunnelInfo == nil ||
+		connectedEndpoint.TunnelInfo.Server != "connected.example" || connectedEndpoint.TunnelInfo.Flavor != "anyconnect" ||
+		connectedEndpoint.TunnelInfo.Transport != "https" || connectedEndpoint.TunnelInfo.Mtu != 1350 ||
+		len(connectedEndpoint.TunnelInfo.Ipv4) != 1 || connectedEndpoint.TunnelInfo.Ipv4[0] != "10.0.0.4/32" ||
+		connectedEndpoint.TunnelInfo.ConnectedSince != 99 {
+		t.Fatalf("old OpenConnect connected/no-auth-form snapshot was not decoded: %+v", connectedEndpoint)
+	}
+	failedEndpoint := byTag["oc-failed"]
+	if failedEndpoint == nil || failedEndpoint.State != "error" || failedEndpoint.Error != "old terminal failure" ||
+		failedEndpoint.AuthChallenge != nil || failedEndpoint.TunnelInfo != nil || failedEndpoint.StateText == "" {
+		t.Fatalf("old OpenConnect terminal failure/no-auth-form snapshot was not decoded: %+v", failedEndpoint)
 	}
 
 	err = client.Submit(ctx, C.TypeOpenConnect, &daemon.VPNAuthResponseSubmission{
@@ -534,6 +576,87 @@ func TestLegacyAPI3OpenConnectOnlyToleratesMissingOpenVPN(t *testing.T) {
 	}
 	if len(update.Endpoints) != 1 || update.Endpoints[0].EndpointTag != "oc" {
 		t.Fatalf("unexpected OpenConnect-only update: %+v", update.Endpoints)
+	}
+}
+
+func TestLegacyAPI3OpenConnectNoAuthFormSnapshots(t *testing.T) {
+	snapshots := []struct {
+		name     string
+		endpoint *vpna3.OpenConnectEndpointStatus
+		check    func(t *testing.T, endpoint *daemon.VPNEndpointStatus)
+	}{
+		{
+			name:     "connecting",
+			endpoint: &vpna3.OpenConnectEndpointStatus{EndpointTag: "oc", State: "connecting"},
+			check: func(t *testing.T, endpoint *daemon.VPNEndpointStatus) {
+				if endpoint.State != "connecting" || endpoint.StateText == "" || endpoint.Error != "" ||
+					endpoint.AuthChallenge != nil || endpoint.TunnelInfo != nil {
+					t.Fatalf("unexpected connecting snapshot: %+v", endpoint)
+				}
+			},
+		},
+		{
+			name: "connected",
+			endpoint: &vpna3.OpenConnectEndpointStatus{
+				EndpointTag: "oc",
+				State:       "connected",
+				TunnelInfo: &vpna3.OpenConnectTunnelInfo{
+					Server:         "connected.example",
+					Flavor:         "anyconnect",
+					Transport:      "https",
+					Ipv4:           []string{"10.0.0.4/32"},
+					Ipv6:           []string{"fd00::4/128"},
+					Dns:            []string{"8.8.8.8"},
+					Mtu:            1350,
+					ConnectedSince: 99,
+				},
+			},
+			check: func(t *testing.T, endpoint *daemon.VPNEndpointStatus) {
+				if endpoint.State != "connected" || endpoint.TunnelInfo == nil ||
+					endpoint.TunnelInfo.Server != "connected.example" || endpoint.TunnelInfo.Mtu != 1350 ||
+					endpoint.TunnelInfo.ConnectedSince != 99 || endpoint.AuthChallenge != nil || endpoint.Error != "" {
+					t.Fatalf("connected snapshot lost its tunnel: %+v", endpoint)
+				}
+			},
+		},
+		{
+			name: "terminal-failure",
+			endpoint: &vpna3.OpenConnectEndpointStatus{
+				EndpointTag: "oc",
+				State:       "error",
+				Error:       "old terminal failure",
+			},
+			check: func(t *testing.T, endpoint *daemon.VPNEndpointStatus) {
+				if endpoint.State != "error" || endpoint.Error != "old terminal failure" ||
+					endpoint.AuthChallenge != nil || endpoint.TunnelInfo != nil {
+					t.Fatalf("terminal failure snapshot lost its error: %+v", endpoint)
+				}
+			},
+		},
+	}
+	for _, snapshot := range snapshots {
+		snapshot := snapshot
+		t.Run(snapshot.name, func(t *testing.T) {
+			ctx := fixtureContext(t)
+			fixture := &api3Fixture{
+				openVPNMissing: true,
+				openConnect:    &vpna3.OpenConnectStatusUpdate{Endpoints: []*vpna3.OpenConnectEndpointStatus{snapshot.endpoint}},
+			}
+			conn := startAPI3VPNFixture(t, fixture)
+			client := New(daemon.NewStartedServiceClient(conn), 3)
+			stream, err := client.Subscribe(ctx)
+			if err != nil {
+				t.Fatalf("subscribe: %v", err)
+			}
+			update, err := stream.Recv()
+			if err != nil {
+				t.Fatalf("receive snapshot: %v", err)
+			}
+			if len(update.Endpoints) != 1 {
+				t.Fatalf("expected one endpoint, got %d", len(update.Endpoints))
+			}
+			snapshot.check(t, update.Endpoints[0])
+		})
 	}
 }
 
