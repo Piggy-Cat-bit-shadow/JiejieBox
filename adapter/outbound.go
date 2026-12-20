@@ -226,8 +226,9 @@ type DynamicOutboundManager interface {
 // So an owner-managed replacement parks the previous object as RETIRED instead of closing it.
 // CompletePublication(owner, tags) is the barrier that ends the wait: the owner calls it only after
 // every subscribed group was notified and every callback succeeded. At that point the retired object
-// is closed unless a live object OUTSIDE the owner still names the tag (a cached direct detour or a
-// DNS transport), in which case it stays open because that holder may still resolve it.
+// is closed unless an exact-object lease is still held: an in-flight hand-off, or a DetourDialer that
+// actually resolved this generation and cached the object. Naming a tag in Dependencies() or
+// References() does not by itself acquire such a lease and does not retain later retired generations.
 //
 // A failed publication calls nothing: the retired object keeps serving the previous selection, which
 // is the documented "a failed update keeps the old state" contract. The next successful round
@@ -261,6 +262,12 @@ type OwnedDynamicOutboundManager interface {
 // dial a closed object. A PUBLISHED non-provider object returns a no-op release with ok=true. The
 // lease is not held by a global lock and never covers the network operation itself; it only prevents
 // the publication barrier (or a guarded removal) from closing an object that is still in use.
+//
+// A long-lived cache is a lease holder too, but it pins the object identity it cached, not the tag's
+// later generations. A DetourDialer takes such a lease when it resolves an object and releases it
+// through Release (or its finalizer when the owning dialer becomes unreachable). Tag-level dependency
+// scans are deliberately not used as a proxy for this fact: an unresolved detour or a merely
+// declared edge has not cached any object and must not keep an unbounded history of retired objects.
 type OutboundLeaseManager interface {
 	AcquireOutbound(object Outbound) (release func(), ok bool)
 }

@@ -3,6 +3,7 @@ package dialer
 import (
 	"context"
 	"net"
+	"runtime"
 	"sync"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -24,6 +25,8 @@ type DetourDialer struct {
 	dialer                  N.Dialer
 	initOnce                sync.Once
 	initErr                 error
+	releaseOnce             sync.Once
+	releaseReference        func()
 }
 
 func NewDetour(outboundManager adapter.OutboundManager, detour string, disableEmptyDirectCheck bool) N.Dialer {
@@ -65,26 +68,75 @@ func (d *DetourDialer) Dialer() (N.Dialer, error) {
 }
 
 func (d *DetourDialer) init() {
-	var dialer adapter.Outbound
-	if d.detour != "" {
-		var loaded bool
-		dialer, loaded = d.outboundManager.Outbound(d.detour)
-		if !loaded {
-			d.initErr = E.New("outbound detour not found: ", d.detour, adapter.ProviderNodeReferenceHint(d.detour))
-			return
-		}
-	} else {
-		dialer = d.outboundManager.Default()
-	}
-	if !d.defaultOutbound && !d.disableEmptyDirectCheck {
-		if directDialer, isDirect := dialer.(DirectDialer); isDirect {
-			if directDialer.IsEmpty() {
-				d.initErr = E.New("detour to an empty direct outbound makes no sense", adapter.ProviderNodeEmptyDirectHint(d.detour))
+	for attempt := 0; attempt < 16; attempt++ {
+		var dialer adapter.Outbound
+		if d.detour != "" {
+			var loaded bool
+			dialer, loaded = d.outboundManager.Outbound(d.detour)
+			if !loaded {
+				d.initErr = E.New("outbound detour not found: ", d.detour, adapter.ProviderNodeReferenceHint(d.detour))
+				return
+			}
+		} else {
+			dialer = d.outboundManager.Default()
+			if dialer == nil {
+				d.initErr = E.New("default outbound is not available")
 				return
 			}
 		}
+		if !d.defaultOutbound && !d.disableEmptyDirectCheck {
+			if directDialer, isDirect := dialer.(DirectDialer); isDirect {
+				if directDialer.IsEmpty() {
+					d.initErr = E.New("detour to an empty direct outbound makes no sense", adapter.ProviderNodeEmptyDirectHint(d.detour))
+					return
+				}
+			}
+		}
+		// The cache below is a long-lived reference to this exact object, not
+		// merely to its tag. Pin that identity through the manager's lease so a
+		// provider replacement cannot retire and close the object while this
+		// one-shot DetourDialer may still hand it to a dial. A tag-only
+		// dependency that never resolved a provider object acquires no lease
+		// and therefore does not retain unrelated retired generations.
+		//
+		// A real manager may observe a provider publication between the lookup
+		// above and AcquireOutbound; a refusal means that generation is already
+		// retired, so look the tag up again for its current object.
+		if leaseManager, isLeaseManager := d.outboundManager.(adapter.OutboundLeaseManager); isLeaseManager {
+			release, ok := leaseManager.AcquireOutbound(dialer)
+			if !ok {
+				continue
+			}
+			d.dialer = dialer
+			d.releaseReference = release
+			if release != nil {
+				runtime.SetFinalizer(d, func(d *DetourDialer) { d.releaseResolved() })
+			}
+			return
+		}
+		d.dialer = dialer
+		return
 	}
-	d.dialer = dialer
+	d.initErr = E.New("outbound detour changed while acquiring a reference: ", d.detour)
+}
+
+// Release drops the long-lived reference this DetourDialer took when it
+// resolved an outbound object. The owner calls it when the dialer itself is
+// being discarded; the dialer must not be used after Release. A finalizer also
+// releases an otherwise unreachable dialer, so a removed owner does not keep a
+// retired provider generation alive forever.
+func (d *DetourDialer) Release() {
+	d.initOnce.Do(d.init)
+	d.releaseResolved()
+	runtime.SetFinalizer(d, nil)
+}
+
+func (d *DetourDialer) releaseResolved() {
+	d.releaseOnce.Do(func() {
+		if d.releaseReference != nil {
+			d.releaseReference()
+		}
+	})
 }
 
 func (d *DetourDialer) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {

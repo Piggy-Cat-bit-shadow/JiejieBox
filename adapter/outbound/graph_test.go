@@ -333,34 +333,38 @@ func replaceOwnedNode(t *testing.T, manager *Manager, tag string, owner string, 
 }
 
 // TestRetiredObjectSurvivesACachedDirectDetourUntilTheReferenceGoes is the direct-detour ownership
-// edge.
-//
-// A live object whose detour names the replaced tag may have resolved the previous object into a
-// one-shot detour cache. Closing it at the publication barrier would make that holder fail on its
-// next use, so the object is retained until the naming object is gone. The retention is released by
-// the removal that deletes the last external reference.
+// edge. A real DetourDialer resolved the previous object into its one-shot cache and owns a lease
+// on that exact object. Closing it at the publication barrier would make that holder fail on its
+// next use, so it stays open until the cache owner releases the reference.
 func TestRetiredObjectSurvivesACachedDirectDetourUntilTheReferenceGoes(t *testing.T) {
 	manager := newGraphManager(t)
 	require.NoError(t, replaceOwnedNode(t, manager, "p/X", "p"))
 	first, loaded := manager.Outbound("p/X")
 	require.True(t, loaded)
-	anchor := &graphNode{tag: "anchor", dependencies: []string{"p/X"}}
-	installOutbound(t, manager, anchor)
+	anchor := installDetourAnchor(t, manager, "anchor", "p/X")
+	resolved, err := anchor.detour.Dialer()
+	require.NoError(t, err)
+	require.Same(t, first, resolved)
+	t.Cleanup(anchor.detour.Release)
 
 	require.NoError(t, replaceOwnedNode(t, manager, "p/X", "p"))
 	require.NoError(t, manager.CompletePublication("p", []string{"p/X"}))
 	require.Zero(t, first.(*graphNode).closed.Load(),
-		"a live direct detour may still resolve the retired object; it must stay open")
+		"a direct detour whose cache holds the retired object must keep it open")
 
 	require.NoError(t, manager.Remove("anchor"))
+	require.Zero(t, first.(*graphNode).closed.Load(),
+		"unlinking the owner does not end the explicit lease its DetourDialer still holds")
+	anchor.detour.Release()
 	require.EqualValues(t, 1, first.(*graphNode).closed.Load(),
-		"removing the last external reference releases the retired object")
+		"releasing the cached reference closes the retired object")
 }
 
-// TestRetiredObjectSurvivesADNSTransportReference is the cross-kind version: a DNS transport's
-// detour names the replaced tag and has no removal API, so the retired object is retained for the
-// lifetime of the manager (a documented conservative edge, see the module notes).
-func TestRetiredObjectSurvivesADNSTransportReference(t *testing.T) {
+// TestDNSTransportTagWithoutResolvedCacheDoesNotRetain: a DNS transport's declared detour is a
+// tag-level startup/cycle edge. Until its real DetourDialer resolves an object there is no cached
+// object and no lease to retain, so a stale generation must not be kept solely because the name is
+// still present in the published transport's references.
+func TestDNSTransportTagWithoutResolvedCacheDoesNotRetain(t *testing.T) {
 	manager := newGraphManager(t)
 	require.NoError(t, replaceOwnedNode(t, manager, "p/X", "p"))
 	first, loaded := manager.Outbound("p/X")
@@ -370,8 +374,8 @@ func TestRetiredObjectSurvivesADNSTransportReference(t *testing.T) {
 	}))
 	require.NoError(t, replaceOwnedNode(t, manager, "p/X", "p"))
 	require.NoError(t, manager.CompletePublication("p", []string{"p/X"}))
-	require.Zero(t, first.(*graphNode).closed.Load(),
-		"a DNS transport may hold the retired object in its detour cache; it must stay open")
+	require.EqualValues(t, 1, first.(*graphNode).closed.Load(),
+		"a DNS transport that has not resolved/cached an object must not pin it")
 }
 
 // TestConcurrentMembershipPublicationsCannotBothCloseACycle serialises the graph decision.

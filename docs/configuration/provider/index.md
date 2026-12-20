@@ -239,11 +239,12 @@ lifecycle rule is:
    window uses the still-working previous version, never a closed one;
 3. a FAILED round does not end the wait: a refused membership or callback error leaves the previous
    object serving the previous selection, and the tags stay pending for the next successful round;
-4. a live object OUTSIDE the provider that names an **inline** provider node directly (a static or
-   DNS-transport `detour`) may have cached the previous object, so the previous object is retained
-   until that reference disappears or the Box is torn down. This conservative edge is deliberate and
-   costs one retained object for that configuration. A **remote or local** provider node cannot be
-   named directly at all: the box refuses to start and points at the provider
+4. a static outbound or DNS transport whose real `DetourDialer` actually resolved an **inline**
+   provider node holds a lease on that exact cached object, so that one object is retained until the
+   dialer releases the cache (or becomes unreachable and its finalizer releases it). Naming the tag
+   in `Dependencies()`/`References()` without resolving the detour caches nothing and does not pin
+   any retired generation; later generations that no cache holds are closed normally. A **remote or
+   local** provider node cannot be named directly at all: the box refuses to start and points at the provider
    (`adapter.ProviderNodeReferenceHint`), because those providers publish only from their own `Start`,
    which runs after the DNS transports and the outbound graph.
 
