@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -10,6 +11,7 @@ import (
 	"net/netip"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/resourceguard"
+	group "github.com/sagernet/sing-box/protocol/group"
 	"github.com/sagernet/sing/service"
 
 	"github.com/stretchr/testify/require"
@@ -53,6 +56,34 @@ func r22WaitGroupTags(t *testing.T, group adapter.OutboundGroup, want ...string)
 type r22SelectableGroup interface {
 	adapter.OutboundGroup
 	SelectOutbound(tag string) bool
+}
+
+type r22SnapshotSelectableGroup interface {
+	adapter.OutboundGroup
+	SelectOutboundSnapshot(tag string) (group.SelectionSnapshot, bool)
+}
+
+func r22DNSQuestionCount(questions []string, name string) int {
+	prefix := name + "/"
+	count := 0
+	for _, question := range questions {
+		if len(question) >= len(prefix) && question[:len(prefix)] == prefix {
+			count++
+		}
+	}
+	return count
+}
+
+// r22IsGuardQueueFull matches the guard admission refusal. provider/remote
+// wraps a download error with E.New(err.Error()) at remote.go:741, which drops
+// the ErrQueueFull identity, so its exact sentinel text is also accepted; no
+// other provider error contains "resource guard: admission queue is full".
+func r22IsGuardQueueFull(err error) bool {
+	if err == nil {
+		return false
+	}
+	return errors.Is(err, resourceguard.ErrQueueFull) ||
+		strings.Contains(err.Error(), resourceguard.ErrQueueFull.Error())
 }
 
 func r22UpdateProvider(t *testing.T, updater adapter.ProviderUpdater) error {
@@ -347,6 +378,7 @@ func TestRound22CombinedAttackFlipsCancelPressure(t *testing.T) {
 	}
 	var providerBody atomic.Value
 	providerBody.Store(bodyFor(portA, portB))
+	var providerBodyVariant atomic.Bool
 	providerServer := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Connection", "close")
 		_, _ = io.WriteString(writer, providerBody.Load().(string))
@@ -390,11 +422,43 @@ func TestRound22CombinedAttackFlipsCancelPressure(t *testing.T) {
 	dnsRouter := service.FromContext[adapter.DNSRouter](running.ctx)
 	require.NotNil(t, dnsRouter)
 	proxyAddress := fmt.Sprintf("127.0.0.1:%d", proxyPort)
+	snapshotGroup, isSnapshotGroup := object.(r22SnapshotSelectableGroup)
+	require.True(t, isSnapshotGroup)
+	manager, supportsLease := running.instance.Outbound().(adapter.OutboundLeaseManager)
+	require.True(t, supportsLease)
+	initialSelected := group.Selected("tcp")
+	require.NotNil(t, initialSelected)
+
+	// Seed a name with a fixed old answer and a one-second TTL, then change the
+	// upstream answer. The TTL checker below must observe the old cached answer
+	// while sustained network resets run, and after the TTL elapses must observe
+	// the new fixed answer only after a fresh question reached the DNS server.
+	ttlOldAddr := netip.MustParseAddr("192.0.2.84")
+	ttlNewAddr := netip.MustParseAddr("192.0.2.85")
+	dns.setAnswer("ttl-probe.test", ttlOldAddr)
+	ttlInitial, err := dnsRouter.Lookup(context.Background(), "ttl-probe.test", adapter.DNSQueryOptions{})
+	require.NoError(t, err)
+	require.NotEmpty(t, ttlInitial)
+	require.Equal(t, ttlOldAddr, ttlInitial[0])
+	ttlCachedAt := time.Now()
+	ttlQuestionBaseline := r22DNSQuestionCount(dns.asked(), "ttl-probe.test")
+	require.Greater(t, ttlQuestionBaseline, 0)
+	dns.setAnswer("ttl-probe.test", ttlNewAddr)
+	guardRefusedBefore := guard.Stats().Gate.Refused
 
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
-	var dialAttempts, dialOK, lookupAttempts, lookupErrors, updateAttempts, updateRefused atomic.Int64
+	var dialAttempts, dialOK, lookupAttempts, lookupErrors atomic.Int64
+	var updateAttempts, updateRefused, updateFailedOther, successfulUpdates atomic.Int64
+	var retiredLeaseRefused, retiredLeaseStuck atomic.Int64
+	var selectorSnapshots, selectorAppliedMismatch, selectorRevisionInvalid, selectorStaleWins atomic.Int64
+	var resetAttempts, ttlResetsAtExpiry atomic.Int64
+	var ttlExpired, ttlQuestionIncremented, ttlEarly, ttlOldSeen atomic.Bool
+	var firstOtherError atomic.Value
 	var peakHeap atomic.Uint64
+	guardHeld := make(chan struct{})
+	guardRefusalSeen := make(chan struct{})
+	var guardRefusalOnce sync.Once
 	spawn := func(run func()) {
 		wg.Add(1)
 		go func() {
@@ -402,22 +466,94 @@ func TestRound22CombinedAttackFlipsCancelPressure(t *testing.T) {
 			run()
 		}()
 	}
+	// ResourceGuard barrier: acquire the sole permit BEFORE any traffic starts,
+	// hold it until the provider flipper has observed a genuine ErrQueueFull
+	// admission refusal, then join the normal contention loop.
+	spawn(func() {
+		permit, acquireErr := guard.Acquire(context.Background(), resourceguard.ClassNormal)
+		close(guardHeld)
+		if acquireErr != nil {
+			return
+		}
+		select {
+		case <-guardRefusalSeen:
+		case <-stop:
+		}
+		permit.Release()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			permit, err := guard.Acquire(context.Background(), resourceguard.ClassNormal)
+			if err == nil {
+				time.Sleep(2 * time.Millisecond)
+				permit.Release()
+			}
+			time.Sleep(time.Millisecond)
+		}
+	})
+	select {
+	case <-guardHeld:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the ResourceGuard barrier never acquired the sole permit")
+	}
 	// Provider refresh flipper.
 	spawn(func() {
+		awaitGuard := true
 		for i := 0; ; i++ {
 			select {
 			case <-stop:
 				return
 			default:
 			}
-			if i%2 == 0 {
-				providerBody.Store(bodyFor(portA, portB))
-			} else {
-				providerBody.Store(bodyFor(portB, portA))
+			if awaitGuard {
+				select {
+				case <-guardHeld:
+				case <-stop:
+					return
+				}
+				awaitGuard = false
 			}
+			nextVariant := !providerBodyVariant.Load()
+			if nextVariant {
+				providerBody.Store(bodyFor(portB, portA))
+			} else {
+				providerBody.Store(bodyFor(portA, portB))
+			}
+			previousSelected := group.Selected("tcp")
 			updateAttempts.Add(1)
-			if err := r22UpdateProvider(t, updater); err != nil {
-				updateRefused.Add(1)
+			if updateErr := r22UpdateProvider(t, updater); updateErr != nil {
+				if r22IsGuardQueueFull(updateErr) {
+					updateRefused.Add(1)
+					guardRefusalOnce.Do(func() { close(guardRefusalSeen) })
+				} else {
+					updateFailedOther.Add(1)
+					firstOtherError.CompareAndSwap(nil, updateErr.Error())
+				}
+			} else {
+				successfulUpdates.Add(1)
+				providerBodyVariant.Store(nextVariant)
+				if previousSelected != nil {
+					// A retired generation may still be leaseable while a hand-off
+					// from the previous generation is in flight; after its
+					// publication barrier drain it must become unleaseable.
+					leaseDeadline := time.Now().Add(3 * time.Second)
+					for {
+						release, leaseable := manager.AcquireOutbound(previousSelected)
+						if !leaseable {
+							retiredLeaseRefused.Add(1)
+							break
+						}
+						release()
+						if time.Now().After(leaseDeadline) {
+							retiredLeaseStuck.Add(1)
+							break
+						}
+						time.Sleep(time.Millisecond)
+					}
+				}
 			}
 			time.Sleep(3 * time.Millisecond)
 		}
@@ -434,7 +570,24 @@ func TestRound22CombinedAttackFlipsCancelPressure(t *testing.T) {
 			if i%2 == 1 {
 				tag = "p/n2"
 			}
-			group.SelectOutbound(tag)
+			snapshot, ok := snapshotGroup.SelectOutboundSnapshot(tag)
+			if !ok {
+				selectorAppliedMismatch.Add(1)
+				continue
+			}
+			selectorSnapshots.Add(1)
+			if snapshot.AppliedTag != tag {
+				selectorAppliedMismatch.Add(1)
+			}
+			if snapshot.Revision < snapshot.PreviousRevision || snapshot.Revision-snapshot.PreviousRevision > 1 {
+				selectorRevisionInvalid.Add(1)
+			}
+			// A concurrent provider publication may replace the object behind
+			// the chosen tag, but it must never publish the other tag over the
+			// selection this snapshot just committed.
+			if current := group.Selected("tcp"); current == nil || current.Tag() != tag {
+				selectorStaleWins.Add(1)
+			}
 			time.Sleep(2 * time.Millisecond)
 		}
 	})
@@ -471,6 +624,36 @@ func TestRound22CombinedAttackFlipsCancelPressure(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 	})
+	// TTL oracle inside the concurrent storm: this lookup has its own fixed
+	// answer pair and question counter. It checks the old cached value while
+	// resets continue, rejects a new value before the TTL, and accepts the new
+	// value only after a fresh question reached the DNS server.
+	spawn(func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			addresses, lookupErr := dnsRouter.Lookup(context.Background(), "ttl-probe.test", adapter.DNSQueryOptions{})
+			if lookupErr == nil && len(addresses) > 0 {
+				switch addresses[0] {
+				case ttlOldAddr:
+					ttlOldSeen.Store(true)
+				case ttlNewAddr:
+					if time.Since(ttlCachedAt) < 800*time.Millisecond {
+						ttlEarly.Store(true)
+					} else if r22DNSQuestionCount(dns.asked(), "ttl-probe.test") > ttlQuestionBaseline {
+						ttlResetsAtExpiry.Store(resetAttempts.Load())
+						ttlQuestionIncremented.Store(true)
+						ttlExpired.Store(true)
+						return
+					}
+				}
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	})
 	// Network reset flipper.
 	spawn(func() {
 		for {
@@ -479,24 +662,9 @@ func TestRound22CombinedAttackFlipsCancelPressure(t *testing.T) {
 				return
 			default:
 			}
+			resetAttempts.Add(1)
 			running.instance.Network().ResetNetwork(context.Background())
 			time.Sleep(7 * time.Millisecond)
-		}
-	})
-	// ResourceGuard contention: hold the only slot, release it, instantly re-acquire.
-	spawn(func() {
-		for {
-			select {
-			case <-stop:
-				return
-			default:
-			}
-			permit, err := guard.Acquire(context.Background(), resourceguard.ClassNormal)
-			if err == nil {
-				time.Sleep(2 * time.Millisecond)
-				permit.Release()
-			}
-			time.Sleep(time.Millisecond)
 		}
 	})
 	// Traffic and memory sampling in the test goroutine, bounded by deadlines.
@@ -518,12 +686,38 @@ func TestRound22CombinedAttackFlipsCancelPressure(t *testing.T) {
 	}
 	close(stop)
 	wg.Wait()
-	t.Logf("attack: dials=%d ok=%d lookups=%d unexpectedLookupErrors=%d updates=%d refused=%d peakHeap=%d",
-		dialAttempts.Load(), dialOK.Load(), lookupAttempts.Load(), lookupErrors.Load(), updateAttempts.Load(), updateRefused.Load(), peakHeap.Load())
+	t.Logf("attack: dials=%d ok=%d lookups=%d unexpectedLookupErrors=%d updates=%d refusedQueueFull=%d failedOther=%d successes=%d retiredLeaseRefused=%d retiredLeaseStuck=%d selectorSnapshots=%d selectorMismatch=%d selectorRevisionInvalid=%d selectorStaleWins=%d resets=%d ttlResetsAtExpiry=%d ttlEarly=%v ttlOldSeen=%v peakHeap=%d",
+		dialAttempts.Load(), dialOK.Load(), lookupAttempts.Load(), lookupErrors.Load(),
+		updateAttempts.Load(), updateRefused.Load(), updateFailedOther.Load(), successfulUpdates.Load(),
+		retiredLeaseRefused.Load(), retiredLeaseStuck.Load(), selectorSnapshots.Load(),
+		selectorAppliedMismatch.Load(), selectorRevisionInvalid.Load(), selectorStaleWins.Load(),
+		resetAttempts.Load(), ttlResetsAtExpiry.Load(), ttlEarly.Load(), ttlOldSeen.Load(), peakHeap.Load())
+	if sample := firstOtherError.Load(); sample != nil {
+		t.Logf("first non-ErrQueueFull provider error: %v", sample)
+	}
 	require.Greater(t, dialAttempts.Load(), int64(0))
 	require.Greater(t, lookupAttempts.Load(), int64(0))
 	require.Greater(t, updateAttempts.Load(), int64(0))
 	require.Zero(t, lookupErrors.Load(), "no lookup may fail with anything except its caller's deadline")
+	require.Greater(t, updateRefused.Load(), int64(0),
+		"at least one provider refresh must be refused by ResourceGuard ErrQueueFull while the sole permit is held")
+	require.Greater(t, guard.Stats().Gate.Refused, guardRefusedBefore,
+		"the ResourceGuard gate must have counted a real queue-full refusal during the storm")
+	require.Greater(t, successfulUpdates.Load(), int64(0))
+	require.Greater(t, retiredLeaseRefused.Load(), int64(0),
+		"a retired generation selected before a successful refresh must be observed unleaseable during the storm")
+	require.Zero(t, retiredLeaseStuck.Load(),
+		"a retired generation must become unleaseable once its publication barrier and hand-off leases drain")
+	require.Greater(t, selectorSnapshots.Load(), int64(0))
+	require.Zero(t, selectorAppliedMismatch.Load(), "SelectionSnapshot applied a tag other than the requested one")
+	require.Zero(t, selectorRevisionInvalid.Load(), "SelectionSnapshot revision moved by more than the one selection commit")
+	require.Zero(t, selectorStaleWins.Load(), "a provider publication overwrote a newer selector commit")
+	require.True(t, ttlOldSeen.Load(), "the TTL probe's cached old answer must be readable while resets run")
+	require.True(t, ttlExpired.Load(), "the TTL probe never observed its new fixed answer after expiry")
+	require.True(t, ttlQuestionIncremented.Load(), "the TTL probe observed its new answer without a fresh DNS question")
+	require.False(t, ttlEarly.Load(), "the TTL probe observed the new answer before its TTL elapsed")
+	require.Greater(t, ttlResetsAtExpiry.Load(), int64(0),
+		"at least one Network Reset must have run during the TTL wait")
 
 	// Quiesce: a final successful refresh, lookup and data path must agree after the storm.
 	providerBody.Store(bodyFor(portB, portA))
@@ -545,4 +739,10 @@ func TestRound22CombinedAttackFlipsCancelPressure(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, addresses)
 	require.NoError(t, r22TryEcho(proxyAddress, echoPort, "after-storm"), "the data path must work after the attack window")
+	releaseInitial, initialLeaseable := manager.AcquireOutbound(initialSelected)
+	if initialLeaseable {
+		releaseInitial()
+	}
+	require.False(t, initialLeaseable,
+		"the object captured before the storm must be retired and unleaseable after the final provider refresh")
 }
