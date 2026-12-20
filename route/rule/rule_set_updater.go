@@ -49,6 +49,10 @@ type RuleSetUpdater struct {
 	started bool
 }
 
+// ruleSetUpdaterStartWatcherHook is a test seam at the exact window where Start has published
+// started=true but has not installed the shared watcher yet. Production leaves it nil.
+var ruleSetUpdaterStartWatcherHook func()
+
 // NewRuleSetUpdater builds the updater for the rule-sets a router owns.
 //
 // The logger is the optional LAST parameter rather than upstream's second one, so every existing
@@ -101,8 +105,11 @@ func (u *RuleSetUpdater) Start() {
 		return
 	}
 	u.started = true
-	u.gate.Unlock()
+	if hook := ruleSetUpdaterStartWatcherHook; hook != nil {
+		hook()
+	}
 	u.startWatcher()
+	u.gate.Unlock()
 	go func() {
 		defer close(u.done)
 		u.loopUpdate()
@@ -135,6 +142,7 @@ func (u *RuleSetUpdater) startWatcher() {
 	}
 	err = watcher.Start()
 	if err != nil {
+		_ = watcher.Close()
 		u.logger.Error(E.Cause(err, "watch rule-set files"))
 		return
 	}
@@ -158,13 +166,14 @@ func (u *RuleSetUpdater) Close() error {
 	u.gate.Lock()
 	u.closed = true
 	started := u.started
+	watcher := u.watcher
 	u.gate.Unlock()
 	u.cancel()
 	// Guarded rather than common.Close(common.PtrOrNil(...)): a typed nil would reach fswatch's
 	// Close as a non-nil io.Closer and dereference a nil receiver.
 	var watcherErr error
-	if u.watcher != nil {
-		watcherErr = u.watcher.Close()
+	if watcher != nil {
+		watcherErr = watcher.Close()
 	}
 	if started {
 		<-u.done
