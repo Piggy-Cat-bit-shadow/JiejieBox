@@ -96,9 +96,9 @@
     {
       "module": "github.com/sagernet/sing-shadowsocks2",
       "slug": "Piggy-Cat-bit-shadow/sing-shadowsocks2",
-      "branch": "r27-fix",
+      "branch": "dev",
       "policy": "update",
-      "note": "Round27 new fork replace on branch r27-fix (the fork dev line is unrelated upstream history): clean publishable patch 0683bfcbab71 (v0.0.0-20261220220941-0683bfcbab71) based on actual upstream pin 46f0d2cda3d6, independently reviewed PASS. Fixes ShadowStream clientConn.Write in-place plaintext XOR mutation, shadowio WriteBuffer access-lock race, shadowsocks-2022 UDP first-server-session lastRemoteSeen adoption, and readResponse orphan fixed-header release."
+      "note": "Round27 new fork replace on fork dev (force-updated to reviewed SHA 0683bfcbab71; the old upstream dev 46f0d2 is archived as tag archive/upstream-dev-46f0d2): clean publishable patch 0683bfcbab71 (v0.0.0-20261220220941-0683bfcbab71) based on actual upstream pin 46f0d2cda3d6, independently reviewed PASS. Fixes ShadowStream clientConn.Write in-place plaintext XOR mutation, shadowio WriteBuffer access-lock race, shadowsocks-2022 UDP first-server-session lastRemoteSeen adoption, and readResponse orphan fixed-header release."
     },
     {
       "module": "github.com/sagernet/sing-vmess",

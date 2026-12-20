@@ -2958,13 +2958,13 @@
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-shadowsocks2",
-      "branch": "r27-fix",
+      "branch": "dev",
       "tip": "0683bfcbab713ebe537c1ddb25d931ab952e6aef",
       "pin": "0683bfcbab71",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-21",
-      "note": "2026-12-21 round27 new fork consume: sing-shadowsocks2 r27-fix tip 0683bfcbab71, pin v0.0.0-20261220220941-0683bfcbab71 (clean patch vs actual upstream 46f0d2cda3d6; ShadowStream/ shadowio lock and 2022 server-session/readResponse fixes)."
+      "note": "2026-12-21 round27 new fork consume: sing-shadowsocks2 dev tip 0683bfcbab71, pin v0.0.0-20261220220941-0683bfcbab71 (clean patch vs actual upstream 46f0d2cda3d6; old upstream dev archived as archive/upstream-dev-46f0d2; ShadowStream/shadowio lock and 2022 server-session/readResponse fixes)."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-vmess",
