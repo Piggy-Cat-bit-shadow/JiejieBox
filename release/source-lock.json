@@ -55,27 +55,33 @@
   "go_modules": [
     {
       "module": "github.com/sagernet/sing",
-      "pinned": "c11a010d408f",
+      "pinned": "4a7cce884031",
       "target": "github.com/Piggy-Cat-bit-shadow/sing",
-      "version": "v0.9.6-0.20261219214818-c11a010d408f"
+      "version": "v0.9.6-0.20261220104919-4a7cce884031"
     },
     {
       "module": "github.com/sagernet/sing-tun",
-      "pinned": "d4ee024a9f61",
+      "pinned": "f5b9c5aaee9e",
       "target": "github.com/Piggy-Cat-bit-shadow/sing-tun",
-      "version": "v0.9.7-0.20261220010554-d4ee024a9f61"
+      "version": "v0.9.7-0.20261220104754-f5b9c5aaee9e"
     },
     {
       "module": "github.com/sagernet/sing-quic",
-      "pinned": "d7e6ee9cdf37",
+      "pinned": "605c03fbda61",
       "target": "github.com/Piggy-Cat-bit-shadow/sing-quic",
-      "version": "v0.7.2-0.20261219220633-d7e6ee9cdf37"
+      "version": "v0.7.2-0.20261220103902-605c03fbda61"
     },
     {
       "module": "github.com/sagernet/quic-go",
-      "pinned": "448d08904f03",
+      "pinned": "633c24c9b1ee",
       "target": "github.com/Piggy-Cat-bit-shadow/quic-go",
-      "version": "v0.61.1-0.20261219221156-448d08904f03"
+      "version": "v0.61.1-0.20261220105006-633c24c9b1ee"
+    },
+    {
+      "module": "github.com/refraction-networking/utls",
+      "pinned": "acd05e07fe41",
+      "target": "github.com/Piggy-Cat-bit-shadow/utls",
+      "version": "v1.8.8-0.20261220102404-acd05e07fe41"
     },
     {
       "module": "github.com/metacubex/utls",
@@ -85,9 +91,9 @@
     },
     {
       "module": "github.com/sagernet/wireguard-go",
-      "pinned": "36fe54daf8e2",
+      "pinned": "18371ae4aaea",
       "target": "github.com/Piggy-Cat-bit-shadow/wireguard-go",
-      "version": "v0.8.0-awg.4.0.20261219234311-36fe54daf8e2"
+      "version": "v0.8.0-awg.4.0.20261220105712-18371ae4aaea"
     },
     {
       "module": "github.com/sagernet/sing-anytls",

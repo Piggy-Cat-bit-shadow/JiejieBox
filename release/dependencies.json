@@ -66,11 +66,18 @@
       "note": "The SagerNet module line only. Never the MetaCubeX line; integration/0.1.45 was merged into sagernet on 2026-11-11."
     },
     {
+      "module": "github.com/refraction-networking/utls",
+      "slug": "Piggy-Cat-bit-shadow/utls",
+      "branch": "main",
+      "policy": "update",
+      "note": "Standard refraction-networking/utls module path. As of the 2026-12-20 round9/10 dependency consumption, go.mod and test/go.mod replace it with the Piggy-Cat-bit-shadow/utls fork at main tip acd05e07fe41 (v1.8.8-0.20261220102404-acd05e07fe41). This is a distinct module path to the same fork repository, listed separately from the legacy github.com/metacubex/utls pin e07986e753aa. The current go list -m all graph does not select this path yet because no required package imports it; release-freeze still tracks the replace."
+    },
+    {
       "module": "github.com/metacubex/utls",
       "slug": "Piggy-Cat-bit-shadow/utls",
       "branch": "main",
       "policy": "update",
-      "note": "Tracks MetaCubeX/utls v1.9.0-mod-meta; UPSTREAM.md in that repository is the authority."
+      "note": "Tracks MetaCubeX/utls v1.9.0-mod-meta; UPSTREAM.md in that repository is the authority. The legacy module path remains pinned separately at e07986e753aa; the newer standard-path replace is github.com/refraction-networking/utls."
     },
     {
       "module": "github.com/sagernet/wireguard-go",

@@ -2870,62 +2870,62 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing",
       "branch": "dev",
-      "tip": "c11a010d408f6744a7489ecf4c3e3718291f24d1",
-      "pin": "c11a010d408f",
+      "tip": "4a7cce884031edc02eed22e9d0ffa19257d0e4ba",
+      "pin": "4a7cce884031",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-20",
-      "note": "2026-12-20 P3-TUN 源码复核消费 sing dev c11a010d (F01修复)."
+      "note": "2026-12-20 round9/10 audited core dependency consume: sing dev tip 4a7cce884031, pin v0.9.6-0.20261220104919-4a7cce884031."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
-      "tip": "d4ee024a9f617ba05604667190e9d02ba511e42e",
-      "pin": "d4ee024a9f61",
+      "tip": "f5b9c5aaee9e6747a420e90dae436d96b79eb054",
+      "pin": "f5b9c5aaee9e",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-20",
-      "note": "2026-12-20 P3-TUN 源码复核消费 sing-tun dev d4ee024a (A01-A10/B01-B07 scoped修复；B08等开放)."
+      "note": "2026-12-20 round9/10 audited core dependency consume: sing-tun dev tip f5b9c5aaee9e, pin v0.9.7-0.20261220104754-f5b9c5aaee9e."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
       "branch": "main",
-      "tip": "d7e6ee9cdf37f8b7cddb293c8c98c9a5f842bc92",
-      "pin": "d7e6ee9cdf37",
+      "tip": "605c03fbda61fa0ddc7e3cc72fb0286a7f0479d0",
+      "pin": "605c03fbda61",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-20",
-      "note": "2026-12-20 P3-TUN源码复核消费 sing-quic main d7e6ee9 (F04)."
+      "note": "2026-12-20 round9/10 audited core dependency consume: sing-quic main tip 605c03fbda61, pin v0.7.2-0.20261220103902-605c03fbda61."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/quic-go",
       "branch": "sagernet",
-      "tip": "448d08904f03457d952b7ba75b87db6c919565cf",
-      "pin": "448d08904f03",
+      "tip": "633c24c9b1ee1bf3b63e5cf197d4bf1902d8d7b8",
+      "pin": "633c24c9b1ee",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-20",
-      "note": "2026-12-20 P3-TUN源码复核消费 quic-go sagernet 448d0890 (F03)."
+      "note": "2026-12-20 round9/10 audited core dependency consume: quic-go sagernet tip 633c24c9b1ee, pin v0.61.1-0.20261220105006-633c24c9b1ee."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/utls",
       "branch": "main",
-      "tip": "e07986e753aa802cca3786233466f93d37b4555f",
-      "pin": "e07986e753aa",
+      "tip": "acd05e07fe412f4027628477f24726b7283577a3",
+      "pin": "acd05e07fe41",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-20",
-      "note": "2026-12-20 P3-TUN源码复核消费 utls main e07986e7 (F08)."
+      "note": "2026-12-20 round9/10 audited core dependency consume: utls main tip acd05e07fe41; standard github.com/refraction-networking/utls module path is pinned at acd05e07fe41; legacy github.com/metacubex/utls remains e07986e753aa."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/wireguard-go",
       "branch": "awg3-inject",
-      "tip": "36fe54daf8e27381c04f6648b907238aee48ff46",
-      "pin": "36fe54daf8e2",
+      "tip": "18371ae4aaea1b9b7fbaea34d370f702d4b1f7f7",
+      "pin": "18371ae4aaea",
       "relation": "identical",
       "policy": "controlled",
       "observed_at": "2026-12-20",
-      "note": "2026-12-20 awg3-inject 36fe54da F05 recovery + AWG batch layout fixes consumed; policy controlled."
+      "note": "2026-12-20 round9/10 audited core dependency consume: wireguard-go awg3-inject tip 18371ae4aaea, pin v0.8.0-awg.4.0.20261220105712-18371ae4aaea; policy controlled."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-anytls",
