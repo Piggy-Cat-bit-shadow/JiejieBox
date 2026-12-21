@@ -3062,12 +3062,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
       "branch": "main",
-      "tip": "c36c4cba59af3de9f8b724ac3449854a79a5cdfc",
-      "pin": "c36c4cba59af",
+      "tip": "aaa52c0f6103f4e4ac01a84795fc414d2d877ed8",
+      "pin": "aaa52c0f6103",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-20",
-      "note": "2026-12-20 P3-TUN候选消费 Apple main c36c4cba (C03)；源码复核，Xcode/真机开放."
+      "note": "2026-12-21 release gate port upstream Apple VPN status/auth migration (aaa52c0f); Swift parse/localization checks pass; real Xcode CI pending."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
