@@ -54,6 +54,7 @@ type Inbound struct {
 	// construction so the per-connection logging path does not have to call
 	// auth.UserFromContext at all when there is nothing to look up.
 	hasUsers bool
+	users    []auth.User
 }
 
 func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.HTTPMixedInboundOptions) (adapter.Inbound, error) {
@@ -70,6 +71,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		logger:        logger,
 		authenticator: authenticator,
 		hasUsers:      authenticator != nil,
+		users:         append([]auth.User(nil), options.Users...),
 		udpTimeout:    udpTimeout,
 	}
 	inbound.server = http.NewServer(http.ServerOptions{
@@ -255,4 +257,37 @@ func (h *Inbound) lookupUser(ctx context.Context) (string, bool) {
 		return "", false
 	}
 	return auth.UserFromContext[string](ctx)
+}
+
+// RunningListenSnapshot reports the actual bound TCP endpoint of a started
+// inbound. nil/not started means ok=false and the inbound is not advertised.
+func (h *Inbound) RunningListenSnapshot() (listen string, addresses []string, port uint16, ok bool) {
+	if h == nil {
+		return "", nil, 0, false
+	}
+	return h.listener.RunningTCPEndpoint()
+}
+
+// RunningUsersSnapshot returns the configured mixed proxy users. The slice is
+// only exposed inside the process for the runtime inbounds snapshot, never
+// logged or sent over the command socket.
+func (h *Inbound) RunningUsersSnapshot() []auth.User {
+	if h == nil {
+		return nil
+	}
+	return h.users
+}
+
+// RunningTLSEnabled reports whether the inbound terminates TLS.
+func (h *Inbound) RunningTLSEnabled() bool {
+	return h != nil && h.tlsConfig != nil
+}
+
+// RunningHTTPVersionsSnapshot reports the HTTP versions the mixed inbound serves.
+// Its embedded HTTP server is always created with HTTP1 and HTTP2 enabled.
+func (h *Inbound) RunningHTTPVersionsSnapshot() []int {
+	if h == nil {
+		return nil
+	}
+	return []int{1, 2}
 }

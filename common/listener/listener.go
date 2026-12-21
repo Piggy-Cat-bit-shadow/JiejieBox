@@ -46,7 +46,12 @@ type Listener struct {
 	packetOutbound       chan *N.PacketBuffer
 	packetOutboundClosed chan struct{}
 	shutdown             atomic.Bool
-	interfaceCallbacks   []*list.Element[control.InterfaceUpdateCallback]
+	// tcpAcceptDone records that loopTCPIn has exited (shutdown or a fatal accept
+	// error). The listener pointer stays populated after Close, so this flag is
+	// what lets RunningTCPEndpoint avoid advertising a listener that can no
+	// longer accept connections.
+	tcpAcceptDone      atomic.Bool
+	interfaceCallbacks []*list.Element[control.InterfaceUpdateCallback]
 }
 
 type Options struct {

@@ -146,6 +146,7 @@ func (l *Listener) loopTCPIn() {
 		conn, err := tcpListener.Accept()
 		if err != nil {
 			if l.shutdown.Load() && E.IsClosed(err) {
+				l.tcpAcceptDone.Store(true)
 				return
 			}
 			//nolint:staticcheck
@@ -159,6 +160,7 @@ func (l *Listener) loopTCPIn() {
 				time.Sleep(acceptDelay)
 				continue
 			}
+			l.tcpAcceptDone.Store(true)
 			l.tcpListener.Close()
 			l.logger.Error("tcp listener closed: ", err)
 			return

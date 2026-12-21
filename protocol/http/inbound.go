@@ -43,6 +43,8 @@ type Inbound struct {
 	quicOptions   option.QUICOptions
 	http3Server   io.Closer
 	hasUsers      bool
+	users         []auth.User
+	httpVersions  []int
 }
 
 func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.HTTPInboundOptions) (adapter.Inbound, error) {
@@ -71,11 +73,13 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		return nil, err
 	}
 	inbound := &Inbound{
-		Adapter:  inbound.NewAdapter(C.TypeHTTP, tag),
-		ctx:      ctx,
-		router:   uot.NewRouter(router, logger),
-		logger:   logger,
-		hasUsers: len(options.Users) > 0,
+		Adapter:      inbound.NewAdapter(C.TypeHTTP, tag),
+		ctx:          ctx,
+		router:       uot.NewRouter(router, logger),
+		logger:       logger,
+		hasUsers:     len(options.Users) > 0,
+		users:        append([]auth.User(nil), options.Users...),
+		httpVersions: append([]int(nil), versions...),
 		server: http.NewServer(http.ServerOptions{
 			Authenticator:  auth.NewAuthenticator(options.Users),
 			Logger:         logger,
@@ -221,4 +225,38 @@ func (h *Inbound) tcpTLSConfig() tls.ServerConfig {
 		return nil
 	}
 	return tls.TransportALPNView(h.tlsConfig, h.tcpNextProtos)
+}
+
+// RunningListenSnapshot reports the actual bound TCP endpoint of a started
+// inbound. nil/not started means ok=false and the inbound is not advertised.
+func (h *Inbound) RunningListenSnapshot() (listen string, addresses []string, port uint16, ok bool) {
+	if h == nil {
+		return "", nil, 0, false
+	}
+	return h.listener.RunningTCPEndpoint()
+}
+
+// RunningUsersSnapshot returns the configured HTTP proxy users. The slice is
+// only exposed inside the process for the runtime inbounds snapshot, never
+// logged or sent over the command socket.
+func (h *Inbound) RunningUsersSnapshot() []auth.User {
+	if h == nil {
+		return nil
+	}
+	return h.users
+}
+
+// RunningTLSEnabled reports whether the inbound terminates TLS.
+func (h *Inbound) RunningTLSEnabled() bool {
+	return h != nil && h.tlsConfig != nil
+}
+
+// RunningHTTPVersionsSnapshot reports the HTTP versions this started inbound
+// actually serves. An HTTP/2-only listener still has a TCP listener but cannot
+// carry the HTTP/1.1 CONNECT proxy requests the subscription fetcher uses.
+func (h *Inbound) RunningHTTPVersionsSnapshot() []int {
+	if h == nil {
+		return nil
+	}
+	return h.httpVersions
 }

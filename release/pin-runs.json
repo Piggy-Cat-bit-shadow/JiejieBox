@@ -2990,12 +2990,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/quic-go",
       "branch": "sagernet",
-      "tip": "f3bd87da0d70054666955c5daa8adb5e424674e3",
-      "pin": "f3bd87da0d70",
+      "tip": "0614fe229ad0addd647c97a28ed03f255ad672ba",
+      "pin": "0614fe229ad0",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-21",
-      "note": "2026-12-21 round26 consume: quic-go sagernet tip f3bd87da0d70, pin v0.61.1-0.20261220191656-f3bd87da0d70 (DialAddrEarly/session 0-RTT token store, expiry and cleanup)."
+      "note": "2026-12-22 post066 consume: quic-go sagernet tip 0614fe229ad0, pin v0.61.1-0.20261221161256-0614fe229ad0 (complete/empty FIN then CancelRead stays EOF; terminal error state separated from pooled-frame ownership; RESET_STREAM_AT after FIN dequeue honoured with reliable-prefix boundary; http3 typed-nil maybeReplaceError defense; JJB-POST066 Q-01-Q-04)."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/utls",
