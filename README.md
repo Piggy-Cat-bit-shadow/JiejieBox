@@ -1,6 +1,6 @@
 # JiejieBox
 
-> 最新正式发布：`v0.1.66`（2026-12-21，[Release](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.66)）。更新说明见 [CHANGELOG](CHANGELOG.md)、[RELEASE-NOTES-v0.1.66.md](RELEASE-NOTES-v0.1.66.md) 与 [版本知识页](KNOWLEDGE/releases/v0.1.66.md)。
+> 最新正式发布为 [`v0.1.67`](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.67)（2026-12-22）。[下载与升级](#客户端与命令行内核) · [更新日志](CHANGELOG.md) · [版本知识页](KNOWLEDGE/releases/v0.1.67.md)
 
 JiejieBox 是基于 [sing-box](https://github.com/SagerNet/sing-box) 开发的跨平台代理内核，面向桌面、移动设备和 Linux 服务端。项目把协议实现、DNS、策略组、链式拨号、TUN 和客户端接入同一套运行时，让一条连接从选路、握手到换网、排空和关闭都有明确的生命周期。双栈网络下，内核结合解析进度、接口能力和近期建连结果安排 IPv4 与 IPv6 的尝试顺序。多协议共享解析、探测与连接资源，转发时尽量移交已有缓冲区，并分别控制突发建连的峰值和设备空闲时的常驻内存。
 
@@ -21,6 +21,10 @@ JiejieBox 是基于 [sing-box](https://github.com/SagerNet/sing-box) 开发的�
 | iPhone / iPad | 下载[未签名 IPA](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest)，按[自签指南](docs/IOS-SELFSIGN-AND-LOOPBACK.md)安装，或[自行分发 TestFlight](#自行分发-testflight)。可一键开启[本地回环](#ios-本地回环)，让开发工具和签名工具在代理连接期间访问本机。 |
 | Linux amd64 | [服务端命令行包](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) · [部署指南](docs/JIEJIE-SERVER.md) |
 | 开发集成 | [Android arm64 内核包与 Apple Libbox](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/latest) · [构建档位](docs/BUILD-PROFILES.md) |
+
+**Android 应用内更新。** SFA 在「设置 → 应用 → 应用版本」显示新版提示时，单击可打开更新窗口，长按可复制版本信息。旧版下载卡在 100% 时，可从[发布页](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.67)下载对应架构的 APK，直接覆盖安装。
+
+从 0.1.67 起，关闭静默安装时由 Android 弹出安装确认，即使启用了 Xposed 模块也会遵循这一选择。若系统要求允许安装未知应用，授权后返回 SFA 即可继续。开启静默安装后，SFA 按所选的系统安装器、Root 或 Shizuku 检查授权。提交后若迟迟收不到安装结果，应用会提示用户确认上次安装的状态，避免重复提交。
 
 ### 自行分发 TestFlight
 
@@ -67,6 +71,7 @@ export APPLE_APP_GROUP_ID="你的 App Group ID"
 | [TrustTunnel](KNOWLEDGE/modules/trusttunnel-transport.md) | H2/H3 双向角色，隧道内承载 TCP、UDP。同一节点有两种入口时，出站可为新会话开启 H3 → H2 回退，已建立的流不会重放。 |
 | [AnyTLS](#anytls) | 入站和出站。支持按 ALPN 选择回退后端、合并并发建连、会话排空与协商式半关闭。 |
 | [Hysteria2、TUIC](#hysteria2-与-tuic) | QUIC 入站和出站。双栈出站可让两个地址族竞争首个可用会话，嵌套代理时按底层路径限制包长。 |
+| SSTP | `sstp-client` 支持按需连接、账号密码认证和 EAP-TLS。`sstp-server` 可配置隧道地址、用户、DNS 和通告路由，配套提供 `sstp` DNS 服务器。 |
 | [WireGuard、AmneziaWG](KNOWLEDGE/modules/protocols-0145.md)、[MASQUE](KNOWLEDGE/modules/masque-connectip.md)、IKEv2 | 按 endpoint 配置。AmneziaWG 复用 WireGuard 设备和路由，MASQUE 支持 CONNECT-IP，IKEv2 可配套使用隧道 DNS。 |
 
 ## 统一生命周期与逐流选路
@@ -451,6 +456,8 @@ TrustTunnel 将外层传输和隧道内业务分开。例如外层用 H2，隧�
 
 **按 IP 建隧道。** CONNECT-IP endpoint 管理隧道地址、路由通告和 DNS_ASSIGN。收到的 PREF64 前缀只记录，不会自动开启 DNS64 或 NAT64。
 
+**站点互联。** 默认只允许客户端使用当前会话分配的源地址。需要转发客户端背后的局域网流量时，服务端在 `source_grants` 中按认证用户名授权网段，客户端同时通告该网段。实际可用范围取两者的交集。[0.1.66 升级说明](RELEASE-NOTES-v0.1.66.md)
+
 **内外两套解析。** MASQUE 在隧道建立前先解析服务器地址，建立后再解析目标。内层 DNS 查询是否经过隧道仍取决于 DNS 路由。
 
 **减少数据报复制。** 发送端可在包头预留区写入 HTTP/3 数据报前缀，直接把缓冲区交给 QUIC 队列。批量提交只成功一部分时，调用方仅处理尚未交出的包。多个会话还共享上传字节预算，避免各自积压一整份队列。
@@ -579,6 +586,12 @@ Clash API、客户端单节点测速和策略组自动检查共用测量实现�
 
 [Provider 格式与配置](docs/configuration/provider/index.zh.md) · [订阅生命周期](KNOWLEDGE/modules/outbound-provider.md) · [测速与选择](KNOWLEDGE/releases/v0.1.43.md)
 
+### Android 远程配置如何选择订阅代理
+
+SFA 导入远程配置、手动刷新和后台定时更新共用同一套下载逻辑。内核运行时，SFA 从当前生效的 HTTP 或 Mixed 入站读取监听地址、实际端口和认证信息。即使配置使用 `listen_port: 0`，也能找到内核分配的端口。订阅域名最终走哪个出口，由当前路由规则决定。
+
+「设置 → 服务 → 允许不经订阅代理回退」默认开启。找不到可用入站或无法连接代理时，SFA 可以绕过该代理重试一次，Android VPN/TUN 路由仍然生效。关闭此项后，SFA 会直接报告失败。代理认证被拒、订阅服务器返回错误或用户取消更新时，都会结束本次请求。切换配置时，SFA 会重新读取入站和凭据。[订阅代理与回退条件](KNOWLEDGE/releases/v0.1.67.md)
+
 ## 内核如何演进
 
 [逐版更新日志](CHANGELOG.md)记录具体配置和升级要求。下面按架构变化分为七个阶段，追踪同一条连接如何从早期的协议转发，逐渐纳入跨设备、跨客户端的统一管理。
@@ -635,6 +648,20 @@ Go 工具链升级后，[0.1.53](KNOWLEDGE/releases/v0.1.53.md) 修复 iOS 内�
 [0.1.61](KNOWLEDGE/releases/v0.1.61.md) 处理 H2 请求派发前的 GOAWAY、UoT 写入空间、分地址族路由与 FakeIP 写盘重试。[0.1.62](KNOWLEDGE/releases/v0.1.62.md) 接入 IKEv2、按用户分配 VPN 地址与路由、MASQUE 静态地址和 H2 CONNECT，并适配 Vision 的依赖接口、系统 VPN 恢复与 Darwin 本地 DNS。
 
 [0.1.63](KNOWLEDGE/releases/v0.1.63.md) 将 libbox、Android、Apple 和 Satelite 迁移到 sing-ffi。连接管理拆成单条获取、条件查询和批量事件订阅，本地 DNS 改用异步回调。代理配置可继续使用，嵌入 libbox 的应用需要同步更新绑定。
+
+### 0.1.66　SSTP、分流规则与服务恢复
+
+[0.1.66](KNOWLEDGE/releases/v0.1.66.md) 新增 SSTP 客户端和服务端。路由与 DNS 规则可用 `gateway_mac_address` 区分网关 IP 相同的网络。出站和订阅节点的 `inet4_bind_address`、`inet6_bind_address` 支持 CIDR 前缀。TLS ClientHello 可选 TCP 分段（`segment`）、TLS 记录分片（`record`）或乱序发送（`disorder`）。
+
+同一 UDP 会话访问多个目标时，内核逐个数据报核对实际目的地和当前策略，回包按对应的 FakeIP 映射返回。配置重载失败后，客户端可区分新配置生效和恢复上次可用配置。Apple 设备锁屏期间，后台短暂唤醒会保留暂停状态。「关闭全部」只清理操作发起时的服务实例，待转发任务归还缓冲区后再回收内存。
+
+升级前请检查 Mieru 传输和 MASQUE 站点授权。Mieru 默认拒绝旧版 UDP、`both` 及包含 UDP 的回退配置，建议两端改用 `"transport": "tcp"`。[配置迁移与兼容性](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.66)
+
+### 0.1.67　HTTP/3 稳定性与 Android 更新
+
+[0.1.67](KNOWLEDGE/releases/v0.1.67.md) 修复了 HTTP/3 响应读完后取消读取、随后再次读取可能引起的内核崩溃。正常结束的 QUIC 流再次读取时仍返回 EOF。对端重置流时，跨帧读取会遵守可靠传输边界，避免提前释放未读数据或重复归还流控额度。
+
+SFA 修复了启用 Xposed 后下载完成却等不到安装确认的问题，并让[手动和定时订阅更新](#android-远程配置如何选择订阅代理)使用当前运行的代理入站。用户可在服务设置里关闭代理不可用时的回退。
 
 [完整更新日志](CHANGELOG.md) · [逐版证据与发布范围](KNOWLEDGE/releases/README.md) · [架构评估与历史实验](KNOWLEDGE/reports/core/JiejieBox_工程架构与改造最终评估报告_2026-11-01.md)
 
