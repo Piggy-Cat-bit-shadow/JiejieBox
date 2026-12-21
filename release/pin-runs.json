@@ -2917,6 +2917,15 @@
       "event": "push",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50728786130"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Release contract verification",
+      "run_id": 50738405604,
+      "head_sha": "7f88ad9f4e210a0c20672d22aefb6dbf8ca8260b",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50738405604"
     }
   ],
   "child_runs": [],
