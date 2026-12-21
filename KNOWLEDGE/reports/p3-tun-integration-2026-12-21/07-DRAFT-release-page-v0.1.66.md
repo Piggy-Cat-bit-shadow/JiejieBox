@@ -1,5 +1,7 @@
 # DRAFT — v0.1.66（P3-TUN 综合修复候选；**未发布，不是正式版本页**）
 
+> **快照更新**：当前候选快照为 `596272a1acf77d46fab3a60690ce5eeeff640e08`（596 最终审候选，树内容 = 605d24e228 代码 + KNOWLEDGE 文档）；本页为 DRAFT，后续候选整改后需更新页首/差异。
+
 > **DRAFT / PARTIAL。** 固定候选：`605d24e22869da6e3a89a828444c6bc05b3a5bc2`（2026-12-21）。
 > `release/JIEJIE_VERSION` 与 `release/source-lock.json` 的 `release_version` 已是 `0.1.66`，但
 > **v0.1.66 尚未被声明占用、未打 tag、未公开**，无附件/无发布事实。本文件不放入
@@ -126,7 +128,7 @@ success）同时涉及 root/all 两个 Go pin 与原生 29 个未变 lib（五 4
 | 主仓 `route/`、`adapter/`、`dns/`、`option/`、`transport/`、`protocol/`、`common/` 等 | r24→fe13 增量（报告 02/04）+ 模块正文 | 有变化 → §1；详见模块/报告 |
 | `github.com/sagernet/sing` 等 13 个 Go 模块 | v0.1.65→fe13 锁对比、fork 审阅记录 | 有变化 → §1/§4；未逐文件全仓重审 |
 | `clients/apple` / `android` / `desktop` | 候选 pin；客户端真机/打包未验 | 有变化 → 候选（真机未验）；final 重绑待 |
-| 更早 P3-TUN 轮次（v0.1.65..r24）与上游吸收 600+ commits | **未逐模块回填** | `未核（需另做范围审计）` → §7 |
+| 更早 P3-TUN 轮次（v0.1.65..r24）与上游吸收 600+ commits | **r1–r23 已由报告 09 附录回填**（按代码族/模块/反例/修复/最终消费索引）；不是重跑物理验证 | 有变化 → 09；环境边界见 §7 |
 
 ### 受影响的知识页（草稿）
 
@@ -149,7 +151,7 @@ success）同时涉及 root/all 两个 Go pin 与原生 29 个未变 lib（五 4
 | 最终 CI / pin-runs | fe13 run 08:56 仅 upstream guard success，其余进行中；pin-runs 覆盖待 final | 最终 CI、pin-runs、发布准入 | final SHA 重跑/回读；不能借旧绿 |
 | 最终整项目 review | 仅三类提前源码审通过 | 最终放行 | lead/最终 review |
 | 设备/真实外网/长期 | 未验 | 所有用户可见运行时结论 | 另做专项，勿写成 PASS |
-| 更早 P3-TUN 轮次 | 未逐模块回填 | 全库覆盖声明 | 另做 r1–r23 审计，不宣称 COMPLETE |
+| 更早 P3-TUN 轮次 | 环境/物理边界与后续候选整改 | 不能把回填当重跑 | 见报告 09；仍不宣称广泛 Production 刷新 |
 | 发布面 | Satelite/TF/附件/正文全无 | §5/§43.3 | 公开后回读 |
 
 ## 8. 对外稿素材（DRAFT，公开前需复核）

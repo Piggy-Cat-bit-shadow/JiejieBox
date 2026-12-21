@@ -85,6 +85,14 @@
   旧 go tip `01801c0821fb` 归档为 `archive/go-previous-01801c0821fb`；独立 consumer review PASS
   a5d，tagged naive tests `go test -tags with_naive_outbound,with_purego ./protocol/naive` 记录
   PASS 2.564 s、root build/tidy/list/verify 记录 PASS。仍不是最终生产发布；真机/真实网络未验。
+- **P3-FX/quic-admit / Q05 整改（140b637105 快照）**：真实 TUIC/Hysteria2 `trafficclass` 等待者
+  在共享 offer 中丢失 caller context/取消阻塞的问题由 sing-quic **e70ba9003b00** 修
+  （newOfferContext values/共享 offer client ctx/waiter cancel；Round41 独立复核 PASS；
+  c67d5c4d03 消费到 root/test）。主仓协议闸：`dfc0484963`（fb20 主仓移植）改 context-aware
+  one-token gate 让 waiter 自身 ctx 可结束；`140b637105`（d55 移植）修复 acquire 与
+  handoff 之间的已取消 caller/已关闭检查。Q05 原测试 e60→`81ccb17a5d`，共享耦合/饱和测试
+  `f0531a746b` 均进入当前树；Q05 current candidate prod 12.264 s/count3 36.496 s/race16.467 s
+  PASS。test/主仓源码改动不写最终通过；后续候选仍待 final。
 - 未修/未证：padding-type-request 被 Go 服务端忽略（既有）；client padding 字母表/fingerprint；
   畸形 CONNECT authority 判 valid；H2 response-only halfclose；`0(nil)` 旧观察；官方 Naive/Caddy
   binary、H3 runtime、fuzz soak。不要用这组单测/loopback 宣称全 Naive parity。

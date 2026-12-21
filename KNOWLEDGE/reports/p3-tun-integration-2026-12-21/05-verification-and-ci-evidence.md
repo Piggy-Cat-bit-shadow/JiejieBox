@@ -21,6 +21,30 @@
 
 ## 2. 候选 CI 状态与快照（均非最终）
 
+### 2.0-final 596 快照（2026-12-21 10:17 +08；CI 已过、final review 退回）
+
+- **固定候选 596**：`596272a1acf77d46fab3a60690ce5eeeff640e08`（树内容等于 605 代码树 +
+  KNOWLEDGE 文档；testing，未发布）。其 **Verify run 50707024277 attempt 2 success**（attempt 1
+  verify job 因 Go proxy 取 `github.com/pierrec/lz4/v4@v4.1.26` TLS timeout 失败，属网络瞬时；
+  race attempt1 success；只重跑失败 job 的 attempt2 后 verify+race 均 success）。
+  Android libbox binding manual run **50707045687 success**；Release contract **50707028253
+  success**；Upstream guard **50706821888**、Maintenance ledger **50706821681**、Android Core
+  ARM64 **50706821675** success。上述为该固定 596 的 CI 记录，**不是发布的替代，也不是最终
+  整项目审核通过**。
+- 最终整专项 review 已回复**退回**（id `63841103-ec1b-4792-a14f-50c7435c5687`），五组整改
+  包括 r1–r23 KB 覆盖（本目录 09 附录补全）、Dashboard 正式消费差额、F10/native 确定性验证、
+  Q05 组合/准入证据与最终分母对账；后续候选可能变化，届时重跑/重读 CI，不沿用 596 的绿。
+- **140b637105 整改快照（10:55 +08，final candidate 仍待定）**：29f992 消费 Dashboard
+  `1822cfc4f591`→Desktop `959c23c0cc3b` 并写 source-lock nested pin；dashboard standalone
+  本地 install/generate/lint/lint:css/140 tests/build PASS，remote Deploy run 50716818016
+  success@exact1822（install/generate/tsc/vite/pages hash match）；GitHub fork CI auto push/PR
+  未运行，本地命令不冒充 remote CI。F10 真实 QUICHE fake-clock 报告
+  `C:\Deepseek\.tools\absorb-20261220\logs\lane-cronet-native\f10-quiche-fakeclock-REPORT.md`
+  new28/28 old26/26，independent PASS scoped；完整 GN/GTEST/Windows 重编未做、DF04 timing
+  INCONCLUSIVE。Q05 test 81ccb/f053、sing-quic e70ba（c67d 消费）、main fb20→dfc048、d55→140b；
+  Q05 current candidate prod 12.264/count3 36.496/race 16.467 s PASS。**尚无新候选 CI/最终
+  review 通过**。
+
 ### 2.0 当前最终候选 `605d24e228`（2026-12-21 09:16:32 +08 读数）
 
 - `gh run list --repo Piggy-Cat-bit-shadow/JiejieBox --commit 605d24e22869da6e3a89a828444c6bc05b3a5bc2
@@ -53,6 +77,9 @@
 - **ce497 初次 CI Maintenance 失败**（release_version 0.1.65）已由 fe13 只改 source-lock 0.1.66
   修复；当前 09:16 看到 4 success/2 in_progress，**final Verify/Android binding 未回读完成，不能
   写最终 CI 通过**。
+
+> 上节是 **605 当时**的 09:16 过程快照；596 的最终状态以上方 2.0-final 为准。保留旧快照用于
+> 说明失败分型与不借用旧绿。
 
 ### 2.1 历史 candidate 快照（不作为 final）
 

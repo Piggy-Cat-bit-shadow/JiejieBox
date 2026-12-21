@@ -1,5 +1,9 @@
 # P3-TUN testing 最终候选知识归档（2026-12-21）
 
+> **140b 整改快照**：canonical worktree `140b637105f867f8227f31b8080a891b99d71ace`；Dashboard 官方消费链闭合、F10 fake-clock scoped PASS、Q05/P3-FX 整改见 06 §0.1；最终 candidate/CI 未固定，未发布。
+
+> **596 候选快照（2026-12-21 10:17 +08）**：当前目标 596272a1acf77d46fab3a60690ce5eeeff640e08（树=605 代码+KNOWLEDGE 文档）；final CI 已过，最终 review 退回/未发布；后续候选可能再变。r1–r23 早期覆盖已由 09 附录补全。
+
 > **状态：最终候选快照，PARTIAL；三类提前源码审通过，最终整项目 review/公开发布未完成。** 固定坐标为
 > `testing` 最终候选 **`605d24e22869da6e3a89a828444c6bc05b3a5bc2`**（**0.1.66 候选，未声明占用、未发布**）。
 > `release/JIEJIE_VERSION` 与 `release/source-lock.json` 的 `release_version` 已是 **0.1.66**，
@@ -19,6 +23,7 @@
 | final candidate 还要闭合什么：final CI 回读、最终整项目 review、发布回读 | [06-open-items-and-release-gates.md](06-open-items-and-release-gates.md) |
 | **DRAFT** 0.1.66 版本页（不进入正式索引，未发布） | [07-DRAFT-release-page-v0.1.66.md](07-DRAFT-release-page-v0.1.66.md) |
 | **DRAFT** 0.1.66 对外公告/更新日志草稿（未发布） | [08-DRAFT-release-notes-v0.1.66.md](08-DRAFT-release-notes-v0.1.66.md) |
+| **r1–r23 早期覆盖回填附录**（逐仓/逐模块矩阵、反例根因、修复与消费） | [09-r1-r23-early-coverage-appendix.md](09-r1-r23-early-coverage-appendix.md) |
 | 可入库的外部回执副本与来源清单 | [evidence/README.md](evidence/README.md) |
 
 机制主落点见 [modules/README.md](../../modules/README.md)；当前暂定候选与 pin 见

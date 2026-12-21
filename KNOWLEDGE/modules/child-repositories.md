@@ -1,20 +1,22 @@
 # 子仓库与分叉依赖（Child repositories and forked dependencies）
 
-## 当前 testing 候选 pin（605d24e228 后 r25 dashboard 对齐，2026-12-21；**非发布**）
+## 当前 testing 候选 pin（140b637105 整改快照，2026-12-21；**非发布**）
 
 **这一节是当前候选事实**；`605d24e22869da6e3a89a828444c6bc05b3a5bc2` 的
 `release/source-lock.json` 有 **13 条 `go_modules` + 3 条 `clients` = 16 条** pin（不是 v0.1.65
 tag 的发布锁；最终 final SHA 的锁须再读回）。2026-12-21 随后的 r25 dashboard alignment
 把 `clients/desktop` 改为 `959c23c0cc3b`、nested dashboard 改为 `1822cfc4f591` 并写入实际
-`pinned`；当前 lock digest `2957c7bb49b8`，等待按序推送后的新 covering run。机器可读权威仍是
+`pinned`（root 消费作 `29f992ee5e78144b20184fd55303f6dfc25a0c27`；当前整改树 `140b637105`）。
+当前 test lock digest `2957c7bb49b8`（含 sing-quic e70ba 后的 pin set 需按新候选重读）；最终
+候选仍待定，不把旧 covering run 套到新锁。机器可读权威仍是
 `release/dependencies.json`（仓库/分支/策略）与 `release/source-lock.json`；分支头/策略的实际
 状态见 `release/pin-runs.json`。下方「17 仓关系图（2026-12-09）」及更早 pin 段保留为历史。
 
-| 模块 / 路径 | pin（605d24e228 后 r25 dashboard alignment） | 说明（本轮变化/证据） |
+| 模块 / 路径 | pin（140b637105 整改快照） | 说明（本轮变化/证据） |
 |---|---|---|
 | `github.com/sagernet/sing` | `c9c5041cf36b` | Round26 Windows/POSIX 零长 UDP waiter；当前 pin |
 | `github.com/sagernet/sing-tun` | `712e493bd4f2` | Round25 final TUN audit 消费；与 r24 相同 |
-| `github.com/sagernet/sing-quic` | `616b6cc04f0a` | Round28 Hysteria1 capacity；前序 `aded273a` 加 H2/TUIC；当前 pin |
+| `github.com/sagernet/sing-quic` | `e70ba9003b00` | Round41 独立复核 PASS：`v0.7.2-0.20261221024453-e70ba9003b00`；newOfferContext values/共享 offer client ctx/TUIC-Hysteria waiter 修复，c67d 消费 |
 | `github.com/sagernet/quic-go` | `f3bd87da0d70` | Round26 0-RTT token/expiry 收口；当前 pin |
 | `github.com/metacubex/utls` | `c6684e030883` | Round23 独立复核 PASS；当前 pin |
 | `github.com/sagernet/wireguard-go` | `20c14314dacf` | Round26 AWG3.1 random_trailers/hybrid；当前 pin |
@@ -27,11 +29,20 @@ tag 的发布锁；最终 final SHA 的锁须再读回）。2026-12-21 随后的
 | `github.com/sagernet/cronet-go/all` | `86ab484d435f` | Go-only aggregate `v0.0.0-20261221003209-86ab484d435f`，父 build 782738344ee5；root require 记录 782738344ee5，all/go.mod 指 root 782738344ee5 + 原 5/24 libs |
 | `clients/apple` | `c36c4cba59af3de9f8b724ac3449854a79a5cdfc` | P3-TUN 候选；源复核已过，Xcode/真机未验 |
 | `clients/android` | `af094c33ed02f446db8b1d7be785715f8cd78016` | 0.1.66候选最终AAR绑定：API/状态订阅、generation-fenced；a9f4fa63fb/9ea5c7b7ca 绑定 ce49712b 双 producer AAR（ARM64 run 50703653023 / x86_64 run 50703656794 success；lock digest 0f2f0c6bf03e）；rebind/verify PASS，真机未验 |
-| `clients/desktop` | `959c23c0cc3b0ee88c39022a27fdf210c0ed193b` | 2026-12-21 r25 dashboard alignment：仅 nested dashboard gitlink 3b6d4eea→1822cfc4f591；本地 Dashboard CI 140 tests、Desktop typecheck/86 tests/build PASS，Electron 运行未验 |
+| `clients/desktop` | `959c23c0cc3b0ee88c39022a27fdf210c0ed193b` | 2026-12-21 r25 dashboard alignment：仅 nested dashboard gitlink 3b6d4eea→1822cfc4f591；本地 Dashboard lint/css/140 tests/build、Desktop typecheck/86 tests/build PASS，Electron 运行未验；Deploy run 50716818016 success@1822 |
 
 `nested`：`clients/desktop/dashboard` = `1822cfc4f5911b81861cf85c1504de882c919b0f`
 （2026-12-21 r25 alignment 从 Desktop `959c23c0cc3b` 读回；source-lock 的 `nested[].pinned`
 已记录这个实际 gitlink，不再是 `null`；Dashboard 提交为 workflow-only，对齐 standalone CI/deploy 的 shared shell pin `55e2f960`）。
+
+**Dashboard 正式消费闭环**：Dashboard fork main `1822cfc4f5911b81861cf85c1504de882c919b0f`
+（仅 workflow-only，对齐 shared shell pin）被 Desktop `959c23c0cc3b0ee88c39022a27fdf210c0ed193b`
+消费，再被 root `29f992ee5e78144b20184fd55303f6dfc25a0c27` 消费；`release/source-lock.json` 的
+`nested[].pinned` 现为 `1822cfc4f591…`（非 null）。Dashboard standalone 本地
+install/generate/lint/lint:css/140 tests/build PASS；remote Deploy run **50716818016 success**
+@ exact `1822cfc4f591`（覆盖 install/generate/tsc/vite/pages，产出 hash 匹配）。**GitHub fork CI
+自动 push/PR 未运行**；上述本地 CI 命令为独立记录，不冒充 remote CI。Desktop embedded
+generate/typecheck/86 tests/build PASS；Electron 真运行未验。
 
 **当前候选的 pin 变化与注意**（相对 v0.1.65 发布池）：`sing`/`sing-quic`/`quic-go`/`wireguard-go`/
 `mieru` 自 r24 起再升级（r24→fe13：sing e7217→c9c5041、sing-quic a3d8→616b6、quic-go e863→f3bd87、

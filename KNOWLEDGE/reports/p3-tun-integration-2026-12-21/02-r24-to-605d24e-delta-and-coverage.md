@@ -20,10 +20,11 @@
 | fe13 → 605 | `8769e1633d`（pin-runs 记 run 50704093524/fe13）、`a9f4fa63fb`（Android rebind→client af094c33；双 producer 50703653023/50703656794 success）、`b7ab0a2c05`（census 1行）、`9ea5c7b7ca`（观察 rebind tip）、`240e574173`（BASELINE Android pin）、`605d24e228`（pin-runs 记 run 50705699834/head b7ab）；无运行时源码修复 |
 
 **更早的 P3-TUN 轮次并不都在这 60 个提交里**：`v0.1.65..605d24e228` 共有 **726 个提交 / 1059 个文件**
-（含上游融合与前期轮次）。本次只对 r24→605 做了逐模块深读与落文；更早的 P3-TUN 客户端/平台改动
-除了 `BASELINE` 的 pin 行、既有 `mieru` 小节和入口数字外**没有逐模块回填**。因此：
-不宣布 `KNOWLEDGE_REFRESH = COMPLETE`，不把广泛 Production Baseline 从 0.1.45 移动；若要宣称
-整个 P3-TUN 会话全量刷新，需另做 r1–r23 范围审计。报告 06 明确该缺口。
+（含上游融合与前期轮次）。r24→605 的逐模块深读在本报告与 03/04 正文；**r1–r23（Round24 之前）
+已由 [09 附录：r1–r23 早期覆盖回填](09-r1-r23-early-coverage-appendix.md) 完成**——逐代码族列
+修复/独立复核/反例根因/最终消费证据，并对来源台账、Codex r23 复审、深度裁决与日志给出索引。
+该回填是**已有证据的知识归并**，不重跑历史测试、不把环境边界改为 PASS；不宣称广泛 Production
+Baseline（0.1.45）移动。报告 06 的环境边界保持；最终整项目 review 与后续候选整改仍需 lead 处理。
 
 ## 2. 逐子系统覆盖
 

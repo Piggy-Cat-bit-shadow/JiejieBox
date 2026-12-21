@@ -185,6 +185,7 @@
 | `06-open-items-and-release-gates.md` | 2026-12-21 | 三类提前源码审仍有效；Cronet Go-only/0.1.66/Android rebind/pin-runs 已记录；仍待 final CI 回读、最终整项目 review、公开回读 | final candidate 门禁清单 |
 | `07-DRAFT-release-page-v0.1.66.md` | 2026-12-21 | **DRAFT/PARTIAL** 0.1.66 版本页草稿（按 TEMPLATE 结构：最终候选 605d24e228、v0.1.65→605 范围、依赖/兼容草稿、未验项） | **未发布草稿**，不进入 releases 正式索引/ci-release 事实 |
 | `08-DRAFT-release-notes-v0.1.66.md` | 2026-12-21 | **DRAFT/PARTIAL** 0.1.66 对外更新日志草稿素材（未发布，不可当 CHANGELOG/GitHub 正文） | **未发布草稿**，公开前需发布执行人复核 |
+| `09-r1-r23-early-coverage-appendix.md` | 2026-12-21 | **r1–r23 早期覆盖回填附录**：逐仓/逐模块矩阵、根因/反例/修复提交/最终消费证据、来源台账与日志索引；环境边界保留，不是重跑验证 | 已完成知识回填（历史证据归并） |
 
 ### 0.1.45/
 

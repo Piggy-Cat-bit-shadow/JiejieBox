@@ -1,5 +1,9 @@
 # 验收索引（Acceptance index）
 
+> **140b 整改快照（2026-12-21 10:55 +08）**：当前 canonical worktree 为 `140b637105f867f8227f31b8080a891b99d71ace`（在 596 后经 Dashboard alignment 29f992、Q05 81ccb/f053、main fb20→dfc048/d55→140b、sing-quic e70ba c67d）；最终 candidate/CI 仍待重新固定，未最终通过、未发布。Dashboard 消费链与 source-lock nested pin 1822cfc 已闭合；F10 QUICHE fake-clock 为 scoped PASS；见 06 §0.1。
+
+> **596 候选快照更新（2026-12-21 10:17 +08；KB 回填 addendum）**：本分支固定候选为 `596272a1acf77d46fab3a60690ce5eeeff640e08`（其树 = 605d24e228 代码 + KNOWLEDGE 文档）。596 的 final CI 已回读成功（Verify 50707024277 attempt2、binding 50707045687 等），但最终整项目 review 退回、未发布；后续候选可能因 Dashboard/F10/Q05 整改再变。**r1–r23 早期覆盖已补全**：见 [09 附录](reports/p3-tun-integration-2026-12-21/09-r1-r23-early-coverage-appendix.md)（历史知识归并，不重跑/不改环境边界）。
+
 ## 2026-12-21 P3-TUN testing 候选验收（`605d24e228`，0.1.66 候选；未发布，非最终 CI）
 
 目标：`605d24e22869da6e3a89a828444c6bc05b3a5bc2`；**不是 tag/发布身份**，最终 SHA、整审、

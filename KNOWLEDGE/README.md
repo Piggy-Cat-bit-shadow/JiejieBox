@@ -1,5 +1,7 @@
 ## 开发入口（Development entry, 2026-12-21）
 
+> **140b 整改快照（2026-12-21 10:55 +08）**：canonical worktree `140b637105f867f8227f31b8080a891b99d71ace`；Dashboard 官方消费链闭合（Dashboard 1822cfc→Desktop 959c23c→root 29f992）、F10 QUICHE fake-clock scoped PASS、Q05/P3-FX e70ba/fb20/d55 整改已入；最终 candidate/CI 未固定，未最终通过/未发布。
+
 这是 fork 的知识库入口。**先区分以下五项**：读任何结论前，先确认它属于哪一档；混用这四档是本知识库
 历史上最主要的错误来源。
 
@@ -18,7 +20,7 @@ Android 客户端的真实设备安装/VPNService 行为，以及 Desktop/dashbo
 见 [`modules/ci-release.md`](modules/ci-release.md) 的 `v0.1.65 发布事实` 与 [`releases/v0.1.65.md`](releases/v0.1.65.md)；
 内核 168 行内容验收仍按 `CONTENT-COMPLETE=NO` 保留。
 
-**P3-TUN 候选的明确边界（2026-12-21）**：`605d24e228` 是 **0.1.66 未发布候选**（版本已 bump，
+**P3-TUN 候选的明确边界（2026-12-21；596 快照）**：最终候选 `596272a1acf77d46fab3a60690ce5eeeff640e08`（树内容=605d24e228 代码 + KNOWLEDGE 文档）；**r1–r23 早期覆盖已由 [09 附录](reports/p3-tun-integration-2026-12-21/09-r1-r23-early-coverage-appendix.md) 补全**。596 final CI 已回读（Verify 50707024277 attempt2 success、binding 50707045687 success）；最终 review 退回（五组整改），未发布/未通过。`605d24e228` 代码树仍是 **0.1.66 未发布候选**（版本已 bump，
 `release/source-lock.json` 的 `release_version` 同值）；**三类提前源码审仍有效**——协议
 `de85f1c7`、依赖 `12fa1d34`、主仓 `79ebbed8`（candidate af9c；后续仅 Cronet pin 消费/版本
 bump/source-lock 元数据，无源码修复改写该结论）——仍不是最终整项目终审。r37/r38/r39 的
