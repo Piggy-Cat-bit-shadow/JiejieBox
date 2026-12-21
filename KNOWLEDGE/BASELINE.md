@@ -30,7 +30,7 @@
 | `github.com/sagernet/cronet-go` | `86ab484d435f` | 2026-12-21 受控 Go-only 发布（workflow_dispatch run 50700096671，publish success，go_only=true；main 0419d737 → build 782738344ee5 → go 86ab484d435f）：root canonical `v0.0.1-143.0.7499.109-2.0.20261221003209-86ab484d435f`；root require 记录 all 所指 build commit `v0.0.1-143.0.7499.109-2.0.20261221002314-782738344ee5`，replace 指向 fork 86ab；29 个 native lib 不变（五目标 42b76a07535c、其余 24 个 956013155a1e）；旧 go tip 01801c0821fb 归档为 `archive/go-previous-01801c0821fb` |
 | `github.com/sagernet/cronet-go/all` | `86ab484d435f` | 2026-12-21 Go-only 新 aggregate：生成提交 86ab484d435f（父 build 782738344ee5，main 0419d737）`v0.0.0-20261221003209-86ab484d435f`；all/go.mod 指 root 782738344ee5 + 5 个 42b76a07535c lib + 24 个 05d39c3f300a 旧 lib（内核 replace 保持原 42b/956 映射） |
 | `clients/apple` | `c36c4cba59af3de9f8b724ac3449854a79a5cdfc` | P3-TUN 候选消费：断开连接列表权威清空/代际泄漏修复（C03）；源复核已过，Xcode/真机分面未验 |
-| `clients/android` | `0e5cb6ba01ee9b786448cf6201a75b98db9cef7f` | P3-TUN最终集成消费：API3/4/5/6兼容、generation-fenced VPN状态订阅、CommandGeneration/StoreOwner/Groups；libbox.lock绑定最终6abafad01a双ABI新AAR（ARM64 run50635042251 / x86_64 run50635045769） |
+| `clients/android` | `af094c33ed02f446db8b1d7be785715f8cd78016` | 0.1.66候选最终AAR绑定：API3/4/5/6兼容、generation-fenced VPN状态订阅、CommandGeneration/StoreOwner/Groups；libbox.lock绑定ce49712b在0.1.66重建的双ABI AAR（ARM64 run50703653023 / x86_64 run50703656794）；rebind与verify全链PASS |
 | `clients/desktop` | `55e2f960a625945a1c5a18793e1347059665547e` | P3-TUN 候选消费：DaemonScope/TraySelection 作用域与 startedAt 修复，dashboard gitlink→`3b6d4eea410b`；对齐后 tsc+build PASS，Electron 实际运行未验 |
 
 `nested`：`clients/desktop/dashboard` = `3b6d4eea410bd21edf619fdf0a6a6db79ae8de49`。 2026-12-20（behind 0；Dashboard 连接事件恢复/选择 ledger 修复已由 Desktop 消费）
