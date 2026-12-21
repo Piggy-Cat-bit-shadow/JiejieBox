@@ -261,7 +261,8 @@ func TestR15Hysteria2WaiterTakesOverAfterFailedStarter(t *testing.T) {
 			carrier.access.Unlock()
 			require.True(t, established)
 			require.NotNil(t, winnerClient)
-			require.Contains(t, []*hysteria2.Client{ownedClient, secondClient}, winnerClient)
+			require.True(t, winnerClient == ownedClient || winnerClient == secondClient,
+				"the published winner must be one of the two attempted clients")
 			createdMu.Lock()
 			oldClients := append([]*hysteria2.Client(nil), createdClients[:2]...)
 			createdMu.Unlock()
