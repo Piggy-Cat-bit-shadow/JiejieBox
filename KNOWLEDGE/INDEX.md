@@ -1,6 +1,6 @@
 # 知识索引：按任务查找文档（Knowledge index — route first, read narrowly）
 
-## 2026-12-21 P3-TUN testing 候选入口（`0ae0895083`；未发布，final SHA 待定）
+## 2026-12-21 P3-TUN testing 候选入口（`fbf38d4e6d`；未发布，final SHA 待定）
 
 | 你的问题 | 去哪 |
 |---|---|
@@ -17,7 +17,7 @@
 | 零长度 UDP datagram、waiter/batch 不绕 guard、XHTTP 池轮换 | [buffer-ownership.md](modules/buffer-ownership.md) 的 2026-12-21 节 |
 | 当前候选 pin、3 个新 fork、Cronet 四层 | [child-repositories.md](modules/child-repositories.md) 顶部 · [BASELINE](BASELINE.md) |
 | 候选 CI/测试证据与未决，不冒充最终 CI | [05 验证与 CI 证据](reports/p3-tun-integration-2026-12-21/05-verification-and-ci-evidence.md) · [ci-release.md](modules/ci-release.md) 顶部 |
-| 本会话 Debug 思路与方式、实时台账、逐轮 delta | [01 debug playbook](reports/p3-tun-integration-2026-12-21/01-session-debug-playbook.md) · [02 delta/coverage](reports/p3-tun-integration-2026-12-21/02-r24-to-0ae-delta-and-coverage.md) · [04 协议/依赖](reports/p3-tun-integration-2026-12-21/04-protocol-audits-and-dependency-fixes.md) |
+| 本会话 Debug 思路与方式、实时台账、逐轮 delta | [01 debug playbook](reports/p3-tun-integration-2026-12-21/01-session-debug-playbook.md) · [02 delta/coverage](reports/p3-tun-integration-2026-12-21/02-r24-to-fbf-delta-and-coverage.md) · [04 协议/依赖](reports/p3-tun-integration-2026-12-21/04-protocol-audits-and-dependency-fixes.md) |
 | 哪些是硬门禁/验收命令、哪些仍未验 | [INVARIANTS](INVARIANTS.md) 顶部 · [ACCEPTANCE](ACCEPTANCE.md) 顶部 · [COMMIT-INDEX](COMMIT-INDEX.md) 顶部 |
 
 ## 2026-12-07 接手入口（先读这两页，再决定要不要重做）

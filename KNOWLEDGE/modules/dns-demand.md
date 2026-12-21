@@ -1,8 +1,8 @@
 # DNS（域名系统）
 
-## 2026-12-21 P3-TUN 候选的 DNS 授权与 FakeIP 回程（testing 候选 0ae0895083；非发布）
+## 2026-12-21 P3-TUN 候选的 DNS 授权与 FakeIP 回程（testing 候选 fbf38d4e6d；非发布）
 
-固定证据：`0ae08950830ec0a978758b6b6b98a02ac0cb49eb`。本节机制与逐数据报目的地 guard 强相关，
+固定证据：`fbf38d4e6dccd278c9aeadc85ea2daec8d97391c`。本节机制与逐数据报目的地 guard 强相关，
 主落点是 [packet-destination-guard](packet-destination-guard.md)；下列为 **VERIFIED_SOURCE**，
 作者/独立复核的红绿/loopback 属 **VERIFIED_UNIT / VERIFIED_INTEGRATION**（外部台账，未重跑）。
 
@@ -14,15 +14,16 @@
   以 DNS 网络代次、policy 代次等 stamp 失效；瞬时 resolver 错误不缓存；求值中代际变化两次
   fail-closed。**边界**：远端解析型 outbound 拿到本地 pinned IP 的产品边界已在报告 03 披露，
   不是对任意远端解析结果的承诺。
-- **FakeIP 回程归属（当前仍开放）**：`route/fakeip_conn.go` 的 `fakeIPNATPacketConn` 用
-  `实际远端 endpoint(addr:port) → 原始应用目的地(FakeIP 或直连 IP)` 的有界 LRU，容量 512、
-  空闲 TTL 2 min、Close 清空；guard 暴露 `LastReadOriginalDestination` 供其按每次已授权读
-  归属，而不是旧的 session 初始 origin/仅按 IP 的直连表。`UpdateDestination` 重 key，同 endpoint
-  冲突在出 outbound 前拒绝、tombstone；waiter/batch 与 Write 路径也翻译回写目的。
-  **2 个已知 HIGH（2026-12-21 复交 `9a0d21be`，待修）**：① TTL/LRU 淘汰后旧 endpoint 身份可
-  被另一 FakeIP/直连重新认领，旧目标迟到响应误写成新目标；② 多目标模式 unknown/expired/evicted
-  时 `rewriteWriteDestination` 仍可按初始解析 endpoint 回退 single-target，误改写到初始 FakeIP。
-  最终修复须保持身份不可重认领、多目标禁用 single-target fallback、Close 后迟到读不得重建映射。
+- **FakeIP 回程归属（r37 永久 ownership；仍余一个未决）**：`route/fakeip_conn.go` 的
+  `fakeIPNATPacketConn` 用 `实际远端 endpoint(addr:port) → 原始应用目的地(FakeIP 或直连 IP)`
+  表：**512 硬上限、session 生命周期内永久不淘汰**；满后拒绝新 endpoint，`expiresAt` 只限
+  active reply window（迟到回复拒绝，同原始身份可续窗）；`Close` 在锁内幂等清空并禁重建，
+  `UpdateDestination` 重 key/tombstone；waiter/batch 与 Write 路径也翻译回写目的。guard 暴露
+  `LastReadOriginalDestination` 供其按每次已授权读归属，不再用 session 初始 origin/仅按 IP 表。
+  `9a0d21be` 的两 HIGH（淘汰后重认领、多目标 unknown fallback）已由 r37 `2b4ca0a3`/主仓
+  `daaa0f6e2e` 修复。**`393a0b1e` 唯一剩余**：合法 single-target fallback 成功交付的远端也必须
+  登记进同一有界 ownership 表（遵守冲突/512 容量），并核对 `UpdateDestination` 旧 domain-key
+  归属；否则回程可能被另一直接请求改写身份。最终整审未通过，详见 guard 模块 §5。
 - **未验**：真实 FakeIP/TUN 物理设备、移动切换、长期攻击/压力、DNS 响应 TTL 变更与无回调原位
   规则突变（只有 1 s TTL 上限）之外的行为；以上不能用 loopback 红绿替代。完整未决见报告 06。
 

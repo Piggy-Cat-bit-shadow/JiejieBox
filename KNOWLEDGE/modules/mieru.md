@@ -1,8 +1,8 @@
 # Mieru 协议集成（Mieru protocol integration）
 
-## 2026-12-21 P3-TUN Round26 安全默认（testing 候选 0ae0895083；非发布）
+## 2026-12-21 P3-TUN Round26 安全默认（testing 候选 fbf38d4e6d；非发布）
 
-固定证据：`0ae08950830ec0a978758b6b6b98a02ac0cb49eb` 与 SDK pin `834596bf16f7`
+固定证据：`fbf38d4e6dccd278c9aeadc85ea2daec8d97391c` 与 SDK pin `834596bf16f7`
 （`v3.39.1-0.20261220203228-834596bf16f7`）。正文下方「Round26 安全默认」段是机制主文；
 本节记录候选边界与证据，**不是**新的安全 UDP 协议。证据：**VERIFIED_SOURCE** 最终树
 `option/mieru.go` / `protocol/mieru/{config,inbound,outbound}.go` 与

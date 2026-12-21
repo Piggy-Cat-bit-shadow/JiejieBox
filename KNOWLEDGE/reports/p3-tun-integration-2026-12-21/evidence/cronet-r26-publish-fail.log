@@ -1,0 +1,96 @@
+publish	Publish	﻿2026-12-20T23:57:38.0013431Z ##[group]Run set -euo pipefail
+publish	Publish	2026-12-20T23:57:38.0013805Z ^[[36;1mset -euo pipefail^[[0m
+publish	Publish	2026-12-20T23:57:38.0014098Z ^[[36;1mif [ "jiejiebox" != "jiejiebox" ]; then^[[0m
+publish	Publish	2026-12-20T23:57:38.0014584Z ^[[36;1m  echo "FAIL: publish is restricted to the explicit complete jiejiebox profile" >&2^[[0m
+publish	Publish	2026-12-20T23:57:38.0015046Z ^[[36;1m  exit 1^[[0m
+publish	Publish	2026-12-20T23:57:38.0015602Z ^[[36;1mfi^[[0m
+publish	Publish	2026-12-20T23:57:38.0015839Z ^[[36;1mextra=()^[[0m
+publish	Publish	2026-12-20T23:57:38.0016236Z ^[[36;1mextra+=(--targets "android_arm64,android_amd64,windows_amd64,darwin_arm64,ios_arm64")^[[0m
+publish	Publish	2026-12-20T23:57:38.0016785Z ^[[36;1mextra+=(--previous-ref "origin/${TARGET_BRANCH}")^[[0m
+publish	Publish	2026-12-20T23:57:38.0017231Z ^[[36;1mextra+=(--artifact-manifest cronet-artifacts-manifest.json)^[[0m
+publish	Publish	2026-12-20T23:57:38.0017754Z ^[[36;1mgo run ./cmd/build-naive publish --branch "${TARGET_BRANCH}" "${extra[@]}"^[[0m
+publish	Publish	2026-12-20T23:57:38.0051899Z shell: /usr/bin/bash -e {0}
+publish	Publish	2026-12-20T23:57:38.0052180Z env:
+publish	Publish	2026-12-20T23:57:38.0052392Z   TARGET_BRANCH: go
+publish	Publish	2026-12-20T23:57:38.0052666Z ##[endgroup]
+publish	Publish	2026-12-20T23:57:39.2247869Z [build] Publishing to go branch...
+publish	Publish	2026-12-20T23:57:39.2286395Z [build] Module path github.com/sagernet/cronet-go is served by github.com/sagernet/cronet-go, but this checkout publishes it from github.com/Piggy-Cat-bit-shadow/cronet-go
+publish	Publish	2026-12-20T23:57:39.6572948Z Preparing worktree (detached HEAD f05d02f)
+publish	Publish	2026-12-20T23:57:40.7459353Z Updating files:  35% (126/357)
+publish	Publish	2026-12-20T23:57:41.2765932Z Updating files:  36% (129/357)
+publish	Publish	2026-12-20T23:57:42.0701402Z Updating files:  37% (133/357)
+publish	Publish	2026-12-20T23:57:42.0702025Z Updating files:  37% (134/357)
+publish	Publish	2026-12-20T23:57:42.4000855Z Updating files:  38% (136/357)
+publish	Publish	2026-12-20T23:57:43.2827426Z Updating files:  39% (140/357)
+publish	Publish	2026-12-20T23:57:43.2828050Z Updating files:  39% (142/357)
+publish	Publish	2026-12-20T23:57:43.4852154Z Updating files:  40% (143/357)
+publish	Publish	2026-12-20T23:57:43.7108398Z Updating files:  41% (147/357)
+publish	Publish	2026-12-20T23:57:44.0222452Z Updating files:  42% (150/357)
+publish	Publish	2026-12-20T23:57:44.4479541Z Updating files:  43% (154/357)
+publish	Publish	2026-12-20T23:57:44.4985845Z Updating files:  44% (158/357)
+publish	Publish	2026-12-20T23:57:44.7211614Z Updating files:  45% (161/357)
+publish	Publish	2026-12-20T23:57:44.7224633Z Updating files:  45% (163/357)
+publish	Publish	2026-12-20T23:57:45.6988210Z Updating files:  46% (165/357)
+publish	Publish	2026-12-20T23:57:46.0439932Z Updating files:  47% (168/357)
+publish	Publish	2026-12-20T23:57:46.0441488Z Updating files:  48% (172/357)
+publish	Publish	2026-12-20T23:57:46.3868032Z Updating files:  49% (175/357)
+publish	Publish	2026-12-20T23:57:47.1217037Z Updating files:  50% (179/357)
+publish	Publish	2026-12-20T23:57:47.1730484Z Updating files:  50% (181/357)
+publish	Publish	2026-12-20T23:57:47.6215718Z Updating files:  51% (183/357)
+publish	Publish	2026-12-20T23:57:47.8705765Z Updating files:  52% (186/357)
+publish	Publish	2026-12-20T23:57:47.8707338Z Updating files:  53% (190/357)
+publish	Publish	2026-12-20T23:57:48.4807025Z Updating files:  54% (193/357)
+publish	Publish	2026-12-20T23:57:48.9808624Z Updating files:  55% (197/357)
+publish	Publish	2026-12-20T23:57:48.9810919Z Updating files:  55% (199/357)
+publish	Publish	2026-12-20T23:57:49.3765520Z Updating files:  56% (200/357)
+publish	Publish	2026-12-20T23:57:49.7415870Z Updating files:  57% (204/357)
+publish	Publish	2026-12-20T23:57:49.8068334Z Updating files:  58% (208/357)
+publish	Publish	2026-12-20T23:57:49.9151266Z Updating files:  59% (211/357)
+publish	Publish	2026-12-20T23:57:50.3096131Z Updating files:  60% (215/357)
+publish	Publish	2026-12-20T23:57:50.4232771Z Updating files:  61% (218/357)
+publish	Publish	2026-12-20T23:57:50.4234316Z Updating files:  62% (222/357)
+publish	Publish	2026-12-20T23:57:50.6608624Z Updating files:  63% (225/357)
+publish	Publish	2026-12-20T23:57:50.6609254Z Updating files:  63% (228/357)
+publish	Publish	2026-12-20T23:57:50.8522343Z Updating files:  64% (229/357)
+publish	Publish	2026-12-20T23:57:51.0370365Z Updating files:  65% (233/357)
+publish	Publish	2026-12-20T23:57:51.0872415Z Updating files:  66% (236/357)
+publish	Publish	2026-12-20T23:57:51.1310651Z Updating files:  67% (240/357)
+publish	Publish	2026-12-20T23:57:51.1314099Z Updating files:  68% (243/357)
+publish	Publish	2026-12-20T23:57:51.1318491Z Updating files:  69% (247/357)
+publish	Publish	2026-12-20T23:57:51.1321060Z Updating files:  70% (250/357)
+publish	Publish	2026-12-20T23:57:51.1324149Z Updating files:  71% (254/357)
+publish	Publish	2026-12-20T23:57:51.1326315Z Updating files:  72% (258/357)
+publish	Publish	2026-12-20T23:57:51.1329577Z Updating files:  73% (261/357)
+publish	Publish	2026-12-20T23:57:51.1331330Z Updating files:  74% (265/357)
+publish	Publish	2026-12-20T23:57:51.1334083Z Updating files:  75% (268/357)
+publish	Publish	2026-12-20T23:57:51.1339216Z Updating files:  76% (272/357)
+publish	Publish	2026-12-20T23:57:51.1341555Z Updating files:  77% (275/357)
+publish	Publish	2026-12-20T23:57:51.1343987Z Updating files:  78% (279/357)
+publish	Publish	2026-12-20T23:57:51.1346740Z Updating files:  79% (283/357)
+publish	Publish	2026-12-20T23:57:51.1350389Z Updating files:  80% (286/357)
+publish	Publish	2026-12-20T23:57:51.1352673Z Updating files:  81% (290/357)
+publish	Publish	2026-12-20T23:57:51.1355017Z Updating files:  82% (293/357)
+publish	Publish	2026-12-20T23:57:51.1357334Z Updating files:  83% (297/357)
+publish	Publish	2026-12-20T23:57:51.1359763Z Updating files:  84% (300/357)
+publish	Publish	2026-12-20T23:57:51.1363548Z Updating files:  85% (304/357)
+publish	Publish	2026-12-20T23:57:51.1365780Z Updating files:  86% (308/357)
+publish	Publish	2026-12-20T23:57:51.1368287Z Updating files:  87% (311/357)
+publish	Publish	2026-12-20T23:57:51.1371216Z Updating files:  88% (315/357)
+publish	Publish	2026-12-20T23:57:51.1375457Z Updating files:  89% (318/357)
+publish	Publish	2026-12-20T23:57:51.1377817Z Updating files:  90% (322/357)
+publish	Publish	2026-12-20T23:57:51.1380077Z Updating files:  91% (325/357)
+publish	Publish	2026-12-20T23:57:51.1382718Z Updating files:  92% (329/357)
+publish	Publish	2026-12-20T23:57:51.1384828Z Updating files:  93% (333/357)
+publish	Publish	2026-12-20T23:57:51.1388342Z Updating files:  94% (336/357)
+publish	Publish	2026-12-20T23:57:51.1390243Z Updating files:  95% (340/357)
+publish	Publish	2026-12-20T23:57:51.1392474Z Updating files:  96% (343/357)
+publish	Publish	2026-12-20T23:57:51.1394039Z Updating files:  97% (347/357)
+publish	Publish	2026-12-20T23:57:51.1397547Z Updating files:  98% (350/357)
+publish	Publish	2026-12-20T23:57:51.1399057Z Updating files:  99% (354/357)
+publish	Publish	2026-12-20T23:57:51.1399955Z Updating files: 100% (357/357)
+publish	Publish	2026-12-20T23:57:51.1400476Z Updating files: 100% (357/357), done.
+publish	Publish	2026-12-20T23:57:51.1411206Z HEAD is now at f05d02f fix(naive): honour the CONNECT response when deciding padding framing
+publish	Publish	2026-12-20T23:57:51.1597289Z [build] Step 1: Publishing main module and lib submodules...
+publish	Publish	2026-12-20T23:57:54.0668743Z [build] refusing publish: target android_amd64 native payload lib/android_amd64/libcronet.a is byte-identical to origin/go; metadata-only changes are not a refreshed artifact
+publish	Publish	2026-12-20T23:57:54.0733252Z exit status 1
+publish	Publish	2026-12-20T23:57:54.1019353Z ##[error]Process completed with exit code 1.

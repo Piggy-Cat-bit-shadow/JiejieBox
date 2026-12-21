@@ -1,14 +1,14 @@
 # 子仓库与分叉依赖（Child repositories and forked dependencies）
 
-## 当前 testing 候选 pin（0ae0895083，2026-12-21；**非发布**）
+## 当前 testing 候选 pin（fbf38d4e6d，2026-12-21；**非发布**）
 
-**这一节是当前候选事实**；`0ae08950830ec0a978758b6b6b98a02ac0cb49eb` 的
+**这一节是当前候选事实**；`fbf38d4e6dccd278c9aeadc85ea2daec8d97391c` 的
 `release/source-lock.json` 有 **13 条 `go_modules` + 3 条 `clients` = 16 条** pin（不是 v0.1.65
 tag 的发布锁；最终 final SHA 的锁须再读回）。机器可读权威仍是
 `release/dependencies.json`（仓库/分支/策略）与 `release/source-lock.json`；分支头/策略的实际
 状态见 `release/pin-runs.json`。下方「17 仓关系图（2026-12-09）」及更早 pin 段保留为历史。
 
-| 模块 / 路径 | pin（候选 0ae） | 说明（本轮变化/证据） |
+| 模块 / 路径 | pin（候选 fbf38d4e6d） | 说明（本轮变化/证据） |
 |---|---|---|
 | `github.com/sagernet/sing` | `c9c5041cf36b` | Round26 Windows/POSIX 零长 UDP waiter；当前 pin |
 | `github.com/sagernet/sing-tun` | `712e493bd4f2` | Round25 final TUN audit 消费；与 r24 相同 |
@@ -21,7 +21,7 @@ tag 的发布锁；最终 final SHA 的锁须再读回）。机器可读权威�
 | `github.com/sagernet/sing-shadowsocks2` | `0683bfcbab71` | Round27 **新 fork**（dev；旧 upstream dev 46f0d2 已归档）：4 个出站协议修 |
 | `github.com/sagernet/sing-vmess` | `0fd6b4954fb2` | Round26 **新 fork**（dev）：Vision/VMess AEAD 修；`0fd6b49` 为最终 PASS |
 | `github.com/enfein/mieru/v3` | `834596bf16f7` | Round26 默认禁用旧 UDP + opt-in/capability gate；旧 `9259` 有 HIGH |
-| `github.com/sagernet/cronet-go` | `42b76a07535c` | Round13 五目标受控代（run `50623688057`）；f05d Go-only 未消费 |
+| `github.com/sagernet/cronet-go` | `42b76a07535c` | Round13 五目标受控代（run `50623688057`）；f05d Go-only 未消费；重建 run `50697913241` active |
 | `github.com/sagernet/cronet-go/all` | `01801c0821fb` | aggregate，父 42b76a；同前一轮受控代 |
 | `clients/apple` | `c36c4cba59af3de9f8b724ac3449854a79a5cdfc` | P3-TUN 候选；源复核已过，Xcode/真机未验 |
 | `clients/android` | `0e5cb6ba01ee9b786448cf6201a75b98db9cef7f` | P3-TUN 候选；API/状态订阅、generation-fenced；AAR 绑定随 final SHA 重绑 |
@@ -31,17 +31,21 @@ tag 的发布锁；最终 final SHA 的锁须再读回）。机器可读权威�
 （2026-12-20 baseline 读回；source-lock 的 `nested[].pinned` 为 `null`，不要把它当独立锁证据）。
 
 **当前候选的 pin 变化与注意**（相对 v0.1.65 发布池）：`sing`/`sing-quic`/`quic-go`/`wireguard-go`/
-`mieru` 自 r24 起再升级（r24→0ae：sing e7217→c9c5041、sing-quic a3d8→616b6、quic-go e863→f3bd87、
+`mieru` 自 r24 起再升级（r24→fbf：sing e7217→c9c5041、sing-quic a3d8→616b6、quic-go e863→f3bd87、
 wireguard-go 520bd→20c143、mieru 9259→834596）；新增 3 个 fork 模块 `sing-shadowsocks`、
 `sing-shadowsocks2`、`sing-vmess`。`sing-tun`、`utls`、`sing-anytls`、Cronet 及 3 个客户端 gitlink
-在 r24→0ae 未变。`sing-shadowsocks2` 远端仅 `dev` 分支且已对齐审阅 SHA `0683bfcb`（旧 upstream
+在 r24→fbf 未变。`sing-shadowsocks2` 远端仅 `dev` 分支且已对齐审阅 SHA `0683bfcb`（旧 upstream
 `46f0d2` 用 tag 保留）；`sing-shadowsocks`/`sing-vmess` 的修复也已 promoted 到各自 `dev`。分支/
 观察 tip 请以 `release/pin-runs.json` 与最终读回为准，不要用历史 `r27-fix` 名追 pin。
 
 **Cronet 四层身份（§28A.7A.2；当前候选状态）**：源码层 f05d02f81684… 已 source PASS 但**未发布**；
-原生构建层仍 DF04/受控 Round13 五目标（run `50623688057`，42b76a07535c，native 产物未重编）；
-go 发布线仍 `01801c0821fb`；内核消费 `42b76a07535c`/`01801c0821fb`。最终 Go-only 发布后，必须
-以新 root/all/lib 伪版本与消费 pin 重写此表，不可写「Cronet 已更新」。
+第一次只复用 DF04 原生产物的 run `50697353301` 在 publish 被 `validateNativeRefreshEvidence`
+拒绝（origin/go 真实变化要求 native payload 也变，metadata-only reuse 不合完整性门禁）；已改为
+**真实重建五目标的 run `50697913241`**（`naive-build.yml --ref main -f profile=jiejiebox -f publish=true`，
+不 reuse；2026-12-21 08:04 读为 **in_progress**，head f05d）。待该 run 完成并读回新的
+go/build 伪版本后，更新 root/all pin；**在更新前原生构建层仍 DF04/受控 Round13 五目标
+（run `50623688057`，42b76a07535c），go 发布线仍 `01801c0821fb`，内核消费
+`42b76a07535c`/`01801c0821fb`，外部 pin 未改**。最终必须用实际回读重写四层表，不可写「Cronet 已更新」。
 
 ### 发布期记录（v0.1.64/v0.1.65 历史；不用于当前 pin）
 

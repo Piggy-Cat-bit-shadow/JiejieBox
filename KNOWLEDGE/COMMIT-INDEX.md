@@ -1,14 +1,14 @@
 # 提交导航（Commit navigation）
 
-## 2026-12-21 P3-TUN testing 候选增量（r24 `8e852` → `0ae0895083`；未发布）
+## 2026-12-21 P3-TUN testing 候选增量（r24 `8e852` → `fbf38d4e6d`；未发布）
 
-固定候选：`0ae08950830ec0a978758b6b6b98a02ac0cb49eb`（不是 tag/发布身份；单轮详细矩阵见
-[报告 02](reports/p3-tun-integration-2026-12-21/02-r24-to-0ae-delta-and-coverage.md) 与
+固定候选：`fbf38d4e6dccd278c9aeadc85ea2daec8d97391c`（不是 tag/发布身份；单轮详细矩阵见
+[报告 02](reports/p3-tun-integration-2026-12-21/02-r24-to-fbf-delta-and-coverage.md) 与
 [报告 04](reports/p3-tun-integration-2026-12-21/04-protocol-audits-and-dependency-fixes.md)）。
 
 | 主题 | 关键提交 / 模块 |
 |---|---|
-| 逐数据报目的地 guard（OPEN-26） | `ade32e79af` 三 QUIC 协议声明 → `cadf151d34` classwide 声明 → `ab65c849fb`（被反例退回）→ `605f7410d9` → `b33241fe5d` → `633b8efd29`（r25 合入）→ `a71ed32695`（主仓 cherry-pick `cf167c270b`；endpoint 归属+generation pin）；[packet-destination-guard](modules/packet-destination-guard.md) |
+| 逐数据报目的地 guard（OPEN-26） | `ade32e79af` → `cadf151d34` → `ab65c849fb`（被反例退回）→ `605f7410d9` → `b33241fe5d` → `633b8efd29` → `a71ed32695`（主仓 `cf167c270b`；endpoint 归属初版+generation pin，被 `9a0d21be` 两 HIGH 退回）→ r37 `2b4ca0a3`→主仓 `daaa0f6e2e`（永久 ownership/512 硬上限/no multi-target fallback/Close）；`393a0b1e` 仍剩 single-target fallback ownership；[packet-destination-guard](modules/packet-destination-guard.md) |
 | MASQUE 协议深审 | `c3b670bde1` 来源授权/route ownership、`a67cf838d6` ADDRESS_REQUEST ID、`792345132b` 握手/wildcard、`72e826bff4` 拒外来入口、`0ea82f0637` Capsule 2xx 分离；[masque-connectip](modules/masque-connectip.md) |
 | MASQUE F05 零长度 UDP | `20cdf525b0`（主仓 Windows 临时 wrapper）→ sing `c9c5041c` → `01e4f5341b`、`6a89bc12` 删除 wrapper；[buffer-ownership](modules/buffer-ownership.md) |
 | Naive 协议深审 | `c55a695565` HTTP/2 options + masquerade；Cronet f05d **仅 source PASS、未消费**；[naive-http-transport](modules/naive-http-transport.md) |
@@ -19,6 +19,7 @@
 | 依赖 pin 消费 | `b98dd96dbb`（新 fork 接入）、`3cc2887c8a`、`8689831e6f`（H1 616b6）、`f035e82641`（SS2 dev 元数据）；[child-repositories](modules/child-repositories.md) / [BASELINE](BASELINE.md) 顶部暂定节 |
 | CI 与 test-only | `04368758e2` redir pure-logic workflow；`eb2b915e3f` euid 测试；`a6b475ffa4` GOAWAY wrapper；`acb934e44a` H3 reset-order 时序；[ci-release](modules/ci-release.md) 顶部 / [报告 05](reports/p3-tun-integration-2026-12-21/05-verification-and-ci-evidence.md) |
 | 台账/retirement 文档 | `b7fd403030`、`0ae0895083`（docs-only）；元数据 `f035e82641`；[报告 01](reports/p3-tun-integration-2026-12-21/01-session-debug-playbook.md) |
+| r25 覆盖 run 记录 | `fbf38d4e6dccd278c9aeadc85ea2daec8d97391c`（`release/pin-runs.json` 增 parent_runs run `50696549302` Release contract verification success，head 0ae 同 lock `708da3e4a41b`；仅 metadata，Verify/CI 尚待回读）；[报告 05](reports/p3-tun-integration-2026-12-21/05-verification-and-ci-evidence.md) |
 
 ## v0.1.65 本版增量（Released 2026-12-16）
 

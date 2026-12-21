@@ -7,9 +7,9 @@ Cronet pin 与版本号须等 lead 冻结后更新；本页固定为当前候选
 
 | | |
 |---|---|
-| 候选知识目标 | **`0ae08950830ec0a978758b6b6b98a02ac0cb49eb`**（`testing` 当前候选，2026-12-21；**未打 tag、未发布**）。P3-TUN 候选正文按此树审阅；FakeIP 生命周期仍有 2 HIGH 待修、final 未定，见 [报告 06](reports/p3-tun-integration-2026-12-21/06-open-items-and-release-gates.md) |
+| 候选知识目标 | **`fbf38d4e6dccd278c9aeadc85ea2daec8d97391c`**（`testing` 当前候选，2026-12-21；**未打 tag、未发布**）。P3-TUN 候选正文按此树审阅；r37 已修 FakeIP 永久归属/容量/TTL 后仍留 single-target fallback ownership 未决（`393a0b1e`），final 未定，见 [报告 06](reports/p3-tun-integration-2026-12-21/06-open-items-and-release-gates.md) |
 | 版本 | `release/JIEJIE_VERSION` = `0.1.65`，`release/source-lock.json` 的 `release_version` 同值；没有下一版正式版本页/tag/发布事实。公开版仍是 `v0.1.65` |
-| 本轮范围 | P3-TUN r24 `8e852e4c`→候选 `0ae0895083` 的 46 个提交、协议/依赖/guard 修复增量；**只覆盖受影响专题模块，不是全库重审，也不是整项 final 通过**。未覆盖更早 P3-TUN 轮次与真实设备/最终 CI |
+| 本轮范围 | P3-TUN r24 `8e852e4c`→候选 `fbf38d4e6d` 的 48 个提交（含 r37 FakeIP 永久归属 `daaa0f6e2e`、pin-run 记录 `fbf38d4e6d`）、协议/依赖/guard 修复增量；**只覆盖受影响专题模块，不是全库重审，也不是整项 final 通过**。未覆盖更早 P3-TUN 轮次与真实设备/最终 CI |
 | pin 来源 | 当前候选 `release/source-lock.json`：`go_modules` **13 条** + `clients` **3 条** = **16 条**；`nested` 的 `clients/desktop/dashboard` 单列在下方 pin 表之后（lock 的 nested `pinned` 为 null，dashboard 值见该行） |
 | 广泛 Production Baseline | 仍为 `0.1.45` 的 `3032ca5199dbd151be0b2cd006fba191b87cc1e8`（历史完整校准点）；本轮不宣称全库刷新完成 |
 
@@ -19,7 +19,7 @@ Cronet pin 与版本号须等 lead 冻结后更新；本页固定为当前候选
 
 ## 0.1.65 发布身份（2026-12-16 公开）与 testing 后续 pin（非发布）
 
-本段保留 0.1.65 的公开身份；其下 pin 表已按 2026-12-21 候选 `0ae0895083` 的锁更新，**不是
+本段保留 0.1.65 的公开身份；其下 pin 表已按 2026-12-21 候选 `fbf38d4e6d` 的锁更新，**不是
 v0.1.65 tag 树的发布锁**（发布时 10 条 Go pin；当前 13 条，另 3 条 client）。下方 0.1.63 及更早
 段落保留为历史，不再作为当前消费入口。
 
@@ -27,11 +27,11 @@ v0.1.65 tag 树的发布锁**（发布时 10 条 Go pin；当前 13 条，另 3 
 |---|---|
 | 版本 | `release/JIEJIE_VERSION` = `0.1.65`，`release/source-lock.json` 的 `release_version` 同值 |
 | 发布身份 | **`v0.1.65` 已公开**：annotated tag `7e1732791e8f7c649a5fbb6aeba5f8e4640b9856` → 剥离 `569dcc2f187355c4b4672907f7267d04d65b7020`；发布时间 2026-12-16T19:08:19Z，11 项附件、无 DMG、`SHA256SUMS` 1,035 B；正文经 Codex 起草后由用户重写并回填（4 仓 38 口径）；回读 `gh release view v0.1.65 --json assets,publishedAt,body` |
-| pin 来源 | 下方 16 条是**当前候选** `0ae0895083` 的 `release/source-lock.json`（13 Go + 3 clients；非 v0.1.65 tag 的发布锁）；`nested` 的 `clients/desktop/dashboard` 单列在下表之后 |
+| pin 来源 | 下方 16 条是**当前候选** `fbf38d4e6d` 的 `release/source-lock.json`（13 Go + 3 clients；非 v0.1.65 tag 的发布锁）；`nested` 的 `clients/desktop/dashboard` 单列在下表之后 |
 | 发布时范围 | 2026-12-16 的 `v0.1.65`：iPhone 自签配置导入（副本模式/沙盒暂存/安全读取）、Hako UI 接线与全面审计修复、三轮 Codex 复审修复、Android 0.1.65/753 锁与双 ABI AAR 绑定；发布时 Go pin 10 条与 0.1.64 相同，Apple `7931887adec1`/Android `f58052134250`；168 行内容完整性 `CONTENT-COMPLETE=NO`。这些是发布历史，不是当前消费 pin |
-| 候选知识目标 | 当前 `testing` 候选是上节 `0ae0895083`（未发布）；v0.1.65 发布树为 `569dcc2f…`。客户端消费以当前 `release/source-lock.json` 与下表为准；真机 `IOS-FI-01`/`IOS-FI-04` 仍 `NEEDS_DEVICE` |
+| 候选知识目标 | 当前 `testing` 候选是上节 `fbf38d4e6d`（未发布）；v0.1.65 发布树为 `569dcc2f…`。客户端消费以当前 `release/source-lock.json` 与下表为准；真机 `IOS-FI-01`/`IOS-FI-04` 仍 `NEEDS_DEVICE` |
 
-### 当前 testing 候选依赖 pin（16 条，0ae0895083；非 v0.1.65 发布锁）
+### 当前 testing 候选依赖 pin（16 条，fbf38d4e6d；非 v0.1.65 发布锁）
 
 | 模块 | pin | 说明 |
 |---|---|---|

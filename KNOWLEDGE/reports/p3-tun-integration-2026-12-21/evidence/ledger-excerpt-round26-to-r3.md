@@ -1,9 +1,9 @@
-# P3-TUN 台账节选（Round26–Round36；存档）
+# P3-TUN 台账节选（Round26 至 393a0b1e 复交及 Round38 观察；存档）
 
 > 来源：`C:\Deepseek\.codex-collab\JiejieBox-全仓上游吸收与正式消费-2026-12-17\执行状态与验收台账.md`
-> 快照读取时间：2026-12-21 07:46 (+08:00) 前后的工作副本；本次抽取原始文件末次写入 2026-12-21T07:54:24.2651714+08:00，总字节 818003，SHA-256 `ae7b15c71a47f7289ed043c91e44f3576520cac56f3564ee813701474935a283`。
-> 范围：从 Round26 用户新要求至文件末条（含 9a0d21be 退回及随后 Round37/Cronet 观察，结束于 07:5x 工作副本）的未改正文；只作为外部工作台账存档，不是本知识库已验证结论。
-> 本文件为节选副本；原始台账仍会增长，最终以 final 时读回为准。
+> 快照读取：2026-12-21 08:0x (+08:00) 工作副本；原始文件末次写入 2026-12-21T08:06:10.2379046+08:00，总字节 821360，SHA-256 `3d4f2c6b20303327e0f00187d6a0e326085d755cf069ca5a2fbfc2b797fc827e`。
+> 范围：从 Round26 用户新要求至文件末条（主仓复交 393a0b1e 仍余 single-target fallback ownership；末尾附 08:06 观察到的 Round38 candidate 4692d81b 与其他未并入 fbf 的条目）。
+> 本文件为节选副本（LF、行尾空白归一，未改语义）；只作为外部工作台账存档，不是本知识库已验证结论。原始台账仍会增长，最终以 final 时读回为准。
 
 ---
 
@@ -295,3 +295,18 @@
 - r37 2b4ca0a3 independent focused review **PASS** §22: permanent map, no prune; same original refresh, different original/conflicted always reject; len>=512 new endpoint error no eviction; expiry late reply active-window error, same original new upload reopens, new identity can't reclaim; multi-target no fallback including initial endpoint; Close idempotent under lock clear/inflight record errors/no rebuild; UpdateDestination rekey/conflict limits correct; independent Windows focused2.622s, WSLrace8.154s pass. Await exact-final full route log (still0 byte running) then cherry-pick/push.
 - Disposition full retirement gate PASS on92984c6 (30 patches, 3789 history, problems0) all fast gates pass. Already in r25 0ae.
 - User approved early Cronet Go-only compilation; pushed cronet-go main f05d, canceled auto build50697332903, dispatched run **50697353301** workflow_dispatch headf05d reuse50623688057 profilejiejiebox publishtrue; in_progress plan. This is dependency publication only; JiejieBox release not started.
+
+### Cronet Go-only发布实际门禁与恢复
+- Run50697353301（reuse50623688057, jiejiebox publish true）plan success/build all skipped/publish FAIL: cmd/build-naive/cmd_publish.go validateNativeRefreshEvidence要求五目标native payload与origin/go真实变化；metadata-only拒绝。之前 lane-cronet-gate评估漏掉此门禁。不能绕过完整性；已向用户更正。
+- 已dispatch **50697913241** `naive-build.yml --ref main -f profile=jiejiebox -f publish=true`（不reuse），真实重建五目标+发布go分支，上次同类约40min；当前queued。等完成回读新go module/build SHA/pseudo versions/provenance并更新pin/consumer。
+- r37 2b4ca0a3独立focused PASS+ exact-final full route PASS471.023s EXIT0。已cherry-pick→r25 **daaa0f6e2efdd086633b0bdc9c214383c242d982**（route/fakeip_conn.go+test）。已请consume把真实成功Release contract run50696549302（0ae head，same lock）加入pin-runs parent_runs；然后disposition再rerun 官方batch2 after r37。
+
+- pin-runs record append commit fbf38d4e6dccd278c9aeadc85ea2daec8d97391c parentdaaa, only parent_runs311 add real run50696549302 Release contract verification success head0ae same lock. offline check-pin-runs PASS covering only that. r25 HEAD fbf38d4.
+- Submitted main early batch re-review key round26-main-batch-review:3 id **393a0b1e-4132-4510-a636-cf3c560b5923** candidateJiejieBox@fbf38d4e6d; prompt codex-r26-main-batch-r43.txt covering permanent FakeIP ownership/cap512/no fallback/close + full route/PASS. Wait.
+- Disposition rerun on fbf38 in progress. Cronet rebuild run50697913241 queued/in progress? (check later). KB draft not yet merged.
+
+### 主仓早批复交 393a0b1e：两个前HIGH成立，还剩single-target fallback未登记ownership
+- 认可永久身份表/512硬上限/TTL仅回复有效期/Close后禁重建，generation继续签收。唯一剩余：rewriteWriteDestination未知remote走single-target fallback时直接返回初始FakeIP，却没向identity map登记该remote归属。反例：FakeIP A；remote X成STUN-style alternate source→fallback呈现A；应用随后直接X→X无记录所以成功建立direct归属；原X迟到reply可能呈现为direct IP，回程身份变化。必须让合法single-target fallback成功交付的远端也进入同一有界身份表，遵守冲突拒绝和容量限制；补交错请求/迟到回复反例。同时检查UpdateDestination重绑定时旧domain-key归属，确保仍可作回程来源的旧身份不会被重新认领。只补此项，无需复全量。已回lane-main-routing-r22。
+
+### Round38 FakeIP single-target fallback ownership candidate4692d81b
+- worktree r38-guard branch p3/main-routing-r26-guard-r38 basefbf38 HEAD **4692d81bec51cc595eb8474543f11969a5ed0a43**; report VALIDATION-ROUND38.md. Single-target fallback now reserves remote endpoint→shown-origin identity in same bounded map BEFORE delivery; capfull refuses untracked fallback. UpdateDestination retains old domain keys and adds concrete endpoint alongside no delete/reclaim same512. Tests fallback ownership before delivery/full table refuses/update rekey. Red2b4ca all3 fail focused2.586/race7.867 pass; exact-final full route running. reviewer data asked. Cronet rebuild jobs windows/darwin/android allcompleted by00:03:59Z; publish in_progress at08:05 local; prior publish13m45s.

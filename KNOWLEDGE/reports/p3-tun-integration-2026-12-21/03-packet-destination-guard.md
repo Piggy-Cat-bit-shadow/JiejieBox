@@ -1,8 +1,8 @@
 # OPEN-26：逐数据报目的地 guard 的演进与未决（证据报告）
 
-> 固定坐标：`testing` 候选 **`0ae08950830ec0a978758b6b6b98a02ac0cb49eb`**（2026-12-21，未发布）。
+> 固定坐标：`testing` 候选 **`fbf38d4e6dccd278c9aeadc85ea2daec8d97391c`**（2026-12-21，未发布）。
 > 主文：[packet-destination-guard](../../modules/packet-destination-guard.md)。本页保存演进、反例、
-> 独立复核记录、bench 原始量级与**仍未关闭**的 FakeIP 生命周期两 HIGH。不要只读通过条目。
+> 独立复核记录、bench 原始量级与**仍未关闭**的 single-target fallback ownership 一项。不要只读通过条目。
 
 ## 1. 问题与范围
 
@@ -28,6 +28,9 @@
 | 整审退回 #2 | `a60973bb`（candidate b7fd403030） **暂缓** | **FakeIP 回程归属 HIGH**：observer/仅 IP 的 `directDestinations` 仍按 session 初 `c.origin`；向 FakeIP A 解析授权 X 后，同 session 直连 X 另一端口会污染 X 的 direct 记录，A 的回复被误当直连返回 X；同 session 两 FakeIP 交错/冲突、directDestinations 无 cap/TTL 重新无界。**generation 合同**：仅按 tag 比较 chain 时，provider 同 tag 换代后重评估通过仍可能走旧 outbound；若允许旧 gen 需明文，新逐包扩容旧 gen 需真实回归。其余认可 |
 | FakeIP endpoint 重写 | `a71ed32695e1` → 主仓 cherry-pick `cf167c270b`（parent b7fd） | 移除 IP-only `directDestinations`/session-origin observer；guard `LastReadOriginalDestination` 的**完整 application endpoint**；`fakeIPNATPacketConn` 有界 LRU `实际 remote addr:port → original request Socksaddr`，512 cap/2 min idle TTL/Close clear；同 endpoint（两 FakeIP 或 direct）冲突在 outbound 前 error，不覆盖；UpdateDestination 重 key、冲突 tombstone；ReadPacket/ReadFrom/Waiter/batch 与 write 均 translate；legacy single-target 只用于从未用过非 origin 的会话。generation 改为实际 outbound chain **对象指针 pin**。作者 exact-final full route 471.394 s EXIT0、focused 2.630 s/race 7.533 s；独立 focused 复核 PASS |
 | 整审复交 | `9a0d21be`（candidate `0ae0895083`） | **generation 对象契约 PASS**；FakeIP endpoint 映射解决同 IP 不同端口；仍 **2 HIGH**（见 §6）。只聚焦 FakeIP 生命周期，不重复其他已签收项；回 `lane-main-routing-r22`。 |
+| r37 FakeIP ownership | `2b4ca0a34deb88580363f43cc9c6811c26999810`（base 0ae）→ 主仓 cherry-pick **`daaa0f6e2efdd086633b0bdc9c214383c242d982`**（parent 0ae） | ownership 改为 session 生命周期**永久**（无 TTL/LRU 删除）；512 硬上限，满拒新 endpoint；TTL 只限 active reply window，同 origin 可续窗、不同 origin/冲突永拒；删掉 destination==initial endpoint fallback；Close 锁内幂等清表/迟到读不得重建/迟到写拒。红 `a71ed` 全部失败→绿；独立 focused PASS（2.622 s、WSL race 8.154 s）；exact-final full route **471.023 s EXIT0** |
+| 整审复交 #3 | `393a0b1e-4132-4510-a636-cf3c560b5923`（candidate `fbf38d4e6d`） | 认可永久身份表/512 硬上限/TTL 仅 reply window/无多目标 fallback/Close、generation 继续签收；**唯一剩余**：single-target fallback 成功交付 remote 未登记 ownership（见 §6）；只补此项，最终整审仍未通过 |
+| 覆盖 run 记录 | `fbf38d4e6d`（pin-runs metadata only） | 追加 Release contract verification run `50696549302` success（head 0ae、同 lock `708da3e4a41b`）；offline check-pin-runs PASS 只覆盖该 run；Verify/CI 待回读 |
 
 > 表中「独立 PASS」只是复核记录，不是整专项终审。`a60973bb`/`9a0d21be` 都是实际退回，不是旧史。
 
@@ -45,11 +48,12 @@
 - 只有获准的具体 `M.Socksaddr`（DNS 候选中的 IP）返回 outbound；`cacheable=false` 用于嗅探 payload
   相关决定与瞬时 DNS 错误；`transient resolver errors never cached`；两次代会 fail-closed。
 - `route/fakeip_conn.go`：`fakeIPNATPacketConn`、`fakeIPNATReturnMapping`（`remote`/`original`/
-  `expiresAt`/`conflicted`）、`returnMappings` LRU、`hasNonOriginRequest`、`recordReturnMapping`、
-  `rewriteReadDestination`/`processReadDestination`/`rewriteWriteDestination`、
-  `UpdateDestination`、waiter/batch adapters。`fakeIPNATReturnMappingCapacity=512`、
-  `fakeIPNATReturnMappingTTL=2m`。
-- 旧 `directDestinations`/session origin 的删除与对象指针 pin 均在 `a71ed326`（即 `cf167c270b`）。
+  `expiresAt`/`conflicted`）、永久 `returnMappings`（r37 后为 map、不再有 `returnOrder` LRU 列表）、
+  `closed`、`hasNonOriginRequest`、`recordReturnMapping`、`rewriteReadDestination`/
+  `processReadDestination`/`rewriteWriteDestination`、`UpdateDestination`、waiter/batch adapters。
+  `fakeIPNATReturnMappingCapacity=512`；`TTL=2m` 仅 active reply window，过期不删 ownership。
+- 旧 `directDestinations`/session origin 的删除与对象指针 pin 均在 `a71ed326`（即 `cf167c270b`）；
+  初版 endpoint LRU/prune 的模型已被 r37 `daaa0f6e2e` 的永久 ownership 取代（见 §6）。
 
 ## 4. 组合验证带来的两个新 bug（b332/633b）
 
@@ -83,25 +87,33 @@ NAT 吞吐、丢包或内存 peak，不能当生产 SLA。版本页若写性能�
 
 ## 6. 当前未决（必须保留，不等于通过）
 
-**2026-12-21 复交 `9a0d21be` 对 `0ae0895083` 的 2 个 HIGH**（`9a0d21be` 反馈原文摘要）：
+### 6.1 已修的旧 HIGH（保留为负例）
 
-1. **淘汰后重认领**：TTL/LRU 删除旧 endpoint 身份记录后，同一底层 UDP session 可把该 endpoint
-   重新分配给另一个 FakeIP/直连目标；旧 A 的迟到响应会被误改写成 B。约束是「同一底层 session 内
-   endpoint 身份不可再被认领」；若无法在有界记录里安全保持，应拒绝新增 endpoint 或退役会话/
-   重建独立传输。**仅在旧记录仍在时拒绝冲突不够**。
-2. **多目标 unknown 回退**：`rewriteWriteDestination` 的额外判据
-   `c.destination.Addr.IsValid() && destination.Addr == c.destination.Addr && destination.Port == c.destination.Port`
-   会在 `hasNonOriginRequest=true` 的未知/过期/淘汰映射下落入初始解析 endpoint 的 single-target
-   映射，迟到 reply 可能被改写到初始 FakeIP。多目标模式 unknown/expired/evicted 必须绝不用
-   single-target fallback；`UpdateDestination` 同约束；`Close` 与迟到读交错清表后不得重建映射。
+`9a0d21be` 对 `0ae0895083` 曾退回两个 HIGH：① TTL/LRU 删除旧 endpoint 身份后可被另一
+FakeIP/直连重新认领，旧 A 迟到回复误写为 B；② 多目标 `hasNonOriginRequest=true` 的未知/
+过期映射仍可按初始解析 endpoint 回退 single-target，迟到 reply 被改为初始 FakeIP。
+r37 `2b4ca0a3`/主仓 `daaa0f6e2e` 已改为永久 ownership、满 512 拒绝新 endpoint 不驱逐、TTL 只
+限 active reply window、同 origin 可续窗、不同 origin/冲突永拒、移除 initial endpoint fallback、
+`Close` 后禁重建；`393a0b1e` 确认这两项成立。
+
+### 6.2 唯一剩余（`393a0b1e` 对 candidate `fbf38d4e6d`）
+
+**single-target fallback 成功后未登记 ownership**。`rewriteWriteDestination` 对未知 remote 走
+single-target fallback（仅 `hasNonOriginRequest=false`）时直接返回初始 FakeIP，却没有向
+ownership 表登记该 remote 归属。反例：FakeIP A；remote X 以 STUN-style alternate source 出现→
+fallback 呈现 A；应用随后直接向 X 发送，因 X 无记录而成功建立 direct 归属；原 X 迟到回复可能
+呈现为 direct IP，回程身份变化。要求：**合法 single-target fallback 成功交付的远端也必须进入
+同一有界 ownership 表**，遵守冲突拒绝与 512 容量限制；补交错请求/迟到回复反例。另检查
+`UpdateDestination` 重绑定时旧 domain-key 归属，确保仍可作回程来源的旧身份不能被重新认领。
+“只补此项，无需复全量”；generation 对象契约继续签收，**最终整审未通过**。
 
 **其余非阻断边界**（已经复核披露）：
 - 1s TTL 覆盖无回调同 slice 原位规则变异；仅 Selector 有 `DialPathRevision`，其它 mutable flow-aware
   可能依赖 TTL；fixed-outbound 不 live reroute（混合候选 all-or-nothing 保守）；remote-resolving
   outbound 用本地 pinned IP 的语义变化；
 - 仅 Windows/WSL loopback 的测试范围，无真实外网/物理 TUN/长时攻击压力；
-- `a71ed`/`cf167` 的全 route 471.394 s EXIT0 与独立 focused/race PASS 属作者/复核记录；候选
-  0ae 的 **最终 CI 未定**、最终整审未通过。
+- `a71ed`/`cf167` 的全 route 471.394 s、r37 `daaa` 的 471.023 s EXIT0 与独立 focused/race PASS
+  属作者/复核记录；候选 fbf 的 **最终 CI 未定**、最终整审未通过。
 
 ## 7. 复跑入口与证据文件
 
@@ -111,18 +123,14 @@ NAT 吞吐、丢包或内存 peak，不能当生产 SLA。版本页若写性能�
   `..._topology_test.go`、`..._copy_paths_test.go`、`..._bench_test.go`、
   `route/fakeip_return_attribution_test.go`、`route/fakeip_guard_attribution_e2e_test.go`、
   `route/open26_*_destination_test.go`（SOCKS/UDP、Trojan、Shadowsocks、QUIC/QUIC packet）。
-- 外部复核/日志：`C:\Deepseek\logs\lane-main-routing-r26-guard\AUDIT.md`、
-  `VALIDATION-ROUND35.md`、`VALIDATION-ROUND36.md` 及 `evidence\r35-*`/`r36-*`；Codex 回执
-  `C:\Deepseek\.tools\absorb-20261220\logs\codex-r26-main-batch-review-reply.md`、
-  `codex-r26-main-batch-r2-reply.md`。报告 [05](05-verification-and-ci-evidence.md) 与
+- 外部复核/日志：`C:\Deepseek\logs\lane-main-routing-r26-guard\AUDIT.md`（最新版）、
+  `VALIDATION-ROUND35.md`、`VALIDATION-ROUND36.md`、`VALIDATION-ROUND37.md` 及 `evidence\r35-*`/
+  `r36-*`/`r37-*`；Codex 回执 `C:\Deepseek\.tools\absorb-20261220\logs\codex-r26-main-batch-review-reply.md`、
+  `codex-r26-main-batch-r2-reply.md`、`codex-r26-main-batch-r3-reply.md`。报告 [05](05-verification-and-ci-evidence.md) 与
   [evidence/README.md](evidence/README.md) 记录库存副本/摘要。
 - 复跑：`go test ./route -count=1`（全包，耗时较长，约 460–471 s 记录）；定向
   `-run 'TestR33Guard|TestPacketDestinationGuardGenerationPinnedToOldOutboundReceiver|TestFakeIPNAT...'`；
   `-race` 的短测如台账；**最终状态只认 final SHA 的新跑/CI 回读**。
 
-> **固定点后的台账观察（未并入 0ae，不改变本文结论）**：外部台账 2950 行起记录 Round37
-> 候选 `2b4ca0a34deb88580363f43cc9c6811c26999810`（base 0ae）：endpoint→original 归属表改为
-> session 生命周期内永久、满 512 拒绝新 endpoint、TTL 只关 active reply window、删掉
-> destination==initial endpoint 的 single-target fallback；独立 focused PASS（2.622 s / WSL race
-> 8.154 s），但 exact-final full route 日志当时仍 running，未被 cherry-pick 到 0ae。最终是否
-> 采纳、新 SHA 与证据由 lead/final 更新；不要把该候选写成已在本树验证。
+> 本页已把 Round37 的 `2b4ca0a3`→`daaa0f6e2e`、`fbf38d4e6d` 与 `393a0b1e` 的复核内容纳入候选
+> fbf 记录；其中 single-target fallback ownership 仍是未决。最终重审/新 SHA 由 lead 更新。

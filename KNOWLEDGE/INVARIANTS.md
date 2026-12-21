@@ -1,10 +1,11 @@
 # 不变量（Invariants）
 
-## 2026-12-21 P3-TUN testing 候选硬不变量（`0ae0895083`；未发布）
+## 2026-12-21 P3-TUN testing 候选硬不变量（`fbf38d4e6d`；未发布）
 
-以下由 Round26–36 的已证实故障与定向测试引出；固定目标为候选 `0ae0895083`，本知识提交只读源码，
+以下由 Round26–37 的已证实故障与定向测试引出；固定目标为候选 `fbf38d4e6d`，本知识提交只读源码，
 作者/独立复核的红绿记录见 [报告 03/04/05](reports/p3-tun-integration-2026-12-21/README.md)。
-当前候选的 FakeIP 生命周期仍有两个 HIGH（见第 5 条），**在 final 重审前不得宣称该项已满足**。
+`9a0d21be` 退回的两个 FakeIP 生命周期 HIGH 已由 r37 永久归属表修复；`393a0b1e` 仍留
+single-target fallback ownership 未登记的问题（见第 5 条），**final 重审前不得宣称该项全满足**。
 
 1. **逐数据报授权，不继承首包授权**（依据协议正确性/已证实绕过，`cadf151d34`）：只要一个 packet
    session 能携带不同目的地，每个目的地都必须单独走完整规则求值，且仅当它选择与 session
@@ -23,11 +24,14 @@
    放行/丢弃计数与所有权按测试保持。零长度 connected UDP datagram 是合法交付（仅 TCP FIN
    是 EOF），read waiter 不得把它丢成循环或伪 EOF。
 5. **FakeIP 回程必须绑定真实 endpoint 与原始请求身份**：`fakeIPNATPacketConn` 的映射按
-   `实际远端 addr:port → 应用原始目的地`（有界 512、空闲 TTL 2 min、Close 清空）而不是 session
-   初始 origin 或仅按 IP；同 endpoint 冲突在出 outbound 前失败，`UpdateDestination` 重 key/
-   tombstone。**必须遵守（当前候选未满足，fix pending）**：淘汰/过期后 endpoint 身份不得被另一
-   FakeIP/直连重新认领；多目标模式 unknown/expired/evicted 严禁回退 single-target；Close 与迟到
-   读交错后不得重建映射。不能满足时拒绝新增 endpoint 或退役会话/重建独立传输。
+   `实际远端 addr:port → 应用原始目的地`，ownership 在 session 生命周期内**永久/不可淘汰**：
+   512 硬上限、满了拒绝新 endpoint 而不驱逐旧记录；`expiresAt` 只限定 active reply window
+   （过期迟到回复拒绝，同一原始身份可重新打开窗口）；同 endpoint 冲突在出 outbound 前失败，
+   `Close` 后禁止重建，`UpdateDestination` 重 key/tombstone。多目标模式 unknown/expired 绝不
+   回退 single-target（初始解析 endpoint 的 fallback 已移除）；single-target fallback 只在
+   `hasNonOriginRequest=false` 的会话使用。**`393a0b1e` 指出仍未满足的一点（fix pending）**：
+   single-target fallback 成功交付的远端也必须登记进同一有界 ownership 表并遵守冲突/容量；
+   同时检查 `UpdateDestination` 重绑定时旧 domain-key 归属不能被重新认领。
 6. **H3 reset 的判据与竞争分开**（已证实误取消，`a30758fbd2`）：只有 `*quic.StreamError` 是 peer
    reset；`quic.ErrWouldBlock` 是正常 Write 持有锁的瞬时竞争，必须有界重试/继续，不能取消健康
    ctx；`ErrStreamClosed`/nil 也不冒充 reset。reset 必须取消 tunnel ctx，正常半关闭/同连接

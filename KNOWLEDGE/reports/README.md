@@ -31,7 +31,7 @@
 | `0.1.45/` | 两个归档共用本目录，各自的时点不同：①五个阶段的 0.1.45 RC 归档（配置恢复/预览、双栈 DNS、资源治理、H3/H2、02 测速与 Apple NE 接口，2026-11-11；最终 pin 见 `release/source-lock.json`）；②Apple NE / Libbox 接口施工与复审归档（2026-11-10，命令目标归属、正文一次提交、回执归属、NE 启动记录与内存候选、Provider 发布边界与刷新策略），该归档的目录名由交接指定，其发布版本是 `v0.1.44`，与树内 `release/JIEJIE_VERSION` 的 0.1.45 不是同一时点 |
 | `technical-debt-2026-12-06/` | 历史记录（未核验）：2026-12-05~06 债务专项的主账、全量核销报告、键清单与关闭证据索引；口径与当时分布见 [技术债模块](../modules/technical-debt.md) |
 | `reclaim-lifecycle-phase2-2026-12-20/` | 历史记录（未核验）：前序 phase2 reclaim-lifecycle 的最终交接、HIST-MAP 对账与 closing-rounds 台账；作为历史证据归档登记，不代表当前源码或本次 P3-TUN 验收结论 |
-| `p3-tun-integration-2026-12-21/` | **候选记录（PARTIAL，未发布）**：P3-TUN 本会话 Debug 方式、r24→0ae delta/覆盖表、OPEN-26 逐数据报 guard、协议/依赖深审、CI 快照与开放门禁；固定 `testing` 候选 `0ae0895083`，不是 final/发布结论；机制主文见各模块与 `modules/packet-destination-guard.md` |
+| `p3-tun-integration-2026-12-21/` | **候选记录（PARTIAL，未发布）**：P3-TUN 本会话 Debug 方式、r24→fbf delta/覆盖表、OPEN-26 逐数据报 guard（含 r37 永久 ownership 与剩余 fallback 项）、协议/依赖深审、CI 快照与开放门禁；固定 `testing` 候选 `fbf38d4e6d`，不是 final/发布结论；机制主文见各模块与 `modules/packet-destination-guard.md` |
 | `historical-debt-ledgers-2026-12-11/` | 历史记录（未核验）：本机历史债务台账全集归档——253 行总账、253 键清单、关闭证据索引、B1–B5 批次、W1–W7 窗口核销、六类历史缺件、裁决与逐仓来源账；**12-11 复核**（关闭 77 / 开放 176）见 [复核页](historical-debt-ledgers-2026-12-11/06-recheck-2026-12-11/README-recheck.md) |
 | `convergence/` | 架构收敛、后续对抗审计及专项审计 |
 | `core/` | 核心包、构建发布配置及知识库增量审计；以 `_` 开头的文件是工作笔记 |
@@ -176,13 +176,13 @@
 
 | 报告 | 日期 | 内容 | 当时状态 |
 |---|---|---|---|
-| `README.md` | 2026-12-21 | P3-TUN 候选知识归档入口：固定坐标 0ae、阅读地图、已记录/未决、证据口径 | 候选快照 PARTIAL（final SHA/最终 CI/发布未定） |
+| `README.md` | 2026-12-21 | P3-TUN 候选知识归档入口：固定坐标 fbf38d4e6d、阅读地图、已记录/未决、证据口径 | 候选快照 PARTIAL（final SHA/最终 CI/发布未定） |
 | `01-session-debug-playbook.md` | 2026-12-21 | 本会话 Debug 方法：分层协议审计、红→绿、独立复核、组合验证、CI 分型、边界纪律 | 方法记录，不是通过声明 |
-| `02-r24-to-0ae-delta-and-coverage.md` | 2026-12-21 | r24 8e852→0ae 的 46 commits/155 files、逐仓落点、pin 变化、覆盖/负例/未覆盖边界 | 固定候选增量盘点 |
-| `03-packet-destination-guard.md` | 2026-12-21 | OPEN-26 guard 提交链、各轮 REJECT/整改、组合验证、微基准、当前两个 FakeIP 生命周期 HIGH | 候选；未终审、未定稿 |
+| `02-r24-to-fbf-delta-and-coverage.md` | 2026-12-21 | r24 8e852→fbf 的 48 commits/155 files、逐仓落点、pin 变化、覆盖/负例/未覆盖边界 | 固定候选增量盘点 |
+| `03-packet-destination-guard.md` | 2026-12-21 | OPEN-26 guard 提交链、各轮 REJECT/整改、组合验证、微基准、r37 FakeIP 永久 ownership 与 `393a0b1e` 剩余 single-target fallback 项 | 候选；未终审、未定稿 |
 | `04-protocol-audits-and-dependency-fixes.md` | 2026-12-21 | Round26–28 MASQUE/Naive/TrustTunnel/XHTTP/Mieru/经典/WG/sing-quic 深审与依赖修、边界 | 源码批记录 + 未决，非最终整审 |
-| `05-verification-and-ci-evidence.md` | 2026-12-21 | 证据等级、作者/复核记录速查、2026-12-21 07:53 CI 快照与不借用旧 CI 规则 | 候选过程证据，不是最终 CI |
-| `06-open-items-and-release-gates.md` | 2026-12-21 | FakeIP 两 HIGH、final SHA/整审、CI、Cronet Go-only、Android rebind、版本页/发布回读待办 | 开放门禁清单 |
+| `05-verification-and-ci-evidence.md` | 2026-12-21 | 证据等级、作者/复核记录速查、08:04 fbf 查询与 07:53 0ae CI 快照、pin-run 覆盖记录与不借用旧 CI 规则 | 候选过程证据，不是最终 CI |
+| `06-open-items-and-release-gates.md` | 2026-12-21 | FakeIP single-target fallback ownership、final SHA/整审、CI、Cronet 五目标重建 run 50697913241、Android rebind、版本页/发布回读待办 | 开放门禁清单 |
 
 ### 0.1.45/
 

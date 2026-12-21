@@ -1,8 +1,8 @@
 # XHTTP 客户端传输（XHTTP client transport）
 
-## 2026-12-21 P3-TUN Round26 协议深审（testing 候选 0ae0895083；非发布）
+## 2026-12-21 P3-TUN Round26 协议深审（testing 候选 fbf38d4e6d；非发布）
 
-固定证据：`0ae08950830ec0a978758b6b6b98a02ac0cb49eb`。下列为 **VERIFIED_SOURCE** 最终树变化；
+固定证据：`fbf38d4e6dccd278c9aeadc85ea2daec8d97391c`。下列为 **VERIFIED_SOURCE** 最终树变化；
 红绿、官方 Xray 矩阵与独立复核结果来自外部台账（**VERIFIED_UNIT / VERIFIED_INTEROP**，仅其所列环境），
 本知识提交没有重跑。完整矩阵见
 [报告 04](../reports/p3-tun-integration-2026-12-21/04-protocol-audits-and-dependency-fixes.md)。

@@ -1,8 +1,9 @@
 # 按数据报目的地 guard（Packet destination guard，OPEN-26）
 
-> **固定坐标**：`testing` 候选 **`0ae08950830ec0a978758b6b6b98a02ac0cb49eb`**（2026-12-21，未发布；
+> **固定坐标**：`testing` 候选 **`fbf38d4e6dccd278c9aeadc85ea2daec8d97391c`**（2026-12-21，未发布；
 > 不是 tag/发布身份）。本模块只描述这一候选的源码与台账记录；最终 SHA、最终 CI 与整审尚未定稿。
-> 当前候选已知的 FakeIP 回程生命周期问题见下文「当前未决」，不要把本节读成整专项通过。
+> r37 已修 `9a0d21be` 退回的两个 FakeIP 生命周期 HIGH；`393a0b1e` 仍留 single-target fallback
+> ownership 未登记一项，见下文「当前未决」，不要把本节读成整专项通过。
 > 报告与证据索引：[P3-TUN 报告目录](../reports/p3-tun-integration-2026-12-21/README.md)。
 
 ## 证据级别（Evidence level）
@@ -93,35 +94,37 @@ guard 只嵌入窄 `N.PacketConn`，不实现 read-waiter 或 batch 快路径。
 允许的目的地正常交付、禁止目的地丢弃（计数器为 0；`packet_destination_guard_copy_paths_test.go`）。
 坏做法是给 guard 增加一个直接指向内层 `ReadPacket` 的 waiter——它会拿走许可证检查。
 
-### 5. FakeIP 回程归属（当前未定）
+### 5. FakeIP 回程归属（r37 永久 ownership；仍余一项未决）
 
 旧的仅按 IP 的 `directDestinations` / session 级 origin observer 已被 `a71ed32695`（主仓 cherry-pick
-`cf167c270b`）移除。现候选：
+`cf167c270b`）移除。该初版用「512 LRU + 2 min idle TTL」的 endpoint 映射，随后 `9a0d21be`
+指出淘汰后可重认领、多目标 unknown 回退 single-target 两个 HIGH。r37 `2b4ca0a3`
+（主仓 `daaa0f6e2e`）改为**永久 ownership**：
 
 - guard 在 `ReadPacket` 成功后暴露**最近一次实际授权读的完整应用目的地**
   `LastReadOriginalDestination() (M.Socksaddr, bool)`；
-- `fakeIPNATPacketConn` 建立 **`实际远端 endpoint (addr:port) → 应用原始目的地`** 的有界映射：
-  容量 512、空闲 TTL 2 min、`Close` 清空（`fakeIPNATReturnMappingCapacity` / `TTL`）；
-  FakeIP 与直连 IP 共享同一张表，冲突在出 outbound 前返回错误、不覆盖已登记身份；
-  `UpdateDestination` 重新 key、冲突写 tombstone；覆盖 ReadPacket/ReadFrom/waiter/batch 与
-  write 路径；
-- 「只服务单目标、从未使用过非 origin 身份」的旧会话仍可使用 single-target fallback
-  （`rewriteWriteDestination` 的 `!hasNonOriginRequest` 等条件）。多目标模式下的未知映射不得使用该
-  fallback——这是待修的约束，见下。
+- `fakeIPNATPacketConn` 建立 **`实际远端 endpoint (addr:port) → 应用原始目的地`** 的 ownership
+  表（`returnMappings`，`fakeIPNATReturnMappingCapacity=512`）；条目的**归属在 session 生命周期内
+  永久，不随 TTL/LRU 删除**，满 512 后新 endpoint 被拒而不驱逐旧记录；`expiresAt` 只限制
+  **active reply window**，过期后迟到回复被拒绝，但同一原始身份可重新打开窗口；不同原始身份/
+  冲突始终拒绝，旧 endpoint 永不可被重新认领；
+- `Close` 在 `returnAccess` 下幂等置 `closed` 并清空表，late/inflight 读不得重新记录，late 写被拒；
+  FakeIP 与直连 IP 共享同一表；`UpdateDestination` 重 key/冲突 tombstone；覆盖 ReadPacket/
+  ReadFrom/waiter/batch 与 write 路径；
+- **多目标模式 unknown/expired 绝不回退 single-target**：原来 `destination == 初始解析 endpoint`
+  的 fallback 已移除；single-target fallback 只用于 `hasNonOriginRequest == false` 的会话。
 
-**当前未决（2026-12-21 复交 `9a0d21be` 的 2 个 HIGH，未修）**：
+**仍余一项未决（`393a0b1e`，candidate fbf，2026-12-21）**：`rewriteWriteDestination` 对未知 remote
+走 **single-target fallback** 时直接返回初始 FakeIP，却没有向 ownership 表登记该 remote 归属。
+反例：FakeIP A；remote X 以 STUN-style alternate source 出现 → fallback 呈现 A；应用随后直接向 X
+发送时因 X 无记录而成功建立 direct 归属；原 X 的迟到回复可能呈现为 direct IP，回程身份改变。
+必须让合法 single-target fallback 成功交付的远端也进入同一有界 ownership 表（遵守冲突拒绝与
+512 容量限制），补交错请求/迟到回复反例；同时检查 `UpdateDestination` 重绑定时旧 domain-key
+归属，确保仍可作回程来源的旧身份不能被重新认领。`393a0b1e` 认可永久身份表/512 硬上限/TTL 仅
+回复有效期/Close 后禁重建、generation 继续签收；只补此项、无需复全量，因此**最终整审尚未通过**。
 
-1. `TTL`/LRU 淘汰旧 endpoint 后会删掉身份记录；随后同一底层 UDP session 可把该 endpoint 重新
-   认领给另一 FakeIP/直连目标，旧目标的迟到响应会被误改写为新的原始目的地。需要在同一底层
-   session 内保留 endpoint 身份不可重新认领约束；有界记录无法安全维护时，应拒绝新增 endpoint 或
-   退役该会话/重建独立传输。
-2. `rewriteWriteDestination` 在 `hasNonOriginRequest=true` 时仍可在未知/过期/已淘汰映射下按
-   `c.destination.Addr`/`Port` 命中初始解析 endpoint，落回 single-target 映射；迟到响应因此可能
-   被改写回初始 FakeIP。多目标模式的 unknown/expired/evicted 必须绝不使用 single-target fallback；
-   `UpdateDestination` 同约束；`Close` 与迟到读交错后清空映射不得重建。
-
-在此修复与重审完成前，**本模块的 FakeIP 回程机制不是可依赖的完成结论**；最终行为以 lead/final SHA
-对应重审为准。常规 FakeIP → 固定授权 IP 的单目标 loopback 正例已通过，不能替代上述反例。
+常规 FakeIP → 固定授权 IP 的 loopback 正例与 r37 focused/全 route 证据不能替代此未决反例；最终
+行为以 lead/final SHA 对应的新重审为准。
 
 ## Why it is designed this way
 
@@ -145,8 +148,8 @@ guard 只嵌入窄 `N.PacketConn`，不实现 read-waiter 或 batch 快路径。
 | 逐候选准入、两次代际变化拒绝、`MatchAddresses` 不冒充拨号候选 | `ab65c849fb` 被独立复核 REJECT（3 HIGH）→ `605f7410d9` 修复；独立复核 PASS；三个 §18 反例永久进树 `packet_destination_guard_adversarial_test.go`；focused 2.339 s、WSL race 7.514 s；作者 route full 460.198 s PASS |
 | 组合验证（FakeIP+replyNAT、同 tag provider 换代、waiter/batch copy、规则 stamp 性能） | `b33241fe5d` → 独立复核 PASS（t→633b）；Windows focused 2.330 s、WSL race 7.617 s；FakeIP 真双向 loopback、真实 Manager `ReplaceOwned` + 两 UDP 接收端 red→green |
 | provider 换代对象链 | `a71ed32695`（主仓 `cf167c270b`）独立 focused PASS；真实 Manager Create/ReplaceOwned 两 UDP 接收端旧 1 新 0（旧候选 b7fd 旧 2）；全 route 471.394 s EXIT0、focused/race PASS；Codex 9a0d21be 对 generation 契约通过 |
-| FakeIP endpoint 归属 | 同上：同 IP 不同端口、两 FakeIP 交错、同 endpoint alias、capacity 576、TTL、Close、waiter/batch、UpdateDestination、tombstone 等红绿；独立复核曾 PASS |
-| FakeIP 生命周期 | **未通过**：9a0d21be 的 2 HIGH（淘汰后可重认领、多目标 unknown fallback）；fix pending |
+| FakeIP endpoint 归属初版 | `9a0d21be` 退回 2 HIGH（淘汰后可重认领、多目标 unknown fallback）；旧 `a71ed`/cf167 不能作为最终形状 |
+| FakeIP 永久 ownership（r37） | `2b4ca0a3` 原分支 / 主仓 `daaa0f6e2e`：独立 focused PASS（Windows 2.622 s、WSL race 8.154 s）；作者 exact-final full route 471.023 s EXIT0；永久表/512 硬上限/TTL 仅回复窗/Close/无多目标 fallback 有红绿；**`393a0b1e` 仍退 single-target fallback ownership 一项** |
 | rule stamp 微基准（仅作者微基准，不是生产吞吐承诺） | 100/1000/5000 规则之前约 23.1 µs/224 µs/1.17 ms、之后约 222/226/230 ns；测试条件见 `packet_destination_guard_bench_test.go` 与报告 03；不能当全路由性能证明 |
 
 **未验**：真实物理网卡、移动切换、真实外网、长时对抗压力、TUN/系统代理全入口真实多目标
@@ -155,7 +158,8 @@ guard 只嵌入窄 `N.PacketConn`，不实现 read-waiter 或 batch 快路径。
 
 ## Known limitations / Follow-up
 
-- FakeIP 生命周期的 2 个 HIGH 必须先关闭并重审（见上）；之后才可谈 final SHA。
+- FakeIP 永久 ownership 已由 r37 修复并获认可，但 `393a0b1e` 的 single-target fallback 登记仍
+  未闭；待新 SHA/重审与最终整审后，才可谈 final SHA。
 - guard 只许可/拒绝，不进行逐数据报路由选择；需要不同 outbound 的多目标场景当前被拒绝。
 - 远端解析型 outbound 得到的是本地 pinned 地址，不能将其解释为对任意远端域名解析结果的承诺。
 - 无回调的原位规则变异仅由 1 s TTL 和规则 epoch 边界约束；缓存 512 共享两端，极端多端口
@@ -172,7 +176,8 @@ guard 只嵌入窄 `N.PacketConn`，不实现 read-waiter 或 batch 快路径。
 - 不要给 guard 加直通内层 `ReadPacket` 的 read waiter/batch 快路径。
 - 不要把缓存改成无界的 per-destination map，或把瞬时 DNS 失败/带 payload 的 sniff 决定缓存。
 - 不要修 FakeIP 时重新引入**仅按 IP** 的归属表、session 初始 origin 观察器，或在多目标
-  unknown/expired/evicted 时回退 single-target；淘汰不是遗忘身份后允许重新认领。
+  unknown/expired 时回退 single-target；ownership 不是可淘汰缓存，不得因 TTL/容量满而遗忘或
+  重新认领；合法 single-target fallback 成功交付的 remote 也必须登记 ownership。
 - 不要让域名在授权后再次解析；返回给 outbound 的必须是本次许可的具体地址。
 - 不要把本模块的局部测试通过写成「所有平台/所有入口/长时压力已验证」。
 
@@ -187,7 +192,9 @@ guard 只嵌入窄 `N.PacketConn`，不实现 read-waiter 或 batch 快路径。
 | `b33241fe5d` | FakeIP+replyNAT、同 tag provider 换代、waiter/batch 正控、规则 stamp 性能（后成为 `633b8efd29`） |
 | `633b8efd29` | 组合验证后的缓存 stamp/outboundTopologyStamp 定稿；r25 上合入 |
 | `a71ed32695` → `cf167c270b` | 移除 IP-only directDestinations/session-origin observer；endpoint LRU + 对象链 pin |
-| `b7fd403030`, `0ae0895083` | 台账/retirement 文档刷新；当前 r25 候选坐标（文档事实） |
+| `2b4ca0a34deb` → `daaa0f6e2e` | r37：FakeIP ownership 永久化/512 硬上限/删 initial endpoint fallback/Close 禁重建；主仓 cherry-pick |
+| `fbf38d4e6d` | r25 当前候选；仅追加 release/pin-runs 的覆盖 run 记录（metadata；不改 go pin） |
 
 独立复核/会诊记录均在外部 `.codex-collab` 台账与 `.tools/absorb-20261220/logs` 回执中，报告 03/05
-给出路径与摘要。旧 `a60973bb` 的暂缓、`9a0d21be` 的两个 HIGH 都是真实状态，不是历史可忽略项。
+给出路径与摘要。旧 `a60973bb` 的暂缓、`9a0d21be` 的两个 HIGH、`393a0b1e` 的剩余项都是真实状态；
+其中前两项由 r37 处理，最后一项仍未关闭，不是历史可忽略项。
