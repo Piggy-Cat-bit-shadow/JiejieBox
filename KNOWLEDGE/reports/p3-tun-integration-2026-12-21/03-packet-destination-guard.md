@@ -1,6 +1,6 @@
 # OPEN-26：逐数据报目的地 guard 的演进与未决（证据报告）
 
-> 固定坐标：`testing` 候选 **`fe13fc27644b8dceb62242ab73ad539ed4958f5f`**（0.1.66 候选，未发布）。
+> 固定坐标：`testing` 候选 **`605d24e22869da6e3a89a828444c6bc05b3a5bc2`**（0.1.66 候选，未发布）。
 > 主文：[packet-destination-guard](../../modules/packet-destination-guard.md)。本页保存演进、反例、
 > 独立复核记录、bench 原始量级与 r37–r39 ownership/flags 闭合。**三类提前源码审均已通过，仍不是
 > 最终整项目终审/发布。**

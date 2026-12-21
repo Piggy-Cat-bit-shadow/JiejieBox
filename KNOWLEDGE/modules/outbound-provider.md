@@ -1,6 +1,6 @@
 # 出站 Provider（Outbound provider）
 
-## 2026-12-21 P3-TUN 候选的 Provider 换代与 packet session（testing 候选 fe13fc2764；非发布）
+## 2026-12-21 P3-TUN 候选的 Provider 换代与 packet session（testing 候选 605d24e228；非发布）
 
 短指针（主落点：[packet-destination-guard](packet-destination-guard.md)、
 [path-selection-validation](path-selection-validation.md)）：

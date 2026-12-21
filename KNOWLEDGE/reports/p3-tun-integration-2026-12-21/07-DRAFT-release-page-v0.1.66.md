@@ -1,6 +1,6 @@
 # DRAFT — v0.1.66（P3-TUN 综合修复候选；**未发布，不是正式版本页**）
 
-> **DRAFT / PARTIAL。** 固定候选：`fe13fc27644b8dceb62242ab73ad539ed4958f5f`（2026-12-21）。
+> **DRAFT / PARTIAL。** 固定候选：`605d24e22869da6e3a89a828444c6bc05b3a5bc2`（2026-12-21）。
 > `release/JIEJIE_VERSION` 与 `release/source-lock.json` 的 `release_version` 已是 `0.1.66`，但
 > **v0.1.66 尚未被声明占用、未打 tag、未公开**，无附件/无发布事实。本文件不放入
 > `KNOWLEDGE/releases/`、不进入 `releases/README.md` 正式索引，不修改 `ci-release.md` 的已发布
@@ -10,13 +10,13 @@
 | 项 | 值 |
 |---|---|
 | 版本 | `0.1.66`（`release/JIEJIE_VERSION`，候选；未占用/未发布） |
-| 本版 tag → 剥离提交 | **未发布：无 tag。** 候选 `fe13fc27644b8dceb62242ab73ad539ed4958f5f`；正式 tag/剥离 SHA 待公开回读 |
+| 本版 tag → 剥离提交 | **未发布：无 tag。** 候选 `605d24e22869da6e3a89a828444c6bc05b3a5bc2`；正式 tag/剥离 SHA 待公开回读 |
 | 前一正式发布 | `v0.1.65` → `569dcc2f187355c4b4672907f7267d04d65b7020` |
-| 比较范围 | 候选对比 `v0.1.65^{}..fe13fc2764`（非 tag）：**720 commits**（第一父链 358、合并 26）、`git diff --shortstat` **1059 files / +63223 −54760**；final 候选改变后须重算 |
+| 比较范围 | 候选对比 `v0.1.65^{}..605d24e228`（非 tag）：**726 commits**、`git diff --shortstat` **1059 files / +63243 −54762**；final 候选改变后须重算 |
 | 依赖清单 | 候选 `release/source-lock.json`（`release_version=0.1.66`）：**13 条 `go_modules` + 3 条 `clients` + `nested` 1**（`nested.pinned=null`）；逐条见 §4。与此前 v0.1.65 的 10 条 Go pin 相比：升级 8 条 + 新增 3 个 fork + Cronet root/all 更替；详情见 §4 |
 | 发布事实 | **不存在 v0.1.66 发布事实块**（`modules/ci-release.md` 仍只有 v0.1.65 及更早）；本页不是发布证据 |
 | 覆盖状态 | `DRAFT / PARTIAL`（缺 final SHA、最终 CI/pin-runs、Android producers/rebind、最终整项目 review、tag/附件/三面回读） |
-| 取证环境 | 2026-12-21 +08，Windows amd64；候选 `fe13fc2764` 的源码/锁与外部台账；未做最终 CI 结论 |
+| 取证环境 | 2026-12-21 +08，Windows amd64；候选 `605d24e228` 的源码/锁与外部台账；未做最终 CI 结论 |
 
 **一句话（草稿）**：本版围绕 P3-TUN 传输/路由/内存生命周期修复，重点包括逐数据报目的地授权
 （FakeIP 回程归属闭合）、MASQUE 来源授权与协议边界、TrustTunnel/XHTTP/Naive 的协议深审修复、
@@ -97,7 +97,7 @@ Mieru 旧 UDP 默认禁用及依赖 fork 的漏洞修复；Cronet 以受控 Go-o
 | `github.com/sagernet/cronet-go` | `956013155a1e` | `86ab484d435f` | Cronet/Naive | Go-only 发布 root（main 0419d→go 86ab；native 不变） | run `50700096671`；a5d |
 | `github.com/sagernet/cronet-go/all` | `956013155a1e` | `86ab484d435f` | Cronet | Go-only all aggregate | 同上 |
 | `clients/apple` | `7931887adec1` | `c36c4cba59af` | Apple | P3-TUN 客户端候选（真机未验） | 候选 lock |
-| `clients/android` | `f58052134250` | `0e5cb6ba01ee` | Android | generation-fenced 状态订阅等；final 重绑待 | 候选 lock |
+| `clients/android` | `f58052134250` | `af094c33ed02` | Android | ce497 双 producer AAR（50703653023/50703656794 success）rebind；binding/verify PASS | 候选 lock；a9f4fa |
 | `clients/desktop` | `27b10746eced` | `55e2f960a625` | Desktop | DaemonScope/TraySelection 等；运行未验 | 候选 lock |
 
 **跨仓条目**：Cronet Go-only 发布（main `0419d737` → go `86ab484d435f`，run `50700096671`
@@ -115,7 +115,7 @@ success）同时涉及 root/all 两个 Go pin 与原生 29 个未变 lib（五 4
 | iOS TestFlight | 未上传，待处理 | 未开始 | 无 |
 | macOS TestFlight | 未上传，待处理 | 未开始 | 无 |
 | Apple 客户端 | pin `c36c4cba59af…` | 候选，真机未验 | 候选 lock |
-| Android 客户端 | pin `0e5cb6ba01ee…`；AAR 生产者 parent ce497，run 50703653023/50703656794 in_progress | 待 final AAR/binding/rebind | 报告 05/06 |
+| Android 客户端 | pin `af094c33ed02f446db8b1d7be785715f8cd78016`；AAR producer ce497，run 50703653023/50703656794 success；lock digest 0f2f0c6bf03e | binding/verify PASS，真机未验 | 报告 05/06 |
 
 **公开后才写** §43.3 发布事实块；本 DRAFT 无任何已发生发布事实。
 
@@ -170,7 +170,7 @@ success）同时涉及 root/all 两个 Go pin 与原生 29 个未变 lib（五 4
 
 | 日期 | 动作 | 依据 |
 |---|---|---|
-| 2026-12-21 | 新建 DRAFT/PARTIAL 候选页 | 候选 `fe13fc2764`；三类提前源码审通过；Cronet Go-only 消费 a5d；版本/锁 0.1.66 候选；**未发布** |
+| 2026-12-21 | 新建 DRAFT/PARTIAL 候选页 | 候选 `605d24e228`；三类提前源码审通过；Cronet Go-only 消费 a5d；版本/锁 0.1.66 候选；**未发布** |
 | — | 待公开后升 `FILLED` | 正式 tag→peeled SHA、附件/数量、`SHA256SUMS`、发布运行/三面回读后由发布执行人替换 |
 
 > 本文件仅为 DRAFT 工作稿；正式版本页在公开后写入 `KNOWLEDGE/releases/v0.1.66.md`，正式索引行

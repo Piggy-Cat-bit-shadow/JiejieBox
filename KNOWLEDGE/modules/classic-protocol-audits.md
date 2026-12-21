@@ -1,6 +1,6 @@
 # 经典协议与 fork 修复（Classic protocol audits，Round26–27）
 
-> **固定坐标**：`testing` 候选 **`fe13fc27644b8dceb62242ab73ad539ed4958f5f`**（2026-12-21，未发布）。
+> **固定坐标**：`testing` 候选 **`605d24e22869da6e3a89a828444c6bc05b3a5bc2`**（2026-12-21，未发布）。
 > 本模块是 Round26–27 对上游继承协议/依赖 fork 的审计主落点；不表示这些协议的全部规范、互操作
 > 或设备行为已被重审。MASQUE、Naive、TrustTunnel、XHTTP、Mieru 各有自己的模块。
 

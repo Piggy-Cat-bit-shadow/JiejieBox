@@ -1,8 +1,8 @@
 # 核心生命周期与运行时协调（Core lifecycle and runtime coordination）
 
-## 2026-12-21 P3-TUN 候选的会话/代际生命周期（testing 候选 fe13fc2764；非发布）
+## 2026-12-21 P3-TUN 候选的会话/代际生命周期（testing 候选 605d24e228；非发布）
 
-固定证据：`fe13fc27644b8dceb62242ab73ad539ed4958f5f`。与
+固定证据：`605d24e22869da6e3a89a828444c6bc05b3a5bc2`。与
 [packet-destination-guard](packet-destination-guard.md)、[DNS FakeIP](dns-demand.md) 配套；
 **VERIFIED_SOURCE**；红绿与独立复核记录属 **VERIFIED_UNIT / VERIFIED_INTEGRATION**（外部台账，未重跑）。
 
@@ -16,7 +16,7 @@
   不删除归属）；`Close` 在锁内幂等清空并禁迟到读重建、`UpdateDestination` 重 key；guard observer
   与 read/waiter/batch/write 协同。r37 `2b4ca0a3`/主仓 `daaa0f6e2e` 修掉 `9a0d21be` 的
   “淘汰后重认领/多目标 fallback” 两 HIGH。r38 `2830b4f8ca` 起 single-target fallback 在交付前
-  登记 remote ownership（满表拒），r39 `fe13fc2764` 对 shown non-origin identity/reused
+  登记 remote ownership（满表拒），r39 `605d24e228` 对 shown non-origin identity/reused
   existing-entry refresh 置 `hasNonOriginRequest` 禁后续 fallback；`79ebbed8` 主仓提前源码审通过。
   仍不是最终整项目终审/final CI，final SHA 前不要把整专项当完成。
 - **相邻旧代驻留**：该 guard 不等于“全部旧代资源立即销毁”；不要以本段修改 R22/R23 已记录的

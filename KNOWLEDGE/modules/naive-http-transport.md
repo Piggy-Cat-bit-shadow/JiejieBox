@@ -1,8 +1,8 @@
 # 原生 Naive 与 HTTP 传输栈（Native Naive and the HTTP transport stack）
 
-## 2026-12-21 P3-TUN Round26 协议深审（testing 候选 fe13fc2764；非发布）
+## 2026-12-21 P3-TUN Round26 协议深审（testing 候选 605d24e228；非发布）
 
-固定证据：`fe13fc27644b8dceb62242ab73ad539ed4958f5f`。下列为 **VERIFIED_SOURCE** 的最终树变化；
+固定证据：`605d24e22869da6e3a89a828444c6bc05b3a5bc2`。下列为 **VERIFIED_SOURCE** 的最终树变化；
 红绿/race 与独立复核结果来自外部台账、属 **VERIFIED_UNIT / VERIFIED_INTEGRATION**，未在本知识提交重跑。
 同主题旧说法的继任以本节为准。完整矩阵见
 [报告 04](../reports/p3-tun-integration-2026-12-21/04-protocol-audits-and-dependency-fixes.md)。

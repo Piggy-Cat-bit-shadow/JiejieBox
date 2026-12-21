@@ -1,6 +1,6 @@
 # Round26–28 协议深审与依赖修复（证据报告）
 
-> 固定坐标：`testing` 候选 **`fe13fc27644b8dceb62242ab73ad539ed4958f5f`**（0.1.66 候选，未发布）。
+> 固定坐标：`testing` 候选 **`605d24e22869da6e3a89a828444c6bc05b3a5bc2`**（0.1.66 候选，未发布）。
 > 主文在各协议模块：MASQUE / Naive / TrustTunnel / XHTTP / Mieru /
 > classic-protocol-audits / receive-budget-and-memory-gate。这里的矩阵是证据与边界；不是最终整审。
 > 结果来自外部台账及作者/独立复核日志（**VERIFIED_UNIT / VERIFIED_INTEGRATION**），本知识提交未重跑。

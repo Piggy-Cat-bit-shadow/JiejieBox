@@ -1,16 +1,16 @@
 # 提交导航（Commit navigation）
 
-## 2026-12-21 P3-TUN testing 候选增量（r24 `8e852` → `fe13fc2764`，0.1.66 候选；未发布）
+## 2026-12-21 P3-TUN testing 候选增量（r24 `8e852` → `605d24e228`，0.1.66 候选；未发布）
 
-固定候选：`fe13fc27644b8dceb62242ab73ad539ed4958f5f`（不是 tag/发布身份；单轮详细矩阵见
-[报告 02](reports/p3-tun-integration-2026-12-21/02-r24-to-fe13-delta-and-coverage.md) 与
+固定候选：`605d24e22869da6e3a89a828444c6bc05b3a5bc2`（不是 tag/发布身份；单轮详细矩阵见
+[报告 02](reports/p3-tun-integration-2026-12-21/02-r24-to-605d24e-delta-and-coverage.md) 与
 [报告 04](reports/p3-tun-integration-2026-12-21/04-protocol-audits-and-dependency-fixes.md)）。
 
 | 主题 | 关键提交 / 模块 |
 |---|---|
 | 逐数据报目的地 guard（OPEN-26） | `ade32e79af` → `cadf151d34` → `ab65c849fb`（被反例退回）→ `605f7410d9` → `b33241fe5d` → `633b8efd29` → `a71ed32695`（主仓 `cf167c270b`；初版 endpoint 归属被 `9a0d21be` 两 HIGH 退回）→ r37 `2b4ca0a3`→主仓 `daaa0f6e2e` → r38 `4692d81b`→主仓 `2830b4f8ca` → r39 `422f4327`→主仓 `af9c90269b`（fallback 交付前登记 ownership；shown non-origin identity 禁用 fallback）；[packet-destination-guard](modules/packet-destination-guard.md) |
 | 三类提前源码审通过 | 协议 `de85f1c7`（source pass）+ 依赖 `12fa1d34`（source pass）+ 主仓 `79ebbed8`（candidate af9c，source pass）——**只是源码批，不是最终整项目终审**；[报告 06](reports/p3-tun-integration-2026-12-21/06-open-items-and-release-gates.md) |
-| Cronet Go-only 消费与版本候选 | `a5d150719d`（root/all replace→`86ab484d435f`，native 29 个不变；contract tests 适配 go-only 根源+全 native 校验）、`ce49712b06`（`release/JIEJIE_VERSION`→0.1.66）、`fe13fc2764`（source-lock `release_version`→0.1.66）；[child-repositories](modules/child-repositories.md) / [报告 04/05](reports/p3-tun-integration-2026-12-21/04-protocol-audits-and-dependency-fixes.md) |
+| Cronet Go-only 消费与版本候选 | `a5d150719d`（root/all replace→`86ab484d435f`，native 29 个不变；contract tests 适配 go-only 根源+全 native 校验）、`ce49712b06`（`release/JIEJIE_VERSION`→0.1.66）、`605d24e228`（source-lock `release_version`→0.1.66）；[child-repositories](modules/child-repositories.md) / [报告 04/05](reports/p3-tun-integration-2026-12-21/04-protocol-audits-and-dependency-fixes.md) |
 | MASQUE 协议深审 | `c3b670bde1` 来源授权/route ownership、`a67cf838d6` ADDRESS_REQUEST ID、`792345132b` 握手/wildcard、`72e826bff4` 拒外来入口、`0ea82f0637` Capsule 2xx 分离；[masque-connectip](modules/masque-connectip.md) |
 | MASQUE F05 零长度 UDP | `20cdf525b0`（主仓 Windows 临时 wrapper）→ sing `c9c5041c` → `01e4f5341b`、`6a89bc12` 删除 wrapper；[buffer-ownership](modules/buffer-ownership.md) |
 | Naive 协议深审 | `c55a695565` HTTP/2 options + masquerade；Cronet f05d→go_only `0419d737`→go `86ab484d435f` 已由 `a5d150719d` 消费（native 仍 42b/956）；[naive-http-transport](modules/naive-http-transport.md) |

@@ -1,14 +1,14 @@
 # 子仓库与分叉依赖（Child repositories and forked dependencies）
 
-## 当前 testing 候选 pin（fe13fc2764，2026-12-21；**非发布**）
+## 当前 testing 候选 pin（605d24e228，2026-12-21；**非发布**）
 
-**这一节是当前候选事实**；`fe13fc27644b8dceb62242ab73ad539ed4958f5f` 的
+**这一节是当前候选事实**；`605d24e22869da6e3a89a828444c6bc05b3a5bc2` 的
 `release/source-lock.json` 有 **13 条 `go_modules` + 3 条 `clients` = 16 条** pin（不是 v0.1.65
 tag 的发布锁；最终 final SHA 的锁须再读回）。机器可读权威仍是
 `release/dependencies.json`（仓库/分支/策略）与 `release/source-lock.json`；分支头/策略的实际
 状态见 `release/pin-runs.json`。下方「17 仓关系图（2026-12-09）」及更早 pin 段保留为历史。
 
-| 模块 / 路径 | pin（候选 fe13fc2764） | 说明（本轮变化/证据） |
+| 模块 / 路径 | pin（候选 605d24e228） | 说明（本轮变化/证据） |
 |---|---|---|
 | `github.com/sagernet/sing` | `c9c5041cf36b` | Round26 Windows/POSIX 零长 UDP waiter；当前 pin |
 | `github.com/sagernet/sing-tun` | `712e493bd4f2` | Round25 final TUN audit 消费；与 r24 相同 |
@@ -24,7 +24,7 @@ tag 的发布锁；最终 final SHA 的锁须再读回）。机器可读权威�
 | `github.com/sagernet/cronet-go` | `86ab484d435f` | 2026-12-21 受控 Go-only 发布（run `50700096671` publish success，go_only=true；main 0419d737→build 782738344ee5→go 86ab484d435f）：root `v0.0.1-143.0.7499.109-2.0.20261221003209-86ab484d435f`；29 个 native lib 不变（五目标 42b76a07535c + 24 个 956013155a1e） |
 | `github.com/sagernet/cronet-go/all` | `86ab484d435f` | Go-only aggregate `v0.0.0-20261221003209-86ab484d435f`，父 build 782738344ee5；root require 记录 782738344ee5，all/go.mod 指 root 782738344ee5 + 原 5/24 libs |
 | `clients/apple` | `c36c4cba59af3de9f8b724ac3449854a79a5cdfc` | P3-TUN 候选；源复核已过，Xcode/真机未验 |
-| `clients/android` | `0e5cb6ba01ee9b786448cf6201a75b98db9cef7f` | P3-TUN 候选；API/状态订阅、generation-fenced；AAR 绑定随 final SHA 重绑 |
+| `clients/android` | `af094c33ed02f446db8b1d7be785715f8cd78016` | 0.1.66候选最终AAR绑定：API/状态订阅、generation-fenced；a9f4fa63fb/9ea5c7b7ca 绑定 ce49712b 双 producer AAR（ARM64 run 50703653023 / x86_64 run 50703656794 success；lock digest 0f2f0c6bf03e）；rebind/verify PASS，真机未验 |
 | `clients/desktop` | `55e2f960a625945a1c5a18793e1347059665547e` | P3-TUN 候选；daemon/tray scope 修，Electron 运行未验 |
 
 `nested`：`clients/desktop/dashboard` = `3b6d4eea410bd21edf619fdf0a6a6db79ae8de49`
@@ -33,13 +33,14 @@ tag 的发布锁；最终 final SHA 的锁须再读回）。机器可读权威�
 **当前候选的 pin 变化与注意**（相对 v0.1.65 发布池）：`sing`/`sing-quic`/`quic-go`/`wireguard-go`/
 `mieru` 自 r24 起再升级（r24→fe13：sing e7217→c9c5041、sing-quic a3d8→616b6、quic-go e863→f3bd87、
 wireguard-go 520bd→20c143、mieru 9259→834596）；新增 3 个 fork 模块 `sing-shadowsocks`、
-`sing-shadowsocks2`、`sing-vmess`。`sing-tun`、`utls`、`sing-anytls` 及 3 个客户端 gitlink
-在 r24→fe13 未变；**Cronet root/all 改为 `86ab484d435f`，29 个 native lib 仍 42b76a07535c/956013155a1e**。
+`sing-shadowsocks2`、`sing-vmess`。`sing-tun`、`utls`、`sing-anytls`、Apple/Desktop gitlink
+在 r24→605 未变；**Cronet root/all 改为 `86ab484d435f`，29 个 native lib 仍 42b76a07535c/956013155a1e**；
+**Android client 经 a9f4fa Android rebind 改为 `af094c33ed02f446db8b1d7be785715f8cd78016`**。
 `sing-shadowsocks2` 远端 `dev` 分支对齐审阅 SHA `0683bfcb`（旧 upstream `46f0d2` 用 tag 保留）；
 `sing-shadowsocks`/`sing-vmess` 的修复也已 promoted 到各自 `dev`。分支/观察 tip 以 `release/pin-runs.json`
 与最终读回为准；不要用历史 `r27-fix` 名追 pin。
 
-**Cronet 四层身份（§28A.7A.2；fe13 候选）**：
+**Cronet 四层身份（§28A.7A.2；605d24e228 最终候选）**：
 
 | 层 | 身份 | 证据 |
 |---|---|---|
@@ -50,8 +51,10 @@ wireguard-go 520bd→20c143、mieru 9259→834596）；新增 3 个 fork 模块 
 
 `cronet_contract_test.go` 已适配：允许**文档化的 go-only root generation**，同时保留全部 29 个
 native per-module 字节/版本校验。`release/cronet-provenance*.txt` 字节摘要仍有效、naiveproxy
-gitlink `fd822b95363c084a17e3911b895faf2a9e4792eb` 未变。**a5d 是最终候选前的 pin 消费／契约测试，
-不是最终 CI/最终发布**；fe13 仍待 Android producers/rebind、final CI/pin-runs verify、最终整项目
+gitlink `fd822b95363c084a17e3911b895faf2a9e4792eb` 未变。**a5d 是 pin 消费／契约测试，不是最终
+CI/最终发布**；Android 已由 a9f4fa 绑定 af094c33（producer ARM64 50703653023 / x86_64
+50703656794 success；lock digest 0f2f0c6bf03e）；pin-runs offline check PASS at lock digest
+0f2f0c6bf03e, covering run 50705699834 (head b7ab0a2c05)。仍待 final CI 回读与最终整项目
 review。两个失败路径（reuse-only `50697353301`、真重建 `50697913241`）保留在报告 04/06 作为负例。
 
 ### 发布期记录（v0.1.64/v0.1.65 历史；不用于当前 pin）

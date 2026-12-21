@@ -1,6 +1,6 @@
-# 开放项与发布前门禁（2026-12-21 快照；0.1.66 候选 fe13fc2764）
+# 开放项与发布前门禁（2026-12-21 快照；0.1.66 候选 605d24e228）
 
-> 不是发布检查单已完成版。固定候选 **`fe13fc27644b8dceb62242ab73ad539ed4958f5f`**（testing，
+> 不是发布检查单已完成版。固定候选 **`605d24e22869da6e3a89a828444c6bc05b3a5bc2`**（testing，
 > **未发布、未被声明占用**）。`release/JIEJIE_VERSION` 与 `release/source-lock.json` 的
 > `release_version` 已是 **0.1.66**（ce497/fe13 候选准备，不是 tag/发布身份）；公开版仍是
 > `v0.1.65`。没有 v0.1.66 tag、正式版本页、附件或 §43.3 发布事实块。以下各项 final 前不可写成
@@ -20,18 +20,19 @@
 
 ## 2. final candidate 还缺什么
 
-1. **Android producers/rebind**：parent ce497 的 explicit producers ARM64 run
-   `50703653023`、x86_64 run `50703656794` 在 08:56 仍 **in_progress**；需等 producer artifact
-   回读 → `android-libbox-binding.py verify` → 客户端 lock/rebind → final 树的 binding 更新。
-   当前 `clients/android 0e5cb6ba01ee…` 只是候选，旧 AAR/旧锁不可批 final。
-2. **final CI / pin-runs verify**：fe13 在 2026-12-21 08:56:56 的 `gh run list --commit` 有 6 条：
-   Upstream merge guard `50704093439` **success**；Verify `50704093570`、Maintenance ledger
-   `50704093464`、Release contract verification `50704093524`、Android libbox binding
-   `50704095750` **in_progress**；Android Core ARM64 `50704093555` **pending**。origin/testing 已是
-   fe13。ce497 初次 CI 的 Maintenance 失败（`release/source-lock` release_version 尚 0.1.65）
-   已由 fe13 只改 release_version→0.1.66 修复。仍需 final 锁/绑定后的 Verify（含 check-pin-runs）、
-   Android binding、maintenance、release contract 等真实回读与 pin-runs 覆盖；
-   fbf 的 pin-run run `50696549302`（head 0ae、旧 lock 708da3e4a41b）不能冒充当前候选/final 的覆盖。
+1. **Android rebind（已完成，记录在案）**：a9f4fa63fb 绑定 ce49712b 双 producer——ARM64 run
+   `50703653023`、x86_64 run `50703656794`（均 success）——到 client
+   **af094c33ed02f446db8b1d7be785715f8cd78016**；`release/android-libbox-binding.json` 更新，
+   build_inputs.digest `210f4f8d…`、lock digest `0f2f0c6bf03e`、lock_sha256 d1f6b079…；
+   bind/verify 全链 PASS；240e 更新 BASELINE pin，9ea 观察 tip（`a9f4fa63fb`/`9ea5c7b7ca`/`240e574173`）。
+   真机/设备行为仍未验。
+2. **final CI / pin-runs**：09:16:32 读 605 的 `gh run list --commit` 6 条：Android Core ARM64
+   `50706030526`、Maintenance `50706030544`、Release contract `50706030584`、Upstream merge guard
+   `50706030557` **success**；Android libbox binding `50706030489`、Verify `50706030606`
+   **in_progress**。`origin/testing=605d24e228…`。当前 lock digest **0f2f0c6bf03e** 的 offline
+   `python scripts/ci/check-pin-runs.py --repo .` **PASS**：每条 pin 由 executed run **50705699834**
+   覆盖（head b7ab0a2c05，Release contract success；`605d24e228` 记入 pin-runs）。fe13 的旧 run
+   50704093524/旧 lock 983e9d8f… 不覆盖当前 lock。**final Verify/CI 回读仍 pending，不能写最终通过。**
 3. **最终整项目 review**：三类提前源码审通过只是进入 final candidate 的条件；最终整项目
    review 尚未进行/通过、无 final SHA。
 4. **冻结/发布事实**：0.1.66 仅是候选（版本已 bump，但仍未声明占用/未公开）。按 RELEASE-WINDOWS §1

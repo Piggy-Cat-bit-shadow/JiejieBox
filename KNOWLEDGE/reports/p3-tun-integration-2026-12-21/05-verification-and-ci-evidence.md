@@ -1,6 +1,6 @@
-# 验证与 CI 证据索引（候选 fe13fc2764 / 0.1.66 候选；非最终）
+# 验证与 CI 证据索引（候选 605d24e228 / 0.1.66 候选；非最终）
 
-> 固定坐标：`testing` 候选 **`fe13fc27644b8dceb62242ab73ad539ed4958f5f`**（**0.1.66 候选，未发布**）。
+> 固定坐标：`testing` 候选 **`605d24e22869da6e3a89a828444c6bc05b3a5bc2`**（**0.1.66 候选，未发布**）。
 > 本页区分「作者/独立复核的台账记录」「本知识提交读到的源码/锁」「fe13 08:56:56 的 CI 快照」
 > 与「尚未执行的最终门禁」。任何一项都不是 `VERIFIED_DEVICE` 或最终通过。**三类提前源码审
 > 仍有效**（main `79ebbed8` on af9c；protocol `de85f1c7`；deps `12fa1d34`）；之后 a5d/ce497/fe13
@@ -21,35 +21,38 @@
 
 ## 2. 候选 CI 状态与快照（均非最终）
 
-### 2.0 当前 r25 / 0.1.66 候选 `fe13fc2764`（2026-12-21 08:56:56 +08 读数）
+### 2.0 当前最终候选 `605d24e228`（2026-12-21 09:16:32 +08 读数）
 
-- `gh run list --repo Piggy-Cat-bit-shadow/JiejieBox --commit fe13fc27644b8dceb62242ab73ad539ed4958f5f
-  --limit 30 --json databaseId,name,workflowName,status,conclusion,event` 返回 **6 条**，全部
-  `event=push`、`headSha=fe13fc2764`；`origin/testing` 此时为 `fe13fc2764…`。
+- `gh run list --repo Piggy-Cat-bit-shadow/JiejieBox --commit 605d24e22869da6e3a89a828444c6bc05b3a5bc2
+  --limit 30` 返回 **6 条**，全部 `event=push`、`headSha=605d24e228`；`origin/testing=605d24e228…`。
 
-| run ID | workflow / name | 08:56 状态 |
+| run ID | workflow / name | 09:16 状态 |
 |---|---|---|
-| 50704093439 | Upstream merge guard | completed / success |
-| 50704093570 | Verify | in_progress |
-| 50704093464 | Maintenance ledger | in_progress |
-| 50704093524 | Release contract verification | in_progress |
-| 50704095750 | Android libbox binding | in_progress |
-| 50704093555 | Android Core ARM64 | pending |
+| 50706030526 | Android Core ARM64 | completed / success |
+| 50706030544 | Maintenance ledger | completed / success |
+| 50706030584 | Release contract verification | completed / success |
+| 50706030557 | Upstream merge guard | completed / success |
+| 50706030489 | Android libbox binding | in_progress |
+| 50706030606 | Verify | in_progress |
 
-- **Android producers（parent ce497，不在 fe13 run 列表中）**：ARM64 run `50703653023`、x86_64 run
-  `50703656794` 08:56 时 **in_progress**；尚需 producer artifact 回读 → binding → client lock/rebind。
-  这是 final candidate 的必要门禁，不能拿旧 AAR 通过。
-- **三类提前源码审仍有效**：协议 `de85f1c7`（source pass）+ 依赖 `12fa1d34`（source pass）+ 主仓
-  `79ebbed8`（candidate af9c；FakeIP 永久 ownership/r38/r39 fallback ownership/flag 闭合与
-  generation 契约）。之后 a5d/ce497/fe13 只 Cronet pin 消费、版本 bump、source-lock release_version
-  元数据，不改写被审运行时源码。**仍非最终整项目终审。**
-- **Cronet（已成功并消费）**：main `0419d737`（显式 go_only 发布模式，独立复核 PASS）→ go
-  `86ab484d435f`（build 782738344ee5）；workflow_dispatch run `50700096671` **publish success**
-  （go_only=true，reuse 50697913241，head 0419d，profile jiejiebox）；a5d 已消费 root/all
-  `86ab484d435f`，native 29 个仍 42b76a07535c/956013155a1e；旧 01801c0821fb 归档。独立 consumer
-  review PASS a5d；tagged naive tests PASS 2.564 s，root build/tidy/list/verify pass。仍非最终 CI/设备验证。
-- **ce497 初次 CI 的 Maintenance 失败**已由 `fe13fc2764` 只改 source-lock `release_version`→0.1.66
-  修复；此前失败不是最终结论（台账记录），最终以 fe13 新 run 为准。
+- **Android rebind 已完成（非 in_progress）**：a9f4fa63fb 把 ce49712b 双 producer 绑定到 client
+  **af094c33ed02f446db8b1d7be785715f8cd78016**（ARM64 run 50703653023、x86_64 run 50703656794，
+  均 success）；`release/android-libbox-binding.json` 更新，lock_sha256 d1f6b079…、build_inputs.digest
+  **210f4f8dbce92e0aa350c5c25ebc9e84ffb027873b79facacbb6ef4f03c31b1e**、lock digest
+  **0f2f0c6bf03e**；bind/verify 全链 PASS。240e 更新 BASELINE pin；9ea 观察 rebind tip。
+  AAR sha256：ARM64 main 5d33d3ba…/legacy 72edff55…；x86_64 main ba215141…/legacy 2bf380af…。
+- **pin-runs 覆盖（offline）**：`python scripts/ci/check-pin-runs.py --repo .` **PASS**，当前 lock
+  digest **0f2f0c6bf03e** 每条 pin 由 executed run **50705699834** 覆盖（head b7ab0a2c05，
+  Release contract success）；`605d24e228` 将 run 记入 pin-runs。前序 `8769e1633d` 记 run
+  50704093524（head fe13，旧 lock 983e9d8f…）；旧记录不覆盖当前 lock。
+- **三类提前源码审仍有效**：协议 `de85f1c7`、依赖 `12fa1d34`、主仓 `79ebbed8`（af9c）；之后
+  Cronet/version/source-lock/Android rebind/pin-run 元数据未改被审运行时源码。**仍非最终整项目终审。**
+- **Cronet（已成功并消费）**：run 50700096671 success；main 0419d737→build 782738344ee5→go
+  86ab484d435f；root/all pin 86ab；native 29 个仍 42b76a07535c/956013155a1e；旧 01801 归档；
+  独立 consumer review PASS a5d；tagged naive tests 2.564 s。
+- **ce497 初次 CI Maintenance 失败**（release_version 0.1.65）已由 fe13 只改 source-lock 0.1.66
+  修复；当前 09:16 看到 4 success/2 in_progress，**final Verify/Android binding 未回读完成，不能
+  写最终 CI 通过**。
 
 ### 2.1 历史 candidate 快照（不作为 final）
 

@@ -1,8 +1,8 @@
 # 验收索引（Acceptance index）
 
-## 2026-12-21 P3-TUN testing 候选验收（`fe13fc2764`，0.1.66 候选；未发布，非最终 CI）
+## 2026-12-21 P3-TUN testing 候选验收（`605d24e228`，0.1.66 候选；未发布，非最终 CI）
 
-目标：`fe13fc27644b8dceb62242ab73ad539ed4958f5f`；**不是 tag/发布身份**，最终 SHA、整审、
+目标：`605d24e22869da6e3a89a828444c6bc05b3a5bc2`；**不是 tag/发布身份**，最终 SHA、整审、
 CI、Cronet 与发布回读待定。下表的“台账记录”是作者/独立复核写入
 `C:\Deepseek\.codex-collab\JiejieBox-全仓上游吸收与正式消费-2026-12-17\执行状态与验收台账.md`
 的 **VERIFIED_UNIT / VERIFIED_INTEGRATION** 事实（仅其所列 SHA/环境），本知识提交**未**重跑；
@@ -15,7 +15,7 @@ CI、Cronet 与发布回读待定。下表的“台账记录”是作者/独立�
 | FakeIP 归属/生成对象链 | `go test ./route -run 'TestPacketDestinationGuardGenerationPinnedToOldOutboundReceiver|TestFakeIPNATReturnMapBoundedOwnershipTTLAndClose|TestFakeIPNATOwnershipCannotBeReclaimedAfterTTLOrCapacity|TestFakeIPNATMultiTargetNeverFallsBackToOriginForUnknownOrExpiredEndpoint|TestFakeIPNATSingleTargetFallbackRegistersOwnershipBeforeDelivery|TestFakeIPNATFullTableRefusesUntrackedSingleTargetFallback|TestFakeIPNATClosePreventsLateReadFromRebuildingAttribution|TestFakeIPNATUpdateDestinationRekeysOriginAndRejectsEndpointAlias|TestR39FallbackIdentityUploadMustDisableFallback|TestPacketDestinationGuardFakeIPReplyNATBidirectional' -count=1` | r37 `daaa0f6e2e` 永久 ownership 后：r38 `2830b4f8ca`（交付前登记 remote→shown-origin/满表拒 fallback/UpdateDestination 保留旧 key）→ 被 reviewer 找到 `hasNonOriginRequest` 未设 flag 的旁路（REJECT）→ r39 `422f4327`→主仓 `af9c90269b` 闭合；focused 2.707 s/race 7.793 s、full route 471.860 s EXIT0；**主仓提前源码审 79ebbed8（af9c）通过**，仍非最终整项目终审 |
 | 授权缓存/性能 | `go test ./route -run 'PacketDestinationGuard.*(Memo|Reason|Receiver|Review)'`（以最终树实际测试名为准）+ `bench` 文件 | 512 LRU/1 s TTL/代际；作者微基准约 222–230 ns/包；不是生产吞吐或真实 NAT 压测 |
 | 路由全包与定向回归 | 最终树 `go test ./route` 全包；报告 05 记录 a71ed 471.394 s / r37 471.023 s / r39 af9c 471.860 s EXIT0，focused 2.622→2.707 s/race 7.533→7.793→8.154 s | 仅作者/复核日志、Windows/WSL loopback；final CI 未定 |
-| 三类提前源码审 | `79ebbed8`（主仓 candidate af9c）、`de85f1c7`（protocol）、`12fa1d34`（deps） | **均通过且对 fe13 仍有效**（后续 a5d/ce497/fe13 仅 Cronet pin 消费/版本 bump/source-lock 元数据，无源码修复改写）；非最终整项目终审；仍待 Android producers/rebind、final CI/pin-runs、最终整项目 review |
+| 三类提前源码审 | `79ebbed8`（主仓 candidate af9c）、`de85f1c7`（protocol）、`12fa1d34`（deps） | **均通过且对 605d24e228 仍有效**（后续 a5d/ce497/fe13/8769/a9f4fa/b7ab/9ea5/240/605 仅 Cronet pin、版本/source-lock、Android rebind、pin-run/文档元数据，无源码修复改写）；非最终整项目终审；仍待 final CI 回读、最终整项目 review |
 | Cronet Go-only 消费 | `a5d150719d`；`go test -tags with_naive_outbound,with_purego ./protocol/naive`（台账记 2.564 s）；root build/tidy/list/verify | 发布 run `50700096671` success（go_only=true；main 0419d737→build 782738344ee5→go 86ab484d435f）；root/all pin 86ab；29 native lib 仍五 42b76a07535c + 24 956013155a1e；旧 go tip 归档；独立 consumer review PASS；真实网络/真机未验 |
 | MASQUE 来源/协议 | `transport/masque`、`transport/http`、`option` 的定向测试与 reference loopback（报告 04） | `c3b670b`/`a67cf838`/`79234513` 修复 PASS（独立复核）；F05 zero-length 由 `c9c5041c`/`6a89bc12` 记录 PASS；真实外网/物理 TUN 未验 |
 | Naive / XHTTP | `protocol/naive`、`transport/v2rayxhttp` 定向/race；XHTTP 官方 Xray 12 环境/24 次 | `c55a695` 与 XHTTP `e884fe7e` PASS；Xray 0 fail/0 mismatch 记录；Cronet f05d Go-only 已消费（见上）；真实 CDN/REALITY/长期未验 |
@@ -23,7 +23,9 @@ CI、Cronet 与发布回读待定。下表的“台账记录”是作者/独立�
 | 协议/依赖审计 | Trojan 846187、sing-vmess 0fd6b495、sing-shadowsocks 22b76cd、SS2 0683bfc、WG 20c14314、sing-quic 616b6cc0 的 fork 测试 | 各自复核记录 PASS；H1/H2/TUIC fragment 容量/TTL 复核 PASS；H1 长时攻击/真实 H1 互通未验 |
 | 零长度 UDP / 缓冲区 | sing c9c5041 通用 waiter；`route` CopyPacket/waiter/batch；`buffered` 相关测试（报告 04/05） | Windows/WSL loopback 记录 PASS；取消临时 wrapper 独立复核 PASS；无 Darwin/BSD/设备证据 |
 | Mieru 安全默认 | 默认/显式 opt-in、TCP E2E、mixed/hot update 拒绝；`protocol/mieru`、`option/mieru.go` | 独立复核 PASS；仅产品入口/Mux 保证，`NewPacketUnderlay` 绕过；新安全 UDP 未完成 |
-| CI（**不作最终**） | `gh run view <id>` 读回；报告 05 的 08:56 快照（fe13）与历史 0ae/fbf/af9c | 08:56:56 读 fe13 6 个 run：Upstream merge guard 50704093439 success；Verify 50704093570/Maintenance 50704093464/Release contract 50704093524/Android libbox binding 50704095750 in_progress；Android Core ARM64 50704093555 pending。Android producer ARM64 50703653023/x86_64 50703656794 on parent ce497 in_progress。fbf pin-runs 仅覆盖旧 run/旧 lock；当前无 final CI/pin-runs verify |
+| Android rebind | `a9f4fa63fb`、`240e574173`、`9ea5c7b7ca`；`android-libbox-binding.py verify` | ce497 双 producer：ARM64 run 50703653023 main AAR sha256 `5d33d3ba…`、legacy `72edff55…`；x86_64 run 50703656794 main `ba215141…`、legacy `2bf380af…`；consumer client pin **af094c33ed02f446db8b1d7be785715f8cd78016**、lock_sha256 d1f6b079…；build_inputs.digest 210f4f8d…；binding/verify PASS。真实设备行为未验 |
+| pin-runs 覆盖 | `python scripts/ci/check-pin-runs.py --repo .`；`release/pin-runs.json` | **PASS**：当前 lock digest `0f2f0c6bf03e` 每条 pin 由 executed run `50705699834` 覆盖（head b7ab0a2c05，Release contract verification success）；fe13 的 run 50704093524 为前一个 lock。最终 CI Verify 仍 pending |
+| CI（**不作最终**） | `gh run list --commit 605d24e228` 09:16:32 实读 | 6 条：Maintenance ledger 50706030544 success、Release contract 50706030584 success、Upstream guard 50706030557 success、Android Core ARM64 50706030526 success；Android libbox binding 50706030489、Verify 50706030606 in_progress。final CI 未完成，仍非最终通过 |
 | 发布页/发布事实 | 仅 actual tag/Release 回读后写 | 当前 `release/JIEJIE_VERSION=0.1.66` / source-lock `release_version=0.1.66`（未公开候选）；无 v0.1.66 tag、无正式版本页、无新发布事实块；说明性 DRAFT 仅在本报告目录 |
 
 **明确未验**：Apple/Android 真机、macOS native-TUN、arm64/Doze、真实外网/官方服务端全矩阵、

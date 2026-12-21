@@ -1,6 +1,6 @@
 # DRAFT — v0.1.66 更新日志（未发布，不是 CHANGELOG/GitHub Release 正文）
 
-> **DRAFT / PARTIAL。** 固定候选 `fe13fc27644b8dceb62242ab73ad539ed4958f5f`（2026-12-21）。
+> **DRAFT / PARTIAL。** 固定候选 `605d24e22869da6e3a89a828444c6bc05b3a5bc2`（2026-12-21）。
 > 0.1.66 只是版本候选；**未声明占用、未打 tag、未公开**。本文件仅供后续起草/复核，不是
 > `CHANGELOG.md` 的正式条目，也不是 GitHub Release 正文；不得在发布前复制进公开公告或
 > `modules/ci-release.md`。最终跨仓提交数、附件、发布身份和用户可见范围须等 final candidate 与

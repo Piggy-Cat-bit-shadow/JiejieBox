@@ -1,12 +1,15 @@
-> **2026-12-21 0.1.66 候选 `fe13fc27644b8dceb62242ab73ad539ed4958f5f` 尚未发布（final candidate 整合中）。**
+> **2026-12-21 0.1.66 候选 `605d24e22869da6e3a89a828444c6bc05b3a5bc2` 尚未发布（final candidate 整合中）。**
 > 本节只提醒读者不要把候选当作正式版：`release/JIEJIE_VERSION` 与 source-lock `release_version`
 > 已是 **0.1.66**（ce497/fe13 候选准备，未声明占用/未公开），尚无 v0.1.66 tag、正式版本页、附件
 > 或 §43.3 发布事实块。**三类提前源码审仍有效**：协议 `de85f1c7`、依赖 `12fa1d34`、主仓
 > `79ebbed8`（candidate af9c；FakeIP r37/r38/r39 ownership/flags 闭合）；它们不是最终整项目终审。
 > Cronet Go-only 已消费（run `50700096671` success，root/all `86ab484d435f`，native 29 不变）；
-> 仍待 Android producers/rebind（parent ce497）、final CI/pin-runs verify、最终整项目 review。
-> 版本页/公告只有 DRAFT/PARTIAL（本报告目录），不进入正式索引。candidate 的 CI 运行为过程证据
-> （08:56 fe13 run 多为 in_progress；fbf 的旧 run `50696549302` 只记入 pin-runs）只在
+> **Android rebind 已完成**（a9f4fa；ce497 双 producer run 50703653023/50703656794 success；client
+> pin af094c33，lock digest 0f2f0c6bf03e/verify PASS；240e 更新 pin/observe 9ea）；当前 lock
+> 的 offline `check-pin-runs` PASS（覆盖 run 50705699834，head b7ab0a2c05）。**仍待 final CI 回读、
+> 最终整项目 review、公开回读**。版本页/公告只有 DRAFT/PARTIAL（本报告目录），不进入正式索引。
+> candidate 的 CI 运行为过程证据（09:16:32 读 605 的 6 个 run：4 success、Android binding/Verify
+> in_progress；fbf 的旧 run `50696549302` 只是旧旧记录）只在
 > [报告 05](../reports/p3-tun-integration-2026-12-21/05-verification-and-ci-evidence.md) /
 > [报告 06](../reports/p3-tun-integration-2026-12-21/06-open-items-and-release-gates.md)；
 > 正式发布并回读 tag/Release/附件/三面运行后，才在本文件顶部新增对应 §43.3 发布事实块。

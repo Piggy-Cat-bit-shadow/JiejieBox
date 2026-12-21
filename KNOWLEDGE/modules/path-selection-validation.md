@@ -1,8 +1,8 @@
 # 路径选择与启动期校验（Path selection and start-time validation）
 
-## 2026-12-21 P3-TUN 候选的 outbound 代际与逐数据报许可（testing 候选 fe13fc2764；非发布）
+## 2026-12-21 P3-TUN 候选的 outbound 代际与逐数据报许可（testing 候选 605d24e228；非发布）
 
-固定证据：`fe13fc27644b8dceb62242ab73ad539ed4958f5f`。与
+固定证据：`605d24e22869da6e3a89a828444c6bc05b3a5bc2`。与
 [packet-destination-guard](packet-destination-guard.md) 配套；以下为 **VERIFIED_SOURCE**；红绿与
 独立复核记录属 **VERIFIED_UNIT / VERIFIED_INTEGRATION**（外部台账，未重跑）。
 

@@ -1,6 +1,6 @@
 # 按数据报目的地 guard（Packet destination guard，OPEN-26）
 
-> **固定坐标**：`testing` 候选 **`fe13fc27644b8dceb62242ab73ad539ed4958f5f`**（0.1.66 候选，未发布；
+> **固定坐标**：`testing` 候选 **`605d24e22869da6e3a89a828444c6bc05b3a5bc2`**（0.1.66 候选，未发布；
 > 不是 tag/发布身份）。本模块只描述这一候选的源码与台账记录；最终 SHA、最终 CI 与整审尚未定稿。
 > r37–r39 已修 FakeIP 永久 ownership、single-target fallback ownership 与 shown non-origin
 > flag 旁路；**三类提前源码审均已通过**（主仓 `79ebbed8` on af9c，协议 `de85f1c7`，依赖
@@ -210,7 +210,7 @@ guard 只嵌入窄 `N.PacketConn`，不实现 read-waiter 或 batch 快路径。
 | `4692d81b` → `2830b4f8ca` | r38：single-target fallback 交付前登记 ownership / 满 cap 拒 / UpdateDestination 保留旧 key；被 r39 审阅退回 flag 旁路 |
 | `422f4327` → `af9c90269b` | r39：shown non-origin identity / existing-entry 刷新置 `hasNonOriginRequest`，关闭 fallback 旁路；源码随后未再改（当前 fe13 只含 Cronet pin/版本元数据） |
 | `fbf38d4e6d` | 前一 r25 候选；仅追加 release/pin-runs 覆盖 run 记录（metadata；不改 go pin） |
-| `a5d150719d`, `ce49712b06`, `fe13fc2764` | Cronet Go-only pin 消费（root/all 86ab484d435f；native 29 不变）；版本 bump 0.1.66；source-lock release_version→0.1.66；当前候选坐标 fe13 |
+| `a5d150719d`, `ce49712b06`, `fe13fc2764`, `a9f4fa63fb`, `605d24e228` | Cronet Go-only pin 消费（root/all 86ab；native 29 不变）；版本 bump 0.1.66；source-lock release_version→0.1.66；Android rebind→af094c33；当前候选坐标 605d24e228 |
 
 独立复核/会诊记录均在外部 `.codex-collab` 台账与 `.tools/absorb-20261220/logs` 回执中，报告 03/05
 给出路径与摘要。旧 `a60973bb` 的暂缓、`9a0d21be` 的两个 HIGH、`393a0b1e` 的剩余项及 r38

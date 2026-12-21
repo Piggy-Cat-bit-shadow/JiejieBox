@@ -8,10 +8,10 @@
 > `VERIFIED_CI` / `VERIFIED_UNIT` = 有具体 run / 用例；`UNKNOWN` = 我**没有**读，不得当结论用。
 > 行号一律避免；引用写「路径 + 符号」，需要钉版本时写「截至 `<sha>`」。
 
-## 2026-12-21 P3-TUN 依赖 fragment 容量（testing 候选 fe13fc2764；非发布）
+## 2026-12-21 P3-TUN 依赖 fragment 容量（testing 候选 605d24e228；非发布）
 
 固定证据：`release/source-lock.json` 的 `sing-quic` pin `616b6cc04f0a`
-（`v0.7.2-0.20261220222508-616b6cc04f0a`）；主仓 `fe13fc27644b8dceb62242ab73ad539ed4958f5f` 消费。
+（`v0.7.2-0.20261220222508-616b6cc04f0a`）；主仓 `605d24e22869da6e3a89a828444c6bc05b3a5bc2` 消费。
 以下容量是 **VERIFIED_SOURCE**（依赖审计/代码记录）与作者/独立复核 **VERIFIED_UNIT / VERIFIED_INTEGRATION**
 （外部台账），本知识提交未重读依赖源码或重跑。它补的是接收内存预算，不是 `memorystudy` 新门禁。
 
