@@ -1,0 +1,2 @@
+ELAPSED=3.9 EXIT=0 TAGS=with_naive_outbound,with_purego CGO_ENABLED=0
+ok  	github.com/sagernet/sing-box/protocol/naive	2.564s

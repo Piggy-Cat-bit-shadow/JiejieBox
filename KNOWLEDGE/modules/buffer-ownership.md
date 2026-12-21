@@ -1,8 +1,8 @@
 # 缓冲区所有权与内存（Buffer ownership and memory）
 
-## 2026-12-21 P3-TUN 候选的缓冲区/读路径边界（testing 候选 af9c90269b；非发布）
+## 2026-12-21 P3-TUN 候选的缓冲区/读路径边界（testing 候选 fe13fc2764；非发布）
 
-固定证据：`af9c90269bc548e37152741528dd997fbd7ffe60`；下列实现为 **VERIFIED_SOURCE**；作者/独立
+固定证据：`fe13fc27644b8dceb62242ab73ad539ed4958f5f`；下列实现为 **VERIFIED_SOURCE**；作者/独立
 复核的定向/race 结果属 **VERIFIED_UNIT / VERIFIED_INTEGRATION**（外部台账，本知识提交未重跑）。
 完整记录见 [报告 04](../reports/p3-tun-integration-2026-12-21/04-protocol-audits-and-dependency-fixes.md)。
 

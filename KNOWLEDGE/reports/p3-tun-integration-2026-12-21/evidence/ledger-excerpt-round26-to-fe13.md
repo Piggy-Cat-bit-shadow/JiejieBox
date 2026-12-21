@@ -1,8 +1,8 @@
-# P3-TUN 台账节选（Round26 至 79ebbed8 主仓提前审通过；存档）
+# P3-TUN 台账节选（Round26 至 0.1.66 final-preparation；存档）
 
 > 来源：`C:\Deepseek\.codex-collab\JiejieBox-全仓上游吸收与正式消费-2026-12-17\执行状态与验收台账.md`
-> 快照读取：2026-12-21 08:2x (+08:00) 工作副本；原始文件末次写入 2026-12-21T08:22:18.7046229+08:00，总字节 825384，SHA-256 `f45ccdbdc30eb739517f7ccddd8df2f6d78684c1718812a100eb724f4acd92b6`。
-> 范围：从 Round26 用户新要求至文件末条（Round39 主仓 79ebbed8 提前源码审通过；三类提前源码审均已通过）。
+> 快照读取：2026-12-21 08:56 (+08:00) 工作副本；原始文件末次写入 2026-12-21T08:56:19.5604716+08:00，总字节 827951，SHA-256 `0541ed84625a385de6c85196b8df5e45a9ed816ac32618b7b2d8eef0937882c1`。
+> 范围：从 Round26 用户新要求至文件末条（fe13 版本/source-lock 0.1.66 与初轮 CI/Android producer 状态）。
 > 本文件为节选副本（LF、行尾空白归一，未改语义）；只作为外部工作台账存档，不是本知识库已验证结论。
 
 ---
@@ -326,3 +326,12 @@
 ### ✅ Round39 主仓提前集中审79ebbed8 **通过**（三类提前源码审全部通过）
 - FakeIP fallback ownership交付前登记/满cap拒绝/UpdateDestination旧域名ownership/alternate-port禁用fallback/existing non-origin刷新flag均源码确认，前轮身份重认领旁路关闭，无继续阻断同根回归。认可永久ownership/512硬上限/保守拒绝。
 - **协议源码集中审通过（de85f1c7）+依赖源码集中审通过（12fa1d34）+主仓源码集中审通过（79ebbed8）**。允许进入最终候选整合与正式消费验证；仍需Cronet发布/pin、Android绑定、最终CI、KB刷新、全任务书对账、最终整体终审。
+
+### ✅ Cronet Go-only 发布成功（run50700096671）
+- Plan success，五build jobs skipped，publish completed success after ~16min. main0419d737, go **86ab484d435f7a86a836c6e26d6444a2558eb643**。Root canonical via go list GOPROXY=direct: github.com/Piggy-Cat-bit-shadow/cronet-go v0.0.1-143.0.7499.109-2.0.20261221003209-86ab484d435f; all v0.0.0-20261221003209-86ab484d435f. go-only two commits: first782738344ee5 `Build from0419d737` dated00:23:14Z, second86ab484d `Generate all package for v0.0.1...782738344ee5` dated00:32:09Z. Native libs unchanged; go-only validated.
+- Asked consume update root/test replace for cronet root/all only→new versions, go.sum/source-lock/deps/BASELINE/pin-runs observed main/go, guard archives, build. r25 at this moment b734d46587. New lock digest will change -> need new covering CI run. Next consumer compile/tests on naive padding with actual pin.
+
+- Cronet consumption commit a5d150719d on r25: root/all replace86ab versions; go.sum/source-lock/deps/BASELINE/cronet-source-revisions updated; native shas still42b/956; contract tests adapted to allow documented go-only root gen while all29 native checks kept. Actual tagged consumer go test with_naive_outbound,with_purego protocol/naive PASS2.564s; root builds/tidy/list/verify pass. New lock digest983e9d8f..., old covering run no longer covers. Independent review net-r23 requested.
+- Release version 0.1.66 confirmed unclaimed (tags/releases/approval) and bump commit **ce49712b061c2860f34de02788266000dadb059a** parenta5d (only release/JIEJIE_VERSION). Pushed origin/testing ce49712b06. CI runs: Verify50703653656, Maintenance50703653581, UpstreamGuard50703653495, ReleaseContract50703653573, Android binding50703653584, linux-netns50703653486, Mobile50703653515, Windows daemon50703653652, push Android CoreARM6450703653452. Explicit final producers dispatched via workflow: ARM64 **50703653023**, x86_64 **50703656794**, both headce497 queued. Need wait CI/producers then parse/download artifacts/update binding + client lock, pin-run record new lock, knowledge final.
+
+- 0.1.66 version bump ce497 resulted CI Maintenance fail because release/source-lock release_version0.1.65; fixed fe13fc27644b8dceb62242ab73ad539ed4958f5f parentce497 only source-lock release_version0.1.66 (digest983e... same). verify/check/knowledge pass; pushed testing. New CI runs50704093439/4464/4524/4570/4555/95750 etc. Android producers on ce497 (ARM6450703653023/x8650703656794) in_progress; push-run ARM64 duplicates. Cronet consume review PASS a5d; source-lock review verified.

@@ -1,14 +1,14 @@
 # 子仓库与分叉依赖（Child repositories and forked dependencies）
 
-## 当前 testing 候选 pin（af9c90269b，2026-12-21；**非发布**）
+## 当前 testing 候选 pin（fe13fc2764，2026-12-21；**非发布**）
 
-**这一节是当前候选事实**；`af9c90269bc548e37152741528dd997fbd7ffe60` 的
+**这一节是当前候选事实**；`fe13fc27644b8dceb62242ab73ad539ed4958f5f` 的
 `release/source-lock.json` 有 **13 条 `go_modules` + 3 条 `clients` = 16 条** pin（不是 v0.1.65
 tag 的发布锁；最终 final SHA 的锁须再读回）。机器可读权威仍是
 `release/dependencies.json`（仓库/分支/策略）与 `release/source-lock.json`；分支头/策略的实际
 状态见 `release/pin-runs.json`。下方「17 仓关系图（2026-12-09）」及更早 pin 段保留为历史。
 
-| 模块 / 路径 | pin（候选 af9c90269b） | 说明（本轮变化/证据） |
+| 模块 / 路径 | pin（候选 fe13fc2764） | 说明（本轮变化/证据） |
 |---|---|---|
 | `github.com/sagernet/sing` | `c9c5041cf36b` | Round26 Windows/POSIX 零长 UDP waiter；当前 pin |
 | `github.com/sagernet/sing-tun` | `712e493bd4f2` | Round25 final TUN audit 消费；与 r24 相同 |
@@ -21,8 +21,8 @@ tag 的发布锁；最终 final SHA 的锁须再读回）。机器可读权威�
 | `github.com/sagernet/sing-shadowsocks2` | `0683bfcbab71` | Round27 **新 fork**（dev；旧 upstream dev 46f0d2 已归档）：4 个出站协议修 |
 | `github.com/sagernet/sing-vmess` | `0fd6b4954fb2` | Round26 **新 fork**（dev）：Vision/VMess AEAD 修；`0fd6b49` 为最终 PASS |
 | `github.com/enfein/mieru/v3` | `834596bf16f7` | Round26 默认禁用旧 UDP + opt-in/capability gate；旧 `9259` 有 HIGH |
-| `github.com/sagernet/cronet-go` | `42b76a07535c` | Round13 五目标受控代（run `50623688057`）；source f05d→go_only模式 0419d737 source PASS 但未发布/未消费；go_only publish run `50700096671` active；pin 未更新 |
-| `github.com/sagernet/cronet-go/all` | `01801c0821fb` | aggregate，父 42b76a；同前一轮受控代 |
+| `github.com/sagernet/cronet-go` | `86ab484d435f` | 2026-12-21 受控 Go-only 发布（run `50700096671` publish success，go_only=true；main 0419d737→build 782738344ee5→go 86ab484d435f）：root `v0.0.1-143.0.7499.109-2.0.20261221003209-86ab484d435f`；29 个 native lib 不变（五目标 42b76a07535c + 24 个 956013155a1e） |
+| `github.com/sagernet/cronet-go/all` | `86ab484d435f` | Go-only aggregate `v0.0.0-20261221003209-86ab484d435f`，父 build 782738344ee5；root require 记录 782738344ee5，all/go.mod 指 root 782738344ee5 + 原 5/24 libs |
 | `clients/apple` | `c36c4cba59af3de9f8b724ac3449854a79a5cdfc` | P3-TUN 候选；源复核已过，Xcode/真机未验 |
 | `clients/android` | `0e5cb6ba01ee9b786448cf6201a75b98db9cef7f` | P3-TUN 候选；API/状态订阅、generation-fenced；AAR 绑定随 final SHA 重绑 |
 | `clients/desktop` | `55e2f960a625945a1c5a18793e1347059665547e` | P3-TUN 候选；daemon/tray scope 修，Electron 运行未验 |
@@ -31,26 +31,28 @@ tag 的发布锁；最终 final SHA 的锁须再读回）。机器可读权威�
 （2026-12-20 baseline 读回；source-lock 的 `nested[].pinned` 为 `null`，不要把它当独立锁证据）。
 
 **当前候选的 pin 变化与注意**（相对 v0.1.65 发布池）：`sing`/`sing-quic`/`quic-go`/`wireguard-go`/
-`mieru` 自 r24 起再升级（r24→af9c：sing e7217→c9c5041、sing-quic a3d8→616b6、quic-go e863→f3bd87、
+`mieru` 自 r24 起再升级（r24→fe13：sing e7217→c9c5041、sing-quic a3d8→616b6、quic-go e863→f3bd87、
 wireguard-go 520bd→20c143、mieru 9259→834596）；新增 3 个 fork 模块 `sing-shadowsocks`、
-`sing-shadowsocks2`、`sing-vmess`。`sing-tun`、`utls`、`sing-anytls`、Cronet 及 3 个客户端 gitlink
-在 r24→af9c 未变。`sing-shadowsocks2` 远端仅 `dev` 分支且已对齐审阅 SHA `0683bfcb`（旧 upstream
-`46f0d2` 用 tag 保留）；`sing-shadowsocks`/`sing-vmess` 的修复也已 promoted 到各自 `dev`。分支/
-观察 tip 请以 `release/pin-runs.json` 与最终读回为准，不要用历史 `r27-fix` 名追 pin。
+`sing-shadowsocks2`、`sing-vmess`。`sing-tun`、`utls`、`sing-anytls` 及 3 个客户端 gitlink
+在 r24→fe13 未变；**Cronet root/all 改为 `86ab484d435f`，29 个 native lib 仍 42b76a07535c/956013155a1e**。
+`sing-shadowsocks2` 远端 `dev` 分支对齐审阅 SHA `0683bfcb`（旧 upstream `46f0d2` 用 tag 保留）；
+`sing-shadowsocks`/`sing-vmess` 的修复也已 promoted 到各自 `dev`。分支/观察 tip 以 `release/pin-runs.json`
+与最终读回为准；不要用历史 `r27-fix` 名追 pin。
 
-**Cronet 四层身份（§28A.7A.2；当前候选状态）**：源码层 f05d02f81684… 已 source PASS 但**未发布**；
-reuse-only run `50697353301` 被 `validateNativeRefreshEvidence` 拒绝（metadata-only）；改为
-真实重建五目标 run `50697913241` 后也在 publish 失败——`android_amd64` native bytes 与
-origin/go 相同，完整重建同样过不了通用门禁。之后加入显式 `go-only` 发布模式（默认 strict
-不变；`--go-only` 默认 false，workflow `go_only` default false 且要求 profile jiejiebox/publish
-true/reuse_run_id；核对5 native产物字节/SHA==git blob origin/go、保留全部29旧lib版本与文件、
-不 overlay），独立复核 net-r23 **PASS**；cronet-go main 推到 **0419d737**（取代 f05d→0419），
-dispatch **run `50700096671`**（head 0419d，reuse `50697913241`，go_only=true，publish）。
-2026-12-21 08:30 读为 **in_progress**，go 分支仍 `01801c0821fb`、**pin 尚未更新**。
-当前原生构建层仍 DF04/受控 Round13 五目标（run `50623688057`，42b76a07535c），go 发布线
-`01801c0821fb`，内核消费 `42b76a07535c`/`01801c0821fb`。待 publish 完成、回读新的
-go/build 伪版本并更新 root/test pin、source-lock、重跑 consumer 后才可重写四层表；不可写
-「Cronet 已更新」。
+**Cronet 四层身份（§28A.7A.2；fe13 候选）**：
+
+| 层 | 身份 | 证据 |
+|---|---|---|
+| 源码 (fix) | f05d02f81684…（padding negotiation Go 修）+ **0419d737055f5eae21290f3023ad448dbaad056c**（cronet-go main，新增显式 `go_only` 发布模式） | 独立复核 net-r23 PASS；f05d/full go-only mode 变更范围见报告 04 |
+| 原生构建 | **未变**：Round13/DF04 受控五目标 run `50623688057`；五目标 android_arm64/android_amd64/windows_amd64/darwin_arm64/ios_arm64 = `42b76a07535c`；其余 24 个 = `956013155a1e`；共 29 module_shas | `release/source-lock.json` 的 `cronet_native.module_shas`、`release/cronet-provenance*.txt`；重建 run `50697913241` 的 native bytes 与 origin/go 相同而不能作为新native |
+| go 发布线 | run **`50700096671`** success（workflow_dispatch，head 0419d737，profile jiejiebox，publish true，reuse `50697913241`，go_only=true）；go head **86ab484d435f7a86a836c6e26d6444a2558eb643**：build `782738344ee5`（`Build from 0419d737`）→ aggregate `86ab484d435f`（`Generate all package`，00:32:09Z）。root canonical `v0.0.1-143.0.7499.109-2.0.20261221003209-86ab484d435f`；all `v0.0.0-20261221003209-86ab484d435f`；旧 go tip `01801c0821fb` 归档 `archive/go-previous-01801c0821fb` | `release/dependencies.json`、`release/pin-runs.json` observed go tip/main、`release/cronet-source-revisions.txt`（naiveproxy gitlink fd822… 未变） |
+| 内核消费 | root/all replace = **`86ab484d435f`**（root require 记录 build commit `v0.0.1-...20261221002314-782738344ee5`，replace 指向 86ab；all/go.mod 指 root 782738344ee5 + 42b/956 libs）；`go.mod`/`test/go.mod`、go.sum、source-lock、deps、pin-runs 在 **a5d150719d** 更新；29 个 native lib replace pins 不变（五 42b76a07535c、其余 24 956013155a1e） | `a5d150719d`；`release/source-lock.json` go_modules cronet root/all 86ab484d435f + cronet_native module_shas；实际 tagged consumer `go test -tags with_naive_outbound,with_purego ./protocol/naive` 记录 PASS 2.564 s；root build/tidy/list/verify 记录 pass；独立 consumer review PASS a5d（tagged naive tests） |
+
+`cronet_contract_test.go` 已适配：允许**文档化的 go-only root generation**，同时保留全部 29 个
+native per-module 字节/版本校验。`release/cronet-provenance*.txt` 字节摘要仍有效、naiveproxy
+gitlink `fd822b95363c084a17e3911b895faf2a9e4792eb` 未变。**a5d 是最终候选前的 pin 消费／契约测试，
+不是最终 CI/最终发布**；fe13 仍待 Android producers/rebind、final CI/pin-runs verify、最终整项目
+review。两个失败路径（reuse-only `50697353301`、真重建 `50697913241`）保留在报告 04/06 作为负例。
 
 ### 发布期记录（v0.1.64/v0.1.65 历史；不用于当前 pin）
 

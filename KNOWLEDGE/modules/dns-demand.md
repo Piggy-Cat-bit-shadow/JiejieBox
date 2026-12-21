@@ -1,8 +1,8 @@
 # DNS（域名系统）
 
-## 2026-12-21 P3-TUN 候选的 DNS 授权与 FakeIP 回程（testing 候选 af9c90269b；非发布）
+## 2026-12-21 P3-TUN 候选的 DNS 授权与 FakeIP 回程（testing 候选 fe13fc2764；非发布）
 
-固定证据：`af9c90269bc548e37152741528dd997fbd7ffe60`。本节机制与逐数据报目的地 guard 强相关，
+固定证据：`fe13fc27644b8dceb62242ab73ad539ed4958f5f`。本节机制与逐数据报目的地 guard 强相关，
 主落点是 [packet-destination-guard](packet-destination-guard.md)；下列为 **VERIFIED_SOURCE**，
 作者/独立复核的红绿/loopback 属 **VERIFIED_UNIT / VERIFIED_INTEGRATION**（外部台账，未重跑）。
 
@@ -23,7 +23,7 @@
   `9a0d21be` 的两 HIGH（淘汰后重认领、多目标 unknown fallback）已由 r37 `2b4ca0a3`/主仓
   `daaa0f6e2e` 修复。`393a0b1e` 最后一项由 r38 `2830b4f8ca`（**交付前**把 remote→shown-origin
   登记同一 ownership 表、满表拒 fallback、`UpdateDestination` 保留旧 domain-key + 具体 endpoint）
-  与 r39 `af9c90269b`（shown non-origin identity/reused existing-entry refresh 立即置
+  与 r39 `fe13fc2764`（shown non-origin identity/reused existing-entry refresh 立即置
   `hasNonOriginRequest`，不再回退 single-target）闭合；主仓提前源码审 `79ebbed8`（candidate
   af9c）通过。详见 guard 模块 §5；仍不是最终整项目终审/最终 CI。
 - **未验**：真实 FakeIP/TUN 物理设备、移动切换、长期攻击/压力、DNS 响应 TTL 变更与无回调原位

@@ -1,0 +1,19 @@
+HEAD a5d150719d60ccb39447393d07c4c3287c791a8c
+PARENT b734d465879195b7ccd2b92bc67c7c582ac30486
+BRANCH p3/integration-r25
+SUBJECT release(cronet): consume Go-only 86ab484d435f publication
+STATUS_START
+## p3/integration-r25
+STATUS_END
+FILES_CHANGED
+KNOWLEDGE/BASELINE.md
+go.mod
+go.sum
+protocol/naive/cronet_contract_test.go
+release/cronet-source-revisions.txt
+release/dependencies.json
+release/pin-runs.json
+release/source-lock.json
+test/go.mod
+test/go.sum
+LOCK_DIGEST 983e9d8fadfe4bc7a39cc22c605ee537462d47612fee5680ba76df0201dc2bfa

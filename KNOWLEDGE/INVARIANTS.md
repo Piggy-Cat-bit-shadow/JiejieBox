@@ -1,8 +1,8 @@
 # 不变量（Invariants）
 
-## 2026-12-21 P3-TUN testing 候选硬不变量（`af9c90269b`；未发布）
+## 2026-12-21 P3-TUN testing 候选硬不变量（`fe13fc2764`；0.1.66 候选，未发布）
 
-以下由 Round26–39 的已证实故障与定向测试引出；固定目标为候选 `af9c90269b`，本知识提交只读源码，
+以下由 Round26–39 的已证实故障与定向测试引出；固定目标为候选 `fe13fc2764`，本知识提交只读源码，
 作者/独立复核的红绿记录见 [报告 03/04/05](reports/p3-tun-integration-2026-12-21/README.md)。
 `9a0d21be` 退回的两个 FakeIP 生命周期 HIGH 由 r37 永久归属表修复，`393a0b1e` 的
 single-target fallback ownership/r39 flag 闭合由 r38/r39（`2830b4f8ca`/`af9c90269b`）修复；

@@ -1,8 +1,8 @@
 # TrustTunnel 传输（transport/trusttunnel）
 
-## 2026-12-21 P3-TUN Round26 协议深审（testing 候选 af9c90269b；非发布）
+## 2026-12-21 P3-TUN Round26 协议深审（testing 候选 fe13fc2764；非发布）
 
-固定证据：`af9c90269bc548e37152741528dd997fbd7ffe60`。以下为 **VERIFIED_SOURCE** 的最终树规则；
+固定证据：`fe13fc27644b8dceb62242ab73ad539ed4958f5f`。以下为 **VERIFIED_SOURCE** 的最终树规则；
 红绿、race、官方 endpoint 测试均是作者/独立复核写入外部台账的 **VERIFIED_UNIT / VERIFIED_INTEROP**
 （具体网络仅 loopback/WSL，非真实外网），本知识提交未重跑。完整记录见
 [报告 04](../reports/p3-tun-integration-2026-12-21/04-protocol-audits-and-dependency-fixes.md)。

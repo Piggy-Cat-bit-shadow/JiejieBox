@@ -31,7 +31,7 @@
 | `0.1.45/` | 两个归档共用本目录，各自的时点不同：①五个阶段的 0.1.45 RC 归档（配置恢复/预览、双栈 DNS、资源治理、H3/H2、02 测速与 Apple NE 接口，2026-11-11；最终 pin 见 `release/source-lock.json`）；②Apple NE / Libbox 接口施工与复审归档（2026-11-10，命令目标归属、正文一次提交、回执归属、NE 启动记录与内存候选、Provider 发布边界与刷新策略），该归档的目录名由交接指定，其发布版本是 `v0.1.44`，与树内 `release/JIEJIE_VERSION` 的 0.1.45 不是同一时点 |
 | `technical-debt-2026-12-06/` | 历史记录（未核验）：2026-12-05~06 债务专项的主账、全量核销报告、键清单与关闭证据索引；口径与当时分布见 [技术债模块](../modules/technical-debt.md) |
 | `reclaim-lifecycle-phase2-2026-12-20/` | 历史记录（未核验）：前序 phase2 reclaim-lifecycle 的最终交接、HIST-MAP 对账与 closing-rounds 台账；作为历史证据归档登记，不代表当前源码或本次 P3-TUN 验收结论 |
-| `p3-tun-integration-2026-12-21/` | **候选记录（PARTIAL，未发布）**：P3-TUN 本会话 Debug 方式、r24→af9c delta/覆盖表、OPEN-26 逐数据报 guard（r37–r39 ownership/flags 闭合；三类提前源码审通过）、协议/依赖深审、CI 快照与 final candidate 门禁；固定 `testing` 候选 `af9c90269b`，不是 final/发布结论；机制主文见各模块与 `modules/packet-destination-guard.md` |
+| `p3-tun-integration-2026-12-21/` | **候选记录（PARTIAL，未发布）**：P3-TUN 本会话 Debug 方式、r24→fe13 delta/覆盖表、OPEN-26 逐数据报 guard（r37–r39 ownership/flags 闭合；三类提前源码审通过）、协议/依赖深审、Cronet Go-only pin 消费、CI 快照与 final candidate 门禁；固定 0.1.66 候选 `fe13fc2764`，不是 final/发布结论；含明确标注的 **DRAFT** 版本页/公告（07/08，不进入正式索引）；机制主文见各模块与 `modules/packet-destination-guard.md` |
 | `historical-debt-ledgers-2026-12-11/` | 历史记录（未核验）：本机历史债务台账全集归档——253 行总账、253 键清单、关闭证据索引、B1–B5 批次、W1–W7 窗口核销、六类历史缺件、裁决与逐仓来源账；**12-11 复核**（关闭 77 / 开放 176）见 [复核页](historical-debt-ledgers-2026-12-11/06-recheck-2026-12-11/README-recheck.md) |
 | `convergence/` | 架构收敛、后续对抗审计及专项审计 |
 | `core/` | 核心包、构建发布配置及知识库增量审计；以 `_` 开头的文件是工作笔记 |
@@ -176,13 +176,15 @@
 
 | 报告 | 日期 | 内容 | 当时状态 |
 |---|---|---|---|
-| `README.md` | 2026-12-21 | P3-TUN 候选知识归档入口：固定坐标 af9c90269b、阅读地图、三类提前源码审通过、final candidate 未完成、证据口径 | 候选快照 PARTIAL（final SHA/最终 CI/发布未定） |
+| `README.md` | 2026-12-21 | P3-TUN 候选知识归档入口：固定坐标 fe13fc2764（0.1.66 候选）、阅读地图、三类提前源码审仍有效、Cronet Go-only 已消费、final candidate 未完成、证据口径 | 候选快照 PARTIAL（final SHA/最终 CI/发布未定） |
 | `01-session-debug-playbook.md` | 2026-12-21 | 本会话 Debug 方法：分层协议审计、红→绿、独立复核、组合验证、CI 分型、边界纪律 | 方法记录，不是通过声明 |
-| `02-r24-to-af9c-delta-and-coverage.md` | 2026-12-21 | r24 8e852→af9c 的 50 commits/156 files、逐仓落点、pin 变化、覆盖/负例/未覆盖边界 | 固定候选增量盘点 |
+| `02-r24-to-fe13-delta-and-coverage.md` | 2026-12-21 | r24 8e852→fe13 的 54 commits/159 files、逐仓落点、pin 变化（含 Cronet 86ab/版本 0.1.66）、覆盖/负例/未覆盖边界 | 固定候选增量盘点 |
 | `03-packet-destination-guard.md` | 2026-12-21 | OPEN-26 guard 提交链、各轮 REJECT/整改、组合验证、微基准、r37 永久 ownership + r38/r39 fallback ownership/flags 闭合与 79ebbed8 通过 | 候选；未最终终审、未定稿 |
-| `04-protocol-audits-and-dependency-fixes.md` | 2026-12-21 | Round26–28 MASQUE/Naive/TrustTunnel/XHTTP/Mieru/经典/WG/sing-quic 深审与依赖修、边界；Cronet go_only 模式 | 源码批记录 + 最终 candidate 门禁，非最终整审 |
-| `05-verification-and-ci-evidence.md` | 2026-12-21 | 证据等级、作者/复核记录速查、08:29 af9c 查询、0ae 07:53 CI 快照、pin-run 覆盖记录与不借用旧 CI 规则 | 候选过程证据，不是最终 CI |
-| `06-open-items-and-release-gates.md` | 2026-12-21 | 三类提前源码审通过后仍待：Cronet 新 go pin（50700096671）、版本 0.1.66、Android producers/rebind、final CI/pin-runs、最终整项目 review | final candidate 门禁清单 |
+| `04-protocol-audits-and-dependency-fixes.md` | 2026-12-21 | Round26–28 MASQUE/Naive/TrustTunnel/XHTTP/Mieru/经典/WG/sing-quic 深审与依赖修；Cronet Go-only 成功/消费与四层 | 源码批记录 + final candidate 门禁，非最终整审 |
+| `05-verification-and-ci-evidence.md` | 2026-12-21 | 证据等级、复核速查、08:56 fe13 CI 快照/Android producers、08:30/08:56 台账；pin-run 覆盖记录与不借用旧 CI 规则 | 候选过程证据，不是最终 CI |
+| `06-open-items-and-release-gates.md` | 2026-12-21 | 三类提前源码审仍有效；已消费 Cronet Go-only/0.1.66 候选；仍待 Android producers/rebind、final CI/pin-runs verify、最终整项目 review、公开回读 | final candidate 门禁清单 |
+| `07-DRAFT-release-page-v0.1.66.md` | 2026-12-21 | **DRAFT/PARTIAL** 0.1.66 版本页草稿（按 TEMPLATE 结构：候选 fe13、v0.1.65→fe13 范围、依赖/兼容草稿、未验项） | **未发布草稿**，不进入 releases 正式索引/ci-release 事实 |
+| `08-DRAFT-release-notes-v0.1.66.md` | 2026-12-21 | **DRAFT/PARTIAL** 0.1.66 对外更新日志草稿素材（未发布，不可当 CHANGELOG/GitHub 正文） | **未发布草稿**，公开前需发布执行人复核 |
 
 ### 0.1.45/
 

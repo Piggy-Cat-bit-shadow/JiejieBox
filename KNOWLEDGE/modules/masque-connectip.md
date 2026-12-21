@@ -1,8 +1,8 @@
 # MASQUE 与 CONNECT-IP（MASQUE / CONNECT-IP）
 
-## 2026-12-21 P3-TUN Round26 协议深审（testing 候选 af9c90269b；非发布）
+## 2026-12-21 P3-TUN Round26 协议深审（testing 候选 fe13fc2764；非发布）
 
-固定证据：`af9c90269bc548e37152741528dd997fbd7ffe60`（候选树）。本节是 0.1.45/0.1.64 之后的新
+固定证据：`fe13fc27644b8dceb62242ab73ad539ed4958f5f`（候选树）。本节是 0.1.45/0.1.64 之后的新
 增量，同主题旧说法以本节及其链接的 [guard 模块](packet-destination-guard.md) 为准；旧节保留为历史。
 证据级别：下列修复是 **VERIFIED_SOURCE**（最终树符号/路径）；红绿与 loopback 结果由作者/独立复核
 写入外部台账，属 **VERIFIED_UNIT / VERIFIED_INTEGRATION**，本知识提交未重跑。完整证据见

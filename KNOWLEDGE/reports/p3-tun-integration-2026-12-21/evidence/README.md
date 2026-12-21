@@ -1,4 +1,4 @@
-# 证据指针与存档（P3-TUN 候选 af9c90269b）
+# 证据指针与存档（P3-TUN 候选 fe13fc2764 / 0.1.66 候选）
 
 > 本目录保存的是**外部工作证据的库存副本/节选**，不是本知识库重新执行所得。它们证明「在所引
 > SHA/时间/主机上有这样的记录」，不证明 final 候选/发布。台账原文与大量日志在仓库外并会继续增长；
@@ -24,20 +24,24 @@
 | `guard-VALIDATION-ROUND37.md` | 同目录 `VALIDATION-ROUND37.md` | FakeIP 永久 ownership/512 硬上限/TTL reply window/无多目标 fallback/Close（focused 2.622/race 8.154，full 471.023） |
 | `guard-VALIDATION-ROUND38.md` | 同目录 `VALIDATION-ROUND38.md` | r38 `4692d81b` 的 fallback ownership（后被 flag 旁路退回） |
 | `guard-VALIDATION-ROUND39.md` | 同目录 `VALIDATION-ROUND39.md` | r39 `422f4327` 的 `hasNonOriginRequest` 闭合与 full route 471.860 / 独立复核 PASS |
-| `ledger-excerpt-round26-to-af9c.md` | 外部 `执行状态与验收台账.md` 的节选 | Round26 至 2026-12-21 08:22 工作副本（末条 Round39 主仓 79ebbed8 提前源码审通过）的正文节选；页首记原始文件 SHA-256/大小，未改语义（LF/行尾空白归一） |
+| `ledger-excerpt-round26-to-fe13.md` | 外部 `执行状态与验收台账.md` 的节选 | Round26 至 2026-12-21 08:56 工作副本（末条 fe13 版本/source-lock 0.1.66 与初轮 CI/Android producer 状态）的正文节选；页首记原文件 SHA-256/大小，未改语义（LF/行尾空白归一） |
 | `r25-ci-50688169819.log` | `.tools\absorb-20261220\logs\` | 前序候选 r25 的一份 CI 日志（过程证据，**非** final af9c 的 CI） |
 | `cronet-r26-publish-fail.log` | 同上 | reuse-only run `50697353301` 的 publish 失败日志（`validateNativeRefreshEvidence` 拒绝 metadata-only refresh） |
 | `cronet-r26-publish-fail2.log` | 同上 | 真实重建五目标 run `50697913241` 的 publish 失败日志（android_amd64 bytes 与 origin/go 相同） |
 | `cronet-consume-r25-cover-run-final-status.log` | 同上 | r25 `fbf38d4e6d` 的 pin-run metadata 状态摘要（parent `daaa0f6e2e`、仅改 `release/pin-runs.json`、parent_runs 311 新增 run 50696549302） |
+| `cronet-consume-r29-cronet-final-status.log` | 同上 | a5d150719d 的 Cronet Go-only pin 消费摘要（root/all 86ab；LOCK_DIGEST 983e9d8f…） |
+| `cronet-consume-r29-cronet-naive-tagged-tests.log` | 同上 | 实际 tagged consumer：`with_naive_outbound,with_purego` protocol/naive PASS 2.564 s（CGO=0） |
+| `cronet-consume-r30-version-lock-final-status.log` | 同上 | fe13fc2764 最终版本锁候选摘要（仅 release/source-lock.json；LOCK_DIGEST 983e9d8f…） |
+| `cronet-consume-r30-version-lock-source-lock.md` | 同上 | 0.1.66 source-lock 准备记录（Cronet root/all 86ab、release_version 0.1.66） |
 
 原目录另有 `evidence\r35-*.log`、`r36-*.log`、`r37-*.log`、`r39-*` 与后续候选日志；大日志/逐条
 运行原文件没有全部复制，保留外部路径、run ID、时间与摘要在报告 05 中。
 
 ## 台账快照与哈希
 
-- 原始台账（外部，2026-12-21 08:22 读取）：
+- 原始台账（外部，2026-12-21 08:56 读取）：
   `C:\Deepseek\.codex-collab\JiejieBox-全仓上游吸收与正式消费-2026-12-17\执行状态与验收台账.md`
-  —— 读取时 **825,384 字节**（2973→2989 行），末条为 Round39 主仓 79ebbed8 提前源码审通过；
+  —— 读取时 **827,951 字节**（2998 行），末条为 fe13 版本/source-lock 0.1.66 与初轮 CI/Android producer 状态；
   其文件哈希随时间变化。本目录节选复制的是读取时正文（LF/行尾空白归一），附原始文件读取时
   SHA-256/大小在节选页首；如页首与 `SHA256SUMS` 不同，以 `SHA256SUMS` 为准。
 - `evidence/` 副本不是知识模块的正式引用目标；机制/证据状态以报告和外部台账为准。重新核验时
@@ -52,20 +56,25 @@
 - 各协议 lane：`C:\Deepseek\logs\lane-proto-*\`、`lane-f04\`、`lane-ci-r25-fail\`、`lane-mieru-r26-docs\`。
 - Cronet：`C:\Deepseek\.tools\absorb-20261220\logs\lane-cronet-gate\round27-goonly\`、
   `lane-review-net-r23\cronet-goonly-*.log`、`gh run view 50697913241/50700096671`。
-- 机器可读：`release/source-lock.json`、`release/pin-runs.json`、`release/dependencies.json`（仓库内 af9c 树）。
+- 机器可读：`release/source-lock.json`、`release/pin-runs.json`、`release/dependencies.json`、`release/cronet-source-revisions.txt`（仓库内 fe13 树）。
 - CI 实读：
   - 2026-12-21 07:53:42 +08：`gh run list --commit 0ae0895083…` 返回 8 个 run：
     50696549239 Verify in_progress、50696549257 Maintenance ledger success、50696549274 Upstream
     merge guard success、50696549219 Android Core ARM64 in_progress、50696549406 Android libbox
     binding in_progress、50696549302 Release contract verification success、50696549241
     linux-netns-verify success、50696549297 Mobile contract verification in_progress。
-  - 2026-12-21 08:04:50 +08：fbf 查询 0 行；2026-12-21 08:29:59 +08：`gh run list --commit
-    af9c90269b…` 返回 **0 行**；两次 `origin/testing` 都仍 `0ae0895083…`。fbf/af9c 的 Verify/CI
-    pending，需在 lead 推送后新读。
+  - 2026-12-21 08:04:50 +08：fbf 查询 0 行；2026-12-21 08:29:59 +08：af9c 查询 0 行；当时
+    origin/testing 仍 0ae（历史）。
+  - 2026-12-21 08:56:56 +08：`gh run list --commit fe13fc2764…` 返回 6 条 push run：Upstream
+    merge guard 50704093439 success；Verify 50704093570、Maintenance ledger 50704093464、Release
+    contract 50704093524、Android libbox binding 50704095750 in_progress；Android Core ARM64
+    50704093555 pending。`origin/testing` 已是 fe13。Android producers 50703653023（ARM64）与
+    50703656794（x86_64，parent ce497）in_progress。
   - `release/pin-runs.json` 已由 `fbf38d4e6d` 追加 parent_runs 的 run `50696549302`（head 0ae，
-    同 lock `708da3e4a41b`，success）；offline `check-pin-runs` 记录 PASS 只覆盖此 run；af9c
+    同 lock `708da3e4a41b`，success）；offline `check-pin-runs` 记录 PASS 只覆盖此 run；fe13
     的 pin-runs verify 仍待 final。
-  - Cronet 08:30 读数：`50700096671`（head `0419d737`，go_only=true，reuse 50697913241）in_progress；go 发布线仍 01801c0821fb；pin 未更新。
+  - Cronet：run `50700096671` **success**（head 0419d，go_only=true，reuse 50697913241）→ go
+    `86ab484d435f`；a5d 已消费 root/all 86ab，native 29 库不变；旧 01801c0821fb 归档。
   - final 需重新读回，不引用这些过程快照为最终。
 
 ## 使用规则

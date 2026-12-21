@@ -1,8 +1,8 @@
 # 原生 Naive 与 HTTP 传输栈（Native Naive and the HTTP transport stack）
 
-## 2026-12-21 P3-TUN Round26 协议深审（testing 候选 af9c90269b；非发布）
+## 2026-12-21 P3-TUN Round26 协议深审（testing 候选 fe13fc2764；非发布）
 
-固定证据：`af9c90269bc548e37152741528dd997fbd7ffe60`。下列为 **VERIFIED_SOURCE** 的最终树变化；
+固定证据：`fe13fc27644b8dceb62242ab73ad539ed4958f5f`。下列为 **VERIFIED_SOURCE** 的最终树变化；
 红绿/race 与独立复核结果来自外部台账、属 **VERIFIED_UNIT / VERIFIED_INTEGRATION**，未在本知识提交重跑。
 同主题旧说法的继任以本节为准。完整矩阵见
 [报告 04](../reports/p3-tun-integration-2026-12-21/04-protocol-audits-and-dependency-fixes.md)。
@@ -17,23 +17,26 @@
 - **`transport/http` 的 CONNECT 状态分离 `0ea82f0637`**：普通 HTTP CONNECT 的所有 2xx 仍算成功；
   MASQUE/Capsule 用途只把 204/205/206 之外的成功状态当 tunnel accepted。共享 `tunnel_client.go`
   helper 的两类语义分开，不能用一个布尔成功码混判；见 [MASQUE 模块](masque-connectip.md)。
-- **Cronet Go 侧 f05d02f81684c3cd970c9deeb5f75f5ad47f4301（源码批已签收，未消费）**：
+- **Cronet Go 侧 f05d02f81684c3cd970c9deeb5f75f5ad47f4301（已由 Go-only 发布消费）**：
   client 只在 CONNECT 应答确实包含 Padding 响应头时应用 padding 帧；普通不带 Padding 的 H2
   CONNECT 代理不再卡在 raw read WELCOME 超时。独立复核对 Go-only 变更 PASS，明确 `paddingDisabled`
   只在 `Handshake` 设置，直接 `DialEarly` 不调用 Handshake 仍是旧行为；生产入口
   `prepareNaiveTunnel`/`DialContext` 都先 `HandshakeContext`，所以范围仅限该生产链。
-  **截至 af9c90269b 它没有发布/消费**：kernel pin 仍为 `42b76a07535c`/`01801c0821fb`。只复用
-  DF04 原生产物的 run `50697353301` 被 publish 的 `validateNativeRefreshEvidence` 拒绝；
+  只复用 DF04 原生产物的 run `50697353301` 被 publish 的 `validateNativeRefreshEvidence` 拒绝；
   真重建五目标 run `50697913241` 也因 `android_amd64` bytes 与 origin/go 相同而失败。之后
   cronet-go 加入显式 `go-only` 模式（默认 strict 不变，核对5 native bytes==origin/go、保留
   全部29旧 lib，不 overlay）并推到 `0419d737`，独立复核 PASS；run **`50700096671`**
-  （head 0419d，go_only=true，reuse `50697913241`，publish）2026-12-21 08:30 读为 in_progress。
-  完成后必须回读新 root/all 伪版本、更新 pin 并重跑 Padding negotiation 与 consumer 才能写最终
-  生产/四层 Cronet 证据；当前 pin 未更新。
+  （head 0419d，go_only=true，reuse `50697913241`，publish）**success**。
+  已由 **a5d150719d** 消费：kernel root/all pin 为 **`86ab484d435f`**（root canonical
+  `v0.0.1-143.0.7499.109-2.0.20261221003209-86ab484d435f`、all
+  `v0.0.0-20261221003209-86ab484d435f`），29 个 native lib 仍 42b76a07535c/956013155a1e；
+  实际 tagged consumer `go test -tags with_naive_outbound,with_purego ./protocol/naive` 记录 PASS
+  2.564 s，独立 consumer review PASS a5d；root build/tidy/list/verify pass。契约测试保留全部
+  29 native 校验、只允许文档化 go-only 根源。**仍未最终 CI/整项目终审/真实设备流验证**。
 - **未关闭/未证**：padding-type-request 被 Go 服务端忽略（既有）、client padding 字母表/fingerprint、
   畸形 CONNECT authority 判 valid、H2 response-only halfclose、旧 `0(nil)` 观察、官方 Naive/Caddy
   binary 运行时、H3 runtime、真实外网/fuzz soak。`c55a695` 的复核 PASS 只证明正文列出的红绿与
-  tags/race/vet，不证明全协议原生 Naive parity；Cronet f05d 的 PASS 也不等于已发布。
+  tags/race/vet，不证明全协议原生 Naive parity；Cronet Pin 消费成功也不等于版本已发布。
 
 ## 0.1.45 Cronet 消费边界（2026-11-13 scoped delta）
 

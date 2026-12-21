@@ -1,6 +1,6 @@
 # OPEN-26：逐数据报目的地 guard 的演进与未决（证据报告）
 
-> 固定坐标：`testing` 候选 **`af9c90269bc548e37152741528dd997fbd7ffe60`**（2026-12-21，未发布）。
+> 固定坐标：`testing` 候选 **`fe13fc27644b8dceb62242ab73ad539ed4958f5f`**（0.1.66 候选，未发布）。
 > 主文：[packet-destination-guard](../../modules/packet-destination-guard.md)。本页保存演进、反例、
 > 独立复核记录、bench 原始量级与 r37–r39 ownership/flags 闭合。**三类提前源码审均已通过，仍不是
 > 最终整项目终审/发布。**
@@ -117,10 +117,10 @@ r39 focused 2.707 s/WSL race 7.793 s、full route **471.860 s EXIT0**；独立�
 
 ### 6.3 仍不是最终
 
-三提前源码审（main 79ebbed8 on af9c、protocol de85f1c7、deps 12fa1d34）均通过；仍待 final
-candidate：Cronet 新 go pin（go_only mode 0419d737/reuse run 50700096671 在途，未消费）、
-版本号升至下一未占用 `0.1.66`、Android producers/rebind、final CI/pin-runs verify 与最终整
-项目 review；no final SHA/发布。
+三提前源码审（main 79ebbed8 on af9c、protocol de85f1c7、deps 12fa1d34）均通过；
+a5d 已消费 Cronet Go-only（run 50700096671 success；root/all 86ab484d435f；native 不变），
+ce497/fe13 将版本/锁准备为 0.1.66 候选（未声明占用/未公开）。仍待 Android producers/rebind、
+final CI/pin-runs verify、最终整项目 review 与发布回读；**no final SHA/发布**。
 
 **其余非阻断边界**（已经复核披露）：
 - 1s TTL 覆盖无回调同 slice 原位规则变异；仅 Selector 有 `DialPathRevision`，其它 mutable flow-aware
@@ -128,7 +128,7 @@ candidate：Cronet 新 go pin（go_only mode 0419d737/reuse run 50700096671 在�
   outbound 用本地 pinned IP 的语义变化；
 - 仅 Windows/WSL loopback 的测试范围，无真实外网/物理 TUN/长时攻击压力；
 - `a71ed`/`cf167` 471.394 s、r37 `daaa` 471.023 s、r39 `af9c` 471.860 s EXIT0 与独立
-  focused/race PASS 属作者/复核记录；候选 af9c 的 **最终 CI 未定**、最终整项目终审未进行。
+  focused/race PASS 属作者/复核记录；候选 fe13 的 **最终 CI 未定**、最终整项目终审未进行。
 
 ## 7. 复跑入口与证据文件
 
@@ -148,4 +148,5 @@ candidate：Cronet 新 go pin（go_only mode 0419d737/reuse run 50700096671 在�
   `-run 'TestR33Guard|TestPacketDestinationGuardGenerationPinnedToOldOutboundReceiver|TestFakeIPNAT...'`；
   `-race` 的短测如台账；**最终状态只认 final SHA 的新跑/CI 回读**。
 
-> 本页已纳入 r37/r38/r39 与 `79ebbed8` 提前主仓源码审；最终整项目终审、最终 CI/Final SHA 仍开放。
+> 本页已纳入 r37/r38/r39 与 `79ebbed8` 提前主仓源码审；之后仅 Cronet pin/版本元数据。最终整
+> 项目终审、最终 CI/Final SHA 仍开放。

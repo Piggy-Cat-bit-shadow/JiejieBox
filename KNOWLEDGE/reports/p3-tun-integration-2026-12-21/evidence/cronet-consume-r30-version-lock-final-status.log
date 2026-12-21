@@ -1,0 +1,10 @@
+HEAD fe13fc27644b8dceb62242ab73ad539ed4958f5f
+PARENT ce49712b061c2860f34de02788266000dadb059a
+BRANCH p3/integration-r25
+SUBJECT release: refresh source-lock for 0.1.66 candidate
+STATUS_START
+## p3/integration-r25
+STATUS_END
+FILES_CHANGED
+release/source-lock.json
+LOCK_DIGEST 983e9d8fadfe4bc7a39cc22c605ee537462d47612fee5680ba76df0201dc2bfa
