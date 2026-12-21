@@ -3144,12 +3144,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "6ff19432d6bbdae06480b72f3ce292c2d30521a8",
-      "pin": "6ff19432d6bb",
+      "tip": "812936616844cca9c2a333e701a8600bedb52ba3",
+      "pin": "812936616844",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-22",
-      "note": "2026-12-22 0.1.67 release: Android main 6ff19432d6bb (VERSION_NAME 0.1.67/VERSION_CODE 755) includes SFA subscription proxy fix3 and in-app update fix5; root frozen candidate 87c0adf pins it; AAR lock rebind pending."
+      "note": "2026-12-22 0.1.67 release: Android main 812936616844 (VERSION_NAME 0.1.67/VERSION_CODE 755) carries the final 0.1.67 libbox lock to producer 87c0adf runs 50868275739 / 50868282406; safe rebind verified."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
