@@ -129,6 +129,14 @@ func (c *fakeIPNATPacketConn) recordReturnMapping(remote M.Socksaddr, original M
 			return E.New("fakeip return attribution conflict for remote endpoint ", remote,
 				": already belongs to ", entry.original, ", refusing ", original)
 		}
+		// A reused non-origin shown identity is still a second identity for
+		// this session. In particular a fallback reply may have reserved
+		// A:<alternate-port> first and the app then uploads to that exact shown
+		// identity: refreshing the existing owner must still disable the
+		// strictly-single-target fallback for all future unknown endpoints.
+		if original != c.origin {
+			c.hasNonOriginRequest = true
+		}
 		// The same original identity may re-open its active reply window.
 		// This never changes ownership and works even after TTL expiry.
 		entry.expiresAt = now.Add(c.returnTTL)
@@ -229,6 +237,9 @@ func (c *fakeIPNATPacketConn) rewriteWriteDestination(destination M.Socksaddr) (
 			return M.Socksaddr{}, E.New("fakeip return attribution table is full; refusing untracked fallback reply for ", destination)
 		}
 		original := M.Socksaddr{Addr: c.origin.Addr, Port: destination.Port}
+		if original != c.origin {
+			c.hasNonOriginRequest = true
+		}
 		c.returnMappings[key] = &fakeIPNATReturnMapping{
 			key:       key,
 			remote:    destination,
