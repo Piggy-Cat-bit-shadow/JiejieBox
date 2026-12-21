@@ -361,14 +361,30 @@ func TestQ05CarriersGenerationsLongShortUDPDNSAndNextConnection(t *testing.T) {
 				// The long flow is still usable after all the other traffic.
 				q05PingConn(t, longConn, []byte(fmt.Sprintf("long-%d-end", round)))
 
-				select {
-				case steadyErr := <-steadyErrors:
-					t.Fatalf("healthy sibling flow broke during carrier %s round %d: %v", transportCase.name, round, steadyErr)
-				default:
+				// The sibling echoes continuously on its own goroutine, but the
+				// loopback round trip can finish before its next 10ms cadence
+				// tick (especially on a loaded macOS runner). Await a bounded
+				// new progress sample instead of sampling once at an arbitrary
+				// instant. A broken sibling reports through steadyErrors and
+				// fails immediately; a stalled one still fails this bounded
+				// wait, and the postcondition below still requires a strictly
+				// newer completed echo for every round.
+				var steadyErr error
+				require.Eventually(t, func() bool {
+					select {
+					case steadyErr = <-steadyErrors:
+						return true
+					default:
+					}
+					return steadyPings.Load() > previousSteadyPings
+				}, 20*time.Second, 10*time.Millisecond,
+					"the healthy sibling flow made no progress during round %d", round+1)
+				if steadyErr != nil {
+					t.Fatalf("healthy sibling flow broke during carrier %s round %d: %v", transportCase.name, round+1, steadyErr)
 				}
 				nowSteadyPings := steadyPings.Load()
 				require.Greater(t, nowSteadyPings, previousSteadyPings,
-					"the healthy sibling flow made no progress during round %d", round)
+					"the healthy sibling flow made no progress during round %d", round+1)
 				previousSteadyPings = nowSteadyPings
 
 				diagnostics := switcherFacade.Diagnostics()
