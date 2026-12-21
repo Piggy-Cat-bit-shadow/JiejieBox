@@ -97,10 +97,21 @@ func guardStartUDPReceiverOn(t *testing.T, address string) (*net.UDPConn, *atomi
 
 func guardStartUDPReceiverOnPort(t *testing.T, address string, port int) (*net.UDPConn, *atomic.Int32) {
 	t.Helper()
+	conn, count, err := guardTryStartUDPReceiverOnPort(t, address, port)
+	require.NoError(t, err)
+	return conn, count
+}
+
+// guardTryStartUDPReceiverOnPort is the bindable-probe variant used when the
+// caller needs to decide whether a second loopback address exists on this host.
+func guardTryStartUDPReceiverOnPort(t *testing.T, address string, port int) (*net.UDPConn, *atomic.Int32, error) {
+	t.Helper()
 	ip := net.ParseIP(address)
 	require.NotNil(t, ip)
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: ip, Port: port})
-	require.NoError(t, err)
+	if err != nil {
+		return nil, nil, err
+	}
 	count := &atomic.Int32{}
 	go func() {
 		buffer := make([]byte, 2048)
@@ -115,7 +126,7 @@ func guardStartUDPReceiverOnPort(t *testing.T, address string, port int) (*net.U
 		}
 	}()
 	t.Cleanup(func() { _ = conn.Close() })
-	return conn, count
+	return conn, count, nil
 }
 
 // guardSOCKS5SendDatagrams completes a real SOCKS5 UDP ASSOCIATE handshake and
@@ -249,7 +260,14 @@ func TestPacketDestinationGuardRejectsDifferentOutboundWithRealReceiver(t *testi
 func TestPacketDestinationGuardDNSRebindingWithRealReceiver(t *testing.T) {
 	allowedReceiver, allowedCount := guardStartUDPReceiverOn(t, "127.0.0.1")
 	allowedPort := uint16(allowedReceiver.LocalAddr().(*net.UDPAddr).Port)
-	forbiddenReceiver, forbiddenCount := guardStartUDPReceiverOnPort(t, "127.0.0.2", int(allowedPort))
+	forbiddenReceiver, forbiddenCount, err := guardTryStartUDPReceiverOnPort(t, "127.0.0.2", int(allowedPort))
+	if err != nil {
+		// macOS ships only the 127.0.0.1 loopback address by default (127.0.0.2
+		// needs an explicit lo0 alias). The forbidden receiver is what makes a
+		// guard failure observable, so do not substitute a silently unobservable
+		// address; skip only this environment-specific bind precondition.
+		t.Skipf("127.0.0.2 is not assignable on this host (%v); the DNS rebinding test requires a second loopback address for the forbidden receiver", err)
+	}
 	_ = forbiddenReceiver
 
 	dns := &guardMutableDNS{answers: map[string][]netip.Addr{

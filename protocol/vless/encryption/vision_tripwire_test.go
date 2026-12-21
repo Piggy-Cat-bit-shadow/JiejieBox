@@ -48,16 +48,19 @@ const (
 		"check protocol/vless/encryption/vision.go (the go:linkname pull of vless.tlsRegistry and its callback signature) " +
 		"and protocol/vless/encryption/common.go (the CommonConn input/rawInput field names, types and offsets Vision reflects). " +
 		"Re-run TestVisionTripwire and TestVisionAcceptsCommonConn against the new version, then update expectedSingVMessVersion " +
-		"and this tripwire deliberately."
+		"/expectedSingVMessReplacement and this tripwire deliberately."
 )
 
-// TestVisionTripwireSingVMessVersion pins the dependency itself: the version
-// recorded in expectedSingVMessVersion must be the version go.mod requires, and
-// the module must not be replaced. It reads go.mod rather than
+// TestVisionTripwireSingVMessVersion pins the dependency itself. The required
+// upstream version must stay expectedSingVMessVersion, and the one sanctioned
+// replacement must stay the audited Piggy-Cat-bit-shadow/sing-vmess fork at
+// expectedSingVMessReplacementVersion. The fork carries the Round26 Vision
+// fragmentation/EOF fixes, so it is the source actually compiled into Vision,
+// not the upstream require line. It reads go.mod rather than
 // runtime/debug.ReadBuildInfo because a test binary for a non-main package
 // carries no dependency list in its build info (verified: Deps is empty), so the
-// go.mod pin is the only place the version of the build under test is visible
-// from inside a test.
+// go.mod require+replace pins are the only place the source identity of the
+// build under test is visible from inside a test.
 //
 // This check is what makes a dependency bump a deliberate act. `go get
 // github.com/sagernet/sing-vmess@latest` alone turns CI red here.
@@ -68,9 +71,10 @@ func TestVisionTripwireSingVMessVersion(t *testing.T) {
 	require.NoError(t, err, "cannot read go.mod to verify the sing-vmess pin; "+visionAuditInstruction)
 
 	version, replacement := parseGoModSingVMessPin(t, string(goMod))
-	require.Empty(t, replacement, "sing-vmess is replaced by "+replacement+
-		"; the Vision ABI is audited against the module version required by go.mod only; "+visionAuditInstruction)
 	require.Equal(t, expectedSingVMessVersion, version, visionAuditInstruction)
+	expectedReplacement := singVMessModulePath + " => " + expectedSingVMessReplacement
+	require.Equal(t, expectedReplacement, replacement,
+		"sing-vmess must be replaced by the audited fork identity "+expectedReplacement+", got "+replacement+"; "+visionAuditInstruction)
 }
 
 // parseGoModSingVMessPin extracts the require version of singVMessModulePath and
@@ -136,7 +140,25 @@ func singVMessModuleDir(t *testing.T) string {
 	goMod, err := os.ReadFile(repoGoMod)
 	require.NoError(t, err, "cannot read go.mod to locate the pinned sing-vmess source; "+visionAuditInstruction)
 	version, replacement := parseGoModSingVMessPin(t, string(goMod))
-	require.Empty(t, replacement, "sing-vmess is replaced by "+replacement+"; "+visionAuditInstruction)
+	require.Equal(t, expectedSingVMessVersion, version,
+		"the required upstream version changed without updating expectedSingVMessVersion; "+visionAuditInstruction)
+	expectedReplacement := singVMessModulePath + " => " + expectedSingVMessReplacement
+	require.Equal(t, expectedReplacement, replacement,
+		"the Vision source identity must stay the audited replacement "+expectedReplacement+", got "+replacement+"; "+visionAuditInstruction)
+
+	// The replacement is the actual compiled source. Its module path contains
+	// capitals, which the module cache escapes as !lowercase; locate that exact
+	// fork directory, not the upstream requirement's unused directory.
+	effectivePath := singVMessModulePath
+	effectiveVersion := version
+	if replacement != "" {
+		fields := strings.Fields(replacement)
+		require.Len(t, fields, 4, "unexpected replace directive syntax: "+replacement)
+		require.Equal(t, "=>", fields[1], "unexpected replace directive syntax: "+replacement)
+		effectivePath = fields[2]
+		effectiveVersion = fields[3]
+	}
+	escapedPath := escapeModuleCachePath(effectivePath)
 
 	roots := []string{}
 	if moduleCache := os.Getenv("GOMODCACHE"); moduleCache != "" {
@@ -146,7 +168,7 @@ func singVMessModuleDir(t *testing.T) string {
 		roots = append(roots, filepath.Join(build.Default.GOPATH, "pkg", "mod"))
 	}
 	for _, root := range roots {
-		dir := filepath.Join(root, "github.com", "sagernet", "sing-vmess@"+version)
+		dir := filepath.Join(root, filepath.FromSlash(escapedPath)+"@"+effectiveVersion)
 		if _, statErr := os.Stat(dir); statErr == nil {
 			return dir
 		}
@@ -154,6 +176,22 @@ func singVMessModuleDir(t *testing.T) string {
 	t.Skipf("the pinned sing-vmess source is not in the module cache (%v); the runtime tripwire checks still run, "+
 		"but the source-shape check is skipped", roots)
 	return ""
+}
+
+// escapeModuleCachePath applies the Go module cache's uppercase escape
+// (uppercase A-Z becomes ! + lowercase) so a fork path such as
+// github.com/Piggy-Cat-bit-shadow/sing-vmess resolves in GOMODCACHE.
+func escapeModuleCachePath(modulePath string) string {
+	var escaped strings.Builder
+	for _, character := range modulePath {
+		if character >= 'A' && character <= 'Z' {
+			escaped.WriteByte('!')
+			escaped.WriteRune(character + ('a' - 'A'))
+		} else {
+			escaped.WriteRune(character)
+		}
+	}
+	return escaped.String()
 }
 
 // TestVisionTripwireDependencySourceShape reads the pinned dependency's own

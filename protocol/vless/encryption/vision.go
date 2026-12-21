@@ -54,15 +54,23 @@ import (
 // constant against the version go.mod requires, so a dependency bump fails CI
 // until the bridge is re-audited and this constant is deliberately updated.
 //
-// v0.2.9-0.20261215040148-b26a184b5b73 is the version go.mod now requires (the
-// 44cfe5639813 pin was re-audited in 3a2032778c, then the dependency moved to
-// this revision for the Vision splice change). Re-audited against b26a184b5b73:
-// the only difference in its vless directory is vless/vision.go removing the
-// private VisionConn.closed field and its checks. The tlsRegistry callback
-// signature (reflectPointer unsafe.Pointer) is unchanged, CommonConn.input and
-// rawInput keep the same names/offsets, and the source-shape and runtime
-// tripwires pass against this revision.
+// v0.2.9-0.20261215040148-b26a184b5b73 is the upstream version go.mod still
+// requires (the 44cfe5639813 pin was re-audited in 3a2032778c, then moved to
+// this revision for the Vision splice change). go.mod then replaces it with the
+// audited Piggy-Cat-bit-shadow/sing-vmess fork
+// v0.2.9-0.20261220202826-0fd6b4954fb2, which carries the Round26 Vision
+// fragmentation/EOF fixes and is the source actually compiled into Vision.
+// Re-audited against that replacement: the tlsRegistry declaration and callback
+// signature (reflectPointer unsafe.Pointer) are unchanged, CommonConn.input and
+// rawInput keep the same names/types/offsets (vless/common.go is unchanged),
+// and the source-shape and runtime tripwires pass against it. Updating either
+// the requirement or the replacement identity requires a deliberate edit to
+// vision_tripwire_test.go (expectedSingVMessVersion / expectedSingVMessReplacement).
 const expectedSingVMessVersion = "v0.2.9-0.20261215040148-b26a184b5b73"
+
+// The only sanctioned replacement identity. Both parts are pinned: a fork bump
+// or switching to another module/version fails the tripwire until re-audited.
+const expectedSingVMessReplacement = "github.com/Piggy-Cat-bit-shadow/sing-vmess v0.2.9-0.20261220202826-0fd6b4954fb2"
 
 // Importing vless above runs its init first, so the entry lands after the
 // built-in crypto/tls and utls ones.
