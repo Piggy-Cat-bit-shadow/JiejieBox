@@ -1,6 +1,6 @@
 # 开放项与发布前门禁（2026-12-21 快照；0.1.66 候选 596272a1ac）
 
-> **v0.1.66 已正式发布（2026-12-21T11:14:32Z）**：annotated tag `v0.1.66` object `fced0a9816ad40e7441543ff93926f5421da440b` → peeled `1d022440784ca5c19917b4c08907950f2a0dd052`；Kernel release run **50782264159** success；GitHub Release 非 draft/非 prerelease，**11 项附件**。正式版本页见 [releases/v0.1.66.md](../../releases/v0.1.66.md)，发布事实见 [ci-release.md](../../modules/ci-release.md)。Satelite / TestFlight 待实际回读；以下 140b/596 段是发布前历史过程，以本公开事实为准。
+> **v0.1.66 已正式发布（2026-12-21T11:14:32Z）**：annotated tag `v0.1.66` object `fced0a9816ad40e7441543ff93926f5421da440b` → peeled `1d022440784ca5c19917b4c08907950f2a0dd052`；Kernel release run **50782264159** success；GitHub Release 非 draft/非 prerelease，**11 项附件**。正式版本页见 [releases/v0.1.66.md](../../releases/v0.1.66.md)，发布事实见 [ci-release.md](../../modules/ci-release.md)。Satelite v0.1.66 已公开发布并回读（run 50788976756 success；Release 2026-12-21T11:39:02Z；5 附件；app 0.1.66/code78；client 67c3b9e）；TestFlight upload 50791347628 still in_progress（未声明上传成功/ASC 可用）；以下 140b/596 段是发布前历史过程，以本公开事实为准。
 
 > 不是发布检查单已完成版。**596 最终候选** **`596272a1acf77d46fab3a60690ce5eeeff640e08`**
 > （其树内容 = `605d24e22869da6e3a89a828444c6bc05b3a5bc2` 代码树 + KNOWLEDGE 文档；testing，

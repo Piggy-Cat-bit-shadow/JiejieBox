@@ -104,8 +104,7 @@
   Windows/WSL loopback、单元测试或 CI 替代这些。r1–r23 早期修复的知识回填见
   `KNOWLEDGE/reports/p3-tun-integration-2026-12-21/09-r1-r23-early-coverage-appendix.md`
   （是研究/修复/反例/消费矩阵，不是重跑物理验证）。
-- **下游发布面**：Satelite 与 iOS/macOS TestFlight 截至本段仅由发布执行线后续完成回读；
-  在版本页与 ci-release 中以实际结果为准，本 CHANGELOG 不预写未发生的上传/发布。
+- **下游发布面**：**Satelite v0.1.66 已公开发布并回读**：tag `6b87cffcba792963e0276502000a5c9c9ba5ccad` → client `67c3b9eebd68440786d213901420d86b13a48c14`；Release APK run 50788976756 success；Release `2026-12-21T11:39:02Z`，5 项附件，app_version 0.1.66 / app_version_code 78 / core_commit 1d022440… / signed-by-user。iOS/macOS TestFlight upload 50791347628 仍 in_progress（19:40 状态：sign/export/upload），未写已上传成功/ASC 可用；以实际回读为准。
 
 ## [v0.1.65](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.65) — 2026-12-16
 

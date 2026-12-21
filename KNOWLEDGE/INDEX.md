@@ -2,7 +2,7 @@
 
 ## 2026-12-21 v0.1.66 正式发布入口（`1d02244078`）
 
-> **公开版 v0.1.66（2026-12-21T11:14:32Z）**：annotated tag `v0.1.66` object `fced0a9816ad40e7441543ff93926f5421da440b` → peeled `1d022440784ca5c19917b4c08907950f2a0dd052`；Kernel release run 50782264159 success；11 项附件。Satelite/TestFlight 待实际回读。发布事实见 [ci-release.md](modules/ci-release.md)；变化见 [releases/v0.1.66.md](releases/v0.1.66.md)；覆盖回填 [09 附录](reports/p3-tun-integration-2026-12-21/09-r1-r23-early-coverage-appendix.md)。
+> **公开版 v0.1.66（2026-12-21T11:14:32Z）**：annotated tag `v0.1.66` object `fced0a9816ad40e7441543ff93926f5421da440b` → peeled `1d022440784ca5c19917b4c08907950f2a0dd052`；Kernel release run 50782264159 success；11 项附件。Satelite v0.1.66 已公开（run 50788976756 success；5 附件；app 0.1.66/code78；client 67c3b9e）；TestFlight upload 50791347628 in_progress。发布事实见 [ci-release.md](modules/ci-release.md)；变化见 [releases/v0.1.66.md](releases/v0.1.66.md)；覆盖回填 [09 附录](reports/p3-tun-integration-2026-12-21/09-r1-r23-early-coverage-appendix.md)。
 
 
 | 你的问题 | 去哪 |

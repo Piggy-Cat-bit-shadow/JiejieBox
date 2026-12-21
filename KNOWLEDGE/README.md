@@ -5,9 +5,9 @@
 
 | 身份 | 当前值 | 说明 |
 | --- | --- | --- |
-| **公开版**（public release） | `v0.1.66`（2026-12-21 发布） | 最新对外正式版：annotated tag `v0.1.66`（object `fced0a9816ad40e7441543ff93926f5421da440b`）→ 剥离 `1d022440784ca5c19917b4c08907950f2a0dd052`；GitHub Release `published_at=2026-12-21T11:14:32Z`，非 draft/非 prerelease，11 项附件、无 DMG；`Kernel release` run `50782264159` success。Release 正文发布时为空，已整理 `CHANGELOG.md` v0.1.66 与 `RELEASE-NOTES-v0.1.66.md`。**Satelite / iOS / macOS TestFlight 待实际回读**；版本页 [v0.1.66.md](releases/v0.1.66.md) `PARTIAL`。上一正式版 `v0.1.65` |
+| **公开版**（public release） | `v0.1.66`（2026-12-21 发布） | 最新对外正式版：annotated tag `v0.1.66`（object `fced0a9816ad40e7441543ff93926f5421da440b`）→ 剥离 `1d022440784ca5c19917b4c08907950f2a0dd052`；GitHub Release `published_at=2026-12-21T11:14:32Z`，非 draft/非 prerelease，11 项附件、无 DMG；`Kernel release` run `50782264159` success。Release 正文发布时为空，已整理 `CHANGELOG.md` v0.1.66 与 `RELEASE-NOTES-v0.1.66.md`。**Satelite v0.1.66 已公开发布并回读**（5 附件；app 0.1.66/code78；client 67c3b9e）；iOS/macOS TestFlight upload 50791347628 in_progress（未声明成功/ASC 可用）；版本页 [v0.1.66.md](releases/v0.1.66.md) `PARTIAL`。上一正式版 `v0.1.65` |
 | **当前验收目标（快照）**（current acceptance target） | **`v0.1.66` 已发布**；发布代码树 **`1d022440784ca5c19917b4c08907950f2a0dd052`**（`release/JIEJIE_VERSION`=`0.1.66`；13 Go + 3 clients + nested dashboard `1822cfc4f591…`） | 发布身份以上方 tag 为准；最终候选沿革（含 63841103 退回及整改）与 final:10 签收见 [报告 06](reports/p3-tun-integration-2026-12-21/06-open-items-and-release-gates.md) 和 [ci-release](modules/ci-release.md)。P3-TUN r24–r39 + r1–r23 覆盖回填见 [09 附录](reports/p3-tun-integration-2026-12-21/09-r1-r23-early-coverage-appendix.md)；这是知识归并，不是物理重跑。最终 CI/绑定/发布回读详见 ci-release/05；未验边界仍保留 |
-| **树 tip 的当前消费**（不是快照） | 本知识分支基于公开 `v0.1.66` 树 **`1d02244078`**；Apple `aaa52c0f6103…`、Android `3bf73ae12466…`、Desktop `15ba7327a661…`、nested dashboard `1822cfc4f591…`、Cronet root/all `86ab484d435f`、sing-quic `e70ba9003b00`；逐条 pin 与 SHA 见 [BASELINE](BASELINE.md) / [child-repositories](modules/child-repositories.md)。Satelite/TF 待回读 | 这一档是发布后的固定树，不是未来 `testing` tip；公开后若有新提交另算。设备/真实网络/长期边界未验 |
+| **树 tip 的当前消费**（不是快照） | 本知识分支基于公开 `v0.1.66` 树 **`1d02244078`**；Apple `aaa52c0f6103…`、Android `3bf73ae12466…`、Desktop `15ba7327a661…`、nested dashboard `1822cfc4f591…`、Cronet root/all `86ab484d435f`、sing-quic `e70ba9003b00`；逐条 pin 与 SHA 见 [BASELINE](BASELINE.md) / [child-repositories](modules/child-repositories.md)。Satelite 已公开回读；TestFlight upload in_progress | 这一档是发布后的固定树，不是未来 `testing` tip；公开后若有新提交另算。设备/真实网络/长期边界未验 |
 | **核验范围**（verified scope） | 五项内核判据（U10 / F12·F10 / H3-08 / R1-02 / F01）经独立复核通过；Android 双 ABI 装配与消费入口经定向复审通过 | 范围之外的一律按未验处理，见下 |
 | **生产基线**（production baseline：模块校准的历史点） | `0.1.45` 源码目标 `3032ca5199dbd151be0b2cd006fba191b87cc1e8`；`v0.1.47`–`v0.1.59` 的模块级校准（2026-12-02 窗口） | 归档性质，见本节之后的各历史窗口 |
 
@@ -18,7 +18,7 @@ Android 客户端的真实设备安装/VPNService 行为，以及 Desktop/dashbo
 见 [`modules/ci-release.md`](modules/ci-release.md) 的 `v0.1.65 发布事实` 与 [`releases/v0.1.65.md`](releases/v0.1.65.md)；
 内核 168 行内容验收仍按 `CONTENT-COMPLETE=NO` 保留。
 
-**v0.1.66 正式发布边界（2026-12-21）**：公开代码树 `1d02244078`；tag `v0.1.66` object `fced0a9816ad…` → peeled `1d02244078`；Release `2026-12-21T11:14:32Z` 发布，11 项附件。本次为 P3-TUN 全链深度审计后的正式消费版本；r1–r39 的知识覆盖见报告 02–09。最终 CI、Android binding、Desktop/Apple 同源产品 gates、Cronet Go-only、F10 scoped fake-clock 与最终审/发布回读均见 [ci-release.md](modules/ci-release.md) 的 v0.1.66 发布事实与版本页 [v0.1.66.md](releases/v0.1.66.md)。**未验边界**：真机/物理 TUN/移动切换/外网全矩阵/长期压力；Satelite 与 TestFlight 待实际回读，不预写。
+**v0.1.66 正式发布边界（2026-12-21）**：公开代码树 `1d02244078`；tag `v0.1.66` object `fced0a9816ad…` → peeled `1d02244078`；Release `2026-12-21T11:14:32Z` 发布，11 项附件。本次为 P3-TUN 全链深度审计后的正式消费版本；r1–r39 的知识覆盖见报告 02–09。最终 CI、Android binding、Desktop/Apple 同源产品 gates、Cronet Go-only、F10 scoped fake-clock 与最终审/发布回读均见 [ci-release.md](modules/ci-release.md) 的 v0.1.66 发布事实与版本页 [v0.1.66.md](releases/v0.1.66.md)。**未验边界**：真机/物理 TUN/移动切换/外网全矩阵/长期压力；Satelite 已公开发布（5 附件、app 0.1.66/78、client 67c3b9e）；TestFlight upload 50791347628 in_progress，未声明上传成功/ASC 可用。
 
 ### 这个 fork 改了什么（按机制索引，不按版本）
 

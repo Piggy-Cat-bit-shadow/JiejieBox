@@ -2,7 +2,7 @@
 
 ## 2026-12-21 v0.1.66 正式发布验收（`1d02244078`）
 
-> **公开版 v0.1.66**：tag object `fced0a9816ad40e7441543ff93926f5421da440b` → peeled `1d022440784ca5c19917b4c08907950f2a0dd052`，发布 `2026-12-21T11:14:32Z`，11 项附件；Kernel release run 50782264159 success；final:10 签收、最终 CI/产品 gates/Android/Cronet 发布事实见 [ci-release.md](modules/ci-release.md) 与报告 05/06。Satelite/TestFlight 仍待回读，不预写。下表保留候选/专题的证据命令与边界，不是整专项全部已验的声明。
+> **公开版 v0.1.66**：tag object `fced0a9816ad40e7441543ff93926f5421da440b` → peeled `1d022440784ca5c19917b4c08907950f2a0dd052`，发布 `2026-12-21T11:14:32Z`，11 项附件；Kernel release run 50782264159 success；final:10 签收、最终 CI/产品 gates/Android/Cronet 发布事实见 [ci-release.md](modules/ci-release.md) 与报告 05/06。Satelite v0.1.66 已公开发布并回读（tag 6b87cff…→client 67c3b9e…；Release run 50788976756 success；5 附件；app 0.1.66/code78；published 2026-12-21T11:39:02Z）；TestFlight upload 50791347628 仍 in_progress。下表保留候选/专题的证据命令与边界，不是整专项全部已验的声明。
 
 目标：`1d022440784ca5c19917b4c08907950f2a0dd052`（v0.1.66 公开 peeled）；下表“台账记录”是作者/独立复核写入
 `C:\Deepseek\.codex-collab\JiejieBox-全仓上游吸收与正式消费-2026-12-17\执行状态与验收台账.md`
