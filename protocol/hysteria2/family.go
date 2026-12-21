@@ -222,6 +222,10 @@ type familyResult struct {
 func (c *familyCarrier) race(ctx context.Context, attempt func(context.Context, *hysteria2.Client) (any, error)) (any, error) {
 	select {
 	case <-c.creationAccess:
+		if err := ctx.Err(); err != nil {
+			c.creationAccess <- struct{}{}
+			return nil, err
+		}
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -233,6 +237,11 @@ func (c *familyCarrier) race(ctx context.Context, attempt func(context.Context, 
 	// slow part is the winner's stream, and serializing every waiting demand behind one stream would
 	// turn a startup burst into a queue.
 	c.access.Lock()
+	if c.closed {
+		c.access.Unlock()
+		c.creationAccess <- struct{}{}
+		return nil, os.ErrClosed
+	}
 	var establishedClient *hysteria2.Client
 	if c.established && c.winner != 0 {
 		establishedClient = c.clients[c.winner-1]
@@ -240,6 +249,9 @@ func (c *familyCarrier) race(ctx context.Context, attempt func(context.Context, 
 	c.access.Unlock()
 	if establishedClient != nil {
 		c.creationAccess <- struct{}{}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		return attempt(ctx, establishedClient)
 	}
 	defer func() { c.creationAccess <- struct{}{} }()
