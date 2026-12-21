@@ -253,6 +253,12 @@ func (g *LoadBalance) Network() []string {
 // keeps its cursor, its affinity pins, its health filter and its failure ledger.
 func (g *LoadBalance) Hidden() bool { return g.hidden }
 
+// BeginAssociation lets a loadbalance group used directly as a SOCKS client's
+// dialer share the same per-association selection scope as a DetourDialer.
+func (g *LoadBalance) BeginAssociation(ctx context.Context) (context.Context, func(), error) {
+	return D.WithAssociation(ctx, g.outbound)
+}
+
 func (g *LoadBalance) All() []string {
 	return g.tags
 }
@@ -795,6 +801,29 @@ func (g *LoadBalance) AttachConnection(closer io.Closer) func() {
 	return g.interruptGroup.Add(closer, true)
 }
 
+// selectForDial commits a member once for a new flow, or reuses the object
+// already pinned for this association. The pinned branch deliberately does not
+// call SelectForFlow: the relay leg belongs to the same flow as the control
+// connection and must neither advance the round-robin cursor nor choose again
+// from the requested network's possibly different candidate set.
+func (g *LoadBalance) selectForDial(ctx context.Context, network string) (adapter.Outbound, error) {
+	scope := D.AssociationFromContext(ctx)
+	choose := func() (adapter.Outbound, error) {
+		member := g.SelectForFlow(adapter.ContextFrom(ctx), network, true)
+		if member == nil {
+			return nil, E.New(strings.ToUpper(network), " is not supported by outbound: ", g.Tag())
+		}
+		return member, nil
+	}
+	if scope == nil {
+		return choose()
+	}
+	// The first caller commits the round-robin choice for this association.
+	// The relay leg and parallel callers in the same scope reuse that object
+	// without selecting again or advancing the cursor.
+	return scope.Resolve(ctx, g, choose)
+}
+
 // DialContext dials the member this flow is given.
 //
 // The route path resolves the chain and dials the leaf itself, so this is reached when the
@@ -811,9 +840,9 @@ func (g *LoadBalance) AttachConnection(closer io.Closer) func() {
 // to observe, not to move the group. A config that does not opt in, or does not route through
 // the capability, keeps exactly the behaviour it had.
 func (g *LoadBalance) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
-	member := g.SelectForFlow(adapter.ContextFrom(ctx), network, true)
-	if member == nil {
-		return nil, E.New(strings.ToUpper(network), " is not supported by outbound: ", g.Tag())
+	member, err := g.selectForDial(ctx, network)
+	if err != nil {
+		return nil, err
 	}
 	g.Touch()
 	adapter.RecordDialStep(ctx, g, member)
@@ -828,9 +857,9 @@ func (g *LoadBalance) DialContext(ctx context.Context, network string, destinati
 // selected member may be a leaf or another group. Selecting per candidate is deliberately not
 // done: the group's choice for this flow must stay stable across the retry.
 func (g *LoadBalance) DialParallelNetwork(ctx context.Context, network string, destination M.Socksaddr, destinationAddresses []netip.Addr, strategy *C.NetworkStrategy, interfaceType []C.InterfaceType, fallbackInterfaceType []C.InterfaceType, fallbackDelay time.Duration) (net.Conn, error) {
-	member := g.SelectForFlow(adapter.ContextFrom(ctx), network, true)
-	if member == nil {
-		return nil, E.New(strings.ToUpper(network), " is not supported by outbound: ", g.Tag())
+	member, err := g.selectForDial(ctx, network)
+	if err != nil {
+		return nil, err
 	}
 	g.Touch()
 	adapter.RecordDialStep(ctx, g, member)
@@ -859,9 +888,9 @@ func (g *LoadBalance) DialParallelNetwork(ctx context.Context, network string, d
 // source address underneath NAT, QUIC and DNS - the same property this method exists to
 // preserve.
 func (g *LoadBalance) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
-	member := g.SelectForFlow(adapter.ContextFrom(ctx), N.NetworkUDP, true)
-	if member == nil {
-		return nil, E.New(N.NetworkUDP, " is not supported by outbound: ", g.Tag())
+	member, err := g.selectForDial(ctx, N.NetworkUDP)
+	if err != nil {
+		return nil, err
 	}
 	g.Touch()
 	adapter.RecordDialStep(ctx, g, member)
@@ -873,9 +902,9 @@ func (g *LoadBalance) ListenPacket(ctx context.Context, destination M.Socksaddr)
 }
 
 func (g *LoadBalance) ListenSerialNetworkPacket(ctx context.Context, destination M.Socksaddr, destinationAddresses []netip.Addr, strategy *C.NetworkStrategy, interfaceType []C.InterfaceType, fallbackInterfaceType []C.InterfaceType, fallbackDelay time.Duration) (net.PacketConn, netip.Addr, error) {
-	member := g.SelectForFlow(adapter.ContextFrom(ctx), N.NetworkUDP, true)
-	if member == nil {
-		return nil, netip.Addr{}, E.New(N.NetworkUDP, " is not supported by outbound: ", g.Tag())
+	member, err := g.selectForDial(ctx, N.NetworkUDP)
+	if err != nil {
+		return nil, netip.Addr{}, err
 	}
 	g.Touch()
 	adapter.RecordDialStep(ctx, g, member)

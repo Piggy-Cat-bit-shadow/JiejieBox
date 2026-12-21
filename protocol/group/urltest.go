@@ -68,6 +68,12 @@ func (s *URLTest) FastPathTransparent() bool { return true }
 // members, and remains a legal member of another group and a legal route target.
 func (s *URLTest) Hidden() bool { return s.hidden }
 
+// BeginAssociation lets a URLTest group used directly as a SOCKS client's
+// dialer share the same per-association selection scope as a DetourDialer.
+func (s *URLTest) BeginAssociation(ctx context.Context) (context.Context, func(), error) {
+	return D.WithAssociation(ctx, s.outbound)
+}
+
 type URLTest struct {
 	outbound.Adapter
 	ctx      context.Context
@@ -678,6 +684,7 @@ func (s *URLTest) selectMemberForDial(ctx context.Context, network string) (*URL
 	default:
 		return nil, nil, nil, nil, E.Extend(N.ErrUnknownNetwork, network)
 	}
+	scope := D.AssociationFromContext(ctx)
 	for attempt := 0; attempt < 4; attempt++ {
 		current := s.currentGroup()
 		if current == nil {
@@ -692,24 +699,49 @@ func (s *URLTest) selectMemberForDial(ctx context.Context, network string) (*URL
 		if testHookAfterRevisionSnapshot != nil {
 			testHookAfterRevisionSnapshot()
 		}
-		var outbound adapter.Outbound
-		if state := current.selected.Load(); state != nil {
-			if N.NetworkName(network) == N.NetworkUDP {
-				outbound = state.udp
-			} else {
-				outbound = state.tcp
+		chooseCurrent := func() (adapter.Outbound, error) {
+			var selected adapter.Outbound
+			if state := current.selected.Load(); state != nil {
+				if N.NetworkName(network) == N.NetworkUDP {
+					selected = state.udp
+				} else {
+					selected = state.tcp
+				}
 			}
+			if selected == nil {
+				selected, _ = current.Select(network)
+			}
+			if selected == nil {
+				return nil, E.New("missing supported outbound")
+			}
+			return selected, nil
 		}
-		if outbound == nil {
-			outbound, _ = current.Select(network)
-		}
-		if outbound == nil {
-			return nil, nil, nil, nil, E.New("missing supported outbound")
-		}
-		release, ok := s.acquireMember(outbound)
-		if !ok {
-			// The publication barrier closed this candidate; re-read the live generation.
-			continue
+		var (
+			outbound adapter.Outbound
+			release  func()
+			err      error
+		)
+		if scope != nil {
+			// The first caller's TCP choice belongs to the whole association.
+			// The UDP relay leg (and any parallel caller in this scope) reuses
+			// that object instead of consulting URLTest's separate UDP state.
+			// The scope holds its hand-off lease until the association closes.
+			outbound, err = scope.Resolve(ctx, s, chooseCurrent)
+			if err != nil {
+				return nil, nil, nil, nil, err
+			}
+			release = func() {}
+		} else {
+			outbound, err = chooseCurrent()
+			if err != nil {
+				return nil, nil, nil, nil, err
+			}
+			var ok bool
+			release, ok = s.acquireMember(outbound)
+			if !ok {
+				// The publication barrier closed this candidate; re-read the live generation.
+				continue
+			}
 		}
 		dial, stale := current.interruptGroup.BeginDial(ctx, revision)
 		if stale {
