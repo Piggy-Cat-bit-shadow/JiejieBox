@@ -118,16 +118,30 @@ func dependencyRefreshDocument(entryRevision int) string {
 // conditionalSubscription is a real HTTP server with a mutable document and ETag. It answers 304
 // exactly when the request's If-None-Match equals the ETag it would send with the document.
 type conditionalSubscription struct {
-	access   sync.Mutex
-	document string
-	etag     string
-	requests int
-	seen     []string
+	access    sync.Mutex
+	document  string
+	etag      string
+	info      string
+	always304 bool
+	requests  int
+	seen      []string
 }
 
 func (s *conditionalSubscription) set(document, etag string) {
 	s.access.Lock()
 	s.document, s.etag = document, etag
+	s.access.Unlock()
+}
+
+func (s *conditionalSubscription) setInfo(info string) {
+	s.access.Lock()
+	s.info = info
+	s.access.Unlock()
+}
+
+func (s *conditionalSubscription) setAlways304(always bool) {
+	s.access.Lock()
+	s.always304 = always
 	s.access.Unlock()
 }
 
@@ -142,9 +156,12 @@ func (s *conditionalSubscription) handler(writer http.ResponseWriter, request *h
 	s.requests++
 	inm := request.Header.Get("If-None-Match")
 	s.seen = append(s.seen, inm)
-	document, etag := s.document, s.etag
+	document, etag, info, always304 := s.document, s.etag, s.info, s.always304
 	s.access.Unlock()
-	if inm != "" && inm == etag {
+	if info != "" {
+		writer.Header().Set("subscription-userinfo", info)
+	}
+	if always304 || (inm != "" && inm == etag) {
 		writer.Header().Set("Etag", etag)
 		writer.WriteHeader(http.StatusNotModified)
 		return
@@ -401,4 +418,281 @@ func TestCancellingAFetchKeepsThePendingApplyAndCloseReleasesIt(t *testing.T) {
 func readCacheFile(path string) (string, error) {
 	content, err := os.ReadFile(path)
 	return string(content), err
+}
+
+// memorySubscriptionCache is a cachefile record that actually stores what SaveSubscription is
+// handed, so a test can compare the record a failed retry would have overwritten.
+type memorySubscriptionCache struct {
+	adapter.CacheFile
+	access sync.Mutex
+	sub    *adapter.SavedBinary
+	saves  int
+}
+
+func cloneSavedBinary(sub *adapter.SavedBinary) *adapter.SavedBinary {
+	if sub == nil {
+		return nil
+	}
+	copied := *sub
+	copied.Content = append([]byte(nil), sub.Content...)
+	copied.URLHash = append([]byte(nil), sub.URLHash...)
+	return &copied
+}
+
+func (c *memorySubscriptionCache) LoadSubscription(string) *adapter.SavedBinary {
+	c.access.Lock()
+	defer c.access.Unlock()
+	return cloneSavedBinary(c.sub)
+}
+
+func (c *memorySubscriptionCache) SaveSubscription(_ string, sub *adapter.SavedBinary) error {
+	c.access.Lock()
+	defer c.access.Unlock()
+	c.saves++
+	c.sub = cloneSavedBinary(sub)
+	return nil
+}
+
+func (c *memorySubscriptionCache) snapshot() (*adapter.SavedBinary, int) {
+	c.access.Lock()
+	defer c.access.Unlock()
+	return cloneSavedBinary(c.sub), c.saves
+}
+
+// TestAFailingPendingRetryOn304LeavesPathCacheAndMetadataUntouched is the regression for the
+// ordering bug the review found: the pending-node retry used to sit AFTER the ordinary 304
+// bookkeeping. With a path cache and no cachefile record, that bookkeeping rewrote the path from
+// lastOutOpts (the failed v2 document) under the OLD validator, and it advanced
+// subscriptionInfo/lastUpdated, before the retry even ran. A retry that fails again must leave
+// every one of those values exactly where the last successful apply left them.
+func TestAFailingPendingRetryOn304LeavesPathCacheAndMetadataUntouched(t *testing.T) {
+	const (
+		oldInfo   = "upload=1; download=2; total=3; expire=4"
+		newInfo   = "upload=10; download=20; total=30; expire=40"
+		retryInfo = "upload=100; download=200; total=300; expire=400"
+	)
+	subscription := &conditionalSubscription{document: dependencyRefreshDocument(1), etag: `"v1"`, info: oldInfo}
+	server := httptest.NewServer(http.HandlerFunc(subscription.handler))
+	t.Cleanup(server.Close)
+	fixture := newDependencyRefreshFixture(t, server.URL)
+	fixture.provider.httpClient = server.Client()
+	cachePath := filepath.Join(t.TempDir(), "provider.json")
+	fixture.provider.path = cachePath
+
+	report, err := fixture.provider.UpdateWithReport()
+	require.NoError(t, err)
+	require.Equal(t, ApplyStatusCommitted, report.Status)
+	front1 := fixture.published(t, "p/front")
+	cachedBefore, err := os.ReadFile(cachePath)
+	require.NoError(t, err)
+	require.Contains(t, string(cachedBefore), `"Revision":1`)
+	statBefore, err := os.Stat(cachePath)
+	require.NoError(t, err)
+	updatedBefore := fixture.provider.UpdatedAt()
+	infoBefore := fixture.provider.SubscriptionInfo()
+	require.Equal(t, int64(3), infoBefore.Total)
+	require.Equal(t, `"v1"`, fixture.provider.lastEtag)
+
+	// A 200 v2 partially fails: nothing advances the cache, metadata or validator.
+	subscription.set(dependencyRefreshDocument(2), `"v2"`)
+	subscription.setInfo(newInfo)
+	fixture.setFrontFail(true)
+	report, err = fixture.provider.UpdateWithReport()
+	require.ErrorContains(t, err, "front revision failed to build")
+	require.Equal(t, ApplyStatusPartial, report.Status)
+	require.True(t, fixture.provider.pendingNodeApply)
+	require.Same(t, front1, fixture.published(t, "p/front"))
+	cachedAfterFailure, err := os.ReadFile(cachePath)
+	require.NoError(t, err)
+	require.Equal(t, string(cachedBefore), string(cachedAfterFailure))
+	require.Equal(t, updatedBefore, fixture.provider.UpdatedAt())
+	require.Equal(t, infoBefore, fixture.provider.SubscriptionInfo())
+	require.Equal(t, `"v1"`, fixture.provider.lastEtag)
+
+	// The server now answers with the old validator (304) and NEW metadata while the fault is
+	// still present. The retry fails, so none of the 304 bookkeeping may be stored.
+	subscription.set(dependencyRefreshDocument(2), `"v1"`)
+	subscription.setInfo(retryInfo)
+	report, err = fixture.provider.UpdateWithReport()
+	require.ErrorContains(t, err, "front revision failed to build")
+	require.NotNil(t, report)
+	require.Equal(t, ApplyStatusPartial, report.Status)
+	require.True(t, fixture.provider.pendingNodeApply)
+	cachedAfter304, err := os.ReadFile(cachePath)
+	require.NoError(t, err)
+	require.Equal(t, string(cachedBefore), string(cachedAfter304), "a failing 304 retry must not rewrite the path cache")
+	statAfter304, err := os.Stat(cachePath)
+	require.NoError(t, err)
+	require.Equal(t, statBefore.ModTime(), statAfter304.ModTime(), "the path cache mtime must not move on a failed retry")
+	require.Equal(t, updatedBefore, fixture.provider.UpdatedAt(), "lastUpdated must not move on a failed 304 retry")
+	require.Equal(t, infoBefore, fixture.provider.SubscriptionInfo(), "the 304 subscription info must not be adopted on a failed retry")
+	require.Equal(t, `"v1"`, fixture.provider.lastEtag)
+	require.Same(t, front1, fixture.published(t, "p/front"))
+
+	// Fault cleared: the SAME 304 now retries successfully and only then stores document/cache/info.
+	fixture.setFrontFail(false)
+	report, err = fixture.provider.UpdateWithReport()
+	require.NoError(t, err)
+	require.Equal(t, ApplyStatusCommitted, report.Status)
+	require.False(t, report.Downloaded)
+	require.False(t, fixture.provider.pendingNodeApply)
+	require.NotSame(t, front1, fixture.published(t, "p/front"))
+	cachedAfterRecovery, err := os.ReadFile(cachePath)
+	require.NoError(t, err)
+	require.NotEqual(t, string(cachedBefore), string(cachedAfterRecovery))
+	require.Contains(t, string(cachedAfterRecovery), `"Revision":2`)
+	require.Equal(t, `"v1"`, fixture.provider.lastEtag)
+	require.Equal(t, int64(300), fixture.provider.SubscriptionInfo().Total)
+	require.True(t, fixture.provider.UpdatedAt().After(updatedBefore))
+}
+
+// TestAFailingPendingRetryOn304LeavesTheCacheFileRecordUntouched is the cachefile-record variant:
+// both with and without a path cache. The old 304 code saved the stale record (new LastUpdated,
+// and with hasInfo also a rewritten content header) before the pending retry ran; a failing retry
+// must not save the record at all, and a successful one must replace it with the recovered document.
+func TestAFailingPendingRetryOn304LeavesTheCacheFileRecordUntouched(t *testing.T) {
+	for _, withPath := range []bool{false, true} {
+		name := "cachefile-only"
+		if withPath {
+			name = "path-and-cachefile"
+		}
+		t.Run(name, func(t *testing.T) {
+			const (
+				oldInfo   = "upload=1; download=2; total=3; expire=4"
+				newInfo   = "upload=10; download=20; total=30; expire=40"
+				retryInfo = "upload=100; download=200; total=300; expire=400"
+			)
+			subscription := &conditionalSubscription{document: dependencyRefreshDocument(1), etag: `"v1"`, info: oldInfo}
+			server := httptest.NewServer(http.HandlerFunc(subscription.handler))
+			t.Cleanup(server.Close)
+			fixture := newDependencyRefreshFixture(t, server.URL)
+			fixture.provider.httpClient = server.Client()
+			cache := &memorySubscriptionCache{}
+			fixture.provider.cacheFile = cache
+			var cachePath string
+			if withPath {
+				cachePath = filepath.Join(t.TempDir(), "provider.json")
+				fixture.provider.path = cachePath
+			}
+
+			report, err := fixture.provider.UpdateWithReport()
+			require.NoError(t, err)
+			require.Equal(t, ApplyStatusCommitted, report.Status)
+			front1 := fixture.published(t, "p/front")
+			recordBefore, savesBefore := cache.snapshot()
+			require.NotNil(t, recordBefore)
+			require.Equal(t, 1, savesBefore)
+			require.Equal(t, `"v1"`, recordBefore.LastEtag)
+			require.Equal(t, fixture.provider.urlHash[:], recordBefore.URLHash)
+			var pathBefore []byte
+			if withPath {
+				pathBefore, err = os.ReadFile(cachePath)
+				require.NoError(t, err)
+				require.Contains(t, string(pathBefore), `"Revision":1`)
+			} else {
+				require.Contains(t, string(recordBefore.Content), `"Revision":1`)
+			}
+			updatedBefore := fixture.provider.UpdatedAt()
+			infoBefore := fixture.provider.SubscriptionInfo()
+
+			subscription.set(dependencyRefreshDocument(2), `"v2"`)
+			subscription.setInfo(newInfo)
+			fixture.setFrontFail(true)
+			_, err = fixture.provider.UpdateWithReport()
+			require.ErrorContains(t, err, "front revision failed to build")
+			require.True(t, fixture.provider.pendingNodeApply)
+
+			// Old validator -> 304, still failing: record, save count, path bytes and metadata all
+			// stay where the last successful document left them.
+			subscription.set(dependencyRefreshDocument(2), `"v1"`)
+			subscription.setInfo(retryInfo)
+			report, err = fixture.provider.UpdateWithReport()
+			require.ErrorContains(t, err, "front revision failed to build")
+			require.Equal(t, ApplyStatusPartial, report.Status)
+			require.True(t, fixture.provider.pendingNodeApply)
+			recordAfter, savesAfter := cache.snapshot()
+			require.Equal(t, savesBefore, savesAfter, "a failing retry must not save the cachefile record")
+			require.Equal(t, recordBefore, recordAfter)
+			require.Equal(t, updatedBefore, fixture.provider.UpdatedAt())
+			require.Equal(t, infoBefore, fixture.provider.SubscriptionInfo())
+			require.Equal(t, `"v1"`, fixture.provider.lastEtag)
+			if withPath {
+				pathAfter, readErr := os.ReadFile(cachePath)
+				require.NoError(t, readErr)
+				require.Equal(t, string(pathBefore), string(pathAfter))
+			}
+
+			fixture.setFrontFail(false)
+			report, err = fixture.provider.UpdateWithReport()
+			require.NoError(t, err)
+			require.Equal(t, ApplyStatusCommitted, report.Status)
+			require.False(t, fixture.provider.pendingNodeApply)
+			require.NotSame(t, front1, fixture.published(t, "p/front"))
+			recordRecovered, savesRecovered := cache.snapshot()
+			require.Equal(t, savesBefore+1, savesRecovered)
+			require.Equal(t, `"v1"`, recordRecovered.LastEtag)
+			require.NotEqual(t, recordBefore.LastUpdated, recordRecovered.LastUpdated)
+			if withPath {
+				pathRecovered, readErr := os.ReadFile(cachePath)
+				require.NoError(t, readErr)
+				require.Contains(t, string(pathRecovered), `"Revision":2`)
+			} else {
+				require.Contains(t, string(recordRecovered.Content), `"Revision":2`)
+			}
+			require.Equal(t, int64(300), fixture.provider.SubscriptionInfo().Total)
+		})
+	}
+}
+
+// TestAFailingPendingRetryOn304DoesNotCreateAMissingPathCache covers the case where no successful
+// apply has ever written a path cache: the first document is only partially applied. A forced 304
+// while the retry still fails must not create the file or adopt the response metadata; the same
+// 304 creates it once the fault is cleared.
+func TestAFailingPendingRetryOn304DoesNotCreateAMissingPathCache(t *testing.T) {
+	subscription := &conditionalSubscription{
+		document: dependencyRefreshDocument(1),
+		etag:     `"v1"`,
+		info:     "upload=1; download=2; total=3; expire=4",
+	}
+	server := httptest.NewServer(http.HandlerFunc(subscription.handler))
+	t.Cleanup(server.Close)
+	fixture := newDependencyRefreshFixture(t, server.URL)
+	fixture.provider.httpClient = server.Client()
+	cachePath := filepath.Join(t.TempDir(), "provider.json")
+	fixture.provider.path = cachePath
+	fixture.setFrontFail(true)
+
+	// The first document is only partially applied: no cache file and no ETag were ever stored.
+	report, err := fixture.provider.UpdateWithReport()
+	require.ErrorContains(t, err, "front revision failed to build")
+	require.Equal(t, ApplyStatusPartial, report.Status)
+	require.True(t, fixture.provider.pendingNodeApply)
+	require.NoFileExists(t, cachePath)
+	require.Empty(t, fixture.provider.lastEtag)
+	require.True(t, fixture.provider.UpdatedAt().IsZero())
+	require.Equal(t, adapter.SubscriptionInfo{}, fixture.provider.SubscriptionInfo())
+
+	// A forced 304 while the retry still fails must neither create the path cache nor adopt the
+	// response's metadata.
+	subscription.setAlways304(true)
+	report, err = fixture.provider.UpdateWithReport()
+	require.ErrorContains(t, err, "front revision failed to build")
+	require.Equal(t, ApplyStatusPartial, report.Status)
+	require.True(t, fixture.provider.pendingNodeApply)
+	require.NoFileExists(t, cachePath, "a failing retry must not create a cache file that never existed")
+	require.Empty(t, fixture.provider.lastEtag)
+	require.True(t, fixture.provider.UpdatedAt().IsZero())
+	require.Equal(t, adapter.SubscriptionInfo{}, fixture.provider.SubscriptionInfo())
+
+	// Cleared fault: the same 304 now retries successfully and creates the cache.
+	fixture.setFrontFail(false)
+	report, err = fixture.provider.UpdateWithReport()
+	require.NoError(t, err)
+	require.Equal(t, ApplyStatusCommitted, report.Status)
+	require.False(t, fixture.provider.pendingNodeApply)
+	cached, readErr := os.ReadFile(cachePath)
+	require.NoError(t, readErr)
+	require.Contains(t, string(cached), `"Revision":1`)
+	require.Equal(t, `"v1"`, fixture.provider.lastEtag)
+	require.Equal(t, int64(3), fixture.provider.SubscriptionInfo().Total)
 }

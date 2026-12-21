@@ -753,6 +753,40 @@ func (s *ProviderRemote) fetchReport(ctx context.Context, isStart bool) (*ApplyR
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotModified:
+		if s.pendingNodeApply && len(s.lastOutOpts) > 0 {
+			// The previous document was applied with a node failure, so its ETag was never stored
+			// and its cache was never written. A conforming server answers the conditional
+			// request with 200 and the body; this branch is reachable when the server reuses an
+			// ETag across the changed document (or went back to the cached one). Either way the
+			// provider's live set is the partially applied document, and "unchanged" must not
+			// end the retry of the dependent that failed: re-apply that exact document.
+			//
+			// This runs BEFORE every piece of 304 bookkeeping (subscription info, lastUpdated, the
+			// cachefile record and the path cache). A retry that fails again must return with all
+			// of them still describing the previously cached document: the failed document never
+			// advanced any of them on the 200 path either, and rewriting the path cache from
+			// lastOutOpts here would publish the half-applied document under the old validator.
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return report, E.Cause(ctxErr, "retry provider document")
+			}
+			nodeErr := s.UpdateNodes(s.lastOutOpts)
+			s.pendingNodeApply = nodeErr != nil
+			groupErr := s.UpdateGroups()
+			if err := s.classifyApply(report, nodeErr, groupErr); err != nil {
+				return report, err
+			}
+			// Only a fully published retry stores anything: the complete document (nodes, artifact
+			// snapshot, path/cachefile, subscription info) and the ETag.
+			newEtag := resp.Header.Get("Etag")
+			if newEtag == "" {
+				newEtag = s.lastEtag
+			}
+			if err := s.storePublishedDocument(report, hasInfo, infoStr, info, newEtag); err != nil {
+				return report, err
+			}
+			s.logger.Info("updated outbound provider ", s.Tag(), " (pending document re-applied after 304)")
+			return report, nil
+		}
 		s.infoMu.Lock()
 		s.subscriptionInfo = info
 		s.lastUpdated = time.Now()
@@ -800,32 +834,6 @@ func (s *ProviderRemote) fetchReport(ctx context.Context, isStart bool) (*ApplyR
 				report.AncillaryError = s.redact(err.Error())
 				return report, E.Cause(err, "save outbound provider cache file")
 			}
-		}
-		if s.pendingNodeApply && len(s.lastOutOpts) > 0 {
-			// The previous document was applied with a node failure, so its ETag was never stored
-			// and its cache was never written. A conforming server answers the conditional
-			// request with 200 and the body; this branch is reachable when the server reuses an
-			// ETag across the changed document (or went back to the cached one). Either way the
-			// provider's live set is the partially applied document, and "unchanged" must not
-			// end the retry of the dependent that failed: re-apply that exact document.
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return report, E.Cause(ctxErr, "retry provider document")
-			}
-			nodeErr := s.UpdateNodes(s.lastOutOpts)
-			s.pendingNodeApply = nodeErr != nil
-			groupErr := s.UpdateGroups()
-			if err := s.classifyApply(report, nodeErr, groupErr); err != nil {
-				return report, err
-			}
-			newEtag := resp.Header.Get("Etag")
-			if newEtag == "" {
-				newEtag = s.lastEtag
-			}
-			if err := s.storePublishedDocument(report, hasInfo, infoStr, info, newEtag); err != nil {
-				return report, err
-			}
-			s.logger.Info("updated outbound provider ", s.Tag(), " (pending document re-applied after 304)")
-			return report, nil
 		}
 		report.Status = ApplyStatusUnchanged
 		s.logger.Info("update outbound provider ", s.Tag(), ": not modified")
