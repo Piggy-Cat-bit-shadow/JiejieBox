@@ -32,10 +32,12 @@
 #
 #   git -C <cronet-go checkout> ls-tree <the cronet-go pin> <submodule-path>
 #
-# The cronet-go generation the rows below were read at: the 2026-12-20 go generation
-# (go head 01801c0821fb, root/lib build 42b76a07535c from main aeb44a3552 for android_arm64,
-# android_amd64, windows_amd64, darwin_arm64, ios_arm64; the other 24 libs remain 956013155a1e).
-# See release/source-lock.json cronet_native.shas / module_shas and the five-target publication
-# run 50623688057.
+# The cronet-go generation the rows below were read at: the 2026-12-21 Go-only generation
+# (go head 86ab484d435f from main 0419d737 via build commit 782738344ee5; native libs unchanged
+# from round13: build/lib 42b76a07535c for android_arm64, android_amd64, windows_amd64,
+# darwin_arm64, ios_arm64; the other 24 libs remain 956013155a1e). See
+# release/source-lock.json cronet_native.shas / module_shas and the Go-only publication run
+# 50700096671 (go_only=true, reusing native build run 50697913241); the naiveproxy gitlink is
+# unchanged.
 
 naiveproxy fd822b95363c084a17e3911b895faf2a9e4792eb

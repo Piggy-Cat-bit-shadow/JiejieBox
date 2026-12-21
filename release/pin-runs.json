@@ -2998,12 +2998,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/cronet-go",
       "branch": "go",
-      "tip": "01801c0821fb4956676ec40bcc24534479c262ca",
-      "pin": "42b76a07535c",
-      "relation": "behind",
+      "tip": "86ab484d435f7a86a836c6e26d6444a2558eb643",
+      "pin": "86ab484d435f",
+      "relation": "identical",
       "policy": "controlled",
-      "observed_at": "2026-12-20",
-      "note": "2026-12-20 round13 controlled new generation consumed after workflow_dispatch run 50623688057 success (publish job 156215156015): go tip 01801c0821fb, build/lib/root pin 42b76a07535c, five rebuilt libs 42b76a07535c, 24 old libs remain 956013155a1e; policy controlled."
+      "observed_at": "2026-12-21",
+      "note": "2026-12-21 controlled Go-only publication consumed (workflow_dispatch run 50700096671, head 0419d737, publish success, go_only=true): go tip 86ab484d435f, root/all pin 86ab484d435f at canonical v0.0.1-143.0.7499.109-2.0.20261221003209-86ab484d435f / v0.0.0-20261221003209-86ab484d435f; main tip 0419d737055f5eae21290f3023ad448dbaad056c; all 29 native lib replace pins unchanged (five 42b76a07535c, 24 956013155a1e); previous go tip 01801c0821fb archived as archive/go-previous-01801c0821fb."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",

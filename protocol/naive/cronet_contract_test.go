@@ -13,8 +13,10 @@ package naive
 // scripts/ci/verify-cronet-provenance.sh, which needs a module graph and the archives; these tests
 // are the part that can run anywhere, offline, in the ordinary test suite:
 //
-//   - go.mod: every cronet module resolves to the fork, and all 29 native modules carry the SAME
-//     generation (no split pin);
+//   - go.mod: every cronet module resolves to the fork, every native module matches the
+//     per-module generation in lock.module_shas (no split pin), and root/all match the lock's
+//     go_modules rows. A Go-only publication may move root/all to its generated commit while
+//     every native module keeps its recorded generation;
 //   - release/source-lock.json: the recorded generation, module count and contract policy agree
 //     with go.mod, so a pin bump that forgets the lock fails here instead of at release time;
 //   - release/cronet-provenance*.txt: every platform's manifest names the modules that platform
@@ -84,8 +86,11 @@ func commitSuffix(version string) string {
 var replaceLine = regexp.MustCompile(`^replace\s+(github\.com/sagernet/cronet-go[^\s]*)\s+=>\s+(\S+)\s+(\S+)\s*$`)
 
 // TestCronetModuleGraphHasNoSplitPin is the go.mod half of the contract. A reduced consumer
-// set may carry more than one generation, but every native module must resolve to the exact
-// generation recorded for it in the lock, and every recorded SHA must (still) be in use.
+// set may carry more than one native generation, but every native module must resolve to the
+// exact generation recorded for it in the lock, and every recorded SHA must (still) be in use.
+// A Go-only publication advances root/all to a generated commit without rebuilding native
+// archives, so that commit is checked against the lock's go_modules rows, not against the
+// native SHA set.
 func TestCronetModuleGraphHasNoSplitPin(t *testing.T) {
 	lock := readSourceLock(t)
 	content, err := os.ReadFile(repoPath(t, "go.mod"))
@@ -135,8 +140,33 @@ func TestCronetModuleGraphHasNoSplitPin(t *testing.T) {
 	for sha := range distinct {
 		require.Contains(t, lock.CronetNative.SHAs, sha, "the lock's shas omit a generation go.mod uses")
 	}
-	require.Contains(t, distinct, commitSuffix(rootVersion),
-		"the root replace (%s) must name a recorded native generation; the lock has %v", rootVersion, lock.CronetNative.SHAs)
+
+	// A Go-only publication does not rebuild native archives: root and all move to the
+	// generated publish commit, so that commit is a Go module identity rather than a native
+	// generation. It must still be pinned in source-lock and named by the source-revision
+	// record. Full native rebuilds keep the earlier invariant that root names a native sha.
+	rootSHA := commitSuffix(rootVersion)
+	allSHA := commitSuffix(allVersion)
+	lockedPins := make(map[string]string)
+	for _, module := range lock.GoModules {
+		require.NotEmpty(t, module.Pinned, "%s has no pinned identity in release/source-lock.json", module.Module)
+		lockedPins[module.Module] = module.Pinned
+	}
+	require.Equal(t, rootSHA, lockedPins[cronetGoModulePath],
+		"the root replace generation must be the pinned root identity in release/source-lock.json")
+	require.Equal(t, allSHA, lockedPins[cronetGoModulePath+"/all"],
+		"the all replace generation must be the pinned all identity in release/source-lock.json")
+	if _, native := distinct[rootSHA]; !native {
+		require.Equal(t, allSHA, rootSHA,
+			"a non-native root must name the Go-only generated root/all commit")
+		revisions, err := os.ReadFile(repoPath(t, filepath.Join("release", "cronet-source-revisions.txt")))
+		require.NoError(t, err)
+		text := string(revisions)
+		require.Contains(t, text, "Go-only generation",
+			"the Go-only root identity must be recorded in release/cronet-source-revisions.txt")
+		require.Contains(t, text, "go head "+rootSHA,
+			"release/cronet-source-revisions.txt must name the Go-only root commit")
+	}
 }
 
 // TestSourceLockAgreesWithTheModuleGraph ties the recorded lock to go.mod.
@@ -169,8 +199,6 @@ func TestSourceLockAgreesWithTheModuleGraph(t *testing.T) {
 	}
 	require.Equal(t, lock.CronetNative.Modules, len(nativeVersions),
 		"the lock records %d native modules, go.mod has %d", lock.CronetNative.Modules, len(nativeVersions))
-	require.Contains(t, lock.CronetNative.SHAs, commitSuffix(rootVersion),
-		"the root replace (%s) is not one of the lock's native generations %v", rootVersion, lock.CronetNative.SHAs)
 	require.Len(t, lock.CronetNative.ModuleSHAs, len(nativeVersions),
 		"the lock records %d module->sha entries for %d native modules", len(lock.CronetNative.ModuleSHAs), len(nativeVersions))
 	for module, version := range nativeVersions {
