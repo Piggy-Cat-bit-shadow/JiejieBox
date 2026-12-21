@@ -205,3 +205,44 @@ func TestTUICAdmissionCouplesSharedOfferCancellationReuseAndReconnect(t *testing
 	require.Zero(t, stats.Inflight)
 	require.EqualValues(t, 0, stats.Waiters)
 }
+
+// TestTUICAdmissionInteractiveReserveWhileNormalPermitHeld checks the flow
+// class reaches the real TUIC/QUIC/TLS/auth creation. The normal permit is
+// held and the gate is at its base limit; only a high-priority demand may use
+// the configured interactive reserve. The bulk arm in the neighboring test
+// establishes the control: bulk stays queued.
+func TestTUICAdmissionInteractiveReserveWhileNormalPermitHeld(t *testing.T) {
+	guard := resourceguard.NewGuard(resourceguard.Config{
+		Limit: 1, Queue: 4, Wait: 5 * time.Second, InteractiveReserve: 1,
+	}, func() resourceguard.Level { return resourceguard.LevelNormal })
+	handler := &carrierHandler{target: startCarrierEcho(t)}
+	port := startCarrierServer(t, handler)
+	outbound := newCouplingTUICOutbound(t, port, guard)
+	base := resourceguard.NewContext(context.Background(), guard)
+	held, err := guard.Acquire(base, resourceguard.ClassNormal)
+	require.NoError(t, err)
+
+	interactiveCtx, cancel := context.WithTimeout(
+		trafficclass.WithClass(context.Background(), trafficclass.ClassInteractive), 3*time.Second)
+	defer cancel()
+	conn, err := outbound.DialContext(interactiveCtx, N.NetworkTCP, M.ParseSocksaddr("echo.test:443"))
+	require.NoError(t, err,
+		"an interactive TUIC creation did not receive its flow class or could not use the interactive reserve")
+	defer conn.Close()
+	couplingTUICRoundTrip(t, conn, "interactive-reserve-authenticated")
+
+	stats := guard.Stats().Gate
+	require.EqualValues(t, 2, stats.Admitted, "held normal permit plus one interactive creation")
+	require.EqualValues(t, 1, stats.Released, "the creation permit returns after authentication; the held permit remains")
+	require.EqualValues(t, 1, stats.Inflight)
+	require.Zero(t, stats.Queued)
+	require.Zero(t, stats.Refused)
+	require.Zero(t, stats.TimedOut)
+	require.Zero(t, stats.Canceled)
+	held.Release()
+	require.Eventually(t, func() bool {
+		stats = guard.Stats().Gate
+		return stats.Inflight == 0 && stats.Released == 2 && stats.Waiters == 0
+	}, 3*time.Second, time.Millisecond)
+	require.EqualValues(t, 1, handler.streams.Load())
+}
