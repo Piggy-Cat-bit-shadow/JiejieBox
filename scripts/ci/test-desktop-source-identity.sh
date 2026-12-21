@@ -286,6 +286,29 @@ fi
 g "$CORE" checkout -q --detach "$CORE_SHA"
 g "$TOOLING" checkout -q --detach "$CORE_SHA"
 
+# --- approval evidence tags are not release tags -----------------------------
+#
+# The live failure: release-approval/v0.1.66 points at an ancestor of the candidate and sits
+# nearer than the last v0.1.65 release tag, so an unrestricted `git describe --tags` reports
+# release-approval/v0.1.66-5-g<SHA>. The audit's describe check must ignore it. Add an
+# approval tag at the candidate and prove both sides: unfiltered describe sees the approval,
+# the filtered audit still accepts the commit via the real v0.1.7 release tag; removing all
+# real release tags still refuses it (an approval tag cannot make a checkout auditable).
+g "$CORE" checkout -q --detach "$OTHER_SHA"
+g "$TOOLING" checkout -q --detach "$OTHER_SHA"
+g "$CORE" tag "release-approval/v0.1.7" "$OTHER_SHA"
+report "12e. the approval fixture is what unfiltered describe reports" 0 \
+  "describe=$(git -C "$CORE" describe --tags 2>/dev/null || true)"
+report_expect_pass "AUDIT: a nearer release-approval tag is ignored" \
+  chk --audit-only --core-sha "$OTHER_SHA" --tooling-sha "$OTHER_SHA"
+g "$CORE" tag -d "v0.1.7"
+report_expect_fail "AUDIT: an approval tag alone is not a release descendant" \
+  chk --audit-only --core-sha "$OTHER_SHA" --tooling-sha "$OTHER_SHA"
+g "$CORE" tag "v0.1.7" "$CORE_SHA"
+g "$CORE" tag -d "release-approval/v0.1.7"
+g "$CORE" checkout -q --detach "$CORE_SHA"
+g "$TOOLING" checkout -q --detach "$CORE_SHA"
+
 # --- the core checkout must be the named commit -----------------------------
 report_expect_fail "core HEAD is not core_sha" \
   chk --core-sha "$OTHER_SHA" --tooling-sha "$OTHER_SHA"

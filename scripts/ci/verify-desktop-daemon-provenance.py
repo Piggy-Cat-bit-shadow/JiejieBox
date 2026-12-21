@@ -84,6 +84,11 @@ REQUIRED_TAGS = [
     "tfogo_checklinkname0",
 ]
 
+# A release tag is the only kind of tag that can describe the release version. Approval
+# evidence tags (release-approval/v<version>) and legacy tooling-* tags may sit nearer than
+# the last release tag; unrestricted `git describe --tags` would report one of those instead.
+RELEASE_TAG_PATTERN = "v[0-9]*.[0-9]*.[0-9]*"
+
 MACHINE_NAMES = {
     0x014C: "i386",
     0x8664: "amd64",
@@ -286,7 +291,9 @@ def main():
     if arguments.candidate:
         record.append("release candidate: tag verification deferred to promotion")
     else:
-        described = run(["git", "-C", str(core), "describe", "--tags"]).strip()
+        described = run([
+            "git", "-C", str(core), "describe", "--tags", "--match", RELEASE_TAG_PATTERN
+        ]).strip()
         base_version = f"v{arguments.expect_version}"
         if base_version not in described:
             tag_matches = False
@@ -296,7 +303,8 @@ def main():
             tag_matches = remainder == "" or remainder.startswith("-")
         if not tag_matches:
             fail(
-                f"`git describe --tags` in {core} reports {described!r}, which does not descend "
+                f"`git describe --tags --match {RELEASE_TAG_PATTERN}` in {core} reports {described!r}, "
+                f"which does not descend "
                 f"from the {base_version} release tag",
                 [
                     "cmd/internal/build_boxdd stamps constant.Version from this value unless",

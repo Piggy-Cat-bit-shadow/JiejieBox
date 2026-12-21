@@ -256,7 +256,10 @@ jobs:
               echo "REQUESTED_SHA         = $CORE_SHA"
               echo "TOOLING_SHA           = $TOOLING_SHA"
               echo "DESKTOP_SUBMODULE_SHA = $(git -C core rev-parse HEAD:clients/desktop)"
-              echo "CORE_DESCRIBE         = $(git -C core describe --tags)"
+              # Only release tags can name the version. A release-approval/v<version> tag is
+              # evidence about a candidate, not a release, and may sit nearer than the last
+              # release tag; unrestricted describe would report it and fail gate 1.
+              echo "CORE_DESCRIBE         = $(git -C core describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*')"
               echo "VERSION_INJECTION     = SING_BOX_BUILD_VERSION=$CORE_VERSION (git describe cannot name the version here)"
             } | tee -a "$GITHUB_STEP_SUMMARY"
           fi

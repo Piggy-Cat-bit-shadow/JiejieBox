@@ -65,6 +65,11 @@ shallow=""
 audit_only=0
 candidate=0
 
+# `git describe` sees every tag, including release-approval/v<version> evidence tags (and
+# legacy tooling-* tags). Those tags are closer than the last real release tag and are not
+# versions. Restrict the version description to fork release tags, v<major>.<minor>.<patch>.
+release_tag_match='v[0-9]*.[0-9]*.[0-9]*'
+
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --core-dir)     [ "$#" -ge 2 ] || { echo "FAIL: --core-dir needs a value. $usage" >&2; exit 2; }; core_dir="$2"; shift 2 ;;
@@ -126,11 +131,11 @@ done
 # --- the core is the source of record ---------------------------------------
 head_sha="$(git -C "$core_dir" rev-parse HEAD)"
 echo "core HEAD:       $head_sha"
-echo "core describe:   $(git -C "$core_dir" describe --tags 2>/dev/null || echo '<no tag>')"
+echo "core describe:   $(git -C "$core_dir" describe --tags --match "$release_tag_match" 2>/dev/null || echo '<no tag>')"
 [ "$head_sha" = "$core_sha" ] || {
   echo "FAIL: core is at $head_sha, expected $core_sha" >&2; exit 1; }
 
-describe="$(git -C "$core_dir" describe --tags 2>/dev/null || true)"
+describe="$(git -C "$core_dir" describe --tags --match "$release_tag_match" 2>/dev/null || true)"
 # `git describe --tags` is what stamps the daemon, so on the RELEASE path it must name exactly
 # `v$version`: a candidate is built at the commit the tag names.
 #
@@ -181,7 +186,7 @@ elif [ "$audit_only" -eq 1 ]; then
   esac
 fi
 [ "$describe_ok" -eq 1 ] || {
-  echo "FAIL: the daemon version stamp derives from \`git describe --tags\`," >&2
+  echo "FAIL: the daemon version stamp derives from \`git describe --tags --match '$release_tag_match'\`," >&2
   echo "      which must be v$version in this checkout, but is '${describe:-<none>}'" >&2
   if [ "$audit_only" -eq 1 ]; then
     echo "      (audit mode accepts 'v$version-<n>-g<sha>', and a descendant of an OLDER" >&2
