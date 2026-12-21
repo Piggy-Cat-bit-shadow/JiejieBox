@@ -2926,12 +2926,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
       "branch": "main",
-      "tip": "616b6cc04f0a9cfce5af3808abadf3bfefc614e7",
-      "pin": "616b6cc04f0a",
+      "tip": "e70ba9003b001ca1197575bf0d23b71cfb34af66",
+      "pin": "e70ba9003b00",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-21",
-      "note": "2026-12-21 round28 independently reviewed PASS consume: sing-quic main tip 616b6cc04f0a, pin v0.7.2-0.20261220222508-616b6cc04f0a (Hysteria1 udpDefragger extended with explicit session/conn fragment and byte budgets, TTL 10s and active max 65535)."
+      "note": "2026-12-21 round41 independently reviewed PASS consume: sing-quic main tip e70ba9003b00, pin v0.7.2-0.20261221024453-e70ba9003b00 (TUIC/Hysteria2/Hysteria1 newOfferContext preserves triggering caller context values, binds shared dial lifetime to client ctx, waiter cancel/deadline isolated)."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/quic-go",
