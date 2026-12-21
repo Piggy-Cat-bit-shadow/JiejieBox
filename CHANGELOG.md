@@ -6,105 +6,123 @@
 
 ## [v0.1.66](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.66) — 2026-12-21
 
-本版是 P3-TUN 全仓深度审计后的正式消费版本。主仓 `v0.1.65^{}..v0.1.66^{}` 共 **761 个提交**
-（第一父链 399、合并 26），差异 **1142 文件 / +70867 −54891**；依赖清单为 **13 个 Go 模块 + 3 个
-客户端 + 嵌套 Dashboard 1822cfc**（均从 v0.1.66 tag 的 source-lock 核对）。完整逐项证据与边界见
-[版本页](KNOWLEDGE/releases/v0.1.66.md) 与 `KNOWLEDGE/modules/ci-release.md` 的 v0.1.66 发布事实。
+从 v0.1.65 到本版，主仓合入 **761 个提交**。本次新增 SSTP 客户端和服务端，扩展了分流规则、出站地址绑定和 TLS 分片选项。集中修复了 UDP 多目标转发、切网重连、订阅更新、关闭连接后资源滞留，以及多个协议在丢包、超时和长连接下的问题。
 
-### 路由、安全与用户可见修复
+### 升级前请检查配置
 
-- **逐数据报目的地 guard / FakeIP 回程归属**：UDP/packet 会话现在按每个数据报的实际目的地与实时
-  策略检查，不再只按会话首个目的地；同会话跨出站链按实际路线核对。FakeIP 维护 session 生命
-  周期内的永久 ownership（512 硬上限，满表拒新 endpoint；TTL 只约束 active reply window），
-  补齐 single-target fallback 交付前登记与 non-origin shown identity 禁用 fallback 的旁路
-  （`daaa0f6e2e`/`2830b4f8ca`/`af9c90269b`）。这阻止会话跨策略/私网地址绕过与 FakeIP 归属
-  被重新认领；见 `KNOWLEDGE/modules/packet-destination-guard.md`。
-- **MASQUE 默认来源授权收紧**：`ROUTE_ADVERTISEMENT` 不再单独拓宽源权限；默认只允许本会话
-  assigned 源，站点到站点流量需要显式 `source_grants`。同时修复 ADDRESS_REQUEST 唯一性/未分配
-  哨兵、握手/wildcard、Capsule 普通 2xx 分离、零长度 UDP。
-- **Mieru 旧 UDP 默认禁用**：`transport: "udp"|"both"` 及含 UDP 的 fallback 默认被拒绝；仅
-  两端都显式 `allow_insecure_legacy_udp: true` 才启用旧协议（旧协议有已知 nonce 复用风险，
-  不是安全 UDP）。使用旧 UDP 的既有配置升级后会被拒，请迁移 TCP 或显式接受风险。
-- **经典协议与依赖安全修**：Trojan fallback 前缀 oracle（`846187ef`）；sing-vmess 短读/VMess
-  AEAD 耗尽 fail-stop（`0fd6b495`）；sing-shadowsocks replayFilter（`22b76cd`）；
-  sing-shadowsocks2 四个出站修（`0683bfcb`）；AWG3.1 random trailers/hybrid 分类
-  （`20c14314`）；sing-quic TUIC/Hysteria 生命周期、0-RTT、分片预算及 context 传播修复。
-- **Naive / XHTTP / TrustTunnel**：Naive HTTP/2 options 进入 live server、masquerade GET/HEAD、
-  Cronet padding negotiation；TrustTunnel 修 H3 reset/ErrWouldBlock 误判、UDP payload 上限与
-  头部/空闲边界；XHTTP 修过期读、late body、上传轮换/确认、session 标识熵与零 padding。
+- **Mieru 用户请先检查传输方式。** 旧版 UDP 传输存在加密随机数重复使用的风险。本版入站和出站默认拒绝 `udp`、`both` 以及包含 UDP 的回退配置，沿用这些配置可能导致启动失败。建议两端改用 `"transport": "tcp"`，并移除 UDP 回退。确需临时兼容旧协议时，两端均需显式设置 `"allow_insecure_legacy_udp": true`，启用后仍有上述风险。此限制只针对 Mieru 隧道的传输方式。
+- **MASQUE 站点互联用户请补充授权。** 默认只允许客户端使用本会话分配的源地址。若要转发客户端背后的局域网，服务端需在 `source_grants` 中按认证用户名授权对应网段，客户端同时通告该网段。只有双方列出的范围才生效。
+- **使用 TLS 分片的配置可以逐步迁移。** 旧写法 `"fragment": true` 对应 `"fragment": "segment"`，`"record_fragment": true` 对应 `"fragment": "record"`。旧写法仍可读取，两个开关不能同时启用。路由动作中的对应字段为 `tls_fragment` 和 `tls_record_fragment`。
 
-### 稳定性、生命周期与资源
+### 新增协议与分流选项
 
-- **TUN/sing-tun**：A01–A10 与 B01–B08 覆盖关闭/重开、read pool、MTU、UserHandler DNS 身份、
-  UpdateOptions 事务回滚与同值重试、UDP 声明长度/短头安全、System/Mixed/GVisor 启停锁、
-  AutoRedirect DNS、Darwin AF_ROUTE 持久 socket 与 Linux owned implicit/policy route 恢复。
-  修复失败回滚误删并发外部路由/规则、重复 Start 丢监听者与端口等问题。
-- **QUIC/传输**：quic-go 池化帧早丢弃泄漏/重复归还、RESET 降级释放与终态错误；sing-quic 关闭后
-  queued datagram/defrag/readDeadline timer 不回落、>255 fragment 回绕；wireguard-go 阻塞 TUN
-  Read 前取旧 AWG layout 导致首批丢包、sticky-src 并发与 ReadBatch 部分读取；sing 零长度
-  UDP waiter、buffer 部分读写/引用计数/延迟释放与 SOCKS/HTTP/UoT/control 生命周期。
-- **Mieru/AnyTLS/sing**：PacketUnderlay close 顺序、迟到失败不误杀共享 sibling、ARQ seq 回绕、
-  primary early recovery probe、AnyTLS session/pending/FIN/StreamMap ABA、共享创建 deadline；
-  resourceguard held permits 改为 refcounted leases，TUIC/Hysteria2 首创建 gate 的 waiter
-  取消、cancel-handoff 与 shared offer context 已修复（sing-quic `e70ba9003b00` 被 `c67d5c4d03`
-  消费；main `dfc0484963`/`140b637105`）。Q05 跨代持续流、共享准入饱和与 H3/H2 fallback
-  测试在最终树重整合（`81ccb17a5d`/`f0531a746b`）。
-- **Cronet Go-only**：root/all 指向 `86ab484d435f`（main `0419d737`→build `782738344ee5`；
-  run `50700096671` success，go_only=true），29 个 native lib 保持五目标 42b76a07535c +
-  余 24 个 956013155a1e；没有重编 Chromium/native，旧 go tip 01801c0821fb 归档。Naive Go 修
-  f05d 随该 pin 被消费，不是 native 内容更新。
+- 新增 `sstp-client` 和 `sstp-server` 端点，以及 `sstp` DNS 服务器。客户端支持按需连接、用户名和密码认证或 EAP-TLS，服务端可配置隧道地址、用户、DNS 和通告路由。
+- 路由规则和 DNS 规则新增 `gateway_mac_address`。家里和公司的网络即使都使用 `192.168.1.1` 作为网关，也可以按网关 MAC 地址选用不同的出口和 DNS。
+- 出站及订阅节点的 `inet4_bind_address`、`inet6_bind_address` 支持 CIDR 前缀。接口地址会变化时，可以指定要匹配的网段，省去每次手动改写完整地址。
+- TLS ClientHello 新增 `disorder` 方式，可选择乱序发送 TCP 分段。普通 TCP 分段和 TLS 记录分片分别使用 `segment` 和 `record`。
 
-### 客户端
+### UDP 分流与 FakeIP
 
-- **Apple**：迁移到统一 VPN endpoint 状态/认证 API，移除旧 per-protocol OpenVPN/OpenConnect
-  API 依赖并同步 Hako UI（`7abb9e34c3`→客户端 `aaa52c0f6103`）；最终 1d022 的 Apple client
-  50778425650 与 macOS arm64 50778431939 产品 gates success（真机未验）。
-- **Android**：最终客户端 `3bf73ae12466`，`VERSION_NAME=0.1.66` / `VERSION_CODE=754`；包含
-  API3–6 兼容、generation-fenced VPN 状态订阅、CommandGeneration/StoreOwner/Groups 修复；绑定
-  16035a53 在 0.1.66 重建的双 ABI AAR（ARM64 run 50736503244 / x86_64 50736508155）。
-- **Desktop/Dashboard**：Dashboard `1822cfc4f591`（workflow-only 对齐 shared shell pin）由
-  Desktop `959c23c0cc3b` 消费，再被 root `29f992ee5e` 消费，nested pin 已记录在 source-lock；
-  Desktop 另修复 electron-builder 经 cross-spawn 调 NSIS shim 的引号错位，改为直接调用真实
-  `makensis.exe` 并传播子进程失败退出码（`4fa1fdef52`/`3f322056fd`/`15ba7327a661`）。最终
-  Windows Desktop product gates 50772446156（unsigned build/signed test/install lifecycle）与
-  50775887226/50775938189（runtime）success；本地 Dashboard lint/css/140 tests/build、Desktop
-  embedded typecheck/86 tests/build 通过。GitHub fork CI 自动 push/PR 未运行，本地命令不当作
-  远程 CI。
+- 修复同一个 UDP 会话访问多个目标时，后续数据包可能沿用首个目标放行结果的问题。SOCKS5、混合代理、透明代理、TUN、支持多目标的代理协议和 VPN 入口按每个数据包的实际目的地检查路由。
+- 域名解析出多个地址时逐个核对。只要其中一个地址应被拒绝或需要改走另一条出站链，本次转发就会被拒绝。仅用于匹配规则的地址不会被当成实际发送目标。
+- 切换选择器或订阅更新替换同名节点后，旧会话会重新检查实际出口。即使节点名称相同，旧连接也不能借用新节点的授权继续发包。
+- 修复 FakeIP 和真实 IP 指向同一服务器、不同端口时回包地址串用的问题。应用向 FakeIP 发出的请求，收到的响应仍显示对应的 FakeIP。两个不同目标落在同一个实际 IP 和端口、无法区分回包时，拒绝后来的冲突请求。
+- 每个会话最多记录 512 个实际端点。两分钟回复窗口到期后拒绝迟到的回包，原目标再次发包可以刷新窗口。满表后拒绝新增端点，避免旧回包被算到另一个目标名下。
 
-### 发布工程与验证（实际失败、整改与发布回读）
+### DNS、规则集与 HTTP 请求
 
-- **发布门禁失败与修复**：① SFA 首次发布尝试中 Android `VERSION_NAME=0.1.65/753` 与 kernel 0.1.66
-  不符，kernel-release `50748031571` 被取消；修复为 0.1.66/754 后重新审批。② Apple 旧 c36 的
-  per-protocol VPN API 与统一内核不匹配，ios/ios-selfsign/macos 失败；`7abb9e34c3`→Apple
-  `aaa52c0f6103` 与 macOS gate scripts/Mieru smoke 修复后通过同源产品 gates。③ Desktop NSIS
-  引号错位导致未生成安装器但 packaging 被误标成功直到 PE 审计拦下；`4fa1fdef52` 消费修复，
-  `3f322056fd` 记录锁。④ 审批 tag 干扰 release ancestry：`519a050155` 让 `git describe` 只匹配
-  正式 `vX.Y.Z`，忽略 `release-approval/*`，1d02244078 仅追加 pin-runs；final:10 `2f0db665`
-  获 WHOLE_TASK_APPROVED。
-- **最终 1d022 主 CI**：Verify 50772433606、Android libbox binding 50772433688、macOS native
-  UoT contract 50772492382、Maintenance ledger 50772499145、Release contract 50772433623、
-  Upstream merge guard 50772433518、Android Core ARM64 50772433661 均 success；pin-runs
-  覆盖 run 50770994041（same lock 3b43c2d1eb3c）。
-- **正式发布**：kernel-release run **50782264159** on 1d022 completed success；annotated tag
-  `v0.1.66`（object fced0a9816ad40e7441543ff93926f5421da440b）→ peeled
-  `1d022440784ca5c19917b4c08907950f2a0dd052`；GitHub Release published
-  **2026-12-21T11:14:32Z**，非 draft/非 prerelease，**11 项附件**：四平台命令行 tar.gz、Apple
-  libbox、iOS 自签未签名 IPA、Windows x64 安装器、两种 Android APK、版本 metadata 与
-  `SHA256SUMS`（1,035 B，sha256 e5fc9d565959…）。发布正文最初为空，发布说明另行整理。
+- 修复命中 DNS 负缓存时可能跳过响应检查的问题。复用串行 DNS 连接时校验响应编号和问题内容，避免上一次查询的迟到响应被下一次查询采用。
+- 修复切网或重置后旧查询覆盖新结果、订阅节点使用的独立域名解析器丢失，以及部分 TXT、MX 查询类型处理错误。
+- 修复 FakeIP 地址池耗尽后游标回绕可能把同一地址分给不同域名的问题。关闭地址库时正确保存分配进度，重置失败会报告错误。
+- 修复规则集连续刷新时较早的下载覆盖新版本、文件监听与关闭并发时重复加载，以及规则集关闭后仍触发重载的问题。
+- 修复跨主机重定向时重新附加原站凭据的问题。HTTP/2 直连失败或回退时及时关闭响应体，避免请求结束后仍占用连接。修正 HTTP 代理转发时对逐跳请求头和客户端来源地址的处理。
 
-### 证据与边界
+### 关闭连接、内存回收与订阅更新
 
-- **证据等级**：上文的失败→修复→通过链均为固定提交/运行证据；最终 CI/绑定/发布回读是
-  `VERIFIED_CI` 级，模块单测/loopback/作者或独立复核不是设备级。`F10` 真实 QUICHE
-  `quic_flow_controller.cc` fake-clock 单 TU harness 为 scoped PASS（new 28/28、old 26/26）；
-  完整 GN/GTEST/Chromium build 未跑，Windows Cronet 未重编，DF04 时序 anomaly 为 INCONCLUSIVE，
-  不能写成每轮首帧必达 49152。
-- **未验边界**：真机 iOS/Android、macOS native-TUN、arm64/Doze、物理 NIC/TUN 多目标、移动/
-  Wi-Fi 切换、外网 VPS/官方服务端全矩阵、长时/弱网/恶意 peer 压力均未在本版验证；不得把
-  Windows/WSL loopback、单元测试或 CI 替代这些。r1–r23 早期修复的知识回填见
-  `KNOWLEDGE/reports/p3-tun-integration-2026-12-21/09-r1-r23-early-coverage-appendix.md`
-  （是研究/修复/反例/消费矩阵，不是重跑物理验证）。
-- **下游发布面**：**Satelite v0.1.66 已公开发布并回读**：tag `6b87cffcba792963e0276502000a5c9c9ba5ccad` → client `67c3b9eebd68440786d213901420d86b13a48c14`；Release APK run 50788976756 success；Release `2026-12-21T11:39:02Z`，5 项附件，app_version 0.1.66 / app_version_code 78 / core_commit 1d022440… / signed-by-user。**iOS/macOS TestFlight 已上传**：preflight 50790918802 success；upload run **50791347628 completed/success**，两平台 marketing version `0.1.66`、build number **`202612211133`**（iOS SFI `2026-12-21T11:41:25Z`；macOS SFM `2026-12-21T11:48:11Z`）。日志显示 Upload succeeded、signed archive verified；按 §16.1 仅**上传层**已验，**Apple-side processing / TestFlight 内部测试组可用性未确认**。
+- 修复点击「关闭全部」后，部分转发任务尚未交还缓冲区，导致第一轮回收错过这批内存的问题。任务实际退出后可补做一次回收。连续点击、空闲回收和内存压力同时发生时，分别跟踪每次操作尚未归还的资源。
+- 修复回收完成后操作记录长期累积的问题。仍有任务等待处理时保留记录，最后一项任务结束后清理，服务停止时一并释放。
+- 修复多次更新订阅后，同名节点的多个旧版本一直留在内存中的问题。只有真正缓存旧节点的组件和正在使用它的连接会保留引用，最后一个使用者退出后释放。空闲节点回收后，下次使用时可以重新建立连接。
+- 修复多个请求共用一次建连时，首个请求取消导致后台任务提前归还并发名额的问题。后台建连实际结束后才释放名额，其他等待者可以独立取消或超时，交互请求仍可使用预留名额。
+- 修复停止服务与启动、重载同时发生时可能卡住或丢失清理错误的问题。新配置启动失败并恢复上一次可用配置时，保留原始失败原因。旧实例清理失败也会单独记录。
+- 修复重载后旧订阅迟到的数据重新出现在连接列表中的问题。控制连接断开或页面关闭后，旧回调不会清空新会话的状态，也不会再把旧连接加回来。
+
+### TUN、透明代理与系统路由
+
+- 修复更新隧道地址、路由或策略规则中途失败后，界面配置与系统实际状态不一致的问题。失败时按相反顺序撤销已执行的修改，使用相同配置重试也能继续生效。
+- Linux 修复移除地址时内核连带删除直连路由、回滚漏恢复无网关策略路由的问题。多个 VPN 共用规则优先级时，关闭一个实例会保留其他实例的规则和并发新增的路由。
+- Windows 修复地址或路由设置失败后提前记住新配置的问题。macOS 修复替换已有路由失败时丢失原路由的问题，恢复时保留链路层网关信息。路由监控读取出错后会重新打开监听并通知网络变化。
+- 修复自动重定向从 nftables 回退到 iptables 后，已经创建的处理器仍按旧方式处理 IPv6 DNS 的问题。清理重定向规则时保留外部规则。显式指定 DNS 模式时，即使关闭自动路由，客户端也能取得 DNS 服务器信息。
+- 修复重复启动网络栈造成监听器和 UDP 会话表重复创建、启动失败遗留后台任务、关闭后仍可启动或接收新任务的问题。
+- 修复 IPv4、IPv6 的 UDP 头过短时可能崩溃、报文末尾填充被当作正文转发的问题。零长度 UDP 数据报可以正常转发，避免被误判为连接已关闭。
+- Go 网络栈修复重叠 IP 分片错误重组、未完成分片长期占用内存、多队列处理新 TCP 连接时归属错乱，以及接收窗口耗尽时确认包和关闭信号处理异常的问题。
+
+### MASQUE 与 TrustTunnel
+
+- **MASQUE** 修复客户端通告大网段后可能冒用其他用户地址或服务端网关的问题。地址被撤回、会话断开或用户重新连接后，路由和回包查找同步更新，旧会话不能继续发包。
+- 修复 CONNECT-IP 握手成功后一直等不到有效地址、连接却长期占用资源的问题。默认等待 15 秒，超时后清理并重试。地址被撤回时先暂停转发，重新配置成功后再恢复。
+- 修正 CONNECT-IP 路径中通配符的编码、地址请求编号重复、部分合法成功响应被拒绝，以及对端未启用 Capsule 时的兼容问题。HTTP/3 无法承载实际数据报时可回退到 HTTP/2，切网前的迟到错误不会影响新连接。
+- **TrustTunnel** 修复 HTTP/3 握手成功、实际 CONNECT 却无响应时，原本可用的 HTTP/2 连接被提前关闭的问题。现在先保留旧连接，用实际请求确认新通道可用。目标站点单独返回错误时，也不会轻易停用整条通道。
+- 修复 HTTP/3 单条流被重置后服务端仍在等待的问题，区分暂时无数据、正常半关闭和流重置。单条流退出时，同一连接上的其他流可以继续使用。
+- 按应用名称实际占用的字节数计算 UDP 负载上限。超长数据报在本地直接报错，避免对端解析错位后连正常的小包也无法收发。代理认证失败与目标访问被拒绝也会分别处理。
+
+### NaiveProxy、Cronet 与 XHTTP
+
+- **NaiveProxy** 修复部分 HTTP/2 连接未应用自定义并发数和流量窗口的问题。伪装站点按配置响应 GET、HEAD 请求，未配置时返回 404。
+- 修复连接普通 HTTP/2 代理时，对端没有协商填充，客户端仍按填充格式等待数据而超时的问题。双方协商成功时继续使用填充。
+- **Cronet** 修复预请求路径以双斜杠开头时可能偏离原站点的问题。自定义拨号增加排队上限，普通连接与本地 DNS 分开排队，避免大量慢连接把解析请求一起堵住。
+- 修复拨号尚未返回时关闭客户端可能长时间卡住、迟到的拨号结果误交给新实例，以及错误日志回调中关闭客户端可能导致进程退出的问题。
+- 修复请求取消后仍可能写入调用方缓冲区、重定向被拒绝后返回结果又被取消覆盖、请求结束后回调对象未释放的问题。TCP DNS 对端断开后及时取消正在进行的解析。
+- 改进 QUIC 半关闭处理，对端结束响应后客户端仍可继续上传，调整慢速读取和多流并发时的接收窗口补充逻辑，减少单条慢流挤占其他流可用窗口的情况。
+- **XHTTP** 修复读取已经超时、下载响应稍后到达时仍可能读到数据或一直等待的问题。上传被拒绝或中断后，关联的下载也会及时结束并返回错误。
+- 修复 `packet-up` 长连接超过 `h_max_request_times` 或 `h_max_reusable_secs` 后仍不断复用原连接的问题。新请求按限制轮换，已发出的请求可继续读完响应。
+- 会话标识改用安全随机数，自定义 `session_table` 会检查重复字符。与 Xray 对齐，`x_padding_bytes` 填 `0` 或 `0-0` 时使用默认的 100–1000 字节范围，修复部分服务端返回 400 的问题。
+
+### Hysteria、TUIC 与 QUIC
+
+- 修复 Hysteria、Hysteria2 和 TUIC 在乱序、重复或缺失分片时持续占用内存的问题。单个 UDP 会话和整条 QUIC 连接分别限制重组占用，未完成的分片超时主动清理，关闭连接时同步清空队列和定时器。
+- 修复 TUIC 后续分片先于首片到达时无法完成重组，以及超大报文分片数量超过 255 后回绕的问题。连接退出时，迟到的清理操作不会误删复用同一编号的新会话。
+- 修复 TUIC 启用 0-RTT 后过早执行认证、Hysteria2 在认证拒绝前提前放行，以及更新用户列表时并发读取异常的问题。
+- 修复 TCP 一端发送完毕后另一端仍有数据要回传时，整条流提前关闭的问题。TUIC 和 Hysteria2 并发拨号时，排队中的请求现在可以单独取消，无需一直等待其他请求建连。
+- 修复 HTTP/3 连接池清理旧连接时误删同地址新连接、关闭后的网络路径仍被探测，以及 QUIC 流重置、取消读取和丢弃乱序数据时缓冲区遗漏释放或重复归还的问题。
+
+### VMess、VLESS、Trojan 与 Shadowsocks
+
+- **VMess / VLESS** 修复 Vision 数据头分多次到达时误判、短数据在连接结束时丢失，以及最后一批数据和 EOF 同时返回时尾部被截断的问题。
+- **VMess** 修复分段读取请求头时握手失败的问题。AEAD 分块计数达到 65,536 次后停止继续使用该组密钥和计数器，避免回绕重复使用。超长单连接可能需要重新建立，具体传输量取决于每块大小。
+- **Trojan** 修复认证字段跨多个 TCP 包到达时被过早判为无效的问题，避免根据密码前缀是否匹配表现出不同的等待行为。修复握手失败后底层连接未及时关闭的问题。
+- **Shadowsocks 2022** 修复未通过认证的数据提前占用防重放记录，导致后续合法请求被拒绝的问题。修正 UDP 首次接收后短时间内错误接受另一服务端会话的情况。
+- **Shadowsocks 出站** 修复部分旧加密方式直接改写调用方发送缓冲区、不同写入入口并发时数据顺序错乱，以及读取首个响应头后缓冲区未归还的问题。
+
+### WireGuard、Mieru 与其他代理协议
+
+- **WireGuard / AmneziaWG** 修复运行中切换混淆参数后首批数据包丢失、批量发送部分成功后重复发送，以及批量接收末尾报错时连同前面有效数据一起丢弃的问题。
+- 修复 AWG 3.1 追加随机尾部后，普通握手恰好达到混合握手长度时被误判的问题。发送被阻塞时，关闭连接和更新网络接口也不必一直等待发送锁。
+- **Mieru** 修复单次拨号超时后跳过备用线路、首选线路恢复后迟迟未切回，以及长时间运行后序号回绕导致收包判断异常的问题。修正重传退避和往返时延估算。
+- **AnyTLS** 修复写入超时不生效、读写期限相互影响、空闲回收误关正在创建的数据流，以及旧流迟到的关闭消息影响新流的问题。禁用复用后，已在传输的其他流可以继续完成。
+- **SOCKS / UoT** 修复空闲预连接未及时清理和补充、取消认证后仍长时间等待、UDP 关联结束后连接未释放的问题。收到超长报文或读取缓冲区不足时，正确处理剩余数据，避免下一包从错误的位置开始解析。
+- **SSH、OpenConnect、OpenVPN** 修复 SSH 通道关闭后连接计数未归还、OpenConnect 判断流量时可能崩溃，以及 OpenVPN 经 UDP 访问域名目标时地址信息丢失的问题。
+- **TLS / ECH** 修复握手需要重新选择密钥交换参数时内外两层请求使用不同参数的问题。清理不存在的 TLS 会话缓存项时，也不会再误删仍可用的会话。
+
+### Android、iOS 与 macOS 客户端
+
+- Android 和 Apple 客户端统一显示 VPN 端点状态及认证请求。OpenVPN、OpenConnect 的登录表单、验证码、浏览器认证和错误提示按对应端点处理，区分当前错误与上次失败记录。
+- Android 兼容旧版控制接口。只配置 OpenVPN 或只配置 OpenConnect 时，另一个协议没有端点也能正常订阅。修复旧服务已连接却不显示隧道信息、认证失败时无法读取错误消息的问题。
+- 修复快速退出再进入 VPN 页面时，旧页面迟到的连接或错误回调覆盖当前页面的问题。连接列表、代理分组在服务重启或控制连接断开后重新同步。
+- 修复 Android 和 Apple 客户端使用 Taildrop 发送文件时，取消或服务端报错恰好发生在任务登记期间，导致任务状态不更新、首条错误被覆盖的问题。
+
+### Windows 桌面端与 Web 面板
+
+- 修复切换控制目标、断开后重新连接时，面板仍显示上一次选择或遗漏后续状态更新的问题。桌面端内置面板与独立网页共用对应版本的界面组件。
+- 修复 Windows 安装包生成时命令行引号解析错误，导致打包流程结束却没有生成安装程序的问题。打包失败现在会直接报告失败。本版已完成 x64 安装、覆盖安装、卸载、系统服务及与官方客户端并存检查。
+
+### 下载与升级
+
+- **Android** 提供 [ARM64](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/download/v0.1.66/JiejieBox-0.1.66-arm64-v8a.apk) 和 [x86_64](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/download/v0.1.66/JiejieBox-0.1.66-x86_64.apk) 签名 APK，版本号 0.1.66，构建号 754。[Satelite 同版下载](https://github.com/Piggy-Cat-bit-shadow/satelite-one/releases/tag/v0.1.66)（构建号 78）。
+- **Windows** 提供 [x64 桌面安装程序](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/download/v0.1.66/Jiejiebox-v0.1.66-windows-x64.exe)。只需要命令行内核的用户可下载对应平台的压缩包。
+- **Apple** 提供 [iOS 自签用未签名 IPA](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/download/v0.1.66/jiejie-ios-selfsign-unsigned-0.1.66.ipa) 和 Apple Libbox。iOS、macOS 已上传 TestFlight，测试组可用性待确认。本版附件中的 macOS ARM64 压缩包为命令行内核。
+- 本版同时提供 Android ARM64、Linux AMD64、macOS ARM64 和 Windows AMD64 内核。下载后可对照 [SHA256SUMS](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/download/v0.1.66/SHA256SUMS) 校验文件。
+
+[本版下载](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.66) · [扩展配置](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/v0.1.66/docs/FORK-CONFIGURATION.md) · [版本知识页](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/blob/testing/KNOWLEDGE/releases/v0.1.66.md) · [完整代码差异](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/compare/v0.1.65...v0.1.66)
 
 ## [v0.1.65](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.65) — 2026-12-16
 
