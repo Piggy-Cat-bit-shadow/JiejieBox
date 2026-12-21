@@ -196,8 +196,8 @@ func admitSessionFor(guard *resourceguard.Guard, key string) func(context.Contex
 		return nil
 	}
 	return func(ctx context.Context) (context.Context, func(error), error) {
-		if resourceguard.HasHeldPermit(ctx) {
-			return ctx, nil, nil
+		if leaseCtx, release, retained := resourceguard.RetainPermitLease(ctx); retained {
+			return leaseCtx, func(error) { release() }, nil
 		}
 		class := resourceguard.ClassNormal
 		if flowClass, loaded := trafficclass.ClassFromContext(ctx); loaded && flowClass.IsHighPriority() {
@@ -207,13 +207,14 @@ func admitSessionFor(guard *resourceguard.Guard, key string) func(context.Contex
 		if err != nil {
 			return nil, nil, err
 		}
+		leaseCtx, releaseLease := resourceguard.WithPermitLease(ctx, permit)
 		// Start the creation clock after the permit: time spent queueing at the gate is this
 		// process's backpressure, and charging it to the far side keeps the fast-fail rate limit
 		// disarmed while the gate is saturated.
 		started := time.Now()
-		return resourceguard.WithHeldPermit(ctx), func(dialErr error) {
+		return leaseCtx, func(dialErr error) {
 			guard.ObserveOutcomeFor(key, started, dialErr)
-			permit.Release()
+			releaseLease()
 		}, nil
 	}
 }

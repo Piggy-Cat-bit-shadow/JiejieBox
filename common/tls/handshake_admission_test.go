@@ -42,17 +42,23 @@ func TestHandshakeWithAdmissionSkipsAMarkedDial(t *testing.T) {
 	// AnyTLS admits at its own seam and marks the context. The TLS layer must not charge the same
 	// handshake again, or the effective limit halves and one dial queues twice.
 	guard := newAdmissionGuard(t, resourceguard.LevelNormal)
-	ctx := resourceguard.WithHeldPermit(resourceguard.NewContext(context.Background(), guard))
+	ctx := resourceguard.NewContext(context.Background(), guard)
+	permit, err := guard.Acquire(ctx, resourceguard.ClassNormal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaseCtx, release := resourceguard.WithPermitLease(ctx, permit)
+	defer release()
 	var dialed bool
-	_, err := handshakeWithAdmission(ctx, func(context.Context) (Conn, error) {
+	_, err = handshakeWithAdmission(leaseCtx, func(context.Context) (Conn, error) {
 		dialed = true
 		return nil, errors.New("handshake refused")
 	})
 	if err == nil || !dialed {
 		t.Fatalf("dialed %v, err %v", dialed, err)
 	}
-	if stats := guard.Stats(); stats.Gate.Requested != 0 {
-		t.Fatalf("a marked dial asked the gate for a permit: %+v", stats.Gate)
+	if stats := guard.Stats(); stats.Gate.Requested != 1 {
+		t.Fatalf("the outer acquisition plus one retained dial must ask the gate once: %+v", stats.Gate)
 	}
 }
 

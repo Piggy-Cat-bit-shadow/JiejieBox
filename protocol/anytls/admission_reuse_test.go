@@ -226,7 +226,8 @@ func TestNestedCreationDoesNotAskTheGateAgain(t *testing.T) {
 	hook := admitSessionCreation(guard, "nested")
 	require.NotNil(t, hook)
 	ran := false
-	require.NoError(t, hook(resourceguard.WithHeldPermit(ctx), func(context.Context) error {
+	leaseCtx, releaseLease := resourceguard.WithPermitLease(ctx, held)
+	require.NoError(t, hook(leaseCtx, func(context.Context) error {
 		ran = true
 		return nil
 	}))
@@ -234,7 +235,7 @@ func TestNestedCreationDoesNotAskTheGateAgain(t *testing.T) {
 	require.Equal(t, before, guard.Stats().Gate.Requested,
 		"a nested creation asked the gate again instead of reusing the held permit")
 	require.Equal(t, 1, guard.Stats().Gate.Inflight)
-	held.Release()
+	releaseLease()
 }
 
 // TestFailedCreationReleasesThePermit keeps the budget honest across the new seam.

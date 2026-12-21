@@ -72,7 +72,8 @@ func handshakeLikeOuter(ctx context.Context, guard *resourceguard.Guard, dial fu
 	if err != nil {
 		return nil, err
 	}
-	defer permit.Release()
-	err = dial(resourceguard.WithHeldPermit(ctx))
+	leaseCtx, release := resourceguard.WithPermitLease(ctx, permit)
+	defer release()
+	err = dial(leaseCtx)
 	return nil, err
 }

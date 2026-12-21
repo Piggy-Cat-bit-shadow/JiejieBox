@@ -31,8 +31,12 @@ import (
 //
 // A nil guard admits everything, which is what every platform without a process budget gets.
 func (g *Guard) AdmitCreation(ctx context.Context, key string, create func(context.Context) error) error {
-	if g == nil || HasHeldPermit(ctx) {
+	if g == nil {
 		return create(ctx)
+	}
+	if leaseCtx, release, retained := RetainPermitLease(ctx); retained {
+		defer release()
+		return create(leaseCtx)
 	}
 	class := ClassNormal
 	if flowClass, loaded := trafficclass.ClassFromContext(ctx); loaded && flowClass.IsHighPriority() {
@@ -42,9 +46,10 @@ func (g *Guard) AdmitCreation(ctx context.Context, key string, create func(conte
 	if err != nil {
 		return err
 	}
-	defer permit.Release()
+	leaseCtx, releaseLease := WithPermitLease(ctx, permit)
+	defer releaseLease()
 	started := time.Now()
-	createErr := create(WithHeldPermit(ctx))
+	createErr := create(leaseCtx)
 	g.ObserveOutcomeFor(key, started, createErr)
 	return createErr
 }

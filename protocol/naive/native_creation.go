@@ -271,10 +271,11 @@ func (d *nativeCreationDialer) admit(ctx context.Context) (context.Context, func
 	// One logical dial holds one permit however many seams it crosses. The Cronet callback is
 	// reached from engine code, so a flow's own context is not available here; what can happen is a
 	// dialer chain that re-enters this seam (a detour through another Naive outbound), which must
-	// not queue behind a permit its own cohort already holds. See resourceguard.HasHeldPermit.
-	if resourceguard.HasHeldPermit(ctx) {
+	// not queue behind a permit its own cohort already holds. Retain the actual permit lease; an
+	// expired lease copied into a background dial fails retain and acquires a fresh permit.
+	if leaseCtx, release, retained := resourceguard.RetainPermitLease(ctx); retained {
 		d.ledger.startCreation()
-		return ctx, func() {}, nil
+		return leaseCtx, release, nil
 	}
 	admitCtx, cancel := context.WithTimeout(ctx, d.admissionWait)
 	permit, err := d.guard.AcquireFor(admitCtx, resourceguard.ClassNormal, d.failKey)
@@ -284,7 +285,8 @@ func (d *nativeCreationDialer) admit(ctx context.Context) (context.Context, func
 		return nil, func() {}, E.Cause(err, "naive native creation admission")
 	}
 	d.ledger.startCreation()
-	return resourceguard.WithHeldPermit(ctx), func() { permit.Release() }, nil
+	leaseCtx, release := resourceguard.WithPermitLease(ctx, permit)
+	return leaseCtx, release, nil
 }
 
 // recordAdmission keeps the admission outcomes apart from dial failures. None of them is evidence

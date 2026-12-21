@@ -74,13 +74,15 @@ func TestAdmitSessionSkipsAHeldPermit(t *testing.T) {
 	guard := normalGuard(1, 0)
 	permit, err := guard.Acquire(context.Background(), resourceguard.ClassNormal)
 	require.NoError(t, err)
-	defer permit.Release()
+	leaseCtx, releaseLease := resourceguard.WithPermitLease(context.Background(), permit)
+	defer releaseLease()
 	admit := admitSession(guard)
-	ctx := resourceguard.WithHeldPermit(context.Background())
-	admitted, finish, err := admit(ctx)
+	admitted, finish, err := admit(leaseCtx)
 	require.NoError(t, err)
-	require.Nil(t, finish, "a skipped admission owns no permit to release")
-	require.Equal(t, ctx, admitted)
+	require.NotNil(t, finish, "a retained nested admission owns one lease reference to release")
+	require.Equal(t, leaseCtx, admitted)
+	finish(nil)
+	require.True(t, resourceguard.HasHeldPermit(admitted), "releasing the nested reference must not release the outer lease")
 }
 
 // TestAdmitSessionUsesTheInteractiveClass pins that a high-priority flow may

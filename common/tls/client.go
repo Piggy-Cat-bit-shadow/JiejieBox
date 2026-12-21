@@ -211,8 +211,9 @@ func handshakeWithAdmission(ctx context.Context, dial func(ctx context.Context) 
 // the first handshake of another. The empty key keeps the original process-global behaviour for
 // callers that do not name a destination.
 func handshakeWithAdmissionFor(ctx context.Context, key string, dial func(ctx context.Context) (Conn, error)) (Conn, error) {
-	if resourceguard.HasHeldPermit(ctx) {
-		return dial(ctx)
+	if leaseCtx, release, retained := resourceguard.RetainPermitLease(ctx); retained {
+		defer release()
+		return dial(leaseCtx)
 	}
 	// The class travels in the context (route/conn.go attaches it at the dial site). A flow a person
 	// is waiting on may use the interactive reserve, exactly as the AnyTLS seam allows; without this
@@ -226,7 +227,8 @@ func handshakeWithAdmissionFor(ctx context.Context, key string, dial func(ctx co
 	if err != nil {
 		return nil, err
 	}
-	defer permit.Release()
+	leaseCtx, releaseLease := resourceguard.WithPermitLease(ctx, permit)
+	defer releaseLease()
 	// The clock starts after the permit, not before it: queueing at the gate is this process's own
 	// backpressure, and counting it as creation time would hide a genuinely fast failure behind a
 	// wait the far side never caused. With the clock outside, a queued refusal looked slower than
@@ -238,7 +240,7 @@ func handshakeWithAdmissionFor(ctx context.Context, key string, dial func(ctx co
 	// Without the marker the outer would hold the only slot while waiting for the inner, and the
 	// inner would wait for the outer to finish - a stall that ends in a queue timeout with
 	// nothing wrong on the network. One logical dial may hold at most one handshake permit.
-	conn, dialErr := dial(resourceguard.WithHeldPermit(ctx))
+	conn, dialErr := dial(leaseCtx)
 	resourceguard.FromContext(ctx).ObserveOutcomeFor(key, started, dialErr)
 	return conn, dialErr
 }

@@ -269,12 +269,16 @@ func TestHeldPermitIsNotAdmittedTwice(t *testing.T) {
 	guard := testGuard(t, creationConfig(4, 4, time.Second))
 	dialer := newNativeCreationDialer(parent, guard, "proxy.example:443")
 
-	ctx := resourceguard.WithHeldPermit(context.Background())
+	permit, err := guard.Acquire(context.Background(), resourceguard.ClassNormal)
+	require.NoError(t, err)
+	ctx, release := resourceguard.WithPermitLease(context.Background(), permit)
+	defer release()
 	conn, err := dialer.DialContext(ctx, N.NetworkTCP, M.Socksaddr{})
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
 
-	require.Equal(t, uint64(0), guard.Stats().Gate.Requested, "a held permit must not ask the gate again")
+	require.Equal(t, uint64(1), guard.Stats().Gate.Requested, "the outer permit is the one request; the nested dial must not ask again")
+	require.Equal(t, 1, guard.Stats().Gate.Inflight, "the outer lease must keep its permit until it is released")
 	require.Equal(t, uint64(1), dialer.ledger.stats().Created)
 }
 

@@ -82,15 +82,19 @@ func newServerDialer(outboundDialer N.Dialer, server string, guard *resourceguar
 //
 // The marker is set only on the context of a dial this adapter admitted, so an
 // outer seam that already admitted the logical dial cannot be charged twice.
-func (d *serverDialer) admit(ctx context.Context) (release func(), held bool, err error) {
-	if d.guard == nil || resourceguard.HasHeldPermit(ctx) {
-		return func() {}, false, nil
+func (d *serverDialer) admit(ctx context.Context) (dialCtx context.Context, release func(), err error) {
+	if d.guard == nil {
+		return ctx, func() {}, nil
+	}
+	if leaseCtx, release, retained := resourceguard.RetainPermitLease(ctx); retained {
+		return leaseCtx, release, nil
 	}
 	permit, permitErr := d.guard.AcquireFor(ctx, resourceguard.ClassNormal, d.server.String())
 	if permitErr != nil {
-		return nil, false, permitErr
+		return nil, nil, permitErr
 	}
-	return permit.Release, true, nil
+	leaseCtx, release := resourceguard.WithPermitLease(ctx, permit)
+	return leaseCtx, release, nil
 }
 
 func (d *serverDialer) DialContext(ctx context.Context, network string, address string) (net.Conn, error) {
@@ -98,7 +102,7 @@ func (d *serverDialer) DialContext(ctx context.Context, network string, address 
 	if !destination.IsValid() {
 		return nil, fmt.Errorf("mieru: invalid server address %q", address)
 	}
-	release, held, err := d.admit(ctx)
+	dialCtx, release, err := d.admit(ctx)
 	if err != nil {
 		// Record the typed admission error for the fallback classifier: the SDK flattens underlay
 		// errors into text, and this ledger is the only place the type survives. Without it a local
@@ -111,10 +115,6 @@ func (d *serverDialer) DialContext(ctx context.Context, network string, address 
 	// The creation clock starts after admission: queue time is our own backpressure and must not
 	// be charged to the far side by the fast-fail rate limit.
 	started := time.Now()
-	dialCtx := ctx
-	if held {
-		dialCtx = resourceguard.WithHeldPermit(ctx)
-	}
 	conn, dialErr := d.dialer.DialContext(dialCtx, network, destination)
 	d.guard.ObserveOutcomeFor(d.server.String(), started, dialErr)
 	observeSocketDial(ctx, dialErr)
@@ -140,16 +140,12 @@ func (d *serverDialer) ListenPacket(ctx context.Context, network string, laddr s
 	destination := d.server
 	destination.Port = expected.Port
 	started := time.Now()
-	release, held, err := d.admit(ctx)
+	dialCtx, release, err := d.admit(ctx)
 	if err != nil {
 		observeSocketDial(ctx, err)
 		return nil, err
 	}
 	defer release()
-	dialCtx := ctx
-	if held {
-		dialCtx = resourceguard.WithHeldPermit(ctx)
-	}
 	conn, dialErr := d.dialer.DialContext(dialCtx, N.NetworkUDP, destination)
 	d.guard.ObserveOutcomeFor(d.server.String(), started, dialErr)
 	if dialErr != nil {

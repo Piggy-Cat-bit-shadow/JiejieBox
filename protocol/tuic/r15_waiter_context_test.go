@@ -210,9 +210,10 @@ func TestR15TUICWithHeldPermitSkipsCreationAdmission(t *testing.T) {
 	base := resourceguard.NewContext(context.Background(), guard)
 	held, err := guard.Acquire(base, resourceguard.ClassNormal)
 	require.NoError(t, err)
-	defer held.Release()
 
-	ctx, cancel := context.WithTimeout(resourceguard.WithHeldPermit(context.Background()), 800*time.Millisecond)
+	leaseCtx, releaseLease := resourceguard.WithPermitLease(base, held)
+	defer releaseLease()
+	ctx, cancel := context.WithTimeout(leaseCtx, 800*time.Millisecond)
 	defer cancel()
 	conn, err := outbound.DialContext(ctx, N.NetworkTCP, M.ParseSocksaddr("echo.test:443"))
 	require.NoError(t, err, "held-permit marker lost before TUIC creation admission; stats=%+v", guard.Stats())

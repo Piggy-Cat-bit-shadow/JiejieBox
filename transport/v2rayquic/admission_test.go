@@ -107,7 +107,7 @@ func (d *countingDial) lastContext() context.Context {
 }
 
 // saturatedGuard returns a guard whose only slot is already held, plus the release for it.
-func saturatedGuard(t *testing.T) (*resourceguard.Guard, func()) {
+func saturatedGuard(t *testing.T) (*resourceguard.Guard, *resourceguard.Permit) {
 	t.Helper()
 	guard := resourceguard.NewGuard(resourceguard.Config{
 		Limit: 1,
@@ -116,7 +116,7 @@ func saturatedGuard(t *testing.T) (*resourceguard.Guard, func()) {
 	}, nil)
 	held, err := guard.Acquire(context.Background(), resourceguard.ClassNormal)
 	require.NoError(t, err)
-	return guard, held.Release
+	return guard, held
 }
 
 // TestSaturatedAdmissionRefusesTheSharedCreation is the regression.
@@ -124,8 +124,8 @@ func saturatedGuard(t *testing.T) (*resourceguard.Guard, func()) {
 // RED before the fix: with the single slot held, the offer still ran the constructor, because nothing
 // asked for permission. GREEN: the refusal reaches the waiter and no QUIC construction happens.
 func TestSaturatedAdmissionRefusesTheSharedCreation(t *testing.T) {
-	guard, release := saturatedGuard(t)
-	defer release()
+	guard, held := saturatedGuard(t)
+	defer held.Release()
 
 	dial := &countingDial{}
 	client := admittedTestClient(t, guard, dial.dial)
@@ -192,17 +192,19 @@ func TestTheSharedCreationSeesTheTriggeringFlowClass(t *testing.T) {
 // It passes on the pre-fix base too, because no admission existed at all; it is here so the fix
 // cannot be written as an unconditional acquisition.
 func TestAnAlreadyAdmittedDialIsNotChargedTwice(t *testing.T) {
-	guard, release := saturatedGuard(t)
-	defer release()
+	guard, held := saturatedGuard(t)
+	defer held.Release()
 
 	dial := &countingDial{}
 	conn, _ := fakeConnection()
 	dial.conn = conn
 	client := admittedTestClient(t, guard, dial.dial)
 
-	heldCtx := resourceguard.WithHeldPermit(context.Background())
-	created, err := client.offer(heldCtx)
+	leaseCtx, releaseLease := resourceguard.WithPermitLease(context.Background(), held)
+	defer releaseLease()
+	created, err := client.offer(leaseCtx)
 	require.NoError(t, err, "a dial that already holds a permit must not block on the gate it already holds")
 	require.Same(t, conn, created)
 	require.Equal(t, 1, dial.callCount())
+	require.Equal(t, 1, guard.Stats().Gate.Inflight, "the nested shared creation must retain the outer permit, not release it")
 }
