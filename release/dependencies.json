@@ -160,7 +160,7 @@
       "slug": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
       "branch": "main",
       "policy": "report",
-      "note": "Windows client and installer. `report` policy: a pin behind the branch tip is recorded, never fatal. Audited 2026-12-03: cbd27f7 is 5 commits behind 7b682595 (4 upstream + 1 fork merge), but the net tree delta is 6 Linux packaging files (deb/rpm/pacman packageName, the linux-after-* scripts, metainfo); version.json is unchanged at the tip and the nested dashboard gitlink (63a68d8) is identical on both sides. Not consumed: the only shipped desktop artifact is the Windows installer, which this delta does not change."
+      "note": "Windows client and installer. `report` policy: a pin behind the branch tip is recorded, never fatal. 2026-12-21 r25 dashboard alignment consumes 959c23c0cc3b (parent 55e2f960): only the nested dashboard gitlink moves 3b6d4eea -> 1822cfc4f591, whose workflow-only change aligns standalone CI/deploy SHELL_SHA to 55e2f960. Local Dashboard CI (140 tests) and embedded Desktop typecheck/86 tests/build passed; Electron runtime not verified."
     }
   ],
   "nested": [
@@ -170,7 +170,7 @@
       "slug": "Piggy-Cat-bit-shadow/sing-box-dashboard",
       "branch": "main",
       "policy": "report",
-      "note": "The web UI embedded in the Desktop client. Its pin lives in the Desktop repository, so a lag is reported here and fixed there first."
+      "note": "The web UI embedded in the Desktop client. Its pin lives in the Desktop repository, so a lag is reported here and fixed there first. 2026-12-21 r25: 1822cfc4f591b81861cf85c1504de882c919b0f is recorded in Desktop 959c23c0cc3b and in source-lock nested.pinned; the workflow-only commit aligns standalone CI/deploy shared shell pin 55e2f960."
     }
   ],
   "upstream_mirrors": [

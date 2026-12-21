@@ -3046,22 +3046,22 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
       "branch": "main",
-      "tip": "55e2f960a625945a1c5a18793e1347059665547e",
-      "pin": "55e2f960a625",
+      "tip": "959c23c0cc3b0ee88c39022a27fdf210c0ed193b",
+      "pin": "959c23c0cc3b",
       "relation": "identical",
       "policy": "report",
-      "observed_at": "2026-12-20",
-      "note": "2026-12-20 Desktop main55e2f960消费 Dashboard3b6d4eea，tsc+build PASS；Electron实际运行未验."
+      "observed_at": "2026-12-21",
+      "note": "2026-12-21 r25 dashboard alignment: Desktop main 959c23c0cc3b (parent 55e2f960) consumes Dashboard 1822cfc4f591; local embedded Desktop generate/typecheck/86 tests/build PASS and Dashboard CI commands 140 tests PASS; Electron runtime not verified."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-dashboard",
       "branch": "main",
-      "tip": "3b6d4eea410bd21edf619fdf0a6a6db79ae8de49",
-      "pin": "3b6d4eea410b",
+      "tip": "1822cfc4f5911b81861cf85c1504de882c919b0f",
+      "pin": "1822cfc4f591",
       "relation": "identical",
       "policy": "report",
-      "observed_at": "2026-12-20",
-      "note": "2026-12-20 Dashboard main3b6d4eea已推，Desktop gitlink消费，140 tests/tsc/build PASS."
+      "observed_at": "2026-12-21",
+      "note": "2026-12-21 r25 alignment: Dashboard main 1822cfc4f591 (parent 3b6d4eea) is workflow-only, aligning standalone CI/deploy SHELL_SHA eb2dbf8 -> 55e2f960; local frozen install/generate/lint/lint:css/140 tests/build PASS; consumed by Desktop 959c23c0cc3b."
     }
   ],
   "not_covered": [

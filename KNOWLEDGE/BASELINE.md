@@ -7,10 +7,10 @@ Cronet pin 与版本号须等 lead 冻结后更新；本页固定为当前候选
 
 | | |
 |---|---|
-| 候选知识目标 | **`605d24e22869da6e3a89a828444c6bc05b3a5bc2`**（`testing` 最终候选，2026-12-21；**未打 tag、未发布**）。**三类提前源码审仍有效**：主仓 `79ebbed8`（candidate af9c；后续仅 Cronet pin 消费/版本/source-lock/Android rebind，无源码修复改写）、协议 `de85f1c7`、依赖 `12fa1d34`——源码批，不是最终整审。Cronet Go-only 已消费（root/all `86ab484d435f`，native 未变）；**0.1.66 候选**；Android 已由 ce497 双 producer（run 50703653023/50703656794）rebind：client pin **`af094c33ed02f446db8b1d7be785715f8cd78016`**，binding/verify 通过。当前 lock `0f2f0c6bf03e` 的 offline `check-pin-runs` **PASS**（覆盖 run `50705699834`，head b7ab0a2c05）。**仍待**：final CI 回读、最终整项目 review、公开回读；无 final SHA/发布；见 [报告 06](reports/p3-tun-integration-2026-12-21/06-open-items-and-release-gates.md) |
+| 候选知识目标 | **`605d24e22869da6e3a89a828444c6bc05b3a5bc2`**（`testing` 最终候选，2026-12-21；**未打 tag、未发布**）。**三类提前源码审仍有效**：主仓 `79ebbed8`（candidate af9c；后续仅 Cronet pin 消费/版本/source-lock/Android rebind，无源码修复改写）、协议 `de85f1c7`、依赖 `12fa1d34`——源码批，不是最终整审。Cronet Go-only 已消费（root/all `86ab484d435f`，native 未变）；**0.1.66 候选**；Android 已由 ce497 双 producer（run 50703653023/50703656794）rebind：client pin **`af094c33ed02f446db8b1d7be785715f8cd78016`**，binding/verify 通过。当前 lock `2957c7bb49b8`（2026-12-21 r25 dashboard alignment 后）；其 offline `check-pin-runs` 尚待按序推送后的新 covering run，旧 lock `0f2f0c6bf03e` 的 run 50705699834 不覆盖它。**仍待**：final CI 回读、最终整项目 review、公开回读；无 final SHA/发布；见 [报告 06](reports/p3-tun-integration-2026-12-21/06-open-items-and-release-gates.md) |
 | 版本 | `release/JIEJIE_VERSION` = `0.1.66`，`release/source-lock.json` 的 `release_version` 同值（ce497/fe13 候选准备）；**没有 v0.1.66 tag/正式版本页/发布事实**。公开版仍是 `v0.1.65`；0.1.66 是未声明的候选目标 |
 | 本轮范围 | P3-TUN r24 `8e852e4c`→最终候选 `605d24e228` 的 **60 个提交**、**163 files / +11713 −841**（含 r37 `daaa0f6e2e`、r38 `2830b4f8ca`、r39 `af9c90269b`、Cronet `a5d150719d`、版本 `ce49712b06`、lock `fe13fc2764`、pin-runs `8769e1633d`/`605d24e228`、Android rebind `a9f4fa63fb`、观察 `9ea5c7b7ca`、BASELINE `240e574173`）；**只覆盖受影响专题模块，不是全库重审，也不是整项 final 通过**。未覆盖更早 P3-TUN 轮次与真实设备/最终 CI |
-| pin 来源 | 当前候选 `release/source-lock.json`：`go_modules` **13 条** + `clients` **3 条** = **16 条**；`nested` 的 `clients/desktop/dashboard` 单列在下方 pin 表之后（lock 的 nested `pinned` 为 null，dashboard 值见该行） |
+| pin 来源 | 当前工作树 `release/source-lock.json`：`go_modules` **13 条** + `clients` **3 条** = **16 条**；`nested` 的 `clients/desktop/dashboard` 记录实际 gitlink `1822cfc4f591…`（2026-12-21 alignment 后），单列在下方 pin 表之后 |
 | 广泛 Production Baseline | 仍为 `0.1.45` 的 `3032ca5199dbd151be0b2cd006fba191b87cc1e8`（历史完整校准点）；本轮不宣称全库刷新完成 |
 
 **阅读**: 先看顶部候选，再把下方 0.1.65 发布身份与当前候选 pin 表分开理解；旧发布身份不可被候选 pin
@@ -27,11 +27,11 @@ v0.1.65 tag 树的发布锁**（发布时 10 条 Go pin；当前 13 条，另 3 
 |---|---|
 | 版本 | `release/JIEJIE_VERSION` = `0.1.65`，`release/source-lock.json` 的 `release_version` 同值 |
 | 发布身份 | **`v0.1.65` 已公开**：annotated tag `7e1732791e8f7c649a5fbb6aeba5f8e4640b9856` → 剥离 `569dcc2f187355c4b4672907f7267d04d65b7020`；发布时间 2026-12-16T19:08:19Z，11 项附件、无 DMG、`SHA256SUMS` 1,035 B；正文经 Codex 起草后由用户重写并回填（4 仓 38 口径）；回读 `gh release view v0.1.65 --json assets,publishedAt,body` |
-| pin 来源 | 下方 16 条是**当前候选** `605d24e228` 的 `release/source-lock.json`（13 Go + 3 clients；`release_version=0.1.66`；非 v0.1.65 tag 的发布锁）；`nested` 的 `clients/desktop/dashboard` 单列在下表之后 |
+| pin 来源 | 下方 16 条是**当前工作树** `release/source-lock.json`（13 Go + 3 clients；`release_version=0.1.66`；在 605d24e228 之上含 2026-12-21 r25 dashboard alignment；非 v0.1.65 tag 的发布锁）；`nested` 的 `clients/desktop/dashboard` 记录实际 gitlink 并单列在下表之后 |
 | 发布时范围 | 2026-12-16 的 `v0.1.65`：iPhone 自签配置导入（副本模式/沙盒暂存/安全读取）、Hako UI 接线与全面审计修复、三轮 Codex 复审修复、Android 0.1.65/753 锁与双 ABI AAR 绑定；发布时 Go pin 10 条与 0.1.64 相同，Apple `7931887adec1`/Android `f58052134250`；168 行内容完整性 `CONTENT-COMPLETE=NO`。这些是发布历史，不是当前消费 pin |
 | 候选知识目标 | 当前 `testing` 候选是上节 `605d24e228`（版本 0.1.66，未发布）；v0.1.65 发布树为 `569dcc2f…`。客户端消费以当前 `release/source-lock.json` 与下表为准；真机 `IOS-FI-01`/`IOS-FI-04` 仍 `NEEDS_DEVICE` |
 
-### 当前 testing 候选依赖 pin（16 条，605d24e228；非 v0.1.65 发布锁）
+### 当前 testing 候选依赖 pin（16 条，605d24e228 后 r25 dashboard alignment；非 v0.1.65 发布锁）
 
 | 模块 | pin | 说明 |
 |---|---|---|
@@ -50,9 +50,9 @@ v0.1.65 tag 树的发布锁**（发布时 10 条 Go pin；当前 13 条，另 3 
 | `github.com/sagernet/cronet-go/all` | `86ab484d435f` | 2026-12-21 Go-only 新 aggregate：生成提交 86ab484d435f（父 build 782738344ee5，main 0419d737）`v0.0.0-20261221003209-86ab484d435f`；all/go.mod 指 root 782738344ee5 + 5 个 42b76a07535c lib + 24 个 05d39c3f300a 旧 lib（内核 replace 保持原 42b/956 映射） |
 | `clients/apple` | `c36c4cba59af3de9f8b724ac3449854a79a5cdfc` | P3-TUN 候选消费：断开连接列表权威清空/代际泄漏修复（C03）；源复核已过，Xcode/真机分面未验 |
 | `clients/android` | `af094c33ed02f446db8b1d7be785715f8cd78016` | 0.1.66候选最终AAR绑定：API3/4/5/6兼容、generation-fenced VPN状态订阅、CommandGeneration/StoreOwner/Groups；libbox.lock绑定ce49712b在0.1.66重建的双ABI AAR（ARM64 run50703653023 / x86_64 run50703656794）；rebind与verify全链PASS |
-| `clients/desktop` | `55e2f960a625945a1c5a18793e1347059665547e` | P3-TUN 候选消费：DaemonScope/TraySelection 作用域与 startedAt 修复，dashboard gitlink→`3b6d4eea410b`；对齐后 tsc+build PASS，Electron 实际运行未验 |
+| `clients/desktop` | `959c23c0cc3b0ee88c39022a27fdf210c0ed193b` | 2026-12-21 r25 dashboard alignment：仅嵌套 gitlink 从 3b6d4eea 移到 1822cfc4f591；Dashboard 改动为 workflow-only，standalone CI/deploy 的 shared shell pin 对齐 55e2f960；本地 Dashboard CI 140 tests 与 Desktop typecheck/86 tests/build PASS，Electron 实际运行未验 |
 
-`nested`：`clients/desktop/dashboard` = `3b6d4eea410bd21edf619fdf0a6a6db79ae8de49`。 2026-12-20（behind 0；Dashboard 连接事件恢复/选择 ledger 修复已由 Desktop 消费）
+`nested`：`clients/desktop/dashboard` = `1822cfc4f5911b81861cf85c1504de882c919b0f`。2026-12-21 r25 alignment（parent 3b6d4eea；source-lock 记录实际 gitlink；behind 0）
 
 > 本表由 `scripts/ci/check-knowledge-facts.py` 门禁守着：锁里每一条 pin 都必须在本文件里与它所属的模块/子仓名出现在同一行。
 
