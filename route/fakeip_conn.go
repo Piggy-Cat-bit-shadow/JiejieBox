@@ -219,7 +219,23 @@ func (c *fakeIPNATPacketConn) rewriteWriteDestination(destination M.Socksaddr) (
 		return entry.original, nil
 	}
 	if c.origin.Addr.IsValid() && !c.hasNonOriginRequest {
-		return M.Socksaddr{Addr: c.origin.Addr, Port: destination.Port}, nil
+		// A legitimate single-target fallback still CREATES ownership before the
+		// reply is delivered. Otherwise a later direct upload could claim the
+		// same endpoint and change the attribution of a delayed reply from the
+		// original FakeIP identity. Reservations obey the same hard cap: when
+		// the table is full the fallback reply is refused, never delivered
+		// untracked.
+		if len(c.returnMappings) >= c.returnCapacity {
+			return M.Socksaddr{}, E.New("fakeip return attribution table is full; refusing untracked fallback reply for ", destination)
+		}
+		original := M.Socksaddr{Addr: c.origin.Addr, Port: destination.Port}
+		c.returnMappings[key] = &fakeIPNATReturnMapping{
+			key:       key,
+			remote:    destination,
+			original:  original,
+			expiresAt: now.Add(c.returnTTL),
+		}
+		return original, nil
 	}
 	return M.Socksaddr{}, E.New("no fakeip return attribution for remote endpoint ", destination)
 }
@@ -320,6 +336,7 @@ func (c *fakeIPNATPacketConn) CreateConnectedPacketBatchWriter() (N.ConnectedPac
 // later direct request to that exact endpoint is seen as a conflict rather
 // than as a separate, non-overlapping key.
 func (c *fakeIPNATPacketConn) UpdateDestination(destinationAddress netip.Addr) {
+	now := c.timeNow()
 	c.returnAccess.Lock()
 	defer c.returnAccess.Unlock()
 	if c.closed {
@@ -336,41 +353,44 @@ func (c *fakeIPNATPacketConn) UpdateDestination(destinationAddress netip.Addr) {
 		entries = append(entries, entry)
 	}
 	for _, entry := range entries {
-		// An earlier re-key in this same pass removed/merged this entry.
-		if c.returnMappings[entry.key] != entry {
-			continue
-		}
 		if entry.conflicted || entry.original != c.origin || !entry.remote.IsDomain() ||
 			entry.remote.Fqdn != oldDestination.Fqdn {
 			continue
 		}
 		newRemote := M.SocksaddrFrom(destinationAddress, entry.remote.Port)
 		newKey := cacheKey(newRemote)
-		oldKey := entry.key
-		if newKey == oldKey {
+		if newKey == entry.key {
 			entry.remote = newRemote
 			continue
 		}
-		delete(c.returnMappings, oldKey)
-		if existing, loaded := c.returnMappings[newKey]; loaded && existing != entry {
-			existingEntry := existing
-			if existingEntry.original == entry.original && !existingEntry.conflicted {
-				// The same identity was already recorded for the concrete
-				// endpoint; merge the lifetimes and keep one entry.
-				if existingEntry.expiresAt.Before(entry.expiresAt) {
-					existingEntry.expiresAt = entry.expiresAt
+		// Keep the old domain-key ownership entry: it may still be the reply
+		// source identity and must never become reclaimable by another request.
+		// Ownership of the newly resolved concrete endpoint is added alongside
+		// it (not moved), bounded by the same 512-entry cap.
+		if existing, loaded := c.returnMappings[newKey]; loaded {
+			if existing.original == entry.original && !existing.conflicted {
+				if existing.expiresAt.Before(entry.expiresAt) {
+					existing.expiresAt = entry.expiresAt
 				}
-				continue
 			}
-			// The resolved endpoint already belongs to another identity. Keep
-			// an explicit conflicted tombstone instead of guessing on replies.
-			delete(c.returnMappings, newKey)
-			entry.conflicted = true
-			entry.original = M.Socksaddr{}
+			continue
 		}
-		entry.remote = newRemote
-		entry.key = newKey
-		c.returnMappings[newKey] = entry
+		if len(c.returnMappings) >= c.returnCapacity {
+			// No capacity to reserve the new endpoint. The old domain-key
+			// ownership stays; new endpoints are refused by record/fallback
+			// while the table remains full.
+			continue
+		}
+		expiresAt := entry.expiresAt
+		if !now.Before(expiresAt) {
+			expiresAt = now.Add(c.returnTTL)
+		}
+		c.returnMappings[newKey] = &fakeIPNATReturnMapping{
+			key:       newKey,
+			remote:    newRemote,
+			original:  entry.original,
+			expiresAt: expiresAt,
+		}
 	}
 }
 

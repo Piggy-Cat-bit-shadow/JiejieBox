@@ -161,6 +161,56 @@ func TestFakeIPNATMultiTargetNeverFallsBackToOriginForUnknownOrExpiredEndpoint(t
 	require.Error(t, wrapper.WritePacket(buf.As([]byte("expired-direct")), resolved))
 }
 
+func TestFakeIPNATSingleTargetFallbackRegistersOwnershipBeforeDelivery(t *testing.T) {
+	origin := M.ParseSocksaddr("198.18.0.5:443")
+	remote := M.ParseSocksaddr("203.0.113.77:3478")
+	peer := &fakePacketPeer{}
+	wrapper := newFakeIPNATPacketConn(bufio.NewNetPacketConn(peer), origin,
+		M.ParseSocksaddr("fallback-owner.example:443"))
+
+	// A legitimate single-target STUN-style alternate reply is still shown as
+	// the FakeIP origin, but delivering it must reserve ownership of its
+	// actual remote endpoint first.
+	require.NoError(t, wrapper.WritePacket(buf.As([]byte("unsolicited")), remote))
+	require.Len(t, peer.writes, 1)
+	require.Equal(t, M.Socksaddr{Addr: origin.Addr, Port: remote.Port}, peer.writes[0].destination)
+	require.Equal(t, 1, wrapper.returnMappingCount())
+
+	// The app now sends directly to that same endpoint. It must be refused:
+	// allowing it to become the owner would make the earlier delayed reply
+	// appear to come from the direct endpoint instead of FakeIP A.
+	peer.reads = []fakeRead{{payload: []byte("direct-after-fallback"), destination: remote}}
+	buffer := buf.NewSize(32)
+	_, err := wrapper.ReadPacket(buffer)
+	require.Error(t, err, "a fallback-reply endpoint must already be owned and not reclaimable")
+	buffer.Release()
+	require.Equal(t, 1, wrapper.returnMappingCount())
+
+	// The delayed reply still attributes to the original FakeIP identity.
+	require.NoError(t, wrapper.WritePacket(buf.As([]byte("late-reply")), remote))
+	require.Len(t, peer.writes, 2)
+	require.Equal(t, M.Socksaddr{Addr: origin.Addr, Port: remote.Port}, peer.writes[1].destination,
+		"the delayed reply must not change to the direct IP identity")
+}
+
+func TestFakeIPNATFullTableRefusesUntrackedSingleTargetFallback(t *testing.T) {
+	origin := M.ParseSocksaddr("198.18.0.5:443")
+	peer := &fakePacketPeer{}
+	wrapper := newFakeIPNATPacketConn(bufio.NewNetPacketConn(peer), origin,
+		M.ParseSocksaddr("fallback-full.example:443"))
+	wrapper.returnCapacity = 1
+	owned := M.ParseSocksaddr("203.0.113.88:3478")
+	require.NoError(t, wrapper.recordReturnMapping(owned, origin))
+	unknown := M.ParseSocksaddr("203.0.113.89:3478")
+	require.Error(t, wrapper.WritePacket(buf.As([]byte("untracked")), unknown),
+		"a full ownership table must refuse a fallback reply rather than deliver it untracked")
+	require.Empty(t, peer.writes)
+	require.Equal(t, 1, wrapper.returnMappingCount())
+	require.NoError(t, wrapper.WritePacket(buf.As([]byte("tracked")), owned))
+	require.Len(t, peer.writes, 1)
+	require.Equal(t, origin, peer.writes[0].destination)
+}
+
 type fakeIPNATBlockingReadPeer struct {
 	start      chan struct{}
 	release    chan struct{}
@@ -245,11 +295,28 @@ func TestFakeIPNATUpdateDestinationRekeysOriginAndRejectsEndpointAlias(t *testin
 	_, err = wrapper.ReadPacket(buffer)
 	require.Error(t, err, "a direct request to the resolved endpoint must conflict with the FakeIP origin")
 	buffer.Release()
-	require.Equal(t, 1, wrapper.returnMappingCount())
+	require.Equal(t, 2, wrapper.returnMappingCount(),
+		"both the old domain-key owner and the resolved endpoint owner must be retained")
 	require.NoError(t, wrapper.WritePacket(buf.As([]byte("reply")), resolved))
 	require.Len(t, peer.writes, 1)
 	require.Equal(t, origin, peer.writes[0].destination,
 		"the original FakeIP identity must still own the endpoint after the conflict")
+
+	// The old domain-key ownership is retained alongside the new endpoint. A
+	// later direct upload to the old domain identity must conflict, and a
+	// delayed reply addressed by that old identity must still attribute to the
+	// original FakeIP, not to a new owner.
+	oldDomain := M.ParseSocksaddr("rekey.example:443")
+	peer.reads = []fakeRead{{payload: []byte("old-domain-direct"), destination: oldDomain}}
+	buffer = buf.NewSize(16)
+	_, err = wrapper.ReadPacket(buffer)
+	require.Error(t, err, "the old domain-key identity must not be reclaimable after UpdateDestination")
+	buffer.Release()
+	require.Equal(t, 2, wrapper.returnMappingCount())
+	require.NoError(t, wrapper.WritePacket(buf.As([]byte("old-domain-reply")), oldDomain))
+	require.Len(t, peer.writes, 2)
+	require.Equal(t, origin, peer.writes[1].destination,
+		"the old domain-key identity must still attribute to the original FakeIP")
 }
 
 // fakeIPNATWaitPeer exposes the real waiter and batch-writer interfaces so the
