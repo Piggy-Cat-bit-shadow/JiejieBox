@@ -3045,12 +3045,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "e4601c47811eb4808de5c88de18f7e9c80d14c5c",
-      "pin": "e4601c47811e",
+      "tip": "480534e07c6a5f3ffb2c58a40ec5917cf4da803e",
+      "pin": "480534e07c6a",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-21",
-      "note": "2026-12-21 final 0.1.66 candidate client e4601c47811e binds libbox.lock to e1a83fe5 producers: ARM64 run50718013315 / x86_64 run50718017148; verify passed."
+      "note": "2026-12-21 final 0.1.66 candidate client 480534e07c6a binds libbox.lock to 853e38e1 producers: ARM64 run50726161359 / x86_64 run50726168684; verify passed."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
