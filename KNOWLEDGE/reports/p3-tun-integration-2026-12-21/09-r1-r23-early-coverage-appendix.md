@@ -1,5 +1,7 @@
 # 附录 09：P3-TUN r1–r23 早期修复与覆盖回填（补 02/06 的覆盖缺口）
 
+> **v0.1.66 已正式发布（2026-12-21T11:14:32Z）**：annotated tag `v0.1.66` object `fced0a9816ad40e7441543ff93926f5421da440b` → peeled `1d022440784ca5c19917b4c08907950f2a0dd052`；Kernel release run **50782264159** success；GitHub Release 非 draft/非 prerelease，**11 项附件**。正式版本页见 [releases/v0.1.66.md](../../releases/v0.1.66.md)，发布事实见 [ci-release.md](../../modules/ci-release.md)。Satelite / TestFlight 待实际回读；以下 140b/596 段是发布前历史过程，以本公开事实为准。
+
 > **140b 快照**：本附录已随 KB 分支 rebase 到 `140b637105f867f8227f31b8080a891b99d71ace` 整改快照（596 后 Dashboard/F10/Q05/P3-FX 整改）；早期覆盖结论保持不变，最终 candidate/CI 仍待重新固定。
 
 > **覆盖对象**：P3-TUN 的 Round24 深审之前的 r1–r23 轮次（2026-12-19～12-20，含首轮独立研究、

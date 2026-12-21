@@ -1,5 +1,7 @@
 # P3-TUN testing 最终候选知识归档（2026-12-21）
 
+> **v0.1.66 已正式发布（2026-12-21T11:14:32Z）**：annotated tag `v0.1.66` object `fced0a9816ad40e7441543ff93926f5421da440b` → peeled `1d022440784ca5c19917b4c08907950f2a0dd052`；Kernel release run **50782264159** success；GitHub Release 非 draft/非 prerelease，**11 项附件**。正式版本页见 [releases/v0.1.66.md](../../releases/v0.1.66.md)，发布事实见 [ci-release.md](../../modules/ci-release.md)。Satelite / TestFlight 待实际回读；以下 140b/596 段是发布前历史过程，以本公开事实为准。
+
 > **140b 整改快照**：canonical worktree `140b637105f867f8227f31b8080a891b99d71ace`；Dashboard 官方消费链闭合、F10 fake-clock scoped PASS、Q05/P3-FX 整改见 06 §0.1；最终 candidate/CI 未固定，未发布。
 
 > **596 候选快照（2026-12-21 10:17 +08）**：当前目标 596272a1acf77d46fab3a60690ce5eeeff640e08（树=605 代码+KNOWLEDGE 文档）；final CI 已过，最终 review 退回/未发布；后续候选可能再变。r1–r23 早期覆盖已由 09 附录补全。

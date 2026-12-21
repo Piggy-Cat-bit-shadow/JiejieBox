@@ -1,24 +1,29 @@
-> **2026-12-21 0.1.66 候选 `605d24e22869da6e3a89a828444c6bc05b3a5bc2` 尚未发布（final candidate 整合中）。**
-> 本节只提醒读者不要把候选当作正式版：`release/JIEJIE_VERSION` 与 source-lock `release_version`
-> 已是 **0.1.66**（ce497/fe13 候选准备，未声明占用/未公开），尚无 v0.1.66 tag、正式版本页、附件
-> 或 §43.3 发布事实块。**三类提前源码审仍有效**：协议 `de85f1c7`、依赖 `12fa1d34`、主仓
-> `79ebbed8`（candidate af9c；FakeIP r37/r38/r39 ownership/flags 闭合）；它们不是最终整项目终审。
-> Cronet Go-only 已消费（run `50700096671` success，root/all `86ab484d435f`，native 29 不变）；
-> **Android rebind 已完成**（a9f4fa；ce497 双 producer run 50703653023/50703656794 success；client
-> pin af094c33，lock digest 0f2f0c6bf03e/verify PASS；240e 更新 pin/observe 9ea）；当前 lock
-> 的 offline `check-pin-runs` PASS（覆盖 run 50705699834，head b7ab0a2c05）。**仍待 final CI 回读、
-> 最终整项目 review、公开回读**。版本页/公告只有 DRAFT/PARTIAL（本报告目录），不进入正式索引。
-> candidate 的 CI 运行为过程证据（09:16:32 读 605 的 6 个 run：4 success、Android binding/Verify
-> in_progress；fbf 的旧 run `50696549302` 只是旧旧记录）只在
-> [报告 05](../reports/p3-tun-integration-2026-12-21/05-verification-and-ci-evidence.md) /
-> [报告 06](../reports/p3-tun-integration-2026-12-21/06-open-items-and-release-gates.md)；
-> 正式发布并回读 tag/Release/附件/三面运行后，才在本文件顶部新增对应 §43.3 发布事实块。
->
-> 候选期已落地的 CI/测试改动（**只限对应 SHA，不是最终 CI 通过**）：`04368758e2` 将
-> `./common/redir` 加入 Verify 的 Linux pure-logic 步骤；`eb2b915e3f` 修正 `common/process`
-> miss-cache 测试用当前 euid；`a6b475ffa4` 让 TrustTunnel GOAWAY 测试同时识别 stdlib wrapper
-> 与 legacy state；`acb934e44a` 修 H3 reset-order 测试的观察器时序（均为 test-only，生产代码不变）。
-> 这些失败的根因、边界与未决以报告为准，不把调试记录混入下文的已发布 v0.1.65 事实。
+## v0.1.66 发布事实（Release facts）—— P3-TUN 全链深度修复与全端发布
+
+按 `REFRESH.md` §43.3 记录；claim status 按 §16.1，主落点仍是本模块末尾的 `Known limitations`。
+代码变化、兼容性与依赖见 [`releases/v0.1.66.md`](../releases/v0.1.66.md)、报告 02–09 与对应模块。
+
+### 发布事实（Release facts）
+
+| 字段 | 值 |
+|---|---|
+| 内核 tag → 剥离 SHA | `v0.1.66`（annotated tag object `fced0a9816ad40e7441543ff93926f5421da440b`）→ `1d022440784ca5c19917b4c08907950f2a0dd052`；直接父 `519a0501554845282e055091fcd280a8547a9f77` |
+| 附件（11 项） | `jiejie-sing-box-linux-amd64-v0.1.66.tar.gz`、`jiejie-sing-box-windows-amd64-v0.1.66.tar.gz`、`jiejie-sing-box-macos-arm64-v0.1.66.tar.gz`、`jiejie-sing-box-android-arm64-v0.1.66.tar.gz`、`jiejie-libbox-apple-0.1.66.tar.gz`、`jiejie-ios-selfsign-unsigned-0.1.66.ipa`、`Jiejiebox-v0.1.66-windows-x64.exe`、`JiejieBox-0.1.66-arm64-v8a.apk`、`JiejieBox-0.1.66-x86_64.apk`、`JiejieBox-version-metadata.json`、`SHA256SUMS`。**无 DMG**；`SHA256SUMS` 1,035 B（sha256 `e5fc9d565959827cdfc216e03af18e388f0d278ffaf72dd7b92b423d0a3f841d`）；Release `published_at=2026-12-21T11:14:32Z`，`isDraft=false`、`isPrerelease=false` |
+| 正文 | 发布时 GitHub Release 正文为空（0 字符）；本知识提交整理 `CHANGELOG.md` v0.1.66 与根目录 `RELEASE-NOTES-v0.1.66.md`，供发布执行人回填 Release 正文；**正文回填尚未发生**，不写“已同文” |
+| 发布审批 | `release-approval/v0.1.66` 由 Release approval run `50782033323` success 生成（旧 3dff approval tag 已删除/替换），指向 `1d022440…`；`final:10 2f0db665` 为 `WHOLE_TASK_APPROVED`（之前 63841103 退回五组已整改：分母、Dashboard、r1–r23 KB、F10、Q05） |
+| 运行 | `Kernel release` run **50782264159** on 1d022 completed success（stage/publish success）；最终 1d022 主 CI：`Verify` 50772433606、`Android libbox binding` 50772433688、`macOS native UoT contract` 50772492382、`Maintenance ledger` 50772499145、`Release contract` 50772433623、`Upstream merge guard` 50772433518、`Android Core ARM64` 50772433661 均 success；pin-runs PASS 唯一覆盖 run 50770994041 at 3f322 同锁 `3b43c2d1eb3c`；Release approval `50782033323` success |
+| 产品 gates | final 1d022：Desktop Windows build audit `50772446156`（unsigned-build/signed-test/install-lifecycle success，生成 128 MB NSIS 安装器并 PE 审计）；Windows desktop runtime `50775887226`/`50775938189`（service/secure-install/lifecycle/drivers/coexistence smoke success）；同 SHA Apple client `50778425650`（libbox/ios/ios-selfsign/macos）、macOS arm64 `50778431939` success。e17 同源 Apple `50766592820`/`50766599091` 只作历史；1d022 18:16 后新 dispatch 的其它 runs 不计入成功证据 |
+| AAR/Android | producer `16035a53`，client `3bf73ae12466963ee3ece59fcaada5ac5781171b`（VERSION_NAME 0.1.66 / VERSION_CODE 754）；ARM64 run `50736503244`（main `7ba1c776…` 32,147,817 B / legacy `5bf82f61…` 27,557,636 B），x86_64 run `50736508155`（main `0f8e97a9…` 34,433,569 B / legacy `ac6e844b…` 29,664,625 B）；`lock_sha256=85a18761…`；`build_inputs` source_digest `db92af57…`（2931）、full `e74835e1…`（2932）；binding SHA256 `a356ff0f14c6ecf00629911322d69539ccd2e614a12e4c64ea33225b6a0ed235` 不变；ARM64 binding verify / x86 ABI 0 problems,0 notes |
+| 指纹/锁 | `release/source-lock.json` SHA256 `4fc74ac16b913ec9b3122d79ab724a9df43e4b292bca3b87aae5de1d2a539263`；lock digest `3b43c2d1eb3c`；clients Apple `aaa52c0f6103`、Android `3bf73ae1…`、Desktop `15ba7327a661`、nested dashboard `1822cfc4f591…`；13 Go pin（sing-quic `e70ba9003b00`；Cronet root/all `86ab484d435f`）；`release/dependencies.json` SHA256 `cecd0e63…`；pin-runs SHA256 `dc7804d0…` |
+| Satelite | **待实际发布/回读（截至本页快照未声明）**；由发布执行线后续完成，不预写 tag/附件/版本号 |
+| TestFlight | **待实际上传/ASC 回读（iOS、macOS 分开）**；截至本页快照未声明上传成功或可用性 |
+| 回读方式 | `git ls-remote origin 'refs/tags/v0.1.66' 'refs/tags/v0.1.66^{}'`；`gh release view v0.1.66 --json assets,publishedAt,isDraft,isPrerelease,body`；`gh run view 50782264159 --json status,conclusion,headSha,createdAt,updatedAt`；本页回读 GitHub API：11 assets、publishedAt 2026-12-21T11:14:32Z、body length 0 |
+
+- **代码范围**：`v0.1.65^{}..v0.1.66^{}` = 761 commits（first-parent 399、merge 26），1142 files / +70867 −54891；`CODE` 不含上游合并以外的额外重写。重点：逐数据报目的地授权/FakeIP ownership、MASQUE、Mieru 旧 UDP 默认禁用、协议/依赖栈修复、TUN/生命周期、Cronet Go-only、客户端 0.1.66 迁移/绑定、发布门禁修复。
+- **发布阻断→整改历史**：SFA 版本 0.1.65/753 与 kernel 0.1.66 不一致（旧 kernel-release 50748031571 取消）→Android 0.1.66/754；Apple 旧 c36 per-protocol VPN API skew →统一 VPN endpoint API aaa52c0f 与 macOS gate scripts；Desktop NSIS cross-spawn 引号错位/未生成安装包却标成功 → Desktop 15ba7327 直接 makensis + 传播 exit code；`git describe` 被审批 tag 干扰 →519a050155 只匹配正式版本 tag 并测试。最终 1d022 全 CI 及产品 gates、final:10 签收后发布成功。
+- **测试/证据**：三类提前源码审（de85f1c7/12fa1d34/79ebbed8）与后续整改审核链（含 63841103 退回、多项最终复核）仅覆盖所列源码范围；r1–r23 早期研究/修复矩阵见报告 09（知识回填，不重跑验证）。F10 QUICHE fake-clock 为 scoped PASS（new 28/28、old 26/26；完整 GN/GTEST/Chromium 未跑、Windows Cronet 未重编、DF04 timing INCONCLUSIVE）。设备、物理网卡/TUN、移动/切换、外网/官方服务端全矩阵、长期/压力未验。
+- **下游**：Satelite 与 TestFlight 以实际后续运行/回读为准，本块不预写；版本页覆盖状态 `PARTIAL` 明确标缺。
+- **版本页/更新日志**：正式 [`releases/v0.1.66.md`](../releases/v0.1.66.md)、`CHANGELOG.md` v0.1.66 节与 `RELEASE-NOTES-v0.1.66.md` 已在本知识分支写入；GitHub Release 正文回填尚待发布执行人。旧版本发布事实不改。
 
 ## v0.1.65 发布事实（Release facts）—— iPhone 自签配置导入与 Hako UI 审计修复
 

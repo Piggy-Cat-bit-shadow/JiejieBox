@@ -1,14 +1,14 @@
 # 子仓库与分叉依赖（Child repositories and forked dependencies）
 
-## 当前 testing 候选 pin（140b637105 整改快照，2026-12-21；**非发布**）
+## v0.1.66 发布 pin（2026-12-21 公开；source-lock 来自 tag `v0.1.66^{}`）
 
 **这一节是当前候选事实**；`605d24e22869da6e3a89a828444c6bc05b3a5bc2` 的
 `release/source-lock.json` 有 **13 条 `go_modules` + 3 条 `clients` = 16 条** pin（不是 v0.1.65
 tag 的发布锁；最终 final SHA 的锁须再读回）。2026-12-21 随后的 r25 dashboard alignment
 把 `clients/desktop` 改为 `959c23c0cc3b`、nested dashboard 改为 `1822cfc4f591` 并写入实际
-`pinned`（root 消费作 `29f992ee5e78144b20184fd55303f6dfc25a0c27`；当前整改树 `140b637105`）。
-当前 test lock digest `2957c7bb49b8`（含 sing-quic e70ba 后的 pin set 需按新候选重读）；最终
-候选仍待定，不把旧 covering run 套到新锁。机器可读权威仍是
+`pinned`（root 消费作 `29f992ee5e78144b20184fd55303f6dfc25a0c27`）；最终公开 v0.1.66 的
+Desktop 再经 `15ba7327a6613eb646ff8fbdf17a89bee9d26e26`（NSIS 修复），tag lock digest `3b43c2d1eb3c`。
+机器可读权威仍是
 `release/dependencies.json`（仓库/分支/策略）与 `release/source-lock.json`；分支头/策略的实际
 状态见 `release/pin-runs.json`。下方「17 仓关系图（2026-12-09）」及更早 pin 段保留为历史。
 
@@ -29,16 +29,17 @@ tag 的发布锁；最终 final SHA 的锁须再读回）。2026-12-21 随后的
 | `github.com/sagernet/cronet-go/all` | `86ab484d435f` | Go-only aggregate `v0.0.0-20261221003209-86ab484d435f`，父 build 782738344ee5；root require 记录 782738344ee5，all/go.mod 指 root 782738344ee5 + 原 5/24 libs |
 | `clients/apple` | `c36c4cba59af3de9f8b724ac3449854a79a5cdfc` | P3-TUN 候选；源复核已过，Xcode/真机未验 |
 | `clients/android` | `af094c33ed02f446db8b1d7be785715f8cd78016` | 0.1.66候选最终AAR绑定：API/状态订阅、generation-fenced；a9f4fa63fb/9ea5c7b7ca 绑定 ce49712b 双 producer AAR（ARM64 run 50703653023 / x86_64 run 50703656794 success；lock digest 0f2f0c6bf03e）；rebind/verify PASS，真机未验 |
-| `clients/desktop` | `959c23c0cc3b0ee88c39022a27fdf210c0ed193b` | 2026-12-21 r25 dashboard alignment：仅 nested dashboard gitlink 3b6d4eea→1822cfc4f591；本地 Dashboard lint/css/140 tests/build、Desktop typecheck/86 tests/build PASS，Electron 运行未验；Deploy run 50716818016 success@1822 |
+| `clients/desktop` | `15ba7327a6613eb646ff8fbdf17a89bee9d26e26` | 最终 v0.1.66：Dashboard nested 1822cfc4f591；NSIS 直接 makensis + 失败退出码传播；本地 build、Windows audit 50772446156 + runtime 50775887226/50775938189 success；Electron 真窗口未验 |
 
 `nested`：`clients/desktop/dashboard` = `1822cfc4f5911b81861cf85c1504de882c919b0f`
 （2026-12-21 r25 alignment 从 Desktop `959c23c0cc3b` 读回；source-lock 的 `nested[].pinned`
 已记录这个实际 gitlink，不再是 `null`；Dashboard 提交为 workflow-only，对齐 standalone CI/deploy 的 shared shell pin `55e2f960`）。
 
 **Dashboard 正式消费闭环**：Dashboard fork main `1822cfc4f5911b81861cf85c1504de882c919b0f`
-（仅 workflow-only，对齐 shared shell pin）被 Desktop `959c23c0cc3b0ee88c39022a27fdf210c0ed193b`
-消费，再被 root `29f992ee5e78144b20184fd55303f6dfc25a0c27` 消费；`release/source-lock.json` 的
-`nested[].pinned` 现为 `1822cfc4f591…`（非 null）。Dashboard standalone 本地
+（仅 workflow-only，对齐 shared shell pin）→ Desktop `959c23c0cc3b0ee88c39022a27fdf210c0ed193b`
+→ root `29f992ee5e78144b20184fd55303f6dfc25a0c27` → 最终 Desktop `15ba7327a661`（NSIS 修）→
+公开 v0.1.66 树 `1d02244078`；tag `release/source-lock.json` 的 `nested[].pinned=1822cfc4f591…`
+（非 null）。Dashboard standalone 本地
 install/generate/lint/lint:css/140 tests/build PASS；remote Deploy run **50716818016 success**
 @ exact `1822cfc4f591`（覆盖 install/generate/tsc/vite/pages，产出 hash 匹配）。**GitHub fork CI
 自动 push/PR 未运行**；上述本地 CI 命令为独立记录，不冒充 remote CI。Desktop embedded

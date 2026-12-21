@@ -1,39 +1,24 @@
 ## 开发入口（Development entry, 2026-12-21）
 
-> **140b 整改快照（2026-12-21 10:55 +08）**：canonical worktree `140b637105f867f8227f31b8080a891b99d71ace`；Dashboard 官方消费链闭合（Dashboard 1822cfc→Desktop 959c23c→root 29f992）、F10 QUICHE fake-clock scoped PASS、Q05/P3-FX e70ba/fb20/d55 整改已入；最终 candidate/CI 未固定，未最终通过/未发布。
-
 这是 fork 的知识库入口。**先区分以下五项**：读任何结论前，先确认它属于哪一档；混用这四档是本知识库
 历史上最主要的错误来源。
 
 | 身份 | 当前值 | 说明 |
 | --- | --- | --- |
-| **公开版**（public release） | `v0.1.65` | 最新对外正式版：tag `v0.1.65`（annotated `7e1732791e8f7c649a5fbb6aeba5f8e4640b9856`）→ 剥离 `569dcc2f187355c4b4672907f7267d04d65b7020`，发布于 2026-12-16T19:08:19Z，11 项附件、无 DMG；Release 正文与 CHANGELOG 经 Codex 起草后由用户重写（4 仓 38 口径）并回填。上一版 `v0.1.64`。Satelite 已发布（tag `v0.1.65` → `80cf7deb1806`，versionCode 77），TestFlight 已上传（构建号 `202612161912`，iOS/macOS；ASC 处理与内部测试组可用性未回读）。逐版索引与版本页见 [`releases/README.md`](releases/README.md)、[`releases/v0.1.65.md`](releases/v0.1.65.md) |
-| **当前验收目标（快照）**（current acceptance target：本知识库正文描述的候选） | 版本 **`0.1.66` 候选**（`release/JIEJIE_VERSION` / source-lock `release_version` 已是 0.1.66；**未公开、未被声明占用**）；`testing` **最终候选** **`605d24e22869da6e3a89a828444c6bc05b3a5bc2`** | **暂定候选目标，不是 tag/发布身份**（`BASELINE.md` 首节、[报告 06](reports/p3-tun-integration-2026-12-21/06-open-items-and-release-gates.md)）。P3-TUN 只覆盖 r24→605 的增量，不是全库/全 P3 轮次重审；**三类提前源码审仍有效**（main `79ebbed8` on af9c、protocol `de85f1c7`、deps `12fa1d34`；都是源码批，不是最终整审）。Cronet Go-only 已消费（root/all `86ab484d435f`，native 仍 `42b76a0`/`9560131` 不变）；**Android rebind 已完成**（CE497 双 producer run 50703653023/50703656794 success；client pin `af094c33ed02f446db8b1d7be785715f8cd78016`；binding/verify PASS）；当前 lock digest `0f2f0c6bf03e` 的 offline `check-pin-runs` PASS（覆盖 run 50705699834，head b7ab0a2c05）。**仍待 final CI 回读、最终整项目 review、公开回读**。公开版仍是 `v0.1.65` / tag 树 `569dcc2f…` |
-| **树 tip 的当前消费**（不是快照） | **`testing` 最终候选 `605d24e228`**：Android **`af094c33ed02f446db8b1d7be785715f8cd78016`**、Apple `c36c4cba59af3de9f8b724ac3449854a79a5cdfc`、Desktop `55e2f960a625945a1c5a18793e1347059665547e`、dashboard `3b6d4eea410bd21edf619fdf0a6a6db79ae8de49`；Go pin 13 条 + client 3 条见 `BASELINE.md` 顶部暂定节 / [child-repositories](modules/child-repositories.md)。Cronet root/all 已到 `86ab484d435f`，其他 11 条 Go pin 与 Apple/Desktop client 未变；Satelite 的公开 0.1.65 记录仍为 `80cf7deb…` | 这一档随分支移动，**不属于**公开版 `v0.1.65` 的 tag 快照。r24→605 中 Android client gitlink 经 a9f4fa Android rebind 到 af094c33（ARM64 run 50703653023 / x86_64 50703656794，ce497 0.1.66 producer）；binding/verify PASS。Apple/Android/桌面真机行为未验。 |
+| **公开版**（public release） | `v0.1.66`（2026-12-21 发布） | 最新对外正式版：annotated tag `v0.1.66`（object `fced0a9816ad40e7441543ff93926f5421da440b`）→ 剥离 `1d022440784ca5c19917b4c08907950f2a0dd052`；GitHub Release `published_at=2026-12-21T11:14:32Z`，非 draft/非 prerelease，11 项附件、无 DMG；`Kernel release` run `50782264159` success。Release 正文发布时为空，已整理 `CHANGELOG.md` v0.1.66 与 `RELEASE-NOTES-v0.1.66.md`。**Satelite / iOS / macOS TestFlight 待实际回读**；版本页 [v0.1.66.md](releases/v0.1.66.md) `PARTIAL`。上一正式版 `v0.1.65` |
+| **当前验收目标（快照）**（current acceptance target） | **`v0.1.66` 已发布**；发布代码树 **`1d022440784ca5c19917b4c08907950f2a0dd052`**（`release/JIEJIE_VERSION`=`0.1.66`；13 Go + 3 clients + nested dashboard `1822cfc4f591…`） | 发布身份以上方 tag 为准；最终候选沿革（含 63841103 退回及整改）与 final:10 签收见 [报告 06](reports/p3-tun-integration-2026-12-21/06-open-items-and-release-gates.md) 和 [ci-release](modules/ci-release.md)。P3-TUN r24–r39 + r1–r23 覆盖回填见 [09 附录](reports/p3-tun-integration-2026-12-21/09-r1-r23-early-coverage-appendix.md)；这是知识归并，不是物理重跑。最终 CI/绑定/发布回读详见 ci-release/05；未验边界仍保留 |
+| **树 tip 的当前消费**（不是快照） | 本知识分支基于公开 `v0.1.66` 树 **`1d02244078`**；Apple `aaa52c0f6103…`、Android `3bf73ae12466…`、Desktop `15ba7327a661…`、nested dashboard `1822cfc4f591…`、Cronet root/all `86ab484d435f`、sing-quic `e70ba9003b00`；逐条 pin 与 SHA 见 [BASELINE](BASELINE.md) / [child-repositories](modules/child-repositories.md)。Satelite/TF 待回读 | 这一档是发布后的固定树，不是未来 `testing` tip；公开后若有新提交另算。设备/真实网络/长期边界未验 |
 | **核验范围**（verified scope） | 五项内核判据（U10 / F12·F10 / H3-08 / R1-02 / F01）经独立复核通过；Android 双 ABI 装配与消费入口经定向复审通过 | 范围之外的一律按未验处理，见下 |
 | **生产基线**（production baseline：模块校准的历史点） | `0.1.45` 源码目标 `3032ca5199dbd151be0b2cd006fba191b87cc1e8`；`v0.1.47`–`v0.1.59` 的模块级校准（2026-12-02 窗口） | 归档性质，见本节之后的各历史窗口 |
 
-**明确未验**（不得据本知识库推断为已验）：Apple 客户端 0.1.65 pin `7931887` 的真机行为（`IOS-FI-01`/`IOS-FI-04` 保持 `NEEDS_DEVICE`，用户已明确批准该边界发布）、macOS native-TUN 设备行为、arm64 真机与 Doze、官方服务端互通、TestFlight 的 App Store Connect 处理完成与内部测试组可用；
+**明确未验**（不得据本知识库推断为已验）：Apple 客户端 0.1.66 pin `aaa52c0f6103` 的真机行为（`IOS-FI-01`/`IOS-FI-04` 保持 `NEEDS_DEVICE`，用户已明确批准该边界发布）、macOS native-TUN 设备行为、arm64 真机与 Doze、官方服务端互通、TestFlight 的 App Store Connect 处理完成与内部测试组可用；
 Android 客户端的真实设备安装/VPNService 行为，以及 Desktop/dashboard 的真机/打包运行行为。
 `SKIP` 不算 `PASS`。`v0.1.65` 的**公开发布**本身已有回读证据（tag annotated `7e173279` → 剥离 `569dcc2f`、11 项附件、
 `Kernel release` run `49871963508` attempt 2、Satelite run `49880813613` 与 TestFlight upload run `49881149445`），
 见 [`modules/ci-release.md`](modules/ci-release.md) 的 `v0.1.65 发布事实` 与 [`releases/v0.1.65.md`](releases/v0.1.65.md)；
 内核 168 行内容验收仍按 `CONTENT-COMPLETE=NO` 保留。
 
-**P3-TUN 候选的明确边界（2026-12-21；596 快照）**：最终候选 `596272a1acf77d46fab3a60690ce5eeeff640e08`（树内容=605d24e228 代码 + KNOWLEDGE 文档）；**r1–r23 早期覆盖已由 [09 附录](reports/p3-tun-integration-2026-12-21/09-r1-r23-early-coverage-appendix.md) 补全**。596 final CI 已回读（Verify 50707024277 attempt2 success、binding 50707045687 success）；最终 review 退回（五组整改），未发布/未通过。`605d24e228` 代码树仍是 **0.1.66 未发布候选**（版本已 bump，
-`release/source-lock.json` 的 `release_version` 同值）；**三类提前源码审仍有效**——协议
-`de85f1c7`、依赖 `12fa1d34`、主仓 `79ebbed8`（candidate af9c；后续仅 Cronet pin 消费/版本
-bump/source-lock 元数据，无源码修复改写该结论）——仍不是最终整项目终审。r37/r38/r39 的
-ownership/flags 闭合见报告 03。**Cronet Go-only 已成功**：main `0419d737`→go `86ab484d435f`
-（run `50700096671` success，go_only=true）；root/all pin 已消费为 `86ab484d435f`，29 个
-native lib 仍是五目标 `42b76a07535c` + 余 24 `956013155a1e`；旧 `01801c0821fb` 归档，不重编
-Chromium/native。Android 已通过 ce497 双 producer 重建并绑定到 client **af094c33**（binding/verify
-PASS）；当前 lock 的 offline `check-pin-runs` PASS（run 50705699834 覆盖；head b7ab0a2c05）。
-**仍待**：final CI 回读（605d24e228 的 run 见报告 05）、最终整项目 review 与公开回读。
-**没有最终 CI、final SHA、正式版本页或发布事实**；
-即将准备的 `0.1.66` 版本页/公告只是 DRAFT/PARTIAL。新增正文主入口见
-[P3-TUN 报告目录](reports/p3-tun-integration-2026-12-21/README.md) 与
-[packet-destination-guard 模块](modules/packet-destination-guard.md)。
+**v0.1.66 正式发布边界（2026-12-21）**：公开代码树 `1d02244078`；tag `v0.1.66` object `fced0a9816ad…` → peeled `1d02244078`；Release `2026-12-21T11:14:32Z` 发布，11 项附件。本次为 P3-TUN 全链深度审计后的正式消费版本；r1–r39 的知识覆盖见报告 02–09。最终 CI、Android binding、Desktop/Apple 同源产品 gates、Cronet Go-only、F10 scoped fake-clock 与最终审/发布回读均见 [ci-release.md](modules/ci-release.md) 的 v0.1.66 发布事实与版本页 [v0.1.66.md](releases/v0.1.66.md)。**未验边界**：真机/物理 TUN/移动切换/外网全矩阵/长期压力；Satelite 与 TestFlight 待实际回读，不预写。
 
 ### 这个 fork 改了什么（按机制索引，不按版本）
 

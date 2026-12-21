@@ -1,14 +1,13 @@
 # 知识索引：按任务查找文档（Knowledge index — route first, read narrowly）
 
-> **140b 整改快照（2026-12-21 10:55 +08）**：当前 canonical worktree 为 `140b637105f867f8227f31b8080a891b99d71ace`（在 596 后经 Dashboard alignment 29f992、Q05 81ccb/f053、main fb20→dfc048/d55→140b、sing-quic e70ba c67d）；最终 candidate/CI 仍待重新固定，未最终通过、未发布。Dashboard 消费链与 source-lock nested pin 1822cfc 已闭合；F10 QUICHE fake-clock 为 scoped PASS；见 06 §0.1。
+## 2026-12-21 v0.1.66 正式发布入口（`1d02244078`）
 
-> **596 候选快照更新（2026-12-21 10:17 +08；KB 回填 addendum）**：本分支固定候选为 `596272a1acf77d46fab3a60690ce5eeeff640e08`（其树 = 605d24e228 代码 + KNOWLEDGE 文档）。596 的 final CI 已回读成功（Verify 50707024277 attempt2、binding 50707045687 等），但最终整项目 review 退回、未发布；后续候选可能因 Dashboard/F10/Q05 整改再变。**r1–r23 早期覆盖已补全**：见 [09 附录](reports/p3-tun-integration-2026-12-21/09-r1-r23-early-coverage-appendix.md)（历史知识归并，不重跑/不改环境边界）。
+> **公开版 v0.1.66（2026-12-21T11:14:32Z）**：annotated tag `v0.1.66` object `fced0a9816ad40e7441543ff93926f5421da440b` → peeled `1d022440784ca5c19917b4c08907950f2a0dd052`；Kernel release run 50782264159 success；11 项附件。Satelite/TestFlight 待实际回读。发布事实见 [ci-release.md](modules/ci-release.md)；变化见 [releases/v0.1.66.md](releases/v0.1.66.md)；覆盖回填 [09 附录](reports/p3-tun-integration-2026-12-21/09-r1-r23-early-coverage-appendix.md)。
 
-## 2026-12-21 P3-TUN testing 候选入口（`605d24e228`，0.1.66 候选；未发布，final SHA 待定）
 
 | 你的问题 | 去哪 |
 |---|---|
-| 候选范围、当前 pin、final 未决与发布页状态 | [BASELINE](BASELINE.md) 顶部暂定节 · [报告目录](reports/p3-tun-integration-2026-12-21/README.md) · [06 开放门禁](reports/p3-tun-integration-2026-12-21/06-open-items-and-release-gates.md) |
+| v0.1.66 发布范围、当前 pin、发布事实与版本页 | [BASELINE](BASELINE.md) 顶部暂定节 · [报告目录](reports/p3-tun-integration-2026-12-21/README.md) · [06 开放门禁](reports/p3-tun-integration-2026-12-21/06-open-items-and-release-gates.md) |
 | 逐数据报目的地 guard、OPEN-26、FakeIP 回程、outbound 对象链 | [packet-destination-guard.md](modules/packet-destination-guard.md)（主落点） |
 | 同一主题的 DNS / 路由 / 生命周期 / Provider 接点 | [dns-demand](modules/dns-demand.md) · [path-selection-validation](modules/path-selection-validation.md) · [core-lifecycle-runtime](modules/core-lifecycle-runtime.md) · [outbound-provider](modules/outbound-provider.md) 的 2026-12-21 节 |
 | MASQUE 来源授权/route ownership、ADDRESS_REQUEST、Capsule 2xx、Windows 零长 UDP | [masque-connectip.md](modules/masque-connectip.md) 的 2026-12-21 节 |

@@ -1,25 +1,20 @@
 # 基线（Baseline）
 
-> **140b 整改快照（2026-12-21 10:55 +08）**：当前 canonical worktree 为 `140b637105f867f8227f31b8080a891b99d71ace`（在 596 后经 Dashboard alignment 29f992、Q05 81ccb/f053、main fb20→dfc048/d55→140b、sing-quic e70ba c67d）；最终 candidate/CI 仍待重新固定，未最终通过、未发布。Dashboard 消费链与 source-lock nested pin 1822cfc 已闭合；F10 QUICHE fake-clock 为 scoped PASS；见 06 §0.1。
+> **当前公开版：`v0.1.66`（2026-12-21 发布）**。公开 annotated tag `v0.1.66` object `fced0a9816ad40e7441543ff93926f5421da440b` → peeled **`1d022440784ca5c19917b4c08907950f2a0dd052`**；GitHub Release published `2026-12-21T11:14:32Z`，非 draft/非 prerelease，11 项附件；正式发布运行 `Kernel release` **50782264159** success。最终候选/公开代码树 = `1d02244078`。上游/发布事实/附件见 [ci-release.md](modules/ci-release.md) 的 `v0.1.66 发布事实`，变化见 [releases/v0.1.66.md](releases/v0.1.66.md)。
+>
+> **下游/边界**：Satelite 与 iOS/macOS TestFlight 截至本页快照**待实际发布/上传回读**（未声明）；设备/物理网络/外网/长期压力未验。版本页覆盖 `PARTIAL`。r1–r23 早期覆盖回填见 [09 附录](reports/p3-tun-integration-2026-12-21/09-r1-r23-early-coverage-appendix.md)（知识归并，不重跑物理验证）。上一段 140b/596 快照仅保留作过程历史。
 
-> **596 候选快照更新（2026-12-21 10:17 +08；KB 回填 addendum）**：本分支固定候选为 `596272a1acf77d46fab3a60690ce5eeeff640e08`（其树 = 605d24e228 代码 + KNOWLEDGE 文档）。596 的 final CI 已回读成功（Verify 50707024277 attempt2、binding 50707045687 等），但最终整项目 review 退回、未发布；后续候选可能因 Dashboard/F10/Q05 整改再变。**r1–r23 早期覆盖已补全**：见 [09 附录](reports/p3-tun-integration-2026-12-21/09-r1-r23-early-coverage-appendix.md)（历史知识归并，不重跑/不改环境边界）。
-
-## P3-TUN testing 候选知识目标（2026-12-21，暂定；0.1.66 候选；**非发布身份**）
-
-本段是**暂定候选入口**，不是 Production Baseline 的移动，也不是发布证据。最终 SHA、最终 CI、
-Cronet pin 与版本号须等 lead 冻结后更新；本页固定为当前候选，后续更改应整体重算日期/SHA/pin。
+## v0.1.66 发布身份（2026-12-21 公开）与当前消费 pin
 
 | | |
 |---|---|
-| 候选知识目标 | **`605d24e22869da6e3a89a828444c6bc05b3a5bc2`**（`testing` 最终候选，2026-12-21；**未打 tag、未发布**）。**三类提前源码审仍有效**：主仓 `79ebbed8`（candidate af9c；后续仅 Cronet pin 消费/版本/source-lock/Android rebind，无源码修复改写）、协议 `de85f1c7`、依赖 `12fa1d34`——源码批，不是最终整审。Cronet Go-only 已消费（root/all `86ab484d435f`，native 未变）；**0.1.66 候选**；Android 已由 ce497 双 producer（run 50703653023/50703656794）rebind：client pin **`af094c33ed02f446db8b1d7be785715f8cd78016`**，binding/verify 通过。当前 lock `2957c7bb49b8`（2026-12-21 r25 dashboard alignment 后）；其 offline `check-pin-runs` 尚待按序推送后的新 covering run，旧 lock `0f2f0c6bf03e` 的 run 50705699834 不覆盖它。**仍待**：final CI 回读、最终整项目 review、公开回读；无 final SHA/发布；见 [报告 06](reports/p3-tun-integration-2026-12-21/06-open-items-and-release-gates.md) |
-| 版本 | `release/JIEJIE_VERSION` = `0.1.66`，`release/source-lock.json` 的 `release_version` 同值（ce497/fe13 候选准备）；**没有 v0.1.66 tag/正式版本页/发布事实**。公开版仍是 `v0.1.65`；0.1.66 是未声明的候选目标 |
-| 本轮范围 | P3-TUN r24 `8e852e4c`→最终候选 `605d24e228` 的 **60 个提交**、**163 files / +11713 −841**（含 r37 `daaa0f6e2e`、r38 `2830b4f8ca`、r39 `af9c90269b`、Cronet `a5d150719d`、版本 `ce49712b06`、lock `fe13fc2764`、pin-runs `8769e1633d`/`605d24e228`、Android rebind `a9f4fa63fb`、观察 `9ea5c7b7ca`、BASELINE `240e574173`）；**只覆盖受影响专题模块，不是全库重审，也不是整项 final 通过**。未覆盖更早 P3-TUN 轮次与真实设备/最终 CI |
-| pin 来源 | 当前工作树 `release/source-lock.json`：`go_modules` **13 条** + `clients` **3 条** = **16 条**；`nested` 的 `clients/desktop/dashboard` 记录实际 gitlink `1822cfc4f591…`（2026-12-21 alignment 后），单列在下方 pin 表之后 |
-| 广泛 Production Baseline | 仍为 `0.1.45` 的 `3032ca5199dbd151be0b2cd006fba191b87cc1e8`（历史完整校准点）；本轮不宣称全库刷新完成 |
-
-**阅读**: 先看顶部候选，再把下方 0.1.65 发布身份与当前候选 pin 表分开理解；旧发布身份不可被候选 pin
-改写。初版 pin 表的逐行证据级别与边界见 [modules/child-repositories.md](modules/child-repositories.md)
-与 [报告 02/04](reports/p3-tun-integration-2026-12-21/README.md)。
+| 版本 | `release/JIEJIE_VERSION` = `0.1.66`，`release/source-lock.json` 的 `release_version` 同值 |
+| 发布身份 | **`v0.1.66` 已公开**：annotated `fced0a9816ad40e7441543ff93926f5421da440b` → 剥离 `1d022440784ca5c19917b4c08907950f2a0dd052`；发布时间 `2026-12-21T11:14:32Z`，11 项附件、无 DMG；`SHA256SUMS` 1,035 B（sha256 e5fc9d565959…）；Release 正文发布时为空，后续发布说明另行回填 |
+| 发布时范围 | `v0.1.65^{}..v0.1.66^{}` = **761 commits**（first-parent 399、merge 26），**1142 files / +70867 −54891**；13 Go pin + 3 clients + nested dashboard；P3-TUN 全链安全/协议/生命周期/客户端/发布工程 |
+| pin 来源 | `v0.1.66^{}:release/source-lock.json`（不是后续 testing tip；后续若前进，tag 树不变）：`go_modules` **13 条** + `clients` **3 条** + `nested` 1；`nested` = `clients/desktop/dashboard` **`1822cfc4f5911b81861cf85c1504de882c919b0f`**（非 null） |
+| 当前消费（树 tip，非发布锁） | 公开后继续开发的 `testing` tip 可能前进；此页/下方 pin 表截至 1d022/0.1.66 公开快照。最终 pin 逐条见 `v0.1.66^{}` 的 source-lock 与 §下；未来新提交另算 |
+| 广泛 Production Baseline | 仍为 `0.1.45` 的 `3032ca5199dbd151be0b2cd006fba191b87cc1e8`（历史完整校准点）；本轮不宣称全库/全模块重审完成 |
+| 下游发布面 | Satelite/TestFlight **待实际回读**；不预写 tag/附件/上传状态 |
 
 ## 0.1.65 发布身份（2026-12-16 公开）与 testing 后续 pin（非发布）
 
@@ -54,7 +49,7 @@ v0.1.65 tag 树的发布锁**（发布时 10 条 Go pin；当前 13 条，另 3 
 | `github.com/sagernet/cronet-go/all` | `86ab484d435f` | 2026-12-21 Go-only 新 aggregate：生成提交 86ab484d435f（父 build 782738344ee5，main 0419d737）`v0.0.0-20261221003209-86ab484d435f`；all/go.mod 指 root 782738344ee5 + 5 个 42b76a07535c lib + 24 个 05d39c3f300a 旧 lib（内核 replace 保持原 42b/956 映射） |
 | `clients/apple` | `aaa52c0f6103f4e4ac01a84795fc414d2d877ed8` | P3-TUN发布门禁：移植upstream VPN endpoint status/auth统一迁移，移除旧OpenVPN/OpenConnect per-protocol API并适配Hako UI；Swift parse/localization通过，真实Xcode/真机待CI |
 | `clients/android` | `3bf73ae12466963ee3ece59fcaada5ac5781171b` | 0.1.66候选最终AAR绑定（最终sing-quic e70ba/主仓TUIC-Hysteria2修复、refcounted permit lease、原生macOS测试修复后；version.properties VERSION_NAME=0.1.66/VERSION_CODE=754）：API3/4/5/6兼容、generation-fenced VPN状态订阅、CommandGeneration/StoreOwner/Groups；libbox.lock绑定16035a53在0.1.66重建的双ABI AAR（ARM64 run50736503244 / x86_64 run50736508155）；rebind与verify全链PASS |
-| `clients/desktop` | `15ba7327a6613eb646ff8fbdf17a89bee9d26e26` | 2026-12-21 release gate：修复electron-builder 26.18.1经cross-spawn调NSIS shim的引号错位（直接真实makensis.exe），并保留子进程失败退出码；Dashboard1822嵌套pin不变，Desktop Windows产品audit待实测 |
+| `clients/desktop` | `15ba7327a6613eb646ff8fbdf17a89bee9d26e26` | 2026-12-21 release gate：修复electron-builder 26.18.1经cross-spawn调NSIS shim的引号错位（直接真实makensis.exe），并保留子进程失败退出码；Dashboard1822嵌套pin不变，最终1d022 Windows build audit `50772446156` + runtime `50775887226`/`50775938189` success（NSIS 直接 makensis + exit code 传播）；Electron 真窗口未验 |
 
 `nested`：`clients/desktop/dashboard` = `1822cfc4f5911b81861cf85c1504de882c919b0f`。2026-12-21 r25 alignment（parent 3b6d4eea；source-lock 记录实际 gitlink；behind 0）
 
@@ -90,7 +85,7 @@ v0.1.65 tag 树的发布锁**（发布时 10 条 Go pin；当前 13 条，另 3 
 | `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin，`go_modules` 的第二条 |
 | `clients/apple` | `b341b088e214d84232d605982c09bf453ce3fc3c` | 0.1.64 候选：0.1.63（a813014）之上的 `b341b08` 只改 `HakoHomeView.swift`（恢复 Hako 首页配对口令卡表面），保留 sing-ffi SwiftPM Libbox 与 fork 身份；`check-libbox-abi.sh --client-root clients/apple --skip-pin` 通过 |
 | `clients/android` | `368b651032445216d7258f48e69d2cd132d9882a` | 0.1.64 发布候选：客户端 `VERSION_NAME=0.1.64` / `VERSION_CODE=752`，`libbox.lock.properties` 指向内核 `c08c451f1` 重建的双 ABI AAR（ARM64 run `49770170442` / x86_64 run `49770178172`）；含按核心 `Identity()` 的监听者注册表迁移 |
-| `clients/desktop` | `15ba7327a6613eb646ff8fbdf17a89bee9d26e26` | 2026-12-21 release gate：修复electron-builder 26.18.1经cross-spawn调NSIS shim的引号错位（直接真实makensis.exe），并保留子进程失败退出码；Dashboard1822嵌套pin不变，Desktop Windows产品audit待实测 |
+| `clients/desktop` | `15ba7327a6613eb646ff8fbdf17a89bee9d26e26` | 2026-12-21 release gate：修复electron-builder 26.18.1经cross-spawn调NSIS shim的引号错位（直接真实makensis.exe），并保留子进程失败退出码；Dashboard1822嵌套pin不变，最终1d022 Windows build audit `50772446156` + runtime `50775887226`/`50775938189` success（NSIS 直接 makensis + exit code 传播）；Electron 真窗口未验 |
 
 `nested`：`clients/desktop/dashboard` = `c66bde290eb8960d1ff33b53442bcff70977615f`。 2026-12-17（behind 0）
 
@@ -126,7 +121,7 @@ v0.1.65 tag 树的发布锁**（发布时 10 条 Go pin；当前 13 条，另 3 
 | `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin，`go_modules` 的第二条 |
 | `clients/apple` | `e8a8553c7bf11f8f28b6ad43b6f65e67761c5819` | 2026-12-15 二次真实合并 upstream/dev@142bbdc7605（上游 force-push 重写；第二父），behind 0；保留 JiejieBox 身份/underAppStore/自签配置与 0.1.62 gomobile ABI；吸收 APNs 路由修复；sing-ffi/value-types/libbox-query 迁移未吸收；Xcode 构建待 macOS 验证 |
 | `clients/android` | `d752ef1daddf23bcb4d5a148bcdc832f62a8eb8f` | 2026-12-15 二次真实合并 upstream/dev@c97956fb（第二父），保留 0.1.62/750、libbox 锁与 gomobile ABI；吸收日志选择模式/泄漏/Taildrop 修复；behind 0；本地 debug 编译与单测通过 |
-| `clients/desktop` | `15ba7327a6613eb646ff8fbdf17a89bee9d26e26` | 2026-12-21 release gate：修复electron-builder 26.18.1经cross-spawn调NSIS shim的引号错位（直接真实makensis.exe），并保留子进程失败退出码；Dashboard1822嵌套pin不变，Desktop Windows产品audit待实测 |
+| `clients/desktop` | `15ba7327a6613eb646ff8fbdf17a89bee9d26e26` | 2026-12-21 release gate：修复electron-builder 26.18.1经cross-spawn调NSIS shim的引号错位（直接真实makensis.exe），并保留子进程失败退出码；Dashboard1822嵌套pin不变，最终1d022 Windows build audit `50772446156` + runtime `50775887226`/`50775938189` success（NSIS 直接 makensis + exit code 传播）；Electron 真窗口未验 |
 
 `nested`：`clients/desktop/dashboard` = `c66bde290eb8960d1ff33b53442bcff70977615f`（2026-12-15 二次真实合并 upstream/main@e994369，behind 0；保留 fork 选择请求身份/urlTest 语义）。 2026-12-17（behind 0）
 
@@ -169,7 +164,7 @@ v0.1.65 tag 树的发布锁**（发布时 10 条 Go pin；当前 13 条，另 3 
 | `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin，`go_modules` 的第二条 |
 | `clients/apple` | `b56aaf78fecd551308b78bc6030560e3fe24f611` | 子仓 gitlink（Apple 客户端 pin） |
 | `clients/android` | `1a88b668b3629f2c1ffa36f23279e2c79c4e3c96` | 2026-12-15 0.1.62 发布绑定（Vision ABI 修复后重建）：客户端 `VERSION_NAME=0.1.62` / `VERSION_CODE=750`，`libbox.lock.properties` 指向在 `3a2032778` 重建的 0.1.62 双 ABI 生产者——ARM64 run `49454810365`（main `320a3743` / legacy `2413b542`）、x86_64 run `49454816059`（main `35680944` / legacy `67a2e71d`）；`rebind` 从树派生并与生产者一致，`binding verify` 全链 PASS |
-| `clients/desktop` | `15ba7327a6613eb646ff8fbdf17a89bee9d26e26` | 2026-12-21 release gate：修复electron-builder 26.18.1经cross-spawn调NSIS shim的引号错位（直接真实makensis.exe），并保留子进程失败退出码；Dashboard1822嵌套pin不变，Desktop Windows产品audit待实测 |
+| `clients/desktop` | `15ba7327a6613eb646ff8fbdf17a89bee9d26e26` | 2026-12-21 release gate：修复electron-builder 26.18.1经cross-spawn调NSIS shim的引号错位（直接真实makensis.exe），并保留子进程失败退出码；Dashboard1822嵌套pin不变，最终1d022 Windows build audit `50772446156` + runtime `50775887226`/`50775938189` success（NSIS 直接 makensis + exit code 传播）；Electron 真窗口未验 |
 
 `nested`：`clients/desktop/dashboard` = `63a68d8cb2a7e18494b4022c70bbef2e5753014e`（不在这 13 条内，单独列出）。
 

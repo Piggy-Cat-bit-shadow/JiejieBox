@@ -1,5 +1,7 @@
 # DRAFT — v0.1.66 更新日志（未发布，不是 CHANGELOG/GitHub Release 正文）
 
+> **SUPERSEDED**：v0.1.66 已于 2026-12-21T11:14:32Z 公开；正式版本页为 `KNOWLEDGE/releases/v0.1.66.md`，正式发布说明见仓库根 `RELEASE-NOTES-v0.1.66.md`。本文件仅保留发布前 DRAFT 历史，不要作为当前事实。
+
 > **DRAFT / PARTIAL。** 固定候选 `605d24e22869da6e3a89a828444c6bc05b3a5bc2`（2026-12-21）。
 > 0.1.66 只是版本候选；**未声明占用、未打 tag、未公开**。本文件仅供后续起草/复核，不是
 > `CHANGELOG.md` 的正式条目，也不是 GitHub Release 正文；不得在发布前复制进公开公告或

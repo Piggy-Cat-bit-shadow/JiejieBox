@@ -1,13 +1,10 @@
 # 验收索引（Acceptance index）
 
-> **140b 整改快照（2026-12-21 10:55 +08）**：当前 canonical worktree 为 `140b637105f867f8227f31b8080a891b99d71ace`（在 596 后经 Dashboard alignment 29f992、Q05 81ccb/f053、main fb20→dfc048/d55→140b、sing-quic e70ba c67d）；最终 candidate/CI 仍待重新固定，未最终通过、未发布。Dashboard 消费链与 source-lock nested pin 1822cfc 已闭合；F10 QUICHE fake-clock 为 scoped PASS；见 06 §0.1。
+## 2026-12-21 v0.1.66 正式发布验收（`1d02244078`）
 
-> **596 候选快照更新（2026-12-21 10:17 +08；KB 回填 addendum）**：本分支固定候选为 `596272a1acf77d46fab3a60690ce5eeeff640e08`（其树 = 605d24e228 代码 + KNOWLEDGE 文档）。596 的 final CI 已回读成功（Verify 50707024277 attempt2、binding 50707045687 等），但最终整项目 review 退回、未发布；后续候选可能因 Dashboard/F10/Q05 整改再变。**r1–r23 早期覆盖已补全**：见 [09 附录](reports/p3-tun-integration-2026-12-21/09-r1-r23-early-coverage-appendix.md)（历史知识归并，不重跑/不改环境边界）。
+> **公开版 v0.1.66**：tag object `fced0a9816ad40e7441543ff93926f5421da440b` → peeled `1d022440784ca5c19917b4c08907950f2a0dd052`，发布 `2026-12-21T11:14:32Z`，11 项附件；Kernel release run 50782264159 success；final:10 签收、最终 CI/产品 gates/Android/Cronet 发布事实见 [ci-release.md](modules/ci-release.md) 与报告 05/06。Satelite/TestFlight 仍待回读，不预写。下表保留候选/专题的证据命令与边界，不是整专项全部已验的声明。
 
-## 2026-12-21 P3-TUN testing 候选验收（`605d24e228`，0.1.66 候选；未发布，非最终 CI）
-
-目标：`605d24e22869da6e3a89a828444c6bc05b3a5bc2`；**不是 tag/发布身份**，最终 SHA、整审、
-CI、Cronet 与发布回读待定。下表的“台账记录”是作者/独立复核写入
+目标：`1d022440784ca5c19917b4c08907950f2a0dd052`（v0.1.66 公开 peeled）；下表“台账记录”是作者/独立复核写入
 `C:\Deepseek\.codex-collab\JiejieBox-全仓上游吸收与正式消费-2026-12-17\执行状态与验收台账.md`
 的 **VERIFIED_UNIT / VERIFIED_INTEGRATION** 事实（仅其所列 SHA/环境），本知识提交**未**重跑；
 未给出的平台/长时/设备一律是未验。完整证据路径与限制见

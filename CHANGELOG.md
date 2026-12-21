@@ -4,6 +4,109 @@
 
 [当前配置](docs/FORK-CONFIGURATION.md) · [版本索引与未发布标签](KNOWLEDGE/releases/README.md) · [早期详细记录](docs/archive/2026-10-dev-cycle/CHANGELOG-DETAIL-2026-11-01.md)
 
+## [v0.1.66](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.66) — 2026-12-21
+
+本版是 P3-TUN 全仓深度审计后的正式消费版本。主仓 `v0.1.65^{}..v0.1.66^{}` 共 **761 个提交**
+（第一父链 399、合并 26），差异 **1142 文件 / +70867 −54891**；依赖清单为 **13 个 Go 模块 + 3 个
+客户端 + 嵌套 Dashboard 1822cfc**（均从 v0.1.66 tag 的 source-lock 核对）。完整逐项证据与边界见
+[版本页](KNOWLEDGE/releases/v0.1.66.md) 与 `KNOWLEDGE/modules/ci-release.md` 的 v0.1.66 发布事实。
+
+### 路由、安全与用户可见修复
+
+- **逐数据报目的地 guard / FakeIP 回程归属**：UDP/packet 会话现在按每个数据报的实际目的地与实时
+  策略检查，不再只按会话首个目的地；同会话跨出站链按实际路线核对。FakeIP 维护 session 生命
+  周期内的永久 ownership（512 硬上限，满表拒新 endpoint；TTL 只约束 active reply window），
+  补齐 single-target fallback 交付前登记与 non-origin shown identity 禁用 fallback 的旁路
+  （`daaa0f6e2e`/`2830b4f8ca`/`af9c90269b`）。这阻止会话跨策略/私网地址绕过与 FakeIP 归属
+  被重新认领；见 `KNOWLEDGE/modules/packet-destination-guard.md`。
+- **MASQUE 默认来源授权收紧**：`ROUTE_ADVERTISEMENT` 不再单独拓宽源权限；默认只允许本会话
+  assigned 源，站点到站点流量需要显式 `source_grants`。同时修复 ADDRESS_REQUEST 唯一性/未分配
+  哨兵、握手/wildcard、Capsule 普通 2xx 分离、零长度 UDP。
+- **Mieru 旧 UDP 默认禁用**：`transport: "udp"|"both"` 及含 UDP 的 fallback 默认被拒绝；仅
+  两端都显式 `allow_insecure_legacy_udp: true` 才启用旧协议（旧协议有已知 nonce 复用风险，
+  不是安全 UDP）。使用旧 UDP 的既有配置升级后会被拒，请迁移 TCP 或显式接受风险。
+- **经典协议与依赖安全修**：Trojan fallback 前缀 oracle（`846187ef`）；sing-vmess 短读/VMess
+  AEAD 耗尽 fail-stop（`0fd6b495`）；sing-shadowsocks replayFilter（`22b76cd`）；
+  sing-shadowsocks2 四个出站修（`0683bfcb`）；AWG3.1 random trailers/hybrid 分类
+  （`20c14314`）；sing-quic TUIC/Hysteria 生命周期、0-RTT、分片预算及 context 传播修复。
+- **Naive / XHTTP / TrustTunnel**：Naive HTTP/2 options 进入 live server、masquerade GET/HEAD、
+  Cronet padding negotiation；TrustTunnel 修 H3 reset/ErrWouldBlock 误判、UDP payload 上限与
+  头部/空闲边界；XHTTP 修过期读、late body、上传轮换/确认、session 标识熵与零 padding。
+
+### 稳定性、生命周期与资源
+
+- **TUN/sing-tun**：A01–A10 与 B01–B08 覆盖关闭/重开、read pool、MTU、UserHandler DNS 身份、
+  UpdateOptions 事务回滚与同值重试、UDP 声明长度/短头安全、System/Mixed/GVisor 启停锁、
+  AutoRedirect DNS、Darwin AF_ROUTE 持久 socket 与 Linux owned implicit/policy route 恢复。
+  修复失败回滚误删并发外部路由/规则、重复 Start 丢监听者与端口等问题。
+- **QUIC/传输**：quic-go 池化帧早丢弃泄漏/重复归还、RESET 降级释放与终态错误；sing-quic 关闭后
+  queued datagram/defrag/readDeadline timer 不回落、>255 fragment 回绕；wireguard-go 阻塞 TUN
+  Read 前取旧 AWG layout 导致首批丢包、sticky-src 并发与 ReadBatch 部分读取；sing 零长度
+  UDP waiter、buffer 部分读写/引用计数/延迟释放与 SOCKS/HTTP/UoT/control 生命周期。
+- **Mieru/AnyTLS/sing**：PacketUnderlay close 顺序、迟到失败不误杀共享 sibling、ARQ seq 回绕、
+  primary early recovery probe、AnyTLS session/pending/FIN/StreamMap ABA、共享创建 deadline；
+  resourceguard held permits 改为 refcounted leases，TUIC/Hysteria2 首创建 gate 的 waiter
+  取消、cancel-handoff 与 shared offer context 已修复（sing-quic `e70ba9003b00` 被 `c67d5c4d03`
+  消费；main `dfc0484963`/`140b637105`）。Q05 跨代持续流、共享准入饱和与 H3/H2 fallback
+  测试在最终树重整合（`81ccb17a5d`/`f0531a746b`）。
+- **Cronet Go-only**：root/all 指向 `86ab484d435f`（main `0419d737`→build `782738344ee5`；
+  run `50700096671` success，go_only=true），29 个 native lib 保持五目标 42b76a07535c +
+  余 24 个 956013155a1e；没有重编 Chromium/native，旧 go tip 01801c0821fb 归档。Naive Go 修
+  f05d 随该 pin 被消费，不是 native 内容更新。
+
+### 客户端
+
+- **Apple**：迁移到统一 VPN endpoint 状态/认证 API，移除旧 per-protocol OpenVPN/OpenConnect
+  API 依赖并同步 Hako UI（`7abb9e34c3`→客户端 `aaa52c0f6103`）；最终 1d022 的 Apple client
+  50778425650 与 macOS arm64 50778431939 产品 gates success（真机未验）。
+- **Android**：最终客户端 `3bf73ae12466`，`VERSION_NAME=0.1.66` / `VERSION_CODE=754`；包含
+  API3–6 兼容、generation-fenced VPN 状态订阅、CommandGeneration/StoreOwner/Groups 修复；绑定
+  16035a53 在 0.1.66 重建的双 ABI AAR（ARM64 run 50736503244 / x86_64 50736508155）。
+- **Desktop/Dashboard**：Dashboard `1822cfc4f591`（workflow-only 对齐 shared shell pin）由
+  Desktop `959c23c0cc3b` 消费，再被 root `29f992ee5e` 消费，nested pin 已记录在 source-lock；
+  Desktop 另修复 electron-builder 经 cross-spawn 调 NSIS shim 的引号错位，改为直接调用真实
+  `makensis.exe` 并传播子进程失败退出码（`4fa1fdef52`/`3f322056fd`/`15ba7327a661`）。最终
+  Windows Desktop product gates 50772446156（unsigned build/signed test/install lifecycle）与
+  50775887226/50775938189（runtime）success；本地 Dashboard lint/css/140 tests/build、Desktop
+  embedded typecheck/86 tests/build 通过。GitHub fork CI 自动 push/PR 未运行，本地命令不当作
+  远程 CI。
+
+### 发布工程与验证（实际失败、整改与发布回读）
+
+- **发布门禁失败与修复**：① SFA 首次发布尝试中 Android `VERSION_NAME=0.1.65/753` 与 kernel 0.1.66
+  不符，kernel-release `50748031571` 被取消；修复为 0.1.66/754 后重新审批。② Apple 旧 c36 的
+  per-protocol VPN API 与统一内核不匹配，ios/ios-selfsign/macos 失败；`7abb9e34c3`→Apple
+  `aaa52c0f6103` 与 macOS gate scripts/Mieru smoke 修复后通过同源产品 gates。③ Desktop NSIS
+  引号错位导致未生成安装器但 packaging 被误标成功直到 PE 审计拦下；`4fa1fdef52` 消费修复，
+  `3f322056fd` 记录锁。④ 审批 tag 干扰 release ancestry：`519a050155` 让 `git describe` 只匹配
+  正式 `vX.Y.Z`，忽略 `release-approval/*`，1d02244078 仅追加 pin-runs；final:10 `2f0db665`
+  获 WHOLE_TASK_APPROVED。
+- **最终 1d022 主 CI**：Verify 50772433606、Android libbox binding 50772433688、macOS native
+  UoT contract 50772492382、Maintenance ledger 50772499145、Release contract 50772433623、
+  Upstream merge guard 50772433518、Android Core ARM64 50772433661 均 success；pin-runs
+  覆盖 run 50770994041（same lock 3b43c2d1eb3c）。
+- **正式发布**：kernel-release run **50782264159** on 1d022 completed success；annotated tag
+  `v0.1.66`（object fced0a9816ad40e7441543ff93926f5421da440b）→ peeled
+  `1d022440784ca5c19917b4c08907950f2a0dd052`；GitHub Release published
+  **2026-12-21T11:14:32Z**，非 draft/非 prerelease，**11 项附件**：四平台命令行 tar.gz、Apple
+  libbox、iOS 自签未签名 IPA、Windows x64 安装器、两种 Android APK、版本 metadata 与
+  `SHA256SUMS`（1,035 B，sha256 e5fc9d565959…）。发布正文最初为空，发布说明另行整理。
+
+### 证据与边界
+
+- **证据等级**：上文的失败→修复→通过链均为固定提交/运行证据；最终 CI/绑定/发布回读是
+  `VERIFIED_CI` 级，模块单测/loopback/作者或独立复核不是设备级。`F10` 真实 QUICHE
+  `quic_flow_controller.cc` fake-clock 单 TU harness 为 scoped PASS（new 28/28、old 26/26）；
+  完整 GN/GTEST/Chromium build 未跑，Windows Cronet 未重编，DF04 时序 anomaly 为 INCONCLUSIVE，
+  不能写成每轮首帧必达 49152。
+- **未验边界**：真机 iOS/Android、macOS native-TUN、arm64/Doze、物理 NIC/TUN 多目标、移动/
+  Wi-Fi 切换、外网 VPS/官方服务端全矩阵、长时/弱网/恶意 peer 压力均未在本版验证；不得把
+  Windows/WSL loopback、单元测试或 CI 替代这些。r1–r23 早期修复的知识回填见
+  `KNOWLEDGE/reports/p3-tun-integration-2026-12-21/09-r1-r23-early-coverage-appendix.md`
+  （是研究/修复/反例/消费矩阵，不是重跑物理验证）。
+- **下游发布面**：Satelite 与 iOS/macOS TestFlight 截至本段仅由发布执行线后续完成回读；
+  在版本页与 ci-release 中以实际结果为准，本 CHANGELOG 不预写未发生的上传/发布。
+
 ## [v0.1.65](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.65) — 2026-12-16
 
 本次更新涉及 **4 个仓库，共 38 个新增提交**。

@@ -1,5 +1,7 @@
 # 验证与 CI 证据索引（候选 605d24e228 / 0.1.66 候选；非最终）
 
+> **v0.1.66 已正式发布（2026-12-21T11:14:32Z）**：annotated tag `v0.1.66` object `fced0a9816ad40e7441543ff93926f5421da440b` → peeled `1d022440784ca5c19917b4c08907950f2a0dd052`；Kernel release run **50782264159** success；GitHub Release 非 draft/非 prerelease，**11 项附件**。正式版本页见 [releases/v0.1.66.md](../../releases/v0.1.66.md)，发布事实见 [ci-release.md](../../modules/ci-release.md)。Satelite / TestFlight 待实际回读；以下 140b/596 段是发布前历史过程，以本公开事实为准。
+
 > 固定坐标：`testing` 候选 **`605d24e22869da6e3a89a828444c6bc05b3a5bc2`**（**0.1.66 候选，未发布**）。
 > 本页区分「作者/独立复核的台账记录」「本知识提交读到的源码/锁」「fe13 08:56:56 的 CI 快照」
 > 与「尚未执行的最终门禁」。任何一项都不是 `VERIFIED_DEVICE` 或最终通过。**三类提前源码审

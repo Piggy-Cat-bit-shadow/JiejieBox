@@ -1,5 +1,7 @@
 # JiejieBox
 
+> 最新正式发布：`v0.1.66`（2026-12-21，[Release](https://github.com/Piggy-Cat-bit-shadow/JiejieBox/releases/tag/v0.1.66)）。更新说明见 [CHANGELOG](CHANGELOG.md)、[RELEASE-NOTES-v0.1.66.md](RELEASE-NOTES-v0.1.66.md) 与 [版本知识页](KNOWLEDGE/releases/v0.1.66.md)。
+
 JiejieBox 是基于 [sing-box](https://github.com/SagerNet/sing-box) 开发的跨平台代理内核，面向桌面、移动设备和 Linux 服务端。项目把协议实现、DNS、策略组、链式拨号、TUN 和客户端接入同一套运行时，让一条连接从选路、握手到换网、排空和关闭都有明确的生命周期。双栈网络下，内核结合解析进度、接口能力和近期建连结果安排 IPv4 与 IPv6 的尝试顺序。多协议共享解析、探测与连接资源，转发时尽量移交已有缓冲区，并分别控制突发建连的峰值和设备空闲时的常驻内存。
 
 [平台与下载](#客户端与命令行内核) · [构建档位](#构建档位) · [协议一览](#支持的协议与传输) · [协议实现](#协议如何共用一条网络路径) · [使用与配置](#使用与配置) · [订阅与测速](#订阅与测速) · [iOS 自动回环](#ios-本地回环) · [更新日志](CHANGELOG.md)
