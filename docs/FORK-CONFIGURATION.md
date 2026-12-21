@@ -541,7 +541,48 @@ XHTTP 放在 VLESS 节点的 `transport`。
 
 ## Mieru TCP → UDP 回退
 
-`fallback` 放在 Mieru 出站内。**Mieru 的旧 UDP 传输默认禁用，`transport: "udp"`、`"both"` 以及包含 UDP 的 fallback 默认会被拒绝；TCP 不需要新增字段即可使用。** 只有出站和入站都显式设置 `allow_insecure_legacy_udp: true`，才会重新启用仍有已知 AEAD nonce 复用密码学风险的旧 UDP 协议。该 opt-in 不是安全 UDP 协议，新的安全 UDP 协议尚未完成；详见 [Mieru UDP 传输安全合同](fork/mieru-udp-carrier-safety.zh.md)。
+自 v0.1.66 起，Mieru 默认禁用旧版 UDP 传输，以隔离其 AEAD 密钥与 nonce 复用风险。v0.1.67 延续相同的配置规则。建议使用 TCP 传输，UDP 目标流量仍可通过 UDP over TCP（UoT）正常转发。
+
+| 字段 | 位置 | 默认值 | 含义 |
+| --- | --- | --- | --- |
+| `transport` | Mieru 入站、出站 | `"tcp"` | 选择与 Mieru 对端通信的外层传输。`"udp"`、`"both"` 需要显式允许旧 UDP 协议。 |
+| `allow_insecure_legacy_udp` | Mieru 入站、出站根层 | `false` | 布尔值。仅用于旧 UDP 协议的过渡兼容，两端使用 UDP 的配置均须显式开启。开启后会记录安全警告。 |
+| `fallback.enabled` | Mieru 出站的 `fallback` 对象 | `false` | 允许新会话尝试另一种传输。启用 TCP/UDP 主备时必须显式允许旧 UDP 协议。 |
+| `fallback.transport` | 同上 | 启用时必填 | 备用传输，须为与主传输不同的 `"tcp"` 或 `"udp"`。 |
+| `fallback.server`、`fallback.server_port` | 同上 | 继承主端点 | 可指定备用服务器和端口。当主端点仅配置了 `server_ports` 时，须显式指定备用端口。 |
+
+### 推荐配置与升级迁移
+
+将旧配置的 Mieru 客户端和服务端均改为 TCP，并删除或关闭出站的 `fallback`。以下分别为应合并到已有 Mieru 出站、入站对象的字段片段，原服务器地址、账号、端口等配置保留。
+
+出站：
+
+```json
+{
+  "transport": "tcp",
+  "allow_insecure_legacy_udp": false,
+  "fallback": {
+    "enabled": false
+  }
+}
+```
+
+入站：
+
+```json
+{
+  "transport": "tcp",
+  "allow_insecure_legacy_udp": false
+}
+```
+
+两端均可省略 `allow_insecure_legacy_udp`，此时仍为 `false`。出站的 `fallback` 省略或关闭后，其备用传输不会被使用。升级后如果未开启兼容开关且旧配置仍选择 `"udp"`、`"both"`，或开启了包含 UDP 的回退，配置校验会报错并提示 `allow_insecure_legacy_udp`。
+
+### 按需启用旧 UDP 兼容回退
+
+**仅供确需兼容旧对端的临时迁移使用。开启 `allow_insecure_legacy_udp: true` 会重新启用存在已知密码学风险的旧 UDP 传输，新的安全 UDP 协议尚未完成。** 详见 [Mieru UDP 传输安全合同](fork/mieru-udp-carrier-safety.zh.md)。
+
+已有 TCP 服务端（8443）需要保留，同时在服务端开放备用 UDP 端口（8444）。以下为客户端示例：
 
 ```json
 {
@@ -567,7 +608,28 @@ XHTTP 放在 VLESS 节点的 `transport`。
 }
 ```
 
-以上示例为显式启用旧 UDP 兼容路径的迁移写法（不安全）。服务端对应入站也须设置 `allow_insecure_legacy_udp: true` 并监听 UDP 端口；主备不能使用 both 或 no_wait，切换偏好只影响新会话。
+服务端可在已有 TCP 入站之外增加以下 UDP 入站对象（账号和密码须与客户端相同，并允许 UDP 8444 到达该入站）。
+
+```json
+{
+  "type": "mieru",
+  "tag": "mieru-udp-in",
+  "listen": "::",
+  "listen_port": 8444,
+  "transport": "udp",
+  "allow_insecure_legacy_udp": true,
+  "users": [
+    {
+      "name": "user",
+      "password": "替换为密码"
+    }
+  ]
+}
+```
+
+启用回退后主备共享凭据与协议参数，主传输与备用传输须各选择一种不同的传输。握手模式使用 `default` 或 `standard`。回退偏好只影响新会话。恢复正常 TCP 部署后，关闭旧 UDP 兼容开关并移除备用 UDP 入站。
+
+[版本变更与源码依据](../KNOWLEDGE/releases/v0.1.66.md) · [Mieru 配置、回退与生命周期](../KNOWLEDGE/modules/mieru.md)
 
 ## Naive H3 回退与单引擎并发
 

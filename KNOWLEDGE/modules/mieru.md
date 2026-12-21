@@ -1,17 +1,22 @@
 # Mieru 协议集成（Mieru protocol integration）
 
-## 2026-12-21 P3-TUN Round26 安全默认（testing 候选 605d24e228；非发布）
+## v0.1.66–v0.1.67 安全默认（P3-TUN Round26）
 
-固定证据：`605d24e22869da6e3a89a828444c6bc05b3a5bc2` 与 SDK pin `834596bf16f7`
-（`v3.39.1-0.20261220203228-834596bf16f7`）。正文下方「Round26 安全默认」段是机制主文；
+候选证据始于 `605d24e22869da6e3a89a828444c6bc05b3a5bc2`。已核对 v0.1.66
+正式 tag（`1d02244078`）、v0.1.67 正式 tag（`da0687ff`）的源码和发布锁，
+两版均消费 SDK fork pin `834596bf16f7`（`v3.39.1-0.20261220203228-834596bf16f7`）。
+两版间 `option/mieru.go`、`protocol/mieru` 与 schema 无差异。
+用户字段与迁移示例见 [扩展配置](../../docs/FORK-CONFIGURATION.md#mieru-tcp--udp-回退)。
+正文下方「Round26 安全默认」段是机制主文；
 本节记录候选边界与证据，**不是**新的安全 UDP 协议。证据：**VERIFIED_SOURCE** 最终树
 `option/mieru.go` / `protocol/mieru/{config,inbound,outbound}.go` 与
 [安全合同](../../docs/fork/mieru-udp-carrier-safety.zh.md)；作者/独立复核的红绿为
 **VERIFIED_UNIT / VERIFIED_INTEGRATION**（外部台账），本知识提交未重跑。
 
 - **默认行为**：旧 UDP carrier 默认禁用；`transport: "udp"` / `"both"` 以及含 UDP 的 fallback
-  默认被拒绝（`validateUDPTransportAllowed`）。只有出站与入站都显式
-  `allow_insecure_legacy_udp: true` 才可启用，并打 `INSECURE` 警告；TCP 无需新字段仍可用。
+  默认被拒绝（`validateUDPTransportAllowed`）。启用中的 fallback 才参与校验；关闭或省略回退后，备用传输不生效。
+  `allow_insecure_legacy_udp` 为入站/出站根层的布尔字段，缺省为 `false`。只有使用旧 UDP 的出站与对应 UDP 入站都显式
+  `allow_insecure_legacy_udp: true` 才可启用，并打 `INSECURE` 警告；TCP 无需新字段仍可用，并可经 UoT 承载目标 UDP 流量。
   低层 `NewPacketUnderlay` 直接调用绕过 Mux/product gating，**不属于**默认安全保证范围
   （`docs/fork/mieru-udp-carrier-safety.zh.md` 的 Scope boundary；`d0fb4c51` 文档补齐）。
 - **原因与边界**：旧协议被证实 metadata 与 payload 复用同一 AEAD nonce（HIGH F1）；显式 opt-in
@@ -20,7 +25,7 @@
 - **证据范围**：默认 UDP 禁用/TCP E2E、mixed 仅 TCP、热更新新增 UDP 被拒、显式 opt-in 的
   capability gate 测试由作者/独立复核记录 PASS；不证明真实外部 mita 互通。完整 SDUI/fork
   修复列表（F2 RTO、F3 Karn 与遗留未修 ARQ 项）见报告 04；旧 `9259d249a060` 默认仍开放 UDP
-  且存在 HIGH，**不是**可发布 pin。当前 SDK pin 的审计/发布结论以最终重审为准。
+  且存在 HIGH，**不是**可发布 pin。发布消费身份以 [v0.1.66](../releases/v0.1.66.md) 和 [v0.1.67](../releases/v0.1.67.md) 为准。
 
 ## 0.1.45 underlay 生命周期（2026-11-13 scoped delta）
 
@@ -31,7 +36,7 @@ Mieru SDK fork 在 underlay attach 与 close 间串行化状态，防止新 sess
 
 ## v0.1.39 依赖与测量边界（Current dependency and evidence）
 
-当前 SDK 为 **v3.39.0**，自 v0.1.37 纳入；修复持续单向上传的读 deadline 及相关空数据报/空闲 underlay 边界。下文集成机制的历史审阅目标与当时 SDK 应分别阅读。
+v0.1.39 时的 SDK 基准为 **v3.39.0**，自 v0.1.37 纳入；修复持续单向上传的读 deadline 及相关空数据报/空闲 underlay 边界。下文集成机制的历史审阅目标与当时 SDK 应分别阅读。
 [实现速度对照](../../docs/PERFORMANCE-COMPARISONS.md) 汇总官方客户端、Mihomo 与真实 mita 的正负结果；主要来自 v3.38.1，Mihomo 使用 v3.38.0，尚未在 v3.39.0 全矩阵重跑。1200B UoT 的 118.8/666.1 ns 是帧处理微基准，不是全协议 5.6 倍吞吐。
 后续边界验收仍记录官方握手固定 10 s 等限制；见 [专项验收](../../docs/fork/mieru-masque-final-acceptance.md)。不要将错误归因改善写成取消延迟已消除。
 
