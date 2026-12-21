@@ -104,3 +104,48 @@ func TestConcurrentFirstCreationRacesShareOneCreation(t *testing.T) {
 	}, 2*time.Second, time.Millisecond,
 		"the published winner's client must stay attached; both slots nil means each race retired the other's winner")
 }
+
+// TestQueuedFirstCreationWaiterHonorsOwnCancellation keeps the gate context-aware:
+// a demand queued behind another first-creation race must be able to leave on
+// its own cancel/deadline without withdrawing the starter's race.
+func TestQueuedFirstCreationWaiterHonorsOwnCancellation(t *testing.T) {
+	carrier := newFamilyCarrier(nil)
+	carrier.families = 1
+	carrier.clients = [2]*sdk.Client{{}}
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var attempts atomic.Int32
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := carrier.race(context.Background(), func(context.Context, *sdk.Client) (any, error) {
+			attempts.Add(1)
+			close(entered)
+			<-release
+			return "first-session", nil
+		})
+		firstDone <- err
+	}()
+	<-entered
+
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := carrier.race(cancelCtx, func(context.Context, *sdk.Client) (any, error) {
+		attempts.Add(1)
+		return "must-not-run", nil
+	})
+	require.ErrorIs(t, err, context.Canceled)
+
+	deadlineCtx, cancelDeadline := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancelDeadline()
+	_, err = carrier.race(deadlineCtx, func(context.Context, *sdk.Client) (any, error) {
+		attempts.Add(1)
+		return "must-not-run", nil
+	})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.EqualValues(t, 1, attempts.Load(), "a queued waiter cancelled before joining the first race")
+
+	close(release)
+	require.NoError(t, <-firstDone)
+	require.EqualValues(t, 1, attempts.Load())
+}

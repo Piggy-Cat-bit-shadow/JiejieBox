@@ -70,7 +70,12 @@ type familyCarrier struct {
 	// declares its own family the winner, and each retires the other race's winner - closing the
 	// session the other caller was just handed. A second demand that arrives while the first race
 	// is running therefore waits here, then dials the winner instead of racing again.
-	creationAccess sync.Mutex
+	//
+	// It is a one-token channel rather than a sync.Mutex so that waiting is context-aware. A flow
+	// whose own deadline or cancellation ends while the first race is still waiting for a permit
+	// must leave promptly without withdrawing or cancelling the shared creation owned by the
+	// starter. A bare Mutex cannot represent that distinction.
+	creationAccess chan struct{}
 	// generation counts client REPLACEMENTS: every CloseWithError (network change, listener reset,
 	// shutdown) bumps it, and a first-creation race records the value it started under. A race is
 	// allowed to retire only the exact client instance it started with, in the generation it
@@ -102,7 +107,9 @@ type familyCarrier struct {
 }
 
 func newFamilyCarrier(newClient func(family int) (*hysteria2.Client, error)) *familyCarrier {
-	return &familyCarrier{newClient: newClient}
+	carrier := &familyCarrier{newClient: newClient, creationAccess: make(chan struct{}, 1)}
+	carrier.creationAccess <- struct{}{}
+	return carrier
 }
 
 // closedError reports that this carrier was shut down and may not create anything again.
@@ -213,7 +220,11 @@ type familyResult struct {
 
 // race runs the creation on both families and returns the first success.
 func (c *familyCarrier) race(ctx context.Context, attempt func(context.Context, *hysteria2.Client) (any, error)) (any, error) {
-	c.creationAccess.Lock()
+	select {
+	case <-c.creationAccess:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 
 	// A race that started while another one was in flight must not repeat it: the first race has
 	// already published a winner, and racing again would retire that winner's client as its own
@@ -228,10 +239,10 @@ func (c *familyCarrier) race(ctx context.Context, attempt func(context.Context, 
 	}
 	c.access.Unlock()
 	if establishedClient != nil {
-		c.creationAccess.Unlock()
+		c.creationAccess <- struct{}{}
 		return attempt(ctx, establishedClient)
 	}
-	defer c.creationAccess.Unlock()
+	defer func() { c.creationAccess <- struct{}{} }()
 
 	raceCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
