@@ -80,6 +80,11 @@ type Adapter struct {
 	snapshot       *appliedSnapshot
 	// snapshotGeneration names the next store generation. Guarded by updateAccess.
 	snapshotGeneration uint64
+	// objectGeneration names the next published-object generation. Guarded by updateAccess.
+	// Every successful first publication or replacement gets a fresh value; keeping it out of the
+	// configuration record is what lets an unchanged configuration still be rebuilt when the
+	// dependency object it was built against has been replaced.
+	objectGeneration uint64
 	// updateAccess serialises applies. The concrete providers already serialise their own refresh
 	// cycles (remote through its updating flag, local through its file mutex), but UpdateNodes is an
 	// exported entry point and two callers that interleave would publish a map assembled from both.

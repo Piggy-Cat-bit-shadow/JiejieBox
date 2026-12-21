@@ -22,6 +22,20 @@ import (
 type appliedSnapshot struct {
 	store   *nodestore.Store
 	entries map[string]nodestore.Ref
+	// generations names the object generation each owned tag is currently published as. Every
+	// successful replacement (or first publication) gets a fresh, monotonically increasing value
+	// from Adapter.objectGeneration; an unchanged or failed replacement carries the previous value
+	// forward because the live object did not change.
+	//
+	// A record says what configuration the live object was BUILT FROM. That is not enough to decide
+	// whether it still points at the right dependency object: a dependent's own options can be
+	// unchanged while the object it resolved as its detour was replaced. The generation is that
+	// missing fact, and it survives the apply that failed to rebuild the dependent.
+	generations map[string]uint64
+	// dependencies records, for each live object, which generation of every dependency it was
+	// built against. A dependency that is not owned by this provider has no entry (its tag cannot
+	// be replaced through this provider, so it cannot make this object stale by itself).
+	dependencies map[string]map[string]uint64
 }
 
 // snapshotGeneration is a monotonically increasing number used to name a store generation. It is
@@ -88,6 +102,27 @@ func (a *Adapter) appliedPayload(ref nodestore.Ref) ([]byte, bool) {
 	return payload, true
 }
 
+// pendingDependencyRebuild reports whether any published object was built against a dependency
+// generation that is no longer the published one. The snapshot has to keep saying "not yet
+// rebuilt" for as many applies as the failure lasts: this predicate is the state-machine
+// invariant the regression tests assert after each of those applies.
+func (a *Adapter) pendingDependencyRebuild() bool {
+	a.snapshotAccess.RLock()
+	defer a.snapshotAccess.RUnlock()
+	if a.snapshot == nil {
+		return false
+	}
+	for _, recorded := range a.snapshot.dependencies {
+		for dependency, generation := range recorded {
+			current, published := a.snapshot.generations[dependency]
+			if !published || current != generation {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // publishSnapshot installs next and retires the store it replaced. The previous store is closed
 // only after the swap, and a close with outstanding leases defers the arena release to the last
 // lease - that is the ordering that lets an old recipe read its old record after a same-tag
@@ -110,7 +145,7 @@ func (a *Adapter) publishSnapshot(next *appliedSnapshot) {
 // manager refused to remove because another LIVE node names it as a dependency; keeping its record
 // keeps ownership, so a later document that names the tag again is not mistaken for a foreign
 // outbound and refused.
-func (a *Adapter) publishAppliedSnapshot(nextRefs map[string]nodestore.Ref, records map[string]nodestore.Payload, published map[string]adapter.Outbound) {
+func (a *Adapter) publishAppliedSnapshot(nextRefs map[string]nodestore.Ref, records map[string]nodestore.Payload, published map[string]adapter.Outbound, generations map[string]uint64, dependencies map[string]map[string]uint64) {
 	entries := nextRefs
 	for tag := range records {
 		if _, exists := entries[tag]; !exists {
@@ -129,6 +164,8 @@ func (a *Adapter) publishAppliedSnapshot(nextRefs map[string]nodestore.Ref, reco
 			}
 		}
 		delete(entries, tag)
+		delete(generations, tag)
+		delete(dependencies, tag)
 	}
 	builder := nodestore.NewBuilder(a.nextSnapshotGeneration())
 	indices := make(map[string]uint32, len(entries))
@@ -152,11 +189,25 @@ func (a *Adapter) publishAppliedSnapshot(nextRefs map[string]nodestore.Ref, reco
 		indices[tag] = index
 	}
 	store := builder.Seal()
-	next := &appliedSnapshot{entries: make(map[string]nodestore.Ref, len(indices))}
+	next := &appliedSnapshot{
+		entries:      make(map[string]nodestore.Ref, len(indices)),
+		generations:  make(map[string]uint64, len(indices)),
+		dependencies: make(map[string]map[string]uint64, len(indices)),
+	}
 	if store != nil {
 		next.store = store
 		for tag, index := range indices {
 			next.entries[tag] = store.Ref(index)
+			if generation, tracked := generations[tag]; tracked {
+				next.generations[tag] = generation
+			}
+			if recorded := dependencies[tag]; len(recorded) > 0 {
+				copied := make(map[string]uint64, len(recorded))
+				for dependency, generation := range recorded {
+					copied[dependency] = generation
+				}
+				next.dependencies[tag] = copied
+			}
 		}
 	}
 	a.publishSnapshot(next)

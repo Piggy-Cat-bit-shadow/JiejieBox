@@ -72,6 +72,13 @@ type ProviderRemote struct {
 	subscriptionInfo adapter.SubscriptionInfo
 	ticker           *time.Ticker
 	updating         atomic.Bool
+	// pendingNodeApply is true when the last parsed document was applied with at least one node
+	// failure. Its ETag and cache are deliberately NOT stored on that outcome, so an ordinary
+	// server answers the next conditional request with the full document. A 304 answer must not
+	// strand the dependent rebuild that apply left behind: the unchanged path re-applies the same
+	// parsed document (see fetchReport). Guarded by fetchAccess; the startup restore runs before
+	// any fetch worker starts.
+	pendingNodeApply bool
 
 	// Application report state (C03). The revision counters are separate so an attempt can be
 	// counted without claiming a document was applied.
@@ -794,6 +801,32 @@ func (s *ProviderRemote) fetchReport(ctx context.Context, isStart bool) (*ApplyR
 				return report, E.Cause(err, "save outbound provider cache file")
 			}
 		}
+		if s.pendingNodeApply && len(s.lastOutOpts) > 0 {
+			// The previous document was applied with a node failure, so its ETag was never stored
+			// and its cache was never written. A conforming server answers the conditional
+			// request with 200 and the body; this branch is reachable when the server reuses an
+			// ETag across the changed document (or went back to the cached one). Either way the
+			// provider's live set is the partially applied document, and "unchanged" must not
+			// end the retry of the dependent that failed: re-apply that exact document.
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return report, E.Cause(ctxErr, "retry provider document")
+			}
+			nodeErr := s.UpdateNodes(s.lastOutOpts)
+			s.pendingNodeApply = nodeErr != nil
+			groupErr := s.UpdateGroups()
+			if err := s.classifyApply(report, nodeErr, groupErr); err != nil {
+				return report, err
+			}
+			newEtag := resp.Header.Get("Etag")
+			if newEtag == "" {
+				newEtag = s.lastEtag
+			}
+			if err := s.storePublishedDocument(report, hasInfo, infoStr, info, newEtag); err != nil {
+				return report, err
+			}
+			s.logger.Info("updated outbound provider ", s.Tag(), " (pending document re-applied after 304)")
+			return report, nil
+		}
 		report.Status = ApplyStatusUnchanged
 		s.logger.Info("update outbound provider ", s.Tag(), ": not modified")
 		return report, nil
@@ -824,6 +857,21 @@ func (s *ProviderRemote) fetchReport(ctx context.Context, isStart bool) (*ApplyR
 		}
 	}
 	nodeErr, groupErr := s.applyContent(ctx, content)
+	if err = s.classifyApply(report, nodeErr, groupErr); err != nil {
+		return report, err
+	}
+	newEtag := resp.Header.Get("Etag")
+	if err = s.storePublishedDocument(report, hasInfo, infoStr, info, newEtag); err != nil {
+		return report, err
+	}
+	s.logger.Info("updated outbound provider ", s.Tag())
+	return report, nil
+}
+
+// classifyApply fills the per-tag report fields from what the node and group rounds of one apply
+// actually did, and returns the first failure (the node round's before the group round's). It is
+// shared by the downloaded-document path and by the 304 path that re-applies a pending document.
+func (s *ProviderRemote) classifyApply(report *ApplyReport, nodeErr, groupErr error) error {
 	after := s.publishedTags()
 	report.RequestedTags = s.ResolvedTags(s.lastOutOpts)
 	report.AppliedTags, report.PendingTags = diffTags(report.RequestedTags, after)
@@ -852,11 +900,19 @@ func (s *ProviderRemote) fetchReport(ctx context.Context, isStart bool) (*ApplyR
 		report.Status = ApplyStatusCommitted
 	}
 	if nodeErr != nil {
-		return report, nodeErr
+		return nodeErr
 	}
 	if groupErr != nil {
-		return report, groupErr
+		return groupErr
 	}
+	return nil
+}
+
+// storePublishedDocument records a document whose nodes were fully published: the artifact
+// snapshot, the path cache, the cachefile record, the subscription info and the ETag. The ETag is
+// evidence that the SERVER's document is in the cache, so it advances only after every write
+// succeeded; on a cache failure the tag stays behind and the next refresh downloads the body again.
+func (s *ProviderRemote) storePublishedDocument(report *ApplyReport, hasInfo bool, infoStr string, info adapter.SubscriptionInfo, newEtag string) error {
 	// The nodes are published; snapshot the exact document a recovery would pin. The same bytes are
 	// used for the path cache / cacheFile below, so a fetch no longer encodes the document twice.
 	var documentContent []byte
@@ -864,16 +920,11 @@ func (s *ProviderRemote) fetchReport(ctx context.Context, isStart bool) (*ApplyR
 		encoded, encodeErr := s.cacheDocumentBytes()
 		if encodeErr != nil {
 			report.AncillaryError = s.redact(encodeErr.Error())
-			return report, E.Cause(encodeErr, "encode outbound provider cache document")
+			return E.Cause(encodeErr, "encode outbound provider cache document")
 		}
 		documentContent = encoded
 	}
 	s.snapshotPublishedNodesContent(documentContent)
-	// The ETag is evidence that the SERVER's document is in the cache. Advancing it before the
-	// cache write succeeds would make the next conditional request answer 304 for a document the
-	// cache never received, pinning the provider to stale nodes forever. When the cache write
-	// fails, the tag stays behind so the next refresh downloads the body again.
-	newEtag := resp.Header.Get("Etag")
 	cacheSaved := true
 	if s.path != "" || s.cacheFile != nil {
 		content := documentContent
@@ -882,13 +933,13 @@ func (s *ProviderRemote) fetchReport(ctx context.Context, isStart bool) (*ApplyR
 			content, encodeErr = s.cacheDocumentBytes()
 			if encodeErr != nil {
 				report.AncillaryError = s.redact(encodeErr.Error())
-				return report, E.Cause(encodeErr, "encode outbound provider cache file")
+				return E.Cause(encodeErr, "encode outbound provider cache file")
 			}
 		}
 		if s.path != "" {
-			if err = s.saveCacheFile(hasInfo, info, content); err != nil {
+			if err := s.saveCacheFile(hasInfo, info, content); err != nil {
 				report.AncillaryError = s.redact(err.Error())
-				return report, E.Cause(err, "save outbound provider cache file")
+				return E.Cause(err, "save outbound provider cache file")
 			}
 		} else if hasInfo {
 			content = append([]byte(infoStr+"\n"), content...)
@@ -902,7 +953,7 @@ func (s *ProviderRemote) fetchReport(ctx context.Context, isStart bool) (*ApplyR
 			if s.path == "" {
 				saveSub.Content = content
 			}
-			if err = s.cacheFile.SaveSubscription(s.Tag(), saveSub); err != nil {
+			if err := s.cacheFile.SaveSubscription(s.Tag(), saveSub); err != nil {
 				s.logger.Error("save outbound provider cache file: ", err)
 				cacheSaved = false
 			}
@@ -918,8 +969,7 @@ func (s *ProviderRemote) fetchReport(ctx context.Context, isStart bool) (*ApplyR
 	if !cacheSaved {
 		s.logger.Warn("outbound provider cache was not saved; the next refresh will download the document again")
 	}
-	s.logger.Info("updated outbound provider ", s.Tag())
-	return report, nil
+	return nil
 }
 
 func (s *ProviderRemote) loadCacheFile() (bool, error) {
@@ -1127,6 +1177,12 @@ func (s *ProviderRemote) applyContent(ctx context.Context, content string) (node
 		return E.Cause(ctxErr, "apply provider document"), nil
 	}
 	updateErr := s.UpdateNodes(outboundOpts)
+	// Remember a node-level failure for the conditional-request path: the ETag/cache are not
+	// advanced on this outcome (fetchReport returns before storing them), so the next ordinary
+	// refresh downloads the document again. If the server nonetheless answers 304, the unchanged
+	// path re-applies this same document instead of letting the pending dependent rebuild wait
+	// for a body it will never receive.
+	s.pendingNodeApply = updateErr != nil
 	// The callbacks may refuse the membership the update would create (a cycle in the published
 	// graph). Reporting that is what keeps a refresh honest: the nodes are installed, but the
 	// group kept its previous members and selection, so the document was NOT applied as written.
