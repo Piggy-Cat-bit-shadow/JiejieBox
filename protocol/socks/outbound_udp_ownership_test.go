@@ -52,7 +52,10 @@ type udpRelayDatagram struct {
 	host    string
 	port    uint16
 	payload []byte
-	errors  []error
+	// from is the client's UDP source address, so a test can send a reply back through the same
+	// relay socket (the SOCKS5 UDP relay reply direction).
+	from   *net.UDPAddr
+	errors []error
 }
 
 // fakeUDPRelay is a real, bound UDP socket that decodes the SOCKS5 UDP request header
@@ -88,11 +91,12 @@ func (r *fakeUDPRelay) address() M.Socksaddr {
 func (r *fakeUDPRelay) serve() {
 	buffer := make([]byte, 65535)
 	for {
-		count, _, err := r.socket.ReadFromUDP(buffer)
+		count, from, err := r.socket.ReadFromUDP(buffer)
 		if err != nil {
 			return
 		}
 		datagram := decodeUDPRelayDatagram(buffer[:count])
+		datagram.from = from
 		select {
 		case r.datagrams <- datagram:
 		default:
