@@ -50,7 +50,7 @@
   矩阵、长期/恶意压力；F10 为实际 QUICHE 单翻译单元 fake-clock harness（new 28/28、old 26/26）
   的 scoped 证据，不是完整 GN/GTEST/Chromium 构建，也未重编 Windows Cronet。DF04 的窗口时序
   anomaly 当前判断为 inconclusive（未被证实为缺陷，也不能宣称每轮首帧必达上限）。
-- **Satelite**：v0.1.66 已公开发布（5 项附件；app_version `0.1.66` / code `78` / core `1d022440…`；Android 签名状态 signed-by-user）。iOS/macOS **TestFlight** 上传仍在进行中，完成状态与 ASC/内部测试组可用性以发布执行线的实际回读为准，本页不预写。
+- **Satelite**：v0.1.66 已公开发布（5 项附件；app_version `0.1.66` / code `78` / core `1d022440…`；Android 签名状态 signed-by-user）。**iOS/macOS TestFlight 已上传**：preflight `50790918802` success，upload `50791347628` completed/success，两平台 marketing version `0.1.66`、build `202612211133`（iOS SFI 11:41:25Z / macOS SFM 11:48:11Z）；仅上传层已验，Apple 侧处理与 TestFlight 内部测试组可用性尚未确认。
 
 ## 校验
 

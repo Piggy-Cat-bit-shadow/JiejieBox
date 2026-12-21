@@ -1,6 +1,6 @@
 # 验证与 CI 证据索引（候选 605d24e228 / 0.1.66 候选；非最终）
 
-> **v0.1.66 已正式发布（2026-12-21T11:14:32Z）**：annotated tag `v0.1.66` object `fced0a9816ad40e7441543ff93926f5421da440b` → peeled `1d022440784ca5c19917b4c08907950f2a0dd052`；Kernel release run **50782264159** success；GitHub Release 非 draft/非 prerelease，**11 项附件**。正式版本页见 [releases/v0.1.66.md](../../releases/v0.1.66.md)，发布事实见 [ci-release.md](../../modules/ci-release.md)。Satelite v0.1.66 已公开发布并回读（run 50788976756 success；Release 2026-12-21T11:39:02Z；5 附件；app 0.1.66/code78；client 67c3b9e）；TestFlight upload 50791347628 still in_progress（未声明上传成功/ASC 可用）；以下 140b/596 段是发布前历史过程，以本公开事实为准。
+> **v0.1.66 已正式发布（2026-12-21T11:14:32Z）**：annotated tag `v0.1.66` object `fced0a9816ad40e7441543ff93926f5421da440b` → peeled `1d022440784ca5c19917b4c08907950f2a0dd052`；Kernel release run **50782264159** success；GitHub Release 非 draft/非 prerelease，**11 项附件**。正式版本页见 [releases/v0.1.66.md](../../releases/v0.1.66.md)，发布事实见 [ci-release.md](../../modules/ci-release.md)。Satelite v0.1.66 已公开发布并回读（run 50788976756 success；Release 2026-12-21T11:39:02Z；5 附件；app 0.1.66/code78；client 67c3b9e）；TestFlight preflight 50790918802 + upload 50791347628 completed/success（iOS 与 macOS 均已上传，build 202612211133；SFI 11:41:25Z/SFM 11:48:11Z）；仅上传层已验，Apple-side processing/TestFlight 内部测试组未确认；以下 140b/596 段是发布前历史过程，以本公开事实为准。
 
 > 固定坐标：`testing` 候选 **`605d24e22869da6e3a89a828444c6bc05b3a5bc2`**（**0.1.66 候选，未发布**）。
 > 本页区分「作者/独立复核的台账记录」「本知识提交读到的源码/锁」「fe13 08:56:56 的 CI 快照」

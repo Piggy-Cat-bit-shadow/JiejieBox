@@ -2,7 +2,7 @@
 
 > **当前公开版：`v0.1.66`（2026-12-21 发布）**。公开 annotated tag `v0.1.66` object `fced0a9816ad40e7441543ff93926f5421da440b` → peeled **`1d022440784ca5c19917b4c08907950f2a0dd052`**；GitHub Release published `2026-12-21T11:14:32Z`，非 draft/非 prerelease，11 项附件；正式发布运行 `Kernel release` **50782264159** success。最终候选/公开代码树 = `1d02244078`。上游/发布事实/附件见 [ci-release.md](modules/ci-release.md) 的 `v0.1.66 发布事实`，变化见 [releases/v0.1.66.md](releases/v0.1.66.md)。
 >
-> **下游/边界**：**Satelite v0.1.66 已公开发布并回读**（tag `6b87cff…`→`67c3b9e…`；Release run `50788976756` success；5 附件；app 0.1.66/code78；2026-12-21T11:39:02Z）。iOS/macOS TestFlight upload `50791347628` 仍 in_progress（19:40 状态），未声明成功/ASC 可用；设备/物理网络/外网/长期压力未验。版本页覆盖 `PARTIAL`。r1–r23 早期覆盖回填见 [09 附录](reports/p3-tun-integration-2026-12-21/09-r1-r23-early-coverage-appendix.md)（知识归并，不重跑物理验证）。上一段 140b/596 快照仅保留作过程历史。
+> **下游/边界**：**Satelite v0.1.66 已公开发布并回读**（tag `6b87cff…`→`67c3b9e…`；Release run `50788976756` success；5 附件；app 0.1.66/code78；2026-12-21T11:39:02Z）。iOS/macOS TestFlight upload `50791347628` completed/success（preflight `50790918802`；两平台 build `202612211133`；SFI 11:41:25Z/SFM 11:48:11Z，仅上传层），**Apple-side processing/内部测试组未确认**；设备/物理网络/外网/长期压力未验。版本页覆盖 `FILLED`（缺口见 §7）。r1–r23 早期覆盖回填见 [09 附录](reports/p3-tun-integration-2026-12-21/09-r1-r23-early-coverage-appendix.md)（知识归并，不重跑物理验证）。上一段 140b/596 快照仅保留作过程历史。
 
 ## v0.1.66 发布身份（2026-12-21 公开）与当前消费 pin
 
@@ -14,7 +14,7 @@
 | pin 来源 | `v0.1.66^{}:release/source-lock.json`（不是后续 testing tip；后续若前进，tag 树不变）：`go_modules` **13 条** + `clients` **3 条** + `nested` 1；`nested` = `clients/desktop/dashboard` **`1822cfc4f5911b81861cf85c1504de882c919b0f`**（非 null） |
 | 当前消费（树 tip，非发布锁） | 公开后继续开发的 `testing` tip 可能前进；此页/下方 pin 表截至 1d022/0.1.66 公开快照。最终 pin 逐条见 `v0.1.66^{}` 的 source-lock 与 §下；未来新提交另算 |
 | 广泛 Production Baseline | 仍为 `0.1.45` 的 `3032ca5199dbd151be0b2cd006fba191b87cc1e8`（历史完整校准点）；本轮不宣称全库/全模块重审完成 |
-| 下游发布面 | Satelite **已公开回读**（5 附件、67c3b9e、code78）；TestFlight upload 50791347628 **in_progress**，未声明成功/ASC 可用 |
+| 下游发布面 | Satelite **已公开回读**（5 附件、67c3b9e、code78）；TestFlight upload **50791347628 success**（两平台 build 202612211133；仅上传层，ASC/内部测试组未验证） |
 
 ## 0.1.65 发布身份（2026-12-16 公开）与 testing 后续 pin（非发布）
 
