@@ -43,8 +43,16 @@
 
 Satelite 严格排除：未施工、未打 tag、未发布、未列为验收对象；`client_plan.satelite=excluded`。
 
-## 五、明确差额与未验项（不冒充 PASS）
+## 五、最终 Android 消费验证（2026-12-22，模拟器）与保留差额
 
-- 真机分面未验：真实 Root/Shizuku 授权/安装、60s 实际超时、真实跨进程 Binder marker、真实 pending cancel 回执/系统 ABORTED 广播、API21–28 abandon、进程强杀恢复、Recovering UI、ARM64/release/Play/legacy/WorkManager 真机。
-- 最终消费分面未完成：新 AAR 反射运行态接口（`runningInboundsSnapshot`）、动态端口、Android HTTPS 订阅路径的设备级端到端验证；TUN 全捕获、UI/Worker 真机 e2e 也未在最终公开制品上复跑。已有证据主要是 JVM/宿主/真内核和 8dbdb57 阶段模拟器证据。
-- 这些差额按任务书保留，未写入任何“PASS”结论；X-01 为 PARTIAL。
+### 已完成（设备级模拟器）
+
+- **S 线 PASS**（s-lane，AVD dsh36/emulator-5556；源 8129366 + 官方 87c0adf AAR 重建 debug，release 源未改）：`runningInboundsSnapshot()` 真反射（source=kernel，instance/revision 与 apply 回执一致）；config `listen_port:0` → 动态端口 39271（新代 39087）被选中且 authenticated；HTTP/HTTPS 经混合入站 + domain rule + node → origin 成功，`direct_exit.count=0`，TLS 源站无 Proxy-Authorization；错密码 407 无直连；换代 identity/rev/密码/动态端口全更换后 HTTPS_GEN2/HTTP_GEN2 成功。证据 `证据/lead/release-0.1.67/final-android/s/RETURN.md`。
+- **U 线 PASS**（u-lane，AVD pp07/emulator-5554）：公开 `JiejieBox-0.1.67-x86_64.apk` SHA256 `efed8b79…` 安装、启动显示 0.1.67、Check Update 返回 No updates；自有 debug harness（8129366 + 87c0adf AAR）验证 755→756（0.1.68）更新确认→Pending→系统确认→成功、Submitted 系统取消→aborted→Cancelled、下载中取消→无残留/无 commit、取消后立即重试→仅一 op→757（0.1.69）成功、503→Failed→重试→Grant→自动续接→Pending→成功。证据 `证据/lead/release-0.1.67/final-android/u/RETURN.md`（142 文件）。
+- 上述 lab 清理完成；未改/未推源码；Satelite 未触碰。
+
+### 保留环境差额（不冒充 PASS）
+
+- 真机/Root/Shizuku 特权安装、60s 实际超时、真实跨进程 Binder marker、API21–28 abandon、进程强杀恢复、真实系统 cancel/Recovering UI、ARM64/release/Play/legacy/WorkManager 真机；TUN/VpnService 全捕获；S 为 debug harness + test-only 自签 TLS/非 TUN、U 的更新只有本地测试版本（公开 0.1.67 没有更高公开版可作 release 自更新）；仅 x86_64 AVD。
+- 知识归档已补齐（版本页 FILLED、README 索引、ci-release 发布事实块、本交接、CHANGELOG）。TestFlight 仅上传层，ASC 处理完成/内部测试组可用性未回读。
+- 这些差额按任务书保留；X-01 **DONE**（环境差额保留）。Satelite 继续严格排除。

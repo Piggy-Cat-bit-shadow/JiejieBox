@@ -104,7 +104,7 @@ NOT-A-RELEASE 不是本仓发布（例如继承来的上游 tag）
 | `0.1.64` | `v0.1.64` | `5f545dc7f06d` | 2026-12-16T11:30:25Z | `0.1.63` | `ci-release.md` §v0.1.64 | [v0.1.64.md](v0.1.64.md) `FILLED` |
 | `0.1.65` | `v0.1.65` | `569dcc2f1873` | 2026-12-16T19:08:19Z | `0.1.64` | `ci-release.md` §v0.1.65 | [v0.1.65.md](v0.1.65.md) `FILLED` |
 | `0.1.66` | `v0.1.66` | `1d022440784c` | 2026-12-21T11:14:32Z | `0.1.65` | `ci-release.md` §v0.1.66 | [v0.1.66.md](v0.1.66.md) `FILLED` |
-| `0.1.67` | `v0.1.67` | `da0687ff6ce7` | 2026-12-21T20:57:55Z | `0.1.66` | `ci-release.md` §v0.1.67 | [v0.1.67.md](v0.1.67.md) `PARTIAL` |
+| `0.1.67` | `v0.1.67` | `da0687ff6ce7` | 2026-12-21T20:57:55Z | `0.1.66` | `ci-release.md` §v0.1.67 | [v0.1.67.md](v0.1.67.md) `FILLED` |
 
 生成方式（可复跑）：`gh api --paginate "repos/Piggy-Cat-bit-shadow/JiejieBox/releases?per_page=100"` 取公开发布，
 `git tag --list 'v0.1*'` 取本地 tag，`git rev-parse '<tag>^{}'` 取剥离提交，`git ls-remote --tags origin`
@@ -165,7 +165,7 @@ NOT-A-RELEASE 不是本仓发布（例如继承来的上游 tag）
 
 | 项 | 当前值 |
 |---|---|
-| `FILLED` | 按第 2 节状态列统计，50 页 |
+| `FILLED` | 按第 2 节状态列统计，51 页 |
 | `PARTIAL` | [v0.1.28](v0.1.28.md)、[v0.1.30](v0.1.30.md) 共 2 页，缺口见各版记录 |
 | `GAP` | 5 个号：`0.1.1`、`0.1.2`、`0.1.29`、`0.1.38`、`0.1.41` |
 | `NOT-A-RELEASE` | `v0.1.0`（上游 tag） |

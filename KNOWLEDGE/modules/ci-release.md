@@ -16,7 +16,7 @@
 | TestFlight | preflight `50897836811` success（`signing capability: PASS`）；upload `50898033074` **completed success**，platform both，kernel_tag `v0.1.67`，build `202612212102`，iOS uploaded `2026-12-21T21:09:11Z`、macOS uploaded `2026-12-21T21:15:55Z`。按 §16.1 **仅上传层 IMPLEMENTED-VERIFIED**；**ASC 处理完成与内部测试组可用性未回读**（已上传，处理中） |
 | 指纹/锁 | `v0.1.67^{}:release/source-lock.json` 13 Go modules + 3 clients + nested；quic-go `0614fe229ad0446e237a7f1a8e472ad844f82f3a`、Android `812936616844…`、Apple `aaa52c0f6103…`、Desktop `15ba7327a661…`；lock 文件 sha256 f060f1c39088e0dc810a484dc02efb853028fbc39d0ca2dce618827a72f332d5；`git rev-list --count v0.1.66..v0.1.67` = 15，diff 39 files / +1349 −155 |
 | 回读方式 | `git ls-remote origin 'refs/tags/v0.1.67' 'refs/tags/v0.1.67^{}'`；`gh release view v0.1.67 --json assets,publishedAt,isDraft,isPrerelease,body`；`gh run view 50889276403 --json status,conclusion,attempt,jobs`；`gh run view 50898033074 --json status,conclusion` |
-| 覆盖 | 版本页 `PARTIAL`：仅本版三线变化与发布身份；未全模块重审。最终 Android 消费验证差额、物理设备/Root/Shizuku/TF 处理状态等见[版本页 §3](../releases/v0.1.67.md)与交接 `docs/releases/RELEASE-0.1.67-HANDOFF.md` |
+| 覆盖 | 版本页 `FILLED`（本版三线范围）：已含最终 Android 消费验证（S 反射/动态端口/HTTPS/换代、U 公开 APK 安装与更新/取消/重试）；未全模块重审。真实 Root/Shizuku、物理设备、TUN、ASC 处理等环境差额见[版本页 §3](../releases/v0.1.67.md)与交接 `docs/releases/RELEASE-0.1.67-HANDOFF.md` |
 
 ## v0.1.66 发布事实（Release facts）—— P3-TUN 全链深度修复与全端发布
 
