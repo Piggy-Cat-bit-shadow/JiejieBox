@@ -3,6 +3,7 @@ package socks
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -46,9 +47,15 @@ func TestRelayAddressNormalisesUnspecifiedBind(t *testing.T) {
 		{name: "empty host over an IP server", bind: ":2000", serverAddr: ipServer, want: "203.0.113.7:2000"},
 		{name: "v4-mapped unspecified", bind: "[::ffff:0.0.0.0]:2000", serverAddr: ipServer, want: "203.0.113.7:2000"},
 		{name: "concrete IP is honoured", bind: "198.51.100.9:2000", serverAddr: ipServer, want: "198.51.100.9:2000"},
+		{name: "concrete IPv6 is honoured", bind: "[2001:db8::9]:2000", serverAddr: ipServer, want: "[2001:db8::9]:2000"},
+		{name: "v4-mapped IPv4 is honoured", bind: "[::ffff:198.51.100.9]:2000", serverAddr: ipServer, want: "198.51.100.9:2000"},
+		{name: "domain relay is honoured", bind: "relay.example:2000", serverAddr: ipServer, want: "relay.example:2000"},
+		{name: "domain relay over a domain server", bind: "relay.example:2000", serverAddr: domainServer, want: "relay.example:2000"},
 		{name: "loopback is honoured", bind: "127.0.0.1:2000", serverAddr: ipServer, want: "127.0.0.1:2000"},
 		{name: "private address is honoured", bind: "10.1.2.3:2000", serverAddr: ipServer, want: "10.1.2.3:2000"},
 		{name: "zero port names no relay", bind: "0.0.0.0:0", serverAddr: ipServer, wantErr: true},
+		{name: "domain relay with zero port names no relay", bind: "relay.example:0", serverAddr: ipServer, wantErr: true},
+		{name: "empty domain relay with zero port names no relay", bind: ":0", serverAddr: ipServer, wantErr: true},
 	}
 
 	for _, testCase := range testCases {
@@ -282,17 +289,12 @@ func (p *fakeSocks5Proxy) serve(bindAddress string) error {
 		return err
 	}
 	bind := M.ParseSocksaddr(bindAddress)
-	address := bind.Addr
-	addressType := byte(0x01)
-	if address.Is6() {
-		addressType = 0x04
-	} else if !address.IsValid() {
-		address = netip.IPv4Unspecified()
+	if !bind.IsDomain() && !bind.Addr.IsValid() {
+		bind.Addr = netip.IPv4Unspecified()
 	}
 	reply := make([]byte, 0, 22)
-	reply = append(reply, 0x05, 0x00, 0x00, addressType)
-	reply = append(reply, address.AsSlice()...)
-	reply = append(reply, byte(bind.Port>>8), byte(bind.Port))
+	reply = append(reply, 0x05, 0x00, 0x00)
+	reply = append(reply, serializeSOCKS5Address(bind)...)
 	_, err = conn.Write(reply)
 	return err
 }
@@ -304,4 +306,126 @@ func (p *fakeSocks5Proxy) wait() error {
 	case <-time.After(5 * time.Second):
 		return errors.New("fake socks5 proxy did not finish")
 	}
+}
+
+// domainResolvingDialer is the dialer layer a relay domain is handed to. It records exactly what
+// it was asked for and resolves only inside the dial call, which is what distinguishes "the
+// wrapper kept the server-announced name" from "the wrapper resolved the relay itself".
+type domainResolvingDialer struct {
+	access    sync.Mutex
+	requests  []string
+	resolveTo map[string]string
+}
+
+func (d *domainResolvingDialer) record(network string, destination M.Socksaddr) {
+	d.access.Lock()
+	d.requests = append(d.requests, network+" "+destination.String())
+	d.access.Unlock()
+}
+
+func (d *domainResolvingDialer) snapshot() []string {
+	d.access.Lock()
+	defer d.access.Unlock()
+	return append([]string(nil), d.requests...)
+}
+
+func (d *domainResolvingDialer) resolve(destination M.Socksaddr) M.Socksaddr {
+	if destination.IsDomain() {
+		if ip, loaded := d.resolveTo[destination.Fqdn]; loaded {
+			return M.SocksaddrFrom(netip.MustParseAddr(ip), destination.Port)
+		}
+	}
+	return destination
+}
+
+func (d *domainResolvingDialer) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
+	d.record(network, destination)
+	destination = d.resolve(destination)
+	return (&net.Dialer{}).DialContext(ctx, network, destination.String())
+}
+
+func (d *domainResolvingDialer) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
+	d.record(N.NetworkUDP, destination)
+	destination = d.resolve(destination)
+	var listenConfig net.ListenConfig
+	return listenConfig.ListenPacket(ctx, N.NetworkUDP, destination.String())
+}
+
+// TestRelayDomainAnswerReachesALoopbackRelayThroughTheDialer is the real-handshake proof for a
+// domain BND.ADDR: handshake -> relay dial through the dialer layer -> an actual UDP datagram
+// arrives at the relay socket -> the reply is delivered back to the association.
+func TestRelayDomainAnswerReachesALoopbackRelayThroughTheDialer(t *testing.T) {
+	relay := newFakeUDPRelay(t)
+	relayPort := relay.address().Port
+	proxy := newFakeSocks5Proxy(t, fmt.Sprintf("relay.example:%d", relayPort))
+	serverAddr := M.SocksaddrFromNet(proxy.listener.Addr())
+	dialerLayer := &domainResolvingDialer{resolveTo: map[string]string{"relay.example": "127.0.0.1"}}
+	client := socks.NewClient(newRelayDialer(dialerLayer, serverAddr), serverAddr, socks.Version5, "", "")
+
+	packetConn, err := client.ListenPacket(context.Background(), M.ParseSocksaddr("198.51.100.20:53"))
+	require.NoError(t, err)
+	defer packetConn.Close()
+	require.NoError(t, proxy.wait())
+
+	_, err = packetConn.WriteTo([]byte("ping"), M.ParseSocksaddr("198.51.100.20:53").NetAddr())
+	require.NoError(t, err)
+	got := relay.awaitDatagram(t)
+	require.Equal(t, "198.51.100.20", got.host)
+	require.Equal(t, uint16(53), got.port)
+	require.Equal(t, "ping", string(got.payload))
+
+	relay.sendReply(t, got.from, M.SocksaddrFrom(netip.MustParseAddr("198.51.100.20"), 53), []byte("pong"))
+	reply := make([]byte, 128)
+	n, from, err := packetConn.ReadFrom(reply)
+	require.NoError(t, err)
+	require.Equal(t, "pong", string(reply[:n]))
+	require.Equal(t, "198.51.100.20:53", M.SocksaddrFromNet(from).String())
+
+	requests := dialerLayer.snapshot()
+	require.Len(t, requests, 2)
+	require.Equal(t, "tcp "+serverAddr.String(), requests[0])
+	require.Equal(t, fmt.Sprintf("udp relay.example:%d", relayPort), requests[1],
+		"the server-announced relay NAME must be handed to the dialer layer unresolved")
+}
+
+type recordingPacketDialer struct {
+	access       sync.Mutex
+	destinations []string
+	err          error
+}
+
+func (d *recordingPacketDialer) DialContext(context.Context, string, M.Socksaddr) (net.Conn, error) {
+	return nil, d.err
+}
+
+func (d *recordingPacketDialer) ListenPacket(_ context.Context, destination M.Socksaddr) (net.PacketConn, error) {
+	d.access.Lock()
+	d.destinations = append(d.destinations, destination.String())
+	d.access.Unlock()
+	return nil, d.err
+}
+
+func (d *recordingPacketDialer) snapshot() []string {
+	d.access.Lock()
+	defer d.access.Unlock()
+	return append([]string(nil), d.destinations...)
+}
+
+func TestRelayDialerNormalisesListenPacketToo(t *testing.T) {
+	sentinel := errors.New("sentinel")
+	recorder := &recordingPacketDialer{err: sentinel}
+	relay := newRelayDialer(recorder, M.ParseSocksaddr("203.0.113.7:1080"))
+
+	_, err := relay.ListenPacket(context.Background(), M.ParseSocksaddr("relay.example:2000"))
+	require.ErrorIs(t, err, sentinel)
+	require.Equal(t, []string{"relay.example:2000"}, recorder.snapshot(),
+		"a domain relay stays a domain for ListenPacket just as it does for the UDP dial")
+
+	_, err = relay.ListenPacket(context.Background(), M.ParseSocksaddr("0.0.0.0:2000"))
+	require.ErrorIs(t, err, sentinel)
+	_, err = relay.ListenPacket(context.Background(), M.ParseSocksaddr("relay.example:0"))
+	require.Error(t, err)
+	require.NotErrorIs(t, err, sentinel, "zero port is rejected before the dialer is called")
+
+	require.Equal(t, []string{"relay.example:2000", "203.0.113.7:2000"}, recorder.snapshot())
 }
