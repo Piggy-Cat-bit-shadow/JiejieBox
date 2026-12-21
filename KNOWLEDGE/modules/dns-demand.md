@@ -1,8 +1,8 @@
 # DNS（域名系统）
 
-## 2026-12-21 P3-TUN 候选的 DNS 授权与 FakeIP 回程（testing 候选 fbf38d4e6d；非发布）
+## 2026-12-21 P3-TUN 候选的 DNS 授权与 FakeIP 回程（testing 候选 af9c90269b；非发布）
 
-固定证据：`fbf38d4e6dccd278c9aeadc85ea2daec8d97391c`。本节机制与逐数据报目的地 guard 强相关，
+固定证据：`af9c90269bc548e37152741528dd997fbd7ffe60`。本节机制与逐数据报目的地 guard 强相关，
 主落点是 [packet-destination-guard](packet-destination-guard.md)；下列为 **VERIFIED_SOURCE**，
 作者/独立复核的红绿/loopback 属 **VERIFIED_UNIT / VERIFIED_INTEGRATION**（外部台账，未重跑）。
 
@@ -14,16 +14,18 @@
   以 DNS 网络代次、policy 代次等 stamp 失效；瞬时 resolver 错误不缓存；求值中代际变化两次
   fail-closed。**边界**：远端解析型 outbound 拿到本地 pinned IP 的产品边界已在报告 03 披露，
   不是对任意远端解析结果的承诺。
-- **FakeIP 回程归属（r37 永久 ownership；仍余一个未决）**：`route/fakeip_conn.go` 的
+- **FakeIP 回程归属（r37 永久 ownership；r38/r39 fallback 闭合）**：`route/fakeip_conn.go` 的
   `fakeIPNATPacketConn` 用 `实际远端 endpoint(addr:port) → 原始应用目的地(FakeIP 或直连 IP)`
   表：**512 硬上限、session 生命周期内永久不淘汰**；满后拒绝新 endpoint，`expiresAt` 只限
   active reply window（迟到回复拒绝，同原始身份可续窗）；`Close` 在锁内幂等清空并禁重建，
   `UpdateDestination` 重 key/tombstone；waiter/batch 与 Write 路径也翻译回写目的。guard 暴露
   `LastReadOriginalDestination` 供其按每次已授权读归属，不再用 session 初始 origin/仅按 IP 表。
   `9a0d21be` 的两 HIGH（淘汰后重认领、多目标 unknown fallback）已由 r37 `2b4ca0a3`/主仓
-  `daaa0f6e2e` 修复。**`393a0b1e` 唯一剩余**：合法 single-target fallback 成功交付的远端也必须
-  登记进同一有界 ownership 表（遵守冲突/512 容量），并核对 `UpdateDestination` 旧 domain-key
-  归属；否则回程可能被另一直接请求改写身份。最终整审未通过，详见 guard 模块 §5。
+  `daaa0f6e2e` 修复。`393a0b1e` 最后一项由 r38 `2830b4f8ca`（**交付前**把 remote→shown-origin
+  登记同一 ownership 表、满表拒 fallback、`UpdateDestination` 保留旧 domain-key + 具体 endpoint）
+  与 r39 `af9c90269b`（shown non-origin identity/reused existing-entry refresh 立即置
+  `hasNonOriginRequest`，不再回退 single-target）闭合；主仓提前源码审 `79ebbed8`（candidate
+  af9c）通过。详见 guard 模块 §5；仍不是最终整项目终审/最终 CI。
 - **未验**：真实 FakeIP/TUN 物理设备、移动切换、长期攻击/压力、DNS 响应 TTL 变更与无回调原位
   规则突变（只有 1 s TTL 上限）之外的行为；以上不能用 loopback 红绿替代。完整未决见报告 06。
 

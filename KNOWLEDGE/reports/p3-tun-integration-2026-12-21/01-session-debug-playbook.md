@@ -1,7 +1,7 @@
 # 本会话 Debug 思路与方式（P3-TUN，2026-12-20～21）
 
 > 这是一份方法记录，不是「所有条目已通过」的结论。对象是 `testing` 候选
-> `fbf38d4e6dccd278c9aeadc85ea2daec8d97391c`；外部台账见报告
+> `af9c90269bc548e37152741528dd997fbd7ffe60`；外部台账见报告
 > [README](README.md)。下面引用的红绿/复核记录除特别说明外来自该台账，本知识提交未重跑。
 
 ## 1. 先固定坐标，再谈事实
@@ -11,7 +11,7 @@
   独立复核退回；旧 SHA 上的 PASS 不能借用给新 SHA。
 - 每个重要结论至少写三件东西：**固定对象**（SHA/提交）、**证据等级**、**适用边界**（平台、命令、
   主机/loopback/CI/设备、是否作者自测/独立复核）。
-- 区分五种身份：已公开 `v0.1.65`、当前 `testing` 候选、`fbf38d4e6d` 的 pin、最终 final SHA、以及 release tag
+- 区分五种身份：已公开 `v0.1.65`、当前 `testing` 候选、`af9c90269b` 的 pin、最终 final SHA、以及 release tag
   （尚不存在）。发布成功与知识刷新状态分开报告；候选树不能写成发布身份。
 - `KNOWLEDGE/verify-evidence/**` 按其自身规则已 stale，不作为当前结论来源。CI 声明/日志存在也
   不是 CI 已运行；必须用实际 run + SHA + 结论回读。
@@ -102,10 +102,12 @@ Round26 把「验证活着时每行为正确」拆成七层，并要求每协议
 
 ## 7. 仍开放的检查面（当前）
 
-- FakeIP：r37 `2b4ca0a3`/主仓 `daaa0f6e2e` 已修永久 ownership/512 硬上限/TTL 只回复窗/无多目标
-  fallback/Close，尚余 `393a0b1e` 的 single-target fallback ownership 登记一项及 final 重审；
-- Cronet f05d：reuse-only run `50697353301` 被 native refresh 完整性门禁拒绝；真实重建五目标 run
-  `50697913241` in_progress，待新 go pin + consumer 重验与新四层身份；
+- FakeIP：r37–r39 `daaa0f6e2e`/`2830b4f8ca`/`af9c90269b` 闭合永久 ownership/512 硬上限/TTL 只
+  回复窗/single-target fallback 交付前登记 ownership/shown non-origin flag；**三类提前源码审均通过**
+  （main 79ebbed8 on af9c、protocol de85f1c7、deps 12fa1d34）；仍非最终整项目终审；
+- Cronet：reuse-only `50697353301` 与五目标重建 `50697913241` 都被 native refresh 完整性门禁
+  拒绝；显式 go-only 模式源 `0419d737` 复核 PASS，publish run `50700096671` 在途，待新 go pin +
+  consumer 重验与新四层身份；
 - Android final SHA 后双 ABI 重建/rebind；正式版本占用、版本页、附件回读、Satelite/TF 分面；
 - 真实外部 peer、物理 TUN/网卡、移动/切换、长期/恶意 server/性能压力等未验项。
 

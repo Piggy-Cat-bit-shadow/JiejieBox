@@ -1,8 +1,8 @@
 # 核心生命周期与运行时协调（Core lifecycle and runtime coordination）
 
-## 2026-12-21 P3-TUN 候选的会话/代际生命周期（testing 候选 fbf38d4e6d；非发布）
+## 2026-12-21 P3-TUN 候选的会话/代际生命周期（testing 候选 af9c90269b；非发布）
 
-固定证据：`fbf38d4e6dccd278c9aeadc85ea2daec8d97391c`。与
+固定证据：`af9c90269bc548e37152741528dd997fbd7ffe60`。与
 [packet-destination-guard](packet-destination-guard.md)、[DNS FakeIP](dns-demand.md) 配套；
 **VERIFIED_SOURCE**；红绿与独立复核记录属 **VERIFIED_UNIT / VERIFIED_INTEGRATION**（外部台账，未重跑）。
 
@@ -15,9 +15,10 @@
   **session 生命周期永久**（512 硬上限、满时拒新 endpoint；`expiresAt` 只限 active reply window，
   不删除归属）；`Close` 在锁内幂等清空并禁迟到读重建、`UpdateDestination` 重 key；guard observer
   与 read/waiter/batch/write 协同。r37 `2b4ca0a3`/主仓 `daaa0f6e2e` 修掉 `9a0d21be` 的
-  “淘汰后重认领/多目标 fallback” 两 HIGH。**`393a0b1e` 仍留一项**：合法 single-target fallback
-  交付的 remote 也要登记 ownership（有界/冲突/容量）并核对 UpdateDestination 旧 domain-key
-  归属；最终整审未通过，final SHA 前不要把整个 FakeIP 生命周期当完成。
+  “淘汰后重认领/多目标 fallback” 两 HIGH。r38 `2830b4f8ca` 起 single-target fallback 在交付前
+  登记 remote ownership（满表拒），r39 `af9c90269b` 对 shown non-origin identity/reused
+  existing-entry refresh 置 `hasNonOriginRequest` 禁后续 fallback；`79ebbed8` 主仓提前源码审通过。
+  仍不是最终整项目终审/final CI，final SHA 前不要把整专项当完成。
 - **相邻旧代驻留**：该 guard 不等于“全部旧代资源立即销毁”；不要以本段修改 R22/R23 已记录的
   跨代驻留或 `ReferenceManager` 退役规则。**未验**：真实物理 TUN/NAT 多目标会话、移动/切换、
   长时压力与最终 CI；见报告 03/06。

@@ -1,6 +1,6 @@
 # Round26–28 协议深审与依赖修复（证据报告）
 
-> 固定坐标：`testing` 候选 **`fbf38d4e6dccd278c9aeadc85ea2daec8d97391c`**（2026-12-21，未发布）。
+> 固定坐标：`testing` 候选 **`af9c90269bc548e37152741528dd997fbd7ffe60`**（2026-12-21，未发布）。
 > 主文在各协议模块：MASQUE / Naive / TrustTunnel / XHTTP / Mieru /
 > classic-protocol-audits / receive-budget-and-memory-gate。这里的矩阵是证据与边界；不是最终整审。
 > 结果来自外部台账及作者/独立复核日志（**VERIFIED_UNIT / VERIFIED_INTEGRATION**），本知识提交未重跑。
@@ -11,14 +11,15 @@
   之后所有修复需重审）**源码批通过**，非最终整审。仍需组合验证/最终生产门禁。
 - **依赖提前集中审（源码批）**：`12fa1d34-3a4d-4d31-9f76-3e547a20cd68`（candidate `8689831e6f`，
   H1 616b6cc0 后）**源码批通过**；不覆盖之后新增 pin 的最终消费/CI。
-- **主仓提前集中审 #1** `a60973bb`（candidate b7fd）**暂缓**（FakeIP 回程归属 HIGH + outbound
-  generation 合同）；**复交 #2** `9a0d21be`（candidate 0ae）：generation 对象契约通过，FakeIP
-  生命周期 **2 HIGH** 退回；r37 `2b4ca0a3`/主仓 `daaa0f6e2e` 修为永久 ownership 后，**复交 #3**
-  `393a0b1e`（candidate fbf）：认可永久表/512 硬上限/TTL 只 reply window/Close/无多目标 fallback
-  及 generation，但**仍余 single-target fallback ownership 未登记一项**（见报告 03 §6）。最终整审
-  **未通过**；无 final SHA。
-- Cronet f05d 源码 PASS，但生产消费/五目标重建/发布是独立最终门禁；当前未消费，重建 run
-  `50697913241` active，pin 未更新（见 §3/§8）。
+- **主仓提前集中审**：`a60973bb`（b7fd）暂缓；`9a0d21be`（0ae）generation 通过但 FakeIP 生命周期
+  2 HIGH 退回；r37 `daaa0f6e2e` 永久 ownership 后 `393a0b1e`（fbf）仍余 single-target fallback
+  ownership 一项；r38 `2830b4f8ca` 交付前登记 ownership、r39 `af9c90269b` 关闭 flag 旁路后，
+  **`79ebbed8`（candidate af9c）主仓提前源码审通过**。与协议 `de85f1c7`、依赖 `12fa1d34`
+  一起 **三类提前源码审均通过**；它们在性质上仍是**源码批，不是最终整项目终审**。无 final SHA。
+- Cronet 最新：f05d 源码 PASS；reuse-only run `50697353301` 与真实五目标重建 `50697913241`
+  都被 native refresh 完整性门禁拒绝；后加入显式 `go_only` 模式（cronet-go main `0419d737`，独立
+  复核 PASS），publish run `50700096671`（head 0419d，go_only=true，reuse 50697913241）08:30
+  in_progress；当前 go 发布线/内核 pin 未更新（见 §3/§8）。
 - 本报告中的「独立复核 PASS」只对指定 commit 有效。每个退回后重做的新 SHA 不再继承旧 PASS。
 
 ## 1. 一览
@@ -26,7 +27,7 @@
 | 协议/依赖 | 主修 commit / 最终 pin | 已确认修（摘要） | 独立复核 / 仍开放 |
 |---|---|---|---|
 | MASQUE | `20cdf525→79234513→72e826bf→c3b670bd→a67cf838→0ea82f06` | wildcard/握手、Capsule 2xx 分离、route/source 授权、ADDRESS_REQUEST 复用、Windows 零长 UDP（依赖+wrapper） | 各阶段独立 PASS；F04 默认 deny 设计只有授权范围；真实外网/物理 TUN/恶意 peer 未验 |
-| Naive | `c55a695565`（main）；Cronet `f05d02f81684`（未发） | HTTP2 选项进 live TLS h2/h2c；masquerade GET/HEAD；Cronet padding negotiation | main 独立 PASS；Cronet Go-only 只源码 PASS，未发布/消费；f05d 仍待最终门禁 |
+| Naive | `c55a695565`（main）；Cronet `f05d02f81684`→go_only 模式 `0419d737`（未发） | HTTP2 选项进 live TLS h2/h2c；masquerade GET/HEAD；Cronet padding negotiation/go_only 发布模式 | main/独立复核 PASS；Cronet 只源码 PASS，publish run 50700096671 在途，未发布/消费/pin 未更新 |
 | TrustTunnel | `991e22cb`、`320cb682`、`e5950cf`、`a30758fb` 最终；`a6b475ff`/`acb934e4` test-only | H3 reset ctx/时序；只把 *quic.StreamError 当 reset；UDP payload cap；头限制/空闲/拒绝语义 | `a30758fb` 独立 PASS；官方 H3 client halfclose EOF 5s 超时未闭；真实外网未验 |
 | XHTTP | `9bd765b8→16a306d7→e884fe7e` 最终 | 过期读/迟到 body、session UUID crypto、上传轮换归属、awaitRaise 优先级、零 padding | `e884fe7e` 独立 PASS；官方 Xray 12 环境 24 次 0 fail；O1 stream-one/up 兼容取舍未决；无真实 CDN/REALITY/丢包乱序 |
 | Mieru | main `c66cea2f`/`a772f7a1`；SDK `834596bf16f7` | F1 nonce HIGH→默认禁用旧 UDP、TCP 保留；F2 RTO、F3 Karn 采样；仅显式 opt-in + capability gate | SDK 默认安全/文档 scope 复核 PASS；**安全 UDP 未完成**；低层 NewPacketUnderlay 绕过；ARQ 上游重构/其他旧风险未闭 |
@@ -69,12 +70,15 @@
   引擎 + 真 TLS H2 plain WELCOME 与带 Padding 正控由复核记录 PASS。独立复核指出 `paddingDisabled`
   只在 `Handshake` 设置，直接 `DialEarly` 不调用 Handshake 仍旧行为；生产 `prepareNaiveTunnel`/
   `DialContext` 都先 Handshake，该边界成立。**未消费**且不能从 `42b76a07535c` 冒充。第一次只
-  复用 DF04 原生产物的 run `50697353301` 被 publish 的 `validateNativeRefreshEvidence` 拒绝
-  （origin/go 有真实变化时 metadata-only reuse 不合 native refresh 完整性）；已 dispatch 真实
-  重建五目标的 `naive-build.yml --ref main -f profile=jiejiebox -f publish=true` 为 run
-  `50697913241`（head f05d，2026-12-21 08:04 读为 in_progress）。待回读新 root/all/lib 伪版本、
-  更新 pin/source-lock/provenance、重跑 Padding negotiation/consumer 后才能写「最终生产通过」。
-  见报告 06。
+  复用 DF04 原生产物的 run `50697353301` 被 publish 的 `validateNativeRefreshEvidence` 拒绝；
+  真实重建五目标 run `50697913241`（head f05d，publish true）也失败——`android_amd64` native
+  bytes 与 origin/go 相同，重建同样过不了通用门禁。之后 cronet-go 增加显式 `go_only` 模式
+  （默认 strict 不变，`--go-only` 默认 false；workflow `go_only` default false 且要求 profile
+  jiejiebox/publish true/reuse_run_id；核对五 native bytes/SHA==git blob origin/go、保留全部
+  29 旧 lib 版本/文件、不 overlay），独立复核 net-r23 PASS，main 推到 `0419d737`（f05d→0419）。
+  dispatch run **`50700096671`**（head 0419d，reuse 50697913241，go_only=true）2026-12-21 08:30
+  读为 in_progress。待 publish 完成、回读新 root/all/lib 伪版本、更新 pin/source-lock/provenance、
+  重跑 Padding negotiation/consumer 后才能写「最终生产通过」。见报告 06。
 - 未修/未证：padding-type-request 被 Go 服务端忽略（既有）；client padding 字母表/fingerprint；
   畸形 CONNECT authority 判 valid；H2 response-only halfclose；`0(nil)` 旧观察；官方 Naive/Caddy
   binary、H3 runtime、fuzz soak。不要用这组单测/loopback 宣称全 Naive parity。
@@ -169,9 +173,11 @@
   的 dev 对齐 `0683bfcb`（`f035e82641` metadata）；`fbf38d4e6d` 只把 Release contract run
   `50696549302`（head 0ae，同 lock）记入 `pin-runs` parent_runs，offline check-pin-runs PASS
   只覆盖该 run；fbf 的 Verify/最终 CI 未定（报告 05）。
-- **Cronet 四层（当前候选 fbf 尚未换 pin）**：source f05d（未发布）；第一次 reuse-only run
-  `50697353301` 被 `validateNativeRefreshEvidence` 拒绝；真实重建五目标 run `50697913241`
-  active；在读到新 go 发布前，native build 仍 DF04/Round13（run 50623688057）/42b76a、go 发布线
-  01801c0821fb、内核消费 42b76a/01801c。必须等重建完成 + 新 pin + consumer 才更新四层表。
+- **Cronet 四层（当前候选 af9c 尚未换 pin）**：source f05d→go_only 模式 `0419d737`（未发布）；
+  reuse-only 与真实重建 `50697913241` 都被完整性门禁拒绝；显式 go_only 发布 run `50700096671`
+  in_progress（08:30）。在读到新 go 发布前 native build 仍 DF04/Round13（run 50623688057）/
+  42b76a、go 发布线 01801c0821fb、内核消费 42b76a/01801c。必须等该 publish 完成 + 新 pin +
+  consumer 重验才更新四层表。
 - 平台/真实环境、长时间/攻击压力、外部官方 peer 全矩阵、物理 NIC/TUN、移动/Doze/真机：均
-  `UNVERIFIED`；没有最终整审、没有版本页/发布事实；当前文档仅候选知识，final SHA 之后需再更新。
+  `UNVERIFIED`；**三类提前源码审已通过**但无最终整项目终审、无版本页/发布事实；当前文档仅
+  候选知识，final SHA 之后需再更新。

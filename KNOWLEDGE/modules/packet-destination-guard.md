@@ -1,9 +1,11 @@
 # 按数据报目的地 guard（Packet destination guard，OPEN-26）
 
-> **固定坐标**：`testing` 候选 **`fbf38d4e6dccd278c9aeadc85ea2daec8d97391c`**（2026-12-21，未发布；
+> **固定坐标**：`testing` 候选 **`af9c90269bc548e37152741528dd997fbd7ffe60`**（2026-12-21，未发布；
 > 不是 tag/发布身份）。本模块只描述这一候选的源码与台账记录；最终 SHA、最终 CI 与整审尚未定稿。
-> r37 已修 `9a0d21be` 退回的两个 FakeIP 生命周期 HIGH；`393a0b1e` 仍留 single-target fallback
-> ownership 未登记一项，见下文「当前未决」，不要把本节读成整专项通过。
+> r37–r39 已修 FakeIP 永久 ownership、single-target fallback ownership 与 shown non-origin
+> flag 旁路；**三类提前源码审均已通过**（主仓 `79ebbed8` on af9c，协议 `de85f1c7`，依赖
+> `12fa1d34`）——仍是源码批，不是最终整项目终审。仍待 final candidate（Cronet new go pin、
+> 版本 0.1.66、Android producers/rebind、final CI/pin-runs、最终整项目 review）。
 > 报告与证据索引：[P3-TUN 报告目录](../reports/p3-tun-integration-2026-12-21/README.md)。
 
 ## 证据级别（Evidence level）
@@ -94,7 +96,7 @@ guard 只嵌入窄 `N.PacketConn`，不实现 read-waiter 或 batch 快路径。
 允许的目的地正常交付、禁止目的地丢弃（计数器为 0；`packet_destination_guard_copy_paths_test.go`）。
 坏做法是给 guard 增加一个直接指向内层 `ReadPacket` 的 waiter——它会拿走许可证检查。
 
-### 5. FakeIP 回程归属（r37 永久 ownership；仍余一项未决）
+### 5. FakeIP 回程归属（r37–r39 ownership/flags 闭合；源码提前审通过）
 
 旧的仅按 IP 的 `directDestinations` / session 级 origin observer 已被 `a71ed32695`（主仓 cherry-pick
 `cf167c270b`）移除。该初版用「512 LRU + 2 min idle TTL」的 endpoint 映射，随后 `9a0d21be`
@@ -114,17 +116,27 @@ guard 只嵌入窄 `N.PacketConn`，不实现 read-waiter 或 batch 快路径。
 - **多目标模式 unknown/expired 绝不回退 single-target**：原来 `destination == 初始解析 endpoint`
   的 fallback 已移除；single-target fallback 只用于 `hasNonOriginRequest == false` 的会话。
 
-**仍余一项未决（`393a0b1e`，candidate fbf，2026-12-21）**：`rewriteWriteDestination` 对未知 remote
-走 **single-target fallback** 时直接返回初始 FakeIP，却没有向 ownership 表登记该 remote 归属。
-反例：FakeIP A；remote X 以 STUN-style alternate source 出现 → fallback 呈现 A；应用随后直接向 X
-发送时因 X 无记录而成功建立 direct 归属；原 X 的迟到回复可能呈现为 direct IP，回程身份改变。
-必须让合法 single-target fallback 成功交付的远端也进入同一有界 ownership 表（遵守冲突拒绝与
-512 容量限制），补交错请求/迟到回复反例；同时检查 `UpdateDestination` 重绑定时旧 domain-key
-归属，确保仍可作回程来源的旧身份不能被重新认领。`393a0b1e` 认可永久身份表/512 硬上限/TTL 仅
-回复有效期/Close 后禁重建、generation 继续签收；只补此项、无需复全量，因此**最终整审尚未通过**。
+**r38/r39 的闭合**：
 
-常规 FakeIP → 固定授权 IP 的 loopback 正例与 r37 focused/全 route 证据不能替代此未决反例；最终
-行为以 lead/final SHA 对应的新重审为准。
+- `393a0b1e` 曾指出：`rewriteWriteDestination` 对未知 remote 走 single-target fallback 时没把
+  remote 登记 ownership（反例：FakeIP A 的 fallback 先给 X 呈现 A，应用随后直接向 X 成功建立
+  direct 归属，X 旧迟到回复可能呈现为 direct IP）。
+- r38 `4692d81b` → 主仓 **`2830b4f8ca`**：合法 single-target fallback **交付前**先把
+  `remote → shown original identity` 登记在同一有界 ownership 表；满 512 拒绝未登记的 fallback；
+  `UpdateDestination` 保留旧 domain-key 归属并增加具体 endpoint；对应测试
+  `TestFakeIPNATSingleTargetFallbackRegistersOwnershipBeforeDelivery` /
+  `TestFakeIPNATFullTableRefusesUntrackedSingleTargetFallback`。独立复核随后退回：fallback
+  reservation / existing-entry 同 original refresh 未置 `hasNonOriginRequest`，仍能把 alternate
+  port 身份当作单目标后继续 fallback（`TestR39FallbackIdentityUploadMustDisableFallback` 红）。
+- r39 `422f4327` → 主仓 **`af9c90269b`**：existing-entry 同 original refresh 若 `original != c.origin`
+  也置 `hasNonOriginRequest=true`；fallback reservation 在显示的 original 非 origin 时立即置位；
+  剩余旁路闭合。focused 2.707 s / WSL race 7.793 s、exact-final full route **471.860 s EXIT0**；
+  独立复核 PASS；**主仓提前集中审 `79ebbed8`（candidate af9c）通过**——FakeIP fallback
+  ownership 交付前登记/满 cap 拒绝/UpdateDestination 旧域名 ownership/alternate-port 禁用
+  fallback/existing non-origin 刷新 flag 均源码确认，无继续阻断同根回归。
+- **仍不是 final 通过**：三类提前源码审（main 79ebbed8、protocol de85f1c7、deps 12fa1d34）虽然
+  全部通过，仍待 Cronet 新 go pin、版本升至下一未占用 `0.1.66`、Android producers/rebind、
+  final CI/pin-runs verify 与最终整项目终审。常规 loopback 正例不能代替物理 TUN/设备/长期验证。
 
 ## Why it is designed this way
 
@@ -149,7 +161,8 @@ guard 只嵌入窄 `N.PacketConn`，不实现 read-waiter 或 batch 快路径。
 | 组合验证（FakeIP+replyNAT、同 tag provider 换代、waiter/batch copy、规则 stamp 性能） | `b33241fe5d` → 独立复核 PASS（t→633b）；Windows focused 2.330 s、WSL race 7.617 s；FakeIP 真双向 loopback、真实 Manager `ReplaceOwned` + 两 UDP 接收端 red→green |
 | provider 换代对象链 | `a71ed32695`（主仓 `cf167c270b`）独立 focused PASS；真实 Manager Create/ReplaceOwned 两 UDP 接收端旧 1 新 0（旧候选 b7fd 旧 2）；全 route 471.394 s EXIT0、focused/race PASS；Codex 9a0d21be 对 generation 契约通过 |
 | FakeIP endpoint 归属初版 | `9a0d21be` 退回 2 HIGH（淘汰后可重认领、多目标 unknown fallback）；旧 `a71ed`/cf167 不能作为最终形状 |
-| FakeIP 永久 ownership（r37） | `2b4ca0a3` 原分支 / 主仓 `daaa0f6e2e`：独立 focused PASS（Windows 2.622 s、WSL race 8.154 s）；作者 exact-final full route 471.023 s EXIT0；永久表/512 硬上限/TTL 仅回复窗/Close/无多目标 fallback 有红绿；**`393a0b1e` 仍退 single-target fallback ownership 一项** |
+| FakeIP 永久 ownership（r37） | `2b4ca0a3` 原分支 / 主仓 `daaa0f6e2e`：独立 focused PASS（2.622 s、WSL race 8.154 s）；full route 471.023 s EXIT0；永久表/512 硬上限/TTL 仅回复窗/Close/无多目标 fallback |
+| FakeIP fallback ownership 闭合（r38/r39） | r38 `4692d81b`→`2830b4f8ca`；r39 `422f4327`→`af9c90269b`：交付前登记/满 cap 拒/UpdateDestination 旧 key/flag 旁路红绿；focused 2.707 s/race 7.793 s/full route 471.860 s EXIT0；独立 PASS；主仓提前源码审 `79ebbed8` **通过**（仍非最终整项目终审） |
 | rule stamp 微基准（仅作者微基准，不是生产吞吐承诺） | 100/1000/5000 规则之前约 23.1 µs/224 µs/1.17 ms、之后约 222/226/230 ns；测试条件见 `packet_destination_guard_bench_test.go` 与报告 03；不能当全路由性能证明 |
 
 **未验**：真实物理网卡、移动切换、真实外网、长时对抗压力、TUN/系统代理全入口真实多目标
@@ -158,8 +171,8 @@ guard 只嵌入窄 `N.PacketConn`，不实现 read-waiter 或 batch 快路径。
 
 ## Known limitations / Follow-up
 
-- FakeIP 永久 ownership 已由 r37 修复并获认可，但 `393a0b1e` 的 single-target fallback 登记仍
-  未闭；待新 SHA/重审与最终整审后，才可谈 final SHA。
+- FakeIP r37–r39 的 ownership/flags 修复及提前源码审已通过；仍待 final candidate 固定（Cronet
+  new go pin、版本 0.1.66、Android producers/rebind、final CI/pin-runs）与最终整项目终审。
 - guard 只许可/拒绝，不进行逐数据报路由选择；需要不同 outbound 的多目标场景当前被拒绝。
 - 远端解析型 outbound 得到的是本地 pinned 地址，不能将其解释为对任意远端域名解析结果的承诺。
 - 无回调的原位规则变异仅由 1 s TTL 和规则 epoch 边界约束；缓存 512 共享两端，极端多端口
@@ -193,8 +206,10 @@ guard 只嵌入窄 `N.PacketConn`，不实现 read-waiter 或 batch 快路径。
 | `633b8efd29` | 组合验证后的缓存 stamp/outboundTopologyStamp 定稿；r25 上合入 |
 | `a71ed32695` → `cf167c270b` | 移除 IP-only directDestinations/session-origin observer；endpoint LRU + 对象链 pin |
 | `2b4ca0a34deb` → `daaa0f6e2e` | r37：FakeIP ownership 永久化/512 硬上限/删 initial endpoint fallback/Close 禁重建；主仓 cherry-pick |
-| `fbf38d4e6d` | r25 当前候选；仅追加 release/pin-runs 的覆盖 run 记录（metadata；不改 go pin） |
+| `4692d81b` → `2830b4f8ca` | r38：single-target fallback 交付前登记 ownership / 满 cap 拒 / UpdateDestination 保留旧 key；被 r39 审阅退回 flag 旁路 |
+| `422f4327` → `af9c90269b` | r39：shown non-origin identity / existing-entry 刷新置 `hasNonOriginRequest`，关闭 fallback 旁路；当前 r25 候选 |
+| `fbf38d4e6d` | 前一 r25 候选；仅追加 release/pin-runs 覆盖 run 记录（metadata；不改 go pin） |
 
 独立复核/会诊记录均在外部 `.codex-collab` 台账与 `.tools/absorb-20261220/logs` 回执中，报告 03/05
-给出路径与摘要。旧 `a60973bb` 的暂缓、`9a0d21be` 的两个 HIGH、`393a0b1e` 的剩余项都是真实状态；
-其中前两项由 r37 处理，最后一项仍未关闭，不是历史可忽略项。
+给出路径与摘要。旧 `a60973bb` 的暂缓、`9a0d21be` 的两个 HIGH、`393a0b1e` 的剩余项及 r38
+复核退回都是真实状态，依次由 r37/r38/r39 处理；提前源码审 `79ebbed8` 已通过，仍不是最终终审。

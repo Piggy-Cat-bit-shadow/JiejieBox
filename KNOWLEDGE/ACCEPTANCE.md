@@ -1,8 +1,8 @@
 # 验收索引（Acceptance index）
 
-## 2026-12-21 P3-TUN testing 候选验收（`fbf38d4e6d`；未发布，非最终 CI）
+## 2026-12-21 P3-TUN testing 候选验收（`af9c90269b`；未发布，非最终 CI）
 
-目标：`fbf38d4e6dccd278c9aeadc85ea2daec8d97391c`；**不是 tag/发布身份**，最终 SHA、整审、
+目标：`af9c90269bc548e37152741528dd997fbd7ffe60`；**不是 tag/发布身份**，最终 SHA、整审、
 CI、Cronet 与发布回读待定。下表的“台账记录”是作者/独立复核写入
 `C:\Deepseek\.codex-collab\JiejieBox-全仓上游吸收与正式消费-2026-12-17\执行状态与验收台账.md`
 的 **VERIFIED_UNIT / VERIFIED_INTEGRATION** 事实（仅其所列 SHA/环境），本知识提交**未**重跑；
@@ -12,16 +12,17 @@ CI、Cronet 与发布回读待定。下表的“台账记录”是作者/独立�
 | 范围 | 复验入口（示例/实际日志见报告 05） | 台账记录的结果 / 边界 |
 |---|---|---|
 | 逐数据报 guard 反例 | `go test ./route -run 'TestR33Guard' -count=1`；文件 `route/packet_destination_guard_adversarial_test.go` | `ab65c849` 被 3 HIGH 红 → `605f7410` 复绿；§18 三个反例永久进树；focused/race 记录 PASS |
-| FakeIP 归属/生成对象链 | `go test ./route -run 'TestPacketDestinationGuardGenerationPinnedToOldOutboundReceiver|TestFakeIPNATReturnMapBoundedOwnershipTTLAndClose|TestFakeIPNATOwnershipCannotBeReclaimedAfterTTLOrCapacity|TestFakeIPNATMultiTargetNeverFallsBackToOriginForUnknownOrExpiredEndpoint|TestFakeIPNATClosePreventsLateReadFromRebuildingAttribution|TestFakeIPNATUpdateDestinationRekeysOriginAndRejectsEndpointAlias|TestPacketDestinationGuardFakeIPReplyNATBidirectional' -count=1` | `9a0d21be` 两 HIGH 由 r37 `2b4ca0a3`→主仓 `daaa0f6e2e` 修复（永久 ownership/512 硬上限/TTL 仅 active reply window/无多目标 fallback/Close 禁重建）；独立 focused PASS（2.622 s/WSL race 8.154 s），作者 exact-final full route 471.023 s EXIT0；**`393a0b1e` 仍剩 single-target fallback 未登记 remote ownership（fix pending），最终整审未通过** |
+| FakeIP 归属/生成对象链 | `go test ./route -run 'TestPacketDestinationGuardGenerationPinnedToOldOutboundReceiver|TestFakeIPNATReturnMapBoundedOwnershipTTLAndClose|TestFakeIPNATOwnershipCannotBeReclaimedAfterTTLOrCapacity|TestFakeIPNATMultiTargetNeverFallsBackToOriginForUnknownOrExpiredEndpoint|TestFakeIPNATSingleTargetFallbackRegistersOwnershipBeforeDelivery|TestFakeIPNATFullTableRefusesUntrackedSingleTargetFallback|TestFakeIPNATClosePreventsLateReadFromRebuildingAttribution|TestFakeIPNATUpdateDestinationRekeysOriginAndRejectsEndpointAlias|TestR39FallbackIdentityUploadMustDisableFallback|TestPacketDestinationGuardFakeIPReplyNATBidirectional' -count=1` | r37 `daaa0f6e2e` 永久 ownership 后：r38 `2830b4f8ca`（交付前登记 remote→shown-origin/满表拒 fallback/UpdateDestination 保留旧 key）→ 被 reviewer 找到 `hasNonOriginRequest` 未设 flag 的旁路（REJECT）→ r39 `422f4327`→主仓 `af9c90269b` 闭合；focused 2.707 s/race 7.793 s、full route 471.860 s EXIT0；**主仓提前源码审 79ebbed8（af9c）通过**，仍非最终整项目终审 |
 | 授权缓存/性能 | `go test ./route -run 'PacketDestinationGuard.*(Memo|Reason|Receiver|Review)'`（以最终树实际测试名为准）+ `bench` 文件 | 512 LRU/1 s TTL/代际；作者微基准约 222–230 ns/包；不是生产吞吐或真实 NAT 压测 |
-| 路由全包与定向回归 | 最终树 `go test ./route` 全包；报告 05 记录 a71ed 471.394 s / r37 daaa 471.023 s EXIT0，focused 2.622 s/race 7.533→8.154 s | 仅作者/复核日志、Windows/WSL loopback；final CI 未定 |
+| 路由全包与定向回归 | 最终树 `go test ./route` 全包；报告 05 记录 a71ed 471.394 s / r37 471.023 s / r39 af9c 471.860 s EXIT0，focused 2.622→2.707 s/race 7.533→7.793→8.154 s | 仅作者/复核日志、Windows/WSL loopback；final CI 未定 |
+| 三类提前源码审 | `79ebbed8`（主仓 candidate af9c）、`de85f1c7`（protocol）、`12fa1d34`（deps） | **均通过（源码批，不是最终整项目终审）**；仍待 Cronet 新 go pin、版本 0.1.66、Android producers/rebind、final CI/pin-runs、最终整项目 review |
 | MASQUE 来源/协议 | `transport/masque`、`transport/http`、`option` 的定向测试与 reference loopback（报告 04） | `c3b670b`/`a67cf838`/`79234513` 修复 PASS（独立复核）；F05 zero-length 由 `c9c5041c`/`6a89bc12` 记录 PASS；真实外网/物理 TUN 未验 |
 | Naive / XHTTP | `protocol/naive`、`transport/v2rayxhttp` 定向/race；XHTTP 官方 Xray 12 环境/24 次 | `c55a695` 与 XHTTP `e884fe7e` PASS；Xray 0 fail/0 mismatch 记录；Cronet f05d **未消费**，真实 CDN/REALITY/长期未验 |
 | TrustTunnel | `transport/trusttunnel` 定向/官方 endpoint loopback（报告 04） | `a30758fb` 最终 PASS；官方 H3 halfclose 等响应 EOF 5 s 超时未闭；真实外网/长时未验 |
 | 协议/依赖审计 | Trojan 846187、sing-vmess 0fd6b495、sing-shadowsocks 22b76cd、SS2 0683bfc、WG 20c14314、sing-quic 616b6cc0 的 fork 测试 | 各自复核记录 PASS；H1/H2/TUIC fragment 容量/TTL 复核 PASS；H1 长时攻击/真实 H1 互通未验 |
 | 零长度 UDP / 缓冲区 | sing c9c5041 通用 waiter；`route` CopyPacket/waiter/batch；`buffered` 相关测试（报告 04/05） | Windows/WSL loopback 记录 PASS；取消临时 wrapper 独立复核 PASS；无 Darwin/BSD/设备证据 |
 | Mieru 安全默认 | 默认/显式 opt-in、TCP E2E、mixed/hot update 拒绝；`protocol/mieru`、`option/mieru.go` | 独立复核 PASS；仅产品入口/Mux 保证，`NewPacketUnderlay` 绕过；新安全 UDP 未完成 |
-| CI（**不作最终**） | `gh run view <id>` 读回；0ae 07:53 快照 run ID 见报告 05；fbf 的 Verify 待回读 | `pin-runs` 已记录 Release contract 50696549302 success（head 0ae，同锁 708da3e4a41b；offline check-pin-runs PASS 只覆盖此 run）；fbf 在 08:04:50 `gh run list --commit` 0 行、origin/testing 当时仍 0ae；Verify/CI pending。旧 0ae 快照 4 success/4 in_progress 不是 final；不得借用旧 SHA 绿 |
+| CI（**不作最终**） | `gh run view <id>` 读回；0ae 07:53 快照/fbf 08:04 查询见报告 05；af9c 08:29:59 查询 | af9c `gh run list --commit` 0 行、origin/testing 仍 0ae（当时未见 run）；fbf pin-runs 仅覆盖 50696549302（head 0ae，同锁 708da3e4a41b；offline check-pin-runs PASS 只覆盖该 run）；当前没有 final Verify/CI/pin-runs verify。不得借用旧 SHA 绿 |
 | 发布页/发布事实 | 仅 actual tag/Release 回读后写 | 当前 `release/JIEJIE_VERSION=0.1.65`；无下一版正式页面、无新发布事实块 |
 
 **明确未验**：Apple/Android 真机、macOS native-TUN、arm64/Doze、真实外网/官方服务端全矩阵、

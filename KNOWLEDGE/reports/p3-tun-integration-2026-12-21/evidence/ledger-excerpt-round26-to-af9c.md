@@ -1,9 +1,9 @@
-# P3-TUN 台账节选（Round26 至 393a0b1e 复交及 Round38 观察；存档）
+# P3-TUN 台账节选（Round26 至 79ebbed8 主仓提前审通过；存档）
 
 > 来源：`C:\Deepseek\.codex-collab\JiejieBox-全仓上游吸收与正式消费-2026-12-17\执行状态与验收台账.md`
-> 快照读取：2026-12-21 08:0x (+08:00) 工作副本；原始文件末次写入 2026-12-21T08:06:10.2379046+08:00，总字节 821360，SHA-256 `3d4f2c6b20303327e0f00187d6a0e326085d755cf069ca5a2fbfc2b797fc827e`。
-> 范围：从 Round26 用户新要求至文件末条（主仓复交 393a0b1e 仍余 single-target fallback ownership；末尾附 08:06 观察到的 Round38 candidate 4692d81b 与其他未并入 fbf 的条目）。
-> 本文件为节选副本（LF、行尾空白归一，未改语义）；只作为外部工作台账存档，不是本知识库已验证结论。原始台账仍会增长，最终以 final 时读回为准。
+> 快照读取：2026-12-21 08:2x (+08:00) 工作副本；原始文件末次写入 2026-12-21T08:22:18.7046229+08:00，总字节 825384，SHA-256 `f45ccdbdc30eb739517f7ccddd8df2f6d78684c1718812a100eb724f4acd92b6`。
+> 范围：从 Round26 用户新要求至文件末条（Round39 主仓 79ebbed8 提前源码审通过；三类提前源码审均已通过）。
+> 本文件为节选副本（LF、行尾空白归一，未改语义）；只作为外部工作台账存档，不是本知识库已验证结论。
 
 ---
 
@@ -310,3 +310,19 @@
 
 ### Round38 FakeIP single-target fallback ownership candidate4692d81b
 - worktree r38-guard branch p3/main-routing-r26-guard-r38 basefbf38 HEAD **4692d81bec51cc595eb8474543f11969a5ed0a43**; report VALIDATION-ROUND38.md. Single-target fallback now reserves remote endpoint→shown-origin identity in same bounded map BEFORE delivery; capfull refuses untracked fallback. UpdateDestination retains old domain keys and adds concrete endpoint alongside no delete/reclaim same512. Tests fallback ownership before delivery/full table refuses/update rekey. Red2b4ca all3 fail focused2.586/race7.867 pass; exact-final full route running. reviewer data asked. Cronet rebuild jobs windows/darwin/android allcompleted by00:03:59Z; publish in_progress at08:05 local; prior publish13m45s.
+
+### Round38 4692d81b复核REJECT：hasNonOriginRequest未在existing/fallback branch设置
+- reviewer data r39-r38-guard-fallback-flag-adversarial-win.log: TEST TestR39FallbackIdentityUploadMustDisableFallback. originA:443 flagfalse; unsolicited fallback X:3478 inserts X:3478→A:3478 flag stillfalse; app uploads A:3478 non-origin shown identity guard pins same X:3478, recordReturnMapping existing original same only refresh; unknown Y:5353 reply still fallback returns A:5353 (peer writes2). Need existing-entry branch `if original != c.origin {hasNonOriginRequest=true}` and fallback reservation new entry with shown original!=origin set flag immediately; permanent regression. Other reservation/cap/UpdateDest/focused tests pass. Sent author. Full route4692 superseded; new SHA needed.
+- Cronet normal full rebuild run50697913241: all5 build jobs success fast3m, publish FAIL at android_amd64 byte-identical to origin/go; even rebuild doesn't change native bytes. No legal go-only path. Stopped waiting for build; asked lane-cronet-gate design safe explicit go-only publish mode (validate unchanged native inputs/hashes/manifest, keep old lib versions; preserve generic metadata-only rejection) new SHA/tests. Need not schedule retry until fixed.
+
+- Round39 flag fix candidate **422f4327fc7813a509b9e1c8ccd10c462913ea0e** parent4692, same branch; existing-entry same-original refresh now sets hasNonOriginRequest if original != origin; fallback reservation sets immediately when shown original A:reply-port != origin. Permanent TestR39FallbackIdentityUploadMustDisableFallback, red4692 errnil writes2 → green. focused2.707/race7.793; exact-final full route running. reviewer data asked. Disposition on fbf recheck PASS no changes needed; check-pin-runs PASS. Await r39 review/full and Cronet go-only design.
+
+### Cronet go_only发布模式 0419d737 PASS+dispatch
+- Independent review net-r23 PASS: default strict unchanged; --go-only false default; workflow go_only boolean defaultfalse plan requires profilejiejiebox publishtrue reuse_run_id nonempty; normal metadata-only refusal tests stay. Proof: manifest normal full validation then native inputs3 paths diff quiet origin/go..main; manifest recorded bytes/SHA for each5 native == git blob origin/go; go-only no overlay; staged protected lib/include/include_cgo/all empty vs prev; refreshedTargets empty, keep all29 lib versions/files, all module regenerated new root+old libs; force-with-lease; target tests21/full47.655/vet/diffcheck/gofmt, real downloaded artifacts five hashes ALL identical, real proof PASS. Future new native input needs syncing definition nonblocker. Pushed cronet-go main=0419d737 (f05d→0419); canceled auto push run50700078565; dispatched **50700096671** workflow_dispatch head0419d profilejiejiebox publishtrue reuse_run_id50697913241 go_only=true. Await publish. No JiejieBox release.
+
+- Round39 422f PASS focused+fullroute471.860 EXIT0. r25 cherry-picked4692→2830b4f8ca and422f→**af9c90269bc548e37152741528dd997fbd7ffe60**. Asked disposition final ledger rerun.
+- Submitted main early batch re-review key round26-main-batch-review:4 id **79ebbed8-fe6f-4aee-a62e-69bf2e74a299** candidateJiejieBox@af9c90269b; textcodex-r26-main-batch-r44.txt. Await. Cronet run50700096671 plan success allbuilds skipped, publish in progress; go branch still01801.
+
+### ✅ Round39 主仓提前集中审79ebbed8 **通过**（三类提前源码审全部通过）
+- FakeIP fallback ownership交付前登记/满cap拒绝/UpdateDestination旧域名ownership/alternate-port禁用fallback/existing non-origin刷新flag均源码确认，前轮身份重认领旁路关闭，无继续阻断同根回归。认可永久ownership/512硬上限/保守拒绝。
+- **协议源码集中审通过（de85f1c7）+依赖源码集中审通过（12fa1d34）+主仓源码集中审通过（79ebbed8）**。允许进入最终候选整合与正式消费验证；仍需Cronet发布/pin、Android绑定、最终CI、KB刷新、全任务书对账、最终整体终审。

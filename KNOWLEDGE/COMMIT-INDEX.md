@@ -1,14 +1,15 @@
 # 提交导航（Commit navigation）
 
-## 2026-12-21 P3-TUN testing 候选增量（r24 `8e852` → `fbf38d4e6d`；未发布）
+## 2026-12-21 P3-TUN testing 候选增量（r24 `8e852` → `af9c90269b`；未发布）
 
-固定候选：`fbf38d4e6dccd278c9aeadc85ea2daec8d97391c`（不是 tag/发布身份；单轮详细矩阵见
-[报告 02](reports/p3-tun-integration-2026-12-21/02-r24-to-fbf-delta-and-coverage.md) 与
+固定候选：`af9c90269bc548e37152741528dd997fbd7ffe60`（不是 tag/发布身份；单轮详细矩阵见
+[报告 02](reports/p3-tun-integration-2026-12-21/02-r24-to-af9c-delta-and-coverage.md) 与
 [报告 04](reports/p3-tun-integration-2026-12-21/04-protocol-audits-and-dependency-fixes.md)）。
 
 | 主题 | 关键提交 / 模块 |
 |---|---|
-| 逐数据报目的地 guard（OPEN-26） | `ade32e79af` → `cadf151d34` → `ab65c849fb`（被反例退回）→ `605f7410d9` → `b33241fe5d` → `633b8efd29` → `a71ed32695`（主仓 `cf167c270b`；endpoint 归属初版+generation pin，被 `9a0d21be` 两 HIGH 退回）→ r37 `2b4ca0a3`→主仓 `daaa0f6e2e`（永久 ownership/512 硬上限/no multi-target fallback/Close）；`393a0b1e` 仍剩 single-target fallback ownership；[packet-destination-guard](modules/packet-destination-guard.md) |
+| 逐数据报目的地 guard（OPEN-26） | `ade32e79af` → `cadf151d34` → `ab65c849fb`（被反例退回）→ `605f7410d9` → `b33241fe5d` → `633b8efd29` → `a71ed32695`（主仓 `cf167c270b`；初版 endpoint 归属被 `9a0d21be` 两 HIGH 退回）→ r37 `2b4ca0a3`→主仓 `daaa0f6e2e` → r38 `4692d81b`→主仓 `2830b4f8ca` → r39 `422f4327`→主仓 `af9c90269b`（fallback 交付前登记 ownership；shown non-origin identity 禁用 fallback）；[packet-destination-guard](modules/packet-destination-guard.md) |
+| 三类提前源码审通过 | 协议 `de85f1c7`（source pass）+ 依赖 `12fa1d34`（source pass）+ 主仓 `79ebbed8`（candidate af9c，source pass）——**只是源码批，不是最终整项目终审**；[报告 06](reports/p3-tun-integration-2026-12-21/06-open-items-and-release-gates.md) |
 | MASQUE 协议深审 | `c3b670bde1` 来源授权/route ownership、`a67cf838d6` ADDRESS_REQUEST ID、`792345132b` 握手/wildcard、`72e826bff4` 拒外来入口、`0ea82f0637` Capsule 2xx 分离；[masque-connectip](modules/masque-connectip.md) |
 | MASQUE F05 零长度 UDP | `20cdf525b0`（主仓 Windows 临时 wrapper）→ sing `c9c5041c` → `01e4f5341b`、`6a89bc12` 删除 wrapper；[buffer-ownership](modules/buffer-ownership.md) |
 | Naive 协议深审 | `c55a695565` HTTP/2 options + masquerade；Cronet f05d **仅 source PASS、未消费**；[naive-http-transport](modules/naive-http-transport.md) |

@@ -1,6 +1,6 @@
 # 模块地图 —— 哪个任务该读哪个文件（Module map — which file to read for which task）
 
-## 2026-12-21 P3-TUN testing 候选模块（`fbf38d4e6d`；未发布）
+## 2026-12-21 P3-TUN testing 候选模块（`af9c90269b`；未发布）
 
 | 如果你正在修改…… | 阅读 |
 |---|---|
@@ -17,7 +17,7 @@
 | 候选 CI/测试状态（无发布事实） | [ci-release.md](ci-release.md) 顶部提示与 [报告 05](../reports/p3-tun-integration-2026-12-21/05-verification-and-ci-evidence.md) |
 | 本会话 Debug 方法、时间线、证据与开放门禁 | [P3-TUN 报告目录](../reports/p3-tun-integration-2026-12-21/README.md) |
 
-上述模块的固定目标均为 `testing` 候选 `fbf38d4e6d`；最终 final SHA、最终 CI、Cronet 发布与
+上述模块的固定目标均为 `testing` 候选 `af9c90269b`；最终 final SHA、最终 CI、Cronet 发布与
 正式版本页尚未定稿（见报告 06）。更早的 0.1.45/0.1.64 模块章节保留为历史坐标。
 
 ## 0.1.45 专题模块与跨域接点

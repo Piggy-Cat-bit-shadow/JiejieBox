@@ -1,8 +1,8 @@
 # 原生 Naive 与 HTTP 传输栈（Native Naive and the HTTP transport stack）
 
-## 2026-12-21 P3-TUN Round26 协议深审（testing 候选 fbf38d4e6d；非发布）
+## 2026-12-21 P3-TUN Round26 协议深审（testing 候选 af9c90269b；非发布）
 
-固定证据：`fbf38d4e6dccd278c9aeadc85ea2daec8d97391c`。下列为 **VERIFIED_SOURCE** 的最终树变化；
+固定证据：`af9c90269bc548e37152741528dd997fbd7ffe60`。下列为 **VERIFIED_SOURCE** 的最终树变化；
 红绿/race 与独立复核结果来自外部台账、属 **VERIFIED_UNIT / VERIFIED_INTEGRATION**，未在本知识提交重跑。
 同主题旧说法的继任以本节为准。完整矩阵见
 [报告 04](../reports/p3-tun-integration-2026-12-21/04-protocol-audits-and-dependency-fixes.md)。
@@ -22,11 +22,14 @@
   CONNECT 代理不再卡在 raw read WELCOME 超时。独立复核对 Go-only 变更 PASS，明确 `paddingDisabled`
   只在 `Handshake` 设置，直接 `DialEarly` 不调用 Handshake 仍是旧行为；生产入口
   `prepareNaiveTunnel`/`DialContext` 都先 `HandshakeContext`，所以范围仅限该生产链。
-  **截至 fbf38d4e6d 它没有发布/消费**：kernel pin 仍为 `42b76a07535c`/`01801c0821fb`。先前评估的
-  「只复用 DF04 原生产物」方案被 publish 的 `validateNativeRefreshEvidence` 拒绝（go 有真实变化时
-  metadata-only reuse 不合完整性门禁）；当前由真实重建五目标的 run **`50697913241`**（head f05d，
-  profile jiejiebox，publish true，2026-12-21 08:04 active）产出新 go/native；完成后需读回新
-  root/all 伪版本、更新 pin 并重跑 Padding negotiation 与 consumer，才能写最终生产/四层 Cronet 证据。
+  **截至 af9c90269b 它没有发布/消费**：kernel pin 仍为 `42b76a07535c`/`01801c0821fb`。只复用
+  DF04 原生产物的 run `50697353301` 被 publish 的 `validateNativeRefreshEvidence` 拒绝；
+  真重建五目标 run `50697913241` 也因 `android_amd64` bytes 与 origin/go 相同而失败。之后
+  cronet-go 加入显式 `go-only` 模式（默认 strict 不变，核对5 native bytes==origin/go、保留
+  全部29旧 lib，不 overlay）并推到 `0419d737`，独立复核 PASS；run **`50700096671`**
+  （head 0419d，go_only=true，reuse `50697913241`，publish）2026-12-21 08:30 读为 in_progress。
+  完成后必须回读新 root/all 伪版本、更新 pin 并重跑 Padding negotiation 与 consumer 才能写最终
+  生产/四层 Cronet 证据；当前 pin 未更新。
 - **未关闭/未证**：padding-type-request 被 Go 服务端忽略（既有）、client padding 字母表/fingerprint、
   畸形 CONNECT authority 判 valid、H2 response-only halfclose、旧 `0(nil)` 观察、官方 Naive/Caddy
   binary 运行时、H3 runtime、真实外网/fuzz soak。`c55a695` 的复核 PASS 只证明正文列出的红绿与

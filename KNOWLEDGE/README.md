@@ -6,8 +6,8 @@
 | 身份 | 当前值 | 说明 |
 | --- | --- | --- |
 | **公开版**（public release） | `v0.1.65` | 最新对外正式版：tag `v0.1.65`（annotated `7e1732791e8f7c649a5fbb6aeba5f8e4640b9856`）→ 剥离 `569dcc2f187355c4b4672907f7267d04d65b7020`，发布于 2026-12-16T19:08:19Z，11 项附件、无 DMG；Release 正文与 CHANGELOG 经 Codex 起草后由用户重写（4 仓 38 口径）并回填。上一版 `v0.1.64`。Satelite 已发布（tag `v0.1.65` → `80cf7deb1806`，versionCode 77），TestFlight 已上传（构建号 `202612161912`，iOS/macOS；ASC 处理与内部测试组可用性未回读）。逐版索引与版本页见 [`releases/README.md`](releases/README.md)、[`releases/v0.1.65.md`](releases/v0.1.65.md) |
-| **当前验收目标（快照）**（current acceptance target：本知识库正文描述的候选） | 版本 `0.1.65` 树干（`release/JIEJIE_VERSION`；**未发布下一版**）；`testing` 候选 **`fbf38d4e6dccd278c9aeadc85ea2daec8d97391c`** | **暂定候选目标，不是 tag/发布身份**（`BASELINE.md` 首节、[报告 06](reports/p3-tun-integration-2026-12-21/06-open-items-and-release-gates.md)）。P3-TUN 只覆盖 r24→fbf 的增量，不是全库/全 P3 轮次重审；r37 已修 FakeIP 永久归属/容量/TTL，仍留 single-target fallback ownership 未决（`393a0b1e`）；最终整审、final SHA、Cronet 五目标重建与消费、最终 CI 未定。公开的 `v0.1.65` 发布快照仍是 tag 树 `569dcc2f…`，见下条与 [`releases/v0.1.65.md`](releases/v0.1.65.md) |
-| **树 tip 的当前消费**（不是快照） | **`testing` 候选 `fbf38d4e6d`**：Android `0e5cb6ba01ee9b786448cf6201a75b98db9cef7f`、Apple `c36c4cba59af3de9f8b724ac3449854a79a5cdfc`、Desktop `55e2f960a625945a1c5a18793e1347059665547e`、dashboard `3b6d4eea410bd21edf619fdf0a6a6db79ae8de49`；Go pin 13 条 + client 3 条见 `BASELINE.md` 顶部暂定节 / [child-repositories](modules/child-repositories.md)。Satelite 的公开 0.1.65 记录仍为 `80cf7deb…`（不属于当前 lock 表） | 这一档随分支移动，**不属于**公开版 `v0.1.65` 的 tag 快照；本轮候选修改代码但客户端 gitlink 在 r24→fbf 未变。候选的 AAR/producer 绑定尚待 final SHA 后重绑；Apple/Android/桌面真机行为未验。 |
+| **当前验收目标（快照）**（current acceptance target：本知识库正文描述的候选） | 版本 `0.1.65` 树干（`release/JIEJIE_VERSION`；**未发布下一版**）；`testing` 候选 **`af9c90269bc548e37152741528dd997fbd7ffe60`** | **暂定候选目标，不是 tag/发布身份**（`BASELINE.md` 首节、[报告 06](reports/p3-tun-integration-2026-12-21/06-open-items-and-release-gates.md)）。P3-TUN 只覆盖 r24→af9c 的增量，不是全库/全 P3 轮次重审；**三类提前源码审已通过**（main `79ebbed8` on af9c、protocol `de85f1c7`、deps `12fa1d34`；都是源码批，不是最终整审）。仍待 final candidate：Cronet new go pin、版本号升至 `0.1.66`（下一未占用）、Android producers/rebind、final CI/pin-runs、最终整项目 review。公开的 `v0.1.65` 发布快照仍是 tag 树 `569dcc2f…`，见下条与 [`releases/v0.1.65.md`](releases/v0.1.65.md) |
+| **树 tip 的当前消费**（不是快照） | **`testing` 候选 `af9c90269b`**：Android `0e5cb6ba01ee9b786448cf6201a75b98db9cef7f`、Apple `c36c4cba59af3de9f8b724ac3449854a79a5cdfc`、Desktop `55e2f960a625945a1c5a18793e1347059665547e`、dashboard `3b6d4eea410bd21edf619fdf0a6a6db79ae8de49`；Go pin 13 条 + client 3 条见 `BASELINE.md` 顶部暂定节 / [child-repositories](modules/child-repositories.md)。Satelite 的公开 0.1.65 记录仍为 `80cf7deb…`（不属于当前 lock 表） | 这一档随分支移动，**不属于**公开版 `v0.1.65` 的 tag 快照；本轮候选修改代码但客户端 gitlink 在 r24→af9c 未变。候选的 AAR/producer 绑定尚待 final SHA 后重绑；Apple/Android/桌面真机行为未验。 |
 | **核验范围**（verified scope） | 五项内核判据（U10 / F12·F10 / H3-08 / R1-02 / F01）经独立复核通过；Android 双 ABI 装配与消费入口经定向复审通过 | 范围之外的一律按未验处理，见下 |
 | **生产基线**（production baseline：模块校准的历史点） | `0.1.45` 源码目标 `3032ca5199dbd151be0b2cd006fba191b87cc1e8`；`v0.1.47`–`v0.1.59` 的模块级校准（2026-12-02 窗口） | 归档性质，见本节之后的各历史窗口 |
 
@@ -18,14 +18,15 @@ Android 客户端的真实设备安装/VPNService 行为，以及 Desktop/dashbo
 见 [`modules/ci-release.md`](modules/ci-release.md) 的 `v0.1.65 发布事实` 与 [`releases/v0.1.65.md`](releases/v0.1.65.md)；
 内核 168 行内容验收仍按 `CONTENT-COMPLETE=NO` 保留。
 
-**P3-TUN 候选的明确边界（2026-12-21）**：`fbf38d4e6d` 只是 `testing` 候选；协议源码批
-`de85f1c7`、依赖源码批 `12fa1d34` 的签收不是最终整审。初版 `a71ed` endpoint map 被 `9a0d21be`
-的两个 FakeIP 生命周期 HIGH 退回后，r37 的 `2b4ca0a3`/主仓 `daaa0f6e2e` 改为永久归属/512 硬上限/
-TTL 只关回复窗/无多目标 fallback/Close 后禁重建，`393a0b1e` 认可这些点；但仍留 **single-target
-fallback 成功交付时必须登记 remote ownership** 未修（另须检查 UpdateDestination 旧 domain-key
-身份），整审未通过。0ae 的 07:53 CI 快照 4 success/4 in_progress，fbf 的 Verify/CI 尚未回读
-（报告 05），均不是最终 CI；Cronet f05d 仅源码 PASS，重建 run `50697913241` active，pin 未更新；
-没有下一版正式版本号/版本页/发布事实。新增正文主入口见
+**P3-TUN 候选的明确边界（2026-12-21）**：`af9c90269b` 只是 `testing` 候选；**三类提前源码审已通过**
+——协议 `de85f1c7`、依赖 `12fa1d34`、主仓 `79ebbed8`（candidate af9c）——它们仍不是最终整项目
+终审。r37 永久 ownership (`daaa0f6e2e`) 后，r38/r39 依次补上 single-target fallback 交付前登记
+ownership（`2830b4f8ca`）与 shown non-origin identity 禁用 fallback 的 flag 闭合
+（`af9c90269b`），`79ebbed8` 确认前轮身份重认领旁路关闭、无继续阻断同根回归并**通过主仓源码
+提前审**。仍待：Cronet new go pin（当前 go-only publish mode `0419d737`/run `50700096671` 在途，
+尚无新 pin）、版本号 `0.1.66`、Android producers/rebind、final CI/pin-runs verify、最终整项目
+review。0ae 的 07:53 CI 快照、fbf 08:04 查询只是历史；**没有最终 CI、final SHA、版本页或发布
+事实**。新增正文主入口见
 [P3-TUN 报告目录](reports/p3-tun-integration-2026-12-21/README.md) 与
 [packet-destination-guard 模块](modules/packet-destination-guard.md)。
 
@@ -42,7 +43,7 @@ fallback 成功交付时必须登记 remote ownership** 未修（另须检查 Up
 | **这一版相对上一版变了什么、证据在哪**（逐版索引与版本页） | [`releases/README.md`](releases/README.md)，样板 [`releases/v0.1.60.md`](releases/v0.1.60.md)，模板 [`releases/TEMPLATE.md`](releases/TEMPLATE.md) |
 | 哪些旧文档还能当当前事实读 | [`ARCHIVE-CLASSIFICATION-2026-12-09.md`](ARCHIVE-CLASSIFICATION-2026-12-09.md) |
 | 怎么刷新这个知识库 | [`REFRESH.md`](REFRESH.md) |
-| P3-TUN 候选（r24→fbf）的 guard、协议/依赖修、Debug 方式与开放门禁 | [报告目录](reports/p3-tun-integration-2026-12-21/README.md)；[packet guard](modules/packet-destination-guard.md)、[classic protocols](modules/classic-protocol-audits.md) |
+| P3-TUN 候选（r24→af9c）的 guard、协议/依赖修、Debug 方式与开放门禁 | [报告目录](reports/p3-tun-integration-2026-12-21/README.md)；[packet guard](modules/packet-destination-guard.md)、[classic protocols](modules/classic-protocol-audits.md) |
 
 ### 三条阅读路线（提交前需自行走通）
 

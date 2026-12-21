@@ -1,8 +1,9 @@
 # OPEN-26：逐数据报目的地 guard 的演进与未决（证据报告）
 
-> 固定坐标：`testing` 候选 **`fbf38d4e6dccd278c9aeadc85ea2daec8d97391c`**（2026-12-21，未发布）。
+> 固定坐标：`testing` 候选 **`af9c90269bc548e37152741528dd997fbd7ffe60`**（2026-12-21，未发布）。
 > 主文：[packet-destination-guard](../../modules/packet-destination-guard.md)。本页保存演进、反例、
-> 独立复核记录、bench 原始量级与**仍未关闭**的 single-target fallback ownership 一项。不要只读通过条目。
+> 独立复核记录、bench 原始量级与 r37–r39 ownership/flags 闭合。**三类提前源码审均已通过，仍不是
+> 最终整项目终审/发布。**
 
 ## 1. 问题与范围
 
@@ -31,8 +32,11 @@
 | r37 FakeIP ownership | `2b4ca0a34deb88580363f43cc9c6811c26999810`（base 0ae）→ 主仓 cherry-pick **`daaa0f6e2efdd086633b0bdc9c214383c242d982`**（parent 0ae） | ownership 改为 session 生命周期**永久**（无 TTL/LRU 删除）；512 硬上限，满拒新 endpoint；TTL 只限 active reply window，同 origin 可续窗、不同 origin/冲突永拒；删掉 destination==initial endpoint fallback；Close 锁内幂等清表/迟到读不得重建/迟到写拒。红 `a71ed` 全部失败→绿；独立 focused PASS（2.622 s、WSL race 8.154 s）；exact-final full route **471.023 s EXIT0** |
 | 整审复交 #3 | `393a0b1e-4132-4510-a636-cf3c560b5923`（candidate `fbf38d4e6d`） | 认可永久身份表/512 硬上限/TTL 仅 reply window/无多目标 fallback/Close、generation 继续签收；**唯一剩余**：single-target fallback 成功交付 remote 未登记 ownership（见 §6）；只补此项，最终整审仍未通过 |
 | 覆盖 run 记录 | `fbf38d4e6d`（pin-runs metadata only） | 追加 Release contract verification run `50696549302` success（head 0ae、同 lock `708da3e4a41b`）；offline check-pin-runs PASS 只覆盖该 run；Verify/CI 待回读 |
+| r38 fallback ownership | `4692d81bec51cc595eb8474543f11969a5ed0a43`（base fbf，Round38）→ 主仓 **`2830b4f8ca`** | single-target fallback 交付前登记 `remote→shown-origin` ownership；满 512 拒未登记 fallback；UpdateDestination 保留旧 domain-key 并加具体 endpoint；`UpdateDestination` 反例与 focused 2.586/race 7.867 PASS。**独立复核退回**：fallback reservation / existing-entry refresh 未置 `hasNonOriginRequest`，alternate-port 身份仍可继续 fallback（`TestR39FallbackIdentityUploadMustDisableFallback` 红） |
+| r39 flag 闭合 | `422f4327`（Round39）→ 主仓 **`af9c90269b`** | existing-entry 同 original refresh `original != origin` 立即置 `hasNonOriginRequest`；fallback reservation 的 shown original 非 origin 时同样置位；剩余旁路闭合。focused 2.707 s/WSL race 7.793 s、exact-final full route **471.860 s EXIT0**；独立复核 PASS |
+| 主仓提前源码审 | `79ebbed8-fe6f-4aee-a62e-69bf2e74a299`（candidate `af9c90269b`） | **通过**：认可 fallback 交付前 ownership/满 cap 拒/UpdateDestination 旧域名 ownership/alternate-port 禁 fallback/existing non-origin 刷新 flag，前轮身份重认领旁路关闭、无继续阻断同根回归。与协议 `de85f1c7`、依赖 `12fa1d34` 一起**三类提前源码审均通过**；仍不是最终整项目终审 |
 
-> 表中「独立 PASS」只是复核记录，不是整专项终审。`a60973bb`/`9a0d21be` 都是实际退回，不是旧史。
+> 表中「独立 PASS」只是复核记录，不是整专项终审。`a60973bb`/`9a0d21be`/r38 flag 退回都是实际历史。
 
 ## 3. 当前实现要点（读源码位置）
 
@@ -85,7 +89,7 @@
 `r35-bench-after-final.log`）。这是作者基准机，**未**经本知识提交重跑；不证明真实大规则集/真实
 NAT 吞吐、丢包或内存 peak，不能当生产 SLA。版本页若写性能只能写这篇条件与量级，不写保证。
 
-## 6. 当前未决（必须保留，不等于通过）
+## 6. 当前状态（闭合的负例保留；最终门禁仍开放）
 
 ### 6.1 已修的旧 HIGH（保留为负例）
 
@@ -96,24 +100,35 @@ r37 `2b4ca0a3`/主仓 `daaa0f6e2e` 已改为永久 ownership、满 512 拒绝新
 限 active reply window、同 origin 可续窗、不同 origin/冲突永拒、移除 initial endpoint fallback、
 `Close` 后禁重建；`393a0b1e` 确认这两项成立。
 
-### 6.2 唯一剩余（`393a0b1e` 对 candidate `fbf38d4e6d`）
+### 6.2 r38/r39 闭合（保留被退回的中间形状）
 
-**single-target fallback 成功后未登记 ownership**。`rewriteWriteDestination` 对未知 remote 走
-single-target fallback（仅 `hasNonOriginRequest=false`）时直接返回初始 FakeIP，却没有向
-ownership 表登记该 remote 归属。反例：FakeIP A；remote X 以 STUN-style alternate source 出现→
-fallback 呈现 A；应用随后直接向 X 发送，因 X 无记录而成功建立 direct 归属；原 X 迟到回复可能
-呈现为 direct IP，回程身份变化。要求：**合法 single-target fallback 成功交付的远端也必须进入
-同一有界 ownership 表**，遵守冲突拒绝与 512 容量限制；补交错请求/迟到回复反例。另检查
-`UpdateDestination` 重绑定时旧 domain-key 归属，确保仍可作回程来源的旧身份不能被重新认领。
-“只补此项，无需复全量”；generation 对象契约继续签收，**最终整审未通过**。
+`393a0b1e` 对 fbf 的唯一剩余是：`rewriteWriteDestination` 对未知 remote 走 single-target
+fallback 时直接返回初始 FakeIP，未把 remote 归属登记进表。反例：FakeIP A；remote X 以
+STUN-style alternate source 出现→fallback 呈现 A；应用随后直接向 X 成功建立 direct 归属；
+原 X 迟到回复可能呈现为 direct IP。
+
+r38 `4692d81b`（主仓 `2830b4f8ca`）已要求 fallback **交付前**登记 `remote→shown-origin`，
+满 512 拒 untracked fallback，`UpdateDestination` 保留旧 domain-key 归属并加具体 endpoint；
+但独立复核指出 existing-entry 同 original refresh 及 fallback reservation 未及时置
+`hasNonOriginRequest`（alternate-port 仍能 fallback），`TestR39FallbackIdentityUploadMustDisableFallback`
+红 → r39 `422f4327`（主仓 `af9c90269b`）在 `original != origin` 的两条路径都立即置位，旁路闭合。
+r39 focused 2.707 s/WSL race 7.793 s、full route **471.860 s EXIT0**；独立复核 PASS。
+**`79ebbed8` 主仓提前源码审通过**，并继续保留 generation 对象契约的签收。
+
+### 6.3 仍不是最终
+
+三提前源码审（main 79ebbed8 on af9c、protocol de85f1c7、deps 12fa1d34）均通过；仍待 final
+candidate：Cronet 新 go pin（go_only mode 0419d737/reuse run 50700096671 在途，未消费）、
+版本号升至下一未占用 `0.1.66`、Android producers/rebind、final CI/pin-runs verify 与最终整
+项目 review；no final SHA/发布。
 
 **其余非阻断边界**（已经复核披露）：
 - 1s TTL 覆盖无回调同 slice 原位规则变异；仅 Selector 有 `DialPathRevision`，其它 mutable flow-aware
   可能依赖 TTL；fixed-outbound 不 live reroute（混合候选 all-or-nothing 保守）；remote-resolving
   outbound 用本地 pinned IP 的语义变化；
 - 仅 Windows/WSL loopback 的测试范围，无真实外网/物理 TUN/长时攻击压力；
-- `a71ed`/`cf167` 的全 route 471.394 s、r37 `daaa` 的 471.023 s EXIT0 与独立 focused/race PASS
-  属作者/复核记录；候选 fbf 的 **最终 CI 未定**、最终整审未通过。
+- `a71ed`/`cf167` 471.394 s、r37 `daaa` 471.023 s、r39 `af9c` 471.860 s EXIT0 与独立
+  focused/race PASS 属作者/复核记录；候选 af9c 的 **最终 CI 未定**、最终整项目终审未进行。
 
 ## 7. 复跑入口与证据文件
 
@@ -124,13 +139,13 @@ fallback 呈现 A；应用随后直接向 X 发送，因 X 无记录而成功建
   `route/fakeip_return_attribution_test.go`、`route/fakeip_guard_attribution_e2e_test.go`、
   `route/open26_*_destination_test.go`（SOCKS/UDP、Trojan、Shadowsocks、QUIC/QUIC packet）。
 - 外部复核/日志：`C:\Deepseek\logs\lane-main-routing-r26-guard\AUDIT.md`（最新版）、
-  `VALIDATION-ROUND35.md`、`VALIDATION-ROUND36.md`、`VALIDATION-ROUND37.md` 及 `evidence\r35-*`/
-  `r36-*`/`r37-*`；Codex 回执 `C:\Deepseek\.tools\absorb-20261220\logs\codex-r26-main-batch-review-reply.md`、
-  `codex-r26-main-batch-r2-reply.md`、`codex-r26-main-batch-r3-reply.md`。报告 [05](05-verification-and-ci-evidence.md) 与
+  `VALIDATION-ROUND35.md`、`VALIDATION-ROUND36.md`、`VALIDATION-ROUND37.md`、`VALIDATION-ROUND38.md`、
+  `VALIDATION-ROUND39.md` 及 `evidence\r35-*`/`r36-*`/`r37-*`/`r39-*`；Codex 回执
+  `codex-r26-main-batch-review-reply.md`、`codex-r26-main-batch-r2-reply.md`、
+  `codex-r26-main-batch-r3-reply.md`、`codex-r26-main-batch-r4-reply.md`。报告 [05](05-verification-and-ci-evidence.md) 与
   [evidence/README.md](evidence/README.md) 记录库存副本/摘要。
 - 复跑：`go test ./route -count=1`（全包，耗时较长，约 460–471 s 记录）；定向
   `-run 'TestR33Guard|TestPacketDestinationGuardGenerationPinnedToOldOutboundReceiver|TestFakeIPNAT...'`；
   `-race` 的短测如台账；**最终状态只认 final SHA 的新跑/CI 回读**。
 
-> 本页已把 Round37 的 `2b4ca0a3`→`daaa0f6e2e`、`fbf38d4e6d` 与 `393a0b1e` 的复核内容纳入候选
-> fbf 记录；其中 single-target fallback ownership 仍是未决。最终重审/新 SHA 由 lead 更新。
+> 本页已纳入 r37/r38/r39 与 `79ebbed8` 提前主仓源码审；最终整项目终审、最终 CI/Final SHA 仍开放。

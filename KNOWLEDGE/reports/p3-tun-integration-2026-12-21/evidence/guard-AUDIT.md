@@ -2,6 +2,8 @@
 
 ## 0. Candidate
 
+- **Round39 current candidate: `422f4327fc7813a509b9e1c8ccd10c462913ea0e`** on base
+  `fbf38d4e6dccd278c9aeadc85ea2daec8d97391c` — see `VALIDATION-ROUND39.md`.
 - **Round37 current candidate: `2b4ca0a34deb88580363f43cc9c6811c26999810`** on base
   `0ae08950830ec0a978758b6b6b98a02ac0cb49eb` — see `VALIDATION-ROUND37.md`.
 - **Round36 current candidate: `a71ed32695e16d3b2afdceb3e4374c92e8b0388b`** on base
