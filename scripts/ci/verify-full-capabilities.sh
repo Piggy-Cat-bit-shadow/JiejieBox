@@ -169,6 +169,9 @@ for spec in \
 done
 
 echo "== inbound protocols (full registry) =="
+# Mieru inbound uses its secure TCP default: the legacy UDP carrier is
+# intentionally rejected unless allow_insecure_legacy_udp is set, and this
+# capability smoke must not opt into that insecure transport.
 for spec in \
   "inbound-http:{\"type\":\"http\",\"tag\":\"i\",\"listen\":\"127.0.0.1\",\"listen_port\":1080}" \
   "inbound-socks:{\"type\":\"socks\",\"tag\":\"i\",\"listen\":\"127.0.0.1\",\"listen_port\":1081}" \
@@ -178,7 +181,7 @@ for spec in \
   "inbound-trojan:{\"type\":\"trojan\",\"tag\":\"i\",\"listen\":\"127.0.0.1\",\"listen_port\":1085,\"users\":[{\"password\":\"p\"}],\"tls\":{\"enabled\":true,\"certificate_path\":\"$cert_dir/cert.pem\",\"key_path\":\"$cert_dir/key.pem\"}}" \
   "inbound-vless:{\"type\":\"vless\",\"tag\":\"i\",\"listen\":\"127.0.0.1\",\"listen_port\":1086,\"users\":[{\"uuid\":\"00000000-0000-0000-0000-000000000000\"}]}" \
   "inbound-anytls:{\"type\":\"anytls\",\"tag\":\"i\",\"listen\":\"127.0.0.1\",\"listen_port\":1087,\"users\":[{\"password\":\"p\"}],\"tls\":{\"enabled\":true,\"certificate_path\":\"$cert_dir/cert.pem\",\"key_path\":\"$cert_dir/key.pem\"}}" \
-  "inbound-mieru:{\"type\":\"mieru\",\"tag\":\"i\",\"listen\":\"127.0.0.1\",\"listen_port\":1095,\"transport\":\"both\",\"users\":[{\"name\":\"u\",\"password\":\"p\"}]}" \
+  "inbound-mieru:{\"type\":\"mieru\",\"tag\":\"i\",\"listen\":\"127.0.0.1\",\"listen_port\":1095,\"transport\":\"tcp\",\"users\":[{\"name\":\"u\",\"password\":\"p\"}]}" \
   "inbound-shadowtls:{\"type\":\"shadowtls\",\"tag\":\"i\",\"listen\":\"127.0.0.1\",\"listen_port\":1088,\"version\":3,\"users\":[{\"password\":\"p\"}],\"handshake\":{\"server\":\"127.0.0.1\",\"server_port\":443}}" \
   "inbound-naive:{\"type\":\"naive\",\"tag\":\"i\",\"listen\":\"127.0.0.1\",\"listen_port\":1089,\"users\":[{\"username\":\"u\",\"password\":\"p\"}],\"tls\":{\"enabled\":true,\"certificate_path\":\"$cert_dir/cert.pem\",\"key_path\":\"$cert_dir/key.pem\"}}" \
   "inbound-hysteria:{\"type\":\"hysteria\",\"tag\":\"i\",\"listen\":\"127.0.0.1\",\"listen_port\":1090,\"up_mbps\":100,\"down_mbps\":100,\"users\":[{\"auth_str\":\"p\"}],\"tls\":{\"enabled\":true,\"certificate_path\":\"$cert_dir/cert.pem\",\"key_path\":\"$cert_dir/key.pem\"}}" \

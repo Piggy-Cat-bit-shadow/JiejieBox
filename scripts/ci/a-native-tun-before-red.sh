@@ -51,9 +51,13 @@ expect_red() {
         echo "FAIL: '$name' stayed GREEN after the fix was reverted; the test does not observe the boundary."
         tail -30 /tmp/a-native-tun-red.log
         failures=$((failures + 1))
-    else
+    elif grep -q -- "^--- FAIL: ${test} " /tmp/a-native-tun-red.log && ! grep -q -- '\[build failed\]' /tmp/a-native-tun-red.log; then
         echo "PASS: '$name' is RED with the pre-fix behaviour (expected)."
         grep -E -- '--- FAIL|^FAIL' /tmp/a-native-tun-red.log | head -3 || true
+    else
+        echo "FAIL: '$name' did not fail inside ${test}; a build or setup failure is not a red test."
+        tail -30 /tmp/a-native-tun-red.log
+        failures=$((failures + 1))
     fi
 }
 
@@ -82,7 +86,7 @@ cp "$BACKUP/listen_darwin.go" common/localpeer/listen_darwin.go
 expect_green "peer uid" ./common/localpeer TestDarwinAcceptSkipsUnauthorizedPeerAndKeepsServing
 
 echo "== 3. socket: world-writable mode (pre-fix shape, boxdd used 0666) =="
-replace common/localpeer/listen_darwin.go 'os.Chmod(path, 0o600)' 'os.Chmod(path, 0o666) // MUTATION: pre-fix mode' || { echo 'FAIL: mutation anchor missing'; exit 1; }
+replace common/localpeer/listen_darwin.go 'if err = os.Chmod(path, 0o600); err != nil {' 'if err = os.Chmod(path, 0o666); err != nil { // MUTATION: pre-fix mode' || { echo 'FAIL: mutation anchor missing'; exit 1; }
 expect_red "socket mode" ./common/localpeer TestDarwinListenerIsOwnerOnlyAndReportsPeerIdentity
 cp "$BACKUP/listen_darwin.go" common/localpeer/listen_darwin.go
 expect_green "socket mode" ./common/localpeer TestDarwinListenerIsOwnerOnlyAndReportsPeerIdentity
