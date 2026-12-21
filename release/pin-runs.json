@@ -2980,6 +2980,33 @@
       "event": "push",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50847341332"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Release contract verification",
+      "run_id": 50868184395,
+      "head_sha": "87c0adf72325f7f88b0327fcdd4edbe0a9685582",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50868184395"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
+      "run_id": 50868275739,
+      "head_sha": "87c0adf72325f7f88b0327fcdd4edbe0a9685582",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50868275739"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android core x86_64",
+      "run_id": 50868282406,
+      "head_sha": "87c0adf72325f7f88b0327fcdd4edbe0a9685582",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50868282406"
     }
   ],
   "child_runs": [],
@@ -3117,12 +3144,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "3bf73ae12466963ee3ece59fcaada5ac5781171b",
-      "pin": "3bf73ae12466",
+      "tip": "6ff19432d6bbdae06480b72f3ce292c2d30521a8",
+      "pin": "6ff19432d6bb",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-21",
-      "note": "2026-12-21 final 0.1.66 candidate client 3bf73ae12466 (VERSION_NAME 0.1.66/VERSION_CODE 754) binds libbox.lock to 16035a53 producers: ARM64 run50736503244 / x86_64 run50736508155; verify passed."
+      "observed_at": "2026-12-22",
+      "note": "2026-12-22 0.1.67 release: Android main 6ff19432d6bb (VERSION_NAME 0.1.67/VERSION_CODE 755) includes SFA subscription proxy fix3 and in-app update fix5; root frozen candidate 87c0adf pins it; AAR lock rebind pending."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
