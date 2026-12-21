@@ -1,3 +1,23 @@
+## v0.1.67 发布事实（Release facts）—— QUIC 接收流生命周期、SFA 应用内更新、SFA 订阅代理专项修复
+
+按 `REFRESH.md` §43.3 记录。代码变化与未覆盖见 [`releases/v0.1.67.md`](../releases/v0.1.67.md)。**Satelite 严格排除**（用户与 Codex 裁定），本版不适用 Satelite tag/客户端/versionCode/双 ABI。
+
+| 字段 | 值 |
+|---|---|
+| 内核 tag → 剥离 SHA | `v0.1.67`（annotated tag object `2e46bfe5dd7a9ebdce283ce511e588951111d6f8`）→ `da0687ff6ce7c7f8354a716b40de57b593930471` |
+| 附件（11 项） | 4 个 sing-box tarball（linux-amd64、macos-arm64、windows-amd64、android-arm64）、`jiejie-libbox-apple-0.1.67.tar.gz`、`jiejie-ios-selfsign-unsigned-0.1.67.ipa`、`Jiejiebox-v0.1.67-windows-x64.exe`、`JiejieBox-0.1.67-arm64-v8a.apk`、`JiejieBox-0.1.67-x86_64.apk`、`JiejieBox-version-metadata.json`、`SHA256SUMS`；无 DMG，无 Satelite 资产。`published_at=2026-12-21T20:57:55Z`，`isDraft=false`、`isPrerelease=false` |
+| SHA256SUMS | 存在（1035 B；Actions 已校验资产） |
+| 正文 | GitHub Release 正文已写入 `CHANGELOG.md` v0.1.67 同源内容 1580 chars，回读非空；`CHANGELOG.md` commit `48d4e8da30ce4a0da48d2f88d4f7229de1c12f8d` |
+| Satelite | **严格排除**（`client_plan.satelite=excluded`；未施工/未发布） |
+| 审批 | `release-approval/v0.1.67` annotated object `f3b015b215d6ddb7099a8d4afaeab5c7702a2b55` → `da0687f`；Release approval run `50889087443` success；review_source `JJB-POST066-20261221 review:4 e931c12f…`；lead 按用户授权自批 Environment `29384319897` |
+| 内核运行 | `Kernel release` `50889276403` **attempt 2 success**（attempt1 唯一失败 macos/macos-arm64 的 wireguard timing flake；仅 failed-job rerun 后 stage/publish success）；同候选 Verify `50872787256`、Release contract verification `50872787066`、native-macos `50883214673` attempt2、Android libbox binding `50872787242`、Android Core ARM64 `50872787055`、Upstream merge guard `50872787232` 均 success；release-prepare `50872827635` success |
+| Android/AAR | producer 源 `87c0adf72325f7f88b0327fcdd4edbe0a9685582`；ARM64 `50868275739`、x86_64 `50868282406`；Android main `812936616844cca9c2a333e701a8600bedb52ba3`（0.1.67 / 755）；`android-libbox-binding.py verify` 全链 PASS（source_digest 6892455e…、digest 68ff1b7a…、lock_sha256 247fe11a…） |
+| Apple | clients/apple `aaa52c0f6103f4e4ac01a84795fc414d2d877ed8`；Libbox 与 unsigned IPA 由本次 Kernel release Apple 作业产出并公开 |
+| TestFlight | preflight `50897836811` success（`signing capability: PASS`）；upload `50898033074` **completed success**，platform both，kernel_tag `v0.1.67`，build `202612212102`，iOS uploaded `2026-12-21T21:09:11Z`、macOS uploaded `2026-12-21T21:15:55Z`。按 §16.1 **仅上传层 IMPLEMENTED-VERIFIED**；**ASC 处理完成与内部测试组可用性未回读**（已上传，处理中） |
+| 指纹/锁 | `v0.1.67^{}:release/source-lock.json` 13 Go modules + 3 clients + nested；quic-go `0614fe229ad0446e237a7f1a8e472ad844f82f3a`、Android `812936616844…`、Apple `aaa52c0f6103…`、Desktop `15ba7327a661…`；lock 文件 sha256 f060f1c39088e0dc810a484dc02efb853028fbc39d0ca2dce618827a72f332d5；`git rev-list --count v0.1.66..v0.1.67` = 15，diff 39 files / +1349 −155 |
+| 回读方式 | `git ls-remote origin 'refs/tags/v0.1.67' 'refs/tags/v0.1.67^{}'`；`gh release view v0.1.67 --json assets,publishedAt,isDraft,isPrerelease,body`；`gh run view 50889276403 --json status,conclusion,attempt,jobs`；`gh run view 50898033074 --json status,conclusion` |
+| 覆盖 | 版本页 `PARTIAL`：仅本版三线变化与发布身份；未全模块重审。最终 Android 消费验证差额、物理设备/Root/Shizuku/TF 处理状态等见[版本页 §3](../releases/v0.1.67.md)与交接 `docs/releases/RELEASE-0.1.67-HANDOFF.md` |
+
 ## v0.1.66 发布事实（Release facts）—— P3-TUN 全链深度修复与全端发布
 
 按 `REFRESH.md` §43.3 记录；claim status 按 §16.1，主落点仍是本模块末尾的 `Known limitations`。
