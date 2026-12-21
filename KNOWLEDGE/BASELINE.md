@@ -54,7 +54,7 @@ v0.1.65 tag 树的发布锁**（发布时 10 条 Go pin；当前 13 条，另 3 
 | `github.com/sagernet/cronet-go/all` | `86ab484d435f` | 2026-12-21 Go-only 新 aggregate：生成提交 86ab484d435f（父 build 782738344ee5，main 0419d737）`v0.0.0-20261221003209-86ab484d435f`；all/go.mod 指 root 782738344ee5 + 5 个 42b76a07535c lib + 24 个 05d39c3f300a 旧 lib（内核 replace 保持原 42b/956 映射） |
 | `clients/apple` | `aaa52c0f6103f4e4ac01a84795fc414d2d877ed8` | P3-TUN发布门禁：移植upstream VPN endpoint status/auth统一迁移，移除旧OpenVPN/OpenConnect per-protocol API并适配Hako UI；Swift parse/localization通过，真实Xcode/真机待CI |
 | `clients/android` | `3bf73ae12466963ee3ece59fcaada5ac5781171b` | 0.1.66候选最终AAR绑定（最终sing-quic e70ba/主仓TUIC-Hysteria2修复、refcounted permit lease、原生macOS测试修复后；version.properties VERSION_NAME=0.1.66/VERSION_CODE=754）：API3/4/5/6兼容、generation-fenced VPN状态订阅、CommandGeneration/StoreOwner/Groups；libbox.lock绑定16035a53在0.1.66重建的双ABI AAR（ARM64 run50736503244 / x86_64 run50736508155）；rebind与verify全链PASS |
-| `clients/desktop` | `959c23c0cc3b0ee88c39022a27fdf210c0ed193b` | 2026-12-21 r25 dashboard alignment：仅嵌套 gitlink 从 3b6d4eea 移到 1822cfc4f591；Dashboard 改动为 workflow-only，standalone CI/deploy 的 shared shell pin 对齐 55e2f960；本地 Dashboard CI 140 tests 与 Desktop typecheck/86 tests/build PASS，Electron 实际运行未验 |
+| `clients/desktop` | `15ba7327a6613eb646ff8fbdf17a89bee9d26e26` | 2026-12-21 release gate：修复electron-builder 26.18.1经cross-spawn调NSIS shim的引号错位（直接真实makensis.exe），并保留子进程失败退出码；Dashboard1822嵌套pin不变，Desktop Windows产品audit待实测 |
 
 `nested`：`clients/desktop/dashboard` = `1822cfc4f5911b81861cf85c1504de882c919b0f`。2026-12-21 r25 alignment（parent 3b6d4eea；source-lock 记录实际 gitlink；behind 0）
 
@@ -90,7 +90,7 @@ v0.1.65 tag 树的发布锁**（发布时 10 条 Go pin；当前 13 条，另 3 
 | `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin，`go_modules` 的第二条 |
 | `clients/apple` | `b341b088e214d84232d605982c09bf453ce3fc3c` | 0.1.64 候选：0.1.63（a813014）之上的 `b341b08` 只改 `HakoHomeView.swift`（恢复 Hako 首页配对口令卡表面），保留 sing-ffi SwiftPM Libbox 与 fork 身份；`check-libbox-abi.sh --client-root clients/apple --skip-pin` 通过 |
 | `clients/android` | `368b651032445216d7258f48e69d2cd132d9882a` | 0.1.64 发布候选：客户端 `VERSION_NAME=0.1.64` / `VERSION_CODE=752`，`libbox.lock.properties` 指向内核 `c08c451f1` 重建的双 ABI AAR（ARM64 run `49770170442` / x86_64 run `49770178172`）；含按核心 `Identity()` 的监听者注册表迁移 |
-| `clients/desktop` | `27b10746eced24458814d0bd39434f1c449a8d17` | 0.1.63 未改（fork 安装器/发布定制保留）；policy=report |
+| `clients/desktop` | `15ba7327a6613eb646ff8fbdf17a89bee9d26e26` | 2026-12-21 release gate：修复electron-builder 26.18.1经cross-spawn调NSIS shim的引号错位（直接真实makensis.exe），并保留子进程失败退出码；Dashboard1822嵌套pin不变，Desktop Windows产品audit待实测 |
 
 `nested`：`clients/desktop/dashboard` = `c66bde290eb8960d1ff33b53442bcff70977615f`。 2026-12-17（behind 0）
 
@@ -126,7 +126,7 @@ v0.1.65 tag 树的发布锁**（发布时 10 条 Go pin；当前 13 条，另 3 
 | `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin，`go_modules` 的第二条 |
 | `clients/apple` | `e8a8553c7bf11f8f28b6ad43b6f65e67761c5819` | 2026-12-15 二次真实合并 upstream/dev@142bbdc7605（上游 force-push 重写；第二父），behind 0；保留 JiejieBox 身份/underAppStore/自签配置与 0.1.62 gomobile ABI；吸收 APNs 路由修复；sing-ffi/value-types/libbox-query 迁移未吸收；Xcode 构建待 macOS 验证 |
 | `clients/android` | `d752ef1daddf23bcb4d5a148bcdc832f62a8eb8f` | 2026-12-15 二次真实合并 upstream/dev@c97956fb（第二父），保留 0.1.62/750、libbox 锁与 gomobile ABI；吸收日志选择模式/泄漏/Taildrop 修复；behind 0；本地 debug 编译与单测通过 |
-| `clients/desktop` | `27b10746eced24458814d0bd39434f1c449a8d17` | 2026-12-15 真实合并 upstream/main@452d4c231 为第二父（`53605e6`），并在其上更新 dashboard 指针，behind 0；保留 fork 安装器/发布定制；policy=report |
+| `clients/desktop` | `15ba7327a6613eb646ff8fbdf17a89bee9d26e26` | 2026-12-21 release gate：修复electron-builder 26.18.1经cross-spawn调NSIS shim的引号错位（直接真实makensis.exe），并保留子进程失败退出码；Dashboard1822嵌套pin不变，Desktop Windows产品audit待实测 |
 
 `nested`：`clients/desktop/dashboard` = `c66bde290eb8960d1ff33b53442bcff70977615f`（2026-12-15 二次真实合并 upstream/main@e994369，behind 0；保留 fork 选择请求身份/urlTest 语义）。 2026-12-17（behind 0）
 
@@ -169,7 +169,7 @@ v0.1.65 tag 树的发布锁**（发布时 10 条 Go pin；当前 13 条，另 3 
 | `github.com/sagernet/cronet-go/all` | `956013155a1e` | 与根模块同一 pin，`go_modules` 的第二条 |
 | `clients/apple` | `b56aaf78fecd551308b78bc6030560e3fe24f611` | 子仓 gitlink（Apple 客户端 pin） |
 | `clients/android` | `1a88b668b3629f2c1ffa36f23279e2c79c4e3c96` | 2026-12-15 0.1.62 发布绑定（Vision ABI 修复后重建）：客户端 `VERSION_NAME=0.1.62` / `VERSION_CODE=750`，`libbox.lock.properties` 指向在 `3a2032778` 重建的 0.1.62 双 ABI 生产者——ARM64 run `49454810365`（main `320a3743` / legacy `2413b542`）、x86_64 run `49454816059`（main `35680944` / legacy `67a2e71d`）；`rebind` 从树派生并与生产者一致，`binding verify` 全链 PASS |
-| `clients/desktop` | `7b682595fa982d1393cba14fb2edf24bf04eda4b` | `policy=report`，落后 6 个 Linux 打包文件 |
+| `clients/desktop` | `15ba7327a6613eb646ff8fbdf17a89bee9d26e26` | 2026-12-21 release gate：修复electron-builder 26.18.1经cross-spawn调NSIS shim的引号错位（直接真实makensis.exe），并保留子进程失败退出码；Dashboard1822嵌套pin不变，Desktop Windows产品audit待实测 |
 
 `nested`：`clients/desktop/dashboard` = `63a68d8cb2a7e18494b4022c70bbef2e5753014e`（不在这 13 条内，单独列出）。
 

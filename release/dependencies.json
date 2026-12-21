@@ -170,7 +170,7 @@
       "slug": "Piggy-Cat-bit-shadow/sing-box-dashboard",
       "branch": "main",
       "policy": "report",
-      "note": "The web UI embedded in the Desktop client. Its pin lives in the Desktop repository, so a lag is reported here and fixed there first. 2026-12-21 r25: 1822cfc4f591b81861cf85c1504de882c919b0f is recorded in Desktop 959c23c0cc3b and in source-lock nested.pinned; the workflow-only commit aligns standalone CI/deploy shared shell pin 55e2f960."
+      "note": "The web UI embedded in the Desktop client. Its pin lives in the Desktop repository, so a lag is reported here and fixed there first. 2026-12-21 r25: 1822cfc4f591b81861cf85c1504de882c919b0f is recorded in Desktop 15ba7327a661 and in source-lock nested.pinned; the workflow-only commit aligns standalone CI/deploy shared shell pin 55e2f960."
     }
   ],
   "upstream_mirrors": [

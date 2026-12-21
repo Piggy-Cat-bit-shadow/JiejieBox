@@ -3091,12 +3091,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
       "branch": "main",
-      "tip": "959c23c0cc3b0ee88c39022a27fdf210c0ed193b",
-      "pin": "959c23c0cc3b",
+      "tip": "15ba7327a6613eb646ff8fbdf17a89bee9d26e26",
+      "pin": "15ba7327a661",
       "relation": "identical",
       "policy": "report",
       "observed_at": "2026-12-21",
-      "note": "2026-12-21 r25 dashboard alignment: Desktop main 959c23c0cc3b (parent 55e2f960) consumes Dashboard 1822cfc4f591; local embedded Desktop generate/typecheck/86 tests/build PASS and Dashboard CI commands 140 tests PASS; Electron runtime not verified."
+      "note": "2026-12-21 release gate: Desktop main 15ba7327 consumes dashboard 1822 and fixes electron-builder NSIS launcher/cross-spawn quoting plus child exit status; nested pin stays1822."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-dashboard",
