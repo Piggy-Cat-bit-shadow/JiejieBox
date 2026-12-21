@@ -6,7 +6,7 @@
     },
     {
       "path": "clients/android",
-      "pinned": "3bf73ae12466963ee3ece59fcaada5ac5781171b"
+      "pinned": "6ff19432d6bbdae06480b72f3ce292c2d30521a8"
     },
     {
       "path": "clients/desktop",
@@ -139,6 +139,6 @@
       "pinned": "1822cfc4f5911b81861cf85c1504de882c919b0f"
     }
   ],
-  "release_version": "0.1.66",
+  "release_version": "0.1.67",
   "schema": 1
 }
