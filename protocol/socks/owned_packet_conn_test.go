@@ -182,6 +182,32 @@ func TestOwnedNativePacketRefusesUnresolvableLaterDestination(t *testing.T) {
 	require.Equal(t, "ok", string(got.payload))
 }
 
+// TestOwnedNativePacketWritePacketReturnsTheBufferOnResolutionFailure is the round-2 regression:
+// the writer owns the pooled buffer as soon as WritePacket is called (the copy loop does not
+// release on error). A datagram that is refused before it reaches the wrapped writer must give
+// that buffer back to the pool instead of losing it; the relay must see no datagram at all.
+func TestOwnedNativePacketWritePacketReturnsTheBufferOnResolutionFailure(t *testing.T) {
+	h := newUDPOwnershipHarness(t, true, false, netip.MustParseAddr("203.0.113.50"))
+	initial := M.ParseSocksaddr("initial.example:53")
+	conn, err := h.outbound.ListenPacket(context.Background(), initial)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	h.lookupErr = errors.New("test: resolver refused")
+	buffer := buf.New()
+	_, err = buffer.WriteString("must-not-send")
+	require.NoError(t, err)
+	require.Equal(t, buf.BufferSize, buffer.Cap(), "precondition: a pooled 32 KiB buffer")
+
+	err = conn.(N.PacketWriter).WritePacket(buffer, M.ParseSocksaddr("other.example:53"))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "other.example")
+	require.Zero(t, buffer.Cap(),
+		"the refused WritePacket must return the pooled buffer it was handed")
+	require.Zero(t, buffer.Len())
+	h.relay.expectNoDatagram(t)
+}
+
 func TestOwnedNativePacketRefusesEmptyLaterResolution(t *testing.T) {
 	h := newUDPOwnershipHarness(t, true, false)
 	setOwnershipLookupAnswers(h, map[string][]netip.Addr{
@@ -312,6 +338,35 @@ func TestOwnedNativePacketOffloadMapsBothDirections(t *testing.T) {
 	buffer.Release()
 }
 
+// TestOwnedNativePacketOffloadResolutionFailureLeavesBufferToCaller audits the offload ownership
+// contract: PacketOffload.EncodePacket only mutates the packet, the splice caller releases it on
+// both success and error (sing-tun stack_go_splice.go packetSpliceUpload returns to a caller that
+// always Release()s). A refused name must therefore NOT consume the caller's buffer.
+func TestOwnedNativePacketOffloadResolutionFailureLeavesBufferToCaller(t *testing.T) {
+	h := newUDPOwnershipHarness(t, true, false, netip.MustParseAddr("203.0.113.92"))
+	dst := M.ParseSocksaddr("offload.example:53")
+	conn, err := h.outbound.ListenPacket(context.Background(), dst)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	offload, created := conn.(N.PacketOffloadCreator).CreatePacketOffload()
+	require.True(t, created)
+	require.NotNil(t, offload)
+	buffer := buf.NewSize(400)
+	buffer.Resize(300, 0)
+	_, err = buffer.WriteString("probe")
+	require.NoError(t, err)
+
+	h.lookupErr = errors.New("test: resolver refused")
+	err = offload.EncodePacket(buffer, M.ParseSocksaddr("offload-bad.example:53"))
+	require.Error(t, err)
+	require.Equal(t, 400, buffer.Cap(), "the caller still owns the buffer after an offload encode error")
+	require.Equal(t, "probe", string(buffer.Bytes()))
+	buffer.Release()
+	require.Zero(t, buffer.Cap())
+	h.relay.expectNoDatagram(t)
+}
+
 func TestOwnedNativePacketBatchMapsEveryDestination(t *testing.T) {
 	h := newUDPOwnershipHarness(t, true, false)
 	setOwnershipLookupAnswers(h, map[string][]netip.Addr{
@@ -351,6 +406,9 @@ func TestOwnedNativePacketBatchMapsEveryDestination(t *testing.T) {
 		require.Equal(t, payloads[index], string(got.payload))
 	}
 	require.Equal(t, []string{"batch-one.example", "batch-two.example"}, h.lookups)
+	for index, buffer := range buffers {
+		require.Zero(t, buffer.Cap(), "buffer %d must be consumed by the successful native batch", index)
+	}
 }
 
 func TestOwnedNativePacketBatchFailureSendsResolvedPrefixOnly(t *testing.T) {
@@ -379,6 +437,9 @@ func TestOwnedNativePacketBatchFailureSendsResolvedPrefixOnly(t *testing.T) {
 	require.Equal(t, "203.0.113.83", got.host)
 	require.Equal(t, "prefix", string(got.payload))
 	h.relay.expectNoDatagram(t)
+	for index, buffer := range buffers {
+		require.Zero(t, buffer.Cap(), "native batch buffer %d must be released after the failure", index)
+	}
 }
 
 func TestOwnedNativePacketBatchFailureAtFirstSendsNothing(t *testing.T) {
@@ -407,6 +468,9 @@ func TestOwnedNativePacketBatchFailureAtFirstSendsNothing(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "nope.example")
 	h.relay.expectNoDatagram(t)
+	for index, buffer := range buffers {
+		require.Zero(t, buffer.Cap(), "unresolved native batch buffer %d must be returned", index)
+	}
 }
 
 // ---- UoT ------------------------------------------------------------------------------------
@@ -573,6 +637,37 @@ func TestOwnedUoTNonConnectRefusesUnresolvableLaterDestination(t *testing.T) {
 	require.NoError(t, <-writeDone)
 }
 
+// TestOwnedUoTNonConnectWritePacketReturnsTheBufferOnResolutionFailure is the UoT half of the
+// round-2 regression: the pooled buffer handed to WritePacket must come back when the name is
+// refused locally, and no bytes (not even the lazy UoT request header) may reach the peer.
+func TestOwnedUoTNonConnectWritePacketReturnsTheBufferOnResolutionFailure(t *testing.T) {
+	h := newUDPOwnershipHarness(t, true, true, netip.MustParseAddr("203.0.113.52"))
+	peer := attachOwnedUoTPipe(t, h)
+	initial := M.ParseSocksaddr("initial.example:53")
+	conn, err := h.outbound.ListenPacket(context.Background(), initial)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	h.lookupErr = errors.New("test: resolver refused")
+	buffer := buf.New()
+	_, err = buffer.WriteString("must-not-send")
+	require.NoError(t, err)
+	require.Equal(t, buf.BufferSize, buffer.Cap(), "precondition: a pooled 32 KiB buffer")
+
+	err = conn.(N.PacketWriter).WritePacket(buffer, M.ParseSocksaddr("other.example:53"))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "other.example")
+	require.Zero(t, buffer.Cap(),
+		"the refused UoT WritePacket must return the pooled buffer it was handed")
+	require.Zero(t, buffer.Len())
+	require.NoError(t, peer.SetReadDeadline(time.Now().Add(150*time.Millisecond)))
+	probe := make([]byte, 1)
+	n, readErr := peer.Read(probe)
+	require.Zero(t, n)
+	require.Error(t, readErr)
+	require.NoError(t, peer.SetReadDeadline(time.Now().Add(wireTimeout)))
+}
+
 func TestOwnedUoTNonConnectBatchMapsEachDestination(t *testing.T) {
 	h := newUDPOwnershipHarness(t, true, true)
 	setOwnershipLookupAnswers(h, map[string][]netip.Addr{
@@ -614,6 +709,46 @@ func TestOwnedUoTNonConnectBatchMapsEachDestination(t *testing.T) {
 	require.Equal(t, "[2001:db8::85]:5353", addr.String())
 	require.Equal(t, "twos", string(frame[:n]))
 	require.NoError(t, <-writeDone)
+	for index, buffer := range buffers {
+		require.Zero(t, buffer.Cap(), "buffer %d must be consumed by the successful UoT batch", index)
+	}
+}
+
+func TestOwnedUoTNonConnectBatchFailureReturnsEveryBuffer(t *testing.T) {
+	h := newUDPOwnershipHarness(t, true, true)
+	setOwnershipLookupAnswers(h, map[string][]netip.Addr{
+		"batch-one.example": {netip.MustParseAddr("203.0.113.86")},
+	})
+	peer := attachOwnedUoTPipe(t, h)
+	initial := M.ParseSocksaddr("batch-one.example:53")
+	conn, err := h.outbound.ListenPacket(context.Background(), initial)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	writer, created := bufio.CreatePacketBatchWriter(conn.(N.NetPacketConn))
+	require.True(t, created)
+	batchOptions := N.ReadWaitOptions{
+		FrontHeadroom: N.CalculateFrontHeadroom(conn),
+		RearHeadroom:  N.CalculateRearHeadroom(conn),
+	}
+	buffers := []*buf.Buffer{batchOptions.NewPacketBuffer(), batchOptions.NewPacketBuffer()}
+	_, _ = buffers[0].WriteString("bad")
+	_, _ = buffers[1].WriteString("after")
+	err = writer.WritePacketBatch(buffers, []M.Socksaddr{
+		M.ParseSocksaddr("nope.example:53"),
+		initial,
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "nope.example")
+	for index, buffer := range buffers {
+		require.Zero(t, buffer.Cap(), "refused UoT batch buffer %d must be returned", index)
+	}
+	require.NoError(t, peer.SetReadDeadline(time.Now().Add(150*time.Millisecond)))
+	probe := make([]byte, 1)
+	n, readErr := peer.Read(probe)
+	require.Zero(t, n)
+	require.Error(t, readErr)
+	require.NoError(t, peer.SetReadDeadline(time.Now().Add(wireTimeout)))
 }
 
 func TestOwnedUoTConnectModeUsesTheResolvedAddress(t *testing.T) {

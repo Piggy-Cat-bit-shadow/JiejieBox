@@ -202,6 +202,11 @@ func (c *ownedDestinationPacketConn) WriteTo(p []byte, addr net.Addr) (n int, er
 func (c *ownedDestinationPacketConn) WritePacket(buffer *buf.Buffer, destination M.Socksaddr) error {
 	mapped, err := c.mapDestination(destination)
 	if err != nil {
+		// WritePacket owns the buffer from the moment it is called: the copy loop hands the
+		// pooled buffer over and does not release it when the write fails. Nothing was handed to
+		// the wrapped writer on this path, so return the buffer to the pool here (and only here;
+		// after delegation the wrapped writer owns it).
+		buffer.Release()
 		return err
 	}
 	return c.NetPacketConn.WritePacket(buffer, mapped)
@@ -379,6 +384,9 @@ type ownedDestinationPacketOffload struct {
 func (o *ownedDestinationPacketOffload) EncodePacket(buffer *buf.Buffer, destination M.Socksaddr) error {
 	mapped, err := o.conn.mapDestination(destination)
 	if err != nil {
+		// Unlike WritePacket, PacketOffload.EncodePacket is a mutation only: the splice caller
+		// releases the packet after the call on both success and error. Do not consume the
+		// buffer here; the wrapped encoder leaves it to the caller on error as well.
 		return err
 	}
 	return o.offload.EncodePacket(buffer, mapped)
