@@ -572,6 +572,7 @@ type adaptiveTimer struct {
 	// director never runs and the old timer behaviour is unchanged.
 	memoryDirector                     MemoryDirectorPlanner
 	memoryDirectorDNSTrim              func(int64) adapter.MemoryCacheTrimReceipt
+	memoryDirectorDNSTrimGeneration    func(int64, uint64, uint64) adapter.MemoryCacheTrimReceipt
 	memoryDirectorDNSStats             func() adapter.MemoryCacheStats
 	memoryDirectorDNSRestore           func() adapter.MemoryCacheTrimReceipt
 	memoryDirectorReceipts             []MemoryDirectorReceipt
@@ -590,6 +591,10 @@ type adaptiveTimer struct {
 	memoryDirectorEvents               [memoryDirectorEventHistorySize]memoryDirectorEvent
 	memoryDirectorEventNext            int
 	memoryDirectorEventCount           uint64
+	// memoryDirectorBeforeEffectHook, when set by a test, runs in runDirectorReclaim after
+	// the selected action passed its preliminary checks and the owner call is next. It is
+	// read under t.access with the other decision state; nil in production.
+	memoryDirectorBeforeEffectHook func()
 
 	lastGoroutines  int
 	lastConnections int

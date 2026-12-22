@@ -117,6 +117,10 @@ const (
 	// (concurrent readers can also have released entries; compare UsedBefore/After and
 	// ExcessReleases), never a claim of success.
 	MemoryCacheTrimReasonTargetUnreached = "target-unreached"
+	// MemoryCacheTrimReasonStaleGeneration: the caller supplied the generation pair it observed
+	// when selecting the trim, and the owner's current pair was different when the operation ran
+	// under the owner's lock. Nothing was changed: no limit, no entry and no ledger amount.
+	MemoryCacheTrimReasonStaleGeneration = "stale-generation"
 	// MemoryCacheTrimReasonRestored: RestoreMemoryCacheBudget ran and the effective limit is
 	// back at ConfiguredLimitBytes.
 	MemoryCacheTrimReasonRestored = "restored"
@@ -149,4 +153,21 @@ type MemoryCacheTrimmer interface {
 	RestoreMemoryCacheBudget() MemoryCacheTrimReceipt
 	// MemoryCacheStats returns a read-only snapshot of the in-memory cache ledger.
 	MemoryCacheStats() MemoryCacheStats
+}
+
+// MemoryCacheGenerationTrimmer is the optional generation-checked extension of
+// MemoryCacheTrimmer. A scheduler that selected a trim from a MemoryCacheStats snapshot can
+// pass that snapshot's PolicyGeneration/NetworkGeneration here.
+//
+// The implementation MUST make the generation comparison and the whole limit/entry change one
+// owner critical section: a pair that is no longer current must return Executed=false with
+// Reason=MemoryCacheTrimReasonStaleGeneration and change nothing (no limit lowering, no
+// eviction, no ledger or reverse-mapping change). This is stronger than checking a receipt's
+// generations after the call: the old action must not evict anything at all.
+type MemoryCacheGenerationTrimmer interface {
+	MemoryCacheTrimmer
+	// TrimMemoryCacheIfGeneration is TrimMemoryCache only if the owner's current
+	// (policyGeneration, networkGeneration) equals the expected pair. The comparison is made
+	// while holding the owner's ledger lock together with the evictions.
+	TrimMemoryCacheIfGeneration(targetBytes int64, policyGeneration, networkGeneration uint64) MemoryCacheTrimReceipt
 }

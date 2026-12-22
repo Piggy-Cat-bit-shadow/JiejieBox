@@ -34,10 +34,11 @@ import (
 )
 
 var (
-	_ adapter.DNSRouter                 = (*Router)(nil)
-	_ adapter.DNSRuleSetUpdateValidator = (*Router)(nil)
-	_ adapter.ExpiredCacheReleaser      = (*Router)(nil)
-	_ adapter.MemoryCacheTrimmer        = (*Router)(nil)
+	_ adapter.DNSRouter                    = (*Router)(nil)
+	_ adapter.DNSRuleSetUpdateValidator    = (*Router)(nil)
+	_ adapter.ExpiredCacheReleaser         = (*Router)(nil)
+	_ adapter.MemoryCacheTrimmer           = (*Router)(nil)
+	_ adapter.MemoryCacheGenerationTrimmer = (*Router)(nil)
 )
 
 type Router struct {
@@ -2621,6 +2622,61 @@ func (r *Router) TrimMemoryCache(targetBytes int64) adapter.MemoryCacheTrimRecei
 			receipt.ReverseMappingExpired = before - after
 		}
 	}
+	return receipt
+}
+
+// TrimMemoryCacheIfGeneration is the generation-checked trim used by the memory director. The
+// expected pair is the one the caller observed when it selected the action (MemoryCacheStats or
+// the trim receipt); a different current pair returns Executed=false / stale-generation without
+// touching the limit, entries, ledger or reverse mapping.
+//
+// The generation comparison and the ledger change are one owner critical section. Lock order:
+// policyStoreGuard -> dnsEnvironmentAccess -> Client.cacheBudgetAccess.
+//
+//   - policyStoreGuard (write) stops ClearCache's policyGeneration advance and purge;
+//   - dnsEnvironmentAccess stops ResetNetwork's networkGeneration advance and the
+//     observeDNSEnvironment fingerprint advance;
+//   - Client.cacheBudgetAccess makes the limit change and evictions atomic against stores and
+//     ClearCache, exactly like the ordinary trim.
+//
+// Existing DNS paths never nest those three in the opposite order: the Client generation
+// callbacks are read only after cacheBudgetAccess is released precisely because the router
+// network accessor takes dnsEnvironmentAccess. The new path therefore reads only
+// dnsGenerationLocked() (the already-locked variant) and the policy atomic while it holds the
+// locks, and never calls the callbacks underneath cacheBudgetAccess.
+func (r *Router) TrimMemoryCacheIfGeneration(targetBytes int64, policyGeneration, networkGeneration uint64) adapter.MemoryCacheTrimReceipt {
+	if r.concreteClient == nil {
+		return adapter.MemoryCacheTrimReceipt{TargetBytes: targetBytes, Reason: adapter.MemoryCacheTrimReasonNoMemoryCache}
+	}
+	r.policyStoreGuard.Lock()
+	defer r.policyStoreGuard.Unlock()
+	r.dnsEnvironmentAccess.Lock()
+	currentNetworkGeneration := r.dnsGenerationLocked()
+	currentPolicyGeneration := r.policyGeneration.Load()
+	if currentPolicyGeneration != policyGeneration || currentNetworkGeneration != networkGeneration {
+		r.dnsEnvironmentAccess.Unlock()
+		return adapter.MemoryCacheTrimReceipt{
+			TargetBytes:       targetBytes,
+			Reason:            adapter.MemoryCacheTrimReasonStaleGeneration,
+			PolicyGeneration:  currentPolicyGeneration,
+			NetworkGeneration: currentNetworkGeneration,
+		}
+	}
+	client := r.concreteClient
+	client.cacheBudgetAccess.Lock()
+	receipt := client.trimMemoryCacheLocked(targetBytes)
+	client.cacheBudgetAccess.Unlock()
+	receipt.PolicyGeneration = policyGeneration
+	receipt.NetworkGeneration = networkGeneration
+	if receipt.Executed && r.dnsReverseMapping != nil {
+		before := r.dnsReverseMapping.Len()
+		r.dnsReverseMapping.PurgeExpired()
+		after := r.dnsReverseMapping.Len()
+		if after < before {
+			receipt.ReverseMappingExpired = before - after
+		}
+	}
+	r.dnsEnvironmentAccess.Unlock()
 	return receipt
 }
 

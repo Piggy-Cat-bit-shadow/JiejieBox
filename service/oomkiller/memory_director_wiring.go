@@ -21,6 +21,12 @@ package oomkiller
 //     MemoryCacheTrimReceipt is mapped to a MemoryDirectorReceipt and stored for the next
 //     poll. Next poll feeds it to Next() together with the new observation: credit, outcome
 //     and the next decision all come from the planner, not from this file.
+//     Immediately before the owner call the executor re-checks the planner's pending
+//     ActionID/generation and the Triggered state under t.access; when the owner implements
+//     adapter.MemoryCacheGenerationTrimmer (production *dns.Router does), the expected DNS
+//     (policy, network) generation pair is also compared inside the owner's own locks
+//     (policyStoreGuard -> dnsEnvironmentAccess -> client.cacheBudgetAccess) with the
+//     limit/entry change, so a stale action evicts nothing (stale-generation receipt).
 //   - When the planner cancels its pending action (level drop / generation change), a still
 //     queued director request is removed from the queue before the executor can run it.
 //   - Restore after pressure falls (H1): once the real nextState leaves Triggered (Armed or
@@ -581,6 +587,7 @@ func (t *adaptiveTimer) runDirectorReclaim(request *reclaimRequest) {
 	t.access.Lock()
 	stopped := t.reclaimStopped
 	state := t.state
+	beforeEffectHook := t.memoryDirectorBeforeEffectHook
 	t.access.Unlock()
 	if stopped {
 		return
@@ -589,7 +596,7 @@ func (t *adaptiveTimer) runDirectorReclaim(request *reclaimRequest) {
 		t.memoryDirectorNotExecuted(request, "pressure state left Triggered before the side effect")
 		return
 	}
-	if t.memoryDirectorDNSTrim == nil {
+	if t.memoryDirectorDNSTrim == nil && t.memoryDirectorDNSTrimGeneration == nil {
 		t.memoryDirectorNotExecuted(request, "no DNS memory-cache trimmer is wired")
 		return
 	}
@@ -617,7 +624,45 @@ func (t *adaptiveTimer) runDirectorReclaim(request *reclaimRequest) {
 	})
 	t.access.Unlock()
 
-	trim := t.memoryDirectorDNSTrim(int64(action.TargetBytes))
+	if beforeEffectHook != nil {
+		// Test seam: park the executor after the selected action passed its checks and
+		// immediately before the owner call so another goroutine can lower the pressure
+		// state, cancel the planner action or advance the DNS generation. Nil in production.
+		beforeEffectHook()
+	}
+	// Final serial re-check the timer can make without holding t.access across the owner
+	// call: a poll that lowered the level or cancelled/advanced the planner action while the
+	// executor was between the checks above and the owner must win. The generation check
+	// itself is moved into the owner's lock by the generation-aware trimmer below.
+	t.access.Lock()
+	pending, hasPending := t.memoryDirector.PendingAction()
+	stillWanted := !t.reclaimStopped && t.state == pressureStateTriggered && hasPending &&
+		pending.ActionID == action.ActionID && pending.Generation == action.Generation
+	if !stillWanted {
+		t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
+			At:          t.clockNow(),
+			Event:       "pre-effect-revoked",
+			ActionID:    action.ActionID,
+			CandidateID: action.CandidateID,
+			Generation:  action.Generation,
+			Outcome:     MemoryDirectorOutcomeCancelled,
+			Reason:      "pending action or pressure state was revoked before the owner call",
+		})
+	}
+	t.access.Unlock()
+	if !stillWanted {
+		return
+	}
+	var trim adapter.MemoryCacheTrimReceipt
+	if t.memoryDirectorDNSTrimGeneration != nil {
+		// The owner compares the expected pair with its current generation under its own
+		// ledger lock and evicts nothing when they differ (stale-generation receipt).
+		trim = t.memoryDirectorDNSTrimGeneration(int64(action.TargetBytes), request.directorPolicyGeneration, request.directorNetworkGeneration)
+	} else {
+		// Compatibility fallback for a trimmer that does not implement the optional
+		// generation-aware extension; production *dns.Router implements it.
+		trim = t.memoryDirectorDNSTrim(int64(action.TargetBytes))
+	}
 	receipt, fresh := memoryDirectorDNSReceipt(action, request.directorPolicyGeneration, request.directorNetworkGeneration, trim)
 	now := t.clockNow()
 

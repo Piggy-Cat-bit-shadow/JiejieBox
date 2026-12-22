@@ -541,6 +541,9 @@ func (s *Service) startTimer() error {
 				timer.memoryDirectorDNSStats = trimmer.MemoryCacheStats
 				timer.memoryDirectorDNSRestore = trimmer.RestoreMemoryCacheBudget
 			}
+			if generationTrimmer, isGenerationTrimmer := dnsRouter.(adapter.MemoryCacheGenerationTrimmer); isGenerationTrimmer {
+				timer.memoryDirectorDNSTrimGeneration = generationTrimmer.TrimMemoryCacheIfGeneration
+			}
 		}
 	}
 	if s.recorder != nil && timer.memoryDirectorDNSTrim != nil {
