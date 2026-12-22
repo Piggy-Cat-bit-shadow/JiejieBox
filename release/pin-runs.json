@@ -3198,12 +3198,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
       "branch": "main",
-      "tip": "812936616844cca9c2a333e701a8600bedb52ba3",
-      "pin": "812936616844",
+      "tip": "b0151248e807b5ec47503c2850b0971e87c15b09",
+      "pin": "b0151248e807b5ec47503c2850b0971e87c15b09",
       "relation": "identical",
       "policy": "update",
       "observed_at": "2026-12-22",
-      "note": "2026-12-22 0.1.67 release: Android main 812936616844 (VERSION_NAME 0.1.67/VERSION_CODE 755) carries the final 0.1.67 libbox lock to producer 87c0adf runs 50868275739 / 50868282406; safe rebind verified."
+      "note": "2026-12-22 JJB-CHAIN-UDP-PROVIDER consumer rebind: Android main b0151248e807b locks reviewed kernel ARM64 run 50981782071 (producer 459551de8f) and x86_64 run 50991826814 (producer 5a39034e09); client libbox.lock.properties updated, binding and source-lock aligned."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-desktop",
