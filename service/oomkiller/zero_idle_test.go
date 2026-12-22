@@ -491,6 +491,27 @@ func TestZeroIdlePressurePassLeavesTheOrdinaryEpisodeOpen(t *testing.T) {
 		"the empty episode gets its one thorough pass after the independent pressure pass")
 }
 
+func TestZeroIdlePressureReplacingPendingThoroughKeepsEpisodeRetryable(t *testing.T) {
+	misses := 0
+	for i := 0; i < 30; i++ {
+		f := newZeroIdleFixture(t, 26)
+		f.poll()
+		f.advance(defaultZeroIdleSustain)
+		f.poll() // due: enqueues the thorough idle and wakes the executor
+		f.adaptiveTimer.notifyPressure()
+		require.Eventually(t, f.adaptiveTimer.executorIdle, 5*time.Second, time.Millisecond)
+		f.advance(time.Second)
+		f.poll()
+		require.Eventually(t, f.adaptiveTimer.executorIdle, 5*time.Second, time.Millisecond)
+		if f.actions() < 2 {
+			misses++
+			t.Logf("iter %d: actions=%d order=%v consumed=%v", i, f.actions(), f.recordedOrder(), f.zeroIdleConsumedNow())
+		}
+	}
+	require.Zero(t, misses,
+		"pressure replaced the pending thorough idle; the episode must stay retryable")
+}
+
 func TestZeroIdleClaimMissKeepsTheEpisodeRetryable(t *testing.T) {
 	f := newZeroIdleFixture(t, 26)
 	f.poll()

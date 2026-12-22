@@ -1344,6 +1344,15 @@ func (t *adaptiveTimer) enqueueReclaimLocked(request *reclaimRequest) {
 		switch pending.kind {
 		case reclaimIdle:
 			t.idleInFlight = false
+			// The accepted idle request is being dropped in favour of the superseding
+			// pressure/crisis request. If it had already spent the sustained-empty
+			// episode's one-shot latch (thorough or quiet), hand the episode back:
+			// the replacing pass may only cover part of the ladder (pressure is
+			// runtime-only) or may still be revoked, and a later ordinary poll must
+			// be able to submit the thorough pass again. A post-close replacement
+			// re-consumes the latch in submitPostCloseLocked; a full destructive
+			// crisis re-consumes it at the end of runCrisisReclaim.
+			t.zeroIdleConsumed = false
 		case reclaimPostClose:
 			// A higher-priority action (pressure or crisis) does NOT consume the explicit intent:
 			// re-arm the flag so the post-close pass still runs after that action, which is what
