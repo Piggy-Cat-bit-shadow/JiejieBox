@@ -70,6 +70,9 @@ func memoryDirectorIsTUNTrim(action MemoryDirectorAction) bool {
 // lock-free owner atomic BEFORE releasing t.access; only the trim claim/owner call is outside.
 // Grant/revoke/re-grant each get a new global PermissionVersion.
 func (t *adaptiveTimer) memoryDirectorRefreshTUNPermitLocked(observation adapter.TUNMemoryObservation) {
+	if t.reclaimStopped {
+		return
+	}
 	if t.memoryDirectorTUNPublishPermit == nil && t.memoryDirectorTUNRevokePermit == nil && t.memoryDirectorTUNTrimPermit == nil {
 		return
 	}

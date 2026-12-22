@@ -592,6 +592,9 @@ func (s *Service) startTimer() error {
 			// and reports covered=false, since that pass does not own the idle-owner layer.
 			timer.beginCrisisShedCover = guard.BeginAuthorityCrisisCoverage
 			timer.finishCrisisShedCover = guard.FinishAuthorityCrisisCoverage
+			// stop() closes new budget admissions inside the same lifecycle boundary, before
+			// it waits for an already-claimed action. Old committed tickets can still Release.
+			timer.stopAuthorization = func() { authority.Stop() }
 		}
 		// Pressure is published by poll; refresh the guard's applied plan after the timer lock is
 		// released (shed hooks must never run under it). The legacy manual-guard tests keep the
@@ -684,24 +687,12 @@ func (s *Service) stopTimer() {
 	var state timerState
 	if timer := s.adaptiveTimer.Load(); timer != nil {
 		state = timer.stop()
-		if timer.memoryDirectorDNSRevokePermit != nil {
-			timer.memoryDirectorDNSRevokePermit()
-		}
-		if timer.memoryDirectorFlowRevokePermit != nil {
-			timer.memoryDirectorFlowRevokePermit()
-		}
-		if timer.memoryDirectorFlowPermitGate != nil {
-			timer.memoryDirectorFlowPermitGate.Revoke()
-		}
-		if timer.memoryDirectorTUNRevokePermit != nil {
-			timer.memoryDirectorTUNRevokePermit()
-		}
 	}
 	if s.authority != nil {
+		// timer.stop normally closed this through stopAuthorization before waiting for the
+		// executor. This idempotent call is the fallback for a Service with no timer object.
 		// Stop closes admission for this instance generation but keeps the last-safe snapshot as
-		// history. Existing holders may still Release/Shrink what they committed; a new Reserve
-		// or an old still-reserved ticket's Commit is refused with ErrBudgetGeneration. Do not
-		// publish a Normal snapshot here: stopping must never reopen the gate.
+		// history; existing holders may still Release/Shrink what they committed.
 		s.authority.Stop()
 	}
 	s.pressure.Store(uint32(tun.MemoryPressureNone))

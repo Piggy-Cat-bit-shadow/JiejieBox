@@ -585,6 +585,11 @@ type adaptiveTimer struct {
 	// If the snapshot is already Critical the Service returns its Version without publishing a
 	// new observation (the atom already agrees with the policy). nil in legacy/bare timer fixtures.
 	publishCriticalPressure func() resourceguard.BudgetVersion
+	// stopAuthorization closes this instance's new budget authorization before stop waits for an
+	// already-claimed action. Service wires it to Authority.Stop. It is called under t.access,
+	// the same lock order poll's publishBudget uses (timer.access -> Authority.mu); Stop is
+	// terminal for new Reserve/Commit but old committed tickets may still Release.
+	stopAuthorization func()
 	// afterPressurePublished, when set by the Service, advances the admission guard immediately
 	// after the poll released its lock and Publish (if any) has installed this observation's
 	// snapshot. Without it a read-only Guard.Level consumer could stay on the previous applied
@@ -854,17 +859,52 @@ func (t *adaptiveTimer) stop() timerState {
 	// trim or a reset now would be work for a lifecycle that has ended. In-flight work is joined
 	// below.
 	t.dropPendingReclaimLocked()
+	// Close all new-authorization sources and withdraw every unclaimed permission while t.access
+	// is still held, BEFORE the wait below. A parked action that already passed its last timer
+	// check can only lose the permit claim if revoke wins first; doing this after the wait let
+	// the old action claim a still-valid TUN/Flow/DNS permit.
+	if t.stopAuthorization != nil {
+		t.stopAuthorization()
+	}
 	if t.memoryDirectorDNSGate != nil {
 		// Stop withdraws the gate at the state boundary, while t.access is still held; it is a
-		// lock-free atomic store, never an owner call. The post-stop service callback below is
-		// only a redundant notification.
+		// lock-free atomic store, never an owner call. The callback after the unlock below is
+		// only a redundant notification for callback-only/legacy wiring.
 		t.memoryDirectorDNSGate.Revoke()
 	}
+	if t.memoryDirectorFlowPermitGate != nil {
+		t.memoryDirectorFlowPermitGate.Revoke()
+	}
+	// TUN's permit is the owner handle's lock-free atomic (the same revoke poll calls under
+	// t.access). It only exchanges an atomic pointer: no owner data/engine lock is taken here.
+	if t.memoryDirectorTUNRevokePermit != nil {
+		t.memoryDirectorTUNRevokePermit()
+	}
+	// Stop is terminal: an already-claimed action may still finish its owner call, but neither
+	// its completion path nor any late helper may republish an old-instance grant. The refresh
+	// helpers also refuse to run once reclaimStopped is set; clear the dirty flags so the
+	// post-unlock callbacks cannot publish the withdrawn permits a second time.
+	t.memoryDirectorPermitValid = false
+	t.memoryDirectorPermitDirty = false
+	t.memoryDirectorFlowPermitValid = false
+	t.memoryDirectorFlowPermitDirty = false
+	t.memoryDirectorTUNPermitValid = false
+	t.memoryDirectorTUNPermitDirty = false
 	executorStarted := t.reclaimStarted
 	stopChannel := t.reclaimStop
 	exitedChannel := t.reclaimExited
 	state := t.stoppedStateLocked()
 	t.access.Unlock()
+
+	// Legacy callback-only wiring and the DNS owner's redundant permit mirror. Both callbacks
+	// are lock-free owner atomics by their existing contracts; they run outside t.access and
+	// still BEFORE the executor wait. The authoritative shared gates were revoked above.
+	if t.memoryDirectorDNSRevokePermit != nil {
+		t.memoryDirectorDNSRevokePermit()
+	}
+	if t.memoryDirectorFlowRevokePermit != nil {
+		t.memoryDirectorFlowRevokePermit()
+	}
 
 	if executorStarted {
 		t.reclaimStopOnce.Do(func() {

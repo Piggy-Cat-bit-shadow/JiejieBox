@@ -501,6 +501,9 @@ func (t *adaptiveTimer) memoryDirectorCanOfferLocked(state pressureState, trigge
 // The gate write being inside t.access is the synchronization boundary with the owner's
 // claim-load under its own lock (revoked first -> refused; loaded first -> action started).
 func (t *adaptiveTimer) memoryDirectorRefreshPermitLocked() {
+	if t.reclaimStopped {
+		return
+	}
 	if t.memoryDirectorDNSPublishPermit == nil && t.memoryDirectorDNSTrimPermit == nil && t.memoryDirectorDNSRestorePermit == nil {
 		return
 	}
@@ -546,6 +549,9 @@ func (t *adaptiveTimer) memoryDirectorRefreshPermitLocked() {
 // owner lock). Callback-only legacy wiring is also invoked before the release where its path
 // supports the lock-free owner atomics; the owner-lock retirement stays outside t.access.
 func (t *adaptiveTimer) memoryDirectorRefreshFlowPermitLocked() {
+	if t.reclaimStopped {
+		return
+	}
 	if t.memoryDirectorFlowPublishPermit == nil && t.memoryDirectorFlowRevokePermit == nil && t.memoryDirectorFlowPermitGate == nil {
 		return
 	}
@@ -598,6 +604,9 @@ func (t *adaptiveTimer) memoryDirectorRefreshFlowPermitLocked() {
 // touched; only the gate's atomic pointer is CAS-exchanged. If no shared gate is wired (legacy
 // callback-only fixture), the dirty flag is left for the post-unlock callback path.
 func (t *adaptiveTimer) memoryDirectorApplyFlowPermitLocked() {
+	if t.reclaimStopped {
+		return
+	}
 	if !t.memoryDirectorFlowPermitDirty || t.memoryDirectorFlowPermitGate == nil {
 		return
 	}
