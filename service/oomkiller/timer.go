@@ -3181,6 +3181,13 @@ func (t *adaptiveTimer) publishReclaimCriticalPressure() {
 	t.pressure.Store(uint32(tun.MemoryPressureCritical))
 	publish := t.publishCriticalPressure
 	if publish != nil {
+		// The reclaim/crisis path just published Critical. Keep the timer's state machine in the
+		// matching Critical band: without this, after notifyPressure the next unavailable poll
+		// would step Normal->Armed and publish Warning while the Authority (which cannot relax
+		// Critical on an invalid observation) stayed Critical. Triggered is also what the existing
+		// nextState hysteresis expects for this band: unavailable stays Critical, a measured
+		// sample in the armed band returns Armed, and a low sample returns Normal.
+		t.state = pressureStateTriggered
 		t.memoryDirectorBudgetVersion = publish()
 	}
 	t.access.Unlock()

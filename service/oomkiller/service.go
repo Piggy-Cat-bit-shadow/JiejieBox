@@ -50,26 +50,46 @@ type Service struct {
 	// The oomkiller poll publishes this observation's level/valid into it before advancing the
 	// guard, so GrowthBudget/buildgate/deferred readers cannot stay on a stale applied level.
 	authority *resourceguard.BudgetAuthority
+	// lifecycleGeneration is this Service object's process-unique budget generation. It is
+	// allocated in NewService and stamped into the Authority's initial snapshot and every valid
+	// publication. Tickets/waiters from an older Service belong to that older Authority and its
+	// generation; Stop is terminal for it, and a reload's new Service gets a fresh identity.
+	lifecycleGeneration uint64
+	// budgetPublishErrors counts failed BudgetAuthority.Publish calls from this Service's timer
+	// publishers. Publish failures are also logged at Error and exposed in guard metadata; the
+	// last-safe Authority snapshot is not replaced by a rejected publication.
+	budgetPublishErrors atomic.Uint64
 	// reclaim observes what the memory-reclaim executor actually did. It owns no policy and cannot
 	// start a pass; it is the bounded record the report reads. See reclaim_observation.go.
 	reclaim *reclaimObserver
 }
 
+var serviceLifecycleGenerationSeq atomic.Uint64
+
 func NewService(ctx context.Context, logger log.ContextLogger, tag string, options option.OOMKillerServiceOptions) (adapter.Service, error) {
 	memoryLimit, mode := resolvePolicyMode(ctx, options)
+	return newServiceWithMode(ctx, logger, tag, options, memoryLimit, mode)
+}
+
+// newServiceWithMode is the constructor body with the resolved policy mode supplied explicitly.
+// NewService is its only production caller; tests use the same path to build a NetworkExtension
+// Service on a host where resolvePolicyMode cannot select that mode. Every call allocates a fresh
+// lifecycle generation before any Authority exists.
+func newServiceWithMode(ctx context.Context, logger log.ContextLogger, tag string, options option.OOMKillerServiceOptions, memoryLimit uint64, mode policyMode) (adapter.Service, error) {
 	config, err := buildTimerConfig(options, memoryLimit, mode, options.KillerDisabled)
 	if err != nil {
 		return nil, err
 	}
 	s := &Service{
-		Adapter:     boxService.NewAdapter(boxConstant.TypeOOMKiller, tag),
-		ctx:         ctx,
-		logger:      logger,
-		network:     service.FromContext[adapter.NetworkManager](ctx),
-		connections: service.FromContext[adapter.ConnectionManager](ctx),
-		recorder:    service.FromContext[*Recorder](ctx),
-		timerConfig: config,
-		reclaim:     newReclaimObserver(),
+		Adapter:             boxService.NewAdapter(boxConstant.TypeOOMKiller, tag),
+		ctx:                 ctx,
+		logger:              logger,
+		network:             service.FromContext[adapter.NetworkManager](ctx),
+		connections:         service.FromContext[adapter.ConnectionManager](ctx),
+		recorder:            service.FromContext[*Recorder](ctx),
+		timerConfig:         config,
+		reclaim:             newReclaimObserver(),
+		lifecycleGeneration: serviceLifecycleGenerationSeq.Add(1),
 	}
 	service.MustRegister[*Service](ctx, s)
 	// The reclaim record is contributed under its own top-level key, next to the client's document
@@ -116,7 +136,7 @@ func NewService(ctx context.Context, logger log.ContextLogger, tag string, optio
 	// guard is registered in the context so protocol code reads the POLICY OWNER's decision
 	// instead of deciding for itself whether it is running inside a Network Extension.
 	if mode == policyModeNetworkExtension {
-		s.authority = resourceguard.NewBudgetAuthority()
+		s.authority = resourceguard.NewBudgetAuthorityWithGeneration(s.lifecycleGeneration)
 		s.guard = resourceguard.NewGuardWithAuthority(resourceguard.DefaultNetworkExtensionConfig(), s.authority)
 		service.MustRegister[*resourceguard.Guard](ctx, s.guard)
 		if s.recorder != nil {
@@ -199,6 +219,7 @@ func (s *Service) guardMetadata() any {
 		"budgetValid":            stats.BudgetValid,
 		"budgetGeneration":       stats.BudgetGeneration,
 		"budgetGenerationActive": stats.BudgetGenerationActive,
+		"budgetPublishErrors":    s.budgetPublishErrors.Load(),
 		"limit":                  gate.Limit,
 		"queueLimit":             gate.QueueLimit,
 		"waitBudgetMs":           gate.WaitBudget.Milliseconds(),
@@ -481,6 +502,12 @@ func (s *Service) startTimer() error {
 	if !s.timerConfig.policyMode.hasTimerMode() {
 		return E.New("memory pressure monitoring is not available on this platform without memory_limit")
 	}
+	if s.authority != nil && s.authority.Stopped() {
+		// Stop is terminal for an Authority (and the Guard that reads it). Reusing this Service
+		// object would install a timer whose every admission is closed. Refuse at the start
+		// boundary; a reload/successor must be a new Service with its own Authority generation.
+		return E.New("memory pressure monitoring cannot restart after this Service lifecycle was stopped")
+	}
 	timer := newAdaptiveTimer(s.logger, s.network, s.connections, service.FromContext[adapter.CacheFile](s.ctx), s.recorder, &s.pressure, s.timerConfig)
 	// The observer and shared reclaim claim are attached before the timer is started: start() may
 	// schedule a poll immediately, and the guard's shed hooks must already race the same claim.
@@ -493,12 +520,17 @@ func (s *Service) startTimer() error {
 		if authority := s.authority; authority != nil {
 			publishBudget := func(level resourceguard.Level, valid bool) resourceguard.BudgetVersion {
 				growthLimits, growthShared := resourceguard.GrowthBudgetLimits(resourceguard.DefaultGrowthConfig(), level)
-				published, _ := authority.Publish(resourceguard.BudgetPublication{
-					Level:  level,
-					Valid:  valid,
-					Limits: growthLimits,
-					Shared: growthShared,
+				published, publishErr := authority.Publish(resourceguard.BudgetPublication{
+					Level:      level,
+					Valid:      valid,
+					Generation: s.lifecycleGeneration,
+					Limits:     growthLimits,
+					Shared:     growthShared,
 				})
+				if publishErr != nil {
+					s.budgetPublishErrors.Add(1)
+					s.logger.Error("oomkiller: budget authority publish failed: level=", level, " valid=", valid, ": ", publishErr)
+				}
 				return published.Version
 			}
 			// Run with timer.access held, immediately after the poll published the pressure atom

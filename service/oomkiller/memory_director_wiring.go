@@ -323,6 +323,13 @@ func (t *adaptiveTimer) memoryDirectorStepLocked(sample memorySample, connection
 	receipts := t.memoryDirectorReceipts
 	t.memoryDirectorReceipts = nil
 	decision := t.memoryDirector.Next(obs, candidates, receipts)
+	if decision.Sequence == 0 {
+		// Next rejected this observation before consuming any input (a backward wall clock, or
+		// a nil planner). Its Sequence stays zero on that early return. Keep the receipts owed
+		// by the last accepted action instead of dropping them; the next accepted observation
+		// will apply them. An accepted Next always assigns sequence >= 1 before touching receipts.
+		t.memoryDirectorReceipts = receipts
+	}
 	t.memoryDirectorRecordDecisionLocked(decision)
 
 	if decision.Kind == MemoryDirectorDecisionAction {

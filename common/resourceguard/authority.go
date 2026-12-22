@@ -362,6 +362,18 @@ func NewBudgetAuthority() *BudgetAuthority {
 	return authority
 }
 
+// NewBudgetAuthorityWithGeneration is NewBudgetAuthority with a caller-chosen lifecycle
+// generation already present in the initial snapshot. A Service uses one process-unique value
+// for its whole lifetime and stamps it into every valid publication, so tickets, waiters and late
+// receipts from a retired service can never match or replenish its successor. Generation 0 is
+// the compatibility default of NewBudgetAuthority; a value passed here should be non-zero and
+// not reused for another live or retired authority in the same process.
+func NewBudgetAuthorityWithGeneration(generation uint64) *BudgetAuthority {
+	authority := NewBudgetAuthority()
+	authority.snapshot.Generation = generation
+	return authority
+}
+
 func (a *BudgetAuthority) ensureLocked() {
 	if a.accounts == nil {
 		a.accounts = make(map[BudgetCategory]*budgetAccount)
