@@ -43,8 +43,8 @@ type reclaimActionRecord struct {
 	// "post-close" is the explicit pass the daemon requests after the user closed every connection.
 	// It is a VALUE of the existing kind field rather than a new branch counter. A reader that
 	// knows only idle/pressure/crisis still sees the action, its stage and its bytes, and can
-	// group by a kind it does not recognise. The origin of the runtime collection, when one ran,
-	// is the additive optional gc field below.
+	// group by a kind it does not recognise. When a runtime collection ran, its trigger source
+	// and execution mode are the additive optional gcTrigger / gcMode fields below.
 	Kind string `json:"kind"`
 	// Stage is the last layer that ACTUALLY ran: "cache", "pools" or "runtime" for a layered pass,
 	// "none" when no layer executed, with "(crisis pending)" when the pass stopped at a layer
@@ -79,12 +79,19 @@ type reclaimActionRecord struct {
 	// request and an asynchronous pass: a merged request set may name several operations, so a
 	// reader must treat this as "one of the operations that asked", not as one-to-one.
 	OperationID string `json:"operationId,omitempty"`
-	// GC names the origin of the forced runtime collection this action ran: "natural" for an
-	// idle/quiet runtime layer, "explicit" for the post-close obligation, "pressure" for the
-	// system notifyPressure reclaim and "crisis" for the measured threshold/rate crisis. It is
-	// empty when this record did not run a forced GC (including a pressure callback that the
-	// no-yield gate turned into cache-only work).
-	GC string `json:"gc,omitempty"`
+	// GCTrigger names what caused the collector execution this action ran: "idle" for an ordinary
+	// idle opportunity, "quiet" for the quiet runtime-only pass, "post-close" for the explicit
+	// close-all obligation, "pressure" for the system notifyPressure reclaim, or "crisis" for the
+	// measured threshold/rate crisis. Empty when this record ran no GC (including a pressure
+	// callback that the no-yield gate turned into cache-only work).
+	GCTrigger string `json:"gcTrigger,omitempty"`
+	// GCMode names how that runtime collection was executed. The executor's idle/quiet/post-close/
+	// pressure/crisis paths all call runtimeDebug.FreeOSMemory, a program-forced collection, so
+	// they report "forced". "natural" is reserved for a collector cycle the Go runtime initiated
+	// on its own; such a cycle is not a reclaim action, so no record here invents one. Empty when
+	// this record ran no GC. Trigger source and execution mode are deliberately separate: an idle
+	// or quiet trigger is still forced, not natural.
+	GCMode string `json:"gcMode,omitempty"`
 	// ActionID and Source are additive identity fields for a memory-director action. The older
 	// executor paths leave them empty and keep the exact old record shape; a director flow
 	// retirement sets them so the legacy powerreport reclaim event can be joined to the
@@ -309,8 +316,11 @@ func (o *reclaimObserver) metadata(now time.Time) any {
 		if action.OperationID != "" {
 			entry["operationId"] = action.OperationID
 		}
-		if action.GC != "" {
-			entry["gc"] = action.GC
+		if action.GCTrigger != "" {
+			entry["gcTrigger"] = action.GCTrigger
+		}
+		if action.GCMode != "" {
+			entry["gcMode"] = action.GCMode
 		}
 		if action.ActionID != "" {
 			entry["actionId"] = action.ActionID

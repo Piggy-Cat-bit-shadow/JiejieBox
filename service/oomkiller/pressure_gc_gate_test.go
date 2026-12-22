@@ -65,7 +65,8 @@ func TestPressureCallbackNoYieldGCIsBoundedAtSameHighEpisode(t *testing.T) {
 	require.EqualValues(t, 4, snapshot.PressureActions, "each pressure callback is still a pressure action record")
 	require.Len(t, snapshot.Recent, 5, "initial crisis + four pressure actions")
 	require.Equal(t, reclaimActionKindCrisis, snapshot.Recent[0].Kind)
-	require.Equal(t, "crisis", snapshot.Recent[0].GC, "the threshold crisis GC is classified separately from pressure")
+	require.Equal(t, "crisis", snapshot.Recent[0].GCTrigger, "the threshold crisis trigger is classified separately from pressure")
+	require.Equal(t, "forced", snapshot.Recent[0].GCMode, "a crisis collection is program-forced")
 	records := make([]reclaimActionRecord, 0, 4)
 	for _, record := range snapshot.Recent {
 		if record.Kind == reclaimActionKindPressure {
@@ -73,10 +74,12 @@ func TestPressureCallbackNoYieldGCIsBoundedAtSameHighEpisode(t *testing.T) {
 		}
 	}
 	require.Len(t, records, 4)
-	require.Equal(t, "pressure", records[0].GC, "the first emergency pressure GC is classified in the report")
+	require.Equal(t, "pressure", records[0].GCTrigger, "the first emergency pressure trigger is classified in the report")
+	require.Equal(t, "forced", records[0].GCMode, "FreeOSMemory is a forced collection, never a natural GC")
 	require.Contains(t, records[0].Stage, "cache+gc")
 	for index := 1; index < len(records); index++ {
-		require.Empty(t, records[index].GC, "a suppressed pressure pass must not claim to have run a GC")
+		require.Empty(t, records[index].GCTrigger, "a suppressed pressure pass must not claim to have run a GC")
+		require.Empty(t, records[index].GCMode, "a suppressed pressure pass has no execution mode")
 		require.True(t, strings.Contains(records[index].Stage, "gc suppressed"), "stage=%q", records[index].Stage)
 	}
 	strikes, level, watermark := pressureGCNumbers(timer)
@@ -86,9 +89,9 @@ func TestPressureCallbackNoYieldGCIsBoundedAtSameHighEpisode(t *testing.T) {
 }
 
 // TestPressureGCGateReopensAfterDowngradeAndWorseMeasurement covers the two pressure-state
-// re-arm paths. A valid downgrade leaves Triggered and clears the no-yield gate. Separately, a
-// worse measured footprint in the SAME Triggered level exceeds the no-yield watermark and also
-// clears it. Both then accept the next pressure callback's emergency GC.
+// re-arm paths. A valid downgrade leaves Triggered and clears the no-yield gate. Separately, only
+// a MEANINGFUL rise above the same-level no-yield watermark clears it (hasMeaningfulRise: 10% /
+// 16-byte floor). Both then accept the next pressure callback's emergency GC.
 func TestPressureGCGateReopensAfterDowngradeToArmed(t *testing.T) {
 	host, timer, forced := newPressureGCGateProbe(t)
 	baseline := forced.Load()
@@ -117,22 +120,29 @@ func TestPressureGCGateReopensOnWorseSameLevelFootprint(t *testing.T) {
 	}
 	require.EqualValues(t, 1, forced.Load()-baseline)
 
-	host.setUsage(50) // still Triggered, but materially worse than the 46 MiB no-yield watermark
+	host.setUsage(50) // still Triggered; +4 MiB is below the 10% meaningful-rise floor for a 50 MiB reading
 	host.poll()
 	pressureGCWaitIdle(t, timer)
 	require.Equal(t, pressureStateTriggered, readTimerPressureState(timer))
 	require.Equal(t, baseline+1, forced.Load(), "the threshold poll itself must not add a pressure GC")
 	strikes, _, _ := pressureGCNumbers(timer)
-	require.Zero(t, strikes, "a worse valid footprint must clear the no-yield gate even at the same level")
+	require.EqualValues(t, 1, strikes, "a +4 MiB wobble below the meaningful-rise floor must not clear the gate")
+	host.setUsage(56) // +10 MiB is above the 10% / 16-byte meaningful-rise floor
+	host.poll()
+	pressureGCWaitIdle(t, timer)
+	require.Equal(t, pressureStateTriggered, readTimerPressureState(timer))
+	strikes, _, _ = pressureGCNumbers(timer)
+	require.Zero(t, strikes, "a meaningful worse valid footprint must clear the no-yield gate even at the same level")
 	beforeNotify := forced.Load()
 	timer.notifyPressure()
 	pressureGCWaitIdle(t, timer)
 	require.Equal(t, beforeNotify+1, forced.Load(), "worsening pressure must restore first-response priority")
 }
 
-// TestPressureGCGateReopensOnUnmeasuredSample: a missing footprint makes the previous no-yield
-// conclusion unverifiable. It clears the gate rather than silencing the next emergency callback.
-func TestPressureGCGateReopensOnUnmeasuredSample(t *testing.T) {
+// TestPressureGCGateUnmeasuredSampleGetsOneBoundedRetry: a missing footprint grants one retry for
+// the unverifiable reading, but it does not clear the no-yield strike ledger. The retry attempt is
+// allowed, then subsequent missing samples stay suppressed because the bounded budget is spent.
+func TestPressureGCGateUnmeasuredSampleGetsOneBoundedRetry(t *testing.T) {
 	host, timer, forced := newPressureGCGateProbe(t)
 	baseline := forced.Load()
 	for index := 0; index < 4; index++ {
@@ -148,11 +158,28 @@ func TestPressureGCGateReopensOnUnmeasuredSample(t *testing.T) {
 	require.Equal(t, pressureStateTriggered, readTimerPressureState(timer),
 		"an unmeasured sample keeps the last-safe Triggered level")
 	strikes, _, _ := pressureGCNumbers(timer)
-	require.Zero(t, strikes, "a missing measurement must not sustain the old no-yield suppression")
+	used, pending := pressureGCMissingRetryNumbers(timer)
+	require.EqualValues(t, 1, strikes, "a missing sample must not clear the existing no-yield strike")
+	require.Zero(t, used, "the first missing observation only arms its one bounded retry")
+	require.True(t, pending)
 	beforeNotify := forced.Load()
 	timer.notifyPressure()
 	pressureGCWaitIdle(t, timer)
-	require.Equal(t, beforeNotify+1, forced.Load(), "a pressure callback after a missing measurement must be re-evaluated")
+	require.Equal(t, beforeNotify+1, forced.Load(), "one bounded retry after a missing measurement is allowed")
+	strikes, _, _ = pressureGCNumbers(timer)
+	used, pending = pressureGCMissingRetryNumbers(timer)
+	require.EqualValues(t, 1, strikes, "the bounded retry leaves the no-yield strike ledger intact")
+	require.EqualValues(t, 1, used, "its one missing-evidence retry budget is now spent")
+	require.False(t, pending)
+
+	for index := 0; index < 3; index++ {
+		host.poll()
+		pressureGCWaitIdle(t, timer)
+		beforeSuppressed := forced.Load()
+		timer.notifyPressure()
+		pressureGCWaitIdle(t, timer)
+		require.Equal(t, beforeSuppressed, forced.Load(), "sustained missing samples must not refill the retry budget")
+	}
 }
 
 // TestPressureGCGateUsesReclaimablePagesAndRealSuccess: the gate is only for a no-yield episode.
@@ -217,7 +244,8 @@ func TestPressureGCGateExplicitPostCloseReevaluates(t *testing.T) {
 	require.Len(t, snapshot.Recent, 6)
 	explicit := snapshot.Recent[len(snapshot.Recent)-1]
 	require.Equal(t, reclaimActionKindPostClose, explicit.Kind)
-	require.Equal(t, "explicit", explicit.GC)
+	require.Equal(t, "post-close", explicit.GCTrigger)
+	require.Equal(t, "forced", explicit.GCMode)
 
 	beforePressure := forced.Load()
 	timer.notifyPressure()
@@ -258,26 +286,107 @@ func pressureGCNumbersOnly(t *testing.T, timer *adaptiveTimer) uint8 {
 	return strikes
 }
 
-// TestReclaimReportNamesNaturalRuntimeGC completes the report classification contract: an idle
-// runtime layer is "natural", an explicit post-close GC is "explicit", and the pressure cases are
-// asserted in the bounded-episode test. The same value is present in the exported metadata.
-func TestReclaimReportNamesNaturalRuntimeGC(t *testing.T) {
-	fixture, observer, clock := newObservedTimer(t)
-	fixture.setUsage(33)
-	fixture.release()
-	snapshot := observer.snapshot(*clock)
-	require.Len(t, snapshot.Recent, 1)
-	record := snapshot.Recent[0]
-	require.Equal(t, reclaimActionKindIdle, record.Kind)
-	require.Equal(t, reclaimLayerRuntime, record.Stage)
-	require.Equal(t, "natural", record.GC)
+func pressureGCMissingRetryNumbers(timer *adaptiveTimer) (used uint8, pending bool) {
+	timer.access.Lock()
+	defer timer.access.Unlock()
+	return timer.pressureGCMissingRetryUsed, timer.pressureGCMissingRetryPending
+}
 
-	document, ok := observer.metadata(*clock).(map[string]any)
-	require.True(t, ok)
-	recent, ok := document["recent"].([]any)
-	require.True(t, ok)
-	require.Len(t, recent, 1)
-	entry, ok := recent[0].(map[string]any)
-	require.True(t, ok)
-	require.Equal(t, "natural", entry["gc"])
+// TestPressureGCGateByteDriftDoesNotReopenNoYield is the round-2 M16 noise counterexample: each
+// of four pressure notifications is preceded by a valid poll one byte larger than the last. A
+// one-byte drift is not a meaningful rise, so it must not clear the no-yield gate; the episode
+// still makes exactly its first emergency forced GC.
+func TestPressureGCGateByteDriftDoesNotReopenNoYield(t *testing.T) {
+	host, timer, forced := newPressureGCGateProbe(t)
+	baseline := forced.Load()
+	for index := 0; index < 4; index++ {
+		host.usage.Store(46*1024*1024 + uint64(index))
+		host.poll()
+		pressureGCWaitIdle(t, timer)
+		pressureGCNotifyAndWait(t, host, timer)
+	}
+	require.EqualValues(t, 1, forced.Load()-baseline,
+		"one-byte positive drift must not reopen the pressure no-yield gate")
+}
+
+// TestPressureGCGateSustainedMissingMeasurementsAreBounded is the round-2 missing-measurement
+// counterexample: every notification is preceded by an invalid footprint sample with no
+// reclaimable pages. Unmeasured evidence gets a bounded attempt, not an unlimited cleanup of the
+// strike ledger: four notifications still make only the first forced GC.
+func TestPressureGCGateSustainedMissingMeasurementsAreBounded(t *testing.T) {
+	host, timer, forced := newPressureGCGateProbe(t)
+	baseline := forced.Load()
+	originalSample := timer.sampleFunc
+	originalReadUsage := timer.readUsage
+	timer.sampleFunc = func() memorySample { return memorySample{footprintUnavailable: true} }
+	timer.readUsage = func() uint64 { return 0 }
+	for index := 0; index < 4; index++ {
+		host.poll()
+		pressureGCNotifyAndWait(t, host, timer)
+	}
+	require.EqualValues(t, 1, forced.Load()-baseline,
+		"sustained missing samples must not make four forced-GC episodes")
+	strikes, _, _ := pressureGCNumbers(timer)
+	used, pending := pressureGCMissingRetryNumbers(timer)
+	require.EqualValues(t, 1, strikes, "the unavailable emergency leaves a no-yield strike")
+	require.EqualValues(t, 1, used, "its one missing-evidence retry budget is consumed")
+	require.False(t, pending)
+
+	// Valid evidence at the same footprint does not reopen the gate (the last valid 46 MiB
+	// watermark survived the missing attempt); a meaningful rise later does.
+	timer.sampleFunc = originalSample
+	timer.readUsage = originalReadUsage
+	host.poll()
+	pressureGCWaitIdle(t, timer)
+	strikes, _, _ = pressureGCNumbers(timer)
+	require.EqualValues(t, 1, strikes, "valid same-footprint evidence after missing does not count as worsening")
+	host.setUsage(56)
+	host.poll()
+	pressureGCWaitIdle(t, timer)
+	strikes, _, _ = pressureGCNumbers(timer)
+	require.Zero(t, strikes, "a meaningful valid rise after missing reopens the episode")
+	beforeNotify := forced.Load()
+	timer.notifyPressure()
+	pressureGCWaitIdle(t, timer)
+	require.Equal(t, beforeNotify+1, forced.Load(), "the meaningful rise restores the next emergency GC")
+}
+
+// TestReclaimReportSeparatesTriggerFromForcedExecution: the report has two independent fields.
+// Idle and quiet are trigger sources; both call runtimeDebug.FreeOSMemory and therefore execute a
+// forced collection. Neither may be called a natural GC. The same fields are in metadata.
+func TestReclaimReportSeparatesTriggerFromForcedExecution(t *testing.T) {
+	t.Run("idle trigger is forced", func(t *testing.T) {
+		fixture, observer, clock := newObservedTimer(t)
+		fixture.setUsage(33)
+		fixture.release()
+		snapshot := observer.snapshot(*clock)
+		require.Len(t, snapshot.Recent, 1)
+		record := snapshot.Recent[0]
+		require.Equal(t, reclaimActionKindIdle, record.Kind)
+		require.Equal(t, reclaimLayerRuntime, record.Stage)
+		require.Equal(t, "idle", record.GCTrigger)
+		require.Equal(t, "forced", record.GCMode)
+
+		document, ok := observer.metadata(*clock).(map[string]any)
+		require.True(t, ok)
+		recent, ok := document["recent"].([]any)
+		require.True(t, ok)
+		require.Len(t, recent, 1)
+		entry, ok := recent[0].(map[string]any)
+		require.True(t, ok)
+		require.Equal(t, "idle", entry["gcTrigger"])
+		require.Equal(t, "forced", entry["gcMode"])
+		require.NotContains(t, entry, "gc", "the old conflated gc field is replaced by trigger + mode")
+	})
+	t.Run("quiet trigger is forced", func(t *testing.T) {
+		f := newZeroIdleFixture(t, 22)
+		f.poll()
+		snapshot := waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
+		require.Len(t, snapshot.Recent, 1)
+		record := snapshot.Recent[0]
+		require.Equal(t, reclaimActionKindIdle, record.Kind)
+		require.Contains(t, record.Stage, reclaimLayerRuntime)
+		require.Equal(t, "quiet", record.GCTrigger)
+		require.Equal(t, "forced", record.GCMode)
+	})
 }
