@@ -207,6 +207,11 @@ type reclaimRequest struct {
 	// runDirectorFlowRetire carries it to the owner, which compares it under its own lock.
 	directorFlowPermit      adapter.FlowRetirePermit
 	directorFlowPermitValid bool
+	// directorTUNPermit is the exact TUN grant published for this selected idle trim. The owner
+	// compares it under its own lock; the final execution boundary is adapter.TUNMemoryOwnerHandle.
+	directorTUNPermit      adapter.TUNMemoryExecutionPermit
+	directorTUNPermitValid bool
+	directorTUNPermitReady <-chan struct{}
 }
 
 type memorySample struct {
@@ -608,17 +613,35 @@ type adaptiveTimer struct {
 	// connection manager. Snapshot funcs are read-only and are called before t.access; the
 	// permit publish/revoke and RetireFlowWithPermit callbacks run only after the owner lock
 	// boundary is delegated to the owner (never under t.access).
-	memoryDirectorFlowObservations     func() []adapter.FlowObservation
-	memoryDirectorFlowSummary          func() adapter.FlowReclaimSummary
-	memoryDirectorFlowPublishPermit    func(adapter.FlowRetirePermit)
-	memoryDirectorFlowRevokePermit     func()
-	memoryDirectorFlowRetirePermit     func(uint64, uint64, adapter.FlowRetirePermit) adapter.FlowRetireReceipt
-	memoryDirectorFlowPermit           adapter.FlowRetirePermit
-	memoryDirectorFlowPermitValid      bool
-	memoryDirectorFlowPermitDirty      bool
-	memoryDirectorHaveFlowGeneration   bool
-	memoryDirectorFlowOwner            uint64
-	memoryDirectorFlowGeneration       uint64
+	memoryDirectorFlowObservations   func() []adapter.FlowObservation
+	memoryDirectorFlowSummary        func() adapter.FlowReclaimSummary
+	memoryDirectorFlowPublishPermit  func(adapter.FlowRetirePermit)
+	memoryDirectorFlowRevokePermit   func()
+	memoryDirectorFlowRetirePermit   func(uint64, uint64, adapter.FlowRetirePermit) adapter.FlowRetireReceipt
+	memoryDirectorFlowPermit         adapter.FlowRetirePermit
+	memoryDirectorFlowPermitValid    bool
+	memoryDirectorFlowPermitDirty    bool
+	memoryDirectorHaveFlowGeneration bool
+	memoryDirectorFlowOwner          uint64
+	memoryDirectorFlowGeneration     uint64
+	// TUN holder: a dynamic source resolves the current production Inbound owner each poll (the
+	// Service may start before the TUN exists). The binding behind these callbacks invalidates the
+	// old permit if the concrete owner/generation changes or availability is lost. No owner call
+	// is made under t.access; only the read-only Observation runs before taking it.
+	memoryDirectorTUNObservation   func() adapter.TUNMemoryObservation
+	memoryDirectorTUNPublishPermit func(adapter.TUNMemoryExecutionPermit)
+	memoryDirectorTUNRevokePermit  func()
+	memoryDirectorTUNTrimPermit    func(uint64, adapter.TUNMemoryExecutionPermit) adapter.TUNMemoryTrimResult
+	memoryDirectorTUNPermit        adapter.TUNMemoryExecutionPermit
+	memoryDirectorTUNPermitValid   bool
+	memoryDirectorTUNPermitDirty   bool
+	// memoryDirectorTUNPermitReady is closed by poll after the just-queued TUN action's permit is
+	// published (or found already published). The executor waits for it before the owner call, so
+	// it can never race the post-t.access publication and observe a not-yet-granted permit.
+	memoryDirectorTUNPermitReady       chan struct{}
+	memoryDirectorHaveTUNGeneration    bool
+	memoryDirectorTUNGeneration        uint64
+	memoryDirectorTUNLastObservation   adapter.TUNMemoryObservation
 	memoryDirectorInstanceID           uint64
 	memoryDirectorPermit               adapter.MemoryCacheExecutionPermit
 	memoryDirectorPermitValid          bool
@@ -879,6 +902,10 @@ func (t *adaptiveTimer) poll() {
 			directorFlowSummary = t.memoryDirectorFlowSummary()
 		}
 	}
+	var directorTUN adapter.TUNMemoryObservation
+	if t.memoryDirectorTUNObservation != nil {
+		directorTUN = t.memoryDirectorTUNObservation()
+	}
 
 	t.access.Lock()
 	if t.timer == nil || t.reclaimStopped {
@@ -1025,8 +1052,8 @@ func (t *adaptiveTimer) poll() {
 	// submissions so the legacy drop-triggered idle keeps its place, and so an explicit
 	// obligation submitted in this poll owns the single queue slot first. The step only calls
 	// the pure planner; a selected Action becomes a normal queued reclaimDirector request.
-	if (t.memoryDirectorDNSTrim != nil && t.memoryDirectorDNSStats != nil) || t.memoryDirectorFlowObservations != nil {
-		t.memoryDirectorStepWithFlowsLocked(sample, connections, state, triggered, directorStats, directorFlows, directorFlowSummary)
+	if (t.memoryDirectorDNSTrim != nil && t.memoryDirectorDNSStats != nil) || t.memoryDirectorFlowObservations != nil || t.memoryDirectorTUNObservation != nil {
+		t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, directorStats, directorFlows, directorFlowSummary, directorTUN)
 	}
 	permitToPublish := false
 	var directorPermitToPublish adapter.MemoryCacheExecutionPermit
@@ -1044,6 +1071,17 @@ func (t *adaptiveTimer) poll() {
 		flowPermitRevoke = !t.memoryDirectorFlowPermitValid
 		t.memoryDirectorFlowPermitDirty = false
 	}
+	tunPermitPublish := false
+	tunPermitRevoke := false
+	var tunPermitToPublish adapter.TUNMemoryExecutionPermit
+	if t.memoryDirectorTUNPermitDirty && (t.memoryDirectorTUNPublishPermit != nil || t.memoryDirectorTUNRevokePermit != nil) {
+		tunPermitToPublish = t.memoryDirectorTUNPermit
+		tunPermitPublish = t.memoryDirectorTUNPermitValid
+		tunPermitRevoke = !t.memoryDirectorTUNPermitValid
+		t.memoryDirectorTUNPermitDirty = false
+	}
+	tunPermitReady := t.memoryDirectorTUNPermitReady
+	t.memoryDirectorTUNPermitReady = nil
 	t.access.Unlock()
 	defer t.pressureCallbacks.Done()
 	if permitToPublish {
@@ -1055,6 +1093,15 @@ func (t *adaptiveTimer) poll() {
 		t.memoryDirectorFlowPublishPermit(flowPermitToPublish)
 	} else if flowPermitRevoke && t.memoryDirectorFlowRevokePermit != nil {
 		t.memoryDirectorFlowRevokePermit()
+	}
+	if tunPermitPublish && t.memoryDirectorTUNPublishPermit != nil {
+		// Binding publishing is a short owner lock/atomic state update, outside t.access.
+		t.memoryDirectorTUNPublishPermit(tunPermitToPublish)
+	} else if tunPermitRevoke && t.memoryDirectorTUNRevokePermit != nil {
+		t.memoryDirectorTUNRevokePermit()
+	}
+	if tunPermitReady != nil {
+		close(tunPermitReady)
 	}
 
 	if crisisShedCoverArmed && !crisisSubmitted {
@@ -3261,6 +3308,9 @@ func (t *adaptiveTimer) publishReclaimCriticalPressure() {
 	}
 	t.memoryDirectorRefreshPermitLocked()
 	t.memoryDirectorRefreshFlowPermitLocked()
+	if t.memoryDirectorTUNObservation != nil {
+		t.memoryDirectorRefreshTUNPermitLocked(t.memoryDirectorTUNLastObservation)
+	}
 	permitToPublish := false
 	var directorPermitToPublish adapter.MemoryCacheExecutionPermit
 	if t.memoryDirectorPermitDirty && t.memoryDirectorDNSPublishPermit != nil {
@@ -3277,6 +3327,17 @@ func (t *adaptiveTimer) publishReclaimCriticalPressure() {
 		flowPermitRevoke = !t.memoryDirectorFlowPermitValid
 		t.memoryDirectorFlowPermitDirty = false
 	}
+	tunPermitPublish := false
+	tunPermitRevoke := false
+	var tunPermitToPublish adapter.TUNMemoryExecutionPermit
+	if t.memoryDirectorTUNPermitDirty && (t.memoryDirectorTUNPublishPermit != nil || t.memoryDirectorTUNRevokePermit != nil) {
+		tunPermitToPublish = t.memoryDirectorTUNPermit
+		tunPermitPublish = t.memoryDirectorTUNPermitValid
+		tunPermitRevoke = !t.memoryDirectorTUNPermitValid
+		t.memoryDirectorTUNPermitDirty = false
+	}
+	tunPermitReady := t.memoryDirectorTUNPermitReady
+	t.memoryDirectorTUNPermitReady = nil
 	t.access.Unlock()
 	if permitToPublish {
 		t.memoryDirectorDNSPublishPermit(directorPermitToPublish)
@@ -3285,6 +3346,14 @@ func (t *adaptiveTimer) publishReclaimCriticalPressure() {
 		t.memoryDirectorFlowPublishPermit(flowPermitToPublish)
 	} else if flowPermitRevoke && t.memoryDirectorFlowRevokePermit != nil {
 		t.memoryDirectorFlowRevokePermit()
+	}
+	if tunPermitPublish && t.memoryDirectorTUNPublishPermit != nil {
+		t.memoryDirectorTUNPublishPermit(tunPermitToPublish)
+	} else if tunPermitRevoke && t.memoryDirectorTUNRevokePermit != nil {
+		t.memoryDirectorTUNRevokePermit()
+	}
+	if tunPermitReady != nil {
+		close(tunPermitReady)
 	}
 	if publish != nil {
 		if hook := t.afterPressurePublished; hook != nil {

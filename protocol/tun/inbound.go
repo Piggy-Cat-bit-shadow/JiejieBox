@@ -113,10 +113,13 @@ type Inbound struct {
 	// configuration has no fakeip transport at all. It is a slice read without a lock on the per-flow
 	// path; everything it can miss was issued after Start, i.e. inside the CURRENT range, which
 	// `Contains` already answers.
-	fakeIPRetired        []adapter.FakeIPIssuanceInterval
-	stack                string
-	tunIf                tun.Tun
-	tunStack             tun.Stack
+	fakeIPRetired []adapter.FakeIPIssuanceInterval
+	stack         string
+	tunIf         tun.Tun
+	tunStack      tun.Stack
+	// tunMemoryOwner is the immutable handle for the Go stack this Inbound published. Closing
+	// gates discovery; old handles stay fail-closed because their engine is no longer running.
+	tunMemoryOwner       atomic.Pointer[adapter.TUNMemoryOwnerHandle]
 	platformInterface    adapter.PlatformInterface
 	usePlatformInterface bool
 	// usePlatformAutoRedirect records that the auto-redirect is owned by the platform (Android
@@ -1651,6 +1654,9 @@ func (t *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		t.stackStartup.acquire(tunStack.Close)
 		scope.Add(t.stackStartup.releaseByScope)
 		t.tunStack = tunStack
+		if control, isControl := tunStack.(tun.TUNMemoryControl); isControl {
+			t.tunMemoryOwner.Store(adapter.NewTUNMemoryOwnerHandle(control))
+		}
 		// Publish the stack as the routed port. A stack that cannot serve flows itself (the system
 		// stack, the gVisor stack) keeps the previous behaviour: no registration, and
 		// JudgeHostFlow falls back to ActionAccept.

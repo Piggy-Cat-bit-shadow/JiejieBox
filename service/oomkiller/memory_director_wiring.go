@@ -379,6 +379,8 @@ type memoryDirectorEvent struct {
 	// RestoreReceipt is the owner's complete MemoryCacheTrimReceipt for a restore
 	// (Reason=restored, LimitBefore/After, etc); nil for trim/queue events.
 	RestoreReceipt *adapter.MemoryCacheTrimReceipt `json:"restoreReceipt,omitempty"`
+	// TUNReceipt is the owner's complete logical-capacity receipt for a completed TUN action.
+	TUNReceipt *adapter.TUNMemoryTrimReceipt `json:"tunReceipt,omitempty"`
 }
 
 // memoryDirectorReport is the additive `memoryDirector` recorder metadata. It is produced
@@ -429,7 +431,7 @@ func (t *adaptiveTimer) memoryDirectorRecordDecisionLocked(decision MemoryDirect
 func (t *adaptiveTimer) memoryDirectorMetadata() any {
 	t.access.Lock()
 	defer t.access.Unlock()
-	if t.memoryDirectorDNSTrim == nil && t.memoryDirectorFlowObservations == nil {
+	if t.memoryDirectorDNSTrim == nil && t.memoryDirectorFlowObservations == nil && t.memoryDirectorTUNObservation == nil {
 		return nil
 	}
 	report := memoryDirectorReport{
@@ -582,12 +584,16 @@ func (t *adaptiveTimer) memoryDirectorRefreshFlowPermitLocked() {
 // (taken outside the lock), calls the pure planner and, when it selected an Action, queues
 // one reclaimDirector request through the normal queue. It returns the decision for tests.
 func (t *adaptiveTimer) memoryDirectorStepLocked(sample memorySample, connections int, state pressureState, triggered bool, stats adapter.MemoryCacheStats) MemoryDirectorDecision {
-	return t.memoryDirectorStepWithFlowsLocked(sample, connections, state, triggered, stats, nil, adapter.FlowReclaimSummary{})
+	return t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, stats, nil, adapter.FlowReclaimSummary{}, adapter.TUNMemoryObservation{})
 }
 
 // memoryDirectorStepWithFlowsLocked is memoryDirectorStepLocked with the connection manager's
 // flow snapshot. The DNS-only wrapper above keeps the legacy call sites (and tests) unchanged.
 func (t *adaptiveTimer) memoryDirectorStepWithFlowsLocked(sample memorySample, connections int, state pressureState, triggered bool, stats adapter.MemoryCacheStats, flows []adapter.FlowObservation, flowSummary adapter.FlowReclaimSummary) MemoryDirectorDecision {
+	return t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, stats, flows, flowSummary, adapter.TUNMemoryObservation{})
+}
+
+func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySample, connections int, state pressureState, triggered bool, stats adapter.MemoryCacheStats, flows []adapter.FlowObservation, flowSummary adapter.FlowReclaimSummary, tunObservation adapter.TUNMemoryObservation) MemoryDirectorDecision {
 	now := t.clockNow()
 	if !t.memoryDirectorHaveDNSGeneration || stats.PolicyGeneration != t.memoryDirectorDNSPolicyGeneration || stats.NetworkGeneration != t.memoryDirectorDNSNetworkGeneration {
 		t.memoryDirectorDNSGeneration++
@@ -602,6 +608,15 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsLocked(sample memorySample, c
 			t.memoryDirectorFlowGeneration = flowSummary.Generation
 			t.memoryDirectorDNSGeneration++
 		}
+	}
+	if t.memoryDirectorTUNObservation != nil {
+		if !t.memoryDirectorHaveTUNGeneration || tunObservation.Generation != t.memoryDirectorTUNGeneration ||
+			tunObservation.Available != t.memoryDirectorTUNLastObservation.Available {
+			t.memoryDirectorHaveTUNGeneration = true
+			t.memoryDirectorTUNGeneration = tunObservation.Generation
+			t.memoryDirectorDNSGeneration++
+		}
+		t.memoryDirectorTUNLastObservation = tunObservation
 	}
 	t.memoryDirectorRefreshPermitLocked()
 	footprint := sample.usage
@@ -633,6 +648,12 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsLocked(sample memorySample, c
 				}
 			}
 		}
+		if t.memoryDirectorTUNObservation != nil && tunObservation.Available &&
+			t.memoryDirectorHaveTUNGeneration && tunObservation.Generation == t.memoryDirectorTUNGeneration {
+			if candidate, ok := memoryDirectorTUNCandidate(tunObservation, obs.Generation); ok {
+				candidates = append(candidates, candidate)
+			}
+		}
 	}
 	receipts := t.memoryDirectorReceipts
 	t.memoryDirectorReceipts = nil
@@ -649,6 +670,7 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsLocked(sample memorySample, c
 	// newly selected request is enqueued. A revocation or re-grant therefore always has a new
 	// PermissionVersion, and a request carries the exact permit that was published for it.
 	t.memoryDirectorRefreshFlowPermitLocked()
+	t.memoryDirectorRefreshTUNPermitLocked(tunObservation)
 
 	if decision.Kind == MemoryDirectorDecisionAction {
 		request := &reclaimRequest{
@@ -666,6 +688,13 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsLocked(sample memorySample, c
 		if decision.Action.Kind == MemoryDirectorKindRetireFlow && t.memoryDirectorFlowPermitValid {
 			request.directorFlowPermit = t.memoryDirectorFlowPermit
 			request.directorFlowPermitValid = true
+		}
+		if memoryDirectorIsTUNTrim(decision.Action) && t.memoryDirectorTUNPermitValid {
+			request.directorTUNPermit = t.memoryDirectorTUNPermit
+			request.directorTUNPermitValid = true
+			ready := make(chan struct{})
+			request.directorTUNPermitReady = ready
+			t.memoryDirectorTUNPermitReady = ready
 		}
 		t.enqueueReclaimLocked(request)
 		t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
@@ -959,6 +988,10 @@ func (t *adaptiveTimer) runDirectorReclaim(request *reclaimRequest) {
 	}
 	if state != pressureStateTriggered {
 		t.memoryDirectorNotExecuted(request, "pressure state left Triggered before the side effect")
+		return
+	}
+	if memoryDirectorIsTUNTrim(action) {
+		t.runDirectorTUNTrim(request)
 		return
 	}
 	if action.Kind == MemoryDirectorKindRetireFlow {

@@ -1,0 +1,255 @@
+package oomkiller
+
+import (
+	"fmt"
+	"sync/atomic"
+
+	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-tun"
+)
+
+const (
+	memoryDirectorTUNCandidateID = "tun-idle-memory"
+	memoryDirectorTUNOwner       = "tun"
+	memoryDirectorTUNConfidence  = uint8(70)
+	// Expensive relative to an in-memory DNS cache trim, far cheaper than retiring a live flow.
+	memoryDirectorTUNCostRank = 30
+	// A snapshotted estimate may not claim more than the owner's own logical capacity. The
+	// goSlabSize is the pinned control contract's 32 KiB logical slab unit; we deliberately do
+	// not add unknown flow-map bucket bytes or any resident-page estimate.
+	memoryDirectorTUNSlabBytes = int64(32 << 10)
+)
+
+var memoryDirectorTUNPermitSequence atomic.Uint64
+
+func memoryDirectorTUNReclaimableBytes(snapshot adapter.TUNMemoryObservation) uint64 {
+	if !snapshot.Available || !snapshot.Snapshot.Running {
+		return 0
+	}
+	s := snapshot.Snapshot
+	var bytes int64
+	bytes += max(int64(0), s.ReadSlotBytes)
+	bytes += max(int64(0), s.HandedReadBytes)
+	if s.SlabsCached > 0 {
+		bytes += s.SlabsCached * memoryDirectorTUNSlabBytes
+	}
+	return uint64(max(int64(0), bytes))
+}
+
+// memoryDirectorTUNCandidate derives the only TUN offer from the real owner observation. It is
+// offered only when the owner says Available and its logical idle capacity is positive. Flow map
+// rebuilds are opportunistic in the owner receipt, not counted here because bucket bytes are not
+// portable; mapped virtual pages and resident pages are never part of EstimateBytes.
+func memoryDirectorTUNCandidate(observation adapter.TUNMemoryObservation, generation uint64) (MemoryDirectorCandidate, bool) {
+	estimate := memoryDirectorTUNReclaimableBytes(observation)
+	if estimate == 0 {
+		return MemoryDirectorCandidate{}, false
+	}
+	return MemoryDirectorCandidate{
+		ID:            memoryDirectorTUNCandidateID,
+		Kind:          MemoryDirectorKindTUNPoolTrim,
+		Owner:         memoryDirectorTUNOwner,
+		Generation:    generation,
+		EstimateBytes: estimate,
+		TargetBytes:   0,
+		Confidence:    memoryDirectorTUNConfidence,
+		CostRank:      memoryDirectorTUNCostRank,
+		SharedGroup:   memoryDirectorTUNCandidateID,
+		Available:     true,
+		LastResult:    fmt.Sprintf("readSlotBytes=%d handedBytes=%d cachedSlabs=%d", observation.Snapshot.ReadSlotBytes, observation.Snapshot.HandedReadBytes, observation.Snapshot.SlabsCached),
+	}, true
+}
+
+func memoryDirectorIsTUNTrim(action MemoryDirectorAction) bool {
+	return action.Kind == MemoryDirectorKindTUNPoolTrim && action.CandidateID == memoryDirectorTUNCandidateID
+}
+
+// memoryDirectorRefreshTUNPermitLocked mirrors the flow permit rule: a pending TUN action owns
+// exactly one permit. Losing the pending action (receipt consumed, generation change, timeout,
+// level drop) marks the previously published permit dirty-invalid so poll publishes its revoke
+// after releasing t.access. Grant/revoke/re-grant each get a new global PermissionVersion.
+func (t *adaptiveTimer) memoryDirectorRefreshTUNPermitLocked(observation adapter.TUNMemoryObservation) {
+	if t.memoryDirectorTUNPublishPermit == nil && t.memoryDirectorTUNRevokePermit == nil && t.memoryDirectorTUNTrimPermit == nil {
+		return
+	}
+	wants := false
+	if pending, ok := t.memoryDirector.PendingAction(); ok &&
+		memoryDirectorIsTUNTrim(MemoryDirectorAction{Kind: pending.Kind, CandidateID: pending.CandidateID}) &&
+		pending.Generation == t.memoryDirectorDNSGeneration &&
+		observation.Available && t.memoryDirectorHaveTUNGeneration && observation.Generation == t.memoryDirectorTUNGeneration {
+		wants = true
+	}
+	if !wants {
+		if t.memoryDirectorTUNPermitValid {
+			t.memoryDirectorTUNPermitValid = false
+			t.memoryDirectorTUNPermitDirty = true
+		}
+		return
+	}
+	if t.memoryDirectorInstanceID == 0 {
+		t.memoryDirectorInstanceID = memoryDirectorInstanceSequence.Add(1)
+	}
+	next := adapter.TUNMemoryExecutionPermit{
+		Instance:         t.memoryDirectorInstanceID,
+		Level:            uint8(guardLevelForPressure(tun.MemoryPressure(t.pressure.Load()))),
+		AuthorityVersion: uint64(t.memoryDirectorBudgetVersion),
+		Generation:       observation.Generation,
+	}
+	if t.memoryDirectorTUNPermitValid {
+		current := t.memoryDirectorTUNPermit
+		if current.Instance == next.Instance && current.Level == next.Level &&
+			current.AuthorityVersion == next.AuthorityVersion && current.Generation == next.Generation {
+			return
+		}
+	}
+	next.PermissionVersion = memoryDirectorTUNPermitSequence.Add(1)
+	t.memoryDirectorTUNPermit = next
+	t.memoryDirectorTUNPermitValid = true
+	t.memoryDirectorTUNPermitDirty = true
+}
+
+func memoryDirectorTUNReceipt(action MemoryDirectorAction, permit adapter.TUNMemoryExecutionPermit, result adapter.TUNMemoryTrimResult) (MemoryDirectorReceipt, bool) {
+	fresh := result.Generation == permit.Generation && result.PermissionVersion == permit.PermissionVersion &&
+		result.Receipt.ActionID == permit.PermissionVersion
+	receipt := MemoryDirectorReceipt{
+		ActionID:       action.ActionID,
+		CandidateID:    action.CandidateID,
+		Generation:     action.Generation,
+		RequestedBytes: action.EstimateBytes,
+		WaitKind:       MemoryDirectorWaitNone,
+	}
+	if !fresh {
+		receipt.Generation = ^action.Generation
+		return receipt, false
+	}
+	if result.Receipt.Executed {
+		receipt.Executed = true
+		if result.Receipt.ReleasedLogicalBytes > 0 {
+			receipt.ActualReleasedBytes = uint64(result.Receipt.ReleasedLogicalBytes)
+		}
+	}
+	detailed := result.Receipt
+	receipt.TUNReceipt = &detailed
+	// An executed trim that only changed the logical read-batch limit or rebuilt the flow map
+	// has zero byte credit. The receipt remains truthful (Executed=true, zero actual bytes) and
+	// the planner decides low-yield/continuation from that actual amount, not from this estimate.
+	return receipt, true
+}
+
+// runDirectorTUNTrim runs on the existing single reclaim executor goroutine under releaseAccess.
+// The owner call is outside t.access; its runtime permit validation and engine safe-boundary
+// claim are the final execution boundary. We record only the owner's terminal receipt.
+func (t *adaptiveTimer) runDirectorTUNTrim(request *reclaimRequest) {
+	action := request.directorAction
+	t.access.Lock()
+	stopped := t.reclaimStopped
+	state := t.state
+	beforeEffectHook := t.memoryDirectorBeforeEffectHook
+	t.access.Unlock()
+	if stopped {
+		return
+	}
+	if state != pressureStateTriggered {
+		t.memoryDirectorNotExecuted(request, "pressure state left Triggered before the TUN trim")
+		return
+	}
+	if t.memoryDirectorTUNTrimPermit == nil || !request.directorTUNPermitValid {
+		t.memoryDirectorNotExecuted(request, "no authorized TUN trim capability/permit is wired")
+		return
+	}
+	permit := request.directorTUNPermit
+
+	t.access.Lock()
+	pending, hasPending := t.memoryDirector.PendingAction()
+	stillWanted := !t.reclaimStopped && t.state == pressureStateTriggered && hasPending &&
+		pending.ActionID == action.ActionID && pending.Generation == action.Generation
+	if stillWanted {
+		t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
+			At:             t.clockNow(),
+			Event:          "started",
+			ActionID:       action.ActionID,
+			CandidateID:    action.CandidateID,
+			Generation:     action.Generation,
+			Reason:         action.Reason,
+			RequestedBytes: action.EstimateBytes,
+			TargetBytes:    action.TargetBytes,
+			BudgetVersion:  action.BudgetVersion,
+		})
+	}
+	t.access.Unlock()
+	if !stillWanted {
+		return
+	}
+	if beforeEffectHook != nil {
+		beforeEffectHook()
+	}
+	// The hook is a test seam for the authority race: lower pressure, revoke/replace the
+	// published permit, or replace the TUN owner before the owner call. The owner's own lock is
+	// still the final boundary; this scheduler check cannot replace it.
+	t.access.Lock()
+	pending, hasPending = t.memoryDirector.PendingAction()
+	stillWanted = !t.reclaimStopped && t.state == pressureStateTriggered && hasPending &&
+		pending.ActionID == action.ActionID && pending.Generation == action.Generation
+	if !stillWanted {
+		t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
+			At:          t.clockNow(),
+			Event:       "pre-effect-revoked",
+			ActionID:    action.ActionID,
+			CandidateID: action.CandidateID,
+			Generation:  action.Generation,
+			Outcome:     MemoryDirectorOutcomeCancelled,
+			Reason:      "pending TUN action or pressure state was revoked before the owner call",
+		})
+	}
+	t.access.Unlock()
+	if !stillWanted {
+		return
+	}
+	if request.directorTUNPermitReady != nil {
+		// poll closes this after publishing/revoking the grant outside t.access. Until then the
+		// owner has never seen the permit; waiting here removes a scheduler-dependent false
+		// "permission-revoked" receipt on the ordinary action-selected path.
+		<-request.directorTUNPermitReady
+	}
+
+	result := t.memoryDirectorTUNTrimPermit(permit.PermissionVersion, permit)
+	receipt, fresh := memoryDirectorTUNReceipt(action, permit, result)
+	now := t.clockNow()
+
+	t.access.Lock()
+	t.memoryDirectorReceipts = append(t.memoryDirectorReceipts, receipt)
+	outcome := MemoryDirectorOutcomeNotExecuted
+	if fresh && receipt.Executed {
+		switch {
+		case receipt.ActualReleasedBytes > 0:
+			outcome = MemoryDirectorOutcomePartial
+		default:
+			outcome = MemoryDirectorOutcomeLowYield
+		}
+	}
+	t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
+		At:          now,
+		Event:       "completed",
+		ActionID:    action.ActionID,
+		CandidateID: action.CandidateID,
+		Generation:  action.Generation,
+		Outcome:     outcome,
+		Reason: fmt.Sprintf("TUN trim owner executed=%t reason=%s actionID=%d releasedLogicalBytes=%d pagesKnown=false",
+			result.Receipt.Executed, result.Receipt.Reason, result.Receipt.ActionID, receipt.ActualReleasedBytes),
+		RequestedBytes:      action.EstimateBytes,
+		TargetBytes:         action.TargetBytes,
+		ActualReleasedBytes: receipt.ActualReleasedBytes,
+		BudgetVersion:       action.BudgetVersion,
+		TUNReceipt:          receipt.TUNReceipt,
+	})
+	if fresh && receipt.Executed && receipt.ActualReleasedBytes > 0 {
+		until := now.Add(defaultIdleCooldown)
+		if until.After(t.memoryDirectorIdleCooldown) {
+			t.memoryDirectorIdleCooldown = until
+		}
+	}
+	if t.timer != nil {
+		t.timer.Reset(t.minInterval)
+	}
+	t.access.Unlock()
+}

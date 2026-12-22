@@ -68,6 +68,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/resourceguard"
 )
 
@@ -149,6 +150,11 @@ const (
 	// byte target through adapter.MemoryCacheTrimmer.TrimMemoryCache. It is permitted only
 	// at Critical (a sustained Triggered phase); the owner still reports the real evictions.
 	MemoryDirectorKindDNSCacheTrim MemoryDirectorCandidateKind = "dns-memory-cache-trim"
+	// MemoryDirectorKindTUNPoolTrim is permission-gated idle read-slot/slab trim through the
+	// optional tun.TUNMemoryControl. It is a distinct stronger holder operation (engine safe
+	// boundary, scheduler permit, one-shot action), so like DNS it is permitted only at Critical;
+	// it never retires live flows or changes the legacy pool-trim permission row.
+	MemoryDirectorKindTUNPoolTrim MemoryDirectorCandidateKind = "tun-pool-trim"
 )
 
 // MemoryDirectorPermission is one row of the explicit level -> allowed-kind table.
@@ -172,6 +178,7 @@ var memoryDirectorPermissionTable = [...]MemoryDirectorPermission{
 	{Kind: MemoryDirectorKindRetireCarrier, MinimumLevel: resourceguard.LevelCritical},
 	{Kind: MemoryDirectorKindNetworkReset, MinimumLevel: resourceguard.LevelCritical},
 	{Kind: MemoryDirectorKindDNSCacheTrim, MinimumLevel: resourceguard.LevelCritical},
+	{Kind: MemoryDirectorKindTUNPoolTrim, MinimumLevel: resourceguard.LevelCritical},
 }
 
 // MemoryDirectorMinimumLevel returns the minimum level of a known kind. Unknown kinds are
@@ -266,6 +273,9 @@ type MemoryDirectorReceipt struct {
 	PagesReturnedKnown  bool
 	PagesReturnedBytes  uint64
 	WaitKind            MemoryDirectorWaitKind
+	// TUNReceipt is the complete owner receipt for a TUN idle-capacity action (logical read
+	// slots/handed buffers/cached slabs; PagesReturnedKnown stays false). Nil for other kinds.
+	TUNReceipt *adapter.TUNMemoryTrimReceipt
 	// Replicate marks a re-delivered/duplicate receipt. It is ignored without closing or
 	// crediting anything, even if it matches the pending action.
 	Replicate bool

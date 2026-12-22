@@ -631,8 +631,33 @@ func (s *Service) startTimer() error {
 				timer.memoryDirectorFlowRetirePermit = permitReclaimer.RetireFlowWithPermit
 			}
 		}
+		// M08/M09 TUN holder: discover the concrete production Inbound dynamically on every poll.
+		// The InboundManager may exist before any tun.Inbound is built; Box reload can replace it.
+		// Only an available adapter.TUNMemoryOwnerProvider participates; other stacks simply have
+		// no candidate, without a test-side fake or a fabricated zero-byte offer.
+		tunBinding := newTUNMemoryDirectorBinding(func() adapter.TUNMemoryOwner {
+			inboundManager := service.FromContext[adapter.InboundManager](s.ctx)
+			if inboundManager == nil {
+				return nil
+			}
+			for _, inbound := range inboundManager.Inbounds() {
+				provider, isProvider := inbound.(adapter.TUNMemoryOwnerProvider)
+				if !isProvider {
+					continue
+				}
+				owner := provider.TUNMemoryOwner()
+				if owner != nil && owner.TUNMemoryObservation().Available {
+					return owner
+				}
+			}
+			return nil
+		})
+		timer.memoryDirectorTUNObservation = tunBinding.Observation
+		timer.memoryDirectorTUNPublishPermit = tunBinding.Publish
+		timer.memoryDirectorTUNRevokePermit = tunBinding.Revoke
+		timer.memoryDirectorTUNTrimPermit = tunBinding.Trim
 	}
-	if s.recorder != nil && (timer.memoryDirectorDNSTrim != nil || timer.memoryDirectorFlowObservations != nil) {
+	if s.recorder != nil && (timer.memoryDirectorDNSTrim != nil || timer.memoryDirectorFlowObservations != nil || timer.memoryDirectorTUNObservation != nil) {
 		// Additive metadata key; reclaimActionRecord and its existing consumers are untouched.
 		s.recorder.SetExtraMetadata("memoryDirector", timer.memoryDirectorMetadata)
 	}
@@ -656,6 +681,9 @@ func (s *Service) stopTimer() {
 		}
 		if timer.memoryDirectorFlowRevokePermit != nil {
 			timer.memoryDirectorFlowRevokePermit()
+		}
+		if timer.memoryDirectorTUNRevokePermit != nil {
+			timer.memoryDirectorTUNRevokePermit()
 		}
 	}
 	if s.authority != nil {
