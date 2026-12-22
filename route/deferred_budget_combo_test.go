@@ -205,3 +205,123 @@ func TestTrimIdlePoolsDuringInFlightSweepRerunsForEndpointExpansion(t *testing.T
 	require.Greater(t, first.observations.Load(), int32(1),
 		"the follow-up sweep must observe the endpoint that expanded after the first snapshot")
 }
+
+type overlappingWalkManager struct {
+	*adapteroutbound.Manager
+	begins      atomic.Int32
+	secondBegin chan struct{}
+}
+
+func (m *overlappingWalkManager) BeginIdleWalk() {
+	m.Manager.BeginIdleWalk()
+	if m.begins.Add(1) == 2 {
+		close(m.secondBegin)
+	}
+}
+
+// Two timer walks overlap while a sweep is blocked. Walk A finishes first; its boundary
+// request must not be swallowed just because walk B's batch is still open. Otherwise the
+// expanded endpoint after the in-flight snapshot is never seen (and B is debounced).
+func TestTrimIdlePoolsOverlappingWalksDoesNotSwallowEarlierBoundary(t *testing.T) {
+	first := &deferredBudgetEndpoint{tag: "overlap-first"}
+	second := &deferredBudgetEndpoint{tag: "overlap-second"}
+	second.expanded.Store(true)
+	manager, ctx := newRealDeferredBudget(t, []adapter.Endpoint{first, second})
+	policy := adapteroutbound.DefaultDeferredReclaimPolicy()
+	policy.MaxExpanded = 1
+	policy.MaxBytes = 0
+	policy.MaxExpandedPerUnit = nil
+	policy.MinInterval = time.Minute
+	manager.SetDeferredReclaimPolicy(policy)
+
+	enteredSweep := make(chan struct{})
+	leaveSweep := make(chan struct{})
+	var sweepOnce sync.Once
+	second.onObserve = func() { sweepOnce.Do(func() { close(enteredSweep); <-leaveSweep }) }
+	wrap := &overlappingWalkManager{Manager: manager, secondBegin: make(chan struct{})}
+
+	enteredA := make(chan struct{})
+	leaveA := make(chan struct{})
+	enteredB := make(chan struct{})
+	leaveB := make(chan struct{})
+	var trimCalls atomic.Int32
+	network := &NetworkManager{
+		router: &deferredWalkRouter{onTrim: func() {
+			if trimCalls.Add(1) == 1 {
+				close(enteredA)
+				<-leaveA
+			} else {
+				close(enteredB)
+				<-leaveB
+			}
+		}},
+		outbound: wrap,
+		ctx:      ctx,
+	}
+
+	manager.RequestDeferredReclaim(ctx, adapteroutbound.ReclaimCauseIdleWalk)
+	<-enteredSweep
+	first.expanded.Store(true)
+	doneA := make(chan struct{})
+	go func() { network.TrimIdlePools(ctx); close(doneA) }()
+	<-enteredA
+	doneB := make(chan struct{})
+	go func() { network.TrimIdlePools(ctx); close(doneB) }()
+	<-wrap.secondBegin
+	close(leaveA)
+	<-doneA
+	<-enteredB
+	close(leaveSweep)
+	time.Sleep(100 * time.Millisecond)
+	close(leaveB)
+	<-doneB
+
+	require.Eventually(t, func() bool {
+		return first.evictions.Load()+second.evictions.Load() > 0
+	}, 2*time.Second, time.Millisecond,
+		"a boundary request from the earlier completed walk must survive the later overlapping batch")
+}
+
+// The deep-idle Box boundary uses ReclaimCauseIdleWalk while a timer walk's batch is open.
+// It is an independent completion request, not per-object fan-out, so it must keep the rerun.
+func TestTrimIdlePoolsDeepIdleBoundarySurvivesOpenBatch(t *testing.T) {
+	first := &deferredBudgetEndpoint{tag: "deep-first"}
+	second := &deferredBudgetEndpoint{tag: "deep-second"}
+	second.expanded.Store(true)
+	manager, ctx := newRealDeferredBudget(t, []adapter.Endpoint{first, second})
+	policy := adapteroutbound.DefaultDeferredReclaimPolicy()
+	policy.MaxExpanded = 1
+	policy.MaxBytes = 0
+	policy.MaxExpandedPerUnit = nil
+	policy.MinInterval = time.Minute
+	manager.SetDeferredReclaimPolicy(policy)
+
+	enteredSweep := make(chan struct{})
+	leaveSweep := make(chan struct{})
+	var sweepOnce sync.Once
+	second.onObserve = func() { sweepOnce.Do(func() { close(enteredSweep); <-leaveSweep }) }
+	enteredWalk := make(chan struct{})
+	leaveWalk := make(chan struct{})
+	network := &NetworkManager{
+		router:   &deferredWalkRouter{onTrim: func() { close(enteredWalk); <-leaveWalk }},
+		outbound: manager,
+		ctx:      ctx,
+	}
+
+	manager.RequestDeferredReclaim(ctx, adapteroutbound.ReclaimCauseIdleWalk)
+	<-enteredSweep
+	first.expanded.Store(true)
+	done := make(chan struct{})
+	go func() { network.TrimIdlePools(ctx); close(done) }()
+	<-enteredWalk
+	// Same manager/context/cause as Box.requestDeferredReclaimAfterIdleWalk.
+	manager.RequestDeferredReclaim(ctx, adapteroutbound.ReclaimCauseIdleWalk)
+	close(leaveSweep)
+
+	require.Eventually(t, func() bool {
+		return first.evictions.Load()+second.evictions.Load() > 0
+	}, 2*time.Second, time.Millisecond,
+		"an independent completed-walk boundary must survive an open timer batch")
+	close(leaveWalk)
+	<-done
+}

@@ -68,6 +68,13 @@ const (
 	ReclaimCauseBudget
 	// ReclaimCauseExplicit: a caller asked for a sweep.
 	ReclaimCauseExplicit
+	// ReclaimCauseIdleWalkReport is the per-object fan-out that LazyOutbound.NotifyIdleWalk
+	// sends while a walk passes through the namespace. It is distinct from the completed
+	// walk boundary request (ReclaimCauseIdleWalk): only this fan-out is coalesced by
+	// BeginIdleWalk/EndIdleWalk. A boundary request from another, concurrently finishing
+	// walk (timer or Box.deep-idle) is an independent trigger and must never be swallowed
+	// by a batch owned by a different walk.
+	ReclaimCauseIdleWalkReport
 )
 
 func (c ReclaimCause) String() string {
@@ -78,6 +85,8 @@ func (c ReclaimCause) String() string {
 		return "budget"
 	case ReclaimCauseExplicit:
 		return "explicit"
+	case ReclaimCauseIdleWalkReport:
+		return "idle-walk-report"
 	default:
 		return "unknown"
 	}
@@ -540,13 +549,19 @@ func (m *Manager) NoteExpansionReleased() {
 // above its budget until some unrelated event walked again.
 //
 // IDLE-WALK fan-out inside one managed walk is collapsed by BeginIdleWalk/EndIdleWalk below: the
-// per-object NotifyIdleWalk calls that the walk reaches are dropped while its body is open, and the
-// single request the walk boundary sends after EndIdleWalk is the trigger. A boundary request that
-// arrives while a sweep is already in flight still takes the normal rerun path (like a demand or
-// explicit request): a heavy endpoint can become Expanded after that sweep's snapshot and does not
-// call NoteExpansionPublished, so dropping its walk's boundary request would leave it over budget
-// until a later walk clears MinInterval. The two mechanisms are different: batching removes
-// same-walk duplicate calls, rerun preserves coverage for changes the snapshot could not see.
+// per-object NotifyIdleWalk calls use ReclaimCauseIdleWalkReport and are dropped while the walk body
+// is open; the single boundary request the walk sends after EndIdleWalk uses ReclaimCauseIdleWalk
+// and is the trigger. The two causes are deliberately different: idleWalkBatches is manager-wide,
+// so suppressing by cause=IdleWalk alone would also swallow a completed walk's boundary request
+// while a different walk is still open (overlapping timer walks, or Box.deep-idle during a timer
+// walk). Boundary requests are never batched.
+//
+// A boundary request that arrives while a sweep is already in flight still takes the normal rerun
+// path (like a demand or explicit request): a heavy endpoint can become Expanded after that
+// sweep's snapshot and does not call NoteExpansionPublished, so dropping its walk's boundary
+// request would leave it over budget until a later walk clears MinInterval. The two mechanisms
+// are different: batching removes same-walk per-object fan-out, rerun preserves coverage for
+// changes the snapshot could not see.
 //
 // BeginIdleWalk and EndIdleWalk are exported for the route package's walk boundary. They are only
 // markers around an existing walk, do not sweep, start no goroutine and do nothing when the manager
@@ -583,10 +598,12 @@ func (m *Manager) RequestDeferredReclaim(ctx context.Context, cause ReclaimCause
 		state.access.Unlock()
 		return
 	}
-	if cause == ReclaimCauseIdleWalk && state.idleWalkBatches > 0 {
-		// A per-object report from the walk whose body is open. The walk boundary sends
-		// the one request after EndIdleWalk; individual notifications must not each start
-		// or follow-up a sweep (and in particular must not bypass MinInterval).
+	if cause == ReclaimCauseIdleWalkReport && state.idleWalkBatches > 0 {
+		// A per-object report from a walk whose body is open. The walk boundary sends
+		// the one IdleWalk request after EndIdleWalk; individual notifications must not
+		// each start or follow-up a sweep (and in particular must not bypass MinInterval).
+		// A boundary request from another already-completed walk is a different cause and
+		// is never discarded here.
 		state.access.Unlock()
 		return
 	}
@@ -596,7 +613,8 @@ func (m *Manager) RequestDeferredReclaim(ctx context.Context, cause ReclaimCause
 		state.access.Unlock()
 		return
 	}
-	if cause == ReclaimCauseIdleWalk && !state.lastSweep.IsZero() && time.Since(state.lastSweep) < state.policy.MinInterval {
+	if (cause == ReclaimCauseIdleWalk || cause == ReclaimCauseIdleWalkReport) &&
+		!state.lastSweep.IsZero() && time.Since(state.lastSweep) < state.policy.MinInterval {
 		state.access.Unlock()
 		return
 	}

@@ -1024,7 +1024,11 @@ func (lz *LazyOutbound[T]) NotifyIdleWalk() {
 	owner := lz.owner
 	lz.access.Unlock()
 	if owner != nil {
-		owner.RequestDeferredReclaim(lz.baseContext, ReclaimCauseIdleWalk)
+		// This is one object's fan-out during the walk, not the walk's completion
+		// boundary. The distinct cause lets the manager coalesce it with the other
+		// per-object reports of the same open walk without dropping the boundary
+		// request of a different, overlapping walk.
+		owner.RequestDeferredReclaim(lz.baseContext, ReclaimCauseIdleWalkReport)
 	}
 }
 
