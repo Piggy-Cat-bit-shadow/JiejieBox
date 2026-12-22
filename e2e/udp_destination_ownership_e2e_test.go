@@ -21,11 +21,13 @@ import (
 // a real second Box whose flow tracker observes the destination of the packet connection it was
 // handed: it must be the resolved address, not the user's name.
 //
-// A SOCKS-inbound packet session runs the route-level per-datagram guard, which resolves the name
-// to a literal before the outbound sees the write. The session was opened on a domain and a literal
-// address then reached the same endpoint, so round 3's attribution rule makes the reply numeric
-// (host 127.0.0.1) instead of naming the domain. The pure-name reply reverse mapping is asserted
-// without that guard by the synthetic-ingress tests in udp_ownership_wire_test.go.
+// A SOCKS-inbound packet session runs the route-level per-datagram guard, which authorises the name
+// to a concrete literal before the outbound sees the write. The guard also remembers the
+// app-facing original destination, and route's upload decorator forwards that provenance to the
+// outbound (adapter.PacketOriginalDestinationWriter). The authorised IP stays the wire target,
+// while a single-domain flow keeps its domain reply attribution. Only a literal the CLIENT itself
+// sends to that endpoint conflicts with the name and falls back to the numeric source (see
+// TestUDPOwnershipMixedDomainAndLiteralThroughTheGuard below).
 
 const udpOwnershipExitConfig = `{
   "log": {"level": "%s"},
@@ -126,6 +128,12 @@ func (c *ownedSocksUDPConn) Write(payload []byte) (int, error) {
 	return len(payload), nil
 }
 
+// writeTo frames one datagram for a specific destination on the same association.
+func (c *ownedSocksUDPConn) writeTo(destination M.Socksaddr, payload []byte) (int, error) {
+	c.destination = destination
+	return c.Write(payload)
+}
+
 func (c *ownedSocksUDPConn) Read() (payload []byte, atyp byte, host string, port uint16, err error) {
 	framed := make([]byte, 65535)
 	n, err := c.conn.Read(framed)
@@ -189,12 +197,8 @@ func TestUDPDestinationDNSOwnershipReachesTheExitAsAnAddress(t *testing.T) {
 	got, atyp, host, port, err := client.Read()
 	require.NoError(t, err, "the UDP datagram through the ownership chain must return")
 	require.Equal(t, payload, got)
-	// The device's route-level per-datagram guard resolves the name to the literal before the
-	// outbound sees the datagram. The session was opened on a domain and a literal address was
-	// then written to the same endpoint, so the endpoint is ambiguous and the reply must be the
-	// numeric source (atyp=%d). The pure-name reply reverse mapping is covered without the guard
-	// by TestUDPOwnershipNativeWireBeforeAnyExitDNS's synthetic ingress.
-	require.Equal(t, "127.0.0.1", host, "a shared name+literal endpoint must reply numerically (atyp=%d)", atyp)
+	require.Equal(t, "owned-e2e.test", host,
+		"the guard-authorised literal carries the original-domain provenance; the reply must be the name (atyp=%d)", atyp)
 	require.EqualValues(t, echoPort, port)
 
 	flows := exit.tracker.waitForFlows(t, 1, 10*time.Second)
@@ -215,8 +219,8 @@ func TestUDPDestinationDNSOwnershipReachesTheExitAsAnAddress(t *testing.T) {
 }
 
 // Same stand with the device's SOCKS outbound in UoT v2 non-connect mode: the exit must still be
-// asked for the resolved address in EVERY tunnelled frame. As with the native row, the route guard
-// writes the resolved literal, so the shared endpoint replies with its numeric source.
+// asked for the resolved address in EVERY tunnelled frame, while the guard provenance keeps the
+// single-domain reply attributed to the name.
 func TestUoTDestinationDNSOwnershipReachesTheExitAsAnAddress(t *testing.T) {
 	echo := startUDPEchoServer(t, "udp", "127.0.0.1:0")
 	echoPort := uint16(echo.conn.LocalAddr().(*net.UDPAddr).Port)
@@ -235,7 +239,7 @@ func TestUoTDestinationDNSOwnershipReachesTheExitAsAnAddress(t *testing.T) {
 	got, _, host, port, err := client.Read()
 	require.NoError(t, err, "the UoT datagram through the ownership chain must return")
 	require.Equal(t, payload, got)
-	require.Equal(t, "127.0.0.1", host)
+	require.Equal(t, "owned-e2e.test", host)
 	require.EqualValues(t, echoPort, port)
 
 	flows := exit.tracker.waitForFlows(t, 1, 10*time.Second)
@@ -250,6 +254,49 @@ func TestUoTDestinationDNSOwnershipReachesTheExitAsAnAddress(t *testing.T) {
 	deviceFlows := device.tracker.waitForFlows(t, 1, 10*time.Second)
 	require.NotEmpty(t, deviceFlows)
 	require.Equal(t, fmt.Sprintf("owned-e2e.test:%d", echoPort), deviceFlows[0].Destination)
+}
+
+// TestUDPOwnershipMixedDomainAndLiteralThroughTheGuard contrasts the two owners on the real Box:
+// the guard's own literalization of a domain keeps the name (previous two tests), but a literal
+// the CLIENT actually sends to the same endpoint conflicts with it and replies numerically.
+func TestUDPOwnershipMixedDomainAndLiteralThroughTheGuard(t *testing.T) {
+	echo := startUDPEchoServer(t, "udp", "127.0.0.1:0")
+	echoPort := uint16(echo.conn.LocalAddr().(*net.UDPAddr).Port)
+	domain := M.ParseSocksaddrHostPort("owned-e2e.test", echoPort)
+	literal := M.SocksaddrFrom(netip.MustParseAddr("127.0.0.1"), echoPort)
+
+	for _, testCase := range []struct {
+		name  string
+		extra string
+	}{
+		{"native", ""},
+		{"uot", `, "udp_over_tcp": {"enabled": true, "version": 2}`},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			exitPort := freePort(t)
+			devicePort := freePort(t)
+			_ = startChain(t, fmt.Sprintf(udpOwnershipExitConfig, chainLogLevel, exitPort))
+			_ = startChain(t, fmt.Sprintf(udpOwnershipDeviceConfig, chainLogLevel, devicePort, exitPort, true, testCase.extra))
+			client := dialSocksUDPTo(t, fmt.Sprintf("127.0.0.1:%d", devicePort), domain)
+			require.NoError(t, client.conn.SetDeadline(time.Now().Add(15*time.Second)))
+
+			_, err := client.Write([]byte("via-domain"))
+			require.NoError(t, err)
+			got, _, host, _, err := client.Read()
+			require.NoError(t, err)
+			require.Equal(t, "via-domain", string(got))
+			require.Equal(t, "owned-e2e.test", host,
+				"a single domain through the guard is not a literal-owner conflict")
+
+			_, err = client.writeTo(literal, []byte("via-literal"))
+			require.NoError(t, err)
+			got, _, host, _, err = client.Read()
+			require.NoError(t, err)
+			require.Equal(t, "via-literal", string(got))
+			require.Equal(t, "127.0.0.1", host,
+				"a literal the client itself sent to the same endpoint conflicts with the domain attribution")
+		})
+	}
 }
 
 // FakeIP + ownership on a packet flow: the app addresses the synthetic placeholder; the router

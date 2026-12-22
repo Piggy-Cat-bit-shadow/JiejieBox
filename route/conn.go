@@ -1066,13 +1066,22 @@ func (m *ConnectionManager) NewPacketConnection(ctx context.Context, this N.Dial
 		idleTimer = newFlowIdleTimer(conn, udpTimeout)
 	}
 	destination := bufio.NewPacketConn(remotePacketConn)
+	uploadDestination := N.PacketWriter(destination)
+	if originalSource, providesOriginal := common.Cast[adapter.PacketOriginalDestinationReader](conn); providesOriginal {
+		// The per-datagram guard returned an authorised concrete address and remembers the
+		// destination the application actually named. Hand both to an attribution-aware writer so
+		// the authorised literal is not mistaken for a literal the client itself sent. The wire
+		// destination passed to WritePacket stays the authorised address. The reader can sit under
+		// tracker/FakeIP wrappers, hence the Upstream-aware Cast rather than a direct assertion.
+		uploadDestination = newOriginalDestinationPacketWriter(destination, originalSource.LastReadOriginalDestination)
+	}
 	var done atomic.Bool
-	uploadPacketWriter, uploadPacketFlow := m.uploadPacketGate(destination, metadata.TrafficClass)
+	uploadPacketWriter, uploadPacketFlow := m.uploadPacketGate(uploadDestination, metadata.TrafficClass)
 	// The far side of this flow, which is the connection a transition would have to decide about.
 	// Nil when the dial did not go through this manager's dialer, in which case there is nothing to
 	// record and the copy behaves exactly as before.
 	activity := managedConnStateOf(remoteConn)
-	m.launchPacketConnectionCopy(ctx, conn, destination, false, &done, onClose, uploadPacketWriter, uploadPacketFlow, activity, idleTimer)
+	m.launchPacketConnectionCopy(ctx, conn, uploadDestination, false, &done, onClose, uploadPacketWriter, uploadPacketFlow, activity, idleTimer)
 	m.launchPacketConnectionCopy(ctx, destination, conn, true, &done, onClose, nil, nil, activity, idleTimer)
 }
 

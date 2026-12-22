@@ -585,6 +585,51 @@ func TestOwnedNativePacketMixedAttributionThroughWritePacketAndBatch(t *testing.
 	})
 }
 
+// TestOwnedNativePacketGuardProvenanceKeepsTheName is the deterministic layer test for the route
+// guard's provenance: the wire destination is the authorised literal, the original the guard
+// remembered is the domain, and the literal->domain pair is NOT a literal the client sent. The
+// reply therefore keeps the name. A literal the client actually sends afterwards still conflicts.
+func TestOwnedNativePacketGuardProvenanceKeepsTheName(t *testing.T) {
+	ip := netip.MustParseAddr("203.0.113.67")
+	domain := M.ParseSocksaddr("guarded.example:53")
+	literal := M.SocksaddrFrom(ip, 53)
+	h := newUDPOwnershipHarness(t, true, false)
+	setOwnershipLookupAnswers(h, map[string][]netip.Addr{domain.Fqdn: {ip}})
+	conn, err := h.outbound.ListenPacket(context.Background(), literal)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	attributed, isAttributed := conn.(adapter.PacketOriginalDestinationWriter)
+	require.True(t, isAttributed, "the owned packet connection must expose the guard provenance entry point")
+	buffer := buf.NewSize(len("guarded"))
+	_, _ = buffer.WriteString("guarded")
+	require.NoError(t, attributed.WritePacketWithOriginal(buffer, literal, domain))
+	got := h.relay.awaitDatagram(t)
+	require.Equal(t, ip.String(), got.host, "the authorised literal stays the wire destination")
+	require.Equal(t, uint16(53), got.port)
+	require.Equal(t, "guarded", string(got.payload))
+	require.Empty(t, h.lookups, "the provenance path must not resolve the original again")
+	require.Zero(t, buffer.Cap(), "the write consumed the buffer")
+
+	h.relay.sendReply(t, got.from, literal, []byte("reply"))
+	reply := make([]byte, 64)
+	n, from, err := conn.ReadFrom(reply)
+	require.NoError(t, err)
+	require.Equal(t, "reply", string(reply[:n]))
+	require.Equal(t, domain.String(), M.SocksaddrFromNet(from).String(),
+		"a guard-authorised literal carrying domain provenance must not conflict with that domain")
+
+	// A literal the CLIENT itself sends to the same endpoint is still a conflicting owner.
+	_, err = conn.WriteTo([]byte("client-literal"), literal.NetAddr())
+	require.NoError(t, err)
+	got = h.relay.awaitDatagram(t)
+	h.relay.sendReply(t, got.from, literal, []byte("reply-after-literal"))
+	n, from, err = conn.ReadFrom(reply)
+	require.NoError(t, err)
+	require.Equal(t, "reply-after-literal", string(reply[:n]))
+	require.Equal(t, literal.String(), M.SocksaddrFromNet(from).String())
+}
+
 // TestOwnedNativePacketRepeatedSingleDomainStillUsesName is the positive control for the conflict
 // rule: the same name written repeatedly is not a conflict, and neither is a different endpoint
 // (TestOwnedNativePacketMapsEveryDestinationAndItsReplies already covers that).

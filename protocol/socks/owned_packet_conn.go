@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing/common/buf"
 	"github.com/sagernet/sing/common/bufio"
 	E "github.com/sagernet/sing/common/exceptions"
@@ -238,6 +239,21 @@ func (c *ownedDestinationPacketConn) WritePacket(buffer *buf.Buffer, destination
 	return c.NetPacketConn.WritePacket(buffer, mapped)
 }
 
+// WritePacketWithOriginal is the provenance-aware WritePacket form used by the route layer's
+// per-datagram packet guard. The guard has already authorised `destination` (the wire address,
+// which must not be resolved again) and remembers `original`, the destination the application
+// actually named. Record reply attribution for original; the literal the guard produced is not a
+// literal the client sent, so it must not conflict with the name it came from.
+func (c *ownedDestinationPacketConn) WritePacketWithOriginal(buffer *buf.Buffer, destination M.Socksaddr, original M.Socksaddr) error {
+	if !destination.IsIP() || !original.IsValid() {
+		// No usable provenance: fall back to the ordinary write semantics (this also covers a
+		// destination that still needs the ownership mapping).
+		return c.WritePacket(buffer, destination)
+	}
+	c.recordReturn(destination, original)
+	return c.NetPacketConn.WritePacket(buffer, destination)
+}
+
 // ownedDestinationPacketBatchWriter preserves the optional batch fast path. Every destination in a
 // batch is transformed before the batch is handed on. A destination that cannot be resolved keeps
 // the same per-datagram failure contract as the single-packet path: the packets before it are sent
@@ -455,12 +471,13 @@ func (c *ownedDestinationPacketConn) Close() error {
 }
 
 var (
-	_ net.PacketConn                        = (*ownedDestinationPacketConn)(nil)
-	_ N.NetPacketConn                       = (*ownedDestinationPacketConn)(nil)
-	_ N.PacketBatchWriter                   = (*ownedDestinationPacketConn)(nil)
-	_ N.PacketBatchWriteCreator             = (*ownedDestinationPacketConn)(nil)
-	_ N.PacketReadWaitCreator               = (*ownedDestinationPacketConn)(nil)
-	_ N.PacketBatchReadWaitCreator          = (*ownedDestinationPacketConn)(nil)
-	_ N.ConnectedPacketBatchReadWaitCreator = (*ownedDestinationPacketConn)(nil)
-	_ N.PacketOffloadCreator                = (*ownedDestinationPacketConn)(nil)
+	_ net.PacketConn                          = (*ownedDestinationPacketConn)(nil)
+	_ N.NetPacketConn                         = (*ownedDestinationPacketConn)(nil)
+	_ N.PacketBatchWriter                     = (*ownedDestinationPacketConn)(nil)
+	_ N.PacketBatchWriteCreator               = (*ownedDestinationPacketConn)(nil)
+	_ N.PacketReadWaitCreator                 = (*ownedDestinationPacketConn)(nil)
+	_ N.PacketBatchReadWaitCreator            = (*ownedDestinationPacketConn)(nil)
+	_ N.ConnectedPacketBatchReadWaitCreator   = (*ownedDestinationPacketConn)(nil)
+	_ N.PacketOffloadCreator                  = (*ownedDestinationPacketConn)(nil)
+	_ adapter.PacketOriginalDestinationWriter = (*ownedDestinationPacketConn)(nil)
 )
