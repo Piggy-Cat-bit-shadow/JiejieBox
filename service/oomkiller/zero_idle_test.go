@@ -328,6 +328,17 @@ func TestZeroIdleUnknownActivityDoesNotArm(t *testing.T) {
 	require.False(t, f.adaptiveTimer.zeroIdleActive)
 }
 
+func TestZeroIdleMissingConnectionCountDoesNotArm(t *testing.T) {
+	f := newZeroIdleFixture(t, 26)
+	f.adaptiveTimer.connections = nil
+
+	f.poll()
+	f.advance(2 * defaultZeroIdleSustain)
+	f.poll()
+	require.Zero(t, f.actions(), "a missing count is unknown, not zero connections")
+	require.False(t, f.adaptiveTimer.zeroIdleActive)
+}
+
 func TestZeroIdlePendingFlowPostponesEvaluation(t *testing.T) {
 	f := newZeroIdleFixture(t, 26)
 	f.conns.busy.Store(true)
