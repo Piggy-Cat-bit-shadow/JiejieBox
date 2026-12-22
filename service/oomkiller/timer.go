@@ -160,6 +160,10 @@ type reclaimRequest struct {
 	reason        string
 	rateTriggered bool
 	reportOnly    bool
+	// authorityShedCover is set by the authority-mode poll on a successfully submitted non-report-
+	// only crisis whose Critical edge armed the Guard's one-edge crisis cover. The executor reports
+	// whether this request actually reached the network reset after releasing the shared claim.
+	authorityShedCover bool
 	// zeroIdleEpisode is the zeroIdleSince token of the sustained-empty episode this
 	// request belongs to; zero for requests not bound to an empty episode. A thorough or
 	// quiet request revalidates this token (and zeroIdleActivitySeq) at execution and at
@@ -548,6 +552,15 @@ type adaptiveTimer struct {
 	// equal to poll order, so a delayed older poll cannot publish a stale level over a newer one.
 	// Installed only by startTimer and nil in bare timer fixtures.
 	publishPressure func(sample memorySample, state pressureState)
+	// beginCrisisShedCover/finishCrisisShedCover are the authority-mode Service wiring for the
+	// Critical-edge shed arbitration. Poll arms the Guard's one-edge cover before publishing the
+	// Critical snapshot; runReclaim finishes it after releasing the shared claim with whether the
+	// crisis actually reached its network reset. nil for legacy guards and bare timer fixtures.
+	beginCrisisShedCover  func()
+	finishCrisisShedCover func(covered bool)
+	// beforeCrisisClaimHook is a test-only pause point called at the start of runReclaim for a
+	// crisis request, before the shared claim is acquired. Nil in production.
+	beforeCrisisClaimHook func()
 	// publishCriticalPressure, when set by startTimer in authority mode, is the one publication
 	// entry for the reclaim/crisis path that marks the process Critical without a poll sample
 	// (releaseMemoryCollecting). It runs under t.access at the same boundary as publishPressure,
@@ -905,6 +918,16 @@ func (t *adaptiveTimer) poll() {
 		}
 	}
 	state := t.state
+	// Authority-mode Critical-edge arbitration (M1): if this poll is about to submit a normal
+	// (non-report-only) crisis, arm the Guard's one-edge cover BEFORE the Critical snapshot is
+	// published. Guard.Advance can then consume it only for this edge and skip its separate
+	// runShed, because the crisis's NetworkManager.ReleaseMemory reset covers the same idle-owner
+	// hooks. The cover is later finished with whether the executor actually reached that reset.
+	crisisShedCoverArmed := false
+	if triggered && !t.killerDisabled && !t.crisisInFlight && !t.reclaimStopped && t.beginCrisisShedCover != nil {
+		t.beginCrisisShedCover()
+		crisisShedCoverArmed = true
+	}
 	// Publish while the lifecycle lock is still held. This is the write that used to land after
 	// stop() had already published None; doing it here makes "the last published state of a stopped
 	// instance" a statement the lock guarantees rather than one the scheduler happens to preserve.
@@ -922,8 +945,12 @@ func (t *adaptiveTimer) poll() {
 		// branch below intentionally does not consume the ordinary one-shot.
 		zeroDue = t.zeroIdleOpportunityLocked(sample, connections, activity, activityBusy)
 	}
+	crisisSubmitted := false
 	if triggered {
-		t.submitCrisisLocked(sample, connections, rateTriggered)
+		crisisSubmitted = t.submitCrisisLocked(sample, connections, rateTriggered)
+		if crisisSubmitted && crisisShedCoverArmed && t.pendingReclaim != nil {
+			t.pendingReclaim.authorityShedCover = true
+		}
 	} else {
 		// The idle opportunity is computed even when an explicit pass is armed: it records the
 		// baselines of this sample, so the same drop cannot be seen a second time by the next poll
@@ -961,6 +988,14 @@ func (t *adaptiveTimer) poll() {
 	t.access.Unlock()
 	defer t.pressureCallbacks.Done()
 
+	if crisisShedCoverArmed && !crisisSubmitted {
+		// Defensive: the eligibility checks above mirror submitCrisisLocked's own early-return
+		// conditions while holding t.access, so this is not expected. If it ever happens, record
+		// a non-covered outcome; the Guard will run its hooks on the Critical transition.
+		if finish := t.finishCrisisShedCover; finish != nil {
+			finish(false)
+		}
+	}
 	if hook := t.afterPressurePublished; hook != nil {
 		hook()
 	}
@@ -1854,6 +1889,9 @@ func (t *adaptiveTimer) claimReclaimPass(kind reclaimKind) (func(), bool) {
 }
 
 func (t *adaptiveTimer) runReclaim(request *reclaimRequest) {
+	if request.kind == reclaimCrisis && t.beforeCrisisClaimHook != nil {
+		t.beforeCrisisClaimHook()
+	}
 	release, claimed := t.claimReclaimPass(request.kind)
 	if !claimed {
 		if request.kind == reclaimDirector {
@@ -1872,7 +1910,19 @@ func (t *adaptiveTimer) runReclaim(request *reclaimRequest) {
 		}
 		return
 	}
-	defer release()
+	crisisCoverPending := request.kind == reclaimCrisis && request.authorityShedCover
+	coveredShed := false
+	completed := false
+	defer func() {
+		// Release the shared claim first: FinishAuthorityCrisisCoverage may need to run the
+		// Guard's skipped hooks with runShed's normal TryClaim, which must find the claim free.
+		release()
+		if crisisCoverPending && completed {
+			if finish := t.finishCrisisShedCover; finish != nil {
+				finish(coveredShed)
+			}
+		}
+	}()
 	// A cancellation can race the claim handoff: stop() sets reclaimStopped under access before it
 	// closes reclaimStop. Once the claim is ours, this lock orders "start the destructive pass"
 	// against "stop the instance"; if stop went first, no owner is touched and the claim is returned
@@ -1883,6 +1933,7 @@ func (t *adaptiveTimer) runReclaim(request *reclaimRequest) {
 	if stopped {
 		return
 	}
+	completed = true
 	switch request.kind {
 	case reclaimIdle:
 		t.runIdleReclaim(request)
@@ -1895,7 +1946,7 @@ func (t *adaptiveTimer) runReclaim(request *reclaimRequest) {
 	case reclaimPressure:
 		t.runPressureReclaim()
 	case reclaimCrisis:
-		t.runCrisisReclaim(request)
+		coveredShed = t.runCrisisReclaim(request)
 	case reclaimDirector:
 		t.runDirectorReclaim(request)
 	case reclaimDirectorRestore:
@@ -2558,7 +2609,7 @@ func (t *adaptiveTimer) runPressureReclaim() {
 // has no reset to cover the runtime layer, so it performs exactly one collection: when a
 // continuation is owed, this pass skips its own collection and the completion's runtime layer
 // collects once AFTER the pool walk (see the report-only branch below).
-func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) {
+func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) (coveredShed bool) {
 	t.releaseAccess.Lock()
 	defer t.releaseAccess.Unlock()
 
@@ -2571,7 +2622,7 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) {
 		// The revocation cancels the reset and nothing else. The layers the explicit pass handed
 		// over are still owed, and this is the executor slot they were waiting for.
 		t.resumePostCloseContinuationLocked()
-		return
+		return false
 	}
 
 	// The log says what HAPPENS, not what is being evaluated. It used to be emitted here, before
@@ -2629,10 +2680,14 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) {
 				}
 			}
 		}
-		return
+		return false
 	} else {
 		t.logCrisisDecision(request, current, ", resetting network")
 		t.releaseNetworkMemory(context.Background())
+		// The aggressive network reset calls NetworkManager.trimIdleOwners, the same
+		// CloseIdleConnections path as the production shed hooks. This is the coverage the
+		// Guard's one-edge crisis cover promises; report-only and revoked paths return false.
+		coveredShed = true
 	}
 	t.releaseMemoryCollecting(owed == nil)
 	// The destructive reset really ran: ReleaseMemory retired the reusable pools,
@@ -2673,11 +2728,12 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) {
 		// single collection, both inside this executor slot. A stop that lands in between wins:
 		// the completion touches no owner and performs no collection for a lifecycle that ended.
 		t.resumePostCloseContinuation(owed)
-		return
+		return false
 	}
 	// The reset flushed the cache, retired every reusable pool through ReleaseMemory and forced a
 	// GC: the destructive pass covered every layer the interrupted explicit pass still owed.
 	t.discardPostCloseContinuation()
+	return coveredShed
 }
 
 // logCrisisDecision emits the crisis line for the branch that actually ran.
@@ -3111,10 +3167,12 @@ func (t *adaptiveTimer) releaseMemory() {
 // the atom and the BudgetAuthority snapshot cannot be ordered behind each other: inside the lock
 // it stores Critical and publishes Critical (through the Service's shared budget publication
 // helper), then outside the lock it advances the Guard so the gate plan follows the snapshot.
-// Reclaim/crisis already holds the shared ReclaimClaim, so a Guard transition has its shed hooks
-// try-claim and skip (the existing M1 arbitration boundary remains unchanged). Both callers hold
-// releaseAccess, never t.access; releaseAccess -> t.access is the same order runCrisisReclaim
-// already uses, so this adds no new lock inversion.
+// Reclaim/crisis already holds the shared ReclaimClaim, so any Guard transition raised from this
+// path still has runShed's TryClaim skip (unchanged). The poll-submitted crisis Critical edge does
+// not rely on this path for hook arbitration: it arms the one-edge Guard cover before publication
+// and reports the actual reset outcome through FinishAuthorityCrisisCoverage after releasing the
+// claim. Both callers hold releaseAccess, never t.access; releaseAccess -> t.access is the same
+// order runCrisisReclaim already uses, so this adds no new lock inversion.
 //
 // The helper only runs the Guard advance when an authority publication callback exists. Legacy
 // timers keep their pre-existing behavior: atom Critical, no Guard advance from this path.

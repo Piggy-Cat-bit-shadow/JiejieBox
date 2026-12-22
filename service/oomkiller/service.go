@@ -523,6 +523,12 @@ func (s *Service) startTimer() error {
 				}
 				return publishBudget(resourceguard.LevelCritical, false)
 			}
+			// M1: the poll arms this one-edge cover before publishing a Critical snapshot that
+			// submits a normal crisis. The Guard then skips its separate runShed (the crisis
+			// network reset covers idle-owner hooks) and the executor reports the actual reset
+			// outcome after releasing the shared claim.
+			timer.beginCrisisShedCover = guard.BeginAuthorityCrisisCoverage
+			timer.finishCrisisShedCover = guard.FinishAuthorityCrisisCoverage
 		}
 		// Pressure is published by poll; refresh the guard's applied plan after the timer lock is
 		// released (shed hooks must never run under it). The legacy manual-guard tests keep the

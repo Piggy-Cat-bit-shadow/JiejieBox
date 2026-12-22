@@ -207,6 +207,17 @@ type Guard struct {
 
 	shedAccess sync.Mutex
 	shedHooks  []func()
+	// criticalShedMu guards the authority-mode Critical-edge handshake with the timer's crisis
+	// executor. The timer arms a one-edge cover before publishing a Critical snapshot whose crisis
+	// will perform the network reset; advanceAuthority consumes it to skip the separate runShed
+	// (the reset's trimIdleOwners covers the production CloseIdleConnections hooks). The timer then
+	// finishes the cover with whether that reset actually ran; if not, the skipped hooks run after
+	// the claim is released. Legacy NewGuard.apply never reads this state and keeps its old path.
+	criticalShedMu     sync.Mutex
+	crisisShedArmed    bool
+	crisisShedFinished bool
+	crisisShedCovered  bool
+	crisisShedDeferred bool
 	// reclaim is the shared serialisation point between runShed and the other reclaim executor
 	// (the OOM killer's idle/crisis ladder). See ReclaimClaim and Guard.ReclaimClaim.
 	reclaim ReclaimClaim
@@ -391,8 +402,10 @@ func (g *Guard) Advance() Level {
 // early because Version is an applied high-water mark.
 //
 // runShed still uses the existing shared ReclaimClaim/Guard hooks (only on non-Critical ->
-// Critical); unifying that synchronous shed with the timer's own same-Critical pass is the next
-// arbitration step and is deliberately not changed in this batch.
+// Critical). For a Critical edge whose timer crisis has armed one-edge coverage through
+// BeginAuthorityCrisisCoverage, runShed is skipped: that crisis's network reset covers the same
+// idle-owner hooks, and FinishAuthorityCrisisCoverage runs the skipped hooks if the reset is
+// revoked. Legacy NewGuard.apply is unchanged.
 func (g *Guard) advanceAuthority() Level {
 	snapshot := g.authority.Snapshot()
 	level := snapshot.Level
@@ -424,7 +437,9 @@ func (g *Guard) advanceAuthority() Level {
 	g.applied.Store(uint32(level))
 	g.access.Unlock()
 	if level == LevelCritical && previous != LevelCritical {
-		g.runShed()
+		if !g.takeAuthorityCrisisShedCover() {
+			g.runShed()
+		}
 	}
 	return level
 }
@@ -621,6 +636,81 @@ func (g *Guard) runShed() {
 	g.shedAccess.Unlock()
 	for _, hook := range hooks {
 		hook()
+	}
+}
+
+// BeginAuthorityCrisisCoverage arms the one-edge handshake for an authority-mode Critical edge
+// whose timer crisis is about to be published. The Service calls this while it holds timer.access,
+// before the Critical snapshot becomes visible, and only for a successfully submitted
+// non-report-only crisis. The executor's NetworkManager.ReleaseMemory (trimIdleOwners) calls the
+// same CloseIdleConnections hooks the production RegisterShed wiring installs, so that crisis
+// owns the edge's idle-owner reclaim and advanceAuthority must skip its separate runShed.
+//
+// This state is authority-mode only. Legacy NewGuard.apply never consumes it.
+func (g *Guard) BeginAuthorityCrisisCoverage() {
+	if g == nil || g.authority == nil {
+		return
+	}
+	g.criticalShedMu.Lock()
+	g.crisisShedArmed = true
+	g.crisisShedFinished = false
+	g.crisisShedCovered = false
+	g.crisisShedDeferred = false
+	g.criticalShedMu.Unlock()
+}
+
+// takeAuthorityCrisisShedCover is called by advanceAuthority on a non-Critical -> Critical
+// transition, after g.access is released. It consumes the armed cover once:
+//   - no cover: the caller runs runShed as before;
+//   - cover without an outcome yet: hooks are deferred (true) until FinishAuthorityCrisisCoverage;
+//   - finished, covered: hooks are skipped permanently (true);
+//   - finished, not covered: hooks are owed now (false), e.g. a revoked crisis.
+func (g *Guard) takeAuthorityCrisisShedCover() bool {
+	g.criticalShedMu.Lock()
+	defer g.criticalShedMu.Unlock()
+	if !g.crisisShedArmed {
+		return false
+	}
+	g.crisisShedArmed = false
+	if !g.crisisShedFinished {
+		g.crisisShedDeferred = true
+		return true
+	}
+	covered := g.crisisShedCovered
+	g.crisisShedFinished = false
+	g.crisisShedCovered = false
+	return covered
+}
+
+// FinishAuthorityCrisisCoverage reports whether the crisis that owns the armed Critical edge
+// actually reached its network reset (covered=true). It is called by the reclaim executor only
+// after it has released the shared ReclaimClaim, so a deferred runShed can acquire that claim.
+// If the guard has not yet applied the Critical transition, the outcome is stored for its later
+// transition. If it already skipped its hooks, a non-covered outcome runs them now; a covered
+// outcome leaves them skipped exactly once. Report-only crises are never armed and do not call
+// this method.
+func (g *Guard) FinishAuthorityCrisisCoverage(covered bool) {
+	if g == nil || g.authority == nil {
+		return
+	}
+	runHooks := false
+	g.criticalShedMu.Lock()
+	switch {
+	case g.crisisShedArmed && !g.crisisShedFinished:
+		g.crisisShedFinished = true
+		g.crisisShedCovered = covered
+	case g.crisisShedDeferred:
+		g.crisisShedDeferred = false
+		g.crisisShedFinished = false
+		g.crisisShedCovered = false
+		runHooks = !covered
+	default:
+		g.criticalShedMu.Unlock()
+		return
+	}
+	g.criticalShedMu.Unlock()
+	if runHooks {
+		g.runShed()
 	}
 }
 
