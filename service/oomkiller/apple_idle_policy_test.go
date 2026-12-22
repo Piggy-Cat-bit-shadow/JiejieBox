@@ -34,9 +34,13 @@ func TestNetworkExtensionFootprintLadderBoundaries(t *testing.T) {
 		{"exactly armed", pressureStateNormal, 30 * mib, pressureStateArmed},
 		{"one byte below trigger", pressureStateNormal, 40*mib - 1, pressureStateArmed},
 		{"exactly trigger", pressureStateNormal, 40 * mib, pressureStateTriggered},
-		{"triggered holds at 39 MiB", pressureStateTriggered, 39 * mib, pressureStateTriggered},
-		{"triggered holds at armed", pressureStateTriggered, 30 * mib, pressureStateTriggered},
-		{"triggered exits one byte below armed", pressureStateTriggered, 30*mib - 1, pressureStateNormal},
+		{"triggered holds above the exit line", pressureStateTriggered, 39 * mib, pressureStateTriggered},
+		{"triggered holds exactly at the 35 MiB exit line", pressureStateTriggered, 35 * mib, pressureStateTriggered},
+		{"triggered exits one byte below the exit line to armed", pressureStateTriggered, 35*mib - 1, pressureStateArmed},
+		{"triggered is armed at 31 MiB after cheap cleanup", pressureStateTriggered, 31 * mib, pressureStateArmed},
+		{"triggered is armed at the 30 MiB warning line", pressureStateTriggered, 30 * mib, pressureStateArmed},
+		{"triggered exits below the armed line", pressureStateTriggered, 30*mib - 1, pressureStateNormal},
+		{"armed retriggers at 40 MiB", pressureStateArmed, 40 * mib, pressureStateTriggered},
 		{"armed falls below resume", pressureStateArmed, 23*mib - 1, pressureStateNormal},
 	}
 	for _, tc := range cases {
@@ -54,6 +58,12 @@ func TestNetworkExtensionFootprintLadderBoundaries(t *testing.T) {
 		timer.state = timer.nextState(memorySample{usage: 30 * mib})
 		require.Equal(t, pressureStateArmed, timer.state)
 	}
+
+	// The 35 MiB exit is independent of the 30 MiB Warning line: it preserves the
+	// old 5 MiB hysteresis width below the 40 MiB trigger.
+	require.Equal(t, uint64(35*1024*1024), uint64(networkExtensionCrisisExitThreshold))
+	require.Less(t, timer.limitThresholds.armed, uint64(networkExtensionCrisisExitThreshold))
+	require.Less(t, uint64(networkExtensionCrisisExitThreshold), timer.limitThresholds.trigger)
 }
 
 func TestNetworkExtensionTimerGetsTheExplicitLadder(t *testing.T) {

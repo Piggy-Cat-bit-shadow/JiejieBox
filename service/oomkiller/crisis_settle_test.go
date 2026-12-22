@@ -22,8 +22,8 @@ package oomkiller
 //
 //   - a measured reading that has not yet fallen right after a collection is NOT evidence
 //     that the layers failed: the pass looks again inside a bounded window, and a settled
-//     reading below the armed line revokes the reset;
-//   - a settled reading still at or above the armed line keeps it (the window is a settle
+//     reading below the crisis-exit line revokes the reset;
+//   - a settled reading still at or above the crisis-exit line keeps it (the window is a settle
 //     delay, not a retry loop that can revoke on a stale number);
 //   - an unmeasured settled reading keeps it too: a lost measurement is still not evidence
 //     of recovery, the same rule the entry check and the poll's state machine already apply.
@@ -80,16 +80,16 @@ func newLaggingLedgerFixture(t *testing.T, usageMiB uint64, settled func() memor
 	return fixture
 }
 
-// The measured layers returned the process under the armed line; only the platform's
+// The measured layers returned the process under the crisis-exit line; only the platform's
 // accounting is late. The reset must be revoked by the settled reading instead of being
 // decided by the stale one.
 func TestCrisisRevokesWhenThePlatformLedgerSettlesAfterTheCollection(t *testing.T) {
-	fixture := newLaggingLedgerFixture(t, 46, func() memorySample { return idleSample(38) })
+	fixture := newLaggingLedgerFixture(t, 46, func() memorySample { return idleSample(34) })
 
 	fixture.runCrisis(t)
 
 	require.Zero(t, fixture.resets.Load(),
-		"the cheap layers freed 8 MiB; a footprint ledger that lags the collection must not "+
+		"the cheap layers freed 12 MiB to below the 35 MiB crisis-exit line; a footprint ledger that lags the collection must not "+
 			"be read as 'the layers failed' and cost every live flow")
 	require.Equal(t, int32(1), fixture.cacheTrims.Load(), "the cheap layer runs exactly once")
 	require.Equal(t, int32(1), fixture.collections.Load(), "one collection, not one per reading")
@@ -101,13 +101,13 @@ func TestCrisisRevokesWhenThePlatformLedgerSettlesAfterTheCollection(t *testing.
 	require.Equal(t, "runtime (reset skipped, settled)", record.Stage,
 		"the record must say the revocation depended on the settled look, not on the immediate reading")
 	require.Equal(t, uint64(46)*1024*1024, record.BeforeBytes)
-	require.Equal(t, uint64(38)*1024*1024, record.AfterBytes,
+	require.Equal(t, uint64(34)*1024*1024, record.AfterBytes,
 		"the recorded pair must be the settled measurement, not the stale one")
-	require.Equal(t, uint64(8)*1024*1024, record.GainBytes)
+	require.Equal(t, uint64(12)*1024*1024, record.GainBytes)
 }
 
 // The settle delay is a second look, not a retry loop: once the window has passed, a
-// footprint still at or above the armed line keeps the destructive reset, and the reset's
+// footprint still at or above the crisis-exit line keeps the destructive reset, and the reset's
 // own collection still follows the cheap phase's one.
 func TestCrisisKeepsTheResetWhenTheSettledLedgerIsStillAtTheArmedLine(t *testing.T) {
 	fixture := newLaggingLedgerFixture(t, 46, func() memorySample { return idleSample(46) })
@@ -122,7 +122,7 @@ func TestCrisisKeepsTheResetWhenTheSettledLedgerIsStillAtTheArmedLine(t *testing
 }
 
 // The settle path inherits the "only a MEASUREMENT may revoke" rule: a settled read that
-// failed is not a reading below the armed line.
+// failed is not a reading below the crisis-exit line.
 func TestCrisisDoesNotRevokeOnAnUnmeasuredSettledReading(t *testing.T) {
 	fixture := newLaggingLedgerFixture(t, 46, func() memorySample {
 		return memorySample{usage: 38 * 1024 * 1024, footprintUnavailable: true}

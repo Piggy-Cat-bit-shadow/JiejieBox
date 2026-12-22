@@ -6,7 +6,7 @@ package oomkiller
 //
 // A measured footprint above the trigger no longer goes straight to the destructive reset.
 // The crisis first runs the layer that owns no socket (L1) and one forced collection, then
-// RE-MEASURES, and only a measured reading still at or above the armed line keeps the
+// RE-MEASURES, and only a measured reading still at or above the crisis-exit line keeps the
 // reset. The rule is the one runCrisisReclaim already applied at its entry point: only a
 // measurement may revoke a reset. Nothing here is a prediction, a time budget or a layer
 // return value.
@@ -82,14 +82,14 @@ func TestCrisisSkipsTheResetWhenTheCheapLayersRecover(t *testing.T) {
 	// L1 drops the footprint by 8 MiB; the collection makes that visible.
 	fixture.adaptiveTimer.trimCaches = func(context.Context) int {
 		fixture.cacheTrims.Add(1)
-		fixture.usage.Store(38 * 1024 * 1024)
+		fixture.usage.Store(34 * 1024 * 1024)
 		return 12
 	}
 
 	fixture.runCrisis(t)
 
 	require.Zero(t, fixture.resets.Load(),
-		"38 MiB is below the 40 MiB armed line: the reset must be revoked by the measurement")
+		"34 MiB is below the explicit 35 MiB crisis-exit line: the reset must be revoked by the measurement")
 	require.Equal(t, int32(1), fixture.cacheTrims.Load(), "the cheap layer runs exactly once")
 	require.Equal(t, int32(1), fixture.collections.Load(), "one collection makes the trim measurable")
 	require.Zero(t, fixture.poolTrims.Load(),
@@ -102,8 +102,8 @@ func TestCrisisSkipsTheResetWhenTheCheapLayersRecover(t *testing.T) {
 		"the decision is the crisis', not an idle inference")
 	require.Equal(t, "runtime (reset skipped)", record.Stage)
 	require.Equal(t, uint64(46)*1024*1024, record.BeforeBytes)
-	require.Equal(t, uint64(38)*1024*1024, record.AfterBytes)
-	require.Equal(t, uint64(8)*1024*1024, record.GainBytes,
+	require.Equal(t, uint64(34)*1024*1024, record.AfterBytes)
+	require.Equal(t, uint64(12)*1024*1024, record.GainBytes,
 		"the recorded gain must be the measured one")
 }
 
@@ -208,7 +208,7 @@ func TestRevokedCheapPhaseKeepsTheOwedPoolWalk(t *testing.T) {
 	fixture := newCrisisCheapFixture(t, 46)
 	fixture.adaptiveTimer.trimCaches = func(context.Context) int {
 		fixture.cacheTrims.Add(1)
-		fixture.usage.Store(38 * 1024 * 1024)
+		fixture.usage.Store(34 * 1024 * 1024)
 		return 4
 	}
 	// The explicit pass already ran L1 and stopped at the layer boundary: pools and the
@@ -239,7 +239,7 @@ func TestRevokedCheapPhaseCoversAnOwedRuntimeLayerOnly(t *testing.T) {
 	fixture := newCrisisCheapFixture(t, 46)
 	fixture.adaptiveTimer.trimCaches = func(context.Context) int {
 		fixture.cacheTrims.Add(1)
-		fixture.usage.Store(38 * 1024 * 1024)
+		fixture.usage.Store(34 * 1024 * 1024)
 		return 4
 	}
 	fixture.adaptiveTimer.postCloseResume = &postCloseContinuation{
@@ -268,7 +268,7 @@ func TestCheapPhaseRevokeRecordMarksAnUnmeasuredBaseline(t *testing.T) {
 		if calls <= 2 { // entry re-sample and the cheap phase's baseline
 			return memorySample{usage: 46 * 1024 * 1024, footprintUnavailable: true}
 		}
-		return idleSample(38)
+		return idleSample(34)
 	}
 	fixture.adaptiveTimer.trimCaches = func(context.Context) int {
 		fixture.cacheTrims.Add(1)

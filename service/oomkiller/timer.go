@@ -2377,17 +2377,19 @@ func (t *adaptiveTimer) runPressureReclaim() {
 // A crisis request can wait behind an in-flight idle pass. That pass may have released exactly the
 // memory the crisis was called for - the trigger was observed before the trim completed, not after
 // it. Resetting the network then would terminate healthy paths for a footprint that is already back
-// below the armed line: the most expensive possible answer to a problem that no longer exists.
+// below the crisis exit line: the most expensive possible answer to a problem that no longer exists.
 //
-// The re-check is deliberately against the armed line, not the trigger: the state machine keeps
-// Triggered until armed, and a rate-predicted reset is allowed to act while the footprint is still
-// below the trigger. Report-only mode has no network reset to skip and is left on its own path.
+// The re-check is deliberately against the crisis exit line, not the trigger: the state machine
+// keeps Triggered above that line, and a rate-predicted reset is allowed to act while the footprint
+// is still below the trigger. For iOS NE the exit line is the explicit 35 MiB chosen for this
+// ladder; other policies keep their armed-derived line. Report-only mode has no network reset to
+// skip and is left on its own path.
 //
 // # Only a MEASUREMENT may revoke the reset
 //
 // The same rule the poll's state machine applies to an unmeasurable footprint applies here: a lost
 // measurement is not evidence of recovery. A failed re-sample cannot prove the footprint fell below
-// the armed line, so the trigger that WAS measured stands. Treating the failure value (0) as "below
+// the crisis exit line, so the trigger that WAS measured stands. Treating the failure value (0) as "below
 // every threshold" would let a broken platform read silently cancel the one action the measured
 // state asked for - and, before this pass, the interrupted explicit pass would then lose its
 // remaining layers to a revocation that never happened.
@@ -2408,8 +2410,8 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) {
 	current := t.readSample()
 	currentReading := sampleReading(current)
 	t.logCrisisRecheck("entry", current)
-	if !request.reportOnly && currentReading.measured && !t.atOrAboveArmed(current) {
-		t.logger.Trace("crisis reset skipped, footprint fell below the armed line: ",
+	if !request.reportOnly && currentReading.measured && !t.atOrAboveCrisisExit(current) {
+		t.logger.Trace("crisis reset skipped, footprint fell below the crisis exit line: ",
 			byteformats.FormatMemoryBytes(current.usage), t.logDetails(current))
 		// The revocation cancels the reset and nothing else. The layers the explicit pass handed
 		// over are still owed, and this is the executor slot they were waiting for.
@@ -2544,10 +2546,10 @@ func (t *adaptiveTimer) logCrisisDecision(request *reclaimRequest, current memor
 // and only then drop the layers that own no socket and collect. But the reset is the most
 // destructive action this process can take - it retires every transport and every
 // reusable pool, and every stream on the device is torn down - and at the moment it runs
-// the process has usually crossed the armed line, not the budget: with the canonical
-// policy that is 40 MiB of a 50 MiB budget (this used to read 45 MiB, which is the TRIGGER -
-// budget less one margin - while the armed line this pass decides against is budget less two
-// margins; see computeLimitThresholds). On a device whose answer caches alone are budgeted to
+// the process has usually crossed the crisis trigger, not the budget: 40 MiB of the canonical
+// 50 MiB budget for iOS NE. The old 45 MiB ladder derived other lines from computeLimitThresholds;
+// this ladder has an explicit 30 MiB armed line and a separate 35 MiB crisis exit line. On a
+// device whose answer caches alone are budgeted to
 // 1-8 MiB (dns/cache_budget.go) and whose idle pools hold another measure, the cheap layers
 // can be enough on their own, and the reset then killed every flow for a problem it did not
 // have to solve.
@@ -2557,7 +2559,7 @@ func (t *adaptiveTimer) logCrisisDecision(request *reclaimRequest, current memor
 // rule is the one this function already applied at its entry point: ONLY A MEASUREMENT may
 // revoke a reset. Nothing here trusts a prediction, a layer's return value or a timing
 // argument; the pass re-reads the footprint after the layers ran, and only a measured
-// reading below the armed line cancels the destructive half.
+// reading below the crisis exit line cancels the destructive half.
 //
 // # Why it is bounded
 //
@@ -2616,12 +2618,12 @@ func (t *adaptiveTimer) crisisCheapPhaseRevokes(request *reclaimRequest) bool {
 	afterReading := sampleReading(after)
 	t.logCrisisRecheck("collection", after)
 	settled := false
-	if afterReading.measured && t.atOrAboveArmed(after) && after.usage < t.memoryLimit {
+	if afterReading.measured && t.atOrAboveCrisisExit(after) && after.usage < t.memoryLimit {
 		// The immediate reading is valid, still on the wrong side of the armed line and below the
 		// budget: the collection just returned, and the platform's ledger may simply not have
 		// caught up with it yet. One bounded look decides that; every other outcome - no reading,
 		// still high, lifecycle ended - keeps the original crisis decision.
-		t.logger.Trace("crisis cheap phase: immediate re-sample still at or above the armed line (",
+		t.logger.Trace("crisis cheap phase: immediate re-sample still at or above the crisis exit line (",
 			byteformats.FormatMemoryBytes(after.usage), "), taking the one bounded settle look")
 		if settledSample, settledOK := t.resampleAfterCollectionSettles(); settledOK {
 			after = settledSample
@@ -2630,7 +2632,7 @@ func (t *adaptiveTimer) crisisCheapPhaseRevokes(request *reclaimRequest) bool {
 			t.logCrisisRecheck("settled", after)
 		}
 	}
-	if !afterReading.measured || t.atOrAboveArmed(after) {
+	if !afterReading.measured || t.atOrAboveCrisisExit(after) {
 		t.logger.Trace("crisis cheap phase: not enough to revoke the reset (stage=",
 			layeredStage(layers, ""), ", settled=", settled, "), before ",
 			byteformats.FormatMemoryBytes(before.usage), " -> after ",
@@ -2871,6 +2873,20 @@ func (t *adaptiveTimer) atOrAboveArmed(sample memorySample) bool {
 	}
 }
 
+// atOrAboveCrisisExit is the line that keeps a Triggered instance in crisis and decides
+// whether the crisis cheap phase revokes the pending network reset. For the iOS
+// NetworkExtension it is the user-chosen explicit 35 MiB (5 MiB hysteresis below the
+// 40 MiB trigger). The 30 MiB armed line still controls the Warning/admission tier; it is
+// deliberately NOT the crisis exit line (after a cheap cleanup 40 -> 31 MiB the network
+// reset is revoked and the state is Armed, not still Triggered/Critical). Every other
+// policy keeps its armed-derived line unchanged.
+func (t *adaptiveTimer) atOrAboveCrisisExit(sample memorySample) bool {
+	if t.policyMode == policyModeNetworkExtension {
+		return sample.usage >= networkExtensionCrisisExitThreshold
+	}
+	return t.atOrAboveArmed(sample)
+}
+
 // readRuntimeReclaimableBytes reports free Go heap spans that a GC/scavenge can return to the OS.
 //
 // It is evidence for L3 below the armed line. It is not a promise: the runtime may choose to keep
@@ -2982,6 +2998,18 @@ func (t *adaptiveTimer) nextState(sample memorySample) pressureState {
 		// when the process had lost sight of its own memory. See unmeasuredPressureState.
 		if sample.footprintUnavailable {
 			return unmeasuredPressureState(t.state)
+		}
+		if t.policyMode == policyModeNetworkExtension && t.state == pressureStateTriggered {
+			// The iOS NE ladder has an explicit crisis exit / reset-revocation line (35 MiB)
+			// separate from the 30 MiB Warning line: at 31-34 MiB the state falls to Armed
+			// (Warning) rather than staying at the most restrictive Critical admission shape.
+			if t.atOrAboveCrisisExit(sample) {
+				return pressureStateTriggered
+			}
+			if sample.usage >= t.limitThresholds.armed {
+				return pressureStateArmed
+			}
+			return pressureStateNormal
 		}
 		return nextPressureState(t.state,
 			sample.usage >= t.limitThresholds.trigger,

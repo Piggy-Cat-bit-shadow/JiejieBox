@@ -73,6 +73,14 @@ const (
 	networkExtensionResumeThreshold  = 23 * 1024 * 1024
 	networkExtensionArmedThreshold   = 30 * 1024 * 1024
 	networkExtensionTriggerThreshold = 40 * 1024 * 1024
+	// networkExtensionCrisisExitThreshold is the user-chosen independent crisis
+	// exit / cheap-phase reset-revocation line. It keeps the old 5 MiB hysteresis
+	// width below the 40 MiB trigger: a Triggered state survives at 35 MiB and
+	// above, drops to armed (warning) between 30 and <35, and returns to normal
+	// below 30. It is separate from the 30 MiB armed line: armed only controls the
+	// warning/admission tier and must not keep the most restrictive crisis
+	// admission shape active after a cheap cleanup already brought 40 -> 31 MiB.
+	networkExtensionCrisisExitThreshold = 35 * 1024 * 1024
 )
 
 // networkExtensionPolicy is the single source of truth for the iOS NetworkExtension
