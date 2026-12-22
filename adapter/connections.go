@@ -57,6 +57,12 @@ type ConnectionHistoryReleaser interface {
 // It is an activity signal, not a connection count or a traffic counter. The value only
 // has to strictly change for a new inbound stream or packet flow; consumers compare it
 // for change and must not derive a rate from it.
+//
+// ConnectionActivityBusy reports that the manager is still establishing a new inbound
+// flow, or that a copy owner it started has not returned yet. It lets a sustained-empty
+// evaluation refuse to call the process empty while a dial is pending even though Count()
+// is zero (a dialling flow is only added to the tracked list after it is established).
 type ConnectionActivityCounter interface {
 	ConnectionActivitySequence() uint64
+	ConnectionActivityBusy() bool
 }

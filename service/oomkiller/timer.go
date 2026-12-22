@@ -319,6 +319,9 @@ type adaptiveTimer struct {
 	// from a sampled count that cannot see a connection that opened and closed between
 	// two polls.
 	connectionActivity func() uint64
+	// connectionActivityBusy reports a flow still establishing or a copy owner not yet
+	// returned. It is part of the same optional capability as connectionActivity.
+	connectionActivityBusy func() bool
 	// The sustained-empty (zero-connection) idle episode (JJB-IOS-IDLE-01).
 	//
 	// A zero-connection episode starts when the sampled count is zero, or again when the
@@ -550,6 +553,7 @@ func newAdaptiveTimer(logger log.ContextLogger, network adapter.NetworkManager, 
 	// completely (unknown is not zero) instead of inferring continuity from sampled counts.
 	if activityCounter, isCounter := connections.(adapter.ConnectionActivityCounter); isCounter {
 		t.connectionActivity = activityCounter.ConnectionActivitySequence
+		t.connectionActivityBusy = activityCounter.ConnectionActivityBusy
 	}
 	// The cache layer is an optional capability: a manager that cannot answer it simply has no L1,
 	// and the idle pass starts at the pool layer. The assertion is done once here rather than on
@@ -729,10 +733,12 @@ func (t *adaptiveTimer) poll() {
 	if t.connections != nil {
 		connections = t.connections.Count()
 	}
-	zeroIdleEligible := t.policyMode == policyModeNetworkExtension && t.connections != nil && t.connectionActivity != nil
+	zeroIdleEligible := t.policyMode == policyModeNetworkExtension && t.connections != nil && t.connectionActivity != nil && t.connectionActivityBusy != nil
 	var activity uint64
+	var activityBusy bool
 	if zeroIdleEligible {
 		activity = t.connectionActivity()
+		activityBusy = t.connectionActivityBusy()
 	}
 
 	t.access.Lock()
@@ -825,7 +831,7 @@ func (t *adaptiveTimer) poll() {
 		// Always advance the zero-episode latch, including on a poll whose pressure state is
 		// triggered: new business during a crisis still starts a fresh episode, and the crisis
 		// branch below intentionally does not consume the ordinary one-shot.
-		zeroDue = t.zeroIdleOpportunityLocked(sample, connections, activity)
+		zeroDue = t.zeroIdleOpportunityLocked(sample, connections, activity, activityBusy)
 	}
 	if triggered {
 		t.submitCrisisLocked(sample, connections, rateTriggered)
@@ -1112,7 +1118,9 @@ func (t *adaptiveTimer) submitIdleLocked(sample memorySample, connections int) b
 // The sequence-change check is what covers a light session that opened and closed between
 // two polls: the count sampled at both ends is zero, but the activity changed, so the
 // previous episode ends and this sample starts a fresh one. A non-zero count is active
-// business and also closes the episode. Nothing else re-arms the latch: cooldown expiry,
+// business and also closes the episode; activityBusy does the same while a new flow is
+// still being established or a copy owner has not yet returned, which is the pending
+// request check a sampled Count() alone cannot make. Nothing else re-arms the latch: cooldown expiry,
 // goroutine noise, a footprint drop, threshold oscillation, or screen state.
 //
 // Until the delay has elapsed this returns false (the sample precedes the deadline). Once
@@ -1120,7 +1128,7 @@ func (t *adaptiveTimer) submitIdleLocked(sample memorySample, connections int) b
 // later existing polls may observe a crossing; no new timer or poll cadence is created.
 // The caller still has to win the single executor in submitZeroIdleLocked; only a
 // successful submission consumes the episode.
-func (t *adaptiveTimer) zeroIdleOpportunityLocked(sample memorySample, connections int, activity uint64) bool {
+func (t *adaptiveTimer) zeroIdleOpportunityLocked(sample memorySample, connections int, activity uint64, activityBusy bool) bool {
 	if t.policyMode != policyModeNetworkExtension || t.connectionActivity == nil {
 		return false
 	}
@@ -1129,7 +1137,7 @@ func (t *adaptiveTimer) zeroIdleOpportunityLocked(sample memorySample, connectio
 	t.zeroIdleActivitySeq = activity
 	t.zeroIdleActivitySeen = true
 
-	if connections > 0 {
+	if connections > 0 || activityBusy {
 		t.zeroIdleActive = false
 		t.zeroIdleConsumed = false
 		t.zeroIdleSince = time.Time{}

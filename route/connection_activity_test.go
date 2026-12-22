@@ -16,6 +16,7 @@ import (
 func TestConnectionActivitySequenceCountsNewInboundFlows(t *testing.T) {
 	manager, _ := newHealthManager(t)
 	require.Zero(t, manager.ConnectionActivitySequence())
+	require.False(t, manager.ConnectionActivityBusy())
 
 	inbound, peer := net.Pipe()
 	t.Cleanup(func() { _ = peer.Close() })
@@ -27,6 +28,7 @@ func TestConnectionActivitySequenceCountsNewInboundFlows(t *testing.T) {
 	}, nil)
 	require.Equal(t, uint64(1), manager.ConnectionActivitySequence(),
 		"a new inbound stream must advance the activity sequence")
+	require.False(t, manager.ConnectionActivityBusy(), "the failed setup has returned")
 
 	manager.NewPacketConnection(context.Background(), admissionRejectingDialer{
 		listenErr: errors.New("test packet refusal"),

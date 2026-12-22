@@ -78,6 +78,10 @@ type ConnectionManager struct {
 	// internal DNS/URLTest traffic, and an internal probe must not look like a new user
 	// session that re-arms the sustained-empty idle latch.
 	connectionActivity atomic.Uint64
+	// pendingNewFlows counts NewConnection/NewPacketConnection calls that have not
+	// finished establishing yet. Count() can be zero while one of these is still
+	// dialling; the idle trigger must not call such a process empty.
+	pendingNewFlows atomic.Int64
 	// sweepAccess guards sweepTimer, sweepBackoff and closed.
 	sweepAccess sync.Mutex
 	sweepTimer  *time.Timer
@@ -249,6 +253,12 @@ func (m *ConnectionManager) Count() int {
 // this manager has accepted for handling. See adapter.ConnectionActivityCounter.
 func (m *ConnectionManager) ConnectionActivitySequence() uint64 {
 	return m.connectionActivity.Load()
+}
+
+// ConnectionActivityBusy reports whether an inbound flow is being established or a copy
+// owner has not returned yet. See adapter.ConnectionActivityCounter.
+func (m *ConnectionManager) ConnectionActivityBusy() bool {
+	return m.pendingNewFlows.Load() > 0 || m.copyActive.Load() > 0
 }
 
 func (m *ConnectionManager) CloseAll() {
@@ -574,6 +584,8 @@ func (m *ConnectionManager) recordSetupFailure(ctx context.Context, metadata ada
 
 func (m *ConnectionManager) NewConnection(ctx context.Context, this N.Dialer, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
 	m.connectionActivity.Add(1)
+	m.pendingNewFlows.Add(1)
+	defer m.pendingNewFlows.Add(-1)
 	ctx = adapter.WithContext(ctx, &metadata)
 	var (
 		remoteConn net.Conn
@@ -903,6 +915,8 @@ const earlyConnectionBufferIncreaseAfter = 1
 
 func (m *ConnectionManager) NewPacketConnection(ctx context.Context, this N.Dialer, conn N.PacketConn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
 	m.connectionActivity.Add(1)
+	m.pendingNewFlows.Add(1)
+	defer m.pendingNewFlows.Add(-1)
 	ctx = adapter.WithContext(ctx, &metadata)
 	var (
 		remotePacketConn   net.PacketConn

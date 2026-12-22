@@ -25,11 +25,14 @@ type zeroIdleConnections struct {
 	adapter.ConnectionManager
 	count atomic.Int64
 	seq   atomic.Uint64
+	busy  atomic.Bool
 }
 
 func (c *zeroIdleConnections) Count() int { return int(c.count.Load()) }
 
 func (c *zeroIdleConnections) ConnectionActivitySequence() uint64 { return c.seq.Load() }
+
+func (c *zeroIdleConnections) ConnectionActivityBusy() bool { return c.busy.Load() }
 
 var _ adapter.ConnectionActivityCounter = (*zeroIdleConnections)(nil)
 
@@ -55,6 +58,7 @@ func newZeroIdleFixture(t *testing.T, usageMiB uint64) *zeroIdleFixture {
 	conns := &zeroIdleConnections{}
 	timer.connections = conns
 	timer.connectionActivity = conns.ConnectionActivitySequence
+	timer.connectionActivityBusy = conns.ConnectionActivityBusy
 	fixture.setUsage(usageMiB)
 	timer.lastUsage = usageMiB * 1024 * 1024
 	timer.lastConnections = 0
@@ -322,6 +326,24 @@ func TestZeroIdleUnknownActivityDoesNotArm(t *testing.T) {
 	f.poll()
 	require.Zero(t, f.actions(), "without an activity counter the timer must not guess from Count()")
 	require.False(t, f.adaptiveTimer.zeroIdleActive)
+}
+
+func TestZeroIdlePendingFlowPostponesEvaluation(t *testing.T) {
+	f := newZeroIdleFixture(t, 26)
+	f.conns.busy.Store(true)
+
+	f.poll()
+	f.advance(defaultZeroIdleSustain)
+	f.poll()
+	f.advance(defaultZeroIdleSustain)
+	f.poll()
+	require.Zero(t, f.actions(), "a pending dial is not an empty process even though Count() is zero")
+
+	f.conns.busy.Store(false)
+	f.poll()
+	f.advance(defaultZeroIdleSustain)
+	f.poll()
+	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
 }
 
 func TestZeroIdleStopBeforeDeadlineLeavesNoCallback(t *testing.T) {
