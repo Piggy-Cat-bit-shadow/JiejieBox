@@ -41,10 +41,10 @@ type reclaimActionRecord struct {
 	// Kind is the executor branch that ran: "idle", "post-close", "pressure" or "crisis".
 	//
 	// "post-close" is the explicit pass the daemon requests after the user closed every connection.
-	// It is a new VALUE of an existing field rather than a new field: the report contract fixes the
-	// shape of this action and of the metadata document, so a new branch is named here instead of
-	// growing the document. A reader that knows only idle/pressure/crisis still sees the action, its
-	// stage and its bytes, and can group by a kind it does not recognise.
+	// It is a VALUE of the existing kind field rather than a new branch counter. A reader that
+	// knows only idle/pressure/crisis still sees the action, its stage and its bytes, and can
+	// group by a kind it does not recognise. The origin of the runtime collection, when one ran,
+	// is the additive optional gc field below.
 	Kind string `json:"kind"`
 	// Stage is the last layer that ACTUALLY ran: "cache", "pools" or "runtime" for a layered pass,
 	// "none" when no layer executed, with "(crisis pending)" when the pass stopped at a layer
@@ -79,6 +79,12 @@ type reclaimActionRecord struct {
 	// request and an asynchronous pass: a merged request set may name several operations, so a
 	// reader must treat this as "one of the operations that asked", not as one-to-one.
 	OperationID string `json:"operationId,omitempty"`
+	// GC names the origin of the forced runtime collection this action ran: "natural" for an
+	// idle/quiet runtime layer, "explicit" for the post-close obligation, "pressure" for the
+	// system notifyPressure reclaim and "crisis" for the measured threshold/rate crisis. It is
+	// empty when this record did not run a forced GC (including a pressure callback that the
+	// no-yield gate turned into cache-only work).
+	GC string `json:"gc,omitempty"`
 }
 
 // reclaimObserver aggregates what the reclaim executor actually did, for one process.
@@ -262,6 +268,9 @@ func (o *reclaimObserver) metadata(now time.Time) any {
 		}
 		if action.OperationID != "" {
 			entry["operationId"] = action.OperationID
+		}
+		if action.GC != "" {
+			entry["gc"] = action.GC
 		}
 		recent = append(recent, entry)
 	}

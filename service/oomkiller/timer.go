@@ -5,6 +5,7 @@ import (
 	"runtime"
 	runtimeDebug "runtime/debug"
 	"runtime/metrics"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -73,6 +74,11 @@ const (
 	// buy another pass for a later unrelated completion.
 	postCloseLateWindow = 30 * time.Second
 )
+
+// pressureGCMaxNoYield bounds consecutive pressure-forced GCs that return less than the idle
+// benefit floor. One is the emergency response; after it the same unchanged high-pressure
+// episode must not force another collection until fresh evidence arrives.
+const pressureGCMaxNoYield = 1
 
 type pressureState uint8
 
@@ -728,6 +734,17 @@ type adaptiveTimer struct {
 	// a timer would turn a process that stays quiet all night into a collector loop.
 	quietReleaseAt           time.Time
 	quietBaselineConnections int
+	// Pressure-forced GC no-yield gate. A forced Go collection is the emergency response only
+	// until its measured footprint outcome says it had nothing to do (less than the ordinary
+	// idle benefit floor). At that point consecutive retries in the same unchanged high-pressure
+	// episode are bounded by pressureGCMaxNoYield. The gate is re-evaluated when the pressure
+	// state changes, a later valid footprint is worse than this watermark, the sample is
+	// unmeasured (no evidence either way), a real collection runs for another obligation, or a
+	// later pressure GC actually pays. These are transient timer fields, not timerState: a new
+	// generation starts its own zero-valued gate and reload never carries a stale suppression.
+	pressureGCNoYield   uint8
+	pressureGCLevel     pressureState
+	pressureGCWatermark uint64
 	// crisisOwed is the crisis-disposition ledger, separate from the effective pressure state.
 	// A system-pressure reclaim may legitimately raise the effective band to Triggered without a
 	// threshold measurement; that tightens admission immediately but does NOT submit a crisis.
@@ -788,6 +805,9 @@ func (t *adaptiveTimer) start(carriedState *timerState) {
 		return
 	}
 	t.crisisOwed = false
+	t.pressureGCNoYield = 0
+	t.pressureGCLevel = pressureStateNormal
+	t.pressureGCWatermark = 0
 	if carriedState != nil {
 		t.timerState = *carriedState
 		t.timer = time.AfterFunc(t.minInterval, t.poll)
@@ -1086,6 +1106,7 @@ func (t *adaptiveTimer) poll() {
 			}
 		}
 	}
+	t.notePressureGCObservationLocked(sample)
 	state := t.state
 	// stateEdge is the ordinary state-machine entry (threshold or rate prediction). It owns the
 	// Guard's one-edge cover. crisisDue additionally honours the separate crisis-disposition debt
@@ -1680,11 +1701,7 @@ func (t *adaptiveTimer) quietOpportunityLocked(sample memorySample, connections 
 			return false
 		}
 	}
-	reclaimable := readRuntimeReclaimableBytes()
-	if t.runtimeReclaimable != nil {
-		reclaimable = t.runtimeReclaimable()
-	}
-	return reclaimable >= defaultIdleBenefitFloor
+	return t.runtimeReclaimableNow() >= defaultIdleBenefitFloor
 }
 
 // submitQuietLocked queues the runtime-only pass, recording the quiet period it belongs to.
@@ -2673,7 +2690,7 @@ func (t *adaptiveTimer) discardPostCloseContinuation() {
 // failure value into a release), it is not classified as low yield and it does not start the cooldown:
 // the same rule the poll's state machine applies to an unmeasurable footprint. The record still says
 // what EXECUTED, because the layers did run; its stage carries "(unmeasured)" so a reader cannot
-// mistake the zero gain for a measured one, and the fixed record shape does not grow a field.
+// mistake the zero gain for a measured one, and no measurement flag is invented for it.
 //
 // cacheEntries is the L1 count for THIS SEGMENT, or -1 when this segment did not run L1. A hit on
 // the cheap layer is charged to the action that ran it and not copied into a later completion:
@@ -2697,6 +2714,15 @@ func (t *adaptiveTimer) finishLayeredReclaim(kind string, before footprintReadin
 	lowYield := false
 	if measured {
 		lowYield = after.bytes+defaultIdleBenefitFloor >= before.bytes
+	}
+	gcOrigin := ""
+	if strings.HasPrefix(stage, reclaimLayerRuntime) {
+		switch kind {
+		case reclaimActionKindIdle:
+			gcOrigin = "natural"
+		case reclaimActionKindPostClose:
+			gcOrigin = "explicit"
+		}
 	}
 	if !measured {
 		stage += " (unmeasured)"
@@ -2726,6 +2752,7 @@ func (t *adaptiveTimer) finishLayeredReclaim(kind string, before footprintReadin
 		CooldownUntil:       cooldownUntil,
 		Mode:                t.policyMode.String(),
 		OperationID:         t.recordOperationID(kind),
+		GC:                  gcOrigin,
 	})
 
 	if kind == reclaimActionKindPostClose {
@@ -2778,6 +2805,11 @@ func (t *adaptiveTimer) notePostCloseCoverageBeforeGC() {
 	if t.reclaimStopped {
 		return
 	}
+	// A real forced collection is about to run. Whether it is the idle/quiet runtime layer, a
+	// crisis reset, the explicit post-close pass, or an allowed pressure retry, this is fresh
+	// evidence for the pressure-only no-yield gate: clear the old strikes before the collection.
+	// The pressure path records its new outcome after this GC returns.
+	t.clearPressureGCGateLocked()
 	if continuation := t.postCloseResume; continuation != nil {
 		for _, party := range continuation.copyBatches {
 			if party != nil && !party.covered && party.batch != nil && party.batch.Remaining() == 0 {
@@ -2806,22 +2838,110 @@ func (t *adaptiveTimer) freeOSMemoryNow() {
 	runtimeDebug.FreeOSMemory()
 }
 
+// clearPressureGCGateLocked gives the pressure-forced GC path a fresh emergency response. It is
+// called only while t.access is held.
+func (t *adaptiveTimer) clearPressureGCGateLocked() {
+	t.pressureGCNoYield = 0
+	t.pressureGCLevel = pressureStateNormal
+	t.pressureGCWatermark = 0
+}
+
+// runtimeReclaimableNow is the optional seam for the runtime's free Go heap spans. The idle L3
+// gate and the pressure retry gate read the same number; nil uses the live runtime metric.
+func (t *adaptiveTimer) runtimeReclaimableNow() uint64 {
+	if t.runtimeReclaimable != nil {
+		return t.runtimeReclaimable()
+	}
+	return readRuntimeReclaimableBytes()
+}
+
+// shouldForcePressureGC is the bounded-retry gate for the SYSTEM-pressure callback. The first
+// pressure forced GC in an episode is always allowed. Once pressureGCMaxNoYield consecutive
+// collections at the same pressure level produced less than the benefit floor, the next callback
+// still flushes the cache and publishes Critical, but does not force another Go collection unless
+// a fresh view says the runtime now has reclaimable pages. Everything else that can reopen the
+// gate is recorded in notePressureGCObservationLocked / the explicit GC paths.
+func (t *adaptiveTimer) shouldForcePressureGC() bool {
+	t.access.Lock()
+	limited := t.pressureGCNoYield >= pressureGCMaxNoYield && t.state == t.pressureGCLevel
+	t.access.Unlock()
+	if !limited {
+		return true
+	}
+	return t.runtimeReclaimableNow() >= defaultIdleBenefitFloor
+}
+
+// notePressureGCObservationLocked re-opens a suppressed pressure-GC gate on new evidence from a
+// poll: leaving the level (down or up), a valid footprint worse than the no-yield watermark, or a
+// missing footprint that makes the old no-yield conclusion unverifiable. It runs under t.access.
+func (t *adaptiveTimer) notePressureGCObservationLocked(sample memorySample) {
+	if t.pressureGCNoYield == 0 {
+		return
+	}
+	if sample.footprintUnavailable || t.state != t.pressureGCLevel {
+		t.clearPressureGCGateLocked()
+		return
+	}
+	if (t.policyMode == policyModeMemoryLimit || t.policyMode == policyModeNetworkExtension) &&
+		sample.usage > t.pressureGCWatermark {
+		t.clearPressureGCGateLocked()
+	}
+}
+
+// notePressureReclaimOutcome records the measured result of one pressure pass. Only a measured
+// pair may declare no yield (the same rule as idle low-yield); an unmeasured pair clears the gate
+// because it cannot support a suppression. A real gain also clears it. A skipped GC (ranGC=false)
+// changes nothing unless the cache flush itself paid. The fields are protected by t.access.
+func (t *adaptiveTimer) notePressureReclaimOutcome(before, after footprintReading, ranGC bool) {
+	gain := droppedBytes(before, after)
+	measured := before.measured && after.measured
+	t.access.Lock()
+	defer t.access.Unlock()
+	if !measured {
+		t.clearPressureGCGateLocked()
+		return
+	}
+	if gain >= defaultIdleBenefitFloor {
+		t.clearPressureGCGateLocked()
+		return
+	}
+	if !ranGC {
+		return
+	}
+	if t.pressureGCNoYield < pressureGCMaxNoYield {
+		t.pressureGCNoYield++
+	}
+	if t.pressureGCNoYield >= pressureGCMaxNoYield {
+		t.pressureGCLevel = t.state
+		t.pressureGCWatermark = max(before.bytes, after.bytes)
+	}
+}
+
 // runPressureReclaim is the Darwin critical pass. It is deliberately not a network reset: the
 // dispatch notification is system-wide and says nothing about whether this process's paths broke.
 func (t *adaptiveTimer) runPressureReclaim() (coverArmed bool) {
 	t.releaseAccess.Lock()
 	defer t.releaseAccess.Unlock()
+	collect := t.shouldForcePressureGC()
 	before := t.readFootprint()
-	coverArmed = t.releaseMemoryCollecting(true)
+	coverArmed = t.releaseMemoryCollecting(collect)
 	after := t.readFootprint()
+	t.notePressureReclaimOutcome(before, after, collect)
+	stage := "cache+gc"
+	gcOrigin := "pressure"
+	if !collect {
+		stage = "cache (gc suppressed: no-yield)"
+		gcOrigin = ""
+	}
 	t.reclaim.record(reclaimActionRecord{
 		Kind:        reclaimActionKindPressure,
-		Stage:       measuredStage("cache+gc", before, after),
+		Stage:       measuredStage(stage, before, after),
 		At:          t.clockNow(),
 		BeforeBytes: before.bytes,
 		AfterBytes:  after.bytes,
 		GainBytes:   droppedBytes(before, after),
 		Mode:        t.policyMode.String(),
+		GC:          gcOrigin,
 	})
 	return coverArmed
 }
@@ -2958,6 +3078,10 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) (coveredShed b
 	after := t.readSample()
 	afterReading := sampleReading(after)
 	t.logCrisisRecheck("reset", after)
+	crisisGC := ""
+	if owed == nil {
+		crisisGC = "crisis"
+	}
 	t.reclaim.record(reclaimActionRecord{
 		Kind:                reclaimActionKindCrisis,
 		Stage:               measuredStage(crisisStage(request), currentReading, afterReading),
@@ -2968,6 +3092,7 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) (coveredShed b
 		CacheEntriesRemoved: cacheEntries,
 		CacheEntriesKnown:   cacheEntries >= 0,
 		Mode:                t.policyMode.String(),
+		GC:                  crisisGC,
 	})
 	if t.recorder != nil {
 		t.recorder.recordReset(request.reason, current, after, request.connections, request.reportOnly)
@@ -3118,6 +3243,7 @@ func (t *adaptiveTimer) crisisCheapPhaseRevokes(request *reclaimRequest) bool {
 		CacheEntriesRemoved: cacheEntries,
 		CacheEntriesKnown:   cacheEntries >= 0,
 		Mode:                t.policyMode.String(),
+		GC:                  "crisis",
 	})
 	t.logger.Warn("memory crisis resolved by the non-destructive layers, network reset skipped (",
 		crisisReasonName(request), "), usage: ",
