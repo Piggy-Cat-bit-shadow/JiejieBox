@@ -585,9 +585,11 @@ func (s *Service) startTimer() error {
 				return publishBudget(resourceguard.LevelCritical, false)
 			}
 			// M1: the poll arms this one-edge cover before publishing a Critical snapshot that
-			// submits a normal crisis. The Guard then skips its separate runShed (the crisis
-			// network reset covers idle-owner hooks) and the executor reports the actual reset
-			// outcome after releasing the shared claim.
+			// submits a crisis. The executor reports the actual outcome after releasing the shared
+			// claim: a real network reset covers idle-owner hooks (covered=true); report-only or
+			// revoked crises run them via Finish(false) instead of racing the claim. The timer's
+			// pressure reclaim also arms this cover for the Critical edge its cache+GC pass raises
+			// and reports covered=false, since that pass does not own the idle-owner layer.
 			timer.beginCrisisShedCover = guard.BeginAuthorityCrisisCoverage
 			timer.finishCrisisShedCover = guard.FinishAuthorityCrisisCoverage
 		}

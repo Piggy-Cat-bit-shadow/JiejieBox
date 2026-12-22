@@ -160,9 +160,12 @@ type reclaimRequest struct {
 	reason        string
 	rateTriggered bool
 	reportOnly    bool
-	// authorityShedCover is set by the authority-mode poll on a successfully submitted non-report-
-	// only crisis whose Critical edge armed the Guard's one-edge crisis cover. The executor reports
-	// whether this request actually reached the network reset after releasing the shared claim.
+	// authorityShedCover says this request owns the Guard's one-edge Critical cover. It is set by
+	// the authority-mode poll for a submitted non-report-only crisis on a fresh Critical edge, or
+	// by the pressure reclaim executor's publish when its cache+GC pass raises the effective band
+	// to Critical. The executor reports the outcome after releasing the shared claim: true only
+	// for a crisis that actually reached the network reset; false for the pressure pass, whose GC
+	// does not cover idle-owner hooks (so Finish(false) runs them exactly once).
 	authorityShedCover bool
 	// zeroIdleEpisode is the zeroIdleSince token of the sustained-empty episode this
 	// request belongs to; zero for requests not bound to an empty episode. A thorough or
@@ -687,6 +690,14 @@ type adaptiveTimer struct {
 	// a timer would turn a process that stays quiet all night into a collector loop.
 	quietReleaseAt           time.Time
 	quietBaselineConnections int
+	// crisisOwed is the crisis-disposition ledger, separate from the effective pressure state.
+	// A system-pressure reclaim may legitimately raise the effective band to Triggered without a
+	// threshold measurement; that tightens admission immediately but does NOT submit a crisis.
+	// This flag records that the current Triggered episode still owes the measured crisis action.
+	// A later valid sample at or above the trigger consumes it with one crisis submission; a valid
+	// sample that leaves Triggered clears it, and it never crosses a reload (it is outside
+	// timerState like the other transient intent flags).
+	crisisOwed bool
 	timerState
 }
 
@@ -738,6 +749,7 @@ func (t *adaptiveTimer) start(carriedState *timerState) {
 	if t.timer != nil {
 		return
 	}
+	t.crisisOwed = false
 	if carriedState != nil {
 		t.timerState = *carriedState
 		t.timer = time.AfterFunc(t.minInterval, t.poll)
@@ -968,6 +980,9 @@ func (t *adaptiveTimer) poll() {
 	}
 	previousState := t.state
 	t.state = t.nextState(sample)
+	if t.state != pressureStateTriggered {
+		t.crisisOwed = false
+	}
 	if t.state == pressureStateNormal {
 		t.forceMinInterval = false
 		if !t.pressureBaselineTime.IsZero() && time.Since(t.pressureBaselineTime) > t.maxInterval {
@@ -999,13 +1014,27 @@ func (t *adaptiveTimer) poll() {
 		}
 	}
 	state := t.state
-	// Authority-mode Critical-edge arbitration (M1): if this poll is about to submit a normal
-	// (non-report-only) crisis, arm the Guard's one-edge cover BEFORE the Critical snapshot is
-	// published. Guard.Advance can then consume it only for this edge and skip its separate
-	// runShed, because the crisis's NetworkManager.ReleaseMemory reset covers the same idle-owner
-	// hooks. The cover is later finished with whether the executor actually reached that reset.
+	// stateEdge is the ordinary state-machine entry (threshold or rate prediction). It owns the
+	// Guard's one-edge cover. crisisDue additionally honours the separate crisis-disposition debt
+	// left by a system-pressure reclaim: the effective band is already Triggered, but no crisis
+	// has been submitted for this episode yet. Only a valid measurement at/above the trigger
+	// threshold consumes that debt; the 35 MiB crisis-exit line below the trigger is deliberately
+	// not enough (a pressure notification followed by a 35..39 MiB sample must not reset paths).
+	stateEdge := triggered
+	crisisDue := stateEdge || (t.state == pressureStateTriggered && t.crisisOwed && t.measuredAtOrAboveTrigger(sample))
+	// Authority-mode Critical-edge arbitration (M1): if this poll is about to submit a crisis,
+	// arm the Guard's one-edge cover BEFORE the Critical snapshot is published. Guard.Advance
+	// then defers its idle-owner shed until the executor reports the action outcome. A normal
+	// crisis whose NetworkManager.ReleaseMemory reset ran reports covered=true (its reset owns
+	// those same hooks); report-only / revoked crises report covered=false so the deferred hooks
+	// run exactly once after the shared claim is released, instead of racing the report-only
+	// executor for the claim and being lost.
+	// Only a fresh state edge owns this cover. A delayed crisis that consumes crisisOwed after a
+	// system-pressure publication finds the Guard already Critical and its pressure edge already
+	// handed back by Finish(false); arming another cover there would leave a stale edge for a
+	// later rise that no crisis reset covered.
 	crisisShedCoverArmed := false
-	if triggered && !t.killerDisabled && !t.crisisInFlight && !t.reclaimStopped && t.beginCrisisShedCover != nil {
+	if stateEdge && !t.crisisInFlight && !t.reclaimStopped && t.beginCrisisShedCover != nil {
 		t.beginCrisisShedCover()
 		crisisShedCoverArmed = true
 	}
@@ -1027,10 +1056,15 @@ func (t *adaptiveTimer) poll() {
 		zeroDue = t.zeroIdleOpportunityLocked(sample, connections, activity, activityBusy)
 	}
 	crisisSubmitted := false
-	if triggered {
+	if crisisDue {
 		crisisSubmitted = t.submitCrisisLocked(sample, connections, rateTriggered)
 		if crisisSubmitted && crisisShedCoverArmed && t.pendingReclaim != nil {
 			t.pendingReclaim.authorityShedCover = true
+		}
+		if crisisSubmitted || t.crisisInFlight {
+			// The crisis action for this Triggered episode has been accepted (or an earlier one is
+			// already in flight); sustained 46 samples must not submit it again in the same round.
+			t.crisisOwed = false
 		}
 	} else {
 		// The idle opportunity is computed even when an explicit pass is armed: it records the
@@ -2038,14 +2072,14 @@ func (t *adaptiveTimer) runReclaim(request *reclaimRequest) {
 		}
 		return
 	}
-	crisisCoverPending := request.kind == reclaimCrisis && request.authorityShedCover
+	authorityCoverPending := request.authorityShedCover
 	coveredShed := false
 	completed := false
 	defer func() {
 		// Release the shared claim first: FinishAuthorityCrisisCoverage may need to run the
 		// Guard's skipped hooks with runShed's normal TryClaim, which must find the claim free.
 		release()
-		if crisisCoverPending && completed {
+		if authorityCoverPending && completed {
 			if finish := t.finishCrisisShedCover; finish != nil {
 				finish(coveredShed)
 			}
@@ -2072,7 +2106,10 @@ func (t *adaptiveTimer) runReclaim(request *reclaimRequest) {
 		t.runPostCloseReclaim(request.copyBatches)
 		t.operationID = ""
 	case reclaimPressure:
-		t.runPressureReclaim()
+		if t.runPressureReclaim() {
+			request.authorityShedCover = true
+			authorityCoverPending = true
+		}
 	case reclaimCrisis:
 		coveredShed = t.runCrisisReclaim(request)
 	case reclaimDirector:
@@ -2686,11 +2723,11 @@ func (t *adaptiveTimer) freeOSMemoryNow() {
 
 // runPressureReclaim is the Darwin critical pass. It is deliberately not a network reset: the
 // dispatch notification is system-wide and says nothing about whether this process's paths broke.
-func (t *adaptiveTimer) runPressureReclaim() {
+func (t *adaptiveTimer) runPressureReclaim() (coverArmed bool) {
 	t.releaseAccess.Lock()
 	defer t.releaseAccess.Unlock()
 	before := t.readFootprint()
-	t.releaseMemory()
+	coverArmed = t.releaseMemoryCollecting(true)
 	after := t.readFootprint()
 	t.reclaim.record(reclaimActionRecord{
 		Kind:        reclaimActionKindPressure,
@@ -2701,6 +2738,7 @@ func (t *adaptiveTimer) runPressureReclaim() {
 		GainBytes:   droppedBytes(before, after),
 		Mode:        t.policyMode.String(),
 	})
+	return coverArmed
 }
 
 // runCrisisReclaim is the destructive reset: ReleaseMemory (which retires the network) followed by
@@ -3226,6 +3264,20 @@ func (t *adaptiveTimer) atOrAboveCrisisExit(sample memorySample) bool {
 	return t.atOrAboveArmed(sample)
 }
 
+// measuredAtOrAboveTrigger is the evidence gate for a crisis obligation that outlived a
+// system-pressure publication. Only a successfully MEASURED sample at the trigger line may buy
+// the destructive reset; a missing footprint or the lower 35 MiB exit band is not that evidence.
+func (t *adaptiveTimer) measuredAtOrAboveTrigger(sample memorySample) bool {
+	switch t.policyMode {
+	case policyModeMemoryLimit, policyModeNetworkExtension:
+		return !sample.footprintUnavailable && sample.usage >= t.limitThresholds.trigger
+	case policyModeAvailable:
+		return sample.availableKnown && sample.available <= t.availableThresholds(sample).trigger
+	default:
+		return false
+	}
+}
+
 // readRuntimeReclaimableBytes reports free Go heap spans that a GC/scavenge can return to the OS.
 //
 // It is evidence for L3 below the armed line. It is not a promise: the runtime may choose to keep
@@ -3295,20 +3347,37 @@ func (t *adaptiveTimer) releaseMemory() {
 // the atom and the BudgetAuthority snapshot cannot be ordered behind each other: inside the lock
 // it stores Critical and publishes Critical (through the Service's shared budget publication
 // helper), then outside the lock it advances the Guard so the gate plan follows the snapshot.
-// Reclaim/crisis already holds the shared ReclaimClaim, so any Guard transition raised from this
-// path still has runShed's TryClaim skip (unchanged). The poll-submitted crisis Critical edge does
-// not rely on this path for hook arbitration: it arms the one-edge Guard cover before publication
-// and reports the actual reset outcome through FinishAuthorityCrisisCoverage after releasing the
-// claim. Both callers hold releaseAccess, never t.access; releaseAccess -> t.access is the same
-// order runCrisisReclaim already uses, so this adds no new lock inversion.
+// Both callers hold the shared ReclaimClaim while this runs. The poll-submitted crisis Critical
+// edge arms the one-edge Guard cover before publication and reports the actual reset outcome
+// through FinishAuthorityCrisisCoverage after releasing the claim. A pressure reclaim (notify =
+// cacheFile flush + GC, no network reset) that *raises* the effective band to Critical arms the
+// same one-edge cover here, before publication, and reports covered=false after releasing the
+// claim: its GC does not cover the idle-owner hooks, so Finish(false) runs them exactly once.
+// Both callers hold releaseAccess, never t.access; releaseAccess -> t.access is the same order
+// runCrisisReclaim already uses, so this adds no new lock inversion.
 //
 // The helper only runs the Guard advance when an authority publication callback exists. Legacy
 // timers keep their pre-existing behavior: atom Critical, no Guard advance from this path.
-func (t *adaptiveTimer) publishReclaimCriticalPressure() {
+func (t *adaptiveTimer) publishReclaimCriticalPressure() (coverArmed bool) {
 	t.access.Lock()
 	t.pressure.Store(uint32(tun.MemoryPressureCritical))
 	publish := t.publishCriticalPressure
 	if publish != nil {
+		wasTriggered := t.state == pressureStateTriggered
+		if !wasTriggered && t.inFlightReclaim == reclaimPressure && t.beginCrisisShedCover != nil {
+			// This pressure reclaim is the action that raises the effective band to Critical. It
+			// covers the cache/files+GC layers only, NOT the Guard's idle-owner shed hooks. Hold
+			// the edge's hooks via the one-edge cover, then report covered=false when the reclaim
+			// executor releases the shared claim so those hooks run exactly once.
+			t.beginCrisisShedCover()
+			coverArmed = true
+		}
+		if !wasTriggered {
+			// Effective band and crisis disposition are separate. Raising the band from system
+			// pressure tightens every consumer immediately but does not count as the measured
+			// crisis action; a later valid sample at the trigger line still owes that action.
+			t.crisisOwed = true
+		}
 		// The reclaim/crisis path just published Critical. Keep the timer's state machine in the
 		// matching Critical band: without this, after notifyPressure the next unavailable poll
 		// would step Normal->Armed and publish Warning while the Authority (which cannot relax
@@ -3372,6 +3441,7 @@ func (t *adaptiveTimer) publishReclaimCriticalPressure() {
 			hook()
 		}
 	}
+	return coverArmed
 }
 
 // releaseMemoryCollecting is releaseMemory with the forced collection optional.
@@ -3381,7 +3451,7 @@ func (t *adaptiveTimer) publishReclaimCriticalPressure() {
 // references the walk is about to release, and collecting again afterwards would charge one
 // diagnostic action two full GCs. The completion's runtime layer is then the single collection,
 // after L2. Every other caller still collects here, exactly once.
-func (t *adaptiveTimer) releaseMemoryCollecting(collect bool) {
+func (t *adaptiveTimer) releaseMemoryCollecting(collect bool) (coverArmed bool) {
 	// The hook runs BEFORE the destructive work, so a test can hold a callback inside the
 	// in-flight barrier and observe whether stop() waits for it. Placed after the work it would
 	// only prove the work had already happened.
@@ -3395,11 +3465,12 @@ func (t *adaptiveTimer) releaseMemoryCollecting(collect bool) {
 	if t.cacheFile != nil {
 		t.cacheFile.Flush()
 	}
-	t.publishReclaimCriticalPressure()
+	coverArmed = t.publishReclaimCriticalPressure()
 	badCleanup()
 	if collect {
 		t.freeOSMemoryNow()
 	}
+	return coverArmed
 }
 
 func (s pressureState) memoryPressure() tun.MemoryPressure {

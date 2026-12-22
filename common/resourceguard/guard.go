@@ -641,10 +641,12 @@ func (g *Guard) runShed() {
 
 // BeginAuthorityCrisisCoverage arms the one-edge handshake for an authority-mode Critical edge
 // whose timer crisis is about to be published. The Service calls this while it holds timer.access,
-// before the Critical snapshot becomes visible, and only for a successfully submitted
-// non-report-only crisis. The executor's NetworkManager.ReleaseMemory (trimIdleOwners) calls the
-// same CloseIdleConnections hooks the production RegisterShed wiring installs, so that crisis
-// owns the edge's idle-owner reclaim and advanceAuthority must skip its separate runShed.
+// before the Critical snapshot becomes visible, for a successfully submitted crisis. The
+// executor's NetworkManager.ReleaseMemory (trimIdleOwners) calls the same CloseIdleConnections
+// hooks the production RegisterShed wiring installs, so that crisis owns the edge's idle-owner
+// reclaim and advanceAuthority must skip its separate runShed. Finish(false) also handles the
+// report-only/revoked paths: they do not own the network-reset layer, so the deferred hooks run
+// after the executor releases the shared claim.
 //
 // This state is authority-mode only. Legacy NewGuard.apply never consumes it.
 func (g *Guard) BeginAuthorityCrisisCoverage() {
@@ -687,8 +689,8 @@ func (g *Guard) takeAuthorityCrisisShedCover() bool {
 // after it has released the shared ReclaimClaim, so a deferred runShed can acquire that claim.
 // If the guard has not yet applied the Critical transition, the outcome is stored for its later
 // transition. If it already skipped its hooks, a non-covered outcome runs them now; a covered
-// outcome leaves them skipped exactly once. Report-only crises are never armed and do not call
-// this method.
+// outcome leaves them skipped exactly once. Report-only and revoked crises report covered=false
+// so the deferred hooks run once after the shared claim is released.
 func (g *Guard) FinishAuthorityCrisisCoverage(covered bool) {
 	if g == nil || g.authority == nil {
 		return
