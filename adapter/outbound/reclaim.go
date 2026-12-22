@@ -299,14 +299,21 @@ func (p DeferredReclaimPolicy) pressurized(level resourceguard.Level) DeferredRe
 // ReclaimResult is one sweep's outcome. It is a report, not a promise: Expanded is what the sweep
 // observed before acting, and Evicted is how many the object layer actually released.
 type ReclaimResult struct {
-	Cause          ReclaimCause
-	Level          resourceguard.Level
-	Expanded       int
-	Target         int
-	EstimatedBytes int64
-	BudgetBytes    int64
-	Evicted        int
-	ReleasedBytes  int64
+	Cause ReclaimCause
+	Level resourceguard.Level
+	// BudgetVersion, BudgetGeneration and BudgetGenerationActive are copied from the same
+	// BudgetAuthority snapshot that supplied Level on the default guard-sourced path. They let a
+	// caller see which instance generation/authorization shaped this sweep; they are zero/false
+	// for an explicit SetDeferredReclaimPressure callback or a legacy non-authority Guard.
+	BudgetVersion          resourceguard.BudgetVersion
+	BudgetGeneration       uint64
+	BudgetGenerationActive bool
+	Expanded               int
+	Target                 int
+	EstimatedBytes         int64
+	BudgetBytes            int64
+	Evicted                int
+	ReleasedBytes          int64
 	// InUse is how many expanded nodes the sweep would not touch because something was using them
 	// (a lease, a dial, or an open connection).
 	InUse int
@@ -418,22 +425,28 @@ func (m *Manager) SetDeferredReclaimPressure(pressure func(context.Context) reso
 	state.access.Unlock()
 }
 
-// defaultDeferredReclaimPressure reads the guard the pressure policy owner registered. No guard means
-// no pressure policy, which is resourceguard.LevelNormal - the same mapping the build gate uses.
+// deferredReclaimPressureSnapshot reads the guard the pressure policy owner registered. No guard
+// means no pressure policy, which is resourceguard.LevelNormal - the same mapping the build gate uses.
 //
-// guard.Level is the READ-ONLY half: a reclaim policy asks what the owner decided, it does not
-// advance the guard's state machine, and reading it cannot run a shed hook. That matters here more
-// than anywhere else - a policy that advanced the guard would inspect pressure and thereby trigger
-// the very CloseIdle/CloseAll pass it is deciding about (g3-dm/M09).
-func defaultDeferredReclaimPressure(ctx context.Context) resourceguard.Level {
+// An authority-backed guard is read as ONE BudgetSnapshot (Level/Version/Generation atomically);
+// the snapshot fields are returned with the sweep result so it is attributable to that published
+// policy. A legacy guard falls back to its Level (zero snapshot fields). Both are the READ-ONLY
+// half: a reclaim policy asks what the owner decided, it does not advance the guard's state machine,
+// and reading it cannot run a shed hook. That matters here more than anywhere else - a policy that
+// advanced the guard would inspect pressure and thereby trigger the very CloseIdle/CloseAll pass it
+// is deciding about (g3-dm/M09).
+func deferredReclaimPressureSnapshot(ctx context.Context) (level resourceguard.Level, version resourceguard.BudgetVersion, generation uint64, active bool) {
 	if ctx == nil {
-		return resourceguard.LevelNormal
+		return resourceguard.LevelNormal, 0, 0, false
 	}
 	guard := resourceguard.FromContext(ctx)
 	if guard == nil {
-		return resourceguard.LevelNormal
+		return resourceguard.LevelNormal, 0, 0, false
 	}
-	return guard.Level()
+	if snapshot, ok := guard.BudgetSnapshot(); ok {
+		return snapshot.Level, snapshot.Version, snapshot.Generation, snapshot.GenerationActive
+	}
+	return guard.Level(), 0, 0, false
 }
 
 // DeferredReclaimEnabled reports whether sweeps are armed. It is a read-only query: it builds
@@ -693,7 +706,7 @@ func (m *Manager) ReclaimDeferredExpansions(ctx context.Context, cause ReclaimCa
 	if pressure != nil {
 		result.Level = pressure(ctx)
 	} else {
-		result.Level = defaultDeferredReclaimPressure(ctx)
+		result.Level, result.BudgetVersion, result.BudgetGeneration, result.BudgetGenerationActive = deferredReclaimPressureSnapshot(ctx)
 	}
 	policy = policy.pressurized(result.Level)
 	result.Target = policy.MaxExpanded

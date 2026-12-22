@@ -49,6 +49,7 @@ package buildgate
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -62,9 +63,24 @@ var ErrDeferred = E.New("build deferred: the build reservation is busy")
 
 // Gate is one build reservation shared by every build owner in a box.
 type Gate struct {
-	inner    *resourceguard.Guard
-	deferred atomic.Uint64
-	admitted atomic.Uint64
+	inner  *resourceguard.Guard
+	config resourceguard.Config
+	// authoritySource, when non-nil, is the dynamic bridge used by the Box gate. At the time the
+	// Box installs its gate no oomkiller Service exists yet; the source is polled until it
+	// returns the Authority of the live process Guard. Once bound, this gate uses a GuardWithAuthority
+	// with the SAME config and Authority, so its plan follows the published Version/Level/Generation
+	// and a stopped generation refuses admission instead of reading a stale Level.
+	authoritySource func() *resourceguard.BudgetAuthority
+	authorityGuard  atomic.Pointer[resourceguard.Guard]
+	// legacyAcquireLease counts Acquire calls currently choosing the legacy inner guard. A switch
+	// to the authority-bound guard is allowed only when no such call is in flight and the legacy
+	// gate has no held permits or waiters, so no admission can be counted by two separate gates.
+	// Production binds before the first build; the lease also makes a pre-binding build followed
+	// by a guard registration safe (the switch waits until that build and its permits drain).
+	legacyAcquireLease atomic.Int64
+	guardMu            sync.Mutex
+	deferred           atomic.Uint64
+	admitted           atomic.Uint64
 	// The lifecycle counters. A permit is a permission, not an outcome: admitted counts permits
 	// handed out, and the three terminal counters say how each of them ended. Their sum plus
 	// Inflight is AdmittedBuilds, which is the invariant that makes "a failed build returns its
@@ -170,6 +186,57 @@ func NewWithPressure(config resourceguard.Config, pressure func() resourceguard.
 	return &Gate{inner: resourceguard.NewGuard(config, pressure)}
 }
 
+// NewWithAuthoritySource installs the Box's dynamic authority bridge. The Box creates its build gate
+// before the oomkiller Service (which registers the process Guard/Authority) exists on the shared
+// registry. authoritySource is consulted lazily until it returns a BudgetAuthority; from then on
+// this gate uses resourceguard.NewGuardWithAuthority(config, authority) - a second Guard bound to
+// the SAME Authority snapshot, version and generation, not a new pressure closure. The existing
+// pressure fallback remains for legacy guards (no Authority) and for an embedder whose context has
+// no guard at all. This constructor is additive; NewWithPressure's legacy behavior is unchanged.
+func NewWithAuthoritySource(config resourceguard.Config, authoritySource func() *resourceguard.BudgetAuthority, pressure func() resourceguard.Level) *Gate {
+	if authoritySource == nil {
+		return NewWithPressure(config, pressure)
+	}
+	if pressure == nil {
+		pressure = func() resourceguard.Level { return resourceguard.LevelNormal }
+	}
+	return &Gate{
+		inner:           resourceguard.NewGuard(config, pressure),
+		config:          config,
+		authoritySource: authoritySource,
+	}
+}
+
+// policyGuard selects the guard whose Gate shape is the build reservation at this moment.
+// Read-only calls (Level/Stats/Budget) can create the authority guard but never take a legacy
+// lease. An Acquire that has to fall back to the legacy guard holds such a lease until it returns;
+// the switch is allowed only with no lease and no legacy inflight/waiters, so permits are never
+// split between the legacy gate and the authority-bound gate.
+func (g *Gate) policyGuard(acquiring bool) *resourceguard.Guard {
+	if g.authoritySource == nil {
+		return g.inner
+	}
+	if bound := g.authorityGuard.Load(); bound != nil {
+		return bound
+	}
+	g.guardMu.Lock()
+	defer g.guardMu.Unlock()
+	if bound := g.authorityGuard.Load(); bound != nil {
+		return bound
+	}
+	if authority := g.authoritySource(); authority != nil &&
+		g.legacyAcquireLease.Load() == 0 &&
+		g.inner.Stats().Gate.Inflight == 0 && g.inner.Stats().Gate.Waiters == 0 {
+		bound := resourceguard.NewGuardWithAuthority(g.config, authority)
+		g.authorityGuard.Store(bound)
+		return bound
+	}
+	if acquiring {
+		g.legacyAcquireLease.Add(1)
+	}
+	return g.inner
+}
+
 // Acquire reserves one build slot, or returns ErrDeferred when the reservation is busy or the
 // current pressure level does not admit the build.
 //
@@ -181,7 +248,12 @@ func (g *Gate) Acquire(ctx context.Context) (func(), error) {
 		return func() {}, nil
 	}
 	started := time.Now()
-	permit, err := g.inner.Acquire(ctx, resourceguard.ClassNormal)
+	policyGuard := g.policyGuard(true)
+	legacyLease := policyGuard == g.inner && g.authoritySource != nil
+	permit, err := policyGuard.Acquire(ctx, resourceguard.ClassNormal)
+	if legacyLease {
+		g.legacyAcquireLease.Add(-1)
+	}
 	wait := time.Since(started)
 	if err != nil {
 		if E.IsMulti(err, resourceguard.ErrQueueFull, resourceguard.ErrWaitTimeout, resourceguard.ErrRateLimited) {
@@ -201,7 +273,7 @@ func (g *Gate) Stats() Stats {
 	if g == nil {
 		return Stats{}
 	}
-	guardStats := g.inner.Stats()
+	guardStats := g.policyGuard(false).Stats()
 	return Stats{
 		GuardStats:                   guardStats,
 		Stats:                        guardStats.Gate,
@@ -316,7 +388,7 @@ func (g *Gate) Level() resourceguard.Level {
 	if g == nil {
 		return resourceguard.LevelNormal
 	}
-	return g.inner.Advance()
+	return g.policyGuard(false).Advance()
 }
 
 // Budget is the reservation's explicable budget at one moment.
@@ -381,7 +453,7 @@ func (g *Gate) Budget() Budget {
 	// reservation's, which has no shed hooks); the process guard behind the pressure function is
 	// only READ, so a budget report cannot run the process's reclaim hooks (g3-dm/M09).
 	g.Level()
-	stats := g.inner.Stats()
+	stats := g.policyGuard(false).Stats()
 	limit := stats.Gate.Limit
 	inflight := stats.Gate.Inflight
 	// The overlap bound must include the builds that are ALREADY running: they hold their permits

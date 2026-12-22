@@ -48,7 +48,21 @@ func withBuildGate(ctx context.Context) context.Context {
 		Queue: buildGateQueue,
 		Wait:  buildGateWait,
 	}
-	return buildgate.ContextWithGate(ctx, buildgate.NewWithPressure(config, buildPressure(ctx)))
+	return buildgate.ContextWithGate(ctx, buildgate.NewWithAuthoritySource(config, buildAuthority(ctx), buildPressure(ctx)))
+}
+
+// buildAuthority is the dynamic bridge to the live process Guard's BudgetAuthority. The gate is
+// created before the oomkiller Service (and therefore its Guard/Authority) is registered on the
+// shared registry; this function is asked again at the first build admission and returns nil
+// until that registration exists, falling back to the legacy pressure closure above.
+func buildAuthority(ctx context.Context) func() *resourceguard.BudgetAuthority {
+	return func() *resourceguard.BudgetAuthority {
+		guard := resourceguard.FromContext(ctx)
+		if guard == nil {
+			return nil
+		}
+		return guard.BudgetAuthority()
+	}
 }
 
 // buildPressure is the bridge from the process's ONE pressure fact to the build reservation.
