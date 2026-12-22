@@ -538,6 +538,7 @@ func (s *Service) startTimer() error {
 		return E.New("memory pressure monitoring cannot restart after this Service lifecycle was stopped")
 	}
 	timer := newAdaptiveTimer(s.logger, s.network, s.connections, service.FromContext[adapter.CacheFile](s.ctx), s.recorder, &s.pressure, s.timerConfig)
+	timer.memoryDirectorLifecycleGeneration = s.lifecycleGeneration
 	// The observer and shared reclaim claim are attached before the timer is started: start() may
 	// schedule a poll immediately, and the guard's shed hooks must already race the same claim.
 	timer.reclaimClaim.Store(s.guard.ReclaimClaim())

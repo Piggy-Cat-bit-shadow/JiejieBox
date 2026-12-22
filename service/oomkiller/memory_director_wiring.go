@@ -72,6 +72,16 @@ var (
 	memoryDirectorFlowPermitSequence atomic.Uint64
 )
 
+// memoryDirectorEnsureInstanceLocked assigns the timer/planner identity once, while t.access
+// is held. The same ID is used by execution permits, Decision/Action/Event trace records and
+// the instance-scoped ActionID prefix, so a reloaded Service/timer cannot collide with it.
+func (t *adaptiveTimer) memoryDirectorEnsureInstanceLocked() uint64 {
+	if t.memoryDirectorInstanceID == 0 {
+		t.memoryDirectorInstanceID = memoryDirectorInstanceSequence.Add(1)
+	}
+	return t.memoryDirectorInstanceID
+}
+
 const (
 	memoryDirectorDecisionHistorySize = 24
 	memoryDirectorEventHistorySize    = 48
@@ -364,18 +374,24 @@ func reclaimKindName(kind reclaimKind) string {
 // stored as full MemoryDirectorDecision rows; these events separate selection (Decision
 // Kind=action) from queue acceptance, queue supersession, execution start and completion.
 type memoryDirectorEvent struct {
-	At                  time.Time                   `json:"at"`
-	Event               string                      `json:"event"`
-	ActionID            string                      `json:"actionId,omitempty"`
-	CandidateID         string                      `json:"candidateId,omitempty"`
-	Generation          uint64                      `json:"generation,omitempty"`
-	Outcome             MemoryDirectorOutcome       `json:"outcome,omitempty"`
-	Reason              string                      `json:"reason,omitempty"`
-	RequestedBytes      uint64                      `json:"requestedBytes,omitempty"`
-	TargetBytes         uint64                      `json:"targetBytes,omitempty"`
-	ActualReleasedBytes uint64                      `json:"actualReleasedBytes,omitempty"`
-	FootprintBytes      uint64                      `json:"footprintBytes,omitempty"`
-	BudgetVersion       resourceguard.BudgetVersion `json:"budgetVersion,omitempty"`
+	At                  time.Time            `json:"at"`
+	Event               string               `json:"event"`
+	InstanceID          uint64               `json:"instanceId,omitempty"`
+	LifecycleGeneration uint64               `json:"lifecycleGeneration,omitempty"`
+	Source              MemoryDirectorSource `json:"source,omitempty"`
+	// ObservationGeneration is the current synthetic resource generation for correlation;
+	// Generation above remains the action/candidate generation when the event has one.
+	ObservationGeneration uint64                      `json:"observationGeneration,omitempty"`
+	ActionID              string                      `json:"actionId,omitempty"`
+	CandidateID           string                      `json:"candidateId,omitempty"`
+	Generation            uint64                      `json:"generation,omitempty"`
+	Outcome               MemoryDirectorOutcome       `json:"outcome,omitempty"`
+	Reason                string                      `json:"reason,omitempty"`
+	RequestedBytes        uint64                      `json:"requestedBytes,omitempty"`
+	TargetBytes           uint64                      `json:"targetBytes,omitempty"`
+	ActualReleasedBytes   uint64                      `json:"actualReleasedBytes,omitempty"`
+	FootprintBytes        uint64                      `json:"footprintBytes,omitempty"`
+	BudgetVersion         resourceguard.BudgetVersion `json:"budgetVersion,omitempty"`
 	// RestoreReceipt is the owner's complete MemoryCacheTrimReceipt for a restore
 	// (Reason=restored, LimitBefore/After, etc); nil for trim/queue events.
 	RestoreReceipt *adapter.MemoryCacheTrimReceipt `json:"restoreReceipt,omitempty"`
@@ -386,21 +402,33 @@ type memoryDirectorEvent struct {
 // memoryDirectorReport is the additive `memoryDirector` recorder metadata. It is produced
 // at report-write time from state guarded by t.access; it never mutates the planner.
 type memoryDirectorReport struct {
-	Enabled         bool                     `json:"enabled"`
-	Sequence        uint64                   `json:"sequence"`
-	CreditedBytes   uint64                   `json:"creditedBytes"`
-	PendingActionID string                   `json:"pendingActionId,omitempty"`
-	LastDecision    MemoryDirectorDecision   `json:"lastDecision"`
-	Decisions       []MemoryDirectorDecision `json:"decisions"`
-	Events          []memoryDirectorEvent    `json:"events"`
+	Enabled             bool                     `json:"enabled"`
+	InstanceID          uint64                   `json:"instanceId,omitempty"`
+	LifecycleGeneration uint64                   `json:"lifecycleGeneration,omitempty"`
+	Sequence            uint64                   `json:"sequence"`
+	CreditedBytes       uint64                   `json:"creditedBytes"`
+	PendingActionID     string                   `json:"pendingActionId,omitempty"`
+	LastDecision        MemoryDirectorDecision   `json:"lastDecision"`
+	Decisions           []MemoryDirectorDecision `json:"decisions"`
+	Events              []memoryDirectorEvent    `json:"events"`
 	// ApplePolicy is the actual optional Swift PacketFlow gate receipt stream state. Additive;
 	// nil when no such holder is configured for this timer instance.
 	ApplePolicy *memoryDirectorApplePolicyReport `json:"applePolicy,omitempty"`
 }
 
 func (t *adaptiveTimer) memoryDirectorRecordEventLocked(event memoryDirectorEvent) {
+	t.memoryDirectorEnsureInstanceLocked()
 	if event.At.IsZero() {
 		event.At = t.clockNow()
+	}
+	event.InstanceID = t.memoryDirectorInstanceID
+	event.LifecycleGeneration = t.memoryDirectorLifecycleGeneration
+	event.ObservationGeneration = t.memoryDirectorDNSGeneration
+	if event.Source == "" {
+		event.Source = t.memoryDirectorLastDecision.Source
+	}
+	if event.BudgetVersion == 0 {
+		event.BudgetVersion = t.memoryDirectorBudgetVersion
 	}
 	t.memoryDirectorEvents[t.memoryDirectorEventNext] = event
 	t.memoryDirectorEventNext = (t.memoryDirectorEventNext + 1) % memoryDirectorEventHistorySize
@@ -411,6 +439,25 @@ func (t *adaptiveTimer) memoryDirectorRecordEventLocked(event memoryDirectorEven
 // additionally stores actions, consumed receipts/outcomes and the first occurrence of a
 // distinct Wait/Stop; a repeated identical automatic Wait/Stop does not churn the history.
 func (t *adaptiveTimer) memoryDirectorRecordDecisionLocked(decision MemoryDirectorDecision) {
+	t.memoryDirectorEnsureInstanceLocked()
+	if decision.InstanceID == 0 {
+		decision.InstanceID = decision.Obs.InstanceID
+		if decision.InstanceID == 0 {
+			decision.InstanceID = t.memoryDirectorInstanceID
+		}
+	}
+	if decision.LifecycleGeneration == 0 {
+		decision.LifecycleGeneration = decision.Obs.LifecycleGeneration
+		if decision.LifecycleGeneration == 0 {
+			decision.LifecycleGeneration = t.memoryDirectorLifecycleGeneration
+		}
+	}
+	if decision.Generation == 0 {
+		decision.Generation = decision.Obs.Generation
+	}
+	if decision.Source == "" {
+		decision.Source = decision.Obs.Source
+	}
 	t.memoryDirectorLastDecision = decision
 	store := true
 	if decision.Kind != MemoryDirectorDecisionAction && !decision.ReceiptApplied && decision.Outcome == MemoryDirectorOutcomeNone && t.memoryDirectorDecisionCount > 0 {
@@ -438,10 +485,12 @@ func (t *adaptiveTimer) memoryDirectorMetadata() any {
 		return nil
 	}
 	report := memoryDirectorReport{
-		Enabled:       true,
-		Sequence:      t.memoryDirectorLastDecision.Sequence,
-		CreditedBytes: t.memoryDirector.CreditedBytes(),
-		LastDecision:  t.memoryDirectorLastDecision,
+		Enabled:             true,
+		InstanceID:          t.memoryDirectorEnsureInstanceLocked(),
+		LifecycleGeneration: t.memoryDirectorLifecycleGeneration,
+		Sequence:            t.memoryDirectorLastDecision.Sequence,
+		CreditedBytes:       t.memoryDirector.CreditedBytes(),
+		LastDecision:        t.memoryDirectorLastDecision,
 	}
 	report.ApplePolicy = t.memoryDirectorApplePolicyReportLocked()
 	if pending, ok := t.memoryDirector.PendingAction(); ok {
@@ -638,6 +687,7 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsLocked(sample memorySample, c
 
 func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySample, connections int, state pressureState, triggered bool, stats adapter.MemoryCacheStats, flows []adapter.FlowObservation, flowSummary adapter.FlowReclaimSummary, tunObservation adapter.TUNMemoryObservation) MemoryDirectorDecision {
 	now := t.clockNow()
+	t.memoryDirectorEnsureInstanceLocked()
 	if !t.memoryDirectorHaveDNSGeneration || stats.PolicyGeneration != t.memoryDirectorDNSPolicyGeneration || stats.NetworkGeneration != t.memoryDirectorDNSNetworkGeneration {
 		t.memoryDirectorDNSGeneration++
 		t.memoryDirectorHaveDNSGeneration = true
@@ -668,16 +718,18 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 		footprint = 0
 	}
 	obs := MemoryDirectorObs{
-		At:             now,
-		FootprintBytes: footprint,
-		Known:          known,
-		Level:          guardLevelForPressure(state.memoryPressure()),
-		Connections:    connections,
-		Generation:     t.memoryDirectorDNSGeneration,
-		PolicyVersion:  memoryDirectorWiringPolicyVersion,
-		BudgetVersion:  t.memoryDirectorBudgetVersion,
-		BudgetEpoch:    uint64(t.memoryDirectorBudgetVersion),
-		Source:         MemoryDirectorSourceOrdinary,
+		At:                  now,
+		FootprintBytes:      footprint,
+		Known:               known,
+		Level:               guardLevelForPressure(state.memoryPressure()),
+		Connections:         connections,
+		Generation:          t.memoryDirectorDNSGeneration,
+		PolicyVersion:       memoryDirectorWiringPolicyVersion,
+		BudgetVersion:       t.memoryDirectorBudgetVersion,
+		BudgetEpoch:         uint64(t.memoryDirectorBudgetVersion),
+		Source:              MemoryDirectorSourceOrdinary,
+		InstanceID:          t.memoryDirectorInstanceID,
+		LifecycleGeneration: t.memoryDirectorLifecycleGeneration,
 	}
 	var candidates []MemoryDirectorCandidate
 	if known && t.memoryDirectorCanOfferLocked(state, triggered, now) {

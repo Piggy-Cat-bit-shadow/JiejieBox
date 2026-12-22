@@ -675,25 +675,30 @@ type adaptiveTimer struct {
 	memoryDirectorApplePolicyHasOutcome       bool
 	memoryDirectorApplePolicyRetired          bool
 	memoryDirectorInstanceID                  uint64
-	memoryDirectorPermit                      adapter.MemoryCacheExecutionPermit
-	memoryDirectorPermitValid                 bool
-	memoryDirectorPermitDirty                 bool
-	memoryDirectorReceipts                    []MemoryDirectorReceipt
-	memoryDirectorHaveDNSGeneration           bool
-	memoryDirectorDNSGeneration               uint64
-	memoryDirectorDNSPolicyGeneration         uint64
-	memoryDirectorDNSNetworkGeneration        uint64
-	memoryDirectorBudgetVersion               resourceguard.BudgetVersion
-	memoryDirectorIdleCooldown                time.Time
-	memoryDirectorRestoreRetryAt              time.Time
-	memoryDirectorLastDecision                MemoryDirectorDecision
-	memoryDirectorLastRecorded                MemoryDirectorDecision
-	memoryDirectorDecisions                   [memoryDirectorDecisionHistorySize]MemoryDirectorDecision
-	memoryDirectorDecisionNext                int
-	memoryDirectorDecisionCount               uint64
-	memoryDirectorEvents                      [memoryDirectorEventHistorySize]memoryDirectorEvent
-	memoryDirectorEventNext                   int
-	memoryDirectorEventCount                  uint64
+	// memoryDirectorLifecycleGeneration is the Service lifecycle/Authority generation that
+	// owns this timer; it is copied into the additive MemoryDirector trace metadata. It is
+	// separate from memoryDirectorInstanceID (timer identity) and the synthetic resource
+	// Generation carried by the planner.
+	memoryDirectorLifecycleGeneration  uint64
+	memoryDirectorPermit               adapter.MemoryCacheExecutionPermit
+	memoryDirectorPermitValid          bool
+	memoryDirectorPermitDirty          bool
+	memoryDirectorReceipts             []MemoryDirectorReceipt
+	memoryDirectorHaveDNSGeneration    bool
+	memoryDirectorDNSGeneration        uint64
+	memoryDirectorDNSPolicyGeneration  uint64
+	memoryDirectorDNSNetworkGeneration uint64
+	memoryDirectorBudgetVersion        resourceguard.BudgetVersion
+	memoryDirectorIdleCooldown         time.Time
+	memoryDirectorRestoreRetryAt       time.Time
+	memoryDirectorLastDecision         MemoryDirectorDecision
+	memoryDirectorLastRecorded         MemoryDirectorDecision
+	memoryDirectorDecisions            [memoryDirectorDecisionHistorySize]MemoryDirectorDecision
+	memoryDirectorDecisionNext         int
+	memoryDirectorDecisionCount        uint64
+	memoryDirectorEvents               [memoryDirectorEventHistorySize]memoryDirectorEvent
+	memoryDirectorEventNext            int
+	memoryDirectorEventCount           uint64
 	// memoryDirectorBeforeEffectHook, when set by a test, runs in runDirectorReclaim after
 	// the selected action passed its preliminary checks and the owner call is next. It is
 	// read under t.access with the other decision state; nil in production.

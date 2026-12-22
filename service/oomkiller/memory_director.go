@@ -132,6 +132,15 @@ type MemoryDirectorObs struct {
 	BudgetEpoch uint64
 	// Source is the origin of this observation (ordinary/emergency/manual).
 	Source MemoryDirectorSource
+	// InstanceID is the timer/planner instance identity (the same globally monotone value
+	// the execution permits carry). It is NOT the Service lifecycle generation and is NOT
+	// the synthetic DNS/flow/TUN resource Generation above. Zero means a pure planner test
+	// without a timer.
+	InstanceID uint64
+	// LifecycleGeneration is the Service lifecycle/Authority generation that owns this
+	// timer (0 in pure/host fixtures that build a timer without a Service). It is separate
+	// from both InstanceID and the synthetic resource Generation.
+	LifecycleGeneration uint64
 }
 
 // MemoryDirectorCandidateKind names what a candidate owner offers to do. The values are a
@@ -373,6 +382,36 @@ type MemoryDirectorAction struct {
 	FootprintBytes         uint64
 	Connections            int
 	DecidedAt              time.Time
+	InstanceID             uint64
+	LifecycleGeneration    uint64
+}
+
+// MemoryDirectorRejectedCandidate is one offered candidate that did not become the selected
+// action. It is additive trace data: the legacy aggregate counters embedded in Reason remain
+// unchanged. It lets a reader distinguish "nothing was offered" from e.g. stale generation,
+// permission refusal, low-yield exhaustion, cooldown and eligible-but-not-selected.
+type MemoryDirectorRejectedCandidate struct {
+	CandidateID   string
+	Kind          MemoryDirectorCandidateKind
+	Owner         string
+	Generation    uint64
+	EstimateBytes uint64
+	TargetBytes   uint64
+	Available     bool
+	Reason        string
+	CooldownUntil time.Time
+}
+
+// MemoryDirectorRetest is the fresh observation consumed together with a receipt. It links
+// that re-measurement to the exact action whose result it tested; the Decision containing it
+// is the post-receipt decision, so the chain is actionID -> receipt/outcome -> retest.
+type MemoryDirectorRetest struct {
+	ActionID             string
+	ObservedAt           time.Time
+	FootprintBytes       uint64
+	BeforeFootprintBytes uint64
+	Known                bool
+	DeltaBytes           int64
 }
 
 // MemoryDirectorDecision is both the output and one structured result-log row. A log is
@@ -418,6 +457,21 @@ type MemoryDirectorDecision struct {
 
 	// PendingActionID is the action still awaiting its receipt after this decision.
 	PendingActionID string
+
+	// Self-describing trace context (additive; the older fields above stay unchanged).
+	// InstanceID is the timer identity; LifecycleGeneration is the Service/Authority
+	// generation; Generation copies Obs.Generation (the synthetic resource generation) so
+	// every decision row carries it directly as well. Source copies Obs.Source.
+	InstanceID          uint64
+	LifecycleGeneration uint64
+	Generation          uint64
+	Source              MemoryDirectorSource
+	// Rejected enumerates every candidate offered in this observation that was not selected,
+	// with a machine-readable reason. Selected/Action stays in Action.
+	Rejected []MemoryDirectorRejectedCandidate
+	// Retest is non-nil when this decision consumed a receipt; it is the fresh observation
+	// that re-measured the receipt's action.
+	Retest *MemoryDirectorRetest
 }
 
 // MemoryDirectorConfig is the retry/wait policy. Durations are compared only with
@@ -648,10 +702,14 @@ func (p *MemoryDirectorPlanner) Next(obs MemoryDirectorObs, candidates []MemoryD
 	p.clonePrivate()
 
 	decision := MemoryDirectorDecision{
-		DecidedAt:      obs.At,
-		Obs:            obs,
-		BudgetVersion:  obs.BudgetVersion,
-		DeadlineSignal: MemoryDirectorSignalNextObservation,
+		DecidedAt:           obs.At,
+		Obs:                 obs,
+		BudgetVersion:       obs.BudgetVersion,
+		DeadlineSignal:      MemoryDirectorSignalNextObservation,
+		InstanceID:          obs.InstanceID,
+		LifecycleGeneration: obs.LifecycleGeneration,
+		Generation:          obs.Generation,
+		Source:              obs.Source,
 	}
 
 	// A clock regression is rejected before anything is mutated. Debug-guide M04 injects
@@ -676,6 +734,10 @@ func (p *MemoryDirectorPlanner) Next(obs MemoryDirectorObs, candidates []MemoryD
 	// Receipts are applied first: an outcome earned under the previous decision must be
 	// booked even when the fresh sample is already lower. Only the first matching receipt
 	// can be applied; everything else is counted and ignored.
+	var receiptAction MemoryDirectorAction
+	if p.hasPending {
+		receiptAction = p.pending
+	}
 	for _, receipt := range receipts {
 		applied, outcome, remaining, ignored := p.applyReceipt(receipt, obs.Generation, obs.At)
 		if !applied {
@@ -692,6 +754,21 @@ func (p *MemoryDirectorPlanner) Next(obs MemoryDirectorObs, candidates []MemoryD
 		decision.ActionID = receipt.ActionID
 	}
 	decision.CreditedBytes = p.creditedBytes
+	if decision.ReceiptApplied {
+		// The fresh observation in this decision is the retest of the action whose receipt
+		// was just applied. Carry the link explicitly instead of relying on time order.
+		retest := &MemoryDirectorRetest{
+			ActionID:             decision.Receipt.ActionID,
+			ObservedAt:           obs.At,
+			FootprintBytes:       obs.FootprintBytes,
+			BeforeFootprintBytes: receiptAction.FootprintBytes,
+			Known:                obs.Known && obs.FootprintBytes > 0,
+		}
+		if retest.Known {
+			retest.DeltaBytes = int64(obs.FootprintBytes) - int64(receiptAction.FootprintBytes)
+		}
+		decision.Retest = retest
+	}
 
 	// A new generation invalidates old-generation work. The pending action is abandoned
 	// (its late receipt will not match anything) and old attempt/estimate/block state is
@@ -855,26 +932,44 @@ func (p *MemoryDirectorPlanner) Next(obs MemoryDirectorObs, candidates []MemoryD
 	eligible := make([]eligibleCandidate, 0, len(candidates))
 	var invalid, unavailable, staleGeneration, notPermitted, groupBlocked, exhausted, cooling int
 	var earliestCooldown time.Time
+	reject := func(candidate MemoryDirectorCandidate, reason string, cooldownUntil time.Time) {
+		decision.Rejected = append(decision.Rejected, MemoryDirectorRejectedCandidate{
+			CandidateID:   candidate.ID,
+			Kind:          candidate.Kind,
+			Owner:         candidate.Owner,
+			Generation:    candidate.Generation,
+			EstimateBytes: candidate.EstimateBytes,
+			TargetBytes:   candidate.TargetBytes,
+			Available:     candidate.Available,
+			Reason:        reason,
+			CooldownUntil: cooldownUntil,
+		})
+	}
 	for i := range candidates {
 		candidate := candidates[i]
 		if candidate.ID == "" || candidate.Owner == "" {
 			invalid++
+			reject(candidate, "invalid-candidate", time.Time{})
 			continue
 		}
 		if !candidate.Available {
 			unavailable++
+			reject(candidate, "unavailable", time.Time{})
 			continue
 		}
 		if candidate.Generation != obs.Generation {
 			staleGeneration++
+			reject(candidate, "stale-generation", time.Time{})
 			continue
 		}
 		if !MemoryDirectorKindPermitted(obs.Level, candidate.Kind) {
 			notPermitted++
+			reject(candidate, "not-permitted", time.Time{})
 			continue
 		}
 		if p.groupIsBlocked(candidate) {
 			groupBlocked++
+			reject(candidate, "shared-group-uncertain", time.Time{})
 			continue
 		}
 		key := p.conditionKey(candidate, obs)
@@ -885,10 +980,12 @@ func (p *MemoryDirectorPlanner) Next(obs MemoryDirectorObs, candidates []MemoryD
 		if attempt, ok := p.findAttempt(key); ok {
 			if attempt.Exhausted {
 				exhausted++
+				reject(candidate, "low-yield-exhausted", time.Time{})
 				continue
 			}
 			if obs.At.Before(attempt.CooldownUntil) {
 				cooling++
+				reject(candidate, "cooling-down", attempt.CooldownUntil)
 				if earliestCooldown.IsZero() || attempt.CooldownUntil.Before(earliestCooldown) {
 					earliestCooldown = attempt.CooldownUntil
 				}
@@ -901,6 +998,7 @@ func (p *MemoryDirectorPlanner) Next(obs MemoryDirectorObs, candidates []MemoryD
 		}
 		if remaining == 0 && candidate.EstimateBytes > 0 {
 			exhausted++
+			reject(candidate, "remaining-estimate-exhausted", time.Time{})
 			continue
 		}
 		eligible = append(eligible, eligibleCandidate{index: i, key: key, remaining: remaining})
@@ -929,9 +1027,12 @@ func (p *MemoryDirectorPlanner) Next(obs MemoryDirectorObs, candidates []MemoryD
 	})
 	best := eligible[0]
 	chosen := candidates[best.index]
+	for i := 1; i < len(eligible); i++ {
+		reject(candidates[eligible[i].index], "eligible-not-selected", time.Time{})
+	}
 
 	p.actionSequence++
-	actionID := fmt.Sprintf("memory-director-%06d", p.actionSequence)
+	actionID := memoryDirectorActionID(obs.InstanceID, p.actionSequence)
 	reason := fmt.Sprintf("selected candidate %s (%s, owner %s, generation %d) at level %s: costRank %d, confidence %d, estimate %d B, remaining estimate %d B, sharedGroup %q; an owner receipt with executed actual release is still required",
 		chosen.ID, chosen.Kind, chosen.Owner, chosen.Generation, obs.Level, chosen.CostRank, chosen.Confidence, chosen.EstimateBytes, best.remaining, chosen.SharedGroup)
 	action := MemoryDirectorAction{
@@ -957,6 +1058,8 @@ func (p *MemoryDirectorPlanner) Next(obs MemoryDirectorObs, candidates []MemoryD
 		FootprintBytes:         obs.FootprintBytes,
 		Connections:            obs.Connections,
 		DecidedAt:              obs.At,
+		InstanceID:             obs.InstanceID,
+		LifecycleGeneration:    obs.LifecycleGeneration,
 	}
 	p.pending = action
 	p.hasPending = true
@@ -984,10 +1087,14 @@ func (p *MemoryDirectorPlanner) CancelPending(reason string, at time.Time) Memor
 	p.Config = p.Config.normalized()
 	p.clonePrivate()
 	decision := MemoryDirectorDecision{
-		Kind:           MemoryDirectorDecisionWait,
-		DeadlineSignal: MemoryDirectorSignalNextObservation,
-		DecidedAt:      at,
-		BudgetVersion:  p.pending.BudgetVersion,
+		Kind:                MemoryDirectorDecisionWait,
+		DeadlineSignal:      MemoryDirectorSignalNextObservation,
+		DecidedAt:           at,
+		BudgetVersion:       p.pending.BudgetVersion,
+		InstanceID:          p.pending.InstanceID,
+		LifecycleGeneration: p.pending.LifecycleGeneration,
+		Generation:          p.pending.Generation,
+		Source:              p.pending.Source,
 	}
 	if !p.hasPending {
 		decision.Reason = "cancel ignored: no pending action"
@@ -1101,6 +1208,16 @@ func (p *MemoryDirectorPlanner) conditionKey(candidate MemoryDirectorCandidate, 
 	return fmt.Sprintf("md2|id=%s|kind=%s|owner=%s|gen=%d|group=%s|ogen=%d|policy=%d|budgetEpoch=%d|levelEpoch=%d",
 		candidate.ID, candidate.Kind, candidate.Owner, candidate.Generation,
 		candidate.SharedGroup, obs.Generation, obs.PolicyVersion, obs.BudgetEpoch, p.levelEpoch)
+}
+
+// memoryDirectorActionID makes action IDs unique across timer/planner instances and reloads.
+// The timer supplies its globally monotone InstanceID through Obs; pure planner tests (and
+// old callers that do not have an instance) keep the deterministic legacy format.
+func memoryDirectorActionID(instanceID, sequence uint64) string {
+	if instanceID == 0 {
+		return fmt.Sprintf("memory-director-%06d", sequence)
+	}
+	return fmt.Sprintf("memory-director-i%06d-%06d", instanceID, sequence)
 }
 
 // memoryDirectorCandidateLess is the deterministic, stable ordering among eligible
