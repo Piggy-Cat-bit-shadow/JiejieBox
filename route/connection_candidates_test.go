@@ -411,6 +411,10 @@ func TestRetireFlowClosesOnlyTheExactIdleFlow(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("flow B disposal did not finish")
 	}
+	waitForCandidate(t, 2*time.Second, func() bool {
+		observation, ok := findCandidateFlow(manager.FlowObservations(), flowCID)
+		return ok && observation.Reclaimable
+	}, "flow C should become idle again after its round trip")
 	rc := manager.RetireFlow(flowCID, observationsGeneration(observations, flowCID))
 	require.True(t, rc.Accepted())
 	waitForCandidate(t, 3*time.Second, func() bool { return rc.CopyOwners.Remaining() == 0 }, "flow C copies must drain")

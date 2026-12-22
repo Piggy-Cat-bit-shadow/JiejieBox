@@ -589,8 +589,21 @@ func (s *Service) startTimer() error {
 				timer.memoryDirectorDNSRestorePermit = permitTrimmer.RestoreMemoryCacheBudgetWithPermit
 			}
 		}
+		// M15 connection holder: only a manager that implements both the read-only flow
+		// observation capability and the explicit permit-gated retirement contract is wired.
+		// The director offers its live flows as RetireFlow candidates at Critical; execution
+		// goes through the same single reclaim executor and owner-lock permit comparison.
+		if flowReclaimer, isFlowReclaimer := s.connections.(adapter.FlowReclaimer); isFlowReclaimer {
+			if permitReclaimer, isPermitReclaimer := s.connections.(adapter.FlowPermitReclaimer); isPermitReclaimer {
+				timer.memoryDirectorFlowObservations = flowReclaimer.FlowObservations
+				timer.memoryDirectorFlowSummary = flowReclaimer.FlowReclaimSummary
+				timer.memoryDirectorFlowPublishPermit = permitReclaimer.PublishFlowRetirePermit
+				timer.memoryDirectorFlowRevokePermit = permitReclaimer.RevokeFlowRetirePermit
+				timer.memoryDirectorFlowRetirePermit = permitReclaimer.RetireFlowWithPermit
+			}
+		}
 	}
-	if s.recorder != nil && timer.memoryDirectorDNSTrim != nil {
+	if s.recorder != nil && (timer.memoryDirectorDNSTrim != nil || timer.memoryDirectorFlowObservations != nil) {
 		// Additive metadata key; reclaimActionRecord and its existing consumers are untouched.
 		s.recorder.SetExtraMetadata("memoryDirector", timer.memoryDirectorMetadata)
 	}
@@ -611,6 +624,9 @@ func (s *Service) stopTimer() {
 		state = timer.stop()
 		if timer.memoryDirectorDNSRevokePermit != nil {
 			timer.memoryDirectorDNSRevokePermit()
+		}
+		if timer.memoryDirectorFlowRevokePermit != nil {
+			timer.memoryDirectorFlowRevokePermit()
 		}
 	}
 	if s.authority != nil {

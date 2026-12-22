@@ -203,6 +203,10 @@ type reclaimRequest struct {
 	// it if a newer permit (revocation/re-grant) was published before the owner lock.
 	directorPermit      adapter.MemoryCacheExecutionPermit
 	directorPermitValid bool
+	// directorFlowPermit is the exact single-flow execution permit published for this request.
+	// runDirectorFlowRetire carries it to the owner, which compares it under its own lock.
+	directorFlowPermit      adapter.FlowRetirePermit
+	directorFlowPermitValid bool
 }
 
 type memorySample struct {
@@ -596,10 +600,25 @@ type adaptiveTimer struct {
 	// Permit-aware DNS execution contract (M15dns): publish/revoke are lock-free owner atomics,
 	// Trim/RestoreWithPermit carry the same permit the scheduler published. Optional: nil on
 	// legacy/custom holders and older fixtures, which keep using the callbacks above.
-	memoryDirectorDNSPublishPermit     func(adapter.MemoryCacheExecutionPermit)
-	memoryDirectorDNSRevokePermit      func()
-	memoryDirectorDNSTrimPermit        func(int64, adapter.MemoryCacheExecutionPermit) adapter.MemoryCacheTrimReceipt
-	memoryDirectorDNSRestorePermit     func(adapter.MemoryCacheExecutionPermit) adapter.MemoryCacheTrimReceipt
+	memoryDirectorDNSPublishPermit func(adapter.MemoryCacheExecutionPermit)
+	memoryDirectorDNSRevokePermit  func()
+	memoryDirectorDNSTrimPermit    func(int64, adapter.MemoryCacheExecutionPermit) adapter.MemoryCacheTrimReceipt
+	memoryDirectorDNSRestorePermit func(adapter.MemoryCacheExecutionPermit) adapter.MemoryCacheTrimReceipt
+	// M15 flow holder: optional FlowReclaimer + FlowPermitReclaimer installed on the real
+	// connection manager. Snapshot funcs are read-only and are called before t.access; the
+	// permit publish/revoke and RetireFlowWithPermit callbacks run only after the owner lock
+	// boundary is delegated to the owner (never under t.access).
+	memoryDirectorFlowObservations     func() []adapter.FlowObservation
+	memoryDirectorFlowSummary          func() adapter.FlowReclaimSummary
+	memoryDirectorFlowPublishPermit    func(adapter.FlowRetirePermit)
+	memoryDirectorFlowRevokePermit     func()
+	memoryDirectorFlowRetirePermit     func(uint64, uint64, adapter.FlowRetirePermit) adapter.FlowRetireReceipt
+	memoryDirectorFlowPermit           adapter.FlowRetirePermit
+	memoryDirectorFlowPermitValid      bool
+	memoryDirectorFlowPermitDirty      bool
+	memoryDirectorHaveFlowGeneration   bool
+	memoryDirectorFlowOwner            uint64
+	memoryDirectorFlowGeneration       uint64
 	memoryDirectorInstanceID           uint64
 	memoryDirectorPermit               adapter.MemoryCacheExecutionPermit
 	memoryDirectorPermitValid          bool
@@ -852,6 +871,14 @@ func (t *adaptiveTimer) poll() {
 	if t.memoryDirectorDNSStats != nil {
 		directorStats = t.memoryDirectorDNSStats()
 	}
+	var directorFlows []adapter.FlowObservation
+	var directorFlowSummary adapter.FlowReclaimSummary
+	if t.memoryDirectorFlowObservations != nil {
+		directorFlows = t.memoryDirectorFlowObservations()
+		if t.memoryDirectorFlowSummary != nil {
+			directorFlowSummary = t.memoryDirectorFlowSummary()
+		}
+	}
 
 	t.access.Lock()
 	if t.timer == nil || t.reclaimStopped {
@@ -998,8 +1025,8 @@ func (t *adaptiveTimer) poll() {
 	// submissions so the legacy drop-triggered idle keeps its place, and so an explicit
 	// obligation submitted in this poll owns the single queue slot first. The step only calls
 	// the pure planner; a selected Action becomes a normal queued reclaimDirector request.
-	if t.memoryDirectorDNSTrim != nil && t.memoryDirectorDNSStats != nil {
-		t.memoryDirectorStepLocked(sample, connections, state, triggered, directorStats)
+	if (t.memoryDirectorDNSTrim != nil && t.memoryDirectorDNSStats != nil) || t.memoryDirectorFlowObservations != nil {
+		t.memoryDirectorStepWithFlowsLocked(sample, connections, state, triggered, directorStats, directorFlows, directorFlowSummary)
 	}
 	permitToPublish := false
 	var directorPermitToPublish adapter.MemoryCacheExecutionPermit
@@ -1008,12 +1035,26 @@ func (t *adaptiveTimer) poll() {
 		directorPermitToPublish = t.memoryDirectorPermit
 		t.memoryDirectorPermitDirty = false
 	}
+	flowPermitPublish := false
+	flowPermitRevoke := false
+	var flowPermitToPublish adapter.FlowRetirePermit
+	if t.memoryDirectorFlowPermitDirty && t.memoryDirectorFlowPublishPermit != nil {
+		flowPermitToPublish = t.memoryDirectorFlowPermit
+		flowPermitPublish = t.memoryDirectorFlowPermitValid
+		flowPermitRevoke = !t.memoryDirectorFlowPermitValid
+		t.memoryDirectorFlowPermitDirty = false
+	}
 	t.access.Unlock()
 	defer t.pressureCallbacks.Done()
 	if permitToPublish {
 		// Owner call outside t.access: publishing/revoking is a lock-free atomic store on the
 		// DNS owner, never the owner's cache lock and never an Authority lock.
 		t.memoryDirectorDNSPublishPermit(directorPermitToPublish)
+	}
+	if flowPermitPublish {
+		t.memoryDirectorFlowPublishPermit(flowPermitToPublish)
+	} else if flowPermitRevoke && t.memoryDirectorFlowRevokePermit != nil {
+		t.memoryDirectorFlowRevokePermit()
 	}
 
 	if crisisShedCoverArmed && !crisisSubmitted {
@@ -3219,6 +3260,7 @@ func (t *adaptiveTimer) publishReclaimCriticalPressure() {
 		t.memoryDirectorBudgetVersion = publish()
 	}
 	t.memoryDirectorRefreshPermitLocked()
+	t.memoryDirectorRefreshFlowPermitLocked()
 	permitToPublish := false
 	var directorPermitToPublish adapter.MemoryCacheExecutionPermit
 	if t.memoryDirectorPermitDirty && t.memoryDirectorDNSPublishPermit != nil {
@@ -3226,9 +3268,23 @@ func (t *adaptiveTimer) publishReclaimCriticalPressure() {
 		directorPermitToPublish = t.memoryDirectorPermit
 		t.memoryDirectorPermitDirty = false
 	}
+	flowPermitPublish := false
+	flowPermitRevoke := false
+	var flowPermitToPublish adapter.FlowRetirePermit
+	if t.memoryDirectorFlowPermitDirty && t.memoryDirectorFlowPublishPermit != nil {
+		flowPermitToPublish = t.memoryDirectorFlowPermit
+		flowPermitPublish = t.memoryDirectorFlowPermitValid
+		flowPermitRevoke = !t.memoryDirectorFlowPermitValid
+		t.memoryDirectorFlowPermitDirty = false
+	}
 	t.access.Unlock()
 	if permitToPublish {
 		t.memoryDirectorDNSPublishPermit(directorPermitToPublish)
+	}
+	if flowPermitPublish {
+		t.memoryDirectorFlowPublishPermit(flowPermitToPublish)
+	} else if flowPermitRevoke && t.memoryDirectorFlowRevokePermit != nil {
+		t.memoryDirectorFlowRevokePermit()
 	}
 	if publish != nil {
 		if hook := t.afterPressurePublished; hook != nil {

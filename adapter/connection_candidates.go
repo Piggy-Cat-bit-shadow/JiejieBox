@@ -48,15 +48,27 @@ type FlowObservation struct {
 // FlowReclaimSummary is the part of a connection manager's live state that cannot be addressed
 // as a flow yet. PendingFlows counts NewConnection/NewPacketConnection calls that are still in
 // their dial: they have no tracked flow ID and no per-flow cancel handle, so they are visible but
-// not individually selectable. ActiveCopies and CompletedCopies mirror CopyDrainStats and are
-// the completion side of a previously accepted close. Generation is the manager's current
-// network transition generation (a flow observation carries the generation it was stamped with).
+// not individually selectable. Their creation is limited upstream by the resourceguard creation
+// gate, and their dial context is revoked by the existing dialSetupGate generation advance (or
+// permanently by Close); the pending count returns when the call unwinds.
+//
+// PendingAdmissions is the number of ConnectionTickets acquired by a dialer (adapter.ConnectionAdmission)
+// that have neither been consumed by TrackConn/TrackPacketConn nor returned by Release. The manager
+// admits a ticket only while its disposal backlog (queued/in-flight closes + condemned + synchronous
+// closes + admitted tickets) is below AdmissionLimit, so that ledger is the in-flight limit; every
+// ticket settles exactly once (Track consumes it or Release/consume returns the slot).
+//
+// ActiveCopies and CompletedCopies mirror CopyDrainStats and are the completion side of a
+// previously accepted close. Generation is the manager's current network transition generation
+// (a flow observation carries the generation it was stamped with).
 type FlowReclaimSummary struct {
-	OwnerID         uint64
-	Generation      uint64
-	PendingFlows    int
-	ActiveCopies    int
-	CompletedCopies uint64
+	OwnerID           uint64
+	Generation        uint64
+	PendingFlows      int
+	PendingAdmissions int
+	AdmissionLimit    int
+	ActiveCopies      int
+	CompletedCopies   uint64
 }
 
 // FlowRetireStatus is the result of one RetireFlow call. Its zero value is not accepted.
@@ -75,6 +87,10 @@ const (
 	// FlowRetireNotIdle means the exact flow exists but is not provably idle under the owner's
 	// idle rule at this instant. Nothing changed.
 	FlowRetireNotIdle
+	// FlowRetireNotPermitted means the explicit authorization carried by RetireFlowWithPermit did
+	// not equal the owner's currently published permit (or was revoked / has the wrong level,
+	// owner, flow or generation). Nothing changed.
+	FlowRetireNotPermitted
 )
 
 // FlowRetireReceipt separates the three observations of one close:
@@ -102,13 +118,54 @@ func (r FlowRetireReceipt) Accepted() bool { return r.Status == FlowRetireAccept
 // to enumerate flows and retire ONE proven-idle flow without the blast radius of CloseAll.
 //
 // RetireFlow is deliberately idle-only: it refuses a flow whose activity is recent or unknown.
-// There is no destructive-active-flow entry here; granting that needs an explicit authority
-// decision that this capability does not assume. In-flight dials are reported only as a count in
-// FlowReclaimSummary and remain cancellable only in aggregate through the existing close paths.
+// FlowPermitReclaimer (below) is the separate explicit-authorized extension that can retire a
+// busy flow. In-flight dials are reported only as a count in FlowReclaimSummary and remain
+// cancellable only in aggregate through the existing close paths.
 type FlowReclaimer interface {
 	FlowObservations() []FlowObservation
 	FlowReclaimSummary() FlowReclaimSummary
 	RetireFlow(id, generation uint64) FlowRetireReceipt
+}
+
+// FlowRetirePermit is the scheduler-issued, explicitly scoped authorization to retire ONE flow.
+// It is an opaque value to the owner except for the equality and identity checks the owner makes
+// under its own lock:
+//
+//	Instance / PermissionVersion  the issuing scheduler instance and a globally monotonic epoch;
+//	                               every revocation or re-grant has a new PermissionVersion;
+//	Level                          resourceguard.Level numeric value. Active-flow retirement
+//	                               (AllowActive) REQUIRES LevelCritical (2);
+//	AuthorityVersion               the effective budget authorization version observed with it;
+//	OwnerID / FlowID / Generation  the exact connection manager instance and stamped flow identity;
+//	AllowActive                    true is explicit authority to retire a currently busy flow. False
+//	                               keeps the idle-only rule for that target.
+//
+// Publishing/revoking is one lock-free atomic store on the owner. The owner's RetireFlowWithPermit
+// compares the carried permit with its currently published value in the SAME owner-lock section
+// that looks up the flow, re-checks its status, claims its copy owners and detaches it. A revocation
+// published before that check wins and changes nothing; one published after it is after the action
+// started and the normal accepted receipt describes the real exit.
+type FlowRetirePermit struct {
+	Instance          uint64
+	PermissionVersion uint64
+	Level             uint8
+	AuthorityVersion  uint64
+	OwnerID           uint64
+	FlowID            uint64
+	Generation        uint64
+	AllowActive       bool
+}
+
+// FlowPermitReclaimer is the optional authorized-active extension of FlowReclaimer. It is kept
+// separate from FlowReclaimer so existing idle-only implementations need not claim a permission
+// contract they do not enforce. PublishFlowRetirePermit ignores a lower/equal PermissionVersion;
+// RevokeFlowRetirePermit withdraws the permission; RetireFlowWithPermit is the only entry that can
+// retire a flow that is not provably idle (and only when the live permit says AllowActive at
+// Critical for that exact flow generation).
+type FlowPermitReclaimer interface {
+	PublishFlowRetirePermit(permit FlowRetirePermit)
+	RevokeFlowRetirePermit()
+	RetireFlowWithPermit(id, generation uint64, permit FlowRetirePermit) FlowRetireReceipt
 }
 
 // CarrierReference identifies one shared carrier (for example one deferred outbound expansion)

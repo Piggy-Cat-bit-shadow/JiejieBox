@@ -23,6 +23,7 @@ var (
 )
 
 var _ adapter.FlowReclaimer = (*ConnectionManager)(nil)
+var _ adapter.FlowPermitReclaimer = (*ConnectionManager)(nil)
 
 // ownerInstanceID is the stable numeric identity of this ConnectionManager instance. Managers
 // constructed through a struct literal in a test still get one lazily; every path that publishes
@@ -87,15 +88,23 @@ func (m *ConnectionManager) FlowObservations() []adapter.FlowObservation {
 
 // FlowReclaimSummary implements adapter.FlowReclaimer. PendingFlows is the number of accepted
 // inbound flows still inside their dial: those have no tracked flow identity yet and can only be
-// cancelled by the existing aggregate close paths. The copy counters are the actual owner counts.
+// cancelled by the existing aggregate close paths. PendingAdmissions/AdmissionLimit report the
+// dialer admission ticket ledger: AcquireConnection admits a ticket only while the disposal
+// backlog is below the same budget the disposal worker uses; every ticket settles once. The copy
+// counters are the actual owner counts.
 func (m *ConnectionManager) FlowReclaimSummary() adapter.FlowReclaimSummary {
 	drain := m.CopyDrainStats()
+	m.disposal.mu.Lock()
+	pendingAdmissions := m.disposal.admitted
+	m.disposal.mu.Unlock()
 	return adapter.FlowReclaimSummary{
-		OwnerID:         m.ownerInstanceID(),
-		Generation:      m.generation.Load(),
-		PendingFlows:    int(m.pendingNewFlows.Load()),
-		ActiveCopies:    drain.ActiveCopies,
-		CompletedCopies: drain.CompletedCopies,
+		OwnerID:           m.ownerInstanceID(),
+		Generation:        m.generation.Load(),
+		PendingFlows:      int(m.pendingNewFlows.Load()),
+		PendingAdmissions: pendingAdmissions,
+		AdmissionLimit:    m.disposalBudget(),
+		ActiveCopies:      drain.ActiveCopies,
+		CompletedCopies:   drain.CompletedCopies,
 	}
 }
 
@@ -136,22 +145,81 @@ func (m *ConnectionManager) observeFlowLocked(ownerID uint64, state *managedConn
 	return observation, true
 }
 
-// RetireFlow implements adapter.FlowReclaimer. The lookup and every condition check happen while
-// holding m.access, the same lock CloseAll and Reclaim use to remove a tracked connection. A flow
-// that was closed, or was replaced by a newer flow, therefore cannot be hit by an old snapshot:
-// both its ID and its stamped generation must still match a currently tracked entry. The
-// idle-only check is the same proof the owner's ReclaimIdle policy uses.
+// RetireFlow implements adapter.FlowReclaimer. It is the idle-only path: the lookup and every
+// condition check happen while holding m.access, the same lock CloseAll and Reclaim use to remove
+// a tracked connection. A flow that was closed, or was replaced by a newer flow, therefore cannot
+// be hit by an old snapshot: both its ID and its stamped generation must still match a currently
+// tracked entry. The idle-only check is the same proof the owner's ReclaimIdle policy uses.
 //
 // On acceptance the connection is removed under m.access, its copy owners are captured into a
 // batch that is NOT published as CloseAll's batch, and the physical close is handed to the
 // existing bounded disposal worker. The returned DisposalDone channel closes after that worker's
 // Close call returned.
 func (m *ConnectionManager) RetireFlow(id, generation uint64) adapter.FlowRetireReceipt {
+	return m.retireFlow(id, generation, nil)
+}
+
+// PublishFlowRetirePermit implements adapter.FlowPermitReclaimer. It replaces the owner's current
+// execution permission with one atomic store; an older/repeated PermissionVersion is ignored.
+// It never takes m.access or any owner lock and is safe to call after the scheduler releases its
+// own lock. The permit is opaque to the owner except for the comparison performed in
+// RetireFlowWithPermit.
+func (m *ConnectionManager) PublishFlowRetirePermit(permit adapter.FlowRetirePermit) {
+	if permit.PermissionVersion == 0 {
+		return
+	}
+	for {
+		current := m.flowRetirePermit.Load()
+		if current != nil && current.PermissionVersion >= permit.PermissionVersion {
+			return
+		}
+		if m.flowRetirePermit.CompareAndSwap(current, &permit) {
+			return
+		}
+	}
+}
+
+// RevokeFlowRetirePermit implements adapter.FlowPermitReclaimer. A subsequent RetireFlowWithPermit
+// with any older permit returns FlowRetireNotPermitted and changes nothing. An active retirement
+// that already passed its owner-lock permit check has started and keeps its real receipt.
+func (m *ConnectionManager) RevokeFlowRetirePermit() {
+	m.flowRetirePermit.Store(nil)
+}
+
+// RetireFlowWithPermit is the explicitly authorized flow-retirement entry. It is the only path
+// that can retire a currently busy flow; it still requires the exact (ID, Generation) of a
+// currently tracked, not-yet-detached flow. Everything is checked under m.access:
+//
+//  1. the carried permit equals the owner's currently published permit (revocation/re-grant wins
+//     if it happened before this check), names this owner and target, has a non-zero permission
+//     version and Instance, and is at Critical;
+//  2. the exact (ID, Generation) is still live;
+//  3. with AllowActive=false the idle-only proof still applies; with AllowActive=true the explicit
+//     Critical authorization covers a busy flow.
+//
+// The copy-owner claim, detachment, disposal worker and receipt are the same as RetireFlow.
+func (m *ConnectionManager) RetireFlowWithPermit(id, generation uint64, permit adapter.FlowRetirePermit) adapter.FlowRetireReceipt {
+	return m.retireFlow(id, generation, &permit)
+}
+
+func (m *ConnectionManager) retireFlow(id, generation uint64, permit *adapter.FlowRetirePermit) adapter.FlowRetireReceipt {
 	receipt := adapter.FlowRetireReceipt{FlowID: id, Generation: generation, Status: adapter.FlowRetireStale}
 	now := time.Now()
 	grace := m.drainGrace()
 
 	m.access.Lock()
+	if permit != nil {
+		current := m.flowRetirePermit.Load()
+		if current == nil || *current != *permit ||
+			permit.Instance == 0 || permit.PermissionVersion == 0 ||
+			permit.Level != uint8(resourceguard.LevelCritical) ||
+			permit.OwnerID != m.ownerInstanceID() ||
+			permit.FlowID != id || permit.Generation != generation {
+			m.access.Unlock()
+			receipt.Status = adapter.FlowRetireNotPermitted
+			return receipt
+		}
+	}
 	var target *list.Element[managedConn]
 	for element := m.connections.Front(); element != nil; element = element.Next() {
 		state := element.Value.reclaimState()
@@ -175,11 +243,13 @@ func (m *ConnectionManager) RetireFlow(id, generation uint64) adapter.FlowRetire
 		m.access.Unlock()
 		return receipt
 	}
-	idle, idleKnown := state.idleFor(now)
-	if !idleKnown || idle < grace {
-		m.access.Unlock()
-		receipt.Status = adapter.FlowRetireNotIdle
-		return receipt
+	if permit == nil || !permit.AllowActive {
+		idle, idleKnown := state.idleFor(now)
+		if !idleKnown || idle < grace {
+			m.access.Unlock()
+			receipt.Status = adapter.FlowRetireNotIdle
+			return receipt
+		}
 	}
 
 	// Claim the copy owners and mark the state detached in the same critical section. An

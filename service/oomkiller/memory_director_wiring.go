@@ -53,6 +53,8 @@ package oomkiller
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -65,8 +67,9 @@ import (
 // (including a reloaded Service); PermissionVersion orders publications from one owner's point of
 // view and lets PublishMemoryCachePermit ignore an old delayed publication.
 var (
-	memoryDirectorInstanceSequence atomic.Uint64
-	memoryDirectorPermitSequence   atomic.Uint64
+	memoryDirectorInstanceSequence   atomic.Uint64
+	memoryDirectorPermitSequence     atomic.Uint64
+	memoryDirectorFlowPermitSequence atomic.Uint64
 )
 
 const (
@@ -78,7 +81,70 @@ const (
 	memoryDirectorDNSOwner               = "dns"
 	memoryDirectorDNSCandidateConfidence = uint8(80)
 	memoryDirectorDNSCandidateCostRank   = 1
+
+	// A connection-flow retirement is deliberately more expensive than the in-memory DNS cache
+	// trim: the director tries the cheaper cache holder first and only selects a live flow when
+	// no cheaper permitted candidate is offered. This is an ordering policy, not a byte estimate.
+	memoryDirectorFlowCandidatePrefix     = "route-flow:"
+	memoryDirectorFlowOwner               = "route-connection-manager"
+	memoryDirectorFlowCandidateConfidence = uint8(40)
+	memoryDirectorFlowCandidateCostRank   = 100
 )
+
+// memoryDirectorFlowCandidateID encodes the owner instance and the flow's own (ID, generation)
+// into the planner's opaque candidate ID. The planner's Generation field stays the director's
+// observation generation (shared with the DNS candidates), so this ID is what the executor parses
+// to address the exact owner flow; an old ID never selects a newer connection because both
+// numbers are checked again by the owner under its lock.
+func memoryDirectorFlowCandidateID(flow adapter.FlowObservation) string {
+	return fmt.Sprintf("%s%d:%d:%d", memoryDirectorFlowCandidatePrefix, flow.OwnerID, flow.ID, flow.Generation)
+}
+
+func memoryDirectorParseFlowCandidateID(id string) (ownerID, flowID, generation uint64, ok bool) {
+	if !strings.HasPrefix(id, memoryDirectorFlowCandidatePrefix) {
+		return 0, 0, 0, false
+	}
+	parts := strings.Split(strings.TrimPrefix(id, memoryDirectorFlowCandidatePrefix), ":")
+	if len(parts) != 3 {
+		return 0, 0, 0, false
+	}
+	ownerID, errOwner := strconv.ParseUint(parts[0], 10, 64)
+	flowID, errFlow := strconv.ParseUint(parts[1], 10, 64)
+	generation, errGeneration := strconv.ParseUint(parts[2], 10, 64)
+	if errOwner != nil || errFlow != nil || errGeneration != nil || ownerID == 0 || flowID == 0 {
+		return 0, 0, 0, false
+	}
+	return ownerID, flowID, generation, true
+}
+
+// memoryDirectorFlowCandidate offers one live tracked flow. The estimate is the flow's own
+// approximate copy-buffer occupancy (zero when it has no copy owner); it is never credited as
+// actual release. Shared carrier references map to one planner SharedGroup so the director will
+// not treat two flows on the same carrier as independent conflict domains.
+func memoryDirectorFlowCandidate(flow adapter.FlowObservation, observationGeneration uint64) (MemoryDirectorCandidate, bool) {
+	if flow.ID == 0 || flow.OwnerID == 0 {
+		return MemoryDirectorCandidate{}, false
+	}
+	var estimate uint64
+	if flow.CopyEstimateKnown && flow.EstimatedCopyBytes > 0 {
+		estimate = uint64(flow.EstimatedCopyBytes)
+	}
+	sharedGroup := ""
+	if flow.Carrier.Valid() {
+		sharedGroup = fmt.Sprintf("carrier-%d-%d", flow.Carrier.OwnerID, flow.Carrier.Generation)
+	}
+	return MemoryDirectorCandidate{
+		ID:            memoryDirectorFlowCandidateID(flow),
+		Kind:          MemoryDirectorKindRetireFlow,
+		Owner:         memoryDirectorFlowOwner,
+		Generation:    observationGeneration,
+		EstimateBytes: estimate,
+		Confidence:    memoryDirectorFlowCandidateConfidence,
+		CostRank:      memoryDirectorFlowCandidateCostRank,
+		SharedGroup:   sharedGroup,
+		Available:     true,
+	}, true
+}
 
 // memoryDirectorDNSCacheCandidate derives the one real candidate of this wiring slice from
 // the owner's read-only ledger snapshot. No number here is a new pressure threshold: the
@@ -154,6 +220,127 @@ func memoryDirectorDNSReceipt(action MemoryDirectorAction, policyGeneration, net
 		return receipt, false
 	}
 	return receipt, true
+}
+
+// memoryDirectorFlowRetireReceipt maps one owner-lock FlowRetireReceipt onto the planner's
+// receipt. Only Accepted is Executed; a stale/not-idle/not-permitted answer is a non-executed
+// outcome and never credited. The flow has been detached (ObjectRetired) but the owner's
+// CopyOwners completion and page return are not claimed: ActualReleasedBytes stays zero and
+// PagesReturnedKnown stays false. If copy owners are still returning the planner waits for a
+// release-pending settlement window; otherwise it waits for the pages-pending window.
+func memoryDirectorFlowRetireReceipt(action MemoryDirectorAction, result adapter.FlowRetireReceipt) MemoryDirectorReceipt {
+	receipt := MemoryDirectorReceipt{
+		ActionID:       action.ActionID,
+		CandidateID:    action.CandidateID,
+		Generation:     action.Generation,
+		Executed:       result.Status == adapter.FlowRetireAccepted,
+		RequestedBytes: action.EstimateBytes,
+		WaitKind:       MemoryDirectorWaitNone,
+	}
+	if !receipt.Executed {
+		return receipt
+	}
+	receipt.ObjectRetired = true
+	if result.CopyOwners != nil && result.CopyOwners.Remaining() > 0 {
+		receipt.WaitKind = MemoryDirectorWaitReleasePending
+	}
+	return receipt
+}
+
+// runDirectorFlowRetire executes one explicitly authorized active-flow retirement on the single
+// reclaim executor goroutine (releaseAccess held by the caller). The owner call happens outside
+// t.access; the timer's final pending/state review is the scheduler half, and the owner's
+// RetireFlowWithPermit compares the published permit under its own lock as the execution boundary.
+func (t *adaptiveTimer) runDirectorFlowRetire(request *reclaimRequest) {
+	action := request.directorAction
+	t.access.Lock()
+	stopped := t.reclaimStopped
+	state := t.state
+	beforeEffectHook := t.memoryDirectorBeforeEffectHook
+	t.access.Unlock()
+	if stopped {
+		return
+	}
+	if state != pressureStateTriggered {
+		t.memoryDirectorNotExecuted(request, "pressure state left Triggered before the flow retirement")
+		return
+	}
+	if t.memoryDirectorFlowRetirePermit == nil {
+		t.memoryDirectorNotExecuted(request, "no authorized flow retirement capability is wired")
+		return
+	}
+	ownerID, flowID, generation, parsed := memoryDirectorParseFlowCandidateID(action.CandidateID)
+	permit := request.directorFlowPermit
+	if !parsed || !request.directorFlowPermitValid || permit.OwnerID != ownerID || permit.FlowID != flowID ||
+		permit.Generation != generation || !permit.AllowActive || permit.Level != uint8(resourceguard.LevelCritical) {
+		t.memoryDirectorNotExecuted(request, "flow permit does not match the selected flow action")
+		return
+	}
+	t.access.Lock()
+	t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
+		At:             t.clockNow(),
+		Event:          "started",
+		ActionID:       action.ActionID,
+		CandidateID:    action.CandidateID,
+		Generation:     action.Generation,
+		Reason:         action.Reason,
+		RequestedBytes: action.EstimateBytes,
+		TargetBytes:    action.TargetBytes,
+		BudgetVersion:  action.BudgetVersion,
+	})
+	t.access.Unlock()
+	if beforeEffectHook != nil {
+		beforeEffectHook()
+	}
+	t.access.Lock()
+	pending, hasPending := t.memoryDirector.PendingAction()
+	stillWanted := !t.reclaimStopped && t.state == pressureStateTriggered && hasPending &&
+		pending.ActionID == action.ActionID && pending.Generation == action.Generation && pending.Kind == action.Kind
+	if !stillWanted {
+		t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
+			At:          t.clockNow(),
+			Event:       "pre-effect-revoked",
+			ActionID:    action.ActionID,
+			CandidateID: action.CandidateID,
+			Generation:  action.Generation,
+			Outcome:     MemoryDirectorOutcomeCancelled,
+			Reason:      "pending action or pressure state was revoked before the flow owner call",
+		})
+	}
+	t.access.Unlock()
+	if !stillWanted {
+		return
+	}
+	result := t.memoryDirectorFlowRetirePermit(flowID, generation, permit)
+	receipt := memoryDirectorFlowRetireReceipt(action, result)
+	now := t.clockNow()
+	outcome := MemoryDirectorOutcomeNotExecuted
+	if receipt.Executed {
+		if receipt.WaitKind == MemoryDirectorWaitReleasePending {
+			outcome = MemoryDirectorOutcomeReleaseWait
+		} else {
+			outcome = MemoryDirectorOutcomePagesPending
+		}
+	}
+	t.access.Lock()
+	t.memoryDirectorReceipts = append(t.memoryDirectorReceipts, receipt)
+	t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
+		At:          now,
+		Event:       "completed",
+		ActionID:    action.ActionID,
+		CandidateID: action.CandidateID,
+		Generation:  action.Generation,
+		Outcome:     outcome,
+		Reason: fmt.Sprintf("flow retire status=%d executed=%t copyOwners=%t disposalDone=%t",
+			result.Status, receipt.Executed, result.CopyOwners != nil, result.DisposalDone != nil),
+		RequestedBytes: action.EstimateBytes,
+		TargetBytes:    action.TargetBytes,
+		BudgetVersion:  action.BudgetVersion,
+	})
+	if t.timer != nil {
+		t.timer.Reset(t.minInterval)
+	}
+	t.access.Unlock()
 }
 
 func reclaimKindName(kind reclaimKind) string {
@@ -242,7 +429,7 @@ func (t *adaptiveTimer) memoryDirectorRecordDecisionLocked(decision MemoryDirect
 func (t *adaptiveTimer) memoryDirectorMetadata() any {
 	t.access.Lock()
 	defer t.access.Unlock()
-	if t.memoryDirectorDNSTrim == nil {
+	if t.memoryDirectorDNSTrim == nil && t.memoryDirectorFlowObservations == nil {
 		return nil
 	}
 	report := memoryDirectorReport{
@@ -337,17 +524,84 @@ func (t *adaptiveTimer) memoryDirectorRefreshPermitLocked() {
 	t.memoryDirectorPermitDirty = true
 }
 
+// memoryDirectorRefreshFlowPermitLocked forms the one per-action flow permit for the planner's
+// current pending RetireFlow action. A pending action has an exact (owner, flow ID, flow
+// generation); the permit is valid only while that pending action exists. When the planner clears
+// or replaces the pending action (receipt consumed, level drop, timeout, superseded action), the
+// next refresh either bumps PermissionVersion for a new target or marks the old permit for
+// revocation. Publishing/revoking is performed by poll/publishReclaimCriticalPressure after
+// t.access is released — never as an owner call under this lock.
+func (t *adaptiveTimer) memoryDirectorRefreshFlowPermitLocked() {
+	if t.memoryDirectorFlowPublishPermit == nil {
+		return
+	}
+	var desired adapter.FlowRetirePermit
+	wants := false
+	if pending, ok := t.memoryDirector.PendingAction(); ok && pending.Kind == MemoryDirectorKindRetireFlow {
+		ownerID, flowID, generation, parsed := memoryDirectorParseFlowCandidateID(pending.CandidateID)
+		if parsed {
+			if t.memoryDirectorInstanceID == 0 {
+				t.memoryDirectorInstanceID = memoryDirectorInstanceSequence.Add(1)
+			}
+			desired = adapter.FlowRetirePermit{
+				Instance:         t.memoryDirectorInstanceID,
+				Level:            uint8(guardLevelForPressure(tun.MemoryPressure(t.pressure.Load()))),
+				AuthorityVersion: uint64(t.memoryDirectorBudgetVersion),
+				OwnerID:          ownerID,
+				FlowID:           flowID,
+				Generation:       generation,
+				AllowActive:      true,
+			}
+			wants = true
+		}
+	}
+	if !wants {
+		if t.memoryDirectorFlowPermitValid {
+			t.memoryDirectorFlowPermitValid = false
+			t.memoryDirectorFlowPermitDirty = true
+		}
+		return
+	}
+	if t.memoryDirectorFlowPermitValid {
+		current := t.memoryDirectorFlowPermit
+		if current.Instance == desired.Instance && current.Level == desired.Level &&
+			current.AuthorityVersion == desired.AuthorityVersion && current.OwnerID == desired.OwnerID &&
+			current.FlowID == desired.FlowID && current.Generation == desired.Generation &&
+			current.AllowActive == desired.AllowActive {
+			return
+		}
+	}
+	desired.PermissionVersion = memoryDirectorFlowPermitSequence.Add(1)
+	t.memoryDirectorFlowPermit = desired
+	t.memoryDirectorFlowPermitValid = true
+	t.memoryDirectorFlowPermitDirty = true
+}
+
 // memoryDirectorStepLocked is called from poll with t.access held, after the existing
 // crisis/idle/post-close/pressure submissions. It reads the already-sampled DNS stats
 // (taken outside the lock), calls the pure planner and, when it selected an Action, queues
 // one reclaimDirector request through the normal queue. It returns the decision for tests.
 func (t *adaptiveTimer) memoryDirectorStepLocked(sample memorySample, connections int, state pressureState, triggered bool, stats adapter.MemoryCacheStats) MemoryDirectorDecision {
+	return t.memoryDirectorStepWithFlowsLocked(sample, connections, state, triggered, stats, nil, adapter.FlowReclaimSummary{})
+}
+
+// memoryDirectorStepWithFlowsLocked is memoryDirectorStepLocked with the connection manager's
+// flow snapshot. The DNS-only wrapper above keeps the legacy call sites (and tests) unchanged.
+func (t *adaptiveTimer) memoryDirectorStepWithFlowsLocked(sample memorySample, connections int, state pressureState, triggered bool, stats adapter.MemoryCacheStats, flows []adapter.FlowObservation, flowSummary adapter.FlowReclaimSummary) MemoryDirectorDecision {
 	now := t.clockNow()
 	if !t.memoryDirectorHaveDNSGeneration || stats.PolicyGeneration != t.memoryDirectorDNSPolicyGeneration || stats.NetworkGeneration != t.memoryDirectorDNSNetworkGeneration {
 		t.memoryDirectorDNSGeneration++
 		t.memoryDirectorHaveDNSGeneration = true
 		t.memoryDirectorDNSPolicyGeneration = stats.PolicyGeneration
 		t.memoryDirectorDNSNetworkGeneration = stats.NetworkGeneration
+	}
+	if t.memoryDirectorFlowObservations != nil {
+		if !t.memoryDirectorHaveFlowGeneration || flowSummary.OwnerID != t.memoryDirectorFlowOwner || flowSummary.Generation != t.memoryDirectorFlowGeneration {
+			t.memoryDirectorHaveFlowGeneration = true
+			t.memoryDirectorFlowOwner = flowSummary.OwnerID
+			t.memoryDirectorFlowGeneration = flowSummary.Generation
+			t.memoryDirectorDNSGeneration++
+		}
 	}
 	t.memoryDirectorRefreshPermitLocked()
 	footprint := sample.usage
@@ -372,6 +626,13 @@ func (t *adaptiveTimer) memoryDirectorStepLocked(sample memorySample, connection
 		if candidate, ok := memoryDirectorDNSCacheCandidate(stats, footprint, t.limitThresholds.trigger, t.memoryDirectorDNSGeneration); ok {
 			candidates = append(candidates, candidate)
 		}
+		if t.memoryDirectorFlowObservations != nil {
+			for _, flow := range flows {
+				if candidate, ok := memoryDirectorFlowCandidate(flow, obs.Generation); ok {
+					candidates = append(candidates, candidate)
+				}
+			}
+		}
 	}
 	receipts := t.memoryDirectorReceipts
 	t.memoryDirectorReceipts = nil
@@ -384,6 +645,10 @@ func (t *adaptiveTimer) memoryDirectorStepLocked(sample memorySample, connection
 		t.memoryDirectorReceipts = receipts
 	}
 	t.memoryDirectorRecordDecisionLocked(decision)
+	// Build/refresh/revoke the single-flow permit to match the planner's pending action BEFORE a
+	// newly selected request is enqueued. A revocation or re-grant therefore always has a new
+	// PermissionVersion, and a request carries the exact permit that was published for it.
+	t.memoryDirectorRefreshFlowPermitLocked()
 
 	if decision.Kind == MemoryDirectorDecisionAction {
 		request := &reclaimRequest{
@@ -397,6 +662,10 @@ func (t *adaptiveTimer) memoryDirectorStepLocked(sample memorySample, connection
 		if t.memoryDirectorPermitValid {
 			request.directorPermit = t.memoryDirectorPermit
 			request.directorPermitValid = true
+		}
+		if decision.Action.Kind == MemoryDirectorKindRetireFlow && t.memoryDirectorFlowPermitValid {
+			request.directorFlowPermit = t.memoryDirectorFlowPermit
+			request.directorFlowPermitValid = true
 		}
 		t.enqueueReclaimLocked(request)
 		t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
@@ -690,6 +959,10 @@ func (t *adaptiveTimer) runDirectorReclaim(request *reclaimRequest) {
 	}
 	if state != pressureStateTriggered {
 		t.memoryDirectorNotExecuted(request, "pressure state left Triggered before the side effect")
+		return
+	}
+	if action.Kind == MemoryDirectorKindRetireFlow {
+		t.runDirectorFlowRetire(request)
 		return
 	}
 	if t.memoryDirectorDNSTrim == nil && t.memoryDirectorDNSTrimGeneration == nil && t.memoryDirectorDNSTrimPermit == nil {
