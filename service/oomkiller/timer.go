@@ -1864,6 +1864,10 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 	if t.crisisQueued() {
 		afterCache := t.readFootprint()
 		t.finishLayeredReclaim(reclaimActionKindIdle, before, afterCache, layeredStage(layers, " (crisis pending)"), cacheEntries)
+		// The queued crisis decides whether it consumes this episode: a full destructive
+		// reset does, but a report-only or a cheap-phase-revoked crisis does not cover
+		// L2 and must not leave the thorough request's latch spent with no pass to show.
+		t.abandonZeroIdleRequest(request)
 		return
 	}
 
@@ -1900,6 +1904,7 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 	if t.crisisQueued() {
 		afterPools = t.readFootprint()
 		t.finishLayeredReclaim(reclaimActionKindIdle, before, afterPools, layeredStage(layers, " (crisis pending)"), cacheEntries)
+		t.abandonZeroIdleRequest(request)
 		return
 	}
 

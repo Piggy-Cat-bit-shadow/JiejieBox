@@ -639,6 +639,81 @@ func TestZeroIdleNewTrafficBeforeQuietExecutionCancelsQuiet(t *testing.T) {
 	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
 }
 
+func TestZeroIdleReportOnlyCrisisAfterQueuedThoroughDoesNotSpendEpisode(t *testing.T) {
+	f := newZeroIdleFixture(t, 26)
+	f.poll()
+	f.advance(defaultZeroIdleSustain)
+	var calls atomic.Int32
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	f.adaptiveTimer.trimCaches = func(context.Context) int {
+		if calls.Add(1) == 1 {
+			close(entered)
+			<-release
+		}
+		f.note("cache")
+		return 0
+	}
+	f.adaptiveTimer.killerDisabled = true
+
+	f.poll() // due: thorough enters L1 and blocks
+	<-entered
+	f.setUsage(40)
+	f.poll() // a report-only crisis is queued behind the in-flight thorough
+	close(release)
+	require.Eventually(t, f.adaptiveTimer.executorIdle, 5*time.Second, time.Millisecond)
+
+	require.Equal(t, uint64(2), f.actions())
+	require.NotContains(t, f.recordedOrder(), "pools")
+	require.False(t, f.zeroIdleConsumedNow(),
+		"report-only crisis did not cover L2; the aborted thorough must hand the episode back")
+
+	f.advance(time.Second)
+	f.poll()
+	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 3)
+	require.Contains(t, f.recordedOrder(), "pools",
+		"the untouched layer gets its one thorough pass after the report-only crisis")
+}
+
+func TestZeroIdleRevokedCrisisAfterQueuedThoroughLeavesEpisodeRetryable(t *testing.T) {
+	f := newZeroIdleFixture(t, 26)
+	f.poll()
+	f.advance(defaultZeroIdleSustain)
+	var calls atomic.Int32
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	f.adaptiveTimer.trimCaches = func(context.Context) int {
+		n := calls.Add(1)
+		f.note("cache")
+		if n == 1 {
+			close(entered)
+			<-release
+		}
+		if n == 2 {
+			f.setUsage(31) // the queued crisis's cheap phase recovers below the 35 line
+		}
+		return 0
+	}
+
+	f.poll() // due: thorough enters L1 and blocks
+	<-entered
+	f.setUsage(40)
+	f.poll() // a real crisis is queued behind the in-flight thorough
+	close(release)
+	require.Eventually(t, f.adaptiveTimer.executorIdle, 5*time.Second, time.Millisecond)
+
+	require.Equal(t, uint64(2), f.actions())
+	require.NotContains(t, f.recordedOrder(), "pools")
+	require.False(t, f.zeroIdleConsumedNow(),
+		"a cheap-phase-revoked crisis did not cover L2; the aborted thorough must hand back the episode")
+
+	f.advance(time.Second)
+	f.poll()
+	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 3)
+	require.Contains(t, f.recordedOrder(), "pools",
+		"the next ordinary poll supplies the thorough pass the revoked crisis did not run")
+}
+
 func TestZeroIdleStopBeforeDeadlineLeavesNoCallback(t *testing.T) {
 	f := newZeroIdleFixture(t, 26)
 
