@@ -276,7 +276,7 @@ func TestPendingApplyRefetchesUnconditionallyAfterServerRollsBackToV1(t *testing
 	report, err = fixture.provider.UpdateWithReport()
 	require.ErrorContains(t, err, "front revision failed to build")
 	require.Equal(t, ApplyStatusPartial, report.Status)
-	require.True(t, fixture.provider.pendingNodeApply)
+	require.True(t, fixture.provider.pendingRecovery)
 	require.NotSame(t, entry1, fixture.published(t, "p/entry"))
 	require.Same(t, front1, fixture.published(t, "p/front"))
 	require.Equal(t, `"v1"`, fixture.provider.lastEtag)
@@ -293,7 +293,7 @@ func TestPendingApplyRefetchesUnconditionallyAfterServerRollsBackToV1(t *testing
 	require.NotNil(t, report)
 	require.Equal(t, ApplyStatusCommitted, report.Status)
 	require.True(t, report.Downloaded, "the pending refresh must fetch the body unconditionally")
-	require.False(t, fixture.provider.pendingNodeApply)
+	require.False(t, fixture.provider.pendingRecovery)
 	require.Equal(t, 1, fixture.published(t, "p/entry").revision, "the live entry must be the rolled-back v1")
 	require.NotSame(t, entry1, fixture.published(t, "p/entry"))
 	front3 := fixture.published(t, "p/front")
@@ -349,7 +349,7 @@ func TestPendingApplyRefetchesUnconditionallyWhenServerStillServesV2WithTheOldET
 	report, err = fixture.provider.UpdateWithReport()
 	require.ErrorContains(t, err, "front revision failed to build")
 	require.Equal(t, ApplyStatusPartial, report.Status)
-	require.True(t, fixture.provider.pendingNodeApply)
+	require.True(t, fixture.provider.pendingRecovery)
 	require.Same(t, front1, fixture.published(t, "p/front"))
 	entry2 := fixture.published(t, "p/entry")
 	require.Equal(t, 2, entry2.revision)
@@ -366,7 +366,7 @@ func TestPendingApplyRefetchesUnconditionallyWhenServerStillServesV2WithTheOldET
 	require.NoError(t, err)
 	require.Equal(t, ApplyStatusCommitted, report.Status)
 	require.True(t, report.Downloaded, "the pending refresh must fetch the v2 body, not replay it")
-	require.False(t, fixture.provider.pendingNodeApply)
+	require.False(t, fixture.provider.pendingRecovery)
 	require.Equal(t, `"v1"`, fixture.provider.lastEtag, "the stored validator is the one returned with the v2 body")
 	front3 := fixture.published(t, "p/front")
 	require.NotSame(t, front1, front3)
@@ -422,7 +422,7 @@ func TestAStillFailingPendingApplyStaysPendingAcrossUnconditionalRetries(t *test
 	require.NotNil(t, report)
 	require.Equal(t, ApplyStatusPartial, report.Status)
 	require.True(t, report.Downloaded)
-	require.True(t, fixture.provider.pendingNodeApply)
+	require.True(t, fixture.provider.pendingRecovery)
 	require.Equal(t, 3, fixture.attemptsFor("p/front"), "the unconditional refresh retried the still-failing dependent")
 	require.Same(t, front1, fixture.published(t, "p/front"))
 	require.Equal(t, 2, fixture.attemptsFor("p/entry"), "the already-current entry is not rebuilt")
@@ -435,7 +435,7 @@ func TestAStillFailingPendingApplyStaysPendingAcrossUnconditionalRetries(t *test
 	require.NoError(t, err)
 	require.Equal(t, ApplyStatusCommitted, report.Status)
 	require.True(t, report.Downloaded)
-	require.False(t, fixture.provider.pendingNodeApply)
+	require.False(t, fixture.provider.pendingRecovery)
 	require.Equal(t, 4, fixture.attemptsFor("p/front"))
 	require.NotSame(t, front1, fixture.published(t, "p/front"))
 }
@@ -458,7 +458,7 @@ func TestCancellingAFetchKeepsThePendingApplyAndCloseReleasesIt(t *testing.T) {
 	_, err = fixture.provider.UpdateWithReport()
 	require.ErrorContains(t, err, "front revision failed to build")
 	entry2 := fixture.published(t, "p/entry")
-	require.True(t, fixture.provider.pendingNodeApply)
+	require.True(t, fixture.provider.pendingRecovery)
 	require.Equal(t, 2, fixture.attemptsFor("p/front"))
 	updatedBeforeCancel := fixture.provider.UpdatedAt()
 	infoBeforeCancel := fixture.provider.SubscriptionInfo()
@@ -493,7 +493,7 @@ func TestCancellingAFetchKeepsThePendingApplyAndCloseReleasesIt(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the cancelled fetch did not return")
 	}
-	require.True(t, fixture.provider.pendingNodeApply, "a cancelled fetch leaves the pending retry armed")
+	require.True(t, fixture.provider.pendingRecovery, "a cancelled fetch leaves the pending retry armed")
 	require.Equal(t, `"v1"`, fixture.provider.lastEtag)
 	require.Equal(t, updatedBeforeCancel, fixture.provider.UpdatedAt())
 	require.Equal(t, infoBeforeCancel, fixture.provider.SubscriptionInfo())
@@ -528,6 +528,7 @@ type memorySubscriptionCache struct {
 	access sync.Mutex
 	sub    *adapter.SavedBinary
 	saves  int
+	fail   bool
 }
 
 func cloneSavedBinary(sub *adapter.SavedBinary) *adapter.SavedBinary {
@@ -546,9 +547,18 @@ func (c *memorySubscriptionCache) LoadSubscription(string) *adapter.SavedBinary 
 	return cloneSavedBinary(c.sub)
 }
 
+func (c *memorySubscriptionCache) setFail(fail bool) {
+	c.access.Lock()
+	c.fail = fail
+	c.access.Unlock()
+}
+
 func (c *memorySubscriptionCache) SaveSubscription(_ string, sub *adapter.SavedBinary) error {
 	c.access.Lock()
 	defer c.access.Unlock()
+	if c.fail {
+		return errors.New("cachefile write failed")
+	}
 	c.saves++
 	c.sub = cloneSavedBinary(sub)
 	return nil
@@ -600,7 +610,7 @@ func TestAFailingUnconditionalPendingRetryLeavesPathCacheAndMetadataUntouched(t 
 	report, err = fixture.provider.UpdateWithReport()
 	require.ErrorContains(t, err, "front revision failed to build")
 	require.Equal(t, ApplyStatusPartial, report.Status)
-	require.True(t, fixture.provider.pendingNodeApply)
+	require.True(t, fixture.provider.pendingRecovery)
 	require.Same(t, front1, fixture.published(t, "p/front"))
 	cachedAfterFailure, err := os.ReadFile(cachePath)
 	require.NoError(t, err)
@@ -618,7 +628,7 @@ func TestAFailingUnconditionalPendingRetryLeavesPathCacheAndMetadataUntouched(t 
 	require.ErrorContains(t, err, "front revision failed to build")
 	require.NotNil(t, report)
 	require.Equal(t, ApplyStatusPartial, report.Status)
-	require.True(t, fixture.provider.pendingNodeApply)
+	require.True(t, fixture.provider.pendingRecovery)
 	cachedAfterRetry, err := os.ReadFile(cachePath)
 	require.NoError(t, err)
 	require.Equal(t, string(cachedBefore), string(cachedAfterRetry), "a failing pending retry must not rewrite the path cache")
@@ -641,7 +651,7 @@ func TestAFailingUnconditionalPendingRetryLeavesPathCacheAndMetadataUntouched(t 
 	require.Equal(t, 4, requests)
 	require.Equal(t, []string{"", `"v1"`, "", ""}, seen,
 		"both pending requests omit If-None-Match; the second one is the successful one")
-	require.False(t, fixture.provider.pendingNodeApply)
+	require.False(t, fixture.provider.pendingRecovery)
 	require.NotSame(t, front1, fixture.published(t, "p/front"))
 	cachedAfterRecovery, err := os.ReadFile(cachePath)
 	require.NoError(t, err)
@@ -706,7 +716,7 @@ func TestAFailingUnconditionalPendingRetryLeavesTheCacheFileRecordUntouched(t *t
 			fixture.setFrontFail(true)
 			_, err = fixture.provider.UpdateWithReport()
 			require.ErrorContains(t, err, "front revision failed to build")
-			require.True(t, fixture.provider.pendingNodeApply)
+			require.True(t, fixture.provider.pendingRecovery)
 
 			// Unconditional retry, still failing: record, save count, path bytes and metadata all
 			// stay where the last successful document left them.
@@ -715,7 +725,7 @@ func TestAFailingUnconditionalPendingRetryLeavesTheCacheFileRecordUntouched(t *t
 			report, err = fixture.provider.UpdateWithReport()
 			require.ErrorContains(t, err, "front revision failed to build")
 			require.Equal(t, ApplyStatusPartial, report.Status)
-			require.True(t, fixture.provider.pendingNodeApply)
+			require.True(t, fixture.provider.pendingRecovery)
 			recordAfter, savesAfter := cache.snapshot()
 			require.Equal(t, savesBefore, savesAfter, "a failing retry must not save the cachefile record")
 			require.Equal(t, recordBefore, recordAfter)
@@ -733,7 +743,7 @@ func TestAFailingUnconditionalPendingRetryLeavesTheCacheFileRecordUntouched(t *t
 			require.NoError(t, err)
 			require.Equal(t, ApplyStatusCommitted, report.Status)
 			require.True(t, report.Downloaded)
-			require.False(t, fixture.provider.pendingNodeApply)
+			require.False(t, fixture.provider.pendingRecovery)
 			require.NotSame(t, front1, fixture.published(t, "p/front"))
 			requests, seen := subscription.requestLog()
 			require.Equal(t, 4, requests)
@@ -777,7 +787,7 @@ func TestAFailingUnconditionalPendingRetryDoesNotCreateAMissingPathCache(t *test
 	report, err := fixture.provider.UpdateWithReport()
 	require.ErrorContains(t, err, "front revision failed to build")
 	require.Equal(t, ApplyStatusPartial, report.Status)
-	require.True(t, fixture.provider.pendingNodeApply)
+	require.True(t, fixture.provider.pendingRecovery)
 	require.NoFileExists(t, cachePath)
 	require.Empty(t, fixture.provider.lastEtag)
 	require.True(t, fixture.provider.UpdatedAt().IsZero())
@@ -788,7 +798,7 @@ func TestAFailingUnconditionalPendingRetryDoesNotCreateAMissingPathCache(t *test
 	require.ErrorContains(t, err, "front revision failed to build")
 	require.Equal(t, ApplyStatusPartial, report.Status)
 	require.True(t, report.Downloaded)
-	require.True(t, fixture.provider.pendingNodeApply)
+	require.True(t, fixture.provider.pendingRecovery)
 	require.NoFileExists(t, cachePath, "a failing retry must not create a cache file that never existed")
 	require.Empty(t, fixture.provider.lastEtag)
 	require.True(t, fixture.provider.UpdatedAt().IsZero())
@@ -800,7 +810,7 @@ func TestAFailingUnconditionalPendingRetryDoesNotCreateAMissingPathCache(t *test
 	require.ErrorContains(t, err, "304 Not Modified for an unconditional request")
 	require.NotNil(t, report)
 	require.Equal(t, ApplyStatusUnknown, report.Status)
-	require.True(t, fixture.provider.pendingNodeApply)
+	require.True(t, fixture.provider.pendingRecovery)
 	require.NoFileExists(t, cachePath, "an anomalous 304 must not create a cache file that never existed")
 	require.Empty(t, fixture.provider.lastEtag)
 	require.True(t, fixture.provider.UpdatedAt().IsZero())
@@ -813,7 +823,7 @@ func TestAFailingUnconditionalPendingRetryDoesNotCreateAMissingPathCache(t *test
 	require.NoError(t, err)
 	require.Equal(t, ApplyStatusCommitted, report.Status)
 	require.True(t, report.Downloaded)
-	require.False(t, fixture.provider.pendingNodeApply)
+	require.False(t, fixture.provider.pendingRecovery)
 	cached, readErr := os.ReadFile(cachePath)
 	require.NoError(t, readErr)
 	require.Contains(t, string(cached), `"Revision":1`)
@@ -856,7 +866,7 @@ func TestPendingAnomalous304IsRefusedWithoutWrites(t *testing.T) {
 	report, err = fixture.provider.UpdateWithReport()
 	require.ErrorContains(t, err, "front revision failed to build")
 	require.Equal(t, ApplyStatusPartial, report.Status)
-	require.True(t, fixture.provider.pendingNodeApply)
+	require.True(t, fixture.provider.pendingRecovery)
 	entry2 := fixture.published(t, "p/entry")
 	require.Same(t, front1, fixture.published(t, "p/front"))
 	require.Equal(t, `"v1"`, fixture.provider.lastEtag)
@@ -869,7 +879,7 @@ func TestPendingAnomalous304IsRefusedWithoutWrites(t *testing.T) {
 	require.ErrorContains(t, err, "304 Not Modified for an unconditional request")
 	require.NotNil(t, report)
 	require.Equal(t, ApplyStatusUnknown, report.Status)
-	require.True(t, fixture.provider.pendingNodeApply)
+	require.True(t, fixture.provider.pendingRecovery)
 	cachedAfter304, err := os.ReadFile(cachePath)
 	require.NoError(t, err)
 	require.Equal(t, string(cachedBefore), string(cachedAfter304))
@@ -897,7 +907,7 @@ func TestPendingAnomalous304IsRefusedWithoutWrites(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, ApplyStatusCommitted, report.Status)
 	require.True(t, report.Downloaded)
-	require.False(t, fixture.provider.pendingNodeApply)
+	require.False(t, fixture.provider.pendingRecovery)
 	require.NotSame(t, front1, fixture.published(t, "p/front"))
 	require.Equal(t, `"v2"`, fixture.provider.lastEtag)
 }
@@ -939,7 +949,7 @@ func TestPendingUnconditionalRequestFollowsARedirectAndStoresTheFinalResponseVal
 	report, err = fixture.provider.UpdateWithReport()
 	require.ErrorContains(t, err, "front revision failed to build")
 	require.Equal(t, ApplyStatusPartial, report.Status)
-	require.True(t, fixture.provider.pendingNodeApply)
+	require.True(t, fixture.provider.pendingRecovery)
 	require.Same(t, front1, fixture.published(t, "p/front"))
 
 	subscription.setRedirect(target.URL + "/subscription")
@@ -948,7 +958,7 @@ func TestPendingUnconditionalRequestFollowsARedirectAndStoresTheFinalResponseVal
 	require.NoError(t, err)
 	require.Equal(t, ApplyStatusCommitted, report.Status)
 	require.True(t, report.Downloaded)
-	require.False(t, fixture.provider.pendingNodeApply)
+	require.False(t, fixture.provider.pendingRecovery)
 	require.NotSame(t, front1, fixture.published(t, "p/front"))
 	require.Equal(t, `"v2-redirected"`, fixture.provider.lastEtag, "the validator must come from the final response")
 	cachedAfter, err := readCacheFile(cachePath)
@@ -1009,14 +1019,14 @@ func TestPendingUnconditionalRequestRefusesA304FromARedirectTarget(t *testing.T)
 	fixture.setFrontFail(true)
 	report, err = fixture.provider.UpdateWithReport()
 	require.ErrorContains(t, err, "front revision failed to build")
-	require.True(t, fixture.provider.pendingNodeApply)
+	require.True(t, fixture.provider.pendingRecovery)
 
 	subscription.setRedirect(target.URL + "/subscription")
 	fixture.setFrontFail(false)
 	report, err = fixture.provider.UpdateWithReport()
 	require.ErrorContains(t, err, "304 Not Modified for an unconditional request")
 	require.Equal(t, ApplyStatusUnknown, report.Status)
-	require.True(t, fixture.provider.pendingNodeApply)
+	require.True(t, fixture.provider.pendingRecovery)
 	require.Equal(t, `"v1"`, fixture.provider.lastEtag)
 	require.Same(t, front1, fixture.published(t, "p/front"))
 	require.Equal(t, 2, fixture.attemptsFor("p/front"))
@@ -1039,6 +1049,6 @@ func TestPendingUnconditionalRequestRefusesA304FromARedirectTarget(t *testing.T)
 	require.NoError(t, err)
 	require.Equal(t, ApplyStatusCommitted, report.Status)
 	require.True(t, report.Downloaded)
-	require.False(t, fixture.provider.pendingNodeApply)
+	require.False(t, fixture.provider.pendingRecovery)
 	require.NotSame(t, front1, fixture.published(t, "p/front"))
 }

@@ -72,13 +72,16 @@ type ProviderRemote struct {
 	subscriptionInfo adapter.SubscriptionInfo
 	ticker           *time.Ticker
 	updating         atomic.Bool
-	// pendingNodeApply is true when the last parsed document was applied with at least one node
-	// failure. Its ETag and cache are deliberately NOT stored on that outcome. While it is set,
-	// the next refresh omits If-None-Match and fetches the server's current body unconditionally,
-	// so the body and the validator that is stored afterwards come from the SAME response (see
-	// fetchReport). A 304 answer to that unconditional request is refused without storing
-	// anything. Guarded by fetchAccess; the startup restore runs before any fetch worker starts.
-	pendingNodeApply bool
+	// pendingRecovery is true while the provider is not known to be consistent: an apply reached
+	// UpdateNodes (node failures), UpdateGroups failed, or storePublishedDocument could not save
+	// every part of the same response (artifact snapshot, path cache, cachefile, metadata/ETag).
+	// While it is set, the next refresh omits If-None-Match and fetches the server's current body
+	// unconditionally, so the body and the validator that are stored afterwards come from the
+	// SAME response (see fetchReport). A 304 answer to that unconditional request is refused
+	// without storing anything. It is cleared only after a document is applied AND every store
+	// step of that same response succeeded. Guarded by fetchAccess; the startup restore runs
+	// before any fetch worker starts.
+	pendingRecovery bool
 
 	// Application report state (C03). The revision counters are separate so an attempt can be
 	// counted without claiming a document was applied.
@@ -308,27 +311,33 @@ func (s *ProviderRemote) cacheDocumentBytes() ([]byte, error) {
 
 // snapshotPublishedNodes stores the normalized node document that this provider just published.
 func (s *ProviderRemote) snapshotPublishedNodes() {
-	s.snapshotPublishedNodesContent(nil)
+	if err := s.snapshotPublishedNodesContent(nil); err != nil {
+		// The document was restored but its recovery snapshot was not stored. Do not trust the
+		// restored validator on the next refresh: fetch the current body unconditionally.
+		s.pendingRecovery = true
+	}
 }
 
 // snapshotPublishedNodesContent lets a caller that already encoded the document pass those bytes
-// instead of paying a second full marshal for the artifact snapshot. nil means encode here.
-func (s *ProviderRemote) snapshotPublishedNodesContent(content []byte) {
+// instead of paying a second full marshal for the artifact snapshot. nil means encode here. The
+// returned error is the caller's signal that the committed document's recovery snapshot was NOT
+// stored: storePublishedDocument turns it into an inconsistent (pending) publication.
+func (s *ProviderRemote) snapshotPublishedNodesContent(content []byte) error {
 	if s.artifactStore == nil || s.lastOutOpts == nil {
-		return
+		return nil
 	}
 	if content == nil {
 		var err error
 		content, err = s.cacheDocumentBytes()
 		if err != nil {
 			s.logger.Warn(E.Cause(err, "encode provider snapshot"))
-			return
+			return E.Cause(err, "encode provider snapshot")
 		}
 	}
 	version, err := s.artifactStore.Commit(s.artifactKey, s.providerManifest(), bytes.NewReader(content))
 	if err != nil {
 		s.logger.Warn(E.Cause(err, "store provider snapshot"))
-		return
+		return E.Cause(err, "store provider snapshot")
 	}
 	s.adoptArtifact(version)
 	if references := s.referenceSet(); references != nil {
@@ -342,7 +351,9 @@ func (s *ProviderRemote) snapshotPublishedNodesContent(content []byte) {
 	}
 	if collectErr := s.artifactStore.Collect(s.artifactKey, retained...); collectErr != nil {
 		s.logger.Warn(E.Cause(collectErr, "collect provider snapshots"))
+		return E.Cause(collectErr, "collect provider snapshots")
 	}
+	return nil
 }
 
 // adoptArtifact installs the lease of the snapshot the published nodes came from.
@@ -734,13 +745,13 @@ func (s *ProviderRemote) fetchReport(ctx context.Context, isStart bool) (*ApplyR
 	if err != nil {
 		return report, E.New("create provider request: ", s.redact(err.Error()))
 	}
-	// A pending apply means the provider's live set is a partially applied document that no
-	// validator describes. The next request must therefore fetch the server's CURRENT body
+	// A pending recovery means the provider's live set, caches or metadata no longer match a
+	// validator. The next request must therefore fetch the server's CURRENT body
 	// unconditionally: the ETag and the body have to come from the same response. Sending the
 	// old validator here would let a conforming server answer 304 after it reverted to the old
 	// document, and replaying lastOutOpts would then pair that old validator with the failed
-	// new document. With no pending apply the ordinary conditional request is unchanged.
-	if s.lastEtag != "" && !s.pendingNodeApply {
+	// new document. With no pending recovery the ordinary conditional request is unchanged.
+	if s.lastEtag != "" && !s.pendingRecovery {
 		req.Header.Set("If-None-Match", s.lastEtag)
 	}
 	req.Header.Set("User-Agent", s.userAgent)
@@ -759,13 +770,13 @@ func (s *ProviderRemote) fetchReport(ctx context.Context, isStart bool) (*ApplyR
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotModified:
-		if s.pendingNodeApply {
-			// No If-None-Match was sent for this request because a pending apply has no validator
+		if s.pendingRecovery {
+			// No If-None-Match was sent for this request because a pending recovery has no validator
 			// that describes its live state. A 304 here is therefore not a valid answer: accepting
 			// it (or replaying lastOutOpts) would pair the old cached validator with a document
 			// the server may no longer serve - e.g. after the server rolled back. Store NOTHING;
 			// leave the pending retry armed so the next refresh asks unconditionally again.
-			return report, E.New("provider returned 304 Not Modified for an unconditional request with a pending node apply")
+			return report, E.New("provider returned 304 Not Modified for an unconditional request with a pending recovery")
 		}
 		s.infoMu.Lock()
 		s.subscriptionInfo = info
@@ -908,11 +919,18 @@ func (s *ProviderRemote) storePublishedDocument(report *ApplyReport, hasInfo boo
 		encoded, encodeErr := s.cacheDocumentBytes()
 		if encodeErr != nil {
 			report.AncillaryError = s.redact(encodeErr.Error())
+			s.pendingRecovery = true
 			return E.Cause(encodeErr, "encode outbound provider cache document")
 		}
 		documentContent = encoded
 	}
-	s.snapshotPublishedNodesContent(documentContent)
+	if err := s.snapshotPublishedNodesContent(documentContent); err != nil {
+		// The recovery snapshot is part of the committed document. Failing to store it leaves the
+		// live nodes ahead of the recovery entry, so nothing after it may advance the validator.
+		report.AncillaryError = s.redact(err.Error())
+		s.pendingRecovery = true
+		return err
+	}
 	cacheSaved := true
 	if s.path != "" || s.cacheFile != nil {
 		content := documentContent
@@ -921,12 +939,14 @@ func (s *ProviderRemote) storePublishedDocument(report *ApplyReport, hasInfo boo
 			content, encodeErr = s.cacheDocumentBytes()
 			if encodeErr != nil {
 				report.AncillaryError = s.redact(encodeErr.Error())
+				s.pendingRecovery = true
 				return E.Cause(encodeErr, "encode outbound provider cache file")
 			}
 		}
 		if s.path != "" {
 			if err := s.saveCacheFile(hasInfo, info, content); err != nil {
 				report.AncillaryError = s.redact(err.Error())
+				s.pendingRecovery = true
 				return E.Cause(err, "save outbound provider cache file")
 			}
 		} else if hasInfo {
@@ -943,6 +963,8 @@ func (s *ProviderRemote) storePublishedDocument(report *ApplyReport, hasInfo boo
 			}
 			if err := s.cacheFile.SaveSubscription(s.Tag(), saveSub); err != nil {
 				s.logger.Error("save outbound provider cache file: ", err)
+				report.AncillaryError = s.redact(err.Error())
+				s.pendingRecovery = true
 				cacheSaved = false
 			}
 		}
@@ -956,7 +978,14 @@ func (s *ProviderRemote) storePublishedDocument(report *ApplyReport, hasInfo boo
 	s.infoMu.Unlock()
 	if !cacheSaved {
 		s.logger.Warn("outbound provider cache was not saved; the next refresh will download the document again")
+		// The cachefile record was not stored, so the validator stays behind and the next refresh
+		// must fetch unconditionally. The live nodes ARE the new document: exactly the
+		// inconsistent state pendingRecovery exists to recover from.
+		return nil
 	}
+	// Every part of the commit - artifact snapshot, path cache, cachefile record, subscription
+	// info, lastUpdated and the ETag - succeeded. Only now may the next refresh be conditional.
+	s.pendingRecovery = false
 	return nil
 }
 
@@ -1165,16 +1194,23 @@ func (s *ProviderRemote) applyContent(ctx context.Context, content string) (node
 		return E.Cause(ctxErr, "apply provider document"), nil
 	}
 	updateErr := s.UpdateNodes(outboundOpts)
-	// Remember a node-level failure for the conditional-request path: the ETag/cache are not
-	// advanced on this outcome (fetchReport returns before storing them), so the next ordinary
-	// refresh downloads the document again. If the server nonetheless answers 304, the unchanged
-	// path re-applies this same document instead of letting the pending dependent rebuild wait
-	// for a body it will never receive.
-	s.pendingNodeApply = updateErr != nil
+	if updateErr != nil {
+		// UpdateNodes is the first point at which the runtime can change. A node failure may have
+		// left some nodes on the new document while the caches and the validator still describe
+		// the old one: mark the provider inconsistent so the next refresh fetches the server's
+		// current body unconditionally instead of sending a validator from another document.
+		s.pendingRecovery = true
+	}
 	// The callbacks may refuse the membership the update would create (a cycle in the published
 	// graph). Reporting that is what keeps a refresh honest: the nodes are installed, but the
 	// group kept its previous members and selection, so the document was NOT applied as written.
 	groupErr = s.UpdateGroups()
+	if groupErr != nil {
+		// The nodes are published but the group membership/selection was refused: the published
+		// state is inconsistent even though UpdateNodes returned nil. The next refresh must
+		// re-fetch unconditionally and retry the very same document.
+		s.pendingRecovery = true
+	}
 	// Record the applied document even when a node failed to construct: the published set already
 	// reflects this document (the failed tag keeps its previous object), and a later 304 must not
 	// rewrite the cache from the PREVIOUS document.
