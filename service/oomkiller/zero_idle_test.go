@@ -435,20 +435,60 @@ func TestZeroIdleCrisisPassConsumesTheEpisode(t *testing.T) {
 		"the ordinary thorough pass must not follow the crisis in the same episode")
 }
 
-func TestZeroIdlePressurePassConsumesTheEpisode(t *testing.T) {
+func TestZeroIdleReportOnlyCrisisDoesNotConsumeEpisode(t *testing.T) {
+	f := newZeroIdleFixture(t, 26)
+	f.poll()
+	f.advance(5 * time.Second)
+	f.adaptiveTimer.killerDisabled = true
+	f.setUsage(41)
+	f.poll()
+	snapshot := waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
+	require.Equal(t, reclaimActionKindCrisis, snapshot.Recent[0].Kind)
+	require.False(t, f.zeroIdleConsumedNow(),
+		"report-only crisis did not retire pools and must not consume the episode")
+
+	f.advance(5 * time.Second)
+	f.poll()
+	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 2)
+}
+
+func TestZeroIdleCrisisCheapPhaseRevokeDoesNotConsumeEpisode(t *testing.T) {
+	f := newZeroIdleFixture(t, 26)
+	f.poll()
+	f.advance(5 * time.Second)
+	f.setUsage(41)
+	f.adaptiveTimer.trimCaches = func(context.Context) int {
+		f.note("cache")
+		f.setUsage(25)
+		return 3
+	}
+	f.poll()
+	snapshot := waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
+	require.Equal(t, reclaimActionKindCrisis, snapshot.Recent[0].Kind)
+	require.False(t, f.zeroIdleConsumedNow(),
+		"a revoked crisis only ran the cheap phase (no L2) and must not consume the episode")
+
+	f.advance(5 * time.Second)
+	f.poll()
+	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 2)
+}
+
+func TestZeroIdlePressurePassLeavesTheOrdinaryEpisodeOpen(t *testing.T) {
 	f := newZeroIdleFixture(t, 26)
 	f.poll()
 	f.advance(5 * time.Second)
 	f.adaptiveTimer.notifyPressure()
 	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
-	require.True(t, f.zeroIdleConsumedNow())
+	require.False(t, f.zeroIdleConsumedNow(),
+		"the pressure pass only collects the runtime; it did not cover L1/L2")
 
 	f.advance(defaultZeroIdleSustain)
 	f.poll()
+	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 2)
 	f.advance(time.Minute)
 	f.poll()
-	require.Equal(t, uint64(1), f.actions(),
-		"the pressure pass already covered this episode; no ordinary thorough pass follows")
+	require.Equal(t, uint64(2), f.actions(),
+		"the empty episode gets its one thorough pass after the independent pressure pass")
 }
 
 func TestZeroIdleClaimMissKeepsTheEpisodeRetryable(t *testing.T) {

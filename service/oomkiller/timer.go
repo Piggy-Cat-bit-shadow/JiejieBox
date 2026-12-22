@@ -149,6 +149,11 @@ type reclaimRequest struct {
 	reason        string
 	rateTriggered bool
 	reportOnly    bool
+	// zeroIdleEpisode is the zeroIdleSince of the sustained-empty episode that was
+	// active when a crisis request was accepted. runCrisisReclaim consumes that episode
+	// only if this exact episode is still active after a COMPLETE destructive pass
+	// actually ran; a revoked, report-only, or superseded crisis covers nothing.
+	zeroIdleEpisode time.Time
 	// runtimeOnly selects the QUIET phase: it runs the runtime layer alone.
 	//
 	// The quiet phase exists for the band below the resume line, where the cheap layers are not the
@@ -1294,7 +1299,6 @@ func (t *adaptiveTimer) submitPressureLocked() bool {
 	}
 	t.pressureInFlight = true
 	t.enqueueReclaimLocked(&reclaimRequest{kind: reclaimPressure})
-	t.consumeZeroIdleEpisodeLocked()
 	return true
 }
 
@@ -1307,23 +1311,23 @@ func (t *adaptiveTimer) submitCrisisLocked(sample memorySample, connections int,
 		return false
 	}
 	t.crisisInFlight = true
+	var zeroIdleEpisode time.Time
+	if t.policyMode == policyModeNetworkExtension && t.zeroIdleActive {
+		zeroIdleEpisode = t.zeroIdleSince
+	}
 	reason := resetReasonThreshold
 	if rateTriggered {
 		reason = resetReasonRate
 	}
 	t.enqueueReclaimLocked(&reclaimRequest{
-		kind:          reclaimCrisis,
-		sample:        sample,
-		connections:   connections,
-		reason:        reason,
-		rateTriggered: rateTriggered,
-		reportOnly:    t.killerDisabled,
+		kind:            reclaimCrisis,
+		sample:          sample,
+		connections:     connections,
+		reason:          reason,
+		rateTriggered:   rateTriggered,
+		reportOnly:      t.killerDisabled,
+		zeroIdleEpisode: zeroIdleEpisode,
 	})
-	// Darwin pressure and the threshold crisis are independent urgent paths: they still
-	// preempt the ordinary pass, never wait for it, and run under their own priority.
-	// But the reclaim they perform already covers this episode, so the ordinary
-	// sustained-empty one-shot is spent and must not add a pass after them.
-	t.consumeZeroIdleEpisodeLocked()
 	return true
 }
 
@@ -2378,6 +2382,20 @@ func (t *adaptiveTimer) runCrisisReclaim(request *reclaimRequest) {
 		t.releaseNetworkMemory(context.Background())
 	}
 	t.releaseMemoryCollecting(owed == nil)
+	// The destructive reset really ran: ReleaseMemory retired the reusable pools,
+	// releaseMemoryCollecting flushed the cache and forced the collection (or a post-close
+	// continuation will). A crisis therefore covers the whole ladder for the empty
+	// episode that requested it, and the automatic thorough pass must not repeat it.
+	// Report-only and revoked paths returned above without reaching this point and
+	// deliberately leave the episode unconsumed: they did not cover L2.
+	if !request.reportOnly && !request.zeroIdleEpisode.IsZero() {
+		t.access.Lock()
+		if t.policyMode == policyModeNetworkExtension && t.zeroIdleActive &&
+			t.zeroIdleSince.Equal(request.zeroIdleEpisode) {
+			t.zeroIdleConsumed = true
+		}
+		t.access.Unlock()
+	}
 	after := t.readSample()
 	afterReading := sampleReading(after)
 	t.logCrisisRecheck("reset", after)
