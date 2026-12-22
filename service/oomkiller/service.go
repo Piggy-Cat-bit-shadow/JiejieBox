@@ -667,8 +667,17 @@ func (s *Service) startTimer() error {
 		timer.memoryDirectorTUNPublishPermit = tunBinding.Publish
 		timer.memoryDirectorTUNRevokePermit = tunBinding.Revoke
 		timer.memoryDirectorTUNTrimPermit = tunBinding.Trim
+		// M15/M09 S5: optional scheduler-to-Swift policy sender. Production libbox's platform
+		// wrapper implements the provider over its explicitly attached Apple receiver; absent
+		// platforms/providers simply leave the link nil. The call below only configures the
+		// sender; the real host Apply/Retire happens from the timer outside t.access.
+		if platformInterface := service.FromContext[adapter.PlatformInterface](s.ctx); platformInterface != nil {
+			if provider, isProvider := platformInterface.(adapter.PacketFlowMemoryControlProvider); isProvider {
+				timer.configureMemoryDirectorApplePolicy(provider.PacketFlowMemoryControl())
+			}
+		}
 	}
-	if s.recorder != nil && (timer.memoryDirectorDNSTrim != nil || timer.memoryDirectorFlowObservations != nil || timer.memoryDirectorTUNObservation != nil) {
+	if s.recorder != nil && (timer.memoryDirectorDNSTrim != nil || timer.memoryDirectorFlowObservations != nil || timer.memoryDirectorTUNObservation != nil || timer.memoryDirectorApplePolicyLink != nil) {
 		// Additive metadata key; reclaimActionRecord and its existing consumers are untouched.
 		s.recorder.SetExtraMetadata("memoryDirector", timer.memoryDirectorMetadata)
 	}
@@ -687,6 +696,19 @@ func (s *Service) stopTimer() {
 	var state timerState
 	if timer := s.adaptiveTimer.Load(); timer != nil {
 		state = timer.stop()
+		if timer.memoryDirectorDNSRevokePermit != nil {
+			timer.memoryDirectorDNSRevokePermit()
+		}
+		if timer.memoryDirectorFlowRevokePermit != nil {
+			timer.memoryDirectorFlowRevokePermit()
+		}
+		if timer.memoryDirectorFlowPermitGate != nil {
+			timer.memoryDirectorFlowPermitGate.Revoke()
+		}
+		if timer.memoryDirectorTUNRevokePermit != nil {
+			timer.memoryDirectorTUNRevokePermit()
+		}
+		timer.retireMemoryDirectorApplePolicy()
 	}
 	if s.authority != nil {
 		// timer.stop normally closed this through stopAuthorization before waiting for the

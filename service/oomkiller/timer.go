@@ -656,30 +656,44 @@ type adaptiveTimer struct {
 	// memoryDirectorTUNPermitReady is closed after the just-queued TUN action's permit has been
 	// published synchronously under the scheduler boundary and t.access has been released. The
 	// executor waits for it before the Trim claim, closing the ordinary action-selected ordering.
-	memoryDirectorTUNPermitReady       chan struct{}
-	memoryDirectorHaveTUNGeneration    bool
-	memoryDirectorTUNGeneration        uint64
-	memoryDirectorTUNLastObservation   adapter.TUNMemoryObservation
-	memoryDirectorInstanceID           uint64
-	memoryDirectorPermit               adapter.MemoryCacheExecutionPermit
-	memoryDirectorPermitValid          bool
-	memoryDirectorPermitDirty          bool
-	memoryDirectorReceipts             []MemoryDirectorReceipt
-	memoryDirectorHaveDNSGeneration    bool
-	memoryDirectorDNSGeneration        uint64
-	memoryDirectorDNSPolicyGeneration  uint64
-	memoryDirectorDNSNetworkGeneration uint64
-	memoryDirectorBudgetVersion        resourceguard.BudgetVersion
-	memoryDirectorIdleCooldown         time.Time
-	memoryDirectorRestoreRetryAt       time.Time
-	memoryDirectorLastDecision         MemoryDirectorDecision
-	memoryDirectorLastRecorded         MemoryDirectorDecision
-	memoryDirectorDecisions            [memoryDirectorDecisionHistorySize]MemoryDirectorDecision
-	memoryDirectorDecisionNext         int
-	memoryDirectorDecisionCount        uint64
-	memoryDirectorEvents               [memoryDirectorEventHistorySize]memoryDirectorEvent
-	memoryDirectorEventNext            int
-	memoryDirectorEventCount           uint64
+	memoryDirectorTUNPermitReady     chan struct{}
+	memoryDirectorHaveTUNGeneration  bool
+	memoryDirectorTUNGeneration      uint64
+	memoryDirectorTUNLastObservation adapter.TUNMemoryObservation
+	// Optional Apple Swift PacketFlow receiver (CommandServer optional bridge). State is guarded
+	// by t.access; only the host Apply/Retire call runs outside it. Generation belongs to this
+	// scheduler instance and Version is strict within it. DeliveredVersion advances only when a
+	// receipt names the exact request; failure leaves it behind for a newer-version retry.
+	memoryDirectorApplePolicyLink             adapter.PacketFlowMemoryControl
+	memoryDirectorApplePolicyGeneration       uint64
+	memoryDirectorApplePolicyVersion          uint64
+	memoryDirectorApplePolicyDeliveredVersion uint64
+	memoryDirectorApplePolicyDesired          memoryDirectorApplePolicyDesired
+	memoryDirectorApplePolicyHaveDesired      bool
+	memoryDirectorApplePolicyLastOperation    string
+	memoryDirectorApplePolicyLastOutcome      adapter.PacketFlowMemoryApplyOutcome
+	memoryDirectorApplePolicyHasOutcome       bool
+	memoryDirectorApplePolicyRetired          bool
+	memoryDirectorInstanceID                  uint64
+	memoryDirectorPermit                      adapter.MemoryCacheExecutionPermit
+	memoryDirectorPermitValid                 bool
+	memoryDirectorPermitDirty                 bool
+	memoryDirectorReceipts                    []MemoryDirectorReceipt
+	memoryDirectorHaveDNSGeneration           bool
+	memoryDirectorDNSGeneration               uint64
+	memoryDirectorDNSPolicyGeneration         uint64
+	memoryDirectorDNSNetworkGeneration        uint64
+	memoryDirectorBudgetVersion               resourceguard.BudgetVersion
+	memoryDirectorIdleCooldown                time.Time
+	memoryDirectorRestoreRetryAt              time.Time
+	memoryDirectorLastDecision                MemoryDirectorDecision
+	memoryDirectorLastRecorded                MemoryDirectorDecision
+	memoryDirectorDecisions                   [memoryDirectorDecisionHistorySize]MemoryDirectorDecision
+	memoryDirectorDecisionNext                int
+	memoryDirectorDecisionCount               uint64
+	memoryDirectorEvents                      [memoryDirectorEventHistorySize]memoryDirectorEvent
+	memoryDirectorEventNext                   int
+	memoryDirectorEventCount                  uint64
 	// memoryDirectorBeforeEffectHook, when set by a test, runs in runDirectorReclaim after
 	// the selected action passed its preliminary checks and the owner call is next. It is
 	// read under t.access with the other decision state; nil in production.
@@ -1195,8 +1209,10 @@ func (t *adaptiveTimer) poll() {
 	} else if tunPermitRevoke && t.memoryDirectorTUNRevokePermit != nil {
 		t.memoryDirectorTUNRevokePermit()
 	}
+	applePolicyDispatch := t.memoryDirectorApplePolicyPrepareLocked(state)
 	t.access.Unlock()
 	defer t.pressureCallbacks.Done()
+	t.deliverMemoryDirectorApplePolicy(applePolicyDispatch)
 	if permitToPublish {
 		// Notification outside t.access only: the authoritative DNS gate write/revoke already
 		// happened directly inside memoryDirectorRefreshPermitLocked/stop while t.access was
@@ -3493,7 +3509,9 @@ func (t *adaptiveTimer) publishReclaimCriticalPressure() (coverArmed bool) {
 	} else if tunPermitRevoke && t.memoryDirectorTUNRevokePermit != nil {
 		t.memoryDirectorTUNRevokePermit()
 	}
+	applePolicyDispatch := t.memoryDirectorApplePolicyPrepareLocked(t.state)
 	t.access.Unlock()
+	t.deliverMemoryDirectorApplePolicy(applePolicyDispatch)
 	if permitToPublish {
 		t.memoryDirectorDNSPublishPermit(directorPermitToPublish)
 	}

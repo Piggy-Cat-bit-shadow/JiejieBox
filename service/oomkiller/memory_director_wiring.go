@@ -393,6 +393,9 @@ type memoryDirectorReport struct {
 	LastDecision    MemoryDirectorDecision   `json:"lastDecision"`
 	Decisions       []MemoryDirectorDecision `json:"decisions"`
 	Events          []memoryDirectorEvent    `json:"events"`
+	// ApplePolicy is the actual optional Swift PacketFlow gate receipt stream state. Additive;
+	// nil when no such holder is configured for this timer instance.
+	ApplePolicy *memoryDirectorApplePolicyReport `json:"applePolicy,omitempty"`
 }
 
 func (t *adaptiveTimer) memoryDirectorRecordEventLocked(event memoryDirectorEvent) {
@@ -431,7 +434,7 @@ func (t *adaptiveTimer) memoryDirectorRecordDecisionLocked(decision MemoryDirect
 func (t *adaptiveTimer) memoryDirectorMetadata() any {
 	t.access.Lock()
 	defer t.access.Unlock()
-	if t.memoryDirectorDNSTrim == nil && t.memoryDirectorFlowObservations == nil && t.memoryDirectorTUNObservation == nil {
+	if t.memoryDirectorDNSTrim == nil && t.memoryDirectorFlowObservations == nil && t.memoryDirectorTUNObservation == nil && t.memoryDirectorApplePolicyLink == nil {
 		return nil
 	}
 	report := memoryDirectorReport{
@@ -440,6 +443,7 @@ func (t *adaptiveTimer) memoryDirectorMetadata() any {
 		CreditedBytes: t.memoryDirector.CreditedBytes(),
 		LastDecision:  t.memoryDirectorLastDecision,
 	}
+	report.ApplePolicy = t.memoryDirectorApplePolicyReportLocked()
 	if pending, ok := t.memoryDirector.PendingAction(); ok {
 		report.PendingActionID = pending.ActionID
 	}
