@@ -409,6 +409,23 @@ func (a *BudgetAuthority) Version() BudgetVersion {
 	return a.Snapshot().Version
 }
 
+// EffectiveLevel returns the Level of the currently accepted snapshot, without cloning its
+// maps. It is a fast read-only projection for consumers that only need the effective pressure
+// band (the OOMKiller's TUN MemoryPressure is one). The result is exactly Snapshot().Level at
+// the same lock boundary, including an invalid publication that tightened the level and the
+// last-safe level retained after Stop. Valid and GenerationActive are deliberately not
+// substituted for Level: an unavailable sample must not become Normal, and Stop closes
+// admission without reopening a Critical owner gate. This method grants no authority to
+// Reserve, Commit or mutate any ledger state.
+func (a *BudgetAuthority) EffectiveLevel() Level {
+	if a == nil {
+		return LevelNormal
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.snapshot.Level
+}
+
 func validBudgetUnit(unit BudgetUnit) bool {
 	switch unit {
 	case BudgetUnitCount, BudgetUnitByte, BudgetUnitUnknown:

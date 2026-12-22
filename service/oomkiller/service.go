@@ -146,13 +146,11 @@ func newServiceWithMode(ctx context.Context, logger log.ContextLogger, tag strin
 	return s, nil
 }
 
-// guardLevel maps the pressure this service already publishes onto the admission levels.
-//
-// It reads the SAME atomic the TUN stack consumes through MemoryPressure, so admission, the
-// slab pools, and the reclaim path cannot hold three different opinions about how much
-// pressure the process is under. The mapping is deliberately total: an unknown value is
-// treated as normal rather than as pressure, because refusing traffic on an unrecognised
-// state would turn a wiring mistake into an outage.
+// guardLevel maps the legacy timer pressure atom onto the admission levels. It is kept for
+// builds without a BudgetAuthority; a NetworkExtension Service's authority-mode consumers read
+// the accepted Authority snapshot through Guard.Level or MemoryPressure instead. The mapping
+// is deliberately total: an unknown legacy value is treated as normal rather than as pressure,
+// because refusing traffic on an unrecognised state would turn a wiring mistake into an outage.
 func (s *Service) guardLevel() resourceguard.Level {
 	return guardLevelForPressure(tun.MemoryPressure(s.pressure.Load()))
 }
@@ -168,6 +166,22 @@ func guardLevelForPressure(pressure tun.MemoryPressure) resourceguard.Level {
 		return resourceguard.LevelArmed
 	default:
 		return resourceguard.LevelNormal
+	}
+}
+
+// memoryPressureForBudgetLevel is the read-only projection used when a TUN asks for pressure from
+// a Service with a BudgetAuthority. Only the three documented budget levels select pressure; a
+// malformed value stays Normal, matching guardLevelForPressure's total default. Neither Valid nor
+// GenerationActive participates in this mapping: the Authority has already applied invalid-sample
+// tightening and last-safe retention to Level, and Stop must not reopen an owner gate.
+func memoryPressureForBudgetLevel(level resourceguard.Level) tun.MemoryPressure {
+	switch level {
+	case resourceguard.LevelCritical:
+		return tun.MemoryPressureCritical
+	case resourceguard.LevelArmed:
+		return tun.MemoryPressureWarning
+	default:
+		return tun.MemoryPressureNone
 	}
 }
 
@@ -494,7 +508,22 @@ func MemoryPressure(ctx context.Context) func() tun.MemoryPressure {
 	return oomKiller.MemoryPressure
 }
 
+// MemoryPressure is the callback installed in a TUN stack's StackOptions.
+//
+// In authority mode it projects the Level of the Authority's currently accepted snapshot through
+// EffectiveLevel: publication changes are observed without cloning the snapshot on the TUN hot
+// path, and a rejected Publish, an unavailable sample, a stale timer atom, Stop or a later stale
+// Publish cannot move it to a different band. The result is exactly the band read by Guard.Level
+// and Snapshot().Level, including last-safe Critical after Stop. It does not mean Valid=true and
+// is not a ticket or an authorization to grow.
+//
+// On legacy Services without an Authority the original timer atom remains the source, including
+// its existing stop behaviour (stopTimer publishes None). This keeps non-NetworkExtension builds
+// byte-for-byte unchanged.
 func (s *Service) MemoryPressure() tun.MemoryPressure {
+	if s.authority != nil {
+		return memoryPressureForBudgetLevel(s.authority.EffectiveLevel())
+	}
 	return tun.MemoryPressure(s.pressure.Load())
 }
 

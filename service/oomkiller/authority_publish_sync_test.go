@@ -161,10 +161,11 @@ func TestPollPublishesBudgetAuthorityAndGuardLevelWithoutAcquire(t *testing.T) {
 	require.Equal(t, 256, stats.Gate.QueueLimit)
 }
 
-// TestStoppedTimerDoesNotReopenBudgetAuthorityLevel: stopTimer publishes None to the old
-// pressure atom (which the TUN stack consumes), but must not publish a Normal/Valid snapshot.
-// The guard's Level reads the authority, so stopping at Critical keeps it Critical; there is no
-// "stop => open the gate" path.
+// TestStoppedTimerDoesNotReopenBudgetAuthorityLevel: stopTimer publishes None to the legacy
+// pressure atom, but must not publish a Normal/Valid snapshot. The guard's Level and the TUN
+// MemoryPressure callback both read the authority in authority mode, so stopping at Critical
+// keeps both Critical; there is no "stop => open the gate" path. The legacy no-authority
+// callback keeps its previous None-on-stop behaviour.
 func TestStoppedTimerDoesNotReopenBudgetAuthorityLevel(t *testing.T) {
 	service, timer := newAuthorityPollService(t)
 
