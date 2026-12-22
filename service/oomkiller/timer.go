@@ -106,8 +106,8 @@ const (
 	reclaimIdle
 	// reclaimPostClose is the EXPLICIT pass the daemon requests after the user closed every
 	// connection. It runs L1 and L2 unconditionally and then one forced GC, because the ordinary
-	// early exits are exactly what leave the closed connections' memory behind: at 27 MiB the idle
-	// path is below its resume line, and a pool walk can drop a 12 MiB reference while
+	// early exits are exactly what leave the closed connections' memory behind: a low footprint
+	// can still retain closed flows' references, and a pool walk can drop a 12 MiB reference while
 	// /memory/classes/heap/free still reads zero, so the old L3 gate would skip the collection that
 	// can actually return the pages. It outranks idle (a direct request is not an inference), and
 	// it is outranked by pressure and crisis.
@@ -152,7 +152,7 @@ type reclaimRequest struct {
 	// runtimeOnly selects the QUIET phase: it runs the runtime layer alone.
 	//
 	// The quiet phase exists for the band below the resume line, where the cheap layers are not the
-	// retention being chased - a process at 27 MiB that holds free heap spans needs the collection,
+	// retention being chased - a low-footprint process that holds free heap spans needs the collection,
 	// and trimming caches or closing idle pools there would be churn paid for nothing. The ordinary
 	// ladder is unchanged; this flag only chooses which layers the same executor runs.
 	runtimeOnly bool
@@ -527,7 +527,7 @@ type adaptiveTimer struct {
 	// quietReleaseAt and quietBaselineConnections are the quiet phase's own latch.
 	//
 	// The quiet phase exists for the band BELOW the resume line, where the ordinary ladder never
-	// runs: a process sitting at 27-28 MiB of a 50 MiB budget can still hold free Go heap spans
+	// runs: a process sitting below its policy's resume line can still hold free Go heap spans
 	// the runtime has not returned. Its trigger is the runtime's own figure, which is not a
 	// measurement of what a collection would buy, so the phase needs a second bound that the
 	// ordinary cooldown cannot give: ONE release per quiet period. "The period ended" is defined by
@@ -1207,7 +1207,7 @@ func (t *adaptiveTimer) consumeZeroIdleEpisodeLocked() {
 // # Why this exists at all
 //
 // The ordinary ladder is gated on being at or above the resume line, so a process that settles
-// below it - the 27-28 MiB steady state this fork has measured on a 50 MiB budget - never runs a
+// below it never runs a
 // collection, even when the runtime itself reports free spans it could return. The retention in
 // that band is not the caches or the pools: it is the Go heap the runtime is holding.
 //
@@ -3018,10 +3018,11 @@ func (t *adaptiveTimer) logDetails(sample memorySample) string {
 
 func nextPressureState(current pressureState, shouldTrigger, shouldArm bool) pressureState {
 	if current == pressureStateTriggered {
-		// Exit the crisis state at the ARMED line, not at resume. resume (30 MiB) is the idle
-		// hysteresis floor; a process can sit at 33 MiB forever, so using it here pinned the
+		// Exit the crisis state at the ARMED line, not at resume. The resume line is the idle
+		// hysteresis floor (23 MiB under the explicit iOS NetworkExtension ladder); a process
+		// can sit below the trigger while still above armed, so using resume here pinned the
 		// killer in Triggered after one reset and kept GOMEMLIMIT/ReleaseMemory pressure on a
-		// process that was no longer near the trigger. Upstream 9c2aa1bed32a.
+		// process that was no longer at the armed level. Upstream 9c2aa1bed32a.
 		if shouldArm {
 			return pressureStateTriggered
 		}
