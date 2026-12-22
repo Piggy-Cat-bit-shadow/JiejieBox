@@ -525,10 +525,17 @@ func (m *Manager) NoteExpansionReleased() {
 }
 
 // RequestDeferredReclaim asks for one sweep without waiting for it. Single-flight: one sweep is in
-// the air at a time. A request that arrives while a sweep is running is coalesced into ONE follow-up
-// sweep, not dropped: the running sweep snapshots the namespace when it began, so a node published
-// after that snapshot is invisible to it and would otherwise leave the namespace above its budget
-// until some unrelated event walked again.
+// the air at a time. A DEMAND or EXPLICIT request that arrives while a sweep is running is coalesced
+// into ONE follow-up sweep, not dropped: the running sweep snapshots the namespace when it began, so
+// a node published after that snapshot is invisible to it and would otherwise leave the namespace
+// above its budget until some unrelated event walked again.
+//
+// IDLE-WALK requests that arrive while a sweep is already running are absorbed by that sweep and do
+// not set the follow-up bit. A walk reaches every idle deferred object (each calls NotifyIdleWalk)
+// and the timer/Box also sends one request at the common walk boundary: without this rule one walk
+// could turn the same periodic event into an extra sweep, and the extra round would skip the
+// MinInterval check. The request is a periodic, idempotent "walk happened" hint, not evidence of a
+// publication that missed the snapshot; a later walk is still subject to MinInterval below.
 func (m *Manager) RequestDeferredReclaim(ctx context.Context, cause ReclaimCause) {
 	if m == nil {
 		return
@@ -540,8 +547,10 @@ func (m *Manager) RequestDeferredReclaim(ctx context.Context, cause ReclaimCause
 		return
 	}
 	if state.sweeping {
-		state.rerun = true
-		state.rerunCause = cause
+		if cause != ReclaimCauseIdleWalk {
+			state.rerun = true
+			state.rerunCause = cause
+		}
 		state.access.Unlock()
 		return
 	}
