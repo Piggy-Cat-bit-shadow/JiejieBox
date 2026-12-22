@@ -45,11 +45,19 @@ type ConnectionManager struct {
 	// receipts carry it so a scheduler can tell two managers apart; it is assigned lazily to
 	// keep test managers built with a struct literal usable.
 	ownerID atomic.Uint64
-	// flowRetirePermit is the scheduler-issued permission for one explicit flow retirement.
-	// The publication/revocation is a lock-free atomic pointer store (so it can happen while a
-	// scheduler holds its own lock); RetireFlowWithPermit reads it while holding m.access, the
-	// same critical section that verifies the flow identity and detaches it. nil = revoked.
-	flowRetirePermit atomic.Pointer[adapter.FlowRetirePermit]
+	// flowRetirePermitGate is the lock-free shared authorization state for one explicit flow
+	// retirement. The scheduler can Publish/Revoke it at its own decision boundary without taking
+	// m.access; RetireFlowWithPermit claims it inside m.access, the same critical section that
+	// verifies the flow identity and detaches it. Its zero value is an empty, revoked gate.
+	flowRetirePermitGate adapter.FlowRetirePermitGate
+	// flowRetirePermitAcceptedTestHook, when set by a test, runs after the owner's shared-gate
+	// Claim succeeded and before the flow is marked detached. It is used to park a claimed action
+	// while another goroutine revokes/replaces the permit. Production never sets it.
+	flowRetirePermitAcceptedTestHook func()
+	// flowRetirePermitBeforeClaimTestHook, when set by a test, runs at the very entry of
+	// RetireFlowWithPermit before the owner takes m.access. It parks the old action inside the
+	// owner entrance while the scheduler's revocation runs. Production never sets it.
+	flowRetirePermitBeforeClaimTestHook func()
 	// urlTestHistory, when set, lets a failed connection through a URLTest group clear that group's
 	// measurement for the leaf it chose. Without it the next flow reuses a node that just failed to
 	// dial. It is optional because most tests construct a manager without a Box context.

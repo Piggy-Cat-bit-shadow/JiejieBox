@@ -541,10 +541,11 @@ func (t *adaptiveTimer) memoryDirectorRefreshPermitLocked() {
 // generation); the permit is valid only while that pending action exists. When the planner clears
 // or replaces the pending action (receipt consumed, level drop, timeout, superseded action), the
 // next refresh either bumps PermissionVersion for a new target or marks the old permit for
-// revocation. Publishing/revoking is performed by poll/publishReclaimCriticalPressure after
-// t.access is released — never as an owner call under this lock.
+// revocation. When the shared FlowRetirePermitGate is wired, memoryDirectorApplyFlowPermitLocked
+// publishes/revokes it synchronously BEFORE t.access is released (a lock-free CAS only, never an
+// owner lock). Callback-only legacy wiring publishes after release for compatibility.
 func (t *adaptiveTimer) memoryDirectorRefreshFlowPermitLocked() {
-	if t.memoryDirectorFlowPublishPermit == nil {
+	if t.memoryDirectorFlowPublishPermit == nil && t.memoryDirectorFlowRevokePermit == nil && t.memoryDirectorFlowPermitGate == nil {
 		return
 	}
 	var desired adapter.FlowRetirePermit
@@ -587,6 +588,24 @@ func (t *adaptiveTimer) memoryDirectorRefreshFlowPermitLocked() {
 	t.memoryDirectorFlowPermit = desired
 	t.memoryDirectorFlowPermitValid = true
 	t.memoryDirectorFlowPermitDirty = true
+}
+
+// memoryDirectorApplyFlowPermitLocked applies the flow grant/revocation to the shared lock-free
+// gate. Caller holds t.access. This is the scheduler side of the explicit sync boundary: the gate
+// transition is synchronously visible before t.access is released, so a stale action waiting at
+// the owner cannot start after the scheduler has decided to revoke/replace it. No owner lock is
+// touched; only the gate's atomic pointer is CAS-exchanged. If no shared gate is wired (legacy
+// callback-only fixture), the dirty flag is left for the post-unlock callback path.
+func (t *adaptiveTimer) memoryDirectorApplyFlowPermitLocked() {
+	if !t.memoryDirectorFlowPermitDirty || t.memoryDirectorFlowPermitGate == nil {
+		return
+	}
+	if t.memoryDirectorFlowPermitValid {
+		t.memoryDirectorFlowPermitGate.Publish(t.memoryDirectorFlowPermit)
+	} else {
+		t.memoryDirectorFlowPermitGate.Revoke()
+	}
+	t.memoryDirectorFlowPermitDirty = false
 }
 
 // memoryDirectorStepLocked is called from poll with t.access held, after the existing
@@ -680,6 +699,7 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 	// newly selected request is enqueued. A revocation or re-grant therefore always has a new
 	// PermissionVersion, and a request carries the exact permit that was published for it.
 	t.memoryDirectorRefreshFlowPermitLocked()
+	t.memoryDirectorApplyFlowPermitLocked()
 	t.memoryDirectorRefreshTUNPermitLocked(tunObservation)
 
 	if decision.Kind == MemoryDirectorDecisionAction {

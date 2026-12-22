@@ -620,17 +620,23 @@ func (s *Service) startTimer() error {
 				timer.memoryDirectorDNSRestorePermit = permitTrimmer.RestoreMemoryCacheBudgetWithPermit
 			}
 		}
-		// M15 connection holder: only a manager that implements both the read-only flow
-		// observation capability and the explicit permit-gated retirement contract is wired.
-		// The director offers its live flows as RetireFlow candidates at Critical; execution
-		// goes through the same single reclaim executor and owner-lock permit comparison.
+		// M15 connection holder: only a manager that implements the read-only flow observation
+		// capability, the explicit permit-gated retirement contract AND the shared lock-free
+		// FlowRetirePermitGateProvider is wired. The gate is required: the scheduler applies the
+		// grant/revocation synchronously before releasing t.access and the owner claims it under
+		// m.access, so no production flow permission relies on the legacy post-unlock callback.
 		if flowReclaimer, isFlowReclaimer := s.connections.(adapter.FlowReclaimer); isFlowReclaimer {
 			if permitReclaimer, isPermitReclaimer := s.connections.(adapter.FlowPermitReclaimer); isPermitReclaimer {
-				timer.memoryDirectorFlowObservations = flowReclaimer.FlowObservations
-				timer.memoryDirectorFlowSummary = flowReclaimer.FlowReclaimSummary
-				timer.memoryDirectorFlowPublishPermit = permitReclaimer.PublishFlowRetirePermit
-				timer.memoryDirectorFlowRevokePermit = permitReclaimer.RevokeFlowRetirePermit
-				timer.memoryDirectorFlowRetirePermit = permitReclaimer.RetireFlowWithPermit
+				if gateProvider, isGateProvider := s.connections.(adapter.FlowRetirePermitGateProvider); isGateProvider {
+					// Shared lock-free gate: the scheduler updates it before releasing t.access,
+					// the owner claims it under m.access. No owner lock is taken under t.access.
+					timer.memoryDirectorFlowPermitGate = gateProvider.FlowRetirePermitGate()
+					timer.memoryDirectorFlowObservations = flowReclaimer.FlowObservations
+					timer.memoryDirectorFlowSummary = flowReclaimer.FlowReclaimSummary
+					timer.memoryDirectorFlowPublishPermit = permitReclaimer.PublishFlowRetirePermit
+					timer.memoryDirectorFlowRevokePermit = permitReclaimer.RevokeFlowRetirePermit
+					timer.memoryDirectorFlowRetirePermit = permitReclaimer.RetireFlowWithPermit
+				}
 			}
 		}
 		// M08/M09 TUN holder: discover the concrete production Inbound dynamically on every poll.
@@ -683,6 +689,9 @@ func (s *Service) stopTimer() {
 		}
 		if timer.memoryDirectorFlowRevokePermit != nil {
 			timer.memoryDirectorFlowRevokePermit()
+		}
+		if timer.memoryDirectorFlowPermitGate != nil {
+			timer.memoryDirectorFlowPermitGate.Revoke()
 		}
 		if timer.memoryDirectorTUNRevokePermit != nil {
 			timer.memoryDirectorTUNRevokePermit()

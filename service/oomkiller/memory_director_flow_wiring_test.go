@@ -113,6 +113,7 @@ func TestMemoryDirectorSelectsActiveFlowAtCriticalWithExplicitPermit(t *testing.
 	timer.memoryDirectorFlowPublishPermit = manager.PublishFlowRetirePermit
 	timer.memoryDirectorFlowRevokePermit = manager.RevokeFlowRetirePermit
 	timer.memoryDirectorFlowRetirePermit = manager.RetireFlowWithPermit
+	timer.memoryDirectorFlowPermitGate = manager.FlowRetirePermitGate()
 	timer.memoryDirectorBudgetVersion = 7
 
 	flowA := newM5ActiveFlow(t, manager)
@@ -235,8 +236,9 @@ func TestMemoryDirectorSelectsActiveFlowAtCriticalWithExplicitPermit(t *testing.
 	require.NotEqual(t, MemoryDirectorDecisionAction, afterReceipt.Kind)
 	require.Equal(t, 1, manager.Count(), "the surviving active flow must not be selected in the settlement poll")
 	stale := manager.RetireFlowWithPermit(targetID, targetGeneration, permit)
-	require.Equal(t, adapter.FlowRetireNotPermitted, stale.Status,
-		"the scheduler must revoke the permitted target after its receipt is consumed")
+	require.NotEqual(t, adapter.FlowRetireAccepted, stale.Status,
+		"the consumed/revoked permit must not authorize another close after its receipt")
+	require.Contains(t, []adapter.FlowRetireStatus{adapter.FlowRetireStale, adapter.FlowRetireNotPermitted}, stale.Status)
 	require.Equal(t, 1, manager.Count())
 }
 
@@ -272,4 +274,183 @@ func TestServiceStartTimerWiresFlowReclaimerAndPermit(t *testing.T) {
 	require.NotNil(t, timer.memoryDirectorFlowPublishPermit)
 	require.NotNil(t, timer.memoryDirectorFlowRevokePermit)
 	require.NotNil(t, timer.memoryDirectorFlowRetirePermit)
+	require.NotNil(t, timer.memoryDirectorFlowPermitGate)
+}
+
+// TestMemoryDirectorFlowPermitRevocationIsSynchronizedBeforeParkedOwner covers the delayed-
+// publication window the M15 review found for DNS, on the flow path. The old active-flow action
+// is parked inside the executor after its preliminary checks and before the owner call. A later
+// poll drops pressure below Critical; the director cancels the pending flow action and the
+// shared FlowRetirePermitGate is revoked SYNCHRONOUSLY before that poll returns (not by a
+// post-unlock owner callback). A delayed old Publish/authorized attempt after that revocation is
+// rejected, the parked executor's final re-check sees no pending action, and neither real flow is
+// closed. This test fails against the earlier callback-after-unlock flow wiring.
+func TestMemoryDirectorFlowPermitRevocationIsSynchronizedBeforeParkedOwner(t *testing.T) {
+	host := newZeroIdleFixture(t, 45)
+	timer := host.adaptiveTimer
+	manager := route.NewConnectionManager(log.NewNOPFactory().Logger())
+	t.Cleanup(func() { _ = manager.Close() })
+	timer.connections = manager
+	timer.connectionActivity = manager.ConnectionActivitySequence
+	timer.connectionActivityBusy = manager.ConnectionActivityBusy
+	timer.memoryDirectorFlowObservations = manager.FlowObservations
+	timer.memoryDirectorFlowSummary = manager.FlowReclaimSummary
+	timer.memoryDirectorFlowPublishPermit = manager.PublishFlowRetirePermit
+	timer.memoryDirectorFlowRevokePermit = manager.RevokeFlowRetirePermit
+	timer.memoryDirectorFlowRetirePermit = manager.RetireFlowWithPermit
+	timer.memoryDirectorFlowPermitGate = manager.FlowRetirePermitGate()
+	timer.memoryDirectorBudgetVersion = 7
+
+	flowA := newM5ActiveFlow(t, manager)
+	var aID uint64
+	require.Eventually(t, func() bool {
+		observations := manager.FlowObservations()
+		if len(observations) != 1 || observations[0].CopyOwners != 2 {
+			return false
+		}
+		aID = observations[0].ID
+		return aID != 0
+	}, 3*time.Second, time.Millisecond)
+	flowB := newM5ActiveFlow(t, manager)
+	var bID uint64
+	require.Eventually(t, func() bool {
+		observations := manager.FlowObservations()
+		if len(observations) != 2 {
+			return false
+		}
+		for _, observation := range observations {
+			if observation.ID != aID {
+				bID = observation.ID
+			}
+			if observation.CopyOwners != 2 {
+				return false
+			}
+		}
+		return bID != 0
+	}, 3*time.Second, time.Millisecond)
+	m5ActiveRoundTrip(t, flowA.app, flowA.peer, "parked-revocation-a")
+	m5ActiveRoundTrip(t, flowB.app, flowB.peer, "parked-revocation-b")
+	require.Eventually(t, func() bool {
+		observations := manager.FlowObservations()
+		if len(observations) != 2 {
+			return false
+		}
+		for _, observation := range observations {
+			if !observation.Busy {
+				return false
+			}
+		}
+		return true
+	}, 2*time.Second, time.Millisecond)
+
+	entered := make(chan struct{})
+	claimRelease := make(chan struct{})
+	var enterOnce sync.Once
+	manager.SetFlowRetirePermitBeforeClaimTestHook(func() {
+		enterOnce.Do(func() { close(entered) })
+		<-claimRelease
+	})
+	defer manager.SetFlowRetirePermitBeforeClaimTestHook(nil)
+	var releaseClaimOnce sync.Once
+	releaseClaim := func() { releaseClaimOnce.Do(func() { close(claimRelease) }) }
+	defer releaseClaim()
+
+	// 45 MiB crisis edge, then +31s at 46 MiB selects one active flow for the director.
+	host.setUsage(45)
+	host.poll()
+	waitForReclaimActions(t, timer, host.observer, host.clock, 1)
+	host.advance(31 * time.Second)
+	host.setUsage(46)
+	host.poll()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the executor never parked the old active-flow action at the owner entrance")
+	}
+	timer.access.Lock()
+	decision := timer.memoryDirectorLastDecision
+	oldPermit := timer.memoryDirectorFlowPermit
+	oldPermitValid := timer.memoryDirectorFlowPermitValid
+	timer.access.Unlock()
+	require.Equal(t, MemoryDirectorDecisionAction, decision.Kind)
+	require.Equal(t, MemoryDirectorKindRetireFlow, decision.Action.Kind)
+	require.True(t, oldPermitValid)
+	_, targetID, targetGeneration, parsed := memoryDirectorParseFlowCandidateID(decision.Action.CandidateID)
+	require.True(t, parsed)
+	require.NotZero(t, targetID)
+	require.Equal(t, targetID, oldPermit.FlowID)
+	require.Equal(t, targetGeneration, oldPermit.Generation)
+	require.True(t, oldPermit.AllowActive)
+	require.Equal(t, uint8(2), oldPermit.Level)
+
+	// Park the cancellation poll at the OLD post-unlock publication point. The owner action is
+	// already parked at its entrance. While the poll is held here, t.access is unlocked and the
+	// legacy callback has not run yet; only a synchronously updated shared gate can already
+	// revoke the old grant. The pre-fix delayed-publication wiring still shows the old grant.
+	pollAfterUnlock := make(chan struct{})
+	pollRelease := make(chan struct{})
+	var pollEnterOnce sync.Once
+	timer.access.Lock()
+	timer.memoryDirectorAfterUnlockBeforeFlowPermitHook = func() {
+		pollEnterOnce.Do(func() { close(pollAfterUnlock) })
+		<-pollRelease
+	}
+	timer.access.Unlock()
+	defer func() {
+		timer.access.Lock()
+		timer.memoryDirectorAfterUnlockBeforeFlowPermitHook = nil
+		timer.access.Unlock()
+	}()
+	var releasePollOnce sync.Once
+	releasePoll := func() { releasePollOnce.Do(func() { close(pollRelease) }) }
+	defer releasePoll()
+
+	host.setUsage(20)
+	pollDone := make(chan struct{})
+	go func() {
+		defer close(pollDone)
+		host.poll()
+	}()
+	select {
+	case <-pollAfterUnlock:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the revocation poll did not reach the post-unlock hook")
+	}
+	if publishedPermit, published := manager.FlowRetirePermitGate().Published(); published {
+		t.Fatalf("the flow permit gate still publishes %+v after the scheduler revoked it", publishedPermit)
+	}
+	// Even a delayed old Publish cannot restore the withdrawn version.
+	manager.PublishFlowRetirePermit(oldPermit)
+	if publishedPermit, published := manager.FlowRetirePermitGate().Published(); published {
+		t.Fatalf("a delayed old publish restored the revoked flow grant: %+v", publishedPermit)
+	}
+
+	// Release the old owner action while the poll is still parked: its owner-lock Claim must lose
+	// to the already-applied revocation and must not detach/close the target flow.
+	releaseClaim()
+	require.Eventually(t, func() bool { return timer.executorIdle() }, 3*time.Second, time.Millisecond,
+		"the parked old action must finish as not permitted")
+	timer.access.Lock()
+	receipts := append([]MemoryDirectorReceipt(nil), timer.memoryDirectorReceipts...)
+	timer.access.Unlock()
+	require.Len(t, receipts, 1)
+	require.Equal(t, decision.Action.ActionID, receipts[0].ActionID)
+	require.False(t, receipts[0].Executed, "the old active-flow action lost the claim and must not be credited")
+	require.False(t, receipts[0].ObjectRetired)
+	require.Equal(t, 2, manager.Count(), "the revoked old active-flow action must not close its target")
+	require.Never(t, func() bool { return manager.Count() != 2 }, 150*time.Millisecond, 5*time.Millisecond,
+		"no late close may happen while the scheduler is parked after unlock")
+	releasePoll()
+	select {
+	case <-pollDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the revocation poll did not finish after its hook was released")
+	}
+	require.Len(t, manager.FlowObservations(), 2)
+	m5ActiveRoundTrip(t, flowA.app, flowA.peer, "both-flows-survive-revoked-active-action-a")
+	m5ActiveRoundTrip(t, flowB.app, flowB.peer, "both-flows-survive-revoked-active-action-b")
+	direct := manager.RetireFlowWithPermit(targetID, targetGeneration, oldPermit)
+	require.Equal(t, adapter.FlowRetireNotPermitted, direct.Status,
+		"the revoked old active-flow action must not be able to claim and close its target")
+	require.Equal(t, 2, manager.Count(), "no flow may be closed after the revocation")
 }

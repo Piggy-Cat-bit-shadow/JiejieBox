@@ -433,3 +433,144 @@ func TestFlowReclaimSummaryBoundsPendingAdmissionsAndRevokesPendingDial(t *testi
 	require.NotZero(t, observations[0].ID)
 	candidateRoundTrip(t, fresh.app, fresh.peer, "new-flow-after-pending-revoke")
 }
+
+// TestFlowRetirePermitGateClaimFirstThenRevokeCompletes pins the owner-side half of the explicit
+// synchronization boundary: once FlowRetirePermitGate.Claim wins, the action is committed. A
+// revoke carried out while the owner is parked after its successful claim cannot cancel it; the
+// normal Accepted receipt is returned after the real detach/close.
+func TestFlowRetirePermitGateClaimFirstThenRevokeCompletes(t *testing.T) {
+	manager := newCandidateManager(t)
+	manager.drainIdleGraceOverride = time.Hour
+	flow := newCandidateFlow(t, manager)
+	observations := awaitCandidateCopies(t, manager, 1, 2)
+	observation := observations[0]
+	candidateRoundTrip(t, flow.app, flow.peer, "claim-first-active-traffic")
+	observation = candidateObservation(t, manager, observation.ID)
+	require.True(t, observation.Busy)
+	permit := publishCandidatePermit(manager, observation, 7, true)
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	manager.SetFlowRetirePermitAcceptedTestHook(func() {
+		close(entered)
+		<-release
+	})
+	defer manager.SetFlowRetirePermitAcceptedTestHook(nil)
+	results := make(chan adapter.FlowRetireReceipt, 1)
+	go func() {
+		results <- manager.RetireFlowWithPermit(observation.ID, observation.Generation, permit)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the owner did not reach the accepted-claim hook")
+	}
+	if _, published := manager.FlowRetirePermitGate().Published(); published {
+		t.Fatal("a successful claim must consume the shared permit before the owner side effect")
+	}
+	// Revocation after the claim is allowed to happen, but the claimed action must complete.
+	manager.RevokeFlowRetirePermit()
+	if _, published := manager.FlowRetirePermitGate().Published(); published {
+		t.Fatal("revoking after a claim must not recreate a permit")
+	}
+	close(release)
+	var receipt adapter.FlowRetireReceipt
+	select {
+	case receipt = <-results:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the claimed active-flow retirement did not return")
+	}
+	require.True(t, receipt.Accepted(), "the action claimed first must complete with its actual receipt")
+	require.NotNil(t, receipt.CopyOwners)
+	waitForCandidate(t, 3*time.Second, func() bool { return receipt.CopyOwners.Remaining() == 0 }, "claimed action copies must drain")
+	select {
+	case <-receipt.DisposalDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("claimed action disposal did not finish")
+	}
+	require.Zero(t, manager.Count(), "the claimed flow must really be retired")
+	require.Equal(t, adapter.FlowRetireStale, manager.RetireFlowWithPermit(observation.ID, observation.Generation, permit).Status,
+		"the retired flow is gone, so the same permit receipt is an idempotent stale answer")
+}
+
+// TestFlowRetirePermitGateRejectsRevokedDelayedAndConcurrentClaims covers the remaining atomic
+// boundary cases: a revoke that wins first makes the old active-flow action NotPermitted with
+// zero change; a delayed older/equal Publish after the revoke tombstones is ignored; only one of
+// many concurrent Claim callers can consume a grant; a newer grant reopens the path for the
+// exact live flow.
+func TestFlowRetirePermitGateRejectsRevokedDelayedAndConcurrentClaims(t *testing.T) {
+	manager := newCandidateManager(t)
+	manager.drainIdleGraceOverride = time.Hour
+	flow := newCandidateFlow(t, manager)
+	observations := awaitCandidateCopies(t, manager, 1, 2)
+	observation := observations[0]
+	candidateRoundTrip(t, flow.app, flow.peer, "gate-revocation-active-traffic")
+	observation = candidateObservation(t, manager, observation.ID)
+	require.True(t, observation.Busy)
+	gate := manager.FlowRetirePermitGate()
+
+	oldPermit := publishCandidatePermit(manager, observation, 20, true)
+	gate.Revoke()
+	require.Equal(t, adapter.FlowRetireNotPermitted, manager.RetireFlowWithPermit(observation.ID, observation.Generation, oldPermit).Status,
+		"revocation that wins the boundary must leave the active flow untouched")
+	require.Equal(t, 1, manager.Count())
+	// A delayed older/equal publication after the revoke tombstone must not restore the grant.
+	gate.Publish(oldPermit)
+	if _, published := gate.Published(); published {
+		t.Fatal("a delayed publication must not resurrect a revoked permission")
+	}
+	require.Equal(t, adapter.FlowRetireNotPermitted, manager.RetireFlowWithPermit(observation.ID, observation.Generation, oldPermit).Status)
+	require.Equal(t, 1, manager.Count())
+	candidateRoundTrip(t, flow.app, flow.peer, "flow-still-alive-after-winning-revoke")
+
+	newPermit := publishCandidatePermit(manager, observation, 21, true)
+	published, ok := gate.Published()
+	require.True(t, ok)
+	require.Equal(t, newPermit, published)
+	// A delayed older publication cannot replace the newer grant either.
+	gate.Publish(oldPermit)
+	published, ok = gate.Published()
+	require.True(t, ok)
+	require.Equal(t, newPermit, published)
+	require.False(t, gate.Claim(oldPermit), "the superseded old permit must not claim the newer grant")
+
+	const claimers = 16
+	start := make(chan struct{})
+	claims := make(chan bool, claimers)
+	var group sync.WaitGroup
+	for range claimers {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			<-start
+			claims <- gate.Claim(newPermit)
+		}()
+	}
+	close(start)
+	group.Wait()
+	close(claims)
+	won := 0
+	for claimed := range claims {
+		if claimed {
+			won++
+		}
+	}
+	require.Equal(t, 1, won, "exactly one concurrent Claim may consume the shared permit")
+	require.Equal(t, adapter.FlowRetireNotPermitted, manager.RetireFlowWithPermit(observation.ID, observation.Generation, newPermit).Status,
+		"a permit already consumed by a concurrent claim cannot also retire the flow")
+	require.Equal(t, 1, manager.Count())
+	require.True(t, observation.Busy)
+
+	// A strictly newer grant after the consumed/revoked tombstone is accepted for the exact flow.
+	freshPermit := publishCandidatePermit(manager, observation, 22, true)
+	receipt := manager.RetireFlowWithPermit(observation.ID, observation.Generation, freshPermit)
+	require.True(t, receipt.Accepted())
+	require.NotNil(t, receipt.CopyOwners)
+	waitForCandidate(t, 3*time.Second, func() bool { return receipt.CopyOwners.Remaining() == 0 }, "freshly granted active flow copies must drain")
+	select {
+	case <-receipt.DisposalDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("freshly granted active flow disposal did not finish")
+	}
+	require.Zero(t, manager.Count())
+}

@@ -140,11 +140,14 @@ type FlowReclaimer interface {
 //	AllowActive                    true is explicit authority to retire a currently busy flow. False
 //	                               keeps the idle-only rule for that target.
 //
-// Publishing/revoking is one lock-free atomic store on the owner. The owner's RetireFlowWithPermit
-// compares the carried permit with its currently published value in the SAME owner-lock section
-// that looks up the flow, re-checks its status, claims its copy owners and detaches it. A revocation
-// published before that check wins and changes nothing; one published after it is after the action
-// started and the normal accepted receipt describes the real exit.
+// Publish/Revoke update the shared FlowRetirePermitGate (a lock-free atomic CAS; scheduler writes
+// it at its own decision boundary, before releasing its lock, with no owner lock or owner call).
+// The owner's RetireFlowWithPermit calls gate.Claim in the SAME owner-lock critical section that
+// looks up the flow, re-checks its status, claims its copy owners and detaches it. Claim consumes
+// the grant atomically: a revocation/newer grant that wins first returns NotPermitted and changes
+// nothing; a successful Claim commits the action, so a later revocation cannot cancel it and the
+// normal accepted receipt describes the real exit. Higher PermissionVersions only; after a
+// revoke/claim tombstone a delayed old Publish is ignored.
 type FlowRetirePermit struct {
 	Instance          uint64
 	PermissionVersion uint64

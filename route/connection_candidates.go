@@ -24,6 +24,7 @@ var (
 
 var _ adapter.FlowReclaimer = (*ConnectionManager)(nil)
 var _ adapter.FlowPermitReclaimer = (*ConnectionManager)(nil)
+var _ adapter.FlowRetirePermitGateProvider = (*ConnectionManager)(nil)
 
 // ownerInstanceID is the stable numeric identity of this ConnectionManager instance. Managers
 // constructed through a struct literal in a test still get one lazily; every path that publishes
@@ -159,47 +160,64 @@ func (m *ConnectionManager) RetireFlow(id, generation uint64) adapter.FlowRetire
 	return m.retireFlow(id, generation, nil)
 }
 
-// PublishFlowRetirePermit implements adapter.FlowPermitReclaimer. It replaces the owner's current
-// execution permission with one atomic store; an older/repeated PermissionVersion is ignored.
-// It never takes m.access or any owner lock and is safe to call after the scheduler releases its
-// own lock. The permit is opaque to the owner except for the comparison performed in
-// RetireFlowWithPermit.
+// FlowRetirePermitGate implements adapter.FlowRetirePermitGateProvider. The scheduler writes this
+// lock-free gate directly at its own decision boundary (before releasing timer t.access); the
+// owner claims it inside m.access. It never takes an owner lock.
+func (m *ConnectionManager) FlowRetirePermitGate() *adapter.FlowRetirePermitGate {
+	return &m.flowRetirePermitGate
+}
+
+// PublishFlowRetirePermit implements adapter.FlowPermitReclaimer by delegating to the shared
+// gate. It replaces the current grant only with a strictly newer PermissionVersion; stale or
+// delayed publications (including after a revoke/claim tombstone) are ignored. It takes no
+// m.access or other owner lock and is safe to call at a scheduler decision boundary.
 func (m *ConnectionManager) PublishFlowRetirePermit(permit adapter.FlowRetirePermit) {
-	if permit.PermissionVersion == 0 {
-		return
-	}
-	for {
-		current := m.flowRetirePermit.Load()
-		if current != nil && current.PermissionVersion >= permit.PermissionVersion {
-			return
-		}
-		if m.flowRetirePermit.CompareAndSwap(current, &permit) {
-			return
-		}
-	}
+	m.flowRetirePermitGate.Publish(permit)
 }
 
 // RevokeFlowRetirePermit implements adapter.FlowPermitReclaimer. A subsequent RetireFlowWithPermit
-// with any older permit returns FlowRetireNotPermitted and changes nothing. An active retirement
-// that already passed its owner-lock permit check has started and keeps its real receipt.
+// whose Claim loses to this revoke returns FlowRetireNotPermitted and changes nothing. An active
+// retirement that already won its owner-lock Claim has started and keeps its real receipt.
 func (m *ConnectionManager) RevokeFlowRetirePermit() {
-	m.flowRetirePermit.Store(nil)
+	m.flowRetirePermitGate.Revoke()
 }
 
 // RetireFlowWithPermit is the explicitly authorized flow-retirement entry. It is the only path
 // that can retire a currently busy flow; it still requires the exact (ID, Generation) of a
 // currently tracked, not-yet-detached flow. Everything is checked under m.access:
 //
-//  1. the carried permit equals the owner's currently published permit (revocation/re-grant wins
-//     if it happened before this check), names this owner and target, has a non-zero permission
-//     version and Instance, and is at Critical;
+//  1. the carried permit names this owner and target, has a non-zero permission version and
+//     Instance, and is at Critical;
 //  2. the exact (ID, Generation) is still live;
 //  3. with AllowActive=false the idle-only proof still applies; with AllowActive=true the explicit
-//     Critical authorization covers a busy flow.
+//     Critical authorization covers a busy flow;
+//  4. the shared FlowRetirePermitGate.Claim in the same copy-owner/detach critical section is the
+//     execution boundary: a revoke/newer publish that wins the atomic CAS first makes it fail
+//     (NotPermitted, no change); a successful claim consumes the permit and commits this action.
 //
 // The copy-owner claim, detachment, disposal worker and receipt are the same as RetireFlow.
 func (m *ConnectionManager) RetireFlowWithPermit(id, generation uint64, permit adapter.FlowRetirePermit) adapter.FlowRetireReceipt {
+	if m.flowRetirePermitBeforeClaimTestHook != nil {
+		m.flowRetirePermitBeforeClaimTestHook()
+	}
 	return m.retireFlow(id, generation, &permit)
+}
+
+// SetFlowRetirePermitBeforeClaimTestHook installs (or, with nil, removes) a test-only hook called
+// at the entry of RetireFlowWithPermit, before the owner takes m.access. It reproduces the
+// "old active-flow action parked at the owner entrance" timing for the scheduler revocation test.
+// Production never sets it.
+func (m *ConnectionManager) SetFlowRetirePermitBeforeClaimTestHook(hook func()) {
+	m.flowRetirePermitBeforeClaimTestHook = hook
+}
+
+// SetFlowRetirePermitAcceptedTestHook installs (or, with nil, removes) a test-only hook that runs
+// after RetireFlowWithPermit won its shared FlowRetirePermitGate.Claim and before it marks the
+// flow detached. Production never sets it. It is the counterpart of the DNS owner's
+// SetMemoryCachePermitAcceptedTestHook and exists to prove that a permit claimed first commits
+// the action even if a later revoke/store arrives before the remaining owner-side mutation.
+func (m *ConnectionManager) SetFlowRetirePermitAcceptedTestHook(hook func()) {
+	m.flowRetirePermitAcceptedTestHook = hook
 }
 
 func (m *ConnectionManager) retireFlow(id, generation uint64, permit *adapter.FlowRetirePermit) adapter.FlowRetireReceipt {
@@ -209,9 +227,7 @@ func (m *ConnectionManager) retireFlow(id, generation uint64, permit *adapter.Fl
 
 	m.access.Lock()
 	if permit != nil {
-		current := m.flowRetirePermit.Load()
-		if current == nil || *current != *permit ||
-			permit.Instance == 0 || permit.PermissionVersion == 0 ||
+		if permit.Instance == 0 || permit.PermissionVersion == 0 ||
 			permit.Level != uint8(resourceguard.LevelCritical) ||
 			permit.OwnerID != m.ownerInstanceID() ||
 			permit.FlowID != id || permit.Generation != generation {
@@ -262,6 +278,18 @@ func (m *ConnectionManager) retireFlow(id, generation uint64, permit *adapter.Fl
 		state.copyAccess.Unlock()
 		m.access.Unlock()
 		return receipt
+	}
+	if permit != nil && !m.flowRetirePermitGate.Claim(*permit) {
+		// Revocation/newer grant won the atomic boundary before this action claimed it: nothing
+		// changed. If Claim won instead, we proceed to detach under the same held locks; a later
+		// revoke cannot undo an action already claimed.
+		state.copyAccess.Unlock()
+		m.access.Unlock()
+		receipt.Status = adapter.FlowRetireNotPermitted
+		return receipt
+	}
+	if permit != nil && m.flowRetirePermitAcceptedTestHook != nil {
+		m.flowRetirePermitAcceptedTestHook()
 	}
 	state.detached = true
 	captureCopyOwnersLocked(state, batch)

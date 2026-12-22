@@ -619,13 +619,16 @@ type adaptiveTimer struct {
 	memoryDirectorDNSGate *adapter.MemoryCacheExecutionGate
 	// M15 flow holder: optional FlowReclaimer + FlowPermitReclaimer installed on the real
 	// connection manager. Snapshot funcs are read-only and are called before t.access; the
-	// permit publish/revoke and RetireFlowWithPermit callbacks run only after the owner lock
-	// boundary is delegated to the owner (never under t.access).
+	// FlowRetirePermitGate, when provided, is the lock-free shared authorization state: the
+	// scheduler updates it synchronously under t.access before releasing the lock, and the owner
+	// claims it inside its own m.access critical section. No owner lock or owner memory work is
+	// called under t.access. Callback-only legacy wiring keeps the post-unlock publish path.
 	memoryDirectorFlowObservations   func() []adapter.FlowObservation
 	memoryDirectorFlowSummary        func() adapter.FlowReclaimSummary
 	memoryDirectorFlowPublishPermit  func(adapter.FlowRetirePermit)
 	memoryDirectorFlowRevokePermit   func()
 	memoryDirectorFlowRetirePermit   func(uint64, uint64, adapter.FlowRetirePermit) adapter.FlowRetireReceipt
+	memoryDirectorFlowPermitGate     *adapter.FlowRetirePermitGate
 	memoryDirectorFlowPermit         adapter.FlowRetirePermit
 	memoryDirectorFlowPermitValid    bool
 	memoryDirectorFlowPermitDirty    bool
@@ -674,6 +677,11 @@ type adaptiveTimer struct {
 	// the selected action passed its preliminary checks and the owner call is next. It is
 	// read under t.access with the other decision state; nil in production.
 	memoryDirectorBeforeEffectHook func()
+	// memoryDirectorAfterUnlockBeforeFlowPermitHook, when set by a test, runs in poll after
+	// t.access is released and before the legacy flow-permit callback block. It lets the test
+	// park the scheduler at the old late-publication window while the shared gate (if wired) has
+	// already been updated synchronously inside t.access. nil in production.
+	memoryDirectorAfterUnlockBeforeFlowPermitHook func()
 
 	lastGoroutines  int
 	lastConnections int
@@ -1134,6 +1142,9 @@ func (t *adaptiveTimer) poll() {
 		// happened directly inside memoryDirectorRefreshPermitLocked/stop while t.access was
 		// held. This callback (or its legacy Publish entry) cannot make an old permit current.
 		t.memoryDirectorDNSPublishPermit(directorPermitToPublish)
+	}
+	if hook := t.memoryDirectorAfterUnlockBeforeFlowPermitHook; hook != nil {
+		hook()
 	}
 	if flowPermitPublish {
 		t.memoryDirectorFlowPublishPermit(flowPermitToPublish)
@@ -3389,6 +3400,7 @@ func (t *adaptiveTimer) publishReclaimCriticalPressure() (coverArmed bool) {
 	}
 	t.memoryDirectorRefreshPermitLocked()
 	t.memoryDirectorRefreshFlowPermitLocked()
+	t.memoryDirectorApplyFlowPermitLocked()
 	if t.memoryDirectorTUNObservation != nil {
 		t.memoryDirectorRefreshTUNPermitLocked(t.memoryDirectorTUNLastObservation)
 	}
