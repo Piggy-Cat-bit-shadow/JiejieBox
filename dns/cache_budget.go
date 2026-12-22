@@ -22,8 +22,11 @@ import (
 // # Why the charge is not a second cache authority
 //
 // The budget never decides what to evict or when; it only refuses an admission that would
-// exceed it. Eviction stays freelru's job, which is why nothing here walks the cache or
-// keeps a second key index. The three rules that make the accounting exact are:
+// exceed it. Ordinary eviction stays freelru's job. The one explicit exception is the pressure
+// trim in cache_shrink.go: a caller-supplied byte target lowers the effective limit and walks the
+// client's own insertion-order key index to remove entries through the same OnEvict release path
+// (the index exists because freelru's Keys() purges optimistic-window entries, which a memory pass
+// must not do). The three rules that make the accounting exact are:
 //
 //   - reserve BEFORE the copy: storeCache charges the estimated retained size of the
 //     response it is about to copy, and does not copy at all when the charge is refused.
@@ -42,9 +45,16 @@ import (
 // share a backing array, and the per-hit copies the read path makes are transient and are
 // not charged at all.
 type cacheByteBudget struct {
-	limit int64
-	used  atomic.Int64
-	peak  atomic.Int64
+	// limit is the CURRENT effective byte limit. It is lowered by TrimMemoryCache and raised back
+	// to configuredLimit by RestoreMemoryCacheBudget. Every change is made while the owning
+	// Client's cacheBudgetAccess is held, so Reserve (also called under that lock) observes one
+	// consistent value; the atomic load keeps Limit() safe for concurrent readers/statistics.
+	limit atomic.Int64
+	// configuredLimit is the immutable ceiling derived from configuration at construction. A trim
+	// can only lower the effective limit; a restore can never exceed this value.
+	configuredLimit int64
+	used            atomic.Int64
+	peak            atomic.Int64
 	// refused counts admissions the budget rejected, and excessReleases counts releases
 	// that found less charged than they were asked to return. Both must stay at zero
 	// except for `refused`, which is the budget doing its job; a non-zero
@@ -57,7 +67,9 @@ func newCacheByteBudget(limit int) *cacheByteBudget {
 	if limit < 0 {
 		limit = 0
 	}
-	return &cacheByteBudget{limit: int64(limit)}
+	budget := &cacheByteBudget{configuredLimit: int64(limit)}
+	budget.limit.Store(int64(limit))
+	return budget
 }
 
 // Reserve charges size bytes, reporting whether the budget allows them. It never leaves
@@ -72,7 +84,7 @@ func (b *cacheByteBudget) Reserve(size int) bool {
 	charge := int64(size)
 	for {
 		used := b.used.Load()
-		if used+charge > b.limit {
+		if used+charge > b.limit.Load() {
 			b.refused.Add(1)
 			return false
 		}
@@ -141,7 +153,30 @@ func (b *cacheByteBudget) Limit() int64 {
 	if b == nil {
 		return 0
 	}
-	return b.limit
+	return b.limit.Load()
+}
+
+// ConfiguredLimit is the immutable limit derived from configuration. Restore returns to it.
+func (b *cacheByteBudget) ConfiguredLimit() int64 {
+	if b == nil {
+		return 0
+	}
+	return b.configuredLimit
+}
+
+// setLimit installs a new effective limit. Callers must hold the owning Client's
+// cacheBudgetAccess, which is the lock Reserve is called under, so a store cannot interleave a
+// reservation with the change.
+func (b *cacheByteBudget) setLimit(limit int64) {
+	if limit < 0 {
+		limit = 0
+	}
+	b.limit.Store(limit)
+}
+
+// restoreLimit returns the effective limit to the configured ceiling.
+func (b *cacheByteBudget) restoreLimit() {
+	b.limit.Store(b.configuredLimit)
 }
 
 func (b *cacheByteBudget) Refused() uint64 {

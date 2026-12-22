@@ -125,11 +125,22 @@ type Client struct {
 	environmentPins compatible.Map[string, uint64]
 	logger          logger.ContextLogger
 	cache           *freelru.Cache[dnsCacheKey, *dns.Msg]
+	// cacheIndex is the insertion-order index of the keys currently present in cache. It exists
+	// because freelru's Keys() purges every expired entry first, which is exactly what an
+	// optimistic deployment must not do to a still-servable stale entry. The index is kept in
+	// step by the store path and by the single OnEvict callback (which is the one release path
+	// every removal goes through), and is read only by the pressure trim and the optimistic
+	// dead-entry sweep. See cache_shrink.go.
+	cacheIndex *cacheKeyIndex[dnsCacheKey]
+	// cacheSequence is a client-wide insertion counter shared by both caches, so an eviction
+	// pass can order candidates from the exact and negative caches by age together.
+	cacheSequence atomic.Uint64
 	// QNAME-wide negative verdicts for NXDOMAIN, keyed without Qtype. See
 	// client_negative.go: one name costs one upstream query, not one per record type.
-	nxdomainCache     *freelru.Cache[nxdomainCacheKey, *nxdomainCacheEntry]
-	cacheLock         compatible.Map[dnsExchangeKey, chan struct{}]
-	backgroundRefresh compatible.Map[dnsCacheKey, struct{}]
+	nxdomainCache      *freelru.Cache[nxdomainCacheKey, *nxdomainCacheEntry]
+	nxdomainCacheIndex *cacheKeyIndex[nxdomainCacheKey]
+	cacheLock          compatible.Map[dnsExchangeKey, chan struct{}]
+	backgroundRefresh  compatible.Map[dnsCacheKey, struct{}]
 	// cacheBytes is the configured byte budget for the two in-memory caches, or 0 to
 	// derive it from the entry capacity. See cache_budget.go.
 	cacheBytes int
@@ -772,11 +783,13 @@ func (c *Client) initializeMemoryCache() {
 		return
 	}
 	c.initializeCacheBudget()
+	c.cacheIndex = newCacheKeyIndex[dnsCacheKey]()
 	c.cache = common.Must1(freelru.New[dnsCacheKey, *dns.Msg](c.cacheCapacity, maphash.NewHasher[dnsCacheKey]().Hash32, true))
 	// The one release path for the exact cache's charges: freelru calls this for
 	// eviction, explicit removal, Purge and PurgeExpired. A same-key overwrite is NOT
 	// reported here, which is why storeCache removes the previous entry first.
-	c.cache.SetOnEvict(func(_ dnsCacheKey, message *dns.Msg) {
+	c.cache.SetOnEvict(func(key dnsCacheKey, message *dns.Msg) {
+		c.cacheIndex.remove(key)
 		c.cacheBudget.Release(estimateDNSResponseBytes(message))
 	})
 }
@@ -1575,14 +1588,18 @@ func (c *Client) collectFamiliesComplete(
 // TrimExpiredCaches removes entries the read path would already refuse, and reports how many it
 // took. It is the L1 memory-layer action: no connection is touched and no epoch moves.
 //
-// # Why the exact cache is conditional
+// # What the exact cache may lose
 //
 // An optimistic deployment serves a lapsed entry inside optimisticTimeout and refreshes it in the
 // background. Purging those entries would not be a correctness bug - the caller still gets a fresh
 // answer - but it would trade a free cache hit for an upstream exchange, which is exactly the
-// trade a memory pass must not make silently. With optimistic serving disabled, a lapsed entry is
-// indistinguishable from a miss: loadResponse removes it on the next read, so purging it here is
-// the same decision made earlier.
+// trade a memory pass must not make silently. So the exact cache is trimmed by entry state rather
+// than by freelru.PurgeExpired: an entry is dropped only once it is past expireAt AND past
+// expireAt+optimisticTimeout. That is the same point at which loadResponse stops serving it and
+// removes it on the next read; before that point it is still a valid optimistic hit, which the
+// previous "skip the exact cache entirely while optimistic" rule left in place forever (old
+// environment entries never read again would stay charged and unreachable). With optimistic
+// serving disabled, every lapsed entry is dead and the expiry sweep is the cheap PurgeExpired.
 //
 // The negative cache has no optimistic exception: loadNXDomain removes a lapsed verdict on read
 // rather than serving it, so expired entries there are dead weight by construction.
@@ -1593,11 +1610,15 @@ func (c *Client) collectFamiliesComplete(
 // would turn a memory pass into disk I/O.
 func (c *Client) TrimExpiredCaches() int {
 	trimmed := 0
-	if c.cache != nil && c.optimisticTimeout <= 0 {
-		before := c.cache.Len()
-		c.cache.PurgeExpired()
-		if after := c.cache.Len(); after < before {
-			trimmed += before - after
+	if c.cache != nil {
+		if c.optimisticTimeout <= 0 {
+			before := c.cache.Len()
+			c.cache.PurgeExpired()
+			if after := c.cache.Len(); after < before {
+				trimmed += before - after
+			}
+		} else {
+			trimmed += c.trimDeadExactOptimistic()
 		}
 	}
 	if c.nxdomainCache != nil {
@@ -1657,6 +1678,17 @@ func (c *Client) storeCache(key dnsCacheKey, message *dns.Msg, timeToLive uint32
 	if c.cache == nil {
 		return
 	}
+	if c.disableExpire {
+		c.storeCacheWithLifetime(key, message, 0)
+		return
+	}
+	c.storeCacheWithLifetime(key, message, time.Second*time.Duration(timeToLive))
+}
+
+// storeCacheWithLifetime is the memory-cache store protocol. A zero lifetime means "no expiry"
+// (the disable_expire path); a negative lifetime is used by tests to place an entry in the past
+// without sleeping. The production caller computes the lifetime from the TTL or disable_expire.
+func (c *Client) storeCacheWithLifetime(key dnsCacheKey, message *dns.Msg, lifetime time.Duration) {
 	// Reserve the charge BEFORE the copy: a response the budget cannot admit is not
 	// copied at all, and the entries already cached are left untouched rather than
 	// evicted for it. The estimate is computed from the source message, which is
@@ -1681,10 +1713,14 @@ func (c *Client) storeCache(key dnsCacheKey, message *dns.Msg, timeToLive uint32
 	// OnEvict; a concurrent reader that removes the same lapsed entry first makes this a
 	// no-op, so the charge is returned exactly once either way.
 	c.cache.Remove(key)
-	if c.disableExpire {
+	// Register the key before the add. A concurrent reader can remove the entry the moment it
+	// exists, and its OnEvict must be able to find the index entry; TrimMemoryCache waits on
+	// cacheBudgetAccess (held here) so it cannot observe the index before the add completes.
+	c.cacheIndex.add(key, c.cacheSequence.Add(1))
+	if lifetime == 0 {
 		c.cache.Add(key, message.Copy())
 	} else {
-		c.cache.AddWithLifetime(key, message.Copy(), time.Second*time.Duration(timeToLive))
+		c.cache.AddWithLifetime(key, message.Copy(), lifetime)
 	}
 	c.cacheBudgetAccess.Unlock()
 }

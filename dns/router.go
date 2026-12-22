@@ -37,6 +37,7 @@ var (
 	_ adapter.DNSRouter                 = (*Router)(nil)
 	_ adapter.DNSRuleSetUpdateValidator = (*Router)(nil)
 	_ adapter.ExpiredCacheReleaser      = (*Router)(nil)
+	_ adapter.MemoryCacheTrimmer        = (*Router)(nil)
 )
 
 type Router struct {
@@ -2589,6 +2590,55 @@ func (r *Router) TrimExpiredCaches() int {
 		}
 	}
 	return trimmed
+}
+
+// TrimMemoryCache is the DNS-router entry point for a pressure shrink. The exact answer cache and
+// the name-level negative cache share one byte ledger and are shrunk together by
+// Client.TrimMemoryCache; see that method and adapter.MemoryCacheTrimReceipt for the contract.
+//
+// The reverse-mapping cache is not byte-budgeted. Only entries already past their lifetime are
+// dropped here, under the same dnsEnvironmentAccess TrimExpiredCaches uses; valid mappings stay,
+// and the count is reported separately (ReverseMappingExpired) because its bytes are unknown and
+// deliberately not guessed. Nothing here advances policyGeneration or networkGeneration, touches
+// the persistent DNSCacheStore or FakeIP state, cancels an in-flight query, or calls the platform
+// /system DNS hooks - that is the Router.ClearCache path, and this one must remain safe to call
+// from a memory scheduler.
+func (r *Router) TrimMemoryCache(targetBytes int64) adapter.MemoryCacheTrimReceipt {
+	var receipt adapter.MemoryCacheTrimReceipt
+	if r.concreteClient != nil {
+		receipt = r.concreteClient.TrimMemoryCache(targetBytes)
+	} else {
+		receipt.TargetBytes = targetBytes
+		receipt.Reason = adapter.MemoryCacheTrimReasonNoMemoryCache
+	}
+	if receipt.Executed && r.dnsReverseMapping != nil {
+		r.dnsEnvironmentAccess.Lock()
+		before := r.dnsReverseMapping.Len()
+		r.dnsReverseMapping.PurgeExpired()
+		after := r.dnsReverseMapping.Len()
+		r.dnsEnvironmentAccess.Unlock()
+		if after < before {
+			receipt.ReverseMappingExpired = before - after
+		}
+	}
+	return receipt
+}
+
+// RestoreMemoryCacheBudget returns the effective DNS cache byte limit to the configured maximum
+// after a TrimMemoryCache. It is delegated unchanged to the client and touches nothing else.
+func (r *Router) RestoreMemoryCacheBudget() adapter.MemoryCacheTrimReceipt {
+	if r.concreteClient == nil {
+		return adapter.MemoryCacheTrimReceipt{Reason: adapter.MemoryCacheTrimReasonNoMemoryCache}
+	}
+	return r.concreteClient.RestoreMemoryCacheBudget()
+}
+
+// MemoryCacheStats is the read-only snapshot behind the memory director's DNS cache candidate.
+func (r *Router) MemoryCacheStats() adapter.MemoryCacheStats {
+	if r.concreteClient == nil {
+		return adapter.MemoryCacheStats{}
+	}
+	return r.concreteClient.MemoryCacheStats()
 }
 
 func (r *Router) ClearCache() {

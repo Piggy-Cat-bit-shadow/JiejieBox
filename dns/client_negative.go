@@ -117,10 +117,12 @@ func (c *Client) initializeNXDomainCache() {
 	// The SAME ledger as the exact cache: a separate one would let the two caches each
 	// retain the whole budget, which is exactly the aggregate this bound exists for.
 	c.initializeCacheBudget()
+	c.nxdomainCacheIndex = newCacheKeyIndex[nxdomainCacheKey]()
 	c.nxdomainCache = common.Must1(freelru.New[nxdomainCacheKey, *nxdomainCacheEntry](
 		capacity, maphash.NewHasher[nxdomainCacheKey]().Hash32, true,
 	))
-	c.nxdomainCache.SetOnEvict(func(_ nxdomainCacheKey, entry *nxdomainCacheEntry) {
+	c.nxdomainCache.SetOnEvict(func(key nxdomainCacheKey, entry *nxdomainCacheEntry) {
+		c.nxdomainCacheIndex.remove(key)
 		if entry == nil {
 			return
 		}
@@ -247,18 +249,22 @@ func (c *Client) storeNXDomain(key dnsCacheKey, response *mDNS.Msg, timeToLive u
 		response:    response.Copy(),
 		negativeTTL: time.Second * time.Duration(soaTTL),
 	}
-	c.nxdomainCache.Remove(nxdomainKeyFrom(key))
+	nxKey := nxdomainKeyFrom(key)
+	c.nxdomainCache.Remove(nxKey)
+	// Same registration order as storeCacheWithLifetime: before the add, so an immediate
+	// reader-triggered removal finds (and clears) the index entry.
+	c.nxdomainCacheIndex.add(nxKey, c.cacheSequence.Add(1))
 	// Mirror storeCache exactly. Under disable_expire the ordinary cache stores WITHOUT a
 	// lifetime, and freelru's Get() skips anything that has one - so registering a lifetime
 	// here would leave the entry present in the map but unreachable, and the two caches
 	// would disagree about the same client configuration.
 	if c.disableExpire {
-		c.nxdomainCache.Add(nxdomainKeyFrom(key), entry)
+		c.nxdomainCache.Add(nxKey, entry)
 		c.cacheBudgetAccess.Unlock()
 		return
 	}
 	c.nxdomainCache.AddWithLifetime(
-		nxdomainKeyFrom(key),
+		nxKey,
 		entry,
 		time.Second*time.Duration(soaTTL),
 	)
