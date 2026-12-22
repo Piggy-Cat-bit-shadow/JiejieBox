@@ -629,7 +629,8 @@ func TestMemoryDirectorLevelReentryCandidateChangeAndGenerationReevaluate(t *tes
 	require.Equal(t, MemoryDirectorDecisionAction, withNew.Kind)
 	require.Equal(t, "pool-b", withNew.Action.CandidateID)
 
-	// (c) Changed candidate declaration (same ID/generation, changed estimate) re-keys.
+	// (c) A volatile declaration change (same ID/generation, estimate/target drift) must NOT
+	// re-key a low-yield attempt: its attempt cap and cooldown survive the drift.
 	planner3 := MemoryDirectorPlanner{Config: cfg}
 	c := planner3.Next(obs, []MemoryDirectorCandidate{pool}, nil)
 	require.Equal(t, MemoryDirectorDecisionAction, c.Kind)
@@ -637,9 +638,28 @@ func TestMemoryDirectorLevelReentryCandidateChangeAndGenerationReevaluate(t *tes
 		[]MemoryDirectorReceipt{mdTestReceipt(c.Action, true, 0, MemoryDirectorWaitNone)})
 	changed := pool
 	changed.EstimateBytes = 4 * mdTestMiB
+	changed.TargetBytes = mdTestMiB
 	changedBack := planner3.Next(obs.Later(2*time.Second), []MemoryDirectorCandidate{changed}, nil)
-	require.Equal(t, MemoryDirectorDecisionAction, changedBack.Kind)
-	require.Equal(t, 4*mdTestMiB, changedBack.Action.EstimateBytes)
+	require.NotEqual(t, MemoryDirectorDecisionAction, changedBack.Kind)
+	require.Contains(t, changedBack.Reason, "low-yield-exhausted=1")
+
+	// (c2) A REAL positive release is the declaration-sensitive continuation: after crediting
+	// actual bytes, the holder's changed next offer for the same stable condition continues
+	// immediately (and keeps the same condition key).
+	planner3b := MemoryDirectorPlanner{Config: MemoryDirectorConfig{
+		LowYieldCooldown: 10 * time.Second, LowYieldMaxAttempts: 1, SuccessCooldown: time.Hour,
+	}}
+	act3b := planner3b.Next(obs, []MemoryDirectorCandidate{pool}, nil)
+	require.Equal(t, MemoryDirectorDecisionAction, act3b.Kind)
+	shrunk := pool
+	shrunk.EstimateBytes = 4 * mdTestMiB
+	continued := planner3b.Next(obs.Later(time.Second), []MemoryDirectorCandidate{shrunk},
+		[]MemoryDirectorReceipt{mdTestReceipt(act3b.Action, true, 4, MemoryDirectorWaitNone)})
+	require.Equal(t, MemoryDirectorDecisionAction, continued.Kind,
+		"a real positive release followed by the holder's changed next offer must continue")
+	require.Equal(t, shrunk.EstimateBytes, continued.Action.EstimateBytes)
+	require.Equal(t, act3b.DedupKey, continued.DedupKey,
+		"the stable identity/epoch key is reused; it no longer includes volatile estimate/target")
 
 	// (d) New generation: an old-generation candidate is never selected, a new-generation
 	// candidate is re-reviewed and may act again.

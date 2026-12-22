@@ -31,13 +31,23 @@ package oomkiller
 //
 // A low-yield candidate is not retried for the same "condition":
 //
-//	{candidate declaration (ID/kind/owner/generation/estimate/confidence/cost/group/available),
-//	 observation Generation, PolicyVersion, BudgetEpoch, level epoch}
+//	{candidate identity (ID/kind/owner), candidate/observation Generation,
+//	 SharedGroup (real conflict topology), PolicyVersion, BudgetEpoch, level epoch}
 //
-// The level epoch advances whenever a KNOWN observation reports a different pressure level,
-// so falling below the threshold and later re-entering it re-evaluates. A new Generation,
-// a new PolicyVersion, a changed budget SHAPE (BudgetEpoch) or a changed candidate
-// declaration also change the key. A new candidate in the list is evaluated on its own.
+// EstimateBytes, TargetBytes, Confidence, CostRank, Available and LastResult are live
+// measurements/ranking hints, not condition identity: a one-byte drift in the owner's current
+// UsedBytes/HandedReadBytes must NOT change the key, clear cooldown or reset the low-yield
+// attempt count. The level epoch advances whenever a KNOWN observation reports a different
+// pressure level, so falling below the threshold and later re-entering it re-evaluates. A new
+// Generation, a new PolicyVersion, a changed budget SHAPE (BudgetEpoch) or a changed conflict
+// topology (SharedGroup) also change the key. A new candidate in the list is evaluated on its
+// own.
+//
+// A REAL credited release is different from measurement drift: after a positive receipt, the
+// holder may legitimately offer a changed declaration for the same identity/epoch (for example
+// DNS shrinks toward the redrawn target or TUN hands back a different logical capacity). The
+// positive-progress attempt is re-opened for that changed declaration so a successful trim can
+// continue; a zero-release/low-yield attempt is never re-opened by such a declaration change.
 //
 // BudgetVersion and BudgetEpoch are caller-supplied evidence and kept as separate fields.
 // The wiring passes the BudgetAuthority's authorization version for both: after the M03
@@ -486,6 +496,12 @@ type memoryDirectorAttempt struct {
 	LastAt        time.Time
 	CooldownUntil time.Time
 	Exhausted     bool
+	// ActionEstimateBytes/ActionTargetBytes are the declaration of the last action whose
+	// receipt was processed. They are used ONLY to recognise the legacy success-continuation
+	// case after a positive release; they are never part of conditionKey, so a low-yield
+	// attempt's key and counters survive any estimate drift.
+	ActionEstimateBytes uint64
+	ActionTargetBytes   uint64
 }
 
 type memoryDirectorEstimate struct {
@@ -862,6 +878,10 @@ func (p *MemoryDirectorPlanner) Next(obs MemoryDirectorObs, candidates []MemoryD
 			continue
 		}
 		key := p.conditionKey(candidate, obs)
+		// A positive release may be followed by a genuinely changed declaration (the holder
+		// now offers the next quantum). Re-open that progress step for the SAME stable
+		// condition key; low-yield/failure outcomes deliberately do not enter this path.
+		p.reopenAfterPositiveReleaseLocked(key, candidate)
 		if attempt, ok := p.findAttempt(key); ok {
 			if attempt.Exhausted {
 				exhausted++
@@ -1074,10 +1094,13 @@ func (p *MemoryDirectorPlanner) applyReceipt(receipt MemoryDirectorReceipt, obse
 // conditionKey builds the retry/suppression identity of a candidate in its current
 // evidence. The raw footprint and BudgetVersion are intentionally absent: 41 -> 46 in the
 // same Critical phase and per-poll republication must not re-open a failed candidate.
+// SharedGroup stays because it is real conflict topology (DNS/TUN use a fixed group and a Flow's
+// carrier reference is stamped once in ConnectionManager.initConnState); Confidence/CostRank
+// are ranking hints, not evidence, and Available is always true for a key looked up here.
 func (p *MemoryDirectorPlanner) conditionKey(candidate MemoryDirectorCandidate, obs MemoryDirectorObs) string {
-	return fmt.Sprintf("md1|id=%s|kind=%s|owner=%s|gen=%d|est=%d|target=%d|conf=%d|cost=%d|group=%s|avail=%t|ogen=%d|policy=%d|budgetEpoch=%d|levelEpoch=%d",
-		candidate.ID, candidate.Kind, candidate.Owner, candidate.Generation, candidate.EstimateBytes, candidate.TargetBytes, candidate.Confidence,
-		candidate.CostRank, candidate.SharedGroup, candidate.Available, obs.Generation, obs.PolicyVersion, obs.BudgetEpoch, p.levelEpoch)
+	return fmt.Sprintf("md2|id=%s|kind=%s|owner=%s|gen=%d|group=%s|ogen=%d|policy=%d|budgetEpoch=%d|levelEpoch=%d",
+		candidate.ID, candidate.Kind, candidate.Owner, candidate.Generation,
+		candidate.SharedGroup, obs.Generation, obs.PolicyVersion, obs.BudgetEpoch, p.levelEpoch)
 }
 
 // memoryDirectorCandidateLess is the deterministic, stable ordering among eligible
@@ -1215,6 +1238,37 @@ func (p *MemoryDirectorPlanner) recordProgress(action MemoryDirectorAction, now 
 	attempt.LastAt = now
 	attempt.CooldownUntil = now.Add(p.Config.SuccessCooldown)
 	attempt.Exhausted = retired || remaining == 0
+	attempt.ActionEstimateBytes = action.EstimateBytes
+	attempt.ActionTargetBytes = action.TargetBytes
+}
+
+// reopenAfterPositiveReleaseLocked handles the one declaration-sensitive continuation the
+// old key accidentally encoded by including Estimate/Target: after an executed positive
+// release, the holder may immediately offer the next quantum (a different declaration) in the
+// same stable condition. Clearing the positive-progress attempt's cooldown/exhausted latch lets
+// that continuation proceed with the same stable key; the next receipt sets the new state.
+// It deliberately does nothing after low-yield/failure/timeout outcomes, so volatile estimate
+// drift cannot erase their cumulative attempts/cooldown.
+func (p *MemoryDirectorPlanner) reopenAfterPositiveReleaseLocked(key string, candidate MemoryDirectorCandidate) {
+	for i := range p.attempts {
+		attempt := &p.attempts[i]
+		if attempt.Key != key {
+			continue
+		}
+		if attempt.Outcome != MemoryDirectorOutcomeSuccess && attempt.Outcome != MemoryDirectorOutcomePartial {
+			return
+		}
+		if attempt.ActionEstimateBytes == candidate.EstimateBytes && attempt.ActionTargetBytes == candidate.TargetBytes {
+			return
+		}
+		attempt.LowYields = 0
+		attempt.Failures = 0
+		attempt.Outcome = MemoryDirectorOutcomeNone
+		attempt.LastAt = time.Time{}
+		attempt.CooldownUntil = time.Time{}
+		attempt.Exhausted = false
+		return
+	}
 }
 
 func (p *MemoryDirectorPlanner) recordFailure(action MemoryDirectorAction, now time.Time) {
