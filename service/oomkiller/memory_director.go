@@ -1,0 +1,1315 @@
+package oomkiller
+
+// Memory director: the pure decision half of the JJB-IOS-MEM-02 memory authority.
+//
+// # What this file is, and what it deliberately is NOT
+//
+// This is a replayable, side-effect-free decision state machine. It reads only its arguments
+// (an observation, the holder-supplied candidate list and owner receipts) and its own value
+// state. It does not read a clock, sleep, lock, allocate goroutines, call an owner, call the
+// GC, close a socket or publish a budget. The caller owns the clock (MemoryDirectorObs.At),
+// the executor that turns an Action into a side effect, the owner that re-checks its own
+// generation under its own lock, and the recording of every returned Decision.
+//
+// The existing adaptive timer, its 23/30/35/40 ladder and its executor are untouched. This
+// file only freezes the algorithm and interface that the main window will wire later.
+//
+// # The loop it replaces
+//
+// The old timer submitted a crisis action only on the edge into Triggered. 45 -> 41 -> 46
+// after that edge produced no candidates, no reason and no continuation. The state machine
+// below is driven on EVERY sample, not on an edge:
+//
+//	action -> owner receipt -> fresh footprint -> (continue | wait | stop with a reason)
+//
+// It emits at most one action per call. A candidate never means "memory was freed": only an
+// owner receipt that is executed AND reports a non-zero actual release is credited, and only
+// that credited amount moves the accounting/cooldown state. Everything else is a failure,
+// a low yield, a pending settlement or a cancellation with an explicit reason.
+//
+// # Evidence that can re-open a suppressed candidate
+//
+// A low-yield candidate is not retried for the same "condition":
+//
+//	{candidate declaration (ID/kind/owner/generation/estimate/confidence/cost/group/available),
+//	 observation Generation, PolicyVersion, BudgetEpoch, level epoch}
+//
+// The level epoch advances whenever a KNOWN observation reports a different pressure level,
+// so falling below the threshold and later re-entering it re-evaluates. A new Generation,
+// a new PolicyVersion, a changed budget SHAPE (BudgetEpoch) or a changed candidate
+// declaration also change the key. A new candidate in the list is evaluated on its own.
+//
+// BudgetVersion is carried for log correlation only. resourceguard.BudgetAuthority.Publish
+// increments Version on EVERY poll (common/resourceguard/authority.go, Publish), so using
+// the raw Version as an evidence key would clear every suppression on the next sample and
+// defeat the whole low-yield rule. The caller must therefore pass BudgetEpoch separately:
+// it changes only when the effective budget shape (level/limits/shared) changed.
+//
+// # Single-flight and shared carriers
+//
+// At most one action is in flight in this planner. While it awaits a receipt no other
+// candidate - same SharedGroup or not - can become an action, so two candidates sharing a
+// carrier/resource queue can never be closed in parallel. A timed-out or cancelled action
+// with a non-empty SharedGroup additionally blocks that group for the rest of the level
+// epoch (the outcome is unknown, so re-asking would be unsafe); a fresh generation or a
+// level re-entry clears the block. After a timeout/cancel, a late receipt has no pending
+// action left to match and is ignored.
+//
+// # Value semantics
+//
+// A MemoryDirectorPlanner is a value. Next and CancelPending clone their slices before
+// mutating (copy-on-write), so copying the struct and advancing the copies independently is
+// safe and deterministic. The same input sequence from the same initial value always yields
+// the same Decisions (including action IDs and dedup keys).
+
+import (
+	"fmt"
+	"sort"
+	"time"
+
+	"github.com/sagernet/sing-box/common/resourceguard"
+)
+
+// MemoryDirectorSource says why this observation is being decided. It is logged and
+// carried on the Action, but it is not an evidence key: a repeated manual trigger must not
+// unlock a low-yield candidate that is still suppressed.
+type MemoryDirectorSource string
+
+const (
+	// MemoryDirectorSourceOrdinary is a regular timer poll.
+	MemoryDirectorSourceOrdinary MemoryDirectorSource = "ordinary"
+	// MemoryDirectorSourceEmergency is an OS pressure / emergency notification.
+	MemoryDirectorSourceEmergency MemoryDirectorSource = "emergency"
+	// MemoryDirectorSourceManual is an explicit user/control-plane request.
+	MemoryDirectorSourceManual MemoryDirectorSource = "manual"
+)
+
+// MemoryDirectorObs is the immutable observation for one decision.
+type MemoryDirectorObs struct {
+	// At is the decision clock. The planner never reads time.Now; cooldowns and deadlines
+	// are compared only against this value. An observation earlier than the last accepted
+	// one is rejected without changing state.
+	At time.Time
+	// FootprintBytes is the process footprint in bytes. Zero means "not measured".
+	FootprintBytes uint64
+	// Known is the measurement-validity flag. Known=false (or FootprintBytes==0) makes the
+	// director hold: it will not derive an action from an unmeasured sample.
+	Known bool
+	// Level is the pressure level from the same authority snapshot that published
+	// BudgetVersion. It is resourceguard's level, not a second enum: Normal/Armed/Critical
+	// already include the timer's 35 MiB hysteresis as Triggered -> Critical.
+	Level resourceguard.Level
+	// Connections is informational only: it is logged but never used to invent a candidate
+	// or to treat a footprint drop as an action.
+	Connections int
+	// Generation is the instance/resource generation this observation belongs to. A
+	// candidate whose Generation differs is stale and is never selected; a change also
+	// cancels a pending action and clears suppressed/blocked state.
+	Generation uint64
+	// PolicyVersion identifies the pressure policy that produced Level. A change re-opens
+	// suppressed candidates because the policy that judged them changed.
+	PolicyVersion uint64
+	// BudgetVersion is the resourceguard.BudgetAuthority version, for log correlation only.
+	// The authority increments it on every poll; it is NOT an evidence-reset key.
+	BudgetVersion resourceguard.BudgetVersion
+	// BudgetEpoch must advance only when the effective budget SHAPE (level/limits/shared)
+	// changed. A new shape re-opens suppressed candidates. Do not wire this to the raw
+	// per-poll BudgetVersion; compare snapshots (or level) and bump it on a real change.
+	BudgetEpoch uint64
+	// Source is the origin of this observation (ordinary/emergency/manual).
+	Source MemoryDirectorSource
+}
+
+// MemoryDirectorCandidateKind names what a candidate owner offers to do. The values are a
+// free-form vocabulary; only kinds in the explicit permission table can ever become an
+// action. Adding a new strong action therefore requires a deliberate table entry.
+type MemoryDirectorCandidateKind string
+
+const (
+	// MemoryDirectorKindCacheTrim trims expired/idle caches.
+	MemoryDirectorKindCacheTrim MemoryDirectorCandidateKind = "cache-trim"
+	// MemoryDirectorKindPoolTrim shrinks idle pools or releases confirmed idle capacity.
+	MemoryDirectorKindPoolTrim MemoryDirectorCandidateKind = "pool-trim"
+	// MemoryDirectorKindRuntimeGC is a forced runtime collection. It is an action like any
+	// other: it is never implied by a footprint drop and never counted without a receipt.
+	MemoryDirectorKindRuntimeGC MemoryDirectorCandidateKind = "runtime-gc"
+	// MemoryDirectorKindIdleInstance retires an idle old-generation instance.
+	MemoryDirectorKindIdleInstance MemoryDirectorCandidateKind = "idle-instance"
+	// MemoryDirectorKindRetireFlow closes one explicitly selected active flow.
+	MemoryDirectorKindRetireFlow MemoryDirectorCandidateKind = "retire-flow"
+	// MemoryDirectorKindRetireCarrier retires a shared carrier/session (SharedGroup).
+	MemoryDirectorKindRetireCarrier MemoryDirectorCandidateKind = "retire-carrier"
+	// MemoryDirectorKindNetworkReset is the legacy crisis network reset expressed as an
+	// explicit candidate. It is permitted only at Critical; a receipt is still required.
+	MemoryDirectorKindNetworkReset MemoryDirectorCandidateKind = "network-reset"
+)
+
+// MemoryDirectorPermission is one row of the explicit level -> allowed-kind table.
+type MemoryDirectorPermission struct {
+	Kind         MemoryDirectorCandidateKind
+	MinimumLevel resourceguard.Level
+}
+
+// memoryDirectorPermissionTable is the whole permission policy for this batch.
+//
+// It encodes the architecture draft's split (cheap, holder-confirmed trims may run from
+// warning upward; closing active flows, shared carriers and the global network reset need
+// Critical). It is an interface default, not a measured or device-calibrated threshold;
+// changing it is a policy change, visible here in one place.
+var memoryDirectorPermissionTable = [...]MemoryDirectorPermission{
+	{Kind: MemoryDirectorKindCacheTrim, MinimumLevel: resourceguard.LevelArmed},
+	{Kind: MemoryDirectorKindPoolTrim, MinimumLevel: resourceguard.LevelArmed},
+	{Kind: MemoryDirectorKindIdleInstance, MinimumLevel: resourceguard.LevelArmed},
+	{Kind: MemoryDirectorKindRuntimeGC, MinimumLevel: resourceguard.LevelCritical},
+	{Kind: MemoryDirectorKindRetireFlow, MinimumLevel: resourceguard.LevelCritical},
+	{Kind: MemoryDirectorKindRetireCarrier, MinimumLevel: resourceguard.LevelCritical},
+	{Kind: MemoryDirectorKindNetworkReset, MinimumLevel: resourceguard.LevelCritical},
+}
+
+// MemoryDirectorMinimumLevel returns the minimum level of a known kind. Unknown kinds are
+// refused at every level: they must be added to memoryDirectorPermissionTable explicitly.
+func MemoryDirectorMinimumLevel(kind MemoryDirectorCandidateKind) (resourceguard.Level, bool) {
+	for _, permission := range memoryDirectorPermissionTable {
+		if permission.Kind == kind {
+			return permission.MinimumLevel, true
+		}
+	}
+	return resourceguard.LevelNormal, false
+}
+
+// MemoryDirectorKindPermitted reports whether the explicit table allows kind at level.
+// A candidate is actionable only when it is Available, matches the observation Generation
+// and this function returns true: candidate + permit, never candidate alone.
+func MemoryDirectorKindPermitted(level resourceguard.Level, kind MemoryDirectorCandidateKind) bool {
+	if level > resourceguard.LevelCritical {
+		return false
+	}
+	minimum, ok := MemoryDirectorMinimumLevel(kind)
+	if !ok {
+		return false
+	}
+	return level >= minimum
+}
+
+// MemoryDirectorCandidate is the owner-supplied offer. Available=true means "the owner is
+// willing to be asked now", never "the bytes were released": only an executed receipt with
+// an actual release is credited. LastResult is an opaque owner breadcrumb for diagnostics
+// and is excluded from the retry-condition key.
+type MemoryDirectorCandidate struct {
+	// ID identifies the candidate within one snapshot/generation. It must be non-empty.
+	ID string
+	// Kind is the action vocabulary value (see the MemoryDirectorKind constants).
+	Kind MemoryDirectorCandidateKind
+	// Owner is the accountable owner that must re-check its own lock/generation.
+	Owner string
+	// Generation is the resource generation the offer belongs to.
+	Generation uint64
+	// EstimateBytes is the owner's expected release, not a promise. Zero means unknown.
+	EstimateBytes uint64
+	// Confidence is 0..100; higher is tried first after CostRank.
+	Confidence uint8
+	// CostRank is the rebuild/disruption cost: LOWER is cheaper and is tried first.
+	CostRank int
+	// SharedGroup names the shared carrier/resource queue this candidate belongs to.
+	// Empty means no shared group. The director will not act on the same non-empty group
+	// in parallel or after an uncertain (timed-out/cancelled) action of that group.
+	SharedGroup string
+	// Available says the owner is willing to be asked right now (not that it released).
+	Available bool
+	// LastResult is an opaque owner note for logs. Do not put evidence that must re-key
+	// retries here; it is intentionally not part of the condition key.
+	LastResult string
+}
+
+// MemoryDirectorWaitKind is the receipt's wait classification. The zero value is treated
+// as MemoryDirectorWaitNone.
+type MemoryDirectorWaitKind string
+
+const (
+	// MemoryDirectorWaitNone means no further wait state was reported.
+	MemoryDirectorWaitNone MemoryDirectorWaitKind = "none"
+	// MemoryDirectorWaitReleasePending means the object is released/being released but
+	// its final release (e.g. copy owner return) has not been confirmed yet.
+	MemoryDirectorWaitReleasePending MemoryDirectorWaitKind = "release-pending"
+	// MemoryDirectorWaitPagePending means the object is retired but its pages are not
+	// confirmed returned yet. A bounded settlement window is opened.
+	MemoryDirectorWaitPagePending MemoryDirectorWaitKind = "page-pending"
+	// MemoryDirectorWaitTimeout means the action/owner timed out; the outcome is unknown
+	// and must be treated as no credit, with its late receipt ignored.
+	MemoryDirectorWaitTimeout MemoryDirectorWaitKind = "timeout"
+)
+
+// MemoryDirectorReceipt is the owner/executor report for one previously emitted action.
+// Failures and no-ops are expressible explicitly (Executed=false, or Executed=true with
+// ActualReleasedBytes=0). Only Executed && ActualReleasedBytes>0 is ever credited.
+type MemoryDirectorReceipt struct {
+	ActionID       string
+	CandidateID    string
+	Generation     uint64
+	Executed       bool
+	RequestedBytes uint64
+	// ActualReleasedBytes is the only benefit number the director credits.
+	ActualReleasedBytes uint64
+	ObjectRetired       bool
+	PagesReturnedKnown  bool
+	PagesReturnedBytes  uint64
+	WaitKind            MemoryDirectorWaitKind
+	// Replicate marks a re-delivered/duplicate receipt. It is ignored without closing or
+	// crediting anything, even if it matches the pending action.
+	Replicate bool
+}
+
+// MemoryDirectorOutcome classifies what a receipt meant. An empty value means the decision
+// carried no receipt outcome (e.g. a freshly emitted action).
+type MemoryDirectorOutcome string
+
+const (
+	MemoryDirectorOutcomeNone         MemoryDirectorOutcome = ""
+	MemoryDirectorOutcomeSuccess      MemoryDirectorOutcome = "success"
+	MemoryDirectorOutcomePartial      MemoryDirectorOutcome = "partial-release"
+	MemoryDirectorOutcomeLowYield     MemoryDirectorOutcome = "low-yield"
+	MemoryDirectorOutcomeNotExecuted  MemoryDirectorOutcome = "not-executed"
+	MemoryDirectorOutcomeReleaseWait  MemoryDirectorOutcome = "release-pending"
+	MemoryDirectorOutcomePagesPending MemoryDirectorOutcome = "pages-pending"
+	MemoryDirectorOutcomeTimedOut     MemoryDirectorOutcome = "timed-out"
+	MemoryDirectorOutcomeCancelled    MemoryDirectorOutcome = "cancelled"
+)
+
+// MemoryDirectorSignal names the event that should bring the director back. For Wait it is
+// part of the wait contract (together with WaitUntil when time-bound); for Stop it names
+// what new evidence would re-open the decision.
+type MemoryDirectorSignal string
+
+const (
+	MemoryDirectorSignalNextObservation MemoryDirectorSignal = "next-observation"
+	MemoryDirectorSignalReceipt         MemoryDirectorSignal = "receipt"
+	MemoryDirectorSignalCooldown        MemoryDirectorSignal = "cooldown"
+	MemoryDirectorSignalSettle          MemoryDirectorSignal = "settle"
+	MemoryDirectorSignalEvidenceChange  MemoryDirectorSignal = "evidence-change"
+	MemoryDirectorSignalPressureChange  MemoryDirectorSignal = "pressure-change"
+)
+
+// MemoryDirectorDecisionKind is the only output vocabulary: at most one Action, or a Wait,
+// or a Stop. All three carry a readable Reason and the observation that produced them.
+type MemoryDirectorDecisionKind uint8
+
+const (
+	MemoryDirectorDecisionWait MemoryDirectorDecisionKind = iota
+	MemoryDirectorDecisionAction
+	MemoryDirectorDecisionStop
+)
+
+func (k MemoryDirectorDecisionKind) String() string {
+	switch k {
+	case MemoryDirectorDecisionAction:
+		return "action"
+	case MemoryDirectorDecisionStop:
+		return "stop"
+	default:
+		return "wait"
+	}
+}
+
+// MemoryDirectorAction is the one small batch this decision asks the caller to execute.
+// The caller/owner MUST re-check candidate existence, generation and its own lock before
+// creating a side effect; a receipt is still required before anything is credited.
+//
+// DedupKey is the retry-condition identity (candidate declaration + generation/policy/
+// budget-shape/level-epoch); the same DedupKey means the same intent under the same
+// evidence. Execution idempotency MUST use the unique ActionID instead: a deliberate retry
+// after a cooldown reuses the DedupKey but gets a fresh ActionID.
+type MemoryDirectorAction struct {
+	ActionID               string
+	Kind                   MemoryDirectorCandidateKind
+	CandidateID            string
+	Owner                  string
+	Generation             uint64
+	Reason                 string
+	EstimateBytes          uint64
+	RemainingEstimateBytes uint64
+	Confidence             uint8
+	CostRank               int
+	SharedGroup            string
+	DedupKey               string
+	Level                  resourceguard.Level
+	LevelEpoch             uint64
+	Source                 MemoryDirectorSource
+	BudgetVersion          resourceguard.BudgetVersion
+	BudgetEpoch            uint64
+	PolicyVersion          uint64
+	FootprintBytes         uint64
+	Connections            int
+	DecidedAt              time.Time
+}
+
+// MemoryDirectorDecision is both the output and one structured result-log row. A log is
+// the ordered stream of Decisions:
+//
+//	Action.ActionID -> candidate/kind/owner/source -> BudgetVersion -> Generation
+//	  -> Decision.Receipt (same ActionID) -> Decision.Obs (fresh re-measure)
+//	  -> next Decision (continue | wait | stop with Reason).
+//
+// Action carries the full identity of an emitted action; ReceiptApplied/Receipt/Outcome
+// describe the receipt consumed in this step (if any); Obs is the fresh observation
+// (footprint/level/generation) against which the next decision was taken. ActionID is the
+// action this decision is about: the emitted Action.ActionID for Kind Action, the matched
+// receipt's ActionID for a receipt step, or the cancelled/awaited action. Empty when no
+// action is involved.
+type MemoryDirectorDecision struct {
+	Kind           MemoryDirectorDecisionKind
+	Reason         string
+	DeadlineSignal MemoryDirectorSignal
+	WaitUntil      time.Time
+	DecidedAt      time.Time
+	Sequence       uint64
+
+	ActionID      string
+	DedupKey      string
+	BudgetVersion resourceguard.BudgetVersion
+	Obs           MemoryDirectorObs
+
+	Action MemoryDirectorAction
+
+	ReceiptApplied bool
+	Receipt        MemoryDirectorReceipt
+	Outcome        MemoryDirectorOutcome
+	CreditedBytes  uint64
+	// RemainingEstimateBytes is the receipt's candidate's remaining estimate after this
+	// step (also set on Action via Action.RemainingEstimateBytes when one is emitted).
+	RemainingEstimateBytes uint64
+
+	// IgnoredReceipts counts receipts that were not applied in this step (duplicate,
+	// stale, unmatched, unknown wait kind). IgnoredReason is the first such reason.
+	IgnoredReceipts int
+	IgnoredReason   string
+
+	// PendingActionID is the action still awaiting its receipt after this decision.
+	PendingActionID string
+}
+
+// MemoryDirectorConfig is the retry/wait policy. Durations are compared only with
+// MemoryDirectorObs.At: there is no sleep, timer or clock read in this file. Zero fields
+// take the defaults below. The defaults are interface defaults for wiring, not measured
+// or device-validated constants.
+type MemoryDirectorConfig struct {
+	// LowYieldCooldown is the first cooldown after an executed zero-release outcome; the
+	// cooldown doubles for each further low-yield attempt in the same condition.
+	LowYieldCooldown time.Duration
+	// FailureCooldown is the first cooldown after not-executed/cancelled/timeout; it
+	// doubles per consecutive failure. Failures never consume the low-yield attempt cap.
+	FailureCooldown time.Duration
+	// SuccessCooldown is the cooldown after a partial success before the remaining
+	// estimate may be asked again in the same condition.
+	SuccessCooldown time.Duration
+	// MaxCooldown caps the exponential cooldown.
+	MaxCooldown time.Duration
+	// LowYieldMaxAttempts is the number of low-yield attempts allowed per condition.
+	// Once reached the candidate stays exhausted until its condition key changes (level
+	// re-entry, new generation/policy/budget shape, or a changed candidate declaration).
+	LowYieldMaxAttempts int
+	// ActionTimeout is how long an emitted action may stay without a receipt before the
+	// planner treats it as timed out (its late receipt is then ignored).
+	ActionTimeout time.Duration
+	// SettleWindow is the bounded settlement window opened by release-pending or
+	// page-pending receipts.
+	SettleWindow time.Duration
+}
+
+const (
+	memoryDirectorDefaultLowYieldCooldown    = 30 * time.Second
+	memoryDirectorDefaultFailureCooldown     = time.Second
+	memoryDirectorDefaultSuccessCooldown     = 5 * time.Second
+	memoryDirectorDefaultMaxCooldown         = 5 * time.Minute
+	memoryDirectorDefaultLowYieldMaxAttempts = 2
+	memoryDirectorDefaultActionTimeout       = 30 * time.Second
+	memoryDirectorDefaultSettleWindow        = 2 * time.Second
+)
+
+func (c MemoryDirectorConfig) normalized() MemoryDirectorConfig {
+	if c.LowYieldCooldown <= 0 {
+		c.LowYieldCooldown = memoryDirectorDefaultLowYieldCooldown
+	}
+	if c.FailureCooldown <= 0 {
+		c.FailureCooldown = memoryDirectorDefaultFailureCooldown
+	}
+	if c.SuccessCooldown <= 0 {
+		c.SuccessCooldown = memoryDirectorDefaultSuccessCooldown
+	}
+	if c.MaxCooldown <= 0 {
+		c.MaxCooldown = memoryDirectorDefaultMaxCooldown
+	}
+	if c.LowYieldMaxAttempts <= 0 {
+		c.LowYieldMaxAttempts = memoryDirectorDefaultLowYieldMaxAttempts
+	}
+	if c.ActionTimeout <= 0 {
+		c.ActionTimeout = memoryDirectorDefaultActionTimeout
+	}
+	if c.SettleWindow <= 0 {
+		c.SettleWindow = memoryDirectorDefaultSettleWindow
+	}
+	return c
+}
+
+type memoryDirectorAttempt struct {
+	Key           string
+	CandidateID   string
+	Generation    uint64
+	LevelEpoch    uint64
+	BudgetEpoch   uint64
+	PolicyVersion uint64
+	Outcome       MemoryDirectorOutcome
+	LowYields     int
+	Failures      int
+	LastAt        time.Time
+	CooldownUntil time.Time
+	Exhausted     bool
+}
+
+type memoryDirectorEstimate struct {
+	CandidateID    string
+	Generation     uint64
+	EstimateBytes  uint64
+	RemainingBytes uint64
+}
+
+type memoryDirectorGroupBlock struct {
+	Group      string
+	Generation uint64
+	LevelEpoch uint64
+}
+
+type memoryDirectorSettle struct {
+	kind        MemoryDirectorWaitKind
+	until       time.Time
+	actionID    string
+	candidateID string
+	generation  uint64
+}
+
+func (s memoryDirectorSettle) active() bool { return s.kind != "" && !s.until.IsZero() }
+
+// MemoryDirectorPlanner is the decision state. Its zero value is usable (default config).
+// See the file header for the value/copy semantics.
+type MemoryDirectorPlanner struct {
+	// Config is read on every call; zero fields use the defaults.
+	Config MemoryDirectorConfig
+
+	sequence       uint64
+	actionSequence uint64
+
+	haveObs   bool
+	lastObsAt time.Time
+
+	haveKnownObs bool
+	lastLevel    resourceguard.Level
+	levelEpoch   uint64
+
+	haveBudgetEpoch   bool
+	lastBudgetEpoch   uint64
+	havePolicyVersion bool
+	lastPolicyVersion uint64
+
+	haveGeneration bool
+	generation     uint64
+
+	hasPending      bool
+	pending         MemoryDirectorAction
+	pendingDeadline time.Time
+
+	settle memoryDirectorSettle
+
+	attempts  []memoryDirectorAttempt
+	estimates []memoryDirectorEstimate
+	blocks    []memoryDirectorGroupBlock
+
+	creditedBytes uint64
+}
+
+// CreditedBytes is the cumulative actually-released bytes credited from executed receipts.
+// It only grows for Executed && ActualReleasedBytes > 0 receipts that matched the pending
+// action and generation; duplicates, late receipts, failures and timeouts add nothing.
+func (p *MemoryDirectorPlanner) CreditedBytes() uint64 {
+	if p == nil {
+		return 0
+	}
+	return p.creditedBytes
+}
+
+// PendingAction returns the action currently awaiting its receipt, if any.
+func (p *MemoryDirectorPlanner) PendingAction() (MemoryDirectorAction, bool) {
+	if p == nil {
+		return MemoryDirectorAction{}, false
+	}
+	return p.pending, p.hasPending
+}
+
+// RemainingEstimate reports the planner's remaining estimate for one candidate/generation
+// after credited actual releases. ok is false when no estimate has been recorded.
+func (p *MemoryDirectorPlanner) RemainingEstimate(candidateID string, generation uint64) (uint64, bool) {
+	if p == nil {
+		return 0, false
+	}
+	for i := range p.estimates {
+		if p.estimates[i].CandidateID == candidateID && p.estimates[i].Generation == generation {
+			return p.estimates[i].RemainingBytes, true
+		}
+	}
+	return 0, false
+}
+
+// clonePrivate makes the planner's slices private so that a copied planner can be advanced
+// independently. It is called before any mutation.
+func (p *MemoryDirectorPlanner) clonePrivate() {
+	if len(p.attempts) > 0 {
+		p.attempts = append([]memoryDirectorAttempt(nil), p.attempts...)
+	}
+	if len(p.estimates) > 0 {
+		p.estimates = append([]memoryDirectorEstimate(nil), p.estimates...)
+	}
+	if len(p.blocks) > 0 {
+		p.blocks = append([]memoryDirectorGroupBlock(nil), p.blocks...)
+	}
+}
+
+func memoryDirectorBackoff(base, maximum time.Duration, exponent int) time.Duration {
+	if base <= 0 {
+		return 0
+	}
+	if maximum <= 0 || base >= maximum {
+		return maximum
+	}
+	if exponent <= 1 {
+		return base
+	}
+	d := base
+	for i := 1; i < exponent; i++ {
+		if d >= maximum/2 {
+			return maximum
+		}
+		d *= 2
+	}
+	if d > maximum {
+		return maximum
+	}
+	return d
+}
+
+// Next consumes one observation, the holder candidate snapshot and any receipts delivered
+// since the previous call, and returns the one Decision for this step. It is the only
+// required entry point. Inputs are not retained by reference.
+func (p *MemoryDirectorPlanner) Next(obs MemoryDirectorObs, candidates []MemoryDirectorCandidate, receipts []MemoryDirectorReceipt) MemoryDirectorDecision {
+	if p == nil {
+		return MemoryDirectorDecision{
+			Kind:           MemoryDirectorDecisionWait,
+			Reason:         "memory director: nil planner",
+			DeadlineSignal: MemoryDirectorSignalNextObservation,
+		}
+	}
+	p.Config = p.Config.normalized()
+	p.clonePrivate()
+
+	decision := MemoryDirectorDecision{
+		DecidedAt:      obs.At,
+		Obs:            obs,
+		BudgetVersion:  obs.BudgetVersion,
+		DeadlineSignal: MemoryDirectorSignalNextObservation,
+	}
+
+	// A clock regression is rejected before anything is mutated. Debug-guide M04 injects
+	// a backward clock; the safe answer is to hold, not to reopen a suppression.
+	if p.haveObs && obs.At.Before(p.lastObsAt) {
+		decision.Kind = MemoryDirectorDecisionWait
+		decision.Reason = fmt.Sprintf("observation rejected: time %s precedes the last accepted observation %s; state unchanged",
+			obs.At.Format(time.RFC3339Nano), p.lastObsAt.Format(time.RFC3339Nano))
+		if p.hasPending {
+			decision.ActionID = p.pending.ActionID
+			decision.DedupKey = p.pending.DedupKey
+			decision.PendingActionID = p.pending.ActionID
+		}
+		return decision
+	}
+
+	p.sequence++
+	decision.Sequence = p.sequence
+	p.haveObs = true
+	p.lastObsAt = obs.At
+
+	// Receipts are applied first: an outcome earned under the previous decision must be
+	// booked even when the fresh sample is already lower. Only the first matching receipt
+	// can be applied; everything else is counted and ignored.
+	for _, receipt := range receipts {
+		applied, outcome, remaining, ignored := p.applyReceipt(receipt, obs.Generation, obs.At)
+		if !applied {
+			decision.IgnoredReceipts++
+			if decision.IgnoredReason == "" {
+				decision.IgnoredReason = ignored
+			}
+			continue
+		}
+		decision.ReceiptApplied = true
+		decision.Receipt = receipt
+		decision.Outcome = outcome
+		decision.RemainingEstimateBytes = remaining
+		decision.ActionID = receipt.ActionID
+	}
+	decision.CreditedBytes = p.creditedBytes
+
+	// A new generation invalidates old-generation work. The pending action is abandoned
+	// (its late receipt will not match anything) and old attempt/estimate/block state is
+	// pruned so the new generation is reviewed from first principles.
+	if !p.haveGeneration {
+		p.haveGeneration = true
+		p.generation = obs.Generation
+	} else if p.generation != obs.Generation {
+		p.generation = obs.Generation
+		p.pruneGeneration(obs.Generation)
+		p.settle = memoryDirectorSettle{}
+		if p.hasPending {
+			cancelled := p.pending
+			p.hasPending = false
+			p.pending = MemoryDirectorAction{}
+			p.pendingDeadline = time.Time{}
+			decision.Kind = MemoryDirectorDecisionWait
+			decision.ActionID = cancelled.ActionID
+			decision.DedupKey = cancelled.DedupKey
+			decision.Outcome = MemoryDirectorOutcomeCancelled
+			decision.Reason = fmt.Sprintf("pending action %s (candidate %s, generation %d) abandoned: observation generation is now %d; stale-generation receipts are ignored and the new generation is re-reviewed",
+				cancelled.ActionID, cancelled.CandidateID, cancelled.Generation, obs.Generation)
+			decision.PendingActionID = ""
+			return decision
+		}
+	}
+
+	known := obs.Known && obs.FootprintBytes > 0
+	validLevel := obs.Level <= resourceguard.LevelCritical
+
+	// A known sample at a different pressure level starts a new level epoch. This is the
+	// "drop below the threshold and re-enter" re-evaluation, not a usage-band change:
+	// creeping from 41 to 46 within the same Critical/Triggered phase does not reset the
+	// low-yield suppression of a candidate that already failed.
+	if known && validLevel {
+		if !p.haveKnownObs || obs.Level != p.lastLevel {
+			p.levelEpoch++
+			p.lastLevel = obs.Level
+			p.haveKnownObs = true
+			p.pruneLevelEpoch(p.levelEpoch)
+		}
+	}
+	if !p.haveBudgetEpoch || p.lastBudgetEpoch != obs.BudgetEpoch {
+		p.lastBudgetEpoch = obs.BudgetEpoch
+		p.haveBudgetEpoch = true
+		p.pruneBudgetEpoch(obs.BudgetEpoch)
+	}
+	if !p.havePolicyVersion || p.lastPolicyVersion != obs.PolicyVersion {
+		p.lastPolicyVersion = obs.PolicyVersion
+		p.havePolicyVersion = true
+		p.prunePolicyVersion(obs.PolicyVersion)
+	}
+
+	// If pressure fell enough that the pending action's kind is no longer permitted, the
+	// unexecuted action is revoked. Its receipt (if it ever comes) is ignored.
+	if p.hasPending && known && validLevel && !MemoryDirectorKindPermitted(obs.Level, p.pending.Kind) {
+		cancelled := p.pending
+		p.hasPending = false
+		p.pending = MemoryDirectorAction{}
+		p.pendingDeadline = time.Time{}
+		p.recordCancelled(cancelled, obs.At)
+		p.blockSharedGroup(cancelled)
+		decision.Kind = MemoryDirectorDecisionStop
+		decision.ActionID = cancelled.ActionID
+		decision.DedupKey = cancelled.DedupKey
+		decision.Outcome = MemoryDirectorOutcomeCancelled
+		decision.Reason = fmt.Sprintf("pending action %s (candidate %s, kind %s) revoked: pressure level %s no longer permits it; its late receipt is ignored",
+			cancelled.ActionID, cancelled.CandidateID, cancelled.Kind, obs.Level)
+		decision.PendingActionID = ""
+		decision.DeadlineSignal = MemoryDirectorSignalNextObservation
+		return decision
+	}
+
+	// Bounded settlement window after a release-pending/page-pending receipt. While it
+	// is open no other action is issued: the previous object may still be occupying
+	// memory. At the normal level the window is irrelevant and is cleared.
+	if p.settle.active() {
+		if known && validLevel && obs.Level == resourceguard.LevelNormal {
+			p.settle = memoryDirectorSettle{}
+		} else if obs.At.Before(p.settle.until) {
+			decision.Kind = MemoryDirectorDecisionWait
+			decision.ActionID = p.settle.actionID
+			decision.Reason = fmt.Sprintf("settlement window (%s) for action %s (candidate %s): waiting until %s before deciding again",
+				p.settle.kind, p.settle.actionID, p.settle.candidateID, p.settle.until.Format(time.RFC3339Nano))
+			decision.DeadlineSignal = MemoryDirectorSignalSettle
+			decision.WaitUntil = p.settle.until
+			return decision
+		} else {
+			p.settle = memoryDirectorSettle{}
+		}
+	}
+
+	// An action with no receipt by its deadline is timed out. Its late receipt is ignored
+	// and a shared group is marked uncertain (handled in blockSharedGroup).
+	if p.hasPending {
+		if !p.pendingDeadline.IsZero() && !obs.At.Before(p.pendingDeadline) {
+			cancelled := p.pending
+			deadline := p.pendingDeadline
+			p.hasPending = false
+			p.pending = MemoryDirectorAction{}
+			p.pendingDeadline = time.Time{}
+			p.recordTimeout(cancelled, obs.At)
+			p.blockSharedGroup(cancelled)
+			decision.Kind = MemoryDirectorDecisionWait
+			decision.ActionID = cancelled.ActionID
+			decision.DedupKey = cancelled.DedupKey
+			decision.Outcome = MemoryDirectorOutcomeTimedOut
+			decision.Reason = fmt.Sprintf("pending action %s (candidate %s) exceeded its receipt deadline %s; its late receipt is ignored; waiting for a fresh observation",
+				cancelled.ActionID, cancelled.CandidateID, deadline.Format(time.RFC3339Nano))
+			decision.DeadlineSignal = MemoryDirectorSignalNextObservation
+			decision.PendingActionID = ""
+			return decision
+		}
+		decision.Kind = MemoryDirectorDecisionWait
+		decision.ActionID = p.pending.ActionID
+		decision.DedupKey = p.pending.DedupKey
+		decision.Reason = fmt.Sprintf("awaiting receipt for action %s (candidate %s, generation %d, dedup %s); receipt deadline %s",
+			p.pending.ActionID, p.pending.CandidateID, p.pending.Generation, p.pending.DedupKey, p.pendingDeadline.Format(time.RFC3339Nano))
+		decision.DeadlineSignal = MemoryDirectorSignalReceipt
+		decision.WaitUntil = p.pendingDeadline
+		decision.PendingActionID = p.pending.ActionID
+		return decision
+	}
+
+	// A receipt that reported a timeout closes the wait for this step; the next fresh
+	// observation is required before another action (the timed-out work may still be out).
+	if decision.ReceiptApplied && decision.Outcome == MemoryDirectorOutcomeTimedOut {
+		decision.Kind = MemoryDirectorDecisionWait
+		decision.Reason = fmt.Sprintf("action %s timed out; its late receipt is ignored; waiting for the next observation before deciding again", decision.Receipt.ActionID)
+		decision.DeadlineSignal = MemoryDirectorSignalNextObservation
+		decision.PendingActionID = ""
+		return decision
+	}
+
+	if !validLevel {
+		decision.Kind = MemoryDirectorDecisionWait
+		decision.Reason = fmt.Sprintf("unknown pressure level %d: refusing to emit an action", uint8(obs.Level))
+		decision.DeadlineSignal = MemoryDirectorSignalNextObservation
+		return decision
+	}
+	if !known {
+		decision.Kind = MemoryDirectorDecisionWait
+		decision.Reason = "footprint measurement unavailable (Known=false or FootprintBytes=0): holding; no action is derived from an unmeasured sample"
+		decision.DeadlineSignal = MemoryDirectorSignalNextObservation
+		return decision
+	}
+	if obs.Level == resourceguard.LevelNormal {
+		decision.Kind = MemoryDirectorDecisionStop
+		decision.Reason = fmt.Sprintf("pressure level normal at footprint %d B: memory director emits no action; a new pressure level re-evaluates", obs.FootprintBytes)
+		decision.DeadlineSignal = MemoryDirectorSignalPressureChange
+		return decision
+	}
+
+	// Candidate eligibility: candidate + permission + fresh generation + not suppressed +
+	// not in an uncertain shared group. A drop in footprint never creates a candidate.
+	type eligibleCandidate struct {
+		index     int
+		key       string
+		remaining uint64
+	}
+	eligible := make([]eligibleCandidate, 0, len(candidates))
+	var invalid, unavailable, staleGeneration, notPermitted, groupBlocked, exhausted, cooling int
+	var earliestCooldown time.Time
+	for i := range candidates {
+		candidate := candidates[i]
+		if candidate.ID == "" || candidate.Owner == "" {
+			invalid++
+			continue
+		}
+		if !candidate.Available {
+			unavailable++
+			continue
+		}
+		if candidate.Generation != obs.Generation {
+			staleGeneration++
+			continue
+		}
+		if !MemoryDirectorKindPermitted(obs.Level, candidate.Kind) {
+			notPermitted++
+			continue
+		}
+		if p.groupIsBlocked(candidate) {
+			groupBlocked++
+			continue
+		}
+		key := p.conditionKey(candidate, obs)
+		if attempt, ok := p.findAttempt(key); ok {
+			if attempt.Exhausted {
+				exhausted++
+				continue
+			}
+			if obs.At.Before(attempt.CooldownUntil) {
+				cooling++
+				if earliestCooldown.IsZero() || attempt.CooldownUntil.Before(earliestCooldown) {
+					earliestCooldown = attempt.CooldownUntil
+				}
+				continue
+			}
+		}
+		remaining := candidate.EstimateBytes
+		if estimate, ok := p.findEstimate(candidate.ID, candidate.Generation); ok && estimate.EstimateBytes == candidate.EstimateBytes {
+			remaining = estimate.RemainingBytes
+		}
+		if remaining == 0 && candidate.EstimateBytes > 0 {
+			exhausted++
+			continue
+		}
+		eligible = append(eligible, eligibleCandidate{index: i, key: key, remaining: remaining})
+	}
+
+	if len(eligible) == 0 {
+		decision.Kind = MemoryDirectorDecisionStop
+		decision.DeadlineSignal = MemoryDirectorSignalEvidenceChange
+		if len(candidates) == 0 {
+			decision.Reason = fmt.Sprintf("no candidate offered at footprint %d B, level %s: a footprint drop or idle change is not a candidate action", obs.FootprintBytes, obs.Level)
+			return decision
+		}
+		decision.Reason = fmt.Sprintf("no usable candidate (%d offered at footprint %d B, level %s): invalid=%d unavailable=%d stale-generation=%d not-permitted=%d shared-group-uncertain=%d low-yield-exhausted=%d cooling-down=%d",
+			len(candidates), obs.FootprintBytes, obs.Level, invalid, unavailable, staleGeneration, notPermitted, groupBlocked, exhausted, cooling)
+		if cooling > 0 && !earliestCooldown.IsZero() {
+			decision.Kind = MemoryDirectorDecisionWait
+			decision.DeadlineSignal = MemoryDirectorSignalCooldown
+			decision.WaitUntil = earliestCooldown
+			decision.Reason += fmt.Sprintf("; earliest cooldown ends %s", earliestCooldown.Format(time.RFC3339Nano))
+		}
+		return decision
+	}
+
+	sort.SliceStable(eligible, func(i, j int) bool {
+		return memoryDirectorCandidateLess(candidates[eligible[i].index], candidates[eligible[j].index])
+	})
+	best := eligible[0]
+	chosen := candidates[best.index]
+
+	p.actionSequence++
+	actionID := fmt.Sprintf("memory-director-%06d", p.actionSequence)
+	reason := fmt.Sprintf("selected candidate %s (%s, owner %s, generation %d) at level %s: costRank %d, confidence %d, estimate %d B, remaining estimate %d B, sharedGroup %q; an owner receipt with executed actual release is still required",
+		chosen.ID, chosen.Kind, chosen.Owner, chosen.Generation, obs.Level, chosen.CostRank, chosen.Confidence, chosen.EstimateBytes, best.remaining, chosen.SharedGroup)
+	action := MemoryDirectorAction{
+		ActionID:               actionID,
+		Kind:                   chosen.Kind,
+		CandidateID:            chosen.ID,
+		Owner:                  chosen.Owner,
+		Generation:             chosen.Generation,
+		Reason:                 reason,
+		EstimateBytes:          chosen.EstimateBytes,
+		RemainingEstimateBytes: best.remaining,
+		Confidence:             chosen.Confidence,
+		CostRank:               chosen.CostRank,
+		SharedGroup:            chosen.SharedGroup,
+		DedupKey:               best.key,
+		Level:                  obs.Level,
+		LevelEpoch:             p.levelEpoch,
+		Source:                 obs.Source,
+		BudgetVersion:          obs.BudgetVersion,
+		BudgetEpoch:            obs.BudgetEpoch,
+		PolicyVersion:          obs.PolicyVersion,
+		FootprintBytes:         obs.FootprintBytes,
+		Connections:            obs.Connections,
+		DecidedAt:              obs.At,
+	}
+	p.pending = action
+	p.hasPending = true
+	p.pendingDeadline = obs.At.Add(p.Config.ActionTimeout)
+
+	decision.Kind = MemoryDirectorDecisionAction
+	decision.Reason = reason
+	decision.DeadlineSignal = MemoryDirectorSignalReceipt
+	decision.WaitUntil = p.pendingDeadline
+	decision.ActionID = action.ActionID
+	decision.DedupKey = best.key
+	decision.Action = action
+	decision.PendingActionID = action.ActionID
+	return decision
+}
+
+// CancelPending cancels the action currently awaiting a receipt (e.g. a caller-side
+// revocation). The cancelled action's late receipt will no longer match anything and is
+// ignored. The candidate is put on the failure backoff (not the low-yield attempt cap) and
+// a non-empty SharedGroup is marked uncertain for this level epoch.
+func (p *MemoryDirectorPlanner) CancelPending(reason string, at time.Time) MemoryDirectorDecision {
+	if p == nil {
+		return MemoryDirectorDecision{Kind: MemoryDirectorDecisionWait, Reason: "memory director: nil planner", DeadlineSignal: MemoryDirectorSignalNextObservation}
+	}
+	p.Config = p.Config.normalized()
+	p.clonePrivate()
+	decision := MemoryDirectorDecision{
+		Kind:           MemoryDirectorDecisionWait,
+		DeadlineSignal: MemoryDirectorSignalNextObservation,
+		DecidedAt:      at,
+		BudgetVersion:  p.pending.BudgetVersion,
+	}
+	if !p.hasPending {
+		decision.Reason = "cancel ignored: no pending action"
+		return decision
+	}
+	p.sequence++
+	decision.Sequence = p.sequence
+	cancelled := p.pending
+	p.hasPending = false
+	p.pending = MemoryDirectorAction{}
+	p.pendingDeadline = time.Time{}
+	p.recordCancelled(cancelled, at)
+	p.blockSharedGroup(cancelled)
+	decision.ActionID = cancelled.ActionID
+	decision.DedupKey = cancelled.DedupKey
+	decision.Outcome = MemoryDirectorOutcomeCancelled
+	decision.Reason = fmt.Sprintf("pending action %s (candidate %s, generation %d) cancelled: %s; its late receipt is ignored", cancelled.ActionID, cancelled.CandidateID, cancelled.Generation, reason)
+	decision.PendingActionID = ""
+	return decision
+}
+
+// applyReceipt matches one receipt against the single pending action and books exactly
+// one outcome. A receipt that does not match is ignored without mutating anything. A
+// receipt whose generation is not the observed generation is late old-generation evidence:
+// it is ignored, even if it happens to carry the pending action's generation. The
+// observation generation is the boundary; old releases are not credited across it.
+func (p *MemoryDirectorPlanner) applyReceipt(receipt MemoryDirectorReceipt, observedGeneration uint64, now time.Time) (applied bool, outcome MemoryDirectorOutcome, remaining uint64, ignored string) {
+	if receipt.Replicate {
+		return false, "", 0, "receipt flagged Replicate (duplicate delivery) is ignored"
+	}
+	if !p.hasPending {
+		return false, "", 0, "no pending action to match receipt"
+	}
+	if receipt.Generation != observedGeneration {
+		return false, "", 0, fmt.Sprintf("receipt generation %d is not the observed generation %d; ignored as late old-generation evidence",
+			receipt.Generation, observedGeneration)
+	}
+	if receipt.ActionID != p.pending.ActionID {
+		return false, "", 0, fmt.Sprintf("receipt actionID %q does not match pending action %q", receipt.ActionID, p.pending.ActionID)
+	}
+	if receipt.CandidateID != p.pending.CandidateID || receipt.Generation != p.pending.Generation {
+		return false, "", 0, fmt.Sprintf("receipt candidate/generation (%q, %d) does not match pending (%q, %d); ignored as stale",
+			receipt.CandidateID, receipt.Generation, p.pending.CandidateID, p.pending.Generation)
+	}
+	wait := receipt.WaitKind
+	if wait == "" {
+		wait = MemoryDirectorWaitNone
+	}
+	switch wait {
+	case MemoryDirectorWaitNone, MemoryDirectorWaitReleasePending, MemoryDirectorWaitPagePending, MemoryDirectorWaitTimeout:
+	default:
+		return false, "", 0, fmt.Sprintf("receipt has unknown wait kind %q; ignored", receipt.WaitKind)
+	}
+
+	action := p.pending
+	p.hasPending = false
+	p.pending = MemoryDirectorAction{}
+	p.pendingDeadline = time.Time{}
+
+	if wait == MemoryDirectorWaitTimeout {
+		p.recordTimeout(action, now)
+		p.blockSharedGroup(action)
+		return true, MemoryDirectorOutcomeTimedOut, p.remainingForAction(action), ""
+	}
+	if !receipt.Executed {
+		p.recordFailure(action, now)
+		return true, MemoryDirectorOutcomeNotExecuted, p.remainingForAction(action), ""
+	}
+
+	credit := receipt.ActualReleasedBytes
+	if credit > 0 {
+		remaining = p.creditAction(action, credit)
+	} else {
+		remaining = p.remainingForAction(action)
+	}
+
+	switch {
+	case wait == MemoryDirectorWaitReleasePending:
+		until := now.Add(p.Config.SettleWindow)
+		p.settle = memoryDirectorSettle{kind: wait, until: until, actionID: action.ActionID, candidateID: action.CandidateID, generation: action.Generation}
+		p.recordReleasePending(action, now, until)
+		return true, MemoryDirectorOutcomeReleaseWait, remaining, ""
+	case wait == MemoryDirectorWaitPagePending || (receipt.ObjectRetired && !receipt.PagesReturnedKnown):
+		until := now.Add(p.Config.SettleWindow)
+		p.settle = memoryDirectorSettle{kind: MemoryDirectorWaitPagePending, until: until, actionID: action.ActionID, candidateID: action.CandidateID, generation: action.Generation}
+		p.recordPagesPending(action, now, until)
+		return true, MemoryDirectorOutcomePagesPending, remaining, ""
+	case credit > 0:
+		if remaining == 0 {
+			p.recordProgress(action, now, MemoryDirectorOutcomeSuccess, remaining, receipt.ObjectRetired)
+			return true, MemoryDirectorOutcomeSuccess, remaining, ""
+		}
+		p.recordProgress(action, now, MemoryDirectorOutcomePartial, remaining, receipt.ObjectRetired)
+		return true, MemoryDirectorOutcomePartial, remaining, ""
+	default:
+		// Executed with zero actual release (and no pending-release wait state): low
+		// yield. An already-retired object is exhausted immediately; otherwise the
+		// cooldown/max-attempt rule below decides.
+		p.recordLowYield(action, now, receipt.ObjectRetired)
+		return true, MemoryDirectorOutcomeLowYield, remaining, ""
+	}
+}
+
+// conditionKey builds the retry/suppression identity of a candidate in its current
+// evidence. The raw footprint and BudgetVersion are intentionally absent: 41 -> 46 in the
+// same Critical phase and per-poll republication must not re-open a failed candidate.
+func (p *MemoryDirectorPlanner) conditionKey(candidate MemoryDirectorCandidate, obs MemoryDirectorObs) string {
+	return fmt.Sprintf("md1|id=%s|kind=%s|owner=%s|gen=%d|est=%d|conf=%d|cost=%d|group=%s|avail=%t|ogen=%d|policy=%d|budgetEpoch=%d|levelEpoch=%d",
+		candidate.ID, candidate.Kind, candidate.Owner, candidate.Generation, candidate.EstimateBytes, candidate.Confidence,
+		candidate.CostRank, candidate.SharedGroup, candidate.Available, obs.Generation, obs.PolicyVersion, obs.BudgetEpoch, p.levelEpoch)
+}
+
+// memoryDirectorCandidateLess is the deterministic, stable ordering among eligible
+// candidates: cheaper cost first, then higher confidence, larger estimated release, then
+// the stable ID (and remaining fields as final tie-breakers).
+func memoryDirectorCandidateLess(left, right MemoryDirectorCandidate) bool {
+	if left.CostRank != right.CostRank {
+		return left.CostRank < right.CostRank
+	}
+	if left.Confidence != right.Confidence {
+		return left.Confidence > right.Confidence
+	}
+	if left.EstimateBytes != right.EstimateBytes {
+		return left.EstimateBytes > right.EstimateBytes
+	}
+	if left.ID != right.ID {
+		return left.ID < right.ID
+	}
+	if left.Kind != right.Kind {
+		return left.Kind < right.Kind
+	}
+	if left.Owner != right.Owner {
+		return left.Owner < right.Owner
+	}
+	if left.Generation != right.Generation {
+		return left.Generation < right.Generation
+	}
+	if left.SharedGroup != right.SharedGroup {
+		return left.SharedGroup < right.SharedGroup
+	}
+	return left.Available && !right.Available
+}
+
+func (p *MemoryDirectorPlanner) findAttempt(key string) (memoryDirectorAttempt, bool) {
+	for i := range p.attempts {
+		if p.attempts[i].Key == key {
+			return p.attempts[i], true
+		}
+	}
+	return memoryDirectorAttempt{}, false
+}
+
+func (p *MemoryDirectorPlanner) findEstimate(candidateID string, generation uint64) (memoryDirectorEstimate, bool) {
+	for i := range p.estimates {
+		if p.estimates[i].CandidateID == candidateID && p.estimates[i].Generation == generation {
+			return p.estimates[i], true
+		}
+	}
+	return memoryDirectorEstimate{}, false
+}
+
+func (p *MemoryDirectorPlanner) ensureAttempt(action MemoryDirectorAction, now time.Time) *memoryDirectorAttempt {
+	for i := range p.attempts {
+		if p.attempts[i].Key == action.DedupKey {
+			return &p.attempts[i]
+		}
+	}
+	p.attempts = append(p.attempts, memoryDirectorAttempt{
+		Key:           action.DedupKey,
+		CandidateID:   action.CandidateID,
+		Generation:    action.Generation,
+		LevelEpoch:    action.LevelEpoch,
+		BudgetEpoch:   action.BudgetEpoch,
+		PolicyVersion: action.PolicyVersion,
+	})
+	return &p.attempts[len(p.attempts)-1]
+}
+
+func (p *MemoryDirectorPlanner) remainingForAction(action MemoryDirectorAction) uint64 {
+	remaining := action.EstimateBytes
+	for i := range p.estimates {
+		if p.estimates[i].CandidateID == action.CandidateID && p.estimates[i].Generation == action.Generation {
+			if p.estimates[i].EstimateBytes == action.EstimateBytes {
+				remaining = p.estimates[i].RemainingBytes
+			}
+			break
+		}
+	}
+	return remaining
+}
+
+// creditAction adds the actual released bytes (the only credited amount) and reduces the
+// candidate's estimate item, never below zero.
+func (p *MemoryDirectorPlanner) creditAction(action MemoryDirectorAction, actual uint64) uint64 {
+	index := -1
+	for i := range p.estimates {
+		if p.estimates[i].CandidateID == action.CandidateID && p.estimates[i].Generation == action.Generation {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		p.estimates = append(p.estimates, memoryDirectorEstimate{
+			CandidateID:    action.CandidateID,
+			Generation:     action.Generation,
+			EstimateBytes:  action.EstimateBytes,
+			RemainingBytes: action.EstimateBytes,
+		})
+		index = len(p.estimates) - 1
+	}
+	estimate := &p.estimates[index]
+	if estimate.EstimateBytes != action.EstimateBytes {
+		estimate.EstimateBytes = action.EstimateBytes
+		estimate.RemainingBytes = action.EstimateBytes
+	}
+	p.creditedBytes += actual
+	if actual >= estimate.RemainingBytes {
+		estimate.RemainingBytes = 0
+	} else {
+		estimate.RemainingBytes -= actual
+	}
+	return estimate.RemainingBytes
+}
+
+func (p *MemoryDirectorPlanner) recordLowYield(action MemoryDirectorAction, now time.Time, retired bool) {
+	attempt := p.ensureAttempt(action, now)
+	attempt.LowYields++
+	attempt.Failures = 0
+	attempt.Outcome = MemoryDirectorOutcomeLowYield
+	attempt.LastAt = now
+	attempt.CooldownUntil = now.Add(memoryDirectorBackoff(p.Config.LowYieldCooldown, p.Config.MaxCooldown, attempt.LowYields))
+	if retired || attempt.LowYields >= p.Config.LowYieldMaxAttempts {
+		attempt.Exhausted = true
+	}
+}
+
+func (p *MemoryDirectorPlanner) recordProgress(action MemoryDirectorAction, now time.Time, outcome MemoryDirectorOutcome, remaining uint64, retired bool) {
+	attempt := p.ensureAttempt(action, now)
+	attempt.LowYields = 0
+	attempt.Failures = 0
+	attempt.Outcome = outcome
+	attempt.LastAt = now
+	attempt.CooldownUntil = now.Add(p.Config.SuccessCooldown)
+	attempt.Exhausted = retired || remaining == 0
+}
+
+func (p *MemoryDirectorPlanner) recordFailure(action MemoryDirectorAction, now time.Time) {
+	attempt := p.ensureAttempt(action, now)
+	attempt.Failures++
+	attempt.Outcome = MemoryDirectorOutcomeNotExecuted
+	attempt.LastAt = now
+	attempt.CooldownUntil = now.Add(memoryDirectorBackoff(p.Config.FailureCooldown, p.Config.MaxCooldown, attempt.Failures))
+}
+
+func (p *MemoryDirectorPlanner) recordTimeout(action MemoryDirectorAction, now time.Time) {
+	attempt := p.ensureAttempt(action, now)
+	attempt.Failures++
+	attempt.Outcome = MemoryDirectorOutcomeTimedOut
+	attempt.LastAt = now
+	attempt.CooldownUntil = now.Add(memoryDirectorBackoff(p.Config.FailureCooldown, p.Config.MaxCooldown, attempt.Failures))
+}
+
+func (p *MemoryDirectorPlanner) recordCancelled(action MemoryDirectorAction, now time.Time) {
+	attempt := p.ensureAttempt(action, now)
+	attempt.Failures++
+	attempt.Outcome = MemoryDirectorOutcomeCancelled
+	attempt.LastAt = now
+	attempt.CooldownUntil = now.Add(memoryDirectorBackoff(p.Config.FailureCooldown, p.Config.MaxCooldown, attempt.Failures))
+}
+
+func (p *MemoryDirectorPlanner) recordReleasePending(action MemoryDirectorAction, now time.Time, until time.Time) {
+	attempt := p.ensureAttempt(action, now)
+	attempt.Outcome = MemoryDirectorOutcomeReleaseWait
+	attempt.LastAt = now
+	attempt.CooldownUntil = until
+}
+
+func (p *MemoryDirectorPlanner) recordPagesPending(action MemoryDirectorAction, now time.Time, until time.Time) {
+	attempt := p.ensureAttempt(action, now)
+	attempt.Outcome = MemoryDirectorOutcomePagesPending
+	attempt.LastAt = now
+	attempt.CooldownUntil = until
+	attempt.Exhausted = true
+}
+
+func (p *MemoryDirectorPlanner) blockSharedGroup(action MemoryDirectorAction) {
+	if action.SharedGroup == "" {
+		return
+	}
+	for _, block := range p.blocks {
+		if block.Group == action.SharedGroup && block.Generation == action.Generation && block.LevelEpoch == p.levelEpoch {
+			return
+		}
+	}
+	p.blocks = append(p.blocks, memoryDirectorGroupBlock{Group: action.SharedGroup, Generation: action.Generation, LevelEpoch: p.levelEpoch})
+}
+
+func (p *MemoryDirectorPlanner) groupIsBlocked(candidate MemoryDirectorCandidate) bool {
+	if candidate.SharedGroup == "" {
+		return false
+	}
+	for _, block := range p.blocks {
+		if block.Group == candidate.SharedGroup && block.Generation == candidate.Generation && block.LevelEpoch == p.levelEpoch {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *MemoryDirectorPlanner) pruneGeneration(generation uint64) {
+	attempts := p.attempts[:0]
+	for _, attempt := range p.attempts {
+		if attempt.Generation == generation {
+			attempts = append(attempts, attempt)
+		}
+	}
+	p.attempts = attempts
+	estimates := p.estimates[:0]
+	for _, estimate := range p.estimates {
+		if estimate.Generation == generation {
+			estimates = append(estimates, estimate)
+		}
+	}
+	p.estimates = estimates
+	blocks := p.blocks[:0]
+	for _, block := range p.blocks {
+		if block.Generation == generation {
+			blocks = append(blocks, block)
+		}
+	}
+	p.blocks = blocks
+}
+
+func (p *MemoryDirectorPlanner) pruneLevelEpoch(levelEpoch uint64) {
+	attempts := p.attempts[:0]
+	for _, attempt := range p.attempts {
+		if attempt.LevelEpoch == levelEpoch {
+			attempts = append(attempts, attempt)
+		}
+	}
+	p.attempts = attempts
+	blocks := p.blocks[:0]
+	for _, block := range p.blocks {
+		if block.LevelEpoch == levelEpoch {
+			blocks = append(blocks, block)
+		}
+	}
+	p.blocks = blocks
+}
+
+func (p *MemoryDirectorPlanner) pruneBudgetEpoch(budgetEpoch uint64) {
+	attempts := p.attempts[:0]
+	for _, attempt := range p.attempts {
+		if attempt.BudgetEpoch == budgetEpoch {
+			attempts = append(attempts, attempt)
+		}
+	}
+	p.attempts = attempts
+}
+
+func (p *MemoryDirectorPlanner) prunePolicyVersion(policyVersion uint64) {
+	attempts := p.attempts[:0]
+	for _, attempt := range p.attempts {
+		if attempt.PolicyVersion == policyVersion {
+			attempts = append(attempts, attempt)
+		}
+	}
+	p.attempts = attempts
+}
