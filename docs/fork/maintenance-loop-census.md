@@ -23,7 +23,7 @@ longer owns a timer.
 
 | # | Site | Owner | Wakes because | Cadence | Exit | Decision |
 |---|---|---|---|---|---|---|
-| 1 | `adapter/provider/adapter.go:212` | provider adapter | provider health/expiry check | `interval` from provider options (default 10 min, floor 1 min) | `Close` stops the ticker and its goroutine | keep: provider state is its owner's fact, not a global cadence |
+| 1 | `adapter/provider/adapter.go:217` | provider adapter | provider health/expiry check | `interval` from provider options (default 10 min, floor 1 min) | `Close` stops the ticker and its goroutine | keep: provider state is its owner's fact, not a global cadence |
 | 2 | `common/networkquality/networkquality.go:439` | network-quality prober | one probe per direction | `probeInterval()` (configured probe cadence) | runner context cancellation | keep: it is the only producer of the quality samples |
 | 3 | `common/networkquality/networkquality.go:987` | network-quality sampler | sample window | `sampleInterval` | measurement context done | keep: different quantity from #2 (sampling vs probing) |
 | 4 | `common/networkquality/networkquality.go:989` | network-quality stability | stability window | `stabilityInterval` | measurement context done | keep: stability is a moving-window summary, not a probe |
@@ -37,9 +37,9 @@ longer owns a timer.
 | 12 | `experimental/clashapi/connections.go:256` | Clash API connections stream | one streaming HTTP response | request `interval` | request end | keep, request-scoped |
 | 13 | `experimental/clashapi/server.go:254` | Clash API traffic stream | one streaming HTTP response | 1 s | request end | keep, request-scoped |
 | 14 | `internal/memmetrics/sampler.go:94` | memory sampler | continuous diagnostic sampling | `s.interval` | `Close`/done | keep: the OOM report's only continuous source |
-| 15 | `protocol/group/urltest.go:1115` | URL-test group | group check schedule; may register with the pause gate | group `interval` | group close; pause registration stops the ticker | keep: pause-aware by construction; no second scheduler needed |
+| 15 | `protocol/group/urltest.go:1174` | URL-test group | group check schedule; may register with the pause gate | group `interval` | group close; pause registration stops the ticker | keep: pause-aware by construction; no second scheduler needed |
 | 16 | `protocol/tailscale/ping.go:24` | Tailscale ping | one ping operation | 1 s while the operation runs | operation context | keep, operation-scoped |
-| 17 | `provider/remote/remote.go:409` | remote provider | provider update schedule | `updateInterval` | provider close/workers | keep: config-driven, same owner as #1 |
+| 17 | `provider/remote/remote.go:432` | remote provider | provider update schedule | `updateInterval` | provider close/workers | keep: config-driven, same owner as #1 |
 | 18 | `service/api/web_bridge_websocket.go:96` | web bridge | WebSocket keepalive | `webSocketPingInterval` | connection context | keep, connection-scoped |
 | 19 | `service/ssmapi/server.go:109` | SSM API | persist traffic counters | 1 min | service scope `Add` stops it and saves once | keep: disk durability cadence |
 | 20 | `transport/trusttunnel/client.go:2272` | TrustTunnel client | session idle teardown | `max(idleTimeout/4, 1 s)` | session context | keep: TRIM path, never dials |
