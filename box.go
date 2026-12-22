@@ -1659,7 +1659,17 @@ func (s *Box) CreatedAt() time.Time {
 }
 
 func (s *Box) CloseIdleConnections() {
-	s.referenceManager.CloseIdleConnections()
+	// This is the same managed walk as NetworkManager.TrimIdlePools: every lazy owner reached by
+	// the reference walk reports NotifyIdleWalk (ReclaimCauseIdleWalkReport). Keep that same-walk
+	// fan-out inside a Begin/EndIdleWalk batch so it cannot each start or follow-up a sweep. The
+	// batch is closed BEFORE the boundary request below: only per-object reports are suppressed,
+	// never the completed-walk boundary (another walk's report/boundary stays independent), and a
+	// boundary arriving while a sweep is already in flight still takes the normal rerun path.
+	s.outbound.BeginIdleWalk()
+	func() {
+		defer s.outbound.EndIdleWalk()
+		s.referenceManager.CloseIdleConnections()
+	}()
 	// The walk is also the deferred budget's documented trigger. See
 	// requestDeferredReclaimAfterIdleWalk for why the request belongs here and not only to the
 	// nodes that implement their own report.
