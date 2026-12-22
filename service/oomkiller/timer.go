@@ -1825,6 +1825,14 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 			}
 			t.freeOSMemoryNow()
 			layers = append(layers, reclaimLayerRuntime)
+		} else if !request.zeroIdleEpisode.IsZero() {
+			// The runtime gate was true when this quiet pass was submitted but the live
+			// reclaimable figure (or the measured footprint) declined by execution time.
+			// No layer ran: return the episode's one-shot so crossing 23 MiB can still
+			// reach L1/L2, and leave lastRelease stamped so the quiet retry stays rate
+			// limited. Recording an empty action would claim a release that never ran.
+			t.abandonZeroIdleRequest(request)
+			return
 		}
 		after := t.readFootprint()
 		t.finishLayeredReclaim(reclaimActionKindIdle, before, after, layeredStage(layers, " (quiet)"), cacheEntries)
@@ -1928,6 +1936,16 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 		gateSample = memorySample{usage: afterPools.bytes, footprintUnavailable: !afterPools.measured}
 	}
 	if t.shouldFreeOSMemory(gateSample) {
+		if !t.zeroIdleRequestCurrent(request) {
+			// shouldFreeOSMemory reads the runtime's reclaimable figure (and can take
+			// time). New business may have arrived during that L3 decision: do not run
+			// the forced collection. Keep the L1/L2 that actually ran as one partial
+			// action and give the episode's latch back.
+			after := t.readFootprint()
+			t.finishLayeredReclaim(reclaimActionKindIdle, before, after, layeredStage(layers, " (activity resumed)"), cacheEntries)
+			t.abandonZeroIdleRequest(request)
+			return
+		}
 		t.freeOSMemoryNow()
 		layers = append(layers, reclaimLayerRuntime)
 	}

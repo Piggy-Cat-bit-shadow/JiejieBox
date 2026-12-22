@@ -714,6 +714,56 @@ func TestZeroIdleRevokedCrisisAfterQueuedThoroughLeavesEpisodeRetryable(t *testi
 		"the next ordinary poll supplies the thorough pass the revoked crisis did not run")
 }
 
+func TestZeroIdleNewTrafficDuringL3DecisionCancelsForcedGC(t *testing.T) {
+	f := newZeroIdleFixture(t, 26)
+	f.adaptiveTimer.runtimeReclaimable = func() uint64 {
+		// The runtime's reclaimable figure is read after the L2 boundary check. New
+		// business arriving during that read must still cancel the forced collection.
+		f.conns.seq.Add(1)
+		f.conns.busy.Store(true)
+		return defaultIdleBenefitFloor
+	}
+
+	f.startSustainedZeroIdle(t)
+	require.Eventually(t, f.adaptiveTimer.executorIdle, 5*time.Second, time.Millisecond)
+	require.Equal(t, []string{"cache", "pools"}, f.recordedOrder(),
+		"only the completed L1/L2 layers remain; the L3 runtime layer must not run")
+	require.Zero(t, f.frees, "no forced GC after new traffic arrived during the L3 decision")
+	require.False(t, f.zeroIdleConsumedNow())
+	snapshot := f.observer.snapshot(*f.clock)
+	require.Len(t, snapshot.Recent, 1)
+	require.Contains(t, snapshot.Recent[0].Stage, "activity resumed")
+}
+
+func TestZeroIdleQuietDeclinedAtExecutionDoesNotSpendEpisode(t *testing.T) {
+	f := newZeroIdleFixture(t, 22)
+	var reads atomic.Int32
+	f.adaptiveTimer.runtimeReclaimable = func() uint64 {
+		if reads.Add(1) == 1 {
+			return defaultIdleBenefitFloor
+		}
+		return 0
+	}
+
+	f.poll() // the submission-time gate sees enough reclaimable pages and queues quiet
+	require.Eventually(t, f.adaptiveTimer.executorIdle, 5*time.Second, time.Millisecond)
+	require.Empty(t, f.recordedOrder(), "the execution-time runtime gate declined: no action ran")
+	require.False(t, f.zeroIdleConsumedNow(),
+		"a quiet pass that did not collect must keep the episode eligible for a future L1/L2 crossing")
+
+	f.setUsage(24)
+	f.advance(defaultZeroIdleSustain)
+	f.poll()
+	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
+	require.Contains(t, f.recordedOrder(), "pools",
+		"the same empty episode crosses 23 MiB and gets the layered pass")
+
+	f.advance(time.Minute)
+	f.poll()
+	require.Equal(t, uint64(1), f.actions(),
+		"after the successful thorough pass this episode stays spent")
+}
+
 func TestZeroIdleStopBeforeDeadlineLeavesNoCallback(t *testing.T) {
 	f := newZeroIdleFixture(t, 26)
 
