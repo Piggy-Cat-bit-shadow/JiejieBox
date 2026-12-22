@@ -1,0 +1,337 @@
+package oomkiller
+
+// The sustained-empty idle trigger (JJB-IOS-IDLE-01).
+//
+// The iOS NetworkExtension ladder used to require an observed drop before ordinary idle
+// would run. With the explicit 23/30/40 footprint ladder the band 23..30 has no other
+// ordinary trigger: the sustained-zero episode below supplies it, once per empty episode.
+//
+// These tests drive poll() with a synthetic footprint, a connection count, an activity
+// sequence and the real decision/executor code. They prove the decision and state
+// transitions; they do not claim a device measurement.
+
+import (
+	"context"
+	"runtime"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/sagernet/sing-box/adapter"
+	"github.com/stretchr/testify/require"
+)
+
+type zeroIdleConnections struct {
+	adapter.ConnectionManager
+	count atomic.Int64
+	seq   atomic.Uint64
+}
+
+func (c *zeroIdleConnections) Count() int { return int(c.count.Load()) }
+
+func (c *zeroIdleConnections) ConnectionActivitySequence() uint64 { return c.seq.Load() }
+
+var _ adapter.ConnectionActivityCounter = (*zeroIdleConnections)(nil)
+
+type zeroIdleFixture struct {
+	*layeredTimer
+	observer *reclaimObserver
+	clock    *time.Time
+	conns    *zeroIdleConnections
+}
+
+func newZeroIdleFixture(t *testing.T, usageMiB uint64) *zeroIdleFixture {
+	t.Helper()
+	fixture, observer, clock := newObservedTimer(t)
+	timer := fixture.adaptiveTimer
+	timer.policyMode = policyModeNetworkExtension
+	timer.limitThresholds = canonicalNetworkExtensionPolicy.thresholds()
+	// The test drives poll() manually. A one-hour sampling floor keeps the real
+	// time.Timer from firing an extra poll while the synthetic clock moves.
+	timer.minInterval = time.Hour
+	timer.maxInterval = time.Hour
+	timer.currentInterval = 0
+	timer.sampleFunc = func() memorySample { return memorySample{usage: fixture.usage.Load()} }
+	conns := &zeroIdleConnections{}
+	timer.connections = conns
+	timer.connectionActivity = conns.ConnectionActivitySequence
+	fixture.setUsage(usageMiB)
+	timer.lastUsage = usageMiB * 1024 * 1024
+	timer.lastConnections = 0
+	timer.lastGoroutines = runtime.NumGoroutine()
+	return &zeroIdleFixture{layeredTimer: fixture, observer: observer, clock: clock, conns: conns}
+}
+
+func (f *zeroIdleFixture) advance(d time.Duration) { *f.clock = f.clock.Add(d) }
+func (f *zeroIdleFixture) actions() uint64         { return f.observer.snapshot(*f.clock).Actions }
+func (f *zeroIdleFixture) poll()                   { f.adaptiveTimer.poll() }
+
+// Start one fresh sustained-empty action (callers set up the layer fixtures first).
+func (f *zeroIdleFixture) startSustainedZeroIdle(t *testing.T) {
+	t.Helper()
+	f.poll()
+	require.Zero(t, f.actions(), "the first zero sample only starts the delay")
+	f.advance(defaultZeroIdleSustain)
+	f.poll()
+}
+
+func TestZeroIdleFiresAfterSustainedDelayExactlyOnce(t *testing.T) {
+	f := newZeroIdleFixture(t, 26)
+
+	f.poll()
+	require.Zero(t, f.actions(), "entering zero does not act before the delay")
+	f.advance(9 * time.Second)
+	f.poll()
+	require.Zero(t, f.actions(), "9s is not sustained yet")
+	f.advance(time.Second)
+	f.poll()
+
+	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
+	require.Equal(t, []string{"cache", "pools", "runtime"}, f.recordedOrder(),
+		"the sustained-empty pass is the thorough one")
+
+	// Wait the low-yield cooldown out as well. Once it has expired, a footprint or
+	// goroutine drop that the legacy trigger would treat as a real opportunity must
+	// still not re-arm the same empty episode: the latch, not a shortening cooldown, is
+	// what keeps this quiet.
+	require.True(t, f.adaptiveTimer.clockNow().Before(f.adaptiveTimer.idleCooldownUntil))
+	f.advance(time.Hour)
+	f.poll()
+	require.Equal(t, uint64(1), f.actions())
+
+	f.setUsage(27)
+	f.poll()
+	f.setUsage(26)
+	f.adaptiveTimer.lastGoroutines = 10000
+	f.advance(time.Minute)
+	f.poll()
+	require.Equal(t, uint64(1), f.actions(),
+		"threshold/jitter/goroutine drift must not re-arm an empty episode")
+
+	// Only a real new session re-arms it. Its sequence changes even though the sampled
+	// count at both ends is zero (the short-session case).
+	f.conns.seq.Add(1)
+	f.poll()
+	f.advance(defaultZeroIdleSustain)
+	f.poll()
+	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 2)
+}
+
+func TestZeroIdleShortSessionBetweenPollsRestartsTheDelay(t *testing.T) {
+	f := newZeroIdleFixture(t, 26)
+
+	f.poll()
+	f.advance(4 * time.Second)
+	f.conns.seq.Add(1) // a short session opened and closed between samples; Count is still 0
+	f.poll()
+	f.advance(5 * time.Second)
+	f.poll()
+	require.Zero(t, f.actions(), "the new business restarted the 10s sustain window")
+	f.advance(5 * time.Second)
+	f.poll()
+	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
+}
+
+func TestZeroIdleActiveConnectionClosesTheEpisode(t *testing.T) {
+	f := newZeroIdleFixture(t, 26)
+
+	f.poll()
+	f.advance(5 * time.Second)
+	f.conns.count.Store(1)
+	f.poll()
+	require.False(t, f.adaptiveTimer.zeroIdleActive)
+
+	f.advance(5 * time.Second)
+	f.poll()
+	require.Zero(t, f.actions(), "a non-zero count is not an idle opportunity")
+
+	f.conns.count.Store(0)
+	f.poll()
+	require.True(t, f.adaptiveTimer.zeroIdleActive)
+	f.advance(9 * time.Second)
+	f.poll()
+	require.Zero(t, f.actions(), "the new empty episode starts its own delay")
+	f.advance(time.Second)
+	f.poll()
+	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
+}
+
+func TestZeroIdleBelowResumeWaitsForLaterCrossing(t *testing.T) {
+	f := newZeroIdleFixture(t, 22)
+	f.adaptiveTimer.runtimeReclaimable = func() uint64 { return 0 }
+
+	f.poll()
+	f.advance(defaultZeroIdleSustain)
+	f.poll()
+	require.Zero(t, f.actions(), "at 22 MiB the sustained-empty trigger asks nothing")
+
+	f.setUsage(24)
+	f.advance(time.Second)
+	f.poll()
+	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
+	require.Equal(t, []string{"cache", "pools"}, f.recordedOrder(),
+		"the fresh post-L2 footprint is 24 MiB and the runtime has nothing to reclaim")
+}
+
+func TestZeroIdleQuietClaimConsumesTheEpisode(t *testing.T) {
+	f := newZeroIdleFixture(t, 22)
+
+	f.poll()
+	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
+	require.Equal(t, []string{"runtime"}, f.recordedOrder(),
+		"below resume, the quiet runtime-only pass owns the first claim")
+	require.True(t, f.adaptiveTimer.zeroIdleConsumed,
+		"quiet and the sustained-empty pass share the same one-shot latch")
+
+	f.advance(defaultZeroIdleSustain)
+	f.setUsage(24)
+	f.poll()
+	f.advance(time.Minute)
+	f.poll()
+	require.Equal(t, uint64(1), f.actions(),
+		"the episode is spent even after crossing the resume line")
+
+	f.conns.seq.Add(1)
+	f.poll()
+	f.advance(defaultZeroIdleSustain)
+	f.poll()
+	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 2)
+}
+
+func TestZeroIdleThoroughPassBlocksLaterQuietInTheSameEpisode(t *testing.T) {
+	f := newZeroIdleFixture(t, 26)
+
+	f.startSustainedZeroIdle(t)
+	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
+	require.True(t, f.adaptiveTimer.zeroIdleConsumed)
+
+	// After the pass the footprint falls below the resume line. The quiet phase would
+	// otherwise be eligible after the 30s cooldown, but it shares the empty episode's
+	// latch and must not collect again.
+	f.setUsage(22)
+	f.advance(time.Minute)
+	f.poll()
+	f.advance(time.Minute)
+	f.poll()
+	require.Equal(t, uint64(1), f.actions())
+}
+
+func TestZeroIdleHighYieldPassDoesNotReactivateLegacyIdle(t *testing.T) {
+	f := newZeroIdleFixture(t, 35)
+	f.adaptiveTimer.trimCaches = func(context.Context) int {
+		f.note("cache")
+		f.setUsage(33)
+		return 4
+	}
+	f.adaptiveTimer.trimMemory = func(context.Context) {
+		f.note("pools")
+		f.setUsage(31)
+	}
+
+	f.startSustainedZeroIdle(t)
+	snapshot := waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
+	require.Equal(t, []string{"cache", "pools", "runtime"}, f.recordedOrder())
+	require.False(t, snapshot.Recent[0].LowYield,
+		"the fixture's pass is a high-yield one, so no low-yield cooldown is set")
+	require.True(t, f.adaptiveTimer.idleCooldownUntil.IsZero())
+
+	// After a high-yield pass the legacy drop path would otherwise see the pass's own
+	// footprint drop (lastUsage was 35, now 31) as a fresh opportunity. The episode
+	// latch must keep it quiet - even after the cooldown would have expired and after
+	// a further threshold-sized drop.
+	f.advance(2 * time.Second)
+	f.poll()
+	require.Equal(t, uint64(1), f.actions())
+	f.advance(time.Minute)
+	f.poll()
+	require.Equal(t, uint64(1), f.actions())
+	f.setUsage(32)
+	f.poll()
+	f.setUsage(31)
+	f.advance(time.Second)
+	f.poll()
+	require.Equal(t, uint64(1), f.actions())
+
+	// A real new session (activity sequence change, count stays zero) is the only way
+	// to get another ordinary pass.
+	f.conns.seq.Add(1)
+	f.poll()
+	f.advance(defaultZeroIdleSustain)
+	f.poll()
+	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 2)
+}
+
+func TestZeroIdleThoroughRuntimeGateUsesPostLayerFootprint(t *testing.T) {
+	t.Run("skip gc after holders drop below armed and nothing is reclaimable", func(t *testing.T) {
+		f := newZeroIdleFixture(t, 35)
+		f.adaptiveTimer.runtimeReclaimable = func() uint64 { return 0 }
+		f.adaptiveTimer.trimCaches = func(context.Context) int {
+			f.note("cache")
+			f.setUsage(30)
+			return 0
+		}
+		f.adaptiveTimer.trimMemory = func(context.Context) {
+			f.note("pools")
+			f.setUsage(24)
+		}
+
+		f.startSustainedZeroIdle(t)
+		snapshot := waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
+		require.Equal(t, []string{"cache", "pools"}, f.recordedOrder())
+		require.Zero(t, f.frees, "the trigger-time 35 MiB sample is not the L3 gate")
+		require.Equal(t, "pools", snapshot.Recent[0].Stage)
+		require.Equal(t, uint64(35*1024*1024), snapshot.Recent[0].BeforeBytes)
+		require.Equal(t, uint64(24*1024*1024), snapshot.Recent[0].AfterBytes)
+	})
+
+	t.Run("gc when the runtime reports reclaimable pages after L2", func(t *testing.T) {
+		f := newZeroIdleFixture(t, 35)
+		f.adaptiveTimer.runtimeReclaimable = func() uint64 { return defaultIdleBenefitFloor }
+		f.adaptiveTimer.trimMemory = func(context.Context) {
+			f.note("pools")
+			f.setUsage(24)
+		}
+
+		f.startSustainedZeroIdle(t)
+		waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
+		require.Equal(t, []string{"cache", "pools", "runtime"}, f.recordedOrder())
+		require.Equal(t, 1, f.frees)
+	})
+
+	t.Run("gc when the fresh footprint is at armed even with a quiet runtime metric", func(t *testing.T) {
+		f := newZeroIdleFixture(t, 35)
+		f.adaptiveTimer.runtimeReclaimable = func() uint64 { return 0 }
+		f.adaptiveTimer.trimMemory = func(context.Context) {
+			f.note("pools")
+			f.setUsage(31)
+		}
+
+		f.startSustainedZeroIdle(t)
+		waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
+		require.Equal(t, []string{"cache", "pools", "runtime"}, f.recordedOrder())
+		require.Equal(t, 1, f.frees)
+	})
+}
+
+func TestZeroIdleUnknownActivityDoesNotArm(t *testing.T) {
+	f := newZeroIdleFixture(t, 26)
+	f.adaptiveTimer.connectionActivity = nil
+
+	f.poll()
+	f.advance(2 * defaultZeroIdleSustain)
+	f.poll()
+	require.Zero(t, f.actions(), "without an activity counter the timer must not guess from Count()")
+	require.False(t, f.adaptiveTimer.zeroIdleActive)
+}
+
+func TestZeroIdleStopBeforeDeadlineLeavesNoCallback(t *testing.T) {
+	f := newZeroIdleFixture(t, 26)
+
+	f.poll()
+	f.advance(5 * time.Second)
+	f.adaptiveTimer.stop()
+	f.advance(defaultZeroIdleSustain)
+	f.adaptiveTimer.poll() // a poll that was already queued after stop must be a no-op
+	require.Zero(t, f.actions())
+	require.False(t, f.adaptiveTimer.zeroIdleConsumed)
+}

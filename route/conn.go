@@ -37,6 +37,7 @@ import (
 )
 
 var _ adapter.ConnectionManager = (*ConnectionManager)(nil)
+var _ adapter.ConnectionActivityCounter = (*ConnectionManager)(nil)
 
 type ConnectionManager struct {
 	logger logger.ContextLogger
@@ -70,6 +71,13 @@ type ConnectionManager struct {
 	// and a future check of the form "the setup's generation equals the policy's" must pick ONE of them
 	// and derive the other rather than assume they agree.
 	generation atomic.Uint64
+	// connectionActivity is the monotonic new-business sequence exposed to the memory
+	// scheduler (adapter.ConnectionActivityCounter). It is incremented when an inbound
+	// stream or packet flow enters this manager, before its dial. It is deliberately NOT
+	// bumped by TrackConn/TrackPacketConn: those wrap every dialled socket including
+	// internal DNS/URLTest traffic, and an internal probe must not look like a new user
+	// session that re-arms the sustained-empty idle latch.
+	connectionActivity atomic.Uint64
 	// sweepAccess guards sweepTimer, sweepBackoff and closed.
 	sweepAccess sync.Mutex
 	sweepTimer  *time.Timer
@@ -235,6 +243,12 @@ func (m *ConnectionManager) Count() int {
 	m.access.Lock()
 	defer m.access.Unlock()
 	return m.connections.Len()
+}
+
+// ConnectionActivitySequence returns the number of new inbound stream and packet flows
+// this manager has accepted for handling. See adapter.ConnectionActivityCounter.
+func (m *ConnectionManager) ConnectionActivitySequence() uint64 {
+	return m.connectionActivity.Load()
 }
 
 func (m *ConnectionManager) CloseAll() {
@@ -559,6 +573,7 @@ func (m *ConnectionManager) recordSetupFailure(ctx context.Context, metadata ada
 }
 
 func (m *ConnectionManager) NewConnection(ctx context.Context, this N.Dialer, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
+	m.connectionActivity.Add(1)
 	ctx = adapter.WithContext(ctx, &metadata)
 	var (
 		remoteConn net.Conn
@@ -887,6 +902,7 @@ func connectionIncreaseBufferAfter(dialer N.Dialer, destination net.Conn, source
 const earlyConnectionBufferIncreaseAfter = 1
 
 func (m *ConnectionManager) NewPacketConnection(ctx context.Context, this N.Dialer, conn N.PacketConn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
+	m.connectionActivity.Add(1)
 	ctx = adapter.WithContext(ctx, &metadata)
 	var (
 		remotePacketConn   net.PacketConn

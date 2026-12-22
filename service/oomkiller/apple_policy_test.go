@@ -68,22 +68,19 @@ func TestAppleRuntimeMemoryLimit(t *testing.T) {
 }
 
 func TestApplePressureThresholds(t *testing.T) {
-	// The full ladder, not just the armed value. These three numbers describe how the
-	// killer behaves under pressure, so a change to the margin formula shows up here
-	// even if the armed value happened to stay the same.
-	thresholds := computeLimitThresholds(
-		DefaultAppleNetworkExtensionMemoryLimit,
-		defaultSafetyMargin,
-	)
+	// The iOS NetworkExtension ladder is an explicit user choice (JJB-IOS-IDLE-01):
+	// 23 / 30 / 40 MiB. It is intentionally no longer derived from the budget/margin
+	// formula, and it is NOT the Go runtime soft limit.
+	thresholds := canonicalNetworkExtensionPolicy.thresholds()
 
 	cases := []struct {
 		name string
 		got  uint64
 		want uint64
 	}{
-		{"trigger", thresholds.trigger, 45 * 1024 * 1024},
-		{"armed", thresholds.armed, 40 * 1024 * 1024},
-		{"resume", thresholds.resume, 30 * 1024 * 1024},
+		{"trigger", thresholds.trigger, 40 * 1024 * 1024},
+		{"armed", thresholds.armed, 30 * 1024 * 1024},
+		{"resume", thresholds.resume, 23 * 1024 * 1024},
 	}
 	for _, tc := range cases {
 		if tc.got != tc.want {
@@ -100,6 +97,40 @@ func TestApplePressureThresholds(t *testing.T) {
 	}
 	if thresholds.trigger > DefaultAppleNetworkExtensionMemoryLimit {
 		t.Error("the trigger must not exceed the NetworkExtension budget")
+	}
+
+	// The Go runtime soft limit did not move with the footprint ladder: it still comes
+	// from the budget minus two margins (40 MiB), so lowering armed to 30 must not drag
+	// GOMEMLIMIT down with it.
+	if got := canonicalNetworkExtensionPolicy.runtimeMemoryLimit(); got != 40*1024*1024 {
+		t.Errorf("runtime soft limit: want 40 MiB, got %d", got)
+	}
+	if got := RuntimeMemoryLimit(DefaultAppleNetworkExtensionMemoryLimit); got != 40*1024*1024 {
+		t.Errorf("RuntimeMemoryLimit(50 MiB): want 40 MiB, got %d", got)
+	}
+}
+
+func TestMemoryLimitThresholdsStillUseTheBudgetFormula(t *testing.T) {
+	// The negative control for "other platforms unchanged": the generic memory_limit
+	// mode still derives 45/40/30 from 50 MiB and a 5 MiB margin.
+	thresholds := computeLimitThresholds(
+		DefaultAppleNetworkExtensionMemoryLimit,
+		defaultSafetyMargin,
+	)
+	cases := []struct {
+		name string
+		got  uint64
+		want uint64
+	}{
+		{"trigger", thresholds.trigger, 45 * 1024 * 1024},
+		{"armed", thresholds.armed, 40 * 1024 * 1024},
+		{"resume", thresholds.resume, 30 * 1024 * 1024},
+	}
+	for _, tc := range cases {
+		if tc.got != tc.want {
+			t.Errorf("%s threshold: want %d MiB (%d), got %d (%d MiB)",
+				tc.name, tc.want/1024/1024, tc.want, tc.got, tc.got/1024/1024)
+		}
 	}
 }
 
@@ -183,17 +214,18 @@ func requireCanonicalPolicy(t *testing.T, config timerConfig, profile string) {
 		t.Errorf("%s: policy mode %d, want network extension", profile, config.policyMode)
 	}
 
-	// The footprint thresholds the timer enforces and the Go runtime soft limit must come
-	// from the SAME margin, or the process is policed against two different notions of
-	// safe.
-	thresholds := computeLimitThresholds(config.memoryLimit, config.safetyMargin)
-	if thresholds.armed != policy.runtimeMemoryLimit() {
-		t.Errorf("%s: timer armed threshold %d disagrees with the Go runtime limit %d",
-			profile, thresholds.armed, policy.runtimeMemoryLimit())
+	// The profile cannot move either side of the now-separate policies: the explicit
+	// 23/30/40 footprint ladder and the unchanged 40 MiB Go runtime soft limit.
+	thresholds := policy.thresholds()
+	if thresholds.armed != 30*1024*1024 || thresholds.resume != 23*1024*1024 || thresholds.trigger != 40*1024*1024 {
+		t.Errorf("%s: footprint ladder = %+v, want 23/30/40 MiB", profile, thresholds)
 	}
-	if thresholds.armed != RuntimeMemoryLimit(config.memoryLimit) {
-		t.Errorf("%s: %d disagrees with RuntimeMemoryLimit(%d)",
-			profile, thresholds.armed, config.memoryLimit)
+	if policy.runtimeMemoryLimit() != 40*1024*1024 {
+		t.Errorf("%s: Go runtime limit %d, want 40 MiB", profile, policy.runtimeMemoryLimit())
+	}
+	if RuntimeMemoryLimit(config.memoryLimit) != 40*1024*1024 {
+		t.Errorf("%s: RuntimeMemoryLimit(%d) = %d, want 40 MiB",
+			profile, config.memoryLimit, RuntimeMemoryLimit(config.memoryLimit))
 	}
 }
 

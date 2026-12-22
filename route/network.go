@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	adapterOutbound "github.com/sagernet/sing-box/adapter/outbound"
 	"github.com/sagernet/sing-box/common/netcap"
 	"github.com/sagernet/sing-box/common/runtimecoord"
 	"github.com/sagernet/sing-box/common/settings"
@@ -39,6 +40,7 @@ import (
 
 var (
 	_ adapter.NetworkManager                     = (*NetworkManager)(nil)
+	_ adapter.IdlePoolReleaser                   = (*NetworkManager)(nil)
 	_ adapter.NetworkResetCounter                = (*NetworkManager)(nil)
 	_ adapter.NetworkTransitionState             = (*NetworkManager)(nil)
 	_ adapter.NetworkTransitionSnapshotter       = (*NetworkManager)(nil)
@@ -2058,6 +2060,54 @@ func (r *NetworkManager) TrimCaches(ctx context.Context) int {
 		return 0
 	}
 	return trimmer.TrimExpiredCaches()
+}
+
+// TrimIdlePools is the automatic-idle L2 pass: it closes idle reusable owners through the
+// reference manager's single enumeration WITHOUT clearing retained connection history,
+// serialises that walk against ReleaseMemory with the same memoryReclaimAccess, and asks
+// for one walk-level deferred-expansion sweep afterwards.
+//
+// It is the narrower sibling of TrimMemory. TrimMemory remains the explicit/platform
+// pass and keeps its wider semantics (including the history trim). An ordinary idle
+// walk has no reason to throw away a user-visible closed-connection window, so it uses
+// this path instead. The deferred sweep request belongs at the common walk boundary:
+// LazyOutbound's NotifyIdleWalk only covers lazy outbounds, and a configuration whose
+// only heavy resident is an endpoint otherwise never asks.
+func (r *NetworkManager) TrimIdlePools(_ context.Context) {
+	r.memoryReclaimAccess.Lock()
+	if r.router != nil {
+		if trimmer, isTrimmer := r.router.(interface{ TrimIdlePools() }); isTrimmer {
+			trimmer.TrimIdlePools()
+		} else {
+			// A test or alternative router that does not implement the history-free
+			// variant must not fall back to TrimIdleResources (it clears history). The
+			// manager's own owner lists are the same safest subset its nil-router path
+			// uses.
+			r.trimIdleOwners()
+		}
+	} else {
+		r.trimIdleOwners()
+	}
+	r.memoryReclaimAccess.Unlock()
+	r.requestDeferredReclaimAfterIdleWalk()
+}
+
+// requestDeferredReclaimAfterIdleWalk asks the deferred-expansion budget for one sweep
+// after an idle walk. It mirrors Box.requestDeferredReclaimAfterIdleWalk at the network
+// layer so the timer's L2 path also covers a configuration with only heavy endpoints.
+// The manager's own context is used: ReclaimDeferredExpansions looks the EndpointManager
+// up from it to widen the sweep namespace, exactly as the Box path does.
+func (r *NetworkManager) requestDeferredReclaimAfterIdleWalk() {
+	if r == nil || r.outbound == nil || r.ctx == nil {
+		return
+	}
+	requester, canRequest := r.outbound.(interface {
+		RequestDeferredReclaim(context.Context, adapterOutbound.ReclaimCause)
+	})
+	if !canRequest {
+		return
+	}
+	requester.RequestDeferredReclaim(r.ctx, adapterOutbound.ReclaimCauseIdleWalk)
 }
 
 // trimIdleOwners is the local walk used only when this manager has no router to delegate to. In a

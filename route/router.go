@@ -481,6 +481,25 @@ func (r *Router) TrimIdleResources() {
 			historyReleaser.TrimConnectionHistory()
 		}
 	}
+	r.trimIdlePools()
+}
+
+// TrimIdlePools is the automatic-idle L2 pass: ask the single reusable-owner enumeration
+// for idle connections ONLY, without clearing any retained connection history.
+//
+// Router.TrimIdleResources is the broader pass used by explicit network memory releases
+// and keeps its history-trimming semantics. An ordinary idle walk must not use it: it
+// would clear the closed-connection window the Clash/Native/OOM report reads, which is a
+// user-visible history loss, not a memory action. This method shares the exact same
+// ReferenceManager.TrimIdleResources path and fallback; it only omits the tracker history
+// loop. The caller (NetworkManager) holds memoryReclaimAccess around it.
+func (r *Router) TrimIdlePools() {
+	r.trimIdlePools()
+}
+
+// trimIdlePools is the history-free body shared by TrimIdlePools and the tail of
+// TrimIdleResources.
+func (r *Router) trimIdlePools() {
 	if r.referenceManager != nil {
 		r.referenceManager.TrimIdleResources()
 		return

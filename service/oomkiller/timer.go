@@ -31,6 +31,12 @@ const (
 	defaultSafetyMargin              = 5 * 1024 * 1024
 	defaultAvailableTriggerMarginMin = 32 * 1024 * 1024
 	defaultAvailableTriggerMarginMax = 128 * 1024 * 1024
+	// defaultZeroIdleSustain is how long the tracked connection count must stay at zero
+	// before the iOS NetworkExtension sustained-idle trigger may request ONE ordinary
+	// reclaim pass. It is deliberately in the existing poll's own timescale (maxInterval
+	// is 10s), so it needs no extra ticker: the next ordinary poll after this deadline is
+	// the evaluation. The user asked to try 10-15s; this is the initial 10s point.
+	defaultZeroIdleSustain = 10 * time.Second
 
 	// collectionSettleCap bounds the ONE extra look at the footprint after the cheap phase's
 	// forced collection.
@@ -150,6 +156,12 @@ type reclaimRequest struct {
 	// and trimming caches or closing idle pools there would be churn paid for nothing. The ordinary
 	// ladder is unchanged; this flag only chooses which layers the same executor runs.
 	runtimeOnly bool
+	// thorough selects the sustained-empty idle pass: every available layer gets one look
+	// even when a cheaper one already reached the benefit floor, and L3 is decided from
+	// the footprint read AFTER the holders released, not from the trigger-time sample.
+	// This is the branch that makes "one pass per empty episode" mean all holders were
+	// asked instead of "the first layer that paid ended the pass".
+	thorough bool
 	// operationID is the control-plane operation that asked for this pass, when there is one. It
 	// travels to the action record so a close-all event and the pass it triggered share a value.
 	// A merged request set carries the last NON-EMPTY identity: a plain request that merges into an\r
@@ -300,7 +312,38 @@ type adaptiveTimer struct {
 	releaseAccess     sync.Mutex
 	lastUsage         uint64
 	idleCooldownUntil time.Time
-	trimMemory        func(context.Context)
+	// connectionActivity is the optional monotonic new-business sequence of the connection
+	// manager. It is set only when the manager implements
+	// adapter.ConnectionActivityCounter; nil means "unknown", never "zero activity". A nil
+	// source keeps the sustained-empty trigger out of the decision rather than guessing
+	// from a sampled count that cannot see a connection that opened and closed between
+	// two polls.
+	connectionActivity func() uint64
+	// The sustained-empty (zero-connection) idle episode (JJB-IOS-IDLE-01).
+	//
+	// A zero-connection episode starts when the sampled count is zero, or again when the
+	// activity sequence changes while still zero (a short session that opened and closed
+	// between polls). It is consumed by ONE ordinary idle submission: the old drop based
+	// idle path (which owns 23..30 now) and the quiet runtime-only pass share this single
+	// latch. While the episode is active the legacy drop-based opportunity is suppressed
+	// so a footprint drop - including the one the pass itself causes - cannot become a
+	// second ordinary pass. Only real new business (activity sequence change) or a
+	// non-zero count starts a new episode. Cooldown expiry, goroutine drift, crossing 23
+	// repeatedly, or screen state do not touch it.
+	//
+	// The fields are read and written under t.access from poll(); the activity function
+	// is an atomic read and is called before taking the lock.
+	zeroIdleActive       bool
+	zeroIdleConsumed     bool
+	zeroIdleSince        time.Time
+	zeroIdleActivitySeq  uint64
+	zeroIdleActivitySeen bool
+	trimMemory           func(context.Context)
+	// trimIdlePools is the automatic-idle L2 executor from the NetworkManager: a
+	// history-free owner walk that still serialises with ReleaseMemory and requests the
+	// deferred-expansion sweep at the walk boundary. It is installed only for the iOS
+	// NetworkExtension policy; other platforms keep the old TrimMemory path untouched.
+	trimIdlePools func(context.Context)
 	// trimCaches is the L1 executor: it drops expired cache entries and nothing that carries
 	// traffic, and returns how many entries it removed. Nil means the network manager has no
 	// cache-trimming capability, in which case the idle pass starts at L2. It is separate from
@@ -502,6 +545,12 @@ func newAdaptiveTimer(logger log.ContextLogger, network adapter.NetworkManager, 
 		recorder:    recorder,
 		pressure:    pressure,
 	}
+	// The activity sequence is an optional capability, like the cache releaser below: a
+	// manager that cannot answer it leaves the sustained-empty trigger out of the decision
+	// completely (unknown is not zero) instead of inferring continuity from sampled counts.
+	if activityCounter, isCounter := connections.(adapter.ConnectionActivityCounter); isCounter {
+		t.connectionActivity = activityCounter.ConnectionActivitySequence
+	}
 	// The cache layer is an optional capability: a manager that cannot answer it simply has no L1,
 	// and the idle pass starts at the pool layer. The assertion is done once here rather than on
 	// every release, which also means a fixture manager without the capability costs nothing.
@@ -511,8 +560,17 @@ func newAdaptiveTimer(logger log.ContextLogger, network adapter.NetworkManager, 
 				return cacheReleaser.TrimCaches(ctx)
 			}
 		}
+		if config.policyMode == policyModeNetworkExtension {
+			if poolReleaser, isReleaser := any(network).(adapter.IdlePoolReleaser); isReleaser {
+				t.trimIdlePools = poolReleaser.TrimIdlePools
+			}
+		}
 	}
-	if config.policyMode == policyModeMemoryLimit || config.policyMode == policyModeNetworkExtension {
+	if config.policyMode == policyModeNetworkExtension {
+		// The iOS NetworkExtension ladder is explicit (23/30/40): see policy.go. The generic
+		// memory_limit mode below keeps the legacy budget-derived formula unchanged.
+		t.limitThresholds = canonicalNetworkExtensionPolicy.thresholds()
+	} else if config.policyMode == policyModeMemoryLimit {
 		t.limitThresholds = computeLimitThresholds(config.memoryLimit, config.safetyMargin)
 	}
 	return t
@@ -671,6 +729,11 @@ func (t *adaptiveTimer) poll() {
 	if t.connections != nil {
 		connections = t.connections.Count()
 	}
+	zeroIdleEligible := t.policyMode == policyModeNetworkExtension && t.connections != nil && t.connectionActivity != nil
+	var activity uint64
+	if zeroIdleEligible {
+		activity = t.connectionActivity()
+	}
 
 	t.access.Lock()
 	if t.timer == nil || t.reclaimStopped {
@@ -757,6 +820,13 @@ func (t *adaptiveTimer) poll() {
 	// stop() had already published None; doing it here makes "the last published state of a stopped
 	// instance" a statement the lock guarantees rather than one the scheduler happens to preserve.
 	t.pressure.Store(uint32(state.memoryPressure()))
+	zeroDue := false
+	if zeroIdleEligible {
+		// Always advance the zero-episode latch, including on a poll whose pressure state is
+		// triggered: new business during a crisis still starts a fresh episode, and the crisis
+		// branch below intentionally does not consume the ordinary one-shot.
+		zeroDue = t.zeroIdleOpportunityLocked(sample, connections, activity)
+	}
 	if triggered {
 		t.submitCrisisLocked(sample, connections, rateTriggered)
 	} else {
@@ -768,9 +838,13 @@ func (t *adaptiveTimer) poll() {
 		opportunity := t.idleOpportunityLocked(sample, connections, goroutines)
 		if t.submitPostCloseLocked(sample, connections) {
 			opportunity = false
+			zeroDue = false
 		}
 		if opportunity {
 			t.submitIdleLocked(sample, connections)
+		} else if zeroDue && t.submitZeroIdleLocked(sample, connections) {
+			// The sustained-empty episode's one thorough ordinary pass was claimed. Nothing
+			// else may claim the same episode; consumed is set on the successful submission.
 		} else if !t.postCloseRequested && t.quietOpportunityLocked(sample, connections) {
 			t.submitQuietLocked(sample, connections)
 		}
@@ -1000,6 +1074,12 @@ func (t *adaptiveTimer) idleOpportunityLocked(sample memorySample, connections i
 	t.lastUsage = sample.usage
 
 	now := t.clockNow()
+	if t.policyMode == policyModeNetworkExtension && t.zeroIdleActive {
+		// The sustained-empty episode owns this sample. In particular, a footprint drop
+		// caused by the pass this episode already spent must never become a second
+		// "opportunity": the old drop path stays for non-zero samples only.
+		return false
+	}
 	if t.belowResume(sample) ||
 		now.Sub(t.lastRelease) < defaultReleaseInterval ||
 		now.Before(t.idleCooldownUntil) ||
@@ -1025,6 +1105,76 @@ func (t *adaptiveTimer) submitIdleLocked(sample memorySample, connections int) b
 	return true
 }
 
+// zeroIdleOpportunityLocked advances the sustained-empty episode latch and reports whether
+// the ONE thorough ordinary pass is due. Called only for the iPhone NetworkExtension mode
+// with BOTH a known connection count and a real activity-sequence capability.
+//
+// The sequence-change check is what covers a light session that opened and closed between
+// two polls: the count sampled at both ends is zero, but the activity changed, so the
+// previous episode ends and this sample starts a fresh one. A non-zero count is active
+// business and also closes the episode. Nothing else re-arms the latch: cooldown expiry,
+// goroutine noise, a footprint drop, threshold oscillation, or screen state.
+//
+// Until the delay has elapsed this returns false (the sample precedes the deadline). Once
+// it has elapsed, a below-resume or unmeasurable footprint keeps the episode unconsumed so
+// later existing polls may observe a crossing; no new timer or poll cadence is created.
+// The caller still has to win the single executor in submitZeroIdleLocked; only a
+// successful submission consumes the episode.
+func (t *adaptiveTimer) zeroIdleOpportunityLocked(sample memorySample, connections int, activity uint64) bool {
+	if t.policyMode != policyModeNetworkExtension || t.connectionActivity == nil {
+		return false
+	}
+	now := t.clockNow()
+	activityChanged := !t.zeroIdleActivitySeen || activity != t.zeroIdleActivitySeq
+	t.zeroIdleActivitySeq = activity
+	t.zeroIdleActivitySeen = true
+
+	if connections > 0 {
+		t.zeroIdleActive = false
+		t.zeroIdleConsumed = false
+		t.zeroIdleSince = time.Time{}
+		return false
+	}
+
+	if activityChanged || !t.zeroIdleActive {
+		t.zeroIdleActive = true
+		t.zeroIdleSince = now
+		t.zeroIdleConsumed = false
+	}
+	if t.zeroIdleConsumed {
+		return false
+	}
+	if now.Sub(t.zeroIdleSince) < defaultZeroIdleSustain {
+		return false
+	}
+	if sample.footprintUnavailable || sample.usage < t.limitThresholds.resume {
+		return false
+	}
+	return true
+}
+
+// submitZeroIdleLocked claims the sustained-empty episode's one ordinary pass. It uses
+// the SAME executor queue, priorities and lifecycle flags as every other idle pass; the
+// only difference is reclaimRequest.thorough. Successful submission consumes the episode
+// immediately, so a high-yield pass (which sets no low-yield cooldown) still cannot be
+// followed by a second ordinary pass.
+func (t *adaptiveTimer) submitZeroIdleLocked(sample memorySample, connections int) bool {
+	if t.reclaimStopped || t.idleInFlight || t.crisisInFlight || t.pressureInFlight ||
+		t.pendingReclaim != nil || t.inFlightReclaim != reclaimNone || t.zeroIdleConsumed {
+		return false
+	}
+	t.idleInFlight = true
+	t.zeroIdleConsumed = true
+	t.lastRelease = t.clockNow()
+	t.enqueueReclaimLocked(&reclaimRequest{
+		kind:        reclaimIdle,
+		sample:      sample,
+		connections: connections,
+		thorough:    true,
+	})
+	return true
+}
+
 // quietOpportunityLocked answers whether the quiet phase may run ONE runtime release now.
 //
 // # Why this exists at all
@@ -1046,6 +1196,11 @@ func (t *adaptiveTimer) submitIdleLocked(sample memorySample, connections int) b
 //     this becomes a collection every cooldown for a process that is simply idle all night.
 func (t *adaptiveTimer) quietOpportunityLocked(sample memorySample, connections int) bool {
 	if !t.belowResume(sample) || sample.footprintUnavailable {
+		return false
+	}
+	if t.policyMode == policyModeNetworkExtension && t.zeroIdleConsumed {
+		// The quiet runtime-only release and the sustained-empty thorough pass share the
+		// SAME one-shot per empty episode. Whichever claims the episode first spends it.
 		return false
 	}
 	if t.idleInFlight || t.pressureInFlight || t.crisisInFlight ||
@@ -1081,6 +1236,9 @@ func (t *adaptiveTimer) submitQuietLocked(sample memorySample, connections int) 
 		return false
 	}
 	t.idleInFlight = true
+	if t.policyMode == policyModeNetworkExtension && t.zeroIdleActive {
+		t.zeroIdleConsumed = true
+	}
 	t.lastRelease = t.clockNow()
 	t.quietReleaseAt = t.lastRelease
 	t.quietBaselineConnections = connections
@@ -1511,6 +1669,11 @@ func (t *adaptiveTimer) runReclaim(request *reclaimRequest) {
 // the pass. This is what makes "trim before GC" a decision instead of a fixed sequence: a cache
 // trim that returns a megabyte must not also cost a full GC and a round of handshakes. A later pass
 // starts again from L1, so the cheap layer is never skipped merely because it was insufficient once.
+//
+// request.thorough is the sustained-empty ONE-SHOT pass and deliberately changes the stop rule:
+// every holder class is asked even when a cheaper layer already reached the floor, and the runtime
+// layer is judged from the footprint read AFTER those holders released. That is the difference
+// between "the first layer that paid" and "all systems were given the chance to let go".
 func (t *adaptiveTimer) runIdleReclaim(request *reclaimRequest) {
 	t.releaseAccess.Lock()
 	defer t.releaseAccess.Unlock()
@@ -1550,10 +1713,13 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 		afterCache := t.readFootprint()
 		// droppedBytes reports zero for an unmeasured side, so a failed reading can never be
 		// mistaken for the floor being reached: the ladder continues to L2/L3 instead of ending on
-		// a gain nobody measured.
-		if gain := droppedBytes(before, afterCache); gain >= defaultIdleBenefitFloor {
-			t.finishLayeredReclaim(reclaimActionKindIdle, before, afterCache, layeredStage(layers, ""), cacheEntries)
-			return
+		// a gain nobody measured. The thorough pass never ends here: a cache trim that pays still
+		// leaves the idle pools to ask and the runtime decision is made after they answered.
+		if !request.thorough {
+			if gain := droppedBytes(before, afterCache); gain >= defaultIdleBenefitFloor {
+				t.finishLayeredReclaim(reclaimActionKindIdle, before, afterCache, layeredStage(layers, ""), cacheEntries)
+				return
+			}
 		}
 	}
 
@@ -1566,19 +1732,25 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 		return
 	}
 
-	// L2: idle pools. This is the pass that may cost a handshake, so it only runs when the cheap
-	// layer did not already reach the benefit floor.
+	// L2: idle pools. On the ordinary path this may cost a handshake, so it only runs when the
+	// cheap layer did not already reach the benefit floor. The thorough pass always asks it (and
+	// uses the history-free, walk-level-budget-capable executor when the manager provides one).
 	if t.trimMemory != nil {
 		t.trimMemory(ctx)
+		layers = append(layers, reclaimLayerPools)
+	} else if t.trimIdlePools != nil {
+		t.trimIdlePools(ctx)
 		layers = append(layers, reclaimLayerPools)
 	} else if t.network != nil {
 		t.network.TrimMemory(ctx)
 		layers = append(layers, reclaimLayerPools)
 	}
 	afterPools := t.readFootprint()
-	if gain := droppedBytes(before, afterPools); gain >= defaultIdleBenefitFloor {
-		t.finishLayeredReclaim(reclaimActionKindIdle, before, afterPools, layeredStage(layers, ""), cacheEntries)
-		return
+	if !request.thorough {
+		if gain := droppedBytes(before, afterPools); gain >= defaultIdleBenefitFloor {
+			t.finishLayeredReclaim(reclaimActionKindIdle, before, afterPools, layeredStage(layers, ""), cacheEntries)
+			return
+		}
 	}
 
 	// Same cancellation point before the most expensive action. A reset already queued behind this
@@ -1592,7 +1764,16 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 	// L3: the runtime. FreeOSMemory is a forced GC plus scavenge, and it is the most expensive
 	// action available short of a network reset. It must have a reason beyond "the first two layers
 	// were quiet": real pressure at/above armed, or idle Go pages the runtime itself reports.
-	if t.shouldFreeOSMemory(request.sample) {
+	//
+	// The thorough pass evaluates that reason from the fresh post-L2 footprint instead of the
+	// trigger-time sample: the holders have just released references, and whether there is now a
+	// reason to collect is a question about that state, not about what the process looked like
+	// before the walk.
+	gateSample := request.sample
+	if request.thorough {
+		gateSample = memorySample{usage: afterPools.bytes, footprintUnavailable: !afterPools.measured}
+	}
+	if t.shouldFreeOSMemory(gateSample) {
 		t.freeOSMemoryNow()
 		layers = append(layers, reclaimLayerRuntime)
 	}

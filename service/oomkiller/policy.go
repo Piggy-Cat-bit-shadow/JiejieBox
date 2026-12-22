@@ -59,6 +59,20 @@ const (
 	// for the before/after, which replaced an earlier measurement taken with a flawed
 	// gctrace parser.
 	DefaultAppleNetworkExtensionGCPercent = 100
+
+	// The iOS NetworkExtension footprint ladder (JJB-IOS-IDLE-01).
+	//
+	// These are deliberately NOT derived with computeLimitThresholds any more: the user
+	// chose an explicit 23 / 30 / 40 MiB ladder while keeping the 50 MiB budget and the
+	// 40 MiB Go soft limit. Before this, the whole ladder was budget - k*margin; that tied
+	// a footprint action threshold to the Go runtime limit and could not express the new
+	// ladder without moving GOMEMLIMIT too (it would have dropped 40 -> 30).
+	//
+	// The values remain an iOS NetworkExtension-only platform policy. A memory_limit
+	// profile keeps computeLimitThresholds unchanged.
+	networkExtensionResumeThreshold  = 23 * 1024 * 1024
+	networkExtensionArmedThreshold   = 30 * 1024 * 1024
+	networkExtensionTriggerThreshold = 40 * 1024 * 1024
 )
 
 // networkExtensionPolicy is the single source of truth for the iOS NetworkExtension
@@ -66,20 +80,20 @@ const (
 //
 // # Why a struct rather than loose constants
 //
-// These values are derived from each other and must stay consistent: the runtime limit is
-// the budget minus twice the margin, the footprint thresholds are the budget minus one,
-// two and four margins. When the runtime limit and the timer thresholds were computed
-// from different inputs - the canonical margin for one, a profile-supplied margin for the
-// other - the process was policed against two different notions of "safe", and a profile
-// could weaken one without the other.
+// The Go runtime soft limit is still derived from the budget and safety margin (the
+// budget less two margins = 40 MiB). The footprint ladder the timer enforces is an
+// explicit 23 / 30 / 40 MiB choice, not a formula: mixing the two again would move
+// GOMEMLIMIT whenever an operator-facing footprint line moves. GOGC percent, the
+// budget and the runtime limit stay canonical and unreachable from a profile.
 //
 // Everything that needs one of these numbers reads it from here, so a change to the
 // policy changes every consumer together or fails to compile.
 type networkExtensionPolicy struct {
 	// budget is the process footprint the policy aims to stay under.
 	budget uint64
-	// safetyMargin is the step size for the footprint thresholds and the amount held back
-	// from the budget when deriving the Go runtime soft limit.
+	// safetyMargin is the amount held back from the budget when deriving the Go runtime
+	// soft limit. It no longer derives the footprint ladder (see the explicit thresholds
+	// above).
 	safetyMargin uint64
 	// minInterval and maxInterval bound the adaptive sampling period.
 	minInterval time.Duration
@@ -102,16 +116,24 @@ var canonicalNetworkExtensionPolicy = networkExtensionPolicy{
 // memoryLimit is the budget the policy polices against.
 func (p networkExtensionPolicy) memoryLimit() uint64 { return p.budget }
 
-// thresholds are the footprint thresholds, derived from the budget and margin.
+// thresholds are the explicit iOS NetworkExtension footprint ladder.
 func (p networkExtensionPolicy) thresholds() pressureThresholds {
-	return computeLimitThresholds(p.budget, p.safetyMargin)
+	return pressureThresholds{
+		trigger: networkExtensionTriggerThreshold,
+		armed:   networkExtensionArmedThreshold,
+		resume:  networkExtensionResumeThreshold,
+	}
 }
 
 // runtimeMemoryLimit is the Go runtime soft limit for this policy.
 //
-// It is the armed threshold - the budget less two margins - which is the same derivation
-// RuntimeMemoryLimit performs, so the two cannot drift.
-func (p networkExtensionPolicy) runtimeMemoryLimit() uint64 { return p.thresholds().armed }
+// It intentionally stays the budget less two margins (40 MiB) and is NOT the armed
+// footprint line (30 MiB): the footprint ladder moved for idle evaluation, the Go
+// runtime pacing was not part of that decision. Read it through the same
+// computeLimitThresholds derivation RuntimeMemoryLimit uses.
+func (p networkExtensionPolicy) runtimeMemoryLimit() uint64 {
+	return computeLimitThresholds(p.budget, p.safetyMargin).armed
+}
 
 type policyMode uint8
 

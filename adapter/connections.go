@@ -40,3 +40,23 @@ type ConnectionHistoryReleaser interface {
 	// TrimConnectionHistory drops the retained closed-connection window.
 	TrimConnectionHistory()
 }
+
+// ConnectionActivityCounter is the optional capability a ConnectionManager implements
+// when it can report new inbound business without waiting for a sample.
+//
+// # Why an optional capability and not a ConnectionManager method
+//
+// Count() is an instantaneous number, so a light session that opens and closes between
+// two timer samples is invisible to it. The sustained-empty idle trigger must not treat
+// that as the same empty episode (and must not consume its one-shot latch for traffic
+// that has really come back). A sequence is the smallest thing that answers "did any
+// new business arrive since the last sample" without coupling the timer to a concrete
+// manager. Test doubles and alternative managers that cannot answer stay unknown: they
+// leave the trigger out of the decision instead of guessing.
+//
+// It is an activity signal, not a connection count or a traffic counter. The value only
+// has to strictly change for a new inbound stream or packet flow; consumers compare it
+// for change and must not derive a rate from it.
+type ConnectionActivityCounter interface {
+	ConnectionActivitySequence() uint64
+}

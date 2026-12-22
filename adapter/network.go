@@ -86,6 +86,23 @@ type CacheMemoryReleaser interface {
 	TrimCaches(ctx context.Context) int
 }
 
+// IdlePoolReleaser is the automatic-idle L2 capability: release what the reusable
+// holders can drop without their active traffic, WITHOUT clearing connection history.
+//
+// It is deliberately separate from NetworkManager.TrimMemory. That existing method is the
+// broader memory pass and, in this tree, also trims the connection-history window before
+// closing idle pools. An automatic idle walk must not do that: history is a user-visible
+// record, not a cache. It must also serialise against ReleaseMemory with the manager's own
+// memory-reclaim lock, and ask the deferred-expansion policy for one walk-level sweep after
+// the traversal (so a pure-endpoint configuration is covered as well as a lazy outbound).
+//
+// As an optional capability, test doubles and non-route managers that cannot satisfy these
+// contracts simply do not claim it; the idle path then uses its old hook instead of
+// guessing.
+type IdlePoolReleaser interface {
+	TrimIdlePools(ctx context.Context)
+}
+
 // NetworkResetCounter is implemented by a network manager that can report how many network resets
 // have run.
 //
