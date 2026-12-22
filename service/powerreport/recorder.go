@@ -553,6 +553,12 @@ func (r *Recorder) recordCloseAllEvent(eventType string, operationID string, con
 // operationID is non-empty only when a control-plane operation asked for the pass; a merged
 // request set carries the last click's identity, so it is "one of the operations that asked".
 func (r *Recorder) RecordReclaim(kind string, stage string, at time.Time, beforeBytes uint64, afterBytes uint64, gainBytes uint64, lowYield bool, cooldownUntil time.Time, operationID string) {
+	r.RecordReclaimWithIdentity(kind, stage, at, beforeBytes, afterBytes, gainBytes, lowYield, cooldownUntil, operationID, "", "")
+}
+
+// RecordReclaimWithIdentity is the additive form used by the memory-director flow retirement.
+// actionID/source are optional; when empty the event is byte-for-byte the old reclaim shape.
+func (r *Recorder) RecordReclaimWithIdentity(kind string, stage string, at time.Time, beforeBytes uint64, afterBytes uint64, gainBytes uint64, lowYield bool, cooldownUntil time.Time, operationID string, actionID string, source string) {
 	r.access.Lock()
 	if !r.started || r.closed {
 		r.access.Unlock()
@@ -562,6 +568,8 @@ func (r *Recorder) RecordReclaim(kind string, stage string, at time.Time, before
 	event.Kind = kind
 	event.Stage = stage
 	event.OperationID = operationID
+	event.ActionID = actionID
+	event.Source = source
 	event.BeforeBytes = beforeBytes
 	event.AfterBytes = afterBytes
 	event.GainBytes = gainBytes

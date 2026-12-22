@@ -65,3 +65,11 @@ func (m *Manager) RecordReclaim(kind string, stage string, at time.Time, beforeB
 		recorder.RecordReclaim(kind, stage, at, beforeBytes, afterBytes, gainBytes, lowYield, cooldownUntil, operationID)
 	}
 }
+
+// RecordReclaimWithIdentity forwards the additive memory-director identity form to the active
+// recorder. The old RecordReclaim path above is unchanged.
+func (m *Manager) RecordReclaimWithIdentity(kind string, stage string, at time.Time, beforeBytes uint64, afterBytes uint64, gainBytes uint64, lowYield bool, cooldownUntil time.Time, operationID string, actionID string, source string) {
+	if recorder := m.Recorder(); recorder != nil {
+		recorder.RecordReclaimWithIdentity(kind, stage, at, beforeBytes, afterBytes, gainBytes, lowYield, cooldownUntil, operationID, actionID, source)
+	}
+}

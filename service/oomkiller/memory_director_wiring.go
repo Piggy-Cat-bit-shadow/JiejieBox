@@ -235,9 +235,11 @@ func memoryDirectorDNSReceipt(action MemoryDirectorAction, policyGeneration, net
 // memoryDirectorFlowRetireReceipt maps one owner-lock FlowRetireReceipt onto the planner's
 // receipt. Only Accepted is Executed; a stale/not-idle/not-permitted answer is a non-executed
 // outcome and never credited. The flow has been detached (ObjectRetired) but the owner's
-// CopyOwners completion and page return are not claimed: ActualReleasedBytes stays zero and
-// PagesReturnedKnown stays false. If copy owners are still returning the planner waits for a
-// release-pending settlement window; otherwise it waits for the pages-pending window.
+// CopyOwners completion and page return are not claimed here: ActualReleasedBytes stays zero and
+// PagesReturnedKnown stays false. This immediate receipt only tells the planner the owner returned;
+// the real copy-owner batch + DisposalDone completion is independently tracked in
+// memoryDirectorFlowReturns (completion/timeout/late timestamps, retest and next decision) and
+// gates the next offered candidate until it is terminal.
 func memoryDirectorFlowRetireReceipt(action MemoryDirectorAction, result adapter.FlowRetireReceipt) MemoryDirectorReceipt {
 	receipt := MemoryDirectorReceipt{
 		ActionID:       action.ActionID,
@@ -324,6 +326,7 @@ func (t *adaptiveTimer) runDirectorFlowRetire(request *reclaimRequest) {
 	result := t.memoryDirectorFlowRetirePermit(flowID, generation, permit)
 	receipt := memoryDirectorFlowRetireReceipt(action, result)
 	now := t.clockNow()
+	watchFlowReturn := false
 	outcome := MemoryDirectorOutcomeNotExecuted
 	if receipt.Executed {
 		if receipt.WaitKind == MemoryDirectorWaitReleasePending {
@@ -334,6 +337,9 @@ func (t *adaptiveTimer) runDirectorFlowRetire(request *reclaimRequest) {
 	}
 	t.access.Lock()
 	t.memoryDirectorReceipts = append(t.memoryDirectorReceipts, receipt)
+	if result.Status == adapter.FlowRetireAccepted {
+		watchFlowReturn = t.memoryDirectorAddFlowReturnLocked(action, permit, result, now)
+	}
 	t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
 		At:          now,
 		Event:       "completed",
@@ -351,6 +357,9 @@ func (t *adaptiveTimer) runDirectorFlowRetire(request *reclaimRequest) {
 		t.timer.Reset(t.minInterval)
 	}
 	t.access.Unlock()
+	if watchFlowReturn {
+		go t.memoryDirectorWatchFlowReturn(action.ActionID)
+	}
 }
 
 func reclaimKindName(kind reclaimKind) string {
@@ -411,6 +420,14 @@ type memoryDirectorReport struct {
 	LastDecision        MemoryDirectorDecision   `json:"lastDecision"`
 	Decisions           []MemoryDirectorDecision `json:"decisions"`
 	Events              []memoryDirectorEvent    `json:"events"`
+	// FlowReturns is the real completion ledger for accepted FlowRetireWithPermit receipts:
+	// copy-owner batch + disposal handle, their completion/timeout/late timestamps, the
+	// footprint retest after that terminal return and the decision that followed it.
+	FlowReturns []memoryDirectorFlowReturn `json:"flowReturns,omitempty"`
+	// MissingReceipts makes absent evidence explicit instead of leaving it to an inference from
+	// the absence of a field: an action that started without a terminal owner receipt, and a
+	// flow return whose copy-owners/disposal handles have not completed (or timed out).
+	MissingReceipts []memoryDirectorMissingReceipt `json:"missingReceipts,omitempty"`
 	// ApplePolicy is the actual optional Swift PacketFlow gate receipt stream state. Additive;
 	// nil when no such holder is configured for this timer instance.
 	ApplePolicy *memoryDirectorApplePolicyReport `json:"applePolicy,omitempty"`
@@ -506,6 +523,8 @@ func (t *adaptiveTimer) memoryDirectorMetadata() any {
 		index := (t.memoryDirectorEventNext - events + i + memoryDirectorEventHistorySize) % memoryDirectorEventHistorySize
 		report.Events = append(report.Events, t.memoryDirectorEvents[index])
 	}
+	report.FlowReturns = t.memoryDirectorFlowReturnSnapshotsLocked()
+	report.MissingReceipts = t.memoryDirectorMissingReceiptsLocked()
 	return report
 }
 
@@ -688,6 +707,8 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsLocked(sample memorySample, c
 func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySample, connections int, state pressureState, triggered bool, stats adapter.MemoryCacheStats, flows []adapter.FlowObservation, flowSummary adapter.FlowReclaimSummary, tunObservation adapter.TUNMemoryObservation) MemoryDirectorDecision {
 	now := t.clockNow()
 	t.memoryDirectorEnsureInstanceLocked()
+	t.memoryDirectorRefreshFlowReturnsLocked(now)
+	flowReturnPending := t.memoryDirectorPendingFlowReturnLocked()
 	if !t.memoryDirectorHaveDNSGeneration || stats.PolicyGeneration != t.memoryDirectorDNSPolicyGeneration || stats.NetworkGeneration != t.memoryDirectorDNSNetworkGeneration {
 		t.memoryDirectorDNSGeneration++
 		t.memoryDirectorHaveDNSGeneration = true
@@ -732,7 +753,7 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 		LifecycleGeneration: t.memoryDirectorLifecycleGeneration,
 	}
 	var candidates []MemoryDirectorCandidate
-	if known && t.memoryDirectorCanOfferLocked(state, triggered, now) {
+	if known && flowReturnPending == nil && t.memoryDirectorCanOfferLocked(state, triggered, now) {
 		if candidate, ok := memoryDirectorDNSCacheCandidate(stats, footprint, t.limitThresholds.trigger, t.memoryDirectorDNSGeneration); ok {
 			candidates = append(candidates, candidate)
 		}
@@ -760,7 +781,17 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 		// will apply them. An accepted Next always assigns sequence >= 1 before touching receipts.
 		t.memoryDirectorReceipts = receipts
 	}
+	if flowReturnPending != nil && decision.Kind == MemoryDirectorDecisionStop {
+		decision.Kind = MemoryDirectorDecisionWait
+		decision.Reason = fmt.Sprintf("flow return pending action=%s: copyOwners=%d/%d disposalDone=%t; wait until %s",
+			flowReturnPending.ActionID, flowReturnPending.CopyOwnersRemaining, flowReturnPending.CopyOwnersTotal,
+			flowReturnPending.DisposalDone, flowReturnPending.Deadline.UTC().Format(time.RFC3339Nano))
+		decision.DeadlineSignal = MemoryDirectorSignalFlowReturn
+		decision.WaitUntil = flowReturnPending.Deadline
+		decision.ActionID = flowReturnPending.ActionID
+	}
 	t.memoryDirectorRecordDecisionLocked(decision)
+	t.memoryDirectorLinkFlowReturnsLocked(obs, decision)
 	// Build/refresh/revoke the single-flow permit to match the planner's pending action BEFORE a
 	// newly selected request is enqueued. A revocation or re-grant therefore always has a new
 	// PermissionVersion, and a request carries the exact permit that was published for it.

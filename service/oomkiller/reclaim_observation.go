@@ -85,6 +85,12 @@ type reclaimActionRecord struct {
 	// empty when this record did not run a forced GC (including a pressure callback that the
 	// no-yield gate turned into cache-only work).
 	GC string `json:"gc,omitempty"`
+	// ActionID and Source are additive identity fields for a memory-director action. The older
+	// executor paths leave them empty and keep the exact old record shape; a director flow
+	// retirement sets them so the legacy powerreport reclaim event can be joined to the
+	// memoryDirector decision, receipt, return ledger and footprint retest by ActionID.
+	ActionID string `json:"actionId,omitempty"`
+	Source   string `json:"source,omitempty"`
 }
 
 // reclaimObserver aggregates what the reclaim executor actually did, for one process.
@@ -109,6 +115,13 @@ type reclaimActionRecord struct {
 // sink's to report in its own record.
 type ReclaimEventSink interface {
 	RecordReclaim(kind string, stage string, at time.Time, beforeBytes uint64, afterBytes uint64, gainBytes uint64, lowYield bool, cooldownUntil time.Time, operationID string)
+}
+
+// ReclaimEventIdentitySink is the optional additive extension used when a reclaim action has a
+// memory-director ActionID and source. Existing sinks keep implementing only ReclaimEventSink;
+// the observer falls back to RecordReclaim for them, so the old interface/shape is unchanged.
+type ReclaimEventIdentitySink interface {
+	RecordReclaimWithIdentity(kind string, stage string, at time.Time, beforeBytes uint64, afterBytes uint64, gainBytes uint64, lowYield bool, cooldownUntil time.Time, operationID string, actionID string, source string)
 }
 
 type reclaimObserver struct {
@@ -198,7 +211,34 @@ func (o *reclaimObserver) record(action reclaimActionRecord) {
 	sink := o.sink
 	o.access.Unlock()
 	if sink != nil {
+		forwardReclaimAction(sink, action)
+	}
+}
+
+func forwardReclaimAction(sink ReclaimEventSink, action reclaimActionRecord) {
+	if sink == nil {
+		return
+	}
+	if identitySink, ok := sink.(ReclaimEventIdentitySink); ok {
+		identitySink.RecordReclaimWithIdentity(action.Kind, action.Stage, action.At, action.BeforeBytes, action.AfterBytes, action.GainBytes, action.LowYield, action.CooldownUntil, action.OperationID, action.ActionID, action.Source)
+	} else {
 		sink.RecordReclaim(action.Kind, action.Stage, action.At, action.BeforeBytes, action.AfterBytes, action.GainBytes, action.LowYield, action.CooldownUntil, action.OperationID)
+	}
+}
+
+// forwardIdentity forwards an additive memory-director reclaim identity event to the sink without
+// putting it into the legacy executor aggregate (Actions/Idle/Pressure/Crisis and the residual
+// post-close derivation). That keeps the old record shape/counters unchanged while the old
+// powerreport event chain gains the shared ActionID/source.
+func (o *reclaimObserver) forwardIdentity(action reclaimActionRecord) {
+	if o == nil {
+		return
+	}
+	o.access.Lock()
+	sink := o.sink
+	o.access.Unlock()
+	if sink != nil {
+		forwardReclaimAction(sink, action)
 	}
 }
 
@@ -271,6 +311,12 @@ func (o *reclaimObserver) metadata(now time.Time) any {
 		}
 		if action.GC != "" {
 			entry["gc"] = action.GC
+		}
+		if action.ActionID != "" {
+			entry["actionId"] = action.ActionID
+		}
+		if action.Source != "" {
+			entry["source"] = action.Source
 		}
 		recent = append(recent, entry)
 	}

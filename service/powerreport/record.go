@@ -178,6 +178,10 @@ type eventRecord struct {
 	EventID uint64 `json:"eventId,omitempty"`
 	// OperationID ties the three close-all events (request, traversal end, reclaim) together.
 	OperationID string `json:"operationId,omitempty"`
+	// ActionID/Source are additive memory-director identity fields on a reclaim event. Ordinary
+	// reclaim events leave them empty, preserving the old event shape.
+	ActionID string `json:"actionId,omitempty"`
+	Source   string `json:"source,omitempty"`
 	// Kind and Stage are the reclaim executor's own vocabulary; see reclaimActionRecord.
 	Kind  string `json:"kind,omitempty"`
 	Stage string `json:"stage,omitempty"`

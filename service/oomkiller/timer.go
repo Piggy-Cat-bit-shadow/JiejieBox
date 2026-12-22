@@ -719,6 +719,13 @@ type adaptiveTimer struct {
 	memoryDirectorEvents               [memoryDirectorEventHistorySize]memoryDirectorEvent
 	memoryDirectorEventNext            int
 	memoryDirectorEventCount           uint64
+	// memoryDirectorFlowReturns tracks the real copy-owner batch and disposal handle returned by
+	// an accepted FlowRetireWithPermit. Its terminal completion/timeout is tied to the same
+	// ActionID as the planner receipt and the legacy powerreport reclaim event.
+	memoryDirectorFlowReturns []*memoryDirectorFlowReturn
+	// memoryDirectorPendingReclaimRecords are flow-return terminal records waiting to be handed
+	// to the legacy reclaim observer after t.access is released by poll.
+	memoryDirectorPendingReclaimRecords []reclaimActionRecord
 	// memoryDirectorBeforeEffectHook, when set by a test, runs in runDirectorReclaim after
 	// the selected action passed its preliminary checks and the owner call is next. It is
 	// read under t.access with the other decision state; nil in production.
@@ -1273,9 +1280,14 @@ func (t *adaptiveTimer) poll() {
 		t.memoryDirectorTUNRevokePermit()
 	}
 	applePolicyDispatch := t.memoryDirectorApplePolicyPrepareLocked(state)
+	directorReclaimRecords := t.memoryDirectorPendingReclaimRecords
+	t.memoryDirectorPendingReclaimRecords = nil
 	t.access.Unlock()
 	defer t.pressureCallbacks.Done()
 	t.deliverMemoryDirectorTUNCancel()
+	for _, record := range directorReclaimRecords {
+		t.reclaim.forwardIdentity(record)
+	}
 	t.deliverMemoryDirectorApplePolicy(applePolicyDispatch)
 	if permitToPublish {
 		// Notification outside t.access only: the authoritative DNS gate write/revoke already
