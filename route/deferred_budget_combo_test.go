@@ -23,8 +23,10 @@ import (
 type deferredBudgetEndpoint struct {
 	adapter.Endpoint // only the identity surface is used; the embedded dialer is never called
 	tag              string
+	expanded         atomic.Bool
 	observations     atomic.Int32
 	evictions        atomic.Int32
+	onObserve        func()
 }
 
 func (e *deferredBudgetEndpoint) Type() string           { return "deferred-budget-endpoint" }
@@ -34,14 +36,24 @@ func (e *deferredBudgetEndpoint) Dependencies() []string { return nil }
 
 func (e *deferredBudgetEndpoint) ExpansionObservation() adapteroutbound.ExpansionObservation {
 	e.observations.Add(1)
+	if e.onObserve != nil {
+		e.onObserve()
+	}
 	return adapteroutbound.ExpansionObservation{
-		Expanded:       e.evictions.Load() == 0,
+		Expanded:       e.expanded.Load(),
 		EstimatedBytes: 1024,
 	}
 }
 
 func (e *deferredBudgetEndpoint) Evict() bool {
-	return e.evictions.Add(1) == 1
+	if !e.expanded.Load() {
+		return false
+	}
+	if e.evictions.Add(1) != 1 {
+		return false
+	}
+	e.expanded.Store(false)
+	return true
 }
 
 var _ adapteroutbound.DeferredExpansion = (*deferredBudgetEndpoint)(nil)
@@ -64,6 +76,8 @@ func newRealDeferredBudget(t *testing.T, endpoints []adapter.Endpoint) (*adapter
 func TestTrimIdlePoolsReachesRealDeferredBudgetForPureEndpoints(t *testing.T) {
 	first := &deferredBudgetEndpoint{tag: "endpoint-a"}
 	second := &deferredBudgetEndpoint{tag: "endpoint-b"}
+	first.expanded.Store(true)
+	second.expanded.Store(true)
 	manager, ctx := newRealDeferredBudget(t, []adapter.Endpoint{first, second})
 	policy := adapteroutbound.DefaultDeferredReclaimPolicy()
 	policy.MaxExpanded = 1
@@ -146,4 +160,48 @@ func TestTrimIdlePoolsAbsorbsLazyIdleWalkNotificationsIntoOneSweep(t *testing.T)
 	// A second completed walk inside MinInterval is still debounced by time.
 	network.TrimIdlePools(context.Background())
 	require.Never(t, func() bool { return sweeps.Load() > 1 }, 100*time.Millisecond, time.Millisecond)
+}
+
+// A heavy endpoint can become Expanded without NoteExpansionPublished (its transport
+// resumes / publishes; only LazyOutbound reports demand). An IdleWalk at a real walk
+// boundary arriving while a sweep is in flight must therefore still set the one coalesced
+// rerun: the in-flight snapshot may have missed the expansion.
+func TestTrimIdlePoolsDuringInFlightSweepRerunsForEndpointExpansion(t *testing.T) {
+	first := &deferredBudgetEndpoint{tag: "endpoint-first"}
+	second := &deferredBudgetEndpoint{tag: "endpoint-second"}
+	second.expanded.Store(true)
+	manager, ctx := newRealDeferredBudget(t, []adapter.Endpoint{first, second})
+	policy := adapteroutbound.DefaultDeferredReclaimPolicy()
+	policy.MaxExpanded = 1
+	policy.MaxBytes = 0
+	policy.MaxExpandedPerUnit = nil
+	policy.MaxEvictionsPerSweep = 8
+	policy.MinInterval = time.Second
+	manager.SetDeferredReclaimPolicy(policy)
+
+	firstObserved := make(chan struct{})
+	releaseSecond := make(chan struct{})
+	var firstOnce, secondOnce sync.Once
+	first.onObserve = func() { firstOnce.Do(func() { close(firstObserved) }) }
+	second.onObserve = func() { secondOnce.Do(func() { <-releaseSecond }) }
+	network := &NetworkManager{
+		router:   &deferredWalkRouter{onTrim: func() {}},
+		outbound: manager,
+		ctx:      ctx,
+	}
+
+	// First sweep snapshots first=false, second=true; count is exactly at MaxExpanded.
+	manager.RequestDeferredReclaim(ctx, adapteroutbound.ReclaimCauseIdleWalk)
+	<-firstObserved
+	first.expanded.Store(true) // expands after that object's snapshot observation
+	// A real network walk arrives while the first sweep is parked before finishing.
+	network.TrimIdlePools(context.Background())
+	close(releaseSecond)
+
+	require.Eventually(t, func() bool {
+		return first.evictions.Load()+second.evictions.Load() > 0
+	}, 5*time.Second, time.Millisecond,
+		"the IdleWalk boundary during the in-flight sweep must schedule the coalesced rerun that sees the expanded endpoint")
+	require.Greater(t, first.observations.Load(), int32(1),
+		"the follow-up sweep must observe the endpoint that expanded after the first snapshot")
 }

@@ -326,6 +326,15 @@ type deferredReclaimState struct {
 	// the window without allowing more than one sweep in flight.
 	rerun      bool
 	rerunCause ReclaimCause
+	// idleWalkBatches counts the NetworkManager walk bodies currently open. Inside one
+	// body every lazy owner may send NotifyIdleWalk and the boundary then sends one
+	// common request. Those per-object calls are fan-out of the SAME walk and are
+	// dropped here; the boundary request after EndIdleWalk is the one trigger. Other
+	// causes are never batched. A boundary request that finds a sweep in flight still
+	// takes the normal rerun path below, which is what catches a heavy endpoint that
+	// became Expanded after the in-flight sweep's snapshot (heavy endpoints do not
+	// call NoteExpansionPublished).
+	idleWalkBatches int
 	// pending is the number of expansions the objects have reported and not yet reported releasing.
 	// It is a TRIGGER only - the sweep counts the published objects itself - but it is kept exact by
 	// construction (one increment per publish, one decrement per release), so the demand trigger fires
@@ -530,12 +539,40 @@ func (m *Manager) NoteExpansionReleased() {
 // a node published after that snapshot is invisible to it and would otherwise leave the namespace
 // above its budget until some unrelated event walked again.
 //
-// IDLE-WALK requests that arrive while a sweep is already running are absorbed by that sweep and do
-// not set the follow-up bit. A walk reaches every idle deferred object (each calls NotifyIdleWalk)
-// and the timer/Box also sends one request at the common walk boundary: without this rule one walk
-// could turn the same periodic event into an extra sweep, and the extra round would skip the
-// MinInterval check. The request is a periodic, idempotent "walk happened" hint, not evidence of a
-// publication that missed the snapshot; a later walk is still subject to MinInterval below.
+// IDLE-WALK fan-out inside one managed walk is collapsed by BeginIdleWalk/EndIdleWalk below: the
+// per-object NotifyIdleWalk calls that the walk reaches are dropped while its body is open, and the
+// single request the walk boundary sends after EndIdleWalk is the trigger. A boundary request that
+// arrives while a sweep is already in flight still takes the normal rerun path (like a demand or
+// explicit request): a heavy endpoint can become Expanded after that sweep's snapshot and does not
+// call NoteExpansionPublished, so dropping its walk's boundary request would leave it over budget
+// until a later walk clears MinInterval. The two mechanisms are different: batching removes
+// same-walk duplicate calls, rerun preserves coverage for changes the snapshot could not see.
+//
+// BeginIdleWalk and EndIdleWalk are exported for the route package's walk boundary. They are only
+// markers around an existing walk, do not sweep, start no goroutine and do nothing when the manager
+// is nil. Nested opens are counted, and EndIdleWalk never lets the count go negative.
+func (m *Manager) BeginIdleWalk() {
+	if m == nil {
+		return
+	}
+	state := &m.deferredReclaim
+	state.access.Lock()
+	state.idleWalkBatches++
+	state.access.Unlock()
+}
+
+func (m *Manager) EndIdleWalk() {
+	if m == nil {
+		return
+	}
+	state := &m.deferredReclaim
+	state.access.Lock()
+	if state.idleWalkBatches > 0 {
+		state.idleWalkBatches--
+	}
+	state.access.Unlock()
+}
+
 func (m *Manager) RequestDeferredReclaim(ctx context.Context, cause ReclaimCause) {
 	if m == nil {
 		return
@@ -546,11 +583,16 @@ func (m *Manager) RequestDeferredReclaim(ctx context.Context, cause ReclaimCause
 		state.access.Unlock()
 		return
 	}
+	if cause == ReclaimCauseIdleWalk && state.idleWalkBatches > 0 {
+		// A per-object report from the walk whose body is open. The walk boundary sends
+		// the one request after EndIdleWalk; individual notifications must not each start
+		// or follow-up a sweep (and in particular must not bypass MinInterval).
+		state.access.Unlock()
+		return
+	}
 	if state.sweeping {
-		if cause != ReclaimCauseIdleWalk {
-			state.rerun = true
-			state.rerunCause = cause
-		}
+		state.rerun = true
+		state.rerunCause = cause
 		state.access.Unlock()
 		return
 	}

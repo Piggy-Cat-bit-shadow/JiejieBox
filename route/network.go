@@ -2074,6 +2074,26 @@ func (r *NetworkManager) TrimCaches(ctx context.Context) int {
 // LazyOutbound's NotifyIdleWalk only covers lazy outbounds, and a configuration whose
 // only heavy resident is an endpoint otherwise never asks.
 func (r *NetworkManager) TrimIdlePools(_ context.Context) {
+	r.trimIdlePoolsDuringWalk()
+	r.requestDeferredReclaimAfterIdleWalk()
+}
+
+// idleWalkBatcher is optionally implemented by the deferred-expansion owner. A route
+// walk reaches every idle lazy owner (each calls NotifyIdleWalk) and then this boundary
+// sends one common request. Batching suppresses the per-object fan-out in the owner so
+// one walk is one request; the common request below remains outside the batch so it can
+// still coalesce with an in-flight sweep's rerun when a heavy endpoint changed after its
+// snapshot.
+type idleWalkBatcher interface {
+	BeginIdleWalk()
+	EndIdleWalk()
+}
+
+func (r *NetworkManager) trimIdlePoolsDuringWalk() {
+	if batcher, ok := r.outbound.(idleWalkBatcher); ok {
+		batcher.BeginIdleWalk()
+		defer batcher.EndIdleWalk()
+	}
 	r.memoryReclaimAccess.Lock()
 	if r.router != nil {
 		if trimmer, isTrimmer := r.router.(interface{ TrimIdlePools() }); isTrimmer {
@@ -2089,7 +2109,6 @@ func (r *NetworkManager) TrimIdlePools(_ context.Context) {
 		r.trimIdleOwners()
 	}
 	r.memoryReclaimAccess.Unlock()
-	r.requestDeferredReclaimAfterIdleWalk()
 }
 
 // requestDeferredReclaimAfterIdleWalk asks the deferred-expansion budget for one sweep
