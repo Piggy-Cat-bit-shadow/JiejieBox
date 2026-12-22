@@ -46,6 +46,11 @@ type memoryDirectorApplePolicyDesired struct {
 type memoryDirectorApplePolicyDispatch struct {
 	Link    adapter.PacketFlowMemoryControl
 	Request adapter.PacketFlowMemoryPolicyRequest
+	// InstanceID and LifecycleGeneration bind the dispatch to the timer/Service instance that
+	// issued it. A receipt arriving after a reload/retire or from an older generation cannot
+	// update the new instance's adjudication state.
+	InstanceID          uint64
+	LifecycleGeneration uint64
 }
 
 type memoryDirectorApplePolicyOutcomeReport struct {
@@ -60,16 +65,18 @@ type memoryDirectorApplePolicyOutcomeReport struct {
 }
 
 type memoryDirectorApplePolicyReport struct {
-	Enabled           bool                                    `json:"enabled"`
-	Generation        uint64                                  `json:"generation,omitempty"`
-	Version           uint64                                  `json:"version,omitempty"`
-	DeliveredVersion  uint64                                  `json:"deliveredVersion,omitempty"`
-	FreezeReads       bool                                    `json:"freezeReads"`
-	MaxPendingPackets int                                     `json:"maxPendingPackets,omitempty"`
-	MaxPendingBytes   int                                     `json:"maxPendingBytes,omitempty"`
-	Retired           bool                                    `json:"retired,omitempty"`
-	LastOperation     string                                  `json:"lastOperation,omitempty"`
-	LastOutcome       *memoryDirectorApplePolicyOutcomeReport `json:"lastOutcome,omitempty"`
+	Enabled             bool                                    `json:"enabled"`
+	InstanceID          uint64                                  `json:"instanceId,omitempty"`
+	LifecycleGeneration uint64                                  `json:"lifecycleGeneration,omitempty"`
+	Generation          uint64                                  `json:"generation,omitempty"`
+	Version             uint64                                  `json:"version,omitempty"`
+	DeliveredVersion    uint64                                  `json:"deliveredVersion,omitempty"`
+	FreezeReads         bool                                    `json:"freezeReads"`
+	MaxPendingPackets   int                                     `json:"maxPendingPackets,omitempty"`
+	MaxPendingBytes     int                                     `json:"maxPendingBytes,omitempty"`
+	Retired             bool                                    `json:"retired,omitempty"`
+	LastOperation       string                                  `json:"lastOperation,omitempty"`
+	LastOutcome         *memoryDirectorApplePolicyOutcomeReport `json:"lastOutcome,omitempty"`
 }
 
 func memoryDirectorApplePolicyForState(state pressureState) memoryDirectorApplePolicyDesired {
@@ -102,6 +109,7 @@ func (t *adaptiveTimer) configureMemoryDirectorApplePolicy(link adapter.PacketFl
 	if t.memoryDirectorApplePolicyGeneration != 0 {
 		return
 	}
+	t.memoryDirectorEnsureInstanceLocked()
 	t.memoryDirectorApplePolicyLink = link
 	t.memoryDirectorApplePolicyGeneration = memoryDirectorApplePolicyGenerationSequence.Add(1)
 }
@@ -138,7 +146,12 @@ func (t *adaptiveTimer) memoryDirectorApplePolicyPrepareLocked(state pressureSta
 		MaxPendingPackets: desired.MaxPendingPackets,
 		MaxPendingBytes:   desired.MaxPendingBytes,
 	}
-	return &memoryDirectorApplePolicyDispatch{Link: t.memoryDirectorApplePolicyLink, Request: request}
+	return &memoryDirectorApplePolicyDispatch{
+		Link:                t.memoryDirectorApplePolicyLink,
+		Request:             request,
+		InstanceID:          t.memoryDirectorInstanceID,
+		LifecycleGeneration: t.memoryDirectorLifecycleGeneration,
+	}
 }
 
 // deliverMemoryDirectorApplePolicy is called after t.access is released and before the accepted
@@ -148,17 +161,69 @@ func (t *adaptiveTimer) deliverMemoryDirectorApplePolicy(dispatch *memoryDirecto
 	if dispatch == nil || dispatch.Link == nil {
 		return
 	}
+	// An old-instance/old-generation dispatch must not even start its owner call through a
+	// newer timer, and a dispatch already superseded by a newer issued version must not send
+	// an older desired policy to the receiver.
+	t.access.Lock()
+	if !t.memoryDirectorApplePolicyDispatchCurrentLocked(dispatch) ||
+		dispatch.Request.Version != t.memoryDirectorApplePolicyVersion {
+		t.access.Unlock()
+		return
+	}
+	t.access.Unlock()
 	outcome := dispatch.Link.ApplyPacketFlowMemoryPolicy(dispatch.Request)
 	t.access.Lock()
+	defer t.access.Unlock()
+	if !t.memoryDirectorApplePolicyDispatchCurrentLocked(dispatch) {
+		return
+	}
+	// Only the currently issued request version can adjudicate the latest state. A receipt
+	// for an older issued version is late evidence for a superseded desired policy: neither
+	// its success nor its failure may lower DeliveredVersion or overwrite a newer outcome.
+	if dispatch.Request.Version != t.memoryDirectorApplePolicyVersion {
+		return
+	}
+	// A receipt must name the exact request it answers. This rejects old-generation or
+	// malformed echoes from a previous instance/receiver before they touch the report.
+	if outcome.PolicyGeneration != dispatch.Request.Generation ||
+		outcome.PolicyVersion != dispatch.Request.Version {
+		return
+	}
+	if outcome.Accepted {
+		if dispatch.Request.Version > t.memoryDirectorApplePolicyDeliveredVersion {
+			t.memoryDirectorApplePolicyDeliveredVersion = dispatch.Request.Version
+		}
+		if dispatch.Request.Version >= t.memoryDirectorApplePolicyLastOutcomeVersion {
+			t.memoryDirectorApplePolicyLastOperation = "apply"
+			t.memoryDirectorApplePolicyLastOutcome = outcome
+			t.memoryDirectorApplePolicyHasOutcome = true
+			t.memoryDirectorApplePolicyLastOutcomeVersion = dispatch.Request.Version
+		}
+		return
+	}
+	// A late/duplicate failure must not erase an equal-or-higher-version accepted receipt.
+	if t.memoryDirectorApplePolicyDeliveredVersion >= dispatch.Request.Version ||
+		t.memoryDirectorApplePolicyLastOutcomeVersion > dispatch.Request.Version {
+		return
+	}
+	// The current, not-yet-accepted version's failure is a real receipt (e.g.
+	// receiverUnavailable) and remains visible until a retry gets a newer version.
 	t.memoryDirectorApplePolicyLastOperation = "apply"
 	t.memoryDirectorApplePolicyLastOutcome = outcome
 	t.memoryDirectorApplePolicyHasOutcome = true
-	if outcome.Accepted &&
-		outcome.PolicyGeneration == dispatch.Request.Generation &&
-		outcome.PolicyVersion == dispatch.Request.Version {
-		t.memoryDirectorApplePolicyDeliveredVersion = dispatch.Request.Version
+	t.memoryDirectorApplePolicyLastOutcomeVersion = dispatch.Request.Version
+}
+
+// memoryDirectorApplePolicyDispatchCurrentLocked reports whether dispatch still belongs to
+// this timer/Service instance's active Apple policy generation. Caller holds t.access.
+func (t *adaptiveTimer) memoryDirectorApplePolicyDispatchCurrentLocked(dispatch *memoryDirectorApplePolicyDispatch) bool {
+	if dispatch == nil || dispatch.Link == nil || t.memoryDirectorApplePolicyRetired {
+		return false
 	}
-	t.access.Unlock()
+	return t.memoryDirectorApplePolicyGeneration != 0 &&
+		dispatch.InstanceID == t.memoryDirectorInstanceID &&
+		dispatch.LifecycleGeneration == t.memoryDirectorLifecycleGeneration &&
+		dispatch.Request.Generation == t.memoryDirectorApplePolicyGeneration
 }
 
 // retireMemoryDirectorApplePolicy is called by Service.stopTimer after timer.stop's barrier.
@@ -188,15 +253,17 @@ func (t *adaptiveTimer) memoryDirectorApplePolicyReportLocked() *memoryDirectorA
 		return nil
 	}
 	report := &memoryDirectorApplePolicyReport{
-		Enabled:           t.memoryDirectorApplePolicyLink != nil,
-		Generation:        t.memoryDirectorApplePolicyGeneration,
-		Version:           t.memoryDirectorApplePolicyVersion,
-		DeliveredVersion:  t.memoryDirectorApplePolicyDeliveredVersion,
-		FreezeReads:       t.memoryDirectorApplePolicyDesired.FreezeReads,
-		MaxPendingPackets: t.memoryDirectorApplePolicyDesired.MaxPendingPackets,
-		MaxPendingBytes:   t.memoryDirectorApplePolicyDesired.MaxPendingBytes,
-		Retired:           t.memoryDirectorApplePolicyRetired,
-		LastOperation:     t.memoryDirectorApplePolicyLastOperation,
+		Enabled:             t.memoryDirectorApplePolicyLink != nil,
+		InstanceID:          t.memoryDirectorInstanceID,
+		LifecycleGeneration: t.memoryDirectorLifecycleGeneration,
+		Generation:          t.memoryDirectorApplePolicyGeneration,
+		Version:             t.memoryDirectorApplePolicyVersion,
+		DeliveredVersion:    t.memoryDirectorApplePolicyDeliveredVersion,
+		FreezeReads:         t.memoryDirectorApplePolicyDesired.FreezeReads,
+		MaxPendingPackets:   t.memoryDirectorApplePolicyDesired.MaxPendingPackets,
+		MaxPendingBytes:     t.memoryDirectorApplePolicyDesired.MaxPendingBytes,
+		Retired:             t.memoryDirectorApplePolicyRetired,
+		LastOperation:       t.memoryDirectorApplePolicyLastOperation,
 	}
 	if t.memoryDirectorApplePolicyHasOutcome {
 		outcome := t.memoryDirectorApplePolicyLastOutcome

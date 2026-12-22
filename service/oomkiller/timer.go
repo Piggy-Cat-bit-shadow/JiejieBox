@@ -672,9 +672,13 @@ type adaptiveTimer struct {
 	memoryDirectorApplePolicyHaveDesired      bool
 	memoryDirectorApplePolicyLastOperation    string
 	memoryDirectorApplePolicyLastOutcome      adapter.PacketFlowMemoryApplyOutcome
-	memoryDirectorApplePolicyHasOutcome       bool
-	memoryDirectorApplePolicyRetired          bool
-	memoryDirectorInstanceID                  uint64
+	// memoryDirectorApplePolicyLastOutcomeVersion is the request version whose receipt was
+	// admitted as the current adjudication row. A late receipt from an older (or already
+	// accepted) version cannot overwrite it or DeliveredVersion.
+	memoryDirectorApplePolicyLastOutcomeVersion uint64
+	memoryDirectorApplePolicyHasOutcome         bool
+	memoryDirectorApplePolicyRetired            bool
+	memoryDirectorInstanceID                    uint64
 	// memoryDirectorLifecycleGeneration is the Service lifecycle/Authority generation that
 	// owns this timer; it is copied into the additive MemoryDirector trace metadata. It is
 	// separate from memoryDirectorInstanceID (timer identity) and the synthetic resource
