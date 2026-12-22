@@ -31,22 +31,25 @@ package resourceguard
 // # Three counters: Version, SampleSeq and Generation
 //
 // BudgetVersion is the AUTHORIZATION version. It increments only when something that affects
-// admission changes: the active generation, the level, a limit, a shared pool, or admission being
-// reopened after Stop. It does NOT increment for a new sample that leaves the policy identical,
+// admission changes: the active generation, the level, a limit, a shared pool, or the first Stop
+// that closes admission. It does NOT increment for a new sample that leaves the policy identical,
 // nor when only Valid changes. That matters when the poller runs at 100 ms: republishing the same
 // policy must not make a normal reservation stale between two ticks. SampleSeq increments on every
 // successful Publish call (valid or invalid) so a consumer can see that an observation happened
 // without changing its ticket. Generation is the caller's instance/network epoch; a valid
 // publication adopts it, Reserve/Commit require it to equal the active generation, and Stop marks
-// the current generation inactive.
+// the current generation inactive permanently.
 //
 // A ticket remembers the Version and Generation it was reserved under. Commit after a later
 // authorization change is rejected (ErrBudgetStale, or ErrBudgetGeneration for a generation
-// change/Stop) and the whole reservation is returned without changing Used. Valid=false only
-// retains the last-safe policy and never invalidates a ticket by itself. A ticket that was already
-// committed is not invalidated by a later publication: its held amount is real usage and becomes
-// debt if the new cap is smaller. Only an explicit Release or Shrink returns it. This is the
-// "do not cut Used on a cap decrease" rule: truth over a tidy-looking number.
+// change/Stop) and the whole reservation is returned without changing Used. Valid=false may
+// conservatively tighten the Level (Normal -> Armed on a lost measurement); that real
+// authorization change increments Version and stales uncommitted tickets, while an invalid
+// publication whose Level is unchanged only advances SampleSeq and never invalidates a ticket by
+// itself. A ticket that was already committed is not invalidated by a later publication: its held
+// amount is real usage and becomes debt if the new cap is smaller. Only an explicit Release or
+// Shrink returns it. This is the "do not cut Used on a cap decrease" rule: truth over a
+// tidy-looking number.
 //
 // # Borrowing and revoking
 //
@@ -149,10 +152,11 @@ type BudgetLimit struct {
 // A unit absent from Shared has zero shared borrowing capacity.
 //
 // Version is the authorization version (see the file comment); SampleSeq counts every successful
-// Publish call including invalid observations; GenerationActive is false after Stop and true
-// after a valid publication. Generation is the active instance/network generation, zero for the
-// documented zero-value-compatible path. Valid describes only whether the latest observation was
-// a real measurement; it is not an authorization version and does not stale tickets by itself.
+// Publish call including invalid observations; GenerationActive is true while this lifecycle is
+// open, false after Stop, and Stop is terminal for this authority (a fresh lifecycle needs a new
+// BudgetAuthority). Generation is the active instance/network generation, zero for the documented
+// zero-value-compatible path. Valid describes only whether the latest observation was a real
+// measurement; it is not an authorization version and does not stale tickets by itself.
 type BudgetSnapshot struct {
 	Version          BudgetVersion
 	SampleSeq        uint64
@@ -188,14 +192,24 @@ func (snapshot BudgetSnapshot) clone() BudgetSnapshot {
 
 // BudgetPublication is one input to Publish.
 //
-// Valid=false means the measurement was unavailable. Level, Limits, Shared and Generation are
-// ignored, the last-safe policy is kept, SampleSeq advances and Valid becomes false; Version (the
-// authorization version) does NOT change, so an invalid observation never makes an outstanding
-// ticket stale. A valid publication replaces Level, Limits and Shared as a whole (a unit or
-// category missing from the maps has capacity zero) and adopts Generation. Version advances only
-// when that replacement differs from the currently active policy, when the generation changes,
-// or when admission is reopened after Stop. A valid publication identical to the current policy
-// only advances SampleSeq (and sets Valid=true).
+// Valid=false means the measurement was unavailable. Generation is always ignored on an invalid
+// publication (it cannot move the active generation). The Level may only tighten the last-safe
+// policy: Normal -> Armed, Armed -> Critical, Normal -> Critical; a same Level or more permissive
+// Level is ignored. A tightening Level is a real authorization change: Version advances once and
+// uncommitted tickets stale. If the tightening publication also carries a well-formed Limits/
+// Shared policy that is at least as tight as the current one (or is the first policy on a fresh
+// authority), that policy is installed atomically; otherwise the previous Limits/Shared remain.
+// An invalid publication whose Level does not tighten keeps every policy field, advances only
+// SampleSeq and sets Valid=false, so it never invalidates a ticket by itself.
+//
+// A valid publication replaces Level, Limits and Shared as a whole (a unit or category missing
+// from the maps has capacity zero) and adopts Generation. Version advances only when that
+// replacement differs from the currently active policy or when the generation changes. A valid
+// publication identical to the current policy only advances SampleSeq (and sets Valid=true).
+//
+// Stop is terminal for this authority object: after it, a Publish records only SampleSeq/Valid
+// for diagnostics and leaves Level/Limits/Shared/Generation frozen and inactive. A new lifecycle
+// must construct a new BudgetAuthority (and a new Guard bound to it).
 type BudgetPublication struct {
 	Level      Level
 	Valid      bool
@@ -323,6 +337,10 @@ type BudgetAuthority struct {
 	mu sync.Mutex
 
 	snapshot BudgetSnapshot
+	// stopped is the terminal lifecycle latch. GenerationActive false alone is also the zero
+	// value's admission-closed state and may be opened by a first valid Publish; after Stop the
+	// authority is permanently closed and only a new BudgetAuthority starts a new lifecycle.
+	stopped bool
 
 	accounts       map[BudgetCategory]*budgetAccount
 	sharedBorrowed map[BudgetUnit]int64
@@ -442,6 +460,59 @@ func budgetSharedEqual(left, right map[BudgetUnit]int64) bool {
 	return true
 }
 
+// budgetLevelTightens reports whether an invalid publication's requested Level is a valid,
+// strictly more conservative step from current. Unknown Level values are never treated as
+// tightening (a uint8 greater than Critical could otherwise select the default Normal plan).
+func budgetLevelTightens(candidate, current Level) bool {
+	switch candidate {
+	case LevelArmed:
+		return current == LevelNormal
+	case LevelCritical:
+		return current == LevelNormal || current == LevelArmed
+	default:
+		return false
+	}
+}
+
+// invalidTighteningPolicyLocked returns the cloned candidate Limits/Shared when an invalid
+// publication that tightens Level may also replace the policy atomically. It is accepted only
+// when well-formed, not more permissive than the current policy on any existing category/unit,
+// and never adds a category once a policy exists. A fresh authority with no limits yet may adopt
+// its first policy this way (the Service's first poll can be an unavailable footprint). On any
+// refusal the caller still adopts the tighter Level and keeps the previous policy; no invalid
+// publication may widen an existing cap or shared pool.
+func (a *BudgetAuthority) invalidTighteningPolicyLocked(publication BudgetPublication) (map[BudgetCategory]BudgetLimit, map[BudgetUnit]int64, bool) {
+	if publication.Limits == nil && publication.Shared == nil {
+		return nil, nil, false
+	}
+	candidate := BudgetPublication{Limits: publication.Limits, Shared: publication.Shared}
+	if validationErr := a.validatePublicationLocked(candidate); validationErr != nil {
+		return nil, nil, false
+	}
+	nextLimits := cloneBudgetLimitMap(publication.Limits)
+	nextShared := cloneBudgetSharedMap(publication.Shared)
+	if len(a.snapshot.Limits) == 0 && len(a.snapshot.Shared) == 0 {
+		// Bootstrap: there is no wider policy to widen.
+		return nextLimits, nextShared, true
+	}
+	for category, limit := range nextLimits {
+		current, exists := a.snapshot.Limits[category]
+		if !exists {
+			return nil, nil, false
+		}
+		if limit.Unit != current.Unit || limit.Floor > current.Floor ||
+			limit.Cap > current.Cap || limit.Borrow > current.Borrow {
+			return nil, nil, false
+		}
+	}
+	for unit, amount := range nextShared {
+		if amount > a.snapshot.Shared[unit] {
+			return nil, nil, false
+		}
+	}
+	return nextLimits, nextShared, true
+}
+
 // Publish installs one publication atomically and returns a copy of the resulting snapshot.
 //
 // A valid publication replaces Level, Limits, Shared and Generation as a whole. Version advances
@@ -450,10 +521,17 @@ func budgetSharedEqual(left, right map[BudgetUnit]int64) bool {
 // identical to the active policy only advances SampleSeq and sets Valid=true; outstanding
 // reservations do NOT become stale because a sample was taken at the same policy.
 //
-// An invalid publication (Valid=false) ignores its Level/Limits/Shared/Generation and keeps the
-// last-safe policy: it cannot raise or lower the pressure level, open a cap, add a category,
-// change a borrow pool or move the active generation. Only SampleSeq advances and Valid becomes
-// false. Version is unchanged, so validity alone never invalidates a reservation.
+// An invalid publication may conservatively tighten Level (Normal -> Armed, Armed -> Critical,
+// Normal -> Critical). A tightening Level advances Version once and stales uncommitted tickets.
+// If the publication also carries Limits/Shared they replace the policy atomically only when
+// well-formed and no more permissive than the current policy (see
+// invalidTighteningPolicyLocked); otherwise the previous Limits/Shared are kept. An invalid
+// publication with the same or a more permissive Level changes nothing but SampleSeq and Valid.
+// Generation is never adopted from an invalid publication.
+//
+// Stop is terminal: after Stop, Publish only records SampleSeq and Valid for diagnostics;
+// Level/Limits/Shared/Generation stay frozen and GenerationActive remains false. A new lifecycle
+// constructs a new BudgetAuthority.
 //
 // A publication that would lower a category's Unit (for an existing account), omit a category
 // that still has Used/Reserved, or carry a malformed limit is rejected and leaves the snapshot
@@ -471,7 +549,26 @@ func (a *BudgetAuthority) Publish(publication BudgetPublication) (BudgetSnapshot
 	defer a.mu.Unlock()
 	a.ensureLocked()
 
+	if a.stopped {
+		a.snapshot.Valid = publication.Valid
+		a.snapshot.SampleSeq++
+		return a.snapshot.clone(), nil
+	}
+
 	if !publication.Valid {
+		if budgetLevelTightens(publication.Level, a.snapshot.Level) {
+			nextLimits, nextShared, adoptPolicy := a.invalidTighteningPolicyLocked(publication)
+			if adoptPolicy {
+				a.snapshot.Limits = nextLimits
+				a.snapshot.Shared = nextShared
+			}
+			a.snapshot.Version++
+			a.snapshot.SampleSeq++
+			a.snapshot.Level = publication.Level
+			a.snapshot.Valid = false
+			a.enforceBorrowRevocationLocked()
+			return a.snapshot.clone(), nil
+		}
 		a.snapshot.Valid = false
 		a.snapshot.SampleSeq++
 		return a.snapshot.clone(), nil
@@ -513,8 +610,11 @@ func (a *BudgetAuthority) Publish(publication BudgetPublication) (BudgetSnapshot
 //   - Release/Shrink (and Cancel of a still-reserved ticket) of already-issued tickets remain
 //     allowed, because the original holder must still be able to return what it holds.
 //
-// Stop is idempotent. A later valid Publish reopens admission (GenerationActive becomes true)
-// with an authorization Version bump; a new instance is expected to publish its own Generation.
+// Stop is terminal and idempotent. A later valid or invalid Publish may record diagnostics
+// (SampleSeq/Valid) but never reopens this authority: GenerationActive stays false, Version is
+// unchanged by that Publish and Level/Limits/Shared/Generation stay as the last-safe history.
+// Starting a new lifecycle requires a new BudgetAuthority and a new Guard bound to it; there is
+// no reopen flag that an old Service or queued epoch-0 caller could trigger.
 func (a *BudgetAuthority) Stop() BudgetSnapshot {
 	if a == nil {
 		return BudgetSnapshot{}
@@ -522,12 +622,26 @@ func (a *BudgetAuthority) Stop() BudgetSnapshot {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.ensureLocked()
-	if !a.snapshot.GenerationActive {
+	if a.stopped {
 		return a.snapshot.clone()
 	}
-	a.snapshot.GenerationActive = false
-	a.snapshot.Version++
+	a.stopped = true
+	if a.snapshot.GenerationActive {
+		a.snapshot.GenerationActive = false
+		a.snapshot.Version++
+	}
 	return a.snapshot.clone()
+}
+
+// Stopped reports whether Stop has permanently closed this authority object. A zero-value
+// authority is admission-closed but not stopped, so its first valid Publish may still open it.
+func (a *BudgetAuthority) Stopped() bool {
+	if a == nil {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.stopped
 }
 
 // enforceBorrowRevocationLocked marks outstanding Borrow tickets when the freshly published
@@ -1111,10 +1225,13 @@ type BudgetStats struct {
 	Valid            bool
 	Generation       uint64
 	GenerationActive bool
-	Categories       map[BudgetCategory]BudgetCategoryStats
-	Units            map[BudgetUnit]BudgetUnitStats
-	OpenTickets      int
-	RevokedTickets   int
+	// Stopped is the terminal lifecycle latch: true only after Stop (GenerationActive false can
+	// also be the zero-value's initial admission-closed state). It never clears.
+	Stopped        bool
+	Categories     map[BudgetCategory]BudgetCategoryStats
+	Units          map[BudgetUnit]BudgetUnitStats
+	OpenTickets    int
+	RevokedTickets int
 }
 
 // Stats reads the ledger and the current snapshot under the authority lock. It is diagnostics and
@@ -1134,6 +1251,7 @@ func (a *BudgetAuthority) Stats() BudgetStats {
 		Valid:            a.snapshot.Valid,
 		Generation:       a.snapshot.Generation,
 		GenerationActive: a.snapshot.GenerationActive,
+		Stopped:          a.stopped,
 		Categories:       make(map[BudgetCategory]BudgetCategoryStats),
 		Units:            make(map[BudgetUnit]BudgetUnitStats),
 	}

@@ -545,7 +545,7 @@ func TestBudgetAuthorityLoweredSharedRevokesBorrowAndKeepsDebt(t *testing.T) {
 	}
 }
 
-func TestBudgetAuthorityInvalidPublicationKeepsLastSafe(t *testing.T) {
+func TestBudgetAuthorityInvalidPublicationTightensLevelWithoutWideningPolicy(t *testing.T) {
 	const category BudgetCategory = "dns-cache"
 	authority := NewBudgetAuthority()
 	initial := authority.Snapshot()
@@ -563,9 +563,10 @@ func TestBudgetAuthorityInvalidPublicationKeepsLastSafe(t *testing.T) {
 		t.Fatalf("armed publication=%+v; want Version 2 Armed Cap 4", armed)
 	}
 
-	// Invalid observation: tries to escalate to Critical, open huge caps and change generation.
-	// None of that may take effect. SampleSeq advances and Valid turns false; authorization
-	// Version and the active generation stay put, so outstanding tickets are not made stale.
+	// Invalid observation: its Critical Level is a conservative tightening from Armed and is
+	// adopted with one authorization Version bump. The huge caps and the new generation it also
+	// carries must not take effect: the previous Limits/Shared are the last-safe policy (an
+	// invalid publication cannot widen a cap or move the active generation).
 	invalid, err := authority.Publish(BudgetPublication{
 		Level:      LevelCritical,
 		Valid:      false,
@@ -578,8 +579,8 @@ func TestBudgetAuthorityInvalidPublicationKeepsLastSafe(t *testing.T) {
 	if err != nil {
 		t.Fatalf("invalid Publish: %v", err)
 	}
-	if invalid.Version != armed.Version {
-		t.Fatalf("invalid Version=%d, want unchanged authorization version %d", invalid.Version, armed.Version)
+	if invalid.Version != armed.Version+1 {
+		t.Fatalf("invalid tightening Version=%d, want %d", invalid.Version, armed.Version+1)
 	}
 	if invalid.SampleSeq != armed.SampleSeq+1 {
 		t.Fatalf("invalid SampleSeq=%d, want %d", invalid.SampleSeq, armed.SampleSeq+1)
@@ -590,11 +591,11 @@ func TestBudgetAuthorityInvalidPublicationKeepsLastSafe(t *testing.T) {
 	if invalid.Generation != armed.Generation || invalid.GenerationActive != armed.GenerationActive {
 		t.Fatalf("invalid publication changed generation: %+v; want %+v", invalid, armed)
 	}
-	if invalid.Level != LevelArmed {
-		t.Fatalf("invalid publication changed Level to %v; want last-safe Armed", invalid.Level)
+	if invalid.Level != LevelCritical {
+		t.Fatalf("invalid publication Level=%v; want conservatively tightened Critical", invalid.Level)
 	}
 	if invalid.Limits[category] != armed.Limits[category] {
-		t.Fatalf("invalid publication changed Limits: %+v; want last-safe %+v", invalid.Limits[category], armed.Limits[category])
+		t.Fatalf("invalid publication widened Limits: %+v; want last-safe %+v", invalid.Limits[category], armed.Limits[category])
 	}
 	if invalid.Shared[BudgetUnitByte] != 2 {
 		t.Fatalf("invalid publication changed Shared to %d; want last-safe 2", invalid.Shared[BudgetUnitByte])

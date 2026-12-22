@@ -194,4 +194,21 @@ func TestStoppedTimerDoesNotReopenBudgetAuthorityLevel(t *testing.T) {
 	permit, err := service.guard.AcquireFor(context.Background(), resourceguard.ClassNormal, "")
 	require.Nil(t, permit)
 	require.ErrorIs(t, err, resourceguard.ErrBudgetGeneration)
+
+	// Stop is terminal for the old Service/Authority even if a later valid publication arrives
+	// from the same zero-compatible generation. It must not reopen the guard or admit a caller.
+	normalLimits, normalShared := resourceguard.GrowthBudgetLimits(resourceguard.DefaultGrowthConfig(), resourceguard.LevelNormal)
+	afterStopPublish, err := service.authority.Publish(resourceguard.BudgetPublication{
+		Level:  resourceguard.LevelNormal,
+		Valid:  true,
+		Limits: normalLimits,
+		Shared: normalShared,
+	})
+	require.NoError(t, err)
+	require.False(t, afterStopPublish.GenerationActive)
+	require.Equal(t, afterStop.Version, afterStopPublish.Version)
+	require.True(t, service.authority.Stopped())
+	permit, err = service.guard.AcquireFor(context.Background(), resourceguard.ClassNormal, "")
+	require.Nil(t, permit)
+	require.ErrorIs(t, err, resourceguard.ErrBudgetGeneration)
 }

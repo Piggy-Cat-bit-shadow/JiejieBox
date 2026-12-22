@@ -491,23 +491,37 @@ func (s *Service) startTimer() error {
 	if s.guard != nil {
 		guard := s.guard
 		if authority := s.authority; authority != nil {
+			publishBudget := func(level resourceguard.Level, valid bool) resourceguard.BudgetVersion {
+				growthLimits, growthShared := resourceguard.GrowthBudgetLimits(resourceguard.DefaultGrowthConfig(), level)
+				published, _ := authority.Publish(resourceguard.BudgetPublication{
+					Level:  level,
+					Valid:  valid,
+					Limits: growthLimits,
+					Shared: growthShared,
+				})
+				return published.Version
+			}
 			// Run with timer.access held, immediately after the poll published the pressure atom
 			// for this observation. This keeps snapshot Version order equal to the poll order: a
 			// delayed older poll cannot publish a stale level over a newer one. Publish is a pure
 			// ledger update and never calls an owner, so holding the timer lock is bounded and
 			// cannot run shed hooks. Advance (which may run shed hooks) stays after the unlock.
 			timer.publishPressure = func(sample memorySample, state pressureState) {
-				level := guardLevelForPressure(state.memoryPressure())
-				growthLimits, growthShared := resourceguard.GrowthBudgetLimits(resourceguard.DefaultGrowthConfig(), level)
-				published, _ := authority.Publish(resourceguard.BudgetPublication{
-					Level:  level,
-					Valid:  !sample.footprintUnavailable,
-					Limits: growthLimits,
-					Shared: growthShared,
-				})
 				// Authorization version: after the M03 contract it advances only when the
 				// published shape/generation changes, so the director may use it as evidence.
-				timer.memoryDirectorBudgetVersion = published.Version
+				timer.memoryDirectorBudgetVersion = publishBudget(guardLevelForPressure(state.memoryPressure()), !sample.footprintUnavailable)
+			}
+			// releaseMemoryCollecting is the second pressure writer (Darwin notifyPressure and
+			// crisis). It goes through the same publication helper and timer.access boundary
+			// instead of only storing the Critical atom. If the snapshot is already Critical,
+			// returning its Version is sufficient: the atom already agrees with the policy and no
+			// observation fields need to change.
+			timer.publishCriticalPressure = func() resourceguard.BudgetVersion {
+				snapshot := authority.Snapshot()
+				if snapshot.Level == resourceguard.LevelCritical {
+					return snapshot.Version
+				}
+				return publishBudget(resourceguard.LevelCritical, false)
 			}
 		}
 		// Pressure is published by poll; refresh the guard's applied plan after the timer lock is

@@ -149,8 +149,9 @@ func TestGuardWithAuthorityQueuedWaiterRevalidatesGeneration(t *testing.T) {
 }
 
 // TestGuardWithAuthorityStoppedGenerationRefusesAcquire: after Stop, the last-safe Level remains
-// readable as history but no new AcquireFor may succeed; old holders still Release. A valid
-// publication reopens admission.
+// readable as history but no new AcquireFor may succeed; old holders still Release. Stop is
+// terminal: a later valid publication cannot reopen this authority or guard; a fresh authority +
+// guard is the explicit new lifecycle.
 func TestGuardWithAuthorityStoppedGenerationRefusesAcquire(t *testing.T) {
 	authority := NewBudgetAuthority()
 	if _, err := authority.Publish(BudgetPublication{Level: LevelNormal, Valid: true, Generation: 4}); err != nil {
@@ -178,13 +179,27 @@ func TestGuardWithAuthorityStoppedGenerationRefusesAcquire(t *testing.T) {
 		t.Fatal("GuardStats still reports GenerationActive after Stop")
 	}
 
-	// Reopening with a valid publication permits a new caller again.
+	// A valid publication after Stop cannot reopen the old authority/guard.
 	if _, err := authority.Publish(BudgetPublication{Level: LevelNormal, Valid: true, Generation: 5}); err != nil {
 		t.Fatalf("Publish reopened generation 5: %v", err)
 	}
-	fresh, err := guard.AcquireFor(context.Background(), ClassNormal, "")
+	guard.Advance()
+	if stats := guard.Stats(); stats.BudgetGenerationActive {
+		t.Fatal("post-Stop Publish reactivated admission in GuardStats")
+	}
+	if _, err := guard.AcquireFor(context.Background(), ClassNormal, ""); !errors.Is(err, ErrBudgetGeneration) {
+		t.Fatalf("Acquire after post-Stop Publish error=%v, want ErrBudgetGeneration", err)
+	}
+
+	// The explicit new lifecycle is a new authority bound to a new guard.
+	freshAuthority := NewBudgetAuthority()
+	if _, err := freshAuthority.Publish(BudgetPublication{Level: LevelNormal, Valid: true, Generation: 6}); err != nil {
+		t.Fatalf("Publish fresh authority generation 6: %v", err)
+	}
+	freshGuard := NewGuardWithAuthority(Config{Limit: 2, Queue: 1, Wait: time.Second}, freshAuthority)
+	fresh, err := freshGuard.AcquireFor(context.Background(), ClassNormal, "")
 	if err != nil {
-		t.Fatalf("Acquire after reopen: %v", err)
+		t.Fatalf("Acquire in fresh lifecycle: %v", err)
 	}
 	fresh.Release()
 }

@@ -90,10 +90,10 @@ func TestBudgetAuthoritySampleSeqIsSeparateFromAuthorizationVersion(t *testing.T
 	}
 }
 
-// TestBudgetAuthorityInvalidPublicationDoesNotStaleReservation: invalid observations keep the
-// last-safe authorization policy and advance only SampleSeq/Valid=false. A reservation spanning
-// such an observation commits normally; a following valid identical publication also leaves it
-// fresh.
+// TestBudgetAuthorityInvalidPublicationDoesNotStaleReservation: an invalid observation at the
+// same Level keeps the last-safe authorization policy and advances only SampleSeq/Valid=false.
+// A reservation spanning such an observation commits normally; a following valid identical
+// publication also leaves it fresh. (A tightening invalid Level is covered separately.)
 func TestBudgetAuthorityInvalidPublicationDoesNotStaleReservation(t *testing.T) {
 	const category BudgetCategory = "dns-cache"
 	authority := NewBudgetAuthority()
@@ -107,7 +107,7 @@ func TestBudgetAuthorityInvalidPublicationDoesNotStaleReservation(t *testing.T) 
 	}
 
 	invalid, err := authority.Publish(BudgetPublication{
-		Level:      LevelCritical,
+		Level:      LevelNormal,
 		Valid:      false,
 		Generation: 9,
 		Limits: map[BudgetCategory]BudgetLimit{
@@ -273,9 +273,10 @@ func TestBudgetAuthorityLimitAndSharedChangesStaleReservation(t *testing.T) {
 }
 
 // TestBudgetAuthorityStopRefusesNewTicketsAndAllowsReturn: Stop keeps the last-safe snapshot as
-// history but closes admission for its generation. The old committed holder returns normally;
-// an old still-reserved ticket cannot commit and gets its reservation back; reopening requires a
-// valid Publish (which bumps Version because GenerationActive changed false->true).
+// history but closes admission for its generation permanently. The old committed holder returns
+// normally; an old still-reserved ticket cannot commit and gets its reservation back. A later
+// valid Publish only records diagnostics (SampleSeq/Valid) and cannot reopen this authority;
+// starting a new lifecycle requires a fresh BudgetAuthority.
 func TestBudgetAuthorityStopRefusesNewTicketsAndAllowsReturn(t *testing.T) {
 	const category BudgetCategory = "growth"
 	authority := NewBudgetAuthority()
@@ -344,16 +345,43 @@ func TestBudgetAuthorityStopRefusesNewTicketsAndAllowsReturn(t *testing.T) {
 		t.Fatalf("after old holder return: Used=%d Reserved=%d; want 0/0", stats.Used, stats.Reserved)
 	}
 
-	// A valid publication reopens the generation (the zero-compatible Service keeps Generation 7).
-	reopened := authorityTestPublishGeneration(t, authority, LevelNormal, 7, limits, nil)
-	if !reopened.GenerationActive || reopened.Version != stopped.Version+1 || reopened.SampleSeq != stopped.SampleSeq+1 {
-		t.Fatalf("reopened snapshot=%+v; want active, Version %d, SampleSeq %d", reopened, stopped.Version+1, stopped.SampleSeq+1)
+	if !authority.Stopped() || !authority.Stats().Stopped {
+		t.Fatal("Stop did not leave the terminal stopped latch")
 	}
-	ticket, err := authority.Reserve(BudgetRequest{Category: category, Amount: 1, Epoch: 7})
+
+	// Stop is terminal: a later valid Publication from the same old lifecycle (even with the
+	// same zero-compatible generation and limits) must not reopen it. It may record diagnostics
+	// (SampleSeq/Valid) only; Version and the last-safe policy stay frozen and Reserve still fails.
+	afterStopPublish := authorityTestPublishGeneration(t, authority, LevelNormal, 7, limits, nil)
+	if afterStopPublish.GenerationActive {
+		t.Fatal("a valid Publish reopened an authority after Stop")
+	}
+	if afterStopPublish.Version != stopped.Version || afterStopPublish.SampleSeq != stopped.SampleSeq+1 || !afterStopPublish.Valid {
+		t.Fatalf("post-Stop Publish snapshot=%+v; want frozen Version %d, SampleSeq %d, Valid true", afterStopPublish, stopped.Version, stopped.SampleSeq+1)
+	}
+	if afterStopPublish.Level != stopped.Level || afterStopPublish.Limits[category] != stopped.Limits[category] ||
+		afterStopPublish.Generation != stopped.Generation {
+		t.Fatalf("post-Stop Publish changed last-safe policy: %+v; want %+v", afterStopPublish, stopped)
+	}
+	if _, err := authority.Reserve(BudgetRequest{Category: category, Amount: 1, Epoch: 7}); !errors.Is(err, ErrBudgetGeneration) {
+		t.Fatalf("Reserve after post-Stop Publish error=%v, want ErrBudgetGeneration", err)
+	}
+	// A second Stop remains a no-op.
+	if again := authority.Stop(); again.Version != stopped.Version || again.GenerationActive {
+		t.Fatalf("second Stop changed terminal authority: %+v", again)
+	}
+
+	// A new lifecycle is an explicit new object, not a flag an old Service can flip.
+	freshAuthority := NewBudgetAuthority()
+	reopened := authorityTestPublishGeneration(t, freshAuthority, LevelNormal, 8, limits, nil)
+	if !reopened.GenerationActive || reopened.Level != LevelNormal {
+		t.Fatalf("fresh authority snapshot=%+v; want active Normal lifecycle", reopened)
+	}
+	ticket, err := freshAuthority.Reserve(BudgetRequest{Category: category, Amount: 1, Epoch: 8})
 	if err != nil {
-		t.Fatalf("Reserve after reopen: %v", err)
+		t.Fatalf("Reserve in fresh lifecycle: %v", err)
 	}
 	if _, err := ticket.Release(); err != nil {
-		t.Fatalf("Release after reopen: %v", err)
+		t.Fatalf("Release in fresh lifecycle: %v", err)
 	}
 }

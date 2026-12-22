@@ -548,6 +548,13 @@ type adaptiveTimer struct {
 	// equal to poll order, so a delayed older poll cannot publish a stale level over a newer one.
 	// Installed only by startTimer and nil in bare timer fixtures.
 	publishPressure func(sample memorySample, state pressureState)
+	// publishCriticalPressure, when set by startTimer in authority mode, is the one publication
+	// entry for the reclaim/crisis path that marks the process Critical without a poll sample
+	// (releaseMemoryCollecting). It runs under t.access at the same boundary as publishPressure,
+	// shares the Service's BudgetAuthority publication helper, and returns the resulting Version.
+	// If the snapshot is already Critical the Service returns its Version without publishing a
+	// new observation (the atom already agrees with the policy). nil in legacy/bare timer fixtures.
+	publishCriticalPressure func() resourceguard.BudgetVersion
 	// afterPressurePublished, when set by the Service, advances the admission guard immediately
 	// after the poll released its lock and Publish (if any) has installed this observation's
 	// snapshot. Without it a read-only Guard.Level consumer could stay on the previous applied
@@ -3094,6 +3101,33 @@ func (t *adaptiveTimer) releaseMemory() {
 	t.releaseMemoryCollecting(true)
 }
 
+// publishReclaimCriticalPressure is the timer's single Critical-pressure write path for the
+// reclaim/crisis actions. It uses the same t.access boundary as poll's pressure publication so
+// the atom and the BudgetAuthority snapshot cannot be ordered behind each other: inside the lock
+// it stores Critical and publishes Critical (through the Service's shared budget publication
+// helper), then outside the lock it advances the Guard so the gate plan follows the snapshot.
+// Reclaim/crisis already holds the shared ReclaimClaim, so a Guard transition has its shed hooks
+// try-claim and skip (the existing M1 arbitration boundary remains unchanged). Both callers hold
+// releaseAccess, never t.access; releaseAccess -> t.access is the same order runCrisisReclaim
+// already uses, so this adds no new lock inversion.
+//
+// The helper only runs the Guard advance when an authority publication callback exists. Legacy
+// timers keep their pre-existing behavior: atom Critical, no Guard advance from this path.
+func (t *adaptiveTimer) publishReclaimCriticalPressure() {
+	t.access.Lock()
+	t.pressure.Store(uint32(tun.MemoryPressureCritical))
+	publish := t.publishCriticalPressure
+	if publish != nil {
+		t.memoryDirectorBudgetVersion = publish()
+	}
+	t.access.Unlock()
+	if publish != nil {
+		if hook := t.afterPressurePublished; hook != nil {
+			hook()
+		}
+	}
+}
+
 // releaseMemoryCollecting is releaseMemory with the forced collection optional.
 //
 // Report-only mode uses it for the ONE case where the collection must wait: when an interrupted
@@ -3115,7 +3149,7 @@ func (t *adaptiveTimer) releaseMemoryCollecting(collect bool) {
 	if t.cacheFile != nil {
 		t.cacheFile.Flush()
 	}
-	t.pressure.Store(uint32(tun.MemoryPressureCritical))
+	t.publishReclaimCriticalPressure()
 	badCleanup()
 	if collect {
 		t.freeOSMemoryNow()

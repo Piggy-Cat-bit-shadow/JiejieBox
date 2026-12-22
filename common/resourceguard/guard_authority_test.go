@@ -109,10 +109,10 @@ func TestGuardWithAuthorityReadsSnapshotLevelWithoutAdvance(t *testing.T) {
 		t.Fatalf("after Armed: budget version/valid/shed wrong: %+v sheds=%d", stats, sheds.Load())
 	}
 
-	// An invalid publication cannot raise the level back to Critical or reopen the gate. The
-	// authority retains last-safe Armed, keeps the authorization Version, advances SampleSeq
-	// and turns Valid false.
-	invalid := guardAuthorityPublish(t, authority, LevelCritical, false)
+	// An invalid publication at the same Armed level keeps the last-safe policy, keeps the
+	// authorization Version, advances SampleSeq and turns Valid false. (A conservatively
+	// tightening invalid publication does bump Version and move the level; covered separately.)
+	invalid := guardAuthorityPublish(t, authority, LevelArmed, false)
 	if invalid.Version != armed.Version || invalid.SampleSeq != armed.SampleSeq+1 {
 		t.Fatalf("invalid publish Version/SampleSeq=%d/%d, want unchanged %d and SampleSeq %d",
 			invalid.Version, invalid.SampleSeq, armed.Version, armed.SampleSeq+1)
