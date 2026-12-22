@@ -36,6 +36,9 @@ const (
 	memoryDirectorFlowReturnStateReleasePending = "release-pending"
 	memoryDirectorFlowReturnStateCompleted      = "completed"
 	memoryDirectorFlowReturnStateTimedOut       = "timed-out"
+
+	memoryDirectorFlowRetestStateAwaiting = "awaiting-valid-sample"
+	memoryDirectorFlowRetestStateLinked   = "linked"
 )
 
 // MemoryDirectorFlowNextDecision is the compact link from a flow return's terminal observation
@@ -91,6 +94,19 @@ type memoryDirectorFlowReturn struct {
 	TimedOutAt          *time.Time `json:"timedOutAt,omitempty"`
 	LateCompletedAt     *time.Time `json:"lateCompletedAt,omitempty"`
 	LastObservedAt      *time.Time `json:"lastObservedAt,omitempty"`
+
+	// TerminalObservationSequence is the timer.poll observationSeq in flight when this return
+	// became terminal. The retest may only use a later observation sequence (> this value) AND a
+	// known footprint: a sample already taken before the return/disposal completed cannot be a
+	// post-return retest, even when it is the same poll that first detected the terminal state.
+	TerminalObservationSequence uint64 `json:"terminalObservationSequence,omitempty"`
+	RetestObservationSequence   uint64 `json:"retestObservationSequence,omitempty"`
+	// RetestState distinguishes terminal-without-yet-valid-sample (awaiting-valid-sample) from a
+	// linked post-terminal observation (linked). Retest remains nil while awaiting, so the
+	// missingReceipts report can expose footprint-retest as missing rather than reusing an
+	// earlier sample.
+	RetestState          string `json:"retestState,omitempty"`
+	RetestInvalidSamples uint64 `json:"retestInvalidSamples,omitempty"`
 
 	// Missing lists the handles that have not been observed complete yet; MissingAtTimeout is the
 	// immutable snapshot taken at the timeout so a later late completion cannot hide the gap.
@@ -263,6 +279,8 @@ func (t *adaptiveTimer) memoryDirectorUpdateFlowReturnLocked(record *memoryDirec
 		at := now
 		record.TimedOutAt = &at
 		record.State = memoryDirectorFlowReturnStateTimedOut
+		record.TerminalObservationSequence = t.observationSeq.Load()
+		record.RetestState = memoryDirectorFlowRetestStateAwaiting
 		record.Missing = record.missingNow()
 		record.MissingAtTimeout = append([]string(nil), record.Missing...)
 		t.memoryDirectorRecordFlowReturnTransitionLocked(record, now, "flow-return-timeout", MemoryDirectorOutcomeTimedOut,
@@ -280,6 +298,8 @@ func (t *adaptiveTimer) memoryDirectorUpdateFlowReturnLocked(record *memoryDirec
 		at := now
 		record.CompletedAt = &at
 		record.State = memoryDirectorFlowReturnStateCompleted
+		record.TerminalObservationSequence = t.observationSeq.Load()
+		record.RetestState = memoryDirectorFlowRetestStateAwaiting
 		record.Missing = nil
 		t.memoryDirectorRecordFlowReturnTransitionLocked(record, now, "flow-return-completed", MemoryDirectorOutcomeNone,
 			fmt.Sprintf("flow return completed: copyOwners=0/%d disposal=true", record.CopyOwnersTotal))
@@ -349,11 +369,28 @@ func (t *adaptiveTimer) memoryDirectorLinkFlowReturnsLocked(obs MemoryDirectorOb
 	if decision.Sequence == 0 {
 		return
 	}
+	sampleSequence := t.observationSeq.Load()
 	for _, record := range t.memoryDirectorFlowReturns {
 		if record.Retest != nil || record.NextDecision != nil {
 			continue
 		}
 		if record.CompletedAt == nil && record.TimedOutAt == nil {
+			continue
+		}
+		if record.RetestState == "" {
+			record.RetestState = memoryDirectorFlowRetestStateAwaiting
+		}
+		// The return became terminal from the point of view of a poll sample that may already
+		// have been taken before the handles truly completed (for example a sampleFunc that
+		// completes inside readSample, or a watcher that observed completion during that read).
+		// That sample cannot be the post-return retest: require the next observation sequence,
+		// then the first valid footprint after it.
+		if sampleSequence <= record.TerminalObservationSequence {
+			continue
+		}
+		if !obs.Known || obs.FootprintBytes == 0 {
+			record.RetestInvalidSamples++
+			record.RetestState = memoryDirectorFlowRetestStateAwaiting
 			continue
 		}
 		retest := &MemoryDirectorRetest{
@@ -367,6 +404,8 @@ func (t *adaptiveTimer) memoryDirectorLinkFlowReturnsLocked(obs MemoryDirectorOb
 			retest.DeltaBytes = int64(obs.FootprintBytes) - int64(record.BeforeFootprintBytes)
 		}
 		record.Retest = retest
+		record.RetestObservationSequence = sampleSequence
+		record.RetestState = memoryDirectorFlowRetestStateLinked
 		nextID := decision.ActionID
 		if nextID == "" && decision.Kind == MemoryDirectorDecisionAction {
 			nextID = decision.Action.ActionID
@@ -453,12 +492,18 @@ func (t *adaptiveTimer) memoryDirectorActionHasEventLocked(actionID, event strin
 func (t *adaptiveTimer) memoryDirectorMissingReceiptsLocked() []memoryDirectorMissingReceipt {
 	var missing []memoryDirectorMissingReceipt
 	for _, record := range t.memoryDirectorFlowReturns {
-		if record == nil || record.State == memoryDirectorFlowReturnStateCompleted {
+		if record == nil {
 			continue
 		}
-		gaps := record.missingNow()
-		if record.TimedOutAt != nil && len(record.MissingAtTimeout) > 0 {
-			gaps = append([]string(nil), record.MissingAtTimeout...)
+		var gaps []string
+		if record.State != memoryDirectorFlowReturnStateCompleted {
+			gaps = record.missingNow()
+			if record.TimedOutAt != nil && len(record.MissingAtTimeout) > 0 {
+				gaps = append([]string(nil), record.MissingAtTimeout...)
+			}
+		}
+		if record.Retest == nil && (record.CompletedAt != nil || record.TimedOutAt != nil) {
+			gaps = append(gaps, "footprint-retest")
 		}
 		if len(gaps) == 0 {
 			continue
@@ -473,8 +518,8 @@ func (t *adaptiveTimer) memoryDirectorMissingReceiptsLocked() []memoryDirectorMi
 			Kind:        string(MemoryDirectorKindRetireFlow),
 			State:       state,
 			Missing:     append([]string(nil), gaps...),
-			Reason: fmt.Sprintf("flow return %s: copyOwners=%d/%d copyDone=%t disposalDone=%t",
-				record.State, record.CopyOwnersRemaining, record.CopyOwnersTotal, record.CopyOwnersDone, record.DisposalDone),
+			Reason: fmt.Sprintf("flow return %s: copyOwners=%d/%d copyDone=%t disposalDone=%t retestState=%s",
+				record.State, record.CopyOwnersRemaining, record.CopyOwnersTotal, record.CopyOwnersDone, record.DisposalDone, record.RetestState),
 		})
 	}
 	if pending, ok := t.memoryDirector.PendingAction(); ok {

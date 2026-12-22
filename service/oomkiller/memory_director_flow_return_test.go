@@ -306,12 +306,43 @@ func TestMemoryDirectorFlowReturnTimeoutAndLateCompletion(t *testing.T) {
 		record := m16FlowReturnFromReport(t, report, actionID)
 		return record.State == memoryDirectorFlowReturnStateTimedOut && record.TimedOutAt != nil
 	}, 2*time.Second, time.Millisecond)
+
+	// Sampling can also be missing after a terminal timeout. The timeout status and its missing
+	// copy/disposal snapshot stay, the retest stays unlinked/awaiting, and footprint-retest is an
+	// explicit gap until the FIRST valid post-terminal sample arrives.
+	originalSampleFunc := timer.sampleFunc
+	timer.sampleFunc = func() memorySample {
+		return memorySample{usage: 46 * 1024 * 1024, footprintUnavailable: true}
+	}
 	host.poll()
 	report := m16Report(t, host)
 	record := m16FlowReturnFromReport(t, report, actionID)
+	require.Equal(t, memoryDirectorFlowReturnStateTimedOut, record.State)
+	require.NotNil(t, record.TimedOutAt)
+	require.Nil(t, record.Retest)
+	require.Nil(t, record.NextDecision)
+	require.Equal(t, memoryDirectorFlowRetestStateAwaiting, record.RetestState)
+	require.EqualValues(t, 1, record.RetestInvalidSamples)
+	require.True(t, m16HasString(record.MissingAtTimeout, "copy-owners"))
+	require.True(t, m16HasString(record.MissingAtTimeout, "disposal"))
+	sawMissingRetest := false
+	for _, gap := range report.MissingReceipts {
+		if gap.ActionID == actionID && m16HasString(gap.Missing, "footprint-retest") {
+			sawMissingRetest = true
+		}
+	}
+	require.True(t, sawMissingRetest, "an unavailable post-timeout sample must leave footprint-retest missing/awaiting")
+
+	timer.sampleFunc = originalSampleFunc
+	host.poll()
+	report = m16Report(t, host)
+	record = m16FlowReturnFromReport(t, report, actionID)
 	require.NotNil(t, record.TimedOutAt)
 	require.NotNil(t, record.Retest)
 	require.NotNil(t, record.NextDecision)
+	require.Equal(t, memoryDirectorFlowRetestStateLinked, record.RetestState)
+	require.Greater(t, record.RetestObservationSequence, record.TerminalObservationSequence)
+	require.EqualValues(t, 1, record.RetestInvalidSamples)
 	require.True(t, m16HasString(record.MissingAtTimeout, "copy-owners"))
 	require.True(t, m16HasString(record.MissingAtTimeout, "disposal"))
 	require.NotEmpty(t, report.MissingReceipts)
@@ -456,4 +487,109 @@ func TestMemoryDirectorMissingExecutionReceiptIsExplicit(t *testing.T) {
 	close(release)
 	released = true
 	require.Eventually(t, timer.executorIdle, 3*time.Second, time.Millisecond)
+}
+
+// TestMemoryDirectorFlowReturnRetestUsesFirstValidSampleAfterCompletion is the M16#2 probe:
+// a poll first reads 46 MiB, then completes copy owners + disposal inside readSample so the
+// same round ends with 41 MiB. The 46 MiB sample was taken before the terminal state and must
+// NOT become the terminal Retest or be linked to the next decision. Only the next (41 MiB)
+// valid observation, strictly after the terminal observation sequence, becomes the retest.
+func TestMemoryDirectorFlowReturnRetestUsesFirstValidSampleAfterCompletion(t *testing.T) {
+	host := newZeroIdleFixture(t, 45)
+	timer := host.adaptiveTimer
+	disposal := make(chan struct{})
+	owner, batch := newM16FlowReturnOwner(2, disposal)
+	wireM16FlowReturnOwner(timer, owner)
+	decision := m16DriveFlowReturnAction(t, host, owner)
+	actionID := decision.Action.ActionID
+	host.poll() // consume immediate receipt
+	m16AdvanceClock(host, 3*time.Second)
+	oldReader := timer.sampleFunc
+	sampled := false
+	timer.sampleFunc = func() memorySample {
+		sample := oldReader()
+		if !sampled {
+			sampled = true
+			host.setUsage(41)
+			batch.remaining.Store(0)
+			close(disposal)
+		}
+		return sample
+	}
+	host.poll()
+	oldLinked := m16FlowReturnFromReport(t, m16Report(t, host), actionID)
+	require.NotNil(t, oldLinked.CompletedAt)
+	require.Nil(t, oldLinked.Retest, "the 46 MiB sample was taken before the return completed and cannot be the retest")
+	require.Nil(t, oldLinked.NextDecision, "no next-decision link without a post-terminal valid sample")
+	require.Equal(t, memoryDirectorFlowRetestStateAwaiting, oldLinked.RetestState)
+	require.Zero(t, oldLinked.RetestInvalidSamples)
+	require.Greater(t, oldLinked.TerminalObservationSequence, uint64(0))
+
+	host.poll()
+	linked := m16FlowReturnFromReport(t, m16Report(t, host), actionID)
+	require.NotNil(t, linked.Retest)
+	require.EqualValues(t, 41*1024*1024, linked.Retest.FootprintBytes)
+	require.True(t, linked.Retest.Known)
+	require.NotNil(t, linked.NextDecision, "the first valid post-terminal sample links the following decision")
+	require.Equal(t, memoryDirectorFlowRetestStateLinked, linked.RetestState)
+	require.Greater(t, linked.RetestObservationSequence, linked.TerminalObservationSequence)
+	require.Zero(t, linked.RetestInvalidSamples)
+	require.Equal(t, actionID, linked.Retest.ActionID)
+}
+
+// TestMemoryDirectorFlowReturnRetestMissingSampleStaysAwaiting: after a completed return, an
+// unavailable sample must not become a retest. It leaves Retest nil, RetestState awaiting and a
+// counted invalid sample; the next valid 41 MiB observation corrects the retest.
+func TestMemoryDirectorFlowReturnRetestMissingSampleStaysAwaiting(t *testing.T) {
+	host := newZeroIdleFixture(t, 45)
+	timer := host.adaptiveTimer
+	disposal := make(chan struct{})
+	owner, batch := newM16FlowReturnOwner(1, disposal)
+	wireM16FlowReturnOwner(timer, owner)
+	decision := m16DriveFlowReturnAction(t, host, owner)
+	actionID := decision.Action.ActionID
+	host.poll() // consume receipt
+	m16AdvanceClock(host, 3*time.Second)
+	batch.remaining.Store(0)
+	close(disposal)
+	require.Eventually(t, func() bool {
+		record := m16FlowReturnFromReport(t, m16Report(t, host), actionID)
+		return record.State == memoryDirectorFlowReturnStateCompleted && record.RetestState == memoryDirectorFlowRetestStateAwaiting
+	}, 2*time.Second, time.Millisecond)
+
+	originalSampleFunc := timer.sampleFunc
+	timer.sampleFunc = func() memorySample {
+		return memorySample{usage: 41 * 1024 * 1024, footprintUnavailable: true}
+	}
+	host.poll()
+	report := m16Report(t, host)
+	record := m16FlowReturnFromReport(t, report, actionID)
+	require.Equal(t, memoryDirectorFlowReturnStateCompleted, record.State)
+	require.Nil(t, record.Retest)
+	require.Nil(t, record.NextDecision)
+	require.Equal(t, memoryDirectorFlowRetestStateAwaiting, record.RetestState)
+	require.EqualValues(t, 1, record.RetestInvalidSamples)
+	foundFootprintGap := false
+	for _, gap := range report.MissingReceipts {
+		if gap.ActionID == actionID && m16HasString(gap.Missing, "footprint-retest") {
+			foundFootprintGap = true
+		}
+	}
+	require.True(t, foundFootprintGap, "an unavailable sample must leave footprint-retest visible as missing/awaiting")
+	awaitingReport := m16WriteHostReport(t, "host-report-awaiting-retest.json", report, actionID, nil)
+	require.False(t, awaitingReport.Chain.Complete)
+	require.True(t, m16HasString(awaitingReport.Chain.Missing, "footprint-retest"))
+	require.True(t, m16HasString(awaitingReport.Chain.Missing, "next-decision"))
+
+	timer.sampleFunc = originalSampleFunc
+	host.setUsage(41)
+	host.poll()
+	linked := m16FlowReturnFromReport(t, m16Report(t, host), actionID)
+	require.NotNil(t, linked.Retest)
+	require.EqualValues(t, 41*1024*1024, linked.Retest.FootprintBytes)
+	require.Equal(t, memoryDirectorFlowRetestStateLinked, linked.RetestState)
+	require.EqualValues(t, 1, linked.RetestInvalidSamples)
+	require.Greater(t, linked.RetestObservationSequence, linked.TerminalObservationSequence)
+	require.NotNil(t, linked.NextDecision)
+	require.Empty(t, m16Report(t, host).MissingReceipts)
 }

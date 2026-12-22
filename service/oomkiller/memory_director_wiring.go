@@ -695,12 +695,16 @@ func (t *adaptiveTimer) memoryDirectorApplyFlowPermitLocked() {
 // (taken outside the lock), calls the pure planner and, when it selected an Action, queues
 // one reclaimDirector request through the normal queue. It returns the decision for tests.
 func (t *adaptiveTimer) memoryDirectorStepLocked(sample memorySample, connections int, state pressureState, triggered bool, stats adapter.MemoryCacheStats) MemoryDirectorDecision {
+	// Direct test/legacy callers do not go through poll's pre-sample observationSeq.Add(1);
+	// mark this call as its own sample so post-terminal retest ordering still works for them.
+	t.observationSeq.Add(1)
 	return t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, stats, nil, adapter.FlowReclaimSummary{}, adapter.TUNMemoryObservation{})
 }
 
 // memoryDirectorStepWithFlowsLocked is memoryDirectorStepLocked with the connection manager's
 // flow snapshot. The DNS-only wrapper above keeps the legacy call sites (and tests) unchanged.
 func (t *adaptiveTimer) memoryDirectorStepWithFlowsLocked(sample memorySample, connections int, state pressureState, triggered bool, stats adapter.MemoryCacheStats, flows []adapter.FlowObservation, flowSummary adapter.FlowReclaimSummary) MemoryDirectorDecision {
+	t.observationSeq.Add(1)
 	return t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, stats, flows, flowSummary, adapter.TUNMemoryObservation{})
 }
 
