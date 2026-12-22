@@ -524,12 +524,18 @@ type adaptiveTimer struct {
 	// was published while the poll still owned the lifecycle lock. Nil in production, where it
 	// costs one predictable branch per sample.
 	afterDecisionHook func()
-	// afterPressurePublished, when set by the Service, advances the admission guard
-	// immediately after the poll has published this observation's pressure atom. Without
-	// it a read-only Guard.Level consumer (GrowthBudget/buildgate/deferred) could stay
-	// on the previous generation until the next expensive Acquire happened to call
-	// Advance. Runs after t.access is released so the guard's shed hooks never take the
-	// timer lock; the callback is installed only by startTimer and is nil in fixtures.
+	// publishPressure, when set by the Service, runs while poll still owns the lifecycle lock,
+	// immediately after the pressure atom for THIS observation was stored. It publishes the
+	// observation's level/valid into the BudgetAuthority. It must be a pure ledger update (no
+	// owner callbacks, no shed hooks); keeping it inside the lock makes snapshot Version order
+	// equal to poll order, so a delayed older poll cannot publish a stale level over a newer one.
+	// Installed only by startTimer and nil in bare timer fixtures.
+	publishPressure func(sample memorySample, state pressureState)
+	// afterPressurePublished, when set by the Service, advances the admission guard immediately
+	// after the poll released its lock and Publish (if any) has installed this observation's
+	// snapshot. Without it a read-only Guard.Level consumer could stay on the previous applied
+	// plan until the next expensive Acquire. Runs after t.access is released so the guard's shed
+	// hooks never take the timer lock; installed only by startTimer and nil in fixtures.
 	afterPressurePublished func()
 	// sampleFunc overrides the process sample in tests. Nil means readMemorySample.
 	sampleFunc func() memorySample
@@ -840,6 +846,12 @@ func (t *adaptiveTimer) poll() {
 	// stop() had already published None; doing it here makes "the last published state of a stopped
 	// instance" a statement the lock guarantees rather than one the scheduler happens to preserve.
 	t.pressure.Store(uint32(state.memoryPressure()))
+	if publish := t.publishPressure; publish != nil {
+		// Authority publication is pure accounting (single short mutex, no owner code). It is
+		// inside this lock so snapshot Version order is the same as the state/atom publication
+		// order; guard.Advance and its shed hooks stay in the post-unlock hook below.
+		publish(sample, state)
+	}
 	zeroDue := false
 	if zeroIdleEligible {
 		// Always advance the zero-episode latch, including on a poll whose pressure state is

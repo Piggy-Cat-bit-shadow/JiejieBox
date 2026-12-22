@@ -156,6 +156,11 @@ type Guard struct {
 	config   Config
 	gate     *Gate
 	pressure func() Level
+	// authority, when non-nil, is the published budget snapshot this guard follows. Level reads
+	// the snapshot's Level directly (so a reader never sees the stale applied value while the
+	// policy owner has already published a new generation) and Advance applies that snapshot's
+	// plan to the gate. The legacy pressure-closure path below is untouched when this is nil.
+	authority *BudgetAuthority
 
 	access     sync.Mutex
 	level      Level
@@ -210,21 +215,7 @@ type Guard struct {
 // production). A nil pressure source means "always normal", which is what a test that only
 // exercises the gate wants.
 func NewGuard(config Config, pressure func() Level) *Guard {
-	if config.Limit < 1 {
-		config.Limit = 1
-	}
-	if config.Queue < 0 {
-		config.Queue = 0
-	}
-	if config.Wait <= 0 {
-		config.Wait = time.Second
-	}
-	if config.InteractiveReserve < 0 {
-		config.InteractiveReserve = 0
-	}
-	if config.DemoteAfter <= 0 {
-		config.DemoteAfter = time.Second
-	}
+	config = normalizeGuardConfig(config)
 	if pressure == nil {
 		pressure = func() Level { return LevelNormal }
 	}
@@ -242,6 +233,68 @@ func NewGuard(config Config, pressure func() Level) *Guard {
 	created.gate = NewGate(config.planFor(LevelNormal), config.InteractiveReserve)
 	created.gate.aging = config.StarvationAfter
 	created.gate.now = time.Now
+	return created
+}
+
+func normalizeGuardConfig(config Config) Config {
+	if config.Limit < 1 {
+		config.Limit = 1
+	}
+	if config.Queue < 0 {
+		config.Queue = 0
+	}
+	if config.Wait <= 0 {
+		config.Wait = time.Second
+	}
+	if config.InteractiveReserve < 0 {
+		config.InteractiveReserve = 0
+	}
+	if config.DemoteAfter <= 0 {
+		config.DemoteAfter = time.Second
+	}
+	return config
+}
+
+// NewGuardWithAuthority builds a guard whose level and gate plan follow a published
+// BudgetAuthority instead of a private pressure closure and its own DemoteAfter hysteresis.
+//
+// Level reads the authority's latest snapshot directly: a consumer of the read-only Level (the
+// growth budget, build gate, deferred reclaim) therefore sees the same publication the policy
+// owner just made, without waiting for an unrelated Acquire. Advance applies that snapshot's
+// plan to the gate, counts a transition only when the applied level changes, and runs the shed
+// hooks on a non-Critical -> Critical transition exactly as the legacy guard does. Because the
+// snapshot's own producer (the oomkiller state machine) already owns the hysteresis, no second
+// dwell is applied here.
+//
+// The guard starts at the authority's current snapshot: its initial gate plan is the plan for
+// that Level and the initial Version is recorded as applied, so the first real level change is
+// an ordinary transition. A nil authority falls back to NewGuard(config, nil) and keeps the
+// legacy always-normal behaviour. The old NewGuard path is byte-for-byte the legacy behaviour.
+func NewGuardWithAuthority(config Config, authority *BudgetAuthority) *Guard {
+	if authority == nil {
+		return NewGuard(config, nil)
+	}
+	config = normalizeGuardConfig(config)
+	snapshot := authority.Snapshot()
+	created := &Guard{
+		config:    config,
+		authority: authority,
+		// Kept non-nil for defensive compatibility with an unexported helper; no authority-mode
+		// decision reads it.
+		pressure: func() Level { return authority.Snapshot().Level },
+		level:    snapshot.Level,
+
+		levelSince: time.Now(),
+		now:        time.Now,
+
+		rateConfig:  defaultRateConfig().normalized(),
+		rateBuckets: make(map[string]*rateBucket),
+	}
+	created.gate = NewGate(config.planFor(snapshot.Level), config.InteractiveReserve)
+	created.gate.aging = config.StarvationAfter
+	created.gate.now = time.Now
+	created.applied.Store(uint32(snapshot.Level))
+	created.appliedVersion.Store(uint64(snapshot.Version))
 	return created
 }
 
@@ -295,6 +348,9 @@ func (g *Guard) Level() Level {
 	if g == nil {
 		return LevelNormal
 	}
+	if g.authority != nil {
+		return g.authority.Snapshot().Level
+	}
 	return Level(g.applied.Load())
 }
 
@@ -308,8 +364,45 @@ func (g *Guard) Advance() Level {
 	if g == nil {
 		return LevelNormal
 	}
+	if g.authority != nil {
+		return g.advanceAuthority()
+	}
 	level, version := g.observe()
 	g.apply(level, version)
+	return level
+}
+
+// advanceAuthority applies the authority's current snapshot plan. The in-flight ordering is the
+// same high-water rule the legacy apply/observe split uses, with BudgetVersion as the sequence:
+// a caller that read an older snapshot cannot overwrite a newer plan. The level change count
+// (Transitions) increments only on an actual level change, and the shed hooks run only on entry
+// into Critical, not on every poll that republishes the same Critical level with a new Version.
+func (g *Guard) advanceAuthority() Level {
+	snapshot := g.authority.Snapshot()
+	level := snapshot.Level
+	version := uint64(snapshot.Version)
+	if g.appliedVersion.Load() >= version {
+		return level
+	}
+	g.access.Lock()
+	if g.appliedVersion.Load() >= version {
+		g.access.Unlock()
+		return level
+	}
+	previous := g.level
+	g.appliedVersion.Store(version)
+	g.applied.Store(uint32(level))
+	if level != previous {
+		g.level = level
+		g.levelSince = g.clockNow()
+		g.lowSince = time.Time{}
+		g.transitions++
+		g.gate.setPlan(g.config.planFor(level))
+	}
+	g.access.Unlock()
+	if level == LevelCritical && previous != LevelCritical {
+		g.runShed()
+	}
 	return level
 }
 
@@ -478,6 +571,12 @@ type GuardStats struct {
 	// Rate is the fast-fail policy's view: separate from the gate's capacity counters, so a report
 	// can tell "the limit refused it" from "starting it would have been wasted".
 	Rate RateStats
+	// BudgetVersion is the Version of the BudgetAuthority snapshot Level was read from when the
+	// guard was built with NewGuardWithAuthority. It is zero for a legacy pressure-source guard.
+	BudgetVersion BudgetVersion
+	// BudgetValid reports whether that snapshot was a valid measurement. It is false for a
+	// legacy guard and for an authority that has not published a valid observation yet.
+	BudgetValid bool
 }
 
 // Stats reports a consistent snapshot: the level, how often it moved, and the gate's counters.
@@ -496,6 +595,25 @@ func (g *Guard) Stats() GuardStats {
 	if g == nil {
 		return GuardStats{}
 	}
+	if g.authority != nil {
+		// The authority is the source of the Level/Budget fields. Take one snapshot, then read the
+		// applied transition count and gate stats under the guard lock. Gate is the plan applied by
+		// the most recent Advance; it can lag one publication until Advance runs (the service's
+		// poll hook calls Publish then Advance).
+		snapshot := g.authority.Snapshot()
+		g.access.Lock()
+		transitions := g.transitions
+		gateStats := g.gate.Stats()
+		g.access.Unlock()
+		return GuardStats{
+			Level:         snapshot.Level,
+			Transitions:   transitions,
+			Gate:          gateStats,
+			Rate:          g.rateStats(g.clockNow()),
+			BudgetVersion: snapshot.Version,
+			BudgetValid:   snapshot.Valid,
+		}
+	}
 	// The snapshot is read under the policy lock, and the level is the one the gate is actually
 	// publishing.
 	//
@@ -509,6 +627,16 @@ func (g *Guard) Stats() GuardStats {
 	gateStats := g.gate.Stats()
 	g.access.Unlock()
 	return GuardStats{Level: level, Transitions: transitions, Gate: gateStats, Rate: g.rateStats(g.clockNow())}
+}
+
+// BudgetSnapshot returns the authority snapshot this guard follows, when it was built with
+// NewGuardWithAuthority. The second result is false for a legacy guard (and for a nil guard).
+// The snapshot is a copy; mutating its maps cannot affect the authority.
+func (g *Guard) BudgetSnapshot() (BudgetSnapshot, bool) {
+	if g == nil || g.authority == nil {
+		return BudgetSnapshot{}, false
+	}
+	return g.authority.Snapshot(), true
 }
 
 // FromContext returns the guard registered for this process, or nil.

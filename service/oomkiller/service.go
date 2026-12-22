@@ -45,6 +45,11 @@ type Service struct {
 	// guard is the admission policy for expensive creations, or nil when this build has no
 	// process budget to protect. See NewService for the only condition that installs one.
 	guard *resourceguard.Guard
+	// authority is the NE-only versioned budget snapshot the guard reads its Level from. It is
+	// nil on every other platform, where the legacy pressure-closure Guard remains unchanged.
+	// The oomkiller poll publishes this observation's level/valid into it before advancing the
+	// guard, so GrowthBudget/buildgate/deferred readers cannot stay on a stale applied level.
+	authority *resourceguard.BudgetAuthority
 	// reclaim observes what the memory-reclaim executor actually did. It owns no policy and cannot
 	// start a pass; it is the bounded record the report reads. See reclaim_observation.go.
 	reclaim *reclaimObserver
@@ -111,7 +116,8 @@ func NewService(ctx context.Context, logger log.ContextLogger, tag string, optio
 	// guard is registered in the context so protocol code reads the POLICY OWNER's decision
 	// instead of deciding for itself whether it is running inside a Network Extension.
 	if mode == policyModeNetworkExtension {
-		s.guard = resourceguard.NewGuard(resourceguard.DefaultNetworkExtensionConfig(), s.guardLevel)
+		s.authority = resourceguard.NewBudgetAuthority()
+		s.guard = resourceguard.NewGuardWithAuthority(resourceguard.DefaultNetworkExtensionConfig(), s.authority)
 		service.MustRegister[*resourceguard.Guard](ctx, s.guard)
 		if s.recorder != nil {
 			s.recorder.SetExtraMetadata("resourceGuard", s.guardMetadata)
@@ -128,7 +134,14 @@ func NewService(ctx context.Context, logger log.ContextLogger, tag string, optio
 // treated as normal rather than as pressure, because refusing traffic on an unrecognised
 // state would turn a wiring mistake into an outage.
 func (s *Service) guardLevel() resourceguard.Level {
-	switch tun.MemoryPressure(s.pressure.Load()) {
+	return guardLevelForPressure(tun.MemoryPressure(s.pressure.Load()))
+}
+
+// guardLevelForPressure is the single pressure-to-budget-level mapping used by both the legacy
+// guardLevel read and the poll's authority publication. Keeping one function makes it impossible
+// for the service's published snapshot to disagree with the mapping its legacy callers test.
+func guardLevelForPressure(pressure tun.MemoryPressure) resourceguard.Level {
+	switch pressure {
 	case tun.MemoryPressureCritical:
 		return resourceguard.LevelCritical
 	case tun.MemoryPressureWarning:
@@ -136,6 +149,15 @@ func (s *Service) guardLevel() resourceguard.Level {
 	default:
 		return resourceguard.LevelNormal
 	}
+}
+
+// BudgetAuthority returns the NE budget authority this service publishes into, or nil for a
+// non-NetworkExtension build. Read-only callers (and tests) use Snapshot for the current version.
+func (s *Service) BudgetAuthority() *resourceguard.BudgetAuthority {
+	if s == nil {
+		return nil
+	}
+	return s.authority
 }
 
 // GuardStats reports the admission counters, or the zero value when this build has no guard.
@@ -459,11 +481,24 @@ func (s *Service) startTimer() error {
 	// and a pass that ran before the field was set would be missing from the report.
 	timer.reclaim = s.reclaim
 	if s.guard != nil {
-		// Pressure is published by poll, but Guard.Level reads only what Advance applied.
-		// Refresh it on the poll that published the atom, instead of waiting for the next
-		// unrelated expensive Acquire: GrowthBudget, buildgate and deferred reclaim all
-		// consume Guard.Level and must see the level of this generation.
-		timer.afterPressurePublished = func() { s.guard.Advance() }
+		guard := s.guard
+		if authority := s.authority; authority != nil {
+			// Run with timer.access held, immediately after the poll published the pressure atom
+			// for this observation. This keeps snapshot Version order equal to the poll order: a
+			// delayed older poll cannot publish a stale level over a newer one. Publish is a pure
+			// ledger update and never calls an owner, so holding the timer lock is bounded and
+			// cannot run shed hooks. Advance (which may run shed hooks) stays after the unlock.
+			timer.publishPressure = func(sample memorySample, state pressureState) {
+				_, _ = authority.Publish(resourceguard.BudgetPublication{
+					Level: guardLevelForPressure(state.memoryPressure()),
+					Valid: !sample.footprintUnavailable,
+				})
+			}
+		}
+		// Pressure is published by poll; refresh the guard's applied plan after the timer lock is
+		// released (shed hooks must never run under it). The legacy manual-guard tests keep the
+		// old pressure-closure path, which this same Advance reads.
+		timer.afterPressurePublished = func() { guard.Advance() }
 	}
 	// Publish before start(): the poll may run as soon as start() arms it, and a request that
 	// arrives in between must see the timer (and its nil internal timer) rather than a nil pointer.
