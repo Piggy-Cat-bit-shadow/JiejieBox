@@ -1,0 +1,515 @@
+package oomkiller
+
+// Wiring of the pure MemoryDirectorPlanner into the adaptive timer and its single reclaim
+// executor (JJB-IOS-MEM-02 M04/M11/M14 first real holder: DNS in-memory cache).
+//
+// # Shape of the slice
+//
+//   - adaptiveTimer.poll() calls MemoryDirectorPlanner.Next() UNDER t.access, but Next is
+//     pure: it has no owner call, no clock read and no side effect. The planner's input
+//     observation comes from the same real sample/state that poll just decided on, and its
+//     single candidate is derived from a read-only DNS MemoryCacheStats snapshot. That
+//     snapshot is taken OUTSIDE the timer lock, before poll takes t.access.
+//   - A planner Action becomes one new reclaim request kind (reclaimDirector) queued through
+//     the existing enqueueReclaimLocked -> reclaimLoop -> claimReclaimPass path. There is no
+//     second worker. Crisis, pressure and post-close keep their existing priority: they can
+//     supersede a queued director request, and the superseded action is reported back to the
+//     planner as Executed=false (never as a release). Explicit obligations are never
+//     swallowed by the continuation.
+//   - The real DNS TrimMemoryCache call happens on the reclaim executor goroutine, under
+//     releaseAccess and OUTSIDE t.access (the owner takes its own ledger lock). Its
+//     MemoryCacheTrimReceipt is mapped to a MemoryDirectorReceipt and stored for the next
+//     poll. Next poll feeds it to Next() together with the new observation: credit, outcome
+//     and the next decision all come from the planner, not from this file.
+//   - When the planner cancels its pending action (level drop / generation change), a still
+//     queued director request is removed from the queue before the executor can run it.
+//
+// # What is NOT here
+//
+// RestoreMemoryCacheBudget after pressure falls, candidates for holders other than DNS, and
+// device validation are out of this batch. This file does not change reclaimActionRecord or
+// the meaning of any existing kind.
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/resourceguard"
+)
+
+const (
+	memoryDirectorDecisionHistorySize = 24
+	memoryDirectorEventHistorySize    = 48
+	memoryDirectorWiringPolicyVersion = uint64(1)
+
+	memoryDirectorDNSCandidateID         = "dns-memory-cache"
+	memoryDirectorDNSOwner               = "dns"
+	memoryDirectorDNSCandidateConfidence = uint8(80)
+	memoryDirectorDNSCandidateCostRank   = 1
+)
+
+// memoryDirectorDNSCacheCandidate derives the one real candidate of this wiring slice from
+// the owner's read-only ledger snapshot. No number here is a new pressure threshold: the
+// trigger bytes are the timer's already-decided threshold, and the target is derived from
+// the owner's own UsedBytes.
+//
+//	excess = max(0, footprint - trigger)
+//	target = used - min(used, excess)   when footprint > trigger
+//	target = used/2                     in the Triggered hysteresis band (35..40 MiB)
+//
+// The candidate therefore asks the holder for the amount the over-trigger pressure
+// justifies, and for a bounded half step while still Triggered below the trigger. Its
+// declaration (estimate/target) follows the fresh ledger, so after a real reduction the
+// planner sees new evidence and re-decides. A stale target never counts as a release.
+func memoryDirectorDNSCacheCandidate(stats adapter.MemoryCacheStats, footprintBytes, triggerBytes, generation uint64) (MemoryDirectorCandidate, bool) {
+	if !stats.Available || stats.UsedBytes <= 0 {
+		return MemoryDirectorCandidate{}, false
+	}
+	used := uint64(stats.UsedBytes)
+	target := used / 2
+	if footprintBytes > triggerBytes {
+		excess := footprintBytes - triggerBytes
+		if excess >= used {
+			target = 0
+		} else {
+			target = used - excess
+		}
+	}
+	estimate := used - target
+	if estimate == 0 {
+		return MemoryDirectorCandidate{}, false
+	}
+	return MemoryDirectorCandidate{
+		ID:            memoryDirectorDNSCandidateID,
+		Kind:          MemoryDirectorKindDNSCacheTrim,
+		Owner:         memoryDirectorDNSOwner,
+		Generation:    generation,
+		EstimateBytes: estimate,
+		TargetBytes:   target,
+		Confidence:    memoryDirectorDNSCandidateConfidence,
+		CostRank:      memoryDirectorDNSCandidateCostRank,
+		SharedGroup:   memoryDirectorDNSCandidateID,
+		Available:     true,
+	}, true
+}
+
+// memoryDirectorDNSReceipt maps the owner's pure receipt onto the planner's receipt.
+//
+// Only Executed && EvictedBytes>0 becomes ActualReleasedBytes. EvictedBytes is the owner's
+// BELIEVED ledger estimate, not RSS and not returned pages; PagesReturnedKnown stays false.
+// ObjectRetired stays false because a cache entry eviction does not retire a single
+// object/flow (and the planner's pages-pending state is for a retired object). The raw
+// reason/entries/limit fields remain in the event log.
+//
+// A receipt whose PolicyGeneration/NetworkGeneration does not match the snapshot used to
+// select the action is old-generation evidence: its Generation is forced to a value that
+// matches neither the pending action nor a later observation, so the planner ignores it
+// completely (no credit, no advance of the new generation).
+func memoryDirectorDNSReceipt(action MemoryDirectorAction, policyGeneration, networkGeneration uint64, trim adapter.MemoryCacheTrimReceipt) (MemoryDirectorReceipt, bool) {
+	receipt := MemoryDirectorReceipt{
+		ActionID:       action.ActionID,
+		CandidateID:    action.CandidateID,
+		Generation:     action.Generation,
+		Executed:       trim.Executed,
+		RequestedBytes: action.EstimateBytes,
+		WaitKind:       MemoryDirectorWaitNone,
+	}
+	if trim.Executed && trim.EvictedBytes > 0 {
+		receipt.ActualReleasedBytes = uint64(trim.EvictedBytes)
+	}
+	if trim.PolicyGeneration != policyGeneration || trim.NetworkGeneration != networkGeneration {
+		receipt.Generation = ^action.Generation
+		return receipt, false
+	}
+	return receipt, true
+}
+
+func reclaimKindName(kind reclaimKind) string {
+	switch kind {
+	case reclaimIdle:
+		return "idle"
+	case reclaimPostClose:
+		return "post-close"
+	case reclaimPressure:
+		return "pressure"
+	case reclaimCrisis:
+		return "crisis"
+	case reclaimDirector:
+		return "director"
+	default:
+		return "none"
+	}
+}
+
+// memoryDirectorEvent is one queue/lifecycle fact for an action. Decisions themselves are
+// stored as full MemoryDirectorDecision rows; these events separate selection (Decision
+// Kind=action) from queue acceptance, queue supersession, execution start and completion.
+type memoryDirectorEvent struct {
+	At                  time.Time                   `json:"at"`
+	Event               string                      `json:"event"`
+	ActionID            string                      `json:"actionId,omitempty"`
+	CandidateID         string                      `json:"candidateId,omitempty"`
+	Generation          uint64                      `json:"generation,omitempty"`
+	Outcome             MemoryDirectorOutcome       `json:"outcome,omitempty"`
+	Reason              string                      `json:"reason,omitempty"`
+	RequestedBytes      uint64                      `json:"requestedBytes,omitempty"`
+	TargetBytes         uint64                      `json:"targetBytes,omitempty"`
+	ActualReleasedBytes uint64                      `json:"actualReleasedBytes,omitempty"`
+	FootprintBytes      uint64                      `json:"footprintBytes,omitempty"`
+	BudgetVersion       resourceguard.BudgetVersion `json:"budgetVersion,omitempty"`
+}
+
+// memoryDirectorReport is the additive `memoryDirector` recorder metadata. It is produced
+// at report-write time from state guarded by t.access; it never mutates the planner.
+type memoryDirectorReport struct {
+	Enabled         bool                     `json:"enabled"`
+	Sequence        uint64                   `json:"sequence"`
+	CreditedBytes   uint64                   `json:"creditedBytes"`
+	PendingActionID string                   `json:"pendingActionId,omitempty"`
+	LastDecision    MemoryDirectorDecision   `json:"lastDecision"`
+	Decisions       []MemoryDirectorDecision `json:"decisions"`
+	Events          []memoryDirectorEvent    `json:"events"`
+}
+
+func (t *adaptiveTimer) memoryDirectorRecordEventLocked(event memoryDirectorEvent) {
+	if event.At.IsZero() {
+		event.At = t.clockNow()
+	}
+	t.memoryDirectorEvents[t.memoryDirectorEventNext] = event
+	t.memoryDirectorEventNext = (t.memoryDirectorEventNext + 1) % memoryDirectorEventHistorySize
+	t.memoryDirectorEventCount++
+}
+
+// memoryDirectorRecordDecisionLocked always updates LastDecision. The bounded history
+// additionally stores actions, consumed receipts/outcomes and the first occurrence of a
+// distinct Wait/Stop; a repeated identical automatic Wait/Stop does not churn the history.
+func (t *adaptiveTimer) memoryDirectorRecordDecisionLocked(decision MemoryDirectorDecision) {
+	t.memoryDirectorLastDecision = decision
+	store := true
+	if decision.Kind != MemoryDirectorDecisionAction && !decision.ReceiptApplied && decision.Outcome == MemoryDirectorOutcomeNone && t.memoryDirectorDecisionCount > 0 {
+		last := t.memoryDirectorLastRecorded
+		if last.Kind == decision.Kind && last.Reason == decision.Reason && last.ActionID == decision.ActionID && last.WaitUntil.Equal(decision.WaitUntil) {
+			store = false
+		}
+	}
+	if !store {
+		return
+	}
+	t.memoryDirectorLastRecorded = decision
+	t.memoryDirectorDecisions[t.memoryDirectorDecisionNext] = decision
+	t.memoryDirectorDecisionNext = (t.memoryDirectorDecisionNext + 1) % memoryDirectorDecisionHistorySize
+	t.memoryDirectorDecisionCount++
+}
+
+// memoryDirectorMetadata is the provider registered (only when a real DNS trimmer is
+// wired) under the additive `memoryDirector` report key. Bounded rings are copied oldest
+// first while holding t.access; no owner is called here.
+func (t *adaptiveTimer) memoryDirectorMetadata() any {
+	t.access.Lock()
+	defer t.access.Unlock()
+	if t.memoryDirectorDNSTrim == nil {
+		return nil
+	}
+	report := memoryDirectorReport{
+		Enabled:       true,
+		Sequence:      t.memoryDirectorLastDecision.Sequence,
+		CreditedBytes: t.memoryDirector.CreditedBytes(),
+		LastDecision:  t.memoryDirectorLastDecision,
+	}
+	if pending, ok := t.memoryDirector.PendingAction(); ok {
+		report.PendingActionID = pending.ActionID
+	}
+	decisions := int(min(t.memoryDirectorDecisionCount, uint64(memoryDirectorDecisionHistorySize)))
+	for i := 0; i < decisions; i++ {
+		index := (t.memoryDirectorDecisionNext - decisions + i + memoryDirectorDecisionHistorySize) % memoryDirectorDecisionHistorySize
+		report.Decisions = append(report.Decisions, t.memoryDirectorDecisions[index])
+	}
+	events := int(min(t.memoryDirectorEventCount, uint64(memoryDirectorEventHistorySize)))
+	for i := 0; i < events; i++ {
+		index := (t.memoryDirectorEventNext - events + i + memoryDirectorEventHistorySize) % memoryDirectorEventHistorySize
+		report.Events = append(report.Events, t.memoryDirectorEvents[index])
+	}
+	return report
+}
+
+// memoryDirectorCanOfferLocked is the arbitration gate between the old ordinary paths and
+// the sustained-high continuation.
+//
+// The legacy drop-triggered idle keeps its place in Triggered (it is submitted before this
+// gate runs). The continuation is offered only when:
+//   - the state is sustained Triggered, not the trigger/rate edge (that edge belongs to
+//     the existing crisis pass and its 35 MiB exit line);
+//   - the single queue/executor slot is free (no pending request, no running pass) and no
+//     explicit post-close obligation is armed or pending its late-return follow-up;
+//   - the old crisis/low-yield cooldown and the release-interval throttle have expired.
+//     This is what makes an immediate resample of the 41 MiB sample - after the old idle
+//     pass already ran and cooled down - NOT produce a second (DNS) action, while the later
+//     46 MiB sample, where no drop-driven idle exists, can still be continued.
+//
+// The director's own post-success idle cooldown (memoryDirectorIdleCooldown) deliberately
+// does NOT gate this function: the planner must be able to continue from its receipt
+// without waiting out the old-idle cooldown.
+func (t *adaptiveTimer) memoryDirectorCanOfferLocked(state pressureState, triggered bool, now time.Time) bool {
+	if t.policyMode != policyModeNetworkExtension {
+		return false
+	}
+	if state != pressureStateTriggered || triggered {
+		return false
+	}
+	if t.pendingReclaim != nil || t.inFlightReclaim != reclaimNone {
+		return false
+	}
+	if t.crisisInFlight || t.pressureInFlight || t.idleInFlight || t.postCloseInFlight ||
+		t.postCloseRequested || t.postCloseResume != nil || len(t.postCloseLateObservations) > 0 {
+		return false
+	}
+	if now.Before(t.idleCooldownUntil) || now.Sub(t.lastRelease) < defaultReleaseInterval {
+		return false
+	}
+	return true
+}
+
+// memoryDirectorStepLocked is called from poll with t.access held, after the existing
+// crisis/idle/post-close/pressure submissions. It reads the already-sampled DNS stats
+// (taken outside the lock), calls the pure planner and, when it selected an Action, queues
+// one reclaimDirector request through the normal queue. It returns the decision for tests.
+func (t *adaptiveTimer) memoryDirectorStepLocked(sample memorySample, connections int, state pressureState, triggered bool, stats adapter.MemoryCacheStats) MemoryDirectorDecision {
+	now := t.clockNow()
+	if !t.memoryDirectorHaveDNSGeneration || stats.PolicyGeneration != t.memoryDirectorDNSPolicyGeneration || stats.NetworkGeneration != t.memoryDirectorDNSNetworkGeneration {
+		t.memoryDirectorDNSGeneration++
+		t.memoryDirectorHaveDNSGeneration = true
+		t.memoryDirectorDNSPolicyGeneration = stats.PolicyGeneration
+		t.memoryDirectorDNSNetworkGeneration = stats.NetworkGeneration
+	}
+	footprint := sample.usage
+	known := !sample.footprintUnavailable && sample.usage > 0
+	if !known {
+		footprint = 0
+	}
+	obs := MemoryDirectorObs{
+		At:             now,
+		FootprintBytes: footprint,
+		Known:          known,
+		Level:          guardLevelForPressure(state.memoryPressure()),
+		Connections:    connections,
+		Generation:     t.memoryDirectorDNSGeneration,
+		PolicyVersion:  memoryDirectorWiringPolicyVersion,
+		BudgetVersion:  t.memoryDirectorBudgetVersion,
+		BudgetEpoch:    uint64(t.memoryDirectorBudgetVersion),
+		Source:         MemoryDirectorSourceOrdinary,
+	}
+	var candidates []MemoryDirectorCandidate
+	if known && t.memoryDirectorCanOfferLocked(state, triggered, now) {
+		if candidate, ok := memoryDirectorDNSCacheCandidate(stats, footprint, t.limitThresholds.trigger, t.memoryDirectorDNSGeneration); ok {
+			candidates = append(candidates, candidate)
+		}
+	}
+	receipts := t.memoryDirectorReceipts
+	t.memoryDirectorReceipts = nil
+	decision := t.memoryDirector.Next(obs, candidates, receipts)
+	t.memoryDirectorRecordDecisionLocked(decision)
+
+	if decision.Kind == MemoryDirectorDecisionAction {
+		t.enqueueReclaimLocked(&reclaimRequest{
+			kind:                      reclaimDirector,
+			sample:                    sample,
+			connections:               connections,
+			directorAction:            decision.Action,
+			directorPolicyGeneration:  stats.PolicyGeneration,
+			directorNetworkGeneration: stats.NetworkGeneration,
+		})
+		t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
+			At:             now,
+			Event:          "queued",
+			ActionID:       decision.Action.ActionID,
+			CandidateID:    decision.Action.CandidateID,
+			Generation:     decision.Action.Generation,
+			Reason:         decision.Action.Reason,
+			RequestedBytes: decision.Action.EstimateBytes,
+			TargetBytes:    decision.Action.TargetBytes,
+			FootprintBytes: decision.Action.FootprintBytes,
+			BudgetVersion:  decision.Action.BudgetVersion,
+		})
+	}
+
+	// If the planner cancelled its pending action (level drop / new generation) before the
+	// executor picked up the queued request, remove the queued request too. Otherwise the
+	// executor would run a side effect the planner already revoked. The planner has already
+	// returned the cancellation decision; no receipt is invented for it.
+	if request := t.pendingReclaim; request != nil && request.kind == reclaimDirector {
+		pending, ok := t.memoryDirector.PendingAction()
+		if !ok || pending.ActionID != request.directorAction.ActionID {
+			t.pendingReclaim = nil
+			t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
+				At:          now,
+				Event:       "queue-cancelled",
+				ActionID:    request.directorAction.ActionID,
+				CandidateID: request.directorAction.CandidateID,
+				Generation:  request.directorAction.Generation,
+				Outcome:     MemoryDirectorOutcomeCancelled,
+				Reason:      "planner cancelled the pending action before the queued request started",
+			})
+			t.pressureCallbacks.Done()
+		}
+	}
+	return decision
+}
+
+// memoryDirectorSupersededLocked is called from enqueueReclaimLocked when a queued director
+// request is replaced by a more urgent one. The old action is reported as not executed, so
+// the planner never credits it and does not keep waiting for a receipt that cannot exist.
+func (t *adaptiveTimer) memoryDirectorSupersededLocked(request *reclaimRequest, replacing reclaimKind) {
+	action := request.directorAction
+	t.memoryDirectorReceipts = append(t.memoryDirectorReceipts, MemoryDirectorReceipt{
+		ActionID:       action.ActionID,
+		CandidateID:    action.CandidateID,
+		Generation:     action.Generation,
+		Executed:       false,
+		RequestedBytes: action.EstimateBytes,
+		WaitKind:       MemoryDirectorWaitNone,
+	})
+	t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
+		At:             t.clockNow(),
+		Event:          "queue-superseded",
+		ActionID:       action.ActionID,
+		CandidateID:    action.CandidateID,
+		Generation:     action.Generation,
+		Outcome:        MemoryDirectorOutcomeNotExecuted,
+		Reason:         "queued director action superseded by " + reclaimKindName(replacing),
+		RequestedBytes: action.EstimateBytes,
+		TargetBytes:    action.TargetBytes,
+		BudgetVersion:  action.BudgetVersion,
+	})
+}
+
+// memoryDirectorNotExecuted is the non-blocked (t.access released) path for a request that
+// was accepted by the queue but did not execute: claim miss, state left Triggered before
+// the side effect, or the owner's DNS generation changed. It books Executed=false; no
+// release, no cooldown credit, no success.
+func (t *adaptiveTimer) memoryDirectorNotExecuted(request *reclaimRequest, reason string) {
+	action := request.directorAction
+	t.access.Lock()
+	defer t.access.Unlock()
+	t.memoryDirectorReceipts = append(t.memoryDirectorReceipts, MemoryDirectorReceipt{
+		ActionID:       action.ActionID,
+		CandidateID:    action.CandidateID,
+		Generation:     action.Generation,
+		Executed:       false,
+		RequestedBytes: action.EstimateBytes,
+		WaitKind:       MemoryDirectorWaitNone,
+	})
+	t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
+		At:             t.clockNow(),
+		Event:          "not-executed",
+		ActionID:       action.ActionID,
+		CandidateID:    action.CandidateID,
+		Generation:     action.Generation,
+		Outcome:        MemoryDirectorOutcomeNotExecuted,
+		Reason:         reason,
+		RequestedBytes: action.EstimateBytes,
+		TargetBytes:    action.TargetBytes,
+		BudgetVersion:  action.BudgetVersion,
+	})
+	if t.timer != nil && !t.reclaimStopped {
+		t.timer.Reset(t.minInterval)
+	}
+}
+
+// runDirectorReclaim executes one selected DNS memory-cache trim on the single reclaim
+// executor goroutine, following the same releaseAccess -> access order as the other
+// destructive passes. The owner call runs outside t.access.
+func (t *adaptiveTimer) runDirectorReclaim(request *reclaimRequest) {
+	action := request.directorAction
+	t.releaseAccess.Lock()
+	defer t.releaseAccess.Unlock()
+
+	t.access.Lock()
+	stopped := t.reclaimStopped
+	state := t.state
+	t.access.Unlock()
+	if stopped {
+		return
+	}
+	if state != pressureStateTriggered {
+		t.memoryDirectorNotExecuted(request, "pressure state left Triggered before the side effect")
+		return
+	}
+	if t.memoryDirectorDNSTrim == nil {
+		t.memoryDirectorNotExecuted(request, "no DNS memory-cache trimmer is wired")
+		return
+	}
+	// Re-check the owner's generation just before the side effect. This is the same
+	// snapshot pair the candidate was built from; a change is old-generation evidence.
+	var stats adapter.MemoryCacheStats
+	if t.memoryDirectorDNSStats != nil {
+		stats = t.memoryDirectorDNSStats()
+	}
+	if !stats.Available || stats.PolicyGeneration != request.directorPolicyGeneration || stats.NetworkGeneration != request.directorNetworkGeneration {
+		t.memoryDirectorNotExecuted(request, "DNS generation changed before the side effect")
+		return
+	}
+	t.access.Lock()
+	t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
+		At:             t.clockNow(),
+		Event:          "started",
+		ActionID:       action.ActionID,
+		CandidateID:    action.CandidateID,
+		Generation:     action.Generation,
+		Reason:         action.Reason,
+		RequestedBytes: action.EstimateBytes,
+		TargetBytes:    action.TargetBytes,
+		BudgetVersion:  action.BudgetVersion,
+	})
+	t.access.Unlock()
+
+	trim := t.memoryDirectorDNSTrim(int64(action.TargetBytes))
+	receipt, fresh := memoryDirectorDNSReceipt(action, request.directorPolicyGeneration, request.directorNetworkGeneration, trim)
+	now := t.clockNow()
+
+	t.access.Lock()
+	t.memoryDirectorReceipts = append(t.memoryDirectorReceipts, receipt)
+	outcome := MemoryDirectorOutcomeNotExecuted
+	if trim.Executed {
+		switch {
+		case trim.EvictedBytes > 0 && trim.AtTarget:
+			outcome = MemoryDirectorOutcomeSuccess
+		case trim.EvictedBytes > 0:
+			outcome = MemoryDirectorOutcomePartial
+		default:
+			outcome = MemoryDirectorOutcomeLowYield
+		}
+	}
+	reason := fmt.Sprintf("trim executed=%t reason=%s evictedEntries=%d evictedBytes=%d used=%d->%d limit=%d->%d atTarget=%t protectedOptimistic=%d",
+		trim.Executed, trim.Reason, trim.EvictedEntries, trim.EvictedBytes, trim.UsedBefore, trim.UsedAfter,
+		trim.LimitBefore, trim.LimitAfter, trim.AtTarget, trim.ProtectedOptimistic)
+	if !fresh {
+		reason = "stale DNS generation receipt marked unmatchable: " + reason
+	}
+	t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
+		At:                  now,
+		Event:               "completed",
+		ActionID:            action.ActionID,
+		CandidateID:         action.CandidateID,
+		Generation:          action.Generation,
+		Outcome:             outcome,
+		Reason:              reason,
+		RequestedBytes:      action.EstimateBytes,
+		TargetBytes:         action.TargetBytes,
+		ActualReleasedBytes: receipt.ActualReleasedBytes,
+		BudgetVersion:       action.BudgetVersion,
+	})
+	if fresh && trim.Executed && trim.EvictedBytes > 0 {
+		// The drop this action caused must not become an ordinary drop-triggered idle
+		// opportunity. The planner's own continuation is not gated by this field (see
+		// memoryDirectorCanOfferLocked).
+		until := now.Add(defaultIdleCooldown)
+		if until.After(t.memoryDirectorIdleCooldown) {
+			t.memoryDirectorIdleCooldown = until
+		}
+	}
+	if t.timer != nil {
+		t.timer.Reset(t.minInterval)
+	}
+	t.access.Unlock()
+}

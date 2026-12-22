@@ -119,6 +119,12 @@ const (
 	// reclaimCrisis is the threshold/rate pass: ReleaseMemory (network reset) followed by the same
 	// cache flush and forced GC as a pressure event.
 	reclaimCrisis
+	// reclaimDirector is the sustained-high continuation selected by MemoryDirectorPlanner.
+	// It is below the explicit obligations (post-close, pressure, crisis) - they can supersede
+	// it - and above the drop-triggered idle inference. It uses the same queue, the same
+	// reclaimLoop and the same shared claim; it is not a second executor. Its only side effect
+	// in this batch is the DNS in-memory cache trim.
+	reclaimDirector
 )
 
 // Layer names are the stages a layered pass can end at, so the executor's decision and the
@@ -177,6 +183,12 @@ type reclaimRequest struct {
 	operationID string
 	copyBatches []*postCloseBatchParty
 	followUp    bool
+	// directorAction is the planner Action this request was selected for (reclaimDirector
+	// only). The policy/network generation pair is the DNS owner's snapshot at selection
+	// time; the executor compares it with the trim receipt before the planner may credit it.
+	directorAction            MemoryDirectorAction
+	directorPolicyGeneration  uint64
+	directorNetworkGeneration uint64
 }
 
 type memorySample struct {
@@ -540,6 +552,31 @@ type adaptiveTimer struct {
 	// sampleFunc overrides the process sample in tests. Nil means readMemorySample.
 	sampleFunc func() memorySample
 
+	// Sustained-high memory director wiring (JJB-IOS-MEM-02 M04/M11/M14; first real holder:
+	// DNS in-memory cache). All state fields are read and written under access. The two
+	// callbacks are installed once before the timer starts (Service.startTimer, or a test
+	// fixture), so poll/executor can call the owner without a second lock; both are nil when
+	// no adapter.MemoryCacheTrimmer is mounted, and then the director never runs and the old
+	// timer behaviour is unchanged.
+	memoryDirector                     MemoryDirectorPlanner
+	memoryDirectorDNSTrim              func(int64) adapter.MemoryCacheTrimReceipt
+	memoryDirectorDNSStats             func() adapter.MemoryCacheStats
+	memoryDirectorReceipts             []MemoryDirectorReceipt
+	memoryDirectorHaveDNSGeneration    bool
+	memoryDirectorDNSGeneration        uint64
+	memoryDirectorDNSPolicyGeneration  uint64
+	memoryDirectorDNSNetworkGeneration uint64
+	memoryDirectorBudgetVersion        resourceguard.BudgetVersion
+	memoryDirectorIdleCooldown         time.Time
+	memoryDirectorLastDecision         MemoryDirectorDecision
+	memoryDirectorLastRecorded         MemoryDirectorDecision
+	memoryDirectorDecisions            [memoryDirectorDecisionHistorySize]MemoryDirectorDecision
+	memoryDirectorDecisionNext         int
+	memoryDirectorDecisionCount        uint64
+	memoryDirectorEvents               [memoryDirectorEventHistorySize]memoryDirectorEvent
+	memoryDirectorEventNext            int
+	memoryDirectorEventCount           uint64
+
 	lastGoroutines  int
 	lastConnections int
 	lastGCCycles    uint64
@@ -760,6 +797,13 @@ func (t *adaptiveTimer) poll() {
 		activity = t.connectionActivity()
 		activityBusy = t.connectionActivityBusy()
 	}
+	// Read the DNS owner's read-only ledger snapshot BEFORE taking the timer lock: the
+	// owner call must never run under t.access. The snapshot is used only by the pure
+	// planner step below; the executor re-reads it before the actual TrimMemoryCache.
+	var directorStats adapter.MemoryCacheStats
+	if t.memoryDirectorDNSStats != nil {
+		directorStats = t.memoryDirectorDNSStats()
+	}
 
 	t.access.Lock()
 	if t.timer == nil || t.reclaimStopped {
@@ -887,6 +931,13 @@ func (t *adaptiveTimer) poll() {
 	// lifecycle: stop() clears the flag, so no work is scheduled for a torn-down instance.
 	if (t.postCloseRequested || len(t.postCloseLateObservations) > 0) && t.timer != nil {
 		t.timer.Reset(t.minInterval)
+	}
+	// Sustained Triggered continuation. This runs after the existing crisis/idle/post-close
+	// submissions so the legacy drop-triggered idle keeps its place, and so an explicit
+	// obligation submitted in this poll owns the single queue slot first. The step only calls
+	// the pure planner; a selected Action becomes a normal queued reclaimDirector request.
+	if t.memoryDirectorDNSTrim != nil && t.memoryDirectorDNSStats != nil {
+		t.memoryDirectorStepLocked(sample, connections, state, triggered, directorStats)
 	}
 	t.access.Unlock()
 	defer t.pressureCallbacks.Done()
@@ -1018,7 +1069,7 @@ func (t *adaptiveTimer) submitPostCloseLocked(sample memorySample, connections i
 	if t.inFlightReclaim != reclaimNone {
 		return false
 	}
-	if pending := t.pendingReclaim; pending != nil && pending.kind != reclaimIdle {
+	if pending := t.pendingReclaim; pending != nil && pending.kind != reclaimIdle && pending.kind != reclaimDirector {
 		return false
 	}
 	parties := make([]*postCloseBatchParty, 0, len(t.postCloseRequestedParties))
@@ -1122,6 +1173,7 @@ func (t *adaptiveTimer) idleOpportunityLocked(sample memorySample, connections i
 	if t.belowResume(sample) ||
 		now.Sub(t.lastRelease) < defaultReleaseInterval ||
 		now.Before(t.idleCooldownUntil) ||
+		now.Before(t.memoryDirectorIdleCooldown) ||
 		(!shrank && !dropped) {
 		return false
 	}
@@ -1457,6 +1509,10 @@ func (t *adaptiveTimer) enqueueReclaimLocked(request *reclaimRequest) {
 			}
 		case reclaimPressure:
 			t.pressureInFlight = false
+		case reclaimDirector:
+			// The continuation was only queued, never executed. Return it to the planner as
+			// not-executed so it is never credited and does not keep waiting for a receipt.
+			t.memoryDirectorSupersededLocked(pending, request.kind)
 		}
 		t.pendingReclaim = request
 		t.signalReclaimLocked()
@@ -1506,6 +1562,16 @@ func (t *adaptiveTimer) dropPendingReclaimLocked() {
 		t.pressureInFlight = false
 	case reclaimCrisis:
 		t.crisisInFlight = false
+	case reclaimDirector:
+		t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
+			At:          t.clockNow(),
+			Event:       "queue-dropped",
+			ActionID:    request.directorAction.ActionID,
+			CandidateID: request.directorAction.CandidateID,
+			Generation:  request.directorAction.Generation,
+			Outcome:     MemoryDirectorOutcomeCancelled,
+			Reason:      "pending queue discarded by timer stop",
+		})
 	}
 	t.pressureCallbacks.Done()
 }
@@ -1727,6 +1793,9 @@ func (t *adaptiveTimer) finishReclaimLocked(kind reclaimKind) {
 		now := t.clockNow()
 		t.lastRelease = now
 		t.idleCooldownUntil = now.Add(defaultIdleCooldown)
+	case reclaimDirector:
+		// The director owns its own receipt/cooldown accounting; nothing in the legacy
+		// in-flight flags belongs to it. inFlightReclaim was cleared at the top.
 	}
 }
 
@@ -1740,7 +1809,7 @@ func (t *adaptiveTimer) claimReclaimPass(kind reclaimKind) (func(), bool) {
 		return func() {}, true
 	}
 	switch kind {
-	case reclaimIdle:
+	case reclaimIdle, reclaimDirector:
 		// An idle inference is retried by later normal polling; it is redundant while the guard
 		// already owns the claim, so fail-fast here (no waiting, no extra shed).
 		release, claimed := claim.TryClaim()
@@ -1756,6 +1825,9 @@ func (t *adaptiveTimer) claimReclaimPass(kind reclaimKind) (func(), bool) {
 func (t *adaptiveTimer) runReclaim(request *reclaimRequest) {
 	release, claimed := t.claimReclaimPass(request.kind)
 	if !claimed {
+		if request.kind == reclaimDirector {
+			t.memoryDirectorNotExecuted(request, "shared reclaim claim busy")
+		}
 		if request.kind == reclaimIdle && !request.zeroIdleEpisode.IsZero() {
 			// The guard's synchronous shed held the shared claim at this instant. An
 			// automatic idle inference is fail-fast by design and later normal polls
@@ -1790,6 +1862,8 @@ func (t *adaptiveTimer) runReclaim(request *reclaimRequest) {
 		t.runPressureReclaim()
 	case reclaimCrisis:
 		t.runCrisisReclaim(request)
+	case reclaimDirector:
+		t.runDirectorReclaim(request)
 	}
 }
 

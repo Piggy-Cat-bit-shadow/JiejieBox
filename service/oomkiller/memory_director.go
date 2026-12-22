@@ -39,11 +39,12 @@ package oomkiller
 // a new PolicyVersion, a changed budget SHAPE (BudgetEpoch) or a changed candidate
 // declaration also change the key. A new candidate in the list is evaluated on its own.
 //
-// BudgetVersion is carried for log correlation only. resourceguard.BudgetAuthority.Publish
-// increments Version on EVERY poll (common/resourceguard/authority.go, Publish), so using
-// the raw Version as an evidence key would clear every suppression on the next sample and
-// defeat the whole low-yield rule. The caller must therefore pass BudgetEpoch separately:
-// it changes only when the effective budget shape (level/limits/shared) changed.
+// BudgetVersion and BudgetEpoch are caller-supplied evidence and kept as separate fields.
+// The wiring passes the BudgetAuthority's authorization version for both: after the M03
+// contract fix, Version advances only when the active policy shape, generation or admission
+// reopening actually changed; an identical Publish advances SampleSeq alone. Keeping
+// BudgetEpoch separate means a future sample/publication counter cannot accidentally clear
+// every low-yield suppression on the next poll.
 //
 // # Single-flight and shared carriers
 //
@@ -109,12 +110,14 @@ type MemoryDirectorObs struct {
 	// PolicyVersion identifies the pressure policy that produced Level. A change re-opens
 	// suppressed candidates because the policy that judged them changed.
 	PolicyVersion uint64
-	// BudgetVersion is the resourceguard.BudgetAuthority version, for log correlation only.
-	// The authority increments it on every poll; it is NOT an evidence-reset key.
+	// BudgetVersion is the resourceguard.BudgetAuthority authorization version (log and
+	// evidence). After the M03 contract it advances only when the active policy shape or
+	// generation changes, so the wiring may use snapshot.Version as evidence.
 	BudgetVersion resourceguard.BudgetVersion
 	// BudgetEpoch must advance only when the effective budget SHAPE (level/limits/shared)
-	// changed. A new shape re-opens suppressed candidates. Do not wire this to the raw
-	// per-poll BudgetVersion; compare snapshots (or level) and bump it on a real change.
+	// changed. A new shape re-opens suppressed candidates. The wiring uses the same
+	// authorization version as BudgetVersion; keep this separate so an unrelated sample
+	// counter can never re-open a low-yield suppression.
 	BudgetEpoch uint64
 	// Source is the origin of this observation (ordinary/emergency/manual).
 	Source MemoryDirectorSource
@@ -142,6 +145,10 @@ const (
 	// MemoryDirectorKindNetworkReset is the legacy crisis network reset expressed as an
 	// explicit candidate. It is permitted only at Critical; a receipt is still required.
 	MemoryDirectorKindNetworkReset MemoryDirectorCandidateKind = "network-reset"
+	// MemoryDirectorKindDNSCacheTrim shrinks the rebuildable in-memory DNS cache toward a
+	// byte target through adapter.MemoryCacheTrimmer.TrimMemoryCache. It is permitted only
+	// at Critical (a sustained Triggered phase); the owner still reports the real evictions.
+	MemoryDirectorKindDNSCacheTrim MemoryDirectorCandidateKind = "dns-memory-cache-trim"
 )
 
 // MemoryDirectorPermission is one row of the explicit level -> allowed-kind table.
@@ -164,6 +171,7 @@ var memoryDirectorPermissionTable = [...]MemoryDirectorPermission{
 	{Kind: MemoryDirectorKindRetireFlow, MinimumLevel: resourceguard.LevelCritical},
 	{Kind: MemoryDirectorKindRetireCarrier, MinimumLevel: resourceguard.LevelCritical},
 	{Kind: MemoryDirectorKindNetworkReset, MinimumLevel: resourceguard.LevelCritical},
+	{Kind: MemoryDirectorKindDNSCacheTrim, MinimumLevel: resourceguard.LevelCritical},
 }
 
 // MemoryDirectorMinimumLevel returns the minimum level of a known kind. Unknown kinds are
@@ -206,6 +214,10 @@ type MemoryDirectorCandidate struct {
 	Generation uint64
 	// EstimateBytes is the owner's expected release, not a promise. Zero means unknown.
 	EstimateBytes uint64
+	// TargetBytes is an opaque owner parameter copied to the Action: the byte target the
+	// owner should shrink toward (for the DNS memory-cache trim the owner's TrimMemoryCache
+	// target). Zero means the kind has no parameter.
+	TargetBytes uint64
 	// Confidence is 0..100; higher is tried first after CostRank.
 	Confidence uint8
 	// CostRank is the rebuild/disruption cost: LOWER is cheaper and is tried first.
@@ -327,6 +339,7 @@ type MemoryDirectorAction struct {
 	Reason                 string
 	EstimateBytes          uint64
 	RemainingEstimateBytes uint64
+	TargetBytes            uint64
 	Confidence             uint8
 	CostRank               int
 	SharedGroup            string
@@ -900,6 +913,7 @@ func (p *MemoryDirectorPlanner) Next(obs MemoryDirectorObs, candidates []MemoryD
 		Reason:                 reason,
 		EstimateBytes:          chosen.EstimateBytes,
 		RemainingEstimateBytes: best.remaining,
+		TargetBytes:            chosen.TargetBytes,
 		Confidence:             chosen.Confidence,
 		CostRank:               chosen.CostRank,
 		SharedGroup:            chosen.SharedGroup,
@@ -1051,8 +1065,8 @@ func (p *MemoryDirectorPlanner) applyReceipt(receipt MemoryDirectorReceipt, obse
 // evidence. The raw footprint and BudgetVersion are intentionally absent: 41 -> 46 in the
 // same Critical phase and per-poll republication must not re-open a failed candidate.
 func (p *MemoryDirectorPlanner) conditionKey(candidate MemoryDirectorCandidate, obs MemoryDirectorObs) string {
-	return fmt.Sprintf("md1|id=%s|kind=%s|owner=%s|gen=%d|est=%d|conf=%d|cost=%d|group=%s|avail=%t|ogen=%d|policy=%d|budgetEpoch=%d|levelEpoch=%d",
-		candidate.ID, candidate.Kind, candidate.Owner, candidate.Generation, candidate.EstimateBytes, candidate.Confidence,
+	return fmt.Sprintf("md1|id=%s|kind=%s|owner=%s|gen=%d|est=%d|target=%d|conf=%d|cost=%d|group=%s|avail=%t|ogen=%d|policy=%d|budgetEpoch=%d|levelEpoch=%d",
+		candidate.ID, candidate.Kind, candidate.Owner, candidate.Generation, candidate.EstimateBytes, candidate.TargetBytes, candidate.Confidence,
 		candidate.CostRank, candidate.SharedGroup, candidate.Available, obs.Generation, obs.PolicyVersion, obs.BudgetEpoch, p.levelEpoch)
 }
 
@@ -1083,6 +1097,9 @@ func memoryDirectorCandidateLess(left, right MemoryDirectorCandidate) bool {
 	}
 	if left.SharedGroup != right.SharedGroup {
 		return left.SharedGroup < right.SharedGroup
+	}
+	if left.TargetBytes != right.TargetBytes {
+		return left.TargetBytes < right.TargetBytes
 	}
 	return left.Available && !right.Available
 }

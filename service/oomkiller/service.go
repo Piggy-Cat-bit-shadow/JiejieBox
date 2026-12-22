@@ -499,18 +499,38 @@ func (s *Service) startTimer() error {
 			timer.publishPressure = func(sample memorySample, state pressureState) {
 				level := guardLevelForPressure(state.memoryPressure())
 				growthLimits, growthShared := resourceguard.GrowthBudgetLimits(resourceguard.DefaultGrowthConfig(), level)
-				_, _ = authority.Publish(resourceguard.BudgetPublication{
+				published, _ := authority.Publish(resourceguard.BudgetPublication{
 					Level:  level,
 					Valid:  !sample.footprintUnavailable,
 					Limits: growthLimits,
 					Shared: growthShared,
 				})
+				// Authorization version: after the M03 contract it advances only when the
+				// published shape/generation changes, so the director may use it as evidence.
+				timer.memoryDirectorBudgetVersion = published.Version
 			}
 		}
 		// Pressure is published by poll; refresh the guard's applied plan after the timer lock is
 		// released (shed hooks must never run under it). The legacy manual-guard tests keep the
 		// old pressure-closure path, which this same Advance reads.
 		timer.afterPressurePublished = func() { guard.Advance() }
+	}
+	// First real memory-director holder: the DNS in-memory cache trimmer. The capability
+	// is optional and only wired for the iOS NetworkExtension policy; a build without a
+	// DNS router (or with a router that cannot trim) leaves both callbacks nil, so the old
+	// timer behaviour is byte-for-byte unchanged. The holder call itself only happens on
+	// the reclaim executor goroutine, never here.
+	if s.timerConfig.policyMode == policyModeNetworkExtension {
+		if dnsRouter := service.FromContext[adapter.DNSRouter](s.ctx); dnsRouter != nil {
+			if trimmer, isTrimmer := dnsRouter.(adapter.MemoryCacheTrimmer); isTrimmer {
+				timer.memoryDirectorDNSTrim = trimmer.TrimMemoryCache
+				timer.memoryDirectorDNSStats = trimmer.MemoryCacheStats
+			}
+		}
+	}
+	if s.recorder != nil && timer.memoryDirectorDNSTrim != nil {
+		// Additive metadata key; reclaimActionRecord and its existing consumers are untouched.
+		s.recorder.SetExtraMetadata("memoryDirector", timer.memoryDirectorMetadata)
 	}
 	// Publish before start(): the poll may run as soon as start() arms it, and a request that
 	// arrives in between must see the timer (and its nil internal timer) rather than a nil pointer.
