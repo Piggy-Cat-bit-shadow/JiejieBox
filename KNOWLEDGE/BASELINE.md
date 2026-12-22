@@ -34,7 +34,7 @@ v0.1.65 tag 树的发布锁**（发布时 10 条 Go pin；当前 13 条，另 3 
 
 | 模块 | pin | 说明 |
 |---|---|---|
-| `github.com/sagernet/sing` | `c9c5041cf36b` | 2026-12-21 round26 消费：pin `v0.9.6-0.20261220203235-c9c5041cf36b`（Windows/POSIX zero-length UDP datagram 交付、syscall read-waiter ownership/deadline/Close 修复） |
+| `github.com/sagernet/sing` | `c6bc970f27b0` | 2026-12-22 JJB-CHAIN-UDP-PROVIDER 消费：pin `v0.9.6-0.20261222003117-c6bc970f27b0`（fork branch `chain/session-association`；UDP association scope pinning and setup-interruption cause preservation，叠加于 c9c5041cf36b） |
 | `github.com/sagernet/sing-tun` | `712e493bd4f2` | 2026-12-21 round25 final TUN audit：pin `v0.9.7-0.20261220192208-712e493bd4f2`（f5b9 + four merged fix groups + nft wrapper + shrink-test fix；Windows/WSL target、race、netns、vet/build 全通过） |
 | `github.com/sagernet/sing-quic` | `e70ba9003b00` | 2026-12-21 round41 独立复核 PASS：pin `v0.7.2-0.20261221024453-e70ba9003b00`（TUIC/Hysteria2/Hysteria1 newOfferContext 保留触发 demand 的 context values、共享 offer 生命周期绑定 client ctx、waiter cancel/deadline 仅结束自身等待） |
 | `github.com/sagernet/quic-go` | `0614fe229ad0` | 2026-12-22 post066 消费：pin `v0.61.1-0.20261221161256-0614fe229ad0`（完整/空 FIN 后 CancelRead 保持 EOF、partial FIN 与可靠 reset 真实错误、FIN dequeue 后 RESET_STREAM_AT 可靠边界当次返回真实错误、frame/credit 一次性；http3 maybeReplaceError typed-nil 防御；q-verify 复验 PASS；JJB-POST066 Q-01–Q-04） |
