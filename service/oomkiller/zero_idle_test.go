@@ -381,6 +381,84 @@ func TestZeroIdlePendingFlowPostponesEvaluation(t *testing.T) {
 	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
 }
 
+func TestZeroIdlePostClosePassConsumesTheEpisode(t *testing.T) {
+	f := newZeroIdleFixture(t, 26)
+	f.poll()
+	f.advance(2 * time.Second)
+	require.True(t, f.adaptiveTimer.requestPostCloseReclaim())
+
+	// The fixture's sampling floor is its one-hour post-close grace too. Advance past
+	// it; the zero deadline has also elapsed.
+	f.advance(time.Hour)
+	f.poll()
+	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
+	snapshot := f.observer.snapshot(*f.clock)
+	require.Equal(t, reclaimActionKindPostClose, snapshot.Recent[0].Kind)
+	require.True(t, f.adaptiveTimer.zeroIdleConsumed,
+		"an accepted explicit close-all pass already covers this empty episode")
+
+	f.poll()
+	f.advance(time.Minute)
+	f.poll()
+	require.Equal(t, uint64(1), f.actions(),
+		"the automatic thorough pass must not repeat the explicit pass in the same episode")
+}
+
+func TestZeroIdleCrisisPassConsumesTheEpisode(t *testing.T) {
+	f := newZeroIdleFixture(t, 26)
+	f.poll()
+	f.advance(5 * time.Second)
+	f.setUsage(41)
+	f.poll()
+	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
+	require.True(t, f.adaptiveTimer.zeroIdleConsumed,
+		"the crisis already covered this empty episode's reclaim")
+
+	f.advance(5 * time.Second)
+	f.setUsage(35)
+	f.poll()
+	f.advance(time.Minute)
+	f.poll()
+	require.Equal(t, uint64(1), f.actions(),
+		"the ordinary thorough pass must not follow the crisis in the same episode")
+}
+
+func TestZeroIdlePressurePassConsumesTheEpisode(t *testing.T) {
+	f := newZeroIdleFixture(t, 26)
+	f.poll()
+	f.advance(5 * time.Second)
+	f.adaptiveTimer.notifyPressure()
+	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
+	require.True(t, f.adaptiveTimer.zeroIdleConsumed)
+
+	f.advance(defaultZeroIdleSustain)
+	f.poll()
+	f.advance(time.Minute)
+	f.poll()
+	require.Equal(t, uint64(1), f.actions(),
+		"the pressure pass already covered this episode; no ordinary thorough pass follows")
+}
+
+func TestZeroIdleClaimMissKeepsTheEpisodeRetryable(t *testing.T) {
+	f := newZeroIdleFixture(t, 26)
+	f.poll()
+	f.advance(defaultZeroIdleSustain)
+
+	blocked := startBlockedGuardClaim(t, f.layeredTimer)
+	f.poll()
+	require.Eventually(t, func() bool { return blocked.guard.ReclaimClaim().Stats().Skipped >= 1 },
+		5*time.Second, time.Millisecond, "the idle executor never attempted the shared claim")
+	require.Zero(t, f.actions())
+	require.False(t, f.adaptiveTimer.zeroIdleConsumed,
+		"a claim miss must hand the one-shot episode back to later polling")
+
+	blocked.letGo(t)
+	require.Eventually(t, f.adaptiveTimer.executorIdle, 5*time.Second, time.Millisecond)
+	f.advance(time.Second)
+	f.poll()
+	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
+}
+
 func TestZeroIdleStopBeforeDeadlineLeavesNoCallback(t *testing.T) {
 	f := newZeroIdleFixture(t, 26)
 

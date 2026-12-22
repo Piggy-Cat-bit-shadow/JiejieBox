@@ -1017,6 +1017,10 @@ func (t *adaptiveTimer) submitPostCloseLocked(sample memorySample, connections i
 		copyBatches: parties,
 		followUp:    followUp,
 	})
+	// The explicit pass has just been accepted for this empty episode: it walks the
+	// holders and forces the runtime collection itself, so the automatic sustained pass
+	// must not repeat the same work 10s later in the same episode.
+	t.consumeZeroIdleEpisodeLocked()
 	return true
 }
 
@@ -1165,7 +1169,10 @@ func (t *adaptiveTimer) zeroIdleOpportunityLocked(sample memorySample, connectio
 // the SAME executor queue, priorities and lifecycle flags as every other idle pass; the
 // only difference is reclaimRequest.thorough. Successful submission consumes the episode
 // immediately, so a high-yield pass (which sets no low-yield cooldown) still cannot be
-// followed by a second ordinary pass.
+// followed by a second ordinary pass. If the shared scheduler claim then refuses this
+// best-effort idle attempt (the guard's synchronous shed currently owns it), runReclaim
+// hands the latch back so a later ordinary poll can retry instead of silently losing the
+// episode's only evaluation.
 func (t *adaptiveTimer) submitZeroIdleLocked(sample memorySample, connections int) bool {
 	if t.reclaimStopped || t.idleInFlight || t.crisisInFlight || t.pressureInFlight ||
 		t.pendingReclaim != nil || t.inFlightReclaim != reclaimNone || t.zeroIdleConsumed {
@@ -1181,6 +1188,18 @@ func (t *adaptiveTimer) submitZeroIdleLocked(sample memorySample, connections in
 		thorough:    true,
 	})
 	return true
+}
+
+// consumeZeroIdleEpisodeLocked marks the current sustained-empty episode as served when
+// another pass - an explicit close-all, a Darwin pressure notification, or a crisis -
+// already performs the reclaim this episode would have asked for. It does not suppress or
+// delay those urgent paths; they still preempt the ordinary pass and run by their own
+// priority. It only keeps the automatic sustained-empty pass from repeating the work in
+// the same episode.
+func (t *adaptiveTimer) consumeZeroIdleEpisodeLocked() {
+	if t.policyMode == policyModeNetworkExtension && t.zeroIdleActive {
+		t.zeroIdleConsumed = true
+	}
 }
 
 // quietOpportunityLocked answers whether the quiet phase may run ONE runtime release now.
@@ -1275,6 +1294,7 @@ func (t *adaptiveTimer) submitPressureLocked() bool {
 	}
 	t.pressureInFlight = true
 	t.enqueueReclaimLocked(&reclaimRequest{kind: reclaimPressure})
+	t.consumeZeroIdleEpisodeLocked()
 	return true
 }
 
@@ -1299,6 +1319,11 @@ func (t *adaptiveTimer) submitCrisisLocked(sample memorySample, connections int,
 		rateTriggered: rateTriggered,
 		reportOnly:    t.killerDisabled,
 	})
+	// Darwin pressure and the threshold crisis are independent urgent paths: they still
+	// preempt the ordinary pass, never wait for it, and run under their own priority.
+	// But the reclaim they perform already covers this episode, so the ordinary
+	// sustained-empty one-shot is spent and must not add a pass after them.
+	t.consumeZeroIdleEpisodeLocked()
 	return true
 }
 
@@ -1643,6 +1668,15 @@ func (t *adaptiveTimer) claimReclaimPass(kind reclaimKind) (func(), bool) {
 func (t *adaptiveTimer) runReclaim(request *reclaimRequest) {
 	release, claimed := t.claimReclaimPass(request.kind)
 	if !claimed {
+		if request.kind == reclaimIdle && request.thorough {
+			// The guard's synchronous shed held the shared claim at this instant. An
+			// automatic idle inference is fail-fast by design and later normal polls
+			// retry it; handing the one-shot episode back is what makes that retry
+			// possible instead of losing the episode's only evaluation to a claim miss.
+			t.access.Lock()
+			t.zeroIdleConsumed = false
+			t.access.Unlock()
+		}
 		return
 	}
 	defer release()
