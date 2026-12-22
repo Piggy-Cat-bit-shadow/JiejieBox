@@ -748,6 +748,9 @@ func (s *URLTest) selectMemberForDial(ctx context.Context, network string) (*URL
 			release()
 			continue
 		}
+		if scope != nil {
+			dial.SetInterruptHook(scope.Invalidate)
+		}
 		return current, outbound, release, dial, nil
 	}
 	return nil, nil, nil, nil, E.New("outbound group ", s.Tag(), ": the selection changed repeatedly during connection setup")
@@ -812,7 +815,19 @@ func (s *URLTest) DialContext(ctx context.Context, network string, destination M
 		}
 		return nil, err
 	}
-	return dial.CompleteConn(conn, interrupt.IsExternalConnectionFromContext(ctx))
+	if err = D.CheckAssociation(ctx); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	conn, err = dial.CompleteConn(conn, interrupt.IsExternalConnectionFromContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	if err = D.CheckAssociation(ctx); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
 }
 
 func (s *URLTest) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
@@ -857,7 +872,19 @@ func (s *URLTest) DialParallelNetwork(ctx context.Context, network string, desti
 		}
 		return nil, err
 	}
-	return dial.CompleteConn(conn, interrupt.IsExternalConnectionFromContext(ctx))
+	if err = D.CheckAssociation(ctx); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	conn, err = dial.CompleteConn(conn, interrupt.IsExternalConnectionFromContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	if err = D.CheckAssociation(ctx); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
 }
 
 func (s *URLTest) ListenSerialNetworkPacket(ctx context.Context, destination M.Socksaddr, destinationAddresses []netip.Addr, strategy *C.NetworkStrategy, interfaceType []C.InterfaceType, fallbackInterfaceType []C.InterfaceType, fallbackDelay time.Duration) (net.PacketConn, netip.Addr, error) {

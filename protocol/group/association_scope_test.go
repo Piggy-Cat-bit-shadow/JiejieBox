@@ -37,6 +37,8 @@ type chainAssocManager struct {
 	access   sync.Mutex
 	byTag    map[string]adapter.Outbound
 	users    map[adapter.Outbound]int
+	acquired map[adapter.Outbound]int
+	returns  map[adapter.Outbound]int
 	retired  map[adapter.Outbound]bool
 	released map[adapter.Outbound]bool
 	closed   map[adapter.Outbound]int
@@ -46,6 +48,8 @@ func newChainAssocManager() *chainAssocManager {
 	return &chainAssocManager{
 		byTag:    make(map[string]adapter.Outbound),
 		users:    make(map[adapter.Outbound]int),
+		acquired: make(map[adapter.Outbound]int),
+		returns:  make(map[adapter.Outbound]int),
 		retired:  make(map[adapter.Outbound]bool),
 		released: make(map[adapter.Outbound]bool),
 		closed:   make(map[adapter.Outbound]int),
@@ -82,12 +86,14 @@ func (m *chainAssocManager) AcquireOutbound(outbound adapter.Outbound) (func(), 
 		return func() {}, false
 	}
 	m.users[outbound]++
+	m.acquired[outbound]++
 	m.access.Unlock()
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			m.access.Lock()
 			m.users[outbound]--
+			m.returns[outbound]++
 			if m.users[outbound] == 0 && m.retired[outbound] && !m.released[outbound] {
 				m.released[outbound] = true
 				m.closed[outbound]++
@@ -105,6 +111,12 @@ func (m *chainAssocManager) retire(outbound adapter.Outbound) {
 		m.released[outbound] = true
 		m.closed[outbound]++
 	}
+}
+
+func (m *chainAssocManager) leaseCounts(outbound adapter.Outbound) (acquired, returned int) {
+	m.access.Lock()
+	defer m.access.Unlock()
+	return m.acquired[outbound], m.returns[outbound]
 }
 
 func (m *chainAssocManager) counts(outbound adapter.Outbound) (users int, closed int) {
@@ -226,9 +238,14 @@ func (w *chainAssocWorld) leaf(tag string, networks ...string) *chainAssocLeaf {
 }
 
 func (w *chainAssocWorld) selector(tag string, members ...string) *Selector {
+	return w.selectorWithInterrupt(tag, false, members...)
+}
+
+func (w *chainAssocWorld) selectorWithInterrupt(tag string, interruptExistConnections bool, members ...string) *Selector {
 	w.t.Helper()
 	created, err := NewSelector(w.ctx, nil, log.NewNOPFactory().NewLogger(tag), tag, option.SelectorOutboundOptions{
-		Outbounds: members,
+		Outbounds:                 members,
+		InterruptExistConnections: interruptExistConnections,
 	})
 	require.NoError(w.t, err)
 	selector, ok := created.(*Selector)
@@ -836,6 +853,7 @@ type socksAssociationLeaf struct {
 	networks     []string
 	handshakeRep byte
 	udpErr       error
+	echoUDP      bool
 	access       sync.Mutex
 	calls        []string
 	created      []*socksAssociationConn
@@ -869,8 +887,12 @@ func (l *socksAssociationLeaf) DialContext(ctx context.Context, network string, 
 		conn := &socksAssociationConn{Conn: client}
 		l.record(network, conn)
 		go func() {
+			defer server.Close()
+			if l.echoUDP {
+				_, _ = io.Copy(server, server)
+				return
+			}
 			_, _ = io.Copy(io.Discard, server)
-			_ = server.Close()
 		}()
 		return conn, nil
 	}
@@ -1006,4 +1028,362 @@ func TestSocksAssociationRelayDialFailureReleasesScopeAndNextSessionSucceeds(t *
 	require.Equal(t, 1, users, "the successful association keeps its scope lease until Close")
 	require.NoError(t, packet.Close())
 	requireChainAssocNoUsers(t, world.manager, failing, healthy)
+}
+
+// beforeRelayDialBarrier stops the first relay-network dial immediately before
+// it reaches the group. The SOCKS handshake has completed at this point and the
+// control connection is already registered as established, exactly the window
+// the review reproduced.
+type beforeRelayDialBarrier struct {
+	N.Dialer
+	blockNextUDP atomic.Bool
+	udpReached   chan struct{}
+	proceed      chan struct{}
+	releaseOnce  sync.Once
+}
+
+func newBeforeRelayDialBarrier(next N.Dialer) *beforeRelayDialBarrier {
+	barrier := &beforeRelayDialBarrier{
+		Dialer:     next,
+		udpReached: make(chan struct{}),
+		proceed:    make(chan struct{}),
+	}
+	barrier.blockNextUDP.Store(true)
+	return barrier
+}
+
+func (d *beforeRelayDialBarrier) release() {
+	d.releaseOnce.Do(func() { close(d.proceed) })
+}
+
+func (d *beforeRelayDialBarrier) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
+	if N.NetworkName(network) == N.NetworkUDP && d.blockNextUDP.CompareAndSwap(true, false) {
+		close(d.udpReached)
+		<-d.proceed
+	}
+	return d.Dialer.DialContext(ctx, network, destination)
+}
+
+func (d *beforeRelayDialBarrier) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
+	return d.Dialer.ListenPacket(ctx, destination)
+}
+
+func (d *beforeRelayDialBarrier) Upstream() any { return d.Dialer }
+
+// afterRelayDialBarrier lets the relay dial complete through the group and
+// blocks its result on the way back to the SOCKS client. Both the TCP control
+// and UDP relay sockets exist and are registered with the group's interrupt
+// list while the barrier is held.
+type afterRelayDialBarrier struct {
+	N.Dialer
+	blockNextUDP atomic.Bool
+	relayDialed  chan struct{}
+	proceed      chan struct{}
+	releaseOnce  sync.Once
+}
+
+func newAfterRelayDialBarrier(next N.Dialer) *afterRelayDialBarrier {
+	barrier := &afterRelayDialBarrier{
+		Dialer:      next,
+		relayDialed: make(chan struct{}),
+		proceed:     make(chan struct{}),
+	}
+	barrier.blockNextUDP.Store(true)
+	return barrier
+}
+
+func (d *afterRelayDialBarrier) release() {
+	d.releaseOnce.Do(func() { close(d.proceed) })
+}
+
+func (d *afterRelayDialBarrier) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
+	conn, err := d.Dialer.DialContext(ctx, network, destination)
+	if N.NetworkName(network) == N.NetworkUDP && err == nil && d.blockNextUDP.CompareAndSwap(true, false) {
+		close(d.relayDialed)
+		<-d.proceed
+	}
+	return conn, err
+}
+
+func (d *afterRelayDialBarrier) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
+	return d.Dialer.ListenPacket(ctx, destination)
+}
+
+func (d *afterRelayDialBarrier) Upstream() any { return d.Dialer }
+
+type relayAssociationResult struct {
+	conn net.PacketConn
+	err  error
+}
+
+func startRelayAssociation(client *S.Client) <-chan relayAssociationResult {
+	result := make(chan relayAssociationResult, 1)
+	go func() {
+		conn, err := client.ListenPacket(chainAssocBaseContext(), chainAssocTarget)
+		result <- relayAssociationResult{conn: conn, err: err}
+	}()
+	return result
+}
+
+func requireAssociationEcho(t *testing.T, conn net.PacketConn, payload string) {
+	t.Helper()
+	require.NoError(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
+	_, err := conn.WriteTo([]byte(payload), chainAssocTarget.NetAddr())
+	require.NoError(t, err)
+	buffer := make([]byte, 65535)
+	read, _, err := conn.ReadFrom(buffer)
+	require.NoError(t, err)
+	require.Equal(t, payload, string(buffer[:read]))
+}
+
+func requireAssociationLeaseReturned(t *testing.T, manager *chainAssocManager, outbound adapter.Outbound) {
+	t.Helper()
+	acquired, returned := manager.leaseCounts(outbound)
+	require.Equal(t, 1, acquired)
+	require.Equal(t, 1, returned)
+	users, _ := manager.counts(outbound)
+	require.Zero(t, users)
+}
+
+func TestSelectorAssociationInterruptAfterHandshakeFailsAndNextSessionUsesNewMember(t *testing.T) {
+	world := newChainAssocWorld(t)
+	a := newSocksAssociationLeaf("a")
+	b := newSocksAssociationLeaf("b")
+	world.manager.add(a)
+	world.manager.add(b)
+	selector := world.selectorWithInterrupt("selector", true, "a", "b")
+	barrier := newBeforeRelayDialBarrier(D.NewDetour(world.manager, "selector", true))
+	defer barrier.release()
+	client := newSocksAssociationClient(barrier)
+	client.SetHandshakeTimeout(5 * time.Second)
+
+	result := startRelayAssociation(client)
+	<-barrier.udpReached
+	require.Same(t, a, selector.Selected(N.NetworkUDP), "the control leg was selected before the switch")
+	require.True(t, selector.SelectOutbound("b"))
+	barrier.release()
+	select {
+	case outcome := <-result:
+		require.Nil(t, outcome.conn)
+		require.ErrorIs(t, outcome.err, D.ErrAssociationInterrupted)
+	case <-time.After(5 * time.Second):
+		t.Fatal("interrupted association did not return")
+	}
+
+	require.Equal(t, []string{"a/tcp"}, a.callLog(), "the relay dial must not start after the control socket was cut")
+	require.Empty(t, b.callLog(), "the interrupted association must not switch to B for its remaining leg")
+	require.Len(t, a.conns(), 1)
+	for _, conn := range a.conns() {
+		require.GreaterOrEqual(t, conn.closes.Load(), int32(1), "the already-open control socket must be closed")
+	}
+	requireAssociationLeaseReturned(t, world.manager, a)
+	requireChainAssocNoUsers(t, world.manager, a, b)
+	require.Zero(t, mustLeaseCount(t, world.manager, b))
+
+	next, err := client.ListenPacket(chainAssocBaseContext(), chainAssocTarget)
+	require.NoError(t, err)
+	require.Equal(t, []string{"b/tcp", "b/udp"}, b.callLog())
+	require.Equal(t, []string{"a/tcp"}, a.callLog())
+	require.NoError(t, next.Close())
+	requireAssociationLeaseReturned(t, world.manager, b)
+	requireAssociationLeaseReturned(t, world.manager, a)
+}
+
+func mustLeaseCount(t *testing.T, manager *chainAssocManager, outbound adapter.Outbound) int {
+	t.Helper()
+	acquired, _ := manager.leaseCounts(outbound)
+	return acquired
+}
+
+func TestSelectorAssociationNonInterruptingSwitchFinishesSamePathAndCarriesUDP(t *testing.T) {
+	world := newChainAssocWorld(t)
+	a := newSocksAssociationLeaf("a")
+	a.echoUDP = true
+	b := newSocksAssociationLeaf("b")
+	world.manager.add(a)
+	world.manager.add(b)
+	selector := world.selectorWithInterrupt("selector", false, "a", "b")
+	barrier := newBeforeRelayDialBarrier(D.NewDetour(world.manager, "selector", true))
+	defer barrier.release()
+	client := newSocksAssociationClient(barrier)
+	client.SetHandshakeTimeout(5 * time.Second)
+
+	result := startRelayAssociation(client)
+	<-barrier.udpReached
+	require.True(t, selector.SelectOutbound("b"))
+	require.Same(t, b, selector.Selected(N.NetworkUDP))
+	barrier.release()
+	var association relayAssociationResult
+	select {
+	case association = <-result:
+	case <-time.After(5 * time.Second):
+		t.Fatal("non-interrupting switch association did not return")
+	}
+	require.NoError(t, association.err)
+	require.NotNil(t, association.conn)
+	require.Equal(t, []string{"a/tcp", "a/udp"}, a.callLog(), "the selected association keeps its pinned path")
+	require.Empty(t, b.callLog())
+	require.Same(t, b, selector.Selected(N.NetworkUDP), "the live selection still moved to B for future sessions")
+	require.Len(t, a.conns(), 2)
+	for _, conn := range a.conns() {
+		require.Zero(t, conn.closes.Load(), "the allowed old association keeps both sockets open")
+	}
+	acquired, returned := world.manager.leaseCounts(a)
+	require.Equal(t, 1, acquired)
+	require.Zero(t, returned, "the successful association keeps its lease until Close")
+
+	requireAssociationEcho(t, association.conn, "non-interrupting-switch-echo")
+	require.NoError(t, association.conn.Close())
+	for _, conn := range a.conns() {
+		require.GreaterOrEqual(t, conn.closes.Load(), int32(1), "closing the association releases both sockets")
+	}
+	requireAssociationLeaseReturned(t, world.manager, a)
+
+	next, err := client.ListenPacket(chainAssocBaseContext(), chainAssocTarget)
+	require.NoError(t, err)
+	require.Equal(t, []string{"b/tcp", "b/udp"}, b.callLog())
+	require.NoError(t, next.Close())
+	requireAssociationLeaseReturned(t, world.manager, b)
+}
+
+func TestSelectorAssociationInterruptDuringRelayDialClosesBothSocketsAndReleasesLease(t *testing.T) {
+	world := newChainAssocWorld(t)
+	a := newSocksAssociationLeaf("a")
+	b := newSocksAssociationLeaf("b")
+	world.manager.add(a)
+	world.manager.add(b)
+	selector := world.selectorWithInterrupt("selector", true, "a", "b")
+	barrier := newAfterRelayDialBarrier(D.NewDetour(world.manager, "selector", true))
+	defer barrier.release()
+	client := newSocksAssociationClient(barrier)
+	client.SetHandshakeTimeout(5 * time.Second)
+
+	result := startRelayAssociation(client)
+	<-barrier.relayDialed
+	require.Equal(t, []string{"a/tcp", "a/udp"}, a.callLog())
+	require.Len(t, a.conns(), 2) // both exist when the switch lands
+	require.True(t, selector.SelectOutbound("b"))
+	barrier.release()
+	select {
+	case outcome := <-result:
+		require.Nil(t, outcome.conn)
+		require.ErrorIs(t, outcome.err, D.ErrAssociationInterrupted)
+	case <-time.After(5 * time.Second):
+		t.Fatal("interrupted relay dial did not return")
+	}
+	require.Equal(t, []string{"a/tcp", "a/udp"}, a.callLog())
+	require.Empty(t, b.callLog())
+	for _, conn := range a.conns() {
+		require.GreaterOrEqual(t, conn.closes.Load(), int32(1), "both the old TCP control and UDP relay sockets must be closed")
+	}
+	requireAssociationLeaseReturned(t, world.manager, a)
+	requireChainAssocNoUsers(t, world.manager, a, b)
+
+	next, err := client.ListenPacket(chainAssocBaseContext(), chainAssocTarget)
+	require.NoError(t, err)
+	require.Equal(t, []string{"b/tcp", "b/udp"}, b.callLog())
+	require.NoError(t, next.Close())
+	requireAssociationLeaseReturned(t, world.manager, b)
+}
+
+func TestURLTestAssociationInterruptAfterHandshakeHonorsConnectionSetting(t *testing.T) {
+	for _, interrupt := range []bool{true, false} {
+		name := "allows_established_connection_and_continues_pinned_path"
+		if interrupt {
+			name = "closes_connection_and_fails_association"
+		}
+		t.Run(name, func(t *testing.T) {
+			world := newChainAssocWorld(t)
+			a := newSocksAssociationLeaf("a")
+			a.echoUDP = true
+			b := newSocksAssociationLeaf("b")
+			world.manager.add(a)
+			world.manager.add(b)
+			urlTest := world.urlTest("url-test", "a", "b")
+			group := urlTest.currentGroup()
+			require.NotNil(t, group)
+			group.selected.Store(&selectedState{tcp: a, udp: a})
+			barrier := newBeforeRelayDialBarrier(D.NewDetour(world.manager, "url-test", true))
+			defer barrier.release()
+			client := newSocksAssociationClient(barrier)
+			client.SetHandshakeTimeout(5 * time.Second)
+
+			result := startRelayAssociation(client)
+			<-barrier.udpReached
+			group.selected.Store(&selectedState{tcp: b, udp: b})
+			group.interruptGroup.InterruptSelection(interrupt)
+			barrier.release()
+			var outcome relayAssociationResult
+			select {
+			case outcome = <-result:
+			case <-time.After(5 * time.Second):
+				t.Fatal("URLTest association did not return")
+			}
+			if interrupt {
+				require.Nil(t, outcome.conn)
+				require.ErrorIs(t, outcome.err, D.ErrAssociationInterrupted)
+				require.Equal(t, []string{"a/tcp"}, a.callLog())
+				require.Len(t, a.conns(), 1)
+				require.Empty(t, b.callLog())
+				requireAssociationLeaseReturned(t, world.manager, a)
+			} else {
+				require.NoError(t, outcome.err)
+				require.NotNil(t, outcome.conn)
+				require.Equal(t, []string{"a/tcp", "a/udp"}, a.callLog())
+				require.Empty(t, b.callLog())
+				require.Len(t, a.conns(), 2)
+				requireAssociationEcho(t, outcome.conn, "urltest-non-interrupting-switch-echo")
+				require.NoError(t, outcome.conn.Close())
+				requireAssociationLeaseReturned(t, world.manager, a)
+			}
+			requireChainAssocNoUsers(t, world.manager, a, b)
+
+			next, err := client.ListenPacket(chainAssocBaseContext(), chainAssocTarget)
+			require.NoError(t, err)
+			require.Equal(t, []string{"b/tcp", "b/udp"}, b.callLog())
+			require.NoError(t, next.Close())
+			requireAssociationLeaseReturned(t, world.manager, b)
+		})
+	}
+}
+
+func TestNestedSelectorAssociationInterruptAfterHandshakeInvalidatesWholeScope(t *testing.T) {
+	world := newChainAssocWorld(t)
+	a := newSocksAssociationLeaf("a")
+	b := newSocksAssociationLeaf("b")
+	world.manager.add(a)
+	world.manager.add(b)
+	inner := world.selectorWithInterrupt("inner", true, "a", "b")
+	outer := world.selector("outer", "inner")
+	barrier := newBeforeRelayDialBarrier(D.NewDetour(world.manager, "outer", true))
+	defer barrier.release()
+	client := newSocksAssociationClient(barrier)
+	client.SetHandshakeTimeout(5 * time.Second)
+
+	result := startRelayAssociation(client)
+	<-barrier.udpReached
+	require.True(t, inner.SelectOutbound("b"))
+	require.Same(t, inner, outer.Selected(N.NetworkUDP))
+	barrier.release()
+	select {
+	case outcome := <-result:
+		require.Nil(t, outcome.conn)
+		require.ErrorIs(t, outcome.err, D.ErrAssociationInterrupted)
+	case <-time.After(5 * time.Second):
+		t.Fatal("nested interrupted association did not return")
+	}
+	require.Equal(t, []string{"a/tcp"}, a.callLog())
+	require.Empty(t, b.callLog())
+	require.Len(t, a.conns(), 1)
+	for _, conn := range a.conns() {
+		require.GreaterOrEqual(t, conn.closes.Load(), int32(1))
+	}
+	requireAssociationLeaseReturned(t, world.manager, a)
+	requireAssociationLeaseReturned(t, world.manager, inner)
+
+	next, err := client.ListenPacket(chainAssocBaseContext(), chainAssocTarget)
+	require.NoError(t, err)
+	require.Equal(t, []string{"b/tcp", "b/udp"}, b.callLog())
+	require.NoError(t, next.Close())
+	requireAssociationLeaseReturned(t, world.manager, b)
 }

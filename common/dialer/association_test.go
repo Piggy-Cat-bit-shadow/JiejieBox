@@ -301,3 +301,37 @@ func TestWithAssociationRejectsNilContext(t *testing.T) {
 	require.Nil(t, release)
 	require.Error(t, err)
 }
+
+func TestAssociationScopeInvalidationCancelsContextAndRejectsContinuation(t *testing.T) {
+	manager := newAssociationScopeLeaseManager()
+	group := &associationScopeMember{tag: "group", networks: bothAssociationNetworks}
+	member := &associationScopeMember{tag: "member", networks: bothAssociationNetworks}
+	ctx, release, err := WithAssociation(context.Background(), manager)
+	require.NoError(t, err)
+	scope := AssociationFromContext(ctx)
+	_, err = scope.Resolve(ctx, group, associationScopeChoose(member))
+	require.NoError(t, err)
+
+	require.NoError(t, scope.Check())
+	scope.Invalidate()
+	require.ErrorIs(t, scope.Check(), ErrAssociationInterrupted)
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
+	require.ErrorIs(t, context.Cause(ctx), ErrAssociationInterrupted)
+
+	chosen := false
+	_, err = scope.Resolve(ctx, &associationScopeMember{tag: "second-group", networks: bothAssociationNetworks}, func() (adapter.Outbound, error) {
+		chosen = true
+		return member, nil
+	})
+	require.ErrorIs(t, err, ErrAssociationInterrupted)
+	require.False(t, chosen, "an interrupted association must not choose a replacement path")
+
+	scope.Invalidate()
+	require.ErrorIs(t, context.Cause(ctx), ErrAssociationInterrupted)
+	release()
+	require.ErrorIs(t, scope.Check(), os.ErrClosed)
+	acquires, releases, users := manager.counts(member)
+	require.Equal(t, 1, acquires)
+	require.Equal(t, 1, releases)
+	require.Zero(t, users)
+}

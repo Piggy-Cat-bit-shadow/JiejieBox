@@ -850,7 +850,16 @@ func (g *LoadBalance) DialContext(ctx context.Context, network string, destinati
 	if err != nil {
 		return nil, err
 	}
-	return g.interruptGroup.NewConn(conn, interrupt.IsExternalConnectionFromContext(ctx)), nil
+	if err = D.CheckAssociation(ctx); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	conn = g.interruptGroup.NewConn(conn, interrupt.IsExternalConnectionFromContext(ctx))
+	if err = D.CheckAssociation(ctx); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
 }
 
 // DialParallelNetwork selects the member once, then forwards the complete candidate list. The
@@ -863,18 +872,25 @@ func (g *LoadBalance) DialParallelNetwork(ctx context.Context, network string, d
 	}
 	g.Touch()
 	adapter.RecordDialStep(ctx, g, member)
+	var conn net.Conn
 	if parallel, isParallel := member.(D.ParallelNetworkDialer); isParallel {
-		conn, err := parallel.DialParallelNetwork(ctx, network, destination, destinationAddresses, strategy, interfaceType, fallbackInterfaceType, fallbackDelay)
-		if err != nil {
-			return nil, err
-		}
-		return g.interruptGroup.NewConn(conn, interrupt.IsExternalConnectionFromContext(ctx)), nil
+		conn, err = parallel.DialParallelNetwork(ctx, network, destination, destinationAddresses, strategy, interfaceType, fallbackInterfaceType, fallbackDelay)
+	} else {
+		conn, err = D.DialSerialNetwork(ctx, member, network, destination, destinationAddresses, strategy, interfaceType, fallbackInterfaceType, fallbackDelay)
 	}
-	conn, err := D.DialSerialNetwork(ctx, member, network, destination, destinationAddresses, strategy, interfaceType, fallbackInterfaceType, fallbackDelay)
 	if err != nil {
 		return nil, err
 	}
-	return g.interruptGroup.NewConn(conn, interrupt.IsExternalConnectionFromContext(ctx)), nil
+	if err = D.CheckAssociation(ctx); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	conn = g.interruptGroup.NewConn(conn, interrupt.IsExternalConnectionFromContext(ctx))
+	if err = D.CheckAssociation(ctx); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
 }
 
 // ListenPacket opens the packet connection of the member this flow is given.

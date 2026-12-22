@@ -807,6 +807,9 @@ func (s *Selector) dialMember(ctx context.Context) (adapter.Outbound, func(), *i
 			release()
 			continue
 		}
+		if scope != nil {
+			dial.SetInterruptHook(scope.Invalidate)
+		}
 		return member, release, dial, nil
 	}
 	return nil, nil, nil, E.New("outbound group ", s.Tag(), ": the selection changed repeatedly during connection setup")
@@ -828,13 +831,25 @@ func (s *Selector) DialContext(ctx context.Context, network string, destination 
 	if err != nil {
 		return nil, err
 	}
+	if err = D.CheckAssociation(ctx); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
 	if testHookAfterMemberDial != nil {
 		testHookAfterMemberDial()
 	}
 	// The hand-off is atomic with the selection scan: either this dial is still pending (and the
 	// switch cancels it before the connection can be delivered) or the connection is registered
 	// before the switch scans the established list.
-	return dial.CompleteConn(conn, interrupt.IsExternalConnectionFromContext(ctx))
+	conn, err = dial.CompleteConn(conn, interrupt.IsExternalConnectionFromContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	if err = D.CheckAssociation(ctx); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
 }
 
 // DialParallelNetwork forwards the candidate list to the selected member after the group has made
@@ -859,7 +874,19 @@ func (s *Selector) DialParallelNetwork(ctx context.Context, network string, dest
 	if err != nil {
 		return nil, err
 	}
-	return dial.CompleteConn(conn, interrupt.IsExternalConnectionFromContext(ctx))
+	if err = D.CheckAssociation(ctx); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	conn, err = dial.CompleteConn(conn, interrupt.IsExternalConnectionFromContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	if err = D.CheckAssociation(ctx); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
 }
 
 func (s *Selector) ListenSerialNetworkPacket(ctx context.Context, destination M.Socksaddr, destinationAddresses []netip.Addr, strategy *C.NetworkStrategy, interfaceType []C.InterfaceType, fallbackInterfaceType []C.InterfaceType, fallbackDelay time.Duration) (net.PacketConn, netip.Addr, error) {
