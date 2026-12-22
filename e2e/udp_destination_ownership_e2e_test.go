@@ -19,9 +19,13 @@ import (
 //
 // The device's SOCKS outbound declares destination_dns_ownership with a hosts resolver. The exit is
 // a real second Box whose flow tracker observes the destination of the packet connection it was
-// handed: it must be the resolved address, not the user's name. The client receives a reply whose
-// SOCKS5 header must name the original domain again (the outbound's reply attribution) - that half
-// cannot be satisfied by a wire-only rewrite.
+// handed: it must be the resolved address, not the user's name.
+//
+// A SOCKS-inbound packet session runs the route-level per-datagram guard, which resolves the name
+// to a literal before the outbound sees the write. The session was opened on a domain and a literal
+// address then reached the same endpoint, so round 3's attribution rule makes the reply numeric
+// (host 127.0.0.1) instead of naming the domain. The pure-name reply reverse mapping is asserted
+// without that guard by the synthetic-ingress tests in udp_ownership_wire_test.go.
 
 const udpOwnershipExitConfig = `{
   "log": {"level": "%s"},
@@ -185,8 +189,12 @@ func TestUDPDestinationDNSOwnershipReachesTheExitAsAnAddress(t *testing.T) {
 	got, atyp, host, port, err := client.Read()
 	require.NoError(t, err, "the UDP datagram through the ownership chain must return")
 	require.Equal(t, payload, got)
-	require.Equal(t, "owned-e2e.test", host,
-		"the reply source must be presented back as the domain and port the client named (atyp=%d)", atyp)
+	// The device's route-level per-datagram guard resolves the name to the literal before the
+	// outbound sees the datagram. The session was opened on a domain and a literal address was
+	// then written to the same endpoint, so the endpoint is ambiguous and the reply must be the
+	// numeric source (atyp=%d). The pure-name reply reverse mapping is covered without the guard
+	// by TestUDPOwnershipNativeWireBeforeAnyExitDNS's synthetic ingress.
+	require.Equal(t, "127.0.0.1", host, "a shared name+literal endpoint must reply numerically (atyp=%d)", atyp)
 	require.EqualValues(t, echoPort, port)
 
 	flows := exit.tracker.waitForFlows(t, 1, 10*time.Second)
@@ -207,7 +215,8 @@ func TestUDPDestinationDNSOwnershipReachesTheExitAsAnAddress(t *testing.T) {
 }
 
 // Same stand with the device's SOCKS outbound in UoT v2 non-connect mode: the exit must still be
-// asked for the resolved address in EVERY tunnelled frame, and the reply must come back as the name.
+// asked for the resolved address in EVERY tunnelled frame. As with the native row, the route guard
+// writes the resolved literal, so the shared endpoint replies with its numeric source.
 func TestUoTDestinationDNSOwnershipReachesTheExitAsAnAddress(t *testing.T) {
 	echo := startUDPEchoServer(t, "udp", "127.0.0.1:0")
 	echoPort := uint16(echo.conn.LocalAddr().(*net.UDPAddr).Port)
@@ -226,7 +235,7 @@ func TestUoTDestinationDNSOwnershipReachesTheExitAsAnAddress(t *testing.T) {
 	got, _, host, port, err := client.Read()
 	require.NoError(t, err, "the UoT datagram through the ownership chain must return")
 	require.Equal(t, payload, got)
-	require.Equal(t, "owned-e2e.test", host)
+	require.Equal(t, "127.0.0.1", host)
 	require.EqualValues(t, echoPort, port)
 
 	flows := exit.tracker.waitForFlows(t, 1, 10*time.Second)

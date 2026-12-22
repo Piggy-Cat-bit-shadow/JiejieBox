@@ -3,6 +3,7 @@ package socks
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"testing"
@@ -473,6 +474,226 @@ func TestOwnedNativePacketBatchFailureAtFirstSendsNothing(t *testing.T) {
 	}
 }
 
+// ---------------------------------------------------------------------------
+// Round 3: one endpoint, two owners (a resolved name and a literal address)
+// ---------------------------------------------------------------------------
+
+// TestOwnedNativePacketMixedDomainAndLiteralReplyAttribution pins the reply attribution of an
+// endpoint that was reached both through a name and directly as a literal address. The endpoint is
+// then ambiguous: replies must fall back to the numeric source, never alias them to the name.
+// The orders cover "name then literal" and "literal then name", with a literal-initial session (the
+// independent review's shape) and with a name-initial session.
+func TestOwnedNativePacketMixedDomainAndLiteralReplyAttribution(t *testing.T) {
+	ip := netip.MustParseAddr("203.0.113.60")
+	domain := M.ParseSocksaddr("owned.example:53")
+	literal := M.SocksaddrFrom(ip, 53)
+
+	for _, testCase := range []struct {
+		name          string
+		initial       M.Socksaddr
+		first, second M.Socksaddr
+	}{
+		{"domain_then_literal_literal_initial", literal, domain, literal},
+		{"literal_then_domain_literal_initial", literal, literal, domain},
+		{"literal_then_domain_domain_initial", domain, literal, domain},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			h := newUDPOwnershipHarness(t, true, false)
+			setOwnershipLookupAnswers(h, map[string][]netip.Addr{domain.Fqdn: {ip}})
+			conn, err := h.outbound.ListenPacket(context.Background(), testCase.initial)
+			require.NoError(t, err)
+			defer conn.Close()
+
+			_, err = conn.WriteTo([]byte("first"), testCase.first.NetAddr())
+			require.NoError(t, err)
+			h.relay.awaitDatagram(t)
+			_, err = conn.WriteTo([]byte("second"), testCase.second.NetAddr())
+			require.NoError(t, err)
+			got := h.relay.awaitDatagram(t)
+			require.Equal(t, ip.String(), got.host)
+			require.Equal(t, uint16(53), got.port)
+
+			h.relay.sendReply(t, got.from, literal, []byte("reply"))
+			buffer := make([]byte, 64)
+			n, from, err := conn.ReadFrom(buffer)
+			require.NoError(t, err)
+			require.Equal(t, "reply", string(buffer[:n]))
+			require.Equal(t, literal.String(), M.SocksaddrFromNet(from).String(),
+				"after both a name and a literal reached the same endpoint, the reply must use the numeric source")
+		})
+	}
+}
+
+// TestOwnedNativePacketMixedAttributionThroughWritePacketAndBatch drives the same ambiguity through
+// the other two write entry points; the endpoint ownership decision lives in mapDestination so all
+// of them must agree.
+func TestOwnedNativePacketMixedAttributionThroughWritePacketAndBatch(t *testing.T) {
+	ip := netip.MustParseAddr("203.0.113.62")
+	domain := M.ParseSocksaddr("mixed.example:53")
+	literal := M.SocksaddrFrom(ip, 53)
+
+	t.Run("WritePacket", func(t *testing.T) {
+		h := newUDPOwnershipHarness(t, true, false)
+		setOwnershipLookupAnswers(h, map[string][]netip.Addr{domain.Fqdn: {ip}})
+		conn, err := h.outbound.ListenPacket(context.Background(), literal)
+		require.NoError(t, err)
+		defer conn.Close()
+		writer := conn.(N.PacketWriter)
+
+		first := buf.NewSize(len("domain"))
+		_, _ = first.WriteString("domain")
+		require.NoError(t, writer.WritePacket(first, domain))
+		h.relay.awaitDatagram(t)
+		second := buf.NewSize(len("literal"))
+		_, _ = second.WriteString("literal")
+		require.NoError(t, writer.WritePacket(second, literal))
+		got := h.relay.awaitDatagram(t)
+
+		h.relay.sendReply(t, got.from, literal, []byte("reply"))
+		buffer := make([]byte, 64)
+		n, from, err := conn.ReadFrom(buffer)
+		require.NoError(t, err)
+		require.Equal(t, "reply", string(buffer[:n]))
+		require.Equal(t, literal.String(), M.SocksaddrFromNet(from).String())
+	})
+
+	t.Run("WritePacketBatch", func(t *testing.T) {
+		h := newUDPOwnershipHarness(t, true, false)
+		setOwnershipLookupAnswers(h, map[string][]netip.Addr{domain.Fqdn: {ip}})
+		conn, err := h.outbound.ListenPacket(context.Background(), literal)
+		require.NoError(t, err)
+		defer conn.Close()
+		writer, created := bufio.CreatePacketBatchWriter(conn.(N.NetPacketConn))
+		require.True(t, created)
+		options := N.ReadWaitOptions{
+			FrontHeadroom: N.CalculateFrontHeadroom(conn),
+			RearHeadroom:  N.CalculateRearHeadroom(conn),
+		}
+		buffers := []*buf.Buffer{options.NewPacketBuffer(), options.NewPacketBuffer()}
+		_, _ = buffers[0].WriteString("domain")
+		_, _ = buffers[1].WriteString("literal")
+		require.NoError(t, writer.WritePacketBatch(buffers, []M.Socksaddr{domain, literal}))
+		h.relay.awaitDatagram(t)
+		got := h.relay.awaitDatagram(t)
+
+		h.relay.sendReply(t, got.from, literal, []byte("reply"))
+		buffer := make([]byte, 64)
+		n, from, err := conn.ReadFrom(buffer)
+		require.NoError(t, err)
+		require.Equal(t, "reply", string(buffer[:n]))
+		require.Equal(t, literal.String(), M.SocksaddrFromNet(from).String())
+	})
+}
+
+// TestOwnedNativePacketRepeatedSingleDomainStillUsesName is the positive control for the conflict
+// rule: the same name written repeatedly is not a conflict, and neither is a different endpoint
+// (TestOwnedNativePacketMapsEveryDestinationAndItsReplies already covers that).
+func TestOwnedNativePacketRepeatedSingleDomainStillUsesName(t *testing.T) {
+	ip := netip.MustParseAddr("203.0.113.61")
+	domain := M.ParseSocksaddr("repeat.example:53")
+	h := newUDPOwnershipHarness(t, true, false, ip)
+	conn, err := h.outbound.ListenPacket(context.Background(), domain)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	for attempt := 0; attempt < 2; attempt++ {
+		_, err = conn.WriteTo([]byte("again"), domain.NetAddr())
+		require.NoError(t, err)
+		got := h.relay.awaitDatagram(t)
+		h.relay.sendReply(t, got.from, M.SocksaddrFrom(ip, 53), []byte("reply"))
+		buffer := make([]byte, 64)
+		n, from, err := conn.ReadFrom(buffer)
+		require.NoError(t, err)
+		require.Equal(t, "reply", string(buffer[:n]))
+		require.Equal(t, domain.String(), M.SocksaddrFromNet(from).String())
+	}
+}
+
+// TestOwnedNativePacketFailedResolutionDoesNotClaimEndpoint: a destination whose resolution fails
+// is not sent and must not be recorded as an owner of any endpoint. A later, different name that
+// resolves to that same endpoint must still keep its own reverse mapping.
+func TestOwnedNativePacketFailedResolutionDoesNotClaimEndpoint(t *testing.T) {
+	ip := netip.MustParseAddr("203.0.113.63")
+	failedName := M.ParseSocksaddr("failed.example:53")
+	laterName := M.ParseSocksaddr("later-owned.example:53")
+	literal := M.SocksaddrFrom(ip, 53)
+	h := newUDPOwnershipHarness(t, true, false)
+	setOwnershipLookupAnswers(h, map[string][]netip.Addr{
+		failedName.Fqdn: {ip},
+		laterName.Fqdn:  {ip},
+	})
+	conn, err := h.outbound.ListenPacket(context.Background(), literal)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	h.lookupErr = errors.New("test: resolver refused")
+	_, err = conn.WriteTo([]byte("refused"), failedName.NetAddr())
+	require.Error(t, err)
+	h.relay.expectNoDatagram(t)
+
+	h.lookupErr = nil
+	_, err = conn.WriteTo([]byte("sent"), laterName.NetAddr())
+	require.NoError(t, err)
+	got := h.relay.awaitDatagram(t)
+	require.Equal(t, ip.String(), got.host)
+	require.Equal(t, "sent", string(got.payload))
+
+	h.relay.sendReply(t, got.from, literal, []byte("reply"))
+	buffer := make([]byte, 64)
+	n, from, err := conn.ReadFrom(buffer)
+	require.NoError(t, err)
+	require.Equal(t, "reply", string(buffer[:n]))
+	require.Equal(t, laterName.String(), M.SocksaddrFromNet(from).String(),
+		"the refused name must not have claimed the endpoint: the only destination sent was later-owned")
+}
+
+// TestOwnedNativePacketReturnAttributionEvictsOldestAtCapacity keeps the bounded attribution
+// table honest after literal endpoints became owners too: 512 entries are kept, the oldest is
+// evicted first, and only eviction (not a conflict) drops a name back to the numeric address.
+func TestOwnedNativePacketReturnAttributionEvictsOldestAtCapacity(t *testing.T) {
+	total := ownedDestinationReturnCapacity + 1 // domains[0] is seeded, domains[1..512] fill, domains[512] evicts 0
+	h := newUDPOwnershipHarness(t, true, false)
+	answers := make(map[string][]netip.Addr, total)
+	domains := make([]M.Socksaddr, total)
+	addresses := make([]netip.Addr, total)
+	for index := 0; index < total; index++ {
+		address := netip.AddrFrom4([4]byte{10, byte(index >> 8), byte(index), 1})
+		name := fmt.Sprintf("evict-%d.example", index)
+		domains[index] = M.ParseSocksaddrHostPort(name, 53)
+		addresses[index] = address
+		answers[name] = []netip.Addr{address}
+	}
+	setOwnershipLookupAnswers(h, answers)
+	conn, err := h.outbound.ListenPacket(context.Background(), domains[0])
+	require.NoError(t, err)
+	defer conn.Close()
+
+	var from0 *net.UDPAddr
+	for index := 0; index < total; index++ {
+		_, err = conn.WriteTo([]byte("x"), domains[index].NetAddr())
+		require.NoError(t, err)
+		got := h.relay.awaitDatagram(t)
+		require.Equal(t, addresses[index].String(), got.host)
+		if index == 0 {
+			from0 = got.from
+		}
+	}
+
+	readReply := func(source netip.Addr, payload string) string {
+		t.Helper()
+		h.relay.sendReply(t, from0, M.SocksaddrFrom(source, 53), []byte(payload))
+		buffer := make([]byte, 64)
+		n, from, err := conn.ReadFrom(buffer)
+		require.NoError(t, err)
+		require.Equal(t, payload, string(buffer[:n]))
+		return M.SocksaddrFromNet(from).String()
+	}
+	require.Equal(t, M.SocksaddrFrom(addresses[0], 53).String(), readReply(addresses[0], "evicted"),
+		"the oldest attribution is evicted at capacity and falls back to the numeric source")
+	require.Equal(t, domains[1].String(), readReply(addresses[1], "oldest-kept"))
+	require.Equal(t, domains[total-1].String(), readReply(addresses[total-1], "newest-kept"))
+}
+
 // ---- UoT ------------------------------------------------------------------------------------
 
 type ownedUoTPipeDialer struct {
@@ -881,4 +1102,178 @@ func TestOwnedNativeConnectedModeWritesTheResolvedAddress(t *testing.T) {
 	require.Equal(t, "203.0.113.71", got.host)
 	require.Equal(t, uint16(53), got.port)
 	require.Equal(t, "probe", string(got.payload))
+}
+
+// TestOwnedUoTNonConnectMixedDomainAndLiteralReplyAttribution is the UoT half of the round-3
+// mixed-attribution regression: a literal-initial non-connect session sends both the resolved name
+// and the literal address (both orders), then the reply from their shared endpoint must be numeric.
+func TestOwnedUoTNonConnectMixedDomainAndLiteralReplyAttribution(t *testing.T) {
+	ip := netip.MustParseAddr("203.0.113.64")
+	domain := M.ParseSocksaddr("owned-uot.example:53")
+	literal := M.SocksaddrFrom(ip, 53)
+
+	for _, testCase := range []struct {
+		name          string
+		first, second M.Socksaddr
+	}{
+		{"domain_then_literal", domain, literal},
+		{"literal_then_domain", literal, domain},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			h := newUDPOwnershipHarness(t, true, true)
+			setOwnershipLookupAnswers(h, map[string][]netip.Addr{domain.Fqdn: {ip}})
+			peer := attachOwnedUoTPipe(t, h)
+			conn, err := h.outbound.ListenPacket(context.Background(), literal)
+			require.NoError(t, err)
+			defer conn.Close()
+
+			writeDone := make(chan error, 1)
+			writeOne := func(payload string, destination M.Socksaddr) {
+				go func() {
+					_, err := conn.WriteTo([]byte(payload), destination.NetAddr())
+					writeDone <- err
+				}()
+			}
+			writeOne("first", testCase.first)
+			req, err := uot.ReadRequest(peer)
+			require.NoError(t, err)
+			require.False(t, req.IsConnect)
+			require.Equal(t, literal.String(), req.Destination.String())
+			server := uot.NewConn(peer, *req)
+			frame := make([]byte, 128)
+			n, addr, err := server.ReadFrom(frame)
+			require.NoError(t, err)
+			require.Equal(t, literal.String(), addr.String())
+			require.Equal(t, "first", string(frame[:n]))
+			require.NoError(t, <-writeDone)
+
+			writeOne("second", testCase.second)
+			n, addr, err = server.ReadFrom(frame)
+			require.NoError(t, err)
+			require.Equal(t, literal.String(), addr.String())
+			require.Equal(t, "second", string(frame[:n]))
+			require.NoError(t, <-writeDone)
+
+			go func() {
+				_, err := server.WriteTo([]byte("reply"), literal.NetAddr())
+				writeDone <- err
+			}()
+			buffer := make([]byte, 64)
+			n, from, err := conn.ReadFrom(buffer)
+			require.NoError(t, err)
+			require.Equal(t, "reply", string(buffer[:n]))
+			require.Equal(t, literal.String(), M.SocksaddrFromNet(from).String(),
+				"after both a name and a literal reached the same UoT endpoint, the reply must use the numeric source")
+			require.NoError(t, <-writeDone)
+		})
+	}
+}
+
+// TestOwnedUoTNonConnectBatchMixedDomainAndLiteralConflict drives the same shared-endpoint
+// ambiguity through the UoT batch writer.
+func TestOwnedUoTNonConnectBatchMixedDomainAndLiteralConflict(t *testing.T) {
+	ip := netip.MustParseAddr("203.0.113.65")
+	domain := M.ParseSocksaddr("owned-uot-batch.example:53")
+	literal := M.SocksaddrFrom(ip, 53)
+	h := newUDPOwnershipHarness(t, true, true)
+	setOwnershipLookupAnswers(h, map[string][]netip.Addr{domain.Fqdn: {ip}})
+	peer := attachOwnedUoTPipe(t, h)
+	conn, err := h.outbound.ListenPacket(context.Background(), literal)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	writer, created := bufio.CreatePacketBatchWriter(conn.(N.NetPacketConn))
+	require.True(t, created)
+	options := N.ReadWaitOptions{
+		FrontHeadroom: N.CalculateFrontHeadroom(conn),
+		RearHeadroom:  N.CalculateRearHeadroom(conn),
+	}
+	buffers := []*buf.Buffer{options.NewPacketBuffer(), options.NewPacketBuffer()}
+	_, _ = buffers[0].WriteString("domain")
+	_, _ = buffers[1].WriteString("literal")
+	writeDone := make(chan error, 1)
+	go func() {
+		writeDone <- writer.WritePacketBatch(buffers, []M.Socksaddr{domain, literal})
+	}()
+
+	req, err := uot.ReadRequest(peer)
+	require.NoError(t, err)
+	require.Equal(t, literal.String(), req.Destination.String())
+	server := uot.NewConn(peer, *req)
+	frame := make([]byte, 128)
+	for attempt := 0; attempt < 2; attempt++ {
+		n, addr, err := server.ReadFrom(frame)
+		require.NoError(t, err)
+		require.Equal(t, literal.String(), addr.String())
+		require.Equal(t, []string{"domain", "literal"}[attempt], string(frame[:n]))
+	}
+	require.NoError(t, <-writeDone)
+
+	go func() {
+		_, err := server.WriteTo([]byte("reply"), literal.NetAddr())
+		writeDone <- err
+	}()
+	buffer := make([]byte, 64)
+	n, from, err := conn.ReadFrom(buffer)
+	require.NoError(t, err)
+	require.Equal(t, "reply", string(buffer[:n]))
+	require.Equal(t, literal.String(), M.SocksaddrFromNet(from).String())
+	require.NoError(t, <-writeDone)
+}
+
+// TestOwnedUoTNonConnectFailedResolutionDoesNotClaimEndpoint is the UoT half of the
+// failure-not-accounted control.
+func TestOwnedUoTNonConnectFailedResolutionDoesNotClaimEndpoint(t *testing.T) {
+	ip := netip.MustParseAddr("203.0.113.66")
+	failedName := M.ParseSocksaddr("failed-uot.example:53")
+	laterName := M.ParseSocksaddr("later-uot.example:53")
+	literal := M.SocksaddrFrom(ip, 53)
+	h := newUDPOwnershipHarness(t, true, true)
+	setOwnershipLookupAnswers(h, map[string][]netip.Addr{
+		failedName.Fqdn: {ip},
+		laterName.Fqdn:  {ip},
+	})
+	peer := attachOwnedUoTPipe(t, h)
+	conn, err := h.outbound.ListenPacket(context.Background(), literal)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	h.lookupErr = errors.New("test: resolver refused")
+	_, err = conn.WriteTo([]byte("refused"), failedName.NetAddr())
+	require.Error(t, err)
+	require.NoError(t, peer.SetReadDeadline(time.Now().Add(150*time.Millisecond)))
+	probe := make([]byte, 1)
+	if n, readErr := peer.Read(probe); n != 0 || readErr == nil {
+		t.Fatalf("refused UoT write reached the peer: n=%d err=%v", n, readErr)
+	}
+	require.NoError(t, peer.SetReadDeadline(time.Now().Add(wireTimeout)))
+
+	h.lookupErr = nil
+	writeDone := make(chan error, 1)
+	go func() {
+		_, err := conn.WriteTo([]byte("sent"), laterName.NetAddr())
+		writeDone <- err
+	}()
+	req, err := uot.ReadRequest(peer)
+	require.NoError(t, err)
+	require.Equal(t, literal.String(), req.Destination.String())
+	server := uot.NewConn(peer, *req)
+	frame := make([]byte, 128)
+	n, addr, err := server.ReadFrom(frame)
+	require.NoError(t, err)
+	require.Equal(t, literal.String(), addr.String())
+	require.Equal(t, "sent", string(frame[:n]))
+	require.NoError(t, <-writeDone)
+
+	go func() {
+		_, err := server.WriteTo([]byte("reply"), literal.NetAddr())
+		writeDone <- err
+	}()
+	buffer := make([]byte, 64)
+	n, from, err := conn.ReadFrom(buffer)
+	require.NoError(t, err)
+	require.Equal(t, "reply", string(buffer[:n]))
+	require.Equal(t, laterName.String(), M.SocksaddrFromNet(from).String(),
+		"the refused name must not have claimed the endpoint: the only destination sent was later-uot")
+	require.NoError(t, <-writeDone)
 }

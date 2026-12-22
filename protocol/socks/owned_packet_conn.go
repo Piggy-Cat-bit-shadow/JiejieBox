@@ -90,9 +90,14 @@ func newOwnedDestinationPacketConn(ctx context.Context, packetConn net.PacketCon
 
 // mapDestination turns a domain destination into the locally chosen address. An IP destination is
 // returned untouched: pure-IP traffic never needs a lookup, and a literal destination is already
-// an address the peer may receive.
+// an address the peer may receive. Every destination that will actually be written claims its
+// endpoint for reply attribution - a literal address is an owner too, not only a resolved name.
 func (c *ownedDestinationPacketConn) mapDestination(destination M.Socksaddr) (M.Socksaddr, error) {
 	if !destination.IsDomain() {
+		// A literal destination is an endpoint the caller actually chose. Record it just as a
+		// resolved name records the address it claimed: a name and a literal that share one
+		// endpoint must conflict (see recordReturn), whichever of them was written first.
+		c.recordReturn(destination, destination)
 		return destination, nil
 	}
 	if c.initialDomain != "" && strings.EqualFold(destination.Fqdn, c.initialDomain) {
@@ -124,12 +129,19 @@ func (c *ownedDestinationPacketConn) mapDestination(destination M.Socksaddr) (M.
 }
 
 // recordReturn remembers that replies from this endpoint belong to the original destination. The
-// endpoint is the full address AND port: one session (and usually one numeric address) can carry
-// several destinations on different ports. The attribution is only ever used for presentation to
-// the caller; a conflict makes the endpoint ambiguous and it is then left as the numeric address.
+// original is what actually went on the wire for this endpoint: a resolved name (the caller saw the
+// domain) OR a literal address (the caller saw that address). The endpoint is the full address AND
+// port after unmapping: one session (and usually one numeric address) can carry several
+// destinations on different ports. The attribution is only ever used for presentation to the
+// caller; a name and a literal sharing one endpoint conflict, and the endpoint is then left as the
+// numeric address instead of being aliased to either one.
 func (c *ownedDestinationPacketConn) recordReturn(mapped M.Socksaddr, original M.Socksaddr) {
-	if !mapped.IsIP() || !original.IsDomain() {
+	if !mapped.IsIP() || !original.IsValid() {
 		return
+	}
+	if original.IsIP() {
+		// A v4 literal and its v4-mapped v6 spelling are the same numeric owner.
+		original = M.SocksaddrFrom(original.Addr.Unmap(), original.Port)
 	}
 	key := netip.AddrPortFrom(mapped.Addr.Unmap(), mapped.Port)
 	c.access.Lock()
@@ -138,7 +150,7 @@ func (c *ownedDestinationPacketConn) recordReturn(mapped M.Socksaddr, original M
 		return
 	}
 	if entry, loaded := c.returnMappings[key]; loaded {
-		if entry.conflicted || entry.original != original {
+		if !entry.conflicted && !sameReturnOriginal(entry.original, original) {
 			c.returnMappings[key] = ownedDestinationReturn{conflicted: true}
 		}
 		return
@@ -149,6 +161,20 @@ func (c *ownedDestinationPacketConn) recordReturn(mapped M.Socksaddr, original M
 	}
 	c.returnMappings[key] = ownedDestinationReturn{original: original}
 	c.returnOrder = append(c.returnOrder, key)
+}
+
+// sameReturnOriginal reports whether two originals name the same destination for attribution.
+// Numeric spellings are compared after unmapping; domains are DNS names, so case is not an owner
+// distinction. The stored original itself is kept as first recorded (its spelling is what a caller
+// that resolved a name expects to see again).
+func sameReturnOriginal(a M.Socksaddr, b M.Socksaddr) bool {
+	if a == b {
+		return true
+	}
+	if a.IsDomain() || b.IsDomain() {
+		return a.IsDomain() && b.IsDomain() && a.Port == b.Port && strings.EqualFold(a.Fqdn, b.Fqdn)
+	}
+	return a.Port == b.Port && a.Addr.Unmap() == b.Addr.Unmap()
 }
 
 func (c *ownedDestinationPacketConn) mapReturnDestination(destination M.Socksaddr) M.Socksaddr {
