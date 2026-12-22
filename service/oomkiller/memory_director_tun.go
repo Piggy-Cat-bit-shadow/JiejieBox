@@ -127,6 +127,11 @@ const memoryDirectorTUNCancelHandoffWait = time.Second
 // execution deadline: expiry is recorded as cancelled/not-executed and keeps owner exclusivity.
 const memoryDirectorTUNStopReceiptGrace = 500 * time.Millisecond
 
+// memoryDirectorTUNInlineReceiptWait gives an immediately completing owner call the existing
+// synchronous result path. A call still waiting after this short handoff is detached from the
+// single executor; its completion is delivered by finishMemoryDirectorTUNTrim.
+const memoryDirectorTUNInlineReceiptWait = 5 * time.Millisecond
+
 // deliverMemoryDirectorTUNCancel runs after the poll/stop has released t.access. The owner wake
 // is non-destructive (no engine rollback); we also wait, with a strict bound, for the executor's
 // current iteration to clear inFlightReclaim so a timeout poll cannot return with the single
@@ -140,7 +145,7 @@ func (t *adaptiveTimer) deliverMemoryDirectorTUNCancel() {
 	}
 	cancel := t.memoryDirectorTUNCancelPermit
 	permit := t.memoryDirectorTUNCancelPending
-	done := t.reclaimIterationDone
+	done := t.memoryDirectorTUNAwaitDone
 	t.memoryDirectorTUNCancelPendingValid = false
 	t.memoryDirectorTUNCancelPending = adapter.TUNMemoryExecutionPermit{}
 	t.access.Unlock()
@@ -183,9 +188,11 @@ func memoryDirectorTUNReceipt(action MemoryDirectorAction, permit adapter.TUNMem
 	return receipt, true
 }
 
-// runDirectorTUNTrim runs on the existing single reclaim executor goroutine under releaseAccess.
-// The owner call is outside t.access; its runtime permit validation and engine safe-boundary
-// claim are the final execution boundary. We record only the owner's terminal receipt.
+// runDirectorTUNTrim starts on the existing single reclaim executor goroutine under releaseAccess.
+// It validates and dispatches the owner call outside t.access; the permit validation and engine
+// safe-boundary claim remain the owner boundary. An immediate receipt completes inline, while
+// an unexpired receipt wait is detached from the executor and completed by callback. That keeps
+// urgent crisis/pressure work able to use the same executor without releasing TUN exclusivity.
 func (t *adaptiveTimer) runDirectorTUNTrim(request *reclaimRequest) {
 	action := request.directorAction
 	t.access.Lock()
@@ -259,7 +266,52 @@ func (t *adaptiveTimer) runDirectorTUNTrim(request *reclaimRequest) {
 		<-request.directorTUNPermitReady
 	}
 
-	result := t.memoryDirectorTUNTrimPermit(permit.PermissionVersion, permit)
+	// Two-phase owner wait: the single reclaim executor only dispatches the accepted owner
+	// call. An engine that completes immediately stays on the low-latency inline path; a real
+	// receipt wait is detached so a later crisis/pressure request can use the same executor.
+	// The planner pending action and the owner's outstanding record both remain until a real
+	// terminal receipt or the scheduler timeout/cancel resolves this call.
+	resultChannel := make(chan adapter.TUNMemoryTrimResult, 1)
+	callDone := make(chan struct{})
+	t.access.Lock()
+	if t.reclaimStopped {
+		t.access.Unlock()
+		t.memoryDirectorNotExecuted(request, "timer stopped before TUN trim dispatch")
+		return
+	}
+	if t.memoryDirectorTUNAwaitDone != nil {
+		t.access.Unlock()
+		t.memoryDirectorNotExecuted(request, "previous TUN trim receipt wait is still active")
+		return
+	}
+	trimPermit := t.memoryDirectorTUNTrimPermit
+	t.memoryDirectorTUNAwaitDone = callDone
+	// This is a separate async completion token in addition to the executor iteration's token.
+	// It is added before any goroutine starts and while the executor token is still active, so
+	// stop()'s WaitGroup cannot miss it or race a Wait with a zero counter.
+	t.pressureCallbacks.Add(1)
+	t.access.Unlock()
+	go func() {
+		resultChannel <- trimPermit(permit.PermissionVersion, permit)
+	}()
+
+	inline := time.NewTimer(memoryDirectorTUNInlineReceiptWait)
+	select {
+	case result := <-resultChannel:
+		inline.Stop()
+		t.finishMemoryDirectorTUNTrim(action, permit, result, callDone)
+	case <-inline.C:
+		go func() {
+			t.finishMemoryDirectorTUNTrim(action, permit, <-resultChannel, callDone)
+		}()
+	}
+}
+
+// finishMemoryDirectorTUNTrim is the completion callback for either the inline fast path or a
+// detached owner wait. Only a receipt naming this exact permit is eligible for Director credit;
+// late/cancelled evidence is still appended truthfully and the planner decides whether to ignore
+// it. Clearing AwaitDone and closing callDone happen under t.access before the async token Done.
+func (t *adaptiveTimer) finishMemoryDirectorTUNTrim(action MemoryDirectorAction, permit adapter.TUNMemoryExecutionPermit, result adapter.TUNMemoryTrimResult, callDone chan struct{}) {
 	receipt, fresh := memoryDirectorTUNReceipt(action, permit, result)
 	now := t.clockNow()
 
@@ -298,5 +350,10 @@ func (t *adaptiveTimer) runDirectorTUNTrim(request *reclaimRequest) {
 	if t.timer != nil {
 		t.timer.Reset(t.minInterval)
 	}
+	if t.memoryDirectorTUNAwaitDone == callDone {
+		t.memoryDirectorTUNAwaitDone = nil
+		close(callDone)
+	}
 	t.access.Unlock()
+	t.pressureCallbacks.Done()
 }

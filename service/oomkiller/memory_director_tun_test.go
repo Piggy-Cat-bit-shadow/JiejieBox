@@ -158,6 +158,18 @@ func waitMemoryDirectorTUNReceipt(t *testing.T, timer *adaptiveTimer) {
 	}, 5*time.Second, time.Millisecond, "TUN director action did not finish on the reclaim executor")
 }
 
+func memoryDirectorTUNAwaitActive(timer *adaptiveTimer) bool {
+	timer.access.Lock()
+	defer timer.access.Unlock()
+	return timer.memoryDirectorTUNAwaitDone != nil
+}
+
+func waitMemoryDirectorTUNAwaitSettled(t *testing.T, timer *adaptiveTimer) {
+	t.Helper()
+	require.Eventually(t, func() bool { return !memoryDirectorTUNAwaitActive(timer) },
+		5*time.Second, time.Millisecond, "detached TUN receipt waiter did not deliver its completion")
+}
+
 // TestMemoryDirectorTUNHostRealMemoryTunFallback connects the production owner handle to the
 // real sing-tun goMemoryIO control (MemoryTun + Go stack), not a fake snapshot. A real handed
 // buffer becomes the Director's TUN candidate at sustained 46 MiB; the owner's terminal receipt
@@ -554,7 +566,7 @@ func TestMemoryDirectorTUNLateExecutedReceiptAfterTimeoutIsNotCredited(t *testin
 	require.Len(t, control.recordedDirectives(), 1, "terminal owner trim was already claimed; revoke does not send another")
 
 	close(release)
-	require.Eventually(t, timer.executorIdle, 5*time.Second, time.Millisecond)
+	waitMemoryDirectorTUNAwaitSettled(t, timer)
 	host.poll()
 	late := tunMemoryDirectorReport(t, timer)
 	require.True(t, late.LastDecision.IgnoredReceipts > 0,

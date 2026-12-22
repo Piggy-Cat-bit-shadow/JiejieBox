@@ -91,7 +91,7 @@ func TestMemoryDirectorTUNStopWithOutstandingReceiptWaitIsBounded(t *testing.T) 
 	host.setUsage(46)
 	host.poll()
 	require.Eventually(t, func() bool { return len(control.trimDirectives()) == 1 }, time.Second, time.Millisecond)
-	require.Eventually(t, func() bool { return !timer.executorIdle() }, time.Second, time.Millisecond,
+	require.Eventually(t, func() bool { return memoryDirectorTUNAwaitActive(timer) }, time.Second, time.Millisecond,
 		"the owner wait must be in flight before stop")
 	directive := control.trimDirectives()[0]
 
@@ -116,4 +116,90 @@ func TestMemoryDirectorTUNStopWithOutstandingReceiptWaitIsBounded(t *testing.T) 
 	control.mu.Unlock()
 	require.Len(t, control.trimDirectives(), 1)
 	require.Zero(t, timer.memoryDirector.CreditedBytes())
+}
+
+// M16 reply2 §1: before the Director's 30 s receipt deadline, a system pressure notification
+// must not remain queued behind the TUN owner's receipt wait. The executor dispatches the TUN
+// action and hands its still-unconfirmed wait off; the same executor then runs the urgent
+// pressure reclaim while the owner keeps the old TUN action exclusively outstanding. When the
+// real terminal receipt finally arrives it settles only that old action, never emits another
+// directive, and earns the old action's real credit.
+func TestMemoryDirectorTUNUrgentPressureRunsBeforeReceiptAndLateReceiptSettlesOldAction(t *testing.T) {
+	host := newZeroIdleFixture(t, 45)
+	timer := host.adaptiveTimer
+	control := newMemoryDirectorTUNTestControl()
+	control.autoComplete = false
+	owner := adapter.NewTUNMemoryOwnerHandle(control)
+	wireMemoryDirectorTUN(timer, owner)
+	host.poll()
+	waitForReclaimActions(t, timer, host.observer, host.clock, 1)
+
+	host.advance(31 * time.Second)
+	host.setUsage(46)
+	host.poll()
+	require.Eventually(t, func() bool { return len(control.trimDirectives()) == 1 }, time.Second, time.Millisecond)
+	directive := control.trimDirectives()[0]
+	actionID := directive.TrimActionID
+	report := tunMemoryDirectorReport(t, timer)
+	require.Equal(t, MemoryDirectorDecisionAction, report.LastDecision.Kind)
+	require.Equal(t, MemoryDirectorKindTUNPoolTrim, report.LastDecision.Action.Kind)
+	oldActionID := report.LastDecision.ActionID
+	beforeUrgent := host.actions()
+
+	// The clock has not passed the receipt deadline; there is no TUN terminal receipt yet.
+	// Let the system pressure callback arm the independent urgent reclaim.
+	timer.notifyPressure()
+	require.Eventually(t, func() bool { return host.actions() > beforeUrgent }, 600*time.Millisecond, time.Millisecond,
+		"urgent pressure reclaim stayed queued behind an unexpired TUN receipt wait")
+	require.Eventually(t, timer.executorIdle, time.Second, time.Millisecond,
+		"the executor did not return to idle after the urgent action")
+	require.Len(t, control.trimDirectives(), 1, "the urgent action must not issue a second directive for the unconfirmed TUN")
+
+	timer.access.Lock()
+	pending, hasPending := timer.memoryDirector.PendingAction()
+	timer.access.Unlock()
+	require.True(t, hasPending, "the old TUN action remains the Director's single pending account")
+	require.Equal(t, oldActionID, pending.ActionID)
+	require.Equal(t, MemoryDirectorKindTUNPoolTrim, pending.Kind)
+
+	// The real terminal receipt arrives before the Director deadline and only settles the old
+	// TUN action. The detached waiter has not been cancelled and must deliver its true result.
+	control.mu.Lock()
+	control.results[actionID] = tun.TUNMemoryTrimReceipt{
+		ActionID: actionID, DirectiveVersion: directive.Version, Executed: true,
+		Reason: "trimmed-after-urgent-pressure", ReleasedLogicalBytes: 4096,
+	}
+	control.mu.Unlock()
+	waitMemoryDirectorTUNAwaitSettled(t, timer)
+	require.Len(t, control.trimDirectives(), 1)
+	timer.access.Lock()
+	receipts := append([]MemoryDirectorReceipt(nil), timer.memoryDirectorReceipts...)
+	stillPending, stillHasPending := timer.memoryDirector.PendingAction()
+	timer.access.Unlock()
+	require.Len(t, receipts, 1, "only the old TUN action's real completion is recorded")
+	require.Equal(t, oldActionID, receipts[0].ActionID)
+	require.True(t, receipts[0].Executed)
+	require.Equal(t, uint64(4096), receipts[0].ActualReleasedBytes)
+	require.True(t, stillHasPending)
+	require.Equal(t, oldActionID, stillPending.ActionID)
+
+	// The next real timer observation consumes that old receipt as its pending completion and
+	// credits its actual release. No new TUN action/directive is generated for the same account.
+	host.poll()
+	require.Len(t, control.trimDirectives(), 1)
+	require.Greater(t, timer.memoryDirector.CreditedBytes(), uint64(0))
+	finished := tunMemoryDirectorReport(t, timer)
+	require.NotEqual(t, MemoryDirectorOutcomeTimedOut, finished.LastDecision.Outcome)
+	require.NotEqual(t, MemoryDirectorOutcomeNotExecuted, finished.LastDecision.Outcome)
+
+	stopped := make(chan struct{})
+	go func() {
+		timer.stop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("stop was not bounded after the urgent action and old TUN receipt")
+	}
 }

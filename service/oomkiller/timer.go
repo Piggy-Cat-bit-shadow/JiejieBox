@@ -477,21 +477,17 @@ type adaptiveTimer struct {
 	// releaseAccess. Polls only observe and queue; the worker performs. Crisis outranks pressure,
 	// pressure outranks idle, and a more urgent pending request replaces a less urgent one so a
 	// burst of notifications cannot build a queue of stale resets.
-	reclaimWake     chan struct{}
-	reclaimStop     chan struct{}
-	reclaimExited   chan struct{}
-	reclaimStarted  bool
-	reclaimStopped  bool
-	reclaimStopOnce sync.Once
-	pendingReclaim  *reclaimRequest
-	inFlightReclaim reclaimKind
-	// reclaimIterationDone is closed when the current executor iteration has
-	// cleared inFlightReclaim. A timeout poll uses it to hand the cancelled
-	// TUN waiter back to a genuinely idle executor before returning.
-	reclaimIterationDone chan struct{}
-	idleInFlight         bool
-	pressureInFlight     bool
-	crisisInFlight       bool
+	reclaimWake      chan struct{}
+	reclaimStop      chan struct{}
+	reclaimExited    chan struct{}
+	reclaimStarted   bool
+	reclaimStopped   bool
+	reclaimStopOnce  sync.Once
+	pendingReclaim   *reclaimRequest
+	inFlightReclaim  reclaimKind
+	idleInFlight     bool
+	pressureInFlight bool
+	crisisInFlight   bool
 
 	// postCloseRequested is the explicit close-all intent: one flag, not a queue. Repeated clicks,
 	// a busy executor, a running pass and the ordinary idle cooldown all merge into the same
@@ -671,9 +667,14 @@ type adaptiveTimer struct {
 	memoryDirectorTUNCancelPermit       func(uint64, adapter.TUNMemoryExecutionPermit) bool
 	memoryDirectorTUNCancelPending      adapter.TUNMemoryExecutionPermit
 	memoryDirectorTUNCancelPendingValid bool
-	memoryDirectorTUNPermit             adapter.TUNMemoryExecutionPermit
-	memoryDirectorTUNPermitValid        bool
-	memoryDirectorTUNPermitDirty        bool
+	// memoryDirectorTUNAwaitDone is non-nil while an accepted TUN trim owner call is still
+	// waiting for its receipt (including a detached wait that no longer occupies the single
+	// reclaim executor). Completion is delivered back through finishMemoryDirectorTUNTrim;
+	// stop joins it through the existing pressureCallbacks waitgroup.
+	memoryDirectorTUNAwaitDone   chan struct{}
+	memoryDirectorTUNPermit      adapter.TUNMemoryExecutionPermit
+	memoryDirectorTUNPermitValid bool
+	memoryDirectorTUNPermitDirty bool
 	// memoryDirectorTUNPermitReady is closed after the just-queued TUN action's permit has been
 	// published synchronously under the scheduler boundary and t.access has been released. The
 	// executor waits for it before the Trim claim, closing the ordinary action-selected ordering.
@@ -913,7 +914,7 @@ func (t *adaptiveTimer) stoppedStateLocked() timerState {
 func (t *adaptiveTimer) stop() timerState {
 	var tunCancel func(uint64, adapter.TUNMemoryExecutionPermit) bool
 	var tunCancelPermit adapter.TUNMemoryExecutionPermit
-	var tunIterationDone <-chan struct{}
+	var tunAwaitDone <-chan struct{}
 	t.access.Lock()
 	if t.timer != nil {
 		t.timer.Stop()
@@ -961,7 +962,7 @@ func (t *adaptiveTimer) stop() timerState {
 	// wake its bounded wait before joining the executor. The owner retains outstanding conflict.
 	tunCancel = t.memoryDirectorTUNCancelPermit
 	tunCancelPermit = t.memoryDirectorTUNPermit
-	tunIterationDone = t.reclaimIterationDone
+	tunAwaitDone = t.memoryDirectorTUNAwaitDone
 	t.memoryDirectorTUNCancelPendingValid = false
 	// Stop is terminal: an already-claimed action may still finish its owner call, but neither
 	// its completion path nor any late helper may republish an old-instance grant. The refresh
@@ -989,10 +990,10 @@ func (t *adaptiveTimer) stop() timerState {
 		t.memoryDirectorFlowRevokePermit()
 	}
 	if tunCancel != nil && tunCancelPermit.PermissionVersion != 0 {
-		if tunIterationDone != nil {
+		if tunAwaitDone != nil {
 			grace := time.NewTimer(memoryDirectorTUNStopReceiptGrace)
 			select {
-			case <-tunIterationDone:
+			case <-tunAwaitDone:
 				// A normal claimed trim delivered its real receipt within the grace. Do not
 				// replace that result with a cancellation.
 			case <-grace.C:
@@ -1984,7 +1985,6 @@ func (t *adaptiveTimer) reclaimLoop(wake <-chan struct{}, stopChannel <-chan str
 		}
 		t.pendingReclaim = nil
 		t.inFlightReclaim = request.kind
-		t.reclaimIterationDone = make(chan struct{})
 		if request.kind == reclaimPostClose {
 			t.postCloseInFlight = true
 			t.postCloseLastPassAt = t.clockNow()
@@ -1997,11 +1997,6 @@ func (t *adaptiveTimer) reclaimLoop(wake <-chan struct{}, stopChannel <-chan str
 		t.finishReclaimLocked(request.kind)
 		t.resolvePostCloseDrainCompletionLocked()
 		t.prunePostCloseFollowUpUsedLocked()
-		iterationDone := t.reclaimIterationDone
-		t.reclaimIterationDone = nil
-		if iterationDone != nil {
-			close(iterationDone)
-		}
 		t.access.Unlock()
 		t.pressureCallbacks.Done()
 	}
