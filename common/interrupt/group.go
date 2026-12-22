@@ -45,8 +45,9 @@ type Group struct {
 }
 
 type groupConnItem struct {
-	conn       io.Closer
-	isExternal bool
+	conn        io.Closer
+	isExternal  bool
+	onInterrupt func()
 }
 
 // Dial is one in-flight setup. Its Context bounds the dial; CompleteConn/CompletePacketConn is the
@@ -58,9 +59,32 @@ type Dial struct {
 	id     uint64
 	ctx    context.Context
 	cancel context.CancelFunc
+	// onInterrupt runs before a selection/provider interrupt closes the
+	// established connection this setup produced. Normal caller-driven Close
+	// does not invoke it. Set before CompleteConn/CompletePacketConn publishes
+	// the connection; guarded by group.access like finished.
+	onInterrupt func()
 	// finished is guarded by group.access. Complete and Release both set it; whichever wins does
 	// the detach, and the loser becomes a no-op.
 	finished bool
+}
+
+// SetInterruptHook installs an optional callback for a connection this hand-off
+// will establish. The callback runs outside the group lock, before the group
+// closes the connection because of Interrupt/InterruptSelection. A regular
+// Close by the caller/owner does not invoke it. It must be called before
+// CompleteConn or CompletePacketConn publishes the connection; a hand-off that
+// is already finished ignores it (the pending dial has already been cancelled).
+func (d *Dial) SetInterruptHook(hook func()) {
+	if d == nil {
+		return
+	}
+	g := d.group
+	g.access.Lock()
+	if !d.finished {
+		d.onInterrupt = hook
+	}
+	g.access.Unlock()
 }
 
 func NewGroup() *Group {
@@ -118,6 +142,7 @@ func (d *Dial) Release() {
 	g.access.Lock()
 	if !d.finished {
 		d.finished = true
+		d.onInterrupt = nil
 		if g.dials[d.id] == d {
 			delete(g.dials, d.id)
 		}
@@ -138,6 +163,7 @@ func (d *Dial) CompleteConn(conn net.Conn, isExternal bool) (net.Conn, error) {
 	g.access.Lock()
 	if d.finished || g.dials[d.id] != d {
 		d.finished = true
+		d.onInterrupt = nil
 		g.access.Unlock()
 		_ = conn.Close()
 		d.cancel()
@@ -145,6 +171,7 @@ func (d *Dial) CompleteConn(conn net.Conn, isExternal bool) (net.Conn, error) {
 	}
 	if d.ctx.Err() != nil {
 		d.finished = true
+		d.onInterrupt = nil
 		delete(g.dials, d.id)
 		g.access.Unlock()
 		_ = conn.Close()
@@ -153,7 +180,9 @@ func (d *Dial) CompleteConn(conn net.Conn, isExternal bool) (net.Conn, error) {
 	}
 	d.finished = true
 	delete(g.dials, d.id)
-	item := g.connections.PushBack(&groupConnItem{conn: conn, isExternal: isExternal})
+	onInterrupt := d.onInterrupt
+	d.onInterrupt = nil
+	item := g.connections.PushBack(&groupConnItem{conn: conn, isExternal: isExternal, onInterrupt: onInterrupt})
 	g.access.Unlock()
 	// The connection is not derived from the setup context; cancelling it here keeps one
 	// registration from outliving the dial.
@@ -171,6 +200,7 @@ func (d *Dial) CompletePacketConn(conn net.PacketConn, isExternal bool) (net.Pac
 	g.access.Lock()
 	if d.finished || g.dials[d.id] != d {
 		d.finished = true
+		d.onInterrupt = nil
 		g.access.Unlock()
 		_ = conn.Close()
 		d.cancel()
@@ -178,6 +208,7 @@ func (d *Dial) CompletePacketConn(conn net.PacketConn, isExternal bool) (net.Pac
 	}
 	if d.ctx.Err() != nil {
 		d.finished = true
+		d.onInterrupt = nil
 		delete(g.dials, d.id)
 		g.access.Unlock()
 		_ = conn.Close()
@@ -186,7 +217,9 @@ func (d *Dial) CompletePacketConn(conn net.PacketConn, isExternal bool) (net.Pac
 	}
 	d.finished = true
 	delete(g.dials, d.id)
-	item := g.connections.PushBack(&groupConnItem{conn: conn, isExternal: isExternal})
+	onInterrupt := d.onInterrupt
+	d.onInterrupt = nil
+	item := g.connections.PushBack(&groupConnItem{conn: conn, isExternal: isExternal, onInterrupt: onInterrupt})
 	g.access.Unlock()
 	d.cancel()
 	return newPacketConn(g, conn, item), nil
@@ -202,7 +235,7 @@ func causeOrCanceled(ctx context.Context) error {
 func (g *Group) Add(closer io.Closer, isExternal bool) (remove func()) {
 	g.access.Lock()
 	defer g.access.Unlock()
-	element := g.connections.PushBack(&groupConnItem{closer, isExternal})
+	element := g.connections.PushBack(&groupConnItem{conn: closer, isExternal: isExternal})
 	return func() {
 		g.access.Lock()
 		defer g.access.Unlock()
@@ -213,14 +246,14 @@ func (g *Group) Add(closer io.Closer, isExternal bool) (remove func()) {
 func (g *Group) NewConn(conn net.Conn, isExternal bool) net.Conn {
 	g.access.Lock()
 	defer g.access.Unlock()
-	item := g.connections.PushBack(&groupConnItem{conn, isExternal})
+	item := g.connections.PushBack(&groupConnItem{conn: conn, isExternal: isExternal})
 	return &Conn{Conn: conn, group: g, element: item}
 }
 
 func (g *Group) NewPacketConn(conn net.PacketConn, isExternal bool) net.PacketConn {
 	g.access.Lock()
 	defer g.access.Unlock()
-	item := g.connections.PushBack(&groupConnItem{conn, isExternal})
+	item := g.connections.PushBack(&groupConnItem{conn: conn, isExternal: isExternal})
 	return newPacketConn(g, conn, item)
 }
 
@@ -259,11 +292,16 @@ func (g *Group) interrupt(interruptExternalConnections bool, selectionChanged bo
 		}
 	}
 	var closers []io.Closer
+	var interruptHooks []func()
 	if closeConnections {
 		for element := g.connections.Front(); element != nil; {
 			nextElement := element.Next()
 			if !element.Value.isExternal || interruptExternalConnections {
 				closers = append(closers, element.Value.conn)
+				if element.Value.onInterrupt != nil {
+					interruptHooks = append(interruptHooks, element.Value.onInterrupt)
+					element.Value.onInterrupt = nil
+				}
 				g.connections.Remove(element)
 			}
 			element = nextElement
@@ -271,6 +309,9 @@ func (g *Group) interrupt(interruptExternalConnections bool, selectionChanged bo
 	}
 	g.access.Unlock()
 	// Cancelling a context runs its callbacks and wakes blocked dials; do it outside the lock.
+	for _, hook := range interruptHooks {
+		hook()
+	}
 	for _, cancel := range cancels {
 		cancel()
 	}

@@ -282,8 +282,13 @@ func (h *Outbound) dialDownstreamOwnedDestination(ctx context.Context, network s
 // listenDownstreamOwnedDestination is the packet-connection form of
 // dialDownstreamOwnedDestination, with the same metadata rule.
 func (h *Outbound) listenDownstreamOwnedDestination(ctx context.Context, destination M.Socksaddr, addresses []netip.Addr) (net.PacketConn, error) {
-	packetConn, _, err := N.ListenSerial(ownedDestinationContext(ctx, destination, addresses), h.client, destination, addresses)
-	return packetConn, err
+	packetConn, selectedAddress, err := N.ListenSerial(ownedDestinationContext(ctx, destination, addresses), h.client, destination, addresses)
+	if err != nil {
+		return nil, err
+	}
+	// N.ListenSerial chose the address the association was opened to. Keep it for the session's
+	// own name and rewrite every later datagram destination through the same DNS policy.
+	return newOwnedDestinationPacketConn(ctx, packetConn, h, destination, selectedAddress), nil
 }
 
 // dialUoTDownstreamOwnedDestination opens a UoT session to an address the local policy chose.
@@ -303,10 +308,27 @@ func (h *Outbound) dialUoTDownstreamOwnedDestination(ctx context.Context, networ
 // listenUoTDownstreamOwnedDestination is the packet-connection form of
 // dialUoTDownstreamOwnedDestination.
 func (h *Outbound) listenUoTDownstreamOwnedDestination(ctx context.Context, destination M.Socksaddr, addresses []netip.Addr) (net.PacketConn, error) {
-	return h.uotClient.ListenPacket(
+	packetConn, err := h.uotClient.ListenPacket(
 		ownedDestinationContext(ctx, destination, addresses),
 		M.SocksaddrFrom(addresses[0], destination.Port),
 	)
+	if err != nil {
+		return nil, err
+	}
+	// UoT's non-connect form names the destination in every frame. The request header already
+	// carries the first address; the frame writer must carry the owned address too.
+	return newOwnedDestinationPacketConn(ctx, packetConn, h, destination, addresses[0]), nil
+}
+
+// ownPacketConnection wraps a packet connection whose session destination was already an address
+// (so the dial-time resolution had nothing to do) when destination DNS ownership is declared.
+// An unconnected SOCKS5 association - and a UoT session in its non-connect form - can still name
+// a domain in any LATER datagram, and that name must not reach the peer either.
+func (h *Outbound) ownPacketConnection(ctx context.Context, packetConn net.PacketConn) net.PacketConn {
+	if packetConn == nil || !h.destinationDNSOwnership {
+		return packetConn
+	}
+	return newOwnedDestinationPacketConn(ctx, packetConn, h, M.Socksaddr{}, netip.Addr{})
 }
 
 func (h *Outbound) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
@@ -394,7 +416,11 @@ func (h *Outbound) ListenPacket(ctx context.Context, destination M.Socksaddr) (n
 			return h.listenUoTDownstreamOwnedDestination(ctx, destination, downstreamAddresses)
 		}
 		h.logger.InfoContext(ctx, "outbound UoT packet connection to ", destination)
-		return h.uotClient.ListenPacket(ctx, destination)
+		packetConn, err := h.uotClient.ListenPacket(ctx, destination)
+		if err != nil {
+			return nil, err
+		}
+		return h.ownPacketConnection(ctx, packetConn), nil
 	}
 	if owned {
 		return h.listenDownstreamOwnedDestination(ctx, destination, downstreamAddresses)
@@ -411,5 +437,9 @@ func (h *Outbound) ListenPacket(ctx context.Context, destination M.Socksaddr) (n
 		return packetConn, nil
 	}
 	h.logger.InfoContext(ctx, "outbound packet connection to ", destination)
-	return h.client.ListenPacket(ctx, destination)
+	packetConn, err := h.client.ListenPacket(ctx, destination)
+	if err != nil {
+		return nil, err
+	}
+	return h.ownPacketConnection(ctx, packetConn), nil
 }

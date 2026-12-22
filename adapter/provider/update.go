@@ -141,9 +141,26 @@ func (a *Adapter) UpdateNodes(outOpts []option.Outbound) error {
 	// snapshot, so a node that is no longer named but is still LIVE as some other node's
 	// dependency keeps both its object and its ownership record.
 	nextRefs := make(map[string]nodestore.Ref, len(outOpts))
+	// nextGenerations and nextDependencies start from the same place: the dependency state the
+	// live objects were actually built against. They are carried forward until an object is
+	// REALLY replaced, which is what makes an unchanged configuration rebuild when the object it
+	// depends on has moved to a new generation in an earlier apply (including one whose dependent
+	// failed to rebuild and was left behind).
+	nextGenerations := make(map[string]uint64, len(outOpts))
+	nextDependencies := make(map[string]map[string]uint64, len(outOpts))
 	if previous := a.currentSnapshot(); previous != nil {
 		for tag, ref := range previous.entries {
 			nextRefs[tag] = ref
+		}
+		for tag, generation := range previous.generations {
+			nextGenerations[tag] = generation
+		}
+		for tag, recorded := range previous.dependencies {
+			copied := make(map[string]uint64, len(recorded))
+			for dependency, generation := range recorded {
+				copied[dependency] = generation
+			}
+			nextDependencies[tag] = copied
 		}
 	}
 	var updateErr error
@@ -225,6 +242,19 @@ func (a *Adapter) UpdateNodes(outOpts []option.Outbound) error {
 			records[node.tag] = nodestore.Opaque()
 		}
 		outByTag[node.tag] = current
+		// A freshly published object is a NEW generation. Recording what its dependencies were at
+		// this moment is what lets a later apply tell "this object still points at the latest
+		// generation of everything it names" from "its own options did not change, but something
+		// it resolved was replaced" - the difference the single-apply replaced map lost.
+		a.objectGeneration++
+		nextGenerations[node.tag] = a.objectGeneration
+		dependencyGenerations := make(map[string]uint64, len(node.dependencies))
+		for _, dependency := range node.dependencies {
+			if generation, tracked := nextGenerations[dependency]; tracked {
+				dependencyGenerations[dependency] = generation
+			}
+		}
+		nextDependencies[node.tag] = dependencyGenerations
 		return nil
 	}
 
@@ -342,10 +372,23 @@ func (a *Adapter) UpdateNodes(outOpts []option.Outbound) error {
 		}
 		planned := plannedNode{node: node, current: current, exists: exists}
 		rebuildDependent := false
+		recordedDependencies := nextDependencies[node.tag]
 		for _, dependency := range node.dependencies {
 			if replaced[dependency] {
 				rebuildDependent = true
 				break
+			}
+			// The object's own configuration record only says what it was BUILT FROM. Whether it
+			// still resolves the right dependency object is the generation it was built against:
+			// a dependency replaced in THIS apply changes that generation, and so does a
+			// dependency replaced by an EARLIER apply whose dependent failed to rebuild. Comparing
+			// the two is what carries the retry across applies instead of forgetting it with the
+			// replaced set.
+			if currentGeneration, tracked := nextGenerations[dependency]; tracked {
+				if recorded, recordedOK := recordedDependencies[dependency]; !recordedOK || recorded != currentGeneration {
+					rebuildDependent = true
+					break
+				}
 			}
 		}
 		unchanged := false
@@ -436,7 +479,7 @@ func (a *Adapter) UpdateNodes(outOpts []option.Outbound) error {
 	a.outboundsAccess.Lock()
 	a.outbounds, a.outboundsByTag = outbounds, outByTag
 	a.outboundsAccess.Unlock()
-	a.publishAppliedSnapshot(nextRefs, records, outByTag)
+	a.publishAppliedSnapshot(nextRefs, records, outByTag, nextGenerations, nextDependencies)
 	a.publishAccess.Unlock()
 	if a.enabled && a.history != nil {
 		a.run(func() { a.HealthCheck(a.ctx) })

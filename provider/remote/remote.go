@@ -72,6 +72,16 @@ type ProviderRemote struct {
 	subscriptionInfo adapter.SubscriptionInfo
 	ticker           *time.Ticker
 	updating         atomic.Bool
+	// pendingRecovery is true while the provider is not known to be consistent: an apply reached
+	// UpdateNodes (node failures), UpdateGroups failed, or storePublishedDocument could not save
+	// every part of the same response (artifact snapshot, path cache, cachefile, metadata/ETag).
+	// While it is set, the next refresh omits If-None-Match and fetches the server's current body
+	// unconditionally, so the body and the validator that are stored afterwards come from the
+	// SAME response (see fetchReport). A 304 answer to that unconditional request is refused
+	// without storing anything. It is cleared only after a document is applied AND every store
+	// step of that same response succeeded. Guarded by fetchAccess; the startup restore runs
+	// before any fetch worker starts.
+	pendingRecovery bool
 
 	// Application report state (C03). The revision counters are separate so an attempt can be
 	// counted without claiming a document was applied.
@@ -288,7 +298,12 @@ func (s *ProviderRemote) restorePinned() (bool, error) {
 	// zero lastUpdated and immediately refetch the changed subscription.
 	s.infoMu.Lock()
 	s.lastUpdated = time.Unix(0, version.Manifest().Created)
+	s.lastEtag = ""
 	s.infoMu.Unlock()
+	// The artifact carries the document but no validator: there is no provable (body, ETag) pair
+	// for it, so the first refresh after a pinned restore must fetch the current body
+	// unconditionally instead of trusting whatever validator a separate cache file might hold.
+	s.pendingRecovery = true
 	return true, nil
 }
 
@@ -301,27 +316,33 @@ func (s *ProviderRemote) cacheDocumentBytes() ([]byte, error) {
 
 // snapshotPublishedNodes stores the normalized node document that this provider just published.
 func (s *ProviderRemote) snapshotPublishedNodes() {
-	s.snapshotPublishedNodesContent(nil)
+	if err := s.snapshotPublishedNodesContent(nil); err != nil {
+		// The document was restored but its recovery snapshot was not stored. Do not trust the
+		// restored validator on the next refresh: fetch the current body unconditionally.
+		s.pendingRecovery = true
+	}
 }
 
 // snapshotPublishedNodesContent lets a caller that already encoded the document pass those bytes
-// instead of paying a second full marshal for the artifact snapshot. nil means encode here.
-func (s *ProviderRemote) snapshotPublishedNodesContent(content []byte) {
+// instead of paying a second full marshal for the artifact snapshot. nil means encode here. The
+// returned error is the caller's signal that the committed document's recovery snapshot was NOT
+// stored: storePublishedDocument turns it into an inconsistent (pending) publication.
+func (s *ProviderRemote) snapshotPublishedNodesContent(content []byte) error {
 	if s.artifactStore == nil || s.lastOutOpts == nil {
-		return
+		return nil
 	}
 	if content == nil {
 		var err error
 		content, err = s.cacheDocumentBytes()
 		if err != nil {
 			s.logger.Warn(E.Cause(err, "encode provider snapshot"))
-			return
+			return E.Cause(err, "encode provider snapshot")
 		}
 	}
 	version, err := s.artifactStore.Commit(s.artifactKey, s.providerManifest(), bytes.NewReader(content))
 	if err != nil {
 		s.logger.Warn(E.Cause(err, "store provider snapshot"))
-		return
+		return E.Cause(err, "store provider snapshot")
 	}
 	s.adoptArtifact(version)
 	if references := s.referenceSet(); references != nil {
@@ -335,7 +356,9 @@ func (s *ProviderRemote) snapshotPublishedNodesContent(content []byte) {
 	}
 	if collectErr := s.artifactStore.Collect(s.artifactKey, retained...); collectErr != nil {
 		s.logger.Warn(E.Cause(collectErr, "collect provider snapshots"))
+		return E.Cause(collectErr, "collect provider snapshots")
 	}
+	return nil
 }
 
 // adoptArtifact installs the lease of the snapshot the published nodes came from.
@@ -727,7 +750,13 @@ func (s *ProviderRemote) fetchReport(ctx context.Context, isStart bool) (*ApplyR
 	if err != nil {
 		return report, E.New("create provider request: ", s.redact(err.Error()))
 	}
-	if s.lastEtag != "" {
+	// A pending recovery means the provider's live set, caches or metadata no longer match a
+	// validator. The next request must therefore fetch the server's CURRENT body
+	// unconditionally: the ETag and the body have to come from the same response. Sending the
+	// old validator here would let a conforming server answer 304 after it reverted to the old
+	// document, and replaying lastOutOpts would then pair that old validator with the failed
+	// new document. With no pending recovery the ordinary conditional request is unchanged.
+	if s.lastEtag != "" && !s.pendingRecovery {
 		req.Header.Set("If-None-Match", s.lastEtag)
 	}
 	req.Header.Set("User-Agent", s.userAgent)
@@ -746,6 +775,14 @@ func (s *ProviderRemote) fetchReport(ctx context.Context, isStart bool) (*ApplyR
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotModified:
+		if s.pendingRecovery {
+			// No If-None-Match was sent for this request because a pending recovery has no validator
+			// that describes its live state. A 304 here is therefore not a valid answer: accepting
+			// it (or replaying lastOutOpts) would pair the old cached validator with a document
+			// the server may no longer serve - e.g. after the server rolled back. Store NOTHING;
+			// leave the pending retry armed so the next refresh asks unconditionally again.
+			return report, E.New("provider returned 304 Not Modified for an unconditional request with a pending recovery")
+		}
 		s.infoMu.Lock()
 		s.subscriptionInfo = info
 		s.lastUpdated = time.Now()
@@ -824,6 +861,21 @@ func (s *ProviderRemote) fetchReport(ctx context.Context, isStart bool) (*ApplyR
 		}
 	}
 	nodeErr, groupErr := s.applyContent(ctx, content)
+	if err = s.classifyApply(report, nodeErr, groupErr); err != nil {
+		return report, err
+	}
+	newEtag := resp.Header.Get("Etag")
+	if err = s.storePublishedDocument(report, hasInfo, infoStr, info, newEtag); err != nil {
+		return report, err
+	}
+	s.logger.Info("updated outbound provider ", s.Tag())
+	return report, nil
+}
+
+// classifyApply fills the per-tag report fields from what the node and group rounds of one apply
+// actually did, and returns the first failure (the node round's before the group round's). It is
+// shared by the downloaded-document path and by the 304 path that re-applies a pending document.
+func (s *ProviderRemote) classifyApply(report *ApplyReport, nodeErr, groupErr error) error {
 	after := s.publishedTags()
 	report.RequestedTags = s.ResolvedTags(s.lastOutOpts)
 	report.AppliedTags, report.PendingTags = diffTags(report.RequestedTags, after)
@@ -852,11 +904,19 @@ func (s *ProviderRemote) fetchReport(ctx context.Context, isStart bool) (*ApplyR
 		report.Status = ApplyStatusCommitted
 	}
 	if nodeErr != nil {
-		return report, nodeErr
+		return nodeErr
 	}
 	if groupErr != nil {
-		return report, groupErr
+		return groupErr
 	}
+	return nil
+}
+
+// storePublishedDocument records a document whose nodes were fully published: the artifact
+// snapshot, the path cache, the cachefile record, the subscription info and the ETag. The ETag is
+// evidence that the SERVER's document is in the cache, so it advances only after every write
+// succeeded; on a cache failure the tag stays behind and the next refresh downloads the body again.
+func (s *ProviderRemote) storePublishedDocument(report *ApplyReport, hasInfo bool, infoStr string, info adapter.SubscriptionInfo, newEtag string) error {
 	// The nodes are published; snapshot the exact document a recovery would pin. The same bytes are
 	// used for the path cache / cacheFile below, so a fetch no longer encodes the document twice.
 	var documentContent []byte
@@ -864,16 +924,18 @@ func (s *ProviderRemote) fetchReport(ctx context.Context, isStart bool) (*ApplyR
 		encoded, encodeErr := s.cacheDocumentBytes()
 		if encodeErr != nil {
 			report.AncillaryError = s.redact(encodeErr.Error())
-			return report, E.Cause(encodeErr, "encode outbound provider cache document")
+			s.pendingRecovery = true
+			return E.Cause(encodeErr, "encode outbound provider cache document")
 		}
 		documentContent = encoded
 	}
-	s.snapshotPublishedNodesContent(documentContent)
-	// The ETag is evidence that the SERVER's document is in the cache. Advancing it before the
-	// cache write succeeds would make the next conditional request answer 304 for a document the
-	// cache never received, pinning the provider to stale nodes forever. When the cache write
-	// fails, the tag stays behind so the next refresh downloads the body again.
-	newEtag := resp.Header.Get("Etag")
+	if err := s.snapshotPublishedNodesContent(documentContent); err != nil {
+		// The recovery snapshot is part of the committed document. Failing to store it leaves the
+		// live nodes ahead of the recovery entry, so nothing after it may advance the validator.
+		report.AncillaryError = s.redact(err.Error())
+		s.pendingRecovery = true
+		return err
+	}
 	cacheSaved := true
 	if s.path != "" || s.cacheFile != nil {
 		content := documentContent
@@ -882,28 +944,32 @@ func (s *ProviderRemote) fetchReport(ctx context.Context, isStart bool) (*ApplyR
 			content, encodeErr = s.cacheDocumentBytes()
 			if encodeErr != nil {
 				report.AncillaryError = s.redact(encodeErr.Error())
-				return report, E.Cause(encodeErr, "encode outbound provider cache file")
+				s.pendingRecovery = true
+				return E.Cause(encodeErr, "encode outbound provider cache file")
 			}
 		}
 		if s.path != "" {
-			if err = s.saveCacheFile(hasInfo, info, content); err != nil {
+			if err := s.saveCacheFile(hasInfo, info, content); err != nil {
 				report.AncillaryError = s.redact(err.Error())
-				return report, E.Cause(err, "save outbound provider cache file")
+				s.pendingRecovery = true
+				return E.Cause(err, "save outbound provider cache file")
 			}
-		} else if hasInfo {
-			content = append([]byte(infoStr+"\n"), content...)
 		}
+		// Persist the same rendered bytes in the cachefile record as well. Having the record carry
+		// the exact content it was saved with is what lets loadCacheFile PROVE that the path bytes
+		// and the stored validator belong to the same commit after a restart.
+		content = subscriptionCacheContent(hasInfo, info, content)
 		if s.cacheFile != nil {
 			saveSub := &adapter.SavedBinary{
+				Content:     content,
 				LastUpdated: time.Now(),
 				LastEtag:    newEtag,
 				URLHash:     s.urlHash[:],
 			}
-			if s.path == "" {
-				saveSub.Content = content
-			}
-			if err = s.cacheFile.SaveSubscription(s.Tag(), saveSub); err != nil {
+			if err := s.cacheFile.SaveSubscription(s.Tag(), saveSub); err != nil {
 				s.logger.Error("save outbound provider cache file: ", err)
+				report.AncillaryError = s.redact(err.Error())
+				s.pendingRecovery = true
 				cacheSaved = false
 			}
 		}
@@ -917,9 +983,15 @@ func (s *ProviderRemote) fetchReport(ctx context.Context, isStart bool) (*ApplyR
 	s.infoMu.Unlock()
 	if !cacheSaved {
 		s.logger.Warn("outbound provider cache was not saved; the next refresh will download the document again")
+		// The cachefile record was not stored, so the validator stays behind and the next refresh
+		// must fetch unconditionally. The live nodes ARE the new document: exactly the
+		// inconsistent state pendingRecovery exists to recover from.
+		return nil
 	}
-	s.logger.Info("updated outbound provider ", s.Tag())
-	return report, nil
+	// Every part of the commit - artifact snapshot, path cache, cachefile record, subscription
+	// info, lastUpdated and the ETag - succeeded. Only now may the next refresh be conditional.
+	s.pendingRecovery = false
+	return nil
 }
 
 func (s *ProviderRemote) loadCacheFile() (bool, error) {
@@ -927,6 +999,9 @@ func (s *ProviderRemote) loadCacheFile() (bool, error) {
 	var lastUpdated time.Time
 	var lastEtag string
 	var saveSub *adapter.SavedBinary
+	// unpaired means the document we are about to load cannot be proven to belong to the same
+	// commit as the validator we could have taken from the cachefile record.
+	unpaired := false
 	if s.cacheFile != nil {
 		if saveSub = s.cacheFile.LoadSubscription(s.Tag()); saveSub != nil {
 			if len(saveSub.URLHash) > 0 && !bytes.Equal(saveSub.URLHash, s.urlHash[:]) {
@@ -962,7 +1037,18 @@ func (s *ProviderRemote) loadCacheFile() (bool, error) {
 		}
 		if saveSub != nil {
 			lastUpdated = saveSub.LastUpdated
-			lastEtag = saveSub.LastEtag
+			if len(saveSub.Content) > 0 && bytes.Equal(saveSub.Content, content) {
+				// The record carries the exact bytes it was saved with (see storePublishedDocument),
+				// and they are byte-for-byte what the path file holds: a provable same-commit pair.
+				lastEtag = saveSub.LastEtag
+			} else {
+				// Not provable: the path may have been rewritten while the following cachefile save
+				// failed (old record content/validator vs new path bytes), or the record predates
+				// content pairing. Use the cached body for startup, but do NOT pair it with the
+				// record's validator: mark recovery so the first refresh fetches unconditionally.
+				unpaired = true
+				lastUpdated = time.Time{}
+			}
 		} else {
 			lastUpdated = fileInfo.ModTime()
 		}
@@ -977,6 +1063,11 @@ func (s *ProviderRemote) loadCacheFile() (bool, error) {
 		return false, err
 	}
 	s.lastUpdated, s.lastEtag = lastUpdated, lastEtag
+	if unpaired {
+		s.pendingRecovery = true
+	} else {
+		s.pendingRecovery = false
+	}
 	return true, nil
 }
 
@@ -1052,20 +1143,28 @@ func (s *ProviderRemote) loopUpdate() {
 	}
 }
 
+// subscriptionCacheContent renders the bytes a cache stores for a normalized document: the raw
+// JSON, or the subscription-userinfo line followed by it. The path cache and the cachefile record
+// receive the same rendering, which is what makes a same-commit (body, validator) pair verifiable
+// after a restart.
+func subscriptionCacheContent(hasInfo bool, info adapter.SubscriptionInfo, contentRaw []byte) []byte {
+	if !hasInfo {
+		return contentRaw
+	}
+	infoStr := fmt.Sprint(
+		"# upload=", info.Upload,
+		"; download=", info.Download,
+		"; total=", info.Total,
+		"; expire=", info.Expire,
+		";")
+	return append([]byte(infoStr+"\n"), contentRaw...)
+}
+
 func (s *ProviderRemote) saveCacheFile(hasInfo bool, info adapter.SubscriptionInfo, contentRaw []byte) error {
 	if len(contentRaw) == 0 {
 		return E.New("outbound provider cache document is empty")
 	}
-	content := contentRaw
-	if hasInfo {
-		infoStr := fmt.Sprint(
-			"# upload=", info.Upload,
-			"; download=", info.Download,
-			"; total=", info.Total,
-			"; expire=", info.Expire,
-			";")
-		content = append([]byte(infoStr+"\n"), content...)
-	}
+	content := subscriptionCacheContent(hasInfo, info, contentRaw)
 	dir := filepath.Dir(s.path)
 	err := filemanager.MkdirAll(s.ctx, dir, 0o755)
 	if err != nil {
@@ -1127,10 +1226,23 @@ func (s *ProviderRemote) applyContent(ctx context.Context, content string) (node
 		return E.Cause(ctxErr, "apply provider document"), nil
 	}
 	updateErr := s.UpdateNodes(outboundOpts)
+	if updateErr != nil {
+		// UpdateNodes is the first point at which the runtime can change. A node failure may have
+		// left some nodes on the new document while the caches and the validator still describe
+		// the old one: mark the provider inconsistent so the next refresh fetches the server's
+		// current body unconditionally instead of sending a validator from another document.
+		s.pendingRecovery = true
+	}
 	// The callbacks may refuse the membership the update would create (a cycle in the published
 	// graph). Reporting that is what keeps a refresh honest: the nodes are installed, but the
 	// group kept its previous members and selection, so the document was NOT applied as written.
 	groupErr = s.UpdateGroups()
+	if groupErr != nil {
+		// The nodes are published but the group membership/selection was refused: the published
+		// state is inconsistent even though UpdateNodes returned nil. The next refresh must
+		// re-fetch unconditionally and retry the very same document.
+		s.pendingRecovery = true
+	}
 	// Record the applied document even when a node failed to construct: the published set already
 	// reflects this document (the failed tag keeps its previous object), and a later 304 must not
 	// rewrite the cache from the PREVIOUS document.

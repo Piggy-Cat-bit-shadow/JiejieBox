@@ -23,7 +23,10 @@ import (
 // The relay therefore dials the address the operator configured for the server, with the port
 // the server chose, whenever BND.ADDR is unspecified or empty. A concrete BND.ADDR is used as
 // sent: the server is entitled to name a specific relay address, and a private or loopback
-// address it names is a decision to honour, not to second-guess.
+// address it names is a decision to honour, not to second-guess. The same is true of a DOMAIN
+// BND.ADDR: RFC 1928 allows it, and it is a name for the relay, not for the user's destination.
+// It is handed to the wrapped dialer as a name so the existing dial path (detour, resolver
+// policy, dual-stack choice) resolves it - resolving it here would bypass all of that.
 //
 // Only packet dials are rewritten. TCP dials pass through untouched, so the CONNECT path and the
 // control connection are unaffected.
@@ -50,7 +53,11 @@ func (d *relayDialer) DialContext(ctx context.Context, network string, destinati
 }
 
 func (d *relayDialer) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
-	return d.dialer.ListenPacket(ctx, destination)
+	relayAddress, err := d.relayAddress(destination)
+	if err != nil {
+		return nil, err
+	}
+	return d.dialer.ListenPacket(ctx, relayAddress)
 }
 
 // Upstream exposes the wrapped dialer so the route layer's capability casts reach through the
@@ -68,6 +75,11 @@ func (d *relayDialer) relayAddress(bind M.Socksaddr) (M.Socksaddr, error) {
 	}
 	bind = bind.Unwrap()
 	if bind.Addr.IsValid() && !bind.Addr.IsUnspecified() {
+		return bind, nil
+	}
+	if bind.IsDomain() {
+		// A server-announced relay NAME. Keep it a name and hand it to the dialer layer; that is
+		// where the detour and the operator's DNS policy for the server live.
 		return bind, nil
 	}
 	// Unspecified or absent host: the server did not name one, so it means itself.

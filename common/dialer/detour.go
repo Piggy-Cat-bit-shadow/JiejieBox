@@ -48,6 +48,14 @@ func NewDefaultOutboundDetour(outboundManager adapter.OutboundManager) N.Dialer 
 	}
 }
 
+// BeginAssociation creates the scope shared by the TCP control connection and
+// the UDP relay connection of one SOCKS5 UDP association. The detour cache
+// still pins the top-level outbound object; the scope pins the choices made
+// inside any groups below it for the same two-dial hand-off.
+func (d *DetourDialer) BeginAssociation(ctx context.Context) (context.Context, func(), error) {
+	return WithAssociation(ctx, d.outboundManager)
+}
+
 func InitializeDetour(dialer N.Dialer) error {
 	detourDialer, isDetour := common.Cast[*DetourDialer](dialer)
 	if !isDetour {

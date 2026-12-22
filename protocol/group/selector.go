@@ -221,6 +221,12 @@ func NewSelector(ctx context.Context, router adapter.Router, logger log.ContextL
 // still usable as another group's member or as a route target.
 func (s *Selector) Hidden() bool { return s.hidden }
 
+// BeginAssociation lets a selector used directly as a SOCKS client's dialer
+// share the same per-association selection scope as a DetourDialer.
+func (s *Selector) BeginAssociation(ctx context.Context) (context.Context, func(), error) {
+	return D.WithAssociation(ctx, s.outbound)
+}
+
 func (s *Selector) Network() []string {
 	selected := s.selected.Load()
 	if selected == nil {
@@ -772,16 +778,37 @@ func (s *Selector) currentMemberLeased() (adapter.Outbound, func(), error) {
 // in-flight setup; it does not cut established connections), and a member chosen under a revision
 // that has already moved is rejected so the caller re-selects instead of dialing the old node.
 func (s *Selector) dialMember(ctx context.Context) (adapter.Outbound, func(), *interrupt.Dial, error) {
+	scope := D.AssociationFromContext(ctx)
 	for attempt := 0; attempt < 4; attempt++ {
 		revision := s.interruptGroup.Revision()
-		member, release, err := s.currentMemberLeased()
-		if err != nil {
-			return nil, nil, nil, err
+		var (
+			member  adapter.Outbound
+			release func()
+			err     error
+		)
+		if scope != nil {
+			// One association commits one member for this selector. The first
+			// caller resolves it; parallel callers and the UDP relay leg reuse
+			// the same object without consulting the live selection again. The
+			// scope holds the hand-off lease for the whole association.
+			member, err = scope.Resolve(ctx, s, s.currentMember)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			release = func() {}
+		} else {
+			member, release, err = s.currentMemberLeased()
+			if err != nil {
+				return nil, nil, nil, err
+			}
 		}
 		dial, stale := s.interruptGroup.BeginDial(ctx, revision)
 		if stale {
 			release()
 			continue
+		}
+		if scope != nil {
+			dial.SetInterruptHook(scope.Invalidate)
 		}
 		return member, release, dial, nil
 	}
@@ -804,13 +831,25 @@ func (s *Selector) DialContext(ctx context.Context, network string, destination 
 	if err != nil {
 		return nil, err
 	}
+	if err = D.CheckAssociation(ctx); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
 	if testHookAfterMemberDial != nil {
 		testHookAfterMemberDial()
 	}
 	// The hand-off is atomic with the selection scan: either this dial is still pending (and the
 	// switch cancels it before the connection can be delivered) or the connection is registered
 	// before the switch scans the established list.
-	return dial.CompleteConn(conn, interrupt.IsExternalConnectionFromContext(ctx))
+	conn, err = dial.CompleteConn(conn, interrupt.IsExternalConnectionFromContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	if err = D.CheckAssociation(ctx); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
 }
 
 // DialParallelNetwork forwards the candidate list to the selected member after the group has made
@@ -835,7 +874,19 @@ func (s *Selector) DialParallelNetwork(ctx context.Context, network string, dest
 	if err != nil {
 		return nil, err
 	}
-	return dial.CompleteConn(conn, interrupt.IsExternalConnectionFromContext(ctx))
+	if err = D.CheckAssociation(ctx); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	conn, err = dial.CompleteConn(conn, interrupt.IsExternalConnectionFromContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	if err = D.CheckAssociation(ctx); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
 }
 
 func (s *Selector) ListenSerialNetworkPacket(ctx context.Context, destination M.Socksaddr, destinationAddresses []netip.Addr, strategy *C.NetworkStrategy, interfaceType []C.InterfaceType, fallbackInterfaceType []C.InterfaceType, fallbackDelay time.Duration) (net.PacketConn, netip.Addr, error) {

@@ -6,7 +6,7 @@
     },
     {
       "path": "clients/android",
-      "pinned": "812936616844cca9c2a333e701a8600bedb52ba3"
+      "pinned": "b0151248e807b5ec47503c2850b0971e87c15b09"
     },
     {
       "path": "clients/desktop",
@@ -55,9 +55,9 @@
   "go_modules": [
     {
       "module": "github.com/sagernet/sing",
-      "pinned": "c9c5041cf36b",
+      "pinned": "c6bc970f27b0",
       "target": "github.com/Piggy-Cat-bit-shadow/sing",
-      "version": "v0.9.6-0.20261220203235-c9c5041cf36b"
+      "version": "v0.9.6-0.20261222003117-c6bc970f27b0"
     },
     {
       "module": "github.com/sagernet/sing-tun",
