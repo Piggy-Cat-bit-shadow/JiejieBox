@@ -52,9 +52,21 @@ func TestNetworkExtensionCrisisCheapPhaseDropTo31RevokesAndBecomesArmed(t *testi
 	fixture.adaptiveTimer.state = fixture.adaptiveTimer.nextState(idleSample(31))
 	require.Equal(t, pressureStateArmed, fixture.adaptiveTimer.state,
 		"the next poll publishes Warning/Armed at 31 MiB, not the Critical admission shape")
+	// 40 -> 31 -> 40: a fresh 40 MiB peak re-enters Triggered and is evaluated as a
+	// fresh crisis. With the cheap phase again bringing it to 31, that reset is revoked
+	// too: actual network resets remain zero over both peaks.
+	fixture.usage.Store(40 * 1024 * 1024)
 	fixture.adaptiveTimer.state = fixture.adaptiveTimer.nextState(idleSample(40))
 	require.Equal(t, pressureStateTriggered, fixture.adaptiveTimer.state,
 		"a later rise to 40 re-enters Triggered and is evaluated as a fresh crisis")
+	fixture.runCrisis(t)
+	require.Zero(t, fixture.resets.Load(), "the second 40->31 cheap phase also revokes the reset")
+
+	// 40 -> 31 -> 29: below the Warning line the next poll returns to Normal.
+	fixture.adaptiveTimer.state = fixture.adaptiveTimer.nextState(idleSample(31))
+	require.Equal(t, pressureStateArmed, fixture.adaptiveTimer.state)
+	fixture.adaptiveTimer.state = fixture.adaptiveTimer.nextState(idleSample(29))
+	require.Equal(t, pressureStateNormal, fixture.adaptiveTimer.state)
 }
 
 func TestNetworkExtensionCrisisAt35StillKeepsTheReset(t *testing.T) {
