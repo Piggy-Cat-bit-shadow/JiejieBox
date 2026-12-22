@@ -458,6 +458,13 @@ func (s *Service) startTimer() error {
 	// The observer is attached before the timer is started: start() may schedule a poll immediately,
 	// and a pass that ran before the field was set would be missing from the report.
 	timer.reclaim = s.reclaim
+	if s.guard != nil {
+		// Pressure is published by poll, but Guard.Level reads only what Advance applied.
+		// Refresh it on the poll that published the atom, instead of waiting for the next
+		// unrelated expensive Acquire: GrowthBudget, buildgate and deferred reclaim all
+		// consume Guard.Level and must see the level of this generation.
+		timer.afterPressurePublished = func() { s.guard.Advance() }
+	}
 	// Publish before start(): the poll may run as soon as start() arms it, and a request that
 	// arrives in between must see the timer (and its nil internal timer) rather than a nil pointer.
 	s.adaptiveTimer.Store(timer)

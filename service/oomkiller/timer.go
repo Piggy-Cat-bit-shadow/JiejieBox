@@ -524,6 +524,13 @@ type adaptiveTimer struct {
 	// was published while the poll still owned the lifecycle lock. Nil in production, where it
 	// costs one predictable branch per sample.
 	afterDecisionHook func()
+	// afterPressurePublished, when set by the Service, advances the admission guard
+	// immediately after the poll has published this observation's pressure atom. Without
+	// it a read-only Guard.Level consumer (GrowthBudget/buildgate/deferred) could stay
+	// on the previous generation until the next expensive Acquire happened to call
+	// Advance. Runs after t.access is released so the guard's shed hooks never take the
+	// timer lock; the callback is installed only by startTimer and is nil in fixtures.
+	afterPressurePublished func()
 	// sampleFunc overrides the process sample in tests. Nil means readMemorySample.
 	sampleFunc func() memorySample
 
@@ -872,6 +879,9 @@ func (t *adaptiveTimer) poll() {
 	t.access.Unlock()
 	defer t.pressureCallbacks.Done()
 
+	if hook := t.afterPressurePublished; hook != nil {
+		hook()
+	}
 	if hook := t.afterDecisionHook; hook != nil {
 		hook()
 	}
