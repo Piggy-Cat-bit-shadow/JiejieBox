@@ -532,6 +532,113 @@ func TestZeroIdleClaimMissKeepsTheEpisodeRetryable(t *testing.T) {
 	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
 }
 
+func TestZeroIdleNewTrafficBeforeExecutionCancelsThorough(t *testing.T) {
+	f := newZeroIdleFixture(t, 26)
+	f.poll()
+	f.advance(defaultZeroIdleSustain)
+
+	// Hold the layer lock so the request is dequeued and owns the shared claim but
+	// cannot enter L1 yet. New business then arrives in exactly that window.
+	f.adaptiveTimer.releaseAccess.Lock()
+	f.poll()
+	f.conns.seq.Add(1)
+	f.conns.count.Store(1)
+	f.adaptiveTimer.releaseAccess.Unlock()
+	require.Eventually(t, f.adaptiveTimer.executorIdle, 5*time.Second, time.Millisecond)
+
+	require.Zero(t, f.actions())
+	require.Empty(t, f.recordedOrder(), "the stale thorough pass must not enter L1 after new business arrived")
+	require.False(t, f.zeroIdleConsumedNow())
+
+	// The new active session closes the old episode; the next empty interval starts a
+	// fresh 10s window and is still served once.
+	f.poll()
+	require.False(t, f.zeroIdleActiveNow())
+	f.conns.count.Store(0)
+	f.poll()
+	require.True(t, f.zeroIdleActiveNow())
+	f.advance(defaultZeroIdleSustain)
+	f.poll()
+	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
+}
+
+func TestZeroIdleNewTrafficBetweenL1AndL2StopsThePass(t *testing.T) {
+	f := newZeroIdleFixture(t, 35)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	f.adaptiveTimer.trimCaches = func(context.Context) int {
+		f.note("cache")
+		close(entered)
+		<-release
+		return 0
+	}
+
+	f.poll()
+	f.advance(defaultZeroIdleSustain)
+	f.poll()
+	<-entered
+	f.conns.seq.Add(1)
+	f.conns.count.Store(1)
+	close(release)
+	require.Eventually(t, f.adaptiveTimer.executorIdle, 5*time.Second, time.Millisecond)
+
+	require.Equal(t, []string{"cache"}, f.recordedOrder(),
+		"only the harmless L1 ran; L2 must not touch pools after new traffic arrived")
+	require.Zero(t, f.frees)
+	require.False(t, f.zeroIdleConsumedNow())
+	snapshot := f.observer.snapshot(*f.clock)
+	require.Len(t, snapshot.Recent, 1)
+	require.Contains(t, snapshot.Recent[0].Stage, "activity resumed")
+}
+
+func TestZeroIdleQuietClaimMissKeepsEpisodeRetryable(t *testing.T) {
+	f := newZeroIdleFixture(t, 22)
+	blocked := startBlockedGuardClaim(t, f.layeredTimer)
+	f.poll()
+	require.Eventually(t, func() bool { return blocked.guard.ReclaimClaim().Stats().Skipped >= 1 },
+		5*time.Second, time.Millisecond, "the quiet executor never attempted the shared claim")
+	require.Zero(t, f.actions())
+	require.False(t, f.zeroIdleConsumedNow(),
+		"a quiet pass that never ran must not spend the empty episode")
+
+	blocked.letGo(t)
+	require.Eventually(t, f.adaptiveTimer.executorIdle, 5*time.Second, time.Millisecond)
+	f.advance(2 * time.Second)
+	f.poll()
+	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
+	require.Equal(t, []string{"runtime"}, f.recordedOrder())
+}
+
+func TestZeroIdlePressureReplacingPendingQuietKeepsEpisodeRetryable(t *testing.T) {
+	f := newZeroIdleFixture(t, 22)
+	f.poll() // quiet request is pending
+	f.adaptiveTimer.notifyPressure()
+	require.Eventually(t, f.adaptiveTimer.executorIdle, 5*time.Second, time.Millisecond)
+	f.advance(2 * time.Second)
+	f.poll()
+	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 2)
+}
+
+func TestZeroIdleNewTrafficBeforeQuietExecutionCancelsQuiet(t *testing.T) {
+	f := newZeroIdleFixture(t, 22)
+	f.adaptiveTimer.releaseAccess.Lock()
+	f.poll() // zero starts, quiet is submitted, executor blocks at the layer lock
+	f.conns.seq.Add(1)
+	f.conns.count.Store(1)
+	f.adaptiveTimer.releaseAccess.Unlock()
+	require.Eventually(t, f.adaptiveTimer.executorIdle, 5*time.Second, time.Millisecond)
+	require.Zero(t, f.actions())
+	require.Empty(t, f.recordedOrder())
+	require.False(t, f.zeroIdleConsumedNow())
+
+	// Return to zero: the next episode is still eligible for its quiet pass.
+	f.poll()
+	f.conns.count.Store(0)
+	f.advance(2 * time.Second)
+	f.poll()
+	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
+}
+
 func TestZeroIdleStopBeforeDeadlineLeavesNoCallback(t *testing.T) {
 	f := newZeroIdleFixture(t, 26)
 

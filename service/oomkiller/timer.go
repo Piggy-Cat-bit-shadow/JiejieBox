@@ -149,11 +149,13 @@ type reclaimRequest struct {
 	reason        string
 	rateTriggered bool
 	reportOnly    bool
-	// zeroIdleEpisode is the zeroIdleSince of the sustained-empty episode that was
-	// active when a crisis request was accepted. runCrisisReclaim consumes that episode
-	// only if this exact episode is still active after a COMPLETE destructive pass
-	// actually ran; a revoked, report-only, or superseded crisis covers nothing.
-	zeroIdleEpisode time.Time
+	// zeroIdleEpisode is the zeroIdleSince token of the sustained-empty episode this
+	// request belongs to; zero for requests not bound to an empty episode. A thorough or
+	// quiet request revalidates this token (and zeroIdleActivitySeq) at execution and at
+	// the layer boundaries; runCrisisReclaim consumes the episode only if this exact
+	// episode is still active after a COMPLETE destructive pass actually ran.
+	zeroIdleEpisode     time.Time
+	zeroIdleActivitySeq uint64
 	// runtimeOnly selects the QUIET phase: it runs the runtime layer alone.
 	//
 	// The quiet phase exists for the band below the resume line, where the cheap layers are not the
@@ -1187,10 +1189,12 @@ func (t *adaptiveTimer) submitZeroIdleLocked(sample memorySample, connections in
 	t.zeroIdleConsumed = true
 	t.lastRelease = t.clockNow()
 	t.enqueueReclaimLocked(&reclaimRequest{
-		kind:        reclaimIdle,
-		sample:      sample,
-		connections: connections,
-		thorough:    true,
+		kind:                reclaimIdle,
+		sample:              sample,
+		connections:         connections,
+		thorough:            true,
+		zeroIdleEpisode:     t.zeroIdleSince,
+		zeroIdleActivitySeq: t.zeroIdleActivitySeq,
 	})
 	return true
 }
@@ -1205,6 +1209,46 @@ func (t *adaptiveTimer) consumeZeroIdleEpisodeLocked() {
 	if t.policyMode == policyModeNetworkExtension && t.zeroIdleActive {
 		t.zeroIdleConsumed = true
 	}
+}
+
+// zeroIdleRequestCurrent reports whether a request bound to a sustained-empty episode
+// may still act. It re-reads the LIVE connection count, activity sequence and busy
+// state (a new flow may have arrived since the poll that submitted the request), then
+// checks the episode token under access. A request with no zero token (legacy idle,
+// post-close, pressure, crisis) returns true so its old semantics are untouched.
+func (t *adaptiveTimer) zeroIdleRequestCurrent(request *reclaimRequest) bool {
+	if request == nil || request.zeroIdleEpisode.IsZero() {
+		return true
+	}
+	if t.policyMode != policyModeNetworkExtension || t.connections == nil ||
+		t.connectionActivity == nil || t.connectionActivityBusy == nil {
+		return false
+	}
+	if t.connectionActivityBusy() || t.connectionActivity() != request.zeroIdleActivitySeq {
+		return false
+	}
+	if t.connections.Count() > 0 {
+		return false
+	}
+	t.access.Lock()
+	current := t.zeroIdleActive && t.zeroIdleSince.Equal(request.zeroIdleEpisode)
+	t.access.Unlock()
+	return current
+}
+
+// abandonZeroIdleRequest hands back the episode's one-shot when its accepted pass was
+// refused/superseded before doing work, or stopped at a layer because new business
+// arrived. It only clears the latch if the request's episode is still the current one:
+// a newer episode already owns its own consumed bit.
+func (t *adaptiveTimer) abandonZeroIdleRequest(request *reclaimRequest) {
+	if request == nil || request.zeroIdleEpisode.IsZero() {
+		return
+	}
+	t.access.Lock()
+	if t.zeroIdleActive && t.zeroIdleSince.Equal(request.zeroIdleEpisode) {
+		t.zeroIdleConsumed = false
+	}
+	t.access.Unlock()
 }
 
 // quietOpportunityLocked answers whether the quiet phase may run ONE runtime release now.
@@ -1275,17 +1319,23 @@ func (t *adaptiveTimer) submitQuietLocked(sample memorySample, connections int) 
 		return false
 	}
 	t.idleInFlight = true
+	var zeroIdleEpisodeToken time.Time
+	var zeroIdleActivitySeq uint64
 	if t.policyMode == policyModeNetworkExtension && t.zeroIdleActive {
+		zeroIdleEpisodeToken = t.zeroIdleSince
+		zeroIdleActivitySeq = t.zeroIdleActivitySeq
 		t.zeroIdleConsumed = true
 	}
 	t.lastRelease = t.clockNow()
 	t.quietReleaseAt = t.lastRelease
 	t.quietBaselineConnections = connections
 	t.enqueueReclaimLocked(&reclaimRequest{
-		kind:        reclaimIdle,
-		sample:      sample,
-		connections: connections,
-		runtimeOnly: true,
+		kind:                reclaimIdle,
+		sample:              sample,
+		connections:         connections,
+		runtimeOnly:         true,
+		zeroIdleEpisode:     zeroIdleEpisodeToken,
+		zeroIdleActivitySeq: zeroIdleActivitySeq,
 	})
 	return true
 }
@@ -1345,14 +1395,17 @@ func (t *adaptiveTimer) enqueueReclaimLocked(request *reclaimRequest) {
 		case reclaimIdle:
 			t.idleInFlight = false
 			// The accepted idle request is being dropped in favour of the superseding
-			// pressure/crisis request. If it had already spent the sustained-empty
-			// episode's one-shot latch (thorough or quiet), hand the episode back:
-			// the replacing pass may only cover part of the ladder (pressure is
-			// runtime-only) or may still be revoked, and a later ordinary poll must
-			// be able to submit the thorough pass again. A post-close replacement
-			// re-consumes the latch in submitPostCloseLocked; a full destructive
-			// crisis re-consumes it at the end of runCrisisReclaim.
-			t.zeroIdleConsumed = false
+			// pressure/crisis request. If it belonged to the still-current sustained-
+			// empty episode and had spent its one-shot latch (thorough or quiet), hand
+			// the episode back: the replacing pass may only cover part of the ladder
+			// (pressure is runtime-only) or may still be revoked, and a later ordinary
+			// poll must be able to submit the thorough pass again. A post-close
+			// replacement re-consumes the latch in submitPostCloseLocked; a full
+			// destructive crisis re-consumes it at the end of runCrisisReclaim.
+			if !pending.zeroIdleEpisode.IsZero() && t.zeroIdleActive &&
+				t.zeroIdleSince.Equal(pending.zeroIdleEpisode) {
+				t.zeroIdleConsumed = false
+			}
 		case reclaimPostClose:
 			// A higher-priority action (pressure or crisis) does NOT consume the explicit intent:
 			// re-arm the flag so the post-close pass still runs after that action, which is what
@@ -1681,14 +1734,13 @@ func (t *adaptiveTimer) claimReclaimPass(kind reclaimKind) (func(), bool) {
 func (t *adaptiveTimer) runReclaim(request *reclaimRequest) {
 	release, claimed := t.claimReclaimPass(request.kind)
 	if !claimed {
-		if request.kind == reclaimIdle && request.thorough {
+		if request.kind == reclaimIdle && !request.zeroIdleEpisode.IsZero() {
 			// The guard's synchronous shed held the shared claim at this instant. An
 			// automatic idle inference is fail-fast by design and later normal polls
 			// retry it; handing the one-shot episode back is what makes that retry
 			// possible instead of losing the episode's only evaluation to a claim miss.
-			t.access.Lock()
-			t.zeroIdleConsumed = false
-			t.access.Unlock()
+			// This covers BOTH the thorough pass and the quiet runtime-only pass.
+			t.abandonZeroIdleRequest(request)
 		}
 		return
 	}
@@ -1745,6 +1797,13 @@ func (t *adaptiveTimer) runIdleReclaim(request *reclaimRequest) {
 // runIdleReclaimLocked is the body, for callers that already hold releaseAccess (the synchronous
 // releaseIdleMemory entry point and the executor both do).
 func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
+	// A request that was granted when the count was zero must not act on a process that
+	// has since received new business. Re-read the live count/activity/busy state before
+	// the first layer (and again at every layer boundary below).
+	if !t.zeroIdleRequestCurrent(request) {
+		t.abandonZeroIdleRequest(request)
+		return
+	}
 	before := t.readFootprint()
 	ctx := context.Background()
 	// cacheEntries stays -1 unless L1 actually ran and reported: "this pass has no cache count" and
@@ -1760,6 +1819,10 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 	// retention being chased. See quietOpportunityLocked.
 	if request.runtimeOnly {
 		if t.shouldFreeOSMemory(request.sample) {
+			if !t.zeroIdleRequestCurrent(request) {
+				t.abandonZeroIdleRequest(request)
+				return
+			}
 			t.freeOSMemoryNow()
 			layers = append(layers, reclaimLayerRuntime)
 		}
@@ -1783,6 +1846,16 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 				return
 			}
 		}
+	}
+
+	if request.thorough && !t.zeroIdleRequestCurrent(request) {
+		// New business arrived after L1 (which owns no socket and is harmless). Do not
+		// touch pools or force a collection for the now-stale empty episode; give its
+		// latch back so the new episode keeps its own chance.
+		afterCache := t.readFootprint()
+		t.finishLayeredReclaim(reclaimActionKindIdle, before, afterCache, layeredStage(layers, " (activity resumed)"), cacheEntries)
+		t.abandonZeroIdleRequest(request)
+		return
 	}
 
 	// A crisis observed while the cheap layer was running must not wait for a pool walk it does not
@@ -1815,11 +1888,25 @@ func (t *adaptiveTimer) runIdleReclaimLocked(request *reclaimRequest) {
 		}
 	}
 
+	if request.thorough && !t.zeroIdleRequestCurrent(request) {
+		afterPools = t.readFootprint()
+		t.finishLayeredReclaim(reclaimActionKindIdle, before, afterPools, layeredStage(layers, " (activity resumed)"), cacheEntries)
+		t.abandonZeroIdleRequest(request)
+		return
+	}
+
 	// Same cancellation point before the most expensive action. A reset already queued behind this
 	// pass will do the runtime work itself.
 	if t.crisisQueued() {
 		afterPools = t.readFootprint()
 		t.finishLayeredReclaim(reclaimActionKindIdle, before, afterPools, layeredStage(layers, " (crisis pending)"), cacheEntries)
+		return
+	}
+
+	if request.thorough && !t.zeroIdleRequestCurrent(request) {
+		afterPools = t.readFootprint()
+		t.finishLayeredReclaim(reclaimActionKindIdle, before, afterPools, layeredStage(layers, " (activity resumed)"), cacheEntries)
+		t.abandonZeroIdleRequest(request)
 		return
 	}
 
