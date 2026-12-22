@@ -517,7 +517,7 @@ func (s *Service) startTimer() error {
 	}
 	// First real memory-director holder: the DNS in-memory cache trimmer. The capability
 	// is optional and only wired for the iOS NetworkExtension policy; a build without a
-	// DNS router (or with a router that cannot trim) leaves both callbacks nil, so the old
+	// DNS router (or with a router that cannot trim) leaves the callbacks nil, so the old
 	// timer behaviour is byte-for-byte unchanged. The holder call itself only happens on
 	// the reclaim executor goroutine, never here.
 	if s.timerConfig.policyMode == policyModeNetworkExtension {
@@ -525,6 +525,7 @@ func (s *Service) startTimer() error {
 			if trimmer, isTrimmer := dnsRouter.(adapter.MemoryCacheTrimmer); isTrimmer {
 				timer.memoryDirectorDNSTrim = trimmer.TrimMemoryCache
 				timer.memoryDirectorDNSStats = trimmer.MemoryCacheStats
+				timer.memoryDirectorDNSRestore = trimmer.RestoreMemoryCacheBudget
 			}
 		}
 	}

@@ -157,6 +157,7 @@ func newMemoryDirectorHostFixture(t *testing.T, initialEntries int) *memoryDirec
 	timer := fixture.adaptiveTimer
 	timer.memoryDirectorDNSStats = router.MemoryCacheStats
 	timer.memoryDirectorDNSTrim = router.TrimMemoryCache
+	timer.memoryDirectorDNSRestore = router.RestoreMemoryCacheBudget
 	timer.memoryDirectorBudgetVersion = resourceguard.BudgetVersion(7)
 	// The old L1 path stays the real DNS expired-entry trim; the fixture's layer flag is kept
 	// so recordedOrder still says "cache".

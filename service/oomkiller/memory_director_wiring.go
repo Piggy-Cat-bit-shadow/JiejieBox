@@ -23,12 +23,18 @@ package oomkiller
 //     and the next decision all come from the planner, not from this file.
 //   - When the planner cancels its pending action (level drop / generation change), a still
 //     queued director request is removed from the queue before the executor can run it.
+//   - Restore after pressure falls (H1): once the real nextState leaves Triggered (Armed or
+//     Normal) and the owner reports LimitBytes < ConfiguredLimitBytes, a reclaimDirectorRestore
+//     request goes through the same queue/executor; runDirectorRestore calls
+//     RestoreMemoryCacheBudget outside t.access and records the complete owner receipt. It is
+//     only scheduled when the queue is free, never while a trim is pending/in flight, and a
+//     successful restore (Limit==Configured) is not repeated on later polls.
 //
 // # What is NOT here
 //
-// RestoreMemoryCacheBudget after pressure falls, candidates for holders other than DNS, and
-// device validation are out of this batch. This file does not change reclaimActionRecord or
-// the meaning of any existing kind.
+// Candidates for holders other than DNS, device validation, and a separate old-generation
+// return ledger are out of this batch. This file does not change reclaimActionRecord or the
+// meaning of any existing kind.
 
 import (
 	"fmt"
@@ -158,6 +164,9 @@ type memoryDirectorEvent struct {
 	ActualReleasedBytes uint64                      `json:"actualReleasedBytes,omitempty"`
 	FootprintBytes      uint64                      `json:"footprintBytes,omitempty"`
 	BudgetVersion       resourceguard.BudgetVersion `json:"budgetVersion,omitempty"`
+	// RestoreReceipt is the owner's complete MemoryCacheTrimReceipt for a restore
+	// (Reason=restored, LimitBefore/After, etc); nil for trim/queue events.
+	RestoreReceipt *adapter.MemoryCacheTrimReceipt `json:"restoreReceipt,omitempty"`
 }
 
 // memoryDirectorReport is the additive `memoryDirector` recorder metadata. It is produced
@@ -353,7 +362,152 @@ func (t *adaptiveTimer) memoryDirectorStepLocked(sample memorySample, connection
 			t.pressureCallbacks.Done()
 		}
 	}
+	t.memoryDirectorMaybeRestoreLocked(state, known, stats, now)
 	return decision
+}
+
+// memoryDirectorMaybeRestoreLocked schedules the restore action when pressure has left
+// Triggered and the owner's ledger still shows a lowered effective limit.
+//
+// It is deliberately NOT a poll-lock owner call. It queues reclaimDirectorRestore through
+// the existing executor path; the actual RestoreMemoryCacheBudget call and its receipt are
+// recorded by runDirectorRestore. The conditions make the restore:
+//   - only when a valid sample moved the state out of Triggered (Armed or Normal);
+//   - only when the owner reports ConfiguredLimitBytes > LimitBytes;
+//   - only when the single queue/executor slot is free and no explicit obligation is armed
+//     (so a pending trim can never be followed by restore-then-trim, and a queued trim is
+//     cancelled by the planner first if the level fell);
+//   - at most once per failed attempt: a miss/failed restore sets memoryDirectorRestoreRetryAt
+//     to one release interval; after a successful restore the stats show Limit==Configured
+//     and no later poll enqueues another restore.
+func (t *adaptiveTimer) memoryDirectorMaybeRestoreLocked(state pressureState, known bool, stats adapter.MemoryCacheStats, now time.Time) {
+	if t.memoryDirectorDNSRestore == nil || t.policyMode != policyModeNetworkExtension {
+		return
+	}
+	if !known || state == pressureStateTriggered {
+		return
+	}
+	if !stats.Available || stats.ConfiguredLimitBytes <= 0 || stats.LimitBytes >= stats.ConfiguredLimitBytes {
+		return
+	}
+	if t.pendingReclaim != nil || t.inFlightReclaim != reclaimNone {
+		return
+	}
+	if t.crisisInFlight || t.pressureInFlight || t.idleInFlight || t.postCloseInFlight ||
+		t.postCloseRequested || t.postCloseResume != nil || len(t.postCloseLateObservations) > 0 {
+		return
+	}
+	if now.Before(t.memoryDirectorRestoreRetryAt) {
+		return
+	}
+	t.enqueueReclaimLocked(&reclaimRequest{kind: reclaimDirectorRestore})
+	t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
+		At:     now,
+		Event:  "restore-queued",
+		Reason: fmt.Sprintf("pressure left Triggered: state=%s limit=%d configured=%d used=%d", state, stats.LimitBytes, stats.ConfiguredLimitBytes, stats.UsedBytes),
+	})
+}
+
+// memoryDirectorRestoreSupersededLocked records a queued (never executed) restore that was
+// replaced by a more urgent request. The next eligible poll will see Limit<Configured and
+// ask again; there is no planner action/receipt to fake for a restore.
+func (t *adaptiveTimer) memoryDirectorRestoreSupersededLocked(_ *reclaimRequest, replacing reclaimKind) {
+	t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
+		At:     t.clockNow(),
+		Event:  "restore-superseded",
+		Reason: "queued restore superseded by " + reclaimKindName(replacing),
+	})
+}
+
+// memoryDirectorRestoreNotExecuted books a restore that the shared claim refused (or
+// another pre-effect check skipped) and starts a bounded retry interval. A restore is not
+// a planner action: there is no planner pending to close, and no memory release is claimed.
+func (t *adaptiveTimer) memoryDirectorRestoreNotExecuted(reason string) {
+	t.access.Lock()
+	defer t.access.Unlock()
+	now := t.clockNow()
+	t.memoryDirectorRestoreRetryAt = now.Add(defaultReleaseInterval)
+	t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
+		At:      now,
+		Event:   "restore-not-executed",
+		Outcome: MemoryDirectorOutcomeNotExecuted,
+		Reason:  reason,
+	})
+	if t.timer != nil && !t.reclaimStopped {
+		t.timer.Reset(t.minInterval)
+	}
+}
+
+// runDirectorRestore calls the owner's RestoreMemoryCacheBudget on the single reclaim
+// executor goroutine (releaseAccess held, t.access released for the owner call) and
+// records the complete receipt. It refuses to run if pressure already returned to
+// Triggered or the owner no longer reports a lowered limit.
+func (t *adaptiveTimer) runDirectorRestore(_ *reclaimRequest) {
+	t.releaseAccess.Lock()
+	defer t.releaseAccess.Unlock()
+
+	t.access.Lock()
+	stopped := t.reclaimStopped
+	state := t.state
+	restore := t.memoryDirectorDNSRestore
+	statsFn := t.memoryDirectorDNSStats
+	t.access.Unlock()
+	if stopped || restore == nil {
+		return
+	}
+	if state == pressureStateTriggered {
+		t.access.Lock()
+		t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
+			At:     t.clockNow(),
+			Event:  "restore-skipped",
+			Reason: "pressure state returned to Triggered before restore",
+		})
+		t.access.Unlock()
+		return
+	}
+	var before adapter.MemoryCacheStats
+	if statsFn != nil {
+		before = statsFn()
+	}
+	if !before.Available || before.ConfiguredLimitBytes <= 0 || before.LimitBytes >= before.ConfiguredLimitBytes {
+		t.access.Lock()
+		t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
+			At:     t.clockNow(),
+			Event:  "restore-skipped",
+			Reason: "cache budget already at configured limit or unavailable",
+		})
+		t.access.Unlock()
+		return
+	}
+	t.access.Lock()
+	t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
+		At:     t.clockNow(),
+		Event:  "restore-started",
+		Reason: fmt.Sprintf("limit=%d configured=%d used=%d", before.LimitBytes, before.ConfiguredLimitBytes, before.UsedBytes),
+	})
+	t.access.Unlock()
+
+	receipt := restore()
+	now := t.clockNow()
+	receiptCopy := receipt
+	t.access.Lock()
+	t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
+		At:    now,
+		Event: "restore-completed",
+		Reason: fmt.Sprintf("restore executed=%t reason=%s limit=%d->%d configured=%d used=%d->%d entries=%d->%d",
+			receipt.Executed, receipt.Reason, receipt.LimitBefore, receipt.LimitAfter, receipt.ConfiguredLimitBytes,
+			receipt.UsedBefore, receipt.UsedAfter, receipt.EntriesBefore, receipt.EntriesAfter),
+		RestoreReceipt: &receiptCopy,
+	})
+	if receipt.Executed && receipt.LimitAfter == receipt.ConfiguredLimitBytes {
+		t.memoryDirectorRestoreRetryAt = time.Time{}
+	} else {
+		t.memoryDirectorRestoreRetryAt = now.Add(defaultReleaseInterval)
+	}
+	if t.timer != nil {
+		t.timer.Reset(t.minInterval)
+	}
+	t.access.Unlock()
 }
 
 // memoryDirectorSupersededLocked is called from enqueueReclaimLocked when a queued director
