@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -152,6 +153,12 @@ type LazyOutbound[T any] struct {
 	builder LazyBuilder[T]
 	logger  log.ContextLogger
 
+	// carrierID is the process-unique identity of this expansion owner. A connection also carries
+	// the build count it was produced under (carrierReferenceLocked), so a connection from an
+	// earlier expansion cannot be mistaken for one from a later expansion of the same node. Both
+	// are numeric observations only: nothing about carrier admission or eviction is keyed on them.
+	carrierID uint64
+
 	// baseContext is the construction context (the Box or provider context). The node lifetime
 	// context is derived from it ON FIRST BUILD, not here: a never-dialled node needs no context
 	// object, and a 10 000-node profile must not pay one per node. lifetime/cancel are non-nil
@@ -234,6 +241,19 @@ type LazyOutbound[T any] struct {
 
 var _ adapter.Outbound = (*LazyOutbound[struct{}])(nil)
 var _ adapter.Lifecycle = (*LazyOutbound[struct{}])(nil)
+var _ adapter.CarrierObserver = (*LazyOutbound[struct{}])(nil)
+
+var carrierIdentitySequence atomic.Uint64
+
+// carrierReferenceLocked is the identity of the currently published expansion. Caller holds access.
+func (lz *LazyOutbound[T]) carrierReferenceLocked() adapter.CarrierReference {
+	return adapter.CarrierReference{
+		Kind:       "lazy-outbound",
+		OwnerTag:   lz.Tag(),
+		OwnerID:    lz.carrierID,
+		Generation: uint64(lz.builds),
+	}
+}
 
 // NewLazyOutbound wraps an immutable recipe in a deferred outbound.
 //
@@ -255,6 +275,7 @@ func NewLazyOutbound[T any](owner Adapter, logger log.ContextLogger, baseContext
 		logger:       logger,
 		baseContext:  baseContext,
 		highestStage: adapter.StartStateInitialize,
+		carrierID:    carrierIdentitySequence.Add(1),
 	}
 }
 
@@ -368,8 +389,9 @@ func (lz *LazyOutbound[T]) trackConn(conn net.Conn) net.Conn {
 	lz.access.Lock()
 	lz.conns++
 	lz.touchLocked()
+	reference := lz.carrierReferenceLocked()
 	lz.access.Unlock()
-	return &lazyConn{Conn: conn, release: lz.connClosed}
+	return &lazyConn{Conn: conn, release: lz.connClosed, carrier: reference}
 }
 
 // trackPacketConn is the packet half of trackConn. A packet connection that does not implement
@@ -386,8 +408,9 @@ func (lz *LazyOutbound[T]) trackPacketConn(conn net.PacketConn) net.PacketConn {
 	lz.access.Lock()
 	lz.conns++
 	lz.touchLocked()
+	reference := lz.carrierReferenceLocked()
 	lz.access.Unlock()
-	return &lazyPacketConn{NetPacketConn: netPacketConn, release: lz.connClosed}
+	return &lazyPacketConn{NetPacketConn: netPacketConn, release: lz.connClosed, carrier: reference}
 }
 
 func (lz *LazyOutbound[T]) connClosed() {
@@ -829,6 +852,7 @@ type lazyConn struct {
 	net.Conn
 	once    sync.Once
 	release func()
+	carrier adapter.CarrierReference
 }
 
 func (c *lazyConn) Close() error {
@@ -840,6 +864,9 @@ func (c *lazyConn) Close() error {
 func (c *lazyConn) Upstream() any           { return c.Conn }
 func (c *lazyConn) ReaderReplaceable() bool { return true }
 func (c *lazyConn) WriterReplaceable() bool { return true }
+func (c *lazyConn) FlowCarrierReference() adapter.CarrierReference {
+	return c.carrier
+}
 
 func (c *lazyConn) SyscallConn() (syscall.RawConn, error) {
 	syscallConn, isSyscallConn := c.Conn.(syscall.Conn)
@@ -854,6 +881,7 @@ type lazyPacketConn struct {
 	N.NetPacketConn
 	once    sync.Once
 	release func()
+	carrier adapter.CarrierReference
 }
 
 func (c *lazyPacketConn) Close() error {
@@ -863,6 +891,9 @@ func (c *lazyPacketConn) Close() error {
 }
 
 func (c *lazyPacketConn) Upstream() any { return c.NetPacketConn }
+func (c *lazyPacketConn) FlowCarrierReference() adapter.CarrierReference {
+	return c.carrier
+}
 
 func (c *lazyPacketConn) SyscallConn() (syscall.RawConn, error) {
 	syscallConn, isSyscallConn := c.NetPacketConn.(syscall.Conn)
@@ -937,6 +968,32 @@ func (lz *LazyOutbound[T]) ExpansionObservation() ExpansionObservation {
 		observation.IdleFor = time.Since(time.Unix(0, lz.lastUse))
 	}
 	return observation
+}
+
+// CarrierObservations implements adapter.CarrierObserver. It reports the owner's own counters for
+// the currently published expansion: connections it produced that are still open, outstanding
+// manager hand-off leases and hand-offs inside DialContext. It never builds, dials or retires.
+// A state other than Ready has no published carrier to observe and returns nil.
+func (lz *LazyOutbound[T]) CarrierObservations() []adapter.CarrierObservation {
+	lz.access.Lock()
+	defer lz.access.Unlock()
+	if lz.state != LazyStateReady {
+		return nil
+	}
+	observation := adapter.CarrierObservation{
+		Reference:      lz.carrierReferenceLocked(),
+		Expanded:       true,
+		State:          lz.state.String(),
+		OpenConns:      int(lz.conns),
+		Leased:         int(lz.leased),
+		Dialing:        lz.dialing,
+		EstimatedBytes: int64(lz.expansionEstimate),
+		Idle:           lz.conns == 0 && lz.leased == 0 && lz.dialing == 0,
+	}
+	if lz.lastUse != 0 {
+		observation.IdleFor = time.Since(time.Unix(0, lz.lastUse))
+	}
+	return []adapter.CarrierObservation{observation}
 }
 
 // AcquireExpansionLease implements ExpansionLease: it pins the published expansion for one manager

@@ -41,6 +41,10 @@ var _ adapter.ConnectionActivityCounter = (*ConnectionManager)(nil)
 
 type ConnectionManager struct {
 	logger logger.ContextLogger
+	// ownerID is this manager instance's process-unique numeric identity. Flow observations and
+	// receipts carry it so a scheduler can tell two managers apart; it is assigned lazily to
+	// keep test managers built with a struct literal usable.
+	ownerID atomic.Uint64
 	// urlTestHistory, when set, lets a failed connection through a URLTest group clear that group's
 	// measurement for the leaf it chose. Without it the next flow reuses a node that just failed to
 	// dial. It is optional because most tests construct a manager without a Box context.
@@ -447,7 +451,7 @@ func (m *ConnectionManager) newTrackedConn(conn net.Conn) *trackedConn {
 		socketOwner: socketOwner{original: conn},
 		manager:     m,
 	}
-	m.initConnState(&tracked.managedConnState)
+	m.initConnState(&tracked.managedConnState, conn)
 	return tracked
 }
 
@@ -465,7 +469,7 @@ func (m *ConnectionManager) newTrackedPacketConn(conn net.PacketConn) *trackedPa
 		socketOwner:   socketOwner{original: conn},
 		manager:       m,
 	}
-	m.initConnState(&tracked.managedConnState)
+	m.initConnState(&tracked.managedConnState, conn)
 	// Datagram flows are class A at a transition: see managedConnState.packet.
 	tracked.managedConnState.packet = true
 	return tracked
@@ -487,9 +491,11 @@ func (m *ConnectionManager) TrackPacketConn(conn net.PacketConn) net.PacketConn 
 //
 // The generation is read from the manager rather than passed in, so it cannot be forgotten at a call
 // site: every tracked connection is stamped with the transition in effect when it entered the list.
-func (m *ConnectionManager) initConnState(state *managedConnState) {
+func (m *ConnectionManager) initConnState(state *managedConnState, conn any) {
 	state.createdAt = time.Now()
 	state.generation = m.generation.Load()
+	state.flowID = flowIdentitySequence.Add(1)
+	state.carrier = flowCarrierReferenceOf(conn)
 	// Optimistic: a fresh connection is observable until a splice handover proves otherwise. The
 	// other default would exempt every connection from the drain until something marked it, which is
 	// the state this change exists to leave behind.
@@ -1378,7 +1384,10 @@ func (m *ConnectionManager) connectionCopyOwned(owner *copyOwner, ctx context.Co
 	if copyWriter == nil {
 		copyWriter = destination
 	}
-	var permit bufio.IncreaseBufferPermit
+	var (
+		permit     bufio.IncreaseBufferPermit
+		flowGrowth *flowGrowthObservation
+	)
 	if len(growth) > 0 {
 		plan := growth[0]
 		switch {
@@ -1388,10 +1397,20 @@ func (m *ConnectionManager) connectionCopyOwned(owner *copyOwner, ctx context.Co
 			// Resolved here, with the operands this copy is about to start from: the
 			// engine strips counting/replaceable wrappers and then decides whether to
 			// vectorise, so the weight must be asked of the same layer it will use.
-			permit = m.growth.GrowthBoundaryFor(plan.class, plan.geometry, func() int {
-				return growthBuffersForDirection(source, copyWriter)
-			})
+			weight := func() int { return growthBuffersForDirection(source, copyWriter) }
+			if state := managedConnStateFrom(source, destination); state != nil {
+				// Same seam and the same weight-resolution point; the wrapper only
+				// attributes the granted units to this flow for candidate estimation.
+				permit, flowGrowth = observeFlowGrowth(state, m.growth, plan, weight)
+			} else {
+				permit = m.growth.GrowthBoundaryFor(plan.class, plan.geometry, func() int {
+					return growthBuffersForDirection(source, copyWriter)
+				})
+			}
 		}
+	}
+	if flowGrowth != nil {
+		defer flowGrowth.finish()
 	}
 	_, err := bufio.CopyWithIncreateBufferPermit(copyWriter, source, increaseBufferAfter, bufio.DefaultBatchSize, permit)
 	if err != nil {
@@ -1858,6 +1877,17 @@ func managedConnStateFrom(values ...any) *managedConnState {
 // been detached. It records the owners that are active then. Owners that began or ended outside
 // that instant cannot affect this credential, and the credential retains no connection/buffer.
 func (m *ConnectionManager) captureCopyBatch(closers []managedConn) adapter.CopyOwnerBatch {
+	batch := m.captureCopyOwners(closers)
+	m.copyOwnersAccess.Lock()
+	m.lastCopyBatch = batch
+	m.copyOwnersAccess.Unlock()
+	return batch
+}
+
+// captureCopyOwners is the detachment half of captureCopyBatch. A single-flow retirement uses it
+// without publishing its batch as CloseAll's "last" credential: that observer belongs to CloseAll
+// only, and a later CloseAll must never mistake a per-flow credential for its own.
+func (m *ConnectionManager) captureCopyOwners(closers []managedConn) *copyOwnerBatch {
 	batch := &copyOwnerBatch{}
 	for _, closer := range closers {
 		state := closer.reclaimState()
@@ -1866,25 +1896,28 @@ func (m *ConnectionManager) captureCopyBatch(closers []managedConn) adapter.Copy
 		}
 		state.copyAccess.Lock()
 		state.detached = true
-		for _, owner := range state.copyOwners {
-			if owner.captured {
-				continue
-			}
-			owner.captured = true
-			// Account the owner before exposing the batch association and never overwrite the
-			// shared remaining counter with a whole-count Store: a concurrent copyFinished may
-			// already have decremented this same batch while capture is walking later connections.
-			batch.total++
-			batch.remaining.Add(1)
-			owner.batches = append(owner.batches, batch)
-		}
-		state.copyOwners = nil
+		captureCopyOwnersLocked(state, batch)
 		state.copyAccess.Unlock()
 	}
-	m.copyOwnersAccess.Lock()
-	m.lastCopyBatch = batch
-	m.copyOwnersAccess.Unlock()
 	return batch
+}
+
+// captureCopyOwnersLocked moves the state's still-attached copy owners into batch. Caller holds
+// state.copyAccess, the same lock copyStartedFor and copyFinished use for this attachment.
+func captureCopyOwnersLocked(state *managedConnState, batch *copyOwnerBatch) {
+	for _, owner := range state.copyOwners {
+		if owner.captured {
+			continue
+		}
+		owner.captured = true
+		// Account the owner before exposing the batch association and never overwrite the
+		// shared remaining counter with a whole-count Store: a concurrent copyFinished may
+		// already have decremented this same batch while capture is walking later connections.
+		batch.total++
+		batch.remaining.Add(1)
+		owner.batches = append(owner.batches, batch)
+	}
+	state.copyOwners = nil
 }
 
 // LastCloseAllCopyBatch implements adapter.CopyOwnerBatchObserver.

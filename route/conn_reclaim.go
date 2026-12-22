@@ -121,6 +121,13 @@ type managedConnState struct {
 	// generation is the transition counter at that moment. A connection whose generation is behind
 	// the manager's belongs to a path the device has left - a drain candidate, NOT a corpse.
 	generation uint64
+	// flowID is the process-unique identity allocated when this connection entered the tracked
+	// set. It is never reused, so a snapshot that carries it cannot select a newer connection.
+	flowID uint64
+	// carrier is the optional identity of the shared carrier (for example a deferred expansion)
+	// that produced this connection, captured through the wrapper chain at tracking time. Zero
+	// means the owner exposed no carrier identity; it is never guessed from a tag.
+	carrier adapter.CarrierReference
 	// lastActive is the last observed successful byte transfer, in Unix seconds.
 	//
 	// Zero means no transfer has been observed YET, which is not the same as idle. How long that is
@@ -162,6 +169,13 @@ type managedConnState struct {
 	// Set once, before the connection is published, and never mutated; ReclaimIdle and shutdown keep
 	// using the ordinary idleness rule, so memory pressure still spares a fresh flow.
 	packet bool
+	// copyGrownDirections and copyGrownBuffers are the flow's attribution of enlarged copy
+	// buffers its directions were granted at the growth boundary. They are owned by the copy
+	// goroutine for that direction and only feed the approximate candidate estimate; the
+	// GrowthBudget remains the quota owner. Counts return to zero when the direction's copy and
+	// its buffer release end.
+	copyGrownDirections atomic.Int32
+	copyGrownBuffers    atomic.Int64
 }
 
 // markKernelOwned records that this connection's bytes no longer pass through userspace.
