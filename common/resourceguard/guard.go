@@ -728,6 +728,16 @@ func (g *Guard) BudgetSnapshot() (BudgetSnapshot, bool) {
 	return g.authority.Snapshot(), true
 }
 
+// BudgetAuthority returns the authority this guard follows, or nil for a legacy guard (or a nil
+// guard). It is the wiring hook for consumers such as the relay copy-growth budget, which must
+// reserve tickets against the SAME authority the guard's Level comes from.
+func (g *Guard) BudgetAuthority() *BudgetAuthority {
+	if g == nil {
+		return nil
+	}
+	return g.authority
+}
+
 // FromContext returns the guard registered for this process, or nil.
 //
 // The registration is done by the component that owns the pressure policy (service/oomkiller

@@ -1,6 +1,7 @@
 package resourceguard
 
 import (
+	"errors"
 	"sync"
 	"sync/atomic"
 
@@ -96,6 +97,11 @@ import (
 type GrowthBudget struct {
 	config   GrowthConfig
 	pressure func() Level
+	// authority, when non-nil, makes admission reserve a BudgetAuthority ticket instead of
+	// maintaining the local used/reservedUsed counters. The authority is then the single writer
+	// of the quota; the local counters stay zero and are not consulted for admission. A nil
+	// authority is exactly the legacy GrowthBudget (including its geometry exemption).
+	authority *BudgetAuthority
 
 	access sync.Mutex
 	// used counts granted ordinary permits; reservedUsed counts the part of used
@@ -196,6 +202,70 @@ func NewGrowthBudget(config GrowthConfig, pressure func() Level) *GrowthBudget {
 	}
 }
 
+// NewGrowthBudgetWithAuthority builds the authority-backed growth budget.
+//
+// Admission is a BudgetTicket reservation in BudgetCategoryGrowth (mirroring this config's
+// growthPlanFor: Cap=flows and Borrow=reserve). A high-priority direction first tries the
+// ordinary Cap and, only when that is exhausted, draws on the authority's Borrow/Shared pool;
+// ordinary directions never borrow. Geometry-required directions use their own bounded
+// BudgetCategoryGeometry account (one vectorised direction's DefaultBatchSize units, fixed across
+// levels as the protected geometry floor); unlike the legacy path they receive a real ticket and
+// are refused when that account is exhausted. No local used counter participates in decisions.
+//
+// The caller must publish the matching limits with GrowthBudgetLimits(config, level) on the same
+// authority (the oomkiller poll does this for the NE Service). Until a Growth category is
+// published, an authority-mode admission is refused (never silently falls back to legacy
+// unpressured growth). A nil authority returns the legacy NewGrowthBudget(config, nil).
+func NewGrowthBudgetWithAuthority(config GrowthConfig, authority *BudgetAuthority) *GrowthBudget {
+	if authority == nil {
+		return NewGrowthBudget(config, nil)
+	}
+	return &GrowthBudget{
+		config:    config,
+		authority: authority,
+	}
+}
+
+// growthGeometryCap is the bounded protected geometry account. One vectorised direction holds
+// bufio.DefaultBatchSize grown buffers, so this keeps exactly that minimum available at every
+// pressure level (including Critical), unlike the ordinary growth cap which scales to zero.
+func growthGeometryCap() int {
+	if bufio.DefaultBatchSize < 1 {
+		return 1
+	}
+	return bufio.DefaultBatchSize
+}
+
+// GrowthBudgetLimits derives the BudgetAuthority limits for the relay growth categories from the
+// SAME GrowthConfig/growthPlanFor numbers the legacy budget uses. It is the only place the
+// Service and a GrowthBudget caller should use to build the publication:
+//
+//	BudgetCategoryGrowth:   Cap = plan.flows, Borrow = plan.reserve (DefaultGrowthConfig: 16 Normal / 8 Armed / 0 Critical)
+//	BudgetCategoryGeometry: Cap = Floor = one vectorised direction (DefaultBatchSize units)
+//	Shared[BudgetUnitCount] = plan.reserve (the reserve pool Growth may borrow from)
+//
+// The returned maps are newly allocated and safe for the caller to hand to Publish.
+func GrowthBudgetLimits(config GrowthConfig, level Level) (map[BudgetCategory]BudgetLimit, map[BudgetUnit]int64) {
+	plan := config.growthPlanFor(level)
+	geometry := int64(growthGeometryCap())
+	limits := map[BudgetCategory]BudgetLimit{
+		BudgetCategoryGrowth: {
+			Unit:   BudgetUnitCount,
+			Cap:    int64(plan.flows),
+			Borrow: int64(plan.reserve),
+		},
+		BudgetCategoryGeometry: {
+			Unit:  BudgetUnitCount,
+			Floor: geometry,
+			Cap:   geometry,
+		},
+	}
+	shared := map[BudgetUnit]int64{
+		BudgetUnitCount: int64(plan.reserve),
+	}
+	return limits, shared
+}
+
 // Copy growth thresholds, mirroring what sing's copy loop understands.
 const (
 	// CopyGrowthNever is the threshold that means "do not enlarge the buffer":
@@ -245,6 +315,9 @@ func (b *GrowthBudget) Admit(class trafficclass.Class, geometryRequired bool) (i
 // promises. Callers that cannot tell pass 1, which is the old behaviour exactly.
 func (b *GrowthBudget) AdmitBuffers(class trafficclass.Class, geometryRequired bool, buffers int) (int64, *GrowthPermit) {
 	if geometryRequired {
+		if b != nil && b.authority != nil {
+			return b.admitGeometryAuthority(buffers)
+		}
 		if b != nil {
 			b.access.Lock()
 			b.geometry++
@@ -257,6 +330,9 @@ func (b *GrowthBudget) AdmitBuffers(class trafficclass.Class, geometryRequired b
 	}
 	if buffers < 1 {
 		buffers = 1
+	}
+	if b.authority != nil {
+		return b.admitAuthority(class, buffers)
 	}
 	level := LevelNormal
 	if b.pressure != nil {
@@ -298,6 +374,73 @@ func (b *GrowthBudget) AdmitBuffers(class trafficclass.Class, geometryRequired b
 		b.peak = b.used
 	}
 	return CopyGrowthDefault, &GrowthPermit{budget: b, reserved: reserved, units: buffers}
+}
+
+// admitAuthority is the ticket-backed ordinary growth admission. The authority ledger is the
+// only quota writer: no local used/reservedUsed field participates. A high-priority direction
+// tries the ordinary Cap first and only on ErrBudgetExhausted draws on Borrow/Shared, which
+// preserves the legacy rule that the interactive reserve is used only after the ordinary cap is
+// crossed. A stable policy (Version unchanged by repeated polls) does not stale this ticket pair.
+func (b *GrowthBudget) admitAuthority(class trafficclass.Class, buffers int) (int64, *GrowthPermit) {
+	snapshot := b.authority.Snapshot()
+	if !snapshot.GenerationActive {
+		return CopyGrowthNever, nil
+	}
+	request := BudgetRequest{
+		Category: BudgetCategoryGrowth,
+		Amount:   int64(buffers),
+		Owner:    "relay-growth",
+		Epoch:    snapshot.Generation,
+	}
+	if class.IsHighPriority() {
+		request.Class = ClassInteractive
+	}
+	ticket, err := b.authority.Reserve(request)
+	if err != nil && errors.Is(err, ErrBudgetExhausted) && class.IsHighPriority() {
+		request.Borrow = true
+		ticket, err = b.authority.Reserve(request)
+	}
+	if err != nil {
+		return CopyGrowthNever, nil
+	}
+	if _, err = ticket.Commit(int64(buffers)); err != nil {
+		// Commit on a stale version/generation already returned and closed the reservation; on any
+		// other error Cancel closes it once. Either way the caller gets no permit and the ledger is
+		// left clean.
+		_, _ = ticket.Cancel()
+		return CopyGrowthNever, nil
+	}
+	return CopyGrowthDefault, &GrowthPermit{budget: b, ticket: ticket, units: buffers}
+}
+
+// admitGeometryAuthority charges the bounded geometry account. Unlike the legacy exemption this
+// is a real ticket in BudgetCategoryGeometry: it is bounded, visible in Stats and refused when
+// its floor is exhausted. GeometryNeeded counts every geometry attempt, granted or refused.
+func (b *GrowthBudget) admitGeometryAuthority(buffers int) (int64, *GrowthPermit) {
+	if buffers < 1 {
+		buffers = 1
+	}
+	b.access.Lock()
+	b.geometry++
+	b.access.Unlock()
+	snapshot := b.authority.Snapshot()
+	if !snapshot.GenerationActive {
+		return CopyGrowthNever, nil
+	}
+	ticket, err := b.authority.Reserve(BudgetRequest{
+		Category: BudgetCategoryGeometry,
+		Amount:   int64(buffers),
+		Owner:    "relay-geometry",
+		Epoch:    snapshot.Generation,
+	})
+	if err != nil {
+		return CopyGrowthNever, nil
+	}
+	if _, err = ticket.Commit(int64(buffers)); err != nil {
+		_, _ = ticket.Cancel()
+		return CopyGrowthNever, nil
+	}
+	return CopyGrowthImmediate, &GrowthPermit{budget: b, ticket: ticket, units: buffers}
 }
 
 // GrowthBoundary returns the seam one copy direction hands to sing at its growth
@@ -352,6 +495,11 @@ func (b *GrowthBudget) GrowthBoundaryFor(class trafficclass.Class, geometryRequi
 		if permit != nil {
 			return permit.Release, true
 		}
+		if b.authority != nil {
+			// Authority mode has real geometry tickets: a nil permit is a real refusal even when
+			// the direction is geometryRequired (the legacy exemption is legacy-only).
+			return nil, false
+		}
 		return nil, geometryRequired
 	}
 }
@@ -391,6 +539,7 @@ func (b *GrowthBudget) noteDoubleRelease() {
 // that direction's copy returns; Release is idempotent and nil-safe.
 type GrowthPermit struct {
 	budget   *GrowthBudget
+	ticket   *BudgetTicket
 	reserved bool
 	units    int
 	released atomic.Bool
@@ -399,14 +548,31 @@ type GrowthPermit struct {
 // Release returns the permit to its budget. Calling it more than once is counted
 // as a defect and has no other effect.
 func (p *GrowthPermit) Release() {
-	if p == nil || p.budget == nil {
+	if p == nil || (p.budget == nil && p.ticket == nil) {
 		return
 	}
 	if !p.released.CompareAndSwap(false, true) {
-		p.budget.noteDoubleRelease()
+		if p.budget != nil {
+			p.budget.noteDoubleRelease()
+		}
+		return
+	}
+	if p.ticket != nil {
+		// A committed growth ticket: Release ignores budget generation/version so the old
+		// holder can still return exactly the units it holds after a level change or Stop.
+		_, _ = p.ticket.Release()
 		return
 	}
 	p.budget.release(p.reserved, p.units)
+}
+
+// Revoked reports whether the authority has asked this Borrow ticket to return its units
+// (cooperative: Release remains the owner's action). Legacy permits are never revoked.
+func (p *GrowthPermit) Revoked() bool {
+	if p == nil || p.ticket == nil {
+		return false
+	}
+	return p.ticket.Revoked()
 }
 
 // GrowthStats is a consistent snapshot of the growth policy.
@@ -442,12 +608,38 @@ type GrowthStats struct {
 	GeometryNeeded uint64
 	// DoubleReleases is a defect counter and must be zero.
 	DoubleReleases uint64
+
+	// TicketMode reports that admission is ledgered by BudgetAuthority tickets (the fields below
+	// are zero for the legacy NewGrowthBudget). Ticket counts are the authority's Growth category
+	// counters: Granted=Reserve successes, Refused=capacity refusals, Stale=old-version Commit
+	// refunds, Released=full ticket returns. Geometry is its own bounded category; GeometryLimit
+	// and GeometryInUse are its cap and committed units (ordinary InUse excludes geometry).
+	TicketMode              bool
+	BudgetVersion           BudgetVersion
+	BudgetSampleSeq         uint64
+	BudgetGeneration        uint64
+	BudgetGenerationActive  bool
+	TicketGranted           uint64
+	TicketCommitted         uint64
+	TicketCancelled         uint64
+	TicketRefused           uint64
+	TicketStale             uint64
+	TicketGenerationRejects uint64
+	TicketReleased          uint64
+	TicketOpen              int
+	GeometryLimit           int
+	GeometryInUse           int
+	GeometryGranted         uint64
+	GeometryRefused         uint64
 }
 
 // Stats snapshots the policy at the current pressure level.
 func (b *GrowthBudget) Stats() GrowthStats {
 	if b == nil {
 		return GrowthStats{}
+	}
+	if b.authority != nil {
+		return b.authorityStats()
 	}
 	level := LevelNormal
 	if b.pressure != nil {
@@ -469,4 +661,48 @@ func (b *GrowthBudget) Stats() GrowthStats {
 		GeometryNeeded: b.geometry,
 		DoubleReleases: b.doubleReleases,
 	}
+}
+
+// authorityStats reads the ledger's Growth and Geometry categories. The authority is the single
+// source of the quota: no local used/granted field is added on top. A missing Growth category
+// (the poll has not published one yet) reports Flows=0/InUse=0, matching Reserve's refusal.
+func (b *GrowthBudget) authorityStats() GrowthStats {
+	ledger := b.authority.Stats()
+	stats := GrowthStats{
+		Level:                  ledger.Level,
+		TicketMode:             true,
+		BudgetVersion:          ledger.Version,
+		BudgetSampleSeq:        ledger.SampleSeq,
+		BudgetGeneration:       ledger.Generation,
+		BudgetGenerationActive: ledger.GenerationActive,
+	}
+	if growth, exists := ledger.Categories[BudgetCategoryGrowth]; exists {
+		stats.Flows = int(growth.Cap)
+		stats.Reserve = int(growth.Borrow)
+		stats.InUse = int(growth.Used)
+		stats.ReservedInUse = int(growth.Borrowed)
+		stats.Peak = int(growth.Peak)
+		stats.Granted = growth.Granted
+		stats.Released = growth.Released
+		stats.Refused = growth.Refused
+		stats.TicketGranted = growth.Granted
+		stats.TicketCommitted = growth.Committed
+		stats.TicketCancelled = growth.Cancelled
+		stats.TicketRefused = growth.Refused
+		stats.TicketStale = growth.StaleRejects
+		stats.TicketGenerationRejects = growth.GenerationRejects
+		stats.TicketReleased = growth.Released
+		stats.TicketOpen = growth.OpenTickets
+	}
+	if geometry, exists := ledger.Categories[BudgetCategoryGeometry]; exists {
+		stats.GeometryLimit = int(geometry.Cap)
+		stats.GeometryInUse = int(geometry.Used)
+		stats.GeometryGranted = geometry.Granted
+		stats.GeometryRefused = geometry.Refused
+	}
+	b.access.Lock()
+	stats.GeometryNeeded = b.geometry
+	stats.DoubleReleases = b.doubleReleases
+	b.access.Unlock()
+	return stats
 }

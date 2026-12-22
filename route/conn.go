@@ -229,12 +229,23 @@ func (m *ConnectionManager) Start(stage adapter.StartStage, scope *adapter.Scope
 	// pressured by the same guard the expensive-creation admission uses (on iOS the
 	// oomkiller service installs it in the start context). Without a guard the budget
 	// still bounds the sum, at LevelNormal.
+	// When that guard is authority-backed, growth reservations use that same BudgetAuthority
+	// (tickets); legacy guards keep the pressure-closure GrowthBudget unchanged.
 	if m.growth == nil {
 		var pressure func() resourceguard.Level
+		var authority *resourceguard.BudgetAuthority
 		if guard := resourceguard.FromContext(scope.Context()); guard != nil {
-			pressure = guard.Level
+			if guardAuthority := guard.BudgetAuthority(); guardAuthority != nil {
+				authority = guardAuthority
+			} else {
+				pressure = guard.Level
+			}
 		}
-		m.growth = resourceguard.NewGrowthBudget(resourceguard.DefaultGrowthConfig(), pressure)
+		if authority != nil {
+			m.growth = resourceguard.NewGrowthBudgetWithAuthority(resourceguard.DefaultGrowthConfig(), authority)
+		} else {
+			m.growth = resourceguard.NewGrowthBudget(resourceguard.DefaultGrowthConfig(), pressure)
+		}
 	}
 	// The FULL shutdown, not CloseAll: the summaries and the pending-observation settlement live in Close, and a
 	// scope close is the only teardown a real tunnel ever performs. Calling CloseAll here closed the flows and then

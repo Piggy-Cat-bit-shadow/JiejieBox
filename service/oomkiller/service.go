@@ -497,9 +497,13 @@ func (s *Service) startTimer() error {
 			// ledger update and never calls an owner, so holding the timer lock is bounded and
 			// cannot run shed hooks. Advance (which may run shed hooks) stays after the unlock.
 			timer.publishPressure = func(sample memorySample, state pressureState) {
+				level := guardLevelForPressure(state.memoryPressure())
+				growthLimits, growthShared := resourceguard.GrowthBudgetLimits(resourceguard.DefaultGrowthConfig(), level)
 				_, _ = authority.Publish(resourceguard.BudgetPublication{
-					Level: guardLevelForPressure(state.memoryPressure()),
-					Valid: !sample.footprintUnavailable,
+					Level:  level,
+					Valid:  !sample.footprintUnavailable,
+					Limits: growthLimits,
+					Shared: growthShared,
 				})
 			}
 		}
