@@ -123,6 +123,7 @@ type conditionalSubscription struct {
 	etag      string
 	info      string
 	always304 bool
+	redirect  string
 	requests  int
 	seen      []string
 }
@@ -145,6 +146,12 @@ func (s *conditionalSubscription) setAlways304(always bool) {
 	s.access.Unlock()
 }
 
+func (s *conditionalSubscription) setRedirect(target string) {
+	s.access.Lock()
+	s.redirect = target
+	s.access.Unlock()
+}
+
 func (s *conditionalSubscription) requestLog() (int, []string) {
 	s.access.Lock()
 	defer s.access.Unlock()
@@ -156,10 +163,14 @@ func (s *conditionalSubscription) handler(writer http.ResponseWriter, request *h
 	s.requests++
 	inm := request.Header.Get("If-None-Match")
 	s.seen = append(s.seen, inm)
-	document, etag, info, always304 := s.document, s.etag, s.info, s.always304
+	document, etag, info, always304, redirect := s.document, s.etag, s.info, s.always304, s.redirect
 	s.access.Unlock()
 	if info != "" {
 		writer.Header().Set("subscription-userinfo", info)
+	}
+	if redirect != "" {
+		http.Redirect(writer, request, redirect, http.StatusFound)
+		return
 	}
 	if always304 || (inm != "" && inm == etag) {
 		writer.Header().Set("Etag", etag)
@@ -174,8 +185,9 @@ func (s *conditionalSubscription) handler(writer http.ResponseWriter, request *h
 // HTTP refresh path through the whole conditional lifecycle:
 //
 //	200 v1 committed -> 200 v2 partially failed (downstream constructor error) -> the next request
-//	must still carry the OLD validator, so the server sends the body again -> retry succeeds and
-//	only then does the ETag advance -> the following request is a genuine 304 and changes nothing.
+//	is UNCONDITIONAL (no If-None-Match: a pending apply has no validator describing its live state)
+//	-> the server sends the body again -> retry succeeds and only then does the ETag advance ->
+//	the following request is a genuine conditional 304 and changes nothing.
 func TestConditionalRefreshRetriesAFailedDependentOn200AndThenStaysUnchangedOn304(t *testing.T) {
 	subscription := &conditionalSubscription{document: dependencyRefreshDocument(1), etag: `"v1"`}
 	server := httptest.NewServer(http.HandlerFunc(subscription.handler))
@@ -229,16 +241,91 @@ func TestConditionalRefreshRetriesAFailedDependentOn200AndThenStaysUnchangedOn30
 
 	requests, seen := subscription.requestLog()
 	require.Equal(t, 4, requests)
-	require.Equal(t, []string{"", `"v1"`, `"v1"`, `"v2"`}, seen,
-		"the failed attempt must not advance the validator: the retry still revalidates as v1")
+	require.Equal(t, []string{"", `"v1"`, "", `"v2"`}, seen,
+		"a pending apply must fetch unconditionally; only after a clean apply does the new validator get sent")
 }
 
-// TestA304WithAPendingDependentRetryReappliesTheSameDocument covers the other reachable shape: the
-// server reuses its ETag across the changed document (or went back to the cached one), so the
-// refresh after the partial failure is a 304, not a body. "Unchanged" must not abandon the
-// pending dependent rebuild: the same parsed document is re-applied, recovers the downstream,
-// and the cache is rewritten from the now fully-published document.
-func TestA304WithAPendingDependentRetryReappliesTheSameDocument(t *testing.T) {
+// TestPendingApplyRefetchesUnconditionallyAfterServerRollsBackToV1 is the review's first
+// counterexample. v1 is committed, v2 is partially applied and fails; the server then really
+// rolls back to the v1 document under its old validator. If the pending refresh sent
+// If-None-Match: "v1" a conforming server would answer 304, and replaying lastOutOpts would store
+// ETag v1 together with content v2. The pending refresh must instead send NO If-None-Match, get
+// 200 v1 and align the live objects, cache and validator with that v1 response.
+func TestPendingApplyRefetchesUnconditionallyAfterServerRollsBackToV1(t *testing.T) {
+	subscription := &conditionalSubscription{document: dependencyRefreshDocument(1), etag: `"v1"`}
+	server := httptest.NewServer(http.HandlerFunc(subscription.handler))
+	t.Cleanup(server.Close)
+	fixture := newDependencyRefreshFixture(t, server.URL)
+	fixture.provider.httpClient = server.Client()
+	cachePath := filepath.Join(t.TempDir(), "provider.json")
+	fixture.provider.path = cachePath
+
+	report, err := fixture.provider.UpdateWithReport()
+	require.NoError(t, err)
+	require.Equal(t, ApplyStatusCommitted, report.Status)
+	entry1 := fixture.published(t, "p/entry")
+	front1 := fixture.published(t, "p/front")
+	cachedBefore, err := readCacheFile(cachePath)
+	require.NoError(t, err)
+	require.Contains(t, cachedBefore, `"Revision":1`)
+	require.Equal(t, `"v1"`, fixture.provider.lastEtag)
+
+	// v2 gets its own validator and is only partially applied: the entry moves, the dependent fails.
+	subscription.set(dependencyRefreshDocument(2), `"v2"`)
+	fixture.setFrontFail(true)
+	report, err = fixture.provider.UpdateWithReport()
+	require.ErrorContains(t, err, "front revision failed to build")
+	require.Equal(t, ApplyStatusPartial, report.Status)
+	require.True(t, fixture.provider.pendingNodeApply)
+	require.NotSame(t, entry1, fixture.published(t, "p/entry"))
+	require.Same(t, front1, fixture.published(t, "p/front"))
+	require.Equal(t, `"v1"`, fixture.provider.lastEtag)
+	cachedAfterFailure, err := readCacheFile(cachePath)
+	require.NoError(t, err)
+	require.Equal(t, cachedBefore, cachedAfterFailure)
+
+	// Real rollback: the server serves the v1 document again with the SAME validator the client
+	// still holds. The pending request must not revalidate (a 304 would be valid if it did).
+	subscription.set(dependencyRefreshDocument(1), `"v1"`)
+	fixture.setFrontFail(false)
+	report, err = fixture.provider.UpdateWithReport()
+	require.NoError(t, err)
+	require.NotNil(t, report)
+	require.Equal(t, ApplyStatusCommitted, report.Status)
+	require.True(t, report.Downloaded, "the pending refresh must fetch the body unconditionally")
+	require.False(t, fixture.provider.pendingNodeApply)
+	require.Equal(t, 1, fixture.published(t, "p/entry").revision, "the live entry must be the rolled-back v1")
+	require.NotSame(t, entry1, fixture.published(t, "p/entry"))
+	front3 := fixture.published(t, "p/front")
+	require.NotSame(t, front1, front3)
+	require.Equal(t, 3, fixture.attemptsFor("p/entry"))
+	require.Equal(t, 3, fixture.attemptsFor("p/front"))
+	require.Equal(t, `"v1"`, fixture.provider.lastEtag, "the validator is the one returned with the v1 body")
+	cachedAfterRollback, err := readCacheFile(cachePath)
+	require.NoError(t, err)
+	require.Equal(t, cachedBefore, cachedAfterRollback, "the cache must be the rolled-back v1 document again")
+	require.Contains(t, cachedAfterRollback, `"Revision":1`)
+
+	// A clean apply returns to ordinary conditional requests: the next refresh is a genuine 304.
+	report, err = fixture.provider.UpdateWithReport()
+	require.NoError(t, err)
+	require.Equal(t, ApplyStatusUnchanged, report.Status)
+	require.False(t, report.Downloaded)
+	require.Equal(t, 3, fixture.attemptsFor("p/entry"))
+	require.Equal(t, 3, fixture.attemptsFor("p/front"))
+	require.Same(t, front3, fixture.published(t, "p/front"))
+
+	requests, seen := subscription.requestLog()
+	require.Equal(t, 4, requests)
+	require.Equal(t, []string{"", `"v1"`, "", `"v1"`}, seen,
+		"the pending retry must be unconditional; the 304 is only after a clean apply")
+}
+
+// TestPendingApplyRefetchesUnconditionallyWhenServerStillServesV2WithTheOldETag is the second
+// counterexample: the server's document is still v2, but it reports the OLD validator ("v1").
+// A pending refresh must still fetch the body unconditionally, get 200 v2 (not 304), recover the
+// dependent and store the v2 cache with the ETag carried by that same 200 response.
+func TestPendingApplyRefetchesUnconditionallyWhenServerStillServesV2WithTheOldETag(t *testing.T) {
 	subscription := &conditionalSubscription{document: dependencyRefreshDocument(1), etag: `"v1"`}
 	server := httptest.NewServer(http.HandlerFunc(subscription.handler))
 	t.Cleanup(server.Close)
@@ -254,63 +341,63 @@ func TestA304WithAPendingDependentRetryReappliesTheSameDocument(t *testing.T) {
 	cachedBefore, err := readCacheFile(cachePath)
 	require.NoError(t, err)
 	require.Contains(t, cachedBefore, `"Revision":1`)
+	require.Equal(t, `"v1"`, fixture.provider.lastEtag)
 
-	// v2 arrives under its own ETag and the downstream build fails.
+	// v2 is fetched under its own validator and fails partially.
 	subscription.set(dependencyRefreshDocument(2), `"v2"`)
 	fixture.setFrontFail(true)
 	report, err = fixture.provider.UpdateWithReport()
 	require.ErrorContains(t, err, "front revision failed to build")
 	require.Equal(t, ApplyStatusPartial, report.Status)
-	require.Equal(t, `"v1"`, fixture.provider.lastEtag)
-	entry2 := fixture.published(t, "p/entry")
+	require.True(t, fixture.provider.pendingNodeApply)
 	require.Same(t, front1, fixture.published(t, "p/front"))
+	entry2 := fixture.published(t, "p/entry")
+	require.Equal(t, 2, entry2.revision)
+	require.Equal(t, `"v1"`, fixture.provider.lastEtag)
 	cachedAfterFailure, err := readCacheFile(cachePath)
 	require.NoError(t, err)
-	require.Equal(t, cachedBefore, cachedAfterFailure, "a failed apply must not rewrite the cache with the new document")
+	require.Equal(t, cachedBefore, cachedAfterFailure)
 
-	// Before the next refresh the server reports the validator the client still holds ("v1"),
-	// although its document is the v2 body that was parsed: the answer is a 304. It must retry the
-	// pending dependent rebuild against the already-parsed document and recover.
+	// The server is still on v2 but now reuses the old validator "v1". A conditional request
+	// would get a 304; the pending refresh must fetch the body unconditionally instead.
 	subscription.set(dependencyRefreshDocument(2), `"v1"`)
 	fixture.setFrontFail(false)
 	report, err = fixture.provider.UpdateWithReport()
 	require.NoError(t, err)
-	require.NotNil(t, report)
 	require.Equal(t, ApplyStatusCommitted, report.Status)
-	require.False(t, report.Downloaded, "the 304 carried no body")
-	require.Equal(t, `"v1"`, fixture.provider.lastEtag)
+	require.True(t, report.Downloaded, "the pending refresh must fetch the v2 body, not replay it")
+	require.False(t, fixture.provider.pendingNodeApply)
+	require.Equal(t, `"v1"`, fixture.provider.lastEtag, "the stored validator is the one returned with the v2 body")
 	front3 := fixture.published(t, "p/front")
 	require.NotSame(t, front1, front3)
-	require.Same(t, entry2, fixture.published(t, "p/entry"))
+	require.Same(t, entry2, fixture.published(t, "p/entry"), "the already-current entry is reused")
 	require.Equal(t, 2, fixture.attemptsFor("p/entry"))
 	require.Equal(t, 3, fixture.attemptsFor("p/front"))
 	cachedAfterRecovery, err := readCacheFile(cachePath)
 	require.NoError(t, err)
 	require.NotEqual(t, cachedBefore, cachedAfterRecovery)
-	require.Contains(t, cachedAfterRecovery, `"Revision":2`,
-		"the cache is rewritten from the document that is now fully published")
+	require.Contains(t, cachedAfterRecovery, `"Revision":2`, "the cache holds the recovered v2 document")
 
-	// The next 304 has no pending rebuild left and is a true no-op.
+	// After the clean apply the saved validator drives an ordinary conditional 304: no churn.
 	report, err = fixture.provider.UpdateWithReport()
 	require.NoError(t, err)
 	require.Equal(t, ApplyStatusUnchanged, report.Status)
+	require.False(t, report.Downloaded)
 	require.Equal(t, 2, fixture.attemptsFor("p/entry"))
 	require.Equal(t, 3, fixture.attemptsFor("p/front"))
 	require.Same(t, front3, fixture.published(t, "p/front"))
 
-	// Restoring from that cache on a new provider yields the recovered document.
-	restored := newDependencyRefreshFixture(t, server.URL)
-	restored.provider.path = cachePath
-	loaded, err := restored.provider.loadCacheFile()
-	require.NoError(t, err)
-	require.True(t, loaded)
-	require.Equal(t, 2, restored.published(t, "p/entry").revision)
+	requests, seen := subscription.requestLog()
+	require.Equal(t, 4, requests)
+	require.Equal(t, []string{"", `"v1"`, "", `"v1"`}, seen,
+		"the pending retry must omit If-None-Match; the 304 is only after the clean v2 apply")
 }
 
-// TestAStillFailingDependentStaysPendingAcross304Retries is the negative half of the 304 path: a
-// retry that fails again reports the same error, keeps the old object published, and leaves the
-// pending state armed so the next 304 can try again once the fault clears.
-func TestAStillFailingDependentStaysPendingAcross304Retries(t *testing.T) {
+// TestAStillFailingPendingApplyStaysPendingAcrossUnconditionalRetries is the repeated-failure
+// half of the new flow: when the server's current document is still not buildable, an
+// unconditional refresh returns the same error, keeps the old object and the pending state, and
+// writes no cache/metadata/ETag. Once the fault clears the next unconditional refresh recovers.
+func TestAStillFailingPendingApplyStaysPendingAcrossUnconditionalRetries(t *testing.T) {
 	subscription := &conditionalSubscription{document: dependencyRefreshDocument(1), etag: `"v1"`}
 	server := httptest.NewServer(http.HandlerFunc(subscription.handler))
 	t.Cleanup(server.Close)
@@ -326,21 +413,28 @@ func TestAStillFailingDependentStaysPendingAcross304Retries(t *testing.T) {
 	_, err = fixture.provider.UpdateWithReport()
 	require.ErrorContains(t, err, "front revision failed to build")
 	require.Equal(t, 2, fixture.attemptsFor("p/front"))
-	subscription.set(dependencyRefreshDocument(2), `"v1"`)
 
+	// The server reuses the old validator. Because the request is unconditional it is a 200 body
+	// again, the still-failing retry keeps everything untouched, and pending stays armed.
+	subscription.set(dependencyRefreshDocument(2), `"v1"`)
 	report, err := fixture.provider.UpdateWithReport()
 	require.ErrorContains(t, err, "front revision failed to build")
 	require.NotNil(t, report)
 	require.Equal(t, ApplyStatusPartial, report.Status)
+	require.True(t, report.Downloaded)
 	require.True(t, fixture.provider.pendingNodeApply)
-	require.Equal(t, 3, fixture.attemptsFor("p/front"), "the 304 retried the still-failing dependent")
+	require.Equal(t, 3, fixture.attemptsFor("p/front"), "the unconditional refresh retried the still-failing dependent")
 	require.Same(t, front1, fixture.published(t, "p/front"))
 	require.Equal(t, 2, fixture.attemptsFor("p/entry"), "the already-current entry is not rebuilt")
+	requests, seen := subscription.requestLog()
+	require.Equal(t, 3, requests)
+	require.Equal(t, []string{"", `"v1"`, ""}, seen)
 
 	fixture.setFrontFail(false)
 	report, err = fixture.provider.UpdateWithReport()
 	require.NoError(t, err)
 	require.Equal(t, ApplyStatusCommitted, report.Status)
+	require.True(t, report.Downloaded)
 	require.False(t, fixture.provider.pendingNodeApply)
 	require.Equal(t, 4, fixture.attemptsFor("p/front"))
 	require.NotSame(t, front1, fixture.published(t, "p/front"))
@@ -366,11 +460,15 @@ func TestCancellingAFetchKeepsThePendingApplyAndCloseReleasesIt(t *testing.T) {
 	entry2 := fixture.published(t, "p/entry")
 	require.True(t, fixture.provider.pendingNodeApply)
 	require.Equal(t, 2, fixture.attemptsFor("p/front"))
+	updatedBeforeCancel := fixture.provider.UpdatedAt()
+	infoBeforeCancel := fixture.provider.SubscriptionInfo()
 
 	// A fetch cancelled while the request is in flight changes nothing: no publish, no ETag
 	// change, and the pending retry is still armed for the next complete refresh.
 	requestArrived := make(chan struct{})
+	requestValidator := make(chan string, 1)
 	fixture.provider.httpClient = &http.Client{Transport: roundTripperFunc(func(request *http.Request) (*http.Response, error) {
+		requestValidator <- request.Header.Get("If-None-Match")
 		close(requestArrived)
 		<-request.Context().Done()
 		return nil, request.Context().Err()
@@ -386,6 +484,7 @@ func TestCancellingAFetchKeepsThePendingApplyAndCloseReleasesIt(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the provider never sent the cancelled request")
 	}
+	require.Empty(t, <-requestValidator, "the pending request must be unconditional even when it is cancelled")
 	cancel()
 	select {
 	case updateErr := <-fetchDone:
@@ -396,6 +495,8 @@ func TestCancellingAFetchKeepsThePendingApplyAndCloseReleasesIt(t *testing.T) {
 	}
 	require.True(t, fixture.provider.pendingNodeApply, "a cancelled fetch leaves the pending retry armed")
 	require.Equal(t, `"v1"`, fixture.provider.lastEtag)
+	require.Equal(t, updatedBeforeCancel, fixture.provider.UpdatedAt())
+	require.Equal(t, infoBeforeCancel, fixture.provider.SubscriptionInfo())
 	require.Same(t, front1, fixture.published(t, "p/front"))
 	require.Equal(t, 2, fixture.attemptsFor("p/front"))
 	require.Same(t, entry2, fixture.published(t, "p/entry"))
@@ -459,13 +560,12 @@ func (c *memorySubscriptionCache) snapshot() (*adapter.SavedBinary, int) {
 	return cloneSavedBinary(c.sub), c.saves
 }
 
-// TestAFailingPendingRetryOn304LeavesPathCacheAndMetadataUntouched is the regression for the
-// ordering bug the review found: the pending-node retry used to sit AFTER the ordinary 304
-// bookkeeping. With a path cache and no cachefile record, that bookkeeping rewrote the path from
-// lastOutOpts (the failed v2 document) under the OLD validator, and it advanced
-// subscriptionInfo/lastUpdated, before the retry even ran. A retry that fails again must leave
-// every one of those values exactly where the last successful apply left them.
-func TestAFailingPendingRetryOn304LeavesPathCacheAndMetadataUntouched(t *testing.T) {
+// TestAFailingUnconditionalPendingRetryLeavesPathCacheAndMetadataUntouched pins that a
+// still-failing pending retry writes nothing, even though the pending request now asks for the
+// body unconditionally and carries fresh metadata. With a path cache and no cachefile record it
+// must leave the old cache bytes/mtime, subscriptionInfo, lastUpdated and ETag exactly where the
+// last successful apply left them; only a successful retry stores the recovered document.
+func TestAFailingUnconditionalPendingRetryLeavesPathCacheAndMetadataUntouched(t *testing.T) {
 	const (
 		oldInfo   = "upload=1; download=2; total=3; expire=4"
 		newInfo   = "upload=10; download=20; total=30; expire=40"
@@ -509,8 +609,9 @@ func TestAFailingPendingRetryOn304LeavesPathCacheAndMetadataUntouched(t *testing
 	require.Equal(t, infoBefore, fixture.provider.SubscriptionInfo())
 	require.Equal(t, `"v1"`, fixture.provider.lastEtag)
 
-	// The server now answers with the old validator (304) and NEW metadata while the fault is
-	// still present. The retry fails, so none of the 304 bookkeeping may be stored.
+	// The next refresh is the unconditional pending request (no If-None-Match). The server
+	// returns the v2 body with NEW metadata while the fault is still present. The retry fails,
+	// so none of the response bookkeeping may be stored.
 	subscription.set(dependencyRefreshDocument(2), `"v1"`)
 	subscription.setInfo(retryInfo)
 	report, err = fixture.provider.UpdateWithReport()
@@ -518,23 +619,28 @@ func TestAFailingPendingRetryOn304LeavesPathCacheAndMetadataUntouched(t *testing
 	require.NotNil(t, report)
 	require.Equal(t, ApplyStatusPartial, report.Status)
 	require.True(t, fixture.provider.pendingNodeApply)
-	cachedAfter304, err := os.ReadFile(cachePath)
+	cachedAfterRetry, err := os.ReadFile(cachePath)
 	require.NoError(t, err)
-	require.Equal(t, string(cachedBefore), string(cachedAfter304), "a failing 304 retry must not rewrite the path cache")
-	statAfter304, err := os.Stat(cachePath)
+	require.Equal(t, string(cachedBefore), string(cachedAfterRetry), "a failing pending retry must not rewrite the path cache")
+	statAfterRetry, err := os.Stat(cachePath)
 	require.NoError(t, err)
-	require.Equal(t, statBefore.ModTime(), statAfter304.ModTime(), "the path cache mtime must not move on a failed retry")
-	require.Equal(t, updatedBefore, fixture.provider.UpdatedAt(), "lastUpdated must not move on a failed 304 retry")
-	require.Equal(t, infoBefore, fixture.provider.SubscriptionInfo(), "the 304 subscription info must not be adopted on a failed retry")
+	require.Equal(t, statBefore.ModTime(), statAfterRetry.ModTime(), "the path cache mtime must not move on a failed retry")
+	require.Equal(t, updatedBefore, fixture.provider.UpdatedAt(), "lastUpdated must not move on a failed pending retry")
+	require.Equal(t, infoBefore, fixture.provider.SubscriptionInfo(), "the response subscription info must not be adopted on a failed retry")
 	require.Equal(t, `"v1"`, fixture.provider.lastEtag)
 	require.Same(t, front1, fixture.published(t, "p/front"))
 
-	// Fault cleared: the SAME 304 now retries successfully and only then stores document/cache/info.
+	// Fault cleared: the next unconditional refresh retries successfully and only then stores
+	// document/cache/info.
 	fixture.setFrontFail(false)
 	report, err = fixture.provider.UpdateWithReport()
 	require.NoError(t, err)
 	require.Equal(t, ApplyStatusCommitted, report.Status)
-	require.False(t, report.Downloaded)
+	require.True(t, report.Downloaded)
+	requests, seen := subscription.requestLog()
+	require.Equal(t, 4, requests)
+	require.Equal(t, []string{"", `"v1"`, "", ""}, seen,
+		"both pending requests omit If-None-Match; the second one is the successful one")
 	require.False(t, fixture.provider.pendingNodeApply)
 	require.NotSame(t, front1, fixture.published(t, "p/front"))
 	cachedAfterRecovery, err := os.ReadFile(cachePath)
@@ -546,11 +652,11 @@ func TestAFailingPendingRetryOn304LeavesPathCacheAndMetadataUntouched(t *testing
 	require.True(t, fixture.provider.UpdatedAt().After(updatedBefore))
 }
 
-// TestAFailingPendingRetryOn304LeavesTheCacheFileRecordUntouched is the cachefile-record variant:
-// both with and without a path cache. The old 304 code saved the stale record (new LastUpdated,
-// and with hasInfo also a rewritten content header) before the pending retry ran; a failing retry
-// must not save the record at all, and a successful one must replace it with the recovered document.
-func TestAFailingPendingRetryOn304LeavesTheCacheFileRecordUntouched(t *testing.T) {
+// TestAFailingUnconditionalPendingRetryLeavesTheCacheFileRecordUntouched is the cachefile-record
+// variant, both with and without a path cache. A failing pending retry must not save the record
+// at all (no new LastUpdated, no content rewrite), and a successful unconditional retry must
+// replace it with the recovered document and the validator from that response.
+func TestAFailingUnconditionalPendingRetryLeavesTheCacheFileRecordUntouched(t *testing.T) {
 	for _, withPath := range []bool{false, true} {
 		name := "cachefile-only"
 		if withPath {
@@ -602,7 +708,7 @@ func TestAFailingPendingRetryOn304LeavesTheCacheFileRecordUntouched(t *testing.T
 			require.ErrorContains(t, err, "front revision failed to build")
 			require.True(t, fixture.provider.pendingNodeApply)
 
-			// Old validator -> 304, still failing: record, save count, path bytes and metadata all
+			// Unconditional retry, still failing: record, save count, path bytes and metadata all
 			// stay where the last successful document left them.
 			subscription.set(dependencyRefreshDocument(2), `"v1"`)
 			subscription.setInfo(retryInfo)
@@ -626,8 +732,12 @@ func TestAFailingPendingRetryOn304LeavesTheCacheFileRecordUntouched(t *testing.T
 			report, err = fixture.provider.UpdateWithReport()
 			require.NoError(t, err)
 			require.Equal(t, ApplyStatusCommitted, report.Status)
+			require.True(t, report.Downloaded)
 			require.False(t, fixture.provider.pendingNodeApply)
 			require.NotSame(t, front1, fixture.published(t, "p/front"))
+			requests, seen := subscription.requestLog()
+			require.Equal(t, 4, requests)
+			require.Equal(t, []string{"", `"v1"`, "", ""}, seen)
 			recordRecovered, savesRecovered := cache.snapshot()
 			require.Equal(t, savesBefore+1, savesRecovered)
 			require.Equal(t, `"v1"`, recordRecovered.LastEtag)
@@ -644,11 +754,12 @@ func TestAFailingPendingRetryOn304LeavesTheCacheFileRecordUntouched(t *testing.T
 	}
 }
 
-// TestAFailingPendingRetryOn304DoesNotCreateAMissingPathCache covers the case where no successful
-// apply has ever written a path cache: the first document is only partially applied. A forced 304
-// while the retry still fails must not create the file or adopt the response metadata; the same
-// 304 creates it once the fault is cleared.
-func TestAFailingPendingRetryOn304DoesNotCreateAMissingPathCache(t *testing.T) {
+// TestAFailingUnconditionalPendingRetryDoesNotCreateAMissingPathCache covers a provider that has
+// never completed an apply: the first document is partially applied and no path cache exists.
+// Both a repeated failing unconditional refresh and an anomalous 304 to that unconditional request
+// must leave the file absent and the metadata at its zero value; once the fault clears, the next
+// unconditional refresh creates the cache and stores the ETag from that response.
+func TestAFailingUnconditionalPendingRetryDoesNotCreateAMissingPathCache(t *testing.T) {
 	subscription := &conditionalSubscription{
 		document: dependencyRefreshDocument(1),
 		etag:     `"v1"`,
@@ -672,27 +783,262 @@ func TestAFailingPendingRetryOn304DoesNotCreateAMissingPathCache(t *testing.T) {
 	require.True(t, fixture.provider.UpdatedAt().IsZero())
 	require.Equal(t, adapter.SubscriptionInfo{}, fixture.provider.SubscriptionInfo())
 
-	// A forced 304 while the retry still fails must neither create the path cache nor adopt the
-	// response's metadata.
-	subscription.setAlways304(true)
+	// A repeated unconditional refresh whose retry still fails writes nothing either.
 	report, err = fixture.provider.UpdateWithReport()
 	require.ErrorContains(t, err, "front revision failed to build")
 	require.Equal(t, ApplyStatusPartial, report.Status)
+	require.True(t, report.Downloaded)
 	require.True(t, fixture.provider.pendingNodeApply)
 	require.NoFileExists(t, cachePath, "a failing retry must not create a cache file that never existed")
 	require.Empty(t, fixture.provider.lastEtag)
 	require.True(t, fixture.provider.UpdatedAt().IsZero())
 	require.Equal(t, adapter.SubscriptionInfo{}, fixture.provider.SubscriptionInfo())
 
-	// Cleared fault: the same 304 now retries successfully and creates the cache.
+	// An anomalous 304 answer to the unconditional request is refused without writing anything.
+	subscription.setAlways304(true)
+	report, err = fixture.provider.UpdateWithReport()
+	require.ErrorContains(t, err, "304 Not Modified for an unconditional request")
+	require.NotNil(t, report)
+	require.Equal(t, ApplyStatusUnknown, report.Status)
+	require.True(t, fixture.provider.pendingNodeApply)
+	require.NoFileExists(t, cachePath, "an anomalous 304 must not create a cache file that never existed")
+	require.Empty(t, fixture.provider.lastEtag)
+	require.True(t, fixture.provider.UpdatedAt().IsZero())
+	require.Equal(t, adapter.SubscriptionInfo{}, fixture.provider.SubscriptionInfo())
+
+	// Cleared fault and a normal server: the unconditional refresh recovers and creates the cache.
+	subscription.setAlways304(false)
 	fixture.setFrontFail(false)
 	report, err = fixture.provider.UpdateWithReport()
 	require.NoError(t, err)
 	require.Equal(t, ApplyStatusCommitted, report.Status)
+	require.True(t, report.Downloaded)
 	require.False(t, fixture.provider.pendingNodeApply)
 	cached, readErr := os.ReadFile(cachePath)
 	require.NoError(t, readErr)
 	require.Contains(t, string(cached), `"Revision":1`)
 	require.Equal(t, `"v1"`, fixture.provider.lastEtag)
 	require.Equal(t, int64(3), fixture.provider.SubscriptionInfo().Total)
+}
+
+// TestPendingAnomalous304IsRefusedWithoutWrites: a server that answers 304 to the unconditional
+// pending request must not be treated as "unchanged" or as a trigger to replay lastOutOpts.
+// Nothing - live objects, path cache bytes/mtime, subscription info, lastUpdated or ETag - may
+// move, and the pending retry stays armed for the next refresh.
+func TestPendingAnomalous304IsRefusedWithoutWrites(t *testing.T) {
+	const (
+		oldInfo   = "upload=1; download=2; total=3; expire=4"
+		newInfo   = "upload=10; download=20; total=30; expire=40"
+		retryInfo = "upload=100; download=200; total=300; expire=400"
+	)
+	subscription := &conditionalSubscription{document: dependencyRefreshDocument(1), etag: `"v1"`, info: oldInfo}
+	server := httptest.NewServer(http.HandlerFunc(subscription.handler))
+	t.Cleanup(server.Close)
+	fixture := newDependencyRefreshFixture(t, server.URL)
+	fixture.provider.httpClient = server.Client()
+	cachePath := filepath.Join(t.TempDir(), "provider.json")
+	fixture.provider.path = cachePath
+
+	report, err := fixture.provider.UpdateWithReport()
+	require.NoError(t, err)
+	require.Equal(t, ApplyStatusCommitted, report.Status)
+	front1 := fixture.published(t, "p/front")
+	cachedBefore, err := os.ReadFile(cachePath)
+	require.NoError(t, err)
+	statBefore, err := os.Stat(cachePath)
+	require.NoError(t, err)
+	updatedBefore := fixture.provider.UpdatedAt()
+	infoBefore := fixture.provider.SubscriptionInfo()
+
+	subscription.set(dependencyRefreshDocument(2), `"v2"`)
+	subscription.setInfo(newInfo)
+	fixture.setFrontFail(true)
+	report, err = fixture.provider.UpdateWithReport()
+	require.ErrorContains(t, err, "front revision failed to build")
+	require.Equal(t, ApplyStatusPartial, report.Status)
+	require.True(t, fixture.provider.pendingNodeApply)
+	entry2 := fixture.published(t, "p/entry")
+	require.Same(t, front1, fixture.published(t, "p/front"))
+	require.Equal(t, `"v1"`, fixture.provider.lastEtag)
+
+	// The server answers 304 to the next, unconditional pending request. It carries new metadata
+	// and an ETag; none of it may be adopted, and lastOutOpts must not be replayed as a body.
+	subscription.setInfo(retryInfo)
+	subscription.setAlways304(true)
+	report, err = fixture.provider.UpdateWithReport()
+	require.ErrorContains(t, err, "304 Not Modified for an unconditional request")
+	require.NotNil(t, report)
+	require.Equal(t, ApplyStatusUnknown, report.Status)
+	require.True(t, fixture.provider.pendingNodeApply)
+	cachedAfter304, err := os.ReadFile(cachePath)
+	require.NoError(t, err)
+	require.Equal(t, string(cachedBefore), string(cachedAfter304))
+	statAfter304, err := os.Stat(cachePath)
+	require.NoError(t, err)
+	require.Equal(t, statBefore.ModTime(), statAfter304.ModTime())
+	require.Equal(t, updatedBefore, fixture.provider.UpdatedAt())
+	require.Equal(t, infoBefore, fixture.provider.SubscriptionInfo())
+	require.Equal(t, `"v1"`, fixture.provider.lastEtag)
+	require.Same(t, entry2, fixture.published(t, "p/entry"))
+	require.Same(t, front1, fixture.published(t, "p/front"))
+	require.Equal(t, 2, fixture.attemptsFor("p/entry"))
+	require.Equal(t, 2, fixture.attemptsFor("p/front"))
+	requests, seen := subscription.requestLog()
+	require.Equal(t, 3, requests)
+	require.Equal(t, []string{"", `"v1"`, ""}, seen,
+		"the anomalous 304 must have been the answer to an unconditional request")
+
+	// A normal server/document afterwards still recovers on the next unconditional refresh.
+	subscription.setAlways304(false)
+	subscription.setInfo(newInfo)
+	subscription.set(dependencyRefreshDocument(2), `"v2"`)
+	fixture.setFrontFail(false)
+	report, err = fixture.provider.UpdateWithReport()
+	require.NoError(t, err)
+	require.Equal(t, ApplyStatusCommitted, report.Status)
+	require.True(t, report.Downloaded)
+	require.False(t, fixture.provider.pendingNodeApply)
+	require.NotSame(t, front1, fixture.published(t, "p/front"))
+	require.Equal(t, `"v2"`, fixture.provider.lastEtag)
+}
+
+// TestPendingUnconditionalRequestFollowsARedirectAndStoresTheFinalResponseValidator: after a
+// pending apply the unconditional GET may be redirected. Neither request may carry the old
+// validator, and the body plus ETag stored must be the final response's own pair.
+func TestPendingUnconditionalRequestFollowsARedirectAndStoresTheFinalResponseValidator(t *testing.T) {
+	subscription := &conditionalSubscription{document: dependencyRefreshDocument(1), etag: `"v1"`}
+	server := httptest.NewServer(http.HandlerFunc(subscription.handler))
+	t.Cleanup(server.Close)
+
+	var targetAccess sync.Mutex
+	var targetSeen []string
+	target := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		targetAccess.Lock()
+		targetSeen = append(targetSeen, request.Header.Get("If-None-Match"))
+		targetAccess.Unlock()
+		writer.Header().Set("Etag", `"v2-redirected"`)
+		_, _ = writer.Write([]byte(dependencyRefreshDocument(2)))
+	}))
+	t.Cleanup(target.Close)
+
+	fixture := newDependencyRefreshFixture(t, server.URL)
+	fixture.provider.httpClient = server.Client()
+	cachePath := filepath.Join(t.TempDir(), "provider.json")
+	fixture.provider.path = cachePath
+
+	report, err := fixture.provider.UpdateWithReport()
+	require.NoError(t, err)
+	require.Equal(t, ApplyStatusCommitted, report.Status)
+	front1 := fixture.published(t, "p/front")
+	cachedBefore, err := readCacheFile(cachePath)
+	require.NoError(t, err)
+	require.Contains(t, cachedBefore, `"Revision":1`)
+
+	subscription.set(dependencyRefreshDocument(2), `"v2"`)
+	fixture.setFrontFail(true)
+	report, err = fixture.provider.UpdateWithReport()
+	require.ErrorContains(t, err, "front revision failed to build")
+	require.Equal(t, ApplyStatusPartial, report.Status)
+	require.True(t, fixture.provider.pendingNodeApply)
+	require.Same(t, front1, fixture.published(t, "p/front"))
+
+	subscription.setRedirect(target.URL + "/subscription")
+	fixture.setFrontFail(false)
+	report, err = fixture.provider.UpdateWithReport()
+	require.NoError(t, err)
+	require.Equal(t, ApplyStatusCommitted, report.Status)
+	require.True(t, report.Downloaded)
+	require.False(t, fixture.provider.pendingNodeApply)
+	require.NotSame(t, front1, fixture.published(t, "p/front"))
+	require.Equal(t, `"v2-redirected"`, fixture.provider.lastEtag, "the validator must come from the final response")
+	cachedAfter, err := readCacheFile(cachePath)
+	require.NoError(t, err)
+	require.Contains(t, cachedAfter, `"Revision":2`)
+
+	requests, seen := subscription.requestLog()
+	require.Equal(t, 3, requests)
+	require.Equal(t, []string{"", `"v1"`, ""}, seen)
+	targetAccess.Lock()
+	redirected := append([]string(nil), targetSeen...)
+	targetAccess.Unlock()
+	require.Equal(t, []string{""}, redirected, "the old validator must not be forwarded to the redirect target")
+
+	// Restore the ordinary origin and validator: the next request is a genuine conditional 304.
+	subscription.setRedirect("")
+	subscription.set(dependencyRefreshDocument(2), `"v2-redirected"`)
+	report, err = fixture.provider.UpdateWithReport()
+	require.NoError(t, err)
+	require.Equal(t, ApplyStatusUnchanged, report.Status)
+	require.False(t, report.Downloaded)
+	requests, seen = subscription.requestLog()
+	require.Equal(t, 4, requests)
+	require.Equal(t, `"v2-redirected"`, seen[3])
+}
+
+// TestPendingUnconditionalRequestRefusesA304FromARedirectTarget: a redirect is followed, but a
+// 304 from the final target is still an invalid answer to the unconditional pending request. It
+// must leave the state untouched and the pending retry armed.
+func TestPendingUnconditionalRequestRefusesA304FromARedirectTarget(t *testing.T) {
+	subscription := &conditionalSubscription{document: dependencyRefreshDocument(1), etag: `"v1"`}
+	server := httptest.NewServer(http.HandlerFunc(subscription.handler))
+	t.Cleanup(server.Close)
+
+	var targetAccess sync.Mutex
+	var targetSeen []string
+	target := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		targetAccess.Lock()
+		targetSeen = append(targetSeen, request.Header.Get("If-None-Match"))
+		targetAccess.Unlock()
+		writer.Header().Set("Etag", `"v1"`)
+		writer.WriteHeader(http.StatusNotModified)
+	}))
+	t.Cleanup(target.Close)
+
+	fixture := newDependencyRefreshFixture(t, server.URL)
+	fixture.provider.httpClient = server.Client()
+	cachePath := filepath.Join(t.TempDir(), "provider.json")
+	fixture.provider.path = cachePath
+
+	report, err := fixture.provider.UpdateWithReport()
+	require.NoError(t, err)
+	front1 := fixture.published(t, "p/front")
+	cachedBefore, err := readCacheFile(cachePath)
+	require.NoError(t, err)
+
+	subscription.set(dependencyRefreshDocument(2), `"v2"`)
+	fixture.setFrontFail(true)
+	report, err = fixture.provider.UpdateWithReport()
+	require.ErrorContains(t, err, "front revision failed to build")
+	require.True(t, fixture.provider.pendingNodeApply)
+
+	subscription.setRedirect(target.URL + "/subscription")
+	fixture.setFrontFail(false)
+	report, err = fixture.provider.UpdateWithReport()
+	require.ErrorContains(t, err, "304 Not Modified for an unconditional request")
+	require.Equal(t, ApplyStatusUnknown, report.Status)
+	require.True(t, fixture.provider.pendingNodeApply)
+	require.Equal(t, `"v1"`, fixture.provider.lastEtag)
+	require.Same(t, front1, fixture.published(t, "p/front"))
+	require.Equal(t, 2, fixture.attemptsFor("p/front"))
+	cachedAfter, err := readCacheFile(cachePath)
+	require.NoError(t, err)
+	require.Equal(t, cachedBefore, cachedAfter)
+
+	targetAccess.Lock()
+	redirected := append([]string(nil), targetSeen...)
+	targetAccess.Unlock()
+	require.Equal(t, []string{""}, redirected)
+	requests, seen := subscription.requestLog()
+	require.Equal(t, 3, requests)
+	require.Equal(t, []string{"", `"v1"`, ""}, seen)
+
+	// Recovery is still possible once the server behaves: the next unconditional request wins.
+	subscription.setRedirect("")
+	subscription.set(dependencyRefreshDocument(2), `"v2"`)
+	report, err = fixture.provider.UpdateWithReport()
+	require.NoError(t, err)
+	require.Equal(t, ApplyStatusCommitted, report.Status)
+	require.True(t, report.Downloaded)
+	require.False(t, fixture.provider.pendingNodeApply)
+	require.NotSame(t, front1, fixture.published(t, "p/front"))
 }

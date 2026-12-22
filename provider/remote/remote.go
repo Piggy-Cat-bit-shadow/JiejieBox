@@ -73,11 +73,11 @@ type ProviderRemote struct {
 	ticker           *time.Ticker
 	updating         atomic.Bool
 	// pendingNodeApply is true when the last parsed document was applied with at least one node
-	// failure. Its ETag and cache are deliberately NOT stored on that outcome, so an ordinary
-	// server answers the next conditional request with the full document. A 304 answer must not
-	// strand the dependent rebuild that apply left behind: the unchanged path re-applies the same
-	// parsed document (see fetchReport). Guarded by fetchAccess; the startup restore runs before
-	// any fetch worker starts.
+	// failure. Its ETag and cache are deliberately NOT stored on that outcome. While it is set,
+	// the next refresh omits If-None-Match and fetches the server's current body unconditionally,
+	// so the body and the validator that is stored afterwards come from the SAME response (see
+	// fetchReport). A 304 answer to that unconditional request is refused without storing
+	// anything. Guarded by fetchAccess; the startup restore runs before any fetch worker starts.
 	pendingNodeApply bool
 
 	// Application report state (C03). The revision counters are separate so an attempt can be
@@ -734,7 +734,13 @@ func (s *ProviderRemote) fetchReport(ctx context.Context, isStart bool) (*ApplyR
 	if err != nil {
 		return report, E.New("create provider request: ", s.redact(err.Error()))
 	}
-	if s.lastEtag != "" {
+	// A pending apply means the provider's live set is a partially applied document that no
+	// validator describes. The next request must therefore fetch the server's CURRENT body
+	// unconditionally: the ETag and the body have to come from the same response. Sending the
+	// old validator here would let a conforming server answer 304 after it reverted to the old
+	// document, and replaying lastOutOpts would then pair that old validator with the failed
+	// new document. With no pending apply the ordinary conditional request is unchanged.
+	if s.lastEtag != "" && !s.pendingNodeApply {
 		req.Header.Set("If-None-Match", s.lastEtag)
 	}
 	req.Header.Set("User-Agent", s.userAgent)
@@ -753,39 +759,13 @@ func (s *ProviderRemote) fetchReport(ctx context.Context, isStart bool) (*ApplyR
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotModified:
-		if s.pendingNodeApply && len(s.lastOutOpts) > 0 {
-			// The previous document was applied with a node failure, so its ETag was never stored
-			// and its cache was never written. A conforming server answers the conditional
-			// request with 200 and the body; this branch is reachable when the server reuses an
-			// ETag across the changed document (or went back to the cached one). Either way the
-			// provider's live set is the partially applied document, and "unchanged" must not
-			// end the retry of the dependent that failed: re-apply that exact document.
-			//
-			// This runs BEFORE every piece of 304 bookkeeping (subscription info, lastUpdated, the
-			// cachefile record and the path cache). A retry that fails again must return with all
-			// of them still describing the previously cached document: the failed document never
-			// advanced any of them on the 200 path either, and rewriting the path cache from
-			// lastOutOpts here would publish the half-applied document under the old validator.
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return report, E.Cause(ctxErr, "retry provider document")
-			}
-			nodeErr := s.UpdateNodes(s.lastOutOpts)
-			s.pendingNodeApply = nodeErr != nil
-			groupErr := s.UpdateGroups()
-			if err := s.classifyApply(report, nodeErr, groupErr); err != nil {
-				return report, err
-			}
-			// Only a fully published retry stores anything: the complete document (nodes, artifact
-			// snapshot, path/cachefile, subscription info) and the ETag.
-			newEtag := resp.Header.Get("Etag")
-			if newEtag == "" {
-				newEtag = s.lastEtag
-			}
-			if err := s.storePublishedDocument(report, hasInfo, infoStr, info, newEtag); err != nil {
-				return report, err
-			}
-			s.logger.Info("updated outbound provider ", s.Tag(), " (pending document re-applied after 304)")
-			return report, nil
+		if s.pendingNodeApply {
+			// No If-None-Match was sent for this request because a pending apply has no validator
+			// that describes its live state. A 304 here is therefore not a valid answer: accepting
+			// it (or replaying lastOutOpts) would pair the old cached validator with a document
+			// the server may no longer serve - e.g. after the server rolled back. Store NOTHING;
+			// leave the pending retry armed so the next refresh asks unconditionally again.
+			return report, E.New("provider returned 304 Not Modified for an unconditional request with a pending node apply")
 		}
 		s.infoMu.Lock()
 		s.subscriptionInfo = info
