@@ -549,8 +549,8 @@ func TestBudgetAuthorityInvalidPublicationKeepsLastSafe(t *testing.T) {
 	const category BudgetCategory = "dns-cache"
 	authority := NewBudgetAuthority()
 	initial := authority.Snapshot()
-	if initial.Version != 0 || initial.Valid || initial.Level != LevelNormal {
-		t.Fatalf("initial snapshot=%+v; want Version 0 Valid false Normal", initial)
+	if initial.Version != 0 || initial.SampleSeq != 0 || initial.Valid || initial.Level != LevelNormal || !initial.GenerationActive {
+		t.Fatalf("initial snapshot=%+v; want Version 0 SampleSeq 0 Valid false Normal active", initial)
 	}
 
 	authorityTestPublish(t, authority, LevelNormal, map[BudgetCategory]BudgetLimit{
@@ -563,8 +563,9 @@ func TestBudgetAuthorityInvalidPublicationKeepsLastSafe(t *testing.T) {
 		t.Fatalf("armed publication=%+v; want Version 2 Armed Cap 4", armed)
 	}
 
-	// Invalid observation: tries to escalate to Critical and open huge caps. None of that may take
-	// effect; only Version/Valid move so the missing measurement is observable.
+	// Invalid observation: tries to escalate to Critical, open huge caps and change generation.
+	// None of that may take effect. SampleSeq advances and Valid turns false; authorization
+	// Version and the active generation stay put, so outstanding tickets are not made stale.
 	invalid, err := authority.Publish(BudgetPublication{
 		Level:      LevelCritical,
 		Valid:      false,
@@ -577,11 +578,17 @@ func TestBudgetAuthorityInvalidPublicationKeepsLastSafe(t *testing.T) {
 	if err != nil {
 		t.Fatalf("invalid Publish: %v", err)
 	}
-	if invalid.Version != armed.Version+1 {
-		t.Fatalf("invalid Version=%d, want %d", invalid.Version, armed.Version+1)
+	if invalid.Version != armed.Version {
+		t.Fatalf("invalid Version=%d, want unchanged authorization version %d", invalid.Version, armed.Version)
+	}
+	if invalid.SampleSeq != armed.SampleSeq+1 {
+		t.Fatalf("invalid SampleSeq=%d, want %d", invalid.SampleSeq, armed.SampleSeq+1)
 	}
 	if invalid.Valid {
 		t.Fatal("invalid publication reports Valid true")
+	}
+	if invalid.Generation != armed.Generation || invalid.GenerationActive != armed.GenerationActive {
+		t.Fatalf("invalid publication changed generation: %+v; want %+v", invalid, armed)
 	}
 	if invalid.Level != LevelArmed {
 		t.Fatalf("invalid publication changed Level to %v; want last-safe Armed", invalid.Level)

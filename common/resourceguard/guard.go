@@ -161,6 +161,9 @@ type Guard struct {
 	// policy owner has already published a new generation) and Advance applies that snapshot's
 	// plan to the gate. The legacy pressure-closure path below is untouched when this is nil.
 	authority *BudgetAuthority
+	// authorityAfterPlanTestHook is a test-only pause point, called with g.access held after the
+	// new gate plan is installed and before appliedVersion is published. Nil in production.
+	authorityAfterPlanTestHook func()
 
 	access     sync.Mutex
 	level      Level
@@ -377,6 +380,19 @@ func (g *Guard) Advance() Level {
 // a caller that read an older snapshot cannot overwrite a newer plan. The level change count
 // (Transitions) increments only on an actual level change, and the shed hooks run only on entry
 // into Critical, not on every poll that republishes the same Critical level with a new Version.
+//
+// The gate plan is written BEFORE appliedVersion is published, all under g.access. A concurrent
+// AdvanceFor that observes the old appliedVersion therefore blocks on g.access instead of taking
+// the fast path and acquiring against the old plan; when it sees the new appliedVersion the plan
+// has already been installed. AcquireFor also revalidates Version and Generation after the gate
+// returns a permit (see acquireForWithAuthority), covering a publication that lands while the
+// caller was queued. The authority producer owns the demotion decision, so a valid snapshot's
+// lower level is applied without the legacy DemoteAfter dwell; a stale snapshot cannot reopen
+// early because Version is an applied high-water mark.
+//
+// runShed still uses the existing shared ReclaimClaim/Guard hooks (only on non-Critical ->
+// Critical); unifying that synchronous shed with the timer's own same-Critical pass is the next
+// arbitration step and is deliberately not changed in this batch.
 func (g *Guard) advanceAuthority() Level {
 	snapshot := g.authority.Snapshot()
 	level := snapshot.Level
@@ -390,15 +406,22 @@ func (g *Guard) advanceAuthority() Level {
 		return level
 	}
 	previous := g.level
-	g.appliedVersion.Store(version)
-	g.applied.Store(uint32(level))
 	if level != previous {
+		// Install the plan first: while appliedVersion is still the old value a concurrent
+		// Advance blocks on g.access and cannot return to call gate.Acquire with the old plan.
+		g.gate.setPlan(g.config.planFor(level))
+		if g.authorityAfterPlanTestHook != nil {
+			g.authorityAfterPlanTestHook()
+		}
 		g.level = level
 		g.levelSince = g.clockNow()
 		g.lowSince = time.Time{}
 		g.transitions++
-		g.gate.setPlan(g.config.planFor(level))
 	}
+	// Publishing the new applied version is the single commit point for this snapshot: from here
+	// on every fast-path reader observes both the new Version and the new gate plan.
+	g.appliedVersion.Store(version)
+	g.applied.Store(uint32(level))
 	g.access.Unlock()
 	if level == LevelCritical && previous != LevelCritical {
 		g.runShed()
@@ -425,6 +448,9 @@ func (g *Guard) AcquireFor(ctx context.Context, class Class, key string) (*Permi
 	if g == nil {
 		return nil, nil
 	}
+	if g.authority != nil {
+		return g.acquireForWithAuthority(ctx, class, key)
+	}
 	// The admission path ADVANCES the policy: a new expensive creation is the moment at which the
 	// current pressure must be reflected in the gate's shape, and a shed hook may run for a
 	// transition that lands here. Readers never do this (see Level).
@@ -439,6 +465,59 @@ func (g *Guard) AcquireFor(ctx context.Context, class Class, key string) (*Permi
 		}
 	}
 	return g.gate.Acquire(ctx, class)
+}
+
+// acquireForWithAuthority is the authority-backed admission loop. It closes two windows the
+// legacy path does not have to think about:
+//
+//  1. A permit granted by Gate may have waited through a new BudgetVersion or a new generation.
+//     The caller must not take an old-generation authorization. After Gate hands out a slot we
+//     re-read the authority snapshot; if Version or Generation moved (or admission stopped) the
+//     permit is released immediately and the caller retries from the new snapshot, or returns
+//     ErrBudgetGeneration if the generation is no longer active. A returned permit is therefore
+//     pinned to the same Version+Generation that the applied gate plan belongs to.
+//  2. A publication can land between Advance and Gate.Acquire. The post-grant check sees the
+//     version change and retries; the gate plan is synchronised before appliedVersion is
+//     published, so no caller can use the new version with the old plan.
+//
+// Waiting/fairness/cancellation still belong to the existing Gate; this loop does not queue.
+func (g *Guard) acquireForWithAuthority(ctx context.Context, class Class, key string) (*Permit, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		g.advanceAuthority()
+		snapshot := g.authority.Snapshot()
+		if !snapshot.GenerationActive {
+			return nil, ErrBudgetGeneration
+		}
+		if uint64(snapshot.Version) != g.appliedVersion.Load() {
+			// A newer publication arrived after advanceAuthority read its snapshot; apply it.
+			continue
+		}
+		// The fast-fail policy is applied after the policy is published and before the gate is
+		// consulted, exactly as the legacy path documents. It is not a capacity decision.
+		if class != ClassInteractive {
+			if err := g.rateGate(ctx, key); err != nil {
+				return nil, err
+			}
+		}
+		permit, err := g.gate.Acquire(ctx, class)
+		if err != nil {
+			return nil, err
+		}
+		after := g.authority.Snapshot()
+		if !after.GenerationActive || after.Generation != snapshot.Generation {
+			permit.Release()
+			return nil, ErrBudgetGeneration
+		}
+		if after.Version == snapshot.Version {
+			return permit, nil
+		}
+		// The grant belongs to a superseded policy (same generation, newer authorization
+		// Version): never hand it to the caller, but retry under the new plan.
+		permit.Release()
+	}
 }
 
 // observe advances the level state machine and reports it.
@@ -574,9 +653,16 @@ type GuardStats struct {
 	// BudgetVersion is the Version of the BudgetAuthority snapshot Level was read from when the
 	// guard was built with NewGuardWithAuthority. It is zero for a legacy pressure-source guard.
 	BudgetVersion BudgetVersion
+	// BudgetSampleSeq is the authority's observation counter for that same snapshot. It advances
+	// even when the authorization Version does not (validity-only changes, unchanged policy).
+	BudgetSampleSeq uint64
 	// BudgetValid reports whether that snapshot was a valid measurement. It is false for a
 	// legacy guard and for an authority that has not published a valid observation yet.
 	BudgetValid bool
+	// BudgetGeneration and BudgetGenerationActive expose the snapshot's instance generation and
+	// whether admission is open for it. They are zero/false for a legacy guard.
+	BudgetGeneration       uint64
+	BudgetGenerationActive bool
 }
 
 // Stats reports a consistent snapshot: the level, how often it moved, and the gate's counters.
@@ -606,12 +692,15 @@ func (g *Guard) Stats() GuardStats {
 		gateStats := g.gate.Stats()
 		g.access.Unlock()
 		return GuardStats{
-			Level:         snapshot.Level,
-			Transitions:   transitions,
-			Gate:          gateStats,
-			Rate:          g.rateStats(g.clockNow()),
-			BudgetVersion: snapshot.Version,
-			BudgetValid:   snapshot.Valid,
+			Level:                  snapshot.Level,
+			Transitions:            transitions,
+			Gate:                   gateStats,
+			Rate:                   g.rateStats(g.clockNow()),
+			BudgetVersion:          snapshot.Version,
+			BudgetSampleSeq:        snapshot.SampleSeq,
+			BudgetValid:            snapshot.Valid,
+			BudgetGeneration:       snapshot.Generation,
+			BudgetGenerationActive: snapshot.GenerationActive,
 		}
 	}
 	// The snapshot is read under the policy lock, and the level is the one the gate is actually
@@ -671,6 +760,11 @@ func BackgroundAllowed(ctx context.Context) bool {
 	guard := FromContext(ctx)
 	if guard == nil {
 		return true
+	}
+	if guard.authority != nil && !guard.authority.Snapshot().GenerationActive {
+		// A stopped generation is not allowed to start new speculative work (and Level's last-safe
+		// value is kept only as history, not as an admission grant).
+		return false
 	}
 	// This is a DECISION about whether work may start, not a status read, so it ADVANCES the policy
 	// first - the same rule AcquireFor follows. Level() is deliberately read-only after the M09

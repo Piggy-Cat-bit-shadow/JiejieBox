@@ -189,21 +189,29 @@ func (s *Service) guardMetadata() any {
 	stats := s.guard.Stats()
 	gate := stats.Gate
 	return map[string]any{
-		"level":        stats.Level.String(),
-		"transitions":  stats.Transitions,
-		"limit":        gate.Limit,
-		"queueLimit":   gate.QueueLimit,
-		"waitBudgetMs": gate.WaitBudget.Milliseconds(),
-		"inflight":     gate.Inflight,
-		"waiters":      gate.Waiters,
-		"maxInflight":  gate.MaxInflight,
-		"requested":    gate.Requested,
-		"admitted":     gate.Admitted,
-		"queued":       gate.Queued,
-		"refused":      gate.Refused,
-		"timedOut":     gate.TimedOut,
-		"canceled":     gate.Canceled,
-		"released":     gate.Released,
+		"level":       stats.Level.String(),
+		"transitions": stats.Transitions,
+		// Budget generation identity for the snapshot this guard reports: the authorization
+		// Version (changes only on policy/generation), the every-Publish SampleSeq, validity and
+		// the active instance generation. Legacy pressure-source guards report their zero values.
+		"budgetVersion":          stats.BudgetVersion,
+		"budgetSampleSeq":        stats.BudgetSampleSeq,
+		"budgetValid":            stats.BudgetValid,
+		"budgetGeneration":       stats.BudgetGeneration,
+		"budgetGenerationActive": stats.BudgetGenerationActive,
+		"limit":                  gate.Limit,
+		"queueLimit":             gate.QueueLimit,
+		"waitBudgetMs":           gate.WaitBudget.Milliseconds(),
+		"inflight":               gate.Inflight,
+		"waiters":                gate.Waiters,
+		"maxInflight":            gate.MaxInflight,
+		"requested":              gate.Requested,
+		"admitted":               gate.Admitted,
+		"queued":                 gate.Queued,
+		"refused":                gate.Refused,
+		"timedOut":               gate.TimedOut,
+		"canceled":               gate.Canceled,
+		"released":               gate.Released,
 		// The fast-fail policy is reported separately from the capacity counters: "the limit
 		// refused 3" and "starting 12 more would have been wasted" are different events, and a
 		// reader must not have to infer one from the other.
@@ -515,6 +523,13 @@ func (s *Service) stopTimer() {
 	var state timerState
 	if timer := s.adaptiveTimer.Load(); timer != nil {
 		state = timer.stop()
+	}
+	if s.authority != nil {
+		// Stop closes admission for this instance generation but keeps the last-safe snapshot as
+		// history. Existing holders may still Release/Shrink what they committed; a new Reserve
+		// or an old still-reserved ticket's Commit is refused with ErrBudgetGeneration. Do not
+		// publish a Normal snapshot here: stopping must never reopen the gate.
+		s.authority.Stop()
 	}
 	s.pressure.Store(uint32(tun.MemoryPressureNone))
 	if s.recorder != nil {

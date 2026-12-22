@@ -29,7 +29,8 @@ func TestGuardWithAuthorityReadsSnapshotLevelWithoutAdvance(t *testing.T) {
 		t.Fatalf("initial Level=%v, want Normal", got)
 	}
 	stats := guard.Stats()
-	if stats.Level != LevelNormal || stats.Transitions != 0 || stats.BudgetVersion != first.Version || !stats.BudgetValid {
+	if stats.Level != LevelNormal || stats.Transitions != 0 || stats.BudgetVersion != first.Version ||
+		stats.BudgetSampleSeq != first.SampleSeq || !stats.BudgetValid {
 		t.Fatalf("initial Stats=%+v; want Normal/0/Version %d/valid", stats, first.Version)
 	}
 	if stats.Gate.Limit != config.planFor(LevelNormal).limit {
@@ -55,7 +56,8 @@ func TestGuardWithAuthorityReadsSnapshotLevelWithoutAdvance(t *testing.T) {
 		t.Fatalf("Advance from Critical snapshot=%v, want Critical", got)
 	}
 	stats = guard.Stats()
-	if stats.Level != LevelCritical || stats.Transitions != 1 || stats.BudgetVersion != critical.Version || !stats.BudgetValid {
+	if stats.Level != LevelCritical || stats.Transitions != 1 || stats.BudgetVersion != critical.Version ||
+		stats.BudgetSampleSeq != critical.SampleSeq || !stats.BudgetValid {
 		t.Fatalf("Stats after Critical Advance=%+v; want Critical/1/version %d/valid", stats, critical.Version)
 	}
 	if stats.Gate.Limit != config.planFor(LevelCritical).limit || stats.Gate.QueueLimit != config.planFor(LevelCritical).queue {
@@ -76,10 +78,17 @@ func TestGuardWithAuthorityReadsSnapshotLevelWithoutAdvance(t *testing.T) {
 	// A later poll republishes Critical with a new Version. It is the same applied level, so it
 	// must neither count another transition nor run the shed hooks again.
 	criticalAgain := guardAuthorityPublish(t, authority, LevelCritical, true)
+	if criticalAgain.Version != critical.Version {
+		t.Fatalf("same Critical policy publish advanced Version %d -> %d; want unchanged", critical.Version, criticalAgain.Version)
+	}
+	if criticalAgain.SampleSeq != critical.SampleSeq+1 {
+		t.Fatalf("same Critical policy publish SampleSeq=%d, want %d", criticalAgain.SampleSeq, critical.SampleSeq+1)
+	}
 	if got := guard.Advance(); got != LevelCritical {
 		t.Fatalf("Advance with same Critical level=%v, want Critical", got)
 	}
-	if stats = guard.Stats(); stats.Transitions != 1 || stats.BudgetVersion != criticalAgain.Version || sheds.Load() != 1 {
+	if stats = guard.Stats(); stats.Transitions != 1 || stats.BudgetVersion != criticalAgain.Version ||
+		stats.BudgetSampleSeq != criticalAgain.SampleSeq || sheds.Load() != 1 {
 		t.Fatalf("republished Critical changed transitions/version/shed: %+v sheds=%d", stats, sheds.Load())
 	}
 
@@ -96,13 +105,18 @@ func TestGuardWithAuthorityReadsSnapshotLevelWithoutAdvance(t *testing.T) {
 	if stats.Transitions != 2 || stats.Gate.Limit != config.planFor(LevelArmed).limit || stats.Gate.QueueLimit != config.planFor(LevelArmed).queue {
 		t.Fatalf("after Armed: Stats=%+v; want transitions 2 and armed plan", stats)
 	}
-	if stats.BudgetVersion != armed.Version || !stats.BudgetValid || sheds.Load() != 1 {
+	if stats.BudgetVersion != armed.Version || stats.BudgetSampleSeq != armed.SampleSeq || !stats.BudgetValid || sheds.Load() != 1 {
 		t.Fatalf("after Armed: budget version/valid/shed wrong: %+v sheds=%d", stats, sheds.Load())
 	}
 
 	// An invalid publication cannot raise the level back to Critical or reopen the gate. The
-	// authority retains last-safe Armed while Version advances and Valid turns false.
+	// authority retains last-safe Armed, keeps the authorization Version, advances SampleSeq
+	// and turns Valid false.
 	invalid := guardAuthorityPublish(t, authority, LevelCritical, false)
+	if invalid.Version != armed.Version || invalid.SampleSeq != armed.SampleSeq+1 {
+		t.Fatalf("invalid publish Version/SampleSeq=%d/%d, want unchanged %d and SampleSeq %d",
+			invalid.Version, invalid.SampleSeq, armed.Version, armed.SampleSeq+1)
+	}
 	if got := guard.Level(); got != LevelArmed {
 		t.Fatalf("Level after invalid Critical publication=%v, want last-safe Armed", got)
 	}
@@ -113,7 +127,7 @@ func TestGuardWithAuthorityReadsSnapshotLevelWithoutAdvance(t *testing.T) {
 	if stats.Level != LevelArmed || stats.Transitions != 2 || stats.Gate.Limit != config.planFor(LevelArmed).limit {
 		t.Fatalf("invalid publication changed applied plan: %+v", stats)
 	}
-	if stats.BudgetVersion != invalid.Version || stats.BudgetValid {
+	if stats.BudgetVersion != invalid.Version || stats.BudgetSampleSeq != invalid.SampleSeq || stats.BudgetValid {
 		t.Fatalf("invalid publication Stats budgetVersion=%d valid=%v; want %d/false", stats.BudgetVersion, stats.BudgetValid, invalid.Version)
 	}
 
@@ -126,7 +140,7 @@ func TestGuardWithAuthorityReadsSnapshotLevelWithoutAdvance(t *testing.T) {
 	if stats.Level != LevelNormal || stats.Transitions != 3 || stats.Gate.Limit != config.planFor(LevelNormal).limit {
 		t.Fatalf("after Normal: Stats=%+v; want Normal/3/normal plan", stats)
 	}
-	if stats.BudgetVersion != normal.Version || !stats.BudgetValid {
+	if stats.BudgetVersion != normal.Version || stats.BudgetSampleSeq != normal.SampleSeq || !stats.BudgetValid {
 		t.Fatalf("after Normal: budget version/valid wrong: %+v", stats)
 	}
 }

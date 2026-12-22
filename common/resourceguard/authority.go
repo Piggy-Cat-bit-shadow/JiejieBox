@@ -28,14 +28,25 @@ package resourceguard
 // reserved, and an unknown category cannot be reserved at all (ErrBudgetUnknownCategory), so
 // geometry-like or unmeasured gaps cannot silently turn into bytes.
 //
-// # Policy version
+// # Three counters: Version, SampleSeq and Generation
 //
-// Publish is the only writer of Version. Every publication - valid or invalid - increments it by
-// one. A ticket remembers the version it was reserved under; Commit after any later publication is
-// rejected as ErrBudgetStale and the whole reservation is returned without changing Used. A
-// ticket that was already committed is not invalidated by a later publication: its held amount is
-// real usage and becomes debt if the new cap is smaller. Only an explicit Release or Shrink returns
-// it. This is the "do not cut Used on a cap decrease" rule: truth over a tidy-looking number.
+// BudgetVersion is the AUTHORIZATION version. It increments only when something that affects
+// admission changes: the active generation, the level, a limit, a shared pool, or admission being
+// reopened after Stop. It does NOT increment for a new sample that leaves the policy identical,
+// nor when only Valid changes. That matters when the poller runs at 100 ms: republishing the same
+// policy must not make a normal reservation stale between two ticks. SampleSeq increments on every
+// successful Publish call (valid or invalid) so a consumer can see that an observation happened
+// without changing its ticket. Generation is the caller's instance/network epoch; a valid
+// publication adopts it, Reserve/Commit require it to equal the active generation, and Stop marks
+// the current generation inactive.
+//
+// A ticket remembers the Version and Generation it was reserved under. Commit after a later
+// authorization change is rejected (ErrBudgetStale, or ErrBudgetGeneration for a generation
+// change/Stop) and the whole reservation is returned without changing Used. Valid=false only
+// retains the last-safe policy and never invalidates a ticket by itself. A ticket that was already
+// committed is not invalidated by a later publication: its held amount is real usage and becomes
+// debt if the new cap is smaller. Only an explicit Release or Shrink returns it. This is the
+// "do not cut Used on a cap decrease" rule: truth over a tidy-looking number.
 //
 // # Borrowing and revoking
 //
@@ -63,12 +74,15 @@ package resourceguard
 
 import (
 	"errors"
+	"fmt"
 	"sort"
 	"sync"
 	"sync/atomic"
 )
 
-// BudgetVersion is a monotonic publication sequence. Zero is the initial unpublished snapshot.
+// BudgetVersion is the monotonic AUTHORIZATION version: it increments only when the active
+// generation, Level, Limits, Shared or admission-open state changes. SampleSeq below counts every
+// observation and is deliberately separate.
 type BudgetVersion uint64
 
 // BudgetUnit identifies what a budget amount measures. Amounts of different units are never added
@@ -133,13 +147,21 @@ type BudgetLimit struct {
 //
 // Shared is the total amount of same-unit slack that may be borrowed across all categories.
 // A unit absent from Shared has zero shared borrowing capacity.
+//
+// Version is the authorization version (see the file comment); SampleSeq counts every successful
+// Publish call including invalid observations; GenerationActive is false after Stop and true
+// after a valid publication. Generation is the active instance/network generation, zero for the
+// documented zero-value-compatible path. Valid describes only whether the latest observation was
+// a real measurement; it is not an authorization version and does not stale tickets by itself.
 type BudgetSnapshot struct {
-	Version    BudgetVersion
-	Level      Level
-	Valid      bool
-	Generation uint64
-	Limits     map[BudgetCategory]BudgetLimit
-	Shared     map[BudgetUnit]int64
+	Version          BudgetVersion
+	SampleSeq        uint64
+	Level            Level
+	Valid            bool
+	Generation       uint64
+	GenerationActive bool
+	Limits           map[BudgetCategory]BudgetLimit
+	Shared           map[BudgetUnit]int64
 }
 
 func cloneBudgetLimitMap(source map[BudgetCategory]BudgetLimit) map[BudgetCategory]BudgetLimit {
@@ -166,10 +188,14 @@ func (snapshot BudgetSnapshot) clone() BudgetSnapshot {
 
 // BudgetPublication is one input to Publish.
 //
-// Valid=false means the measurement was unavailable. In that case Level, Limits and Shared are
-// ignored and the last valid values are kept; the Version still advances so consumers can observe
-// that a publication happened. A valid publication replaces Limits and Shared as a whole: a unit
-// or category missing from the maps has capacity zero.
+// Valid=false means the measurement was unavailable. Level, Limits, Shared and Generation are
+// ignored, the last-safe policy is kept, SampleSeq advances and Valid becomes false; Version (the
+// authorization version) does NOT change, so an invalid observation never makes an outstanding
+// ticket stale. A valid publication replaces Level, Limits and Shared as a whole (a unit or
+// category missing from the maps has capacity zero) and adopts Generation. Version advances only
+// when that replacement differs from the currently active policy, when the generation changes,
+// or when admission is reopened after Stop. A valid publication identical to the current policy
+// only advances SampleSeq (and sets Valid=true).
 type BudgetPublication struct {
 	Level      Level
 	Valid      bool
@@ -178,9 +204,11 @@ type BudgetPublication struct {
 	Shared     map[BudgetUnit]int64
 }
 
-// BudgetRequest is one reservation request. Class, Owner and Epoch are carried into the ticket and
-// receipt for attribution; the ledger does not change admission by class and does not interpret
-// Epoch (it belongs to the caller's instance/network generation).
+// BudgetRequest is one reservation request. Class and Owner are carried into the ticket and
+// receipt for attribution; the ledger does not change admission by class. Epoch is the caller's
+// instance/network generation and IS enforced: Reserve requires Epoch == Snapshot.Generation and
+// the generation to be active. Zero is compatible with the default Generation=0 (no generation
+// concept yet); a caller using a non-zero generation must stamp every request with it.
 type BudgetRequest struct {
 	Category BudgetCategory
 	Amount   int64
@@ -243,6 +271,12 @@ var (
 	// ErrBudgetStale means the ticket belongs to a previous BudgetVersion. The entire reservation
 	// is returned by the failed Commit; nothing is charged.
 	ErrBudgetStale = errors.New("resourceguard: budget ticket is stale")
+	// ErrBudgetGeneration means the request/ticket is from an instance generation that is not the
+	// active one (or admission is closed by Stop). It wraps ErrBudgetStale so callers that only
+	// understand "stale" still treat it as a failed commit; a failed Commit returns the whole
+	// reservation and closes the ticket. Release/Shrink of an already committed ticket remain
+	// allowed so the old owner can return what it still holds.
+	ErrBudgetGeneration = fmt.Errorf("%w: budget generation is not active", ErrBudgetStale)
 	// ErrBudgetTicketInactive means the ticket is already closed (or was never a real ticket).
 	ErrBudgetTicketInactive = errors.New("resourceguard: budget ticket is inactive")
 	// ErrBudgetTicketState means the operation is not valid from the ticket's current state, e.g.
@@ -268,18 +302,19 @@ var (
 
 // budgetAccount is one category's ledger. All fields are guarded by BudgetAuthority.mu.
 type budgetAccount struct {
-	unit           BudgetUnit
-	used           int64
-	reserved       int64
-	borrowUsed     int64
-	borrowReserved int64
-	peak           int64
-	granted        uint64
-	committed      uint64
-	cancelled      uint64
-	released       uint64
-	refused        uint64
-	staleRejects   uint64
+	unit              BudgetUnit
+	used              int64
+	reserved          int64
+	borrowUsed        int64
+	borrowReserved    int64
+	peak              int64
+	granted           uint64
+	committed         uint64
+	cancelled         uint64
+	released          uint64
+	refused           uint64
+	staleRejects      uint64
+	generationRejects uint64
 }
 
 // BudgetAuthority is the single-mutex budget ledger. The zero value is usable; NewBudgetAuthority
@@ -295,11 +330,17 @@ type BudgetAuthority struct {
 	nextTicketID   uint64
 }
 
-// NewBudgetAuthority returns an empty authority: Version 0, Valid false, Level LevelNormal, no
-// categories and no shared borrowing. Publish a valid snapshot before reserving.
+// NewBudgetAuthority returns a new authority in the explicit initial state: Version 0, SampleSeq
+// 0, Valid false, Level LevelNormal, Generation 0 and GenerationActive true. GenerationActive is
+// true because a fresh instance starts from the documented initial Normal policy: the guard may
+// admit up to its Normal plan before the first measurement arrives. There are no categories or
+// shared borrowing yet, so Reserve on the ledger itself still needs a valid publication. A zero
+// BudgetAuthority (not built by this constructor) starts admission-closed; its first valid
+// Publish opens it.
 func NewBudgetAuthority() *BudgetAuthority {
 	authority := &BudgetAuthority{}
 	authority.ensureLocked()
+	authority.snapshot.GenerationActive = true
 	return authority
 }
 
@@ -375,23 +416,53 @@ func (a *BudgetAuthority) validatePublicationLocked(publication BudgetPublicatio
 	return nil
 }
 
+func budgetLimitsEqual(left, right map[BudgetCategory]BudgetLimit) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for category, limit := range left {
+		other, exists := right[category]
+		if !exists || other != limit {
+			return false
+		}
+	}
+	return true
+}
+
+func budgetSharedEqual(left, right map[BudgetUnit]int64) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for unit, amount := range left {
+		other, exists := right[unit]
+		if !exists || other != amount {
+			return false
+		}
+	}
+	return true
+}
+
 // Publish installs one publication atomically and returns a copy of the resulting snapshot.
 //
-// A valid publication replaces the policy as a whole and increments Version. A valid publication
-// that would lower a category's Unit (for an existing account) or omit a category that still has
-// Used/Reserved is rejected with ErrBudgetUnitMismatch / ErrBudgetCategoryInUse and leaves the
-// version and snapshot untouched.
+// A valid publication replaces Level, Limits, Shared and Generation as a whole. Version advances
+// only when the replacement changes the active authorization: the generation or its active
+// state, Level, Limits or Shared differs from the current snapshot. A valid publication that is
+// identical to the active policy only advances SampleSeq and sets Valid=true; outstanding
+// reservations do NOT become stale because a sample was taken at the same policy.
 //
-// An invalid publication (Valid=false) ignores its Level/Limits/Shared and keeps the last valid
-// ones ("last-safe"): it cannot raise or lower the pressure level, open a cap, add a category or
-// change a borrow pool. Only Version (and the informational Generation) move, so a consumer can
-// see that a fresh observation was missing without the budget quietly reopening. Reservations
-// still use the retained last-safe caps; outstanding reservations are stale in the usual way
-// because the version moved.
+// An invalid publication (Valid=false) ignores its Level/Limits/Shared/Generation and keeps the
+// last-safe policy: it cannot raise or lower the pressure level, open a cap, add a category,
+// change a borrow pool or move the active generation. Only SampleSeq advances and Valid becomes
+// false. Version is unchanged, so validity alone never invalidates a reservation.
 //
-// After a valid publication, Borrow tickets whose category is over Cap+Borrow or whose unit's
-// shared borrowing exceeds Shared are marked Revoked. The ledger never modifies their amounts
-// itself; they remain debt until the owner releases them (see the file comment).
+// A publication that would lower a category's Unit (for an existing account), omit a category
+// that still has Used/Reserved, or carry a malformed limit is rejected and leaves the snapshot
+// (including SampleSeq and Version) untouched.
+//
+// After an authorization-changing valid publication, Borrow tickets whose category is over
+// Cap+Borrow or whose unit's shared borrowing exceeds Shared are marked Revoked. The ledger never
+// modifies their amounts itself; they remain debt until the owner releases them (see the file
+// comment).
 func (a *BudgetAuthority) Publish(publication BudgetPublication) (BudgetSnapshot, error) {
 	if a == nil {
 		return BudgetSnapshot{}, ErrBudgetInvalidPolicy
@@ -401,9 +472,8 @@ func (a *BudgetAuthority) Publish(publication BudgetPublication) (BudgetSnapshot
 	a.ensureLocked()
 
 	if !publication.Valid {
-		a.snapshot.Version++
 		a.snapshot.Valid = false
-		a.snapshot.Generation = publication.Generation
+		a.snapshot.SampleSeq++
 		return a.snapshot.clone(), nil
 	}
 
@@ -411,16 +481,53 @@ func (a *BudgetAuthority) Publish(publication BudgetPublication) (BudgetSnapshot
 		return a.snapshot.clone(), err
 	}
 
-	a.snapshot = BudgetSnapshot{
-		Version:    a.snapshot.Version + 1,
-		Level:      publication.Level,
-		Valid:      true,
-		Generation: publication.Generation,
-		Limits:     cloneBudgetLimitMap(publication.Limits),
-		Shared:     cloneBudgetSharedMap(publication.Shared),
+	nextLimits := cloneBudgetLimitMap(publication.Limits)
+	nextShared := cloneBudgetSharedMap(publication.Shared)
+	authorizationChanged := !a.snapshot.GenerationActive ||
+		a.snapshot.Generation != publication.Generation ||
+		a.snapshot.Level != publication.Level ||
+		!budgetLimitsEqual(a.snapshot.Limits, nextLimits) ||
+		!budgetSharedEqual(a.snapshot.Shared, nextShared)
+	if authorizationChanged {
+		a.snapshot.Version++
 	}
-	a.enforceBorrowRevocationLocked()
+	a.snapshot.SampleSeq++
+	a.snapshot.Level = publication.Level
+	a.snapshot.Valid = true
+	a.snapshot.Generation = publication.Generation
+	a.snapshot.GenerationActive = true
+	a.snapshot.Limits = nextLimits
+	a.snapshot.Shared = nextShared
+	if authorizationChanged {
+		a.enforceBorrowRevocationLocked()
+	}
 	return a.snapshot.clone(), nil
+}
+
+// Stop closes admission for the current instance generation without discarding its last-safe
+// snapshot. Version advances once (admission closing is an authorization change) while Level,
+// Limits, Shared, Valid and SampleSeq are retained as history for diagnostics. After Stop:
+//   - Reserve fails with ErrBudgetGeneration for every caller, including the old generation;
+//   - Commit of a still-reserved ticket fails with ErrBudgetGeneration and returns the whole
+//     reservation; it cannot turn an old uncommitted authorization into Used;
+//   - Release/Shrink (and Cancel of a still-reserved ticket) of already-issued tickets remain
+//     allowed, because the original holder must still be able to return what it holds.
+//
+// Stop is idempotent. A later valid Publish reopens admission (GenerationActive becomes true)
+// with an authorization Version bump; a new instance is expected to publish its own Generation.
+func (a *BudgetAuthority) Stop() BudgetSnapshot {
+	if a == nil {
+		return BudgetSnapshot{}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.ensureLocked()
+	if !a.snapshot.GenerationActive {
+		return a.snapshot.clone()
+	}
+	a.snapshot.GenerationActive = false
+	a.snapshot.Version++
+	return a.snapshot.clone()
 }
 
 // enforceBorrowRevocationLocked marks outstanding Borrow tickets when the freshly published
@@ -495,7 +602,9 @@ func (a *BudgetAuthority) accountLocked(category BudgetCategory, unit BudgetUnit
 // requires the category's Borrow allowance and the unit-wide Shared pool to cover it, and the
 // overall ceiling is Cap+Borrow. The checks and charges happen under one mutex, so two callers can
 // never both see the same free capacity. A request on an unpublished category is refused rather
-// than guessed into a unit.
+// than guessed into a unit. Reserve requires the authority's current Generation to be active and
+// request.Epoch to equal it; a stopped authority or an old-generation caller gets
+// ErrBudgetGeneration. Zero Epoch is the compatible spelling when Generation is zero.
 func (a *BudgetAuthority) Reserve(request BudgetRequest) (*BudgetTicket, error) {
 	if a == nil {
 		return nil, ErrBudgetExhausted
@@ -504,6 +613,9 @@ func (a *BudgetAuthority) Reserve(request BudgetRequest) (*BudgetTicket, error) 
 	defer a.mu.Unlock()
 	a.ensureLocked()
 
+	if !a.snapshot.GenerationActive {
+		return nil, ErrBudgetGeneration
+	}
 	limit, exists := a.snapshot.Limits[request.Category]
 	if !exists {
 		return nil, ErrBudgetUnknownCategory
@@ -512,6 +624,10 @@ func (a *BudgetAuthority) Reserve(request BudgetRequest) (*BudgetTicket, error) 
 		return nil, ErrBudgetInvalidAmount
 	}
 	account := a.accountLocked(request.Category, limit.Unit)
+	if request.Epoch != a.snapshot.Generation {
+		account.generationRejects++
+		return nil, ErrBudgetGeneration
+	}
 
 	outstanding := account.used + account.reserved
 	ceiling := limit.Cap
@@ -745,6 +861,9 @@ func (t *BudgetTicket) refundReservedLocked() int64 {
 // operation (receipt.Returned); only actual counts towards Used, Peak or aggregate totals. A
 // Commit whose ticket version is older than the authority's current version is rejected with
 // ErrBudgetStale: the whole reservation is returned, nothing is charged, and the ticket is closed.
+// A ticket from an inactive generation (or a stopped authority) is rejected with
+// ErrBudgetGeneration in the same refund-and-close way. A valid=false observation alone changes
+// neither Version nor Generation, so it never makes a ticket stale.
 // Commit after any terminal state (or twice) is ErrBudgetTicketInactive.
 //
 // When actual is zero the ticket closes immediately (nothing is held). Otherwise it becomes
@@ -771,6 +890,16 @@ func (t *BudgetTicket) Commit(actual int64) (BudgetReceipt, error) {
 	}
 
 	account := authority.accounts[t.category]
+	if !authority.snapshot.GenerationActive || t.epoch != authority.snapshot.Generation {
+		returned := t.refundReservedLocked()
+		if account != nil {
+			account.generationRejects++
+		}
+		receipt.State = BudgetTicketClosed
+		receipt.Returned = returned
+		receipt.Held = 0
+		return receipt, ErrBudgetGeneration
+	}
 	if t.version != authority.snapshot.Version {
 		returned := t.refundReservedLocked()
 		if account != nil {
@@ -940,23 +1069,24 @@ func (t *BudgetTicket) Shrink(amount int64) (BudgetReceipt, error) {
 // (it includes a reservation that was later partly or wholly cancelled/returned; it is not current
 // usage). All amounts are in the category's Unit and must not be added to another unit's totals.
 type BudgetCategoryStats struct {
-	Unit           BudgetUnit
-	Floor          int64
-	Cap            int64
-	Borrow         int64
-	Used           int64
-	Reserved       int64
-	Borrowed       int64
-	Debt           int64
-	Peak           int64
-	Granted        uint64
-	Committed      uint64
-	Cancelled      uint64
-	Released       uint64
-	Refused        uint64
-	StaleRejects   uint64
-	OpenTickets    int
-	RevokedTickets int
+	Unit              BudgetUnit
+	Floor             int64
+	Cap               int64
+	Borrow            int64
+	Used              int64
+	Reserved          int64
+	Borrowed          int64
+	Debt              int64
+	Peak              int64
+	Granted           uint64
+	Committed         uint64
+	Cancelled         uint64
+	Released          uint64
+	Refused           uint64
+	StaleRejects      uint64
+	GenerationRejects uint64
+	OpenTickets       int
+	RevokedTickets    int
 }
 
 // BudgetUnitStats is the ONLY aggregation level across categories. Used/Reserved/Borrowed/Debt
@@ -975,14 +1105,16 @@ type BudgetUnitStats struct {
 
 // BudgetStats is a consistent snapshot of the ledger plus the published policy that shapes it.
 type BudgetStats struct {
-	Version        BudgetVersion
-	Level          Level
-	Valid          bool
-	Generation     uint64
-	Categories     map[BudgetCategory]BudgetCategoryStats
-	Units          map[BudgetUnit]BudgetUnitStats
-	OpenTickets    int
-	RevokedTickets int
+	Version          BudgetVersion
+	SampleSeq        uint64
+	Level            Level
+	Valid            bool
+	Generation       uint64
+	GenerationActive bool
+	Categories       map[BudgetCategory]BudgetCategoryStats
+	Units            map[BudgetUnit]BudgetUnitStats
+	OpenTickets      int
+	RevokedTickets   int
 }
 
 // Stats reads the ledger and the current snapshot under the authority lock. It is diagnostics and
@@ -996,12 +1128,14 @@ func (a *BudgetAuthority) Stats() BudgetStats {
 	a.ensureLocked()
 
 	stats := BudgetStats{
-		Version:    a.snapshot.Version,
-		Level:      a.snapshot.Level,
-		Valid:      a.snapshot.Valid,
-		Generation: a.snapshot.Generation,
-		Categories: make(map[BudgetCategory]BudgetCategoryStats),
-		Units:      make(map[BudgetUnit]BudgetUnitStats),
+		Version:          a.snapshot.Version,
+		SampleSeq:        a.snapshot.SampleSeq,
+		Level:            a.snapshot.Level,
+		Valid:            a.snapshot.Valid,
+		Generation:       a.snapshot.Generation,
+		GenerationActive: a.snapshot.GenerationActive,
+		Categories:       make(map[BudgetCategory]BudgetCategoryStats),
+		Units:            make(map[BudgetUnit]BudgetUnitStats),
 	}
 
 	seenCategory := make(map[BudgetCategory]bool, len(a.snapshot.Limits))
@@ -1091,6 +1225,7 @@ func budgetCategoryStats(category BudgetCategory, account *budgetAccount, limit 
 	stats.Released = account.released
 	stats.Refused = account.refused
 	stats.StaleRejects = account.staleRejects
+	stats.GenerationRejects = account.generationRejects
 	outstanding := account.used + account.reserved
 	ceiling := limit.Cap + limit.Borrow
 	if outstanding > ceiling {
