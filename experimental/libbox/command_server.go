@@ -121,6 +121,12 @@ func NewCommandServer(handler CommandServerHandler, platformInterface PlatformIn
 	if preparer, isPreparer := platformInterface.(PlatformAutoRedirectPreparer); isPreparer {
 		platformWrapper.setAutoRedirectPreparer(preparer)
 	}
+	// Go embedders that implement the optional PacketFlow memory bridge on the platform value
+	// are wired here. A bound Swift client cannot be detected through its generated
+	// PlatformInterface proxy and must call SetPacketFlowMemoryControlBridge explicitly.
+	if memoryBridge, isBridge := platformInterface.(PacketFlowMemoryControlBridge); isBridge {
+		platformWrapper.setPacketFlowMemoryControlBridge(memoryBridge)
+	}
 	// Every Go stack built from this service context reports its first unexpected engine exit
 	// here. The wrapper's tunnel generation decides whether the report belongs to the tunnel
 	// that is current right now; see tunnelGeneration.
@@ -259,6 +265,34 @@ func (s *CommandServer) SetTunFailureReporter(reporter TunFailureReporter) {
 // of selecting the process-internal redirect.
 func (s *CommandServer) SetPlatformAutoRedirectPreparer(preparer PlatformAutoRedirectPreparer) {
 	s.platformWrapper.setAutoRedirectPreparer(preparer)
+}
+
+// SetPacketFlowMemoryControlBridge attaches the optional Apple fallback memory gate bridge.
+//
+// This is the explicit bound-client half of PacketFlowMemoryControlBridge, following the same
+// rule as SetTunFailureReporter: a generated Swift proxy only implements the required
+// PlatformInterface, so a Swift conformance to the receiver protocol must be handed over here.
+// Last attachment wins; nil detaches. Until attached, ApplyPacketFlowMemoryPolicy returns an
+// explicit accepted=false/applied=false receiverUnavailable receipt. No required platform
+// protocol or wire format is changed.
+func (s *CommandServer) SetPacketFlowMemoryControlBridge(bridge PacketFlowMemoryControlBridge) {
+	s.platformWrapper.setPacketFlowMemoryControlBridge(bridge)
+}
+
+// ApplyPacketFlowMemoryPolicy forwards one versioned optional memory policy to the attached
+// fallback bridge and returns its actual receipt. Missing bridge and invalid policy fields are
+// explicit non-applications. The Swift provider owns latest-policy ordering; Go only carries the
+// generation/version and reports the receiver's answer without manufacturing success.
+func (s *CommandServer) ApplyPacketFlowMemoryPolicy(policy PacketFlowMemoryPolicy) PacketFlowMemoryApplyResult {
+	return s.platformWrapper.applyPacketFlowMemoryPolicy(policy)
+}
+
+// RetirePacketFlowMemoryGeneration asks the attached fallback bridge to retire only the named
+// owner generation and unfreeze its live queue. Missing bridge/invalid generation are explicit
+// non-applications. Delayed offers for a generation already retired by the Swift provider are
+// rejected there as staleGeneration; a delayed retire from an old owner cannot clear its successor.
+func (s *CommandServer) RetirePacketFlowMemoryGeneration(generation uint64) PacketFlowMemoryApplyResult {
+	return s.platformWrapper.retirePacketFlowMemoryGeneration(generation)
 }
 
 // SetTunFailureGenerationReporter attaches the generation-carrying tunnel-failure reporter (T03-R3).

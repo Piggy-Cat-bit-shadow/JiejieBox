@@ -543,7 +543,8 @@ func (t *adaptiveTimer) memoryDirectorRefreshPermitLocked() {
 // next refresh either bumps PermissionVersion for a new target or marks the old permit for
 // revocation. When the shared FlowRetirePermitGate is wired, memoryDirectorApplyFlowPermitLocked
 // publishes/revokes it synchronously BEFORE t.access is released (a lock-free CAS only, never an
-// owner lock). Callback-only legacy wiring publishes after release for compatibility.
+// owner lock). Callback-only legacy wiring is also invoked before the release where its path
+// supports the lock-free owner atomics; the owner-lock retirement stays outside t.access.
 func (t *adaptiveTimer) memoryDirectorRefreshFlowPermitLocked() {
 	if t.memoryDirectorFlowPublishPermit == nil && t.memoryDirectorFlowRevokePermit == nil && t.memoryDirectorFlowPermitGate == nil {
 		return

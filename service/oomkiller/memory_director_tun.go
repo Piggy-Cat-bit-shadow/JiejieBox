@@ -66,8 +66,9 @@ func memoryDirectorIsTUNTrim(action MemoryDirectorAction) bool {
 
 // memoryDirectorRefreshTUNPermitLocked mirrors the flow permit rule: a pending TUN action owns
 // exactly one permit. Losing the pending action (receipt consumed, generation change, timeout,
-// level drop) marks the previously published permit dirty-invalid so poll publishes its revoke
-// after releasing t.access. Grant/revoke/re-grant each get a new global PermissionVersion.
+// level drop) marks the previously published permit dirty-invalid. Poll publishes/revokes the
+// lock-free owner atomic BEFORE releasing t.access; only the trim claim/owner call is outside.
+// Grant/revoke/re-grant each get a new global PermissionVersion.
 func (t *adaptiveTimer) memoryDirectorRefreshTUNPermitLocked(observation adapter.TUNMemoryObservation) {
 	if t.memoryDirectorTUNPublishPermit == nil && t.memoryDirectorTUNRevokePermit == nil && t.memoryDirectorTUNTrimPermit == nil {
 		return
@@ -206,9 +207,9 @@ func (t *adaptiveTimer) runDirectorTUNTrim(request *reclaimRequest) {
 		return
 	}
 	if request.directorTUNPermitReady != nil {
-		// poll closes this after publishing/revoking the grant outside t.access. Until then the
-		// owner has never seen the permit; waiting here removes a scheduler-dependent false
-		// "permission-revoked" receipt on the ordinary action-selected path.
+		// poll publishes/revokes the grant atomically before releasing t.access, then closes
+		// this readiness channel. Waiting here preserves the action-selected ordering without
+		// holding t.access across the actual owner trim.
 		<-request.directorTUNPermitReady
 	}
 

@@ -239,6 +239,12 @@ type platformInterfaceWrapper struct {
 	// that has not attached one; the kernel then falls back to the historical boolean query.
 	autoRedirectPreparerAccess sync.Mutex
 	autoRedirectPreparer       PlatformAutoRedirectPreparer
+	// packetFlowMemoryBridge is the optional Apple fallback memory-control callback explicitly
+	// attached by a bound client (or auto-detected for a Go embedding). It is independent of the
+	// required PlatformInterface and may be replaced or detached at any time; the lock protects
+	// only the pointer copy and is never held while calling the host callback.
+	packetFlowMemoryAccess sync.Mutex
+	packetFlowMemoryBridge PacketFlowMemoryControlBridge
 }
 
 // setTunFailureReporter attaches the platform's tunnel-failure reporter. It is idempotent and

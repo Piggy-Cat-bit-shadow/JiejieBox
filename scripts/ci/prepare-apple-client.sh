@@ -28,6 +28,10 @@
 #                      The source adaptation overlays for the old StringBox ABI
 #                      are retired; the upstream client now carries the new API
 #                      itself. Step 1.
+#                      Step 1a also installs the tiny optional Swift adapter that
+#                      connects the generated Libbox PacketFlowMemoryControlBridge
+#                      callback to the Apple-local S3 receiver. It is idempotent
+#                      and does not modify the pinned gitlink.
 #
 #   [branding]         Presents each platform's app product under the fork's name.
 #                      TWO scripts, one per platform, because the platforms build
@@ -205,6 +209,14 @@ if grep -qE 'LibboxNotification|LibboxPlatformInterfaceProtocol|LibboxAutoRedire
 fi
 echo "  [compatibility] PlatformInterface + CommandServerHandler + SetupOptions + LocalDNSTransport present"
 echo "  [compatibility] no gomobile StringBox/ObjC protocol references"
+
+# 1a. [compatibility] Optional Apple PacketFlow memory receiver.
+#
+# S3 added the optional receiver to the Apple source. The generated sing-ffi callback protocol is
+# nominal and uses generated value types, so the pinned checkout needs a tiny adapter and an
+# explicit CommandServer attachment. This is an overlay (not an Apple gitlink change), is
+# idempotent, and fails closed on a checkout without the S3 receiver/anchors.
+python3 "$root/scripts/ci/apply-apple-packet-flow-memory-overlay.py" "$submodule_path"
 
 # ---------------------------------------------------------------------------
 # 1b. [compatibility] Fix AppConfiguration.teamID.

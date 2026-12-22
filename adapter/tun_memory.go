@@ -39,10 +39,11 @@ type TUNMemoryTrimResult struct {
 }
 
 // TUNMemoryOwner is the optional, owner-facing control contract implemented by a production TUN
-// owner (protocol/tun.Inbound). Publish/Revoke are short lock-protected state updates, not owner
-// memory work; TrimTUNMemoryWithPermit may wait at most for the engine's safe boundary and returns
-// the actual terminal receipt. None of these methods may be called while the timer or Authority
-// lock is held.
+// owner (protocol/tun.Inbound). PublishTUNMemoryPermit and RevokeTUNMemoryPermit MUST be lock-free
+// atomic state updates: the scheduler calls them under its own permission boundary lock and they
+// must never take an owner data/engine lock. TrimTUNMemoryWithPermit is the separate owner-lock
+// claim: it consumes the matching permit exactly once before any engine side effect and may wait
+// for the actual terminal receipt; it runs outside the timer/Authority lock.
 type TUNMemoryOwner interface {
 	TUNMemoryObservation() TUNMemoryObservation
 	PublishTUNMemoryPermit(TUNMemoryExecutionPermit)

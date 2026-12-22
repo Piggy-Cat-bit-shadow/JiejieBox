@@ -85,6 +85,16 @@ func (c *tunMemoryOwnerTestControl) recordedDirectives() []tun.TUNMemoryDirectiv
 	return append([]tun.TUNMemoryDirective(nil), c.directives...)
 }
 
+func (c *tunMemoryOwnerTestControl) trimDirectives() []tun.TUNMemoryDirective {
+	var trimmed []tun.TUNMemoryDirective
+	for _, directive := range c.recordedDirectives() {
+		if directive.TrimActionID != 0 {
+			trimmed = append(trimmed, directive)
+		}
+	}
+	return trimmed
+}
+
 func TestTUNMemoryOwnerHandleConsumesPermitOnceAndReturnsRealReceipt(t *testing.T) {
 	control := &tunMemoryOwnerTestControl{
 		snapshot: tun.TUNMemorySnapshot{
@@ -127,7 +137,7 @@ func TestTUNMemoryOwnerHandleConsumesPermitOnceAndReturnsRealReceipt(t *testing.
 	require.Len(t, control.recordedDirectives(), 1)
 }
 
-func TestTUNMemoryOwnerHandleRevokeSupersedesPendingTrim(t *testing.T) {
+func TestTUNMemoryOwnerHandleRevocationBoundary(t *testing.T) {
 	control := &tunMemoryOwnerTestControl{
 		snapshot: tun.TUNMemorySnapshot{
 			Running: true, ReadBatchCeiling: 16, ReadBatchLimit: 32,
@@ -149,25 +159,42 @@ func TestTUNMemoryOwnerHandleRevokeSupersedesPendingTrim(t *testing.T) {
 		defer control.mu.Unlock()
 		return len(control.directives) == 1
 	}, time.Second, time.Millisecond)
+	// The owner CAS-claimed the permit before this revocation. That is the start boundary: the
+	// revocation must not cancel the already-claimed action with another engine directive.
 	owner.RevokeTUNMemoryPermit()
+	require.Len(t, control.recordedDirectives(), 1, "revoke after claim must not send a cancel directive")
 
+	// Let the already-claimed action finish. Its actual receipt is returned even though the
+	// scheduler revoked the *next* grant while it was waiting for the engine.
+	control.mu.Lock()
+	control.results[permit.PermissionVersion] = tun.TUNMemoryTrimReceipt{
+		ActionID: permit.PermissionVersion, DirectiveVersion: 1, Executed: true, Reason: "trimmed",
+		ReleasedLogicalBytes: 4096,
+	}
+	control.mu.Unlock()
 	select {
 	case result := <-done:
 		require.Equal(t, permit.PermissionVersion, result.PermissionVersion)
-		require.False(t, result.Receipt.Executed)
-		require.Equal(t, "permission-revoked", result.Receipt.Reason)
+		require.True(t, result.Receipt.Executed)
+		require.Equal(t, "trimmed", result.Receipt.Reason)
+		require.Equal(t, int64(4096), result.Receipt.ReleasedLogicalBytes)
 	case <-time.After(2 * time.Second):
-		t.Fatal("revocation did not release the waiting owner trim")
+		t.Fatal("the claimed action did not finish after its real receipt became available")
 	}
 	directives := control.recordedDirectives()
-	require.Len(t, directives, 2)
+	require.Len(t, directives, 1)
 	require.Equal(t, permit.PermissionVersion, directives[0].TrimActionID)
 	require.Equal(t, uint64(1), directives[0].Version)
-	require.Zero(t, directives[1].TrimActionID, "revocation publishes a newer directive without a trim")
-	require.Equal(t, uint64(2), directives[1].Version)
-	require.Equal(t, 16, directives[1].ReadBatchCeiling)
+	require.Equal(t, 16, directives[0].ReadBatchCeiling)
 
-	// Revocation after an executed receipt must not send a second engine directive.
+	// A revoked permit cannot be replayed, and re-publishing the same (old) version is ignored.
+	owner.PublishTUNMemoryPermit(permit)
+	replay := owner.TrimTUNMemoryWithPermit(permit.PermissionVersion, permit)
+	require.False(t, replay.Receipt.Executed)
+	require.Len(t, control.recordedDirectives(), 1)
+
+	// A newer grant still applies; terminal action stays one-shot, and revoke after its receipt
+	// must not send any extra engine directive.
 	control.mu.Lock()
 	control.autoComplete = true
 	control.mu.Unlock()
@@ -176,9 +203,9 @@ func TestTUNMemoryOwnerHandleRevokeSupersedesPendingTrim(t *testing.T) {
 	owner.PublishTUNMemoryPermit(next)
 	executed := owner.TrimTUNMemoryWithPermit(next.PermissionVersion, next)
 	require.True(t, executed.Receipt.Executed)
-	require.Len(t, control.recordedDirectives(), 3)
+	require.Len(t, control.recordedDirectives(), 2)
 	owner.RevokeTUNMemoryPermit()
-	require.Len(t, control.recordedDirectives(), 3, "a terminal trim has nothing left to cancel")
+	require.Len(t, control.recordedDirectives(), 2, "a terminal trim has nothing left to cancel")
 }
 
 func TestTUNMemoryOwnerHandleRefusesWrongGenerationAndStoppedControl(t *testing.T) {
@@ -204,4 +231,32 @@ func TestTUNMemoryOwnerHandleRefusesWrongGenerationAndStoppedControl(t *testing.
 	result = owner.TrimTUNMemoryWithPermit(validGeneration.PermissionVersion, validGeneration)
 	require.False(t, result.Receipt.Executed)
 	require.Empty(t, control.recordedDirectives())
+}
+
+func TestTUNMemoryOwnerHandleRevokeBeforeClaimBlocksDelayedOldPublish(t *testing.T) {
+	control := &tunMemoryOwnerTestControl{
+		snapshot: tun.TUNMemorySnapshot{Running: true, ReadSlotBytes: 1 << 20},
+		results:  make(map[uint64]tun.TUNMemoryTrimReceipt), autoComplete: true,
+	}
+	owner := NewTUNMemoryOwnerHandle(control)
+	observation := owner.TUNMemoryObservation()
+	old := TUNMemoryExecutionPermit{
+		Instance: 1, PermissionVersion: 201, Generation: observation.Generation,
+	}
+	owner.PublishTUNMemoryPermit(old)
+	owner.RevokeTUNMemoryPermit()
+	// A delayed publication of the revoked version must not resurrect the gate.
+	owner.PublishTUNMemoryPermit(old)
+	result := owner.TrimTUNMemoryWithPermit(old.PermissionVersion, old)
+	require.False(t, result.Receipt.Executed)
+	require.Equal(t, "permission-revoked", result.Receipt.Reason)
+	require.Empty(t, control.recordedDirectives())
+
+	newer := old
+	newer.PermissionVersion = 202
+	owner.PublishTUNMemoryPermit(newer)
+	result = owner.TrimTUNMemoryWithPermit(newer.PermissionVersion, newer)
+	require.True(t, result.Receipt.Executed)
+	require.Len(t, control.trimDirectives(), 1)
+	require.Equal(t, newer.PermissionVersion, control.trimDirectives()[0].TrimActionID)
 }

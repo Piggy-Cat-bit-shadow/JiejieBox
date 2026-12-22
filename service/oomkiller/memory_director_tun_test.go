@@ -422,6 +422,26 @@ func TestMemoryDirectorTUNRevokedBeforeOwnerCallDoesNotExecute(t *testing.T) {
 	control := newMemoryDirectorTUNTestControl()
 	owner := adapter.NewTUNMemoryOwnerHandle(control)
 	wireMemoryDirectorTUN(timer, owner)
+	publishInsideBoundary := false
+	revokeInsideBoundary := false
+	realPublish := timer.memoryDirectorTUNPublishPermit
+	timer.memoryDirectorTUNPublishPermit = func(permit adapter.TUNMemoryExecutionPermit) {
+		acquired := timer.access.TryLock()
+		if acquired {
+			timer.access.Unlock()
+		}
+		publishInsideBoundary = !acquired
+		realPublish(permit)
+	}
+	realRevoke := timer.memoryDirectorTUNRevokePermit
+	timer.memoryDirectorTUNRevokePermit = func() {
+		acquired := timer.access.TryLock()
+		if acquired {
+			timer.access.Unlock()
+		}
+		revokeInsideBoundary = !acquired
+		realRevoke()
+	}
 	initial := owner.TUNMemoryObservation().Snapshot
 	require.Equal(t, uint64(1), func() uint64 {
 		host.poll()
@@ -440,6 +460,8 @@ func TestMemoryDirectorTUNRevokedBeforeOwnerCallDoesNotExecute(t *testing.T) {
 	host.advance(31 * time.Second)
 	host.setUsage(46)
 	host.poll()
+	require.True(t, publishInsideBoundary,
+		"the TUN grant must be published synchronously before t.access is released")
 	selected := tunMemoryDirectorReport(t, timer)
 	require.Equal(t, MemoryDirectorDecisionAction, selected.LastDecision.Kind)
 	require.Equal(t, MemoryDirectorKindTUNPoolTrim, selected.LastDecision.Action.Kind)
@@ -452,6 +474,8 @@ func TestMemoryDirectorTUNRevokedBeforeOwnerCallDoesNotExecute(t *testing.T) {
 
 	host.setUsage(33)
 	host.poll()
+	require.True(t, revokeInsideBoundary,
+		"the TUN revocation must be visible atomically before t.access is released")
 	require.Equal(t, pressureStateArmed, timer.state)
 	falling := tunMemoryDirectorReport(t, timer)
 	require.Equal(t, MemoryDirectorOutcomeCancelled, falling.LastDecision.Outcome)

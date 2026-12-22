@@ -621,8 +621,9 @@ type adaptiveTimer struct {
 	// connection manager. Snapshot funcs are read-only and are called before t.access; the
 	// FlowRetirePermitGate, when provided, is the lock-free shared authorization state: the
 	// scheduler updates it synchronously under t.access before releasing the lock, and the owner
-	// claims it inside its own m.access critical section. No owner lock or owner memory work is
-	// called under t.access. Callback-only legacy wiring keeps the post-unlock publish path.
+	// claims it inside its own m.access critical section. Callback-only legacy wiring is also
+	// invoked (lock-free owner atomics) BEFORE t.access is released; RetireFlowWithPermit is the
+	// owner-lock claim and runs only outside t.access. No owner data lock is taken under t.access.
 	memoryDirectorFlowObservations   func() []adapter.FlowObservation
 	memoryDirectorFlowSummary        func() adapter.FlowReclaimSummary
 	memoryDirectorFlowPublishPermit  func(adapter.FlowRetirePermit)
@@ -637,8 +638,9 @@ type adaptiveTimer struct {
 	memoryDirectorFlowGeneration     uint64
 	// TUN holder: a dynamic source resolves the current production Inbound owner each poll (the
 	// Service may start before the TUN exists). The binding behind these callbacks invalidates the
-	// old permit if the concrete owner/generation changes or availability is lost. No owner call
-	// is made under t.access; only the read-only Observation runs before taking it.
+	// old permit if the concrete owner/generation changes or availability is lost. Observation
+	// runs before taking t.access; Publish/Revoke are lock-free owner atomics called before
+	// releasing it; the actual Trim owner/engine call runs only outside it.
 	memoryDirectorTUNObservation   func() adapter.TUNMemoryObservation
 	memoryDirectorTUNPublishPermit func(adapter.TUNMemoryExecutionPermit)
 	memoryDirectorTUNRevokePermit  func()
@@ -646,9 +648,9 @@ type adaptiveTimer struct {
 	memoryDirectorTUNPermit        adapter.TUNMemoryExecutionPermit
 	memoryDirectorTUNPermitValid   bool
 	memoryDirectorTUNPermitDirty   bool
-	// memoryDirectorTUNPermitReady is closed by poll after the just-queued TUN action's permit is
-	// published (or found already published). The executor waits for it before the owner call, so
-	// it can never race the post-t.access publication and observe a not-yet-granted permit.
+	// memoryDirectorTUNPermitReady is closed after the just-queued TUN action's permit has been
+	// published synchronously under the scheduler boundary and t.access has been released. The
+	// executor waits for it before the Trim claim, closing the ordinary action-selected ordering.
 	memoryDirectorTUNPermitReady       chan struct{}
 	memoryDirectorHaveTUNGeneration    bool
 	memoryDirectorTUNGeneration        uint64
@@ -1135,27 +1137,34 @@ func (t *adaptiveTimer) poll() {
 	}
 	tunPermitReady := t.memoryDirectorTUNPermitReady
 	t.memoryDirectorTUNPermitReady = nil
-	t.access.Unlock()
-	defer t.pressureCallbacks.Done()
-	if permitToPublish {
-		// Notification outside t.access only: the authoritative gate write/revoke already
-		// happened directly inside memoryDirectorRefreshPermitLocked/stop while t.access was
-		// held. This callback (or its legacy Publish entry) cannot make an old permit current.
-		t.memoryDirectorDNSPublishPermit(directorPermitToPublish)
-	}
-	if hook := t.memoryDirectorAfterUnlockBeforeFlowPermitHook; hook != nil {
-		hook()
-	}
+	// Flow/TUN authorization is a lock-free owner-side atomic. Publish/revoke it BEFORE the
+	// scheduler boundary (t.access) is released, without taking the owner's data/engine lock.
+	// A revocation that the planner has decided is therefore visible to any holder entry that
+	// starts after this point; a claim that completed its compare-and-consume before this store
+	// is earlier than the revocation and is allowed to finish with its real receipt.
+	// The shared Flow gate was already CAS-published/revoked inside memoryDirectorStepLocked;
+	// this callback branch remains for the callback-only compatibility fixtures. TUN uses its
+	// owner atomic permit state directly. Neither takes the owner data/engine lock here.
 	if flowPermitPublish {
 		t.memoryDirectorFlowPublishPermit(flowPermitToPublish)
 	} else if flowPermitRevoke && t.memoryDirectorFlowRevokePermit != nil {
 		t.memoryDirectorFlowRevokePermit()
 	}
 	if tunPermitPublish && t.memoryDirectorTUNPublishPermit != nil {
-		// Binding publishing is a short owner lock/atomic state update, outside t.access.
 		t.memoryDirectorTUNPublishPermit(tunPermitToPublish)
 	} else if tunPermitRevoke && t.memoryDirectorTUNRevokePermit != nil {
 		t.memoryDirectorTUNRevokePermit()
+	}
+	t.access.Unlock()
+	defer t.pressureCallbacks.Done()
+	if permitToPublish {
+		// Notification outside t.access only: the authoritative DNS gate write/revoke already
+		// happened directly inside memoryDirectorRefreshPermitLocked/stop while t.access was
+		// held. This callback (or its legacy Publish entry) cannot make an old permit current.
+		t.memoryDirectorDNSPublishPermit(directorPermitToPublish)
+	}
+	if hook := t.memoryDirectorAfterUnlockBeforeFlowPermitHook; hook != nil {
+		hook()
 	}
 	if tunPermitReady != nil {
 		close(tunPermitReady)
@@ -3431,10 +3440,9 @@ func (t *adaptiveTimer) publishReclaimCriticalPressure() (coverArmed bool) {
 	}
 	tunPermitReady := t.memoryDirectorTUNPermitReady
 	t.memoryDirectorTUNPermitReady = nil
-	t.access.Unlock()
-	if permitToPublish {
-		t.memoryDirectorDNSPublishPermit(directorPermitToPublish)
-	}
+	// Same synchronous boundary as poll: flow/TUN publish and revoke are lock-free owner
+	// atomics and happen before the planner boundary lock is dropped. No owner data/engine lock
+	// is acquired here. DNS keeps its pre-existing path in this slice.
 	if flowPermitPublish {
 		t.memoryDirectorFlowPublishPermit(flowPermitToPublish)
 	} else if flowPermitRevoke && t.memoryDirectorFlowRevokePermit != nil {
@@ -3444,6 +3452,10 @@ func (t *adaptiveTimer) publishReclaimCriticalPressure() (coverArmed bool) {
 		t.memoryDirectorTUNPublishPermit(tunPermitToPublish)
 	} else if tunPermitRevoke && t.memoryDirectorTUNRevokePermit != nil {
 		t.memoryDirectorTUNRevokePermit()
+	}
+	t.access.Unlock()
+	if permitToPublish {
+		t.memoryDirectorDNSPublishPermit(directorPermitToPublish)
 	}
 	if tunPermitReady != nil {
 		close(tunPermitReady)
