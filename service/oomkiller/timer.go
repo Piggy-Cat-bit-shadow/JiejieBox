@@ -1219,7 +1219,14 @@ func (t *adaptiveTimer) quietOpportunityLocked(sample memorySample, connections 
 	if now.Sub(t.lastRelease) < defaultReleaseInterval {
 		return false
 	}
-	if !t.quietReleaseAt.IsZero() {
+	// For a zero-connection episode on the iPhone NE the unified zero-idle latch
+	// (zeroIdleConsumed, reset only by real new business) is the one and only
+	// re-arm source. The legacy "meaningful connection rise" latch below would
+	// otherwise keep a quiet release spent after a *short* session (count 0 at both
+	// samples, activity sequence changed) and could never re-arm it. It still
+	// governs non-zero quiet periods exactly as before.
+	legacyQuietLatchApplies := !(t.policyMode == policyModeNetworkExtension && t.zeroIdleActive)
+	if legacyQuietLatchApplies && !t.quietReleaseAt.IsZero() {
 		if now.Sub(t.quietReleaseAt) < defaultIdleCooldown {
 			return false
 		}

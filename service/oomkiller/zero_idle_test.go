@@ -187,6 +187,10 @@ func TestZeroIdleQuietClaimConsumesTheEpisode(t *testing.T) {
 	require.True(t, f.adaptiveTimer.zeroIdleConsumed,
 		"quiet and the sustained-empty pass share the same one-shot latch")
 
+	f.advance(time.Minute)
+	f.poll()
+	require.Equal(t, uint64(1), f.actions(), "the same below-resume zero episode stays quiet")
+
 	f.advance(defaultZeroIdleSustain)
 	f.setUsage(24)
 	f.poll()
@@ -200,6 +204,26 @@ func TestZeroIdleQuietClaimConsumesTheEpisode(t *testing.T) {
 	f.advance(defaultZeroIdleSustain)
 	f.poll()
 	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 2)
+}
+
+func TestZeroIdleQuietRearmsOnShortSessionSequence(t *testing.T) {
+	f := newZeroIdleFixture(t, 22)
+
+	f.poll()
+	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
+	require.Equal(t, []string{"runtime"}, f.recordedOrder())
+
+	// A real short session only changes the activity sequence; the sampled count stays
+	// zero. The unified episode latch re-arms, and once 1s has passed the quiet phase is
+	// allowed to release again for this new session (the old connection-rise latch
+	// could never re-arm on this shape).
+	f.advance(time.Minute)
+	f.poll()
+	require.Equal(t, uint64(1), f.actions())
+	f.conns.seq.Add(1)
+	f.poll()
+	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 2)
+	require.Equal(t, []string{"runtime", "runtime"}, f.recordedOrder())
 }
 
 func TestZeroIdleThoroughPassBlocksLaterQuietInTheSameEpisode(t *testing.T) {
