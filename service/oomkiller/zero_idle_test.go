@@ -70,6 +70,18 @@ func (f *zeroIdleFixture) advance(d time.Duration) { *f.clock = f.clock.Add(d) }
 func (f *zeroIdleFixture) actions() uint64         { return f.observer.snapshot(*f.clock).Actions }
 func (f *zeroIdleFixture) poll()                   { f.adaptiveTimer.poll() }
 
+func (f *zeroIdleFixture) zeroIdleActiveNow() bool {
+	f.adaptiveTimer.access.Lock()
+	defer f.adaptiveTimer.access.Unlock()
+	return f.adaptiveTimer.zeroIdleActive
+}
+
+func (f *zeroIdleFixture) zeroIdleConsumedNow() bool {
+	f.adaptiveTimer.access.Lock()
+	defer f.adaptiveTimer.access.Unlock()
+	return f.adaptiveTimer.zeroIdleConsumed
+}
+
 // Start one fresh sustained-empty action (callers set up the layer fixtures first).
 func (f *zeroIdleFixture) startSustainedZeroIdle(t *testing.T) {
 	t.Helper()
@@ -143,7 +155,7 @@ func TestZeroIdleActiveConnectionClosesTheEpisode(t *testing.T) {
 	f.advance(5 * time.Second)
 	f.conns.count.Store(1)
 	f.poll()
-	require.False(t, f.adaptiveTimer.zeroIdleActive)
+	require.False(t, f.zeroIdleActiveNow())
 
 	f.advance(5 * time.Second)
 	f.poll()
@@ -151,7 +163,7 @@ func TestZeroIdleActiveConnectionClosesTheEpisode(t *testing.T) {
 
 	f.conns.count.Store(0)
 	f.poll()
-	require.True(t, f.adaptiveTimer.zeroIdleActive)
+	require.True(t, f.zeroIdleActiveNow())
 	f.advance(9 * time.Second)
 	f.poll()
 	require.Zero(t, f.actions(), "the new empty episode starts its own delay")
@@ -184,7 +196,7 @@ func TestZeroIdleQuietClaimConsumesTheEpisode(t *testing.T) {
 	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
 	require.Equal(t, []string{"runtime"}, f.recordedOrder(),
 		"below resume, the quiet runtime-only pass owns the first claim")
-	require.True(t, f.adaptiveTimer.zeroIdleConsumed,
+	require.True(t, f.zeroIdleConsumedNow(),
 		"quiet and the sustained-empty pass share the same one-shot latch")
 
 	f.advance(time.Minute)
@@ -231,7 +243,7 @@ func TestZeroIdleThoroughPassBlocksLaterQuietInTheSameEpisode(t *testing.T) {
 
 	f.startSustainedZeroIdle(t)
 	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
-	require.True(t, f.adaptiveTimer.zeroIdleConsumed)
+	require.True(t, f.zeroIdleConsumedNow())
 
 	// After the pass the footprint falls below the resume line. The quiet phase would
 	// otherwise be eligible after the 30s cooldown, but it shares the empty episode's
@@ -349,7 +361,7 @@ func TestZeroIdleUnknownActivityDoesNotArm(t *testing.T) {
 	f.advance(2 * defaultZeroIdleSustain)
 	f.poll()
 	require.Zero(t, f.actions(), "without an activity counter the timer must not guess from Count()")
-	require.False(t, f.adaptiveTimer.zeroIdleActive)
+	require.False(t, f.zeroIdleActiveNow())
 }
 
 func TestZeroIdleMissingConnectionCountDoesNotArm(t *testing.T) {
@@ -360,7 +372,7 @@ func TestZeroIdleMissingConnectionCountDoesNotArm(t *testing.T) {
 	f.advance(2 * defaultZeroIdleSustain)
 	f.poll()
 	require.Zero(t, f.actions(), "a missing count is unknown, not zero connections")
-	require.False(t, f.adaptiveTimer.zeroIdleActive)
+	require.False(t, f.zeroIdleActiveNow())
 }
 
 func TestZeroIdlePendingFlowPostponesEvaluation(t *testing.T) {
@@ -394,7 +406,7 @@ func TestZeroIdlePostClosePassConsumesTheEpisode(t *testing.T) {
 	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
 	snapshot := f.observer.snapshot(*f.clock)
 	require.Equal(t, reclaimActionKindPostClose, snapshot.Recent[0].Kind)
-	require.True(t, f.adaptiveTimer.zeroIdleConsumed,
+	require.True(t, f.zeroIdleConsumedNow(),
 		"an accepted explicit close-all pass already covers this empty episode")
 
 	f.poll()
@@ -411,7 +423,7 @@ func TestZeroIdleCrisisPassConsumesTheEpisode(t *testing.T) {
 	f.setUsage(41)
 	f.poll()
 	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
-	require.True(t, f.adaptiveTimer.zeroIdleConsumed,
+	require.True(t, f.zeroIdleConsumedNow(),
 		"the crisis already covered this empty episode's reclaim")
 
 	f.advance(5 * time.Second)
@@ -429,7 +441,7 @@ func TestZeroIdlePressurePassConsumesTheEpisode(t *testing.T) {
 	f.advance(5 * time.Second)
 	f.adaptiveTimer.notifyPressure()
 	waitForReclaimActions(t, f.adaptiveTimer, f.observer, f.clock, 1)
-	require.True(t, f.adaptiveTimer.zeroIdleConsumed)
+	require.True(t, f.zeroIdleConsumedNow())
 
 	f.advance(defaultZeroIdleSustain)
 	f.poll()
@@ -449,7 +461,7 @@ func TestZeroIdleClaimMissKeepsTheEpisodeRetryable(t *testing.T) {
 	require.Eventually(t, func() bool { return blocked.guard.ReclaimClaim().Stats().Skipped >= 1 },
 		5*time.Second, time.Millisecond, "the idle executor never attempted the shared claim")
 	require.Zero(t, f.actions())
-	require.False(t, f.adaptiveTimer.zeroIdleConsumed,
+	require.False(t, f.zeroIdleConsumedNow(),
 		"a claim miss must hand the one-shot episode back to later polling")
 
 	blocked.letGo(t)
@@ -468,5 +480,5 @@ func TestZeroIdleStopBeforeDeadlineLeavesNoCallback(t *testing.T) {
 	f.advance(defaultZeroIdleSustain)
 	f.adaptiveTimer.poll() // a poll that was already queued after stop must be a no-op
 	require.Zero(t, f.actions())
-	require.False(t, f.adaptiveTimer.zeroIdleConsumed)
+	require.False(t, f.zeroIdleConsumedNow())
 }
