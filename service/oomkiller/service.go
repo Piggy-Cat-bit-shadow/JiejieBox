@@ -582,6 +582,12 @@ func (s *Service) startTimer() error {
 			if generationTrimmer, isGenerationTrimmer := dnsRouter.(adapter.MemoryCacheGenerationTrimmer); isGenerationTrimmer {
 				timer.memoryDirectorDNSTrimGeneration = generationTrimmer.TrimMemoryCacheIfGeneration
 			}
+			if permitTrimmer, isPermitTrimmer := dnsRouter.(adapter.MemoryCachePermitTrimmer); isPermitTrimmer {
+				timer.memoryDirectorDNSPublishPermit = permitTrimmer.PublishMemoryCachePermit
+				timer.memoryDirectorDNSRevokePermit = permitTrimmer.RevokeMemoryCachePermit
+				timer.memoryDirectorDNSTrimPermit = permitTrimmer.TrimMemoryCacheWithPermit
+				timer.memoryDirectorDNSRestorePermit = permitTrimmer.RestoreMemoryCacheBudgetWithPermit
+			}
 		}
 	}
 	if s.recorder != nil && timer.memoryDirectorDNSTrim != nil {
@@ -603,6 +609,9 @@ func (s *Service) stopTimer() {
 	var state timerState
 	if timer := s.adaptiveTimer.Load(); timer != nil {
 		state = timer.stop()
+		if timer.memoryDirectorDNSRevokePermit != nil {
+			timer.memoryDirectorDNSRevokePermit()
+		}
 	}
 	if s.authority != nil {
 		// Stop closes admission for this instance generation but keeps the last-safe snapshot as

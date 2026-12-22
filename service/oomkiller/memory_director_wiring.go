@@ -27,12 +27,21 @@ package oomkiller
 //     (policy, network) generation pair is also compared inside the owner's own locks
 //     (policyStoreGuard -> dnsEnvironmentAccess -> client.cacheBudgetAccess) with the
 //     limit/entry change, so a stale action evicts nothing (stale-generation receipt).
+//   - M15 DNS execution permit: the scheduler publishes one value per permission state
+//     (instance ID, permission version, pressure level, authority version, DNS policy/network
+//     generations). Trim and Restore both carry the value they were queued with; the owner
+//     compares it to the currently published atomic permit AND checks the current resource
+//     generations/operation level inside the same owner locks as the mutation. Publishing is a
+//     lock-free atomic store after t.access is released, so revocation never takes a timer or
+//     Authority lock. Revoked first -> not executed and nothing changes; owner check already
+//     passed -> the action started, the real receipt is recorded and the next poll re-measures.
 //   - When the planner cancels its pending action (level drop / generation change), a still
 //     queued director request is removed from the queue before the executor can run it.
 //   - Restore after pressure falls (H1): once the real nextState leaves Triggered (Armed or
 //     Normal) and the owner reports LimitBytes < ConfiguredLimitBytes, a reclaimDirectorRestore
 //     request goes through the same queue/executor; runDirectorRestore calls
-//     RestoreMemoryCacheBudget outside t.access and records the complete owner receipt. It is
+//     RestoreMemoryCacheBudget(WithPermit when available) outside t.access and records the
+//     complete owner receipt. It is
 //     only scheduled when the queue is free, never while a trim is pending/in flight, and a
 //     successful restore (Limit==Configured) is not repeated on later polls.
 //
@@ -44,10 +53,20 @@ package oomkiller
 
 import (
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/resourceguard"
+	"github.com/sagernet/sing-tun"
+)
+
+// Globally monotonic identities for the DNS execution permit. Instance separates schedulers
+// (including a reloaded Service); PermissionVersion orders publications from one owner's point of
+// view and lets PublishMemoryCachePermit ignore an old delayed publication.
+var (
+	memoryDirectorInstanceSequence atomic.Uint64
+	memoryDirectorPermitSequence   atomic.Uint64
 )
 
 const (
@@ -285,6 +304,39 @@ func (t *adaptiveTimer) memoryDirectorCanOfferLocked(state pressureState, trigge
 	return true
 }
 
+// memoryDirectorRefreshPermitLocked forms the one execution permit for the current
+// instance/resource-generation/pressure-authority state. It runs under t.access but never calls
+// the owner: the changed value is published by poll/publishReclaimCriticalPressure after that
+// lock is released (a lock-free atomic store on the owner side).
+func (t *adaptiveTimer) memoryDirectorRefreshPermitLocked() {
+	if t.memoryDirectorDNSPublishPermit == nil && t.memoryDirectorDNSTrimPermit == nil && t.memoryDirectorDNSRestorePermit == nil {
+		return
+	}
+	if t.memoryDirectorInstanceID == 0 {
+		t.memoryDirectorInstanceID = memoryDirectorInstanceSequence.Add(1)
+	}
+	level := guardLevelForPressure(tun.MemoryPressure(t.pressure.Load()))
+	next := adapter.MemoryCacheExecutionPermit{
+		Instance:          t.memoryDirectorInstanceID,
+		Level:             uint8(level),
+		AuthorityVersion:  uint64(t.memoryDirectorBudgetVersion),
+		PolicyGeneration:  t.memoryDirectorDNSPolicyGeneration,
+		NetworkGeneration: t.memoryDirectorDNSNetworkGeneration,
+	}
+	if t.memoryDirectorPermitValid {
+		current := t.memoryDirectorPermit
+		if current.Instance == next.Instance && current.Level == next.Level &&
+			current.AuthorityVersion == next.AuthorityVersion &&
+			current.PolicyGeneration == next.PolicyGeneration && current.NetworkGeneration == next.NetworkGeneration {
+			return
+		}
+	}
+	next.PermissionVersion = memoryDirectorPermitSequence.Add(1)
+	t.memoryDirectorPermit = next
+	t.memoryDirectorPermitValid = true
+	t.memoryDirectorPermitDirty = true
+}
+
 // memoryDirectorStepLocked is called from poll with t.access held, after the existing
 // crisis/idle/post-close/pressure submissions. It reads the already-sampled DNS stats
 // (taken outside the lock), calls the pure planner and, when it selected an Action, queues
@@ -297,6 +349,7 @@ func (t *adaptiveTimer) memoryDirectorStepLocked(sample memorySample, connection
 		t.memoryDirectorDNSPolicyGeneration = stats.PolicyGeneration
 		t.memoryDirectorDNSNetworkGeneration = stats.NetworkGeneration
 	}
+	t.memoryDirectorRefreshPermitLocked()
 	footprint := sample.usage
 	known := !sample.footprintUnavailable && sample.usage > 0
 	if !known {
@@ -333,14 +386,19 @@ func (t *adaptiveTimer) memoryDirectorStepLocked(sample memorySample, connection
 	t.memoryDirectorRecordDecisionLocked(decision)
 
 	if decision.Kind == MemoryDirectorDecisionAction {
-		t.enqueueReclaimLocked(&reclaimRequest{
+		request := &reclaimRequest{
 			kind:                      reclaimDirector,
 			sample:                    sample,
 			connections:               connections,
 			directorAction:            decision.Action,
 			directorPolicyGeneration:  stats.PolicyGeneration,
 			directorNetworkGeneration: stats.NetworkGeneration,
-		})
+		}
+		if t.memoryDirectorPermitValid {
+			request.directorPermit = t.memoryDirectorPermit
+			request.directorPermitValid = true
+		}
+		t.enqueueReclaimLocked(request)
 		t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
 			At:             now,
 			Event:          "queued",
@@ -394,7 +452,7 @@ func (t *adaptiveTimer) memoryDirectorStepLocked(sample memorySample, connection
 //     to one release interval; after a successful restore the stats show Limit==Configured
 //     and no later poll enqueues another restore.
 func (t *adaptiveTimer) memoryDirectorMaybeRestoreLocked(state pressureState, known bool, stats adapter.MemoryCacheStats, now time.Time) {
-	if t.memoryDirectorDNSRestore == nil || t.policyMode != policyModeNetworkExtension {
+	if (t.memoryDirectorDNSRestore == nil && t.memoryDirectorDNSRestorePermit == nil) || t.policyMode != policyModeNetworkExtension {
 		return
 	}
 	if !known || state == pressureStateTriggered {
@@ -413,7 +471,12 @@ func (t *adaptiveTimer) memoryDirectorMaybeRestoreLocked(state pressureState, kn
 	if now.Before(t.memoryDirectorRestoreRetryAt) {
 		return
 	}
-	t.enqueueReclaimLocked(&reclaimRequest{kind: reclaimDirectorRestore})
+	request := &reclaimRequest{kind: reclaimDirectorRestore}
+	if t.memoryDirectorPermitValid {
+		request.directorPermit = t.memoryDirectorPermit
+		request.directorPermitValid = true
+	}
+	t.enqueueReclaimLocked(request)
 	t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
 		At:     now,
 		Event:  "restore-queued",
@@ -455,7 +518,7 @@ func (t *adaptiveTimer) memoryDirectorRestoreNotExecuted(reason string) {
 // executor goroutine (releaseAccess held, t.access released for the owner call) and
 // records the complete receipt. It refuses to run if pressure already returned to
 // Triggered or the owner no longer reports a lowered limit.
-func (t *adaptiveTimer) runDirectorRestore(_ *reclaimRequest) {
+func (t *adaptiveTimer) runDirectorRestore(request *reclaimRequest) {
 	t.releaseAccess.Lock()
 	defer t.releaseAccess.Unlock()
 
@@ -463,9 +526,10 @@ func (t *adaptiveTimer) runDirectorRestore(_ *reclaimRequest) {
 	stopped := t.reclaimStopped
 	state := t.state
 	restore := t.memoryDirectorDNSRestore
+	restorePermit := t.memoryDirectorDNSRestorePermit
 	statsFn := t.memoryDirectorDNSStats
 	t.access.Unlock()
-	if stopped || restore == nil {
+	if stopped || (restore == nil && restorePermit == nil) {
 		return
 	}
 	if state == pressureStateTriggered {
@@ -500,7 +564,32 @@ func (t *adaptiveTimer) runDirectorRestore(_ *reclaimRequest) {
 	})
 	t.access.Unlock()
 
-	receipt := restore()
+	// Final serial check the timer can make without holding t.access across the owner call.
+	// This is only the timer half: the actual execution boundary is the permit comparison the
+	// owner makes inside the cache-budget critical section (RestoreMemoryCacheBudgetWithPermit).
+	t.access.Lock()
+	stillAllowed := !t.reclaimStopped && t.state != pressureStateTriggered
+	if !stillAllowed {
+		t.memoryDirectorRecordEventLocked(memoryDirectorEvent{
+			At:     t.clockNow(),
+			Event:  "restore-skipped",
+			Reason: "pressure state returned to Triggered before the owner call",
+		})
+	}
+	t.access.Unlock()
+	if !stillAllowed {
+		return
+	}
+	var receipt adapter.MemoryCacheTrimReceipt
+	if restorePermit != nil {
+		if request == nil || !request.directorPermitValid {
+			t.memoryDirectorRestoreNotExecuted("no execution permit was attached to the restore request")
+			return
+		}
+		receipt = restorePermit(request.directorPermit)
+	} else {
+		receipt = restore()
+	}
 	now := t.clockNow()
 	receiptCopy := receipt
 	t.access.Lock()
@@ -603,7 +692,7 @@ func (t *adaptiveTimer) runDirectorReclaim(request *reclaimRequest) {
 		t.memoryDirectorNotExecuted(request, "pressure state left Triggered before the side effect")
 		return
 	}
-	if t.memoryDirectorDNSTrim == nil && t.memoryDirectorDNSTrimGeneration == nil {
+	if t.memoryDirectorDNSTrim == nil && t.memoryDirectorDNSTrimGeneration == nil && t.memoryDirectorDNSTrimPermit == nil {
 		t.memoryDirectorNotExecuted(request, "no DNS memory-cache trimmer is wired")
 		return
 	}
@@ -661,7 +750,14 @@ func (t *adaptiveTimer) runDirectorReclaim(request *reclaimRequest) {
 		return
 	}
 	var trim adapter.MemoryCacheTrimReceipt
-	if t.memoryDirectorDNSTrimGeneration != nil {
+	if t.memoryDirectorDNSTrimPermit != nil {
+		if !request.directorPermitValid {
+			t.memoryDirectorNotExecuted(request, "no execution permit was attached to the DNS trim request")
+			return
+		}
+		// Owner locks final boundary: published permit equality + resource generation + level.
+		trim = t.memoryDirectorDNSTrimPermit(int64(action.TargetBytes), request.directorPermit)
+	} else if t.memoryDirectorDNSTrimGeneration != nil {
 		// The owner compares the expected pair with its current generation under its own
 		// ledger lock and evicts nothing when they differ (stale-generation receipt).
 		trim = t.memoryDirectorDNSTrimGeneration(int64(action.TargetBytes), request.directorPolicyGeneration, request.directorNetworkGeneration)

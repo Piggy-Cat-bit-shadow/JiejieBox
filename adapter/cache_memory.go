@@ -121,6 +121,10 @@ const (
 	// when selecting the trim, and the owner's current pair was different when the operation ran
 	// under the owner's lock. Nothing was changed: no limit, no entry and no ledger amount.
 	MemoryCacheTrimReasonStaleGeneration = "stale-generation"
+	// MemoryCacheTrimReasonPermissionRevoked: the execution permit the scheduler carried is not
+	// the owner's currently published permit (or was revoked before the owner's lock). Nothing was
+	// changed: no limit, no entry, no ledger amount.
+	MemoryCacheTrimReasonPermissionRevoked = "permission-revoked"
 	// MemoryCacheTrimReasonRestored: RestoreMemoryCacheBudget ran and the effective limit is
 	// back at ConfiguredLimitBytes.
 	MemoryCacheTrimReasonRestored = "restored"
@@ -170,4 +174,47 @@ type MemoryCacheGenerationTrimmer interface {
 	// (policyGeneration, networkGeneration) equals the expected pair. The comparison is made
 	// while holding the owner's ledger lock together with the evictions.
 	TrimMemoryCacheIfGeneration(targetBytes int64, policyGeneration, networkGeneration uint64) MemoryCacheTrimReceipt
+}
+
+// MemoryCacheExecutionPermit is the scheduler-issued permission a DNS owner checks under its own
+// lock immediately before a trim or restore changes anything. It is an opaque value to the owner:
+// the owner only compares it with the permit most recently published by the scheduler.
+//
+//	Instance          the Service/timer instance that issued the permit (old instances differ);
+//	PermissionVersion a globally monotonic epoch; each revocation/re-grant gets a new value;
+//	Level             0=Normal, 1=Armed, 2=Critical (the resourceguard.Level numeric values);
+//	AuthorityVersion  the effective budget authorization version observed with Level;
+//	PolicyGeneration / NetworkGeneration are the DNS resource generations observed with it.
+//
+// Publishing/revoking is a single atomic store done by the scheduler without taking the owner's
+// locks, so it can run while an owner is validating or executing without lock-order inversion.
+// The owner never calls back into the scheduler or Authority while holding its lock.
+type MemoryCacheExecutionPermit struct {
+	Instance          uint64
+	PermissionVersion uint64
+	Level             uint8
+	AuthorityVersion  uint64
+	PolicyGeneration  uint64
+	NetworkGeneration uint64
+}
+
+// MemoryCachePermitTrimmer is the optional permit-aware extension of MemoryCacheTrimmer used by
+// the memory director for the DNS in-memory cache. The scheduler publishes the latest permit and
+// passes that same value with every trim/restore. The owner MUST, while holding the same locks as
+// the ledger change, require:
+//
+//   - the permit equals the currently published permit (revocation is a newer atomic permit store);
+//   - its PolicyGeneration/NetworkGeneration still equal the owner's current generations;
+//   - the operation fits the permit Level (trim requires Critical; restore requires below Critical).
+//
+// If any check fails, return Executed=false with Reason=permission-revoked (or stale-generation)
+// and change NOTHING. If all checks pass the owner has started; a revocation published after that
+// comparison does not undo the real result (the scheduler records the receipt and re-measures).
+// PublishMemoryCachePermit ignores a permit with a lower PermissionVersion than the current one.
+type MemoryCachePermitTrimmer interface {
+	MemoryCacheGenerationTrimmer
+	PublishMemoryCachePermit(permit MemoryCacheExecutionPermit)
+	RevokeMemoryCachePermit()
+	TrimMemoryCacheWithPermit(targetBytes int64, permit MemoryCacheExecutionPermit) MemoryCacheTrimReceipt
+	RestoreMemoryCacheBudgetWithPermit(permit MemoryCacheExecutionPermit) MemoryCacheTrimReceipt
 }

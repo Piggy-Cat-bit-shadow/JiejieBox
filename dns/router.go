@@ -39,6 +39,7 @@ var (
 	_ adapter.ExpiredCacheReleaser         = (*Router)(nil)
 	_ adapter.MemoryCacheTrimmer           = (*Router)(nil)
 	_ adapter.MemoryCacheGenerationTrimmer = (*Router)(nil)
+	_ adapter.MemoryCachePermitTrimmer     = (*Router)(nil)
 )
 
 type Router struct {
@@ -94,6 +95,11 @@ type Router struct {
 	// tag and the network generation all stay exactly as they were. Without this epoch, an answer that
 	// was already in flight when the switch happened was stored under a key the new mode also reads.
 	policyGeneration atomic.Uint64
+	// memoryDirectorPermit is the latest execution permit published by the memory director.
+	// Publishing/revoking is lock-free (atomic pointer), so it never nests with the owner locks.
+	// A trim/restore checks this value plus the current generations under its owner critical
+	// section; see TrimMemoryCacheWithPermit / RestoreMemoryCacheBudgetWithPermit.
+	memoryDirectorPermit atomic.Pointer[adapter.MemoryCacheExecutionPermit]
 	// policyStoreGuard is the commit guard that makes the epoch above an ORDERING fact and not only a
 	// value to compare. It is passed to the client, which runs every policy-guarded cache write inside
 	// it, and ClearCache takes it exclusively for the whole of "advance the epoch and purge".
@@ -193,6 +199,11 @@ type Router struct {
 	// ResetNetwork from the other side, which turns that window from an argument into an observation.
 	// Nil in production, where it costs one nil comparison per recorded response.
 	testReverseMappingComparisonHook func(captured, current uint64)
+	// testMemoryCachePermitAcceptedHook, when set by a dns-package test, runs after a permit-aware
+	// trim/restore passed its permit, generation and level checks while the owner locks are held,
+	// and before the first ledger mutation. It is a deterministic seam for the "action started,
+	// revocation arrives later" order; nil in production.
+	testMemoryCachePermitAcceptedHook func()
 }
 
 // DNS query admission defaults.
@@ -2676,6 +2687,151 @@ func (r *Router) TrimMemoryCacheIfGeneration(targetBytes int64, policyGeneration
 			receipt.ReverseMappingExpired = before - after
 		}
 	}
+	r.dnsEnvironmentAccess.Unlock()
+	return receipt
+}
+
+// PublishMemoryCachePermit replaces the owner's current execution permit. It is one atomic store
+// (CAS loop to refuse an older PermissionVersion), never takes an owner lock and therefore cannot
+// be ordered against t.access or the budget Authority. The scheduler calls it after releasing its
+// own locks; a revocation is just the next, higher-version permit (or RevokeMemoryCachePermit's nil).
+func (r *Router) PublishMemoryCachePermit(permit adapter.MemoryCacheExecutionPermit) {
+	for {
+		current := r.memoryDirectorPermit.Load()
+		if current != nil && current.PermissionVersion >= permit.PermissionVersion {
+			return
+		}
+		if r.memoryDirectorPermit.CompareAndSwap(current, &permit) {
+			return
+		}
+	}
+}
+
+// RevokeMemoryCachePermit withdraws the current execution permission. Any trim/restore not yet
+// past its owner-lock comparison is refused; one that already passed it is an action started and
+// reports its real receipt.
+func (r *Router) RevokeMemoryCachePermit() {
+	r.memoryDirectorPermit.Store(nil)
+}
+
+// SetMemoryCachePermitAcceptedTestHook installs (or, with nil, removes) a test-only hook that
+// runs after a permit-aware trim/restore passed its owner-lock gates and before its first ledger
+// mutation. service/oomkiller's integration tests use it to publish a revocation with the same
+// lock-free PublishMemoryCachePermit the scheduler uses, proving that an action which already
+// started reports its real receipt. Production never sets it.
+func (r *Router) SetMemoryCachePermitAcceptedTestHook(hook func()) {
+	r.testMemoryCachePermitAcceptedHook = hook
+}
+
+// TrimMemoryCacheWithPermit is the memory-director trim contract: under the owner locks the
+// currently published permit must equal the carried permit, the current policy/network generations
+// must equal the permit's resource generations, and the level must be Critical. Only then does the
+// client ledger change (while the same locks are held). The permit check and the mutation are one
+// boundary: a revocation published before the check wins and changes nothing; one published after
+// the check is after the action started and the real receipt is returned.
+//
+// Lock order is the same as TrimMemoryCacheIfGeneration: policyStoreGuard -> dnsEnvironmentAccess
+// -> Client.cacheBudgetAccess. The permit itself is a lock-free atomic load, so no scheduler or
+// Authority lock is ever acquired here.
+func (r *Router) TrimMemoryCacheWithPermit(targetBytes int64, permit adapter.MemoryCacheExecutionPermit) adapter.MemoryCacheTrimReceipt {
+	if r.concreteClient == nil {
+		return adapter.MemoryCacheTrimReceipt{TargetBytes: targetBytes, Reason: adapter.MemoryCacheTrimReasonNoMemoryCache}
+	}
+	r.policyStoreGuard.Lock()
+	defer r.policyStoreGuard.Unlock()
+	r.dnsEnvironmentAccess.Lock()
+	currentNetworkGeneration := r.dnsGenerationLocked()
+	currentPolicyGeneration := r.policyGeneration.Load()
+	currentPermit := r.memoryDirectorPermit.Load()
+	if currentPermit == nil || *currentPermit != permit {
+		r.dnsEnvironmentAccess.Unlock()
+		return adapter.MemoryCacheTrimReceipt{
+			TargetBytes:       targetBytes,
+			Reason:            adapter.MemoryCacheTrimReasonPermissionRevoked,
+			PolicyGeneration:  currentPolicyGeneration,
+			NetworkGeneration: currentNetworkGeneration,
+		}
+	}
+	if currentPolicyGeneration != permit.PolicyGeneration || currentNetworkGeneration != permit.NetworkGeneration {
+		r.dnsEnvironmentAccess.Unlock()
+		return adapter.MemoryCacheTrimReceipt{
+			TargetBytes:       targetBytes,
+			Reason:            adapter.MemoryCacheTrimReasonStaleGeneration,
+			PolicyGeneration:  currentPolicyGeneration,
+			NetworkGeneration: currentNetworkGeneration,
+		}
+	}
+	if permit.Level != uint8(resourceguard.LevelCritical) {
+		r.dnsEnvironmentAccess.Unlock()
+		return adapter.MemoryCacheTrimReceipt{
+			TargetBytes:       targetBytes,
+			Reason:            adapter.MemoryCacheTrimReasonPermissionRevoked,
+			PolicyGeneration:  currentPolicyGeneration,
+			NetworkGeneration: currentNetworkGeneration,
+		}
+	}
+	if hook := r.testMemoryCachePermitAcceptedHook; hook != nil {
+		// Test seam: all gates passed and the owner has started. A revocation published from here
+		// is deliberately TOO LATE to undo this action; the real receipt below must describe it.
+		hook()
+	}
+	client := r.concreteClient
+	client.cacheBudgetAccess.Lock()
+	receipt := client.trimMemoryCacheLocked(targetBytes)
+	client.cacheBudgetAccess.Unlock()
+	receipt.PolicyGeneration = permit.PolicyGeneration
+	receipt.NetworkGeneration = permit.NetworkGeneration
+	if receipt.Executed && r.dnsReverseMapping != nil {
+		before := r.dnsReverseMapping.Len()
+		r.dnsReverseMapping.PurgeExpired()
+		after := r.dnsReverseMapping.Len()
+		if after < before {
+			receipt.ReverseMappingExpired = before - after
+		}
+	}
+	r.dnsEnvironmentAccess.Unlock()
+	return receipt
+}
+
+// RestoreMemoryCacheBudgetWithPermit is the restore half of the same execution contract. It
+// accepts Normal or Armed permits (below Critical), checks the same published permit and resource
+// generations under the same owner locks, and refuses without any limit change when revoked. The
+// hook sits after all checks and before the limit is touched, exactly like the trim half.
+func (r *Router) RestoreMemoryCacheBudgetWithPermit(permit adapter.MemoryCacheExecutionPermit) adapter.MemoryCacheTrimReceipt {
+	if r.concreteClient == nil {
+		return adapter.MemoryCacheTrimReceipt{Reason: adapter.MemoryCacheTrimReasonNoMemoryCache}
+	}
+	r.policyStoreGuard.Lock()
+	defer r.policyStoreGuard.Unlock()
+	r.dnsEnvironmentAccess.Lock()
+	currentNetworkGeneration := r.dnsGenerationLocked()
+	currentPolicyGeneration := r.policyGeneration.Load()
+	currentPermit := r.memoryDirectorPermit.Load()
+	if currentPermit == nil || *currentPermit != permit ||
+		currentPolicyGeneration != permit.PolicyGeneration || currentNetworkGeneration != permit.NetworkGeneration ||
+		permit.Level > uint8(resourceguard.LevelArmed) {
+		// Keep stale-generation distinct from a withdrawn permission, as in the trim half.
+		reason := adapter.MemoryCacheTrimReasonPermissionRevoked
+		if currentPermit != nil && *currentPermit == permit &&
+			(currentPolicyGeneration != permit.PolicyGeneration || currentNetworkGeneration != permit.NetworkGeneration) {
+			reason = adapter.MemoryCacheTrimReasonStaleGeneration
+		}
+		r.dnsEnvironmentAccess.Unlock()
+		return adapter.MemoryCacheTrimReceipt{
+			Reason:            reason,
+			PolicyGeneration:  currentPolicyGeneration,
+			NetworkGeneration: currentNetworkGeneration,
+		}
+	}
+	if hook := r.testMemoryCachePermitAcceptedHook; hook != nil {
+		hook()
+	}
+	client := r.concreteClient
+	client.cacheBudgetAccess.Lock()
+	receipt := client.restoreMemoryCacheBudgetLocked()
+	client.cacheBudgetAccess.Unlock()
+	receipt.PolicyGeneration = permit.PolicyGeneration
+	receipt.NetworkGeneration = permit.NetworkGeneration
 	r.dnsEnvironmentAccess.Unlock()
 	return receipt
 }

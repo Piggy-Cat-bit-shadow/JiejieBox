@@ -198,6 +198,11 @@ type reclaimRequest struct {
 	directorAction            MemoryDirectorAction
 	directorPolicyGeneration  uint64
 	directorNetworkGeneration uint64
+	// directorPermit is the exact execution permit the scheduler published when this request
+	// was queued. runDirectorReclaim/runDirectorRestore pass it to the owner; the owner refuses
+	// it if a newer permit (revocation/re-grant) was published before the owner lock.
+	directorPermit      adapter.MemoryCacheExecutionPermit
+	directorPermitValid bool
 }
 
 type memorySample struct {
@@ -583,11 +588,22 @@ type adaptiveTimer struct {
 	// (Service.startTimer, or a test fixture), so poll/executor can call the owner without a
 	// second lock; all are nil when no adapter.MemoryCacheTrimmer is mounted, and then the
 	// director never runs and the old timer behaviour is unchanged.
-	memoryDirector                     MemoryDirectorPlanner
-	memoryDirectorDNSTrim              func(int64) adapter.MemoryCacheTrimReceipt
-	memoryDirectorDNSTrimGeneration    func(int64, uint64, uint64) adapter.MemoryCacheTrimReceipt
-	memoryDirectorDNSStats             func() adapter.MemoryCacheStats
-	memoryDirectorDNSRestore           func() adapter.MemoryCacheTrimReceipt
+	memoryDirector                  MemoryDirectorPlanner
+	memoryDirectorDNSTrim           func(int64) adapter.MemoryCacheTrimReceipt
+	memoryDirectorDNSTrimGeneration func(int64, uint64, uint64) adapter.MemoryCacheTrimReceipt
+	memoryDirectorDNSStats          func() adapter.MemoryCacheStats
+	memoryDirectorDNSRestore        func() adapter.MemoryCacheTrimReceipt
+	// Permit-aware DNS execution contract (M15dns): publish/revoke are lock-free owner atomics,
+	// Trim/RestoreWithPermit carry the same permit the scheduler published. Optional: nil on
+	// legacy/custom holders and older fixtures, which keep using the callbacks above.
+	memoryDirectorDNSPublishPermit     func(adapter.MemoryCacheExecutionPermit)
+	memoryDirectorDNSRevokePermit      func()
+	memoryDirectorDNSTrimPermit        func(int64, adapter.MemoryCacheExecutionPermit) adapter.MemoryCacheTrimReceipt
+	memoryDirectorDNSRestorePermit     func(adapter.MemoryCacheExecutionPermit) adapter.MemoryCacheTrimReceipt
+	memoryDirectorInstanceID           uint64
+	memoryDirectorPermit               adapter.MemoryCacheExecutionPermit
+	memoryDirectorPermitValid          bool
+	memoryDirectorPermitDirty          bool
 	memoryDirectorReceipts             []MemoryDirectorReceipt
 	memoryDirectorHaveDNSGeneration    bool
 	memoryDirectorDNSGeneration        uint64
@@ -985,8 +1001,20 @@ func (t *adaptiveTimer) poll() {
 	if t.memoryDirectorDNSTrim != nil && t.memoryDirectorDNSStats != nil {
 		t.memoryDirectorStepLocked(sample, connections, state, triggered, directorStats)
 	}
+	permitToPublish := false
+	var directorPermitToPublish adapter.MemoryCacheExecutionPermit
+	if t.memoryDirectorPermitDirty && t.memoryDirectorDNSPublishPermit != nil {
+		permitToPublish = true
+		directorPermitToPublish = t.memoryDirectorPermit
+		t.memoryDirectorPermitDirty = false
+	}
 	t.access.Unlock()
 	defer t.pressureCallbacks.Done()
+	if permitToPublish {
+		// Owner call outside t.access: publishing/revoking is a lock-free atomic store on the
+		// DNS owner, never the owner's cache lock and never an Authority lock.
+		t.memoryDirectorDNSPublishPermit(directorPermitToPublish)
+	}
 
 	if crisisShedCoverArmed && !crisisSubmitted {
 		// Defensive: the eligibility checks above mirror submitCrisisLocked's own early-return
@@ -3190,7 +3218,18 @@ func (t *adaptiveTimer) publishReclaimCriticalPressure() {
 		t.state = pressureStateTriggered
 		t.memoryDirectorBudgetVersion = publish()
 	}
+	t.memoryDirectorRefreshPermitLocked()
+	permitToPublish := false
+	var directorPermitToPublish adapter.MemoryCacheExecutionPermit
+	if t.memoryDirectorPermitDirty && t.memoryDirectorDNSPublishPermit != nil {
+		permitToPublish = true
+		directorPermitToPublish = t.memoryDirectorPermit
+		t.memoryDirectorPermitDirty = false
+	}
 	t.access.Unlock()
+	if permitToPublish {
+		t.memoryDirectorDNSPublishPermit(directorPermitToPublish)
+	}
 	if publish != nil {
 		if hook := t.afterPressurePublished; hook != nil {
 			hook()
