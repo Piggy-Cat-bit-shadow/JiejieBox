@@ -285,3 +285,185 @@ func TestMemoryDirectorWiringM15StartedThenRevokedRecordsRealResultAndRemeasures
 	require.NotEqual(t, MemoryDirectorDecisionAction, host.report(t).LastDecision.Kind,
 		"the Armed band must not trim a refilled cache after the permit-aware restore")
 }
+
+// TestMemoryDirectorWiringM15DNSRestoreWaitsForGateWhenPublishNotificationDelayed is the M15
+// re-review counterexample: the 33 MiB restore is parked at the owner entry, then a real poll
+// raises the sample to 46/Critical and its permit-publish notification is blocked (as if it only
+// landed after t.access was released). The authorization gate is already Critical because the
+// scheduler wrote it directly while t.access was held; releasing the old restore must therefore
+// be refused by the real DNS owner instead of raising the limit 2 MiB -> 8 MiB.
+func TestMemoryDirectorWiringM15DNSRestoreWaitsForGateWhenPublishNotificationDelayed(t *testing.T) {
+	host := newPermitAwareMemoryDirectorHostFixture(t, 120)
+	timer := host.adaptiveTimer
+	initial := host.router.MemoryCacheStats()
+	trimmed := host.router.TrimMemoryCache(initial.ConfiguredLimitBytes / 4)
+	require.True(t, trimmed.Executed)
+	require.True(t, trimmed.AtTarget)
+	require.Less(t, trimmed.LimitAfter, trimmed.ConfiguredLimitBytes)
+
+	inRestore, leaveRestore := make(chan struct{}), make(chan struct{})
+	inPublish, leavePublish := make(chan struct{}), make(chan struct{})
+	receipts := make(chan adapter.MemoryCacheTrimReceipt, 1)
+	restore, publish := timer.memoryDirectorDNSRestorePermit, timer.memoryDirectorDNSPublishPermit
+	require.NotNil(t, restore)
+	require.NotNil(t, publish)
+	var publishOnce sync.Once
+	timer.memoryDirectorDNSPublishPermit = func(permit adapter.MemoryCacheExecutionPermit) {
+		if permit.Level == uint8(resourceguard.LevelCritical) {
+			publishOnce.Do(func() {
+				close(inPublish)
+				<-leavePublish
+			})
+		}
+		publish(permit)
+	}
+	timer.memoryDirectorDNSRestorePermit = func(permit adapter.MemoryCacheExecutionPermit) adapter.MemoryCacheTrimReceipt {
+		close(inRestore)
+		<-leaveRestore
+		receipt := restore(permit)
+		receipts <- receipt
+		return receipt
+	}
+
+	host.setUsage(33)
+	timer.access.Lock()
+	timer.lastUsage = 33 * 1024 * 1024
+	timer.access.Unlock()
+	host.pollStable()
+	select {
+	case <-inRestore:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the Armed restore never reached its owner entry")
+	}
+
+	host.setUsage(46)
+	pollDone := make(chan struct{})
+	go func() {
+		host.pollStable()
+		close(pollDone)
+	}()
+	select {
+	case <-inPublish:
+	case <-time.After(5 * time.Second):
+		close(leaveRestore)
+		t.Fatal("the Critical permit-publish notification did not reach the delay seam")
+	}
+
+	// The notification is delayed BEFORE it calls the legacy Publish entry. The shared gate was
+	// already written Critical inside the poll's t.access section, so the old restore must lose.
+	close(leaveRestore)
+	var observed adapter.MemoryCacheTrimReceipt
+	select {
+	case observed = <-receipts:
+	case <-time.After(5 * time.Second):
+		close(leavePublish)
+		t.Fatal("no real owner receipt for the suspended restore")
+	}
+	close(leavePublish)
+	<-pollDone
+	require.Eventually(t, timer.executorIdle, 5*time.Second, time.Millisecond)
+
+	require.False(t, observed.Executed, "the old restore must be refused after the gate revocation, receipt=%+v", observed)
+	require.Equal(t, adapter.MemoryCacheTrimReasonPermissionRevoked, observed.Reason)
+	after := host.router.MemoryCacheStats()
+	require.Equal(t, trimmed.LimitAfter, after.LimitBytes,
+		"the old restore must not raise the limit even when its publish notification is delayed")
+	require.Equal(t, trimmed.UsedAfter, after.UsedBytes)
+	require.Equal(t, trimmed.EntriesAfter, after.ExactEntries)
+}
+
+// TestMemoryDirectorWiringM15DNSTrimWaitsForGateWhenPublishNotificationDelayed is the falling
+// half of the same delayed-notification order: the Armed re-grant is written directly into the
+// shared gate inside the poll's t.access section, while the notification that would update the
+// legacy owner-private slot is held back. An old Critical trim (already parked at its owner
+// entry) must still be refused and change no entry/limit/credit.
+func TestMemoryDirectorWiringM15DNSTrimWaitsForGateWhenPublishNotificationDelayed(t *testing.T) {
+	host := newPermitAwareMemoryDirectorHostFixture(t, 120)
+	timer := host.adaptiveTimer
+	initial := host.router.MemoryCacheStats()
+	require.Greater(t, initial.UsedBytes, int64(6*1024*1024))
+
+	host.pollStable() // 45 MiB crisis edge
+	waitForReclaimActions(t, timer, host.observer, host.clock, 1)
+
+	realTrim := timer.memoryDirectorDNSTrimPermit
+	require.NotNil(t, realTrim)
+	inTrim, leaveTrim := make(chan struct{}), make(chan struct{})
+	trimReceipts := make(chan adapter.MemoryCacheTrimReceipt, 1)
+	timer.memoryDirectorDNSTrimPermit = func(targetBytes int64, permit adapter.MemoryCacheExecutionPermit) adapter.MemoryCacheTrimReceipt {
+		close(inTrim)
+		<-leaveTrim
+		receipt := realTrim(targetBytes, permit)
+		trimReceipts <- receipt
+		return receipt
+	}
+
+	publish := timer.memoryDirectorDNSPublishPermit
+	require.NotNil(t, publish)
+	inPublish, leavePublish := make(chan struct{}), make(chan struct{})
+	var publishOnce sync.Once
+	timer.memoryDirectorDNSPublishPermit = func(permit adapter.MemoryCacheExecutionPermit) {
+		if permit.Level == uint8(resourceguard.LevelArmed) {
+			publishOnce.Do(func() {
+				close(inPublish)
+				<-leavePublish
+			})
+		}
+		publish(permit)
+	}
+
+	host.advance(31 * time.Second)
+	host.setUsage(46)
+	host.pollStable()
+	selected := host.report(t)
+	require.Equal(t, MemoryDirectorDecisionAction, selected.LastDecision.Kind)
+	firstActionID := selected.LastDecision.ActionID
+	select {
+	case <-inTrim:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the Critical trim never reached its owner entry")
+	}
+
+	host.setUsage(33)
+	fallDone := make(chan struct{})
+	go func() {
+		host.pollStable()
+		close(fallDone)
+	}()
+	select {
+	case <-inPublish:
+	case <-time.After(5 * time.Second):
+		close(leaveTrim)
+		t.Fatal("the Armed permit-publish notification did not reach the delay seam")
+	}
+
+	close(leaveTrim)
+	var observed adapter.MemoryCacheTrimReceipt
+	select {
+	case observed = <-trimReceipts:
+	case <-time.After(5 * time.Second):
+		close(leavePublish)
+		t.Fatal("no real owner receipt for the suspended trim")
+	}
+	close(leavePublish)
+	<-fallDone
+	require.Eventually(t, timer.executorIdle, 5*time.Second, time.Millisecond)
+
+	require.False(t, observed.Executed, "the old trim must be refused after the gate revocation, receipt=%+v", observed)
+	require.Equal(t, adapter.MemoryCacheTrimReasonPermissionRevoked, observed.Reason)
+	after := host.router.MemoryCacheStats()
+	require.Equal(t, initial.UsedBytes, after.UsedBytes, "the revoked trim must not evict")
+	require.Equal(t, initial.ExactEntries, after.ExactEntries)
+	require.Equal(t, initial.LimitBytes, after.LimitBytes)
+	require.Zero(t, timer.memoryDirector.CreditedBytes())
+
+	report := host.report(t)
+	completed := false
+	for _, event := range memoryDirectorEventsFor(report, firstActionID) {
+		if event.Event == "completed" {
+			completed = true
+			require.Equal(t, MemoryDirectorOutcomeNotExecuted, event.Outcome)
+		}
+	}
+	require.True(t, completed)
+}

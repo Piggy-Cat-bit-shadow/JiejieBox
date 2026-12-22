@@ -494,15 +494,21 @@ func (t *adaptiveTimer) memoryDirectorCanOfferLocked(state pressureState, trigge
 }
 
 // memoryDirectorRefreshPermitLocked forms the one execution permit for the current
-// instance/resource-generation/pressure-authority state. It runs under t.access but never calls
-// the owner: the changed value is published by poll/publishReclaimCriticalPressure after that
-// lock is released (a lock-free atomic store on the owner side).
+// instance/resource-generation/pressure-authority state. It runs under t.access and writes the
+// new value into the shared MemoryCacheExecutionGate DIRECTLY before returning (a lock-free
+// atomic store, never an owner lock). Poll's later callback is only a notification: a delayed or
+// blocked notification cannot leave the owner claiming an older permit after this state change.
+// The gate write being inside t.access is the synchronization boundary with the owner's
+// claim-load under its own lock (revoked first -> refused; loaded first -> action started).
 func (t *adaptiveTimer) memoryDirectorRefreshPermitLocked() {
 	if t.memoryDirectorDNSPublishPermit == nil && t.memoryDirectorDNSTrimPermit == nil && t.memoryDirectorDNSRestorePermit == nil {
 		return
 	}
 	if t.memoryDirectorInstanceID == 0 {
 		t.memoryDirectorInstanceID = memoryDirectorInstanceSequence.Add(1)
+	}
+	if t.memoryDirectorDNSGate == nil {
+		t.memoryDirectorDNSGate = &adapter.MemoryCacheExecutionGate{}
 	}
 	level := guardLevelForPressure(tun.MemoryPressure(t.pressure.Load()))
 	next := adapter.MemoryCacheExecutionPermit{
@@ -511,6 +517,7 @@ func (t *adaptiveTimer) memoryDirectorRefreshPermitLocked() {
 		AuthorityVersion:  uint64(t.memoryDirectorBudgetVersion),
 		PolicyGeneration:  t.memoryDirectorDNSPolicyGeneration,
 		NetworkGeneration: t.memoryDirectorDNSNetworkGeneration,
+		Gate:              t.memoryDirectorDNSGate,
 	}
 	if t.memoryDirectorPermitValid {
 		current := t.memoryDirectorPermit
@@ -523,6 +530,9 @@ func (t *adaptiveTimer) memoryDirectorRefreshPermitLocked() {
 	next.PermissionVersion = memoryDirectorPermitSequence.Add(1)
 	t.memoryDirectorPermit = next
 	t.memoryDirectorPermitValid = true
+	// The authoritative revocation/regrant happens here, while t.access is still held, through
+	// the shared gate the carried permit names. No wrappable owner callback is on this path.
+	t.memoryDirectorDNSGate.Publish(next)
 	t.memoryDirectorPermitDirty = true
 }
 

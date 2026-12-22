@@ -1,5 +1,7 @@
 package adapter
 
+import "sync/atomic"
+
 // MemoryCacheTrimReceipt is the owner's report for one "shrink the rebuildable in-memory cache
 // toward a byte target" action. It is a pure value: no file, socket, timer or goroutine is involved
 // in producing or reading it, so a scheduler can carry it across the decision boundary without
@@ -177,14 +179,19 @@ type MemoryCacheGenerationTrimmer interface {
 }
 
 // MemoryCacheExecutionPermit is the scheduler-issued permission a DNS owner checks under its own
-// lock immediately before a trim or restore changes anything. It is an opaque value to the owner:
-// the owner only compares it with the permit most recently published by the scheduler.
+// lock immediately before a trim or restore changes anything. The carry permit names the shared
+// authorization gate (Gate) that the scheduler updates directly under its own state lock. The
+// owner claims an action by loading that gate inside its owner lock: a revocation that is already
+// in the gate wins and refuses the old permit; a revocation stored after that load is after the
+// claim and does not undo the real result.
 //
 //	Instance          the Service/timer instance that issued the permit (old instances differ);
 //	PermissionVersion a globally monotonic epoch; each revocation/re-grant gets a new value;
 //	Level             0=Normal, 1=Armed, 2=Critical (the resourceguard.Level numeric values);
 //	AuthorityVersion  the effective budget authorization version observed with Level;
 //	PolicyGeneration / NetworkGeneration are the DNS resource generations observed with it.
+//	Gate              the shared atomic authorization slot; nil keeps the legacy owner-private
+//	                 publication path used by older callers/tests.
 //
 // Publishing/revoking is a single atomic store done by the scheduler without taking the owner's
 // locks, so it can run while an owner is validating or executing without lock-order inversion.
@@ -196,6 +203,72 @@ type MemoryCacheExecutionPermit struct {
 	AuthorityVersion  uint64
 	PolicyGeneration  uint64
 	NetworkGeneration uint64
+	Gate              *MemoryCacheExecutionGate
+}
+
+// MemoryCacheExecutionGate is the one synchronization boundary between the scheduler's
+// revocation/regrant and an owner's claim of an action. It is zero-value ready and lock-free.
+//
+// The scheduler must write it DIRECTLY, inside the same t.access/style state critical section
+// that computes the new permit, not only through a notification callback that can be delayed or
+// stuck after that lock is released. The owner loads Current under its own lock together with
+// the mutation. The atomic load/store is the ordering fact:
+//
+//   - a Publish/Revoke that happened before the owner's load is observed (old permit refused);
+//   - an owner load that saw the matching permit has claimed the action; a later store is too
+//     late and the real result is reported and re-measured.
+//
+// Neither Publish nor Revoke takes an owner lock or calls back into the scheduler/Authority.
+type MemoryCacheExecutionGate struct {
+	state atomic.Pointer[memoryCacheExecutionGateState]
+}
+
+type memoryCacheExecutionGateState struct {
+	permit  *MemoryCacheExecutionPermit
+	highest uint64
+}
+
+// Publish stores permit unless this gate has ever accepted/revoked an equal or newer
+// PermissionVersion. The highest-seen version survives Revoke, so a delayed older notification
+// can neither overwrite a newer authorization nor resurrect a revoked one. A re-grant must use a
+// strictly higher PermissionVersion.
+func (g *MemoryCacheExecutionGate) Publish(permit MemoryCacheExecutionPermit) {
+	for {
+		current := g.state.Load()
+		if current != nil && current.highest >= permit.PermissionVersion {
+			return
+		}
+		permitCopy := permit
+		next := &memoryCacheExecutionGateState{permit: &permitCopy, highest: permit.PermissionVersion}
+		if g.state.CompareAndSwap(current, next) {
+			return
+		}
+	}
+}
+
+// Revoke atomically withdraws the gate while keeping its highest PermissionVersion as a floor:
+// a delayed older Publish cannot resurrect the permit. It never waits for an owner lock; an owner
+// load after this store sees no current permit and refuses the action.
+func (g *MemoryCacheExecutionGate) Revoke() {
+	for {
+		current := g.state.Load()
+		if current == nil || current.permit == nil {
+			return
+		}
+		next := &memoryCacheExecutionGateState{highest: current.highest}
+		if g.state.CompareAndSwap(current, next) {
+			return
+		}
+	}
+}
+
+// Current returns the permit the gate holds now, and whether one is held.
+func (g *MemoryCacheExecutionGate) Current() (MemoryCacheExecutionPermit, bool) {
+	current := g.state.Load()
+	if current == nil || current.permit == nil {
+		return MemoryCacheExecutionPermit{}, false
+	}
+	return *current.permit, true
 }
 
 // MemoryCachePermitTrimmer is the optional permit-aware extension of MemoryCacheTrimmer used by
@@ -203,7 +276,9 @@ type MemoryCacheExecutionPermit struct {
 // passes that same value with every trim/restore. The owner MUST, while holding the same locks as
 // the ledger change, require:
 //
-//   - the permit equals the currently published permit (revocation is a newer atomic permit store);
+//   - the permit equals the current gate value when Gate is non-nil (revocation is a newer atomic
+//     permit store done by the scheduler directly, not a delayed notification), otherwise the
+//     legacy owner-private currently published permit;
 //   - its PolicyGeneration/NetworkGeneration still equal the owner's current generations;
 //   - the operation fits the permit Level (trim requires Critical; restore requires below Critical).
 //

@@ -100,6 +100,9 @@ type Router struct {
 	// A trim/restore checks this value plus the current generations under its owner critical
 	// section; see TrimMemoryCacheWithPermit / RestoreMemoryCacheBudgetWithPermit.
 	memoryDirectorPermit atomic.Pointer[adapter.MemoryCacheExecutionPermit]
+	// memoryDirectorPermitGateRef remembers the shared gate named by the latest gate-based
+	// permit seen here, so the legacy RevokeMemoryCachePermit entry point can withdraw it too.
+	memoryDirectorPermitGateRef atomic.Pointer[adapter.MemoryCacheExecutionGate]
 	// policyStoreGuard is the commit guard that makes the epoch above an ORDERING fact and not only a
 	// value to compare. It is passed to the client, which runs every policy-guarded cache write inside
 	// it, and ClearCache takes it exclusively for the whole of "advance the epoch and purge".
@@ -2691,11 +2694,20 @@ func (r *Router) TrimMemoryCacheIfGeneration(targetBytes int64, policyGeneration
 	return receipt
 }
 
-// PublishMemoryCachePermit replaces the owner's current execution permit. It is one atomic store
-// (CAS loop to refuse an older PermissionVersion), never takes an owner lock and therefore cannot
-// be ordered against t.access or the budget Authority. The scheduler calls it after releasing its
-// own locks; a revocation is just the next, higher-version permit (or RevokeMemoryCachePermit's nil).
+// PublishMemoryCachePermit publishes an execution permit. A permit with Gate set names the shared
+// atomic gate that the scheduler's state-owning path already wrote directly under its own lock;
+// this call is then an idempotent notification (and may be delayed without weakening authority).
+// A Gate-less permit keeps the legacy owner-private CAS loop (refusing an older
+// PermissionVersion). Neither path takes an owner lock or the budget Authority lock.
 func (r *Router) PublishMemoryCachePermit(permit adapter.MemoryCacheExecutionPermit) {
+	if permit.Gate != nil {
+		// The scheduler's state-owning path already wrote this gate directly under its own lock.
+		// This notification is idempotent: the gate ignores an equal/older PermissionVersion.
+		// A delayed or blocked notification cannot hide the newer permit from the owner.
+		r.memoryDirectorPermitGateRef.Store(permit.Gate)
+		permit.Gate.Publish(permit)
+		return
+	}
 	for {
 		current := r.memoryDirectorPermit.Load()
 		if current != nil && current.PermissionVersion >= permit.PermissionVersion {
@@ -2707,11 +2719,29 @@ func (r *Router) PublishMemoryCachePermit(permit adapter.MemoryCacheExecutionPer
 	}
 }
 
-// RevokeMemoryCachePermit withdraws the current execution permission. Any trim/restore not yet
-// past its owner-lock comparison is refused; one that already passed it is an action started and
-// reports its real receipt.
+// RevokeMemoryCachePermit withdraws the current execution permission, including the shared gate
+// named by the latest gate-based permit seen here. Any trim/restore not yet past its owner-lock
+// comparison is refused; one that already passed it is an action started and reports its real
+// receipt. The timer's direct gate.Revoke under its own lock remains the production boundary.
 func (r *Router) RevokeMemoryCachePermit() {
 	r.memoryDirectorPermit.Store(nil)
+	if gate := r.memoryDirectorPermitGateRef.Load(); gate != nil {
+		gate.Revoke()
+	}
+}
+
+// memoryDirectorCurrentPermit returns the authorization value the owner must compare with the
+// carried permit. A gate-based permit is checked against the shared gate the scheduler writes
+// directly under its own state lock; nil/Gate-less permits keep the legacy private-slot path.
+func (r *Router) memoryDirectorCurrentPermit(carried adapter.MemoryCacheExecutionPermit) *adapter.MemoryCacheExecutionPermit {
+	if carried.Gate != nil {
+		current, ok := carried.Gate.Current()
+		if !ok {
+			return nil
+		}
+		return &current
+	}
+	return r.memoryDirectorPermit.Load()
 }
 
 // SetMemoryCachePermitAcceptedTestHook installs (or, with nil, removes) a test-only hook that
@@ -2742,7 +2772,7 @@ func (r *Router) TrimMemoryCacheWithPermit(targetBytes int64, permit adapter.Mem
 	r.dnsEnvironmentAccess.Lock()
 	currentNetworkGeneration := r.dnsGenerationLocked()
 	currentPolicyGeneration := r.policyGeneration.Load()
-	currentPermit := r.memoryDirectorPermit.Load()
+	currentPermit := r.memoryDirectorCurrentPermit(permit)
 	if currentPermit == nil || *currentPermit != permit {
 		r.dnsEnvironmentAccess.Unlock()
 		return adapter.MemoryCacheTrimReceipt{
@@ -2806,7 +2836,7 @@ func (r *Router) RestoreMemoryCacheBudgetWithPermit(permit adapter.MemoryCacheEx
 	r.dnsEnvironmentAccess.Lock()
 	currentNetworkGeneration := r.dnsGenerationLocked()
 	currentPolicyGeneration := r.policyGeneration.Load()
-	currentPermit := r.memoryDirectorPermit.Load()
+	currentPermit := r.memoryDirectorCurrentPermit(permit)
 	if currentPermit == nil || *currentPermit != permit ||
 		currentPolicyGeneration != permit.PolicyGeneration || currentNetworkGeneration != permit.NetworkGeneration ||
 		permit.Level > uint8(resourceguard.LevelArmed) {

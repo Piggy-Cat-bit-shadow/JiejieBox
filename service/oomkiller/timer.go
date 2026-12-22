@@ -609,6 +609,11 @@ type adaptiveTimer struct {
 	memoryDirectorDNSRevokePermit  func()
 	memoryDirectorDNSTrimPermit    func(int64, adapter.MemoryCacheExecutionPermit) adapter.MemoryCacheTrimReceipt
 	memoryDirectorDNSRestorePermit func(adapter.MemoryCacheExecutionPermit) adapter.MemoryCacheTrimReceipt
+	// memoryDirectorDNSGate is the shared atomic authorization slot written DIRECTLY under
+	// t.access by memoryDirectorRefreshPermitLocked (and revoked under t.access by stop). The
+	// publish/revoke callbacks after the unlock are only notifications; a delayed callback can no
+	// longer let an owner claim an old permit after this timer changed permission.
+	memoryDirectorDNSGate *adapter.MemoryCacheExecutionGate
 	// M15 flow holder: optional FlowReclaimer + FlowPermitReclaimer installed on the real
 	// connection manager. Snapshot funcs are read-only and are called before t.access; the
 	// permit publish/revoke and RetireFlowWithPermit callbacks run only after the owner lock
@@ -827,6 +832,12 @@ func (t *adaptiveTimer) stop() timerState {
 	// trim or a reset now would be work for a lifecycle that has ended. In-flight work is joined
 	// below.
 	t.dropPendingReclaimLocked()
+	if t.memoryDirectorDNSGate != nil {
+		// Stop withdraws the gate at the state boundary, while t.access is still held; it is a
+		// lock-free atomic store, never an owner call. The post-stop service callback below is
+		// only a redundant notification.
+		t.memoryDirectorDNSGate.Revoke()
+	}
 	executorStarted := t.reclaimStarted
 	stopChannel := t.reclaimStop
 	exitedChannel := t.reclaimExited
@@ -1085,8 +1096,9 @@ func (t *adaptiveTimer) poll() {
 	t.access.Unlock()
 	defer t.pressureCallbacks.Done()
 	if permitToPublish {
-		// Owner call outside t.access: publishing/revoking is a lock-free atomic store on the
-		// DNS owner, never the owner's cache lock and never an Authority lock.
+		// Notification outside t.access only: the authoritative gate write/revoke already
+		// happened directly inside memoryDirectorRefreshPermitLocked/stop while t.access was
+		// held. This callback (or its legacy Publish entry) cannot make an old permit current.
 		t.memoryDirectorDNSPublishPermit(directorPermitToPublish)
 	}
 	if flowPermitPublish {
