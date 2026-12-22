@@ -298,7 +298,12 @@ func (s *ProviderRemote) restorePinned() (bool, error) {
 	// zero lastUpdated and immediately refetch the changed subscription.
 	s.infoMu.Lock()
 	s.lastUpdated = time.Unix(0, version.Manifest().Created)
+	s.lastEtag = ""
 	s.infoMu.Unlock()
+	// The artifact carries the document but no validator: there is no provable (body, ETag) pair
+	// for it, so the first refresh after a pinned restore must fetch the current body
+	// unconditionally instead of trusting whatever validator a separate cache file might hold.
+	s.pendingRecovery = true
 	return true, nil
 }
 
@@ -949,17 +954,17 @@ func (s *ProviderRemote) storePublishedDocument(report *ApplyReport, hasInfo boo
 				s.pendingRecovery = true
 				return E.Cause(err, "save outbound provider cache file")
 			}
-		} else if hasInfo {
-			content = append([]byte(infoStr+"\n"), content...)
 		}
+		// Persist the same rendered bytes in the cachefile record as well. Having the record carry
+		// the exact content it was saved with is what lets loadCacheFile PROVE that the path bytes
+		// and the stored validator belong to the same commit after a restart.
+		content = subscriptionCacheContent(hasInfo, info, content)
 		if s.cacheFile != nil {
 			saveSub := &adapter.SavedBinary{
+				Content:     content,
 				LastUpdated: time.Now(),
 				LastEtag:    newEtag,
 				URLHash:     s.urlHash[:],
-			}
-			if s.path == "" {
-				saveSub.Content = content
 			}
 			if err := s.cacheFile.SaveSubscription(s.Tag(), saveSub); err != nil {
 				s.logger.Error("save outbound provider cache file: ", err)
@@ -994,6 +999,9 @@ func (s *ProviderRemote) loadCacheFile() (bool, error) {
 	var lastUpdated time.Time
 	var lastEtag string
 	var saveSub *adapter.SavedBinary
+	// unpaired means the document we are about to load cannot be proven to belong to the same
+	// commit as the validator we could have taken from the cachefile record.
+	unpaired := false
 	if s.cacheFile != nil {
 		if saveSub = s.cacheFile.LoadSubscription(s.Tag()); saveSub != nil {
 			if len(saveSub.URLHash) > 0 && !bytes.Equal(saveSub.URLHash, s.urlHash[:]) {
@@ -1029,7 +1037,18 @@ func (s *ProviderRemote) loadCacheFile() (bool, error) {
 		}
 		if saveSub != nil {
 			lastUpdated = saveSub.LastUpdated
-			lastEtag = saveSub.LastEtag
+			if len(saveSub.Content) > 0 && bytes.Equal(saveSub.Content, content) {
+				// The record carries the exact bytes it was saved with (see storePublishedDocument),
+				// and they are byte-for-byte what the path file holds: a provable same-commit pair.
+				lastEtag = saveSub.LastEtag
+			} else {
+				// Not provable: the path may have been rewritten while the following cachefile save
+				// failed (old record content/validator vs new path bytes), or the record predates
+				// content pairing. Use the cached body for startup, but do NOT pair it with the
+				// record's validator: mark recovery so the first refresh fetches unconditionally.
+				unpaired = true
+				lastUpdated = time.Time{}
+			}
 		} else {
 			lastUpdated = fileInfo.ModTime()
 		}
@@ -1044,6 +1063,11 @@ func (s *ProviderRemote) loadCacheFile() (bool, error) {
 		return false, err
 	}
 	s.lastUpdated, s.lastEtag = lastUpdated, lastEtag
+	if unpaired {
+		s.pendingRecovery = true
+	} else {
+		s.pendingRecovery = false
+	}
 	return true, nil
 }
 
@@ -1119,20 +1143,28 @@ func (s *ProviderRemote) loopUpdate() {
 	}
 }
 
+// subscriptionCacheContent renders the bytes a cache stores for a normalized document: the raw
+// JSON, or the subscription-userinfo line followed by it. The path cache and the cachefile record
+// receive the same rendering, which is what makes a same-commit (body, validator) pair verifiable
+// after a restart.
+func subscriptionCacheContent(hasInfo bool, info adapter.SubscriptionInfo, contentRaw []byte) []byte {
+	if !hasInfo {
+		return contentRaw
+	}
+	infoStr := fmt.Sprint(
+		"# upload=", info.Upload,
+		"; download=", info.Download,
+		"; total=", info.Total,
+		"; expire=", info.Expire,
+		";")
+	return append([]byte(infoStr+"\n"), contentRaw...)
+}
+
 func (s *ProviderRemote) saveCacheFile(hasInfo bool, info adapter.SubscriptionInfo, contentRaw []byte) error {
 	if len(contentRaw) == 0 {
 		return E.New("outbound provider cache document is empty")
 	}
-	content := contentRaw
-	if hasInfo {
-		infoStr := fmt.Sprint(
-			"# upload=", info.Upload,
-			"; download=", info.Download,
-			"; total=", info.Total,
-			"; expire=", info.Expire,
-			";")
-		content = append([]byte(infoStr+"\n"), content...)
-	}
+	content := subscriptionCacheContent(hasInfo, info, contentRaw)
 	dir := filepath.Dir(s.path)
 	err := filemanager.MkdirAll(s.ctx, dir, 0o755)
 	if err != nil {
