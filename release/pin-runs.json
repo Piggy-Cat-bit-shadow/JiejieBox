@@ -40,6 +40,42 @@
   "parent_runs": [
     {
       "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Android Core ARM64",
+      "run_id": 50981782071,
+      "head_sha": "459551de8f558a70302c6507a4ab45527f512ae8",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50981782071"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Mobile contract verification",
+      "run_id": 50981787118,
+      "head_sha": "459551de8f558a70302c6507a4ab45527f512ae8",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50981787118"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Windows amd64 core",
+      "run_id": 50981776709,
+      "head_sha": "459551de8f558a70302c6507a4ab45527f512ae8",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50981776709"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Release contract verification",
+      "run_id": 50981792347,
+      "head_sha": "459551de8f558a70302c6507a4ab45527f512ae8",
+      "event": "workflow_dispatch",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50981792347"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
       "workflow": "Maintenance ledger",
       "run_id": 49860025794,
       "head_sha": "d2f7b2673b584af8c8236301586456d15db72158",
@@ -3033,11 +3069,11 @@
       "repo": "Piggy-Cat-bit-shadow/sing",
       "branch": "dev",
       "tip": "c9c5041cf36ba275e8b3375c112317a59a20f6ca",
-      "pin": "c9c5041cf36b",
-      "relation": "identical",
+      "pin": "c6bc970f27b0",
+      "relation": "ahead",
       "policy": "update",
-      "observed_at": "2026-12-21",
-      "note": "2026-12-21 round26 consume: sing dev tip c9c5041cf36b, pin v0.9.6-0.20261220203235-c9c5041cf36b (Windows/POSIX zero-length UDP delivery and read-waiter ownership/deadline/Close fixes)."
+      "observed_at": "2026-12-22",
+      "note": "2026-12-22 JJB-CHAIN-UDP-PROVIDER consume: sing dev tip remains c9c5041cf36b; fork branch chain/session-association pushed d6155e6825a2 and c6bc970f27b0 (two commits ahead of dev), canonical pin v0.9.6-0.20261222003117-c6bc970f27b0. UDP association scoping/interruption and end-cause preservation; source review6 passed, clean pinned build/CI in progress. Old dev-tip c9c block retained here as the comparison baseline, not an identical-pin claim."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
