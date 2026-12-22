@@ -42,13 +42,26 @@ type TUNMemoryTrimResult struct {
 // owner (protocol/tun.Inbound). PublishTUNMemoryPermit and RevokeTUNMemoryPermit MUST be lock-free
 // atomic state updates: the scheduler calls them under its own permission boundary lock and they
 // must never take an owner data/engine lock. TrimTUNMemoryWithPermit is the separate owner-lock
-// claim: it consumes the matching permit exactly once before any engine side effect and may wait
-// for the actual terminal receipt; it runs outside the timer/Authority lock.
+// claim: it consumes the matching permit exactly once before any engine side effect. It waits for
+// a real terminal receipt when one arrives, but its wait must be cancellable and locally bounded:
+// a receipt-less owner call returns an explicit not-executed/unknown result to its caller without
+// claiming a trim occurred. The owner retains an unconfirmed action as exclusive conflict; no
+// second trim may execute on that TUN until its terminal receipt is observed.
 type TUNMemoryOwner interface {
 	TUNMemoryObservation() TUNMemoryObservation
 	PublishTUNMemoryPermit(TUNMemoryExecutionPermit)
 	RevokeTUNMemoryPermit()
 	TrimTUNMemoryWithPermit(actionID uint64, permit TUNMemoryExecutionPermit) TUNMemoryTrimResult
+}
+
+// TUNMemoryOwnerCanceller is the optional timeout/handoff companion implemented by a production
+// TUN owner. CancelTUNMemoryTrim wakes one exact in-flight TrimTUNMemoryWithPermit wait (matching
+// action/permit) so the scheduler's single executor can return without a terminal receipt. It
+// never sends a cancel/modify directive to the engine and never makes an outstanding resource
+// claimable by another action. It returns after the affected owner call has returned; false means
+// no matching active wait exists. Implementations must not require the scheduler boundary lock.
+type TUNMemoryOwnerCanceller interface {
+	CancelTUNMemoryTrim(actionID uint64, permit TUNMemoryExecutionPermit) bool
 }
 
 // TUNMemoryOwnerProvider is the optional method a production inbound implements to expose its

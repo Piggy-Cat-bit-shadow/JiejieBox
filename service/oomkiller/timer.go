@@ -472,17 +472,21 @@ type adaptiveTimer struct {
 	// releaseAccess. Polls only observe and queue; the worker performs. Crisis outranks pressure,
 	// pressure outranks idle, and a more urgent pending request replaces a less urgent one so a
 	// burst of notifications cannot build a queue of stale resets.
-	reclaimWake      chan struct{}
-	reclaimStop      chan struct{}
-	reclaimExited    chan struct{}
-	reclaimStarted   bool
-	reclaimStopped   bool
-	reclaimStopOnce  sync.Once
-	pendingReclaim   *reclaimRequest
-	inFlightReclaim  reclaimKind
-	idleInFlight     bool
-	pressureInFlight bool
-	crisisInFlight   bool
+	reclaimWake     chan struct{}
+	reclaimStop     chan struct{}
+	reclaimExited   chan struct{}
+	reclaimStarted  bool
+	reclaimStopped  bool
+	reclaimStopOnce sync.Once
+	pendingReclaim  *reclaimRequest
+	inFlightReclaim reclaimKind
+	// reclaimIterationDone is closed when the current executor iteration has
+	// cleared inFlightReclaim. A timeout poll uses it to hand the cancelled
+	// TUN waiter back to a genuinely idle executor before returning.
+	reclaimIterationDone chan struct{}
+	idleInFlight         bool
+	pressureInFlight     bool
+	crisisInFlight       bool
 
 	// postCloseRequested is the explicit close-all intent: one flag, not a queue. Repeated clicks,
 	// a busy executor, a running pass and the ordinary idle cooldown all merge into the same
@@ -656,9 +660,15 @@ type adaptiveTimer struct {
 	memoryDirectorTUNPublishPermit func(adapter.TUNMemoryExecutionPermit)
 	memoryDirectorTUNRevokePermit  func()
 	memoryDirectorTUNTrimPermit    func(uint64, adapter.TUNMemoryExecutionPermit) adapter.TUNMemoryTrimResult
-	memoryDirectorTUNPermit        adapter.TUNMemoryExecutionPermit
-	memoryDirectorTUNPermitValid   bool
-	memoryDirectorTUNPermitDirty   bool
+	// CancelTUNMemoryTrim is the optional wake/handoff for an in-flight receipt wait. Grants are
+	// still Publish/Revoke only; cancellation is not engine rollback and does not free the owner's
+	// outstanding conflict. Called after t.access is unlocked.
+	memoryDirectorTUNCancelPermit       func(uint64, adapter.TUNMemoryExecutionPermit) bool
+	memoryDirectorTUNCancelPending      adapter.TUNMemoryExecutionPermit
+	memoryDirectorTUNCancelPendingValid bool
+	memoryDirectorTUNPermit             adapter.TUNMemoryExecutionPermit
+	memoryDirectorTUNPermitValid        bool
+	memoryDirectorTUNPermitDirty        bool
 	// memoryDirectorTUNPermitReady is closed after the just-queued TUN action's permit has been
 	// published synchronously under the scheduler boundary and t.access has been released. The
 	// executor waits for it before the Trim claim, closing the ordinary action-selected ordering.
@@ -881,6 +891,9 @@ func (t *adaptiveTimer) stoppedStateLocked() timerState {
 // the lock would deadlock the moment a poll or the executor tried to acquire it, and would turn a
 // slow FreeOSMemory into a stall for every other reader of the timer state.
 func (t *adaptiveTimer) stop() timerState {
+	var tunCancel func(uint64, adapter.TUNMemoryExecutionPermit) bool
+	var tunCancelPermit adapter.TUNMemoryExecutionPermit
+	var tunIterationDone <-chan struct{}
 	t.access.Lock()
 	if t.timer != nil {
 		t.timer.Stop()
@@ -923,6 +936,13 @@ func (t *adaptiveTimer) stop() timerState {
 	if t.memoryDirectorTUNRevokePermit != nil {
 		t.memoryDirectorTUNRevokePermit()
 	}
+	// Revoke above withdraws new authorization; it deliberately does not roll back a trim that
+	// already claimed its permit. If that claimed action is still waiting for its engine receipt,
+	// wake its bounded wait before joining the executor. The owner retains outstanding conflict.
+	tunCancel = t.memoryDirectorTUNCancelPermit
+	tunCancelPermit = t.memoryDirectorTUNPermit
+	tunIterationDone = t.reclaimIterationDone
+	t.memoryDirectorTUNCancelPendingValid = false
 	// Stop is terminal: an already-claimed action may still finish its owner call, but neither
 	// its completion path nor any late helper may republish an old-instance grant. The refresh
 	// helpers also refuse to run once reclaimStopped is set; clear the dirty flags so the
@@ -947,6 +967,19 @@ func (t *adaptiveTimer) stop() timerState {
 	}
 	if t.memoryDirectorFlowRevokePermit != nil {
 		t.memoryDirectorFlowRevokePermit()
+	}
+	if tunCancel != nil && tunCancelPermit.PermissionVersion != 0 {
+		if tunIterationDone != nil {
+			grace := time.NewTimer(memoryDirectorTUNStopReceiptGrace)
+			select {
+			case <-tunIterationDone:
+				// A normal claimed trim delivered its real receipt within the grace. Do not
+				// replace that result with a cancellation.
+			case <-grace.C:
+				tunCancel(tunCancelPermit.PermissionVersion, tunCancelPermit)
+			}
+			grace.Stop()
+		}
 	}
 
 	if executorStarted {
@@ -1242,6 +1275,7 @@ func (t *adaptiveTimer) poll() {
 	applePolicyDispatch := t.memoryDirectorApplePolicyPrepareLocked(state)
 	t.access.Unlock()
 	defer t.pressureCallbacks.Done()
+	t.deliverMemoryDirectorTUNCancel()
 	t.deliverMemoryDirectorApplePolicy(applePolicyDispatch)
 	if permitToPublish {
 		// Notification outside t.access only: the authoritative DNS gate write/revoke already
@@ -1925,6 +1959,7 @@ func (t *adaptiveTimer) reclaimLoop(wake <-chan struct{}, stopChannel <-chan str
 		}
 		t.pendingReclaim = nil
 		t.inFlightReclaim = request.kind
+		t.reclaimIterationDone = make(chan struct{})
 		if request.kind == reclaimPostClose {
 			t.postCloseInFlight = true
 			t.postCloseLastPassAt = t.clockNow()
@@ -1937,6 +1972,11 @@ func (t *adaptiveTimer) reclaimLoop(wake <-chan struct{}, stopChannel <-chan str
 		t.finishReclaimLocked(request.kind)
 		t.resolvePostCloseDrainCompletionLocked()
 		t.prunePostCloseFollowUpUsedLocked()
+		iterationDone := t.reclaimIterationDone
+		t.reclaimIterationDone = nil
+		if iterationDone != nil {
+			close(iterationDone)
+		}
 		t.access.Unlock()
 		t.pressureCallbacks.Done()
 	}
@@ -3646,6 +3686,7 @@ func (t *adaptiveTimer) publishReclaimCriticalPressure() (coverArmed bool) {
 	}
 	applePolicyDispatch := t.memoryDirectorApplePolicyPrepareLocked(t.state)
 	t.access.Unlock()
+	t.deliverMemoryDirectorTUNCancel()
 	t.deliverMemoryDirectorApplePolicy(applePolicyDispatch)
 	if permitToPublish {
 		t.memoryDirectorDNSPublishPermit(directorPermitToPublish)

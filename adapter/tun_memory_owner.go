@@ -10,6 +10,26 @@ import (
 
 var tunMemoryOwnerGenerationSeq atomic.Uint64
 
+const (
+	tunMemoryOwnerReceiptWaitLimit = 30 * time.Second
+	tunMemoryOwnerReceiptPollMin   = time.Millisecond
+	tunMemoryOwnerReceiptPollMax   = 16 * time.Millisecond
+)
+
+// tunMemoryOutstandingTrim is an engine trim whose terminal receipt has not been observed yet.
+// The caller may stop waiting after an explicit scheduler cancellation or its local timeout, but
+// this record keeps the TUN resource exclusively owned until the engine actually produces a
+// terminal receipt. waiterDone tells CancelTUNMemoryTrim when the blocked owner call has returned.
+type tunMemoryOutstandingTrim struct {
+	actionID         uint64
+	permit           TUNMemoryExecutionPermit
+	directiveVersion uint64
+	cancel           chan struct{}
+	cancelRequested  bool
+	waiterDone       chan struct{}
+	waiterDoneClosed bool
+}
+
 // tunMemoryPermitState is the optional current grant plus the highest PermissionVersion ever
 // published/consumed for this handle. Keeping both in one atomically replaced value avoids a
 // separate floor racing with a concurrent revoke: a delayed lower-version publish can never
@@ -37,16 +57,21 @@ type TUNMemoryOwnerHandle struct {
 	permit atomic.Pointer[tunMemoryPermitState]
 
 	// mu serialises only claimed actions and their engine directives. It is never taken by
-	// Publish/Revoke and is held until the claimed trim reaches its terminal receipt so a later
-	// grant cannot supersede an already-claimed action with a newer engine directive.
+	// Publish/Revoke. It is held for the claim/ApplyTUNMemoryDirective step and for short
+	// outstanding-state transitions, never while waiting for the terminal receipt. outstanding
+	// keeps the resource exclusive after a waiter has given up, so another Trim cannot emit a
+	// newer directive for the same TUN before the first one is confirmed terminal.
 	mu                   sync.Mutex
 	nextDirectiveVersion uint64
+	outstanding          *tunMemoryOutstandingTrim
+	receiptWaitLimit     time.Duration
 }
 
 func NewTUNMemoryOwnerHandle(control tun.TUNMemoryControl) *TUNMemoryOwnerHandle {
 	return &TUNMemoryOwnerHandle{
-		generation: tunMemoryOwnerGenerationSeq.Add(1),
-		control:    control,
+		generation:       tunMemoryOwnerGenerationSeq.Add(1),
+		control:          control,
+		receiptWaitLimit: tunMemoryOwnerReceiptWaitLimit,
 	}
 }
 
@@ -54,6 +79,9 @@ func (o *TUNMemoryOwnerHandle) observation() TUNMemoryObservation {
 	if o == nil || o.control == nil {
 		return TUNMemoryObservation{}
 	}
+	o.mu.Lock()
+	o.reapTUNOutstandingLocked()
+	o.mu.Unlock()
 	snapshot := o.control.TUNMemorySnapshot()
 	return TUNMemoryObservation{
 		Available:  snapshot.Running,
@@ -116,30 +144,43 @@ func (o *TUNMemoryOwnerHandle) RevokeTUNMemoryPermit() {
 }
 
 func (o *TUNMemoryOwnerHandle) TrimTUNMemoryWithPermit(actionID uint64, permit TUNMemoryExecutionPermit) TUNMemoryTrimResult {
-	if o == nil || actionID == 0 {
+	if o == nil || o.control == nil || actionID == 0 {
 		return TUNMemoryTrimResult{Receipt: tun.TUNMemoryTrimReceipt{Executed: false, Reason: "invalid-action"}}
 	}
 	result := TUNMemoryTrimResult{Generation: o.generation, PermissionVersion: permit.PermissionVersion}
 	o.mu.Lock()
-	defer o.mu.Unlock()
 	current := o.permit.Load()
 	if current == nil || current.permit == nil || *current.permit != permit || permit.Generation != o.generation || permit.PermissionVersion != actionID {
+		o.mu.Unlock()
 		result.Receipt = tun.TUNMemoryTrimReceipt{ActionID: actionID, Executed: false, Reason: "permission-revoked"}
+		return result
+	}
+	// A previous trim may have outlived its waiter. A late terminal receipt is safe to reap here;
+	// without one the resource remains exclusively owned and this new authorization is consumed
+	// without emitting another directive (never execute two TUN trims in parallel).
+	o.reapTUNOutstandingLocked()
+	if o.outstanding != nil {
+		claimed := &tunMemoryPermitState{floor: current.floor}
+		o.permit.CompareAndSwap(current, claimed)
+		o.mu.Unlock()
+		result.Receipt = tun.TUNMemoryTrimReceipt{ActionID: actionID, Executed: false, Reason: "previous-trim-outstanding"}
 		return result
 	}
 	claimed := &tunMemoryPermitState{floor: current.floor}
 	if !o.permit.CompareAndSwap(current, claimed) {
+		o.mu.Unlock()
 		result.Receipt = tun.TUNMemoryTrimReceipt{ActionID: actionID, Executed: false, Reason: "permission-revoked"}
 		return result
 	}
 	snapshot := o.control.TUNMemorySnapshot()
 	if !snapshot.Running {
+		o.mu.Unlock()
 		result.Receipt = tun.TUNMemoryTrimReceipt{ActionID: actionID, Executed: false, Reason: "tun-unavailable"}
 		return result
 	}
 	// The CAS above consumed the permit exactly once. Revoke after that point cannot cancel this
-	// already-claimed action. mu remains held until its terminal receipt so another grant/action
-	// cannot emit a newer directive that would supersede it on the engine.
+	// already-claimed action. Only the claim and engine directive use mu; waiting for the
+	// terminal receipt happens after unlocking so Publish/Revoke and cancellation remain possible.
 	o.nextDirectiveVersion++
 	version := o.nextDirectiveVersion
 	err := o.control.ApplyTUNMemoryDirective(tun.TUNMemoryDirective{
@@ -149,18 +190,113 @@ func (o *TUNMemoryOwnerHandle) TrimTUNMemoryWithPermit(actionID uint64, permit T
 		TrimActionID:     actionID,
 	})
 	if err != nil {
+		o.mu.Unlock()
 		result.Receipt = tun.TUNMemoryTrimReceipt{ActionID: actionID, DirectiveVersion: version, Executed: false, Reason: "apply-failed: " + err.Error()}
 		return result
 	}
+	outstanding := &tunMemoryOutstandingTrim{
+		actionID:         actionID,
+		permit:           permit,
+		directiveVersion: version,
+		cancel:           make(chan struct{}),
+		waiterDone:       make(chan struct{}),
+	}
+	o.outstanding = outstanding
+	o.mu.Unlock()
 
-	// Wait for the engine-owned terminal receipt. This is the single reclaim executor goroutine,
-	// not the timer/Authority lock. Revoke remains a lock-free atomic and does not need mu: once
-	// this action claimed the permit, revocation is too late to cancel it by contract.
+	receipt, waitResult := o.waitTUNMemoryTrimReceipt(outstanding)
+	o.mu.Lock()
+	terminal := waitResult == ""
+	if terminal && o.outstanding == outstanding {
+		o.outstanding = nil
+	}
+	if !outstanding.waiterDoneClosed {
+		close(outstanding.waiterDone)
+		outstanding.waiterDoneClosed = true
+	}
+	o.mu.Unlock()
+	if terminal {
+		result.Receipt = receipt
+		return result
+	}
+	// The scheduler/caller withdrew its wait; this is explicitly not an executed/trimmed receipt.
+	// The outstanding record remains (unless a terminal receipt was reaped) to block a parallel
+	// TUN action. A later real receipt is evidence for reap, never a success credited to this call.
+	result.Receipt = tun.TUNMemoryTrimReceipt{
+		ActionID: actionID, DirectiveVersion: version, Executed: false, Reason: waitResult,
+	}
+	return result
+}
+
+// reapTUNOutstandingLocked clears an unconfirmed outstanding record only when the engine already
+// exposes its terminal receipt. It is called with the short owner lock held; it never waits.
+func (o *TUNMemoryOwnerHandle) reapTUNOutstandingLocked() {
+	if o.outstanding == nil || !o.outstanding.waiterDoneClosed {
+		// A live waiter owns its terminal-receipt handoff. Observation reaping is only for an
+		// already-abandoned wait whose late engine receipt has finally appeared.
+		return
+	}
+	if _, ok := o.control.TUNMemoryTrimResult(o.outstanding.actionID); ok {
+		o.outstanding = nil
+	}
+}
+
+// CancelTUNMemoryTrim withdraws a scheduler wait for one exact claimed action. It never cancels or
+// rewrites an engine directive. It closes the waiter's wake channel and waits (briefly in practice)
+// for that owner call to return, so the scheduler's executor can be released without polling.
+// The outstanding record stays unless the engine terminal receipt was already observed.
+func (o *TUNMemoryOwnerHandle) CancelTUNMemoryTrim(actionID uint64, permit TUNMemoryExecutionPermit) bool {
+	if o == nil || actionID == 0 || permit.PermissionVersion != actionID {
+		return false
+	}
+	o.mu.Lock()
+	outstanding := o.outstanding
+	if outstanding == nil || outstanding.actionID != actionID || outstanding.permit != permit {
+		o.mu.Unlock()
+		return false
+	}
+	if !outstanding.cancelRequested {
+		outstanding.cancelRequested = true
+		close(outstanding.cancel)
+	}
+	waiterDone := outstanding.waiterDone
+	o.mu.Unlock()
+	<-waiterDone
+	return true
+}
+
+// waitTUNMemoryTrimReceipt checks the engine receipt and otherwise sleeps incrementally without
+// holding the owner lock. Cancellation is an immediate wake. The local limit is a final bound for
+// callers that do not implement the scheduler cancellation path; it is never reported as success.
+func (o *TUNMemoryOwnerHandle) waitTUNMemoryTrimReceipt(outstanding *tunMemoryOutstandingTrim) (tun.TUNMemoryTrimReceipt, string) {
+	poll := time.NewTimer(tunMemoryOwnerReceiptPollMin)
+	defer poll.Stop()
+	limit := o.receiptWaitLimit
+	if limit <= 0 {
+		limit = tunMemoryOwnerReceiptWaitLimit
+	}
+	deadline := time.NewTimer(limit)
+	defer deadline.Stop()
+	backoff := tunMemoryOwnerReceiptPollMin
 	for {
-		if receipt, ok := o.control.TUNMemoryTrimResult(actionID); ok {
-			result.Receipt = receipt
-			return result
+		if receipt, ok := o.control.TUNMemoryTrimResult(outstanding.actionID); ok {
+			return receipt, ""
 		}
-		time.Sleep(time.Millisecond)
+		select {
+		case <-outstanding.cancel:
+			// Terminal receipt wins if it became available before or together with cancellation.
+			if receipt, ok := o.control.TUNMemoryTrimResult(outstanding.actionID); ok {
+				return receipt, ""
+			}
+			return tun.TUNMemoryTrimReceipt{}, "receipt-wait-cancelled"
+		case <-deadline.C:
+			if receipt, ok := o.control.TUNMemoryTrimResult(outstanding.actionID); ok {
+				return receipt, ""
+			}
+			return tun.TUNMemoryTrimReceipt{}, "receipt-timeout"
+		case <-poll.C:
+			backoff = min(backoff*2, tunMemoryOwnerReceiptPollMax)
+			poll.Reset(backoff)
+		}
 	}
 }

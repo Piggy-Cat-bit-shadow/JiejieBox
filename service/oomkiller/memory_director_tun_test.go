@@ -120,6 +120,9 @@ func wireMemoryDirectorTUN(timer *adaptiveTimer, owner adapter.TUNMemoryOwner) {
 	timer.memoryDirectorTUNPublishPermit = owner.PublishTUNMemoryPermit
 	timer.memoryDirectorTUNRevokePermit = owner.RevokeTUNMemoryPermit
 	timer.memoryDirectorTUNTrimPermit = owner.TrimTUNMemoryWithPermit
+	if canceller, ok := owner.(adapter.TUNMemoryOwnerCanceller); ok {
+		timer.memoryDirectorTUNCancelPermit = canceller.CancelTUNMemoryTrim
+	}
 }
 
 func tunMemoryDirectorReport(t *testing.T, timer *adaptiveTimer) memoryDirectorReport {

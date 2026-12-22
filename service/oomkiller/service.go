@@ -668,6 +668,7 @@ func (s *Service) startTimer() error {
 		timer.memoryDirectorTUNPublishPermit = tunBinding.Publish
 		timer.memoryDirectorTUNRevokePermit = tunBinding.Revoke
 		timer.memoryDirectorTUNTrimPermit = tunBinding.Trim
+		timer.memoryDirectorTUNCancelPermit = tunBinding.Cancel
 		// M15/M09 S5: optional scheduler-to-Swift policy sender. Production libbox's platform
 		// wrapper implements the provider over its explicitly attached Apple receiver; absent
 		// platforms/providers simply leave the link nil. The call below only configures the

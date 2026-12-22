@@ -260,3 +260,140 @@ func TestTUNMemoryOwnerHandleRevokeBeforeClaimBlocksDelayedOldPublish(t *testing
 	require.Len(t, control.trimDirectives(), 1)
 	require.Equal(t, newer.PermissionVersion, control.trimDirectives()[0].TrimActionID)
 }
+
+func TestTUNMemoryOwnerHandleReceiptTimeoutKeepsExclusiveOutstanding(t *testing.T) {
+	control := &tunMemoryOwnerTestControl{
+		snapshot: tun.TUNMemorySnapshot{
+			Running: true, ReadSlotBytes: 512 << 10, HandedReadBytes: 64 << 10,
+			ReadBatchCeiling: 16, ReadBatchLimit: 32,
+		},
+		results: make(map[uint64]tun.TUNMemoryTrimReceipt),
+	}
+	owner := NewTUNMemoryOwnerHandle(control)
+	owner.receiptWaitLimit = 25 * time.Millisecond
+	observation := owner.TUNMemoryObservation()
+	permit := TUNMemoryExecutionPermit{
+		Instance: 4, PermissionVersion: 301, Level: 2, AuthorityVersion: 7, Generation: observation.Generation,
+	}
+	owner.PublishTUNMemoryPermit(permit)
+	started := time.Now()
+	result := owner.TrimTUNMemoryWithPermit(permit.PermissionVersion, permit)
+	require.GreaterOrEqual(t, time.Since(started), 20*time.Millisecond, "a real wait was attempted before the local bound")
+	require.False(t, result.Receipt.Executed, "a receipt timeout must never be a trim success")
+	require.Equal(t, "receipt-timeout", result.Receipt.Reason)
+	require.Equal(t, permit.PermissionVersion, result.Receipt.ActionID)
+	require.Equal(t, uint64(1), result.Receipt.DirectiveVersion)
+
+	// The waiter gave up, but the TUN action remains exclusively owned. A re-grant is consumed
+	// without another directive until the engine terminal receipt actually arrives.
+	next := permit
+	next.PermissionVersion = 302
+	owner.PublishTUNMemoryPermit(next)
+	busy := owner.TrimTUNMemoryWithPermit(next.PermissionVersion, next)
+	require.False(t, busy.Receipt.Executed)
+	require.Equal(t, "previous-trim-outstanding", busy.Receipt.Reason)
+	require.Len(t, control.recordedDirectives(), 1)
+
+	// Late terminal evidence is reapable but is never replayed as the old call's success and
+	// never causes another directive for that old action.
+	control.mu.Lock()
+	control.results[permit.PermissionVersion] = tun.TUNMemoryTrimReceipt{
+		ActionID: permit.PermissionVersion, DirectiveVersion: 1, Executed: true, Reason: "trimmed-late",
+		ReleasedLogicalBytes: 4096,
+	}
+	control.autoComplete = true
+	control.mu.Unlock()
+	owner.TUNMemoryObservation()
+	owner.mu.Lock()
+	require.Nil(t, owner.outstanding, "an actual terminal receipt releases the exclusive conflict")
+	owner.mu.Unlock()
+	owner.PublishTUNMemoryPermit(permit)
+	oldReplay := owner.TrimTUNMemoryWithPermit(permit.PermissionVersion, permit)
+	require.False(t, oldReplay.Receipt.Executed)
+	require.Equal(t, "permission-revoked", oldReplay.Receipt.Reason)
+	require.Len(t, control.recordedDirectives(), 1)
+
+	newer := permit
+	newer.PermissionVersion = 303
+	owner.PublishTUNMemoryPermit(newer)
+	completed := owner.TrimTUNMemoryWithPermit(newer.PermissionVersion, newer)
+	require.True(t, completed.Receipt.Executed)
+	require.Equal(t, newer.PermissionVersion, completed.Receipt.ActionID)
+	require.Len(t, control.trimDirectives(), 2)
+	require.Equal(t, newer.PermissionVersion, control.trimDirectives()[1].TrimActionID)
+}
+
+func TestTUNMemoryOwnerHandleCancelWakesWaiterAndLeavesOutstandingConflict(t *testing.T) {
+	control := &tunMemoryOwnerTestControl{
+		snapshot: tun.TUNMemorySnapshot{
+			Running: true, ReadSlotBytes: 512 << 10, ReadBatchCeiling: 16, ReadBatchLimit: 32,
+		},
+		results: make(map[uint64]tun.TUNMemoryTrimReceipt),
+	}
+	owner := NewTUNMemoryOwnerHandle(control)
+	owner.receiptWaitLimit = time.Minute
+	observation := owner.TUNMemoryObservation()
+	permit := TUNMemoryExecutionPermit{
+		Instance: 5, PermissionVersion: 311, Level: 2, AuthorityVersion: 8, Generation: observation.Generation,
+	}
+	owner.PublishTUNMemoryPermit(permit)
+	done := make(chan TUNMemoryTrimResult, 1)
+	go func() { done <- owner.TrimTUNMemoryWithPermit(permit.PermissionVersion, permit) }()
+	require.Eventually(t, func() bool {
+		control.mu.Lock()
+		defer control.mu.Unlock()
+		return len(control.directives) == 1
+	}, time.Second, time.Millisecond)
+	require.Eventually(t, func() bool {
+		owner.mu.Lock()
+		defer owner.mu.Unlock()
+		return owner.outstanding != nil
+	}, time.Second, time.Millisecond)
+	// Cancel must not need owner.mu to stay free; the waiter released it before sleeping.
+	started := time.Now()
+	require.True(t, owner.CancelTUNMemoryTrim(permit.PermissionVersion, permit))
+	require.Less(t, time.Since(started), time.Second)
+	select {
+	case result := <-done:
+		require.False(t, result.Receipt.Executed)
+		require.Equal(t, "receipt-wait-cancelled", result.Receipt.Reason)
+		require.Equal(t, permit.PermissionVersion, result.Receipt.ActionID)
+		require.Equal(t, uint64(1), result.Receipt.DirectiveVersion)
+	case <-time.After(time.Second):
+		t.Fatal("cancelled receipt waiter did not return promptly")
+	}
+	require.Len(t, control.recordedDirectives(), 1, "cancellation wakes the waiter without an engine rollback directive")
+	owner.mu.Lock()
+	require.NotNil(t, owner.outstanding, "cancelling the wait does not free the unconfirmed TUN resource")
+	owner.mu.Unlock()
+
+	// While the old engine trim is unconfirmed, another permit cannot emit a parallel directive.
+	next := permit
+	next.PermissionVersion = 312
+	owner.PublishTUNMemoryPermit(next)
+	busy := owner.TrimTUNMemoryWithPermit(next.PermissionVersion, next)
+	require.False(t, busy.Receipt.Executed)
+	require.Equal(t, "previous-trim-outstanding", busy.Receipt.Reason)
+	require.Len(t, control.trimDirectives(), 1)
+
+	// The real late receipt releases exclusivity. It is not delivered to the already-cancelled
+	// waiter and it does not repeat the old action. A later, distinct permit can then execute.
+	control.mu.Lock()
+	control.results[permit.PermissionVersion] = tun.TUNMemoryTrimReceipt{
+		ActionID: permit.PermissionVersion, DirectiveVersion: 1, Executed: true, Reason: "trimmed-late",
+		ReleasedLogicalBytes: 4096,
+	}
+	control.autoComplete = true
+	control.mu.Unlock()
+	owner.TUNMemoryObservation()
+	owner.mu.Lock()
+	require.Nil(t, owner.outstanding)
+	owner.mu.Unlock()
+	newer := permit
+	newer.PermissionVersion = 313
+	owner.PublishTUNMemoryPermit(newer)
+	completed := owner.TrimTUNMemoryWithPermit(newer.PermissionVersion, newer)
+	require.True(t, completed.Receipt.Executed)
+	require.Equal(t, newer.PermissionVersion, completed.Receipt.ActionID)
+	require.Len(t, control.trimDirectives(), 2)
+}

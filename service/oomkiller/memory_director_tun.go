@@ -3,6 +3,7 @@ package oomkiller
 import (
 	"fmt"
 	"sync/atomic"
+	"time"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-tun"
@@ -85,6 +86,13 @@ func (t *adaptiveTimer) memoryDirectorRefreshTUNPermitLocked(observation adapter
 	}
 	if !wants {
 		if t.memoryDirectorTUNPermitValid {
+			if t.memoryDirectorTUNCancelPermit != nil {
+				// The planner may have timed out (or revoked/downgraded) the pending action
+				// while its executor is still sleeping on the owner receipt. Wake that exact
+				// receipt wait after the lock is released; never send this handoff under t.access.
+				t.memoryDirectorTUNCancelPending = t.memoryDirectorTUNPermit
+				t.memoryDirectorTUNCancelPendingValid = true
+			}
 			t.memoryDirectorTUNPermitValid = false
 			t.memoryDirectorTUNPermitDirty = true
 		}
@@ -110,6 +118,41 @@ func (t *adaptiveTimer) memoryDirectorRefreshTUNPermitLocked(observation adapter
 	t.memoryDirectorTUNPermit = next
 	t.memoryDirectorTUNPermitValid = true
 	t.memoryDirectorTUNPermitDirty = true
+}
+
+const memoryDirectorTUNCancelHandoffWait = time.Second
+
+// memoryDirectorTUNStopReceiptGrace lets an already-claimed TUN trim deliver its real terminal
+// receipt to stop before cancellation wakes a truly silent waiter. It is a grace, not an
+// execution deadline: expiry is recorded as cancelled/not-executed and keeps owner exclusivity.
+const memoryDirectorTUNStopReceiptGrace = 500 * time.Millisecond
+
+// deliverMemoryDirectorTUNCancel runs after the poll/stop has released t.access. The owner wake
+// is non-destructive (no engine rollback); we also wait, with a strict bound, for the executor's
+// current iteration to clear inFlightReclaim so a timeout poll cannot return with the single
+// executor still occupied. Request cancellation itself remains the owner's job to bound.
+func (t *adaptiveTimer) deliverMemoryDirectorTUNCancel() {
+	t.access.Lock()
+	if !t.memoryDirectorTUNCancelPendingValid || t.memoryDirectorTUNCancelPermit == nil {
+		t.memoryDirectorTUNCancelPendingValid = false
+		t.access.Unlock()
+		return
+	}
+	cancel := t.memoryDirectorTUNCancelPermit
+	permit := t.memoryDirectorTUNCancelPending
+	done := t.reclaimIterationDone
+	t.memoryDirectorTUNCancelPendingValid = false
+	t.memoryDirectorTUNCancelPending = adapter.TUNMemoryExecutionPermit{}
+	t.access.Unlock()
+	if !cancel(permit.PermissionVersion, permit) || done == nil {
+		return
+	}
+	timer := time.NewTimer(memoryDirectorTUNCancelHandoffWait)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+	}
 }
 
 func memoryDirectorTUNReceipt(action MemoryDirectorAction, permit adapter.TUNMemoryExecutionPermit, result adapter.TUNMemoryTrimResult) (MemoryDirectorReceipt, bool) {

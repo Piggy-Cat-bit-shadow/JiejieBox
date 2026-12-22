@@ -19,6 +19,13 @@ type tunMemoryDirectorBinding struct {
 	owner     adapter.TUNMemoryOwner
 	gen       uint64
 	available bool
+	// trim* names the exact owner call currently parked in its receipt wait. The dynamic owner may
+	// be replaced while that wait is in flight; cancellation must reach the old owner, never a new
+	// one that merely took its place in the binding.
+	trimOwner    adapter.TUNMemoryOwner
+	trimActionID uint64
+	trimPermit   adapter.TUNMemoryExecutionPermit
+	trimActive   bool
 }
 
 func newTUNMemoryDirectorBinding(source func() adapter.TUNMemoryOwner) *tunMemoryDirectorBinding {
@@ -81,5 +88,36 @@ func (b *tunMemoryDirectorBinding) Trim(actionID uint64, permit adapter.TUNMemor
 			},
 		}
 	}
-	return owner.TrimTUNMemoryWithPermit(actionID, permit)
+	b.mu.Lock()
+	b.trimOwner = owner
+	b.trimActionID = actionID
+	b.trimPermit = permit
+	b.trimActive = true
+	b.mu.Unlock()
+	result := owner.TrimTUNMemoryWithPermit(actionID, permit)
+	b.mu.Lock()
+	if b.trimActive && b.trimOwner == owner && b.trimActionID == actionID && b.trimPermit == permit {
+		b.trimOwner = nil
+		b.trimActive = false
+	}
+	b.mu.Unlock()
+	return result
+}
+
+// Cancel withdraws only the currently parked Trim's receipt wait. It intentionally targets the
+// owner captured when Trim began: Observation may already have replaced b.owner with a successor,
+// and an old action must never cancel or otherwise touch that successor's resource.
+func (b *tunMemoryDirectorBinding) Cancel(actionID uint64, permit adapter.TUNMemoryExecutionPermit) bool {
+	b.mu.Lock()
+	if !b.trimActive || b.trimActionID != actionID || b.trimPermit != permit {
+		b.mu.Unlock()
+		return false
+	}
+	owner := b.trimOwner
+	b.mu.Unlock()
+	canceller, ok := owner.(adapter.TUNMemoryOwnerCanceller)
+	if !ok {
+		return false
+	}
+	return canceller.CancelTUNMemoryTrim(actionID, permit)
 }
