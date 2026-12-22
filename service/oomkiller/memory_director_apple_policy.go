@@ -13,17 +13,26 @@ import (
 // existing pressure band onto that holder without adding a new MemoryDirector candidate or
 // pretending a successful release:
 //
-//   - Triggered (Critical): freeze new Swift reads and clamp admission to the Apple contract's
-//     T07 reference budget (1,024 packets / 4 MiB). The receiver may only tighten its configured
-//     budget, so a smaller configured value stays smaller.
-//   - Armed (Warning): no freeze, same reference bound (growth gate only).
-//   - Normal: release freeze/caps via a newer version (both cap sentinels 0 => Swift optional nil).
+//   - Triggered (Critical): never stop Swift's readPackets loop. Clamp pending admission to a
+//     small, strictly sub-reference queue (64 packets / 256 KiB) so the bridge keeps making
+//     bounded read progress while sustained pressure lasts. Swift's scheduleFlowRead gates only
+//     on freezeReads; a positive budget stops reads only at its low-water backlog and resumes them
+//     as Go drains. This avoids the old unbounded freeze that blocked existing connections' ACKs
+//     and uplink forever under a long Triggered period.
+//   - Armed (Warning): no freeze, Apple contract T07 reference bound (1,024 packets / 4 MiB).
+//   - Normal: release caps via a newer version (both cap sentinels 0 => Swift optional nil).
 //
 // A recovery is an Apply of a newer version, not a new generation. Retiring the timer's generation
-// is reserved for instance stop; the Swift provider keeps its own retired-generation floor.
+// is reserved for instance stop; the Swift provider keeps its own retired-generation floor. No
+// timed full-freeze phase is used: every desired policy keeps FreezeReads false, so the same
+// sustained Critical segment cannot stop read admission again or oscillate through freeze cycles.
 const (
 	memoryDirectorApplePendingPackets = 1024
 	memoryDirectorApplePendingBytes   = 4 << 20
+	// Critical admission is 1/16 of the T07 reference budget. Both limits stay positive and above
+	// Swift's minimum byte budget; the receiver may tighten them further via min(configured, cap).
+	memoryDirectorAppleCriticalPendingPackets = 64
+	memoryDirectorAppleCriticalPendingBytes   = 256 << 10
 )
 
 var memoryDirectorApplePolicyGenerationSequence atomic.Uint64
@@ -67,9 +76,9 @@ func memoryDirectorApplePolicyForState(state pressureState) memoryDirectorAppleP
 	switch state {
 	case pressureStateTriggered:
 		return memoryDirectorApplePolicyDesired{
-			FreezeReads:       true,
-			MaxPendingPackets: memoryDirectorApplePendingPackets,
-			MaxPendingBytes:   memoryDirectorApplePendingBytes,
+			FreezeReads:       false,
+			MaxPendingPackets: memoryDirectorAppleCriticalPendingPackets,
+			MaxPendingBytes:   memoryDirectorAppleCriticalPendingBytes,
 		}
 	case pressureStateArmed:
 		return memoryDirectorApplePolicyDesired{

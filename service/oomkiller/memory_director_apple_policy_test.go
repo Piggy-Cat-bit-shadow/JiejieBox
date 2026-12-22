@@ -4,6 +4,7 @@ import (
 	"context"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -144,6 +145,14 @@ func (l *memoryDirectorApplePolicyTestLink) state() (generation, version uint64,
 	return l.appliedGeneration, l.appliedVersion, l.freezeReads, l.maxPendingPackets, l.maxPendingBytes
 }
 
+// readOpportunity mirrors the property of Swift's scheduleFlowRead guard that this policy relies
+// on: it does not stop reads when freeze is false, while positive caps bound admission/backlog.
+func (l *memoryDirectorApplePolicyTestLink) readOpportunity() bool {
+	l.access.Lock()
+	defer l.access.Unlock()
+	return !l.freezeReads && l.maxPendingPackets > 0 && l.maxPendingBytes > 0
+}
+
 func memoryDirectorApplePolicyTestReport(t *testing.T, timer *adaptiveTimer) memoryDirectorReport {
 	t.Helper()
 	produced := timer.memoryDirectorMetadata()
@@ -155,8 +164,8 @@ func memoryDirectorApplePolicyTestReport(t *testing.T, timer *adaptiveTimer) mem
 }
 
 // The real poll observes 46 MiB (Triggered), publishes its state, and the production optional
-// capability receives a versioned freeze/reference-cap request before the callback barrier ends.
-// A same-state poll is a no-op; a low sample is a newer-version unfreeze/clear; stop then retires
+// capability receives a versioned small-queue request (never freeze) before the callback barrier
+// ends. A same-state poll is a no-op; a low sample is a newer-version clear; stop then retires
 // the entire generation. The receiver substitute returns actual receipts and tracks state.
 func TestMemoryDirectorApplePolicyPollApplyRecoverAndRetire(t *testing.T) {
 	fixture := newZeroIdleFixture(t, 46)
@@ -172,13 +181,13 @@ func TestMemoryDirectorApplePolicyPollApplyRecoverAndRetire(t *testing.T) {
 	first := apply[0]
 	require.NotZero(t, first.Generation)
 	require.Equal(t, uint64(1), first.Version)
-	require.True(t, first.FreezeReads)
-	require.Equal(t, memoryDirectorApplePendingPackets, first.MaxPendingPackets)
-	require.Equal(t, memoryDirectorApplePendingBytes, first.MaxPendingBytes)
+	require.False(t, first.FreezeReads)
+	require.Equal(t, memoryDirectorAppleCriticalPendingPackets, first.MaxPendingPackets)
+	require.Equal(t, memoryDirectorAppleCriticalPendingBytes, first.MaxPendingBytes)
 	generation, version, frozen, packets, bytes := link.state()
 	require.Equal(t, first.Generation, generation)
 	require.Equal(t, uint64(1), version)
-	require.True(t, frozen)
+	require.False(t, frozen)
 	require.Equal(t, first.MaxPendingPackets, packets)
 	require.Equal(t, first.MaxPendingBytes, bytes)
 
@@ -188,7 +197,7 @@ func TestMemoryDirectorApplePolicyPollApplyRecoverAndRetire(t *testing.T) {
 	require.Equal(t, first.Generation, report.ApplePolicy.Generation)
 	require.Equal(t, uint64(1), report.ApplePolicy.Version)
 	require.Equal(t, uint64(1), report.ApplePolicy.DeliveredVersion)
-	require.True(t, report.ApplePolicy.FreezeReads)
+	require.False(t, report.ApplePolicy.FreezeReads)
 	require.NotNil(t, report.ApplePolicy.LastOutcome)
 	require.True(t, report.ApplePolicy.LastOutcome.Accepted)
 	require.True(t, report.ApplePolicy.LastOutcome.Applied)
@@ -246,6 +255,133 @@ func reportGeneration(link *memoryDirectorApplePolicyTestLink) uint64 {
 	return generation
 }
 
+// Regression for M15 reply4: the old policy sent freezeReads=true for all of Triggered, so after
+// the real timer traversed 45 -> 41 -> 46 MiB with five connections and another 20 minutes of
+// sustained pressure, Swift could never schedule another readPackets. Critical now keeps
+// freezeReads=false and uses a strictly sub-reference positive queue budget.
+func TestMemoryDirectorApplePolicySustainedCriticalKeepsBoundedReadProgress(t *testing.T) {
+	fixture := newZeroIdleFixture(t, 45)
+	fixture.conns.count.Store(5)
+	timer := fixture.adaptiveTimer
+	link := newMemoryDirectorApplePolicyTestLink()
+	timer.configureMemoryDirectorApplePolicy(link)
+	t.Cleanup(func() { timer.stop() })
+	var missingMeasurement atomic.Bool
+	timer.sampleFunc = func() memorySample {
+		if missingMeasurement.Load() {
+			return memorySample{footprintUnavailable: true}
+		}
+		return memorySample{usage: fixture.usage.Load()}
+	}
+
+	state := func() pressureState {
+		timer.access.Lock()
+		defer timer.access.Unlock()
+		return timer.state
+	}
+	applied := func() memoryDirectorReport {
+		report := memoryDirectorApplePolicyTestReport(t, timer)
+		require.NotNil(t, report.ApplePolicy.LastOutcome)
+		require.True(t, report.ApplePolicy.LastOutcome.Accepted)
+		require.True(t, report.ApplePolicy.LastOutcome.Applied)
+		require.Equal(t, report.ApplePolicy.Version, report.ApplePolicy.DeliveredVersion)
+		return report
+	}
+
+	// 45 MiB: Triggered with the normal NS connections count. Never a full freeze.
+	fixture.poll()
+	require.Equal(t, pressureStateTriggered, state())
+	apply, _ := link.calls()
+	require.Len(t, apply, 1)
+	critical := apply[0]
+	require.NotZero(t, critical.Generation)
+	require.Equal(t, uint64(1), critical.Version)
+	require.False(t, critical.FreezeReads)
+	require.Equal(t, 64, critical.MaxPendingPackets)
+	require.Equal(t, 256<<10, critical.MaxPendingBytes)
+	require.Less(t, critical.MaxPendingPackets, memoryDirectorApplePendingPackets,
+		"Critical queue cap must be actually lower than the reference/normal budget")
+	require.Less(t, critical.MaxPendingBytes, memoryDirectorApplePendingBytes,
+		"Critical byte cap must be actually lower than the reference/normal budget")
+	require.True(t, link.readOpportunity(), "positive caps must leave small batch reads runnable")
+	report := applied()
+	require.False(t, report.ApplePolicy.FreezeReads)
+	require.Equal(t, critical.MaxPendingPackets, report.ApplePolicy.MaxPendingPackets)
+	require.Equal(t, critical.MaxPendingBytes, report.ApplePolicy.MaxPendingBytes)
+	require.Equal(t, "applied", report.ApplePolicy.LastOutcome.Reason)
+
+	// 41 MiB is still Triggered on the NE crisis-exit ladder; 46 MiB is again high. Neither
+	// transition issues a freeze or an unbounded re-send.
+	fixture.setUsage(41)
+	fixture.poll()
+	require.Equal(t, pressureStateTriggered, state())
+	fixture.setUsage(46)
+	fixture.poll()
+	require.Equal(t, pressureStateTriggered, state())
+	apply, _ = link.calls()
+	require.Len(t, apply, 1)
+	require.True(t, link.readOpportunity())
+
+	// The reviewer's +20 minute, still-Critical case. No timed freeze has to expire, and the same
+	// high segment never re-sends another freeze version.
+	fixture.advance(20 * time.Minute)
+	fixture.poll()
+	require.Equal(t, pressureStateTriggered, state())
+	apply, _ = link.calls()
+	require.Len(t, apply, 1)
+	require.False(t, apply[0].FreezeReads)
+	require.True(t, link.readOpportunity())
+	report = applied()
+	require.False(t, report.ApplePolicy.FreezeReads)
+	require.Equal(t, uint64(1), report.ApplePolicy.Version)
+	require.Equal(t, uint64(1), report.ApplePolicy.DeliveredVersion)
+	require.Equal(t, "applied", report.ApplePolicy.LastOutcome.Reason)
+
+	// Downgrade to Armed: a newer version relaxes only to the reference cap, still unfrozen.
+	fixture.setUsage(33)
+	fixture.poll()
+	require.Equal(t, pressureStateArmed, state())
+	apply, _ = link.calls()
+	require.Len(t, apply, 2)
+	armed := apply[1]
+	require.Equal(t, critical.Generation, armed.Generation)
+	require.Equal(t, uint64(2), armed.Version)
+	require.False(t, armed.FreezeReads)
+	require.Equal(t, memoryDirectorApplePendingPackets, armed.MaxPendingPackets)
+	require.Equal(t, memoryDirectorApplePendingBytes, armed.MaxPendingBytes)
+	require.True(t, link.readOpportunity())
+	require.Equal(t, "applied", applied().ApplePolicy.LastOutcome.Reason)
+
+	// A missing footprint keeps the current safety band. At Armed it stays Armed (no bogus Normal
+	// unfreeze). Going back to Critical then losing the measurement stays Critical with the small
+	// unfrozen caps; missing data cannot turn policy into an indefinite full stop either.
+	missingMeasurement.Store(true)
+	fixture.poll()
+	require.Equal(t, pressureStateArmed, state())
+	apply, _ = link.calls()
+	require.Len(t, apply, 2)
+	missingMeasurement.Store(false)
+	fixture.setUsage(46)
+	fixture.poll()
+	require.Equal(t, pressureStateTriggered, state())
+	apply, _ = link.calls()
+	require.Len(t, apply, 3)
+	require.Equal(t, uint64(3), apply[2].Version)
+	require.False(t, apply[2].FreezeReads)
+	require.Equal(t, critical.MaxPendingPackets, apply[2].MaxPendingPackets)
+	require.Equal(t, critical.MaxPendingBytes, apply[2].MaxPendingBytes)
+	missingMeasurement.Store(true)
+	fixture.poll()
+	require.Equal(t, pressureStateTriggered, state())
+	apply, _ = link.calls()
+	require.Len(t, apply, 3)
+	require.True(t, link.readOpportunity())
+	require.Equal(t, "applied", applied().ApplePolicy.LastOutcome.Reason)
+	for _, request := range apply {
+		require.False(t, request.FreezeReads, "scheduler must never emit an indefinite full freeze")
+	}
+}
+
 func TestMemoryDirectorApplePolicyUnavailableIsNotAppliedAndRetries(t *testing.T) {
 	fixture := newZeroIdleFixture(t, 46)
 	timer := fixture.adaptiveTimer
@@ -286,7 +422,7 @@ func TestMemoryDirectorApplePolicyUnavailableIsNotAppliedAndRetries(t *testing.T
 	generation, version, frozen, _, _ = link.state()
 	require.Equal(t, apply[1].Generation, generation)
 	require.Equal(t, uint64(2), version)
-	require.True(t, frozen)
+	require.False(t, frozen)
 }
 
 func TestMemoryDirectorApplePolicyStoredForNextBridgeIsAcceptedButNotApplied(t *testing.T) {
@@ -345,7 +481,7 @@ func TestMemoryDirectorApplePolicyNewInstanceGenerationRetiresAndRejectsOld(t *t
 	require.Equal(t, "staleGeneration", oldResult.Reason)
 	generation, _, frozen, _, _ := secondLink.state()
 	require.Equal(t, secondApply[0].Generation, generation)
-	require.True(t, frozen)
+	require.False(t, frozen)
 }
 
 type memoryDirectorApplePolicyTestPlatform struct {
@@ -397,10 +533,10 @@ func TestServiceMemoryDirectorApplePolicyWiringAndStopRetire(t *testing.T) {
 	require.Empty(t, retire)
 	require.Equal(t, generation, apply[0].Generation)
 	require.Equal(t, uint64(1), apply[0].Version)
-	require.True(t, apply[0].FreezeReads)
+	require.False(t, apply[0].FreezeReads)
 	stateGeneration, _, frozen, _, _ := link.state()
 	require.Equal(t, generation, stateGeneration)
-	require.True(t, frozen)
+	require.False(t, frozen)
 
 	stopped = true
 	svc.stopTimer()
