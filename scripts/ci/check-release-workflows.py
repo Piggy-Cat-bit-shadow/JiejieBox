@@ -414,33 +414,24 @@ def check_source_verify():
            (on.get("push") or {}).get("branches") == ["testing"],
            str((on.get("push") or {}).get("branches")))
 
-    # P1-B: a report-only push must not start this workflow. The filter is `*.md`, which in
-    # GitHub's pattern language does not cross `/`, so it reaches the repository-root reports
-    # and leaves `docs/fork/**` alone - and `docs/fork/**` must stay triggering, because
-    # verify-fork-handoff.sh parses three files there, one of which carries the release verdict
-    # marker. Both halves are asserted: widening this to `docs/**` would silently stop
-    # verifying a release input, and dropping it entirely would restore the docs-only push that
-    # cancelled a real code Verify.
+    # E02 trigger policy (change-impact.py owns the complete matrix): start fail-closed from
+    # **, exclude only pure prose Markdown and the historical pin-runs record, then re-include
+    # the docs/fork release inputs and Apple signing guide that scripts really read. A plain
+    # `!docs/**` would silently drop machine-read JSON/source assets too, so the exclusion is
+    # deliberately Markdown-only and the re-inclusion is explicit.
     push = on.get("push") or {}
     pr = on.get("pull_request") or {}
-    ign = push.get("paths-ignore") or []
-    # `KNOWLEDGE/**` joined the list deliberately: a knowledge-base commit is a report and cannot
-    # move anything the build matrix measures, and running the 40-minute matrix for it made doc
-    # uploads expensive. The knowledge pages are still gated - maintenance-ledger.yml triggers on
-    # `KNOWLEDGE/**` and runs check-knowledge-facts.py - so this does not leave them unchecked.
-    # `docs/` stays forbidden: part of it is parsed by release scripts as release input.
-    expected_ignore = ["*.md", "KNOWLEDGE/**"]
-    report("source verify: report-only markdown and the knowledge base are ignored on push",
-           ign == expected_ignore, str(ign))
+    paths = push.get("paths") or []
+    report("source verify: push uses ordered positive/negative paths, not subtractive ignore",
+           paths[:1] == ["**"] and "paths-ignore" not in push, str(paths))
+    report("source verify: pure prose Markdown and the pin-runs record are excluded",
+           "!*.md" in paths and "!docs/*.md" in paths and "!docs/**/*.md" in paths
+           and "!KNOWLEDGE/**" in paths and "!release/pin-runs.json" in paths, str(paths))
+    report("source verify: machine-read docs remain in the filter",
+           "docs/fork/**" in paths and "docs/APPLE-DEVELOPMENT-SIGNING.md" in paths, str(paths))
     report("source verify: the same filter applies to pull_request",
-           (pr.get("paths-ignore") or []) == ign, str(pr.get("paths-ignore")))
-    report("source verify: the filter cannot reach the machine-read release docs",
-           not any(p.startswith("docs") or p == "**" for p in ign),
-           str(ign))
-    report("source verify: the filter cannot reach source identity",
-           not any(p in (".gitmodules", "clients/**", "clients/*", "go.mod", "go.sum",
-                         "release/**", "scripts/**", ".github/**", "*") for p in ign),
-           str(ign))
+           (pr.get("paths") or []) == paths and "paths-ignore" not in pr,
+           str(pr.get("paths")))
 
     # The race steps are kept deliberately and the reason is recorded beside them. Asserted so
     # that deleting one without building the final-candidate owner it needs fails here rather

@@ -46,14 +46,26 @@ name: Android libbox binding
 on:
   push:
     branches: [testing]
-    # No `paths:` allowlist, deliberately: the binding's input set is fail-closed over the whole
-    # root module, so an ordinary Go or cgo change can invalidate it, and a narrow allowlist was
-    # itself part of the hole an independent recheck found. `paths-ignore` is the right shape
-    # instead - everything that can move a byte triggers, and a report-only commit does not pay
-    # for a job that builds nothing.
-    paths-ignore:
-      - "*.md"
-      - "KNOWLEDGE/**"
+    # Start with ** so unknown product inputs remain covered. Only pure prose, the ledger-owned
+    # knowledge tree, the historical pin-runs record, and test-only paths are removed. The
+    # exclusions mirror is_build_input's test/testdata/e2e rules; a mixed source+test change
+    # still runs. The final two positives restore machine-read docs under docs/fork and the
+    # Apple signing guide for the same reason Verify includes them.
+    paths:
+      - '**'
+      - '!*.md'
+      - '!docs/*.md'
+      - '!docs/**/*.md'
+      - '!KNOWLEDGE/**'
+      - '!release/pin-runs.json'
+      - '!**/*_test.go'
+      - '!*_test.go'
+      - '!test/**'
+      - '!e2e/**'
+      - '!testdata/**'
+      - '!**/testdata/**'
+      - 'docs/fork/**'
+      - 'docs/APPLE-DEVELOPMENT-SIGNING.md'
   workflow_dispatch:
     inputs:
       producer_run_id:

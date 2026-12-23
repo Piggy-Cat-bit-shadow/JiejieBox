@@ -66,15 +66,20 @@ on:
   workflow_dispatch:
   push:
     branches: [testing]
-    # The filter is deliberately just `**`: the guard job below is the authority, and every
-    # exclusion list written here has disagreed with the artifact's real selector
-    # (scripts/ci/android-libbox-binding.py is_build_input) in the direction that matters.
-    # Two rounds of that already: a directory whitelist missed the root-level `box.go` and the
-    # x86_64 workflow, and the fail-closed rewrite that replaced it still excluded `scripts/**`
-    # while the selector hashes `scripts/**/*.h`. A push that cannot change the AAR now pays one
-    # cheap guard job and is skipped there, instead of a rule here being trusted to be complete.
+    # Start from ** so unknown product inputs still reach the guard; the selector below remains
+    # the authority for whether the AAR inputs moved. The negations remove only pure prose,
+    # the ledger-owned knowledge tree, and the historical pin-runs record. The final positives
+    # restore the machine-read docs/fork inputs and Apple signing guide. No test-only or
+    # build-related exclusion is made here: the before/HEAD digest comparison owns that call.
     paths:
       - '**'
+      - '!*.md'
+      - '!docs/*.md'
+      - '!docs/**/*.md'
+      - '!KNOWLEDGE/**'
+      - '!release/pin-runs.json'
+      - 'docs/fork/**'
+      - 'docs/APPLE-DEVELOPMENT-SIGNING.md'
 
 permissions:
   contents: read

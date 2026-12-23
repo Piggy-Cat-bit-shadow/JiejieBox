@@ -69,6 +69,18 @@ on:
   push:
     branches:
       - testing
+    # A plain push still triggers whenever anything outside pure prose / ledger-owned
+    # knowledge / the historical pin-runs record could matter. Machine-read docs under
+    # docs/fork and the Apple signing guide are re-included after the Markdown exclusion.
+    paths:
+      - '**'
+      - '!*.md'
+      - '!docs/*.md'
+      - '!docs/**/*.md'
+      - '!KNOWLEDGE/**'
+      - '!release/pin-runs.json'
+      - 'docs/fork/**'
+      - 'docs/APPLE-DEVELOPMENT-SIGNING.md'
   merge_group:
   workflow_dispatch:
     inputs:

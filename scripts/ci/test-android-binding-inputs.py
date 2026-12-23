@@ -156,15 +156,17 @@ def main():
           "the guard job has no push-only condition")
     check("a dispatch still builds", "github.event_name != 'push'" in workflow,
           "the build job does not exempt workflow_dispatch")
-    # The filter has now been wrong twice: a directory whitelist missed the root-level `box.go`
-    # and the x86_64 workflow, and the fail-closed rewrite that replaced it still excluded
-    # `scripts/**` while `is_build_input` hashes `scripts/**/*.h`. Any list here can drift from the
-    # selector again, so the filter is exactly `**` and the guard decides.
-    check("the push filter is exactly '**'",
+    # The filter starts fail-closed from ** so a new product extension still reaches the guard;
+    # only pure prose/ledger-owned docs and the historical pin-runs record are excluded, and
+    # machine-read docs are explicitly restored. The digest guard still owns every real input
+    # decision (including additive/removal changes of the selector's own scripts).
+    check("the push filter stays fail-closed from '**' and restores machine-read docs",
           re.search(r"(?m)^      - '\*\*'$", workflow) is not None
-          and "'!**/" not in workflow
-          and "'release/JIEJIE_VERSION'" not in workflow,
-          "push.paths carries a rule beyond '**': it can disagree with is_build_input again")
+          and "'!docs/**/*.md'" in workflow
+          and "'!release/pin-runs.json'" in workflow
+          and "'docs/fork/**'" in workflow
+          and "'docs/APPLE-DEVELOPMENT-SIGNING.md'" in workflow,
+          "push.paths no longer starts from ** or lost a machine-read doc re-inclusion")
     # The push half is fail-closed on the guard's VERDICT: a skipped, cancelled or failed guard
     # publishes no output, and `unchanged != 'true'` used to read that silence as "changed" and
     # start a native build on an answer nobody gave.

@@ -105,6 +105,9 @@ on:
       - "scripts/ci/verify-apple-signed-artifact.sh"
       - "scripts/ci/lib.sh"
       - "scripts/ci/check-release-workflows.py"
+      - "scripts/ci/change-impact.py"
+      - "scripts/ci/test-change-impact.py"
+      - "scripts/ci/check-pin-runs-record.py"
       - "scripts/ci/test-native-macos-release-gate.py"
       - "scripts/ci/check-round1-audit.py"
       - "scripts/ci/inject-desktop-release-version.py"
@@ -362,6 +365,12 @@ jobs:
           mkdir -p verify-logs
           set +e
           python3 scripts/ci/test-check-pin-runs.py 2>&1 | tee verify-logs/pin-runs.log
+
+      - name: change-impact fixture and workflow trigger policy
+        run: python3 scripts/ci/test-change-impact.py
+
+      - name: historical pin-runs record remains readable legacy data
+        run: python3 scripts/ci/check-pin-runs-record.py release/pin-runs.json
 
       # The frozen-producer recovery path: plan/download/verify with --binding. A separate suite
       # because the release suite only covers the case where the producer IS the release commit, and
