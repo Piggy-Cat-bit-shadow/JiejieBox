@@ -828,10 +828,10 @@ expect_notes_fail() {
   fi
 }
 
-expect_notes_fail "history notes: v0.1.68 (no section, no manifest entry) still fails" "no reviewed historical notes entry" \
-  --changelog "$repo_root/CHANGELOG.md" --version 0.1.68 --recovery --history-dir "$hist_dir" --tag v0.1.68 --tag-sha "$hist_sha"
-expect_notes_fail "history notes: a new candidate with no section has no fallback" "has no '## [v0.1.68]" \
-  --changelog "$repo_root/CHANGELOG.md" --version 0.1.68
+expect_notes_fail "history notes: an unreleased version with no section or manifest entry still fails" "no reviewed historical notes entry" \
+  --changelog "$repo_root/CHANGELOG.md" --version 0.1.69 --recovery --history-dir "$hist_dir" --tag v0.1.69 --tag-sha "$hist_sha"
+expect_notes_fail "history notes: a new candidate with no section has no fallback" "has no '## [v0.1.69]" \
+  --changelog "$repo_root/CHANGELOG.md" --version 0.1.69
 expect_notes_fail "history notes: wrong tag SHA is refused" "bind peeled commit" \
   --changelog "$hist_changelog" --version 0.1.67 --recovery --history-dir "$hist_dir" --tag v0.1.67 --tag-sha 1111111111111111111111111111111111111111
 expect_notes_fail "history notes: candidate mode may not use the historical fallback" "only accepted with --recovery" \
