@@ -716,15 +716,33 @@ type adaptiveTimer struct {
 	memoryDirectorDNSNetworkGeneration uint64
 	memoryDirectorBudgetVersion        resourceguard.BudgetVersion
 	memoryDirectorIdleCooldown         time.Time
-	memoryDirectorRestoreRetryAt       time.Time
-	memoryDirectorLastDecision         MemoryDirectorDecision
-	memoryDirectorLastRecorded         MemoryDirectorDecision
-	memoryDirectorDecisions            [memoryDirectorDecisionHistorySize]MemoryDirectorDecision
-	memoryDirectorDecisionNext         int
-	memoryDirectorDecisionCount        uint64
-	memoryDirectorEvents               [memoryDirectorEventHistorySize]memoryDirectorEvent
-	memoryDirectorEventNext            int
-	memoryDirectorEventCount           uint64
+	// memoryDirectorCrisis* is the crisis-rebound evidence for the current Triggered episode
+	// (JJB-TF-MEM-03/IOS-REBOUND). All fields are guarded by t.access.
+	//
+	// A completed crisis pass (reclaimCrisis) leaves the old ordinary idle cooldown in
+	// idleCooldownUntil. That cooldown still protects repeated ordinary passes, but it must
+	// not seal the director's untried cheap holders for the whole 30s when the same instance
+	// observes a NEW measured worsening after the action. The baseline is the measured sample
+	// that submitted the crisis; a later valid sample at least defaultIdleBenefitFloor above
+	// that baseline, or above the previous valid sample, is substantive evidence under the
+	// timer's existing idle-benefit floor. A byte of drift, a repeated old sample or a
+	// temporary admission band alone never changes this state. The comparison is recomputed
+	// from each fresh poll sample; leaving Triggered or submitting a new crisis clears it.
+	memoryDirectorCrisisBaselineValid bool
+	memoryDirectorCrisisBaselineUsage uint64
+	memoryDirectorCrisisLastUsage     uint64
+	memoryDirectorCrisisCompleted     bool
+	memoryDirectorCrisisRebound       bool
+	memoryDirectorCrisisCooldownUntil time.Time
+	memoryDirectorRestoreRetryAt      time.Time
+	memoryDirectorLastDecision        MemoryDirectorDecision
+	memoryDirectorLastRecorded        MemoryDirectorDecision
+	memoryDirectorDecisions           [memoryDirectorDecisionHistorySize]MemoryDirectorDecision
+	memoryDirectorDecisionNext        int
+	memoryDirectorDecisionCount       uint64
+	memoryDirectorEvents              [memoryDirectorEventHistorySize]memoryDirectorEvent
+	memoryDirectorEventNext           int
+	memoryDirectorEventCount          uint64
 	// memoryDirectorFlowReturns tracks the real copy-owner batch and disposal handle returned by
 	// an accepted FlowRetireWithPermit. Its terminal completion/timeout is tied to the same
 	// ActionID as the planner receipt and the legacy powerreport reclaim event.
@@ -1162,6 +1180,7 @@ func (t *adaptiveTimer) poll() {
 	t.state = t.nextState(sample)
 	if t.state != pressureStateTriggered {
 		t.crisisOwed = false
+		t.memoryDirectorResetCrisisReboundLocked()
 	}
 	if t.state == pressureStateNormal {
 		t.forceMinInterval = false
@@ -1846,6 +1865,7 @@ func (t *adaptiveTimer) submitCrisisLocked(sample memorySample, connections int,
 		return false
 	}
 	t.crisisInFlight = true
+	t.memoryDirectorNoteCrisisSubmittedLocked(sample)
 	var zeroIdleEpisode time.Time
 	if t.policyMode == policyModeNetworkExtension && t.zeroIdleActive {
 		zeroIdleEpisode = t.zeroIdleSince
@@ -2214,6 +2234,8 @@ func (t *adaptiveTimer) finishReclaimLocked(kind reclaimKind) {
 		now := t.clockNow()
 		t.lastRelease = now
 		t.idleCooldownUntil = now.Add(defaultIdleCooldown)
+		t.memoryDirectorCrisisCompleted = true
+		t.memoryDirectorCrisisCooldownUntil = t.idleCooldownUntil
 	case reclaimDirector:
 		// The director owns its own receipt/cooldown accounting; nothing in the legacy
 		// in-flight flags belongs to it. inFlightReclaim was cleared at the top.

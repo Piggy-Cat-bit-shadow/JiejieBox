@@ -529,6 +529,68 @@ func (t *adaptiveTimer) memoryDirectorMetadata() any {
 	return report
 }
 
+// memoryDirectorResetCrisisReboundLocked clears the per-episode crisis-rebound evidence.
+// Called with t.access held when the pressure leaves Triggered or a new crisis is submitted.
+func (t *adaptiveTimer) memoryDirectorResetCrisisReboundLocked() {
+	t.memoryDirectorCrisisBaselineValid = false
+	t.memoryDirectorCrisisBaselineUsage = 0
+	t.memoryDirectorCrisisLastUsage = 0
+	t.memoryDirectorCrisisCompleted = false
+	t.memoryDirectorCrisisRebound = false
+	t.memoryDirectorCrisisCooldownUntil = time.Time{}
+}
+
+// memoryDirectorNoteCrisisSubmittedLocked records the measured sample that submitted the
+// crisis. It is the baseline for the new-evidence comparison; a sample observed while the
+// same crisis is still queued or running cannot itself be credited as evidence until the
+// pass has completed and the pick-up boundary is safe.
+func (t *adaptiveTimer) memoryDirectorNoteCrisisSubmittedLocked(sample memorySample) {
+	t.memoryDirectorCrisisCompleted = false
+	t.memoryDirectorCrisisRebound = false
+	t.memoryDirectorCrisisCooldownUntil = time.Time{}
+	if sample.footprintUnavailable || sample.usage == 0 {
+		t.memoryDirectorCrisisBaselineValid = false
+		t.memoryDirectorCrisisBaselineUsage = 0
+		t.memoryDirectorCrisisLastUsage = 0
+		return
+	}
+	t.memoryDirectorCrisisBaselineValid = true
+	t.memoryDirectorCrisisBaselineUsage = sample.usage
+	t.memoryDirectorCrisisLastUsage = sample.usage
+}
+
+// memoryDirectorObserveCrisisReboundLocked decides, from one fresh poll sample, whether the
+// current Triggered episode has NEW substantive worsening evidence after its completed crisis
+// pass. It only sets the planner-gate hint; it is not an action and never calls an owner.
+//
+// "Substantive" reuses the timer's existing 512 KiB idle benefit floor: the valid sample must
+// be at least that much above the crisis trigger baseline or above the previous valid
+// post-crisis sample. One-byte drift (and a step that stays inside the floor) therefore
+// cannot open the gate. The state is cleared when pressure leaves Triggered or a new crisis
+// is submitted; a fresh sample is required after the action completed (a measurement taken
+// only while the action was running is not converted into evidence by the completion).
+func (t *adaptiveTimer) memoryDirectorObserveCrisisReboundLocked(sample memorySample, state pressureState) {
+	if state != pressureStateTriggered {
+		t.memoryDirectorResetCrisisReboundLocked()
+		return
+	}
+	if sample.footprintUnavailable || sample.usage == 0 || !t.memoryDirectorCrisisBaselineValid {
+		t.memoryDirectorCrisisRebound = false
+		return
+	}
+	if !t.memoryDirectorCrisisCompleted {
+		// The pass is still queued/running (or was never submitted by this timer): its own
+		// in-flight flags and the single queue remain the admission gate.
+		t.memoryDirectorCrisisRebound = false
+		return
+	}
+	worse := sample.usage >= t.memoryDirectorCrisisBaselineUsage+defaultIdleBenefitFloor ||
+		(t.memoryDirectorCrisisLastUsage > 0 &&
+			sample.usage >= t.memoryDirectorCrisisLastUsage+defaultIdleBenefitFloor)
+	t.memoryDirectorCrisisRebound = worse
+	t.memoryDirectorCrisisLastUsage = sample.usage
+}
+
 // memoryDirectorCanOfferLocked is the arbitration gate between the old ordinary paths and
 // the sustained-high continuation.
 //
@@ -538,10 +600,15 @@ func (t *adaptiveTimer) memoryDirectorMetadata() any {
 //     the existing crisis pass and its 35 MiB exit line);
 //   - the single queue/executor slot is free (no pending request, no running pass) and no
 //     explicit post-close obligation is armed or pending its late-return follow-up;
-//   - the old crisis/low-yield cooldown and the release-interval throttle have expired.
-//     This is what makes an immediate resample of the 41 MiB sample - after the old idle
-//     pass already ran and cooled down - NOT produce a second (DNS) action, while the later
-//     46 MiB sample, where no drop-driven idle exists, can still be continued.
+//   - the release-interval throttle has expired;
+//   - the old crisis/low-yield cooldown has expired OR this is the one narrow exception for
+//     a completed crisis pass plus a fresh, substantively worse measurement from the same
+//     instance (memoryDirectorCrisisRebound). The exception only reaches the planner; the
+//     planner's own per-candidate condition key / low-yield cooldown / exhausted latch still
+//     decides whether a candidate becomes an Action. It is additionally valid only while the
+//     active idleCooldownUntil is still the value that the crisis completion itself wrote:
+//     if an ordinary idle drop low-yield pass overwrites it, the ordinary 30s cooldown again
+//     blocks this gate (so the resample after an idle pass is still not a second action).
 //
 // The director's own post-success idle cooldown (memoryDirectorIdleCooldown) deliberately
 // does NOT gate this function: the planner must be able to continue from its receipt
@@ -560,8 +627,15 @@ func (t *adaptiveTimer) memoryDirectorCanOfferLocked(state pressureState, trigge
 		t.postCloseRequested || t.postCloseResume != nil || len(t.postCloseLateObservations) > 0 {
 		return false
 	}
-	if now.Before(t.idleCooldownUntil) || now.Sub(t.lastRelease) < defaultReleaseInterval {
+	if now.Sub(t.lastRelease) < defaultReleaseInterval {
 		return false
+	}
+	if now.Before(t.idleCooldownUntil) {
+		rebound := t.memoryDirectorCrisisCompleted && t.memoryDirectorCrisisRebound &&
+			t.idleCooldownUntil.Equal(t.memoryDirectorCrisisCooldownUntil)
+		if !rebound {
+			return false
+		}
 	}
 	return true
 }
@@ -712,6 +786,7 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsLocked(sample memorySample, c
 func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySample, connections int, state pressureState, triggered bool, stats adapter.MemoryCacheStats, flows []adapter.FlowObservation, flowSummary adapter.FlowReclaimSummary, tunObservation adapter.TUNMemoryObservation, observationSequence uint64) MemoryDirectorDecision {
 	now := t.clockNow()
 	t.memoryDirectorEnsureInstanceLocked()
+	t.memoryDirectorObserveCrisisReboundLocked(sample, state)
 	t.memoryDirectorRefreshFlowReturnsLocked(now, observationSequence)
 	flowReturnPending := t.memoryDirectorPendingFlowReturnLocked()
 	if !t.memoryDirectorHaveDNSGeneration || stats.PolicyGeneration != t.memoryDirectorDNSPolicyGeneration || stats.NetworkGeneration != t.memoryDirectorDNSNetworkGeneration {
@@ -1060,10 +1135,15 @@ func (t *adaptiveTimer) memoryDirectorSupersededLocked(request *reclaimRequest, 
 	action := request.directorAction
 	now := t.clockNow()
 	t.memoryDirectorReceipts = append(t.memoryDirectorReceipts, MemoryDirectorReceipt{
-		ActionID:       action.ActionID,
-		CandidateID:    action.CandidateID,
-		Generation:     action.Generation,
-		Executed:       false,
+		ActionID:    action.ActionID,
+		CandidateID: action.CandidateID,
+		Generation:  action.Generation,
+		Executed:    false,
+		// A routine system-pressure notification took the single executor before the
+		// director action was claimed. Record it as preempted (no owner verdict, no
+		// failure backoff) only for that replacing kind; an explicit crisis/close
+		// supersession keeps its existing not-executed/failure accounting.
+		Preempted:      replacing == reclaimPressure,
 		RequestedBytes: action.EstimateBytes,
 		WaitKind:       MemoryDirectorWaitNone,
 		ReceivedAt:     now,

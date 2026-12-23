@@ -298,6 +298,13 @@ type MemoryDirectorReceipt struct {
 	// Replicate marks a re-delivered/duplicate receipt. It is ignored without closing or
 	// crediting anything, even if it matches the pending action.
 	Replicate bool
+	// Preempted marks a queued action displaced by a higher-priority pass (today: the
+	// system-pressure flush) before it ever reached an owner. It is not an owner refusal or
+	// failure: the planner clears its pending slot (nothing is credited, the action was not
+	// executed) but does not spend a failure attempt or an exponential failure cooldown on a
+	// pass that never gave the owner a chance. This keeps repeated pressure notifications
+	// from turning a promptly chosen cheap continuation into a longer and longer wait.
+	Preempted bool
 	// ReceivedAt is the scheduler's injected-clock instant when the result reached it (set by
 	// the timer completion path). A receipt whose ReceivedAt is at/after the pending action's
 	// deadline is a late execution fact: it never applies/credits or clears that pending timeout.
@@ -1277,6 +1284,13 @@ func (p *MemoryDirectorPlanner) applyReceipt(receipt MemoryDirectorReceipt, obse
 		return true, MemoryDirectorOutcomeTimedOut, p.remainingForAction(action), ""
 	}
 	if !receipt.Executed {
+		if receipt.Preempted {
+			// Higher-priority work took the single executor before this action started. No
+			// owner call happened, so this is neither a release nor an owner failure: close
+			// the pending slot and let the next candidate evaluation (which may be the same
+			// Next call) re-offer under the normal per-candidate condition key.
+			return true, MemoryDirectorOutcomeNotExecuted, p.remainingForAction(action), ""
+		}
 		p.recordFailure(action, now)
 		return true, MemoryDirectorOutcomeNotExecuted, p.remainingForAction(action), ""
 	}
