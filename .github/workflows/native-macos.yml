@@ -101,6 +101,10 @@ jobs:
           echo "PASS: the native UoT write contract holds at this commit"
       - name: write the exact-attempt Darwin unit evidence report
         id: darwin-unit-evidence
+        # Evidence is an optimization only. If this optional report cannot be written, the two
+        # required tests above remain green approvable evidence and the client simply runs its
+        # unit suite because no usable report exists.
+        continue-on-error: true
         env:
           DARWIN_UNIT_OUTCOME: ${{ steps.darwin-unit-suite.outcome }}
           DARWIN_UOT_OUTCOME: ${{ steps.naive-uot-contract.outcome }}
@@ -109,6 +113,9 @@ jobs:
           python3 scripts/ci/darwin-unit-reuse.py record \
             --out build/darwin-unit-reuse/darwin-unit-report.json
       - name: upload the exact-attempt Darwin unit evidence report
+        # Upload only the report that was actually written; artifact I/O failure is optional too.
+        if: ${{ steps.darwin-unit-evidence.outcome == 'success' }}
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: native-darwin-unit-report-${{ github.run_id }}-${{ github.run_attempt }}

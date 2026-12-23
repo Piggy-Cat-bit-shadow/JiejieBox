@@ -5,10 +5,11 @@ The formal kernel release uses to run the same Darwin-tags release unit suite tw
 native-macos.yml before approval, then in client-macos.yml during the product build. This test
 fixes the shared execution contract and the narrow handoff that lets the second copy be skipped:
 
-  native-macos.yml runs both required steps, writes a report bound to its exact run/attempt and
-  uploads it; kernel-release passes the explicit reuse input; client-macos asks the existing
-  latest-attempt evidence reader and the report validator before skipping ONLY the pure unit step.
-  Every product step remains present and mandatory, and standalone dispatches always run.
+  native-macos.yml runs both required steps and optionally writes/uploads a report bound to its
+  exact run/attempt; kernel-release passes the explicit reuse input; client-macos asks the
+  existing latest-attempt evidence reader and the report validator before skipping ONLY the pure
+  unit step. Report I/O failures leave native green but make reuse ineligible. Every product step
+  remains present and mandatory, and standalone dispatches always run.
 
 The negative controls mutate each of those guarantees and must be rejected. Additional pure
 validator controls cover package/tag/toolchain/environment drift, stale attempts, missing or
@@ -164,8 +165,6 @@ def validate(client_text, native_text, approval_text, kernel_text, contract):
     ):
         if needle not in uot_run:
             errors.append(f"native UoT contract lost its independent count=3 guard: {needle!r}")
-    if "continue-on-error" in native_text:
-        errors.append("native-macos.yml must not suppress a failing macOS gate")
     if not unit.get("id") or unit.get("id") != "darwin-unit-suite":
         errors.append("native unit step must have id darwin-unit-suite for its recorded outcome")
     if uot.get("id") != "naive-uot-contract":
@@ -175,6 +174,8 @@ def validate(client_text, native_text, approval_text, kernel_text, contract):
     if report is None or upload is None:
         errors.append("native-macos.yml must write and upload the exact-attempt Darwin report")
     if report is not None and upload is not None:
+        if report.get("id") != "darwin-unit-evidence":
+            errors.append("native optional report step must have id darwin-unit-evidence")
         if native_steps.index(report) <= max(native_steps.index(unit), native_steps.index(uot)):
             errors.append("native report must be written after both required test steps")
         if native_steps.index(upload) != native_steps.index(report) + 1:
@@ -183,6 +184,12 @@ def validate(client_text, native_text, approval_text, kernel_text, contract):
             errors.append("native report must not be written after a failed gate")
         if "always()" in str(upload.get("if") or "") or "failure()" in str(upload.get("if") or ""):
             errors.append("native report must not be uploaded after a failed gate")
+        if report.get("continue-on-error") is not True:
+            errors.append("native report writing must be optional (continue-on-error: true) after the hard test gates")
+        if upload.get("continue-on-error") is not True:
+            errors.append("native report upload must be optional (continue-on-error: true) after the hard test gates")
+        if "steps.darwin-unit-evidence.outcome == 'success'" not in str(upload.get("if") or ""):
+            errors.append("native report upload must run only after the optional report step succeeded")
         report_run = report.get("run") or ""
         if "python3 scripts/ci/darwin-unit-reuse.py record" not in report_run:
             errors.append("native report step does not call the report writer")
@@ -201,7 +208,20 @@ def validate(client_text, native_text, approval_text, kernel_text, contract):
         if str(upload_with.get("path") or "") != "build/darwin-unit-reuse/darwin-unit-report.json":
             errors.append("native report upload is not the validated single report path")
         if upload_with.get("if-no-files-found") != "error":
-            errors.append("native report upload must fail when the report is missing")
+            errors.append("native report upload must record a missing report as an optional step failure")
+
+    # Exactly the two report steps may be continue-on-error. Required tests, the runner selector
+    # and every job itself stay hard gates, so report I/O can only remove reuse eligibility.
+    optional_names = {
+        "write the exact-attempt Darwin unit evidence report",
+        "upload the exact-attempt Darwin unit evidence report",
+    }
+    for job_name, job in (native.get("jobs") or {}).items():
+        if job.get("continue-on-error"):
+            errors.append(f"native job {job_name!r} must not continue on error")
+        for step in job.get("steps") or []:
+            if step.get("continue-on-error") and step.get("name") not in optional_names:
+                errors.append(f"native step {step.get('name')!r} must not be optional")
 
     # Client: only the pure unit step is conditional; nothing product-specific can be skipped.
     gate = _one(client_steps, "check the latest native Darwin unit report for this exact candidate")
@@ -314,9 +334,17 @@ def structural_controls():
         ("report-not-attempt-pinned", client, native.replace(
             "name: native-darwin-unit-report-${{ github.run_id }}-${{ github.run_attempt }}",
             "name: native-darwin-unit-report"), approval, kernel, contract),
+        ("report-write-not-optional", client, native.replace(
+            "        continue-on-error: true\n        env:\n          DARWIN_UNIT_OUTCOME",
+            "        env:\n          DARWIN_UNIT_OUTCOME"), approval, kernel, contract),
+        ("report-upload-not-optional", client, native.replace(
+            "        if: ${{ steps.darwin-unit-evidence.outcome == 'success' }}\n"
+            "        continue-on-error: true\n        uses: actions/upload-artifact@v4",
+            "        if: ${{ steps.darwin-unit-evidence.outcome == 'success' }}\n"
+            "        uses: actions/upload-artifact@v4"), approval, kernel, contract),
         ("report-uploaded-on-failure", client, native.replace(
-            "      - name: upload the exact-attempt Darwin unit evidence report\n",
-            "      - name: upload the exact-attempt Darwin unit evidence report\n        if: always()\n"),
+            "        if: ${{ steps.darwin-unit-evidence.outcome == 'success' }}\n",
+            "        if: always()\n"),
          approval, kernel, contract),
         ("client-unit-not-gated", client.replace(
             "        if: ${{ steps.darwin-unit-report.outputs.skip != 'true' }}\n", ""),
@@ -378,10 +406,17 @@ def _fixture():
             "GOVERSION": "go1.27.4", "GOHOSTOS": "darwin", "GOHOSTARCH": "arm64",
             "GOROOT": "/opt/hostedtoolcache/go/1.27.4/arm64",
             "GOPRIVATE": helper.REQUIRED_GOPRIVATE, "GOMAXPROCS": "4", "CC": "clang",
+            "GOARM64": "v8.0", "GOAMD64": "v1", "GO386": "sse2", "GOARM": "7",
+            "GOWASM": "", "GOEXPERIMENT": "", "GOFLAGS": "", "CGO_CFLAGS": "",
         },
         "go_version": "go version go1.27.4 darwin/arm64",
         "compiler": {
             "cc": "clang", "cc_version": "Apple clang version 17.0.0", "sdk_version": "15.5",
+        },
+        "test_process_env": {
+            "GOOS": "darwin", "GOARCH": "arm64", "CGO_ENABLED": "1",
+            "GOPRIVATE": helper.REQUIRED_GOPRIVATE, "GOARM64": "v8.0",
+            "GOAMD64": "v1", "CC": "clang",
         },
     }
     report = helper.build_report(
@@ -396,6 +431,8 @@ def _fixture():
         "steps": [
             {"name": helper.UNIT_STEP, "status": "completed", "conclusion": "success"},
             {"name": helper.UOT_STEP, "status": "completed", "conclusion": "success"},
+            {"name": helper.REPORT_WRITE_STEP, "status": "completed", "conclusion": "success"},
+            {"name": helper.REPORT_UPLOAD_STEP, "status": "completed", "conclusion": "success"},
         ],
     }
     row = {
@@ -425,7 +462,9 @@ def behavioral_controls():
         calls.append((command, kwargs))
         return mock.Mock(returncode=0 if len(calls) == 1 else 7)
 
-    with mock.patch.dict(os.environ, {"GOPRIVATE": helper.REQUIRED_GOPRIVATE}), \
+    with mock.patch.dict(os.environ, {
+            "GOPRIVATE": helper.REQUIRED_GOPRIVATE, "GOARM64": "v8.4",
+            "GOAMD64": "v3", "CGO_CFLAGS": "-O0"}), \
             mock.patch.object(helper.subprocess, "run", side_effect=fake_go_run):
         first_rc = helper.run_unit()
         second_rc = helper.run_unit()
@@ -438,7 +477,10 @@ def behavioral_controls():
             and calls[0][0] == expected_command
             and calls[0][1].get("env", {}).get("GOOS") == "darwin"
             and calls[0][1].get("env", {}).get("GOARCH") == "arm64"
-            and calls[0][1].get("env", {}).get("CGO_ENABLED") == "1"):
+            and calls[0][1].get("env", {}).get("CGO_ENABLED") == "1"
+            and calls[0][1].get("env", {}).get("GOARM64") == "v8.4"
+            and calls[0][1].get("env", {}).get("GOAMD64") == "v3"
+            and calls[0][1].get("env", {}).get("CGO_CFLAGS") == "-O0"):
         print("ok   shared run-unit invokes the exact Darwin package/tag/target contract")
     else:
         failures += 1
@@ -486,6 +528,11 @@ def behavioral_controls():
         ("different runner image", lambda r: r["environment"]["runner"].__setitem__("image_version", "14-arm64")),
         ("different macOS build", lambda r: r["environment"]["host"].__setitem__("macos_build_version", "other")),
         ("different Go toolchain", lambda r: r["environment"]["go"].__setitem__("GOVERSION", "go1.26.1")),
+        ("different GOARM64", lambda r: r["environment"]["go"].__setitem__("GOARM64", "v8.4")),
+        ("different GOAMD64", lambda r: r["environment"]["go"].__setitem__("GOAMD64", "v3")),
+        ("different CGO_CFLAGS", lambda r: r["environment"]["go"].__setitem__("CGO_CFLAGS", "-O0")),
+        ("different raw GOARM64 process env",
+         lambda r: r["environment"]["test_process_env"].__setitem__("GOARM64", "v8.4")),
         ("different compiler", lambda r: r["environment"]["compiler"].__setitem__("cc_version", "Apple clang version 16")),
         ("different SDK", lambda r: r["environment"]["compiler"].__setitem__("sdk_version", "14.5")),
     ):
@@ -517,6 +564,17 @@ def behavioral_controls():
         changed = copy.deepcopy(evidence)
         mutate(changed)
         expect(name + " revokes old report", False, report, changed)
+    for name, mutate in (
+        ("report step missing from native evidence",
+         lambda e: e["workflows"][0]["jobs"][0]["steps"].pop(2)),
+        ("report write failure",
+         lambda e: e["workflows"][0]["jobs"][0]["steps"][2].__setitem__("conclusion", "failure")),
+        ("report upload skipped",
+         lambda e: e["workflows"][0]["jobs"][0]["steps"][3].__setitem__("conclusion", "skipped")),
+    ):
+        changed = copy.deepcopy(evidence)
+        mutate(changed)
+        expect(name + " makes report ineligible", False, report, changed)
 
     # Artifact/zip layer: exact attempt, live digest/size and one bounded JSON member.
     expires = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=2)).strftime(
@@ -702,6 +760,33 @@ def behavioral_controls():
                 print(f"FAIL: unavailable report did not produce false decision: {negative}",
                       file=sys.stderr)
 
+        # Required combination: both real tests passed, but the optional artifact upload failed
+        # (therefore no exact-attempt report exists). Native evidence stays green; the client
+        # gate must still write skip=false and run the actual unit suite.
+        with mock.patch.object(helper, "repository_head", return_value=SHA), \
+                mock.patch.object(helper, "expected_contract", return_value=copy.deepcopy(contract)), \
+                mock.patch.object(helper, "collect_environment",
+                                  return_value=(copy.deepcopy(environment), [])), \
+                mock.patch.object(helper, "fetch_remote_report",
+                                  side_effect=helper.ReuseRejected(
+                                      "no report artifact after optional upload failure")):
+            upload_failed_out = pathlib.Path(td) / "upload-failed-decision.json"
+            upload_failed_github = pathlib.Path(td) / "upload-failed-output"
+            helper.decide(REPO, SHA, str(evidence_file), td,
+                          str(upload_failed_out), str(upload_failed_github))
+        upload_failed_decision = json.loads(upload_failed_out.read_text(encoding="utf-8"))
+        cases += 1
+        if upload_failed_decision.get("skip") is False \
+                and "skip=false\n" in upload_failed_github.read_text(encoding="utf-8") \
+                and "upload failure" in upload_failed_decision.get("reason", "") \
+                and all(step.get("conclusion") == "success"
+                        for step in evidence["workflows"][0]["jobs"][0]["steps"][:2]):
+            print("ok   two required tests green + optional upload failure => client skip=false")
+        else:
+            failures += 1
+            print(f"FAIL: upload failure did not force client fallback: {upload_failed_decision}",
+                  file=sys.stderr)
+
         record_env = {
             "GITHUB_RUN_ID": str(RUN_ID), "GITHUB_RUN_ATTEMPT": str(ATTEMPT),
             "GITHUB_REPOSITORY": REPO, "GITHUB_SHA": SHA, "GITHUB_JOB": helper.JOB_KEY,
@@ -749,6 +834,155 @@ def behavioral_controls():
             else:
                 failures += 1
                 print("FAIL: incomplete environment telemetry report was accepted", file=sys.stderr)
+
+        # End-to-end collector regression: obtain both environments through collect_environment()
+        # itself (only OS probes/go are substituted), then decide(). A single architecture tuning
+        # value -- including reviewer's GOARM64 v8.0 -> v8.4 counterexample -- must change the
+        # fingerprint and write skip=false.
+        collector_os = {
+            "RUNNER_NAME": "mac-runner-1", "RUNNER_ENVIRONMENT": "github-hosted",
+            "RUNNER_OS": "macOS", "RUNNER_ARCH": "ARM64", "ImageOS": "macOS",
+            "ImageVersion": "15-arm64", "GOPRIVATE": helper.REQUIRED_GOPRIVATE,
+            "GOARM64": "v8.0", "GOAMD64": "v1", "CGO_CFLAGS": "",
+        }
+        collector_go_base = {
+            "GOVERSION": "go1.27.4", "GOOS": "darwin", "GOARCH": "arm64", "CGO_ENABLED": "1",
+            "GOHOSTOS": "darwin", "GOHOSTARCH": "arm64",
+            "GOROOT": "/opt/hostedtoolcache/go/1.27.4/arm64",
+            "GOPRIVATE": helper.REQUIRED_GOPRIVATE, "GOMAXPROCS": "4", "CC": "clang",
+            "GOARM64": "v8.0", "GOAMD64": "v1", "GO386": "sse2", "GOARM": "7",
+            "GOPPC64": "power8", "GORISCV64": "rva20u64", "GOWASM": "",
+            "GOEXPERIMENT": "", "GOFLAGS": "", "CGO_CFLAGS": "", "CGO_CPPFLAGS": "",
+            "CGO_CXXFLAGS": "", "CGO_FFLAGS": "", "CGO_LDFLAGS": "", "GOTOOLCHAIN": "auto",
+            "GOFIPS140": "off",
+        }
+        collector_state = {"go_env": copy.deepcopy(collector_go_base)}
+        captured_collector_envs = []
+
+        def fake_collector_capture(args, timeout=30, env=None):
+            captured_collector_envs.append((list(args), dict(env or {})))
+            if args == ["go", "env", "-json"]:
+                return json.dumps(collector_state["go_env"])
+            if args == ["go", "version"]:
+                return "go version go1.27.4 darwin/arm64"
+            if args == ["sw_vers", "-productVersion"]:
+                return "15.6"
+            if args == ["sw_vers", "-buildVersion"]:
+                return "24G3244"
+            if args == ["xcrun", "--show-sdk-version"]:
+                return "15.5"
+            if args == ["clang", "--version"]:
+                return "Apple clang version 17.0.0 (clang-1700)\nTarget: arm64-apple-darwin"
+            raise AssertionError("unexpected collector command %r" % (args,))
+
+        with mock.patch.dict(os.environ, collector_os, clear=False), \
+                mock.patch.object(helper.platform, "system", return_value="Darwin"), \
+                mock.patch.object(helper.platform, "machine", return_value="arm64"), \
+                mock.patch.object(helper.platform, "release", return_value="24.6.0"), \
+                mock.patch.object(helper, "_capture", side_effect=fake_collector_capture):
+            collected_base, collector_problems = helper.collect_environment(contract)
+            env_capture = [env for args, env in captured_collector_envs
+                           if args == ["go", "env", "-json"]]
+            cases += 1
+            if (not collector_problems and collected_base["go"]["GOARM64"] == "v8.0"
+                    and collected_base["test_process_env"]["GOARM64"] == "v8.0"
+                    and env_capture and env_capture[-1].get("GOOS") == "darwin"
+                    and env_capture[-1].get("GOARCH") == "arm64"
+                    and env_capture[-1].get("CGO_ENABLED") == "1"):
+                print("ok   collector measures full effective go env using the exact test-process env")
+            else:
+                failures += 1
+                print(f"FAIL: collector did not capture the effective test environment: "
+                      f"{collector_problems!r}", file=sys.stderr)
+
+            collected_report = helper.build_report(
+                contract, collected_base, [], REPO, SHA, RUN_ID, ATTEMPT,
+                helper.JOB_KEY, "workflow_dispatch", "refs/heads/testing", ("success", "success"),
+            )
+            collected_remote = {
+                "report": collected_report, "artifact": artifact,
+                "report_sha256": "sha256:" + hashlib.sha256(
+                    json.dumps(collected_report).encode("utf-8")).hexdigest(),
+                "zip_sha256": artifact["digest"],
+            }
+
+            def collector_decision(label):
+                out = pathlib.Path(td) / ("collector-%s-decision.json" % label)
+                github_out = pathlib.Path(td) / ("collector-%s-output" % label)
+                with mock.patch.object(helper, "repository_head", return_value=SHA), \
+                        mock.patch.object(helper, "expected_contract",
+                                          return_value=copy.deepcopy(contract)), \
+                        mock.patch.object(helper, "fetch_remote_report",
+                                          return_value=collected_remote):
+                    helper.decide(REPO, SHA, str(evidence_file), td, str(out), str(github_out))
+                return (json.loads(out.read_text(encoding="utf-8")),
+                        github_out.read_text(encoding="utf-8"))
+
+            positive, positive_output = collector_decision("baseline")
+            cases += 1
+            if positive.get("skip") is True and "skip=true\n" in positive_output:
+                print("ok   collector baseline fingerprint permits an exact validated report")
+            else:
+                failures += 1
+                print(f"FAIL: collector baseline did not permit exact report: {positive}",
+                      file=sys.stderr)
+
+            variants = (
+                ("GOARM64", "v8.4"), ("GOAMD64", "v3"), ("GO386", "softfloat"),
+                ("GOARM", "5"), ("GOPPC64", "power9"), ("GORISCV64", "rva22u64"),
+                ("GOWASM", "satconv"), ("GOEXPERIMENT", "arenas"),
+                ("CGO_CFLAGS", "-O0"), ("GOFLAGS", "-trimpath"),
+            )
+            for field, changed_value in variants:
+                collector_state["go_env"] = copy.deepcopy(collector_go_base)
+                collector_state["go_env"][field] = changed_value
+                collected_other, other_problems = helper.collect_environment(contract)
+                cases += 1
+                fingerprint_changed = (
+                    not other_problems
+                    and helper.environment_fingerprint(collected_base)
+                    != helper.environment_fingerprint(collected_other)
+                )
+                decision, output = collector_decision("go-env-" + field.lower())
+                cases += 1
+                if fingerprint_changed and decision.get("skip") is False \
+                        and "skip=false\n" in output:
+                    print(f"ok   collector {field} {collector_go_base[field]!r}->{changed_value!r}: "
+                          "different fingerprint => skip=false")
+                else:
+                    failures += 1
+                    print(f"FAIL: collector {field} drift was not rejected end-to-end: "
+                          f"{decision}", file=sys.stderr)
+
+            collector_state["go_env"] = copy.deepcopy(collector_go_base)
+            with mock.patch.dict(os.environ, {"GOARM64": "v8.4"}):
+                raw_env_other, raw_problems = helper.collect_environment(contract)
+                decision, output = collector_decision("raw-goarm64")
+            cases += 1
+            raw_changed = (
+                not raw_problems
+                and raw_env_other["go"]["GOARM64"] == "v8.0"
+                and raw_env_other["test_process_env"]["GOARM64"] == "v8.4"
+                and helper.environment_fingerprint(collected_base)
+                != helper.environment_fingerprint(raw_env_other)
+            )
+            if raw_changed:
+                # The same decision path above also proves the raw env change reaches skip=false.
+                try:
+                    helper.validate_reuse(collected_report, evidence, contract,
+                                          raw_env_other, REPO, SHA)
+                    raw_refused = False
+                except helper.ReuseRejected:
+                    raw_refused = True
+            else:
+                raw_refused = False
+            cases += 1
+            if raw_changed and raw_refused and decision.get("skip") is False \
+                    and "skip=false\n" in output:
+                print("ok   raw test-process GOARM64 drift changes fingerprint and refuses reuse")
+            else:
+                failures += 1
+                print("FAIL: raw GOARM64 process-env drift was not refused", file=sys.stderr)
 
     print(f"behavioral reuse controls: {cases} cases, {failures} failed")
     return 1 if failures else 0

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """One contract for the duplicated Darwin release-unit suite, and its one-way evidence handoff.
 
-`native-macos.yml` runs the full release unit package list before approval and then writes one
-small report for that exact run attempt. `client-macos.yml` may skip its own copy of ONLY that
-unit step when the kernel release explicitly opts in and this module proves that:
+`native-macos.yml` runs the full release unit package list before approval and then attempts to
+write one small report for that exact run attempt. Report writing/upload is optional: its I/O
+failure never turns the two required test gates red, it just leaves no report to reuse. The
+`client-macos.yml` copy of ONLY that unit step may be skipped when the kernel release explicitly
+opts in and this module proves that:
 
   * the latest native-macos.yml attempt for the exact candidate is still green (the live state
     comes from release-artifacts.sh's existing latest-attempt selector, not from a success-first
@@ -11,7 +13,9 @@ unit step when the kernel release explicitly opts in and this module proves that
   * the report artifact belongs to that exact run id and attempt, is live and unexpired, and its
     zip bytes match the API digest and size;
   * the report source, workflow, job, both required step outcomes, tags, package list, target,
-    GOPRIVATE and the comparable runner/toolchain environment equal the client's own values.
+    GOPRIVATE, the complete effective `go env -json` measured with the exact environment handed
+    to `go test` (including GOARM64 and other architecture/CGO knobs), the raw build-process
+    environment values that spawned it, and the runner/toolchain environment equal the client's.
 
 Anything missing, stale, ambiguous, unreadable or different returns skip=false, never an error
 that turns a missing report into a green gate or a hard failure. The caller keeps every other
@@ -45,6 +49,9 @@ JOB_NAME = "Release macOS unit suite and Naive UoT contract"
 UNIT_STEP = "release macOS unit suite (Darwin tags)"
 UOT_STEP = "the UoT write contract under the shipped Darwin profile"
 STEPS = (UNIT_STEP, UOT_STEP)
+REPORT_WRITE_STEP = "write the exact-attempt Darwin unit evidence report"
+REPORT_UPLOAD_STEP = "upload the exact-attempt Darwin unit evidence report"
+REPORT_STEPS = (REPORT_WRITE_STEP, REPORT_UPLOAD_STEP)
 REPORT_ARTIFACT_PREFIX = "native-darwin-unit-report"
 REPORT_FILENAME = "darwin-unit-report.json"
 MAX_REPORT_BYTES = 1024 * 1024
@@ -76,32 +83,43 @@ GO_TEST_COUNT = 1
 GO_TEST_TIMEOUT = "25m"
 REQUIRED_GOPRIVATE = "github.com/Piggy-Cat-bit-shadow/*"
 
-# The complete local environment that is compared, except runner.name (an ephemeral hosted
-# runner's name is identity, not an execution property). The report retains the name for audit.
-GO_ENV_KEYS = (
-    "GOVERSION",
-    "GOOS",
+# The complete effective `go env -json` is recorded and compared. This deliberately includes
+# GOARM64, GOAMD64, GO386, GOARM, GOPPC64, GORISCV64, GOWASM, CGO_*, GOEXPERIMENT and every other
+# value the toolchain reports for the exact environment handed to `go test`; a hand-picked list
+# already missed GOARM64 once. These additional raw process settings are captured too, so an
+# explicit runner knob is covered even if a future toolchain omits it from go env output.
+PROCESS_ENV_KEYS = (
+    "GO111MODULE",
+    "GO386",
+    "GOAMD64",
     "GOARCH",
-    "CGO_ENABLED",
-    "GOHOSTOS",
-    "GOHOSTARCH",
-    "GOROOT",
-    "GOTOOLCHAIN",
+    "GOARM",
+    "GOARM64",
+    "GODEBUG",
+    "GOENV",
     "GOEXPERIMENT",
     "GOFLAGS",
-    "GODEBUG",
     "GOMAXPROCS",
-    "CC",
-    "CXX",
+    "GOOS",
+    "GOPPC64",
+    "GORISCV64",
+    "GOTOOLCHAIN",
+    "GOWASM",
+    "GOWORK",
     "CGO_CFLAGS",
+    "CGO_CFLAGS_ALLOW",
+    "CGO_CFLAGS_DISALLOW",
     "CGO_CPPFLAGS",
     "CGO_CXXFLAGS",
+    "CGO_ENABLED",
+    "CGO_FFLAGS",
     "CGO_LDFLAGS",
-    "GOPRIVATE",
-    "GONOPROXY",
-    "GOPROXY",
-    "GOSUMDB",
-    "GONOSUMDB",
+    "CC",
+    "CXX",
+    "AR",
+    "GCCGO",
+    "PKG_CONFIG",
+    "PKG_CONFIG_PATH",
 )
 
 
@@ -171,19 +189,34 @@ def expected_contract(root=ROOT):
     }
 
 
-def _capture(args, timeout=30):
-    result = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+def test_process_environment(contract=None):
+    """The exact environment `go test` gets: runner env plus the contract's target overrides."""
+    contract = expected_contract() if contract is None else contract
+    env = os.environ.copy()
+    env.update({
+        "GOOS": str(contract["goos"]),
+        "GOARCH": str(contract["goarch"]),
+        "CGO_ENABLED": str(contract["cgo_enabled"]),
+        "GOPRIVATE": contract["goprivate"],
+    })
+    return env
+
+
+def _capture(args, timeout=30, env=None):
+    result = subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=env)
     if result.returncode != 0:
         raise RuntimeError("%s exited %d" % (" ".join(args[:3]), result.returncode))
     return result.stdout.strip()
 
 
-def collect_environment():
+def collect_environment(contract=None):
     """Return (environment, problems). Collection is best-effort; problems make reuse impossible.
 
     Record still writes a report with complete=false so a telemetry failure cannot turn a valid
     native test job red. A client rejects that report and runs the suite normally.
     """
+    contract = expected_contract() if contract is None else contract
+    test_env = test_process_environment(contract)
     problems = []
 
     def value(label, function):
@@ -210,9 +243,9 @@ def collect_environment():
         "machine": platform.machine(),
         "release": platform.release(),
         "macos_product_version": value(
-            "macOS product version", lambda: _capture(["sw_vers", "-productVersion"])),
+            "macOS product version", lambda: _capture(["sw_vers", "-productVersion"], env=test_env)),
         "macos_build_version": value(
-            "macOS build version", lambda: _capture(["sw_vers", "-buildVersion"])),
+            "macOS build version", lambda: _capture(["sw_vers", "-buildVersion"], env=test_env)),
     }
     if host["system"] != "Darwin":
         problems.append("host system is %r, not Darwin" % host["system"])
@@ -220,16 +253,17 @@ def collect_environment():
         problems.append("host machine is %r, not arm64" % host["machine"])
 
     go_env = {}
-    raw_go = value("go env", lambda: _capture(["go", "env", "-json"]))
+    raw_go = value("go env", lambda: _capture(["go", "env", "-json"], env=test_env))
     if raw_go:
         try:
             parsed = json.loads(raw_go)
             if not isinstance(parsed, dict):
                 raise ValueError("go env -json is not an object")
-            go_env = {key: parsed[key] for key in GO_ENV_KEYS if key in parsed}
+            go_env = parsed
         except Exception as exc:
             problems.append("go env -json is unusable: %s" % exc)
-    go_version = value("go version", lambda: _capture(["go", "version"]).splitlines()[0].strip())
+    go_version = value(
+        "go version", lambda: _capture(["go", "version"], env=test_env).splitlines()[0].strip())
 
     cc = go_env.get("CC") if isinstance(go_env.get("CC"), str) else os.environ.get("CC", "")
     cc_version = ""
@@ -244,10 +278,13 @@ def collect_environment():
         if cc_parts:
             cc_version = value(
                 "C compiler version",
-                lambda parts=cc_parts: _capture(parts + ["--version"]).splitlines()[0].strip(),
+                lambda parts=cc_parts: _capture(
+                    parts + ["--version"], env=test_env).splitlines()[0].strip(),
             )
 
-    sdk_version = value("macOS SDK version", lambda: _capture(["xcrun", "--show-sdk-version"]))
+    sdk_version = value(
+        "macOS SDK version", lambda: _capture(["xcrun", "--show-sdk-version"], env=test_env))
+    process_env = {key: test_env[key] for key in PROCESS_ENV_KEYS if key in test_env}
 
     environment = {
         "runner": runner,
@@ -255,11 +292,13 @@ def collect_environment():
         "go": go_env,
         "go_version": go_version,
         "compiler": {"cc": cc, "cc_version": cc_version, "sdk_version": sdk_version},
+        "test_process_env": process_env,
     }
     # These are the inputs the contract is meant to attest, not optional telemetry.
     if go_version == "":
         problems.append("go version is unavailable")
-    for required in ("GOVERSION", "GOHOSTOS", "GOHOSTARCH", "GOROOT", "GOPRIVATE"):
+    for required in ("GOVERSION", "GOOS", "GOARCH", "CGO_ENABLED", "GOHOSTOS", "GOHOSTARCH",
+                     "GOROOT", "GOPRIVATE", "GOARM64"):
         if not go_env.get(required):
             problems.append("go env %s is unavailable" % required)
     if go_env.get("GOPRIVATE") and go_env["GOPRIVATE"] != REQUIRED_GOPRIVATE:
@@ -284,12 +323,7 @@ def run_unit():
     if contract["goprivate"] != REQUIRED_GOPRIVATE:
         raise SystemExit("darwin-unit-reuse: GOPRIVATE is %r, expected %r"
                          % (contract["goprivate"], REQUIRED_GOPRIVATE))
-    env = os.environ.copy()
-    env.update({
-        "GOOS": contract["goos"],
-        "GOARCH": contract["goarch"],
-        "CGO_ENABLED": contract["cgo_enabled"],
-    })
+    env = test_process_environment(contract)
     print("unit test target: %s/%s CGO_ENABLED=%s"
           % (contract["goos"], contract["goarch"], contract["cgo_enabled"]), flush=True)
     print("tags: %s" % contract["tags"], flush=True)
@@ -360,7 +394,7 @@ def record_report(out):
     except (KeyError, ValueError) as exc:
         raise SystemExit("darwin-unit-reuse record: GITHUB_RUN_ID/GITHUB_RUN_ATTEMPT are unavailable")
     contract = expected_contract()
-    environment, problems = collect_environment()
+    environment, problems = collect_environment(contract)
     report = build_report(
         contract, environment, problems,
         repository=env.get("GITHUB_REPOSITORY", ""),
@@ -422,6 +456,12 @@ def validate_native_evidence(state, repository, head_sha):
                 _require(matches[0].get("status") == "completed"
                          and matches[0].get("conclusion") == "success",
                          "native evidence does not record %r as completed/success" % name)
+            for name in REPORT_STEPS:
+                matches = by_name.get(name) or []
+                _require(len(matches) == 1 and matches[0].get("status") == "completed"
+                         and matches[0].get("conclusion") == "success",
+                         "native evidence does not record optional report step %r as completed/success; "
+                         "report reuse is ineligible" % name)
             return row, job, run_id, attempt
     raise ReuseRejected("native evidence lacks a successful release job with both required steps")
 
@@ -681,7 +721,7 @@ def decide(repository, head_sha, evidence_path, work_dir, out, github_output):
         contract = expected_contract(ROOT)
         _require(contract["goprivate"] == REQUIRED_GOPRIVATE,
                  "client GOPRIVATE is not the required fork-module value")
-        environment, problems = collect_environment()
+        environment, problems = collect_environment(contract)
         if problems:
             raise ReuseRejected("client environment measurement is incomplete: %s" % problems[0])
         evidence = _read_json(evidence_path, "native evidence-state")
