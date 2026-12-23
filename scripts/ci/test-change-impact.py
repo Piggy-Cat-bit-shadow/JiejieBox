@@ -226,7 +226,7 @@ FIXTURES = [
         ],
     ),
     (
-        "route test-only",
+        "existing route _test.go content",
         ["route/connection_candidates_test.go"],
         set(),
         "test_only",
@@ -235,6 +235,59 @@ FIXTURES = [
             "android-core-arm64.yml",
             "linux-netns-verify.yml",
             "mobile-contract.yml",
+            "upstream-merge-guard.yml",
+            "verify.yml",
+        ],
+    ),
+    (
+        "testdata native source",
+        ["testdata/probe.c"],
+        set(),
+        "android_selector_native",
+        {"android_selector_test_candidate"},
+        [
+            "android-core-arm64.yml",
+            "android-libbox-binding.yml",
+            "upstream-merge-guard.yml",
+            "verify.yml",
+        ],
+    ),
+    (
+        "testdata embed target candidate",
+        ["testdata/embed.txt"],
+        set(),
+        "android_selector_test_candidate",
+        set(),
+        [
+            "android-core-arm64.yml",
+            "android-libbox-binding.yml",
+            "upstream-merge-guard.yml",
+            "verify.yml",
+        ],
+    ),
+    (
+        "test module non-test Go embed source",
+        ["test/interop/client.go"],
+        set(),
+        "android_selector_embed_source",
+        {"android_selector_test_candidate"},
+        [
+            "android-core-arm64.yml",
+            "android-libbox-binding.yml",
+            "upstream-merge-guard.yml",
+            "verify.yml",
+        ],
+    ),
+    (
+        "e2e non-test Go selector source",
+        ["e2e/harness.go"],
+        set(),
+        "android_selector_embed_source",
+        {"android_selector_test_candidate"},
+        [
+            "android-core-arm64.yml",
+            "android-libbox-binding.yml",
+            "linux-netns-verify.yml",
             "upstream-merge-guard.yml",
             "verify.yml",
         ],
@@ -423,6 +476,13 @@ def main():
         (on(binding_wf).get("push") or {}).get("paths") == list(ci.BINDING_PUSH_PATHS),
         str((on(binding_wf).get("push") or {}).get("paths")),
     )
+    binding_paths = (on(binding_wf).get("push") or {}).get("paths") or []
+    check(
+        "binding trigger no longer suppresses testdata/test/e2e selector inputs",
+        not any(pattern in binding_paths for pattern in
+                ("!testdata/**", "!**/testdata/**", "!test/**", "!e2e/**")),
+        str(binding_paths),
+    )
     contract_paths = ((on(contract).get("push") or {}).get("paths") or [])
     check(
         "release-contract remains the cheap record/contract gate",
@@ -522,12 +582,29 @@ def main():
         )
         write(work, "README.md", "one\n")
         write(work, "protocol/example.go", "package protocol\n")
+        write(work, "route/existing_test.go", "package route\n")
         base = commit(work, "base")
+
+        write(work, "route/existing_test.go", "package route\n\n// content edit\n")
+        test_content = commit(work, "existing test content edit")
+        plan = ci.analyze(
+            work, base, test_content,
+            workflows_root=ROOT, binding_module=binding, pin_module=pin_runs,
+        )
+        check(
+            "real diff: existing _test.go content edit is test_only and keeps both identities",
+            plan["primary"] == "test_only"
+            and plan["android"]["source_digest"]["same"]
+            and plan["android"]["selector_digest"]["same"]
+            and "android-libbox-binding.yml" not in plan["workflows"]
+            and "verify.yml" in plan["workflows"],
+            json.dumps({"invalidated": plan["invalidated"], "workflows": plan["workflows"]}),
+        )
 
         write(work, "README.md", "two\n")
         docs = commit(work, "docs only")
         plan = ci.analyze(
-            work, base, docs,
+            work, test_content, docs,
             workflows_root=ROOT, binding_module=binding, pin_module=pin_runs,
         )
         check("real diff: README content change is docs_pure",
@@ -537,6 +614,8 @@ def main():
               plan["workflows"] == [], str(plan["workflows"]))
         check("real diff: README content change invalidates no identity",
               plan["invalidated"] == [], str(plan["invalidated"]))
+        check("real diff: README content change keeps the selector identity",
+              plan["android"]["selector_digest"]["same"] is True)
         check("real diff: Android source digest is the existing selector's value",
               plan["android"]["source_digest"]["after"]
               == binding.input_digest(work, docs)[0])
@@ -546,10 +625,47 @@ def main():
                   git(work, "show", "%s:release/source-lock.json" % docs)
               ))))
 
+        # With the current E05 digest key, even an added prose path changes the
+        # selector digest.  This assertion is intentionally about the key's
+        # observed behavior, not a claim that a path-level trigger can see the
+        # add/modify distinction; E05's selector-key refinement owns that gap.
+        write(work, "docs/NEW.md", "new prose\n")
+        newdoc = commit(work, "add a docs path")
+        plan = ci.analyze(
+            work, docs, newdoc,
+            workflows_root=ROOT, binding_module=binding, pin_module=pin_runs,
+        )
+        check(
+            "current selector key: added docs path is flagged stale-selector input",
+            plan["primary"] == "docs_pure"
+            and plan["android"]["selector_digest"]["same"] is False
+            and "android_selector_input" in plan["invalidated"],
+            json.dumps(plan["invalidated"]),
+        )
+
+        # A native file under testdata is not an AAR build input, but covers
+        # --require-native scans every tracked native suffix.  The E05 preflight
+        # suite proves it makes a proof stale; E02 must still schedule binding.
+        write(work, "testdata/probe.c", "int probe(void) { return 0; }\n")
+        testdata_native = commit(work, "add testdata native input")
+        plan = ci.analyze(
+            work, newdoc, testdata_native,
+            workflows_root=ROOT, binding_module=binding, pin_module=pin_runs,
+        )
+        check(
+            "real diff: added testdata native input schedules binding",
+            "android_selector_native" in plan["classes"]
+            and plan["android"]["source_digest"]["same"] is True
+            and plan["android"]["selector_digest"]["same"] is False
+            and "android_selector_input" in plan["invalidated"]
+            and "android-libbox-binding.yml" in plan["workflows"],
+            json.dumps({"classes": plan["classes"], "workflows": plan["workflows"]}),
+        )
+
         write(work, "new-unclassified-format.xyz", "not classified\n")
         unknown = commit(work, "unknown input")
         plan = ci.analyze(
-            work, docs, unknown,
+            work, testdata_native, unknown,
             workflows_root=ROOT, binding_module=binding, pin_module=pin_runs,
         )
         check("real diff: unknown change is fail-closed and covered",

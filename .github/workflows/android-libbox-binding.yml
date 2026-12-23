@@ -47,10 +47,11 @@ on:
   push:
     branches: [testing]
     # Start with ** so unknown product inputs remain covered. Only pure prose, the ledger-owned
-    # knowledge tree, the historical pin-runs record, and test-only paths are removed. The
-    # exclusions mirror is_build_input's test/testdata/e2e rules; a mixed source+test change
-    # still runs. The final two positives restore machine-read docs under docs/fork and the
-    # Apple signing guide for the same reason Verify includes them.
+    # knowledge tree, the historical pin-runs record, and ordinary `_test.go` content are
+    # removed. Do NOT exclude test/, testdata/ or e2e/: covers --require-native scans every
+    # tracked native suffix and --require-embed scans every non-test `.go`, so those trees can
+    # still stale a selector proof. The final two positives restore machine-read docs under
+    # docs/fork and the Apple signing guide for the same reason Verify includes them.
     paths:
       - '**'
       - '!*.md'
@@ -60,10 +61,6 @@ on:
       - '!release/pin-runs.json'
       - '!**/*_test.go'
       - '!*_test.go'
-      - '!test/**'
-      - '!e2e/**'
-      - '!testdata/**'
-      - '!**/testdata/**'
       - 'docs/fork/**'
       - 'docs/APPLE-DEVELOPMENT-SIGNING.md'
   workflow_dispatch:

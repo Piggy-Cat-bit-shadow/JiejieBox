@@ -53,18 +53,14 @@ PUSH_PATHS = (
     "docs/APPLE-DEVELOPMENT-SIGNING.md",
 )
 
-# The Android binding workflow must not pay for a full AAR/manifest byte check
-# on a Go test-only push.  These patterns mirror the exclusions already made
-# by android-libbox-binding.py:is_build_input (tests, the test module,
-# testdata, e2e).  Source/test mixed changes still run because paths filtering
+# Ordinary Go tests are not read by covers: it scans native-suffix paths and
+# non-test `.go` bytes, not `_test.go` content.  Do not generalize this to
+# test/, e2e/ or testdata/: those trees can still hold native files or embed
+# targets.  A mixed source/test change also still runs because paths filtering
 # only suppresses a push when every changed file matches a negative pattern.
 BINDING_TEST_EXCLUSIONS = (
     "!**/*_test.go",
     "!*_test.go",
-    "!test/**",
-    "!e2e/**",
-    "!testdata/**",
-    "!**/testdata/**",
 )
 BINDING_PUSH_PATHS = PUSH_PATHS[:-2] + BINDING_TEST_EXCLUSIONS + PUSH_PATHS[-2:]
 
@@ -89,6 +85,7 @@ SOURCE_SUFFIXES = (
     ".sx",
     ".syso",
 )
+NATIVE_SELECTOR_SUFFIXES = tuple(suffix for suffix in SOURCE_SUFFIXES if suffix != ".go")
 
 VERIFICATION_CLASSES = frozenset(
     {
@@ -101,6 +98,9 @@ VERIFICATION_CLASSES = frozenset(
         "binding_metadata",
         "submodule_pin",
         "docs_contract",
+        "android_selector_native",
+        "android_selector_embed_source",
+        "android_selector_test_candidate",
         "unknown",
     }
 )
@@ -206,6 +206,30 @@ def is_test_only(path: str) -> bool:
     )
 
 
+def selector_sensitivity(path: str):
+    """Path-level signals read by covers --require-native / --require-embed.
+
+    This is deliberately conservative for test-owned trees.  It is NOT a
+    replacement for source/selector digest comparisons; it names why a path
+    that is not an AAR build input can still invalidate a selector proof.
+    """
+    tags = set()
+    if path.startswith("clients/"):
+        # covers --require-native skips client submodules.  A gitlink is not a
+        # tracked native file here and is classified submodule_pin instead.
+        return tags
+    if path.lower().endswith(NATIVE_SELECTOR_SUFFIXES):
+        tags.add("android_selector_native")
+    if path.endswith(".go") and not path.endswith("_test.go"):
+        tags.add("android_selector_embed_source")
+    if is_test_only(path) and not path.endswith("_test.go"):
+        # Any non-test file in a test-owned tree may be an embed target (or a
+        # source that adds/changes an embed directive), so it is not safe to
+        # suppress the whole tree from the binding trigger.
+        tags.add("android_selector_test_candidate")
+    return tags
+
+
 def classify_path(path: str, binding_module, *, gitlink: bool = False):
     """Return the semantic tags for one path.
 
@@ -249,6 +273,7 @@ def classify_path(path: str, binding_module, *, gitlink: bool = False):
     # The real selector is the authority for "does this path affect the AAR".
     if binding_module.is_build_input(path):
         classes.add("android_native")
+    classes.update(selector_sensitivity(path))
     return classes
 
 
@@ -271,6 +296,9 @@ def primary_class(classes):
         "knowledge",
         "docs_pure",
         "tooling",
+        "android_selector_native",
+        "android_selector_embed_source",
+        "android_selector_test_candidate",
         "test_only",
     ):
         if candidate in non_native:
