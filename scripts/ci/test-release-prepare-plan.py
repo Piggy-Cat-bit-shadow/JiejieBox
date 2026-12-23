@@ -230,15 +230,16 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(plan["overall_state"], "failed")
         self.assertTrue(any("no candidate validation result" in p for p in plan["problems"]))
 
-    def test_checkout_identity_normal_branch_and_explicit_detached_candidate(self):
+    def test_checkout_identity_trusted_branch_and_separate_detached_candidate(self):
         base = [sys.executable, str(TOOL), "check-checkout"]
+        trusted = ["--dispatch-ref", "refs/heads/testing", "--dispatch-sha", SHA,
+                   "--head", SHA, "--head-branch", "testing"]
         normal = subprocess.run(
-            base + ["--dispatch-ref", "refs/heads/testing", "--dispatch-sha", SHA,
-                    "--head", SHA, "--head-branch", "testing"], capture_output=True, text=True)
+            base + trusted, capture_output=True, text=True)
         self.assertEqual(normal.returncode, 0, normal.stderr)
         explicit = subprocess.run(
-            base + ["--dispatch-ref", "refs/heads/testing", "--dispatch-sha", SHA,
-                    "--candidate", OTHER, "--head", OTHER, "--head-branch", ""],
+            base + trusted + ["--candidate", OTHER,
+                              "--candidate-head", OTHER, "--candidate-branch", ""],
             capture_output=True, text=True)
         self.assertEqual(explicit.returncode, 0, explicit.stderr)
         detached_normal = subprocess.run(
@@ -250,10 +251,15 @@ class PlanTests(unittest.TestCase):
                     "--head", SHA, "--head-branch", "testing"], capture_output=True, text=True)
         self.assertNotEqual(wrong_ref.returncode, 0)
         wrong_candidate = subprocess.run(
-            base + ["--dispatch-ref", "refs/heads/testing", "--dispatch-sha", SHA,
-                    "--candidate", OTHER, "--head", SHA, "--head-branch", ""],
+            base + trusted + ["--candidate", OTHER,
+                              "--candidate-head", SHA, "--candidate-branch", ""],
             capture_output=True, text=True)
         self.assertNotEqual(wrong_candidate.returncode, 0)
+        attached_candidate = subprocess.run(
+            base + trusted + ["--candidate", OTHER,
+                              "--candidate-head", OTHER, "--candidate-branch", "testing"],
+            capture_output=True, text=True)
+        self.assertNotEqual(attached_candidate.returncode, 0)
 
     def test_repeat_dispatch_marker_enters_pinned_mode_and_unchanged_candidate_is_ready(self):
         plain = "release: some ordinary change\n"
@@ -296,6 +302,41 @@ class PlanTests(unittest.TestCase):
         # The frozen lock reported by this plan is the candidate's own pin, not the observed tip.
         self.assertEqual(plan["changed"]["pins"][0]["to"]["pinned"], "999999999999")
         self.assertEqual(plan["changed"]["pins"][0]["name"], "github.com/sagernet/sing")
+
+    def test_old_candidate_without_new_e08_tools_can_be_audited_by_trusted_helper(self):
+        root = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(root, ignore_errors=True))
+        candidate = root / "old-candidate-data"
+        (candidate / "release").mkdir(parents=True)
+        (candidate / "release" / "source-lock.json").write_text(json.dumps(lock()), encoding="utf-8")
+        # This is the shape of a parent candidate that predates E08: it has release data but no
+        # release-prepare-plan.py / release-prepare-coverage.sh in its own tree.
+        self.assertFalse((candidate / "scripts" / "ci" / "release-prepare-plan.py").exists())
+        self.assertFalse((candidate / "scripts" / "ci" / "release-prepare-coverage.sh").exists())
+        trusted = root / "trusted-plan-inputs"
+        trusted.mkdir()
+        for name, value in {
+            "before.json": lock(), "evidence.json": evidence(),
+            "coverage.json": {"decision": "passed"},
+            "validation.json": {"decision": "passed", "check": "trusted strict verify", "problem": ""},
+        }.items():
+            (trusted / name).write_text(json.dumps(value), encoding="utf-8")
+        out = trusted / "plan.json"
+        done = subprocess.run([
+            sys.executable, str(TOOL), "--version", VERSION, "--tag", "v" + VERSION,
+            "--candidate-sha", SHA, "--pinned", "--dry-run", "true",
+            "--lock-before", str(trusted / "before.json"),
+            "--lock-after", str(candidate / "release" / "source-lock.json"),
+            "--evidence-state", str(trusted / "evidence.json"),
+            "--pin-coverage", str(trusted / "coverage.json"),
+            "--candidate-validation", str(trusted / "validation.json"),
+            "--out", str(out),
+        ], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        plan = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(plan["overall_state"], "ready")
+        self.assertEqual(plan["candidate_sha"], SHA)
+        self.assertEqual(plan["candidate_validation"]["decision"], "passed")
 
 
 if __name__ == "__main__":

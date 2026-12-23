@@ -360,13 +360,19 @@ def check_marker(argv):
 
 
 def check_checkout(argv):
-    """Validate the dispatch ref, expected checked-out SHA and actual HEAD mode together."""
+    """Validate the trusted dispatch checkout and an optional detached candidate worktree.
+
+    The workflow always keeps the trusted tools on a normal `testing` dispatch checkout. An
+    explicit old candidate is materialized in a separate detached worktree for data only.
+    """
     parser = argparse.ArgumentParser(prog="release-prepare-plan.py check-checkout")
     parser.add_argument("--dispatch-ref", required=True)
     parser.add_argument("--dispatch-sha", required=True)
     parser.add_argument("--candidate", default="")
     parser.add_argument("--head", required=True)
     parser.add_argument("--head-branch", default="")
+    parser.add_argument("--candidate-head", default="")
+    parser.add_argument("--candidate-branch", default="")
     args = parser.parse_args(argv)
     errors = []
     if args.dispatch_ref != "refs/heads/testing":
@@ -376,22 +382,21 @@ def check_checkout(argv):
         errors.append("dispatch SHA is not a full lowercase commit id")
     if re.fullmatch(r"[0-9a-f]{40}", args.head) is None:
         errors.append("checked-out HEAD is not a full lowercase commit id")
+    if args.head != args.dispatch_sha:
+        errors.append("trusted checkout HEAD %s is not the dispatched testing SHA %s"
+                      % (args.head, args.dispatch_sha))
+    if args.head_branch != "testing":
+        errors.append("trusted checkout must stay on branch testing; got %r"
+                      % (args.head_branch or "detached HEAD"))
     if args.candidate:
         if re.fullmatch(r"[0-9a-f]{40}", args.candidate) is None:
             errors.append("candidate_sha is not a full lowercase commit id")
-        if args.head != args.candidate:
-            errors.append("checked-out HEAD %s is not the requested candidate %s"
-                          % (args.head, args.candidate))
-        if args.head_branch:
-            errors.append("explicit candidate checkout must be detached; HEAD is on %r"
-                          % args.head_branch)
-    else:
-        if args.head_branch != "testing":
-            errors.append("normal preparation must be on branch testing; got %r"
-                          % (args.head_branch or "detached HEAD"))
-        if args.head != args.dispatch_sha:
-            errors.append("checked-out HEAD %s is not the dispatched testing SHA %s"
-                          % (args.head, args.dispatch_sha))
+        if args.candidate_head != args.candidate:
+            errors.append("candidate worktree HEAD %r is not candidate %s"
+                          % (args.candidate_head, args.candidate))
+        if args.candidate_branch:
+            errors.append("candidate worktree must be detached; HEAD is on %r"
+                          % args.candidate_branch)
     for error in errors:
         print("FAIL: %s" % error, file=sys.stderr)
     return 1 if errors else 0

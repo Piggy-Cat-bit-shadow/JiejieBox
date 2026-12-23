@@ -92,12 +92,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - name: check out the product branch with its submodules
+      - name: check out the trusted dispatch tooling on testing with submodules
         uses: actions/checkout@v4
         with:
-          # Empty uses the event's branch ref (testing) and leaves a normal branch checkout; an
-          # explicit candidate SHA checks out detached. Preflight validates both forms together.
-          ref: ${{ inputs.candidate_sha }}
           fetch-depth: 0
           # The nested dashboard pin lives inside clients/desktop, so the freeze reads it from a
           # real checkout rather than an API call.
@@ -110,6 +107,19 @@ jobs:
           cache-dependency-path: |
             go.sum
             test/go.sum
+
+      - name: hide the read-only candidate overlay from the trusted checkout status
+        if: ${{ inputs.candidate_sha != '' }}
+        run: printf '/.e08-candidate-data/\n' >> "$GITHUB_WORKSPACE/.git/info/exclude"
+
+      - name: check out explicit candidate data for read-only inspection
+        if: ${{ inputs.candidate_sha != '' }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          path: .e08-candidate-data
+          fetch-depth: 0
+          submodules: recursive
 
       # Inputs are passed through the ENVIRONMENT and never interpolated into the shell body:
       # `${{ }}` is substituted before the shell sees it, so an input carrying shell syntax would
@@ -137,11 +147,12 @@ jobs:
 
           pinned=false
           candidate=""
+          source_root="$GITHUB_WORKSPACE"
           head="$(git rev-parse HEAD)"
           head_branch="$(git symbolic-ref --quiet --short HEAD || true)"
           python3 scripts/ci/release-prepare-plan.py check-checkout \
             --dispatch-ref "$DISPATCH_REF" --dispatch-sha "$DISPATCH_SHA" \
-            --candidate "$INPUT_CANDIDATE_SHA" --head "$head" --head-branch "$head_branch"
+            --head "$head" --head-branch "$head_branch"
           if [ -n "$INPUT_CANDIDATE_SHA" ]; then
             if [[ ! "$INPUT_CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
               echo "FAIL: candidate_sha must be a full lowercase 40-character commit id." >&2
@@ -155,13 +166,28 @@ jobs:
               echo "FAIL: could not read origin/testing to prove candidate $INPUT_CANDIDATE_SHA belongs to the maintained branch." >&2
               exit 1
             }
+            if ! git cat-file -e "$INPUT_CANDIDATE_SHA^{commit}" 2>/dev/null; then
+              echo "FAIL: candidate_sha $INPUT_CANDIDATE_SHA is not present in the maintained branch history." >&2
+              exit 1
+            fi
             if ! git merge-base --is-ancestor "$INPUT_CANDIDATE_SHA" refs/remotes/origin/testing; then
               echo "FAIL: candidate_sha $INPUT_CANDIDATE_SHA is not on origin/testing; refusing to audit an unrelated commit." >&2
               exit 1
             fi
+            # The dispatch checkout remains the only tool authority. Candidate data is a separate
+            # checkout from actions/checkout, not a second source of scripts. It is hidden from
+            # the trusted tree's clean-status check through local .git/info/exclude.
+            source_root="$GITHUB_WORKSPACE/.e08-candidate-data"
+            candidate_head="$(git -C "$source_root" rev-parse HEAD)"
+            candidate_branch="$(git -C "$source_root" symbolic-ref --quiet --short HEAD || true)"
+            python3 scripts/ci/release-prepare-plan.py check-checkout \
+              --dispatch-ref "$DISPATCH_REF" --dispatch-sha "$DISPATCH_SHA" \
+              --head "$head" --head-branch "$head_branch" \
+              --candidate "$INPUT_CANDIDATE_SHA" \
+              --candidate-head "$candidate_head" --candidate-branch "$candidate_branch"
             pinned=true
             candidate="$INPUT_CANDIDATE_SHA"
-            echo "read-only pinned candidate mode: $candidate"
+            echo "read-only pinned candidate mode: $candidate (data=$source_root; tools=$GITHUB_WORKSPACE)"
           else
             # A prepared candidate is marked in its own commit. Repeated dispatches on the branch
             # head must inspect that frozen SHA, never resolve newer dependency tips and manufacture
@@ -180,7 +206,7 @@ jobs:
             exit 1
           fi
 
-          version="$(tr -d '[:space:]' < release/JIEJIE_VERSION)"
+          version="$(tr -d '[:space:]' < "$source_root/release/JIEJIE_VERSION")"
           if [ -n "$INPUT_VERSION" ] && [ "$INPUT_VERSION" != "$version" ]; then
             echo "FAIL: release/JIEJIE_VERSION says $version, the run asked for $INPUT_VERSION." >&2
             exit 1
@@ -203,6 +229,8 @@ jobs:
             echo "PREP_CREATE_TAG=$INPUT_CREATE_TAG"
             echo "PREP_PINNED=$pinned"
             echo "PREP_CANDIDATE_SHA=$candidate"
+            echo "PREP_SOURCE_ROOT=$source_root"
+            echo "PREP_TRUSTED_ROOT=$GITHUB_WORKSPACE"
           } >> "$GITHUB_ENV"
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
           echo "candidate_sha=$candidate" >> "$GITHUB_OUTPUT"
@@ -227,43 +255,46 @@ jobs:
         run: |
           set -euo pipefail
           # This is the explicit recovery/audit path: no resolve, no apply, no local build/vet,
-          # no commit and no push. The checked-out candidate is validated against its own lock.
+          # no commit and no push. Trusted tools from the dispatch tree inspect candidate data
+          # in PREP_SOURCE_ROOT; no script or executable is taken from the candidate checkout.
           mkdir -p build
           verify_rc=0
-          python3 scripts/ci/release-freeze.py verify --lock release/source-lock.json --strict || verify_rc=$?
+          python3 "$PREP_TRUSTED_ROOT/scripts/ci/release-freeze.py" --repo "$PREP_SOURCE_ROOT" \
+            verify --lock "$PREP_SOURCE_ROOT/release/source-lock.json" --strict || verify_rc=$?
           if [ "$verify_rc" -eq 0 ]; then
-            jq -n --arg check "release-freeze.py verify --lock release/source-lock.json --strict" \
+            jq -n --arg check "trusted release-freeze.py verify --strict against PREP_SOURCE_ROOT" \
               '{decision: "passed", check: $check, problem: ""}' > build/candidate-validation.json
           else
-            jq -n --arg check "release-freeze.py verify --lock release/source-lock.json --strict" \
+            jq -n --arg check "trusted release-freeze.py verify --strict against PREP_SOURCE_ROOT" \
               --arg problem "strict candidate/source-lock verification failed (exit $verify_rc)" \
               '{decision: "failed", check: $check, problem: $problem}' > build/candidate-validation.json
           fi
           printf '%s\n' "$CANDIDATE" > build/candidate-sha
           printf '%s\n' "$CANDIDATE" > build/plan-candidate-sha
           printf 'true\n' > build/plan-pinned
-          if git rev-parse --verify --quiet "$CANDIDATE^" >/dev/null; then
-            if git cat-file -e "$CANDIDATE^:release/source-lock.json" 2>/dev/null; then
-              git show "$CANDIDATE^:release/source-lock.json" > build/source-lock-before.json
+          if git -C "$PREP_SOURCE_ROOT" rev-parse --verify --quiet "$CANDIDATE^" >/dev/null; then
+            if git -C "$PREP_SOURCE_ROOT" cat-file -e "$CANDIDATE^:release/source-lock.json" 2>/dev/null; then
+              git -C "$PREP_SOURCE_ROOT" show "$CANDIDATE^:release/source-lock.json" > build/source-lock-before.json
             else
               printf '{}\n' > build/source-lock-before.json
             fi
-            git diff-tree --no-commit-id --name-only -r "$CANDIDATE" | sort -u > build/changed-files.txt
+            git -C "$PREP_SOURCE_ROOT" diff-tree --no-commit-id --name-only -r "$CANDIDATE" | sort -u > build/changed-files.txt
           else
             printf '{}\n' > build/source-lock-before.json
             : > build/changed-files.txt
           fi
           # Pending/failed/missing are real plan states, not fatal API errors. Malformed data or
           # an unreadable GitHub answer still exits nonzero.
-          ./scripts/ci/release-artifacts.sh evidence-state \
+          "$PREP_TRUSTED_ROOT/scripts/ci/release-artifacts.sh" evidence-state \
             --repo "$GITHUB_REPOSITORY" --sha "$CANDIDATE" \
             --workflow verify.yml --workflow release-contract-verify.yml \
             --out build/evidence-state.json --allow-not-ready
           # Observation only: report later upstream tips as a note. Nothing from this resolve is
           # fed to apply/snapshot, so the pinned candidate and its pins cannot move. A divergence
           # reported by check is kept in the report and does not rewrite or invalidate this freeze.
-          if python3 scripts/ci/release-freeze.py resolve --out build/pinned-upstream-resolve.tsv; then
-            python3 scripts/ci/release-freeze.py check \
+          if python3 "$PREP_TRUSTED_ROOT/scripts/ci/release-freeze.py" --repo "$PREP_SOURCE_ROOT" \
+               resolve --out build/pinned-upstream-resolve.tsv; then
+            python3 "$PREP_TRUSTED_ROOT/scripts/ci/release-freeze.py" --repo "$PREP_SOURCE_ROOT" check \
               --resolve build/pinned-upstream-resolve.tsv \
               --json build/pinned-upstream-report.json || true
           else
@@ -667,7 +698,7 @@ jobs:
             fi
           fi
           if [ -n "$candidate" ] && [ ! -f build/evidence-state.json ]; then
-            ./scripts/ci/release-artifacts.sh evidence-state \
+            "$PREP_TRUSTED_ROOT/scripts/ci/release-artifacts.sh" evidence-state \
               --repo "$GITHUB_REPOSITORY" --sha "$candidate" \
               --workflow verify.yml --workflow release-contract-verify.yml \
               --out build/evidence-state.json --allow-not-ready
@@ -675,8 +706,8 @@ jobs:
           if [ -n "$candidate" ] && [ -f build/evidence-state.json ] && [ ! -f build/pin-coverage.json ]; then
             verify_decision="$(jq -r '.workflows[] | select(.workflow == "verify.yml") | .decision' build/evidence-state.json)"
             if [ "$verify_decision" = "passed" ]; then
-              bash scripts/ci/release-prepare-coverage.sh \
-                "$GITHUB_REPOSITORY" "$candidate" build/pin-coverage.json
+              bash "$PREP_TRUSTED_ROOT/scripts/ci/release-prepare-coverage.sh" \
+                "$GITHUB_REPOSITORY" "$candidate" build/pin-coverage.json "$PREP_SOURCE_ROOT"
             else
               jq -n --arg problem "Verify evidence is $verify_decision; strict pin coverage is not evaluated yet" \
                 '{decision: "not-evaluated", problem: $problem}' > build/pin-coverage.json
@@ -684,12 +715,13 @@ jobs:
           fi
           if [ -n "$candidate" ] && [ ! -f build/candidate-validation.json ]; then
             verify_rc=0
-            python3 scripts/ci/release-freeze.py verify --lock release/source-lock.json --strict || verify_rc=$?
+            python3 "$PREP_TRUSTED_ROOT/scripts/ci/release-freeze.py" --repo "$PREP_SOURCE_ROOT" \
+              verify --lock "$PREP_SOURCE_ROOT/release/source-lock.json" --strict || verify_rc=$?
             if [ "$verify_rc" -eq 0 ]; then
-              jq -n --arg check "release-freeze.py verify --lock release/source-lock.json --strict" \
+              jq -n --arg check "trusted release-freeze.py verify --strict against PREP_SOURCE_ROOT" \
                 '{decision: "passed", check: $check, problem: ""}' > build/candidate-validation.json
             else
-              jq -n --arg check "release-freeze.py verify --lock release/source-lock.json --strict" \
+              jq -n --arg check "trusted release-freeze.py verify --strict against PREP_SOURCE_ROOT" \
                 --arg problem "strict candidate/source-lock verification failed (exit $verify_rc)" \
                 '{decision: "failed", check: $check, problem: $problem}' > build/candidate-validation.json
             fi
@@ -706,7 +738,7 @@ jobs:
           args=(
             --version "$PREP_VERSION" --tag "$PREP_TAG" --dry-run "$PREP_DRY_RUN"
             --candidate-sha "$candidate"
-            --lock-after release/source-lock.json
+            --lock-after "$PREP_SOURCE_ROOT/release/source-lock.json"
             --flow-status "$FLOW_STATUS"
             --out build/release-prepare-plan.json
           )
@@ -718,7 +750,7 @@ jobs:
           [ ! -f build/pinned-upstream-report.json ] || args+=(--upstream-report build/pinned-upstream-report.json)
           [ ! -f build/candidate-validation.json ] || args+=(--candidate-validation build/candidate-validation.json)
           rc=0
-          python3 scripts/ci/release-prepare-plan.py "${args[@]}" || rc=$?
+          python3 "$PREP_TRUSTED_ROOT/scripts/ci/release-prepare-plan.py" "${args[@]}" || rc=$?
           if [ -f build/release-prepare-plan.json ]; then
             {
               echo "### Release preparation plan"

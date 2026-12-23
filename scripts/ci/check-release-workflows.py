@@ -1354,10 +1354,17 @@ def check_release_prepare():
                any(str(key).upper() in ("GH_TOKEN", "GITHUB_TOKEN") for key in env),
                "env keys=%s" % sorted(env))
 
-    report("release preparation: candidate_sha is a declared read-only audit input",
+    overlay = next((step for step in steps
+                    if step.get("name") == "check out explicit candidate data for read-only inspection"), {})
+    overlay_hide = next((step for step in steps
+                         if step.get("name") == "hide the read-only candidate overlay from the trusted checkout status"), {})
+    report("release preparation: trusted tools stay on testing; explicit candidate data is a separate checkout",
            "candidate_sha" in declared_inputs
-           and str((steps[0].get("with") or {}).get("ref") or "") == "${{ inputs.candidate_sha }}",
-           "declared=%s" % sorted(declared_inputs))
+           and "ref" not in (steps[0].get("with") or {})
+           and str((overlay.get("with") or {}).get("ref") or "") == "${{ inputs.candidate_sha }}"
+           and str((overlay.get("with") or {}).get("path") or "") == ".e08-candidate-data"
+           and ".e08-candidate-data" in (overlay_hide.get("run") or ""),
+           "normal branch checkout is not forced to candidate SHA")
     preflight = next((step for step in steps if step.get("id") == "mode"), {})
     preflight_run = preflight.get("run") or ""
     report("release preparation: preflight validates the pinned candidate and detects its marker",
@@ -1365,6 +1372,8 @@ def check_release_prepare():
            and "release-prepare-plan.py check-marker" in preflight_run
            and "release-prepare-plan.py check-checkout" in preflight_run
            and "--dispatch-ref" in preflight_run and "--head-branch" in preflight_run
+           and "--candidate-head" in preflight_run and "--candidate-branch" in preflight_run
+           and '.e08-candidate-data' in preflight_run
            and "merge-base --is-ancestor" in preflight_run
            and "pinned=true" in preflight_run
            and "candidate_sha=$candidate" in preflight_run,
@@ -1397,11 +1406,15 @@ def check_release_prepare():
     pinned_code = "\n".join(line for line in (pinned.get("run") or "").splitlines()
                             if not line.lstrip().startswith("#"))
     report("release preparation: pinned audit is read-only and reads the real candidate evidence",
-           "release-freeze.py verify --lock release/source-lock.json --strict" in pinned_code
+           "$PREP_TRUSTED_ROOT/scripts/ci/release-freeze.py" in pinned_code
+           and '--repo "$PREP_SOURCE_ROOT"' in pinned_code
+           and 'verify --lock "$PREP_SOURCE_ROOT/release/source-lock.json" --strict' in pinned_code
            and "evidence-state" in pinned_code and "--allow-not-ready" in pinned_code
-           and "release-freeze.py resolve --out build/pinned-upstream-resolve.tsv" in pinned_code
-           and "release-freeze.py check" in pinned_code
+           and "resolve --out build/pinned-upstream-resolve.tsv" in pinned_code
+           and 'release-freeze.py" --repo "$PREP_SOURCE_ROOT" check' in pinned_code
            and "--json build/pinned-upstream-report.json" in pinned_code
+           and "$PREP_TRUSTED_ROOT/scripts/ci/release-artifacts.sh" in pinned_code
+           and "./scripts/ci/" not in pinned_code and "python3 scripts/ci/" not in pinned_code
            and "release-freeze.py apply" not in pinned_code
            and "release-freeze.py snapshot" not in pinned_code
            and "go build" not in pinned_code and "go vet" not in pinned_code
@@ -1428,6 +1441,9 @@ def check_release_prepare():
     plan_step = next((step for step in steps
                       if step.get("name") == "write the machine-readable preparation plan and summary"), {})
     plan_code = plan_step.get("run") or ""
+    read_plan_step = next((step for step in steps
+                           if step.get("name") == "read the real candidate and its existing evidence for the plan"), {})
+    read_plan_code = read_plan_step.get("run") or ""
     plan_upload = next((step for step in steps
                         if step.get("name") == "upload the candidate evidence records"), {})
     plan_paths = str((plan_upload.get("with") or {}).get("path") or "")
@@ -1439,8 +1455,22 @@ def check_release_prepare():
            and "build/evidence-state.json" in plan_paths
            and "--upstream-report" in plan_code
            and "--candidate-validation" in plan_code and "--flow-status" in plan_code
-           and "candidate-validation.json" in plan_paths,
+           and "candidate-validation.json" in plan_paths
+           and "$PREP_TRUSTED_ROOT/scripts/ci/release-prepare-plan.py" in plan_code
+           and "$PREP_TRUSTED_ROOT/scripts/ci/release-prepare-coverage.sh" in read_plan_code
+           and '--lock-after "$PREP_SOURCE_ROOT/release/source-lock.json"' in plan_code
+           and "$PREP_TRUSTED_ROOT/scripts/ci/release-freeze.py" in read_plan_code,
            "plan includes candidate, changes, needed evidence and next")
+    coverage_text = open(os.path.join(HERE, "release-prepare-coverage.sh"), encoding="utf-8").read()
+    report("release preparation: old candidate without E08 helpers is data only under trusted tooling",
+           str((overlay.get("with") or {}).get("path") or "") == ".e08-candidate-data"
+           and str((overlay.get("with") or {}).get("ref") or "") == "${{ inputs.candidate_sha }}"
+           and "$PREP_TRUSTED_ROOT/scripts/ci/" in pinned_code
+           and "./scripts/ci/" not in pinned_code
+           and 'tool_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"' in coverage_text
+           and '"$tool_root/scripts/ci/check-pin-runs.py" --repo "$source_root"' in coverage_text
+           and '"$tool_root/scripts/ci/release-artifacts.sh"' in coverage_text,
+           "trusted dispatch tooling reads a separate old-candidate data checkout")
 
     # And the writer side of outputs: every `steps.<id>.outputs` must name a declared id, which is
     # the check check_step_output_ids performs for the four workflows it knows by name.
