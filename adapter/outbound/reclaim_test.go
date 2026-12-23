@@ -85,6 +85,45 @@ func TestReclaimEvictsTheLeastRecentlyUsedDownToTheBudget(t *testing.T) {
 	require.EqualValues(t, 10, fixture.builds.Load())
 }
 
+// TestDeferredEvictionsCountsOnlyRealObjectReleases pins the read-only yield observation used by
+// the generic idle maintenance trigger: the counter follows the object layer's own Evict result,
+// not the number of candidates inspected, requested or described by a target. A no-op sweep does
+// not move it, and its value is exactly the sum of the real evictions.
+func TestDeferredEvictionsCountsOnlyRealObjectReleases(t *testing.T) {
+	fixture := newDeferredFixture(t)
+	fixture.start(t)
+	nodes := createExpanded(t, fixture, 10)
+	require.Zero(t, fixture.manager.DeferredEvictions(), "expanding is not releasing")
+
+	fixture.manager.SetDeferredReclaimPolicy(budgetPolicy(3))
+	result := fixture.manager.ReclaimDeferredExpansions(context.Background(), ReclaimCauseExplicit)
+	require.Equal(t, 7, result.Evicted)
+	require.EqualValues(t, 7, fixture.manager.DeferredEvictions(),
+		"the counter must equal the evictions the object layer actually reported")
+
+	// Nothing is over budget now: a second sweep inspects ten nodes but evicts zero, and the
+	// cumulative release count stays put.
+	again := fixture.manager.ReclaimDeferredExpansions(context.Background(), ReclaimCauseExplicit)
+	require.Zero(t, again.Evicted)
+	require.EqualValues(t, 7, fixture.manager.DeferredEvictions())
+
+	// An in-use expansion is skipped by the object's own checks and must not be counted as a release.
+	fixture.manager.SetDeferredReclaimPolicy(budgetPolicy(0))
+	releases := make([]func(), 0, 3)
+	for _, node := range nodes[7:10] {
+		release, ok := fixture.manager.AcquireOutbound(node)
+		require.True(t, ok)
+		releases = append(releases, release)
+	}
+	result = fixture.manager.ReclaimDeferredExpansions(context.Background(), ReclaimCauseExplicit)
+	require.Zero(t, result.Evicted, "all remaining expansions are leased and must be skipped")
+	require.Equal(t, 3, result.InUse)
+	require.EqualValues(t, 7, fixture.manager.DeferredEvictions())
+	for _, release := range releases {
+		release()
+	}
+}
+
 // TestReclaimNeverEvictsAnInUseExpansion is the rule that makes the policy safe: a manager lease, a
 // dial in flight or an open connection makes a node ineligible, and the budget simply cannot be met by
 // that node - it is not forced.

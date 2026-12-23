@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -234,6 +235,11 @@ func TestRealBoxAutomaticIdleMaintenanceReleasesIdleExpansionWithActiveSibling(t
 			idle.ExpansionObservation().State == outbound.LazyStateNeverBuilt
 	}, 5*time.Second, 2*time.Millisecond,
 		"the automatic pass must reach the real LazyOutbound owner and really retire the idle expansion")
+	require.Eventually(t, func() bool {
+		stats := instance.IdleMaintenanceStats()
+		return stats.LowYieldStreak == 0 && stats.DeferredEvictionsSeen >= 1
+	}, 5*time.Second, 2*time.Millisecond,
+		"the real deferred eviction must be observed as a provable yield and clear low-yield suppression")
 
 	idleEchoRoundTrip(t, active, "active-sibling-after")
 	require.Equal(t, resetBefore, resetCounter.NetworkResetGeneration(),
@@ -428,4 +434,131 @@ func TestRealBoxAutomaticIdleMaintenanceTrimsExpiredDNSCacheOnly(t *testing.T) {
 	lookup()
 	require.EqualValues(t, 2, aQueries.Load(),
 		"after the automatic expiry trim the next lookup must reach the server again")
+}
+
+// A zero-yield walk must not be re-armed by every new inbound flow. This is the independent
+// counterexample the X01 review asked for: with only the direct outbound (no deferred expansion,
+// empty DNS cache) each attempt is provably fruitless. New flows inside the cooldown are consumed
+// without a walk; waiting out the cooldown with no new flow does not produce a delayed retry; one
+// fresh flow after the cooldown tries once more and doubles the next cooldown. The first flow's
+// normal low-activity trigger still happens before any suppression exists.
+func TestRealBoxIdleMaintenanceLowYieldCooldownDoesNotRearmPerFlow(t *testing.T) {
+	echo := startIdleEchoServer(t)
+	socksPort := int(freeTCPPorts(t, 1)[0])
+	instance := newIdleMaintenanceTestBox(t, socksPort)
+	instance.SetIdleMaintenanceIntervalForTest(50 * time.Millisecond)
+	require.NoError(t, instance.Start())
+	require.True(t, instance.IdleMaintenanceStats().Installed)
+
+	sendFlow := func() {
+		conn := idleDialSOCKS5(t, fmt.Sprintf("127.0.0.1:%d", socksPort), echo.address)
+		idleEchoRoundTrip(t, conn, "low-yield-flow")
+		require.NoError(t, conn.Close())
+	}
+	waitForLowYield := func(streak uint64) {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			stats := instance.IdleMaintenanceStats()
+			return stats.Attempts >= streak && stats.LowYieldStreak >= streak
+		}, 5*time.Second, 2*time.Millisecond,
+			"the zero-yield attempt %d did not happen before the next phase", streak)
+	}
+
+	// First low-activity flow: the ordinary attempt is allowed and proves zero yield (no lazy
+	// expansion exists, no DNS entry is expired).
+	sendFlow()
+	waitForLowYield(1)
+	stats := instance.IdleMaintenanceStats()
+	require.EqualValues(t, 1, stats.Attempts)
+	require.EqualValues(t, 0, stats.CacheEntriesTrimmed)
+	require.EqualValues(t, 1, stats.LowYieldStreak)
+
+	// Many new flows inside the cooldown: each is NEW evidence but the walk was just proven
+	// fruitless, so none may start a sweep. The ticks are counted as suppressed, not as attempts.
+	for range 5 {
+		sendFlow()
+	}
+	require.Eventually(t, func() bool {
+		return instance.IdleMaintenanceStats().SuppressedTicks >= 1
+	}, 5*time.Second, 2*time.Millisecond,
+		"new flows inside the low-yield cooldown must be observed and suppressed")
+	require.EqualValues(t, 1, instance.IdleMaintenanceStats().Attempts,
+		"new flows inside the low-yield cooldown must not re-arm the scan")
+
+	// Evidence inside the cooldown was consumed: expiry alone must not produce a delayed retry.
+	time.Sleep(700 * time.Millisecond) // interval*10 = 500 ms for the first zero-yield attempt
+	require.EqualValues(t, 1, instance.IdleMaintenanceStats().Attempts,
+		"a suppressed flow must not remain pending and fire when the cooldown expires")
+
+	// A fresh flow after the cooldown is allowed exactly one new attempt, whose continuation
+	// doubles the suppression (50 ms * 20 = 1 s) because it is zero-yield again.
+	sendFlow()
+	waitForLowYield(2)
+	require.EqualValues(t, 2, instance.IdleMaintenanceStats().Attempts)
+	suppressedBeforeSecond := instance.IdleMaintenanceStats().SuppressedTicks
+	for range 5 {
+		sendFlow()
+	}
+	require.Eventually(t, func() bool {
+		return instance.IdleMaintenanceStats().SuppressedTicks > suppressedBeforeSecond
+	}, 5*time.Second, 2*time.Millisecond)
+	require.EqualValues(t, 2, instance.IdleMaintenanceStats().Attempts)
+	time.Sleep(1200 * time.Millisecond) // interval*20 = 1 s
+	require.EqualValues(t, 2, instance.IdleMaintenanceStats().Attempts,
+		"the doubled cooldown must also consume flows without any delayed re-arm")
+
+	sendFlow()
+	waitForLowYield(3)
+	require.EqualValues(t, 3, instance.IdleMaintenanceStats().Attempts)
+}
+
+// This is the real production cadence check, opt-in because it waits two real one-minute ticks.
+// Run with SING_BOX_IDLE_MAINTENANCE_WALLCLOCK=1 go test -run TestRealBoxIdleMaintenanceDefaultIntervalWallClock -v .
+// It uses no test interval override: the first attempt must follow the real 60s timer after a flow;
+// the next tick (another real ~60s later) must observe new flows and suppress them because the
+// first attempt was zero-yield. It is host wall-clock evidence, not a device measurement.
+func TestRealBoxIdleMaintenanceDefaultIntervalWallClock(t *testing.T) {
+	if os.Getenv("SING_BOX_IDLE_MAINTENANCE_WALLCLOCK") != "1" {
+		t.Skip("set SING_BOX_IDLE_MAINTENANCE_WALLCLOCK=1 to wait two real 60s timer ticks")
+	}
+	echo := startIdleEchoServer(t)
+	socksPort := int(freeTCPPorts(t, 1)[0])
+	instance := newIdleMaintenanceTestBox(t, socksPort)
+	require.NoError(t, instance.Start())
+	require.True(t, instance.IdleMaintenanceStats().Installed)
+	started := time.Now()
+	sendFlow := func() {
+		conn := idleDialSOCKS5(t, fmt.Sprintf("127.0.0.1:%d", socksPort), echo.address)
+		idleEchoRoundTrip(t, conn, "default-interval-wallclock")
+		require.NoError(t, conn.Close())
+	}
+	sendFlow()
+	require.Eventually(t, func() bool {
+		return instance.IdleMaintenanceStats().Attempts >= 1
+	}, 80*time.Second, 50*time.Millisecond, "the real default 60s timer did not produce the first attempt")
+	firstElapsed := time.Since(started)
+	require.GreaterOrEqual(t, firstElapsed, 55*time.Second)
+	require.Less(t, firstElapsed, 80*time.Second)
+	require.Eventually(t, func() bool {
+		return instance.IdleMaintenanceStats().LowYieldStreak >= 1
+	}, time.Second, 5*time.Millisecond)
+	t.Logf("default interval wall-clock: first automatic attempt after %s, attempts=1, zero-yield suppression armed",
+		firstElapsed.Round(time.Millisecond))
+
+	secondStarted := time.Now()
+	for range 3 {
+		sendFlow()
+	}
+	require.Eventually(t, func() bool {
+		return instance.IdleMaintenanceStats().SuppressedTicks >= 1
+	}, 80*time.Second, 50*time.Millisecond,
+		"the next real 60s tick did not observe and suppress the new flows inside the cooldown")
+	secondElapsed := time.Since(secondStarted)
+	require.GreaterOrEqual(t, secondElapsed, 50*time.Second)
+	stats := instance.IdleMaintenanceStats()
+	require.EqualValues(t, 1, stats.Attempts,
+		"new flows observed by the default 60s timer inside the zero-yield cooldown must not re-arm")
+	require.GreaterOrEqual(t, stats.SuppressedTicks, uint64(1))
+	t.Logf("default interval wall-clock: next tick after %s saw new flows, did not sweep; attempts=1 suppressedTicks=%d lowYieldStreak=%d",
+		secondElapsed.Round(time.Millisecond), stats.SuppressedTicks, stats.LowYieldStreak)
 }

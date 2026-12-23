@@ -2,6 +2,7 @@ package box
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -30,5 +31,25 @@ func TestIdleMaintenanceEligibilityMatrix(t *testing.T) {
 			require.Equal(t, testCase.want,
 				idleMaintenanceEligible(testCase.isIos, testCase.isAndroid, testCase.hasExistingOwn))
 		})
+	}
+}
+
+// The production interval is one minute. The no-yield suppression grows 10x, 20x, 40x and then
+// caps at 60x, so a Box whose recent walks released nothing is checked at most once per hour on
+// new evidence rather than once per new inbound flow. This is a pure scheduling calculation, not
+// a claim about device memory or a measured cost.
+func TestIdleMaintenanceLowYieldCooldownSchedule(t *testing.T) {
+	maintenance := &idleMaintenance{interval: time.Minute}
+	expected := []time.Duration{
+		10 * time.Minute,
+		20 * time.Minute,
+		40 * time.Minute,
+		60 * time.Minute,
+		60 * time.Minute,
+		60 * time.Minute,
+	}
+	for index, want := range expected {
+		require.Equal(t, want, maintenance.lowYieldCooldown(uint64(index+1)),
+			"zero-yield attempt %d", index+1)
 	}
 }

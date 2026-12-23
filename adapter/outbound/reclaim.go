@@ -356,6 +356,11 @@ type deferredReclaimState struct {
 	// construction (one increment per publish, one decrement per release), so the demand trigger fires
 	// as soon as the live count passes the budget AND falls silent as soon as it drops back under it.
 	pending atomic.Int64
+	// evictedTotal is the cumulative number of EXPANSION OBJECTS whose Evict returned true in a
+	// manager sweep. It is an object count reported by the creator of the policy (not an estimate
+	// of bytes, pages or footprint) and exists so a caller can tell a real release from a sweep
+	// that found nothing to do. Read through DeferredEvictions.
+	evictedTotal atomic.Uint64
 }
 
 // SetDeferredReclaimPolicy replaces the budget. It does not sweep by itself: a policy change takes
@@ -480,6 +485,22 @@ func (m *Manager) DeferredExpansionCount() int {
 		}
 	}
 	return expanded
+}
+
+// DeferredEvictions returns the cumulative number of expansion objects that a manager sweep
+// actually evicted: each increment is a candidate.object.Evict() that returned true after the
+// object's own lock, lease and activity checks. It is a real OBJECT RELEASE count owned by the
+// policy, not an estimate of bytes, pages or footprint, and it is read-only.
+//
+// The counter is process-lifetime monotonic for this manager. A caller that wants to know whether
+// one of its actions released something records the value before the action and compares later;
+// a later sweep (for example the asynchronous deferred sweep a completed idle walk requests) is
+// included because the eviction is a real release regardless of who requested the sweep.
+func (m *Manager) DeferredEvictions() uint64 {
+	if m == nil {
+		return 0
+	}
+	return m.deferredReclaim.evictedTotal.Load()
 }
 
 // NoteExpansionPublished is called by a deferred object after it publishes an expansion. It is on the
@@ -820,5 +841,8 @@ func (m *Manager) ReclaimDeferredExpansions(ctx context.Context, cause ReclaimCa
 	// release reports (LazyOutbound does, on the ready path of Close and on a successful Evict), and
 	// its failure mode if one is ever missed is an extra sweep that finds nothing - not a stale count
 	// nobody re-checks.
+	if result.Evicted > 0 {
+		m.deferredReclaim.evictedTotal.Add(uint64(result.Evicted))
+	}
 	return result
 }
