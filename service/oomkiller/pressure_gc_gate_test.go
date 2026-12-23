@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sagernet/sing-box/common/resourceguard"
 	"github.com/stretchr/testify/require"
 )
 
@@ -436,12 +437,6 @@ func TestPressureGCGateStartsFreshForNextTimerGeneration(t *testing.T) {
 	require.Equal(t, beforeNotify+1, forced.Load(), "the first emergency pressure callback of a new generation must force its GC")
 }
 
-func pressureGCNumbersOnly(t *testing.T, timer *adaptiveTimer) uint8 {
-	t.Helper()
-	strikes, _, _ := pressureGCNumbers(timer)
-	return strikes
-}
-
 func pressureGCMissingRetryNumbers(timer *adaptiveTimer) (used uint8, pending bool) {
 	timer.access.Lock()
 	defer timer.access.Unlock()
@@ -551,4 +546,160 @@ func TestReclaimReportSeparatesTriggerFromForcedExecution(t *testing.T) {
 		require.Equal(t, "quiet", record.GCTrigger)
 		require.Equal(t, "forced", record.GCMode)
 	})
+}
+
+// newAuthorityPressureGCProbe creates the real Service + BudgetAuthority + reclaim executor used
+// by round 5. The measured footprint stays 33 MiB (NetworkExtension Armed/Warning), no runtime
+// pages are reclaimable, and the freeOSMemory stub counts forced calls without moving the sample.
+func newAuthorityPressureGCProbe(t *testing.T) (*Service, *adaptiveTimer, *atomic.Int32) {
+	t.Helper()
+	service, timer := newAuthorityPollService(t)
+	t.Cleanup(service.stopTimer)
+	const usage = 33 * 1024 * 1024
+	timer.sampleFunc = func() memorySample { return idleSample(33) }
+	timer.readUsage = func() uint64 { return usage }
+	timer.runtimeReclaimable = func() uint64 { return 0 }
+	var forced atomic.Int32
+	timer.freeOSMemory = func() { forced.Add(1) }
+	timer.poll()
+	pressureGCWaitIdle(t, timer)
+	return service, timer, &forced
+}
+
+// TestPressureGCGateStableArmedAuthorityNotificationsDoNotRearmTheirOwnGC is the round-5 probe:
+// with the real Service + BudgetAuthority + executor at a fixed 33 MiB/zero reclaimable pages,
+// each notifyPressure raises the admission band to Critical and the next unchanged 33 MiB poll
+// lowers it to Warning (Armed). Those admission transitions are not new GC evidence and must not
+// clear the pressure-only no-yield ledger: four notifications force one emergency GC.
+func TestPressureGCGateStableArmedAuthorityNotificationsDoNotRearmTheirOwnGC(t *testing.T) {
+	service, timer, forced := newAuthorityPressureGCProbe(t)
+	require.Equal(t, pressureStateArmed, readTimerPressureState(timer))
+	require.Equal(t, resourceguard.LevelArmed, service.authority.Snapshot().Level)
+
+	for index := 0; index < 4; index++ {
+		timer.notifyPressure()
+		pressureGCWaitIdle(t, timer)
+		require.Equal(t, pressureStateTriggered, readTimerPressureState(timer))
+		require.Equal(t, resourceguard.LevelCritical, service.authority.Snapshot().Level,
+			"the admission band must still rise to Critical for the notification")
+		strikes, _, _ := pressureGCNumbers(timer)
+		require.EqualValues(t, 1, strikes, "the notification must leave the no-yield ledger set")
+
+		timer.poll()
+		pressureGCWaitIdle(t, timer)
+		require.Equal(t, pressureStateArmed, readTimerPressureState(timer))
+		require.Equal(t, resourceguard.LevelArmed, service.authority.Snapshot().Level,
+			"the unchanged 33 MiB sample must still recover the Warning admission band")
+		strikes, _, _ = pressureGCNumbers(timer)
+		require.EqualValues(t, 1, strikes, "the Warning admission band must not clear the no-yield ledger")
+	}
+	require.EqualValues(t, 1, forced.Load(),
+		"33 MiB unchanged with Critical/Warning toggling must make one emergency GC, not four")
+}
+
+// TestPressureGCGateAuthorityMeaningfulUsageRiseReopens: retaining the ledger across admission
+// toggles must not permanently disable pressure GC. A meaningful measured footprint rise while
+// the authority is on the same Warning band clears the gate and allows the next notification.
+func TestPressureGCGateAuthorityMeaningfulUsageRiseReopens(t *testing.T) {
+	service, timer, forced := newAuthorityPressureGCProbe(t)
+	require.Equal(t, resourceguard.LevelArmed, service.authority.Snapshot().Level)
+	timer.notifyPressure()
+	pressureGCWaitIdle(t, timer)
+	require.EqualValues(t, 1, forced.Load())
+	timer.poll()
+	pressureGCWaitIdle(t, timer)
+	require.Equal(t, pressureStateArmed, readTimerPressureState(timer))
+	require.EqualValues(t, 1, pressureGCNumbersOnly(t, timer))
+
+	const worsened = 39 * 1024 * 1024
+	timer.sampleFunc = func() memorySample { return idleSample(39) }
+	timer.readUsage = func() uint64 { return worsened }
+	timer.poll()
+	pressureGCWaitIdle(t, timer)
+	require.Equal(t, pressureStateArmed, readTimerPressureState(timer),
+		"39 MiB stays on the Warning band, so this is a usage-only rise")
+	require.Zero(t, pressureGCNumbersOnly(t, timer), "a meaningful usage rise clears the no-yield ledger")
+	before := forced.Load()
+	timer.notifyPressure()
+	pressureGCWaitIdle(t, timer)
+	require.Equal(t, before+1, forced.Load(), "the meaningful usage rise must restore the next emergency GC")
+}
+
+// TestPressureGCGateAuthorityObservedStateRiseReopens: the pre-publication-band comparison must
+// still clear the ledger on a genuinely measured rise into Triggered (the threshold-crossing
+// 45 MiB poll here), unlike the Warning/Critical admission toggle at the unchanged 33 MiB.
+func TestPressureGCGateAuthorityObservedStateRiseReopens(t *testing.T) {
+	service, timer, forced := newAuthorityPressureGCProbe(t)
+	timer.notifyPressure()
+	pressureGCWaitIdle(t, timer)
+	require.EqualValues(t, 1, forced.Load())
+	timer.poll()
+	pressureGCWaitIdle(t, timer)
+	require.Equal(t, pressureStateArmed, readTimerPressureState(timer))
+	require.EqualValues(t, 1, pressureGCNumbersOnly(t, timer))
+
+	const high = 45 * 1024 * 1024
+	timer.sampleFunc = func() memorySample { return idleSample(45) }
+	timer.readUsage = func() uint64 { return high }
+	timer.poll()
+	pressureGCWaitIdle(t, timer)
+	require.Equal(t, pressureStateTriggered, readTimerPressureState(timer))
+	require.Equal(t, resourceguard.LevelCritical, service.authority.Snapshot().Level)
+	require.Zero(t, pressureGCNumbersOnly(t, timer), "a genuinely measured state rise clears the no-yield ledger")
+	before := forced.Load()
+	timer.notifyPressure()
+	pressureGCWaitIdle(t, timer)
+	require.Equal(t, before+1, forced.Load(), "the genuinely measured state rise restores the next pressure GC")
+}
+
+// TestPressureGCGateAuthorityNewReclaimablePagesReopen: on the same real authority path, the
+// 0 -> 512 KiB benefit-floor runtime-reclaimable reading is genuine new evidence and reopens the
+// suppressed gate without relying on a state/usage change.
+func TestPressureGCGateAuthorityNewReclaimablePagesReopen(t *testing.T) {
+	service, timer, forced := newAuthorityPressureGCProbe(t)
+	require.Equal(t, resourceguard.LevelArmed, service.authority.Snapshot().Level)
+	timer.notifyPressure()
+	pressureGCWaitIdle(t, timer)
+	require.EqualValues(t, 1, forced.Load())
+	timer.poll()
+	pressureGCWaitIdle(t, timer)
+	require.Equal(t, pressureStateArmed, readTimerPressureState(timer))
+	require.EqualValues(t, 1, pressureGCNumbersOnly(t, timer))
+
+	timer.runtimeReclaimable = func() uint64 { return defaultIdleBenefitFloor }
+	before := forced.Load()
+	timer.notifyPressure()
+	pressureGCWaitIdle(t, timer)
+	require.Equal(t, before+1, forced.Load(),
+		"new reclaimed-page evidence at the 512 KiB floor must still allow the next pressure GC")
+	require.EqualValues(t, defaultIdleBenefitFloor, pressureGCRuntimeConsumed(timer))
+}
+
+// TestPressureGCGateAuthoritySustainedMissingMeasurementsAreBounded: on the same authority path,
+// an unavailable sample keeps the last-safe Triggered admission band even though the gate's
+// pre-publication measured band is Armed. That is not a real state transition. Missing evidence
+// must only use its one bounded retry and must not clear the ledger every poll.
+func TestPressureGCGateAuthoritySustainedMissingMeasurementsAreBounded(t *testing.T) {
+	_, timer, forced := newAuthorityPressureGCProbe(t)
+	baseline := forced.Load()
+	timer.sampleFunc = func() memorySample { return memorySample{footprintUnavailable: true} }
+	timer.readUsage = func() uint64 { return 0 }
+	for index := 0; index < 4; index++ {
+		timer.poll()
+		pressureGCWaitIdle(t, timer)
+		timer.notifyPressure()
+		pressureGCWaitIdle(t, timer)
+	}
+	require.EqualValues(t, 1, forced.Load()-baseline,
+		"sustained missing samples on the authority path must not force four GCs")
+	require.EqualValues(t, 1, pressureGCNumbersOnly(t, timer))
+	used, pending := pressureGCMissingRetryNumbers(timer)
+	require.EqualValues(t, 1, used, "the one missing-evidence retry budget is consumed")
+	require.False(t, pending)
+}
+
+func pressureGCNumbersOnly(t *testing.T, timer *adaptiveTimer) uint8 {
+	t.Helper()
+	strikes, _, _ := pressureGCNumbers(timer)
+	return strikes
 }

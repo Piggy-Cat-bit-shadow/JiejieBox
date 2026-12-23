@@ -760,14 +760,21 @@ type adaptiveTimer struct {
 	// Pressure-forced GC no-yield gate. A forced Go collection is the emergency response only
 	// until its measured footprint outcome says it had nothing to do (less than the ordinary
 	// idle benefit floor). At that point consecutive retries in the same unchanged high-pressure
-	// episode are bounded by pressureGCMaxNoYield. The gate is re-evaluated when the pressure
-	// state changes, a later valid footprint is a MEANINGFUL rise above this watermark (the same
-	// 10% / 16-byte rise rule as the rest of the timer, not arbitrary jitter), a missing sample
-	// gets its one bounded retry, a real collection runs for another obligation, or a later
-	// pressure GC actually pays. Missing evidence never clears the strike ledger. These are
+	// episode are bounded by pressureGCMaxNoYield. The gate is re-evaluated when a poll observes
+	// a genuinely different pressure band than the band recorded before the pressure publication
+	// (pressureGCLevel), a later valid footprint is a MEANINGFUL rise above this watermark (the
+	// same 10% / 16-byte rise rule as the rest of the timer, not arbitrary jitter), a missing
+	// sample gets its one bounded retry, a real collection runs for another obligation, or a
+	// later pressure GC actually pays. Missing evidence never clears the strike ledger. These are
 	// transient timer fields, not timerState: a new generation starts its own zero-valued gate
 	// and reload never carries a stale suppression.
-	pressureGCNoYield             uint8
+	pressureGCNoYield uint8
+	// pressureGCLevel is the observed pressure band BEFORE the pressure publication that raised
+	// the admission band to Critical. publishReclaimCriticalPressure writes Critical into t.state
+	// for admission, but the next poll of the same 33 MiB sample legitimately returns Warning
+	// (Armed). Comparing against this pre-publication measured band keeps that admission
+	// Warning/Critical toggle from being mistaken for new physical evidence and clearing the
+	// no-yield ledger; a real observed state change still differs from it.
 	pressureGCLevel               pressureState
 	pressureGCWatermark           uint64
 	pressureGCMissingRetryUsed    uint8
@@ -2934,6 +2941,10 @@ type pressureGCGate struct {
 	missingRetryUsed uint8
 	missingPending   bool
 	runtimeConsumed  uint64
+	// stateAtEntry is the timer's observed state before this pressure action publishes
+	// Critical. The outcome records it as the gate level so the admission band toggle from the
+	// publication does not clear the no-yield ledger on the next unchanged sample.
+	stateAtEntry pressureState
 }
 
 func (t *adaptiveTimer) pressureGCGateSnapshot() pressureGCGate {
@@ -2946,6 +2957,7 @@ func (t *adaptiveTimer) pressureGCGateSnapshot() pressureGCGate {
 		missingRetryUsed: t.pressureGCMissingRetryUsed,
 		missingPending:   t.pressureGCMissingRetryPending,
 		runtimeConsumed:  t.pressureGCRuntimeConsumed,
+		stateAtEntry:     t.state,
 	}
 }
 
@@ -2976,12 +2988,16 @@ func (t *adaptiveTimer) runtimeReclaimableNow() uint64 {
 // floor too). Small drift accumulates against the old consumed baseline; it is not consumed or
 // reset until it reaches the floor. The same absolute reading staying high after a zero-gain GC
 // is not new evidence. The return value also carries the runtime reading so the pressure path can
-// charge it to pressureGCRuntimeConsumed after the outcome. Everything else that can reopen the
+// charge it to pressureGCRuntimeConsumed after the outcome. The limited check deliberately
+// ignores live t.state: an authority pressure publication writes Critical into t.state for
+// admission while the next poll of the unchanged sample can return Warning (Armed); the no-yield
+// ledger belongs to the recorded pre-publication measured band, not to that admission toggle.
+// Everything else that can reopen the
 // gate is recorded in notePressureGCObservationLocked / the explicit GC paths.
 func (t *adaptiveTimer) shouldForcePressureGC() (collect bool, runtimeReclaimable uint64) {
 	runtimeReclaimable = t.runtimeReclaimableNow()
 	t.access.Lock()
-	limited := t.pressureGCNoYield >= pressureGCMaxNoYield && t.state == t.pressureGCLevel
+	limited := t.pressureGCNoYield >= pressureGCMaxNoYield
 	consumed := t.pressureGCRuntimeConsumed
 	if limited && t.pressureGCMissingRetryPending {
 		t.pressureGCMissingRetryPending = false
@@ -3000,10 +3016,13 @@ func (t *adaptiveTimer) shouldForcePressureGC() (collect bool, runtimeReclaimabl
 }
 
 // notePressureGCObservationLocked re-opens a suppressed pressure-GC gate on new evidence from a
-// poll: leaving the level (down or up), or a MEANINGFUL valid footprint rise above the no-yield
-// watermark (hasMeaningfulRise: at least 10% / the 16-byte floor). One byte of drift is noise and
-// does not reopen it. A missing footprint grants at most one bounded retry; it never clears the
-// strike ledger, so repeated missing samples cannot reset the gate. It runs under t.access.
+// poll: a genuinely different observed band from the pre-publication pressureGCLevel (down or
+// up), or a MEANINGFUL valid footprint rise above the no-yield watermark (hasMeaningfulRise: at
+// least 10% / the 16-byte floor). The admission band itself toggling Critical (notifyPressure)
+// and Warning (next unchanged poll) restores the recorded pre-publication level and does not
+// clear it. One byte of drift is noise and does not reopen it. A missing footprint grants at most
+// one bounded retry; it never clears the strike ledger, so repeated missing samples cannot reset
+// the gate. It runs under t.access.
 func (t *adaptiveTimer) notePressureGCObservationLocked(sample memorySample) {
 	if !sample.footprintUnavailable {
 		// Remember the last valid measurement so a missing-outcome gate still has a meaningful
@@ -3013,14 +3032,19 @@ func (t *adaptiveTimer) notePressureGCObservationLocked(sample memorySample) {
 	if t.pressureGCNoYield == 0 {
 		return
 	}
-	if t.state != t.pressureGCLevel {
-		t.clearPressureGCGateLocked()
-		return
-	}
 	if sample.footprintUnavailable {
+		// An unavailable sample keeps the last-safe Triggered admission band, which can be
+		// higher than the pre-publication measured band recorded in pressureGCLevel. It is not
+		// evidence of a real state transition: handle only the bounded missing retry, never the
+		// state-change clear below. Otherwise sustained missing samples in authority mode could
+		// clear the ledger every poll again.
 		if t.pressureGCMissingRetryUsed < pressureGCMaxMissingRetry && !t.pressureGCMissingRetryPending {
 			t.pressureGCMissingRetryPending = true
 		}
+		return
+	}
+	if t.state != t.pressureGCLevel {
+		t.clearPressureGCGateLocked()
 		return
 	}
 	if (t.policyMode == policyModeMemoryLimit || t.policyMode == policyModeNetworkExtension) &&
@@ -3058,7 +3082,7 @@ func (t *adaptiveTimer) notePressureReclaimOutcome(prior pressureGCGate, runtime
 		if t.pressureGCNoYield < pressureGCMaxNoYield {
 			t.pressureGCNoYield++
 		}
-		t.pressureGCLevel = t.state
+		t.pressureGCLevel = prior.stateAtEntry
 		if t.pressureGCWatermark == 0 {
 			t.pressureGCWatermark = max(before.bytes, after.bytes)
 		}
@@ -3078,7 +3102,7 @@ func (t *adaptiveTimer) notePressureReclaimOutcome(prior pressureGCGate, runtime
 		t.pressureGCNoYield++
 	}
 	if t.pressureGCNoYield >= pressureGCMaxNoYield {
-		t.pressureGCLevel = t.state
+		t.pressureGCLevel = prior.stateAtEntry
 		t.pressureGCWatermark = max(before.bytes, after.bytes)
 	}
 	t.pressureGCMissingRetryPending = false
