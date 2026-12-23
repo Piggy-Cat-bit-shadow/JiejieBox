@@ -849,11 +849,26 @@ def main():
               (partial["status"], partial.get("client"), partial.get("root")))
         resumed = run_bind(fx, arm2, x86_2, write=True)
         root_resumed, client_resumed = heads(fx)
+        # A same-second retry on a fast runner can recreate byte-for-byte the identical B commit
+        # object (same parent, tree, message and timestamp). Commit identity is content-addressed:
+        # that is a valid resume result, not a new commit. Assert the state and the parent/tree,
+        # never a forced SHA difference.
+        resumed_parent = git(fx.root, "rev-parse", root_resumed + "^").strip()
+        previous_parent = git(fx.root, "rev-parse", root_v2 + "^").strip()
+        resumed_tree = git(fx.root, "rev-parse", root_resumed + "^{tree}").strip()
+        previous_tree = git(fx.root, "rev-parse", root_v2 + "^{tree}").strip()
+        if root_resumed == root_v2:
+            print("NOTE  same-second resume recreated the identical B commit %s (valid "
+                  "content-addressed retry)" % root_resumed)
         check("resume after C completes B without a second client commit",
               resumed["status"] == "bound" and client_resumed == client_v2
               and resumed["client"]["wrote"] is False and resumed["root"]["wrote"] is True
-              and root_resumed != root_v2,
-              resumed.get("problems"))
+              and resumed["client"]["commit"] == client_v2
+              and resumed["root"]["commit"] == root_resumed
+              and resumed_parent == previous_parent and resumed_tree == previous_tree
+              and resumed["verify"]["failures"] == []
+              and resumed["preflight"]["status"] == "bound",
+              (resumed.get("problems"), root_resumed, root_v2))
         check("resumed binding revalidates strictly",
               resumed["verify"]["failures"] == [] and resumed["preflight"]["status"] == "bound")
         # ---------------------------------------------------------------------------------
