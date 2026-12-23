@@ -2,7 +2,7 @@
 
 本页是当前发布操作入口。事故复盘和历史日期证据在 [Release 调查稿](RELEASE-PLAYBOOK.md)；TestFlight 的专门入口在 [正式/候选 GitHub TF 指引](TESTFLIGHT-GITHUB.md)，本机回退在 [TF 构建指引](TESTFLIGHT-MAC.md)。
 
-> **流程状态（2026-12-24，E10 待审候选）。** 本页按 E10 的 workflow/脚本描述：发布正文取自候选 `CHANGELOG.md` 的版本节、在第一次 tag/draft 写入前校验并由共享 publisher 写后读回；正常发布与 tagged recovery 共用同一个 draft-first publisher；tagged recovery 需要由同一 `release-approval` Environment 发出的新 recovery 批准（绑定 tag、剥离 SHA、锁与 `bundle_sha256`）；recovery 的 plan 固定 run attempt 与 artifact ID/摘要。其他工作包按已集成候选的实际 workflow/脚本核对；候选一旦改变，按实际入口重新核对。
+> **流程状态（2026-12-24，E04–E11 本地集成候选，待源码签收）。** 本页按最终本地候选的 workflow/脚本描述：正文取自候选 `CHANGELOG.md`（当前 0.1.68 缺节，是发布阻断）；正常发布与 tagged recovery 共用 draft-first publisher 并要求各自批准；Android 有确定性 bind 与真实 run 的 selector proof；TestFlight 非 verify 路径有受保护审批、实时证据和逐平台回执。E08–E11 部分复用/恢复边界仍以本文“当前实现/真实缺口”为准。候选尚未推送/上线，也没有发布授权；实际执行仍须核对合入后的入口。
 
 ## 0. 范围与授权
 
@@ -16,7 +16,7 @@
 
 普通发布只做下面一条路径；详细校验和故障检查在[附录](#附录-a-当前候选检查与读回)。
 
-1. **一次定稿版本与面向读者的说明。** 需要时更新 `release/JIEJIE_VERSION`，按根 `CHANGELOG.md` 的既有排版定稿本版说明并提交到 `testing`。**新候选正文的唯一来源是候选树中该版本的 `## [vX.Y.Z](...)` 节**：`scripts/ci/release-notes.py` 在 `kernel-release` 的 freeze、`release.yml` 下载前和共享 publisher 每次写入前提取该节（去掉版本标题行）并要求恰好一节、正文非空；缺节、0 字节、纯空白或版本不对都在第一次 tag/draft/公开写入前阻断，dry run 也会显示这一阻断。`.github/RELEASE_NOTES.md` 不再被发布路径读取，也不要改旧文件来绕开审核。**当前 0.1.68 就是这样的发布阻断：`CHANGELOG.md` 还没有 v0.1.68 节**；补写该节会产生新的候选 SHA，必须重新取得同候选的证据与批准。唯一的历史例外是 tag 树尚无自身版本节的历史 tag（当前登记 `v0.1.67`）：只有 tagged recovery 在 `--recovery` 下且经 recovery 批准时，才可用 `scripts/ci/historical-release-notes/` 中 manifest 绑定（版本、tag、剥离 SHA、`body_sha256`、公开来源）的正文；新候选永远不接受该 fallback，未知 tag、错 SHA 或摘要不符都拒绝。
+1. **一次定稿版本与面向读者的说明。** 需要时更新 `release/JIEJIE_VERSION`，按根 `CHANGELOG.md` 的既有排版定稿本版说明并提交到 `testing`。**新候选正文的唯一来源是候选树中该版本的 `## [vX.Y.Z](...)` 节**：`scripts/ci/release-notes.py` 在 `kernel-release` 的 freeze、`release.yml` 下载前和共享 publisher 每次写入前提取该节（去掉版本标题行）并要求恰好一节、正文非空；缺节、0 字节、纯空白或版本不对都在第一次 tag/draft/公开写入前阻断，dry run 也会显示这一阻断。`.github/RELEASE_NOTES.md` 不再被发布路径读取，也不要改旧文件来绕开审核。**当前 0.1.68 就是这样的发布阻断：`CHANGELOG.md` 还没有 v0.1.68 节**；补写该节会产生新的候选 SHA，必须重新取得同候选的证据与批准。唯一的历史例外是 tag 树尚无自身版本节的历史 tag（当前登记 `v0.1.67`）：只有 tagged recovery 在 `--recovery` 下且经 recovery 批准时，才可用 `scripts/ci/historical-release-notes/` 中 manifest 绑定（版本、tag、剥离 SHA、`body_sha256`、公开来源）的正文；新候选永远不接受该 fallback，未知 tag、错 SHA 或摘要不符都拒绝。 可在本地预检：`python scripts/ci/release-notes.py --changelog CHANGELOG.md --version <version>`（缺节/重复/空白/错版 exit 1）。
 2. **冻结候选。** 运行 [release-prepare](../.github/workflows/release-prepare.yml)，**只用 `dry_run=false`、`create_tag=false`**：
 
    ```powershell
@@ -25,15 +25,15 @@
    ```
 
    它按 `release/dependencies.json` 的 `update` / `controlled` / `report` 策略解析远端维护线；只前移落后的 `update` pin，重新生成锁，在有改动时提交并推送，然后等待、核验**最终 SHA** 的 Verify 与 Release contract 以及严格 pin 证据。没有 pin 改动时不会造空提交，候选就是当前 `testing` HEAD。读回 job summary/`release-candidate-evidence` artifact 里的 `candidate commit`。**不要**为补 `parent_runs` 新建提交；**不要**在常规路径使用 `create_tag=true`（见 §4）。
-3. **补同一候选的证据，不把未来证据当现状。** 当前 `release-approval` 必需三条 exact-SHA 成功：`Verify`、`Release contract verification`、`native-macos.yml`。若 `native-macos` 尚无候选上的成功运行，在候选仍是 `testing` HEAD 时派发 `native-macos.yml --ref testing` 并等成功；它失败先排查，不能跳过。Android pin 变化时在候选上运行便宜的 binding 预检，状态 `stale/pending-production` 就补缺失 ABI 的真实生产，结构错误先修（[附录 A.3](#a3-android-aar绑定与当前手工入口)）。Apple/Android pin 或 Libbox API 改变时，保留真实目标平台编译和 [ABI 验证](#a2-锁gitlink-与-abi-检查)。
-4. **审核并批准。** 由审核方在 `release-approval` Environment 批准后运行 [release-approval](../.github/workflows/release-approval.yml)（参数见[附录 A.4](#a4-批准环境与读回)）。它验证候选、版本、未占用版本 tag、source-lock blob 与三条 exact-SHA 证据，再写附注记录 `refs/tags/release-approval/v<version>`，并用自己的 reader 自检。**这是唯一有效批准**；记录指向别的候选/版本、锁在批准后改变、证据不是 completed success、结论不是 pass，publish 都会拒绝写入。
+3. **补同一候选的证据，不把未来证据当现状。** 当前 `release-approval` 必需三条 exact-SHA 成功：`Verify`、`Release contract verification`、`native-macos.yml`。若 `native-macos` 尚无候选上的成功运行，在候选仍是 `testing` HEAD 时派发 `native-macos.yml --ref testing` 并等成功；它失败先排查，不能跳过。Android pin 变化时在候选上运行便宜的 binding 预检，状态 `stale/pending-production` 就补缺失 ABI 的真实生产，结构错误先修（[附录 A.3](#a3-android-aar绑定与确定性写入入口)）。Apple/Android pin 或 Libbox API 改变时，保留真实目标平台编译和 [ABI 验证](#a2-锁gitlink-与-abi-检查)。
+4. **审核并批准。** 由审核方在 `release-approval` Environment 批准后运行 [release-approval](../.github/workflows/release-approval.yml)（参数见[附录 A.4](#a4-批准环境与读回)；`purpose=candidate` 是常规新版本）。它验证候选、版本、未占用版本 tag、source-lock blob 与三条 exact-SHA 最新证据，再写附注记录 `refs/tags/release-approval/v<version>`，并用自己的 reader 自检。记录还带 `workflows`（含 `apple-testflight.yml`）和逐平台 `client_plan`：本轮选择发布的 iOS/macOS 必须各为同版本，Satelite 按用户范围记版本或 excluded。**这是唯一有效批准**；记录指向别的候选/版本、锁在批准后改变、证据不是最新 completed success、结论不是 pass，内核 publish 与 TestFlight 都不接受。
 5. **发布。** 确认远端 `testing` 仍是获准候选，派发：
 
    ```powershell
    gh workflow run kernel-release.yml -R $repo --ref testing -f dry_run=false
    ```
 
-   读回 run 的 `head_sha`。它的 `freeze` 严格核对 source lock、嵌套 gitlink、分支策略、pin 执行证据、Android 绑定与本版正文，然后执行本次源码/契约/平台产品作业。`stage` 等齐并校验产物后才到 `publish`；`publish` 在任何 tag、Release 或附件写入前再检查本轮批准与最新执行证据，然后把已验证的 bundle 交给共享的 draft-first publisher：先创建正式 tag，draft 的正文来自上述 CHANGELOG 节；已有 draft 只补缺失附件，摘要冲突或额外附件拒绝，不覆盖不删除；draft 与公开后都按 API 读回标题/正文/稳定状态/完整附件/摘要/tag 目标。**正常路径在 `kernel-release` 之前没有正式版本 tag。** 只验收不发布的演练用 `-f dry_run=true`；它不创建 tag/Release，也不代替下一次正式运行。
+   读回 run 的 `head_sha`。它的 `freeze` 严格核对 source lock、嵌套 gitlink、分支策略、Android 绑定与本版正文，检查批准并读取各 gate 的最新 attempt 决定是否复用同 SHA 的 Verify/contract；有批准但该二门最新失败/缺失/在途时，本 run 的真实 Verify/contract 子作业可恢复，native-macos 仍须已有最新成功。**E04 严格 pin 覆盖在 `stage` 最前**（任何打包/公开之前）：standalone Verify 复用仍走 `pin-evidence`+`check-pin-runs --at`，本 run 子作业恢复走同 `PIN_COVERAGE_JOBS` 的真实 child job/step 核验；dry-run 也过此门。随后 `stage` 重查批准和最新三 gate 证据、等齐并校验产物才到 `publish`。`publish` 在任何 tag、Release 或附件写入前再检查本轮批准与最新执行证据，然后把已验证的 bundle 交给共享的 draft-first publisher：先创建正式 tag，draft 的正文来自上述 CHANGELOG 节；已有 draft 只补缺失附件，摘要冲突或额外附件拒绝，不覆盖不删除；draft 与公开后都按 API 读回标题/正文/稳定状态/完整附件/摘要/tag 目标。**正常路径在 `kernel-release` 之前没有正式版本 tag。** 只验收不发布的演练用 `-f dry_run=true`；它不创建 tag/Release，也不代替下一次正式运行。
 
 6. **读回并交接。** 确认 `freeze`、`stage`、`publish` 及本次必需产品作业都成功；回读公开 tag 剥离后的完整 SHA、非 draft/非 prerelease、附件清单与真实内容或 `SHA256SUMS`、非空正文。正文必须与已审核的版本说明一致，不能只查非空。然后继续 Satelite 和两个 TestFlight 来源中本轮选择的面，按 §5 写交接与发布事实。
 
@@ -48,22 +48,25 @@
 | 允许平台 | `both`（默认）、`ios`、`macos` | **只 `ios`**；不造 macOS |
 | 输入身份 | 已公开的 `kernel_tag` + 完全相同的 `confirm_tag` | 冻结的 `kernel_sha`、`apple_run_id`、`apple_run_attempt`、`apple_client_sha`、`producer_ref=testing`，全 tuple 固定 |
 | 输入产物 | 公开 Release 中的 Libbox 资产及其 manifest | 该次 `client-apple.yml` 运行（`libbox`+`ios` 均成功，`build_ios=true`、`build_macos=false`）的 identity + Libbox artifact |
+| 受保护审批 | 本轮 `release-approval`（该候选/版本，`workflows` 含 `apple-testflight.yml`，`client_plan` 覆盖所选平台） | 同一 `release-approval`，候选为 `kernel_sha`；upload/preflight 也必须有，覆盖 `ios_testflight` |
+| 构建号 | `mode=upload` 必填显式 `build_number`；同 build 重试复用同号，新上传换新号 | 同左；候选回滚/恢复同输入复用同号 |
 
-**正式来源（整轮发布默认走这条）：** 内核已经公开且按 §1 第 6 步回读；先在 `mode=preflight` 检查签名环境并读回 `signing capability`，通过后才用 `mode=upload`：
+**正式来源（整轮发布默认走这条）：** 内核已经公开且按 §1 第 6 步回读；先取得覆盖该版本的批准。`mode=preflight` 与 `mode=upload` 都要先经受保护的批准和同候选最新 `Verify`/`release-contract`/`native-macos` 证据检查。`preflight` 会解锁钥匙串并签一个临时探测程序（不是无签名副作用的检查）；托管 `authorize` 作业无 secrets，先核来源/审批/证据/回执，只有需要签名时才占用 Mac。公开 Release 必须是稳定、正文非空且资产集合精确等于合同（`verify-release`）；通过并回读 `signing capability` 后才用 `mode=upload`：
 
 ```powershell
 gh workflow run apple-testflight.yml -R $repo --ref testing -f source=release -f "kernel_tag=$kernelTag" -f "confirm_tag=$kernelTag" -f platform=both -f mode=preflight
-# signing capability 通过后
-gh workflow run apple-testflight.yml -R $repo --ref testing -f source=release -f "kernel_tag=$kernelTag" -f "confirm_tag=$kernelTag" -f platform=both -f mode=upload
+# signing capability 通过后（build_number 是显式数字；重试同一个构建复用它）
+gh workflow run apple-testflight.yml -R $repo --ref testing -f source=release -f "kernel_tag=$kernelTag" -f "confirm_tag=$kernelTag" -f platform=both -f mode=upload -f "build_number=$buildNumber"
 ```
 
-**候选来源（仅 iOS，可独立于正式版）：** 从受信 `testing` 派发一次 `client-apple.yml`（`apple_client_sha` 用完整 40-hex，`build_ios=true`、`build_macos=false`，不需要自签可加 `build_selfsign=false`），等 `libbox` 与 `ios` 都成功；记录该 run 的 `head_sha`、run id、**确切** attempt 和 identity 中的 Apple SHA。然后以同一 tuple 选择 `source=candidate` / `platform=ios`：`mode=verify` 是托管 Ubuntu 的只读纯校验（无签名 Mac、无 secret）；`mode=preflight` 在签名 Mac 上验证后探测签名环境；只有 `mode=upload` 才安装 profile、归档并上传。命令和允许的 `producer_ref` 见 [TESTFLIGHT-GITHUB §候选来源](TESTFLIGHT-GITHUB.md#2-候选来源sourcecandidate仅-ios)。
+**候选来源（仅 iOS，可独立于正式版）：** 从受信 `testing` 派发一次 `client-apple.yml`（`apple_client_sha` 用完整 40-hex，`build_ios=true`、`build_macos=false`，不需要自签可加 `build_selfsign=false`），等 `libbox` 与 `ios` 都成功；记录该 run 的 `head_sha`、run id、**确切** attempt 和 identity 中的 Apple SHA。然后以同一 tuple 选择 `source=candidate` / `platform=ios`：`mode=verify` 是托管 Ubuntu 的只读纯校验（无签名 Mac、无 secret、**不需要审批**）；`mode=preflight` 会解锁钥匙串/签探针，因此和 upload 一样需要该候选/版本的 `release-approval`（覆盖 `apple-testflight.yml` 与 `client_plan.ios_testflight`）及最新三 gate 证据；只有 `mode=upload` 才安装 profile、归档并上传，并必须有显式 `build_number`。命令和允许的 `producer_ref` 见 [TESTFLIGHT-GITHUB §候选来源](TESTFLIGHT-GITHUB.md#2-候选来源sourcecandidate仅-ios)。
 
-上传成功只是第一层；两类来源都还要在 App Store Connect 分别确认该构建号**处理完成**并进入**内部测试组**，两个平台各自记录。只上传成功就写「已上传，处理中」。
+**回执与完成。** 上传作业按来源身份和 build number 写逐平台 receipt；`uploaded` 只表示 Apple transport 接受了该构建（`xcodebuild -exportArchive` 成功），**不表示 processing 完成或已进测试组**。本仓/本 workflow **没有查询 App Store Connect API**，回执里的 `asc.state` 仍是 `not-checked`；只能由人工在 App Store Connect 分别确认处理完成、内部测试组可用，或由受信任步骤导入真实 ASC readback。只上传成功就写「已上传，处理中」，两个平台分别记录。回执状态、名字、下载和恢复规则见 [TESTFLIGHT-GITHUB §状态与回执](TESTFLIGHT-GITHUB.md#3-状态回执与完成)。
 
 ## 3. 恢复与授权边界
 
 - **先分类，再恢复。** 候选源码/pin/工具/版本变化就是新 SHA：重新取得源码与批准（若正式 tag 已存在则新版本）。纯 runner 容量、下载或临时服务失败才考虑同候选重跑；反复同位置失败先诊断，不无限重试到绿。同 SHA 的新失败否定旧绿；严格入口只接受该候选最新事实，不能挑旧 run。
+- **已有批准的候选可以在当前 kernel run 内恢复 Verify/contract。** 最新独立 Verify/contract 失败、缺失或在途时，非 dry-run 且已有有效本轮批准的候选可重新派发 `kernel-release`，由本 run 的 Verify/contract 子作业产出**真实 job/step/reference 证据**；`stage` 前按 `PIN_COVERAGE_JOBS` 对该 in-run Verify 做同等严格核验。没有当前批准的全新候选仍在 freeze 阻断，须先独立取得三 gate 与批准；`native-macos` 不在 kernel 内恢复，必须已有最新成功。之后任何更新的失败/取消/在途都重查并阻断，不能用这条恢复路径跳过 E04。
 - **同 run 暂时失败**：核对产物和身份仍可被新 attempt 合法消费后，只重跑失败 job；已成功的不重签名、不重建。**Apple Libbox 尚未产出时**，`apple-client.json` 和 Libbox manifest 绑 `run_attempt`；不要只重跑 Libbox 去混用 attempt。重跑整次 `kernel-release`，或使用已确认把源解析与全部 Apple 下游放在同一 attempt 的恢复入口；绝不改 identity 文件。
 - **发布步骤中断**：先重跑 `publish`，使用已验证的同一 bundle 与同一批准；共享 publisher 会补建缺失的 draft 附件，若已有附件摘要冲突或多出合同外附件立即停下调查，不覆盖、不删除。如果 bundle 已丢失或只剩正式 tag，旧 tag 的正式恢复入口是 [Release (tagged recovery)](../.github/workflows/release.yml)：它不重编译，按 tag 的固定工具核对产物合同，然后调用同一个共享 publisher，所以同样只补缺失附件、校验摘要并读回正文/标题/状态/完整附件。恢复前要求同一提交已有成功的 self-sign、desktop 等对应产物；缺时先取同 SHA 的产物。**恢复需要新的 recovery 批准，不读取旧 kernel 批准**，操作顺序见下：
   1. 用 `release.yml` 的 `dry_run=true` 对目标 tag 做只读验证（正文、最新证据、产物合同与 bundle 摘要都会校验）；从该 run 的 job summary 读取 `bundle sha256`（该次验证后的 `upload/SHA256SUMS` 的 SHA256）。
@@ -71,8 +74,8 @@ gh workflow run apple-testflight.yml -R $repo --ref testing -f source=release -f
   3. 再派发 `release.yml` 的 `dry_run=false`。共享 publisher 在 tag/draft 写入前要求该 recovery 批准与当前 `bundle_sha256` 精确匹配，并严格读取最新 attempt 的 `Verify`/`Release contract`/`native-macos` 证据；任何同 SHA 后续失败、取消或在途都会阻断。历史 tag 拒绝移动，预发布/draft 以外的公开资产不会覆盖或删除。
   历史 tag 若 tag 树 `CHANGELOG.md` 没有自身版本节（如 `v0.1.67`），recovery 正文来自受控 `scripts/ci/historical-release-notes/manifest.json` 登记并绑定版本/tag/剥离 SHA/`body_sha256` 的历史 notes（公开 `v0.1.67` Release 正文，2026-12-24 经 GitHub API 读取）；源文件被篡改、SHA 不符、未知 tag 或候选模式冒用都会被拒绝。
   历史 `v0.1.67` 的 tag、附件与旧批准记录保持原样，不因本次改造被改写或删除。
-- **TestFlight**：正式来源按 `platform=ios` 或 `macos`、原 `kernel_tag` 只重试失败平台；候选只接受 `platform=ios` 且必须原 frozen tuple（包括原 `apple_run_attempt`），只能用 `mode=verify`/`preflight`/`upload` 的同一候选身份。Apple 已接收构建号时先查 ASC，状态可能是处理后成功，不要因本地超时重传/重建。完整恢复见 [GitHub TF §恢复](TESTFLIGHT-GITHUB.md#4-恢复)。
-- **授权边界**：不把 `dry_run`、`mode=verify`、`preflight`、本地自测或 Satelite 预检说成已发布。不要为了排障改 `release-approval` Environment、分支保护、权限或 secrets；需要所有者另行明确授权。不改历史 tag、不覆盖公开资产、不改写审批记录；证据缺失写清缺口、复查命令与恢复条件。
+- **TestFlight**：`preflight` 也解锁钥匙串/签探针，和 `upload` 一样要受保护审批与最新证据，并须显式 `build_number` 才能 upload；候选只接受 `platform=ios` 和原 frozen tuple（含原 `apple_run_attempt`），`mode=verify` 是唯一无签名副作用的只读检查（仅候选、无需审批/secrets）。同来源身份 + 同 build number 的新 dispatch，已 `uploaded` 的平台由回执跳过（不重新 archive/sign/export/upload）；`uploading`/`upload-uncertain`/`failed` 阻断，先查 ASC 或换新 build number，不能盲目重传。回执是 30 天 Actions artifact；过期或 rerun 清掉旧 artifact 时无法区分“未上传”与“回执丢失”，所以重派前必须清点 ASC/历史，不能把“没找到回执”当未上传。批准/回执/ASC 三层与命令见 [GitHub TF](TESTFLIGHT-GITHUB.md)。
+- **授权边界**：不把 `dry_run`、候选 `mode=verify`、本地自测或 Satelite 预检说成已发布；`preflight` 已不是无审批探测。不要为了排障改 `release-approval` Environment、分支保护、权限或 secrets；需要所有者另行明确授权。不改历史 tag、不覆盖公开资产、不改写审批记录；证据缺失写清缺口、复查命令与恢复条件。
 
 ## 4. 为什么正常路径不用 `create_tag=true`
 
@@ -163,10 +166,10 @@ python scripts/ci/android-libbox-binding.py preflight --root . --client-tree cli
 批准（由审核方对最终候选；`reviewSource` 写审核来源）：
 
 ```powershell
-gh workflow run release-approval.yml -R $repo --ref testing -f "version=$version" -f "candidate_sha=$candidateSha" -f verdict=pass -f "review_source=$reviewSource" -f "satelite_version=$sateliteVersion"
+gh workflow run release-approval.yml -R $repo --ref testing -f "version=$version" -f "candidate_sha=$candidateSha" -f purpose=candidate -f verdict=pass -f "review_source=$reviewSource" -f "satelite_version=$sateliteVersion"
 ```
 
-它当前要求同候选的 `Verify`、`Release contract verification` 与 `native-macos.yml`（native 的两个必跑步骤都必须 completed success，skipped 拒绝），并绑定 `source_lock_blob`。读回：
+它当前要求同候选的 `Verify`、`Release contract verification` 与 `native-macos.yml` 最新 attempt 都是 passed（native 的两个必跑步骤都必须 completed success，skipped 拒绝），并绑定 `source_lock_blob`。记录还写入 `workflows: [kernel-release.yml, apple-testflight.yml]` 与 `client_plan`：`ios_testflight`/`macos_testflight` 要分别覆盖所选平台，Satelite 按本轮范围写版本或 `excluded`。Apple TF 的 `authorize` 会拒绝缺 `apple-testflight.yml` scope 或缺对应平台条目的旧记录；只有 `kernel-release` 的计划覆盖不等于 TF 授权。读回：
 
 ```powershell
 git ls-remote --tags origin "refs/tags/release-approval/v<version>"
@@ -182,7 +185,7 @@ git ls-remote --tags origin "refs/tags/release-recovery-approval/v<version>"
 bash scripts/ci/release-approval.sh check-recovery --candidate <sha> --version <x.y.z> --tag "v<x.y.z>" --bundle-sha256 <sha256>
 ```
 
-批准后候选 SHA、版本、锁或范围变化都要重新审核；同一版本已有批准记录就按实际状态处理，不要覆盖。审批 writer 与所有发布/恢复入口读取即时最新 attempt 的 `evidence-state`（成功优先的旧绿不算数）：同 SHA 后续失败、取消或在途会撤销此前绿色；`release.yml` 与共享 publisher 在恢复的写入前及 promote 前都会重查，不能靠手改记录或挑旧 run 弥补。
+批准后候选 SHA、版本、锁或范围变化都要重新审核；同一版本已有批准记录就按实际状态处理，不要覆盖。审批 writer 与所有发布/恢复入口读取即时最新 attempt 的 `evidence-state`；同 SHA 后续失败、取消或在途会撤销此前绿色，`release.yml` 与共享 publisher 在恢复的写入前及 promote 前都会重查，不能靠手改记录或挑旧 run 弥补。**审批写入仍只接受独立的 completed run，不接受 kernel run 的 in-run child 作为授予批准的来源**；E09 的 in-run 恢复只适用于已持有有效批准的候选，由 `stage` 按 `PIN_COVERAGE_JOBS` 严格核对通过的 Verify child jobs；native-macos 没有 in-run producer，必须另有最新成功。E04 最终 strict pin gate 位于 `stage` 最前，失败/取消/在途都不会被打包。
 
 ### A.5 公开发布契约
 
