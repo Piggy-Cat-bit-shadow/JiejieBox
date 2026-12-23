@@ -22,6 +22,8 @@ jobs:
       version: ${{ steps.freeze.outputs.version }}
       apple_sha: ${{ steps.freeze.outputs.apple_sha }}
       android_producer_run_id: ${{ steps.freeze.outputs.android_producer_run_id }}
+      reuse_verify: ${{ steps.authority.outputs.reuse_verify }}
+      reuse_contract: ${{ steps.authority.outputs.reuse_contract }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -82,6 +84,79 @@ jobs:
           echo "android_producer_run_id=$android_producer_run_id" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "apple_sha=$(git rev-parse HEAD:clients/apple)" >> "$GITHUB_OUTPUT"
+      - name: Require approval and decide whether current source evidence is reusable
+        id: authority
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          CANDIDATE: ${{ github.sha }}
+          VERSION: ${{ steps.freeze.outputs.version }}
+        run: |
+          set -euo pipefail
+          reuse_verify=false
+          reuse_contract=false
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "dry run: approval is not required and no source evidence is reused; both checks will run."
+            jq -n --arg candidate "$CANDIDATE" --arg version "$VERSION" \
+              '{schema: 1, candidate_sha: $candidate, version: $version, decision: "run", reason: "dry-run", reuse: {verify: false, contract: false}, evidence: null}' \
+              > release-reuse-decision.json
+          else
+            # Cheap authority check BEFORE Verify/contract/producers. A missing, malformed, stale,
+            # wrongly scoped or lock-incompatible approval stops the run here; no build is wasted.
+            bash scripts/ci/release-approval.sh check \
+              --candidate "$CANDIDATE" --version "$VERSION" --workflow kernel-release.yml
+
+            # Read the current latest attempt of every evidence gate immediately. --allow-not-ready
+            # reports pending/failed/missing as structured "do not reuse" states; malformed rows,
+            # fetch failures and unknown states still fail the job. Only a passed decision skips a
+            # job, so a skip can never be mistaken for the default success of an empty run.
+            ./scripts/ci/release-artifacts.sh evidence-state \
+              --repo "$GITHUB_REPOSITORY" --sha "$CANDIDATE" \
+              --workflow verify.yml \
+              --workflow release-contract-verify.yml \
+              --workflow native-macos.yml \
+              --out release-evidence-state.json \
+              --allow-not-ready
+
+            verify_decision="$(jq -r '.workflows[] | select(.workflow == "verify.yml") | .decision' release-evidence-state.json)"
+            contract_decision="$(jq -r '.workflows[] | select(.workflow == "release-contract-verify.yml") | .decision' release-evidence-state.json)"
+            native_decision="$(jq -r '.workflows[] | select(.workflow == "native-macos.yml") | .decision' release-evidence-state.json)"
+            case "$verify_decision" in passed|failed|pending|missing) ;; *) echo "::error::invalid verify reuse decision '$verify_decision'"; exit 1 ;; esac
+            case "$contract_decision" in passed|failed|pending|missing) ;; *) echo "::error::invalid contract reuse decision '$contract_decision'"; exit 1 ;; esac
+            case "$native_decision" in passed|failed|pending|missing) ;; *) echo "::error::invalid native reuse decision '$native_decision'"; exit 1 ;; esac
+            # Kernel has no native-macos producer with which to repair this leg. Its latest attempt
+            # is an approval precondition, so a red/pending/missing Darwin gate stops here rather
+            # than burning every platform build before stage rejects it. A later real native
+            # success restores the same immutable approval for the next dispatch.
+            if [ "$native_decision" != passed ]; then
+              echo "::error::native-macos.yml latest attempt is $native_decision; re-run it to a real completion before kernel release."
+              exit 1
+            fi
+            [ "$verify_decision" != passed ] || reuse_verify=true
+            [ "$contract_decision" != passed ] || reuse_contract=true
+            jq -n --arg candidate "$CANDIDATE" --arg version "$VERSION" \
+              --argjson reuse_verify "$reuse_verify" --argjson reuse_contract "$reuse_contract" \
+              --slurpfile evidence release-evidence-state.json \
+              '{schema: 1, candidate_sha: $candidate, version: $version,
+                decision: (if $reuse_verify and $reuse_contract then "reuse" else "run-missing-or-stale" end),
+                reuse: {verify: $reuse_verify, contract: $reuse_contract}, evidence: $evidence[0]}' \
+              > release-reuse-decision.json
+          fi
+          echo "reuse_verify=$reuse_verify" >> "$GITHUB_OUTPUT"
+          echo "reuse_contract=$reuse_contract" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Source evidence reuse"
+            echo ""
+            echo "| workflow | decision | run | attempt |"
+            echo "|---|---|---|---|"
+            if [ -f release-evidence-state.json ]; then
+              jq -r '.workflows[] | "| \(.workflow) | \(.decision) | \(.run_id // "-") | \(.run_attempt // "-") |"' release-evidence-state.json
+              echo ""
+              echo "Reuse: Verify=\`$reuse_verify\`, Release contract=\`$reuse_contract\`. Only \`passed\` skips a call; the release authority rechecks live evidence before staging and publishing."
+            else
+              echo "Dry run: no approval read and no job was skipped."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Save dependency observations
         if: always()
         uses: actions/upload-artifact@v4
@@ -92,13 +167,17 @@ jobs:
             release-pin-report.json
             release-pin-evidence.json
             release-pin-runs.json
+            release-evidence-state.json
+            release-reuse-decision.json
           overwrite: true
 
   verify:
     needs: freeze
+    if: ${{ needs.freeze.outputs.reuse_verify != 'true' }}
     uses: ./.github/workflows/verify.yml
   contract:
     needs: freeze
+    if: ${{ needs.freeze.outputs.reuse_contract != 'true' }}
     uses: ./.github/workflows/release-contract-verify.yml
   linux:
     needs: freeze
@@ -169,6 +248,23 @@ jobs:
 
   stage:
     needs: [freeze, verify, contract, linux, macos, windows, desktop, android, apple, sfa]
+    # A skipped verify/contract is allowed ONLY because freeze set its reuse flag from a passed live
+    # evidence decision. All producers must actually succeed; the step below then rechecks the
+    # approval record and the latest live attempt of every source gate before staging a bundle.
+    if: >-
+      ${{
+        !cancelled()
+        && needs.freeze.result == 'success'
+        && (needs.verify.result == 'success' || needs.verify.result == 'skipped')
+        && (needs.contract.result == 'success' || needs.contract.result == 'skipped')
+        && needs.linux.result == 'success'
+        && needs.macos.result == 'success'
+        && needs.windows.result == 'success'
+        && needs.desktop.result == 'success'
+        && needs.android.result == 'success'
+        && needs.apple.result == 'success'
+        && needs.sfa.result == 'success'
+      }}
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -190,6 +286,29 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Recheck approval and live exact-SHA evidence before staging
+        if: ${{ !inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          # No source evidence may be trusted merely because an earlier job or approval record saw
+          # it. Re-read the approval and the latest attempt of Verify, Release contract and the
+          # Darwin gate now. A newer failure/cancellation or an in-flight attempt revokes the old
+          # green; the producer jobs above cannot turn that state into a staged publishable bundle.
+          bash scripts/ci/release-approval.sh check \
+            --candidate "$GITHUB_SHA" --version "$VERSION" --workflow kernel-release.yml
+          ./scripts/ci/release-artifacts.sh evidence-state \
+            --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" \
+            --workflow verify.yml \
+            --workflow release-contract-verify.yml \
+            --workflow native-macos.yml \
+            --out release-evidence-state.json
+          {
+            echo "### Live evidence before staging"
+            echo ""
+            echo "| workflow | decision | run | attempt |"
+            echo "|---|---|---|---|"
+            jq -r '.workflows[] | "| \(.workflow) | \(.decision) | \(.run_id // "-") | \(.run_attempt // "-") |"' release-evidence-state.json
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Verify and package the complete candidate
         run: |
           scripts/ci/release-artifacts.sh stage-candidate "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_SHA" "$VERSION"
@@ -258,6 +377,15 @@ jobs:
               --version "$APPROVAL_VERSION" --candidate "$GITHUB_SHA" >&2
             exit 1
           fi
+          # A later failure, cancellation, newer attempt or changed job outcome invalidates the
+          # earlier green even though the immutable approval record still has the right candidate
+          # and lock. Refuse before the only public write, then leave the approved bundle intact.
+          ./scripts/ci/release-artifacts.sh evidence-state \
+            --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" \
+            --workflow verify.yml \
+            --workflow release-contract-verify.yml \
+            --workflow native-macos.yml \
+            --out release-evidence-state.json
       - name: Promote the verified bundle to a stable Release
         run: bash scripts/ci/publish-kernel-candidate.sh
       - name: Record the Satelite release handoff

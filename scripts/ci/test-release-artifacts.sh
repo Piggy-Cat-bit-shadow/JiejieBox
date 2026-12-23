@@ -168,14 +168,17 @@ def jq_filter(document, filt):
         return "".join("%s\t%s\n" % (a["name"], "true" if a.get("expired") else "false")
                        for a in document["artifacts"])
     if filt.startswith(".workflow_runs[]"):
-        # Mirrors the gate's filter, including the normalisation of a null or empty
-        # conclusion to "-": an empty TSV field is consumed by bash `read`.
+        # Mirrors the gate's 11-field filter, including the normalisation of a null or
+        # empty conclusion to "-": an empty TSV field is consumed by bash `read`.
         out = []
         for run in document["workflow_runs"]:
             row = []
-            for key in ("id", "run_number", "status", "conclusion", "created_at",
+            for key in ("id", "run_number", "run_attempt", "status", "conclusion",
+                        "created_at", "run_started_at", "updated_at",
                         "html_url", "head_sha", "workflow_id"):
                 value = run.get(key)
+                if key == "run_attempt" and not value:
+                    value = 1
                 if key == "conclusion" and not value:
                     value = "-"
                 row.append("" if value is None else str(value))
@@ -226,6 +229,8 @@ def api(args):
     if path is None:
         fail("api: no path given")
     record("api %s" % path)
+    if scenario.get("fail_api") and scenario["fail_api"] in path:
+        fail("simulated API failure for %s" % path)
 
     parts = path.split("/")
     # repos/<owner>/<repo>/actions/workflows/<key>[/runs?...]
@@ -239,6 +244,7 @@ def api(args):
                         document.setdefault("run_attempt", 1)
                         document.setdefault("path", wf["path"])
                         document.setdefault("name", wf.get("name", name))
+                        document.setdefault("repository", {"full_name": "/".join(parts[1:3])})
                         sys.stdout.write(jq_filter(document, filt) if filt else json.dumps(document))
                         return 0
             fail("api: no run %s" % parts[5])
@@ -747,8 +753,10 @@ for stale in ("release_created", "calls.log"):
         p.unlink()
 
 def run(rid, number, status="completed", conclusion="success", workflow_id=linux_id):
-    return {"id": rid, "run_number": number, "status": status, "conclusion": conclusion,
-            "created_at": "2026-10-08T10:%02d:00Z" % (number % 60),
+    created = "2026-10-08T10:%02d:00Z" % (number % 60)
+    return {"id": rid, "run_number": number, "run_attempt": 1, "status": status,
+            "conclusion": conclusion, "created_at": created,
+            "run_started_at": created, "updated_at": created,
             "html_url": "https://example.invalid/runs/%d" % rid,
             "head_sha": sha, "workflow_id": workflow_id}
 
@@ -784,6 +792,11 @@ scenario = {
                          runs=[run(9401, 30, workflow_id=404)]),
         "release-contract-verify.yml": wf(505, ".github/workflows/release-contract-verify.yml",
                                           runs=[run(9501, 40, workflow_id=505)]),
+        # The live-evidence-state reader also requires the pre-approval Darwin job. Its job has
+        # extra setup steps; both named release steps must completed/success even though another
+        # step in the same successful job may be optional.
+        "native-macos.yml": wf(606, ".github/workflows/native-macos.yml",
+                                runs=[run(9601, 50, workflow_id=606)]),
     },
     "artifacts": {},
     # Jobs for the evidence runs. Every one of these must be completed+success for 'evidence' to
@@ -804,6 +817,12 @@ scenario = {
             ]},
         ],
         "9501": [{"name": "release-gate", "conclusion": "success"}],
+        "9601": [{"id": 96011, "name": "Release macOS unit suite and Naive UoT contract",
+                  "conclusion": "success", "steps": [
+                      {"name": "select the runner"},
+                      {"name": "release macOS unit suite (Darwin tags)"},
+                      {"name": "the UoT write contract under the shipped Darwin profile"},
+                  ]}],
     },
 }
 scenario["artifacts"]["9002"] = {"dir": "linux", "name": "linux-amd64-" + sha}
@@ -1123,6 +1142,228 @@ write_scenario evidence_other_sha \
 scenario["workflows"]["verify.yml"]["runs"][0]["head_sha"] = "2" * 40'
 expect_fail "an evidence gate that only ran at another SHA -> FAIL" "no run of .github/workflows/verify.yml exists" -- \
   evidence --repo o/r --sha "$SHA" --out "$work/evidence-othersha.tsv" --interval 1 --timeout 5
+
+# ---------------------------------------------------------------------------
+# Case 2b-live: `evidence-state` - immediate latest-attempt facts for approval/reuse
+# ---------------------------------------------------------------------------
+#
+# This is deliberately not a second selector: it reads latest_run_row, the same attempt ordering
+# now used by evidence/plan/pin-evidence, and additionally retains the selected attempt and every
+# job in a machine-readable state file. A later retry must never be hidden by an older green.
+
+write_scenario evidence_state_ok "pass"
+es_ok="$work/evidence-state-ok.json"
+expect_ok "evidence-state: all latest approval gates green -> PASS" \
+  evidence-state --repo o/r --sha "$SHA" --out "$es_ok"
+if python3 - "$es_ok" "$SHA" <<'PY'
+import json
+import sys
+
+document = json.load(open(sys.argv[1], encoding="utf-8"))
+assert document["schema"] == 1 and document["kind"] == "live-evidence-state"
+assert document["state"] == "passed" and document["head_sha"] == sys.argv[2]
+assert [row["workflow"] for row in document["workflows"]] == [
+    "verify.yml", "release-contract-verify.yml", "native-macos.yml"]
+assert all(row["decision"] == "passed" and row["run_attempt"] == 1 and row["jobs"]
+           for row in document["workflows"])
+assert {row["run_id"] for row in document["workflows"]} == {9401, 9501, 9601}
+approval = {row["workflow"]: row for row in document["approval_evidence"]}
+assert approval["verify.yml"]["conclusion"] == "success"
+assert approval["native-macos.yml"]["job_status"] == "completed"
+assert approval["native-macos.yml"]["job_conclusion"] == "success"
+assert {step["name"] for step in approval["native-macos.yml"]["steps"]} == {
+    "release macOS unit suite (Darwin tags)",
+    "the UoT write contract under the shipped Darwin profile",
+}
+assert all(step["conclusion"] == "success" for step in approval["native-macos.yml"]["steps"])
+PY
+then
+  report "evidence-state records the selected run id/attempt and every job" 0 0
+else
+  report "evidence-state records the selected run id/attempt and every job" 0 1 "wrong state shape"
+fi
+
+write_scenario evidence_state_new_failure \
+  'scenario["workflows"]["verify.yml"]["runs"] = [run(9401, 30, workflow_id=404), run(9402, 31, conclusion="failure", workflow_id=404)]'
+es_new_failure="$work/evidence-state-new-failure.json"
+expect_fail "evidence-state: old success + newer failure -> FAIL" "live exact-SHA evidence is failed" -- \
+  evidence-state --repo o/r --sha "$SHA" --out "$es_new_failure"
+if python3 - "$es_new_failure" <<'PY'
+import json
+import sys
+
+document = json.load(open(sys.argv[1], encoding="utf-8"))
+row = next(row for row in document["workflows"] if row["workflow"] == "verify.yml")
+assert document["state"] == "failed" and row["decision"] == "failed"
+assert row["run_id"] == 9402 and row["run_attempt"] == 1
+PY
+then
+  report "evidence-state: the newer failed attempt is the selected fact" 0 0
+else
+  report "evidence-state: the newer failed attempt is the selected fact" 0 1 "selected the wrong run"
+fi
+expect_ok "evidence-state: --allow-not-ready exposes a failed gate instead of reusing it" \
+  evidence-state --repo o/r --sha "$SHA" --out "$work/evidence-state-new-failure-plan.json" --allow-not-ready
+if python3 - "$work/evidence-state-new-failure-plan.json" <<'PY'
+import json
+import sys
+
+document = json.load(open(sys.argv[1], encoding="utf-8"))
+by_name = {row["workflow"]: row for row in document["workflows"]}
+assert document["state"] == "failed"
+assert by_name["verify.yml"]["decision"] == "failed"
+assert by_name["release-contract-verify.yml"]["decision"] == "passed"
+assert by_name["native-macos.yml"]["decision"] == "passed"
+PY
+then
+  report "evidence-state: planner decisions are per gate; only the red one reruns" 0 0
+else
+  report "evidence-state: planner decisions are per gate; only the red one reruns" 0 1 "per-gate decisions wrong"
+fi
+
+# The harder race: an OLD run number is re-run later. run_number/id sorting keeps choosing the
+# higher-numbered old green. run_started_at + run_attempt must pick the old run's new failed attempt.
+write_scenario evidence_state_retry_failure '
+scenario["workflows"]["verify.yml"]["runs"][0].update(
+    run_attempt=2, status="completed", conclusion="failure",
+    run_started_at="2026-10-08T10:50:00Z", updated_at="2026-10-08T10:50:00Z")
+scenario["workflows"]["verify.yml"]["runs"].append(run(9402, 31, workflow_id=404))
+'
+es_retry_failure="$work/evidence-state-retry-failure.json"
+expect_fail "evidence-state: old run number, newer failed attempt -> FAIL" "live exact-SHA evidence is failed" -- \
+  evidence-state --repo o/r --sha "$SHA" --out "$es_retry_failure"
+if python3 - "$es_retry_failure" <<'PY'
+import json
+import sys
+
+document = json.load(open(sys.argv[1], encoding="utf-8"))
+row = next(row for row in document["workflows"] if row["workflow"] == "verify.yml")
+assert row["decision"] == "failed" and row["run_id"] == 9401 and row["run_attempt"] == 2
+assert row["run_started_at"] == "2026-10-08T10:50:00Z"
+PY
+then
+  report "evidence-state: attempt start time beats run_number/id ordering" 0 0
+else
+  report "evidence-state: attempt start time beats run_number/id ordering" 0 1 "old ordering won"
+fi
+
+# Two concurrent runs: the one that started earlier can finish later. Its failed result is the last
+# observed fact and must revoke the other run's success; run number/start alone would miss it.
+write_scenario evidence_state_concurrent_later_failure '
+runs = scenario["workflows"]["verify.yml"]["runs"]
+runs[0].update(run_started_at="2026-10-08T10:29:00Z", updated_at="2026-10-08T10:50:00Z",
+               status="completed", conclusion="failure")
+runs.append(run(9402, 31, workflow_id=404))
+runs[1].update(run_started_at="2026-10-08T10:31:00Z", updated_at="2026-10-08T10:35:00Z")
+'
+es_concurrent_failure="$work/evidence-state-concurrent-failure.json"
+expect_fail "evidence-state: an older-starting attempt that failed later still revokes" "live exact-SHA evidence is failed" -- \
+  evidence-state --repo o/r --sha "$SHA" --out "$es_concurrent_failure"
+if python3 - "$es_concurrent_failure" <<'PY'
+import json
+import sys
+
+document = json.load(open(sys.argv[1], encoding="utf-8"))
+row = next(row for row in document["workflows"] if row["workflow"] == "verify.yml")
+assert row["decision"] == "failed" and row["run_id"] == 9401
+assert row["updated_at"] == "2026-10-08T10:50:00Z"
+PY
+then
+  report "evidence-state: last observed failed attempt is the deciding fact" 0 0
+else
+  report "evidence-state: last observed failed attempt is the deciding fact" 0 1 "concurrent late failure missed"
+fi
+
+write_scenario evidence_state_pending \
+  'scenario["workflows"]["verify.yml"]["runs"].append(run(9402, 31, status="in_progress", conclusion=None, workflow_id=404))'
+es_pending="$work/evidence-state-pending.json"
+expect_fail "evidence-state: newer in-flight attempt blocks old green" "live exact-SHA evidence is pending" -- \
+  evidence-state --repo o/r --sha "$SHA" --out "$es_pending"
+if [ -f "$es_pending" ] && [ "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); r=[x for x in d["workflows"] if x["workflow"]=="verify.yml"][0]; assert d["state"]=="pending" and r["decision"]=="pending" and r["run_id"]==9402; print("ok")' "$es_pending")" = "ok" ]; then
+  report "evidence-state: pending is recorded but is not a reusable success" 0 0
+else
+  report "evidence-state: pending is recorded but is not a reusable success" 0 1 "pending state not recorded"
+fi
+expect_ok "evidence-state: --allow-not-ready lets a planner read pending without reusing it" \
+  evidence-state --repo o/r --sha "$SHA" --out "$work/evidence-state-pending-plan.json" --allow-not-ready
+
+# A later new successful run is a real recovery; it must supersede both the former green and red.
+write_scenario evidence_state_recovered '
+scenario["workflows"]["verify.yml"]["runs"] = [
+    run(9401, 30, workflow_id=404),
+    run(9402, 31, conclusion="failure", workflow_id=404),
+    run(9403, 32, workflow_id=404),
+]
+scenario["jobs"]["9403"] = scenario["jobs"]["9401"]
+'
+es_recovered="$work/evidence-state-recovered.json"
+expect_ok "evidence-state: a later real successful run restores reuse" \
+  evidence-state --repo o/r --sha "$SHA" --out "$es_recovered"
+if python3 - "$es_recovered" <<'PY'
+import json
+import sys
+
+document = json.load(open(sys.argv[1], encoding="utf-8"))
+row = next(row for row in document["workflows"] if row["workflow"] == "verify.yml")
+assert document["state"] == "passed" and row["decision"] == "passed" and row["run_id"] == 9403
+PY
+then
+  report "evidence-state: recovery selects the new success, not either old outcome" 0 0
+else
+  report "evidence-state: recovery selects the new success, not either old outcome" 0 1 "recovery not selected"
+fi
+
+# Same run, later successful retry (attempt 3) also recovers.
+write_scenario evidence_state_retry_success '
+scenario["workflows"]["verify.yml"]["runs"][0].update(
+    run_attempt=3, run_started_at="2026-10-08T10:55:00Z", updated_at="2026-10-08T10:55:00Z")
+'
+es_retry_success="$work/evidence-state-retry-success.json"
+expect_ok "evidence-state: a successful later attempt of the same run is reusable" \
+  evidence-state --repo o/r --sha "$SHA" --out "$es_retry_success"
+if python3 - "$es_retry_success" <<'PY'
+import json
+import sys
+
+document = json.load(open(sys.argv[1], encoding="utf-8"))
+row = next(row for row in document["workflows"] if row["workflow"] == "verify.yml")
+assert row["decision"] == "passed" and row["run_id"] == 9401 and row["run_attempt"] == 3
+assert all(job["run_attempt"] == 3 for job in row["jobs"])
+PY
+then
+  report "evidence-state: jobs are scoped to the selected retry attempt" 0 0
+else
+  report "evidence-state: jobs are scoped to the selected retry attempt" 0 1 "attempt not bound"
+fi
+
+write_scenario evidence_state_other_sha \
+  'scenario["workflows"]["verify.yml"]["runs"][0]["head_sha"] = "2" * 40'
+expect_fail "evidence-state: only another SHA is missing, never a match" "live exact-SHA evidence is missing" -- \
+  evidence-state --repo o/r --sha "$SHA" --out "$work/evidence-state-other-sha.json"
+
+write_scenario evidence_state_wrong_repo \
+  'scenario["workflows"]["verify.yml"]["runs"][0]["repository"] = {"full_name": "someone/else"}'
+expect_fail "evidence-state: the run endpoint must name the same repo" "belongs to repository 'someone/else'" -- \
+  evidence-state --repo o/r --sha "$SHA" --out "$work/evidence-state-wrong-repo.json"
+
+write_scenario evidence_state_malformed \
+  'scenario["workflows"]["verify.yml"]["runs"][0]["run_attempt"] = "not-an-integer"'
+expect_fail "evidence-state: malformed attempt identity never becomes a pass" "could not order" -- \
+  evidence-state --repo o/r --sha "$SHA" --out "$work/evidence-state-malformed.json"
+
+write_scenario evidence_state_fetch_failure 'scenario["fail_api"] = "actions/workflows/404/runs"'
+expect_fail "evidence-state: an unreadable run list never becomes a pass" "GitHub API query" -- \
+  evidence-state --repo o/r --sha "$SHA" --out "$work/evidence-state-fetch-failure.json"
+
+write_scenario evidence_state_skipped_job \
+  'scenario["jobs"]["9501"] = [{"name": "release-gate", "conclusion": "skipped"}]'
+expect_fail "evidence-state: a skipped job revokes a successful run" "not every job completed successfully" -- \
+  evidence-state --repo o/r --sha "$SHA" --out "$work/evidence-state-skipped.json"
+
+write_scenario evidence_state_native_step_missing \
+  'scenario["jobs"]["9601"][0]["steps"] = [{"name": "select the runner"}, {"name": "release macOS unit suite (Darwin tags)"}]'
+expect_fail "evidence-state: native success without both required steps is not reusable" "both required steps" -- \
+  evidence-state --repo o/r --sha "$SHA" --out "$work/evidence-state-native-missing.json"
 
 # ---------------------------------------------------------------------------
 # Case 2c: `pin-evidence` - completed Verify run/jobs/step/attempt facts for strict Q42
@@ -1933,8 +2174,10 @@ for stale in ("release_created", "calls.log"):
         p.unlink()
 
 def run(rid, number, workflow_id):
-    return {"id": rid, "run_number": number, "status": "completed", "conclusion": "success",
-            "created_at": "2026-10-08T10:%02d:00Z" % (number % 60),
+    created = "2026-10-08T10:%02d:00Z" % (number % 60)
+    return {"id": rid, "run_number": number, "run_attempt": 1, "status": "completed",
+            "conclusion": "success", "created_at": created,
+            "run_started_at": created, "updated_at": created,
             "html_url": "https://example.invalid/runs/%d" % rid,
             "head_sha": sha, "workflow_id": workflow_id}
 

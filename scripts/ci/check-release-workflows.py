@@ -2023,6 +2023,105 @@ def check_q42_completion_gate():
            "checkout=%s" % (gate_checkout[0].get("with") if gate_checkout else None))
 
 
+def check_e09_live_evidence_and_reuse():
+    """Guard the E09 live authority / evidence reuse contract.
+
+    Offline release-approval.sh stays a pure record integrity check. The approval writer and every
+    release authority instead consume the same immediate latest-attempt evidence-state. A skipped
+    source job is allowed only behind a passed reuse flag; its consumers recheck live evidence.
+    """
+    print("== E09 live evidence, early approval, auditable reuse ==")
+    approval_text, approval_doc, _ = load(os.path.join(WF, "release-approval.yml"))
+    approval_steps = [step for job in (approval_doc.get("jobs") or {}).values()
+                      for step in (job.get("steps") or [])]
+    collect = next((step for step in approval_steps
+                    if step.get("name") == "collect the latest-attempt gate evidence at this candidate"), {})
+    collect_run = collect.get("run") or ""
+    report("E09 approval: selects the immediate latest-attempt evidence, not success-first",
+           "evidence-state" in collect_run
+           and ".approval_evidence" in collect_run
+           and all("--workflow %s" % wf in collect_run
+                   for wf in ("verify.yml", "release-contract-verify.yml", "native-macos.yml"))
+           and "gh run list" not in approval_text
+           and 'select(.headSha' not in approval_text,
+           "collect step uses evidence-state")
+
+    reader = os.path.join(HERE, "release-approval.sh")
+    reader_text = open(reader, encoding="utf-8").read()
+    report("E09 approval: offline record reader keeps no network/evidence-state dependency",
+           "gh api" not in reader_text and "git ls-remote" in reader_text
+           and "evidence-state" not in reader_text,
+           "static record integrity only")
+
+    kernel_text, kernel, _ = load(os.path.join(WF, "kernel-release.yml"))
+    jobs = kernel["jobs"]
+    freeze = jobs["freeze"]
+    outputs = freeze.get("outputs") or {}
+    report("E09 kernel: freeze exposes audited per-gate reuse decisions",
+           outputs.get("reuse_verify") == "${{ steps.authority.outputs.reuse_verify }}"
+           and outputs.get("reuse_contract") == "${{ steps.authority.outputs.reuse_contract }}",
+           str(outputs))
+    authority = next((step for step in freeze.get("steps") or []
+                      if step.get("id") == "authority"), {})
+    authority_run = authority.get("run") or ""
+    report("E09 kernel: approval is checked in freeze before independent gates/producers",
+           "release-approval.sh check" in authority_run
+           and "--workflow kernel-release.yml" in authority_run
+           and "evidence-state" in authority_run
+           and "--allow-not-ready" in authority_run
+           and "reuse_verify=true" in authority_run and "reuse_contract=true" in authority_run
+           and "reuse_verify=false" in authority_run and "reuse_contract=false" in authority_run
+           and 'native_decision" != passed' in authority_run,
+           "authority step id=%r" % authority.get("id"))
+    report("E09 kernel: dry runs neither require approval nor claim reusable evidence",
+           'if [ "$DRY_RUN" = "true" ]' in authority_run
+           and 'reuse: {verify: false, contract: false}' in authority_run,
+           "dry-run branch")
+    report("E09 kernel: Verify and contract can be skipped only on their passed reuse flag",
+           jobs["verify"].get("if") == "${{ needs.freeze.outputs.reuse_verify != 'true' }}"
+           and jobs["contract"].get("if") == "${{ needs.freeze.outputs.reuse_contract != 'true' }}"
+           and jobs["verify"].get("uses") == "./.github/workflows/verify.yml"
+           and jobs["contract"].get("uses") == "./.github/workflows/release-contract-verify.yml",
+           "verify=%r contract=%r" % (jobs["verify"].get("if"), jobs["contract"].get("if")))
+    stage_if = str(jobs["stage"].get("if") or "")
+    report("E09 kernel: stage accepts skipped gates only with all producers successful",
+           "needs.verify.result" in stage_if and "'skipped'" in stage_if
+           and "needs.contract.result" in stage_if
+           and all("needs.%s.result == 'success'" % name in stage_if
+                   for name in ("freeze", "linux", "macos", "windows", "desktop", "android", "apple", "sfa")),
+           stage_if.replace("\n", " ")[:160])
+    stage_steps = jobs["stage"].get("steps") or []
+    stage_names = [step.get("name") for step in stage_steps]
+    stage_check = next((step for step in stage_steps
+                        if step.get("name") == "Recheck approval and live exact-SHA evidence before staging"), {})
+    stage_check_run = stage_check.get("run") or ""
+    report("E09 kernel: stage rechecks approval + strict live evidence before packaging",
+           stage_check.get("if") == "${{ !inputs.dry_run }}"
+           and "release-approval.sh check" in stage_check_run
+           and "evidence-state" in stage_check_run and "--allow-not-ready" not in stage_check_run
+           and 0 <= stage_names.index(stage_check.get("name")) < stage_names.index("Verify and package the complete candidate"),
+           "step order=%r" % stage_names[:3])
+    publish_steps = jobs["publish"].get("steps") or []
+    publish_names = [step.get("name") for step in publish_steps]
+    approve = next((step for step in publish_steps
+                    if step.get("name") == "Require an approved candidate before any release write"), {})
+    approve_run = approve.get("run") or ""
+    report("E09 kernel: publish rechecks live exact-SHA evidence after approval, before promoting",
+           "release-approval.sh check" in approve_run and "evidence-state" in approve_run
+           and "--allow-not-ready" not in approve_run
+           and approve_run.index("release-approval.sh check") < approve_run.index("evidence-state")
+           and publish_names.index("Require an approved candidate before any release write")
+           < publish_names.index("Promote the verified bundle to a stable Release"),
+           "approval then live evidence then promote")
+    artifact_paths = "\n".join(str((step.get("with") or {}).get("path") or "")
+                               for step in freeze.get("steps") or []
+                               if str(step.get("uses", "")).startswith("actions/upload-artifact"))
+    report("E09 audit: reused run/attempt decisions are retained in the report artifact",
+           "release-evidence-state.json" in artifact_paths
+           and "release-reuse-decision.json" in artifact_paths,
+           "state and decision paths")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="check-release-workflows.py",
@@ -2080,6 +2179,8 @@ def main(argv=None):
     check_gh_token()
     print()
     check_q42_completion_gate()
+    print()
+    check_e09_live_evidence_and_reuse()
     print()
     check_release_prepare()
     print()

@@ -6,6 +6,7 @@
 #   release-artifacts.sh check-tag  --tag TAG
 #   release-artifacts.sh plan       --repo R --sha SHA --out FILE [--interval N] [--timeout N]
 #   release-artifacts.sh evidence   --repo R --sha SHA --out FILE [--interval N] [--timeout N]
+#   release-artifacts.sh evidence-state --repo R --sha SHA --out FILE [--workflow W]... [--allow-not-ready]
 #   release-artifacts.sh pin-evidence --repo R --sha SHA --out FILE
 #   release-artifacts.sh download   --repo R --plan FILE --dir DIR
 #   release-artifacts.sh macos-dmg  --repo R --sha SHA --version V --out DIR [--run ID]
@@ -17,6 +18,9 @@
 # `plan` and `evidence` answer two different release questions and both must pass before
 # anything is published: `plan` selects the run that produced each product artifact, and
 # `evidence` proves the source and tooling gates succeeded at the same commit. See `cmd_evidence`.
+# `evidence-state` is the immediate, non-polling read of the latest attempt for several evidence
+# gates. It is the single live view shared by the approval writer and the release authorities;
+# approval records themselves remain judged by the offline release-approval.sh reader.
 #
 # # Why this file exists
 #
@@ -329,38 +333,81 @@ resolve_workflow_id() {
   printf '%s\n' "$id"
 }
 
-# newest_run <repo> <workflow id> <sha>
+# latest_run_row <repo> <workflow id> <sha>
 #
-# Prints one TSV row for the NEWEST run of that workflow on that exact commit,
-# or nothing when the commit has no run of it. The query is filtered by
-# head_sha server-side, so it does not matter how many other runs exist or how
-# the API orders them.
-newest_run() {
-  local repo="$1" wfid="$2" sha="$3" rows
+# Prints one TSV row (id, run_number, run_attempt, status, conclusion, created_at,
+# run_started_at, updated_at, html_url, head_sha, workflow_id) for the chronologically latest
+# ATTEMPT of that workflow on that exact commit, or nothing when the commit has no run.
+#
+# A rerun keeps its run id and run_number and increments run_attempt; its run_started_at (and
+# updated_at) describe the new attempt. Sorting by run_number/id alone can therefore let a newer
+# run's old green hide a later failed retry of an older run. Selection uses the last observed
+# attempt update first (a failure finishing later revokes an older green, an in-flight attempt is
+# pending), then its start/creation time and the stable numeric tie-breakers. The list query is
+# filtered by head_sha server-side; identity is re-checked by every caller before it trusts the row.
+latest_run_row() {
+  local repo="$1" wfid="$2" sha="$3" rows fields selected
+  fields='[.id, .run_number, (.run_attempt // 1), .status, (if (.conclusion // "") == "" then "-" else .conclusion end), (.created_at // ""), (.run_started_at // ""), (.updated_at // ""), .html_url, .head_sha, .workflow_id] | @tsv'
   # `.conclusion` is null while a run is in progress, and the API is documented to
   # use null rather than "" - but both are normalised to "-" here, because `//`
   # alone does NOT substitute for an empty string, and a tab-separated EMPTY field
   # is consumed by `read`: tab is IFS whitespace, so `read` collapses runs of it and
   # every later field shifts left by one, silently turning the workflow id into the
   # head SHA.
-  local conclusion_field='(if (.conclusion // "") == "" then "-" else .conclusion end)'
   if ! rows="$(gh api --paginate \
       "repos/$repo/actions/workflows/$wfid/runs?head_sha=$sha&per_page=100" \
-      --jq ".workflow_runs[] | [.id, .run_number, .status, $conclusion_field, .created_at, .html_url, .head_sha, .workflow_id] | @tsv")"; then
+      --jq ".workflow_runs[] | $fields")"; then
     die "the GitHub API query for workflow $wfid on $sha failed. Refusing to continue: an unreadable answer is not a green one."
   fi
   [ -n "$rows" ] || return 0
 
-  local row
-  while IFS= read -r row; do
-    [ -n "$row" ] || continue
-    # awk counts an empty field where bash `read` would silently consume it, so
-    # this is the guard that notices a shift instead of trusting it.
-    [ "$(printf '%s' "$row" | awk -F'\t' '{print NF}')" -eq 8 ] || die \
-      "the API returned a run row with the wrong number of fields:
-      $row"
-    printf '%s\n' "$row"
-  done <<<"$rows" | sort -t$'\t' -k2,2n -k1,1n | tail -n 1
+  # awk would count an empty field where bash `read` would silently consume it. Python keeps the
+  # 11-field shape check and the timestamp ordering in one place, and fails instead of guessing
+  # when GitHub returns a malformed row or an unparseable attempt.
+  selected="$(printf '%s\n' "$rows" | python3 -c '
+import sys
+
+best = None
+for line in sys.stdin.read().splitlines():
+    if not line:
+        continue
+    fields = line.split("\t")
+    if len(fields) != 11:
+        raise SystemExit("the API returned a run row with %d fields, expected 11: %r" % (len(fields), line))
+    try:
+        run_id, run_number, attempt = int(fields[0]), int(fields[1]), int(fields[2])
+    except ValueError:
+        raise SystemExit("the API returned a non-numeric run identity: %r" % line)
+    if run_id < 1 or run_number < 1 or attempt < 1:
+        raise SystemExit("the API returned a non-positive run identity: %r" % line)
+    created, started, updated = fields[5], fields[6], fields[7]
+    # updated_at is when GitHub last observed the state of this attempt (including completion of an
+    # older-starting concurrent attempt). run_started_at breaks ties for newly dispatched attempts,
+    # and created_at covers a queued run that has no start time yet. ISO-8601 UTC values sort
+    # correctly.
+    observed = updated or started or created
+    begins = started or created or updated
+    key = (observed, begins, run_number, attempt, run_id)
+    if best is None or key > best[0]:
+        best = (key, fields)
+if best is None:
+    raise SystemExit("no run rows were returned")
+print("\t".join(best[1]))
+')" || die "could not order the GitHub run attempts for workflow $wfid on $sha; refusing to select from malformed facts."
+  printf '%s\n' "$selected"
+}
+
+# newest_run <repo> <workflow id> <sha>
+#
+# Compatibility TSV used by plan/evidence/pin-evidence: the selected attempt's first eight fields.
+# New consumers that must prove attempt timing or expose the selected attempt use latest_run_row.
+newest_run() {
+  local row rid rnum attempt status conclusion created started updated url rsha rwfid
+  row="$(latest_run_row "$1" "$2" "$3")"
+  [ -n "$row" ] || return 0
+  IFS=$'\t' read -r rid rnum attempt status conclusion created started updated url rsha rwfid <<<"$row"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "$rid" "$rnum" "$status" "$conclusion" "$created" "$url" "$rsha" "$rwfid"
 }
 
 # ---------------------------------------------------------------------------
@@ -808,6 +855,321 @@ $(printf '      %s\n' $bad)      A run whose job was skipped or failed did not p
     "the evidence plan has $lines row(s), expected ${#REQUIRED_EVIDENCE[@]}. Refusing to release on partial evidence."
 
   note "PASS: every required evidence gate succeeded, every job included, for $sha"
+}
+
+# attempt_jobs_for_state <repo> <run id> <attempt> <sha> <label>
+#
+# Reads the jobs of one exact run attempt and refuses a partial, mis-scoped or unreadable answer.
+# The output is the small normalized JSON object consumed by evidence-state. pin-evidence keeps its
+# own stricter projection-oriented reader; this one exists so evidence-state can check every job of
+# the selected attempt before reuse.
+attempt_jobs_for_state() {
+  local repo="$1" rid="$2" attempt="$3" sha="$4" label="$5" raw jobs_json
+  if ! raw="$(gh api --paginate "repos/$repo/actions/runs/$rid/attempts/$attempt/jobs?per_page=100")"; then
+    die "cannot read jobs for $label run $rid attempt $attempt. An unreadable answer is not a green one."
+  fi
+  jobs_json="$(printf '%s\n' "$raw" | python3 -c '
+import json, sys
+text = sys.stdin.read()
+decoder = json.JSONDecoder()
+documents = []
+at = 0
+while True:
+    while at < len(text) and text[at].isspace():
+        at += 1
+    if at >= len(text):
+        break
+    document, at = decoder.raw_decode(text, at)
+    documents.append(document)
+rid, attempt, sha = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+total = max([int(d.get("total_count") or 0) for d in documents] or [0])
+jobs = []
+for document in documents:
+    jobs.extend(document.get("jobs") or [])
+if not jobs or len(jobs) != total:
+    raise SystemExit("job list is empty or does not match total_count (%d != %d)" % (len(jobs), total))
+clean = []
+for job in jobs:
+    if (job.get("run_id") != rid or job.get("run_attempt") != attempt
+            or job.get("head_sha") != sha):
+        raise SystemExit("job %r does not belong to run %d attempt %d at %s"
+                         % (job.get("name"), rid, attempt, sha))
+    clean.append({
+        "id": job.get("id"), "name": job.get("name"), "status": job.get("status"),
+        "conclusion": job.get("conclusion"), "run_id": job.get("run_id"),
+        "run_attempt": job.get("run_attempt"), "head_sha": job.get("head_sha"),
+        "steps": [{"name": step.get("name"), "status": step.get("status"),
+                   "conclusion": step.get("conclusion")} for step in (job.get("steps") or [])],
+    })
+print(json.dumps({"jobs": clean}, separators=(",", ":"), sort_keys=True))
+' "$rid" "$attempt" "$sha")" || die \
+    "$label run $rid attempt $attempt has missing/unreadable jobs or a job set that does not match total_count/run/attempt/SHA. Refusing to reuse or approve partial job facts."
+  printf '%s\n' "$jobs_json"
+}
+
+# evidence-state --repo R --sha SHA --out FILE [--workflow W]... [--allow-not-ready]
+#
+# The immediate, read-only source-evidence decision used before approval is written and before a
+# release authority reuses or writes anything. Unlike `evidence`, it never sleeps and never falls
+# back: the latest ATTEMPT across all runs for workflow+exact-SHA is selected by latest_run_row.
+#
+# States: passed (every selected attempt and job is green), pending (the latest attempt is still
+# running), failed (latest result is a failure/cancel/skip or a job is not successful), missing (no
+# run exists for that workflow at the SHA). Malformed rows, a changed run/attempt during the read,
+# unreadable jobs or an API failure return nonzero and write no success state. With
+# --allow-not-ready a well-formed pending/failed/missing result returns 0 so a planner can report
+# "do not reuse" and run the missing gates; it never makes that state reusable. Without it, only
+# passed returns 0.
+cmd_evidence_state() {
+  local repo="" sha="" out="" allow_not_ready=false
+  local -a workflows=()
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --repo) repo="${2:-}"; shift 2 ;;
+      --sha) sha="${2:-}"; shift 2 ;;
+      --out) out="${2:-}"; shift 2 ;;
+      --workflow) workflows+=("${2:-}"); shift 2 ;;
+      --allow-not-ready) allow_not_ready=true; shift ;;
+      *) die "evidence-state: unknown argument '$1'" ;;
+    esac
+  done
+  [ -n "$repo" ] || die "evidence-state: --repo is required"
+  [ -n "$sha" ] || die "evidence-state: --sha is required"
+  [ -n "$out" ] || die "evidence-state: --out is required"
+  [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "evidence-state: invalid repository '$repo'"
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "evidence-state: --sha must be a full lowercase commit id"
+
+  if [ "${#workflows[@]}" -eq 0 ]; then
+    workflows=(
+      ".github/workflows/verify.yml"
+      ".github/workflows/release-contract-verify.yml"
+      ".github/workflows/native-macos.yml"
+    )
+  fi
+  local raw existing normalized=() wf base wfid row
+  local rid rnum attempt status conclusion created started updated url rsha rwfid
+  local detail_json detail did dattempt dwid dsha dstatus dconclusion dnum durl dpath drepo
+  local work items
+  work="$(mktemp -d "${TMPDIR:-/tmp}/evidence-state.XXXXXX")"
+  items="$work/items.tsv"
+  : > "$items"
+  trap 'rm -rf "$work"' RETURN
+
+  mkdir -p "$(dirname "$out")"
+  for raw in "${workflows[@]}"; do
+    case "$raw" in
+      .github/workflows/*) wf="$raw" ;;
+      *) wf=".github/workflows/$raw" ;;
+    esac
+    base="${wf##*/}"
+    [[ "$base" =~ ^[A-Za-z0-9_.-]+[.]ya?ml$ ]] || die "evidence-state: invalid workflow '$raw'"
+    for existing in "${normalized[@]}"; do
+      [ "$existing" != "$wf" ] || die "evidence-state: workflow '$wf' was requested more than once"
+    done
+    normalized+=("$wf")
+    wfid="$(resolve_workflow_id "$repo" "$wf")"
+    row="$(latest_run_row "$repo" "$wfid" "$sha")"
+    if [ -z "$row" ]; then
+      printf '%s\t%s\t%s\t\t\t\tmissing\t-\t\t\t\t%s\t\t-\n' \
+        "$base" "$wf" "$wfid" "$sha" >> "$items"
+      continue
+    fi
+    IFS=$'\t' read -r rid rnum attempt status conclusion created started updated url rsha rwfid <<<"$row"
+    [[ "$rid" =~ ^[1-9][0-9]*$ && "$rnum" =~ ^[1-9][0-9]*$ && "$attempt" =~ ^[1-9][0-9]*$ ]] ||
+      die "evidence-state: malformed run identity for $wf: $row"
+    [ "$rwfid" = "$wfid" ] || die "evidence-state: selected run $rid reports workflow_id $rwfid, not $wfid"
+    [ "$rsha" = "$sha" ] || die "evidence-state: selected run $rid for $wf reports head_sha $rsha, not $sha"
+    [ -n "$url" ] || die "evidence-state: selected run $rid for $wf has no URL"
+
+    if ! detail_json="$(gh api "repos/$repo/actions/runs/$rid")"; then
+      die "evidence-state: cannot read run $rid of $wf; an unreadable answer is not a green one."
+    fi
+    detail="$(printf '%s' "$detail_json" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+repo = (d.get("repository") or {}).get("full_name") or ""
+values = [d.get("id"), d.get("run_attempt"), d.get("workflow_id"), d.get("head_sha"),
+          d.get("status"), d.get("conclusion") or "-", d.get("run_number"),
+          d.get("html_url"), d.get("path") or "", repo]
+print("\t".join("" if value is None else str(value) for value in values))
+')" || die "evidence-state: cannot parse run $rid of $wf; an unreadable answer is not a green one."
+    IFS=$'\t' read -r did dattempt dwid dsha dstatus dconclusion dnum durl dpath drepo <<<"$detail"
+    [ "$did" = "$rid" ] || die "evidence-state: run endpoint returned id '$did' for selected run $rid"
+    [ "$dattempt" = "$attempt" ] || die "evidence-state: $wf run $rid changed attempt $attempt -> $dattempt during the read; collect again"
+    [ "$dwid" = "$wfid" ] || die "evidence-state: $wf run $rid reports workflow_id $dwid, not $wfid"
+    [ "$dsha" = "$sha" ] || die "evidence-state: $wf run $rid reports head_sha $dsha, not $sha"
+    [ "$dpath" = "$wf" ] || die "evidence-state: $wf run $rid is workflow path '$dpath', not '$wf'"
+    [ "$drepo" = "$repo" ] || die "evidence-state: $wf run $rid belongs to repository '$drepo', not '$repo'"
+    [ "$dnum" = "$rnum" ] || die "evidence-state: $wf run $rid reports run_number '$dnum', not '$rnum'"
+    [ "$dstatus" = "$status" ] && [ "$dconclusion" = "$conclusion" ] ||
+      die "evidence-state: $wf run $rid changed state while being read; collect again"
+
+    local jobsfile="-"
+    if [ "$status" = "completed" ] && [ "$conclusion" = "success" ]; then
+      jobsfile="$work/jobs-$rid-$attempt.json"
+      attempt_jobs_for_state "$repo" "$rid" "$attempt" "$sha" "$wf" > "$jobsfile"
+    fi
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+      "$base" "$wf" "$wfid" "$rid" "$rnum" "$attempt" "$status" "$conclusion" \
+      "$created" "$started" "$updated" "$sha" "$url" "$jobsfile" >> "$items"
+  done
+
+  local rc=0 tmpout="${out}.tmp.$$"
+  python3 - "$items" "$repo" "$sha" "$allow_not_ready" "$tmpout" <<'PY' || rc=$?
+import datetime
+import json
+import sys
+
+items_file, repo, sha, allow, output = sys.argv[1:6]
+in_flight = {"queued", "in_progress", "pending", "requested", "waiting"}
+native_steps = {
+    "release macOS unit suite (Darwin tags)",
+    "the UoT write contract under the shipped Darwin profile",
+}
+def has_native_steps(job):
+    by_name = {step.get("name"): step for step in job.get("steps") or []}
+    return (native_steps <= set(by_name)
+            and all(by_name[name].get("status") == "completed"
+                    and by_name[name].get("conclusion") == "success"
+                    for name in native_steps))
+rows = []
+with open(items_file, encoding="utf-8") as handle:
+    for line in handle.read().splitlines():
+        if not line:
+            continue
+        fields = line.split("\t")
+        if len(fields) != 14:
+            raise SystemExit("evidence-state: malformed internal row")
+        (base, path, wid, rid, rnum, attempt, status, conclusion,
+         created, started, updated, head, url, jobsfile) = fields
+        row = {
+            "workflow": base,
+            "workflow_path": path,
+            "workflow_id": int(wid),
+            "run_id": int(rid) if rid else None,
+            "run_number": int(rnum) if rnum else None,
+            "run_attempt": int(attempt) if attempt else None,
+            "status": status,
+            "conclusion": conclusion,
+            "created_at": created,
+            "run_started_at": started,
+            "updated_at": updated,
+            "head_sha": head,
+            "html_url": url,
+            "jobs": [],
+            "decision": "",
+            "problem": "",
+        }
+        problems = []
+        jobs = []
+        if not rid:
+            row["decision"] = "missing"
+            problems.append("no run exists for this workflow at the exact candidate SHA")
+        elif status in in_flight:
+            row["decision"] = "pending"
+            problems.append("latest attempt is still %s" % status)
+        elif status != "completed":
+            row["decision"] = "failed"
+            problems.append("latest attempt has unexpected status %s" % status)
+        elif conclusion != "success":
+            row["decision"] = "failed"
+            problems.append("latest attempt did not succeed: conclusion=%s" % conclusion)
+        else:
+            try:
+                with open(jobsfile, encoding="utf-8") as handle:
+                    jobs = json.load(handle).get("jobs") or []
+            except Exception as exc:
+                row["decision"] = "failed"
+                problems.append("cannot read the selected attempt's jobs: %s" % exc)
+            else:
+                row["jobs"] = jobs
+                bad = []
+                for job in jobs:
+                    if job.get("status") != "completed":
+                        bad.append("%s is %s" % (job.get("name"), job.get("status")))
+                    elif job.get("conclusion") not in ("success", "neutral"):
+                        bad.append("%s %s" % (job.get("name"), job.get("conclusion")))
+                if bad:
+                    problems.append("not every job completed successfully: " + "; ".join(bad))
+                if base == "native-macos.yml":
+                    matched = any(
+                        has_native_steps(job)
+                        and job.get("status") == "completed"
+                        and job.get("conclusion") == "success"
+                        for job in jobs
+                    )
+                    if not matched:
+                        problems.append("latest native-macos.yml attempt has no completed successful release job with both required steps")
+                row["decision"] = "failed" if problems else "passed"
+        row["problem"] = "; ".join(problems)
+        rows.append(row)
+
+decisions = [row["decision"] for row in rows]
+if "failed" in decisions:
+    state = "failed"
+elif "pending" in decisions:
+    state = "pending"
+elif "missing" in decisions:
+    state = "missing"
+else:
+    state = "passed"
+approval_evidence = []
+for row in rows:
+    entry = {
+        "workflow": row["workflow"],
+        "run_id": row["run_id"],
+        "run_attempt": row["run_attempt"],
+        "head_sha": row["head_sha"],
+        "conclusion": row["conclusion"],
+    }
+    if row["workflow"] == "native-macos.yml":
+        native_job = next((job for job in row["jobs"]
+                           if has_native_steps(job)
+                           and job.get("status") == "completed"
+                           and job.get("conclusion") == "success"), None)
+        if native_job:
+            entry.update({
+                "job_id": native_job.get("id"),
+                "job_name": native_job.get("name"),
+                "job_conclusion": native_job.get("conclusion"),
+                "job_status": native_job.get("status"),
+                "steps": [step for step in native_job.get("steps") or []
+                          if step.get("name") in native_steps],
+            })
+    approval_evidence.append(entry)
+document = {
+    "schema": 1,
+    "kind": "live-evidence-state",
+    "repo": repo,
+    "head_sha": sha,
+    "checked_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "state": state,
+    "problems": ["%s: %s" % (row["workflow"], row["problem"]) for row in rows if row["problem"]],
+    "workflows": rows,
+    "approval_evidence": approval_evidence,
+}
+with open(output, "w", encoding="utf-8", newline="\n") as handle:
+    json.dump(document, handle, indent=2, sort_keys=True)
+    handle.write("\n")
+
+for row in rows:
+    print("  %-36s %-7s run %s attempt %s" % (
+        row["workflow"], row["decision"], row["run_id"] if row["run_id"] else "-",
+        row["run_attempt"] if row["run_attempt"] else "-"))
+if state != "passed" and allow != "true":
+    print("FAIL: live exact-SHA evidence is %s: %s" % (state, "; ".join(document["problems"])),
+          file=sys.stderr)
+    raise SystemExit(1)
+PY
+  rm -rf "$work"
+  trap - RETURN
+  # Keep the state file on a strict refusal too: it is the diagnosis for which attempt won and
+  # why it is not reusable. Malformed API answers die earlier and never produce a success state.
+  [ ! -f "$tmpout" ] || mv "$tmpout" "$out"
+  if [ "$rc" -ne 0 ]; then
+    return "$rc"
+  fi
+  note "evidence state: $sha is passed and reusable in $out"
 }
 
 # ---------------------------------------------------------------------------
@@ -2843,7 +3205,7 @@ cmd_stage_candidate() {
 }
 
 main() {
-  [ "$#" -gt 0 ] || die "usage: release-artifacts.sh <check-tag|release-version|plan|evidence|pin-evidence|download|desktop|macos-dmg|verify|flatten|check-upload|publish-flag|expected-assets|self-sign-asset-name|publish-args|verify-public-release> [args]"
+  [ "$#" -gt 0 ] || die "usage: release-artifacts.sh <check-tag|release-version|plan|evidence|evidence-state|pin-evidence|download|desktop|macos-dmg|verify|flatten|check-upload|publish-flag|expected-assets|self-sign-asset-name|publish-args|verify-public-release> [args]"
   local sub="$1"
   shift
   case "$sub" in
@@ -2852,6 +3214,7 @@ main() {
     release-version) cmd_release_version "$@" ;;
     plan) cmd_plan "$@" ;;
     evidence) cmd_evidence "$@" ;;
+    evidence-state) cmd_evidence_state "$@" ;;
     pin-evidence) cmd_pin_evidence "$@" ;;
     download) cmd_download "$@" ;;
     desktop) cmd_desktop "$@" ;;
