@@ -71,9 +71,12 @@ func TestRealBoxAutomaticIdleMaintenanceEvictsHeavyWireGuardEndpoint(t *testing.
 	require.True(t, isExpansion, "the real WireGuard endpoint must implement DeferredExpansion, got %T", endpoint)
 	require.Eventually(t, func() bool {
 		observation := expansion.ExpansionObservation()
-		return observation.Expanded && observation.Unit == outbound.ResidencyUnitHeavy
+		// The device is built asynchronously: ExportExpanded can become true while its initial
+		// dial is still in flight. Wait for that construction dial to settle before asserting the
+		// idle baseline this test is about.
+		return observation.Expanded && observation.Unit == outbound.ResidencyUnitHeavy && observation.Idle()
 	}, 5*time.Second, 5*time.Millisecond,
-		"the real userspace WireGuard device must be built and classified heavy after Start")
+		"the real userspace WireGuard device must be built, classified heavy, and idle after Start")
 	before := expansion.ExpansionObservation()
 	require.True(t, before.Idle(), "with no peer traffic and no return path it is idle: %+v", before)
 
