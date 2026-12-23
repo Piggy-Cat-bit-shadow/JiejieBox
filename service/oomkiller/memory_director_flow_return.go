@@ -297,7 +297,7 @@ func (t *adaptiveTimer) memoryDirectorUpdateFlowReturnLockedAtSequence(record *m
 		at := now
 		record.TimedOutAt = &at
 		record.State = memoryDirectorFlowReturnStateTimedOut
-		record.TerminalObservationSequence = terminalObservationSequence
+		record.TerminalObservationSequence = t.memoryDirectorFlowReturnTerminalBoundaryLocked(terminalObservationSequence)
 		record.RetestState = memoryDirectorFlowRetestStateAwaiting
 		record.Missing = record.missingNow()
 		record.MissingAtTimeout = append([]string(nil), record.Missing...)
@@ -316,7 +316,7 @@ func (t *adaptiveTimer) memoryDirectorUpdateFlowReturnLockedAtSequence(record *m
 		at := now
 		record.CompletedAt = &at
 		record.State = memoryDirectorFlowReturnStateCompleted
-		record.TerminalObservationSequence = terminalObservationSequence
+		record.TerminalObservationSequence = t.memoryDirectorFlowReturnTerminalBoundaryLocked(terminalObservationSequence)
 		record.RetestState = memoryDirectorFlowRetestStateAwaiting
 		record.Missing = nil
 		t.memoryDirectorRecordFlowReturnTransitionLocked(record, now, "flow-return-completed", MemoryDirectorOutcomeNone,
@@ -325,6 +325,22 @@ func (t *adaptiveTimer) memoryDirectorUpdateFlowReturnLockedAtSequence(record *m
 	}
 	record.State = memoryDirectorFlowReturnStateReleasePending
 	record.Missing = record.missingNow()
+}
+
+// memoryDirectorFlowReturnTerminalBoundaryLocked is the observation-sequence waterline at the
+// moment a return is confirmed terminal: every poll sample ALREADY ISSUED by then must be
+// excluded from being the post-return Retest, not only the exact sample that happened to detect
+// completion. Consider two polls that both sampled 46 MiB before the return completed: the older
+// poll (seq 4) confirms terminal while the newer poll (seq 5) is still blocked before its step.
+// The boundary must be 5 (the highest issued sequence), so neither the confirming poll nor the
+// already-issued newer poll may link a retest or retire another flow; only a later poll (seq 6)
+// with a valid sample can. The caller passes its own sample sequence (never only a Load) and this
+// takes the max with the current highest-issued waterline.
+func (t *adaptiveTimer) memoryDirectorFlowReturnTerminalBoundaryLocked(sampleSequence uint64) uint64 {
+	if current := t.observationSeq.Load(); current > sampleSequence {
+		return current
+	}
+	return sampleSequence
 }
 
 // memoryDirectorRefreshFlowReturnsLocked advances every tracked return from the poll clock. It is

@@ -755,3 +755,111 @@ func TestMemoryDirectorFlowRetestValidSampleUnblocksNextRetirement(t *testing.T)
 	require.Equal(t, memoryDirectorFlowRetestStateLinked, firstRecord.RetestState)
 	require.NotNil(t, firstRecord.NextDecision)
 }
+
+// TestMemoryDirectorFlowRetestTwoPreReturnSamplesBlockedByBoundary is the M16#4 concurrent
+// probe: two polls both read 46 MiB before the first flow's return completed (actual usage then
+// 32 MiB). The older poll confirms terminal at seq 4 while the newer poll has already been issued
+// seq 5 and is blocked before its step. The terminal boundary must cover BOTH pre-return samples
+// (the highest issued waterline 5), so neither seq 4 nor seq 5 can write Retest or retire the
+// second flow. Only the next valid sample (seq 6) may unlock the retest and the next retirement.
+func TestMemoryDirectorFlowRetestTwoPreReturnSamplesBlockedByBoundary(t *testing.T) {
+	host := newZeroIdleFixture(t, 45)
+	timer := host.adaptiveTimer
+	disposal := make(chan struct{})
+	owner, batch := newM16FlowReturnOwner(2, disposal)
+	second := owner.observations[0]
+	second.ID++
+	wireM16FlowReturnOwner(timer, owner)
+	first := m16DriveFlowReturnAction(t, host, owner)
+	actionID := first.Action.ActionID
+	host.poll()
+	m16AdvanceClock(host, 3*time.Second)
+	owner.mu.Lock()
+	owner.observations = []adapter.FlowObservation{second}
+	owner.mu.Unlock()
+
+	oldRead := timer.sampleFunc
+	oldSummary := timer.memoryDirectorFlowSummary
+	var reads atomic.Int32
+	var summaries atomic.Int32
+	olderSampled := make(chan struct{})
+	newerSampled := make(chan struct{})
+	resumeOlder := make(chan struct{})
+	resumeNewer := make(chan struct{})
+	timer.sampleFunc = func() memorySample {
+		reads.Add(1)
+		return oldRead()
+	}
+	timer.memoryDirectorFlowSummary = func() adapter.FlowReclaimSummary {
+		switch summaries.Add(1) {
+		case 1:
+			close(olderSampled)
+			<-resumeOlder
+		case 2:
+			close(newerSampled)
+			<-resumeNewer
+		}
+		return oldSummary()
+	}
+	oldDone := make(chan struct{})
+	go func() {
+		timer.poll()
+		close(oldDone)
+	}()
+	<-olderSampled
+	oldSeq := timer.observationSeq.Load()
+	newDone := make(chan struct{})
+	go func() {
+		timer.poll()
+		close(newDone)
+	}()
+	<-newerSampled
+	newSeq := timer.observationSeq.Load()
+	require.Equal(t, oldSeq+1, newSeq)
+
+	// Trigger completion only after the older poll already holds t.access (it has set
+	// lastAppliedObservation=oldSeq and is in its clock read). Both polls' samples are 46 MiB.
+	oldClock := timer.now
+	var complete sync.Once
+	timer.access.Lock()
+	timer.now = func() time.Time {
+		if timer.lastAppliedObservation == oldSeq {
+			complete.Do(func() {
+				host.setUsage(32)
+				batch.remaining.Store(0)
+				close(disposal)
+			})
+		}
+		return oldClock()
+	}
+	timer.access.Unlock()
+	close(resumeOlder)
+	<-oldDone
+	terminal := m16FlowReturnFromReport(t, m16Report(t, host), actionID)
+	require.GreaterOrEqual(t, terminal.TerminalObservationSequence, newSeq,
+		"terminal boundary must cover every sample already issued when the return is confirmed")
+	close(resumeNewer)
+	<-newDone
+	require.Eventually(t, timer.executorIdle, time.Second, time.Millisecond)
+	after := m16FlowReturnFromReport(t, m16Report(t, host), actionID)
+	require.Equal(t, 2, int(reads.Load()))
+	require.Nil(t, after.Retest, "the already-issued newer poll sampled 46 MiB before the return and cannot link it")
+	require.Equal(t, 1, owner.calls(), "neither pre-return sample may retire the second flow")
+	require.Equal(t, memoryDirectorFlowRetestStateAwaiting, after.RetestState)
+
+	// The next (not yet issued at confirmation) valid sample is the only one allowed to unlock.
+	timer.access.Lock()
+	timer.now = oldClock
+	timer.access.Unlock()
+	timer.sampleFunc = oldRead
+	timer.memoryDirectorFlowSummary = oldSummary
+	host.setUsage(46)
+	host.poll()
+	require.Eventually(t, func() bool { return owner.calls() == 2 }, 5*time.Second, time.Millisecond,
+		"the next valid post-boundary sample should link Retest and unlock the next retirement")
+	report := m16Report(t, host)
+	final := m16FlowReturnFromReport(t, report, actionID)
+	require.NotNil(t, final.Retest)
+	require.Greater(t, final.RetestObservationSequence, after.TerminalObservationSequence)
+	require.EqualValues(t, 46*1024*1024, final.Retest.FootprintBytes)
+}
