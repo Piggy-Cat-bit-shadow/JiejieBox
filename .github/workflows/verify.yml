@@ -287,18 +287,19 @@ jobs:
       - name: the frozen pins have completed Verify evidence (preflight)
         # `verify` above proved the pins are CONSISTENT with the lock. This step is the push-time
         # PREFLIGHT of the Q42 gate, not final acceptance. It re-reads source-lock.json out of each
-        # recorded run commit, refuses contradictory observations/declared gaps and only accepts a
-        # completed successful Verify run (jobs and key build/race/consumer steps included) as full
-        # pin-set coverage. A ledger, merge guard or single-platform producer success is reported
-        # as its own scope and does NOT count as Verify.
+        # recorded run commit and refuses contradictory observations/declared gaps. The legacy
+        # release/pin-runs.json parent_runs (even a Verify success) are AUDIT records only here:
+        # they carry no verified run/attempt/jobs/key-step facts and never become final coverage.
+        # A ledger, merge guard or single-platform producer success is likewise only its own scope.
         #
-        # A new pin set cannot already have a completed run of THIS candidate before this workflow
-        # has run it. In that one case preflight reports a structured pending (pin digest, missing
-        # Verify evidence, next entry) and exits 0, so the real compile, race and consumer tests
-        # below still execute. Pending is not a pass: the strict consumers (release preparation,
-        # approval, tagged recovery and kernel-release freeze) run check-pin-runs.py without
-        # --preflight against the completed run's real API evidence. A green run never vouches for
-        # itself, and no pin-runs.json backfill commit is needed.
+        # This preflight passes NO --evidence, so after the static checks it normally reports a
+        # structured PENDING (pin digest, missing trusted Verify evidence, next entry) and exits 0.
+        # That lets the real compile, race and consumer tests below execute. Pending is not a pass:
+        # the strict consumers (release preparation, approval, tagged recovery and kernel-release
+        # freeze) run check-pin-runs.py without --preflight and pass real pin-evidence JSON for the
+        # completed run. Strict with no --evidence rejects even a historical Verify success: there is
+        # no legacy exemption. A green run never vouches for itself, and no pin-runs.json backfill
+        # commit is needed.
         #
         # `--fetch-missing`: this checkout is one commit deep, so recorded run commits are not here.
         # The gate fetches exactly those commits (depth 1) instead of the whole history - it reads

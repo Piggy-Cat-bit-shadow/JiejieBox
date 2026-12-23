@@ -272,13 +272,7 @@ def evidence_document(sha, run_id=9001, attempt=1, repo="owner/kernel"):
 
 
 def case_shallow_checkout_fetches_only_the_recorded_commit():
-    """The CI case: a one-commit checkout, and the gate fetches just the recorded run commit.
-
-    `verify.yml` checks out one commit. Without `--fetch-missing` the gate fails on the missing
-    commit - correctly, because it will not judge what it cannot read - and with it the gate fetches
-    exactly that commit (depth 1), reads its lock, and judges. This is the behaviour that turned
-    the real Verify run red once; the case exists so it cannot come back.
-    """
+    """A one-commit Verify checkout still validates recorded lock claims, then reports PENDING."""
     fixture = Fixture()
     try:
         sha = fixture.head()
@@ -287,28 +281,18 @@ def case_shallow_checkout_fetches_only_the_recorded_commit():
         shallow = os.path.join(fixture.dir, "shallow")
         sh(["git", "clone", "-q", "--depth", "1", "file:///" + fixture.repo.replace(os.sep, "/"),
             shallow], fixture.dir)
-        # The recorded run commit is not in a depth-1 clone of the recorder commit... it is HEAD,
-        # so remove it from the shallow clone's history by moving the record to an earlier commit.
         result = subprocess.run([PYTHON, TOOL, "--repo", shallow], capture_output=True, text=True,
                                 encoding="utf-8", errors="replace")
-        # HEAD itself is present, so this leg proves the happy path under a shallow clone.
-        check("shallow: a depth-1 clone can still read the run at HEAD",
-              result.returncode in (0, 1), result.stdout[-600:])
-        # Now point the record at the commit BEFORE HEAD and drop it from the shallow clone.
-        first = sh(["git", "rev-parse", "HEAD~1"], fixture.repo).stdout.strip()
-        fixture.write_runs([parent_run(first, 32)])
-        fixture.commit("record the earlier run")
-        sh(["git", "clone", "-q", "--depth", "1", "file:///" + fixture.repo.replace(os.sep, "/"),
-            shallow + "-2"], fixture.dir)
-        result = subprocess.run([PYTHON, TOOL, "--repo", shallow + "-2"],
-                                capture_output=True, text=True, encoding="utf-8", errors="replace")
+        # The recorded run commit is one commit behind the recorder, so the depth-1 clone lacks it.
         check("shallow: without --fetch-missing a missing run commit fails closed",
               result.returncode == 1 and "does not contain" in result.stdout,
               "returncode=%d %s" % (result.returncode, result.stdout[-500:]))
-        result = subprocess.run([PYTHON, TOOL, "--repo", shallow + "-2", "--fetch-missing"],
+        result = subprocess.run([PYTHON, TOOL, "--repo", shallow, "--preflight",
+                                 "--fetch-missing", "--repository", "owner/kernel"],
                                 capture_output=True, text=True, encoding="utf-8", errors="replace")
-        check("shallow: --fetch-missing fetches exactly the recorded commit and passes",
-              result.returncode == 0 and "fetched 1 recorded commit" in result.stdout,
+        check("shallow: --fetch-missing fetches the recorded commit, then preflight is PENDING",
+              result.returncode == 0 and "fetched 1 recorded commit" in result.stdout
+              and "PENDING" in result.stdout,
               "returncode=%d %s" % (result.returncode, result.stdout[-600:]))
     finally:
         fixture.cleanup()
@@ -317,18 +301,95 @@ def case_shallow_checkout_fetches_only_the_recorded_commit():
 def case_covered_pin_set_passes():
     fixture = Fixture()
     try:
-        fixture.write_runs([parent_run(fixture.head(), 11)])
-        result = fixture.run("--json", "build/pin-runs.json", expect=0)
-        check("covered: a run at a commit carrying these pins passes", "PASS" in result.stdout,
+        candidate = fixture.head()
+        fixture.write_runs([parent_run(candidate, 11)])
+        fixture._write("build/pin-evidence.json",
+                       evidence_document(candidate, run_id=9001, attempt=1))
+        result = fixture.run("--repository", "owner/kernel",
+                             "--evidence", "build/pin-evidence.json",
+                             "--json", "build/pin-runs.json", expect=0)
+        check("covered: trusted run facts at the candidate pass strict", "PASS" in result.stdout,
               result.stdout[-400:])
         with open(fixture.compare_path(), "r", encoding="utf-8") as handle:
             report = json.load(handle)
-        check("covered: the report names every pin and its run",
-              len(report["pins"]) == 4 and all(row["covered_by"] == [11] for row in report["pins"]),
+        check("covered: the report names every pin and its trusted run",
+              len(report["pins"]) == 4
+              and all(row["covered_by"] == [9001] for row in report["pins"]),
               json.dumps(report["pins"]))
+        check("covered: a matching legacy Verify row stays audit-only",
+              report["record_claims"]
+              and report["record_claims"][0]["run_id"] == 11
+              and report["record_claims"][0]["workflow_is_verify"] is True
+              and report["record_claims"][0]["accepted_as_coverage"] is False,
+              json.dumps(report.get("record_claims")))
         check("covered: the declared gap is carried into the report",
               report["pins"][3].get("gap", {}).get("checked_by", {}).get("job") == "freeze",
               json.dumps(report["pins"][3]))
+    finally:
+        fixture.cleanup()
+
+
+def case_legacy_parent_run_is_audit_only():
+    """A matching, exact-candidate Verify parent_run is history, not trusted completion evidence."""
+    fixture = Fixture()
+    try:
+        first = fixture.head()
+        fixture.write_runs([parent_run(first, 77)])
+        candidate = fixture.commit("candidate carrying the legacy Verify claim")
+        result = fixture.run("--repository", "owner/kernel",
+                             "--json", "build/legacy-strict.json", expect=1)
+        check("legacy: a same-pin Verify parent_run is still not strict coverage",
+              "as trusted completion evidence" in result.stdout
+              and "parent_runs are audit records only" in result.stdout
+              and "PASS:" not in result.stdout, result.stdout[-600:])
+        with open(os.path.join(fixture.repo, "build", "legacy-strict.json"),
+                  "r", encoding="utf-8") as handle:
+            report = json.load(handle)
+        check("legacy: the report keeps the claim for audit but never as covering_runs",
+              report["status"] == "fail" and report["covering_runs"] == []
+              and report["pending"] is None
+              and len(report["record_claims"]) == 1
+              and report["record_claims"][0]["run_id"] == 77
+              and report["record_claims"][0]["workflow_is_verify"] is True
+              and report["record_claims"][0]["accepted_as_coverage"] is False
+              and all(pin["covered_by"] == [] for pin in report["pins"]),
+              json.dumps({"covering": report["covering_runs"],
+                          "claims": report["record_claims"]}))
+
+        result = fixture.run("--preflight", "--repository", "owner/kernel",
+                             "--json", "build/legacy-preflight.json", expect=0)
+        with open(os.path.join(fixture.repo, "build", "legacy-preflight.json"),
+                  "r", encoding="utf-8") as handle:
+            preflight = json.load(handle)
+        check("legacy: preflight with only a historical Verify row is PENDING, not PASS",
+              "PENDING" in result.stdout and preflight["status"] == "pending"
+              and preflight["covering_runs"] == []
+              and len(preflight["record_claims"]) == 1,
+              result.stdout[-500:])
+
+        result = fixture.run("--at", candidate, "--repository", "owner/kernel",
+                             "--json", "build/legacy-at.json", expect=1)
+        check("legacy: --at exact SHA does not exempt a legacy parent_run from the evidence rule",
+              "as trusted completion evidence" in result.stdout,
+              result.stdout[-500:])
+
+        fixture._write("build/pin-evidence.json",
+                       evidence_document(candidate, run_id=9001, attempt=1))
+        result = fixture.run("--repository", "owner/kernel",
+                             "--evidence", "build/pin-evidence.json",
+                             "--json", "build/legacy-evidence.json", expect=0)
+        with open(os.path.join(fixture.repo, "build", "legacy-evidence.json"),
+                  "r", encoding="utf-8") as handle:
+            final = json.load(handle)
+        # Default strict binds the evidence to the checked-out HEAD; a real evidence file turns the
+        # same candidate green while the legacy claim stays audit-only.
+        check("legacy: real evidence makes the exact candidate pass and the record stays audit",
+              "PASS:" in result.stdout and final["status"] == "pass"
+              and [row["run_id"] for row in final["covering_runs"]] == [9001]
+              and len(final["record_claims"]) == 1
+              and final["record_claims"][0]["accepted_as_coverage"] is False,
+              json.dumps({"covering": final["covering_runs"],
+                          "claims": final["record_claims"]}))
     finally:
         fixture.cleanup()
 
@@ -345,14 +406,15 @@ def case_tip_shape_controls():
     fixture = Fixture()
     try:
         fixture.write_runs([parent_run(fixture.head(), 41)])
-        result = fixture.run(expect=0)
-        check("tip shape: a full 40-hex tip is accepted", "PASS" in result.stdout,
+        result = fixture.run("--preflight", "--repository", "owner/kernel", expect=0)
+        check("tip shape: a full 40-hex tip passes static preflight (PENDING, not PASS)",
+              "PENDING" in result.stdout and "PASS:" not in result.stdout,
               result.stdout[-400:])
 
         tips = observed_tips()
         tips[1] = dict(tips[1], tip=PIN_NATIVE[:38])
         fixture.write_runs([parent_run(fixture.head(), 42)], tips=tips)
-        result = fixture.run(expect=1)
+        result = fixture.run("--preflight", "--repository", "owner/kernel", expect=1)
         check("tip shape: a truncated 38-hex tip fails",
               "the observed tip is not a full 40-character commit id" in result.stdout,
               result.stdout[-500:])
@@ -360,7 +422,7 @@ def case_tip_shape_controls():
         tips = observed_tips()
         tips[1] = dict(tips[1], tip=PIN_NATIVE + "0")
         fixture.write_runs([parent_run(fixture.head(), 43)], tips=tips)
-        result = fixture.run(expect=1)
+        result = fixture.run("--preflight", "--repository", "owner/kernel", expect=1)
         check("tip shape: a 41-character tip fails",
               "the observed tip is not a full 40-character commit id" in result.stdout,
               result.stdout[-500:])
@@ -529,15 +591,19 @@ def case_moved_gitlink_and_stale_observation_fails():
         data["clients"][0]["pinned"] = "9" * 40
         fixture._write("release/source-lock.json", data)
         fixture.commit("client gitlink moved without a fresh observation")
+        fixture._write("build/pin-evidence.json",
+                       evidence_document(fixture.head(), run_id=9001, attempt=1))
         fixture.write_runs([parent_run(fixture.head(), 26)])
-        result = fixture.run(expect=1)
+        result = fixture.run("--repository", "owner/kernel",
+                             "--evidence", "build/pin-evidence.json", expect=1)
         check("client: a moved gitlink with a stale observation fails",
               "owner/app" in result.stdout and "the lock now pins" in result.stdout,
               result.stdout[-500:])
         tips = observed_tips()
         tips[2] = dict(tips[2], pin="9" * 40, tip="9" * 40)
         fixture.write_runs([parent_run(fixture.head(), 27)], tips=tips)
-        result = fixture.run(expect=0)
+        result = fixture.run("--repository", "owner/kernel",
+                             "--evidence", "build/pin-evidence.json", expect=0)
         check("client: the refreshed observation makes the same lock pass",
               "PASS" in result.stdout, result.stdout[-400:])
     finally:
@@ -712,8 +778,13 @@ def case_completion_evidence_avoids_backfill_and_requires_exact_sha():
         result = fixture.run("--at", candidate, "--repository", "owner/kernel",
                              "--evidence", "build/pin-evidence.json", expect=1)
         check("evidence: same-pin evidence from another commit fails the exact-SHA final gate",
-              "no completed successful Verify run at candidate" in result.stdout
-              and "exact-SHA" in result.stdout, result.stdout[-500:])
+              "is not this candidate" in result.stdout
+              and "final coverage must come from a completed Verify run at the candidate"
+              in result.stdout, result.stdout[-500:])
+        result = fixture.run("--repository", "owner/kernel",
+                             "--evidence", "build/pin-evidence.json", expect=1)
+        check("evidence: default strict binds evidence to the checked-out candidate too",
+              "is not this candidate" in result.stdout, result.stdout[-500:])
     finally:
         fixture.cleanup()
 
@@ -737,6 +808,13 @@ def case_completion_evidence_rejects_false_or_incomplete_run_facts():
         reject("evidence: another repository fails",
                lambda doc: doc.update(repo="owner/other"),
                "is for repository 'owner/other', not 'owner/kernel'")
+        def other_candidate(doc):
+            doc["head_sha"] = "e" * 40
+            for job in doc["jobs"]:
+                job["head_sha"] = "e" * 40
+
+        reject("evidence: a run at another candidate fails",
+               other_candidate, "is not this candidate")
         reject("evidence: another workflow fails",
                lambda doc: doc.update(workflow=".github/workflows/maintenance-ledger.yml"),
                "not the source verification workflow")
@@ -973,6 +1051,7 @@ def main():
     cases = [
         case_shallow_checkout_fetches_only_the_recorded_commit,
         case_covered_pin_set_passes,
+        case_legacy_parent_run_is_audit_only,
         case_tip_shape_controls,
         case_moved_pin_without_a_run_fails,
         case_cancelled_run_is_not_evidence,

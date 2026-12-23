@@ -79,7 +79,7 @@
 ## 0.1.45 候选发布链路增量（2026-11-13）
 
 - `testing` 的 0.1.45 专题知识库固定于 `3032ca5`，其后已有合并和文档提交。每次从最新候选重新核对 `release/JIEJIE_VERSION`、source lock、依赖声明、父/嵌套 gitlink、工作流和产物契约；不要把知识库目标当作正式 tag SHA。
-- `release/source-lock.json` 证明 pin 与源码一致；`release/pin-runs.json` 及 `check-pin-runs.py` 绑定真实成功运行和同一 pin 集合。`check-knowledge-facts.py` 对齐知识库入口、版本与锁。`kernel-release.yml` 的 freeze 严格检查 source lock、嵌套 gitlink、分支关系和 pin-runs，并上传 `release-pin-report`；Verify 和 Release contract 仍需最终候选同 SHA 的成功记录。（2026-12-24 起 Q42 分为 Verify preflight 与严格出口：前置只允许“新 pin 尚无完成覆盖”结构化 PENDING，真正出口从 GitHub 读取 Verify run/attempt/jobs/关键步骤并在该 run 提交重算锁摘要；见 [Release 指引](RELEASE-WINDOWS.md) §1。）
+- `release/source-lock.json` 证明 pin 与源码一致；`release/pin-runs.json` 及 `check-pin-runs.py` 绑定真实成功运行和同一 pin 集合。`check-knowledge-facts.py` 对齐知识库入口、版本与锁。`kernel-release.yml` 的 freeze 严格检查 source lock、嵌套 gitlink、分支关系和 pin-runs，并上传 `release-pin-report`；Verify 和 Release contract 仍需最终候选同 SHA 的成功记录。（2026-12-24 起 Q42 分为 Verify preflight 与严格出口：`parent_runs`（含 Verify 成功）只是历史审计，不能形成最终覆盖；前置不传 `--evidence`，静态检查后 PENDING 是正常。真正出口从 GitHub 读取 Verify run/attempt/jobs/关键步骤并在该 run 提交重算锁摘要，strict 无 `--evidence` 时即使历史有成功记录也拒绝；见 [Release 指引](RELEASE-WINDOWS.md) §1。）
 - pin 若前移，preparation 的自动冻结和旧 run 不能替代新 pin 的实际构建。0.1.45 当时需先补真实运行和记录，再复核门禁；现由 preflight 放行首次真实 Verify，再由 `release-artifacts.sh pin-evidence` 自动取得完成证据，无需 `release/pin-runs.json` 补录提交。`[skip ci]` 的文档提交可避免 push 自动工作流，但正式候选必须显式取得同 SHA 门禁。
 - `kernel-release.yml` 的正式运行负责 Linux/macOS CLI、Windows core/安装器、Android AAR、Apple Libbox 与 iOS/macOS/自签 IPA 的同批生产、stage 和 publish。公开资产清单以当前 `release-artifacts.sh` 的契约为准，不能沿用下方 0.1.40 调查表当作今天的事实。内核公开回读后，Satelite APK 和 Mac TF 各自独立继续；TF 从公开 Release 的 Libbox manifest 取固定 Apple 源码。
 

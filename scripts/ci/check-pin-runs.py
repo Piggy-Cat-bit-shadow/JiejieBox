@@ -46,37 +46,45 @@ recorded run stops covering it, on the next push, offline.
     `child_runs` and is validated when present, but its absence is not invented as a pass.
 
 Usage:
-  scripts/ci/check-pin-runs.py                  # strict, offline: a missing run commit fails
-  scripts/ci/check-pin-runs.py --fetch-missing  # strict: fetch recorded commits, then judge
-  scripts/ci/check-pin-runs.py --preflight --fetch-missing --repository OWNER/REPO
+  scripts/ci/check-pin-runs.py --evidence build/pin-evidence.json --repository OWNER/REPO
+                                                 # strict at the checked-out candidate
+  scripts/ci/check-pin-runs.py --fetch-missing --preflight --repository OWNER/REPO
+                                                 # Verify push preflight (usually PENDING)
   scripts/ci/check-pin-runs.py --at CANDIDATE --repository OWNER/REPO \
       --evidence build/pin-evidence.json         # strict final acceptance at one candidate
+  scripts/ci/check-pin-runs.py --preflight --fetch-missing --repository OWNER/REPO
   scripts/ci/check-pin-runs.py --update-observations build/freeze-after.json
                                                  # preparation: sync observed_tips for moved pins
   scripts/ci/check-pin-runs.py --json build/pin-runs.json
 
-# Preflight and strict are the two lifecycle states of the SAME assertions.
+# Preflight and strict are the two lifecycle states of the SAME static assertions, but only one
+# kind of fact may ever create completion coverage: a structured pin-evidence document.
 
 `--preflight` runs all static/record checks (lock projection, manifest, observations, declared gaps,
-recorded run identity and reachability). If the current pin projection has no completed, successful
-`Verify` run yet, it reports a structured `pending` result and exits 0 so that run can actually
-compile, test, race and consume the candidate. Pending is not a final pass and never becomes one
-from the in-progress run's own presence. Any contradiction in the record still exits 1.
+recorded run identity and reachability). With no trusted completion evidence for the candidate it
+reports a structured `pending` result and exits 0 so Verify can actually compile, test, race and
+consume the candidate. Pending is not a final pass and never becomes one from the in-progress run's
+own presence. Any contradiction in the record still exits 1. `verify.yml` passes no --evidence, so
+its normal first or repeated preflight is PENDING; only a strict final/publish gate collects
+completion evidence.
 
-The default is strict and requires completed coverage by the source verification workflow. A
-successful `Maintenance ledger`, `Upstream merge guard` or single-platform producer run is a real
-fact about its own scope, not proof that every pin was compiled and tested by Verify; such records
-are reported as notes and do not cover the pin set. Only `Verify` runs count here.
+Completion coverage comes ONLY from `--evidence FILE`: the structured GitHub Actions facts read by
+`release-artifacts.sh pin-evidence` (workflow id/path, repo, run id, run attempt, exact head SHA,
+all jobs and key build/race/consumer steps), re-checked here against source-lock.json at the run's
+commit. The default strict mode binds that evidence to the checked-out HEAD; `--at SHA` reads the
+lock/record/manifest/workflows from SHA and requires the evidence run at that exact candidate. A
+successful `Maintenance ledger`, `Upstream merge guard` or single-platform producer run is never
+completion coverage; neither is a legacy `Verify` row in `release/pin-runs.json`.
 
-Completion evidence is read from real GitHub Actions facts by
-`release-artifacts.sh pin-evidence` (workflow id/path, run id, run attempt, exact head SHA, jobs
-and their steps), then checked here against the lock read from the run's commit. `--at SHA` reads
-the lock/record/manifest/workflows from that commit and requires a covering run at that exact
-candidate, which is the strict release/acceptance form. `--evidence FILE` adds those verified
-completion facts without editing `release/pin-runs.json`; no self-referential evidence commit is
-needed. A record without that structured evidence still works offline and keeps the historical
-pin-projection rule. The live evidence collector, not this offline script, is what detects a later
-failing run/attempt for an already-green exact SHA.
+`release/pin-runs.json` parent_runs remain valid AUDIT/static-consistency data: missing/malformed
+fields, wrong repo/workflow/URL/SHA, unreachable commits, duplicate ids, lock projections,
+observations and declared gaps are still checked and contradictions still fail. But a matching
+legacy row (even workflow `Verify`, conclusion success) never enters `covering_runs`; it is
+reported in `record_claims` with `accepted_as_coverage: false`. Strict with no --evidence therefore
+rejects even a fully green historical record. There is no historical exemption. No
+self-referential pin-runs.json evidence commit is needed: the collector reads a completed run's
+real facts from GitHub, and the live collector (not this offline script) sees a later failing
+run/attempt for an already-green exact SHA.
 
 `--update-observations REPORT` is the one preparation-time record update: when release-freeze has
 just lifted a behind pin, the fresh report's resolved tip replaces that repository's stale
@@ -439,7 +447,7 @@ def checks_out_submodules(job_text):
 # ------------------------------------------------------------------------------------------------
 
 def evidence_coverage(repo, lock, manifest, evidence, expected_repo, current,
-                      fetch_missing=False):
+                      expected_sha, fetch_missing=False):
     """Judge one `release-artifacts.sh pin-evidence` document against the real run facts.
 
     The collector reads a real workflow run, its attempt, jobs and steps from the Actions API. This
@@ -490,6 +498,10 @@ def evidence_coverage(repo, lock, manifest, evidence, expected_repo, current,
     sha_ok = isinstance(head_sha, str) and re.match(r"^[0-9a-f]{40}$", head_sha) is not None
     if not sha_ok:
         bad("head_sha is %r, not a full 40-character commit id" % (head_sha,))
+    elif expected_sha and head_sha != expected_sha:
+        bad("run head_sha %s is not this candidate %s; final coverage must come from a "
+            "completed Verify run at the candidate"
+            % (head_sha[:12], expected_sha[:12]))
 
     html_url = evidence.get("html_url")
     run_id_for_url = evidence.get("run_id")
@@ -621,12 +633,18 @@ def evaluate(repo, lock, record, manifest, fetch_missing=False, preflight=False,
     problems = []
     notes = []
     covering = []
+    record_claims = []
     fetched = []
 
     proj = projection(lock)
     current = digest(proj)
+    candidate = at or git(repo, "rev-parse", "HEAD").stdout.strip()
 
-    # -- 1. executed runs that carry this pin set -----------------------------------------------
+    # -- 1. legacy executed-run claims: AUDIT ONLY, never completion evidence -------------------
+    # release/pin-runs.json was the old gate's input. It has no run-attempt/job/key-step facts and
+    # can be edited by a normal commit, so a matching parent_run is a historical claim, not proof
+    # for a final decision. Keep validating every claim (false identities/locks/observations still
+    # fail), but do not append any of it to `covering`; coverage comes only from --evidence below.
     runs = record.get("parent_runs") or []
     if not runs:
         notes.append("no parent run is recorded in release/pin-runs.json")
@@ -672,6 +690,16 @@ def evaluate(repo, lock, record, manifest, fetch_missing=False, preflight=False,
             notes.append("%s (%s at %s) ran against a different pin set (lock %s, now %s)"
                          % (where, entry["workflow"], sha[:12], their_digest[:12], current[:12]))
             continue
+        record_claims.append({
+            "workflow": entry["workflow"],
+            "run_id": entry["run_id"],
+            "run_attempt": entry.get("run_attempt"),
+            "head_sha": sha,
+            "repo": entry.get("repo"),
+            "conclusion": entry.get("conclusion"),
+            "workflow_is_verify": entry["workflow"] in VERIFY_WORKFLOW_NAMES,
+            "accepted_as_coverage": False,
+        })
         if entry["workflow"] not in VERIFY_WORKFLOW_NAMES:
             notes.append("%s (%s at %s) carries the current pin set, but it is not the Verify "
                          "source gate: its success proves only its own scope, not the whole pin "
@@ -690,40 +718,33 @@ def evaluate(repo, lock, record, manifest, fetch_missing=False, preflight=False,
             problems.append("%s: conclusion is %r; only a completed success is evidence"
                             % (where, entry["conclusion"]))
             continue
-        covering.append(entry)
+        notes.append("%s (Verify at %s) is only a legacy release/pin-runs.json claim: it has no "
+                     "verified run attempt, job or key-step facts here, so it is audit data and "
+                     "does not cover the pin set for final acceptance"
+                     % (where, sha[:12]))
 
     # -- 1a. completion evidence read from real Actions run/jobs/step facts ---------------------
     if evidence is not None:
         extra, evidence_problems, evidence_notes, extra_fetched = evidence_coverage(
             repo, lock, manifest, evidence, expected_repo, current,
-            fetch_missing=fetch_missing)
+            expected_sha=candidate, fetch_missing=fetch_missing)
         problems.extend(evidence_problems)
         notes.extend(evidence_notes)
         fetched.extend(extra_fetched)
-        existing = {(row.get("repo"), str(row.get("run_id"))): index
-                    for index, row in enumerate(covering)}
-        for row in extra:
-            key = (row.get("repo"), str(row.get("run_id")))
-            if key in existing:
-                # API facts are the richer record of the same successful run.
-                covering[existing[key]] = row
-            else:
-                covering.append(row)
+        covering.extend(extra)
 
     if not covering:
         if not preflight:
-            # The important failure, and the one that would otherwise read as a pass: the record
-            # may be full of successful runs, but none of them ran Verify against THESE pins.
-            problems.append("no recorded run carries the current pin set: a pin moved and no "
-                            "run was recorded against the new lock, so the sources the lock "
-                            "names have not been built")
-
-    if at is not None and not preflight and covering \
-            and not any(row.get("head_sha") == at for row in covering):
-        problems.append("no completed successful Verify run at candidate %s itself covers this "
-                        "pin set: exact-SHA evidence from this candidate is required for final "
-                        "acceptance (same-pin evidence from another commit is not enough)"
-                        % at[:12])
+            # Legacy parent_runs/Verify successes above are audit records only. A final decision
+            # needs structured run/attempt/jobs/key-step facts for THIS candidate; no amount of
+            # historical success text may silently become that evidence.
+            problems.append(
+                "no recorded run carries the current pin set as trusted completion evidence: "
+                "release/pin-runs.json parent_runs are audit records only (they carry no "
+                "verified run/attempt/jobs/key-step facts) and cannot cover a release. Collect "
+                "the completed Verify run with release-artifacts.sh pin-evidence and pass its "
+                "JSON with --evidence (final gates also pass --at <candidate> --repository "
+                "<owner/repo>).")
 
     if fetched:
         notes.append("fetched %d recorded commit(s) at depth 1 to read their locks: %s"
@@ -838,13 +859,13 @@ def evaluate(repo, lock, record, manifest, fetch_missing=False, preflight=False,
 
     pending = None
     if preflight and not covering and not problems:
-        candidate = at or git(repo, "rev-parse", "HEAD").stdout.strip()
         repository = expected_repo or "<owner/repo>"
         command_sha = candidate or "<candidate-sha>"
         pending = {
             "pin_digest": current,
-            "missing": "a completed successful Verify run (all required jobs and key steps) "
-                       "whose commit source-lock has this pin projection",
+            "missing": "a trusted completed successful Verify run (all required jobs and key "
+                       "steps) for this candidate, supplied as pin-evidence JSON; legacy "
+                       "release/pin-runs.json parent_runs are audit-only",
             "workflow": VERIFY_WORKFLOW_PATH,
             "required_jobs": {name: list(steps)
                               for name, steps in PIN_COVERAGE_JOBS.items()},
@@ -862,13 +883,14 @@ def evaluate(repo, lock, record, manifest, fetch_missing=False, preflight=False,
         "mode": "preflight" if preflight else "strict",
         "status": status,
         "repository": expected_repo,
-        "candidate_sha": at,
+        "candidate_sha": candidate,
         "lock": LOCK_PATH,
         "lock_digest": current,
         "covering_runs": [{"workflow": row["workflow"], "run_id": row["run_id"],
                            "head_sha": row["head_sha"], "repo": row["repo"],
                            "run_attempt": row.get("run_attempt"),
-                           "source": row.get("source", "record")} for row in covering],
+                           "source": row.get("source")} for row in covering],
+        "record_claims": record_claims,
         "pins": pins,
         "observations": [tips[slug] for slug in sorted(tips)],
         "pending": pending,
@@ -1056,17 +1078,18 @@ def main(argv):
                              "(git ls-remote); needs network, so it is off by default")
     parser.add_argument("--preflight", action="store_true",
                         help="Verify preflight: allow a structured pending result when the current "
-                             "pin set has no completed Verify coverage yet; all real record "
-                             "contradictions still fail")
+                             "candidate has no trusted Verify evidence; legacy parent_runs are "
+                             "audit-only and all real record contradictions still fail")
     parser.add_argument("--evidence", default="",
-                        help="completed Verify run/jobs/step evidence written by "
-                             "release-artifacts.sh pin-evidence")
+                        help="trusted completion evidence (run/attempt/jobs/key steps) written by "
+                             "release-artifacts.sh pin-evidence; strict requires this and binds "
+                             "it to HEAD (or --at)")
     parser.add_argument("--repository", default="",
                         help="OWNER/REPO being judged; binds evidence and recorded run URLs to the "
                              "repository. Defaults to origin's URL when it can be read")
     parser.add_argument("--at", default="",
-                        help="read lock/record/manifest/workflows from this commit and require "
-                             "completed coverage at this exact candidate (final acceptance)")
+                        help="read lock/record/manifest/workflows from this commit and bind "
+                             "strict evidence to this exact candidate (final acceptance)")
     parser.add_argument("--update-observations", default="", metavar="REPORT",
                         help="release-preparation helper: carry fresh resolved tips from "
                              "release-freeze.py's check --json report into observed_tips for "
