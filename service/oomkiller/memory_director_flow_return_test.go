@@ -593,3 +593,165 @@ func TestMemoryDirectorFlowReturnRetestMissingSampleStaysAwaiting(t *testing.T) 
 	require.NotNil(t, linked.NextDecision)
 	require.Empty(t, m16Report(t, host).MissingReceipts)
 }
+
+// TestMemoryDirectorFlowRetestConcurrentPollOwnSequence is the M16#3 concurrent probe: the old
+// poll read 46 MiB before the return, blocks before its t.access step, then a newer poll bumps
+// observationSeq. The old poll must use its own sequence (not the current global) and must not
+// link the pre-return 46 MiB sample. Only the newer poll's 41 MiB post-terminal sample may link.
+func TestMemoryDirectorFlowRetestConcurrentPollOwnSequence(t *testing.T) {
+	host := newZeroIdleFixture(t, 45)
+	timer := host.adaptiveTimer
+	disposal := make(chan struct{})
+	owner, batch := newM16FlowReturnOwner(2, disposal)
+	wireM16FlowReturnOwner(timer, owner)
+	firstAction := m16DriveFlowReturnAction(t, host, owner)
+	actionID := firstAction.Action.ActionID
+	host.poll()
+	m16AdvanceClock(host, 3*time.Second)
+	oldSummary := timer.memoryDirectorFlowSummary
+	oldSample := timer.sampleFunc
+	olderSampled := make(chan struct{})
+	resumeOlder := make(chan struct{})
+	newerStarted := make(chan struct{})
+	resumeNewer := make(chan struct{})
+	var reads atomic.Int32
+	timer.sampleFunc = func() memorySample {
+		if reads.Add(1) == 2 {
+			close(newerStarted)
+			<-resumeNewer
+		}
+		return oldSample()
+	}
+	var summaries atomic.Int32
+	timer.memoryDirectorFlowSummary = func() adapter.FlowReclaimSummary {
+		if summaries.Add(1) == 1 {
+			close(olderSampled)
+			<-resumeOlder
+		}
+		return oldSummary()
+	}
+	oldDone := make(chan struct{})
+	go func() {
+		timer.poll()
+		close(oldDone)
+	}()
+	<-olderSampled
+	oldSeq := timer.observationSeq.Load()
+	host.setUsage(41)
+	batch.remaining.Store(0)
+	close(disposal)
+	require.Eventually(t, func() bool {
+		record := m16FlowReturnFromReport(t, m16Report(t, host), actionID)
+		return record.CompletedAt != nil
+	}, time.Second, time.Millisecond)
+	terminal := m16FlowReturnFromReport(t, m16Report(t, host), actionID)
+	require.Equal(t, oldSeq, terminal.TerminalObservationSequence)
+	newDone := make(chan struct{})
+	go func() {
+		timer.poll()
+		close(newDone)
+	}()
+	<-newerStarted
+	close(resumeOlder)
+	<-oldDone
+	afterOld := m16FlowReturnFromReport(t, m16Report(t, host), actionID)
+	close(resumeNewer)
+	<-newDone
+	final := m16FlowReturnFromReport(t, m16Report(t, host), actionID)
+	require.NotNil(t, final.Retest)
+	require.Nil(t, afterOld.Retest, "the old poll must not borrow the newer poll's sequence")
+	require.EqualValues(t, 41*1024*1024, final.Retest.FootprintBytes)
+	require.Greater(t, final.RetestObservationSequence, final.TerminalObservationSequence)
+}
+
+// TestMemoryDirectorFlowRetestContinuationWaitsForPostReturnFootprint is the M16#3
+// second-retirement probe: after the first return terminal is observed with only the pre-return
+// 46 MiB sample (actual usage dropped to 32 MiB), the awaiting retest must keep candidate offering
+// paused. The second flow may not be retired from that stale sample.
+func TestMemoryDirectorFlowRetestContinuationWaitsForPostReturnFootprint(t *testing.T) {
+	host := newZeroIdleFixture(t, 45)
+	timer := host.adaptiveTimer
+	disposal := make(chan struct{})
+	owner, batch := newM16FlowReturnOwner(2, disposal)
+	secondFlow := owner.observations[0]
+	secondFlow.ID++
+	wireM16FlowReturnOwner(timer, owner)
+	first := m16DriveFlowReturnAction(t, host, owner)
+	actionID := first.Action.ActionID
+	host.poll()
+	m16AdvanceClock(host, 3*time.Second)
+	owner.mu.Lock()
+	owner.observations = []adapter.FlowObservation{secondFlow}
+	owner.mu.Unlock()
+	oldSample := timer.sampleFunc
+	sampled := false
+	timer.sampleFunc = func() memorySample {
+		result := oldSample()
+		if !sampled {
+			sampled = true
+			host.setUsage(32)
+			batch.remaining.Store(0)
+			close(disposal)
+		}
+		return result
+	}
+	host.poll()
+	require.Eventually(t, timer.executorIdle, time.Second, time.Millisecond)
+	report := m16Report(t, host)
+	record := m16FlowReturnFromReport(t, report, actionID)
+	require.Equal(t, 1, owner.calls(), "no second flow may be retired from the stale pre-return sample")
+	require.Nil(t, record.Retest)
+	require.Equal(t, memoryDirectorFlowRetestStateAwaiting, record.RetestState)
+	require.Equal(t, MemoryDirectorDecisionWait, report.LastDecision.Kind, report.LastDecision.Reason)
+	require.Contains(t, report.LastDecision.Reason, "retest pending")
+}
+
+// TestMemoryDirectorFlowRetestValidSampleUnblocksNextRetirement guards the other side of the
+// gate: once the first VALID post-terminal sample arrives it becomes the Retest and may unlock
+// the following retirement, but a poll that still only has the pre-return sample must not.
+func TestMemoryDirectorFlowRetestValidSampleUnblocksNextRetirement(t *testing.T) {
+	host := newZeroIdleFixture(t, 45)
+	timer := host.adaptiveTimer
+	disposal := make(chan struct{})
+	owner, batch := newM16FlowReturnOwner(2, disposal)
+	secondFlow := owner.observations[0]
+	secondFlow.ID++
+	wireM16FlowReturnOwner(timer, owner)
+	first := m16DriveFlowReturnAction(t, host, owner)
+	firstID := first.Action.ActionID
+	host.poll()
+	m16AdvanceClock(host, 3*time.Second)
+	owner.mu.Lock()
+	owner.observations = []adapter.FlowObservation{secondFlow}
+	owner.mu.Unlock()
+	oldSample := timer.sampleFunc
+	sampled := false
+	timer.sampleFunc = func() memorySample {
+		result := oldSample()
+		if !sampled {
+			sampled = true
+			host.setUsage(32)
+			batch.remaining.Store(0)
+			close(disposal)
+		}
+		return result
+	}
+	host.poll()
+	require.Eventually(t, timer.executorIdle, time.Second, time.Millisecond)
+	require.Equal(t, 1, owner.calls())
+	firstRecord := m16FlowReturnFromReport(t, m16Report(t, host), firstID)
+	require.Nil(t, firstRecord.Retest)
+
+	// The next valid post-terminal sample (pressure is high again at 46 MiB) links the first
+	// flow's retest and, with the same condition satisfied, the second retirement may proceed.
+	host.setUsage(46)
+	host.poll()
+	require.Eventually(t, func() bool { return owner.calls() == 2 }, 5*time.Second, time.Millisecond,
+		"a valid post-terminal sample should link Retest and unblock the next retirement")
+	report := m16Report(t, host)
+	firstRecord = m16FlowReturnFromReport(t, report, firstID)
+	require.NotNil(t, firstRecord.Retest)
+	require.EqualValues(t, 46*1024*1024, firstRecord.Retest.FootprintBytes)
+	require.Equal(t, memoryDirectorFlowRetestStateLinked, firstRecord.RetestState)
+	require.NotNil(t, firstRecord.NextDecision)
+}

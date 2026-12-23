@@ -1253,7 +1253,7 @@ func (t *adaptiveTimer) poll() {
 	// obligation submitted in this poll owns the single queue slot first. The step only calls
 	// the pure planner; a selected Action becomes a normal queued reclaimDirector request.
 	if (t.memoryDirectorDNSTrim != nil && t.memoryDirectorDNSStats != nil) || t.memoryDirectorFlowObservations != nil || t.memoryDirectorTUNObservation != nil {
-		t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, directorStats, directorFlows, directorFlowSummary, directorTUN)
+		t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, directorStats, directorFlows, directorFlowSummary, directorTUN, observation)
 	}
 	permitToPublish := false
 	var directorPermitToPublish adapter.MemoryCacheExecutionPermit

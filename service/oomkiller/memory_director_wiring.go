@@ -698,21 +698,21 @@ func (t *adaptiveTimer) memoryDirectorApplyFlowPermitLocked() {
 func (t *adaptiveTimer) memoryDirectorStepLocked(sample memorySample, connections int, state pressureState, triggered bool, stats adapter.MemoryCacheStats) MemoryDirectorDecision {
 	// Direct test/legacy callers do not go through poll's pre-sample observationSeq.Add(1);
 	// mark this call as its own sample so post-terminal retest ordering still works for them.
-	t.observationSeq.Add(1)
-	return t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, stats, nil, adapter.FlowReclaimSummary{}, adapter.TUNMemoryObservation{})
+	observationSequence := t.observationSeq.Add(1)
+	return t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, stats, nil, adapter.FlowReclaimSummary{}, adapter.TUNMemoryObservation{}, observationSequence)
 }
 
 // memoryDirectorStepWithFlowsLocked is memoryDirectorStepLocked with the connection manager's
 // flow snapshot. The DNS-only wrapper above keeps the legacy call sites (and tests) unchanged.
 func (t *adaptiveTimer) memoryDirectorStepWithFlowsLocked(sample memorySample, connections int, state pressureState, triggered bool, stats adapter.MemoryCacheStats, flows []adapter.FlowObservation, flowSummary adapter.FlowReclaimSummary) MemoryDirectorDecision {
-	t.observationSeq.Add(1)
-	return t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, stats, flows, flowSummary, adapter.TUNMemoryObservation{})
+	observationSequence := t.observationSeq.Add(1)
+	return t.memoryDirectorStepWithFlowsAndTUNLocked(sample, connections, state, triggered, stats, flows, flowSummary, adapter.TUNMemoryObservation{}, observationSequence)
 }
 
-func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySample, connections int, state pressureState, triggered bool, stats adapter.MemoryCacheStats, flows []adapter.FlowObservation, flowSummary adapter.FlowReclaimSummary, tunObservation adapter.TUNMemoryObservation) MemoryDirectorDecision {
+func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySample, connections int, state pressureState, triggered bool, stats adapter.MemoryCacheStats, flows []adapter.FlowObservation, flowSummary adapter.FlowReclaimSummary, tunObservation adapter.TUNMemoryObservation, observationSequence uint64) MemoryDirectorDecision {
 	now := t.clockNow()
 	t.memoryDirectorEnsureInstanceLocked()
-	t.memoryDirectorRefreshFlowReturnsLocked(now)
+	t.memoryDirectorRefreshFlowReturnsLocked(now, observationSequence)
 	flowReturnPending := t.memoryDirectorPendingFlowReturnLocked()
 	if !t.memoryDirectorHaveDNSGeneration || stats.PolicyGeneration != t.memoryDirectorDNSPolicyGeneration || stats.NetworkGeneration != t.memoryDirectorDNSNetworkGeneration {
 		t.memoryDirectorDNSGeneration++
@@ -757,8 +757,13 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 		InstanceID:          t.memoryDirectorInstanceID,
 		LifecycleGeneration: t.memoryDirectorLifecycleGeneration,
 	}
+	// Link a valid post-terminal retest using THIS poll sample's sequence before candidate
+	// construction. A terminal record waiting for that sample keeps candidates paused; the same
+	// sample that links Retest is allowed to re-open candidate offering.
+	t.memoryDirectorLinkFlowReturnRetestsLocked(obs, observationSequence)
+	flowRetestPending := t.memoryDirectorPendingFlowReturnRetestLocked()
 	var candidates []MemoryDirectorCandidate
-	if known && flowReturnPending == nil && t.memoryDirectorCanOfferLocked(state, triggered, now) {
+	if known && flowReturnPending == nil && flowRetestPending == nil && t.memoryDirectorCanOfferLocked(state, triggered, now) {
 		if candidate, ok := memoryDirectorDNSCacheCandidate(stats, footprint, t.limitThresholds.trigger, t.memoryDirectorDNSGeneration); ok {
 			candidates = append(candidates, candidate)
 		}
@@ -794,9 +799,15 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 		decision.DeadlineSignal = MemoryDirectorSignalFlowReturn
 		decision.WaitUntil = flowReturnPending.Deadline
 		decision.ActionID = flowReturnPending.ActionID
+	} else if flowRetestPending != nil && decision.Kind == MemoryDirectorDecisionStop {
+		decision.Kind = MemoryDirectorDecisionWait
+		decision.Reason = fmt.Sprintf("flow return retest pending action=%s: terminal state=%s retestState=%s; awaiting first valid post-terminal sample",
+			flowRetestPending.ActionID, flowRetestPending.State, flowRetestPending.RetestState)
+		decision.DeadlineSignal = MemoryDirectorSignalFlowReturn
+		decision.ActionID = flowRetestPending.ActionID
 	}
 	t.memoryDirectorRecordDecisionLocked(decision)
-	t.memoryDirectorLinkFlowReturnsLocked(obs, decision)
+	t.memoryDirectorFinishFlowReturnLinksLocked(decision)
 	// Build/refresh/revoke the single-flow permit to match the planner's pending action BEFORE a
 	// newly selected request is enqueued. A revocation or re-grant therefore always has a new
 	// PermissionVersion, and a request carries the exact permit that was published for it.

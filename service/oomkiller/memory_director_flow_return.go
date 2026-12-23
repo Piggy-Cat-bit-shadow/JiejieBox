@@ -189,7 +189,7 @@ func (t *adaptiveTimer) memoryDirectorAddFlowReturnLocked(action MemoryDirectorA
 	}
 	t.memoryDirectorFlowReturns = append(t.memoryDirectorFlowReturns, record)
 	t.memoryDirectorTrimFlowReturnsLocked()
-	t.memoryDirectorUpdateFlowReturnLocked(record, now)
+	t.memoryDirectorUpdateFlowReturnLockedAtSequence(record, now, t.observationSeq.Load())
 	if record.CompletedAt != nil || record.TimedOutAt != nil {
 		return false
 	}
@@ -235,10 +235,19 @@ func (t *adaptiveTimer) memoryDirectorRecordFlowReturnTransitionLocked(record *m
 	})
 }
 
-// memoryDirectorUpdateFlowReturnLocked observes both handles without blocking or taking any owner
-// lock. Transitions are one-way and timestamped: a repeated observation (including a watcher tick
-// after the timer already saw the same state) changes nothing and records no duplicate event.
+// memoryDirectorUpdateFlowReturnLocked is the compatibility form used by older tests: it uses the
+// current highest issued sequence. Production poll paths call the explicit ...AtSequence form with
+// THIS sample's own sequence so a concurrent newer poll cannot change the boundary.
 func (t *adaptiveTimer) memoryDirectorUpdateFlowReturnLocked(record *memoryDirectorFlowReturn, now time.Time) {
+	t.memoryDirectorUpdateFlowReturnLockedAtSequence(record, now, t.observationSeq.Load())
+}
+
+// memoryDirectorUpdateFlowReturnLockedAtSequence observes both handles without blocking or taking
+// any owner lock. Transitions are one-way and timestamped: a repeated observation (including a
+// watcher tick after the timer already saw the same state) changes nothing and records no
+// duplicate event. terminalObservationSequence is the poll sample sequence that detected the
+// terminal state; the watcher/accept path explicitly passes the highest already-issued sequence.
+func (t *adaptiveTimer) memoryDirectorUpdateFlowReturnLockedAtSequence(record *memoryDirectorFlowReturn, now time.Time, terminalObservationSequence uint64) {
 	if record == nil {
 		return
 	}
@@ -288,7 +297,7 @@ func (t *adaptiveTimer) memoryDirectorUpdateFlowReturnLocked(record *memoryDirec
 		at := now
 		record.TimedOutAt = &at
 		record.State = memoryDirectorFlowReturnStateTimedOut
-		record.TerminalObservationSequence = t.observationSeq.Load()
+		record.TerminalObservationSequence = terminalObservationSequence
 		record.RetestState = memoryDirectorFlowRetestStateAwaiting
 		record.Missing = record.missingNow()
 		record.MissingAtTimeout = append([]string(nil), record.Missing...)
@@ -307,7 +316,7 @@ func (t *adaptiveTimer) memoryDirectorUpdateFlowReturnLocked(record *memoryDirec
 		at := now
 		record.CompletedAt = &at
 		record.State = memoryDirectorFlowReturnStateCompleted
-		record.TerminalObservationSequence = t.observationSeq.Load()
+		record.TerminalObservationSequence = terminalObservationSequence
 		record.RetestState = memoryDirectorFlowRetestStateAwaiting
 		record.Missing = nil
 		t.memoryDirectorRecordFlowReturnTransitionLocked(record, now, "flow-return-completed", MemoryDirectorOutcomeNone,
@@ -321,9 +330,9 @@ func (t *adaptiveTimer) memoryDirectorUpdateFlowReturnLocked(record *memoryDirec
 // memoryDirectorRefreshFlowReturnsLocked advances every tracked return from the poll clock. It is
 // cheap when there is no outstanding return and is also called before Next so the timeout/return
 // decision belongs to the same observation.
-func (t *adaptiveTimer) memoryDirectorRefreshFlowReturnsLocked(now time.Time) {
+func (t *adaptiveTimer) memoryDirectorRefreshFlowReturnsLocked(now time.Time, sampleSequence uint64) {
 	for _, record := range t.memoryDirectorFlowReturns {
-		t.memoryDirectorUpdateFlowReturnLocked(record, now)
+		t.memoryDirectorUpdateFlowReturnLockedAtSequence(record, now, sampleSequence)
 	}
 }
 
@@ -333,6 +342,26 @@ func (t *adaptiveTimer) memoryDirectorRefreshFlowReturnsLocked(now time.Time) {
 func (t *adaptiveTimer) memoryDirectorPendingFlowReturnLocked() *memoryDirectorFlowReturn {
 	for _, record := range t.memoryDirectorFlowReturns {
 		if record.CompletedAt == nil && record.TimedOutAt == nil {
+			return record
+		}
+	}
+	return nil
+}
+
+// memoryDirectorPendingFlowReturnRetestLocked finds a terminal flow return whose post-terminal
+// retest has not been linked yet. While such a record exists, the poll sample that just became
+// terminal (or the first later sample) cannot be used to select the next retirement: it may have
+// been observed before this return completed. Only the same "later valid sample" rule that sets
+// Retest may re-open candidate offering.
+func (t *adaptiveTimer) memoryDirectorPendingFlowReturnRetestLocked() *memoryDirectorFlowReturn {
+	for _, record := range t.memoryDirectorFlowReturns {
+		if record == nil {
+			continue
+		}
+		if record.CompletedAt == nil && record.TimedOutAt == nil {
+			continue
+		}
+		if record.Retest == nil {
 			return record
 		}
 	}
@@ -374,7 +403,11 @@ func (t *adaptiveTimer) memoryDirectorWatchFlowReturn(actionID string) {
 		}
 		hadCopyOwnersDone := record.CopyOwnersDone
 		hadDisposalDone := record.DisposalDone
-		t.memoryDirectorUpdateFlowReturnLocked(record, t.clockNow())
+		// The watcher has no poll sample of its own. The highest already-issued observation
+		// sequence is the conservative boundary: every poll that started before this terminal
+		// detection is not automatically a post-terminal sample. A later poll passes its own
+		// sequence explicitly to the poll path below.
+		t.memoryDirectorUpdateFlowReturnLockedAtSequence(record, t.clockNow(), t.observationSeq.Load())
 		stop := record.CompletedAt != nil || record.LateCompletedAt != nil
 		progressed := (!hadCopyOwnersDone && record.CopyOwnersDone) ||
 			(!hadDisposalDone && record.DisposalDone)
@@ -404,14 +437,13 @@ func (t *adaptiveTimer) memoryDirectorWatchFlowReturn(actionID string) {
 	}
 }
 
-// memoryDirectorLinkFlowReturnsLocked attaches the fresh footprint observation and the decision
-// that follows the terminal flow return. It runs once per record: duplicate observations are
-// idempotent and never replace the original retest/next-decision evidence.
-func (t *adaptiveTimer) memoryDirectorLinkFlowReturnsLocked(obs MemoryDirectorObs, decision MemoryDirectorDecision) {
-	if decision.Sequence == 0 {
-		return
-	}
-	sampleSequence := t.observationSeq.Load()
+// memoryDirectorLinkFlowReturnRetestsLocked attaches the first valid post-terminal footprint
+// observation to a terminal return. sampleSequence is the sequence of THIS poll's sample (passed
+// from poll through the step), never t.observationSeq.Load(): an older poll may still be running
+// after a newer poll has been issued. It runs before candidate construction so the exact same
+// condition that allows Retest also allows the next retirement; a terminal return with no valid
+// post-terminal sample keeps candidate offering paused.
+func (t *adaptiveTimer) memoryDirectorLinkFlowReturnRetestsLocked(obs MemoryDirectorObs, sampleSequence uint64) {
 	for _, record := range t.memoryDirectorFlowReturns {
 		if record.Retest != nil || record.NextDecision != nil {
 			continue
@@ -448,6 +480,24 @@ func (t *adaptiveTimer) memoryDirectorLinkFlowReturnsLocked(obs MemoryDirectorOb
 		record.Retest = retest
 		record.RetestObservationSequence = sampleSequence
 		record.RetestState = memoryDirectorFlowRetestStateLinked
+	}
+}
+
+// memoryDirectorFinishFlowReturnLinksLocked records the decision that follows a linked retest
+// (the retest itself may have been linked before Next in this same poll). It is idempotent and
+// never replaces an existing NextDecision or retest. The legacy identity event uses the linked
+// retest's own observation (not a possibly newer poll's sample).
+func (t *adaptiveTimer) memoryDirectorFinishFlowReturnLinksLocked(decision MemoryDirectorDecision) {
+	if decision.Sequence == 0 {
+		return
+	}
+	for _, record := range t.memoryDirectorFlowReturns {
+		if record == nil || record.Retest == nil || record.NextDecision != nil {
+			continue
+		}
+		if record.CompletedAt == nil && record.TimedOutAt == nil {
+			continue
+		}
 		nextID := decision.ActionID
 		if nextID == "" && decision.Kind == MemoryDirectorDecisionAction {
 			nextID = decision.Action.ActionID
@@ -460,7 +510,7 @@ func (t *adaptiveTimer) memoryDirectorLinkFlowReturnsLocked(obs MemoryDirectorOb
 			Outcome:        decision.Outcome,
 			ReceiptApplied: decision.ReceiptApplied,
 		}
-		t.memoryDirectorPendingReclaimRecords = append(t.memoryDirectorPendingReclaimRecords, t.memoryDirectorFlowReclaimRecord(record, obs))
+		t.memoryDirectorPendingReclaimRecords = append(t.memoryDirectorPendingReclaimRecords, t.memoryDirectorFlowReclaimRecord(record))
 	}
 }
 
@@ -469,9 +519,9 @@ func (t *adaptiveTimer) memoryDirectorLinkFlowReturnsLocked(obs MemoryDirectorOb
 // the old reclaim event to the memoryDirector decision/flow-return rows. The bytes are the real
 // selected observation and the completion retest; a missing side is marked unmeasured, never
 // zero-credited as a measured gain.
-func (t *adaptiveTimer) memoryDirectorFlowReclaimRecord(record *memoryDirectorFlowReturn, obs MemoryDirectorObs) reclaimActionRecord {
+func (t *adaptiveTimer) memoryDirectorFlowReclaimRecord(record *memoryDirectorFlowReturn) reclaimActionRecord {
 	before := footprintReading{bytes: record.BeforeFootprintBytes, measured: record.BeforeFootprintBytes > 0}
-	after := footprintReading{bytes: obs.FootprintBytes, measured: obs.Known && obs.FootprintBytes > 0}
+	after := footprintReading{bytes: record.Retest.FootprintBytes, measured: record.Retest.Known && record.Retest.FootprintBytes > 0}
 	stage := "flow-retire"
 	if record.TimedOutAt != nil {
 		stage = "flow-retire-timeout"
@@ -482,7 +532,7 @@ func (t *adaptiveTimer) memoryDirectorFlowReclaimRecord(record *memoryDirectorFl
 	return reclaimActionRecord{
 		Kind:        "director",
 		Stage:       measuredStage(stage, before, after),
-		At:          obs.At,
+		At:          record.Retest.ObservedAt,
 		BeforeBytes: before.bytes,
 		AfterBytes:  after.bytes,
 		GainBytes:   droppedBytes(before, after),
