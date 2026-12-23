@@ -36,7 +36,7 @@
     "and the gitlinks, the lock snapshots them, and `pin`/`head_sha` here only say which run or",
     "observation was about which revision."
   ],
-  "recorded_at": "2026-12-22",
+  "recorded_at": "2026-12-23",
   "parent_runs": [
     {
       "repo": "Piggy-Cat-bit-shadow/JiejieBox",
@@ -3070,6 +3070,51 @@
       "event": "push",
       "conclusion": "success",
       "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/50872406853"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Upstream merge guard",
+      "run_id": 51249491792,
+      "head_sha": "e615d5ae9d12fcef1c05c1b937fdd0d3cfaba95f",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51249491792"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Release contract verification",
+      "run_id": 51249491777,
+      "head_sha": "e615d5ae9d12fcef1c05c1b937fdd0d3cfaba95f",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51249491777"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "linux-netns-verify",
+      "run_id": 51249491888,
+      "head_sha": "e615d5ae9d12fcef1c05c1b937fdd0d3cfaba95f",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51249491888"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "Windows daemon tests",
+      "run_id": 51249491734,
+      "head_sha": "e615d5ae9d12fcef1c05c1b937fdd0d3cfaba95f",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51249491734"
+    },
+    {
+      "repo": "Piggy-Cat-bit-shadow/JiejieBox",
+      "workflow": "linux-kernel-verify",
+      "run_id": 51249491786,
+      "head_sha": "e615d5ae9d12fcef1c05c1b937fdd0d3cfaba95f",
+      "event": "push",
+      "conclusion": "success",
+      "url": "https://github.com/Piggy-Cat-bit-shadow/JiejieBox/actions/runs/51249491786"
     }
   ],
   "child_runs": [],
@@ -3087,12 +3132,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-tun",
       "branch": "dev",
-      "tip": "712e493bd4f2bef22dbb0e553908df48134d0809",
-      "pin": "712e493bd4f2",
+      "tip": "6a832a205f7d53a3a5e870bf92565a14bfcab988",
+      "pin": "6a832a205f7d",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-21",
-      "note": "2026-12-21 round25 final TUN audit independently validated consume: sing-tun dev tip 712e493bd4f2, pin v0.9.7-0.20261220192208-712e493bd4f2 (merged four fix groups + nft wrapper + shrink-test fix)."
+      "observed_at": "2026-12-23",
+      "note": "2026-12-23 JJB-IOS-MEM-02 M08: sing-tun dev tip 6a832a205f7d, pin v0.9.7-0.20261222202651-6a832a205f7d (optional TUNMemoryControl; Linux host/crosscompile/vet pass; device M18)."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-quic",
@@ -3197,12 +3242,12 @@
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-apple",
       "branch": "main",
-      "tip": "aaa52c0f6103f4e4ac01a84795fc414d2d877ed8",
-      "pin": "aaa52c0f6103",
+      "tip": "890634cc21421fb61bbe35fcce97e68413eafd5a",
+      "pin": "890634cc21421fb61bbe35fcce97e68413eafd5a",
       "relation": "identical",
       "policy": "update",
-      "observed_at": "2026-12-20",
-      "note": "2026-12-21 release gate port upstream Apple VPN status/auth migration (aaa52c0f); Swift parse/localization checks pass; real Xcode CI pending."
+      "observed_at": "2026-12-23",
+      "note": "2026-12-23 JJB-IOS-MEM-02 M09: Apple main tip 890634cc2142 (optional PacketFlow memory control + retained counters + reload order); Windows hostcheck/parse pass, Xcode/device M18."
     },
     {
       "repo": "Piggy-Cat-bit-shadow/sing-box-for-android",
