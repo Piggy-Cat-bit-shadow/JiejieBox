@@ -165,6 +165,16 @@ type Box struct {
 	// by asking, and no lifecycle ordering depends on it.
 	statusView     *physicalpath.StatusView
 	statusResolver *physicalpath.Resolver
+
+	// idleMaintenance is the generic automatic idle pass for a desktop/server Box with no existing
+	// automatic memory owner. See box_idle_maintenance.go: the evidence is the ConnectionManager's
+	// existing flow counters, the action is TrimCaches + TrimIdlePools (never a reset or a dial),
+	// and the timer is installed only at the end of start(). It is an atomic pointer because the
+	// diagnostic read is allowed from another goroutine while the Box is running.
+	idleMaintenance atomic.Pointer[idleMaintenance]
+	// idleMaintenanceInterval is a package-internal test seam for the evidence poll's cadence.
+	// Production leaves it zero, which selects defaultIdleMaintenanceInterval.
+	idleMaintenanceInterval time.Duration
 }
 
 type Options struct {
@@ -1370,6 +1380,10 @@ func (s *Box) start() error {
 	if s.network != nil {
 		s.network.EstablishInitialNetworkEnvironment()
 	}
+	// This is deliberately the last statement of start: the trigger reads the two flow counters as
+	// evidence and must not mistake construction or the initial environment observation for business
+	// activity. It installs only on a platform/owner where no automatic memory owner already exists.
+	s.startIdleMaintenance()
 	return nil
 }
 
