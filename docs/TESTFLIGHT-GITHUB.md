@@ -9,7 +9,7 @@
 
 ## 0. 共同门禁：批准、最新证据与模式
 
-**除候选 `mode=verify` 外，`preflight` 和 `upload` 都要在便宜的托管 `authorize` 作业先过同一道门（无 secrets）**：校验所选来源 → 读取受保护的 `release-approval` → 用严格 `evidence-state` 核对该精确候选的最新 `Verify` / `Release contract verification` / `native-macos` → 查逐平台回执。`testflight`（签名 Mac）作业依赖它；在 `upload` 模式，若请求平台均已 uploaded/done，不会占用 Mac；`preflight` 仍需要 Mac 做签名探针。
+**除候选 `mode=verify` 外，`preflight` 和 `upload` 都要在便宜的托管 `authorize` 作业先过同一道门（无 secrets）**：校验所选来源 → 读取受保护的 `release-approval` → 用严格 `evidence-state` 核对该精确候选的最新 `Verify` / `Release contract verification` / `native-macos` → 读权威的 durable receipt 链（Actions artifact 只是审计副本）。`testflight`（签名 Mac）作业依赖它；在 `upload` 模式，若请求平台均已 uploaded/done，不会占用 Mac；`preflight` 仍需要 Mac 做签名探针。
 
 - 批准记录必须由 `release-approval` Environment 后的 `release-approval.yml` 写出，覆盖该精确候选与版本，`workflows` 含 `apple-testflight.yml`，且 `client_plan` 的 `ios_testflight`（或无 macOS 的对应项）覆盖所选平台版本。`both` 必须两个平台都覆盖；只有 kernel-release scope、缺 `apple-testflight.yml` 或缺平台条目的旧批准**不能**授权 TF。候选来源以 `kernel_sha` 为 approval 的 `candidate_sha`。
 - 实时证据只认各 gate **最新 attempt** 的严格结果；同候选后续失败、取消或在途会撤销旧绿。候选来源还要求所 pin 的 `apple_run_id/apple_run_attempt` 是同一内核 SHA 最新的 `client-apple.yml` 成功运行；同 SHA 后出现的失败/取消/在途 run 或不同 attempt 会使旧成功失效（然后仍须通过原始字节/身份校验）。
@@ -76,24 +76,36 @@ gh run list --repo Piggy-Cat-bit-shadow/JiejieBox --workflow apple-testflight.ym
 gh run view <run-id> --repo Piggy-Cat-bit-shadow/JiejieBox --json conclusion,jobs,headSha
 ```
 
-托管 `authorize` 留 `testflight-authorization-<run-id>-<attempt>` 证据 artifact。upload 写逐平台回执，名字为 `testflight-receipt-<source>-<version>-<build>-<kernel12>-run<id>-attempt<n>-{pre,post}`（保留 30 天）；可在该 run 的 artifacts 页面查看，或按名字模式下载后读 summary：
+托管 `authorize` 留 `testflight-authorization-<run-id>-<attempt>` 证据 artifact。**恢复的权威不是 Actions artifact，而是 append-only annotated-tag receipt store：**
+
+`refs/tags/jjb-tf-receipt/v1/<version>-<build_number>-<kernel12>-<source>-<sha256(identity)[:16]>/<sequence:06d>-<sha256(tag_message)[:16]>`
+
+- 每个快照都是 **annotated tag 对象**（不是 lightweight tag），message 是含 `previous_tag`/`previous_message_sha256` 与完整 `receipt` 的 JSON envelope；target 是精确 `kernel_sha`。写路径只用 GitHub Git Data API 新建下一个 sequence 的 tag object/ref；**没有 PATCH/DELETE，不移动/覆盖旧 tag/receipt**。同 version/build 出现其他 source/kernel/candidate-run identity 或链冲突即 fail closed。
+- 读取时校验从 sequence 1 起连续、无缺口/重复、每条 tag message digest/identity/previous 链接/target commit 和 receipt schema；**最多 200 个快照，超限拒绝**。链被删/被改写、duplicate/gap、lightweight tag 或错 target 都 fail closed，不会退回本地 receipt 或盲发新构建。
+- hosted workflow 顶层、`authorize`、`verify-candidate` 只有 `contents: read/actions: read`；**只有签名 Mac 的 `testflight` job 有 `contents: write`**，用 `GITHUB_TOKEN`（仅 receipt store 的 `APPLE_TF_STORE_TOKEN`；来源/审批/证据读取仍是只读 `GH_TOKEN`）追加回执。若 tag protection 拒绝 `GITHUB_TOKEN`：**签名前的 intent 追加失败就中止，不会上传**；上传后的 finish 失败会留 `uploading` 并让 retry fail closed，授权修好后必须按真实 ASC 状态或新 build number 恢复。
+
+**Hosted 与 manual 走同一套 prepare/finish。** 来源/批准/最新证据检查通过后、checkout/归档/签名之前，`publish-apple-beta.sh` 的 `prepare` 先读 durable 链（没有 durable 才可读旧 artifact 迁移）；需要上传的平台先**持久追加 `uploading` intent 并 readback**，然后签名/上传，`finish` 再核对 durable 仍等于本地 intent，并把最终结果追加为下一条（成功 `uploaded`，失败则 `uploading`→`upload-uncertain` 等真实结果）。全部请求平台 uploaded/done 就 skip，不签名/不上传；只有本次刚 prepare 的 intent 才允许该进程继续 upload，普通读取遇到 `uploading` 仍阻断。`APPLE_TF_RECEIPT` 只是本地物化路径（默认 `build/apple-tf-receipt.json`），不再是可以绕过的可选开关；手动 `gh` token 必须能创建/读取这些 tags。
+
+查看链（例如在仓库目录；不会修改任何 ref）：
 
 ```bash
-gh run download <run-id> --repo Piggy-Cat-bit-shadow/JiejieBox --pattern 'testflight-receipt-*-post' --dir <dir>
-python3 scripts/ci/apple-tf-receipt.py summary --receipt <dir>/<artifact-dir>/receipt.json
+git ls-remote origin 'refs/tags/jjb-tf-receipt/v1/*'
+gh api repos/Piggy-Cat-bit-shadow/JiejieBox/git/tags/<tag-object-sha> --jq .message
 ```
 
-每平台状态：`not-uploaded` → `uploading` → `uploaded` / `upload-uncertain`；`processing`、`processed`、`internal-testing`、`failed` 只能由显式 App Store Connect readback 导入（`apple-tf-receipt.py import-asc --receipt <receipt> --evidence <file>`，不是 workflow 自动调用）。**`uploaded` 仅表示 `xcodebuild -exportArchive` 成功、Apple transport 接受，绝不表示 ASC 已处理或测试者可用。** workflow 不做 ASC 网络查询，因此其 `asc.state` 一律 `not-checked`。
+upload 后另留 `testflight-receipt-<source>-<version>-<build>-<kernel12>-run<id>-attempt<n>-{pre,post}` **审计 artifact**（保留 30 天）；它过期或丢失不影响 durable 恢复，也不能覆盖/替代 durable。若要继续验证某个本地文档，可 `python3 scripts/ci/apple-tf-receipt.py summary --receipt <file>`；**不要手工改 tag/ref 来“修复”链**。
+
+每平台状态：`not-uploaded` → `uploading` → `uploaded` / `upload-uncertain`；`processing`、`processed`、`internal-testing`、`failed` 只能由真实 App Store Connect readback 通过 `apple-tf-receipt.py import-asc --receipt <receipt> --evidence <file>` 显式导入（不是 workflow 自动调用，也不能伪造）。**`uploaded` 只表示 `xcodebuild -exportArchive` 成功、Apple transport 接受，绝不表示 ASC 已处理或测试者可用。** workflow 不做 ASC 网络查询，因此其 `asc.state` 一律 `not-checked`。
 
 完成仍需分别在 App Store Connect 确认：**处理完成**、**进入内部测试组**（测试者可用另行记录）；最后两层只能由人工/真实 ASC readback 证实。只到 `uploaded` 写「已上传，处理中」，两个平台分别判定。`mode=verify`、`mode=preflight`、上传命令退出 0 都不是测试者可用。
 
 ## 4. 恢复
 
-- **同 identity + 同 `build_number` 新 dispatch 才是正常续作。** 正式来源保持原 `kernel_tag`/来源；候选保持原 `kernel_sha`/`apple_run_id`/`apple_run_attempt`/`apple_client_sha`/`producer_ref`/`platform=ios`，全部不能换。已 `uploaded` 的平台由 receipt 跳过（不重新 archive/sign/export/upload）；只 `not-uploaded` 的平台会继续。`both` 中一个平台已上传时，可用相同输入同号重派，不要创建第二个版本/源码身份来补平台。
-- **`uploading` / `upload-uncertain` / `failed` 阻断盲目重试。** 先查 App Store Connect：已接收就按真实状态推进，`failed` 或确认未接收才用**新 build_number** 重新上传；不要覆盖已接收构建。`uploading` 的 run 可能仍在运行，先读状态而不是重发。
-- **回执丢失/过期的限制：** receipt 仅保留 30 天；若 rerun 清掉旧 attempt artifact 或过期，系统无法区分“从未上传”与“上传过但回执丢了”，会把新 dispatch 当新构建。**不要在不清点 ASC/历史 artifacts 的情况下重跑已有平台**；保留 receipt、按原号码新 dispatch 是首选恢复。没有回执不等于未上传。
+- **同 identity + 同 `build_number` 新 dispatch 才是正常续作。** 正式来源保持原 `kernel_tag`/来源；候选保持原 `kernel_sha`/`apple_run_id`/`apple_run_attempt`/`apple_client_sha`/`producer_ref`/`platform=ios`，全部不能换。durable 中已 `uploaded` 的平台直接跳过（不重新 archive/sign/export/upload）；只 `not-uploaded` 的平台会继续。`both` 中一个平台已上传时，可用相同输入同号重派，不要创建第二个版本/源码身份来补平台。旧 artifact 丢失/过期但 durable 存在不影响这条路径。
+- **`uploading` / `upload-uncertain` / `failed` 阻断盲目重试。** 先查真实 App Store Connect：已接收就按真实状态推进；确认未接收 / `failed` 才使用**显式新 `build_number`**（新身份，不删除或移动旧 receipt）。`uploading` 的 run 可能仍在运行，先读状态而不是重发。安全恢复只有两种：**真实 ASC readback**（`import-asc` 接口，本 workflow 不查询）或**显式新 build_number**。
+- **没有历史不等于从未上传。** durable 不存在时可读有效 legacy artifact 作为迁移种子；legacy 过期/无效仍 fail closed。若既无 durable、又无有效 artifact（或 artifact 已过期而不可查），系统与真正全新 build 无法区分；**怀疑该 build 曾上传时必须先用真实 ASC 确认，或显式使用新 build number，不能凭“没有记录”同号重传**。durable 链一旦存在，artifact 的丢失/过期完全不影响恢复。durable 写失败（如 tag protection 拒绝 token）按上文 fail closed，不靠重试“碰运气”。
 - **Apple 已接收但本地超时**：先查 ASC；已接收则继续轮询，不重传、不重建。签名环境不可用写 `IMPLEMENTED-BLOCKED`，附错误原文、所需环境和下一步（按 [INVARIANTS](../KNOWLEDGE/INVARIANTS.md) 同级证据要求）；日志不得贴凭据、证书名、描述文件路径或密钥材料。
-- **本机回退**（仅正式来源）：签名 Mac 不可用时按 [TF 构建指引](TESTFLIGHT-MAC.md) 的 `publish-apple-beta.sh --libbox-source release`，它现在也要求同一批准/最新证据/公开正文与完整资产，不得从当前 `testing` 或客户端 `main` 重新选源码。手动 `publish-apple-beta.sh` 不自动使用 receipt；用 `APPLE_BUILD_NUMBER` 固定号码并先查 ASC，`APPLE_TF_RECEIPT` 可选用于同输入跳过。只有 `--verify-only` 仍无审批/无签名。
+- **本机回退**（仅正式来源）：签名 Mac 不可用时按 [TF 构建指引](TESTFLIGHT-MAC.md) 的 `publish-apple-beta.sh --libbox-source release`。它现在也要求同一批准/最新证据/公开正文与完整资产，并**强制使用同一 durable prepare/finish**（不是可选 receipt 开关）：`build` 的 gh token 必须能创建/读取 `jjb-tf-receipt` tags，`APPLE_TF_RECEIPT` 只是本地物化路径。用 `APPLE_BUILD_NUMBER` 固定号码，`APPLE_TF_AUTH_DIR` 保存 pre/post 证据；post gate 失败/durable 留 `uploading` 时不能直接重试。只有候选 `--verify-only` 仍无审批/无签名。
 
 ## 5. 材料与责任人（只列类别）
 

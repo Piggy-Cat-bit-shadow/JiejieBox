@@ -2,7 +2,7 @@
 
 本页是当前发布操作入口。事故复盘和历史日期证据在 [Release 调查稿](RELEASE-PLAYBOOK.md)；TestFlight 的专门入口在 [正式/候选 GitHub TF 指引](TESTFLIGHT-GITHUB.md)，本机回退在 [TF 构建指引](TESTFLIGHT-MAC.md)。
 
-> **流程状态（2026-12-24，E04–E11 本地集成候选，待源码签收）。** 本页按最终本地候选的 workflow/脚本描述：正文取自候选 `CHANGELOG.md`（当前 0.1.68 缺节，是发布阻断）；正常发布与 tagged recovery 共用 draft-first publisher 并要求各自批准；Android 有确定性 bind 与真实 run 的 selector proof；TestFlight 非 verify 路径有受保护审批、实时证据和逐平台回执。E08–E11 部分复用/恢复边界仍以本文“当前实现/真实缺口”为准。候选尚未推送/上线，也没有发布授权；实际执行仍须核对合入后的入口。
+> **流程状态（2026-12-24，E04–E11 本地集成候选，待源码签收）。** 本页按最终本地候选的 workflow/脚本描述：正文取自候选 `CHANGELOG.md`（当前 0.1.68 缺节，是发布阻断）；正常发布与 tagged recovery 共用 draft-first publisher 并要求各自批准；Android 有确定性 bind 与真实 run 的 selector proof；TestFlight 非 verify 路径有受保护审批、实时证据和逐平台 **durable** receipt 链。E08–E11 部分复用/恢复边界仍以本文“当前实现/真实缺口”为准。候选尚未推送/上线，也没有发布授权；实际执行仍须核对合入后的入口。
 
 ## 0. 范围与授权
 
@@ -33,7 +33,7 @@
    gh workflow run kernel-release.yml -R $repo --ref testing -f dry_run=false
    ```
 
-   读回 run 的 `head_sha`。它的 `freeze` 严格核对 source lock、嵌套 gitlink、分支策略、Android 绑定与本版正文，检查批准并读取各 gate 的最新 attempt 决定是否复用同 SHA 的 Verify/contract；有批准但该二门最新失败/缺失/在途时，本 run 的真实 Verify/contract 子作业可恢复，native-macos 仍须已有最新成功。**E04 严格 pin 覆盖在 `stage` 最前**（任何打包/公开之前）：standalone Verify 复用仍走 `pin-evidence`+`check-pin-runs --at`，本 run 子作业恢复走同 `PIN_COVERAGE_JOBS` 的真实 child job/step 核验；dry-run 也过此门。随后 `stage` 重查批准和最新三 gate 证据、等齐并校验产物才到 `publish`。`publish` 在任何 tag、Release 或附件写入前再检查本轮批准与最新执行证据，然后把已验证的 bundle 交给共享的 draft-first publisher：先创建正式 tag，draft 的正文来自上述 CHANGELOG 节；已有 draft 只补缺失附件，摘要冲突或额外附件拒绝，不覆盖不删除；draft 与公开后都按 API 读回标题/正文/稳定状态/完整附件/摘要/tag 目标。**正常路径在 `kernel-release` 之前没有正式版本 tag。** 只验收不发布的演练用 `-f dry_run=true`；它不创建 tag/Release，也不代替下一次正式运行。
+   读回 run 的 `head_sha`。它的 `freeze` 严格核对 source lock、嵌套 gitlink、分支策略、Android 绑定与本版正文，检查批准并读取各 gate 的最新 attempt 决定是否复用同 SHA 的 Verify/contract；有批准但该二门最新失败/缺失/在途时，本 run 的真实 Verify/contract 子作业可恢复，native-macos 仍须已有最新成功。**E04 严格 pin 覆盖在 `stage` 最前**（任何打包/公开之前）：standalone Verify 复用仍走 `pin-evidence`+`check-pin-runs --at`，本 run 子作业恢复走同 `PIN_COVERAGE_JOBS` 的真实 child job/step 核验；dry-run 也过此门。随后 `stage` 重查批准和最新三 gate 证据、等齐并校验产物才到 `publish`。`publish` 在任何 tag、Release 或附件写入前再检查本轮批准与最新执行证据，然后把已验证的 bundle 交给共享的 draft-first publisher：先创建正式 tag，draft 的正文来自上述 CHANGELOG 节；已有 draft 只补缺失附件，摘要冲突或额外附件拒绝，不覆盖不删除；draft 与公开后都按 API 读回标题/正文/稳定状态/完整附件/摘要/tag 目标。candidate 模式两次 evidence 检查都带本次 kernel run/attempt（`RELEASE_RECOVERY_RUN/ATTEMPT`），tagged recovery 禁止/不接受这对 kernel 身份。**正常路径在 `kernel-release` 之前没有正式版本 tag。** 只验收不发布的演练用 `-f dry_run=true`；它不创建 tag/Release，也不代替下一次正式运行。
 
 6. **读回并交接。** 确认 `freeze`、`stage`、`publish` 及本次必需产品作业都成功；回读公开 tag 剥离后的完整 SHA、非 draft/非 prerelease、附件清单与真实内容或 `SHA256SUMS`、非空正文。正文必须与已审核的版本说明一致，不能只查非空。然后继续 Satelite 和两个 TestFlight 来源中本轮选择的面，按 §5 写交接与发布事实。
 
@@ -61,7 +61,7 @@ gh workflow run apple-testflight.yml -R $repo --ref testing -f source=release -f
 
 **候选来源（仅 iOS，可独立于正式版）：** 从受信 `testing` 派发一次 `client-apple.yml`（`apple_client_sha` 用完整 40-hex，`build_ios=true`、`build_macos=false`，不需要自签可加 `build_selfsign=false`），等 `libbox` 与 `ios` 都成功；记录该 run 的 `head_sha`、run id、**确切** attempt 和 identity 中的 Apple SHA。然后以同一 tuple 选择 `source=candidate` / `platform=ios`：`mode=verify` 是托管 Ubuntu 的只读纯校验（无签名 Mac、无 secret、**不需要审批**）；`mode=preflight` 会解锁钥匙串/签探针，因此和 upload 一样需要该候选/版本的 `release-approval`（覆盖 `apple-testflight.yml` 与 `client_plan.ios_testflight`）及最新三 gate 证据；只有 `mode=upload` 才安装 profile、归档并上传，并必须有显式 `build_number`。命令和允许的 `producer_ref` 见 [TESTFLIGHT-GITHUB §候选来源](TESTFLIGHT-GITHUB.md#2-候选来源sourcecandidate仅-ios)。
 
-**回执与完成。** 上传作业按来源身份和 build number 写逐平台 receipt；`uploaded` 只表示 Apple transport 接受了该构建（`xcodebuild -exportArchive` 成功），**不表示 processing 完成或已进测试组**。本仓/本 workflow **没有查询 App Store Connect API**，回执里的 `asc.state` 仍是 `not-checked`；只能由人工在 App Store Connect 分别确认处理完成、内部测试组可用，或由受信任步骤导入真实 ASC readback。只上传成功就写「已上传，处理中」，两个平台分别记录。回执状态、名字、下载和恢复规则见 [TESTFLIGHT-GITHUB §状态与回执](TESTFLIGHT-GITHUB.md#3-状态回执与完成)。
+**回执与完成。** 权威恢复状态是 `refs/tags/jjb-tf-receipt/v1/...` 的 append-only annotated-tag 链（每个 snapshot 带 previous 链接，写入只新建下一个 sequence；校验整条链，上限 200，冲突/缺失/篡改 fail closed）；Actions `testflight-receipt-*` 只是会过期的审计副本。签名前先持久追加 `uploading` intent，签名/上传后 `finish` 再追加真实逐平台结果；hosted 仅签名 Mac job 有 `contents:write`，manual 使用同一 prepare/finish 且需要能读写这些 tags 的 gh 凭据。`uploaded` 只表示 Apple transport 接受了该构建（`xcodebuild -exportArchive` 成功），**不表示 processing 完成或已进测试组**。本仓/本 workflow **没有查询 App Store Connect API**，回执里的 `asc.state` 仍是 `not-checked`；只能由人工在 App Store Connect 分别确认处理完成、内部测试组可用，或由受信任步骤导入真实 ASC readback。只上传成功就写「已上传，处理中」，两个平台分别记录。链格式、命令、权限和恢复规则见 [TESTFLIGHT-GITHUB §状态与回执](TESTFLIGHT-GITHUB.md#3-状态回执与完成)。
 
 ## 3. 恢复与授权边界
 
@@ -74,7 +74,7 @@ gh workflow run apple-testflight.yml -R $repo --ref testing -f source=release -f
   3. 再派发 `release.yml` 的 `dry_run=false`。共享 publisher 在 tag/draft 写入前要求该 recovery 批准与当前 `bundle_sha256` 精确匹配，并严格读取最新 attempt 的 `Verify`/`Release contract`/`native-macos` 证据；任何同 SHA 后续失败、取消或在途都会阻断。历史 tag 拒绝移动，预发布/draft 以外的公开资产不会覆盖或删除。
   历史 tag 若 tag 树 `CHANGELOG.md` 没有自身版本节（如 `v0.1.67`），recovery 正文来自受控 `scripts/ci/historical-release-notes/manifest.json` 登记并绑定版本/tag/剥离 SHA/`body_sha256` 的历史 notes（公开 `v0.1.67` Release 正文，2026-12-24 经 GitHub API 读取）；源文件被篡改、SHA 不符、未知 tag 或候选模式冒用都会被拒绝。
   历史 `v0.1.67` 的 tag、附件与旧批准记录保持原样，不因本次改造被改写或删除。
-- **TestFlight**：`preflight` 也解锁钥匙串/签探针，和 `upload` 一样要受保护审批与最新证据，并须显式 `build_number` 才能 upload；候选只接受 `platform=ios` 和原 frozen tuple（含原 `apple_run_attempt`），`mode=verify` 是唯一无签名副作用的只读检查（仅候选、无需审批/secrets）。同来源身份 + 同 build number 的新 dispatch，已 `uploaded` 的平台由回执跳过（不重新 archive/sign/export/upload）；`uploading`/`upload-uncertain`/`failed` 阻断，先查 ASC 或换新 build number，不能盲目重传。回执是 30 天 Actions artifact；过期或 rerun 清掉旧 artifact 时无法区分“未上传”与“回执丢失”，所以重派前必须清点 ASC/历史，不能把“没找到回执”当未上传。批准/回执/ASC 三层与命令见 [GitHub TF](TESTFLIGHT-GITHUB.md)。
+- **TestFlight**：`preflight` 也解锁钥匙串/签探针，和 `upload` 一样要受保护审批与最新证据，并须显式 `build_number` 才能 upload；候选只接受 `platform=ios` 和原 frozen tuple（含原 `apple_run_attempt`），`mode=verify` 是唯一无签名副作用的只读检查（仅候选、无需审批/secrets）。同来源身份 + 同 build number 的新 dispatch，已 `uploaded` 的平台由 durable receipt 跳过（不重新 archive/sign/export/upload）；`uploading`/`upload-uncertain`/`failed` 阻断，安全恢复只有真实 ASC readback（`import-asc`，workflow 不自动查询）或显式新 `build_number`，不能盲目重传。Actions artifact 只是审计副本，durable 链在它过期/被清掉后仍是权威；若既无 durable 又无有效旧 artifact，无法证明历史上从未上传，必须 ASC 确认或新号，不能无证同号重传。批准/回执/ASC 三层与命令见 [GitHub TF](TESTFLIGHT-GITHUB.md)。
 - **授权边界**：不把 `dry_run`、候选 `mode=verify`、本地自测或 Satelite 预检说成已发布；`preflight` 已不是无审批探测。不要为了排障改 `release-approval` Environment、分支保护、权限或 secrets；需要所有者另行明确授权。不改历史 tag、不覆盖公开资产、不改写审批记录；证据缺失写清缺口、复查命令与恢复条件。
 
 ## 4. 为什么正常路径不用 `create_tag=true`

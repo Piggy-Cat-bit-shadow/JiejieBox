@@ -1293,7 +1293,7 @@ Cronet 的四层身份必须单列，不能合成一句「Cronet 已更新」：
 
 ### 28A.7A.3 发布正文与知识页的完成顺序
 
-1. 冻结后沿用 §28A.2 的 `PARTIAL` 草稿。正文唯一来源是候选 `CHANGELOG.md` 中该版本的一个非空 `## [vX.Y.Z](...)` 节；`release-notes.py` 在 `kernel-release` freeze、`release.yml` 解析后和共享 publisher 写入前校验，缺节/重复/空白/错版会阻断，且 draft/public 都按 API 回读同源正文。`.github/RELEASE_NOTES.md` 不再被读取，不能靠旧文件或“发布后再补”绕行。**当前 0.1.68 尚无这样的节，这是真实发布阻断**；补写会产生新候选 SHA，重新取同 SHA 证据和批准。
+1. 冻结后沿用 §28A.2 的 `PARTIAL` 草稿。新候选正文唯一来源是 `CHANGELOG.md` 中该版本的一个非空 `## [vX.Y.Z](...)` 节；`release-notes.py` 在 `kernel-release` freeze、`release.yml` 解析后和共享 publisher 写入前校验，缺节/重复/空白/错版会阻断，且 draft/public 都按 API 回读同源正文。`.github/RELEASE_NOTES.md` 不再被读取，不能靠旧文件或“发布后再补”绕行。**当前 0.1.68 尚无这样的节，这是真实发布阻断**；补写会产生新候选 SHA，重新取同 SHA 证据和批准。唯一历史例外是 **tagged recovery** 对自身无版本节的历史 tag（当前登记 `v0.1.67`）使用 `scripts/ci/historical-release-notes/manifest.json` 绑定公开正文（版本/tag/剥离 SHA/`body_sha256`/来源）；新候选从不接受 fallback，未知 tag 或摘要不符也拒绝。
 2. 公开后按[发布指引](../docs/RELEASE-WINDOWS.md) §1 第 6 步回读资产与正文；正文必须与冻结前已审核的来源一致，不从发布后日志反向生成新的事实。旧版本 v0.1.66 的空白/后补与 v0.1.67 的历史记录只作失败教训，旧「略」占位已结束。读回一致后再推进下游分发。
 3. 各发布面有结果后同步更新正文、[CHANGELOG.md](../CHANGELOG.md) 和交接。对外只用一句汇总涉及仓库数与新增提交总数，按仓计算过程留在版本页。证据不足时注明未核范围。核实覆盖后再按模板判定版本页状态，补证只改记录，保留已发布的 tag、资产和签名。
 
