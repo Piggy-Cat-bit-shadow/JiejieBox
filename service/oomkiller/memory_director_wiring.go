@@ -664,6 +664,26 @@ func (t *adaptiveTimer) memoryDirectorConsumeCrisisReboundLocked(sampleUsage uin
 // does NOT gate this function: the planner must be able to continue from its receipt
 // without waiting out the old-idle cooldown.
 func (t *adaptiveTimer) memoryDirectorCanOfferLocked(state pressureState, triggered bool, now time.Time) bool {
+	return t.memoryDirectorCanOfferWithReceiptContinuationLocked(state, triggered, now, false)
+}
+
+// memoryDirectorOwnerReceiptContinuationAllowedLocked is the gate exception for a matchable
+// owner-returned receipt in this poll's raw receipt batch (see
+// memoryDirectorReceiptIsAppliedOwnerLocked). It does not read the latch: the old evidence latch
+// has already been consumed before candidate construction. The planner's existing receipt
+// application remains the decision: a positive receipt may reopen a changed-declaration
+// continuation, while refusal/low-yield records its existing failure/low-yield cooldown and
+// rejects the candidate as cooling-down; a settle/release-pending receipt returns its wait.
+// Stale-generation/unmatchable receipts never set this allowance. The same crisis-cooldown
+// equality requirement still blocks an ordinary idle low-yield overwrite.
+func (t *adaptiveTimer) memoryDirectorOwnerReceiptContinuationAllowedLocked(state pressureState, triggered bool, now time.Time, matchable bool) bool {
+	if !matchable {
+		return false
+	}
+	return t.memoryDirectorCanOfferWithReceiptContinuationLocked(state, triggered, now, true)
+}
+
+func (t *adaptiveTimer) memoryDirectorCanOfferWithReceiptContinuationLocked(state pressureState, triggered bool, now time.Time, allowReceiptContinuation bool) bool {
 	if t.policyMode != policyModeNetworkExtension {
 		return false
 	}
@@ -681,11 +701,46 @@ func (t *adaptiveTimer) memoryDirectorCanOfferLocked(state pressureState, trigge
 		return false
 	}
 	if now.Before(t.idleCooldownUntil) {
-		rebound := t.memoryDirectorCrisisCompleted && t.memoryDirectorCrisisRebound &&
+		sameCrisisCooldown := t.memoryDirectorCrisisCompleted && t.memoryDirectorCrisisBaselineValid &&
 			t.idleCooldownUntil.Equal(t.memoryDirectorCrisisCooldownUntil)
-		if !rebound {
+		rebound := sameCrisisCooldown && t.memoryDirectorCrisisRebound
+		receiptContinuation := sameCrisisCooldown && allowReceiptContinuation
+		if !rebound && !receiptContinuation {
 			return false
 		}
+	}
+	return true
+}
+
+// memoryDirectorReceiptIsAppliedOwnerLocked reports whether Next is about to accept this
+// owner-returned receipt for the current pending action (whether its outcome is positive, a
+// refusal or low-yield). It mirrors the receipt matching checks in Next/applyReceipt for the
+// narrow purpose of allowing candidate construction in the same poll after the latch was
+// consumed: only an actually matchable owner receipt may use the receipt-continuation gate;
+// stale-generation/ignored receipts may not. If Executed=false or low-yield, planner state
+// records the existing failure/low-yield cooldown and rejects any candidate as cooling-down.
+func (t *adaptiveTimer) memoryDirectorReceiptIsAppliedOwnerLocked(obs MemoryDirectorObs, receipt MemoryDirectorReceipt) bool {
+	if !receipt.OwnerCalled || receipt.Replicate {
+		return false
+	}
+	pending, ok := t.memoryDirector.PendingAction()
+	if !ok {
+		return false
+	}
+	wait := receipt.WaitKind
+	if wait == "" {
+		wait = MemoryDirectorWaitNone
+	}
+	if !memoryDirectorWaitKindValid(wait) || wait == MemoryDirectorWaitTimeout {
+		return false
+	}
+	if receipt.Generation != obs.Generation || receipt.Generation != pending.Generation ||
+		receipt.ActionID != pending.ActionID || receipt.CandidateID != pending.CandidateID {
+		return false
+	}
+	if deadline, hasDeadline := t.memoryDirector.PendingDeadline(); hasDeadline &&
+		!receipt.ReceivedAt.IsZero() && !receipt.ReceivedAt.Before(deadline) {
+		return false
 	}
 	return true
 }
@@ -887,8 +942,36 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 	// sample that links Retest is allowed to re-open candidate offering.
 	t.memoryDirectorLinkFlowReturnRetestsLocked(obs, observationSequence)
 	flowRetestPending := t.memoryDirectorPendingFlowReturnRetestLocked()
+	// Take this poll's raw owner receipts BEFORE constructing candidates. An owner-called
+	// receipt consumes the one-evidence latch at this boundary, not after Next has already built
+	// candidates from the old latch. A receipt that Next is about to actually credit as a
+	// positive release may instead use the separate positive-continuation gate (which does not
+	// read the latch) so the planner's existing receipt credit / changed-declaration reopening
+	// still works in the same poll.
+	receipts := t.memoryDirectorReceipts
+	t.memoryDirectorReceipts = nil
+	ownerCalledInBatch := false
+	ownerReceiptContinuation := false
+	for index := range receipts {
+		receipt := receipts[index]
+		if !receipt.OwnerCalled || receipt.Replicate {
+			continue
+		}
+		ownerCalledInBatch = true
+		if t.memoryDirectorReceiptIsAppliedOwnerLocked(obs, receipt) {
+			ownerReceiptContinuation = true
+		}
+	}
+	if ownerCalledInBatch {
+		// The owner was really called, even when Next will ignore the receipt as stale-
+		// generation/unmatchable or not credit it. Consume the latch before candidate
+		// construction, and anchor the baseline/last usage to this poll's sample.
+		t.memoryDirectorConsumeCrisisReboundLocked(sample.usage)
+	}
 	var candidates []MemoryDirectorCandidate
-	if known && flowReturnPending == nil && flowRetestPending == nil && t.memoryDirectorCanOfferLocked(state, triggered, now) {
+	if known && flowReturnPending == nil && flowRetestPending == nil &&
+		(t.memoryDirectorCanOfferLocked(state, triggered, now) ||
+			t.memoryDirectorOwnerReceiptContinuationAllowedLocked(state, triggered, now, ownerReceiptContinuation)) {
 		if candidate, ok := memoryDirectorDNSCacheCandidate(stats, footprint, t.limitThresholds.trigger, t.memoryDirectorDNSGeneration); ok {
 			candidates = append(candidates, candidate)
 		}
@@ -906,8 +989,6 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 			}
 		}
 	}
-	receipts := t.memoryDirectorReceipts
-	t.memoryDirectorReceipts = nil
 	decision := t.memoryDirector.Next(obs, candidates, receipts)
 	if decision.Sequence == 0 {
 		// Next rejected this observation before consuming any input (a backward wall clock, or
@@ -916,20 +997,10 @@ func (t *adaptiveTimer) memoryDirectorStepWithFlowsAndTUNLocked(sample memorySam
 		// will apply them. An accepted Next always assigns sequence >= 1 before touching receipts.
 		t.memoryDirectorReceipts = receipts
 	}
-	// Consume the crisis-rebound latch when an action really reached an owner (the returned
-	// receipt carries OwnerCalled) or the planner timed out the pending action. This must not
-	// depend on ReceiptApplied: a stale-generation owner return sets Generation=^action and is
-	// ignored by the planner (decision.Receipt stays empty), yet the owner was called and the
-	// one-evidence latch must still be consumed. Scan the raw receipt batch for that fact; we
-	// do not credit it, alter planner business state, or clear its pending action here.
-	ownerCalled := false
-	for index := range receipts {
-		if receipts[index].OwnerCalled && !receipts[index].Replicate {
-			ownerCalled = true
-			break
-		}
-	}
-	if ownerCalled || decision.Outcome == MemoryDirectorOutcomeTimedOut {
+	// Owner-called receipts were already consumed before candidate construction. A planner
+	// timeout has no receipt, so it consumes the latch here after Next (existing timeout /
+	// shared-group accounting already ran inside Next; this only clears the latch and anchors).
+	if decision.Outcome == MemoryDirectorOutcomeTimedOut {
 		t.memoryDirectorConsumeCrisisReboundLocked(sample.usage)
 	}
 	if flowReturnPending != nil && decision.Kind == MemoryDirectorDecisionStop {

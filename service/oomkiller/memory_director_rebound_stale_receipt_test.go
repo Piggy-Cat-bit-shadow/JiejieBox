@@ -166,3 +166,92 @@ func TestMemoryDirectorOwnerCalledCoversDNSFlowAndTUNResults(t *testing.T) {
 	require.True(t, fresh)
 	require.True(t, freshTUN.OwnerCalled)
 }
+
+// TestMemoryDirectorStaleOwnerReceiptRefillBeforeReceiptPollDoesNotAuthorizeSecondCall is the
+// recheck-5 ordering case: the NEW-generation DNS cache is refilled BEFORE the old owner receipt
+// is first processed by a poll. Candidate construction must see the consumed latch (the raw
+// owner-called receipt is in this poll's batch), not the old latch: a new DNS candidate must not
+// reach Next/Action, otherwise even consuming after Next would be too late.
+func TestMemoryDirectorStaleOwnerReceiptRefillBeforeReceiptPollDoesNotAuthorizeSecondCall(t *testing.T) {
+	host := newMemoryDirectorHostFixture(t, 120)
+	timer := host.adaptiveTimer
+	initial := host.router.MemoryCacheStats()
+	require.Greater(t, initial.UsedBytes, int64(6<<20))
+
+	host.pollStable()
+	waitForReclaimActions(t, timer, host.observer, host.clock, 1)
+	host.advance(time.Second)
+	reboundSetUsageMiB(host, 41.0)
+	host.pollStable()
+
+	originalGenerationTrim := timer.memoryDirectorDNSTrimGeneration
+	require.NotNil(t, originalGenerationTrim)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var enterOnce sync.Once
+	var releaseOnce sync.Once
+	releaseOwner := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseOwner()
+	var ownerCalls atomic.Int32
+	timer.memoryDirectorDNSTrimGeneration = func(targetBytes int64, policyGeneration, networkGeneration uint64) adapter.MemoryCacheTrimReceipt {
+		ownerCalls.Add(1)
+		enterOnce.Do(func() { close(entered) })
+		<-release
+		return originalGenerationTrim(targetBytes, policyGeneration, networkGeneration)
+	}
+
+	host.advance(time.Second)
+	reboundSetUsageMiB(host, 46.0)
+	host.pollStable() // latch true, action selected, owner parked
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the DNS owner was not reached")
+	}
+
+	// Real generation advance + cancel poll, with the old owner still parked.
+	host.router.ClearCache()
+	host.pollStable()
+	timer.access.Lock()
+	require.True(t, timer.memoryDirectorCrisisRebound)
+	timer.access.Unlock()
+
+	// Refill the NEW-generation cache BEFORE the old owner receipt is processed by any poll.
+	require.NoError(t, host.fillCache(t, 120))
+	refilled := host.router.MemoryCacheStats()
+	require.Greater(t, refilled.UsedBytes, int64(0), "the new generation must really have cache candidates before the stale receipt poll")
+	require.Greater(t, refilled.ExactEntries, 0)
+
+	releaseOwner()
+	require.Eventually(t, timer.executorIdle, 5*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool {
+		timer.access.Lock()
+		defer timer.access.Unlock()
+		return len(timer.memoryDirectorReceipts) == 1
+	}, 5*time.Second, time.Millisecond)
+
+	// First poll that sees the old stale-generation owner receipt, with the new candidates
+	// already present. The receipt must consume the latch BEFORE candidate construction.
+	host.pollStable()
+	timer.access.Lock()
+	latch := timer.memoryDirectorCrisisRebound
+	baselineAfter := timer.memoryDirectorCrisisBaselineUsage
+	lastAfter := timer.memoryDirectorCrisisLastUsage
+	timer.access.Unlock()
+	decision := host.report(t).LastDecision
+	t.Logf("[stale-receipt-refill-before-poll] decision=%s candidate=%s receiptApplied=%t ignored=%d latch=%t baseline=%d last=%d ownerCalls=%d refilledUsed=%d refilledEntries=%d",
+		decision.Kind, decision.Action.CandidateID, decision.ReceiptApplied, decision.IgnoredReceipts,
+		latch, baselineAfter, lastAfter, ownerCalls.Load(), refilled.UsedBytes, refilled.ExactEntries)
+	require.False(t, decision.ReceiptApplied, "stale-generation receipt stays unmatchable")
+	require.GreaterOrEqual(t, decision.IgnoredReceipts, 1)
+	require.NotEqual(t, MemoryDirectorDecisionAction, decision.Kind,
+		"the old latch must not authorize a new-generation candidate in the same poll that processes the stale owner receipt")
+	require.False(t, latch)
+	require.Equal(t, uint64(46<<20), baselineAfter)
+	require.Equal(t, uint64(46<<20), lastAfter)
+	require.Equal(t, int32(1), ownerCalls.Load(), "no second owner call may be authorized")
+
+	host.pollStable()
+	require.NotEqual(t, MemoryDirectorDecisionAction, host.report(t).LastDecision.Kind)
+	require.Equal(t, int32(1), ownerCalls.Load())
+}
