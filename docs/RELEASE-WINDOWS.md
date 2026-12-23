@@ -2,7 +2,7 @@
 
 本页是当前发布操作入口。事故复盘和历史日期证据在 [Release 调查稿](RELEASE-PLAYBOOK.md)；TestFlight 的专门入口在 [正式/候选 GitHub TF 指引](TESTFLIGHT-GITHUB.md)，本机回退在 [TF 构建指引](TESTFLIGHT-MAC.md)。
 
-> **流程状态（2026-12-24，E04–E11 本地集成候选，待源码签收）。** 本页按最终本地候选的 workflow/脚本描述：v0.1.68 发布正文已加入本候选 `CHANGELOG.md` 且可提取（未发布，发布前须随最终候选冻结/重新取证）；正常发布与 tagged recovery 共用 draft-first publisher 并要求各自批准；Android 有确定性 bind 与真实 run 的 selector proof；TestFlight 非 verify 路径有受保护审批、实时证据和逐 build 的 **durable commit receipt 账本**。E08–E11 部分复用/恢复边界仍以本文“当前实现/真实缺口”为准。候选尚未推送/上线，也没有发布授权；实际执行仍须核对合入后的入口。
+> **流程状态（2026-12-24，E04–E11 本地集成候选，待源码签收）。** 本页按最终本地候选的 workflow/脚本描述：v0.1.68 发布正文已加入本候选 `CHANGELOG.md` 且可提取（未发布，发布前须随最终候选冻结/重新取证）；正常发布与 tagged recovery 共用 draft-first publisher 并要求各自批准；Android 有确定性 bind 与真实 run 的 selector proof；TestFlight 非 verify 路径有受保护审批、实时证据和逐 build 的 **durable commit receipt 账本**。E08 的固定候选、只读 pinned 审计与准备计划见 §1 与附录 A.8；E09–E11 部分复用/恢复边界仍以本文“当前实现/真实缺口”为准。候选尚未推送/上线，也没有发布授权；实际执行仍须核对合入后的入口。
 
 ## 0. 范围与授权
 
@@ -17,14 +17,28 @@
 普通发布只做下面一条路径；详细校验和故障检查在[附录](#附录-a-当前候选检查与读回)。
 
 1. **一次定稿版本与面向读者的说明。** 需要时更新 `release/JIEJIE_VERSION`，按根 `CHANGELOG.md` 的既有排版定稿本版说明并提交到 `testing`。**新候选正文的唯一来源是候选树中该版本的 `## [vX.Y.Z](...)` 节**：`scripts/ci/release-notes.py` 在 `kernel-release` 的 freeze、`release.yml` 下载前和共享 publisher 每次写入前提取该节（去掉版本标题行）并要求恰好一节、正文非空；缺节、0 字节、纯空白或版本不对都在第一次 tag/draft/公开写入前阻断，dry run 也会显示这一阻断。`.github/RELEASE_NOTES.md` 不再被发布路径读取，也不要改旧文件来绕开审核。**当前候选已加入非空的 v0.1.68 节，并可通过 `release-notes.py` 提取预览；它尚未冻结/发布**。加入正文的提交会产生新的候选 SHA，必须按最终候选重新冻结、重新取得同 SHA 的证据与批准，不能沿用旧 SHA 的批准。唯一的历史例外是 tag 树尚无自身版本节的历史 tag（当前登记 `v0.1.67`）：只有 tagged recovery 在 `--recovery` 下且经 recovery 批准时，才可用 `scripts/ci/historical-release-notes/` 中 manifest 绑定（版本、tag、剥离 SHA、`body_sha256`、公开来源）的正文；新候选永远不接受该 fallback，未知 tag、错 SHA 或摘要不符都拒绝。 可在本地预检：`python scripts/ci/release-notes.py --changelog CHANGELOG.md --version <version>`（缺节/重复/空白/错版 exit 1）。
-2. **冻结候选。** 运行 [release-prepare](../.github/workflows/release-prepare.yml)，**只用 `dry_run=false`、`create_tag=false`**：
+2. **冻结候选并读回准备计划。** 运行 [release-prepare](../.github/workflows/release-prepare.yml)，**正常首次准备只用 `dry_run=false`、`create_tag=false`**：
 
    ```powershell
    $repo = 'Piggy-Cat-bit-shadow/JiejieBox'
    gh workflow run release-prepare.yml -R $repo --ref testing -f dry_run=false -f create_tag=false
    ```
 
-   它按 `release/dependencies.json` 的 `update` / `controlled` / `report` 策略解析远端维护线；只前移落后的 `update` pin，重新生成锁，在有改动时提交并推送，然后等待、核验**最终 SHA** 的 Verify 与 Release contract 以及严格 pin 证据。没有 pin 改动时不会造空提交，候选就是当前 `testing` HEAD。读回 job summary/`release-candidate-evidence` artifact 里的 `candidate commit`。**不要**为补 `parent_runs` 新建提交；**不要**在常规路径使用 `create_tag=true`（见 §4）。
+   正常 fresh 路径仍按 `release/dependencies.json` 的 `update` / `controlled` / `report` 策略 resolve 远端维护线，只 apply 落后的 `update` pin，再 snapshot 并校验锁；有实际改动且有本轮写 `testing` 授权时才提交、推送候选。候选提交消息带成对的 `Release-Prepared-Candidate: v<version>` 与 `Release-Prepared-Lock: <release/source-lock.json blob id>` trailer。没有 pin 改动不会造空提交，候选就是当前 `testing` HEAD；不要为补 `parent_runs` 新建提交，也不要在常规路径使用 `create_tag=true`（见 §4）。
+
+   **固定后重复 dispatch 不追上游。** 当前 `testing` HEAD 的版本与 source-lock blob 精确匹配上述 trailer 时，新的无参 dispatch 自动进入只读 **pinned** 模式（即使传了 `dry_run=false`）：不 resolve 后 apply/snapshot、不 build/vet、不 commit/push/tag，只核验固定 SHA 的 strict lock、已有 exact-SHA evidence 与只读 E04 coverage 并生成 plan。marker 只切换只读路径，不授予权限。没有 trailer 的旧候选，或不在当前 `testing` HEAD 的候选，要显式只读核验：
+
+   ```powershell
+   gh workflow run release-prepare.yml -R $repo --ref testing `
+     -f dry_run=true -f create_tag=false -f candidate_sha=<40位小写完整commit SHA>
+   ```
+
+   `candidate_sha` 必须是 40 位小写 SHA、只能配 `dry_run=true`、必须从 `refs/heads/testing` 派发且是 `origin/testing` 的祖先；checkout 的 detached HEAD 必须精确等于它。pinned 仍会做一次只读 upstream 观察，但只把 `behind_updates` / `release_blockers` 记入 plan 的 `upstream_observation`，**不进入 apply/snapshot，不移动固定 SHA 或锁**；显式审计不把旧 SHA 变成当前发布候选（正式发布仍要求远端 `testing` 等于该候选，见 §0）。
+
+   读回 run summary 的 **Release preparation plan**，或下载 `release-candidate-evidence` artifact 的 `release-prepare-plan.json`，先看 `overall_state` / `next`（字段、命令和值见附录 A.8）：**只有 `ready` 才进入后续门；`pending-production` 按 next 产生/推送真实候选后再读，`pending-verification` 等最新 attempt 或补齐，`failed` 先修**。不要用 workflow 绿色或 CLI exit 0 代替 `ready`：pinned 的 `pending-*` 仍可 exit 0，但不是 PASS；`ready` 也只表示准备阶段通过，仍须第 3–4 步的 `native-macos` 和受保护批准。
+
+   **无变化可复用准备证据。** 正常 fresh 在 `changed=false` 时，只有 `HEAD == origin/testing` 且同 SHA 的 Verify/Release-contract evidence 已 `passed`，才跳过重复的本地 `go build` / `go vet` 与 module-integrity 步骤；lock/ABI、strict coverage 与严格证据门照常（dry-run 本就不宣称证据）。evidence missing/pending/failed 或 HEAD 不是远端头就仍运行本地 build/vet。pinned 路径本来就不 build/vet。这是复用准备阶段证据，**不是放宽或回填 strict evidence**：不会把旧 SHA 的绿写给新候选，也不补 `release/pin-runs.json` 来制造通过。
+
 3. **补同一候选的证据，不把未来证据当现状。** 当前 `release-approval` 必需三条 exact-SHA 成功：`Verify`、`Release contract verification`、`native-macos.yml`。若 `native-macos` 尚无候选上的成功运行，在候选仍是 `testing` HEAD 时派发 `native-macos.yml --ref testing` 并等成功；它失败先排查，不能跳过。Android pin 变化时在候选上运行便宜的 binding 预检，状态 `stale/pending-production` 就补缺失 ABI 的真实生产，结构错误先修（[附录 A.3](#a3-android-aar绑定与确定性写入入口)）。Apple/Android pin 或 Libbox API 改变时，保留真实目标平台编译和 [ABI 验证](#a2-锁gitlink-与-abi-检查)。
 4. **审核并批准。** 由审核方在 `release-approval` Environment 批准后运行 [release-approval](../.github/workflows/release-approval.yml)（参数见[附录 A.4](#a4-批准环境与读回)；`purpose=candidate` 是常规新版本）。它验证候选、版本、未占用版本 tag、source-lock blob 与三条 exact-SHA 最新证据，再写附注记录 `refs/tags/release-approval/v<version>`，并用自己的 reader 自检。记录还带 `workflows`（含 `apple-testflight.yml`）和逐平台 `client_plan`：本轮选择发布的 iOS/macOS 必须各为同版本，Satelite 按用户范围记版本或 excluded。**这是唯一有效批准**；记录指向别的候选/版本、锁在批准后改变、证据不是最新 completed success、结论不是 pass，内核 publish 与 TestFlight 都不接受。
 5. **发布。** 确认远端 `testing` 仍是获准候选，派发：
@@ -79,7 +93,7 @@ gh workflow run apple-testflight.yml -R $repo --ref testing -f source=release -f
 
 ## 4. `create_tag=true` 已被 fail-closed 禁用，正常路径始终 `false`
 
-[release-prepare](../.github/workflows/release-prepare.yml) 历史上会在最后直接创建并推送不可移的 `v<version>` tag，受 exact-SHA 证据约束但不检查 `release-approval`；而 `release-approval.yml` 对一个版本已有正式 tag 的候选拒绝建立审批。现在该开关已被封堵：传入 `create_tag=true` 会在任何写 tag 的步骤之前直接失败，不创建或推送 tag。
+[release-prepare](../.github/workflows/release-prepare.yml) 历史上会在最后直接创建并推送不可移的 `v<version>` tag，受 exact-SHA 证据约束但不检查 `release-approval`；而 `release-approval.yml` 对一个版本已有正式 tag 的候选拒绝建立审批。现在该开关已被封堵：**非 dry-run** 传入 `create_tag=true` 会由 legacy direct-tag guard 明确失败（exit 1），不执行后面保留的不可达 legacy tag 步骤，也不创建或推送 tag；`dry_run=true` 本身不写 tag。该 guard 位于正常准备步骤之后，non-dry-run 下前面的 resolve/apply/commit/push 可能已经发生，所以不要把 `create_tag=true` 当作无副作用的演练开关；正常路径始终只传 `create_tag=false`。
 
 - 正常路径始终 `create_tag=false`；正式 tag 由 `kernel-release` 的 `publish` 在审批通过后创建（[§1](#1-正常发布一条主路径)）。
 - 不要用 `create_tag=true` 作为“CI 绿后多按一下”的下一步；即使已有批准，它也会拒绝。正常顺序仍是 `prepare(create_tag=false)` → 保护审批 → `kernel-release` 生成正式 tag 并公开。
@@ -117,7 +131,7 @@ gh release list -R Piggy-Cat-bit-shadow/JiejieBox --json tagName,isDraft,isPrere
 git -C <主仓> ls-remote --tags origin 'refs/tags/release-approval/*'
 ```
 
-三条都要带 `origin`（最后一条漏 `origin` 会把 pattern 当仓库路径并报退出 128，看起来像“没有记录”）。冻结之前按正式 tag、GitHub Release（含草稿与预发布）、审批 ref、保留候选和在途记录共同判断占用；命中就顺延版本，原 tag/Release/资产保留。`release-prepare` 的默认 `dry_run=true` 只报告，不提交候选，不能拿它当最终 SHA 的证据。
+三条都要带 `origin`（最后一条漏 `origin` 会把 pattern 当仓库路径并报退出 128，看起来像“没有记录”）。冻结之前按正式 tag、GitHub Release（含草稿与预发布）、审批 ref、保留候选和在途记录共同判断占用；命中就顺延版本，原 tag/Release/资产保留。`release-prepare` 的默认 `dry_run=true` 不提交/推送新候选，不能把 changed=true 的预冻结 HEAD 当最终 SHA 的证据；它只有在当前远端 HEAD 未变化或显式 `candidate_sha` 的只读核验中才读回真实既有候选的 plan，不产生新证据（见附录 A.8）。
 
 ### A.2 锁、gitlink 与 ABI 检查
 
@@ -220,6 +234,36 @@ go test -run '^TestFastestWinExpiryTriggersReelection$' -count=1000 '-cpu=1,2,8,
 | Dashboard | 子仓冻结 → Desktop 嵌套 gitlink | 先冻 Dashboard，再更新 Desktop 并读回；父仓不重造其提交 |
 | Apple Libbox / 自签 / TF | `client-apple.yml` 的 Libbox 产物；TF 两来源分别读回 | `apple-libbox-artifact.sh`、Libbox manifest、ASC 自身状态；`source=release` 与 `source=candidate` 不互相冒充 |
 | Cronet / naiveproxy | 现成 native 发布代次 + Go-only 发布线 | `release/dependencies.json` 的 `controlled`；核对 `go` 伪版本、29 模块两档 SHA、五目标字节与 consumer replace；匹配才复用，真 native 输入改变才重评生产 |
+
+### A.8 Release preparation plan 与状态读回
+
+`release-prepare` 的 plan 文件是 `build/release-prepare-plan.json`，同时写入 run summary 的 **Release preparation plan**，并由 `release-candidate-evidence` artifact 上传（同一 artifact 还含 `evidence-state.json`、`pin-coverage.json`、`candidate-validation.json`、`pinned-upstream-report.json`、source-lock-before、changed-files；保留 30 天）。preflight 成功后即使后续 evidence/validation 失败也会生成并上传，`flow_status` / `candidate_validation` 会记录失败；preflight 失败，或被禁用的 `create_tag=true` legacy guard 拒绝时，不生成计划，直接看该步骤错误。
+
+```powershell
+gh run view <run-id> -R $repo --json status,conclusion,headSha,url
+gh run download <run-id> -R $repo -n release-candidate-evidence -D <dir>
+$plan = Get-Content <dir>\release-prepare-plan.json -Raw | ConvertFrom-Json
+$plan.overall_state; $plan.next; $plan.next_action
+$plan.candidate_sha; $plan.pinned; $plan.dry_run
+$plan.needed_evidence | Format-Table workflow,decision,run_id,run_attempt,run_status,run_conclusion,next
+$plan.strict_pin_coverage; $plan.candidate_validation; $plan.upstream_observation; $plan.problems
+```
+
+`overall_state` 只有四个固定值，必须按它而不是 job 颜色/exit code 决策：
+
+| overall_state | 含义与操作 |
+|---|---|
+| `ready` | 有真实候选；strict candidate validation passed、`flow_status=success`、`needed_evidence` 的 Verify 与 Release contract verification 都 passed、strict pin coverage passed。`next_action=request-release-approval`。仅表示可进入受保护审批，不包括 `native-macos` 证据或批准本身，也不创建 tag/Release。 |
+| `pending-production` | 还没有真实候选（例如 dry-run 发现 pin 会变，预冻结 HEAD 不是候选）。`next_action=produce-candidate`；审阅后按 §1 首次准备用 `dry_run=false, create_tag=false` 产生并推送候选，再读回。不是 PASS。 |
+| `pending-verification` | 候选存在，但所需 evidence 为 pending/missing，或 strict pin coverage 为 pending/not-evaluated。`next_action=obtain-verification`；等最新 attempt、按 next 补齐后重读，不得借旧 SHA/旧 attempt 的绿。不是 PASS。 |
+| `failed` | 真实 evidence failed/skipped/cancelled、candidate validation 或 `flow_status` 失败、SHA/version 不匹配、输入损坏等。`next_action=fix-blocking-failure`，CLI exit 1；先按 `problems` / `next` 修。 |
+
+补充字段：
+
+- `needed_evidence[]` 是两个必需 workflow（Verify、Release contract verification）的逐项读回，`decision` 为 `passed` / `pending` / `failed` / `missing`，带真实 `run_id`、`run_attempt`、状态、结论和 `next`；必须看最新 attempt，不能挑旧绿。
+- `candidate_validation` 是固定候选的 strict lock/流程验证结果（`passed` / `failed` / `not-evaluated`）；`strict_pin_coverage.decision` 为 `passed` / `failed` / `pending` / `not-evaluated`（只读，不回填 `release/pin-runs.json`）。有真实 candidate 但 validation 缺失也判 failed，不会被历史证据绿掩盖。
+- `upstream_observation.behind_updates` / `release_blockers` 只是当前上游 tip 的只读观察，不改变固定 SHA/锁，也不改变 `overall_state`；不要拿它触发 pinned 候选的 apply。
+- `next_action` 的四个值为 `request-release-approval` / `produce-candidate` / `obtain-verification` / `fix-blocking-failure`；`overall_state` 为 pending 时 helper 仍可 exit 0，只有 `ready` 可进入后续审批流程，`failed` exit 1。`flow_status` 记录作业自身状态，后置验证失败会强制 plan failed，历史 CI 绿不能覆盖。
 
 ---
 

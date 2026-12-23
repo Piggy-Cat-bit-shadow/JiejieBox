@@ -322,7 +322,7 @@
 | traffic_class, traffic_scheduler, backpressure, pacing | 数据路径 | `modules/data-path-optimization.md` Part B |
 | tag stub, pruning, registry, DEFAULT_BUILD_TAGS | 构建 | `modules/build-pruning-release.md` §1–3 |
 | schema, schema.json, option/schema.go, generated docs, stale generated artifact | 生成式 schema 链条及其复检契约 | `modules/build-pruning-release.md` §4；`modules/README.md` §Additional ownership and coverage limits（schema 行） |
-| release authority, release contract, canonical asset list, asset allowlist, artifact provenance, exact-SHA provenance, checksum, read-back, draft-first, dry-run, `publish-args`, `expected-assets`, `verify-public-release`, single source of release truth | CI 与发布溯源 | `modules/ci-release.md` §1, §5 |
+| release authority, release contract, canonical asset list, asset allowlist, artifact provenance, exact-SHA provenance, checksum, read-back, draft-first, dry-run, pinned candidate, `Release-Prepared-Candidate`, `release-prepare-plan`, `overall_state`, `publish-args`, `expected-assets`, `verify-public-release`, single source of release truth | CI 与发布溯源 | `modules/ci-release.md` 顶部 E08 条与 §1, §5 |
 | pipeline DAG, unwired gate, duplicate gate, gate ownership, which workflow runs what | CI 门禁所有权 | `modules/ci-release.md` §1–2 |
 | SIGPIPE, pipefail, exit-code false negative in a gate | shell 门禁正确性 | **仅历史**：`reports/core/_ci_reaudit.md`；当前没有模块章节负责它 |
 | Apple source authority, Android AAR provenance, Windows artifact provenance, Unix/macOS release authority | 各平台构建产物溯源 | `modules/ci-release.md` §5；`modules/libbox-platform-contract.md` §6–7 |
