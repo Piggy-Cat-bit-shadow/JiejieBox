@@ -799,8 +799,10 @@ type adaptiveTimer struct {
 	// floor is not fresh evidence by itself: a suppressed gate reopens only after the runtime
 	// reading has grown by at least defaultIdleBenefitFloor (512 KiB) above this consumed
 	// baseline. Sub-floor drift accumulates against the old baseline without being consumed or
-	// resetting it. It resets with the rest of the gate (real gain, state change, explicit
-	// obligation, new generation) so a new episode can respond again.
+	// resetting it. It is a monotonic high-water of consumption within one no-yield round: an
+	// outcome (measured or unmeasured) that reads less must not refund previously consumed
+	// pages, so the update is a max. It resets only with the rest of the gate (real gain, state
+	// change, explicit obligation, new generation) so a new episode can respond again.
 	pressureGCRuntimeConsumed uint64
 	// crisisOwed is the crisis-disposition ledger, separate from the effective pressure state.
 	// A system-pressure reclaim may legitimately raise the effective band to Triggered without a
@@ -3164,7 +3166,10 @@ func (t *adaptiveTimer) notePressureReclaimOutcome(prior pressureGCGate, runtime
 			t.pressureGCLevel = prior.level
 		}
 		t.pressureGCMissingRetryPending = false
-		t.pressureGCRuntimeConsumed = runtimeReclaimable
+		// A missing-evidence retry (or any outcome) may read less free-span memory than the earlier
+		// attempt already consumed. Never refund that consumption: an unmeasured receipt must not
+		// turn the previous absolute reading back into "new reclaimable pages".
+		t.pressureGCRuntimeConsumed = max(t.pressureGCRuntimeConsumed, runtimeReclaimable)
 		return
 	}
 	if t.pressureGCNoYield < pressureGCMaxNoYield {
@@ -3182,7 +3187,9 @@ func (t *adaptiveTimer) notePressureReclaimOutcome(prior pressureGCGate, runtime
 		t.pressureGCWatermark = max(t.pressureGCWatermark, before.bytes, after.bytes, t.pressureGCLastValidUsage)
 	}
 	t.pressureGCMissingRetryPending = false
-	t.pressureGCRuntimeConsumed = runtimeReclaimable
+	// The outcome reading is not a refund of previously consumed free spans; retain the high-water
+	// so restoring the old absolute reclaimable level is not mistaken for fresh page evidence.
+	t.pressureGCRuntimeConsumed = max(t.pressureGCRuntimeConsumed, runtimeReclaimable)
 }
 
 // runPressureReclaim is the Darwin critical pass. It is deliberately not a network reset: the

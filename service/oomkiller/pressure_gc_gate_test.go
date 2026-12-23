@@ -1119,6 +1119,92 @@ func TestPressureGCGateAuthorityObservedCriticalHighSurvivesExecutorDip(t *testi
 		"same 56 MiB observation cannot reopen GC three times")
 }
 
+// TestPressureGCGateAuthorityMissingRetryKeepsConsumedPagesHighWaterAndBudget is the round-11
+// probe: one Critical episode at a fixed valid 46 MiB footprint first consumes 1 MiB of
+// reclaimable heap pages; the one bounded missing-evidence retry then reads zero pages. That
+// unmeasured retry outcome must not roll the consumed-page baseline back to zero, so restoring
+// the original 1 MiB is still the same already-spent level, not new page evidence. The high
+// watermark and the one-use missing-retry budget must also survive the same round. Total forced
+// GCs: first emergency + one missing retry = 2; only genuinely new pages may add another.
+func TestPressureGCGateAuthorityMissingRetryKeepsConsumedPagesHighWaterAndBudget(t *testing.T) {
+	service, timer := newAuthorityPollService(t)
+	t.Cleanup(service.stopTimer)
+	const usage = 46 * 1024 * 1024
+	var unknown atomic.Bool
+	var pages atomic.Uint64
+	var forced atomic.Int32
+	timer.sampleFunc = func() memorySample {
+		if unknown.Load() {
+			return memorySample{footprintUnavailable: true}
+		}
+		return memorySample{usage: usage}
+	}
+	timer.readUsage = func() uint64 {
+		if unknown.Load() {
+			return 0
+		}
+		return usage
+	}
+	timer.runtimeReclaimable = pages.Load
+	timer.freeOSMemory = func() { forced.Add(1) }
+	poll := func() {
+		timer.poll()
+		pressureGCWaitIdle(t, timer)
+	}
+	notify := func() {
+		timer.notifyPressure()
+		pressureGCWaitIdle(t, timer)
+	}
+	poll()
+	baseline := forced.Load()
+	pages.Store(2 * defaultIdleBenefitFloor) // 1 MiB of reclaimable heap pages.
+	notify()                                 // First emergency consumes this level.
+	require.EqualValues(t, 1, forced.Load()-baseline)
+	require.EqualValues(t, 2*defaultIdleBenefitFloor, pressureGCRuntimeConsumed(timer))
+	strikes, level, watermark := pressureGCNumbers(timer)
+	require.EqualValues(t, 1, strikes)
+	require.Equal(t, pressureStateTriggered, level)
+	require.EqualValues(t, usage, watermark)
+
+	unknown.Store(true)
+	pages.Store(0)
+	poll()
+	used, pending := pressureGCMissingRetryNumbers(timer)
+	require.Zero(t, used)
+	require.True(t, pending, "a valid missing poll only arms the bounded retry")
+	notify() // The single missing-evidence retry reads zero pages.
+	consumedAfterMissing := pressureGCRuntimeConsumed(timer)
+	strikes, level, watermark = pressureGCNumbers(timer)
+	used, pending = pressureGCMissingRetryNumbers(timer)
+	t.Logf("46 MiB unchanged, pages 1 MiB -> 0 during missing retry -> restored 1 MiB; forced=%d consumed-after-missing=%d strike=%d watermark=%d MiB missing-used=%d pending=%v",
+		forced.Load()-baseline, consumedAfterMissing, strikes, watermark/(1024*1024), used, pending)
+	require.EqualValues(t, 2, forced.Load()-baseline)
+	require.EqualValues(t, 2*defaultIdleBenefitFloor, consumedAfterMissing,
+		"the missing retry receipt must not refund already-consumed pages")
+	require.EqualValues(t, 1, strikes)
+	require.Equal(t, pressureStateTriggered, level)
+	require.EqualValues(t, usage, watermark, "the confirmed footprint high watermark survives the missing retry")
+	require.EqualValues(t, 1, used)
+	require.False(t, pending)
+
+	unknown.Store(false)
+	pages.Store(2 * defaultIdleBenefitFloor)
+	poll()
+	notify()
+	require.EqualValues(t, 2, forced.Load()-baseline,
+		"restoring the already-consumed 1 MiB page level is not new reclaimable evidence")
+	require.EqualValues(t, 2*defaultIdleBenefitFloor, pressureGCRuntimeConsumed(timer))
+	_, _, watermark = pressureGCNumbers(timer)
+	require.EqualValues(t, usage, watermark)
+
+	// A genuinely new page level (one full idle-benefit floor above the consumed baseline) still
+	// reopens the gate; the monotonic consumed ledger must not block real new evidence.
+	pages.Store(2*defaultIdleBenefitFloor + defaultIdleBenefitFloor)
+	notify()
+	require.EqualValues(t, 3, forced.Load()-baseline)
+	require.EqualValues(t, 3*defaultIdleBenefitFloor, pressureGCRuntimeConsumed(timer))
+}
+
 func pressureGCConfirmedBand(timer *adaptiveTimer) pressureState {
 	timer.access.Lock()
 	defer timer.access.Unlock()
