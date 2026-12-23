@@ -321,7 +321,8 @@ func TestMemoryDirectorFlowRetireHostReportChainsActionToNextDecision(t *testing
 	require.Equal(t, actionID, exported.Chain.FlowReturn.ActionID)
 	require.Equal(t, actionID, exported.Chain.FootprintRetest.ActionID)
 	require.Equal(t, record.NextDecision.Sequence, exported.Chain.NextDecision.Sequence)
-	require.Equal(t, record.CompletedAt, exported.Chain.FlowReturn.CompletedAt)
+	require.True(t, record.CompletedAt.Equal(*exported.Chain.FlowReturn.CompletedAt),
+		"the exported JSON preserves the instant, even though time.Time location becomes UTC on decode")
 	require.GreaterOrEqual(t, record.CopyOwnersTotal, 1)
 }
 
