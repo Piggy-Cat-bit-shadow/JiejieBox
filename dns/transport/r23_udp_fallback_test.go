@@ -37,12 +37,26 @@ func r23AnswerResponse(request *mDNS.Msg, address string) *mDNS.Msg {
 func TestR23UDPTruncationTCPFallbackValidatesResponse(t *testing.T) {
 	for _, wrongKind := range []string{"id", "question"} {
 		t.Run(wrongKind, func(t *testing.T) {
-			udpConn, err := net.ListenPacket("udp4", "127.0.0.1:0")
-			require.NoError(t, err)
+			// The UDP and TCP face of this fixture must share one numeric loopback port. The
+			// former bind-then-close probe can lose that port to another parallel package or
+			// to the kernel's ephemeral allocator before the second bind. Retry the pair on a
+			// fresh ephemeral UDP port; once both binds succeed they stay open for the test.
+			var udpConn net.PacketConn
+			var tcpListener net.Listener
+			for attempt := 0; ; attempt++ {
+				var err error
+				udpConn, err = net.ListenPacket("udp4", "127.0.0.1:0")
+				require.NoError(t, err)
+				tcpListener, err = net.Listen("tcp4", udpConn.LocalAddr().String())
+				if err == nil {
+					break
+				}
+				require.NoError(t, udpConn.Close())
+				if attempt == 19 {
+					t.Fatalf("could not bind matching loopback UDP/TCP port after 20 attempts: %v", err)
+				}
+			}
 			t.Cleanup(func() { _ = udpConn.Close() })
-			serverAddr := udpConn.LocalAddr().String()
-			tcpListener, err := net.Listen("tcp4", serverAddr)
-			require.NoError(t, err)
 			t.Cleanup(func() { _ = tcpListener.Close() })
 
 			udpQuery := make(chan *mDNS.Msg, 1)

@@ -41,9 +41,8 @@ func TestUoTOverATCPOnlyMiddleHopCarriesTheDatagram(t *testing.T) {
 	echoPort, stopEcho := startUDPEcho(t)
 	defer stopEcho()
 
-	serverUPort := freeTCPPort(t)
-	serverMPort := freeTCPPort(t)
-	clientPort := freeTCPPort(t)
+	ports := freeTCPPorts(t, 3)
+	serverUPort, serverMPort, clientPort := ports[0], ports[1], ports[2]
 	startSocksServer(t, serverUPort)
 	startSocksServer(t, serverMPort)
 
@@ -98,8 +97,8 @@ func TestTCPOnlyExitCarriesTCP(t *testing.T) {
 	targetPort, stopTarget := startTCPEcho(t)
 	defer stopTarget()
 
-	serverPort := freeTCPPort(t)
-	clientPort := freeTCPPort(t)
+	ports := freeTCPPorts(t, 2)
+	serverPort, clientPort := ports[0], ports[1]
 	startSocksServer(t, serverPort)
 
 	client, err := newBoxFromConfig(t, fmt.Sprintf(`{
@@ -151,10 +150,13 @@ func TestUoTOverATCPOnlyMiddleHopRequiresTheMiddleHop(t *testing.T) {
 	echoPort, stopEcho := startUDPEcho(t)
 	defer stopEcho()
 
-	serverUPort := freeTCPPort(t)
-	deadMiddlePort := freeTCPPort(t)
-	clientPort := freeTCPPort(t)
+	ports := freeTCPPorts(t, 3)
+	serverUPort, deadMiddlePort, clientPort := ports[0], ports[1], ports[2]
 	startSocksServer(t, serverUPort)
+	// A port returned by a closed listener can be immediately handed out again by the kernel.
+	// Reserve all three before closing any, then prove the dead hop is really unreachable before
+	// relying on it as the negative control.
+	requireTCPPortUnreachable(t, deadMiddlePort)
 
 	client, err := newBoxFromConfig(t, fmt.Sprintf(`{
   "log": {"disabled": true},
@@ -198,14 +200,35 @@ func TestUoTOverATCPOnlyMiddleHopRequiresTheMiddleHop(t *testing.T) {
 			"session is carried by that hop, and a test that passes without it proves nothing")
 }
 
-// freeTCPPort reserves a loopback port and releases it, so an instance under test can bind it.
-func freeTCPPort(t *testing.T) uint16 {
+// freeTCPPorts reserves distinct loopback ports at once before releasing them, so an instance
+// under test can bind each one. Asking for them sequentially after closing the previous listener
+// lets the kernel hand the same ephemeral port out again (observed in the -race gate).
+func freeTCPPorts(t *testing.T, count int) []uint16 {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	port := uint16(listener.Addr().(*net.TCPAddr).Port)
-	require.NoError(t, listener.Close())
-	return port
+	listeners := make([]net.Listener, 0, count)
+	ports := make([]uint16, 0, count)
+	for len(listeners) < count {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		listeners = append(listeners, listener)
+		ports = append(ports, uint16(listener.Addr().(*net.TCPAddr).Port))
+	}
+	for _, listener := range listeners {
+		require.NoError(t, listener.Close())
+	}
+	return ports
+}
+
+// requireTCPPortUnreachable proves the negative-control middle hop has no listener before the
+// client starts. Without this precondition a stale listener on the recycled port would make the
+// "unreachable hop must not deliver" test look like a product failure.
+func requireTCPPortUnreachable(t *testing.T, port uint16) {
+	t.Helper()
+	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 250*time.Millisecond)
+	if err == nil {
+		_ = conn.Close()
+		t.Fatalf("negative-control middle port %d is reachable before the flow starts", port)
+	}
 }
 
 // startSocksServer starts a real instance whose SOCKS inbound is the server end of a hop: it
