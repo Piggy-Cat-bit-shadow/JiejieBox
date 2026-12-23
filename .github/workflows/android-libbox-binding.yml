@@ -38,12 +38,10 @@ name: Android libbox binding
 # whether the deterministic `covers --require-native --require-embed` graph must be recomputed.
 #
 # What this does NOT do: it does not change which bytes the kernel release stages. The release
-# workflow still rebuilds the AARs at its own commit (`.github/workflows/kernel-release.yml`
-# `android:` calls this repository's AAR builder), and `scripts/ci/release-artifacts.sh` refuses a
-# payload whose BUILD-INFO `git_commit` is not the release SHA. Consuming the frozen producer
-# instead is a change to that release contract and needs an explicit owner decision; until then this
-# gate makes the drift visible instead of silent. See
-# `docs/RELEASE-PLAYBOOK.md` and the DEP-01 section of the round's evidence for the comparison.
+# workflow already consumes the binding's frozen producer (`kernel-release.yml` passes its
+# `android_producer_run_id` to the Android job); it does not rebuild the AAR at its own commit.
+# This gate classifies and verifies that producer identity, while the release stages those same
+# frozen payloads. See `docs/RELEASE-WINDOWS.md` and the DEP-01 section of the round's evidence.
 
 on:
   push:

@@ -1,6 +1,8 @@
 # 模块地图 —— 哪个任务该读哪个文件（Module map — which file to read for which task）
 
-## 2026-12-21 P3-TUN testing 候选模块（`605d24e228`；未发布）
+## 2026-12-21 P3-TUN 施工快照（`605d24e228`；历史模块章节）
+
+> 这一节的固定目标是当时 `testing` 候选 `605d24e228`，不是当前发布。最新公开版与现行入口先看 [知识索引](../INDEX.md) 的 v0.1.67 段、[ci-release.md](ci-release.md) 顶部与 [Release 构建指引](../../docs/RELEASE-WINDOWS.md)。下文保留的是那轮施工的模块落点，不用它判断当前 pin 或发布状态。
 
 | 如果你正在修改…… | 阅读 |
 |---|---|
@@ -14,11 +16,10 @@
 | Hysteria1/H2/TUIC fragment 预算与 TTL | [receive-budget-and-memory-gate.md](receive-budget-and-memory-gate.md) |
 | 零长度 UDP waiter、guard copy/waiter/batch 所有权、XHTTP 池轮换 | [buffer-ownership.md](buffer-ownership.md) |
 | 当前候选 pin、新 fork、Cronet 四层身份 | [child-repositories.md](child-repositories.md) |
-| 候选 CI/测试状态（无发布事实） | [ci-release.md](ci-release.md) 顶部提示与 [报告 05](../reports/p3-tun-integration-2026-12-21/05-verification-and-ci-evidence.md) |
+| 该历史候选的 CI/测试状态（不是当前发布事实） | [ci-release.md](ci-release.md) 当前入口/历史事实与 [报告 05](../reports/p3-tun-integration-2026-12-21/05-verification-and-ci-evidence.md) |
 | 本会话 Debug 方法、时间线、证据与开放门禁 | [P3-TUN 报告目录](../reports/p3-tun-integration-2026-12-21/README.md) |
 
-上述模块的固定目标均为 `testing` 候选 `605d24e228`；最终 final SHA、最终 CI、Cronet 发布与
-正式版本页尚未定稿（见报告 06）。更早的 0.1.45/0.1.64 模块章节保留为历史坐标。
+上述模块的固定目标均为 `testing` 候选 `605d24e228`；这里不替它补写最终发布身份。后续的正式发布、最终 CI 与 v0.1.67 版本页见 [ci-release](ci-release.md)、[版本索引](../releases/README.md) 与 [报告 06](../reports/p3-tun-integration-2026-12-21/06-open-items-and-release-gates.md)。更早的 0.1.45/0.1.64 模块章节同样保留为历史坐标。
 
 ## 0.1.45 专题模块与跨域接点
 

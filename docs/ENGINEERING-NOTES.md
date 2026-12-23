@@ -260,7 +260,7 @@ Nginx Stream 的 TCP/443 前门、SNI、ALPN 和 HTTP/1.1/no-ALPN 分流属于�
 
 ## 发布边界与验证缺口（Round 4）
 
-- **本轮最重要的发现是环境性的而非代码性的**：开发机是 macOS 非特权用户（`sudo` 需要密码），没有 Linux、没有可配置地址/路由的 TUN、没有签名的 NetworkExtension。所以 **L0 route exclusion、L2 splice、flow table、真机 DNS hijack、真机 FakeIP、网络切换这几项没有任何执行证据**，只有代码论证。完整程序见 [real-tun-validation.md](fork/real-tun-validation.md)，证据状态与 blocker 见 [RELEASE-CERTIFICATE.md](RELEASE-CERTIFICATE.md)。
+- **本轮最重要的发现是环境性的而非代码性的**：开发机是 macOS 非特权用户（`sudo` 需要密码），没有 Linux、没有可配置地址/路由的 TUN、没有签名的 NetworkExtension。所以 **L0 route exclusion、L2 splice、flow table、真机 DNS hijack、真机 FakeIP、网络切换这几项没有任何执行证据**，只有代码论证。完整程序见 [real-tun-validation.md](fork/real-tun-validation.md)，当时的证据状态与 blocker 见 [历史发布证书（2026-10-11）](RELEASE-CERTIFICATE.md)；当前入口是 [Release 指引](RELEASE-WINDOWS.md)。
 - **TCP splice 目前无法被观测**：`ConnectionManager.SpliceDiagnostics()` 只覆盖 UDP（所有 reason 都是 `UDPNatConn`/packet 相关），TCP 路径的 `spliceConnection` 只返回 bool、不记录任何结果。所以"这条 direct TCP flow 到底有没有 splice"在运行中问不出来，只能从吞吐反推——这正是本仓库不接受的推断方式。补一套 per-flow（不是 per-packet）计数器是跑真机 harness 之前的**前置任务**，reason 至少要有 `source-not-GoConn`、`target-not-splice-target`、`reader-writer-mismatch`、`splice-rejected`、`skipped-for-tls-rewrite`。
 - **CI 过去不随 push 运行**：四个 workflow 全是 `workflow_dispatch`。Round 2/3 的十几个 commit 因此完全未被自动验证。新增 `verify.yml`（push to `testing` + PR）只跑上游假设 tripwire、本 fork 的构建矩阵与 race；产物 workflow 仍保持手动。上游漂移现在会明显变红。
 - **新增的上游 tripwire**：`RuleActionRouteOptions` 的 14 个字段现在被**行为 + reflection 双重覆盖**（`route/route_options_completeness_test.go`）：upstream 加字段而 fork 没有 apply 到 metadata，正是"静默失效"的典型形状——fast path 会按没有该选项的连接判定，然后 native 路径丢掉运维设置，不报错、不记日志。同一文件里还有一个变异测试证明这个完整性检查**能够失败**。

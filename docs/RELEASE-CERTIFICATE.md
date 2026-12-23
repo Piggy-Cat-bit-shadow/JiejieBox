@@ -1,4 +1,6 @@
-# Release certificate
+# Historical release certificate — 2026-10-11 snapshot
+
+> **历史材料，不是当前发布证书或检查表。** 本文件最后实质更新于 2026-10-11（`ad824f6092`）；下面写的 "current `testing`"、未完成的 Apple 手工验证、Linux goroutine 泄漏和旧验证范围都指当时的修订。之后的发布已经有多轮正式 release、签名/上传与设备/TUN 证据，不能据本文判断今天的发布可否进行。保留原文是为了记录旧缺口、失败判断和当时的推理链。当前入口是 [Release 构建指引](RELEASE-WINDOWS.md)、[TestFlight 入口](TESTFLIGHT-GITHUB.md) 与 [CI/发布知识](../KNOWLEDGE/modules/ci-release.md)。
 
 The evidence behind the current `testing` tree, what it covers, and what it does not.
 

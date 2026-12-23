@@ -1,10 +1,19 @@
 # 基线（Baseline）
 
-> **当前公开版：`v0.1.66`（2026-12-21 发布）**。公开 annotated tag `v0.1.66` object `fced0a9816ad40e7441543ff93926f5421da440b` → peeled **`1d022440784ca5c19917b4c08907950f2a0dd052`**；GitHub Release published `2026-12-21T11:14:32Z`，非 draft/非 prerelease，11 项附件；正式发布运行 `Kernel release` **50782264159** success。最终候选/公开代码树 = `1d02244078`。上游/发布事实/附件见 [ci-release.md](modules/ci-release.md) 的 `v0.1.66 发布事实`，变化见 [releases/v0.1.66.md](releases/v0.1.66.md)。
+> **当前公开版：`v0.1.67`（2026-12-21 发布）**。公开 annotated tag `v0.1.67` object `2e46bfe5dd7a9ebdce283ce511e588951111d6f8` → peeled **`da0687ff6ce7c7f8354a716b40de57b593930471`**；GitHub Release published `2026-12-21T20:57:55Z`，非 draft/非 prerelease，11 项附件、无 DMG，正文 1580 chars；正式发布运行 `Kernel release` **50889276403** success。最终候选/公开代码树 = `da0687ff6ce7`。上游/发布事实/附件见 [ci-release.md](modules/ci-release.md) 的 `v0.1.67 发布事实`，变化见 [releases/v0.1.67.md](releases/v0.1.67.md)。当前 `testing` 工作树版本 `0.1.68` 尚未发布。
 >
-> **下游/边界**：**Satelite v0.1.66 已公开发布并回读**（tag `6b87cff…`→`67c3b9e…`；Release run `50788976756` success；5 附件；app 0.1.66/code78；2026-12-21T11:39:02Z）。iOS/macOS TestFlight upload `50791347628` completed/success（preflight `50790918802`；两平台 build `202612211133`；SFI 11:41:25Z/SFM 11:48:11Z，仅上传层），**Apple-side processing/内部测试组未确认**；设备/物理网络/外网/长期压力未验。版本页覆盖 `FILLED`（缺口见 §7）。r1–r23 早期覆盖回填见 [09 附录](reports/p3-tun-integration-2026-12-21/09-r1-r23-early-coverage-appendix.md)（知识归并，不重跑物理验证）。上一段 140b/596 快照仅保留作过程历史。
+> **下游/边界（v0.1.67）**：**Satelite 严格 excluded**（用户/Codex 裁定，`client_plan.satelite=excluded`），本版不适用 Satelite 发布；iOS/macOS TestFlight upload `50898033074` completed/success（preflight `50897836811`；build `202612212102`，仅上传层），**Apple-side processing/内部测试组未确认**；设备/物理网络/外网/长期压力未验。版本页覆盖 `FILLED`（缺口见 §7）。v0.1.66 的 P3-TUN 深度覆盖见 [09 附录](reports/p3-tun-integration-2026-12-21/09-r1-r23-early-coverage-appendix.md)（知识归并，不重跑物理验证），不是对 v0.1.67 全模块重审。
 
-## v0.1.66 发布身份（2026-12-21 公开）与当前消费 pin
+## v0.1.67 发布身份（2026-12-21 公开）
+
+| | |
+|---|---|
+| 版本 | `release/JIEJIE_VERSION` 在发布树为 `0.1.67`，`v0.1.67^{}:release/source-lock.json` 的 `release_version` 同值；当前未发布工作树是 `0.1.68`，其 pin 见下方当前候选表 |
+| 发布身份 | **`v0.1.67` 已公开**：annotated `2e46bfe5dd7a9ebdce283ce511e588951111d6f8` → 剥离 `da0687ff6ce7c7f8354a716b40de57b593930471`；发布时间 `2026-12-21T20:57:55Z`，11 项附件、无 DMG，`SHA256SUMS` 1,035 B，正文 1580 chars 回读非空 |
+| 发布时范围 | `v0.1.66^{}..v0.1.67^{}` = 15 commits，39 files / +1349 −155；13 Go pin + 3 clients + nested dashboard；QUIC 接收流生命周期、SFA 应用内更新、订阅代理专项修复 |
+| 下游 | Satelite **excluded**（不适用 tag/客户端/versionCode）；TF upload `50898033074` success（build `202612212102`，仅上传层，ASC 处理/内部组未回查）；版本页覆盖 `FILLED`（范围与缺口见 v0.1.67 页） |
+
+## v0.1.66 发布身份（2026-12-21 公开，历史快照）
 
 | | |
 |---|---|
@@ -30,7 +39,7 @@ v0.1.65 tag 树的发布锁**（发布时 10 条 Go pin；当前 13 条，另 3 
 | 发布时范围 | 2026-12-16 的 `v0.1.65`：iPhone 自签配置导入（副本模式/沙盒暂存/安全读取）、Hako UI 接线与全面审计修复、三轮 Codex 复审修复、Android 0.1.65/753 锁与双 ABI AAR 绑定；发布时 Go pin 10 条与 0.1.64 相同，Apple `7931887adec1`/Android `f58052134250`；168 行内容完整性 `CONTENT-COMPLETE=NO`。这些是发布历史，不是当前消费 pin |
 | 候选知识目标 | 当前 `testing` 候选是上节 `605d24e228`（版本 0.1.66，未发布）；v0.1.65 发布树为 `569dcc2f…`。客户端消费以当前 `release/source-lock.json` 与下表为准；真机 `IOS-FI-01`/`IOS-FI-04` 仍 `NEEDS_DEVICE` |
 
-### 当前 testing 候选依赖 pin（16 条，605d24e228 后 r25 dashboard alignment；非 v0.1.65 发布锁）
+### 当前 testing 候选（0.1.68，未发布）依赖 pin（16 条；非任何已发布版本锁）
 
 | 模块 | pin | 说明 |
 |---|---|---|

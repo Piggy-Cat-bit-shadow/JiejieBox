@@ -6,10 +6,11 @@ Use [Release 构建指引](docs/RELEASE-WINDOWS.md) for the Kernel release workf
 candidate artifacts, publication and handoff. A request to release according to that guide covers
 the kernel, Satelite APKs, and iOS and macOS TestFlight unless the user narrows the scope.
 After the kernel Release is public and verified, start Satelite and dispatch TestFlight for the
-same kernel tag without waiting for a separate request. Follow section 4A and the
-[GitHub TF 短指引](docs/TESTFLIGHT-GITHUB.md) for the dispatch and App Store Connect readback.
+same kernel tag without waiting for a separate request. Follow section 2 of the Release guide and the
+[GitHub TF 短指引](docs/TESTFLIGHT-GITHUB.md) for the formal Release source and the separate
+iOS-only candidate source (which needs no public Release/tag), then read back App Store Connect.
 Use [TF 构建指引](docs/TESTFLIGHT-MAC.md) for local recovery.
-Use [release investigation](docs/RELEASE-PLAYBOOK.md) for dated evidence and past failures.
+Use the [historical release investigation](docs/RELEASE-PLAYBOOK.md) for dated evidence and past failures; its old commands are not the current procedure.
 Recheck the target's workflows and asset contract each time.
 Every formal release includes a [release-scoped knowledge refresh](KNOWLEDGE/REFRESH.md#正式发布必做).
 Draft the delta at freeze, reconcile it against the published tag, and complete the guide's

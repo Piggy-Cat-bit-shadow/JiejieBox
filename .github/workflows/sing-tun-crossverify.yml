@@ -7,9 +7,9 @@ name: sing-tun cross-platform verification
 #   T06  a positive timeout wait must not build and tear down a timer per wait - the arm that matters on Darwin;
 #   T08  the aggregation claim, which needs a real TCP sender on each platform.
 #
-# This repository's Actions are enabled and it has macOS runners, while the sing-tun fork's own Actions are disabled,
-# so the fork's suite is run from here against an exact revision: that is the consumer-side verification of the
-# revision this kernel would pin, not a rebuild of it.
+# A green on the fork's moving branch is not evidence for the exact revision this kernel pins. This
+# consumer-side job therefore runs the fork's suite from here against a full revision SHA; it is
+# verification of the revision the kernel would consume, not a rebuild of its artifact.
 on:
   workflow_dispatch:
     inputs:

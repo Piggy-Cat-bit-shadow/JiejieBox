@@ -1,3 +1,12 @@
+> **当前操作入口（2026-12-24）**：先用 [Release 构建指引](../../docs/RELEASE-WINDOWS.md) §1–§5 执行；两个 TestFlight 来源见 [GitHub TF 指引](../../docs/TESTFLIGHT-GITHUB.md)，正式来源的本机回退见 [TF 构建指引](../../docs/TESTFLIGHT-MAC.md)。本页的旧章节是历史证据，不能把其中当时的 job 名、手工顺序或失败状态当作今天流程。
+
+## 当前发布入口与证据语义（2026-12-24；E04/E05 待审候选）
+
+- **发布状态：** 最新公开正式版是 `v0.1.67`（`da0687ff6ce7`，2026-12-21T20:57:55Z，11 项附件、无 DMG，Satelite 严格 excluded；TF 仅上传层，ASC 处理未回读）。当前 `release/JIEJIE_VERSION`=`0.1.68` 尚未发布；不要预写它的发布事实。当前代码入口见 [RELEASE-WINDOWS](../../docs/RELEASE-WINDOWS.md)，版本记录见 [v0.1.67](../releases/v0.1.67.md)。
+- **E04（Q42）已改为 preflight + 严格完成证据：** Verify 的前置调用 `check-pin-runs.py --preflight`；只有“新 pin 摘要尚无已完成的 Verify 覆盖”是结构化 PENDING，实际编译/race/消费仍执行。最终 `release-prepare`、`release-approval`、`kernel-release` freeze 与 `release.yml` 的严格出口经 `release-artifacts.sh pin-evidence` 查 GitHub 真实 run 的 attempt/jobs/关键步骤，再按该 run 提交重读 source-lock 对比 pin 投影。缺失、在途、失败、取消、跳过、错仓/错 SHA/错 attempt，以及同 SHA 后续新失败都阻断；**不再为补 `release/pin-runs.json` 做回填提交**。历史 ledger 继续可读，不是完成证据的替代。详见 [RELEASE-WINDOWS §1/A.3](../../docs/RELEASE-WINDOWS.md)。
+- **E05 Android binding 先预检后字节验证：** `android-libbox-binding.py preflight`（及 workflow 的 `preflight` job）先用本地输入/锁/gitlink 分类；`stale/pending-production` 是允许源码验证继续的生命周期状态，不是 PASS，真正的 strict 出口仍调用 `verify` 并校验 producer 字节。当前只新增了预检；`rebind` 仍只重算派生字段，真实 manifest 驱动的确定性绑定尚未上线，因此当前仍需保留 [A.3 的手工顺序](../../docs/RELEASE-WINDOWS.md#a3-android-aar绑定与当前手工入口)。
+- **E08–E11 尚未上线：** 当前 `kernel-release` 仍调用 Verify/contract 和产品作业；批准时效/后续红撤销、发布正文前置生成、统一 tagged recovery 与 TF 授权闭环尚待实现。不要用这些未来能力解释跳过一次实际门禁，也不要把本节误读为已实现后的状态。
+
 ## v0.1.67 发布事实（Release facts）—— QUIC 接收流生命周期、SFA 应用内更新、SFA 订阅代理专项修复
 
 按 `REFRESH.md` §43.3 记录。代码变化与未覆盖见 [`releases/v0.1.67.md`](../releases/v0.1.67.md)。**Satelite 严格排除**（用户与 Codex 裁定），本版不适用 Satelite tag/客户端/versionCode/双 ABI。

@@ -1,4 +1,6 @@
-# Release 与 TestFlight 发布指南（调查稿）
+# Release 与 TestFlight 发布复盘（历史调查稿）
+
+> **历史资料，不是当前操作步骤。** 本页保留 2026-11 至 12 月初的事故、日期证据和当时有效的教训，其中的命令、前置顺序和手工步骤可能已被后续入口取代。当前发布只需读 [Release 构建指引](RELEASE-WINDOWS.md) 的 §1–§5；两条 TestFlight 路径见 [GitHub TF 指引](TESTFLIGHT-GITHUB.md)，正式来源的本机回退见 [TF 构建指引](TESTFLIGHT-MAC.md)。
 
 ## 0.1.58 发布复盘（2026-12-02）
 
@@ -71,17 +73,17 @@
 
 具体证据：[0.1.45 交接](releases/RELEASE-0.1.45-HANDOFF.md)、[0.1.46 交接](releases/RELEASE-0.1.46-HANDOFF.md)。每次执行从 [Release 指引](RELEASE-WINDOWS.md)的前置检查和收尾要求进入。此次修改完善操作文档，未新增自动 workflow 门禁，不能把文档要求误报成 CI 已强制执行。
 
-**独立任务入口：[Release 构建指引](RELEASE-WINDOWS.md) / [TF 构建指引](TESTFLIGHT-MAC.md)。**
+**当前入口：[Release 构建指引](RELEASE-WINDOWS.md) / [GitHub TF 入口（正式与候选两条）](TESTFLIGHT-GITHUB.md) / [正式来源的 Mac 回退](TESTFLIGHT-MAC.md)。**
 [0.1.40 逐产物遗漏复核](releases/RELEASE-0.1.40-READINESS-2026-11-07.md)是历史事故材料；当前操作请以本页的 0.1.45 / 0.1.46 复盘和两份独立指引核对。
 
-本文件供 AI 在每次发布前阅读。目标是尽早发现问题、减少重复构建和版本号消耗，并保证 **内核仓库正式 Release 的全部契约资产发布且回读验收完成后，才开始 TestFlight 发布**。本文件不授权执行发布；实际发布范围以当次用户任务为准。
+本文件供发布前查历史教训；每次执行的入口和授权边界以当前 Release 指引为准。历史目标是尽早发现问题、减少重复构建和版本号消耗，并保证内核正式 Release 的全部契约资产发布且回读验收完成后才开始正式来源的 TestFlight；**候选来源是后加入的独立 iOS-only 路径，不要求公开 Release/tag**。本文件不授权执行发布；实际发布范围以当次用户任务为准。
 
 ## 0.1.45 候选发布链路增量（2026-11-13）
 
 - `testing` 的 0.1.45 专题知识库固定于 `3032ca5`，其后已有合并和文档提交。每次从最新候选重新核对 `release/JIEJIE_VERSION`、source lock、依赖声明、父/嵌套 gitlink、工作流和产物契约；不要把知识库目标当作正式 tag SHA。
 - `release/source-lock.json` 证明 pin 与源码一致；`release/pin-runs.json` 及 `check-pin-runs.py` 绑定真实成功运行和同一 pin 集合。`check-knowledge-facts.py` 对齐知识库入口、版本与锁。`kernel-release.yml` 的 freeze 严格检查 source lock、嵌套 gitlink、分支关系和 pin-runs，并上传 `release-pin-report`；Verify 和 Release contract 仍需最终候选同 SHA 的成功记录。（2026-12-24 起 Q42 分为 Verify preflight 与严格出口：`parent_runs`（含 Verify 成功）只是历史审计，不能形成最终覆盖；前置不传 `--evidence`，静态检查后 PENDING 是正常。真正出口从 GitHub 读取 Verify run/attempt/jobs/关键步骤并在该 run 提交重算锁摘要，strict 无 `--evidence` 时即使历史有成功记录也拒绝；见 [Release 指引](RELEASE-WINDOWS.md) §1。）
 - pin 若前移，preparation 的自动冻结和旧 run 不能替代新 pin 的实际构建。0.1.45 当时需先补真实运行和记录，再复核门禁；现由 preflight 放行首次真实 Verify，再由 `release-artifacts.sh pin-evidence` 自动取得完成证据，无需 `release/pin-runs.json` 补录提交。`[skip ci]` 的文档提交可避免 push 自动工作流，但正式候选必须显式取得同 SHA 门禁。
-- `kernel-release.yml` 的正式运行负责 Linux/macOS CLI、Windows core/安装器、Android AAR、Apple Libbox 与 iOS/macOS/自签 IPA 的同批生产、stage 和 publish。公开资产清单以当前 `release-artifacts.sh` 的契约为准，不能沿用下方 0.1.40 调查表当作今天的事实。内核公开回读后，Satelite APK 和 Mac TF 各自独立继续；TF 从公开 Release 的 Libbox manifest 取固定 Apple 源码。
+- `kernel-release.yml` 的正式运行负责 Linux/macOS CLI、Windows core/安装器、SFA APK、Apple Libbox 与 iOS/macOS/自签 IPA 的同批生产，并在 Android 作业中**消费冻结 producer 的 AAR、再发布该批字节**（不是在该 run 重编 AAR），随后 stage 和 publish。公开资产清单以当前 `release-artifacts.sh` 的契约为准，不能沿用下方 0.1.40 调查表当作今天的事实。内核公开回读后，Satelite APK 和正式来源的 Mac TF 各自独立继续；TF 从公开 Release 的 Libbox manifest 取固定 Apple 源码。候选 TF 使用自己的 iOS-only Apple CI run identity/artifact，见 [GitHub TF 指引](TESTFLIGHT-GITHUB.md)。
 
 操作步骤分别见 [Windows Release 指引](RELEASE-WINDOWS.md)和[Mac TF 指引](TESTFLIGHT-MAC.md)；下面的 2026-11-07 表格与失败记录保留为历史调查证据。
 

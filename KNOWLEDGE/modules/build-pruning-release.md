@@ -1,8 +1,8 @@
 # 构建、裁剪与发布配置（Build, pruning and release profiles）
 
-## 0.1.45 当前三档标签（固定源码 3032ca5）
+> **阅读范围（2026-12-24）**：本页是构建标签、裁剪机制和发布 profile 的机制/历史校准记录；其中 “current/当前” 指其小节标明的固定修订（例如 0.1.45 的 `3032ca5`、0.1.31 的 `cb71cf80d72`），不是当前发布版本。现行发布步骤只看 [Release 构建指引](../../docs/RELEASE-WINDOWS.md)；当前实际 profile 以 `release/DEFAULT_BUILD_TAGS*` 为准，版本以 `release/JIEJIE_VERSION` 和 `release/source-lock.json` 为准（最新公开 `v0.1.67`，`0.1.68` 未发布）。
 
-当前 `release/DEFAULT_BUILD_TAGS`（Darwin）、`_WINDOWS`、`_OTHERS` 均列出 `with_trusttunnel,with_awg`。Windows 档同时含 `with_naive_outbound,with_purego`；OTHERS 不含 Naive outbound。`release/dependency-final-shas.json` 的生成时间与主仓 head 较旧，核对当前消费要读 go.mod、source-lock、客户端 gitlink 和原生产物来源，不把旧 JSON 中的 main_repo.head 误当候选。
+在该 0.1.45 固定修订，`release/DEFAULT_BUILD_TAGS`（Darwin）、`_WINDOWS`、`_OTHERS` 均列出 `with_trusttunnel,with_awg`。Windows 档同时含 `with_naive_outbound,with_purego`；OTHERS 不含 Naive outbound。`release/dependency-final-shas.json` 的生成时间与主仓 head 较旧，核对当前消费要读 go.mod、source-lock、客户端 gitlink 和原生产物来源，不把旧 JSON 中的 main_repo.head 误当候选。
 
 
 ## v0.1.39 的实际平台与依赖（Historical product delta）
@@ -200,7 +200,7 @@ release/DEFAULT_BUILD_TAGS         the DARWIN profile
 release/DEFAULT_BUILD_TAGS_OTHERS  the same, MINUS with_naive_outbound
 release/DEFAULT_BUILD_TAGS_WINDOWS the same as DEFAULT, PLUS with_purego
 release/LDFLAGS                    -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -checklinkname=0
-release/JIEJIE_VERSION             0.1.31 at cb71cf80d72; re-read for another target
+release/JIEJIE_VERSION             0.1.31 at cb71cf80d72 (历史例；当前读该文件本身)
 ```
 
 共同内容：`with_quic, with_dhcp, with_wireguard, with_utls, with_acme, with_clash_api,

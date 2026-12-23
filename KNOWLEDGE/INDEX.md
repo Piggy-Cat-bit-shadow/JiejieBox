@@ -1,6 +1,17 @@
 # 知识索引：按任务查找文档（Knowledge index — route first, read narrowly）
 
-## 2026-12-21 v0.1.66 正式发布入口（`1d02244078`）
+## 2026-12-24 v0.1.67 最新正式发布入口（`da0687ff6ce7`）
+
+> **当前公开版是 v0.1.67（`published_at=2026-12-21T20:57:55Z`，11 项附件、无 DMG）**：annotated tag `v0.1.67` object `2e46bfe5dd7a9ebdce283ce511e588951111d6f8` → peeled `da0687ff6ce7c7f8354a716b40de57b593930471`；Kernel release run `50889276403` success；Satelite **严格排除**（`client_plan.satelite=excluded`）；TF upload `50898033074` success，build `202612212102`（仅上传层，ASC 处理/内部测试组未证实）。v0.1.68 是当前工作树版本，**尚未发布**，不要为它预写发布事实。完整发布事实见 [ci-release.md](modules/ci-release.md) v0.1.67 节与 [v0.1.67 版本页](releases/v0.1.67.md)。
+
+| 你的问题 | 去哪 |
+|---|---|
+| 现在如何发布内核、Satelite 与两种 TestFlight | [Release 构建指引](../docs/RELEASE-WINDOWS.md) §1–§5 · [GitHub TF（正式/候选）](../docs/TESTFLIGHT-GITHUB.md) · [正式来源 Mac 回退](../docs/TESTFLIGHT-MAC.md) |
+| v0.1.67 发布了什么、证据与未验边界 | [ci-release v0.1.67 事实](modules/ci-release.md) · [v0.1.67 版本页](releases/v0.1.67.md) · [正式发布索引](releases/README.md) |
+| v0.1.67 的发布改动和历史事故 | [Release 调查稿（历史）](../docs/RELEASE-PLAYBOOK.md) · [逐版交接](../docs/releases/RELEASE-0.1.67-HANDOFF.md) |
+| 此前的模块级校准仍是哪棵树 | 下表 v0.1.66 历史入口、[BASELINE](BASELINE.md) 与 [child-repositories](modules/child-repositories.md)；v0.1.67 只补发布事实，不宣称全模块重审 |
+
+## 2026-12-21 v0.1.66 正式发布入口（历史，`1d02244078`）
 
 > **公开版 v0.1.66（2026-12-21T11:14:32Z）**：annotated tag `v0.1.66` object `fced0a9816ad40e7441543ff93926f5421da440b` → peeled `1d022440784ca5c19917b4c08907950f2a0dd052`；Kernel release run 50782264159 success；11 项附件。Satelite v0.1.66 已公开（run 50788976756 success；5 附件；app 0.1.66/code78；client 67c3b9e）；TestFlight preflight 50790918802 + upload 50791347628 success（iOS/macOS build 202612211133，仅上传层；ASC/测试组未确认）。发布事实见 [ci-release.md](modules/ci-release.md)；变化见 [releases/v0.1.66.md](releases/v0.1.66.md)；覆盖回填 [09 附录](reports/p3-tun-integration-2026-12-21/09-r1-r23-early-coverage-appendix.md)。
 
