@@ -84,6 +84,9 @@ on:
       - "scripts/ci/test-apple-client-input.sh"
       - "scripts/ci/apple-release.py"
       - "scripts/ci/test-apple-release.py"
+      - "scripts/ci/apple-ci-job-gate.py"
+      - "scripts/ci/test-apple-tf-candidate.sh"
+      - ".github/workflows/apple-testflight.yml"
       - "scripts/publish-apple-beta.sh"
       - "scripts/release-apple.sh"
       - "scripts/ci/apple-client-source.sh"
@@ -222,6 +225,22 @@ jobs:
           cat verify-logs/canonical-source.log
           echo "canonical-source exit status: $rc"
           echo "$rc" > verify-logs/canonical-source.exit
+          exit "$rc"
+
+      - name: iOS-only TestFlight candidate source (verify-only, no signing)
+        # Drives the real publish-apple-beta.sh candidate branch with a mock gh and a sentinel
+        # signing exit: positive verify-only, one-fact refusals, and no signing/upload call. Also
+        # asserts the workflow's default/preflight boundaries and that mode=verify has no secrets.
+        run: |
+          set -uo pipefail
+          mkdir -p verify-logs
+          set +e
+          ./scripts/ci/test-apple-tf-candidate.sh > verify-logs/tf-candidate.log 2>&1
+          rc=$?
+          set -e
+          cat verify-logs/tf-candidate.log
+          echo "tf-candidate exit status: $rc"
+          echo "$rc" > verify-logs/tf-candidate.exit
           exit "$rc"
 
       - name: the Apple asset NAME is one fact on both sides

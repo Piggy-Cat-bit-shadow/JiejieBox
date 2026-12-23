@@ -31,29 +31,71 @@ name: Apple TestFlight
 # throwaway binary, without archiving or uploading. It must never print a certificate name, a
 # profile path or any keychain secret. `mode: upload` is a separate, explicit decision.
 #
+# # Two explicit sources, one signing/upload exit
+#
+# `source: release` (the default) is the original public Release/tag path and keeps every gate
+# described below. `source: candidate` is an iOS-only frozen candidate: exact kernel commit, exact
+# client-apple.yml run id and attempt, frozen Apple client commit, and producer ref. It is valid
+# without a tag, Release page or macOS artifact, and it is verified BEFORE this signing Mac unlocks
+# a keychain. Both sources hand off to scripts/release-apple.sh (testflight / testflight-ios).
+# `mode: verify` is candidate-only and runs on a hosted Ubuntu runner with only the read-scoped
+# GitHub token and no secrets at all; it is a pure verification exit (--verify-only, no signing).
+#
 # The dedicated keychain is a ONE-TIME setup on the signing Mac (create it, put it first in the
 # keychain search list, move the Apple Distribution identity into it). The unlock step below fails
 # with the exact commands instead of silently falling back to login.keychain-db.
 on:
   workflow_dispatch:
     inputs:
+      source:
+        description: 'release = public Release tag (formal); candidate = frozen iOS-only Apple CI run'
+        type: choice
+        options: [release, candidate]
+        default: release
       kernel_tag:
-        description: 'Kernel release tag to publish, e.g. v0.1.59 (must already be public)'
+        description: 'RELEASE: kernel release tag to publish, e.g. v0.1.59 (must already be public)'
         type: string
-        required: true
+        required: false
+        default: ''
       confirm_tag:
-        description: 'Type the same tag again to confirm; a mismatch fails before any work'
+        description: 'RELEASE: type the same tag again to confirm; a mismatch fails before any work'
         type: string
-        required: true
+        required: false
+        default: ''
+      kernel_sha:
+        description: 'CANDIDATE: full 40-hex kernel commit the Apple producer run built'
+        type: string
+        required: false
+        default: ''
+      apple_run_id:
+        description: 'CANDIDATE: client-apple.yml producer run id'
+        type: string
+        required: false
+        default: ''
+      apple_run_attempt:
+        description: 'CANDIDATE: exact attempt of that run (1 for the first)'
+        type: string
+        required: false
+        default: ''
+      apple_client_sha:
+        description: 'CANDIDATE: Apple client commit frozen in that run identity (40-hex)'
+        type: string
+        required: false
+        default: ''
+      producer_ref:
+        description: 'CANDIDATE: trusted branch that dispatched the Apple producer run (e.g. testing)'
+        type: string
+        required: false
+        default: ''
       platform:
-        description: 'Which platform(s) to publish'
+        description: 'Which platform(s) to publish (candidate source is iOS-only: ios)'
         type: choice
         options: [both, ios, macos]
         default: both
       mode:
-        description: 'preflight reads the signing environment only; upload signs and uploads'
+        description: 'preflight reads the signing environment; verify checks a candidate only; upload signs and uploads'
         type: choice
-        options: [preflight, upload]
+        options: [preflight, verify, upload]
         default: preflight
 
 # One signing Mac, one slot: a second upload would race the first for the same App Store Connect
@@ -69,30 +111,77 @@ permissions:
 jobs:
   testflight:
     name: TestFlight ${{ inputs.mode }} (${{ inputs.platform }})
+    if: ${{ inputs.mode != 'verify' }}
     runs-on: [self-hosted, macOS, jiejie-apple]
     timeout-minutes: 180
     env:
       # No job-wide credential on purpose. APPLE_RUNNER_TOKEN is injected only into the two steps
       # that use it (`gh release view` and the upload script), so the other steps and every child
       # process they start inherit no token they do not need.
+      SOURCE: ${{ inputs.source }}
       KERNEL_TAG: ${{ inputs.kernel_tag }}
+      KERNEL_SHA: ${{ inputs.kernel_sha }}
+      APPLE_RUN_ID: ${{ inputs.apple_run_id }}
+      APPLE_RUN_ATTEMPT: ${{ inputs.apple_run_attempt }}
+      CANDIDATE_APPLE_SHA: ${{ inputs.apple_client_sha }}
+      PRODUCER_REF: ${{ inputs.producer_ref }}
       PLATFORM: ${{ inputs.platform }}
       MODE: ${{ inputs.mode }}
     steps:
-      - name: refuse a mismatched confirmation
+      - name: validate the requested source and its confirmation
         run: |
           set -euo pipefail
-          if [ "${{ inputs.confirm_tag }}" != "$KERNEL_TAG" ]; then
-            echo "FAIL: confirm_tag '${{ inputs.confirm_tag }}' does not match kernel_tag '$KERNEL_TAG'." >&2
-            echo "     The confirmation exists so a mistyped tag cannot publish a different version." >&2
-            exit 1
-          fi
-          case "$KERNEL_TAG" in
-            v[0-9]*.[0-9]*.[0-9]*) ;;
-            *) echo "FAIL: kernel_tag must look like vX.Y.Z (got '$KERNEL_TAG')." >&2; exit 1 ;;
+          case "$SOURCE" in
+            release)
+              if [ "${{ inputs.confirm_tag }}" != "$KERNEL_TAG" ]; then
+                echo "FAIL: confirm_tag '${{ inputs.confirm_tag }}' does not match kernel_tag '$KERNEL_TAG'." >&2
+                echo "     The confirmation exists so a mistyped tag cannot publish a different version." >&2
+                exit 1
+              fi
+              case "$KERNEL_TAG" in
+                v[0-9]*.[0-9]*.[0-9]*) ;;
+                *) echo "FAIL: kernel_tag must look like vX.Y.Z (got '$KERNEL_TAG')." >&2; exit 1 ;;
+              esac
+              ;;
+            candidate)
+              # A candidate is a frozen commit + producer-run identity, not a tag or a Release.
+              # Malformed or missing identity inputs fail here, before checkout, keychain or
+              # any signing action.
+              if [ "$PLATFORM" != "ios" ]; then
+                echo "FAIL: candidate source is iOS-only; pass platform=ios (got '$PLATFORM')." >&2
+                echo "      macOS stays on the formal release source." >&2
+                exit 1
+              fi
+              if ! printf '%s' "$KERNEL_SHA" | grep -Eq '^[0-9a-f]{40}$'; then
+                echo "FAIL: candidate kernel_sha must be a full lowercase 40-hex commit (got '$KERNEL_SHA')." >&2
+                exit 1
+              fi
+              if ! printf '%s' "$CANDIDATE_APPLE_SHA" | grep -Eq '^[0-9a-f]{40}$'; then
+                echo "FAIL: candidate apple_client_sha must be a full lowercase 40-hex commit (got '$CANDIDATE_APPLE_SHA')." >&2
+                exit 1
+              fi
+              if ! printf '%s' "$APPLE_RUN_ID" | grep -Eq '^[1-9][0-9]*$'; then
+                echo "FAIL: candidate apple_run_id must be a positive integer (got '$APPLE_RUN_ID')." >&2
+                exit 1
+              fi
+              if ! printf '%s' "$APPLE_RUN_ATTEMPT" | grep -Eq '^[1-9][0-9]*$'; then
+                echo "FAIL: candidate apple_run_attempt must be a positive integer (got '$APPLE_RUN_ATTEMPT')." >&2
+                exit 1
+              fi
+              if ! printf '%s' "$PRODUCER_REF" | grep -Eq '^[A-Za-z0-9_.-][A-Za-z0-9_./-]*$'; then
+                echo "FAIL: candidate producer_ref is required and must be a branch name (got '$PRODUCER_REF')." >&2
+                exit 1
+              fi
+              echo "candidate source inputs validated: kernel $KERNEL_SHA, run $APPLE_RUN_ID attempt $APPLE_RUN_ATTEMPT, ref $PRODUCER_REF"
+              ;;
+            *)
+              echo "FAIL: unknown source '$SOURCE' (expected release or candidate)." >&2
+              exit 1
+              ;;
           esac
 
       - name: the release must already be public
+        if: inputs.source == 'release'
         env:
           GH_TOKEN: ${{ secrets.APPLE_RUNNER_TOKEN }}
         run: |
@@ -132,10 +221,13 @@ jobs:
           print("libbox asset: " + libbox[0])
           PY
 
-      - name: check out the released tag
+      - name: check out the kernel commit to publish
         uses: actions/checkout@v5
         with:
-          ref: ${{ inputs.kernel_tag }}
+          # release: the public release tag. candidate: the frozen kernel commit (never a
+          # branch tip). The next step proves the candidate commit is already on the trusted
+          # line this workflow was dispatched from before any signing credential is used.
+          ref: ${{ inputs.source == 'release' && inputs.kernel_tag || inputs.kernel_sha }}
           submodules: recursive
           fetch-depth: 0
 
@@ -143,22 +235,60 @@ jobs:
         run: |
           set -euo pipefail
           peeled="$(git rev-parse "HEAD^{commit}")"
-          echo "kernel tag : $KERNEL_TAG"
+          echo "source     : $SOURCE"
           echo "peeled SHA : $peeled"
           echo "tree       : $(git rev-parse HEAD^{tree})"
           test -z "$(git status --porcelain)" || { echo "FAIL: working tree is dirty" >&2; exit 1; }
           version="$(cat release/JIEJIE_VERSION)"
-          test "v$version" = "$KERNEL_TAG" || {
-            echo "FAIL: release/JIEJIE_VERSION is '$version' but the tag is '$KERNEL_TAG'" >&2
-            exit 1
-          }
-          if ! grep -q "^## \[v$version\]" CHANGELOG.md; then
-            # The tag is cut before the reader-facing notes are written, so the tag tree may not carry
-            # the section. The public Release body was checked non-empty before any signing; that page,
-            # not this checkout, is what the release process validates.
-            echo "note: CHANGELOG.md at $KERNEL_TAG has no v$version section; the public Release body carries the notes."
+          if [ "$SOURCE" = "candidate" ]; then
+            echo "kernel SHA : $KERNEL_SHA"
+            test "$peeled" = "$KERNEL_SHA" || {
+              echo "FAIL: checkout is $peeled but candidate kernel_sha is $KERNEL_SHA" >&2
+              exit 1
+            }
+            # TRUSTED LINE. The candidate's tree (and therefore the shell on the signing Mac)
+            # must already be part of the commit this workflow was dispatched from. A candidate
+            # commit from an unrelated/feature ref cannot obtain keychain or upload privileges
+            # merely by being named as an input.
+            git merge-base --is-ancestor "$KERNEL_SHA" "$GITHUB_SHA" || {
+              echo "FAIL: candidate kernel $KERNEL_SHA is not an ancestor of the dispatched trusted commit $GITHUB_SHA." >&2
+              echo "      Dispatch this workflow on the maintenance line that contains the candidate commit." >&2
+              exit 1
+            }
+            echo "trusted line: $GITHUB_REF @ $GITHUB_SHA (candidate is an ancestor)"
+            echo "version    : $version (candidate; no tag or Release is required)"
+          else
+            echo "kernel tag : $KERNEL_TAG"
+            test "v$version" = "$KERNEL_TAG" || {
+              echo "FAIL: release/JIEJIE_VERSION is '$version' but the tag is '$KERNEL_TAG'" >&2
+              exit 1
+            }
+            if ! grep -q "^## \[v$version\]" CHANGELOG.md; then
+              # The tag is cut before the reader-facing notes are written, so the tag tree may not carry
+              # the section. The public Release body was checked non-empty before any signing; that page,
+              # not this checkout, is what the release process validates.
+              echo "note: CHANGELOG.md at $KERNEL_TAG has no v$version section; the public Release body carries the notes."
+            fi
+            echo "version ok : $version"
           fi
-          echo "version ok : $version"
+
+      # The candidate negative controls that matter most (a green run with a skipped ios/libbox
+      # job, a wrong kernel/Apple SHA, an old attempt or a tampered/missing artifact) must fail
+      # BEFORE this self-hosted Mac unlocks a signing keychain or reads any signing secret.
+      # --verify-only reads GitHub metadata and the produced artifacts only; it never signs.
+      - name: verify the frozen candidate before touching the signing environment
+        if: inputs.source == 'candidate'
+        env:
+          GH_TOKEN: ${{ secrets.APPLE_RUNNER_TOKEN }}
+        run: |
+          set -euo pipefail
+          ./scripts/publish-apple-beta.sh --libbox-source candidate --platform ios \
+            --kernel-sha "$KERNEL_SHA" \
+            --apple-run-id "$APPLE_RUN_ID" \
+            --apple-run-attempt "$APPLE_RUN_ATTEMPT" \
+            --apple-client-sha "$CANDIDATE_APPLE_SHA" \
+            --producer-ref "$PRODUCER_REF" \
+            --verify-only
 
       # The distribution identity is used for `-exportArchive` and for the preflight probe. It must
       # live in its own keychain: `security set-key-partition-list -S apple-tool:,apple:,codesign: -s`
@@ -606,7 +736,7 @@ jobs:
           # A fresh DerivedData per run: two platforms in one run and a stale cache from a previous
           # release must not be able to contribute an artifact to this one. It is deleted on the way
           # out so the signed app/IPA do not outlive the job on a persistent Mac.
-          export APPLE_DERIVED_DATA="$RUNNER_TEMP/DerivedData-$KERNEL_TAG-$GITHUB_RUN_ID"
+          export APPLE_DERIVED_DATA="$RUNNER_TEMP/DerivedData-${KERNEL_TAG:-$KERNEL_SHA}-$GITHUB_RUN_ID"
           rm -rf "$APPLE_DERIVED_DATA"
           cleanup_run() {
             rc=$?
@@ -630,10 +760,21 @@ jobs:
           echo "gh: authenticated for this step only (throwaway config dir)"
           echo "derived data: $APPLE_DERIVED_DATA"
           echo
-          # The one entry point. It downloads the published Libbox, proves it belongs to this tag,
-          # installs the SAME bytes into both clients, and hands off to release-apple.sh for signing,
-          # export and upload. Nothing about that path is duplicated here.
-          ./scripts/publish-apple-beta.sh --libbox-source release --platform "$PLATFORM"
+          # The one entry point. For a formal release it downloads the published Libbox, proves it
+          # belongs to this tag, installs the SAME bytes into both clients, and hands off to
+          # release-apple.sh for signing, export and upload. For a candidate it validates the
+          # frozen iOS-only producer run/identity/bytes and hands off to the same exit with
+          # --platform ios. Nothing about signing is duplicated here.
+          if [ "$SOURCE" = "candidate" ]; then
+            ./scripts/publish-apple-beta.sh --libbox-source candidate --platform ios \
+              --kernel-sha "$KERNEL_SHA" \
+              --apple-run-id "$APPLE_RUN_ID" \
+              --apple-run-attempt "$APPLE_RUN_ATTEMPT" \
+              --apple-client-sha "$CANDIDATE_APPLE_SHA" \
+              --producer-ref "$PRODUCER_REF"
+          else
+            ./scripts/publish-apple-beta.sh --libbox-source release --platform "$PLATFORM"
+          fi
 
       - name: remove the profiles installed for this run, and the signed build products
         if: always()
@@ -654,7 +795,7 @@ jobs:
             echo "no profile staging directory for this run; nothing to remove or restore"
           fi
           # Explicit deletion here too: it covers a run whose sign step never started.
-          rm -rf "$RUNNER_TEMP/DerivedData-$KERNEL_TAG-$GITHUB_RUN_ID"
+          rm -rf "$RUNNER_TEMP/DerivedData-${KERNEL_TAG:-$KERNEL_SHA}-$GITHUB_RUN_ID"
           # And the per-run scratch that holds credentials or signing probes: if a hard kill skipped
           # the sign step's EXIT trap, these would otherwise outlive the job. The gh config file
           # contains the runner token; the askpass helper answers from the token environment; the
@@ -689,9 +830,15 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          echo "### Apple TestFlight $MODE ($PLATFORM)" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Apple TestFlight $MODE ($SOURCE, $PLATFORM)" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "- kernel tag: \`$KERNEL_TAG\`" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$SOURCE" = "candidate" ]; then
+            echo "- candidate kernel SHA: \`$KERNEL_SHA\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Apple producer run: \`$APPLE_RUN_ID\` attempt \`$APPLE_RUN_ATTEMPT\`, ref \`$PRODUCER_REF\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Apple client SHA: \`$CANDIDATE_APPLE_SHA\`" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- kernel tag: \`$KERNEL_TAG\`" >> "$GITHUB_STEP_SUMMARY"
+          fi
           echo "- peeled SHA: \`$(git rev-parse HEAD 2>/dev/null || echo unknown)\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- mode: \`$MODE\`" >> "$GITHUB_STEP_SUMMARY"
           if [ "$MODE" = "preflight" ]; then
@@ -699,3 +846,52 @@ jobs:
           else
             echo "- result: see the upload step; a successful upload still needs App Store Connect processing before testers see it." >> "$GITHUB_STEP_SUMMARY"
           fi
+
+  # A pure verification entry for a candidate: no signing secrets, no self-hosted Mac, no
+  # profiles and no upload. It runs the same validated script entry point as the signing job's
+  # pre-check, on a hosted Ubuntu runner that has only the read-scoped GitHub token.
+  verify-candidate:
+    name: Verify candidate source (no signing)
+    if: ${{ inputs.mode == 'verify' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    env:
+      SOURCE: ${{ inputs.source }}
+      KERNEL_SHA: ${{ inputs.kernel_sha }}
+      APPLE_RUN_ID: ${{ inputs.apple_run_id }}
+      APPLE_RUN_ATTEMPT: ${{ inputs.apple_run_attempt }}
+      CANDIDATE_APPLE_SHA: ${{ inputs.apple_client_sha }}
+      PRODUCER_REF: ${{ inputs.producer_ref }}
+    steps:
+      - name: verify mode is for the candidate source
+        if: ${{ inputs.source != 'candidate' }}
+        run: |
+          echo "FAIL: mode=verify is for source=candidate only; formal Release verification is not this entry." >&2
+          exit 1
+      - name: check out the trusted workflow tree
+        if: ${{ inputs.source == 'candidate' }}
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: validate the frozen candidate with no signing credentials
+        if: ${{ inputs.source == 'candidate' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # The verify entry runs the same trusted-line rule as the signing job: the candidate
+          # kernel commit must already be on the branch this workflow was dispatched from.
+          git merge-base --is-ancestor "$KERNEL_SHA" "$GITHUB_SHA" || {
+            echo "FAIL: candidate kernel $KERNEL_SHA is not an ancestor of the dispatched trusted commit $GITHUB_SHA." >&2
+            exit 1
+          }
+          ./scripts/publish-apple-beta.sh --libbox-source candidate --platform ios \
+            --kernel-sha "$KERNEL_SHA" \
+            --apple-run-id "$APPLE_RUN_ID" \
+            --apple-run-attempt "$APPLE_RUN_ATTEMPT" \
+            --apple-client-sha "$CANDIDATE_APPLE_SHA" \
+            --producer-ref "$PRODUCER_REF" \
+            --verify-only

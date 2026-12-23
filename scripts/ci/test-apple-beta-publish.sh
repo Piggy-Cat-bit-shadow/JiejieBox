@@ -450,6 +450,25 @@ expects_fail "unparseable run data is refused" \
 check "a suffixed job name still counts as its job" \
   runs_job_gate "$(job_payload 'libbox (ios,macos):completed:success' ios:completed:success macos:completed:success)"
 
+# The candidate TestFlight source is iOS-only and asks the same gate for libbox+ios only. This
+# must not weaken the default: without --require the gate still demands all three jobs.
+runs_required_job_gate() {
+  local required="$1" payload="$2"
+  printf '%s' "$payload" | python3 scripts/ci/apple-ci-job-gate.py --require "$required" >/dev/null 2>&1
+}
+
+check "--require libbox,ios accepts an iOS-only run whose macos job was skipped" \
+  runs_required_job_gate libbox,ios "$(job_payload libbox:completed:success ios:completed:success macos:completed:skipped)"
+expects_fail "the iOS-only gate still refuses a skipped ios job" \
+  runs_required_job_gate libbox,ios "$(job_payload libbox:completed:success ios:completed:skipped macos:completed:success)"
+expects_fail "the iOS-only gate still refuses a missing ios job" \
+  runs_required_job_gate libbox,ios "$(job_payload libbox:completed:success macos:completed:success)"
+expects_fail "the iOS-only gate still refuses a skipped libbox job" \
+  runs_required_job_gate libbox,ios "$(job_payload libbox:completed:skipped ios:completed:success macos:completed:skipped)"
+check "the default job gate still requires all three jobs after --require exists" \
+  bash -c '! printf "%s" "$1" | python3 "$2" >/dev/null 2>&1' _ \
+  "$(job_payload libbox:completed:success ios:completed:success macos:completed:skipped)" scripts/ci/apple-ci-job-gate.py
+
 # The gate is worthless if the publish script does not reach it, or reaches it only in one of its two
 # paths. It is applied after the run's SHA has been verified, so --run-id passes through it too.
 check "publish applies the job gate" \

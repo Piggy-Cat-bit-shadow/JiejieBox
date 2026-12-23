@@ -16,10 +16,15 @@
 #
 # Usage:
 #   ./scripts/publish-apple-beta.sh [--libbox-source release|actions|auto] [--platform ios|macos|both]
+#   ./scripts/publish-apple-beta.sh --libbox-source candidate --kernel-sha <40-hex>
+#       --apple-run-id <id> --apple-run-attempt <n> --apple-client-sha <40-hex>
+#       --producer-ref <branch> --platform ios [--verify-only]
 #   ./scripts/publish-apple-beta.sh --follow-run <id> [--platform ios|macos|both]
 #
 #   --run-id       publish from a specific run instead of looking one up for this commit
 #   --no-dispatch  fail when no run exists for this commit instead of dispatching one
+#   --verify-only  candidate source only: validate the frozen run, identity and downloaded
+#                  Libbox bytes, then exit without touching signing, profiles or upload
 #
 # Environment:
 #   APPLE_BUILD_NUMBER   respected if set; otherwise derived once for the whole run
@@ -44,6 +49,19 @@ no_dispatch=0
 # Release asset, falling back to the exact-SHA Actions artifact ONLY when the asset is absent.
 libbox_source="auto"
 platform="both"
+# Candidate source inputs. They are required for `--libbox-source candidate`, and forbidden
+# for every other source so a typo can never silently mix a candidate identity into the
+# formal Release path.
+candidate_kernel_sha=""
+apple_run_id=""
+apple_run_attempt=""
+apple_client_sha=""
+producer_ref=""
+verify_only=0
+# Filled only after a source selection has been verified. Initialised so the EXIT restore
+# trap is safe on paths (notably candidate --verify-only) that never select a client tree.
+ios_client_dir=""
+macos_client_dir=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -51,23 +69,67 @@ while [ $# -gt 0 ]; do
     --run-id) run_id="${2:?--run-id needs a value}"; shift 2 ;;
     --no-dispatch) no_dispatch=1; shift ;;
     --libbox-source) libbox_source="${2:?--libbox-source needs a value}"; shift 2 ;;
-    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --kernel-sha) candidate_kernel_sha="${2:?--kernel-sha needs a value}"; shift 2 ;;
+    --apple-run-id) apple_run_id="${2:?--apple-run-id needs a value}"; shift 2 ;;
+    --apple-run-attempt) apple_run_attempt="${2:?--apple-run-attempt needs a value}"; shift 2 ;;
+    --apple-client-sha) apple_client_sha="${2:?--apple-client-sha needs a value}"; shift 2 ;;
+    --producer-ref) producer_ref="${2:?--producer-ref needs a value}"; shift 2 ;;
+    --verify-only) verify_only=1; shift ;;
+    -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "publish-apple-beta: unknown argument '$1'" >&2; exit 2 ;;
   esac
 done
 
 case "$libbox_source" in
-  auto|release|actions) ;;
-  *) echo "publish-apple-beta: --libbox-source must be auto, release or actions (got '$libbox_source')" >&2; exit 2 ;;
+  auto|release|actions|candidate) ;;
+  *) echo "publish-apple-beta: --libbox-source must be auto, release, actions or candidate (got '$libbox_source')" >&2; exit 2 ;;
 esac
 
+if [ "$libbox_source" = candidate ]; then
+  if ! printf '%s' "$candidate_kernel_sha" | grep -Eq '^[0-9a-f]{40}$'; then
+    echo "publish-apple-beta: --kernel-sha must be a full lowercase 40-hex commit (got '$candidate_kernel_sha')" >&2
+    exit 2
+  fi
+  if ! printf '%s' "$apple_client_sha" | grep -Eq '^[0-9a-f]{40}$'; then
+    echo "publish-apple-beta: --apple-client-sha must be a full lowercase 40-hex commit (got '$apple_client_sha')" >&2
+    exit 2
+  fi
+  if ! printf '%s' "$apple_run_id" | grep -Eq '^[1-9][0-9]*$'; then
+    echo "publish-apple-beta: --apple-run-id must be a positive integer (got '$apple_run_id')" >&2
+    exit 2
+  fi
+  if ! printf '%s' "$apple_run_attempt" | grep -Eq '^[1-9][0-9]*$'; then
+    echo "publish-apple-beta: --apple-run-attempt must be a positive integer (got '$apple_run_attempt')" >&2
+    exit 2
+  fi
+  if ! printf '%s' "$producer_ref" | grep -Eq '^[A-Za-z0-9_.-][A-Za-z0-9_./-]*$'; then
+    echo "publish-apple-beta: --producer-ref is required and must be a branch name (got '$producer_ref')" >&2
+    exit 2
+  fi
+elif [ -n "$candidate_kernel_sha$apple_run_id$apple_run_attempt$apple_client_sha$producer_ref" ] || [ "$verify_only" = 1 ]; then
+  echo "publish-apple-beta: --kernel-sha, --apple-run-id, --apple-run-attempt, --apple-client-sha, --producer-ref and --verify-only require --libbox-source candidate" >&2
+  exit 2
+fi
+
 case "$platform" in
-  both) testflight_mode=testflight ;;
-  ios|macos)
-    [ "$libbox_source" = release ] || {
-      echo "publish-apple-beta: --platform requires --libbox-source release" >&2
+  both)
+    if [ "$libbox_source" = candidate ]; then
+      echo "publish-apple-beta: --libbox-source candidate is iOS-only; pass --platform ios" >&2
       exit 2
-    }
+    fi
+    testflight_mode=testflight ;;
+  ios|macos)
+    if [ "$libbox_source" = candidate ]; then
+      if [ "$platform" != ios ]; then
+        echo "publish-apple-beta: --libbox-source candidate is iOS-only; pass --platform ios" >&2
+        exit 2
+      fi
+    else
+      [ "$libbox_source" = release ] || {
+        echo "publish-apple-beta: --platform requires --libbox-source release" >&2
+        exit 2
+      }
+    fi
     testflight_mode="testflight-$platform"
     ;;
   *) echo "publish-apple-beta: --platform must be ios, macos or both" >&2; exit 2 ;;
@@ -119,15 +181,27 @@ fi
 # checkout state, empty when detached.
 branch="$local_branch"
 
+# The candidate source names its kernel commit explicitly. A signing run must actually be
+# checked out at that commit; a pure verification may inspect a historical candidate from any
+# checkout and is validated only against the frozen GitHub records and its explicit inputs.
+if [ "$libbox_source" = candidate ] && [ "$verify_only" != 1 ] && [ "$local_sha" != "$candidate_kernel_sha" ]; then
+  fail "the candidate kernel commit is $candidate_kernel_sha but this checkout is $local_sha.
+  Check out the candidate commit before signing; use --verify-only to inspect it without signing."
+fi
+
 # A TestFlight build has to correspond to a commit that exists. Publishing a dirty tree produces a
 # binary nobody can rebuild or attribute, and App Store Connect would accept it without complaint,
 # so the check has to be here rather than left to the operator's judgement.
 if [ -n "$(git status --porcelain)" ]; then
-  echo "The working tree has uncommitted changes:" >&2
-  git status --short | sed 's/^/  /' >&2
-  fail "TestFlight release must correspond to a reproducible Git commit.
+  if [ "$verify_only" = 1 ]; then
+    echo "note: --verify-only reads the frozen GitHub artifacts and the explicit inputs, not the local build tree"
+  else
+    echo "The working tree has uncommitted changes:" >&2
+    git status --short | sed 's/^/  /' >&2
+    fail "TestFlight release must correspond to a reproducible Git commit.
   Commit or discard these changes, then re-run.
   There is deliberately no --allow-dirty: an unreproducible build is not attributable to CI."
+  fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -138,6 +212,10 @@ fi
 # the parent gitlink records, so there is a single shared SHA and `assert-shared-source`
 # gates exactly that. An earlier revision had two per-platform pins and asserted they
 # differed; that model is gone, and `assert-distinct` no longer exists as an action.
+# Candidate sources are selected AFTER their run identity has been validated below: their Apple
+# client commit is frozen by the producer identity, never by today's branch tip. A pure
+# verification does not select or check out an Apple source at all.
+if [ "$libbox_source" != candidate ]; then
 step "Apple sources"
 
 # Start this release from a FRESH resolution.
@@ -190,6 +268,7 @@ fi
 ./scripts/ci/apple-client-source.sh assert-shared-source
 echo "  iOS:   $IOS_APPLE_BRANCH @ $IOS_APPLE_SHA  (Apple client repository)"
 echo "  macOS: $MACOS_APPLE_BRANCH @ $MACOS_APPLE_SHA  (same shared source)"
+fi
 
 # ---------------------------------------------------------------------------
 # Restore what this run changes
@@ -230,6 +309,7 @@ restore_clients() {
   return $status
 }
 trap restore_clients EXIT
+if [ "$libbox_source" != candidate ]; then
 # shellcheck disable=SC1091
 eval "$(./scripts/ci/version.sh)"
 echo "  commit:    $local_sha"
@@ -237,6 +317,7 @@ echo "  commit:    $local_sha"
 # which read as a branch named HEAD and is what led the API calls to be handed an unusable ref.
 echo "  branch:    $(if [ -n "$branch" ]; then echo "$branch"; else echo '(detached HEAD)'; fi)"
 echo "  version:   $JJ_VERSION"
+fi
 
 # ---------------------------------------------------------------------------
 # 2. GitHub CLI preflight
@@ -249,6 +330,113 @@ gh auth status >/dev/null 2>&1 || fail "gh is not authenticated. Run: gh auth lo
 repo="$(gh repo view "$(git remote get-url origin)" --json nameWithOwner -q .nameWithOwner 2>/dev/null)" \
   || fail "could not determine the repository. Run this from inside a checkout with a GitHub remote."
 echo "  repository: $repo"
+
+# ---------------------------------------------------------------------------
+# 2a. explicit candidate source (frozen Apple producer run, iOS only)
+# ---------------------------------------------------------------------------
+#
+# A candidate is a frozen pair: the kernel commit and the Apple producer run/attempt that
+# built the iOS target, plus the Apple commit frozen in that run's identity. It is independent
+# of public Releases, version tags, and macOS/Android artifacts. Everything about the run,
+# its jobs, its identity artifact and the downloaded Libbox is checked by
+# apple-release.py verify-candidate BEFORE an Apple source is selected, a profile is installed,
+# a keychain is touched, or the signing exit is called. --verify-only stops right after the
+# same checks. This branch never falls through to the formal release/actions code below.
+if [ "$libbox_source" = candidate ]; then
+  step "candidate Libbox source (frozen Apple producer run)"
+  candidate_dir="$root/build/apple-publish/candidate-input"
+  rm -rf "$candidate_dir"
+  expected_apple_repository="$(sed -n 's/^APPLE_CLIENT_REPOSITORY=//p' release/apple-client-refs.env | tail -n 1)"
+  [ -n "$expected_apple_repository" ] || fail "release/apple-client-refs.env names no APPLE_CLIENT_REPOSITORY"
+  python3 scripts/ci/apple-release.py verify-candidate \
+    --repo "$repo" \
+    --run-id "$apple_run_id" \
+    --attempt "$apple_run_attempt" \
+    --kernel-sha "$candidate_kernel_sha" \
+    --apple-client-sha "$apple_client_sha" \
+    --ref "$producer_ref" \
+    --platform ios \
+    --apple-repository "$expected_apple_repository" \
+    --download-dir "$candidate_dir"
+  validated="$candidate_dir/libbox"
+  candidate_identity="$candidate_dir/identity/apple-release.json"
+  candidate_jj="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["jj_version"])' "$candidate_identity")"
+  artifact_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["artifact_sha256"])' "$validated/manifest.json")"
+  [ -n "$candidate_jj" ] || fail "the frozen candidate identity records no jj_version"
+  if [ "$local_sha" = "$candidate_kernel_sha" ]; then
+    local_candidate_version="$(tr -d '[:space:]' < release/JIEJIE_VERSION)"
+    [ "$local_candidate_version" = "$candidate_jj" ] || fail \
+      "the candidate kernel commit records release/JIEJIE_VERSION '$local_candidate_version' but its frozen identity says '$candidate_jj'."
+  fi
+
+  step "validate the candidate Libbox artifact"
+  ./scripts/ci/apple-libbox-artifact.sh validate "$validated" \
+    --parent-sha "$candidate_kernel_sha" \
+    --jj-version "$candidate_jj"
+
+  jj_version="$candidate_jj"
+  JJ_VERSION="$candidate_jj"
+  local_jj="$candidate_jj"
+
+  if [ "$verify_only" = "1" ]; then
+    step "CANDIDATE VERIFIED - NO SIGNING, NO UPLOAD"
+    echo "  repository:             $repo"
+    echo "  kernel commit:          $candidate_kernel_sha"
+    echo "  Apple producer run:     $apple_run_id (attempt $apple_run_attempt, ref $producer_ref)"
+    echo "  Apple client commit:    $apple_client_sha"
+    echo "  version:                $candidate_jj"
+    echo "  Libbox artifact sha256: $artifact_sha"
+    echo "  target:                 iOS only"
+    echo "  This mode validated the frozen identity and downloaded bytes only."
+    echo "  No keychain, signing environment, archive, export or App Store Connect call was used."
+    exit 0
+  fi
+
+  step "Apple sources (frozen by the candidate identity)"
+  apple_state="${APPLE_CLIENT_STATE:-build/apple-client-source.env}"
+  rm -f "$apple_state"
+  export APPLE_CLIENT_REF="$apple_client_sha" APPLE_CLIENT_SHA="$apple_client_sha"
+  eval "$(./scripts/ci/apple-client-source.sh resolve)"
+  ios_client_dir="$IOS_APPLE_DIR"
+  macos_client_dir="$MACOS_APPLE_DIR"
+  export APPLE_CLIENT_REPOSITORY IOS_APPLE_SHA IOS_APPLE_BRANCH MACOS_APPLE_SHA MACOS_APPLE_BRANCH
+  ./scripts/ci/apple-client-source.sh assert-shared-source
+  echo "  iOS:   $IOS_APPLE_BRANCH @ $IOS_APPLE_SHA  (frozen by the candidate identity)"
+  echo "  macOS: not built by the candidate source; the formal release source owns macOS"
+
+  step "check out the frozen Apple source"
+  ./scripts/ci/apple-client-source.sh checkout ios >/dev/null
+  ./scripts/ci/apple-client-source.sh verify ios
+
+  step "install the verified Libbox into the iOS client"
+  ./scripts/ci/apple-libbox-artifact.sh install "$validated" "$ios_client_dir"
+
+  step "hand off to the shared signing/upload exit (iOS only)"
+  # Same build-number rule and the same release-apple.sh exit as the formal source. The only
+  # difference is the target: candidate sources are iOS-only.
+  if [ -z "${APPLE_BUILD_NUMBER:-}" ]; then
+    export APPLE_BUILD_NUMBER="$(date -u +%Y%m%d%H%M)"
+  fi
+  APPLE_USE_PREBUILT_LIBBOX=1 ./scripts/release-apple.sh "$testflight_mode"
+
+  step "APPLE BETA RELEASE (candidate source)"
+  cat <<EOF
+Candidate Libbox source:
+  repository:          $repo
+  kernel commit:       $candidate_kernel_sha
+  producer run:        $apple_run_id (attempt $apple_run_attempt, ref $producer_ref)
+  Apple client commit: $apple_client_sha
+  version:             $candidate_jj
+  artifact SHA256:     $artifact_sha
+  target:              iOS only
+
+RESULT:
+  Shared signing exit:  ./scripts/release-apple.sh $testflight_mode (prebuilt Libbox, no rebuild)
+  An upload result means the transmission finished; App Store Connect processing and tester
+  visibility are separate states that are not proven by this command.
+EOF
+  exit 0
+fi
 
 # ---------------------------------------------------------------------------
 # 2b. resolve the release tag, and decide the Libbox source

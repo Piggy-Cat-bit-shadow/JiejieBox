@@ -27,6 +27,12 @@ PENDING = {"queued", "in_progress", "waiting", "pending", "requested"}
 # "apple_client_branch=main" beside an override SHA was the one field that could be read as a
 # claim the run did not make: this build did NOT follow main to that commit.
 SOURCE_MODES = {"latest-main", "explicit-input", "explicit-ref", "explicit-sha"}
+# A TestFlight candidate is deliberately narrower than the formal Release source. It consumes
+# one successful iOS-only producer run of this workflow from the trusted maintenance line, by
+# exact run id/attempt, kernel commit and Apple client commit. Nothing here looks at a tag,
+# Release, or a moving branch tip.
+CANDIDATE_REQUIRED_JOBS = ("libbox", "ios")
+CANDIDATE_PLATFORM = "ios"
 
 
 def run(*args, cwd=None, env=None):
@@ -279,6 +285,149 @@ def verify_manifest(m, c):
         require(str(m.get(key)) == str(c[key]), f"Libbox {key} differs from the frozen release")
 
 
+def candidate_identity_matches(c, *, repo, run_id, attempt, kernel_sha, apple_client_sha,
+                               apple_repository=""):
+    """Validate the frozen Apple identity against the candidate's explicit inputs."""
+    validate_candidate(c)
+    require(c["repository"].lower() == repo.lower(),
+            "frozen identity names a different repository")
+    require(c["run_id"] == run_id and c["run_attempt"] == attempt,
+            "frozen identity belongs to a different run/attempt")
+    require(c["parent_sha"] == kernel_sha,
+            "frozen identity names a different kernel commit")
+    require(c["apple_client_sha"] == apple_client_sha,
+            "Apple client SHA differs from the frozen identity")
+    require(c["build_ios"] is True and c["build_macos"] is False,
+            "candidate TestFlight source requires an iOS-only Apple producer run "
+            f"(build_ios={c.get('build_ios')}, build_macos={c.get('build_macos')})")
+    if apple_repository:
+        require(c["apple_client_repository"] == apple_repository,
+                "frozen identity names a different Apple client repository")
+    return c
+
+
+def candidate_manifest_matches(m, c, libbox_dir):
+    """Validate the downloaded Libbox manifest and the bytes it names."""
+    require(m.get("schema_version") == 2, "Libbox manifest is not schema 2")
+    verify_manifest(m, c)
+    require(m.get("apple_release") == c,
+            "Libbox manifest carries a different frozen Apple identity from the run")
+    name = m.get("artifact")
+    require(isinstance(name, str) and name and Path(name).name == name
+            and name not in (".", ".."), "Libbox manifest names an unsafe artifact member")
+    tarball = Path(libbox_dir) / name
+    require(tarball.is_file(), f"Libbox manifest names {name} but the artifact is missing")
+    require(file_sha256(tarball) == m.get("artifact_sha256"),
+            "Libbox bytes do not match manifest.artifact_sha256")
+    return m
+
+
+def candidate_job_gate(jobs):
+    """Run the shared target job gate for the candidate's iOS-only target set.
+
+    apple-ci-job-gate.py owns the completed/success/skipped decision; default callers still
+    require libbox+ios+macos, while a candidate explicitly requires libbox+ios.
+    """
+    gate = Path(__file__).resolve().with_name("apple-ci-job-gate.py")
+    result = subprocess.run(
+        [sys.executable, str(gate), "--require", ",".join(CANDIDATE_REQUIRED_JOBS)],
+        input=json.dumps({"jobs": jobs}), text=True, encoding="utf-8", capture_output=True)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip()
+        raise ValueError(f"candidate producer run failed the iOS target job gate: {detail}")
+
+
+def verify_candidate(args):
+    """Validate one frozen TestFlight candidate and stage its identity + Libbox bytes.
+
+    This is the pure verification entry: it reads GitHub Actions metadata and the two artifacts
+    the producer uploaded, then fails closed on every mismatch. It never dispatches a workflow,
+    never signs, never uploads, and never writes outside --download-dir.
+    """
+    repo = args.repo or ""
+    require(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo) is not None,
+            "invalid repository")
+    kernel = args.kernel_sha or ""
+    apple = args.apple_client_sha or ""
+    require(re.fullmatch(r"[0-9a-f]{40}", kernel) is not None,
+            "kernel SHA must be a full lowercase 40-hex commit")
+    require(re.fullmatch(r"[0-9a-f]{40}", apple) is not None,
+            "Apple client SHA must be a full lowercase 40-hex commit")
+    require(type(args.run_id) is int and args.run_id > 0, "run id must be a positive integer")
+    require(type(args.attempt) is int and args.attempt > 0,
+            "run attempt must be a positive integer")
+    ref = args.ref or ""
+    require(re.fullmatch(r"[A-Za-z0-9_.-][A-Za-z0-9_./-]*", ref) is not None,
+            "producer ref is empty or malformed")
+    require(args.platform == CANDIDATE_PLATFORM,
+            "the candidate TestFlight source is iOS-only; platform must be ios "
+            f"(got {args.platform!r})")
+
+    run = check_run(repo, args.run_id, args.attempt, kernel)
+    require(run.get("head_branch") == ref,
+            f"run {args.run_id} was dispatched from ref {run.get('head_branch')!r}, not {ref!r}")
+    require(run.get("status") == "completed",
+            f"run {args.run_id} is {run.get('status')}, not completed")
+    require(run.get("conclusion") == "success",
+            f"run {args.run_id} concluded {run.get('conclusion')}, not success")
+
+    jobs = jobs_for(repo, args.run_id, args.attempt)
+    candidate_job_gate(jobs)
+    check_jobs(jobs, CANDIDATE_REQUIRED_JOBS, terminal=True)
+
+    identity_name = f"jiejiebox-apple-release-{kernel}"
+    libbox_name = f"jiejiebox-libbox-{kernel}"
+    identity_item = artifact(repo, args.run_id, identity_name)
+    require(identity_item is not None,
+            f"run {args.run_id} has no {identity_name} artifact; the frozen identity is missing")
+    libbox_item = artifact(repo, args.run_id, libbox_name)
+    require(libbox_item is not None,
+            f"run {args.run_id} has no {libbox_name} artifact; the Libbox is missing")
+    for item in (identity_item, libbox_item):
+        # Artifact metadata has no run_attempt field. The attempt is bound by the content that
+        # the producer wrote inside the artifact (identity.run_attempt and the manifest's
+        # apple_release.run_attempt), checked below. These workflow_run fields are an extra
+        # consistency check when GitHub supplies them.
+        workflow_run = item.get("workflow_run") or {}
+        if workflow_run:
+            require(workflow_run.get("id") == args.run_id
+                    and workflow_run.get("head_sha") == kernel,
+                    f"artifact {item.get('name')} belongs to a different run/commit")
+
+    target = Path(args.download_dir)
+    identity_dir = target / "identity"
+    libbox_dir = target / "libbox"
+    target.mkdir(parents=True, exist_ok=True)
+    for directory in (identity_dir, libbox_dir):
+        if directory.exists():
+            shutil.rmtree(directory)
+        directory.mkdir(parents=True)
+    download(repo, identity_item, identity_dir)
+    download(repo, libbox_item, libbox_dir)
+
+    c = candidate_identity_matches(
+        read_json(identity_dir / "apple-release.json"),
+        repo=repo, run_id=args.run_id, attempt=args.attempt, kernel_sha=kernel,
+        apple_client_sha=apple, apple_repository=args.apple_repository or "")
+    m = candidate_manifest_matches(read_json(libbox_dir / "manifest.json"), c, libbox_dir)
+
+    context = dict(
+        schema_version=1, repository=repo, run_id=args.run_id, run_attempt=args.attempt,
+        kernel_sha=kernel, producer_ref=ref, platform=CANDIDATE_PLATFORM,
+        apple_client_sha=c["apple_client_sha"], apple_client_repository=c["apple_client_repository"],
+        jj_version=c["jj_version"], artifact_sha256=m["artifact_sha256"],
+        identity_artifact_id=identity_item.get("id"), libbox_artifact_id=libbox_item.get("id"))
+    write_json(target / "candidate.json", context)
+    print(f"PASS: frozen candidate {repo} run {args.run_id} attempt {args.attempt}")
+    print(f"  kernel:        {kernel}")
+    print(f"  Apple client:  {c['apple_client_sha']} ({c['apple_client_repository']})")
+    print(f"  producer ref:  {ref}")
+    print(f"  version:       {c['jj_version']}")
+    print(f"  Libbox sha256: {m['artifact_sha256']}")
+    print("  target:        iOS-only (libbox + ios jobs completed success)")
+    return context
+
+
 def tag_matches(root, c):
     tag = c["release_tag"]
     rows = run("git", "ls-remote", "--tags", "origin", f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}", cwd=root)
@@ -473,6 +622,17 @@ def main():
     g.add_argument("--context", required=True)
     g.add_argument("--platform", choices=("ios", "macos"), required=True)
     g.set_defaults(func=upload_gate)
+    vc = sub.add_parser("verify-candidate")
+    vc.add_argument("--repo", required=True)
+    vc.add_argument("--run-id", type=int, required=True)
+    vc.add_argument("--attempt", type=int, required=True)
+    vc.add_argument("--kernel-sha", required=True)
+    vc.add_argument("--apple-client-sha", required=True)
+    vc.add_argument("--ref", required=True)
+    vc.add_argument("--platform", choices=(CANDIDATE_PLATFORM,), default=CANDIDATE_PLATFORM)
+    vc.add_argument("--apple-repository", default="")
+    vc.add_argument("--download-dir", required=True)
+    vc.set_defaults(func=verify_candidate)
     args = p.parse_args()
     if args.command == "follow":
         if min(args.run_id, args.interval, args.timeout) <= 0:

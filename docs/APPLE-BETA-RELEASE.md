@@ -104,6 +104,16 @@ App 的 `CFBundleShortVersionString` 取自固定提交中的 `release/JIEJIE_VE
 原有 `--run-id` 入口仍要求整个 Apple 工作流和三个必要任务成功。同一提交已经有任务排队或运行时，
 现在会复用并等待该任务，避免重复触发。`--no-dispatch` 可禁止原有入口自动触发构建。
 
+## 候选来源（仅 iOS，独立于公开 Release/tag）
+
+定稿前的 TestFlight 候选可以只认一次成功的 iOS-only Apple CI 运行（完整内核提交 + run id +
+attempt + 冻结 Apple client 提交 + `producer_ref`），不需要公开 Release/版本 tag，也不需要 macOS
+产物。`./scripts/publish-apple-beta.sh --libbox-source candidate --platform ios … --verify-only`
+是无需签名凭据的纯验证出口；去掉 `--verify-only` 或在 GitHub 的 `Apple TestFlight` 工作流中选
+`source=candidate` 才会在验证通过后进入与正式来源相同的 `release-apple.sh testflight-ios` 签名上传
+出口。候选默认/只验证不签名、不上传，不改变上面的正式来源与既有 `--follow-run` 语义。
+完整输入、Gate 与最小运行说明见 [TestFlight GitHub 入口](TESTFLIGHT-GITHUB.md) §1A。
+
 ## 检查范围
 
 `test-apple-release.py` 使用离线 fixture 验证提前归档、平台门禁、版本校验、标签与提交匹配、

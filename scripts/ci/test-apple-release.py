@@ -367,5 +367,208 @@ class ReleaseTests(unittest.TestCase):
                 ar.upload_gate(argparse.Namespace(context=context, platform="ios"))
 
 
+class CandidateVerifyTests(unittest.TestCase):
+    """The frozen TestFlight candidate source: pure verification, no signing or upload."""
+
+    KERNEL = "a" * 40
+    APPLE = "b" * 40
+    IDENTITY_NAME = f"jiejiebox-apple-release-{KERNEL}"
+    LIBBOX_NAME = f"jiejiebox-libbox-{KERNEL}"
+
+    def candidate_identity(self, **changes):
+        c = candidate()
+        c.update(apple_client_sha=self.APPLE, build_ios=True, build_macos=False)
+        c.update(changes)
+        return c
+
+    def candidate_manifest(self, identity, data):
+        return dict(
+            schema_version=2, parent_sha=identity["parent_sha"], jj_version=identity["jj_version"],
+            run_id=str(identity["run_id"]), run_attempt=str(identity["run_attempt"]),
+            artifact="Libbox.tar.gz", artifact_sha256=hashlib.sha256(data).hexdigest(),
+            apple_release=copy.deepcopy(identity))
+
+    def candidate_run(self, **changes):
+        r = dict(id=123, run_attempt=2, path=ar.WORKFLOW, event="workflow_dispatch",
+                 head_sha=self.KERNEL, head_repository=dict(full_name="owner/core"),
+                 head_branch="testing", status="completed", conclusion="success")
+        r.update(changes)
+        return r
+
+    def artifacts(self):
+        return [
+            dict(id=1, name=self.IDENTITY_NAME, expired=False,
+                 workflow_run=dict(id=123, head_sha=self.KERNEL)),
+            dict(id=2, name=self.LIBBOX_NAME, expired=False,
+                 workflow_run=dict(id=123, head_sha=self.KERNEL)),
+        ]
+
+    def verify(self, tmp, *, run=None, jobs=None, artifacts=None, identity=None,
+               manifest_doc=None, tar_bytes=b"libbox-bytes", args_changes=None):
+        identity = identity if identity is not None else self.candidate_identity()
+        if manifest_doc is None:
+            manifest_doc = self.candidate_manifest(identity, tar_bytes)
+        run_doc = run if run is not None else self.candidate_run()
+        jobs_doc = jobs if jobs is not None else [
+            job("libbox"), job("ios"), job("macos", conclusion="skipped")]
+        artifacts_doc = artifacts if artifacts is not None else self.artifacts()
+
+        def api(_repo, suffix):
+            if suffix == "actions/runs/123":
+                return run_doc
+            if suffix == "actions/runs/123/attempts/2/jobs?per_page=100":
+                return dict(total_count=len(jobs_doc), jobs=jobs_doc)
+            if suffix == "actions/runs/123/artifacts?per_page=100":
+                return dict(total_count=len(artifacts_doc), artifacts=artifacts_doc)
+            raise AssertionError(f"unexpected API read: {suffix}")
+
+        def download(_repo, item, target):
+            target = Path(target)
+            target.mkdir(parents=True, exist_ok=True)
+            if item["name"] == self.IDENTITY_NAME:
+                ar.write_json(target / "apple-release.json", identity)
+            else:
+                ar.write_json(target / "manifest.json", manifest_doc)
+                (target / "Libbox.tar.gz").write_bytes(tar_bytes)
+
+        args = dict(repo="owner/core", run_id=123, attempt=2, kernel_sha=self.KERNEL,
+                    apple_client_sha=self.APPLE, ref="testing", platform="ios",
+                    apple_repository="https://github.com/owner/apple",
+                    download_dir=str(Path(tmp) / "candidate"))
+        args.update(args_changes or {})
+        with patch.object(ar, "api", side_effect=api), \
+             patch.object(ar, "download", side_effect=download), \
+             patch.object(ar, "run", side_effect=AssertionError("verify-candidate must not shell out")):
+            return ar.verify_candidate(argparse.Namespace(**args))
+
+    def test_positive_candidate_verifies_identity_jobs_and_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            context = self.verify(tmp)
+            self.assertEqual(context["run_id"], 123)
+            self.assertEqual(context["run_attempt"], 2)
+            self.assertEqual(context["kernel_sha"], self.KERNEL)
+            self.assertEqual(context["apple_client_sha"], self.APPLE)
+            self.assertEqual(context["jj_version"], "0.1.36")
+            self.assertEqual(context["platform"], "ios")
+            written = ar.read_json(Path(tmp) / "candidate/candidate.json")
+            self.assertEqual(written, context)
+
+    def test_candidate_rejects_wrong_workflow_repo_ref_event_attempt_or_state(self):
+        changes = [
+            dict(path=".github/workflows/other.yml"),
+            dict(event="push"),
+            dict(head_repository=dict(full_name="fork/core")),
+            dict(head_branch="main"),
+            dict(head_sha="c" * 40),
+            dict(run_attempt=3),
+            dict(id=456),
+            dict(status="in_progress"),
+            dict(conclusion="failure"),
+            dict(conclusion="cancelled"),
+        ]
+        for change in changes:
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as tmp, \
+                 self.assertRaises(ValueError):
+                self.verify(tmp, run=self.candidate_run(**change))
+
+    def test_candidate_rejects_green_run_with_skipped_or_failed_ios_or_libbox(self):
+        cases = [
+            [job("libbox"), job("ios", conclusion="skipped"), job("macos", conclusion="skipped")],
+            [job("libbox", conclusion="skipped"), job("ios"), job("macos", conclusion="skipped")],
+            [job("ios"), job("macos", conclusion="skipped")],
+            [job("libbox"), job("macos", conclusion="skipped")],
+            [job("libbox"), job("ios", conclusion="failure")],
+            [job("libbox"), job("ios", "in_progress", None)],
+            [job("libbox"), job("ios"), job("ios (duplicate)")],
+        ]
+        for jobs in cases:
+            with self.subTest(jobs=jobs), tempfile.TemporaryDirectory() as tmp, \
+                 self.assertRaises(ValueError):
+                self.verify(tmp, jobs=jobs)
+
+    def test_candidate_rejects_missing_expired_duplicate_or_foreign_artifacts(self):
+        identity_only = [dict(self.artifacts()[0])]
+        libbox_only = [dict(self.artifacts()[1])]
+        expired_identity = [dict(self.artifacts()[0], expired=True), self.artifacts()[1]]
+        expired_libbox = [self.artifacts()[0], dict(self.artifacts()[1], expired=True)]
+        duplicate = [self.artifacts()[0], self.artifacts()[1], dict(self.artifacts()[1], id=3)]
+        other_run = [dict(self.artifacts()[0], workflow_run=dict(id=999, head_sha=self.KERNEL)),
+                     self.artifacts()[1]]
+        other_sha = [self.artifacts()[0],
+                     dict(self.artifacts()[1], workflow_run=dict(id=123, head_sha="c" * 40))]
+        for artifacts in (identity_only, libbox_only, expired_identity, expired_libbox,
+                          duplicate, other_run, other_sha):
+            with self.subTest(artifacts=artifacts), tempfile.TemporaryDirectory() as tmp, \
+                 self.assertRaises(ValueError):
+                self.verify(tmp, artifacts=artifacts)
+
+    def test_candidate_rejects_identity_mismatches(self):
+        changes = [
+            dict(run_attempt=1),                 # old attempt, even if the run id matches
+            dict(parent_sha="c" * 40),            # wrong kernel commit
+            dict(apple_client_sha="c" * 40),      # wrong Apple client pin
+            dict(repository="fork/core"),
+            dict(apple_client_repository="https://github.com/other/apple"),
+            dict(build_macos=True),               # not an iOS-only producer run
+            dict(build_ios=False),
+            dict(jj_version="0.1.35"),            # version/tag contradiction
+        ]
+        for change in changes:
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as tmp, \
+                 self.assertRaises(ValueError):
+                self.verify(tmp, identity=self.candidate_identity(**change))
+
+    def test_candidate_allows_a_wrong_identity_artifact_attempt_only_when_it_matches(self):
+        # The artifact metadata has no attempt field; the content must bind the requested attempt.
+        with tempfile.TemporaryDirectory() as tmp:
+            identity = self.candidate_identity(run_attempt=2)
+            self.assertEqual(self.verify(tmp, identity=identity)["run_attempt"], 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                self.verify(tmp, identity=self.candidate_identity(run_attempt=1))
+
+    def test_candidate_rejects_manifest_identity_and_actual_byte_mismatch(self):
+        identity = self.candidate_identity()
+        good = self.candidate_manifest(identity, b"libbox-bytes")
+        bad_docs = [
+            dict(good, parent_sha="c" * 40),
+            dict(good, jj_version="0.1.35"),
+            dict(good, run_id="999"),
+            dict(good, run_attempt="1"),
+            dict(good, artifact_sha256="0" * 64),
+            dict(good, artifact="../../outside"),
+            dict(good, artifact="missing.tar.gz"),
+            dict(good, schema_version=1),
+            dict(good, apple_release=self.candidate_identity(apple_client_sha="c" * 40)),
+        ]
+        for manifest_doc in bad_docs:
+            with self.subTest(manifest=manifest_doc), tempfile.TemporaryDirectory() as tmp, \
+                 self.assertRaises(ValueError):
+                self.verify(tmp, manifest_doc=manifest_doc)
+        # Manifest hash untouched, real bytes tampered.
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(ValueError):
+            self.verify(tmp, manifest_doc=good, tar_bytes=b"tampered-bytes")
+
+    def test_candidate_rejects_bad_inputs_before_any_api_call(self):
+        changes = [
+            dict(platform="macos"), dict(platform="both"),
+            dict(kernel_sha="A" * 40), dict(kernel_sha="a" * 39), dict(kernel_sha=""),
+            dict(apple_client_sha="B" * 40), dict(apple_client_sha=""),
+            dict(run_id=0), dict(run_id=-1), dict(attempt=0), dict(attempt=-1),
+            dict(ref=""), dict(ref="bad ref"), dict(repo="not-a-repo"),
+        ]
+        for change in changes:
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as tmp:
+                values = dict(
+                    repo="owner/core", run_id=123, attempt=2, kernel_sha=self.KERNEL,
+                    apple_client_sha=self.APPLE, ref="testing", platform="ios",
+                    apple_repository="https://github.com/owner/apple",
+                    download_dir=str(Path(tmp) / "candidate"))
+                values.update(change)
+                with patch.object(ar, "api", side_effect=AssertionError("API called before input check")), \
+                     self.assertRaises(ValueError):
+                    ar.verify_candidate(argparse.Namespace(**values))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

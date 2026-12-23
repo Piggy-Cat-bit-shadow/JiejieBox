@@ -12,18 +12,72 @@
 
 ## 1. 触发（自动入口）
 
-Actions → `Apple TestFlight` → Run workflow。四个输入：
+Actions → `Apple TestFlight` → Run workflow。正式来源（`source=release`，默认）沿用原有输入：
 
 | 输入 | 值 |
 |---|---|
+| `source` | `release`（正式来源，默认） |
 | `kernel_tag` | 已公开的 tag，如 `v0.1.59` |
 | `confirm_tag` | 与 `kernel_tag` **完全相同**；不一致会在任何工作之前失败 |
 | `platform` | `both` / `ios` / `macos` |
-| `mode` | 先 `preflight`，确认签名环境可用后再 `upload` |
+| `mode` | 先 `preflight`，确认签名环境可用后再 `upload`（候选另有 `verify`） |
 
 - `preflight` 记录 Xcode/SDK 版本及签名身份、描述文件的**数量**，并尝试用分发身份签一个临时探针。回读 `signing capability` 的实际结果，应用归档和上传在 `upload` 模式执行。
 - `confirm_tag` 校验、公开性检查（拒绝 draft/prerelease）、Libbox 资产存在性检查都在任何签名动作之前完成。
 - 同一时刻只有一个 TF 作业（`concurrency: apple-testflight`，排队而不是取消；取消可能留下半个归档）。
+
+### 1A. 候选入口（定稿前内核 + iOS-only Apple CI 运行；不依赖公开 Release/tag）
+
+用户可在正式发版前用一次**成功的 iOS-only Apple CI 运行**制作 TestFlight 候选。候选来源独立于公开
+Release、版本 tag、macOS/Android 产物；它验证通过后与正式来源进入**同一个签名/上传出口**
+（`scripts/release-apple.sh testflight-ios` → `build-ios-testflight.sh`）。候选仅支持 iOS；macOS
+仍只走上面的正式来源。
+
+准备以下冻结输入（不要用“最新的成功 run”或移动分支头代替）：
+
+- `kernel_sha`：该次 Apple 运行构建的完整 40 位小写内核提交；
+- `apple_run_id`、`apple_run_attempt`：`client-apple.yml` 的那次 `workflow_dispatch` run 及其**确切
+  attempt**（重跑后 attempt 递增，旧 attempt 不会被接受）；
+- `apple_client_sha`：该次运行冻结身份（`apple-release.json`）中的 Apple client 提交；
+- `producer_ref`：派发该 Apple 运行的可信分支名（例如 `testing`），必须等于该 run 的 `head_branch`；
+- `platform=ios`：候选只接受 `ios`，其他值在接触签名环境前失败。
+
+该次运行必须 `status=completed`、`conclusion=success`，`libbox` 与 `ios` 两个 job 均为
+`completed/success`（skipped 不算），身份 `build_ios=true` 且 `build_macos=false`。候选的身份校验
+还会比对 run 的 workflow/repo/head SHA/attempt，identity artifact 与 Libbox manifest 中的
+`parent_sha`、`jj_version`、`run_id`、`run_attempt`、`apple_client_sha`、仓库，以及实际
+`Libbox.tar.gz` 的 sha256、build tags（含 `with_trusttunnel`/`with_awg`）与 slices。
+
+**纯验证（无需签名 Mac、无需 App Store Connect 凭据）**
+
+```bash
+./scripts/publish-apple-beta.sh --libbox-source candidate --platform ios \
+  --kernel-sha <40-hex> --apple-run-id <id> --apple-run-attempt <n> \
+  --apple-client-sha <40-hex> --producer-ref testing --verify-only
+```
+
+只需 `gh` 已登录（本命令只读 GitHub 元数据与下载该 run 的两个 artifact），不需要凭据键值、钥匙串、
+profile 或 Xcode。成功打印 `CANDIDATE VERIFIED - NO SIGNING, NO UPLOAD` 并退出 0；失败时在
+`github` 元数据/身份/字节验证分支停止，不会转去 `release`、`auto`、最新 run 或任何其它来源。
+
+**GitHub 入口**：Actions → `Apple TestFlight` → Run workflow，选择 `source=candidate`，填上述五个
+候选输入、`platform=ios`。`mode` 三选一：
+
+- `verify`：只在 GitHub 托管 Ubuntu runner 上跑纯验证（只装只读 `GITHUB_TOKEN`，无签名 secret，
+  不接触签名 Mac）；`source=release` 配 `mode=verify` 会失败而不是静默绿。
+- `preflight`（默认）：先执行与 `verify` 相同的冻结候选验证，全部通过后才在签名 Mac 上探测签名环境；
+  不签名、不归档、不上传。
+- `upload`：唯一会装 profiles、归档并上传到 App Store Connect 的显式选择。
+
+在自托管签名 Mac 派发前，候选内核提交必须是本次 workflow 所属受信分支提交（`GITHUB_SHA`）的祖先：
+请从已包含该内核提交的可信维护线（如 `testing`）派发。候选只有提交已在受信线中，脚本才在签名机执行；
+下载的 run artifact 只作为验证后的 Libbox 字节安装（走既有 `apple-libbox-artifact.sh validate/install`），
+不会被当作签名机的代码或脚本来源。失败/取消后照常执行原有 `restore_clients` 精确清理与钥匙串锁回；
+同一时刻仍只有一个 `apple-testflight` 作业（排队不取消）。
+
+候选入口同样沿用原 build number 规则（UTC `YYYYMMDDHHMM`，或显式 `APPLE_BUILD_NUMBER`）；同版本多次
+候选运行使用同一个生成规则。候选验证（含 `--verify-only`）与 `mode=verify` 都不产生签名或上传；本轮
+实际验证只到获准的只验证出口，未进行真实签名、上传或 App Store Connect 处理/分发。
 
 ## 2. 查状态
 

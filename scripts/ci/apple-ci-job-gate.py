@@ -2,11 +2,14 @@
 """Decide whether a GitHub Apple client run may be published from.
 
 Reads the JSON that `gh run view --json jobs` produces on stdin and requires that the run actually
-built all three platforms the publish pipeline ships:
+built the required target jobs. By default, all three platforms the formal publish pipeline ships:
 
     libbox   builds and packs the framework both clients link
     ios      archives and exports the iOS client
     macos    archives and exports the macOS client
+
+`--require libbox,ios` selects an explicit target set (the iOS-only TestFlight candidate source).
+The default is unchanged: a release publish still has to prove all three jobs.
 
 # Why a run's conclusion is not enough
 
@@ -28,13 +31,27 @@ them in its summary. Diagnostics go to stderr.
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 
 REQUIRED_JOBS = ("libbox", "ios", "macos")
 
 
-def main() -> int:
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Gate an Apple client run on its real target jobs")
+    parser.add_argument(
+        "--require",
+        default=",".join(REQUIRED_JOBS),
+        help="comma-separated job names that must be completed with conclusion success "
+             "(default: %(default)s)",
+    )
+    args = parser.parse_args(argv)
+    required_jobs = tuple(name.strip() for name in args.require.split(",") if name.strip())
+    if not required_jobs:
+        print("apple-ci-job-gate: --require names no jobs", file=sys.stderr)
+        return 2
+
     raw = sys.stdin.read()
     if not raw.strip():
         print("apple-ci-job-gate: no run data on stdin", file=sys.stderr)
@@ -56,7 +73,7 @@ def main() -> int:
     by_name: dict[str, dict] = {}
     for job in jobs:
         name = job.get("name") or ""
-        for required in REQUIRED_JOBS:
+        for required in required_jobs:
             if name == required or name.startswith(f"{required} "):
                 # The first match wins: a workflow that runs one job per platform names them
                 # distinctly, and a duplicate name is a workflow problem this gate should not
@@ -65,7 +82,7 @@ def main() -> int:
 
     problems: list[str] = []
     results: list[str] = []
-    for required in REQUIRED_JOBS:
+    for required in required_jobs:
         job = by_name.get(required)
         if job is None:
             problems.append(f"the run has no {required} job")
@@ -85,9 +102,8 @@ def main() -> int:
         for problem in problems:
             print(f"  - {problem}", file=sys.stderr)
         print(
-            "  A run-level 'success' does not prove both clients were built: the workflow's "
-            "build_ios and build_macos inputs skip a job without failing the run. Re-dispatch with "
-            "both enabled and wait for all three jobs.",
+            "  A run-level 'success' does not prove the required targets were built: skipped and "
+            "missing jobs do not fail the run. Required jobs: " + ",".join(required_jobs) + ".",
             file=sys.stderr,
         )
         return 1
