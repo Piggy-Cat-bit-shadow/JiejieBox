@@ -160,48 +160,32 @@ def check_release():
     report("release.yml: only the publish step is conditional on the flag",
            text.count("steps.plan.outputs.publish") >= 1)
 
-    # Assets come from the ONE contract, never from a list written here and never from a glob.
-    #
-    # These two assertions used to require a literal filename in the publish step - and that
-    # requirement is what produced the v0.1.8 release defect. The literal list lived in release.yml
-    # while `check-upload` derived its list from the target table, so the two drifted, the checks
-    # agreed with each other, and the release went public with six assets where seven were promised.
-    # Requiring the literal again would rebuild that fault, so what is asserted now is the opposite:
-    # the publish step must TAKE its list from the contract, and the workflow must not contain a
-    # second copy of it.
-    create = text.split("gh release create", 1)
-    report("release.yml: gh release create is present exactly once",
-           len(create) == 2)
-    body = create[1].split("echo \"PASS: release", 1)[0] if len(create) == 2 else ""
-
-    # The upload list must come from the contract, and the producer of it sits immediately BEFORE
-    # the `gh release create` call, not inside its argument list - so this looks at the whole
-    # publish STEP rather than at the arguments alone. Slicing from the step header is what makes
-    # the assertion about the step, which is the unit that has to be right.
-    step_head = text.rfind("      - name:", 0, text.index("gh release create"))
-    publish_step = text[step_head:text.index("gh release create") + len(body)]
-
-    report("release.yml: the upload list is derived from the contract, not spelled out",
-           "upload/*" not in body
-           and "release-artifacts.sh publish-args" in publish_step
-           and '"${assets[@]}"' in body)
-    # The literal that used to be here must be gone. If it comes back, the workflow has two
-    # authorities over the asset list again and this is the check that says so - the v0.1.8 fault.
-    report("release.yml: the publish step holds no second copy of the asset list",
-           "Jiejiebox-v${version}-windows-x64.exe" not in publish_step
-           and "jiejie-sing-box-linux-amd64-${tag}.tar.gz" not in publish_step)
-    # The macOS DMG is not in the contract, so no `.dmg` name may be spelled out here either: a
-    # literal is how a second authority over the asset list appears, which is exactly how v0.1.8
-    # shipped six assets against a contract of seven. It must stay zero now that the image is not
-    # published at all.
+    # E10: tagged recovery no longer carries its own release writer. It validates the reviewed
+    # notes and current evidence, computes the staged bundle digest, and hands the verified
+    # upload to the same draft-first publisher kernel-release uses. The tag's pinned tooling
+    # still owns the public asset contract (RELEASE_GATE); the publisher, notes/approval/evidence
+    # checks and readback come from the workflow revision's gate-tooling checkout so a tag cut
+    # before the unified publisher existed is still recoverable under the same checks.
+    code = code_only(text)
+    report("release.yml: no direct GitHub release writer remains",
+           all(needle not in code for needle in
+               ("gh release create", "gh release upload", "gh release edit")),
+           "the shared publisher owns every release write")
+    report("release.yml: invokes the shared publisher in recovery mode",
+           "gate-tooling/scripts/ci/publish-kernel-candidate.sh --mode recovery" in text)
+    report("release.yml: the tag's pinned tooling still owns the public asset contract",
+           'RELEASE_GATE="./tooling/scripts/ci/release-artifacts.sh"' in text
+           and "release-artifacts.sh verify-public-release" not in text)
+    report("release.yml: validates CHANGELOG-derived release notes before the publisher",
+           "release-notes.py" in text
+           and text.index("release-notes.py") < text.index("publish-kernel-candidate.sh --mode recovery"))
+    report("release.yml: consumes strict latest-attempt evidence on the recovery path",
+           "evidence-state" in text and "--allow-not-ready" not in code
+           and text.index("evidence-state") < text.index("publish-kernel-candidate.sh --mode recovery"))
+    report("release.yml: computes the staged bundle digest for recovery authorisation",
+           "BUNDLE_HASHES=" in text and "sha256sum upload/SHA256SUMS" in text)
     report("release.yml: carries no literal macOS DMG asset name",
            "jiejiebox-macos-arm64-" not in text)
-    # Read-back through the contract, by name, from the API - and asserted on the DRAFT before the
-    # release is exposed, which is what makes a missing asset stop at a draft.
-    report("release.yml: the published set is proved by the contract, by name",
-           text.count("release-artifacts.sh verify-public-release") >= 2)
-    report("release.yml: the release is created as a draft and published last",
-           "--draft" in body and "gh release edit" in text and "--draft=false" in text)
 
 
 def check_desktop():
@@ -2014,9 +1998,9 @@ def check_q42_completion_gate():
     release_pin = next((index for index, step in enumerate(release_steps)
                         if "release-artifacts.sh pin-evidence" in (step.get("run") or "")), -1)
     release_write = next((index for index, step in enumerate(release_steps)
-                          if "gh release create" in (step.get("run") or "")), -1)
-    report("Q42 tagged recovery: strict pin gate runs before the first Release write",
-           0 <= release_pin < release_write, "pin=%d write=%d" % (release_pin, release_write))
+                          if "publish-kernel-candidate.sh" in (step.get("run") or "")), -1)
+    report("Q42 tagged recovery: strict pin gate runs before the shared publisher (first Release write)",
+            0 <= release_pin < release_write, "pin=%d write=%d" % (release_pin, release_write))
     report("Q42 tagged recovery: the new gate is workflow-pinned so historical tags stay recoverable",
            "gate-tooling/scripts/ci/release-artifacts.sh pin-evidence" in
            (release_steps[release_pin].get("run") or "")
@@ -2302,6 +2286,98 @@ def check_e11_testflight_authority_and_receipts():
            "per-platform recovery")
 
 
+def check_e10_shared_publisher_and_recovery():
+    """Guard E10: reviewed notes before writes, one draft-first publisher, recovery authorization."""
+    print("== E10 reviewed notes, shared publisher, recovery authorization and identity ==")
+    release_text, release_doc, _ = load(RELEASE)
+    kernel_text, kernel_doc, _ = load(os.path.join(WF, "kernel-release.yml"))
+    approval_text, approval_doc, approval_on = load(os.path.join(WF, "release-approval.yml"))
+    publisher = open(os.path.join(HERE, "publish-kernel-candidate.sh"), encoding="utf-8").read()
+    reader = open(os.path.join(HERE, "release-approval.sh"), encoding="utf-8").read()
+    notes_path = os.path.join(HERE, "release-notes.py")
+    notes = open(notes_path, encoding="utf-8").read() if os.path.isfile(notes_path) else ""
+    artifacts = open(os.path.join(HERE, "release-artifacts.sh"), encoding="utf-8").read()
+
+    report("E10 notes: CHANGELOG is the single reviewed release-body source",
+           os.path.isfile(notes_path) and "CHANGELOG" in notes and "## [v" in notes
+           and ".github/RELEASE_NOTES.md" not in publisher
+           and ".github/RELEASE_NOTES.md" not in release_text
+           and ".github/RELEASE_NOTES.md" not in kernel_text,
+           "release-notes.py extracts the version section; the legacy notes file is not the body source")
+    report("E10 notes: both release entries validate notes before the shared publisher",
+           "release-notes.py" in release_text and "release-notes.py" in kernel_text
+           and "release-notes.py" in publisher
+           and release_text.index("release-notes.py")
+           < release_text.index("publish-kernel-candidate.sh --mode recovery"))
+    report("E10 notes: publisher creates the draft from the reviewed notes and rejects blank bodies",
+           '--notes-file "$notes_file"' in publisher
+           and "--notes-file .github/RELEASE_NOTES.md" not in publisher)
+    report("E10 publisher: reuses a partial draft by uploading only missing assets",
+           "readback true --allow-missing" in publisher
+           and 'gh release upload "$tag" "${missing[@]}"' in publisher
+           and "--clobber" not in publisher and "gh release delete" not in publisher)
+    report("E10 publisher: proves the draft and the public release through the shared readback",
+           '--expect-draft "$expect_draft"' in publisher
+           and "readback true" in publisher and "readback false" in publisher
+           and '--dir upload --notes-file "$notes_file"' in publisher
+           and '--tag-sha "$sha"' in publisher
+           and publisher.count("readback true") >= 2
+           and publisher.index("readback true\n") < publisher.index("gh release edit")
+           and publisher.index("gh release edit") < publisher.index("readback false\n"))
+    report("E10 publisher: re-checks authority and live evidence immediately before promotion",
+           publisher.count("check_authority") >= 3
+           and publisher.index("check_authority\n\n# Tag only")
+           > publisher.index('python3 "$notes_gate"')
+           and publisher.index("check_authority") < publisher.index("git push origin")
+           and publisher.index("check_authority\n  gh release edit") > publisher.index("readback true\n"))
+    report("E10 publisher: candidate mode needs the kernel approval; recovery mode its own approval",
+           '"$approval_gate" check \\' in publisher and "check-recovery" in publisher
+           and "--workflow kernel-release.yml" in publisher
+           and '--bundle-sha256 "$bundle_hashes"' in publisher
+           and "evidence-state" in publisher and "--allow-not-ready" not in publisher)
+    report("E10 publisher: never creates a tag for a recovery and never moves an existing tag",
+           "recovery requires the existing tag" in publisher
+           and 'git rev-parse "$tag^{commit}"' in publisher)
+    kernel_publish = (kernel_doc.get("jobs") or {}).get("publish", {}) or {}
+    promote = next((step for step in kernel_publish.get("steps") or []
+                    if step.get("name") == "Promote the verified bundle to a stable Release"), {})
+    report("E10 kernel: the normal publish job still invokes the shared publisher",
+           "publish-kernel-candidate.sh" in (promote.get("run") or ""))
+    report("E10 kernel: freeze validates the reviewed notes before spending producers",
+           "release-notes.py" in kernel_text
+           and kernel_text.index("release-notes.py") < kernel_text.index("uses: ./.github/workflows/verify.yml"))
+
+    ains = inputs_of(approval_on)
+    report("E10 approval: one protected writer issues a separate recovery record",
+           ains.get("purpose", {}).get("default") == "candidate"
+           and "recovery" in (ains.get("purpose", {}).get("options") or [])
+           and "bundle_sha256" in ains
+           and 'kind: "recovery"' in approval_text
+           and "release-recovery-approval" in approval_text
+           and "check-recovery" in approval_text)
+    report("E10 approval: recovery record binds tag, peeled commit, lock and bundle digest",
+           "tag_sha: $candidate" in approval_text
+           and "bundle_sha256: $bundle" in approval_text
+           and "tag: $tag" in approval_text)
+    report("E10 approval: the reader checks the recovery record under its own ref and kind",
+           "check_recovery()" in reader and "release-recovery-approval" in reader
+           and '(.kind // "") == "recovery"' in reader and ".bundle_sha256" in reader
+           and "gh api" not in reader and "evidence-state" not in reader)
+
+    report("E10 readback: proves title/state/body/assets/digests/tag target through the API",
+           "--expect-draft" in artifacts and "--notes-file" in artifacts
+           and "does not match the reviewed release notes" in artifacts
+           and "has no API SHA256 digest" in artifacts
+           and "the tag $tag resolves to commit $peeled" in artifacts
+           and "is prerelease=$actual_pre" in artifacts
+           and "has title '$actual_title'" in artifacts)
+    report("E10 identity: plan pins attempt/artifact ID/digest and download re-verifies them",
+           "run_attempt, payload_artifact_id, payload_artifact_digest" in artifacts
+           and "artifact_identity()" in artifacts and "verify_planned_artifact()" in artifacts
+           and "A re-run is a different artifact set" in artifacts
+           and "is no longer the artifact the plan selected" in artifacts)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="check-release-workflows.py",
@@ -2363,6 +2439,8 @@ def main(argv=None):
     check_e09_live_evidence_and_reuse()
     print()
     check_e11_testflight_authority_and_receipts()
+    print()
+    check_e10_shared_publisher_and_recovery()
     print()
     check_release_prepare()
     print()

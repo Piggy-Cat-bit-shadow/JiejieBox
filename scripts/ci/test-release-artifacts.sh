@@ -257,10 +257,25 @@ def api(args):
             if entry is None:
                 fail("api: no artifacts for run %s" % rid, 1)
             entries = entry if isinstance(entry, list) else [entry]
+            if any(e.get("no_artifacts") for e in entries):
+                entries = []
+            # E10 pins every downloaded artifact to the immutable ID/digest the plan selected. The
+            # values only need to be stable between plan and download for the fixture; scenario
+            # entries may override them to simulate a changed/expired artifact.
+            import hashlib
+            wire = []
+            for index, e in enumerate(entries):
+                name = e["name"]
+                wire.append({
+                    "name": name,
+                    "expired": bool(e.get("expired", False)),
+                    "id": e.get("id", int(rid) * 100 + index + 1),
+                    "digest": e.get("digest", "sha256:" + hashlib.sha256(
+                        ("%s:%s" % (rid, name)).encode()).hexdigest()),
+                    "size_in_bytes": 1,
+                })
             document = {"total_count": len(entries),
-                        "artifacts": [{"name": e["name"],
-                                       "expired": bool(e.get("expired", False))}
-                                      for e in entries]}
+                        "artifacts": wire}
             sys.stdout.write(jq_filter(document, filt) if filt else json.dumps(document))
             return 0
         # `evidence` reads a run's JOBS, because a run can conclude `success` while one of its
@@ -1004,6 +1019,51 @@ fi
 
 expect_ok "download from the planned runs -> PASS" download --repo o/r --plan "$plan" --dir "$work/assets"
 
+# E10: the plan pins the selected run attempt and each artifact's immutable ID/digest, and
+# `download` re-reads them immediately before (and after) fetching. A retry that creates a new
+# attempt, or an artifact whose ID/digest changed or expired, must be refused instead of
+# silently unpacking newer bytes under the same name.
+write_scenario identity_attempt "pass"
+identity_plan="$work/plan-identity.tsv"
+gate_setup "plan (identity attempt)" plan --repo o/r --sha "$SHA" --out "$identity_plan" --interval 1 --timeout 10
+python3 - "$work/state/scenario.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+doc = json.load(open(p))
+for run in doc["workflows"]["client-macos.yml"]["runs"]:
+    if run["id"] == 9102:
+        run["run_attempt"] = 2
+json.dump(doc, open(p, "w"))
+PY
+expect_fail "plan pinned attempt 1 -> a later attempt 2 is refused" "now at attempt 2" -- \
+  download --repo o/r --plan "$identity_plan" --dir "$work/assets-identity-attempt"
+
+write_scenario identity_digest "pass"
+gate_setup "plan (identity digest)" plan --repo o/r --sha "$SHA" --out "$identity_plan" --interval 1 --timeout 10
+python3 - "$work/state/scenario.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+doc = json.load(open(p))
+doc["artifacts"]["9002"]["digest"] = "sha256:" + "9" * 64
+json.dump(doc, open(p, "w"))
+PY
+expect_fail "plan pinned digest -> a changed artifact digest is refused" "no longer the artifact the plan selected" -- \
+  download --repo o/r --plan "$identity_plan" --dir "$work/assets-identity-digest"
+
+write_scenario identity_expired "pass"
+gate_setup "plan (identity expired)" plan --repo o/r --sha "$SHA" --out "$identity_plan" --interval 1 --timeout 10
+python3 - "$work/state/scenario.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+doc = json.load(open(p))
+doc["artifacts"]["9002"]["expired"] = True
+json.dump(doc, open(p, "w"))
+PY
+expect_fail "plan pinned live artifact -> an expired artifact is refused" "has no single live artifact named" -- \
+  download --repo o/r --plan "$identity_plan" --dir "$work/assets-identity-expired"
+
+write_scenario base_after_identity "pass"
+
 # The desktop installer is staged from its own workflow artifact and verified from its
 # build record, so it is a required input to both verify and flatten.
 make_desktop "$work/desktop" "0.1" "$SHA"
@@ -1099,7 +1159,8 @@ fi
 # selection is immune to both. The cases below pin the specific old failure modes.
 
 write_scenario reruns \
-  'scenario["workflows"][linux_wf]["runs"] += [run(9003, 12, workflow_id=linux_id), run(9004, 13, workflow_id=linux_id)]'
+  'scenario["workflows"][linux_wf]["runs"] += [run(9003, 12, workflow_id=linux_id), run(9004, 13, workflow_id=linux_id)]
+scenario["artifacts"]["9004"] = dict(scenario["artifacts"]["9002"])'
 grep_plan="$work/plan-reruns.tsv"
 expect_ok "three runs for the same commit -> still PASS" plan --repo o/r --sha "$SHA" --out "$grep_plan" --interval 1 --timeout 10
 if [ "$(cut -f3 "$grep_plan" | sort | tr '\n' ',')" = "9004,9102," ]; then
@@ -1825,17 +1886,11 @@ expect_fail "a failing gh run download -> FAIL" "gh run download failed" -- \
   download --repo o/r --plan "$work/plan-dl.tsv" --dir "$work/assets-dl"
 
 write_scenario no_artifacts 'scenario["artifacts"]["9002"] = {"no_artifacts": True}'
-gate_setup "plan (setup)" plan --repo o/r --sha "$SHA" --out "$work/plan-na.tsv" --interval 1 --timeout 10
-# A run that uploaded nothing: the exact-name download either finds no such artifact or lands an
-# empty directory. Both are refusals; the message names which.
-#
-# The expected wording follows the gate's own message. `download` now unpacks into a scratch
-# directory, so an empty download is reported as "downloaded no files ... not the payload the
-# artifact contract describes" - it no longer reports the subdirectory COUNT, because that count is
-# no longer the thing being asserted. A case that pins the old phrasing fails on wording after the
-# behaviour it guards has already improved, which is exactly what happened on the runner.
-expect_fail "a run that uploaded nothing -> FAIL" "downloaded no files" -- \
-  download --repo o/r --plan "$work/plan-na.tsv" --dir "$work/assets-na"
+# A run that uploaded nothing: E10's plan pins the ID/digest of the exact payload artifact, so a
+# run with no live artifact is refused at PLAN, before any bytes are downloaded. The download
+# still keeps its empty-download refusal as defence in depth.
+expect_fail "a run that uploaded nothing -> FAIL" "has no single live artifact named" -- \
+  plan --repo o/r --sha "$SHA" --out "$work/plan-na.tsv" --interval 1 --timeout 10
 
 # ---------------------------------------------------------------------------
 # Case 6: per-platform integrity, every failure mode
@@ -2036,8 +2091,13 @@ count="$(grep -v '^[[:space:]]*#' "$wf" | grep -c 'gh run list' || true)"
 check_wf "release.yml no longer uses 'gh run list'" 0 "$count"
 count="$(grep -v '^[[:space:]]*#' "$wf" | grep -c '|| true' || true)"
 check_wf "release.yml has no '|| true' escape hatch" 0 "$count"
-count="$(grep -v '^[[:space:]]*#' "$wf" | grep -c 'gh release create' || true)"
-check_wf "release.yml creates the release in exactly one place" 1 "$count"
+count="$(grep -v '^[[:space:]]*#' "$wf" | grep -cE 'gh release (create|upload|edit)' || true)"
+check_wf "release.yml has no direct release writer (shared publisher owns writes)" 0 "$count"
+count="$(grep -v '^[[:space:]]*#' "$wf" | grep -c 'gate-tooling/scripts/ci/publish-kernel-candidate.sh --mode recovery' || true)"
+check_wf "release.yml publishes through the shared recovery publisher exactly once" 1 "$count"
+count="$(grep -v '^[[:space:]]*#' "$wf" | grep -c 'release-notes.py' || true)"
+if [ "$count" -ge 1 ]; then report "release.yml validates the reviewed release notes" 0 0 "count=$count"
+else report "release.yml validates the reviewed release notes" 0 1 "count=$count"; fi
 count="$(grep -c 'release-artifacts.sh' "$wf" || true)"
 if [ "$count" -ge 5 ]; then report "release.yml delegates to the tested gate (>=5 call sites)" 0 0 "count=$count"
 else report "release.yml delegates to the tested gate (>=5 call sites)" 0 1 "count=$count"; fi
@@ -2057,17 +2117,18 @@ count="$(grep -v '^[[:space:]]*#' "$wf" | grep -c -- '--macos-dmg' || true)"
 check_wf "release.yml passes no --macos-dmg* option" 0 "$count"
 # ...and the tagged-recovery entry must REFUSE a contract that still names an image, before the
 # first public write. Two assertions, because either alone is satisfiable by a workflow that does
-# the check in the wrong place: the guard is present, and it runs before `gh release create`.
+# the check in the wrong place: the guard is present, and it runs before the shared publisher
+# (which owns the first release write).
 count="$(grep -v '^[[:space:]]*#' "$wf" | grep -c 'still carries a macOS disk image' || true)"
 check_wf "release.yml runs the DMG-contract guard" 1 "$count"
 guard_line="$(grep -n 'refuse a public contract that still carries a macOS DMG' "$wf" | head -1 | cut -d: -f1)"
 # Keep the ORIGINAL line numbers while dropping comments: filtering comments before `grep -n`
 # renumbers the file, so adding a comment above an earlier guard made this ordering test report
 # the guard as later than the write even though it still ran first.
-create_line="$(grep -n 'gh release create' "$wf" | grep -v '^[0-9]*:[[:space:]]*#' | head -1 | cut -d: -f1)"
+create_line="$(grep -n 'publish-kernel-candidate.sh --mode recovery' "$wf" | grep -v '^[0-9]*:[[:space:]]*#' | head -1 | cut -d: -f1)"
 if [ -n "$guard_line" ] && [ -n "$create_line" ] && [ "$guard_line" -lt "$create_line" ]; then
   report "release.yml runs the DMG-contract guard before the first public write" 0 0 \
-    "guard@$guard_line < create@$create_line"
+    "guard@$guard_line < publisher@$create_line"
 else
   report "release.yml runs the DMG-contract guard before the first public write" 0 1 \
     "guard@${guard_line:-<none>} create@${create_line:-<none>}"
@@ -2223,9 +2284,11 @@ else
   report "no unexpected gh invocation" 0 0
 fi
 # The old implementation listed runs repository-wide and filtered locally, which
-# is why 60 rows of unrelated activity could hide the target. Every runs query
-# must be filtered by SHA on the server side.
-unfiltered="$(grep 'api .*runs' "$work/state/calls.log" | grep -v 'head_sha=' || true)"
+# is why 60 rows of unrelated activity could hide the target. Every workflow-runs
+# LIST query must be filtered by SHA on the server side. E10 also reads a specific
+# run by ID (`actions/runs/<id>`) and its artifacts; those are pinned identities, not
+# a repository-wide list.
+unfiltered="$(grep -E 'api .*workflows/.*/runs' "$work/state/calls.log" | grep -v 'head_sha=' || true)"
 if [ -z "$unfiltered" ]; then
   report "every runs query is filtered by head_sha server-side" 0 0
 else

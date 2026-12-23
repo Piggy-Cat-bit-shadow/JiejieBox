@@ -2,7 +2,7 @@
 
 本页是当前发布操作入口。事故复盘和历史日期证据在 [Release 调查稿](RELEASE-PLAYBOOK.md)；TestFlight 的专门入口在 [正式/候选 GitHub TF 指引](TESTFLIGHT-GITHUB.md)，本机回退在 [TF 构建指引](TESTFLIGHT-MAC.md)。
 
-> **流程状态（2026-12-24，E04/E05 待审候选 `7d74ad7955`）。** 本页的 Verify preflight / 不补录 pin-runs 与 Android binding preflight 属于该候选的 E04/E05 改动，尚待集成签收。E08–E11 的发布复用、审批时效/撤销、正文前置生成与统一恢复尚未上线；本页没有把它们写成现有能力。候选一旦改变，按其实际 workflow 和脚本重新核对。
+> **流程状态（2026-12-24，E10 待审候选）。** 本页按 E10 的 workflow/脚本描述：发布正文取自候选 `CHANGELOG.md` 的版本节、在第一次 tag/draft 写入前校验并由共享 publisher 写后读回；正常发布与 tagged recovery 共用同一个 draft-first publisher；tagged recovery 需要由同一 `release-approval` Environment 发出的新 recovery 批准（绑定 tag、剥离 SHA、锁与 `bundle_sha256`）；recovery 的 plan 固定 run attempt 与 artifact ID/摘要。其他工作包按已集成候选的实际 workflow/脚本核对；候选一旦改变，按实际入口重新核对。
 
 ## 0. 范围与授权
 
@@ -16,7 +16,7 @@
 
 普通发布只做下面一条路径；详细校验和故障检查在[附录](#附录-a-当前候选检查与读回)。
 
-1. **一次定稿版本与面向读者的说明。** 需要时更新 `release/JIEJIE_VERSION`，按根 `CHANGELOG.md` 的既有排版定稿本版说明并提交到 `testing`。**正文必须先成为非空、经审核的发布输入**：当前 E10 的正文前置自动生成/校验尚未上线；若该候选的正文源仍为空，先作为发布阻断记录，不要沿用“公开后再补正文”，否则下一次 TF preflight 会再次被空正文拦住。不要改 `.github/RELEASE_NOTES.md` 来绕开审核。
+1. **一次定稿版本与面向读者的说明。** 需要时更新 `release/JIEJIE_VERSION`，按根 `CHANGELOG.md` 的既有排版定稿本版说明并提交到 `testing`。**正文的唯一来源是候选树中该版本的 `## [vX.Y.Z](...)` 节**：`scripts/ci/release-notes.py` 在 `kernel-release` 的 freeze、`release.yml` 下载前和共享 publisher 每次写入前提取该节（去掉版本标题行）并要求恰好一节、正文非空；缺节、0 字节、纯空白或版本不对都在第一次 tag/draft/公开写入前阻断，dry run 也会显示这一阻断。`.github/RELEASE_NOTES.md` 不再被发布路径读取，也不要改旧文件来绕开审核。**当前 0.1.68 就是这样的发布阻断：`CHANGELOG.md` 还没有 v0.1.68 节**；补写该节会产生新的候选 SHA，必须重新取得同候选的证据与批准。
 2. **冻结候选。** 运行 [release-prepare](../.github/workflows/release-prepare.yml)，**只用 `dry_run=false`、`create_tag=false`**：
 
    ```powershell
@@ -33,7 +33,7 @@
    gh workflow run kernel-release.yml -R $repo --ref testing -f dry_run=false
    ```
 
-   读回 run 的 `head_sha`。它的 `freeze` 严格核对 source lock、嵌套 gitlink、分支策略、pin 执行证据与 Android 绑定，然后执行本次源码/契约/平台产品作业。`stage` 等齐并校验产物后才到 `publish`；`publish` 在任何 tag、Release 或附件写入前再检查本轮批准，然后用已验证的 bundle 创建正式 tag、先 draft 再公开。**正常路径在 `kernel-release` 之前没有正式版本 tag。** 只验收不发布的演练用 `-f dry_run=true`；它不创建 tag/Release，也不代替下一次正式运行。
+   读回 run 的 `head_sha`。它的 `freeze` 严格核对 source lock、嵌套 gitlink、分支策略、pin 执行证据、Android 绑定与本版正文，然后执行本次源码/契约/平台产品作业。`stage` 等齐并校验产物后才到 `publish`；`publish` 在任何 tag、Release 或附件写入前再检查本轮批准与最新执行证据，然后把已验证的 bundle 交给共享的 draft-first publisher：先创建正式 tag，draft 的正文来自上述 CHANGELOG 节；已有 draft 只补缺失附件，摘要冲突或额外附件拒绝，不覆盖不删除；draft 与公开后都按 API 读回标题/正文/稳定状态/完整附件/摘要/tag 目标。**正常路径在 `kernel-release` 之前没有正式版本 tag。** 只验收不发布的演练用 `-f dry_run=true`；它不创建 tag/Release，也不代替下一次正式运行。
 
 6. **读回并交接。** 确认 `freeze`、`stage`、`publish` 及本次必需产品作业都成功；回读公开 tag 剥离后的完整 SHA、非 draft/非 prerelease、附件清单与真实内容或 `SHA256SUMS`、非空正文。正文必须与已审核的版本说明一致，不能只查非空。然后继续 Satelite 和两个 TestFlight 来源中本轮选择的面，按 §5 写交接与发布事实。
 
@@ -65,7 +65,11 @@ gh workflow run apple-testflight.yml -R $repo --ref testing -f source=release -f
 
 - **先分类，再恢复。** 候选源码/pin/工具/版本变化就是新 SHA：重新取得源码与批准（若正式 tag 已存在则新版本）。纯 runner 容量、下载或临时服务失败才考虑同候选重跑；反复同位置失败先诊断，不无限重试到绿。同 SHA 的新失败否定旧绿；严格入口只接受该候选最新事实，不能挑旧 run。
 - **同 run 暂时失败**：核对产物和身份仍可被新 attempt 合法消费后，只重跑失败 job；已成功的不重签名、不重建。**Apple Libbox 尚未产出时**，`apple-client.json` 和 Libbox manifest 绑 `run_attempt`；不要只重跑 Libbox 去混用 attempt。重跑整次 `kernel-release`，或使用已确认把源解析与全部 Apple 下游放在同一 attempt 的恢复入口；绝不改 identity 文件。
-- **发布步骤中断**：先重跑 `publish`，使用已验证的同一 bundle；已有 draft 只补缺失文件，若已有文件摘要不一致立即停下调查。旧 tag 的正式恢复入口是 [Release (tagged recovery)](../.github/workflows/release.yml)，它不重编译，要求同一提交已有成功 self-sign 等对应产物；缺时先取同 SHA 的 Apple self-sign，再运行恢复。历史 tag 拒绝移动。
+- **发布步骤中断**：先重跑 `publish`，使用已验证的同一 bundle 与同一批准；共享 publisher 会补建缺失的 draft 附件，若已有附件摘要冲突或多出合同外附件立即停下调查，不覆盖、不删除。如果 bundle 已丢失或只剩正式 tag，旧 tag 的正式恢复入口是 [Release (tagged recovery)](../.github/workflows/release.yml)：它不重编译，按 tag 的固定工具核对产物合同，然后调用同一个共享 publisher，所以同样只补缺失附件、校验摘要并读回正文/标题/状态/完整附件。恢复前要求同一提交已有成功的 self-sign、desktop 等对应产物；缺时先取同 SHA 的产物。**恢复需要新的 recovery 批准，不读取旧 kernel 批准**，操作顺序见下：
+  1. 用 `release.yml` 的 `dry_run=true` 对目标 tag 做只读验证（正文、最新证据、产物合同与 bundle 摘要都会校验）；从该 run 的 job summary 读取 `bundle sha256`（该次验证后的 `upload/SHA256SUMS` 的 SHA256）。
+  2. 由审核方在 `release-approval` Environment 批准后运行 `release-approval.yml`，使用 `purpose=recovery`、`version=<版本>`、`candidate_sha=<tag 剥离 SHA>`、`bundle_sha256=<上一步值>`、`verdict=pass`、`review_source`、`satelite_version`。它写的是独立的 `refs/tags/release-recovery-approval/v<version>` 附注记录，绑定 tag、剥离 SHA、`source_lock_blob` 与 `bundle_sha256`，不修改也不扩写历史 `release-approval/v<version>`；同版本已有 recovery 记录时拒绝覆盖。
+  3. 再派发 `release.yml` 的 `dry_run=false`。共享 publisher 在 tag/draft 写入前要求该 recovery 批准与当前 `bundle_sha256` 精确匹配，并严格读取最新 attempt 的 `Verify`/`Release contract`/`native-macos` 证据；任何同 SHA 后续失败、取消或在途都会阻断。历史 tag 拒绝移动，预发布/draft 以外的公开资产不会覆盖或删除。
+  历史 `v0.1.67` 的 tag、附件与旧批准记录保持原样，不因本次改造被改写或删除。
 - **TestFlight**：正式来源按 `platform=ios` 或 `macos`、原 `kernel_tag` 只重试失败平台；候选只接受 `platform=ios` 且必须原 frozen tuple（包括原 `apple_run_attempt`），只能用 `mode=verify`/`preflight`/`upload` 的同一候选身份。Apple 已接收构建号时先查 ASC，状态可能是处理后成功，不要因本地超时重传/重建。完整恢复见 [GitHub TF §恢复](TESTFLIGHT-GITHUB.md#4-恢复)。
 - **授权边界**：不把 `dry_run`、`mode=verify`、`preflight`、本地自测或 Satelite 预检说成已发布。不要为了排障改 `release-approval` Environment、分支保护、权限或 secrets；需要所有者另行明确授权。不改历史 tag、不覆盖公开资产、不改写审批记录；证据缺失写清缺口、复查命令与恢复条件。
 
@@ -169,7 +173,15 @@ bash scripts/ci/release-approval.sh check --candidate <sha> --version <x.y.z>
 bash scripts/ci/release-approval.sh print-required --version <x.y.z> --candidate <sha>
 ```
 
-批准后候选 SHA、版本、锁或范围变化都要重新审核；同一版本已有批准记录就按实际状态处理，不要覆盖。E09 的“审批创建不得挑旧绿 / 后续红撤销”仍待实现，不能靠手改记录弥补。
+恢复已有 tag 的批准（由审核方在同一个 `release-approval` Environment 批准；需要先取得上面 `release.yml` dry run summary 的 `bundle sha256`）：
+
+```powershell
+gh workflow run release-approval.yml -R $repo --ref testing -f "version=$version" -f "candidate_sha=$tagSha" -f purpose=recovery -f "bundle_sha256=$bundleSha256" -f verdict=pass -f "review_source=$reviewSource" -f "satelite_version=$sateliteVersion"
+git ls-remote --tags origin "refs/tags/release-recovery-approval/v<version>"
+bash scripts/ci/release-approval.sh check-recovery --candidate <sha> --version <x.y.z> --tag "v<x.y.z>" --bundle-sha256 <sha256>
+```
+
+批准后候选 SHA、版本、锁或范围变化都要重新审核；同一版本已有批准记录就按实际状态处理，不要覆盖。审批 writer 与所有发布/恢复入口读取即时最新 attempt 的 `evidence-state`（成功优先的旧绿不算数）：同 SHA 后续失败、取消或在途会撤销此前绿色；`release.yml` 与共享 publisher 在恢复的写入前及 promote 前都会重查，不能靠手改记录或挑旧 run 弥补。
 
 ### A.5 公开发布契约
 

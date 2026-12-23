@@ -24,6 +24,19 @@ on:
         description: 'Full 40-character commit id of the candidate being approved'
         required: true
         type: string
+      purpose:
+        description: 'candidate approves a new release; recovery authorises re-publication of an existing tag/bundle'
+        required: true
+        default: candidate
+        type: choice
+        options:
+          - candidate
+          - recovery
+      bundle_sha256:
+        description: 'purpose=recovery only: SHA256 of the staged upload/SHA256SUMS (64 lowercase hex)'
+        required: false
+        type: string
+        default: ''
       verdict:
         description: 'Only "pass" can authorise a release. conditional/reject record a refusal and write nothing.'
         required: true
@@ -78,6 +91,8 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           CANDIDATE: ${{ inputs.candidate_sha }}
+          PURPOSE: ${{ inputs.purpose }}
+          BUNDLE_SHA256: ${{ inputs.bundle_sha256 }}
         run: |
           set -euo pipefail
           [[ "$CANDIDATE" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::candidate '$CANDIDATE' is not a full lowercase commit id"; exit 1; }
@@ -91,13 +106,39 @@ jobs:
             echo "::error::release/JIEJIE_VERSION at $CANDIDATE is '$tree_version', not '$VERSION'"
             exit 1
           }
-          # The version must not be published yet: approving a version that already has a public tag
-          # would attach a fresh verdict to an immutable release.
-          existing="$(git ls-remote --tags origin "refs/tags/v$VERSION")"
-          test -z "$existing" || {
-            echo "::error::v$VERSION is already tagged on the remote; an approval is for a version that is not published"
-            exit 1
-          }
+          # A candidate approval is for a version that is not tagged yet. A recovery approval is
+          # the opposite: the tag must exist, it must peel to this candidate, and it is bound to
+          # one exact staged bundle digest. The two records live under different refs; an existing
+          # candidate approval is never read as, or rewritten into, a recovery authorisation.
+          case "$PURPOSE" in
+            candidate)
+              existing="$(git ls-remote --tags origin "refs/tags/v$VERSION")"
+              test -z "$existing" || {
+                echo "::error::v$VERSION is already tagged on the remote; a candidate approval is for a version that is not published (use purpose=recovery for an existing tag)"
+                exit 1
+              }
+              ;;
+            recovery)
+              existing="$(git ls-remote origin "refs/tags/v$VERSION" "refs/tags/v$VERSION^{}")"
+              test -n "$existing" || {
+                echo "::error::purpose=recovery requires an existing release tag v$VERSION on the remote"
+                exit 1
+              }
+              tag_sha="$(awk '$2 ~ /\^\{\}$/ { peeled=$1 } NR==1 { first=$1 } END { print peeled ? peeled : first }' <<<"$existing")"
+              test "$tag_sha" = "$CANDIDATE" || {
+                echo "::error::tag v$VERSION points at $tag_sha, not the candidate $CANDIDATE; recovery cannot move a tag"
+                exit 1
+              }
+              [[ "$BUNDLE_SHA256" =~ ^[0-9a-f]{64}$ ]] || {
+                echo "::error::purpose=recovery requires bundle_sha256 (64 lowercase hex) = SHA256 of staged upload/SHA256SUMS"
+                exit 1
+              }
+              ;;
+            *)
+              echo "::error::unknown purpose '$PURPOSE'"
+              exit 1
+              ;;
+          esac
           echo "JIEJIE_TREE_VERSION=$tree_version" >> "$GITHUB_ENV"
 
       - name: collect the latest-attempt gate evidence at this candidate
@@ -167,11 +208,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           VERSION: ${{ inputs.version }}
+          PURPOSE: ${{ inputs.purpose }}
         run: |
           set -euo pipefail
-          existing="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/release-approval/v$VERSION" --jq 'length')"
+          if [ "$PURPOSE" = "recovery" ]; then
+            record_prefix="release-recovery-approval/v$VERSION"
+          else
+            record_prefix="release-approval/v$VERSION"
+          fi
+          existing="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$record_prefix" --jq 'length')"
           if [ "$existing" != "0" ]; then
-            echo "::error::an approval record for v$VERSION already exists. A second approval would replace a review that a release may already be relying on; delete it deliberately first if that is intended."
+            echo "::error::an approval record $record_prefix already exists. A second record would replace a review a release may already rely on; delete it deliberately first if that is intended."
             exit 1
           fi
 
@@ -183,10 +230,13 @@ jobs:
           CANDIDATE: ${{ inputs.candidate_sha }}
           REVIEW_SOURCE: ${{ inputs.review_source }}
           SATELITE_VERSION: ${{ inputs.satelite_version }}
+          PURPOSE: ${{ inputs.purpose }}
+          BUNDLE_SHA256: ${{ inputs.bundle_sha256 }}
         run: |
           set -euo pipefail
           lock_blob="$(git rev-parse "$CANDIDATE:release/source-lock.json")"
           record="$(jq -n \
+            --arg purpose "$PURPOSE" \
             --arg version "$VERSION" \
             --arg candidate "$CANDIDATE" \
             --arg blob "$lock_blob" \
@@ -195,6 +245,8 @@ jobs:
             --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --argjson evidence "$APPROVAL_EVIDENCE" \
             --arg satelite "$SATELITE_VERSION" \
+            --arg tag "v$VERSION" \
+            --arg bundle "$BUNDLE_SHA256" \
             '{
               schema: 1,
               version: $version,
@@ -204,45 +256,69 @@ jobs:
               reviewer: $reviewer,
               review_source: $source,
               approved_at: $at,
-              workflows: ["kernel-release.yml", "apple-testflight.yml"],
+              workflows: (if $purpose == "recovery" then ["release.yml"] else ["kernel-release.yml", "apple-testflight.yml"] end),
               evidence: $evidence,
               client_plan: {
                 satelite: $satelite,
                 ios_testflight: $version,
                 macos_testflight: $version
               }
-            }')"
+            }
+            + (if $purpose == "recovery" then {
+                 kind: "recovery",
+                 tag: $tag,
+                 tag_sha: $candidate,
+                 bundle_sha256: $bundle
+               } else {} end))"
+          if [ "$PURPOSE" = "recovery" ]; then
+            record_ref="release-recovery-approval/v$VERSION"
+          else
+            record_ref="release-approval/v$VERSION"
+          fi
           tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags" \
-            -f tag="release-approval/v$VERSION" \
+            -f tag="$record_ref" \
             -f message="$record" \
             -f object="$CANDIDATE" \
             -f type=commit \
             --jq .sha)"
           gh api "repos/$GITHUB_REPOSITORY/git/refs" \
-            -f ref="refs/tags/release-approval/v$VERSION" \
+            -f ref="refs/tags/$record_ref" \
             -f sha="$tag_sha" >/dev/null
-          echo "approval record: release-approval/v$VERSION -> tag object $tag_sha"
+          echo "approval record: $record_ref -> tag object $tag_sha"
 
       - name: prove the reader accepts what the writer wrote
         env:
           VERSION: ${{ inputs.version }}
           CANDIDATE: ${{ inputs.candidate_sha }}
+          PURPOSE: ${{ inputs.purpose }}
+          BUNDLE_SHA256: ${{ inputs.bundle_sha256 }}
         run: |
           set -euo pipefail
           # The writer is worthless if the reader refuses its own output, and the publish job is the
           # one that has to be able to release. Running the real checker here - with the record the
           # previous step just created - is the only way to know before the release window.
-          git fetch --quiet --no-tags origin "refs/tags/release-approval/v$VERSION:refs/tags/release-approval/v$VERSION"
-          bash scripts/ci/release-approval.sh check \
-            --candidate "$CANDIDATE" \
-            --version "$VERSION" \
-            --workflow kernel-release.yml
+          if [ "$PURPOSE" = "recovery" ]; then
+            git fetch --quiet --no-tags origin "refs/tags/release-recovery-approval/v$VERSION:refs/tags/release-recovery-approval/v$VERSION"
+            bash scripts/ci/release-approval.sh check-recovery \
+              --candidate "$CANDIDATE" \
+              --version "$VERSION" \
+              --tag "v$VERSION" \
+              --bundle-sha256 "$BUNDLE_SHA256"
+          else
+            git fetch --quiet --no-tags origin "refs/tags/release-approval/v$VERSION:refs/tags/release-approval/v$VERSION"
+            bash scripts/ci/release-approval.sh check \
+              --candidate "$CANDIDATE" \
+              --version "$VERSION" \
+              --workflow kernel-release.yml
+          fi
 
       - name: summarise
         env:
           VERSION: ${{ inputs.version }}
           CANDIDATE: ${{ inputs.candidate_sha }}
           REVIEW_SOURCE: ${{ inputs.review_source }}
+          PURPOSE: ${{ inputs.purpose }}
+          BUNDLE_SHA256: ${{ inputs.bundle_sha256 }}
         run: |
           {
             echo "### Release approval recorded"
@@ -250,7 +326,14 @@ jobs:
             echo "- candidate: \`$CANDIDATE\`"
             echo "- reviewer: \`$GITHUB_ACTOR\` (via the release-approval environment)"
             echo "- review source: $REVIEW_SOURCE"
-            echo "- record: \`refs/tags/release-approval/v$VERSION\`"
+            if [ "$PURPOSE" = "recovery" ]; then
+              echo "- purpose: recovery of existing tag \`v$VERSION\`"
+              echo "- bundle sha256: \`$BUNDLE_SHA256\`"
+              echo "- record: \`refs/tags/release-recovery-approval/v$VERSION\`"
+            else
+              echo "- purpose: candidate"
+              echo "- record: \`refs/tags/release-approval/v$VERSION\`"
+            fi
             echo
             echo "The kernel publish job refuses to write without this record. Client surfaces consume the"
             echo "kernel tag, which cannot exist unless this record did."

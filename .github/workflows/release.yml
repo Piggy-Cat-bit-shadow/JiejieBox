@@ -272,6 +272,28 @@ jobs:
             printf '  %-46s run %-12s #%-4s %s  %s\n' "$wf" "$rid" "$rnum" "$conclusion" "$url"
           done < verify-logs/evidence.tsv
 
+      # E09 live evidence, consumed here by the recovery entry too. `evidence` above waits for the
+      # selected attempts; this immediate, strict read of the latest attempt of every approval gate
+      # means a later same-SHA failure/cancellation revokes the earlier green instead of being
+      # hidden by a success-first search. No --allow-not-ready: recovery has nothing to reuse, so
+      # every gate must be currently green. The shared publisher repeats this before any write and
+      # again immediately before promotion.
+      - name: require the current latest-attempt evidence for every approval gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p verify-logs
+          ./gate-tooling/scripts/ci/release-artifacts.sh evidence-state \
+            --repo "$GITHUB_REPOSITORY" \
+            --sha "$(git rev-parse HEAD)" \
+            --workflow verify.yml \
+            --workflow release-contract-verify.yml \
+            --workflow native-macos.yml \
+            --out verify-logs/live-evidence-state.json
+          jq -r '.workflows[] | "  \(.workflow): \(.decision) run \(.run_id // "-") attempt \(.run_attempt // "-")"' \
+            verify-logs/live-evidence-state.json
+
       # Q42 strict final gate for a tagged recovery. `evidence` above proves Verify and the release
       # tooling gate succeeded at this exact SHA; this step ALSO proves the same candidate's Verify
       # run actually compiled, raced and consumed the locked pin set. The facts are read from the
@@ -335,6 +357,24 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
           echo "release version: $version (release/JIEJIE_VERSION at $INPUT_TAG)"
+
+      # The GitHub Release body is derived from the candidate/tag tree's reviewed CHANGELOG section
+      # (heading removed), the same source and extractor the normal kernel release uses. A missing,
+      # blank, duplicated or wrong-version section stops here, before any download or release
+      # write, and also makes a dry run report that the release is not publishable yet. The shared
+      # publisher runs the same extractor again before the tag/draft write and reads the API body
+      # back against it.
+      - name: validate the reviewed release notes for this version
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 gate-tooling/scripts/ci/release-notes.py \
+            --changelog CHANGELOG.md \
+            --version "$RELEASE_VERSION" \
+            --out release-notes.md
+          echo "reviewed release notes for v$RELEASE_VERSION: $(wc -c < release-notes.md | tr -d ' ') bytes from CHANGELOG.md"
+          sed 's/^/  | /' release-notes.md
 
       # Computed, never inferred inline. Anything that is not exactly `true` or
       # `false` fails here, so a malformed or missing input cannot reach the
@@ -659,13 +699,38 @@ jobs:
             --tag "$RELEASE_TAG" \
             --version "$RELEASE_VERSION"
 
-      # The ONLY step a dry run skips. Everything before it - validating the tag,
-      # waiting for the CI runs for that commit, downloading the artifacts those
-      # runs produced, verifying their SHA256s, and flattening the asset set - is
-      # the part that can be wrong, and a dry run exercises all of it. Publishing is
-      # the one irreversible act, so it is the one behind the flag, and the flag
-      # defaults to false so the real path is unchanged.
-      - name: create the release (draft) and upload the canonical asset set
+      # The staged bundle identity the shared publisher re-verifies and, for a recovery, the
+      # recovery approval must bind. Printed in the dry-run summary so an operator can obtain the
+      # exact digest to approve without writing anything.
+      - name: compute the staged bundle digest
+        run: |
+          set -euo pipefail
+          bundle="$(sha256sum upload/SHA256SUMS | cut -d' ' -f1)"
+          printf '%s\n' "$bundle" > bundle.sha256
+          echo "BUNDLE_HASHES=$bundle" >> "$GITHUB_ENV"
+          echo "bundle sha256: $bundle"
+          {
+            echo "### Staged release bundle"
+            echo ""
+            echo "- bundle sha256: \`$bundle\`"
+            echo ""
+            echo "A tagged recovery needs a release-recovery approval bound to this digest, the tag and its peeled commit."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # The ONLY step a dry run skips. Everything before it - validating the tag, the reviewed
+      # notes, the current evidence, waiting for the CI runs for that commit, downloading and
+      # verifying their artifacts and flattening/validating the exact asset set - is the part that
+      # can be wrong, and a dry run exercises all of it. Publishing is the one irreversible act, so
+      # it is the one behind the flag, which defaults to false.
+      #
+      # ONE publisher, shared with kernel-release: it requires the recovery approval bound to the
+      # tag/commit/bundle digest and the live latest-attempt evidence, creates the draft with the
+      # reviewed notes, reuses a partial draft (only absent assets), verifies digest conflicts and
+      # extras, reads the draft back, re-checks authority, promotes, and reads the public release
+      # back (title/body/state/assets/digests/tag target). The tag's pinned tooling still owns the
+      # public asset contract (`RELEASE_GATE`) so historical tags keep their own asset set; the
+      # shared publisher itself comes from this workflow revision's gate-tooling checkout.
+      - name: publish the verified upload through the shared draft-first publisher
         if: ${{ steps.plan.outputs.publish == 'true' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -673,82 +738,7 @@ jobs:
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          tag="$RELEASE_TAG"
-          sha="$RELEASE_SHA"
-          version="$RELEASE_VERSION"
-
-          # THE ASSET LIST IS NOT WRITTEN HERE, and that is the whole point of this step.
-          #
-          # It used to be six literal filenames, while `check-upload` above derived SEVEN from the
-          # target table. v0.1.8 was published with six assets for exactly that reason:
-          # The Libbox package tarball was staged, the staging check passed, and then the upload
-          # named five tarballs, one installer and SHA256SUMS - and the read-back compared six
-          # against a second hand-written six, so the workflow was self-consistently wrong and went
-          # green on a release that was missing a file.
-          #
-          # `publish-args` derives the list from the same function `check-upload` uses and refuses
-          # if any of them is absent from the staging directory, so the upload cannot be narrower
-          # than the contract. Unquoted on purpose: the output is one path per line and every name
-          # is built from a tag and version that release-artifacts.sh has already rejected if they
-          # contain anything but [0-9A-Za-z._+-].
-          #
-          # DRAFT FIRST. Creating a release and then discovering the asset set is wrong is the
-          # mistake v0.1.8 made in public: by the time the read-back ran, the download page already
-          # existed. A draft is not visible to users, so every check below can fail without anyone
-          # seeing a broken release, and the release only becomes public once all of them pass.
-          mapfile -t assets < <(
-            ./tooling/scripts/ci/release-artifacts.sh publish-args \
-              --dir upload --tag "$tag" --version "$version"
-          )
-          echo "uploading ${#assets[@]} asset(s) from the canonical contract:"
-          printf '  %s\n' "${assets[@]}"
-
-          gh release create "$tag" \
-            --draft \
-            --title "$tag" \
-            --target "$sha" \
-            --notes-file .github/RELEASE_NOTES.md \
-            "${assets[@]}"
-
-          echo "PASS: draft release $tag created with ${#assets[@]} asset(s)"
-
-      # The published set is proved BY NAME against the contract, from the API, on the draft. Both
-      # halves matter: v0.1.8 had a count that matched a list that was wrong, so a count-only check
-      # cannot distinguish a correct release from that one.
-      - name: verify the draft carries exactly the public contract
-        if: ${{ steps.plan.outputs.publish == 'true' }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ steps.tag.outputs.tag }}
-          RELEASE_VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          ./tooling/scripts/ci/release-artifacts.sh verify-public-release \
-            --repo "$GITHUB_REPOSITORY" \
-            --tag "$RELEASE_TAG" \
-            --version "$RELEASE_VERSION"
-
-      # The one irreversible act, and it is now the LAST one. Everything that could be wrong has
-      # been checked against a draft the public cannot see.
-      - name: publish the draft as the stable release
-        if: ${{ steps.plan.outputs.publish == 'true' }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ steps.tag.outputs.tag }}
-          RELEASE_VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          tag="$RELEASE_TAG"
-
-          # Deliberately NOT --prerelease: this is a stable release of the fork.
-          gh release edit "$tag" --draft=false --prerelease=false
-
-          # And prove it, from the API, one more time - now against the PUBLIC release. The draft
-          # check proved the upload; this proves what a visitor to the download page sees, and it
-          # runs after the only step that can expose the release to the world.
-          ./tooling/scripts/ci/release-artifacts.sh verify-public-release \
-            --repo "$GITHUB_REPOSITORY" \
-            --tag "$tag" \
-            --version "$RELEASE_VERSION"
-
-          echo "PASS: $tag is published and carries exactly the canonical asset set"
+          export VERSION="$RELEASE_VERSION"
+          export PUBLISH_SHA="$RELEASE_SHA"
+          export RELEASE_GATE="./tooling/scripts/ci/release-artifacts.sh"
+          bash ./gate-tooling/scripts/ci/publish-kernel-candidate.sh --mode recovery

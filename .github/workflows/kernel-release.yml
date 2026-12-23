@@ -76,6 +76,22 @@ jobs:
           echo "android_producer_run_id=$android_producer_run_id" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "apple_sha=$(git rev-parse HEAD:clients/apple)" >> "$GITHUB_OUTPUT"
+      # The Release body is the reviewed CHANGELOG section for this version, without its heading.
+      # Check it here, before any Verify/contract/producer job is spent: a missing, blank or
+      # wrong-version section is a release blocker, not something to backfill after publication.
+      # The shared publisher extracts the same text again before the tag/draft write and reads it
+      # back from the API on the draft and after promotion.
+      - name: validate the reviewed release notes for this version
+        env:
+          VERSION: ${{ steps.freeze.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/release-notes.py \
+            --changelog CHANGELOG.md \
+            --version "$VERSION" \
+            --out release-notes.md
+          echo "reviewed release notes for v$VERSION: $(wc -c < release-notes.md | tr -d ' ') bytes from CHANGELOG.md"
+          sed 's/^/  | /' release-notes.md
       - name: Require approval and decide whether current source evidence is reusable
         id: authority
         env:
@@ -160,6 +176,7 @@ jobs:
             release-pin-report.json
             release-evidence-state.json
             release-reuse-decision.json
+            release-notes.md
           overwrite: true
 
   verify:

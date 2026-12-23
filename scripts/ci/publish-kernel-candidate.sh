@@ -1,91 +1,197 @@
 #!/usr/bin/env bash
+# Publish a verified, staged upload as a stable GitHub Release.
+#
+# ONE publisher for both entry points:
+#
+#   * kernel-release (default, --mode candidate) publishes a new approved candidate; the tag is
+#     created here only AFTER the notes, approval and live evidence checks below;
+#   * Release (tagged recovery) (--mode recovery) publishes an EXISTING tag with the same code.
+#     It is invoked from the workflow revision's gate-tooling checkout with RELEASE_GATE pointing at
+#     the tag's pinned release-artifacts.sh, so the TAG's public asset contract still decides the
+#     asset set while the shared publisher/notes/approval/evidence gates are the current ones.
+#
+# The order is deliberate:
+#   1. verify the staged bundle digest and the exact upload set;
+#   2. derive the release body from the candidate CHANGELOG (one reviewed source, no empty body);
+#   3. require the candidate approval or the recovery approval bound to tag/commit/bundle digest;
+#   4. require the current latest-attempt evidence (E09 evidence-state, strict);
+#   5. only then touch the tag (candidate mode) or the release;
+#   6. reuse an existing draft: only absent assets are uploaded; extra assets and digest
+#      conflicts refuse without overwriting;
+#   7. read the draft back (title/body/state/assets/digests/tag target), re-check authority
+#      immediately before promotion, promote, and read the public release back the same way.
 set -euo pipefail
 
+mode="candidate"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --mode) mode="${2:-}"; shift 2 ;;
+    --recovery) mode="recovery"; shift ;;
+    -h | --help)
+      echo "usage: publish-kernel-candidate.sh [--mode candidate|recovery]" >&2
+      exit 0
+      ;;
+    *) echo "FAIL: publish-kernel-candidate.sh: unknown argument '$1'" >&2; exit 2 ;;
+  esac
+done
+case "$mode" in
+  candidate | recovery) ;;
+  *) echo "FAIL: publish-kernel-candidate.sh: --mode must be candidate or recovery" >&2; exit 2 ;;
+esac
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The tag's pinned tooling owns the public asset contract in recovery; the candidate tree is its
+# own authority in a normal release. The notes/approval/evidence/readback implementation always
+# comes from this script's directory (the workflow revision for recovery).
+gate="${RELEASE_GATE:-./scripts/ci/release-artifacts.sh}"
+evidence_gate="$script_dir/release-artifacts.sh"
+approval_gate="$script_dir/release-approval.sh"
+notes_gate="$script_dir/release-notes.py"
+
 tag="v${VERSION:?}"
-gate=./scripts/ci/release-artifacts.sh
 repo="${GITHUB_REPOSITORY:?}"
+version="$VERSION"
+# GITHUB_SHA is the dispatch ref's commit (the branch head) in a workflow_dispatch, not the tag's
+# peeled commit. A tagged recovery therefore passes the verified checkout commit explicitly as
+# PUBLISH_SHA; a normal candidate release just uses GITHUB_SHA.
+sha="${PUBLISH_SHA:-${GITHUB_SHA:-}}"
+[ -n "$sha" ] || { echo "FAIL: neither PUBLISH_SHA nor GITHUB_SHA is set" >&2; exit 1; }
+bundle_hashes="${BUNDLE_HASHES:?}"
 
 # Every comparison below reads jq's output as shell text. Windows builds of jq end their output lines
 # with CRLF, and an untrimmed CR turns an equal digest into a "conflict" and a valid asset name into a
 # mismatch - a refusal for a reason that has nothing to do with the release. Normalise once here
 # instead of at each call site; `pipefail` keeps jq's own exit status on the pipeline.
 jq() { command jq "$@" | tr -d '\r'; }
+fail() { echo "refusing to publish: $*" >&2; exit 1; }
 
-test "$(git rev-parse HEAD)" = "${GITHUB_SHA:?}"
-test "$(cat release/JIEJIE_VERSION)" = "$VERSION"
-printf '%s  upload/SHA256SUMS\n' "${BUNDLE_HASHES:?}" | sha256sum -c -
-(cd upload && sha256sum -c SHA256SUMS)
-"$gate" check-upload --out upload --tag "$tag" --version "$VERSION"
-assets="$("$gate" publish-args --dir upload --tag "$tag" --version "$VERSION")"
+test "$(git rev-parse HEAD)" = "$sha" || fail "HEAD is $(git rev-parse HEAD), not the candidate $sha"
+tree_version="$(tr -d '\r' < release/JIEJIE_VERSION)"
+test "$tree_version" = "$version" || fail "release/JIEJIE_VERSION is '$tree_version', not '$version'"
 
-# Tag only after the staged bundle has passed all checks. A rerun can reuse
-# the same tag, and a concurrent change cannot move an existing tag.
+# The staged bundle is exactly what the workflow staged: BUNDLE_HASHES is the SHA256 of
+# upload/SHA256SUMS and every listed file must verify against it.
+printf '%s  upload/SHA256SUMS\n' "$bundle_hashes" | sha256sum -c - >/dev/null ||
+  fail "upload/SHA256SUMS does not match BUNDLE_HASHES"
+(cd upload && sha256sum -c SHA256SUMS >/dev/null)
+"$gate" check-upload --out upload --tag "$tag" --version "$version"
+assets="$("$gate" publish-args --dir upload --tag "$tag" --version "$version")"
+[ -n "$assets" ] || fail "the public asset contract is empty"
+
+tmpdir="$(mktemp -d)"
+trap 'rm -rf "$tmpdir"' EXIT
+notes_file="$tmpdir/release-notes.md"
+expected_file="$tmpdir/expected-assets.txt"
+
+# The GitHub Release body is the version's section of the reviewed candidate CHANGELOG, without the
+# heading. A missing, blank or wrong-version section fails HERE, before any tag, draft or upload.
+python3 "$notes_gate" --changelog CHANGELOG.md --version "$version" --out "$notes_file"
+"$gate" expected-assets --tag "$tag" --version "$version" > "$expected_file"
+[ -s "$expected_file" ] || fail "the public asset contract is empty"
+
+# The authority check is shared by both modes and re-run immediately before promotion.
+check_authority() {
+  case "$mode" in
+    candidate)
+      bash "$approval_gate" check \
+        --candidate "$sha" --version "$version" --workflow kernel-release.yml
+      ;;
+    recovery)
+      bash "$approval_gate" check-recovery \
+        --candidate "$sha" --version "$version" --tag "$tag" \
+        --bundle-sha256 "$bundle_hashes"
+      ;;
+  esac
+  "$evidence_gate" evidence-state \
+    --repo "$repo" --sha "$sha" \
+    --workflow verify.yml \
+    --workflow release-contract-verify.yml \
+    --workflow native-macos.yml \
+    --out release-evidence-state.json
+}
+
+# Nothing has been written to GitHub yet. Notes, authorization and live evidence must all pass now.
+check_authority
+
+# Tag only after the staged bundle and the authority checks passed. A rerun can reuse the same tag,
+# and a concurrent change cannot move an existing tag. Recovery never creates a tag.
 if git ls-remote --exit-code --refs origin "refs/tags/$tag" > remote-tag; then
   echo "Checking existing tag $tag"
 else
   test "$?" -eq 2
-  git -c user.name='JiejieBox release' -c user.email='actions@users.noreply.github.com' \
-    tag -a "$tag" -m "Release $tag" "$GITHUB_SHA"
+  if [ "$mode" = recovery ]; then
+    fail "recovery requires the existing tag $tag on origin; this entry never creates a tag"
+  fi
+  git -c user.name='JieJieBox release' -c user.email='actions@users.noreply.github.com' \
+    tag -a "$tag" -m "Release $tag" "$sha"
   git push origin "refs/tags/$tag"
 fi
 git fetch origin "refs/tags/$tag:refs/tags/$tag"
 actual="$(git rev-parse "$tag^{commit}")"
-if [ "$actual" != "$GITHUB_SHA" ]; then
-  echo "refusing to publish: remote tag $tag points at $actual, not the candidate $GITHUB_SHA" >&2
-  exit 1
-fi
+[ "$actual" = "$sha" ] || fail "remote tag $tag points at $actual, not the candidate $sha"
 
-# Find a draft as well as a public release. Only add absent assets to a draft.
-# Conflicting assets are never overwritten.
+# Find a draft as well as a public release. Only add absent assets to a draft; conflicting assets
+# are never overwritten and unexpected existing assets are never deleted.
 gh api --paginate --slurp "repos/$repo/releases?per_page=100" |
-  jq -e --arg tag "$tag" '[.[][] | select(.tag_name == $tag)]' > release-matches.json
-if [ "$(jq 'length' release-matches.json)" -gt 1 ]; then
-  echo "refusing to publish: more than one release already carries $tag; a duplicate cannot be resolved automatically" >&2
-  exit 1
-fi
-jq '.[0] // {}' release-matches.json > release.json
-if [ "$(jq -r '.id // empty' release.json)" = "" ]; then
-  gh release create "$tag" --verify-tag --draft --title "$tag" --notes-file .github/RELEASE_NOTES.md
+  jq -e --arg tag "$tag" '[.[][] | select(.tag_name == $tag)]' > "$tmpdir/release-matches.json"
+[ "$(jq 'length' "$tmpdir/release-matches.json")" -le 1 ] ||
+  fail "more than one release already carries $tag; a duplicate cannot be resolved automatically"
+jq '.[0] // {}' "$tmpdir/release-matches.json" > "$tmpdir/release.json"
+if [ "$(jq -r '.id // empty' "$tmpdir/release.json")" = "" ]; then
+  echo "creating draft release $tag"
+  gh release create "$tag" --verify-tag --draft --title "$tag" --notes-file "$notes_file"
   draft=true
 else
-  draft="$(jq -r '.draft' release.json)"
-  test "$(jq -r '.prerelease' release.json)" = false
+  draft="$(jq -r '.draft // false' "$tmpdir/release.json")"
+  case "$draft" in
+    true) echo "reusing existing draft release $tag" ;;
+    false) echo "release $tag already exists and is public; reading it back without writing" ;;
+    *) fail "existing release $tag has no boolean draft state" ;;
+  esac
 fi
-verify_assets() {
-  local allow_missing="$1" path name digest
-  local -a missing=()
-  gh release view "$tag" --json databaseId --jq '.databaseId' > release-id
-  gh api --paginate --slurp "repos/$repo/releases/$(cat release-id)/assets?per_page=100" |
-    jq '[.[][]]' > release-assets.json
+
+readback() {
+  local expect_draft="$1"
+  shift
+  "$evidence_gate" verify-public-release \
+    --repo "$repo" --tag "$tag" --version "$version" \
+    --dir upload --notes-file "$notes_file" --expect-draft "$expect_draft" \
+    --expected-assets-file "$expected_file" --tag-sha "$sha" "$@"
+}
+
+refresh_release() {
+  gh api "repos/$repo/releases/tags/$tag" > "$tmpdir/release-current.json"
+  jq -e 'type == "object"' "$tmpdir/release-current.json" >/dev/null
+}
+
+if [ "$draft" = true ]; then
+  # The draft, if resumed, may be missing assets but must otherwise pass: no extras, no digest
+  # conflict, title/body/state correct. This runs BEFORE the first upload of this invocation.
+  readback true --allow-missing
+  refresh_release
+  missing=()
   while IFS= read -r name; do
-    if ! grep -Fxq "upload/$name" <<<"$assets"; then
-      echo "refusing to publish: release $tag already carries $name, which this bundle does not produce" >&2
-      exit 1
+    [ -n "$name" ] || continue
+    if ! jq -e --arg n "$name" 'any(.assets[]?; .name == $n)' "$tmpdir/release-current.json" >/dev/null; then
+      missing+=("upload/$name")
     fi
-  done < <(jq -r '.[].name' release-assets.json)
-  while IFS= read -r path; do
-    name="${path##*/}"
-    digest="$(jq -r --arg name "$name" '.[] | select(.name == $name) | .digest // "missing-digest"' release-assets.json)"
-    if [ -z "$digest" ] && [ "$allow_missing" = true ]; then
-      missing+=("$path")
-    else
-      expected="sha256:$(sha256sum "$path" | cut -d ' ' -f 1)"
-      if [ "$digest" != "$expected" ]; then
-        echo "refusing to publish: existing asset $name has digest $digest, the staged bundle has $expected" >&2
-        exit 1
-      fi
-    fi
-  done <<<"$assets"
+  done < "$expected_file"
   if [ "${#missing[@]}" -gt 0 ]; then
+    echo "uploading ${#missing[@]} missing asset(s) to draft $tag:"
+    printf '  %s\n' "${missing[@]}"
     gh release upload "$tag" "${missing[@]}"
   fi
-}
-verify_assets "$draft"
-verify_assets false
-if [ "$draft" = true ]; then
+  # Complete asset set, digests and body are proved from the API once more before promotion.
+  readback true
+  # The draft is complete but not public yet. Re-read authorization and the latest attempt of every
+  # evidence gate now: a later same-SHA failure/cancellation since the start of this script revokes
+  # the earlier green and must block the irreversible promotion.
+  check_authority
   gh release edit "$tag" --draft=false --prerelease=false
 fi
-verify_assets false
-gh release view "$tag" --json isDraft,isPrerelease,url --jq 'select(.isDraft == false and .isPrerelease == false) | .url' > release-url
-test -s release-url
-echo "Published $tag at $GITHUB_SHA: $(cat release-url)" >> "$GITHUB_STEP_SUMMARY"
+
+# Public readback: non-draft, stable, title/body, full asset set and SHA256 digests, tag target.
+readback false
+gh api "repos/$repo/releases/tags/$tag" | jq -r '.html_url // empty' > release-url
+test -s release-url || fail "the public release $tag has no html_url"
+echo "Published $tag at $sha: $(cat release-url)" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"

@@ -15,6 +15,7 @@
 #   release-artifacts.sh verify     --dir DIR --sha SHA
 #   release-artifacts.sh flatten    --plan FILE --dir DIR --out DIR --tag TAG
 #   release-artifacts.sh publish-flag --dry-run VALUE
+#   release-artifacts.sh release-notes --version V [--changelog FILE] [--out FILE] [--check FILE]
 #
 # `plan` and `evidence` answer two different release questions and both must pass before
 # anything is published: `plan` selects the run that produced each product artifact, and
@@ -523,7 +524,13 @@ cmd_release_version() {
 # was judged is the run that is unpacked - the two steps cannot disagree.
 #
 # Plan columns: workflow_file, workflow_id, run_id, run_number, status,
-#               conclusion, head_sha, html_url
+#               conclusion, head_sha, html_url, payload_artifact_name,
+#               run_attempt, payload_artifact_id, payload_artifact_digest,
+#               evidence_artifact_name, evidence_artifact_id, evidence_artifact_digest
+#
+# Columns 10-15 were added by E10. The run attempt, immutable artifact ID and archive digest are
+# selected once by `plan` and re-checked by `download`, so a retry that turns the run into a new
+# attempt (or replaces/expires the artifact) cannot silently swap the bytes that were judged.
 
 
 # binding_android_fields <binding file>
@@ -546,6 +553,35 @@ p = b["producer"]
 print(p["run_id"], p.get("run_attempt", ""), p["commit"],
       p["artifacts"][0]["artifact"], p["artifacts"][1]["artifact"], p["manifest"]["artifact"])
 PY
+}
+
+# artifact_identity <repo> <run id> <artifact name> <workflow file>
+#
+# Prints `id<TAB>digest` for the one live artifact of that exact name in the run. A run can upload
+# several artifacts, so the name is matched exactly and an empty/ambiguous answer fails instead of
+# guessing. The ID and digest are written to the plan and re-read by `download`; a new attempt uses
+# new artifact IDs, which is how "the artifact the plan selected" stays the artifact downloaded.
+artifact_identity() {
+  local repo="$1" run="$2" name="$3" wf="$4" listing row total count
+  listing="$(gh api "repos/$repo/actions/runs/$run/artifacts?per_page=100")" || die \
+    "could not list artifacts of run $run ($wf); cannot pin the ID/digest of '$name'"
+  total="$(printf '%s' "$listing" | jq -r '.total_count // 0')"
+  count="$(printf '%s' "$listing" | jq -r '.artifacts | length')"
+  [ "$total" = "$count" ] || die \
+    "the artifact listing of run $run ($wf) is incomplete (total_count=$total, returned=$count); cannot pin '$name' reliably"
+  row="$(printf '%s' "$listing" | jq -r --arg name "$name" '
+      [.artifacts[]? | select(.name == $name and (.expired == false))] as $matches
+      | if ($matches | length) == 1 then ($matches[0] | [.id, (.digest // "")] | @tsv) else empty end
+    ')"
+  if [ -z "$row" ]; then
+    die "run $run ($wf) has no single live artifact named '$name'; cannot pin its immutable ID/digest. Re-run the producer and plan again."
+  fi
+  local id digest
+  IFS=$'\t' read -r id digest <<<"$row"
+  [[ "$id" =~ ^[1-9][0-9]*$ ]] || die "artifact '$name' of run $run has invalid ID '$id'"
+  [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || die \
+    "artifact '$name' of run $run has no SHA256 archive digest ('$digest'); cannot pin the bytes the plan selected"
+  printf '%s\t%s\n' "$id" "$digest"
 }
 
 cmd_plan() {
@@ -586,6 +622,7 @@ cmd_plan() {
     for wf in "${TARGET_WORKFLOWS[@]}"; do
       wfid="$(resolve_workflow_id "$repo" "$wf")"
       local expected_sha="$sha"
+      b_run=""; b_attempt=""; b_commit=""; b_main=""; b_legacy=""; b_records=""
       # Reset per iteration. `local` is function-scoped in bash, so the Android row's `b_main`
       # otherwise survives into the next target and re-points its payload artifact at the AAR.
       b_main=""
@@ -593,7 +630,6 @@ cmd_plan() {
         # The binding is the identity here, so the tag SHA is never queried for an Android run: a
         # tagged recovery has no Android run of its own, and asking for one is what made planning
         # stop before the binding was even read.
-        local b_run b_attempt b_commit b_main b_legacy b_records
         read -r b_run b_attempt b_commit b_main b_legacy b_records <<<"$(binding_android_fields "$binding")" || die \
           "plan: --binding was given but '$binding' is not a readable producer binding"
         [ -n "$b_run" ] || die "plan: the binding at '$binding' names no producer run"
@@ -667,7 +703,9 @@ $(for f in "${TARGET_WORKFLOWS[@]}"; do printf '        gh workflow run %s --rep
 
       # The ninth column is the EXACT name of the artifact holding this product's public
       # payload. `download` reads it back so selection is an identity rather than a search.
-      local row_sha="$expected_sha" artifact
+      # Columns 10-14 pin the attempt and the immutable artifact IDs/digests that `download`
+      # re-checks before fetching by name, so a re-run attempt cannot swap the judged bytes.
+      local row_sha="$expected_sha" artifact row_attempt
     artifact="$(payload_artifact "$wf" "$row_sha")"
     # A bound producer names its own payload artifact; deriving it from the commit happens to agree
     # only while the name is the default `android-core-arm64-<commit>`. A binding that used any other
@@ -675,10 +713,33 @@ $(for f in "${TARGET_WORKFLOWS[@]}"; do printf '        gh workflow run %s --rep
     if [ -n "${b_main:-}" ]; then
       artifact="$b_main"
     fi
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    if [ "$wf" = ".github/workflows/android-core-arm64.yml" ] && [ -n "$binding" ]; then
+      row_attempt="$b_attempt"
+    elif [ "$wf" = ".github/workflows/client-apple.yml" ] && [ -n "$apple_run_id" ]; then
+      row_attempt="$apple_run_attempt"
+    else
+      row_attempt="$(gh api "repos/$repo/actions/runs/$rid" --jq '.run_attempt // 1')" || die \
+        "could not read the attempt of selected run $rid ($wf)"
+    fi
+    [[ "$row_attempt" =~ ^[1-9][0-9]*$ ]] || die "the selected run $rid ($wf) has no valid attempt '$row_attempt'"
+    local payload_meta payload_id payload_digest
+    payload_meta="$(artifact_identity "$repo" "$rid" "$artifact" "$wf")" || exit 1
+    IFS=$'\t' read -r payload_id payload_digest <<<"$payload_meta"
+    local evidence_name ev_name="-" ev_id="-" ev_digest="-"
+    evidence_name="$(evidence_artifact "$wf" "$row_sha")"
+    if [ "$wf" = ".github/workflows/android-core-arm64.yml" ] && [ -n "$binding" ]; then
+      evidence_name="$b_records"
+    fi
+    if [ -n "$evidence_name" ]; then
+      ev_name="$evidence_name"
+      local evidence_meta
+      evidence_meta="$(artifact_identity "$repo" "$rid" "$evidence_name" "$wf")" || exit 1
+      IFS=$'\t' read -r ev_id ev_digest <<<"$evidence_meta"
+    fi
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
         "$wf" "$wfid" "$rid" "$rnum" "$status" "$conclusion" "$row_sha" "$url" \
-        "$artifact" >> "$out"
-      note "  $wf: selected run $rid (#$rnum) $conclusion  payload artifact $artifact  $url"
+        "$artifact" "$row_attempt" "$payload_id" "$payload_digest" "$ev_name" "$ev_id" "$ev_digest" >> "$out"
+      note "  $wf: selected run $rid (#$rnum) attempt $row_attempt $conclusion  payload artifact $artifact (id $payload_id)  $url"
     done
 
     [ "$pending" -eq 0 ] && break
@@ -1558,6 +1619,26 @@ PY
 # download
 # ---------------------------------------------------------------------------
 
+# verify_planned_artifact <repo> <run> <attempt> <name> <id> <digest> <workflow>
+#
+# Re-reads the run attempt and the live artifact metadata the plan pinned. A new attempt, an
+# expired artifact or a different ID/digest means the bytes currently offered are not the bytes
+# the plan selected, so download refuses instead of fetching a same-named replacement.
+verify_planned_artifact() {
+  local repo="$1" run="$2" attempt="$3" name="$4" want_id="$5" want_digest="$6" wf="$7"
+  local current meta live_id live_digest
+  current="$(gh api "repos/$repo/actions/runs/$run" --jq '.run_attempt // 1')" || die \
+    "could not re-read the attempt of planned run $run ($wf)"
+  if [ "$current" != "$attempt" ]; then
+    die "run $run ($wf) is now at attempt $current, but the plan pinned attempt $attempt. A re-run is a different artifact set; re-run plan instead of silently taking the newer attempt."
+  fi
+  meta="$(artifact_identity "$repo" "$run" "$name" "$wf")" || exit 1
+  IFS=$'\t' read -r live_id live_digest <<<"$meta"
+  if [ "$live_id" != "$want_id" ] || [ "$live_digest" != "$want_digest" ]; then
+    die "artifact '$name' of run $run ($wf) is no longer the artifact the plan selected: planned id=$want_id digest=$want_digest, live id=$live_id digest=$live_digest. Refusing to download different bytes; re-run plan."
+  fi
+}
+
 cmd_download() {
   local repo="" plan="" dir="" evidence_dir="" binding=""
   while [ "$#" -gt 0 ]; do
@@ -1590,6 +1671,7 @@ cmd_download() {
 
   local rows=0
   local wf wfid rid rnum status conclusion sha url artifact evidence dest subdirs files row
+  local row_attempt payload_id payload_digest ev_id ev_digest
   local bound_run="" bound_attempt="" bound_commit="" bound_main="" bound_legacy="" bound_records=""
   while IFS= read -r row; do
     [ -n "$row" ] || continue
@@ -1597,27 +1679,35 @@ cmd_download() {
     # would mean downloading a run that was never verified. awk counts an empty
     # field where `read` would silently consume it.
     #
-    # Nine fields: the first eight are the run identity, the ninth is the payload artifact name.
-    # A plan written before the ninth column existed is refused rather than guessed at, because
-    # a plan is an input like any other and "the field is missing so I will search instead" is
-    # how a release ends up publishing bytes it never identified.
-    [ "$(printf '%s' "$row" | awk -F'\t' '{print NF}')" -eq 9 ] || die \
-      "the release plan has a malformed row (expected 9 fields: run identity plus the payload
-      artifact name). Re-run 'plan' with this version of the gate:
+    # Fifteen fields: the first eight are the run identity, the ninth is the payload artifact
+    # name, then the pinned attempt/ID/digest for the payload and the name/ID/digest of the
+    # producer's separated evidence artifact ("-" when there is none). A plan written before
+    # these columns existed is refused rather than guessed at, because a plan is an input like
+    # any other and "the field is missing so I will search instead" is how a release ends up
+    # publishing bytes it never identified.
+    [ "$(printf '%s' "$row" | awk -F'\t' '{print NF}')" -eq 15 ] || die \
+      "the release plan has a malformed row (expected 15 fields: run identity, payload artifact,
+      and its pinned attempt/ID/digest plus the evidence artifact name/ID/digest). Re-run 'plan'
+      with this version of the gate:
       $row"
-    IFS=$'\t' read -r wf wfid rid rnum status conclusion sha url artifact <<<"$row"
-    # The android row is re-pointed at the frozen producer when a binding is supplied.
+    IFS=$'\t' read -r wf wfid rid rnum status conclusion sha url artifact row_attempt payload_id payload_digest evidence ev_id ev_digest <<<"$row"
+    [ -n "$artifact" ] || die "the release plan names no payload artifact for $wf. Refusing to guess which artifact to publish."
+    [ "$evidence" != "-" ] || evidence=""
+    # The android row was already selected from the frozen producer by `plan`. The binding is
+    # re-read here only to prove it has not changed since the plan; the pinned plan row, not a
+    # fresh lookup, is what download consumes.
     if [ -n "$binding" ] && [ "$wf" = ".github/workflows/android-core-arm64.yml" ]; then
-      bound_run=""; bound_commit=""; bound_main=""; bound_legacy=""; bound_records=""
+      bound_run=""; bound_attempt=""; bound_commit=""; bound_main=""; bound_legacy=""; bound_records=""
       read -r bound_run bound_attempt bound_commit bound_main bound_legacy bound_records <<<"$(binding_android_fields "$binding")" || die \
         "download: --binding was given but '$binding' is not a readable producer binding"
       [ -n "$bound_run" ] || die "the binding at $binding names no producer run; it is not the file this gate reads"
-      note "android: the binding pins producer run $bound_run at $bound_commit; downloading that instead of run $rid"
-      rid="$bound_run"
-      artifact="$bound_main"
-      sha="$bound_commit"
+      if [ "$bound_run" != "$rid" ] || [ "$bound_attempt" != "$row_attempt" ] || [ "$bound_commit" != "$sha" ] \
+         || [ "$bound_main" != "$artifact" ] || [ "$bound_records" != "$evidence" ]; then
+        die "the Android producer binding changed after this plan was made (plan run $rid attempt $row_attempt commit $sha actual '$artifact' records '$evidence'; binding run $bound_run attempt $bound_attempt commit $bound_commit actual '$bound_main' records '$bound_records'). Re-run plan against the current binding."
+      fi
+      note "android: the binding still pins producer run $bound_run attempt $bound_attempt at $bound_commit"
     fi
-    [ -n "$artifact" ] || die "the release plan names no payload artifact for $wf. Refusing to guess which artifact to publish."
+    verify_planned_artifact "$repo" "$rid" "$row_attempt" "$artifact" "$payload_id" "$payload_digest" "$wf"
     binary="$(target_field "$wf" binary)"
     # One directory per product, named for the binary it must contain, so a
     # second run of the other workflow can never overwrite this one.
@@ -1658,6 +1748,9 @@ cmd_download() {
       die "gh run download failed for run $rid ($wf), artifact '$artifact'. $binary is NOT verified; refusing to continue.
       If the run predates the artifact naming this contract expects, re-dispatch that workflow."
     fi
+    # Close the plan -> download window: a rerun that started while the ZIP was being fetched
+    # must not land as the judged payload under a name the contract still accepts.
+    verify_planned_artifact "$repo" "$rid" "$row_attempt" "$artifact" "$payload_id" "$payload_digest" "$wf"
     files="$(find "$scratch" -type f | wc -l | tr -d ' ')"
     [ "$files" -gt 0 ] || {
       rm -rf "$scratch"
@@ -1671,15 +1764,11 @@ cmd_download() {
     rm -rf "$dest/$artifact"
     mv "$scratch" "$dest/$artifact"
 
-    # The producer's separated evidence, when it declares one. It goes to its own tree and is
-    # NOT part of the payload staging, so no later step can publish it by accident.
-    evidence="$(evidence_artifact "$wf" "$sha")"
-    # A bound producer names its own records artifact; deriving it from the SHA is what split the
-    # identity when a binding used a different artifact name.
-    if [ -n "$binding" ] && [ "$wf" = ".github/workflows/android-core-arm64.yml" ]; then
-      evidence="$bound_records"
-    fi
+    # The producer's separated evidence, when the plan pinned one. It goes to its own tree and
+    # is NOT part of the payload staging, so no later step can publish it by accident.
     if [ -n "$evidence" ]; then
+      [ "$ev_id" != "-" ] || die "the plan does not pin the evidence artifact '$evidence' for $wf; re-run plan"
+      verify_planned_artifact "$repo" "$rid" "$row_attempt" "$evidence" "$ev_id" "$ev_digest" "$wf"
       [ -n "$evidence_dir" ] || die \
         "$wf separates its payload from its evidence (artifact '$evidence'), but download was not given --evidence-dir. Refusing to silently drop the evidence."
       note "downloading run $rid ($wf) evidence '$evidence' -> $evidence_dir"
@@ -1691,8 +1780,11 @@ cmd_download() {
         rm -rf "$scratch"
         die "gh run download failed for run $rid ($wf), evidence artifact '$evidence'. The payload is verified but its build records are not; refusing to continue."
       fi
+      verify_planned_artifact "$repo" "$rid" "$row_attempt" "$evidence" "$ev_id" "$ev_digest" "$wf"
       rm -rf "$evidence_dir/$evidence"
       mv "$scratch" "$evidence_dir/$evidence"
+    elif [ "$ev_id" != "-" ]; then
+      die "the plan pins an evidence artifact for $wf, but the release contract declares none; re-run plan"
     fi
 
     rows=$((rows + 1))
@@ -3021,6 +3113,38 @@ cmd_publish_flag() {
 }
 
 # ---------------------------------------------------------------------------
+# release-notes
+# ---------------------------------------------------------------------------
+#
+# The GitHub Release body for vVERSION is the vVERSION section of the candidate CHANGELOG,
+# without its heading line. That section is part of the reviewed candidate tree, so normal
+# releases and tagged recovery derive the same text from the same commit. A missing,
+# duplicated, blank or whitespace-only section is refused BEFORE any tag, draft or upload
+# write. The publisher creates the draft with this text and reads the API body back against
+# it both on the draft and after promotion.
+#
+# This command is a thin delegation so that every caller (the publisher, release.yml's
+# preview step, tests) uses the one extractor in release-notes.py.
+cmd_release_notes() {
+  local version="" changelog="CHANGELOG.md" out="" check=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --version) version="${2:-}"; shift 2 ;;
+      --changelog) changelog="${2:-}"; shift 2 ;;
+      --out) out="${2:-}"; shift 2 ;;
+      --check) check="${2:-}"; shift 2 ;;
+      *) die "release-notes: unknown argument '$1'" ;;
+    esac
+  done
+  [ -n "$version" ] || die "release-notes: --version is required"
+  [ -n "$changelog" ] || die "release-notes: --changelog must not be empty"
+  local -a args=(--changelog "$changelog" --version "$version")
+  [ -z "$out" ] || args+=(--out "$out")
+  [ -z "$check" ] || args+=(--check "$check")
+  python3 "$script_dir/release-notes.py" "${args[@]}"
+}
+
+# ---------------------------------------------------------------------------
 # check-upload
 # ---------------------------------------------------------------------------
 #
@@ -3217,40 +3341,148 @@ $(printf '      %s\n' "${missing[@]}")
 }
 
 # verify-public-release --repo <owner/name> --tag <tag> --version <version>
+#   [--dir <upload dir>] [--notes-file <reviewed notes>] [--expect-draft true|false]
+#   [--allow-missing] [--expected-assets-file <file>] [--tag-sha <40-hex>] [--title <title>]
 #
-# Reads the PUBLISHED release back from the API and compares its asset names against the contract,
-# BY NAME. Compares by name rather than by count on purpose: v0.1.8 had the right count for the
-# wrong list, and a count-only check cannot tell the difference.
+# Reads one release back from the API and proves the whole publication contract, not only the
+# names: tag, title, draft/prerelease state, body against the reviewed notes, the exact asset
+# set and, when --dir is given, every asset's API SHA256 digest/size against the local staged
+# file. Both the draft (before promotion) and the public release (after promotion) go through
+# this one check. The publisher and a tagged recovery call the same command.
+#
+# `--allow-missing` exists only for the pre-upload read of an unfinished draft: extras and
+# digest conflicts are still fatal, and a missing asset on a PUBLIC release is always fatal.
 cmd_verify_public_release() {
-  local repo="" tag="" version=""
+  local repo="" tag="" version="" dir="" notes_file="" expect_draft="false" allow_missing="false"
+  local expected_file="" tag_sha="" title=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --repo) repo="${2:-}"; shift 2 ;;
       --tag) tag="${2:-}"; shift 2 ;;
       --version) version="${2:-}"; shift 2 ;;
+      --dir) dir="${2:-}"; shift 2 ;;
+      --notes-file) notes_file="${2:-}"; shift 2 ;;
+      --expect-draft) expect_draft="${2:-}"; shift 2 ;;
+      --allow-missing) allow_missing="true"; shift ;;
+      --expected-assets-file) expected_file="${2:-}"; shift 2 ;;
+      --tag-sha) tag_sha="${2:-}"; shift 2 ;;
+      --title) title="${2:-}"; shift 2 ;;
       *) die "verify-public-release: unknown argument '$1'" ;;
     esac
   done
   [ -n "$repo" ] || die "verify-public-release: --repo is required"
   [ -n "$tag" ] || die "verify-public-release: --tag is required"
   [ -n "$version" ] || die "verify-public-release: --version is required"
-
-  local want found
-  want="$(public_asset_names "$tag" "$version" | sort)"
-  found="$(gh release view "$tag" --repo "$repo" --json assets --jq '.assets[].name' | sort)" || die \
-    "verify-public-release: could not read the published release $tag from $repo."
-
-  if [ "$found" != "$want" ]; then
-    local missing extra
-    missing="$(comm -23 <(printf '%s\n' "$want") <(printf '%s\n' "$found"))"
-    extra="$(comm -13 <(printf '%s\n' "$want") <(printf '%s\n' "$found"))"
-    die "the PUBLISHED release $tag does not carry the public asset contract.
-      missing:
-$(printf '      %s\n' ${missing:-<none>})
-      unexpected:
-$(printf '      %s\n' ${extra:-<none>})"
+  case "$expect_draft" in true|false) ;; *) die "verify-public-release: --expect-draft must be true or false" ;; esac
+  if [ -n "$tag_sha" ] && [[ ! "$tag_sha" =~ ^[0-9a-f]{40}$ ]]; then
+    die "verify-public-release: --tag-sha must be a full lowercase commit id"
   fi
-  note "PASS: the published release carries exactly the $(printf '%s\n' "$want" | grep -c .) contract assets"
+  [ -n "$title" ] || title="$tag"
+
+  local release_json
+  release_json="$(gh api "repos/$repo/releases/tags/$tag")" || die \
+    "verify-public-release: could not read the release $tag from $repo."
+  printf '%s' "$release_json" | jq -e 'type == "object"' >/dev/null 2>&1 || die \
+    "verify-public-release: the API answer for $tag is not a release object"
+
+  local actual_tag actual_draft actual_pre actual_title actual_body
+  actual_tag="$(printf '%s' "$release_json" | jq -r '.tag_name // ""')"
+  [ "$actual_tag" = "$tag" ] || die "the release read back names tag '$actual_tag', expected '$tag'"
+  actual_draft="$(printf '%s' "$release_json" | jq -r 'if .draft == true then "true" elif .draft == false then "false" else "missing" end')"
+  [ "$actual_draft" = "$expect_draft" ] || die \
+    "the release $tag is draft=$actual_draft, expected draft=$expect_draft"
+  actual_pre="$(printf '%s' "$release_json" | jq -r 'if .prerelease == true then "true" elif .prerelease == false then "false" else "missing" end')"
+  [ "$actual_pre" = "false" ] || die "the release $tag is prerelease=$actual_pre; a stable release must be non-prerelease"
+  actual_title="$(printf '%s' "$release_json" | jq -r '.name // ""')"
+  [ "$actual_title" = "$title" ] || die "the release $tag has title '$actual_title', expected '$title'"
+
+  actual_body="$(printf '%s' "$release_json" | jq -r '.body // ""')"
+  local actual_norm expected_norm
+  actual_norm="$(printf '%s' "$actual_body" | python3 -c 'import sys; print(sys.stdin.read().replace("\r\n","\n").replace("\r","\n").strip())')"
+  [ -n "$actual_norm" ] || die "the release $tag body is empty; an empty release body is not publishable"
+  if [ -n "$notes_file" ]; then
+    [ -f "$notes_file" ] || die "verify-public-release: the expected notes file '$notes_file' does not exist"
+    expected_norm="$(python3 - "$notes_file" <<'PY'
+import pathlib, sys
+text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+print(text.replace("\r\n", "\n").replace("\r", "\n").strip())
+PY
+)"
+    [ -n "$expected_norm" ] || die "verify-public-release: the expected notes file '$notes_file' is empty"
+    [ "$actual_norm" = "$expected_norm" ] || die \
+      "the release $tag body does not match the reviewed release notes (expected $(printf '%s' "$expected_norm" | wc -c | tr -d ' ') bytes, API body $(printf '%s' "$actual_norm" | wc -c | tr -d ' ') bytes)"
+  fi
+
+  local expected_names found_names names
+  if [ -n "$expected_file" ]; then
+    [ -s "$expected_file" ] || die "verify-public-release: the expected-assets file '$expected_file' is empty"
+    expected_names="$(sed -e 's/\r$//' -e '/^[[:space:]]*$/d' "$expected_file" | sort -u)"
+  else
+    expected_names="$(public_asset_names "$tag" "$version" | sort -u)"
+  fi
+  [ -n "$expected_names" ] || die "the public asset contract for $tag is empty"
+  if [ "$(printf '%s' "$release_json" | jq -r '.assets | length')" -eq 0 ]; then
+    names=""
+  else
+    names="$(printf '%s' "$release_json" | jq -r '.assets[].name' | sort)"
+  fi
+  local dups
+  dups="$(printf '%s\n' "$names" | sed '/^$/d' | uniq -d)"
+  [ -z "$dups" ] || die "the release $tag carries duplicate asset name(s):
+$(printf '      %s\n' $dups)"
+  found_names="$(printf '%s\n' "$names" | sed '/^$/d' | sort -u)"
+
+  local missing extra
+  missing="$(comm -23 <(printf '%s\n' "$expected_names") <(printf '%s\n' "$found_names"))"
+  extra="$(comm -13 <(printf '%s\n' "$expected_names") <(printf '%s\n' "$found_names"))"
+  [ -z "$extra" ] || die "the release $tag carries asset(s) the public contract does not produce:
+$(printf '      %s\n' $extra)"
+  if [ -n "$missing" ]; then
+    if [ "$allow_missing" != true ]; then
+      die "the $([ "$expect_draft" = true ] && echo draft || echo PUBLISHED) release $tag is missing asset(s) the contract requires:
+$(printf '      %s\n' $missing)"
+    fi
+    [ "$expect_draft" = true ] || die "--allow-missing is only valid for the pre-upload read of a draft"
+    note "the draft $tag is missing $(printf '%s\n' "$missing" | grep -c .) contract asset(s); upload may add them"
+  fi
+
+  if [ -n "$dir" ]; then
+    local name file local_sha api_digest api_size local_size
+    while IFS= read -r name; do
+      [ -n "$name" ] || continue
+      printf '%s\n' "$found_names" | grep -Fxq -- "$name" || continue
+      file="$dir/$name"
+      [ -f "$file" ] || die "verify-public-release: the staged directory '$dir' has no file for released asset $name"
+      local_sha="$(sha256sum "$file" | awk '{print $1}')"
+      api_digest="$(printf '%s' "$release_json" | jq -r --arg n "$name" '.assets[] | select(.name == $n) | .digest // ""')"
+      [ -n "$api_digest" ] || die "the released asset $name has no API SHA256 digest; the published bytes cannot be verified"
+      [ "$api_digest" = "sha256:$local_sha" ] || die \
+        "the released asset $name has digest $api_digest, the staged file has sha256:$local_sha"
+      api_size="$(printf '%s' "$release_json" | jq -r --arg n "$name" '.assets[] | select(.name == $n) | .size // empty')"
+      local_size="$(wc -c < "$file" | tr -d ' ')"
+      if [ -n "$api_size" ] && [ "$api_size" != "$local_size" ]; then
+        die "the released asset $name has size $api_size, the staged file is $local_size bytes"
+      fi
+    done <<< "$expected_names"
+  fi
+
+  if [ -n "$tag_sha" ]; then
+    local ref_json obj_type obj_sha peeled
+    ref_json="$(gh api "repos/$repo/git/ref/tags/$tag")" || die \
+      "verify-public-release: could not read the tag ref for $tag"
+    obj_type="$(printf '%s' "$ref_json" | jq -r '.object.type // ""')"
+    obj_sha="$(printf '%s' "$ref_json" | jq -r '.object.sha // ""')"
+    case "$obj_type" in
+      commit) peeled="$obj_sha" ;;
+      tag) peeled="$(gh api "repos/$repo/git/tags/$obj_sha" --jq '.object.sha')" || die \
+        "verify-public-release: could not dereference annotated tag $tag" ;;
+      *) die "the ref for $tag has unexpected object type '$obj_type'" ;;
+    esac
+    [ "$peeled" = "$tag_sha" ] || die \
+      "the tag $tag resolves to commit $peeled, expected the candidate $tag_sha"
+  fi
+
+  note "PASS: the $([ "$expect_draft" = true ] && echo draft || echo published) release $tag has the expected title, state, body, $(printf '%s\n' "$expected_names" | grep -c .) contract assets and SHA256 digests$([ -n "$tag_sha" ] && echo ", and its tag resolves to $tag_sha")"
 }
 
 cmd_check_upload() {
@@ -3430,7 +3662,7 @@ cmd_stage_candidate() {
 }
 
 main() {
-  [ "$#" -gt 0 ] || die "usage: release-artifacts.sh <check-tag|release-version|plan|evidence|evidence-state|pin-evidence|download|desktop|macos-dmg|verify|flatten|check-upload|publish-flag|expected-assets|self-sign-asset-name|publish-args|verify-public-release> [args]"
+  [ "$#" -gt 0 ] || die "usage: release-artifacts.sh <check-tag|release-version|plan|evidence|evidence-state|pin-evidence|download|desktop|macos-dmg|verify|flatten|check-upload|publish-flag|release-notes|expected-assets|self-sign-asset-name|publish-args|verify-public-release> [args]"
   local sub="$1"
   shift
   case "$sub" in
@@ -3448,6 +3680,7 @@ main() {
     flatten) cmd_flatten "$@" ;;
     check-upload) cmd_check_upload "$@" ;;
     publish-flag) cmd_publish_flag "$@" ;;
+    release-notes) cmd_release_notes "$@" ;;
     expected-assets) cmd_expected_assets "$@" ;;
     self-sign-asset-name)
       [ "$#" -eq 2 ] && [ "$1" = "--version" ] || die "self-sign-asset-name: --version is required"

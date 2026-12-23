@@ -98,7 +98,13 @@ rest = [a for a in args[1:] if a not in ("--paginate", "--jq")]
 rest = [a for i, a in enumerate(rest) if not (i > 0 and rest[i - 1] == "--jq")]
 path = rest[0]
 
-ROW = "%s\t%s\tcompleted\tsuccess\t2026-12-07T00:00:00Z\t%s\t%s\t%s"
+# E09 made every run-row consumer read the chronologically latest attempt, so the workflow runs
+# list returns the same 11-field shape as the real API:
+# id, run_number, run_attempt, status, conclusion, created_at, run_started_at, updated_at, html_url,
+# head_sha, workflow_id. The previous 8-field row made `newest_run` reject every plan at baseline.
+# The single-run detail path keeps the 8-field shape the pinned/bound branches select with `--jq`.
+ROW = "%s\t%s\t%s\tcompleted\tsuccess\t2026-12-07T00:00:00Z\t2026-12-07T00:00:00Z\t2026-12-07T00:00:00Z\t%s\t%s\t%s"
+ROW8 = "%s\t%s\tcompleted\tsuccess\t2026-12-07T00:00:00Z\t%s\t%s\t%s"
 
 if "/actions/workflows/" in path:
     tail = path.split("/actions/workflows/", 1)[1]
@@ -108,7 +114,7 @@ if "/actions/workflows/" in path:
         # AAR, so an Android run at the tag SHA is exactly what does not exist.
         if wfid == scenario["android_wfid"]:
             emit("")
-        row = ROW % (scenario["runs"][wfid]["id"], scenario["runs"][wfid]["number"],
+        row = ROW % (scenario["runs"][wfid]["id"], scenario["runs"][wfid]["number"], 1,
                      "https://example.invalid/%s" % wfid, tag_sha, wfid)
         emit(row + "\n")
     if "/runs?" in tail:
@@ -121,14 +127,56 @@ if "/actions/workflows/" in path:
     sys.exit(96)
 
 if "/actions/runs/" in path:
-    rid = path.rsplit("/actions/runs/", 1)[1]
+    rest = path.rsplit("/actions/runs/", 1)[1]
+    # E10: plan pins each artifact's immutable ID/digest by listing the selected run's artifacts.
+    # Answer the metadata for every run the plan selected (not only the bound Android producer),
+    # with deterministic values that stay equal between plan and download.
+    if "/artifacts" in rest:
+        import hashlib
+        rid = rest.split("/", 1)[0]
+        wfid = None
+        for candidate_wfid, run in scenario["runs"].items():
+            if str(run["id"]) == rid:
+                wfid = candidate_wfid
+        if wfid is None and rid == producer_run:
+            wfid = scenario["android_wfid"]
+        if wfid is None:
+            print("mock-gh: no workflow for run %r" % rid, file=sys.stderr)
+            sys.exit(95)
+        wf_file = next((f for f, i in scenario["workflow_ids"].items() if i == wfid), None)
+        names = []
+        if wf_file == "android-core-arm64.yml":
+            main = "android-core-arm64-" + producer_commit
+            names = [main, main + "-records"]
+        elif wf_file == "server-linux-amd64.yml":
+            names = ["linux-amd64-" + tag_sha]
+        elif wf_file == "client-macos.yml":
+            names = ["macos-arm64-" + tag_sha]
+        elif wf_file == "windows-core-amd64.yml":
+            names = ["windows-core-amd64-" + tag_sha]
+        elif wf_file == "client-apple.yml":
+            names = ["jiejiebox-libbox-" + tag_sha]
+        if not names:
+            print("mock-gh: unknown target workflow %r" % wf_file, file=sys.stderr)
+            sys.exit(95)
+        artifacts = [{"name": name, "expired": False,
+                      "id": 7000000 + int(rid) * 10 + index,
+                      "digest": "sha256:" + hashlib.sha256(("%s:%s" % (rid, name)).encode()).hexdigest()}
+                     for index, name in enumerate(names)]
+        emit(json.dumps({"total_count": len(artifacts), "artifacts": artifacts}))
+    rid = rest
     # The gate asks twice about the same run: once for the row, once for `.run_attempt`. Answering
     # the second with the row is what made plan compare a workflow id against the binding's attempt.
     if "run_attempt" in " ".join(args):
-        emit("%d\n" % scenario["producer_attempt"])
+        if rid == producer_run:
+            emit("%d\n" % scenario["producer_attempt"])
+        if any(str(run["id"]) == rid for run in scenario["runs"].values()):
+            emit("1\n")
+        print("mock-gh: unknown run %r" % rid, file=sys.stderr)
+        sys.exit(95)
     if rid == producer_run:
-        emit(ROW % (rid, scenario["producer_number"], scenario["producer_url"],
-                    producer_commit, scenario["android_wfid"]) + "\n")
+        emit(ROW8 % (rid, scenario["producer_number"], scenario["producer_url"],
+                     producer_commit, scenario["android_wfid"]) + "\n")
     print("mock-gh: unknown run %r" % rid, file=sys.stderr)
     sys.exit(95)
 

@@ -49,27 +49,32 @@ die() {
 }
 
 ref_for() { printf 'refs/tags/release-approval/v%s' "$1"; }
+recovery_ref_for() { printf 'refs/tags/release-recovery-approval/v%s' "$1"; }
 
-# read_record <version> <remote> prints the tag message of the approval tag, after proving that the
+# read_record_ref <ref> <local-ref> <remote> <label> prints the tag message after proving that the
 # remote ref exists and that it is an annotated tag object rather than a bare commit pointer.
-read_record() {
-	local version="$1" remote="$2" ref sha kind
-	ref="$(ref_for "$version")"
+read_record_ref() {
+	local ref="$1" local_ref="$2" remote="$3" label="$4" sha kind
 	if ! sha="$(git ls-remote --exit-code --refs "$remote" "$ref" | awk 'NR == 1 { print $1 }')"; then
-		die "no approval record: $remote has no $ref (a release needs an approved candidate)"
+		die "no $label: $remote has no $ref (a release needs an approved candidate)"
 	fi
 	if [ -z "$sha" ]; then
-		die "no approval record: $remote has no $ref (a release needs an approved candidate)"
+		die "no $label: $remote has no $ref (a release needs an approved candidate)"
 	fi
 	# Fetch into a private namespace: the record must be readable without moving the tag the release
 	# is about to check against, and a fetch failure must not be mistaken for an absent record.
-	git fetch --quiet --no-tags "$remote" "+$ref:refs/approval/$version" ||
-		die "the approval tag $ref exists on $remote but could not be fetched; refusing to guess its content"
-	kind="$(git cat-file -t "refs/approval/$version")"
+	git fetch --quiet --no-tags "$remote" "+$ref:$local_ref" ||
+		die "the $label $ref exists on $remote but could not be fetched; refusing to guess its content"
+	kind="$(git cat-file -t "$local_ref")"
 	if [ "$kind" != "tag" ]; then
 		die "$ref is a $kind, not an annotated approval record (a hand-pushed pointer is not an approval)"
 	fi
-	git cat-file -p "refs/approval/$version" | awk 'seen { print } !seen && /^$/ { seen = 1 }'
+	git cat-file -p "$local_ref" | awk 'seen { print } !seen && /^$/ { seen = 1 }'
+}
+
+# read_record <version> <remote>
+read_record() {
+	read_record_ref "$(ref_for "$1")" "refs/approval/$1" "$2" "approval record"
 }
 
 # lock_blob <candidate> prints the git blob id of the frozen release lock at that commit. Binding the
@@ -85,8 +90,25 @@ lock_blob() {
 	printf '%s' "$blob"
 }
 
-check() {
-	local candidate="$1" version="$2" workflow="$3" lock="$4" remote="$5"
+check_candidate_id() {
+	local candidate="$1"
+	case "$candidate" in
+		*[!0-9a-f]* | "") die "candidate '$candidate' is not a full lowercase commit id" ;;
+	esac
+	if [ "${#candidate}" -ne 40 ]; then
+		die "candidate '$candidate' is not a full 40-character commit id"
+	fi
+	git cat-file -e "$candidate^{commit}" 2>/dev/null ||
+		die "candidate $candidate is not present in this clone, so its lock cannot be read"
+}
+
+# validate_record <record text> <candidate> <version> <workflow> <lock> [required evidence...]
+#
+# The candidate-record integrity checks shared by check and check-recovery. It says nothing about
+# which ref the record came from; the callers differ exactly there and in the extra bindings a
+# recovery authorisation must carry.
+validate_record() {
+	local record="$1" candidate="$2" version="$3" workflow="$4" lock="$5"
 	shift 5
 	local -a required=("$@")
 	if [ "${#required[@]}" -eq 0 ]; then
@@ -97,23 +119,15 @@ check() {
 	fi
 	local required_json
 	required_json="$(printf '%s\n' "${required[@]}" | jq -R . | jq -sc .)"
-	case "$candidate" in
-		*[!0-9a-f]* | "") die "candidate '$candidate' is not a full lowercase commit id" ;;
-	esac
-	if [ "${#candidate}" -ne 40 ]; then
-		die "candidate '$candidate' is not a full 40-character commit id"
-	fi
-	git cat-file -e "$candidate^{commit}" 2>/dev/null ||
-		die "candidate $candidate is not present in this clone, so its lock cannot be read"
+	check_candidate_id "$candidate"
 
-	local record blob verdict
-	record="$(read_record "$version" "$remote")"
 	if [ -z "$record" ]; then
 		die "the approval record for v$version is empty"
 	fi
 	printf '%s\n' "$record" | jq -e . >/dev/null 2>&1 ||
 		die "the approval record for v$version is not valid JSON"
 
+	local blob verdict
 	verdict="$(printf '%s\n' "$record" | jq -r '.verdict // ""')"
 	case "$verdict" in
 		pass) ;;
@@ -199,12 +213,59 @@ check() {
 		die "the approval record carries no client plan; the version and the three client surfaces must be listed before a release"
 	fi
 
+}
+
+print_summary() {
+	local record="$1" candidate="$2" version="$3" lock="$4"
+	local blob reviewer source
+	blob="$(lock_blob "$candidate" "$lock")"
+	reviewer="$(printf '%s\n' "$record" | jq -r '.reviewer // ""')"
+	source="$(printf '%s\n' "$record" | jq -r '.review_source // ""')"
 	printf 'release approval: PASS for v%s at %s\n' "$version" "$candidate"
 	printf '  reviewer     : %s\n' "$reviewer"
 	printf '  review source: %s\n' "$source"
 	printf '  lock blob    : %s\n' "$blob"
 	printf '  workflows    : %s\n' "$(printf '%s\n' "$record" | jq -r '(.workflows // []) | join(", ")')"
 	printf '  client plan  : %s\n' "$(printf '%s\n' "$record" | jq -c '.client_plan')"
+}
+
+check() {
+	local candidate="$1" version="$2" workflow="$3" lock="$4" remote="$5"
+	shift 5
+	local record
+	record="$(read_record "$version" "$remote")"
+	validate_record "$record" "$candidate" "$version" "$workflow" "$lock" "$@"
+	print_summary "$record" "$candidate" "$version" "$lock"
+}
+
+# check-recovery <candidate> <version> <tag> <bundle-sha256> <lock> <remote>
+#
+# A tagged recovery never consumes a candidate approval, because those records cover
+# kernel-release.yml only and were written before the tag existed. It needs its own record under
+# refs/tags/release-recovery-approval/v<version>, written by the same release-approval Environment,
+# and bound to the tag, its peeled commit and the exact staged bundle digest. Historical approval
+# tags are neither read as recovery authorisations nor rewritten.
+check_recovery() {
+	local candidate="$1" version="$2" tag="$3" bundle="$4" lock="$5" remote="$6"
+	[ -n "$tag" ] || die "--tag is required for check-recovery"
+	[ "$tag" = "v$version" ] || die "the recovery tag '$tag' does not name version '$version'"
+	[[ "$bundle" =~ ^[0-9a-f]{64}$ ]] || die "the recovery bundle digest '$bundle' is not a sha256 hex digest"
+	check_candidate_id "$candidate"
+	local record
+	record="$(read_record_ref "$(recovery_ref_for "$version")" "refs/recovery-approval/$version" "$remote" "recovery approval record")"
+	validate_record "$record" "$candidate" "$version" "release.yml" "$lock" \
+		verify.yml release-contract-verify.yml native-macos.yml
+	if ! printf '%s\n' "$record" | jq -e --arg tag "$tag" --arg sha "$candidate" --arg bundle "$bundle" '
+		(.kind // "") == "recovery"
+		and (.tag // "") == $tag
+		and (.tag_sha // "") == $sha
+		and (.bundle_sha256 // "") == $bundle
+	' >/dev/null; then
+		die "the recovery approval for v$version does not bind tag $tag, peeled commit $candidate and bundle sha256 $bundle"
+	fi
+	print_summary "$record" "$candidate" "$version" "$lock"
+	printf '  recovery tag : %s -> %s\n' "$tag" "$candidate"
+	printf '  bundle sha256: %s\n' "$bundle"
 }
 
 print_required() {
@@ -230,6 +291,9 @@ usage:
   release-approval.sh check --candidate <sha40> --version <x.y.z> [--workflow <file>]
                              [--lock release/source-lock.json] [--remote origin]
                              [--require-evidence <workflow.yml> ...]
+  release-approval.sh check-recovery --candidate <sha40> --version <x.y.z> --tag v<x.y.z>
+                              --bundle-sha256 <sha256> [--lock release/source-lock.json]
+                              [--remote origin]
   release-approval.sh print-required --version <x.y.z> --candidate <sha40>
 EOF
 }
@@ -239,6 +303,7 @@ main() {
 	shift || true
 	local candidate="" version="" workflow="kernel-release.yml" lock="release/source-lock.json"
 	local remote="origin"
+	local tag="" bundle=""
 	local -a require_evidence=()
 	while [ $# -gt 0 ]; do
 		case "$1" in
@@ -247,6 +312,8 @@ main() {
 			--workflow) workflow="${2:?}"; shift 2 ;;
 			--lock) lock="${2:?}"; shift 2 ;;
 			--remote) remote="${2:?}"; shift 2 ;;
+			--tag) tag="${2:?}"; shift 2 ;;
+			--bundle-sha256) bundle="${2:?}"; shift 2 ;;
 			--require-evidence) require_evidence+=("${2:?}"); shift 2 ;;
 			-h | --help) usage; exit 0 ;;
 			*) note "unknown argument: $1"; usage; exit 2 ;;
@@ -256,6 +323,10 @@ main() {
 		check)
 			[ -n "$version" ] || { note "--version is required"; exit 2; }
 			check "$candidate" "$version" "$workflow" "$lock" "$remote" ${require_evidence[@]+"${require_evidence[@]}"}
+			;;
+		check-recovery)
+			[ -n "$version" ] || { note "--version is required"; exit 2; }
+			check_recovery "$candidate" "$version" "$tag" "$bundle" "$lock" "$remote"
 			;;
 		print-required)
 			[ -n "$version" ] || { note "--version is required"; exit 2; }
