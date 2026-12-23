@@ -78,6 +78,14 @@ on:
         type: boolean
         required: false
         default: false
+      reuse_darwin_unit_report:
+        # A kernel-release call may skip ONLY the duplicate Darwin release-unit copy when the
+        # latest native-macos attempt at this exact SHA has a current, validated report. This
+        # input exists on workflow_call only; standalone dispatches never reach the decision.
+        description: Allow exact-SHA native Darwin unit report reuse (kernel release only)
+        type: boolean
+        required: false
+        default: false
     # Declared, not inherited: kernel-release.yml passes these by name, and GitHub refuses a named
     # secret the called workflow does not declare. APPLE_RUNNER_TOKEN is the runner selector's; the
     # bench pair is what the deep checks read, and it used to arrive through `inherit`.
@@ -146,6 +154,8 @@ concurrency:
 
 permissions:
   contents: read
+  # Read the latest native-macos attempt's report artifact; never write another run's state.
+  actions: read
 
 env:
   BINARY: dist/sing-box-darwin-arm64
@@ -291,8 +301,42 @@ jobs:
           fi
           echo "PASS: gofmt clean"
 
+      - name: check the latest native Darwin unit report for this exact candidate
+        id: darwin-unit-report
+        # Only the kernel call opts in (workflow_call-only input, default false; a called workflow's
+        # github context describes the caller, so the explicit input is the reliable signal).
+        # Standalone workflow_dispatch cannot set it. Missing/stale/unreadable/different evidence
+        # maps to skip=false inside decide; the following step then runs the real suite.
+        if: ${{ inputs.reuse_darwin_unit_report }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          mkdir -p build/darwin-unit-reuse
+          state=build/darwin-unit-reuse/native-evidence-state.json
+          decision=build/darwin-unit-reuse/decision.json
+          ./scripts/ci/release-artifacts.sh evidence-state \
+            --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" \
+            --workflow native-macos.yml \
+            --out "$state" --allow-not-ready \
+            > build/darwin-unit-reuse/evidence-state.log 2>&1 || true
+          rc=0
+          python3 scripts/ci/darwin-unit-reuse.py decide \
+            --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" \
+            --evidence-state "$state" --work-dir build/darwin-unit-reuse \
+            --out "$decision" --github-output "$GITHUB_OUTPUT" || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            echo "Darwin report reuse unavailable (check exit $rc); running the unit suite."
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -f "$decision" ]; then
+            cat "$decision"
+          else
+            echo "No reuse decision was written; the unit suite will run."
+          fi
 
       - name: unit tests (macOS tags)
+        id: darwin-unit-suite
         # An explicit package list rather than ./... , as in the Linux workflow, so the run is
         # bounded and deterministic.
         #
@@ -312,19 +356,13 @@ jobs:
         # (scripts/ci/test-low-memory.sh), which passes the library the -checklinkname=0 flag it
         # needs. Nothing here is skipped silently: the full ./... run for this module is the
         # `go build ./...` / `go build -tags` pair in verify.yml.
+        # The package list, Darwin target and flags come from scripts/ci/darwin-unit-reuse.py,
+        # the same contract native-macos.yml records. The step is skipped ONLY for a kernel call
+        # that supplies the explicit reuse input and whose exact-attempt check passed below.
+        if: ${{ steps.darwin-unit-report.outputs.skip != 'true' }}
         run: |
           set -euo pipefail
-          # The TARGET is named explicitly on every Go invocation in this file. `go test`, `go vet`
-          # and `go list` all read GOOS/GOARCH/CGO_ENABLED from their own environment, so omitting
-          # them makes the check describe the RUNNER rather than the artifact this workflow ships.
-          # The values are the ones `build-macos-client.sh arm64` compiles with.
-          export GOOS="$GOOS_TARGET" GOARCH="$GOARCH_TARGET" CGO_ENABLED="$CGO_ENABLED_TARGET"
-          echo "unit test target: $GOOS/$GOARCH CGO_ENABLED=$CGO_ENABLED (runner host: $(go env GOHOSTOS)/$(go env GOHOSTARCH))"
-          go test -tags "$(cat "$TAGS_FILE")" -count=1 -timeout 25m \
-            ./option ./transport/... ./protocol/... ./common/httpclient ./common/tls \
-            ./common/trafficclass ./common/trafficsched \
-            ./include ./route ./adapter/... ./dns/... ./service/... ./experimental/clashmode
-          echo "PASS: unit tests under the macOS tags"
+          python3 scripts/ci/darwin-unit-reuse.py run-unit
 
       - name: A-line native TUN tests (Darwin only)
         # The certificate-free privileged-service prototype: owner record, peer

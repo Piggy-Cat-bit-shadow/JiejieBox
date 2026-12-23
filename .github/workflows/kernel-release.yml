@@ -193,6 +193,11 @@ jobs:
   macos:
     needs: freeze
     uses: ./.github/workflows/client-macos.yml
+    with:
+      # The freeze already required the latest native-macos attempt to be green. client-macos
+      # still rechecks live evidence and the exact-attempt report before it may skip ONLY its
+      # duplicate pure unit suite; every product-specific macOS step remains mandatory.
+      reuse_darwin_unit_report: true
     # The called workflow's runner selector reads APPLE_RUNNER_TOKEN to decide between this
     # account's Mac and the hosted image. A reusable workflow receives no secret it is not handed,
     # so without this the selector would always fall back to the hosted image - which is exactly

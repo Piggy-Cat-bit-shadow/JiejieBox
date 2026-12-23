@@ -118,6 +118,7 @@ on:
       - "scripts/ci/change-impact.py"
       - "scripts/ci/test-change-impact.py"
       - "scripts/ci/check-pin-runs-record.py"
+      - "scripts/ci/darwin-unit-reuse.py"
       - "scripts/ci/test-native-macos-release-gate.py"
       - "scripts/ci/check-round1-audit.py"
       - "scripts/ci/inject-desktop-release-version.py"

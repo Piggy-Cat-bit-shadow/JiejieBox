@@ -65,20 +65,15 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: release macOS unit suite (Darwin tags)
-        # Keep this package list in step with client-macos.yml's `unit tests (macOS tags)` step;
-        # scripts/ci/test-native-macos-release-gate.py compares the two lists and fails when they
-        # drift. This is the suite the formal release runs, so it must pass before approval.
+        id: darwin-unit-suite
+        # scripts/ci/darwin-unit-reuse.py owns the package list, Darwin target and flags used by
+        # both this pre-approval suite and client-macos.yml's product job. This is the suite the
+        # formal release runs, so it must pass before approval.
         run: |
           set -euo pipefail
-          export GOOS=darwin GOARCH=arm64 CGO_ENABLED=1
-          echo "unit test target: $GOOS/$GOARCH CGO_ENABLED=$CGO_ENABLED (host: $(go env GOHOSTOS)/$(go env GOHOSTARCH))"
-          echo "tags: $(cat release/DEFAULT_BUILD_TAGS)"
-          go test -tags "$(cat release/DEFAULT_BUILD_TAGS)" -count=1 -timeout 25m \
-            ./option ./transport/... ./protocol/... ./common/httpclient ./common/tls \
-            ./common/trafficclass ./common/trafficsched \
-            ./include ./route ./adapter/... ./dns/... ./service/... ./experimental/clashmode
-          echo "PASS: release macOS unit suite under the Darwin tags"
+          python3 scripts/ci/darwin-unit-reuse.py run-unit
       - name: the UoT write contract under the shipped Darwin profile
+        id: naive-uot-contract
         run: |
           set -euo pipefail
           # The same target and tags `client-macos.yml` compiles the product with. CGO must be ON:
@@ -104,3 +99,19 @@ jobs:
             echo "PASS: $test_name x3"
           done
           echo "PASS: the native UoT write contract holds at this commit"
+      - name: write the exact-attempt Darwin unit evidence report
+        id: darwin-unit-evidence
+        env:
+          DARWIN_UNIT_OUTCOME: ${{ steps.darwin-unit-suite.outcome }}
+          DARWIN_UOT_OUTCOME: ${{ steps.naive-uot-contract.outcome }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/darwin-unit-reuse.py record \
+            --out build/darwin-unit-reuse/darwin-unit-report.json
+      - name: upload the exact-attempt Darwin unit evidence report
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-darwin-unit-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/darwin-unit-reuse/darwin-unit-report.json
+          if-no-files-found: error
+          retention-days: 14
