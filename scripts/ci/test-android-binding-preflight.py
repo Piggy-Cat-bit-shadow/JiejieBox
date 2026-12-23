@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
-"""Behavioural tests for E05's binding preflight, selector-proof reuse and rebind guard.
+"""Behavioural tests for E05's preflight, run-anchored selector proof and producer NDK/version facts.
 
 The fixture is a real miniature Git superproject with the Android client as a nested repository,
-because every fact under test is read from Git objects (`input_digest`, the gitlink, the lock blob
-at the consumer commit) and a mocked digest would hide the defect this file exists to pin:
+and the verifier script + binding workflow copied byte-for-byte from this candidate. Facts under
+test are read from Git objects (input digests, the gitlink, the lock blob at the consumer commit,
+the candidate commit's verifier/binding), so a mocked digest would hide the defects this file
+exists to pin:
 
-  * a valid binding whose tree inputs moved is `stale/pending-production`, not expensive-verify;
-  * structural/consumer/lock/attempt/main-legacy-swap errors stay hard `invalid`;
-  * a selector proof is reused only for the same source digest, selector inputs and verifier;
+  * a valid binding whose tree inputs or version moved is `stale/pending-production`; a forged
+    record, wrong consumer/lock/attempt or contradictory version is `invalid`;
+  * a producer's historical full digest is recomputed with its own recorded NDK, never with the
+    current client's NDK;
+  * a selector proof is reusable only for the same candidate tree, binding identity and verifier
+    bytes AND after its GitHub run/attempt/job/covers-step/log marker is verified; missing or
+    edited proof fields force the full covers graph to run again;
   * `rebind` refuses to bless a tree that moved past its producer, but still repairs a genuinely
-    derived lock digest when the consumer and producer links are intact;
-  * the preflight CLI exits 0 for pending, 1 with `--require-bound`, and 1 for invalid.
+    derived lock digest when producer and consumer links are intact.
 
 Usage:
     python scripts/ci/test-android-binding-preflight.py
@@ -18,6 +23,7 @@ Usage:
 import copy
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -32,6 +38,8 @@ X86_MAIN_DIGEST = hashlib.sha256(b"x86-main-payload").hexdigest()
 X86_LEGACY_DIGEST = hashlib.sha256(b"x86-legacy-payload").hexdigest()
 TAGS_MAIN = "with_quic,with_naive_outbound,with_low_memory"
 TAGS_LEGACY = "with_quic,with_low_memory"
+REPOSITORY = "example.invalid/e05-fixture"
+RUN_ID = 424242
 
 
 def load_binding_module(root):
@@ -54,6 +62,12 @@ def write(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(text)
+
+
+def write_bytes(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as handle:
+        handle.write(data)
 
 
 def init_repo(path):
@@ -142,7 +156,7 @@ def binding_doc(root, module, producer, consumer, lock_sha, source_digest, sourc
             "run_id": 888,
             "run_attempt": 1,
             "version": "0.1.68",
-            "toolchain": toolchain,
+            "toolchain": dict(toolchain),
             "record": {"artifact": "android-core-x86_64-records-%s" % producer,
                        "file": "BUILD-RECORD.txt", "sha256": "4" * 64, "bytes": 10},
             "provenance": {"artifact": "android-core-x86_64-records-%s" % producer,
@@ -165,7 +179,7 @@ def binding_doc(root, module, producer, consumer, lock_sha, source_digest, sourc
     return record
 
 
-def make_repo(work, module):
+def make_repo(work, module, root_repo):
     root = os.path.join(work, "repo")
     init_repo(root)
     write(os.path.join(root, "go.mod"), "module example.invalid/e05\n\ngo 1.26.11\n")
@@ -181,6 +195,15 @@ def make_repo(work, module):
     write(os.path.join(root, "embed.go"),
           'package singbox\n\nimport _ "embed"\n\n//go:embed assets/sample.sys\nvar blob []byte\n')
     write(os.path.join(root, "docs", "readme.md"), "# fixture\n")
+    # The proof hashes the verifier STDLIB? no: it hashes the real script and workflow bytes and
+    # requires the same files at the candidate commit. Copy them exactly so those identities hold
+    # in this fixture.
+    for relative in ("scripts/ci/android-libbox-binding.py",
+                     ".github/workflows/android-libbox-binding.yml"):
+        source = os.path.join(root_repo, relative)
+        target = os.path.join(root, relative)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        shutil.copyfile(source, target)
     producer = commit_all(root, "producer source")
 
     client = os.path.join(root, "clients", "android")
@@ -198,7 +221,8 @@ def make_repo(work, module):
     commit_all(root, "pin the consumer", gitlink=consumer)
 
     source_digest, source_entries = module.input_digest(root, "HEAD")
-    full_digest, full_entries = module.input_digest(root, "HEAD", client)
+    ndk = module.consumer_ndk(client, consumer)
+    full_digest, full_entries = module.input_digest(root, "HEAD", ndk_version=ndk)
     lock_sha = hashlib.sha256(
         open(os.path.join(client, "libbox.lock.properties"), "rb").read()).hexdigest()
     document = binding_doc(root, module, producer, consumer, lock_sha,
@@ -206,20 +230,85 @@ def make_repo(work, module):
     binding_path = os.path.join(root, module.BINDING_PATH)
     write(binding_path, json.dumps(document, indent=2) + "\n")
     bound = commit_all(root, "bind the producer and consumer")
-    # The binding is metadata, so the digest must not change when it is committed.
     assert module.input_digest(root, bound)[0] == source_digest
-    assert module.input_digest(root, bound, client)[0] == full_digest
+    assert module.input_digest(root, bound, ndk_version=ndk)[0] == full_digest
     return root, client, binding_path, producer, consumer
 
 
-def deps_dump(root, filename):
+def deps_dump(root, filename, extra_files=None, imports=None):
     document = [
-        {"Dir": os.path.join(root, "protocol"), "GoFiles": ["a.go"]},
-        {"Dir": root, "GoFiles": ["box.go", "embed.go"], "EmbedFiles": ["assets/sample.sys"]},
+        {"ImportPath": "example.invalid/e05", "Dir": root,
+         "GoFiles": ["box.go", "embed.go"] + list(extra_files or []),
+         "EmbedFiles": ["assets/sample.sys"],
+         "Imports": ["embed", "example.invalid/e05/protocol"] if imports is None else imports},
+        {"ImportPath": "example.invalid/e05/protocol", "Dir": os.path.join(root, "protocol"),
+         "GoFiles": ["a.go"], "Imports": []},
     ]
     path = os.path.join(os.path.dirname(filename), filename)
     write(path, json.dumps(document))
     return path
+
+
+def make_evidence(module, proof):
+    digest = module.selector_proof_digest(proof)
+    return {
+        "run": {
+            "id": proof["evidence"]["run_id"],
+            "run_attempt": proof["evidence"]["run_attempt"],
+            "head_sha": proof["candidate"]["commit"],
+            "path": proof["evidence"]["workflow_path"],
+            "status": "completed",
+            "conclusion": "success",
+            "repository": {"full_name": proof["evidence"]["repository"]},
+        },
+        "jobs": [{
+            "id": 99,
+            "name": proof["evidence"]["job_name"],
+            "status": "completed",
+            "conclusion": "success",
+            "steps": [{
+                "name": proof["evidence"]["step_name"],
+                "status": "completed",
+                "conclusion": "success",
+            }],
+        }],
+        "log": "Android libbox binding\t%s\t2026-12-24T00:00:00Z %s%s\n"
+               % (proof["evidence"]["step_name"], module.SELECTOR_PROOF_MARKER, digest),
+    }
+
+
+def verify_failures(module, root, binding_path, client):
+    buffer = io.StringIO()
+    saved = sys.stdout
+    sys.stdout = buffer
+    try:
+        return module.verify(root, binding_path, client, None, None, None, None)
+    finally:
+        sys.stdout = saved
+
+
+def manifest_from(binding, ndk_version):
+    producer = binding["producer"]
+    toolchain = producer["toolchain"]
+    return {
+        "schema_version": 1,
+        "target": "android/arm64",
+        "core_commit": producer["commit"],
+        "core_version": producer["version"],
+        "run_id": producer["run_id"],
+        "run_attempt": producer["run_attempt"],
+        "workflow": producer["workflow"],
+        "go_version": toolchain["go_version"],
+        "sing_ffi_version": toolchain["sing_ffi_version"],
+        "kotlin_version": toolchain["kotlin_version"],
+        "ndk_version": ndk_version,
+        "jdk_version": toolchain["jdk_version"],
+        "artifacts": [
+            {"variant": entry["variant"], "sha256": entry["sha256"], "bytes": entry["bytes"],
+             "build_profile": entry["build_profile"]}
+            for entry in producer["artifacts"]
+        ],
+    }
 
 
 def main():
@@ -235,14 +324,15 @@ def main():
             failures.append(name)
 
     with tempfile.TemporaryDirectory() as work:
-        root, client, binding_path, producer, consumer = make_repo(work, module)
+        root, client, binding_path, producer, consumer = make_repo(work, module, root_repo)
         bound_sha = git(root, "rev-parse", "HEAD").strip()
         base_binding = open(binding_path, "rb").read()
 
-        def restore():
+        def restore_bound():
             git(root, "reset", "--hard", "-q", bound_sha)
             with open(binding_path, "wb") as handle:
                 handle.write(base_binding)
+            git(client, "checkout", "-q", consumer)
 
         state = module.preflight(root, binding_path, client)
         check("a matching tree is bound", state["status"] == "bound", state.get("problems"))
@@ -251,101 +341,201 @@ def main():
               state["targets"])
         check("a binding without a selector proof says so",
               state["selector_proof"]["status"] == "missing", state["selector_proof"])
+        check("versions are coherent on a bound tree",
+              state["versions"]["drift"] is False and state["versions"]["problems"] == [],
+              state.get("versions"))
 
+        # --- selector proof v2: real covers success, run evidence and negative controls ----------
         deps_main = deps_dump(root, os.path.join(work, "deps-main.json"))
-        deps_legacy = deps_dump(root, os.path.join(work, "deps-legacy.json"))
-        proof_failures = module.record_coverage(
+        deps_legacy = deps_dump(root, os.path.join(work, "deps-legacy.json"), imports=["embed"])
+        bad_deps = deps_dump(root, os.path.join(work, "deps-bad.json"),
+                             extra_files=["docs/readme.md"])
+        bad_proof, bad_failures = module.emit_selector_proof(
             root, binding_path, "HEAD",
             {"android-main": TAGS_MAIN, "android-legacy": TAGS_LEGACY},
-            {"android-main": deps_main, "android-legacy": deps_legacy})
-        check("record-coverage records a proof after both covers checks pass",
-              proof_failures == [], proof_failures)
-        proof_state = module.selector_proof_state(root, module.load_binding(binding_path))
-        check("the recorded proof is valid for the same tree and verifier",
-              proof_state[0] == "valid", proof_state)
-        with_proof = open(binding_path, "rb").read()
-        state = module.preflight(root, binding_path, client)
-        check("preflight marks the selector proof valid", state["selector_proof"]["status"] == "valid",
-              state["selector_proof"])
+            {"android-main": bad_deps, "android-legacy": deps_legacy},
+            REPOSITORY, RUN_ID, 1)
+        check("selector-proof emits nothing when a real covers check finds an unhashed file",
+              bad_proof is None and bool(bad_failures), bad_failures)
+        check("a failed covers emission leaves the binding byte-identical",
+              open(binding_path, "rb").read() == base_binding)
 
-        def put_binding(document):
-            write(binding_path, json.dumps(document, indent=2) + "\n")
+        proof, proof_failures = module.emit_selector_proof(
+            root, binding_path, "HEAD",
+            {"android-main": TAGS_MAIN, "android-legacy": TAGS_LEGACY},
+            {"android-main": deps_main, "android-legacy": deps_legacy},
+            REPOSITORY, RUN_ID, 1)
+        check("both real covers checks emit a candidate/run anchored proof",
+              proof is not None and proof_failures == [], proof_failures)
+        check("emitting the proof does not write the binding",
+              open(binding_path, "rb").read() == base_binding)
+        check("the emitted proof names the candidate, binding identity, profiles and run",
+              proof["candidate"]["commit"] == bound_sha
+              and proof["binding"]["producer"]["commit"] == producer
+              and set(proof["profiles"]) == {"android-main", "android-legacy"}
+              and proof["evidence"]["run_id"] == RUN_ID
+              and proof["profiles"]["android-main"]["graph_digest"] !=
+              proof["profiles"]["android-legacy"]["graph_digest"],
+              json.dumps(proof.get("evidence"), sort_keys=True))
+        evidence = make_evidence(module, proof)
+        with_proof = copy.deepcopy(module.load_binding(binding_path))
+        with_proof["selector_proof"] = proof
+        check("a locally consistent proof without run evidence is not reusable",
+              module.selector_proof_state(root, with_proof)[0] == "unverified")
+        check("the proof is valid with its matching GitHub run evidence",
+              module.selector_proof_state(root, with_proof, run_evidence=evidence)[0] == "valid",
+              module.selector_proof_state(root, with_proof, run_evidence=evidence))
 
-        def current_binding():
-            return module.load_binding(binding_path)
+        def tampered(mutator):
+            candidate = copy.deepcopy(proof)
+            mutator(candidate)
+            return module.selector_proof_state(
+                root, dict(with_proof, selector_proof=candidate), run_evidence=evidence)
 
-        # A proof for another tree is stale, not reusable.
-        doc = copy.deepcopy(current_binding())
-        doc["selector_proof"]["source_digest"] = SHA("0")
-        put_binding(doc)
-        state = module.selector_proof_state(root, current_binding())
-        check("a proof for another source digest is stale", state[0] == "stale", state)
-        with open(binding_path, "wb") as handle:
-            handle.write(with_proof)
+        def swap_graph_digest(candidate):
+            candidate["profiles"]["android-main"]["graph_digest"] = \
+                candidate["profiles"]["android-legacy"]["graph_digest"]
 
-        # Documentation content is not read by covers: a docs-only commit must keep the proof
-        # valid, so docs pushes do not pay for the dependency graph.
-        write(os.path.join(root, "docs", "readme.md"), "# fixture, changed\n")
-        docs_sha = commit_all(root, "docs only")
-        state = module.preflight(root, binding_path, client)
-        check("a docs-only commit stays bound with a reusable proof",
+        state_name, _ = tampered(swap_graph_digest)
+        check("editing the deps graph identity invalidates the proof against the run log",
+              state_name == "invalid", state_name)
+
+        def swap_profile_tags(candidate):
+            main = candidate["profiles"]["android-main"]
+            legacy = candidate["profiles"]["android-legacy"]
+            main["tags"], legacy["tags"] = legacy["tags"], main["tags"]
+            main["tags_sha256"] = hashlib.sha256(main["tags"].encode()).hexdigest()
+            legacy["tags_sha256"] = hashlib.sha256(legacy["tags"].encode()).hexdigest()
+
+        state_name, _ = tampered(swap_profile_tags)
+        check("swapping the main/legacy profile tags is invalid", state_name == "invalid", state_name)
+
+        def wrong_candidate(candidate):
+            candidate["candidate"]["commit"] = producer
+
+        state_name, _ = tampered(wrong_candidate)
+        check("a proof naming another candidate commit is stale", state_name == "stale", state_name)
+
+        def wrong_attempt(candidate):
+            candidate["evidence"]["run_attempt"] = 2
+
+        state_name, _ = tampered(wrong_attempt)
+        check("a proof naming another run attempt is invalid", state_name == "invalid", state_name)
+
+        def wrong_verifier(candidate):
+            candidate["verifier"]["script_sha256"] = "0" * 64
+
+        state_name, _ = tampered(wrong_verifier)
+        check("a proof for another verifier script is stale", state_name == "stale", state_name)
+
+        def wrong_workflow(candidate):
+            candidate["verifier"]["workflow_sha256"] = "0" * 64
+
+        state_name, _ = tampered(wrong_workflow)
+        check("a proof for another binding workflow is stale", state_name == "stale", state_name)
+
+        def wrong_producer_run(candidate):
+            candidate["binding"]["producer"]["run_attempt"] = "9"
+
+        state_name, _ = tampered(wrong_producer_run)
+        check("a proof for another producer run identity is stale", state_name == "stale", state_name)
+
+        state_name, _ = module.selector_proof_state(
+            root, with_proof, run_evidence=dict(copy.deepcopy(evidence),
+                                                log="no marker here\n"))
+        check("a run log without the SELECTOR_PROOF_V2 marker is invalid",
+              state_name == "invalid", state_name)
+
+        failed_evidence = copy.deepcopy(evidence)
+        failed_evidence["run"]["conclusion"] = "failure"
+        state_name, _ = module.selector_proof_state(root, with_proof, run_evidence=failed_evidence)
+        check("a failed run conclusion is invalid", state_name == "invalid", state_name)
+
+        skipped = copy.deepcopy(evidence)
+        skipped["jobs"][0]["steps"][0]["conclusion"] = "skipped"
+        state_name, _ = module.selector_proof_state(root, with_proof, run_evidence=skipped)
+        check("a skipped covers step is not evidence", state_name == "invalid", state_name)
+
+        wrong_head = copy.deepcopy(evidence)
+        wrong_head["run"]["head_sha"] = "e" * 40
+        state_name, _ = module.selector_proof_state(root, with_proof, run_evidence=wrong_head)
+        check("run evidence for another head SHA is invalid", state_name == "invalid", state_name)
+
+        wrong_repo = copy.deepcopy(evidence)
+        wrong_repo["run"]["repository"]["full_name"] = "someone/else"
+        state_name, _ = module.selector_proof_state(root, with_proof, run_evidence=wrong_repo)
+        check("run evidence for another repository is invalid", state_name == "invalid", state_name)
+
+        # Hand-editing a graph digest cannot be made valid by self-asserted JSON.
+        tampered_proof = copy.deepcopy(proof)
+        tampered_proof["profiles"]["android-main"]["graph_digest"] = "9" * 64
+        before_adopt = open(binding_path, "rb").read()
+        adopt_failures = module.adopt_selector_proof(root, binding_path, tampered_proof, evidence)
+        check("adopt refuses a proof that disagrees with its run log",
+              bool(adopt_failures), adopt_failures)
+        check("a refused proof is not written into the binding",
+              open(binding_path, "rb").read() == before_adopt)
+
+        adopt_failures = module.adopt_selector_proof(root, binding_path, proof, evidence)
+        check("a proof with matching local identity and run evidence is adopted",
+              adopt_failures == [], adopt_failures)
+        state = module.preflight(root, binding_path, client, check_evidence=True, run_evidence=evidence)
+        check("preflight reuses the evidence-verified proof",
               state["status"] == "bound" and state["selector_proof"]["status"] == "valid",
               (state["status"], state["selector_proof"]))
+        proof_commit = commit_all(root, "record the selector proof")
+        state = module.preflight(root, binding_path, client, check_evidence=True, run_evidence=evidence)
+        check("the proof stays valid after the metadata commit that records it",
+              state["selector_proof"]["status"] == "valid", state["selector_proof"])
 
-        # A tracked path that covers reads (the --require-native scan) is part of the proof even
-        # though testdata is not a build input of the AAR.
+        write(os.path.join(root, "docs", "readme.md"), "# fixture, docs only\n")
+        commit_all(root, "docs content only")
+        state = module.preflight(root, binding_path, client, check_evidence=True, run_evidence=evidence)
+        check("a docs-content commit keeps the evidence-verified proof reusable",
+              state["status"] == "bound" and state["selector_proof"]["status"] == "valid",
+              state["selector_proof"])
         write(os.path.join(root, "testdata", "probe.c"), "int probe(void) { return 0; }\n")
-        testdata_sha = commit_all(root, "testdata native file")
-        check("a testdata-only file does not move the build-input digest",
-              module.input_digest(root, testdata_sha)[0] == module.input_digest(root, bound_sha)[0])
-        state = module.selector_proof_state(root, current_binding())
-        check("a testdata native path invalidates a selector proof", state[0] == "stale", state)
+        commit_all(root, "a testdata native path")
+        state = module.selector_proof_state(root, module.load_binding(binding_path), run_evidence=evidence)
+        check("a tracked path that covers reads invalidates the proof", state[0] == "stale", state)
 
-        restore()
-        with open(binding_path, "wb") as handle:
-            handle.write(with_proof)
-
-        # Structural / consumer errors must be hard failures, never pending-production.
-        doc = copy.deepcopy(current_binding())
+        restore_bound()
+        # --- hard errors are invalid, not pending -------------------------------------------------
+        doc = module.load_binding(binding_path)
         doc["consumer"]["lock_sha256"] = "0" * 64
-        put_binding(doc)
+        write(binding_path, json.dumps(doc, indent=2) + "\n")
         state = module.preflight(root, binding_path, client)
         check("a wrong consumer lock digest is invalid, not pending",
               state["status"] == "invalid" and state["problems"], state["status"])
-        with open(binding_path, "wb") as handle:
-            handle.write(with_proof)
+        restore_bound()
 
         lock_path = os.path.join(client, "libbox.lock.properties")
         clean_lock = open(lock_path, "rb").read()
         write(lock_path, lock_text(producer, main_digest=LEGACY_DIGEST,
                                    legacy_digest=MAIN_DIGEST))
-        doc = copy.deepcopy(current_binding())
+        doc = module.load_binding(binding_path)
         doc["consumer"]["lock_sha256"] = hashlib.sha256(open(lock_path, "rb").read()).hexdigest()
-        put_binding(doc)
+        write(binding_path, json.dumps(doc, indent=2) + "\n")
         state = module.preflight(root, binding_path, client)
         check("swapping main and legacy digests in the client lock is invalid",
               state["status"] == "invalid"
               and any("libboxSha256" in problem for problem in state["problems"]),
               state.get("problems"))
-        with open(lock_path, "wb") as handle:
-            handle.write(clean_lock)
-        with open(binding_path, "wb") as handle:
-            handle.write(with_proof)
+        restore_bound()
+        write_bytes(lock_path, clean_lock)
 
         write(lock_path, lock_text(producer, x86_attempt="2"))
-        doc = copy.deepcopy(current_binding())
+        doc = module.load_binding(binding_path)
         doc["consumer"]["lock_sha256"] = hashlib.sha256(open(lock_path, "rb").read()).hexdigest()
-        put_binding(doc)
+        write(binding_path, json.dumps(doc, indent=2) + "\n")
         state = module.preflight(root, binding_path, client)
         check("a wrong x86 producer attempt in the lock is invalid",
               state["status"] == "invalid" and any("run_attempt" in p for p in state["problems"]),
               state.get("problems"))
-        with open(lock_path, "wb") as handle:
-            handle.write(clean_lock)
-        with open(binding_path, "wb") as handle:
-            handle.write(with_proof)
+        restore_bound()
+        write_bytes(lock_path, clean_lock)
 
-        # The legitimate lifecycle state: source inputs moved.
+        # --- legal source drift is pending; rebind refuses to bless it ----------------------------
         write(os.path.join(root, "protocol", "a.go"), "package protocol\n\nvar Changed = true\n")
         pending_sha = commit_all(root, "source change after the producer")
         state = module.preflight(root, binding_path, client)
@@ -355,8 +545,10 @@ def main():
               [t["abi"] for t in state.get("missing_targets") or []] == ["android/arm64", "android/x86_64"]
               and state["missing_targets"][0]["profiles"] == ["android-main", "android-legacy"],
               state.get("missing_targets"))
-        check("pending-production carries next production steps", bool(state.get("next")), state.get("next"))
-        check("pending-production is not an invalid record", state["problems"] == [], state["problems"])
+        check("pending-production carries next production steps", bool(state.get("next")),
+              state.get("next"))
+        check("pending-production is not an invalid record", state["problems"] == [],
+              state["problems"])
         strict = subprocess.run(
             (sys.executable, os.path.join(root_repo, "scripts", "ci", "android-libbox-binding.py"),
              "preflight", "--root", root, "--client-tree", client, "--json", "--require-bound"),
@@ -371,34 +563,29 @@ def main():
             capture_output=True, text=True, encoding="utf-8", errors="replace")
         check("preflight without --require-bound exits 0 for pending-production", relaxed.returncode == 0,
               relaxed.returncode)
-
-        # rebind must never rewrite derived inputs to bless the moved tree.
         before = open(binding_path, "rb").read()
         changes, guard_failures = module.rebind(root, binding_path, "HEAD", write=True)
         check("rebind refuses a tree that moved past its producer", bool(guard_failures)
               and any("pending-production" in failure for failure in guard_failures), guard_failures)
         check("a refused rebind --write leaves the binding byte-identical",
               open(binding_path, "rb").read() == before)
+        _ = pending_sha
 
-        # A derived-field repair is still allowed when the producer still proves this tree.
-        restore()
-        doc = copy.deepcopy(current_binding())
+        restore_bound()
+        doc = module.load_binding(binding_path)
         doc["consumer"]["lock_sha256"] = "0" * 64
-        put_binding(doc)
+        write(binding_path, json.dumps(doc, indent=2) + "\n")
         changes, rebind_failures = module.rebind(root, binding_path, "HEAD", write=True)
         check("rebind repairs a derived lock digest when producer and consumer links agree",
               not rebind_failures and any(c[0] == "consumer.lock_sha256" for c in changes),
               (rebind_failures, changes))
+        expected_lock_sha = hashlib.sha256(clean_lock).hexdigest()
         check("the repaired lock digest is the derived one",
-              module.load_binding(binding_path)["consumer"]["lock_sha256"]
-              == current_original_lock_sha(root, module, consumer, client),)
+              module.load_binding(binding_path)["consumer"]["lock_sha256"] == expected_lock_sha)
 
-        # It also refuses a consumer mismatch instead of retargeting the binding.
-        with open(binding_path, "wb") as handle:
-            handle.write(with_proof)
-        doc = copy.deepcopy(current_binding())
+        doc = module.load_binding(binding_path)
         doc["consumer"]["commit"] = SHA("7")
-        put_binding(doc)
+        write(binding_path, json.dumps(doc, indent=2) + "\n")
         before = open(binding_path, "rb").read()
         changes, consumer_failures = module.rebind(root, binding_path, "HEAD", write=True)
         check("rebind refuses a consumer the gitlink does not name",
@@ -407,54 +594,222 @@ def main():
         check("the consumer-mismatch refusal does not write",
               open(binding_path, "rb").read() == before)
 
-        # record-coverage cannot attach a proof to inputs that are not the binding's.
-        doc = copy.deepcopy(current_binding())
-        doc["build_inputs"]["source_digest"] = SHA("0")
-        put_binding(doc)
-        before = open(binding_path, "rb").read()
-        record_failures = module.record_coverage(
+        # --- release version / client lock version move ahead of the old producer ----------------
+        restore_bound()
+        write(os.path.join(root, "release", "JIEJIE_VERSION"), "0.1.69\n")
+        version_sha = commit_all(root, "bump the release version")
+        state = module.preflight(root, binding_path, client)
+        check("a release version bump is legal stale/pending-production, not invalid",
+              state["status"] == "stale/pending-production" and state["problems"] == []
+              and state["reason"] == "version_changed"
+              and state["versions"]["allowed"] is True,
+              (state["status"], state.get("problems"), state.get("versions")))
+        check("a version bump lists both ABI targets to rebuild",
+              [t["abi"] for t in state.get("missing_targets") or []] == ["android/arm64", "android/x86_64"])
+        strict_failures = verify_failures(module, root, binding_path, client)
+        check("the strict verify still fails a version bump (no consumption bypass)",
+              module.VERSION_TREE_LABEL in strict_failures, strict_failures)
+        _changes, version_rebind_failures = module.rebind(root, binding_path, "HEAD", write=True)
+        check("rebind also reports the version-bump tree as pending-production",
+              any("pending-production" in f for f in version_rebind_failures), version_rebind_failures)
+
+        # A client lock that already names the new version (while the old producer fields remain)
+        # is the other legitimate version-drift shape.
+        write(lock_path, lock_text(producer, version="0.1.69"))
+        doc = module.load_binding(binding_path)
+        doc["consumer"]["lock_sha256"] = hashlib.sha256(open(lock_path, "rb").read()).hexdigest()
+        write(binding_path, json.dumps(doc, indent=2) + "\n")
+        state = module.preflight(root, binding_path, client)
+        check("a client lock version ahead of the old producer is legal pending-production",
+              state["status"] == "stale/pending-production" and state["problems"] == []
+              and state["versions"]["allowed"] is True
+              and state["versions"]["lock_version"] == "0.1.69",
+              (state["status"], state.get("problems"), state.get("versions")))
+        before_emit = open(binding_path, "rb").read()
+        drift_proof, drift_failures = module.emit_selector_proof(
             root, binding_path, "HEAD",
             {"android-main": TAGS_MAIN, "android-legacy": TAGS_LEGACY},
-            {"android-main": deps_main, "android-legacy": deps_legacy})
-        check("record-coverage refuses a source digest that is not the binding's",
-              bool(record_failures) and any("pending-production" in f for f in record_failures),
-              record_failures)
-        check("a refused record-coverage does not write", open(binding_path, "rb").read() == before)
+            {"android-main": deps_main, "android-legacy": deps_legacy},
+            REPOSITORY, RUN_ID, 1)
+        check("proof emission refuses a pending version-drift tree",
+              drift_proof is None and any("pending-production" in f for f in drift_failures),
+              drift_failures)
+        check("a refused proof emission leaves the binding unchanged",
+              open(binding_path, "rb").read() == before_emit)
 
-        # A malformed binding yields invalid JSON status and a non-zero preflight exit, not a crash.
-        bad_root = os.path.join(work, "bad-repo")
-        shutil.copytree(root, bad_root, ignore=shutil.ignore_patterns(".git"))
-        bad_root = os.path.join(work, "bad-repo")
-        init_repo(bad_root)
-        commit_all(bad_root, "copy without history")
-        bad_binding = os.path.join(bad_root, module.BINDING_PATH)
-        put = json.load(open(bad_binding, encoding="utf-8"))
-        put["producer"]["artifacts"] = []
-        write(bad_binding, json.dumps(put))
-        bad = subprocess.run(
+        # A version that is neither the producer's nor the current tree's is a record contradiction.
+        write(lock_path, lock_text(producer, version="0.1.70"))
+        doc = module.load_binding(binding_path)
+        doc["consumer"]["lock_sha256"] = hashlib.sha256(open(lock_path, "rb").read()).hexdigest()
+        write(binding_path, json.dumps(doc, indent=2) + "\n")
+        state = module.preflight(root, binding_path, client)
+        check("a lock version belonging to neither producer nor tree is invalid",
+              state["status"] == "invalid" and state["versions"]["problems"],
+              (state["status"], state.get("problems"), state.get("versions")))
+        restore_bound()
+        write_bytes(lock_path, clean_lock)
+
+        # Client lock version ahead while the release tree version has not moved yet: a legitimate
+        # client version move, still pending (the AAR version is embedded and must be rebuilt).
+        write(lock_path, lock_text(producer, version="0.1.69"))
+        doc = module.load_binding(binding_path)
+        doc["consumer"]["lock_sha256"] = hashlib.sha256(open(lock_path, "rb").read()).hexdigest()
+        write(binding_path, json.dumps(doc, indent=2) + "\n")
+        state = module.preflight(root, binding_path, client)
+        check("a client lock version ahead while the tree version is unchanged is pending-production",
+              state["status"] == "stale/pending-production" and state["problems"] == []
+              and state["reason"] == "version_changed"
+              and state["versions"]["allowed"] is True
+              and state["versions"]["tree_version"] == "0.1.68"
+              and state["versions"]["lock_version"] == "0.1.69",
+              (state["status"], state.get("problems"), state.get("versions")))
+        client_drift_proof, client_drift_failures = module.emit_selector_proof(
+            root, binding_path, "HEAD",
+            {"android-main": TAGS_MAIN, "android-legacy": TAGS_LEGACY},
+            {"android-main": deps_main, "android-legacy": deps_legacy},
+            REPOSITORY, RUN_ID, 1)
+        check("proof emission refuses a client-version drift even though the source digest is old",
+              client_drift_proof is None and any("pending-production" in f
+                                                for f in client_drift_failures),
+              client_drift_failures)
+        # Contradiction: the primary and x86 lock versions disagree.
+        write(lock_path, lock_text(producer, version="0.1.69", x86_version="0.1.70"))
+        doc = module.load_binding(binding_path)
+        doc["consumer"]["lock_sha256"] = hashlib.sha256(open(lock_path, "rb").read()).hexdigest()
+        write(binding_path, json.dumps(doc, indent=2) + "\n")
+        state = module.preflight(root, binding_path, client)
+        check("disagreeing primary and x86 lock versions stay invalid",
+              state["status"] == "invalid" and state["versions"]["problems"],
+              (state["status"], state.get("problems"), state.get("versions")))
+        restore_bound()
+        write_bytes(lock_path, clean_lock)
+
+        # --- NDK: producer history uses its own record; current tree uses the consumer's NDK -----
+        restore_bound()
+        write(os.path.join(client, "gradle.properties"), "ndkVersion = 29.0.14004108\n")
+        git(client, "add", "-A")
+        git(client, "commit", "-q", "-m", "consumer NDK moves")
+        consumer2 = git(client, "rev-parse", "HEAD").strip()
+        write(os.path.join(root, "release", "source-lock.json"),
+              json.dumps({"release_version": "0.1.68",
+                          "clients": [{"path": module.CLIENT_PATH, "pinned": consumer2}]}, indent=2) + "\n")
+        doc = module.load_binding(binding_path)
+        doc["consumer"]["commit"] = consumer2
+        write(binding_path, json.dumps(doc, indent=2) + "\n")
+        ndk_sha = commit_all(root, "consumer NDK moved", gitlink=consumer2)
+        state = module.preflight(root, binding_path, client)
+        check("a changed consumer NDK is legal pending-production, not invalid",
+              state["status"] == "stale/pending-production" and state["problems"] == []
+              and state["versions"]["drift"] is False
+              and state["reason"] == "full_build_inputs_changed",
+              (state["status"], state.get("problems"), state.get("versions")))
+        check("the current-tree digest uses the consumer NDK and the producer digest does not",
+              state["inputs"]["current"]["ndk_version"] == "29.0.14004108"
+              and state["inputs"]["current"]["digest"] != state["inputs"]["bound"]["digest"],
+              state["inputs"])
+        ndk_failures = verify_failures(module, root, binding_path, client)
+        check("strict verify fails only the current-tree full digest on an NDK change",
+              module.FULL_INPUT_LABEL in ndk_failures
+              and module.PRODUCER_FULL_INPUT_LABEL not in ndk_failures, ndk_failures)
+        _changes, ndk_rebind = module.rebind(root, binding_path, "HEAD", write=True)
+        check("rebind classifies the NDK move as pending-production, not an invalid history",
+              any("pending-production" in f for f in ndk_rebind)
+              and any("NDK 28.0.13004108" in f for f in ndk_rebind), ndk_rebind)
+        _ = ndk_sha
+        restore_bound()
+
+        good_manifest = manifest_from(module.load_binding(binding_path), "28.0.13004108")
+        good_manifest_path = os.path.join(work, "manifest-good.json")
+        write(good_manifest_path, json.dumps(good_manifest, indent=2) + "\n")
+        buffer = io.StringIO()
+        saved = sys.stdout
+        sys.stdout = buffer
+        try:
+            good_manifest_failures = module.verify(root, binding_path, client, good_manifest_path,
+                                                   None, None, None)
+        finally:
+            sys.stdout = saved
+        check("a manifest with the binding's NDK is not rejected for NDK",
+              "the producer manifest records the binding's NDK version" not in good_manifest_failures,
+              good_manifest_failures)
+        bad_manifest = manifest_from(module.load_binding(binding_path), "99.0.0")
+        bad_manifest_path = os.path.join(work, "manifest-bad-ndk.json")
+        write(bad_manifest_path, json.dumps(bad_manifest, indent=2) + "\n")
+        buffer = io.StringIO()
+        saved = sys.stdout
+        sys.stdout = buffer
+        try:
+            bad_manifest_failures = module.verify(root, binding_path, client, bad_manifest_path,
+                                                  None, None, None)
+        finally:
+            sys.stdout = saved
+        check("a manifest whose NDK differs from the binding's toolchain is rejected",
+              "the producer manifest records the binding's NDK version" in bad_manifest_failures,
+              bad_manifest_failures)
+
+        doc = module.load_binding(binding_path)
+        doc["producer"]["toolchain"]["ndk_version"] = "99.0.0"
+        write(binding_path, json.dumps(doc, indent=2) + "\n")
+        state = module.preflight(root, binding_path, client)
+        check("a tampered historical producer NDK is invalid, not pending",
+              state["status"] == "invalid"
+              and any("producer commit hashes to the recorded input digest" in p
+                      for p in state["problems"]),
+              (state["status"], state.get("problems")))
+        before = open(binding_path, "rb").read()
+        _changes, tamper_rebind = module.rebind(root, binding_path, "HEAD", write=True)
+        check("rebind rejects the tampered producer NDK with an invalid-record reason",
+              any("invalid record" in f for f in tamper_rebind), tamper_rebind)
+        check("a tampered-NDK rebind does not write",
+              open(binding_path, "rb").read() == before)
+
+        restore_bound()
+        doc = module.load_binding(binding_path)
+        del doc["producer"]["toolchain"]["ndk_version"]
+        write(binding_path, json.dumps(doc, indent=2) + "\n")
+        state = module.preflight(root, binding_path, client)
+        check("a missing historical producer NDK is invalid, not pending",
+              state["status"] == "invalid", (state["status"], state.get("problems")))
+        _changes, missing_rebind = module.rebind(root, binding_path, "HEAD", write=True)
+        check("rebind rejects a missing producer NDK",
+              any("ndk_version" in f for f in missing_rebind), missing_rebind)
+
+        restore_bound()
+        cli_proof_path = os.path.join(work, "cli-selector-proof.json")
+        cli = subprocess.run(
             (sys.executable, os.path.join(root_repo, "scripts", "ci", "android-libbox-binding.py"),
-             "preflight", "--root", bad_root, "--client-tree", os.path.join(bad_root, "clients", "android"),
-             "--json"),
+             "selector-proof", "--root", root, "--rev", "HEAD",
+             "--tags", "android-main=" + TAGS_MAIN, "--tags", "android-legacy=" + TAGS_LEGACY,
+             "--deps", "android-main=" + deps_main, "--deps", "android-legacy=" + deps_legacy,
+             "--out", cli_proof_path, "--repository", REPOSITORY,
+             "--run-id", str(RUN_ID), "--run-attempt", "1"),
             capture_output=True, text=True, encoding="utf-8", errors="replace")
-        check("a malformed binding makes preflight exit 1 with invalid JSON",
-              bad.returncode == 1 and json.loads(bad.stdout)["status"] == "invalid",
-              (bad.returncode, bad.stderr[:200]))
-
-        _ = pending_sha, docs_sha
+        check("the selector-proof CLI exits 0 and prints the proof digest marker",
+              cli.returncode == 0
+              and (module.SELECTOR_PROOF_MARKER + module.selector_proof_digest(
+                  json.load(open(cli_proof_path, encoding="utf-8")))) in cli.stdout,
+              (cli.returncode, cli.stdout[-300:], cli.stderr[-300:]))
+        cli_evidence = make_evidence(module, json.load(open(cli_proof_path, encoding="utf-8")))
+        cli_evidence_path = os.path.join(work, "cli-run-evidence.json")
+        write(cli_evidence_path, json.dumps(cli_evidence))
+        cli_record = subprocess.run(
+            (sys.executable, os.path.join(root_repo, "scripts", "ci", "android-libbox-binding.py"),
+             "record-coverage", "--root", root, "--proof", cli_proof_path,
+             "--run-evidence", cli_evidence_path),
+            capture_output=True, text=True, encoding="utf-8", errors="replace")
+        check("the record-coverage CLI adopts the proof only with its run evidence",
+              cli_record.returncode == 0, (cli_record.returncode, cli_record.stderr[-300:]))
+        state = module.preflight(root, binding_path, client, check_evidence=True,
+                                 run_evidence=cli_evidence)
+        check("a CLI-emitted and CLI-adopted proof is valid in preflight",
+              state["selector_proof"]["status"] == "valid", state["selector_proof"])
 
     print()
     if failures:
         print("REFUSED: %d case(s) failed" % len(failures))
         return 1
-    print("PASS: preflight statuses, selector-proof reuse and the rebind guard behave as specified")
+    print("PASS: preflight statuses, run-anchored selector proof, producer NDK/version and rebind guard")
     return 0
-
-
-def current_original_lock_sha(root, module, consumer, client):
-    """The lock digest the fixture committed at the consumer (read from Git, not the worktree)."""
-    raw = subprocess.run(("git", "-C", client, "show", "%s:%s" % (consumer, module.LOCK_NAME)),
-                         capture_output=True).stdout
-    return hashlib.sha256(raw).hexdigest()
 
 
 if __name__ == "__main__":

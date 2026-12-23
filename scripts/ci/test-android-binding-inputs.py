@@ -285,8 +285,10 @@ def main():
           "android-libbox-binding.py selftest" in preflight_body
           and "check-android-client-libbox-lock.py --selftest" in preflight_body
           and "test-android-binding-preflight.py" in preflight_body)
-    check("preflight downloads no producer artifact and makes no Actions API call",
-          "gh run download" not in preflight_body and "gh api" not in preflight_body)
+    check("preflight downloads no producer artifact",
+          "gh run download" not in preflight_body)
+    check("preflight asks the classifier to verify the recorded selector proof's run evidence",
+          "--check-evidence" in preflight_body)
     check("preflight resolves no Go dependency graph",
           "go list" not in preflight_body and "go run" not in preflight_body)
     check("preflight publishes status, bound and selector_proof outputs",
@@ -320,6 +322,21 @@ def main():
           len(proof_steps) == 1
           and proof_steps[0].get("if") == "needs.preflight.outputs.selector_proof == 'true'"
           and "gh run download" not in str(proof_steps[0].get("run") or ""))
+    covers_body = str(cover_steps[0].get("run") or "") if cover_steps else ""
+    check("the covers step emits the selector proof only after both profiles pass covers",
+          "android-libbox-binding.py selector-proof" in covers_body
+          and "--require-native --require-embed" in covers_body
+          and "--out selector-proof.json" in covers_body
+          and "GITHUB_RUN_ID" in covers_body and "GITHUB_RUN_ATTEMPT" in covers_body
+          and "GITHUB_REPOSITORY" in covers_body)
+    uploads = [step for step in full_steps
+               if str(step.get("uses") or "").startswith("actions/upload-artifact")
+               and str((step.get("with") or {}).get("name") or "").startswith("android-selector-proof-")]
+    check("the emitted proof is uploaded as a candidate-keyed artifact",
+          len(uploads) == 1
+          and str((uploads[0].get("with") or {}).get("path")) == "selector-proof.json"
+          and str((uploads[0].get("with") or {}).get("if-no-files-found")) == "error",
+          str([(step.get("with") or {}).get("name") for step in uploads]))
     triggers = workflow.get("on") or workflow.get(True) or {}
     dispatch = (triggers.get("workflow_dispatch") or {}).get("inputs") or {}
     check("a manual binding dispatch is strict about pending-production by default",

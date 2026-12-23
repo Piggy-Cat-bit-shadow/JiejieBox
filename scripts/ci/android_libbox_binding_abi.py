@@ -59,6 +59,38 @@ def _sha256_file(path):
     return digest.hexdigest()
 
 
+def _version_problems(record, label, binding_version, lock):
+    """The version-only problems for one additional producer record.
+
+    Kept in one function so the E05 preflight can tell a legitimate pending version change (record
+    and lock both name the current tree's new version) apart from an inconsistent record. The
+    strict ABI verifier still reports these as failures until the producer is re-bound.
+    """
+    problems = []
+    record_version = str(record.get("version", ""))
+    if record_version != binding_version:
+        problems.append("%s: record version %r != binding version %r"
+                        % (label, record_version, binding_version))
+    if binding_version and lock.get("coreVersionX8664", "") != binding_version:
+        problems.append("%s: lock coreVersionX8664=%r, binding version=%r"
+                        % (label, lock.get("coreVersionX8664", ""), binding_version))
+    return problems
+
+
+def version_drift_problems(binding, lock):
+    """Return every additional-ABI problem that is purely a version mismatch.
+
+    A caller comparing this list with the full `verify_additional_producers` problems can tell
+    whether an ABI failure is only the legal pending version drift or contains another error.
+    """
+    problems = []
+    binding_version = str((binding.get("producer") or {}).get("version", ""))
+    for index, record in enumerate(binding.get("additional_producers") or []):
+        label = record.get("abi") or "additional_producers[%d]" % index
+        problems.extend(_version_problems(record, label, binding_version, lock))
+    return problems
+
+
 def verify_additional_producers(binding, lock, record_paths=None, provenance_paths=None,
                               payload_paths=None):
     """Return (problems, notes) for every additional producer record.
@@ -79,13 +111,7 @@ def verify_additional_producers(binding, lock, record_paths=None, provenance_pat
         if not SHA_RE.match(commit):
             problems.append("%s: commit is not a 40-hex revision: %r" % (label, commit))
         binding_version = str((binding.get("producer") or {}).get("version", ""))
-        record_version = str(record.get("version", ""))
-        if record_version != binding_version:
-            problems.append("%s: record version %r != binding version %r"
-                            % (label, record_version, binding_version))
-        if binding_version and lock.get("coreVersionX8664", "") != binding_version:
-            problems.append("%s: lock coreVersionX8664=%r, binding version=%r"
-                            % (label, lock.get("coreVersionX8664", ""), binding_version))
+        problems.extend(_version_problems(record, label, binding_version, lock))
         for field in ("run_id", "run_attempt"):
             if not str(record.get(field, "")).isdigit():
                 problems.append("%s: %s is not numeric: %r" % (label, field, record.get(field)))

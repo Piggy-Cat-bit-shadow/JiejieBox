@@ -142,7 +142,7 @@ jobs:
           set -euo pipefail
           rc=0
           python3 scripts/ci/android-libbox-binding.py preflight \
-            --root . --client-tree clients/android --json > preflight.json || rc=$?
+            --root . --client-tree clients/android --check-evidence --json > preflight.json || rc=$?
           python3 - "$rc" <<'PY'
           import json
           import os
@@ -175,6 +175,10 @@ jobs:
               "| bound source/full | `%s` / `%s` |"
               % (bound.get("source_digest"), bound.get("digest")),
               "| selector coverage proof | `%s` |" % proof,
+              "| versions (tree / producer / lock) | `%s` / `%s` / `%s` |"
+              % ((result.get("versions") or {}).get("tree_version"),
+                 (result.get("versions") or {}).get("producer_version"),
+                 (result.get("versions") or {}).get("lock_version")),
           ]
           for target in result.get("missing_targets") or []:
               lines.append("| missing target | `%s` %s via `%s` |"
@@ -257,11 +261,12 @@ jobs:
       # toolchain's own answer for BOTH AAR profiles and fails if any resolved Go, cgo, C, C++,
       # assembly, header, syso or embedded file is outside it.
       #
-      # This graph is the expensive part (703 of 729 seconds in run 51378936073). When the binding
-      # already carries a selector_proof for this exact source digest, selector inputs and verifier
-      # bytes, the deterministic answer is reused and the graph is not resolved again. Missing,
-      # malformed or stale proofs fall through to the full check below: the proof is never a
-      # substitute for verifying the producer's bytes, which still runs unconditionally.
+      # This graph is the expensive part (703 of 729 seconds in run 51378936073). A selector_proof
+      # is reused only when the preflight verified its candidate/tree/binding/verifier identity AND
+      # its GitHub run witness (the successful covers step and the proof digest in the job log).
+      # Missing, malformed, stale or unverified proofs fall through to the full check below: the
+      # proof is never a substitute for verifying the producer's bytes, which still runs
+      # unconditionally. The checks themselves also emit a fresh proof (artifact + log marker).
       - name: Every resolved dependency file is inside the hashed input set
         if: needs.preflight.outputs.selector_proof != 'true'
         run: |
@@ -270,17 +275,38 @@ jobs:
           # this job does not install. The toolchain graph catches what the host can see;
           # --require-native catches every tracked native source the host graph never visits.
           export GOTOOLCHAIN=local CGO_ENABLED=1
+          tags_args=()
+          deps_args=()
           for profile in android-main android-legacy; do
-            tags="$(go run ./cmd/internal/build_libbox -print-resolved-tags "$profile" | tr ',' ' ')"
-            go list -deps -json -tags "$tags" ./experimental/libbox > "deps-$profile.json"
+            tags="$(go run ./cmd/internal/build_libbox -print-resolved-tags "$profile")"
+            go list -deps -json -tags "${tags//,/ }" ./experimental/libbox > "deps-$profile.json"
             python3 scripts/ci/android-libbox-binding.py covers \
               --root . --rev HEAD --deps "deps-$profile.json" --require-native --require-embed
+            tags_args+=(--tags "$profile=$tags")
+            deps_args+=(--deps "$profile=deps-$profile.json")
           done
+          # Only after BOTH real covers checks pass does this emit the proof document and print
+          # SELECTOR_PROOF_V2=<sha256 of the exact proof JSON>. The preflight of a later run checks
+          # that marker in this job's GitHub log, this run's head_sha/attempt/conclusion, and the
+          # covers step's own success before it will reuse the proof.
+          python3 scripts/ci/android-libbox-binding.py selector-proof \
+            --root . --rev HEAD "${tags_args[@]}" "${deps_args[@]}" \
+            --repository "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT" --out selector-proof.json
+
+      - name: Upload the selector proof emitted by this run
+        if: needs.preflight.outputs.selector_proof != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-selector-proof-${{ github.sha }}
+          path: selector-proof.json
+          if-no-files-found: error
 
       - name: Reuse the selector coverage proof recorded for this tree
         if: needs.preflight.outputs.selector_proof == 'true'
         run: |
-          echo "selector_proof is valid for HEAD's source digest, selector inputs and verifier bytes;"
+          echo "selector_proof is valid for this candidate/binding/verifier identity and its GitHub"
+          echo "run witness (successful covers step + log marker) was verified by preflight;"
           echo "the two-profile covers graph was already resolved for this identity."
 
       - name: Resolve the frozen producer from the binding
