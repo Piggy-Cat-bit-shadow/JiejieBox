@@ -108,6 +108,7 @@ on:
       - "scripts/ci/verify-apple-signed-artifact.sh"
       - "scripts/ci/lib.sh"
       - "scripts/ci/check-release-workflows.py"
+      - "scripts/ci/check-workflow-shell.py"
       - "scripts/ci/change-impact.py"
       - "scripts/ci/test-change-impact.py"
       - "scripts/ci/check-pin-runs-record.py"
@@ -188,6 +189,12 @@ jobs:
         # argument) and none of them needs a Windows runner or a binary, so they run on every push
         # here instead of only when the release workflow happens to build the daemon.
         run: python3 scripts/ci/verify-desktop-daemon-provenance.py --self-test
+
+      - name: every workflow shell block still parses
+        # The maintenance ledger also runs this, but a workflow or release-tooling-only change may
+        # not trigger that ledger. Keep it on the release contract gate so a shell quoting error in
+        # an approval or publisher block fails before any long production is started.
+        run: python3 scripts/ci/check-workflow-shell.py
 
       - name: release gate tests (the existing 1000+-line suite, really executed)
         run: |

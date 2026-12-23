@@ -269,7 +269,7 @@ jobs:
                  tag: $tag,
                  tag_sha: $candidate,
                  bundle_sha256: $bundle
-               } else {} end))"
+               } else {} end)')"
           if [ "$PURPOSE" = "recovery" ]; then
             record_ref="release-recovery-approval/v$VERSION"
           else
