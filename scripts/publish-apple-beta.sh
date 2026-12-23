@@ -205,9 +205,9 @@ echo "  macOS: $MACOS_APPLE_BRANCH @ $MACOS_APPLE_SHA  (same shared source)"
 # `git reset --hard` on the parent, keeps the blast radius to the directories the overlays
 # touch.
 #
-# `checkout -- .` rather than `reset --hard`: every overlay write targets a file it read
-# first, so the changes are tracked modifications and there is nothing untracked to sweep.
-# Both were verified against a real overlay run.
+# `checkout -- .` rather than `reset --hard`: tracked edits are restored in place. One optional
+# PacketFlow memory adapter is a deliberately generated untracked file, so it is removed by its
+# exact path after checkout; never run a broad clean against a user's client checkout.
 #
 # The macOS checkout is deliberately NOT removed: it is a pinned checkout under build/,
 # reused across runs, and leaving it in place means a re-run does not re-clone it. It is
@@ -222,6 +222,7 @@ restore_clients() {
     [ -e "$dir/.git" ] || continue
     if [ -n "$(git -C "$dir" status --porcelain 2>/dev/null)" ]; then
       git -C "$dir" checkout -- . 2>/dev/null || true
+      rm -f "$dir/Library/Network/PacketFlowMemoryControlAdapter.swift"
       echo
       echo "restored $dir to its pinned revision (overlay changes from this run discarded)"
     fi

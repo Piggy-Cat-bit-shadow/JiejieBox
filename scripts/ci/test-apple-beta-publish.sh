@@ -641,6 +641,7 @@ restore_clients() {
     [ -e "\$dir/.git" ] || continue
     if [ -n "\$(git -C "\$dir" status --porcelain 2>/dev/null)" ]; then
       git -C "\$dir" checkout -- . 2>/dev/null || true
+      rm -f "\$dir/Library/Network/PacketFlowMemoryControlAdapter.swift"
     fi
   done
   return \$status
@@ -654,6 +655,7 @@ dirty_the_clients() {
   local target
   target="$(git -C "$submodule_path" rev-parse --show-toplevel)/Extension/Info.plist"
   printf '<!-- overlay probe -->\n' >> "$target"
+  : > "$submodule_path/Library/Network/PacketFlowMemoryControlAdapter.swift"
   printf 'overlay probe\n' >> "$probe_second/tracked.txt"
 }
 
@@ -663,6 +665,7 @@ any_client_dirty() {
 
 clean_the_clients() {
   git -C "$submodule_path" checkout -- . 2>/dev/null || true
+  rm -f "$submodule_path/Library/Network/PacketFlowMemoryControlAdapter.swift"
   git -C "$probe_second" checkout -- . 2>/dev/null || true
 }
 

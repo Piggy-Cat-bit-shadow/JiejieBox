@@ -319,6 +319,10 @@ restore_overlay() {
   if [ "$overlay_state" = "0" ]; then
     git -C clients/apple checkout -- . >/dev/null 2>&1 || true
   fi
+  # The optional PacketFlow memory adapter is an overlay-created untracked file; checkout -- .
+  # cannot remove it. The suite checks the submodule was clean before applying overlays, so this
+  # exact generated path is our residue and must not leak into the following publish suite.
+  rm -f "$apple_dir/Library/Network/PacketFlowMemoryControlAdapter.swift"
 }
 
 if APPLE_SIGNING_MODE=development APPLE_TEAM_ID="$TEST_TEAM" \
