@@ -99,7 +99,7 @@ VERIFICATION_CLASSES = frozenset(
         "submodule_pin",
         "docs_contract",
         "android_selector_native",
-        "android_selector_embed_source",
+        "android_selector_embed_candidate",
         "android_selector_test_candidate",
         "unknown",
     }
@@ -209,9 +209,12 @@ def is_test_only(path: str) -> bool:
 def selector_sensitivity(path: str):
     """Path-level signals read by covers --require-native / --require-embed.
 
-    This is deliberately conservative for test-owned trees.  It is NOT a
-    replacement for source/selector digest comparisons; it names why a path
-    that is not an AAR build input can still invalidate a selector proof.
+    `android_selector_native` is an unconditional component of the key.
+    `_embed_candidate` / `_test_candidate` are deliberately conservative
+    trigger reasons: only a Go file that actually carries a parsed directive,
+    or a path actually resolved by one, changes the real selector digest.
+    Those are decided by the existing E05 selector_inputs_digest comparison,
+    never by this path-only classification.
     """
     tags = set()
     if path.startswith("clients/"):
@@ -221,7 +224,7 @@ def selector_sensitivity(path: str):
     if path.lower().endswith(NATIVE_SELECTOR_SUFFIXES):
         tags.add("android_selector_native")
     if path.endswith(".go") and not path.endswith("_test.go"):
-        tags.add("android_selector_embed_source")
+        tags.add("android_selector_embed_candidate")
     if is_test_only(path) and not path.endswith("_test.go"):
         # Any non-test file in a test-owned tree may be an embed target (or a
         # source that adds/changes an embed directive), so it is not safe to
@@ -297,7 +300,7 @@ def primary_class(classes):
         "docs_pure",
         "tooling",
         "android_selector_native",
-        "android_selector_embed_source",
+        "android_selector_embed_candidate",
         "android_selector_test_candidate",
         "test_only",
     ):

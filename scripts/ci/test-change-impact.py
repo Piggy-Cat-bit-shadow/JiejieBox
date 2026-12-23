@@ -38,6 +38,7 @@ ci = load_module("change_impact", "change-impact.py")
 binding = load_module("android_libbox_binding", "android-libbox-binding.py")
 pin_runs = load_module("change_pin_runs", "check-pin-runs.py")
 pin_runs_record = load_module("check_pin_runs_record", "check-pin-runs-record.py")
+preflight_suite = load_module("e05_preflight_fixture", "test-android-binding-preflight.py")
 
 
 def yaml_doc(name):
@@ -148,6 +149,7 @@ FIXTURES = [
         [
             "android-core-arm64.yml",
             "android-libbox-binding.yml",
+            "release-contract-verify.yml",
             "upstream-merge-guard.yml",
             "verify.yml",
         ],
@@ -253,7 +255,7 @@ FIXTURES = [
         ],
     ),
     (
-        "testdata embed target candidate",
+        "testdata non-test path candidate",
         ["testdata/embed.txt"],
         set(),
         "android_selector_test_candidate",
@@ -266,10 +268,10 @@ FIXTURES = [
         ],
     ),
     (
-        "test module non-test Go embed source",
+        "test module non-test Go embed candidate",
         ["test/interop/client.go"],
         set(),
-        "android_selector_embed_source",
+        "android_selector_embed_candidate",
         {"android_selector_test_candidate"},
         [
             "android-core-arm64.yml",
@@ -279,10 +281,10 @@ FIXTURES = [
         ],
     ),
     (
-        "e2e non-test Go selector source",
+        "e2e non-test Go embed candidate",
         ["e2e/harness.go"],
         set(),
-        "android_selector_embed_source",
+        "android_selector_embed_candidate",
         {"android_selector_test_candidate"},
         [
             "android-core-arm64.yml",
@@ -555,6 +557,50 @@ def main():
         "verify.yml" in test_hits and "mobile-contract.yml" in test_hits,
         str(test_hits),
     )
+    # The trigger must cover every path the real E05 selector reads, not just
+    # fixture names.  Read the current repo's actual native paths and parsed
+    # embed directives/targets (reusing E05's own parsers), then evaluate the
+    # real binding workflow path filter for each one.
+    tracked_paths = git(ROOT, "ls-files").splitlines()
+    selector_native = [
+        path for path in tracked_paths
+        if path.lower().endswith(binding.NATIVE_SUFFIXES)
+        and not path.startswith("clients/")
+    ]
+    embed_sources = []
+    embed_targets = set()
+    for path in tracked_paths:
+        if path.endswith(".go") and not path.endswith("_test.go"):
+            text = git(ROOT, "show", "HEAD:%s" % path)
+            tokens = binding._embed_tokens(text)
+            if not tokens:
+                continue
+            embed_sources.append(path)
+            for token in tokens:
+                embed_targets.update(binding._embed_matches(
+                    tracked_paths, os.path.dirname(path), token
+                ))
+    untriggered = [
+        path for path in sorted(set(selector_native) | set(embed_sources) | embed_targets)
+        if "android-libbox-binding.yml"
+        not in ci.simulate_push_workflows(ROOT, [path], rules=rules)
+    ]
+    check(
+        "every current native and embed selector input triggers binding",
+        not untriggered,
+        str(untriggered[:6]),
+    )
+    test_inputs = [path for path in tracked_paths if path.endswith("_test.go")]
+    overtriggered_tests = [
+        path for path in test_inputs
+        if "android-libbox-binding.yml"
+        in ci.simulate_push_workflows(ROOT, [path], rules=rules)
+    ]
+    check(
+        "ordinary tracked _test.go paths stay out of the binding trigger",
+        not overtriggered_tests,
+        str(overtriggered_tests[:6]),
+    )
 
     # A real Git repository proves the diff parser, selectors and fail-closed
     # path, not just the pure path-tag helper.
@@ -625,10 +671,8 @@ def main():
                   git(work, "show", "%s:release/source-lock.json" % docs)
               ))))
 
-        # With the current E05 digest key, even an added prose path changes the
-        # selector digest.  This assertion is intentionally about the key's
-        # observed behavior, not a claim that a path-level trigger can see the
-        # add/modify distinction; E05's selector-key refinement owns that gap.
+        # E05's precise key hashes only native paths, actual embed sources and
+        # resolved embed targets.  A new unrelated prose path is none of those.
         write(work, "docs/NEW.md", "new prose\n")
         newdoc = commit(work, "add a docs path")
         plan = ci.analyze(
@@ -636,11 +680,12 @@ def main():
             workflows_root=ROOT, binding_module=binding, pin_module=pin_runs,
         )
         check(
-            "current selector key: added docs path is flagged stale-selector input",
+            "real diff: added unrelated docs path keeps the selector identity and zero workflows",
             plan["primary"] == "docs_pure"
-            and plan["android"]["selector_digest"]["same"] is False
-            and "android_selector_input" in plan["invalidated"],
-            json.dumps(plan["invalidated"]),
+            and plan["android"]["selector_digest"]["same"] is True
+            and "android_selector_input" not in plan["invalidated"]
+            and plan["workflows"] == [],
+            json.dumps({"invalidated": plan["invalidated"], "workflows": plan["workflows"]}),
         )
 
         # A native file under testdata is not an AAR build input, but covers
@@ -702,6 +747,209 @@ def main():
               and "android_build_inputs" in plan["invalidated"]
               and "verify.yml" in plan["workflows"],
               str(plan["invalidated"]))
+
+    # Cross E02/E05: the classifier's digest comparison, the workflow that
+    # would be created, and E05's evidence-verified proof state must agree.
+    # Reuse E05's real miniature Git fixture (nested client, adopted proof,
+    # run evidence) rather than mocking any of those three layers.
+    with tempfile.TemporaryDirectory() as work:
+        root, client, binding_path, producer, consumer = preflight_suite.make_repo(
+            work, binding, ROOT
+        )
+        deps_main = preflight_suite.deps_dump(root, os.path.join(work, "deps-main.json"))
+        deps_legacy = preflight_suite.deps_dump(
+            root, os.path.join(work, "deps-legacy.json"), imports=["embed"]
+        )
+        proof, proof_failures = binding.emit_selector_proof(
+            root,
+            binding_path,
+            "HEAD",
+            {
+                "android-main": preflight_suite.TAGS_MAIN,
+                "android-legacy": preflight_suite.TAGS_LEGACY,
+            },
+            {"android-main": deps_main, "android-legacy": deps_legacy},
+            preflight_suite.REPOSITORY,
+            preflight_suite.RUN_ID,
+            1,
+        )
+        check(
+            "cross fixture: E05 proof emission succeeds",
+            proof is not None and proof_failures == [],
+            str(proof_failures),
+        )
+        evidence = preflight_suite.make_evidence(binding, proof)
+        adopt_failures = binding.adopt_selector_proof(
+            root, binding_path, proof, evidence
+        )
+        proof_commit = commit(root, "record selector proof")
+        state = binding.preflight(
+            root, binding_path, client, check_evidence=True, run_evidence=evidence
+        )
+        check(
+            "cross fixture: adopted proof is valid before any E02 change",
+            adopt_failures == []
+            and state["status"] == "bound"
+            and state["selector_proof"]["status"] == "valid",
+            json.dumps(state.get("selector_proof")),
+        )
+
+        def reset_fixture():
+            git(root, "reset", "--hard", "-q", proof_commit)
+
+        def aligned_case(label, mutate, expected_selector_same):
+            reset_fixture()
+            mutate()
+            head = commit(root, label)
+            plan = ci.analyze(
+                root,
+                proof_commit,
+                head,
+                workflows_root=ROOT,
+                binding_module=binding,
+                pin_module=pin_runs,
+            )
+            state = binding.preflight(
+                root, binding_path, client, check_evidence=True, run_evidence=evidence
+            )
+            proof_state = state["selector_proof"]["status"]
+            check(
+                "cross E02/E05: %s -> digest/workflow/proof agree" % label,
+                plan["android"]["selector_digest"]["same"] is expected_selector_same
+                and (proof_state == "valid") is expected_selector_same
+                and ("android_selector_input" in plan["invalidated"])
+                is (not expected_selector_same),
+                json.dumps(
+                    {
+                        "selector_same": plan["android"]["selector_digest"]["same"],
+                        "proof": proof_state,
+                        "invalidated": plan["invalidated"],
+                        "workflows": plan["workflows"],
+                    }
+                ),
+            )
+            return plan, state
+
+        plan, state = aligned_case(
+            "ordinary docs content edit",
+            lambda: write(root, "docs/readme.md", "# fixture, changed only\n"),
+            True,
+        )
+        check(
+            "cross E02/E05: docs content needs no workflows and proof stays valid",
+            plan["workflows"] == [] and state["selector_proof"]["status"] == "valid",
+            json.dumps(plan["workflows"]),
+        )
+
+        plan, state = aligned_case(
+            "add unrelated docs path",
+            lambda: write(root, "docs/NEW.md", "# new unrelated page\n"),
+            True,
+        )
+        check(
+            "cross E02/E05: new unrelated docs path is zero Actions and proof stays valid",
+            plan["workflows"] == [] and state["selector_proof"]["status"] == "valid",
+            json.dumps(plan["workflows"]),
+        )
+
+        plan, state = aligned_case(
+            "add ordinary _test.go",
+            lambda: write(root, "protocol/route_test.go", "package protocol\n"),
+            True,
+        )
+        check(
+            "cross E02/E05: new ordinary _test.go keeps proof and never schedules binding",
+            "android-libbox-binding.yml" not in plan["workflows"]
+            and "verify.yml" in plan["workflows"]
+            and state["selector_proof"]["status"] == "valid",
+            json.dumps(plan["workflows"]),
+        )
+
+        # Delete an ordinary test too: reset, add it, then delete it.  The
+        # comparison is add_commit..delete_commit, so the deleted path is real.
+        reset_fixture()
+        write(root, "protocol/route_test.go", "package protocol\n")
+        added_test = commit(root, "add ordinary test for delete case")
+        os.remove(os.path.join(root, "protocol", "route_test.go"))
+        deleted_test = commit(root, "delete ordinary test")
+        plan = ci.analyze(
+            root,
+            added_test,
+            deleted_test,
+            workflows_root=ROOT,
+            binding_module=binding,
+            pin_module=pin_runs,
+        )
+        state = binding.preflight(
+            root, binding_path, client, check_evidence=True, run_evidence=evidence
+        )
+        check(
+            "cross E02/E05: deleting an ordinary _test.go keeps proof and never schedules binding",
+            plan["android"]["selector_digest"]["same"] is True
+            and state["selector_proof"]["status"] == "valid"
+            and "android-libbox-binding.yml" not in plan["workflows"],
+            json.dumps(
+                {
+                    "proof": state["selector_proof"]["status"],
+                    "workflows": plan["workflows"],
+                }
+            ),
+        )
+
+        plan, state = aligned_case(
+            "add plain non-embed Go under docs",
+            lambda: write(root, "docs/helper.go", "package docs\n\nvar Helper = 1\n"),
+            True,
+        )
+        check(
+            "cross E02/E05: plain non-embed Go keeps proof valid (path trigger is conservative)",
+            state["selector_proof"]["status"] == "valid"
+            and "android_selector_embed_candidate" in plan["classes"]
+            and "android-libbox-binding.yml" in plan["workflows"],
+            json.dumps({"classes": plan["classes"], "workflows": plan["workflows"]}),
+        )
+
+        plan, state = aligned_case(
+            "add docs/embed.go with go:embed directive",
+            lambda: write(
+                root,
+                "docs/embed.go",
+                'package docs\n\nimport _ "embed"\n\n'
+                '//go:embed readme.md\nvar embedded []byte\n',
+            ),
+            False,
+        )
+        check(
+            "cross E02/E05: docs/embed.go is stale-selector and schedules binding",
+            "android-libbox-binding.yml" in plan["workflows"]
+            and state["selector_proof"]["status"] == "stale",
+            json.dumps(plan["workflows"]),
+        )
+
+        plan, state = aligned_case(
+            "add assets/new.md matched by existing embed directory",
+            lambda: write(root, "assets/new.md", "new embed-matched markdown\n"),
+            False,
+        )
+        check(
+            "cross E02/E05: embed-target addition is stale-selector and schedules binding",
+            "android-libbox-binding.yml" in plan["workflows"]
+            and state["selector_proof"]["status"] == "stale",
+            json.dumps(plan["workflows"]),
+        )
+
+        plan, state = aligned_case(
+            "add testdata/probe.c native suffix",
+            lambda: write(root, "testdata/probe.c", "int probe(void) { return 0; }\n"),
+            False,
+        )
+        check(
+            "cross E02/E05: testdata native addition is stale-selector and schedules binding",
+            "android_selector_native" in plan["classes"]
+            and "android-libbox-binding.yml" in plan["workflows"]
+            and state["selector_proof"]["status"] == "stale",
+            json.dumps(plan["workflows"]),
+        )
 
     if failures:
         print("FAILED: %d check(s): %s" % (len(failures), "; ".join(failures)))
