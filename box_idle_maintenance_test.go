@@ -38,15 +38,6 @@ type idleObservedExpansion interface {
 	Builds() int
 }
 
-func idleMaintenanceFreePort(t *testing.T) int {
-	t.Helper()
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	require.NoError(t, err)
-	port := listener.Addr().(*net.TCPAddr).Port
-	require.NoError(t, listener.Close())
-	return port
-}
-
 type idleEchoServer struct {
 	address string
 	accepts atomic.Int32
@@ -192,9 +183,8 @@ func idleWaitForAttempts(t *testing.T, instance *box.Box, count uint64) {
 
 func TestRealBoxAutomaticIdleMaintenanceReleasesIdleExpansionWithActiveSibling(t *testing.T) {
 	echo := startIdleEchoServer(t)
-	socksPort := idleMaintenanceFreePort(t)
-	closedPort := idleMaintenanceFreePort(t)
-	neverPort := idleMaintenanceFreePort(t)
+	ports := freeTCPPorts(t, 3)
+	socksPort, closedPort, neverPort := int(ports[0]), int(ports[1]), int(ports[2])
 	instance := newIdleMaintenanceTestBox(t, socksPort,
 		idleLazyTrojanConfig("idle-lazy", closedPort),
 		idleLazyTrojanConfig("never-lazy", neverPort),
@@ -280,9 +270,8 @@ func TestRealBoxAutomaticIdleMaintenanceReleasesIdleExpansionWithActiveSibling(t
 
 func TestRealBoxAutomaticIdleMaintenanceRespectsLeaseThenRebuildsOnce(t *testing.T) {
 	echo := startIdleEchoServer(t)
-	socksPort := idleMaintenanceFreePort(t)
-	heldPort := idleMaintenanceFreePort(t)
-	idlePort := idleMaintenanceFreePort(t)
+	ports := freeTCPPorts(t, 3)
+	socksPort, heldPort, idlePort := int(ports[0]), int(ports[1]), int(ports[2])
 	instance := newIdleMaintenanceTestBox(t, socksPort,
 		idleLazyTrojanConfig("held-lazy", heldPort),
 		idleLazyTrojanConfig("idle-lazy", idlePort),
@@ -337,7 +326,7 @@ func TestRealBoxAutomaticIdleMaintenanceRespectsLeaseThenRebuildsOnce(t *testing
 // half of the eligibility matrix: the decision is read from the context's *oomkiller.Service, not
 // supplied by the test.
 func TestRealBoxIdleMaintenanceStandsDownWhenOOMKillerServiceExists(t *testing.T) {
-	socksPort := idleMaintenanceFreePort(t)
+	socksPort := int(freeTCPPorts(t, 1)[0])
 	config := fmt.Sprintf(`{
   "log": {"disabled": true},
   "services": [{"type":"oom-killer","tag":"oom"}],
@@ -385,7 +374,7 @@ func TestRealBoxAutomaticIdleMaintenanceTrimsExpiredDNSCacheOnly(t *testing.T) {
 	t.Cleanup(func() { _ = dnsServer.Shutdown() })
 
 	echo := startIdleEchoServer(t)
-	socksPort := idleMaintenanceFreePort(t)
+	socksPort := int(freeTCPPorts(t, 1)[0])
 	config := fmt.Sprintf(`{
   "log": {"disabled": true},
   "inbounds": [{"type":"socks","tag":"socks-in","listen":"127.0.0.1","listen_port":%d}],
