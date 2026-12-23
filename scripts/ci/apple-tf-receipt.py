@@ -30,11 +30,23 @@ Retry rules (fail closed):
   * `failed` -> block; a new build number is a new receipt identity.
   * all requested platforms already uploaded/done -> the hosted job does not allocate the signing Mac.
 
-Receipts are GitHub Actions artifacts named
-`testflight-receipt-<source>-<version>-<build>-<kernel12>-run<id>-attempt<n>-{pre,post}`.
-`fetch` selects the newest non-expired artifact with that exact prefix and validates that it came
-from an apple-testflight.yml run and carries the same full source identity. Missing/invalid/
-mismatched receipts fail closed instead of being treated as evidence.
+Authoritative recovery state is an append-only, immutable chain of annotated tags under
+`refs/tags/jjb-tf-receipt/v1/<version>-<build>-<kernel12>-<source>-<digest>/<sequence>-<msghash>`.
+Each tag message is a JSON envelope with the full receipt and a link to the previous tag object and
+message hash; readers verify the complete chain, identity, target commit and hash suffix. No code
+here moves or deletes an existing ref. The durable chain is read before any signing by both the
+hosted workflow and the manual `publish-apple-beta.sh`; `prepare` persists the pre-upload intent and
+`finish` appends the upload outcome. A receipt for the same version/build under another source,
+kernel or candidate tuple is a conflict and fails closed; only a new build number is a new identity.
+
+GitHub Actions artifacts named
+`testflight-receipt-<source>-<version>-<build>-<kernel12>-run<id>-attempt<n>-{pre,post}` are the
+auditable pre/post proof copies. If no durable chain exists yet, `prepare` may seed it from a legacy
+artifact receipt so artifact expiry no longer loses the state; after that, a missing/expired
+artifact cannot erase or override the durable chain. If neither durable history nor artifacts can
+be read, or a chain/artifact is malformed, mismatched, expired or ambiguous, the caller fails
+closed. Recovery is an explicit new build number (new identity) or real ASC build-state evidence via
+`import-asc`, never a blind re-sign/re-upload.
 """
 from __future__ import annotations
 
@@ -68,8 +80,11 @@ ASC_INTERNAL = ("IN_BETA_TESTING", "READY_FOR_BETA_TESTING", "EXPIRED", "IN_EXPO
                 "PROCESSING", "MISSING_EXPORT_COMPLIANCE", "PROCESSING_EXCEPTION",
                 "PROCESSING_EXCEPTION_2", "READY_FOR_BETA_SUBMISSION")
 ASC_PLATFORMS = {"IOS": "ios", "ios": "ios", "MAC_OS": "macos", "macos": "macos"}
-NOT_CHECKED = ("not-checked", "App Store Connect build state was not read; no ASC API helper is "
-               "wired to this workflow")
+NOT_CHECKED = "App Store Connect build state was not read; no ASC API helper is wired to this workflow"
+STORE_SCHEMA = 1
+STORE_KIND = "apple-testflight-receipt-store"
+STORE_NAMESPACE = "jjb-tf-receipt/v1"
+STORE_MAX_SEQUENCE = 200
 
 
 class ReceiptError(Exception):
@@ -386,9 +401,14 @@ def decide(document, platforms, mode="upload"):
             "needs_signing": needs_signing, "action": outcome}
 
 
-def action_for(document, platform):
+def action_for(document, platform, prepared=False):
     state = document["platforms"].get(platform, {}).get("state", "not-uploaded")
     require(state in ACTION, f"receipt has an invalid state for {platform}: {state!r}")
+    # `uploading` normally blocks a new retry. The publish orchestrator sets prepared=True only
+    # after its durable prepare call recorded this process's intent; the builder then clears the
+    # intent with its own not-uploaded → uploading → uploaded/uncertain sequence.
+    if prepared and state == "uploading":
+        return "upload"
     return ACTION[state]
 
 
@@ -406,9 +426,9 @@ def artifact_name(identity, run_id, attempt, suffix):
     return f"{artifact_prefix(identity)}run{run_id}-attempt{attempt}-{suffix}"
 
 
-def _gh(args, binary=False):
+def _gh(args, binary=False, env=None):
     result = subprocess.run(["gh", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            text=not binary)
+                            text=not binary, env=env)
     if result.returncode != 0:
         detail = result.stderr
         if isinstance(detail, bytes):
@@ -416,6 +436,34 @@ def _gh(args, binary=False):
         detail = (detail or "").strip()
         raise ReceiptError(f"gh {' '.join(args)} failed: {detail}")
     return result.stdout
+
+
+def _gh_json(args, payload, env=None):
+    result = subprocess.run(["gh", *args, "--input", "-"], input=json.dumps(payload),
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            encoding="utf-8", env=env)
+    if result.returncode != 0:
+        raise ReceiptError(f"gh {' '.join(args)} failed: {(result.stderr or result.stdout).strip()}")
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise ReceiptError(f"gh {' '.join(args)} returned non-JSON: {error}") from error
+
+
+def _store_environment():
+    """Hosted write steps pass the workflow token explicitly for receipt refs only.
+
+    The signing step keeps its broader GH_TOKEN for source/approval/artifact reads. When
+    APPLE_TF_STORE_TOKEN is present, durable tag reads/writes use that token (github.token with
+    contents:write on the signing job), not the runner PAT. Manual runs have no override and use
+    the operator's normal gh authentication (which must be able to create tags).
+    """
+    token = os.environ.get("APPLE_TF_STORE_TOKEN", "")
+    if not token:
+        return None
+    env = os.environ.copy()
+    env["GH_TOKEN"] = token
+    return env
 
 
 def list_receipt_artifacts(repo, prefix):
@@ -487,6 +535,215 @@ def load_prior_receipt(repo, identity):
     return document
 
 
+# ---------------------------------------------------------------------------
+# Durable, append-only receipt tags
+# ---------------------------------------------------------------------------
+#
+# Actions artifacts expire. The authoritative recovery state is therefore an append-only chain of
+# annotated tag objects under refs/tags/jjb-tf-receipt/v1/<identity-key>/. Nothing in this module
+# edits or deletes a ref: every write creates a new annotated tag object and a new, higher sequence
+# ref. The tag message is a compact JSON envelope holding the full receipt. The ref name includes
+# the sequence and a prefix of sha256(message), and the envelope links the previous tag object and
+# its message hash. Reading verifies the contiguous chain from sequence 1, so a deleted link,
+# rewritten tag message, duplicate sequence, lightweight ref, wrong target commit, wrong identity or
+# malformed JSON fails closed instead of being treated as a valid receipt.
+
+def identity_key(identity):
+    validate_identity(identity)
+    canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"),
+                           ensure_ascii=True).encode("utf-8")
+    # Version/build/kernel first so a prefix lookup can detect the same Apple build recorded under a
+    # different source, kernel or candidate tuple. That is a conflicting identity, never a new start.
+    return (f"{identity['version']}-{identity['build_number']}-{identity['kernel_sha'][:12]}-"
+            f"{identity['source']}-{hashlib.sha256(canonical).hexdigest()[:16]}")
+
+
+def store_prefix(identity):
+    return f"{STORE_NAMESPACE}/{identity_key(identity)}/"
+
+
+def _store_message_digest(message):
+    # Git tag messages may legitimately come back with a trailing newline; the hash suffix and the
+    # previous-message link must not depend on that transport detail.
+    return hashlib.sha256(message.rstrip("\n").encode("utf-8")).hexdigest()
+
+
+def _store_short_name(identity, sequence, message_sha256):
+    return f"{store_prefix(identity)}{sequence:06d}-{message_sha256[:16]}"
+
+
+def list_store_refs(repo, prefix):
+    # GET /repos/{owner}/{repo}/git/matching-refs/{ref}: {ref} is without the refs/ prefix.
+    api_ref = "tags/" + prefix.rstrip("/")
+    output = _gh(["api", "--paginate", f"repos/{repo}/git/matching-refs/{api_ref}", "--jq",
+                  '.[] | [.ref,.object.sha,.object.type] | @tsv'], env=_store_environment())
+    refs = []
+    for line in output.splitlines():
+        fields = line.split("\t")
+        if len(fields) != 3:
+            raise ReceiptError(f"malformed durable receipt ref row: {line!r}")
+        ref, sha, kind = fields
+        if not ref.startswith("refs/tags/" + prefix):
+            raise ReceiptError(f"durable receipt API returned a ref outside its prefix: {ref!r}")
+        refs.append({"ref": ref, "object": sha, "type": kind})
+    return refs
+
+
+def _read_store_tag(repo, sha):
+    try:
+        return json.loads(_gh(["api", f"repos/{repo}/git/tags/{sha}"], env=_store_environment()))
+    except json.JSONDecodeError as error:
+        raise ReceiptError(f"durable receipt tag object {sha} is not JSON: {error}") from error
+
+
+def load_durable_receipt(repo, identity):
+    """Return the verified latest durable receipt + store metadata, or None when the chain is empty.
+
+    Any unreadable/malformed/tampered chain raises. The caller must not fall back to a stale local
+    file or a missing artifact when this raises.
+    """
+    validate_identity(identity)
+    prefix = store_prefix(identity)
+    # A build number/version may have a receipt under a different source (release vs candidate),
+    # a different kernel commit with the same allowed kernel12 prefix, or a different candidate
+    # tuple (apple run/client SHA/ref). Its digest differs, so it is not this identity's chain; it
+    # is still the same Apple build identity and must fail closed, not silently look "new".
+    conflict_prefix = f"{STORE_NAMESPACE}/{identity['version']}-{identity['build_number']}-"
+    conflict_refs = list_store_refs(repo, conflict_prefix)
+    for item in conflict_refs:
+        rest = item["ref"][len("refs/tags/" + STORE_NAMESPACE + "/"):]
+        key, separator, _tail = rest.rpartition("/")
+        require(separator and key == identity_key(identity),
+                f"durable receipts exist for the same version/build under a different source or "
+                f"candidate/kernel identity ({rest!r}); refusing to mix identities")
+    refs = list_store_refs(repo, prefix)
+    if not refs:
+        return None
+    entries = []
+    for item in refs:
+        require(item["type"] == "tag",
+                f"durable receipt ref {item['ref']} is a {item['type']}, not an annotated tag")
+        suffix = item["ref"][len("refs/tags/" + prefix):]
+        match = re.fullmatch(r"([0-9]{6})-([0-9a-f]{16})", suffix)
+        require(match is not None, f"malformed durable receipt ref name {item['ref']!r}")
+        sequence = int(match.group(1))
+        require(1 <= sequence <= STORE_MAX_SEQUENCE,
+                f"durable receipt sequence {sequence} is outside 1..{STORE_MAX_SEQUENCE}")
+        entries.append({"sequence": sequence, "digest": match.group(2),
+                        "ref": item["ref"], "object": item["object"]})
+    entries.sort(key=lambda e: e["sequence"])
+    sequences = [e["sequence"] for e in entries]
+    require(sequences == list(range(1, len(entries) + 1)),
+            "durable receipt history has a gap or duplicate sequence; refusing to guess the latest "
+            f"state (found sequences {sequences})")
+    previous_tag = ""
+    previous_hash = ""
+    latest = None
+    for entry in entries:
+        tag = _read_store_tag(repo, entry["object"])
+        message = tag.get("message")
+        require(isinstance(message, str), f"durable receipt tag {entry['object']} has no message")
+        message_hash = _store_message_digest(message)
+        require(message_hash[:16] == entry["digest"],
+                f"durable receipt ref {entry['ref']} names digest {entry['digest']} but its tag "
+                f"message hashes to {message_hash[:16]}; refusing a rewritten/tampered receipt")
+        short_name = _store_short_name(identity, entry["sequence"], message_hash)
+        require(tag.get("tag") == short_name,
+                f"durable receipt tag object name {tag.get('tag')!r} differs from {short_name!r}")
+        try:
+            envelope = json.loads(message)
+        except json.JSONDecodeError as error:
+            raise ReceiptError(f"durable receipt tag {entry['object']} message is not JSON: {error}") from error
+        require(isinstance(envelope, dict) and envelope.get("schema") == STORE_SCHEMA
+                and envelope.get("kind") == STORE_KIND,
+                "durable receipt tag is not a schema-1 apple-testflight-receipt-store")
+        require(envelope.get("sequence") == entry["sequence"],
+                f"durable receipt sequence mismatch: ref {entry['sequence']} message "
+                f"{envelope.get('sequence')!r}")
+        require(envelope.get("identity_key") == identity_key(identity),
+                "durable receipt tag belongs to a different receipt identity")
+        require(envelope.get("previous_tag") == previous_tag
+                and envelope.get("previous_message_sha256") == previous_hash,
+                "durable receipt chain is not contiguous (previous tag/hash mismatch)")
+        target = tag.get("object") or {}
+        require(target.get("type") == "commit" and target.get("sha") == identity["kernel_sha"],
+                f"durable receipt tag points at {target!r}, not kernel commit {identity['kernel_sha']}")
+        document = envelope.get("receipt")
+        validate_receipt(document, identity)
+        latest = {"sequence": entry["sequence"], "tag_object": entry["object"],
+                  "message_sha256": message_hash, "ref": entry["ref"], "tag": short_name,
+                  "recorded_at": envelope.get("recorded_at"), "reason": envelope.get("reason"),
+                  "receipt": document}
+        previous_tag = entry["object"]
+        previous_hash = message_hash
+    return latest
+
+
+def _store_ref_sha(repo, ref, env):
+    try:
+        data = json.loads(_gh(["api", f"repos/{repo}/git/ref/{ref[len('refs/'):]}"], env=env))
+    except (ReceiptError, json.JSONDecodeError):
+        return ""
+    return (data.get("object") or {}).get("sha", "")
+
+
+def store_append(repo, document, *, expected_sequence, reason):
+    """Append one immutable receipt snapshot and prove it reads back as the latest sequence.
+
+    expected_sequence is the sequence the caller based its state on; if the store advanced first,
+    this refuses rather than overwriting another writer's state. No ref is ever moved or deleted.
+    """
+    validate_receipt(document)
+    identity = document["identity"]
+    env = _store_environment()
+    latest = load_durable_receipt(repo, identity)
+    current = latest["sequence"] if latest else 0
+    require(expected_sequence is not None and current == expected_sequence,
+            f"durable receipt changed since prepare: based on sequence {expected_sequence}, "
+            f"store has {current}; refusing to append a stale snapshot")
+    sequence = current + 1
+    require(sequence <= STORE_MAX_SEQUENCE,
+            f"durable receipt sequence {sequence} exceeds the bounded chain limit "
+            f"{STORE_MAX_SEQUENCE}; start a new build number instead of appending forever")
+    previous_tag = latest["tag_object"] if latest else ""
+    previous_hash = latest["message_sha256"] if latest else ""
+    require(bool(reason) and len(reason) <= 120, "durable receipt reason is missing or too long")
+    envelope = {
+        "schema": STORE_SCHEMA, "kind": STORE_KIND, "sequence": sequence,
+        "identity_key": identity_key(identity), "previous_tag": previous_tag,
+        "previous_message_sha256": previous_hash, "recorded_at": utcnow(),
+        "reason": reason, "receipt": document,
+    }
+    message = json.dumps(envelope, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    message_hash = _store_message_digest(message)
+    short_name = _store_short_name(identity, sequence, message_hash)
+    ref = "refs/tags/" + short_name
+    tag_response = _gh_json(["api", "--method", "POST", f"repos/{repo}/git/tags"], {
+        "tag": short_name, "message": message, "object": identity["kernel_sha"], "type": "commit",
+    }, env=env)
+    tag_object = tag_response.get("sha") if isinstance(tag_response, dict) else None
+    require(isinstance(tag_object, str) and re.fullmatch(r"[0-9a-f]{40}", tag_object),
+            "GitHub did not return an annotated tag object for the durable receipt")
+    try:
+        _gh_json(["api", "--method", "POST", f"repos/{repo}/git/refs"],
+                 {"ref": ref, "sha": tag_object}, env=env)
+    except ReceiptError as error:
+        # A transport retry could have created the same exact ref already. Accept only that exact
+        # object; a different object at the same name is a concurrent/rewritten state and fails.
+        existing = _store_ref_sha(repo, ref, env)
+        if existing != tag_object:
+            raise ReceiptError(f"could not create durable receipt ref {ref} immutably: {error}") from error
+    verified = load_durable_receipt(repo, identity)
+    require(verified is not None and verified["sequence"] == sequence
+            and verified["tag_object"] == tag_object
+            and verified["message_sha256"] == message_hash
+            and verified["receipt"] == document,
+            "durable receipt write did not read back as the exact latest snapshot; refusing to "
+            "treat the upload outcome as recorded")
+    return {"sequence": sequence, "tag_object": tag_object, "message_sha256": message_hash,
+            "ref": ref, "tag": short_name}
+
+
 def summary_text(document, decision=None):
     identity = document["identity"]
     lines = ["### TestFlight receipt", "",
@@ -547,29 +804,50 @@ def _write_github_output(path, decision, github_output):
         handle.write(f"upload_action={decision['action']}\n")
 
 
-def fetch(args):
-    identity = make_identity(args.repository, args.source, args.version, args.build_number,
-                             args.kernel_sha, kernel_tag=args.kernel_tag,
-                             apple_run_id=args.apple_run_id, apple_run_attempt=args.apple_run_attempt,
-                             apple_client_sha=args.apple_client_sha, producer_ref=args.producer_ref)
-    platforms = selected_platforms(args.platform)
-    if args.source == "candidate":
-        require(platforms == ["ios"], "the candidate TestFlight source is iOS-only")
-    prior = load_prior_receipt(args.repository, identity)
-    if prior is None:
-        document = new_receipt(identity, platforms)
-    else:
-        document = prior
+def _identity_from_args(args):
+    return make_identity(args.repository, args.source, args.version, args.build_number,
+                         args.kernel_sha, kernel_tag=args.kernel_tag,
+                         apple_run_id=args.apple_run_id, apple_run_attempt=args.apple_run_attempt,
+                         apple_client_sha=args.apple_client_sha, producer_ref=args.producer_ref)
+
+
+def _add_missing_platforms(document, platforms):
     for platform in platforms:
         if platform not in document["platforms"]:
             document["platforms"][platform] = new_platform_entry("not-uploaded")
-            # Ensure a new platform entry has an event for the audit trail.
             _event(document, platform, "not-uploaded", "platform added while loading the receipt")
+
+
+def fetch(args):
+    identity = _identity_from_args(args)
+    platforms = selected_platforms(args.platform)
+    if args.source == "candidate":
+        require(platforms == ["ios"], "the candidate TestFlight source is iOS-only")
+    durable = load_durable_receipt(args.repository, identity)
+    if durable is not None:
+        document = durable["receipt"]
+        receipt_source = "durable"
+    else:
+        prior = load_prior_receipt(args.repository, identity)
+        if prior is None:
+            document = new_receipt(identity, platforms)
+            receipt_source = "new"
+        else:
+            document = prior
+            receipt_source = "artifacts"
+    _add_missing_platforms(document, platforms)
     save_receipt(args.out, document)
     decision = decide(document, platforms, args.mode)
+    if (receipt_source == "artifacts" and args.mode == "upload"
+            and decision["action"] == "skip"):
+        # Legacy artifact-only state needs one migration run: the signing job's prepare will seed
+        # the durable chain and then skip without signing. After that, artifacts can expire.
+        decision["needs_signing"] = True
+        decision["legacy_seed_required"] = True
     write_json(args.state_out, {"schema": 1, "kind": "testflight-receipt-decision",
-                                "checked_at": utcnow(), "receipt": document,
-                                "decision": decision})
+                                "checked_at": utcnow(), "receipt_source": receipt_source,
+                                "durable_sequence": durable["sequence"] if durable else 0,
+                                "receipt": document, "decision": decision})
     print(summary_text(document, decision))
     _write_github_output(None, decision, args.github_output)
     if args.mode == "upload" and decision["action"] == "blocked":
@@ -580,11 +858,78 @@ def fetch(args):
     return 0
 
 
+def prepare(args):
+    """Durable authority read + per-platform decision + persisted pre-upload intent.
+
+    Used by both hosted publish and the manual publish-apple-beta.sh entry. It never trusts a local
+    receipt over the durable chain. If the durable store does not yet exist, a legacy Actions
+    artifact receipt may seed it; after that the durable tags are authoritative. A same-build
+    upload in an unresolved state returns 3 before any signing. If every requested platform is
+    already accepted/done, it returns 0 with decision.action=skip and persists no duplicate intent.
+    """
+    identity = _identity_from_args(args)
+    platforms = selected_platforms(args.platform)
+    if args.source == "candidate":
+        require(platforms == ["ios"], "the candidate TestFlight source is iOS-only")
+    durable = load_durable_receipt(args.repository, identity)
+    if durable is not None:
+        document = durable["receipt"]
+        receipt_source = "durable"
+    else:
+        legacy = load_prior_receipt(args.repository, identity)
+        if legacy is not None:
+            document = legacy
+            receipt_source = "artifacts"
+        else:
+            document = new_receipt(identity, platforms)
+            receipt_source = "new"
+    validate_receipt(document, identity)
+    _add_missing_platforms(document, platforms)
+    decision = decide(document, platforms, "upload")
+    base_sequence = durable["sequence"] if durable else 0
+    state = {"schema": 1, "kind": "testflight-receipt-prepare", "checked_at": utcnow(),
+             "receipt_source": receipt_source, "base_sequence": base_sequence,
+             "decision": decision}
+    print(summary_text(document, decision))
+    if decision["action"] == "blocked":
+        save_receipt(args.receipt, document)
+        state["action"] = "blocked"
+        write_json(args.state_out, state)
+        print("FAIL: durable receipt has an unresolved upload for this exact build; refusing to "
+              "sign or upload again. Use a real App Store Connect readback or a new build number.",
+              file=sys.stderr)
+        return 3
+    if decision["action"] == "skip":
+        save_receipt(args.receipt, document)
+        if args.base_out:
+            write_json(args.base_out, document)
+        if receipt_source == "artifacts":
+            # Seed the durable chain from the legacy artifact receipt so future recovery does not
+            # depend on artifact retention. This is a no-op state snapshot, not an upload.
+            meta = store_append(args.repository, document, expected_sequence=0,
+                                reason="import legacy artifact receipt")
+            state.update({"durable_sequence": meta["sequence"], "durable_ref": meta["ref"],
+                          "durable_message_sha256": meta["message_sha256"]})
+            print(f"durable receipt seeded from artifacts: sequence {meta['sequence']} ({meta['ref']})")
+        state["action"] = "skip"
+        write_json(args.state_out, state)
+        return 0
+    record_intent(document, platforms, args.workflow_run or "", args.attempt or "")
+    save_receipt(args.receipt, document)
+    if args.base_out:
+        write_json(args.base_out, document)
+    meta = store_append(args.repository, document, expected_sequence=base_sequence,
+                        reason="pre-upload intent")
+    state.update({"action": "sign", "durable_sequence": meta["sequence"],
+                  "durable_tag_object": meta["tag_object"],
+                  "durable_message_sha256": meta["message_sha256"], "durable_ref": meta["ref"]})
+    write_json(args.state_out, state)
+    print(f"durable receipt intent persisted: sequence {meta['sequence']} ({meta['ref']})")
+    return 0
+
+
 def ensure(args):
-    identity = make_identity(args.repository, args.source, args.version, args.build_number,
-                             args.kernel_sha, kernel_tag=args.kernel_tag,
-                             apple_run_id=args.apple_run_id, apple_run_attempt=args.apple_run_attempt,
-                             apple_client_sha=args.apple_client_sha, producer_ref=args.producer_ref)
+    identity = _identity_from_args(args)
     document = ensure_receipt(args.receipt, identity, selected_platforms(args.platforms),
                               args.workflow_run, args.attempt)
     print(f"receipt: {args.receipt} ({identity['source']} v{identity['version']} "
@@ -594,7 +939,7 @@ def ensure(args):
 
 def intent(args):
     document = load_receipt(args.receipt)
-    platforms = selected_platforms(args.platforms)
+    platforms = selected_platforms(args.platform)
     record_intent(document, platforms, args.workflow_run, args.attempt)
     save_receipt(args.receipt, document)
     print(summary_text(document, decide(document, platforms)))
@@ -628,7 +973,7 @@ def action(args):
         require(identity["build_number"] == args.build_number,
                 f"receipt build {identity['build_number']!r} differs from the requested "
                 f"{args.build_number!r}")
-    print(action_for(document, args.platform))
+    print(action_for(document, args.platform, prepared=args.prepared))
     return 0
 
 
@@ -660,21 +1005,14 @@ def _auth_summary(directory):
             "platforms": auth.get("platforms")}
 
 
-def finalize(args):
-    document = load_receipt(args.receipt)
-    platforms = selected_platforms(args.platforms)
-    identity = document["identity"]
-    if identity["version"] != args.version or identity["build_number"] != args.build_number:
-        raise ReceiptError("receipt identity does not match the finalizing version/build")
-    out = Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
-    pre = _auth_summary(Path(args.auth_dir) / "pre")
-    post = _auth_summary(Path(args.auth_dir) / "post")
+def _apply_finalization(document, platforms, workflow_run, attempt, sign_outcome, auth_dir):
+    pre = _auth_summary(Path(auth_dir) / "pre")
+    post = _auth_summary(Path(auth_dir) / "post")
     document["authorization"] = {"pre": pre, "post": post}
     problems = []
     if pre.get("state") != "passed":
         problems.append("pre-upload authorization did not pass")
-    if args.sign_outcome == "success":
+    if sign_outcome == "success":
         for platform in platforms:
             state = document["platforms"].get(platform, {}).get("state")
             if state not in UPLOADED_STATES:
@@ -689,27 +1027,85 @@ def finalize(args):
                 entry["state"] = "upload-uncertain"
                 entry["updated_at"] = utcnow()
                 _event(document, platform, "upload-uncertain",
-                       f"upload step ended with outcome {args.sign_outcome} before recording a result")
-    document["last_run"] = {"workflow_run": args.workflow_run,
-                            "workflow_run_attempt": args.attempt,
-                            "sign_outcome": args.sign_outcome,
+                       f"upload step ended with outcome {sign_outcome} before recording a result")
+    document["last_run"] = {"workflow_run": workflow_run,
+                            "workflow_run_attempt": attempt,
+                            "sign_outcome": sign_outcome,
                             "finalized_at": utcnow()}
-    document["sign_outcome"] = args.sign_outcome
-    save_receipt(args.receipt, document)
+    document["sign_outcome"] = sign_outcome
+    return problems
+
+
+def _write_proof(out, document, auth_dir, workflow_run, attempt, sign_outcome):
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
     write_json(out / "receipt.json", document)
     # Retain the evidence that justified the authorization, not just a boolean.
     for stage in ("pre", "post"):
-        source = Path(args.auth_dir) / stage
+        source = Path(auth_dir) / stage
         for filename in ("authorization.json", "evidence-state.json", "candidate-evidence.json"):
             candidate = source / filename
             if candidate.is_file():
                 destination = out / f"{stage}-{filename}"
                 destination.write_bytes(candidate.read_bytes())
-    if args.workflow_run:
-        write_json(out / "run.json", {"workflow_run": args.workflow_run,
-                                      "workflow_run_attempt": args.attempt,
-                                      "sign_outcome": args.sign_outcome})
+    if workflow_run:
+        write_json(out / "run.json", {"workflow_run": workflow_run,
+                                      "workflow_run_attempt": attempt,
+                                      "sign_outcome": sign_outcome})
+
+
+def finalize(args):
+    document = load_receipt(args.receipt)
+    platforms = selected_platforms(args.platforms)
+    identity = document["identity"]
+    if identity["version"] != args.version or identity["build_number"] != args.build_number:
+        raise ReceiptError("receipt identity does not match the finalizing version/build")
+    problems = _apply_finalization(document, platforms, args.workflow_run, args.attempt,
+                                   args.sign_outcome, args.auth_dir)
+    save_receipt(args.receipt, document)
+    _write_proof(args.out, document, args.auth_dir, args.workflow_run, args.attempt,
+                 args.sign_outcome)
     print(summary_text(document))
+    if problems:
+        for problem in problems:
+            print(f"FAIL: {problem}", file=sys.stderr)
+        return 4
+    return 0
+
+
+def finish(args):
+    """Record the upload outcome locally and append it to the durable receipt chain.
+
+    The durable latest must still be the exact prepared intent snapshot. That turns a concurrent
+    writer, a lost intent or a tampered/rewritten chain into a hard failure rather than a silently
+    overwritten receipt. A failed upload still records its truthful per-platform result.
+    """
+    identity = _identity_from_args(args)
+    platforms = selected_platforms(args.platform)
+    if args.source == "candidate":
+        require(platforms == ["ios"], "the candidate TestFlight source is iOS-only")
+    document = load_receipt(args.receipt, identity)
+    base = load_receipt(args.base_receipt, identity)
+    durable = load_durable_receipt(args.repository, identity)
+    require(durable is not None,
+            "durable receipt is missing after the prepared upload intent; refusing to record an "
+            "upload outcome without durable recovery state")
+    require(durable["receipt"] == base,
+            f"durable receipt changed since prepare (latest sequence {durable['sequence']} is not "
+            "the prepared intent snapshot); refusing to append a stale outcome")
+    problems = _apply_finalization(document, platforms, args.workflow_run or "",
+                                   args.attempt or "", args.sign_outcome, args.auth_dir)
+    if (document.get("authorization", {}).get("pre") or {}).get("state") != "passed":
+        raise ReceiptError("refusing to persist a final receipt without a passed pre-upload "
+                           "authorization; the durable intent remains unresolved")
+    save_receipt(args.receipt, document)
+    meta = store_append(args.repository, document, expected_sequence=durable["sequence"],
+                        reason=f"upload result: {args.sign_outcome}")
+    if args.out:
+        _write_proof(args.out, document, args.auth_dir, args.workflow_run or "",
+                     args.attempt or "", args.sign_outcome)
+    print(summary_text(document))
+    print(f"durable receipt outcome persisted: sequence {meta['sequence']} ({meta['ref']})")
     if problems:
         for problem in problems:
             print(f"FAIL: {problem}", file=sys.stderr)
@@ -768,6 +1164,28 @@ def main(argv=None):
     p.add_argument("--github-output", default="")
     p.set_defaults(func=fetch)
 
+    p = sub.add_parser("prepare")
+    add_identity_arguments(p, "--repo")
+    p.add_argument("--receipt", required=True)
+    p.add_argument("--base-out", default="")
+    p.add_argument("--state-out", required=True)
+    p.add_argument("--platform", choices=("both", "ios", "macos"), required=True)
+    p.add_argument("--workflow-run", default="")
+    p.add_argument("--attempt", default="")
+    p.set_defaults(func=prepare)
+
+    p = sub.add_parser("finish")
+    add_identity_arguments(p, "--repo")
+    p.add_argument("--receipt", required=True)
+    p.add_argument("--base-receipt", required=True)
+    p.add_argument("--platform", choices=("both", "ios", "macos"), required=True)
+    p.add_argument("--sign-outcome", choices=("success", "failure"), required=True)
+    p.add_argument("--auth-dir", required=True)
+    p.add_argument("--workflow-run", default="")
+    p.add_argument("--attempt", default="")
+    p.add_argument("--out", default="")
+    p.set_defaults(func=finish)
+
     p = sub.add_parser("intent")
     p.add_argument("--receipt", required=True)
     p.add_argument("--platforms", choices=("both", "ios", "macos"), required=True)
@@ -799,6 +1217,7 @@ def main(argv=None):
     p.add_argument("--platform", choices=PLATFORMS, required=True)
     p.add_argument("--version")
     p.add_argument("--build-number")
+    p.add_argument("--prepared", action="store_true")
     p.set_defaults(func=action)
 
     p = sub.add_parser("import-asc")

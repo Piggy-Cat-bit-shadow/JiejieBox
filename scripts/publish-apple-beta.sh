@@ -29,9 +29,13 @@
 # Environment:
 #   APPLE_BUILD_NUMBER   respected if set; otherwise derived once for the whole run. CI uploads
 #                        pass an explicit number so a retry targets the same TestFlight build.
-#   APPLE_TF_RECEIPT     optional receipt path. When set, a platform already uploaded for this exact
-#                        source identity and build number is skipped (no re-sign/re-upload), and an
-#                        uncertain upload blocks instead of being retried blindly.
+#   APPLE_TF_RECEIPT     local materialization path for the receipt (default
+#                        build/apple-tf-receipt.json). The authoritative state is always read from
+#                        and written to the append-only annotated-tag store
+#                        refs/tags/jjb-tf-receipt/v1/. An uploaded platform is skipped; unresolved/
+#                        uncertain or unreadable history blocks without re-sign/re-upload.
+#   APPLE_TF_STORE_TOKEN optional gh token override for durable receipt refs (hosted signing uses
+#                        github.token with contents:write; manual gh auth must be able to create tags)
 #   APPLE_TF_AUTH_DIR    directory for the pre/post authorization + live-evidence proof
 #                        (default build/apple-tf-authorization).
 #
@@ -147,6 +151,55 @@ esac
 
 fail() { echo; echo "FAIL: $*" >&2; exit 1; }
 step() { echo; echo "== $* =="; }
+
+# Durable receipt contract shared by the hosted workflow and the manual Mac entry.
+#
+# prepare: read the append-only receipt chain (or a legacy artifact / absent state), decide which
+# selected platforms still need an upload, persist the exact intent BEFORE signing, and leave the
+# intent snapshot in $APPLE_TF_RECEIPT_INTENT for the finish step. It returns TF_RECEIPT_ACTION
+# (sign or skip); blocked/unresolved states make it fail before any signing material is used.
+tf_receipt_prepare() {
+  local source="$1" version="$2" kernel="$3" platform="$4"
+  shift 4
+  if [ -z "${APPLE_BUILD_NUMBER:-}" ]; then
+    export APPLE_BUILD_NUMBER="$(date -u +%Y%m%d%H%M)"
+  fi
+  if [ -z "${APPLE_TF_RECEIPT:-}" ]; then
+    export APPLE_TF_RECEIPT="$root/build/apple-tf-receipt.json"
+  fi
+  APPLE_TF_RECEIPT_INTENT="$APPLE_TF_RECEIPT.intent.json"
+  rm -f "$APPLE_TF_RECEIPT_INTENT"
+  # Never let an earlier manual run's post-upload proof satisfy this attempt's finish check.
+  rm -rf "${APPLE_TF_AUTH_DIR:-build/apple-tf-authorization}/post"
+  mkdir -p "$(dirname "$APPLE_TF_RECEIPT")"
+  TF_RECEIPT_STATE="$(dirname "$APPLE_TF_RECEIPT")/prepare-state.json"
+  python3 scripts/ci/apple-tf-receipt.py prepare \
+    --repo "$repo" --source "$source" --version "$version" \
+    --build-number "$APPLE_BUILD_NUMBER" --kernel-sha "$kernel" --platform "$platform" \
+    --receipt "$APPLE_TF_RECEIPT" --base-out "$APPLE_TF_RECEIPT_INTENT" \
+    --state-out "$TF_RECEIPT_STATE" --workflow-run "${GITHUB_RUN_ID:-}" \
+    --attempt "${GITHUB_RUN_ATTEMPT:-}" "$@" || return 1
+  TF_RECEIPT_ACTION="$(python3 -c \
+    'import json,sys; print(json.load(open(sys.argv[1]))["decision"]["action"])' \
+    "$TF_RECEIPT_STATE")" || return 1
+  return 0
+}
+
+# finish: verify the durable latest is still exactly the prepared intent, merge the pre/post
+# authorization proof, and append the truthful per-platform upload outcome. A concurrent change,
+# missing store or tampered chain fails closed; a failed upload still records not-uploaded or
+# upload-uncertain instead of being retried blindly later.
+tf_receipt_finish() {
+  local source="$1" version="$2" kernel="$3" platform="$4" outcome="$5"
+  shift 5
+  python3 scripts/ci/apple-tf-receipt.py finish \
+    --repo "$repo" --source "$source" --version "$version" \
+    --build-number "$APPLE_BUILD_NUMBER" --kernel-sha "$kernel" --platform "$platform" \
+    --receipt "$APPLE_TF_RECEIPT" --base-receipt "$APPLE_TF_RECEIPT_INTENT" \
+    --sign-outcome "$outcome" \
+    --auth-dir "${APPLE_TF_AUTH_DIR:-build/apple-tf-authorization}" \
+    --workflow-run "${GITHUB_RUN_ID:-}" --attempt "${GITHUB_RUN_ATTEMPT:-}" "$@"
+}
 
 # The workflow never checks out a candidate kernel over its trusted tooling. For an upload it
 # materialises a separate candidate worktree and copies THIS workflow revision's scripts/ over
@@ -447,6 +500,24 @@ if [ "$libbox_source" = candidate ]; then
     --out "${APPLE_TF_AUTH_DIR:-build/apple-tf-authorization}/pre" \
     || fail "the candidate upload is not authorized by a protected approval and current live evidence."
 
+  step "durable TestFlight receipt"
+  tf_receipt_prepare candidate "$candidate_jj" "$candidate_kernel_sha" ios \
+    --apple-run-id "$apple_run_id" --apple-run-attempt "$apple_run_attempt" \
+    --apple-client-sha "$apple_client_sha" --producer-ref "$producer_ref" \
+    || fail "the candidate TestFlight receipt is unresolved or its durable pre-upload intent could not be persisted; refusing to sign."
+  if [ "$TF_RECEIPT_ACTION" = "skip" ]; then
+    python3 scripts/ci/apple-tf-gate.py authorize \
+      --repo "$repo" --source candidate --version "$candidate_jj" \
+      --candidate-sha "$candidate_kernel_sha" --platform ios \
+      --apple-run-id "$apple_run_id" --apple-run-attempt "$apple_run_attempt" \
+      --apple-client-sha "$apple_client_sha" --producer-ref "$producer_ref" \
+      --out "${APPLE_TF_AUTH_DIR:-build/apple-tf-authorization}/post" \
+      || fail "the candidate authorization/evidence is no longer valid."
+    echo "Nothing to upload: the durable receipt says every requested platform is already accepted/done for this exact candidate and build."
+    exit 0
+  fi
+  [ "$TF_RECEIPT_ACTION" = "sign" ] || fail "unexpected receipt action '$TF_RECEIPT_ACTION' for the candidate upload."
+
   step "Apple sources (frozen by the candidate identity)"
   apple_state="${APPLE_CLIENT_STATE:-build/apple-client-source.env}"
   rm -f "$apple_state"
@@ -467,29 +538,34 @@ if [ "$libbox_source" = candidate ]; then
   ./scripts/ci/apple-libbox-artifact.sh install "$validated" "$ios_client_dir"
 
   step "hand off to the shared signing/upload exit (iOS only)"
-  # Same build-number rule and the same release-apple.sh exit as the formal source. The only
-  # difference is the target: candidate sources are iOS-only.
-  if [ -z "${APPLE_BUILD_NUMBER:-}" ]; then
-    export APPLE_BUILD_NUMBER="$(date -u +%Y%m%d%H%M)"
-  fi
-  if [ -n "${APPLE_TF_RECEIPT:-}" ]; then
-    python3 scripts/ci/apple-tf-receipt.py ensure \
-      --repository "$repo" --source candidate --version "$candidate_jj" \
-      --build-number "$APPLE_BUILD_NUMBER" --kernel-sha "$candidate_kernel_sha" \
+  # Same durable receipt contract as the formal source. APPLE_TF_RECEIPT_PREPARED tells
+  # release-apple that `uploading` is this process's prepared intent, not a stale unknown upload.
+  candidate_rc=0
+  APPLE_TF_RECEIPT_PREPARED=1 APPLE_USE_PREBUILT_LIBBOX=1 ./scripts/release-apple.sh "$testflight_mode" \
+    || candidate_rc=$?
+  candidate_outcome=success
+  if [ "$candidate_rc" -eq 0 ]; then
+    # The write is only complete if the authority that allowed it is still valid after the fact.
+    if ! python3 scripts/ci/apple-tf-gate.py authorize \
+      --repo "$repo" --source candidate --version "$candidate_jj" \
+      --candidate-sha "$candidate_kernel_sha" --platform ios \
       --apple-run-id "$apple_run_id" --apple-run-attempt "$apple_run_attempt" \
       --apple-client-sha "$apple_client_sha" --producer-ref "$producer_ref" \
-      --receipt "$APPLE_TF_RECEIPT" --platforms ios \
-      || fail "the candidate receipt identity could not be verified; refusing to sign."
+      --out "${APPLE_TF_AUTH_DIR:-build/apple-tf-authorization}/post"; then
+      candidate_outcome=failure
+      candidate_rc=1
+    fi
+  else
+    candidate_outcome=failure
   fi
-  APPLE_USE_PREBUILT_LIBBOX=1 ./scripts/release-apple.sh "$testflight_mode"
-  # The write is only complete if the authority that allowed it is still valid after the fact.
-  python3 scripts/ci/apple-tf-gate.py authorize \
-    --repo "$repo" --source candidate --version "$candidate_jj" \
-    --candidate-sha "$candidate_kernel_sha" --platform ios \
+  tf_receipt_finish candidate "$candidate_jj" "$candidate_kernel_sha" ios "$candidate_outcome" \
     --apple-run-id "$apple_run_id" --apple-run-attempt "$apple_run_attempt" \
     --apple-client-sha "$apple_client_sha" --producer-ref "$producer_ref" \
-    --out "${APPLE_TF_AUTH_DIR:-build/apple-tf-authorization}/post" \
-    || fail "the candidate authorization/evidence is no longer valid after the upload."
+    || fail "the candidate upload outcome could not be durably recorded; the durable receipt remains unresolved and a retry will fail closed."
+  if [ "$candidate_rc" -ne 0 ]; then
+    echo "FAIL: the candidate signing/upload step failed (exit $candidate_rc); the truthful outcome is recorded in the durable receipt." >&2
+    exit "$candidate_rc"
+  fi
 
   step "APPLE BETA RELEASE (candidate source)"
   cat <<EOF
@@ -935,6 +1011,20 @@ python3 scripts/ci/apple-tf-gate.py authorize \
   --out "${APPLE_TF_AUTH_DIR:-build/apple-tf-authorization}/pre" \
   || fail "this TestFlight write is not authorized by a protected approval and current live evidence."
 
+step "durable TestFlight receipt"
+tf_receipt_prepare release "$jj_version" "$local_sha" "$platform" --kernel-tag "$release_tag" \
+  || fail "the TestFlight receipt is unresolved or its durable pre-upload intent could not be persisted; refusing to sign."
+if [ "$TF_RECEIPT_ACTION" = "skip" ]; then
+  python3 scripts/ci/apple-tf-gate.py authorize \
+    --repo "$repo" --source release --version "$jj_version" \
+    --candidate-sha "$local_sha" --platform "$platform" \
+    --out "${APPLE_TF_AUTH_DIR:-build/apple-tf-authorization}/post" \
+    || fail "the release authorization/evidence is no longer valid."
+  echo "Nothing to upload: the durable receipt says every requested platform is already accepted/done for this exact release and build."
+  exit 0
+fi
+[ "$TF_RECEIPT_ACTION" = "sign" ] || fail "unexpected receipt action '$TF_RECEIPT_ACTION' for the release upload."
+
 # Materialise both Apple sources at their own pinned revisions, then install the ONE verified
 # framework into each. A failure here is fatal: publishing with only one client's source present
 # would either build the wrong UI for a platform or ship a half-configured release.
@@ -960,36 +1050,32 @@ step "sign and upload"
 echo "  Libbox is installed and verified; the pipeline below will not rebuild it."
 echo
 
-# The build number is derived HERE, once, for two reasons.
-#
-# It is what keeps iOS and macOS on the same number: release-apple.sh only derives one when the
-# caller left it unset, and both builders then read the same exported value.
-#
-# It is also what lets the summary below report the real number. When release-apple.sh generated it
-# in its own process, the value never reached this shell, so the summary printed a placeholder for
-# every default run. An explicit APPLE_BUILD_NUMBER from the caller still wins.
-if [ -z "${APPLE_BUILD_NUMBER:-}" ]; then
-  export APPLE_BUILD_NUMBER="$(date -u +%Y%m%d%H%M)"
-fi
-if [ -n "${APPLE_TF_RECEIPT:-}" ]; then
-  python3 scripts/ci/apple-tf-receipt.py ensure \
-    --repository "$repo" --source release --version "$jj_version" \
-    --build-number "$APPLE_BUILD_NUMBER" --kernel-sha "$local_sha" \
-    --kernel-tag "$release_tag" --receipt "$APPLE_TF_RECEIPT" --platforms "$platform" \
-    || fail "the release receipt identity could not be verified; refusing to sign."
-fi
-
 # APPLE_USE_PREBUILT_LIBBOX is what keeps the local run from compiling a fourth copy. release-apple.sh
 # owns signing, the overlays, archiving, export and upload; nothing about that path is duplicated here.
-APPLE_USE_PREBUILT_LIBBOX=1 ./scripts/release-apple.sh "$testflight_mode"
-
-# Recheck after the upload. A same-SHA failure or newer failing attempt that appeared during the
-# upload revokes the authority and fails this run, even though the transport may have accepted it.
-python3 scripts/ci/apple-tf-gate.py authorize \
-  --repo "$repo" --source release --version "$jj_version" \
-  --candidate-sha "$local_sha" --platform "$platform" \
-  --out "${APPLE_TF_AUTH_DIR:-build/apple-tf-authorization}/post" \
-  || fail "the release authorization/evidence is no longer valid after the upload."
+release_rc=0
+APPLE_TF_RECEIPT_PREPARED=1 APPLE_USE_PREBUILT_LIBBOX=1 ./scripts/release-apple.sh "$testflight_mode" \
+  || release_rc=$?
+release_outcome=success
+if [ "$release_rc" -eq 0 ]; then
+  # Recheck after the upload. A same-SHA failure or newer failing attempt that appeared during the
+  # upload revokes the authority and fails this run, even though the transport may have accepted it.
+  if ! python3 scripts/ci/apple-tf-gate.py authorize \
+    --repo "$repo" --source release --version "$jj_version" \
+    --candidate-sha "$local_sha" --platform "$platform" \
+    --out "${APPLE_TF_AUTH_DIR:-build/apple-tf-authorization}/post"; then
+    release_outcome=failure
+    release_rc=1
+  fi
+else
+  release_outcome=failure
+fi
+tf_receipt_finish release "$jj_version" "$local_sha" "$platform" "$release_outcome" \
+  --kernel-tag "$release_tag" \
+  || fail "the release upload outcome could not be durably recorded; the durable receipt remains unresolved and a retry will fail closed."
+if [ "$release_rc" -ne 0 ]; then
+  echo "FAIL: the release signing/upload step failed (exit $release_rc); the truthful outcome is recorded in the durable receipt." >&2
+  exit "$release_rc"
+fi
 
 step "APPLE BETA RELEASE"
 # The summary states the ACTUAL source. It is computed from `use_canonical` - the same variable

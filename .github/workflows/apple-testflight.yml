@@ -49,10 +49,13 @@ name: Apple TestFlight
 # and the strict latest-attempt evidence-state must still be green. The signing Mac rechecks the
 # same authority immediately before its keychain. verify-only never runs this gate and needs no
 # approval. An upload requires an explicit `build_number`; a retry reuses that number and consults
-# the exact per-platform receipt artifact. Already-uploaded platforms are skipped (no re-sign or
-# re-upload), uncertain uploads block, and the receipt distinguishes transport-accepted `uploaded`
-# from ASC `processing`/`processed`/`internal-testing` (which this workflow does not query; its
-# receipt records asc.state=not-checked unless an explicit App Store Connect readback is imported).
+# the exact per-platform receipt. Its authoritative store is an append-only chain of annotated
+# tags under refs/tags/jjb-tf-receipt/v1/ (written only by the signing job with contents:write);
+# expiring Actions artifacts are audit proof, not the recovery authority. Already-uploaded platforms
+# are skipped (no re-sign or re-upload), uncertain/missing/tampered history blocks instead of being
+# retried, and a new `build_number` is the explicit recovery boundary. The receipt distinguishes
+# transport-accepted `uploaded` from ASC `processing`/`processed`/`internal-testing` (which this
+# workflow does not query; it records asc.state=not-checked unless explicit ASC readback is imported).
 #
 # The dedicated keychain is a ONE-TIME setup on the signing Mac (create it, put it first in the
 # keychain search list, move the Apple Distribution identity into it). The unlock step below fails
@@ -354,6 +357,12 @@ jobs:
     needs: authorize
     if: ${{ inputs.mode != 'verify' && needs.authorize.outputs.needs_signing == 'true' }}
     runs-on: [self-hosted, macOS, jiejie-apple]
+    # Least privilege for the durable receipt: only this signing job may append receipt tag
+    # objects/refs using the workflow token. The hosted authorize job and verify-candidate remain
+    # contents:read/actions:read; no other workflow gets a write scope.
+    permissions:
+      contents: write
+      actions: read
     timeout-minutes: 180
     env:
       # No job-wide credential on purpose. APPLE_RUNNER_TOKEN is injected only into the two steps
@@ -979,53 +988,11 @@ jobs:
           echo "APPLE_TRUSTED_TOOLING_SHA=$GITHUB_SHA" >> "$GITHUB_ENV"
           echo "candidate build context: $candidate_root (kernel $KERNEL_SHA, scripts from $GITHUB_SHA)"
 
-      - name: load the exact TestFlight upload receipt
-        if: inputs.mode == 'upload'
-        id: receipt_load
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SOURCE_SHA: ${{ needs.authorize.outputs.source_sha }}
-          VERSION: ${{ needs.authorize.outputs.version }}
-        run: |
-          set -euo pipefail
-          args=(--repo "$GITHUB_REPOSITORY" --source "$SOURCE" --version "$VERSION" \
-                --build-number "$BUILD_NUMBER" --kernel-sha "$SOURCE_SHA" --platform "$PLATFORM" \
-                --out "$RUNNER_TEMP/apple-testflight-receipt.json" \
-                --state-out "$RUNNER_TEMP/apple-tf-receipt-state.json" --mode upload)
-          if [ "$SOURCE" = "release" ]; then
-            args+=(--kernel-tag "$KERNEL_TAG")
-          else
-            args+=(--apple-run-id "$APPLE_RUN_ID" --apple-run-attempt "$APPLE_RUN_ATTEMPT" \
-                   --apple-client-sha "$CANDIDATE_APPLE_SHA" --producer-ref "$PRODUCER_REF")
-          fi
-          python3 scripts/ci/apple-tf-receipt.py fetch "${args[@]}"
-
-      - name: record the pre-upload intent in the receipt
-        if: inputs.mode == 'upload'
-        id: receipt_intent
-        run: |
-          set -euo pipefail
-          receipt="$RUNNER_TEMP/apple-testflight-receipt.json"
-          python3 scripts/ci/apple-tf-receipt.py intent --receipt "$receipt" \
-            --platforms "$PLATFORM" --workflow-run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"
-          name="$(python3 scripts/ci/apple-tf-receipt.py name --receipt "$receipt" \
-            --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --suffix pre)"
-          mkdir -p "$RUNNER_TEMP/tf-receipt-pre"
-          cp "$receipt" "$RUNNER_TEMP/tf-receipt-pre/receipt.json"
-          echo "artifact_name=$name" >> "$GITHUB_OUTPUT"
-
-      # If the runner disappears while the upload is in flight this artifact is the newest receipt:
-      # its `uploading` state blocks a blind retry. A successful run replaces it with a newer post
-      # artifact carrying the per-platform uploaded/not-uploaded result.
-      - name: retain the pre-upload receipt intent
-        if: inputs.mode == 'upload'
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ steps.receipt_intent.outputs.artifact_name }}
-          path: ${{ runner.temp }}/tf-receipt-pre/receipt.json
-          retention-days: 30
-          if-no-files-found: error
-
+      # Durable receipt authority is read and its pre-upload intent persisted inside
+      # publish-apple-beta.sh (the same code path as the manual Mac entry), BEFORE release-apple.sh
+      # can sign anything. A runner that dies later leaves the durable intent as `uploading`, so a
+      # retry blocks instead of re-signing/re-uploading. The post artifact below carries the final
+      # receipt plus the pre/post authorization and evidence proof for auditing.
       - name: sign, export and upload
         id: sign_upload
         if: inputs.mode == 'upload'
@@ -1050,6 +1017,9 @@ jobs:
           # identity before signing and rechecks approval + live evidence after the upload.
           APPLE_TF_RECEIPT: ${{ runner.temp }}/apple-testflight-receipt.json
           APPLE_TF_AUTH_DIR: ${{ runner.temp }}/apple-tf-authorization
+          # Receipt refs are written through this workflow-scoped token (contents:write only on
+          # this signing job). Source download/approval/evidence reads keep using GH_TOKEN above.
+          APPLE_TF_STORE_TOKEN: ${{ github.token }}
           # Do NOT pin CODE_SIGN_IDENTITY to Apple Distribution for the archive. Xcode's automatic
           # signing archives with the development identity (Apple Development plus a Team development
           # profile); pinning Apple Distribution makes every target fail with

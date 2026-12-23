@@ -150,6 +150,10 @@ step() {
 # before any signing-environment work instead of being retried blindly.
 tf_ios_action="upload"
 tf_macos_action="upload"
+tf_prepared_flag=()
+if [ "${APPLE_TF_RECEIPT_PREPARED:-0}" = "1" ]; then
+  tf_prepared_flag=(--prepared)
+fi
 if [ "$APPLE_SIGNING_MODE" = "testflight" ] && [ -n "${APPLE_TF_RECEIPT:-}" ]; then
   [ -f "$APPLE_TF_RECEIPT" ] || {
     echo "FAIL: APPLE_TF_RECEIPT=$APPLE_TF_RECEIPT does not exist; refusing to decide by guess." >&2
@@ -159,7 +163,7 @@ if [ "$APPLE_SIGNING_MODE" = "testflight" ] && [ -n "${APPLE_TF_RECEIPT:-}" ]; t
   if [ "$build_ios" = "1" ]; then
     tf_ios_action="$(python3 "$root/scripts/ci/apple-tf-receipt.py" action \
       --receipt "$APPLE_TF_RECEIPT" --platform ios --version "$release_version" \
-      --build-number "${APPLE_BUILD_NUMBER:-}")" || exit 1
+      --build-number "${APPLE_BUILD_NUMBER:-}" "${tf_prepared_flag[@]}")" || exit 1
     case "$tf_ios_action" in
       upload|skip-uploaded|skip-processing|skip-processed|skip-internal-testing) ;;
       *)
@@ -172,7 +176,7 @@ if [ "$APPLE_SIGNING_MODE" = "testflight" ] && [ -n "${APPLE_TF_RECEIPT:-}" ]; t
   if [ "$build_macos" = "1" ]; then
     tf_macos_action="$(python3 "$root/scripts/ci/apple-tf-receipt.py" action \
       --receipt "$APPLE_TF_RECEIPT" --platform macos --version "$release_version" \
-      --build-number "${APPLE_BUILD_NUMBER:-}")" || exit 1
+      --build-number "${APPLE_BUILD_NUMBER:-}" "${tf_prepared_flag[@]}")" || exit 1
     case "$tf_macos_action" in
       upload|skip-uploaded|skip-processing|skip-processed|skip-internal-testing) ;;
       *)

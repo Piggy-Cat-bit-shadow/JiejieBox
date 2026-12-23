@@ -2149,7 +2149,7 @@ def check_e11_testflight_authority_and_receipts():
            "build_number" in inputs
            and "mode=upload requires an explicit numeric build_number" in text,
            "build_number input")
-    report("E11 TF: actions evidence and receipt reads have read-only scope",
+    report("E11 TF: workflow default and hosted/verify scopes stay read-only",
            (doc.get("permissions") or {}).get("actions") == "read"
            and (doc.get("permissions") or {}).get("contents") == "read",
            str(doc.get("permissions")))
@@ -2164,7 +2164,9 @@ def check_e11_testflight_authority_and_receipts():
            and "apple-tf-gate.py verify-release" in arun
            and "apple-tf-gate.py authorize" in arun
            and "secrets." not in arun
-           and (authorize.get("permissions") or {}).get("actions") == "read",
+           and "apple-tf-receipt.py fetch" in arun
+           and (authorize.get("permissions") or {}).get("actions") == "read"
+           and (authorize.get("permissions") or {}).get("contents") == "read",
            "authorize job runs on ubuntu-latest with no secrets")
     report("E11 TF: signing Mac needs the hosted authorization and no longer duplicates verify-only",
            jobs["testflight"].get("needs") == "authorize"
@@ -2182,23 +2184,27 @@ def check_e11_testflight_authority_and_receipts():
            and "apple-tf-gate.py authorize" in
            str(next(step for step in tsteps if step.get("name") == recheck).get("run")),
            "recheck order")
-    report("E11 TF: the receipt is loaded/intended before signing and finalized afterwards",
-           "load the exact TestFlight upload receipt" in tnames
-           and "record the pre-upload intent in the receipt" in tnames
-           and "retain the pre-upload receipt intent" in tnames
+    report("E11 TF: durable receipt prepare/finish live in the shared signing entry, not artifacts",
+           "load the exact TestFlight upload receipt" not in tnames
+           and "record the pre-upload intent in the receipt" not in tnames
+           and "retain the pre-upload receipt intent" not in tnames
            and "sign, export and upload" in tnames
            and "finalize the per-platform TestFlight receipt and proof" in tnames
            and "retain the final TestFlight receipt and authorization proof" in tnames
-           and tnames.index("record the pre-upload intent in the receipt")
-           < tnames.index("sign, export and upload")
+           and tnames.index("sign, export and upload")
            < tnames.index("finalize the per-platform TestFlight receipt and proof"),
-           "receipt steps around sign/upload")
+           "artifact is final proof only; durable intent/finish is inside publish-apple-beta.sh")
     sign = next(step for step in tsteps if step.get("name") == "sign, export and upload")
     senv = sign.get("env") or {}
-    report("E11 TF: signing step receives the exact receipt and authorization proof paths",
+    report("E11 TF: signing step receives the exact receipt, proof and store token",
            senv.get("APPLE_TF_RECEIPT") == "${{ runner.temp }}/apple-testflight-receipt.json"
-           and senv.get("APPLE_TF_AUTH_DIR") == "${{ runner.temp }}/apple-tf-authorization",
+           and senv.get("APPLE_TF_AUTH_DIR") == "${{ runner.temp }}/apple-tf-authorization"
+           and senv.get("APPLE_TF_STORE_TOKEN") == "${{ github.token }}",
            str(sorted(k for k in senv if k.startswith("APPLE_TF_"))))
+    report("E11 TF: only the signing job can write durable receipt refs",
+           (jobs["testflight"].get("permissions") or {}).get("contents") == "write"
+           and (jobs["testflight"].get("permissions") or {}).get("actions") == "read",
+           str(jobs["testflight"].get("permissions")))
     report("E11 TF: no strict evidence read has an allow-not-ready escape",
            "--allow-not-ready" not in text,
            "strict evidence-state only")
@@ -2248,6 +2254,25 @@ def check_e11_testflight_authority_and_receipts():
            'suffix in ("pre", "post")' in receipt
            and 'run{run_id}-attempt{attempt}-{suffix}' in receipt,
            "artifact naming")
+    report("E11 receipts: durable append-only annotated-tag store outranks expiring artifacts",
+           "load_durable_receipt" in receipt and "store_append" in receipt
+           and "git/matching-refs" in receipt and "git/tags" in receipt and "git/refs" in receipt
+           and '"POST"' in receipt and '"PATCH"' not in receipt and '"DELETE"' not in receipt
+           and "previous_tag" in receipt and "previous_message_sha256" in receipt
+           and "STORE_MAX_SEQUENCE" in receipt
+           and "different source" in receipt and "candidate/kernel identity" in receipt
+           and "refusing to mix identities" in receipt,
+           "immutable receipt tags with chain/hash/conflict validation")
+    fetch_source = receipt[receipt.index("def fetch("):receipt.index("def prepare(")]
+    prepare_source = receipt[receipt.index("def prepare("):receipt.index("def ensure(")]
+    report("E11 receipts: hosted/manual prepare read durable first and persist intent before signing",
+           "durable = load_durable_receipt" in fetch_source
+           and fetch_source.index("load_durable_receipt") < fetch_source.index("load_prior_receipt")
+           and "durable = load_durable_receipt" in prepare_source
+           and "store_append" in prepare_source
+           and "pre-upload intent" in prepare_source
+           and "def finish(" in receipt and "upload result:" in receipt,
+           "durable -> legacy artifacts -> new; durable intent and upload result")
     publish = open(os.path.join(REPO, "scripts", "publish-apple-beta.sh"),
                    encoding="utf-8").read()
     candidate_start = publish.index("2a. explicit candidate source")
@@ -2262,20 +2287,28 @@ def check_e11_testflight_authority_and_receipts():
            and '--out "${APPLE_TF_AUTH_DIR:-build/apple-tf-authorization}/pre"' in publish
            and '--out "${APPLE_TF_AUTH_DIR:-build/apple-tf-authorization}/post"' in publish
            and "apple-tf-gate.py verify-release" in publish
-           and "apple-tf-receipt.py ensure" in publish,
+           and "apple-tf-receipt.py prepare" in publish
+           and "apple-tf-receipt.py finish" in publish
+           and "APPLE_TF_RECEIPT_PREPARED=1" in publish
+           and "tf_receipt_prepare" in publish and "tf_receipt_finish" in publish,
            "pre/post gate on both sources")
     follow_helper = open(os.path.join(HERE, "apple-release.py"), encoding="utf-8").read()
     report("E11 follow: the historical manual follow upload also runs the write gate",
            'str(gate), "authorize"' in follow_helper
            and "apple-follow-authorization" in follow_helper
-           and follow_helper.count('str(gate), "authorize"') >= 2,
-           "follow pre/post authorization")
+           and follow_helper.count('str(gate), "authorize"') >= 2
+           and "apple-tf-receipt.py" in follow_helper
+           and '"prepare"' in follow_helper and '"finish"' in follow_helper
+           and "APPLE_TF_RECEIPT_PREPARED" in follow_helper,
+           "follow pre/post authorization + durable receipt")
     release_apple = open(os.path.join(REPO, "scripts", "release-apple.sh"),
                          encoding="utf-8").read()
     report("E11 Apple helpers: release-apple skips per-platform receipt states; builders record "
            "exact upload boundaries",
            "apple-tf-receipt.py" in release_apple
            and "tf_ios_action" in release_apple
+           and "APPLE_TF_RECEIPT_PREPARED" in release_apple
+           and '"${tf_prepared_flag[@]}"' in release_apple
            and "tf_receipt_restore_unstarted" in release_apple
            and release_apple.count("tf_ios_started=1") >= 2
            and release_apple.count("tf_macos_started=1") >= 2

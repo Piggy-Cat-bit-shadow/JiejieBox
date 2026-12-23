@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import copy
 import datetime as dt
+import hashlib
 import importlib.util
 import json
 import os
@@ -650,6 +651,7 @@ class ReceiptFetchCliTests(unittest.TestCase):
             gh.write_text(
                 "#!/usr/bin/env bash\n"
                 "case \"$*\" in\n"
+                "  *'git/matching-refs'*) exit 0 ;;\n"
                 "  *'actions/artifacts?per_page=100'*)\n"
                 "    printf '12\\ttestflight-receipt-release-0.1.67-202612240230-"
                 "aaaaaaaaaaaa-run700-attempt1-post\\t2026-12-24T02:50:00Z\\tfalse\\t700\\n'\n"
@@ -703,6 +705,7 @@ class ReceiptFetchCliTests(unittest.TestCase):
             gh.write_text(
                 "#!/usr/bin/env bash\n"
                 "case \"$*\" in\n"
+                "  *'git/matching-refs'*) exit 0 ;;\n"
                 "  *'actions/artifacts?per_page=100'*)\n"
                 "    printf '13\\ttestflight-receipt-release-0.1.67-202612240230-"
                 "aaaaaaaaaaaa-run700-attempt1-post\\t2026-12-24T02:50:00Z\\tfalse\\t700\\n'\n"
@@ -729,10 +732,530 @@ class ReceiptFetchCliTests(unittest.TestCase):
                 env=env, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             wrote = github_output.read_text()
-            self.assertIn("needs_signing=false", wrote)
+            # Legacy artifact-only skip still needs one signing-job prepare run to seed the durable
+            # receipt chain; prepare then skips without signing. Durable skip is tested below.
+            self.assertIn("needs_signing=true", wrote)
             self.assertIn("upload_action=skip", wrote)
             self.assertIn("Decision: **skip**", result.stdout)
             self.assertIn("skip-uploaded", result.stdout)
+
+
+class FakeGitHubStore:
+    """Stateful fake of the GitHub git refs/tags API used by the durable receipt store."""
+
+    def __init__(self):
+        self.tag_objects = {}
+        self.refs = {}
+
+    def _matching(self, api_ref):
+        prefix = "refs/" + api_ref.rstrip("/")
+        rows = []
+        for ref, sha in sorted(self.refs.items()):
+            if ref.startswith(prefix):
+                rows.append({"ref": ref, "object": {"sha": sha, "type": "tag"}})
+        return rows
+
+    def gh(self, args, binary=False, env=None):
+        self.assert_api(args, binary)
+        endpoint = next(arg for arg in args if arg.startswith("repos/"))
+        if "/git/matching-refs/" in endpoint:
+            api_ref = endpoint.split("/git/matching-refs/", 1)[1]
+            rows = self._matching(api_ref)
+            if "--jq" in args:
+                return "".join("\t".join([r["ref"], r["object"]["sha"], r["object"]["type"]]) + "\n"
+                               for r in rows)
+            return json.dumps(rows)
+        if "/git/tags/" in endpoint:
+            sha = endpoint.rsplit("/", 1)[1]
+            if sha not in self.tag_objects:
+                raise receipt.ReceiptError("gh api failed: Not Found")
+            return json.dumps(self.tag_objects[sha])
+        if "/git/ref/" in endpoint:
+            ref = "refs/" + endpoint.split("/git/ref/", 1)[1]
+            sha = self.refs.get(ref)
+            if not sha:
+                raise receipt.ReceiptError("gh api failed: Not Found")
+            return json.dumps({"ref": ref, "object": {"sha": sha, "type": "tag"}})
+        if "/actions/artifacts?per_page=100" in endpoint:
+            return ""  # artifact history is gone/empty; durable reads must carry recovery
+        raise AssertionError(f"FakeGitHubStore: unexpected read {args}")
+
+    def gh_json(self, args, payload, env=None):
+        self.assert_api(args, False)
+        endpoint = next(arg for arg in args if arg.startswith("repos/"))
+        if endpoint.endswith("/git/tags"):
+            message = payload["message"]
+            sha = hashlib.sha1(message.encode("utf-8")).hexdigest()
+            self.tag_objects[sha] = {"sha": sha, "tag": payload["tag"], "message": message,
+                                     "object": {"type": payload["type"], "sha": payload["object"]}}
+            return {"sha": sha}
+        if endpoint.endswith("/git/refs"):
+            ref = payload["ref"]
+            if ref in self.refs:
+                raise receipt.ReceiptError("gh api failed: Reference already exists")
+            self.refs[ref] = payload["sha"]
+            return {"ref": ref, "object": {"sha": payload["sha"], "type": "tag"}}
+        raise AssertionError(f"FakeGitHubStore: unexpected write {args}")
+
+    def assert_api(self, args, binary):
+        assert args[0] == "api" and not binary
+        assert not any(arg.startswith("--method=PATCH") for arg in args)
+
+
+def prepare_namespace(root, source="release", **changes):
+    values = dict(repository=REPO, source=source, version=VERSION, build_number=BUILD,
+                  kernel_sha=KERNEL, kernel_tag=TAG if source == "release" else "",
+                  apple_run_id="424242" if source == "candidate" else None,
+                  apple_run_attempt="2" if source == "candidate" else None,
+                  apple_client_sha=APPLE if source == "candidate" else "",
+                  producer_ref="testing" if source == "candidate" else "",
+                  repo=REPO, receipt=str(Path(root) / "receipt.json"),
+                  base_out=str(Path(root) / "intent.json"),
+                  state_out=str(Path(root) / "state.json"),
+                  platform="both" if source == "release" else "ios",
+                  workflow_run="777", attempt="1")
+    values.update(changes)
+    return argparse.Namespace(**values)
+
+
+def finish_namespace(root, source="release", outcome="success", **changes):
+    values = dict(repository=REPO, source=source, version=VERSION, build_number=BUILD,
+                  kernel_sha=KERNEL, kernel_tag=TAG if source == "release" else "",
+                  apple_run_id="424242" if source == "candidate" else None,
+                  apple_run_attempt="2" if source == "candidate" else None,
+                  apple_client_sha=APPLE if source == "candidate" else "",
+                  producer_ref="testing" if source == "candidate" else "",
+                  repo=REPO, receipt=str(Path(root) / "receipt.json"),
+                  base_receipt=str(Path(root) / "intent.json"),
+                  platform="both" if source == "release" else "ios",
+                  sign_outcome=outcome, auth_dir=str(Path(root) / "auth"),
+                  workflow_run="777", attempt="1", out="")
+    values.update(changes)
+    return argparse.Namespace(**values)
+
+
+def write_auth(root, pre="passed", post="passed"):
+    for stage, state in (("pre", pre), ("post", post)):
+        directory = Path(root) / "auth" / stage
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "authorization.json").write_text(json.dumps({
+            "schema": 1, "kind": "testflight-authorization", "state": state,
+            "checked_at": NOW, "candidate_sha": KERNEL, "version": VERSION,
+            "platforms": ["ios", "macos"], "error": "" if state == "passed" else "revoked",
+        }))
+        (directory / "evidence-state.json").write_text("{}")
+
+
+def mark_local_uploaded(root, platforms):
+    path = Path(root) / "receipt.json"
+    document = receipt.load_receipt(path)
+    for platform in platforms:
+        if document["platforms"][platform]["state"] == "uploading":
+            receipt.mark_builder_state(document, platform, "not-uploaded")
+        if document["platforms"][platform]["state"] == "uploaded":
+            continue
+        receipt.mark_builder_state(document, platform, "uploading")
+        receipt.mark_builder_state(document, platform, "uploaded", upload_exit=0,
+                                   bundle_id="com.example.app")
+    receipt.save_receipt(path, document)
+
+
+class DurableReceiptTests(unittest.TestCase):
+    def setUp(self):
+        self.fake = FakeGitHubStore()
+        self.gh = patch.object(receipt, "_gh", side_effect=self.fake.gh)
+        self.gh_json = patch.object(receipt, "_gh_json", side_effect=self.fake.gh_json)
+        self.gh.start()
+        self.gh_json.start()
+
+    def tearDown(self):
+        self.gh_json.stop()
+        self.gh.stop()
+
+    def test_hosted_upload_then_manual_retry_survives_artifact_purge_without_reupload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            args = prepare_namespace(root)
+            self.assertEqual(receipt.prepare(args), 0)
+            state = json.loads((root / "state.json").read_text())
+            self.assertEqual(state["action"], "sign")
+            self.assertEqual(state["receipt_source"], "new")
+            self.assertEqual(state["durable_sequence"], 1)
+            mark_local_uploaded(root, ["ios", "macos"])
+            write_auth(root)
+            self.assertEqual(receipt.finish(finish_namespace(root)), 0)
+            durable = receipt.load_durable_receipt(REPO, identity())
+            self.assertEqual(durable["sequence"], 2)
+            self.assertEqual(durable["reason"], "upload result: success")
+            self.assertEqual(durable["receipt"]["platforms"]["ios"]["state"], "uploaded")
+            self.assertEqual(durable["receipt"]["platforms"]["macos"]["state"], "uploaded")
+            refs_before = dict(self.fake.refs)
+
+            # Artifacts are gone (fake returns an empty list). A later manual prepare for the same
+            # release identity/build must use the durable chain and skip without re-signing.
+            manual = prepare_namespace(root, receipt=str(root / "manual-receipt.json"),
+                                       base_out=str(root / "manual-intent.json"),
+                                       state_out=str(root / "manual-state.json"),
+                                       workflow_run="", attempt="")
+            self.assertEqual(receipt.prepare(manual), 0)
+            state = json.loads((root / "manual-state.json").read_text())
+            self.assertEqual(state["action"], "skip")
+            self.assertEqual(state["receipt_source"], "durable")
+            self.assertEqual(self.fake.refs, refs_before, "a no-op retry must not append a receipt")
+            self.assertEqual(receipt.decide(receipt.load_receipt(manual.receipt), ["ios", "macos"])["action"],
+                             "skip")
+
+    def test_partial_platform_state_retries_only_missing_platform_and_requires_prepared_intent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(receipt.prepare(prepare_namespace(root)), 0)
+            # Simulate a run where iOS was accepted and macOS failed before uploading.
+            mark_local_uploaded(root, ["ios"])
+            local = receipt.load_receipt(root / "receipt.json")
+            receipt.mark_builder_state(local, "macos", "not-uploaded")
+            receipt.save_receipt(root / "receipt.json", local)
+            write_auth(root, post="missing")
+            self.assertEqual(receipt.finish(finish_namespace(root, outcome="failure")), 0)
+            durable = receipt.load_durable_receipt(REPO, identity())
+            self.assertEqual(durable["receipt"]["platforms"]["ios"]["state"], "uploaded")
+            self.assertEqual(durable["receipt"]["platforms"]["macos"]["state"], "not-uploaded")
+            seq = durable["sequence"]
+
+            retry = prepare_namespace(root, receipt=str(root / "retry.json"),
+                                      base_out=str(root / "retry-intent.json"),
+                                      state_out=str(root / "retry-state.json"))
+            self.assertEqual(receipt.prepare(retry), 0)
+            state = json.loads((root / "retry-state.json").read_text())
+            self.assertEqual(state["action"], "sign")
+            retry_doc = receipt.load_receipt(retry.receipt)
+            self.assertEqual(retry_doc["platforms"]["ios"]["state"], "uploaded")
+            self.assertEqual(retry_doc["platforms"]["macos"]["state"], "uploading")
+            # The prepared upload may run the macOS builder, but a raw action read must still block
+            # an unresolved uploading state; only the publish orchestrator's prepared flag lifts it.
+            self.assertEqual(receipt.action_for(retry_doc, "macos", prepared=False), "block-uploading")
+            self.assertEqual(receipt.action_for(retry_doc, "macos", prepared=True), "upload")
+            self.assertEqual(receipt.action_for(retry_doc, "ios", prepared=True), "skip-uploaded")
+            self.assertGreater(receipt.load_durable_receipt(REPO, identity())["sequence"], seq)
+
+            # Mark only macOS uploaded on the retry receipt.
+            doc = receipt.load_receipt(retry.receipt)
+            receipt.mark_builder_state(doc, "macos", "not-uploaded")
+            receipt.mark_builder_state(doc, "macos", "uploading")
+            receipt.mark_builder_state(doc, "macos", "uploaded", upload_exit=0)
+            receipt.save_receipt(retry.receipt, doc)
+            write_auth(root)
+            retry_finish = finish_namespace(
+                root, receipt=retry.receipt, base_receipt=retry.base_out)
+            self.assertEqual(receipt.finish(retry_finish), 0)
+            final = receipt.load_durable_receipt(REPO, identity())
+            self.assertEqual(final["receipt"]["platforms"]["ios"]["state"], "uploaded")
+            self.assertEqual(final["receipt"]["platforms"]["macos"]["state"], "uploaded")
+            self.assertEqual(receipt.decide(final["receipt"], ["ios", "macos"])["action"], "skip")
+
+    def test_missing_prepared_intent_or_tampered_chain_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(receipt.prepare(prepare_namespace(root)), 0)
+            mark_local_uploaded(root, ["ios", "macos"])
+            write_auth(root)
+            intent = root / "intent.json"
+            # A missing durable store after prepare (lost tags) is not a new build.
+            self.fake.refs.clear()
+            with self.assertRaisesRegex(receipt.ReceiptError, "durable receipt is missing"):
+                receipt.finish(finish_namespace(root))
+            self.assertEqual(intent.exists(), True)
+
+            # Rebuild a fresh durable chain, then tamper with message bytes without moving the ref.
+            fresh = root / "fresh"
+            fresh.mkdir()
+            self.assertEqual(receipt.prepare(prepare_namespace(fresh)), 0)
+            ref = next(iter(self.fake.refs))
+            sha = self.fake.refs[ref]
+            self.fake.tag_objects[sha]["message"] = self.fake.tag_objects[sha]["message"].replace(
+                '"reason":"pre-upload intent"', '"reason":"pre-upload intent "', 1)
+            with self.assertRaisesRegex(receipt.ReceiptError, "digest|tampered|hashes"):
+                receipt.load_durable_receipt(REPO, identity())
+
+    def test_durable_chain_gap_duplicate_and_wrong_target_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(receipt.prepare(prepare_namespace(root)), 0)
+            mark_local_uploaded(root, ["ios", "macos"])
+            write_auth(root)
+            self.assertEqual(receipt.finish(finish_namespace(root)), 0)
+            refs = dict(self.fake.refs)
+            seq1 = next(ref for ref in refs if "/000001-" in ref)
+            seq2 = next(ref for ref in refs if "/000002-" in ref)
+
+            # Deleting the first link leaves sequence 2 pointing at a missing previous tag.
+            del self.fake.refs[seq1]
+            with self.assertRaisesRegex(receipt.ReceiptError, "gap|contiguous|chain"):
+                receipt.load_durable_receipt(REPO, identity())
+            self.fake.refs = dict(refs)
+
+            # A second ref claiming the same sequence (different message digest) is ambiguous.
+            duplicate = seq2.rsplit("-", 1)[0] + "-" + "0" * 16
+            self.fake.refs[duplicate] = self.fake.refs[seq2]
+            with self.assertRaisesRegex(receipt.ReceiptError, "gap or duplicate|duplicate"):
+                receipt.load_durable_receipt(REPO, identity())
+            self.fake.refs = dict(refs)
+
+            # A validly named tag whose inner object points at another commit is not this receipt.
+            seq2_sha = self.fake.refs[seq2]
+            original_object = dict(self.fake.tag_objects[seq2_sha]["object"])
+            self.fake.tag_objects[seq2_sha]["object"]["sha"] = "c" * 40
+            with self.assertRaisesRegex(receipt.ReceiptError, "kernel commit|different|points"):
+                receipt.load_durable_receipt(REPO, identity())
+            self.fake.tag_objects[seq2_sha]["object"] = original_object
+
+            # A lightweight ref instead of an annotated tag is refused by the API type.
+            self.fake._matching_original = self.fake._matching
+            self.fake._matching = lambda api_ref: [
+                dict(row, object=dict(row["object"], type="commit"))
+                for row in self.fake._matching_original(api_ref)]
+            with self.assertRaisesRegex(receipt.ReceiptError, "annotated tag"):
+                receipt.load_durable_receipt(REPO, identity())
+            self.fake._matching = self.fake._matching_original
+
+    def test_cross_candidate_source_and_kernel_identities_conflict_while_new_build_recovers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(receipt.prepare(prepare_namespace(root, source="candidate")), 0)
+            # Same version/build/kernel: a different candidate tuple must not be treated as a fresh
+            # receipt (the durable key digest differs, but the build identity conflicts).
+            other = receipt.make_identity(REPO, "candidate", VERSION, BUILD, KERNEL,
+                                          apple_run_id=999, apple_run_attempt=1,
+                                          apple_client_sha=APPLE, producer_ref="testing")
+            with self.assertRaisesRegex(receipt.ReceiptError, "different source or candidate/kernel"):
+                receipt.load_durable_receipt(REPO, other)
+            release_view = receipt.make_identity(REPO, "release", VERSION, BUILD, KERNEL,
+                                                 kernel_tag=TAG)
+            with self.assertRaisesRegex(receipt.ReceiptError, "different source or candidate/kernel"):
+                receipt.load_durable_receipt(REPO, release_view)
+            different_kernel = receipt.make_identity(
+                REPO, "candidate", VERSION, BUILD, "d" * 40, apple_run_id=424242,
+                apple_run_attempt=2, apple_client_sha=APPLE, producer_ref="testing")
+            with self.assertRaisesRegex(receipt.ReceiptError, "different source or candidate/kernel"):
+                receipt.load_durable_receipt(REPO, different_kernel)
+            # An explicit new build number is a different Apple build identity and is allowed even
+            # while the old build's unresolved uploading receipt remains.
+            new_build = prepare_namespace(root, source="candidate", build_number="202612240299",
+                                           receipt=str(root / "new-receipt.json"),
+                                           base_out=str(root / "new-intent.json"),
+                                           state_out=str(root / "new-state.json"))
+            self.assertEqual(receipt.prepare(new_build), 0)
+            state = json.loads((root / "new-state.json").read_text())
+            self.assertEqual(state["action"], "sign")
+            self.assertEqual(state["durable_sequence"], 1)
+
+    def test_uncertain_upload_is_durable_and_blocks_blind_retry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(receipt.prepare(prepare_namespace(root)), 0)
+            document = receipt.load_receipt(root / "receipt.json")
+            for platform in ("ios", "macos"):
+                receipt.mark_builder_state(document, platform, "not-uploaded")
+                receipt.mark_builder_state(document, platform, "uploading")
+                receipt.mark_builder_state(document, platform, "upload-uncertain", upload_exit=1)
+            receipt.save_receipt(root / "receipt.json", document)
+            write_auth(root, post="missing")
+            self.assertEqual(receipt.finish(finish_namespace(root, outcome="failure")), 0)
+            durable = receipt.load_durable_receipt(REPO, identity())
+            self.assertEqual(durable["receipt"]["platforms"]["ios"]["state"], "upload-uncertain")
+            self.assertEqual(durable["receipt"]["platforms"]["macos"]["state"], "upload-uncertain")
+            refs = dict(self.fake.refs)
+            retry = prepare_namespace(root, receipt=str(root / "retry.json"),
+                                      base_out=str(root / "retry-intent.json"),
+                                      state_out=str(root / "retry-state.json"))
+            self.assertEqual(receipt.prepare(retry), 3)
+            state = json.loads((root / "retry-state.json").read_text())
+            self.assertEqual(state["action"], "blocked")
+            self.assertEqual(self.fake.refs, refs, "blocked retry must not append or overwrite state")
+
+    def test_finish_refuses_a_concurrent_durable_change_and_legacy_artifacts_seed_the_store(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(receipt.prepare(prepare_namespace(root)), 0)
+            intent = receipt.load_receipt(root / "intent.json")
+            mark_local_uploaded(root, ["ios", "macos"])
+            write_auth(root)
+            # Another writer advances the durable sequence after our prepare.
+            other = copy.deepcopy(intent)
+            other["events"].append({"at": NOW, "platform": "ios", "state": "uploaded",
+                                    "note": "concurrent writer"})
+            receipt.store_append(REPO, other, expected_sequence=1, reason="concurrent test")
+            with self.assertRaisesRegex(receipt.ReceiptError, "changed since prepare|stale"):
+                receipt.finish(finish_namespace(root))
+
+        # Legacy artifact-only state (no durable refs yet) with both platforms uploaded: prepare
+        # must not sign, and must seed a durable snapshot so later artifact expiry is harmless.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.fake.refs.clear()
+            self.fake.tag_objects.clear()
+            legacy = receipt.new_receipt(identity(), ["ios", "macos"])
+            for platform in ("ios", "macos"):
+                legacy["platforms"][platform]["state"] = "uploaded"
+            legacy["platforms"]["ios"]["uploaded_at"] = NOW
+            self.assertTrue(all(not ref for ref in self.fake.refs))
+            with patch.object(receipt, "load_prior_receipt", return_value=legacy):
+                args = prepare_namespace(root)
+                self.assertEqual(receipt.prepare(args), 0)
+            state = json.loads((root / "state.json").read_text())
+            self.assertEqual(state["action"], "skip")
+            self.assertEqual(state["receipt_source"], "artifacts")
+            self.assertEqual(state["durable_sequence"], 1)
+            durable = receipt.load_durable_receipt(REPO, identity())
+            self.assertEqual(durable["receipt"]["platforms"]["ios"]["state"], "uploaded")
+            self.assertEqual(durable["reason"], "import legacy artifact receipt")
+            refs_before = dict(self.fake.refs)
+            # Now artifacts are purged; a second prepare reads only the durable chain.
+            with patch.object(receipt, "load_prior_receipt",
+                              side_effect=AssertionError("artifact fallback must not be read")):
+                args = prepare_namespace(root, receipt=str(root / "again.json"),
+                                         base_out=str(root / "again-intent.json"),
+                                         state_out=str(root / "again-state.json"))
+                self.assertEqual(receipt.prepare(args), 0)
+            self.assertEqual(json.loads((root / "again-state.json").read_text())["action"], "skip")
+            self.assertEqual(self.fake.refs, refs_before)
+
+
+FAKE_GH = r'''#!/usr/bin/env python3
+import hashlib, json, os, sys
+state_path = os.environ["MOCK_GH_STATE"]
+state = json.load(open(state_path, encoding="utf-8"))
+args = sys.argv[1:]
+if not args or args[0] != "api":
+    sys.stderr.write("unexpected gh command: %r\n" % (args,)); sys.exit(1)
+endpoint = next(a for a in args if a.startswith("repos/"))
+method_post = "--method" in args and args[args.index("--method") + 1] == "POST"
+payload = json.load(sys.stdin) if "--input" in args else None
+def save():
+    with open(state_path, "w", encoding="utf-8") as out:
+        json.dump(state, out)
+if "/git/matching-refs/" in endpoint:
+    ref = endpoint.split("/git/matching-refs/", 1)[1]
+    rows = [{"ref": r, "object": {"sha": s, "type": "tag"}}
+            for r, s in sorted(state["refs"].items()) if r.startswith("refs/" + ref)]
+    if "--jq" in args:
+        sys.stdout.write("".join("\t".join([r["ref"], r["object"]["sha"], r["object"]["type"]]) + "\n" for r in rows))
+    else:
+        json.dump(rows, sys.stdout)
+elif "/git/tags/" in endpoint and not method_post:
+    sha = endpoint.rsplit("/", 1)[1]
+    if sha not in state["tags"]:
+        sys.stderr.write("Not Found\n"); sys.exit(1)
+    json.dump(state["tags"][sha], sys.stdout)
+elif "/git/tags" in endpoint and method_post:
+    message = payload["message"]
+    sha = hashlib.sha1(message.encode("utf-8")).hexdigest()
+    state["tags"][sha] = {"sha": sha, "tag": payload["tag"], "message": message,
+                          "object": {"type": payload["type"], "sha": payload["object"]}}
+    save(); json.dump({"sha": sha}, sys.stdout)
+elif endpoint.endswith("/git/refs") and method_post:
+    ref = payload["ref"]
+    if ref in state["refs"]:
+        sys.stderr.write("Reference already exists\n"); sys.exit(1)
+    state["refs"][ref] = payload["sha"]; save()
+    json.dump({"ref": ref, "object": {"sha": payload["sha"], "type": "tag"}}, sys.stdout)
+elif "/git/ref/" in endpoint:
+    ref = "refs/" + endpoint.split("/git/ref/", 1)[1]
+    if ref not in state["refs"]:
+        sys.stderr.write("Not Found\n"); sys.exit(1)
+    json.dump({"ref": ref, "object": {"sha": state["refs"][ref], "type": "tag"}}, sys.stdout)
+elif "/actions/artifacts?per_page=100" in endpoint:
+    sys.stdout.write("")  # artifact history is empty/gone
+else:
+    sys.stderr.write("unexpected gh api: %r\n" % (args,)); sys.exit(1)
+'''
+
+
+@unittest.skipIf(os.name == "nt", "uses a POSIX fake gh executable")
+class ReceiptCliIntegrationTests(unittest.TestCase):
+    def run_cli(self, args, env):
+        return subprocess.run([sys.executable, str(HERE / "apple-tf-receipt.py")] + args,
+                              env=env, text=True, capture_output=True)
+
+    def prepare_args(self, root, receipt, base, state, source="release"):
+        args = ["prepare", "--repo", REPO, "--source", source, "--version", VERSION,
+                "--build-number", BUILD, "--kernel-sha", KERNEL, "--platform",
+                "both" if source == "release" else "ios",
+                "--receipt", str(receipt), "--base-out", str(base), "--state-out", str(state),
+                "--workflow-run", "777", "--attempt", "1"]
+        if source == "release":
+            args += ["--kernel-tag", TAG]
+        else:
+            args += ["--apple-run-id", "424242", "--apple-run-attempt", "2",
+                     "--apple-client-sha", APPLE, "--producer-ref", "testing"]
+        return args
+
+    def test_cli_prepare_finish_and_manual_skip_through_the_real_gh_api_shape(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            fake_gh = bin_dir / "gh"
+            fake_gh.write_text(FAKE_GH, encoding="utf-8")
+            fake_gh.chmod(0o755)
+            store = root / "store.json"
+            store.write_text(json.dumps({"tags": {}, "refs": {}}))
+            env = os.environ.copy()
+            env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
+            env["MOCK_GH_STATE"] = str(store)
+            env.pop("APPLE_TF_STORE_TOKEN", None)
+
+            receipt_path, base_path = root / "receipt.json", root / "intent.json"
+            result = self.run_cli(self.prepare_args(
+                root, receipt_path, base_path, root / "state.json"), env)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(json.loads((root / "state.json").read_text())["action"], "sign")
+            self.assertEqual(len(json.loads(store.read_text())["refs"]), 1)
+
+            # Builder boundary CLI writes only the local materialized receipt.
+            for platform in ("ios", "macos"):
+                for state in ("not-uploaded", "uploading", "uploaded"):
+                    command = ["mark", "--receipt", str(receipt_path), "--platform", platform,
+                               "--state", state]
+                    if state == "uploaded":
+                        command += ["--bundle-id", "com.example.app", "--exit-code", "0"]
+                    marked = self.run_cli(command, env)
+                    self.assertEqual(marked.returncode, 0, marked.stdout + marked.stderr)
+            write_auth(root)
+            finish = self.run_cli([
+                "finish", "--repo", REPO, "--source", "release", "--version", VERSION,
+                "--build-number", BUILD, "--kernel-sha", KERNEL, "--kernel-tag", TAG,
+                "--platform", "both", "--receipt", str(receipt_path),
+                "--base-receipt", str(base_path), "--sign-outcome", "success",
+                "--auth-dir", str(root / "auth"), "--workflow-run", "777", "--attempt", "1"], env)
+            self.assertEqual(finish.returncode, 0, finish.stdout + finish.stderr)
+            self.assertIn("durable receipt outcome persisted: sequence 2", finish.stdout)
+            state = json.loads(store.read_text())
+            self.assertEqual(len(state["refs"]), 2)
+            refs_before = dict(state["refs"])
+
+            # A manual later run with artifact history gone (fake returns no artifacts) and a
+            # different local receipt path must read the same durable chain and skip signing.
+            manual_receipt = root / "manual-receipt.json"
+            manual = self.run_cli(self.prepare_args(
+                root, manual_receipt, root / "manual-intent.json", root / "manual-state.json"),
+                env)
+            self.assertEqual(manual.returncode, 0, manual.stdout + manual.stderr)
+            manual_state = json.loads((root / "manual-state.json").read_text())
+            self.assertEqual(manual_state["action"], "skip")
+            self.assertEqual(manual_state["receipt_source"], "durable")
+            self.assertEqual(json.loads(store.read_text())["refs"], refs_before)
+
+            # Tampering with the stored tag object message makes the next read fail closed.
+            tampered = json.loads(store.read_text())
+            sha = next(iter(tampered["tags"]))
+            tampered["tags"][sha]["message"] = tampered["tags"][sha]["message"].replace(
+                '"sequence":1', '"sequence": 1', 1)
+            store.write_text(json.dumps(tampered))
+            failed = self.run_cli(self.prepare_args(
+                root, root / "tampered.json", root / "tampered-intent.json",
+                root / "tampered-state.json"), env)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertRegex(failed.stderr, "digest|tampered|hash")
 
 
 if __name__ == "__main__":

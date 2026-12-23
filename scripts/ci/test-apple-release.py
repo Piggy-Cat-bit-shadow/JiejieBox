@@ -322,6 +322,12 @@ class ReleaseTests(unittest.TestCase):
                     ar.write_json(target / "manifest.json", dict(manifest(), artifact_sha256="hash"))
             def subprocess_run(args, **kwargs):
                 calls.append(tuple(args))
+                if len(args) > 2 and str(args[1]).endswith("apple-tf-receipt.py"):
+                    self.assertIn(args[2], ("prepare", "finish"))
+                    if args[2] == "prepare":
+                        decision = Path(args[args.index("--state-out") + 1])
+                        ar.write_json(decision, {"decision": {"action": "sign"}})
+                    return
                 if args[1] == "scripts/release-apple.sh":
                     self.assertEqual(args[-1], "testflight-ios")
                     self.assertEqual(kwargs["env"]["APPLE_CLIENT_REF"], "b" * 40)
@@ -340,6 +346,11 @@ class ReleaseTests(unittest.TestCase):
                           if any("apple-tf-gate.py" in str(argument) for argument in call)]
             self.assertEqual(len(gate_calls), 2, "follow must call the write gate before and after")
             self.assertTrue(all("authorize" in call for call in gate_calls))
+            helper_calls = [call for call in calls
+                            if any("apple-tf-receipt.py" in str(argument) for argument in call)]
+            self.assertEqual(len(helper_calls), 2,
+                             "follow must prepare and finish the durable receipt")
+            self.assertEqual([call[2] for call in helper_calls], ["prepare", "finish"])
             self.assertTrue(list((controller / "build/apple-follow").glob("*/published.json")))
             self.assertFalse(list((controller / "build/apple-follow").glob("*.lock")))
 

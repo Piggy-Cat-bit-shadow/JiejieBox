@@ -654,6 +654,28 @@ def follow(args):
                         "--version", c["jj_version"], "--candidate-sha", c["parent_sha"],
                         "--platform", args.platform, "--out", str(auth_dir / "pre")],
                        cwd=root, env=env, check=True)
+        receipt_helper = Path(__file__).resolve().with_name("apple-tf-receipt.py")
+        receipt = root / "build/apple-follow-receipt.json"
+        intent = root / "build/apple-follow-receipt.intent.json"
+        decision_file = root / "build/apple-follow-receipt-decision.json"
+        identity_args = ["--repo", repo, "--source", "release", "--version", c["jj_version"],
+                         "--build-number", env["APPLE_BUILD_NUMBER"],
+                         "--kernel-sha", c["parent_sha"], "--kernel-tag", c["release_tag"],
+                         "--platform", args.platform]
+        subprocess.run([sys.executable, str(receipt_helper), "prepare"] + identity_args + [
+            "--receipt", str(receipt), "--base-out", str(intent),
+            "--state-out", str(decision_file)], cwd=root, env=env, check=True)
+        receipt_action = read_json(decision_file)["decision"]["action"]
+        if receipt_action == "skip":
+            print("Nothing to upload: the durable receipt already records every requested platform "
+                  "as accepted/done for this exact release and build.", flush=True)
+            write_json(session / "published.json", {"skipped": True, "receipt": str(receipt),
+                                                     "candidate": c})
+            return
+        require(receipt_action == "sign",
+                f"unexpected receipt action {receipt_action!r} for the follow upload")
+        env.update(APPLE_TF_RECEIPT=str(receipt), APPLE_TF_AUTH_DIR=str(auth_dir),
+                   APPLE_TF_RECEIPT_PREPARED="1")
         if "ios" in platforms:
             subprocess.run(["git", "submodule", "update", "--init", "clients/apple"],
                            cwd=root, env=env, check=True)
@@ -691,12 +713,20 @@ def follow(args):
         print(f"Mac workspace: {root}\nTestFlight: {c['jj_version']} ({env['APPLE_BUILD_NUMBER']})\n"
               f"Formal Release must use: apple_run_id={c['run_id']} apple_run_attempt={attempt}", flush=True)
         target = "testflight" if args.platform == "both" else "testflight-" + args.platform
-        subprocess.run(["bash", "scripts/release-apple.sh", target], cwd=root, env=env, check=True)
+        finish_args = ([sys.executable, str(receipt_helper), "finish"] + identity_args + [
+            "--receipt", str(receipt), "--base-receipt", str(intent),
+            "--auth-dir", str(auth_dir), "--workflow-run", "", "--attempt", ""])
+        try:
+            subprocess.run(["bash", "scripts/release-apple.sh", target], cwd=root, env=env, check=True)
+        except subprocess.CalledProcessError:
+            subprocess.run(finish_args + ["--sign-outcome", "failure"], cwd=root, env=env, check=False)
+            raise
         subprocess.run([sys.executable, str(gate), "authorize",
                         "--repo", repo, "--source", "release",
                         "--version", c["jj_version"], "--candidate-sha", c["parent_sha"],
                         "--platform", args.platform, "--out", str(auth_dir / "post")],
                        cwd=root, env=env, check=True)
+        subprocess.run(finish_args + ["--sign-outcome", "success"], cwd=root, env=env, check=True)
         write_json(session / "published.json", read_json(context_path))
     finally:
         lock.rmdir()
