@@ -28,6 +28,8 @@ import subprocess
 import sys
 import tempfile
 
+import yaml
+
 ZERO_SHA = "0" * 40
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
@@ -257,6 +259,71 @@ def main():
             check("the guard CLI exits 0", result.returncode == 0, result.stderr.strip())
             check("the guard CLI prints unchanged=true",
                   "unchanged=true" in result.stdout, result.stdout.strip())
+
+    # ---------------------------------------------------------------------------------------------
+    # E05 workflow shape. The preflight job must stay cheap and come first; the expensive producer
+    # byte verification must stay intact behind `bound == 'true'`, and the selector coverage graph
+    # may only be skipped on a proof that the preflight job classified as valid.
+    # ---------------------------------------------------------------------------------------------
+    binding_workflow = os.path.join(root, ".github", "workflows", "android-libbox-binding.yml")
+    with open(binding_workflow, encoding="utf-8") as handle:
+        workflow = yaml.safe_load(handle.read())
+    jobs = workflow.get("jobs") or {}
+    preflight = jobs.get("preflight") or {}
+    full_job = jobs.get("binding") or {}
+    preflight_steps = preflight.get("steps") or []
+    full_steps = full_job.get("steps") or []
+    preflight_body = "\n".join(str(step.get("run") or "") for step in preflight_steps)
+    full_body = "\n".join(str(step.get("run") or "") for step in full_steps)
+    check("binding workflow has a cheap preflight job that needs no job",
+          bool(preflight) and not preflight.get("needs"), str(preflight.get("needs")))
+    check("preflight runs the binding classifier",
+          "android-libbox-binding.py preflight" in preflight_body)
+    check("preflight runs both the selftest and the status/proof/rebind fixture",
+          "android-libbox-binding.py selftest" in preflight_body
+          and "check-android-client-libbox-lock.py --selftest" in preflight_body
+          and "test-android-binding-preflight.py" in preflight_body)
+    check("preflight downloads no producer artifact and makes no Actions API call",
+          "gh run download" not in preflight_body and "gh api" not in preflight_body)
+    check("preflight resolves no Go dependency graph",
+          "go list" not in preflight_body and "go run" not in preflight_body)
+    check("preflight publishes status, bound and selector_proof outputs",
+          {"status", "bound", "selector_proof"} <= set(preflight.get("outputs") or {}),
+          str(preflight.get("outputs")))
+    check("full producer verification is gated on preflight bound == 'true'",
+          full_job.get("needs") == "preflight"
+          and "needs.preflight.outputs.bound == 'true'" in str(full_job.get("if")),
+          "%r %r" % (full_job.get("needs"), full_job.get("if")))
+    check("full job still downloads the frozen producer records and payloads",
+          "gh run download" in full_body and "--pattern 'android-core-arm64*'" in full_body)
+    check("full job still verifies the primary chain on the producer's own bytes",
+          "android-libbox-binding.py verify" in full_body
+          and "--manifest" in full_body and "--expected-producer" in full_body)
+    check("full job still verifies the additional ABI records and payloads",
+          "android_libbox_binding_abi.py" in full_body and "--payload" in full_body)
+    check("full job still cross-checks the client lock against the manifest",
+          "check-android-client-libbox-lock.py" in full_body)
+    check("full job enables the Go module/build cache before its optional graph step",
+          any(str(step.get("uses") or "").startswith("actions/setup-go@") for step in full_steps)
+          and "cache: true" in open(binding_workflow, encoding="utf-8").read())
+    cover_steps = [step for step in full_steps
+                   if str(step.get("name")) == "Every resolved dependency file is inside the hashed input set"]
+    check("the expensive covers step is conditional on a non-valid selector proof",
+          len(cover_steps) == 1
+          and cover_steps[0].get("if") == "needs.preflight.outputs.selector_proof != 'true'",
+          str([step.get("if") for step in cover_steps]))
+    proof_steps = [step for step in full_steps
+                   if str(step.get("name")) == "Reuse the selector coverage proof recorded for this tree"]
+    check("the proof-reuse alternative is declared with the complementary condition",
+          len(proof_steps) == 1
+          and proof_steps[0].get("if") == "needs.preflight.outputs.selector_proof == 'true'"
+          and "gh run download" not in str(proof_steps[0].get("run") or ""))
+    triggers = workflow.get("on") or workflow.get(True) or {}
+    dispatch = (triggers.get("workflow_dispatch") or {}).get("inputs") or {}
+    check("a manual binding dispatch is strict about pending-production by default",
+          (dispatch.get("require_bound") or {}).get("type") == "boolean"
+          and (dispatch.get("require_bound") or {}).get("default") is True,
+          str(dispatch.get("require_bound")))
 
     print()
     if failures:

@@ -52,6 +52,16 @@ Usage:
     # what the digest is over, at any revision
     android-libbox-binding.py inputs --root . --rev <rev>
 
+    # cheap first-stage classification: no producer download, no go list dependency graph
+    android-libbox-binding.py preflight --root . --client-tree <...> --json
+    android-libbox-binding.py preflight --root . --client-tree <...> --require-bound
+
+    # after both `covers --require-native --require-embed` runs pass for the bound tree, record
+    # their proof so a matching-tree run can reuse it instead of resolving the graph again
+    android-libbox-binding.py record-coverage --root . --rev HEAD \
+        --tags android-main=<comma,tags> --tags android-legacy=<comma,tags> \
+        --deps android-main=deps-android-main.json --deps android-legacy=deps-android-legacy.json
+
     # negative controls
     android-libbox-binding.py selftest
 """
@@ -96,6 +106,16 @@ DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 
 MAIN_VARIANT = "android-main"
 LEGACY_VARIANT = "android-legacy"
+
+# The labels of the only `verify` checks that are allowed to mean "the structure is valid, but
+# this tree's AAR inputs have moved past the frozen producer". Every other FAIL is a real error:
+# a wrong consumer, a wrong lock, a forged/mismatched record or a malformed binding.
+SOURCE_INPUT_LABEL = "this tree's AAR source inputs are the producer's"
+FULL_INPUT_LABEL = "this tree's full AAR build inputs (sources + NDK) are the producer's"
+PRODUCER_SOURCE_INPUT_LABEL = "the producer commit hashes to the recorded source input digest"
+PRODUCER_FULL_INPUT_LABEL = "the producer commit hashes to the recorded input digest"
+PENDING_INPUT_LABELS = frozenset((SOURCE_INPUT_LABEL, FULL_INPUT_LABEL,
+                                  PRODUCER_SOURCE_INPUT_LABEL, PRODUCER_FULL_INPUT_LABEL))
 
 
 class Failure(Exception):
@@ -246,6 +266,41 @@ def input_digest(root, rev, client_tree=None):
     return sha256_bytes(payload), entries
 
 
+def selector_inputs_digest(root, rev):
+    """Hash the facts `covers` reads besides the hashed input set: tree shape and embed sources.
+
+    `covers --require-native` scans every tracked path for a native suffix and `--require-embed`
+    resolves `//go:embed` patterns against the tracked path list and the bytes of every non-test
+    `.go` file (including files under trees the build-input digest excludes). A proof keyed on
+    `source_digest` alone would therefore go stale-in-the-wrong-direction when, for example, a
+    testdata native file or a scripts/*.go embed directive changed. This digest makes those
+    inputs part of the proof's identity without hashing the bytes of documentation or tests,
+    whose content the coverage check never reads.
+    """
+    raw = git(root, "ls-tree", "-r", "-z", rev, binary=True)
+    paths = []
+    go_sources = []
+    for record in raw.split(b"\0"):
+        if not record:
+            continue
+        meta, sep, raw_path = record.partition(b"\t")
+        if not sep:
+            continue
+        fields = meta.split(b" ")
+        if len(fields) != 3:
+            continue
+        kind, object_id = fields[1], fields[2]
+        path = raw_path.decode("utf-8", "replace")
+        paths.append(path)
+        if kind == b"blob" and path.endswith(".go") and not path.endswith("_test.go"):
+            go_sources.append((path, object_id.decode("ascii")))
+    paths.sort()
+    go_sources.sort()
+    payload = ("paths\0" + "\n".join(paths) + "\ngo\0"
+               + "\n".join("%s\0%s" % (path, blob) for path, blob in go_sources)).encode("utf-8")
+    return sha256_bytes(payload)
+
+
 def load_binding(path):
     with open(path, encoding="utf-8") as handle:
         binding = json.load(handle)
@@ -377,6 +432,16 @@ def verify(root, binding_path, client_tree, manifest_path, aar_path, legacy_aar_
     gitlink = git(root, "rev-parse", "HEAD:" + CLIENT_PATH).strip()
     check("the clients/android gitlink is the bound consumer", gitlink == c_commit,
           "gitlink=%s binding=%s" % (gitlink, c_commit))
+    # A stale local client checkout can otherwise make the lock and NDK checks read bytes that are
+    # not the gitlink's. CI always checks the submodule out at the gitlink, so this is a no-op
+    # there; a local run with an old checkout now fails instead of silently checking another C.
+    if client_tree and os.path.exists(os.path.join(client_tree, ".git")):
+        try:
+            checked_out = git(client_tree, "rev-parse", "HEAD").strip()
+            check("the client checkout is at the bound consumer commit", checked_out == c_commit,
+                  "checkout=%s binding=%s" % (checked_out, c_commit))
+        except Failure as exc:
+            check("the client checkout is at the bound consumer commit", False, str(exc))
     try:
         with open(os.path.join(root, SOURCE_LOCK_PATH), encoding="utf-8") as handle:
             source_lock = json.load(handle)
@@ -416,6 +481,17 @@ def verify(root, binding_path, client_tree, manifest_path, aar_path, legacy_aar_
                 check("the client lock's %s is the producer's %s digest" % (key, variant),
                       lock.get(key, "").lower() == by_variant[variant]["sha256"].lower(),
                       "lock=%s producer=%s" % (lock.get(key, ""), by_variant[variant]["sha256"]))
+            # The additional-ABI checker has its own contract that this primary verifier never
+            # called. Its no-file mode is all structure and client-lock identity (no payload bytes),
+            # so running it here closes the "verify passed but the second ABI's lock keys are not
+            # pinned" hole without duplicating the workflow's file-backed ABI step.
+            if binding.get("additional_producers"):
+                try:
+                    abi_problems, _ = _abi_helper().verify_additional_producers(binding, lock)
+                except Exception as exc:  # a helper import error must fail the gate, not skip it
+                    abi_problems = ["the additional-ABI checker could not run: %s" % exc]
+                check("every additional ABI producer is structurally valid and pinned by the client lock",
+                      not abi_problems, "; ".join(abi_problems))
 
     # --- the producer's own records, when the producer artifacts were downloaded -----------------
     if manifest_path:
@@ -485,14 +561,14 @@ def verify(root, binding_path, client_tree, manifest_path, aar_path, legacy_aar_
     # client tree; where it is absent the check is reported as NOT RUN rather than assumed.
     if inputs.get("source_digest"):
         head_source, head_entries = input_digest(root, "HEAD")
-        check("this tree's AAR source inputs are the producer's",
+        check(SOURCE_INPUT_LABEL,
               head_source == inputs["source_digest"],
               "tree=%s binding=%s (%d source files)" % (head_source, inputs["source_digest"], len(head_entries)))
     if client_tree is None:
         note("the NDK half of the input digest was not checked: no --client-tree was supplied")
     else:
         head_digest, head_entries = input_digest(root, "HEAD", client_tree)
-        check("this tree's full AAR build inputs (sources + NDK) are the producer's",
+        check(FULL_INPUT_LABEL,
               head_digest == inputs.get("digest"),
               "tree=%s binding=%s (%d input files)" % (head_digest, inputs.get("digest"), len(head_entries)))
         recorded = inputs.get("digest")
@@ -507,11 +583,11 @@ def verify(root, binding_path, client_tree, manifest_path, aar_path, legacy_aar_
             if client_tree is None:
                 digest, entries = input_digest(root, rev)
                 expected = inputs.get("source_digest")
-                label = "the producer commit hashes to the recorded source input digest"
+                label = PRODUCER_SOURCE_INPUT_LABEL
             else:
                 digest, entries = input_digest(root, rev, client_tree)
                 expected = inputs.get("digest")
-                label = "the producer commit hashes to the recorded input digest"
+                label = PRODUCER_FULL_INPUT_LABEL
         except Failure as exc:
             check("the producer's own input digest can be recomputed", False, str(exc))
             continue
@@ -522,6 +598,276 @@ def verify(root, binding_path, client_tree, manifest_path, aar_path, legacy_aar_
               "%s=%s binding=%s (%d input files)" % (rev[:9], digest, expected, len(entries)))
 
     return failures
+
+
+def _abi_helper():
+    """Load the additional-ABI verifier that sits beside this script."""
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "android_libbox_binding_abi.py")
+    name = "android_libbox_binding_abi_e05"
+    module = sys.modules.get(name)
+    if module is not None and getattr(module, "__file__", None) == path:
+        return module
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def selector_proof_state(root, binding, rev="HEAD", script_path=None):
+    """Return (state, problems) for the recorded coverage proof.
+
+    A proof is reusable only when it names the same source input digest and the same verifier
+    source bytes. It is not a general cache: the selector, the coverage check and its native/embed
+    requirements are part of the verifier's bytes, and the tree digest fixes every tracked input
+    and every profile-tag composition input. Anything else (missing, malformed, stale) forces the
+    full `covers` graph to run again; this function never reports "valid" for a proof that cannot
+    be tied to the current tree and verifier.
+    """
+    proof = binding.get("selector_proof")
+    if not isinstance(proof, dict):
+        return "missing", ["the binding records no selector_proof"]
+    problems = []
+    if proof.get("schema_version") != 1:
+        problems.append("selector_proof.schema_version is %r, expected 1" % proof.get("schema_version"))
+    if not isinstance(proof.get("profiles"), dict):
+        problems.append("selector_proof.profiles is not an object")
+    if problems:
+        return "invalid", problems
+    try:
+        source_digest, entries = input_digest(root, rev)
+    except Failure as exc:
+        return "invalid", [str(exc)]
+    if str(proof.get("source_digest", "")) != source_digest:
+        return "stale", ["selector_proof.source_digest=%s, tree=%s"
+                         % (proof.get("source_digest"), source_digest)]
+    if proof.get("source_count") != len(entries):
+        return "stale", ["selector_proof.source_count=%r, tree=%d"
+                         % (proof.get("source_count"), len(entries))]
+    try:
+        selector_digest = selector_inputs_digest(root, rev)
+    except Failure as exc:
+        return "invalid", [str(exc)]
+    if str(proof.get("selector_inputs_digest", "")) != selector_digest:
+        return "stale", ["selector_proof.selector_inputs_digest=%s, tree=%s"
+                         % (proof.get("selector_inputs_digest"), selector_digest)]
+    verifier = sha256_file(script_path or os.path.abspath(__file__))
+    if str(proof.get("verifier_sha256", "")).lower() != verifier:
+        return "stale", ["selector_proof.verifier_sha256=%s, current verifier=%s"
+                         % (proof.get("verifier_sha256"), verifier)]
+    for variant in (MAIN_VARIANT, LEGACY_VARIANT):
+        entry = proof["profiles"].get(variant)
+        if not isinstance(entry, dict):
+            return "invalid", ["selector_proof.profiles.%s is missing" % variant]
+        tags = entry.get("tags")
+        if not isinstance(tags, str) or not tags.strip():
+            return "invalid", ["selector_proof.profiles.%s.tags is empty" % variant]
+        if str(entry.get("tags_sha256", "")).lower() != sha256_bytes(tags.encode("utf-8")):
+            return "invalid", ["selector_proof.profiles.%s.tags_sha256 does not hash its tags" % variant]
+    return "valid", []
+
+
+def record_coverage(root, binding_path, rev, tags_by_profile, deps_by_profile):
+    """Run the full covers check and record its proof for the binding's current source digest.
+
+    This is the write half of selector_proof_state. It only records a proof when the binding's
+    `build_inputs.source_digest` is the revision being checked, so a proof can never be moved to a
+    tree whose producer/consumer records have not been updated. Both profiles must resolve, and
+    `covers --require-native --require-embed` has to return no missing file.
+    """
+    try:
+        binding = load_binding(binding_path)
+    except (OSError, ValueError, Failure) as exc:
+        return ["cannot read %s: %s" % (binding_path, exc)]
+    problems = binding_shape(binding)
+    if problems:
+        return ["the binding is not well formed: %s" % "; ".join(problems)]
+    try:
+        source_digest, entries = input_digest(root, rev)
+    except Failure as exc:
+        return [str(exc)]
+    recorded = (binding.get("build_inputs") or {}).get("source_digest")
+    if recorded != source_digest:
+        return [
+            "pending-production: build_inputs.source_digest is %r but %s hashes to %s; update the "
+            "producer records for this tree before recording a selector proof"
+            % (recorded, rev, source_digest)
+        ]
+    profiles = {}
+    failures = []
+    for variant in (MAIN_VARIANT, LEGACY_VARIANT):
+        tags = str(tags_by_profile.get(variant, "")).strip()
+        deps = deps_by_profile.get(variant)
+        if not tags:
+            failures.append("%s: no resolved tags supplied" % variant)
+            continue
+        if not deps or not os.path.isfile(deps):
+            failures.append("%s: the go list -deps -json dump is missing: %r" % (variant, deps))
+            continue
+        try:
+            missing = covers(root, rev, deps, require_native=True, require_embed=True)
+        except Failure as exc:
+            failures.append("%s: %s" % (variant, exc))
+            continue
+        if missing:
+            failures.append("%s: %d dependency file(s) are outside the hashed input set: %s"
+                            % (variant, len(missing), ", ".join(missing[:5])))
+            continue
+        profiles[variant] = {
+            "tags": tags,
+            "tags_sha256": sha256_bytes(tags.encode("utf-8")),
+        }
+    if failures:
+        return failures
+    binding["selector_proof"] = {
+        "schema_version": 1,
+        "source_digest": source_digest,
+        "source_count": len(entries),
+        "selector_inputs_digest": selector_inputs_digest(root, rev),
+        "verifier_sha256": sha256_file(os.path.abspath(__file__)),
+        "profiles": profiles,
+    }
+    with open(binding_path, "w", encoding="utf-8", newline="\n") as handle:
+        json.dump(binding, handle, indent=2)
+        handle.write("\n")
+    return []
+
+
+def preflight(root, binding_path, client_tree, expected_producer=None):
+    """Classify a binding without downloading producer artifacts or resolving the Go graph.
+
+    Returns one JSON-serialisable object with status:
+      * "bound" - the static chain is valid and this tree's inputs are the producer's;
+      * "stale/pending-production" - structure, consumer, lock and records are valid, but this
+        tree's AAR inputs have moved past the frozen producer: rebuild both ABIs, update P/C/B;
+      * "invalid" - a real error: malformed/forged record, wrong consumer or lock, wrong attempt...
+    """
+    result = {"schema_version": 1, "status": "invalid", "head": None, "problems": []}
+
+    def invalid(message):
+        result["status"] = "invalid"
+        result["problems"].append(message)
+        return result
+
+    try:
+        result["head"] = git(root, "rev-parse", "HEAD").strip()
+    except Failure as exc:
+        return invalid(str(exc))
+    if not os.path.isfile(binding_path):
+        return invalid("no binding at %s; the release chain records no producer" % binding_path)
+    if not client_tree:
+        return invalid("preflight requires --client-tree: the NDK half of the build inputs is unknown "
+                       "without it")
+    try:
+        binding = load_binding(binding_path)
+    except (OSError, ValueError, Failure) as exc:
+        return invalid("%s is not a readable schema_version 1 binding: %s" % (binding_path, exc))
+    if not isinstance(binding.get("producer"), dict) or not isinstance(binding.get("consumer"), dict):
+        return invalid("the binding's producer/consumer is not an object")
+
+    captured = io.StringIO()
+    saved = sys.stdout
+    sys.stdout = captured
+    try:
+        failures = verify(root, binding_path, client_tree, None, None, None, expected_producer)
+    except Exception as exc:  # preflight must report a JSON status, never crash without one
+        sys.stdout = saved
+        return invalid("%s: %s" % (type(exc).__name__, exc))
+    finally:
+        sys.stdout = saved
+    fail_lines = [line[6:].strip() for line in captured.getvalue().splitlines()
+                  if line.startswith("FAIL  ")]
+
+    try:
+        current_source, source_entries = input_digest(root, "HEAD")
+        current_full, full_entries = input_digest(root, "HEAD", client_tree)
+    except Failure as exc:
+        return invalid(str(exc))
+
+    producer = binding.get("producer") or {}
+    consumer = binding.get("consumer") or {}
+    inputs = binding.get("build_inputs") or {}
+    result.update({
+        "producer": {
+            "commit": producer.get("commit"),
+            "run_id": producer.get("run_id"),
+            "run_attempt": producer.get("run_attempt"),
+            "version": producer.get("version"),
+            "workflow": producer.get("workflow"),
+        },
+        "consumer": {
+            "commit": consumer.get("commit"),
+            "lock": consumer.get("lock", LOCK_NAME),
+            "lock_sha256": consumer.get("lock_sha256"),
+        },
+        "inputs": {
+            "current": {
+                "source_digest": current_source,
+                "source_count": len(source_entries),
+                "digest": current_full,
+                "count": len(full_entries),
+                "ndk_version": ndk_pin(client_tree),
+            },
+            "bound": {
+                "source_digest": inputs.get("source_digest"),
+                "source_count": inputs.get("source_count"),
+                "digest": inputs.get("digest"),
+                "count": inputs.get("count"),
+            },
+        },
+    })
+    targets = [{
+        "abi": "android/arm64",
+        "workflow": producer.get("workflow", WORKFLOW_PATH),
+        "profiles": [entry.get("variant") for entry in producer.get("artifacts") or []
+                     if isinstance(entry, dict)],
+    }]
+    for additional in binding.get("additional_producers") or []:
+        if not isinstance(additional, dict):
+            continue
+        targets.append({
+            "abi": additional.get("abi"),
+            "workflow": additional.get("workflow", ADDITIONAL_WORKFLOW_PATH),
+            "profiles": [entry.get("variant") for entry in additional.get("artifacts") or []
+                         if isinstance(entry, dict)],
+        })
+    result["targets"] = targets
+
+    pending_failed = set(failures) & PENDING_INPUT_LABELS
+    tree_failed = set(failures) & {SOURCE_INPUT_LABEL, FULL_INPUT_LABEL}
+    if not failures:
+        result["status"] = "bound"
+    elif tree_failed and pending_failed and set(failures) <= PENDING_INPUT_LABELS:
+        result["status"] = "stale/pending-production"
+        result["reason"] = ("source_inputs_changed"
+                            if current_source != inputs.get("source_digest")
+                            else "full_build_inputs_changed")
+        result["details"] = fail_lines
+        result["missing_targets"] = [target for target in targets if target["profiles"]]
+        result["next"] = [
+            "Freeze this tree as the source candidate: commit it and dispatch from a branch that "
+            "contains the commit. Source verification (Verify) does not depend on this binding.",
+            "Dispatch %s and %s at that commit with producer_run_id empty to rebuild both ABI "
+            "main+legacy AARs (android/arm64 and android/x86_64)."
+            % (os.path.basename(WORKFLOW_PATH), os.path.basename(ADDITIONAL_WORKFLOW_PATH)),
+            "Record the new producers' manifests/records (commit, run_id, run_attempt, artifact "
+            "names, byte digests and toolchain) in release/android-libbox-binding.json, write the "
+            "primary and X8664 lock fields in clients/android/libbox.lock.properties, and move the "
+            "root clients/android gitlink plus release/source-lock.json to that client commit.",
+            "Record the selector coverage proof for the new tree, then re-run preflight and the "
+            "full verify; a production exit (kernel-release freeze, SFA, release stage) still "
+            "requires the fully bound chain.",
+        ]
+    else:
+        result["problems"] = fail_lines or [str(label) for label in failures] or ["the binding is not valid"]
+
+    try:
+        state, proof_problems = selector_proof_state(root, binding)
+    except Failure as exc:
+        state, proof_problems = "invalid", [str(exc)]
+    result["selector_proof"] = {"status": state, "problems": proof_problems}
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -1191,22 +1537,87 @@ def rebind(root, binding_path, rev, write=False):
     failures = []
     changes = []
 
+    shape = binding_shape(binding)
+    if shape:
+        failures.append("the binding is not well formed: " + "; ".join(shape))
+        return changes, failures
+
     client_tree = os.path.join(root, CLIENT_PATH)
     if not os.path.isdir(client_tree):
         failures.append("%s is not a checkout; the frozen consumer's bytes are not reachable" % client_tree)
         return changes, failures
 
-    consumer = binding.get("consumer") or {}
+    consumer = binding["consumer"]
+    try:
+        gitlink = git(root, "rev-parse", "HEAD:" + CLIENT_PATH).strip()
+        if gitlink != str(consumer.get("commit", "")).lower():
+            failures.append(
+                "the clients/android gitlink %s is not the binding's consumer %s; rebind only "
+                "re-derives fields for the consumer the binding already names"
+                % (gitlink, consumer.get("commit")))
+        with open(os.path.join(root, SOURCE_LOCK_PATH), encoding="utf-8") as handle:
+            source_lock = json.load(handle)
+        pinned = {entry.get("path"): entry.get("pinned")
+                  for entry in source_lock.get("clients", [])}
+        if pinned.get(CLIENT_PATH) != consumer.get("commit"):
+            failures.append(
+                "release/source-lock.json pins %r, not the binding's consumer %r; move the lock "
+                "with the gitlink before rebinding"
+                % (pinned.get(CLIENT_PATH), consumer.get("commit")))
+    except (OSError, ValueError) as exc:
+        failures.append("cannot check the consumer links: %s" % exc)
+    if failures:
+        return changes, failures
+
     # The bytes come from the object database, not from a checkout: a round-trip through a filesystem
     # or an editor can add a byte order mark or rewrite line endings, and both change the digest.
-    lock_raw = git(client_tree, "cat-file", "blob",
-                   "%s:%s" % (consumer.get("commit", ""), consumer.get("lock", LOCK_NAME)), binary=True)
+    try:
+        lock_raw = git(client_tree, "cat-file", "blob",
+                       "%s:%s" % (consumer.get("commit", ""), consumer.get("lock", LOCK_NAME)),
+                       binary=True)
+    except Failure as exc:
+        failures.append("the consumer's lock blob is not readable at the bound commit: %s" % exc)
+        return changes, failures
     lock_digest = sha256_bytes(lock_raw)
     if str(consumer.get("lock_sha256", "")).lower() != lock_digest:
         changes.append(("consumer.lock_sha256", consumer.get("lock_sha256"), lock_digest))
 
     source_digest, source_entries = input_digest(root, rev)
     full_digest, full_entries = input_digest(root, rev, client_tree)
+
+    # Never use rebind to bless a tree that moved past its producer. Before this guard the derived
+    # digest could be rewritten to the new tree while the AARs stayed the old producer's - a stale
+    # artifact would then have a freshly-matching (but false) input digest, and a clone that did
+    # not contain the old producer commit could not catch it.
+    producer_checks = [("producer", str(binding["producer"].get("commit", "")).lower())]
+    for index, additional in enumerate(binding.get("additional_producers") or []):
+        producer_checks.append(("additional_producers[%d]" % index,
+                                str((additional or {}).get("commit", "")).lower()))
+    for label, commit in producer_checks:
+        try:
+            git(root, "cat-file", "-e", commit + "^{commit}")
+        except Failure:
+            failures.append(
+                "%s: producer commit %s is not in this clone; fetch the full history before "
+                "re-deriving inputs" % (label, commit or "<empty>"))
+            continue
+        try:
+            p_source, _ = input_digest(root, commit)
+            p_full, _ = input_digest(root, commit, client_tree)
+        except Failure as exc:
+            failures.append("%s: cannot recompute the producer's inputs: %s" % (label, exc))
+            continue
+        if p_source != source_digest or p_full != full_digest:
+            failures.append(
+                "pending-production: %s producer %s was built from other AAR inputs (source %s, "
+                "full %s) than this tree (source %s, full %s); rebind never rewrites inputs to "
+                "bless stale AARs. Produce the declared ABIs from this tree, update the producer "
+                "and consumer records, then re-run rebind."
+                % (label, commit[:12], p_source[:12], p_full[:12],
+                   source_digest[:12], full_digest[:12]))
+    if failures:
+        return changes, failures
+
     for label, recorded, derived, count, count_derived in (
         ("producer.build_inputs.source_digest", (binding.get("build_inputs") or {}).get("source_digest"),
          source_digest, (binding.get("build_inputs") or {}).get("source_count"), len(source_entries)),
@@ -1277,6 +1688,34 @@ def main():
     rebind_parser.add_argument("--write", action="store_true",
                                help="write the derived values; without it a stale binding is reported")
 
+    preflight_parser = sub.add_parser(
+        "preflight",
+        help="classify bound / stale-pending-production / invalid without downloading AARs or go list",
+    )
+    preflight_parser.add_argument("--root", default=".")
+    preflight_parser.add_argument("--binding", default=None,
+                                  help="defaults to %s under --root" % BINDING_PATH)
+    preflight_parser.add_argument("--client-tree", default=None,
+                                  help="clients/android at the bound consumer commit")
+    preflight_parser.add_argument("--expected-producer", default=None)
+    preflight_parser.add_argument("--json", action="store_true",
+                                  help="print only the structured status document")
+    preflight_parser.add_argument("--require-bound", action="store_true",
+                                  help="treat stale/pending-production as a non-zero exit too")
+
+    coverage_parser = sub.add_parser(
+        "record-coverage",
+        help="record the selector coverage proof after both profile covers checks pass",
+    )
+    coverage_parser.add_argument("--root", default=".")
+    coverage_parser.add_argument("--binding", default=None,
+                                 help="defaults to %s under --root" % BINDING_PATH)
+    coverage_parser.add_argument("--rev", default="HEAD")
+    coverage_parser.add_argument("--tags", action="append", default=[], metavar="PROFILE=TAGS",
+                                 help="comma-joined resolved tags for android-main/android-legacy")
+    coverage_parser.add_argument("--deps", action="append", default=[], metavar="PROFILE=PATH",
+                                 help="the go list -deps -json dump for each profile")
+
     payload_parser = sub.add_parser(
         "bound-payload",
         help="authorise a payload built at the frozen producer to ship under another release SHA",
@@ -1303,6 +1742,69 @@ def main():
                                help="a go list -deps -json dump for one AAR profile")
 
     args = parser.parse_args()
+    if args.command == "preflight":
+        binding = args.binding or os.path.join(args.root, BINDING_PATH)
+        result = preflight(args.root, binding, args.client_tree, args.expected_producer)
+        if args.json:
+            print(json.dumps(result, indent=2, sort_keys=True))
+        else:
+            print("STATUS  %s" % result["status"])
+            print("head    %s" % result.get("head"))
+            producer = result.get("producer") or {}
+            if producer:
+                print("bound   producer %s run %s attempt %s version %s"
+                      % (producer.get("commit"), producer.get("run_id"), producer.get("run_attempt"),
+                         producer.get("version")))
+            inputs = result.get("inputs") or {}
+            if inputs:
+                current = inputs.get("current") or {}
+                bound = inputs.get("bound") or {}
+                print("inputs  tree source=%s full=%s"
+                      % (current.get("source_digest"), current.get("digest")))
+                print("        bound source=%s full=%s"
+                      % (bound.get("source_digest"), bound.get("digest")))
+            for target in result.get("missing_targets") or []:
+                print("MISSING %s profiles=%s workflow=%s"
+                      % (target.get("abi"), ",".join(target.get("profiles") or []),
+                         target.get("workflow")))
+            for problem in result.get("problems") or []:
+                print("FAIL  %s" % problem)
+            for step in result.get("next") or []:
+                print("NEXT  %s" % step)
+            proof = result.get("selector_proof") or {}
+            print("selector_proof=%s" % proof.get("status"))
+        if result["status"] == "invalid":
+            return 1
+        if result["status"] == "stale/pending-production" and args.require_bound:
+            return 1
+        return 0
+    if args.command == "record-coverage":
+        def keyed(items, flag):
+            values = {}
+            for item in items:
+                key, sep, value = item.partition("=")
+                if not sep or not key or not value:
+                    print("::error::%s expects PROFILE=VALUE, got %r" % (flag, item), file=sys.stderr)
+                    return None
+                values[key] = value
+            return values
+
+        tags = keyed(args.tags, "--tags")
+        deps = keyed(args.deps, "--deps")
+        if tags is None or deps is None:
+            return 2
+        binding = args.binding or os.path.join(args.root, BINDING_PATH)
+        try:
+            failures = record_coverage(args.root, binding, args.rev, tags, deps)
+        except Failure as exc:
+            print("::error::%s" % exc, file=sys.stderr)
+            return 1
+        for failure in failures:
+            print("::error::%s" % failure, file=sys.stderr)
+        if failures:
+            return 1
+        print("recorded the selector coverage proof for the source digest at %s" % args.rev)
+        return 0
     if args.command == "rebind":
         binding = args.binding or os.path.join(args.root, BINDING_PATH)
         try:

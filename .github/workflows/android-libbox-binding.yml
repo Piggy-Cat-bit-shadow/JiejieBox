@@ -23,6 +23,20 @@ name: Android libbox binding
 #     hashes the bytes. It runs here too, because the producer is a fixed run that is always
 #     identifiable - a gate that only checks metadata is the gate DEP-01 got past.
 #
+# E05 splits the two halves into two jobs so a source change that has not been produced yet does
+# not download four AARs (or resolve the Go dependency graph) before saying so:
+#
+#   * `preflight` (seconds): input/structure/actual-lock/gitlink classification, no downloads and
+#     no `go list`. malformed/forged record, wrong consumer or lock, wrong ABI/attempt -> FAIL;
+#     a valid binding whose tree inputs moved -> `stale/pending-production` with the missing
+#     targets and next production entry (a lifecycle state on push; strict on dispatch);
+#   * `binding` (full, only when preflight says `bound`): download both ABIs' records and bytes,
+#     verify the manifest/provenance/lock/gitlink/input digest, then the selector coverage proof.
+#     A skipped full job is NOT a pass; the preflight report says "pending production".
+#
+# Producer-byte verification still runs on every bound tree. The selector proof only decides
+# whether the deterministic `covers --require-native --require-embed` graph must be recomputed.
+#
 # What this does NOT do: it does not change which bytes the kernel release stages. The release
 # workflow still rebuilds the AARs at its own commit (`.github/workflows/kernel-release.yml`
 # `android:` calls this repository's AAR builder), and `scripts/ci/release-artifacts.sh` refuses a
@@ -48,6 +62,11 @@ on:
         description: 'Kernel run whose AARs the binding must name (defaults to the binding itself)'
         required: false
         default: ''
+      require_bound:
+        description: 'Fail (rather than report stale/pending-production) when this tree no longer matches the frozen producer'
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -58,8 +77,137 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
+  # The cheap half comes first. It answers three different questions and gives them three
+  # different outcomes, because collapsing them is what made an ordinary "source moved, producer
+  # not rebuilt yet" push pay ~12 minutes before printing FAIL:
+  #
+  #   * invalid                  -> FAIL: malformed/forged record, wrong consumer, lock, ABI/attempt...
+  #   * bound                    -> continue to the full producer-byte verification below
+  #   * stale/pending-production -> PASS with an explicit non-verified status; the full job is
+  #                                 skipped (never green evidence) and a dispatch (or
+  #                                 --require-bound) is strict. No AAR is downloaded and no Go
+  #                                 dependency graph is resolved.
+  #
+  # Source verification (Verify) is a separate workflow and does not depend on this binding.
+  preflight:
+    name: Android libbox binding preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      status: ${{ steps.classify.outputs.status }}
+      bound: ${{ steps.classify.outputs.bound }}
+      selector_proof: ${{ steps.classify.outputs.selector_proof }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # A manual dispatch is an explicit verification request and is strict by default. A push is
+      # development feedback: pending-production is reported as a lifecycle state, not as a red
+      # source check. The release exits (kernel-release freeze, SFA, release stage) call
+      # `android-libbox-binding.py verify` directly and always require the fully bound chain.
+      REQUIRE_BOUND: ${{ github.event_name == 'workflow_dispatch' && inputs.require_bound != false && inputs.require_bound != 'false' }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Check out the Android client submodule
+        run: |
+          set -euo pipefail
+          git submodule update --init --depth 1 clients/android
+          test -f clients/android/libbox.lock.properties || {
+            echo "FAIL: clients/android/libbox.lock.properties is missing; the consumer half cannot be read" >&2
+            exit 1
+          }
+          echo "client at $(git -C clients/android rev-parse HEAD)"
+
+      - name: The checker's own negative controls
+        run: python3 scripts/ci/android-libbox-binding.py selftest
+      - name: The lock-vs-manifest checker's negative controls
+        run: python3 scripts/ci/check-android-client-libbox-lock.py --selftest
+      - name: The preflight, proof-reuse and rebind-guard fixture
+        run: python3 scripts/ci/test-android-binding-preflight.py
+
+      - name: Classify the binding locally (no AAR download, no go list dependency graph)
+        id: classify
+        run: |
+          set -euo pipefail
+          rc=0
+          python3 scripts/ci/android-libbox-binding.py preflight \
+            --root . --client-tree clients/android --json > preflight.json || rc=$?
+          python3 - "$rc" <<'PY'
+          import json
+          import os
+          import sys
+
+          rc = int(sys.argv[1])
+          result = json.load(open("preflight.json", encoding="utf-8"))
+          status = result["status"]
+          proof = (result.get("selector_proof") or {}).get("status", "missing")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write("status=%s\n" % status)
+              output.write("bound=%s\n" % ("true" if status == "bound" else "false"))
+              output.write("selector_proof=%s\n" % ("true" if proof == "valid" else "false"))
+          producer = result.get("producer") or {}
+          inputs = result.get("inputs") or {}
+          current = inputs.get("current") or {}
+          bound = inputs.get("bound") or {}
+          lines = [
+              "## Android libbox binding preflight", "",
+              "| field | value |", "|---|---|",
+              "| status | `%s` |" % status,
+              "| head | `%s` |" % result.get("head"),
+              "| bound producer | `%s` run `%s` attempt `%s` version `%s` |"
+              % (producer.get("commit"), producer.get("run_id"), producer.get("run_attempt"),
+                 producer.get("version")),
+              "| tree source digest | `%s` (%s files) |"
+              % (current.get("source_digest"), current.get("source_count")),
+              "| tree full digest | `%s` (%s files), NDK `%s` |"
+              % (current.get("digest"), current.get("count"), current.get("ndk_version")),
+              "| bound source/full | `%s` / `%s` |"
+              % (bound.get("source_digest"), bound.get("digest")),
+              "| selector coverage proof | `%s` |" % proof,
+          ]
+          for target in result.get("missing_targets") or []:
+              lines.append("| missing target | `%s` %s via `%s` |"
+                           % (target.get("abi"), ", ".join(target.get("profiles") or []),
+                              target.get("workflow")))
+          for problem in result.get("problems") or []:
+              lines.append("| FAIL | `%s` |" % str(problem).replace("|", "\\|"))
+          for step in result.get("next") or []:
+              lines.append("- NEXT: %s" % step)
+          if status == "stale/pending-production":
+              lines.append("")
+              lines.append("**Not verified: pending production.** No producer artifacts were downloaded and no "
+                           "AAR byte check ran. A source/pin change does not fail source verification; the "
+                           "release exits still call the strict `verify`.")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("\n".join(lines) + "\n")
+          print("binding preflight status=%s selector_proof=%s" % (status, proof))
+          if rc:
+              raise SystemExit(rc)
+          PY
+          status="$(python3 -c 'import json; print(json.load(open("preflight.json", encoding="utf-8"))["status"])')"
+          if [ "$REQUIRE_BOUND" = "true" ] && [ "$status" != "bound" ]; then
+            echo "::error::binding status is $status but this dispatch requires a fully bound tree."
+            exit 1
+          fi
+          if [ "$status" = "stale/pending-production" ]; then
+            echo "::notice title=Pending production::this tree's AAR inputs moved past the frozen producer; the full verification job is skipped and the preflight summary lists the missing targets and next production entry."
+          fi
+
+      - name: Upload the structured preflight status
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-libbox-binding-preflight-${{ github.sha }}
+          path: preflight.json
+          if-no-files-found: ignore
+
   binding:
     name: Android libbox binding
+    needs: preflight
+    # Only a tree whose inputs are the producer's proceeds to download and verify its bytes.
+    # A skipped job is NOT evidence that the binding passed; the preflight summary says so.
+    if: needs.preflight.outputs.bound == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -82,13 +230,30 @@ jobs:
           }
           echo "client at $(git -C clients/android rev-parse HEAD)"
 
-      - name: The checker's own negative controls
-        run: python3 scripts/ci/android-libbox-binding.py selftest
+      # The preflight job has already run the checker's selftests; they are not repeated here.
+      # setup-go's module+build cache removes the repeat cost this job used to pay on every push
+      # (the 2026-12-23 729s success spent 703s in the covers step, most of it fetching and
+      # compiling the host dependency graph from a cold module cache).
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            test/go.sum
+
       # Producer-side derivation of the input set. The hash set is fail-closed over the root module,
       # but "fail-closed" is a claim about an exclusion list; this compares it against the
       # toolchain's own answer for BOTH AAR profiles and fails if any resolved Go, cgo, C, C++,
       # assembly, header, syso or embedded file is outside it.
+      #
+      # This graph is the expensive part (703 of 729 seconds in run 51378936073). When the binding
+      # already carries a selector_proof for this exact source digest, selector inputs and verifier
+      # bytes, the deterministic answer is reused and the graph is not resolved again. Missing,
+      # malformed or stale proofs fall through to the full check below: the proof is never a
+      # substitute for verifying the producer's bytes, which still runs unconditionally.
       - name: Every resolved dependency file is inside the hashed input set
+        if: needs.preflight.outputs.selector_proof != 'true'
         run: |
           set -euo pipefail
           # Host graph, not android: cross-listing the Android cgo files needs the NDK, which
@@ -101,6 +266,12 @@ jobs:
             python3 scripts/ci/android-libbox-binding.py covers \
               --root . --rev HEAD --deps "deps-$profile.json" --require-native --require-embed
           done
+
+      - name: Reuse the selector coverage proof recorded for this tree
+        if: needs.preflight.outputs.selector_proof == 'true'
+        run: |
+          echo "selector_proof is valid for HEAD's source digest, selector inputs and verifier bytes;"
+          echo "the two-profile covers graph was already resolved for this identity."
 
       - name: Resolve the frozen producer from the binding
         id: producer
@@ -180,9 +351,10 @@ jobs:
             --aar-legacy "$legacy_dir/libbox-legacy.aar" \
             --expected-producer "${{ steps.producer.outputs.commit }}"
 
-      # The second kernel ABI, when the binding declares one. `android-libbox-binding.py verify`
-      # answers the primary chain only; this checks each `additional_producers` record against the
-      # client lock's ABI-specific keys, and against the payload bytes when they were downloaded.
+      # The second kernel ABI, when the binding declares one. `verify` now also runs the
+      # additional-ABI checker in its no-file mode (structure and lock identity); this step checks
+      # each `additional_producers` record against the producer's own record/provenance and the
+      # downloaded payload bytes as well.
       - name: Verify every additional ABI producer
         run: |
           set -euo pipefail
@@ -239,4 +411,6 @@ jobs:
             echo "| producer commit | \`${{ steps.producer.outputs.commit }}\` |"
             echo "| producer run | \`${{ steps.producer.outputs.run_id }}\` attempt \`${{ steps.producer.outputs.run_attempt }}\` |"
             echo "| consumer commit | \`$(git rev-parse HEAD:clients/android)\` |"
+            echo "| preflight | \`${{ needs.preflight.outputs.status }}\` |"
+            echo "| selector coverage graph | $([ "${{ needs.preflight.outputs.selector_proof }}" = "true" ] && echo reused-original-proof || echo recomputed-here) |"
           } >> "$GITHUB_STEP_SUMMARY"
