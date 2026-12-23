@@ -2255,25 +2255,47 @@ def check_e11_testflight_authority_and_receipts():
            'suffix in ("pre", "post")' in receipt
            and 'run{run_id}-attempt{attempt}-{suffix}' in receipt,
            "artifact naming")
-    report("E11 receipts: durable append-only annotated-tag store outranks expiring artifacts",
-           "load_durable_receipt" in receipt and "store_append" in receipt
-           and "git/matching-refs" in receipt and "git/tags" in receipt and "git/refs" in receipt
-           and '"POST"' in receipt and '"PATCH"' not in receipt and '"DELETE"' not in receipt
-           and "previous_tag" in receipt and "previous_message_sha256" in receipt
-           and "STORE_MAX_SEQUENCE" in receipt
-           and "different source" in receipt and "candidate/kernel identity" in receipt
-           and "refusing to mix identities" in receipt,
-           "immutable receipt tags with chain/hash/conflict validation")
+    report("E11 receipts: one build ledger, atomic create + fast-forward-only ref CAS",
+           "load_durable_chain" in receipt and "_store_try_append" in receipt
+           and "store_branch" in receipt and "git/ref/heads/" in receipt
+           and "git/commits" in receipt and "git/blobs" in receipt and "git/trees" in receipt
+           and "git/refs" in receipt
+           and '"PATCH"' in receipt and '"force": False' in receipt
+           and '"force": True' not in receipt and '"DELETE"' not in receipt
+           and "previous_commit" in receipt and "previous_message_sha256" in receipt
+           and "STORE_MAX_SEQUENCE" in receipt and "MAX_STORE_ATTEMPTS" in receipt
+           and "different source" in receipt and "kernel identity" in receipt,
+           "commit chain with parent/hash links; no force/move/delete")
     fetch_source = receipt[receipt.index("def fetch("):receipt.index("def prepare(")]
     prepare_source = receipt[receipt.index("def prepare("):receipt.index("def ensure(")]
-    report("E11 receipts: hosted/manual prepare read durable first and persist intent before signing",
+    finish_source = receipt[receipt.index("def finish("):receipt.index("def summary(")]
+    import_source = receipt[receipt.index("def import_asc(args):"):receipt.index("def _auth_summary")]
+    report("E11 receipts: hosted/manual prepare reads durable first and persists intent atomically",
            "durable = load_durable_receipt" in fetch_source
            and fetch_source.index("load_durable_receipt") < fetch_source.index("load_prior_receipt")
-           and "durable = load_durable_receipt" in prepare_source
-           and "store_append" in prepare_source
+           and "load_durable_chain" in prepare_source
+           and "_store_try_append" in prepare_source
            and "pre-upload intent" in prepare_source
-           and "def finish(" in receipt and "upload result:" in receipt,
-           "durable -> legacy artifacts -> new; durable intent and upload result")
+           and "if appended is None:" in prepare_source
+           and "for _attempt in range(MAX_STORE_ATTEMPTS)" in prepare_source
+           and "for _attempt in range(MAX_STORE_ATTEMPTS)" in finish_source
+           and "if appended is None:" in finish_source
+           and "upload result:" in finish_source
+           and "_same_recorded_outcome" in finish_source,
+           "prepare/finish retry/re-decide and coalesce same outcomes")
+    report("E11 receipts: ASC import appends the same ledger with identity/authorization checks",
+           "def import_asc(args):" in receipt
+           and "validate_asc_readback(evidence, identity)" in import_source
+           and 'evidence.get("identity_sha256") == identity_sha256(identity)' in receipt
+           and 'evidence.get("repository") == identity["repository"]' in receipt
+           and 'evidence.get("source") == identity["source"]' in receipt
+           and "pre-upload authorization" in import_source
+           and 'entry.get("state") != "not-uploaded"' in import_source
+           and "ASC readback imported to durable receipt" in import_source
+           and "_store_try_append" in import_source
+           and "for _attempt in range(MAX_STORE_ATTEMPTS)" in import_source
+           and "evidence_sha256" in import_source,
+           "durable ASC import bound to identity/pre-auth/platform state")
     publish = open(os.path.join(REPO, "scripts", "publish-apple-beta.sh"),
                    encoding="utf-8").read()
     candidate_start = publish.index("2a. explicit candidate source")

@@ -49,9 +49,11 @@ name: Apple TestFlight
 # and the strict latest-attempt evidence-state must still be green. The signing Mac rechecks the
 # same authority immediately before its keychain. verify-only never runs this gate and needs no
 # approval. An upload requires an explicit `build_number`; a retry reuses that number and consults
-# the exact per-platform receipt. Its authoritative store is an append-only chain of annotated
-# tags under refs/tags/jjb-tf-receipt/v1/ (written only by the signing job with contents:write);
-# expiring Actions artifacts are audit proof, not the recovery authority. Already-uploaded platforms
+# the exact per-platform receipt. Its authoritative store is a single commit ledger branch per
+# version/build under refs/heads/jjb-tf-receipt/v1/ (written only by the signing job with
+# contents:write), advanced exclusively by atomic create-if-absent or fast-forward-only CAS
+# (force:false) — concurrent executors cannot produce two chains. Expiring Actions artifacts are
+# audit proof, not the recovery authority. Already-uploaded platforms
 # are skipped (no re-sign or re-upload), uncertain/missing/tampered history blocks instead of being
 # retried, and a new `build_number` is the explicit recovery boundary. The receipt distinguishes
 # transport-accepted `uploaded` from ASC `processing`/`processed`/`internal-testing` (which this

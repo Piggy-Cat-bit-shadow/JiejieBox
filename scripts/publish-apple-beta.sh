@@ -31,8 +31,9 @@
 #                        pass an explicit number so a retry targets the same TestFlight build.
 #   APPLE_TF_RECEIPT     local materialization path for the receipt (default
 #                        build/apple-tf-receipt.json). The authoritative state is always read from
-#                        and written to the append-only annotated-tag store
-#                        refs/tags/jjb-tf-receipt/v1/. An uploaded platform is skipped; unresolved/
+#                        and written to the single per-build commit ledger branch
+#                        refs/heads/jjb-tf-receipt/v1/<version>-<build>, advanced only by an atomic
+#                        fast-forward-only ref CAS. An uploaded platform is skipped; unresolved/
 #                        uncertain or unreadable history blocks without re-sign/re-upload.
 #   APPLE_TF_STORE_TOKEN optional gh token override for durable receipt refs (hosted signing uses
 #                        github.token with contents:write; manual gh auth must be able to create tags)
@@ -176,6 +177,7 @@ tf_receipt_prepare() {
   python3 scripts/ci/apple-tf-receipt.py prepare \
     --repo "$repo" --source "$source" --version "$version" \
     --build-number "$APPLE_BUILD_NUMBER" --kernel-sha "$kernel" --platform "$platform" \
+    --auth-dir "${APPLE_TF_AUTH_DIR:-build/apple-tf-authorization}" \
     --receipt "$APPLE_TF_RECEIPT" --base-out "$APPLE_TF_RECEIPT_INTENT" \
     --state-out "$TF_RECEIPT_STATE" --workflow-run "${GITHUB_RUN_ID:-}" \
     --attempt "${GITHUB_RUN_ATTEMPT:-}" "$@" || return 1

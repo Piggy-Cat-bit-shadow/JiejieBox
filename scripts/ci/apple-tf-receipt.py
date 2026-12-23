@@ -30,14 +30,18 @@ Retry rules (fail closed):
   * `failed` -> block; a new build number is a new receipt identity.
   * all requested platforms already uploaded/done -> the hosted job does not allocate the signing Mac.
 
-Authoritative recovery state is an append-only, immutable chain of annotated tags under
-`refs/tags/jjb-tf-receipt/v1/<version>-<build>-<kernel12>-<source>-<digest>/<sequence>-<msghash>`.
-Each tag message is a JSON envelope with the full receipt and a link to the previous tag object and
-message hash; readers verify the complete chain, identity, target commit and hash suffix. No code
-here moves or deletes an existing ref. The durable chain is read before any signing by both the
-hosted workflow and the manual `publish-apple-beta.sh`; `prepare` persists the pre-upload intent and
-`finish` appends the upload outcome. A receipt for the same version/build under another source,
-kernel or candidate tuple is a conflict and fails closed; only a new build number is a new identity.
+Authoritative recovery state is one commit ledger branch per Apple build identity:
+`refs/heads/jjb-tf-receipt/v1/<version>-<build_number>`. Every snapshot is a Git commit whose parent
+is the previous snapshot; the commit message is a JSON envelope with the full receipt and identity
+and the tree carries `receipt.json`. The ref is created only by atomic create-if-absent and advanced
+only by `PATCH /git/refs/...` with `force:false` (fast-forward). Concurrent writers therefore build
+on the same parent and exactly one fast-forward succeeds; the other re-reads and re-decides, never
+overwriting. The root envelope binds the full identity (source/kernel/candidate tuple); a different
+identity for the same version/build cannot coexist. No code force-updates, moves or deletes a ref.
+The ledger is read before any signing by both the hosted workflow and the manual
+`publish-apple-beta.sh`; `prepare` persists the pre-upload intent and `finish` appends the outcome.
+ASC readbacks (`import-asc`) append through the same CAS; later `prepare`/`fetch` in any environment
+read `processed`/`internal-testing` and skip that platform. Only a new build number is a new identity.
 
 GitHub Actions artifacts named
 `testflight-receipt-<source>-<version>-<build>-<kernel12>-run<id>-attempt<n>-{pre,post}` are the
@@ -51,6 +55,7 @@ closed. Recovery is an explicit new build number (new identity) or real ASC buil
 from __future__ import annotations
 
 import argparse
+import copy
 import datetime as dt
 import hashlib
 import io
@@ -60,6 +65,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import uuid
 import zipfile
 
 SCHEMA = 1
@@ -317,6 +323,14 @@ def validate_asc_readback(evidence, identity):
     require(evidence.get("build_number") == identity["build_number"],
             f"ASC readback build {evidence.get('build_number')!r} differs from "
             f"{identity['build_number']!r}")
+    require(evidence.get("repository") == identity["repository"],
+            f"ASC readback repository {evidence.get('repository')!r} differs from "
+            f"{identity['repository']!r}")
+    require(evidence.get("source") == identity["source"],
+            f"ASC readback source {evidence.get('source')!r} differs from {identity['source']!r}")
+    require(evidence.get("identity_sha256") == identity_sha256(identity),
+            "ASC readback is not bound to this exact receipt identity (wrong kernel, candidate "
+            "tuple/source or forged/unbound import)")
     processing = evidence.get("processing_state")
     require(processing in ASC_PROCESSING,
             f"ASC readback processing_state {processing!r} is not one of {ASC_PROCESSING}")
@@ -335,7 +349,9 @@ def validate_asc_readback(evidence, identity):
             "app_id": evidence["app_id"], "build_id": evidence["build_id"],
             "bundle_id": evidence["bundle_id"], "processing_state": processing,
             "internal_build_state": internal,
-            "beta_group_ids": evidence.get("beta_group_ids") or []}
+            "beta_group_ids": evidence.get("beta_group_ids") or [],
+            "repository": evidence["repository"], "source": evidence["source"],
+            "identity_sha256": evidence["identity_sha256"]}
 
 
 def import_asc_readback(document, evidence, raw_bytes):
@@ -536,219 +552,298 @@ def load_prior_receipt(repo, identity):
 
 
 # ---------------------------------------------------------------------------
-# Durable, append-only receipt tags
+# Durable, atomically updated receipt ledger (one branch per version/build)
 # ---------------------------------------------------------------------------
 #
-# Actions artifacts expire. The authoritative recovery state is therefore an append-only chain of
-# annotated tag objects under refs/tags/jjb-tf-receipt/v1/<identity-key>/. Nothing in this module
-# edits or deletes a ref: every write creates a new annotated tag object and a new, higher sequence
-# ref. The tag message is a compact JSON envelope holding the full receipt. The ref name includes
-# the sequence and a prefix of sha256(message), and the envelope links the previous tag object and
-# its message hash. Reading verifies the contiguous chain from sequence 1, so a deleted link,
-# rewritten tag message, duplicate sequence, lightweight ref, wrong target commit, wrong identity or
-# malformed JSON fails closed instead of being treated as a valid receipt.
+# A receipt ledger is one branch ref per Apple build identity (version + build_number):
+#   refs/heads/jjb-tf-receipt/v1/<version>-<build_number>
+# Its history is the receipt sequence. Every snapshot is one Git commit whose parent is the previous
+# snapshot commit and whose message is the JSON envelope below. The ONLY way to advance it is
+# PATCH /git/refs/... with {sha, force:false}: GitHub accepts it only as a fast-forward. The initial
+# ref is POST /git/refs (atomic create-if-absent). Two writers that read the same head can both build
+# commits, but exactly one update can win; the other gets a non-fast-forward conflict, re-reads the
+# chain and restarts its decision. There is no read-then-independent-create-ref gap (the old
+# duplicate-sequence tag design is removed), and this code never force-updates, moves or deletes any
+# other ref or tag.
+#
+# The root commit envelope binds the FULL identity (source, kernel, candidate tuple) to this
+# version/build branch. A different candidate/source/kernel racing for the same version/build either
+# creates the first commit (everyone else fails identity validation) or loses the create; it can
+# never coexist as another chain. The same receipt blob is also in the commit tree as receipt.json.
+# Reading walks the complete parent chain (bounded by STORE_MAX_SEQUENCE), validates sequence 1..N
+# without gaps/duplicates, parent and previous-message-hash links, identity digest and schema.
+#
+# GitHub API used (all read/write of the receipt only):
+#   GET  /repos/{owner}/{repo}/git/ref/heads/jjb-tf-receipt/v1/<version>-<build>
+#   GET  /repos/{owner}/{repo}/git/commits/{sha}
+#   POST /repos/{owner}/{repo}/git/blobs   {content, encoding:"utf-8"}
+#   POST /repos/{owner}/{repo}/git/trees   {tree:[{path:"receipt.json", ...}]}
+#   POST /repos/{owner}/{repo}/git/commits {message, tree, parents?}
+#   POST /repos/{owner}/{repo}/git/refs    {ref:"refs/heads/...", sha}         (root only, atomic)
+#   PATCH /repos/{owner}/{repo}/git/refs/heads/jjb-tf-receipt/v1/<version>-<build>
+#                                          {sha, force:false}                   (fast-forward CAS)
+#
+# Two concurrent roots: both compute a parentless commit; one POST create succeeds, the other gets an
+# already-exists error, re-reads and then either reports the other identity as a conflict or retries
+# on top of the winner. Two concurrent appends: both commit with the same parent; one PATCH is a
+# fast-forward, the other gets a non-fast-forward error and re-reads/re-decides. A lost HTTP response
+# is safe to retry: after any PATCH error we re-read the ref; if it already equals our commit the
+# write succeeded, otherwise it was someone else's state (never overwritten).
+STORE_SCHEMA = 1
+STORE_KIND = "apple-testflight-receipt-commit"
+STORE_NAMESPACE = "jjb-tf-receipt/v1"
+STORE_MAX_SEQUENCE = 200
+MAX_STORE_ATTEMPTS = 8
 
-def identity_key(identity):
+
+class StoreConflict(ReceiptError):
+    """The receipt ref advanced while this writer was preparing an atomic update."""
+
+
+def identity_sha256(identity):
     validate_identity(identity)
     canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"),
                            ensure_ascii=True).encode("utf-8")
-    # Version/build/kernel first so a prefix lookup can detect the same Apple build recorded under a
-    # different source, kernel or candidate tuple. That is a conflicting identity, never a new start.
-    return (f"{identity['version']}-{identity['build_number']}-{identity['kernel_sha'][:12]}-"
-            f"{identity['source']}-{hashlib.sha256(canonical).hexdigest()[:16]}")
+    return hashlib.sha256(canonical).hexdigest()
 
 
-def store_prefix(identity):
-    return f"{STORE_NAMESPACE}/{identity_key(identity)}/"
+def store_branch(identity):
+    validate_identity(identity)
+    # Version/build is the Apple build identity shared by every source/candidate/kernel attempt.
+    # The winning root commit records which full identity owns it; a race cannot create a second.
+    return f"{STORE_NAMESPACE}/{identity['version']}-{identity['build_number']}"
+
+
+def store_ref(identity):
+    return "refs/heads/" + store_branch(identity)
 
 
 def _store_message_digest(message):
-    # Git tag messages may legitimately come back with a trailing newline; the hash suffix and the
-    # previous-message link must not depend on that transport detail.
+    # Git commit messages may legitimately come back with a trailing newline; neither the read-back
+    # hash nor the previous-message link may depend on that transport detail.
     return hashlib.sha256(message.rstrip("\n").encode("utf-8")).hexdigest()
 
 
-def _store_short_name(identity, sequence, message_sha256):
-    return f"{store_prefix(identity)}{sequence:06d}-{message_sha256[:16]}"
-
-
-def list_store_refs(repo, prefix):
-    # GET /repos/{owner}/{repo}/git/matching-refs/{ref}: {ref} is without the refs/ prefix.
-    api_ref = "tags/" + prefix.rstrip("/")
-    output = _gh(["api", "--paginate", f"repos/{repo}/git/matching-refs/{api_ref}", "--jq",
-                  '.[] | [.ref,.object.sha,.object.type] | @tsv'], env=_store_environment())
-    refs = []
-    for line in output.splitlines():
-        fields = line.split("\t")
-        if len(fields) != 3:
-            raise ReceiptError(f"malformed durable receipt ref row: {line!r}")
-        ref, sha, kind = fields
-        if not ref.startswith("refs/tags/" + prefix):
-            raise ReceiptError(f"durable receipt API returned a ref outside its prefix: {ref!r}")
-        refs.append({"ref": ref, "object": sha, "type": kind})
-    return refs
-
-
-def _read_store_tag(repo, sha):
+def _store_ref_head(repo, identity):
+    """Current commit at the build ledger ref, or None when the ledger does not exist yet."""
+    branch = store_branch(identity)
     try:
-        return json.loads(_gh(["api", f"repos/{repo}/git/tags/{sha}"], env=_store_environment()))
+        output = _gh(["api", f"repos/{repo}/git/ref/heads/{branch}"], env=_store_environment())
+    except ReceiptError as error:
+        text = str(error)
+        if "404" in text or "not found" in text.lower() or "does not exist" in text.lower():
+            return None
+        raise
+    try:
+        data = json.loads(output)
     except json.JSONDecodeError as error:
-        raise ReceiptError(f"durable receipt tag object {sha} is not JSON: {error}") from error
+        raise ReceiptError(f"durable receipt ref response is not JSON: {error}") from error
+    require(data.get("ref") == "refs/heads/" + branch,
+            f"durable receipt ref response names {data.get('ref')!r}, not refs/heads/{branch}")
+    obj = data.get("object") or {}
+    require(obj.get("type") == "commit",
+            f"durable receipt ref {branch} points at a {obj.get('type')}, not a commit")
+    sha = obj.get("sha") or ""
+    require(re.fullmatch(r"[0-9a-f]{40}", sha) is not None,
+            f"durable receipt ref {branch} has an invalid commit id")
+    return sha
 
 
-def load_durable_receipt(repo, identity):
-    """Return the verified latest durable receipt + store metadata, or None when the chain is empty.
+def _store_read_commit(repo, sha):
+    try:
+        data = json.loads(_gh(["api", f"repos/{repo}/git/commits/{sha}"],
+                              env=_store_environment()))
+    except json.JSONDecodeError as error:
+        raise ReceiptError(f"durable receipt commit {sha} is not JSON: {error}") from error
+    require(isinstance(data, dict), f"durable receipt commit {sha} is not an object")
+    return data
 
-    Any unreadable/malformed/tampered chain raises. The caller must not fall back to a stale local
-    file or a missing artifact when this raises.
+
+def load_durable_chain(repo, identity):
+    """Return the verified oldest→newest ledger snapshots for this exact identity, or [] if absent.
+
+    Any malformed/tampered chain, identity mismatch, gap, duplicate sequence, merge/extra parent,
+    wrong previous link, broken hash link, unreadable API or overlong history raises ReceiptError.
+    Callers must not fall back to a stale local file or missing artifact when this raises.
     """
     validate_identity(identity)
-    prefix = store_prefix(identity)
-    # A build number/version may have a receipt under a different source (release vs candidate),
-    # a different kernel commit with the same allowed kernel12 prefix, or a different candidate
-    # tuple (apple run/client SHA/ref). Its digest differs, so it is not this identity's chain; it
-    # is still the same Apple build identity and must fail closed, not silently look "new".
-    conflict_prefix = f"{STORE_NAMESPACE}/{identity['version']}-{identity['build_number']}-"
-    conflict_refs = list_store_refs(repo, conflict_prefix)
-    for item in conflict_refs:
-        rest = item["ref"][len("refs/tags/" + STORE_NAMESPACE + "/"):]
-        key, separator, _tail = rest.rpartition("/")
-        require(separator and key == identity_key(identity),
-                f"durable receipts exist for the same version/build under a different source or "
-                f"candidate/kernel identity ({rest!r}); refusing to mix identities")
-    refs = list_store_refs(repo, prefix)
-    if not refs:
-        return None
+    head = _store_ref_head(repo, identity)
+    if head is None:
+        return []
     entries = []
-    for item in refs:
-        require(item["type"] == "tag",
-                f"durable receipt ref {item['ref']} is a {item['type']}, not an annotated tag")
-        suffix = item["ref"][len("refs/tags/" + prefix):]
-        match = re.fullmatch(r"([0-9]{6})-([0-9a-f]{16})", suffix)
-        require(match is not None, f"malformed durable receipt ref name {item['ref']!r}")
-        sequence = int(match.group(1))
-        require(1 <= sequence <= STORE_MAX_SEQUENCE,
-                f"durable receipt sequence {sequence} is outside 1..{STORE_MAX_SEQUENCE}")
-        entries.append({"sequence": sequence, "digest": match.group(2),
-                        "ref": item["ref"], "object": item["object"]})
-    entries.sort(key=lambda e: e["sequence"])
-    sequences = [e["sequence"] for e in entries]
-    require(sequences == list(range(1, len(entries) + 1)),
-            "durable receipt history has a gap or duplicate sequence; refusing to guess the latest "
-            f"state (found sequences {sequences})")
-    previous_tag = ""
-    previous_hash = ""
-    latest = None
-    for entry in entries:
-        tag = _read_store_tag(repo, entry["object"])
-        message = tag.get("message")
-        require(isinstance(message, str), f"durable receipt tag {entry['object']} has no message")
+    seen = set()
+    sha = head
+    while sha:
+        require(len(entries) < STORE_MAX_SEQUENCE + 1,
+                f"durable receipt chain exceeds {STORE_MAX_SEQUENCE} snapshots; start a new build "
+                "number instead of appending forever")
+        require(sha not in seen, "durable receipt chain contains a parent cycle")
+        seen.add(sha)
+        commit = _store_read_commit(repo, sha)
+        message = commit.get("message")
+        require(isinstance(message, str), f"durable receipt commit {sha} has no message")
         message_hash = _store_message_digest(message)
-        require(message_hash[:16] == entry["digest"],
-                f"durable receipt ref {entry['ref']} names digest {entry['digest']} but its tag "
-                f"message hashes to {message_hash[:16]}; refusing a rewritten/tampered receipt")
-        short_name = _store_short_name(identity, entry["sequence"], message_hash)
-        require(tag.get("tag") == short_name,
-                f"durable receipt tag object name {tag.get('tag')!r} differs from {short_name!r}")
         try:
             envelope = json.loads(message)
         except json.JSONDecodeError as error:
-            raise ReceiptError(f"durable receipt tag {entry['object']} message is not JSON: {error}") from error
+            raise ReceiptError(f"durable receipt commit {sha} message is not JSON: {error}") from error
         require(isinstance(envelope, dict) and envelope.get("schema") == STORE_SCHEMA
                 and envelope.get("kind") == STORE_KIND,
-                "durable receipt tag is not a schema-1 apple-testflight-receipt-store")
-        require(envelope.get("sequence") == entry["sequence"],
-                f"durable receipt sequence mismatch: ref {entry['sequence']} message "
-                f"{envelope.get('sequence')!r}")
-        require(envelope.get("identity_key") == identity_key(identity),
-                "durable receipt tag belongs to a different receipt identity")
-        require(envelope.get("previous_tag") == previous_tag
-                and envelope.get("previous_message_sha256") == previous_hash,
-                "durable receipt chain is not contiguous (previous tag/hash mismatch)")
-        target = tag.get("object") or {}
-        require(target.get("type") == "commit" and target.get("sha") == identity["kernel_sha"],
-                f"durable receipt tag points at {target!r}, not kernel commit {identity['kernel_sha']}")
+                "durable receipt commit is not a schema-1 apple-testflight-receipt-commit")
+        parents = commit.get("parents") or []
+        require(isinstance(parents, list) and len(parents) <= 1,
+                f"durable receipt commit {sha} has more than one parent; it is not a linear ledger")
+        parent = ((parents[0] or {}).get("sha") or "") if parents else ""
+        require(envelope.get("previous_commit") == parent,
+                f"durable receipt commit {sha} envelope previous_commit does not match its Git parent")
+        require(envelope.get("identity_sha256") == identity_sha256(identity)
+                and envelope.get("identity") == identity,
+                "durable receipts exist for this version/build under a different source, candidate "
+                "or kernel identity; refusing to mix identities")
         document = envelope.get("receipt")
         validate_receipt(document, identity)
-        latest = {"sequence": entry["sequence"], "tag_object": entry["object"],
-                  "message_sha256": message_hash, "ref": entry["ref"], "tag": short_name,
-                  "recorded_at": envelope.get("recorded_at"), "reason": envelope.get("reason"),
-                  "receipt": document}
-        previous_tag = entry["object"]
-        previous_hash = message_hash
+        entries.append({"sequence": envelope.get("sequence"), "commit": sha,
+                        "message_sha256": message_hash, "previous_commit": parent,
+                        "previous_message_sha256": envelope.get("previous_message_sha256"),
+                        "recorded_at": envelope.get("recorded_at"),
+                        "reason": envelope.get("reason"), "receipt": document})
+        sha = parent
+    entries.reverse()
+    require(1 <= len(entries) <= STORE_MAX_SEQUENCE,
+            f"durable receipt chain length {len(entries)} is outside 1..{STORE_MAX_SEQUENCE}")
+    for index, entry in enumerate(entries):
+        require(entry["sequence"] == index + 1,
+                "durable receipt chain sequences are not unique/contiguous from 1; refusing to "
+                f"guess the latest state (found {[e['sequence'] for e in entries]})")
+        previous = entries[index - 1] if index else None
+        require(entry["previous_commit"] == (previous["commit"] if previous else ""),
+                "durable receipt commit parent link is not the previous sequence")
+        require(entry["previous_message_sha256"]
+                == (previous["message_sha256"] if previous else ""),
+                "durable receipt message-hash link is not the previous sequence")
+    return entries
+
+
+def load_durable_receipt(repo, identity):
+    """Return the verified latest snapshot ({sequence, commit, message_sha256, receipt, ...})."""
+    chain = load_durable_chain(repo, identity)
+    if not chain:
+        return None
+    latest = dict(chain[-1])
+    latest["ref"] = store_ref(identity)
     return latest
 
 
-def _store_ref_sha(repo, ref, env):
-    try:
-        data = json.loads(_gh(["api", f"repos/{repo}/git/ref/{ref[len('refs/'):]}"], env=env))
-    except (ReceiptError, json.JSONDecodeError):
-        return ""
-    return (data.get("object") or {}).get("sha", "")
-
-
-def store_append(repo, document, *, expected_sequence, reason):
-    """Append one immutable receipt snapshot and prove it reads back as the latest sequence.
-
-    expected_sequence is the sequence the caller based its state on; if the store advanced first,
-    this refuses rather than overwriting another writer's state. No ref is ever moved or deleted.
-    """
-    validate_receipt(document)
-    identity = document["identity"]
+def _store_publish_commit(repo, identity, new_commit, expected):
+    """Advance the ledger ref atomically. Returns False on a lost race, never overwrites."""
+    branch = store_branch(identity)
     env = _store_environment()
-    latest = load_durable_receipt(repo, identity)
-    current = latest["sequence"] if latest else 0
-    require(expected_sequence is not None and current == expected_sequence,
-            f"durable receipt changed since prepare: based on sequence {expected_sequence}, "
-            f"store has {current}; refusing to append a stale snapshot")
-    sequence = current + 1
+    if expected is None:
+        try:
+            _gh_json(["api", "--method", "POST", f"repos/{repo}/git/refs"],
+                     {"ref": "refs/heads/" + branch, "sha": new_commit}, env=env)
+            return True
+        except ReceiptError:
+            head = _store_ref_head(repo, identity)
+            if head is None:
+                raise
+            return False
+    try:
+        _gh_json(["api", "--method", "PATCH", f"repos/{repo}/git/refs/heads/{branch}"],
+                 {"sha": new_commit, "force": False}, env=env)
+        return True
+    except ReceiptError:
+        head = _store_ref_head(repo, identity)
+        if head == new_commit:
+            # A transport retry/lost response: the CAS we attempted is already applied.
+            return True
+        if head is not None:
+            return False
+        raise
+
+
+def _store_try_append(repo, identity, expected, new_document, reason):
+    """Build one commit on the expected head and CAS it; returns latest snapshot or None on race."""
+    validate_receipt(new_document, identity)
+    sequence = (expected["sequence"] + 1) if expected else 1
     require(sequence <= STORE_MAX_SEQUENCE,
-            f"durable receipt sequence {sequence} exceeds the bounded chain limit "
+            f"durable receipt sequence {sequence} exceeds the bounded limit "
             f"{STORE_MAX_SEQUENCE}; start a new build number instead of appending forever")
-    previous_tag = latest["tag_object"] if latest else ""
-    previous_hash = latest["message_sha256"] if latest else ""
     require(bool(reason) and len(reason) <= 120, "durable receipt reason is missing or too long")
+    previous_commit = expected["commit"] if expected else ""
+    previous_hash = expected["message_sha256"] if expected else ""
     envelope = {
         "schema": STORE_SCHEMA, "kind": STORE_KIND, "sequence": sequence,
-        "identity_key": identity_key(identity), "previous_tag": previous_tag,
-        "previous_message_sha256": previous_hash, "recorded_at": utcnow(),
-        "reason": reason, "receipt": document,
+        "identity": identity, "identity_sha256": identity_sha256(identity),
+        "previous_commit": previous_commit, "previous_message_sha256": previous_hash,
+        "recorded_at": utcnow(), "reason": reason, "receipt": new_document,
     }
     message = json.dumps(envelope, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     message_hash = _store_message_digest(message)
-    short_name = _store_short_name(identity, sequence, message_hash)
-    ref = "refs/tags/" + short_name
-    tag_response = _gh_json(["api", "--method", "POST", f"repos/{repo}/git/tags"], {
-        "tag": short_name, "message": message, "object": identity["kernel_sha"], "type": "commit",
+    receipt_text = json.dumps(new_document, sort_keys=True, separators=(",", ":"),
+                              ensure_ascii=True)
+    env = _store_environment()
+    blob = _gh_json(["api", "--method", "POST", f"repos/{repo}/git/blobs"],
+                    {"content": receipt_text, "encoding": "utf-8"}, env=env)
+    blob_sha = blob.get("sha") if isinstance(blob, dict) else None
+    require(isinstance(blob_sha, str) and re.fullmatch(r"[0-9a-f]{40}", blob_sha),
+            "GitHub did not return a receipt blob id")
+    tree = _gh_json(["api", "--method", "POST", f"repos/{repo}/git/trees"], {
+        "tree": [{"path": "receipt.json", "mode": "100644", "type": "blob", "sha": blob_sha}],
     }, env=env)
-    tag_object = tag_response.get("sha") if isinstance(tag_response, dict) else None
-    require(isinstance(tag_object, str) and re.fullmatch(r"[0-9a-f]{40}", tag_object),
-            "GitHub did not return an annotated tag object for the durable receipt")
-    try:
-        _gh_json(["api", "--method", "POST", f"repos/{repo}/git/refs"],
-                 {"ref": ref, "sha": tag_object}, env=env)
-    except ReceiptError as error:
-        # A transport retry could have created the same exact ref already. Accept only that exact
-        # object; a different object at the same name is a concurrent/rewritten state and fails.
-        existing = _store_ref_sha(repo, ref, env)
-        if existing != tag_object:
-            raise ReceiptError(f"could not create durable receipt ref {ref} immutably: {error}") from error
-    verified = load_durable_receipt(repo, identity)
-    require(verified is not None and verified["sequence"] == sequence
-            and verified["tag_object"] == tag_object
-            and verified["message_sha256"] == message_hash
-            and verified["receipt"] == document,
-            "durable receipt write did not read back as the exact latest snapshot; refusing to "
-            "treat the upload outcome as recorded")
-    return {"sequence": sequence, "tag_object": tag_object, "message_sha256": message_hash,
-            "ref": ref, "tag": short_name}
+    tree_sha = tree.get("sha") if isinstance(tree, dict) else None
+    require(isinstance(tree_sha, str) and re.fullmatch(r"[0-9a-f]{40}", tree_sha),
+            "GitHub did not return a receipt tree id")
+    commit_payload = {"message": message, "tree": tree_sha}
+    if previous_commit:
+        commit_payload["parents"] = [previous_commit]
+    created = _gh_json(["api", "--method", "POST", f"repos/{repo}/git/commits"],
+                       commit_payload, env=env)
+    new_commit = created.get("sha") if isinstance(created, dict) else None
+    require(isinstance(new_commit, str) and re.fullmatch(r"[0-9a-f]{40}", new_commit),
+            "GitHub did not return a receipt commit id")
+    if not _store_publish_commit(repo, identity, new_commit, expected):
+        return None
+    chain = load_durable_chain(repo, identity)
+    found = [entry for entry in chain
+             if entry["commit"] == new_commit and entry["sequence"] == sequence
+             and entry["message_sha256"] == message_hash
+             and entry["receipt"] == new_document]
+    require(len(found) == 1,
+            "durable receipt commit did not read back as the exact appended snapshot; refusing to "
+            "treat the operation as recorded")
+    found[0]["ref"] = store_ref(identity)
+    return found[0]
+
+
+def store_append(repo, document, *, expected_sequence, reason):
+    """Append one snapshot with a single atomic CAS attempt.
+
+    expected_sequence is the sequence the caller based its state on. A concurrent writer or lost
+    race raises StoreConflict; retryable callers (prepare/finish/import-asc) use their own bounded
+    re-read/re-decide loops around _store_try_append so they never overwrite the winner's state.
+    """
+    validate_receipt(document)
+    identity = document["identity"]
+    chain = load_durable_chain(repo, identity)
+    current = chain[-1] if chain else None
+    current_sequence = current["sequence"] if current else 0
+    require(expected_sequence is not None and current_sequence == expected_sequence,
+            f"durable receipt changed since prepare: based on sequence {expected_sequence}, "
+            f"store has {current_sequence}; refusing to append a stale snapshot")
+    latest = _store_try_append(repo, identity, current, document, reason)
+    if latest is None:
+        raise StoreConflict("durable receipt update lost an atomic fast-forward race; re-read and retry")
+    return {"sequence": latest["sequence"], "commit": latest["commit"],
+            "message_sha256": latest["message_sha256"], "ref": latest["ref"]}
 
 
 def summary_text(document, decision=None):
     identity = document["identity"]
     lines = ["### TestFlight receipt", "",
              f"- source: `{identity['source']}`; version `{identity['version']}`; build "
-             f"`{identity['build_number']}`; kernel `{identity['kernel_sha']}`"]
+             f"`{identity['build_number']}`; kernel `{identity['kernel_sha']}`",
+             f"- receipt identity sha256 (ASC readback binding): `{identity_sha256(identity)}`"]
     if identity["source"] == "release":
         lines.append(f"- release tag: `{identity['kernel_tag']}`")
     else:
@@ -859,73 +954,98 @@ def fetch(args):
 
 
 def prepare(args):
-    """Durable authority read + per-platform decision + persisted pre-upload intent.
+    """Atomic durable decision + persisted pre-upload intent.
 
-    Used by both hosted publish and the manual publish-apple-beta.sh entry. It never trusts a local
-    receipt over the durable chain. If the durable store does not yet exist, a legacy Actions
-    artifact receipt may seed it; after that the durable tags are authoritative. A same-build
-    upload in an unresolved state returns 3 before any signing. If every requested platform is
-    already accepted/done, it returns 0 with decision.action=skip and persists no duplicate intent.
+    Each attempt re-reads the single build ledger, derives a decision, and (for sign) builds the
+    intent snapshot on top of that exact head. _store_try_append advances the ref only by
+    fast-forward CAS; when another executor won the race this loop starts again from the new head.
+    A concurrent prepare therefore yields at most one `sign` intent: the loser re-reads the winner's
+    `uploading` state and returns 3 (blocked), never a second parallel upload. If a writer failed
+    before its CAS became visible there is no claim/lock left behind, so the next executor proceeds.
     """
     identity = _identity_from_args(args)
     platforms = selected_platforms(args.platform)
     if args.source == "candidate":
         require(platforms == ["ios"], "the candidate TestFlight source is iOS-only")
-    durable = load_durable_receipt(args.repository, identity)
-    if durable is not None:
-        document = durable["receipt"]
-        receipt_source = "durable"
-    else:
-        legacy = load_prior_receipt(args.repository, identity)
-        if legacy is not None:
-            document = legacy
-            receipt_source = "artifacts"
+    pre = _auth_summary(Path(args.auth_dir) / "pre")
+    require(pre.get("state") == "passed",
+            "pre-upload authorization proof is missing or did not pass; refusing to write a durable intent")
+    require(pre.get("candidate_sha") == identity["kernel_sha"]
+            and pre.get("version") == identity["version"],
+            "pre-upload authorization proof does not match this exact receipt identity")
+    source_sha = identity["kernel_sha"]
+    pre = dict(pre, state="passed", candidate_sha=source_sha, version=identity["version"])
+    for _attempt in range(MAX_STORE_ATTEMPTS):
+        chain = load_durable_chain(args.repository, identity)
+        durable = chain[-1] if chain else None
+        if durable is not None:
+            document = copy.deepcopy(durable["receipt"])
+            receipt_source = "durable"
         else:
-            document = new_receipt(identity, platforms)
-            receipt_source = "new"
-    validate_receipt(document, identity)
-    _add_missing_platforms(document, platforms)
-    decision = decide(document, platforms, "upload")
-    base_sequence = durable["sequence"] if durable else 0
-    state = {"schema": 1, "kind": "testflight-receipt-prepare", "checked_at": utcnow(),
-             "receipt_source": receipt_source, "base_sequence": base_sequence,
-             "decision": decision}
-    print(summary_text(document, decision))
-    if decision["action"] == "blocked":
-        save_receipt(args.receipt, document)
-        state["action"] = "blocked"
-        write_json(args.state_out, state)
-        print("FAIL: durable receipt has an unresolved upload for this exact build; refusing to "
-              "sign or upload again. Use a real App Store Connect readback or a new build number.",
-              file=sys.stderr)
-        return 3
-    if decision["action"] == "skip":
+            legacy = load_prior_receipt(args.repository, identity)
+            if legacy is not None:
+                document = copy.deepcopy(legacy)
+                receipt_source = "artifacts"
+            else:
+                document = new_receipt(identity, platforms)
+                receipt_source = "new"
+        validate_receipt(document, identity)
+        _add_missing_platforms(document, platforms)
+        document.setdefault("authorization", {})["pre"] = dict(pre)
+        decision = decide(document, platforms, "upload")
+        base_sequence = durable["sequence"] if durable else 0
+        state = {"schema": 1, "kind": "testflight-receipt-prepare", "checked_at": utcnow(),
+                 "receipt_source": receipt_source, "base_sequence": base_sequence,
+                 "decision": decision}
+        print(summary_text(document, decision))
+        if decision["action"] == "blocked":
+            save_receipt(args.receipt, document)
+            state["action"] = "blocked"
+            write_json(args.state_out, state)
+            print("FAIL: durable receipt has an unresolved upload for this exact build; refusing to "
+                  "sign or upload again. Use a real App Store Connect readback or a new build number.",
+                  file=sys.stderr)
+            return 3
+        if decision["action"] == "skip":
+            if receipt_source == "artifacts":
+                # Seed from a legacy artifact receipt, but only via the same atomic ref CAS. If a
+                # concurrent writer (another seed, or a real intent) wins, re-read and decide again.
+                seeded = _store_try_append(args.repository, identity, None, document,
+                                           "import legacy artifact receipt")
+                if seeded is None:
+                    continue
+                state.update({"durable_sequence": seeded["sequence"],
+                              "durable_commit": seeded["commit"],
+                              "durable_message_sha256": seeded["message_sha256"],
+                              "durable_ref": store_ref(identity)})
+                print(f"durable receipt seeded from artifacts: sequence {seeded['sequence']}")
+            save_receipt(args.receipt, document)
+            if args.base_out:
+                write_json(args.base_out, document)
+            state["action"] = "skip"
+            write_json(args.state_out, state)
+            return 0
+        record_intent(document, platforms, args.workflow_run or "", args.attempt or "")
+        document["intent_token"] = uuid.uuid4().hex
+        appended = _store_try_append(args.repository, identity, durable, document,
+                                     "pre-upload intent")
+        if appended is None:
+            # Another executor moved the ledger while this attempt was building. Re-read and
+            # re-decide: an intent written by someone else is `uploading` and will now block us.
+            continue
         save_receipt(args.receipt, document)
         if args.base_out:
             write_json(args.base_out, document)
-        if receipt_source == "artifacts":
-            # Seed the durable chain from the legacy artifact receipt so future recovery does not
-            # depend on artifact retention. This is a no-op state snapshot, not an upload.
-            meta = store_append(args.repository, document, expected_sequence=0,
-                                reason="import legacy artifact receipt")
-            state.update({"durable_sequence": meta["sequence"], "durable_ref": meta["ref"],
-                          "durable_message_sha256": meta["message_sha256"]})
-            print(f"durable receipt seeded from artifacts: sequence {meta['sequence']} ({meta['ref']})")
-        state["action"] = "skip"
+        state.update({"action": "sign", "durable_sequence": appended["sequence"],
+                      "durable_commit": appended["commit"],
+                      "durable_message_sha256": appended["message_sha256"],
+                      "durable_ref": store_ref(identity)})
         write_json(args.state_out, state)
+        print(f"durable receipt intent persisted: sequence {appended['sequence']} "
+              f"({store_ref(identity)})")
         return 0
-    record_intent(document, platforms, args.workflow_run or "", args.attempt or "")
-    save_receipt(args.receipt, document)
-    if args.base_out:
-        write_json(args.base_out, document)
-    meta = store_append(args.repository, document, expected_sequence=base_sequence,
-                        reason="pre-upload intent")
-    state.update({"action": "sign", "durable_sequence": meta["sequence"],
-                  "durable_tag_object": meta["tag_object"],
-                  "durable_message_sha256": meta["message_sha256"], "durable_ref": meta["ref"]})
-    write_json(args.state_out, state)
-    print(f"durable receipt intent persisted: sequence {meta['sequence']} ({meta['ref']})")
-    return 0
+    raise ReceiptError("could not atomically append the durable receipt intent after "
+                       f"{MAX_STORE_ATTEMPTS} attempts; re-read/re-evaluate before retrying")
 
 
 def ensure(args):
@@ -977,18 +1097,83 @@ def action(args):
     return 0
 
 
+def _import_identity(args):
+    """Import accepts either --receipt (identity read from it) or the complete identity arguments."""
+    identity_cli = any([getattr(args, "source", None), getattr(args, "version", None),
+                        getattr(args, "build_number", None), getattr(args, "kernel_sha", None),
+                        getattr(args, "repository", None)])
+    if getattr(args, "receipt", "") and not identity_cli:
+        local = load_receipt(args.receipt)
+        return local["identity"], local
+    require(identity_cli, "import-asc needs either --receipt or the complete identity arguments "
+                          "(--repo --source --version --build-number --kernel-sha ...)")
+    identity = _identity_from_args(args)
+    local = load_receipt(args.receipt, identity) if getattr(args, "receipt", "") else None
+    return identity, local
+
+
 def import_asc(args):
-    document = load_receipt(args.receipt)
+    """Import a verified App Store Connect readback into the SAME durable ledger.
+
+    The readback must be bound to the exact durable identity (repository/source/version/build and
+    identity_sha256) and the durable head must carry a passed, identity-matched pre-upload
+    authorization and a platform that was actually attempted/uploaded. The new snapshot is appended
+    with the same fast-forward CAS / retry loop as prepare/finish; concurrent idempotent imports
+    coalesce, an older or mismatched readback is refused, and the next prepare/fetch in any other
+    environment reads processed/internal-testing from the durable ledger.
+    """
+    identity, _local = _import_identity(args)
+    repo = identity["repository"]
     raw = Path(args.evidence).read_bytes()
     try:
         evidence = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ReceiptError(f"ASC readback is not JSON: {error}") from error
-    validated = import_asc_readback(document, evidence, raw)
-    save_receipt(args.receipt, document)
-    print(summary_text(document))
-    print(f"imported App Store Connect readback: {validated['platform']} -> {validated['state']}")
-    return 0
+    validated = validate_asc_readback(evidence, identity)
+    digest = hashlib.sha256(raw).hexdigest()
+    platform = validated["platform"]
+    for _attempt in range(MAX_STORE_ATTEMPTS):
+        durable = load_durable_receipt(repo, identity)
+        require(durable is not None,
+                "no durable receipt exists for this identity; ASC state cannot be imported before "
+                "a durable upload record exists")
+        latest = durable["receipt"]
+        pre = (latest.get("authorization") or {}).get("pre") or {}
+        require(pre.get("state") == "passed"
+                and pre.get("candidate_sha") == identity["kernel_sha"]
+                and pre.get("version") == identity["version"],
+                "durable receipt has no passed, identity-matched pre-upload authorization; "
+                "refusing an ASC state import")
+        entry = (latest.get("platforms") or {}).get(platform)
+        require(entry is not None, f"durable receipt has no state for {platform}")
+        require(entry.get("state") != "not-uploaded",
+                "durable receipt says this platform was never uploaded/authorized; refusing an "
+                "ASC state import")
+        existing = entry.get("asc") or {}
+        if (existing.get("evidence_sha256") == digest
+                and existing.get("checked_at") == validated["checked_at"]
+                and entry.get("state") == validated["state"]):
+            if getattr(args, "receipt", ""):
+                write_json(args.receipt, latest)
+            print(summary_text(latest))
+            print(f"ASC readback already recorded in durable receipt at sequence {durable['sequence']}")
+            return 0
+        candidate = copy.deepcopy(latest)
+        applied = import_asc_readback(candidate, evidence, raw)
+        appended = _store_try_append(repo, identity, durable, candidate,
+                                     f"ASC readback: {platform} {applied['state']}")
+        if appended is None:
+            # Another import/finish moved the ledger; re-read/re-validate against the new head.
+            continue
+        if getattr(args, "receipt", ""):
+            validate_receipt(candidate)
+            write_json(args.receipt, candidate)
+        print(summary_text(candidate))
+        print(f"ASC readback imported to durable receipt: sequence {appended['sequence']} "
+              f"({store_ref(identity)})")
+        return 0
+    raise ReceiptError("could not atomically append the ASC readback after "
+                       f"{MAX_STORE_ATTEMPTS} attempts; re-read/re-evaluate before retrying")
 
 
 def _auth_summary(directory):
@@ -1073,44 +1258,94 @@ def finalize(args):
     return 0
 
 
-def finish(args):
-    """Record the upload outcome locally and append it to the durable receipt chain.
+def _same_recorded_outcome(latest, proposed, platforms):
+    """Whether a concurrent finish already recorded exactly this upload outcome."""
+    if latest.get("intent_token") != proposed.get("intent_token"):
+        return False
+    if latest.get("sign_outcome") != proposed.get("sign_outcome"):
+        return False
+    for platform in platforms:
+        if (((latest.get("platforms") or {}).get(platform) or {}).get("state")
+                != ((proposed.get("platforms") or {}).get(platform) or {}).get("state")):
+            return False
+    for stage in ("pre", "post"):
+        a = (latest.get("authorization") or {}).get(stage) or {}
+        b = (proposed.get("authorization") or {}).get(stage) or {}
+        if (a.get("state"), a.get("candidate_sha"), a.get("version")) != (
+                b.get("state"), b.get("candidate_sha"), b.get("version")):
+            return False
+    return True
 
-    The durable latest must still be the exact prepared intent snapshot. That turns a concurrent
-    writer, a lost intent or a tampered/rewritten chain into a hard failure rather than a silently
-    overwritten receipt. A failed upload still records its truthful per-platform result.
+
+def finish(args):
+    """Record the upload outcome with an atomic fast-forward append.
+
+    The durable head must still be the exact prepared intent snapshot. A retry loop re-reads after
+    a CAS conflict: if a concurrent executor already appended the same outcome (same intent token,
+    sign outcome, platform states and authorization states) this is an idempotent success with no
+    duplicate commit; any other advance (ASC import, different outcome, new intent) is a hard
+    conflict and is never overwritten. A failed upload still records its truthful per-platform
+    result. If the final append cannot be verified, the durable intent stays unresolved and a
+    retry fails closed.
     """
     identity = _identity_from_args(args)
     platforms = selected_platforms(args.platform)
     if args.source == "candidate":
         require(platforms == ["ios"], "the candidate TestFlight source is iOS-only")
-    document = load_receipt(args.receipt, identity)
+    local = load_receipt(args.receipt, identity)
     base = load_receipt(args.base_receipt, identity)
-    durable = load_durable_receipt(args.repository, identity)
-    require(durable is not None,
-            "durable receipt is missing after the prepared upload intent; refusing to record an "
-            "upload outcome without durable recovery state")
-    require(durable["receipt"] == base,
-            f"durable receipt changed since prepare (latest sequence {durable['sequence']} is not "
-            "the prepared intent snapshot); refusing to append a stale outcome")
-    problems = _apply_finalization(document, platforms, args.workflow_run or "",
-                                   args.attempt or "", args.sign_outcome, args.auth_dir)
-    if (document.get("authorization", {}).get("pre") or {}).get("state") != "passed":
-        raise ReceiptError("refusing to persist a final receipt without a passed pre-upload "
-                           "authorization; the durable intent remains unresolved")
-    save_receipt(args.receipt, document)
-    meta = store_append(args.repository, document, expected_sequence=durable["sequence"],
-                        reason=f"upload result: {args.sign_outcome}")
-    if args.out:
-        _write_proof(args.out, document, args.auth_dir, args.workflow_run or "",
-                     args.attempt or "", args.sign_outcome)
-    print(summary_text(document))
-    print(f"durable receipt outcome persisted: sequence {meta['sequence']} ({meta['ref']})")
-    if problems:
-        for problem in problems:
-            print(f"FAIL: {problem}", file=sys.stderr)
-        return 4
-    return 0
+    for _attempt in range(MAX_STORE_ATTEMPTS):
+        durable = load_durable_receipt(args.repository, identity)
+        require(durable is not None,
+                "durable receipt is missing after the prepared upload intent; refusing to record an "
+                "upload outcome without durable recovery state")
+        proposed = copy.deepcopy(local)
+        problems = _apply_finalization(proposed, platforms, args.workflow_run or "",
+                                       args.attempt or "", args.sign_outcome, args.auth_dir)
+        pre = (proposed.get("authorization") or {}).get("pre") or {}
+        if (pre.get("state") != "passed"
+                or pre.get("candidate_sha") != identity["kernel_sha"]
+                or pre.get("version") != identity["version"]):
+            raise ReceiptError("refusing to persist a final receipt without a passed, identity-"
+                               "matched pre-upload authorization; the durable intent remains unresolved")
+        if durable["receipt"] != base:
+            if _same_recorded_outcome(durable["receipt"], proposed, platforms):
+                validate_receipt(durable["receipt"], identity)
+                write_json(args.receipt, durable["receipt"])
+                if args.out:
+                    _write_proof(args.out, durable["receipt"], args.auth_dir,
+                                 args.workflow_run or "", args.attempt or "", args.sign_outcome)
+                print(summary_text(durable["receipt"]))
+                print(f"durable receipt already records this outcome at sequence {durable['sequence']}")
+                if problems:
+                    for problem in problems:
+                        print(f"FAIL: {problem}", file=sys.stderr)
+                    return 4
+                return 0
+            raise ReceiptError(
+                f"durable receipt changed since prepare (latest sequence {durable['sequence']} is not "
+                "the prepared intent snapshot and not the same upload outcome); refusing to append "
+                "a stale outcome")
+        appended = _store_try_append(args.repository, identity, durable, proposed,
+                                     f"upload result: {args.sign_outcome}")
+        if appended is None:
+            # Fast-forward CAS lost: re-read. The winner may be this same outcome (idempotent) or a
+            # different state (hard conflict above).
+            continue
+        save_receipt(args.receipt, proposed)
+        if args.out:
+            _write_proof(args.out, proposed, args.auth_dir, args.workflow_run or "",
+                         args.attempt or "", args.sign_outcome)
+        print(summary_text(proposed))
+        print(f"durable receipt outcome persisted: sequence {appended['sequence']} "
+              f"({store_ref(identity)})")
+        if problems:
+            for problem in problems:
+                print(f"FAIL: {problem}", file=sys.stderr)
+            return 4
+        return 0
+    raise ReceiptError("could not atomically append the upload outcome after "
+                       f"{MAX_STORE_ATTEMPTS} attempts; re-read/re-evaluate before retrying")
 
 
 def summary(args):
@@ -1172,6 +1407,7 @@ def main(argv=None):
     p.add_argument("--platform", choices=("both", "ios", "macos"), required=True)
     p.add_argument("--workflow-run", default="")
     p.add_argument("--attempt", default="")
+    p.add_argument("--auth-dir", required=True)
     p.set_defaults(func=prepare)
 
     p = sub.add_parser("finish")
@@ -1221,8 +1457,18 @@ def main(argv=None):
     p.set_defaults(func=action)
 
     p = sub.add_parser("import-asc")
-    p.add_argument("--receipt", required=True)
     p.add_argument("--evidence", required=True)
+    p.add_argument("--receipt", default="")
+    p.add_argument("--repo", dest="repository", default="")
+    p.add_argument("--source", choices=("release", "candidate"), default=None)
+    p.add_argument("--version", default="")
+    p.add_argument("--build-number", default="")
+    p.add_argument("--kernel-sha", default="")
+    p.add_argument("--kernel-tag", default="")
+    p.add_argument("--apple-run-id", default=None)
+    p.add_argument("--apple-run-attempt", default=None)
+    p.add_argument("--apple-client-sha", default="")
+    p.add_argument("--producer-ref", default="")
     p.set_defaults(func=import_asc)
 
     p = sub.add_parser("finalize")

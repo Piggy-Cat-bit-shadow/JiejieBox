@@ -663,6 +663,7 @@ def follow(args):
                          "--kernel-sha", c["parent_sha"], "--kernel-tag", c["release_tag"],
                          "--platform", args.platform]
         subprocess.run([sys.executable, str(receipt_helper), "prepare"] + identity_args + [
+            "--auth-dir", str(auth_dir),
             "--receipt", str(receipt), "--base-out", str(intent),
             "--state-out", str(decision_file)], cwd=root, env=env, check=True)
         receipt_action = read_json(decision_file)["decision"]["action"]

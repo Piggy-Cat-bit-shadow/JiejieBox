@@ -16,6 +16,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -88,7 +89,8 @@ def asc_readback(**changes):
         "app_id": "123456789", "bundle_id": "com.example.app", "platform": "IOS",
         "marketing_version": VERSION, "build_number": BUILD, "build_id": "build-1",
         "processing_state": "VALID", "internal_build_state": "IN_BETA_TESTING",
-        "beta_group_ids": ["internal"],
+        "beta_group_ids": ["internal"], "repository": REPO, "source": "release",
+        "identity_sha256": receipt.identity_sha256(identity()),
     }
     document.update(changes)
     return document
@@ -651,6 +653,7 @@ class ReceiptFetchCliTests(unittest.TestCase):
             gh.write_text(
                 "#!/usr/bin/env bash\n"
                 "case \"$*\" in\n"
+                "  *'git/ref/heads/'*) echo 'Not Found (HTTP 404)' >&2; exit 1 ;;\n"
                 "  *'git/matching-refs'*) exit 0 ;;\n"
                 "  *'actions/artifacts?per_page=100'*)\n"
                 "    printf '12\\ttestflight-receipt-release-0.1.67-202612240230-"
@@ -705,6 +708,7 @@ class ReceiptFetchCliTests(unittest.TestCase):
             gh.write_text(
                 "#!/usr/bin/env bash\n"
                 "case \"$*\" in\n"
+                "  *'git/ref/heads/'*) echo 'Not Found (HTTP 404)' >&2; exit 1 ;;\n"
                 "  *'git/matching-refs'*) exit 0 ;;\n"
                 "  *'actions/artifacts?per_page=100'*)\n"
                 "    printf '13\\ttestflight-receipt-release-0.1.67-202612240230-"
@@ -740,66 +744,144 @@ class ReceiptFetchCliTests(unittest.TestCase):
             self.assertIn("skip-uploaded", result.stdout)
 
 
+class OnceBarrier:
+    """A reusable one-shot barrier: all first N writers meet before the first ref write."""
+
+    def __init__(self, parties):
+        self.parties = parties
+        self.count = 0
+        self.lock = threading.Lock()
+        self.event = threading.Event()
+
+    def wait(self):
+        with self.lock:
+            self.count += 1
+            if self.count >= self.parties:
+                self.event.set()
+        self.event.wait(10)
+
+
 class FakeGitHubStore:
-    """Stateful fake of the GitHub git refs/tags API used by the durable receipt store."""
+    """Thread-safe fake of the GitHub Git Data API with real atomic ref semantics."""
 
     def __init__(self):
-        self.tag_objects = {}
+        self.lock = threading.RLock()
+        self.commits = {}
+        self.blobs = {}
+        self.trees = {}
         self.refs = {}
+        self.counter = 0
+        self.write_gate = None
+        self.fail_create_once = False
+        self.fail_patch_after_apply_once = False
 
-    def _matching(self, api_ref):
-        prefix = "refs/" + api_ref.rstrip("/")
-        rows = []
-        for ref, sha in sorted(self.refs.items()):
-            if ref.startswith(prefix):
-                rows.append({"ref": ref, "object": {"sha": sha, "type": "tag"}})
-        return rows
+    def _new_sha(self, prefix):
+        self.counter += 1
+        return hashlib.sha1(f"{prefix}:{self.counter}".encode()).hexdigest()
+
+    def _is_ancestor(self, ancestor, descendant):
+        if not descendant:
+            return False
+        current = descendant
+        while current:
+            if current == ancestor:
+                return True
+            commit = self.commits.get(current)
+            if not commit:
+                return False
+            parents = commit.get("parents") or []
+            current = parents[0]["sha"] if parents else ""
+        return False
 
     def gh(self, args, binary=False, env=None):
         self.assert_api(args, binary)
         endpoint = next(arg for arg in args if arg.startswith("repos/"))
-        if "/git/matching-refs/" in endpoint:
-            api_ref = endpoint.split("/git/matching-refs/", 1)[1]
-            rows = self._matching(api_ref)
-            if "--jq" in args:
-                return "".join("\t".join([r["ref"], r["object"]["sha"], r["object"]["type"]]) + "\n"
-                               for r in rows)
-            return json.dumps(rows)
-        if "/git/tags/" in endpoint:
+        if "/git/commits/" in endpoint:
             sha = endpoint.rsplit("/", 1)[1]
-            if sha not in self.tag_objects:
-                raise receipt.ReceiptError("gh api failed: Not Found")
-            return json.dumps(self.tag_objects[sha])
+            with self.lock:
+                commit = self.commits.get(sha)
+            if commit is None:
+                raise receipt.ReceiptError("gh api failed: Not Found (HTTP 404)")
+            return json.dumps(commit)
         if "/git/ref/" in endpoint:
             ref = "refs/" + endpoint.split("/git/ref/", 1)[1]
-            sha = self.refs.get(ref)
+            with self.lock:
+                sha = self.refs.get(ref)
             if not sha:
-                raise receipt.ReceiptError("gh api failed: Not Found")
-            return json.dumps({"ref": ref, "object": {"sha": sha, "type": "tag"}})
+                raise receipt.ReceiptError("gh api failed: Not Found (HTTP 404)")
+            return json.dumps({"ref": ref, "object": {"sha": sha, "type": "commit"}})
+        if "/git/blobs/" in endpoint:
+            sha = endpoint.rsplit("/", 1)[1]
+            with self.lock:
+                blob = self.blobs.get(sha)
+            if blob is None:
+                raise receipt.ReceiptError("gh api failed: Not Found (HTTP 404)")
+            return json.dumps({"sha": sha, **blob})
         if "/actions/artifacts?per_page=100" in endpoint:
             return ""  # artifact history is gone/empty; durable reads must carry recovery
         raise AssertionError(f"FakeGitHubStore: unexpected read {args}")
 
     def gh_json(self, args, payload, env=None):
         self.assert_api(args, False)
+        method = args[args.index("--method") + 1] if "--method" in args else "GET"
         endpoint = next(arg for arg in args if arg.startswith("repos/"))
-        if endpoint.endswith("/git/tags"):
-            message = payload["message"]
-            sha = hashlib.sha1(message.encode("utf-8")).hexdigest()
-            self.tag_objects[sha] = {"sha": sha, "tag": payload["tag"], "message": message,
-                                     "object": {"type": payload["type"], "sha": payload["object"]}}
+        if method == "POST" and endpoint.endswith("/git/blobs"):
+            with self.lock:
+                sha = hashlib.sha1(payload["content"].encode("utf-8")).hexdigest()
+                self.blobs[sha] = {"content": payload["content"], "encoding": payload["encoding"]}
             return {"sha": sha}
-        if endpoint.endswith("/git/refs"):
+        if method == "POST" and endpoint.endswith("/git/trees"):
+            with self.lock:
+                sha = self._new_sha("tree")
+                self.trees[sha] = {"sha": sha, "tree": payload["tree"]}
+            return {"sha": sha}
+        if method == "POST" and endpoint.endswith("/git/commits"):
+            message = payload["message"]
+            with self.lock:
+                sha = self._new_sha("commit")
+                self.commits[sha] = {
+                    "sha": sha, "message": message, "tree": {"sha": payload["tree"]},
+                    "parents": [{"sha": p} for p in payload.get("parents", [])],
+                }
+            return {"sha": sha}
+        if method == "POST" and endpoint.endswith("/git/refs"):
             ref = payload["ref"]
-            if ref in self.refs:
-                raise receipt.ReceiptError("gh api failed: Reference already exists")
-            self.refs[ref] = payload["sha"]
-            return {"ref": ref, "object": {"sha": payload["sha"], "type": "tag"}}
+            if self.write_gate is not None:
+                self.write_gate.wait()
+            with self.lock:
+                if self.fail_create_once:
+                    self.fail_create_once = False
+                    raise receipt.ReceiptError(
+                        "gh api failed: simulated create failure (HTTP 500)")
+                if ref in self.refs:
+                    raise receipt.ReceiptError(
+                        "gh api failed: Reference already exists (HTTP 422)")
+                self.refs[ref] = payload["sha"]
+            return {"ref": ref, "object": {"sha": payload["sha"], "type": "commit"}}
+        if method == "PATCH" and "/git/refs/" in endpoint:
+            assert payload.get("force") is False, "receipt ref updates must never use force"
+            ref = "refs/" + endpoint.split("/git/refs/", 1)[1]
+            if self.write_gate is not None:
+                self.write_gate.wait()
+            with self.lock:
+                current = self.refs.get(ref)
+                if current is None:
+                    raise receipt.ReceiptError("gh api failed: Not Found (HTTP 404)")
+                # The same commit is an idempotent retry; otherwise only a fast-forward wins.
+                if payload["sha"] != current and not self._is_ancestor(current, payload["sha"]):
+                    raise receipt.ReceiptError(
+                        "gh api failed: Update is not a fast forward (HTTP 422)")
+                self.refs[ref] = payload["sha"]
+                if self.fail_patch_after_apply_once:
+                    self.fail_patch_after_apply_once = False
+                    raise receipt.ReceiptError(
+                        "gh api failed: simulated lost response after apply (HTTP 502)")
+            return {"ref": ref, "object": {"sha": payload["sha"], "type": "commit"}}
         raise AssertionError(f"FakeGitHubStore: unexpected write {args}")
 
     def assert_api(self, args, binary):
         assert args[0] == "api" and not binary
-        assert not any(arg.startswith("--method=PATCH") for arg in args)
+        assert '"PATCH"' not in " ".join(args[:2])  # actual payload checked above
 
 
 def prepare_namespace(root, source="release", **changes):
@@ -813,7 +895,8 @@ def prepare_namespace(root, source="release", **changes):
                   base_out=str(Path(root) / "intent.json"),
                   state_out=str(Path(root) / "state.json"),
                   platform="both" if source == "release" else "ios",
-                  workflow_run="777", attempt="1")
+                  workflow_run="777", attempt="1",
+                  auth_dir=str(Path(root) / "auth"))
     values.update(changes)
     return argparse.Namespace(**values)
 
@@ -860,6 +943,19 @@ def mark_local_uploaded(root, platforms):
     receipt.save_receipt(path, document)
 
 
+def import_namespace(root, evidence, source="release", **changes):
+    values = dict(repository=REPO, source=source, version=VERSION, build_number=BUILD,
+                  kernel_sha=KERNEL, kernel_tag=TAG if source == "release" else "",
+                  apple_run_id="424242" if source == "candidate" else None,
+                  apple_run_attempt="2" if source == "candidate" else None,
+                  apple_client_sha=APPLE if source == "candidate" else "",
+                  producer_ref="testing" if source == "candidate" else "",
+                  receipt=str(Path(root) / "receipt.json") if root else "",
+                  evidence=str(evidence))
+    values.update(changes)
+    return argparse.Namespace(**values)
+
+
 class DurableReceiptTests(unittest.TestCase):
     def setUp(self):
         self.fake = FakeGitHubStore()
@@ -872,15 +968,49 @@ class DurableReceiptTests(unittest.TestCase):
         self.gh_json.stop()
         self.gh.stop()
 
+    def thread_results(self, functions):
+        results = [None] * len(functions)
+
+        def run(index, function):
+            try:
+                results[index] = (function(), None)
+            except Exception as error:  # captured for assertion, not swallowed
+                results[index] = (None, error)
+
+        threads = [threading.Thread(target=run, args=(i, fn)) for i, fn in enumerate(functions)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(40)
+        self.assertFalse(any(thread.is_alive() for thread in threads), "executor thread stuck")
+        self.fake.write_gate = None
+        return results
+
+    def seed_prepared(self, root, source="release", **overrides):
+        write_auth(root)
+        namespace = prepare_namespace(root, source=source, **overrides)
+        self.assertEqual(receipt.prepare(namespace), 0)
+        return namespace
+
+    def seed_uploaded(self, root, source="release"):
+        namespace = self.seed_prepared(root, source=source)
+        platforms = ["ios", "macos"] if source == "release" else ["ios"]
+        mark_local_uploaded(root, platforms)
+        write_auth(root)
+        self.assertEqual(receipt.finish(finish_namespace(root, source=source)), 0)
+        return namespace
+
     def test_hosted_upload_then_manual_retry_survives_artifact_purge_without_reupload(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            args = prepare_namespace(root)
-            self.assertEqual(receipt.prepare(args), 0)
+            args = self.seed_prepared(root)
             state = json.loads((root / "state.json").read_text())
             self.assertEqual(state["action"], "sign")
             self.assertEqual(state["receipt_source"], "new")
             self.assertEqual(state["durable_sequence"], 1)
+            ref = receipt.store_ref(identity())
+            self.assertIn(ref, self.fake.refs)
+            self.assertEqual(len(self.fake.refs), 1)
             mark_local_uploaded(root, ["ios", "macos"])
             write_auth(root)
             self.assertEqual(receipt.finish(finish_namespace(root)), 0)
@@ -890,9 +1020,10 @@ class DurableReceiptTests(unittest.TestCase):
             self.assertEqual(durable["receipt"]["platforms"]["ios"]["state"], "uploaded")
             self.assertEqual(durable["receipt"]["platforms"]["macos"]["state"], "uploaded")
             refs_before = dict(self.fake.refs)
+            commits_before = dict(self.fake.commits)
 
             # Artifacts are gone (fake returns an empty list). A later manual prepare for the same
-            # release identity/build must use the durable chain and skip without re-signing.
+            # release identity/build must use the durable ledger and skip without re-signing.
             manual = prepare_namespace(root, receipt=str(root / "manual-receipt.json"),
                                        base_out=str(root / "manual-intent.json"),
                                        state_out=str(root / "manual-state.json"),
@@ -901,15 +1032,15 @@ class DurableReceiptTests(unittest.TestCase):
             state = json.loads((root / "manual-state.json").read_text())
             self.assertEqual(state["action"], "skip")
             self.assertEqual(state["receipt_source"], "durable")
-            self.assertEqual(self.fake.refs, refs_before, "a no-op retry must not append a receipt")
-            self.assertEqual(receipt.decide(receipt.load_receipt(manual.receipt), ["ios", "macos"])["action"],
-                             "skip")
+            self.assertEqual(self.fake.refs, refs_before, "a no-op retry must not move the ref")
+            self.assertEqual(self.fake.commits, commits_before, "a no-op retry must not add a commit")
+            self.assertEqual(receipt.decide(receipt.load_receipt(manual.receipt),
+                                            ["ios", "macos"])["action"], "skip")
 
     def test_partial_platform_state_retries_only_missing_platform_and_requires_prepared_intent(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            self.assertEqual(receipt.prepare(prepare_namespace(root)), 0)
-            # Simulate a run where iOS was accepted and macOS failed before uploading.
+            self.seed_prepared(root)
             mark_local_uploaded(root, ["ios"])
             local = receipt.load_receipt(root / "receipt.json")
             receipt.mark_builder_state(local, "macos", "not-uploaded")
@@ -930,115 +1061,101 @@ class DurableReceiptTests(unittest.TestCase):
             retry_doc = receipt.load_receipt(retry.receipt)
             self.assertEqual(retry_doc["platforms"]["ios"]["state"], "uploaded")
             self.assertEqual(retry_doc["platforms"]["macos"]["state"], "uploading")
-            # The prepared upload may run the macOS builder, but a raw action read must still block
-            # an unresolved uploading state; only the publish orchestrator's prepared flag lifts it.
             self.assertEqual(receipt.action_for(retry_doc, "macos", prepared=False), "block-uploading")
             self.assertEqual(receipt.action_for(retry_doc, "macos", prepared=True), "upload")
             self.assertEqual(receipt.action_for(retry_doc, "ios", prepared=True), "skip-uploaded")
             self.assertGreater(receipt.load_durable_receipt(REPO, identity())["sequence"], seq)
 
-            # Mark only macOS uploaded on the retry receipt.
             doc = receipt.load_receipt(retry.receipt)
             receipt.mark_builder_state(doc, "macos", "not-uploaded")
             receipt.mark_builder_state(doc, "macos", "uploading")
             receipt.mark_builder_state(doc, "macos", "uploaded", upload_exit=0)
             receipt.save_receipt(retry.receipt, doc)
             write_auth(root)
-            retry_finish = finish_namespace(
-                root, receipt=retry.receipt, base_receipt=retry.base_out)
+            retry_finish = finish_namespace(root, receipt=retry.receipt,
+                                            base_receipt=retry.base_out)
             self.assertEqual(receipt.finish(retry_finish), 0)
             final = receipt.load_durable_receipt(REPO, identity())
             self.assertEqual(final["receipt"]["platforms"]["ios"]["state"], "uploaded")
             self.assertEqual(final["receipt"]["platforms"]["macos"]["state"], "uploaded")
             self.assertEqual(receipt.decide(final["receipt"], ["ios", "macos"])["action"], "skip")
 
-    def test_missing_prepared_intent_or_tampered_chain_fails_closed(self):
+    def test_missing_durable_after_intent_and_unverifiable_chain_fail_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            self.assertEqual(receipt.prepare(prepare_namespace(root)), 0)
+            self.seed_prepared(root)
             mark_local_uploaded(root, ["ios", "macos"])
             write_auth(root)
-            intent = root / "intent.json"
-            # A missing durable store after prepare (lost tags) is not a new build.
+            # A missing durable ledger after prepare (lost ref) is not a new build.
             self.fake.refs.clear()
             with self.assertRaisesRegex(receipt.ReceiptError, "durable receipt is missing"):
                 receipt.finish(finish_namespace(root))
-            self.assertEqual(intent.exists(), True)
+            # A ref to a commit whose parent/object is missing is unreadable, never "green".
+            with tempfile.TemporaryDirectory() as tmp2:
+                other = Path(tmp2)
+                self.seed_prepared(other)
+                mark_local_uploaded(other, ["ios", "macos"])
+                write_auth(other)
+                self.assertEqual(receipt.finish(finish_namespace(other)), 0)
+                head = self.fake.refs[receipt.store_ref(identity())]
+                head_env = json.loads(self.fake.commits[head]["message"])
+                parent = self.fake.commits[head]["parents"][0]["sha"]
+                del self.fake.commits[parent]
+                with self.assertRaisesRegex(receipt.ReceiptError, "Not Found|durable receipt"):
+                    receipt.load_durable_receipt(REPO, identity())
 
-            # Rebuild a fresh durable chain, then tamper with message bytes without moving the ref.
-            fresh = root / "fresh"
-            fresh.mkdir()
-            self.assertEqual(receipt.prepare(prepare_namespace(fresh)), 0)
-            ref = next(iter(self.fake.refs))
-            sha = self.fake.refs[ref]
-            self.fake.tag_objects[sha]["message"] = self.fake.tag_objects[sha]["message"].replace(
-                '"reason":"pre-upload intent"', '"reason":"pre-upload intent "', 1)
-            with self.assertRaisesRegex(receipt.ReceiptError, "digest|tampered|hashes"):
-                receipt.load_durable_receipt(REPO, identity())
-
-    def test_durable_chain_gap_duplicate_and_wrong_target_fail_closed(self):
+    def test_tampered_envelope_sequence_identity_and_merge_parent_fail_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            self.assertEqual(receipt.prepare(prepare_namespace(root)), 0)
-            mark_local_uploaded(root, ["ios", "macos"])
-            write_auth(root)
-            self.assertEqual(receipt.finish(finish_namespace(root)), 0)
-            refs = dict(self.fake.refs)
-            seq1 = next(ref for ref in refs if "/000001-" in ref)
-            seq2 = next(ref for ref in refs if "/000002-" in ref)
+            self.seed_prepared(root)
+            ref = receipt.store_ref(identity())
+            head = self.fake.refs[ref]
+            original_message = self.fake.commits[head]["message"]
+            original_parents = list(self.fake.commits[head]["parents"])
 
-            # Deleting the first link leaves sequence 2 pointing at a missing previous tag.
-            del self.fake.refs[seq1]
-            with self.assertRaisesRegex(receipt.ReceiptError, "gap|contiguous|chain"):
+            envelope = json.loads(original_message)
+            envelope["sequence"] = 3
+            self.fake.commits[head]["message"] = json.dumps(envelope, sort_keys=True,
+                                                             separators=(",", ":"))
+            with self.assertRaisesRegex(receipt.ReceiptError, "sequence|contiguous|gap"):
                 receipt.load_durable_receipt(REPO, identity())
-            self.fake.refs = dict(refs)
 
-            # A second ref claiming the same sequence (different message digest) is ambiguous.
-            duplicate = seq2.rsplit("-", 1)[0] + "-" + "0" * 16
-            self.fake.refs[duplicate] = self.fake.refs[seq2]
-            with self.assertRaisesRegex(receipt.ReceiptError, "gap or duplicate|duplicate"):
+            envelope = json.loads(original_message)
+            envelope["identity_sha256"] = "0" * 64
+            self.fake.commits[head]["message"] = json.dumps(envelope, sort_keys=True,
+                                                             separators=(",", ":"))
+            with self.assertRaisesRegex(receipt.ReceiptError, "different source, candidate|identity"):
                 receipt.load_durable_receipt(REPO, identity())
-            self.fake.refs = dict(refs)
 
-            # A validly named tag whose inner object points at another commit is not this receipt.
-            seq2_sha = self.fake.refs[seq2]
-            original_object = dict(self.fake.tag_objects[seq2_sha]["object"])
-            self.fake.tag_objects[seq2_sha]["object"]["sha"] = "c" * 40
-            with self.assertRaisesRegex(receipt.ReceiptError, "kernel commit|different|points"):
+            self.fake.commits[head]["message"] = original_message
+            self.fake.commits[head]["parents"] = original_parents + [
+                {"sha": "c" * 40}, {"sha": "d" * 40}]
+            with self.assertRaisesRegex(receipt.ReceiptError, "more than one parent|linear"):
                 receipt.load_durable_receipt(REPO, identity())
-            self.fake.tag_objects[seq2_sha]["object"] = original_object
-
-            # A lightweight ref instead of an annotated tag is refused by the API type.
-            self.fake._matching_original = self.fake._matching
-            self.fake._matching = lambda api_ref: [
-                dict(row, object=dict(row["object"], type="commit"))
-                for row in self.fake._matching_original(api_ref)]
-            with self.assertRaisesRegex(receipt.ReceiptError, "annotated tag"):
-                receipt.load_durable_receipt(REPO, identity())
-            self.fake._matching = self.fake._matching_original
+            self.fake.commits[head]["parents"] = original_parents
 
     def test_cross_candidate_source_and_kernel_identities_conflict_while_new_build_recovers(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            write_auth(root)
             self.assertEqual(receipt.prepare(prepare_namespace(root, source="candidate")), 0)
-            # Same version/build/kernel: a different candidate tuple must not be treated as a fresh
-            # receipt (the durable key digest differs, but the build identity conflicts).
             other = receipt.make_identity(REPO, "candidate", VERSION, BUILD, KERNEL,
                                           apple_run_id=999, apple_run_attempt=1,
                                           apple_client_sha=APPLE, producer_ref="testing")
-            with self.assertRaisesRegex(receipt.ReceiptError, "different source or candidate/kernel"):
+            with self.assertRaisesRegex(receipt.ReceiptError,
+                                        "different source, candidate or kernel identity"):
                 receipt.load_durable_receipt(REPO, other)
             release_view = receipt.make_identity(REPO, "release", VERSION, BUILD, KERNEL,
                                                  kernel_tag=TAG)
-            with self.assertRaisesRegex(receipt.ReceiptError, "different source or candidate/kernel"):
+            with self.assertRaisesRegex(receipt.ReceiptError,
+                                        "different source, candidate or kernel identity"):
                 receipt.load_durable_receipt(REPO, release_view)
             different_kernel = receipt.make_identity(
                 REPO, "candidate", VERSION, BUILD, "d" * 40, apple_run_id=424242,
                 apple_run_attempt=2, apple_client_sha=APPLE, producer_ref="testing")
-            with self.assertRaisesRegex(receipt.ReceiptError, "different source or candidate/kernel"):
+            with self.assertRaisesRegex(receipt.ReceiptError,
+                                        "different source, candidate or kernel identity"):
                 receipt.load_durable_receipt(REPO, different_kernel)
-            # An explicit new build number is a different Apple build identity and is allowed even
-            # while the old build's unresolved uploading receipt remains.
             new_build = prepare_namespace(root, source="candidate", build_number="202612240299",
                                            receipt=str(root / "new-receipt.json"),
                                            base_out=str(root / "new-intent.json"),
@@ -1051,7 +1168,7 @@ class DurableReceiptTests(unittest.TestCase):
     def test_uncertain_upload_is_durable_and_blocks_blind_retry(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            self.assertEqual(receipt.prepare(prepare_namespace(root)), 0)
+            self.seed_prepared(root)
             document = receipt.load_receipt(root / "receipt.json")
             for platform in ("ios", "macos"):
                 receipt.mark_builder_state(document, platform, "not-uploaded")
@@ -1070,12 +1187,12 @@ class DurableReceiptTests(unittest.TestCase):
             self.assertEqual(receipt.prepare(retry), 3)
             state = json.loads((root / "retry-state.json").read_text())
             self.assertEqual(state["action"], "blocked")
-            self.assertEqual(self.fake.refs, refs, "blocked retry must not append or overwrite state")
+            self.assertEqual(self.fake.refs, refs, "blocked retry must not move the ref")
 
     def test_finish_refuses_a_concurrent_durable_change_and_legacy_artifacts_seed_the_store(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            self.assertEqual(receipt.prepare(prepare_namespace(root)), 0)
+            self.seed_prepared(root)
             intent = receipt.load_receipt(root / "intent.json")
             mark_local_uploaded(root, ["ios", "macos"])
             write_auth(root)
@@ -1087,12 +1204,13 @@ class DurableReceiptTests(unittest.TestCase):
             with self.assertRaisesRegex(receipt.ReceiptError, "changed since prepare|stale"):
                 receipt.finish(finish_namespace(root))
 
-        # Legacy artifact-only state (no durable refs yet) with both platforms uploaded: prepare
-        # must not sign, and must seed a durable snapshot so later artifact expiry is harmless.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.fake.refs.clear()
-            self.fake.tag_objects.clear()
+            self.fake.commits.clear()
+            self.fake.blobs.clear()
+            self.fake.trees.clear()
+            write_auth(root)
             legacy = receipt.new_receipt(identity(), ["ios", "macos"])
             for platform in ("ios", "macos"):
                 legacy["platforms"][platform]["state"] = "uploaded"
@@ -1108,8 +1226,8 @@ class DurableReceiptTests(unittest.TestCase):
             durable = receipt.load_durable_receipt(REPO, identity())
             self.assertEqual(durable["receipt"]["platforms"]["ios"]["state"], "uploaded")
             self.assertEqual(durable["reason"], "import legacy artifact receipt")
+            self.assertEqual(durable["receipt"]["authorization"]["pre"]["state"], "passed")
             refs_before = dict(self.fake.refs)
-            # Now artifacts are purged; a second prepare reads only the durable chain.
             with patch.object(receipt, "load_prior_receipt",
                               side_effect=AssertionError("artifact fallback must not be read")):
                 args = prepare_namespace(root, receipt=str(root / "again.json"),
@@ -1118,6 +1236,290 @@ class DurableReceiptTests(unittest.TestCase):
                 self.assertEqual(receipt.prepare(args), 0)
             self.assertEqual(json.loads((root / "again-state.json").read_text())["action"], "skip")
             self.assertEqual(self.fake.refs, refs_before)
+
+    def test_lost_patch_response_is_retried_idempotently_not_duplicated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.seed_prepared(root)
+            mark_local_uploaded(root, ["ios", "macos"])
+            write_auth(root)
+            self.fake.fail_patch_after_apply_once = True
+            self.assertEqual(receipt.finish(finish_namespace(root)), 0)
+            durable = receipt.load_durable_receipt(REPO, identity())
+            self.assertEqual(durable["sequence"], 2)
+            self.assertEqual(len(self.fake.refs), 1)
+            self.assertEqual(self.fake.refs[receipt.store_ref(identity())], durable["commit"])
+
+    def test_failed_uncommitted_prepare_leaves_no_lock_and_next_executor_takes_over(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_auth(root)
+            first = prepare_namespace(root, receipt=str(root / "first-receipt.json"),
+                                      base_out=str(root / "first-intent.json"),
+                                      state_out=str(root / "first-state.json"))
+            self.fake.fail_create_once = True
+            with self.assertRaisesRegex(receipt.ReceiptError, "simulated create failure|500"):
+                receipt.prepare(first)
+            self.assertEqual(self.fake.refs, {})
+            second = prepare_namespace(root, receipt=str(root / "second-receipt.json"),
+                                       base_out=str(root / "second-intent.json"),
+                                       state_out=str(root / "second-state.json"))
+            self.assertEqual(receipt.prepare(second), 0)
+            self.assertEqual(json.loads((root / "second-state.json").read_text())["action"], "sign")
+            self.assertEqual(receipt.load_durable_receipt(REPO, identity())["sequence"], 1)
+
+    def test_two_independent_prepares_have_one_atomic_writer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_auth(root)
+            dirs = []
+            for name in ("a", "b"):
+                directory = root / name
+                directory.mkdir()
+                dirs.append(directory)
+            namespaces = [
+                prepare_namespace(directory, auth_dir=str(root / "auth"),
+                                  receipt=str(directory / "receipt.json"),
+                                  base_out=str(directory / "intent.json"),
+                                  state_out=str(directory / "state.json"))
+                for directory in dirs
+            ]
+            self.fake.write_gate = OnceBarrier(2)
+            results = self.thread_results([lambda n=n: receipt.prepare(n) for n in namespaces])
+            codes = sorted(result[0] for result in results if result[1] is None)
+            self.assertEqual(codes, [0, 3], f"expected exactly one sign + one blocked: {results}")
+            states = [json.loads((d / "state.json").read_text())["action"] for d in dirs]
+            self.assertEqual(sorted(states), ["blocked", "sign"])
+            self.assertEqual(len(self.fake.refs), 1)
+            self.assertEqual(receipt.load_durable_receipt(REPO, identity())["sequence"], 1)
+            self.assertEqual(receipt.load_durable_receipt(REPO, identity())["receipt"]["platforms"]["ios"]["state"],
+                             "uploading")
+
+    def test_two_independent_different_identity_prepares_have_one_owner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_auth(root)
+            release_dir, candidate_dir = root / "release", root / "candidate"
+            release_dir.mkdir()
+            candidate_dir.mkdir()
+            release_ns = prepare_namespace(release_dir, auth_dir=str(root / "auth"),
+                                           receipt=str(release_dir / "receipt.json"),
+                                           base_out=str(release_dir / "intent.json"),
+                                           state_out=str(release_dir / "state.json"))
+            candidate_ns = prepare_namespace(candidate_dir, source="candidate",
+                                             auth_dir=str(root / "auth"),
+                                             receipt=str(candidate_dir / "receipt.json"),
+                                             base_out=str(candidate_dir / "intent.json"),
+                                             state_out=str(candidate_dir / "state.json"))
+            self.fake.write_gate = OnceBarrier(2)
+            results = self.thread_results([lambda: receipt.prepare(release_ns),
+                                           lambda: receipt.prepare(candidate_ns)])
+            returns = [result[0] for result in results if result[1] is None]
+            errors = [result[1] for result in results if result[1] is not None]
+            self.assertEqual(returns, [0], f"exactly one identity may win the root: {results}")
+            self.assertEqual(len(errors), 1)
+            self.assertRegex(str(errors[0]), "different source, candidate or kernel identity")
+            self.assertEqual(len(self.fake.refs), 1)
+            # The surviving ledger belongs to exactly the winning identity.
+            winners = []
+            for ns in (release_ns, candidate_ns):
+                try:
+                    receipt.load_durable_receipt(REPO, receipt._identity_from_args(ns))
+                except Exception:
+                    continue
+                winners.append(ns.source)
+            self.assertEqual(len(winners), 1)
+
+    def test_two_independent_finishes_same_outcome_append_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.seed_prepared(root)
+            mark_local_uploaded(root, ["ios", "macos"])
+            write_auth(root)
+            dirs = []
+            for name in ("a", "b"):
+                directory = root / name
+                directory.mkdir()
+                (directory / "receipt.json").write_bytes((root / "receipt.json").read_bytes())
+                (directory / "intent.json").write_bytes((root / "intent.json").read_bytes())
+                dirs.append(directory)
+            args = [finish_namespace(directory, receipt=str(directory / "receipt.json"),
+                                     base_receipt=str(directory / "intent.json"),
+                                     auth_dir=str(root / "auth"))
+                    for directory in dirs]
+            self.fake.write_gate = OnceBarrier(2)
+            results = self.thread_results([lambda a=a: receipt.finish(a) for a in args])
+            self.assertEqual([result[0] for result in results], [0, 0], results)
+            durable = receipt.load_durable_receipt(REPO, identity())
+            self.assertEqual(durable["sequence"], 2)
+            self.assertEqual(durable["receipt"]["platforms"]["ios"]["state"], "uploaded")
+            self.assertEqual(len(self.fake.refs), 1)
+
+    def test_two_independent_finishes_with_conflicting_outcomes_do_not_overwrite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.seed_prepared(root)
+            mark_local_uploaded(root, ["ios", "macos"])
+            write_auth(root)
+            success_dir, failure_dir = root / "success", root / "failure"
+            success_dir.mkdir()
+            failure_dir.mkdir()
+            (success_dir / "receipt.json").write_bytes((root / "receipt.json").read_bytes())
+            (success_dir / "intent.json").write_bytes((root / "intent.json").read_bytes())
+            failed = receipt.load_receipt(root / "intent.json")
+            for platform in ("ios", "macos"):
+                receipt.mark_builder_state(failed, platform, "upload-uncertain", upload_exit=1)
+            (failure_dir / "receipt.json").write_text(json.dumps(failed))
+            (failure_dir / "intent.json").write_bytes((root / "intent.json").read_bytes())
+            success = finish_namespace(success_dir, receipt=str(success_dir / "receipt.json"),
+                                       base_receipt=str(success_dir / "intent.json"),
+                                       auth_dir=str(root / "auth"), outcome="success")
+            failure = finish_namespace(failure_dir, receipt=str(failure_dir / "receipt.json"),
+                                       base_receipt=str(failure_dir / "intent.json"),
+                                       auth_dir=str(root / "auth"), outcome="failure")
+            self.fake.write_gate = OnceBarrier(2)
+            results = self.thread_results([lambda: receipt.finish(success),
+                                           lambda: receipt.finish(failure)])
+            oks = [result[0] for result in results if result[1] is None]
+            errors = [result[1] for result in results if result[1] is not None]
+            self.assertEqual(oks, [0], f"exactly one outcome may exist: {results}")
+            self.assertEqual(len(errors), 1)
+            self.assertRegex(str(errors[0]), "changed since prepare|stale|not the same upload outcome")
+            durable = receipt.load_durable_receipt(REPO, identity())
+            self.assertEqual(durable["sequence"], 2)
+            self.assertEqual(len(self.fake.refs), 1)
+
+    def test_asc_import_persists_to_durable_and_remote_prepare_skips(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.seed_uploaded(root)
+            evidence = root / "evidence.json"
+            stages = [
+                (dict(checked_at="2026-12-24T03:00:00Z", processing_state="PROCESSING",
+                      internal_build_state=None), "processing"),
+                (dict(checked_at="2026-12-24T03:10:00Z", processing_state="VALID",
+                      internal_build_state="PROCESSING"), "processed"),
+                (dict(checked_at="2026-12-24T03:20:00Z", processing_state="VALID",
+                      internal_build_state="IN_BETA_TESTING"), "internal-testing"),
+            ]
+            for changes, expected_state in stages:
+                evidence.write_text(json.dumps(asc_readback(platform="IOS", **changes)))
+                result = receipt.import_asc(import_namespace(root, evidence))
+                self.assertEqual(result, 0)
+                durable = receipt.load_durable_receipt(REPO, identity())
+                self.assertEqual(durable["receipt"]["platforms"]["ios"]["state"], expected_state)
+                self.assertEqual(durable["receipt"]["platforms"]["macos"]["state"], "uploaded")
+                self.assertEqual(durable["receipt"]["authorization"]["pre"]["state"], "passed")
+            before = dict(self.fake.refs)
+            # A different environment (fresh local filesystem, same repo/identity) must see the
+            # imported ASC state from the durable ledger and skip without any upload or append.
+            with tempfile.TemporaryDirectory() as other_tmp:
+                remote = Path(other_tmp)
+                write_auth(remote)
+                ns = prepare_namespace(remote)
+                self.assertEqual(receipt.prepare(ns), 0)
+                state = json.loads((remote / "state.json").read_text())
+                self.assertEqual(state["action"], "skip")
+                self.assertEqual(state["receipt_source"], "durable")
+                document = receipt.load_receipt(ns.receipt)
+                self.assertEqual(document["platforms"]["ios"]["state"], "internal-testing")
+                self.assertEqual(document["platforms"]["macos"]["state"], "uploaded")
+                self.assertEqual(receipt.decide(document, ["ios", "macos"])["action"], "skip")
+            self.assertEqual(self.fake.refs, before)
+
+    def test_asc_import_rejects_unbound_wrong_identity_unattempted_and_non_durable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.seed_uploaded(root)
+            evidence = root / "evidence.json"
+            evidence.write_text(json.dumps(asc_readback()))
+            # Wrong build / candidate/source identity digest / repository / source / platform all
+            # fail before any durable read or append.
+            bad_cases = [
+                dict(build_number="202612240231"),
+                dict(identity_sha256="0" * 64),
+                dict(repository="attacker/core"),
+                dict(source="candidate"),
+                dict(platform="WATCHOS"),
+            ]
+            for changes in bad_cases:
+                evidence.write_text(json.dumps(asc_readback(**changes)))
+                with self.subTest(changes=changes), self.assertRaises(receipt.ReceiptError):
+                    receipt.import_asc(import_namespace(root, evidence))
+            # Wrong candidate tuple/source supplied as identity can never load the release ledger.
+            wrong = prepare_namespace(root, source="candidate")
+            evidence.write_text(json.dumps(asc_readback()))
+            with self.assertRaises(receipt.ReceiptError):
+                receipt.import_asc(import_namespace(root, evidence, source="candidate"))
+            # An older ASC readback after a newer one is refused.
+            newer = asc_readback(checked_at="2026-12-24T03:30:00Z", processing_state="VALID",
+                                 internal_build_state="IN_BETA_TESTING")
+            evidence.write_text(json.dumps(newer))
+            self.assertEqual(receipt.import_asc(import_namespace(root, evidence)), 0)
+            evidence.write_text(json.dumps(asc_readback(checked_at="2026-12-24T03:20:00Z",
+                                                        processing_state="PROCESSING",
+                                                        internal_build_state=None)))
+            with self.assertRaisesRegex(receipt.ReceiptError, "older"):
+                receipt.import_asc(import_namespace(root, evidence))
+
+        # A receipt with no durable upload at all cannot accept ASC state.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.fake.refs.clear()
+            self.fake.commits.clear()
+            self.fake.blobs.clear()
+            self.fake.trees.clear()
+            self.fake.counter = 0
+            new_build = "202612240298"
+            new_identity = receipt.make_identity(
+                REPO, "release", VERSION, new_build, KERNEL, kernel_tag=TAG)
+            evidence = root / "evidence.json"
+            evidence.write_text(json.dumps(asc_readback(
+                build_number=new_build,
+                identity_sha256=receipt.identity_sha256(new_identity))))
+            with self.assertRaisesRegex(receipt.ReceiptError, "no durable receipt"):
+                receipt.import_asc(import_namespace(root, evidence, receipt="",
+                                                    build_number=new_build))
+
+        # A durable snapshot without a passed pre-upload authorization is refused.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.fake.refs.clear()
+            self.fake.commits.clear()
+            self.fake.blobs.clear()
+            self.fake.trees.clear()
+            self.fake.counter = 0
+            doc = receipt.new_receipt(identity(), ["ios", "macos"])
+            doc["platforms"]["ios"]["state"] = "uploaded"
+            doc["platforms"]["macos"]["state"] = "uploaded"
+            receipt._store_try_append(REPO, identity(), None, doc, "unauthenticated test seed")
+            evidence = root / "evidence.json"
+            evidence.write_text(json.dumps(asc_readback()))
+            with self.assertRaisesRegex(receipt.ReceiptError, "pre-upload authorization"):
+                receipt.import_asc(import_namespace(root, evidence, receipt=""))
+
+    def test_two_concurrent_asc_imports_append_once_and_older_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.seed_uploaded(root)
+            evidence = root / "evidence.json"
+            evidence.write_text(json.dumps(asc_readback(
+                checked_at="2026-12-24T03:20:00Z", processing_state="VALID",
+                internal_build_state="IN_BETA_TESTING")))
+            args = [import_namespace(root, evidence, receipt="") for _ in range(2)]
+            self.fake.write_gate = OnceBarrier(2)
+            results = self.thread_results([lambda a=a: receipt.import_asc(a) for a in args])
+            self.assertEqual([result[0] for result in results], [0, 0], results)
+            durable = receipt.load_durable_receipt(REPO, identity())
+            self.assertEqual(durable["sequence"], 3)
+            self.assertEqual(durable["receipt"]["platforms"]["ios"]["state"], "internal-testing")
+            self.assertEqual(len(self.fake.refs), 1)
+            # An older concurrent/sequential readback cannot roll the durable state back.
+            evidence.write_text(json.dumps(asc_readback(
+                checked_at="2026-12-24T03:10:00Z", processing_state="PROCESSING",
+                internal_build_state=None)))
+            with self.assertRaisesRegex(receipt.ReceiptError, "older"):
+                receipt.import_asc(import_namespace(root, evidence))
 
 
 FAKE_GH = r'''#!/usr/bin/env python3
@@ -1128,43 +1530,70 @@ args = sys.argv[1:]
 if not args or args[0] != "api":
     sys.stderr.write("unexpected gh command: %r\n" % (args,)); sys.exit(1)
 endpoint = next(a for a in args if a.startswith("repos/"))
-method_post = "--method" in args and args[args.index("--method") + 1] == "POST"
+method = "GET"
+if "--method" in args:
+    method = args[args.index("--method") + 1]
 payload = json.load(sys.stdin) if "--input" in args else None
 def save():
     with open(state_path, "w", encoding="utf-8") as out:
         json.dump(state, out)
-if "/git/matching-refs/" in endpoint:
-    ref = endpoint.split("/git/matching-refs/", 1)[1]
-    rows = [{"ref": r, "object": {"sha": s, "type": "tag"}}
-            for r, s in sorted(state["refs"].items()) if r.startswith("refs/" + ref)]
-    if "--jq" in args:
-        sys.stdout.write("".join("\t".join([r["ref"], r["object"]["sha"], r["object"]["type"]]) + "\n" for r in rows))
-    else:
-        json.dump(rows, sys.stdout)
-elif "/git/tags/" in endpoint and not method_post:
+def new_sha(prefix):
+    state["counter"] = state.get("counter", 0) + 1
+    return hashlib.sha1(("%s:%s" % (prefix, state["counter"])).encode()).hexdigest()
+def is_ancestor(ancestor, descendant):
+    current = descendant
+    while current:
+        if current == ancestor:
+            return True
+        commit = state["commits"].get(current)
+        if not commit:
+            return False
+        parents = commit.get("parents") or []
+        current = parents[0]["sha"] if parents else ""
+    return False
+if method == "GET" and "/git/commits/" in endpoint:
     sha = endpoint.rsplit("/", 1)[1]
-    if sha not in state["tags"]:
-        sys.stderr.write("Not Found\n"); sys.exit(1)
-    json.dump(state["tags"][sha], sys.stdout)
-elif "/git/tags" in endpoint and method_post:
-    message = payload["message"]
-    sha = hashlib.sha1(message.encode("utf-8")).hexdigest()
-    state["tags"][sha] = {"sha": sha, "tag": payload["tag"], "message": message,
-                          "object": {"type": payload["type"], "sha": payload["object"]}}
-    save(); json.dump({"sha": sha}, sys.stdout)
-elif endpoint.endswith("/git/refs") and method_post:
-    ref = payload["ref"]
-    if ref in state["refs"]:
-        sys.stderr.write("Reference already exists\n"); sys.exit(1)
-    state["refs"][ref] = payload["sha"]; save()
-    json.dump({"ref": ref, "object": {"sha": payload["sha"], "type": "tag"}}, sys.stdout)
-elif "/git/ref/" in endpoint:
+    if sha not in state["commits"]:
+        sys.stderr.write("Not Found (HTTP 404)\n"); sys.exit(1)
+    json.dump(state["commits"][sha], sys.stdout)
+elif method == "GET" and "/git/ref/" in endpoint:
     ref = "refs/" + endpoint.split("/git/ref/", 1)[1]
     if ref not in state["refs"]:
-        sys.stderr.write("Not Found\n"); sys.exit(1)
-    json.dump({"ref": ref, "object": {"sha": state["refs"][ref], "type": "tag"}}, sys.stdout)
-elif "/actions/artifacts?per_page=100" in endpoint:
+        sys.stderr.write("Not Found (HTTP 404)\n"); sys.exit(1)
+    json.dump({"ref": ref, "object": {"sha": state["refs"][ref], "type": "commit"}}, sys.stdout)
+elif method == "GET" and "/actions/artifacts?per_page=100" in endpoint:
     sys.stdout.write("")  # artifact history is empty/gone
+elif method == "POST" and endpoint.endswith("/git/blobs"):
+    sha = hashlib.sha1(payload["content"].encode("utf-8")).hexdigest()
+    state["blobs"][sha] = payload
+    save(); json.dump({"sha": sha}, sys.stdout)
+elif method == "POST" and endpoint.endswith("/git/trees"):
+    sha = new_sha("tree")
+    state["trees"][sha] = payload
+    save(); json.dump({"sha": sha}, sys.stdout)
+elif method == "POST" and endpoint.endswith("/git/commits"):
+    sha = new_sha("commit")
+    state["commits"][sha] = {"sha": sha, "message": payload["message"],
+                             "tree": {"sha": payload["tree"]},
+                             "parents": [{"sha": p} for p in payload.get("parents", [])]}
+    save(); json.dump({"sha": sha}, sys.stdout)
+elif method == "POST" and endpoint.endswith("/git/refs"):
+    ref = payload["ref"]
+    if ref in state["refs"]:
+        sys.stderr.write("Reference already exists (HTTP 422)\n"); sys.exit(1)
+    state["refs"][ref] = payload["sha"]; save()
+    json.dump({"ref": ref, "object": {"sha": payload["sha"], "type": "commit"}}, sys.stdout)
+elif method == "PATCH" and "/git/refs/" in endpoint:
+    if payload.get("force") is not False:
+        sys.stderr.write("refusing forced receipt ref update\n"); sys.exit(1)
+    ref = "refs/" + endpoint.split("/git/refs/", 1)[1]
+    current = state["refs"].get(ref)
+    if current is None:
+        sys.stderr.write("Not Found (HTTP 404)\n"); sys.exit(1)
+    if payload["sha"] != current and not is_ancestor(current, payload["sha"]):
+        sys.stderr.write("Update is not a fast forward (HTTP 422)\n"); sys.exit(1)
+    state["refs"][ref] = payload["sha"]; save()
+    json.dump({"ref": ref, "object": {"sha": payload["sha"], "type": "commit"}}, sys.stdout)
 else:
     sys.stderr.write("unexpected gh api: %r\n" % (args,)); sys.exit(1)
 '''
@@ -1181,6 +1610,7 @@ class ReceiptCliIntegrationTests(unittest.TestCase):
                 "--build-number", BUILD, "--kernel-sha", KERNEL, "--platform",
                 "both" if source == "release" else "ios",
                 "--receipt", str(receipt), "--base-out", str(base), "--state-out", str(state),
+                "--auth-dir", str(Path(root) / "auth"),
                 "--workflow-run", "777", "--attempt", "1"]
         if source == "release":
             args += ["--kernel-tag", TAG]
@@ -1192,13 +1622,15 @@ class ReceiptCliIntegrationTests(unittest.TestCase):
     def test_cli_prepare_finish_and_manual_skip_through_the_real_gh_api_shape(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            write_auth(root)
             bin_dir = root / "bin"
             bin_dir.mkdir()
             fake_gh = bin_dir / "gh"
             fake_gh.write_text(FAKE_GH, encoding="utf-8")
             fake_gh.chmod(0o755)
             store = root / "store.json"
-            store.write_text(json.dumps({"tags": {}, "refs": {}}))
+            store.write_text(json.dumps({"commits": {}, "blobs": {}, "trees": {},
+                                         "refs": {}, "counter": 0}))
             env = os.environ.copy()
             env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
             env["MOCK_GH_STATE"] = str(store)
@@ -1209,14 +1641,17 @@ class ReceiptCliIntegrationTests(unittest.TestCase):
                 root, receipt_path, base_path, root / "state.json"), env)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(json.loads((root / "state.json").read_text())["action"], "sign")
-            self.assertEqual(len(json.loads(store.read_text())["refs"]), 1)
+            state = json.loads(store.read_text())
+            self.assertEqual(len(state["refs"]), 1)
+            self.assertEqual(len(state["commits"]), 1)
 
-            # Builder boundary CLI writes only the local materialized receipt.
+            # Builder boundary CLI writes the local materialized receipt; the durable ref stays at
+            # the intent commit until finish appends the outcome.
             for platform in ("ios", "macos"):
-                for state in ("not-uploaded", "uploading", "uploaded"):
+                for state_name in ("not-uploaded", "uploading", "uploaded"):
                     command = ["mark", "--receipt", str(receipt_path), "--platform", platform,
-                               "--state", state]
-                    if state == "uploaded":
+                               "--state", state_name]
+                    if state_name == "uploaded":
                         command += ["--bundle-id", "com.example.app", "--exit-code", "0"]
                     marked = self.run_cli(command, env)
                     self.assertEqual(marked.returncode, 0, marked.stdout + marked.stderr)
@@ -1230,11 +1665,13 @@ class ReceiptCliIntegrationTests(unittest.TestCase):
             self.assertEqual(finish.returncode, 0, finish.stdout + finish.stderr)
             self.assertIn("durable receipt outcome persisted: sequence 2", finish.stdout)
             state = json.loads(store.read_text())
-            self.assertEqual(len(state["refs"]), 2)
+            self.assertEqual(len(state["refs"]), 1)
+            self.assertEqual(len(state["commits"]), 2)
             refs_before = dict(state["refs"])
+            commits_before = dict(state["commits"])
 
             # A manual later run with artifact history gone (fake returns no artifacts) and a
-            # different local receipt path must read the same durable chain and skip signing.
+            # different local receipt path must read the same durable ledger and skip signing.
             manual_receipt = root / "manual-receipt.json"
             manual = self.run_cli(self.prepare_args(
                 root, manual_receipt, root / "manual-intent.json", root / "manual-state.json"),
@@ -1243,19 +1680,50 @@ class ReceiptCliIntegrationTests(unittest.TestCase):
             manual_state = json.loads((root / "manual-state.json").read_text())
             self.assertEqual(manual_state["action"], "skip")
             self.assertEqual(manual_state["receipt_source"], "durable")
-            self.assertEqual(json.loads(store.read_text())["refs"], refs_before)
+            after = json.loads(store.read_text())
+            self.assertEqual(after["refs"], refs_before)
+            self.assertEqual(after["commits"], commits_before)
 
-            # Tampering with the stored tag object message makes the next read fail closed.
+            # Tampering with the head commit envelope (an impossible/unbound state) fails closed.
             tampered = json.loads(store.read_text())
-            sha = next(iter(tampered["tags"]))
-            tampered["tags"][sha]["message"] = tampered["tags"][sha]["message"].replace(
-                '"sequence":1', '"sequence": 1', 1)
+            head = tampered["refs"][next(iter(tampered["refs"]))]
+            tampered["commits"][head]["message"] = tampered["commits"][head]["message"].replace(
+                '"sequence":2', '"sequence":9', 1)
             store.write_text(json.dumps(tampered))
             failed = self.run_cli(self.prepare_args(
                 root, root / "tampered.json", root / "tampered-intent.json",
                 root / "tampered-state.json"), env)
             self.assertNotEqual(failed.returncode, 0)
-            self.assertRegex(failed.stderr, "digest|tampered|hash")
+            self.assertRegex(failed.stderr, "sequence|contiguous|gap")
+
+            # A real ASC readback CLI import (durable-addressable identity + evidence) is append-only
+            # and visible to a fresh prepare from another environment.
+            evidence = root / "evidence.json"
+            evidence.write_text(json.dumps(asc_readback(
+                checked_at="2026-12-24T03:20:00Z", processing_state="VALID",
+                internal_build_state="IN_BETA_TESTING")))
+            # Restore the untampered store for the import/remote step.
+            store.write_text(json.dumps({"commits": commits_before,
+                                         "blobs": state.get("blobs", {}), "trees": state.get("trees", {}),
+                                         "refs": refs_before, "counter": state.get("counter", 0)}))
+            imported = self.run_cli([
+                "import-asc", "--repo", REPO, "--source", "release", "--version", VERSION,
+                "--build-number", BUILD, "--kernel-sha", KERNEL, "--kernel-tag", TAG,
+                "--evidence", str(evidence), "--receipt", str(receipt_path)], env)
+            self.assertEqual(imported.returncode, 0, imported.stdout + imported.stderr)
+            self.assertIn("ASC readback imported to durable receipt", imported.stdout)
+            remote = root / "remote"
+            remote.mkdir()
+            write_auth(remote)
+            remote_result = self.run_cli(self.prepare_args(
+                remote, remote / "receipt.json", remote / "intent.json",
+                remote / "state.json"), env)
+            self.assertEqual(remote_result.returncode, 0, remote_result.stdout + remote_result.stderr)
+            remote_state = json.loads((remote / "state.json").read_text())
+            self.assertEqual(remote_state["action"], "skip")
+            self.assertEqual(remote_state["receipt_source"], "durable")
+            remote_doc = json.loads((remote / "receipt.json").read_text())
+            self.assertEqual(remote_doc["platforms"]["ios"]["state"], "internal-testing")
 
 
 if __name__ == "__main__":
