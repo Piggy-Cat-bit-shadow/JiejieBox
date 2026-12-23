@@ -81,7 +81,8 @@ Usage:
         --x86-bundle <x86_64 gh-run-download dir>            # preview
     android-libbox-binding.py bind --root . --arm64-bundle <...> --x86-bundle <...> \
         --fetch-evidence --write   # --write REQUIRES trusted GitHub run+artifacts evidence
-                                   # for both ABIs (or saved --arm64-receipt/--x86-receipt)
+                                   # AND the actual artifact zip content for both ABIs (or saved
+                                   # --arm64-receipt/--x86-receipt + --artifact-zip-dir DIR)
 
     # negative controls
     android-libbox-binding.py selftest

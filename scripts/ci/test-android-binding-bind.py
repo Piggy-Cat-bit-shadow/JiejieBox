@@ -22,6 +22,11 @@ Negative controls (each asserted independently):
   * corrupt bytes, missing payload, main/legacy swapped, wrong artifact directory, wrong run
     attempt / head SHA / workflow, expired/missing artifact in a run receipt, malformed
     manifest, wrong client lock or consumer chain -> rejected;
+  * artifact zip content binding: every expected artifact zip must hash to the GitHub API
+    digest and have the API size, and its members (no traversal/links/duplicates/extra or
+    missing entries) must equal the local extracted bundle byte-for-byte; tampered zips,
+    foreign-run zips, wrong digests, truncated zips, path traversal/symlink/extra/missing/
+    duplicate members are rejected before any C/B write;
   * half-written binding/source-lock is recovered from the committed base; a new producer
     after that still binds; an interrupted run after C (root reset to B^) resumes without a
     second client commit, and repeating recovery is a no-op.
@@ -29,8 +34,9 @@ Negative controls (each asserted independently):
 Usage:
     python scripts/ci/test-android-binding-bind.py
 
-Set JJB_ANDROID_REAL_ARM64 / JJB_ANDROID_REAL_X86 / JJB_ANDROID_REAL_CLIENT_LOCK to also
-validate the real RB-final producer materials (read-only) against the real pinned lock.
+Set JJB_ANDROID_REAL_ARM64 / JJB_ANDROID_REAL_X86 / JJB_ANDROID_REAL_CLIENT_LOCK (and
+optionally JJB_ANDROID_REAL_ARTIFACT_ZIPS pointing at the real downloaded artifact zips) to
+also validate the real RB-final producer materials (read-only) against the real pinned lock.
 """
 import copy
 import hashlib
@@ -38,9 +44,11 @@ import importlib.util
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -89,6 +97,44 @@ def init_repo(path):
 
 def sha256(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def zip_directory(directory, destination):
+    """Pack a local extracted artifact directory as a flat zip (the GitHub artifact content)."""
+    os.makedirs(os.path.dirname(destination), exist_ok=True)
+    with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as archive:
+        for dirpath, _dirnames, filenames in os.walk(directory):
+            for filename in sorted(filenames):
+                full = os.path.join(dirpath, filename)
+                relative = os.path.relpath(full, directory).replace(os.sep, "/")
+                archive.write(full, relative)
+
+
+def zip_entries(path):
+    """Read a zip as [(name, bytes, unix mode)] so a test can rebuild it with edits."""
+    with zipfile.ZipFile(path) as archive:
+        return [(info.filename, archive.read(info), (info.external_attr >> 16) or 0o100644)
+                for info in archive.infolist()]
+
+
+def write_zip_entries(destination, entries):
+    os.makedirs(os.path.dirname(destination), exist_ok=True)
+    with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data, mode in entries:
+            info = zipfile.ZipInfo(name)
+            # ZipInfo.__init__ normalises backslashes; keep the literal member name so the
+            # unsafe-path cases actually reach the validator as raw zip names.
+            info.filename = name
+            info.external_attr = mode << 16
+            archive.writestr(info, data)
 
 
 def lock_text(producer, version=VERSION, run_id=100, attempt="1",
@@ -361,33 +407,55 @@ def make_bundle(work, name, commit, *, version=VERSION, ndk=NDK, run_id=777, att
     write(os.path.join(x86_records, "SHA256SUMS.txt"), x86_sums)
     write(os.path.join(x86_payload, "SHA256SUMS.txt"), x86_sums)
 
+    artifact_dirs = {
+        "android-core-arm64-records-%s" % commit: arm_records,
+        "android-core-arm64-%s" % commit: arm_main_dir,
+        "android-core-arm64-legacy-%s" % commit: arm_legacy_dir,
+        "android-core-x86_64-records-%s" % commit: x86_records,
+        "android-core-x86_64-%s" % commit: x86_payload,
+    }
+    zip_dir = os.path.join(base, "artifact-zips")
+    artifact_zips = {}
+    artifact_digests = {}
+    artifact_sizes = {}
+    for artifact_name, artifact_dir in artifact_dirs.items():
+        zip_path = os.path.join(zip_dir, artifact_name + ".zip")
+        zip_directory(artifact_dir, zip_path)
+        artifact_zips[artifact_name] = zip_path
+        artifact_digests[artifact_name] = "sha256:" + sha256_file(zip_path)
+        artifact_sizes[artifact_name] = os.path.getsize(zip_path)
+
     arm_spec = {"manifest": os.path.join(arm_records, "android-libbox-manifest.json"),
                 "provenance": os.path.join(arm_records, "libbox.provenance"),
                 "aar_main": os.path.join(arm_main_dir, "libbox.aar"),
                 "aar_legacy": os.path.join(arm_legacy_dir, "libbox-legacy.aar"),
-                "sums": os.path.join(arm_records, "SHA256SUMS.txt"), "receipts": []}
+                "sums": os.path.join(arm_records, "SHA256SUMS.txt"), "receipts": [],
+                "artifact_zips": dict(artifact_zips)}
     x86_spec = {"record": os.path.join(x86_records, "BUILD-RECORD.txt"),
                 "provenance": os.path.join(x86_records, "libbox.provenance"),
                 "aar_main": os.path.join(x86_payload, "libbox.aar"),
                 "aar_legacy": os.path.join(x86_payload, "libbox-legacy.aar"),
                 "sums": os.path.join(x86_records, "SHA256SUMS.txt"), "receipts": [],
-                "repository": None}
+                "artifact_zips": dict(artifact_zips), "repository": None}
     if receipts:
         arm_spec["receipts"] = write_receipts(
             os.path.join(work, "receipts-" + name), "arm64", run_id, attempt, commit,
             "android-core-arm64.yml",
             ["android-core-arm64-records-%s" % commit, "android-core-arm64-%s" % commit,
-             "android-core-arm64-legacy-%s" % commit], repo)
+             "android-core-arm64-legacy-%s" % commit], repo,
+            artifact_digests=artifact_digests, artifact_sizes=artifact_sizes)
         x86_spec["receipts"] = write_receipts(
             os.path.join(work, "receipts-" + name), "x86", x86_run, x86_attempt, commit,
             "android-core-x86_64.yml",
-            ["android-core-x86_64-records-%s" % commit, "android-core-x86_64-%s" % commit], repo)
+            ["android-core-x86_64-records-%s" % commit, "android-core-x86_64-%s" % commit], repo,
+            artifact_digests=artifact_digests, artifact_sizes=artifact_sizes)
     return arm_spec, x86_spec
 
 
 def write_receipts(directory, label, run_id, attempt, commit, workflow, artifact_names,
                    repo=REPO_SLUG, expired=False, expires_at="2099-01-01T00:00:00Z", sha=None,
-                   omit=(), status="completed", conclusion="success", gh_view=False):
+                   omit=(), status="completed", conclusion="success", gh_view=False,
+                   artifact_digests=None, artifact_sizes=None):
     """Write GitHub API-shaped run + artifacts receipts.
 
     The default is the raw REST `actions/runs/<id>` + `actions/runs/<id>/artifacts` shape
@@ -425,13 +493,14 @@ def write_receipts(directory, label, run_id, attempt, commit, workflow, artifact
             continue
         artifact_id = 9000000000 + (int(run_id) % 1000000) * 10 + index
         artifacts.append({
-            "id": artifact_id, "name": name, "size_in_bytes": 100000 + index,
+            "id": artifact_id, "name": name,
+            "size_in_bytes": (artifact_sizes or {}).get(name, 100000 + index),
             "url": "https://api.github.com/repos/%s/actions/artifacts/%s" % (repo, artifact_id),
             "archive_download_url": "https://api.github.com/repos/%s/actions/artifacts/%s/zip"
                                     % (repo, artifact_id),
             "expired": expired, "created_at": "2026-12-23T17:44:16Z",
             "updated_at": "2026-12-23T17:44:16Z", "expires_at": expires_at,
-            "digest": "sha256:" + sha256(name.encode("utf-8")),
+            "digest": (artifact_digests or {}).get(name, "sha256:" + sha256(name.encode("utf-8"))),
             "workflow_run": {"id": int(run_id), "head_sha": head, "head_branch": "testing"},
         })
     write(artifacts_path, json.dumps({
@@ -492,6 +561,8 @@ def main():
                                       os.path.dirname(os.path.dirname(raw_x86["record"])))
         arm["receipts"] = list(raw_arm["receipts"])
         x86["receipts"] = list(raw_x86["receipts"])
+        arm["artifact_zips"] = dict(raw_arm["artifact_zips"])
+        x86["artifact_zips"] = dict(raw_x86["artifact_zips"])
 
         # ---------------------------------------------------------------------------------
         # trusted production evidence is a HARD contract for --write
@@ -570,6 +641,39 @@ def main():
               and clean_tree(fx) and any("run receipt" in p for p in blocked_art_only["problems"]),
               (blocked_art_only["status"], blocked_art_only.get("problems")[:3]))
 
+        # Artifact zips (actual content) are part of the hard evidence contract too.
+        no_arm_zips = dict(arm)
+        no_arm_zips["artifact_zips"] = {}
+        no_x86_zips = dict(x86)
+        no_x86_zips["artifact_zips"] = {}
+        zip_missing_arm = run_bind(fx, no_arm_zips, x86)
+        check("preview with receipts but no ARM64 artifact zips is unverified-preview",
+              zip_missing_arm["status"] == "unverified-preview"
+              and zip_missing_arm["evidence"]["status"] == "incomplete"
+              and zip_missing_arm["evidence"]["abi"]["arm64"]["has_zips"] is False
+              and zip_missing_arm["evidence"]["abi"]["x86_64"]["has_zips"] is True
+              and zip_missing_arm["evidence"]["abi"]["arm64"]["has_run"] is True
+              and zip_missing_arm["evidence"]["abi"]["arm64"]["has_artifacts"] is True,
+              (zip_missing_arm["status"], zip_missing_arm.get("evidence")))
+        blocked_no_zips = run_bind(fx, no_arm_zips, no_x86_zips, write=True)
+        check("--write with receipts but missing artifact zips is rejected, nothing written",
+              blocked_no_zips["status"] == "rejected" and heads(fx) == before_evidence
+              and clean_tree(fx)
+              and any("artifact zip" in p for p in blocked_no_zips["problems"]),
+              (blocked_no_zips["status"], blocked_no_zips.get("problems")[:4]))
+        blocked_no_arm_zips = run_bind(fx, no_arm_zips, x86, write=True)
+        check("--write missing only ARM64 artifact zips is rejected with no partial write",
+              blocked_no_arm_zips["status"] == "rejected" and heads(fx) == before_evidence
+              and clean_tree(fx)
+              and any("arm64" in p and "artifact zip" in p for p in blocked_no_arm_zips["problems"]),
+              (blocked_no_arm_zips["status"], blocked_no_arm_zips.get("problems")[:4]))
+        blocked_no_x86_zips = run_bind(fx, arm, no_x86_zips, write=True)
+        check("--write missing only x86_64 artifact zips is rejected with no partial write",
+              blocked_no_x86_zips["status"] == "rejected" and heads(fx) == before_evidence
+              and clean_tree(fx)
+              and any("x86_64" in p and "artifact zip" in p for p in blocked_no_x86_zips["problems"]),
+              (blocked_no_x86_zips["status"], blocked_no_x86_zips.get("problems")[:4]))
+
         # ---------------------------------------------------------------------------------
         # positive flow
         # ---------------------------------------------------------------------------------
@@ -586,6 +690,13 @@ def main():
                       for entry in preview["evidence"]["abi"].values()
                       for artifact in entry["artifacts"].values()),
               preview.get("evidence"))
+        check("verified preview records artifact-zip content binding for every expected artifact",
+              all(entry["has_zips"] is True and len(entry["zips"]) == (3 if key == "arm64" else 2)
+                  for key, entry in preview["evidence"]["abi"].items())
+              and all(zip_entry.get("zip_sha256") and zip_entry.get("members", 0) > 0
+                      for entry in preview["evidence"]["abi"].values()
+                      for zip_entry in entry["zips"].values()),
+              {key: sorted(entry["zips"]) for key, entry in preview["evidence"]["abi"].items()})
         check("preview writes no repo refs and no files",
               heads(fx) == before and open(fx.binding_path, "rb").read() == binding_before)
         check("preview reports a client commit would be needed",
@@ -955,6 +1066,10 @@ def main():
         arm_names = ["android-core-arm64-records-%s" % fx.producer,
                      "android-core-arm64-%s" % fx.producer,
                      "android-core-arm64-legacy-%s" % fx.producer]
+        arm_records_name, arm_main_name, arm_legacy_name = arm_names
+        x86_records_name = "android-core-x86_64-records-%s" % fx.producer
+        x86_payload_name = "android-core-x86_64-%s" % fx.producer
+        x86_names = [x86_records_name, x86_payload_name]
 
         bad_arm, _ = mutate_receipts("wrong-run-id", ("arm64", 0),
                                      lambda doc: doc.__setitem__("id", 999999))
@@ -1054,13 +1169,17 @@ def main():
                           "do not include")
 
         # gh run view --json field names are accepted for the run half of the evidence.
+        zip_digests = {name: "sha256:" + sha256_file(path)
+                       for name, path in arm["artifact_zips"].items()}
+        zip_sizes = {name: os.path.getsize(path) for name, path in arm["artifact_zips"].items()}
         gh_arm_receipts = write_receipts(os.path.join(work, "receipts-ghview"), "arm64",
                                          777, "1", fx.producer, "android-core-arm64.yml",
-                                         arm_names, gh_view=True)
+                                         arm_names, gh_view=True,
+                                         artifact_digests=zip_digests, artifact_sizes=zip_sizes)
         gh_x86_receipts = write_receipts(os.path.join(work, "receipts-ghview"), "x86",
                                          888, "1", fx.producer, "android-core-x86_64.yml",
-                                         ["android-core-x86_64-records-%s" % fx.producer,
-                                          "android-core-x86_64-%s" % fx.producer], gh_view=True)
+                                         x86_names, gh_view=True,
+                                         artifact_digests=zip_digests, artifact_sizes=zip_sizes)
         gh_arm = dict(arm)
         gh_arm["receipts"] = gh_arm_receipts
         gh_x86 = dict(x86)
@@ -1071,6 +1190,168 @@ def main():
               and gh_view_preview["evidence"]["verified"] is True
               and gh_view_preview["evidence"]["abi"]["arm64"]["run"]["shape"] == "gh-run-view",
               (gh_view_preview["status"], gh_view_preview.get("problems")))
+
+        # ---------------------------------------------------------------------------------
+        # artifact zip content binding negatives (actual bytes vs GitHub API identity)
+        # ---------------------------------------------------------------------------------
+        def specs_with_zip(name, abi_label, artifact_name, zip_path, sync_receipt=True):
+            arm_copy = dict(arm)
+            x86_copy = dict(x86)
+            arm_copy["receipts"] = list(arm["receipts"])
+            x86_copy["receipts"] = list(x86["receipts"])
+            arm_copy["artifact_zips"] = dict(arm["artifact_zips"])
+            x86_copy["artifact_zips"] = dict(x86["artifact_zips"])
+            target = arm_copy if abi_label == "arm64" else x86_copy
+            target["artifact_zips"][artifact_name] = zip_path
+            if sync_receipt:
+                source = target["receipts"][1]
+                document = json.load(open(source, encoding="utf-8"))
+                for artifact in document["artifacts"]:
+                    if artifact["name"] == artifact_name:
+                        artifact["digest"] = "sha256:" + sha256_file(zip_path)
+                        artifact["size_in_bytes"] = os.path.getsize(zip_path)
+                rewritten = os.path.join(work, "zip-cases", name, abi_label + "-artifacts.json")
+                write(rewritten, json.dumps(document, indent=2) + "\n")
+                target["receipts"][1] = rewritten
+            return arm_copy, x86_copy
+
+        def zip_case_dir(name):
+            return os.path.join(work, "zip-cases", name)
+
+        # wrong digest in the receipt while the zip stays the real one
+        bad_arm, _ = mutate_receipts("zip-receipt-digest", ("arm64", 1),
+                                     mutate_artifact(0, lambda a: a.__setitem__("digest", "sha256:" + "0" * 64)))
+        rejected("a receipt digest that does not match the downloaded artifact zip is rejected",
+                 bad_arm, x86, "does not equal the GitHub API digest")
+
+        # a valid zip from a different run, without touching the receipt
+        foreign_arm, _ = make_bundle(work, "foreign-run", fx.producer, run_id=777,
+                                     main=b"arm64-main-BYTES", legacy=b"arm64-legacy-BYTES",
+                                     x86_main=b"x86-main-BYTES", x86_legacy=b"x86-legacy-BYTES")
+        bad_arm, bad_x86 = specs_with_zip("foreign-zip-no-sync", "arm64", arm_main_name,
+                                          foreign_arm["artifact_zips"][arm_main_name],
+                                          sync_receipt=False)
+        rejected("a valid artifact zip from another run is rejected when the API digest is unchanged",
+                 bad_arm, bad_x86, "does not equal the GitHub API digest")
+
+        # a foreign-run zip WITH the receipt digest/size updated still differs from the local bundle
+        bad_arm, bad_x86 = specs_with_zip("foreign-zip-synced", "arm64", arm_main_name,
+                                          foreign_arm["artifact_zips"][arm_main_name],
+                                          sync_receipt=True)
+        rejected("a foreign-run zip whose digest matches the receipt still fails the local byte comparison",
+                 bad_arm, bad_x86, "bytes differ from the local bundle file")
+
+        # swap main and legacy zips (same run), with the receipt digest updated
+        bad_arm, bad_x86 = specs_with_zip("zip-swapped", "arm64", arm_main_name,
+                                          arm["artifact_zips"][arm_legacy_name], sync_receipt=True)
+        rejected("a main artifact zip replaced by the legacy zip is rejected", bad_arm, bad_x86)
+
+        # flip a byte in the zip body, without updating the receipt digest
+        case_dir = zip_case_dir("zip-flipped-byte")
+        os.makedirs(case_dir, exist_ok=True)
+        flipped = os.path.join(case_dir, arm_main_name + ".zip")
+        data = bytearray(open(arm["artifact_zips"][arm_main_name], "rb").read())
+        data[len(data) // 2] ^= 0x01
+        with open(flipped, "wb") as handle:
+            handle.write(data)
+        bad_arm, bad_x86 = specs_with_zip("zip-flipped-byte", "arm64", arm_main_name,
+                                          flipped, sync_receipt=False)
+        rejected("a tampered artifact zip fails the API sha256 digest check", bad_arm, bad_x86,
+                 "does not equal the GitHub API digest")
+
+        # flip a byte AND make the receipt digest/size match the corrupted zip
+        bad_arm, bad_x86 = specs_with_zip("zip-flipped-synced", "arm64", arm_main_name,
+                                          flipped, sync_receipt=True)
+        rejected("a tampered artifact zip with a matching receipt digest is still rejected",
+                 bad_arm, bad_x86)
+
+        # rebuild the main zip with a changed AAR and sync the receipt digest/size
+        entries = zip_entries(arm["artifact_zips"][arm_main_name])
+        tampered_entries = [(name, (b"tampered-main-content" if name == "libbox.aar" else payload), mode)
+                            for name, payload, mode in entries]
+        tampered_main = os.path.join(zip_case_dir("zip-aar-tampered"), arm_main_name + ".zip")
+        write_zip_entries(tampered_main, tampered_entries)
+        bad_arm, bad_x86 = specs_with_zip("zip-aar-tampered", "arm64", arm_main_name,
+                                          tampered_main, sync_receipt=True)
+        rejected("a zip whose AAR member differs from the local bundle is rejected",
+                 bad_arm, bad_x86, "local bundle")
+
+        # truncated zip with the receipt digest/size synced to the truncated bytes
+        truncated = os.path.join(zip_case_dir("zip-truncated"), arm_main_name + ".zip")
+        os.makedirs(os.path.dirname(truncated), exist_ok=True)
+        raw = open(arm["artifact_zips"][arm_main_name], "rb").read()
+        with open(truncated, "wb") as handle:
+            handle.write(raw[:len(raw) // 2])
+        bad_arm, bad_x86 = specs_with_zip("zip-truncated", "arm64", arm_main_name,
+                                          truncated, sync_receipt=True)
+        rejected("a truncated artifact zip (even with a synced receipt digest) is rejected",
+                 bad_arm, bad_x86, "cannot be read")
+
+        # missing member in the records zip (local bundle still has SHA256SUMS.txt)
+        records_entries = [entry for entry in zip_entries(arm["artifact_zips"][arm_records_name])
+                           if entry[0] != "SHA256SUMS.txt"]
+        missing_member = os.path.join(zip_case_dir("zip-missing-member"), arm_records_name + ".zip")
+        write_zip_entries(missing_member, records_entries)
+        bad_arm, bad_x86 = specs_with_zip("zip-missing-member", "arm64", arm_records_name,
+                                          missing_member, sync_receipt=True)
+        rejected("an artifact zip missing a local bundle member is rejected",
+                 bad_arm, bad_x86, "missing local member")
+
+        # extra member in the records zip
+        extra_entries = zip_entries(arm["artifact_zips"][arm_records_name]) + [
+            ("unexpected-extra.txt", b"extra\n", 0o100644)]
+        extra_member = os.path.join(zip_case_dir("zip-extra-member"), arm_records_name + ".zip")
+        write_zip_entries(extra_member, extra_entries)
+        bad_arm, bad_x86 = specs_with_zip("zip-extra-member", "arm64", arm_records_name,
+                                          extra_member, sync_receipt=True)
+        rejected("an artifact zip carrying an extra member is rejected",
+                 bad_arm, bad_x86, "extra member")
+
+        # symlink member (unix S_IFLNK) in the zip
+        symlink_entries = zip_entries(arm["artifact_zips"][arm_records_name]) + [
+            ("link-out", b"/etc/passwd", 0o120777)]
+        symlink_zip = os.path.join(zip_case_dir("zip-symlink"), arm_records_name + ".zip")
+        write_zip_entries(symlink_zip, symlink_entries)
+        bad_arm, bad_x86 = specs_with_zip("zip-symlink", "arm64", arm_records_name,
+                                          symlink_zip, sync_receipt=True)
+        rejected("an artifact zip carrying a symbolic link member is rejected",
+                 bad_arm, bad_x86, "symbolic link")
+
+        # path traversal / absolute / backslash member names
+        for case, member in (("zip-traversal", "../escape.txt"),
+                             ("zip-absolute", "/tmp/escape.txt"),
+                             ("zip-backslash", "sub\\escape.txt")):
+            bad_entries = zip_entries(arm["artifact_zips"][arm_records_name]) + [
+                (member, b"escape\n", 0o100644)]
+            bad_zip = os.path.join(zip_case_dir(case), arm_records_name + ".zip")
+            write_zip_entries(bad_zip, bad_entries)
+            bad_arm, bad_x86 = specs_with_zip(case, "arm64", arm_records_name,
+                                              bad_zip, sync_receipt=True)
+            # Python's zipfile re-sanitises backslashes to '/' when reading; either way the
+            # member cannot match the local bundle and the zip is rejected.
+            expected = None if case == "zip-backslash" else "unsafe member path"
+            rejected("an artifact zip with an unsafe member path (%s) is rejected" % case,
+                     bad_arm, bad_x86, expected)
+
+        # duplicate member name
+        duplicate_entries = zip_entries(arm["artifact_zips"][arm_records_name]) + [
+            zip_entries(arm["artifact_zips"][arm_records_name])[0]]
+        duplicate_zip = os.path.join(zip_case_dir("zip-duplicate-member"), arm_records_name + ".zip")
+        write_zip_entries(duplicate_zip, duplicate_entries)
+        bad_arm, bad_x86 = specs_with_zip("zip-duplicate-member", "arm64", arm_records_name,
+                                          duplicate_zip, sync_receipt=True)
+        rejected("an artifact zip with a duplicate member name is rejected",
+                 bad_arm, bad_x86, "duplicate zip member name")
+
+        # extra directory entry
+        extra_dir_entries = zip_entries(arm["artifact_zips"][arm_records_name]) + [
+            ("stray-dir/", b"", 0o040755)]
+        extra_dir_zip = os.path.join(zip_case_dir("zip-extra-dir"), arm_records_name + ".zip")
+        write_zip_entries(extra_dir_zip, extra_dir_entries)
+        bad_arm, bad_x86 = specs_with_zip("zip-extra-dir", "arm64", arm_records_name,
+                                          extra_dir_zip, sync_receipt=True)
+        rejected("an artifact zip carrying an extra directory entry is rejected",
+                 bad_arm, bad_x86, "extra directory member")
 
         tampered = copy_bundle(work, (arm, x86, bindmod), "badtags")
         with open(tampered[0]["manifest"]) as handle:
@@ -1160,8 +1441,10 @@ def main():
         script = os.path.join(REPO, "scripts", "ci", "android-libbox-binding.py")
         arm_bundle = os.path.dirname(os.path.dirname(arm["manifest"]))
         x86_bundle = os.path.dirname(os.path.dirname(x86["record"]))
+        positive_zip_dir = os.path.dirname(arm["artifact_zips"][arm_main_name])
         base_command = [sys.executable, script, "bind", "--root", fx.root, "--client-tree", fx.client,
-                        "--arm64-bundle", arm_bundle, "--x86-bundle", x86_bundle, "--json"]
+                        "--arm64-bundle", arm_bundle, "--x86-bundle", x86_bundle,
+                        "--artifact-zip-dir", positive_zip_dir, "--json"]
         cli_unverified = subprocess.run(base_command, capture_output=True, text=True,
                                          encoding="utf-8", errors="replace")
         try:
@@ -1211,6 +1494,7 @@ def main():
     real_arm = os.environ.get("JJB_ANDROID_REAL_ARM64")
     real_x86 = os.environ.get("JJB_ANDROID_REAL_X86")
     real_lock = os.environ.get("JJB_ANDROID_REAL_CLIENT_LOCK")
+    real_zips = os.environ.get("JJB_ANDROID_REAL_ARTIFACT_ZIPS")
     if real_arm and real_x86 and real_lock:
         arm_spec = bindmod.discover_bundle(bindmod.PRIMARY_ABI, real_arm)
         x86_spec = bindmod.discover_bundle(bindmod.ADDITIONAL_ABI, real_x86)
@@ -1220,18 +1504,29 @@ def main():
                                 os.path.join(receipt_dir, "arm64-artifacts-api.json")]
         x86_spec["receipts"] = [os.path.join(receipt_dir, "x86-run-api.json"),
                                 os.path.join(receipt_dir, "x86-artifacts-api.json")]
+        if real_zips:
+            zips = bindmod.artifact_zips_in_directory(real_zips)
+            arm_spec["artifact_zips"] = dict(zips)
+            x86_spec["artifact_zips"] = dict(zips)
         materials, problems, pending = bindmod.validate_materials(
             authority, arm_spec, x86_spec, "0.1.68", NDK)
-        check("real RB-final producer materials + real GitHub API receipts validate",
+        check("real RB-final producer materials + real GitHub API receipts (+ real zips) validate",
               not problems and not pending and materials, (problems, pending))
         if materials:
             evidence = bindmod.evidence_summary(materials)
-            check("the real GitHub API receipts verify as complete trusted evidence",
-                  evidence["verified"] is True
-                  and all(isinstance(artifact.get("id"), int) and artifact["id"] > 0
-                          for entry in evidence["abi"].values()
-                          for artifact in entry["artifacts"].values()),
-                  evidence.get("problems"))
+            if real_zips:
+                check("the real API receipts and real artifact zips verify as complete trusted evidence",
+                      evidence["verified"] is True
+                      and all(entry["has_zips"] is True for entry in evidence["abi"].values())
+                      and all(isinstance(artifact.get("id"), int) and artifact["id"] > 0
+                              for entry in evidence["abi"].values()
+                              for artifact in entry["artifacts"].values()),
+                      evidence.get("problems"))
+            else:
+                check("real receipts without artifact zips are incomplete (not verified) evidence",
+                      evidence["verified"] is False and evidence["status"] == "incomplete"
+                      and all(entry["has_zips"] is False for entry in evidence["abi"].values()),
+                      evidence.get("problems"))
             values = bindmod.lock_values_from_binding(
                 bindmod.build_binding({"consumer": {"path": authority.CLIENT_PATH}}, materials,
                                       {"source_digest": "0" * 64, "source_count": 0,

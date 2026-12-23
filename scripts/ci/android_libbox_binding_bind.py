@@ -33,19 +33,31 @@ What this command reads (all read-only until --write):
                          `gh api repos/<owner>/<repo>/actions/runs/<id>/artifacts` (artifact
                          ids, names, size, digest, expiry, workflow_run). Both the run and the
                          artifacts list must be supplied for each ABI before --write.
-    --fetch-evidence     read those two GitHub API objects for both producer runs with
-                         the authenticated `gh api` at bind time (read-only) instead of files.
+    --artifact-zip-dir DIR
+                         the actual downloaded artifact zips, named <artifact-name>.zip
+                         (from `gh api repos/.../actions/artifacts/<id>/zip`). With
+                         --fetch-evidence the zips are downloaded into this directory (or a
+                         temporary directory when omitted) and verified.
+    --fetch-evidence     read both producer runs' GitHub run + artifacts API objects with
+                         the authenticated `gh api` at bind time (read-only) and download
+                         every artifact zip; the normal evidence path for --write.
 
-Trusted production evidence is a HARD requirement for --write: both the ARM64 and x86_64
-run receipts AND artifacts lists must be present and must verify against the GitHub API
-fields - run id, attempt, head SHA, workflow path, status=completed, conclusion=success,
-and every expected artifact by name with a positive integer id, expired=false, a future
-expires_at, size_in_bytes, digest shape and a workflow_run naming the same run/head SHA.
-Any inconsistency, failed/in-progress run, expired artifact, missing/wrong artifact or a
-missing ABI blocks the write before clients/android or the root is touched (the receipts
-are checked before the client lock commit C). A missing receipt is NOT "ok": a preview
-without verified evidence is reported as `unverified-preview` (`preview_only=true`,
-`write_allowed=false`, exit 1) and --write without it is `rejected`.
+Trusted production evidence is a HARD requirement for --write: for both ARM64 and x86_64 the
+run receipt AND artifacts list must verify against the GitHub API fields - run id, attempt,
+head SHA, workflow path, status=completed, conclusion=success, and every expected artifact
+by name with a positive integer id, expired=false, a future expires_at, size_in_bytes,
+digest (sha256:<hex>) and a workflow_run naming the same run/head SHA - AND the actual
+artifact zip bytes must be supplied. Each zip's sha256 must equal the API digest and its
+uncompressed members (safe: no traversal/absolute/backslash paths, links, other file types,
+encryption, duplicates, extra or missing members; never extracted to disk) must be exactly
+the local extracted bundle's files: every manifest/provenance/BUILD-RECORD/SHA256SUMS/AAR
+byte must equal the zip member bytes. That is what ties the local materials to the specific
+GitHub artifact identity, not merely to a digest shape or internal consistency.
+Any inconsistency, failed/in-progress run, expired artifact, missing/wrong artifact,
+missing/mismatched zip or missing ABI blocks the write before clients/android or the root
+is touched (everything is checked before the client lock commit C). A missing receipt or
+zip is NOT "ok": a preview without complete verified evidence is `unverified-preview`
+(`preview_only=true`, `write_allowed=false`, exit 1) and --write without it is `rejected`.
 
 The bundle layout is not cosmetic: the artifact name (which is how the binding workflow
 downloads the bytes again) is the parent directory name and has to be
@@ -92,11 +104,16 @@ producer's own recorded build tags.
 import copy
 import datetime
 import hashlib
+import io
 import json
 import os
 import re
+import shutil
+import stat
 import subprocess
 import sys
+import tempfile
+import zipfile
 
 PRIMARY_ABI = "android/arm64"
 ADDITIONAL_ABI = "android/x86_64"
@@ -137,6 +154,9 @@ FRESH_LOCK_HEADER = [
 
 DEFAULT_CLIENT_MESSAGE = "chore(android): pin libbox {version} producer {commit}"
 DEFAULT_ROOT_MESSAGE = "chore(release): bind Android libbox {version} producer {commit}"
+
+MAX_ZIP_MEMBERS = 4096
+MAX_ZIP_TOTAL_BYTES = 4 * 1024 * 1024 * 1024  # 4 GiB safety ceiling for one artifact
 
 
 class BindError(Exception):
@@ -356,6 +376,7 @@ def inspect_receipts(receipts, label, run_id, run_attempt, commit, workflow_path
         return problems, evidence
     run_fields = {}
     artifacts = []
+    saw_artifacts_list = False
     for entry in receipts:
         if isinstance(entry, dict):
             document = entry
@@ -367,6 +388,7 @@ def inspect_receipts(receipts, label, run_id, run_attempt, commit, workflow_path
             run_fields.update(document["run"])
         if isinstance(document.get("artifacts"), list):
             artifacts.extend(document["artifacts"])
+            saw_artifacts_list = True
         # A raw Actions run object / `gh run view --json` object lives at the top level.
         run_keys = ("databaseId", "headSha", "attempt", "workflowPath", "run_attempt",
                     "head_sha", "workflow_id", "artifacts_url", "id")
@@ -377,7 +399,7 @@ def inspect_receipts(receipts, label, run_id, run_attempt, commit, workflow_path
         if not recognized:
             problems.append("%s: a receipt is neither a GitHub run object nor an artifacts list"
                             % label)
-    if not run_fields and not artifacts:
+    if not run_fields and not saw_artifacts_list:
         problems.append("%s: the receipt names neither a GitHub run nor an artifacts list" % label)
         return problems, evidence
     moment = now or datetime.datetime.now(datetime.timezone.utc)
@@ -436,7 +458,7 @@ def inspect_receipts(receipts, label, run_id, run_attempt, commit, workflow_path
             "shape": "gh-run-view" if has_database_id else "github-rest-run",
         }
 
-    if artifacts:
+    if saw_artifacts_list:
         evidence["has_artifacts"] = True
         by_name = {}
         for artifact in artifacts:
@@ -477,7 +499,10 @@ def inspect_receipts(receipts, label, run_id, run_attempt, commit, workflow_path
                 artifact_problems.append("%s: artifact %s has no positive integer size_in_bytes: %r"
                                          % (label, name, size))
             digest = artifact.get("digest")
-            if digest is not None and not re.fullmatch(r"sha256:[0-9a-f]{64}", str(digest).lower()):
+            if digest is None:
+                artifact_problems.append("%s: artifact %s has no digest; its zip content cannot be bound"
+                                         % (label, name))
+            elif not re.fullmatch(r"sha256:[0-9a-f]{64}", str(digest).lower()):
                 artifact_problems.append("%s: artifact %s has a malformed digest: %r"
                                          % (label, name, digest))
             workflow_run = artifact.get("workflow_run")
@@ -519,6 +544,209 @@ def inspect_receipts(receipts, label, run_id, run_attempt, commit, workflow_path
         and not evidence["missing_artifacts"] and not problems
     )
     return problems, evidence
+
+
+def _artifact_dir_files(directory):
+    """List the regular files of a local `gh run download` artifact directory.
+
+    Returns ({relative posix path: absolute path}, problems). Symlinks, non-regular files
+    and duplicate relative paths make the local bundle unacceptable.
+    """
+    problems = []
+    files = {}
+    if not os.path.isdir(directory):
+        return None, ["the artifact bundle directory is missing: %s" % directory]
+    for dirpath, dirnames, filenames in os.walk(directory, followlinks=False):
+        for dirname in list(dirnames):
+            full_dir = os.path.join(dirpath, dirname)
+            if os.path.islink(full_dir):
+                problems.append("the artifact bundle %s contains a symlinked directory: %s"
+                                % (directory, os.path.relpath(full_dir, directory)))
+                dirnames.remove(dirname)
+        for filename in filenames:
+            full = os.path.join(dirpath, filename)
+            rel = os.path.relpath(full, directory).replace(os.sep, "/")
+            if os.path.islink(full):
+                problems.append("the artifact bundle %s contains a symlink: %s" % (directory, rel))
+                continue
+            if not os.path.isfile(full):
+                problems.append("the artifact bundle %s contains a non-regular file: %s"
+                                % (directory, rel))
+                continue
+            if rel in files:
+                problems.append("the artifact bundle %s has a duplicate path %s" % (directory, rel))
+                continue
+            files[rel] = full
+    return files, problems
+
+
+def _safe_zip_member(name):
+    """Normalise a zip member path; None means unsafe (zip-slip, absolute, drive, backslash...)."""
+    if not isinstance(name, str) or not name or "\x00" in name:
+        return None
+    if "\\" in name or name.startswith("/") or (len(name) >= 2 and name[1] == ":"):
+        return None
+    stripped = name[:-1] if name.endswith("/") else name
+    parts = stripped.split("/")
+    if not stripped or any(part in ("", ".", "..") for part in parts):
+        return None
+    return stripped
+
+
+def _inspect_zip_against_files(zip_path, local_files, artifact_name):
+    """Validate one artifact zip's member names/types and compare every member byte to the
+    local extracted bundle.
+
+    Never extracts to the filesystem. Rejects unsafe paths, encrypted entries, symlinks and
+    other non-regular members, duplicate names, extra/missing members and any byte/size
+    difference against the local artifact directory.
+    """
+    problems = []
+    summary = None
+    try:
+        archive = zipfile.ZipFile(zip_path)
+    except (zipfile.BadZipFile, OSError, ValueError) as exc:
+        return ["artifact %s: the artifact zip cannot be read: %s" % (artifact_name, exc)], None
+    with archive:
+        members = archive.infolist()
+        if len(members) > MAX_ZIP_MEMBERS:
+            problems.append("artifact %s: the artifact zip carries %d members (ceiling %d)"
+                            % (artifact_name, len(members), MAX_ZIP_MEMBERS))
+        files = {}
+        dirs = set()
+        total = 0
+        for info in members:
+            raw = info.filename
+            safe = _safe_zip_member(raw)
+            if safe is None:
+                problems.append("artifact %s: the zip carries an unsafe member path %r"
+                                % (artifact_name, raw))
+                continue
+            if info.flag_bits & 0x1:
+                problems.append("artifact %s: zip member %r is encrypted" % (artifact_name, raw))
+                continue
+            mode = info.external_attr >> 16
+            filetype = stat.S_IFMT(mode) if mode else 0
+            if filetype == stat.S_IFLNK:
+                problems.append("artifact %s: zip member %r is a symbolic link" % (artifact_name, raw))
+                continue
+            if info.is_dir():
+                if filetype not in (0, stat.S_IFDIR):
+                    problems.append("artifact %s: directory member %r has an unexpected file type (%o)"
+                                    % (artifact_name, raw, filetype))
+                    continue
+                if safe in dirs or safe in files:
+                    problems.append("artifact %s: duplicate zip member name %r" % (artifact_name, raw))
+                    continue
+                dirs.add(safe)
+                continue
+            if filetype not in (0, stat.S_IFREG):
+                problems.append("artifact %s: zip member %r is not a regular file (mode %o)"
+                                % (artifact_name, raw, filetype))
+                continue
+            if safe in files or safe in dirs:
+                problems.append("artifact %s: duplicate zip member name %r" % (artifact_name, safe))
+                continue
+            total += info.file_size
+            files[safe] = info
+        if total > MAX_ZIP_TOTAL_BYTES:
+            problems.append("artifact %s: the artifact zip's uncompressed size %d exceeds the ceiling %d"
+                            % (artifact_name, total, MAX_ZIP_TOTAL_BYTES))
+        for directory_member in sorted(dirs):
+            prefix = directory_member + "/"
+            if not any(name.startswith(prefix) for name in local_files):
+                problems.append("artifact %s: the zip has an extra directory member %r"
+                                % (artifact_name, directory_member + "/"))
+        for name in sorted(set(local_files) - set(files))[:20]:
+            problems.append("artifact %s: the zip is missing local member %r" % (artifact_name, name))
+        for name in sorted(set(files) - set(local_files))[:20]:
+            problems.append("artifact %s: the zip carries an extra member %r" % (artifact_name, name))
+        for name in sorted(set(local_files) & set(files)):
+            info = files[name]
+            local_path = local_files[name]
+            try:
+                local_size = os.path.getsize(local_path)
+                if local_size != info.file_size:
+                    problems.append("artifact %s: member %r is %d bytes in the zip but %d in the local bundle"
+                                    % (artifact_name, name, info.file_size, local_size))
+                    continue
+                zip_digest = hashlib.sha256()
+                with archive.open(info) as handle:
+                    for chunk in iter(lambda: handle.read(1 << 20), b""):
+                        zip_digest.update(chunk)
+                local_digest = hashlib.sha256()
+                with open(local_path, "rb") as handle:
+                    for chunk in iter(lambda: handle.read(1 << 20), b""):
+                        local_digest.update(chunk)
+                if zip_digest.hexdigest() != local_digest.hexdigest():
+                    problems.append("artifact %s: member %r bytes differ from the local bundle file"
+                                    % (artifact_name, name))
+            except Exception as exc:  # CRC/BadZipFile/OSError: never accept unreadable content
+                problems.append("artifact %s: cannot read member %r: %s: %s"
+                                % (artifact_name, name, type(exc).__name__, exc))
+        if not problems:
+            summary = {"members": len(files), "total_bytes": total}
+    return problems, summary
+
+
+def verify_artifact_zips(artifacts, local_dirs, zip_paths):
+    """Bind the local bundles to their GitHub artifact identities through the actual zip bytes.
+
+    For every expected artifact the zip must hash to the API `sha256:<hex>` digest and have
+    the API `size_in_bytes`; its members must be the same regular files, byte-for-byte, as
+    the local extracted artifact directory (no unsafe/extra/missing/duplicate/link members).
+    Returns (problems, verified_zips, missing). A missing zip makes evidence incomplete
+    (`missing` non-empty) without being a hard contradiction; mismatched content is hard.
+    """
+    problems = []
+    verified = {}
+    missing = []
+    zip_paths = zip_paths or {}
+    for name, local_dir in local_dirs.items():
+        artifact = artifacts.get(name)
+        if not isinstance(artifact, dict):
+            missing.append(name)
+            continue
+        digest = str(artifact.get("digest") or "")
+        match = re.fullmatch(r"sha256:([0-9a-f]{64})", digest)
+        if not match:
+            problems.append("artifact %s has no sha256:<hex> digest to bind its zip to" % name)
+            continue
+        path = zip_paths.get(name)
+        if not path:
+            missing.append(name)
+            continue
+        path = os.path.abspath(path)
+        if os.path.islink(path):
+            problems.append("artifact %s: the artifact zip path %s is a symlink" % (name, path))
+            continue
+        if not os.path.isfile(path):
+            problems.append("artifact %s: the artifact zip is missing at %s" % (name, path))
+            continue
+        actual_digest = _sha256_file(path)
+        actual_size = os.path.getsize(path)
+        if actual_digest != match.group(1):
+            problems.append("artifact %s: the downloaded zip sha256 %s does not equal the GitHub API digest %s"
+                            % (name, actual_digest, digest))
+            continue
+        expected_size = artifact.get("size_in_bytes")
+        if isinstance(expected_size, int) and actual_size != expected_size:
+            problems.append("artifact %s: the downloaded zip is %d bytes but the GitHub API size_in_bytes is %d"
+                            % (name, actual_size, expected_size))
+            continue
+        local_files, local_problems = _artifact_dir_files(local_dir)
+        problems.extend(local_problems)
+        if local_files is None:
+            continue
+        member_problems, summary = _inspect_zip_against_files(path, local_files, name)
+        if member_problems:
+            problems.extend(member_problems)
+            continue
+        verified[name] = {
+            "zip": path, "zip_sha256": actual_digest, "zip_bytes": actual_size,
+            "members": summary["members"], "total_bytes": summary["total_bytes"],
+        }
+    return problems, verified, missing
 
 
 # ---------------------------------------------------------------------------
@@ -706,6 +934,21 @@ def _check_arm64(authority, spec, release_version, problems):
         authority.WORKFLOW_PATH, [expected_records, expected_main, expected_legacy],
         spec.get("now"), repository=repository)
     problems.extend(receipt_problems)
+    local_artifact_dirs = {
+        expected_records: records_dir,
+        expected_main: os.path.dirname(main_aar),
+        expected_legacy: os.path.dirname(legacy_aar),
+    }
+    zip_problems, zip_evidence, missing_zips = verify_artifact_zips(
+        receipt_evidence.get("artifacts") or {}, local_artifact_dirs,
+        spec.get("artifact_zips") or {})
+    problems.extend(zip_problems)
+    receipt_evidence["zips"] = zip_evidence
+    receipt_evidence["missing_zips"] = missing_zips
+    receipt_evidence["zips_complete"] = bool(
+        not missing_zips and not zip_problems and len(zip_evidence) == len(local_artifact_dirs))
+    receipt_evidence["complete"] = bool(
+        receipt_evidence.get("complete") and receipt_evidence["zips_complete"] and not zip_problems)
 
     if problems:
         return None
@@ -869,6 +1112,20 @@ def _check_x86(authority, spec, release_version, problems):
         authority.ADDITIONAL_WORKFLOW_PATH, [expected_records, expected_payload],
         spec.get("now"), repository=str(spec.get("repository") or "") or None)
     problems.extend(receipt_problems)
+    local_artifact_dirs = {
+        expected_records: records_dir,
+        expected_payload: os.path.dirname(main_aar),
+    }
+    zip_problems, zip_evidence, missing_zips = verify_artifact_zips(
+        receipt_evidence.get("artifacts") or {}, local_artifact_dirs,
+        spec.get("artifact_zips") or {})
+    problems.extend(zip_problems)
+    receipt_evidence["zips"] = zip_evidence
+    receipt_evidence["missing_zips"] = missing_zips
+    receipt_evidence["zips_complete"] = bool(
+        not missing_zips and not zip_problems and len(zip_evidence) == len(local_artifact_dirs))
+    receipt_evidence["complete"] = bool(
+        receipt_evidence.get("complete") and receipt_evidence["zips_complete"] and not zip_problems)
 
     if problems:
         return None
@@ -964,8 +1221,9 @@ def validate_materials(authority, arm64, x86, release_version, client_ndk, now=N
 def evidence_summary(materials):
     """Summarise the GitHub production evidence for both ABIs.
 
-    `verified` is true only when BOTH producers carry a complete, internally consistent
-    run+artifacts receipt set (see inspect_receipts). Receipts with a contradiction never
+    `verified` is true only when BOTH producers carry complete run+artifacts receipts AND
+    every expected artifact zip is present, hashes to the API digest, and its members match
+    the local extracted bundle byte-for-byte. Receipts or zips with a contradiction never
     reach here: validate_materials turns those into hard problems / rejection.
     """
     abi = {}
@@ -976,12 +1234,17 @@ def evidence_summary(materials):
         evidence = record.get("receipt_evidence") or {}
         has_run = bool(evidence.get("has_run"))
         has_artifacts = bool(evidence.get("has_artifacts"))
+        has_zips = bool(evidence.get("zips_complete"))
+        zips = evidence.get("zips") or {}
         complete = bool(evidence.get("complete"))
-        any_present = any_present or has_run or has_artifacts
+        any_present = any_present or has_run or has_artifacts or bool(zips)
         abi[key] = {
             "verified": complete,
             "has_run": has_run,
             "has_artifacts": has_artifacts,
+            "has_zips": has_zips,
+            "zips": zips,
+            "missing_zips": list(evidence.get("missing_zips") or []),
             "run": evidence.get("run"),
             "artifacts": evidence.get("artifacts") or {},
             "missing_artifacts": list(evidence.get("missing_artifacts") or []),
@@ -992,9 +1255,11 @@ def evidence_summary(materials):
         if not has_artifacts:
             missing.append("trusted production evidence for the %s producer is missing: no GitHub "
                            "artifacts receipt with artifact ids was supplied" % key)
-        elif not complete and not has_run:
-            missing.append("the %s producer's artifacts receipt does not cover the expected artifacts"
-                           % key)
+        elif not has_zips:
+            missing.append("trusted production evidence for the %s producer is missing: the actual "
+                           "artifact zips were not supplied or did not verify against the GitHub API "
+                           "digest and the local bundle (missing: %s)"
+                           % (key, ", ".join(evidence.get("missing_zips") or []) or "one or more"))
     if all(entry["verified"] for entry in abi.values()):
         status = "verified"
     elif any_present:
@@ -1018,7 +1283,8 @@ def _evidence_write_problems(evidence):
     problems.append(
         "--write requires trusted production evidence for BOTH ABIs (ARM64 and x86_64): pass each "
         "run's GitHub run receipt and its actions/runs/<id>/artifacts list with --arm64-receipt/"
-        "--x86-receipt, or use --fetch-evidence to read them through the authenticated `gh api`"
+        "--x86-receipt, and the artifact zips with --artifact-zip-dir, or use --fetch-evidence "
+        "to read the API and download the zips through the authenticated `gh api`"
     )
     return problems
 
@@ -2086,6 +2352,81 @@ def fetch_evidence_for_specs(arm64, x86):
     return repository, arm_run, x86_run
 
 
+def artifacts_from_documents(documents):
+    """Every artifact object found in fetched GitHub artifacts-list documents."""
+    found = []
+    for document in documents or []:
+        if isinstance(document, dict) and isinstance(document.get("artifacts"), list):
+            found.extend(document["artifacts"])
+    return found
+
+
+def _gh_download(endpoint, destination):
+    """Stream one read-only GitHub API download (artifact zip) to a sibling temp file."""
+    part = destination + ".part"
+    os.makedirs(os.path.dirname(os.path.abspath(destination)), exist_ok=True)
+    try:
+        with open(part, "wb") as handle:
+            result = subprocess.run(["gh", "api", endpoint], stdout=handle,
+                                    stderr=subprocess.PIPE, timeout=600)
+    except FileNotFoundError:
+        raise BindError(["gh is not installed; --fetch-evidence needs the authenticated GitHub CLI"])
+    except subprocess.TimeoutExpired:
+        raise BindError(["gh api %s timed out while downloading the artifact zip" % endpoint])
+    if result.returncode != 0:
+        if os.path.exists(part):
+            os.remove(part)
+        raise BindError([
+            "gh api %s failed: %s"
+            % (endpoint, (result.stderr or b"").decode("utf-8", "replace").strip()[:400])
+        ])
+    os.replace(part, destination)
+
+
+def fetch_artifact_zips(repository, artifacts, directory):
+    """Download each non-expired artifact's zip into directory/<artifact-name>.zip.
+
+    An existing cached zip is reused only when its sha256 equals the GitHub API digest.
+    Skipped (expired / invalid-id) entries are left to receipt validation, which rejects them.
+    """
+    os.makedirs(directory, exist_ok=True)
+    result = {}
+    for artifact in artifacts or []:
+        if not isinstance(artifact, dict):
+            continue
+        name = str(artifact.get("name") or "")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
+            raise BindError(["the GitHub artifacts list carries an unusable artifact name: %r" % name])
+        if artifact.get("expired") is not False:
+            continue
+        artifact_id = artifact.get("id")
+        if not isinstance(artifact_id, int) or isinstance(artifact_id, bool) or artifact_id <= 0:
+            continue
+        target = os.path.join(directory, name + ".zip")
+        expected = str(artifact.get("digest") or "")
+        if os.path.isfile(target) and expected.startswith("sha256:") \
+                and "sha256:" + _sha256_file(target) == expected:
+            result[name] = target
+            continue
+        _gh_download("repos/%s/actions/artifacts/%s/zip" % (repository, artifact_id), target)
+        result[name] = target
+    return result
+
+
+def artifact_zips_in_directory(directory):
+    """Map <artifact-name> -> <directory>/<artifact-name>.zip for offline `--artifact-zip-dir`."""
+    if not os.path.isdir(directory):
+        raise BindError(["--artifact-zip-dir %s is not a directory" % directory])
+    result = {}
+    for filename in sorted(os.listdir(directory)):
+        full = os.path.join(directory, filename)
+        if filename.endswith(".zip") and os.path.isfile(full):
+            result[filename[:-4]] = full
+    if not result:
+        raise BindError(["--artifact-zip-dir %s contains no <artifact-name>.zip files" % directory])
+    return result
+
+
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
@@ -2117,8 +2458,13 @@ def add_arguments(parser):
                              "for --write; repeatable)")
     parser.add_argument("--fetch-evidence", action="store_true",
                         help="read both producer runs' GitHub run + artifacts receipts via the "
-                             "authenticated `gh api` at bind time (read-only); the normal way to "
-                             "supply the trusted evidence --write requires")
+                             "authenticated `gh api` at bind time (read-only) and download every "
+                             "artifact zip to verify its content; the normal evidence path for --write")
+    parser.add_argument("--artifact-zip-dir", default=None, metavar="DIR",
+                        help="directory of <artifact-name>.zip files (the artifact zips whose "
+                             "sha256 must equal the GitHub API digest and whose members must match "
+                             "the local extracted bundles); with --fetch-evidence it is also the "
+                             "download cache. Required for --write when not fetching evidence")
     parser.add_argument("--write", action="store_true",
                         help="write and commit C then B; without it nothing is changed")
     parser.add_argument("--json", action="store_true", help="print only the structured result")
@@ -2178,31 +2524,61 @@ def run(args, authority=None):
         ])
         _emit(result, args)
         return 1
-    if getattr(args, "fetch_evidence", False):
-        try:
-            repository, arm_run, x86_run = fetch_evidence_for_specs(arm64, x86)
-            arm64["receipts"] = list(arm64.get("receipts") or []) + fetch_run_evidence(repository, arm_run)
-            x86["receipts"] = list(x86.get("receipts") or []) + fetch_run_evidence(repository, x86_run)
-        except BindError as exc:
-            _reject(result, exc.problems + [
-                "--fetch-evidence could not read both producer runs from the GitHub API; "
-                "--write is blocked and nothing was changed."
-            ], [
-                "Check `gh auth status` and the run ids in the producer records, or save the API "
-                "outputs and pass them with --arm64-receipt/--x86-receipt.",
-            ])
-            _emit(result, args)
-            return 1
+    temp_zip_dir = None
     try:
-        result = bind(authority, root=getattr(args, "root", "."),
-                      client_tree=getattr(args, "client_tree", None),
-                      arm64=arm64, x86=x86, write=write,
-                      message=getattr(args, "message", None),
-                      client_message=getattr(args, "client_message", None))
-    except BindError as exc:
-        _reject(result, exc.problems, exc.next)
-    except authority.Failure as exc:
-        _reject(result, [str(exc)])
+        if getattr(args, "fetch_evidence", False):
+            try:
+                repository, arm_run, x86_run = fetch_evidence_for_specs(arm64, x86)
+                fetched_arm = fetch_run_evidence(repository, arm_run)
+                fetched_x86 = fetch_run_evidence(repository, x86_run)
+                arm64["receipts"] = list(arm64.get("receipts") or []) + fetched_arm
+                x86["receipts"] = list(x86.get("receipts") or []) + fetched_x86
+                zip_dir = getattr(args, "artifact_zip_dir", None)
+                if not zip_dir:
+                    temp_zip_dir = tempfile.mkdtemp(prefix="android-binding-artifact-zips-")
+                    zip_dir = temp_zip_dir
+                arm64["artifact_zips"] = fetch_artifact_zips(
+                    repository, artifacts_from_documents(fetched_arm), zip_dir)
+                x86["artifact_zips"] = fetch_artifact_zips(
+                    repository, artifacts_from_documents(fetched_x86), zip_dir)
+            except BindError as exc:
+                _reject(result, exc.problems + [
+                    "--fetch-evidence could not read both producer runs (run, artifacts and "
+                    "artifact zip content) from the GitHub API; --write is blocked and nothing "
+                    "was changed."
+                ], [
+                    "Check `gh auth status` and the run ids in the producer records, or save the "
+                    "API outputs and zips and pass them with --arm64-receipt/--x86-receipt and "
+                    "--artifact-zip-dir.",
+                ])
+                _emit(result, args)
+                return 1
+        elif getattr(args, "artifact_zip_dir", None):
+            try:
+                zips = artifact_zips_in_directory(args.artifact_zip_dir)
+            except BindError as exc:
+                _reject(result, exc.problems, [
+                    "Pass --artifact-zip-dir DIR containing <artifact-name>.zip for every artifact "
+                    "(from `gh api repos/<owner>/<repo>/actions/artifacts/<id>/zip`), or use "
+                    "--fetch-evidence."
+                ])
+                _emit(result, args)
+                return 1
+            arm64["artifact_zips"] = dict(zips)
+            x86["artifact_zips"] = dict(zips)
+        try:
+            result = bind(authority, root=getattr(args, "root", "."),
+                          client_tree=getattr(args, "client_tree", None),
+                          arm64=arm64, x86=x86, write=write,
+                          message=getattr(args, "message", None),
+                          client_message=getattr(args, "client_message", None))
+        except BindError as exc:
+            _reject(result, exc.problems, exc.next)
+        except authority.Failure as exc:
+            _reject(result, [str(exc)])
+    finally:
+        if temp_zip_dir:
+            shutil.rmtree(temp_zip_dir, ignore_errors=True)
     _emit(result, args)
     if result["status"] in ("bound", "up-to-date"):
         return 0
