@@ -165,10 +165,37 @@ func TestMemoryDirectorSelectsActiveFlowAtCriticalWithExplicitPermit(t *testing.
 	require.Equal(t, 2, manager.Count(), "the existing crisis edge must not bypass the flow path")
 	require.Zero(t, len(timer.memoryDirectorReceipts))
 
+	// The poll below only queues the director request and wakes the single executor; it does
+	// not wait for the owner call. Park the worker at the existing pre-effect hook (after the
+	// scheduler recorded "started", before its final pending/state re-check and before the
+	// owner's RetireFlowWithPermit) so the target observation asserted below is the state at
+	// decision time. Without this barrier the worker can retire/remove the target between
+	// poll() returning and manager.FlowObservations() being read, which is a test race rather
+	// than a scheduler contract failure (the flow really was present and Busy at selection).
+	flowEffectReached := make(chan struct{})
+	flowEffectRelease := make(chan struct{})
+	var flowEffectReachedOnce sync.Once
+	var flowEffectReleaseOnce sync.Once
+	timer.access.Lock()
+	timer.memoryDirectorBeforeEffectHook = func() {
+		flowEffectReachedOnce.Do(func() { close(flowEffectReached) })
+		<-flowEffectRelease
+	}
+	timer.access.Unlock()
+	releaseFlowEffect := func() {
+		flowEffectReleaseOnce.Do(func() { close(flowEffectRelease) })
+	}
+	defer releaseFlowEffect()
+
 	// ---- +31s at 46 MiB: sustained Triggered; director selects one active flow --------------
 	host.advance(31 * time.Second)
 	host.setUsage(46)
 	host.poll()
+	select {
+	case <-flowEffectReached:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the selected flow retirement never reached its pre-effect hook")
+	}
 	timer.access.Lock()
 	decision := timer.memoryDirectorLastDecision
 	timer.access.Unlock()
@@ -188,6 +215,8 @@ func TestMemoryDirectorSelectsActiveFlowAtCriticalWithExplicitPermit(t *testing.
 	require.NotZero(t, targetBefore.OwnerID)
 	require.Equal(t, targetBefore.OwnerID, ownerID)
 
+	// The decision-time state is established; now let the parked worker run the owner call.
+	releaseFlowEffect()
 	require.Eventually(t, func() bool {
 		return manager.Count() == 1 && timer.executorIdle()
 	}, 5*time.Second, time.Millisecond,
