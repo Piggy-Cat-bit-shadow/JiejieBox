@@ -10,6 +10,7 @@ import copy
 import datetime as dt
 import hashlib
 import importlib.util
+import itertools
 import json
 import os
 from pathlib import Path
@@ -1249,6 +1250,29 @@ class DurableReceiptTests(unittest.TestCase):
             self.assertEqual(durable["sequence"], 2)
             self.assertEqual(len(self.fake.refs), 1)
             self.assertEqual(self.fake.refs[receipt.store_ref(identity())], durable["commit"])
+
+    def test_snapshots_do_not_drift_when_the_clock_advances_between_calls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ticks = itertools.count()
+            origin = dt.datetime(2026, 12, 24, tzinfo=dt.timezone.utc)
+
+            def advancing_now():
+                return (origin + dt.timedelta(seconds=next(ticks))).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+            write_auth(root)
+            with patch.object(receipt, "utcnow", side_effect=advancing_now):
+                ns = prepare_namespace(root)
+                self.assertEqual(receipt.prepare(ns), 0)
+                durable = receipt.load_durable_receipt(REPO, identity())
+                self.assertEqual(durable["receipt"], receipt.load_receipt(root / "intent.json"))
+                self.assertEqual(durable["receipt"], receipt.load_receipt(root / "receipt.json"))
+                mark_local_uploaded(root, ["ios", "macos"])
+                write_auth(root)
+                self.assertEqual(receipt.finish(finish_namespace(root)), 0)
+                durable = receipt.load_durable_receipt(REPO, identity())
+                self.assertEqual(durable["sequence"], 2)
+                self.assertEqual(durable["receipt"], receipt.load_receipt(root / "receipt.json"))
 
     def test_failed_uncommitted_prepare_leaves_no_lock_and_next_executor_takes_over(self):
         with tempfile.TemporaryDirectory() as tmp:

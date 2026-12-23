@@ -1007,6 +1007,9 @@ def prepare(args):
                   file=sys.stderr)
             return 3
         if decision["action"] == "skip":
+            save_receipt(args.receipt, document)
+            if args.base_out:
+                write_json(args.base_out, document)
             if receipt_source == "artifacts":
                 # Seed from a legacy artifact receipt, but only via the same atomic ref CAS. If a
                 # concurrent writer (another seed, or a real intent) wins, re-read and decide again.
@@ -1019,23 +1022,23 @@ def prepare(args):
                               "durable_message_sha256": seeded["message_sha256"],
                               "durable_ref": store_ref(identity)})
                 print(f"durable receipt seeded from artifacts: sequence {seeded['sequence']}")
-            save_receipt(args.receipt, document)
-            if args.base_out:
-                write_json(args.base_out, document)
             state["action"] = "skip"
             write_json(args.state_out, state)
             return 0
         record_intent(document, platforms, args.workflow_run or "", args.attempt or "")
         document["intent_token"] = uuid.uuid4().hex
+        # Freeze every local field (notably updated_at) BEFORE the snapshot is committed. Saving
+        # after the append would bump updated_at again and make the intent file differ from the
+        # durable receipt across a clock-second boundary, which finish correctly rejects.
+        save_receipt(args.receipt, document)
+        if args.base_out:
+            write_json(args.base_out, document)
         appended = _store_try_append(args.repository, identity, durable, document,
                                      "pre-upload intent")
         if appended is None:
             # Another executor moved the ledger while this attempt was building. Re-read and
             # re-decide: an intent written by someone else is `uploading` and will now block us.
             continue
-        save_receipt(args.receipt, document)
-        if args.base_out:
-            write_json(args.base_out, document)
         state.update({"action": "sign", "durable_sequence": appended["sequence"],
                       "durable_commit": appended["commit"],
                       "durable_message_sha256": appended["message_sha256"],
@@ -1332,7 +1335,10 @@ def finish(args):
             # Fast-forward CAS lost: re-read. The winner may be this same outcome (idempotent) or a
             # different state (hard conflict above).
             continue
-        save_receipt(args.receipt, proposed)
+        # Materialize the exact durable snapshot; do not call save_receipt() here because its
+        # updated_at bump would make a local/durable comparison drift again.
+        validate_receipt(proposed, identity)
+        write_json(args.receipt, proposed)
         if args.out:
             _write_proof(args.out, proposed, args.auth_dir, args.workflow_run or "",
                          args.attempt or "", args.sign_outcome)
