@@ -1310,6 +1310,13 @@ def check_release_prepare():
         report("release preparation: the tag step needs create_tag AND not dry_run",
                "inputs.create_tag" in condition and "inputs.dry_run" in condition,
                "if=%s" % (condition or "<none>"))
+    tag_guards = [step for step in steps if step.get("name") == "refuse legacy direct tag creation"]
+    report("release preparation: a legacy create_tag request fails closed before tagging",
+           len(tag_guards) == 1
+           and "inputs.create_tag" in str(tag_guards[0].get("if") or "")
+           and "inputs.dry_run" in str(tag_guards[0].get("if") or "")
+           and "exit 1" in (tag_guards[0].get("run") or ""),
+           "%d guard step(s)" % len(tag_guards))
 
     concurrency = workflow.get("concurrency") or {}
     report("release preparation: a preparation is never cancelled concurrently",

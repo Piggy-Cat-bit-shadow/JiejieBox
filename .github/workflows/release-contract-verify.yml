@@ -87,6 +87,9 @@ on:
       - "scripts/ci/test-apple-client-input.sh"
       - "scripts/ci/apple-release.py"
       - "scripts/ci/test-apple-release.py"
+      - "scripts/ci/apple-tf-gate.py"
+      - "scripts/ci/apple-tf-receipt.py"
+      - "scripts/ci/test-apple-tf-authority.py"
       - "scripts/ci/apple-ci-job-gate.py"
       - "scripts/ci/test-apple-tf-candidate.sh"
       - ".github/workflows/apple-testflight.yml"
@@ -450,6 +453,18 @@ jobs:
           mkdir -p verify-logs
           python3 scripts/ci/test-apple-release.py 2>&1 | tee verify-logs/apple-release.log
           exit "${PIPESTATUS[0]}"
+
+      - name: TestFlight authorization and durable receipt contract tests
+        if: always()
+        run: |
+          set -uo pipefail
+          mkdir -p verify-logs
+          set +e
+          python3 scripts/ci/test-apple-tf-authority.py 2>&1 | tee verify-logs/apple-tf-authority.log
+          rc="${PIPESTATUS[0]}"
+          set -e
+          echo "$rc" > verify-logs/apple-tf-authority.exit
+          exit "$rc"
 
       - name: desktop release-version contract tests
         if: always()

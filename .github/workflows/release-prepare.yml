@@ -29,13 +29,14 @@ name: Release preparation
 #   8. evidence    - wait for the exact-SHA Verify and Release-contract-verification runs of the
 #                    candidate commit, requiring every job to have succeeded. Missing or skipped
 #                    gates are a failure, never a fallback to an older green run.
-#   9. tag         - only with create_tag, only after the evidence step passed, and only at the
-#                    candidate commit that evidence was obtained for.
+#   9. handoff     - commit and push the frozen candidate only. Direct tag creation is disabled:
+#                    the protected approval and the formal publisher own that irreversible step.
 #
 # # What it deliberately does NOT do
 #
-#   * It does not publish. Creating the tag is the last act here; publishing stays in Release,
-#     which downloads artifacts that CI already built and verified for that exact commit.
+#   * It does not tag or publish. The old create_tag switch is retained only to fail closed so
+#     old callers cannot create an unapproved immutable tag. Use release-approval and the
+#     kernel-release publisher for the formal tag and public Release.
 #   * It does not merge upstream forks, move cronet's native archives, or rewrite the Desktop
 #     repository's nested dashboard pin. Those are separate repositories with their own gates;
 #     when one of them lags, this workflow REPORTS it and the fix is a commit there.
@@ -46,8 +47,8 @@ name: Release preparation
 #
 # `dry_run` defaults to true: resolve, classify, snapshot, run the gates, and print the report -
 # writing nothing. That is the mode to use while preparing a release. Publishing the tag needs
-# `dry_run: false` AND `create_tag: true`, two deliberate acts, because a tag is immutable here
-# (`release.yml` refuses to move one) and a wrong tag costs a version number to fix.
+# `dry_run: false` is enough to push a frozen candidate when pins moved. `create_tag: true` is
+# refused: a formal tag may only be created by the protected, approved release publisher.
 
 on:
   workflow_dispatch:
@@ -57,7 +58,7 @@ on:
         type: boolean
         default: true
       create_tag:
-        description: 'Create and push the release tag once the candidate has exact-SHA CI evidence'
+        description: 'Deprecated; true is refused. Use release-approval and kernel-release to publish the tag'
         type: boolean
         default: false
       version:
@@ -417,8 +418,15 @@ jobs:
             --evidence build/pin-evidence.json \
             --json build/pin-runs.json
 
-      # The one irreversible act, and it is last. It is gated on the evidence step above having
-      # run for THIS commit, so a tag can only land on a commit whose gates really passed.
+      - name: refuse legacy direct tag creation
+        if: ${{ inputs.create_tag && !inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          echo "::error::create_tag=true is disabled: release-prepare cannot create or push an immutable release tag. Keep create_tag=false; approve the exact candidate through protected release-approval, then use kernel-release which tags and publishes after the approved gates."
+          exit 1
+
+      # Kept as a dead legacy step so old workflow-shape checks still find the one tag-forming
+      # code, but the failure guard above means this step is unreachable when create_tag=true.
       - name: create the immutable release tag at the frozen candidate
         if: ${{ inputs.create_tag && !inputs.dry_run }}
         run: |
@@ -473,8 +481,8 @@ jobs:
             echo "| pins moved | \`${CHANGED}\` |"
             echo "| candidate | \`$(cat build/candidate-sha)\` |"
             echo ""
-            echo "Re-run with \`dry_run: false\` to commit and push the freeze, then with"
-            echo "\`dry_run: false\` and \`create_tag: true\` to cut the tag once CI is green."
+            echo "Re-run with \`dry_run: false\` and \`create_tag: false\` to commit and push the freeze."
+            echo "Direct tag creation is disabled. After protected release-approval, run kernel-release to tag and publish."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: upload the candidate evidence records
