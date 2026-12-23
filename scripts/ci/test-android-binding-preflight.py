@@ -193,7 +193,7 @@ def make_repo(work, module, root_repo):
     write(os.path.join(root, "box.go"), "package singbox\n")
     write(os.path.join(root, "assets", "sample.sys"), "fixture firmware\n")
     write(os.path.join(root, "embed.go"),
-          'package singbox\n\nimport _ "embed"\n\n//go:embed assets/sample.sys\nvar blob []byte\n')
+          'package singbox\n\nimport _ "embed"\n\n//go:embed assets\nvar blob []byte\n')
     write(os.path.join(root, "docs", "readme.md"), "# fixture\n")
     # The proof hashes the verifier STDLIB? no: it hashes the real script and workflow bytes and
     # requires the same files at the candidate commit. Copy them exactly so those identities hold
@@ -414,7 +414,8 @@ def main():
             candidate["candidate"]["commit"] = producer
 
         state_name, _ = tampered(wrong_candidate)
-        check("a proof naming another candidate commit is stale", state_name == "stale", state_name)
+        check("a proof naming another candidate commit is not reusable",
+              state_name in ("stale", "invalid"), state_name)
 
         def wrong_attempt(candidate):
             candidate["evidence"]["run_attempt"] = 2
@@ -488,16 +489,85 @@ def main():
         check("the proof stays valid after the metadata commit that records it",
               state["selector_proof"]["status"] == "valid", state["selector_proof"])
 
+        def reset_proof():
+            git(root, "reset", "--hard", "-q", proof_commit)
+
+        write(os.path.join(root, "protocol", "a.go"), "package protocol\n\nvar Other = true\n")
+        other_candidate = commit_all(root, "a candidate with different source inputs")
+        other_candidate_proof = copy.deepcopy(proof)
+        other_candidate_proof["candidate"]["commit"] = other_candidate
+        state = module.selector_proof_state(
+            root, dict(with_proof, selector_proof=other_candidate_proof), run_evidence=evidence)
+        check("a proof naming a candidate with different source inputs is stale",
+              state[0] == "stale", state)
+        reset_proof()
+
         write(os.path.join(root, "docs", "readme.md"), "# fixture, docs only\n")
         commit_all(root, "docs content only")
         state = module.preflight(root, binding_path, client, check_evidence=True, run_evidence=evidence)
         check("a docs-content commit keeps the evidence-verified proof reusable",
               state["status"] == "bound" and state["selector_proof"]["status"] == "valid",
               state["selector_proof"])
+
+        # E02/E05 boundary: unrelated added/deleted docs and ordinary _test.go/plain Go paths are
+        # not selector inputs, so the proof must stay reusable through them.
+        reset_proof()
+        write(os.path.join(root, "docs", "probe.md"), "# a new docs page\n")
+        commit_all(root, "add an unrelated docs page")
+        state = module.preflight(root, binding_path, client, check_evidence=True, run_evidence=evidence)
+        check("adding an unrelated docs path keeps the proof reusable",
+              state["status"] == "bound" and state["selector_proof"]["status"] == "valid",
+              state["selector_proof"])
+
+        reset_proof()
+        write(os.path.join(root, "docs", "helper.go"), "package docs\n\nvar Helper = 1\n")
+        write(os.path.join(root, "protocol", "extra_test.go"), "package protocol\n")
+        commit_all(root, "add an ordinary test file and a plain non-embed Go file")
+        state = module.preflight(root, binding_path, client, check_evidence=True, run_evidence=evidence)
+        check("an ordinary _test.go and a plain non-embed docs Go file keep the proof reusable",
+              state["status"] == "bound" and state["selector_proof"]["status"] == "valid",
+              state["selector_proof"])
+
+        # A non-test Go file carrying an embed directive IS read by covers, even under docs/ and
+        # even though the source digest (build inputs) does not move.
+        reset_proof()
+        source_before = module.input_digest(root, "HEAD")[0]
+        write(os.path.join(root, "docs", "embed.go"),
+              'package docs\n\nimport _ "embed"\n\n//go:embed readme.md\nvar embedded []byte\n')
+        commit_all(root, "add an embed directive under docs")
+        state = module.selector_proof_state(root, module.load_binding(binding_path),
+                                            run_evidence=evidence)
+        check("adding a non-test Go file with a go:embed directive invalidates the proof",
+              state[0] == "stale", state)
+        check("the docs embed directive does not move the build-input source digest",
+              module.input_digest(root, "HEAD")[0] == source_before)
+
+        # A new tracked file that an EXISTING directory/wildcard embed pattern matches changes the
+        # resolved target set. assets/new.md is excluded from source_digest (.md), but covers would
+        # now also require it and fail; the proof must go stale before that.
+        reset_proof()
+        source_before = module.input_digest(root, "HEAD")[0]
+        write(os.path.join(root, "assets", "new.md"), "new embed-matched markdown\n")
+        commit_all(root, "add a path matched by the existing embed directory")
+        state = module.selector_proof_state(root, module.load_binding(binding_path),
+                                            run_evidence=evidence)
+        check("adding a new path matched by an existing embed pattern invalidates the proof",
+              state[0] == "stale", state)
+        check("the new embed-matched .md path does not move the build-input source digest",
+              module.input_digest(root, "HEAD")[0] == source_before)
+
+        # require-native scans tracked native-suffix paths even when is_build_input excludes them
+        # (testdata/); adding one makes covers fail, so the proof must go stale though source_digest
+        # does not move.
+        reset_proof()
+        source_before = module.input_digest(root, "HEAD")[0]
         write(os.path.join(root, "testdata", "probe.c"), "int probe(void) { return 0; }\n")
         commit_all(root, "a testdata native path")
         state = module.selector_proof_state(root, module.load_binding(binding_path), run_evidence=evidence)
-        check("a tracked path that covers reads invalidates the proof", state[0] == "stale", state)
+        check("adding a testdata native path invalidates the proof (require-native reads it)",
+              state[0] == "stale", state)
+        check("the testdata native path does not move the build-input source digest",
+              module.input_digest(root, "HEAD")[0] == source_before)
 
         restore_bound()
         # --- hard errors are invalid, not pending -------------------------------------------------

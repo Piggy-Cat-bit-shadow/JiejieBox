@@ -141,6 +141,7 @@ PRODUCER_FULL_INPUT_LABEL = "the producer commit hashes to the recorded input di
 VERSION_TREE_LABEL = "the binding version is release/JIEJIE_VERSION"
 VERSION_LOCK_LABEL = "the client lock pins the bound version"
 ADDITIONAL_ABI_LABEL = "every additional ABI producer is structurally valid and pinned by the client lock"
+NATIVE_SUFFIXES = (".c", ".h", ".hh", ".hpp", ".inc", ".cc", ".cpp", ".cxx", ".s", ".sx", ".syso")
 # A producer's own digest recomputation is a record self-consistency check: a failure there is a
 # forged/stale record (invalid), not a legitimate pending state. Only the current tree's inputs and
 # versions may drift ahead of the frozen producer.
@@ -342,20 +343,46 @@ def input_digest(root, rev, client_tree=None, ndk_version=None):
     return sha256_bytes(payload), entries
 
 
-def selector_inputs_digest(root, rev):
-    """Hash the facts `covers` reads besides the hashed input set: tree shape and embed sources.
+def _embed_tokens(text):
+    """The `//go:embed` tokens in one Go source, parsed exactly as covers(require_embed) does."""
+    tokens = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not re.match(r"^//go:embed(?:[ \t]+|$)", stripped):
+            continue
+        pattern = re.sub(r"^//go:embed[ \t]*", "", stripped).strip()
+        if not pattern:
+            continue
+        for token in pattern.split():
+            if token.startswith("-"):
+                continue
+            if len(token) >= 2 and token[0] == token[-1] and token[0] in "'\"":
+                token = token[1:-1]
+            tokens.append(token)
+    return tokens
 
-    `covers --require-native` scans every tracked path for a native suffix and `--require-embed`
-    resolves `//go:embed` patterns against the tracked path list and the bytes of every non-test
-    `.go` file (including files under trees the build-input digest excludes). A proof keyed on
-    `source_digest` alone would therefore go stale-in-the-wrong-direction when, for example, a
-    testdata native file or a scripts/*.go embed directive changed. This digest makes those
-    inputs part of the proof's identity without hashing the bytes of documentation or tests,
-    whose content the coverage check never reads.
+
+def selector_inputs_digest(root, rev):
+    """Hash ONLY the tracked facts `covers --require-native --require-embed` reads.
+
+    The digest covers:
+      * native-suffix paths outside `clients/` (the require-native scan tests exactly this set;
+        adding/removing e.g. testdata/probe.c changes the verdict even when it is not a hashed
+        build input);
+      * the path + blob of every tracked non-test `.go` file that actually carries a parsed
+        `//go:embed` directive (a new directive in a scripts/docs/testdata .go file changes the
+        verdict, a normal docs/test Go file without one does not);
+      * the tracked paths those current directives resolve to (adding/removing a file matched by
+        an existing embed pattern changes the target set; an unrelated docs path does not).
+
+    Unrelated tracked paths and their content are deliberately NOT in this digest: adding or
+    deleting docs/probe.md, editing docs, adding an ordinary `_test.go` or a plain Go file under
+    docs/scripts cannot change the covers result. Those are E02's trigger concern, not proof
+    identity. source_digest still separately covers every hashed build input blob.
     """
     raw = git(root, "ls-tree", "-r", "-z", rev, binary=True)
     paths = []
-    go_sources = []
+    blobs = {}
     for record in raw.split(b"\0"):
         if not record:
             continue
@@ -368,12 +395,60 @@ def selector_inputs_digest(root, rev):
         kind, object_id = fields[1], fields[2]
         path = raw_path.decode("utf-8", "replace")
         paths.append(path)
-        if kind == b"blob" and path.endswith(".go") and not path.endswith("_test.go"):
-            go_sources.append((path, object_id.decode("ascii")))
+        if kind == b"blob":
+            blobs[path] = object_id.decode("ascii")
     paths.sort()
-    go_sources.sort()
-    payload = ("paths\0" + "\n".join(paths) + "\ngo\0"
-               + "\n".join("%s\0%s" % (path, blob) for path, blob in go_sources)).encode("utf-8")
+    native_paths = sorted(path for path in paths
+                          if path.lower().endswith(NATIVE_SUFFIXES)
+                          and not path.startswith("clients/"))
+    tracked = paths
+
+    # Find candidate embed-source files without reading every .go blob: git grep returns only
+    # files containing the string. The exact directive grammar is then parsed by _embed_tokens.
+    grep = subprocess.run(
+        ["git", "-C", root, "grep", "-l", "-z", "-F", "-e", "go:embed", rev, "--", "*.go"],
+        capture_output=True)
+    if grep.returncode == 1:
+        candidates = []
+    elif grep.returncode == 0:
+        candidates = grep.stdout.split(b"\0")
+    else:
+        raise Failure("git grep for go:embed at %s failed: %s"
+                      % (rev, grep.stderr.decode("utf-8", "replace").strip()))
+    prefix = rev + ":"
+    embed_sources = []
+    embed_targets = set()
+    seen = set()
+    for raw_path in candidates:
+        if not raw_path:
+            continue
+        path = raw_path.decode("utf-8", "replace")
+        if path.startswith(prefix):
+            path = path[len(prefix):]
+        if path in seen or path not in blobs:
+            continue
+        seen.add(path)
+        if not path.endswith(".go") or path.endswith("_test.go"):
+            continue
+        text = git(root, "show", "%s:%s" % (rev, path))
+        tokens = _embed_tokens(text)
+        if not tokens:
+            continue
+        embed_sources.append((path, blobs[path]))
+        for token in tokens:
+            matches = _embed_matches(tracked, os.path.dirname(path), token)
+            if not matches:
+                raise Failure(
+                    "%s has a //go:embed pattern that resolved no tracked file (%r). Go would "
+                    "fail the build; a pass here would mean the scanner, not the tree, is wrong."
+                    % (path, token))
+            embed_targets.update(matches)
+    embed_sources.sort()
+    payload = canonical_json({
+        "native_paths": native_paths,
+        "embed_sources": embed_sources,
+        "embed_targets": sorted(embed_targets),
+    })
     return sha256_bytes(payload)
 
 
@@ -2037,8 +2112,7 @@ def covers(root, rev, dependency_list_path, require_native=False, require_embed=
             if len(parts) != 2:
                 continue
             path = parts[1]
-            if not path.lower().endswith((".c", ".h", ".hh", ".hpp", ".inc", ".cc", ".cpp", ".cxx",
-                                  ".s", ".sx", ".syso")):
+            if not path.lower().endswith(NATIVE_SUFFIXES):
                 continue
             # Only the trees the AAR build can compile. `scripts/` holds CI probes with their own
             # C sources (an Apple ABI probe, for instance) that no Go package imports; demanding
@@ -2067,29 +2141,18 @@ def covers(root, rev, dependency_list_path, require_native=False, require_embed=
             if not path.endswith(".go") or path.endswith("_test.go"):
                 continue
             text = git(root, "show", "%s:%s" % (rev, path))
-            for line in text.splitlines():
-                stripped = line.strip()
-                if not re.match(r"^//go:embed(?:[ \t]+|$)", stripped):
-                    continue
-                pattern = re.sub(r"^//go:embed[ \t]*", "", stripped).strip()
-                if not pattern:
-                    continue
+            for token in _embed_tokens(text):
                 base = os.path.dirname(path)
-                for token in pattern.split():
-                    if token.startswith("-"):
-                        continue
-                    if len(token) >= 2 and token[0] == token[-1] and token[0] in "'\"":
-                        token = token[1:-1]
-                    matches = _embed_matches(tracked, base, token)
-                    if not matches:
-                        raise Failure(
-                            "%s has a //go:embed pattern that resolved no tracked file (%r). Go would "
-                            "fail the build; a pass here would mean the scanner, not the tree, is "
-                            "wrong." % (path, token)
-                        )
-                    for candidate in matches:
-                        embed_targets += 1
-                        wanted.add(os.path.join(os.path.abspath(root), candidate))
+                matches = _embed_matches(tracked, base, token)
+                if not matches:
+                    raise Failure(
+                        "%s has a //go:embed pattern that resolved no tracked file (%r). Go would "
+                        "fail the build; a pass here would mean the scanner, not the tree, is "
+                        "wrong." % (path, token)
+                    )
+                for candidate in matches:
+                    embed_targets += 1
+                    wanted.add(os.path.join(os.path.abspath(root), candidate))
 
     _, entries = input_digest(root, rev)
     hashed = {path for path, _ in entries}
