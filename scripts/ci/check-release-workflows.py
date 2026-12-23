@@ -1471,6 +1471,18 @@ def check_release_prepare():
            and '"$tool_root/scripts/ci/check-pin-runs.py" --repo "$source_root"' in coverage_text
            and '"$tool_root/scripts/ci/release-artifacts.sh"' in coverage_text,
            "trusted dispatch tooling reads a separate old-candidate data checkout")
+    report("release preparation: pinned coverage probe keeps evidence/report in trusted root",
+           'trusted_root="$(pwd -P)"' in coverage_text
+           and 'out_abs="$trusted_root/$out"' in coverage_text
+           and 'evidence="$trusted_root/build/pin-evidence.json"' in coverage_text
+           and 'report="$trusted_root/build/pin-runs.json"' in coverage_text
+           and '--out "$evidence"' in coverage_text
+           and '--evidence "$evidence" --json "$report"' in coverage_text
+           and '--repo "$source_root" --at "$sha"' in coverage_text
+           and "--out build/pin-evidence.json" not in coverage_text
+           and "--evidence build/pin-evidence.json" not in coverage_text
+           and "--json build/pin-runs.json" not in coverage_text,
+           "check-pin-runs resolves relative evidence/json against --repo, so these must be trusted absolute paths")
 
     # And the writer side of outputs: every `steps.<id>.outputs` must name a declared id, which is
     # the check check_step_output_ids performs for the four workflows it knows by name.

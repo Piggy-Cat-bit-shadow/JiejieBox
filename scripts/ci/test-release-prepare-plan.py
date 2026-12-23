@@ -2,7 +2,11 @@
 """Behavioural tests for scripts/ci/release-prepare-plan.py (pure fixture inputs, no network)."""
 
 import json
+import hashlib
+import importlib.util
+import os
 import pathlib
+import shlex
 import shutil
 import subprocess
 import sys
@@ -337,6 +341,301 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(plan["overall_state"], "ready")
         self.assertEqual(plan["candidate_sha"], SHA)
         self.assertEqual(plan["candidate_validation"]["decision"], "passed")
+
+
+def _run(args, cwd=None, env=None):
+    return subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace")
+
+
+def _bash():
+    """Use a real POSIX bash locally too; the Windows System32 stub is not this shell."""
+    if os.name == "nt":
+        git_bash = pathlib.Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / (
+            "Git/bin/bash.exe")
+        if git_bash.exists():
+            return str(git_bash)
+    return os.environ.get("E08_TEST_BASH") or shutil.which("bash") or "bash"
+
+
+def _executable(path, text):
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+    path.chmod(0o755)
+
+
+def _snapshot(root):
+    """Every byte in the candidate tree (including .git) must be identical before/after."""
+    result = {}
+    for path in sorted(pathlib.Path(root).rglob("*")):
+        if not path.is_file():
+            continue
+        result[path.relative_to(root).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return result
+
+
+def _candidate_evidence(sha, repo="o/r"):
+    spec = importlib.util.spec_from_file_location(
+        "e08_check_pin_runs_contract", HERE / "check-pin-runs.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    jobs = []
+    for index, (job_name, required_steps) in enumerate(tool.PIN_COVERAGE_JOBS.items(), 1):
+        jobs.append({
+            "id": 7000 + index,
+            "name": job_name,
+            "status": "completed",
+            "conclusion": "success",
+            "run_id": 9001,
+            "run_attempt": 1,
+            "head_sha": sha,
+            "steps": [{"name": name, "status": "completed", "conclusion": "success"}
+                      for name in required_steps],
+        })
+    return {
+        "schema": 1,
+        "kind": "pin-run-evidence",
+        "repo": repo,
+        "workflow": ".github/workflows/verify.yml",
+        "workflow_id": 404,
+        "run_id": 9001,
+        "run_number": 30,
+        "run_attempt": 1,
+        "status": "completed",
+        "conclusion": "success",
+        "head_sha": sha,
+        "html_url": "https://github.com/%s/actions/runs/9001" % repo,
+        "jobs": jobs,
+    }
+
+
+class ReleasePrepareCoverageTests(unittest.TestCase):
+    """The strict coverage bridge must keep candidate data read-only and evidence trusted-root."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = pathlib.Path(self.tmp.name)
+        self.trusted = self.root / "trusted-workdir"
+        self.trusted.mkdir()
+        self.tools = self.root / "trusted-tools"
+        (self.tools / "scripts" / "ci").mkdir(parents=True)
+        shutil.copy2(HERE / "release-prepare-coverage.sh",
+                     self.tools / "scripts" / "ci" / "release-prepare-coverage.sh")
+        shutil.copy2(HERE / "check-pin-runs.py",
+                     self.tools / "scripts" / "ci" / "check-pin-runs.py")
+
+        self.source = self.root / "candidate-source"
+        (self.source / "release").mkdir(parents=True)
+        self.sha = self._make_source()
+        self.lock_path = self.source / "release" / "source-lock.json"
+        self.evidence_path = self.root / "mock-evidence.json"
+        self.evidence_path.write_text(json.dumps(_candidate_evidence(self.sha),
+                                                 indent=2, sort_keys=True) + "\n",
+                                      encoding="utf-8")
+        bad = _candidate_evidence(self.sha)
+        bad["conclusion"] = "failure"
+        self.bad_evidence_path = self.root / "mock-evidence-bad.json"
+        self.bad_evidence_path.write_text(json.dumps(bad, indent=2, sort_keys=True) + "\n",
+                                          encoding="utf-8")
+
+        self.stub_log = self.root / "stub-out.log"
+        _executable(self.tools / "scripts" / "ci" / "release-artifacts.sh", "\n".join([
+            "#!/usr/bin/env bash",
+            "set -euo pipefail",
+            'if [ "${1:-}" != "pin-evidence" ]; then echo "stub only supports pin-evidence" >&2; exit 2; fi',
+            "shift",
+            "out=''",
+            "while [ \"$#\" -gt 0 ]; do",
+            "  case \"$1\" in",
+            "    --out) out=\"${2:?}\"; shift 2 ;;",
+            "    --repo|--sha) shift 2 ;;",
+            "    *) echo \"stub: unexpected argument $1\" >&2; exit 2 ;;",
+            "  esac",
+            "done",
+            "[ -n \"$out\" ]",
+            "printf '%s\\n' \"$out\" >> \"$E08_STUB_LOG\"",
+            "case \"${E08_STUB_MODE:-ok}\" in",
+            "  ok)",
+            "    mkdir -p \"$(dirname \"$out\")\"",
+            "    cp \"$E08_STUB_EVIDENCE\" \"$out\"",
+            "    ;;",
+            "  missing) exit 1 ;;",
+            "  *) echo \"unknown stub mode\" >&2; exit 2 ;;",
+            "esac",
+            "",
+        ]))
+
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        # Git Bash on Windows has no python3.exe (only python.exe), and this host may not have
+        # jq; wrappers keep the integration test runnable there without changing the production
+        # script. On CI the real jq is used.
+        _executable(self.bin / "python3", "#!/usr/bin/env bash\nexec %s \"$@\"\n"
+                    % shlex.quote(pathlib.Path(sys.executable).as_posix()))
+        if not shutil.which("jq"):
+            _executable(self.bin / "jq", "\n".join([
+                "#!/usr/bin/env bash",
+                "exec python3 - \"$@\" <<'PY'",
+                "import json, sys",
+                "args = sys.argv[1:]",
+                "if '--arg' in args:",
+                "    i = args.index('--arg')",
+                "    value = args[i + 2]",
+                "    print(json.dumps({'decision': 'failed', 'problem': value}))",
+                "else:",
+                "    print(json.dumps({'decision': 'passed', 'problem': ''}))",
+                "PY",
+                "",
+            ]))
+
+        self.evidence_state = self.trusted / "evidence-state.json"
+        state = {
+            "schema": 1, "kind": "live-evidence-state", "repo": "o/r", "head_sha": self.sha,
+            "state": "passed", "workflows": [
+                {"workflow": "verify.yml", "decision": "passed", "run_id": 101,
+                 "run_attempt": 1, "status": "completed", "conclusion": "success", "problem": ""},
+                {"workflow": "release-contract-verify.yml", "decision": "passed", "run_id": 202,
+                 "run_attempt": 1, "status": "completed", "conclusion": "success", "problem": ""},
+            ],
+        }
+        self.evidence_state.write_text(json.dumps(state), encoding="utf-8")
+        self.validation = self.trusted / "candidate-validation.json"
+        self.validation.write_text(json.dumps({
+            "decision": "passed", "check": "fixture strict verify", "problem": ""}),
+            encoding="utf-8")
+
+    def _make_source(self):
+        lock_doc = {
+            "schema": 1, "release_version": "1.2.3",
+            "go_modules": [{"module": "example.com/one", "target": "github.com/owner/one",
+                            "pinned": "1" * 40, "version": "v0.0.0-20260101000000-" + "1" * 40}],
+            "cronet_native": {}, "clients": [], "nested": [],
+        }
+        manifest = {
+            "schema": 1,
+            "go_modules": [{"module": "example.com/one", "slug": "owner/one", "branch": "main",
+                            "policy": "update"}],
+            "cronet_native": {}, "clients": [], "nested": [],
+        }
+        record = {
+            "schema": 1, "recorded_at": "2026-12-24", "parent_runs": [], "child_runs": [],
+            "observed_tips": [{"repo": "owner/one", "branch": "main", "tip": "1" * 40,
+                               "pin": "1" * 40, "relation": "identical", "policy": "update",
+                               "observed_at": "2026-12-24"}],
+            "not_covered": [],
+        }
+        for name, data in (("source-lock.json", lock_doc), ("dependencies.json", manifest),
+                           ("pin-runs.json", record)):
+            (self.source / "release" / name).write_text(
+                json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        done = _run(["git", "init", "-q", "-b", "testing", str(self.source)])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        done = _run(["git", "-C", str(self.source), "add", "-A"])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        done = _run(["git", "-C", str(self.source), "-c", "user.name=fixture",
+                     "-c", "user.email=fixture@example.invalid", "commit", "-q", "-m",
+                     "candidate data without E08 tools or build"])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        done = _run(["git", "-C", str(self.source), "rev-parse", "HEAD"])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.strip()
+
+    def _env(self, **changes):
+        env = os.environ.copy()
+        env["PATH"] = str(self.bin) + os.pathsep + env.get("PATH", "")
+        env["GH_TOKEN"] = "fixture-only-not-a-real-token"
+        env["E08_STUB_LOG"] = self.stub_log.as_posix()
+        env["E08_STUB_EVIDENCE"] = self.evidence_path.as_posix()
+        env["E08_STUB_MODE"] = "ok"
+        env.update({key: (value.as_posix() if isinstance(value, pathlib.Path) else value)
+                    for key, value in changes.items()})
+        return env
+
+    def _run_coverage(self, out, *, evidence=None, mode="ok"):
+        env = self._env(E08_STUB_MODE=mode)
+        if evidence is not None:
+            env["E08_STUB_EVIDENCE"] = evidence.as_posix()
+        script = (self.tools / "scripts" / "ci" / "release-prepare-coverage.sh").as_posix()
+        return _run([_bash(), script, "o/r", self.sha, out, self.source.as_posix()],
+                    cwd=str(self.trusted), env=env)
+
+    def _run_plan(self, coverage):
+        out = self.trusted / "build" / "release-prepare-plan.json"
+        args = [
+            sys.executable, str(TOOL), "--version", "1.2.3", "--tag", "v1.2.3",
+            "--dry-run", "true", "--pinned", "--candidate-sha", self.sha,
+            "--lock-before", str(self.lock_path), "--lock-after", str(self.lock_path),
+            "--evidence-state", str(self.evidence_state),
+            "--candidate-validation", str(self.validation),
+            "--flow-status", "success", "--out", str(out),
+        ]
+        if coverage is not None:
+            args += ["--pin-coverage", str(coverage)]
+        done = _run(args)
+        return done, json.loads(out.read_text(encoding="utf-8"))
+
+    def test_coverage_probe_uses_trusted_artifacts_and_reads_source_readonly(self):
+        before = _snapshot(self.source)
+        done = self._run_coverage("build/pin-coverage.json")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        coverage = json.loads((self.trusted / "build" / "pin-coverage.json").read_text(
+            encoding="utf-8"))
+        self.assertEqual(coverage["decision"], "passed")
+        self.assertTrue((self.trusted / "build" / "pin-evidence.json").is_file())
+        report = json.loads((self.trusted / "build" / "pin-runs.json").read_text(
+            encoding="utf-8"))
+        self.assertEqual(report["status"], "pass")
+        self.assertEqual([row["run_id"] for row in report["covering_runs"]], [9001])
+        self.assertEqual(report["record_claims"], [])
+
+        # The evidence path handed to the collector and the report path handed to check-pin-runs
+        # must be absolute trusted-root paths, never candidate-relative ones.
+        logged = self.stub_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(logged), 1)
+        self.assertTrue(logged[0].startswith("/"), logged[0])
+        self.assertIn("/build/pin-evidence.json", logged[0])
+        self.assertNotIn("/candidate-source/", logged[0])
+
+        self.assertEqual(_snapshot(self.source), before)
+        self.assertFalse((self.source / "build").exists())
+        self.assertFalse((self.source / "scripts").exists())
+
+        done, plan = self._run_plan(self.trusted / "build" / "pin-coverage.json")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(plan["overall_state"], "ready")
+        self.assertEqual(plan["strict_pin_coverage"]["decision"], "passed")
+        self.assertEqual(plan["candidate_sha"], self.sha)
+        self.assertTrue(plan["pinned"])
+
+    def test_failed_or_missing_strict_evidence_is_not_ready(self):
+        before = _snapshot(self.source)
+        done = self._run_coverage("build/pin-coverage-failed.json", evidence=self.bad_evidence_path)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        failed = json.loads((self.trusted / "build" / "pin-coverage-failed.json").read_text(
+            encoding="utf-8"))
+        self.assertEqual(failed["decision"], "failed")
+        self.assertIn("exit 1", failed["problem"])
+        _, plan = self._run_plan(self.trusted / "build" / "pin-coverage-failed.json")
+        self.assertEqual(plan["overall_state"], "failed")
+        self.assertEqual(plan["strict_pin_coverage"]["decision"], "failed")
+
+        done = self._run_coverage("build/pin-coverage-missing.json", mode="missing")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        missing = json.loads((self.trusted / "build" / "pin-coverage-missing.json").read_text(
+            encoding="utf-8"))
+        self.assertEqual(missing["decision"], "failed")
+        _, plan = self._run_plan(self.trusted / "build" / "pin-coverage-missing.json")
+        self.assertNotEqual(plan["overall_state"], "ready")
+        self.assertEqual(plan["strict_pin_coverage"]["decision"], "failed")
+
+        # No coverage file at all (not evaluated yet) must not be ready either.
+        _, plan = self._run_plan(None)
+        self.assertEqual(plan["overall_state"], "pending-verification")
+        self.assertEqual(plan["strict_pin_coverage"]["decision"], "not-evaluated")
+
+        self.assertEqual(_snapshot(self.source), before)
+        self.assertFalse((self.source / "build").exists())
 
 
 if __name__ == "__main__":
